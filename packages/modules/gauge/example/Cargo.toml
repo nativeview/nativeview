@@ -22,12 +22,10 @@ web = [
     "dep:nativeview-backend-web-runtime",
     "dep:nativeview-gauge-web",
     "dep:wasm-bindgen",
-    "dep:web-sys",
 ]
 
 [dependencies]
 nativeview-abi = { path = "../../../core/abi" }
-nativeview-engine = { path = "../../../core/engine" }
 nativeview-gauge = { path = ".." }
 nativeview-reactive = { path = "../../../core/reactive" }
 nativeview-store = { path = "../../../core/store" }
@@ -40,7 +38,6 @@ nativeview-backend-web = { path = "../../../backends/web", optional = true }
 nativeview-backend-web-runtime = { path = "../../../backends/web-runtime", optional = true }
 nativeview-gauge-web = { path = "../web", optional = true }
 wasm-bindgen = { version = "0.2.130", optional = true }
-web-sys = { version = "0.3.107", features = ["CssStyleDeclaration", "Document", "DomRect", "Element", "Event", "HtmlElement", "Node", "NodeList", "Window"], optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 nativeview-backend-skia = { path = "../../../backends/skia" }
@@ -49,6 +46,7 @@ nativeview-gauge-skia = { path = "../skia" }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3.80"
+web-sys = { version = "0.3.107", features = ["CssStyleDeclaration", "Document", "DomRect", "Element", "HtmlElement", "Node", "NodeList", "Window"] }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

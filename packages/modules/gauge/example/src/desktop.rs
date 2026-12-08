@@ -7,14 +7,17 @@ use nativeview_abi::{ColorRgba, FrameId, SurfaceId};
 use nativeview_backend_skia::SkiaBackend;
 use nativeview_backend_skia_desktop::{
     CoreHostServices, DesktopHostBridge, DesktopHostError, DesktopPreviewOptions,
-    HeadlessRgbaFrame, ShellSkiaBackend, render_node_interior,
-    render_reactive_headless_screenshot_with_bridge, run_reactive_app_with_bridge,
+    HeadlessRgbaFrame, ShellSkiaBackend, crop_rect_rgba,
+    render_reactive_headless_screenshot_with_bridge, render_surface_rgba,
+    run_reactive_app_with_bridge,
 };
 pub use nativeview_backend_skia_desktop::{has_non_uniform_pixels, press_test_id};
+use nativeview_gauge::{Gauge, GaugeStyle};
 use nativeview_gauge_skia::GaugeSkiaSystem;
+use nativeview_tables::TestIdExt;
 use nativeview_view::ReactiveSurface;
 
-use crate::app::ShowcaseApp;
+use crate::app::{CIRCULAR_SIZE, LINEAR_HEIGHT, ShowcaseApp};
 use crate::state::{GaugeStep, GaugeTint};
 
 /// Default desktop window width in logical pixels.
@@ -61,50 +64,75 @@ pub struct SmokeReport {
     pub steps_verified: usize,
     pub tint_verified: bool,
     pub inherited_verified: bool,
+    pub range_verified: bool,
+    pub capacity_verified: bool,
 }
 
-/// Renders `surface` and crops the RGBA8 output strictly to `test_id`'s laid-out interior.
-pub fn render_gauge_interior(
+/// Renders `surface` once for `frame_id` and crops both the linear and circular `<Gauge>`
+/// interiors as `(linear, circular)` straight RGBA8 buffers.
+pub fn render_gauge_pair(
     surface: &mut ReactiveSurface,
     backend: &mut SkiaBackend,
     frame_id: FrameId,
     width: u32,
     height: u32,
-    test_id: &str,
-) -> Result<GaugeFrame, String> {
-    render_node_interior(
+) -> Result<(GaugeFrame, GaugeFrame), String> {
+    let full = render_surface_rgba(
         surface,
         backend,
         frame_id,
         width,
         height,
         ColorRgba::rgb(15, 23, 42),
-        test_id,
-        0,
-    )
+    )?;
+    let crop = |test_id: &str| {
+        let node = surface
+            .store()
+            .get_by_test_id(test_id)
+            .map_err(|e| format!("missing `{test_id}` node: {e}"))?;
+        let rect = backend
+            .visual_rect_of(surface.store(), node)
+            .ok_or_else(|| format!("missing laid-out rect for `{test_id}`"))?;
+        crop_rect_rgba(&full, width, height, rect, 0)
+    };
+    Ok((
+        crop("showcase-gauge-linear")?,
+        crop("showcase-gauge-circular")?,
+    ))
 }
 
-/// Executes a headless CPU-Skia verification pass over both Linear and Circular gauges across
-/// fill steps (`0%`, `50%`, `100%`), tint presets, and `Inherited` (`tint: None`).
+fn rgb_at(frame: &GaugeFrame, x: u32, y: u32) -> (u8, u8, u8) {
+    let [r, g, b, _] = frame.pixel(x, y);
+    (r, g, b)
+}
+
+/// Executes a headless CPU-Skia verification pass over both Linear and Circular gauges:
+/// bare-backend non-vacuity, `0%`/`50%`/`100%` fill regions, explicit tint (`Amber`),
+/// inherited `Typography::color` gold (`tint: None`), thermal `-20..120` range toggle,
+/// and `Capacity` style toggle.
 pub fn run_headless_smoke(screenshot_path: Option<&Path>) -> Result<SmokeReport, String> {
     // Non-vacuous check: without `GaugeSkiaSystem`, both gauge interiors must be uniform/blank.
     {
         let mut bare_surface = ReactiveSurface::new(SurfaceId::ROOT, ShowcaseApp::new);
         let mut bare_backend = SkiaBackend::new();
-        for tid in ["showcase-gauge-circular", "showcase-gauge-linear"] {
-            let blank = render_gauge_interior(
-                &mut bare_surface,
-                &mut bare_backend,
-                FrameId(1),
-                WINDOW_WIDTH,
-                WINDOW_HEIGHT,
-                tid,
-            )?;
-            if has_non_uniform_pixels(&blank.rgba) {
-                return Err(format!(
-                    "cropped `{tid}` interior was non-blank without GaugeSkiaSystem"
-                ));
-            }
+        let (blank_lin, blank_circ) = render_gauge_pair(
+            &mut bare_surface,
+            &mut bare_backend,
+            FrameId(1),
+            WINDOW_WIDTH,
+            WINDOW_HEIGHT,
+        )?;
+        if has_non_uniform_pixels(&blank_lin.rgba) {
+            return Err(
+                "cropped `showcase-gauge-linear` interior was non-blank without GaugeSkiaSystem"
+                    .to_owned(),
+            );
+        }
+        if has_non_uniform_pixels(&blank_circ.rgba) {
+            return Err(
+                "cropped `showcase-gauge-circular` interior was non-blank without GaugeSkiaSystem"
+                    .to_owned(),
+            );
         }
     }
 
@@ -114,17 +142,21 @@ pub fn run_headless_smoke(screenshot_path: Option<&Path>) -> Result<SmokeReport,
 
     let mut frame_id = FrameId(1);
     // Commit initial default (50%) frame so the reactive tree is mounted before dispatching presses.
-    let initial_lin = render_gauge_interior(
+    let (initial_lin, initial_circ) = render_gauge_pair(
         &mut surface,
         &mut backend,
         frame_id,
         WINDOW_WIDTH,
         WINDOW_HEIGHT,
-        "showcase-gauge-linear",
     )?;
-    if !has_non_uniform_pixels(&initial_lin.rgba) {
-        return Err("initial 50% linear gauge rendered blank pixels".to_owned());
+    if !has_non_uniform_pixels(&initial_lin.rgba) || !has_non_uniform_pixels(&initial_circ.rgba) {
+        return Err("initial 50% gauge pair rendered blank pixels".to_owned());
     }
+
+    let lin_y = (LINEAR_HEIGHT as u32) / 2;
+    let circ_mid = (CIRCULAR_SIZE as u32) / 2;
+    let circ_right_x = (CIRCULAR_SIZE as u32) - 6;
+    let circ_left_x = 6u32;
 
     let mut linear_frames = Vec::with_capacity(3);
     let mut circular_frames = Vec::with_capacity(3);
@@ -132,21 +164,12 @@ pub fn run_headless_smoke(screenshot_path: Option<&Path>) -> Result<SmokeReport,
     for step in [GaugeStep::P0, GaugeStep::P50, GaugeStep::P100] {
         press_test_id(&mut surface, step.test_id())?;
         frame_id = frame_id.next();
-        let lin = render_gauge_interior(
+        let (lin, circ) = render_gauge_pair(
             &mut surface,
             &mut backend,
             frame_id,
             WINDOW_WIDTH,
             WINDOW_HEIGHT,
-            "showcase-gauge-linear",
-        )?;
-        let circ = render_gauge_interior(
-            &mut surface,
-            &mut backend,
-            frame_id,
-            WINDOW_WIDTH,
-            WINDOW_HEIGHT,
-            "showcase-gauge-circular",
         )?;
         if !has_non_uniform_pixels(&lin.rgba) || !has_non_uniform_pixels(&circ.rgba) {
             return Err(format!("step `{}` rendered blank gauge interior", step.label()));
@@ -163,34 +186,138 @@ pub fn run_headless_smoke(screenshot_path: Option<&Path>) -> Result<SmokeReport,
         return Err("stepping 0% -> 50% -> 100% must produce distinct gauge pixel frames".to_owned());
     }
 
-    // Verify tint switch (Ocean -> Amber -> Inherited) updates rendered pixels.
+    // Fill-region channel checks under Ocean tint (rgb(56, 189, 248)):
+    // 0% dim on both halves; 50% bright cyan on filled half, dim on unfilled; 100% bright on both.
+    let (l0_l, l0_r) = (rgb_at(&linear_frames[0], 40, lin_y), rgb_at(&linear_frames[0], 240, lin_y));
+    let (c0_r, c0_l) = (rgb_at(&circular_frames[0], circ_right_x, circ_mid), rgb_at(&circular_frames[0], circ_left_x, circ_mid));
+    if l0_l.2 >= 120 || l0_r.2 >= 120 || c0_r.2 >= 120 || c0_l.2 >= 120 {
+        return Err(format!(
+            "0% fill must stay dim track: lin=({l0_l:?},{l0_r:?}) circ=({c0_r:?},{c0_l:?})"
+        ));
+    }
+    let (l50_l, l50_r) = (rgb_at(&linear_frames[1], 40, lin_y), rgb_at(&linear_frames[1], 240, lin_y));
+    let (c50_r, c50_l) = (rgb_at(&circular_frames[1], circ_right_x, circ_mid), rgb_at(&circular_frames[1], circ_left_x, circ_mid));
+    if !(l50_l.2 > 200 && l50_l.1 > 160 && l50_r.2 < 120 && c50_r.2 > 200 && c50_r.1 > 160 && c50_l.2 < 120) {
+        return Err(format!(
+            "50% fill-region mismatch: lin=({l50_l:?},{l50_r:?}) circ=({c50_r:?},{c50_l:?})"
+        ));
+    }
+    let (l100_l, l100_r) = (rgb_at(&linear_frames[2], 40, lin_y), rgb_at(&linear_frames[2], 240, lin_y));
+    let (c100_r, c100_l) = (rgb_at(&circular_frames[2], circ_right_x, circ_mid), rgb_at(&circular_frames[2], circ_left_x, circ_mid));
+    if l100_l.2 <= 200 || l100_r.2 <= 200 || c100_r.2 <= 200 || c100_l.2 <= 200 {
+        return Err(format!(
+            "100% fill must paint both halves: lin=({l100_l:?},{l100_r:?}) circ=({c100_r:?},{c100_l:?})"
+        ));
+    }
+
+    // Verify explicit tint (Amber: rgb(249, 115, 22)) paints orange-dominant fill on both gauges.
     press_test_id(&mut surface, GaugeStep::P50.test_id())?;
     press_test_id(&mut surface, GaugeTint::Amber.test_id())?;
     frame_id = frame_id.next();
-    let amber_lin = render_gauge_interior(
+    let (amber_lin, amber_circ) = render_gauge_pair(
         &mut surface,
         &mut backend,
         frame_id,
         WINDOW_WIDTH,
         WINDOW_HEIGHT,
-        "showcase-gauge-linear",
     )?;
-    if amber_lin.rgba == linear_frames[1].rgba {
-        return Err("switching tint to Amber did not change linear gauge pixels".to_owned());
+    let am_lin_px = rgb_at(&amber_lin, 40, lin_y);
+    let am_circ_px = rgb_at(&amber_circ, circ_right_x, circ_mid);
+    if !(am_lin_px.0 > 210 && am_lin_px.1 > 90 && am_lin_px.1 < 150 && am_lin_px.2 < 50
+        && am_circ_px.0 > 210 && am_circ_px.1 > 90 && am_circ_px.1 < 150 && am_circ_px.2 < 50)
+    {
+        return Err(format!(
+            "Amber tint did not paint orange-dominant fill: lin={am_lin_px:?} circ={am_circ_px:?}"
+        ));
     }
 
+    // Verify Inherited tint (tint: None) inherits ancestor warm gold rgb(250, 204, 21) on both gauges.
     press_test_id(&mut surface, GaugeTint::Inherited.test_id())?;
     frame_id = frame_id.next();
-    let inherited_lin = render_gauge_interior(
+    let (inherited_lin, inherited_circ) = render_gauge_pair(
         &mut surface,
         &mut backend,
         frame_id,
         WINDOW_WIDTH,
         WINDOW_HEIGHT,
-        "showcase-gauge-linear",
     )?;
-    if inherited_lin.rgba == amber_lin.rgba || inherited_lin.rgba == linear_frames[1].rgba {
-        return Err("switching tint to Inherited did not produce distinct inherited color".to_owned());
+    let inh_lin_px = rgb_at(&inherited_lin, 40, lin_y);
+    let inh_circ_px = rgb_at(&inherited_circ, circ_right_x, circ_mid);
+    if !(inh_lin_px.0 > 220 && inh_lin_px.1 > 180 && inh_lin_px.2 < 60
+        && inh_circ_px.0 > 220 && inh_circ_px.1 > 180 && inh_circ_px.2 < 60)
+    {
+        return Err(format!(
+            "Inherited tint did not paint ancestor gold fill: lin={inh_lin_px:?} circ={inh_circ_px:?}"
+        ));
+    }
+
+    // Verify custom thermal range `-20..120` updates bounds and centered circular value_text pixels.
+    press_test_id(&mut surface, "toggle-range-btn")?;
+    frame_id = frame_id.next();
+    let (thermal_lin, thermal_circ) = render_gauge_pair(
+        &mut surface,
+        &mut backend,
+        frame_id,
+        WINDOW_WIDTH,
+        WINDOW_HEIGHT,
+    )?;
+    if !has_non_uniform_pixels(&thermal_lin.rgba) || thermal_circ.rgba == inherited_circ.rgba {
+        return Err(
+            "toggling range to thermal -20..120 did not update circular value_text pixels"
+                .to_owned(),
+        );
+    }
+    let circ_node = surface
+        .store()
+        .get_by_test_id("showcase-gauge-circular")
+        .map_err(|e| format!("missing circular node: {e}"))?;
+    let lin_node = surface
+        .store()
+        .get_by_test_id("showcase-gauge-linear")
+        .map_err(|e| format!("missing linear node: {e}"))?;
+    {
+        let row = surface
+            .store()
+            .try_row::<Gauge>(circ_node)
+            .ok_or_else(|| "missing Gauge row on circular node".to_owned())?;
+        if row.min() != -20.0 || row.max() != 120.0 || row.value() != 50.0 || row.value_text() != "50°C" {
+            return Err(format!(
+                "unexpected thermal range row: min={} max={} value={} text={:?}",
+                row.min(),
+                row.max(),
+                row.value(),
+                row.value_text()
+            ));
+        }
+    }
+
+    // Verify Capacity style toggle transitions both Gauge::style() variants with non-blank frames.
+    press_test_id(&mut surface, "toggle-capacity-btn")?;
+    frame_id = frame_id.next();
+    let (cap_lin, cap_circ) = render_gauge_pair(
+        &mut surface,
+        &mut backend,
+        frame_id,
+        WINDOW_WIDTH,
+        WINDOW_HEIGHT,
+    )?;
+    if !has_non_uniform_pixels(&cap_lin.rgba) || !has_non_uniform_pixels(&cap_circ.rgba) {
+        return Err("Capacity style toggle rendered blank gauge pixels".to_owned());
+    }
+    let lin_style = surface
+        .store()
+        .try_row::<Gauge>(lin_node)
+        .ok_or_else(|| "missing Gauge row on linear node".to_owned())?
+        .style();
+    let circ_style = surface
+        .store()
+        .try_row::<Gauge>(circ_node)
+        .ok_or_else(|| "missing Gauge row on circular node".to_owned())?
+        .style();
+    if lin_style != GaugeStyle::LinearCapacity || circ_style != GaugeStyle::CircularCapacity {
+        return Err(format!(
+            "toggle-capacity-btn did not set Capacity styles: lin={lin_style:?} circ={circ_style:?}"
+        ));
     }
 
     if let Some(path) = screenshot_path {
@@ -207,6 +334,8 @@ pub fn run_headless_smoke(screenshot_path: Option<&Path>) -> Result<SmokeReport,
         steps_verified: 3,
         tint_verified: true,
         inherited_verified: true,
+        range_verified: true,
+        capacity_verified: true,
     })
 }
 

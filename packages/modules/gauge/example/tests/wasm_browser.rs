@@ -137,7 +137,8 @@ fn web_gauge_showcase_renders_meter_and_svg_ring_with_dynamic_updates_and_aria()
     assert_ne!(offset_100, offset_50, "100% dashoffset must differ from 50%");
     assert_eq!(offset_100, "0.00");
 
-    // 4. Custom signed range `-20..120` updates min/max/value, aria-label, and aria-valuetext.
+    // 4. Custom signed range `-20..120` updates min/max/value, aria-label, and aria-valuetext
+    //    across P50 (`50°C`), P0 (`-20°C`), and P100 (`120°C`).
     click_test_id(&container, GaugeStep::P50.test_id());
     click_test_id(&container, "toggle-range-btn");
     handle.flush();
@@ -159,6 +160,56 @@ fn web_gauge_showcase_renders_meter_and_svg_ring_with_dynamic_updates_and_aria()
         .unwrap_or_default();
     assert_eq!(svg_text, "50°C");
 
+    click_test_id(&container, GaugeStep::P0.test_id());
+    handle.flush();
+    assert_eq!(linear.get_attribute("value").as_deref(), Some("-20"));
+    assert_eq!(linear.get_attribute("aria-valuetext").as_deref(), Some("-20°C"));
+    assert_eq!(circular.get_attribute("aria-valuenow").as_deref(), Some("-20"));
+    assert_eq!(circular.get_attribute("aria-valuetext").as_deref(), Some("-20°C"));
+    assert_eq!(
+        circular
+            .query_selector("svg text")
+            .expect("svg text at thermal P0")
+            .expect("value_text at thermal P0")
+            .text_content()
+            .unwrap_or_default(),
+        "-20°C"
+    );
+    assert_eq!(
+        circular
+            .query_selector_all("svg circle")
+            .expect("circles at thermal P0")
+            .length(),
+        1,
+        "thermal P0 (-20°C) must render track <circle> only"
+    );
+
+    click_test_id(&container, GaugeStep::P100.test_id());
+    handle.flush();
+    assert_eq!(linear.get_attribute("value").as_deref(), Some("120"));
+    assert_eq!(linear.get_attribute("aria-valuetext").as_deref(), Some("120°C"));
+    assert_eq!(circular.get_attribute("aria-valuenow").as_deref(), Some("120"));
+    assert_eq!(circular.get_attribute("aria-valuetext").as_deref(), Some("120°C"));
+    assert_eq!(
+        circular
+            .query_selector("svg text")
+            .expect("svg text at thermal P100")
+            .expect("value_text at thermal P100")
+            .text_content()
+            .unwrap_or_default(),
+        "120°C"
+    );
+    let thermal_offset_100 = circular
+        .query_selector_all("svg circle")
+        .expect("circles at thermal P100")
+        .item(1)
+        .expect("progress circle at thermal P100")
+        .dyn_into::<web_sys::Element>()
+        .expect("Element")
+        .get_attribute("stroke-dashoffset")
+        .expect("stroke-dashoffset at thermal P100");
+    assert_eq!(thermal_offset_100, "0.00");
+
     // 5. Capacity style toggle updates `data-nv-gauge-style` on both gauges.
     click_test_id(&container, "toggle-capacity-btn");
     handle.flush();
@@ -171,7 +222,8 @@ fn web_gauge_showcase_renders_meter_and_svg_ring_with_dynamic_updates_and_aria()
         Some("circular-capacity")
     );
 
-    // 6. Tint updates `--nv-gauge-tint` on both circular and linear gauges; `Inherited` clears it so `currentColor` applies.
+    // 6. Tint updates `--nv-gauge-tint` across Ocean, Emerald, and Amber; `Inherited` clears it
+    //    so ancestor `color` (`rgb(250, 204, 21)`) and progress `<circle>` computed `stroke` match.
     let get_prop = |el: &web_sys::Element, prop: &str| {
         window
             .get_computed_style(el)
@@ -187,12 +239,23 @@ fn web_gauge_showcase_renders_meter_and_svg_ring_with_dynamic_updates_and_aria()
     assert!(!ocean_circ_tint.is_empty(), "Ocean tint must set circular --nv-gauge-tint");
     assert!(!ocean_lin_tint.is_empty(), "Ocean tint must set linear --nv-gauge-tint");
 
+    click_test_id(&container, GaugeTint::Emerald.test_id());
+    handle.flush();
+    let emerald_circ_tint = get_prop(&circular, "--nv-gauge-tint");
+    let emerald_lin_tint = get_prop(&linear, "--nv-gauge-tint");
+    assert!(!emerald_circ_tint.is_empty(), "Emerald tint must set circular --nv-gauge-tint");
+    assert!(!emerald_lin_tint.is_empty(), "Emerald tint must set linear --nv-gauge-tint");
+    assert_ne!(emerald_circ_tint, ocean_circ_tint, "Emerald tint must update circular --nv-gauge-tint");
+    assert_ne!(emerald_lin_tint, ocean_lin_tint, "Emerald tint must update linear --nv-gauge-tint");
+
     click_test_id(&container, GaugeTint::Amber.test_id());
     handle.flush();
     let amber_circ_tint = get_prop(&circular, "--nv-gauge-tint");
     let amber_lin_tint = get_prop(&linear, "--nv-gauge-tint");
     assert_ne!(amber_circ_tint, ocean_circ_tint, "Amber tint must update circular --nv-gauge-tint");
+    assert_ne!(amber_circ_tint, emerald_circ_tint, "Amber tint must differ from Emerald");
     assert_ne!(amber_lin_tint, ocean_lin_tint, "Amber tint must update linear --nv-gauge-tint");
+    assert_ne!(amber_lin_tint, emerald_lin_tint, "Amber tint must differ from Emerald");
 
     click_test_id(&container, GaugeTint::Inherited.test_id());
     handle.flush();
@@ -205,6 +268,23 @@ fn web_gauge_showcase_renders_meter_and_svg_ring_with_dynamic_updates_and_aria()
     assert!(
         inherited_lin_tint.is_empty(),
         "Inherited tint must clear linear --nv-gauge-tint so currentColor applies, got {inherited_lin_tint:?}"
+    );
+    assert_eq!(
+        get_prop(&circular, "color"),
+        "rgb(250, 204, 21)",
+        "circular gauge must inherit ancestor INHERITED_TEXT_COLOR"
+    );
+    let progress_circle: web_sys::Element = circular
+        .query_selector_all("svg circle")
+        .expect("circles in Inherited mode")
+        .item(1)
+        .expect("progress <circle> at 100%")
+        .dyn_into()
+        .expect("Element");
+    assert_eq!(
+        get_prop(&progress_circle, "stroke"),
+        "rgb(250, 204, 21)",
+        "progress <circle> stroke must resolve via currentColor to inherited gold"
     );
 
     // 7. Clean unmount on drop.

@@ -4,7 +4,7 @@
 //! explicit tint presets, and `tint: None` inherited `Typography::color`.
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nativeview_gauge::{Gauge, GaugeValue};
+use nativeview_gauge::GaugeValue;
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::FlexWrap;
@@ -12,7 +12,7 @@ use nativeview_ui::{
     AppBrand, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, ThemeConfig,
     ThemeProvider, use_theme,
 };
-use nativeview_view::{AnyView, View, component, table_effect, view};
+use nativeview_view::{AnyView, View, component, table_value, view};
 
 use crate::state::{GaugeParams, GaugeRange, GaugeStep, GaugeTint, INHERITED_TEXT_COLOR};
 
@@ -31,49 +31,23 @@ pub fn ShowcaseApp() -> impl View {
     let tint = LocalSignal::new(GaugeTint::Ocean);
     let capacity_style = LocalSignal::new(false);
 
-    let circular_modifier = table_effect(
-        move || {
-            let params = GaugeParams {
-                step: step.get(),
-                range: range.get(),
-                tint: tint.get(),
-                capacity_style: capacity_style.get(),
-            };
-            params.build_value(params.circular_style())
-        },
-        |tx, node, val: &GaugeValue| {
-            tx.edit::<Gauge>(node)
-                .value(val.value)
-                .min(val.min)
-                .max(val.max)
-                .style(val.style)
-                .label(&val.label)
-                .value_text(&val.value_text)
-                .tint(val.tint);
-        },
-    );
+    let gauge_value = move |circular: bool| -> GaugeValue {
+        let params = GaugeParams {
+            step: step.get(),
+            range: range.get(),
+            tint: tint.get(),
+            capacity_style: capacity_style.get(),
+        };
+        let style = if circular {
+            params.circular_style()
+        } else {
+            params.linear_style()
+        };
+        params.build_value(style)
+    };
 
-    let linear_modifier = table_effect(
-        move || {
-            let params = GaugeParams {
-                step: step.get(),
-                range: range.get(),
-                tint: tint.get(),
-                capacity_style: capacity_style.get(),
-            };
-            params.build_value(params.linear_style())
-        },
-        |tx, node, val: &GaugeValue| {
-            tx.edit::<Gauge>(node)
-                .value(val.value)
-                .min(val.min)
-                .max(val.max)
-                .style(val.style)
-                .label(&val.label)
-                .value_text(&val.value_text)
-                .tint(val.tint);
-        },
-    );
+    let circular_modifier = table_value::<GaugeValue, _>(move || gauge_value(true));
+    let linear_modifier = table_value::<GaugeValue, _>(move || gauge_value(false));
 
     let step_buttons: Vec<AnyView> = GaugeStep::ALL
         .into_iter()

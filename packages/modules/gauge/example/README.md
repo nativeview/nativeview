@@ -25,7 +25,7 @@ RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo test --manifest-path packages/modules/g
 # Clippy (-D warnings)
 RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo clippy --manifest-path packages/modules/gauge/example/Cargo.toml --no-deps --all-targets -- -D warnings
 
-# Headless Skia smoke test (verifies bare-backend non-vacuity, fill regions, range switch, and tint/inherited colors)
+# Headless Skia smoke test (verifies bare-backend non-vacuity, 0%/50%/100% fill-region pixels, Amber tint & inherited gold channels, thermal -20..120 range switch, and Capacity style toggle)
 RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo run --manifest-path packages/modules/gauge/example/Cargo.toml -- --headless-smoke
 
 # Interactive Skia desktop window
