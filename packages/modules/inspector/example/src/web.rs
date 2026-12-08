@@ -199,21 +199,29 @@ fn sync_live_snapshot(session: &WebAppSession, bridge: &InspectorUiBridge, targe
 
 const MAX_TEARDOWN_ATTEMPTS: u8 = 16;
 
-fn teardown_inspector_hooks(session: &Rc<RefCell<WebAppSession>>) {
-    let owner_key = Rc::as_ptr(session) as usize;
+fn teardown_inspector_hooks(session: &Rc<RefCell<WebAppSession>>, owner_key: usize) {
     nativeview_backend_web::microtask::cancel_owner_microtasks(owner_key);
-    teardown_inspector_hooks_attempt(session, 0);
+    teardown_inspector_hooks_attempt(session, owner_key, 0);
 }
 
-fn teardown_inspector_hooks_attempt(session: &Rc<RefCell<WebAppSession>>, attempt: u8) {
-    let owner_key = Rc::as_ptr(session) as usize;
-    if let Ok(mut guard) = session.try_borrow_mut() {
-        nativeview_backend_web::microtask::cancel_owner_microtasks(owner_key);
+fn teardown_inspector_hooks_attempt(
+    session: &Rc<RefCell<WebAppSession>>,
+    owner_key: usize,
+    attempt: u8,
+) {
+    let cleared = if let Ok(mut guard) = session.try_borrow_mut() {
         guard.backend_mut().set_inspector_on_close(None);
         guard.backend_mut().set_inspector_on_flags_change(None);
         guard
             .backend_mut()
             .set_inspector_flags(InspectorFlags::NONE);
+        true
+    } else {
+        false
+    };
+    if cleared {
+        // Drop `guard` before cancelling so evicted closures never drop under a mutable borrow.
+        nativeview_backend_web::microtask::cancel_owner_microtasks(owner_key);
         return;
     }
     if attempt >= MAX_TEARDOWN_ATTEMPTS {
@@ -222,7 +230,7 @@ fn teardown_inspector_hooks_attempt(session: &Rc<RefCell<WebAppSession>>, attemp
     let weak = Rc::downgrade(session);
     let task = move || {
         if let Some(s) = weak.upgrade() {
-            teardown_inspector_hooks_attempt(&s, attempt.saturating_add(1));
+            teardown_inspector_hooks_attempt(&s, owner_key, attempt.saturating_add(1));
         }
     };
     if attempt < 4 {
@@ -237,11 +245,13 @@ fn teardown_inspector_hooks_attempt(session: &Rc<RefCell<WebAppSession>>, attemp
 pub struct WebInspectorShowcaseHandle {
     controller: WebSurfaceController,
     bridge: InspectorUiBridge,
+    owner_token: Rc<()>,
 }
 
 impl Drop for WebInspectorShowcaseHandle {
     fn drop(&mut self) {
-        teardown_inspector_hooks(self.controller.session());
+        let owner_key = Rc::as_ptr(&self.owner_token) as usize;
+        teardown_inspector_hooks(self.controller.session(), owner_key);
         self.controller.unmount();
     }
 }
@@ -288,6 +298,8 @@ impl WebInspectorShowcaseHandle {
 #[wasm_bindgen]
 pub fn start_inspector_showcase(container_id: &str) -> Result<WebInspectorShowcaseHandle, JsValue> {
     let bridge = InspectorUiBridge::new();
+    let owner_token: Rc<()> = Rc::new(());
+    let owner_key = Rc::as_ptr(&owner_token) as usize;
     let session_slot: Rc<RefCell<Option<Weak<RefCell<WebAppSession>>>>> =
         Rc::new(RefCell::new(None));
 
@@ -296,7 +308,6 @@ pub fn start_inspector_showcase(container_id: &str) -> Result<WebInspectorShowca
     let on_sync: UiSyncCallback = Rc::new(move |next_flags, next_target| {
         let weak_opt = slot_for_ui.borrow().clone();
         if let Some(weak) = weak_opt {
-            let owner_key = weak.as_ptr() as usize;
             let bridge_mt = bridge_for_ui_sync.clone();
             nativeview_backend_web::microtask::enqueue_microtask(owner_key, move || {
                 if let Some(session) = weak.upgrade() {
@@ -321,7 +332,6 @@ pub fn start_inspector_showcase(container_id: &str) -> Result<WebInspectorShowca
 
                 let weak_close = Rc::downgrade(session);
                 let bridge_close = bridge_for_guards.clone();
-                let owner_key = Rc::as_ptr(session) as usize;
                 session
                     .borrow_mut()
                     .backend_mut()
@@ -385,7 +395,7 @@ pub fn start_inspector_showcase(container_id: &str) -> Result<WebInspectorShowca
                 let weak_teardown = Rc::downgrade(session);
                 let on_teardown: Box<dyn FnOnce()> = Box::new(move || {
                     if let Some(s) = weak_teardown.upgrade() {
-                        teardown_inspector_hooks(&s);
+                        teardown_inspector_hooks(&s, owner_key);
                     }
                 });
                 (guards, Some(on_teardown))
@@ -415,5 +425,9 @@ pub fn start_inspector_showcase(container_id: &str) -> Result<WebInspectorShowca
     )?;
 
     let _ = controller.pump_async_work();
-    Ok(WebInspectorShowcaseHandle { controller, bridge })
+    Ok(WebInspectorShowcaseHandle {
+        controller,
+        bridge,
+        owner_token,
+    })
 }
