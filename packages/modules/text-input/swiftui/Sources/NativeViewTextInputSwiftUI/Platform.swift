@@ -53,20 +53,6 @@ internal func dispatchTextInputActions(
 
 #if os(macOS)
 
-private func macFont(for style: NvTextStyle) -> NSFont {
-    if let ct = NvTypographyEngine.shared.font(
-        size: style.fontSize, weight: style.fontWeight, italic: style.italic, family: style.fontFamily)
-    {
-        return ct as NSFont
-    }
-    return NSFont.systemFont(ofSize: style.fontSize)
-}
-
-private func macColor(for c: NvColor?) -> NSColor {
-    guard let c else { return .labelColor }
-    return NSColor(srgbRed: c.red, green: c.green, blue: c.blue, alpha: c.alpha)
-}
-
 @MainActor
 internal final class NvPlatformNSTextView: NSTextView {
     var onMarkedTextChanged: (() -> Void)?
@@ -188,8 +174,8 @@ internal struct NvMacTextInputRepresentable: NSViewRepresentable, NvTextInputPla
             NvTextInputHints.apply(props.hintInput, to: field)
         }
         if prev == nil || prev?.style != descriptor.style {
-            field.font = macFont(for: descriptor.style)
-            field.textColor = macColor(for: descriptor.style.color)
+            field.font = nvMacFont(for: descriptor.style)
+            field.textColor = nvMacColor(for: descriptor.style.color)
             field.alignment = NvSelectableTextBuilder.alignment(descriptor.style.align)
         }
         if prev == nil || prev?.accessibilityLabel != descriptor.accessibilityLabel ||
@@ -211,9 +197,9 @@ internal struct NvMacTextInputRepresentable: NSViewRepresentable, NvTextInputPla
             coordinator.state.withHostWrite {
                 Coordinator.writePreservingSelection(props.value, to: field, editor: editor)
             }
+            coordinator.appliedSpans = nil
         }
-        let spans = resolveTextInputSpans(
-            resourceId: props.spansResourceId, secure: props.secure, store: controller.store)
+        let spans = resolveEffectiveSpans(descriptor: descriptor, store: controller.store)
         coordinator.state.withHostWrite {
             nvApplyMacTextFieldSpans(
                 field,
@@ -238,8 +224,8 @@ internal struct NvMacTextInputRepresentable: NSViewRepresentable, NvTextInputPla
             tv.placeholderString = props.placeholder
         }
         if prev == nil || prev?.style != descriptor.style {
-            let fg = macColor(for: descriptor.style.color)
-            tv.font = macFont(for: descriptor.style)
+            let fg = nvMacColor(for: descriptor.style.color)
+            tv.font = nvMacFont(for: descriptor.style)
             tv.textColor = fg
             tv.insertionPointColor = fg
             tv.alignment = NvSelectableTextBuilder.alignment(descriptor.style.align)
@@ -263,9 +249,9 @@ internal struct NvMacTextInputRepresentable: NSViewRepresentable, NvTextInputPla
             coordinator.state.withHostWrite {
                 Coordinator.writePreservingSelection(props.value, to: tv)
             }
+            coordinator.appliedSpans = nil
         }
-        let spans = resolveTextInputSpans(
-            resourceId: props.spansResourceId, secure: props.secure, store: controller.store)
+        let spans = resolveEffectiveSpans(descriptor: descriptor, store: controller.store)
         coordinator.state.withHostWrite {
             nvApplyMacTextViewSpans(
                 tv,
@@ -365,8 +351,44 @@ internal struct NvMacTextInputRepresentable: NSViewRepresentable, NvTextInputPla
             return (true, ns.substring(with: range))
         }
 
+        func reapplySpans(force: Bool = false) {
+            if force { appliedSpans = nil }
+            let spans = resolveEffectiveSpans(descriptor: descriptor, store: controller.store)
+            if let tv = textView {
+                let hasMarked = tv.hasMarkedText() || tv.markedRange().length > 0
+                state.withHostWrite {
+                    nvApplyMacTextViewSpans(
+                        tv,
+                        style: descriptor.style,
+                        spans: spans,
+                        hasMarked: hasMarked,
+                        appliedState: &appliedSpans
+                    )
+                }
+            } else if let field = textField {
+                let editor = field.currentEditor() as? NSTextView
+                let hasMarked = editor.map { $0.hasMarkedText() || $0.markedRange().length > 0 } ?? false
+                state.withHostWrite {
+                    nvApplyMacTextFieldSpans(
+                        field,
+                        editor: editor,
+                        style: descriptor.style,
+                        spans: spans,
+                        secure: descriptor.props.secure,
+                        hasMarked: hasMarked,
+                        appliedState: &appliedSpans
+                    )
+                }
+            }
+        }
+
         func controlTextDidBeginEditing(_ obj: Notification) { emit(state.handleFocusChange(true)) }
-        func controlTextDidEndEditing(_ obj: Notification) { emit(state.handleFocusChange(false)) }
+
+        func controlTextDidEndEditing(_ obj: Notification) {
+            emit(state.handleFocusChange(false))
+            // Field editor detaches on blur; re-apply styled spans onto `NSTextField.attributedStringValue` (#10, #14b).
+            reapplySpans(force: true)
+        }
 
         func controlTextDidChange(_ obj: Notification) {
             guard let field = obj.object as? NSTextField else { return }
@@ -375,6 +397,7 @@ internal struct NvMacTextInputRepresentable: NSViewRepresentable, NvTextInputPla
         }
 
         func handleTextFieldEdit(_ field: NSTextField, editor: NSTextView?) {
+            let wasComposing = state.isComposing
             let marked = markedText(in: editor)
             state.processNativeEdit(
                 currentText: field.stringValue,
@@ -387,6 +410,9 @@ internal struct NvMacTextInputRepresentable: NSViewRepresentable, NvTextInputPla
                 readValueGen: { self.controller.store.textInputValueGen(for: self.descriptor.id) },
                 writeText: { Self.writePreservingSelection($0, to: field, editor: editor) }
             )
+            if wasComposing && !marked.hasMarked {
+                reapplySpans(force: true)
+            }
         }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -402,7 +428,14 @@ internal struct NvMacTextInputRepresentable: NSViewRepresentable, NvTextInputPla
         }
 
         func textDidBeginEditing(_ notification: Notification) { emit(state.handleFocusChange(true)) }
-        func textDidEndEditing(_ notification: Notification) { emit(state.handleFocusChange(false)) }
+
+        func textDidEndEditing(_ notification: Notification) {
+            let wasComposing = state.isComposing
+            emit(state.handleFocusChange(false))
+            if wasComposing {
+                reapplySpans(force: true)
+            }
+        }
 
         func textDidChange(_ notification: Notification) {
             guard let tv = notification.object as? NSTextView else { return }
@@ -418,6 +451,7 @@ internal struct NvMacTextInputRepresentable: NSViewRepresentable, NvTextInputPla
         }
 
         func handleTextViewEdit(_ tv: NSTextView) {
+            let wasComposing = state.isComposing
             let marked = markedText(in: tv)
             state.processNativeEdit(
                 currentText: tv.string,
@@ -430,6 +464,9 @@ internal struct NvMacTextInputRepresentable: NSViewRepresentable, NvTextInputPla
                 readValueGen: { self.controller.store.textInputValueGen(for: self.descriptor.id) },
                 writeText: { Self.writePreservingSelection($0, to: tv) }
             )
+            if wasComposing && !marked.hasMarked {
+                reapplySpans(force: true)
+            }
         }
     }
 }

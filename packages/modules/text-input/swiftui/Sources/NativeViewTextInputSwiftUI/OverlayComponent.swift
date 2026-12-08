@@ -100,6 +100,9 @@ public struct NvTextInputDescriptor: Identifiable, Equatable, Sendable {
     public let opacity: Double
     public let accessibilityLabel: String
     public let accessibilityHint: String?
+    /// Resolved `nv.res.text_input_spans` payload included in descriptor equality so in-place
+    /// flat-resource mutations under the same `spansResourceId` trigger SwiftUI updates (#6).
+    public let spans: NvTextInputSpans?
 
     public init(
         id: NodeId,
@@ -109,7 +112,8 @@ public struct NvTextInputDescriptor: Identifiable, Equatable, Sendable {
         style: NvTextStyle,
         opacity: Double,
         accessibilityLabel: String,
-        accessibilityHint: String?
+        accessibilityHint: String?,
+        spans: NvTextInputSpans? = nil
     ) {
         self.id = id
         self.frame = frame
@@ -119,6 +123,7 @@ public struct NvTextInputDescriptor: Identifiable, Equatable, Sendable {
         self.opacity = opacity
         self.accessibilityLabel = accessibilityLabel
         self.accessibilityHint = accessibilityHint
+        self.spans = props.secure ? nil : spans
     }
 
     /// Content rect inside the clipped overlay host view's coordinate space.
@@ -205,6 +210,14 @@ public final class NvTextInputOverlayComponent: NvSwiftUIOverlayComponent, @unch
         let contentClipped = visibleClip.map { contentFrame.intersection($0) } ?? contentFrame
         guard !contentClipped.isNull, contentClipped.width > 0, contentClipped.height > 0 else { return nil }
         let props = NvTextInputProps.decode(tables: tables, table: table, row: rowIndex, nodeIndex: nodeIndex)
+        let resolvedSpans: NvTextInputSpans? = {
+            guard !props.secure, props.spansResourceId != 0,
+                  let bytes = tables.flatResource(props.spansResourceId, kind: NvTextInputTables.TextInput.spansResourceKind),
+                  let decoded = NvTextInputSpans.decode(bytes),
+                  !decoded.spans.isEmpty
+            else { return nil }
+            return decoded
+        }()
         let a11y = tables.accessibility(nodeIndex)
         let a11yLabel = a11y?.label?.isEmpty == false ? a11y?.label : nil
         let hint = a11y?.hint?.isEmpty == true ? nil : a11y?.hint
@@ -216,7 +229,8 @@ public final class NvTextInputOverlayComponent: NvSwiftUIOverlayComponent, @unch
             style: tables.textStyle(nodeIndex),
             opacity: opacity,
             accessibilityLabel: a11yLabel ?? props.placeholder,
-            accessibilityHint: hint
+            accessibilityHint: hint,
+            spans: resolvedSpans
         )
         return NvAnyOverlayDescriptor(
             id: nodeId,

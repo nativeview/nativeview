@@ -551,6 +551,78 @@ void test_styled_spans_clamping_appkit_and_password_suppression() {
   apply_text_input_spans(sec, style, &*decoded, true, sec_cache);
   EXPECT(!sec_cache.has_spans);
   EXPECT([sec.attributedStringValue attribute:NSUnderlineStyleAttributeName atIndex:8u effectiveRange:nullptr] == nil);
+
+  // Alpha == 0 with non-zero RGB inherits foreground and omits background (#5).
+  std::array<uint32_t, 8> zero_alpha_words = {1u, 0u, 0u, 0u, 2u, 0x00112233u, 0x00AABBCCu, 700u};
+  const uint64_t za_hash = nv::host::xxh64(
+      std::span<const uint8_t>(reinterpret_cast<const uint8_t *>(zero_alpha_words.data() + 3u), 5u * sizeof(uint32_t)),
+      NV_TABLE_TEXT_INPUT_SPANS_RESOURCE_KIND);
+  zero_alpha_words[1u] = static_cast<uint32_t>(za_hash & 0xFFFFFFFFu);
+  zero_alpha_words[2u] = static_cast<uint32_t>(za_hash >> 32u);
+  const auto za_dec = nv::text_input::decode_text_input_spans(
+      std::span<const uint8_t>(reinterpret_cast<const uint8_t *>(zero_alpha_words.data()),
+                               zero_alpha_words.size() * sizeof(uint32_t)));
+  EXPECT(za_dec.has_value());
+  apply_text_input_spans(field, style, &*za_dec, false, cache);
+  EXPECT([field.attributedStringValue attribute:NSBackgroundColorAttributeName atIndex:0u effectiveRange:nullptr] == nil);
+
+  // End-to-end `TextInputViewComponent::update_view` (#1, #10, #14b): spans survive non-span updates,
+  // update on in-place resource mutation under the same ID, and re-apply cleanly after blur.
+  RCTNvMacComponentView *host_view = make_text_input_view();
+  const auto make_span_bytes = [](uint32_t s, uint32_t e, uint32_t fg, uint32_t bg, uint32_t wf) {
+    std::array<uint32_t, 8> w = {1u, 0u, 0u, s, e, fg, bg, wf};
+    const uint64_t h = nv::host::xxh64(
+        std::span<const uint8_t>(reinterpret_cast<const uint8_t *>(w.data() + 3u), 5u * sizeof(uint32_t)),
+        NV_TABLE_TEXT_INPUT_SPANS_RESOURCE_KIND);
+    w[1u] = static_cast<uint32_t>(h & 0xFFFFFFFFu);
+    w[2u] = static_cast<uint32_t>(h >> 32u);
+    std::vector<uint8_t> out(w.size() * sizeof(uint32_t));
+    std::memcpy(out.data(), w.data(), out.size());
+    return out;
+  };
+  {
+    Nv02FrameBuilder f1(1u);
+    declare_tables_with_text_input(f1);
+    f1.create_nodes({1u, 2u});
+    f1.define_resource(77u, Key64{NV_TABLE_TEXT_INPUT_SPANS_RESOURCE_KIND},
+                       make_span_bytes(8u, 16u, red_rgba, bg_rgba, 700u | (flags << 16u)));
+    std::array<uint32_t, NV_TABLE_TEXT_INPUT_WORDS> row{};
+    std::copy(std::begin(NV_TABLE_TEXT_INPUT_DEFAULTS), std::end(NV_TABLE_TEXT_INPUT_DEFAULTS), row.begin());
+    f1.patch(kTextInputSlot, 2u, set_field(row, NV_TABLE_TEXT_INPUT_SPANS, 77u), row);
+    f1.set_string(kTextInputSlot, 2u, NV_TABLE_TEXT_INPUT_VALUE.word, utf8);
+    f1.set_string(kTextInputSlot, 2u, NV_TABLE_TEXT_INPUT_PLACEHOLDER.word, "P1");
+    f1.set_children(1u, {2u});
+    const auto bytes = f1.finish();
+    EXPECT([host_view.nvHost submitNv02Frame:[NSData dataWithBytes:bytes.data() length:bytes.size()]]);
+  }
+  NSTextField *live_field = (NSTextField *)[host_view nativeViewForNodeId:2u];
+  EXPECT(live_field != nil);
+  EXPECT([live_field.attributedStringValue attribute:NSUnderlineStyleAttributeName atIndex:8u effectiveRange:nullptr] != nil);
+  // Frame 2: non-span update (placeholder change) MUST NOT wipe styled spans (#1)!
+  {
+    Nv02FrameBuilder f2(2u);
+    f2.set_string(kTextInputSlot, 2u, NV_TABLE_TEXT_INPUT_PLACEHOLDER.word, "P2");
+    const auto bytes = f2.finish();
+    EXPECT([host_view.nvHost submitNv02Frame:[NSData dataWithBytes:bytes.data() length:bytes.size()]]);
+  }
+  EXPECT([live_field.placeholderString isEqualToString:@"P2"]);
+  EXPECT([live_field.attributedStringValue attribute:NSUnderlineStyleAttributeName atIndex:8u effectiveRange:nullptr] != nil);
+  EXPECT([live_field.attributedStringValue attribute:NSBackgroundColorAttributeName atIndex:8u effectiveRange:nullptr] != nil);
+  // Frame 3: in-place mutation of resource 77 moves underline from [8,16) to [0,2).
+  {
+    Nv02FrameBuilder f3(3u);
+    f3.define_resource(77u, Key64{NV_TABLE_TEXT_INPUT_SPANS_RESOURCE_KIND},
+                       make_span_bytes(0u, 2u, red_rgba, 0u, static_cast<uint32_t>(NV_TEXT_INPUT_SPAN_FLAG_UNDERLINE) << 16u));
+    const auto bytes = f3.finish();
+    EXPECT([host_view.nvHost submitNv02Frame:[NSData dataWithBytes:bytes.data() length:bytes.size()]]);
+  }
+  EXPECT([live_field.attributedStringValue attribute:NSUnderlineStyleAttributeName atIndex:0u effectiveRange:nullptr] != nil);
+  EXPECT([live_field.attributedStringValue attribute:NSUnderlineStyleAttributeName atIndex:8u effectiveRange:nullptr] == nil);
+  // Focus + simulate field editor wipe + blur -> blur re-applies styled spans cleanly (#10, #14b).
+  fire_did_begin(live_field);
+  live_field.stringValue = [NSString stringWithUTF8String:utf8.c_str()];
+  fire_did_end(live_field);
+  EXPECT([live_field.attributedStringValue attribute:NSUnderlineStyleAttributeName atIndex:0u effectiveRange:nullptr] != nil);
 }
 
 }  // namespace

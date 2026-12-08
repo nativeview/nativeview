@@ -226,6 +226,12 @@ class TextInputViewComponent final : public nv::apple::NativeViewComponent {
 #endif
   }
 
+  uint32_t resource_id(uint32_t node_index) const noexcept override {
+    const nv::host::RowRef row = table_.at(node_index);
+    if (!row.present()) return 0u;
+    return effective_input_flags(row).secure ? 0u : row.bits(NV_TABLE_TEXT_INPUT_SPANS);
+  }
+
   NvPlatformView *_Nullable create_view(const nv::apple::TablePluginContext &ctx) override {
     const EffectiveInputFlags eff = effective_input_flags(table_.at(ctx.node_index));
     NvAppleTextInputDelegate *delegate = [[NvAppleTextInputDelegate alloc] initWithState:state_ nodeId:ctx.node_id];
@@ -296,42 +302,59 @@ class TextInputViewComponent final : public nv::apple::NativeViewComponent {
     {
       const auto scope = live_it->second.controlled.host_write();
       apply_text_input_props(view, props, should_write);
+      if (should_write) live_it->second.spans_cache.invalidate();
     }
 
     if (ctx.view_data != nullptr) {
       const nv::apple::NodeStyle &style = ctx.view_data->style;
-      auto *color = nv::apple::color_from_rgba(style.text_rgba);
-      auto *font = nv::apple::platform_font(style.font_size, style.font_weight, style.italic, style.font_family);
-#if TARGET_OS_OSX
-      if ([view isKindOfClass:[NSTextField class]]) {
-        NSTextField *field = (NSTextField *)view;
-        field.textColor = color;
-        field.font = font;
-      }
-#else
-      view.tag = static_cast<NSInteger>(ctx.node_id);
-      view.userInteractionEnabled = YES;
-      if ([view isKindOfClass:[UITextField class]]) {
-        UITextField *field = (UITextField *)view;
-        field.textColor = color;
-        field.font = font;
-      } else if ([view isKindOfClass:[UITextView class]]) {
-        UITextView *tv = (UITextView *)view;
-        tv.textColor = color;
-        tv.font = font;
-        if ([tv isKindOfClass:[NvIosTextView class]]) {
-          [(NvIosTextView *)tv setNvPlaceholder:nv::apple::nsstring_or_nil_from_utf8(props.placeholder)
-                                             font:font
-                                            color:color];
-        }
-      }
-#endif
       const uint32_t spans_res = row.bits(NV_TABLE_TEXT_INPUT_SPANS);
       const auto decoded_spans = decode_apple_spans_resource(ctx.resources, spans_res, props.secure_text_entry);
       if (auto spans_it = state_->nodes.find(ctx.node_id); spans_it != state_->nodes.end()) {
-        const auto scope = spans_it->second.controlled.host_write();
+        auto &node_st = spans_it->second;
+        const bool base_style_changed =
+            !node_st.base_style_synced || node_st.last_style.text_rgba != style.text_rgba ||
+            node_st.last_style.font_size != style.font_size || node_st.last_style.font_weight != style.font_weight ||
+            node_st.last_style.italic != style.italic || node_st.last_style.font_family != style.font_family;
+        node_st.secure = props.secure_text_entry;
+        node_st.last_style = style;
+        node_st.last_spans = decoded_spans;
+        node_st.base_style_synced = true;
+
+        // When styled spans are active, `apply_text_input_spans` owns both base and per-span
+        // attributes; unconditionally writing `textColor`/`font` on every frame would wipe
+        // `attributedStringValue`/`attributedText` while `spans_cache` still matches (#1).
+        const bool apply_plain_style = !decoded_spans.has_value() && !node_st.spans_cache.has_spans && base_style_changed;
+#if TARGET_OS_OSX
+        if (apply_plain_style && [view isKindOfClass:[NSTextField class]]) {
+          NSTextField *field = (NSTextField *)view;
+          field.textColor = nv::apple::color_from_rgba(style.text_rgba);
+          field.font = nv::apple::platform_font(style.font_size, style.font_weight, style.italic, style.font_family);
+        }
+#else
+        view.tag = static_cast<NSInteger>(ctx.node_id);
+        view.userInteractionEnabled = YES;
+        auto *color = nv::apple::color_from_rgba(style.text_rgba);
+        auto *font = nv::apple::platform_font(style.font_size, style.font_weight, style.italic, style.font_family);
+        if (apply_plain_style && [view isKindOfClass:[UITextField class]]) {
+          UITextField *field = (UITextField *)view;
+          field.textColor = color;
+          field.font = font;
+        } else if ([view isKindOfClass:[UITextView class]]) {
+          UITextView *tv = (UITextView *)view;
+          if (apply_plain_style) {
+            tv.textColor = color;
+            tv.font = font;
+          }
+          if ([tv isKindOfClass:[NvIosTextView class]]) {
+            [(NvIosTextView *)tv setNvPlaceholder:nv::apple::nsstring_or_nil_from_utf8(props.placeholder)
+                                               font:font
+                                              color:color];
+          }
+        }
+#endif
+        const auto scope = node_st.controlled.host_write();
         apply_text_input_spans(view, style, decoded_spans ? &*decoded_spans : nullptr, props.secure_text_entry,
-                               spans_it->second.spans_cache);
+                               node_st.spans_cache);
       }
     }
     apply_text_input_accessibility(view, ctx.view_data != nullptr ? &ctx.view_data->semantics : nullptr, props);

@@ -97,6 +97,51 @@ final class NativeViewTextInputSwiftUISpansTests: XCTestCase {
             readOnly: false, disabled: false, inputKind: .password, spansResourceId: 42
         )
         XCTAssertEqual(secProps.spansResourceId, 0)
+
+        // 3. Finding #5: alpha == 0 with non-zero RGB must NOT override foreground or paint background.
+        let zeroAlphaAttrs = nvMacSpanAttributes(
+            span: NvTextInputSpan(startByte: 0, endByte: 2, colorRgba: 0x0011_2233, backgroundRgba: 0x00AA_BBCC, fontWeight: 700),
+            baseStyle: style
+        )
+        XCTAssertNil(zeroAlphaAttrs[.foregroundColor])
+        XCTAssertNil(zeroAlphaAttrs[.backgroundColor])
+        XCTAssertNotNil(zeroAlphaAttrs[.font])
+
+        // 4. Finding #6: `NvTextInputDescriptor` equality changes when spans mutate under the same resource ID.
+        let sameProps = NvTextInputProps(
+            value: text, placeholder: "", secure: false, multiline: true,
+            readOnly: false, disabled: false, inputKind: .text, spansResourceId: 77
+        )
+        let spansA = NvTextInputSpans.decode(NvTextInputSpans.encode([
+            NvTextInputSpan(startByte: 0, endByte: 2, colorRgba: redRgba),
+        ]))
+        let spansB = NvTextInputSpans.decode(NvTextInputSpans.encode([
+            NvTextInputSpan(startByte: 0, endByte: 2, colorRgba: bgRgba),
+        ]))
+        let descA = NvTextInputDescriptor(
+            id: NodeId(raw: 2), frame: CGRect(x: 0, y: 0, width: 200, height: 60),
+            visibleClip: nil, props: sameProps, style: style, opacity: 1,
+            accessibilityLabel: "", accessibilityHint: nil, spans: spansA
+        )
+        let descB = NvTextInputDescriptor(
+            id: NodeId(raw: 2), frame: CGRect(x: 0, y: 0, width: 200, height: 60),
+            visibleClip: nil, props: sameProps, style: style, opacity: 1,
+            accessibilityLabel: "", accessibilityHint: nil, spans: spansB
+        )
+        XCTAssertNotEqual(descA, descB, "in-place spans mutation under same resource ID must break descriptor equality")
+
+        // 5. Finding #14a: nil -> nil fast-path on `nvApplyMacTextViewSpans` avoids rewriting textStorage.
+        let plainTv = NvPlatformNSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 60))
+        plainTv.string = "plain"
+        plainTv.textStorage?.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: NSRange(location: 0, length: 5))
+        var plainApplied: NvAppliedSpansState?
+        nvApplyMacTextViewSpans(plainTv, style: style, spans: nil, hasMarked: false, appliedState: &plainApplied)
+        XCTAssertEqual(plainApplied?.hasSpans, false)
+        XCTAssertEqual(
+            plainTv.textStorage?.attribute(.underlineStyle, at: 0, effectiveRange: nil) as? Int,
+            NSUnderlineStyle.single.rawValue,
+            "nil->nil fast-path must not touch textStorage when no spans were previously active"
+        )
     }
 }
 

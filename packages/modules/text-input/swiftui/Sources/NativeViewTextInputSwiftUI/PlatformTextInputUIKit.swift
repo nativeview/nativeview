@@ -9,20 +9,6 @@ import SwiftUI
 #if canImport(UIKit) && !os(watchOS) && !os(tvOS)
 import UIKit
 
-private func uiFont(for style: NvTextStyle) -> UIFont {
-    if let ct = NvTypographyEngine.shared.font(
-        size: style.fontSize, weight: style.fontWeight, italic: style.italic, family: style.fontFamily)
-    {
-        return ct as UIFont
-    }
-    return UIFont.systemFont(ofSize: style.fontSize)
-}
-
-private func uiColor(for c: NvColor?) -> UIColor {
-    guard let c else { return .label }
-    return UIColor(red: c.red, green: c.green, blue: c.blue, alpha: c.alpha)
-}
-
 extension NvUIKitClippedOverlayHostView: NvClippedOverlayHostView {}
 
 @MainActor
@@ -98,8 +84,8 @@ internal struct NvUIKitTextInputRepresentable: UIViewRepresentable, NvTextInputP
             NvTextInputHints.apply(props.hintInput, to: field)
         }
         if prev == nil || prev?.style != descriptor.style {
-            field.font = uiFont(for: descriptor.style)
-            field.textColor = uiColor(for: descriptor.style.color)
+            field.font = nvUiFont(for: descriptor.style)
+            field.textColor = nvUiColor(for: descriptor.style.color)
             field.textAlignment = NvSelectableTextBuilder.alignment(descriptor.style.align)
         }
         if prev == nil || prev?.accessibilityLabel != descriptor.accessibilityLabel ||
@@ -120,9 +106,9 @@ internal struct NvUIKitTextInputRepresentable: UIViewRepresentable, NvTextInputP
             coordinator.state.withHostWrite {
                 Coordinator.writePreservingSelection(props.value, to: field)
             }
+            coordinator.appliedSpans = nil
         }
-        let spans = resolveTextInputSpans(
-            resourceId: props.spansResourceId, secure: props.secure, store: controller.store)
+        let spans = resolveEffectiveSpans(descriptor: descriptor, store: controller.store)
         coordinator.state.withHostWrite {
             nvApplyUiTextFieldSpans(
                 field,
@@ -149,8 +135,8 @@ internal struct NvUIKitTextInputRepresentable: UIViewRepresentable, NvTextInputP
             coordinator.placeholderLabel?.text = props.placeholder
         }
         if prev == nil || prev?.style != descriptor.style {
-            let fg = uiColor(for: descriptor.style.color)
-            tv.font = uiFont(for: descriptor.style)
+            let fg = nvUiColor(for: descriptor.style.color)
+            tv.font = nvUiFont(for: descriptor.style)
             tv.textColor = fg
             tv.textAlignment = NvSelectableTextBuilder.alignment(descriptor.style.align)
             coordinator.placeholderLabel?.font = tv.font
@@ -175,10 +161,10 @@ internal struct NvUIKitTextInputRepresentable: UIViewRepresentable, NvTextInputP
             coordinator.state.withHostWrite {
                 Coordinator.writePreservingSelection(props.value, to: tv)
             }
+            coordinator.appliedSpans = nil
             coordinator.placeholderLabel?.isHidden = !props.value.isEmpty || props.placeholder.isEmpty
         }
-        let spans = resolveTextInputSpans(
-            resourceId: props.spansResourceId, secure: props.secure, store: controller.store)
+        let spans = resolveEffectiveSpans(descriptor: descriptor, store: controller.store)
         coordinator.state.withHostWrite {
             nvApplyUiTextViewSpans(
                 tv,
@@ -246,14 +232,20 @@ internal struct NvUIKitTextInputRepresentable: UIViewRepresentable, NvTextInputP
         }
 
         static func writePreservingSelection(_ text: String, to field: UITextField) {
-            let prev = field.selectedTextRange
+            // Capture integer selection offsets BEFORE mutating `field.text` (#8).
+            let prevOffsets: (Int, Int)? = field.selectedTextRange.map { prev in
+                (
+                    field.offset(from: field.beginningOfDocument, to: prev.start),
+                    field.offset(from: field.beginningOfDocument, to: prev.end)
+                )
+            }
             field.text = text
-            if let prev {
+            if let (rawStart, rawEnd) = prevOffsets {
                 let utf16Len = (text as NSString).length
-                let startOff = min(field.offset(from: field.beginningOfDocument, to: prev.start), utf16Len)
-                let endOff = min(field.offset(from: field.beginningOfDocument, to: prev.end), utf16Len)
+                let startOff = max(0, min(rawStart, utf16Len))
+                let endOff = max(startOff, min(rawEnd, utf16Len))
                 if let s = field.position(from: field.beginningOfDocument, offset: startOff),
-                   let e = field.position(from: field.beginningOfDocument, offset: max(startOff, endOff))
+                   let e = field.position(from: field.beginningOfDocument, offset: endOff)
                 {
                     field.selectedTextRange = field.textRange(from: s, to: e)
                 }
@@ -276,8 +268,40 @@ internal struct NvUIKitTextInputRepresentable: UIViewRepresentable, NvTextInputP
             !descriptor.props.readOnly && !descriptor.props.disabled
         }
 
+        func reapplySpans(force: Bool = false) {
+            if force { appliedSpans = nil }
+            let spans = resolveEffectiveSpans(descriptor: descriptor, store: controller.store)
+            if let tv = textView {
+                state.withHostWrite {
+                    nvApplyUiTextViewSpans(
+                        tv,
+                        style: descriptor.style,
+                        spans: spans,
+                        hasMarked: tv.markedTextRange != nil,
+                        appliedState: &appliedSpans
+                    )
+                }
+            } else if let field = textField {
+                state.withHostWrite {
+                    nvApplyUiTextFieldSpans(
+                        field,
+                        style: descriptor.style,
+                        spans: spans,
+                        secure: descriptor.props.secure,
+                        hasMarked: field.markedTextRange != nil,
+                        appliedState: &appliedSpans
+                    )
+                }
+            }
+        }
+
         func textFieldDidBeginEditing(_ textField: UITextField) { emit(state.handleFocusChange(true)) }
-        func textFieldDidEndEditing(_ textField: UITextField) { emit(state.handleFocusChange(false)) }
+
+        func textFieldDidEndEditing(_ textField: UITextField) {
+            let wasComposing = state.isComposing
+            emit(state.handleFocusChange(false))
+            if wasComposing { reapplySpans(force: true) }
+        }
 
         private func shouldAllowReplacement(
             current: String, range: NSRange, replacement: String, hasMarkedText: Bool
@@ -300,6 +324,7 @@ internal struct NvUIKitTextInputRepresentable: UIViewRepresentable, NvTextInputP
         }
 
         @objc func onTextFieldEditingChanged(_ field: UITextField) {
+            let wasComposing = state.isComposing
             let markedRange = field.markedTextRange
             let hasMarked = markedRange != nil
             let markedText = markedRange.flatMap { field.text(in: $0) }
@@ -314,6 +339,7 @@ internal struct NvUIKitTextInputRepresentable: UIViewRepresentable, NvTextInputP
                 readValueGen: { self.controller.store.textInputValueGen(for: self.descriptor.id) },
                 writeText: { Self.writePreservingSelection($0, to: field) }
             )
+            if wasComposing && !hasMarked { reapplySpans(force: true) }
         }
 
         func textFieldShouldReturn(_ textField: UITextField) -> Bool {
@@ -327,7 +353,12 @@ internal struct NvUIKitTextInputRepresentable: UIViewRepresentable, NvTextInputP
         }
 
         func textViewDidBeginEditing(_ textView: UITextView) { emit(state.handleFocusChange(true)) }
-        func textViewDidEndEditing(_ textView: UITextView) { emit(state.handleFocusChange(false)) }
+
+        func textViewDidEndEditing(_ textView: UITextView) {
+            let wasComposing = state.isComposing
+            emit(state.handleFocusChange(false))
+            if wasComposing { reapplySpans(force: true) }
+        }
 
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
             shouldAllowReplacement(
@@ -342,6 +373,7 @@ internal struct NvUIKitTextInputRepresentable: UIViewRepresentable, NvTextInputP
         }
 
         func textViewDidChange(_ textView: UITextView) {
+            let wasComposing = state.isComposing
             let markedRange = textView.markedTextRange
             let hasMarked = markedRange != nil
             let markedText = markedRange.flatMap { textView.text(in: $0) }
@@ -360,6 +392,7 @@ internal struct NvUIKitTextInputRepresentable: UIViewRepresentable, NvTextInputP
                     self?.placeholderLabel?.isHidden = !next.isEmpty || (self?.descriptor.props.placeholder.isEmpty ?? true)
                 }
             )
+            if wasComposing && !hasMarked { reapplySpans(force: true) }
         }
     }
 }
