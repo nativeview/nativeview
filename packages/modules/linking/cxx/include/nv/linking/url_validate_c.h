@@ -167,8 +167,75 @@ static inline int nv_linking_c_is_sub_delim(uint8_t b) {
          b == '*' || b == '+' || b == ',' || b == ';' || b == '=';
 }
 
+/* Validates RFC 3986 `IPv4address` (`dec-octet "." dec-octet "." dec-octet "." dec-octet`,
+ * rejecting leading zeros like `01` and values > 255). */
+static inline int nv_linking_c_is_valid_ipv4(const uint8_t* ptr, size_t len) {
+  size_t i = 0u;
+  for (int octet = 0; octet < 4; ++octet) {
+    if (octet > 0) {
+      if (i >= len || ptr[i] != '.') return 0;
+      i += 1u;
+    }
+    if (i >= len || !nv_linking_c_is_digit(ptr[i])) return 0;
+    uint8_t first = ptr[i];
+    uint32_t val = 0u;
+    int digits = 0;
+    while (i < len && nv_linking_c_is_digit(ptr[i])) {
+      if (digits == 1 && first == '0') return 0;
+      val = val * 10u + (uint32_t)(ptr[i] - '0');
+      digits += 1;
+      if (digits > 3 || val > 255u) return 0;
+      i += 1u;
+    }
+    if (digits == 0) return 0;
+  }
+  return i == len;
+}
+
+/* Validates RFC 3986 §3.2.2 `IPv6address` with zero heap allocations. */
+static inline int nv_linking_c_is_valid_ipv6(const uint8_t* ptr, size_t len) {
+  if (len < 2u) return 0;
+  size_t i = 0u;
+  int groups = 0;
+  int seen_double_colon = 0;
+  if (ptr[0] == ':') {
+    if (ptr[1] != ':') return 0;
+    seen_double_colon = 1;
+    i = 2u;
+    if (i == len) return 1;
+    if (ptr[i] == ':') return 0;
+  }
+  while (i < len) {
+    if (groups >= 8) return 0;
+    size_t group_start = i;
+    while (i < len && nv_linking_c_is_hex(ptr[i])) i += 1u;
+    size_t hex_len = i - group_start;
+    if (i < len && ptr[i] == '.') {
+      if (groups == 0 && !seen_double_colon) return 0;
+      if (!nv_linking_c_is_valid_ipv4(ptr + group_start, len - group_start)) return 0;
+      groups += 2;
+      i = len;
+      break;
+    }
+    if (hex_len == 0u || hex_len > 4u) return 0;
+    groups += 1;
+    if (i == len) break;
+    if (ptr[i] != ':') return 0;
+    i += 1u;
+    if (i == len) return 0;
+    if (ptr[i] == ':') {
+      if (seen_double_colon) return 0;
+      seen_double_colon = 1;
+      i += 1u;
+      if (i == len) break;
+      if (ptr[i] == ':') return 0;
+    }
+  }
+  return seen_double_colon ? (groups < 8) : (groups == 8);
+}
+
 /* Validates RFC 3986 `IP-literal` inner body (`IPvFuture` or `IPv6address` + optional RFC 6874
- * `%25<1*unreserved>` zone ID). */
+ * `%25<ZoneID>` where `ZoneID = 1*( unreserved / pct-encoded )`). */
 static inline int nv_linking_c_is_valid_ip_literal(const uint8_t* ptr, size_t len) {
   if (len == 0u) return 0;
   if (ptr[0] == 'v' || ptr[0] == 'V') {
@@ -189,23 +256,25 @@ static inline int nv_linking_c_is_valid_ip_literal(const uint8_t* ptr, size_t le
   for (size_t i = 0u; i < len; ++i) {
     if (ptr[i] == '%') {
       if (i + 3u >= len || ptr[i + 1u] != '2' || ptr[i + 2u] != '5') return 0;
-      for (size_t z = i + 3u; z < len; ++z) {
-        if (!nv_linking_c_is_unreserved(ptr[z])) return 0;
+      size_t z = i + 3u;
+      while (z < len) {
+        if (ptr[z] == '%') {
+          if (z + 2u >= len || !nv_linking_c_is_hex(ptr[z + 1u]) ||
+              !nv_linking_c_is_hex(ptr[z + 2u])) {
+            return 0;
+          }
+          z += 3u;
+        } else if (nv_linking_c_is_unreserved(ptr[z])) {
+          z += 1u;
+        } else {
+          return 0;
+        }
       }
       addr_len = i;
       break;
     }
   }
-  int has_colon = 0;
-  for (size_t i = 0u; i < addr_len; ++i) {
-    uint8_t c = ptr[i];
-    if (c == ':') {
-      has_colon = 1;
-    } else if (!(nv_linking_c_is_hex(c) || c == '.')) {
-      return 0;
-    }
-  }
-  return has_colon;
+  return nv_linking_c_is_valid_ipv6(ptr, addr_len);
 }
 
 /* Validates RFC 3986 `http`/`https` authority (`//` + optional `userinfo@` + non-empty host +

@@ -132,6 +132,73 @@ public final class UrlValidator {
                 || c == '*' || c == '+' || c == ',' || c == ';' || c == '=';
     }
 
+    private static boolean isValidIpv4(String s, int start, int end) {
+        int i = start;
+        for (int octet = 0; octet < 4; octet++) {
+            if (octet > 0) {
+                if (i >= end || s.charAt(i) != '.') return false;
+                i++;
+            }
+            if (i >= end) return false;
+            final char first = s.charAt(i);
+            if (first < '0' || first > '9') return false;
+            int val = 0;
+            int digits = 0;
+            while (i < end) {
+                final char c = s.charAt(i);
+                if (c < '0' || c > '9') break;
+                if (digits == 1 && first == '0') return false;
+                val = val * 10 + (c - '0');
+                digits++;
+                if (digits > 3 || val > 255) return false;
+                i++;
+            }
+            if (digits == 0) return false;
+        }
+        return i == end;
+    }
+
+    private static boolean isValidIpv6(String s, int start, int end) {
+        if (end - start < 2) return false;
+        int i = start;
+        int groups = 0;
+        boolean seenDoubleColon = false;
+        if (s.charAt(i) == ':') {
+            if (s.charAt(i + 1) != ':') return false;
+            seenDoubleColon = true;
+            i += 2;
+            if (i == end) return true;
+            if (s.charAt(i) == ':') return false;
+        }
+        while (i < end) {
+            if (groups >= 8) return false;
+            final int groupStart = i;
+            while (i < end && isHexDigit(s.charAt(i))) i++;
+            final int hexLen = i - groupStart;
+            if (i < end && s.charAt(i) == '.') {
+                if (groups == 0 && !seenDoubleColon) return false;
+                if (!isValidIpv4(s, groupStart, end)) return false;
+                groups += 2;
+                i = end;
+                break;
+            }
+            if (hexLen == 0 || hexLen > 4) return false;
+            groups++;
+            if (i == end) break;
+            if (s.charAt(i) != ':') return false;
+            i++;
+            if (i == end) return false;
+            if (s.charAt(i) == ':') {
+                if (seenDoubleColon) return false;
+                seenDoubleColon = true;
+                i++;
+                if (i == end) break;
+                if (s.charAt(i) == ':') return false;
+            }
+        }
+        return seenDoubleColon ? (groups < 8) : (groups == 8);
+    }
+
     private static boolean isValidIpLiteral(String s, int start, int end) {
         if (start >= end) return false;
         final char first = s.charAt(start);
@@ -151,23 +218,25 @@ public final class UrlValidator {
         for (int i = start; i < end; i++) {
             if (s.charAt(i) == '%') {
                 if (i + 3 >= end || s.charAt(i + 1) != '2' || s.charAt(i + 2) != '5') return false;
-                for (int z = i + 3; z < end; z++) {
-                    if (!isUnreserved(s.charAt(z))) return false;
+                int z = i + 3;
+                while (z < end) {
+                    final char c = s.charAt(z);
+                    if (c == '%') {
+                        if (z + 2 >= end || !isHexDigit(s.charAt(z + 1)) || !isHexDigit(s.charAt(z + 2))) {
+                            return false;
+                        }
+                        z += 3;
+                    } else if (isUnreserved(c)) {
+                        z++;
+                    } else {
+                        return false;
+                    }
                 }
                 addrEnd = i;
                 break;
             }
         }
-        boolean hasColon = false;
-        for (int i = start; i < addrEnd; i++) {
-            final char c = s.charAt(i);
-            if (c == ':') {
-                hasColon = true;
-            } else if (!(isHexDigit(c) || c == '.')) {
-                return false;
-            }
-        }
-        return hasColon;
+        return isValidIpv6(s, start, addrEnd);
     }
 
     private static void validateHttpAuthority(String url, int colon, String schemeLower) {

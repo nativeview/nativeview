@@ -2,6 +2,7 @@
 // (`LinuxLinkingHost`, `QtFileOpenBridge`, and `nv_linking_linux_*` inbound IPC).
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <exception>
 #include <iostream>
@@ -190,6 +191,26 @@ int run_self_test(int& argc, char** argv) {
         {"https://[fe80::1%25]/ok", "empty_zone_id"},
         {"https://[fe80::1%en0]/ok", "unencoded_percent_zone_id"},
         {"https://[fe80::1%25en0!]/ok", "invalid_zone_id_char"},
+        {"https://[:]/ok", "single_colon_ipv6"},
+        {"https://[:::]/ok", "triple_colon_ipv6"},
+        {"https://[1::2::3]/ok", "double_compression_ipv6"},
+        {"https://[12345::1]/ok", "oversized_h16_ipv6"},
+        {"https://[1:2:3:4:5:6:7:8:9]/ok", "nine_groups_ipv6"},
+        {"https://[1:2:3:4:5:6:7:8::]/ok", "eight_groups_plus_double_colon"},
+        {"https://[::1:2:3:4:5:6:7:8]/ok", "double_colon_plus_eight_groups"},
+        {"https://[a:b]/ok", "too_few_groups_ipv6"},
+        {"https://[:1]/ok", "single_leading_colon_ipv6"},
+        {"https://[1:]/ok", "single_trailing_colon_ipv6"},
+        {"https://[.:.]/ok", "dot_colon_dot_ipv6"},
+        {"https://[192.0.2.128]/ok", "bare_ipv4_in_brackets"},
+        {"https://[::999.999.999.999]/ok", "ipv4_octet_overflow"},
+        {"https://[::01.2.3.4]/ok", "ipv4_leading_zero"},
+        {"https://[::ffff:dead.beef]/ok", "ipv4_non_decimal"},
+        {"https://[::ffff:192.0.2.128:1]/ok", "ipv4_not_trailing"},
+        {"https://[:%25en0]/ok", "invalid_ipv6_with_zone_id"},
+        {"https://[%25en0]/ok", "empty_ipv6_with_zone_id"},
+        {"https://[fe80::1%25en%2]/ok", "truncated_pct_zone_id"},
+        {"https://[fe80::1%25en%ZZ]/ok", "non_hex_pct_zone_id"},
         {"https://[v.abc]/ok", "ipvfuture_missing_version"},
         {"https://[v7.]/ok", "ipvfuture_missing_tail"},
         {"https://[vZ.abc]/ok", "ipvfuture_non_hex_version"},
@@ -200,10 +221,17 @@ int run_self_test(int& argc, char** argv) {
     }
     // Valid RFC 3986 IPv6 (+ RFC 6874 zone ID) and IPvFuture hosts pass outgoing validation.
     const std::string_view valid_ip_literals[] = {
+        "https://[::]/ok",
+        "https://[::1]/ok",
         "https://[::1]:443/ok",
         "https://[2001:db8::1]/ok",
+        "https://[2001:db8::]/ok",
+        "https://[::ffff:192.0.2.128]/ok",
+        "https://[1:2:3:4:5:6:192.0.2.128]/ok",
+        "https://[2001:db8:0:0:0:0:2:1]/ok",
         "https://[fe80::1%25en0]/ok",
         "https://[fe80::1%25en0]:8443/ok",
+        "https://[fe80::1%25Local%20Area]/ok",
         "https://[v7.fe80::a]/ok",
         "https://[V1f.fe80::a+b]/ok",
     };
@@ -347,6 +375,7 @@ int run_self_test(int& argc, char** argv) {
 }
 
 struct GuiBridgeState {
+  QCoreApplication* app = nullptr;
   WakeCounter wakes;
   LinuxLinkingHost host;
   QPointer<QPlainTextEdit> log_view;
@@ -369,10 +398,37 @@ struct GuiBridgeState {
     update_status();
   }
 
-  void log_safe(const std::string& line) noexcept {
+  void log_cstr_safe(const char* line) noexcept {
+    if (line == nullptr) return;
     try {
-      log(line);
+      if (log_view != nullptr) {
+        log_view->appendPlainText(QString::fromUtf8(line));
+      }
+      update_status();
     } catch (...) {
+    }
+  }
+
+  void log_safe_status(const char* op, int32_t code) noexcept {
+    char buf[256];
+    if (std::snprintf(buf, sizeof(buf), "%s -> status=%d", op ? op : "op", static_cast<int>(code)) >
+        0) {
+      log_cstr_safe(buf);
+    }
+  }
+
+  void log_safe_error(const char* op, const char* msg) noexcept {
+    char buf[256];
+    if (std::snprintf(buf, sizeof(buf), "%s -> error: %s", op ? op : "op", msg ? msg : "unknown") >
+        0) {
+      log_cstr_safe(buf);
+    }
+  }
+
+  void log_safe_unknown(const char* op) noexcept {
+    char buf[256];
+    if (std::snprintf(buf, sizeof(buf), "%s -> unknown error", op ? op : "op") > 0) {
+      log_cstr_safe(buf);
     }
   }
 };
@@ -383,35 +439,35 @@ void on_gui_ipc_url(void* ctx, const uint8_t* ptr, size_t len) noexcept {
     if (st == nullptr || ptr == nullptr || len == 0u) return;
     const auto alive = st->alive;
     if (alive == nullptr || !alive->load(std::memory_order_acquire)) return;
-    const std::string url(reinterpret_cast<const char*>(ptr), len);
-    const int32_t rc = st->host.deliver_incoming_url(url);
+    QCoreApplication* app = st->app;
+    if (app == nullptr) return;
+    const std::string copy(reinterpret_cast<const char*>(ptr), len);
+    const int32_t rc = st->host.deliver_incoming_url(copy);
     if (!alive->load(std::memory_order_acquire)) return;
-    QPointer<QPlainTextEdit> safe_log = st->log_view;
-    if (safe_log == nullptr) return;
     QMetaObject::invokeMethod(
-        safe_log.data(),
-        [st, alive, safe_log, url, rc]() noexcept {
+        app,
+        [alive, st, copy, rc]() noexcept {
           try {
-            if (alive == nullptr || !alive->load(std::memory_order_acquire) ||
-                safe_log == nullptr) {
+            if (alive == nullptr || !alive->load(std::memory_order_acquire)) {
               return;
             }
-            st->log("AF_UNIX IPC inbound -> " + url + " (status=" + std::to_string(rc) + ")");
+            st->log("AF_UNIX IPC inbound -> " + copy + " (status=" + std::to_string(rc) + ")");
           } catch (const nv::host::DirectError& err) {
-            std::cerr << "GUI IPC queued callback DirectError: status=" << err.code() << "\n";
+            std::fprintf(stderr, "GUI IPC queued callback DirectError: status=%d\n",
+                         static_cast<int>(err.code()));
           } catch (const std::exception& err) {
-            std::cerr << "GUI IPC queued callback exception: " << err.what() << "\n";
+            std::fprintf(stderr, "GUI IPC queued callback exception: %s\n", err.what());
           } catch (...) {
-            std::cerr << "GUI IPC queued callback unknown exception\n";
+            std::fprintf(stderr, "GUI IPC queued callback unknown exception\n");
           }
         },
         Qt::QueuedConnection);
   } catch (const nv::host::DirectError& err) {
-    std::cerr << "on_gui_ipc_url DirectError: status=" << err.code() << "\n";
+    std::fprintf(stderr, "on_gui_ipc_url DirectError: status=%d\n", static_cast<int>(err.code()));
   } catch (const std::exception& err) {
-    std::cerr << "on_gui_ipc_url exception: " << err.what() << "\n";
+    std::fprintf(stderr, "on_gui_ipc_url exception: %s\n", err.what());
   } catch (...) {
-    std::cerr << "on_gui_ipc_url unknown exception\n";
+    std::fprintf(stderr, "on_gui_ipc_url unknown exception\n");
   }
 }
 
@@ -420,6 +476,7 @@ int run_gui(int& argc, char** argv) {
     QApplication app(argc, argv);
 
     GuiBridgeState state{};
+    state.app = &app;
     state.channel = "nv-linking-qt-gui-" + std::to_string(static_cast<long>(::getpid()));
     state.host.set_event_sink(NvDirectEventSink{&state.wakes, &on_direct_event});
 
@@ -446,16 +503,6 @@ int run_gui(int& argc, char** argv) {
     state.log_view = new QPlainTextEdit(central);
     state.log_view->setReadOnly(true);
 
-    HookGuard ipc_guard(
-        nv_linking_linux_install_inbound_hook(state.channel.c_str(), &on_gui_ipc_url, &state),
-        state.alive);
-    state.ipc_bound = (ipc_guard.hook != nullptr);
-    state.update_status();
-    if (ipc_guard.hook == nullptr) {
-      state.log("WARNING: failed to bind AF_UNIX IPC channel '" + state.channel +
-                "' (another instance may own it or runtime dir unavailable)");
-    }
-
     auto* row = new QHBoxLayout();
     auto* can_btn = new QPushButton("Can Open", central);
     auto* open_btn = new QPushButton("Open URL", central);
@@ -478,11 +525,11 @@ int run_gui(int& argc, char** argv) {
         const bool can = state.host.canOpenUrl(kSurfaceA, input->text().toStdString());
         state.log(std::string("canOpenUrl -> ") + (can ? "true" : "false"));
       } catch (const nv::host::DirectError& err) {
-        state.log_safe("canOpenUrl -> status=" + std::to_string(err.code()));
+        state.log_safe_status("canOpenUrl", err.code());
       } catch (const std::exception& err) {
-        state.log_safe(std::string("canOpenUrl -> error: ") + err.what());
+        state.log_safe_error("canOpenUrl", err.what());
       } catch (...) {
-        state.log_safe("canOpenUrl -> unknown error");
+        state.log_safe_unknown("canOpenUrl");
       }
     });
     QObject::connect(open_btn, &QPushButton::clicked, &window, [&]() noexcept {
@@ -490,11 +537,11 @@ int run_gui(int& argc, char** argv) {
         state.host.openUrl(kSurfaceA, input->text().toStdString());
         state.log("openUrl -> OK");
       } catch (const nv::host::DirectError& err) {
-        state.log_safe("openUrl -> status=" + std::to_string(err.code()));
+        state.log_safe_status("openUrl", err.code());
       } catch (const std::exception& err) {
-        state.log_safe(std::string("openUrl -> error: ") + err.what());
+        state.log_safe_error("openUrl", err.what());
       } catch (...) {
-        state.log_safe("openUrl -> unknown error");
+        state.log_safe_unknown("openUrl");
       }
     });
     QObject::connect(qt_ev_btn, &QPushButton::clicked, &window, [&]() noexcept {
@@ -503,11 +550,11 @@ int run_gui(int& argc, char** argv) {
         QCoreApplication::sendEvent(&app, &ev);
         state.log("Dispatched QFileOpenEvent -> " + input->text().toStdString());
       } catch (const nv::host::DirectError& err) {
-        state.log_safe("QFileOpenEvent -> status=" + std::to_string(err.code()));
+        state.log_safe_status("QFileOpenEvent", err.code());
       } catch (const std::exception& err) {
-        state.log_safe(std::string("QFileOpenEvent -> error: ") + err.what());
+        state.log_safe_error("QFileOpenEvent", err.what());
       } catch (...) {
-        state.log_safe("QFileOpenEvent -> unknown error");
+        state.log_safe_unknown("QFileOpenEvent");
       }
     });
     QObject::connect(ipc_btn, &QPushButton::clicked, &window, [&]() noexcept {
@@ -517,11 +564,11 @@ int run_gui(int& argc, char** argv) {
             state.channel.c_str(), reinterpret_cast<const uint8_t*>(url.data()), url.size());
         state.log("forward_url -> status=" + std::to_string(rc));
       } catch (const nv::host::DirectError& err) {
-        state.log_safe("forward_url -> status=" + std::to_string(err.code()));
+        state.log_safe_status("forward_url", err.code());
       } catch (const std::exception& err) {
-        state.log_safe(std::string("forward_url -> error: ") + err.what());
+        state.log_safe_error("forward_url", err.what());
       } catch (...) {
-        state.log_safe("forward_url -> unknown error");
+        state.log_safe_unknown("forward_url");
       }
     });
     QObject::connect(drain_btn, &QPushButton::clicked, &window, [&]() noexcept {
@@ -529,11 +576,11 @@ int run_gui(int& argc, char** argv) {
         const auto next = state.host.takePendingUrl(kSurfaceA);
         state.log("takePendingUrl -> " + (next.has_value() ? *next : "(empty)"));
       } catch (const nv::host::DirectError& err) {
-        state.log_safe("takePendingUrl -> status=" + std::to_string(err.code()));
+        state.log_safe_status("takePendingUrl", err.code());
       } catch (const std::exception& err) {
-        state.log_safe(std::string("takePendingUrl -> error: ") + err.what());
+        state.log_safe_error("takePendingUrl", err.what());
       } catch (...) {
-        state.log_safe("takePendingUrl -> unknown error");
+        state.log_safe_unknown("takePendingUrl");
       }
     });
     QObject::connect(probe_btn, &QPushButton::clicked, &window, [&]() noexcept {
@@ -542,18 +589,28 @@ int run_gui(int& argc, char** argv) {
           (void)state.host.canOpenUrl(kSurfaceA, "javascript:alert(1)");
           state.log("probe(canOpenUrl javascript:) -> UNEXPECTED OK");
         } catch (const nv::host::DirectError& err) {
-          state.log("probe(canOpenUrl javascript:) -> status=" + std::to_string(err.code()));
+          state.log_safe_status("probe(canOpenUrl javascript:)", err.code());
         }
         const int32_t rc = state.host.deliver_incoming_url("not a valid url");
         state.log("probe(incoming syntax) -> status=" + std::to_string(rc));
       } catch (const nv::host::DirectError& err) {
-        state.log_safe("probe -> status=" + std::to_string(err.code()));
+        state.log_safe_status("probe", err.code());
       } catch (const std::exception& err) {
-        state.log_safe(std::string("probe -> error: ") + err.what());
+        state.log_safe_error("probe", err.what());
       } catch (...) {
-        state.log_safe("probe -> unknown error");
+        state.log_safe_unknown("probe");
       }
     });
+
+    HookGuard ipc_guard(
+        nv_linking_linux_install_inbound_hook(state.channel.c_str(), &on_gui_ipc_url, &state),
+        state.alive);
+    state.ipc_bound = (ipc_guard.hook != nullptr);
+    state.update_status();
+    if (ipc_guard.hook == nullptr) {
+      state.log("WARNING: failed to bind AF_UNIX IPC channel '" + state.channel +
+                "' (another instance may own it or runtime dir unavailable)");
+    }
 
     window.show();
     const int rc = app.exec();

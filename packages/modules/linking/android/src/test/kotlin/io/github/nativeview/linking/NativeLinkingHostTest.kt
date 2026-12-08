@@ -101,12 +101,18 @@ class NativeLinkingHostTest {
         assertEquals("https://nativeview.dev/docs", UrlValidator.validateOutgoingUrl("https://nativeview.dev/docs", true))
         assertEquals("https://example.com/?q=a\\b", UrlValidator.validateOutgoingUrl("https://example.com/?q=a\\b", true))
         assertEquals("https://example.com/a|b", UrlValidator.validateOutgoingUrl("https://example.com/a|b", true))
+        assertEquals("https://[::]/ok", UrlValidator.validateOutgoingUrl("https://[::]/ok", true))
         assertEquals("https://[::1]:443/ok", UrlValidator.validateOutgoingUrl("https://[::1]:443/ok", true))
         assertEquals("https://[::1]:8080/ok", UrlValidator.validateOutgoingUrl("https://[::1]:8080/ok", true))
         assertEquals("https://[::1]/ok", UrlValidator.validateOutgoingUrl("https://[::1]/ok", true))
         assertEquals("https://[2001:db8::1]/ok", UrlValidator.validateOutgoingUrl("https://[2001:db8::1]/ok", true))
+        assertEquals("https://[2001:db8::]/ok", UrlValidator.validateOutgoingUrl("https://[2001:db8::]/ok", true))
+        assertEquals("https://[::ffff:192.0.2.128]/ok", UrlValidator.validateOutgoingUrl("https://[::ffff:192.0.2.128]/ok", true))
+        assertEquals("https://[1:2:3:4:5:6:192.0.2.128]/ok", UrlValidator.validateOutgoingUrl("https://[1:2:3:4:5:6:192.0.2.128]/ok", true))
+        assertEquals("https://[2001:db8:0:0:0:0:2:1]/ok", UrlValidator.validateOutgoingUrl("https://[2001:db8:0:0:0:0:2:1]/ok", true))
         assertEquals("https://[fe80::1%25en0]/ok", UrlValidator.validateOutgoingUrl("https://[fe80::1%25en0]/ok", true))
         assertEquals("https://[fe80::1%25en0]:8443/ok", UrlValidator.validateOutgoingUrl("https://[fe80::1%25en0]:8443/ok", true))
+        assertEquals("https://[fe80::1%25Local%20Area]/ok", UrlValidator.validateOutgoingUrl("https://[fe80::1%25Local%20Area]/ok", true))
         assertEquals("https://[v7.fe80::a]/ok", UrlValidator.validateOutgoingUrl("https://[v7.fe80::a]/ok", true))
         assertEquals("https://[V1f.fe80::a+b]/ok", UrlValidator.validateOutgoingUrl("https://[V1f.fe80::a+b]/ok", true))
         assertEquals("https://user:pass@example.com:8443/ok", UrlValidator.validateOutgoingUrl("https://user:pass@example.com:8443/ok", true))
@@ -125,9 +131,29 @@ class NativeLinkingHostTest {
             "https://[foo]/ok",
             "https://[not-an-ipv6]/ok",
             "https://[deadbeef]/ok",
+            "https://[:]/ok",
+            "https://[:::]/ok",
+            "https://[1::2::3]/ok",
+            "https://[12345::1]/ok",
+            "https://[1:2:3:4:5:6:7:8:9]/ok",
+            "https://[1:2:3:4:5:6:7:8::]/ok",
+            "https://[::1:2:3:4:5:6:7:8]/ok",
+            "https://[a:b]/ok",
+            "https://[:1]/ok",
+            "https://[1:]/ok",
+            "https://[.:.]/ok",
+            "https://[192.0.2.128]/ok",
+            "https://[::999.999.999.999]/ok",
+            "https://[::01.2.3.4]/ok",
+            "https://[::ffff:dead.beef]/ok",
+            "https://[::ffff:192.0.2.128:1]/ok",
+            "https://[:%25en0]/ok",
+            "https://[%25en0]/ok",
             "https://[fe80::1%25]/ok",
             "https://[fe80::1%en0]/ok",
             "https://[fe80::1%25en0!]/ok",
+            "https://[fe80::1%25en%2]/ok",
+            "https://[fe80::1%25en%ZZ]/ok",
             "https://[v.abc]/ok",
             "https://[v7.]/ok",
             "https://[vZ.abc]/ok",
