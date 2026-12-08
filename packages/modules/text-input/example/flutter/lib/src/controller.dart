@@ -4,6 +4,7 @@
 library;
 
 import 'dart:convert' show utf8;
+import 'dart:ffi' as ffi;
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -247,6 +248,31 @@ final class ShowcaseCanvasController extends ChangeNotifier implements NvCanvasC
   }
 
   @override
+  RuntimeSession get session =>
+      throw UnimplementedError('ShowcaseCanvasController runs without a native RuntimeSession');
+
+  @override
+  ValueChanged<RuntimeEvent>? onEvent;
+
+  @override
+  ValueChanged<RuntimeEvent>? onAppEvent;
+
+  @override
+  Exception? lastError;
+
+  @override
+  int get lastTickDemand => nvTickDemandIdle;
+
+  @override
+  bool get hasDeferredTickTimer => false;
+
+  @override
+  double get lastFrameDelta => 0;
+
+  @override
+  int get frameCount => _frameId;
+
+  @override
   bool get isDisposed => _disposed;
 
   @override
@@ -274,12 +300,42 @@ final class ShowcaseCanvasController extends ChangeNotifier implements NvCanvasC
   NvSceneResources get resources => _resources;
 
   @override
-  T withTree<T>(T Function(NvSceneTree tree) read) => read(NvSceneTree(_scene));
+  void attachApp(ffi.DynamicLibrary app, {String symbol = 'nv_get_interface'}) {}
+
+  @override
+  void detachApp() {}
+
+  @override
+  void pair(String uri, {String token = ''}) {}
+
+  @override
+  void unpair() {}
+
+  @override
+  void submitFrame(Uint8List nv02) {}
+
+  @override
+  bool setProps(Map<String, Object?> props) => false;
+
+  @override
+  void restoreState(Uint8List state) {}
+
+  @override
+  bool applyHotPatch(Uint8List patch) => false;
+
+  @override
+  void sendCommand(String name, [Map<String, Object?> args = const <String, Object?>{}]) {}
+
+  @override
+  T withTree<T>(T Function(NvSceneTree tree) read) => read(NvSceneTree(_scene, resources: _resources));
 
   @override
   void dispatch(List<RuntimeEvent> events) {
+    if (_disposed || events.isEmpty) return;
     var changed = false;
+    final listener = onEvent;
     for (final ev in events) {
+      listener?.call(ev);
       if (ev.table != TextInputTable.key || ev.nodeId != kShowcaseInputNodeId) continue;
       if (ev.event == TextInputTable.eventChange) {
         state.changeCount++;
@@ -298,10 +354,33 @@ final class ShowcaseCanvasController extends ChangeNotifier implements NvCanvasC
   }
 
   @override
+  int dispatchPointer(RuntimeEvent sample) {
+    if (_disposed) return 0;
+    onEvent?.call(sample);
+    return 0;
+  }
+
+  @override
+  bool dispatchWheel(int nodeId, Offset delta, {int timestampUs = 0}) => false;
+
+  @override
+  void applyTickDemand(int demand, int nextTickMs) {}
+
+  @override
+  void scheduleTick() {}
+
+  @override
+  MemoryTrimReport? notifyMemoryPressure(NvMemoryPressureLevel level) => null;
+
+  /// Pure-Dart showcase controller has no native runtime session for leaf measurers.
+  bool syncOverlayLeafMeasurers(Iterable<NvTableOverlay<NvOverlayNodeSnapshot>>? overlays) => false;
+
+  @override
   bool tick([double dtSeconds = 0]) => false;
 
   @override
   void reportFocus(int nodeId, {required bool focused}) {
+    if (_disposed) return;
     if (focused) {
       _focused.value = nodeId;
     } else if (_focused.value == nodeId) {
@@ -311,7 +390,7 @@ final class ShowcaseCanvasController extends ChangeNotifier implements NvCanvasC
 
   @override
   void setViewport(Size size, double devicePixelRatio) {
-    if (size.width > 0 && size.height > 0 && size != _viewport) {
+    if (!_disposed && size.width > 0 && size.height > 0 && size != _viewport) {
       _viewport = size;
       _rebuildScene(spansDirty: false);
     }
@@ -353,15 +432,30 @@ final class ShowcaseCanvasController extends ChangeNotifier implements NvCanvasC
       false;
 
   @override
+  bool traverseFocus({
+    required bool reverse,
+    int flags = nvFocusTraverseNoWrap | nvFocusTraverseScrollIntoView,
+  }) {
+    if (_disposed) return false;
+    if (_focused.value == 0) {
+      _focused.value = kShowcaseInputNodeId;
+      return true;
+    }
+    if ((flags & nvFocusTraverseNoWrap) != 0) {
+      _focused.value = 0;
+      return false;
+    }
+    _focused.value = kShowcaseInputNodeId;
+    return true;
+  }
+
+  @override
   void dispose() {
     _disposed = true;
     _closeTarget.dispose();
     _focused.dispose();
     super.dispose();
   }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 int _rgba(int r, int g, int b, [int a = 255]) =>

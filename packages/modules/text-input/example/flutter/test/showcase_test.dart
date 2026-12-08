@@ -1,7 +1,7 @@
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_text_input_flutter/nativeview_text_input_flutter.dart';
@@ -31,13 +31,19 @@ Future<Uint8List> _rasterizeTablePainter(TextInputShowcaseState state, int width
   final painter = NvScenePainter(
     tablePainters: <NvTablePainter>[NvTextInputTablePainter()],
   );
-  painter.paint(canvas, NvSceneTree(scene), Offset.zero, resources: resources);
-  final picture = recorder.endRecording();
-  final image = await picture.toImage(width, height);
-  final byteData = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
-  image.dispose();
-  picture.dispose();
-  return byteData!.buffer.asUint8List();
+  ui.Picture? picture;
+  ui.Image? image;
+  try {
+    painter.paint(canvas, NvSceneTree(scene, resources: resources), Offset.zero, resources: resources);
+    picture = recorder.endRecording();
+    image = await picture.toImage(width, height);
+    final byteData = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+    return byteData!.buffer.asUint8List();
+  } finally {
+    image?.dispose();
+    picture?.dispose();
+    painter.dispose();
+  }
 }
 
 bool _hasStyledSpanColorPixel(Uint8List rgba) {
@@ -131,5 +137,55 @@ void main() {
       ..enableSpans = true;
     final passwordRgba = await _rasterizeTablePainter(passwordState, 460, 48);
     expect(_hasStyledSpanColorPixel(passwordRgba), isFalse);
+  });
+
+  test('ShowcaseCanvasController implements NvCanvasController contract cleanly', () {
+    final state = TextInputShowcaseState()..applyPreset(FieldPreset.styledSpans);
+    final controller = ShowcaseCanvasController(state);
+    addTearDown(controller.dispose);
+
+    // withTree must expose the controller's NvSceneResources instance.
+    expect(controller.withTree((tree) => identical(tree.resources, controller.resources)), isTrue);
+
+    // Tab focus traversal: enters the input node, then yields at boundary when NO_WRAP is set.
+    expect(controller.focusedNodeId, 0);
+    expect(controller.traverseFocus(reverse: false), isTrue);
+    expect(controller.focusedNodeId, kShowcaseInputNodeId);
+    expect(controller.traverseFocus(reverse: false), isFalse);
+    expect(controller.focusedNodeId, 0);
+
+    // Wrapping traversal stays on the showcase input node.
+    expect(controller.traverseFocus(reverse: true, flags: 0), isTrue);
+    expect(controller.focusedNodeId, kShowcaseInputNodeId);
+    expect(controller.traverseFocus(reverse: true, flags: 0), isTrue);
+    expect(controller.focusedNodeId, kShowcaseInputNodeId);
+
+    // Scheduling, pointer/wheel routing, and overlay leaf-measurer sync must never throw.
+    expect(() => controller.scheduleTick(), returnsNormally);
+    expect(
+      controller.dispatchPointer(RuntimeEvent.pointerRaw(NvInteractionEvent.pointerDown, 10, 10, pointerId: 1)),
+      0,
+    );
+    expect(controller.dispatchWheel(kShowcaseInputNodeId, const Offset(0, 24)), isFalse);
+    const overlays = <NvTableOverlay<NvOverlayNodeSnapshot>>[NvTextInputFlutterOverlay()];
+    expect(controller.syncOverlayLeafMeasurers(overlays), isFalse);
+    final NvCanvasController asBase = controller;
+    expect(asBase.syncOverlayLeafMeasurers(overlays), isFalse);
+  });
+
+  testWidgets('live Tab traversal on mounted showcase never throws NoSuchMethodError', (tester) async {
+    await tester.pumpWidget(const TextInputShowcaseApp());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(EditableText));
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
   });
 }

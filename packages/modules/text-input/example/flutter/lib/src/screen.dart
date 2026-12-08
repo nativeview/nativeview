@@ -22,6 +22,10 @@ final class _TextInputShowcaseScreenState extends State<TextInputShowcaseScreen>
   late final ShowcaseCanvasController _controller;
   final NvTextInputTablePainter _overlayFallbackPainter = NvTextInputTablePainter();
   final NvTextInputTablePainter _previewPainter = NvTextInputTablePainter();
+  late final NvScenePainter _previewScenePainter = NvScenePainter(
+    tablePainters: <NvTablePainter>[_previewPainter],
+    ownsTablePainters: false,
+  );
 
   @override
   void initState() {
@@ -36,6 +40,8 @@ final class _TextInputShowcaseScreenState extends State<TextInputShowcaseScreen>
 
   @override
   void dispose() {
+    _previewScenePainter.dispose();
+    _previewPainter.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -138,7 +144,7 @@ final class _TextInputShowcaseScreenState extends State<TextInputShowcaseScreen>
               child: CustomPaint(
                 painter: _PreviewScenePainter(
                   controller: _controller,
-                  tablePainter: _previewPainter,
+                  scenePainter: _previewScenePainter,
                 ),
               ),
             ),
@@ -166,22 +172,21 @@ final class _TextInputShowcaseScreenState extends State<TextInputShowcaseScreen>
 final class _PreviewScenePainter extends CustomPainter {
   _PreviewScenePainter({
     required this.controller,
-    required this.tablePainter,
+    required this.scenePainter,
   }) : super(repaint: controller);
 
   final ShowcaseCanvasController controller;
-  final NvTextInputTablePainter tablePainter;
+  final NvScenePainter scenePainter;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final painter = NvScenePainter(
-      tablePainters: <NvTablePainter>[tablePainter],
-    );
     controller.withTree(
-      (tree) => painter.paint(canvas, tree, Offset.zero, resources: controller.resources),
+      (tree) => scenePainter.paint(canvas, tree, Offset.zero, resources: controller.resources),
     );
   }
 
   @override
-  bool shouldRepaint(covariant _PreviewScenePainter oldDelegate) => true;
+  bool shouldRepaint(covariant _PreviewScenePainter oldDelegate) =>
+      !identical(oldDelegate.controller, controller) ||
+      !identical(oldDelegate.scenePainter, scenePainter);
 }

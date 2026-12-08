@@ -114,13 +114,98 @@ fn web_text_input_showcase_switches_tags_hints_masking_spans_and_events_live() {
     let html_area: web_sys::HtmlTextAreaElement = area_el.dyn_into().expect("HtmlTextAreaElement");
     assert!(html_area.value().contains("Zero-VDOM NodeStore"));
 
-    // 6. StyledSpans preset returns to `<input>` and renders styled span backdrop markup.
+    // 6. StyledSpans preset returns to `<input>` and mounts live styled-span backdrop DOM.
     click_test_id(&container, FieldPreset::StyledSpans.test_id());
     handle.flush();
-    let html = handle.render_html();
+    let spans_el = container
+        .query_selector("[data-testid='showcase-input']")
+        .expect("query styled-spans input")
+        .expect("styled-spans showcase-input");
+    assert_eq!(
+        spans_el.tag_name(),
+        "INPUT",
+        "expected StyledSpans to switch back from <textarea> to <input>"
+    );
+    assert_eq!(spans_el.get_attribute("data-nv-spans").as_deref(), Some("1"));
+    assert_eq!(
+        spans_el.get_attribute("data-nv-spans-live").as_deref(),
+        Some("1")
+    );
+    let backdrop = container
+        .query_selector("[data-nv-spans-backdrop='1']")
+        .expect("query spans backdrop")
+        .expect("live [data-nv-spans-backdrop='1'] element");
+    let span_nodes = backdrop
+        .query_selector_all("span")
+        .expect("query backdrop spans");
     assert!(
-        html.contains("nv.text_input") && html.contains("@urgent"),
-        "expected StyledSpans content in rendered HTML"
+        span_nodes.length() >= 4,
+        "expected >= 4 styled <span> elements in backdrop, got {}",
+        span_nodes.length()
+    );
+    let mut has_bold = false;
+    let mut has_line_through = false;
+    let mut has_color = false;
+    for i in 0..span_nodes.length() {
+        let span_el: web_sys::Element = span_nodes
+            .item(i)
+            .expect("span item")
+            .dyn_into()
+            .expect("span Element");
+        let style = span_el.get_attribute("style").unwrap_or_default();
+        if style.contains("font-weight:700") {
+            has_bold = true;
+        }
+        if style.contains("line-through") {
+            has_line_through = true;
+        }
+        if style.contains("color:rgb(") {
+            has_color = true;
+        }
+    }
+    assert!(has_bold, "expected a bold (font-weight:700) styled <span> in backdrop");
+    assert!(
+        has_line_through,
+        "expected a strikethrough (line-through) styled <span> in backdrop"
+    );
+    assert!(
+        has_color,
+        "expected colored (color:rgb(...)) styled <span> elements in backdrop"
+    );
+    let backdrop_text = backdrop.text_content().unwrap_or_default();
+    assert!(
+        backdrop_text.contains("nv.text_input") && backdrop_text.contains("@urgent"),
+        "expected StyledSpans content in live backdrop, got {backdrop_text:?}"
+    );
+
+    // 7. Toggling Password/Secure while Spans stays enabled suppresses spans and removes backdrop.
+    click_test_id(&container, "toggle-secure");
+    handle.flush();
+    let secure_spans_el = container
+        .query_selector("[data-testid='showcase-input']")
+        .expect("query secure input with spans enabled")
+        .expect("secure showcase-input");
+    assert_eq!(secure_spans_el.tag_name(), "INPUT");
+    assert_eq!(
+        secure_spans_el.get_attribute("type").as_deref(),
+        Some("password")
+    );
+    assert_eq!(
+        secure_spans_el.get_attribute("data-nv-spans"),
+        None,
+        "password mode must clear data-nv-spans even when spans are enabled"
+    );
+    assert_eq!(
+        secure_spans_el.get_attribute("data-nv-spans-live"),
+        None,
+        "password mode must remove data-nv-spans-live"
+    );
+    assert!(
+        container
+            .query_selector("[data-nv-spans-backdrop='1']")
+            .expect("query backdrop after password toggle")
+            .is_none(),
+        "password mode must remove [data-nv-spans-backdrop='1']"
     );
 
     drop(handle);
