@@ -52,6 +52,10 @@ fn to_sk_color(c: Rgba) -> Color {
     Color::from_argb(c.a(), c.r(), c.g(), c.b())
 }
 
+/// Maximum number of checkerboard tiles drawn per swatch to avoid pathological CPU loops on
+/// huge surfaces.
+const MAX_CHECKER_TILES: f32 = 1024.0;
+
 /// Paints an alternating checkerboard grid clipped to `rect` (`zero heap allocations`).
 fn draw_checkerboard(
     canvas: &skia_safe::Canvas,
@@ -61,7 +65,12 @@ fn draw_checkerboard(
     light: Rgba,
     dark: Rgba,
 ) {
-    let tile = tile.max(2.0);
+    let w = rect.width().max(0.0);
+    let h = rect.height().max(0.0);
+    let mut tile = tile.max(2.0);
+    if w > 0.0 && h > 0.0 && (w / tile).ceil() * (h / tile).ceil() > MAX_CHECKER_TILES {
+        tile = tile.max(((w * h) / MAX_CHECKER_TILES).sqrt().ceil());
+    }
     let mut paint = Paint::default();
     paint.set_anti_alias(false);
     paint.set_style(PaintStyle::Fill);
@@ -74,8 +83,8 @@ fn draw_checkerboard(
     canvas.draw_rect(rect, &paint);
 
     paint.set_color(to_sk_color(dark));
-    let cols = ((rect.width() / tile).ceil() as i32).max(0);
-    let rows = ((rect.height() / tile).ceil() as i32).max(0);
+    let cols = ((w / tile).ceil() as i32).max(0);
+    let rows = ((h / tile).ceil() as i32).max(0);
     for r in 0..rows {
         let y = rect.top + (r as f32) * tile;
         for c in 0..cols {

@@ -260,7 +260,7 @@ impl WebBackend {
         // Sync deferred `<a>` `tabindex` ONCE after Step 4 so plugin-written `href` is present.
         for id in deferred_anchors {
             if let Some(el) = self.live_elements.get(&id).cloned() && let Some(inter) = store.try_row::<Interaction>(id) {
-                self.sync_element_tabindex(id, &el, "a", inter);
+                self.sync_element_tabindex(store, id, &el, "a", inter);
             }
         }
         // A retagged element is a fresh element: imperative plugin state must be re-applied.

@@ -86,6 +86,7 @@ fn color_picker_web_renders_native_input_type_color_and_preserves_composite_chil
     assert!(!ssr.html.contains("style=\""));
     assert!(ssr.style_css.contains("--nv-color-picker-tint:#10b981;"), "{}", ssr.style_css);
     assert!(ssr.style_css.contains("accent-color:var(--nv-color-picker-tint);"), "{}", ssr.style_css);
+    assert!(ssr.style_css.contains("border-color:var(--nv-color-picker-tint);"), "{}", ssr.style_css);
 }
 
 #[test]
@@ -99,6 +100,13 @@ fn color_picker_web_tracks_live_commits_alpha_parsing_and_compact_hydration() {
         Some(Rgba::rgb(0x12, 0x34, 0x56))
     );
     assert_eq!(parse_dom_color_change("invalid", 0xFF, false), None);
+
+    // Input snapback skips mid-drag snapback strictly for enabled on_commit-only pickers.
+    assert!(!should_snap_color_input(false, true, false));
+    assert!(should_snap_color_input(true, false, false));
+    assert!(should_snap_color_input(true, true, false));
+    assert!(should_snap_color_input(false, false, false));
+    assert!(should_snap_color_input(false, true, true));
 
     let mut store = NodeStore::new();
     let mut tx = store.tx();

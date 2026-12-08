@@ -56,8 +56,22 @@ fn luma(c: Rgba) -> u32 {
 }
 
 #[inline]
-fn contrasting_text_on(bg: Rgba) -> Rgba {
-    if luma(bg) >= 150 {
+fn composite_over(fg: Rgba, bg: Rgba) -> Rgba {
+    let a = u32::from(fg.a());
+    if a == 255 {
+        return fg;
+    }
+    let inv = 255 - a;
+    let r = ((u32::from(fg.r()) * a + u32::from(bg.r()) * inv) / 255) as u8;
+    let g = ((u32::from(fg.g()) * a + u32::from(bg.g()) * inv) / 255) as u8;
+    let b = ((u32::from(fg.b()) * a + u32::from(bg.b()) * inv) / 255) as u8;
+    Rgba::rgb(r, g, b)
+}
+
+#[inline]
+fn contrasting_text_on(bg: Rgba, surface: Rgba) -> Rgba {
+    let effective = composite_over(bg, surface);
+    if luma(effective) >= 150 {
         Rgba::rgb(0x0F, 0x17, 0x2A)
     } else {
         Rgba::WHITE
@@ -116,6 +130,12 @@ pub fn dispatch_pointer_click(
     let Some(idx) = hit_test_segment(store, node, local_x, width, is_rtl) else {
         return false;
     };
+    let cur = store
+        .try_row::<SegmentedControl>(node)
+        .and_then(|r| (r.selected_index() >= 0).then_some(r.selected_index() as usize));
+    if cur == Some(idx) {
+        return false;
+    }
     out.push_segmented_control_change(surface, node, timestamp, Some(idx));
     true
 }
@@ -403,9 +423,10 @@ impl SkiaTableSystem for SegmentedControlSkiaSystem {
                     let vis_i = visual_slot(i);
                     let sx = inset + seg_w * (vis_i as f32);
                     let is_selected = selected_idx == Some(i);
+                    let track_surface = segmented_control_track_color(is_dark);
                     let mut fg = if is_selected {
                         match tint {
-                            Some(t) => contrasting_text_on(t),
+                            Some(t) => contrasting_text_on(t, track_surface),
                             None => base_text_color,
                         }
                     } else {

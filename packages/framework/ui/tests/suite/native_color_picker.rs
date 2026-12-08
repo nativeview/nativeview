@@ -69,13 +69,31 @@ fn native_color_picker_handles_events_alpha_keys_disabled_web_and_skia() {
 
         let bare = NativeColorPicker::builder().test_id("bare-cp").build();
 
+        let commit_only = NativeColorPicker::builder()
+            .test_id("commit-only-cp")
+            .value(ColorRgba::rgb(0x11, 0x22, 0x33))
+            .on_commit(move |_c: ColorRgba| {})
+            .build();
+
+        let change_only = NativeColorPicker::builder()
+            .test_id("change-only-cp")
+            .value(ColorRgba::rgb(0x44, 0x55, 0x66))
+            .on_change(move |_c: ColorRgba| {})
+            .build();
+
         let toggle_dis = nativeview_view::Node::new()
             .test_id("toggle-dis")
             .on_press(move |_| disabled.set(!disabled.peek()));
 
         ThemeProvider::builder()
             .theme(Theme::LIGHT)
-            .children(AnyView::new((wrapped, bare, toggle_dis)))
+            .children(AnyView::new((
+                wrapped,
+                bare,
+                commit_only,
+                change_only,
+                toggle_dis,
+            )))
             .build()
     }
 
@@ -89,6 +107,8 @@ fn native_color_picker_handles_events_alpha_keys_disabled_web_and_skia() {
     });
     let cp_id = h.find("native-cp");
     let bare_id = h.find("bare-cp");
+    let commit_only_id = h.find("commit-only-cp");
+    let change_only_id = h.find("change-only-cp");
 
     {
         let store = h.surface.store();
@@ -123,23 +143,51 @@ fn native_color_picker_handles_events_alpha_keys_disabled_web_and_skia() {
         let bare_row = store.try_row::<ColorPickerTable>(bare_id).expect("bare cp");
         assert_eq!(bare_row.value(), Rgba::BLACK);
         assert!(!bare_row.listeners().contains(ColorPickerEvent::Change));
+        assert!(!bare_row.listeners().contains(ColorPickerEvent::Commit));
+
+        // on_commit-only picker attaches Commit WITHOUT Change so Web doesn't snap back on input.
+        let co_row = store
+            .try_row::<ColorPickerTable>(commit_only_id)
+            .expect("commit-only cp");
+        assert!(!co_row.listeners().contains(ColorPickerEvent::Change));
+        assert!(co_row.listeners().contains(ColorPickerEvent::Commit));
+
+        // on_change-only picker attaches both Change and Commit so Commit-only hosts still notify on_change.
+        let cho_row = store
+            .try_row::<ColorPickerTable>(change_only_id)
+            .expect("change-only cp");
+        assert!(cho_row.listeners().contains(ColorPickerEvent::Change));
+        assert!(cho_row.listeners().contains(ColorPickerEvent::Commit));
     }
 
-    // Change & Commit normalize alpha to 0xFF when supports_alpha is false.
-    let mut evs = EventBatchBuf::new();
-    evs.push_color_picker_change(
+    // Identical Change(c) + Commit(c) fires on_change ONCE and on_commit ONCE (no duplicate on_change).
+    let mut same_pair = EventBatchBuf::new();
+    same_pair.push_color_picker_change(
         SurfaceId::ROOT,
         cp_id,
         TimestampUs(10),
         Rgba::new(0x10, 0xB9, 0x81, 0x80),
     );
-    evs.push_color_picker_commit(
+    same_pair.push_color_picker_commit(
+        SurfaceId::ROOT,
+        cp_id,
+        TimestampUs(11),
+        Rgba::new(0x10, 0xB9, 0x81, 0x80),
+    );
+    let _ = h.dispatch_events(same_pair.as_validated());
+    h.render();
+    assert_eq!(*change_log.borrow(), vec![ColorRgba::rgb(0x10, 0xB9, 0x81)]);
+    assert_eq!(*commit_log.borrow(), vec![ColorRgba::rgb(0x10, 0xB9, 0x81)]);
+
+    // Distinct Commit(c2) fires both on_change and on_commit with normalized alpha.
+    let mut distinct_commit = EventBatchBuf::new();
+    distinct_commit.push_color_picker_commit(
         SurfaceId::ROOT,
         cp_id,
         TimestampUs(20),
         Rgba::new(0x20, 0xC0, 0x30, 0x40),
     );
-    let _ = h.dispatch_events(evs.as_validated());
+    let _ = h.dispatch_events(distinct_commit.as_validated());
     h.render();
     assert_eq!(
         *change_log.borrow(),
@@ -148,7 +196,13 @@ fn native_color_picker_handles_events_alpha_keys_disabled_web_and_skia() {
             ColorRgba::rgb(0x20, 0xC0, 0x30),
         ]
     );
-    assert_eq!(*commit_log.borrow(), vec![ColorRgba::rgb(0x20, 0xC0, 0x30)]);
+    assert_eq!(
+        *commit_log.borrow(),
+        vec![
+            ColorRgba::rgb(0x10, 0xB9, 0x81),
+            ColorRgba::rgb(0x20, 0xC0, 0x30),
+        ]
+    );
 
     // Keyboard arrow nudge emits both Change and Commit.
     let before = h
@@ -166,7 +220,7 @@ fn native_color_picker_handles_events_alpha_keys_disabled_web_and_skia() {
         .value();
     assert_ne!(before, after);
     assert_eq!(after.a(), 0xFF);
-    assert_eq!(commit_log.borrow().len(), 2);
+    assert_eq!(commit_log.borrow().len(), 3);
 
     // Web SSR verification.
     let mut web = WebBackend::new();

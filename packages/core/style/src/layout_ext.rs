@@ -373,6 +373,16 @@ impl TypedStyle {
         self
     }
 
+    /// Returns the explicit layout writing direction set on this style, if any.
+    #[inline]
+    pub fn direction_value(&self) -> Option<LayoutDirection> {
+        if self.layout_ext_mask.contains(E_DIRECTION) {
+            self.layout_ext.as_deref().and_then(|e| e.direction)
+        } else {
+            None
+        }
+    }
+
     /// Shorthand for `direction(LayoutDirection::Rtl)`.
     #[inline]
     pub fn rtl(self) -> Self {

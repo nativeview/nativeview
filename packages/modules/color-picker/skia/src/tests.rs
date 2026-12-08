@@ -129,6 +129,22 @@ fn color_picker_skia_paints_swatch_checkerboard_hex_disabled_zero_alloc_and_disp
     let dark_frame = buf.get_rgb(2, 16).expect("dark frame");
     assert!(dark_frame.0 < 80, "dark color scheme paints dark surface frame: {dark_frame:?}");
 
+    // Huge translucent swatch scales checkerboard tile size to stay bounded and 0-alloc.
+    let huge_target = PluginCanvas::new(surf.canvas(), 4000.0, 4000.0, Rgba::BLACK);
+    let (drew_huge, huge_allocs) = nativeview_test_support::count_allocs(|| {
+        draw_checkerboard(
+            huge_target.canvas(),
+            Rect::from_xywh(0.0, 0.0, 4000.0, 4000.0),
+            6.0,
+            4.0,
+            Rgba::WHITE,
+            Rgba::rgb(0xCB, 0xD5, 0xE1),
+        );
+        true
+    });
+    assert!(drew_huge);
+    assert_eq!(huge_allocs, 0);
+
     // Disabled swatch dims green channel via single alpha layer.
     surf.canvas().clear(Color::BLACK);
     let dis_target = PluginCanvas::new(surf.canvas(), 44.0, 32.0, Rgba::BLACK);

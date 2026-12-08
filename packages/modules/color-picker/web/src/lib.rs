@@ -49,11 +49,12 @@ struct CommittedColorState {
     hex: [u8; 7],
     alpha: u8,
     supports_alpha: bool,
+    disabled: bool,
 }
 
 impl CommittedColorState {
     #[inline]
-    fn from_row(row: &ColorPickerRef<'_>) -> Self {
+    fn from_row(row: &ColorPickerRef<'_>, effective_disabled: bool) -> Self {
         let supports_alpha = row.supports_alpha();
         let norm = normalize_color_alpha(row.value(), supports_alpha);
         let mut hex = [0u8; 7];
@@ -62,6 +63,7 @@ impl CommittedColorState {
             hex,
             alpha: norm.a(),
             supports_alpha,
+            disabled: effective_disabled,
         }
     }
 
@@ -119,6 +121,20 @@ pub fn parse_dom_color_change(
     } else {
         parsed.with_alpha(0xFF)
     })
+}
+
+/// Determines whether a live `input` event on `<input type="color">` should schedule a
+/// controlled microtask snapback.
+///
+/// An enabled `on_commit`-only picker (`!listens_change && listens_commit`) lets the native color
+/// dialog track the live color until `change` (`Commit`) fires, avoiding jarring mid-drag snapback.
+#[inline]
+pub const fn should_snap_color_input(
+    listens_change: bool,
+    listens_commit: bool,
+    effective_disabled: bool,
+) -> bool {
+    effective_disabled || listens_change || !listens_commit
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -226,7 +242,7 @@ impl WebTableSystem for ColorPickerWebSystem {
         };
         let core = CoreColorPickerAttrs::resolve(store, node, row.disabled());
         let is_input = tag.eq_ignore_ascii_case("input");
-        let state = CommittedColorState::from_row(&row);
+        let state = CommittedColorState::from_row(&row, core.effective_disabled);
 
         if is_input {
             write_attr("type", "color", out);
@@ -267,10 +283,10 @@ impl WebTableSystem for ColorPickerWebSystem {
             return;
         };
         if let Some(tint) = row.tint() {
-            let mut decls = String::with_capacity(64);
+            let mut decls = String::with_capacity(96);
             decls.push_str("--nv-color-picker-tint:");
             ColorRgba::from(tint).write_css(&mut decls);
-            decls.push_str(";accent-color:var(--nv-color-picker-tint);");
+            decls.push_str(";accent-color:var(--nv-color-picker-tint);border-color:var(--nv-color-picker-tint);");
             out.push_hashed_base_class_rule("nv-cp-", decls);
         }
         out.push_base_class_rule(COLOR_PICKER_BASE_CLASS, COLOR_PICKER_BASE_CSS);
@@ -296,7 +312,7 @@ impl WebTableSystem for ColorPickerWebSystem {
         let disabled = row.disabled();
         let core = CoreColorPickerAttrs::resolve(store, node, disabled);
         let is_input = ctx.resolved_tag(store, node).eq_ignore_ascii_case("input");
-        let state = CommittedColorState::from_row(&row);
+        let state = CommittedColorState::from_row(&row, core.effective_disabled);
 
         let is_new_input = if is_input {
             self.record_committed_state(node, state)
@@ -448,10 +464,6 @@ impl WebTableSystem for ColorPickerWebSystem {
                 let Some(&(target_id, _)) = chain.first() else {
                     return;
                 };
-                if inp.disabled() {
-                    snap_now(&committed, target_id, inp);
-                    return;
-                }
                 let Some(state) = committed
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
@@ -460,6 +472,10 @@ impl WebTableSystem for ColorPickerWebSystem {
                 else {
                     return;
                 };
+                if inp.disabled() || state.disabled {
+                    snap_now(&committed, target_id, inp);
+                    return;
+                }
                 let listener = sinks
                     .find(&chain, |st, n| st.listens::<ColorPicker>(n, kind))
                     .map(|&(id, _)| id);
@@ -476,13 +492,18 @@ impl WebTableSystem for ColorPickerWebSystem {
                     });
                 }
                 if defer_snap {
-                    let committed = Arc::clone(&committed);
-                    let inp = inp.clone();
-                    nativeview_backend_web::microtask::enqueue_microtask(owner_key, move || {
-                        if inp.is_connected() {
-                            snap_now(&committed, target_id, &inp);
-                        }
-                    });
+                    let listens_commit = sinks
+                        .find(&chain, |st, n| st.listens::<ColorPicker>(n, ColorPickerEvent::Commit))
+                        .is_some();
+                    if should_snap_color_input(listener.is_some(), listens_commit, state.disabled) {
+                        let committed = Arc::clone(&committed);
+                        let inp = inp.clone();
+                        nativeview_backend_web::microtask::enqueue_microtask(owner_key, move || {
+                            if inp.is_connected() {
+                                snap_now(&committed, target_id, &inp);
+                            }
+                        });
+                    }
                 } else {
                     snap_now(&committed, target_id, inp);
                 }
@@ -503,10 +524,10 @@ impl WebTableSystem for ColorPickerWebSystem {
             return;
         }
         if let Some(row) = store.try_row::<ColorPicker>(node) {
-            let state = CommittedColorState::from_row(&row);
-            self.record_committed_state(node, state);
             let disabled =
                 CoreColorPickerAttrs::resolve(store, node, row.disabled()).effective_disabled;
+            let state = CommittedColorState::from_row(&row, disabled);
+            self.record_committed_state(node, state);
             sync_color_picker_idl_props(el, state.hex_str(), disabled);
         }
     }

@@ -53,6 +53,9 @@ impl WebTableCaps {
     pub const DECORATION: Self = Self(1 << 11);
     /// Plugin manages lazy root DOM listeners via [`WebTableSystem::sync_root_listeners`].
     pub const ROOT_LISTENERS: Self = Self(1 << 12);
+    /// Plugin owns focusability / `tabindex` on inner descendants via [`WebTableSystem::owns_tabindex`],
+    /// suppressing the core `tabindex` attribute on the outer wrapper element.
+    pub const OWN_TABINDEX: Self = Self(1 << 13);
     /// Conservative mask enabling every non-control capability flag (`VALUE_CONTROL`,
     /// `SUBMIT_TARGET`, and `DECORATION` are opt-in).
     pub const ALL: Self = Self(0x01FF);
@@ -225,6 +228,11 @@ pub trait WebTableSystem: Send + Sync + 'static {
     /// Declarative bitset of other table slots whose changes must re-run [`Self::commit_node`].
     fn watched_slots(&self) -> TableSet { TableSet::EMPTY }
 
+    /// Returns `true` when this plugin propagates `Interaction::focusable()` / `tab_index()` onto
+    /// inner descendant elements and core must omit `tabindex` on the outer element.
+    /// Systems overriding this MUST include [`WebTableCaps::OWN_TABINDEX`] in [`Self::capabilities`].
+    fn owns_tabindex(&self, _store: &NodeStore, _node: NodeId) -> bool { false }
+
     /// Native DOM events bridged into the NV event queue as `Custom` events.
     #[cfg(target_arch = "wasm32")]
     fn native_event_bridges(&self) -> &'static [crate::native_events::NativeEventBridge] { &[] }
@@ -255,6 +263,7 @@ pub struct WebTableRegistry {
     tracked_events: u128,
     submit_target: u128,
     root_listeners: u128,
+    own_tabindex: u128,
     /// Bumped on every [`Self::register`] so live mirrors (native event bridges) refresh lazily.
     revision: u32,
 }
@@ -282,6 +291,7 @@ impl WebTableRegistry {
             tracked_events: 0,
             submit_target: 0,
             root_listeners: 0,
+            own_tabindex: 0,
             revision: 0,
         }
     }
@@ -311,6 +321,7 @@ impl WebTableRegistry {
         self.tracked_events = (self.tracked_events & !bit) | if tracked_events { bit } else { 0 };
         self.submit_target = (self.submit_target & !bit) | if caps.contains(WebTableCaps::SUBMIT_TARGET) { bit } else { 0 };
         self.root_listeners = (self.root_listeners & !bit) | if caps.contains(WebTableCaps::ROOT_LISTENERS) { bit } else { 0 };
+        self.own_tabindex = (self.own_tabindex & !bit) | if caps.contains(WebTableCaps::OWN_TABINDEX) { bit } else { 0 };
         self.revision = self.revision.wrapping_add(1);
         self
     }
@@ -347,6 +358,12 @@ impl WebTableRegistry {
     #[inline] pub fn submit_target_mask(&self) -> u128 { self.submit_target }
     /// Bitmask of registered plugins implementing [`WebTableCaps::ROOT_LISTENERS`].
     #[inline] pub fn root_listeners_mask(&self) -> u128 { self.root_listeners }
+    /// Returns `true` when any active plugin on `node` owns `tabindex` on inner descendants.
+    #[inline]
+    pub fn owns_tabindex(&self, store: &NodeStore, node: NodeId) -> bool {
+        let mask = if self.own_tabindex == 0 { 0 } else { store.node_tables(node).raw() & self.own_tabindex };
+        mask != 0 && self.slots.any_in_mask(mask, |sys| sys.owns_tabindex(store, node))
+    }
 
     /// Returns `true` when `node` carries any registered [`WebTableCaps::VALUE_CONTROL`] table.
     #[inline]

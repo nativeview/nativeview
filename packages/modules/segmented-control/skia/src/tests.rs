@@ -169,6 +169,17 @@ fn segmented_control_skia_paints_light_dark_rtl_disabled_zero_alloc_and_dispatch
 
     let mut batch = EventBatchBuf::with_capacity(8, 0);
     let (_, dispatch_allocs) = nativeview_test_support::count_allocs(|| {
+        // Clicking already-selected segment 0 is suppressed (no redundant Change event).
+        assert!(!dispatch_pointer_click(
+            &store,
+            ltr,
+            SurfaceId::ROOT,
+            TimestampUs(0),
+            20.0,
+            240.0,
+            false,
+            &mut batch
+        ));
         assert!(dispatch_pointer_click(
             &store,
             ltr,
@@ -199,6 +210,15 @@ fn segmented_control_skia_paints_light_dark_rtl_disabled_zero_alloc_and_dispatch
         ));
     });
     assert_eq!(dispatch_allocs, 0, "hit-test and key dispatch must be 0 alloc");
+    // Translucent dark tint over light track composites to light -> dark contrasting text.
+    assert_eq!(
+        contrasting_text_on(Rgba::new(0, 0, 0, 40), segmented_control_track_color(false)),
+        Rgba::rgb(0x0F, 0x17, 0x2A)
+    );
+    assert_eq!(
+        contrasting_text_on(Rgba::new(0, 0, 0, 40), segmented_control_track_color(true)),
+        Rgba::WHITE
+    );
     let validated = batch.as_validated();
     assert_eq!(validated.len(), 2);
     assert_eq!(segmented_control_event_index(&validated.get(0).unwrap()), Some(Some(2)));

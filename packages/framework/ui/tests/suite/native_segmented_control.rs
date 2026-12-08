@@ -76,13 +76,36 @@ fn native_segmented_control_handles_events_keys_pointer_disabled_web_and_skia() 
             ])
             .build();
 
+        let oversized = NativeSegmentedControl::builder()
+            .test_id("oversized-seg")
+            .options(
+                (0..35)
+                    .map(|i| ListOption::new(format!("v{i}"), format!("L{i}")))
+                    .collect::<Vec<_>>(),
+            )
+            .value(Some("v5".to_owned()))
+            .build();
+
+        let rtl_style_seg = NativeSegmentedControl::builder()
+            .test_id("rtl-style-seg")
+            .options(vec![
+                ListOption::new("first", "First"),
+                ListOption::new("second", "Second"),
+            ])
+            .value(Some("first".to_owned()))
+            .nv_style(TypedStyle::new().rtl())
+            .on_change(move |next: String| {
+                change_log.borrow_mut().push(format!("rtl:{next}"));
+            })
+            .build();
+
         let toggle_dis = nativeview_view::Node::new()
             .test_id("toggle-dis")
             .on_press(move |_| disabled.set(!disabled.peek()));
 
         ThemeProvider::builder()
             .theme(Theme::LIGHT)
-            .children(AnyView::new((wrapped, bare, toggle_dis)))
+            .children(AnyView::new((wrapped, bare, oversized, rtl_style_seg, toggle_dis)))
             .build()
     }
 
@@ -90,6 +113,7 @@ fn native_segmented_control_handles_events_keys_pointer_disabled_web_and_skia() 
     let mut h = UiHarness::new(move || SegApp::builder().change_log(ch_in).build());
     let seg_id = h.find("native-seg");
     let bare_id = h.find("bare-seg");
+    let oversized_id = h.find("oversized-seg");
 
     {
         let store = h.surface.store();
@@ -127,16 +151,33 @@ fn native_segmented_control_handles_events_keys_pointer_disabled_web_and_skia() 
         let bare_row = store.try_row::<SegmentedControlTable>(bare_id).expect("bare seg");
         assert_eq!(bare_row.selected_index(), -1);
         assert!(!bare_row.listeners().contains(SegmentedControlEvent::Change));
+
+        // > MAX_SEGMENTS options truncate cleanly to MAX_SEGMENTS instead of dropping all options.
+        let ov_row = store
+            .try_row::<SegmentedControlTable>(oversized_id)
+            .expect("oversized seg");
+        let ov_opts = read_segmented_options(store, ov_row.options()).expect("truncated opts");
+        assert_eq!(ov_opts.len(), nativeview_segmented_control::MAX_SEGMENTS);
+        assert_eq!(ov_row.selected_index(), 5);
     }
 
-    // SegmentedControlEvent::Change ignores disabled (1) and out-of-bounds (99), accepts (2).
+    // SegmentedControlEvent::Change ignores already-selected (0), disabled (1), and out-of-bounds (99), accepts (2).
     let mut evs = EventBatchBuf::new();
+    evs.push_segmented_control_change(SurfaceId::ROOT, seg_id, TimestampUs(9), Some(0));
     evs.push_segmented_control_change(SurfaceId::ROOT, seg_id, TimestampUs(10), Some(1));
     evs.push_segmented_control_change(SurfaceId::ROOT, seg_id, TimestampUs(11), Some(99));
     evs.push_segmented_control_change(SurfaceId::ROOT, seg_id, TimestampUs(12), Some(2));
     let _ = h.dispatch_events(evs.as_validated());
     h.render();
     assert_eq!(*change_log.borrow(), vec!["month".to_owned()]);
+
+    // RTL via nv_style.rtl() moves forward on ArrowLeft (first -> second).
+    h.keydown("rtl-style-seg", "ArrowLeft", false);
+    assert_eq!(
+        change_log.borrow().last().map(String::as_str),
+        Some("rtl:second")
+    );
+    change_log.borrow_mut().pop();
 
     // Keyboard stepping skips disabled segment 1 and wraps cleanly.
     h.keydown("native-seg", "ArrowRight", false); // 2 (month) -> 3 (year)
@@ -158,6 +199,16 @@ fn native_segmented_control_handles_events_keys_pointer_disabled_web_and_skia() 
     assert!(ssr.html.contains("role=\"radio\""), "{}", ssr.html);
     assert!(ssr.html.contains("aria-checked=\"true\""), "{}", ssr.html);
     assert!(ssr.html.contains("id=\"period-seg\""), "{}", ssr.html);
+    let outer_tag = ssr
+        .html
+        .split("<div ")
+        .find(|s| s.contains("id=\"period-seg\""))
+        .and_then(|s| s.split('>').next())
+        .expect("period-seg tag");
+    assert!(
+        !outer_tag.contains("tabindex="),
+        "standalone NativeSegmentedControl must not have a double tab stop: {outer_tag}"
+    );
 
     // Skia paint verification.
     #[cfg(not(target_arch = "wasm32"))]

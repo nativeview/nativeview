@@ -138,11 +138,12 @@ pub(crate) fn write_plugin_and_core_ssr_attrs(
     write_plugin_ssr_attrs(registry, store, id, tag, active, id_scope, out);
     let has_href =
         tag.eq_ignore_ascii_case("a") && ssr_attrs_has_non_empty_href(&out[plugin_attrs_start..]);
+    let skip_tabindex = registry.owns_tabindex(store, id);
     if out.len() == plugin_attrs_start {
-        write_core_ssr_attrs(store, id, tag, has_href, id_scope, out);
+        write_core_ssr_attrs(store, id, tag, has_href, skip_tabindex, id_scope, out);
     } else {
         let mut core = String::new();
-        write_core_ssr_attrs(store, id, tag, has_href, id_scope, &mut core);
+        write_core_ssr_attrs(store, id, tag, has_href, skip_tabindex, id_scope, &mut core);
         let plugin = out.split_off(plugin_attrs_start);
         let owned = |name: &str| {
             crate::html::serialized_attrs(&plugin).any(|(p, _)| p.eq_ignore_ascii_case(name))
@@ -160,6 +161,7 @@ pub(crate) fn write_core_ssr_attrs(
     id: NodeId,
     tag: &str,
     has_href: bool,
+    skip_tabindex: bool,
     id_scope: Option<&str>,
     out: &mut String,
 ) {
@@ -185,13 +187,15 @@ pub(crate) fn write_core_ssr_attrs(
         if inter.autofocus() && !inter.disabled() {
             out.push_str(" autofocus");
         }
-        if let Some(ti_idx) = effective_tab_index(
-            tag,
-            has_href,
-            inter.focusable(),
-            inter.disabled(),
-            inter.tab_index(),
-        ) {
+        if !skip_tabindex
+            && let Some(ti_idx) = effective_tab_index(
+                tag,
+                has_href,
+                inter.focusable(),
+                inter.disabled(),
+                inter.tab_index(),
+            )
+        {
             let _ = write!(out, " tabindex=\"{ti_idx}\"");
         }
         if !inter.disabled() && inter.capture_mode() == PointerCaptureMode::OnPrimaryDown {

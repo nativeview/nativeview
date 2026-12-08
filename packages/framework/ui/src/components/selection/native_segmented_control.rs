@@ -68,19 +68,26 @@ pub fn NativeSegmentedControl(
     let aria_desc_copy = aria_describedby.into_copy();
     let nv_style_copy = nv_style.into_copy();
 
-    let is_rtl = CopyProp::from_derived(move || use_is_rtl(direction_copy.get()));
+    let is_rtl = CopyProp::from_derived(move || {
+        let explicit_dir = direction_copy
+            .get()
+            .or_else(|| nv_style_copy.get().and_then(|s| s.direction_value()));
+        use_is_rtl(explicit_dir)
+    });
 
     let mut mods = ModifierList::new();
     let seg_row = Prop::Derived(Box::new(move || {
         let cur = value_copy.get();
         let (items, selected_index) = options_copy.with(|opts| {
+            let cap = nativeview_segmented_control::MAX_SEGMENTS;
             let sel = cur
                 .as_deref()
-                .and_then(|v| opts.iter().position(|o| o.value == v))
+                .and_then(|v| opts.iter().take(cap).position(|o| o.value == v))
                 .and_then(|i| i32::try_from(i).ok())
                 .unwrap_or(-1);
             let mapped: Vec<SegmentOptionItem> = opts
                 .iter()
+                .take(cap)
                 .map(|o| SegmentOptionItem {
                     value: o.value.clone(),
                     label: o.label.clone(),
@@ -111,6 +118,7 @@ pub fn NativeSegmentedControl(
             let matched = untrack(|| {
                 options_copy.with(|opts| {
                     opts.iter()
+                        .take(nativeview_segmented_control::MAX_SEGMENTS)
                         .find(|o| !o.disabled && o.value == draft)
                         .map(|o| o.value.clone())
                 })
@@ -159,7 +167,7 @@ pub fn NativeSegmentedControl(
         let mut base = nv_style_copy.get().unwrap_or_default();
         if let Some(dir) = direction_copy.get() {
             base = base.direction(dir);
-        } else if is_rtl.get() {
+        } else if base.direction_value().is_none() && is_rtl.get() {
             base = base.direction(LayoutDirection::Rtl);
         }
         apply_tooltip_disabled_pointer_events(base, disabled_copy.get(), tip_ctx)
@@ -195,10 +203,15 @@ pub fn NativeSegmentedControl(
                     let Some(idx) = decode_segment_index(cx.event().payload()[0]) else {
                         return;
                     };
+                    if idx >= nativeview_segmented_control::MAX_SEGMENTS {
+                        return;
+                    }
                     let next_val = untrack(|| {
+                        let cur = value_copy.get();
                         options_copy.with(|opts| {
                             let opt = opts.get(idx)?;
-                            (!opt.disabled).then(|| opt.value.clone())
+                            (!opt.disabled && cur.as_deref() != Some(opt.value.as_str()))
+                                .then(|| opt.value.clone())
                         })
                     });
                     if let Some(v) = next_val {
@@ -263,11 +276,13 @@ pub fn NativeSegmentedControl(
                     };
                     let rtl = untrack(|| is_rtl.get());
                     let next_val = untrack(|| {
+                        let cur = value_copy.get();
                         options_copy.with(|opts| {
                             let count = opts.len().min(nativeview_segmented_control::MAX_SEGMENTS);
                             let idx = segment_index_from_norm(norm_x, count, rtl)?;
                             let opt = opts.get(idx)?;
-                            (!opt.disabled).then(|| opt.value.clone())
+                            (!opt.disabled && cur.as_deref() != Some(opt.value.as_str()))
+                                .then(|| opt.value.clone())
                         })
                     });
                     if let Some(v) = next_val {

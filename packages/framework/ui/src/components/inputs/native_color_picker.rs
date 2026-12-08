@@ -163,22 +163,26 @@ pub fn NativeColorPicker(
             );
     }
 
-    let has_handler = on_change.is_some() || on_commit.is_some();
-    if has_handler {
-        let active = Prop::Derived(Box::new(move || !disabled_copy.get()));
-        node = node.when(active, move || {
-            let emit_change = move |next: ColorRgba| {
-                if let Some(cb) = on_change {
-                    let _ = cb.try_call(next);
-                }
-            };
-            let emit_commit = move |next: ColorRgba| {
-                if let Some(cb) = on_commit {
-                    let _ = cb.try_call(next);
-                }
-            };
+    let emit_change = move |next: ColorRgba| {
+        let cur = untrack(|| {
+            normalize_color_alpha(Rgba::from(value_copy.get()), alpha_copy.get())
+        });
+        if let Some(cb) = on_change
+            && Rgba::from(next) != cur
+        {
+            let _ = cb.try_call(next);
+        }
+    };
+    let emit_commit = move |next: ColorRgba| {
+        if let Some(cb) = on_commit {
+            let _ = cb.try_call(next);
+        }
+    };
 
-            let change_mod = TypedEventModifier::<ColorPickerTable> {
+    if on_change.is_some() {
+        node = node.when(
+            Prop::Derived(Box::new(move || !disabled_copy.get())),
+            move || TypedEventModifier::<ColorPickerTable> {
                 event: ColorPickerEvent::Change,
                 listener: Rc::new(move |cx| {
                     if untrack(|| disabled_copy.get()) {
@@ -189,9 +193,14 @@ pub fn NativeColorPicker(
                     let next = ColorRgba::from(normalize_color_alpha(raw, supports));
                     emit_change(next);
                 }),
-            };
+            },
+        );
+    }
 
-            let commit_mod = TypedEventModifier::<ColorPickerTable> {
+    if on_commit.is_some() || on_change.is_some() {
+        node = node.when(
+            Prop::Derived(Box::new(move || !disabled_copy.get())),
+            move || TypedEventModifier::<ColorPickerTable> {
                 event: ColorPickerEvent::Commit,
                 listener: Rc::new(move |cx| {
                     if untrack(|| disabled_copy.get()) {
@@ -203,65 +212,64 @@ pub fn NativeColorPicker(
                     emit_change(next);
                     emit_commit(next);
                 }),
-            };
+            },
+        );
+    }
 
-            #[cfg(not(target_arch = "wasm32"))]
-            let key_mod = TypedEventModifier::<Interaction> {
-                event: InteractionEvent::KeyDown,
-                listener: Rc::new(move |cx| {
-                    let ev = cx.event();
-                    if untrack(|| disabled_copy.get())
-                        || ev.is_composing()
-                        || ev.meta()
-                        || ev.ctrl()
-                        || ev.alt()
-                    {
-                        return;
-                    }
-                    let delta = match ev.key() {
-                        "Enter" | " " => 30.0,
-                        "ArrowRight" | "ArrowUp" => 15.0,
-                        "ArrowLeft" | "ArrowDown" => -15.0,
-                        _ => return,
-                    };
-                    cx.stop_propagation();
-                    let next = untrack(|| {
-                        let supports = alpha_copy.get();
-                        let cur = Rgba::from(value_copy.get());
-                        ColorRgba::from(nudge_color_hue(cur, delta, supports))
-                    });
-                    emit_change(next);
-                    emit_commit(next);
-                }),
-            };
+    #[cfg(not(target_arch = "wasm32"))]
+    if on_change.is_some() || on_commit.is_some() {
+        node = node.when(
+            Prop::Derived(Box::new(move || !disabled_copy.get())),
+            move || {
+                let key_mod = TypedEventModifier::<Interaction> {
+                    event: InteractionEvent::KeyDown,
+                    listener: Rc::new(move |cx| {
+                        let ev = cx.event();
+                        if untrack(|| disabled_copy.get())
+                            || ev.is_composing()
+                            || ev.meta()
+                            || ev.ctrl()
+                            || ev.alt()
+                        {
+                            return;
+                        }
+                        let delta = match ev.key() {
+                            "Enter" | " " => 30.0,
+                            "ArrowRight" | "ArrowUp" => 15.0,
+                            "ArrowLeft" | "ArrowDown" => -15.0,
+                            _ => return,
+                        };
+                        cx.stop_propagation();
+                        let next = untrack(|| {
+                            let supports = alpha_copy.get();
+                            let cur = Rgba::from(value_copy.get());
+                            ColorRgba::from(nudge_color_hue(cur, delta, supports))
+                        });
+                        emit_change(next);
+                        emit_commit(next);
+                    }),
+                };
 
-            #[cfg(not(target_arch = "wasm32"))]
-            let ptr_mod = TypedEventModifier::<Interaction> {
-                event: InteractionEvent::PointerDown,
-                listener: Rc::new(move |cx| {
-                    let ev = cx.event();
-                    if untrack(|| disabled_copy.get()) || ev.pointer_button() != 0 {
-                        return;
-                    }
-                    let next = untrack(|| {
-                        let supports = alpha_copy.get();
-                        let cur = Rgba::from(value_copy.get());
-                        ColorRgba::from(nudge_color_hue(cur, 30.0, supports))
-                    });
-                    emit_change(next);
-                    emit_commit(next);
-                }),
-            };
+                let ptr_mod = TypedEventModifier::<Interaction> {
+                    event: InteractionEvent::PointerDown,
+                    listener: Rc::new(move |cx| {
+                        let ev = cx.event();
+                        if untrack(|| disabled_copy.get()) || ev.pointer_button() != 0 {
+                            return;
+                        }
+                        let next = untrack(|| {
+                            let supports = alpha_copy.get();
+                            let cur = Rgba::from(value_copy.get());
+                            ColorRgba::from(nudge_color_hue(cur, 30.0, supports))
+                        });
+                        emit_change(next);
+                        emit_commit(next);
+                    }),
+                };
 
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                ((change_mod, commit_mod), (key_mod, ptr_mod))
-            }
-            #[cfg(target_arch = "wasm32")]
-            {
-                (change_mod, commit_mod)
-            }
-        });
+                (key_mod, ptr_mod)
+            },
+        );
     }
 
     node

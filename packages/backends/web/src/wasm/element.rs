@@ -148,12 +148,16 @@ impl WebBackend {
         }
     }
 
-    pub(crate) fn sync_element_tabindex(&mut self, id: NodeId, el: &web_sys::Element, tag: &str, inter: InteractionRef<'_>) {
+    pub(crate) fn sync_element_tabindex(&mut self, store: &NodeStore, id: NodeId, el: &web_sys::Element, tag: &str, inter: InteractionRef<'_>) {
         let mut buf = [0u8; 8];
+        let skip = self.renderer.registry().owns_tabindex(store, id);
         // `href` is plugin-written (`nv.link`): its mirror is the source, never the DOM.
-        let has_href = tag.eq_ignore_ascii_case("a")
+        let has_href = !skip
+            && tag.eq_ignore_ascii_case("a")
             && self.renderer.plugin_attrs(id).iter().any(|(k, v)| k == "href" && !v.is_empty());
-        let ti = crate::table_system::effective_tab_index(tag, has_href, inter.focusable(), inter.disabled(), inter.tab_index())
+        let ti = (!skip)
+            .then(|| crate::table_system::effective_tab_index(tag, has_href, inter.focusable(), inter.disabled(), inter.tab_index()))
+            .flatten()
             .map(|idx| format_tab_index(idx, &mut buf));
         // A focused roving item losing `tabindex="0"` (composite ARIA widgets) hands focus to
         // the group's new `tabindex="0"` item after the commit.
@@ -304,7 +308,7 @@ impl WebBackend {
         if let Some(inter) = inter
             && !defer_tabindex
         {
-            self.sync_element_tabindex(id, el, tag, inter);
+            self.sync_element_tabindex(store, id, el, tag, inter);
         }
         self.sync_requested_scroll(store, id, el, true);
         self.sync_own_text_node(store, id, el, tag);
