@@ -1,0 +1,47 @@
+// swift-tools-version: 6.0
+import PackageDescription
+
+let package = Package(
+    name: "DateTextShowcaseApple",
+    platforms: [.macOS(.v13)],
+    products: [
+        .library(name: "ShowcaseKit", targets: ["ShowcaseKit"]),
+        .executable(name: "DateTextShowcaseApp", targets: ["DateTextShowcaseApp"]),
+    ],
+    dependencies: [
+        .package(path: "../.."),
+        .package(path: "../../../../backends/swiftui"),
+        .package(path: "../../../../core/host-swift"),
+    ],
+    targets: [
+        .target(
+            name: "ShowcaseKit",
+            dependencies: [
+                .product(name: "NativeViewDateTextSwiftUI", package: "date-text"),
+                .product(name: "NativeViewDateTextApple", package: "date-text"),
+                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "CNvAbi", package: "host-swift"),
+            ],
+            path: "Sources/ShowcaseKit"
+        ),
+        .executableTarget(
+            name: "DateTextShowcaseApp",
+            dependencies: ["ShowcaseKit"],
+            path: "Sources/DateTextShowcaseApp"
+        ),
+        .testTarget(
+            name: "ShowcaseKitTests",
+            dependencies: [
+                "ShowcaseKit",
+                .product(name: "NativeViewDateTextSwiftUI", package: "date-text"),
+                .product(name: "NativeViewDateTextApple", package: "date-text"),
+                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "CNvAbi", package: "host-swift"),
+            ],
+            path: "Tests/ShowcaseKitTests"
+        ),
+    ],
+    swiftLanguageModes: [.v6]
+)

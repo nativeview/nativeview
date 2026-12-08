@@ -15,9 +15,11 @@ Standalone interactive showcase colocated inside `packages/modules/date-text/exa
   - Switch between `+2m 30s` (future countdown), `+2h 15m` (multi-hour offset), `-45m` (past timestamp clamping `BoundedCountdown` to `0:00`), `Stopwatch` (`start_epoch_s` set with `target_epoch_s = 0`), and `Fallback` (unset anchors rendering verbatim escaped fallback text and omitting `<time datetime>`).
   - Switch reference epochs (`2024-02-29 UTC`, `2030-06-21 UTC`, `1969-12-31 UTC`) and nudge the target by `-60s` / `+60s`.
   - Live comparison strip mounting all 6 `DateTextMode` nodes side by side alongside the primary display and ISO-8601 UTC metadata badges.
-- **Desktop Skia & Web `<time>` targets**:
+- **Desktop Skia, Web `<time>`, macOS SwiftUI, and Flutter targets**:
   - Desktop Skia binary (`date-text-showcase`): opens an interactive desktop window with `DateTextSkiaSystem` + `DateTextTickHook` at `TickPriority::TIMER`, or runs deterministic CPU-Skia verification via `--headless-smoke` (with optional `--screenshot <path>`).
   - Web WASM (`--features web`): mounts `WebBackend` + `DateTextWebSystem` + `DateTextTickHook` into [`web/index.html`](./web/index.html) via `start_date_text_showcase("app")` and exposes `start_date_text_showcase_pinned` for deterministic browser tests.
+  - macOS SwiftUI (`macos/`): standalone SwiftPM package rendering live `nv.date_text` nodes via `NvDateTextPaintComponent` (`NativeViewDateTextSwiftUI`) inside `NvSceneCanvasView` and `NvDateTextView` (`NativeViewDateTextApple`).
+  - Flutter (`flutter/`): standalone web-safe Flutter package rendering live `nv.date_text` nodes via `NvDateTextTablePainter` (`nativeview_date_text_flutter`) inside `NvScenePainter`.
 
 ## Build, Run & Verify
 
@@ -44,4 +46,33 @@ RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo check --manifest-path packages/modules/
 CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node $(pwd)/scripts/wasm-browser-test-runner.mjs" \
   RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo test --manifest-path packages/modules/date-text/example/Cargo.toml \
   --target wasm32-unknown-unknown --features web --test wasm_browser
+```
+
+## Apple macOS SwiftUI Showcase (`macos/`)
+
+Standalone SwiftPM package (`packages/modules/date-text/example/macos/`) mounting `NvDateTextPaintComponent` (`NativeViewDateTextSwiftUI`) inside `NvSceneCanvasView` alongside a `SwiftUI DateText` (`NvDateTextView`, `NativeViewDateTextApple`) renderer toggle. Includes controls for all 6 `DateTextMode` variants, 5 timestamp presets (including pre-1970 negative Unix epochs and unset fallback text), 3 UTC reference epochs (`2024-02-29`, `2030-06-21`, `1969-12-31`), `-60s` / `+60s` / `Reset` target nudges, and a 6-mode live comparison strip.
+
+Run `cargo xtask codegen abi` once in a fresh checkout before building Swift or Dart packages so the gitignored `*.generated.*` ABI headers and table mirrors exist.
+
+```bash
+# Build (Swift 6, warnings as errors)
+swift build --package-path packages/modules/date-text/example/macos -Xswiftc -warnings-as-errors
+
+# Run macOS SwiftUI showcase window
+swift run --package-path packages/modules/date-text/example/macos
+
+# Run formatting, offscreen pixel verification, and snapshot borrow safety tests
+swift test --package-path packages/modules/date-text/example/macos -Xswiftc -warnings-as-errors
+```
+
+## Flutter Showcase (`flutter/`)
+
+Standalone web-safe Flutter package (`packages/modules/date-text/example/flutter/`, zero `dart:ffi` / `dart:io` imports) painting live `nv.date_text` nodes through `NvDateTextTablePainter` (`nativeview_date_text_flutter`) and `NvScenePainter` (`package:nativeview_flutter/web.dart`). Includes interactive controls for all 6 `DateTextMode` variants, 5 timestamp presets, 3 UTC reference epochs (including pre-1970 negative Unix epochs), `-60s` / `+60s` / `Reset` target nudges, and a 6-mode live comparison strip.
+
+```bash
+# Fetch dependencies, analyze, and run widget + rasterization tests
+(cd packages/modules/date-text/example/flutter && flutter pub get && flutter analyze && flutter test)
+
+# Generate a platform runner (macOS shown; substitute web/ios/android/linux/windows as needed) and launch
+(cd packages/modules/date-text/example/flutter && flutter create --platforms=macos . && flutter run -d macos)
 ```
