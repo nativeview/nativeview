@@ -57,6 +57,7 @@ mod positioning_form_history;
 mod pressable_triggers;
 #[cfg(all(feature = "overlays", feature = "web-html"))]
 mod production_controls;
+mod safe_area;
 #[cfg(feature = "overlays")]
 mod select_tooltip;
 #[cfg(feature = "overlays")]

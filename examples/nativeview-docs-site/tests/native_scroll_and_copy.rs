@@ -277,3 +277,100 @@ fn native_skia_docs_site_supports_scroll_spy_toc_jump_and_timed_copy_reset() {
         "native DocsSiteModule::poll_work must auto-reset Copy button after ~2s"
     );
 }
+
+#[test]
+fn ios_dynamic_island_safe_area_survives_mobile_measure_rebuild_and_clears_navbar() {
+    use nativeview_abi::{
+        NvHostEventBatchBuilder, NvSizeConstraints, NV_EVENT_WINDOW_SAFE_AREA_INSETS,
+        SERVICE_WINDOW,
+    };
+
+    let mut module = DocsSiteModule::with_host(SurfaceId::ROOT, DocsHost::headless(true));
+    let mut state_bytes = b"NVDS".to_vec();
+    state_bytes.extend_from_slice(b"/docs/architecture");
+    module.restore_state(&state_bytes);
+
+    // 1. iOS host pushes Dynamic Island portrait safe-area insets (top=59, bottom=34) BEFORE
+    //    `measure(390, 844)` triggers `desktop -> mobile` `rebuild_surface()`.
+    let mut payload = [0u8; 16];
+    payload[0..4].copy_from_slice(&59.0f32.to_le_bytes());
+    payload[8..12].copy_from_slice(&34.0f32.to_le_bytes());
+    let mut host_batch = NvHostEventBatchBuilder::with_capacity(64);
+    host_batch
+        .push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_SAFE_AREA_INSETS, &payload)
+        .expect("push safe area");
+    let _ = module.dispatch_host_events(&host_batch.into_bytes());
+
+    // 2. Mobile iOS viewport measure triggers `rebuild_surface()`; `SafeAreaInsets` must survive!
+    let _ = module.measure(NvSizeConstraints {
+        min_w: 390.0,
+        max_w: 390.0,
+        min_h: 844.0,
+        max_h: 844.0,
+    });
+
+    let mut skia = SkiaBackend::new();
+    skia.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 390.0,
+            height: 844.0,
+            scale_factor: 1.0,
+        },
+    );
+    let mut replica =
+        StoreWireReplica::new(skia, nativeview_tables::tables::core_realization_order());
+    let bytes = module.render(FrameId(1));
+    replica
+        .submit_nv02_frame(bytes)
+        .expect("skia submit_nv02_frame");
+
+    let nav_id = module
+        .surface()
+        .store()
+        .find_by_test_id("docs-navbar")
+        .expect("docs-navbar");
+    let menu_btn_id = module
+        .surface()
+        .store()
+        .find_by_test_id("docs-mobile-menu-toggle")
+        .expect("docs-mobile-menu-toggle");
+    let theme_id = module
+        .surface()
+        .store()
+        .find_by_test_id("docs-theme-mode")
+        .expect("docs-theme-mode");
+
+    let store = replica.store();
+    let scene = replica.backend().layout_tree().scene();
+    let nav_rect = scene.visual_rect_of(store, nav_id).expect("nav visual_rect_of");
+    let menu_rect = scene
+        .visual_rect_of(store, menu_btn_id)
+        .expect("menu btn visual_rect_of");
+    let theme_rect = scene
+        .visual_rect_of(store, theme_id)
+        .expect("theme mode visual_rect_of");
+
+    // Navbar bleeds smoothly to y=0 behind the Dynamic Island, while its interactive controls
+    // (`Menu`, `NV`, theme buttons) sit cleanly below y=59pt.
+    assert!(
+        nav_rect.y <= 0.5,
+        "docs-navbar background must bleed to y=0, got y={}",
+        nav_rect.y
+    );
+    assert!(
+        nav_rect.height >= 56.0 + 59.0 - 0.5,
+        "docs-navbar height must expand to cover Dynamic Island + bar height, got h={}",
+        nav_rect.height
+    );
+    assert!(
+        menu_rect.y >= 59.0,
+        "Menu button must clear Dynamic Island (y >= 59pt), got y={}",
+        menu_rect.y
+    );
+    assert!(
+        theme_rect.y >= 59.0,
+        "Theme switcher must clear Dynamic Island (y >= 59pt), got y={}",
+        theme_rect.y
+    );
+}

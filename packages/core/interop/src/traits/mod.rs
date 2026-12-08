@@ -46,6 +46,6 @@ pub use types::{
     effective_bottom_inset, keyboard_insets_from_visual_viewport, CanHover, ColorScheme,
     ContainerSize, DeviceFormFactor, HasHardwareKeyboard, HighContrast, HostToolkit,
     KeyboardInsetFlags, KeyboardInsets, Locale, PlatformOs, PointerKind, ViewportOrientation,
-    ReducedMotion, SafeAreaInsets, ScaleFactor, SizeClass, TextScale, UiDensity, VerticalSizeClass,
+    ReducedMotion, SafeAreaEdges, SafeAreaInsets, ScaleFactor, SizeClass, TextScale, UiDensity, VerticalSizeClass,
     VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX,
 };

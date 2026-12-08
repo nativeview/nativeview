@@ -9,6 +9,7 @@ pub mod hotreload;
 pub mod pair;
 #[cfg(feature = "multi-window")]
 pub mod popup;
+pub mod safe_area;
 pub mod snapshot;
 pub mod ssr;
 pub mod wake;

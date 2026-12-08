@@ -124,8 +124,8 @@ pub use reconcile::{
 };
 pub use surface::{
     ColorScheme, ContrastLevel, EnvironmentOverrides, FrameworkKind, LifecycleState,
-    SafeAreaInsets, SurfaceDescriptor, SurfaceEnvironment, SurfaceEvent, SurfaceOrchestrator,
-    SurfaceRecord, TeardownRecord, ThemeContext,
+    SafeAreaEdges, SafeAreaInsets, SurfaceDescriptor, SurfaceEnvironment, SurfaceEvent,
+    SurfaceOrchestrator, SurfaceRecord, TeardownRecord, ThemeContext,
 };
 #[cfg(feature = "window")]
 pub use window::{

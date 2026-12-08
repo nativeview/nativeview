@@ -3,13 +3,15 @@
 
 use nativeview_abi::EdgeInsets;
 pub use nativeview_interop::traits::{
-    effective_bottom_inset, KeyboardInsetFlags, KeyboardInsets, SafeAreaInsets,
+    effective_bottom_inset, KeyboardInsetFlags, KeyboardInsets, SafeAreaEdges, SafeAreaInsets,
 };
 use nativeview_interop::traits::use_trait;
 use nativeview_style::TypedStyle;
 use nativeview_view::{
-    component, AnyView, ModifierList, Node, OptProp, OptTextProp, Prop, View,
+    component, AnyView, ModifierList, Node, OptProp, OptTextProp, Prop, TraitValueScope, View,
 };
+
+use crate::components::layout::safe_area::use_safe_area_insets;
 
 /// Subscribes strictly to the [`KeyboardInsets`] trait from the nearest trait scope
 /// (zero re-renders on unrelated trait updates).
@@ -44,13 +46,25 @@ pub fn KeyboardAvoidingView(
     let extra_bottom_padding = extra_bottom_padding.into_copy();
     let nv_style = nv_style.into_copy();
 
+    let scoped_children = TraitValueScope::<SafeAreaInsets, _>::new(
+        move || {
+            let current = use_safe_area_insets();
+            if include_safe_area.get() {
+                current.consuming(SafeAreaEdges::BOTTOM)
+            } else {
+                current
+            }
+        },
+        children,
+    );
+
     Node::new()
         .test_id(test_id)
         .with(with)
         .style(move || {
             let keyboard = use_keyboard_insets();
             let safe_bottom = if include_safe_area.get() {
-                use_trait::<SafeAreaInsets>().bottom
+                use_safe_area_insets().bottom
             } else {
                 0.0
             };
@@ -73,5 +87,5 @@ pub fn KeyboardAvoidingView(
                 })
                 .merge_opt(nv_style.get().as_ref())
         })
-        .child(children)
+        .child(scoped_children)
 }

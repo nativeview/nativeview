@@ -467,3 +467,57 @@ fn for_caches_computed_key_once_and_show_skips_empty_fallback_scope() {
     assert_eq!(surface.store().children(root).len(), 4);
     let _ = Range::<usize>::default();
 }
+
+#[test]
+fn trait_value_scope_reads_parent_not_self_across_updates() {
+    use nativeview_interop::traits::{
+        use_trait, ReactiveTraitStore, SafeAreaEdges, SafeAreaInsets, TraitStore,
+    };
+    use nativeview_tables::tables::TextContent;
+    use nativeview_view::{Text, TraitProvider, TraitValueScope};
+
+    let mut raw = TraitStore::new();
+    raw.set::<SafeAreaInsets>(SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0));
+    let store = ReactiveTraitStore::new_root(raw);
+    let store_for_mount = store.clone();
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        TraitProvider::new(
+            store_for_mount,
+            TraitValueScope::<SafeAreaInsets, _>::new(
+                || use_trait::<SafeAreaInsets>().consuming(SafeAreaEdges::TOP),
+                Text(|| {
+                    let s = use_trait::<SafeAreaInsets>();
+                    format!("{}:{}:{}:{}", s.top, s.right, s.bottom, s.left)
+                }),
+            ),
+        )
+    });
+
+    surface.reconcile(FrameId(1));
+    let text_node = surface.store().children(NodeId::ROOT)[0];
+    assert_eq!(
+        surface.store().row::<TextContent>(text_node).text(),
+        "0:0:34:0"
+    );
+
+    // Rotate portrait -> landscape: override closure must re-read parent store, never its own layer.
+    surface.run_in_runtime(|| {
+        assert!(store.set::<SafeAreaInsets>(SafeAreaInsets::new(0.0, 59.0, 21.0, 59.0)));
+    });
+    surface.reconcile(FrameId(2));
+    assert_eq!(
+        surface.store().row::<TextContent>(text_node).text(),
+        "0:59:21:59"
+    );
+
+    // Rotate back to portrait: top stays consumed, bottom restores to 34.
+    surface.run_in_runtime(|| {
+        assert!(store.set::<SafeAreaInsets>(SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0)));
+    });
+    surface.reconcile(FrameId(3));
+    assert_eq!(
+        surface.store().row::<TextContent>(text_node).text(),
+        "0:0:34:0"
+    );
+}

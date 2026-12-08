@@ -58,7 +58,6 @@ impl DocsSiteModule {
     }
 
     fn rebuild_surface(&mut self) {
-        let prev_env = self.app.direct_host().peek_env();
         let next = self.host.mount(
             self.surface_id,
             embedded_compiled_site(),
@@ -67,9 +66,7 @@ impl DocsSiteModule {
             self.viewport,
         );
         let mut next_app = ReactiveRuntimeApp::new(next);
-        if prev_env.is_some() {
-            next_app.bind_direct_host_sync(prev_env);
-        }
+        next_app.inherit_host_state_from(&self.app);
         self.app = next_app;
     }
 }

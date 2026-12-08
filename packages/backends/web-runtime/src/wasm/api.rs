@@ -14,6 +14,7 @@ use wasm_bindgen::prelude::*;
 use crate::session::{WebAppSession, DEFAULT_SURFACE_ID};
 use crate::session_host::defer_session_unbind_host;
 use crate::wasm_controller::WebSurfaceController;
+use crate::wasm::safe_area::SafeAreaInsetGuard;
 #[cfg(feature = "dev")]
 use crate::wasm_hotreload::{connect_hot_reload, HotReloadSocket};
 #[cfg(feature = "multi-window")]
@@ -47,6 +48,7 @@ pub(crate) struct ActiveShell {
     #[cfg(feature = "dev")]
     _hot_reload: Option<HotReloadSocket>,
     _resize_listener: Option<WindowResizeListener>,
+    _safe_area_guard: Option<SafeAreaInsetGuard>,
     _visibility_pressure: Option<VisibilityMemoryPressureGuard>,
     _snapshot_guard: Option<SnapshotPersistenceGuard>,
     _async_wake: WebAsyncWakeGuard,
@@ -489,6 +491,7 @@ where
             web_sys::console::error_1(&JsValue::from_str(&format!("[NV Web] {err}")));
         }
     });
+    let safe_area_guard = SafeAreaInsetGuard::install(&window, &session, Rc::clone(&suspended));
     let visibility_pressure = VisibilityMemoryPressureGuard::install(&window, &session);
 
     #[cfg(feature = "dev")]
@@ -530,6 +533,7 @@ where
                 #[cfg(feature = "dev")]
                 _hot_reload: hot_reload,
                 _resize_listener: resize_listener,
+                _safe_area_guard: safe_area_guard,
                 _visibility_pressure: visibility_pressure,
                 _snapshot_guard: snapshot_guard,
                 _async_wake: async_wake,

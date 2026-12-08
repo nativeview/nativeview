@@ -47,8 +47,8 @@ pub use feedback::{toast, tooltip_state};
 #[cfg(feature = "motion")]
 pub use layout::disclosure;
 pub use layout::{
-    collapsible, dock, foldable, keyboard_avoiding, navbar, split_pane, split_pane_state, tabs,
-    titlebar,
+    collapsible, dock, foldable, keyboard_avoiding, navbar, safe_area, split_pane,
+    split_pane_state, tabs, titlebar,
 };
 pub use titlebar::{use_titlebar_insets, TitlebarInsetsProvider, WindowTitlebar};
 pub use foldable::{
@@ -163,6 +163,10 @@ pub use interactive::{
 pub use keyboard_avoiding::{
     effective_bottom_inset, use_effective_bottom_inset, use_keyboard_insets, KeyboardAvoidingView,
     KeyboardInsetFlags, KeyboardInsets,
+};
+pub use safe_area::{
+    use_safe_area_insets, use_window_safe_area_insets, AppShell, SafeArea, SafeAreaEdges,
+    SafeAreaInsets,
 };
 pub use layout::{Card, CardVariant, Col, Row, ScaledRow, Separator, Spacer, Stack, ZStack};
 pub use listbox::{first_enabled_index, last_enabled_index, step_enabled_index, ListOption};

@@ -4,7 +4,7 @@
 
 use std::fmt;
 
-pub use crate::surface::SafeAreaInsets;
+pub use crate::surface::{SafeAreaEdges, SafeAreaInsets};
 pub use nativeview_tables::keyboard::{
     effective_bottom_inset, keyboard_insets_from_visual_viewport, KeyboardInsetFlags,
     KeyboardInsets, VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX,

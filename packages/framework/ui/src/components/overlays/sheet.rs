@@ -11,11 +11,12 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, Display, FlexWrap, OverflowWrap, ScrollAxes, TextAlign};
 use nativeview_view::{
     component, AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop,
-    ScrollProps, Show, Text, View,
+    ScrollProps, Show, Text, TraitValueScope, View,
 };
 
 use crate::components::html_tables::OverlaySpec;
 use crate::components::interactive::{use_instance_id, with_pressable_states, InteractionProps};
+use crate::components::layout::safe_area::{use_safe_area_insets, SafeAreaEdges, SafeAreaInsets};
 use crate::components::layout::Separator;
 use crate::components::overlays::close::use_modal_close_latch_with;
 use crate::components::overlays::{register_trap_cleanup, TrapCleanupState};
@@ -65,6 +66,7 @@ pub fn Sheet(
     #[prop(default)] previous_focus: OptTextProp,
     #[prop(default = true)] close_on_escape: Prop<bool>,
     #[prop(default = true)] close_on_backdrop: Prop<bool>,
+    #[prop(default = SafeAreaEdges::ALL)] safe_area: Prop<SafeAreaEdges>,
     #[prop(default)] test_id: OptTextProp,
     #[prop(optional, strip_option, into)] on_open_change: Option<Callback<bool>>,
     #[prop(optional, strip_option, into)] on_close: Option<Callback<()>>,
@@ -84,6 +86,7 @@ pub fn Sheet(
     let prev_focus_copy = previous_focus.into_copy();
     let close_esc_copy = close_on_escape.into_copy();
     let close_bd_copy = close_on_backdrop.into_copy();
+    let safe_area_copy = safe_area.into_copy();
     let nv_style_copy = nv_style.into_copy();
 
     let id_init = untrack(|| id.get()).map(Cow::into_owned);
@@ -328,6 +331,12 @@ pub fn Sheet(
                 let theme = use_theme();
                 let w = width_copy.get();
                 let clamped_width = if w.is_finite() && w > 0.0 { w } else { 300.0 };
+                let side = side_copy.get();
+                let active_edges = match side {
+                    SheetSide::Left => safe_area_copy.get().without(SafeAreaEdges::RIGHT),
+                    SheetSide::Right => safe_area_copy.get().without(SafeAreaEdges::LEFT),
+                };
+                let safe = use_safe_area_insets().masked(active_edges);
                 let base = TypedStyle::new()
                     .position_fixed()
                     .inset_top_px(0.0)
@@ -336,6 +345,7 @@ pub fn Sheet(
                     .max_width_pct(88.0)
                     .height_pct(100.0)
                     .flex_col()
+                    .padding_insets(safe.to_edge_insets())
                     .z_index(Layer::Modal.z())
                     .surface(TypedSurfaceStyle {
                         background: theme.surface.overlay,
@@ -345,7 +355,7 @@ pub fn Sheet(
                         opacity: 1.0,
                         box_shadow: theme.elevation.modal,
                     });
-                (match side_copy.get() {
+                (match side {
                     SheetSide::Left => base.inset_left_px(0.0),
                     SheetSide::Right => base.inset_right_px(0.0),
                 })
@@ -386,7 +396,20 @@ pub fn Sheet(
                             .width_pct(100.0)
                             .flex_col(),
                     )
-                    .child(children.call()),
+                    .child(TraitValueScope::<SafeAreaInsets, _>::new(
+                        move || {
+                            let active = match side_copy.get() {
+                                SheetSide::Left => {
+                                    safe_area_copy.get().without(SafeAreaEdges::RIGHT)
+                                }
+                                SheetSide::Right => {
+                                    safe_area_copy.get().without(SafeAreaEdges::LEFT)
+                                }
+                            };
+                            use_safe_area_insets().consuming(active)
+                        },
+                        children.call(),
+                    )),
             )
     });
 
@@ -403,243 +426,5 @@ pub fn Sheet(
 }
 
 #[cfg(all(test, feature = "web-html"))]
-mod tests {
-    use nativeview_abi::{EventBatchBuf, EventFlags, FrameId, SurfaceId, TimestampUs};
-    use nativeview_backend_headless::HeadlessBackend;
-    use nativeview_backend_web::WebBackend;
-    use nativeview_engine::StoreBackend;
-    use nativeview_reactive::{LocalSignal, Signal};
-    use nativeview_store::Length;
-    use nativeview_tables::tables::{
-        Accessibility, Layout, Overlay, OverlayFlags, OverlayLayer, Position,
-    };
-    use nativeview_tables::TestIdExt;
-    use nativeview_view::{view, Node, ReactiveSurface, Text};
-    use nativeview_web_html_web::register_web_html_systems;
-
-    use super::{Sheet, SheetSide};
-    use crate::theme::{AppBrand, Polarity, Theme, ThemeProvider};
-
-    #[test]
-    fn sheet_emits_fixed_side_anchored_modal_dialog_and_closes_on_escape() {
-        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
-            let open = Signal::new(true);
-            view! {
-                ThemeProvider(theme: Theme::preset(Polarity::Dark, AppBrand::Docs)) {
-                    Sheet(
-                        open: open,
-                        side: SheetSide::Left,
-                        width_px: 300.0,
-                        title: "Navigation",
-                        close_label: "Close",
-                        test_id: "test-sheet",
-                        on_close: move |()| open.set(false),
-                    ) {
-                        Text("Drawer content")
-                    }
-                }
-            }
-        });
-        let mut headless = HeadlessBackend::new();
-        surface.commit_to(FrameId(1), &mut headless).unwrap();
-
-        let sheet_id = surface
-            .store()
-            .find_by_test_id("test-sheet")
-            .expect("sheet mounted");
-        let layout = surface
-            .store()
-            .try_row::<Layout>(sheet_id)
-            .expect("layout row");
-        assert_eq!(layout.position(), Position::Fixed);
-        assert_eq!(layout.inset_top(), Length::points(0.0));
-        assert_eq!(layout.inset_bottom(), Length::points(0.0));
-        assert_eq!(layout.inset_left(), Length::points(0.0));
-        assert!(layout.inset_right().is_auto());
-        assert_eq!(layout.width(), Length::points(300.0));
-        assert_eq!(layout.max_width(), Length::percent(88.0));
-        assert_eq!(layout.height(), Length::percent(100.0));
-
-        let ov = surface
-            .store()
-            .try_row::<Overlay>(sheet_id)
-            .expect("overlay row");
-        assert_eq!(ov.layer(), OverlayLayer::Modal);
-        assert!(ov.options().contains(OverlayFlags::OPEN));
-        assert!(ov.options().contains(OverlayFlags::BACKDROP_SCRIM));
-
-        let mut web = WebBackend::new();
-        register_web_html_systems(web.table_registry_mut());
-        web.commit(surface.store(), surface.last_changes()).unwrap();
-        let ssr = web.render_ssr(surface.store());
-        assert!(
-            ssr.html.contains("<dialog "),
-            "expected semantic <dialog>: {}",
-            ssr.html
-        );
-        assert!(
-            ssr.html.contains("closedby=\"any\""),
-            "expected closedby=any: {}",
-            ssr.html
-        );
-        assert!(
-            ssr.html.contains("data-sheet-side=\"left\""),
-            "expected side attr: {}",
-            ssr.html
-        );
-        assert!(
-            !ssr.style_css.contains("inset:16px;margin:auto;"),
-            "side sheet must not get centered modal fallback"
-        );
-
-        let close_btn = surface
-            .store()
-            .find_by_test_id("test-sheet-close")
-            .expect("close button");
-        let close_a11y = surface
-            .store()
-            .try_row::<Accessibility>(close_btn)
-            .expect("close a11y");
-        assert_eq!(close_a11y.label(), "Close");
-
-        let mut batch = EventBatchBuf::new();
-        batch.push_key_down(
-            SurfaceId::ROOT,
-            sheet_id,
-            TimestampUs(1000),
-            "Escape",
-            "Escape",
-            EventFlags::EMPTY,
-            27,
-        );
-        let mut close = EventBatchBuf::new();
-        let mut results = Vec::new();
-        assert!(headless.scene().dispatch_routing_close_request(
-            batch.as_validated(),
-            &mut close,
-            |ev| {
-                let r = nativeview_abi::DispatchResult::new(
-                    surface.dispatch_events(ev),
-                    surface.take_close_request(),
-                );
-                results.push(r);
-                r
-            },
-        ));
-        assert!(
-            results[0].is_close_request(),
-            "unconsumed Escape is a close request"
-        );
-        assert_eq!(results.len(), 2, "the open sheet owns the close request");
-        surface.commit_to(FrameId(2), &mut headless).unwrap();
-        assert!(surface.store().find_by_test_id("test-sheet").is_none());
-    }
-
-    #[test]
-    fn sheet_close_button_supports_custom_a11y_label_and_enter_keydown() {
-        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
-            let open = Signal::new(true);
-            view! {
-                ThemeProvider(theme: Theme::preset(Polarity::Dark, AppBrand::Docs)) {
-                    Sheet(
-                        open: open,
-                        side: SheetSide::Right,
-                        close_label: "×",
-                        close_accessibility_label: "Dismiss navigation drawer",
-                        test_id: "right-sheet",
-                        on_close: move |()| open.set(false),
-                    ) {
-                        Text("Right drawer")
-                    }
-                }
-            }
-        });
-        let mut headless = HeadlessBackend::new();
-        surface.commit_to(FrameId(1), &mut headless).unwrap();
-
-        let close_btn = surface
-            .store()
-            .find_by_test_id("right-sheet-close")
-            .expect("close btn");
-        let close_a11y = surface
-            .store()
-            .try_row::<Accessibility>(close_btn)
-            .expect("close a11y");
-        assert_eq!(close_a11y.label(), "Dismiss navigation drawer");
-
-        let mut batch = EventBatchBuf::new();
-        batch.push_key_down(
-            SurfaceId::ROOT,
-            close_btn,
-            TimestampUs(2000),
-            "Enter",
-            "Enter",
-            EventFlags::EMPTY,
-            13,
-        );
-        assert!(surface.dispatch_events(batch.as_validated()));
-        surface.commit_to(FrameId(2), &mut headless).unwrap();
-        assert!(surface.store().find_by_test_id("right-sheet").is_none());
-    }
-
-    #[test]
-    fn dialog_keep_mounted_clearing_previous_focus_clears_overlay_return_focus_id() {
-        use crate::components::overlays::Dialog;
-        use nativeview_web_html::HtmlDataAttrs;
-
-        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
-            let prev = LocalSignal::new(Some("trigger-btn".to_owned()));
-            let clear_btn = Node::new()
-                .test_id("clear-prev")
-                .on_press(move |_| prev.set(None))
-                .child(Text("Clear"));
-            view! {
-                ThemeProvider(theme: Theme::preset(Polarity::Dark, AppBrand::Docs)) {
-                    {clear_btn}
-                    Dialog(
-                        open: true,
-                        keep_mounted: true,
-                        previous_focus: prev.read_only(),
-                        test_id: "km-dialog",
-                    ) {
-                        "Body"
-                    }
-                }
-            }
-        });
-        let mut headless = HeadlessBackend::new();
-        surface.commit_to(FrameId(1), &mut headless).unwrap();
-
-        let dlg = surface
-            .store()
-            .find_by_test_id("km-dialog")
-            .expect("dialog");
-        assert!(
-            !surface.store().has::<HtmlDataAttrs>(dlg),
-            "Dialog must not attach Web-only HtmlDataAttrs for return focus"
-        );
-        assert_eq!(
-            surface.store().try_row::<Overlay>(dlg).map(|o| o.return_focus_id()),
-            Some("trigger-btn"),
-        );
-
-        let clear_btn = surface
-            .store()
-            .find_by_test_id("clear-prev")
-            .expect("clear-prev");
-        let mut batch = EventBatchBuf::new();
-        batch.push_press(SurfaceId::ROOT, clear_btn, TimestampUs(100), 1.0, 1.0);
-        assert!(surface.dispatch_events(batch.as_validated()));
-        surface.commit_to(FrameId(2), &mut headless).unwrap();
-
-        let dlg = surface
-            .store()
-            .find_by_test_id("km-dialog")
-            .expect("dialog still mounted");
-        assert_eq!(
-            surface.store().try_row::<Overlay>(dlg).map(|o| o.return_focus_id()),
-            Some(""),
-            "clearing previous_focus on keep_mounted Dialog must clear Overlay::return_focus_id"
-        );
-    }
-}
+#[path = "sheet_tests.rs"]
+mod tests;

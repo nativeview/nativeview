@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify, InteractionEvent};
+use nativeview_abi::{ColorRgba, EdgeInsets, FlexAlign, FlexJustify, InteractionEvent};
 use nativeview_reactive::{create_effect, untrack, Callback, LocalSignal, Signal, StoredValue};
 use nativeview_style::TypedStyle;
 use nativeview_tables::StylePatchExt;
@@ -15,7 +15,7 @@ use nativeview_tables::tables::{
 };
 use nativeview_view::{
     component, AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop,
-    ScrollProps, Show, Text, View,
+    ScrollProps, Show, Text, TraitValueScope, View,
 };
 
 use super::{register_trap_cleanup, TrapCleanupState};
@@ -26,6 +26,7 @@ use crate::components::html_tables::OverlaySpec;
 use crate::components::interactive::{
     active_bg, custom_event_f64, hover_bg, use_instance_id, InteractionProps,
 };
+use crate::components::layout::safe_area::{use_safe_area_insets, SafeAreaEdges, SafeAreaInsets};
 use crate::components::overlays::close::use_modal_close_latch_with;
 use crate::components::pan::{PanNodeExt, PanPhase};
 use crate::focus::{current_focused_id, notify_focus_scope, use_focus_scope};
@@ -44,6 +45,7 @@ pub fn BottomSheet(
     #[prop(default = 1)] initial_detent: Prop<usize>,
     #[prop(default = 800.0)] viewport_height: Prop<f32>,
     #[prop(default = true)] dismissible: Prop<bool>,
+    #[prop(default = SafeAreaEdges::BOTTOM | SafeAreaEdges::HORIZONTAL)] safe_area: Prop<SafeAreaEdges>,
     #[prop(default)] title: OptTextProp,
     #[prop(default)] previous_focus: OptTextProp,
     #[prop(optional, strip_option, into)] on_dismiss: Option<Callback<()>>,
@@ -58,6 +60,7 @@ pub fn BottomSheet(
     let initial_detent_copy = initial_detent.into_copy();
     let viewport_h_copy = viewport_height.into_copy();
     let dismissible_copy = dismissible.into_copy();
+    let safe_area_copy = safe_area.into_copy();
     let title_copy = title.into_copy();
     let prev_focus_copy = previous_focus.into_copy();
     let nv_style_copy = nv_style.into_copy();
@@ -295,6 +298,7 @@ pub fn BottomSheet(
         let sheet_style = move || {
             let theme = use_theme();
             let sheet_h = state.with(|s| s.sheet_height_px());
+            let safe = use_safe_area_insets().masked(safe_area_copy.get());
             TypedStyle::new()
                 .position_fixed()
                 .inset_bottom_px(0.0)
@@ -303,7 +307,7 @@ pub fn BottomSheet(
                 .width_pct(100.0)
                 .height_px(sheet_h)
                 .flex_col()
-                .padding(theme.spacing.lg)
+                .padding_insets(safe.add_to_edge_insets(EdgeInsets::all(theme.spacing.lg)))
                 .gap(theme.spacing.md)
                 .z_index(Layer::Modal.z() + 1)
                 .surface(TypedSurfaceStyle {
@@ -354,7 +358,10 @@ pub fn BottomSheet(
                     .on_scroll(move |cx| {
                         let _ = inner_scroll_top.try_set(cx.event().y().max(0.0));
                     })
-                    .child(children.call()),
+                    .child(TraitValueScope::<SafeAreaInsets, _>::new(
+                        move || use_safe_area_insets().consuming(safe_area_copy.get()),
+                        children.call(),
+                    )),
             )
     });
 

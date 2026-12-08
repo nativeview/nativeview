@@ -8,6 +8,7 @@ pub mod dock;
 pub mod foldable;
 pub mod keyboard_avoiding;
 pub mod navbar;
+pub mod safe_area;
 pub mod split_pane;
 pub mod split_pane_state;
 pub mod tabs;

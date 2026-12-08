@@ -7,9 +7,9 @@ use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{AriaRole, AriaTriState, FlexWrap};
 use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_ui::{
-    accent_indicator, external_link_modifier, link_href_modifier, tab_colors, use_theme,
-    with_pressable_states, with_subtle_nav_states, ModFlags, PhysicalKeyCode, ShortcutHint,
-    ShortcutSpec, ThemeMode,
+    accent_indicator, external_link_modifier, link_href_modifier, tab_colors, use_safe_area_insets,
+    use_theme, with_pressable_states, with_subtle_nav_states, ModFlags, PhysicalKeyCode,
+    SafeAreaEdges, ShortcutHint, ShortcutSpec, ThemeMode,
 };
 use nativeview_view::{component, AnyView, AriaProps, Node, Text, View};
 
@@ -303,22 +303,25 @@ pub fn DocsNavbar() -> impl View {
         )
         .style(move || {
             let theme = use_theme();
+            let safe =
+                use_safe_area_insets().masked(SafeAreaEdges::TOP | SafeAreaEdges::HORIZONTAL);
+            let base_h = theme.scaled_control_px(56.0);
             TypedStyle::new()
                 .width_pct(100.0)
-                .min_height_px(theme.scaled_control_px(56.0))
+                .min_height_px(base_h + safe.top)
                 .flex_shrink(0.0)
                 .flex_row()
                 .flex_wrap(FlexWrap::Wrap)
                 .justify_content(FlexJustify::SpaceBetween)
                 .align_items(FlexAlign::Center)
-                .padding_xy(16.0, 6.0)
+                .padding_insets(safe.add_to_edge_insets(EdgeInsets::symmetric(6.0, 16.0)))
                 .gap(12.0)
                 .bg(theme.surface.base)
                 .z_index(50)
                 .at(
                     MediaQuery::max_width(639),
                     RowPatch::new()
-                        .padding_insets(EdgeInsets::symmetric(0.0, 10.0))
+                        .padding_insets(safe.add_to_edge_insets(EdgeInsets::symmetric(4.0, 10.0)))
                         .gap(6.0),
                 )
         })

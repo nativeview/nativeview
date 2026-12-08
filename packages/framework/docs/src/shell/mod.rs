@@ -19,10 +19,13 @@ use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{AriaRole, Scroll};
 use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_ui::{
-    use_is_apple_platform, use_shortcut, use_theme, ModFlags, PhysicalKeyCode, Separator,
-    ShortcutProvider, ShortcutSpec, ThemeProvider,
+    use_is_apple_platform, use_safe_area_insets, use_shortcut, use_theme, ModFlags,
+    PhysicalKeyCode, SafeAreaEdges, SafeAreaInsets, Separator, ShortcutProvider, ShortcutSpec,
+    ThemeProvider,
 };
-use nativeview_view::{component, table_effect, AnyView, AriaProps, Match, Node, Show, Text, View};
+use nativeview_view::{
+    component, table_effect, AnyView, AriaProps, Match, Node, Show, Text, TraitValueScope, View,
+};
 
 use crate::api_view::ApiPageView;
 use crate::render::{html_data_attrs_reactive, scroll_y, DocsArticle};
@@ -239,21 +242,29 @@ fn DocsShellRoot() -> impl View {
         // Sticky top navbar + single hairline separator
         .child(DocsNavbar::new())
         .child(Separator::new().nv_style(TypedStyle::new().flex_shrink(0.0)))
-        // Body row: Full-bleed custom page OR 3-column Fumadocs layout
+        // Body row: Full-bleed custom page OR 3-column Fumadocs layout.
+        // `DocsNavbar` owns the top safe edge; consume `TOP` for body descendants and pad the
+        // body container for remaining bottom + horizontal safe-area edges (home indicator / notch).
         .child(
             Node::new()
                 .test_id("docs-body")
                 .style(move || {
                     let theme = use_theme();
+                    let safe = use_safe_area_insets()
+                        .masked(SafeAreaEdges::BOTTOM | SafeAreaEdges::HORIZONTAL);
                     TypedStyle::new()
                         .flex_grow(1.0)
                         .flex_shrink(1.0)
                         .min_height_px(0.0)
                         .width_pct(100.0)
                         .flex_row()
+                        .padding_insets(safe.to_edge_insets())
                         .bg(theme.surface.canvas)
                 })
-                .child(body_content),
+                .child(TraitValueScope::<SafeAreaInsets, _>::new(
+                    move || use_safe_area_insets().consuming(SafeAreaEdges::ALL),
+                    body_content,
+                )),
         )
         // Mobile slide-over drawer backed by `nativeview_ui::Sheet` (top-layer `<dialog>`)
         .child(DocsSidebar::new(true))

@@ -64,15 +64,20 @@ impl<V: View> TraitScope<V> {
 impl<V: View> View for TraitScope<V> {
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
         let parent_ctx = try_use_context::<TraitScopeContext>().unwrap_or_default();
-        let Some(scope) = create_child_scope(current_scope_id()) else {
+        // Run the reactive override computation inside `effect_scope` (which still sees `parent_ctx`,
+        // NEVER its own `layer_sig`), then mount `children` in a child scope carrying the pushed layer.
+        // That way derived overrides like `use_trait::<SafeAreaInsets>().consuming(edges)` re-evaluate
+        // cleanly against parent changes (e.g., device rotation) without reading their own layer.
+        let Some(effect_scope) = create_child_scope(current_scope_id()) else {
             return;
         };
         let layer_sig = match self.overrides {
-            Prop::Static(ov) => LocalSignal::new_in_scope(scope, ov),
+            Prop::Static(ov) => LocalSignal::new_in_scope(effect_scope, ov),
             reactive_ov => {
-                let initial = in_scope(scope, || nativeview_reactive::untrack(|| reactive_ov.get()));
-                let sig = LocalSignal::new_in_scope(scope, initial);
-                create_effect_in_scope(scope, move || {
+                let initial =
+                    in_scope(effect_scope, || nativeview_reactive::untrack(|| reactive_ov.get()));
+                let sig = LocalSignal::new_in_scope(effect_scope, initial);
+                create_effect_in_scope(effect_scope, move || {
                     let next = reactive_ov.get();
                     if sig.with_untracked(|cur| *cur != next) {
                         let _ = sig.try_set(next);
@@ -81,8 +86,11 @@ impl<V: View> View for TraitScope<V> {
                 sig
             }
         };
-        provide_context_in_scope(scope, parent_ctx.with_layer(layer_sig));
-        in_scope(scope, || {
+        let Some(child_scope) = create_child_scope(effect_scope) else {
+            return;
+        };
+        provide_context_in_scope(child_scope, parent_ctx.with_layer(layer_sig));
+        in_scope(child_scope, || {
             self.children.mount(cx, target);
         });
     }

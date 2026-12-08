@@ -4,6 +4,8 @@ pub use nativeview_abi::{ColorScheme, ContrastLevel};
 use nativeview_abi::SurfaceId;
 use serde::{Deserialize, Serialize};
 
+pub use super::safe_area::SafeAreaInsets;
+
 #[cfg(feature = "layout")]
 use crate::layout::IntrinsicSize;
 
@@ -154,64 +156,6 @@ impl ThemeContext {
     #[inline]
     pub const fn is_high_contrast(&self) -> bool {
         self.contrast.is_high()
-    }
-}
-
-/// Safe-area insets (in logical points/dp) propagated from host windows into child surfaces.
-#[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
-pub struct SafeAreaInsets {
-    /// Top inset (status bar / notch / dynamic island).
-    pub top: f32,
-    /// Right edge inset.
-    pub right: f32,
-    /// Bottom inset (home indicator / navigation bar).
-    pub bottom: f32,
-    /// Left edge inset.
-    pub left: f32,
-}
-
-const _: () = {
-    assert!(core::mem::size_of::<SafeAreaInsets>() == nativeview_abi::NV_WINDOW_SAFE_AREA_INSETS_BYTES as usize);
-    assert!(core::mem::align_of::<SafeAreaInsets>() == 4);
-    assert!(core::mem::offset_of!(SafeAreaInsets, top) == 0);
-    assert!(core::mem::offset_of!(SafeAreaInsets, right) == 4);
-    assert!(core::mem::offset_of!(SafeAreaInsets, bottom) == 8);
-    assert!(core::mem::offset_of!(SafeAreaInsets, left) == 12);
-};
-
-impl SafeAreaInsets {
-    /// All-zero safe-area insets.
-    pub const ZERO: Self = Self {
-        top: 0.0,
-        right: 0.0,
-        bottom: 0.0,
-        left: 0.0,
-    };
-
-    /// Constructs [`SafeAreaInsets`] from `(top, right, bottom, left)` logical point insets.
-    pub const fn new(top: f32, right: f32, bottom: f32, left: f32) -> Self {
-        Self {
-            top,
-            right,
-            bottom,
-            left,
-        }
-    }
-
-    #[inline]
-    pub(crate) fn validate(self) -> Result<(), crate::error::InteropError> {
-        if self.top.is_finite()
-            && self.right.is_finite()
-            && self.bottom.is_finite()
-            && self.left.is_finite()
-        {
-            Ok(())
-        } else {
-            Err(crate::error::InteropError::InvalidEnvironment(
-                "safe_area insets must be finite".into(),
-            ))
-        }
     }
 }
 
