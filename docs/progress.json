@@ -527,6 +527,7 @@
           "cxx": "verified"
         },
         "example_platforms": [
+          "macos",
           "web"
         ],
         "disposition": "keep-and-harden",
