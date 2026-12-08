@@ -4348,9 +4348,13 @@ name = "nativeview-host-conformance"
 version = "0.1.0-rc.1"
 dependencies = [
  "nativeview-abi",
+ "nativeview-canvas",
  "nativeview-engine",
+ "nativeview-gauge",
  "nativeview-layout",
+ "nativeview-shader",
  "nativeview-store",
+ "nativeview-svg",
  "nativeview-tables",
  "nativeview-web-html",
  "nativeview-workspace-hack",

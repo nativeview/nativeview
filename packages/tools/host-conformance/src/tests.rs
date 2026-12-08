@@ -48,3 +48,20 @@ fn skips_name_known_cases_with_reasons() {
         assert_eq!(Host::from_id(h.id()), Some(h));
     }
 }
+
+#[cfg(feature = "pack-probes")]
+#[test]
+fn pack_cases_are_unique_deterministic_and_nv02() {
+    let a = crate::pack_cases();
+    assert_eq!(a, crate::pack_cases(), "pack_cases must build byte-identical frames");
+    let core_names: HashSet<&str> = cases().iter().map(|c| c.name).collect();
+    let mut pack_names = HashSet::new();
+    for c in &a {
+        assert!(c.name.starts_with("pack/"), "`{}` must live under `pack/`", c.name);
+        assert!(pack_names.insert(c.name), "duplicate pack case `{}`", c.name);
+        assert!(!core_names.contains(c.name), "pack case `{}` collides with core case", c.name);
+        let delivered = c.checks.iter().filter(|k| matches!(k, Check::Frame(_))).count();
+        assert_eq!(delivered, c.frames.len(), "`{}` delivers every frame once", c.name);
+        assert!(c.frames.iter().all(|f| f.starts_with(b"NV02")), "`{}`: NV02 frames", c.name);
+    }
+}

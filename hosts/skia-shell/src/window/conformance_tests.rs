@@ -11,7 +11,7 @@ use accesskit::Toggled;
 use nativeview_abi::{ColorRgba, FrameId, NodeId, SurfaceId, ValidatedEvents};
 use nativeview_accessibility::{AccessKitTreeBridge, aria_role_to_accesskit};
 use nativeview_engine::Viewport;
-use nativeview_host_conformance::{A11y, CaseVector, Event, Host, Probe, Rect, cases, run};
+use nativeview_host_conformance::{A11y, CaseVector, Event, Host, Probe, Rect, cases, pack_cases, run};
 use nativeview_tables::semantics::SemanticStyleOracle;
 use nativeview_tables::tables::{AriaRole, AriaTriState};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
@@ -193,4 +193,9 @@ impl Probe for SkiaProbe {
 #[test]
 fn skia_shell_runs_every_conformance_case() {
     run(Host::SkiaShell, &cases(), SkiaProbe::new).assert_complete(Host::SkiaShell);
+}
+
+#[test]
+fn skia_shell_runs_every_pack_conformance_case() {
+    run(Host::SkiaShell, &pack_cases(), SkiaProbe::new).assert_complete(Host::SkiaShell);
 }
