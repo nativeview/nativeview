@@ -18,6 +18,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import io.github.nativeview.tv.NvTvAction
 import io.github.nativeview.tv.NvTvKeyMapper
 import io.github.nativeview.tv.NvTvOverscanInsets
 import java.util.Locale
@@ -87,6 +88,12 @@ class ShowcaseActivity : Activity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         when (event.action) {
             KeyEvent.ACTION_DOWN -> {
+                if (event.repeatCount > 0 &&
+                    event.keyCode in handledDownKeys &&
+                    NvTvKeyMapper.mapKeyCode(event.keyCode) == NvTvAction.BACK
+                ) {
+                    return true
+                }
                 val timestampUs = if (event.eventTime > 0L) {
                     event.eventTime * 1000L
                 } else {

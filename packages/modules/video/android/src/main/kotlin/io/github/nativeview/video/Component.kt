@@ -25,12 +25,13 @@ import io.github.nativeview.video.generated.NvVideoTables.VideoPlayer
  * overflows the container, and `FILL` stretches to bounds) while forwarding [SurfaceHolder.Callback]
  * updates to [AndroidVideoHost].
  */
-class VideoPlayerContainerView(
+class VideoPlayerContainerView internal constructor(
     context: Context,
     private val host: AndroidVideoHost,
+    val surfaceView: SurfaceView,
 ) : FrameLayout(context) {
 
-    val surfaceView: SurfaceView = SurfaceView(context)
+    constructor(context: Context, host: AndroidVideoHost) : this(context, host, SurfaceView(context))
 
     var boundSessionId: Int = 0
         private set
@@ -52,23 +53,32 @@ class VideoPlayerContainerView(
 
     private var activeHolder: SurfaceHolder? = null
     private var attachedToHost: Boolean = false
+    private var attachingSessionId: Int = 0
+    private var attachGeneration: Long = 0L
     private var holderCallbackRegistered: Boolean = false
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private val sizeObserver = VideoSizeObserver { width, height ->
-        val applySize = {
-            if (attachedToHost && boundSessionId != 0 && (videoWidth != width || videoHeight != height)) {
-                videoWidth = width
-                videoHeight = height
-                relayoutSurfaceIfSized()
+    internal fun currentAttachGeneration(): Long = attachGeneration
+
+    internal fun createSizeObserver(expectedSessionId: Int, expectedGeneration: Long): VideoSizeObserver =
+        VideoSizeObserver { width, height ->
+            val applySize = {
+                val matchesActive = expectedSessionId != 0 &&
+                    expectedSessionId == boundSessionId &&
+                    expectedGeneration == attachGeneration &&
+                    (attachedToHost || attachingSessionId == expectedSessionId)
+                if (matchesActive && (videoWidth != width || videoHeight != height)) {
+                    videoWidth = width
+                    videoHeight = height
+                    relayoutSurfaceIfSized()
+                }
+            }
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                applySize()
+            } else {
+                mainHandler.post(applySize)
             }
         }
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            applySize()
-        } else {
-            mainHandler.post(applySize)
-        }
-    }
 
     private val holderCallback = object : SurfaceHolder.Callback {
         override fun surfaceCreated(holder: SurfaceHolder) {
@@ -109,6 +119,42 @@ class VideoPlayerContainerView(
             surfaceView.holder.addCallback(holderCallback)
             holderCallbackRegistered = true
         }
+        if (activeHolder == null && surfaceView.holder.surface?.isValid == true) {
+            activeHolder = surfaceView.holder
+        }
+    }
+
+    private fun attachToHost(sessionId: Int, fit: Int): Boolean {
+        val prevWidth = videoWidth
+        val prevHeight = videoHeight
+        val gen = ++attachGeneration
+        attachingSessionId = sessionId
+        val observer = createSizeObserver(sessionId, gen)
+        val attached = try {
+            host.attachSessionSurface(
+                sessionId = sessionId,
+                holder = activeHolder,
+                attachmentKey = this,
+                sizeObserver = observer,
+                fitMode = fit,
+            )
+        } finally {
+            attachingSessionId = 0
+        }
+        attachedToHost = attached
+        if (attached) {
+            val dims = host.videoDimensionsOf(sessionId)
+            if (dims != null && (videoWidth != dims.first || videoHeight != dims.second)) {
+                videoWidth = dims.first
+                videoHeight = dims.second
+                relayoutSurfaceIfSized()
+            }
+        } else {
+            attachGeneration++
+            videoWidth = prevWidth
+            videoHeight = prevHeight
+        }
+        return attached
     }
 
     fun bind(
@@ -128,6 +174,8 @@ class VideoPlayerContainerView(
         posterUri = poster
 
         if (boundSessionId != sessionId) {
+            mainHandler.removeCallbacksAndMessages(null)
+            attachGeneration++
             if (boundSessionId != 0 && attachedToHost) {
                 host.detachSessionSurface(boundSessionId, this)
                 attachedToHost = false
@@ -137,26 +185,14 @@ class VideoPlayerContainerView(
                 val dims = host.videoDimensionsOf(sessionId)
                 videoWidth = dims?.first ?: 0
                 videoHeight = dims?.second ?: 0
-                attachedToHost = host.attachSessionSurface(
-                    sessionId = sessionId,
-                    holder = activeHolder,
-                    attachmentKey = this,
-                    sizeObserver = sizeObserver,
-                    fitMode = normalizedFit,
-                )
+                attachToHost(sessionId, normalizedFit)
             } else {
                 videoWidth = 0
                 videoHeight = 0
             }
             relayoutSurfaceIfSized()
         } else if (sessionId != 0 && !attachedToHost) {
-            attachedToHost = host.attachSessionSurface(
-                sessionId = sessionId,
-                holder = activeHolder,
-                attachmentKey = this,
-                sizeObserver = sizeObserver,
-                fitMode = normalizedFit,
-            )
+            attachToHost(sessionId, normalizedFit)
             if (fitChanged) relayoutSurfaceIfSized()
         } else if (fitChanged) {
             if (sessionId != 0) {
@@ -168,6 +204,7 @@ class VideoPlayerContainerView(
 
     fun detachAndCleanup() {
         mainHandler.removeCallbacksAndMessages(null)
+        attachGeneration++
         val sid = boundSessionId
         if (sid != 0 && attachedToHost) {
             host.detachSessionSurface(sid, this)
@@ -185,6 +222,8 @@ class VideoPlayerContainerView(
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
+        mainHandler.removeCallbacksAndMessages(null)
+        attachGeneration++
         val sid = boundSessionId
         if (sid != 0 && attachedToHost) {
             host.detachSessionSurface(sid, this)
@@ -197,13 +236,7 @@ class VideoPlayerContainerView(
         ensureHolderCallbackRegistered()
         val sid = boundSessionId
         if (sid != 0 && !attachedToHost) {
-            attachedToHost = host.attachSessionSurface(
-                sessionId = sid,
-                holder = activeHolder,
-                attachmentKey = this,
-                sizeObserver = sizeObserver,
-                fitMode = fitMode,
-            )
+            attachToHost(sid, fitMode)
         }
     }
 

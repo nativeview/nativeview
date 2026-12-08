@@ -1,8 +1,13 @@
 package io.github.nativeview.video
 
+import android.app.Activity
+import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
 import android.os.Handler
 import android.os.Looper
+import android.view.Surface
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import android.widget.FrameLayout
 import io.github.nativeview.android.NvSceneRenderer
 import io.github.nativeview.android.TestScene
@@ -20,6 +25,7 @@ import org.junit.Assert.assertSame
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -302,5 +308,164 @@ class ComponentTest {
         val holder = container.surfaceView.holder
         for (cb in shadowHolder.callbacks) cb.surfaceCreated(holder)
         assertSame(holder, backends[1].displayHolder)
+    }
+
+    @Test
+    fun synchronousSizeCallbackDuringReattachUpdatesDimensionsAndRelayouts() {
+        val surfaceToken = 13L or (1L shl 32)
+        val sid = videoHost.createSession(
+            surfaceToken,
+            VideoPlayerConfig(sourceUri = "https://example.com/reattach.mp4", volume = 1.0f),
+        )
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val hostParent = FrameLayout(activity)
+        activity.setContentView(hostParent)
+
+        val container = VideoPlayerContainerView(activity, videoHost)
+        hostParent.addView(container)
+        container.layout(0, 0, 400, 400)
+        container.bind(sid, fit = VideoResizeMode.CONTAIN)
+        assertEquals(0, container.videoWidth)
+        assertEquals(0, container.videoHeight)
+
+        // Detach from window, prepare session to 1920x1080 while detached, then re-attach to window.
+        // `attachSessionSurface` fires `sizeObserver.onVideoSizeChanged` synchronously before returning.
+        hostParent.removeView(container)
+        backends.single().triggerPrepared(10_000L, 1920, 1080)
+        assertEquals(0, container.videoWidth)
+        assertEquals(0, container.videoHeight)
+
+        hostParent.addView(container)
+        assertEquals(1920, container.videoWidth)
+        assertEquals(1080, container.videoHeight)
+        assertEquals(400, container.surfaceView.width)
+        assertEquals(225, container.surfaceView.height)
+
+        // Same-session re-bind after window detach also picks up synchronous dimensions.
+        hostParent.removeView(container)
+        backends.single().triggerVideoSizeChanged(1080, 1920)
+        container.bind(sid, fit = VideoResizeMode.CONTAIN)
+        assertEquals(1080, container.videoWidth)
+        assertEquals(1920, container.videoHeight)
+        assertEquals(225, container.surfaceView.width)
+        assertEquals(400, container.surfaceView.height)
+    }
+
+    @Test
+    fun staleSizeObserverFromPriorSessionIsIgnoredAfterSwitchingSession() {
+        val surfaceToken = 15L or (1L shl 32)
+        val sid1 = videoHost.createSession(
+            surfaceToken,
+            VideoPlayerConfig(sourceUri = "https://example.com/s1.mp4", volume = 1.0f),
+        )
+        val sid2 = videoHost.createSession(
+            surfaceToken,
+            VideoPlayerConfig(sourceUri = "https://example.com/s2.mp4", volume = 1.0f),
+        )
+        backends[0].triggerPrepared(15_000L, 1920, 1080)
+        backends[1].triggerPrepared(25_000L, 640, 480)
+
+        val container = VideoPlayerContainerView(RuntimeEnvironment.getApplication(), videoHost)
+        container.layout(0, 0, 400, 400)
+        container.bind(sid1)
+        assertEquals(1920, container.videoWidth)
+        assertEquals(1080, container.videoHeight)
+
+        val staleObserver = container.createSizeObserver(sid1, container.currentAttachGeneration())
+
+        // Queue a background size callback for sid1 without draining the main looper, then switch to sid2.
+        val latch = CountDownLatch(1)
+        Thread {
+            backends[0].triggerVideoSizeChanged(3840, 2160)
+            latch.countDown()
+        }.start()
+        latch.await(2, TimeUnit.SECONDS)
+
+        container.bind(sid2)
+        assertEquals(sid2, container.boundSessionId)
+        assertEquals(640, container.videoWidth)
+        assertEquals(480, container.videoHeight)
+
+        // Draining main looper must not apply the cancelled sid1 callback.
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(640, container.videoWidth)
+        assertEquals(480, container.videoHeight)
+
+        // Even an in-flight observer reference captured before sid1 detached is ignored on main & worker threads.
+        staleObserver.onVideoSizeChanged(3840, 2160)
+        val staleLatch = CountDownLatch(1)
+        Thread {
+            staleObserver.onVideoSizeChanged(2560, 1440)
+            staleLatch.countDown()
+        }.start()
+        staleLatch.await(2, TimeUnit.SECONDS)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(640, container.videoWidth)
+        assertEquals(480, container.videoHeight)
+    }
+
+    @Test
+    fun rebindAfterDetachAndCleanupReattachesAlreadyValidSurfaceHolderWithoutSurfaceCreated() {
+        val surfaceToken = 17L or (1L shl 32)
+        val sid1 = videoHost.createSession(
+            surfaceToken,
+            VideoPlayerConfig(sourceUri = "https://example.com/valid1.mp4", volume = 1.0f),
+        )
+        val sid2 = videoHost.createSession(
+            surfaceToken,
+            VideoPlayerConfig(sourceUri = "https://example.com/valid2.mp4", volume = 1.0f),
+        )
+
+        val texture = SurfaceTexture(0)
+        val validSurface = Surface(texture)
+        try {
+            val validHolder = object : SurfaceHolder {
+                val callbacks = ArrayList<SurfaceHolder.Callback>()
+                override fun addCallback(callback: SurfaceHolder.Callback) {
+                    callbacks.add(callback)
+                }
+
+                override fun removeCallback(callback: SurfaceHolder.Callback) {
+                    callbacks.remove(callback)
+                }
+
+                override fun isCreating(): Boolean = false
+                @Deprecated("Deprecated in Java")
+                override fun setType(type: Int) {}
+                override fun setFixedSize(width: Int, height: Int) {}
+                override fun setSizeFromLayout() {}
+                override fun setFormat(format: Int) {}
+                override fun setKeepScreenOn(screenOn: Boolean) {}
+                override fun lockCanvas(): android.graphics.Canvas? = null
+                override fun lockCanvas(dirty: android.graphics.Rect?): android.graphics.Canvas? = null
+                override fun unlockCanvasAndPost(canvas: android.graphics.Canvas?) {}
+                override fun getSurfaceFrame(): android.graphics.Rect = android.graphics.Rect()
+                override fun getSurface(): Surface = validSurface
+            }
+            val customSurfaceView = object : SurfaceView(RuntimeEnvironment.getApplication()) {
+                override fun getHolder(): SurfaceHolder = validHolder
+            }
+
+            val container = VideoPlayerContainerView(
+                RuntimeEnvironment.getApplication(),
+                videoHost,
+                customSurfaceView,
+            )
+            container.bind(sid1)
+            assertSame(validHolder, backends[0].displayHolder)
+
+            container.detachAndCleanup()
+            assertNull(backends[0].displayHolder)
+            assertEquals(0, validHolder.callbacks.size)
+
+            // Re-binding to sid2 with the already-valid surface immediately attaches displayHolder
+            // without waiting for a new surfaceCreated callback.
+            container.bind(sid2)
+            assertEquals(1, validHolder.callbacks.size)
+            assertSame(validHolder, backends[1].displayHolder)
+        } finally {
+            validSurface.release()
+            texture.release()
+        }
     }
 }

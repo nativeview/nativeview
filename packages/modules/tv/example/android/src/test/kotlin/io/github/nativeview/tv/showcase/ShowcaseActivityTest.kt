@@ -257,4 +257,38 @@ class ShowcaseActivityTest {
         assertFalse(recreated.model.showOverscanGuides)
         assertTrue(recreated.isBackCallbackRegistered)
     }
+
+    @Test
+    fun heldBackRepeatFromNonRootShelfStaysConsumedAndDoesNotExitActivity() {
+        val controller = Robolectric.buildActivity(ShowcaseActivity::class.java).setup()
+        val activity = controller.get()
+
+        // Navigate away from root shelf to shelf 1, col 1.
+        assertTrue(dispatchKey(activity, KeyEvent.KEYCODE_DPAD_DOWN, eventTimeMs = 100))
+        assertTrue(dispatchKey(activity, KeyEvent.KEYCODE_DPAD_RIGHT, eventTimeMs = 250))
+        assertEquals(1, activity.model.activeShelf)
+        assertEquals(1, activity.model.activeColumn)
+
+        // Press and hold KEYCODE_BACK: initial ACTION_DOWN (repeatCount = 0) returns to root.
+        val backDownInitial = KeyEvent(400L, 400L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK, 0)
+        assertTrue(activity.dispatchKeyEvent(backDownInitial))
+        assertEquals(0, activity.model.activeShelf)
+        assertEquals(0, activity.model.activeColumn)
+        assertFalse(activity.isFinishing)
+        val eventsAfterInitialBack = activity.model.events.size
+
+        // Held repeat (repeatCount = 1) must stay consumed and NOT fall through to finish the Activity.
+        val backDownRepeat = KeyEvent(400L, 600L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK, 1)
+        assertTrue(activity.dispatchKeyEvent(backDownRepeat))
+        assertFalse(activity.isFinishing)
+        assertEquals(eventsAfterInitialBack, activity.model.events.size)
+
+        // Matching ACTION_UP after held repeat is also consumed cleanly.
+        val backUp = KeyEvent(400L, 700L, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK, 0)
+        assertTrue(activity.dispatchKeyEvent(backUp))
+        assertFalse(activity.isFinishing)
+        assertEquals(eventsAfterInitialBack, activity.model.events.size)
+
+        controller.destroy()
+    }
 }
