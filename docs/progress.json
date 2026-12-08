@@ -1401,6 +1401,12 @@
     ],
     "tools": [
       {
+        "id": "abi-codegen",
+        "level": "L3",
+        "disposition": "keep",
+        "summary": "Lean single-source host ABI, module table, nv_policy!, Direct-FFI, CMake catalog, and conformance vector generator split out of nativeview-xtask with zero CLI, Skia, Web, or async networking dependencies."
+      },
+      {
         "id": "arch-invariants",
         "level": "L3",
         "disposition": "keep",

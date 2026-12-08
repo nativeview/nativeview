@@ -5,7 +5,7 @@ use nativeview_arch_invariants::placement::generated_outputs::{
     check_module_outputs, scan_core_generated_dirs, CORE_GENERATED_DIRS,
 };
 use nativeview_arch_invariants::{assert_no_violations, repo_root};
-use nativeview_xtask::module_codegen::module_generated_files;
+use nativeview_xtask::module::module_generated_files;
 
 fn module_paths() -> Vec<String> {
     module_generated_files()

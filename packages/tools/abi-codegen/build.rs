@@ -1,5 +1,5 @@
 //! Auto-generates `nativeview-abi-codegen`'s capability-module table and flat-op codec registry
-//! (`src/module_codegen.rs`) from
+//! (`src/module.rs`) from
 //! `packages/modules/*/Cargo.toml` (`[package.metadata.nativeview]`: `tables`, `codecs`,
 //! `swift_target`/`swift_tables_target`, `java_package`).
 //!

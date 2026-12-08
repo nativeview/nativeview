@@ -7,7 +7,7 @@
 
 mod host_conformance;
 mod linking_contract;
-pub mod module_codegen;
+pub mod module;
 pub mod policy_registry;
 mod top_layer;
 
@@ -164,7 +164,7 @@ pub fn abi_generated_files(
     use nativeview_tables::tables::CORE_TABLE_DESCS;
     let mut files = nativeview_codegen::generate_all_abi_files(CORE_TABLE_DESCS)
         .map_err(|e| format!("ABI codegen failed: {e}"))?;
-    files.extend(module_codegen::module_generated_files()?);
+    files.extend(module::module_generated_files()?);
     files.extend(
         nativeview_codegen::generate_java_host_files()
             .map_err(|e| format!("Java host codegen failed: {e}"))?,
