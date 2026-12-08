@@ -26,6 +26,7 @@ public enum NvEventKind: UInt8, Sendable, Hashable {
     case pointerCancel = 21
     case gotPointerCapture = 22
     case lostPointerCapture = 23
+    case scrollSnap = 24
 }
 
 /// Gesture arbitration outcome mirroring `GestureDisposition` in `packages/core/interop`.
@@ -167,6 +168,12 @@ public extension EventBatchBuilder {
             } else {
                 pushScroll(surface: s, node: n, timestamp: ts, x: 0, y: 0)
             }
+        case .scrollSnap:
+            if case let .scroll(x, y, cw, ch) = event.payload {
+                pushScrollSnap(surface: s, node: n, timestamp: ts, x: x, y: y, contentWidth: cw, contentHeight: ch)
+            } else {
+                pushScrollSnap(surface: s, node: n, timestamp: ts, x: 0, y: 0)
+            }
         case .layout:
             if case let .layout(x, y, w, h) = event.payload {
                 pushLayout(surface: s, node: n, timestamp: ts, x: x, y: y, width: w, height: h)
@@ -270,12 +277,12 @@ public extension EventBatchReader {
             }
             return NvEvent(surfaceId: rec.surface, nodeId: rec.node, timestampUs: rec.timestamp, kind: kind, payload: payload)
         }
-        if rec.scrollEvent == .scroll {
+        if let scrollEvent = rec.scrollEvent {
             return NvEvent(
                 surfaceId: rec.surface,
                 nodeId: rec.node,
                 timestampUs: rec.timestamp,
-                kind: .scroll,
+                kind: scrollEvent == .snap ? .scrollSnap : .scroll,
                 payload: .scroll(x: rec.x, y: rec.y, contentWidth: rec.width, contentHeight: rec.height)
             )
         }

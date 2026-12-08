@@ -64,6 +64,16 @@ final class NvScenePointerForwarder {
         active.removeAll()
     }
 
+    @discardableResult
+    func scrollWheel(at p: CGPoint, delta: CGVector, timestampUs: UInt64?, ended: Bool) -> Bool {
+        guard let controller else { return false }
+        if let target = controller.store.scrollTarget(at: p) {
+            return controller.dispatchWheel(target, delta: delta, timestampUs: timestampUs, ended: ended)
+        }
+        if ended { _ = controller.settlePendingScrollSnap() }
+        return false
+    }
+
     private func send(_ event: InteractionEventId, at p: CGPoint, id: UInt32, kind: Kind, button: Int, buttons: UInt16, pressure: CGFloat?, timestampUs: UInt64?) -> UInt32 {
         let code: UInt32 = kind == .mouse ? nvPointerTypeMouse : (kind == .pen ? nvPointerTypePen : nvPointerTypeTouch)
         let ext = pressure.map { PointerExt(pressure: Float(min(max($0, 0), 1))) }
@@ -77,10 +87,17 @@ extension NvSurfaceController {
         _ event: InteractionEventId, x: Float, y: Float, pointerId: UInt32, button: Int = 0, buttons: UInt16 = 0,
         pointerType: UInt8, ext: PointerExt? = nil, timestampUs: UInt64? = nil
     ) -> UInt32 {
+        let before = (event == .pointerDown || event == .pointerMove) ? capturePagingOffsets() : []
         var batch = EventBatchBuilder(); swap(&batch, &inboundBatch); batch.clear()
         batch.pushPointerRaw(surface: surfaceId, timestamp: timestampUs ?? NvEvent.nowUs(), event: event, x: x, y: y, pointerId: pointerId, flags: EventFlags().withPointerButton(UInt8(button & 7)), buttons: buttons, pointerType: pointerType, ext: ext)
         let outcome = (try? batch.withRawBatch { try session.dispatchEx($0) })?.pointerOutcome ?? 0
-        batch.clear(); if inboundBatch.isEmpty { swap(&inboundBatch, &batch) }; pump(); return outcome
+        batch.clear(); if inboundBatch.isEmpty { swap(&inboundBatch, &batch) }; pump()
+        if !before.isEmpty { noteUserScrollMovement(before: before, forDrag: true) }
+        if (event == .pointerUp || event == .pointerCancel), let dragNode = scrollPaging.dragSnapNode {
+            scrollPaging.dragSnapNode = nil
+            _ = settleScrollSnap(dragNode)
+        }
+        return outcome
     }
 }
 
@@ -212,6 +229,17 @@ struct NvPointerForwardingView: NSViewRepresentable {
         override func otherMouseDown(with e: NSEvent) { forward(e, down: true) }
         override func otherMouseDragged(with e: NSEvent) { forward(e) }
         override func otherMouseUp(with e: NSEvent) { forward(e, ended: true) }
+        override func scrollWheel(with e: NSEvent) {
+            let p = convert(e.locationInWindow, from: nil)
+            let pt = CGPoint(x: p.x + origin.x, y: p.y + origin.y)
+            let scale: CGFloat = e.hasPreciseScrollingDeltas ? 1 : 40
+            let delta = CGVector(dx: -e.scrollingDeltaX * scale, dy: -e.scrollingDeltaY * scale)
+            let tsUs = e.timestamp > 0 ? UInt64(e.timestamp * 1_000_000) : nil
+            let ended = e.phase == .ended || e.phase == .cancelled || e.momentumPhase == .ended
+            if !forwarder.scrollWheel(at: pt, delta: delta, timestampUs: tsUs, ended: ended) {
+                super.scrollWheel(with: e)
+            }
+        }
     }
 }
 #endif

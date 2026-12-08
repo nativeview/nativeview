@@ -76,4 +76,19 @@ final class ClipShapeTests: XCTestCase {
         XCTAssertEqual(both.x?.a0, 0); XCTAssertEqual(both.x?.a3, 0)
         XCTAssertEqual(both.y?.a0, 1); XCTAssertEqual(both.y?.a3, 0)
     }
+
+    func testPagingSnapTargetMath() {
+        XCTAssertEqual(NvPagingSnapTarget.snapAxis(offset: 140, viewport: 200, content: 600), 200, accuracy: 0.001)
+        XCTAssertEqual(NvPagingSnapTarget.snapAxis(offset: 90, viewport: 200, content: 600), 0, accuracy: 0.001)
+        XCTAssertEqual(NvPagingSnapTarget.snapAxis(offset: 360, viewport: 200, content: 500), 300, accuracy: 0.001)
+        XCTAssertEqual(NvPagingSnapTarget.snapAxis(offset: 50, viewport: 200, content: 200), 0, accuracy: 0.001)
+        XCTAssertEqual(NvPagingSnapTarget.snapAxis(offset: .nan, viewport: 200, content: 600), 0, accuracy: 0.001)
+
+        let v = NvPagingSnapTarget.resolve(axes: .vertical, x: 45, y: 140, viewportW: 100, viewportH: 200, contentW: 400, contentH: 600)
+        XCTAssertEqual(v, NvPagingSnapTarget(x: 45, y: 200))
+        let h = NvPagingSnapTarget.resolve(axes: .horizontal, x: 160, y: 45, viewportW: 200, viewportH: 100, contentW: 600, contentH: 400)
+        XCTAssertEqual(h, NvPagingSnapTarget(x: 200, y: 45))
+        let b = NvPagingSnapTarget.resolve(axes: .both, x: 160, y: 290, viewportW: 200, viewportH: 200, contentW: 600, contentH: 600)
+        XCTAssertEqual(b, NvPagingSnapTarget(x: 200, y: 200))
+    }
 }

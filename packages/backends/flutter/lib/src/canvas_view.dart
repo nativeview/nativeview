@@ -16,6 +16,7 @@ import 'canvas_controller.dart';
 import 'scene_effects.dart';
 import 'scene_painter.dart';
 import 'scene_tree.dart';
+import 'scroll_paging.dart';
 import 'table_overlay.dart';
 
 part 'canvas_arena.dart';
@@ -456,6 +457,7 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
     _controller.removeListener(_onFrame);
     _arena.cancelAll();
     _panZoom.clear();
+    NvScrollPagingCoordinator.of(_controller)?.cancelPending();
     super.detach();
   }
 
@@ -524,7 +526,7 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
           c.dispatchWheel(scroller, -localPanDelta, timestampUs: event.timeStamp.inMicroseconds);
         }
       case PointerPanZoomEndEvent(:final pointer):
-        _panZoom.remove(pointer);
+        if (_panZoom.remove(pointer) != null) NvScrollPagingCoordinator.of(c)?.endPanZoom();
       case PointerDownEvent():
         focusNode?.requestFocus();
         _arena.addPointer(event);

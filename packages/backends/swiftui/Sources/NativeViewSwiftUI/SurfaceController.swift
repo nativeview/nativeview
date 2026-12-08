@@ -147,6 +147,7 @@ public final class NvSurfaceController: ObservableObject {
             #endif
         }
         memoryPressureObserver?.stop()
+        scrollPaging.reset()
         cancelTickTimer()
         // Explicitly unregister and drain runtime callbacks before `session` tears down.
         _ = try? session.setIntrinsicSizeInvalidatedHandler(nil)
@@ -217,6 +218,7 @@ public final class NvSurfaceController: ObservableObject {
     }
 
     private func releaseLocalApp() {
+        scrollPaging.reset()
         resolutionSource = nil
         lastPropsValue = nil
         lastDirectPropsEqual = nil
@@ -348,6 +350,7 @@ public final class NvSurfaceController: ObservableObject {
     var overlayFocus = OverlayFocusRestore()
     var focusModal: UInt32 = 0
     var settlingFocus = false
+    let scrollPaging = NvScrollPagingState()
 
     @discardableResult
     public func applyHotPatch(_ patch: Data) -> Bool {
@@ -475,6 +478,7 @@ public final class NvSurfaceController: ObservableObject {
         if outcome.changed {
             let focusedBefore = focusedNodeId
             store.sync()
+            syncScrollPagingAfterFrame()
             settleOverlayFocus(focusedBefore: focusedBefore)
             if focusedNodeId != 0, !store.isFocusable(focusedNodeId) { setFocusedNode(0) }
         }

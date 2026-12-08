@@ -113,6 +113,44 @@ final class NvSceneTree {
 
   bool isScrollContainer(int index) => s.rowOf(scroll, index) >= 0;
 
+  int scrollAxes(int index) {
+    final sr = s.rowOf(scroll, index);
+    return sr >= 0 ? scroll!.enumValue(sr, ScrollTable.axes) : NvScrollAxes.vertical;
+  }
+
+  bool scrollPaging(int index) {
+    final sr = s.rowOf(scroll, index);
+    return sr >= 0 && scroll!.boolean(sr, ScrollTable.paging);
+  }
+
+  bool wantsScrollSnap(int index) {
+    final sr = s.rowOf(scroll, index);
+    return sr >= 0 && (scroll!.eventMask(sr, ScrollTable.eventsWord) & NvScrollEventSet.snap) != 0;
+  }
+
+  int scrollRequestedSeq(int index) {
+    final sr = s.rowOf(scroll, index);
+    return sr >= 0 ? scroll!.u32(sr, ScrollTable.requestedScrollSeq) : 0;
+  }
+
+  /// `true` when [index] or any live ancestor carries `Interaction.disabled == true`.
+  bool isSubtreeDisabled(int index) {
+    final inter = interaction;
+    if (inter == null) return false;
+    var cur = index, depth = 0;
+    while (cur > 0 && cur < s.nodeCapacity && s.isLive(cur) && depth < s.nodeCapacity) {
+      final r = s.rowOf(inter, cur);
+      if (r >= 0 && inter.boolean(r, InteractionTable.disabled)) return true;
+      final pid = s.parentId(cur);
+      if (pid == 0) break;
+      final next = s.indexOf(pid);
+      if (next <= 0 || next == cur) break;
+      cur = next;
+      depth++;
+    }
+    return false;
+  }
+
   /// `Interaction` listener bitmask (`NvInteractionEventSet`) of [index] (`0` when absent or disabled).
   int eventMask(int index) {
     final row = s.rowOf(interaction, index);

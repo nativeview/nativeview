@@ -86,4 +86,34 @@ void main() {
     expect(both.x?.alphas, [0.0, 1.0, 1.0, 0.0]);
     expect(both.y?.alphas, [1.0, 1.0, 1.0, 0.0]);
   });
+
+  test('nvPagingSnapAxis & nvPagingSnapTarget match C++/Swift/Java', () {
+    expect(nvPagingSnapAxis(140, 200, 600), closeTo(200.0, 1e-4));
+    expect(nvPagingSnapAxis(90, 200, 600), closeTo(0.0, 1e-4));
+    expect(nvPagingSnapAxis(360, 200, 500), closeTo(300.0, 1e-4));
+    expect(nvPagingSnapAxis(50, 200, 200), closeTo(0.0, 1e-4));
+    expect(nvPagingSnapAxis(double.nan, 200, 600), closeTo(0.0, 1e-4));
+
+    expect(
+      nvPagingSnapTarget(
+        axes: NvScrollAxes.vertical, x: 45, y: 140,
+        viewportW: 100, viewportH: 200, contentW: 400, contentH: 600,
+      ),
+      (x: 45.0, y: 200.0),
+    );
+    expect(
+      nvPagingSnapTarget(
+        axes: NvScrollAxes.horizontal, x: 160, y: 45,
+        viewportW: 200, viewportH: 100, contentW: 600, contentH: 400,
+      ),
+      (x: 200.0, y: 45.0),
+    );
+    expect(
+      nvPagingSnapTarget(
+        axes: NvScrollAxes.both, x: 160, y: 290,
+        viewportW: 200, viewportH: 200, contentW: 600, contentH: 600,
+      ),
+      (x: 200.0, y: 200.0),
+    );
+  });
 }

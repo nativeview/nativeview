@@ -282,6 +282,30 @@ public struct NvRuntimeTables {
         guard let scroll, let r = row(scroll, i), let v = scroll.f32(r, NvTables.Scroll.virtualTotalHeight), v.isFinite, v > 0 else { return nil }
         return v
     }
+    public func scrollPaging(_ i: Int) -> Bool {
+        guard let scroll, let r = row(scroll, i) else { return false }
+        return scroll.bool(r, NvTables.Scroll.paging) == true
+    }
+    public func wantsScrollSnap(_ i: Int) -> Bool {
+        scroll.map { scene.hasEvent($0, forNode: i, eventsWord: NvTables.Scroll.eventsWord, bit: NvTables.Scroll.Listeners.snap) } ?? false
+    }
+    public func scrollRequestedSeq(_ i: Int) -> UInt32 {
+        guard let scroll, let r = row(scroll, i) else { return 0 }
+        return scroll.u32(r, NvTables.Scroll.requestedScrollSeq) ?? 0
+    }
+    /// Content extent of scroll container `i` (children bounds + optional virtual totals).
+    public func scrollContentSize(_ i: Int) -> CGSize {
+        let box = rect(i)
+        var cw = box.width, ch = box.height
+        for c in paintOrderedChildren(i) {
+            let cr = rect(c)
+            cw = max(cw, cr.maxX - box.minX)
+            ch = max(ch, cr.maxY - box.minY)
+        }
+        if let vw = scrollVirtualTotalWidth(i) { cw = max(cw, CGFloat(vw)) }
+        if let vh = scrollVirtualTotalHeight(i) { ch = max(ch, CGFloat(vh)) }
+        return CGSize(width: cw, height: ch)
+    }
     /// In the top layer this frame (`top_layer_states == HOISTED`): the portal paints it, so it
     /// leaves its parent's children. A closed or non-hoisted overlay root stays nested (hidden
     /// through `box_kinds`); the runtime dirties the node and its parent when hoisting flips.

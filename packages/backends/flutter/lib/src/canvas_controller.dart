@@ -14,16 +14,14 @@ import 'package:nativeview_host/ffi.dart';
 
 import 'canvas_focus.dart';
 import 'scene_tree.dart';
+import 'scroll_paging.dart';
 
 /// [NvSceneResources] over the session's `resource_payload`: valid inside [NvCanvasController.withTree].
 final class _SessionResources implements NvSceneResources {
   _SessionResources(this.session);
-
   final RuntimeSession session;
-
   @override
   final ResourceVersions versions = ResourceVersions();
-
   @override
   Uint8List? payload(int resourceId, {required Key64 expectedKind}) {
     final entry = session.resourcePayload(resourceId);
@@ -38,6 +36,7 @@ class NvCanvasController extends ChangeNotifier {
   /// Wraps [session] (owned: disposed with this controller).
   NvCanvasController(this.session, {this.defaultFontFamily, this.onEvent}) {
     session.setWakeListener(scheduleTick);
+    NvScrollPagingCoordinator.attach(this, _scrollPaging);
   }
 
   /// Creates a surface on `libnv_runtime` ([runtimeLibrary] path, else the platform default; iOS
@@ -81,6 +80,14 @@ class NvCanvasController extends ChangeNotifier {
 
   /// Visit marks reused by every [scrollableAt] walk (epoch-stamped, no per-walk allocation).
   final NvTreeWalk _walk = NvTreeWalk();
+  late final NvScrollPagingCoordinator _scrollPaging = NvScrollPagingCoordinator(NvScrollPagingHost(
+    isDisposed: () => isDisposed, isAbsorbingFrame: () => isAbsorbingFrame, hasScheduledTick: () => _tickScheduled,
+    withTree: withTree, scrollBy: _scrollByForPaging, dispatch: dispatch, tick: tick, nowUs: _nowUs,
+  ));
+
+  (double, double)? _scrollByForPaging(int id, double dx, double dy) {
+    try { return session.scrollBy(id, dx, dy); } on RuntimeException catch (e, st) { _report(e, st); return null; }
+  }
 
   bool _tickScheduled = false;
   int? _frameCallbackId;
@@ -165,6 +172,7 @@ class NvCanvasController extends ChangeNotifier {
       if (_focusedNode.value != 0 && !withTree((t) => t.s.isFocusable(_focusedNode.value))) {
         _setFocusedNode(0);
       }
+      _scrollPaging.syncAfterFrame();
     } finally {
       _absorbDepth--;
       if (_absorbDepth == 0 && _needsNotify) {
@@ -252,9 +260,7 @@ class NvCanvasController extends ChangeNotifier {
 
   /// Forwards live `prefers-reduced-motion` (`MediaQuery.disableAnimations`). No-op when unchanged.
   void setReducedMotion(bool reduced) {
-    if (isDisposed || reduced == _reducedMotion) {
-      return;
-    }
+    if (isDisposed || reduced == _reducedMotion) return;
     session.setReducedMotion(reduced);
     _reducedMotion = reduced;
     scheduleTick();
@@ -262,9 +268,7 @@ class NvCanvasController extends ChangeNotifier {
 
   /// Dispatches [events] in order and schedules the follow-up tick.
   void dispatch(List<RuntimeEvent> events) {
-    if (events.isEmpty || isDisposed) {
-      return;
-    }
+    if (events.isEmpty || isDisposed) return;
     try {
       session.dispatchEvents(events);
     } on Exception catch (e, st) {
@@ -274,9 +278,7 @@ class NvCanvasController extends ChangeNotifier {
       return;
     }
     final listener = onEvent;
-    if (listener != null) {
-      events.forEach(listener);
-    }
+    if (listener != null) events.forEach(listener);
     scheduleTick();
   }
 
@@ -284,9 +286,8 @@ class NvCanvasController extends ChangeNotifier {
   /// stage and schedules the follow-up tick, returning the `NV_POINTER_OUTCOME_*` bits (`0` when
   /// disposed or failed) so the canvas can keep a stream the core claimed or consumed.
   int dispatchPointer(RuntimeEvent sample) {
-    if (isDisposed) {
-      return 0;
-    }
+    if (isDisposed) return 0;
+    _scrollPaging.onPointerSample(sample);
     final int outcome;
     try {
       outcome = session.dispatchEventsEx([sample]).pointerOutcome;
@@ -303,12 +304,13 @@ class NvCanvasController extends ChangeNotifier {
   /// (`apply_scroll_chain` + `ScrollEvent::Scroll`), returning `true` when any container consumed
   /// the delta.
   bool dispatchWheel(int nodeId, Offset delta, {int timestampUs = 0}) {
-    if (isDisposed || nodeId == 0) {
-      return false;
-    }
+    if (isDisposed || nodeId == 0) return false;
     final ts = timestampUs != 0 ? timestampUs : _nowUs();
+    _scrollPaging.beforeWheel();
     final outcome = dispatchPointer(RuntimeEvent.wheel(nodeId, delta.dx, delta.dy, timestampUs: ts));
-    return (outcome & nvPointerOutcomeConsumed) != 0;
+    final consumed = (outcome & nvPointerOutcomeConsumed) != 0;
+    _scrollPaging.afterWheel(nodeId, consumed: consumed);
+    return consumed;
   }
 
   /// Raw `NodeId` of the deepest scroll container under [point], or `null`.
@@ -333,7 +335,7 @@ class NvCanvasController extends ChangeNotifier {
   int _absorbDepth = 0;
   bool _needsNotify = false;
 
-  void _resetOverlayFocus() => _overlayFocus.reset();
+  void _resetOverlayFocus() { _overlayFocus.reset(); _scrollPaging.reset(); }
 
   void _setFocusedNode(int next) {
     final prev = _focusedNode.value;
@@ -524,10 +526,7 @@ class NvCanvasController extends ChangeNotifier {
   /// Runs [read] over the current published frame (not re-entrant; never across a tick).
   T withTree<T>(T Function(NvSceneTree tree) read) => session.withScene((s) => read(NvSceneTree(s, resources: resources)));
 
-  void _cancelDeferredTick() {
-    _deferredTickTimer?.cancel();
-    _deferredTickTimer = null;
-  }
+  void _cancelDeferredTick() { _deferredTickTimer?.cancel(); _deferredTickTimer = null; }
 
   /// Applies one `tickEx` demand outcome to frame/timer scheduling (exposed for pacing tests).
   @visibleForTesting
@@ -625,8 +624,7 @@ class NvCanvasController extends ChangeNotifier {
   }
 
   void _report(Exception e, StackTrace st) {
-    lastError = e;
-    FlutterError.reportError(FlutterErrorDetails(exception: e, stack: st, library: 'nativeview_flutter'));
+    lastError = e; FlutterError.reportError(FlutterErrorDetails(exception: e, stack: st, library: 'nativeview_flutter'));
   }
 
   static int _nowUs() => DateTime.now().microsecondsSinceEpoch;
@@ -638,6 +636,7 @@ class NvCanvasController extends ChangeNotifier {
       _frameCallbackId = null;
     }
     _tickScheduled = false;
+    _scrollPaging.reset();
     _cancelDeferredTick();
     session.dispose();
     _closeRequestTarget.dispose();

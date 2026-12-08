@@ -201,3 +201,38 @@ public struct NvScrollFadingStops: Equatable, Sendable {
         return NvScrollFadingStops(x: sx, y: sy)
     }
 }
+
+/// Resolved viewport-multiple paging snap target `(x, y)` matching `nv::host::paging_snap_target`.
+public struct NvPagingSnapTarget: Equatable, Sendable {
+    public let x: Float
+    public let y: Float
+
+    public init(x: Float, y: Float) {
+        self.x = x
+        self.y = y
+    }
+
+    /// Nearest viewport-multiple paging snap offset along one axis, clamped to `[0, max(0, content - viewport)]`.
+    public static func snapAxis(offset: Float, viewport: Float, content: Float) -> Float {
+        guard offset.isFinite, viewport.isFinite, content.isFinite, viewport > 0 else {
+            return offset.isFinite && offset > 0 ? offset : 0
+        }
+        let maxScroll = max(0, content - viewport)
+        if maxScroll <= 0.5 { return 0 }
+        let clamped = min(max(offset, 0), maxScroll)
+        return min(max((clamped / viewport).rounded() * viewport, 0), maxScroll)
+    }
+
+    /// Paging snap target `(x, y)` respecting `NvScrollAxes`.
+    public static func resolve(
+        axes: NvScrollAxes, x: Float, y: Float,
+        viewportW: Float, viewportH: Float, contentW: Float, contentH: Float
+    ) -> NvPagingSnapTarget {
+        let allowX = axes == .horizontal || axes == .both
+        let allowY = axes == .vertical || axes == .both
+        return NvPagingSnapTarget(
+            x: allowX ? snapAxis(offset: x, viewport: viewportW, content: contentW) : (x.isFinite && x > 0 ? x : 0),
+            y: allowY ? snapAxis(offset: y, viewport: viewportH, content: contentH) : (y.isFinite && y > 0 ? y : 0)
+        )
+    }
+}
