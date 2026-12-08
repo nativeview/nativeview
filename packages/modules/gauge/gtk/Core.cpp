@@ -86,6 +86,7 @@ class GtkGaugePaintComponent final : public nv::gtk::GtkPaintComponent {
   bool paint(nv::gtk::GtkPaintContext& ctx, uint32_t node_id, const NvLayoutRect& content_rect) override {
     const gauge::GaugeEntry* e = state_.find(node_id);
     if (e == nullptr || ctx.cr == nullptr) return false;
+    if (!std::isfinite(content_rect.x) || !std::isfinite(content_rect.y)) return false;
     const bool offset = content_rect.x != 0.0f || content_rect.y != 0.0f;
     if (offset) {
       cairo_save(ctx.cr);

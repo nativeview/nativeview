@@ -402,6 +402,11 @@ template <class RasterizeFn>
     const GaugeEntry circ_ref_entry = build_entry(p0, true);
     const auto lin_ref = rasterize(lin_ref_entry, kLinW, kLinH);
     const auto circ_ref = rasterize(circ_ref_entry, kCircS, kCircS);
+    if (lin_ref.empty() || !has_non_uniform_pixels(lin_ref) || circ_ref.empty() ||
+        !has_non_uniform_pixels(circ_ref)) {
+      std::cerr << "FAIL: 0% reference track produced empty or uniform output\n";
+      return false;
+    }
 
     auto check_zero_track = [&](const char* label, GaugeEntry lin_e, GaugeEntry circ_e) -> bool {
       const auto lin_px = rasterize(lin_e, kLinW, kLinH);
@@ -410,7 +415,7 @@ template <class RasterizeFn>
         std::cerr << "FAIL: " << label << " produced empty or uniform output\n";
         return false;
       }
-      if (count_differing_pixels(lin_px, lin_ref) != 0u || count_differing_pixels(circ_px, circ_ref) != 0u) {
+      if (lin_px != lin_ref || circ_px != circ_ref) {
         std::cerr << "FAIL: " << label << " did not render identical 0% track\n";
         return false;
       }

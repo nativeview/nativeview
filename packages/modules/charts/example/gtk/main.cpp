@@ -39,10 +39,10 @@ std::vector<uint8_t> extract_surface_rgba(cairo_surface_t* surface, int width, i
   }
   std::vector<uint8_t> out(static_cast<size_t>(width) * static_cast<size_t>(height) * 4u);
   for (int y = 0; y < height; ++y) {
-    const auto* row =
-        reinterpret_cast<const uint32_t*>(data + static_cast<size_t>(y) * static_cast<size_t>(stride));
+    const unsigned char* row_bytes = data + static_cast<size_t>(y) * static_cast<size_t>(stride);
     for (int x = 0; x < width; ++x) {
-      const uint32_t argb = row[x];
+      uint32_t argb = 0u;
+      std::memcpy(&argb, row_bytes + static_cast<size_t>(x) * 4u, sizeof(argb));
       const uint8_t a = static_cast<uint8_t>((argb >> 24u) & 0xFFu);
       uint8_t r = static_cast<uint8_t>((argb >> 16u) & 0xFFu);
       uint8_t g = static_cast<uint8_t>((argb >> 8u) & 0xFFu);
@@ -417,6 +417,7 @@ void on_activate(GtkApplication* app, gpointer user_data) {
   st->active = true;
   st->rebuild_spec();
 
+  g_signal_connect(root, "destroy", G_CALLBACK(on_window_destroy), st);
   g_signal_connect(window, "destroy", G_CALLBACK(on_window_destroy), st);
   gtk_window_set_child(GTK_WINDOW(window), root);
   gtk_window_present(GTK_WINDOW(window));

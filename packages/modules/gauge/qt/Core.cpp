@@ -71,7 +71,9 @@ bool paint_gauge_impl(QPainter& p, const QRectF& bounds, const gauge::GaugeEntry
   constexpr double kMaxFloat = static_cast<double>(std::numeric_limits<float>::max());
   if (!std::isfinite(bounds.x()) || !std::isfinite(bounds.y()) || !std::isfinite(bounds.width()) ||
       !std::isfinite(bounds.height()) || bounds.width() <= 0.0 || bounds.height() <= 0.0 ||
-      bounds.width() > kMaxFloat || bounds.height() > kMaxFloat) {
+      std::abs(bounds.x()) > kMaxFloat || std::abs(bounds.y()) > kMaxFloat ||
+      bounds.width() > kMaxFloat || bounds.height() > kMaxFloat ||
+      !std::isfinite(bounds.right()) || !std::isfinite(bounds.bottom())) {
     return false;
   }
   const float w = static_cast<float>(bounds.width());

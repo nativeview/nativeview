@@ -205,6 +205,7 @@ class GtkChartsPaintComponent final : public nv::gtk::GtkPaintComponent {
   bool paint(nv::gtk::GtkPaintContext& ctx, uint32_t node_id, const NvLayoutRect& content_rect) override {
     const charts::ChartPaintState::Entry* e = state_.find(node_id);
     if (e == nullptr || !e->decoded_spec || ctx.cr == nullptr) return false;
+    if (!std::isfinite(content_rect.x) || !std::isfinite(content_rect.y)) return false;
     CairoSaveGuard offset_guard(ctx.cr);
     if (content_rect.x != 0.0f || content_rect.y != 0.0f) {
       cairo_translate(ctx.cr, static_cast<double>(content_rect.x), static_cast<double>(content_rect.y));

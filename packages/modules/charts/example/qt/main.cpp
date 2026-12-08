@@ -156,6 +156,10 @@ int run_self_test_impl(int& argc, char** argv) {
         nv::charts_qt::paint_chart(guard_painter, QRectF(0.0, 0.0, huge, 32.0), spec.bytes,
                                    nv::charts::kDefaultDarkPalette) ||
         nv::charts_qt::paint_chart(guard_painter, QRectF(0.0, 0.0, 32.0, huge), spec.bytes,
+                                   nv::charts::kDefaultDarkPalette) ||
+        nv::charts_qt::paint_chart(guard_painter, QRectF(huge, 0.0, 32.0, 32.0), spec.bytes,
+                                   nv::charts::kDefaultDarkPalette) ||
+        nv::charts_qt::paint_chart(guard_painter, QRectF(0.0, -huge, 32.0, 32.0), spec.bytes,
                                    nv::charts::kDefaultDarkPalette)) {
       std::cerr << "FAIL: finite/degenerate/float-range guard accepted invalid bounds\n";
       return 1;

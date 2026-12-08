@@ -156,7 +156,9 @@ int run_self_test_impl(int& argc, char** argv) {
         nv::gauge_qt::paint_gauge(guard_painter, QRectF(0.0, 0.0, 0.0, 32.0), entry) ||
         nv::gauge_qt::paint_gauge(guard_painter, QRectF(0.0, 0.0, 32.0, -4.0), entry) ||
         nv::gauge_qt::paint_gauge(guard_painter, QRectF(0.0, 0.0, huge_d, 32.0), entry) ||
-        nv::gauge_qt::paint_gauge(guard_painter, QRectF(0.0, 0.0, 32.0, huge_d), entry)) {
+        nv::gauge_qt::paint_gauge(guard_painter, QRectF(0.0, 0.0, 32.0, huge_d), entry) ||
+        nv::gauge_qt::paint_gauge(guard_painter, QRectF(huge_d, 0.0, 32.0, 32.0), entry) ||
+        nv::gauge_qt::paint_gauge(guard_painter, QRectF(0.0, -huge_d, 32.0, 32.0), entry)) {
       std::cerr << "FAIL: paint_gauge accepted invalid bounds\n";
       return 1;
     }
