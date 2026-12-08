@@ -10,7 +10,7 @@ use nativeview_ui::{accent_indicator, use_theme, with_pressable_states, Separato
 use nativeview_view::{component, AnyView, AriaProps, Node, Show, Text, View};
 
 use crate::hooks::try_use_docs_state;
-use crate::render::markdown::dispatch_standalone_copy;
+use crate::render::markdown::{dispatch_standalone_copy, try_use_markdown_callbacks};
 use crate::render::{focusable_mod, html_data_attrs, scroll_y};
 use crate::theme::syntax_color;
 
@@ -18,7 +18,13 @@ use crate::theme::syntax_color;
 /// highlights, and Copy button.
 #[component]
 pub fn CodeBlockView(block: CodeBlock, block_key: String) -> impl View {
-    let lines = if block.highlighted.is_empty() && !block.code.is_empty() {
+    let custom_lines = try_use_markdown_callbacks()
+        .and_then(|c| c.code_highlighter)
+        .and_then(|h| h.highlight(block.lang.as_deref(), &block.code, &block.highlight_lines));
+
+    let lines = if let Some(custom) = custom_lines {
+        custom
+    } else if block.highlighted.is_empty() && !block.code.is_empty() {
         highlight_code(block.lang.as_deref(), &block.code, &block.highlight_lines)
     } else {
         block.highlighted.clone()

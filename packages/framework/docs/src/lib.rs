@@ -87,6 +87,7 @@ use nativeview_interop::traits::reactive::{
     provide_root_trait_store, use_trait_store, ReactiveTraitStore,
 };
 use nativeview_interop::traits::{TextScale, TraitStore};
+pub use nativeview_mdx::{CodeHighlighter, LimnHighlighter};
 use nativeview_mdx::CompiledSite;
 use nativeview_reactive::{create_effect, on_cleanup, provide_context};
 use nativeview_router::view_ui::{use_route, RouterProvider};

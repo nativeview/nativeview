@@ -579,3 +579,86 @@ $$
         );
     }
 }
+
+#[test]
+fn markdown_view_pluggable_code_highlighter_overrides_and_falls_back() {
+    use nativeview_mdx::{
+        highlight_lines_from_tokens, CodeHighlighter, HighlightLine, HighlightTokenRef,
+        MdxTokenKind,
+    };
+
+    struct CustomDslHighlighter;
+    impl CodeHighlighter for CustomDslHighlighter {
+        fn highlight(
+            &self,
+            lang_tag: Option<&str>,
+            code: &str,
+            highlight_lines: &[usize],
+        ) -> Option<Vec<HighlightLine>> {
+            if lang_tag != Some("mydsl") {
+                return None;
+            }
+            Some(highlight_lines_from_tokens(code, highlight_lines, |emit| {
+                emit(HighlightTokenRef {
+                    kind: MdxTokenKind::Macro,
+                    text: code,
+                    start: 0,
+                    end: code.len(),
+                });
+            }))
+        }
+    }
+
+    let src = "\
+```mydsl
+SPECIAL_DSL_OP
+```
+
+```rust
+let fallback_var = 42;
+```
+";
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+        let callbacks = MarkdownCallbacks::new().with_code_highlighter(CustomDslHighlighter);
+        ThemeProvider::new().theme(theme).children(
+            MarkdownView::new(src.to_owned())
+                .callbacks(Some(callbacks))
+                .scope_prefix("hl".to_owned()),
+        )
+    });
+
+    let mut backend = HeadlessBackend::new();
+    surface
+        .commit_to(FrameId(1), &mut backend)
+        .expect("commit MarkdownView with custom CodeHighlighter");
+
+    let expected_theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let macro_color = crate::theme::syntax_color(&expected_theme.syntax, MdxTokenKind::Macro);
+    let keyword_color = crate::theme::syntax_color(&expected_theme.syntax, MdxTokenKind::Keyword);
+
+    let store = surface.store();
+    let mut found_custom_macro = false;
+    let mut found_rust_keyword = false;
+    let mut stack = vec![NodeId::ROOT];
+    while let Some(id) = stack.pop() {
+        if let Some(txt) = store.try_row::<TextContent>(id).map(|t| t.text()) {
+            let color = store.try_row::<Typography>(id).map(|t| t.color());
+            if txt == "SPECIAL_DSL_OP" && color == Some(macro_color.into()) {
+                found_custom_macro = true;
+            }
+            if txt == "let" && color == Some(keyword_color.into()) {
+                found_rust_keyword = true;
+            }
+        }
+        stack.extend_from_slice(store.children(id));
+    }
+    assert!(
+        found_custom_macro,
+        "custom CodeHighlighter must override matching language block"
+    );
+    assert!(
+        found_rust_keyword,
+        "unmatched language block must fall back to limn-hl tokens"
+    );
+}

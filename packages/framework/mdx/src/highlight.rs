@@ -505,6 +505,94 @@ pub fn each_highlight_token<'a>(
     }
 }
 
+/// Pluggable syntax highlighter for fenced code blocks (e.g. `tree-sitter` AST highlighters, LSP
+/// semantic token providers, or domain-specific languages).
+///
+/// Return `Some(lines)` to override the default `limn-hl` lexical highlighter for `lang_tag`, or
+/// `None` to fall back to [`highlight_code`].
+pub trait CodeHighlighter: Send + Sync {
+    /// Highlights `code` for `lang_tag`, flagging 1-based lines present in `highlight_lines`.
+    fn highlight(
+        &self,
+        lang_tag: Option<&str>,
+        code: &str,
+        highlight_lines: &[usize],
+    ) -> Option<Vec<HighlightLine>>;
+}
+
+/// Default [`CodeHighlighter`] backed by [`highlight_code`] (`limn-hl`).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LimnHighlighter;
+
+impl CodeHighlighter for LimnHighlighter {
+    #[inline]
+    fn highlight(
+        &self,
+        lang_tag: Option<&str>,
+        code: &str,
+        highlight_lines: &[usize],
+    ) -> Option<Vec<HighlightLine>> {
+        Some(highlight_code(lang_tag, code, highlight_lines))
+    }
+}
+
+/// Builds line-oriented [`HighlightLine`] output from any contiguous token stream, handling
+/// `\n` / `\r\n` splitting, adjacent-span coalescing, and 1-based `highlight_lines` flagging.
+pub fn highlight_lines_from_tokens<'a>(
+    code: &'a str,
+    highlight_lines: &[usize],
+    stream: impl FnOnce(&mut dyn FnMut(HighlightTokenRef<'a>)),
+) -> Vec<HighlightLine> {
+    if code.is_empty() {
+        return Vec::new();
+    }
+
+    let line_count = code.as_bytes().iter().filter(|&&b| b == b'\n').count() + 1;
+    let mut lines_out = Vec::with_capacity(line_count);
+    let mut cur_line_no = 1usize;
+    let mut cur_tokens: Vec<HighlightSpan> = Vec::new();
+
+    let mut emit = |tok: HighlightTokenRef<'a>| {
+        let mut rest = tok.text;
+        while let Some(nl) = rest.find('\n') {
+            let seg = rest[..nl].strip_suffix('\r').unwrap_or(&rest[..nl]);
+            push_span(&mut cur_tokens, tok.kind, seg);
+            lines_out.push(HighlightLine {
+                line_no: cur_line_no,
+                highlighted: highlight_lines.contains(&cur_line_no),
+                tokens: std::mem::take(&mut cur_tokens),
+            });
+            cur_line_no += 1;
+            rest = &rest[nl + 1..];
+        }
+        let seg = rest.strip_suffix('\r').unwrap_or(rest);
+        push_span(&mut cur_tokens, tok.kind, seg);
+    };
+    stream(&mut emit);
+
+    lines_out.push(HighlightLine {
+        line_no: cur_line_no,
+        highlighted: highlight_lines.contains(&cur_line_no),
+        tokens: cur_tokens,
+    });
+
+    lines_out
+}
+
+/// Highlights `code` using `highlighter` when supplied and matching `lang_tag`, falling back to
+/// [`highlight_code`] (`limn-hl`) otherwise.
+pub fn highlight_code_with(
+    highlighter: Option<&dyn CodeHighlighter>,
+    lang_tag: Option<&str>,
+    code: &str,
+    highlight_lines: &[usize],
+) -> Vec<HighlightLine> {
+    if let Some(lines) = highlighter.and_then(|h| h.highlight(lang_tag, code, highlight_lines)) {
+        return lines;
+    }
+    highlight_code(lang_tag, code, highlight_lines)
+}
+
 /// Highlight `code` for `lang_tag`, flagging 1-based lines present in `highlight_lines`.
 ///
 /// # Examples
@@ -523,39 +611,9 @@ pub fn highlight_code(
     code: &str,
     highlight_lines: &[usize],
 ) -> Vec<HighlightLine> {
-    if code.is_empty() {
-        return Vec::new();
-    }
-
-    let line_count = code.as_bytes().iter().filter(|&&b| b == b'\n').count() + 1;
-    let mut lines_out = Vec::with_capacity(line_count);
-    let mut cur_line_no = 1usize;
-    let mut cur_tokens: Vec<HighlightSpan> = Vec::new();
-
-    each_highlight_token(lang_tag, code, |tok| {
-        let mut rest = tok.text;
-        while let Some(nl) = rest.find('\n') {
-            let seg = rest[..nl].strip_suffix('\r').unwrap_or(&rest[..nl]);
-            push_span(&mut cur_tokens, tok.kind, seg);
-            lines_out.push(HighlightLine {
-                line_no: cur_line_no,
-                highlighted: highlight_lines.contains(&cur_line_no),
-                tokens: std::mem::take(&mut cur_tokens),
-            });
-            cur_line_no += 1;
-            rest = &rest[nl + 1..];
-        }
-        let seg = rest.strip_suffix('\r').unwrap_or(rest);
-        push_span(&mut cur_tokens, tok.kind, seg);
-    });
-
-    lines_out.push(HighlightLine {
-        line_no: cur_line_no,
-        highlighted: highlight_lines.contains(&cur_line_no),
-        tokens: cur_tokens,
-    });
-
-    lines_out
+    highlight_lines_from_tokens(code, highlight_lines, |emit| {
+        each_highlight_token(lang_tag, code, emit);
+    })
 }
 
 fn push_span(out: &mut Vec<HighlightSpan>, kind: MdxTokenKind, text: &str) {

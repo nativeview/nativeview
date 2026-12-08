@@ -14,7 +14,8 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use nativeview_mdx::{
-    parse_markdown_body, Block, Frontmatter, StreamDelta, StreamOptions, StreamingMarkdownParser,
+    parse_markdown_body, Block, CodeHighlighter, Frontmatter, StreamDelta, StreamOptions,
+    StreamingMarkdownParser,
 };
 use nativeview_reactive::{provide_context, try_use_context, LocalSignal, SharedSignal};
 use nativeview_style::TypedStyle;
@@ -64,6 +65,10 @@ pub struct MarkdownCallbacks {
     /// Optional custom renderer for any [`Block`]. Return `Some(view)` to override default
     /// rendering (e.g. custom MDX `<Component />` or embedded widget blocks).
     pub custom_block: Option<MarkdownCustomBlockFn>,
+    /// Optional pluggable syntax highlighter (e.g. a `tree-sitter` or LSP semantic highlighter)
+    /// overriding `limn-hl` for fenced code blocks when [`CodeHighlighter::highlight`] returns
+    /// `Some`.
+    pub code_highlighter: Option<Arc<dyn CodeHighlighter>>,
 }
 
 impl MarkdownCallbacks {
@@ -101,6 +106,14 @@ impl MarkdownCallbacks {
     #[must_use]
     pub fn with_custom_block(mut self, f: impl Fn(&Block) -> Option<AnyView> + 'static) -> Self {
         self.custom_block = Some(Rc::new(f));
+        self
+    }
+
+    /// Attaches a pluggable [`CodeHighlighter`] overriding `limn-hl` on matching fenced code
+    /// blocks.
+    #[must_use]
+    pub fn with_code_highlighter(mut self, highlighter: impl CodeHighlighter + 'static) -> Self {
+        self.code_highlighter = Some(Arc::new(highlighter));
         self
     }
 
