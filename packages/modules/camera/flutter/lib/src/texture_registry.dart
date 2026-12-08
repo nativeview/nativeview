@@ -69,12 +69,23 @@ final class FlutterCameraTextureRegistry extends ChangeNotifier {
   final MethodChannel _channel;
   final Map<int, CameraTextureEntry> _entries = <int, CameraTextureEntry>{};
   final Map<int, int> _acquireGen = <int, int>{};
+  final Map<int, int> _inFlightAcquires = <int, int>{};
+  final Set<int> _activeSessions = <int>{};
   bool _disposed = false;
 
   bool get isDisposed => _disposed;
   CameraTextureEntry? entryFor(int sessionId) => _entries[sessionId];
   int? textureIdFor(int sessionId) => _entries[sessionId]?.textureId;
   int get length => _entries.length;
+
+  @visibleForTesting
+  int get debugAcquireGenCount => _acquireGen.length;
+
+  @visibleForTesting
+  int get debugInFlightAcquireCount => _inFlightAcquires.length;
+
+  @visibleForTesting
+  int get debugActiveSessionCount => _activeSessions.length;
 
   /// Registers or updates a local [CameraTextureEntry] directly and notifies listeners.
   void register(CameraTextureEntry entry) {
@@ -105,32 +116,63 @@ final class FlutterCameraTextureRegistry extends ChangeNotifier {
     if (_disposed) return null;
     final token = (_acquireGen[sessionId] ?? 0) + 1;
     _acquireGen[sessionId] = token;
-    final result = await _channel.invokeMapMethod<String, Object?>('acquireTexture', <String, Object?>{
-      'sessionId': sessionId,
-      'width': width,
-      'height': height,
-    });
-    final texId = result?['textureId'];
-    if (texId is! int) return null;
-    if (_disposed || _acquireGen[sessionId] != token) {
-      await _releaseChannelBestEffort(sessionId);
-      return null;
+    _inFlightAcquires[sessionId] = (_inFlightAcquires[sessionId] ?? 0) + 1;
+    _activeSessions.add(sessionId);
+    var shouldReleaseStale = false;
+    try {
+      final result = await _channel.invokeMapMethod<String, Object?>('acquireTexture', <String, Object?>{
+        'sessionId': sessionId,
+        'width': width,
+        'height': height,
+      });
+      final texId = result?['textureId'];
+      if (texId is! int) {
+        if (!_disposed && _acquireGen[sessionId] == token && !_entries.containsKey(sessionId)) {
+          _activeSessions.remove(sessionId);
+        }
+        return null;
+      }
+      if (_disposed || _acquireGen[sessionId] != token) {
+        shouldReleaseStale = _disposed || !_activeSessions.contains(sessionId);
+        return null;
+      }
+      final entry = CameraTextureEntry(
+        sessionId: sessionId,
+        textureId: texId,
+        width: (result?['width'] as int?) ?? width,
+        height: (result?['height'] as int?) ?? height,
+        orientationDeg: (result?['orientationDeg'] as int?) ?? 0,
+        isMirrored: (result?['isMirrored'] as bool?) ?? isMirrored,
+      );
+      register(entry);
+      return entry;
+    } catch (_) {
+      if (!_disposed && _acquireGen[sessionId] == token && !_entries.containsKey(sessionId)) {
+        _activeSessions.remove(sessionId);
+      }
+      rethrow;
+    } finally {
+      final remaining = (_inFlightAcquires[sessionId] ?? 1) - 1;
+      if (remaining <= 0) {
+        _inFlightAcquires.remove(sessionId);
+        _acquireGen.remove(sessionId);
+      } else {
+        _inFlightAcquires[sessionId] = remaining;
+      }
+      if (shouldReleaseStale) {
+        await _releaseChannelBestEffort(sessionId);
+      }
     }
-    final entry = CameraTextureEntry(
-      sessionId: sessionId,
-      textureId: texId,
-      width: (result?['width'] as int?) ?? width,
-      height: (result?['height'] as int?) ?? height,
-      orientationDeg: (result?['orientationDeg'] as int?) ?? 0,
-      isMirrored: (result?['isMirrored'] as bool?) ?? isMirrored,
-    );
-    register(entry);
-    return entry;
   }
 
   /// Releases the native texture binding for [sessionId] and removes it from the registry.
   Future<void> releaseTexture(int sessionId) async {
-    _acquireGen[sessionId] = (_acquireGen[sessionId] ?? 0) + 1;
+    _activeSessions.remove(sessionId);
+    if (_inFlightAcquires.containsKey(sessionId)) {
+      _acquireGen[sessionId] = (_acquireGen[sessionId] ?? 0) + 1;
+    } else {
+      _acquireGen.remove(sessionId);
+    }
     unregister(sessionId);
     try {
       await _channel.invokeMethod<void>('releaseTexture', <String, Object?>{'sessionId': sessionId});
@@ -169,6 +211,8 @@ final class FlutterCameraTextureRegistry extends ChangeNotifier {
     final activeIds = _entries.keys.toList();
     _entries.clear();
     _acquireGen.clear();
+    _inFlightAcquires.clear();
+    _activeSessions.clear();
     for (final sid in activeIds) {
       unawaited(_releaseChannelBestEffort(sid));
     }

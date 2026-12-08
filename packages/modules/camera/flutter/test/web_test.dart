@@ -139,4 +139,113 @@ void main() {
     expect(releasedSessions, unorderedEquals(<int>[11, 12]));
     expect(notifications, notifyCountBeforeDispose);
   });
+
+  test('stale acquire after release+reacquire or overlapping acquire never destroys newer live texture and cleans up maps', () async {
+    const channel = MethodChannel('io.github.nativeview.camera/web_reacquire_race_test');
+    final acquireCompleters = <Completer<Map<String, Object?>?>>[];
+    final releasedSessions = <int>[];
+
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      channel,
+      (call) async {
+        if (call.method == 'acquireTexture') {
+          final c = Completer<Map<String, Object?>?>();
+          acquireCompleters.add(c);
+          return c.future;
+        }
+        if (call.method == 'releaseTexture') {
+          final args = call.arguments as Map<Object?, Object?>;
+          releasedSessions.add(args['sessionId'] as int);
+          return null;
+        }
+        return null;
+      },
+    );
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+    });
+
+    final registry = FlutterCameraTextureRegistry(channel: channel);
+    addTearDown(registry.dispose);
+
+    // 1. Rapid acquire(11) -> release(11) -> acquire(11) where stale f1 resolves AFTER live f2.
+    final f1 = registry.acquireTexture(11, width: 1280, height: 720);
+    await registry.releaseTexture(11);
+    expect(releasedSessions, <int>[11]);
+
+    final f2 = registry.acquireTexture(11, width: 1920, height: 1080);
+    acquireCompleters[1].complete(<String, Object?>{'textureId': 82, 'width': 1920, 'height': 1080});
+    final entry2 = await f2;
+    expect(entry2?.textureId, 82);
+    expect(registry.textureIdFor(11), 82);
+
+    acquireCompleters[0].complete(<String, Object?>{'textureId': 81, 'width': 1280, 'height': 720});
+    final entry1 = await f1;
+    expect(entry1, isNull);
+    // Stale f1 must NOT invoke releaseTexture(11) because session 11 is actively desired by f2.
+    expect(releasedSessions, <int>[11]);
+    expect(registry.textureIdFor(11), 82);
+    expect(registry.debugAcquireGenCount, 0);
+    expect(registry.debugInFlightAcquireCount, 0);
+
+    await registry.releaseTexture(11);
+    releasedSessions.clear();
+
+    // 2. Overlapping acquire(11) + acquire(11) where f2 resolves before f1.
+    final o1 = registry.acquireTexture(11, width: 640, height: 480);
+    final o2 = registry.acquireTexture(11, width: 1280, height: 720);
+    acquireCompleters[3].complete(<String, Object?>{'textureId': 92, 'width': 1280, 'height': 720});
+    final o2Entry = await o2;
+    expect(o2Entry?.textureId, 92);
+
+    acquireCompleters[2].complete(<String, Object?>{'textureId': 91, 'width': 640, 'height': 480});
+    final o1Entry = await o1;
+    expect(o1Entry, isNull);
+    expect(releasedSessions, isEmpty);
+    expect(registry.textureIdFor(11), 92);
+    expect(registry.debugAcquireGenCount, 0);
+    expect(registry.debugInFlightAcquireCount, 0);
+
+    // 3. Overlapping acquire(12) + acquire(12) where stale o3 resolves BEFORE newer o4.
+    final o3 = registry.acquireTexture(12, width: 640, height: 480);
+    final o4 = registry.acquireTexture(12, width: 1280, height: 720);
+    acquireCompleters[4].complete(<String, Object?>{'textureId': 93, 'width': 640, 'height': 480});
+    expect(await o3, isNull);
+    expect(releasedSessions, isEmpty);
+
+    acquireCompleters[5].complete(<String, Object?>{'textureId': 94, 'width': 1280, 'height': 720});
+    final o4Entry = await o4;
+    expect(o4Entry?.textureId, 94);
+    expect(registry.textureIdFor(12), 94);
+    expect(registry.debugAcquireGenCount, 0);
+    expect(registry.debugInFlightAcquireCount, 0);
+
+    // 4. Overlapping acquire(13) + acquire(13) where newer fails (null) -> stale earlier acquire cleans up native texture.
+    final o5 = registry.acquireTexture(13, width: 640, height: 480);
+    final o6 = registry.acquireTexture(13, width: 1280, height: 720);
+    acquireCompleters[7].complete(null);
+    expect(await o6, isNull);
+    acquireCompleters[6].complete(<String, Object?>{'textureId': 95, 'width': 640, 'height': 480});
+    expect(await o5, isNull);
+    expect(releasedSessions, <int>[13]);
+    expect(registry.entryFor(13), isNull);
+
+    await registry.releaseTexture(11);
+    await registry.releaseTexture(12);
+    releasedSessions.clear();
+
+    // 5. Repeated open/release cycles across distinct sessionIds leave zero map growth in _acquireGen/_inFlightAcquires/_activeSessions.
+    for (var sid = 100; sid < 150; sid++) {
+      final idx = acquireCompleters.length;
+      final fut = registry.acquireTexture(sid, width: 640, height: 480);
+      acquireCompleters[idx].complete(<String, Object?>{'textureId': 1000 + sid, 'width': 640, 'height': 480});
+      final entry = await fut;
+      expect(entry?.textureId, 1000 + sid);
+      await registry.releaseTexture(sid);
+    }
+    expect(registry.length, 0);
+    expect(registry.debugAcquireGenCount, 0);
+    expect(registry.debugInFlightAcquireCount, 0);
+    expect(registry.debugActiveSessionCount, 0);
+  });
 }
