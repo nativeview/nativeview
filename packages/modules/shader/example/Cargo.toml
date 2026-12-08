@@ -45,6 +45,20 @@ nativeview-backend-skia = { path = "../../../backends/skia" }
 nativeview-backend-skia-desktop = { path = "../../../backends/skia-desktop" }
 nativeview-shader-skia = { path = "../skia" }
 
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+js-sys = "0.3.107"
+wasm-bindgen-test = "0.3.80"
+web-sys = { version = "0.3.107", features = [
+    "CanvasRenderingContext2d",
+    "Document",
+    "Element",
+    "HtmlCanvasElement",
+    "HtmlElement",
+    "ImageData",
+    "WebGl2RenderingContext",
+    "Window",
+] }
+
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 

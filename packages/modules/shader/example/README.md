@@ -23,6 +23,16 @@ cargo run --bin shader-showcase -- --screenshot /tmp/shader-showcase.png
 
 ## Web (`wasm32`, WebGL2 / Canvas2D)
 
+### Live Headless Chrome WebGL2 Verification
+
+```bash
+CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node $(pwd)/scripts/wasm-browser-test-runner.mjs" \
+  cargo test --manifest-path packages/modules/shader/example/Cargo.toml \
+  --target wasm32-unknown-unknown --features web --test wasm_browser
+```
+
+### Build Check
+
 ```bash
 cd packages/modules/shader/example
 cargo check --target wasm32-unknown-unknown --lib --features web
