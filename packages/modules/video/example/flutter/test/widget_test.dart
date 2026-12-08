@@ -1,8 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nativeview_host/nativeview_host.dart';
-import 'package:nativeview_video_dart/web.dart';
+import 'package:nativeview_video_flutter/web.dart';
 import 'package:video_showcase_flutter/main.dart';
 
 Future<void> _scrollAndTap(WidgetTester tester, Finder finder) async {
@@ -13,7 +15,7 @@ Future<void> _scrollAndTap(WidgetTester tester, Finder finder) async {
 }
 
 void main() {
-  const channel = MethodChannel(kVideoShowcaseChannelName);
+  const channel = MethodChannel(nvVideoFlutterChannelName);
 
   tearDown(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -123,11 +125,12 @@ void main() {
     expect(controller.snapshot?.playbackRate, closeTo(1.5, 1e-4));
   });
 
-  testWidgets('exercises WebSafeVideoChannelBackend over mocked MethodChannel', (tester) async {
-    final invokedMethods = <String>[];
+  testWidgets('exercises FlutterVideoChannelBackend over mocked MethodChannel including live onPositionUpdate and looping rate',
+      (tester) async {
+    final invokedCalls = <MethodCall>[];
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
-      invokedMethods.add(call.method);
+      invokedCalls.add(call);
       if (call.method == 'capabilities') {
         return <String, Object?>{
           'supported': true,
@@ -140,7 +143,7 @@ void main() {
       return null;
     });
 
-    final channelBackend = WebSafeVideoChannelBackend(channel: channel);
+    final channelBackend = FlutterVideoChannelBackend(channel: channel);
     final controller = VideoShowcaseController(
       initialMode: VideoDriverMode.methodChannel,
       channelBackend: channelBackend,
@@ -157,12 +160,12 @@ void main() {
 
     controller.createSession(kVideoSourcePresets.first.uri);
     await tester.pumpAndSettle();
-    expect(invokedMethods, containsAll(<String>['capabilities', 'createPlayer', 'loadSource']));
+    expect(invokedCalls.map((c) => c.method), containsAll(<String>['capabilities', 'createPlayer', 'loadSource']));
 
     // Simulate inbound native onPrepared callback over the channel.
-    final codec = const StandardMethodCodec();
+    const codec = StandardMethodCodec();
     await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.handlePlatformMessage(
-      kVideoShowcaseChannelName,
+      nvVideoFlutterChannelName,
       codec.encodeMethodCall(
         MethodCall('onPrepared', <String, Object?>{
           'sessionId': controller.sessionId,
@@ -180,11 +183,172 @@ void main() {
     expect(controller.snapshot?.durationMs, 45000);
     expect(controller.snapshot?.videoWidth, 1280);
 
+    // Live onPositionUpdate updates controller snapshot and refreshes rendered UI.
+    await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.handlePlatformMessage(
+      nvVideoFlutterChannelName,
+      codec.encodeMethodCall(
+        MethodCall('onPositionUpdate', <String, Object?>{
+          'sessionId': controller.sessionId,
+          'positionMs': 12500,
+          'durationMs': 45000,
+        }),
+      ),
+      (_) {},
+    );
+    await tester.pumpAndSettle();
+    expect(controller.snapshot?.positionMs, 12500);
+    expect(find.textContaining('00:12.5 / 00:45.0'), findsOneWidget);
+
     controller.play();
     controller.seekMs(5000);
     controller.setPlaybackRate(1.5);
+    controller.setLooping(true);
+    invokedCalls.clear();
+
+    // Looping completion must re-apply playbackRate (1.5x) after seekTo(0) + start().
+    await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.handlePlatformMessage(
+      nvVideoFlutterChannelName,
+      codec.encodeMethodCall(
+        MethodCall('onCompletion', <String, Object?>{
+          'sessionId': controller.sessionId,
+          'sourceGen': 0,
+        }),
+      ),
+      (_) {},
+    );
+    await tester.pumpAndSettle();
+    expect(controller.snapshot?.state, VideoPlaybackState.playing);
+    expect(controller.snapshot?.positionMs, 0);
+    expect(controller.snapshot?.playbackRate, closeTo(1.5, 1e-4));
+    final loopMethods = invokedCalls.map((c) => c.method).toList();
+    expect(loopMethods, containsAllInOrder(<String>['seekTo', 'start', 'setPlaybackRate']));
+    final rateCall = invokedCalls.lastWhere((c) => c.method == 'setPlaybackRate');
+    expect((rateCall.arguments as Map<Object?, Object?>)['rate'], closeTo(1.5, 1e-4));
+
     controller.closeSession();
     await tester.pumpAndSettle();
-    expect(invokedMethods, containsAll(<String>['start', 'seekTo', 'setPlaybackRate', 'releasePlayer']));
+    expect(invokedCalls.map((c) => c.method), contains('releasePlayer'));
+  });
+
+  testWidgets('rapid switchDriverMode drops stale out-of-order MethodChannel capabilities responses', (
+    tester,
+  ) async {
+    final pendingCaps = Completer<Map<String, Object?>?>();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) {
+      if (call.method == 'capabilities') {
+        return pendingCaps.future;
+      }
+      return Future<Object?>.value(null);
+    });
+
+    final controller = VideoShowcaseController(
+      initialMode: VideoDriverMode.inMemory,
+      channelBackend: FlutterVideoChannelBackend(channel: channel),
+    );
+    addTearDown(controller.dispose);
+
+    var notifications = 0;
+    controller.addListener(() => notifications++);
+
+    // Switch to MethodChannel: must notify immediately before awaiting capabilities.
+    final switchToChannel = controller.switchDriverMode(VideoDriverMode.methodChannel);
+    expect(controller.driverMode, VideoDriverMode.methodChannel);
+    expect(notifications, greaterThanOrEqualTo(1));
+
+    // Rapidly switch back to InMemory while MethodChannel capabilities is still in flight.
+    await controller.switchDriverMode(VideoDriverMode.inMemory);
+    expect(controller.driverMode, VideoDriverMode.inMemory);
+    expect(controller.capabilities?.supported, isTrue);
+
+    // Now resolve the stale MethodChannel capabilities call with an error — must be ignored.
+    pendingCaps.completeError(PlatformException(code: 'IO_ERR', message: 'stale channel failure'));
+    await switchToChannel;
+
+    expect(controller.driverMode, VideoDriverMode.inMemory);
+    expect(controller.lastError, isNull);
+    expect(controller.capabilities?.supported, isTrue);
+  });
+
+  testWidgets('VideoShowcaseApp didUpdateWidget swaps owned to external controller without clobbering channel handler', (
+    tester,
+  ) async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'capabilities') {
+        return <String, Object?>{
+          'supported': true,
+          'supportsHardwareDecode': true,
+          'supportsExternalTexture': false,
+          'supportsRateControl': true,
+          'supportsPip': false,
+        };
+      }
+      return null;
+    });
+
+    // 1. Start with widget-owned controller (controller: null).
+    await tester.pumpWidget(const VideoShowcaseApp());
+    await tester.pumpAndSettle();
+
+    // 2. Swap to external controller running in MethodChannel mode.
+    final external = VideoShowcaseController(
+      initialMode: VideoDriverMode.methodChannel,
+      channelBackend: FlutterVideoChannelBackend(channel: channel),
+    );
+    addTearDown(external.dispose);
+    await external.queryCapabilities();
+    external.createSession(kVideoSourcePresets.first.uri);
+
+    await tester.pumpWidget(VideoShowcaseApp(controller: external));
+    await tester.pumpAndSettle();
+
+    // External controller's channel handler must still be live after owned controller disposal.
+    const codec = StandardMethodCodec();
+    await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.handlePlatformMessage(
+      nvVideoFlutterChannelName,
+      codec.encodeMethodCall(
+        MethodCall('onPrepared', <String, Object?>{
+          'sessionId': external.sessionId,
+          'sourceGen': 0,
+          'durationMs': 30000,
+          'width': 1920,
+          'height': 1080,
+        }),
+      ),
+      (_) {},
+    );
+    await tester.pumpAndSettle();
+    expect(external.snapshot?.state, VideoPlaybackState.ready);
+    expect(external.snapshot?.durationMs, 30000);
+
+    // 3. Swap back to widget-owned controller (controller: null) cleanly.
+    await tester.pumpWidget(const VideoShowcaseApp());
+    await tester.pumpAndSettle();
+    expect(find.text('State: (no active session)'), findsOneWidget);
+  });
+
+  test('InMemory looping completion preserves custom playbackRate', () {
+    final memoryBackend = ShowcaseMemoryVideoBackend();
+    final controller = VideoShowcaseController(
+      initialMode: VideoDriverMode.inMemory,
+      memoryBackend: memoryBackend,
+    );
+    addTearDown(controller.dispose);
+
+    controller.createSession(kVideoSourcePresets.first.uri);
+    controller.play();
+    controller.setPlaybackRate(1.5);
+    controller.setLooping(true);
+    final player = memoryBackend.playerOf(controller.sessionId)!;
+    final rateCountBeforeLoop = player.appliedRates.length;
+    controller.simulateEnded();
+
+    expect(controller.snapshot?.state, VideoPlaybackState.playing);
+    expect(controller.snapshot?.positionMs, 0);
+    expect(controller.snapshot?.playbackRate, closeTo(1.5, 1e-4));
+    expect(player.appliedRate, closeTo(1.5, 1e-4));
+    expect(player.appliedRates.length, rateCountBeforeLoop + 1);
+    expect(player.appliedRates.last, closeTo(1.5, 1e-4));
   });
 }

@@ -14,18 +14,24 @@ dependencies:
     path: ../../../../core/host-dart
   nativeview_video_dart:
     path: ../../dart
+  nativeview_video_flutter:
+    path: ../../flutter
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
 
 dependency_overrides:
+  nativeview_flutter:
+    path: ../../../../backends/flutter
   nativeview_host:
     path: ../../../../core/host-dart
   nativeview_media_fit_dart:
     path: ../../../media-fit/dart
   nativeview_video_dart:
     path: ../../dart
+  nativeview_video_flutter:
+    path: ../../flutter
 
 flutter:
   uses-material-design: true

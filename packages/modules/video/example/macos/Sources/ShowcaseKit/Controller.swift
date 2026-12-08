@@ -64,6 +64,8 @@ public final class VideoShowcaseController: ObservableObject {
     }
 
     deinit {
+        appleHost.onSurfaceTeardown(surface: surface)
+        memoryHost.onSurfaceTeardown(surface: surface)
         sinkBridge.setHandler(nil)
         let empty = NvDirectEventSink(sink_ctx: nil, emit_fn: nil)
         appleHost.setEventSink(empty)
@@ -396,20 +398,25 @@ public final class VideoShowcaseController: ObservableObject {
         }
     }
 
+    private func withProbeSession(_ body: (UInt32) throws -> Void) throws {
+        if sessionId != 0 {
+            try body(sessionId)
+            return
+        }
+        let tempSid = try activeHost.createSession(
+            surface: surface,
+            config: VideoPlayerConfig(sourceUri: "", volume: 1.0, playbackRate: 1.0)
+        )
+        defer {
+            try? activeHost.closeSession(surface: surface, sessionId: tempSid)
+        }
+        try body(tempSid)
+    }
+
     private func probeInvalidRate(_ badRate: Float, label: String) {
         do {
-            if sessionId != 0 {
-                try activeHost.setPlaybackRate(surface: surface, sessionId: sessionId, rate: badRate)
-            } else {
-                let sid = try activeHost.createSession(
-                    surface: surface,
-                    config: VideoPlayerConfig(
-                        sourceUri: VideoSourcePreset.all[0].uri,
-                        volume: 1.0,
-                        playbackRate: badRate
-                    )
-                )
-                try? activeHost.closeSession(surface: surface, sessionId: sid)
+            try withProbeSession { sid in
+                try activeHost.setPlaybackRate(surface: surface, sessionId: sid, rate: badRate)
             }
             lastError = "Unexpectedly accepted \(label)"
             lastOperation = "Probe \(label)"
@@ -421,18 +428,8 @@ public final class VideoShowcaseController: ObservableObject {
 
     private func probeInvalidVolume(_ badVolume: Float, label: String) {
         do {
-            if sessionId != 0 {
-                try activeHost.setVolume(surface: surface, sessionId: sessionId, volume: badVolume)
-            } else {
-                let sid = try activeHost.createSession(
-                    surface: surface,
-                    config: VideoPlayerConfig(
-                        sourceUri: VideoSourcePreset.all[0].uri,
-                        volume: badVolume,
-                        playbackRate: 1.0
-                    )
-                )
-                try? activeHost.closeSession(surface: surface, sessionId: sid)
+            try withProbeSession { sid in
+                try activeHost.setVolume(surface: surface, sessionId: sid, volume: badVolume)
             }
             lastError = "Unexpectedly accepted \(label)"
             lastOperation = "Probe \(label)"

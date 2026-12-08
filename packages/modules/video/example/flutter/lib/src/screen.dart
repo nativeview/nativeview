@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
-import 'package:nativeview_video_dart/web.dart';
+import 'package:nativeview_video_flutter/web.dart';
 
 import 'controller.dart';
 import 'presets.dart';
 
-/// Interactive Material 3 Flutter showcase exercising `nativeview_video_dart`
-/// (`InMemoryVideoBackend`, `WebSafeVideoChannelBackend`, `NvVideoUriPolicy`, `NvVideoPolicy`,
+/// Interactive Material 3 Flutter showcase exercising `nativeview_video_flutter/web.dart`
+/// (`InMemoryVideoBackend`, `FlutterVideoChannelBackend`, `NvVideoUriPolicy`, `NvVideoPolicy`,
 /// and wire-encoded/decoded video events).
 class VideoShowcaseScreen extends StatefulWidget {
   const VideoShowcaseScreen({

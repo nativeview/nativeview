@@ -190,3 +190,29 @@ VideoEventLogEntry decodeErrorLogEntry(
     summary: 'session #${ev.sessionId} error(${ev.code}): ${ev.message}',
   );
 }
+
+/// Executes a single contract rejection probe against [NvVideoUriPolicy] without side effects.
+void executeVideoValidationProbe(
+  VideoValidationProbe probe,
+  NvMediaUriSchemePolicy schemePolicy,
+) {
+  switch (probe) {
+    case VideoValidationProbe.javascriptScheme:
+      NvVideoUriPolicy.validateMediaUri('javascript:alert(1)', policy: schemePolicy);
+    case VideoValidationProbe.dataScheme:
+      NvVideoUriPolicy.validateMediaUri('data:video/mp4;base64,AAAA', policy: schemePolicy);
+    case VideoValidationProbe.embeddedNulUri:
+      NvVideoUriPolicy.validateMediaUri(
+        'https://example.com/bad\u0000clip.mp4',
+        policy: schemePolicy,
+      );
+    case VideoValidationProbe.missingAuthority:
+      NvVideoUriPolicy.validateMediaUri('https:///no-host.mp4', policy: schemePolicy);
+    case VideoValidationProbe.zeroRate:
+      NvVideoUriPolicy.validatePlaybackRate(0.0);
+    case VideoValidationProbe.negativeRate:
+      NvVideoUriPolicy.validatePlaybackRate(-1.0);
+    case VideoValidationProbe.nonFiniteVolume:
+      NvVideoUriPolicy.validateVolume(double.nan);
+  }
+}

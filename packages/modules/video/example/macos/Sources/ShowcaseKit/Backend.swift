@@ -133,6 +133,7 @@ private struct InMemoryVideoSession {
 /// `VideoHostRegistration.emit*` and validating URIs through `nv_apple_video_is_safe_media_uri`.
 public final class InMemoryVideoHost: HybridVideoHost, @unchecked Sendable {
     private let lock = NSLock()
+    private let emitLock = NSRecursiveLock()
     private var nextSessionId: UInt32 = 1
     private var sessions: [UInt32: InMemoryVideoSession] = [:]
     private var eventSink = NvDirectEventSink(sink_ctx: nil, emit_fn: nil)
@@ -155,15 +156,18 @@ public final class InMemoryVideoHost: HybridVideoHost, @unchecked Sendable {
     }
 
     public func setEventSink(_ sink: NvDirectEventSink) {
-        lock.withLock { eventSink = sink }
+        emitLock.withLock { eventSink = sink }
     }
 
     public var sessionCount: Int {
         lock.withLock { sessions.count }
     }
 
-    private func currentSink() -> NvDirectEventSink {
-        lock.withLock { eventSink }
+    private func withEventSink(_ body: (NvDirectEventSink) -> Void) {
+        emitLock.withLock {
+            guard eventSink.emit_fn != nil else { return }
+            body(eventSink)
+        }
     }
 
     private func canonicalSurface(_ s: NvSurfaceToken) -> (UInt32, UInt32) {
@@ -184,7 +188,7 @@ public final class InMemoryVideoHost: HybridVideoHost, @unchecked Sendable {
         guard rate.isFinite, rate > 0.0 else {
             throw DirectError.status(ModStatus.invalidArg.rawValue)
         }
-        return rate
+        return nv_apple_video_clamp_playback_rate(rate)
     }
 
     public func capabilities(surface _: NvSurfaceToken) throws -> VideoCapabilities {
@@ -234,8 +238,7 @@ public final class InMemoryVideoHost: HybridVideoHost, @unchecked Sendable {
         }
 
         if hasUri {
-            let sink = currentSink()
-            if sink.emit_fn != nil {
+            withEventSink { sink in
                 _ = VideoHostRegistration.emitStateChanged(
                     sink: sink,
                     target: target,
@@ -279,8 +282,7 @@ public final class InMemoryVideoHost: HybridVideoHost, @unchecked Sendable {
             return (session.ownerToken, session.autoplay)
         }
 
-        let sink = currentSink()
-        if sink.emit_fn != nil {
+        withEventSink { sink in
             _ = VideoHostRegistration.emitStateChanged(
                 sink: sink,
                 target: target,
@@ -310,8 +312,7 @@ public final class InMemoryVideoHost: HybridVideoHost, @unchecked Sendable {
             return (session.ownerToken, changed)
         }
         if emitted.1 {
-            let sink = currentSink()
-            if sink.emit_fn != nil {
+            withEventSink { sink in
                 _ = VideoHostRegistration.emitStateChanged(
                     sink: sink,
                     target: emitted.0,
@@ -336,8 +337,7 @@ public final class InMemoryVideoHost: HybridVideoHost, @unchecked Sendable {
             return (session.ownerToken, changed)
         }
         if emitted.1 {
-            let sink = currentSink()
-            if sink.emit_fn != nil {
+            withEventSink { sink in
                 _ = VideoHostRegistration.emitStateChanged(
                     sink: sink,
                     target: emitted.0,
@@ -358,8 +358,7 @@ public final class InMemoryVideoHost: HybridVideoHost, @unchecked Sendable {
             sessions[sessionId] = session
             return (session.ownerToken, clamped, session.durationMs, session.bufferedMs)
         }
-        let sink = currentSink()
-        if sink.emit_fn != nil {
+        withEventSink { sink in
             _ = VideoHostRegistration.emitProgress(
                 sink: sink,
                 target: info.0,
@@ -466,8 +465,7 @@ public final class InMemoryVideoHost: HybridVideoHost, @unchecked Sendable {
             sessions[sessionId] = session
             return (session.ownerToken, session.positionMs, session.durationMs, session.bufferedMs)
         }
-        let sink = currentSink()
-        if sink.emit_fn != nil {
+        withEventSink { sink in
             _ = VideoHostRegistration.emitProgress(
                 sink: sink,
                 target: info.0,
@@ -495,8 +493,7 @@ public final class InMemoryVideoHost: HybridVideoHost, @unchecked Sendable {
             sessions[sessionId] = session
             return (session.ownerToken, session.looping)
         }
-        let sink = currentSink()
-        if sink.emit_fn != nil {
+        withEventSink { sink in
             _ = VideoHostRegistration.emitEnded(sink: sink, target: info.0, sessionId: sessionId)
             if !info.1 {
                 _ = VideoHostRegistration.emitStateChanged(
@@ -524,8 +521,7 @@ public final class InMemoryVideoHost: HybridVideoHost, @unchecked Sendable {
             sessions[sessionId] = session
             return session.ownerToken
         }
-        let sink = currentSink()
-        if sink.emit_fn != nil {
+        withEventSink { sink in
             _ = VideoHostRegistration.emitError(
                 sink: sink,
                 target: target,
@@ -555,8 +551,7 @@ public final class InMemoryVideoHost: HybridVideoHost, @unchecked Sendable {
             return (session.ownerToken, nextState, session.durationMs, session.videoWidth, session.videoHeight)
         }
         guard let prepared else { return }
-        let sink = currentSink()
-        if sink.emit_fn != nil {
+        withEventSink { sink in
             _ = VideoHostRegistration.emitReady(
                 sink: sink,
                 target: prepared.0,

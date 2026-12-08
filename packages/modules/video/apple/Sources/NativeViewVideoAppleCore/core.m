@@ -58,6 +58,10 @@ uint64_t nv_apple_video_seconds_to_clamped_ms(double sec) {
   return (uint64_t)ms;
 }
 
+float nv_apple_video_clamp_playback_rate(float rate) {
+  return nv_video_clamp_rate(rate);
+}
+
 void nv_video_apple_capabilities(
     bool * _Nullable supported,
     bool * _Nullable hardware_decode,

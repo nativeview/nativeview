@@ -108,6 +108,10 @@ bool nv_apple_video_is_safe_media_uri(const char * _Nullable uri, size_t len);
 /// Converts finite non-negative seconds to milliseconds, clamping safely below `2^64` before cast.
 uint64_t nv_apple_video_seconds_to_clamped_ms(double sec);
 
+/// Clamps a finite positive playback rate to the single-source policy bounds
+/// `[NV_VIDEO_MIN_PLAYBACK_RATE_TEN_THOUSANDTHS / 10000.0, NV_VIDEO_MAX_PLAYBACK_RATE_TEN_THOUSANDTHS / 10000.0]`.
+float nv_apple_video_clamp_playback_rate(float rate);
+
 /// Queries native Apple AVFoundation video capabilities.
 void nv_video_apple_capabilities(
     bool * _Nullable supported,

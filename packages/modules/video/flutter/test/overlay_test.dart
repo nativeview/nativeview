@@ -578,4 +578,48 @@ void main() {
 
     expect(outgoing.map((c) => c.method), containsAll(<String>['createPlayer', 'loadSource', 'start', 'setPlaybackRate', 'seekTo']));
   });
+
+  testWidgets('FlutterVideoChannelBackend safe bind/unbind does not clobber newer handler and delivers onPositionUpdate',
+      (tester) async {
+    const channel = MethodChannel('test.nv.video.safe_bind');
+    const codec = StandardMethodCodec();
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async => null);
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
+
+    final updates1 = <(int, int, int?)>[];
+    final updates2 = <(int, int, int?)>[];
+
+    final backend1 = FlutterVideoChannelBackend(channel: channel);
+    final host1 = NvVideoHost(backend: backend1);
+    backend1.onPositionUpdate = (sid, pos, dur) => updates1.add((sid, pos, dur));
+    final sid1 = host1.createSession(nvSurfaceToken(surfaceId: 1, reloadGen: 1), _videoCfg('https://cdn.example/a.mp4'));
+
+    // Second live controller/backend binds the same channel.
+    final backend2 = FlutterVideoChannelBackend(channel: channel);
+    final host2 = NvVideoHost(backend: backend2);
+    addTearDown(host2.dispose);
+    backend2.onPositionUpdate = (sid, pos, dur) => updates2.add((sid, pos, dur));
+    final sid2 = host2.createSession(nvSurfaceToken(surfaceId: 1, reloadGen: 1), _videoCfg('https://cdn.example/b.mp4'));
+
+    // Disposing the older backend MUST NOT clobber backend2's channel handler.
+    host1.dispose();
+
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      channel.name,
+      codec.encodeMethodCall(
+        MethodCall('onPositionUpdate', <String, Object?>{
+          'sessionId': sid2,
+          'positionMs': 12345,
+          'durationMs': 60000,
+        }),
+      ),
+      (_) {},
+    );
+
+    expect(updates1, isEmpty);
+    expect(updates2, <(int, int, int?)>[(sid2, 12345, 60000)]);
+    expect(backend2.currentPositionMs(sid2), 12345);
+    expect(backend2.durationMs(sid2), 60000);
+    expect(sid1, isNonZero);
+  });
 }

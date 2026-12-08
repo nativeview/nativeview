@@ -179,4 +179,172 @@ final class VideoShowcaseControllerTests: XCTestCase {
         XCTAssertEqual(controller.sessionId, 0)
         XCTAssertEqual(nv_video_apple_session_count(appleHost.registryRef), 0)
     }
+
+    func testValidationProbesRejectCleanlyWithZeroSessionIdAndZeroNetworkIO() {
+        let expectedStatus = "status \(ModStatus.invalidArg.rawValue)"
+
+        for mode in VideoBackendMode.allCases {
+            let appleHost = AppleVideoHost(isolated: true)
+            let memoryHost = InMemoryVideoHost()
+            let controller = VideoShowcaseController(
+                mode: mode,
+                appleHost: appleHost,
+                memoryHost: memoryHost
+            )
+            XCTAssertEqual(controller.sessionId, 0)
+
+            for probe in VideoValidationProbe.allCases {
+                controller.runValidationProbe(probe)
+                XCTAssertEqual(
+                    controller.sessionId,
+                    0,
+                    "Probe \(probe.rawValue) in \(mode.rawValue) must leave sessionId == 0"
+                )
+                XCTAssertNotNil(controller.lastError, "Expected rejection for \(probe.rawValue)")
+                XCTAssertTrue(
+                    controller.lastError?.contains(expectedStatus) == true,
+                    "Expected InvalidArg for \(probe.rawValue) in \(mode.rawValue), got: \(controller.lastError ?? "nil")"
+                )
+                XCTAssertFalse(
+                    controller.lastError?.contains("Unexpectedly accepted") == true,
+                    "Probe \(probe.rawValue) must not be accepted when sessionId == 0"
+                )
+                XCTAssertEqual(memoryHost.sessionCount, 0)
+                XCTAssertEqual(nv_video_apple_session_count(appleHost.registryRef), 0)
+            }
+            XCTAssertTrue(controller.eventLog.isEmpty, "Empty-URI probe sessions must not emit media events")
+        }
+    }
+
+    func testDeinitTearsDownActiveSessionsAndSerializesConcurrentEmitWithSinkClear() {
+        let appleHost = AppleVideoHost(isolated: true)
+        let memoryHost = InMemoryVideoHost()
+
+        // 1. Deallocating controller with an active InMemory session tears it down cleanly.
+        do {
+            let controller = VideoShowcaseController(
+                mode: .inMemory,
+                appleHost: appleHost,
+                memoryHost: memoryHost
+            )
+            controller.createSession(uri: VideoSourcePreset.all[0].uri)
+            XCTAssertEqual(memoryHost.sessionCount, 1)
+        }
+        XCTAssertEqual(memoryHost.sessionCount, 0)
+
+        // 2. Deallocating controller with an active AppleVideoHost session tears it down cleanly.
+        do {
+            let controller = VideoShowcaseController(
+                mode: .appleHost,
+                appleHost: appleHost,
+                memoryHost: memoryHost
+            )
+            controller.createSession(uri: "")
+            XCTAssertEqual(nv_video_apple_session_count(appleHost.registryRef), 1)
+        }
+        XCTAssertEqual(nv_video_apple_session_count(appleHost.registryRef), 0)
+
+        // 3. Concurrent emit + setEventSink(empty) drain barrier: setEventSink(empty) must block
+        //    until an in-flight trampoline callback exits before returning.
+        final class BarrierSinkBox: @unchecked Sendable {
+            let enteredCallback = DispatchSemaphore(value: 0)
+            let allowCallbackExit = DispatchSemaphore(value: 0)
+            let clearFinished = DispatchSemaphore(value: 0)
+            private let lock = NSLock()
+            private var _inFlight = false
+            private var _callbackCompletedBeforeClearReturned = false
+
+            func enter() {
+                lock.withLock { _inFlight = true }
+                enteredCallback.signal()
+                allowCallbackExit.wait()
+                lock.withLock { _inFlight = false }
+            }
+
+            func markClearReturned() {
+                lock.withLock {
+                    _callbackCompletedBeforeClearReturned = !_inFlight
+                }
+                clearFinished.signal()
+            }
+
+            var callbackCompletedBeforeClearReturned: Bool {
+                lock.withLock { _callbackCompletedBeforeClearReturned }
+            }
+        }
+
+        let box = BarrierSinkBox()
+        let surface = NvSurfaceToken(surface_id: 9, reload_gen: 1)
+        let concurrentHost = InMemoryVideoHost(autoPrepare: false)
+        let sid = try! concurrentHost.createSession(
+            surface: surface,
+            config: VideoPlayerConfig(sourceUri: "", volume: 1.0, playbackRate: 1.0)
+        )
+        let trampoline: NvDirectEventSinkFn = { ctx, _, _, _, _, _, _ in
+            guard let ctx else { return ModStatus.nullHandle.rawValue }
+            Unmanaged<BarrierSinkBox>.fromOpaque(ctx).takeUnretainedValue().enter()
+            return ModStatus.ok.rawValue
+        }
+        concurrentHost.setEventSink(
+            NvDirectEventSink(
+                sink_ctx: Unmanaged.passUnretained(box).toOpaque(),
+                emit_fn: trampoline
+            )
+        )
+
+        let emitQueue = DispatchQueue(label: "test.video.emit")
+        let clearQueue = DispatchQueue(label: "test.video.clear")
+        emitQueue.async {
+            try? concurrentHost.simulateProgress(
+                surface: surface,
+                sessionId: sid,
+                positionMs: 1_000,
+                bufferedMs: 2_000
+            )
+        }
+        XCTAssertEqual(box.enteredCallback.wait(timeout: .now() + 2), .success)
+
+        clearQueue.async {
+            concurrentHost.setEventSink(NvDirectEventSink(sink_ctx: nil, emit_fn: nil))
+            box.markClearReturned()
+        }
+        // setEventSink(empty) MUST still be blocked while trampoline is in flight.
+        XCTAssertEqual(box.clearFinished.wait(timeout: .now() + 0.05), .timedOut)
+
+        box.allowCallbackExit.signal()
+        XCTAssertEqual(box.clearFinished.wait(timeout: .now() + 2), .success)
+        XCTAssertTrue(box.callbackCompletedBeforeClearReturned)
+        concurrentHost.onSurfaceTeardown(surface: surface)
+        XCTAssertEqual(concurrentHost.sessionCount, 0)
+    }
+
+    func testInMemoryPlaybackRateClampsToSingleSourcePolicyBounds() throws {
+        let host = InMemoryVideoHost()
+        let surface = NvSurfaceToken(surface_id: 2, reload_gen: 1)
+        let sid = try host.createSession(
+            surface: surface,
+            config: VideoPlayerConfig(sourceUri: "", volume: 1.0, playbackRate: 0.01)
+        )
+        defer { try? host.closeSession(surface: surface, sessionId: sid) }
+
+        let minExpected = nv_apple_video_clamp_playback_rate(0.01)
+        let maxExpected = nv_apple_video_clamp_playback_rate(32.0)
+        XCTAssertEqual(minExpected, 0.0625, accuracy: 1e-6)
+        XCTAssertEqual(maxExpected, 16.0, accuracy: 1e-6)
+
+        var snap = try host.playbackState(surface: surface, sessionId: sid)
+        XCTAssertEqual(snap.playbackRate, minExpected, accuracy: 1e-6)
+
+        try host.setPlaybackRate(surface: surface, sessionId: sid, rate: 32.0)
+        snap = try host.playbackState(surface: surface, sessionId: sid)
+        XCTAssertEqual(snap.playbackRate, maxExpected, accuracy: 1e-6)
+
+        try host.setPlaybackRate(surface: surface, sessionId: sid, rate: 0.01)
+        snap = try host.playbackState(surface: surface, sessionId: sid)
+        XCTAssertEqual(snap.playbackRate, minExpected, accuracy: 1e-6)
+
+        try host.setPlaybackRate(surface: surface, sessionId: sid, rate: 1.5)
+        snap = try host.playbackState(surface: surface, sessionId: sid)
+        XCTAssertEqual(snap.playbackRate, 1.5, accuracy: 1e-6)
+    }
 }

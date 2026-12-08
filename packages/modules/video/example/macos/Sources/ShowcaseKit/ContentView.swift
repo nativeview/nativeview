@@ -108,6 +108,7 @@ public struct VideoShowcaseView: View {
                                 fit: controller.fit,
                                 controls: controller.showControlsHint
                             )
+                            .id(ObjectIdentifier(controller))
                             if controller.sessionId == 0 {
                                 Text("Create a session to attach AVPlayerLayer")
                                     .font(.callout)
@@ -261,9 +262,12 @@ public struct VideoShowcaseView: View {
 
                     if controller.mode == .inMemory {
                         Divider().frame(height: 18)
-                        Button("Sim Progress") { controller.simulateInMemoryProgress() }
-                        Button("Sim Ended") { controller.simulateInMemoryEnded() }
-                        Button("Sim Error") { controller.simulateInMemoryError() }
+                        Group {
+                            Button("Sim Progress") { controller.simulateInMemoryProgress() }
+                            Button("Sim Ended") { controller.simulateInMemoryEnded() }
+                            Button("Sim Error") { controller.simulateInMemoryError() }
+                        }
+                        .disabled(controller.sessionId == 0)
                     }
                 }
             }

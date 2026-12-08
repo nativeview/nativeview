@@ -1,6 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:nativeview_host/nativeview_host.dart';
-import 'package:nativeview_video_dart/web.dart';
+import 'package:nativeview_video_flutter/web.dart';
 
 import 'presets.dart';
 import 'session.dart';
@@ -8,20 +8,20 @@ import 'session.dart';
 export 'session.dart' show VideoEventLogEntry;
 
 /// Web-safe (zero `dart:ffi`) [ChangeNotifier] driving the Flutter video showcase over
-/// [NvVideoPlatformBackend] ([ShowcaseMemoryVideoBackend] or [WebSafeVideoChannelBackend]),
+/// [NvVideoPlatformBackend] ([ShowcaseMemoryVideoBackend] or [FlutterVideoChannelBackend]),
 /// enforcing single-source [NvVideoUriPolicy] and wire-encoding/decoding all 5 video events.
 final class VideoShowcaseController extends ChangeNotifier implements NvVideoPlatformCallbacks {
   VideoShowcaseController({
     VideoDriverMode initialMode = VideoDriverMode.inMemory,
     ShowcaseMemoryVideoBackend? memoryBackend,
-    WebSafeVideoChannelBackend? channelBackend,
+    FlutterVideoChannelBackend? channelBackend,
     NvMediaUriSchemePolicy? schemePolicy,
   })  : _mode = initialMode,
         _memoryBackend = memoryBackend ?? ShowcaseMemoryVideoBackend(),
-        _channelBackend = channelBackend ?? WebSafeVideoChannelBackend(),
+        _channelBackend = channelBackend ?? FlutterVideoChannelBackend(),
         schemePolicy = schemePolicy ??
             (kIsWeb ? NvMediaUriSchemePolicy.web : NvMediaUriSchemePolicy.native) {
-    _activeBackend.attachCallbacks(this);
+    _attachActiveBackend();
     _capabilities = _activeBackend.capabilities();
   }
 
@@ -30,12 +30,13 @@ final class VideoShowcaseController extends ChangeNotifier implements NvVideoPla
 
   final NvMediaUriSchemePolicy schemePolicy;
   final ShowcaseMemoryVideoBackend _memoryBackend;
-  final WebSafeVideoChannelBackend _channelBackend;
+  final FlutterVideoChannelBackend _channelBackend;
 
   VideoDriverMode _mode;
   VideoCapabilities? _capabilities;
   ShowcaseSession? _session;
   int _nextSessionId = 1;
+  int _capabilitiesRequestGen = 0;
   int _fitMode = NvVideoResizeMode.contain;
   bool _showControls = true;
   double _volumeDraft = 0.75;
@@ -67,33 +68,62 @@ final class VideoShowcaseController extends ChangeNotifier implements NvVideoPla
     }
   }
 
-  /// Switches between [ShowcaseMemoryVideoBackend] and [WebSafeVideoChannelBackend].
+  void _attachActiveBackend() {
+    _activeBackend.attachCallbacks(this);
+    if (_mode == VideoDriverMode.methodChannel) {
+      _channelBackend.onPositionUpdate = _onChannelPositionUpdate;
+    }
+  }
+
+  void _detachActiveBackend() {
+    if (_mode == VideoDriverMode.methodChannel) {
+      _channelBackend.onPositionUpdate = null;
+    }
+    _activeBackend.attachCallbacks(null);
+  }
+
+  void _onChannelPositionUpdate(int sessionId, int positionMs, int? durationMs) {
+    if (_disposed || _mode != VideoDriverMode.methodChannel) return;
+    final s = _session;
+    if (s == null || s.sessionId != sessionId || s.state == VideoPlaybackState.failed) return;
+    s.positionMs = positionMs < 0 ? 0 : positionMs;
+    if (durationMs != null && durationMs > 0) {
+      s.durationMs = durationMs;
+    }
+    _notify();
+  }
+
+  /// Switches between [ShowcaseMemoryVideoBackend] and [FlutterVideoChannelBackend].
   Future<void> switchDriverMode(VideoDriverMode nextMode) async {
     if (nextMode == _mode) return;
     if (_session != null) {
       _activeBackend.releasePlayer(_session!.sessionId);
       _session = null;
     }
-    _activeBackend.attachCallbacks(null);
+    _detachActiveBackend();
     _mode = nextMode;
-    _activeBackend.attachCallbacks(this);
+    _attachActiveBackend();
+    _capabilities = _activeBackend.capabilities();
     _lastError = null;
     _lastOperation = 'Switched to ${nextMode.label}';
+    _notify();
     await queryCapabilities();
   }
 
   /// Queries capabilities on the active backend (refreshing over MethodChannel when active).
   Future<void> queryCapabilities() async {
+    final requestGen = ++_capabilitiesRequestGen;
+    final targetMode = _mode;
     try {
-      if (_mode == VideoDriverMode.methodChannel) {
+      if (targetMode == VideoDriverMode.methodChannel) {
         await _channelBackend.refreshCapabilities();
       }
-      if (_disposed) return;
+      if (_disposed || _capabilitiesRequestGen != requestGen || _mode != targetMode) return;
       _capabilities = _activeBackend.capabilities();
       _lastError = null;
       _lastOperation = 'Queried Capabilities';
     } on Object catch (err) {
-      if (_disposed) return;
+      if (_disposed || _capabilitiesRequestGen != requestGen || _mode != targetMode) return;
       _capabilities = _activeBackend.capabilities();
       _lastError = formatVideoError(err);
       _lastOperation = 'Capabilities Failed';
@@ -413,22 +443,7 @@ final class VideoShowcaseController extends ChangeNotifier implements NvVideoPla
   /// Runs a contract validation probe exercising [NvVideoUriPolicy] without disturbing prior state.
   void runValidationProbe(VideoValidationProbe probe) {
     try {
-      switch (probe) {
-        case VideoValidationProbe.javascriptScheme:
-          NvVideoUriPolicy.validateMediaUri('javascript:alert(1)', policy: schemePolicy);
-        case VideoValidationProbe.dataScheme:
-          NvVideoUriPolicy.validateMediaUri('data:video/mp4;base64,AAAA', policy: schemePolicy);
-        case VideoValidationProbe.embeddedNulUri:
-          NvVideoUriPolicy.validateMediaUri('https://example.com/bad\u0000clip.mp4', policy: schemePolicy);
-        case VideoValidationProbe.missingAuthority:
-          NvVideoUriPolicy.validateMediaUri('https:///no-host.mp4', policy: schemePolicy);
-        case VideoValidationProbe.zeroRate:
-          NvVideoUriPolicy.validatePlaybackRate(0.0);
-        case VideoValidationProbe.negativeRate:
-          NvVideoUriPolicy.validatePlaybackRate(-1.0);
-        case VideoValidationProbe.nonFiniteVolume:
-          NvVideoUriPolicy.validateVolume(double.nan);
-      }
+      executeVideoValidationProbe(probe, schemePolicy);
       _lastError = 'Unexpectedly accepted ${probe.label}';
       _lastOperation = 'Probe ${probe.label}';
     } on Object catch (err) {
@@ -544,6 +559,7 @@ final class VideoShowcaseController extends ChangeNotifier implements NvVideoPla
       s.state = VideoPlaybackState.playing;
       _activeBackend.seekTo(sessionId, 0);
       _activeBackend.start(sessionId);
+      _activeBackend.setPlaybackRate(sessionId, s.playbackRate);
       _appendEntry(decodeEndedLogEntry(_nextEventId++, sessionId: sessionId));
     } else {
       s.atEnd = true;
@@ -616,6 +632,7 @@ final class VideoShowcaseController extends ChangeNotifier implements NvVideoPla
     if (active != null) {
       _activeBackend.releasePlayer(active.sessionId);
     }
+    _detachActiveBackend();
     _memoryBackend.dispose();
     _channelBackend.dispose();
     super.dispose();

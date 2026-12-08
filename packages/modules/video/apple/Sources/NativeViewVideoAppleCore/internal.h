@@ -12,6 +12,12 @@
 #define NvVideoAppleRegistryObj NvVideoAppleRegistryObj_RustBuild
 #endif
 
+static inline float nv_video_clamp_rate(float r) {
+  const float minRate = (float)NV_VIDEO_MIN_PLAYBACK_RATE_TEN_THOUSANDTHS / 10000.0f;
+  const float maxRate = (float)NV_VIDEO_MAX_PLAYBACK_RATE_TEN_THOUSANDTHS / 10000.0f;
+  return r < minRate ? minRate : (r > maxRate ? maxRate : r);
+}
+
 #if !TARGET_OS_WATCH
 
 #import <dispatch/dispatch.h>
@@ -28,12 +34,6 @@ static inline void nv_video_run_main_sync(dispatch_block_t block) {
 
 static inline float nv_video_clamp_volume(float v) {
   return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
-}
-
-static inline float nv_video_clamp_rate(float r) {
-  const float minRate = (float)NV_VIDEO_MIN_PLAYBACK_RATE_TEN_THOUSANDTHS / 10000.0f;
-  const float maxRate = (float)NV_VIDEO_MAX_PLAYBACK_RATE_TEN_THOUSANDTHS / 10000.0f;
-  return r < minRate ? minRate : (r > maxRate ? maxRate : r);
 }
 
 struct NvVideoAppleRegistryOpaque {

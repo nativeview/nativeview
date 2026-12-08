@@ -11,7 +11,7 @@ void main() {
   runApp(const VideoShowcaseApp());
 }
 
-/// Standalone Flutter showcase exercising `nativeview_video_dart` (`web.dart`).
+/// Standalone Flutter showcase exercising `nativeview_video_flutter` (`web.dart`).
 class VideoShowcaseApp extends StatefulWidget {
   const VideoShowcaseApp({
     super.key,
@@ -30,6 +30,15 @@ class _VideoShowcaseAppState extends State<VideoShowcaseApp> {
 
   VideoShowcaseController get _effectiveController =>
       widget.controller ?? (_ownedController ??= VideoShowcaseController());
+
+  @override
+  void didUpdateWidget(covariant VideoShowcaseApp oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller == null && widget.controller != null) {
+      _ownedController?.dispose();
+      _ownedController = null;
+    }
+  }
 
   @override
   void dispose() {

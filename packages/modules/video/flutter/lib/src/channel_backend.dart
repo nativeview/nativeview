@@ -5,8 +5,16 @@ library;
 import 'dart:async';
 
 import 'package:flutter/services.dart';
-import 'package:nativeview_flutter/nativeview_flutter.dart';
-import 'package:nativeview_video_dart/nativeview_video_dart.dart';
+import 'package:nativeview_flutter/platform_errors.dart';
+import 'package:nativeview_host/nativeview_host.dart';
+import 'package:nativeview_video_dart/web.dart';
+
+/// Optional callback invoked when the native plugin pushes an `onPositionUpdate` message.
+typedef NvVideoPositionUpdateCallback = void Function(
+  int sessionId,
+  int positionMs,
+  int? durationMs,
+);
 
 /// Default Flutter MethodChannel name for the `nv.video_player` native platform bridge.
 const String nvVideoFlutterChannelName = 'io.github.nativeview.video/flutter';
@@ -35,20 +43,59 @@ final class _ChannelVideoCache {
 ///
 /// Capabilities default conservatively to unsupported until [refreshCapabilities] succeeds
 /// against a registered native Flutter plugin (or [initialCapabilities] is supplied explicitly).
+/// The inbound [MethodChannel] call handler is bound only while callbacks or [onPositionUpdate]
+/// are attached, and detaching/disposing never clobbers a newer active backend on the same channel.
 final class FlutterVideoChannelBackend implements NvVideoPlatformBackend {
   FlutterVideoChannelBackend({
     MethodChannel? channel,
     VideoCapabilities? initialCapabilities,
+    NvVideoPositionUpdateCallback? onPositionUpdate,
   })  : _channel = channel ?? const MethodChannel(nvVideoFlutterChannelName),
-        _capabilities = initialCapabilities ?? _unsupportedVideoCapabilities {
-    _channel.setMethodCallHandler(_onNativeCall);
+        _capabilities = initialCapabilities ?? _unsupportedVideoCapabilities,
+        _onPositionUpdate = onPositionUpdate {
+    if (_onPositionUpdate != null) {
+      _bindHandler();
+    }
   }
+
+  static final Map<(String, BinaryMessenger), FlutterVideoChannelBackend> _activeHandlers =
+      <(String, BinaryMessenger), FlutterVideoChannelBackend>{};
 
   final MethodChannel _channel;
   VideoCapabilities _capabilities;
   NvVideoPlatformCallbacks? _callbacks;
+  NvVideoPositionUpdateCallback? _onPositionUpdate;
+  bool _disposed = false;
   final Map<int, _ChannelVideoCache> _cache = <int, _ChannelVideoCache>{};
   final NvViewIdRegistry _viewIds = NvViewIdRegistry();
+
+  (String, BinaryMessenger) get _channelKey => (_channel.name, _channel.binaryMessenger);
+
+  void _bindHandler() {
+    if (_disposed) return;
+    _activeHandlers[_channelKey] = this;
+    _channel.setMethodCallHandler(_onNativeCall);
+  }
+
+  void _unbindHandlerIfOwner() {
+    final key = _channelKey;
+    if (identical(_activeHandlers[key], this)) {
+      _activeHandlers.remove(key);
+      _channel.setMethodCallHandler(null);
+    }
+  }
+
+  /// Optional live callback invoked on inbound `onPositionUpdate` messages from native hosts.
+  NvVideoPositionUpdateCallback? get onPositionUpdate => _onPositionUpdate;
+
+  set onPositionUpdate(NvVideoPositionUpdateCallback? listener) {
+    _onPositionUpdate = listener;
+    if (listener != null && !_disposed) {
+      _bindHandler();
+    } else if (_callbacks == null) {
+      _unbindHandlerIfOwner();
+    }
+  }
 
   static DirectException mapPlatformException(PlatformException e) => nvMapPlatformException(e);
 
@@ -81,6 +128,9 @@ final class FlutterVideoChannelBackend implements NvVideoPlatformBackend {
   }
 
   Future<Object?> _onNativeCall(MethodCall call) async {
+    if (_disposed || !identical(_activeHandlers[_channelKey], this)) {
+      return null;
+    }
     final args = (call.arguments as Map<Object?, Object?>?) ?? const <Object?, Object?>{};
     final sid = (args['sessionId'] as int?) ?? 0;
     final gen = (args['sourceGen'] as int?) ?? 0;
@@ -114,6 +164,7 @@ final class FlutterVideoChannelBackend implements NvVideoPlatformBackend {
           entry.positionMs = pos;
           if (dur != null && dur > 0) entry.durationMs = dur;
         }
+        _onPositionUpdate?.call(sid, pos, dur);
       case 'onError':
         final code = (args['code'] as int?) ?? ModStatus.ioError.code;
         final msg = (args['message'] as String?) ?? 'Video playback failed';
@@ -142,6 +193,11 @@ final class FlutterVideoChannelBackend implements NvVideoPlatformBackend {
   @override
   void attachCallbacks(NvVideoPlatformCallbacks? callbacks) {
     _callbacks = callbacks;
+    if (callbacks != null && !_disposed) {
+      _bindHandler();
+    } else if (_onPositionUpdate == null) {
+      _unbindHandlerIfOwner();
+    }
   }
 
   @override
@@ -287,9 +343,11 @@ final class FlutterVideoChannelBackend implements NvVideoPlatformBackend {
 
   @override
   void dispose() {
-    _channel.setMethodCallHandler(null);
+    _disposed = true;
+    _unbindHandlerIfOwner();
     _cache.clear();
     _viewIds.clear();
     _callbacks = null;
+    _onPositionUpdate = null;
   }
 }
