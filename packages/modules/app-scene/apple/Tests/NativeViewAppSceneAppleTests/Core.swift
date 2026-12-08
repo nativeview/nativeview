@@ -383,6 +383,43 @@ final class NativeViewAppSceneAppleTests: XCTestCase {
         XCTAssertEqual(shownRecord.1.anchorRect, updatedAnchorRect)
         XCTAssertEqual(shownRecord.1.preferredEdge, .right)
 
+        // Reanchoring with .surfaceRect must also sync parentSurfaceId for subsequent hibernate -> reopen.
+        let parentSid = try host.openSurface(
+            surface: zero,
+            spec: SurfaceOpenSpec(
+                surfaceKey: "reanchor-parent",
+                role: .secondary,
+                title: "Parent",
+                initialBounds: ScreenRect(x: 40, y: 40, width: 400, height: 300)
+            )
+        )
+        let surfaceAnchorRect = ScreenRect(x: 16, y: 24, width: 44, height: 28)
+        try host.reanchorFlyout(
+            surface: zero,
+            spec: FlyoutReanchorSpec(
+                surfaceId: sid,
+                anchorKind: .surfaceRect,
+                anchorId: parentSid,
+                anchorRect: surfaceAnchorRect,
+                preferredEdge: .top
+            )
+        )
+        try host.closeSurface(surface: zero, surfaceId: sid, force: false)
+        let reopenedAfterSurfaceReanchor = try host.openSurface(surface: zero, spec: initialSpec)
+        XCTAssertEqual(reopenedAfterSurfaceReanchor, sid)
+
+        delegate.lock.lock()
+        let shownAfterSurfaceReanchor = delegate.shownSpecs.last
+        delegate.lock.unlock()
+        let surfaceRecord = try XCTUnwrap(shownAfterSurfaceReanchor)
+        XCTAssertEqual(surfaceRecord.0, sid)
+        XCTAssertEqual(surfaceRecord.1.anchorKind, .surfaceRect)
+        XCTAssertEqual(surfaceRecord.1.anchorId, parentSid)
+        XCTAssertEqual(surfaceRecord.1.parentSurfaceId, parentSid)
+        XCTAssertEqual(surfaceRecord.1.anchorRect, surfaceAnchorRect)
+        XCTAssertEqual(surfaceRecord.1.preferredEdge, .top)
+
         try host.closeSurface(surface: zero, surfaceId: sid, force: true)
+        try host.closeSurface(surface: zero, surfaceId: parentSid, force: true)
     }
 }

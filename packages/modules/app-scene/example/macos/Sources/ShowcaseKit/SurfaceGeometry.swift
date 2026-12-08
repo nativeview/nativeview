@@ -48,12 +48,12 @@ internal enum SurfaceGeometry {
         return NSRect(x: x, y: y, width: w, height: h)
     }
 
-    static func nsRectEdge(_ edge: FlyoutEdge) -> NSRectEdge {
+    static func nsRectEdge(_ edge: FlyoutEdge, isFlipped: Bool) -> NSRectEdge {
         switch edge {
-        case .top: return .maxY
+        case .top: return isFlipped ? .minY : .maxY
         case .left: return .minX
         case .right: return .maxX
-        case .bottom, .auto: return .minY
+        case .bottom, .auto: return isFlipped ? .maxY : .minY
         }
     }
 
@@ -112,26 +112,54 @@ internal enum SurfaceGeometry {
     }
 }
 
-internal final class MainThreadTeardownBox: @unchecked Sendable {
-    var items: [(kind: RealizedSurfaceKind, window: NSWindow?, popover: NSPopover?, attachedSheetParent: NSWindow?)]
+internal final class RealizedSurfaceEntry {
+    let kind: RealizedSurfaceKind
+    let window: NSWindow?
+    let popover: NSPopover?
+    weak var attachedSheetParent: NSWindow?
+    let titleLabel: NSTextField
+    var spec: SurfaceOpenSpec
+    var lastPreferredEdge: FlyoutEdge
+    var isVisible: Bool
+    var isHibernated: Bool
 
-    init(_ items: [(RealizedSurfaceKind, NSWindow?, NSPopover?, NSWindow?)]) {
-        self.items = items
+    init(
+        kind: RealizedSurfaceKind,
+        window: NSWindow? = nil,
+        popover: NSPopover? = nil,
+        attachedSheetParent: NSWindow? = nil,
+        titleLabel: NSTextField,
+        spec: SurfaceOpenSpec
+    ) {
+        self.kind = kind
+        self.window = window
+        self.popover = popover
+        self.attachedSheetParent = attachedSheetParent
+        self.titleLabel = titleLabel
+        self.spec = spec
+        self.lastPreferredEdge = spec.preferredEdge
+        self.isVisible = true
+        self.isHibernated = false
     }
+}
+
+internal final class RealizedSurfaceStore: @unchecked Sendable {
+    var entries: [UInt32: RealizedSurfaceEntry] = [:]
 
     @MainActor
     func teardown() {
-        let ordered = items.sorted {
+        guard !entries.isEmpty else { return }
+        let ordered = entries.values.sorted {
             SurfaceGeometry.teardownPriority($0.kind) < SurfaceGeometry.teardownPriority($1.kind)
         }
-        items.removeAll()
-        for item in ordered {
-            if let popover = item.popover {
+        entries.removeAll()
+        for entry in ordered {
+            if let popover = entry.popover {
                 popover.delegate = nil
                 popover.close()
             }
-            if let win = item.window {
-                if let parent = item.attachedSheetParent { parent.endSheet(win) }
+            if let win = entry.window {
+                if let parent = entry.attachedSheetParent { parent.endSheet(win) }
                 win.delegate = nil
                 win.orderOut(nil)
                 win.close()

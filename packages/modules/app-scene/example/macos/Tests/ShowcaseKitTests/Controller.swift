@@ -375,7 +375,8 @@ final class AppSceneShowcaseTests: XCTestCase {
 
         let controller = AppSceneShowcaseController()
 
-        // 1. popoverRelativeRect flips Y for unflipped Cocoa NSView and preserves Y for flipped view.
+        // 1. popoverRelativeRect flips Y for unflipped Cocoa NSView and preserves Y for flipped view;
+        //    nsRectEdge maps top/bottom/auto according to view.isFlipped.
         let unflipped = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
         let flipped = FlippedTestView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
         let localAnchor = ScreenRect(x: 20, y: 30, width: 40, height: 50)
@@ -387,6 +388,16 @@ final class AppSceneShowcaseTests: XCTestCase {
             controller.realizer.popoverRelativeRect(localAnchor, in: flipped),
             NSRect(x: 20, y: 30, width: 40, height: 50)
         )
+        XCTAssertEqual(controller.realizer.nsRectEdge(.top, isFlipped: false), .maxY)
+        XCTAssertEqual(controller.realizer.nsRectEdge(.bottom, isFlipped: false), .minY)
+        XCTAssertEqual(controller.realizer.nsRectEdge(.auto, isFlipped: false), .minY)
+        XCTAssertEqual(controller.realizer.nsRectEdge(.left, isFlipped: false), .minX)
+        XCTAssertEqual(controller.realizer.nsRectEdge(.right, isFlipped: false), .maxX)
+        XCTAssertEqual(controller.realizer.nsRectEdge(.top, isFlipped: true), .minY)
+        XCTAssertEqual(controller.realizer.nsRectEdge(.bottom, isFlipped: true), .maxY)
+        XCTAssertEqual(controller.realizer.nsRectEdge(.auto, isFlipped: true), .maxY)
+        XCTAssertEqual(controller.realizer.nsRectEdge(.left, isFlipped: true), .minX)
+        XCTAssertEqual(controller.realizer.nsRectEdge(.right, isFlipped: true), .maxX)
 
         // 2. WindowFlags map resizable/closable/minimizable/always-on-top/decorated cleanly.
         var customSpec = ShowcasePresets.secondarySpec(key: "custom-flags", title: "Custom Flags", singleton: false)
@@ -418,8 +429,12 @@ final class AppSceneShowcaseTests: XCTestCase {
         )
         let sfid = try XCTUnwrap(controller.openSurface(surfaceFlyoutSpec))
         let sfWin = try XCTUnwrap(controller.realizer.window(for: sfid))
-        let expectedMinX = CGFloat(customWin.frame.origin.x + 50 + 20) + CGFloat(nv_app_scene_flyout_anchor_gap_px())
+        let contentRect = customWin.contentRect(forFrameRect: customWin.frame)
+        let expectedMinX = CGFloat(contentRect.origin.x + 50 + 20) + CGFloat(nv_app_scene_flyout_anchor_gap_px())
         XCTAssertEqual(sfWin.frame.origin.x, expectedMinX, accuracy: 4.0)
+        // Content-rect Y avoids title-bar offset (anchor center in Cocoa = contentRect.maxY - (40 + 10)).
+        let expectedCenterY = contentRect.maxY - (40 + 10)
+        XCTAssertEqual(sfWin.frame.midY, expectedCenterY, accuracy: 4.0)
 
         // 4. Attached NSPopover sets delegate, syncs popoverDidClose, closes on minimize, and restores from hibernate via setSurfaceState(.normal).
         let popoverSpec = SurfaceOpenSpec(
@@ -448,19 +463,54 @@ final class AppSceneShowcaseTests: XCTestCase {
         XCTAssertFalse(controller.realizer.isSurfaceVisible(pid))
         XCTAssertEqual(controller.surfaces.first(where: { $0.id == pid })?.state, .hibernated)
 
+        // Reanchoring a hibernated popover must NOT prematurely un-hide it.
+        controller.realizer.onReanchorFlyout(
+            surfaceId: pid,
+            spec: FlyoutReanchorSpec(
+                surfaceId: pid,
+                anchorKind: .surfaceRect,
+                anchorId: customId,
+                anchorRect: ScreenRect(x: 40, y: 36, width: 28, height: 24),
+                preferredEdge: .top
+            )
+        )
+        XCTAssertFalse(controller.realizer.isSurfaceVisible(pid))
+        XCTAssertFalse(popover.isShown)
+
         // Transitioning .normal from hibernated restores popover via showMain.
         controller.setSurfaceState(surfaceId: pid, state: .normal)
         XCTAssertTrue(controller.realizer.isSurfaceVisible(pid))
 
-        // Minimizing closes popover cleanly.
+        // Minimizing closes popover cleanly, and reanchoring while minimized keeps it hidden.
         controller.setSurfaceState(surfaceId: pid, state: .minimized)
         XCTAssertFalse(controller.realizer.isSurfaceVisible(pid))
         XCTAssertFalse(popover.isShown)
+        controller.realizer.onReanchorFlyout(
+            surfaceId: pid,
+            spec: FlyoutReanchorSpec(
+                surfaceId: pid,
+                anchorKind: .surfaceRect,
+                anchorId: customId,
+                anchorRect: ScreenRect(x: 60, y: 40, width: 28, height: 24),
+                preferredEdge: .right
+            )
+        )
+        XCTAssertFalse(controller.realizer.isSurfaceVisible(pid))
+        XCTAssertFalse(popover.isShown)
 
-        // 5. Sheet + window teardown ordering and deinit cleanup when shutdown() is skipped.
+        // Fullscreen transition from hibernated/minimized orders window front and marks visible.
+        controller.setSurfaceState(surfaceId: customId, state: .hibernated)
+        XCTAssertFalse(controller.realizer.isSurfaceVisible(customId))
+        controller.setSurfaceState(surfaceId: customId, state: .fullscreen)
+        XCTAssertTrue(controller.realizer.isSurfaceVisible(customId))
+
+        // 5. Sheet minimize ends attached sheet + teardown ordering and deinit cleanup when shutdown() is skipped.
         let sheetId = try XCTUnwrap(controller.openSurface(ShowcasePresets.sheetSpec(parentSurfaceId: customId, key: "deinit-sheet")))
         let sheetWin = try XCTUnwrap(controller.realizer.window(for: sheetId))
         XCTAssertNotNil(sheetWin.delegate)
+        controller.setSurfaceState(surfaceId: sheetId, state: .minimized)
+        XCTAssertNil(controller.realizer.attachedSheetParent(for: sheetId))
+        XCTAssertFalse(controller.realizer.isSurfaceVisible(sheetId))
 
         // Skipping controller.shutdown(): dropping controller must tear down all realized windows cleanly on deinit.
         var scopedController: AppSceneShowcaseController? = AppSceneShowcaseController()
@@ -470,9 +520,33 @@ final class AppSceneShowcaseTests: XCTestCase {
         scopedController = nil
         XCTAssertNil(leakedWin.delegate, "deinit must tear down realized windows when shutdown() was skipped")
 
+        // Background-thread deinit of SurfaceRealizer dispatches entry/NSTextField teardown to main queue safely.
+        let (bgWin, box): (NSWindow, UncheckedBox<SurfaceRealizer>) = try autoreleasepool {
+            let realizer = SurfaceRealizer()
+            realizer.onOpenSurface(surfaceId: 999, spec: ShowcasePresets.secondarySpec(key: "bg-deinit", title: "BG", singleton: false))
+            let win = try XCTUnwrap(realizer.window(for: 999))
+            XCTAssertNotNil(win.delegate)
+            return (win, UncheckedBox(realizer))
+        }
+        let bgDrop = expectation(description: "background deinit dropped SurfaceRealizer")
+        DispatchQueue.global(qos: .userInitiated).async {
+            box.value = nil
+            bgDrop.fulfill()
+        }
+        wait(for: [bgDrop], timeout: 2.0)
+        let mainDrained = expectation(description: "main queue ran SurfaceRealizer teardown")
+        DispatchQueue.main.async { mainDrained.fulfill() }
+        wait(for: [mainDrained], timeout: 2.0)
+        XCTAssertNil(bgWin.delegate, "background-thread deinit must still tear down windows on main thread")
+
         controller.shutdown()
         XCTAssertNil(customWin.delegate)
         XCTAssertNil(sheetWin.delegate)
         XCTAssertNil(popover.delegate)
     }
+}
+
+private final class UncheckedBox<T>: @unchecked Sendable {
+    var value: T?
+    init(_ value: T) { self.value = value }
 }

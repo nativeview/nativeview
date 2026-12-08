@@ -27,7 +27,10 @@ public final class DirectEventSinkBox: @unchecked Sendable {
     public func set(_ next: NvDirectEventSink) {
         condition.lock()
         defer { condition.unlock() }
-        guard alive else { return }
+        guard alive else {
+            drainOtherThreadsLocked(belowGeneration: nil)
+            return
+        }
         let hadPreviousSink = sink.emit_fn != nil
         let shouldDrain: Bool
         let drainCutoff: UInt64
@@ -89,7 +92,8 @@ public final class DirectEventSinkBox: @unchecked Sendable {
 
     private func drainOtherThreadsLocked(belowGeneration: UInt64?) {
         let selfId = ObjectIdentifier(Thread.current)
-        let inserted = drainingThreads.insert(selfId).inserted
+        let selfHasLease = inFlightLeases.contains { $0.threadId == selfId }
+        let inserted = selfHasLease ? drainingThreads.insert(selfId).inserted : false
         drainingWaiters += 1
         if inserted && drainingWaiters > 1 {
             condition.broadcast()
@@ -101,7 +105,10 @@ public final class DirectEventSinkBox: @unchecked Sendable {
             }
         }
         while inFlightLeases.contains(where: { lease in
-            guard lease.threadId != selfId, !drainingThreads.contains(lease.threadId) else {
+            if lease.threadId == selfId {
+                return false
+            }
+            if selfHasLease && drainingThreads.contains(lease.threadId) {
                 return false
             }
             if let cutoff = belowGeneration {

@@ -3,47 +3,6 @@ import AppSceneHybridAbi
 import Foundation
 import NativeViewAppSceneApple
 
-private final class RealizedSurfaceEntry {
-    let kind: RealizedSurfaceKind
-    let window: NSWindow?
-    let popover: NSPopover?
-    weak var attachedSheetParent: NSWindow?
-    let titleLabel: NSTextField
-    var spec: SurfaceOpenSpec
-    var lastPreferredEdge: FlyoutEdge
-    var isVisible: Bool
-    var isHibernated: Bool
-
-    init(
-        kind: RealizedSurfaceKind,
-        window: NSWindow? = nil,
-        popover: NSPopover? = nil,
-        attachedSheetParent: NSWindow? = nil,
-        titleLabel: NSTextField,
-        spec: SurfaceOpenSpec
-    ) {
-        self.kind = kind
-        self.window = window
-        self.popover = popover
-        self.attachedSheetParent = attachedSheetParent
-        self.titleLabel = titleLabel
-        self.spec = spec
-        self.lastPreferredEdge = spec.preferredEdge
-        self.isVisible = true
-        self.isHibernated = false
-    }
-}
-
-private final class RealizedSurfaceStore: @unchecked Sendable {
-    var entries: [UInt32: RealizedSurfaceEntry] = [:]
-
-    func drainForTeardown() -> [(RealizedSurfaceKind, NSWindow?, NSPopover?, NSWindow?)] {
-        let items = entries.values.map { ($0.kind, $0.window, $0.popover, $0.attachedSheetParent) }
-        entries.removeAll()
-        return items
-    }
-}
-
 private final class NonActivatingFlyoutPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
@@ -75,13 +34,11 @@ public final class SurfaceRealizer: NSObject, NvAppSceneSurfaceDelegate, NSWindo
     }
 
     deinit {
-        let remaining = store.drainForTeardown()
-        guard !remaining.isEmpty else { return }
-        let box = MainThreadTeardownBox(remaining)
+        let store = self.store
         if Thread.isMainThread {
-            MainActor.assumeIsolated { box.teardown() }
+            MainActor.assumeIsolated { store.teardown() }
         } else {
-            DispatchQueue.main.async { MainActor.assumeIsolated { box.teardown() } }
+            DispatchQueue.main.async { MainActor.assumeIsolated { store.teardown() } }
         }
     }
 
@@ -267,6 +224,10 @@ public final class SurfaceRealizer: NSObject, NvAppSceneSurfaceDelegate, NSWindo
             entry.isHibernated = false
             entry.popover?.close()
             if let win = entry.window {
+                if let parent = entry.attachedSheetParent {
+                    parent.endSheet(win)
+                    entry.attachedSheetParent = nil
+                }
                 if NSApp.isRunning && win.styleMask.contains(.miniaturizable) {
                     win.miniaturize(nil)
                 } else {
@@ -284,6 +245,8 @@ public final class SurfaceRealizer: NSObject, NvAppSceneSurfaceDelegate, NSWindo
         case .fullscreen:
             entry.isHibernated = false
             if let win = entry.window {
+                if win.isMiniaturized { win.deminiaturize(nil) }
+                win.orderFront(nil)
                 if NSApp.isRunning && !win.styleMask.contains(.fullScreen) { win.toggleFullScreen(nil) }
                 entry.isVisible = true
             }
@@ -325,7 +288,9 @@ public final class SurfaceRealizer: NSObject, NvAppSceneSurfaceDelegate, NSWindo
         entry.spec.preferredEdge = spec.preferredEdge
 
         if let popover = entry.popover {
-            showPopover(popover, entry: entry)
+            if entry.isVisible {
+                showPopover(popover, entry: entry)
+            }
             return
         }
         if let win = entry.window {
@@ -412,7 +377,11 @@ public final class SurfaceRealizer: NSObject, NvAppSceneSurfaceDelegate, NSWindo
             popover.behavior = spec.dismiss == .transient ? .transient : .applicationDefined
             popover.animates = NSApp.isRunning
             popover.delegate = self
-            popover.show(relativeTo: anchor.rect, of: anchor.view, preferredEdge: nsRectEdge(spec.preferredEdge))
+            popover.show(
+                relativeTo: anchor.rect,
+                of: anchor.view,
+                preferredEdge: nsRectEdge(spec.preferredEdge, isFlipped: anchor.view.isFlipped)
+            )
             realized[surfaceId] = RealizedSurfaceEntry(kind: .flyoutPopover, popover: popover, titleLabel: label, spec: spec)
             return
         }
@@ -543,7 +512,11 @@ public final class SurfaceRealizer: NSObject, NvAppSceneSurfaceDelegate, NSWindo
         ) else {
             return
         }
-        popover.show(relativeTo: anchor.rect, of: anchor.view, preferredEdge: nsRectEdge(entry.lastPreferredEdge))
+        popover.show(
+            relativeTo: anchor.rect,
+            of: anchor.view,
+            preferredEdge: nsRectEdge(entry.lastPreferredEdge, isFlipped: anchor.view.isFlipped)
+        )
         entry.isVisible = true
     }
 
@@ -595,7 +568,8 @@ public final class SurfaceRealizer: NSObject, NvAppSceneSurfaceDelegate, NSWindo
         guard let parentWin = resolveSheetParent(parentSurfaceId: targetSurfaceId) else {
             return anchorRect
         }
-        let parentTopLeft = SurfaceGeometry.cocoaToTopLeftRect(parentWin.frame)
+        let contentRect = parentWin.contentRect(forFrameRect: parentWin.frame)
+        let parentTopLeft = SurfaceGeometry.cocoaToTopLeftRect(contentRect)
         return ScreenRect(
             x: parentTopLeft.x + anchorRect.x,
             y: parentTopLeft.y + anchorRect.y,
@@ -604,8 +578,8 @@ public final class SurfaceRealizer: NSObject, NvAppSceneSurfaceDelegate, NSWindo
         )
     }
 
-    private func nsRectEdge(_ edge: FlyoutEdge) -> NSRectEdge {
-        SurfaceGeometry.nsRectEdge(edge)
+    public func nsRectEdge(_ edge: FlyoutEdge, isFlipped: Bool) -> NSRectEdge {
+        SurfaceGeometry.nsRectEdge(edge, isFlipped: isFlipped)
     }
 
     private func topLeftToCocoaRect(_ rect: ScreenRect) -> NSRect {

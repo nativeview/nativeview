@@ -483,6 +483,9 @@ public final class NvAppSceneAppleHost: HybridAppSceneHost, @unchecked Sendable 
         }
         rec.spec.anchorKind = spec.anchorKind
         rec.spec.anchorId = spec.anchorId
+        if spec.anchorKind == .surfaceRect {
+            rec.spec.parentSurfaceId = spec.anchorId
+        }
         rec.spec.anchorRect = spec.anchorRect
         rec.spec.preferredEdge = spec.preferredEdge
         surfaces[spec.surfaceId] = rec
