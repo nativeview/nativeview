@@ -5,8 +5,9 @@ library;
 import 'dart:async';
 
 import 'package:flutter/services.dart';
-import 'package:nativeview_flutter/nativeview_flutter.dart';
-import 'package:nativeview_webview_dart/nativeview_webview_dart.dart';
+import 'package:nativeview_flutter/platform_errors.dart';
+import 'package:nativeview_host/nativeview_host.dart';
+import 'package:nativeview_webview_dart/web.dart';
 
 /// Default Flutter MethodChannel name for the `nv.web_view` native platform bridge.
 const String nvWebViewFlutterChannelName = 'io.github.nativeview.webview/flutter';

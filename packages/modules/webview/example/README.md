@@ -1,33 +1,70 @@
-# `nativeview-example-webview-showcase`
+# `nativeview-webview` Standalone Showcase Examples
 
-Standalone pure-spec Desktop Skia and Web/WASM interactive showcase for [`nativeview-webview`](../README.md).
+Interactive cross-platform showcases exercising [`nativeview-webview`](../README.md) across Desktop Skia, Web WASM, macOS SwiftUI, and Flutter:
 
-## What It Exercises
+- **Control plane (`DirectWebViewClient` / `AppleWebViewHost` / `NvWebViewHost`)**:
+  - `capabilities`, `create_session` / `createSession`, `navigate` (`https://` and `about:blank`, plus blocked `javascript:alert(1)`, `file:///etc/passwd`, and embedded NUL rejections surfacing exact `InvalidArg`),
+  - `load_html` / `loadHtml` (offline interactive HTML document with zero network dependency), `go_back` / `goBack`, `go_forward` / `goForward`, `set_allows_back_forward` / `setAllowsBackForward`, `navigation_state` / `navigationState`, `current_url` / `currentUrl`, `post_message` / `postMessage`, async `evaluate_script` / `evaluateScript`, and `close_session` / `closeSession`.
+- **Declarative `nv.web_view` (`WebView`) surface**:
+  - Live `session_id`, `scrollable`, and `initial_url` binding rendered as a sandboxed `<iframe>` on Web (`install_webview_web`), a mounted `WKWebView` via `NvWebViewHostView` on macOS SwiftUI, and native platform views (`AppKitView` / `UiKitView` / `AndroidView` / `HtmlElementView`) over `FlutterWebViewChannelBackend` on Flutter.
+- **Push events**:
+  - Live `load_start` / `loadStart`, `load_end` / `loadEnd`, `error`, and `message` event decoding and logging.
 
-- **Direct-FFI control plane (`DirectWebViewClient`, `0x001B`)**:
-  - `capabilities`, `create_session`, `navigate` (safe `https://` + `about:blank` plus blocked `javascript:alert(1)` and `file:///etc/passwd` surfacing exact `InvalidArg`),
-  - `load_html` (`srcdoc` on Web), `go_back`, `go_forward`, `set_allows_back_forward`, `navigation_state`, `current_url`, `post_message`, async `evaluate_script` (preserving exact `NvModStatus`), and `close_session`.
-- **Declarative `nv.web_view` (`WebView`) table**:
-  - Live `table_effect` mutations of `session_id`, `scrollable`, and SSR-bootstrap `initial_url`, rendered as a sandboxed `<iframe>` on Web via `install_webview_web` (`WebViewWebSystem`).
-- **Push events (`use_direct_event`)**:
-  - Live `load_start`, `load_end`, `error`, and `message` decoding through `WebViewDirectEvent::read_direct`.
-
-## Running Locally
+Run `cargo xtask codegen abi` first on a fresh checkout so generated ABI and policy files exist for all targets:
 
 ```bash
-# Desktop Skia interactive window (pure-spec MemoryWebView over Direct-FFI)
-CARGO_TARGET_DIR=$PWD/target cargo run --manifest-path packages/modules/webview/example/Cargo.toml
+cargo xtask codegen abi
+```
 
-# Headless CPU-Skia smoke check / PNG screenshot
+## Desktop Skia (Rust)
+
+Run the interactive Skia window (backed by `MemoryWebView` over Direct-FFI):
+
+```bash
+CARGO_TARGET_DIR=$PWD/target cargo run --manifest-path packages/modules/webview/example/Cargo.toml
+```
+
+Run headless smoke, screenshot capture, and native tests:
+
+```bash
 CARGO_TARGET_DIR=$PWD/target cargo run --manifest-path packages/modules/webview/example/Cargo.toml -- --headless-smoke
 CARGO_TARGET_DIR=$PWD/target cargo run --manifest-path packages/modules/webview/example/Cargo.toml -- --screenshot /tmp/webview-showcase.png
-
-# Native unit, headless SSR, and CPU-Skia tests
 CARGO_TARGET_DIR=$PWD/target cargo test --manifest-path packages/modules/webview/example/Cargo.toml
+```
 
-# Browser Web/WASM build & live headless-Chrome E2E tests
+## Web WASM (Rust)
+
+Run browser verification and build the Web bundle:
+
+```bash
 CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node $(pwd)/scripts/wasm-browser-test-runner.mjs" \
   CARGO_TARGET_DIR=$PWD/target cargo test --manifest-path packages/modules/webview/example/Cargo.toml \
   --target wasm32-unknown-unknown --features web --test wasm_browser
+
 wasm-pack build packages/modules/webview/example --target web --out-dir web/pkg -- --features web
+```
+
+Then serve `packages/modules/webview/example/web/` with any static HTTP server and open `index.html`.
+
+## Apple SwiftUI (macOS)
+
+Standalone SwiftPM showcase in `packages/modules/webview/example/macos/` depending on `NativeViewWebViewApple` and `NativeViewWebViewSwiftUI`. Mounts a real `WKWebView` via `NvWebViewHostView`, loads an offline interactive HTML page with JS-to-native `postMessage` and native-to-JS `MessageEvent` round-trips, decodes wire push events (`loadStart`, `loadEnd`, `error`, `message`), and exercises URL-policy rejection probes without external network access.
+
+```bash
+swift run --package-path packages/modules/webview/example/macos WebViewShowcaseApp
+swift build --package-path packages/modules/webview/example/macos -Xswiftc -warnings-as-errors
+swift test --package-path packages/modules/webview/example/macos -Xswiftc -warnings-as-errors
+```
+
+## Flutter
+
+Standalone Flutter showcase in `packages/modules/webview/example/flutter/` depending on `nativeview_webview_flutter` and `nativeview_webview_dart`. Switch between `Native Plugin` (`FlutterWebViewChannelBackend` + native platform view) and `In-Memory` (`InMemoryWebViewBackend`) in the app bar. Because the repository omits generated Flutter platform runner scaffolding, run `flutter create --platforms=macos .` (or your target platform) once locally before `flutter run`:
+
+```bash
+cd packages/modules/webview/example/flutter
+flutter pub get
+flutter analyze
+flutter test
+flutter create --platforms=macos .
+flutter run -d macos
 ```
