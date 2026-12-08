@@ -1,0 +1,33 @@
+name: nativeview_gauge_showcase
+description: Standalone interactive web-safe Flutter gauge showcase using nativeview_gauge_flutter.
+version: 0.1.0-rc.1
+publish_to: none
+
+environment:
+  sdk: ^3.6.0
+  flutter: ">=3.27.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  nativeview_flutter:
+    path: ../../../../backends/flutter
+  nativeview_gauge_flutter:
+    path: ../../flutter
+  nativeview_host:
+    path: ../../../../core/host-dart
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+dependency_overrides:
+  nativeview_flutter:
+    path: ../../../../backends/flutter
+  nativeview_gauge_dart:
+    path: ../../dart
+  nativeview_host:
+    path: ../../../../core/host-dart
+
+flutter:
+  uses-material-design: true
