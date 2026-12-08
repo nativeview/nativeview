@@ -1,87 +1,58 @@
-//! Reactive chart presets, palette presets, and parameter snapshot for the charts showcase.
+//! Reactive chart kind helpers, palette presets, and parameter snapshot for the charts showcase.
 
 use nativeview_charts::{AxisScale, ChartKind, ChartPalette};
 use nativeview_store::Rgba;
 
-/// Supported chart kinds selectable in the showcase toolbar.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ChartPreset {
-    Line,
-    Area,
-    Bar,
-    StackedBar,
-    Sparkline,
-    Treemap,
-    Heatmap,
+/// Ordered list of all 7 [`ChartKind`] variants shown in the showcase toolbar.
+pub const ALL_CHART_KINDS: [ChartKind; 7] = [
+    ChartKind::Line,
+    ChartKind::Area,
+    ChartKind::Bar,
+    ChartKind::StackedBar,
+    ChartKind::Sparkline,
+    ChartKind::Treemap,
+    ChartKind::Heatmap,
+];
+
+/// Display label for `kind` in the showcase toolbar and header badge.
+#[must_use]
+pub const fn kind_label(kind: ChartKind) -> &'static str {
+    match kind {
+        ChartKind::Line => "Line",
+        ChartKind::Area => "Area",
+        ChartKind::Bar => "Bar",
+        ChartKind::StackedBar => "StackedBar",
+        ChartKind::Sparkline => "Sparkline",
+        ChartKind::Treemap => "Treemap",
+        ChartKind::Heatmap => "Heatmap",
+    }
 }
 
-impl ChartPreset {
-    pub const ALL: [Self; 7] = [
-        Self::Line,
-        Self::Area,
-        Self::Bar,
-        Self::StackedBar,
-        Self::Sparkline,
-        Self::Treemap,
-        Self::Heatmap,
-    ];
-
-    #[must_use]
-    pub const fn kind(self) -> ChartKind {
-        match self {
-            Self::Line => ChartKind::Line,
-            Self::Area => ChartKind::Area,
-            Self::Bar => ChartKind::Bar,
-            Self::StackedBar => ChartKind::StackedBar,
-            Self::Sparkline => ChartKind::Sparkline,
-            Self::Treemap => ChartKind::Treemap,
-            Self::Heatmap => ChartKind::Heatmap,
-        }
+/// Stable `test_id` for `kind`'s toolbar button.
+#[must_use]
+pub const fn kind_test_id(kind: ChartKind) -> &'static str {
+    match kind {
+        ChartKind::Line => "kind-btn-line",
+        ChartKind::Area => "kind-btn-area",
+        ChartKind::Bar => "kind-btn-bar",
+        ChartKind::StackedBar => "kind-btn-stacked-bar",
+        ChartKind::Sparkline => "kind-btn-sparkline",
+        ChartKind::Treemap => "kind-btn-treemap",
+        ChartKind::Heatmap => "kind-btn-heatmap",
     }
+}
 
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Line => "Line",
-            Self::Area => "Area",
-            Self::Bar => "Bar",
-            Self::StackedBar => "StackedBar",
-            Self::Sparkline => "Sparkline",
-            Self::Treemap => "Treemap",
-            Self::Heatmap => "Heatmap",
-        }
-    }
-
-    #[must_use]
-    pub const fn test_id(self) -> &'static str {
-        match self {
-            Self::Line => "kind-btn-line",
-            Self::Area => "kind-btn-area",
-            Self::Bar => "kind-btn-bar",
-            Self::StackedBar => "kind-btn-stacked-bar",
-            Self::Sparkline => "kind-btn-sparkline",
-            Self::Treemap => "kind-btn-treemap",
-            Self::Heatmap => "kind-btn-heatmap",
-        }
-    }
-
-    #[must_use]
-    pub const fn title(self) -> &'static str {
-        match self {
-            Self::Line => "Request Throughput (Linear / Log10)",
-            Self::Area => "Cumulative Traffic Volume",
-            Self::Bar => "Regional Throughput Comparison",
-            Self::StackedBar => "Service Latency Breakdown",
-            Self::Sparkline => "Frame Pacing Trend",
-            Self::Treemap => "Workspace Module Footprint",
-            Self::Heatmap => "Host Latency Matrix",
-        }
-    }
-
-    /// Whether toggling `AxisScale::Linear` / `AxisScale::Log10` affects this chart kind.
-    #[must_use]
-    pub const fn supports_y_scale(self) -> bool {
-        self.kind().is_cartesian()
+/// Accessible chart title for `kind`.
+#[must_use]
+pub const fn kind_title(kind: ChartKind) -> &'static str {
+    match kind {
+        ChartKind::Line => "Request Throughput (Linear / Log10)",
+        ChartKind::Area => "Cumulative Traffic Volume",
+        ChartKind::Bar => "Regional Throughput Comparison",
+        ChartKind::StackedBar => "Service Latency Breakdown",
+        ChartKind::Sparkline => "Frame Pacing Trend",
+        ChartKind::Treemap => "Workspace Module Footprint",
+        ChartKind::Heatmap => "Host Latency Matrix",
     }
 }
 
@@ -147,7 +118,7 @@ impl PalettePreset {
 /// Complete immutable snapshot of interactive charts showcase controls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChartParams {
-    pub preset: ChartPreset,
+    pub kind: ChartKind,
     pub y_scale: AxisScale,
     pub palette: PalettePreset,
     pub revision: u32,
@@ -156,7 +127,7 @@ pub struct ChartParams {
 impl Default for ChartParams {
     fn default() -> Self {
         Self {
-            preset: ChartPreset::Line,
+            kind: ChartKind::Line,
             y_scale: AxisScale::Linear,
             palette: PalettePreset::Dark,
             revision: 0,

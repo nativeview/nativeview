@@ -7,14 +7,14 @@
 
 use nativeview_abi::{FrameId, SurfaceId};
 use nativeview_backend_skia::SkiaBackend;
-use nativeview_charts::{AxisScale, Chart, ChartPalette, ChartSpec};
+use nativeview_charts::{AxisScale, Chart, ChartKind, ChartPalette, ChartSpec};
 use nativeview_charts_showcase::desktop::{
     ChartFrame, WINDOW_HEIGHT, WINDOW_WIDTH, has_non_uniform_pixels, press_test_id,
     render_chart_interior, run_headless_smoke,
 };
 use nativeview_charts_showcase::{
-    CHART_HEIGHT, CHART_WIDTH, ChartParams, ChartPreset, PalettePreset, ShowcaseApp, SpecMetrics,
-    build_showcase_spec,
+    ALL_CHART_KINDS, CHART_HEIGHT, CHART_WIDTH, ChartParams, PalettePreset, ShowcaseApp,
+    SpecMetrics, build_showcase_spec, kind_label, kind_test_id,
 };
 use nativeview_charts_skia::ChartSkiaSystem;
 use nativeview_store::FlatResource;
@@ -34,35 +34,35 @@ fn count_diff_pixels(a: &ChartFrame, b: &ChartFrame) -> usize {
 }
 
 #[test]
-fn every_chart_preset_validates_flat_words_across_scales_and_revisions() {
-    for preset in ChartPreset::ALL {
+fn every_chart_kind_validates_flat_words_across_scales_and_revisions() {
+    for kind in ALL_CHART_KINDS {
         for y_scale in [AxisScale::Linear, AxisScale::Log10] {
             for revision in [0u32, 1u32, 2u32] {
                 let spec = build_showcase_spec(&ChartParams {
-                    preset,
+                    kind,
                     y_scale,
                     palette: PalettePreset::Dark,
                     revision,
                 });
-                assert_eq!(spec.kind, preset.kind());
+                assert_eq!(spec.kind, kind);
                 let metrics = SpecMetrics::of(&spec);
                 assert!(
                     metrics.point_count >= 5,
-                    "preset {:?} must populate data points/tiles/cells, got {}",
-                    preset,
+                    "kind {:?} must populate data points/tiles/cells, got {}",
+                    kind,
                     metrics.point_count
                 );
 
                 let mut words = Vec::new();
                 assert!(
                     spec.write_words(&mut words),
-                    "preset {:?} rev {revision} must serialize flat ChartSpec words",
-                    preset
+                    "kind {:?} rev {revision} must serialize flat ChartSpec words",
+                    kind
                 );
                 assert!(
                     ChartSpec::validate(&words),
-                    "preset {:?} rev {revision} emitted invalid flat ChartSpec words",
-                    preset
+                    "kind {:?} rev {revision} emitted invalid flat ChartSpec words",
+                    kind
                 );
             }
         }
@@ -99,8 +99,8 @@ fn skia_renders_all_seven_chart_kinds_distinctly_with_log10_palettes_and_data_up
 
     // 2. Headless smoke covers all 7 kinds + Log10 + palette + data perturbation.
     let report = run_headless_smoke(None).expect("headless smoke should pass");
-    assert_eq!(report.kinds_verified, ChartPreset::ALL.len());
-    assert_eq!(report.distinct_kind_frames, ChartPreset::ALL.len());
+    assert_eq!(report.kinds_verified, ALL_CHART_KINDS.len());
+    assert_eq!(report.distinct_kind_frames, ALL_CHART_KINDS.len());
     assert!(report.log10_updated);
     assert!(report.palette_updated);
     assert!(report.data_updated);
@@ -111,10 +111,10 @@ fn skia_renders_all_seven_chart_kinds_distinctly_with_log10_palettes_and_data_up
     backend.register_table_system(ChartSkiaSystem);
 
     let mut frame_id = FrameId(1);
-    let mut kind_frames = Vec::with_capacity(ChartPreset::ALL.len());
-    for (idx, kind) in ChartPreset::ALL.into_iter().enumerate() {
+    let mut kind_frames = Vec::with_capacity(ALL_CHART_KINDS.len());
+    for (idx, kind) in ALL_CHART_KINDS.into_iter().enumerate() {
         if idx > 0 {
-            press_test_id(&mut surface, kind.test_id()).expect("select chart kind");
+            press_test_id(&mut surface, kind_test_id(kind)).expect("select chart kind");
             frame_id = frame_id.next();
         }
         let rendered = render_chart_interior(
@@ -130,15 +130,15 @@ fn skia_renders_all_seven_chart_kinds_distinctly_with_log10_palettes_and_data_up
         assert!(
             has_non_uniform_pixels(&rendered.rgba),
             "kind `{}` must render non-blank pixels",
-            kind.label()
+            kind_label(kind)
         );
         for (prev_idx, prev) in kind_frames.iter().enumerate() {
             let diff = count_diff_pixels(prev, &rendered);
             assert!(
                 diff > 400,
                 "kind `{}` must differ visibly from `{}` (diff={diff})",
-                kind.label(),
-                ChartPreset::ALL[prev_idx].label()
+                kind_label(kind),
+                kind_label(ALL_CHART_KINDS[prev_idx])
             );
         }
         kind_frames.push(rendered);
@@ -146,12 +146,12 @@ fn skia_renders_all_seven_chart_kinds_distinctly_with_log10_palettes_and_data_up
 
     // 4. Verify Linear <-> Log10 scale toggle visibly changes pixels across all Cartesian kinds.
     for cartesian in [
-        ChartPreset::Line,
-        ChartPreset::Area,
-        ChartPreset::Bar,
-        ChartPreset::StackedBar,
+        ChartKind::Line,
+        ChartKind::Area,
+        ChartKind::Bar,
+        ChartKind::StackedBar,
     ] {
-        press_test_id(&mut surface, cartesian.test_id()).expect("select cartesian kind");
+        press_test_id(&mut surface, kind_test_id(cartesian)).expect("select cartesian kind");
         frame_id = frame_id.next();
         let linear = render_chart_interior(
             &mut surface,
@@ -177,10 +177,10 @@ fn skia_renders_all_seven_chart_kinds_distinctly_with_log10_palettes_and_data_up
         assert!(
             diff > 500,
             "Linear -> Log10 toggle on `{}` must visibly transform plotted geometry (diff={diff})",
-            cartesian.label()
+            kind_label(cartesian)
         );
 
-        // Toggle back to Linear for next preset check.
+        // Toggle back to Linear for next kind check.
         press_test_id(&mut surface, "toggle-scale-btn").expect("toggle back to Linear");
         frame_id = frame_id.next();
         let restored = render_chart_interior(
@@ -195,13 +195,13 @@ fn skia_renders_all_seven_chart_kinds_distinctly_with_log10_palettes_and_data_up
             restored.rgba,
             linear.rgba,
             "toggling Log10 -> Linear on `{}` must restore identical pixels",
-            cartesian.label()
+            kind_label(cartesian)
         );
     }
 
     // 5. Palette switching (Dark -> Light -> Ocean) must change concrete rendered background
     //    colors WITHOUT replacing the `Chart::spec` flat resource handle.
-    press_test_id(&mut surface, ChartPreset::Line.test_id()).expect("select Line");
+    press_test_id(&mut surface, kind_test_id(ChartKind::Line)).expect("select Line");
     frame_id = frame_id.next();
     let dark = render_chart_interior(
         &mut surface,
@@ -282,8 +282,8 @@ fn skia_renders_all_seven_chart_kinds_distinctly_with_log10_palettes_and_data_up
     assert_ne!(dark.rgba, ocean.rgba);
 
     // 6. Live dataset perturbation must update rendered pixels on Line, Treemap, and Heatmap.
-    for kind in [ChartPreset::Line, ChartPreset::Treemap, ChartPreset::Heatmap] {
-        press_test_id(&mut surface, kind.test_id()).expect("select kind for perturbation");
+    for kind in [ChartKind::Line, ChartKind::Treemap, ChartKind::Heatmap] {
+        press_test_id(&mut surface, kind_test_id(kind)).expect("select kind for perturbation");
         frame_id = frame_id.next();
         let before = render_chart_interior(
             &mut surface,
@@ -309,7 +309,7 @@ fn skia_renders_all_seven_chart_kinds_distinctly_with_log10_palettes_and_data_up
         assert!(
             diff > 300,
             "live data update on `{}` must visibly update chart pixels (diff={diff})",
-            kind.label()
+            kind_label(kind)
         );
     }
 }

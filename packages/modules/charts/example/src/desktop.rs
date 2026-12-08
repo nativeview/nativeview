@@ -11,11 +11,12 @@ use nativeview_backend_skia_desktop::{
     render_reactive_headless_screenshot_with_bridge, run_reactive_app_with_bridge,
 };
 pub use nativeview_backend_skia_desktop::{has_non_uniform_pixels, press_test_id};
+use nativeview_charts::ChartKind;
 use nativeview_charts_skia::ChartSkiaSystem;
 use nativeview_view::ReactiveSurface;
 
 use crate::app::ShowcaseApp;
-use crate::state::{ChartPreset, PalettePreset};
+use crate::state::{ALL_CHART_KINDS, PalettePreset, kind_label, kind_test_id};
 
 /// Default desktop window width in logical pixels.
 pub const WINDOW_WIDTH: u32 = 760;
@@ -109,7 +110,7 @@ pub fn run_headless_smoke(screenshot_path: Option<&Path>) -> Result<SmokeReport,
     backend.register_table_system(ChartSkiaSystem);
 
     let mut frame_id = FrameId(1);
-    let mut frames: Vec<ChartFrame> = Vec::with_capacity(ChartPreset::ALL.len());
+    let mut frames: Vec<ChartFrame> = Vec::with_capacity(ALL_CHART_KINDS.len());
 
     let initial =
         render_chart_interior(&mut surface, &mut backend, frame_id, WINDOW_WIDTH, WINDOW_HEIGHT)?;
@@ -118,8 +119,8 @@ pub fn run_headless_smoke(screenshot_path: Option<&Path>) -> Result<SmokeReport,
     }
     frames.push(initial);
 
-    for kind in ChartPreset::ALL.into_iter().skip(1) {
-        press_test_id(&mut surface, kind.test_id())?;
+    for kind in ALL_CHART_KINDS.into_iter().skip(1) {
+        press_test_id(&mut surface, kind_test_id(kind))?;
         frame_id = frame_id.next();
         let frame = render_chart_interior(
             &mut surface,
@@ -131,7 +132,7 @@ pub fn run_headless_smoke(screenshot_path: Option<&Path>) -> Result<SmokeReport,
         if !has_non_uniform_pixels(&frame.rgba) {
             return Err(format!(
                 "chart kind `{}` rendered blank interior pixels",
-                kind.label()
+                kind_label(kind)
             ));
         }
         frames.push(frame);
@@ -143,15 +144,15 @@ pub fn run_headless_smoke(screenshot_path: Option<&Path>) -> Result<SmokeReport,
             distinct += 1;
         }
     }
-    if distinct != ChartPreset::ALL.len() {
+    if distinct != ALL_CHART_KINDS.len() {
         return Err(format!(
             "expected {} distinct rendered chart interior frames, got {distinct}",
-            ChartPreset::ALL.len()
+            ALL_CHART_KINDS.len()
         ));
     }
 
     // Switch back to Line and verify Linear -> Log10 updates cropped interior pixels.
-    press_test_id(&mut surface, ChartPreset::Line.test_id())?;
+    press_test_id(&mut surface, kind_test_id(ChartKind::Line))?;
     frame_id = frame_id.next();
     let linear_line =
         render_chart_interior(&mut surface, &mut backend, frame_id, WINDOW_WIDTH, WINDOW_HEIGHT)?;
@@ -193,7 +194,7 @@ pub fn run_headless_smoke(screenshot_path: Option<&Path>) -> Result<SmokeReport,
     }
 
     Ok(SmokeReport {
-        kinds_verified: ChartPreset::ALL.len(),
+        kinds_verified: ALL_CHART_KINDS.len(),
         distinct_kind_frames: distinct,
         log10_updated: true,
         palette_updated: true,

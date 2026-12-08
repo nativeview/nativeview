@@ -6,7 +6,10 @@
 
 #![cfg(all(target_arch = "wasm32", feature = "web"))]
 
-use nativeview_charts_showcase::state::{ChartPreset, PalettePreset};
+use nativeview_charts::ChartKind;
+use nativeview_charts_showcase::state::{
+    ALL_CHART_KINDS, PalettePreset, kind_label, kind_test_id,
+};
 use nativeview_charts_showcase::web_mount::start_charts_showcase;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
@@ -83,14 +86,14 @@ fn web_charts_showcase_renders_all_kinds_log10_palettes_and_data_updates_in_chro
 
     // 2. Switch across all 7 real ChartKind variants and assert DOM kind attr + non-zero geometry.
     let mut previous_html = initial_line_html.clone();
-    for preset in ChartPreset::ALL.into_iter().skip(1) {
-        click_test_id(&container, preset.test_id());
+    for kind in ALL_CHART_KINDS.into_iter().skip(1) {
+        click_test_id(&container, kind_test_id(kind));
         handle.flush();
         assert_eq!(
             host.get_attribute("data-nv-chart-kind").as_deref(),
-            Some(preset.kind().as_str()),
+            Some(kind.as_str()),
             "expected data-nv-chart-kind={}",
-            preset.kind().as_str()
+            kind.as_str()
         );
         let cur_svg = host
             .query_selector("svg")
@@ -100,7 +103,7 @@ fn web_charts_showcase_renders_all_kinds_log10_palettes_and_data_updates_in_chro
         assert!(
             rect.width() >= 100.0 && rect.height() >= 20.0,
             "kind `{}` SVG must have non-zero rendered bounds, got {}x{}",
-            preset.label(),
+            kind_label(kind),
             rect.width(),
             rect.height()
         );
@@ -108,7 +111,7 @@ fn web_charts_showcase_renders_all_kinds_log10_palettes_and_data_updates_in_chro
         assert_ne!(
             html, previous_html,
             "switching to kind `{}` must update inline <svg> markup",
-            preset.label()
+            kind_label(kind)
         );
         let geom_count = cur_svg
             .query_selector_all("rect, polyline, polygon, path, line")
@@ -117,13 +120,13 @@ fn web_charts_showcase_renders_all_kinds_log10_palettes_and_data_updates_in_chro
         assert!(
             geom_count >= 2,
             "kind `{}` must render SVG geometry primitives, got {geom_count}",
-            preset.label()
+            kind_label(kind)
         );
         previous_html = html;
     }
 
     // 3. Switch back to Line and toggle Y-axis scale Linear -> Log10; assert SVG geometry & scale badge update.
-    click_test_id(&container, ChartPreset::Line.test_id());
+    click_test_id(&container, kind_test_id(ChartKind::Line));
     handle.flush();
     let linear_svg_html = host
         .query_selector("svg")

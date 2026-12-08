@@ -3,7 +3,7 @@
 //! 3 palettes, and live deterministic dataset updates.
 
 use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_charts::{AxisScale, Chart};
+use nativeview_charts::{AxisScale, Chart, ChartKind};
 use nativeview_reactive::{LocalSignal, Memo};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::FlexWrap;
@@ -14,21 +14,23 @@ use nativeview_ui::{
 use nativeview_view::{AnyView, AriaProps, View, component, table_effect, view};
 
 use crate::scenes::{CHART_HEIGHT, CHART_WIDTH, SpecMetrics, build_showcase_spec};
-use crate::state::{ChartParams, ChartPreset, PalettePreset};
+use crate::state::{
+    ALL_CHART_KINDS, ChartParams, PalettePreset, kind_label, kind_test_id, kind_title,
+};
 
 /// Root interactive `view!` component for the standalone charts showcase.
 #[component]
 pub fn ShowcaseApp() -> impl View {
-    let preset = LocalSignal::new(ChartPreset::Line);
+    let kind = LocalSignal::new(ChartKind::Line);
     let y_scale = LocalSignal::new(AxisScale::Linear);
     let palette = LocalSignal::new(PalettePreset::Dark);
     let revision = LocalSignal::new(0u32);
 
-    // Key `ChartSpec` strictly on `(preset, y_scale, revision)` so palette switches update ONLY
+    // Key `ChartSpec` strictly on `(kind, y_scale, revision)` so palette switches update ONLY
     // `Chart::palette` without rebuilding `ChartSpec` or rewriting `<svg>` DOM on Web.
     let spec_memo = Memo::new(move || {
         let params = ChartParams {
-            preset: preset.get(),
+            kind: kind.get(),
             y_scale: y_scale.get(),
             palette: PalettePreset::Dark,
             revision: revision.get(),
@@ -37,9 +39,9 @@ pub fn ShowcaseApp() -> impl View {
     });
 
     let spec_modifier = table_effect(
-        move || (preset.get(), spec_memo.get()),
-        |tx, node, (active_preset, spec)| {
-            let title = active_preset.title();
+        move || (kind.get(), spec_memo.get()),
+        |tx, node, (active_kind, spec)| {
+            let title = kind_title(*active_kind);
             tx.edit::<Chart>(node)
                 .spec(Some(spec))
                 .title(title)
@@ -54,23 +56,23 @@ pub fn ShowcaseApp() -> impl View {
         },
     );
 
-    let kind_buttons: Vec<AnyView> = ChartPreset::ALL
+    let kind_buttons: Vec<AnyView> = ALL_CHART_KINDS
         .into_iter()
         .map(|item| {
             AnyView::new(view! {
                 Button(
-                    test_id: item.test_id(),
+                    test_id: kind_test_id(item),
                     size: ButtonSize::Sm,
                     variant: move || {
-                        if preset.get() == item {
+                        if kind.get() == item {
                             ButtonVariant::Primary
                         } else {
                             ButtonVariant::Secondary
                         }
                     },
-                    on_press: move |()| preset.set(item),
+                    on_press: move |()| kind.set(item),
                 ) {
-                    Text(item.label())
+                    Text(kind_label(item))
                 }
             })
         })
@@ -154,7 +156,7 @@ pub fn ShowcaseApp() -> impl View {
                         Badge(
                             test_id: "badge-kind",
                             variant: BadgeVariant::Accent,
-                            label: move || format!("Kind: {}", preset.get().label()),
+                            label: move || format!("Kind: {}", kind_label(kind.get())),
                         )
                         Badge(
                             test_id: "badge-scale",

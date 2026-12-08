@@ -13,4 +13,6 @@ pub mod web_mount;
 
 pub use app::ShowcaseApp;
 pub use scenes::{build_showcase_spec, SpecMetrics, CHART_HEIGHT, CHART_WIDTH};
-pub use state::{ChartParams, ChartPreset, PalettePreset};
+pub use state::{
+    ALL_CHART_KINDS, ChartParams, PalettePreset, kind_label, kind_test_id, kind_title,
+};

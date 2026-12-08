@@ -2,11 +2,11 @@
 //! supporting `Linear` / `Log10` Y-axis scaling and live deterministic dataset perturbation.
 
 use nativeview_charts::{
-    AxisFormat, ChartColorSlot, ChartHeatmapCell, ChartReferenceLine, ChartSeries, ChartSpec,
-    ChartTreemapGroup, ChartTreemapItem,
+    AxisFormat, ChartColorSlot, ChartHeatmapCell, ChartKind, ChartReferenceLine, ChartSeries,
+    ChartSpec, ChartTreemapGroup, ChartTreemapItem,
 };
 
-use crate::state::{ChartParams, ChartPreset};
+use crate::state::ChartParams;
 
 /// Logical width of the showcase chart viewport.
 pub const CHART_WIDTH: f32 = 718.0;
@@ -72,8 +72,8 @@ fn perturb_series(values: &[f32], rev: u32, offset: usize) -> Vec<f32> {
 #[must_use]
 pub fn build_showcase_spec(params: &ChartParams) -> ChartSpec {
     let rev = params.revision;
-    match params.preset {
-        ChartPreset::Line => {
+    match params.kind {
+        ChartKind::Line => {
             let primary = perturb_series(&[12.0, 48.0, 155.0, 460.0, 1020.0, 1880.0], rev, 0);
             let secondary = perturb_series(&[8.0, 26.0, 88.0, 240.0, 620.0, 1240.0], rev, 11);
             ChartSpec::line()
@@ -91,7 +91,7 @@ pub fn build_showcase_spec(params: &ChartParams) -> ChartSpec {
                 )
                 .reference_line(ChartReferenceLine::y_threshold(500.0, "SLA"))
         }
-        ChartPreset::Area => {
+        ChartKind::Area => {
             let inbound = perturb_series(&[18.0, 64.0, 190.0, 520.0, 940.0, 1480.0], rev, 3);
             let cached = perturb_series(&[10.0, 36.0, 110.0, 290.0, 540.0, 880.0], rev, 17);
             ChartSpec::area()
@@ -111,7 +111,7 @@ pub fn build_showcase_spec(params: &ChartParams) -> ChartSpec {
                 )
                 .reference_line(ChartReferenceLine::y_threshold(600.0, "Target"))
         }
-        ChartPreset::Bar => {
+        ChartKind::Bar => {
             let desktop = perturb_series(&[24.0, 120.0, 380.0, 890.0, 1340.0], rev, 5);
             let web = perturb_series(&[16.0, 84.0, 260.0, 640.0, 1020.0], rev, 19);
             ChartSpec::bar()
@@ -127,7 +127,7 @@ pub fn build_showcase_spec(params: &ChartParams) -> ChartSpec {
                 .series(ChartSeries::from_ys("Web", ChartColorSlot::Series2, web))
                 .reference_line(ChartReferenceLine::y_threshold(700.0, "Cap"))
         }
-        ChartPreset::StackedBar => {
+        ChartKind::StackedBar => {
             let layout = perturb_series(&[18.0, 42.0, 95.0, 210.0, 440.0], rev, 7);
             let paint = perturb_series(&[28.0, 68.0, 140.0, 320.0, 520.0], rev, 23);
             let sync = perturb_series(&[14.0, 32.0, 74.0, 150.0, 260.0], rev, 31);
@@ -145,7 +145,7 @@ pub fn build_showcase_spec(params: &ChartParams) -> ChartSpec {
                 .series(ChartSeries::from_ys("Commit", ChartColorSlot::Series4, sync))
                 .reference_line(ChartReferenceLine::y_threshold(500.0, "Budget"))
         }
-        ChartPreset::Sparkline => {
+        ChartKind::Sparkline => {
             let samples = perturb_series(
                 &[
                     42.0, 48.0, 45.0, 56.0, 61.0, 58.0, 72.0, 69.0, 84.0, 79.0, 92.0, 88.0, 96.0,
@@ -157,7 +157,7 @@ pub fn build_showcase_spec(params: &ChartParams) -> ChartSpec {
             ChartSpec::sparkline()
                 .series(ChartSeries::from_ys("FPS", ChartColorSlot::Series1, samples).area_fill(true))
         }
-        ChartPreset::Treemap => ChartSpec::treemap()
+        ChartKind::Treemap => ChartSpec::treemap()
             .treemap_group(
                 ChartTreemapGroup::new("Core", ChartColorSlot::Series0).items(vec![
                     ChartTreemapItem::new("store", perturb(120.0, rev, 1), ChartColorSlot::Series0)
@@ -185,7 +185,7 @@ pub fn build_showcase_spec(params: &ChartParams) -> ChartSpec {
                         .detail("38 KB"),
                 ]),
             ),
-        ChartPreset::Heatmap => {
+        ChartKind::Heatmap => {
             let rows = ["Line", "Bar", "Tree", "Heat"];
             let cols = ["Skia", "Web", "Apple", "Qt", "GTK"];
             let base_vals = [
