@@ -502,6 +502,8 @@
           "windows": "cross-verified"
         },
         "example_platforms": [
+          "android",
+          "macos",
           "web"
         ],
         "disposition": "keep-and-harden",
@@ -591,6 +593,8 @@
           "windows": "cross-verified"
         },
         "example_platforms": [
+          "android",
+          "macos",
           "web"
         ],
         "disposition": "keep-and-harden",
@@ -618,6 +622,8 @@
           "windows": "cross-verified"
         },
         "example_platforms": [
+          "android",
+          "macos",
           "web"
         ],
         "disposition": "keep-and-harden",
@@ -644,6 +650,11 @@
           "web": "verified",
           "windows": "cross-verified"
         },
+        "example_platforms": [
+          "android",
+          "macos",
+          "web"
+        ],
         "disposition": "keep-and-harden",
         "summary": "Standalone pure-spec nv.chart NvTable + ChartSpec (CHART_SPEC_CODEC_DESC with StrSlice generating C++20/Swift/Java/Dart/TS decoders) + ChartPalette, linear/log10 nice-tick axes, Bruls-Huizing-van Wijk nested squarified treemaps, dual-mode GitHub-safe standalone & CSP-safe Web SVG emitter, 4-polarity SSR diffed nativeview-charts-web leaf, 0-alloc warm-frame nativeview-charts-skia leaf over PluginCanvas text, verified Dart (VM + dart2js) & cached Flutter Canvas leaves (nativeview_charts_dart/nativeview_charts_flutter in standard-flutter), Apple UIKit/AppKit CoreGraphics PaintComponent (nv::charts_apple) + SwiftUI PaintComponent (NativeViewChartsSwiftUI, wired into standard-swift) + Swift Charts (NativeViewChartsApple), Android Views/Compose paint components (io.github.nativeview.modules.charts), zero-copy C++20 (nv_charts_cxx) host leaf, GTK4/Qt/Windows PaintComponent plugins (nv::charts_{gtk,qt,windows}), and single-sourced canonical 160x96 cross-host visual parity goldens (StackedBar, Area, Heatmap <= 1.7 KiB each) verified live across Skia (nativeview-golden), Apple CoreGraphics, SwiftUI, Flutter Canvas, Web SVG (headless Chrome CDP), Android Views (Robolectric NATIVE), Jetpack Compose (Robolectric NATIVE), GTK4 Cairo, and Qt 6 QPainter.",
         "gaps": [
@@ -771,6 +782,11 @@
           "web": "verified",
           "windows": "verified"
         },
+        "example_platforms": [
+          "android",
+          "macos",
+          "web"
+        ],
         "disposition": "keep",
         "summary": "Standalone pure-spec nv.date_text NvTable (Timer, BoundedCountdown, Relative, Time, Date, Offset) with deterministic Rust formatter, <time> web leaf, 0-alloc Skia leaf, verified Dart (VM + dart2js) & live-repainting Flutter leaves (nativeview_date_text_dart/nativeview_date_text_flutter in standard-flutter), Apple UIKit/AppKit PaintComponent (nv::date_text_apple) + SwiftUI PaintComponent (NativeViewDateTextSwiftUI) + WidgetKit leaf, Android Views/Compose paint & RemoteViews leaves, shared C++20 paint state (nv_date_text_cxx), GTK4/Qt/Windows PaintComponent plugins (nv::date_text_{gtk,qt,windows}), and C++20 Adaptive Cards 1.5 Windows leaf."
       },
@@ -844,6 +860,11 @@
           "web": "verified",
           "windows": "verified"
         },
+        "example_platforms": [
+          "android",
+          "macos",
+          "web"
+        ],
         "disposition": "keep",
         "summary": "Standalone pure-spec nv.gauge NvTable (Circular, CircularCapacity, Linear, LinearCapacity) with clamped normalized_fraction, accessible <meter>/SVG web leaf, 0-alloc Skia leaf, verified Dart (VM + dart2js) & Flutter leaves (nativeview_gauge_dart/nativeview_gauge_flutter in standard-flutter), Apple UIKit/AppKit PaintComponent (nv::gauge_apple) + SwiftUI PaintComponent (NativeViewGaugeSwiftUI) + Swift 6 Gauge leaf, Android Views/Compose paint & RemoteViews leaves, shared C++20 paint state (nv_gauge_cxx), GTK4/Qt/Windows PaintComponent plugins (nv::gauge_{gtk,qt,windows}), and C++20 Adaptive Cards 1.5 Windows leaf."
       },
@@ -855,6 +876,9 @@
         "leaves": {
           "skia": "verified"
         },
+        "example_platforms": [
+          "web"
+        ],
         "disposition": "keep",
         "summary": "Opt-in generic retained instanced 2D GPU canvas over wgpu (Metal/Vulkan/D3D12/GLES/WebGPU/WebGL2, zero Skia): 64-byte bytemuck CircleInstance, RoundedRectInstance, EdgeInstance (line + quadratic Bezier), and GlyphQuadInstance SDF WGSL shaders (4 instanced draw calls/frame), lazy R8/SDF GlyphAtlas with pluggable GlyphRasterizer and built-in ASCII/Latin-1 SDF font, greedy O(visible) priority-ordered non-overlapping label placement gated on LodPolicy::show_labels(zoom), O(1) Camera2D uniform updates without geometry/atlas re-upload, deterministic CSR SpatialGrid2D picking & frustum culling, and optional one-pass nativeview-graph-layout bridge with labels."
       },
@@ -864,6 +888,9 @@
         "level": "L3",
         "direct_spec": false,
         "leaves": {},
+        "example_platforms": [
+          "web"
+        ],
         "disposition": "keep",
         "summary": "Pure-Rust deterministic hierarchical graph layout engine (flat SoA Graph with typed #[repr(transparent)] handles, cycle-safe Forest, nested hex/Barnes-Hut force overview layout with exact non-overlap separation, layered Sugiyama k-hop focus layout with edge-kind filtering, CSR adjacency & shortest-path routing, cluster LOD edge bundling, and XXH64 binary cache codec)."
       },
@@ -897,6 +924,9 @@
         "level": "L3",
         "direct_spec": false,
         "leaves": {},
+        "example_platforms": [
+          "web"
+        ],
         "disposition": "keep-and-harden",
         "summary": "Zero-cost Iconify-compatible vector icon definitions (32 B Copy IconDef over compile-time baked nv.svg SvgPicture), 4-byte-aligned NVIP v1 binary icon packs (sorted Key64 O(log N) lookup, alias dedup, SPDX license metadata), IconRegistry with lazy AssetSourceChain loading and MemoryPressureHub trimming, nativeview-icons-macros (icon!/icon_pack!), `nv icons` Iconify JSON/SVG CLI compiler, and zero-wrapper `nativeview-ui` `<Icon>` primitive."
       },
@@ -918,6 +948,11 @@
           "web": "verified",
           "windows": "cross-verified"
         },
+        "example_platforms": [
+          "android",
+          "macos",
+          "web"
+        ],
         "disposition": "keep-and-wire",
         "summary": "Standalone nv.image table (7 words), nv.res.image_src FlatResource, IMAGE_CACHE_POLICY, bounded LRU ImageCache on AsyncResourceState + ResourceWorkerPool with pure-Rust PNG/data-URI decoders and the process-wide image_decoders() / AssetSourceChain::global() seams, split nv_image_cache_* C ABI, C++/Dart wire codecs, shared C++20 ImagePaintState, Skia/Web backend leaf systems (nativeview-image-skia, nativeview-image-web), verified Apple UIKit/AppKit + SwiftUI leaves (NvAppleImagePlugin, NvImagePaintComponent, NvImageCache in standard-swift), Android Views (NvImageAndroidComponent + NvBitmapCache + JNI), Jetpack Compose (NvImageComposeComponent), Flutter (NvImageTablePainter + NvSceneImageCache), and desktop GTK4/Qt6/Windows component leaves (nv::image_{gtk,qt,windows}).",
         "gaps": [
@@ -933,6 +968,9 @@
           "skia": "verified",
           "web": "verified"
         },
+        "example_platforms": [
+          "web"
+        ],
         "disposition": "keep",
         "summary": "Live visual layout and recomposition overlay inspector (InspectorFlags, InspectorNodeSnapshot, InspectorHeatTracker, CompactEdges, LayoutWarningFlags) with Skia PaintLayer (nativeview-inspector-skia, pixel + 0-alloc guards) and Web DomOverlayLayer (nativeview-inspector-web) leaves."
       },
@@ -1116,6 +1154,9 @@
         "level": "L3",
         "direct_spec": false,
         "leaves": {},
+        "example_platforms": [
+          "web"
+        ],
         "disposition": "keep",
         "summary": "Pluggable zero-allocation scroll physics engine (PooledScrollPhysics<B> implementing nativeview_layout::ScrollPhysicsEngine over nativeview-physics closed-form solvers), composable Flutter-style ScrollBehavior decorators (ClampBoundary/RubberBandBoundary, ExponentialDecayFling/NoFling, FreeScroll/PageSnap/FixedExtentSnap/DetentSnap, SpringReturn, SmoothWheel/InstantWheel), platform presets (Apple/Android/Windows/Linux preserving macOS native momentum), and sparse per-container nv.scroll_physics overrides auto-honoring Scroll::paging."
       },
@@ -1213,6 +1254,8 @@
           "windows": "cross-verified"
         },
         "example_platforms": [
+          "android",
+          "macos",
           "web"
         ],
         "disposition": "keep",
@@ -1229,6 +1272,9 @@
         "leaves": {
           "web": "verified"
         },
+        "example_platforms": [
+          "web"
+        ],
         "disposition": "keep",
         "summary": "Standalone sparse 1-word nv.shortcuts NvTable, nv.res.shortcut_bindings FlatResource, zero-alloc priority-scoped ShortcutRegistry (physical vs logical keys, ModFlags::PRIMARY, modal barriers, text-input/IME suppression), ActiveShortcuts matcher, and nativeview-shortcuts-web WebTableSystem + InputInterceptor leaf."
       },
@@ -1278,10 +1324,15 @@
         "direct_spec": true,
         "interface_id": "0x0018",
         "leaves": {
+          "android": "verified",
+          "apple": "verified",
           "cxx": "verified",
+          "dart": "verified",
           "web": "verified"
         },
         "example_platforms": [
+          "android",
+          "macos",
           "web"
         ],
         "disposition": "keep",
@@ -1306,6 +1357,8 @@
           "windows": "cross-verified"
         },
         "example_platforms": [
+          "android",
+          "macos",
           "web"
         ],
         "disposition": "keep",
@@ -1361,6 +1414,11 @@
           "web": "verified",
           "windows": "cross-verified"
         },
+        "example_platforms": [
+          "android",
+          "macos",
+          "web"
+        ],
         "disposition": "keep-and-wire",
         "summary": "Standalone nv.text_input table (13-word row with value_gen and inherits_typography), TextInputEvent, InputKind, InputMode, AutofillHint, nativeview_ui::TextInput component, and all backend leaves: C++20 nv::text_input_cxx, Apple UIKit/AppKit nv::text_input_apple, SwiftUI NativeViewTextInputSwiftUI, Android View nativeview-text-input-android, Jetpack Compose nativeview-text-input-compose, pure-Dart nativeview_text_input_dart, Flutter nativeview_text_input_flutter, desktop NativeViewComponent leaves (GTK4, Qt6 Widgets/Quick, Win32 EDIT/IME/UIA), Skia/Desktop nativeview-text-input-skia, and Web DOM/SSR/Hydration nativeview-text-input-web. Core TextInput and SceneFact::ValueGeneration purged and locked by [INV:no-text-input-in-core-or-backends].",
         "gaps": [
@@ -1457,6 +1515,9 @@
         "leaves": {
           "web": "verified"
         },
+        "example_platforms": [
+          "web"
+        ],
         "disposition": "keep",
         "summary": "Standalone nv.web_element NvTable + nv.res.web_element_attrs FlatResource for custom web-element tags and attributes in nativeview-web-element-web."
       },
@@ -1468,6 +1529,9 @@
         "leaves": {
           "web": "verified"
         },
+        "example_platforms": [
+          "web"
+        ],
         "disposition": "keep",
         "summary": "Standalone nv.web_html NvTable + nv.res.data_attrs FlatResource + nv.stream_boundary NvTable (NvStreamSlot / StreamSlotRole) for semantic HTML, form attributes, and DSD streaming slots in nativeview-web-html-web."
       },
