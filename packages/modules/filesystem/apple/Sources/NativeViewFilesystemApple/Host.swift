@@ -152,7 +152,7 @@ public final class AppleFilesystemHost: HybridFilesystemHost, @unchecked Sendabl
         nv_fs_apple_host_destroy(core)
     }
 
-    internal static func sanitizeExtension(_ raw: String) -> String? {
+    public static func sanitizeExtension(_ raw: String) -> String? {
         let bytes = Array(raw.utf8)
         var start = 0
         var len = 0

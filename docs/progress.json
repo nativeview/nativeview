@@ -784,6 +784,9 @@
           "qt": "verified",
           "windows": "cross-verified"
         },
+        "example_platforms": [
+          "macos"
+        ],
         "disposition": "keep-and-harden",
         "summary": "Canonical per-OS Direct-FFI cores for standard directories and cancellable native open/save dialogs: Apple ARC ObjC (NSFileManager, NSOpenPanel/NSSavePanel/UIDocumentPickerViewController), C11 Win32 (SHGetKnownFolderPath, COM STA IFileOpenDialog/IFileSaveDialog), C11 Linux XDG + pure-GIO org.freedesktop.portal.FileChooser, GTK4/Qt6 transient dialogs, Android Context + SAF, and Dart/Flutter dart:ffi.",
         "gaps": [
