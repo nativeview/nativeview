@@ -196,3 +196,218 @@ fn safe_area_guard_seeds_frame_1_propagates_updates_and_cleans_up_on_drop() {
     style.remove();
     root.remove();
 }
+
+#[wasm_bindgen_test]
+fn safe_area_guard_hydrates_ssr_zero_cleanly_to_live_probed_insets() {
+    use nativeview_backend_web::WebBackend;
+    use nativeview_engine::Viewport;
+
+    let mount_id = "nv-wasm-safe-area-hydrate-root";
+    let style_id = "nv-wasm-safe-area-hydrate-style";
+    let ssr_style_id = "nv-wasm-safe-area-ssr-css";
+    let (window, root, style) =
+        setup_dom_fixture(mount_id, style_id, &probe_css(59.0, 12.0, 34.0, 8.0));
+    let doc = window.document().expect("document");
+    if let Some(old) = doc.get_element_by_id(ssr_style_id) {
+        old.remove();
+    }
+
+    let make_view = || {
+        (
+            Text(|| {
+                let s = use_safe_area_insets();
+                format!("{}:{}:{}:{}", s.top, s.right, s.bottom, s.left)
+            })
+            .test_id("hy-readout"),
+            SafeArea::new()
+                .test_id("hy-box")
+                .nv_style(TypedStyle::new().padding(12.0))
+                .child(Text("hydrated-content")),
+        )
+    };
+
+    // 1. Produce SSR HTML + CSS under `SafeAreaInsets::ZERO` (server has no notch info).
+    let ssr_sid = SurfaceId::from_raw_or_null(9102);
+    let mut ssr_session = WebAppSession::new_reactive(
+        ssr_sid,
+        ReactiveRuntimeApp::from_view(ssr_sid, make_view),
+        |_| {},
+        WebBackend::new(),
+        Viewport { width: 390.0, height: 844.0, scale_factor: 1.0 },
+    );
+    let _ = ssr_session.render_initial().expect("ssr frame");
+    let ssr = ssr_session.render_ssr();
+    assert!(ssr.html.contains("0:0:0:0"), "SSR HTML should start with ZERO insets: {}", ssr.html);
+
+    // Mount SSR `<style data-nv-ssr>` + HTML into the live DOM container.
+    let ssr_style = doc.create_element("style").expect("ssr style");
+    ssr_style.set_id(ssr_style_id);
+    ssr_style.set_attribute("data-nv-ssr", "").expect("attr");
+    ssr_style
+        .set_attribute("data-nv-hashes", &ssr.rule_hashes.join(","))
+        .expect("hashes");
+    ssr_style.set_text_content(Some(&ssr.style_css));
+    doc.body().expect("body").append_child(&ssr_style).expect("append ssr style");
+    root.set_inner_html(&ssr.html);
+
+    let ssr_box_el = root
+        .query_selector("[data-testid=\"hy-box\"]")
+        .expect("query ssr box")
+        .expect("ssr box element");
+
+    // 2. Hydrate with `hydrate = true` while the live browser probe reports (59, 12, 34, 8).
+    let sid = SurfaceId::from_raw_or_null(9103);
+    let ctrl = start_surface_app_with_mode(
+        "safe-area-hydrate-test",
+        sid,
+        mount_id,
+        None,
+        true,
+        MountMode::Embedded {
+            snapshot_key: None,
+            reset: true,
+        },
+        move |surface_id, backend, vp| {
+            WebAppSession::new_reactive(
+                surface_id,
+                ReactiveRuntimeApp::from_view(surface_id, make_view),
+                |_| {},
+                backend,
+                vp,
+            )
+        },
+        SurfaceRuntimeHooks::default(),
+    )
+    .expect("hydrate start_surface_app_with_mode");
+
+    assert!(ctrl.is_hydrated(), "surface must report hydrated == true");
+    assert_eq!(
+        ctrl.hydration_mismatch_count(),
+        0,
+        "SSR ZERO -> live probed insets must not produce hydration mismatches: {}",
+        ctrl.hydration_mismatch_details()
+    );
+    assert_eq!(ctrl.hydration_replaced_count(), 0, "must adopt SSR nodes without replacing");
+    assert!(ctrl.hydration_adopted_count() > 0, "must adopt SSR DOM nodes");
+    assert_eq!(ctrl.session().borrow().frame_id(), FrameId(1));
+
+    // Adopted element identity is preserved AND Frame 1 patched both readout and computed padding.
+    let live_box_el = root
+        .query_selector("[data-testid=\"hy-box\"]")
+        .expect("query live box")
+        .expect("live box");
+    assert!(
+        live_box_el.is_same_node(Some(&ssr_box_el)),
+        "hydration must adopt the existing SSR SafeArea DOM element"
+    );
+    let readout = root
+        .query_selector("[data-testid=\"hy-readout\"]")
+        .expect("query readout")
+        .expect("readout");
+    assert_eq!(readout.text_content().as_deref(), Some("59:12:34:8"));
+
+    let computed = window
+        .get_computed_style(&live_box_el)
+        .expect("computed")
+        .expect("decl");
+    assert_eq!(computed.get_property_value("padding-top").as_deref(), Ok("71px"));
+    assert_eq!(computed.get_property_value("padding-right").as_deref(), Ok("24px"));
+    assert_eq!(computed.get_property_value("padding-bottom").as_deref(), Ok("46px"));
+    assert_eq!(computed.get_property_value("padding-left").as_deref(), Ok("20px"));
+
+    ctrl.unmount();
+    ssr_style.remove();
+    style.remove();
+    root.remove();
+}
+
+#[wasm_bindgen_test]
+fn safe_area_guard_reprobes_on_resume_and_handles_inherited_rtl_asymmetric_notch() {
+    use nativeview_view::Node;
+
+    let mount_id = "nv-wasm-safe-area-resume-root";
+    let style_id = "nv-wasm-safe-area-resume-style";
+    let (window, root, style) =
+        setup_dom_fixture(mount_id, style_id, &probe_css(0.0, 0.0, 0.0, 59.0));
+
+    let sid = SurfaceId::from_raw_or_null(9104);
+    let ctrl = start_surface_app_with_mode(
+        "safe-area-resume-rtl-test",
+        sid,
+        mount_id,
+        None,
+        false,
+        MountMode::Embedded {
+            snapshot_key: None,
+            reset: true,
+        },
+        move |surface_id, backend, vp| {
+            WebAppSession::new_reactive(
+                surface_id,
+                ReactiveRuntimeApp::from_view(surface_id, || {
+                    Node::new().style(TypedStyle::new().rtl()).children((
+                        Text(|| {
+                            let s = use_safe_area_insets();
+                            format!("{}:{}:{}:{}", s.top, s.right, s.bottom, s.left)
+                        })
+                        .test_id("res-readout"),
+                        SafeArea::new()
+                            .test_id("rtl-inh-box")
+                            .nv_style(TypedStyle::new().padding_inline_start(16.0))
+                            .child(Text("rtl-notch")),
+                    ))
+                }),
+                |_| {},
+                backend,
+                vp,
+            )
+        },
+        SurfaceRuntimeHooks::default(),
+    )
+    .expect("start_surface_app_with_mode");
+
+    let readout = root
+        .query_selector("[data-testid=\"res-readout\"]")
+        .expect("query readout")
+        .expect("readout");
+    let rtl_box = root
+        .query_selector("[data-testid=\"rtl-inh-box\"]")
+        .expect("query rtl-inh-box")
+        .expect("rtl-inh-box");
+
+    // Inherited RTL + padding_inline_start(16) + left notch (59, 0):
+    // physical left = 59px (notch), physical right = 16px (inline-start in RTL).
+    assert_eq!(readout.text_content().as_deref(), Some("0:0:0:59"));
+    let comp_l = window.get_computed_style(&rtl_box).expect("cs").expect("decl");
+    assert_eq!(comp_l.get_property_value("padding-left").as_deref(), Ok("59px"));
+    assert_eq!(comp_l.get_property_value("padding-right").as_deref(), Ok("16px"));
+
+    // Suspend surface, then rotate to right notch (0, 44) while suspended:
+    // resize/orientation events must be ignored while suspended.
+    ctrl.set_suspended(true);
+    style.set_text_content(Some(&probe_css(0.0, 44.0, 0.0, 0.0)));
+    let orient_ev = web_sys::Event::new("orientationchange").expect("orientationchange");
+    window.dispatch_event(&orient_ev).expect("dispatch while suspended");
+    assert_eq!(
+        readout.text_content().as_deref(),
+        Some("0:0:0:59"),
+        "suspended surface must not apply orientation updates until resumed"
+    );
+
+    // Resume surface: SafeAreaInsetGuard must re-probe immediately without waiting for another event.
+    ctrl.set_suspended(false);
+    assert_eq!(
+        readout.text_content().as_deref(),
+        Some("0:44:0:0"),
+        "resuming a suspended surface must immediately re-probe safe-area insets"
+    );
+    // Inherited RTL + padding_inline_start(16) + right notch (0, 44):
+    // physical left = 0px, physical right = 16 + 44 = 60px.
+    let comp_r = window.get_computed_style(&rtl_box).expect("cs").expect("decl");
+    assert_eq!(comp_r.get_property_value("padding-left").as_deref(), Ok("0px"));
+    assert_eq!(comp_r.get_property_value("padding-right").as_deref(), Ok("60px"));
+
+    ctrl.unmount();
+    style.remove();
+    root.remove();
+}

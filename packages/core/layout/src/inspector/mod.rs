@@ -217,6 +217,12 @@ pub fn resolve_fallback_box_edges(
             px(l.padding_bottom()).max(0.0),
             px(l.padding_left()).max(0.0),
         ];
+        if l.padding_phys_right().is_finite() && l.padding_phys_right() > 0.0 {
+            edges.padding[1] += l.padding_phys_right();
+        }
+        if l.padding_phys_left().is_finite() && l.padding_phys_left() > 0.0 {
+            edges.padding[3] += l.padding_phys_left();
+        }
     }
     if let Some(v) = store.try_row::<Visual>(id) {
         let bw = v.border_width();

@@ -13,6 +13,7 @@ use crate::wasm_api::{
     active_shell_count_raw, remove_active_shell_if_generation, set_hud_status,
     teardown_active_shell,
 };
+use crate::wasm::safe_area::SafeAreaProbeHandle;
 use crate::wasm_snapshot::SnapshotTrigger;
 use crate::wasm_ssr::SsrRenderResult;
 use crate::wasm_wake::AsyncWakeHandle;
@@ -25,6 +26,7 @@ pub struct WebSurfaceController {
     pub(crate) generation: u64,
     pub(crate) restored_from_snapshot: bool,
     pub(crate) suspended: Rc<Cell<bool>>,
+    pub(crate) safe_area_probe: Option<SafeAreaProbeHandle>,
     pub(crate) async_wake: AsyncWakeHandle,
     pub(crate) session: Rc<RefCell<WebAppSession>>,
     pub(crate) snapshot_trigger: Option<SnapshotTrigger>,
@@ -202,11 +204,17 @@ impl WebSurfaceController {
             if paused {
                 guard.pacer_mut().cancel_all();
             } else if was {
+                if let Some(ref probe) = self.safe_area_probe {
+                    probe.reprobe(&mut guard);
+                }
                 self.async_wake.wake();
                 let _ = self.async_wake.run_event_pump(&mut guard);
                 let _ = guard.sync_tick_demand(crate::wake::raf::browser_now_ms());
             }
         } else if was && !paused {
+            if let Some(ref probe) = self.safe_area_probe {
+                probe.mark_pending_reprobe();
+            }
             self.async_wake.wake();
         }
     }

@@ -395,6 +395,9 @@ pub struct LayoutExt {
     pub direction: Option<LayoutDirection>,
     /// Direction-aware logical inline padding overrides.
     pub padding_inline: LogicalInlineEdges,
+    /// Additive physical horizontal padding `(left, right)` applied on top of logical inline
+    /// padding when writing direction is inherited (`Direction::Inherit`).
+    pub padding_phys_x: (f32, f32),
     /// Direction-aware logical inline margin overrides.
     pub margin_inline: LogicalInlineEdges,
     /// Optional CSS Grid container track configuration.
@@ -416,6 +419,7 @@ impl LayoutExt {
             && self.insets.is_auto()
             && self.direction.is_none()
             && self.padding_inline.is_empty()
+            && self.padding_phys_x == (0.0, 0.0)
             && self.margin_inline.is_empty()
             && self.grid.as_deref().is_none_or(GridLayout::is_empty)
             && self.grid_item.is_auto()

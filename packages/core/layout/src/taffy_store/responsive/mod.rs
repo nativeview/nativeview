@@ -118,7 +118,7 @@ impl MediaBreakpoints {
 }
 
 const _: () = {
-    assert!(NvLayout::DESC.defaults.len() == 26);
+    assert!(NvLayout::DESC.defaults.len() == 28);
     assert!(GridItem::DESC.defaults.len() == 2);
     assert!(TransformTable::DESC.defaults.len() == 7);
 };
@@ -129,7 +129,7 @@ const _: () = {
 #[derive(Clone, Copy)]
 pub(crate) struct ResolvedResponsiveStyle {
     pub(crate) show_on_hidden: bool,
-    pub(crate) layout_words: [Word; 26],
+    pub(crate) layout_words: [Word; 28],
     pub(crate) border_width: f32,
     pub(crate) overflow_x: NvOverflow,
     pub(crate) overflow_y: NvOverflow,
@@ -144,7 +144,7 @@ pub(crate) struct ResolvedResponsiveStyle {
 impl ResolvedResponsiveStyle {
     #[inline]
     fn from_store_base(store: &NodeStore, id: NodeId) -> Self {
-        let mut layout_words = [0u32; 26];
+        let mut layout_words = [0u32; 28];
         store.copy_row_words::<NvLayout>(id, &mut layout_words);
         let vis = store.row::<Visual>(id);
         let (grid_template_columns, grid_template_rows) = store
@@ -174,7 +174,7 @@ impl ResolvedResponsiveStyle {
 
     #[inline]
     fn hidden_only() -> Self {
-        let mut layout_words = [0u32; 26];
+        let mut layout_words = [0u32; 28];
         layout_words.copy_from_slice(NvLayout::DESC.defaults);
         let mut grid_item_words = [0u32; 2];
         grid_item_words.copy_from_slice(GridItem::DESC.defaults);

@@ -8,7 +8,7 @@ use crate::mask::{
     E_ASPECT_RATIO, E_COL_GAP, E_CONTAINER_TYPE, E_DIRECTION, E_DISPLAY, E_FLEX_BASIS, E_GRID_COLS,
     E_GRID_COL_ITEM, E_GRID_ROWS, E_GRID_ROW_ITEM, E_INSET_BOTTOM, E_INSET_LEFT, E_INSET_RIGHT,
     E_INSET_TOP, E_LAYOUT_TABLE_BITS, E_MAR_INLINE_END, E_MAR_INLINE_START, E_PAD_INLINE_END,
-    E_PAD_INLINE_START, E_POSITION, E_ROW_GAP, L_ALIGN_ITEMS, L_ALIGN_SELF, L_FLEX_DIR,
+    E_PAD_INLINE_START, E_PAD_PHYS_X, E_POSITION, E_ROW_GAP, L_ALIGN_ITEMS, L_ALIGN_SELF, L_FLEX_DIR,
     L_FLEX_GROW, L_FLEX_SHRINK, L_GAP, L_HEIGHT, L_JUSTIFY, L_MAR_BOTTOM, L_MAR_LEFT, L_MAR_RIGHT,
     L_MAR_TOP, L_MAX_HEIGHT, L_MAX_WIDTH, L_MIN_HEIGHT, L_MIN_WIDTH, L_PAD_BOTTOM, L_PAD_LEFT,
     L_PAD_RIGHT, L_PAD_TOP, L_WIDTH, OV_X, OV_Y, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS,
@@ -220,6 +220,7 @@ fn apply_layout_ext_merge(dst: &mut LayoutExt, src: &LayoutExt, mask: u32) {
     if mask & E_DIRECTION != 0 { dst.direction = src.direction; }
     if mask & E_PAD_INLINE_START != 0 { dst.padding_inline.start = src.padding_inline.start; }
     if mask & E_PAD_INLINE_END != 0 { dst.padding_inline.end = src.padding_inline.end; }
+    if mask & E_PAD_PHYS_X != 0 { dst.padding_phys_x = src.padding_phys_x; }
     if mask & E_MAR_INLINE_START != 0 { dst.margin_inline.start = src.margin_inline.start; }
     if mask & E_MAR_INLINE_END != 0 { dst.margin_inline.end = src.margin_inline.end; }
     if let Some(ref g) = src.grid {

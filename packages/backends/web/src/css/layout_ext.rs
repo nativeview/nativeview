@@ -5,7 +5,7 @@
 use crate::css::{Keyword, WriteCss};
 use nativeview_abi::Dimension;
 use nativeview_tables::layout_ext::{LayoutExt, PositionMode};
-use nativeview_tables::tables::Display;
+use nativeview_tables::tables::{Direction, Display};
 use nativeview_tables::transform::Transform2D;
 
 use crate::css::{canonical_f32, write_compact_dim, write_compact_num};
@@ -108,6 +108,72 @@ pub fn write_compact_layout_ext_into(ext: Option<&LayoutExt>, out: &mut String) 
 pub fn write_compact_transform_into(tf: Option<Transform2D>, out: &mut String) {
     if let Some(tf) = tf {
         crate::css::write_transform_decls(&tf, false, out);
+    }
+}
+
+/// Emits physical CSS `padding-left` / `padding-right` combining logical inline padding
+/// (`pad_left` = start, `pad_right` = end when `logical`) with additive physical
+/// `PaddingInsets` (`extra_left`, `extra_right`), honoring inherited RTL via `--nv-rtl`.
+pub(crate) fn write_directional_padding_css(
+    dir: Direction,
+    logical: bool,
+    pad_left: f32,
+    pad_right: f32,
+    extra_left: f32,
+    extra_right: f32,
+    out: &mut String,
+) {
+    let emit_px = |prop: &str, v: f32, out: &mut String| {
+        if v != 0.0 {
+            out.push_str(prop);
+            crate::css::write_px(v, out);
+            out.push(';');
+        }
+    };
+    if !logical {
+        emit_px("padding-left:", (pad_left + extra_left).max(0.0), out);
+        emit_px("padding-right:", (pad_right + extra_right).max(0.0), out);
+        return;
+    }
+    match dir {
+        Direction::Ltr => {
+            emit_px("padding-left:", (pad_left + extra_left).max(0.0), out);
+            emit_px("padding-right:", (pad_right + extra_right).max(0.0), out);
+        }
+        Direction::Rtl => {
+            emit_px("padding-left:", (pad_right + extra_left).max(0.0), out);
+            emit_px("padding-right:", (pad_left + extra_right).max(0.0), out);
+        }
+        Direction::Inherit => {
+            let emit_calc = |prop: &str, ltr_v: f32, rtl_v: f32, out: &mut String| {
+                let delta = rtl_v - ltr_v;
+                if delta == 0.0 {
+                    emit_px(prop, ltr_v, out);
+                    return;
+                }
+                out.push_str(prop);
+                out.push_str("calc(");
+                if ltr_v == 0.0 {
+                    crate::css::write_px(delta, out);
+                } else {
+                    crate::css::write_px(ltr_v, out);
+                    if delta > 0.0 {
+                        out.push_str(" + ");
+                        crate::css::write_px(delta, out);
+                    } else {
+                        out.push_str(" - ");
+                        crate::css::write_px(-delta, out);
+                    }
+                }
+                out.push_str(" * var(--nv-rtl,0));");
+            };
+            let ltr_l = (pad_left + extra_left).max(0.0);
+            let rtl_l = (pad_right + extra_left).max(0.0);
+            let ltr_r = (pad_right + extra_right).max(0.0);
+            let rtl_r = (pad_left + extra_right).max(0.0);
+            emit_calc("padding-left:", ltr_l, rtl_l, out);
+            emit_calc("padding-right:", ltr_r, rtl_r, out);
+        }
     }
 }
 

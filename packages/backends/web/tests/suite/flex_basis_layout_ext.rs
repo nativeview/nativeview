@@ -64,3 +64,68 @@ fn typed_flex_basis_hashes_emits_and_resets_without_raw_attrs() {
     assert_eq!(class_of(&after.html, 2), class_of(&after.html, 6), "cleared == auto");
     assert_eq!(class_of(&after.html, 3), class_of(&before, 2), "same basis, same class");
 }
+
+#[test]
+fn directional_padding_insets_emit_dir_calc_for_inherited_and_physical_for_explicit() {
+    use nativeview_backend_web::write_store_node_css;
+    use nativeview_tables::tables::Direction;
+
+    assert!(
+        NV_BASE_RESET_CSS.contains("@property --nv-rtl{syntax:\"<number>\";inherits:false;initial-value:0}"),
+        "base reset must register non-inheriting --nv-rtl custom property"
+    );
+    assert!(
+        NV_BASE_RESET_CSS.contains(":where(.nv:dir(rtl)){--nv-rtl:1}"),
+        "base reset must flip --nv-rtl to 1 inside :dir(rtl) subtrees"
+    );
+
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let inh_left = tx.create();
+    tx.edit::<Layout>(inh_left)
+        .padding_left(Length::points(16.0))
+        .padding_right(Length::points(0.0))
+        .padding_inline_logical(true)
+        .padding_phys_left(59.0)
+        .padding_phys_right(0.0);
+
+    let inh_both = tx.create();
+    tx.edit::<Layout>(inh_both)
+        .padding_left(Length::points(16.0))
+        .padding_right(Length::points(4.0))
+        .padding_inline_logical(true)
+        .padding_phys_left(59.0)
+        .padding_phys_right(0.0);
+
+    let explicit_rtl = tx.create();
+    tx.edit::<Layout>(explicit_rtl)
+        .direction(Direction::Rtl)
+        .padding_left(Length::points(16.0))
+        .padding_right(Length::points(0.0))
+        .padding_inline_logical(true)
+        .padding_phys_left(59.0)
+        .padding_phys_right(0.0);
+
+    tx.set_children(NodeId::ROOT, &[inh_left, inh_both, explicit_rtl]);
+    tx.commit_into(&mut nativeview_store::ChangeSet::default());
+
+    // Inherited direction: start=16, end=0, extra_left=59, extra_right=0:
+    // LTR=(75, 0), RTL=(59, 16) => calc(75px - 16px * var(--nv-rtl,0)) and calc(16px * var(--nv-rtl,0)).
+    let mut css = String::new();
+    write_store_node_css(&store, inh_left, false, &mut css);
+    assert!(css.contains("padding-left:calc(75px - 16px * var(--nv-rtl,0));"), "got: {css}");
+    assert!(css.contains("padding-right:calc(16px * var(--nv-rtl,0));"), "got: {css}");
+
+    // Inherited direction: start=16, end=4, extra_left=59, extra_right=0:
+    // LTR=(75, 4), RTL=(63, 16).
+    css.clear();
+    write_store_node_css(&store, inh_both, false, &mut css);
+    assert!(css.contains("padding-left:calc(75px - 12px * var(--nv-rtl,0));"), "got: {css}");
+    assert!(css.contains("padding-right:calc(4px + 12px * var(--nv-rtl,0));"), "got: {css}");
+
+    // Explicit RTL resolves directly to physical padding-left:59px;padding-right:16px;.
+    css.clear();
+    write_store_node_css(&store, explicit_rtl, false, &mut css);
+    assert!(css.contains("padding-left:59px;"), "got: {css}");
+    assert!(css.contains("padding-right:16px;"), "got: {css}");
+}

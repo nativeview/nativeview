@@ -75,18 +75,77 @@ fn deliver_safe_area(session: &mut WebAppSession, insets: SafeAreaInsets) {
     }
 }
 
+/// Cloneable handle for on-demand re-probing (e.g. when resuming a suspended surface) without
+/// holding any borrow on `ACTIVE_SHELLS`.
+#[cfg(target_arch = "wasm32")]
+#[derive(Clone)]
+pub(crate) struct SafeAreaProbeHandle {
+    window: web_sys::Window,
+    probe: web_sys::Element,
+    last: Rc<Cell<SafeAreaInsets>>,
+    active: Rc<Cell<bool>>,
+    pending_reprobe: Rc<Cell<bool>>,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl SafeAreaProbeHandle {
+    /// Re-measures the live CSS safe-area probe and dispatches an update if insets changed.
+    pub(crate) fn reprobe(&self, session: &mut WebAppSession) {
+        self.pending_reprobe.set(false);
+        if !self.active.get() {
+            return;
+        }
+        let next = measure_probe(&self.window, &self.probe);
+        if next == self.last.get() {
+            return;
+        }
+        self.last.set(next);
+        deliver_safe_area(session, next);
+    }
+
+    /// Defers a re-probe to the next microtask pump when `session` is currently borrowed.
+    #[inline]
+    pub(crate) fn mark_pending_reprobe(&self) {
+        if self.active.get() {
+            self.pending_reprobe.set(true);
+        }
+    }
+
+    /// Runs a deferred re-probe if one was queued by [`Self::mark_pending_reprobe`].
+    #[inline]
+    pub(crate) fn flush_pending_reprobe(&self, session: &mut WebAppSession) {
+        if self.pending_reprobe.get() {
+            self.reprobe(session);
+        }
+    }
+}
+
 /// Owns a zero-size hidden DOM probe measuring CSS `env(safe-area-inset-{top,right,bottom,left})`
 /// and forwarding deduplicated changes to `session` on mount, `resize`, and `orientationchange`.
 #[cfg(target_arch = "wasm32")]
 pub(crate) struct SafeAreaInsetGuard {
     window: web_sys::Window,
     probe: web_sys::Element,
+    last: Rc<Cell<SafeAreaInsets>>,
+    active: Rc<Cell<bool>>,
+    pending_reprobe: Rc<Cell<bool>>,
     on_resize: Option<Closure<dyn FnMut(web_sys::Event)>>,
     on_orientation: Option<Closure<dyn FnMut(web_sys::Event)>>,
 }
 
 #[cfg(target_arch = "wasm32")]
 impl SafeAreaInsetGuard {
+    #[inline]
+    pub(crate) fn handle(&self) -> SafeAreaProbeHandle {
+        SafeAreaProbeHandle {
+            window: self.window.clone(),
+            probe: self.probe.clone(),
+            last: Rc::clone(&self.last),
+            active: Rc::clone(&self.active),
+            pending_reprobe: Rc::clone(&self.pending_reprobe),
+        }
+    }
+
     pub(crate) fn install(
         window: &web_sys::Window,
         session: &Rc<RefCell<WebAppSession>>,
@@ -109,6 +168,8 @@ impl SafeAreaInsetGuard {
         host.append_child(&probe).ok()?;
 
         let last = Rc::new(Cell::new(SafeAreaInsets::ZERO));
+        let active = Rc::new(Cell::new(true));
+        let pending_reprobe = Rc::new(Cell::new(false));
         let initial = measure_probe(window, &probe);
         if !initial.is_zero()
             && let Ok(mut guard) = session.try_borrow_mut()
@@ -154,7 +215,7 @@ impl SafeAreaInsetGuard {
         let cb_orient = make_cb(
             window.clone(),
             probe.clone(),
-            last,
+            Rc::clone(&last),
             Rc::downgrade(session),
             suspended,
         );
@@ -169,6 +230,9 @@ impl SafeAreaInsetGuard {
         Some(Self {
             window: window.clone(),
             probe,
+            last,
+            active,
+            pending_reprobe,
             on_resize,
             on_orientation,
         })
@@ -178,6 +242,8 @@ impl SafeAreaInsetGuard {
 #[cfg(target_arch = "wasm32")]
 impl Drop for SafeAreaInsetGuard {
     fn drop(&mut self) {
+        self.active.set(false);
+        self.pending_reprobe.set(false);
         if let Some(cb) = self.on_resize.take() {
             let _ = self
                 .window

@@ -45,10 +45,12 @@ pub const NV_BASE_RESET_CSS: &str = concat!(
     "@property --nv-fb{syntax:\"<number>\";inherits:false;initial-value:1}",
     "@property --nv-fl{syntax:\"<number>\";inherits:false;initial-value:1}",
     "@property --nv-fr{syntax:\"<number>\";inherits:false;initial-value:1}",
+    "@property --nv-rtl{syntax:\"<number>\";inherits:false;initial-value:0}",
     "@keyframes nv-fy{0%{--nv-ft:1;--nv-fb:0}2%,98%{--nv-ft:0;--nv-fb:0}100%{--nv-ft:0;--nv-fb:1}}",
     "@keyframes nv-fx{0%{--nv-fl:1;--nv-fr:0}2%,98%{--nv-fl:0;--nv-fr:0}100%{--nv-fl:0;--nv-fr:1}}",
     "@layer nv-base{",
     "*,*::before,*::after{box-sizing:border-box}",
+    ":where(.nv:dir(rtl)){--nv-rtl:1}",
     ":where(html,body){margin:0;padding:0;min-height:100%}",
     ":where(body){display:flex;flex-direction:column;min-height:100vh}",
     ":where(#app){display:flex;flex-direction:column;flex:1 1 auto;width:100%}",
@@ -543,7 +545,15 @@ pub fn write_store_node_css_scoped(
         };
         let px = |len: Length| if len.is_points() { len.value() } else { 0.0 };
         let pad_lens = [l.padding_top(), l.padding_right(), l.padding_bottom(), l.padding_left()];
-        if l.padding_inline_logical() || pad_lens.iter().any(|x| !x.is_points()) {
+        let ex_l = if l.padding_phys_left().is_finite() { l.padding_phys_left().max(0.0) } else { 0.0 };
+        let ex_r = if l.padding_phys_right().is_finite() { l.padding_phys_right().max(0.0) } else { 0.0 };
+        if ex_l > 0.0 || ex_r > 0.0 {
+            emit_edge("padding-top:", pad_lens[0], false, out);
+            emit_edge("padding-bottom:", pad_lens[2], false, out);
+            layout_ext::write_directional_padding_css(
+                l.direction(), l.padding_inline_logical(), px(pad_lens[3]), px(pad_lens[1]), ex_l, ex_r, out,
+            );
+        } else if l.padding_inline_logical() || pad_lens.iter().any(|x| !x.is_points()) {
             emit_edge("padding-top:", pad_lens[0], false, out);
             emit_edge("padding-bottom:", pad_lens[2], false, out);
             emit_edge(if l.padding_inline_logical() { "padding-inline-start:" } else { "padding-left:" }, pad_lens[3], false, out);

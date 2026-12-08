@@ -70,6 +70,9 @@ impl YogaLayoutEngine {
             props.flex_shrink = 0.0;
         }
         let mut ext = NvYogaLayoutExt::from_store(layout.as_ref(), visual.as_ref(), scroll.as_ref());
+        if let Some(ref l) = layout {
+            props.apply_padding_insets(&mut ext, l.padding_inline_logical(), self.resolved_rtl.get(id.index()).copied().unwrap_or(false), l.padding_phys_left(), l.padding_phys_right());
+        }
         ext.display = encode_display(eff_display);
         if !hidden_node && !is_contents && hoisted_overlay {
             ext.position_mode = 1;
@@ -197,9 +200,10 @@ impl YogaLayoutEngine {
             } else {
                 parent_rtl
             };
-            let text = resolve_inherited_text(store, id, parent_text);
+            let prev_rtl = self.resolved_rtl[idx];
             self.resolved_rtl[idx] = rtl;
-            self.resolved_text[idx] = text;
+            self.resolved_text[idx] = resolve_inherited_text(store, id, parent_text);
+            if prev_rtl != rtl && store.try_row::<Layout>(id).is_some_and(|l| l.padding_phys_left() > 0.0 || l.padding_phys_right() > 0.0) { self.sync_node_props(store, id, 0); }
 
             if store.is_inline_context_root(id) {
                 let (layout_changed, _) = self.paragraphs.sync_inherited_paragraph(
@@ -216,6 +220,7 @@ impl YogaLayoutEngine {
                 continue;
             }
             if depth < MAX_TREE_DEPTH {
+                let text = self.resolved_text[idx];
                 for &child in store.children(id).iter().rev() {
                     self.typo_stack.push((child, rtl, text, depth + 1));
                 }

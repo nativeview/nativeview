@@ -15,7 +15,8 @@ use crate::mask::{
     E_GRID_COL_ITEM, E_GRID_ITEM_ANY, E_GRID_LAYOUT_ANY, E_GRID_ROWS, E_GRID_ROW_ITEM,
     E_INSET_BOTTOM, E_INSET_LEFT, E_INSET_RIGHT, E_INSET_TOP, E_LAYOUT_TABLE_BITS,
     E_MAR_INLINE_ANY, E_MAR_INLINE_END, E_MAR_INLINE_START, E_PAD_INLINE_ANY, E_PAD_INLINE_END,
-    E_PAD_INLINE_START, E_POSITION, E_ROW_GAP, L_ALIGN_ITEMS, L_ALIGN_SELF, L_FLEX_DIR,
+    E_PAD_INLINE_START, E_PAD_PHYS_X, E_POSITION, E_ROW_GAP, L_ALIGN_ITEMS, L_ALIGN_SELF,
+    L_FLEX_DIR,
     L_FLEX_GROW, L_FLEX_SHRINK, L_GAP, L_HEIGHT, L_JUSTIFY, L_MAR_BOTTOM, L_MAR_LEFT, L_MAR_RIGHT,
     L_MAR_TOP, L_MAX_HEIGHT, L_MAX_WIDTH, L_MIN_HEIGHT, L_MIN_WIDTH, L_PAD_BOTTOM, L_PAD_LEFT,
     L_PAD_RIGHT, L_PAD_TOP, L_WIDTH, OV_X, OV_Y, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS,
@@ -368,6 +369,10 @@ impl TypedStyle {
         }
         if dropped_ext & E_CONTAINER_TYPE != 0 {
             row = row.container_type(ContainerType::Normal);
+        }
+        if dropped_ext & E_PAD_PHYS_X != 0 {
+            if ov_lm & L_PAD_LEFT == 0 { row = row.padding_phys_left(0.0); }
+            if ov_lm & L_PAD_RIGHT == 0 { row = row.padding_phys_right(0.0); }
         }
         let _ = row;
     }

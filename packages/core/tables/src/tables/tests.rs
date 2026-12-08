@@ -57,9 +57,9 @@ fn all_core_tables_fit_32_words_and_register_cleanly() {
         nativeview_abi::table::effect::PAINT
     );
     // Scroll overscroll_behavior_{x,y} and overflow_anchor must pack into Word 2 (PAINT, 0 extra words).
-    // Layout::container_type packs into existing Word 24 (26 words total, 0 extra words).
-    assert_eq!(Layout::DESC.defaults.len(), 26);
-    assert_eq!(Layout::CONTAINER_TYPE.word(), 24);
+    // Layout::container_type packs into the bitfield word alongside display/position/direction.
+    assert_eq!(Layout::DESC.defaults.len(), 28);
+    assert_eq!(Layout::CONTAINER_TYPE.word(), Layout::DIRECTION.word());
     assert_eq!(Responsive::DESC.defaults.len(), 12);
     assert_eq!(Overlay::DESC.words(), 9);
     assert_eq!(Scroll::DESC.defaults.len(), 13);

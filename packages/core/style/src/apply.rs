@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use nativeview_store::{Length, NodeId, Rgba, RowPatch, TempResources, Transaction, TxCore};
+use nativeview_store::{Length, NodeId, Rgba, RowPatch, Transaction, TxCore};
 use nativeview_tables::clip::ClipShapeRes;
 use nativeview_tables::container::{ContainerRule, ContainerRules};
 use nativeview_tables::dim_to_length;
@@ -21,7 +21,8 @@ use crate::mask::{
     E_ASPECT_RATIO, E_COL_GAP, E_CONTAINER_TYPE, E_DIRECTION, E_DISPLAY, E_FLEX_BASIS, E_GRID_COLS,
     E_GRID_COL_ITEM, E_GRID_ITEM_ANY, E_GRID_LAYOUT_ANY, E_GRID_ROWS, E_GRID_ROW_ITEM,
     E_INSET_BOTTOM, E_INSET_LEFT, E_INSET_RIGHT, E_INSET_TOP, E_LAYOUT_TABLE_BITS,
-    E_MAR_INLINE_END, E_MAR_INLINE_START, E_PAD_INLINE_END, E_PAD_INLINE_START, E_POSITION,
+    E_MAR_INLINE_END, E_MAR_INLINE_START, E_PAD_INLINE_END, E_PAD_INLINE_START, E_PAD_PHYS_X,
+    E_POSITION,
     E_ROW_GAP, L_ALIGN_ITEMS, L_ALIGN_SELF, L_FLEX_DIR, L_FLEX_GROW, L_FLEX_SHRINK, L_GAP,
     L_HEIGHT, L_JUSTIFY, L_MAR_BOTTOM, L_MAR_LEFT, L_MAR_RIGHT, L_MAR_TOP, L_MAX_HEIGHT,
     L_MAX_WIDTH, L_MIN_HEIGHT, L_MIN_WIDTH, L_PAD_BOTTOM, L_PAD_LEFT, L_PAD_RIGHT, L_PAD_TOP,
@@ -183,6 +184,10 @@ impl TypedStyle {
                 }
             }
             if em & E_CONTAINER_TYPE != 0 { row = row.container_type(ext.container_type); }
+            if em & E_PAD_PHYS_X != 0 {
+                if ov_lm & L_PAD_LEFT == 0 { row = row.padding_phys_left(ext.padding_phys_x.0); }
+                if ov_lm & L_PAD_RIGHT == 0 { row = row.padding_phys_right(ext.padding_phys_x.1); }
+            }
             let _ = row;
         }
     }
@@ -630,16 +635,10 @@ fn commit_staged_rules<'p, Q: Copy + 'p, R>(
 ) {
     if rules.clone().any(|(_, p)| p.has_pending_resources()) {
         tx.with_temp_resources(|scope| {
-            let lowered = rules
-                .map(|(q, p)| make(q, lower_staged_patch(p, scope)))
-                .collect();
+            let lowered = rules.map(|(q, p)| make(q, p.lower_into(scope))).collect();
             commit(&mut scope.tx(), lowered);
         });
     } else {
         commit(tx, rules.map(|(q, p)| make(q, p.patch.clone())).collect());
     }
-}
-
-fn lower_staged_patch(pending: &PendingStylePatch, scope: &mut TempResources<'_>) -> RowPatch {
-    pending.lower_into(scope)
 }

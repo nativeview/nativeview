@@ -197,6 +197,32 @@ impl NvYogaLayoutProps {
             margin_left: if mar_inline { 0.0 } else { len_px(l.margin_left()) },
         }
     }
+
+    /// Folds additive physical `PaddingInsets` into physical `pad_left`/`pad_right` using `rtl`.
+    pub fn apply_padding_insets(
+        &mut self,
+        ext: &mut NvYogaLayoutExt,
+        pad_inline: bool,
+        rtl: bool,
+        extra_left: f32,
+        extra_right: f32,
+    ) {
+        let ex_l = if extra_left.is_finite() { extra_left.max(0.0) } else { 0.0 };
+        let ex_r = if extra_right.is_finite() { extra_right.max(0.0) } else { 0.0 };
+        if ex_l <= 0.0 && ex_r <= 0.0 {
+            return;
+        }
+        if pad_inline {
+            let (base_l, base_r) = if rtl { (ext.pad_end, ext.pad_start) } else { (ext.pad_start, ext.pad_end) };
+            self.pad_left = base_l + ex_l;
+            self.pad_right = base_r + ex_r;
+            ext.pad_start = 0.0;
+            ext.pad_end = 0.0;
+        } else {
+            self.pad_left += ex_l;
+            self.pad_right += ex_r;
+        }
+    }
 }
 
 impl NvYogaLayoutExt {

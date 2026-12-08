@@ -41,16 +41,16 @@ define_bitflags! {
 }
 
 /// Static default words for nodes without an attached `Layout` row.
-pub(crate) const DEFAULT_LAYOUT_WORDS: &[Word; 26] =
-    match NvLayout::DESC.defaults.first_chunk::<26>() {
+pub(crate) const DEFAULT_LAYOUT_WORDS: &[Word; 28] =
+    match NvLayout::DESC.defaults.first_chunk::<28>() {
         Some(w) => w,
-        None => panic!("Layout table must have 26 words"),
+        None => panic!("Layout table must have 28 words"),
     };
 
-/// Pre-fetched `Layout` word source: either a direct `&[Word; 26]` slice from `NodeStore`
+/// Pre-fetched `Layout` word source: either a direct `&[Word; 28]` slice from `NodeStore`
 /// (or static defaults) or a shared `Ref` into a per-node responsive memo slot.
 pub(crate) enum LayoutSource<'a> {
-    Direct(&'a [Word; 26]),
+    Direct(&'a [Word; 28]),
     Responsive(Ref<'a, ResolvedResponsiveStyle>),
 }
 
@@ -90,7 +90,7 @@ impl<'a> StyleView<'a> {
 
     #[inline(always)]
     pub(crate) fn layout(&self) -> nativeview_tables::tables::LayoutRef<'_> {
-        let words: &[Word; 26] = match &self.source {
+        let words: &[Word; 28] = match &self.source {
             LayoutSource::Direct(w) => w,
             LayoutSource::Responsive(r) => &r.layout_words,
         };
@@ -365,11 +365,29 @@ impl CoreStyle for StyleView<'_> {
     #[inline]
     fn padding(&self) -> Rect<LengthPercentage> {
         let l = self.layout();
-        let (left, right) = if self.rtl() && l.padding_inline_logical() {
+        let (mut left, mut right) = if self.rtl() && l.padding_inline_logical() {
             (l.padding_right(), l.padding_left())
         } else {
             (l.padding_left(), l.padding_right())
         };
+        let (ex_l, ex_r) = (l.padding_phys_left(), l.padding_phys_right());
+        if ex_l != 0.0 || ex_r != 0.0 {
+            let add_phys = |len: Length, ex: f32| -> Length {
+                if ex.is_finite() && ex > 0.0 {
+                    if len.is_points() {
+                        Length::points(len.value() + ex)
+                    } else if len.is_auto() {
+                        Length::points(ex)
+                    } else {
+                        len
+                    }
+                } else {
+                    len
+                }
+            };
+            left = add_phys(left, ex_l);
+            right = add_phys(right, ex_r);
+        }
         Rect {
             top: self.lp(l.padding_top()),
             right: self.lp(right),

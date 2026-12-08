@@ -563,3 +563,72 @@ fn an_overflowing_ratio_transfer_does_not_collapse_text_to_zero_width() {
     assert!(r.width.is_finite() && r.height.is_finite(), "{r:?}");
     assert_eq!((r.width, r.height), (line_w.round(), 100.0));
 }
+
+#[test]
+fn inherited_rtl_with_logical_padding_and_physical_padding_insets_honors_both_and_toggles() {
+    use nativeview_tables::tables::Direction as NvDirection;
+
+    let mut store = NodeStore::new();
+    let mut layout = TaffyStoreLayout::new();
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    let ancestor = tx.create();
+    let safe_box = tx.create();
+    let child = tx.create();
+    tx.set_children(NodeId::ROOT, &[ancestor]);
+    tx.set_children(ancestor, &[safe_box]);
+    tx.set_children(safe_box, &[child]);
+
+    // Ancestor sets explicit RTL; `safe_box` inherits direction, has logical
+    // `padding_inline_start=16, padding_inline_end=4` plus physical left notch `59`.
+    tx.edit::<NvLayout>(ancestor)
+        .width(Length::points(300.0))
+        .height(Length::points(100.0))
+        .direction(NvDirection::Rtl);
+    tx.edit::<NvLayout>(safe_box)
+        .width(Length::points(300.0))
+        .height(Length::points(100.0))
+        .padding_left(Length::points(16.0))
+        .padding_right(Length::points(4.0))
+        .padding_inline_logical(true)
+        .padding_phys_left(59.0)
+        .padding_phys_right(0.0);
+    tx.edit::<NvLayout>(child)
+        .width(Length::percent(100.0))
+        .height(Length::points(20.0));
+    tx.commit_into(&mut changes);
+
+    let vp = Viewport { width: 300.0, height: 100.0, scale_factor: 1.0 };
+    layout.sync_changes(&store, &changes);
+    assert!(layout.compute_layout(&store, NodeId::ROOT, vp));
+
+    // Under inherited RTL: physical left = end(4) + notch(59) = 63, physical right = start(16) + 0 = 16.
+    // Child fills remaining width: 300 - 63 - 16 = 221, starting at x = 63.
+    let r_rtl = layout.layout_of(child).expect("child laid out in RTL");
+    assert_eq!((r_rtl.x, r_rtl.width), (63.0, 221.0));
+
+    // Toggle ancestor to LTR: physical left = start(16) + notch(59) = 75, physical right = end(4) + 0 = 4.
+    // Child fills remaining width: 300 - 75 - 4 = 221, starting at x = 75.
+    changes = ChangeSet::default();
+    let mut tx = store.tx();
+    tx.edit::<NvLayout>(ancestor).direction(NvDirection::Ltr);
+    tx.commit_into(&mut changes);
+    layout.sync_changes(&store, &changes);
+    assert!(layout.compute_layout(&store, NodeId::ROOT, vp));
+    let r_ltr = layout.layout_of(child).expect("child laid out in LTR");
+    assert_eq!((r_ltr.x, r_ltr.width), (75.0, 221.0));
+
+    // Switch notch to right side (left=0, right=44) under RTL:
+    // physical left = end(4) + 0 = 4, physical right = start(16) + 44 = 60, width = 236, x = 4.
+    changes = ChangeSet::default();
+    let mut tx = store.tx();
+    tx.edit::<NvLayout>(ancestor).direction(NvDirection::Rtl);
+    tx.edit::<NvLayout>(safe_box)
+        .padding_phys_left(0.0)
+        .padding_phys_right(44.0);
+    tx.commit_into(&mut changes);
+    layout.sync_changes(&store, &changes);
+    assert!(layout.compute_layout(&store, NodeId::ROOT, vp));
+    let r_rtl_r = layout.layout_of(child).expect("child laid out in RTL right notch");
+    assert_eq!((r_rtl_r.x, r_rtl_r.width), (4.0, 236.0));
+}

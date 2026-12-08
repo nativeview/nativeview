@@ -294,6 +294,13 @@ impl BitAndAssign for LayoutExtMask {
     }
 }
 
+impl BitAndAssign<u32> for LayoutExtMask {
+    #[inline]
+    fn bitand_assign(&mut self, rhs: u32) {
+        self.0 &= rhs;
+    }
+}
+
 impl Not for LayoutExtMask {
     type Output = Self;
     #[inline]
@@ -440,6 +447,8 @@ pub const E_GRID_COL_ITEM: u32 = 1 << 17;
 pub const E_GRID_ROW_ITEM: u32 = 1 << 18;
 /// `LayoutExtMask` bit for `container_type`.
 pub const E_CONTAINER_TYPE: u32 = 1 << 19;
+/// `LayoutExtMask` bit for additive physical horizontal padding (`Layout::padding_phys_{left,right}`).
+pub const E_PAD_PHYS_X: u32 = 1 << 20;
 
 /// Combined `LayoutExtMask` bits for logical inline padding.
 pub const E_PAD_INLINE_ANY: u32 = E_PAD_INLINE_START | E_PAD_INLINE_END;
@@ -460,6 +469,7 @@ pub const E_LAYOUT_TABLE_BITS: u32 = E_DISPLAY
     | E_ASPECT_RATIO
     | E_DIRECTION
     | E_PAD_INLINE_ANY
+    | E_PAD_PHYS_X
     | E_MAR_INLINE_ANY
     | E_COL_GAP
     | E_ROW_GAP

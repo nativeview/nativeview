@@ -126,13 +126,21 @@ pub(crate) fn pump_surface_async_work(
         if active.generation != generation || active.suspended.get() {
             return None;
         }
-        Some((Rc::clone(&active.session), active.snapshot_trigger.clone()))
+        Some((
+            Rc::clone(&active.session),
+            active.snapshot_trigger.clone(),
+            active._safe_area_guard.as_ref().map(SafeAreaInsetGuard::handle),
+        ))
     });
-    let Some((session, snapshot_trigger)) = target else {
+    let Some((session, snapshot_trigger, safe_area_probe)) = target else {
         return PumpNext::Done;
     };
     match session.try_borrow_mut() {
-        Ok(mut guard) => match guard.pump_async_work_with(waker, on_before_poll) {
+        Ok(mut guard) => {
+            if let Some(ref probe) = safe_area_probe {
+                probe.flush_pending_reprobe(&mut guard);
+            }
+            match guard.pump_async_work_with(waker, on_before_poll) {
             Ok(outcome) => {
                 if outcome.timing.is_some()
                     && let Some(t) = snapshot_trigger.as_ref()
@@ -142,11 +150,12 @@ pub(crate) fn pump_surface_async_work(
                 let _ = guard.sync_tick_demand(crate::wake::raf::browser_now_ms());
                 PumpNext::from_hit_cap(outcome.hit_cap)
             }
-            Err(err) => {
-                web_sys::console::error_1(&JsValue::from_str(&format!("[NV Web] {err}")));
-                PumpNext::KeepPending
+                Err(err) => {
+                    web_sys::console::error_1(&JsValue::from_str(&format!("[NV Web] {err}")));
+                    PumpNext::KeepPending
+                }
             }
-        },
+        }
         Err(_) => PumpNext::Microtask,
     }
 }
@@ -456,6 +465,7 @@ where
     // Install the safe-area probe before `run_boot_pump` so Frame 1 mounts/hydrates with the
     // real browser `env(safe-area-inset-*)` values instead of rendering `ZERO` and reflowing on Frame 2.
     let safe_area_guard = SafeAreaInsetGuard::install(&window, &session, Rc::clone(&suspended));
+    let safe_area_probe = safe_area_guard.as_ref().map(SafeAreaInsetGuard::handle);
 
     {
         let mut guard = session.borrow_mut();
@@ -556,6 +566,7 @@ where
         generation,
         restored_from_snapshot,
         suspended,
+        safe_area_probe,
         async_wake: wake_for_ctrl,
         session,
         snapshot_trigger,

@@ -398,3 +398,63 @@ fn caller_nv_style_padding_combines_additively_with_safe_area_across_sheets() {
         }
     );
 }
+
+#[test]
+fn inherited_rtl_safe_area_appshell_and_navbar_place_asymmetric_notch_on_physical_side() {
+    use nativeview_style::TypedStyle;
+
+    SAFE_STORE.with(|s| *s.borrow_mut() = None);
+    let mut h = UiHarness::new(|| {
+        with_safe_area_store(SafeAreaInsets::new(0.0, 0.0, 0.0, 59.0), || {
+            view! {
+                Node(style: TypedStyle::new().rtl().width_px(300.0).height_px(400.0)) {
+                    AppShell(
+                        test_id: "rtl-shell",
+                        top: AnyView::new(view! {
+                            Navbar(
+                                test_id: "rtl-nav",
+                                padding_x: 10.0,
+                                nv_style: TypedStyle::new().padding_inline_start(20.0),
+                            ) {
+                                Node(
+                                    test_id: "nav-child",
+                                    style: TypedStyle::new().width_pct(100.0).height_px(20.0),
+                                ) {}
+                            }
+                        }),
+                        content_style: TypedStyle::new().padding_inline_start(16.0),
+                    ) {
+                        Node(
+                            test_id: "body-child",
+                            style: TypedStyle::new().width_pct(100.0).height_px(20.0),
+                        ) {}
+                    }
+                }
+            }
+        })
+    });
+
+    // Under inherited RTL + left notch (59, 0):
+    // - AppShell body has base=0, inline_start=16, inline_end=0 + left notch 59:
+    //   physical left = end(0) + 59 = 59, physical right = start(16) + 0 = 16 -> width = 300 - 75 = 225, x = 59.
+    let body_rect = h.backend.layout_of(h.find("body-child")).expect("body-child rect");
+    assert_eq!(body_rect.x, 59.0, "RTL body child must clear 59px left notch, got {body_rect:?}");
+    assert_eq!(body_rect.width, 225.0, "RTL body child width must reserve 59 left + 16 right, got {body_rect:?}");
+
+    // - Navbar has padding_x=10 (border=1px each side), inline_start=20 (overrides start to 20, end stays 10)
+    //   + left notch 59: physical left = border(1) + end(10) + 59 = 70, physical right = border(1) + start(20) = 21.
+    let nav_rect = h.backend.layout_of(h.find("nav-child")).expect("nav-child rect");
+    assert_eq!(nav_rect.x, 70.0, "RTL Navbar child must clear border+end+59px left notch, got {nav_rect:?}");
+    assert_eq!(nav_rect.width, 209.0, "RTL Navbar child width must be 300 - 70 - 21, got {nav_rect:?}");
+
+    // Rotate to opposite right notch (0, 44):
+    // - AppShell body: physical left = end(0) + 0 = 0, physical right = start(16) + 44 = 60 -> x = 0, width = 240.
+    let store = SAFE_STORE.with(|s| s.borrow().clone().expect("store"));
+    h.surface.in_root_scope(|| {
+        assert!(store.set::<SafeAreaInsets>(SafeAreaInsets::new(0.0, 44.0, 0.0, 0.0)));
+    });
+    h.render();
+    let body_rect_r = h.backend.layout_of(h.find("body-child")).expect("body-child right-notch rect");
+    assert_eq!(body_rect_r.x, 0.0, "RTL body child under right notch, got {body_rect_r:?}");
+    assert_eq!(body_rect_r.width, 240.0, "RTL body child width under right notch, got {body_rect_r:?}");
+}

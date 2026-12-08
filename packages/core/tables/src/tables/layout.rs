@@ -309,6 +309,14 @@ pub struct Layout {
     /// CSS `container-type` containment mode (2 bits packed into existing Word 24; 0 extra words).
     #[effect(layout)]
     pub container_type: ContainerType,
+    /// Additive physical left padding in points (never flipped under RTL; combined with logical
+    /// `padding-inline-*` when `direction == Inherit`).
+    #[effect(layout)]
+    pub padding_phys_left: f32,
+    /// Additive physical right padding in points (never flipped under RTL; combined with logical
+    /// `padding-inline-*` when `direction == Inherit`).
+    #[effect(layout)]
+    pub padding_phys_right: f32,
 }
 
 /// CSS Grid container templates (gaps live in `Layout`).
@@ -391,6 +399,6 @@ pub fn has_visual_children(store: &NodeStore, node: NodeId) -> bool {
 }
 
 const _: () = {
-    assert!(Layout::DESC.defaults.len() == 26);
+    assert!(Layout::DESC.defaults.len() == 28);
     assert!(GridItem::DESC.defaults.len() == 2);
 };
