@@ -50,7 +50,7 @@ class ShaderStageWidget final : public QWidget {
   void set_params(const sc::SceneParams& next) {
     params_ = next;
     sync_state(false);
-    if (params_.animate) {
+    if (params_.animate && isVisible()) {
       if (!anim_timer_.isActive()) anim_timer_.start();
     } else {
       anim_timer_.stop();
