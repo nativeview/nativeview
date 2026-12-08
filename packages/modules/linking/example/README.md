@@ -1,6 +1,6 @@
 # `nativeview-linking` Standalone Showcase Examples
 
-Interactive cross-platform showcases exercising `nativeview-linking` across Desktop Skia, Web WASM, Apple SwiftUI (macOS), Android, and Flutter:
+Interactive cross-platform showcases exercising `nativeview-linking` across Desktop Skia, Web WASM, Apple SwiftUI (macOS), Android, Qt 6 Widgets / POSIX IPC, and Flutter:
 
 - Probing handler availability (`can_open_url` / `canOpenUrl`) and opening preset or custom URLs (`https://`, `mailto:`, `nvdemo://`, `nv://`),
 - Enforcing single-source URL validation and `NvDeepLinkPolicy` limits (8 KiB max URL length, 16-entry bounded deep-link queue, RFC 3986 scheme rules, control/NUL byte rejection, and blocked dangerous schemes such as `javascript:`, `file:`, and `data:`),
@@ -65,6 +65,19 @@ Standalone Android application in `packages/modules/linking/example/android/` de
 adb install -r packages/modules/linking/example/android/build/outputs/apk/debug/nativeview-linking-example-android-debug.apk
 adb shell am start -a android.intent.action.VIEW -d "nvdemo://docs/getting-started"
 ```
+
+## Qt 6 Widgets & POSIX IPC (`qt/`)
+
+Standalone CMake C++20/C11 Qt 6 Widgets showcase (`packages/modules/linking/example/qt/`) wired directly to `nv::linking_linux::LinuxLinkingHost`, `nv::linking_qt::QtFileOpenBridge` (`QEvent::FileOpen`), `libnv_runtime` (`nv_linking_queue_*`), and the canonical POSIX `AF_UNIX` single-instance inbound IPC hook (`nv_linking_linux_install_inbound_hook` / `nv_linking_linux_forward_url`).
+
+```bash
+cmake -S packages/modules/linking/example/qt -B packages/modules/linking/example/qt/build
+cmake --build packages/modules/linking/example/qt/build
+QT_QPA_PLATFORM=offscreen ctest --test-dir packages/modules/linking/example/qt/build --output-on-failure
+packages/modules/linking/example/qt/build/linking_qt_showcase
+```
+
+On macOS with Homebrew Qt 6, pass `-DCMAKE_PREFIX_PATH=/opt/homebrew/opt/qt` during configure.
 
 ## Flutter
 

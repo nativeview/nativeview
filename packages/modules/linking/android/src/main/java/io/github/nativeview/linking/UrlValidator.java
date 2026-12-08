@@ -105,11 +105,25 @@ public final class UrlValidator {
     }
 
     private static boolean isValidPort(String s, int start) {
+        final int len = s.length() - start;
+        if (len <= 0 || len > 5) return false;
+        int value = 0;
         for (int i = start; i < s.length(); i++) {
             final char c = s.charAt(i);
             if (c < '0' || c > '9') return false;
+            value = value * 10 + (c - '0');
         }
-        return true;
+        return value <= 65535;
+    }
+
+    private static boolean isValidIpv6LiteralChar(char c) {
+        return (c >= '0' && c <= '9')
+                || (c >= 'a' && c <= 'f')
+                || (c >= 'A' && c <= 'F')
+                || (c >= 'a' && c <= 'z')
+                || (c >= 'A' && c <= 'Z')
+                || c == ':' || c == '.' || c == '%'
+                || c == '-' || c == '_' || c == '~';
     }
 
     private static void validateHttpAuthority(String url, int colon, String schemeLower) {
@@ -142,6 +156,13 @@ public final class UrlValidator {
             if (closeBracket <= 1) {
                 throw new WireCodec.DirectException(
                         WireCodec.ModStatus.INVALID_ARG.code, schemeLower + " URL has invalid IPv6 host");
+            }
+            for (int i = 1; i < closeBracket; i++) {
+                final char c = hostPort.charAt(i);
+                if (c == '[' || !isValidIpv6LiteralChar(c)) {
+                    throw new WireCodec.DirectException(
+                            WireCodec.ModStatus.INVALID_ARG.code, schemeLower + " URL has invalid IPv6 host");
+                }
             }
             if (closeBracket + 1 < hostPort.length()) {
                 if (hostPort.charAt(closeBracket + 1) != ':' || !isValidPort(hostPort, closeBracket + 2)) {

@@ -14,6 +14,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+static int nv_linux_validate_outgoing(
+    const uint8_t* url, size_t url_len, size_t* start, size_t* len, size_t* colon) {
+  return nv_linking_c_validate_outgoing_url(url, url_len, 0u, 1u, start, len, colon) ==
+         NV_LINKING_URL_OK;
+}
+
 #if defined(NV_LINKING_LINUX_HAS_GIO)
 #include <gio/gio.h>
 #endif
@@ -57,12 +63,8 @@ static int nv_linux_gio_has_scheme_handler(const uint8_t* scheme_ptr, size_t sch
 }
 
 int32_t nv_linking_linux_open_url(const uint8_t* url, size_t url_len) {
-  size_t start = 0u;
-  size_t len = 0u;
-  size_t colon = 0u;
-  if (!nv_linking_c_validate_url(url, url_len, 0u, &start, &len, &colon)) {
-    return NV_LINKING_LINUX_INVALID_ARG;
-  }
+  size_t start = 0u, len = 0u, colon = 0u;
+  if (!nv_linux_validate_outgoing(url, url_len, &start, &len, &colon)) return NV_LINKING_LINUX_INVALID_ARG;
   const uint8_t* valid = url + start;
   if (!nv_linux_is_sandboxed_portal() && !nv_linux_gio_has_scheme_handler(valid, colon)) {
     return NV_LINKING_LINUX_IO_ERROR;
@@ -82,18 +84,11 @@ int32_t nv_linking_linux_open_url(const uint8_t* url, size_t url_len) {
   return NV_LINKING_LINUX_OK;
 }
 
-int32_t nv_linking_linux_can_open_url(
-    const uint8_t* url,
-    size_t url_len,
-    uint8_t* out_can) {
+int32_t nv_linking_linux_can_open_url(const uint8_t* url, size_t url_len, uint8_t* out_can) {
   if (out_can == NULL) return NV_LINKING_LINUX_INVALID_ARG;
   *out_can = 0u;
-  size_t start = 0u;
-  size_t len = 0u;
-  size_t colon = 0u;
-  if (!nv_linking_c_validate_url(url, url_len, 0u, &start, &len, &colon)) {
-    return NV_LINKING_LINUX_INVALID_ARG;
-  }
+  size_t start = 0u, len = 0u, colon = 0u;
+  if (!nv_linux_validate_outgoing(url, url_len, &start, &len, &colon)) return NV_LINKING_LINUX_INVALID_ARG;
   *out_can = nv_linux_gio_has_scheme_handler(url + start, colon) ? 1u : 0u;
   return NV_LINKING_LINUX_OK;
 }
@@ -127,12 +122,8 @@ static char* nv_linux_find_xdg_open(void) {
 }
 
 int32_t nv_linking_linux_open_url(const uint8_t* url, size_t url_len) {
-  size_t start = 0u;
-  size_t len = 0u;
-  size_t colon = 0u;
-  if (!nv_linking_c_validate_url(url, url_len, 0u, &start, &len, &colon)) {
-    return NV_LINKING_LINUX_INVALID_ARG;
-  }
+  size_t start = 0u, len = 0u, colon = 0u;
+  if (!nv_linux_validate_outgoing(url, url_len, &start, &len, &colon)) return NV_LINKING_LINUX_INVALID_ARG;
   char* xdg_open = nv_linux_find_xdg_open();
   if (xdg_open == NULL) return NV_LINKING_LINUX_UNSUPPORTED;
 
@@ -166,18 +157,11 @@ int32_t nv_linking_linux_open_url(const uint8_t* url, size_t url_len) {
              : NV_LINKING_LINUX_IO_ERROR;
 }
 
-int32_t nv_linking_linux_can_open_url(
-    const uint8_t* url,
-    size_t url_len,
-    uint8_t* out_can) {
+int32_t nv_linking_linux_can_open_url(const uint8_t* url, size_t url_len, uint8_t* out_can) {
   if (out_can == NULL) return NV_LINKING_LINUX_INVALID_ARG;
   *out_can = 0u;
-  size_t start = 0u;
-  size_t len = 0u;
-  size_t colon = 0u;
-  if (!nv_linking_c_validate_url(url, url_len, 0u, &start, &len, &colon)) {
-    return NV_LINKING_LINUX_INVALID_ARG;
-  }
+  size_t start = 0u, len = 0u, colon = 0u;
+  if (!nv_linux_validate_outgoing(url, url_len, &start, &len, &colon)) return NV_LINKING_LINUX_INVALID_ARG;
   char* xdg_open = nv_linux_find_xdg_open();
   if (xdg_open != NULL) {
     free(xdg_open);
@@ -190,22 +174,15 @@ int32_t nv_linking_linux_can_open_url(
 
 int32_t nv_linking_linux_open_url(const uint8_t* url, size_t url_len) {
   size_t start = 0u, len = 0u, colon = 0u;
-  if (!nv_linking_c_validate_url(url, url_len, 0u, &start, &len, &colon)) {
-    return NV_LINKING_LINUX_INVALID_ARG;
-  }
+  if (!nv_linux_validate_outgoing(url, url_len, &start, &len, &colon)) return NV_LINKING_LINUX_INVALID_ARG;
   return NV_LINKING_LINUX_UNSUPPORTED;
 }
 
-int32_t nv_linking_linux_can_open_url(
-    const uint8_t* url,
-    size_t url_len,
-    uint8_t* out_can) {
+int32_t nv_linking_linux_can_open_url(const uint8_t* url, size_t url_len, uint8_t* out_can) {
   if (out_can == NULL) return NV_LINKING_LINUX_INVALID_ARG;
   *out_can = 0u;
   size_t start = 0u, len = 0u, colon = 0u;
-  if (!nv_linking_c_validate_url(url, url_len, 0u, &start, &len, &colon)) {
-    return NV_LINKING_LINUX_INVALID_ARG;
-  }
+  if (!nv_linux_validate_outgoing(url, url_len, &start, &len, &colon)) return NV_LINKING_LINUX_INVALID_ARG;
   return NV_LINKING_LINUX_UNSUPPORTED;
 }
 

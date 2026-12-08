@@ -118,7 +118,11 @@ class NativeLinkingHostTest {
             "https://[]/ok",
             "https://[::1]extra/ok",
             "https://[::1]:abc/ok",
+            "https://[::1]:99999/ok",
+            "https://[foo[bar]/ok",
+            "https://[invalid!]/ok",
             "https://example.com:abc/ok",
+            "https://example.com:99999/ok",
         )) {
             assertInvalidArg(badAuth, denyDangerous = false)
             assertInvalidArg(badAuth, denyDangerous = true)

@@ -143,6 +143,73 @@ static inline int nv_linking_c_is_denied_scheme(const uint8_t* scheme, size_t sc
   return 0;
 }
 
+static inline int nv_linking_c_is_valid_port(const uint8_t* ptr, size_t len) {
+  if (len == 0u || len > 5u) return 0;
+  uint32_t value = 0u;
+  for (size_t i = 0u; i < len; ++i) {
+    if (!nv_linking_c_is_digit(ptr[i])) return 0;
+    value = value * 10u + (uint32_t)(ptr[i] - '0');
+  }
+  return value <= 65535u;
+}
+
+static inline int nv_linking_c_is_hex(uint8_t b) {
+  return nv_linking_c_is_digit(b) || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F');
+}
+
+/* Validates RFC 3986 `http`/`https` authority (`//` + optional `userinfo@` + non-empty host +
+ * optional `:port` where port <= 65535, and valid IPv6/IPvFuture `[...]` bracket host). */
+static inline int nv_linking_c_has_valid_http_authority(const uint8_t* rest, size_t rest_len) {
+  if (rest_len <= 2u || rest[0] != '/' || rest[1] != '/') return 0;
+  size_t auth_start = 2u;
+  size_t auth_end = auth_start;
+  while (auth_end < rest_len) {
+    uint8_t c = rest[auth_end];
+    if (c == '/' || c == '?' || c == '#' || c == '\\') break;
+    auth_end += 1u;
+  }
+  if (auth_end == auth_start) return 0;
+  size_t host_start = auth_start;
+  for (size_t i = auth_start; i < auth_end; ++i) {
+    if (rest[i] == '@') host_start = i + 1u;
+  }
+  if (host_start >= auth_end) return 0;
+  if (rest[host_start] == '[') {
+    size_t close = auth_end;
+    for (size_t i = host_start + 1u; i < auth_end; ++i) {
+      if (rest[i] == ']') {
+        close = i;
+        break;
+      }
+      if (rest[i] == '[') return 0;
+    }
+    if (close == auth_end || close <= host_start + 1u) return 0;
+    for (size_t i = host_start + 1u; i < close; ++i) {
+      uint8_t c = rest[i];
+      if (!(nv_linking_c_is_hex(c) || c == ':' || c == '.' || c == '%' ||
+            nv_linking_c_is_alpha(c) || c == '-' || c == '_' || c == '~')) {
+        return 0;
+      }
+    }
+    if (close + 1u < auth_end) {
+      if (rest[close + 1u] != ':') return 0;
+      return nv_linking_c_is_valid_port(rest + close + 2u, auth_end - (close + 2u));
+    }
+    return 1;
+  }
+  size_t port_colon = auth_end;
+  for (size_t i = host_start; i < auth_end; ++i) {
+    uint8_t c = rest[i];
+    if (c == '[' || c == ']') return 0;
+    if (port_colon == auth_end && c == ':') port_colon = i;
+  }
+  if (port_colon == host_start) return 0;
+  if (port_colon < auth_end) {
+    return nv_linking_c_is_valid_port(rest + port_colon + 1u, auth_end - (port_colon + 1u));
+  }
+  return 1;
+}
+
 /* Validates an outgoing URL per `nativeview_linking::contract`, returning `NV_LINKING_URL_OK`
  * or a specific `NV_LINKING_URL_ERR_*` code. When `deny_blocked_schemes != 0`, rejects dangerous
  * schemes, single-letter drive prefixes, and backslashes before `?` or `#`. Also requires an
@@ -193,8 +260,7 @@ static inline uint8_t nv_linking_c_validate_outgoing_url(
 
   if (nv_linking_c_ascii_iequals(trimmed, colon, "http") ||
       nv_linking_c_ascii_iequals(trimmed, colon, "https")) {
-    if (rest_len <= 2u || rest[0] != '/' || rest[1] != '/' ||
-        rest[2] == '/' || rest[2] == '\\' || rest[2] == '?' || rest[2] == '#') {
+    if (!nv_linking_c_has_valid_http_authority(rest, rest_len)) {
       return NV_LINKING_URL_ERR_MISSING_AUTHORITY;
     }
   }
