@@ -97,12 +97,18 @@ class NativeLinkingHostTest {
         assertNull(UrlValidator.validateContractUrl("1abc://bad-scheme"))
         assertNull(UrlValidator.validateContractUrl("https:"))
 
-        // Valid RFC 3986 outgoing URLs including query backslashes, pipes in path, IPv6, and custom schemes.
+        // Valid RFC 3986 outgoing URLs including query backslashes, pipes in path, IPv6/IPvFuture, and custom schemes.
         assertEquals("https://nativeview.dev/docs", UrlValidator.validateOutgoingUrl("https://nativeview.dev/docs", true))
         assertEquals("https://example.com/?q=a\\b", UrlValidator.validateOutgoingUrl("https://example.com/?q=a\\b", true))
         assertEquals("https://example.com/a|b", UrlValidator.validateOutgoingUrl("https://example.com/a|b", true))
+        assertEquals("https://[::1]:443/ok", UrlValidator.validateOutgoingUrl("https://[::1]:443/ok", true))
         assertEquals("https://[::1]:8080/ok", UrlValidator.validateOutgoingUrl("https://[::1]:8080/ok", true))
         assertEquals("https://[::1]/ok", UrlValidator.validateOutgoingUrl("https://[::1]/ok", true))
+        assertEquals("https://[2001:db8::1]/ok", UrlValidator.validateOutgoingUrl("https://[2001:db8::1]/ok", true))
+        assertEquals("https://[fe80::1%25en0]/ok", UrlValidator.validateOutgoingUrl("https://[fe80::1%25en0]/ok", true))
+        assertEquals("https://[fe80::1%25en0]:8443/ok", UrlValidator.validateOutgoingUrl("https://[fe80::1%25en0]:8443/ok", true))
+        assertEquals("https://[v7.fe80::a]/ok", UrlValidator.validateOutgoingUrl("https://[v7.fe80::a]/ok", true))
+        assertEquals("https://[V1f.fe80::a+b]/ok", UrlValidator.validateOutgoingUrl("https://[V1f.fe80::a+b]/ok", true))
         assertEquals("https://user:pass@example.com:8443/ok", UrlValidator.validateOutgoingUrl("https://user:pass@example.com:8443/ok", true))
         assertEquals("mailto:hello@nativeview.dev", UrlValidator.validateOutgoingUrl("mailto:hello@nativeview.dev", true))
         assertEquals("nvdemo://room/42?tab=chat", UrlValidator.validateOutgoingUrl("nvdemo://room/42?tab=chat", true))
@@ -116,6 +122,15 @@ class NativeLinkingHostTest {
             "https://",
             "http:example.com",
             "https://[]/ok",
+            "https://[foo]/ok",
+            "https://[not-an-ipv6]/ok",
+            "https://[deadbeef]/ok",
+            "https://[fe80::1%25]/ok",
+            "https://[fe80::1%en0]/ok",
+            "https://[fe80::1%25en0!]/ok",
+            "https://[v.abc]/ok",
+            "https://[v7.]/ok",
+            "https://[vZ.abc]/ok",
             "https://[::1]extra/ok",
             "https://[::1]:abc/ok",
             "https://[::1]:99999/ok",

@@ -157,6 +157,57 @@ static inline int nv_linking_c_is_hex(uint8_t b) {
   return nv_linking_c_is_digit(b) || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F');
 }
 
+static inline int nv_linking_c_is_unreserved(uint8_t b) {
+  return nv_linking_c_is_alpha(b) || nv_linking_c_is_digit(b) ||
+         b == '-' || b == '.' || b == '_' || b == '~';
+}
+
+static inline int nv_linking_c_is_sub_delim(uint8_t b) {
+  return b == '!' || b == '$' || b == '&' || b == '\'' || b == '(' || b == ')' ||
+         b == '*' || b == '+' || b == ',' || b == ';' || b == '=';
+}
+
+/* Validates RFC 3986 `IP-literal` inner body (`IPvFuture` or `IPv6address` + optional RFC 6874
+ * `%25<1*unreserved>` zone ID). */
+static inline int nv_linking_c_is_valid_ip_literal(const uint8_t* ptr, size_t len) {
+  if (len == 0u) return 0;
+  if (ptr[0] == 'v' || ptr[0] == 'V') {
+    size_t i = 1u;
+    while (i < len && nv_linking_c_is_hex(ptr[i])) i += 1u;
+    if (i == 1u || i >= len || ptr[i] != '.') return 0;
+    i += 1u;
+    if (i >= len) return 0;
+    for (; i < len; ++i) {
+      uint8_t c = ptr[i];
+      if (!(nv_linking_c_is_unreserved(c) || nv_linking_c_is_sub_delim(c) || c == ':')) {
+        return 0;
+      }
+    }
+    return 1;
+  }
+  size_t addr_len = len;
+  for (size_t i = 0u; i < len; ++i) {
+    if (ptr[i] == '%') {
+      if (i + 3u >= len || ptr[i + 1u] != '2' || ptr[i + 2u] != '5') return 0;
+      for (size_t z = i + 3u; z < len; ++z) {
+        if (!nv_linking_c_is_unreserved(ptr[z])) return 0;
+      }
+      addr_len = i;
+      break;
+    }
+  }
+  int has_colon = 0;
+  for (size_t i = 0u; i < addr_len; ++i) {
+    uint8_t c = ptr[i];
+    if (c == ':') {
+      has_colon = 1;
+    } else if (!(nv_linking_c_is_hex(c) || c == '.')) {
+      return 0;
+    }
+  }
+  return has_colon;
+}
+
 /* Validates RFC 3986 `http`/`https` authority (`//` + optional `userinfo@` + non-empty host +
  * optional `:port` where port <= 65535, and valid IPv6/IPvFuture `[...]` bracket host). */
 static inline int nv_linking_c_has_valid_http_authority(const uint8_t* rest, size_t rest_len) {
@@ -184,12 +235,8 @@ static inline int nv_linking_c_has_valid_http_authority(const uint8_t* rest, siz
       if (rest[i] == '[') return 0;
     }
     if (close == auth_end || close <= host_start + 1u) return 0;
-    for (size_t i = host_start + 1u; i < close; ++i) {
-      uint8_t c = rest[i];
-      if (!(nv_linking_c_is_hex(c) || c == ':' || c == '.' || c == '%' ||
-            nv_linking_c_is_alpha(c) || c == '-' || c == '_' || c == '~')) {
-        return 0;
-      }
+    if (!nv_linking_c_is_valid_ip_literal(rest + host_start + 1u, close - (host_start + 1u))) {
+      return 0;
     }
     if (close + 1u < auth_end) {
       if (rest[close + 1u] != ':') return 0;

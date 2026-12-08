@@ -116,14 +116,58 @@ public final class UrlValidator {
         return value <= 65535;
     }
 
-    private static boolean isValidIpv6LiteralChar(char c) {
-        return (c >= '0' && c <= '9')
-                || (c >= 'a' && c <= 'f')
-                || (c >= 'A' && c <= 'F')
+    private static boolean isHexDigit(char c) {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+    }
+
+    private static boolean isUnreserved(char c) {
+        return (c >= 'A' && c <= 'Z')
                 || (c >= 'a' && c <= 'z')
-                || (c >= 'A' && c <= 'Z')
-                || c == ':' || c == '.' || c == '%'
-                || c == '-' || c == '_' || c == '~';
+                || (c >= '0' && c <= '9')
+                || c == '-' || c == '.' || c == '_' || c == '~';
+    }
+
+    private static boolean isSubDelim(char c) {
+        return c == '!' || c == '$' || c == '&' || c == '\'' || c == '(' || c == ')'
+                || c == '*' || c == '+' || c == ',' || c == ';' || c == '=';
+    }
+
+    private static boolean isValidIpLiteral(String s, int start, int end) {
+        if (start >= end) return false;
+        final char first = s.charAt(start);
+        if (first == 'v' || first == 'V') {
+            int i = start + 1;
+            while (i < end && isHexDigit(s.charAt(i))) i++;
+            if (i == start + 1 || i >= end || s.charAt(i) != '.') return false;
+            i++;
+            if (i >= end) return false;
+            for (; i < end; i++) {
+                final char c = s.charAt(i);
+                if (!(isUnreserved(c) || isSubDelim(c) || c == ':')) return false;
+            }
+            return true;
+        }
+        int addrEnd = end;
+        for (int i = start; i < end; i++) {
+            if (s.charAt(i) == '%') {
+                if (i + 3 >= end || s.charAt(i + 1) != '2' || s.charAt(i + 2) != '5') return false;
+                for (int z = i + 3; z < end; z++) {
+                    if (!isUnreserved(s.charAt(z))) return false;
+                }
+                addrEnd = i;
+                break;
+            }
+        }
+        boolean hasColon = false;
+        for (int i = start; i < addrEnd; i++) {
+            final char c = s.charAt(i);
+            if (c == ':') {
+                hasColon = true;
+            } else if (!(isHexDigit(c) || c == '.')) {
+                return false;
+            }
+        }
+        return hasColon;
     }
 
     private static void validateHttpAuthority(String url, int colon, String schemeLower) {
@@ -153,16 +197,9 @@ public final class UrlValidator {
         }
         if (hostPort.charAt(0) == '[') {
             final int closeBracket = hostPort.indexOf(']');
-            if (closeBracket <= 1) {
+            if (closeBracket <= 1 || !isValidIpLiteral(hostPort, 1, closeBracket)) {
                 throw new WireCodec.DirectException(
-                        WireCodec.ModStatus.INVALID_ARG.code, schemeLower + " URL has invalid IPv6 host");
-            }
-            for (int i = 1; i < closeBracket; i++) {
-                final char c = hostPort.charAt(i);
-                if (c == '[' || !isValidIpv6LiteralChar(c)) {
-                    throw new WireCodec.DirectException(
-                            WireCodec.ModStatus.INVALID_ARG.code, schemeLower + " URL has invalid IPv6 host");
-                }
+                        WireCodec.ModStatus.INVALID_ARG.code, schemeLower + " URL has invalid IP-literal host");
             }
             if (closeBracket + 1 < hostPort.length()) {
                 if (hostPort.charAt(closeBracket + 1) != ':' || !isValidPort(hostPort, closeBracket + 2)) {
