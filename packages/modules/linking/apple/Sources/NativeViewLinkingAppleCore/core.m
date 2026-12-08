@@ -97,14 +97,19 @@ int32_t nv_linking_apple_can_open_url(
   *out_can = 0u;
   size_t start = 0u;
   size_t len = 0u;
-  if (nv_linking_apple_validate_outgoing_url(url, url_len, 0u, 1u, &start, &len, NULL) !=
+  if (nv_linking_apple_validate_outgoing_url(url, url_len, 0u, 0u, &start, &len, NULL) !=
       NV_LINKING_APPLE_URL_OK) {
     return NV_LINKING_APPLE_INVALID_ARG;
+  }
+  if (nv_linking_apple_validate_outgoing_url(url, url_len, 0u, 1u, &start, &len, NULL) !=
+      NV_LINKING_APPLE_URL_OK) {
+    *out_can = 0u;
+    return NV_LINKING_APPLE_OK;
   }
   @try {
     @autoreleasepool {
       NSURL* ns_url = nv_nsurl_from_validated_utf8(url + start, len);
-      if (ns_url == nil) return NV_LINKING_APPLE_OK;
+      if (ns_url == nil) return NV_LINKING_APPLE_INVALID_ARG;
 #if TARGET_OS_OSX
       NSWorkspace* ws = [NSWorkspace sharedWorkspace];
       if (ws == nil) return NV_LINKING_APPLE_OK;

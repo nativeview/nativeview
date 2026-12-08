@@ -536,8 +536,9 @@ void test_qt_direct_cdylib_retained_events_and_teardown() {
           return nv::host::pack_direct::MenuItemDump{
               true, act->text().toStdString(), act->isEnabled(), act->isChecked()};
 #else
-          (void)dm;
-          (void)item_id;
+          if (const auto spec = dm.find_window_item(kSurf.surface_id, item_id); spec.has_value()) {
+            return nv::host::pack_direct::MenuItemDump{true, spec->label, spec->enabled, spec->checked};
+          }
           return {};
 #endif
         });

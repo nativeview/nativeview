@@ -177,34 +177,38 @@ fn every_pack_conformance_runner_runs_the_whole_pack_list() {
 #[test]
 fn every_direct_pack_conformance_runner_runs_the_whole_direct_suite() {
     let idx = repo_index();
-    let runners: &[(&str, &str, &str, &str)] = &[
+    let runners: &[(&str, &str, &str, &str, &str)] = &[
         (
             "skia-shell",
             "hosts/skia-shell/src/window/conformance_tests.rs",
             "run_direct_pack(Host::SkiaShell",
+            "",
             ".assert_complete(Host::SkiaShell)",
         ),
         (
             "macos",
             "hosts/macos-shell/tests/os_modules.mm",
             "nv::host::pack_direct::run(",
-            ".print(\"macos (pack_direct)\")",
+            "\"macos\"",
+            "CHECK(direct_report.print(\"macos (pack_direct)\"))",
         ),
         (
             "gtk",
             "hosts/gtk-shell/tests/direct_modules.cpp",
             "nv::host::pack_direct::run(",
-            ".print(\"gtk (pack_direct)\")",
+            "\"gtk\"",
+            "NV_CHECK(direct_report.print(\"gtk (pack_direct)\"))",
         ),
         (
             "qt",
             "hosts/qt-shell/tests/direct_modules.cpp",
             "nv::host::pack_direct::run(",
-            ".print(\"qt (pack_direct)\")",
+            "\"qt\"",
+            "NV_CHECK(direct_report.print(\"qt (pack_direct)\"))",
         ),
     ];
     let mut problems = Vec::new();
-    for &(host, path, needle, report_needle) in runners {
+    for &(host, path, needle, host_arg, report_needle) in runners {
         let Some(text) = idx.read_text(path) else {
             problems.push(format!("{host}: direct-pack runner `{path}` is missing"));
             continue;
@@ -213,9 +217,15 @@ fn every_direct_pack_conformance_runner_runs_the_whole_direct_suite() {
             problems.push(format!("{host}: `{path}` never calls `{needle}`"));
             continue;
         };
+        let after_call = &text[call_pos + needle.len()..];
+        if !host_arg.is_empty() && !after_call.trim_start().starts_with(host_arg) {
+            problems.push(format!(
+                "{host}: `{path}` does not pass `{host_arg}` as the first argument to `{needle}`"
+            ));
+        }
         if !text[call_pos..].contains(report_needle) {
             problems.push(format!(
-                "{host}: `{path}` ignores the direct-pack report (missing `{report_needle}` after `{needle}`)"
+                "{host}: `{path}` ignores or does not assert the direct-pack report (missing `{report_needle}` after `{needle}`)"
             ));
         }
         for forbidden in ["pack_direct/", "kExpectedMenuInitial", "kExpectedMenuPatched"] {

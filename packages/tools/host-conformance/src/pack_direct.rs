@@ -214,7 +214,7 @@ pub fn direct_pack_vectors() -> DirectPackVectors {
         clipboard_nul: b"abc\0def",
         standard_path_kinds: vec![1, 2, 3, 4, 5, 6],
         linking_valid_url: "https://example.com",
-        linking_invalid_can_open_urls: vec!["", "not a url", "http://", "https://example.com/a\nb"],
+        linking_invalid_can_open_urls: vec!["", "not a url", "mailto:", "https://example.com/a\nb"],
         linking_blocked_open_url: "javascript:alert(1)",
     }
 }
@@ -363,9 +363,9 @@ pub fn run_direct_pack(_host: Host, probe: &mut dyn DirectPackProbe) -> Report {
             }
         }
         match probe.linking_open_url(v.linking_blocked_open_url) {
-            Err(NvModStatus::InvalidArg) => {}
+            Err(NvModStatus::InvalidArg | NvModStatus::PermissionDenied) => {}
             other => report.failures.push(format!(
-                "{case}: open_url({:?}) returned {other:?}, want InvalidArg",
+                "{case}: open_url({:?}) returned {other:?}, want InvalidArg or PermissionDenied",
                 v.linking_blocked_open_url
             )),
         }

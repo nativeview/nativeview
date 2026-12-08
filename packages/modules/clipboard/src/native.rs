@@ -76,9 +76,10 @@ impl NativeClipboard {
 
     /// Creates a [`NativeClipboard`] bound to an isolated named `NSPasteboard` on macOS.
     ///
-    /// The named pasteboard is released automatically on [`Drop`], allowing tests and
-    /// conformance probes to exercise the live Apple clipboard core without mutating the user's
-    /// general pasteboard. Passing an empty string binds the general pasteboard.
+    /// Assumes exclusive ownership of `name`: the named pasteboard is released globally on
+    /// [`Drop`], so callers must supply a unique private name (never a system pasteboard name or
+    /// one shared across distinct `NativeClipboard` instances). Passing an empty string binds the
+    /// general pasteboard without releasing it on drop.
     #[cfg(target_os = "macos")]
     pub fn with_pasteboard_name(name: impl Into<String>) -> Self {
         let name = name.into();

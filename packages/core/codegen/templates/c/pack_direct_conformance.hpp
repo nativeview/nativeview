@@ -7,6 +7,7 @@
 #include <nv/filesystem/FilesystemHybridAbi.generated.h>
 #include <nv/generated/nv_runtime_abi.generated.h>
 #include <nv/host/direct_hybrid.hpp>
+#include <nv/host/utf8.h>
 #include <nv/linking/LinkingHybridAbi.generated.h>
 #include <nv/system_env/SystemEnvHybridAbi.generated.h>
 
@@ -168,12 +169,21 @@ inline Report run(
     const size_t before = report.failures.size();
     const auto* dm = detail::resolve_ops<NvModDesktopMenuHostOps>(
         api, NV_MOD_DESKTOP_MENU_SERVICE_ID, NV_MOD_DESKTOP_MENU_SCHEMA_HASH);
-    if (dm == nullptr || dm->set_app_menu == nullptr || dm->update_item == nullptr) {
+    if (dm == nullptr || dm->capabilities == nullptr || dm->set_app_menu == nullptr ||
+        dm->set_window_menu == nullptr || dm->update_item == nullptr) {
       report.failures.push_back("pack_direct/desktop_menu_structure_and_patch: missing NvModDesktopMenuHostOps");
     } else {
-      const int32_t st_set = dm->set_app_menu(dm->host_ctx, surface, kMenuItemsWire, sizeof(kMenuItemsWire));
+      NvHybridDesktopMenuCapabilities caps{};
+      const int32_t st_caps = dm->capabilities(dm->host_ctx, surface, &caps);
+      const auto set_menu = [&](const uint8_t* ptr, size_t len) -> int32_t {
+        if (st_caps == NV_MOD_OK && !caps.has_app_menu_bar) {
+          return dm->set_window_menu(dm->host_ctx, surface, surface.surface_id, ptr, len);
+        }
+        return dm->set_app_menu(dm->host_ctx, surface, ptr, len);
+      };
+      const int32_t st_set = set_menu(kMenuItemsWire, sizeof(kMenuItemsWire));
       if (st_set != NV_MOD_OK) {
-        report.failures.push_back("pack_direct/desktop_menu_structure_and_patch: set_app_menu failed (" + std::to_string(st_set) + ")");
+        report.failures.push_back("pack_direct/desktop_menu_structure_and_patch: set_menu failed (" + std::to_string(st_set) + ")");
       } else {
         detail::check_menu_dump("initial", kExpectedMenuInitial, inspect_menu_item, report.failures);
         const int32_t st_patch = dm->update_item(dm->host_ctx, surface, kMenuPatchWire, sizeof(kMenuPatchWire));
@@ -184,7 +194,7 @@ inline Report run(
         }
       }
       for (const auto& bad : kInvalidMenuWires) {
-        const int32_t st_bad = dm->set_app_menu(dm->host_ctx, surface, bad.bytes.data(), bad.bytes.size());
+        const int32_t st_bad = set_menu(bad.bytes.data(), bad.bytes.size());
         if (st_bad != NV_MOD_INVALID_ARG) {
           report.failures.push_back(
               std::string("pack_direct/desktop_menu_structure_and_patch: invalid tree '") +
@@ -208,7 +218,14 @@ inline Report run(
         nv::host::BytesSinkCollector sink;
         const int32_t st = cb->read_text(cb->host_ctx, surface, &nv::host::BytesSinkCollector::callback, &sink);
         if (sink.violated()) return {NV_MOD_CODEC, {}};
-        return {st, st == NV_MOD_OK ? sink.take_string() : std::string{}};
+        if (st == NV_MOD_OK) {
+          if (!sink.called() || nv_utf8_valid(sink.bytes().data(), sink.bytes().size()) == 0) {
+            return {NV_MOD_CODEC, {}};
+          }
+          return {st, std::string(reinterpret_cast<const char*>(sink.bytes().data()), sink.bytes().size())};
+        }
+        if (st == NV_MOD_OK_NONE && sink.called()) return {NV_MOD_CODEC, {}};
+        return {st, {}};
       };
       uint8_t has = 1u;
       if (cb->clear(cb->host_ctx, surface) != NV_MOD_OK ||
@@ -218,7 +235,7 @@ inline Report run(
       }
       const std::string utf8_want(reinterpret_cast<const char*>(kClipboardUtf8Bytes), sizeof(kClipboardUtf8Bytes));
       if (cb->write_text(cb->host_ctx, surface, kClipboardUtf8Bytes, sizeof(kClipboardUtf8Bytes)) != NV_MOD_OK ||
-          cb->has_text(cb->host_ctx, surface, &has) != NV_MOD_OK || has == 0u) {
+          cb->has_text(cb->host_ctx, surface, &has) != NV_MOD_OK || has != 1u) {
         report.failures.push_back("pack_direct/clipboard_roundtrip_and_validation: UTF-8 write/has_text failed");
       } else {
         const auto [st, got] = read_opt();
@@ -269,7 +286,8 @@ inline Report run(
         const int32_t st = fs->standard_path(
             fs->host_ctx, surface, static_cast<NvHybridStandardPathKind>(kind),
             &nv::host::BytesSinkCollector::callback, &sink);
-        if (st != NV_MOD_OK || !sink.called() || sink.violated() || sink.bytes().empty()) {
+        if (st != NV_MOD_OK || !sink.called() || sink.violated() || sink.bytes().empty() ||
+            nv_utf8_valid(sink.bytes().data(), sink.bytes().size()) == 0) {
           report.failures.push_back("pack_direct/filesystem_standard_paths: kind " + std::to_string(kind) + " failed");
         }
       }
@@ -285,11 +303,11 @@ inline Report run(
     if (lnk == nullptr || lnk->can_open_url == nullptr || lnk->open_url == nullptr) {
       report.failures.push_back("pack_direct/linking_url_validation: missing NvModLinkingHostOps");
     } else {
-      uint8_t can = 0u;
+      uint8_t can = 2u;
       const int32_t st_ok = lnk->can_open_url(
           lnk->host_ctx, surface,
           reinterpret_cast<const uint8_t*>(kLinkingValidUrl.data()), kLinkingValidUrl.size(), &can);
-      if (st_ok != NV_MOD_OK) {
+      if (st_ok != NV_MOD_OK || can > 1u) {
         report.failures.push_back("pack_direct/linking_url_validation: valid URL failed (" + std::to_string(st_ok) + ")");
       }
       struct RawUrl { const uint8_t* ptr; size_t len; };
@@ -309,7 +327,7 @@ inline Report run(
       const int32_t st_blk = lnk->open_url(
           lnk->host_ctx, surface,
           reinterpret_cast<const uint8_t*>(kLinkingBlockedOpenUrl.data()), kLinkingBlockedOpenUrl.size());
-      if (st_blk != NV_MOD_INVALID_ARG) {
+      if (st_blk != NV_MOD_INVALID_ARG && st_blk != NV_MOD_PERMISSION_DENIED) {
         report.failures.push_back("pack_direct/linking_url_validation: blocked open_url returned " + std::to_string(st_blk));
       }
     }
@@ -336,9 +354,16 @@ inline Report run(
         report.failures.push_back("pack_direct/system_env_snapshots: get_locale failed");
       } else {
         nv::host::WireReader wr(sink.bytes());
-        const std::string_view lang = wr.read_str();
-        if (!wr.ok() || lang.empty()) {
-          report.failures.push_back("pack_direct/system_env_snapshots: empty locale language");
+        const std::string_view tag = wr.read_str();
+        const std::string_view language = wr.read_str();
+        const std::string_view region = wr.read_str();
+        const uint8_t text_dir = wr.read_u8();
+        const uint8_t uses_24h = wr.read_u8();
+        const std::string_view timezone = wr.read_str();
+        (void)region;
+        (void)timezone;
+        if (!wr.require_end() || tag.empty() || language.empty() || text_dir > 1u || uses_24h > 1u) {
+          report.failures.push_back("pack_direct/system_env_snapshots: invalid locale snapshot wire payload");
         }
       }
     }

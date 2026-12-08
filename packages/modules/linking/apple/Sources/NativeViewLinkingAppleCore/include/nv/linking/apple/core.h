@@ -74,10 +74,14 @@ uint8_t nv_linking_apple_validate_outgoing_url(
     size_t* out_len,
     size_t* out_colon);
 
-/* Opens a validated external URL via `NSWorkspace` (macOS) or `UIApplication` (iOS/visionOS). */
+/* Opens a validated external URL via `NSWorkspace` (macOS) or `UIApplication` (iOS/visionOS).
+ * Rejects malformed URLs and blocked schemes (`javascript:`, `file:`, etc.) with
+ * `NV_LINKING_APPLE_INVALID_ARG`. */
 int32_t nv_linking_apple_open_url(const uint8_t* url, size_t url_len);
 
-/* Reports whether the OS has a registered handler for a validated URL (`*out_can = 0` or `1`). */
+/* Reports whether the OS has a registered handler for a validated URL (`*out_can = 0` or `1`).
+ * Rejects malformed URLs with `NV_LINKING_APPLE_INVALID_ARG`; blocked schemes return
+ * `NV_LINKING_APPLE_OK` with `*out_can = 0`. */
 int32_t nv_linking_apple_can_open_url(
     const uint8_t* url,
     size_t url_len,

@@ -223,12 +223,18 @@ impl SkiaDirectPackProbe {
         let menu_backend = Arc::new(nativeview_desktop_menu::MemoryDesktopMenu::new());
 
         #[cfg(target_os = "macos")]
-        let clipboard = nativeview_clipboard::ClipboardService::new(Arc::new(
-            nativeview_clipboard::NativeClipboard::with_pasteboard_name(format!(
-                "io.github.nativeview.skia.pack_direct.{}",
-                std::process::id()
-            )),
-        ));
+        let clipboard = {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static PASTEBOARD_SEQ: AtomicU64 = AtomicU64::new(1);
+            let seq = PASTEBOARD_SEQ.fetch_add(1, Ordering::Relaxed);
+            nativeview_clipboard::ClipboardService::new(Arc::new(
+                nativeview_clipboard::NativeClipboard::with_pasteboard_name(format!(
+                    "io.github.nativeview.skia.pack_direct.{}.{}",
+                    std::process::id(),
+                    seq
+                )),
+            ))
+        };
         #[cfg(not(target_os = "macos"))]
         let clipboard = nativeview_clipboard::ClipboardService::new(Arc::new(
             nativeview_clipboard::MemoryClipboard::new(),

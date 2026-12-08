@@ -69,9 +69,20 @@ fn validate(v: &PackDirectConformanceVectors) -> Result<(), CodegenError> {
             return bad(format!("host `{h}` needs escaping"));
         }
     }
-    for (name, _) in &v.invalid_menu_wires {
+    if v.menu_items_wire.is_empty()
+        || v.menu_patch_wire.is_empty()
+        || v.clipboard_utf8_bytes.is_empty()
+        || v.clipboard_nul_bytes.is_empty()
+        || v.standard_path_kinds.is_empty()
+    {
+        return bad("generated C++ byte arrays must be non-empty".to_owned());
+    }
+    for (name, bytes) in &v.invalid_menu_wires {
         if !plain(name) {
             return bad(format!("invalid menu case `{name}` needs escaping"));
+        }
+        if bytes.is_empty() {
+            return bad(format!("invalid menu case `{name}` wire payload must be non-empty"));
         }
     }
     for item in v.expected_menu_initial.iter().chain(v.expected_menu_patched.iter()) {
