@@ -277,4 +277,14 @@ void main() {
       expect(opaqueCount, greaterThan(500), reason: 'scene ${scene.label} must render pixels at 64x48');
     }
   });
+
+  test('zero and negative stageSize fall back to defaultStageSize matching encodeShowcaseScene', () {
+    const config = CanvasShowcaseConfig(scene: ShowcaseScene.primitives);
+    for (final degenerate in const <Size>[Size.zero, Size(-12, 0), Size(double.nan, double.infinity)]) {
+      final frame = buildCanvasSceneFrame(config, degenerate, cornerRadius: 0.0);
+      final rect = frame.tree.rectOf(2);
+      expect(rect.width, closeTo(CanvasShowcaseConfig.defaultStageSize.width, 0.01));
+      expect(rect.height, closeTo(CanvasShowcaseConfig.defaultStageSize.height, 0.01));
+    }
+  });
 }

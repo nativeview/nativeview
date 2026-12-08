@@ -34,9 +34,14 @@ internal final class SceneState: @unchecked Sendable {
     private var resourceEntries: [UInt32: (kind: UInt64, bytes: [UInt8])] = [:]
     private var frameId: UInt64 = 0
     private var publishedSnapshot: PublishedSnapshot?
-    private var borrowedSnapshots: [PublishedSnapshot] = []
+    private var borrowedSnapshotsByThread: [UInt: [PublishedSnapshot]] = [:]
+    private var activeBorrowCount: Int = 0
     private var retiredSnapshots: [PublishedSnapshot] = []
     private var onSceneReleased: (@Sendable () -> Void)?
+
+    private static func currentThreadKey() -> UInt {
+        UInt(bitPattern: pthread_self())
+    }
 
     internal enum ResourceLookupResult {
         case notBorrowed
@@ -47,7 +52,7 @@ internal final class SceneState: @unchecked Sendable {
     internal var activeBorrowCountForTesting: Int {
         lock.lock()
         defer { lock.unlock() }
-        return borrowedSnapshots.count
+        return activeBorrowCount
     }
 
     internal var retiredSnapshotCountForTesting: Int {
@@ -88,8 +93,8 @@ internal final class SceneState: @unchecked Sendable {
             dirtyResources.append(Self.uniformsResourceId)
         }
 
-        let width = max(1, stageSize.width.isFinite ? stageSize.width : ShaderShowcaseConfig.stageSize.width)
-        let height = max(1, stageSize.height.isFinite ? stageSize.height : ShaderShowcaseConfig.stageSize.height)
+        let width = max(1, (stageSize.width.isFinite && stageSize.width > 0) ? stageSize.width : ShaderShowcaseConfig.stageSize.width)
+        let height = max(1, (stageSize.height.isFinite && stageSize.height > 0) ? stageSize.height : ShaderShowcaseConfig.stageSize.height)
 
         let root = addNode(parent: .null, rect: CGRect(x: 0, y: 0, width: width, height: height))
         editVisual(root) { w in
@@ -139,10 +144,12 @@ internal final class SceneState: @unchecked Sendable {
     func acquireScene() -> NvSceneView {
         let droppedOld: PublishedSnapshot?
         let view: NvSceneView
+        let threadKey = Self.currentThreadKey()
         lock.lock()
         let (snapshot, old) = ensurePublishedLocked()
         droppedOld = old
-        borrowedSnapshots.append(snapshot)
+        borrowedSnapshotsByThread[threadKey, default: []].append(snapshot)
+        activeBorrowCount += 1
         view = snapshot.view
         lock.unlock()
         withExtendedLifetime(droppedOld) {}
@@ -153,13 +160,18 @@ internal final class SceneState: @unchecked Sendable {
         let released: PublishedSnapshot
         let retiredToDrop: [PublishedSnapshot]
         let callback: (@Sendable () -> Void)?
+        let threadKey = Self.currentThreadKey()
         lock.lock()
-        guard !borrowedSnapshots.isEmpty else {
+        guard var threadStack = borrowedSnapshotsByThread.removeValue(forKey: threadKey), !threadStack.isEmpty else {
             lock.unlock()
             return Int32(NV_RUNTIME_INVALID_ARG.rawValue)
         }
-        released = borrowedSnapshots.removeLast()
-        if borrowedSnapshots.isEmpty, !retiredSnapshots.isEmpty {
+        released = threadStack.removeLast()
+        if !threadStack.isEmpty {
+            borrowedSnapshotsByThread[threadKey] = threadStack
+        }
+        activeBorrowCount -= 1
+        if activeBorrowCount == 0, !retiredSnapshots.isEmpty {
             retiredToDrop = retiredSnapshots
             retiredSnapshots.removeAll(keepingCapacity: true)
         } else {
@@ -173,9 +185,10 @@ internal final class SceneState: @unchecked Sendable {
     }
 
     func resourcePayload(id: UInt32) -> ResourceLookupResult {
+        let threadKey = Self.currentThreadKey()
         lock.lock()
         defer { lock.unlock() }
-        guard let active = borrowedSnapshots.last else {
+        guard let active = borrowedSnapshotsByThread[threadKey]?.last else {
             return .notBorrowed
         }
         guard let payload = active.resourcePayload(id: id) else {
@@ -190,7 +203,7 @@ internal final class SceneState: @unchecked Sendable {
         }
         var droppedOld: PublishedSnapshot?
         if let old = publishedSnapshot {
-            if !borrowedSnapshots.isEmpty {
+            if activeBorrowCount > 0 {
                 retiredSnapshots.append(old)
             } else {
                 droppedOld = old
@@ -383,6 +396,7 @@ private final class RuntimeRegistry: @unchecked Sendable {
             guard let state = RuntimeRegistry.shared.state(forSurface: UInt32(UInt(bitPattern: handle))) else {
                 return Int32(NV_RUNTIME_NOT_FOUND.rawValue)
             }
+            guard let out else { return Int32(NV_RUNTIME_INVALID_ARG.rawValue) }
             switch state.resourcePayload(id: id) {
             case .notBorrowed:
                 return Int32(NV_RUNTIME_INVALID_ARG.rawValue)
@@ -390,7 +404,7 @@ private final class RuntimeRegistry: @unchecked Sendable {
                 return Int32(NV_RUNTIME_NOT_FOUND.rawValue)
             case .found(let resKind, let slice):
                 kind?.pointee = resKind
-                out?.pointee = slice
+                out.pointee = slice
                 return 0
             }
         }
@@ -592,6 +606,10 @@ public final class ShaderShowcaseSceneBridge: ObservableObject {
         paintComponent.cachedFrameCount
     }
 
+    internal static var runtimeApiForTesting: NvRuntimeApi {
+        RuntimeRegistry.runtimeApi.pointee
+    }
+
     internal func rawResourcePayloadStatusForTesting(id: UInt32) -> Int32 {
         var kind: UInt64 = 0
         var slice = NvBufferSlice(ptr: nil, len: 0)
@@ -600,6 +618,16 @@ public final class ShaderShowcaseSceneBridge: ObservableObject {
             id,
             &kind,
             &slice
+        )
+    }
+
+    internal func rawResourcePayloadNullOutStatusForTesting(id: UInt32) -> Int32 {
+        var kind: UInt64 = 0
+        return RuntimeRegistry.runtimeApi.pointee.resource_payload(
+            UnsafeMutableRawPointer(bitPattern: max(1, Int(surfaceId))),
+            id,
+            &kind,
+            nil
         )
     }
 }

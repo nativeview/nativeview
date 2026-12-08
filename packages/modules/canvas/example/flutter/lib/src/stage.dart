@@ -105,8 +105,14 @@ CanvasSceneFrame buildCanvasSceneFrameFromBytes(
 }) {
   const schema = Key64(0x1234, 0x5678);
   const resourceId = 1;
-  final width = math.max(1.0, stageSize.width.isFinite ? stageSize.width : CanvasShowcaseConfig.defaultStageSize.width);
-  final height = math.max(1.0, stageSize.height.isFinite ? stageSize.height : CanvasShowcaseConfig.defaultStageSize.height);
+  final width = math.max(
+    1.0,
+    (stageSize.width.isFinite && stageSize.width > 0) ? stageSize.width : CanvasShowcaseConfig.defaultStageSize.width,
+  );
+  final height = math.max(
+    1.0,
+    (stageSize.height.isFinite && stageSize.height > 0) ? stageSize.height : CanvasShowcaseConfig.defaultStageSize.height,
+  );
 
   // Nodes: 0 = null sentinel, 1 = root, 2 = canvas node.
   const cap = 3;

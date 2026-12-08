@@ -341,4 +341,120 @@ final class ShowcaseRenderingTests: XCTestCase {
         }
         XCTAssertEqual(bridge.diagnostics.cachedFrameCount, 1)
     }
+
+    @MainActor
+    func testCrossThreadOverlappingBorrowsIsolatePerThreadSnapshotsAndValidateNullOut() throws {
+        final class ThreadAResult: @unchecked Sendable {
+            var acquireStatus: Int32 = -1
+            var nullOutStatus: Int32 = -1
+            var payloadStatus: Int32 = -1
+            var releaseStatus: Int32 = -1
+            var postReleaseStatus: Int32 = -1
+            var bytes: [UInt8] = []
+        }
+        final class ThreadBResult: @unchecked Sendable {
+            var acquireStatus: Int32 = -1
+            var payloadStatus: Int32 = -1
+            var releaseStatus: Int32 = -1
+            var bytes: [UInt8] = []
+        }
+
+        let cfg1 = ShaderShowcaseConfig(mode: .customPlasma, palette: .oceanic, timeS: 0.25)
+        let cfg2 = ShaderShowcaseConfig(mode: .customPlasma, palette: .sunset, timeS: 1.5)
+        let bytes1 = cfg1.encodedUniformBytes()
+        let bytes2 = cfg2.encodedUniformBytes()
+        XCTAssertNotEqual(bytes1, bytes2)
+
+        let bridge = try ShaderShowcaseSceneBridge(initialConfig: cfg1)
+        XCTAssertEqual(
+            bridge.rawResourcePayloadNullOutStatusForTesting(id: SceneState.uniformsResourceId),
+            Int32(NV_RUNTIME_INVALID_ARG.rawValue)
+        )
+
+        let api = ShaderShowcaseSceneBridge.runtimeApiForTesting
+        let handleBits = UInt(max(1, Int(bridge.surfaceId)))
+        let resId = SceneState.uniformsResourceId
+        let aAcquired = DispatchSemaphore(value: 0)
+        let bAcquired = DispatchSemaphore(value: 0)
+        let aReleased = DispatchSemaphore(value: 0)
+        let bDone = DispatchSemaphore(value: 0)
+        let resA = ThreadAResult()
+        let resB = ThreadBResult()
+
+        let threadA = Thread {
+            let handle = UnsafeMutableRawPointer(bitPattern: handleBits)
+            var view = NvSceneView()
+            resA.acquireStatus = api.scene_acquire(handle, &view)
+            aAcquired.signal()
+            bAcquired.wait()
+
+            var kind: UInt64 = 0
+            resA.nullOutStatus = api.resource_payload(handle, resId, &kind, nil)
+
+            var slice = NvBufferSlice(ptr: nil, len: 0)
+            resA.payloadStatus = api.resource_payload(handle, resId, &kind, &slice)
+            if let ptr = slice.ptr {
+                resA.bytes = Array(UnsafeBufferPointer(start: ptr, count: slice.len))
+            }
+            resA.releaseStatus = api.scene_release(handle)
+            resA.postReleaseStatus = api.resource_payload(handle, resId, &kind, &slice)
+            aReleased.signal()
+        }
+        threadA.start()
+
+        aAcquired.wait()
+        XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 1)
+
+        bridge.state.rebuild(config: cfg2, stageSize: CGSize(width: 240, height: 140))
+
+        let threadB = Thread {
+            let handle = UnsafeMutableRawPointer(bitPattern: handleBits)
+            var view = NvSceneView()
+            resB.acquireStatus = api.scene_acquire(handle, &view)
+            bAcquired.signal()
+            aReleased.wait()
+
+            var kind: UInt64 = 0
+            var slice = NvBufferSlice(ptr: nil, len: 0)
+            resB.payloadStatus = api.resource_payload(handle, resId, &kind, &slice)
+            if let ptr = slice.ptr {
+                resB.bytes = Array(UnsafeBufferPointer(start: ptr, count: slice.len))
+            }
+            resB.releaseStatus = api.scene_release(handle)
+            bDone.signal()
+        }
+        threadB.start()
+        bDone.wait()
+
+        XCTAssertEqual(resA.acquireStatus, 0)
+        XCTAssertEqual(resA.nullOutStatus, Int32(NV_RUNTIME_INVALID_ARG.rawValue))
+        XCTAssertEqual(resA.payloadStatus, 0)
+        XCTAssertEqual(resA.bytes, bytes1, "Thread A must read its own S1 uniforms while Thread B holds S2")
+        XCTAssertEqual(resA.releaseStatus, 0)
+        XCTAssertEqual(resA.postReleaseStatus, Int32(NV_RUNTIME_INVALID_ARG.rawValue))
+        XCTAssertEqual(resB.acquireStatus, 0)
+        XCTAssertEqual(resB.payloadStatus, 0)
+        XCTAssertEqual(resB.bytes, bytes2, "Thread B must read its own S2 uniforms after Thread A releases first")
+        XCTAssertEqual(resB.releaseStatus, 0)
+        XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 0)
+        XCTAssertEqual(bridge.state.retiredSnapshotCountForTesting, 0)
+    }
+
+    @MainActor
+    func testZeroAndNegativeStageSizeFallBackToDefaultStageSize() throws {
+        let bridge = try ShaderShowcaseSceneBridge()
+        bridge.state.rebuild(config: ShaderShowcaseConfig(), stageSize: .zero)
+        try bridge.controller.session.withScene { scene in
+            let rect = try XCTUnwrap(scene.rect(2))
+            XCTAssertEqual(rect.width, Float(ShaderShowcaseConfig.stageSize.width), accuracy: 0.01)
+            XCTAssertEqual(rect.height, Float(ShaderShowcaseConfig.stageSize.height), accuracy: 0.01)
+        }
+
+        bridge.state.rebuild(config: ShaderShowcaseConfig(), stageSize: CGSize(width: -8, height: 0))
+        try bridge.controller.session.withScene { scene in
+            let rect = try XCTUnwrap(scene.rect(2))
+            XCTAssertEqual(rect.width, Float(ShaderShowcaseConfig.stageSize.width), accuracy: 0.01)
+            XCTAssertEqual(rect.height, Float(ShaderShowcaseConfig.stageSize.height), accuracy: 0.01)
+        }
+    }
 }

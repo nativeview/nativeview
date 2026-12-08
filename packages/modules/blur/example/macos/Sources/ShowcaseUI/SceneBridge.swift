@@ -8,31 +8,6 @@ import NativeViewSwiftUI
 
 private func showcaseNoAppInterface(_ id: UInt32) -> UnsafeRawPointer? { nil }
 
-/// Immutable published `NvSceneView` snapshot owning all pinned slab allocations and
-/// `SceneFactsTable` storage until every overlapping `scene_acquire` borrow releases.
-private final class PublishedBlurSnapshot: @unchecked Sendable {
-    let view: NvSceneView
-    let frameId: UInt64
-    private let facts: SceneFactsTable<NvSceneFact>
-    private let pinned: [UnsafeMutableRawPointer]
-
-    init(
-        view: NvSceneView,
-        frameId: UInt64,
-        facts: SceneFactsTable<NvSceneFact>,
-        pinned: [UnsafeMutableRawPointer]
-    ) {
-        self.view = view
-        self.frameId = frameId
-        self.facts = facts
-        self.pinned = pinned
-    }
-
-    deinit {
-        for ptr in pinned { ptr.deallocate() }
-    }
-}
-
 /// Per-instance in-memory scene state backing `NvSceneCanvasView` + `NvBlurOverlayComponent`
 /// without requiring an external `libnv_runtime` dynamic library.
 private final class SceneState: @unchecked Sendable {
@@ -537,7 +512,10 @@ private final class RuntimeRegistry: @unchecked Sendable {
         a.snapshot_state = { _, _ in 0 }
         a.restore_state = { _, _ in 0 }
         a.set_paragraph_measurer = { _, _, _, _ in 0 }
-        a.resource_payload = { _, _, _, _ in Int32(NV_RUNTIME_NOT_FOUND.rawValue) }
+        a.resource_payload = { handle, _, _, out in
+            guard handle != nil, out != nil else { return Int32(NV_RUNTIME_INVALID_ARG.rawValue) }
+            return Int32(NV_RUNTIME_NOT_FOUND.rawValue)
+        }
         a.load_app_module = { _, _, _ in 0 }
         a.save_state_file = { _, _, _ in Int32(NV_RUNTIME_NOT_FOUND.rawValue) }
         a.restore_state_file = { _, _, _ in Int32(NV_RUNTIME_NOT_FOUND.rawValue) }
