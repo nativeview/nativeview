@@ -1,6 +1,6 @@
 # `nativeview-clipboard` Standalone Showcase Examples
 
-Interactive cross-platform showcases exercising `nativeview-clipboard` across Desktop Skia, Web WASM, macOS SwiftUI, and Flutter:
+Interactive cross-platform showcases exercising `nativeview-clipboard` across Desktop Skia, Web WASM, macOS SwiftUI, Android, and Flutter:
 
 - Writing, reading, and clearing UTF-8 plain text (preset snippets, custom input, and `has_text` / `hasText`),
 - Writing and reading multi-format rich payloads (plain text, HTML, and RTF) and probing format presence (`ClipboardFormat`),
@@ -51,6 +51,20 @@ Standalone SwiftPM showcase in `packages/modules/clipboard/example/macos/` depen
 swift run --package-path packages/modules/clipboard/example/macos ClipboardShowcaseApp
 swift build --package-path packages/modules/clipboard/example/macos -Xswiftc -warnings-as-errors
 swift test --package-path packages/modules/clipboard/example/macos -Xswiftc -warnings-as-errors
+```
+
+## Android (`android/`)
+
+Standalone Android application (`packages/modules/clipboard/example/android/`) wired directly to `AndroidClipboardHost` (`ClipboardManager`) and the generated `NvClipboardPolicy` limits, with a zero-AndroidX `ShowcaseFileProvider` (`content://`) for PNG staging. Exercises plain text write/read/clear, rich text (plain + HTML), PNG image write/read, file URI lists, `hasText` / `hasFormat` probes across all 5 `ClipboardFormat` variants, and contract validation rejection probes.
+
+```bash
+# Run Robolectric unit tests and assemble the debug APK
+./scripts/test-android.sh \
+  :nativeview-clipboard-example-android:testDebugUnitTest \
+  :nativeview-clipboard-example-android:assembleDebug
+
+# Install on a connected device or emulator
+adb install -r packages/modules/clipboard/example/android/build/outputs/apk/debug/nativeview-clipboard-example-android-debug.apk
 ```
 
 ## Flutter

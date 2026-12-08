@@ -1,6 +1,6 @@
 # `nativeview-haptics` Standalone Showcase Examples
 
-Interactive cross-platform showcases exercising `nativeview-haptics` across Skia desktop (`MemoryHaptics` Direct-FFI preview; OS `NativeHaptics` is supplied by host shells such as `hosts/skia-shell`), Web (`WebHaptics` PWM `navigator.vibrate` + `HapticWebSystem` iOS Safari switch overlay), Apple macOS SwiftUI (`NativeViewHapticsApple` / `AppleHapticsHost`), and Flutter (`nativeview_haptics_dart` / `DartHapticsHost` + Flutter `HapticFeedback`).
+Interactive cross-platform showcases exercising `nativeview-haptics` across Skia desktop (`MemoryHaptics` Direct-FFI preview; OS `NativeHaptics` is supplied by host shells such as `hosts/skia-shell`), Web (`WebHaptics` PWM `navigator.vibrate` + `HapticWebSystem` iOS Safari switch overlay), Apple macOS SwiftUI (`NativeViewHapticsApple` / `AppleHapticsHost`), Android (`nativeview-haptics-android` / `AndroidHapticsHost`), and Flutter (`nativeview_haptics_dart` / `DartHapticsHost` + Flutter `HapticFeedback`).
 
 ## Desktop Skia Window (Pure-Spec Direct-FFI Preview)
 
@@ -60,6 +60,22 @@ swift run --package-path packages/modules/haptics/example/macos
 
 # Run dispatch & host tests
 swift test --package-path packages/modules/haptics/example/macos -Xswiftc -warnings-as-errors
+```
+
+## Android Showcase (`android/`)
+
+Standalone Android application (`packages/modules/haptics/example/android/`) wired directly to `AndroidHapticsHost` (`View.performHapticFeedback` / `Vibrator`), covering all 5 `ImpactStyle` values, all 3 `NotificationHaptic` values, `selection`, declarative interactions (`tap`, `pressDown`, `toggleOn`, `toggleOff`, `longPress`, `snap`), `prepare` across all 12 `HapticStyle` values, mute and auto-prepare toggles, and a live trigger log.
+
+Run `cargo xtask codegen abi` first on a fresh checkout so the generated Kotlin bindings exist:
+
+```bash
+# Run Robolectric unit tests and assemble the debug APK
+./scripts/test-android.sh \
+  :nativeview-haptics-example-android:testDebugUnitTest \
+  :nativeview-haptics-example-android:assembleDebug
+
+# Install on a connected device or emulator
+adb install -r packages/modules/haptics/example/android/build/outputs/apk/debug/nativeview-haptics-example-android-debug.apk
 ```
 
 ## Flutter Showcase (`flutter/`)

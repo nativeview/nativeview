@@ -7,6 +7,7 @@
 
 pluginManagement {
     plugins {
+        id("com.android.application") version "8.8.2"
         id("com.android.library") version "8.8.2"
         id("org.jetbrains.kotlin.android") version "2.1.10"
         id("org.jetbrains.kotlin.plugin.compose") version "2.1.10"
@@ -61,6 +62,7 @@ val testProjects = linkedMapOf(
     "nativeview-checkbox-android" to "packages/modules/checkbox/android",
     "nativeview-checkbox-compose" to "packages/modules/checkbox/compose",
     "nativeview-clipboard-android" to "packages/modules/clipboard/android",
+    "nativeview-clipboard-example-android" to "packages/modules/clipboard/example/android",
     "nativeview-clipboard-flutter-android" to "packages/modules/clipboard/flutter/android",
     "nativeview-date-picker-android" to "packages/modules/date-picker/android",
     "nativeview-date-picker-compose" to "packages/modules/date-picker/compose",
@@ -71,6 +73,7 @@ val testProjects = linkedMapOf(
     "nativeview-gauge-compose" to "packages/modules/gauge/compose",
     "nativeview-haptics-android" to "packages/modules/haptics/android",
     "nativeview-haptics-compose" to "packages/modules/haptics/compose",
+    "nativeview-haptics-example-android" to "packages/modules/haptics/example/android",
     "nativeview-image-android" to "packages/modules/image/android",
     "nativeview-image-compose" to "packages/modules/image/compose",
     "nativeview-linking-android" to "packages/modules/linking/android",
