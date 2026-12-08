@@ -1,6 +1,6 @@
 # `nativeview-clipboard` Standalone Showcase Examples
 
-Interactive cross-platform showcases exercising `nativeview-clipboard` across Desktop Skia, Web WASM, macOS SwiftUI, Android, and Flutter:
+Interactive cross-platform showcases exercising `nativeview-clipboard` across Desktop Skia, Web WASM, macOS SwiftUI, Android, Flutter, Qt 6 Widgets, and GTK4:
 
 - Writing, reading, and clearing UTF-8 plain text (preset snippets, custom input, and `has_text` / `hasText`),
 - Writing and reading multi-format rich payloads (plain text, HTML, and RTF) and probing format presence (`ClipboardFormat`),
@@ -65,6 +65,30 @@ Standalone Android application (`packages/modules/clipboard/example/android/`) w
 
 # Install on a connected device or emulator
 adb install -r packages/modules/clipboard/example/android/build/outputs/apk/debug/nativeview-clipboard-example-android-debug.apk
+```
+
+## Qt 6 Widgets (`qt/`)
+
+Standalone CMake C++20 Qt 6 Widgets showcase (`packages/modules/clipboard/example/qt/`) wired directly to `nv::clipboard_qt::QtClipboardHost` (`QClipboard`, `QMimeData`) and generated `NvClipboardPolicy` caps, sharing sample payloads and probes with `gtk/` via `presets.hpp`:
+
+```bash
+cmake -S packages/modules/clipboard/example/qt -B packages/modules/clipboard/example/qt/build
+cmake --build packages/modules/clipboard/example/qt/build
+QT_QPA_PLATFORM=offscreen ctest --test-dir packages/modules/clipboard/example/qt/build --output-on-failure
+packages/modules/clipboard/example/qt/build/clipboard_qt_showcase
+```
+
+On macOS with Homebrew Qt 6, pass `-DCMAKE_PREFIX_PATH=/opt/homebrew/opt/qt` during configure.
+
+## GTK4 (`gtk/`)
+
+Standalone CMake C++20 GTK4 showcase (`packages/modules/clipboard/example/gtk/`) wired directly to `nv::clipboard_gtk::GtkClipboardHost` (`GdkClipboard`) and generated `NvClipboardPolicy` caps:
+
+```bash
+cmake -S packages/modules/clipboard/example/gtk -B packages/modules/clipboard/example/gtk/build
+cmake --build packages/modules/clipboard/example/gtk/build
+ctest --test-dir packages/modules/clipboard/example/gtk/build --output-on-failure
+packages/modules/clipboard/example/gtk/build/clipboard_gtk_showcase
 ```
 
 ## Flutter
