@@ -306,6 +306,10 @@ final class EventRingTest {
         c.that(SceneSemantics.pagingSnapAxis(90f, 300f, 900f) == 0f, "pagingSnapAxis rounds down to page 0");
         c.that(SceneSemantics.pagingSnapAxis(310f, 200f, 500f) == 300f, "pagingSnapAxis clamps to max scroll");
         c.that(SceneSemantics.pagingSnapAxis(Float.NaN, 200f, 500f) == 0f, "pagingSnapAxis handles NaN");
+        c.that(SceneSemantics.pagingSnapAxis(50f, 1e-5f, 1000f) == 50f, "pagingSnapAxis guards sub-epsilon viewport");
+        final float huge = SceneSemantics.pagingSnapAxis(1e7f, 1e-3f, 2e7f);
+        c.that(Float.isFinite(huge) && huge >= 0f && huge <= 2e7f, "pagingSnapAxis avoids int overflow on tiny viewport");
+        c.that(Math.abs(huge - 1e7f) <= 1.0f, "pagingSnapAxis preserves large offset without int wrap");
     }
 
     static void androidKeys(Check c) {

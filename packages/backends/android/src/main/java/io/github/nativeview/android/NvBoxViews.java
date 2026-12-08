@@ -66,6 +66,7 @@ final class NvBoxViews {
         private final View host;
         private Runnable onSettled;
         private boolean dragging;
+        private boolean movedSinceDown;
         private boolean pending;
         private int lastX;
         private int lastY;
@@ -87,21 +88,25 @@ final class NvBoxViews {
         void setListener(Runnable listener) { onSettled = listener; }
         void onTouchEvent(MotionEvent ev) {
             final int action = ev.getActionMasked();
-            if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE) {
+            if (action == MotionEvent.ACTION_DOWN) {
+                dragging = true; movedSinceDown = false; pending = false; MAIN.removeCallbacks(check);
+            } else if (action == MotionEvent.ACTION_MOVE) {
                 dragging = true; pending = false; MAIN.removeCallbacks(check);
             } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                dragging = false; pending = true;
+                dragging = false;
+                if (!movedSinceDown) { pending = false; MAIN.removeCallbacks(check); return; }
+                movedSinceDown = false; pending = true;
                 lastX = host.getScrollX(); lastY = host.getScrollY();
                 MAIN.removeCallbacks(check); MAIN.postDelayed(check, SETTLE_DELAY_MS);
             }
         }
         void onUserScrollChanged() {
-            if (!dragging && pending) {
-                lastX = host.getScrollX(); lastY = host.getScrollY();
-                MAIN.removeCallbacks(check); MAIN.postDelayed(check, SETTLE_DELAY_MS);
-            }
+            if (dragging) { movedSinceDown = true; return; }
+            pending = true;
+            lastX = host.getScrollX(); lastY = host.getScrollY();
+            MAIN.removeCallbacks(check); MAIN.postDelayed(check, SETTLE_DELAY_MS);
         }
-        void cancel() { dragging = false; pending = false; MAIN.removeCallbacks(check); }
+        void cancel() { dragging = false; movedSinceDown = false; pending = false; MAIN.removeCallbacks(check); }
     }
 
     static void cancelScrollSettle(View view) {

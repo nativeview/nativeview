@@ -373,6 +373,71 @@ class NvSurfaceComposeTest {
     }
 
     @Test
+    fun scrollPagingProgrammaticCancelAndAncestorDeltaDisable() {
+        val s = TestScene()
+            .node(10, 1, 0f, 0f, 200f, 200f)
+            .node(2, 10, 0f, 0f, 200f, 200f)
+            .node(3, 2, 0f, 0f, 200f, 600f)
+        val sc = s.table(NvTables.Scroll.KEY, NvTables.Scroll.WORDS)
+        val inter = s.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
+        s.set(sc, 2, NvTables.Scroll.AXES, NvTables.Values.ScrollAxes.VERTICAL)
+        s.set(sc, 2, NvTables.Scroll.PAGING, 1)
+        s.setEvents(sc, 2, NvTables.Scroll.EVENTS_WORD,
+            NvTables.Values.ScrollEventSet.SCROLL or NvTables.Values.ScrollEventSet.SNAP)
+        s.set(inter, 10, NvTables.Interaction.DISABLED, 0)
+        s.set(s.table(NvTables.DebugId.KEY, NvTables.DebugId.WORDS), 3, NvTables.DebugId.TEST_ID, "anc-content")
+        val host = FakeRuntimeHost(s)
+        val controller = NvSurfaceController(host)
+        controller.start(NvSource.App("/libnv_app.so"))
+        compose.setContent { NvSurface(controller, Modifier.size(200.dp, 200.dp)) }
+        compose.waitForIdle()
+
+        // 1. Incremental delta frame disabling ONLY ancestor (10) blocks scroll/snap on clean descendant (2).
+        s.set(inter, 10, NvTables.Interaction.DISABLED, 1)
+        s.dirty = intArrayOf(10)
+        compose.runOnIdle { controller.render() }
+        compose.waitForIdle()
+        host.rings.clear()
+        compose.onNodeWithTag("anc-content").performTouchInput { swipeUp() }
+        compose.waitForIdle()
+        assertTrue("ancestor delta disable suppresses snap",
+            host.rings.none { it.isEvent(NvAbi.TABLE_SCROLL, NvAbi.SCROLL_EVENT_SNAP) })
+
+        // 2. Incremental delta frame re-enabling ONLY ancestor (10) restores snapping on clean descendant (2).
+        s.set(inter, 10, NvTables.Interaction.DISABLED, 0)
+        s.dirty = intArrayOf(10)
+        compose.runOnIdle { controller.render() }
+        compose.waitForIdle()
+        host.rings.clear()
+        compose.onNodeWithTag("anc-content").performTouchInput { swipeUp() }
+        compose.waitForIdle()
+        assertEquals("re-enabled ancestor restores snap", 1,
+            host.rings.count { it.isEvent(NvAbi.TABLE_SCROLL, NvAbi.SCROLL_EVENT_SNAP) })
+
+        // 3. Programmatic `requested_scroll_seq` seek arriving during settle suppresses snap and preserves offset.
+        host.rings.clear()
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.onNodeWithTag("anc-content").performTouchInput {
+                down(center)
+                moveBy(Offset(0f, -60f), delayMillis = 16L)
+                up()
+            }
+            compose.mainClock.advanceTimeByFrame()
+            s.scroll(2, 0f, 140f)
+            s.set(sc, 2, NvTables.Scroll.REQUESTED_SCROLL_SEQ, 1)
+            s.dirty = intArrayOf(2)
+            compose.runOnUiThread { controller.render() }
+            repeat(6) { compose.mainClock.advanceTimeByFrame() }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        compose.waitForIdle()
+        assertTrue("programmatic seek during settle emits zero snap events",
+            host.rings.none { it.isEvent(NvAbi.TABLE_SCROLL, NvAbi.SCROLL_EVENT_SNAP) })
+    }
+
+    @Test
     fun aClippingContainerStillFollowsItsRuntimeScrollOffset() {
         // ScrollAxes.NONE container(3) at runtime offset (10, 30) over a 400x400 row(4).
         val s = TestScene().node(2, 1, 0f, 0f, 300f, 400f).node(3, 2, 0f, 0f, 200f, 200f).node(4, 3, 0f, 0f, 400f, 400f)

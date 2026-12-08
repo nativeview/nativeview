@@ -347,15 +347,14 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
 
   NvCanvasController get controller => _controller;
   set controller(NvCanvasController value) {
-    if (identical(value, _controller)) {
-      return;
-    }
+    if (identical(value, _controller)) return;
     if (attached) {
       _controller.removeListener(_onFrame);
       value.addListener(_onFrame);
     }
     _arena.cancelAll();
     _panZoom.clear();
+    NvScrollPagingCoordinator.of(_controller)?.cancelPending();
     _controller = value;
     _reportGestureSettings();
     markNeedsLayout();

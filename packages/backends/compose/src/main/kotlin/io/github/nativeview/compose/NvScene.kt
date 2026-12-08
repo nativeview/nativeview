@@ -113,6 +113,7 @@ data class NvNode(
     val box: NvBox,
     val semantics: NvSemantics,
     val pressable: Boolean,
+    val ownDisabled: Boolean = false,
     val pointerEventsNone: Boolean = false,
     val children: List<Int>,
     val text: String = "",
@@ -169,6 +170,9 @@ class NvSceneState {
         private set
 
     var rootBox: NvBox by mutableStateOf(NvBox())
+        private set
+
+    var rootDisabled: Boolean by mutableStateOf(false)
         private set
 
     var rootChildren: List<Int> by mutableStateOf(emptyList())
@@ -237,11 +241,13 @@ class NvSceneState {
         slots.clear()
         users.clear()
         scrolled = emptySet()
+        rootDisabled = false
         setOverlays(emptyList(), slab = null, topmostModal = 0, closeTarget = 0, hasBackHandler = false)
     }
 
-    internal fun setRoot(box: NvBox, children: List<Int>) {
+    internal fun setRoot(box: NvBox, children: List<Int>, disabled: Boolean = false) {
         rootBox = box
+        rootDisabled = disabled
         rootChildren = children
     }
 

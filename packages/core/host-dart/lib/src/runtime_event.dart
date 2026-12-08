@@ -224,7 +224,7 @@ final class RuntimeEvent {
         );
 
   /// Scroll position report ([x], [y] = offset; [contentWidth] / [contentHeight] = extent).
-  const RuntimeEvent.scroll(
+  RuntimeEvent.scroll(
     int nodeId,
     double x,
     double y,
@@ -235,7 +235,7 @@ final class RuntimeEvent {
     Key64? timestamp,
   }) : this(
           table: nvTableScroll,
-          event: 0, // NvScrollEvent.scroll
+          event: NvScrollEvent.scroll.code,
           surfaceId: surfaceId,
           nodeId: nodeId,
           x: x,
@@ -247,7 +247,7 @@ final class RuntimeEvent {
         );
 
   /// Scroll container settled onto a scroll-snap target ([x], [y] = offset; [contentWidth] / [contentHeight] = extent).
-  const RuntimeEvent.scrollSnap(
+  RuntimeEvent.scrollSnap(
     int nodeId,
     double x,
     double y,
@@ -258,7 +258,7 @@ final class RuntimeEvent {
     Key64? timestamp,
   }) : this(
           table: nvTableScroll,
-          event: 1, // NvScrollEvent.snap
+          event: NvScrollEvent.snap.code,
           surfaceId: surfaceId,
           nodeId: nodeId,
           x: x,

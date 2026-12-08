@@ -322,6 +322,93 @@ class NvSceneRendererTest : RendererTestBase() {
     }
 
     @Test
+    fun scrollPagingTapProgrammaticCancelAndAncestorDeltaDisable() {
+        fun buildNestedScene(
+            frame: Long,
+            ancestorDisabled: Boolean,
+            scrollX: Float? = null,
+            reqSeq: Int = 0,
+            dirty: IntArray? = null,
+        ): TestScene {
+            val s = TestScene(frameId = frame)
+                .node(10, 1, 0f, 0f, 300f, 100f)
+                .node(2, 10, 0f, 0f, 300f, 100f)
+                .node(3, 2, 0f, 0f, 900f, 100f)
+            val sc = s.table(NvTables.Scroll.KEY, NvTables.Scroll.WORDS)
+            s.set(sc, 2, NvTables.Scroll.AXES, NvTables.Values.ScrollAxes.HORIZONTAL)
+            s.set(sc, 2, NvTables.Scroll.PAGING, 1)
+            if (reqSeq != 0) s.set(sc, 2, NvTables.Scroll.REQUESTED_SCROLL_SEQ, reqSeq)
+            s.setEvents(sc, 2, NvTables.Scroll.EVENTS_WORD,
+                NvTables.Values.ScrollEventSet.SCROLL or NvTables.Values.ScrollEventSet.SNAP)
+            val inter = s.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
+            s.set(inter, 10, NvTables.Interaction.DISABLED, if (ancestorDisabled) 1 else 0)
+            if (scrollX != null) s.scroll(2, scrollX, 0f)
+            if (dirty != null) s.dirty = dirty
+            return s
+        }
+        fun touch(sv: HorizontalScrollView, action: Int) {
+            val ev = MotionEvent.obtain(0L, 10L, action, 150f, 50f, 0)
+            sv.onTouchEvent(ev)
+            ev.recycle()
+        }
+        fun snaps() = host.rings.filter { it.isEvent(NvAbi.TABLE_SCROLL, NvAbi.SCROLL_EVENT_SNAP) }
+
+        val s1 = buildNestedScene(1L, ancestorDisabled = false, scrollX = 180f)
+        apply(s1)
+        val sv = view(s1, 2) as HorizontalScrollView
+        layout(sv, 300, 100)
+        assertEquals(180, sv.scrollX)
+
+        // 1. Plain tap (`ACTION_DOWN` + `ACTION_UP` with zero scroll movement) does NOT snap or emit.
+        host.rings.clear()
+        touch(sv, MotionEvent.ACTION_DOWN)
+        touch(sv, MotionEvent.ACTION_UP)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper(100L, java.util.concurrent.TimeUnit.MILLISECONDS)
+        assertEquals(180, sv.scrollX)
+        assertTrue("plain tap must emit zero snap events", snaps().isEmpty())
+
+        // 2. Programmatic offset change cancels an armed settle timer.
+        host.rings.clear()
+        touch(sv, MotionEvent.ACTION_DOWN)
+        sv.scrollTo(210, 0)
+        touch(sv, MotionEvent.ACTION_UP)
+        apply(buildNestedScene(2L, ancestorDisabled = false, scrollX = 450f, dirty = intArrayOf(2)))
+        org.robolectric.shadows.ShadowLooper.idleMainLooper(100L, java.util.concurrent.TimeUnit.MILLISECONDS)
+        assertEquals(450, sv.scrollX)
+        assertTrue("programmatic scroll cancels settle", snaps().isEmpty())
+
+        // 3. Programmatic same-offset `requested_scroll_seq` cancels an armed settle timer.
+        host.rings.clear()
+        touch(sv, MotionEvent.ACTION_DOWN)
+        sv.scrollTo(180, 0)
+        touch(sv, MotionEvent.ACTION_UP)
+        apply(buildNestedScene(3L, ancestorDisabled = false, scrollX = 180f, reqSeq = 1, dirty = intArrayOf(2)))
+        org.robolectric.shadows.ShadowLooper.idleMainLooper(100L, java.util.concurrent.TimeUnit.MILLISECONDS)
+        assertEquals(180, sv.scrollX)
+        assertTrue("same-offset requested_scroll_seq cancels settle", snaps().isEmpty())
+
+        // 4. Incremental delta frame disabling ONLY ancestor (10) suppresses snap on clean descendant (2).
+        apply(buildNestedScene(4L, ancestorDisabled = true, scrollX = 180f, reqSeq = 1, dirty = intArrayOf(10)))
+        host.rings.clear()
+        touch(sv, MotionEvent.ACTION_DOWN)
+        sv.scrollTo(200, 0)
+        touch(sv, MotionEvent.ACTION_UP)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper(100L, java.util.concurrent.TimeUnit.MILLISECONDS)
+        assertEquals(200, sv.scrollX)
+        assertTrue("ancestor delta disable suppresses snap", snaps().isEmpty())
+
+        // 5. Incremental delta frame re-enabling ONLY ancestor (10) restores snapping on clean descendant (2).
+        apply(buildNestedScene(5L, ancestorDisabled = false, scrollX = 200f, reqSeq = 1, dirty = intArrayOf(10)))
+        host.rings.clear()
+        touch(sv, MotionEvent.ACTION_DOWN)
+        sv.scrollTo(180, 0)
+        touch(sv, MotionEvent.ACTION_UP)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper(100L, java.util.concurrent.TimeUnit.MILLISECONDS)
+        assertEquals(300, sv.scrollX)
+        assertEquals(1, snaps().size)
+    }
+
+    @Test
     fun losingItsAccessibilityRowClearsSelection() {
         val s = scene(1)
         s.set(s.table(NvTables.Accessibility.KEY, NvTables.Accessibility.WORDS), 5, NvTables.Accessibility.SELECTED, NvTables.Values.AriaTriState.TRUE)

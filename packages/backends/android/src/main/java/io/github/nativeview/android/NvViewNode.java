@@ -24,7 +24,7 @@ final class NvViewNode {
     boolean scrollPending;
     boolean scrollPaging;
     boolean wantsScrollSnap;
-    boolean scrollDisabled;
+    int lastRequestedSeq;
     final NvViewStyle.ViewState style = new NvViewStyle.ViewState();
     /** Renderer pass that last synced this node / sized its scroll content. */
     int boundPass;

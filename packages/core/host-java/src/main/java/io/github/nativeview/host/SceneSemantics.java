@@ -282,13 +282,13 @@ public final class SceneSemantics {
 
     /** Nearest viewport-multiple paging snap offset along one axis, clamped to {@code [0, max(0, content - viewport)]}. */
     public static float pagingSnapAxis(float offset, float viewport, float content) {
-        if (!Float.isFinite(offset) || !Float.isFinite(viewport) || !Float.isFinite(content) || !(viewport > 0f)) {
+        if (!Float.isFinite(offset) || !Float.isFinite(viewport) || !Float.isFinite(content) || !(viewport > 1e-4f)) {
             return Float.isFinite(offset) && offset > 0f ? offset : 0f;
         }
         final float maxScroll = Math.max(0f, content - viewport);
         if (maxScroll <= 0.5f) return 0f;
         final float clamped = Math.max(0f, Math.min(offset, maxScroll));
-        final float snapped = Math.round(clamped / viewport) * viewport;
+        final float snapped = (float) (Math.floor((double) clamped / viewport + 0.5) * viewport);
         return Math.max(0f, Math.min(snapped, maxScroll));
     }
 

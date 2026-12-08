@@ -290,8 +290,10 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
      * instead; either way the scroll it causes is not user input.
      */
     private void scrollTo(NvViewNode n, float x, float y) {
+        final boolean changed = NvViewStyle.scrollPositionDiffers(n, x, y, density);
         n.scrollX = x;
         n.scrollY = y;
+        if (changed) NvBoxViews.cancelScrollSettle(n.view);
         final View outer = n.view;
         if (outer.isLaidOut() && !outer.isLayoutRequested()) {
             showScroll(n);
@@ -474,7 +476,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     }
 
     private void onUserScrollSettled(NvViewNode n, View across, View down, FrameHost surface) {
-        if (reconciling || nodes.get(n.id) != n || !n.scrollPaging || n.scrollDisabled || isSubtreeDisabled(n.view)) return;
+        if (reconciling || nodes.get(n.id) != n || !n.scrollPaging || isSubtreeDisabled(n.view)) return;
         final float vpW = across != null && across.getWidth() > 0 ? across.getWidth() / density : n.w;
         final float vpH = down != null && down.getHeight() > 0 ? down.getHeight() / density : n.h;
         final float cw = Math.max(vpW, n.content.getWidth() / density), ch = Math.max(vpH, n.content.getHeight() / density);
@@ -486,7 +488,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             surface.scrollBy(n.id, sx - cx, sy - cy);
             surface.send(r -> r.scroll(n.id, now(), sx, sy, cw, ch));
         }
-        if (n.wantsScrollSnap && !n.scrollDisabled && nodes.get(n.id) == n && !isSubtreeDisabled(n.view))
+        if (n.scrollPaging && n.wantsScrollSnap && nodes.get(n.id) == n && !isSubtreeDisabled(n.view))
             surface.send(r -> r.scrollSnap(n.id, now(), sx, sy, cw, ch));
     }
 

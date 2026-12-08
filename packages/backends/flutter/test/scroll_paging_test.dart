@@ -17,6 +17,7 @@ final class _PagingTestController extends ChangeNotifier implements NvCanvasCont
     this.ancestorDisabled = false,
     this.axes = NvScrollAxes.vertical,
     this.requestedSeq = 0,
+    this.includeNonPagingSibling = false,
   }) {
     _rebuildScene();
     coordinator = NvScrollPagingCoordinator(NvScrollPagingHost(
@@ -39,9 +40,13 @@ final class _PagingTestController extends ChangeNotifier implements NvCanvasCont
   bool ancestorDisabled;
   int axes;
   int requestedSeq;
+  bool includeNonPagingSibling;
   int epoch = 1;
+  void Function(RuntimeEvent event)? onDispatched;
+  void Function()? onTick;
 
   late int scrollerId;
+  int? siblingScrollerId;
   late SceneReader _scene;
   Offset scrollOffset = Offset.zero;
   bool _disposed = false;
@@ -69,6 +74,14 @@ final class _PagingTestController extends ChangeNotifier implements NvCanvasCont
     }
     if (disabled) {
       b.bits(interactionShape, scrollerId, InteractionTable.disabled, 1);
+    }
+    if (includeNonPagingSibling) {
+      final sib = b.node(const Rect.fromLTWH(210, 0, 90, 200), parent: parent);
+      siblingScrollerId = sib;
+      b.node(const Rect.fromLTWH(0, 0, 90, 600), parent: sib);
+      b.bits(scrollShape, sib, ScrollTable.axes, NvScrollAxes.vertical);
+      b.bits(scrollShape, sib, ScrollTable.paging, 0);
+      b.events(scrollShape, sib, ScrollTable.eventsWord, NvScrollEventSet.scroll);
     }
     b.scrollOffset(scrollerId, scrollOffset.dx, scrollOffset.dy);
     _scene = b.build(sceneEpoch: epoch);
@@ -104,6 +117,7 @@ final class _PagingTestController extends ChangeNotifier implements NvCanvasCont
     } finally {
       _absorbing = false;
     }
+    if (!_disposed) coordinator.flushDeferredDragSettle();
     if (!_disposed) notifyListeners();
   }
 
@@ -136,6 +150,11 @@ final class _PagingTestController extends ChangeNotifier implements NvCanvasCont
   void dispatch(List<RuntimeEvent> events) {
     if (_disposed) return;
     dispatched.addAll(events);
+    if (onDispatched case final cb?) {
+      for (final e in events) {
+        cb(e);
+      }
+    }
   }
 
   @override
@@ -176,6 +195,11 @@ final class _PagingTestController extends ChangeNotifier implements NvCanvasCont
       coordinator.afterWheel(nodeId, consumed: false);
       return false;
     }
+    if (nodeId == siblingScrollerId) {
+      _tickPending = true;
+      coordinator.afterWheel(nodeId, consumed: true);
+      return true;
+    }
     final (nx, ny) = _clampScroll(scrollOffset.dx + delta.dx, scrollOffset.dy + delta.dy);
     final moved = (nx - scrollOffset.dx).abs() > 0.5 || (ny - scrollOffset.dy).abs() > 0.5;
     scrollOffset = Offset(nx, ny);
@@ -195,6 +219,7 @@ final class _PagingTestController extends ChangeNotifier implements NvCanvasCont
   bool tick([double dtSeconds = 0]) {
     if (_disposed) return false;
     _tickPending = false;
+    onTick?.call();
     _absorb();
     return true;
   }
@@ -380,5 +405,77 @@ void main() {
     c2.dispose();
     expect(c2.coordinator.hasPendingTimer, isFalse);
     expect(c2.snapEvents, isEmpty);
+
+    // 3. Swapping `RenderNvCanvas.controller` cancels the previous controller's pending settle timer.
+    final oldCtrl = _PagingTestController(paging: true, listenSnap: true);
+    final newCtrl = _PagingTestController(paging: true, listenSnap: true);
+    addTearDown(() {
+      if (!oldCtrl.isDisposed) oldCtrl.dispose();
+      if (!newCtrl.isDisposed) newCtrl.dispose();
+    });
+    await tester.pumpWidget(_host(oldCtrl));
+    await tester.sendEventToBinding(mouse.hover(const Offset(50, 50)));
+    await tester.sendEventToBinding(mouse.scroll(const Offset(0, 140)));
+    expect(oldCtrl.coordinator.hasPendingTimer, isTrue);
+
+    await tester.pumpWidget(_host(newCtrl));
+    expect(oldCtrl.coordinator.hasPendingTimer, isFalse);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(oldCtrl.snapEvents, isEmpty);
+  });
+
+  testWidgets('non-paging wheel sibling, no-op tick drag clear, and deferred drag post-on_scroll recheck', (tester) async {
+    // 1. Wheel on a non-paging sibling does NOT schedule snap on an unrelated paging container.
+    final sib = _PagingTestController(paging: true, listenSnap: true, includeNonPagingSibling: true);
+    addTearDown(() { if (!sib.isDisposed) sib.dispose(); });
+    await tester.pumpWidget(_host(sib));
+    final mouse = TestPointer(1, PointerDeviceKind.mouse);
+    await tester.sendEventToBinding(mouse.hover(const Offset(250, 50)));
+    await tester.sendEventToBinding(mouse.scroll(const Offset(0, 80)));
+    expect(sib.coordinator.hasPendingTimer, isFalse);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(sib.scrollOffset.dy, closeTo(0.0, 0.5));
+    expect(sib.snapEvents, isEmpty);
+
+    // 2. `finishTick(frameChanged: false)` clears stale `_awaitingDragSettle` after a non-scrolling tap.
+    final tap = _PagingTestController(paging: true, listenSnap: true);
+    addTearDown(() { if (!tap.isDisposed) tap.dispose(); });
+    await tester.pumpWidget(_host(tap));
+    tap.coordinator.onPointerSample(RuntimeEvent.pointer(NvInteractionEvent.pointerDown, 0, 50, 50, pointerId: 1));
+    tap.coordinator.onPointerSample(RuntimeEvent.pointer(NvInteractionEvent.pointerUp, 0, 50, 50, pointerId: 1));
+    tap.coordinator.finishTick(frameChanged: false);
+    // Later unrelated frame shift must NOT trigger a drag settle snap.
+    tap.scrollOffset = const Offset(0, 140);
+    tap._rebuildScene();
+    tap._absorb();
+    expect(tap.scrollOffset.dy, closeTo(140.0, 0.5));
+    expect(tap.snapEvents, isEmpty);
+
+    // 3. Drag settle runs AFTER `_absorbing == false`, so `tick()` observes post-`on_scroll` scene mutations.
+    final post = _PagingTestController(paging: true, listenSnap: true);
+    addTearDown(() { if (!post.isDisposed) post.dispose(); });
+    var pendingDisable = false;
+    var tickedAfterScroll = false;
+    post.onDispatched = (ev) {
+      if (ev.scrollEvent == NvScrollEvent.scroll) {
+        // Defer scene publication until the post-`on_scroll` `tick()` runs.
+        pendingDisable = true;
+      }
+    };
+    post.onTick = () {
+      if (pendingDisable) {
+        pendingDisable = false;
+        post.paging = false;
+        post._rebuildScene();
+        tickedAfterScroll = true;
+      }
+    };
+    await tester.pumpWidget(_host(post));
+    final drag = await tester.startGesture(const Offset(50, 180));
+    await drag.moveBy(const Offset(0, -130));
+    await drag.up();
+    post.tick();
+    expect(tickedAfterScroll, isTrue, reason: 'settleNode must tick after on_scroll (outside _absorbFrame)');
+    expect(post.snapEvents, isEmpty, reason: 'post-on_scroll tick disabled paging before scrollSnap');
   });
 }

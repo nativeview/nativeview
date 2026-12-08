@@ -401,12 +401,22 @@ final class NvViewStyle {
         return new NvTextView(context);
     }
 
+    static boolean scrollPositionDiffers(NvViewNode n, float x, float y, float density) {
+        final int tx = px(x, density), ty = px(y, density);
+        final int cx = n.axes == NvTables.Values.ScrollAxes.BOTH
+                ? ((ViewGroup) n.view).getChildAt(0).getScrollX() : n.view.getScrollX();
+        return cx != tx || n.view.getScrollY() != ty;
+    }
+
     static void applyScrollOverscroll(NvViewNode n, SceneReader s, Tables t, int index, int axes, float density) {
         final int r = s.rowOf(t.scroll, index);
         n.scrollPaging = t.scroll.bool(r, NvTables.Scroll.PAGING);
-        n.scrollDisabled = SceneSemantics.disabled(s, t, index);
-        n.wantsScrollSnap = !n.scrollDisabled && (t.scroll.events(r, NvTables.Scroll.EVENTS_WORD)
+        n.wantsScrollSnap = (t.scroll.events(r, NvTables.Scroll.EVENTS_WORD)
                 & (1 << io.github.nativeview.host.generated.NvAbi.SCROLL_EVENT_SNAP)) != 0;
+        final int reqSeq = t.scroll.u32(r, NvTables.Scroll.REQUESTED_SCROLL_SEQ);
+        final boolean seqChanged = reqSeq != n.lastRequestedSeq && reqSeq != 0;
+        n.lastRequestedSeq = reqSeq;
+        if (!n.scrollPaging || seqChanged) NvBoxViews.cancelScrollSettle(n.view);
         final int mX = t.scroll.u32(r, NvTables.Scroll.OVERSCROLL_BEHAVIOR_X) == NvTables.Values.OverscrollBehavior.NONE
                 ? View.OVER_SCROLL_NEVER : View.OVER_SCROLL_IF_CONTENT_SCROLLS;
         final int mY = t.scroll.u32(r, NvTables.Scroll.OVERSCROLL_BEHAVIOR_Y) == NvTables.Values.OverscrollBehavior.NONE

@@ -207,9 +207,13 @@ object NvSceneCapture {
             into.retainOnly(live)
         }
         if (!s.isLive(root)) {
-            into.setRoot(NvBox(), emptyList())
+            into.setRoot(NvBox(), emptyList(), false)
         } else if (rootDirty) {
-            into.setRoot(box(s, t, root, resources, into.rootBox, reusable), children(s, t, root))
+            into.setRoot(
+                box(s, t, root, resources, into.rootBox, reusable),
+                children(s, t, root),
+                SceneSemantics.ownDisabled(s, t, root),
+            )
         }
         into.setOverlays(
             nextOverlays,
@@ -383,7 +387,8 @@ object NvSceneCapture {
         return NvNode(
             id = s.nodeId(i), kind = kind, x = g[0], y = g[1], width = g[2], height = g[3],
             box = box(s, t, i, resources, prev?.box, reusable), semantics = semantics(s, t, i, SceneSemantics.disabled(s, t, i)),
-            pressable = SceneSemantics.pressable(s, t, i), pointerEventsNone = SceneSemantics.pointerEventsNone(s, t, i),
+            pressable = SceneSemantics.pressable(s, t, i), ownDisabled = SceneSemantics.ownDisabled(s, t, i),
+            pointerEventsNone = SceneSemantics.pointerEventsNone(s, t, i),
             children = children(s, t, i),
             text = text, textStyle = textStyle, runs = runs,
             componentSlot = compSlot, component = component, scrollAxes = scrollAxes,

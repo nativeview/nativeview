@@ -175,9 +175,9 @@ class NvCanvasController extends ChangeNotifier {
       _scrollPaging.syncAfterFrame();
     } finally {
       _absorbDepth--;
-      if (_absorbDepth == 0 && _needsNotify) {
-        _needsNotify = false;
-        if (!isDisposed) notifyListeners();
+      if (_absorbDepth == 0) {
+        if (!isDisposed) _scrollPaging.flushDeferredDragSettle();
+        if (_needsNotify) { _needsNotify = false; if (!isDisposed) notifyListeners(); }
       }
     }
   }
@@ -608,7 +608,8 @@ class NvCanvasController extends ChangeNotifier {
       }
     } finally {
       // A throwing app-event listener must not hide the published frame from painting.
-      if (outcome.changed && !isDisposed) _absorbFrame(_focusedNode.value);
+      if (outcome.changed && !isDisposed) { _absorbFrame(_focusedNode.value); }
+      else if (!isDisposed) { _scrollPaging.finishTick(frameChanged: false); }
     }
     return outcome.changed && !isDisposed;
   }

@@ -316,7 +316,7 @@ fun NvSurface(
             .focusGroup()
             .clearAndSetSemantics {}
         Box(if (hasModal) inert else Modifier.fillMaxSize()) {
-            for (id in scene.rootChildren) NvNodeContent(scene, id, controller, root.visible)
+            for (id in scene.rootChildren) NvNodeContent(scene, id, controller, root.visible, parentDisabled = scene.rootDisabled)
         }
         if (scene.overlays.isNotEmpty()) {
             val modalIndex = scene.overlays.indexOfFirst { it.id == scene.topmostModal }
@@ -334,7 +334,7 @@ fun NvSurface(
                         else -> Modifier.fillMaxSize()
                     }
                     Box(layer) {
-                        NvNodeContent(scene, ov.id, controller, root.visible, overlayBounds = ov)
+                        NvNodeContent(scene, ov.id, controller, root.visible, overlayBounds = ov, parentDisabled = scene.rootDisabled)
                     }
                 }
             }
@@ -364,6 +364,7 @@ internal fun NvNodeContent(
     controller: NvSurfaceController,
     parentVisible: Boolean,
     overlayBounds: NvOverlay? = null,
+    parentDisabled: Boolean = false,
 ) {
     val slot = scene.slot(id) ?: return
     key(scene.sceneEpoch, id) {
@@ -373,6 +374,7 @@ internal fun NvNodeContent(
         // `visibility: hidden` (here or on any ancestor) keeps the box but takes no input: no
         // click, no focus, no typing, no scrolling, no semantics.
         val visible = parentVisible && node.box.visible
+        val disabled = parentDisabled || node.ownDisabled
         val x = overlayBounds?.x ?: node.x
         val y = overlayBounds?.y ?: node.y
         val w = overlayBounds?.width ?: node.width
@@ -388,34 +390,34 @@ internal fun NvNodeContent(
             val mod = base
                 .nvLayer(node.box)
                 .nvPaintBox(node.box, density.density, comp.paintLayer) { painter.draw(this, snapshot) }
-                .nvSemantics(node, visible)
+                .nvSemantics(node, visible, disabled)
                 .nvClickable(node, visible, density.density) { controller.clickFromNative(id, node.width / 2f, node.height / 2f) }
                 .then(if (visible) Modifier else Modifier.focusProperties { canFocus = false })
-            Box(mod) { for (child in node.children) NvNodeContent(scene, child, controller, visible) }
+            Box(mod) { for (child in node.children) NvNodeContent(scene, child, controller, visible, parentDisabled = disabled) }
         } else if (comp is NvComposeNativeViewComponent && snapshot != null) {
             val ownChrome = comp.ownsBoxAndClick
             base = base
                 .nvLayer(node.box)
                 .then(if (ownChrome) Modifier.nvOutline(node.box) else Modifier.nvBox(node.box, density.density))
-                .nvSemantics(node, visible)
+                .nvSemantics(node, visible, disabled)
                 .then(if (!ownChrome) Modifier.nvClickable(node, visible, density.density) { controller.clickFromNative(id, node.width / 2f, node.height / 2f) } else Modifier)
                 .then(if (visible) Modifier else Modifier.focusProperties { canFocus = false })
             comp.Content(node, snapshot, base, controller, visible) {
-                for (child in node.children) NvNodeContent(scene, child, controller, visible)
+                for (child in node.children) NvNodeContent(scene, child, controller, visible, parentDisabled = disabled)
             }
         } else {
             base = base
                 .nvLayer(node.box)
                 .nvBox(node.box, density.density)
-                .nvSemantics(node, visible)
+                .nvSemantics(node, visible, disabled)
                 .nvClickable(node, visible, density.density) { controller.clickFromNative(id, node.width / 2f, node.height / 2f) }
                 .then(if (visible) Modifier else Modifier.focusProperties { canFocus = false })
             when (node.kind) {
                 NvNodeKind.TEXT -> NvLeafText(node, base, visible, density, controller.fontScale)
-                NvNodeKind.SCROLL -> NvScrollContainer(scene, node, base, controller, visible)
+                NvNodeKind.SCROLL -> NvScrollContainer(scene, node, base, controller, visible, disabled)
                 else -> Box(base) {
                     NvOwnText(node, visible, density, controller.fontScale)
-                    for (child in node.children) NvNodeContent(scene, child, controller, visible)
+                    for (child in node.children) NvNodeContent(scene, child, controller, visible, parentDisabled = disabled)
                 }
             }
         }
@@ -498,16 +500,16 @@ private fun Modifier.nvPaintBox(
     return if (stroke) m.border(box.borderWidth.dp, argb(box.borderColor), shape) else m
 }
 
-private fun Modifier.nvSemantics(node: NvNode, visible: Boolean): Modifier {
+private fun Modifier.nvSemantics(node: NvNode, visible: Boolean, disabled: Boolean): Modifier {
     val s = node.semantics
     if (s.hidden || !visible) return clearAndSetSemantics {}
-    if (s.label.isEmpty() && s.testId.isEmpty() && !s.disabled && s.role == null &&
+    if (s.label.isEmpty() && s.testId.isEmpty() && !disabled && s.role == null &&
         s.current == null && s.selected == null && s.valueText.isEmpty()
     ) return this
     return semantics {
         if (s.label.isNotEmpty()) contentDescription = s.label
         if (s.testId.isNotEmpty()) testTag = s.testId
-        if (s.disabled) disabled()
+        if (disabled) disabled()
         if (s.selected != null || s.current != null) {
             selected = s.selected == NvTables.Values.AriaTriState.TRUE || s.current != null
         }

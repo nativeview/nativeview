@@ -59,7 +59,7 @@ void runEventBatch(Check c) {
     RuntimeEvent.tableText(customTable, 0, '\uFEFFhéllo 🚀', nodeId: 16, timestampUs: 109),
     RuntimeEvent.tableText(customTable, 1, 'done', nodeId: 16, timestampUs: 110),
     RuntimeEvent.tableText(customTable, 3, '漢', nodeId: 16, timestampUs: 111),
-    const RuntimeEvent.scroll(17, 10.0, 20.5, 300.0, 900.0, timestampUs: 112),
+    RuntimeEvent.scroll(17, 10.0, 20.5, 300.0, 900.0, timestampUs: 112),
     const RuntimeEvent.layout(18, 4.0, 8.0, 120.0, 48.0, timestampUs: 113),
     const RuntimeEvent.custom(1, 'props', value: {'n': 2, 'ok': true, 'ratio': 0.5}, timestampUs: 114),
     RuntimeEvent.custom(1, 'malformed', data: Uint8List.fromList([0xFF]), timestampUs: 115),
@@ -119,7 +119,7 @@ void runEventBatch(Check c) {
       payload: const [7, 8, 9, 10, 11, 12],
       timestamp: tsBig,
     ),
-    const RuntimeEvent.scrollSnap(25, 320.0, 0.0, 960.0, 200.0, timestampUs: 117),
+    RuntimeEvent.scrollSnap(25, 320.0, 0.0, 960.0, 200.0, timestampUs: 117),
   ];
 
   final batch = EventBatch.encode(events, defaultSurfaceId: 4);

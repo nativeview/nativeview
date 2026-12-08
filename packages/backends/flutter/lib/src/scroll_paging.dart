@@ -53,6 +53,7 @@ final class NvScrollPagingCoordinator {
   final NvScrollPagingHost _host;
   final Map<int, Offset> _dragStartOffsets = <int, Offset>{};
   bool _awaitingDragSettle = false;
+  int? _deferredDragSettleNode;
   final Map<int, Offset> _wheelStartOffsets = <int, Offset>{};
   int? _pendingWheelNode;
   Timer? _settleTimer;
@@ -72,6 +73,9 @@ final class NvScrollPagingCoordinator {
       _pendingWheelNode = null;
       cancelTimer();
     }
+    if (_deferredDragSettleNode == nodeId) {
+      _deferredDragSettleNode = null;
+    }
     _wheelStartOffsets.remove(nodeId);
     _dragStartOffsets.remove(nodeId);
     if (_dragStartOffsets.isEmpty) _awaitingDragSettle = false;
@@ -79,10 +83,18 @@ final class NvScrollPagingCoordinator {
 
   void cancelPending() {
     _pendingWheelNode = null;
+    _deferredDragSettleNode = null;
     _wheelStartOffsets.clear();
     _dragStartOffsets.clear();
     _awaitingDragSettle = false;
     cancelTimer();
+  }
+
+  void finishTick({required bool frameChanged}) {
+    if (!frameChanged && _awaitingDragSettle) {
+      _dragStartOffsets.clear();
+      _awaitingDragSettle = false;
+    }
   }
 
   void reset() {
@@ -142,8 +154,12 @@ final class NvScrollPagingCoordinator {
         cur = next;
         depth++;
       }
-      return _wheelStartOffsets.keys.first;
+      return null;
     });
+    if (candidate == null) {
+      if (!hasPendingTimer) _wheelStartOffsets.clear();
+      return;
+    }
     scheduleSnap(candidate);
   }
 
@@ -215,7 +231,20 @@ final class NvScrollPagingCoordinator {
       }
     });
     if (dragMoved != null && !_host.isDisposed()) {
-      settleNode(dragMoved!);
+      if (_host.isAbsorbingFrame()) {
+        _deferredDragSettleNode = dragMoved;
+      } else {
+        settleNode(dragMoved!);
+      }
+    }
+  }
+
+  /// Runs a drag settle deferred out of `_absorbFrame` so post-`on_scroll` ticks observe the new scene.
+  void flushDeferredDragSettle() {
+    final nodeId = _deferredDragSettleNode;
+    _deferredDragSettleNode = null;
+    if (nodeId != null && !_host.isDisposed()) {
+      settleNode(nodeId);
     }
   }
 
