@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use regex::Regex;
 
-use super::{count_violation, Slice};
+use super::{count_violation, why_violations, Slice};
 use crate::source_lexer::{strip_path, Strip};
 use crate::{RepoIndex, Violation};
 
@@ -57,7 +57,30 @@ pub const POLICY_FAMILY_BASELINE: &[FamilyCopy] = &[
     copy("deep-link-queue", "packages/modules/linking/apple/Sources/NativeViewLinkingApple/Host.swift", 2, Slice::S8),
     copy("deep-link-queue", "packages/modules/linking/cxx/include/nv/linking/incoming_urls.hpp", 4, Slice::S8),
     copy("deep-link-queue", "packages/modules/linking/cxx/include/nv/linking/validate.hpp", 2, Slice::S8),
-    copy("deep-link-queue", "packages/modules/linking/dart/lib/src/host.dart", 3, Slice::S8),
+    copy("deep-link-queue", "packages/modules/linking/dart/lib/src/host.dart", 1, Slice::S8),
+];
+
+/// Non-FFI runtime targets (e.g. Flutter Web / `dart2js`) allowed to keep a vector-checked copy
+/// of a policy family (`docs/design/backend-slimming.md` §7 Q2). Every target must contain zero
+/// FFI imports and pair with a tracked test file exercising its generated contract vectors.
+#[derive(Clone, Copy, Debug)]
+pub struct NoFfiTarget {
+    pub family: &'static str,
+    pub path: &'static str,
+    pub vector_test: &'static str,
+    pub vectors_ref: &'static str,
+    pub why: &'static str,
+}
+
+/// Approved non-FFI vector-checked policy targets (shrink-only via `growth::RATCHET_TABLES`).
+pub const NO_FFI_TARGETS: &[NoFfiTarget] = &[
+    NoFfiTarget {
+        family: "deep-link-queue",
+        path: "packages/modules/linking/dart/lib/src/adapter.dart",
+        vector_test: "packages/modules/linking/dart/test/web_test.dart",
+        vectors_ref: "linking_contract_vectors.generated.dart",
+        why: "Flutter Web and dart2js cannot link dart:ffi; verified against generated linking contract vectors",
+    },
 ];
 
 /// Directory prefixes whose production code is scanned for host-copied policy.
@@ -108,16 +131,20 @@ pub fn family_matches(families: &[PolicyFamily], sources: &[(String, String)]) -
     out
 }
 
-/// The shrink-only baseline check.
+/// The shrink-only baseline check, allowing reviewed [`NO_FFI_TARGETS`] vector-checked copies.
 pub fn check_policy_families(
     families: &[PolicyFamily],
     baseline: &[FamilyCopy],
+    no_ffi: &[NoFfiTarget],
     sources: &[(String, String)],
 ) -> Vec<Violation> {
     let mut v = Vec::new();
     let mut seen = BTreeSet::new();
     for ((family, rel), (count, line)) in family_matches(families, sources) {
         seen.insert((family, rel.clone()));
+        if no_ffi.iter().any(|t| t.family == family && t.path == rel) {
+            continue;
+        }
         let owner = families.iter().find(|f| f.family == family).map_or("", |f| f.owner);
         let copy_reason = || format!("hand copy of the `{family}` policy family: consume it from {owner} through a scene fact, Direct-FFI or generated nv_policy! constants");
         match baseline.iter().find(|c| c.family == family && c.path == rel) {
@@ -128,6 +155,55 @@ pub fn check_policy_families(
     for c in baseline {
         if !seen.contains(&(c.family, c.path.to_string())) {
             v.push(Violation::new(c.path, 0, c.family, "stale POLICY_FAMILY_BASELINE row: the copy is gone, delete the row"));
+        }
+    }
+    for t in no_ffi {
+        if !seen.contains(&(t.family, t.path.to_string())) {
+            v.push(Violation::new(t.path, 0, t.family, "stale NO_FFI_TARGETS row: the copy is gone, delete the row"));
+        }
+    }
+    v
+}
+
+/// Validates every [`NoFfiTarget`] entry: long enough `why`, genuinely FFI-free source file, and a
+/// tracked contract-vector conformance test referencing `vectors_ref`.
+pub fn check_no_ffi_targets(idx: &RepoIndex, no_ffi: &[NoFfiTarget]) -> Vec<Violation> {
+    let mut v = Vec::new();
+    for t in no_ffi {
+        v.extend(why_violations(t.path, t.family, t.why, None));
+        match idx.read_text(t.path) {
+            None => v.push(Violation::new(t.path, 0, t.family, "NO_FFI_TARGETS path does not exist")),
+            Some(src) => {
+                if src.contains("'dart:ffi'")
+                    || src.contains("\"dart:ffi\"")
+                    || src.contains("package:nativeview_host/ffi.dart")
+                {
+                    v.push(Violation::new(
+                        t.path,
+                        0,
+                        t.family,
+                        "NO_FFI_TARGETS file must be strictly FFI-free (no `dart:ffi` or `nativeview_host/ffi.dart` imports)",
+                    ));
+                }
+            }
+        }
+        match idx.read_text(t.vector_test) {
+            None => v.push(Violation::new(
+                t.vector_test,
+                0,
+                t.family,
+                "NO_FFI_TARGETS requires a tracked contract-vector test file",
+            )),
+            Some(test_src) => {
+                if !test_src.contains(t.vectors_ref) {
+                    v.push(Violation::new(
+                        t.vector_test,
+                        0,
+                        t.vectors_ref,
+                        "NO_FFI_TARGETS vector test must import and execute the generated contract vectors",
+                    ));
+                }
+            }
         }
     }
     v

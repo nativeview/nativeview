@@ -7,7 +7,10 @@ use nativeview_abi::policy::Policy;
 use super::backend_allowlist::{check_backend_submodules, BACKEND_SUBMODULES};
 use super::backend_tree::{scan_backend_tree, BackendTree};
 use super::capability_names::{capability_tokens, check_capability_names, module_dirs, scan_backend_name_hits, CAPABILITY_NAME_EXCEPTIONS};
-use super::host_policy::{check_policy_families, scan_policy_sources, POLICY_FAMILIES, POLICY_FAMILY_BASELINE};
+use super::host_policy::{
+    check_no_ffi_targets, check_policy_families, scan_policy_sources, NO_FFI_TARGETS,
+    POLICY_FAMILIES, POLICY_FAMILY_BASELINE,
+};
 use super::loc_ratchet::{
     backend_units, check_loc_ceilings, unknown_unit_extensions, host_units, measure_units, LocCeiling, BACKEND_PROD_LOC, HOST_PROD_LOC,
 };
@@ -53,7 +56,14 @@ pub fn check_host_prod_loc(idx: &RepoIndex) -> Vec<Violation> {
 
 /// `[INV:host-policy-single-source]` families.
 pub fn check_host_policy_families(idx: &RepoIndex) -> Vec<Violation> {
-    check_policy_families(POLICY_FAMILIES, POLICY_FAMILY_BASELINE, &scan_policy_sources(idx))
+    let mut v = check_policy_families(
+        POLICY_FAMILIES,
+        POLICY_FAMILY_BASELINE,
+        NO_FFI_TARGETS,
+        &scan_policy_sources(idx),
+    );
+    v.extend(check_no_ffi_targets(idx, NO_FFI_TARGETS));
+    v
 }
 
 /// `[INV:host-policy-single-source]` constants: `policies` is the `nv_policy!` registry.
