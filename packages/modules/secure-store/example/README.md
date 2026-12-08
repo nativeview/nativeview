@@ -1,6 +1,6 @@
 # `nativeview-secure-store` Standalone Showcase Examples
 
-Interactive cross-platform showcases exercising `nativeview-secure-store` across Desktop Skia, macOS SwiftUI (`Security.framework` Keychain), and Flutter:
+Interactive cross-platform showcases exercising `nativeview-secure-store` across Desktop Skia, macOS SwiftUI (`Security.framework` Keychain), Android (`AndroidKeyStore` AES-256-GCM), and Flutter:
 
 - Storing, reading (masked/revealed), overwriting, and deleting both UTF-8 text and arbitrary binary payloads (including embedded `0x00` bytes),
 - Key validation rejecting empty and embedded-NUL `(service, account)` pairs with `InvalidArg`,
@@ -36,6 +36,18 @@ Standalone SwiftPM showcase in `packages/modules/secure-store/example/macos/` de
 swift build --package-path packages/modules/secure-store/example/macos -Xswiftc -warnings-as-errors
 swift test --package-path packages/modules/secure-store/example/macos -Xswiftc -warnings-as-errors
 swift run --package-path packages/modules/secure-store/example/macos SecureStoreShowcaseApp
+```
+
+## Android
+
+Standalone Gradle Android application in `packages/modules/secure-store/example/android/` depending on `nativeview-secure-store-android` (`AndroidSecureStoreHost`) with pure `android.app.Activity` / Android SDK Views (zero AndroidX in `main` source). Supports switching between `AndroidKeyStore` (hardware-backed, honestly returning `UNSUPPORTED` when absent) and an injectable `EphemeralAesKeyProvider` exercising the real AES-256-GCM + per-key AAD + atomic file persistence path, preset UTF-8/binary secrets, UTF-8 + hex readback, entry counts, and strict `INVALID_ARG` validation probes.
+
+Run Robolectric unit tests and assemble the debug APK (requires JDK 17+ and Android SDK 36):
+
+```bash
+JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home" \
+ANDROID_HOME="$HOME/Library/Android/sdk" \
+./gradlew -p packages/modules/secure-store/example/android testDebugUnitTest assembleDebug --no-daemon --console=plain
 ```
 
 ## Flutter
