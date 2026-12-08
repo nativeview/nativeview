@@ -62,3 +62,15 @@ ctest --test-dir /tmp/nv-text-input-gtk-build --output-on-failure
 GDK_BACKEND=none /tmp/nv-text-input-gtk-build/text_input_gtk_showcase --self-test
 /tmp/nv-text-input-gtk-build/text_input_gtk_showcase
 ```
+
+## Flutter Showcase (`flutter/`)
+
+Exercises `NvCanvasView` + `NvTextInputFlutterOverlay` (`EditableText` + `NvRichTextEditingController`) alongside `NvScenePainter` + `NvTextInputTablePainter` across all 5 presets, hints, password masking/span suppression, styled spans, and controlled `Change`/`Submit`.
+
+```bash
+cd packages/modules/text-input/example/flutter
+flutter pub get
+flutter analyze
+flutter test
+flutter run -d macos
+```
