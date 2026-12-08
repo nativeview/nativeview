@@ -19,10 +19,12 @@ web = [
     "dep:nativeview-camera-web",
     "dep:nativeview-canvas-web",
     "dep:nativeview-checkbox-web",
+    "dep:nativeview-color-picker-web",
     "dep:nativeview-date-picker-web",
     "dep:nativeview-image-web",
     "dep:nativeview-linking-web",
     "dep:nativeview-progress-web",
+    "dep:nativeview-segmented-control-web",
     "dep:nativeview-select-web",
     "dep:nativeview-slider-web",
     "dep:nativeview-svg-web",
@@ -40,10 +42,12 @@ nativeview-camera = { workspace = true }
 nativeview-camera-web = { workspace = true, optional = true }
 nativeview-canvas-web = { workspace = true, optional = true }
 nativeview-checkbox-web = { workspace = true, optional = true }
+nativeview-color-picker-web = { workspace = true, optional = true }
 nativeview-date-picker-web = { workspace = true, optional = true }
 nativeview-image-web = { workspace = true, optional = true }
 nativeview-linking-web = { workspace = true, optional = true }
 nativeview-progress-web = { workspace = true, optional = true }
+nativeview-segmented-control-web = { workspace = true, optional = true }
 nativeview-select-web = { workspace = true, optional = true }
 nativeview-slider-web = { workspace = true, optional = true }
 nativeview-svg-web = { workspace = true, optional = true }
@@ -86,6 +90,9 @@ nativeview-canvas-web = { workspace = true }
 nativeview-checkbox = { workspace = true, features = ["layout"] }
 nativeview-checkbox-skia = { workspace = true }
 nativeview-checkbox-web = { workspace = true }
+nativeview-color-picker = { workspace = true, features = ["layout"] }
+nativeview-color-picker-skia = { workspace = true }
+nativeview-color-picker-web = { workspace = true }
 nativeview-date-picker = { workspace = true, features = ["layout"] }
 nativeview-date-picker-skia = { workspace = true }
 nativeview-date-picker-web = { workspace = true }
@@ -95,6 +102,9 @@ nativeview-linking-web = { workspace = true }
 nativeview-progress = { workspace = true, features = ["layout"] }
 nativeview-progress-skia = { workspace = true }
 nativeview-progress-web = { workspace = true }
+nativeview-segmented-control = { workspace = true, features = ["layout"] }
+nativeview-segmented-control-skia = { workspace = true }
+nativeview-segmented-control-web = { workspace = true }
 nativeview-select = { workspace = true, features = ["layout"] }
 nativeview-select-skia = { workspace = true }
 nativeview-select-web = { workspace = true }

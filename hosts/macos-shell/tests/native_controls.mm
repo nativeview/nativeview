@@ -5,10 +5,12 @@
 #import <nv/apple/node_press.h>
 #import <nv/button/apple/plugin.h>
 #import <nv/checkbox/apple/plugin.h>
+#import <nv/color_picker/apple/plugin.h>
 #import <nv/date_picker/apple/plugin.h>
 #import <nv/image/apple/plugin.h>
 #import <nv/macos_shell/component_view.h>
 #import <nv/progress/apple/plugin.h>
+#import <nv/segmented_control/apple/plugin.h>
 #import <nv/select/apple/plugin.h>
 #import <nv/slider/apple/plugin.h>
 #import <nv/svg/apple/plugin.h>
@@ -96,6 +98,11 @@ void log_native_fitting_sizes() {
   NSDatePicker *dp = [[NSDatePicker alloc] initWithFrame:NSZeroRect];
   dp.datePickerStyle = NSDatePickerStyleTextFieldAndStepper;
   dp.datePickerElements = NSDatePickerElementFlagYearMonthDay;
+  NSSegmentedControl *seg = [NSSegmentedControl segmentedControlWithLabels:@[@"Day", @"Week", @"Month", @"Year (disabled)"]
+                                                              trackingMode:NSSegmentSwitchTrackingSelectOne
+                                                                    target:nil
+                                                                    action:nil];
+  NSColorWell *well = [[NSColorWell alloc] initWithFrame:NSZeroRect];
 
   std::printf("AppKit fittingSize reference (macOS runtime):\n");
   std::printf("  NSSwitch(regular): %.1fx%.1f\n", sw.fittingSize.width, sw.fittingSize.height);
@@ -107,20 +114,22 @@ void log_native_fitting_sizes() {
   std::printf("  NSProgressBar:     %.1fx%.1f\n", pi.fittingSize.width, pi.fittingSize.height);
   std::printf("  NSPopUpButton:     %.1fx%.1f\n", pop.fittingSize.width, pop.fittingSize.height);
   std::printf("  NSDatePicker:      %.1fx%.1f\n", dp.fittingSize.width, dp.fittingSize.height);
+  std::printf("  NSSegmentedControl:%.1fx%.1f\n", seg.fittingSize.width, seg.fittingSize.height);
+  std::printf("  NSColorWell:       %.1fx%.1f\n", well.fittingSize.width, well.fittingSize.height);
 }
 
 void run_live_kitchen_sink_native_controls_qa(const char *dylib_path) {
   log_native_fitting_sizes();
 
   NSWindow *window = [[NSWindow alloc]
-      initWithContentRect:NSMakeRect(0, 0, 1280, 1800)
+      initWithContentRect:NSMakeRect(0, 0, 1280, 2100)
                 styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskResizable)
                   backing:NSBackingStoreBuffered
                     defer:NO];
   window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
 
   RCTNvMacComponentView *root =
-      [[RCTNvMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 1280, 1800)];
+      [[RCTNvMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 1280, 2100)];
   [root registerTablePlugin:nv::svg::apple::make_svg_paint_component()];
   [root registerTablePlugin:nv::image::apple::make_image_view_component()];
   [root registerTablePlugin:nv::text_input::apple::make_text_input_view_component()];
@@ -131,6 +140,8 @@ void run_live_kitchen_sink_native_controls_qa(const char *dylib_path) {
   [root registerTablePlugin:nv::slider::apple::make_slider_view_component()];
   [root registerTablePlugin:nv::select::apple::make_select_view_component()];
   [root registerTablePlugin:nv::date_picker::apple::make_date_picker_view_component()];
+  [root registerTablePlugin:nv::segmented_control::apple::make_segmented_control_view_component()];
+  [root registerTablePlugin:nv::color_picker::apple::make_color_picker_view_component()];
 
   window.contentView = root;
 
@@ -153,7 +164,7 @@ void run_live_kitchen_sink_native_controls_qa(const char *dylib_path) {
 
   [root layoutSubtreeIfNeeded];
 
-  // Locate all 7 real AppKit native controls mounted inside Kitchen Sink Forms -> NativeControlsCard.
+  // Locate all 9 real AppKit native controls mounted inside Kitchen Sink Forms -> NativeControlsCard.
   NSButton *pushBtn = nil;
   NSButton *checkbox = nil;
   for (NSButton *b in views_of_class(root, [NSButton class])) {
@@ -169,11 +180,15 @@ void run_live_kitchen_sink_native_controls_qa(const char *dylib_path) {
   NSArray<NSProgressIndicator *> *progressBars = views_of_class(root, [NSProgressIndicator class]);
   NSArray<NSPopUpButton *> *popUps = views_of_class(root, [NSPopUpButton class]);
   NSArray<NSDatePicker *> *datePickers = views_of_class(root, [NSDatePicker class]);
+  NSArray<NSSegmentedControl *> *segmentedControls = views_of_class(root, [NSSegmentedControl class]);
+  NSArray<NSColorWell *> *colorWells = views_of_class(root, [NSColorWell class]);
 
   NSSwitch *sw = switches.firstObject;
   NSSlider *slider = sliders.firstObject;
   NSPopUpButton *popUp = popUps.firstObject;
   NSDatePicker *datePicker = datePickers.firstObject;
+  NSSegmentedControl *segmented = segmentedControls.firstObject;
+  NSColorWell *colorWell = colorWells.firstObject;
   NSProgressIndicator *detProg = nil;
   NSProgressIndicator *indetProg = nil;
   for (NSProgressIndicator *p in progressBars) {
@@ -200,6 +215,8 @@ void run_live_kitchen_sink_native_controls_qa(const char *dylib_path) {
   log_view("NativeProgress(indet)", indetProg);
   log_view("NativeSelect", popUp);
   log_view("NativeDatePicker", datePicker);
+  log_view("NativeSegmentedControl", segmented);
+  log_view("NativeColorPicker", colorWell);
 
   CHECK(pushBtn != nil);
   CHECK(sw != nil);
@@ -209,6 +226,8 @@ void run_live_kitchen_sink_native_controls_qa(const char *dylib_path) {
   CHECK(indetProg != nil);
   CHECK(popUp != nil);
   CHECK(datePicker != nil);
+  CHECK(segmented != nil);
+  CHECK(colorWell != nil);
 
   // Verify every single one received a real non-zero layout frame!
   auto check_non_zero = [](const char *name, NSView *v) {
@@ -227,6 +246,8 @@ void run_live_kitchen_sink_native_controls_qa(const char *dylib_path) {
   check_non_zero("NativeProgress(indet)", indetProg);
   check_non_zero("NativeSelect", popUp);
   check_non_zero("NativeDatePicker", datePicker);
+  check_non_zero("NativeSegmentedControl", segmented);
+  check_non_zero("NativeColorPicker", colorWell);
 
   // Capture Dark Aqua PNG of the card + full view if NV_KS_QA_DIR is set.
   const char *qa_dir = std::getenv("NV_KS_QA_DIR");
@@ -273,6 +294,8 @@ void run_live_kitchen_sink_native_controls_qa(const char *dylib_path) {
   slider = views_of_class(root, [NSSlider class]).firstObject;
   popUp = views_of_class(root, [NSPopUpButton class]).firstObject;
   datePicker = views_of_class(root, [NSDatePicker class]).firstObject;
+  segmented = views_of_class(root, [NSSegmentedControl class]).firstObject;
+  colorWell = views_of_class(root, [NSColorWell class]).firstObject;
   detProg = nil;
   for (NSProgressIndicator *p in views_of_class(root, [NSProgressIndicator class])) {
     if (!p.indeterminate) detProg = p;
@@ -346,6 +369,30 @@ void run_live_kitchen_sink_native_controls_qa(const char *dylib_path) {
   st = find_status_text(root);
   std::printf("After NativeDatePicker 2026-07-04: %s\n", st.UTF8String);
   CHECK([st containsString:@"date=2026-07-04"]);
+
+  // 8. NativeSegmentedControl action -> verify 4 segments (4th disabled), pick index 2 ("Month")
+  CHECK(segmented.segmentCount == 4);
+  CHECK(segmented.selectedSegment == 0);
+  CHECK(![segmented isEnabledForSegment:3]);
+  segmented.selectedSegment = 2;
+  [segmented sendAction:segmented.action to:segmented.target];
+  pump_runloop(0.05);
+  st = find_status_text(root);
+  std::printf("After NativeSegmentedControl Month: %s\n", st.UTF8String);
+  CHECK([st containsString:@"segment=month"]);
+  CHECK(segmented.selectedSegment == 2);
+
+  // 9. NativeColorPicker action -> pick Emerald (#10b981)
+  colorWell.color = [NSColor colorWithSRGBRed:(16.0 / 255.0)
+                                        green:(185.0 / 255.0)
+                                         blue:(129.0 / 255.0)
+                                        alpha:1.0];
+  [colorWell sendAction:colorWell.action to:colorWell.target];
+  pump_runloop(0.05);
+  st = find_status_text(root);
+  std::printf("After NativeColorPicker #10b981: %s\n", st.UTF8String);
+  CHECK([st containsString:@"color=#10b981"]);
+  CHECK([st containsString:@"color_commits=1"]);
 
   if (qa_dir != nullptr && *qa_dir != '\0') {
     save_view_png(find_native_controls_card(root) ?: root,

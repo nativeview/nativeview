@@ -204,13 +204,13 @@ fn kitchen_sink_skia_native_controls_live_interaction_and_qa_screenshots() {
     use nativeview_backend_skia::PixelBuffer;
 
     let app = nativeview_example_kitchen_sink_app::create_surface(SurfaceId::ROOT);
-    // Tall 1280x1400 viewport at 1.0 scale so the entire NativeControlsCard fits in one crisp frame.
+    // Tall 1280x1800 viewport at 1.0 scale so the entire 9-row NativeControlsCard fits in one crisp frame.
     let mut session = DesktopSession::new(
         RuntimeAppDesktopBridge::new(app),
         SurfaceId::ROOT,
         Viewport {
             width: 1280.0,
-            height: 1400.0,
+            height: 1800.0,
             scale_factor: 1.0,
         },
         ColorRgba::BLACK,
@@ -223,7 +223,7 @@ fn kitchen_sink_skia_native_controls_live_interaction_and_qa_screenshots() {
     // Navigate to Forms section.
     click_test_id(&mut session, "ks-nav-forms");
 
-    // Verify all 8 native control nodes have non-zero measured layout rects inside skia-shell.
+    // Verify all 10 native control nodes (9 controls; progress has det + indet) have non-zero measured layout rects inside skia-shell.
     let native_tids = [
         "ks-native-button",
         "ks-native-switch",
@@ -233,6 +233,8 @@ fn kitchen_sink_skia_native_controls_live_interaction_and_qa_screenshots() {
         "ks-native-progress-indeterminate",
         "ks-native-select",
         "ks-native-date-picker",
+        "ks-native-segmented",
+        "ks-native-color-picker",
     ];
     for tid in native_tids {
         let (id, r) = ensure_visible_in_viewport(&mut session, tid);
@@ -288,7 +290,7 @@ fn kitchen_sink_skia_native_controls_live_interaction_and_qa_screenshots() {
     };
     assert_eq!(
         status(&session),
-        "presses=0 switch=on checkbox=indeterminate slider=40 commits=0 progress=40% select=none date=2026-11-25"
+        "presses=0 switch=on checkbox=indeterminate slider=40 commits=0 progress=40% select=none date=2026-11-25 segment=day color=#2563eb color_commits=0"
     );
 
     // 1. Live click NativeButton
@@ -343,6 +345,75 @@ fn kitchen_sink_skia_native_controls_live_interaction_and_qa_screenshots() {
     assert!(
         status(&session).contains("date=2026-11-26"),
         "NativeDatePicker focus click + ArrowUp must advance date: {}",
+        status(&session)
+    );
+
+    // 8. Live pointer click + disabled rejection + ArrowRight wrap on NativeSegmentedControl
+    let (_, seg_rect) = ensure_visible_in_viewport(&mut session, "ks-native-segmented");
+    let seg_y = seg_rect.y + seg_rect.height * 0.5;
+    session
+        .handle_click_logical(seg_rect.x + seg_rect.width * 0.375, seg_y)
+        .expect("segmented click Week");
+    assert!(
+        status(&session).contains("segment=week "),
+        "clicking 2nd segment must select week: {}",
+        status(&session)
+    );
+    // Clicking disabled 4th segment ("Year (disabled)") must be rejected.
+    session
+        .handle_click_logical(seg_rect.x + seg_rect.width * 0.875, seg_y)
+        .expect("segmented click disabled Year");
+    assert!(
+        status(&session).contains("segment=week "),
+        "clicking disabled 4th segment must keep week: {}",
+        status(&session)
+    );
+    // ArrowRight -> month, ArrowRight again -> skips disabled Year and wraps to day.
+    session
+        .handle_keyboard_input(&Key::Named(NamedKey::ArrowRight), None, none)
+        .expect("segmented ArrowRight 1");
+    assert!(
+        status(&session).contains("segment=month "),
+        "ArrowRight from week must select month: {}",
+        status(&session)
+    );
+    session
+        .handle_keyboard_input(&Key::Named(NamedKey::ArrowRight), None, none)
+        .expect("segmented ArrowRight 2");
+    assert!(
+        status(&session).contains("segment=day "),
+        "ArrowRight from month must skip disabled Year and wrap to day: {}",
+        status(&session)
+    );
+    // Reverse sync: click styled Month segment -> updates NativeSegmentedControl.
+    click_test_id(&mut session, "ks-styled-segmented-month");
+    assert!(
+        status(&session).contains("segment=month "),
+        "clicking styled Month segment must sync NativeSegmentedControl: {}",
+        status(&session)
+    );
+
+    // 9. Live pointer click + ArrowRight hue nudge + styled preset swatch on NativeColorPicker
+    click_test_id(&mut session, "ks-native-color-picker");
+    let st_after_cp_click = status(&session);
+    assert!(
+        !st_after_cp_click.contains("color=#2563eb")
+            && st_after_cp_click.contains("color_commits=1"),
+        "clicking NativeColorPicker must nudge hue & commit: {st_after_cp_click}"
+    );
+    session
+        .handle_keyboard_input(&Key::Named(NamedKey::ArrowRight), None, none)
+        .expect("color picker ArrowRight");
+    let st_after_cp_key = status(&session);
+    assert!(
+        st_after_cp_key != st_after_cp_click && st_after_cp_key.contains("color_commits=2"),
+        "ArrowRight on NativeColorPicker must nudge hue & increment commits: {st_after_cp_key}"
+    );
+    // Reverse sync: click styled Emerald preset swatch -> sets #10b981.
+    click_test_id(&mut session, "ks-styled-color-preset-emerald");
+    assert!(
+        status(&session).contains("color=#10b981 "),
+        "clicking styled Emerald swatch must sync NativeColorPicker: {}",
         status(&session)
     );
 

@@ -1,9 +1,10 @@
-//! Interactive side-by-side showcase comparing the 7 native OS control primitives
+//! Interactive side-by-side showcase comparing the 9 native OS control primitives
 //! (`NativeButton`, `NativeSwitch`, `NativeCheckbox`, `NativeSlider`, `NativeProgress`,
-//! `NativeSelect`, `NativeDatePicker`) against their cross-platform styled `nativeview-ui`
-//! counterparts (`Button`, `Switch`, `Checkbox`, `Slider`, composite styled progress bar,
-//! `Select`, `DatePicker`). Both columns bind to the same reactive signals so interacting with
-//! either side updates the other immediately.
+//! `NativeSelect`, `NativeDatePicker`, `NativeSegmentedControl`, `NativeColorPicker`) against
+//! their cross-platform styled `nativeview-ui` counterparts (`Button`, `Switch`, `Checkbox`,
+//! `Slider`, composite styled progress bar, `Select`, `DatePicker`, styled segmented buttons,
+//! and styled swatch selector). Both columns bind to the same reactive signals so interacting
+//! with either side updates the other immediately.
 
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_i18n::CalendarDate;
@@ -17,13 +18,13 @@ use nativeview_ui::{
     NativeProgress, NativeSelect, NativeSlider, NativeSwitch, Orientation, Select, Separator,
     Slider, Switch,
 };
-use nativeview_view::{component, view, AnyView, AriaProps, Node, Prop, Text, TextProp, View};
+use nativeview_view::{component, view, AnyView, AriaProps, Prop, View};
 
-use crate::i18n_copy::copy;
-use crate::sections::{
-    caption_muted_style, responsive_two_col, responsive_two_col_cell, title_text_style,
-    ui_bold_style, ui_secondary_style, ui_text_style,
+use super::native_controls_rows::{
+    format_color_hex, ColorPickerRow, ComparisonRow, SegmentedControlRow, INITIAL_PICKED_COLOR,
 };
+use crate::i18n_copy::copy;
+use crate::sections::{title_text_style, ui_secondary_style, ui_text_style};
 use crate::shell::AppHandle;
 use crate::state::SHOWCASE_DATE;
 
@@ -62,70 +63,7 @@ fn next_tri_state(current: CheckboxState) -> CheckboxState {
     }
 }
 
-#[component]
-fn ComparisonRow(
-    title: TextProp,
-    detail: TextProp,
-    pseudo: Prop<bool>,
-    native_col: AnyView,
-    styled_col: AnyView,
-) -> impl View {
-    let pseudo = pseudo.into_copy();
-    let header = view! {
-        Node(
-            style: TypedStyle::new()
-                .width_pct(100.0)
-                .flex_row()
-                .flex_wrap(FlexWrap::Wrap)
-                .align_items(FlexAlign::Center)
-                .justify_content(FlexJustify::SpaceBetween)
-                .gap(6.0),
-        ) {
-            Text(title, style: ui_bold_style)
-            Text(detail, style: caption_muted_style)
-        }
-    };
-    let native_cell = Node::new()
-        .style(move || {
-            responsive_two_col_cell(use_theme().text_scale)
-                .flex_col()
-                .gap(6.0)
-        })
-        .child(Text(move || copy("Native OS Control", pseudo.get())).style(caption_muted_style))
-        .child(native_col);
-    let styled_cell = Node::new()
-        .style(move || {
-            responsive_two_col_cell(use_theme().text_scale)
-                .flex_col()
-                .gap(6.0)
-        })
-        .child(
-            Text(move || copy("Styled Control (nativeview-ui)", pseudo.get()))
-                .style(caption_muted_style),
-        )
-        .child(styled_col);
-    let cols = Node::new()
-        .style(move || responsive_two_col(use_theme().text_scale))
-        .child(native_cell)
-        .child(styled_cell);
-    Node::new()
-        .style(move || {
-            let theme = use_theme();
-            TypedStyle::new()
-                .width_pct(100.0)
-                .min_width_px(0.0)
-                .flex_col()
-                .gap(8.0)
-                .padding(12.0)
-                .radius(10.0)
-                .bg(theme.surface.subtle)
-                .border(1.0, theme.border.default)
-        })
-        .child(header)
-        .child(cols)
-}
-
-/// Side-by-side card exercising all 7 native control modules alongside styled `nativeview-ui`
+/// Side-by-side card exercising all 9 native control modules alongside styled `nativeview-ui`
 /// controls via shared reactive signals.
 #[component]
 pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
@@ -137,6 +75,9 @@ pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
     let slider_commits = LocalSignal::new(0u32);
     let selected_target = LocalSignal::new(Option::<String>::None);
     let picked_date = LocalSignal::new(Some(SHOWCASE_DATE));
+    let selected_range = LocalSignal::new("day".to_owned());
+    let picked_color = LocalSignal::new(INITIAL_PICKED_COLOR);
+    let color_commits = LocalSignal::new(0u32);
 
     let target_options = vec![
         ListOption::new("macos", "macOS (AppKit)"),
@@ -171,7 +112,7 @@ pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
                     style: title_text_style,
                 )
                 Badge(
-                    label: move || copy("7 Native Controls", pseudo.get()),
+                    label: move || copy("9 Native Controls", pseudo.get()),
                     variant: BadgeVariant::Accent,
                 )
             }
@@ -486,6 +427,12 @@ pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
                 }),
             )
 
+            // 8. SegmentedControl (4 segments, 4th disabled)
+            SegmentedControlRow(selected: selected_range, pseudo: pseudo)
+
+            // 9. ColorPicker (native swatch + styled preset swatches & hex readout)
+            ColorPickerRow(color: picked_color, commits: color_commits, pseudo: pseudo)
+
             Separator()
 
             Text(
@@ -494,8 +441,10 @@ pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
                         .get()
                         .unwrap_or_else(|| "none".to_owned());
                     let date = format_date_iso(picked_date.get());
+                    let range = selected_range.get();
+                    let hex = format_color_hex(picked_color.get());
                     format!(
-                        "presses={} switch={} checkbox={} slider={} commits={} progress={}% select={} date={}",
+                        "presses={} switch={} checkbox={} slider={} commits={} progress={}% select={} date={} segment={} color={} color_commits={}",
                         presses.get(),
                         if switch_on.get() { "on" } else { "off" },
                         checkbox_state_label(checkbox_state.get()),
@@ -504,6 +453,9 @@ pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
                         slider_val.get().round() as i64,
                         target,
                         date,
+                        range,
+                        hex,
+                        color_commits.get(),
                     )
                 },
                 test_id: "ks-native-controls-status",

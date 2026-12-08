@@ -18,7 +18,7 @@ mod toolbar;
 pub mod tv_web;
 
 /// The Kitchen Sink's web table plugins (HTML, accessibility, linking, media, text input, and all
-/// 7 native OS controls), shared by every web host and prerenderer.
+/// 9 native OS controls), shared by every web host and prerenderer.
 #[cfg(feature = "web")]
 pub fn register_web_systems(registry: &mut nativeview_backend_web::WebTableRegistry) {
     nativeview_web_html_web::register_web_html_systems(registry);
@@ -31,6 +31,8 @@ pub fn register_web_systems(registry: &mut nativeview_backend_web::WebTableRegis
     nativeview_progress_web::register(registry);
     nativeview_select_web::register(registry);
     nativeview_date_picker_web::register(registry);
+    nativeview_segmented_control_web::register(registry);
+    nativeview_color_picker_web::register(registry);
     registry.register(nativeview_image_web::ImageWebSystem);
     registry.register(nativeview_camera_web::CameraWebSystem::new());
     registry.register(nativeview_canvas_web::CanvasWebSystem::new());

@@ -1,39 +1,37 @@
 //! Integration tests for Kitchen Sink's **Native OS Controls vs. Styled Controls** showcase card
-//! (`NativeControlsCard`) covering:
-//! 1. Headless bidirectional reactive sync across all 7 native controls (`NativeButton`,
-//!    `NativeSwitch`, `NativeCheckbox` tri-state Indeterminate cycle, `NativeSlider` horizontal
-//!    stepped change + commit, `NativeProgress` determinate + indeterminate, `NativeSelect`
-//!    placeholder + disabled option rejection, `NativeDatePicker` min/max bounds clamping + clear)
-//!    and their styled `nativeview-ui` counterparts.
-//! 2. Web SSR semantic HTML output for all 7 native controls (`<button`,
-//!    `<input type="checkbox" role="switch"`, `<input type="checkbox"`, `<input type="range"`,
-//!    `<progress`, `<select` + `<option`, `<input type="date"`) with tight element-chunk matching.
-//! 3. Skia layout measurement (all 7 measure hooks) and honest per-control bounding-rect pixel
-//!    verification diffed against a baseline without the 7 native control Skia table systems.
+//! (`NativeControlsCard`) covering headless bidirectional reactive sync across all 9 native
+//! controls (`NativeButton`, `NativeSwitch`, `NativeCheckbox` tri-state Indeterminate cycle,
+//! `NativeSlider` horizontal stepped change + commit, `NativeProgress` determinate +
+//! indeterminate, `NativeSelect` placeholder + disabled option rejection, `NativeDatePicker`
+//! min/max bounds clamping + clear, `NativeSegmentedControl` 4 segments + disabled segment
+//! rejection, `NativeColorPicker` Change + Commit + swatch sync) and their styled `nativeview-ui`
+//! counterparts.
+//!
+//! Web SSR semantic HTML and Skia per-control rasterization tests live in
+//! `native_controls_render.rs`.
 
-use nativeview_abi::{ColorRgba, EventBatchBuf, EventFlags, FrameId, SurfaceId, TimestampUs};
+use nativeview_abi::{EventBatchBuf, EventFlags, FrameId, SurfaceId, TimestampUs};
 use nativeview_backend_headless::HeadlessBackend;
-use nativeview_backend_skia::{PixelBuffer, SkiaBackend};
-use nativeview_backend_web::WebBackend;
 use nativeview_button::Button as ButtonTable;
 use nativeview_checkbox::{Checkbox as CheckboxTable, CheckboxState};
+use nativeview_color_picker::{ColorPicker as ColorPickerTable, ColorPickerEventBufExt};
 use nativeview_date_picker::{
     DatePicker as DatePickerTable, DatePickerEventBufExt, DATE_NONE,
 };
 use nativeview_engine::{RuntimeApp, StoreBackend, Viewport};
 use nativeview_example_kitchen_sink_app::create_surface;
 use nativeview_progress::Progress as ProgressTable;
+use nativeview_segmented_control::{
+    SegmentedControl as SegmentedControlTable, SegmentedControlEventBufExt,
+};
 use nativeview_select::{Select as SelectTable, SelectEventBufExt};
 use nativeview_slider::{Slider as SliderTable, SliderEventBufExt};
-use nativeview_store::Length;
+use nativeview_store::{Length, Rgba};
 use nativeview_tables::tables::{Accessibility, AriaTriState, Layout, TextContent};
 use nativeview_tables::TestIdExt;
 use nativeview_toggle::Toggle as ToggleTable;
 
-use crate::common::{
-    press_test_id, register_all_skia_systems, register_all_web_systems,
-    register_base_skia_systems_and_measure_hooks,
-};
+use crate::common::press_test_id;
 
 fn status_text(app: &nativeview_app::ReactiveRuntimeApp) -> String {
     let store = app.surface().store();
@@ -66,27 +64,9 @@ fn subtree_text(app: &nativeview_app::ReactiveRuntimeApp, test_id: &str) -> Stri
     out
 }
 
-/// Extracts the exact `<tag ...>...</tag>` element whose opening tag carries
-/// `data-testid="{test_id}"`.
-fn extract_element<'a>(html: &'a str, tag: &str, test_id: &str) -> Option<&'a str> {
-    let open_prefix = format!("<{tag} ");
-    let close_tag = format!("</{tag}>");
-    let needle = format!("data-testid=\"{test_id}\"");
-    let mut offset = 0usize;
-    while let Some(rel_start) = html[offset..].find(&open_prefix) {
-        let start = offset + rel_start;
-        let rel_gt = html[start..].find('>')?;
-        let open_end = start + rel_gt + 1;
-        if html[start..open_end].contains(&needle) {
-            let rel_close = html[open_end..].find(&close_tag)?;
-            return Some(&html[start..open_end + rel_close + close_tag.len()]);
-        }
-        offset = open_end;
-    }
-    None
-}
-
-fn open_forms_headless(vp: Viewport) -> (nativeview_app::ReactiveRuntimeApp, HeadlessBackend) {
+pub(crate) fn open_forms_headless(
+    vp: Viewport,
+) -> (nativeview_app::ReactiveRuntimeApp, HeadlessBackend) {
     let mut app = create_surface(SurfaceId::ROOT);
     let mut headless = HeadlessBackend::new();
     headless.set_viewport(SurfaceId::ROOT, vp);
@@ -96,7 +76,7 @@ fn open_forms_headless(vp: Viewport) -> (nativeview_app::ReactiveRuntimeApp, Hea
 }
 
 #[test]
-fn native_controls_headless_reactive_sync_across_all_seven_controls() {
+fn native_controls_headless_reactive_sync_across_all_nine_controls() {
     let (mut app, mut headless) = open_forms_headless(Viewport {
         width: 1280.0,
         height: 900.0,
@@ -113,6 +93,8 @@ fn native_controls_headless_reactive_sync_across_all_seven_controls() {
         "ks-native-progress-indeterminate",
         "ks-native-select",
         "ks-native-date-picker",
+        "ks-native-segmented",
+        "ks-native-color-picker",
     ] {
         let store = app.surface().store();
         let id = store.get_by_test_id(tid).expect("expected native control");
@@ -125,7 +107,7 @@ fn native_controls_headless_reactive_sync_across_all_seven_controls() {
     // Initial state baseline.
     assert_eq!(
         status_text(&app),
-        "presses=0 switch=on checkbox=indeterminate slider=40 commits=0 progress=40% select=none date=2026-11-25"
+        "presses=0 switch=on checkbox=indeterminate slider=40 commits=0 progress=40% select=none date=2026-11-25 segment=day color=#2563eb color_commits=0"
     );
 
     // 1. Button: NativeButton press syncs styled Button; styled Button press syncs NativeButton.
@@ -448,215 +430,143 @@ fn native_controls_headless_reactive_sync_across_all_seven_controls() {
             status_text(&app)
         );
     }
-}
 
-#[test]
-fn native_controls_web_ssr_emits_all_seven_semantic_html_elements() {
-    let (app, _headless) = open_forms_headless(Viewport {
-        width: 1280.0,
-        height: 900.0,
-        scale_factor: 1.0,
-    });
-
-    let mut web = WebBackend::new();
-    register_all_web_systems(&mut web);
-    web.set_viewport(
-        SurfaceId::ROOT,
-        Viewport {
-            width: 1280.0,
-            height: 900.0,
-            scale_factor: 1.0,
-        },
+    // 8. SegmentedControl: initial index 0 ("day"), disabled index 3 & out-of-bounds rejected,
+    //    NativeSegmentedControl -> styled segments, and styled segment -> NativeSegmentedControl.
+    let seg_id = app
+        .surface()
+        .store()
+        .get_by_test_id("ks-native-segmented")
+        .unwrap();
+    assert_eq!(
+        app.surface()
+            .store()
+            .try_row::<SegmentedControlTable>(seg_id)
+            .unwrap()
+            .selected_index(),
+        0
     );
-
-    let ssr = web.render_ssr(app.surface().store());
-
-    // 1. NativeButton -> exact <button ... data-testid="ks-native-button">Native Action (0)</button>
-    let button_el =
-        extract_element(&ssr.html, "button", "ks-native-button").expect("ks-native-button element");
-    assert!(
-        button_el.ends_with(">Native Action (0)</button>"),
-        "expected NativeButton label inside its <button> element, got: {button_el}"
-    );
-
-    // 2. NativeSwitch -> <input ... type="checkbox" role="switch" ...>
-    let switch_tag = ssr
-        .html
-        .split("<input ")
-        .skip(1)
-        .filter_map(|chunk| chunk.split_once('>').map(|(attrs, _)| attrs))
-        .find(|attrs| attrs.contains("data-testid=\"ks-native-switch\""))
-        .expect("expected <input> tag for ks-native-switch");
-    assert!(switch_tag.contains("type=\"checkbox\""), "{switch_tag}");
-    assert!(switch_tag.contains("role=\"switch\""), "{switch_tag}");
-    assert!(switch_tag.contains(" checked"), "{switch_tag}");
-
-    // 3. NativeCheckbox -> <input ... type="checkbox" ... data-nv-checkbox-state="indeterminate">
-    let checkbox_tag = ssr
-        .html
-        .split("<input ")
-        .skip(1)
-        .filter_map(|chunk| chunk.split_once('>').map(|(attrs, _)| attrs))
-        .find(|attrs| attrs.contains("data-testid=\"ks-native-checkbox\""))
-        .expect("expected <input> tag for ks-native-checkbox");
-    assert!(checkbox_tag.contains("type=\"checkbox\""), "{checkbox_tag}");
-    assert!(
-        checkbox_tag.contains("data-nv-checkbox-state=\"indeterminate\""),
-        "{checkbox_tag}"
-    );
-
-    // 4. NativeSlider -> <input ... type="range" min="0" max="100" step="5" value="40">
-    let slider_tag = ssr
-        .html
-        .split("<input ")
-        .skip(1)
-        .filter_map(|chunk| chunk.split_once('>').map(|(attrs, _)| attrs))
-        .find(|attrs| attrs.contains("data-testid=\"ks-native-slider\""))
-        .expect("expected <input> tag for ks-native-slider");
-    assert!(slider_tag.contains("type=\"range\""), "{slider_tag}");
-    assert!(
-        slider_tag.contains("min=\"0\" max=\"100\" step=\"5\" value=\"40\""),
-        "{slider_tag}"
-    );
-
-    // 5. NativeProgress -> <progress> (determinate + indeterminate)
-    let det_prog = extract_element(&ssr.html, "progress", "ks-native-progress")
-        .expect("ks-native-progress element");
-    assert!(det_prog.contains("max=\"100\" value=\"40\""), "{det_prog}");
-    let indet_prog = extract_element(&ssr.html, "progress", "ks-native-progress-indeterminate")
-        .expect("ks-native-progress-indeterminate element");
-    assert!(
-        indet_prog.contains("data-nv-progress-indeterminate=\"1\""),
-        "{indet_prog}"
-    );
-
-    // 6. NativeSelect -> exact <select ... data-testid="ks-native-select"> with placeholder + disabled + enabled <option>s
-    let select_el =
-        extract_element(&ssr.html, "select", "ks-native-select").expect("ks-native-select element");
-    assert!(
-        select_el.contains(
-            "<option value=\"\" disabled hidden selected>Choose target platform</option>"
-        ),
-        "expected placeholder <option> inside ks-native-select: {select_el}"
-    );
-    assert!(
-        select_el
-            .contains("<option value=\"legacy\" disabled>Legacy X11 (disabled)</option>"),
-        "expected disabled <option> inside ks-native-select: {select_el}"
-    );
-    assert!(
-        select_el.contains("<option value=\"linux\">Linux (GTK4 / Qt 6)</option>"),
-        "expected enabled <option> inside ks-native-select: {select_el}"
-    );
-    assert!(
-        select_el.contains("<option value=\"windows\">Windows (Win32)</option>"),
-        "expected windows <option> inside ks-native-select: {select_el}"
-    );
-
-    // 7. NativeDatePicker -> <input ... type="date" value="2026-11-25" min="2026-01-01" max="2026-12-31">
-    let dp_tag = ssr
-        .html
-        .split("<input ")
-        .skip(1)
-        .filter_map(|chunk| chunk.split_once('>').map(|(attrs, _)| attrs))
-        .find(|attrs| attrs.contains("data-testid=\"ks-native-date-picker\""))
-        .expect("expected <input> tag for ks-native-date-picker");
-    assert!(dp_tag.contains("type=\"date\""), "{dp_tag}");
-    assert!(
-        dp_tag.contains("value=\"2026-11-25\" min=\"2026-01-01\" max=\"2026-12-31\""),
-        "{dp_tag}"
-    );
-
-    // Style layer ordering invariant: @layer nv-base must precede @layer nv-s.
-    let base_pos = ssr.style_css.find("@layer nv-base{").expect("@layer nv-base");
-    let struct_pos = ssr.style_css.find("@layer nv-s{").expect("@layer nv-s");
-    assert!(base_pos < struct_pos, "nv-base must precede nv-s in SSR CSS");
-}
-
-#[test]
-fn native_controls_skia_measure_hooks_and_per_control_rasterization() {
-    // Tall viewport so every card in `FormsSection` (including all 8 native control nodes inside
-    // `NativeControlsCard`) lays out strictly within the rasterized pixel buffer without clipping.
-    const VP_W: u32 = 1280;
-    const VP_H: u32 = 3600;
-    let vp = Viewport {
-        width: VP_W as f32,
-        height: VP_H as f32,
-        scale_factor: 1.0,
-    };
-    let (app, _headless) = open_forms_headless(vp);
-
-    let store = app.surface().store();
-    let mut full = nativeview_store::ChangeSet::default();
-    let mut stack = vec![nativeview_store::NodeId::ROOT];
-    while let Some(id) = stack.pop() {
-        full.created.push(id);
-        stack.extend_from_slice(store.children(id));
+    {
+        let mut batch = EventBatchBuf::new();
+        batch.push_segmented_control_change(SurfaceId::ROOT, seg_id, TimestampUs(250_000), Some(3));
+        batch.push_segmented_control_change(SurfaceId::ROOT, seg_id, TimestampUs(251_000), Some(9));
+        let _ = app.dispatch_events(batch.as_validated());
+        app.commit_to(FrameId(25), &mut headless).unwrap();
+        assert_eq!(
+            app.surface()
+                .store()
+                .try_row::<SegmentedControlTable>(seg_id)
+                .unwrap()
+                .selected_index(),
+            0,
+            "disabled segment index 3 and out-of-bounds index 9 must be rejected"
+        );
+        assert!(status_text(&app).contains("segment=day "));
+    }
+    {
+        let mut batch = EventBatchBuf::new();
+        batch.push_segmented_control_change(SurfaceId::ROOT, seg_id, TimestampUs(260_000), Some(1));
+        assert!(app.dispatch_events(batch.as_validated()));
+        app.commit_to(FrameId(26), &mut headless).unwrap();
+        let store = app.surface().store();
+        assert_eq!(
+            store
+                .try_row::<SegmentedControlTable>(seg_id)
+                .unwrap()
+                .selected_index(),
+            1
+        );
+        let styled_week = store.get_by_test_id("ks-styled-segmented-week").unwrap();
+        assert_eq!(
+            store
+                .try_row::<Accessibility>(styled_week)
+                .and_then(|a| a.checked()),
+            Some(AriaTriState::True)
+        );
+        assert!(status_text(&app).contains("segment=week "));
+    }
+    // Styled segment ("month") -> NativeSegmentedControl index 2.
+    press_test_id(&mut app, &mut headless, "ks-styled-segmented-month", 27);
+    {
+        let store = app.surface().store();
+        assert_eq!(
+            store
+                .try_row::<SegmentedControlTable>(seg_id)
+                .unwrap()
+                .selected_index(),
+            2,
+            "pressing styled Month segment must update NativeSegmentedControl to index 2"
+        );
+        assert!(status_text(&app).contains("segment=month "));
     }
 
-    // Full Skia backend (all 7 native control Skia painters + all measure hooks).
-    let mut skia_with = SkiaBackend::new();
-    register_all_skia_systems(&mut skia_with);
-    skia_with.set_viewport(SurfaceId::ROOT, vp);
-    skia_with.commit(store, &full).expect("skia_with commit");
-
-    // Baseline Skia backend (identical measure hooks & non-native painters, ZERO native control
-    // Skia painters). Any missing native control Skia system would produce 0 diff pixels in its box.
-    let mut skia_without = SkiaBackend::new();
-    register_base_skia_systems_and_measure_hooks(&mut skia_without);
-    skia_without.set_viewport(SurfaceId::ROOT, vp);
-    skia_without
-        .commit(store, &full)
-        .expect("skia_without commit");
-
-    let mut buf_with = PixelBuffer::new(VP_W, VP_H);
-    skia_with.rasterize_with_store(store, &mut buf_with, ColorRgba::BLACK);
-    let mut buf_without = PixelBuffer::new(VP_W, VP_H);
-    skia_without.rasterize_with_store(store, &mut buf_without, ColorRgba::BLACK);
-
-    for tid in [
-        "ks-native-button",
-        "ks-native-switch",
-        "ks-native-checkbox",
-        "ks-native-slider",
-        "ks-native-progress",
-        "ks-native-progress-indeterminate",
-        "ks-native-select",
-        "ks-native-date-picker",
-    ] {
-        let id = store.get_by_test_id(tid).expect("native control mounted");
-        let rect = skia_with.layout_of(id).expect("expected Skia layout rect");
-        assert!(
-            rect.width.is_finite()
-                && rect.height.is_finite()
-                && rect.width > 0.0
-                && rect.height > 0.0,
-            "native control '{tid}' must have non-zero measured layout rect, got {rect:?}"
+    // 9. ColorPicker: initial #2563eb, Change + Commit -> styled hex readout, and styled swatch -> NativeColorPicker.
+    let cp_id = app
+        .surface()
+        .store()
+        .get_by_test_id("ks-native-color-picker")
+        .unwrap();
+    assert_eq!(
+        app.surface()
+            .store()
+            .try_row::<ColorPickerTable>(cp_id)
+            .unwrap()
+            .value(),
+        Rgba::rgb(0x25, 0x63, 0xEB)
+    );
+    {
+        let mut batch = EventBatchBuf::new();
+        batch.push_color_picker_change(
+            SurfaceId::ROOT,
+            cp_id,
+            TimestampUs(280_000),
+            Rgba::rgb(0x7C, 0x3A, 0xED),
         );
-        assert!(
-            rect.x >= 0.0
-                && rect.y >= 0.0
-                && rect.x + rect.width <= VP_W as f32
-                && rect.y + rect.height <= VP_H as f32,
-            "native control '{tid}' rect {rect:?} must lie strictly inside {VP_W}x{VP_H} raster buffer"
+        assert!(app.dispatch_events(batch.as_validated()));
+        app.commit_to(FrameId(28), &mut headless).unwrap();
+        assert_eq!(
+            app.surface()
+                .store()
+                .try_row::<ColorPickerTable>(cp_id)
+                .unwrap()
+                .value(),
+            Rgba::rgb(0x7C, 0x3A, 0xED)
         );
-
-        let x0 = rect.x.floor().max(0.0) as u32;
-        let y0 = rect.y.floor().max(0.0) as u32;
-        let x1 = (rect.x + rect.width).ceil().min(VP_W as f32) as u32;
-        let y1 = (rect.y + rect.height).ceil().min(VP_H as f32) as u32;
-
-        let mut diff_pixels = 0usize;
-        for y in y0..y1 {
-            for x in x0..x1 {
-                if buf_with.get_rgb(x, y) != buf_without.get_rgb(x, y) {
-                    diff_pixels += 1;
-                }
-            }
-        }
-        assert!(
-            diff_pixels > 0,
-            "native control '{tid}' Skia table system painted 0 distinct pixels inside {rect:?}"
+        assert_eq!(subtree_text(&app, "ks-styled-color-hex"), "#7c3aed");
+        assert!(status_text(&app).contains("color=#7c3aed color_commits=0"));
+    }
+    {
+        let mut batch = EventBatchBuf::new();
+        batch.push_color_picker_commit(
+            SurfaceId::ROOT,
+            cp_id,
+            TimestampUs(290_000),
+            Rgba::rgb(0xE1, 0x1D, 0x48),
         );
+        assert!(app.dispatch_events(batch.as_validated()));
+        app.commit_to(FrameId(29), &mut headless).unwrap();
+        assert_eq!(
+            app.surface()
+                .store()
+                .try_row::<ColorPickerTable>(cp_id)
+                .unwrap()
+                .value(),
+            Rgba::rgb(0xE1, 0x1D, 0x48)
+        );
+        assert_eq!(subtree_text(&app, "ks-styled-color-hex"), "#e11d48");
+        assert!(status_text(&app).contains("color=#e11d48 color_commits=1"));
+    }
+    // Styled preset swatch (Emerald #10b981) -> NativeColorPicker.
+    press_test_id(&mut app, &mut headless, "ks-styled-color-preset-emerald", 30);
+    {
+        let store = app.surface().store();
+        assert_eq!(
+            store.try_row::<ColorPickerTable>(cp_id).unwrap().value(),
+            Rgba::rgb(0x10, 0xB9, 0x81),
+            "clicking styled Emerald swatch must update NativeColorPicker to #10b981"
+        );
+        assert_eq!(subtree_text(&app, "ks-native-color-hex"), "#10b981");
+        assert_eq!(subtree_text(&app, "ks-styled-color-hex"), "#10b981");
+        assert!(status_text(&app).contains("color=#10b981 "));
     }
 }

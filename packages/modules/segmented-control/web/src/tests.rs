@@ -138,8 +138,20 @@ fn segmented_control_web_renders_single_tab_stop_roving_buttons_and_preserves_co
     assert!(!nf_block.contains("tabindex=\"0\""), "{nf_block}");
     assert!(nf_block.contains("tabindex=\"-1\""), "{nf_block}");
 
-    // CSS assertions: positive outline-offset, min-width:0, scoped disabled opacity, translucent tint omits active fg.
+    // CSS assertions: block display so text-overflow:ellipsis works, light-dark active pill contrast,
+    // positive outline-offset, min-width:0, scoped disabled opacity, translucent tint omits active fg.
     assert!(ssr.style_css.contains("min-width:0;"), "{}", ssr.style_css);
+    assert!(
+        ssr.style_css.contains("display:block;align-content:center;text-align:center;"),
+        "radio segment must use block container so text-overflow:ellipsis works: {}",
+        ssr.style_css
+    );
+    assert!(ssr.style_css.contains("text-overflow:ellipsis;"), "{}", ssr.style_css);
+    assert!(
+        ssr.style_css.contains("light-dark(Canvas,color-mix(in srgb,CanvasText 18%,Canvas))"),
+        "active segment pill must elevate cleanly in dark color-scheme: {}",
+        ssr.style_css
+    );
     assert!(ssr.style_css.contains("outline-offset:2px;"), "{}", ssr.style_css);
     assert!(
         ssr.style_css.contains(":not([data-nv-segmented-disabled=\"true\"])>button[role=\"radio\"]:disabled{opacity:0.45;}"),
