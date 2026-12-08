@@ -23,6 +23,19 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Desktop `WebView` & `VideoPlayer` Adapters (GTK4/Qt 6/Windows) & Native Controls Interactive Docs Guide (`packages/modules/{webview,video}`, `docs/content/guides`, `examples/nativeview-docs-site`)
+
+- **Real Desktop Native `WebView` (`0x001B`) & `VideoPlayer` (`0x001C`) Adapters (`6bf4f7e2a`, `e1fc32a5b`)**:
+  - Added shared C++20 policy validation, scene-table decoding, and `EvalCancelTracker` helpers in `packages/modules/{webview,video}/cxx` (wired as `PolicyLang::C` consumers), extended `module_catalog` and `NvOsModules.cmake` for toolkit-coupled `direct_host.{gtk,qt}` and portable Windows targets, and wired `webview` and `video` into `hosts/{gtk,qt,windows}-shell`.
+  - **GTK4**: Implemented `WebKitWebView` (WebKitGTK 6.0) and GStreamer 1.0 (`playbin3`/`playbin` + `gtk4paintablesink`/`GtkPicture` + configured `appsink` fallback, preserving `playbackRate` across seeks/EOS and querying video sink pad caps) with heap-allocated `weak_ptr` callbacks and `gtk_box_remove` unparenting.
+  - **Qt 6**: Implemented `QWebEngineView` + `QWebChannel` (`qwebchannel.js` + `window.nvBridge` script injection, `QWebEngineProfile` lifetime teardown ordering, host-initiated `loadHtml` navigation token) and `QMediaPlayer` + `QAudioOutput` + `QVideoWidget`.
+  - **Windows**: Implemented dynamic `WebView2Loader.dll` (`ICoreWebView2*`) and `mfplay.dll` (`IMFPMediaPlayer*`) adapters with pinned process-lifetime DLL singletons, self-contained COM vtables verified byte-for-byte against official `WebView2.h` and `mfplay.h`, `%LOCALAPPDATA%\NativeView\WebView2` user data folder, lock-free COM dispatch + synchronous `DeleteTimerQueueTimer`, and HWND re-attachment recovery — compiling cleanly under MinGW-w64 GCC 16 `-Wall -Wextra -Werror` and honestly reporting `supported == false` / `Unsupported` when optional toolkits/DLLs are absent.
+- **Native OS Controls Developer Guide & Live 11-Control WASM Playground (`a16f81704`, `b2a62b08c`)**:
+  - Added `docs/content/guides/native-controls.mdx` covering all 11 `Native*` controls with verified `view!` examples, `on_change` vs `on_commit` semantics, intrinsic sizing, `color_scheme` inheritance, accessibility/form notes, and three responsive platform widget mapping tables across Web, Apple, Android, GTK4, Qt 6, Windows, Flutter, and Skia.
+  - Added live 11-control interactive WASM playground (`examples/nativeview-docs-site/src/playgrounds/native_controls.rs`) with all 11 Web and Skia control systems registered, 36/36 Rust/SSR/hydration/Skia tests, and live headless Chrome CDP verification (`e2e/native_controls.mjs`) across Desktop Dark, Desktop Light, and Mobile (`390×844`) with visual screenshot inspection.
+
+---
+
 ## Real OS-Backed `share` (`0x001E`) & `web-auth` (`0x001F`) Capability Modules Across All Platforms + Live Mobile OS QA (`packages/modules/{share,web-auth}`, `packages/backends/android`, `packages/tools/cli`)
 
 - **`packages/modules/share` (`interface_id = 0x001E`, `SLOT_SHARE = 13`) (`c303890dc7`, `77dfba8788`, `f4a1494b2c`, `6702d5e3b1`, `0cb622069`)**:
