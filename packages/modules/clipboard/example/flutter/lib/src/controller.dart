@@ -1,0 +1,320 @@
+import 'package:flutter/foundation.dart';
+import 'package:nativeview_clipboard_flutter/nativeview_clipboard_flutter.dart';
+import 'package:nativeview_host/nativeview_host.dart';
+
+import 'presets.dart';
+
+/// Formats [DirectException] and unexpected errors for display in the status banner.
+String formatClipboardError(Object error) {
+  if (error is DirectException) {
+    return 'Error (${error.statusCode}): ${error.message}';
+  }
+  return error.toString();
+}
+
+/// Invalid payload probes demonstrating contract validation and error reporting.
+enum ClipboardValidationProbe {
+  embeddedNulText('probe-nul-text', 'NUL in Text'),
+  emptyRichPayload('probe-empty-rich', 'Empty Rich'),
+  badPngSignature('probe-bad-png', 'Bad PNG Signature'),
+  oversizedPng('probe-oversized-png', 'Oversized PNG'),
+  emptyFileList('probe-empty-files', 'Empty File List'),
+  nulFilePath('probe-nul-file', 'NUL in File Path'),
+  tooManyFiles('probe-too-many-files', 'Too Many Files');
+
+  const ClipboardValidationProbe(this.keyName, this.label);
+
+  final String keyName;
+  final String label;
+}
+
+/// Testable [ChangeNotifier] driving the Flutter clipboard showcase over
+/// [FlutterClipboardAdapter] at runtime and [InMemoryClipboardAdapter] in tests.
+final class ClipboardShowcaseController extends ChangeNotifier {
+  ClipboardShowcaseController({
+    ClipboardPlatformAdapter? adapter,
+  }) : _adapter = adapter ?? FlutterClipboardAdapter();
+
+  final ClipboardPlatformAdapter _adapter;
+
+  final Map<ClipboardFormat, bool> _formats = <ClipboardFormat, bool>{
+    for (final fmt in ClipboardFormat.values) fmt: false,
+  };
+
+  bool _hasText = false;
+  String? _lastPlainText;
+  RichClipboardPayload? _lastRich;
+  Uint8List? _lastPng;
+  List<String>? _lastFiles;
+  String _lastOperation = 'Ready';
+  String? _lastError;
+  int _operationCount = 0;
+  bool _disposed = false;
+
+  ClipboardPlatformAdapter get adapter => _adapter;
+  bool get hasText => _hasText;
+  Map<ClipboardFormat, bool> get formats => Map<ClipboardFormat, bool>.unmodifiable(_formats);
+  String? get lastPlainText => _lastPlainText;
+  RichClipboardPayload? get lastRich => _lastRich;
+  Uint8List? get lastPng => _lastPng;
+  List<String>? get lastFiles => _lastFiles == null ? null : List<String>.unmodifiable(_lastFiles!);
+  String get lastOperation => _lastOperation;
+  String? get lastError => _lastError;
+  int get operationCount => _operationCount;
+
+  void _notify() {
+    if (!_disposed) {
+      notifyListeners();
+    }
+  }
+
+  void _probeFormatsSync() {
+    try {
+      _hasText = _adapter.hasTextSync();
+    } on DirectException {
+      _hasText = false;
+    }
+    for (final fmt in ClipboardFormat.values) {
+      try {
+        _formats[fmt] = _adapter.hasFormatSync(fmt);
+      } on DirectException {
+        _formats[fmt] = false;
+      }
+    }
+  }
+
+  /// Refreshes format presence flags using [ClipboardPlatformAdapter.hasFormatSync].
+  void probeFormats() {
+    _probeFormatsSync();
+    _lastOperation = 'Probed Formats';
+    _lastError = null;
+    _operationCount += 1;
+    _notify();
+  }
+
+  /// Writes plain text after validating against [validateClipboardText].
+  Future<void> writeText(String text) async {
+    try {
+      validateClipboardText(text);
+      await _adapter.writeTextAsync(text);
+      if (_disposed) return;
+      _lastPlainText = text;
+      _lastRich = null;
+      _lastPng = null;
+      _lastFiles = null;
+      _lastOperation = 'Wrote Plain Text (${text.length} chars)';
+      _lastError = null;
+      _operationCount += 1;
+      _probeFormatsSync();
+    } on Object catch (err) {
+      if (_disposed) return;
+      _lastOperation = 'Write Plain Text Rejected';
+      _lastError = formatClipboardError(err);
+    }
+    _notify();
+  }
+
+  /// Reads plain text from the active adapter.
+  Future<void> readText() async {
+    try {
+      final text = await _adapter.readTextAsync();
+      if (_disposed) return;
+      _lastPlainText = text;
+      _lastOperation = text == null ? 'Read Plain Text (empty)' : 'Read Plain Text';
+      _lastError = null;
+      _operationCount += 1;
+      _probeFormatsSync();
+    } on Object catch (err) {
+      if (_disposed) return;
+      _lastOperation = 'Read Plain Text Failed';
+      _lastError = formatClipboardError(err);
+    }
+    _notify();
+  }
+
+  /// Writes a multi-format [RichClipboardPayload] after [validateRichClipboardPayload].
+  Future<void> writeRich(RichClipboardPayload payload) async {
+    try {
+      validateRichClipboardPayload(payload);
+      await _adapter.writeRichAsync(payload);
+      if (_disposed) return;
+      _lastRich = payload;
+      _lastPlainText = payload.plainText;
+      _lastPng = null;
+      _lastFiles = null;
+      _lastOperation = 'Wrote Rich Payload';
+      _lastError = null;
+      _operationCount += 1;
+      _probeFormatsSync();
+    } on Object catch (err) {
+      if (_disposed) return;
+      _lastOperation = 'Write Rich Payload Rejected';
+      _lastError = formatClipboardError(err);
+    }
+    _notify();
+  }
+
+  /// Reads a multi-format [RichClipboardPayload] from the active adapter.
+  Future<void> readRich() async {
+    try {
+      final payload = await _adapter.readRichAsync();
+      if (_disposed) return;
+      _lastRich = payload;
+      _lastPlainText = payload?.plainText;
+      _lastOperation = payload == null ? 'Read Rich Payload (empty)' : 'Read Rich Payload';
+      _lastError = null;
+      _operationCount += 1;
+      _probeFormatsSync();
+    } on Object catch (err) {
+      if (_disposed) return;
+      _lastOperation = 'Read Rich Payload Failed';
+      _lastError = formatClipboardError(err);
+    }
+    _notify();
+  }
+
+  /// Writes the sample 1x1 PNG validated against [validateClipboardPng].
+  Future<void> writeSamplePng() => writePng(makeSamplePngBytes());
+
+  /// Writes raw PNG bytes validated against [validateClipboardPng].
+  Future<void> writePng(Uint8List png) async {
+    try {
+      validateClipboardPng(png);
+      await _adapter.writeImagePngAsync(png);
+      if (_disposed) return;
+      _lastPng = Uint8List.fromList(png);
+      _lastPlainText = null;
+      _lastRich = null;
+      _lastFiles = null;
+      _lastOperation = 'Wrote PNG (${png.length} B)';
+      _lastError = null;
+      _operationCount += 1;
+      _probeFormatsSync();
+    } on Object catch (err) {
+      if (_disposed) return;
+      _lastOperation = 'Write PNG Rejected';
+      _lastError = formatClipboardError(err);
+    }
+    _notify();
+  }
+
+  /// Reads raw PNG bytes from the active adapter.
+  Future<void> readPng() async {
+    try {
+      final png = await _adapter.readImagePngAsync();
+      if (_disposed) return;
+      _lastPng = png;
+      _lastOperation = png == null ? 'Read PNG (empty)' : 'Read PNG (${png.length} B)';
+      _lastError = null;
+      _operationCount += 1;
+      _probeFormatsSync();
+    } on Object catch (err) {
+      if (_disposed) return;
+      _lastOperation = 'Read PNG Failed';
+      _lastError = formatClipboardError(err);
+    }
+    _notify();
+  }
+
+  /// Writes a list of file paths validated against [validateClipboardFiles].
+  Future<void> writeFiles(List<String> paths) async {
+    try {
+      validateClipboardFiles(paths);
+      await _adapter.writeFilesAsync(paths);
+      if (_disposed) return;
+      _lastFiles = List<String>.of(paths);
+      _lastPlainText = null;
+      _lastRich = null;
+      _lastPng = null;
+      _lastOperation = 'Wrote ${paths.length} File Path(s)';
+      _lastError = null;
+      _operationCount += 1;
+      _probeFormatsSync();
+    } on Object catch (err) {
+      if (_disposed) return;
+      _lastOperation = 'Write Files Rejected';
+      _lastError = formatClipboardError(err);
+    }
+    _notify();
+  }
+
+  /// Reads copied file paths from the active adapter.
+  Future<void> readFiles() async {
+    try {
+      final files = await _adapter.readFilesAsync();
+      if (_disposed) return;
+      _lastFiles = files;
+      _lastOperation = files == null ? 'Read Files (empty)' : 'Read ${files.length} File Path(s)';
+      _lastError = null;
+      _operationCount += 1;
+      _probeFormatsSync();
+    } on Object catch (err) {
+      if (_disposed) return;
+      _lastOperation = 'Read Files Failed';
+      _lastError = formatClipboardError(err);
+    }
+    _notify();
+  }
+
+  /// Clears clipboard contents and refreshes format flags.
+  Future<void> clear() async {
+    try {
+      final adapter = _adapter;
+      if (adapter is FlutterClipboardAdapter) {
+        await adapter.clearAsync();
+      } else {
+        adapter.clearSync();
+      }
+      if (_disposed) return;
+      _lastPlainText = null;
+      _lastRich = null;
+      _lastPng = null;
+      _lastFiles = null;
+      _lastOperation = 'Cleared Clipboard';
+      _lastError = null;
+      _operationCount += 1;
+      _probeFormatsSync();
+    } on Object catch (err) {
+      if (_disposed) return;
+      _lastOperation = 'Clear Failed';
+      _lastError = formatClipboardError(err);
+    }
+    _notify();
+  }
+
+  /// Executes a contract validation probe exercising [NvClipboardPolicy] checks.
+  Future<void> runValidationProbe(ClipboardValidationProbe probe) {
+    switch (probe) {
+      case ClipboardValidationProbe.embeddedNulText:
+        return writeText('hello\u0000world');
+      case ClipboardValidationProbe.emptyRichPayload:
+        return writeRich(const RichClipboardPayload(plainText: null, html: null, rtf: null));
+      case ClipboardValidationProbe.badPngSignature:
+        return writePng(Uint8List.fromList(const <int>[0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x00, 0x00]));
+      case ClipboardValidationProbe.oversizedPng:
+        final bytes = Uint8List(NvClipboardPolicy.clipboardMaxImagePngBytes + 1);
+        bytes.setRange(
+          0,
+          NvClipboardPolicy.clipboardPngSignature.length,
+          NvClipboardPolicy.clipboardPngSignature,
+        );
+        return writePng(bytes);
+      case ClipboardValidationProbe.emptyFileList:
+        return writeFiles(const <String>[]);
+      case ClipboardValidationProbe.nulFilePath:
+        return writeFiles(const <String>['/tmp/bad\u0000path.txt']);
+      case ClipboardValidationProbe.tooManyFiles:
+        final overCap = List<String>.generate(
+          NvClipboardPolicy.clipboardMaxFileListCount + 1,
+          (i) => '/tmp/file-$i.txt',
+        );
+        return writeFiles(overCap);
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+}

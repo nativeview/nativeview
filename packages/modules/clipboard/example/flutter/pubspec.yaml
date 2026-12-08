@@ -1,0 +1,35 @@
+name: clipboard_showcase_flutter
+description: Standalone Flutter showcase exercising nativeview_clipboard_flutter and nativeview_clipboard_dart.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.6.0
+  flutter: ">=3.27.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  nativeview_host:
+    path: ../../../../core/host-dart
+  nativeview_clipboard_dart:
+    path: ../../dart
+  nativeview_clipboard_flutter:
+    path: ../../flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+dependency_overrides:
+  nativeview_flutter:
+    path: ../../../../backends/flutter
+  nativeview_host:
+    path: ../../../../core/host-dart
+  nativeview_clipboard_dart:
+    path: ../../dart
+  nativeview_clipboard_flutter:
+    path: ../../flutter
+
+flutter:
+  uses-material-design: true

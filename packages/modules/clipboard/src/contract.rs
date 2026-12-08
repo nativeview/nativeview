@@ -33,6 +33,10 @@ nativeview_abi::nv_policy! {
         },
         PolicyConsumer {
             lang: PolicyLang::Swift,
+            path: "packages/modules/clipboard/apple/Sources/NativeViewClipboardApple/",
+        },
+        PolicyConsumer {
+            lang: PolicyLang::Swift,
             path: "packages/modules/clipboard/flutter/darwin/Classes/",
         },
         PolicyConsumer {
