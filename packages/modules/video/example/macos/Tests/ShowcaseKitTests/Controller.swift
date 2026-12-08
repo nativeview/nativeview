@@ -331,6 +331,9 @@ final class VideoShowcaseControllerTests: XCTestCase {
         let maxExpected = nv_apple_video_clamp_playback_rate(32.0)
         XCTAssertEqual(minExpected, 0.0625, accuracy: 1e-6)
         XCTAssertEqual(maxExpected, 16.0, accuracy: 1e-6)
+        XCTAssertEqual(nv_apple_video_clamp_playback_rate(Float.nan), 1.0, accuracy: 1e-6)
+        XCTAssertEqual(nv_apple_video_clamp_playback_rate(Float.infinity), 1.0, accuracy: 1e-6)
+        XCTAssertEqual(nv_apple_video_clamp_playback_rate(-Float.infinity), 1.0, accuracy: 1e-6)
 
         var snap = try host.playbackState(surface: surface, sessionId: sid)
         XCTAssertEqual(snap.playbackRate, minExpected, accuracy: 1e-6)

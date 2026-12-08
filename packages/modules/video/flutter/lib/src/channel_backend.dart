@@ -58,8 +58,8 @@ final class FlutterVideoChannelBackend implements NvVideoPlatformBackend {
     }
   }
 
-  static final Map<(String, BinaryMessenger), FlutterVideoChannelBackend> _activeHandlers =
-      <(String, BinaryMessenger), FlutterVideoChannelBackend>{};
+  static final Map<(String, BinaryMessenger), List<FlutterVideoChannelBackend>> _activeHandlers =
+      <(String, BinaryMessenger), List<FlutterVideoChannelBackend>>{};
 
   final MethodChannel _channel;
   VideoCapabilities _capabilities;
@@ -73,15 +73,27 @@ final class FlutterVideoChannelBackend implements NvVideoPlatformBackend {
 
   void _bindHandler() {
     if (_disposed) return;
-    _activeHandlers[_channelKey] = this;
+    final key = _channelKey;
+    final stack = _activeHandlers.putIfAbsent(key, () => <FlutterVideoChannelBackend>[]);
+    stack.removeWhere((b) => identical(b, this));
+    stack.add(this);
     _channel.setMethodCallHandler(_onNativeCall);
   }
 
-  void _unbindHandlerIfOwner() {
+  void _unbindHandler() {
     final key = _channelKey;
-    if (identical(_activeHandlers[key], this)) {
+    final stack = _activeHandlers[key];
+    if (stack == null) return;
+    final wasTop = stack.isNotEmpty && identical(stack.last, this);
+    stack.removeWhere((b) => identical(b, this));
+    if (stack.isEmpty) {
       _activeHandlers.remove(key);
-      _channel.setMethodCallHandler(null);
+      if (wasTop) {
+        _channel.setMethodCallHandler(null);
+      }
+    } else if (wasTop) {
+      final prev = stack.last;
+      prev._channel.setMethodCallHandler(prev._onNativeCall);
     }
   }
 
@@ -93,7 +105,7 @@ final class FlutterVideoChannelBackend implements NvVideoPlatformBackend {
     if (listener != null && !_disposed) {
       _bindHandler();
     } else if (_callbacks == null) {
-      _unbindHandlerIfOwner();
+      _unbindHandler();
     }
   }
 
@@ -128,7 +140,8 @@ final class FlutterVideoChannelBackend implements NvVideoPlatformBackend {
   }
 
   Future<Object?> _onNativeCall(MethodCall call) async {
-    if (_disposed || !identical(_activeHandlers[_channelKey], this)) {
+    final stack = _activeHandlers[_channelKey];
+    if (_disposed || stack == null || stack.isEmpty || !identical(stack.last, this)) {
       return null;
     }
     final args = (call.arguments as Map<Object?, Object?>?) ?? const <Object?, Object?>{};
@@ -157,10 +170,15 @@ final class FlutterVideoChannelBackend implements NvVideoPlatformBackend {
         final h = (args['height'] as int?) ?? 0;
         _callbacks?.onBackendVideoSizeChanged(sid, gen, w, h);
       case 'onPositionUpdate':
-        final pos = (args['positionMs'] as int?) ?? 0;
+        final rawPos = (args['positionMs'] as int?) ?? 0;
+        final pos = rawPos < 0 ? 0 : rawPos;
         final dur = args['durationMs'] as int?;
         final entry = _cache[sid];
+        final hasSourceGen = args.containsKey('sourceGen') && args['sourceGen'] != null;
         if (entry != null) {
+          if (hasSourceGen && gen != entry.sourceGen) {
+            return null;
+          }
           entry.positionMs = pos;
           if (dur != null && dur > 0) entry.durationMs = dur;
         }
@@ -196,7 +214,7 @@ final class FlutterVideoChannelBackend implements NvVideoPlatformBackend {
     if (callbacks != null && !_disposed) {
       _bindHandler();
     } else if (_onPositionUpdate == null) {
-      _unbindHandlerIfOwner();
+      _unbindHandler();
     }
   }
 
@@ -344,7 +362,7 @@ final class FlutterVideoChannelBackend implements NvVideoPlatformBackend {
   @override
   void dispose() {
     _disposed = true;
-    _unbindHandlerIfOwner();
+    _unbindHandler();
     _cache.clear();
     _viewIds.clear();
     _callbacks = null;

@@ -103,6 +103,48 @@ final class ShowcaseSession {
       );
 }
 
+/// Validates URI, volume, and playback rate against [NvVideoUriPolicy] and builds a [ShowcaseSession].
+ShowcaseSession buildValidatedShowcaseSession({
+  required int sessionId,
+  required String uri,
+  required NvMediaUriSchemePolicy schemePolicy,
+  required double volumeDraft,
+  required int fitMode,
+  required bool autoplay,
+  required bool muted,
+  required bool looping,
+}) {
+  final config = VideoPlayerConfig(
+    sourceUri: uri,
+    autoplay: autoplay,
+    muted: muted,
+    looping: looping,
+    allowBackgroundAudio: false,
+    volume: volumeDraft,
+    playbackRate: 1.0,
+    progressIntervalMs: 0,
+  );
+  final validatedUri = config.sourceUri.isEmpty
+      ? ''
+      : NvVideoUriPolicy.validateMediaUri(config.sourceUri, policy: schemePolicy);
+  final volume = NvVideoUriPolicy.validateVolume(config.volume);
+  final rate = NvVideoUriPolicy.validatePlaybackRate(
+    config.playbackRate == 0.0 ? 1.0 : config.playbackRate,
+  );
+  return ShowcaseSession(
+    sessionId: sessionId,
+    sourceUri: validatedUri,
+    autoplay: config.autoplay,
+    volume: volume,
+    muted: config.muted,
+    looping: config.looping,
+    playbackRate: rate,
+    allowBackgroundAudio: config.allowBackgroundAudio,
+    resizeMode: fitMode,
+    state: validatedUri.isEmpty ? VideoPlaybackState.idle : VideoPlaybackState.loading,
+  );
+}
+
 /// Round-trips a `ready` event through its generated wire codec and formats a log entry.
 VideoEventLogEntry decodeReadyLogEntry(
   int id, {

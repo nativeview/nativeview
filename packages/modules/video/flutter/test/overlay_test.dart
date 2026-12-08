@@ -622,4 +622,84 @@ void main() {
     expect(backend2.durationMs(sid2), 60000);
     expect(sid1, isNonZero);
   });
+
+  testWidgets(
+      'FlutterVideoChannelBackend LIFO stack restores earlier live handler on transient dispose and validates onPositionUpdate',
+      (tester) async {
+    const channel = MethodChannel('test.nv.video.lifo_and_pos');
+    const codec = StandardMethodCodec();
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async => null);
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
+
+    final updates1 = <(int, int, int?)>[];
+    final updates2 = <(int, int, int?)>[];
+
+    final backend1 = FlutterVideoChannelBackend(channel: channel);
+    final host1 = NvVideoHost(backend: backend1);
+    addTearDown(host1.dispose);
+    backend1.onPositionUpdate = (sid, pos, dur) => updates1.add((sid, pos, dur));
+    final sid1 = host1.createSession(
+      nvSurfaceToken(surfaceId: 1, reloadGen: 1),
+      _videoCfg('https://cdn.example/first.mp4'),
+    );
+
+    // Mount a transient newer backend2 on the same channel, then dispose backend2.
+    final backend2 = FlutterVideoChannelBackend(channel: channel);
+    final host2 = NvVideoHost(backend: backend2);
+    backend2.onPositionUpdate = (sid, pos, dur) => updates2.add((sid, pos, dur));
+    host2.dispose();
+
+    // Earlier live backend1 must automatically resume receiving MethodChannel messages.
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      channel.name,
+      codec.encodeMethodCall(
+        MethodCall('onPositionUpdate', <String, Object?>{
+          'sessionId': sid1,
+          'sourceGen': 0,
+          'positionMs': -500,
+          'durationMs': 40000,
+        }),
+      ),
+      (_) {},
+    );
+    expect(updates2, isEmpty);
+    expect(updates1, <(int, int, int?)>[(sid1, 0, 40000)]);
+    expect(backend1.currentPositionMs(sid1), 0);
+    expect(backend1.durationMs(sid1), 40000);
+
+    // Advance sourceGen to 1, then send a stale sourceGen=0 onPositionUpdate -> MUST be ignored.
+    host1.setSource(nvSurfaceToken(surfaceId: 1, reloadGen: 1), sid1, 'https://cdn.example/second.mp4');
+    updates1.clear();
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      channel.name,
+      codec.encodeMethodCall(
+        MethodCall('onPositionUpdate', <String, Object?>{
+          'sessionId': sid1,
+          'sourceGen': 0,
+          'positionMs': 9999,
+          'durationMs': 40000,
+        }),
+      ),
+      (_) {},
+    );
+    expect(updates1, isEmpty);
+    expect(backend1.currentPositionMs(sid1), 0);
+
+    // Matching sourceGen=1 is delivered normally.
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      channel.name,
+      codec.encodeMethodCall(
+        MethodCall('onPositionUpdate', <String, Object?>{
+          'sessionId': sid1,
+          'sourceGen': 1,
+          'positionMs': 3200,
+          'durationMs': 20000,
+        }),
+      ),
+      (_) {},
+    );
+    expect(updates1, <(int, int, int?)>[(sid1, 3200, 20000)]);
+    expect(backend1.currentPositionMs(sid1), 3200);
+    expect(backend1.durationMs(sid1), 20000);
+  });
 }

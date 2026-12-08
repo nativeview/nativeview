@@ -4,6 +4,7 @@
 #import "nv/video/apple/core.h"
 #include "../../../cxx/include/nv/video/nv_video_policy.generated.h"
 
+#include <math.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 
@@ -13,6 +14,7 @@
 #endif
 
 static inline float nv_video_clamp_rate(float r) {
+  if (!isfinite(r)) return 1.0f;
   const float minRate = (float)NV_VIDEO_MIN_PLAYBACK_RATE_TEN_THOUSANDTHS / 10000.0f;
   const float maxRate = (float)NV_VIDEO_MAX_PLAYBACK_RATE_TEN_THOUSANDTHS / 10000.0f;
   return r < minRate ? minRate : (r > maxRate ? maxRate : r);

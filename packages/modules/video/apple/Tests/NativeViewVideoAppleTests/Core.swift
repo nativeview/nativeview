@@ -142,6 +142,14 @@ final class NativeViewVideoAppleTests: XCTestCase {
         XCTAssertEqual(nv_video_apple_session_count(host.registryRef), 1)
     }
 
+    func testClampPlaybackRateGuardsNonFiniteValues() {
+        XCTAssertEqual(nv_apple_video_clamp_playback_rate(Float.nan), 1.0, accuracy: 1e-6)
+        XCTAssertEqual(nv_apple_video_clamp_playback_rate(Float.infinity), 1.0, accuracy: 1e-6)
+        XCTAssertEqual(nv_apple_video_clamp_playback_rate(-Float.infinity), 1.0, accuracy: 1e-6)
+        XCTAssertEqual(nv_apple_video_clamp_playback_rate(0.01), 0.0625, accuracy: 1e-6)
+        XCTAssertEqual(nv_apple_video_clamp_playback_rate(32.0), 16.0, accuracy: 1e-6)
+    }
+
     #if !os(watchOS)
     @MainActor
     func testMultiViewDetachAutoPauseAndViewOutlivingIsolatedHost() throws {

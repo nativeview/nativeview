@@ -85,7 +85,9 @@ final class VideoShowcaseController extends ChangeNotifier implements NvVideoPla
   void _onChannelPositionUpdate(int sessionId, int positionMs, int? durationMs) {
     if (_disposed || _mode != VideoDriverMode.methodChannel) return;
     final s = _session;
-    if (s == null || s.sessionId != sessionId || s.state == VideoPlaybackState.failed) return;
+    if (s == null || s.sessionId != sessionId || !s.prepared || s.state == VideoPlaybackState.failed) {
+      return;
+    }
     s.positionMs = positionMs < 0 ? 0 : positionMs;
     if (durationMs != null && durationMs > 0) {
       s.durationMs = durationMs;
@@ -95,7 +97,7 @@ final class VideoShowcaseController extends ChangeNotifier implements NvVideoPla
 
   /// Switches between [ShowcaseMemoryVideoBackend] and [FlutterVideoChannelBackend].
   Future<void> switchDriverMode(VideoDriverMode nextMode) async {
-    if (nextMode == _mode) return;
+    if (_disposed || nextMode == _mode) return;
     if (_session != null) {
       _activeBackend.releasePlayer(_session!.sessionId);
       _session = null;
@@ -140,37 +142,19 @@ final class VideoShowcaseController extends ChangeNotifier implements NvVideoPla
     bool looping = false,
   }) {
     try {
-      final config = VideoPlayerConfig(
-        sourceUri: uri,
+      final sid = _nextSessionId;
+      final created = buildValidatedShowcaseSession(
+        sessionId: sid,
+        uri: uri,
+        schemePolicy: schemePolicy,
+        volumeDraft: _volumeDraft,
+        fitMode: _fitMode,
         autoplay: autoplay,
         muted: muted,
         looping: looping,
-        allowBackgroundAudio: false,
-        volume: _volumeDraft,
-        playbackRate: 1.0,
-        progressIntervalMs: 0,
       );
-      final validatedUri = config.sourceUri.isEmpty
-          ? ''
-          : NvVideoUriPolicy.validateMediaUri(config.sourceUri, policy: schemePolicy);
-      final volume = NvVideoUriPolicy.validateVolume(config.volume);
-      final rate = NvVideoUriPolicy.validatePlaybackRate(
-        config.playbackRate == 0.0 ? 1.0 : config.playbackRate,
-      );
-
-      final sid = _nextSessionId++;
-      final created = ShowcaseSession(
-        sessionId: sid,
-        sourceUri: validatedUri,
-        autoplay: config.autoplay,
-        volume: volume,
-        muted: config.muted,
-        looping: config.looping,
-        playbackRate: rate,
-        allowBackgroundAudio: config.allowBackgroundAudio,
-        resizeMode: _fitMode,
-        state: validatedUri.isEmpty ? VideoPlaybackState.idle : VideoPlaybackState.loading,
-      );
+      _nextSessionId++;
+      final validatedUri = created.sourceUri;
 
       final previous = _session;
       _activeBackend.createPlayer(sid);
@@ -179,7 +163,7 @@ final class VideoShowcaseController extends ChangeNotifier implements NvVideoPla
         _activeBackend.releasePlayer(previous.sessionId);
       }
 
-      created.pendingPlay = validatedUri.isNotEmpty && config.autoplay;
+      created.pendingPlay = validatedUri.isNotEmpty && created.autoplay;
       _activeBackend.setVolume(sid, created.effectiveVolume);
       _activeBackend.setResizeMode(sid, _fitMode);
       _activeBackend.setViewPresentation(

@@ -287,9 +287,12 @@ void main() {
       return null;
     });
 
-    // 1. Start with widget-owned controller (controller: null).
+    // 1. Start with widget-owned controller (controller: null) and switch it into MethodChannel
+    //    mode so both owned and external controllers bind the same channel (bound-vs-bound swap).
     await tester.pumpWidget(const VideoShowcaseApp());
     await tester.pumpAndSettle();
+    await _scrollAndTap(tester, find.text(VideoDriverMode.methodChannel.label));
+    expect(find.text('Last Operation: Queried Capabilities'), findsOneWidget);
 
     // 2. Swap to external controller running in MethodChannel mode.
     final external = VideoShowcaseController(
@@ -350,5 +353,57 @@ void main() {
     expect(player.appliedRate, closeTo(1.5, 1e-4));
     expect(player.appliedRates.length, rateCountBeforeLoop + 1);
     expect(player.appliedRates.last, closeTo(1.5, 1e-4));
+  });
+
+  testWidgets('ignores stale onPositionUpdate before prepare and ignores switchDriverMode after dispose', (
+    tester,
+  ) async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'capabilities') {
+        return <String, Object?>{
+          'supported': true,
+          'supportsHardwareDecode': true,
+          'supportsExternalTexture': false,
+          'supportsRateControl': true,
+          'supportsPip': false,
+        };
+      }
+      return null;
+    });
+
+    final channelBackend = FlutterVideoChannelBackend(channel: channel);
+    final controller = VideoShowcaseController(
+      initialMode: VideoDriverMode.methodChannel,
+      channelBackend: channelBackend,
+    );
+    var disposed = false;
+    addTearDown(() {
+      if (!disposed) controller.dispose();
+    });
+
+    controller.createSession(kVideoSourcePresets.first.uri);
+
+    // Before onPrepared arrives, onPositionUpdate must be ignored (!s.prepared guard).
+    const codec = StandardMethodCodec();
+    await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.handlePlatformMessage(
+      nvVideoFlutterChannelName,
+      codec.encodeMethodCall(
+        MethodCall('onPositionUpdate', <String, Object?>{
+          'sessionId': controller.sessionId,
+          'positionMs': 7777,
+          'durationMs': 45000,
+        }),
+      ),
+      (_) {},
+    );
+    expect(controller.snapshot?.positionMs, 0);
+    expect(controller.snapshot?.durationMs, 0);
+
+    // Disposing controller then calling switchDriverMode must be a safe no-op.
+    controller.dispose();
+    disposed = true;
+    await controller.switchDriverMode(VideoDriverMode.inMemory);
+    expect(controller.driverMode, VideoDriverMode.methodChannel);
   });
 }
