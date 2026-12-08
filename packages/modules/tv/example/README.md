@@ -1,6 +1,6 @@
 # `nativeview-tv` Standalone Showcase Examples
 
-Interactive 10-foot showcases exercising `nativeview-tv` (`SpatialFocusEngine`, per-group LRU focus memory, modal focus trap, `TvOverscanInsets`, `map_web_tv_key`, and `GamepadRepeater`) across Desktop Skia and Web/WASM (`WebTvController`):
+Interactive 10-foot showcases exercising `nativeview-tv` (`SpatialFocusEngine`, per-group LRU focus memory, modal focus trap, `TvOverscanInsets`, `map_web_tv_key`, `GamepadRepeater`, and Android TV `NvTvInputBridge` / `NvTvEventRingWire`) across Desktop Skia, Web/WASM (`WebTvController`), and Android TV (`LEANBACK_LAUNCHER`):
 
 ## Desktop Skia (Rust)
 
@@ -27,3 +27,15 @@ wasm-pack build packages/modules/tv/example --target web --out-dir web/pkg -- --
 ```
 
 Then serve `packages/modules/tv/example/web/` with any static HTTP server and open `index.html`.
+
+## Android TV (`android/`)
+
+Standalone zero-AndroidX Android TV (`LEANBACK_LAUNCHER`) application in `packages/modules/tv/example/android/` depending on `nativeview-tv-android` (`NvTvInputBridge`, `NvTvKeyMapper`, `NvTvEventRingWire`, `NvTvOverscanInsets`). Routes real hardware D-Pad, Select/Gamepad-A, Back/Gamepad-B, Media Play/Pause, Menu, and Channel +/- `KeyEvent`s across 3 shelves, a modal focus trap, and title-safe overscan guides.
+
+```bash
+# Run Robolectric unit tests and assemble the debug APK
+./gradlew -p packages/modules/tv/example/android testDebugUnitTest assembleDebug --no-daemon
+
+# Install on an Android TV emulator or connected device
+adb install -r packages/modules/tv/example/android/build/outputs/apk/debug/nativeview-tv-example-android-debug.apk
+```
