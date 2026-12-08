@@ -1,13 +1,21 @@
 import NativeViewVideoApple
 import SwiftUI
 
-/// Interactive macOS SwiftUI showcase view exercising `NativeViewVideoApple` (`AppleVideoHost`)
-/// and `InMemoryVideoHost`.
+/// Interactive Apple SwiftUI showcase view exercising `NativeViewVideoApple` (`AppleVideoHost`)
+/// and `InMemoryVideoHost` on macOS and iOS.
 public struct VideoShowcaseView: View {
     @ObservedObject private var controller: VideoShowcaseController
 
     public init(controller: VideoShowcaseController) {
         self.controller = controller
+    }
+
+    private var headerTitle: String {
+        #if os(iOS)
+        "Video Showcase (iOS SwiftUI)"
+        #else
+        "Video Showcase (macOS SwiftUI)"
+        #endif
     }
 
     public var body: some View {
@@ -22,36 +30,28 @@ public struct VideoShowcaseView: View {
                 validationProbesCard
                 eventLogCard
             }
-            .padding(20)
+            .padding(16)
         }
+        #if os(macOS)
         .frame(minWidth: 780, minHeight: 740)
+        #endif
     }
 
     private var headerCard: some View {
-        GroupBox("Video Showcase (macOS SwiftUI)") {
+        GroupBox(headerTitle) {
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Picker(
-                        "Driver",
-                        selection: Binding(
-                            get: { controller.mode },
-                            set: { controller.switchMode($0) }
-                        )
-                    ) {
-                        ForEach(VideoBackendMode.allCases) { mode in
-                            Text(mode.rawValue).tag(mode)
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        driverPicker
+                        Spacer()
+                        headerActionButtons
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        driverPicker
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            headerActionButtons
                         }
                     }
-                    .pickerStyle(.segmented)
-                    .frame(maxWidth: 320)
-
-                    Spacer()
-
-                    Button("Capabilities") { controller.queryCapabilities() }
-                    Button("Create Session") { controller.createSession() }
-                        .buttonStyle(.borderedProminent)
-                    Button("Close Session", role: .destructive) { controller.closeSession() }
-                        .disabled(controller.sessionId == 0)
                 }
 
                 HStack {
@@ -74,23 +74,60 @@ public struct VideoShowcaseView: View {
         }
     }
 
+    private var driverPicker: some View {
+        Picker(
+            "Driver",
+            selection: Binding(
+                get: { controller.mode },
+                set: { controller.switchMode($0) }
+            )
+        ) {
+            ForEach(VideoBackendMode.allCases) { mode in
+                Text(mode.rawValue).tag(mode)
+            }
+        }
+        .pickerStyle(.segmented)
+        .frame(maxWidth: 320)
+    }
+
+    private var headerActionButtons: some View {
+        HStack(spacing: 6) {
+            Button("Capabilities") { controller.queryCapabilities() }
+                .buttonStyle(.bordered)
+            Button("Create Session") { controller.createSession() }
+                .buttonStyle(.borderedProminent)
+            Button("Close Session", role: .destructive) { controller.closeSession() }
+                .buttonStyle(.bordered)
+                .disabled(controller.sessionId == 0)
+        }
+        #if os(iOS)
+        .font(.caption.weight(.medium))
+        .controlSize(.small)
+        #endif
+    }
+
     private var capabilitiesCard: some View {
         GroupBox("Host Capabilities") {
-            HStack(spacing: 8) {
-                if let caps = controller.capabilities {
+            if let caps = controller.capabilities {
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 112), spacing: 6)],
+                    alignment: .leading,
+                    spacing: 6
+                ) {
                     capabilityPill("supported", caps.supported)
                     capabilityPill("hwDecode", caps.supportsHardwareDecode)
                     capabilityPill("extTexture", caps.supportsExternalTexture)
                     capabilityPill("rateControl", caps.supportsRateControl)
                     capabilityPill("pip", caps.supportsPip)
-                } else {
-                    Text("Capabilities not queried")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
-                Spacer()
+                .padding(8)
+            } else {
+                Text("Capabilities not queried")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(8)
             }
-            .padding(8)
         }
     }
 
@@ -126,41 +163,64 @@ public struct VideoShowcaseView: View {
                 }
                 .frame(height: 180)
 
-                HStack(spacing: 12) {
-                    Text("Fit:")
-                        .font(.callout.weight(.medium))
-                    Picker(
-                        "Resize Mode",
-                        selection: Binding(
-                            get: { controller.fit },
-                            set: { controller.setFit($0) }
-                        )
-                    ) {
-                        ForEach(NvVideoTables.Values.VideoResizeMode.allCases, id: \.rawValue) { mode in
-                            Text(videoResizeModeLabel(mode)).tag(mode)
-                        }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        fitPickerRow
+                        controlsHintToggle
+                        Spacer()
                     }
-                    .pickerStyle(.segmented)
-                    .frame(maxWidth: 260)
-
-                    Toggle("Controls Hint", isOn: $controller.showControlsHint)
-                        .toggleStyle(.checkbox)
-
-                    Spacer()
+                    VStack(alignment: .leading, spacing: 10) {
+                        fitPickerRow
+                        controlsHintToggle
+                    }
                 }
             }
             .padding(8)
         }
     }
 
+    private var fitPickerRow: some View {
+        HStack(spacing: 10) {
+            Text("Fit:")
+                .font(.callout.weight(.medium))
+            Picker(
+                "Resize Mode",
+                selection: Binding(
+                    get: { controller.fit },
+                    set: { controller.setFit($0) }
+                )
+            ) {
+                ForEach(NvVideoTables.Values.VideoResizeMode.allCases, id: \.rawValue) { mode in
+                    Text(videoResizeModeLabel(mode)).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .frame(maxWidth: 260)
+        }
+    }
+
+    @ViewBuilder
+    private var controlsHintToggle: some View {
+        #if os(macOS)
+        Toggle("Controls Hint", isOn: $controller.showControlsHint)
+            .toggleStyle(.checkbox)
+        #else
+        Toggle("Controls Hint", isOn: $controller.showControlsHint)
+            .fixedSize()
+        #endif
+    }
+
     private var sourceCard: some View {
         GroupBox("Media Source URI") {
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    ForEach(VideoSourcePreset.all) { preset in
-                        Button(preset.label) {
-                            controller.draftUri = preset.uri
-                            controller.setSource(preset.uri)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(VideoSourcePreset.all) { preset in
+                            Button(preset.label) {
+                                controller.draftUri = preset.uri
+                                controller.setSource(preset.uri)
+                            }
+                            .buttonStyle(.bordered)
                         }
                     }
                 }
@@ -186,88 +246,103 @@ public struct VideoShowcaseView: View {
     private var transportCard: some View {
         GroupBox("Playback Transport, Audio & Speed") {
             VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 8) {
-                    Button("Play") { controller.play() }
-                        .buttonStyle(.borderedProminent)
-                    Button("Pause") { controller.pause() }
-                    Button("Seek 0s") { controller.seekMs(0) }
-                    Button("Seek 15s") { controller.seekMs(VideoShowcaseController.demoSeekTargetMs) }
-                    Button("Seek 60s") { controller.seekMs(60_000) }
-                    Button("Refresh State") { controller.refreshPlaybackState() }
-                }
-                .disabled(controller.sessionId == 0)
-
-                HStack(spacing: 16) {
+                ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        Text("Volume:")
-                            .font(.callout)
-                        Slider(
-                            value: Binding(
-                                get: { controller.volumeDraft },
-                                set: { newValue in
-                                    controller.volumeDraft = newValue
-                                    if controller.sessionId != 0 {
-                                        controller.setVolume(Float(newValue))
-                                    }
-                                }
-                            ),
-                            in: 0.0...1.0
-                        )
-                        .frame(width: 150)
-                        Text("\(Int((controller.volumeDraft * 100).rounded()))%")
-                            .font(.caption.monospacedDigit())
-                            .frame(width: 36, alignment: .trailing)
+                        Button("Play") { controller.play() }
+                            .buttonStyle(.borderedProminent)
+                        Button("Pause") { controller.pause() }
+                            .buttonStyle(.bordered)
+                        Button("Seek 0s") { controller.seekMs(0) }
+                            .buttonStyle(.bordered)
+                        Button("Seek 15s") { controller.seekMs(VideoShowcaseController.demoSeekTargetMs) }
+                            .buttonStyle(.bordered)
+                        Button("Seek 60s") { controller.seekMs(60_000) }
+                            .buttonStyle(.bordered)
+                        Button("Refresh State") { controller.refreshPlaybackState() }
+                            .buttonStyle(.bordered)
                     }
-
-                    Toggle(
-                        "Muted",
-                        isOn: Binding(
-                            get: { controller.snapshot?.muted ?? false },
-                            set: { controller.setMuted($0) }
-                        )
-                    )
-                    .disabled(controller.sessionId == 0)
-
-                    Toggle(
-                        "Looping",
-                        isOn: Binding(
-                            get: { controller.snapshot?.looping ?? false },
-                            set: { controller.setLooping($0) }
-                        )
-                    )
-                    .disabled(controller.sessionId == 0)
-
-                    Toggle(
-                        "Background Audio",
-                        isOn: Binding(
-                            get: { controller.snapshot?.allowBackgroundAudio ?? false },
-                            set: { controller.setAllowBackgroundAudio($0) }
-                        )
-                    )
                     .disabled(controller.sessionId == 0)
                 }
 
-                HStack(spacing: 8) {
-                    Text("Rate:")
-                        .font(.callout)
-                    ForEach(speedOptions, id: \.self) { rate in
-                        let selected = abs((controller.snapshot?.playbackRate ?? 0) - rate) < 0.01
-                        Button(String(format: "%.1fx", rate)) {
-                            controller.setPlaybackRate(rate)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 16) {
+                        HStack(spacing: 8) {
+                            Text("Volume:")
+                                .font(.callout)
+                            Slider(
+                                value: Binding(
+                                    get: { controller.volumeDraft },
+                                    set: { newValue in
+                                        controller.volumeDraft = newValue
+                                        if controller.sessionId != 0 {
+                                            controller.setVolume(Float(newValue))
+                                        }
+                                    }
+                                ),
+                                in: 0.0...1.0
+                            )
+                            .frame(width: 140)
+                            Text("\(Int((controller.volumeDraft * 100).rounded()))%")
+                                .font(.caption.monospacedDigit())
+                                .frame(width: 36, alignment: .trailing)
                         }
-                        .buttonStyle(.bordered)
-                        .tint(selected ? .accentColor : .secondary)
-                    }
-                    .disabled(controller.sessionId == 0)
 
-                    if controller.mode == .inMemory {
-                        Divider().frame(height: 18)
-                        Group {
-                            Button("Sim Progress") { controller.simulateInMemoryProgress() }
-                            Button("Sim Ended") { controller.simulateInMemoryEnded() }
-                            Button("Sim Error") { controller.simulateInMemoryError() }
+                        Toggle(
+                            "Muted",
+                            isOn: Binding(
+                                get: { controller.snapshot?.muted ?? false },
+                                set: { controller.setMuted($0) }
+                            )
+                        )
+                        .fixedSize()
+                        .disabled(controller.sessionId == 0)
+
+                        Toggle(
+                            "Looping",
+                            isOn: Binding(
+                                get: { controller.snapshot?.looping ?? false },
+                                set: { controller.setLooping($0) }
+                            )
+                        )
+                        .fixedSize()
+                        .disabled(controller.sessionId == 0)
+
+                        Toggle(
+                            "Background Audio",
+                            isOn: Binding(
+                                get: { controller.snapshot?.allowBackgroundAudio ?? false },
+                                set: { controller.setAllowBackgroundAudio($0) }
+                            )
+                        )
+                        .fixedSize()
+                        .disabled(controller.sessionId == 0)
+                    }
+                }
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        Text("Rate:")
+                            .font(.callout)
+                        ForEach(speedOptions, id: \.self) { rate in
+                            let selected = abs((controller.snapshot?.playbackRate ?? 0) - rate) < 0.01
+                            Button(String(format: "%.1fx", rate)) {
+                                controller.setPlaybackRate(rate)
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(selected ? .accentColor : .secondary)
                         }
                         .disabled(controller.sessionId == 0)
+
+                        if controller.mode == .inMemory {
+                            Divider().frame(height: 18)
+                            Group {
+                                Button("Sim Progress") { controller.simulateInMemoryProgress() }
+                                Button("Sim Ended") { controller.simulateInMemoryEnded() }
+                                Button("Sim Error") { controller.simulateInMemoryError() }
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(controller.sessionId == 0)
+                        }
                     }
                 }
             }

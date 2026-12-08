@@ -1350,11 +1350,12 @@
         },
         "example_platforms": [
           "android",
+          "ios",
           "macos",
           "web"
         ],
         "disposition": "keep-and-wire",
-        "summary": "Direct-FFI video playback control plane (0x001C, surface_scoped, zero-alloc seek/state PODs, single-source URI policy, MemoryVideo) + slim VideoPlayer table with Apple AVPlayer core/Swift leaf, Android MediaPlayer/SurfaceView leaf (Robolectric verified), Dart control-plane leaf + Flutter NvVideoPlayerTableOverlay with native Darwin Swift (AVPlayer/AVPlayerLayer, macOS + iOS Simulator verified) and Android Kotlin (MediaBackend/SurfaceView, Robolectric verified) FlutterPlugin + PlatformViewFactory bridges, Skia external-texture leaf, Web <video> leaf, and standalone Desktop Skia, Web/WASM, macOS SwiftUI, Android, and Flutter showcase apps (packages/modules/video/example).",
+        "summary": "Direct-FFI video playback control plane (0x001C, surface_scoped, zero-alloc seek/state PODs, single-source URI policy, MemoryVideo) + slim VideoPlayer table with Apple AVPlayer core/Swift leaf, Android MediaPlayer/SurfaceView leaf (Robolectric verified), Dart control-plane leaf + Flutter NvVideoPlayerTableOverlay with native Darwin Swift (AVPlayer/AVPlayerLayer, macOS + iOS Simulator verified) and Android Kotlin (MediaBackend/SurfaceView, Robolectric verified) FlutterPlugin + PlatformViewFactory bridges, Skia external-texture leaf, Web <video> leaf, and standalone Desktop Skia, Web/WASM, macOS SwiftUI, iOS Simulator SwiftUI, Android, and Flutter showcase apps (packages/modules/video/example).",
         "gaps": [
           "Windows MediaFoundation and Linux GStreamer/VA-API video leaves are not yet implemented."
         ]

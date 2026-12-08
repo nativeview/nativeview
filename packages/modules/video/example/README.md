@@ -1,6 +1,6 @@
 # `nativeview-video` Standalone Showcase Examples
 
-Interactive cross-platform showcases exercising [`nativeview-video`](../README.md) across Desktop Skia, Web WASM, Apple macOS SwiftUI, Android, and Flutter:
+Interactive cross-platform showcases exercising [`nativeview-video`](../README.md) across Desktop Skia, Web WASM, Apple macOS SwiftUI, Apple iOS Simulator SwiftUI, Android, and Flutter:
 
 - **Control plane (`DirectVideoClient`, `AppleVideoHost`, `AndroidVideoHost`, `NvVideoPlatformBackend`)**:
   - `capabilities`, `create_session` / `createSession`, `set_source` / `setSource`, `play`, `pause`, `seek_ms` / `seekMs`, `set_volume` / `setVolume`, `set_muted` / `setMuted`, `set_looping` / `setLooping`, `set_playback_rate` / `setPlaybackRate` (`0.5x`, `1.0x`, `1.5x`, `2.0x`), `playback_state` / `playbackState` snapshot readout, and `close_session` / `closeSession`.
@@ -54,6 +54,16 @@ swift run --package-path packages/modules/video/example/macos VideoShowcaseApp
 swift build --package-path packages/modules/video/example/macos -Xswiftc -warnings-as-errors
 swift test --package-path packages/modules/video/example/macos -Xswiftc -warnings-as-errors
 ```
+
+## Apple SwiftUI (iOS Simulator)
+
+Standalone iOS Simulator `.app` bundle in `packages/modules/video/example/ios/` reusing `ShowcaseKit` and `NativeViewVideoApple` (`AppleVideoHost` + `NvAppleVideoPlayerView` `UIViewRepresentable` `AVPlayerLayer` alongside `InMemoryVideoHost`).
+
+```bash
+./packages/modules/video/example/ios/build-simulator.sh
+```
+
+Bundle output: `packages/modules/video/example/ios/build/NvVideoShowcase.app` (`io.github.nativeview.video-showcase`).
 
 ## Android
 
