@@ -4,11 +4,10 @@
 
 use std::sync::Arc;
 
-use nativeview_abi::{EventBatchBuf, ScrollEvent, TimestampUs};
+use nativeview_abi::TimestampUs;
 use nativeview_engine::{
     FrameTickHook, FrameWaker, SlotWaker, TickDemand, TickHookId, TickPriority,
 };
-use nativeview_tables::tables::Scroll;
 
 use crate::session::{now_us, DesktopSession};
 use crate::DesktopApp;
@@ -171,7 +170,10 @@ impl<A: DesktopApp> DesktopSession<A> {
             }
         }
 
-        let (frame_animating, needs_full, scroll_animating, scroll_visual, scroll_events) = {
+        let mut batch = std::mem::take(&mut self.event_batch_scratch);
+        batch.clear();
+        let ts = TimestampUs(now_us());
+        let (frame_animating, needs_full, scroll_animating, scroll_visual) = {
             let (store, backend) = self.replica.store_and_backend_mut();
             let (frame_animating, needs_full) = backend.advance_animations_tracking(
                 store,
@@ -179,42 +181,37 @@ impl<A: DesktopApp> DesktopSession<A> {
                 track_a11y.then_some(&mut self.a11y_dirty_nodes),
             );
             let (scroll_animating, scroll_visual) = backend.step_scroll_physics(store, dt_s);
-            let mut events = Vec::new();
-            for &id in backend.last_physics_clamped_changed() {
-                if track_a11y && !self.a11y_dirty_nodes.contains(&id) {
-                    self.a11y_dirty_nodes.push(id);
-                }
-                if store
-                    .try_row::<Scroll>(id)
-                    .is_some_and(|s| s.listeners().contains(ScrollEvent::Scroll))
-                {
-                    let (nx, ny) = backend.scroll_offset(id);
-                    let (cw, ch) = backend
-                        .scroll_content_size(store, id)
-                        .unwrap_or((self.viewport.width, self.viewport.height));
-                    events.push((ScrollEvent::Scroll, id, nx, ny, cw, ch));
+            if track_a11y {
+                for &id in backend.last_physics_clamped_changed() {
+                    if !self.a11y_dirty_nodes.contains(&id) {
+                        self.a11y_dirty_nodes.push(id);
+                    }
                 }
             }
-            for &id in backend.last_physics_snapped_nodes() {
-                if store
-                    .try_row::<Scroll>(id)
-                    .is_some_and(|s| s.listeners().contains(ScrollEvent::Snap))
-                {
-                    let (nx, ny) = backend.scroll_offset(id);
-                    let (cw, ch) = backend
-                        .scroll_content_size(store, id)
-                        .unwrap_or((self.viewport.width, self.viewport.height));
-                    events.push((ScrollEvent::Snap, id, nx, ny, cw, ch));
+            {
+                let scene = backend.layout_tree().scene();
+                scene.push_scroll_events(
+                    store,
+                    self.surface_id,
+                    ts,
+                    scene.last_physics_clamped_changed(),
+                    &mut batch,
+                );
+                if !scene.last_physics_snapped_nodes().is_empty() {
+                    scene.push_scroll_snap_events(
+                        store,
+                        self.surface_id,
+                        ts,
+                        scene.last_physics_snapped_nodes(),
+                        false,
+                        &mut batch,
+                    );
                 }
             }
-            backend.clear_physics_snapped_nodes();
-            (
-                frame_animating,
-                needs_full,
-                scroll_animating,
-                scroll_visual,
-                events,
-            )
+            if !backend.last_physics_snapped_nodes().is_empty() {
+                backend.clear_physics_snapped_nodes();
+            }
+            (frame_animating, needs_full, scroll_animating, scroll_visual)
         };
 
         if track_a11y && needs_full {
@@ -222,20 +219,11 @@ impl<A: DesktopApp> DesktopSession<A> {
         }
 
         let mut app_rendered = false;
-        if !scroll_events.is_empty() {
-            let mut batch = EventBatchBuf::with_capacity(scroll_events.len(), 0);
-            let ts = TimestampUs(now_us());
-            for &(kind, id, nx, ny, cw, ch) in &scroll_events {
-                match kind {
-                    ScrollEvent::Scroll => batch.push_scroll(self.surface_id, id, ts, nx, ny, cw, ch),
-                    ScrollEvent::Snap => batch.push_scroll_snap(self.surface_id, id, ts, nx, ny, cw, ch),
-                }
-            }
-            if self.dispatch_app_events(batch.as_validated()) {
-                let _ = self.render_and_rasterize();
-                app_rendered = true;
-            }
+        if !batch.is_empty() && self.dispatch_app_events(batch.as_validated()) {
+            let _ = self.render_and_rasterize();
+            app_rendered = true;
         }
+        self.event_batch_scratch = batch;
 
         let overlay_flashing = self.debug_overlay.advance_frame();
         if !app_rendered

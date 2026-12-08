@@ -1,9 +1,8 @@
 //! Wheel, trackpad, `Shift+Wheel`, nested chaining, and `overscroll-behavior` input routing for
 //! [`DesktopSession`] and [`DesktopWindowHost`].
 
-use nativeview_abi::{EventBatchBuf, NodeId, ScrollEvent, TimestampUs};
+use nativeview_abi::{NodeId, TimestampUs};
 use nativeview_layout::{normalize_shift_wheel, ScrollInputKind, ScrollPhysicsEngine, ScrollTouchPhase};
-use nativeview_tables::tables::Scroll;
 use winit::event::{MouseScrollDelta, TouchPhase};
 use winit::keyboard::ModifiersState;
 use winit::window::WindowId;
@@ -213,13 +212,14 @@ impl<A: DesktopApp> DesktopSession<A> {
     }
 
     /// Applies a sequence of `(x, y, dx, dy, kind)` scroll steps and dispatches at most one
-    /// `ScrollEvent::Scroll` per scrolled container to the app.
+    /// `ScrollEvent::Scroll` / `ScrollEvent::Snap` per container using reusable scratch buffers
+    /// (zero steady-state heap allocations).
     fn apply_scroll_steps(
         &mut self,
         steps: impl IntoIterator<Item = (f32, f32, f32, f32, ScrollInputKind)>,
     ) -> Result<bool, DesktopHostError> {
-        let mut changed_ids: Vec<NodeId> = Vec::new();
-        let mut snapped_ids: Vec<NodeId> = Vec::new();
+        let mut changed_ids = std::mem::take(&mut self.scroll_changed_scratch);
+        changed_ids.clear();
         let mut any_visual = false;
         let mut active_physics = false;
 
@@ -239,15 +239,10 @@ impl<A: DesktopApp> DesktopSession<A> {
                     changed_ids.push(id);
                 }
             }
-            for &id in backend.last_physics_snapped_nodes() {
-                if !snapped_ids.contains(&id) {
-                    snapped_ids.push(id);
-                }
-            }
-            backend.clear_physics_snapped_nodes();
         }
 
-        let handled = self.dispatch_scroll_listener_events(&changed_ids, &snapped_ids);
+        let handled = self.dispatch_scroll_listener_events(&changed_ids);
+        self.scroll_changed_scratch = changed_ids;
         if handled {
             self.render_and_rasterize()?;
         } else if any_visual {
@@ -278,38 +273,43 @@ impl<A: DesktopApp> DesktopSession<A> {
         }))
     }
 
-    fn dispatch_scroll_listener_events(&mut self, changed_ids: &[NodeId], snapped_ids: &[NodeId]) -> bool {
-        if changed_ids.is_empty() && snapped_ids.is_empty() {
+    fn dispatch_scroll_listener_events(&mut self, changed_ids: &[NodeId]) -> bool {
+        let has_snapped = !self.replica.backend().last_physics_snapped_nodes().is_empty();
+        if changed_ids.is_empty() && !has_snapped {
             return false;
         }
-        let store = self.replica.store();
-        let backend = self.replica.backend();
-        let mut events = Vec::new();
-        let mut collect = |kind: ScrollEvent, ids: &[NodeId]| {
-            for &id in ids {
-                if store.try_row::<Scroll>(id).is_some_and(|s| s.listeners().contains(kind)) {
-                    let (nx, ny) = backend.scroll_offset(id);
-                    let (cw, ch) = backend
-                        .scroll_content_size(store, id)
-                        .unwrap_or((self.viewport.width, self.viewport.height));
-                    events.push((kind, id, nx, ny, cw, ch));
+        let mut batch = std::mem::take(&mut self.event_batch_scratch);
+        batch.clear();
+        let ts = TimestampUs(now_us());
+        {
+            let (store, backend) = self.replica.store_and_backend_mut();
+            {
+                let scene = backend.layout_tree().scene();
+                if !changed_ids.is_empty() {
+                    scene.push_scroll_events(store, self.surface_id, ts, changed_ids, &mut batch);
+                }
+                if has_snapped {
+                    scene.push_scroll_snap_events(
+                        store,
+                        self.surface_id,
+                        ts,
+                        scene.last_physics_snapped_nodes(),
+                        false,
+                        &mut batch,
+                    );
                 }
             }
-        };
-        collect(ScrollEvent::Scroll, changed_ids);
-        collect(ScrollEvent::Snap, snapped_ids);
-        if events.is_empty() {
-            return false;
-        }
-        let mut batch = EventBatchBuf::with_capacity(events.len(), 0);
-        let ts = TimestampUs(now_us());
-        for &(kind, id, nx, ny, cw, ch) in &events {
-            match kind {
-                ScrollEvent::Scroll => batch.push_scroll(self.surface_id, id, ts, nx, ny, cw, ch),
-                ScrollEvent::Snap => batch.push_scroll_snap(self.surface_id, id, ts, nx, ny, cw, ch),
+            if has_snapped {
+                backend.clear_physics_snapped_nodes();
             }
         }
-        self.dispatch_app_events(batch.as_validated())
+        let handled = if !batch.is_empty() {
+            self.dispatch_app_events(batch.as_validated())
+        } else {
+            false
+        };
+        self.event_batch_scratch = batch;
+        handled
     }
 
     /// Installs a custom [`ScrollPhysicsEngine`] onto this session's `SkiaBackend`.
