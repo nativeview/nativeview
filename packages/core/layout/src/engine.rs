@@ -153,6 +153,12 @@ pub trait StoreLayoutEngine: Send {
         false
     }
 
+    /// Removes any [`LeafMeasureHook`] registered at `slot`, invalidating cached layout entries,
+    /// and returns `true` if a hook was removed.
+    fn unregister_measure_hook(&mut self, _slot: TableSlot) -> bool {
+        false
+    }
+
     /// Clears all cached layout state.
     fn reset(&mut self);
 
@@ -339,6 +345,10 @@ impl<L: StoreLayoutEngine + ?Sized> StoreLayoutEngine for Box<L> {
 
     fn register_measure_hook(&mut self, slot: TableSlot, hook: Arc<dyn LeafMeasureHook>) -> bool {
         (**self).register_measure_hook(slot, hook)
+    }
+
+    fn unregister_measure_hook(&mut self, slot: TableSlot) -> bool {
+        (**self).unregister_measure_hook(slot)
     }
 
     fn reset(&mut self) {

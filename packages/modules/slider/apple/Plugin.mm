@@ -4,7 +4,9 @@
 #import <nv/apple/component_view_base.h>
 
 #include <nv/host/bound_table.hpp>
+#include <nv/host/leaf_measure.hpp>
 #include <nv/paint_helpers.hpp>
+#include <nv/slider/nv_slider_policy.generated.h>
 #include <nv/slider/nv_slider_tables.generated.h>
 #include <nv/slider/state.hpp>
 
@@ -284,6 +286,32 @@ class SliderViewComponent final : public nv::apple::NativeViewComponent {
   uint64_t table_key() const noexcept override { return NV_TABLE_SLIDER_KEY; }
   bool needs_view_data() const noexcept override { return true; }
   bool invalidates_on_children() const noexcept override { return true; }
+  bool has_leaf_measurer() const noexcept override { return true; }
+
+  bool measure_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) const noexcept override {
+    if (nv::host::leaf_has_visual_children(input)) return false;
+    const bool vertical = nv::host::leaf_row_bits(input, NV_TABLE_SLIDER_VERTICAL) != 0u;
+    const float inset_x = nv::host::leaf_clamp_non_neg(input.padding_x) + nv::host::leaf_clamp_non_neg(input.border_width) * 2.0f;
+    const float inset_y = nv::host::leaf_clamp_non_neg(input.padding_y) + nv::host::leaf_clamp_non_neg(input.border_width) * 2.0f;
+    const float base_w = static_cast<float>(vertical ? NV_SLIDER_THICKNESS_PX : NV_SLIDER_DEFAULT_LENGTH_PX);
+    const float base_h = static_cast<float>(vertical ? NV_SLIDER_DEFAULT_LENGTH_PX : NV_SLIDER_THICKNESS_PX);
+    const float cw = std::max(0.0f, base_w - inset_x);
+    const float ch = std::max(0.0f, base_h - inset_y);
+    const float thumb_w = std::max(0.0f, static_cast<float>(NV_SLIDER_THUMB_DIAMETER_PX) - inset_x);
+    const float thumb_h = std::max(0.0f, static_cast<float>(NV_SLIDER_THUMB_DIAMETER_PX) - inset_y);
+    float iw = cw;
+    float ih = ch;
+    if (!vertical) {
+      if (input.avail_width_kind == NV_AVAIL_SPACE_DEFINITE) iw = std::min(cw, nv::host::leaf_clamp_non_neg(input.avail_width));
+      else if (input.avail_width_kind == NV_AVAIL_SPACE_MIN_CONTENT) iw = thumb_w;
+    } else {
+      if (input.avail_height_kind == NV_AVAIL_SPACE_DEFINITE) ih = std::min(ch, nv::host::leaf_clamp_non_neg(input.avail_height));
+      else if (input.avail_height_kind == NV_AVAIL_SPACE_MIN_CONTENT) ih = thumb_h;
+    }
+    out_w = nv::host::leaf_has_known(input.known_width) ? nv::host::leaf_clamp_non_neg(input.known_width) : iw;
+    out_h = nv::host::leaf_has_known(input.known_height) ? nv::host::leaf_clamp_non_neg(input.known_height) : ih;
+    return true;
+  }
 
   void bind(const nv::host::SceneReader &scene) noexcept override {
     scene_ = &scene;

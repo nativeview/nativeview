@@ -553,4 +553,24 @@ std::optional<std::string> apply_pair_transport(std::string_view uri, std::strin
          (r.events(NV_TABLE_SCROLL_EVENTS_WORD) & NV_SCROLL_EVENT_SET_SNAP) != 0u;
 }
 
+static uint32_t nv_apple_leaf_measure_trampoline(void *ctx, const NvLeafMeasureInput *input,
+                                                 float *out_w, float *out_h) {
+  if (ctx == nullptr || input == nullptr || out_w == nullptr || out_h == nullptr) return 0u;
+  return static_cast<const nv::apple::ComponentPlugin *>(ctx)->measure_leaf(*input, *out_w, *out_h) ? 1u : 0u;
+}
+
+- (void)_registerPluginLeafMeasurer:(std::shared_ptr<nv::apple::ComponentPlugin>)plugin {
+  if (plugin == nullptr || !plugin->has_leaf_measurer()) return;
+  const uint64_t key = plugin->table_key();
+  auto it = std::find_if(_leafMeasurerPlugins.begin(), _leafMeasurerPlugins.end(),
+                         [key](const auto &p) { return p->table_key() == key; });
+  if (it != _leafMeasurerPlugins.end()) *it = plugin; else _leafMeasurerPlugins.push_back(plugin);
+  (void)_session.set_leaf_measurer(key, &nv_apple_leaf_measure_trampoline, plugin.get());
+}
+
+- (void)_clearPluginLeafMeasurers {
+  for (const auto &p : _leafMeasurerPlugins) (void)_session.clear_leaf_measurer(p->table_key());
+  _leafMeasurerPlugins.clear();
+}
+
 @end

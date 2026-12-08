@@ -5,6 +5,7 @@
 mod focus;
 mod gesture;
 mod input;
+mod leaf_measure;
 mod overlay;
 mod paragraph;
 mod scene_facts;
@@ -56,6 +57,12 @@ pub use input::{
     NV_POINTER_OUTCOME_CONSUMED, NV_POINTER_OUTCOME_MODAL_BARRIER, NV_POINTER_OUTCOME_PRESSED,
     NV_POINTER_OUTCOME_REFUSED, NV_POINTER_OUTCOME_TARGETED,
 };
+pub use leaf_measure::{
+    NvLeafMeasureInput, NvRuntimeMeasureLeafFn, NvRuntimeMeasureLeafTextFn,
+    NV_AVAIL_SPACE_DEFINITE, NV_AVAIL_SPACE_MAX_CONTENT, NV_AVAIL_SPACE_MIN_CONTENT,
+    NV_LEAF_MEASURE_FONT_SIZE_EXPLICIT, NV_LEAF_MEASURE_FONT_WEIGHT_EXPLICIT,
+    NV_LEAF_MEASURE_HAS_VISUAL_CHILDREN,
+};
 pub use overlay::{NvOverlayFlags, NvOverlayItem, NvOverlayLayer};
 pub use scene_facts::{
     is_close_request_key, NvSceneFact, SceneFact, SceneFactElem, SceneFactShape, SceneFactSpec,
@@ -95,7 +102,7 @@ nativeview_abi_macros::abi_consts! {
     const RUNTIME_BASE_CONSTS;
 
     /// Current C ABI version expected by `nv_runtime_get_interface(uint32_t abi_version)`.
-    pub const NV_RUNTIME_ABI_VERSION: u32 = 18;
+    pub const NV_RUNTIME_ABI_VERSION: u32 = 19;
     /// Exact byte size of one `NvLayoutRect` record (16 bytes).
     pub const NV_LAYOUT_RECT_SIZE: usize = 16;
     /// Exact byte size of one `NvNodeRow` record (32 bytes, matching `nativeview_store::NodeRow`).
@@ -551,12 +558,14 @@ concat_abi_slices!(RUNTIME_CONSTS: [crate::schema::AbiConstDescriptor] = [
     RUNTIME_BASE_CONSTS,
     focus::FOCUS_CONSTS,
     input::INPUT_CONSTS,
+    leaf_measure::LEAF_MEASURE_CONSTS,
     tick::TICK_CONSTS,
     wm::WM_CONSTS,
 ]);
 
 concat_abi_slices!(RUNTIME_CALLBACKS: [AbiCallbackDescriptor] = [
     RUNTIME_HOOK_CALLBACKS,
+    leaf_measure::LEAF_MEASURE_CALLBACKS,
     tick::TICK_HOOK_CALLBACKS,
     vtable::RUNTIME_ENTRY_CALLBACKS,
 ]);
@@ -577,6 +586,7 @@ const RUNTIME_RECORDS: &[AbiRecordDescriptor] = &[
     AbiRecordDescriptor::Struct(<NvTextRun as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvParagraphSpan as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvTextParagraphView as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvLeafMeasureInput as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvRuntimeConfig as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvRuntimeMetrics as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvTickOutcome as NvStructSchema>::SCHEMA),

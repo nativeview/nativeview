@@ -115,6 +115,23 @@ target_link_libraries(nv_macos_native_views_test PRIVATE
 )
 add_test(NAME macos_native_views_test COMMAND nv_macos_native_views_test)
 
+add_executable(nv_macos_native_controls_test tests/native_controls.mm)
+target_compile_options(nv_macos_native_controls_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
+target_link_libraries(nv_macos_native_controls_test PRIVATE
+  nv_test_macos_shell
+  nv::svg_apple
+  nv::image_apple
+  nv::text_input_apple
+  nv::button_apple
+  nv::toggle_apple
+  nv::progress_apple
+  nv::checkbox_apple
+  nv::slider_apple
+  nv::select_apple
+  nv::date_picker_apple
+)
+add_test(NAME macos_native_controls_test COMMAND nv_macos_native_controls_test)
+
 add_executable(nv_apple_mobile_hints_insets_test tests/mobile_hints_insets.mm)
 target_compile_options(nv_apple_mobile_hints_insets_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(nv_apple_mobile_hints_insets_test PRIVATE nv_test_macos_shell)
@@ -273,6 +290,7 @@ nv_host_sanitize(
   nv_macos_shell_test
   nv_macos_window_manager_test
   nv_macos_native_views_test
+  nv_macos_native_controls_test
   nv_apple_mobile_hints_insets_test
   nv_test_dylib_direct_ffi
   nv_macos_os_modules_test

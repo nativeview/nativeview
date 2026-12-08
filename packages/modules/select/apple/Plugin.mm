@@ -4,8 +4,10 @@
 #import <nv/apple/component_view_base.h>
 
 #include <nv/host/bound_table.hpp>
+#include <nv/host/leaf_measure.hpp>
 #include <nv/host/utf8.h>
 #include <nv/paint_helpers.hpp>
+#include <nv/select/nv_select_policy.generated.h>
 #include <nv/select/nv_select_tables.generated.h>
 
 #include <cstdint>
@@ -196,8 +198,14 @@ bool select_options_equal(const std::vector<SelectOption> &a, const std::vector<
   NSPopUpButtonCell *cell = [popUp.cell isKindOfClass:[NSPopUpButtonCell class]] ? (NSPopUpButtonCell *)popUp.cell : nil;
   const int32_t idx = self.controlledIndex;
   if (idx >= 0 && static_cast<size_t>(idx) < options_.size() && idx < popUp.numberOfItems) {
+    const BOOL wasPlaceholder = (cell != nil && !cell.usesItemFromMenu);
     if (cell != nil) cell.usesItemFromMenu = YES;
+    if (wasPlaceholder && popUp.indexOfSelectedItem == idx) {
+      [popUp selectItemAtIndex:-1];
+    }
     [popUp selectItemAtIndex:idx];
+    [popUp synchronizeTitleAndSelectedItem];
+    [popUp setNeedsDisplay:YES];
   } else {
     [popUp selectItemAtIndex:-1];
     if (cell != nil) {
@@ -205,6 +213,7 @@ bool select_options_equal(const std::vector<SelectOption> &a, const std::vector<
       NSString *ph = self.placeholderText != nil ? self.placeholderText : @"";
       cell.menuItem = [[NSMenuItem alloc] initWithTitle:ph action:nil keyEquivalent:@""];
     }
+    [popUp setNeedsDisplay:YES];
   }
   self.syncing = NO;
 }
@@ -353,6 +362,13 @@ class SelectViewComponent final : public nv::apple::NativeViewComponent {
   uint64_t table_key() const noexcept override { return NV_TABLE_SELECT_KEY; }
   bool needs_view_data() const noexcept override { return true; }
   bool invalidates_on_children() const noexcept override { return true; }
+  bool has_leaf_measurer() const noexcept override { return true; }
+
+  bool measure_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) const noexcept override {
+    return nv::host::leaf_measure_clamped_box(input, static_cast<float>(NV_SELECT_DEFAULT_WIDTH_PX),
+                                              static_cast<float>(NV_SELECT_DEFAULT_HEIGHT_PX),
+                                              static_cast<float>(NV_SELECT_MIN_WIDTH_PX), out_w, out_h);
+  }
 
   void bind(const nv::host::SceneReader &scene) noexcept override {
     scene_ = &scene;

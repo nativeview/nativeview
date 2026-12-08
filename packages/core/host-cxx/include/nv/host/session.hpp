@@ -186,6 +186,14 @@ class HostSession {
   [[nodiscard]] NvRuntimeStatus remove_tick_hook(uint64_t hook_id) noexcept {
     return runtime_.remove_tick_hook(hook_id);
   }
+  [[nodiscard]] NvRuntimeStatus set_leaf_measurer(uint64_t table_key,
+                                                  NvRuntimeMeasureLeafFn measure,
+                                                  void* ctx) noexcept {
+    return runtime_.set_leaf_measurer(table_key, measure, ctx);
+  }
+  [[nodiscard]] NvRuntimeStatus clear_leaf_measurer(uint64_t table_key) noexcept {
+    return runtime_.clear_leaf_measurer(table_key);
+  }
 
   /// Broadcasts OS memory pressure (`NV_MEMORY_PRESSURE_*`) to this surface's `MemoryPressureHub`.
   [[nodiscard]] NvRuntimeStatus notify_memory_pressure(

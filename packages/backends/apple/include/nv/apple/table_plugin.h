@@ -78,6 +78,12 @@ class ComponentPlugin {
 
   /// Notifies the plugin of OS memory pressure or backgrounding so it can trim caches.
   virtual void on_memory_pressure(NvMemoryPressureLevel level) noexcept { (void)level; }
+  /// `true` when this plugin overrides `measure_leaf` and registers a runtime leaf measurer.
+  [[nodiscard]] virtual bool has_leaf_measurer() const noexcept { return false; }
+  /// Optional intrinsic leaf measurement callback registered on `NvRuntimeApi::set_leaf_measurer`.
+  [[nodiscard]] virtual bool measure_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) const noexcept {
+    (void)input; (void)out_w; (void)out_h; return false;
+  }
 };
 
 using nv::host::for_each_unique_owner;

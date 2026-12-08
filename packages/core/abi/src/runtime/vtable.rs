@@ -8,9 +8,9 @@ use nativeview_abi_macros::NvAbi;
 
 use super::{
     NvGestureSettings, NvModuleHandle, NvRuntimeConfig, NvRuntimeHandle,
-    NvRuntimeHitTestParagraphFn, NvRuntimeIntrinsicSizeInvalidatedFn, NvRuntimeMeasureParagraphFn,
-    NvRuntimeMetrics, NvRuntimeWakeFn, NvSceneView, NvSurfaceMeasure, NvTickHookVtable,
-    NvTickOutcome,
+    NvRuntimeHitTestParagraphFn, NvRuntimeIntrinsicSizeInvalidatedFn, NvRuntimeMeasureLeafFn,
+    NvRuntimeMeasureParagraphFn, NvRuntimeMetrics, NvRuntimeWakeFn, NvSceneView, NvSurfaceMeasure,
+    NvTickHookVtable, NvTickOutcome,
 };
 use crate::event::NvEventBatch;
 use crate::ffi::{NvBufferSlice, NvGetInterfaceFn, NvSizeConstraints};
@@ -374,6 +374,16 @@ pub struct NvRuntimeApi {
     /// Owner thread; removes a previously registered C-ABI tick hook by `hook_id` (calling its
     /// `destroy` callback); `NOT_FOUND` when unknown.
     pub remove_tick_hook: unsafe extern "C" fn(handle: NvRuntimeHandle, hook_id: u64) -> i32,
+    /// Owner thread; installs (NULL clears) a host-provided intrinsic leaf-measurement callback
+    /// for nodes carrying the table identified by `table_key` (`Key64`), binding automatically to
+    /// both static and dynamically decoded table slots and scheduling relayout; `ctx` must outlive
+    /// the registration (clear with NULL before destroying `ctx`).
+    pub set_leaf_measurer: unsafe extern "C" fn(
+        handle: NvRuntimeHandle,
+        table_key: u64,
+        measure: Option<NvRuntimeMeasureLeafFn>,
+        ctx: *mut c_void,
+    ) -> i32,
 }
 
 impl NvRuntimeApi {

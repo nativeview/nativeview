@@ -19,7 +19,7 @@ use nativeview_store::TableSlot;
 use crate::app::RuntimeApp;
 use crate::builder::RuntimeError;
 use crate::host_router::RuntimeHostRouter;
-use crate::state::RuntimeInner;
+use crate::state::{KeyedLeafHookEntry, RuntimeInner};
 use crate::surface::SurfaceRuntime;
 
 /// Host callback notified outside runtime locks whenever layout-affecting scene mutations
@@ -133,6 +133,38 @@ impl SurfaceRuntime {
         self.core.intrinsic_size.notify();
         self.core.wake.trigger();
         Ok(replaced)
+    }
+
+    pub(crate) fn set_keyed_measure_hook_shared(
+        &self,
+        key: nativeview_abi::Key64,
+        make: Option<
+            Box<dyn Fn(TableSlot) -> Arc<dyn LeafMeasureHook> + Send + Sync>,
+        >,
+    ) -> Result<(), RuntimeError> {
+        self.with_write(|inner| {
+            let (store, _, state) = inner.split_store_and_state();
+            if let Some(pos) = state.keyed_measure_hooks.iter().position(|e| e.key == key) {
+                if let Some(make) = make {
+                    state.keyed_measure_hooks[pos].make = make;
+                } else {
+                    state.keyed_measure_hooks.swap_remove(pos);
+                }
+            } else if let Some(make) = make {
+                state.keyed_measure_hooks.push(KeyedLeafHookEntry { key, make });
+            } else {
+                return Ok(());
+            }
+            state.keyed_measure_store_id = 0;
+            state.sync_keyed_measure_hooks(store);
+            if state.scene.is_some() {
+                state.needs_publish = true;
+            }
+            Ok(())
+        })?;
+        self.core.intrinsic_size.notify();
+        self.core.wake.trigger();
+        Ok(())
     }
 
     /// Registers a [`DragPayloadContributor`] for nodes carrying `slot` on this surface.
@@ -258,6 +290,7 @@ impl SurfaceRuntime {
                 return Ok(measured);
             }
             let (store, _, state) = inner.split_store_and_state();
+            state.sync_keyed_measure_hooks(store);
             Ok(match state.scene.as_mut() {
                 Some(scene) => scene.measure_root(store, constraints, ideal),
                 None => NvSurfaceMeasure::ZERO,

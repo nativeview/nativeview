@@ -601,6 +601,7 @@ static RUNTIME_API: NvRuntimeApi = NvRuntimeApi {
     set_reduced_motion: tick_hook::rt_set_reduced_motion,
     add_tick_hook: tick_hook::rt_add_tick_hook,
     remove_tick_hook: tick_hook::rt_remove_tick_hook,
+    set_leaf_measurer: hooks::rt_set_leaf_measurer,
 };
 
 /// Single exported C ABI entry point for `libnv_runtime`.

@@ -101,6 +101,21 @@ impl TaffyStoreLayout {
         replaced
     }
 
+    /// Removes any [`LeafMeasureHook`] registered at `slot`, invalidating cached layout entries,
+    /// and returns `true` when a hook was removed.
+    pub fn unregister_measure_hook(&mut self, slot: TableSlot) -> bool {
+        let removed = self.measure_hooks.unregister(slot).is_some();
+        if removed {
+            for c in &mut self.caches {
+                c.clear();
+            }
+            self.dry.invalidate();
+            self.layout_dirty = true;
+            self.full_layout_needed = true;
+        }
+        removed
+    }
+
     /// Returns the engine's compiled [`ParagraphStore`].
     #[inline]
     pub fn paragraphs(&self) -> &ParagraphStore {
@@ -463,6 +478,10 @@ impl StoreLayoutEngine for TaffyStoreLayout {
 
     fn register_measure_hook(&mut self, slot: TableSlot, hook: Arc<dyn LeafMeasureHook>) -> bool {
         TaffyStoreLayout::register_measure_hook(self, slot, hook)
+    }
+
+    fn unregister_measure_hook(&mut self, slot: TableSlot) -> bool {
+        TaffyStoreLayout::unregister_measure_hook(self, slot)
     }
 
     fn reset(&mut self) {

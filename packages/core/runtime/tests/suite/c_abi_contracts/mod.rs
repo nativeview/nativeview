@@ -4,6 +4,7 @@
 mod direct_app;
 mod direct_v8;
 mod entry_points;
+mod leaf_measurer;
 
 use std::ffi::c_void;
 

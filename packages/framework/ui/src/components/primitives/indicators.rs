@@ -130,9 +130,11 @@ pub fn Progress(
         )
         .with(table_value::<ProgressValue, _>(row_prop))
         .style(move || {
+            let theme = use_theme();
             TypedStyle::new()
                 .width_pct(100.0)
                 .min_width_px(0.0)
+                .color(theme.status.accent.solid)
                 .merge_opt(nv_style.get().as_ref())
         })
         .with(with)

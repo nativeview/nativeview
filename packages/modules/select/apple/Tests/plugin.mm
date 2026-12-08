@@ -456,6 +456,7 @@ void test_live_select_events_snapback_resource_update_and_child_swaps() {
   EXPECT(LiveSelectApp::events.size() == 1u && LiveSelectApp::events[0].index == 2u);
   EXPECT(popUp.indexOfSelectedItem == 2);
   EXPECT([popUp.titleOfSelectedItem isEqualToString:@"Gamma"]);
+  EXPECT([popUp.title isEqualToString:@"Gamma"]);
 
   // 4. Rejected selection from index 2 -> 0 snaps back to index 2 ("Gamma") with zero recursion.
   LiveSelectApp::events.clear();

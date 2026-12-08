@@ -71,6 +71,46 @@ impl SurfaceState {
             }
             self.committed_store = id;
         }
+        self.sync_keyed_measure_hooks(store);
+    }
+
+    /// Synchronizes host-registered `Key64`-keyed leaf-measurement hooks onto whichever static or
+    /// dynamically decoded `TableSlot`s carry matching table keys in `store` (0-alloc steady state).
+    pub(crate) fn sync_keyed_measure_hooks(&mut self, store: &NodeStore) {
+        if self.keyed_measure_hooks.is_empty() && self.keyed_measure_bound_slots == 0 {
+            return;
+        }
+        let Some(scene) = self.scene.as_mut() else {
+            return;
+        };
+        let mut present_mask = 0u128;
+        for slot in store.table_slots() {
+            present_mask |= slot.bit();
+        }
+        let store_id = store.instance_id();
+        if self.keyed_measure_store_id == store_id && self.keyed_measure_seen_slots == present_mask {
+            return;
+        }
+        let mut prev_bound = self.keyed_measure_bound_slots;
+        let mut new_bound = 0u128;
+        for slot in store.table_slots() {
+            let Some(key) = store.table_key(slot) else {
+                continue;
+            };
+            if let Some(entry) = self.keyed_measure_hooks.iter().find(|e| e.key == key) {
+                let hook = (entry.make)(slot);
+                let _ = scene.register_measure_hook(slot, hook);
+                let bit = slot.bit();
+                new_bound |= bit;
+                prev_bound &= !bit;
+            }
+        }
+        for stale in nativeview_store::TableSet(prev_bound).iter_slots() {
+            let _ = scene.unregister_measure_hook(stale);
+        }
+        self.keyed_measure_bound_slots = new_bound;
+        self.keyed_measure_seen_slots = present_mask;
+        self.keyed_measure_store_id = store_id;
     }
 
     /// Clears all borrowed pointers in `published_view` and `published_tables` so an early error,

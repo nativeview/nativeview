@@ -84,6 +84,8 @@ NS_ASSUME_NONNULL_BEGIN
   uint32_t _focusModal;
   /// `YES` while `_settleOverlayFocusFrom:` moves focus (focus callbacks re-enter a render).
   BOOL _settlingFocus;
+  /// Plugins registered as runtime leaf measurers (kept alive until cleared on teardown).
+  std::vector<std::shared_ptr<nv::apple::ComponentPlugin>> _leafMeasurerPlugins;
 }
 
 /// Attaches `getInterface` (an in-process app; `NULL` detaches), replacing any app or pairing, and pumps.
@@ -112,6 +114,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)_clearVirtualFocus;
 - (BOOL)_focusVirtualNodeId:(uint32_t)targetId;
 - (void)_pruneStaleVirtualFocus;
+- (void)_registerPluginLeafMeasurer:(std::shared_ptr<nv::apple::ComponentPlugin>)plugin;
+- (void)_clearPluginLeafMeasurers;
 @end
 
 /// OS memory pressure notifies registered component plugins (`+MemoryPressure`).

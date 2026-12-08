@@ -262,6 +262,9 @@ void test_scene_reader_and_session_mock() {
     return NV_RUNTIME_OK;
   };
   mock_api.remove_tick_hook = [](NvRuntimeHandle, uint64_t) -> int32_t { return NV_RUNTIME_OK; };
+  mock_api.set_leaf_measurer = [](NvRuntimeHandle, uint64_t, NvRuntimeMeasureLeafFn, void*) -> int32_t {
+    return NV_RUNTIME_OK;
+  };
 
   {
     auto sess = nv::host::RuntimeSession::create(&mock_api);

@@ -506,6 +506,18 @@ class RuntimeSession {
                    : NV_RUNTIME_INVALID_ARG;
   }
 
+  /// Owner thread; installs (or clears with `nullptr`) a host-provided intrinsic leaf-measurement
+  /// callback for nodes carrying `table_key`; `ctx` must outlive the registration.
+  [[nodiscard]] NvRuntimeStatus set_leaf_measurer(uint64_t table_key,
+                                                  NvRuntimeMeasureLeafFn measure,
+                                                  void* ctx) noexcept {
+    return valid() ? static_cast<NvRuntimeStatus>(api_->set_leaf_measurer(handle_, table_key, measure, ctx))
+                   : NV_RUNTIME_INVALID_ARG;
+  }
+  [[nodiscard]] NvRuntimeStatus clear_leaf_measurer(uint64_t table_key) noexcept {
+    return set_leaf_measurer(table_key, nullptr, nullptr);
+  }
+
   [[nodiscard]] NvRuntimeStatus pair_connect(std::string_view uri, std::string_view token = {}) noexcept {
     return valid() ? static_cast<NvRuntimeStatus>(api_->pair_connect(handle_, str_slice(uri), str_slice(token)))
                    : NV_RUNTIME_INVALID_ARG;

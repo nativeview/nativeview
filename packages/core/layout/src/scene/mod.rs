@@ -278,6 +278,13 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.layout.register_measure_hook(slot, hook)
     }
 
+    /// Removes any [`LeafMeasureHook`] registered at `slot`, returning `true` when removed.
+    pub fn unregister_measure_hook(&mut self, slot: TableSlot) -> bool {
+        let removed_mirror = self.measure_hooks.unregister(slot).is_some();
+        let removed_layout = self.layout.unregister_measure_hook(slot);
+        removed_mirror || removed_layout
+    }
+
     /// Registers a [`DragPayloadContributor`] for nodes carrying `slot`, returning `true` when
     /// an existing contributor at `slot` was replaced.
     pub fn register_drag_contributor(

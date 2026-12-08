@@ -1,3 +1,6 @@
+#if os(macOS)
+import AppKit
+#endif
 import CNvAbi
 import CoreGraphics
 import Foundation
@@ -83,17 +86,17 @@ public struct NvToggleDescriptor: Identifiable, Equatable, Sendable {
 
 private extension View {
     @ViewBuilder
-    func hideToggleLabelsIf(_ hidden: Bool) -> some View {
-        if hidden { self.labelsHidden() } else { self }
-    }
-
-    @ViewBuilder
     func applySwitchToggleStyle() -> some View {
         #if os(macOS) || os(iOS) || os(visionOS)
         self.toggleStyle(.switch)
         #else
         self
         #endif
+    }
+
+    @ViewBuilder
+    func applySwitchFitScale(_ scale: CGFloat) -> some View {
+        if scale < 0.999 { self.scaleEffect(scale) } else { self }
     }
 
     @ViewBuilder
@@ -126,6 +129,22 @@ internal struct NvSwiftUIToggleView: View {
         descriptor.model.tint.flatMap { NvSceneRenderer.color(NvColor($0)) }
     }
 
+    #if os(macOS)
+    @MainActor
+    private static let nativeSwitchSize: CGSize = {
+        let sz = NSSwitch(frame: .zero).fittingSize
+        return CGSize(width: sz.width > 0 ? sz.width : 44, height: sz.height > 0 ? sz.height : 24)
+    }()
+
+    @MainActor
+    private func switchScale(for size: CGSize) -> CGFloat {
+        let nw = Self.nativeSwitchSize.width
+        let nh = Self.nativeSwitchSize.height
+        guard size.width > 0, size.height > 0, nw > 0, nh > 0 else { return 1.0 }
+        return min(1.0, min(size.width / nw, size.height / nh))
+    }
+    #endif
+
     var body: some View {
         let _ = snapRev
         let frame = descriptor.frame
@@ -149,9 +168,16 @@ internal struct NvSwiftUIToggleView: View {
                 .truncationMode(.tail)
         }
         .applySwitchToggleStyle()
-        .hideToggleLabelsIf(descriptor.model.label.isEmpty)
+        .labelsHidden()
         .tint(resolvedTint)
         .disabled(descriptor.isDisabled)
+        .applySwitchFitScale({
+            #if os(macOS)
+            switchScale(for: frame.size)
+            #else
+            1.0
+            #endif
+        }())
         .frame(width: frame.width, height: frame.height)
         .nvOverlayChrome(
             background: descriptor.style.background,

@@ -3,11 +3,15 @@
 #import <nv/apple/component_view_base.h>
 #import <nv/apple/node_press.h>
 
+#include <nv/button/nv_button_policy.generated.h>
 #include <nv/button/nv_button_tables.generated.h>
 #include <nv/host/bound_table.hpp>
+#include <nv/host/leaf_measure.hpp>
 #include <nv/paint_helpers.hpp>
 
+#include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <unordered_map>
 
@@ -78,6 +82,53 @@ class ButtonViewComponent final : public nv::apple::NativeViewComponent {
   uint64_t table_key() const noexcept override { return NV_TABLE_BUTTON_KEY; }
   bool needs_view_data() const noexcept override { return true; }
   bool invalidates_on_children() const noexcept override { return true; }
+  bool has_leaf_measurer() const noexcept override { return true; }
+
+  bool measure_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) const noexcept override {
+    if (nv::host::leaf_has_visual_children(input)) return false;
+    uint32_t sz = nv::host::leaf_row_bits(input, NV_TABLE_BUTTON_SIZE, 1u);
+    if (sz >= NV_BUTTON_HEIGHT_PX_COUNT) sz = 1u;
+    const float min_h = static_cast<float>(NV_BUTTON_HEIGHT_PX[sz]);
+    const float pad_x = static_cast<float>(NV_BUTTON_HPAD_PX[sz]);
+    const float pad_y = static_cast<float>(NV_BUTTON_VPAD_PX[sz]);
+    const float font_size = (input.flags & NV_LEAF_MEASURE_FONT_SIZE_EXPLICIT) != 0u &&
+                                    std::isfinite(input.font_size) && input.font_size > 0.0f
+                                ? input.font_size
+                                : static_cast<float>(NV_BUTTON_FONT_SIZE_PX[sz]);
+    const uint16_t font_weight = (input.flags & NV_LEAF_MEASURE_FONT_WEIGHT_EXPLICIT) != 0u && input.font_weight > 0u
+                                     ? input.font_weight
+                                     : 600u;
+    const float exp_px = nv::host::leaf_clamp_non_neg(input.padding_x);
+    const float exp_py = nv::host::leaf_clamp_non_neg(input.padding_y);
+    const float exp_bw = nv::host::leaf_clamp_non_neg(input.border_width);
+    const float extra_px = std::max(0.0f, pad_x * 2.0f - exp_px);
+    const float extra_py = std::max(0.0f, pad_y * 2.0f - exp_py);
+    const float min_cw = std::max(0.0f, min_h - exp_px - exp_bw * 2.0f);
+    const float min_ch = std::max(0.0f, min_h - exp_py - exp_bw * 2.0f);
+    float max_text_w = std::numeric_limits<float>::infinity();
+    if (nv::host::leaf_has_known(input.known_width)) {
+      max_text_w = std::max(0.0f, nv::host::leaf_clamp_non_neg(input.known_width) - extra_px);
+    } else if (input.avail_width_kind == NV_AVAIL_SPACE_DEFINITE) {
+      max_text_w = std::max(0.0f, nv::host::leaf_clamp_non_neg(input.avail_width) - extra_px);
+    } else if (input.avail_width_kind == NV_AVAIL_SPACE_MIN_CONTENT) {
+      max_text_w = 0.0f;
+    }
+    const std::string_view label = nv::host::leaf_row_str(input, NV_TABLE_BUTTON_LABEL);
+    float text_w = 0.0f;
+    float text_h = font_size * 1.2f;
+    if (!label.empty()) nv::host::leaf_measure_text(input, label, font_size, font_weight, max_text_w, text_w, text_h);
+    if (nv::host::leaf_row_bits(input, NV_TABLE_BUTTON_LOADING) != 0u) {
+      float lw = 0.0f, lh = 0.0f;
+      nv::host::leaf_measure_text(input, "...", font_size, font_weight, max_text_w, lw, lh);
+      text_w = std::max(text_w, lw);
+      text_h = std::max(text_h, lh);
+    }
+    out_w = nv::host::leaf_has_known(input.known_width) ? nv::host::leaf_clamp_non_neg(input.known_width)
+                                                        : std::max(text_w + extra_px, min_cw);
+    out_h = nv::host::leaf_has_known(input.known_height) ? nv::host::leaf_clamp_non_neg(input.known_height)
+                                                         : std::max(text_h + extra_py, min_ch);
+    return true;
+  }
 
   void bind(const nv::host::SceneReader &scene) noexcept override {
     scene_ = &scene;

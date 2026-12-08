@@ -4,8 +4,10 @@
 #import <nv/apple/component_view_base.h>
 #import <nv/apple/node_press.h>
 
+#include <nv/checkbox/nv_checkbox_policy.generated.h>
 #include <nv/checkbox/nv_checkbox_tables.generated.h>
 #include <nv/host/bound_table.hpp>
+#include <nv/host/leaf_measure.hpp>
 #include <nv/paint_helpers.hpp>
 
 #include <cstdint>
@@ -189,6 +191,12 @@ class CheckboxViewComponent final : public nv::apple::NativeViewComponent {
   uint64_t table_key() const noexcept override { return NV_TABLE_CHECKBOX_KEY; }
   bool needs_view_data() const noexcept override { return true; }
   bool invalidates_on_children() const noexcept override { return true; }
+  bool has_leaf_measurer() const noexcept override { return true; }
+
+  bool measure_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) const noexcept override {
+    const float sz = static_cast<float>(NV_CHECKBOX_BOX_SIZE_PX);
+    return nv::host::leaf_measure_fixed_box(input, sz, sz, out_w, out_h);
+  }
 
   void bind(const nv::host::SceneReader &scene) noexcept override {
     scene_ = &scene;

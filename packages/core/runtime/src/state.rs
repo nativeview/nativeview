@@ -8,9 +8,9 @@ use nativeview_abi::{
     NV_LAYOUT_FLAG_SCROLL_ONLY,
 };
 use nativeview_engine::LayoutRect;
-use nativeview_layout::{DynLayoutEngine, LaidOutScene};
+use nativeview_layout::{DynLayoutEngine, LaidOutScene, LeafMeasureHook};
 use nativeview_store::wire::WireDecoder;
-use nativeview_store::{ChangeSet, NodeStore, RealizationOrder, ResourceStore};
+use nativeview_store::{ChangeSet, NodeStore, RealizationOrder, ResourceStore, TableSlot};
 
 use nativeview_engine::ext::frame::{FrameTickRegistry, ScenePublishOverrides};
 use crate::app::RuntimeApp;
@@ -47,6 +47,13 @@ pub(crate) const MAX_RENDER_PUMPS: usize = 4;
 /// Upper bound on paired inbound wire events drained in a single `tick()` to prevent UI starvation.
 const MAX_PAIR_FRAMES_PER_TICK: usize = 64;
 
+/// Factory entry for a host-registered C-ABI leaf measurer bound dynamically by `Key64`.
+pub(crate) struct KeyedLeafHookEntry {
+    pub(crate) key: nativeview_abi::Key64,
+    pub(crate) make:
+        Box<dyn Fn(TableSlot) -> std::sync::Arc<dyn LeafMeasureHook> + Send + Sync>,
+}
+
 /// Disjoint non-store surface state so `app` / `replica_store` and `state` can be borrowed
 /// simultaneously with zero `unsafe` pointer gymnastics or `Box` moves.
 pub(crate) struct SurfaceState {
@@ -73,6 +80,14 @@ pub(crate) struct SurfaceState {
     pub(crate) empty_changes: ChangeSet,
     /// `None` when `headless == true` (zero layout engine / scene allocation).
     pub(crate) scene: Option<LaidOutScene<DynLayoutEngine>>,
+    /// Host-registered C-ABI leaf-measurement hooks keyed by `Key64` for static + dynamic slots.
+    pub(crate) keyed_measure_hooks: Vec<KeyedLeafHookEntry>,
+    /// Bitmask of `TableSlot`s currently bound from `keyed_measure_hooks` on `scene`.
+    pub(crate) keyed_measure_bound_slots: u128,
+    /// Bitmask of `store.table_slots()` seen on the last `sync_keyed_measure_hooks` pass.
+    pub(crate) keyed_measure_seen_slots: u128,
+    /// `NodeStore::instance_id()` synced against (`0` = force re-sync on next layout pass).
+    pub(crate) keyed_measure_store_id: u64,
     pub(crate) tick_hooks: FrameTickRegistry,
     /// Reusable publish-time overrides collected from [`FrameTickHook`]s immediately before publish.
     pub(crate) publish_overrides: ScenePublishOverrides,

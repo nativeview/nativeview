@@ -4,6 +4,7 @@
 #import <nv/apple/component_view_base.h>
 
 #include <nv/host/bound_table.hpp>
+#include <nv/host/leaf_measure.hpp>
 #include <nv/host/scene_nodes.hpp>
 #include <nv/progress/nv_progress_tables.generated.h>
 #include <nv/progress/paint_state.hpp>
@@ -180,6 +181,23 @@ class ProgressViewComponent final : public nv::apple::NativeViewComponent {
   uint64_t table_key() const noexcept override { return NV_TABLE_PROGRESS_KEY; }
   bool needs_view_data() const noexcept override { return true; }
   bool invalidates_on_children() const noexcept override { return true; }
+  bool has_leaf_measurer() const noexcept override { return true; }
+
+  bool measure_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) const noexcept override {
+    static const float kNativeHeight = []() -> float {
+#if TARGET_OS_OSX
+      NSProgressIndicator *probe = [[NSProgressIndicator alloc] initWithFrame:NSZeroRect];
+      probe.style = NSProgressIndicatorStyleBar;
+      const CGFloat h = probe.fittingSize.height;
+      return h > 0.0 ? static_cast<float>(h) : 16.0f;
+#else
+      UIProgressView *probe = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
+      const CGFloat h = [probe sizeThatFits:CGSizeMake(120.0, 0.0)].height;
+      return h > 0.0 ? static_cast<float>(h) : 4.0f;
+#endif
+    }();
+    return nv::host::leaf_measure_clamped_box(input, 120.0f, kNativeHeight, 0.0f, out_w, out_h);
+  }
 
   void bind(const nv::host::SceneReader &scene) noexcept override {
     scene_ = &scene;

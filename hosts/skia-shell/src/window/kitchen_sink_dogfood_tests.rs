@@ -197,3 +197,157 @@ fn kitchen_sink_skia_mobile_and_dynamic_type_wheel_scroll_over_chrome_and_reset(
         "switching section at 200% Dynamic Type must reset kitchen-sink-root scroll offset to 0"
     );
 }
+
+#[test]
+fn kitchen_sink_skia_native_controls_live_interaction_and_qa_screenshots() {
+    use super::write_pixel_buffer_png;
+    use nativeview_backend_skia::PixelBuffer;
+
+    let app = nativeview_example_kitchen_sink_app::create_surface(SurfaceId::ROOT);
+    // Tall 1280x1400 viewport at 1.0 scale so the entire NativeControlsCard fits in one crisp frame.
+    let mut session = DesktopSession::new(
+        RuntimeAppDesktopBridge::new(app),
+        SurfaceId::ROOT,
+        Viewport {
+            width: 1280.0,
+            height: 1400.0,
+            scale_factor: 1.0,
+        },
+        ColorRgba::BLACK,
+        false,
+    );
+    session.attach_shell_capabilities();
+    session.render_and_rasterize().expect("initial rasterize");
+    let none = ModifiersState::empty();
+
+    // Navigate to Forms section.
+    click_test_id(&mut session, "ks-nav-forms");
+
+    // Verify all 8 native control nodes have non-zero measured layout rects inside skia-shell.
+    let native_tids = [
+        "ks-native-button",
+        "ks-native-switch",
+        "ks-native-checkbox",
+        "ks-native-slider",
+        "ks-native-progress",
+        "ks-native-progress-indeterminate",
+        "ks-native-select",
+        "ks-native-date-picker",
+    ];
+    for tid in native_tids {
+        let (id, r) = ensure_visible_in_viewport(&mut session, tid);
+        let _ = id;
+        assert!(
+            r.width > 0.0 && r.height > 0.0,
+            "native control '{tid}' must have non-zero rect in skia-shell, got {r:?}"
+        );
+    }
+
+    let save_card_png = |session: &mut DesktopSession<_>, filename: &str| {
+        let Ok(qa_dir) = std::env::var("NV_KS_QA_DIR") else { return };
+        if qa_dir.is_empty() { return; }
+        let _ = ensure_visible_in_viewport(session, "ks-native-controls-card");
+        session.render_and_rasterize().expect("rasterize for QA");
+        let full_path = std::path::Path::new(&qa_dir).join(filename);
+        write_pixel_buffer_png(session.pixel_buffer(), &full_path).expect("write full QA png");
+
+        // Also crop tightly around ks-native-controls-card so visual QA sees every pixel clearly.
+        let card_id = session.store().find_by_test_id("ks-native-controls-card").unwrap();
+        let cr = session.backend().layout_tree().scene().visual_rect_of(session.store(), card_id).unwrap();
+        let buf = session.pixel_buffer();
+        let x0 = (cr.x.floor() as i32 - 8).max(0) as u32;
+        let y0 = (cr.y.floor() as i32 - 8).max(0) as u32;
+        let x1 = ((cr.x + cr.width).ceil() as u32 + 8).min(buf.width());
+        let y1 = ((cr.y + cr.height).ceil() as u32 + 8).min(buf.height());
+        if x1 > x0 && y1 > y0 {
+            let cw = x1 - x0;
+            let ch = y1 - y0;
+            let mut cropped = PixelBuffer::new(cw, ch);
+            let src = buf.pixels();
+            let dst = cropped.pixels_mut();
+            let bw = buf.width() as usize;
+            let cw_u = cw as usize;
+            for y in 0..ch as usize {
+                let src_off = (y0 as usize + y) * bw + x0 as usize;
+                let dst_off = y * cw_u;
+                dst[dst_off..dst_off + cw_u].copy_from_slice(&src[src_off..src_off + cw_u]);
+            }
+            let crop_path = std::path::Path::new(&qa_dir).join(format!("crop-{filename}"));
+            write_pixel_buffer_png(&cropped, &crop_path).expect("write cropped QA png");
+        }
+    };
+
+    // Capture initial Dark theme (Kitchen Sink starts in Dark/Auto-Dark), then toggle to Light!
+    save_card_png(&mut session, "skia-native-controls-dark.png");
+    click_test_id(&mut session, "ks-theme-toggle");
+    save_card_png(&mut session, "skia-native-controls-light.png");
+
+    let status = |s: &DesktopSession<_>| -> String {
+        let id = s.store().find_by_test_id("ks-native-controls-status").unwrap();
+        s.store().try_row::<TextContent>(id).unwrap().text().to_owned()
+    };
+    assert_eq!(
+        status(&session),
+        "presses=0 switch=on checkbox=indeterminate slider=40 commits=0 progress=40% select=none date=2026-11-25"
+    );
+
+    // 1. Live click NativeButton
+    click_test_id(&mut session, "ks-native-button");
+    assert!(status(&session).contains("presses=1"), "button click: {}", status(&session));
+
+    // 2. Live click NativeSwitch
+    click_test_id(&mut session, "ks-native-switch");
+    assert!(status(&session).contains("switch=off"), "switch click: {}", status(&session));
+
+    // 3. Live click NativeCheckbox (indeterminate -> checked -> unchecked)
+    click_test_id(&mut session, "ks-native-checkbox");
+    assert!(status(&session).contains("checkbox=checked"), "checkbox click 1: {}", status(&session));
+    click_test_id(&mut session, "ks-native-checkbox");
+    assert!(status(&session).contains("checkbox=unchecked"), "checkbox click 2: {}", status(&session));
+
+    // 4 & 5. Live pointer drag NativeSlider -> updates slider + commits + NativeProgress!
+    let (_, sl_rect) = ensure_visible_in_viewport(&mut session, "ks-native-slider");
+    let start_x = sl_rect.x + sl_rect.width * 0.4;
+    let end_x = sl_rect.x + sl_rect.width * 0.8;
+    let mid_y = sl_rect.y + sl_rect.height * 0.5;
+    session.handle_pointer_down_logical(start_x, mid_y, 0, none).expect("slider down");
+    session.handle_pointer_move_logical(end_x, mid_y).expect("slider drag");
+    session.handle_pointer_up_logical_ex(end_x, mid_y, 0, none).expect("slider up");
+    let st_after_slider = status(&session);
+    assert!(
+        st_after_slider.contains("slider=80 commits=1 progress=80%"),
+        "slider pointer drag must update slider, commits, and progress: {st_after_slider}"
+    );
+
+    // 6. Live focus click + ArrowDown on NativeSelect -> selects first option ("macos")
+    click_test_id(&mut session, "ks-native-select");
+    session.handle_keyboard_input(&Key::Named(NamedKey::ArrowDown), None, none).expect("select ArrowDown");
+    assert!(
+        status(&session).contains("select=macos"),
+        "NativeSelect focus click + ArrowDown must select macos: {}",
+        status(&session)
+    );
+    // ArrowDown again -> "linux" (and ArrowDown again must skip disabled "legacy" to "windows"!)
+    session.handle_keyboard_input(&Key::Named(NamedKey::ArrowDown), None, none).expect("select ArrowDown 2");
+    assert!(status(&session).contains("select=linux"), "{}", status(&session));
+    session.handle_keyboard_input(&Key::Named(NamedKey::ArrowDown), None, none).expect("select ArrowDown 3");
+    assert!(
+        status(&session).contains("select=windows"),
+        "NativeSelect ArrowDown must skip disabled legacy option: {}",
+        status(&session)
+    );
+
+    // 7. Live focus click + ArrowUp on NativeDatePicker -> advances 2026-11-25 -> 2026-11-26
+    click_test_id(&mut session, "ks-native-date-picker");
+    session.handle_keyboard_input(&Key::Named(NamedKey::ArrowUp), None, none).expect("date ArrowUp");
+    assert!(
+        status(&session).contains("date=2026-11-26"),
+        "NativeDatePicker focus click + ArrowUp must advance date: {}",
+        status(&session)
+    );
+
+    // Save interacted state PNG in light & dark mode too!
+    save_card_png(&mut session, "skia-native-controls-interacted-light.png");
+    click_test_id(&mut session, "ks-theme-toggle");
+    save_card_png(&mut session, "skia-native-controls-interacted-dark.png");
+}

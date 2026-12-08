@@ -121,6 +121,7 @@ internal struct NvSwiftUISelectView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .menuIndicator(.hidden)
         #else
         Text(descriptor.model.displayText)
         #endif
@@ -136,7 +137,7 @@ internal struct NvSwiftUISelectView: View {
             .environment(\.layoutDirection, descriptor.isRtl ? .rightToLeft : .leftToRight)
             .tint(resolvedTint)
             .disabled(descriptor.isDisabled)
-            .frame(width: frame.width, height: frame.height)
+            .frame(width: frame.width, height: frame.height, alignment: descriptor.isRtl ? .trailing : .leading)
             .nvOverlayChrome(
                 backgroundColor: descriptor.resolvedBackground,
                 borderColor: descriptor.borderColor,

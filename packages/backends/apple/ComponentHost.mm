@@ -86,6 +86,7 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
   [self _removeTopLayerInput];
   if (_pairRequested) [self disconnectPaired];
   // Tear down all mounted views (including opt-in plugin observers/delegates) BEFORE resetting `_session`.
+  [self _clearPluginLeafMeasurers];
   [self clearNativeNodeViews];
   // Clearing both callbacks drains in-flight workers referencing `_wakeCtx`; only when BOTH clear
   // cleanly may the box die. If either fails (e.g. non-owner thread), leak rather than UAF.
@@ -592,10 +593,10 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
     [self _deferToNextTurn:^(NvAppleComponentHost *host) { [host registerTablePlugin:plugin]; }];
     return;
   }
+  const BOOL hasMeasurer = plugin != nullptr && plugin->has_leaf_measurer();
+  if (hasMeasurer) [self _registerPluginLeafMeasurer:plugin];
   [_reconciler registerTablePlugin:std::move(plugin)];
-  if (_reconciler.mountedViewCount > 0u) {
-    [self syncNativeViewsFromHost];
-  }
+  if (_reconciler.mountedViewCount > 0u) { if (hasMeasurer) [self renderFrame]; else [self syncNativeViewsFromHost]; }
 }
 
 - (void)syncNativeViewsFromHost {
