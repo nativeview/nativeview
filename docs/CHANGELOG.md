@@ -4,6 +4,24 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Waves 3.76–3.80 — Live Chrome Web Verification (18/18), Multi-Platform Graphics/OS Showcases, Web-Safe Flutter Barrel & Soundness Hardening (`packages/modules/*`, `packages/backends/flutter`, `packages/core/host-swift`, `hosts/web-shell`)
+
+- **18/18 Web/WASM Module Showcases Verified Live in Headless Chrome (`hosts/web-shell/e2e/cdp.mjs`, `packages/modules/{shader,app-scene,camera}/example/`)**:
+  - Added `--password-store=basic` and `--use-mock-keychain` to `launchHeadlessChrome` in `hosts/web-shell/e2e/cdp.mjs`, resolving the Chrome 158 macOS Keychain startup stall across CDP and `wasm-browser-test-runner.mjs`.
+  - Added live headless-Chrome tests for `shader` (WebGL2 presets, custom GLSL ES 3.00 + uniform binding, invalid-GLSL recovery, strict top-down CPU parity), `app-scene` (4 surfaces, `SharedAtom<MonitorMetrics>`, HTML Popover API `[popover="auto"]`/`:popover-open`/hibernate/restore/`DismissedOutside`), and `camera` (fake-stream `getUserMedia`, snapshot `WxH` + `blob:` verification).
+  - Fixed a teardown listener leak in `camera` and `app-scene` WASM mounts by downgrading `enqueue_microtask` session captures from strong `Rc` to `Weak`.
+- **Standalone Multi-Platform Showcases (`shader`, `canvas`, `svg`, `storage`, `camera`, `app-scene`)**:
+  - **macOS SwiftUI (`macos/`)**: added standalone Swift 6 SwiftPM showcases for `shader` (Metal GPU `NvShaderMetalRenderer`), `canvas` (CoreGraphics `NvCanvasPaintComponent`), `svg` (CoreGraphics `NvSvgPaintComponent`), `storage` (new `NativeViewStorageApple` + split `NativeViewStorageDirect` packages), `app-scene` (`NvAppSceneAppleHost` + live AppKit `SurfaceRealizer`), and `camera` (`AppleCameraHost` / `AVFoundation`).
+  - **Android Views (`android/`)**: added standalone Android Views + Robolectric showcases registered in `gradle/test-settings.gradle.kts` for `shader`, `canvas`, `svg`, `storage` (new `:nativeview-storage-android`), and `app-scene`.
+  - **Flutter (`flutter/`)**: added standalone web-safe Flutter showcases for `shader`, `canvas`, `svg`, and `camera`, introduced the FFI-free `packages/backends/flutter/lib/web.dart` barrel, and migrated `camera`, `blur`, `canvas`, `svg`, `shader`, `charts`, `date-text`, and `gauge` Flutter paint leaves and showcases off `dart:ffi` / `dart:io`.
+  - **Qt 6 Widgets & GTK4 (`qt/`, `gtk/`)**: added standalone CMake C++20 Qt 6 Widgets and GTK4 showcases with CTest `--self-test` verification for `canvas` (fixing standalone `nv::canvas_qt` linkage in `canvas/qt/Core.cpp`), `svg`, and `shader`.
+- **Cross-Platform Soundness, Lifecycle & Policy Hardening (`host-swift`, `app-scene`, `storage`, `camera`, `blur`, `shader`, `canvas`, `svg`)**:
+  - Replaced `DirectEventSinkBox.snapshot()` with a scoped `emit(_:)` backed by `NSCondition` and per-thread in-flight drain in `packages/core/host-swift`, preventing cross-thread UAF on `invalidate()` without deadlocking same-thread re-entrancy.
+  - Refcounted `scene_acquire`/`scene_release` borrows via immutable `Published*Snapshot`s across `shader`, `canvas`, `svg`, and `blur` macOS showcases, preventing UAF on overlapping scene rebuilds.
+  - Single-sourced `VALID_WINDOW_FLAGS_MASK` in `APP_SCENE_SURFACE_POLICY` across Rust, C++, ObjC++, Swift, and Kotlin, and hardened `AppleFileStorageHost` (SHA-256 framed 64 KiB keys + atomic `commitBatch` rollback), `AppleStorageHost` (`UserDefaults` persistent-domain scoping), `AndroidStorageHost` (`O(1)` `get()`, strict RFC 4648 Base64, `prefsName` validation), and `FlutterCameraTextureRegistry` / `CameraShowcaseController` (post-dispose guards and monotonic `_sessionOpGen` cancellation).
+
+---
+
 ## Waves 3.67–3.75 — Android, Desktop Qt 6 / GTK4 / Linux, Web/WASM, & iOS Simulator Module Showcases + Security/Lifecycle Hardening (`packages/modules/*`, `packages/framework/{mdx,docs}`)
 
 - **Standalone Android & Android TV Showcases (`system-env`, `linking`, `notifications`, `haptics`, `clipboard`, `filesystem`, `secure-store`, `webview`, `tv`, `video`)**:
