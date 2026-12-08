@@ -25,7 +25,9 @@ use nativeview_canvas::{Canvas, DrawList};
 use nativeview_view::{For, table_effect};
 
 #[cfg(not(target_arch = "wasm32"))]
-use crate::raster::{DesktopRenderMetrics, SHOWCASE_SURFACE_ID, publish_showcase_frame};
+use crate::raster::{
+    DesktopRenderMetrics, allocate_surface_id, publish_showcase_frame, unregister_surface,
+};
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
 use crate::state::PlacedLabelView;
 use crate::state::{SceneController, ScenePreset, SceneTelemetry, VIEWPORT_HEIGHT, VIEWPORT_WIDTH};
@@ -59,6 +61,14 @@ struct FrameSnapshot {
 pub fn ShowcaseApp() -> impl View {
     let controller = Rc::new(RefCell::new(SceneController::new()));
     let rev = LocalSignal::new(0u64);
+    #[cfg(not(target_arch = "wasm32"))]
+    let surface_id = {
+        let id = allocate_surface_id();
+        nativeview_reactive::on_cleanup(move || {
+            let _ = unregister_surface(id);
+        });
+        id
+    };
 
     let frame_memo = {
         let ctrl = Rc::clone(&controller);
@@ -69,7 +79,7 @@ pub fn ShowcaseApp() -> impl View {
             {
                 let _ = current_rev;
                 let mut c = ctrl.borrow_mut();
-                let desktop = publish_showcase_frame(&mut c);
+                let desktop = publish_showcase_frame(surface_id, &mut c);
                 let telemetry = c.telemetry();
                 FrameSnapshot { telemetry, desktop }
             }
@@ -139,9 +149,9 @@ pub fn ShowcaseApp() -> impl View {
     let viewport_node = {
         let gpu_mod = table_effect(
             move || frame_memo.with(|f| f.desktop.frame_rev),
-            |tx, node, frame_rev| {
+            move |tx, node, frame_rev| {
                 tx.edit::<GpuSurface>(node)
-                    .surface_id(SHOWCASE_SURFACE_ID)
+                    .surface_id(surface_id)
                     .frame_rev(*frame_rev);
             },
         );

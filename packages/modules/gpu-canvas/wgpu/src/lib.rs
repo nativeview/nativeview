@@ -175,9 +175,9 @@ pub struct GpuCanvasRenderer {
     rects: GrowBuffer,
     edges: GrowBuffer,
     glyphs: GrowBuffer,
-    uploaded_geometry_gen: u64,
-    uploaded_glyphs_gen: u64,
-    uploaded_atlas_gen: u64,
+    uploaded_geometry_gen: Option<u64>,
+    uploaded_glyphs_gen: Option<u64>,
+    uploaded_atlas_gen: Option<u64>,
 }
 
 impl GpuCanvasRenderer {
@@ -311,10 +311,18 @@ impl GpuCanvasRenderer {
             rects: GrowBuffer::new(device, "nv_gpu_canvas_rects_vb", 64),
             edges: GrowBuffer::new(device, "nv_gpu_canvas_edges_vb", 64),
             glyphs: GrowBuffer::new(device, "nv_gpu_canvas_glyphs_vb", 64),
-            uploaded_geometry_gen: 0,
-            uploaded_glyphs_gen: 0,
-            uploaded_atlas_gen: 0,
+            uploaded_geometry_gen: None,
+            uploaded_glyphs_gen: None,
+            uploaded_atlas_gen: None,
         }
+    }
+
+    /// Invalidates cached generation trackers so the next [`Self::sync`] unconditionally
+    /// re-uploads geometry, glyphs, and atlas buffers (e.g. when switching [`GpuScene2D`] instances).
+    pub fn invalidate(&mut self) {
+        self.uploaded_geometry_gen = None;
+        self.uploaded_glyphs_gen = None;
+        self.uploaded_atlas_gen = None;
     }
 
     /// Synchronizes the GPU camera uniform (O(1)) and uploads instance buffers ONLY if
@@ -330,31 +338,31 @@ impl GpuCanvasRenderer {
 
         let mut geometry_uploaded = false;
         let geo_gen = scene.geometry_generation();
-        if geo_gen != self.uploaded_geometry_gen {
+        if self.uploaded_geometry_gen != Some(geo_gen) {
             self.circles
                 .upload(device, queue, "nv_gpu_canvas_circles_vb", scene.circles());
             self.rects
                 .upload(device, queue, "nv_gpu_canvas_rects_vb", scene.rects());
             self.edges
                 .upload(device, queue, "nv_gpu_canvas_edges_vb", scene.edges());
-            self.uploaded_geometry_gen = geo_gen;
+            self.uploaded_geometry_gen = Some(geo_gen);
             geometry_uploaded = true;
         }
 
         let mut glyphs_uploaded = false;
         let glyphs_gen = scene.glyphs_generation();
-        if glyphs_gen != self.uploaded_glyphs_gen {
+        if self.uploaded_glyphs_gen != Some(glyphs_gen) {
             self.glyphs
                 .upload(device, queue, "nv_gpu_canvas_glyphs_vb", scene.glyph_quads());
-            self.uploaded_glyphs_gen = glyphs_gen;
+            self.uploaded_glyphs_gen = Some(glyphs_gen);
             glyphs_uploaded = true;
         }
 
         let mut atlas_uploaded = false;
         let atlas = scene.atlas();
-        if !scene.glyph_quads().is_empty() && atlas.generation() != self.uploaded_atlas_gen {
+        if !scene.glyph_quads().is_empty() && self.uploaded_atlas_gen != Some(atlas.generation()) {
             self.upload_atlas(device, queue, atlas);
-            self.uploaded_atlas_gen = atlas.generation();
+            self.uploaded_atlas_gen = Some(atlas.generation());
             atlas_uploaded = true;
         }
 

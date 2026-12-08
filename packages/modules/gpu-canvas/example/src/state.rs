@@ -2,6 +2,9 @@
 //! culling, and telemetry snapshot helpers shared across Skia desktop and Web/WASM.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_SCENE_ID: AtomicU64 = AtomicU64::new(1);
 
 use nativeview_gpu_canvas::{
     Camera2D, ColorRgba32, GlyphRasterizer, GpuScene2D, LabelPlacementConfig, LodPolicy, PickHit,
@@ -126,6 +129,7 @@ impl SceneTelemetry {
 /// Owns the retained [`GpuScene2D`] so camera moves mutate only [`Camera2D`] in O(1) without
 /// bumping `geometry_generation()`.
 pub struct SceneController {
+    scene_id: u64,
     preset: ScenePreset,
     scene: GpuScene2D,
     names: HashMap<u32, String>,
@@ -158,6 +162,7 @@ impl SceneController {
         });
 
         let mut ctrl = Self {
+            scene_id: NEXT_SCENE_ID.fetch_add(1, Ordering::Relaxed),
             preset: ScenePreset::ClusterNetwork,
             scene,
             names: HashMap::new(),
@@ -169,6 +174,12 @@ impl SceneController {
         };
         ctrl.load_preset(ScenePreset::ClusterNetwork);
         ctrl
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn scene_id(&self) -> u64 {
+        self.scene_id
     }
 
     #[inline]

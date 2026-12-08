@@ -371,4 +371,40 @@ mod tests {
         assert!(report.pick_diff_pixels >= 40);
         assert!(report.geometry_gen_unchanged_on_camera_move);
     }
+
+    #[test]
+    fn showcase_instances_use_distinct_surface_ids_and_unregister_on_drop() {
+        use nativeview_gpu_canvas_skia::GpuSurface;
+
+        let hub = GpuSurfaceFrameHub::shared();
+        let mut s1 = ReactiveSurface::new(SurfaceId::ROOT, ShowcaseApp::new);
+        let mut s2 = ReactiveSurface::new(SurfaceId::ROOT, ShowcaseApp::new);
+        let _ = s1.reconcile_frame(FrameId(1));
+        let _ = s2.reconcile_frame(FrameId(1));
+
+        let id1 = s1
+            .store()
+            .find_by_test_id("showcase-viewport")
+            .and_then(|n| s1.store().try_row::<GpuSurface>(n))
+            .map(|g| g.surface_id())
+            .expect("surface 1 GpuSurface row");
+        let id2 = s2
+            .store()
+            .find_by_test_id("showcase-viewport")
+            .and_then(|n| s2.store().try_row::<GpuSurface>(n))
+            .map(|g| g.surface_id())
+            .expect("surface 2 GpuSurface row");
+        assert_ne!(id1, id2, "concurrent ShowcaseApp instances must not collide on surface_id");
+        assert!(hub.acquire_latest_surface(id1).is_some(), "slot 1 must be published");
+        assert!(hub.acquire_latest_surface(id2).is_some(), "slot 2 must be published");
+
+        drop(s1);
+        assert!(hub.acquire_latest_surface(id1).is_none(), "dropping surface 1 must clear its frame");
+        assert!(!hub.remove_surface(id1), "dropping surface 1 must unregister its hub slot");
+        assert!(hub.acquire_latest_surface(id2).is_some(), "slot 2 must remain intact");
+
+        drop(s2);
+        assert!(hub.acquire_latest_surface(id2).is_none(), "dropping surface 2 must clear its frame");
+        assert!(!hub.remove_surface(id2), "dropping surface 2 must unregister its hub slot");
+    }
 }

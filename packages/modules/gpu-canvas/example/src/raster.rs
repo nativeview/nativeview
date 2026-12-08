@@ -1,6 +1,7 @@
 //! Desktop `wgpu` offscreen renderer (`GpuCanvasRenderer`) with automatic CPU-SDF fallback and
 //! `GpuSurfaceFrameHub` external-texture publishing for `GpuSurfaceSkiaSystem`.
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use nativeview_gpu_canvas::{
@@ -13,8 +14,23 @@ use nativeview_gpu_canvas_wgpu::{GpuCanvasRenderer, RenderStats, RendererConfig}
 
 use crate::state::{PickedInfo, SceneController, VIEWPORT_HEIGHT, VIEWPORT_WIDTH};
 
-/// Producer surface identifier published into [`GpuSurfaceFrameHub`].
-pub const SHOWCASE_SURFACE_ID: u32 = 1;
+static NEXT_SURFACE_ID: AtomicU32 = AtomicU32::new(1);
+
+/// Allocates a monotonic, non-zero producer surface identifier for [`GpuSurfaceFrameHub`].
+#[must_use]
+pub fn allocate_surface_id() -> u32 {
+    loop {
+        let id = NEXT_SURFACE_ID.fetch_add(1, Ordering::Relaxed);
+        if id != 0 {
+            return id;
+        }
+    }
+}
+
+/// Removes a showcase instance's published frame slot from [`GpuSurfaceFrameHub::shared()`].
+pub fn unregister_surface(surface_id: u32) -> bool {
+    GpuSurfaceFrameHub::shared().remove_surface(surface_id)
+}
 
 /// Raster width in logical pixels for the desktop GPU surface.
 pub const SURFACE_WIDTH: u32 = VIEWPORT_WIDTH as u32;
@@ -159,31 +175,42 @@ impl WgpuOffscreen {
             .map_err(|e| format!("wgpu readback channel error: {e}"))?
             .map_err(|e| format!("wgpu map_async failed: {e:?}"))?;
 
-        let mapped = slice
-            .get_mapped_range()
-            .map_err(|e| format!("wgpu get_mapped_range failed: {e:?}"))?;
-        let row_bytes = (self.width * 4) as usize;
-        let stride = self.bytes_per_row as usize;
-        let mut tight = vec![0u8; row_bytes * (self.height as usize)];
-        for y in 0..(self.height as usize) {
-            let src = &mapped[y * stride..y * stride + row_bytes];
-            let dst = &mut tight[y * row_bytes..(y + 1) * row_bytes];
-            dst.copy_from_slice(src);
+        struct ReadbackUnmapGuard<'a>(&'a wgpu::Buffer);
+        impl Drop for ReadbackUnmapGuard<'_> {
+            fn drop(&mut self) {
+                self.0.unmap();
+            }
         }
-        drop(mapped);
-        self.readback.unmap();
+
+        let _unmap_guard = ReadbackUnmapGuard(&self.readback);
+        let tight = {
+            let mapped = slice
+                .get_mapped_range()
+                .map_err(|e| format!("wgpu get_mapped_range failed: {e:?}"))?;
+            let row_bytes = (self.width * 4) as usize;
+            let stride = self.bytes_per_row as usize;
+            let mut tight = vec![0u8; row_bytes * (self.height as usize)];
+            for y in 0..(self.height as usize) {
+                let src = &mapped[y * stride..y * stride + row_bytes];
+                let dst = &mut tight[y * row_bytes..(y + 1) * row_bytes];
+                dst.copy_from_slice(src);
+            }
+            tight
+        };
+        drop(_unmap_guard);
         Ok((tight, stats))
     }
 }
 
 enum BackendEngine {
     Wgpu(Box<WgpuOffscreen>),
-    SoftwareSdf { uploaded_geo_gen: u64 },
+    SoftwareSdf { uploaded_geo_gen: Option<u64> },
 }
 
 /// Shared desktop producer rendering [`GpuScene2D`] into [`GpuSurfaceFrameHub`].
 pub struct DesktopSurfaceProducer {
     engine: BackendEngine,
+    last_scene_id: Option<u64>,
     frame_seq: u64,
     frames_rendered: u64,
     geometry_uploads: u64,
@@ -197,7 +224,9 @@ impl DesktopSurfaceProducer {
             SURFACE_HEIGHT * GPU_SUPERSAMPLE,
         ) {
             Some(offscreen) => BackendEngine::Wgpu(Box::new(offscreen)),
-            None => BackendEngine::SoftwareSdf { uploaded_geo_gen: 0 },
+            None => BackendEngine::SoftwareSdf {
+                uploaded_geo_gen: None,
+            },
         };
         let kind = match &engine {
             BackendEngine::Wgpu(_) => "wgpu",
@@ -205,6 +234,7 @@ impl DesktopSurfaceProducer {
         };
         Self {
             engine,
+            last_scene_id: None,
             frame_seq: 0,
             frames_rendered: 0,
             geometry_uploads: 0,
@@ -236,20 +266,31 @@ impl DesktopSurfaceProducer {
     }
 
     /// Renders `ctrl`'s scene with `CosmicGlyphRasterizer` labels, overlays pick reticle, and
-    /// publishes the resulting RGBA8888 lease into `hub`.
+    /// publishes the resulting RGBA8888 lease into `hub` under `surface_id`.
     pub fn publish(
         &mut self,
+        surface_id: u32,
         ctrl: &mut SceneController,
         hub: &Arc<GpuSurfaceFrameHub>,
     ) -> DesktopRenderMetrics {
         let rasterizer = CosmicGlyphRasterizer::shared();
         ctrl.refresh_visibility_and_labels(Some(rasterizer.as_ref()));
 
+        let scene_id = ctrl.scene_id();
+        if self.last_scene_id != Some(scene_id) {
+            match &mut self.engine {
+                BackendEngine::Wgpu(offscreen) => offscreen.renderer.invalidate(),
+                BackendEngine::SoftwareSdf { uploaded_geo_gen } => *uploaded_geo_gen = None,
+            }
+            self.last_scene_id = Some(scene_id);
+        }
+
         let scene = ctrl.scene();
         let (mut rgba, tex_w, tex_h, stats, renderer_kind) = match &mut self.engine {
             BackendEngine::Wgpu(offscreen) => match offscreen.render_rgba(scene) {
                 Ok((pixels, stats)) => (pixels, offscreen.width, offscreen.height, stats, "wgpu"),
                 Err(_) => {
+                    offscreen.renderer.invalidate();
                     let pixels = render_scene_software_sdf(scene, SURFACE_WIDTH, SURFACE_HEIGHT);
                     let stats = RenderStats {
                         circle_count: scene.circles().len() as u32,
@@ -265,8 +306,8 @@ impl DesktopSurfaceProducer {
             },
             BackendEngine::SoftwareSdf { uploaded_geo_gen } => {
                 let geo_gen = scene.geometry_generation();
-                let geo_up = *uploaded_geo_gen != geo_gen;
-                *uploaded_geo_gen = geo_gen;
+                let geo_up = *uploaded_geo_gen != Some(geo_gen);
+                *uploaded_geo_gen = Some(geo_gen);
                 let pixels = render_scene_software_sdf(scene, SURFACE_WIDTH, SURFACE_HEIGHT);
                 let stats = RenderStats {
                     circle_count: scene.circles().len() as u32,
@@ -292,14 +333,8 @@ impl DesktopSurfaceProducer {
         }
         let frame_rev = (self.frame_seq as u32).max(1);
 
-        if let Ok(lease) = cpu_rgba_lease(
-            SHOWCASE_SURFACE_ID,
-            tex_w,
-            tex_h,
-            self.frame_seq,
-            rgba,
-        ) {
-            let _ = hub.publish_surface(SHOWCASE_SURFACE_ID, lease);
+        if let Ok(lease) = cpu_rgba_lease(surface_id, tex_w, tex_h, self.frame_seq, rgba) {
+            let _ = hub.publish_surface(surface_id, lease);
         }
 
         self.last_metrics = DesktopRenderMetrics {
@@ -314,12 +349,12 @@ impl DesktopSurfaceProducer {
     }
 }
 
-/// Publishes `ctrl`'s current [`GpuScene2D`] into [`GpuSurfaceFrameHub::shared()`].
-pub fn publish_showcase_frame(ctrl: &mut SceneController) -> DesktopRenderMetrics {
+/// Publishes `ctrl`'s current [`GpuScene2D`] into [`GpuSurfaceFrameHub::shared()`] under `surface_id`.
+pub fn publish_showcase_frame(surface_id: u32, ctrl: &mut SceneController) -> DesktopRenderMetrics {
     let hub = GpuSurfaceFrameHub::shared();
     match DesktopSurfaceProducer::shared().lock() {
-        Ok(mut guard) => guard.publish(ctrl, &hub),
-        Err(poisoned) => poisoned.into_inner().publish(ctrl, &hub),
+        Ok(mut guard) => guard.publish(surface_id, ctrl, &hub),
+        Err(poisoned) => poisoned.into_inner().publish(surface_id, ctrl, &hub),
     }
 }
 
@@ -391,6 +426,9 @@ fn blend_pixel(rgba: &mut [u8], idx: usize, col: [f32; 4], alpha: f32) {
 /// Deterministic CPU-SDF fallback renderer using `nativeview-gpu-canvas` SDF math when no hardware
 /// `wgpu` adapter is available on a headless runner.
 fn render_scene_software_sdf(scene: &GpuScene2D, width: u32, height: u32) -> Vec<u8> {
+    if width == 0 || height == 0 {
+        return Vec::new();
+    }
     let clear = scene.clear_color().0;
     let c0 = [
         (clear[0] * 255.0).clamp(0.0, 255.0) as u8,
@@ -411,6 +449,10 @@ fn render_scene_software_sdf(scene: &GpuScene2D, width: u32, height: u32) -> Vec
         let b = e.bounds();
         let s0 = cam.world_to_screen(b.min);
         let s1 = cam.world_to_screen(b.max);
+        if s1[0] < -2.0 || s0[0] > width as f32 + 2.0 || s1[1] < -2.0 || s0[1] > height as f32 + 2.0
+        {
+            continue;
+        }
         let x0 = (s0[0].floor() as i32 - 2).clamp(0, width as i32 - 1);
         let x1 = (s1[0].ceil() as i32 + 2).clamp(0, width as i32 - 1);
         let y0 = (s0[1].floor() as i32 - 2).clamp(0, height as i32 - 1);
@@ -432,6 +474,10 @@ fn render_scene_software_sdf(scene: &GpuScene2D, width: u32, height: u32) -> Vec
         let b = r.bounds();
         let s0 = cam.world_to_screen(b.min);
         let s1 = cam.world_to_screen(b.max);
+        if s1[0] < -2.0 || s0[0] > width as f32 + 2.0 || s1[1] < -2.0 || s0[1] > height as f32 + 2.0
+        {
+            continue;
+        }
         let x0 = (s0[0].floor() as i32 - 2).clamp(0, width as i32 - 1);
         let x1 = (s1[0].ceil() as i32 + 2).clamp(0, width as i32 - 1);
         let y0 = (s0[1].floor() as i32 - 2).clamp(0, height as i32 - 1);
@@ -460,6 +506,10 @@ fn render_scene_software_sdf(scene: &GpuScene2D, width: u32, height: u32) -> Vec
         let b = c.bounds();
         let s0 = cam.world_to_screen(b.min);
         let s1 = cam.world_to_screen(b.max);
+        if s1[0] < -2.0 || s0[0] > width as f32 + 2.0 || s1[1] < -2.0 || s0[1] > height as f32 + 2.0
+        {
+            continue;
+        }
         let x0 = (s0[0].floor() as i32 - 2).clamp(0, width as i32 - 1);
         let x1 = (s1[0].ceil() as i32 + 2).clamp(0, width as i32 - 1);
         let y0 = (s0[1].floor() as i32 - 2).clamp(0, height as i32 - 1);
@@ -485,4 +535,109 @@ fn render_scene_software_sdf(scene: &GpuScene2D, width: u32, height: u32) -> Vec
     }
 
     rgba
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nativeview_gpu_canvas::{
+        Camera2D, CircleInstance, ColorRgba32, EdgeInstance, PrimitiveId, RoundedRectInstance,
+    };
+    use crate::state::ScenePreset;
+
+    #[test]
+    fn distinct_controllers_at_same_geo_gen_upload_without_aliasing() {
+        let hub = Arc::new(GpuSurfaceFrameHub::new());
+        let mut ctrl_a = SceneController::new();
+        let mut ctrl_b = SceneController::new();
+        assert_eq!(
+            ctrl_a.scene().geometry_generation(),
+            ctrl_b.scene().geometry_generation(),
+            "test precondition: both fresh controllers share identical geometry_generation"
+        );
+        assert_ne!(ctrl_a.scene_id(), ctrl_b.scene_id());
+
+        let sid_a = allocate_surface_id();
+        let sid_b = allocate_surface_id();
+        assert_ne!(sid_a, sid_b);
+
+        let mut guard = DesktopSurfaceProducer::shared()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let m_a = guard.publish(sid_a, &mut ctrl_a, &hub);
+        assert!(m_a.last_geometry_uploaded, "initial publish of ctrl_a must upload geometry");
+
+        let m_b = guard.publish(sid_b, &mut ctrl_b, &hub);
+        assert!(
+            m_b.last_geometry_uploaded,
+            "switching to distinct ctrl_b at identical geo_gen must re-upload geometry"
+        );
+
+        ctrl_b.zoom_center(1.2);
+        let m_b_cam = guard.publish(sid_b, &mut ctrl_b, &hub);
+        assert!(
+            !m_b_cam.last_geometry_uploaded,
+            "O(1) camera move on same controller must not re-upload geometry"
+        );
+
+        // Switching ctrl_b to a different preset updates sid_b without stomping sid_a.
+        ctrl_b.load_preset(ScenePreset::ChipTopology);
+        let m_b_chip = guard.publish(sid_b, &mut ctrl_b, &hub);
+        assert!(m_b_chip.last_geometry_uploaded);
+        drop(guard);
+
+        let lease_a = hub.acquire_latest_surface(sid_a).expect("slot a present");
+        let lease_b = hub.acquire_latest_surface(sid_b).expect("slot b present");
+        assert_ne!(lease_a.frame().frame_seq, lease_b.frame().frame_seq);
+        let px_a = lease_a.map_cpu().expect("map a");
+        let px_b = lease_b.map_cpu().expect("map b");
+        assert_ne!(
+            px_a.plane(0),
+            px_b.plane(0),
+            "distinct surface slots must preserve independent frames without stomping"
+        );
+        drop((px_a, px_b));
+        drop((lease_a, lease_b));
+        assert!(hub.remove_surface(sid_a));
+        assert!(hub.remove_surface(sid_b));
+        assert!(hub.acquire_latest_surface(sid_a).is_none());
+        assert!(hub.acquire_latest_surface(sid_b).is_none());
+    }
+
+    #[test]
+    fn software_sdf_skips_fully_offscreen_primitives() {
+        let mut scene = GpuScene2D::new(Camera2D::new([64.0, 48.0]));
+        scene.set_clear_color(ColorRgba32::from_hex(0x0B1120, 1.0));
+        let red = ColorRgba32::new(1.0, 0.0, 0.0, 1.0);
+
+        // Camera2D centers world [0, 0] at screen [32, 24], so +/-120 is strictly off-screen on all 4 sides.
+        for [cx, cy] in [[-120.0, 0.0], [120.0, 0.0], [0.0, -120.0], [0.0, 120.0]] {
+            scene.push_circle(CircleInstance::new(PrimitiveId(1), [cx, cy], 10.0, red, red, 2.0));
+            scene.push_rounded_rect(RoundedRectInstance::new(
+                PrimitiveId(2),
+                [cx - 8.0, cy - 8.0],
+                [16.0, 16.0],
+                2.0,
+                red,
+                red,
+                2.0,
+            ));
+            scene.push_edge(EdgeInstance::quad_bezier(
+                PrimitiveId(3),
+                [cx - 10.0, cy],
+                [cx, cy - 5.0],
+                [cx + 10.0, cy],
+                4.0,
+                red,
+                1.0,
+            ));
+        }
+
+        let rgba = render_scene_software_sdf(&scene, 64, 48);
+        let clear_px = [0x0Bu8, 0x11, 0x20, 0xFF];
+        assert!(
+            rgba.as_chunks::<4>().0.iter().all(|px| px == &clear_px),
+            "fully off-screen primitives must not paint border pixels"
+        );
+    }
 }
