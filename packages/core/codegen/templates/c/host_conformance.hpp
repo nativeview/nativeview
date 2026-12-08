@@ -274,13 +274,13 @@ inline Report run(std::string_view host, const std::function<std::unique_ptr<Pro
     return report;
   }
   for (const Case& c : kCases) {
-    const Skip* skip = nullptr;
     if constexpr (!kSkips.empty()) {
+      const Skip* skip = nullptr;
       for (const Skip& s : kSkips) if (s.host == host && s.case_name == c.name) skip = &s;
-    }
-    if (skip != nullptr) {
-      report.skipped.emplace_back(c.name);
-      continue;
+      if (skip != nullptr) {
+        report.skipped.emplace_back(c.name);
+        continue;
+      }
     }
     const auto probe = make_probe(c);
     const size_t before = report.failures.size();

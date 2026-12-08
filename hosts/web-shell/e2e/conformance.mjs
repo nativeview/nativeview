@@ -331,7 +331,7 @@ async function createWebProbe({ cdp, evalJs, c, pack }) {
   };
 }
 
-async function finishConformanceSuite({ cdp, report, label, failureTitle }) {
+function finishConformanceSuite({ report, label, failureTitle }) {
   if (!report.print(label) || !report.complete()) {
     throw new Error(`${failureTitle}:\n${report.failures.join("\n")}`);
   }
@@ -346,28 +346,42 @@ async function resetDefaultViewport(cdp) {
   });
 }
 
+async function runSuiteWithViewportReset(cdp, runFn) {
+  let primaryError = null;
+  try {
+    return await runFn();
+  } catch (err) {
+    primaryError = err;
+    throw err;
+  } finally {
+    try {
+      await resetDefaultViewport(cdp);
+    } catch (resetErr) {
+      if (primaryError) {
+        console.warn("resetDefaultViewport failed during error unwind:", resetErr);
+      } else {
+        throw resetErr;
+      }
+    }
+  }
+}
+
 /** Runs the full generated host conformance suite on real Chrome (`Host::Web`). */
 export async function runHostConformanceWebSuite({ cdp, evalJs }) {
   console.log("==> Running Web Host Conformance Suite (HostConformance.run(\"web\"))...");
   await cdp.send("Accessibility.enable");
-  let report;
-  try {
-    report = await HostConformance.run("web", (c) => createWebProbe({ cdp, evalJs, c, pack: false }));
-  } finally {
-    await resetDefaultViewport(cdp);
-  }
-  await finishConformanceSuite({ cdp, report, label: "web", failureTitle: "Web host conformance failed" });
+  const report = await runSuiteWithViewportReset(cdp, () =>
+    HostConformance.run("web", (c) => createWebProbe({ cdp, evalJs, c, pack: false }))
+  );
+  finishConformanceSuite({ report, label: "web", failureTitle: "Web host conformance failed" });
 }
 
-/** Runs the opt-in pack-level module conformance suite (`nv.canvas`, `nv.svg`, `nv.shader`, `nv.gauge`) on Chrome. */
+/** Runs the opt-in pack-level module conformance suite (`nv.canvas`, `nv.svg`, `nv.shader`, `nv.gauge`, `nv.chart`) on Chrome. */
 export async function runPackConformanceWebSuite({ cdp, evalJs }) {
   console.log("==> Running Web Pack Module Conformance Suite (PackConformance.run(\"web\"))...");
   await cdp.send("Accessibility.enable");
-  let report;
-  try {
-    report = await PackConformance.run("web", (c) => createWebProbe({ cdp, evalJs, c, pack: true }));
-  } finally {
-    await resetDefaultViewport(cdp);
-  }
-  await finishConformanceSuite({ cdp, report, label: "web (pack)", failureTitle: "Web pack conformance failed" });
+  const report = await runSuiteWithViewportReset(cdp, () =>
+    PackConformance.run("web", (c) => createWebProbe({ cdp, evalJs, c, pack: true }))
+  );
+  finishConformanceSuite({ report, label: "web (pack)", failureTitle: "Web pack conformance failed" });
 }

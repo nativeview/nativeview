@@ -26,6 +26,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.ceil
+import kotlin.math.floor
 
 /**
  * Opt-in Android Views runner for the single-sourced pack-level module conformance suite
@@ -104,22 +105,29 @@ class PackConformanceTest {
             var y = 0f
             var cur: View? = v
             while (cur != null && cur !== root) {
+                if (cur.visibility != View.VISIBLE) return null
                 x += cur.x
                 y += cur.y
                 cur = cur.parent as? View
             }
+            if (cur !== root) return null
             return floatArrayOf(x, y, v.width.toFloat(), v.height.toFloat())
         }
 
-        override fun hit(x: Float, y: Float): Int = 0
-        override fun click(x: Float, y: Float) {}
-        override fun key(node: Int, key: String) {}
-        override fun takeEvents(): IntArray = IntArray(0)
+        override fun hit(x: Float, y: Float): Int =
+            throw UnsupportedOperationException("AndroidPackProbe does not implement hit()")
+        override fun click(x: Float, y: Float) =
+            throw UnsupportedOperationException("AndroidPackProbe does not implement click()")
+        override fun key(node: Int, key: String) =
+            throw UnsupportedOperationException("AndroidPackProbe does not implement key()")
+        override fun takeEvents(): IntArray =
+            throw UnsupportedOperationException("AndroidPackProbe does not implement takeEvents()")
         override fun a11y(node: Int): PackConformance.A11y? = null
 
         override fun pixel(x: Float, y: Float): Int? {
-            val ix = x.toInt()
-            val iy = y.toInt()
+            if (!x.isFinite() || !y.isFinite()) return null
+            val ix = floor(x.toDouble()).toInt()
+            val iy = floor(y.toDouble()).toInt()
             if (ix !in 0 until widthPx || iy !in 0 until heightPx) return null
             val bmp = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
             try {
@@ -135,14 +143,19 @@ class PackConformanceTest {
             }
         }
 
-        override fun focus(node: Int) {}
-        override fun focused(): Int = 0
-        override fun takeCloseEvents(): IntArray = IntArray(0)
-        override fun scroll(node: Int, dx: Float, dy: Float) {}
+        override fun focus(node: Int) =
+            throw UnsupportedOperationException("AndroidPackProbe does not implement focus()")
+        override fun focused(): Int =
+            throw UnsupportedOperationException("AndroidPackProbe does not implement focused()")
+        override fun takeCloseEvents(): IntArray =
+            throw UnsupportedOperationException("AndroidPackProbe does not implement takeCloseEvents()")
+        override fun scroll(node: Int, dx: Float, dy: Float) =
+            throw UnsupportedOperationException("AndroidPackProbe does not implement scroll()")
         override fun scrollOffset(node: Int): FloatArray? = null
 
         override fun close() {
             renderer.clear()
+            reader.detach()
         }
     }
 

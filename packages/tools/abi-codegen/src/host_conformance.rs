@@ -22,7 +22,7 @@ use nativeview_host_conformance::{
     pack_cases,
 };
 use nativeview_store::ResourceId;
-use nv_runtime::{AppFrame, RuntimeApp, RuntimeBuilder};
+use nv_runtime::{AppFrame, RuntimeApp, RuntimeBuilder, SceneReadGuard};
 
 pub(crate) fn host_conformance_vectors() -> Result<HostConformanceVectors, String> {
     vectors_from_cases(cases(), SKIPS)
@@ -78,6 +78,27 @@ impl RuntimeApp for WireReplayApp {
     }
 }
 
+/// Syncs `live_resources` with the currently live `FlatResource`s in `guard`: prunes released
+/// IDs (which `SurfaceRuntime` omits from `dirty_resources`) and refreshes every dirty live ID.
+fn sync_live_resources(
+    guard: &SceneReadGuard<'_>,
+    live_resources: &mut BTreeMap<u32, (u64, Vec<u8>)>,
+) {
+    live_resources.retain(|&rid, _| guard.resource_payload(ResourceId(rid)).is_some());
+    let v = guard.view();
+    let dirty_res: &[u32] = if v.dirty_resources.is_null() || v.dirty_resource_count == 0 {
+        &[]
+    } else {
+        // SAFETY: `v.dirty_resources` covers `dirty_resource_count` u32 ids for the guard lifetime.
+        unsafe { core::slice::from_raw_parts(v.dirty_resources, v.dirty_resource_count as usize) }
+    };
+    for &rid in dirty_res {
+        if let Some((kind, bytes)) = guard.resource_payload(ResourceId(rid)) {
+            live_resources.insert(rid, (kind.0, bytes.to_vec()));
+        }
+    }
+}
+
 /// Runs `frames` and `Check::Focus` transitions through a real `SurfaceRuntime` and packs each
 /// published `NvSceneView` into the exact `NvJniFrame` `(header, slabs)` order.
 ///
@@ -116,21 +137,8 @@ fn pack_case_jni_frames(
                 }
                 let _ = rt.tick(0.0).expect("conformance frame ticks cleanly");
                 let guard = rt.acquire_scene().expect("conformance SurfaceRuntime scene acquires cleanly");
-                let v = guard.view();
-                let dirty_res: &[u32] = if v.dirty_resources.is_null() || v.dirty_resource_count == 0 {
-                    &[]
-                } else {
-                    // SAFETY: `v.dirty_resources` covers `dirty_resource_count` u32 ids for the guard lifetime.
-                    unsafe { core::slice::from_raw_parts(v.dirty_resources, v.dirty_resource_count as usize) }
-                };
-                for &rid in dirty_res {
-                    if let Some((kind, bytes)) = guard.resource_payload(ResourceId(rid)) {
-                        live_resources.insert(rid, (kind.0, bytes.to_vec()));
-                    } else {
-                        live_resources.remove(&rid);
-                    }
-                }
-                packed[i as usize] = encode_jni_scene_view(v, &live_resources)?;
+                sync_live_resources(&guard, &mut live_resources);
+                packed[i as usize] = encode_jni_scene_view(guard.view(), &live_resources)?;
             }
             Check::Focus { node } => {
                 let target = NodeId::from_raw_or_null(node);
@@ -150,6 +158,7 @@ fn pack_case_jni_frames(
                     if rt.tick(0.0).expect("post-focus tick") {
                         let guard = rt.acquire_scene().expect("post-focus acquire");
                         if guard.view().dirty_count > 0 {
+                            sync_live_resources(&guard, &mut live_resources);
                             let idx = packed.len();
                             packed.push(encode_jni_scene_view(guard.view(), &live_resources)?);
                             flat.value = u32::try_from(idx + 1).expect("packed frame idx fits u32");
