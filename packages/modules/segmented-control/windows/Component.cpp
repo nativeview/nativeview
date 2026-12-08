@@ -95,6 +95,8 @@ bool WinSegmentedControlComponent::handle_a11y_action(WinNativeSyncContext& ctx,
     return false;
   }
 
+  if (st.valid_selected_index() == *next_idx) return true;
+
   const std::array<uint32_t, 6> words{nv::segmented_control::encode_segment_index(*next_idx), 0u, 0u, 0u, 0u, 0u};
   (void)host_->dispatch_table_event(NV_TABLE_SEGMENTED_CONTROL_KEY, node_id, NV_SEGMENTED_CONTROL_EVENT_CHANGE, words);
   return true;

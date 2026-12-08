@@ -319,7 +319,7 @@ struct ColorPickerGeometry {
   const float pad = std::min({3.0f + g.border_width, w * 0.2f, h * 0.2f});
   const float inner_h = std::max(0.0f, h - pad * 2.0f);
   if (g.show_hex) {
-    const float sw = std::min(std::clamp(inner_h, 16.0f, 32.0f), std::max(0.0f, w - pad * 2.0f));
+    const float sw = std::min({inner_h, 32.0f, std::max(0.0f, w - pad * 2.0f)});
     g.swatch_w = sw;
     g.swatch_h = sw;
     g.swatch_y = (h - sw) * 0.5f;

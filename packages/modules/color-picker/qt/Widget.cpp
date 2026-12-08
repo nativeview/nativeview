@@ -71,7 +71,9 @@ class NvColorPickerWidget final : public nv::qt_util::NvForwardingWidget<QPushBu
     if (entry_ == nullptr) return;
     setProperty("nvColorRgba", static_cast<uint32_t>(entry_->state.normalized_value().packed));
     setProperty("nvColorHex", nv::qt::scene_string(entry_->state.hex_string()));
-    if (!dialog_.isNull()) {
+    if (entry_->state.effective_disabled()) {
+      close_dialog();
+    } else if (!dialog_.isNull()) {
       entry_->syncing = true;
       const QSignalBlocker blocker(dialog_.data());
       dialog_->setOption(QColorDialog::ShowAlphaChannel, entry_->state.supports_alpha);
@@ -98,10 +100,12 @@ class NvColorPickerWidget final : public nv::qt_util::NvForwardingWidget<QPushBu
  private:
   void close_dialog() noexcept {
     if (!dialog_.isNull()) {
-      dialog_->disconnect(this);
-      dialog_->close();
-      delete dialog_.data();
+      QColorDialog* dlg = dialog_.data();
       dialog_.clear();
+      dlg->disconnect(this);
+      dlg->hide();
+      dlg->setParent(nullptr);
+      dlg->deleteLater();
     }
   }
 

@@ -84,7 +84,8 @@ void WinSegmentedControlComponent::create_hwnd(uint32_t node_id, Entry& e, bool 
   });
 
   const DWORD style = WS_CHILD | WS_TABSTOP | WS_CLIPSIBLINGS;
-  const DWORD ex_style = rtl ? WS_EX_LAYOUTRTL : 0u;
+  // Omit `WS_EX_LAYOUTRTL`: `compute_segmented_geometry` and `hit_test_segment` handle RTL directly.
+  const DWORD ex_style = 0u;
   const uint16_t ctrl_id = next_control_id_;
   next_control_id_ = (next_control_id_ >= 0x7FFFu) ? 8000u : static_cast<uint16_t>(next_control_id_ + 1u);
   const std::wstring wlabel = host::utf8_to_wstring_lossy(e.state.label);
@@ -124,7 +125,7 @@ void WinSegmentedControlComponent::dispatch_segment_index(uint32_t node_id, size
   if (host_ == nullptr) return;
   const auto it = entries_.find(node_id);
   if (it == entries_.end() || it->second.state.effective_disabled() || idx >= it->second.state.options.size() ||
-      it->second.state.is_option_disabled(idx)) {
+      it->second.state.is_option_disabled(idx) || it->second.state.valid_selected_index() == idx) {
     return;
   }
   const std::array<uint32_t, 6> words{nv::segmented_control::encode_segment_index(idx), 0u, 0u, 0u, 0u, 0u};
@@ -150,32 +151,76 @@ void WinSegmentedControlComponent::paint_hwnd(HWND hwnd, uint32_t node_id) noexc
   const auto geom = nv::segmented_control::compute_segmented_geometry(paint_entry, w, h);
   if (geom) {
     const auto px = [&](float dip) noexcept { return static_cast<int>(std::lround(dip * scale)); };
-    HBRUSH track_br = ::CreateSolidBrush(nv::win_child::to_colorref(geom->track_color));
-    HPEN border_pen = ::CreatePen(PS_SOLID, (std::max)(1, px(geom->border_width)),
-                                  nv::win_child::to_colorref(geom->border_color));
-    HGDIOBJ old_br = ::SelectObject(hdc, track_br);
-    HGDIOBJ old_pen = ::SelectObject(hdc, border_pen);
+    const auto blend_over = [](host::Rgba fg, host::Rgba bg, float factor) noexcept {
+      const float a = std::clamp((static_cast<float>(fg.a()) / 255.0f) * factor, 0.0f, 1.0f);
+      const auto mix = [&](uint8_t f, uint8_t b) noexcept {
+        return static_cast<uint8_t>(std::lround(static_cast<float>(f) * a + static_cast<float>(b) * (1.0f - a)));
+      };
+      return host::rgba_color(mix(fg.r(), bg.r()), mix(fg.g(), bg.g()), mix(fg.b(), bg.b()), 255u);
+    };
+
+    const host::Rgba track_c = e.state.style.visual_background.value_or(geom->track_color);
+    const host::Rgba border_c =
+        e.state.style.has_visual_border() ? *e.state.style.visual_border_color : geom->border_color;
+    const float bw = e.state.style.has_visual_border() ? *e.state.style.visual_border_width : geom->border_width;
+    const bool draw_track = e.state.style.visual_background.has_value() || geom->draw_track;
+    const bool draw_border = e.state.style.has_visual_border() || geom->draw_border;
+
+    HBRUSH track_br = draw_track ? ::CreateSolidBrush(nv::win_child::to_colorref(track_c)) : nullptr;
+    HPEN border_pen =
+        draw_border ? ::CreatePen(PS_SOLID, (std::max)(1, px(bw)),
+                                  nv::win_child::to_colorref(blend_over(border_c, track_c, geom->disabled_layer_alpha)))
+                    : nullptr;
+    HGDIOBJ old_br = ::SelectObject(hdc, track_br != nullptr ? static_cast<HGDIOBJ>(track_br)
+                                                             : ::GetStockObject(NULL_BRUSH));
+    HGDIOBJ old_pen = ::SelectObject(hdc, border_pen != nullptr ? static_cast<HGDIOBJ>(border_pen)
+                                                                : ::GetStockObject(NULL_PEN));
     const int rad = px(geom->outer_radius) * 2;
     ::RoundRect(hdc, client.left, client.top, client.right, client.bottom, rad, rad);
 
+    if (geom->count > 1u && geom->seg_w > 0.0f && geom->inner_h > 0.0f) {
+      const host::Rgba div_c =
+          blend_over(geom->border_color, track_c, 0.7f * geom->disabled_layer_alpha);
+      HPEN div_pen = ::CreatePen(PS_SOLID, (std::max)(1, px(1.0f)), nv::win_child::to_colorref(div_c));
+      HGDIOBJ prev_div_p = ::SelectObject(hdc, div_pen);
+      const int y0 = px(geom->inset + geom->inner_h * 0.22f);
+      const int y1 = px(geom->inset + geom->inner_h * 0.78f);
+      for (size_t s = 1u; s < geom->count; ++s) {
+        if (geom->selected_visual_slot.has_value() &&
+            (*geom->selected_visual_slot == s || *geom->selected_visual_slot == s - 1u)) {
+          continue;
+        }
+        const int x = px(geom->inset + geom->seg_w * static_cast<float>(s));
+        ::MoveToEx(hdc, x, y0, nullptr);
+        ::LineTo(hdc, x, y1);
+      }
+      ::SelectObject(hdc, prev_div_p);
+      ::DeleteObject(div_pen);
+    }
+
+    const host::Rgba pill_shown = blend_over(geom->pill_color, track_c, geom->disabled_layer_alpha);
     if (geom->selected_visual_slot.has_value() && geom->seg_w > 0.0f && geom->inner_h > 0.0f) {
       const float sx = geom->inset + geom->seg_w * static_cast<float>(*geom->selected_visual_slot);
-      HBRUSH pill_br = ::CreateSolidBrush(nv::win_child::to_colorref(geom->pill_color));
+      HBRUSH pill_br = ::CreateSolidBrush(nv::win_child::to_colorref(pill_shown));
       HGDIOBJ prev_p = ::SelectObject(hdc, ::GetStockObject(NULL_PEN));
-      ::SelectObject(hdc, pill_br);
+      HGDIOBJ prev_b = ::SelectObject(hdc, pill_br);
       const int prad = px(geom->pill_radius) * 2;
       ::RoundRect(hdc, px(sx), px(geom->inset), px(sx + geom->seg_w), px(geom->inset + geom->inner_h), prad, prad);
       ::SelectObject(hdc, prev_p);
-      ::SelectObject(hdc, track_br);
+      ::SelectObject(hdc, prev_b);
       ::DeleteObject(pill_br);
     }
 
     ::SetBkMode(hdc, TRANSPARENT);
     HGDIOBJ old_font = e.font != nullptr ? ::SelectObject(hdc, e.font) : nullptr;
+    const float opt_dis_alpha = nv::segmented_control::policy_disabled_alpha();
     for (size_t i = 0u; i < geom->count; ++i) {
       const auto rc = geom->segment_rect(i);
       const bool is_sel = geom->selected_index.has_value() && *geom->selected_index == i;
-      const host::Rgba fg = is_sel ? geom->active_text_color : geom->base_text_color;
+      const host::Rgba raw_fg = is_sel ? geom->active_text_color : geom->base_text_color;
+      const host::Rgba surface = is_sel ? pill_shown : track_c;
+      const float alpha = geom->disabled_layer_alpha * (e.state.options[i].disabled ? opt_dis_alpha : 1.0f);
+      const host::Rgba fg = blend_over(raw_fg, surface, alpha);
       ::SetTextColor(hdc, nv::win_child::to_colorref(fg));
       RECT tr{px(rc.x + 2.0f), client.top, px(rc.x + rc.width - 2.0f), client.bottom};
       const std::wstring wlbl = host::utf8_to_wstring_lossy(e.state.options[i].label);
@@ -185,8 +230,8 @@ void WinSegmentedControlComponent::paint_hwnd(HWND hwnd, uint32_t node_id) noexc
     if (old_font != nullptr) ::SelectObject(hdc, old_font);
     ::SelectObject(hdc, old_br);
     ::SelectObject(hdc, old_pen);
-    ::DeleteObject(track_br);
-    ::DeleteObject(border_pen);
+    if (track_br != nullptr) ::DeleteObject(track_br);
+    if (border_pen != nullptr) ::DeleteObject(border_pen);
   }
   ::EndPaint(hwnd, &ps);
 }
@@ -240,10 +285,8 @@ LRESULT CALLBACK WinSegmentedControlComponent::window_proc(HWND hwnd, UINT msg, 
       const float x = static_cast<float>(GET_X_LPARAM(lparam));
       const auto it = self->entries_.find(id);
       if (it != self->entries_.end() && w > 0.0f) {
-        // Under `WS_EX_LAYOUTRTL`, Win32 client X=0 is already at the right edge; hit-testing in
-        // physical coordinates mirrors automatically, so pass `rtl = false` here.
         const auto seg = nv::segmented_control::hit_test_segment(
-            x, w, it->second.state.options.size(), it->second.state.disabled_mask(), /*rtl=*/false,
+            x, w, it->second.state.options.size(), it->second.state.disabled_mask(), it->second.state.rtl,
             it->second.state.effective_disabled());
         if (seg.has_value()) {
           self->dispatch_segment_index(id, *seg);
@@ -287,9 +330,9 @@ LRESULT CALLBACK WinSegmentedControlComponent::window_proc(HWND hwnd, UINT msg, 
             next_idx = nv::segmented_control::resolve_segment_nav(SegmentNavKey::End, st.valid_selected_index(),
                                                                   st.disabled_mask(), st.options.size(), st.rtl);
           } else if (wparam == VK_SPACE || wparam == VK_RETURN) {
-            next_idx = st.valid_selected_index().has_value()
-                           ? st.valid_selected_index()
-                           : nv::segmented_control::first_enabled_segment(st.disabled_mask(), st.options.size());
+            if (!st.valid_selected_index().has_value()) {
+              next_idx = nv::segmented_control::first_enabled_segment(st.disabled_mask(), st.options.size());
+            }
           }
           if (next_idx.has_value()) {
             self->dispatch_segment_index(id, *next_idx);

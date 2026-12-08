@@ -27,7 +27,6 @@ using nv::gtk_util::resolve_role;
 using nv::gtk_util::typography_css_props;
 using nv::gtk_util::visual_box_css_props;
 using nv::segmented_control::SegmentedControlResolvedState;
-using nv::segmented_control::SegmentOption;
 
 std::atomic<uint32_t> g_next_instance_id{1u};
 
@@ -81,7 +80,6 @@ class GtkSegmentedControlComponent final : public GtkNativeViewComponent {
     bool syncing = false;
     bool synced = false;
     std::string css_class;
-    std::vector<SegmentOption> synced_options;
     SegmentedControlResolvedState state;
   };
 
@@ -312,7 +310,6 @@ class GtkSegmentedControlComponent final : public GtkNativeViewComponent {
         }
       }
     }
-    e.synced_options = e.state.options;
     e.syncing = false;
   }
 
@@ -351,7 +348,7 @@ class GtkSegmentedControlComponent final : public GtkNativeViewComponent {
 
     const gboolean is_active = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(obj));
     if (!is_active || e->state.effective_disabled() || seg_idx >= e->state.options.size() ||
-        e->state.is_option_disabled(seg_idx)) {
+        e->state.is_option_disabled(seg_idx) || e->state.valid_selected_index() == seg_idx) {
       reconcile_segments(*e);
       finish();
       return;

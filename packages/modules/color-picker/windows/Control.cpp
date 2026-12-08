@@ -80,7 +80,8 @@ void WinColorPickerComponent::destroy_hwnd(Entry& e) noexcept {
 
 void WinColorPickerComponent::create_hwnd(uint32_t node_id, Entry& e, bool rtl) {
   const DWORD style = WS_CHILD | WS_TABSTOP | WS_CLIPSIBLINGS | BS_PUSHBUTTON | BS_OWNERDRAW;
-  const DWORD ex_style = rtl ? WS_EX_LAYOUTRTL : 0u;
+  // Omit `WS_EX_LAYOUTRTL`: `compute_color_picker_geometry` already mirrors swatch/hex coordinates for RTL.
+  const DWORD ex_style = 0u;
   const uint16_t ctrl_id = next_control_id_;
   next_control_id_ = (next_control_id_ >= 0x7FFFu) ? 8500u : static_cast<uint16_t>(next_control_id_ + 1u);
   const std::wstring wlabel = host::utf8_to_wstring_lossy(e.state.label);
@@ -122,34 +123,48 @@ bool WinColorPickerComponent::on_command(WPARAM wparam, LPARAM lparam) {
   const auto hit = control != nullptr ? by_hwnd_.find(control) : by_hwnd_.end();
   if (hit == by_hwnd_.end() || host_ == nullptr) return false;
   if (HIWORD(wparam) != BN_CLICKED) return false;
-  if (busy_) return true;
+  if (busy_ || dialog_open_) return true;
 
   const uint32_t id = hit->second;
   const auto it = entries_.find(id);
   if (it == entries_.end() || it->second.state.effective_disabled()) return true;
 
   const auto comp_alive = alive_;
-  const host::Rgba cur = it->second.state.normalized_value();
-  const bool supports_alpha = it->second.state.supports_alpha;
+  const auto host_alive = host_->alive_token();
+  const host::Rgba initial_val = it->second.state.normalized_value();
+  std::array<COLORREF, 16> cust = it->second.custom_colors;
 
   CHOOSECOLORW cc{};
   cc.lStructSize = sizeof(cc);
   cc.hwndOwner = parent_;
-  cc.rgbResult = nv::win_child::to_colorref(cur);
-  cc.lpCustColors = it->second.custom_colors.data();
+  cc.rgbResult = nv::win_child::to_colorref(initial_val);
+  cc.lpCustColors = cust.data();
   cc.Flags = CC_FULLOPEN | CC_RGBINIT;
-  if (::ChooseColorW(&cc) != FALSE && comp_alive->load(std::memory_order_acquire) && host_ != nullptr) {
-    const uint8_t r = GetRValue(cc.rgbResult);
-    const uint8_t g = GetGValue(cc.rgbResult);
-    const uint8_t b = GetBValue(cc.rgbResult);
-    const uint8_t a = supports_alpha ? cur.a() : 0xFFu;
-    const host::Rgba next = host::rgba_color(r, g, b, a);
-    const uint32_t word = nv::color_picker::encode_color_payload(next, supports_alpha);
-    const std::array<uint32_t, 6> words{word, 0u, 0u, 0u, 0u, 0u};
-    (void)host_->dispatch_table_event(NV_TABLE_COLOR_PICKER_KEY, id, NV_COLOR_PICKER_EVENT_CHANGE, words);
-    if (comp_alive->load(std::memory_order_acquire) && host_ != nullptr) {
-      (void)host_->dispatch_table_event(NV_TABLE_COLOR_PICKER_KEY, id, NV_COLOR_PICKER_EVENT_COMMIT, words);
-    }
+
+  dialog_open_ = true;
+  const BOOL picked = ::ChooseColorW(&cc);
+  if (!comp_alive->load(std::memory_order_acquire)) return true;
+  dialog_open_ = false;
+  if (picked == FALSE || !host_alive->load(std::memory_order_acquire) || host_ == nullptr) return true;
+
+  const auto cur_it = entries_.find(id);
+  if (cur_it == entries_.end() || cur_it->second.state.effective_disabled()) return true;
+  cur_it->second.custom_colors = cust;
+
+  const host::Rgba cur_val = cur_it->second.state.normalized_value();
+  const bool supports_alpha = cur_it->second.state.supports_alpha;
+  const uint8_t r = GetRValue(cc.rgbResult);
+  const uint8_t g = GetGValue(cc.rgbResult);
+  const uint8_t b = GetBValue(cc.rgbResult);
+  const uint8_t a = supports_alpha ? cur_val.a() : 0xFFu;
+  const host::Rgba next = host::rgba_color(r, g, b, a);
+  const uint32_t word = nv::color_picker::encode_color_payload(next, supports_alpha);
+  const std::array<uint32_t, 6> words{word, 0u, 0u, 0u, 0u, 0u};
+  nv::win::NvWinHost* const host = host_;
+  (void)host->dispatch_table_event(NV_TABLE_COLOR_PICKER_KEY, id, NV_COLOR_PICKER_EVENT_CHANGE, words);
+  if (comp_alive->load(std::memory_order_acquire) && host_alive->load(std::memory_order_acquire) && host_ != nullptr &&
+      entries_.find(id) != entries_.end()) {
+    (void)host->dispatch_table_event(NV_TABLE_COLOR_PICKER_KEY, id, NV_COLOR_PICKER_EVENT_COMMIT, words);
   }
   return true;
 }
@@ -171,11 +186,26 @@ bool WinColorPickerComponent::on_draw_item(const DRAWITEMSTRUCT* dis) noexcept {
 
   HDC hdc = dis->hDC;
   const auto px = [&](float dip) noexcept { return static_cast<int>(std::lround(dip * scale)); };
-  HBRUSH surf_br = ::CreateSolidBrush(nv::win_child::to_colorref(geom->surface_color));
-  HPEN border_pen = ::CreatePen(PS_SOLID, (std::max)(1, px(geom->border_width)),
-                                nv::win_child::to_colorref(geom->border_color));
+  const auto blend_over = [](host::Rgba fg, host::Rgba bg, float factor) noexcept {
+    const float a = std::clamp((static_cast<float>(fg.a()) / 255.0f) * factor, 0.0f, 1.0f);
+    const auto mix = [&](uint8_t f, uint8_t b) noexcept {
+      return static_cast<uint8_t>(std::lround(static_cast<float>(f) * a + static_cast<float>(b) * (1.0f - a)));
+    };
+    return host::rgba_color(mix(fg.r(), bg.r()), mix(fg.g(), bg.g()), mix(fg.b(), bg.b()), 255u);
+  };
+
+  const host::Rgba surf_c = e.state.style.visual_background.value_or(geom->surface_color);
+  const host::Rgba border_c =
+      e.state.style.has_visual_border() ? *e.state.style.visual_border_color : geom->border_color;
+  const float bw = e.state.style.has_visual_border() ? *e.state.style.visual_border_width : geom->border_width;
+  const bool draw_border = e.state.style.has_visual_border() || geom->draw_border;
+
+  HBRUSH surf_br = ::CreateSolidBrush(nv::win_child::to_colorref(surf_c));
+  HPEN border_pen = draw_border ? ::CreatePen(PS_SOLID, (std::max)(1, px(bw)), nv::win_child::to_colorref(border_c))
+                                : nullptr;
   HGDIOBJ old_br = ::SelectObject(hdc, surf_br);
-  HGDIOBJ old_pen = ::SelectObject(hdc, border_pen);
+  HGDIOBJ old_pen = ::SelectObject(hdc, border_pen != nullptr ? static_cast<HGDIOBJ>(border_pen)
+                                                              : ::GetStockObject(NULL_PEN));
   const int rad = px(geom->radius) * 2;
   ::RoundRect(hdc, dis->rcItem.left, dis->rcItem.top, dis->rcItem.right, dis->rcItem.bottom, rad, rad);
 
@@ -184,41 +214,47 @@ bool WinColorPickerComponent::on_draw_item(const DRAWITEMSTRUCT* dis) noexcept {
             dis->rcItem.left + px(geom->swatch_x + geom->swatch_w),
             dis->rcItem.top + px(geom->swatch_y + geom->swatch_h)};
     if (geom->draw_checkerboard) {
-      HBRUSH lbr = ::CreateSolidBrush(nv::win_child::to_colorref(geom->checker_light));
-      HBRUSH dbr = ::CreateSolidBrush(nv::win_child::to_colorref(geom->checker_dark));
+      constexpr int kMaxCheckerTiles = 1024;
+      const host::Rgba light_shown =
+          blend_over(geom->swatch_color, geom->checker_light, geom->disabled_layer_alpha);
+      const host::Rgba dark_shown =
+          blend_over(geom->swatch_color, geom->checker_dark, geom->disabled_layer_alpha);
+      HBRUSH lbr = ::CreateSolidBrush(nv::win_child::to_colorref(light_shown));
+      HBRUSH dbr = ::CreateSolidBrush(nv::win_child::to_colorref(dark_shown));
       ::FillRect(hdc, &sr, lbr);
-      const int tile = (std::max)(2, px(geom->checker_size));
-      for (int y = sr.top, row = 0; y < sr.bottom; y += tile, ++row) {
-        for (int x = sr.left, col = 0; x < sr.right; x += tile, ++col) {
+      int tile = (std::max)(2, px(geom->checker_size));
+      const int sw_px = (std::max)(0, static_cast<int>(sr.right - sr.left));
+      const int sh_px = (std::max)(0, static_cast<int>(sr.bottom - sr.top));
+      if (sw_px > 0 && sh_px > 0) {
+        const double area = static_cast<double>(sw_px) * static_cast<double>(sh_px);
+        const double min_tile = std::ceil(std::sqrt(area / static_cast<double>(kMaxCheckerTiles)));
+        tile = (std::max)(tile, static_cast<int>(min_tile));
+      }
+      int drawn = 0;
+      for (int y = sr.top, row = 0; y < sr.bottom && drawn < kMaxCheckerTiles; y += tile, ++row) {
+        for (int x = sr.left, col = 0; x < sr.right && drawn < kMaxCheckerTiles; x += tile, ++col) {
           if (((row + col) & 1) == 1) {
             RECT cell{x, y, (std::min)(x + tile, static_cast<int>(sr.right)),
                       (std::min)(y + tile, static_cast<int>(sr.bottom))};
             ::FillRect(hdc, &cell, dbr);
+            ++drawn;
           }
         }
       }
       ::DeleteObject(lbr);
       ::DeleteObject(dbr);
+    } else {
+      const host::Rgba sw_shown = blend_over(geom->swatch_color, surf_c, geom->disabled_layer_alpha);
+      HBRUSH sw_br = ::CreateSolidBrush(nv::win_child::to_colorref(sw_shown));
+      ::FillRect(hdc, &sr, sw_br);
+      ::DeleteObject(sw_br);
     }
-    // Alpha-blend swatch over checkerboard light/surface color in GDI for crisp semi-transparent preview.
-    const float alpha = static_cast<float>(geom->swatch_color.a()) / 255.0f;
-    const auto blend = [&](uint8_t fg, uint8_t bg) noexcept {
-      return static_cast<uint8_t>(std::lround(static_cast<float>(fg) * alpha + static_cast<float>(bg) * (1.0f - alpha)));
-    };
-    const host::Rgba shown_c =
-        geom->draw_checkerboard
-            ? host::rgba_color(blend(geom->swatch_color.r(), geom->checker_light.r()),
-                               blend(geom->swatch_color.g(), geom->checker_light.g()),
-                               blend(geom->swatch_color.b(), geom->checker_light.b()), 255u)
-            : geom->swatch_color;
-    HBRUSH sw_br = ::CreateSolidBrush(nv::win_child::to_colorref(shown_c));
-    ::FillRect(hdc, &sr, sw_br);
-    ::DeleteObject(sw_br);
   }
 
   if (geom->show_hex && geom->text_right > geom->text_left) {
     ::SetBkMode(hdc, TRANSPARENT);
-    ::SetTextColor(hdc, nv::win_child::to_colorref(geom->text_color));
+    const host::Rgba txt_shown = blend_over(geom->text_color, surf_c, geom->disabled_layer_alpha);
+    ::SetTextColor(hdc, nv::win_child::to_colorref(txt_shown));
     HGDIOBJ old_font = e.font != nullptr ? ::SelectObject(hdc, e.font) : nullptr;
     RECT tr{dis->rcItem.left + px(geom->text_left), dis->rcItem.top, dis->rcItem.left + px(geom->text_right),
             dis->rcItem.bottom};
@@ -232,7 +268,7 @@ bool WinColorPickerComponent::on_draw_item(const DRAWITEMSTRUCT* dis) noexcept {
   ::SelectObject(hdc, old_br);
   ::SelectObject(hdc, old_pen);
   ::DeleteObject(surf_br);
-  ::DeleteObject(border_pen);
+  if (border_pen != nullptr) ::DeleteObject(border_pen);
   return true;
 }
 

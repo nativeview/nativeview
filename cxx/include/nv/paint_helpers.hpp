@@ -65,7 +65,7 @@ struct ControlStyleOverrides {
 [[nodiscard]] inline bool resolve_effective_is_dark(const SceneReader& scene, const BoundTable& visual_table,
                                                     uint32_t start_index, bool default_dark = false) noexcept {
   uint32_t cur = start_index;
-  for (uint32_t hops = 0u; hops < 256u; ++hops) {
+  for (uint32_t hops = 0u, cap = scene.node_capacity(); hops < cap; ++hops) {
     const NvNodeRow* row = scene.row(cur);
     if (row == nullptr || (row->flags & NV_NODE_ROW_FLAG_LIVE) == 0u) break;
     if (const RowRef vr = visual_table.at(cur, *row); vr.present()) {

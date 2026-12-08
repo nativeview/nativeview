@@ -68,7 +68,12 @@ void test_win_segmented_control_native_state() {
   NV_CHECK(s0 != nullptr && s0->options.size() == 3u && s0->is_option_disabled(1u) && s0->style.is_dark);
   NV_CHECK(s0->selected_label() == "Day" && s0->label == "Period");
 
-  // UIA `SetValue` rejects disabled "Week", dispatches `Change(2)` for "Month"; `Increment` skips disabled 1 -> 2.
+  // UIA `SetValue` rejects already-selected "Day" (no-op) and disabled "Week", dispatches `Change(2)` for `Increment`.
+  const size_t before_noop = app.events.size();
+  NV_CHECK(host.visual_tree().handle_native_a11y_action(
+      kSeg, WinNativeA11yAction{WinA11yActionKind::SetValue, 0.0, 0u, 0u, "Day"}));
+  NV_CHECK(app.events.size() == before_noop);
+
   const size_t before_dis = app.events.size();
   NV_CHECK(host.visual_tree().handle_native_a11y_action(
       kSeg, WinNativeA11yAction{WinA11yActionKind::SetValue, 0.0, 0u, 0u, "Week"}));
@@ -177,8 +182,32 @@ void test_win_color_picker_native_state() {
   flush(host);
   NV_CHECK(nv::color_picker_windows::color_picker_state(host.visual_tree(), kCp)->defer_to_children());
 
-  w.detach(kCp, NV_TABLE_COLOR_PICKER_DESC);
+  // Unmounting `nv.color_picker` synchronously inside `CHANGE` must not UAF or emit stale `COMMIT`.
+  w.set(kParent, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, 0u);
+  const uint32_t no_kids[1] = {0u};
+  w.set_children(kCp, std::span<const uint32_t>(no_kids, 0u));
   flush(host);
+  app.on_event = [&](ScriptedApp& a, const h::testing::RecordedEvent& e) {
+    if (e.ev.node == kCp && e.ev.table == NV_TABLE_COLOR_PICKER_KEY &&
+        e.ev.event == NV_COLOR_PICKER_EVENT_CHANGE) {
+      a.w.detach(kCp, NV_TABLE_COLOR_PICKER_DESC);
+      a.w.remove(kCp);
+      const uint32_t empty_kids[1] = {0u};
+      a.w.set_children(kParent, std::span<const uint32_t>(empty_kids, 0u));
+    }
+  };
+  const size_t before_unmount = app.events.size();
+  NV_CHECK(host.visual_tree().handle_native_a11y_action(
+      kCp, WinNativeA11yAction{WinA11yActionKind::SetValue, 0.0, 0u, 0u, "#ff0000"}));
+  app.on_event = {};
+  size_t ch_after = 0u, cm_after = 0u;
+  for (size_t i = before_unmount; i < app.events.size(); ++i) {
+    if (app.events[i].ev.node == kCp && app.events[i].ev.table == NV_TABLE_COLOR_PICKER_KEY) {
+      if (app.events[i].ev.event == NV_COLOR_PICKER_EVENT_CHANGE) ++ch_after;
+      if (app.events[i].ev.event == NV_COLOR_PICKER_EVENT_COMMIT) ++cm_after;
+    }
+  }
+  NV_CHECK(ch_after == 1u && cm_after == 0u);
   NV_CHECK(nv::color_picker_windows::color_picker_count(host.visual_tree()) == 0u);
 }
 #endif

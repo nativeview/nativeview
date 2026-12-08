@@ -93,6 +93,11 @@ void test_gtk_segmented_control_native_box() {
     return n;
   };
 
+  // Re-toggling already-selected segment 0 snaps back to active and emits 0 events.
+  const size_t before_reclick = app.events.size();
+  gtk_toggle_button_set_active(btns[0], FALSE);
+  NV_CHECK(app.events.size() == before_reclick && gtk_toggle_button_get_active(btns[0]) == TRUE);
+
   // Disabled segment activation is rejected and snapped back with 0 events.
   const size_t before_dis = app.events.size();
   gtk_toggle_button_set_active(btns[1], TRUE);
@@ -257,6 +262,30 @@ void test_gtk_color_picker_native_dialog_button() {
   flush(host);
 #if GTK_CHECK_VERSION(4, 10, 0)
   NV_CHECK(GTK_IS_COLOR_DIALOG_BUTTON(host.widget_for_node_id(kCp)));
+
+  // Unmounting `nv.color_picker` synchronously inside `CHANGE` must not UAF or emit stale `COMMIT`.
+  app.on_event = [&](ScriptedApp& a, const h::testing::RecordedEvent& e) {
+    if (e.ev.node == kCp && e.ev.table == NV_TABLE_COLOR_PICKER_KEY &&
+        e.ev.event == static_cast<uint32_t>(NV_COLOR_PICKER_EVENT_CHANGE)) {
+      a.w.detach(kCp, NV_TABLE_COLOR_PICKER_DESC);
+      a.w.remove(kCp);
+      const uint32_t empty_kids[1] = {0u};
+      a.w.set_children(kParent, std::span<const uint32_t>(empty_kids, 0u));
+    }
+  };
+  GtkColorDialogButton* live_btn = GTK_COLOR_DIALOG_BUTTON(host.widget_for_node_id(kCp));
+  const size_t before_unmount = app.events.size();
+  const GdkRGBA red_pick{1.0f, 0.0f, 0.0f, 1.0f};
+  gtk_color_dialog_button_set_rgba(live_btn, &red_pick);
+  app.on_event = {};
+  size_t ch_after = 0u, cm_after = 0u;
+  for (size_t i = before_unmount; i < app.events.size(); ++i) {
+    if (app.events[i].ev.node == kCp && app.events[i].ev.table == NV_TABLE_COLOR_PICKER_KEY) {
+      if (app.events[i].ev.event == static_cast<uint32_t>(NV_COLOR_PICKER_EVENT_CHANGE)) ++ch_after;
+      if (app.events[i].ev.event == static_cast<uint32_t>(NV_COLOR_PICKER_EVENT_COMMIT)) ++cm_after;
+    }
+  }
+  NV_CHECK(ch_after == 1u && cm_after == 0u && host.widget_for_node_id(kCp) == nullptr);
 #endif
 }
 #endif

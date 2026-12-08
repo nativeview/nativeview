@@ -128,6 +128,12 @@ void test_geometry_light_dark_and_scene_resolution() {
   const auto g_opaque = compute_color_picker_geometry(e_wide, 140.0f, 32.0f);
   assert(g_opaque.has_value() && !g_opaque->draw_checkerboard && g_opaque->swatch_color.a() == 255u);
 
+  // Short wide control (`h < 16`, `w >= 100`) clamps swatch to `inner_h` without vertical overflow.
+  const auto g_short_wide = compute_color_picker_geometry(e_wide, 140.0f, 10.0f);
+  assert(g_short_wide.has_value() && g_short_wide->show_hex);
+  assert(g_short_wide->swatch_y >= 0.0f && g_short_wide->swatch_y + g_short_wide->swatch_h <= 10.0f + 1e-4f);
+  assert(std::fabs(g_short_wide->swatch_w - g_short_wide->swatch_h) < 1e-4f);
+
   assert(!compute_color_picker_geometry(e, 0.0f, 32.0f).has_value());
   assert(!compute_color_picker_geometry(e, std::nanf(""), 32.0f).has_value());
   e_wide.defer_to_children = true;

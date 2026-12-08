@@ -5,12 +5,14 @@
 #include <nv/color_picker/state.hpp>
 #include <nv/qt/text.hpp>
 
+#include <QBrush>
 #include <QColor>
 #include <QFont>
 #include <QPainter>
-#include <QPainterPath>
 #include <QPen>
+#include <QPixmap>
 #include <QRectF>
+#include <QTransform>
 
 #include <algorithm>
 #include <cmath>
@@ -39,27 +41,21 @@ inline void paint_color_picker_swatch_qt(QPainter& p, const color_picker::ColorP
   if (g.swatch_w > 0.0f && g.swatch_h > 0.0f) {
     const QRectF swatch_rc(g.swatch_x, g.swatch_y, g.swatch_w, g.swatch_h);
     if (g.draw_checkerboard) {
-      p.save();
-      QPainterPath clip;
-      clip.addRoundedRect(swatch_rc, g.swatch_radius, g.swatch_radius);
-      p.setClipPath(clip, Qt::IntersectClip);
-      p.setRenderHint(QPainter::Antialiasing, false);
-      p.setPen(Qt::NoPen);
-      p.setBrush(to_qcolor(g.checker_light));
-      p.drawRect(swatch_rc);
-      p.setBrush(to_qcolor(g.checker_dark));
-      const float tile = g.checker_size;
-      const int cols = std::max(0, static_cast<int>(std::ceil(g.swatch_w / tile)));
-      const int rows = std::max(0, static_cast<int>(std::ceil(g.swatch_h / tile)));
-      for (int r = 0; r < rows; ++r) {
-        const float y = g.swatch_y + static_cast<float>(r) * tile;
-        for (int c = 0; c < cols; ++c) {
-          if (((r + c) & 1) == 1) {
-            p.drawRect(QRectF(g.swatch_x + static_cast<float>(c) * tile, y, tile, tile));
-          }
-        }
+      const int tile = std::max(2, static_cast<int>(std::lround(g.checker_size)));
+      QPixmap tile_pm(tile * 2, tile * 2);
+      tile_pm.fill(to_qcolor(g.checker_light));
+      {
+        QPainter tp(&tile_pm);
+        tp.setPen(Qt::NoPen);
+        tp.setBrush(to_qcolor(g.checker_dark));
+        tp.drawRect(tile, 0, tile, tile);
+        tp.drawRect(0, tile, tile, tile);
       }
-      p.restore();
+      QBrush checker_brush(tile_pm);
+      checker_brush.setTransform(QTransform::fromTranslate(g.swatch_x, g.swatch_y));
+      p.setPen(Qt::NoPen);
+      p.setBrush(checker_brush);
+      p.drawRoundedRect(swatch_rc, g.swatch_radius, g.swatch_radius);
     }
 
     if (g.swatch_color.a() > 0u) {

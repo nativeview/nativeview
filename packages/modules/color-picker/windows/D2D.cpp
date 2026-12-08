@@ -15,58 +15,48 @@ namespace nv::color_picker_windows {
 #if defined(_WIN32)
 namespace {
 
-void paint_checkerboard_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID2D1Factory* factory,
-                            const D2D1_RECT_F& rect, float radius, float tile, host::Rgba light,
-                            host::Rgba dark) noexcept {
-  ID2D1RoundedRectangleGeometry* clip_geom = nullptr;
-  ID2D1Layer* clip_layer = nullptr;
-  bool pushed_layer = false;
-  if (factory != nullptr && radius > 0.0f) {
-    const D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(rect, radius, radius);
-    if (SUCCEEDED(factory->CreateRoundedRectangleGeometry(&rr, &clip_geom)) && clip_geom != nullptr) {
-      if (SUCCEEDED(rt->CreateLayer(nullptr, &clip_layer)) && clip_layer != nullptr) {
-        const D2D1_LAYER_PARAMETERS params =
-            D2D1::LayerParameters(rect, clip_geom, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-        rt->PushLayer(&params, clip_layer);
-        pushed_layer = true;
-      }
-    }
-  }
-  if (!pushed_layer) {
-    rt->PushAxisAlignedClip(rect, D2D1_ANTIALIAS_MODE_ALIASED);
-  }
+[[nodiscard]] constexpr uint32_t to_premul_bgra(host::Rgba c) noexcept {
+  const uint32_t a = c.a();
+  const uint32_t r = (static_cast<uint32_t>(c.r()) * a + 127u) / 255u;
+  const uint32_t g = (static_cast<uint32_t>(c.g()) * a + 127u) / 255u;
+  const uint32_t b = (static_cast<uint32_t>(c.b()) * a + 127u) / 255u;
+  return b | (g << 8u) | (r << 16u) | (a << 24u);
+}
 
-  brush->SetColor(nv::win_d2d::to_d2d_color(light));
-  rt->FillRectangle(rect, brush);
-  brush->SetColor(nv::win_d2d::to_d2d_color(dark));
-
+void paint_checkerboard_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, const D2D1_RECT_F& rect, float radius,
+                            float tile, host::Rgba light, host::Rgba dark) noexcept {
   const float safe_tile = (std::max)(2.0f, tile);
-  const float w = rect.right - rect.left;
-  const float h = rect.bottom - rect.top;
-  const int cols = (std::max)(0, static_cast<int>(std::ceil(w / safe_tile)));
-  const int rows = (std::max)(0, static_cast<int>(std::ceil(h / safe_tile)));
-  for (int r = 0; r < rows; ++r) {
-    const float y = rect.top + static_cast<float>(r) * safe_tile;
-    for (int c = 0; c < cols; ++c) {
-      if (((r + c) & 1) == 1) {
-        const float x = rect.left + static_cast<float>(c) * safe_tile;
-        rt->FillRectangle(D2D1::RectF(x, y, x + safe_tile, y + safe_tile), brush);
-      }
+  const uint32_t light_px = to_premul_bgra(light);
+  const uint32_t dark_px = to_premul_bgra(dark);
+  const uint32_t pixels[4] = {light_px, dark_px, dark_px, light_px};
+
+  const D2D1_BITMAP_PROPERTIES bmp_props = D2D1::BitmapProperties(
+      D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+  ID2D1Bitmap* bitmap = nullptr;
+  ID2D1BitmapBrush* checker_brush = nullptr;
+  if (SUCCEEDED(rt->CreateBitmap(D2D1::SizeU(2u, 2u), pixels, 8u, &bmp_props, &bitmap)) && bitmap != nullptr) {
+    const D2D1_BITMAP_BRUSH_PROPERTIES brush_props =
+        D2D1::BitmapBrushProperties(D2D1_EXTEND_MODE_WRAP, D2D1_EXTEND_MODE_WRAP,
+                                    D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+    if (SUCCEEDED(rt->CreateBitmapBrush(bitmap, &brush_props, nullptr, &checker_brush)) && checker_brush != nullptr) {
+      checker_brush->SetTransform(D2D1::Matrix3x2F::Scale(safe_tile, safe_tile) *
+                                  D2D1::Matrix3x2F::Translation(rect.left, rect.top));
+      rt->FillRoundedRectangle(D2D1::RoundedRect(rect, radius, radius), checker_brush);
+      checker_brush->Release();
+      bitmap->Release();
+      return;
     }
+    bitmap->Release();
   }
 
-  if (pushed_layer) {
-    rt->PopLayer();
-  } else {
-    rt->PopAxisAlignedClip();
-  }
-  if (clip_layer != nullptr) clip_layer->Release();
-  if (clip_geom != nullptr) clip_geom->Release();
+  // Fallback if bitmap creation fails: fill rounded swatch with light checker base (no nested layer).
+  brush->SetColor(nv::win_d2d::to_d2d_color(light));
+  rt->FillRoundedRectangle(D2D1::RoundedRect(rect, radius, radius), brush);
 }
 
 bool paint_color_picker_d2d_impl(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, IDWriteFactory* dwrite,
                                  nv::win_d2d::DWriteLineFormatCache& formats, const D2D1_RECT_F& bounds,
-                                 const color_picker::ColorPickerEntry& entry, ID2D1Factory* factory) noexcept {
+                                 const color_picker::ColorPickerEntry& entry) noexcept {
   if (rt == nullptr || brush == nullptr || !std::isfinite(bounds.left) || !std::isfinite(bounds.top)) return false;
   const float w = bounds.right - bounds.left;
   const float h = bounds.bottom - bounds.top;
@@ -103,8 +93,8 @@ bool paint_color_picker_d2d_impl(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br
       const D2D1_RECT_F swatch_rect =
           D2D1::RectF(geom->swatch_x, geom->swatch_y, geom->swatch_x + geom->swatch_w, geom->swatch_y + geom->swatch_h);
       if (geom->draw_checkerboard) {
-        paint_checkerboard_d2d(rt, brush, factory, swatch_rect, geom->swatch_radius, geom->checker_size,
-                               geom->checker_light, geom->checker_dark);
+        paint_checkerboard_d2d(rt, brush, swatch_rect, geom->swatch_radius, geom->checker_size, geom->checker_light,
+                               geom->checker_dark);
       }
       if (geom->swatch_color.a() > 0u) {
         brush->SetColor(nv::win_d2d::to_d2d_color(geom->swatch_color));
@@ -156,12 +146,12 @@ bool paint_color_picker_d2d_impl(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br
 }  // namespace
 
 bool d2d_color_picker(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, const D2D1_RECT_F& bounds,
-                      const color_picker::ColorPickerEntry& entry, ID2D1Factory* factory) noexcept {
+                      const color_picker::ColorPickerEntry& entry, ID2D1Factory*) noexcept {
   IDWriteFactory* dwrite = nullptr;
   (void)::DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
                               reinterpret_cast<IUnknown**>(&dwrite));
   nv::win_d2d::DWriteLineFormatCache local_formats;
-  const bool ok = paint_color_picker_d2d_impl(rt, brush, dwrite, local_formats, bounds, entry, factory);
+  const bool ok = paint_color_picker_d2d_impl(rt, brush, dwrite, local_formats, bounds, entry);
   if (dwrite != nullptr) dwrite->Release();
   return ok;
 }
@@ -194,7 +184,7 @@ class WinColorPickerPaintComponent final : public nv::win::WinPaintComponent {
     res_.ensure(ctx.factory);
     const D2D1_RECT_F bounds = D2D1::RectF(content_rect.x, content_rect.y, content_rect.x + content_rect.width,
                                            content_rect.y + content_rect.height);
-    return paint_color_picker_d2d_impl(ctx.rt, ctx.brush, res_.dwrite, res_.formats, bounds, *e, ctx.factory);
+    return paint_color_picker_d2d_impl(ctx.rt, ctx.brush, res_.dwrite, res_.formats, bounds, *e);
 #else
     (void)ctx;
     (void)node_id;

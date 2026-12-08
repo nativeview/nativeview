@@ -73,11 +73,13 @@ bool WinColorPickerComponent::handle_a11y_action(WinNativeSyncContext& ctx, uint
   }
 
   const auto comp_alive = alive_;
+  const auto host_alive = host_->alive_token();
   const uint32_t word = nv::color_picker::encode_color_payload(*next_color, st.supports_alpha);
   const std::array<uint32_t, 6> words{word, 0u, 0u, 0u, 0u, 0u};
   nv::win::NvWinHost* const host = host_;
   (void)host->dispatch_table_event(NV_TABLE_COLOR_PICKER_KEY, node_id, NV_COLOR_PICKER_EVENT_CHANGE, words);
-  if (comp_alive->load(std::memory_order_acquire)) {
+  if (comp_alive->load(std::memory_order_acquire) && host_alive->load(std::memory_order_acquire) && host_ != nullptr &&
+      entries_.find(node_id) != entries_.end()) {
     (void)host->dispatch_table_event(NV_TABLE_COLOR_PICKER_KEY, node_id, NV_COLOR_PICKER_EVENT_COMMIT, words);
   }
   return true;

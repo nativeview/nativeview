@@ -89,6 +89,11 @@ void test_qt_widget_segmented_control_behavior() {
     return n;
   };
 
+  // Re-clicking already-selected segment 0 emits 0 events and keeps b0 checked.
+  const size_t before_reclick = app.events.size();
+  b0->click();
+  NV_CHECK(app.events.size() == before_reclick && b0->isChecked());
+
   // Clicking disabled segment emits 0 events and keeps b0 checked.
   const size_t before_dis = app.events.size();
   emit group->idClicked(1);
@@ -149,6 +154,75 @@ void test_qt_widget_segmented_control_behavior() {
   w.set(kChild, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_DISPLAY, NV_DISPLAY_NONE);
   flush(host);
   NV_CHECK(widget.nativeWidgetForNodeId(kSeg)->objectName() == QStringLiteral("nvSegRoot"));
+
+  // Two consecutive `ArrowRight` presses across 3 enabled segments advance focus & selection 0 -> 1 -> 2,
+  // and `blur()` clears focus from the focused child `NvSegmentButton`.
+  const std::array<nv::segmented_control::SegmentOptionView, 3> all_enabled{{
+      {"d", "Day", false},
+      {"w", "Week", false},
+      {"m", "Month", false},
+  }};
+  w.define_resource(kOptsRes, nv::segmented_control::kSegmentedOptionsKind,
+                    nv::segmented_control::encode_segmented_options_bytes(all_enabled));
+  w.set(kSeg, NV_TABLE_SEGMENTED_CONTROL_DESC, NV_TABLE_SEGMENTED_CONTROL_SELECTED_INDEX, 0u);
+  w.set(kSeg, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_DIRECTION, NV_DIRECTION_LTR);
+  subscribe(w, kSeg, std::initializer_list<NvInteractionEvent>{});
+  flush(host);
+
+  seg_root = widget.nativeWidgetForNodeId(kSeg);
+  group = seg_root->findChild<QButtonGroup*>();
+  NV_CHECK(group != nullptr && group->buttons().size() == 3);
+  auto* e0 = qobject_cast<QPushButton*>(group->button(0));
+  auto* e1 = qobject_cast<QPushButton*>(group->button(1));
+  auto* e2 = qobject_cast<QPushButton*>(group->button(2));
+  NV_CHECK(e0 != nullptr && e1 != nullptr && e2 != nullptr);
+
+  auto& impl = static_cast<NvQtWidget::Impl&>(host);
+  auto* seg_comp = impl.native_components_.find_native_by_key(NV_TABLE_SEGMENTED_CONTROL_KEY);
+  NV_CHECK(seg_comp != nullptr);
+  QtWidgetSyncContext fctx{&widget, &host};
+  NV_CHECK(seg_comp->focus(fctx, seg_root));
+  NV_CHECK(seg_root->focusWidget() == e0);
+
+  app.on_event = [&](ScriptedApp& a, const h::testing::RecordedEvent& e) {
+    if (e.ev.node == kSeg && e.ev.table == NV_TABLE_SEGMENTED_CONTROL_KEY &&
+        e.ev.event == static_cast<uint32_t>(NV_SEGMENTED_CONTROL_EVENT_CHANGE)) {
+      if (const auto idx = nv::segmented_control::decode_segment_index(e.ev.payload[0])) {
+        a.w.set(kSeg, NV_TABLE_SEGMENTED_CONTROL_DESC, NV_TABLE_SEGMENTED_CONTROL_SELECTED_INDEX,
+                static_cast<uint32_t>(*idx));
+      }
+    }
+  };
+  const size_t before_step1 = app.events.size();
+  QKeyEvent step1(QEvent::KeyPress, Qt::Key_Right, Qt::NoModifier);
+  QCoreApplication::sendEvent(seg_root->focusWidget(), &step1);
+  NV_CHECK(count_seg_ev(before_step1, 1u) == 1u && seg_root->focusWidget() == e1 && e1->isChecked());
+
+  const size_t before_step2 = app.events.size();
+  QKeyEvent step2(QEvent::KeyPress, Qt::Key_Right, Qt::NoModifier);
+  QCoreApplication::sendEvent(seg_root->focusWidget(), &step2);
+  NV_CHECK(count_seg_ev(before_step2, 2u) == 1u && seg_root->focusWidget() == e2 && e2->isChecked());
+
+  seg_comp->blur(fctx, seg_root);
+  NV_CHECK(seg_root->focusWidget() == nullptr && !e2->hasFocus());
+
+  // Changing `SegmentedOptions` count synchronously inside `CHANGE` defers button destruction safely (ASan).
+  app.on_event = [&](ScriptedApp& a, const h::testing::RecordedEvent& e) {
+    if (e.ev.node == kSeg && e.ev.table == NV_TABLE_SEGMENTED_CONTROL_KEY &&
+        e.ev.event == static_cast<uint32_t>(NV_SEGMENTED_CONTROL_EVENT_CHANGE)) {
+      const std::array<nv::segmented_control::SegmentOptionView, 2> shrunk{{
+          {"a", "A", false},
+          {"b", "B", false},
+      }};
+      a.w.define_resource(kOptsRes, nv::segmented_control::kSegmentedOptionsKind,
+                          nv::segmented_control::encode_segmented_options_bytes(shrunk));
+      a.w.set(kSeg, NV_TABLE_SEGMENTED_CONTROL_DESC, NV_TABLE_SEGMENTED_CONTROL_SELECTED_INDEX, 0u);
+    }
+  };
+  e0->click();
+  QCoreApplication::processEvents();
+  app.on_event = {};
+  NV_CHECK(group->buttons().size() == 2);
 }
 #endif
 
@@ -224,6 +298,14 @@ void test_qt_widget_color_picker_behavior() {
   }
   NV_CHECK(saw_opaque_commit);
 
+  // Dynamically disabling `nv.color_picker` closes its open `QColorDialog`.
+  w.set_bool(kCp, NV_TABLE_COLOR_PICKER_DESC, NV_TABLE_COLOR_PICKER_DISABLED, true);
+  flush(host);
+  QCoreApplication::processEvents();
+  NV_CHECK(btn->findChild<QColorDialog*>(QStringLiteral("nvColorPickerDialog")) == nullptr);
+  w.set_bool(kCp, NV_TABLE_COLOR_PICKER_DESC, NV_TABLE_COLOR_PICKER_DISABLED, false);
+  flush(host);
+
   // Child deferral remounts away from `QPushButton`; `display: none` restores `QPushButton`.
   text_node(w, kChild, "Custom");
   const uint32_t cp_kids[] = {kChild};
@@ -234,6 +316,42 @@ void test_qt_widget_color_picker_behavior() {
   w.set(kChild, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_DISPLAY, NV_DISPLAY_NONE);
   flush(host);
   NV_CHECK(qobject_cast<QPushButton*>(widget.nativeWidgetForNodeId(kCp)) != nullptr);
+
+  // Unmounting `nv.color_picker` synchronously inside `currentColorChanged` and inside `colorSelected`
+  // defers `QColorDialog` destruction without UAF (ASan).
+  for (int pass = 0; pass < 2; ++pass) {
+    if (pass == 1) {
+      w.create(kCp);
+      size_node(w, kCp, 120.0f, 32.0f);
+      w.set(kCp, NV_TABLE_COLOR_PICKER_DESC, NV_TABLE_COLOR_PICKER_VALUE, h::rgba(37, 99, 235, 255));
+      w.set_events(kCp, NV_TABLE_COLOR_PICKER_DESC, NV_TABLE_COLOR_PICKER_EVENTS_WORD,
+                   NV_COLOR_PICKER_EVENT_SET_CHANGE | NV_COLOR_PICKER_EVENT_SET_COMMIT);
+      const uint32_t pk[] = {kCp};
+      w.set_children(kParent, pk);
+      flush(host);
+    }
+    auto* live_btn = qobject_cast<QPushButton*>(widget.nativeWidgetForNodeId(kCp));
+    NV_CHECK(live_btn != nullptr);
+    live_btn->click();
+    auto* live_dlg = live_btn->findChild<QColorDialog*>(QStringLiteral("nvColorPickerDialog"));
+    NV_CHECK(live_dlg != nullptr);
+    app.on_event = [&](ScriptedApp& a, const h::testing::RecordedEvent& e) {
+      if (e.ev.node == kCp && e.ev.table == NV_TABLE_COLOR_PICKER_KEY) {
+        a.w.detach(kCp, NV_TABLE_COLOR_PICKER_DESC);
+        a.w.remove(kCp);
+        const uint32_t empty_kids[1] = {0u};
+        a.w.set_children(kParent, std::span<const uint32_t>(empty_kids, 0u));
+      }
+    };
+    if (pass == 0) {
+      emit live_dlg->currentColorChanged(QColor(0xFF, 0x22, 0x33, 0xFF));
+    } else {
+      emit live_dlg->colorSelected(QColor(0x22, 0xFF, 0x33, 0xFF));
+    }
+    app.on_event = {};
+    QCoreApplication::processEvents();
+    NV_CHECK(widget.nativeWidgetForNodeId(kCp) == nullptr);
+  }
 }
 #endif
 

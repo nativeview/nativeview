@@ -93,6 +93,7 @@ class WinColorPickerComponent final : public nv::win::WinNativeViewComponent, pu
   void* window_user_ = nullptr;
   uint16_t next_control_id_ = 8500u;
   bool busy_ = false;
+  bool dialog_open_ = false;
   std::unordered_map<HWND, uint32_t> by_hwnd_;
 #endif
 

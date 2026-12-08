@@ -6,6 +6,7 @@
 #include <nv/segmented_control/nv_segmented_control_tables.generated.h>
 #include <nv/segmented_control/state.hpp>
 
+#include <QApplication>
 #include <QButtonGroup>
 #include <QFont>
 #include <QHBoxLayout>
@@ -33,7 +34,6 @@ using nv::qt::QtWidgetNativeViewComponent;
 using nv::qt::QtWidgetSyncContext;
 using nv::segmented_control::SegmentedControlResolvedState;
 using nv::segmented_control::SegmentNavKey;
-using nv::segmented_control::SegmentOption;
 
 QString segmented_style_sheet(const SegmentedControlResolvedState& s) {
   const bool dark = s.style.is_dark;
@@ -84,7 +84,6 @@ struct SegmentedWidgetEntry {
   bool has_visual_children = false;
   bool syncing = false;
   bool synced = false;
-  std::vector<SegmentOption> synced_options;
   SegmentedControlResolvedState state;
 };
 
@@ -159,10 +158,13 @@ class NvSegmentedControlWidget final : public nv::qt_util::NvForwardingWidget<QW
     if (buttons_.size() != count) {
       for (auto& b : buttons_) {
         if (!b.isNull()) {
-          group_->removeButton(b.data());
-          layout_->removeWidget(b.data());
-          b->detach();
-          delete b.data();
+          NvSegmentButton* btn = b.data();
+          group_->removeButton(btn);
+          layout_->removeWidget(btn);
+          btn->detach();
+          btn->hide();
+          btn->setParent(nullptr);
+          btn->deleteLater();
         }
       }
       buttons_.clear();
@@ -187,7 +189,6 @@ class NvSegmentedControlWidget final : public nv::qt_util::NvForwardingWidget<QW
       nv::qt_util::apply_control_font(btn, base_font, entry_->state.style.font_family, entry_->state.style.font_size,
                                       entry_->state.style.font_weight);
     }
-    entry_->synced_options = entry_->state.options;
     entry_->syncing = false;
     reconcile_selection();
   }
@@ -224,7 +225,7 @@ class NvSegmentedControlWidget final : public nv::qt_util::NvForwardingWidget<QW
     const QPointer<NvSegmentedControlWidget> self(this);
     if (entry_ == nullptr || entry_->syncing || entry_->host == nullptr) return;
     if (entry_->state.effective_disabled() || idx >= entry_->state.options.size() ||
-        entry_->state.is_option_disabled(idx)) {
+        entry_->state.is_option_disabled(idx) || entry_->state.valid_selected_index() == idx) {
       reconcile_selection();
       return;
     }
@@ -233,6 +234,12 @@ class NvSegmentedControlWidget final : public nv::qt_util::NvForwardingWidget<QW
     const std::array<uint32_t, 6> words{nv::segmented_control::encode_segment_index(idx), 0u, 0u, 0u, 0u, 0u};
     (void)host->dispatch_table_event(NV_TABLE_SEGMENTED_CONTROL_KEY, id, NV_SEGMENTED_CONTROL_EVENT_CHANGE, words);
     if (!self.isNull() && entry_ != nullptr) reconcile_selection();
+  }
+
+  void focus_segment(size_t idx) {
+    if (idx < buttons_.size() && !buttons_[idx].isNull() && buttons_[idx]->isEnabled()) {
+      buttons_[idx]->setFocus(Qt::OtherFocusReason);
+    }
   }
 
   void focus_preferred_segment() {
@@ -291,7 +298,9 @@ void NvSegmentButton::keyPressEvent(QKeyEvent* event) {
         *nav, seg_idx_, entry_->state.disabled_mask(), entry_->state.options.size(), entry_->state.rtl);
     if (next.has_value()) {
       event->accept();
-      owner_->dispatch_segment_index(*next);
+      const QPointer<NvSegmentedControlWidget> owner(owner_);
+      owner->dispatch_segment_index(*next);
+      if (!owner.isNull()) owner->focus_segment(*next);
       return;
     }
   }
@@ -425,7 +434,14 @@ class QtWidgetSegmentedControlComponent final : public QtWidgetNativeViewCompone
   }
 
   void blur(QtWidgetSyncContext&, QWidget*& widget) override {
-    if (widget != nullptr && widget->hasFocus()) widget->clearFocus();
+    if (widget == nullptr) return;
+    if (QWidget* fw = QApplication::focusWidget(); fw != nullptr && (fw == widget || widget->isAncestorOf(fw))) {
+      fw->clearFocus();
+    }
+    if (QWidget* lfw = widget->focusWidget(); lfw != nullptr && (lfw == widget || widget->isAncestorOf(lfw))) {
+      lfw->clearFocus();
+    }
+    if (widget->hasFocus()) widget->clearFocus();
   }
 
   void clear() noexcept override {

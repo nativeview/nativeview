@@ -300,7 +300,8 @@ class GtkColorPickerComponent final : public GtkNativeViewComponent {
     if (host != nullptr) {
       (void)host->dispatch_table_event(NV_TABLE_COLOR_PICKER_KEY, id, NV_COLOR_PICKER_EVENT_CHANGE, words);
     }
-    if (host != nullptr && comp_alive && comp_alive->load(std::memory_order_acquire)) {
+    if (host != nullptr && comp_alive && comp_alive->load(std::memory_order_acquire) && owner != nullptr &&
+        owner->entries_.find(id) != nullptr) {
       (void)host->dispatch_table_event(NV_TABLE_COLOR_PICKER_KEY, id, NV_COLOR_PICKER_EVENT_COMMIT, words);
     }
     if (comp_alive && comp_alive->load(std::memory_order_acquire) && owner != nullptr) {
