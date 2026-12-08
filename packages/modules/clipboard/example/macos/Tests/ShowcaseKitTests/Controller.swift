@@ -225,6 +225,56 @@ final class ClipboardShowcaseControllerTests: XCTestCase {
         XCTAssertEqual(iosController.lastFiles, ["/tmp/example.txt"])
         XCTAssertNil(iosController.lastError)
     }
+
+    func testSwitchModeClearsStaleReadoutsWhenTargetHostThrowsDuringRefreshAll() {
+        enum FailingRead {
+            case readText, readRich, readImagePng, readFiles
+        }
+
+        for failure in [FailingRead.readText, .readRich, .readImagePng, .readFiles] {
+            let failingApple = SpyClipboardHost()
+            switch failure {
+            case .readText: failingApple.throwOnReadText = DirectError.status(ModStatus.ioError.rawValue)
+            case .readRich: failingApple.throwOnReadRich = DirectError.status(ModStatus.ioError.rawValue)
+            case .readImagePng: failingApple.throwOnReadImagePng = DirectError.status(ModStatus.ioError.rawValue)
+            case .readFiles: failingApple.throwOnReadFiles = DirectError.status(ModStatus.ioError.rawValue)
+            }
+
+            let memoryHost = InMemoryClipboardHost()
+            let controller = ClipboardShowcaseController(
+                mode: .inMemory,
+                appleHost: failingApple,
+                memoryHost: memoryHost,
+                deferSystemPasteboardReads: false
+            )
+
+            // Populate cached readouts on the source backend before switching.
+            switch failure {
+            case .readText:
+                controller.writePlainText("Memory Secret")
+                XCTAssertEqual(controller.lastPlainText, "Memory Secret")
+            case .readRich:
+                controller.writeRich(RichClipboardPayload(plainText: "Memory Rich", html: "<b>Rich</b>", rtf: nil))
+                XCTAssertNotNil(controller.lastRich)
+            case .readImagePng:
+                controller.writeSamplePng()
+                XCTAssertNotNil(controller.lastPngBytes)
+                XCTAssertNotNil(controller.lastPngImage)
+            case .readFiles:
+                controller.writeFiles(["/tmp/memory-only.txt"])
+                XCTAssertEqual(controller.lastFiles, ["/tmp/memory-only.txt"])
+            }
+
+            controller.switchMode(.appleHost)
+            XCTAssertEqual(controller.mode, .appleHost)
+            XCTAssertNotNil(controller.lastError, "Expected refresh error for \(failure)")
+            XCTAssertNil(controller.lastPlainText, "Stale plain text leaked across switchMode on \(failure)")
+            XCTAssertNil(controller.lastRich, "Stale rich payload leaked across switchMode on \(failure)")
+            XCTAssertNil(controller.lastPngBytes, "Stale PNG bytes leaked across switchMode on \(failure)")
+            XCTAssertNil(controller.lastPngImage, "Stale PNG image leaked across switchMode on \(failure)")
+            XCTAssertNil(controller.lastFiles, "Stale files leaked across switchMode on \(failure)")
+        }
+    }
 }
 
 private final class SpyClipboardHost: HybridClipboardHost, @unchecked Sendable {
@@ -232,6 +282,10 @@ private final class SpyClipboardHost: HybridClipboardHost, @unchecked Sendable {
     private let lock = NSLock()
     private var _readCallCount = 0
     private var _probeCallCount = 0
+    var throwOnReadText: Error?
+    var throwOnReadRich: Error?
+    var throwOnReadImagePng: Error?
+    var throwOnReadFiles: Error?
 
     var readCallCount: Int { lock.withLock { _readCallCount } }
     var probeCallCount: Int { lock.withLock { _probeCallCount } }
@@ -245,6 +299,7 @@ private final class SpyClipboardHost: HybridClipboardHost, @unchecked Sendable {
 
     func readText(surface: NvSurfaceToken) throws -> String? {
         lock.withLock { _readCallCount += 1 }
+        if let err = throwOnReadText { throw err }
         return try inner.readText(surface: surface)
     }
 
@@ -263,6 +318,7 @@ private final class SpyClipboardHost: HybridClipboardHost, @unchecked Sendable {
 
     func readRich(surface: NvSurfaceToken) throws -> RichClipboardPayload? {
         lock.withLock { _readCallCount += 1 }
+        if let err = throwOnReadRich { throw err }
         return try inner.readRich(surface: surface)
     }
 
@@ -272,6 +328,7 @@ private final class SpyClipboardHost: HybridClipboardHost, @unchecked Sendable {
 
     func readImagePng(surface: NvSurfaceToken) throws -> [UInt8]? {
         lock.withLock { _readCallCount += 1 }
+        if let err = throwOnReadImagePng { throw err }
         return try inner.readImagePng(surface: surface)
     }
 
@@ -281,6 +338,7 @@ private final class SpyClipboardHost: HybridClipboardHost, @unchecked Sendable {
 
     func readFiles(surface: NvSurfaceToken) throws -> [String]? {
         lock.withLock { _readCallCount += 1 }
+        if let err = throwOnReadFiles { throw err }
         return try inner.readFiles(surface: surface)
     }
 

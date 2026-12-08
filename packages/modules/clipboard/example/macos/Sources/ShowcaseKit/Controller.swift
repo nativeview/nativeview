@@ -100,12 +100,17 @@ public final class ClipboardShowcaseController: ObservableObject {
         activeHost = newMode == .appleHost ? appleHost : memoryHost
         validationErrors = []
         lastError = nil
+        lastPlainText = nil
+        lastRich = nil
+        lastPngBytes = nil
+        lastPngImage = nil
+        lastFiles = nil
+        hasText = false
+        for fmt in allClipboardFormats {
+            formatPresence[fmt] = false
+        }
         lastOperation = "Switched to \(newMode.rawValue)"
         if deferSystemPasteboardReads && newMode == .appleHost {
-            lastPlainText = nil
-            lastRich = nil
-            lastPngBytes = nil
-            lastFiles = nil
             probeFormats()
         } else {
             refreshAll()

@@ -282,6 +282,9 @@ public struct NotificationsShowcaseView: View {
                         Button("Add Action") {
                             controller.addActionLabel()
                         }
+                        #if os(iOS)
+                        .buttonStyle(.bordered)
+                        #endif
                         .disabled(controller.draftActionLabels.count >= NotificationsPolicyLimits.maxActionLabels)
                     }
                     ForEach(Array(controller.draftActionLabels.enumerated()), id: \.offset) { idx, _ in
@@ -308,6 +311,9 @@ public struct NotificationsShowcaseView: View {
                             Button("Remove") {
                                 controller.removeActionLabel(at: idx)
                             }
+                            #if os(iOS)
+                            .buttonStyle(.bordered)
+                            #endif
                         }
                     }
                 }

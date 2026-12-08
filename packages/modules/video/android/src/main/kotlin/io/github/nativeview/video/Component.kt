@@ -251,13 +251,10 @@ class VideoPlayerContainerView internal constructor(
         mainHandler.removeCallbacksAndMessages(null)
         val sid = boundSessionId
         val wasAttached = attachedToHost
-        val gen = ++attachGeneration
+        attachGeneration++
         attachedToHost = false
         if (sid != 0 && wasAttached) {
             host.detachSessionSurface(sid, this)
-            if (attachGeneration != gen) {
-                return
-            }
         }
     }
 
