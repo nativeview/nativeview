@@ -2,19 +2,26 @@ package io.github.nativeview.tv.showcase
 
 import android.app.Activity
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import io.github.nativeview.tv.NvTvKeyMapper
 import io.github.nativeview.tv.NvTvOverscanInsets
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * Standalone zero-AndroidX Android TV (`LEANBACK_LAUNCHER`) showcase Activity routing hardware
@@ -24,6 +31,7 @@ class ShowcaseActivity : Activity() {
     lateinit var model: TvShowcaseModel
         private set
 
+    private lateinit var scrollView: ScrollView
     private lateinit var rootFrame: LinearLayout
     private lateinit var statusText: TextView
     private lateinit var overscanBadge: TextView
@@ -33,11 +41,32 @@ class ShowcaseActivity : Activity() {
     private lateinit var modalButtonsRow: LinearLayout
     private lateinit var logText: TextView
 
+    private val shelfRowViews = ArrayList<LinearLayout>()
     private val tileViews = ArrayList<List<TextView>>()
+    private val tileDrawables = ArrayList<List<GradientDrawable>>()
     private val modalButtonViews = ArrayList<TextView>()
+    private val modalButtonDrawables = ArrayList<GradientDrawable>()
+
+    private val handledDownKeys = HashSet<Int>()
+    private var lastScrolledShelf: Int = -1
+    private var strokeWidthPx: Int = 2
+
+    private var backCallback: Any? = null
+    internal var isBackCallbackRegistered: Boolean = false
+        private set
+
+    internal fun invokeRegisteredBackCallbackForTest(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || !isBackCallbackRegistered) {
+            return false
+        }
+        val cb = backCallback as? OnBackInvokedCallback ?: return false
+        cb.onBackInvoked()
+        return true
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        strokeWidthPx = dp(2)
         model = TvShowcaseModel()
         savedInstanceState?.let { state ->
             model.restoreState(
@@ -47,19 +76,51 @@ class ShowcaseActivity : Activity() {
                 modalButtonIndex = state.getInt(KEY_MODAL_BTN, 0),
                 isPlaying = state.getBoolean(KEY_PLAYING, false),
                 showOverscanGuides = state.getBoolean(KEY_OVERSCAN, true),
+                bookmarkedNodeIds = state.getIntArray(KEY_BOOKMARKED),
+                rememberedColumns = state.getIntArray(KEY_REMEMBERED_COLS),
             )
         }
         setContentView(buildUi())
         renderState()
     }
 
-    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        val timestampUs = event.eventTime * 1000L
-        if (model.handleKeyDown(keyCode = keyCode, repeatCount = event.repeatCount, timestampUs = timestampUs)) {
-            renderState()
-            return true
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        when (event.action) {
+            KeyEvent.ACTION_DOWN -> {
+                val timestampUs = if (event.eventTime > 0L) {
+                    event.eventTime * 1000L
+                } else {
+                    SystemClock.uptimeMillis() * 1000L
+                }
+                if (model.handleKeyDown(
+                        keyCode = event.keyCode,
+                        repeatCount = event.repeatCount,
+                        timestampUs = timestampUs,
+                    )
+                ) {
+                    handledDownKeys.add(event.keyCode)
+                    renderState()
+                    return true
+                }
+                handledDownKeys.remove(event.keyCode)
+            }
+            KeyEvent.ACTION_UP -> {
+                if (handledDownKeys.remove(event.keyCode)) {
+                    return true
+                }
+            }
         }
-        return super.onKeyDown(keyCode, event)
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun onPause() {
+        handledDownKeys.clear()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        unregisterPredictiveBackCallback(force = true)
+        super.onDestroy()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -70,16 +131,21 @@ class ShowcaseActivity : Activity() {
         outState.putInt(KEY_MODAL_BTN, model.modalButtonIndex)
         outState.putBoolean(KEY_PLAYING, model.isPlaying)
         outState.putBoolean(KEY_OVERSCAN, model.showOverscanGuides)
+        outState.putIntArray(KEY_BOOKMARKED, model.bookmarkedNodeIds.toIntArray())
+        outState.putIntArray(KEY_REMEMBERED_COLS, model.rememberedColumn.copyOf())
     }
 
     private fun buildUi(): View {
-        val scroll = ScrollView(this).apply {
-            setBackgroundColor(Color.parseColor("#0D111A"))
+        scrollView = ScrollView(this).apply {
+            setBackgroundColor(COLOR_CANVAS)
+            isFocusable = false
+            isFocusableInTouchMode = false
         }
         rootFrame = LinearLayout(this).apply {
+            contentDescription = TAG_ROOT_FRAME
             orientation = LinearLayout.VERTICAL
         }
-        scroll.addView(
+        scrollView.addView(
             rootFrame,
             ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
@@ -88,14 +154,14 @@ class ShowcaseActivity : Activity() {
             TextView(this).apply {
                 text = "NV Android TV Showcase (Leanback D-Pad & NV0V Wire)"
                 textSize = 20f
-                setTextColor(Color.parseColor("#F5F7FC"))
+                setTextColor(COLOR_TITLE)
                 setTypeface(null, Typeface.BOLD)
             },
         )
         overscanBadge = TextView(this).apply {
             contentDescription = TAG_OVERSCAN_BADGE
             textSize = 12f
-            setTextColor(Color.parseColor("#93C5FD"))
+            setTextColor(COLOR_ACCENT_LIGHT)
             setPadding(0, dp(4), 0, dp(8))
         }
         rootFrame.addView(overscanBadge)
@@ -104,9 +170,9 @@ class ShowcaseActivity : Activity() {
             contentDescription = TAG_STATUS
             textSize = 13f
             typeface = Typeface.MONOSPACE
-            setTextColor(Color.parseColor("#E2E8F0"))
+            setTextColor(COLOR_TEXT_PRIMARY)
             setPadding(dp(12), dp(10), dp(12), dp(10))
-            background = roundedBox("#182032", "#334155")
+            background = roundedBox(COLOR_STATUS_FILL, COLOR_BORDER_MUTED)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -117,9 +183,21 @@ class ShowcaseActivity : Activity() {
         rootFrame.addView(statusText)
 
         // Interactive remote-control pad for touch/emulator verification alongside hardware KeyEvents.
+        val remoteScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            isFocusable = false
+            isFocusableInTouchMode = false
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                bottomMargin = dp(10)
+            }
+        }
         val remoteRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, 0, 0, dp(10))
+            isFocusable = false
+            isFocusableInTouchMode = false
         }
         val remoteKeys = listOf(
             "Up" to NvTvKeyMapper.KEYCODE_DPAD_UP,
@@ -136,26 +214,47 @@ class ShowcaseActivity : Activity() {
                 Button(this).apply {
                     text = label
                     contentDescription = "btn:$label"
-                    textSize = 11f
+                    textSize = 12f
                     isAllCaps = false
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        marginEnd = dp(3)
+                    isFocusable = false
+                    isFocusableInTouchMode = false
+                    minWidth = 0
+                    minimumWidth = 0
+                    minHeight = 0
+                    minimumHeight = 0
+                    setTextColor(COLOR_REMOTE_TEXT)
+                    setPadding(dp(12), dp(8), dp(12), dp(8))
+                    background = roundedBox(COLOR_TILE_IDLE_FILL, COLOR_MODAL_IDLE_STROKE)
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ).apply {
+                        marginEnd = dp(6)
                     }
                     setOnClickListener {
-                        model.handleKeyDown(keyCode = code, timestampUs = System.nanoTime() / 1000L)
-                        renderState()
+                        if (model.handleKeyDown(
+                                keyCode = code,
+                                timestampUs = SystemClock.uptimeMillis() * 1000L,
+                            )
+                        ) {
+                            renderState()
+                        }
                     }
                 },
             )
         }
-        rootFrame.addView(remoteRow)
+        remoteScroll.addView(
+            remoteRow,
+            ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        rootFrame.addView(remoteScroll)
 
         modalPanel = LinearLayout(this).apply {
             contentDescription = TAG_MODAL_PANEL
             orientation = LinearLayout.VERTICAL
             val pad = dp(12)
             setPadding(pad, pad, pad, pad)
-            background = roundedBox("#1E293B", "#38BDF8")
+            background = roundedBox(COLOR_TILE_IDLE_FILL, COLOR_MODAL_ACCENT)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -173,15 +272,26 @@ class ShowcaseActivity : Activity() {
         modalButtonsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
         }
-        for (btn in ModalButton.entries) {
+        for ((idx, btn) in ModalButton.entries.withIndex()) {
+            val drawable = roundedBox(COLOR_BORDER_MUTED, COLOR_MODAL_IDLE_STROKE)
             val view = TextView(this).apply {
                 text = btn.label
+                contentDescription = "modal_btn:${btn.name.lowercase(Locale.US)}"
                 textSize = 13f
+                isFocusable = false
+                isFocusableInTouchMode = false
                 setPadding(dp(12), dp(8), dp(12), dp(8))
+                background = drawable
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                     marginEnd = dp(6)
                 }
+                setOnClickListener {
+                    if (model.activateModalButton(idx, timestampUs = SystemClock.uptimeMillis() * 1000L)) {
+                        renderState()
+                    }
+                }
             }
+            modalButtonDrawables.add(drawable)
             modalButtonViews.add(view)
             modalButtonsRow.addView(view)
         }
@@ -197,7 +307,7 @@ class ShowcaseActivity : Activity() {
                 TextView(this).apply {
                     text = shelf.title
                     textSize = 15f
-                    setTextColor(Color.parseColor("#CBD5E1"))
+                    setTextColor(COLOR_TEXT_SECONDARY)
                     setTypeface(null, Typeface.BOLD)
                     setPadding(0, dp(4), 0, dp(6))
                 },
@@ -212,13 +322,17 @@ class ShowcaseActivity : Activity() {
                 }
             }
             val rowTiles = ArrayList<TextView>()
+            val rowDrawables = ArrayList<GradientDrawable>()
             for ((cIdx, tile) in shelf.tiles.withIndex()) {
+                val drawable = roundedBox(COLOR_TILE_IDLE_FILL, COLOR_BORDER_MUTED)
                 val card = TextView(this).apply {
                     contentDescription = "tile:${tile.nodeId}"
                     text = "${tile.title}\n${tile.subtitle}"
                     textSize = 13f
                     setPadding(dp(10), dp(12), dp(10), dp(12))
-                    isFocusable = true
+                    isFocusable = false
+                    isFocusableInTouchMode = false
+                    background = drawable
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                         marginEnd = dp(8)
                     }
@@ -227,9 +341,12 @@ class ShowcaseActivity : Activity() {
                         renderState()
                     }
                 }
+                rowDrawables.add(drawable)
                 rowTiles.add(card)
                 row.addView(card)
             }
+            shelfRowViews.add(row)
+            tileDrawables.add(rowDrawables)
             tileViews.add(rowTiles)
             shelvesContainer.addView(row)
         }
@@ -239,23 +356,26 @@ class ShowcaseActivity : Activity() {
             contentDescription = TAG_LOG
             textSize = 12f
             typeface = Typeface.MONOSPACE
-            setTextColor(Color.parseColor("#94A3B8"))
+            setTextColor(COLOR_LOG_TEXT)
             setPadding(dp(10), dp(10), dp(10), dp(10))
-            background = roundedBox("#111827", "#1F2937")
+            background = roundedBox(COLOR_LOG_FILL, COLOR_LOG_STROKE)
         }
         rootFrame.addView(logText)
 
-        return scroll
+        return scrollView
     }
 
     fun renderState() {
         val dm = resources.displayMetrics
-        val widthDp = dm.widthPixels / dm.density
-        val heightDp = dm.heightPixels / dm.density
-        val overscan = model.overscanForViewport(widthDp, heightDp)
-        val padH = if (model.showOverscanGuides) dp(overscan.leftDp.toInt().coerceAtLeast(16)) else dp(12)
-        val padV = if (model.showOverscanGuides) dp(overscan.topDp.toInt().coerceAtLeast(12)) else dp(12)
-        rootFrame.setPadding(padH, padV, padH, padV)
+        val safeDensity = if (dm.density.isFinite() && dm.density > 0f) dm.density else 1f
+        val widthDp = dm.widthPixels / safeDensity
+        val heightDp = dm.heightPixels / safeDensity
+        val overscan = model.overscanForViewportPx(dm.widthPixels, dm.heightPixels, safeDensity)
+        val padLeft = if (model.showOverscanGuides) dp(overscan.leftDp.roundToInt().coerceAtLeast(16)) else dp(12)
+        val padTop = if (model.showOverscanGuides) dp(overscan.topDp.roundToInt().coerceAtLeast(12)) else dp(12)
+        val padRight = if (model.showOverscanGuides) dp(overscan.rightDp.roundToInt().coerceAtLeast(16)) else dp(12)
+        val padBottom = if (model.showOverscanGuides) dp(overscan.bottomDp.roundToInt().coerceAtLeast(12)) else dp(12)
+        rootFrame.setPadding(padLeft, padTop, padRight, padBottom)
 
         val std = NvTvOverscanInsets.STANDARD_1080P
         overscanBadge.text = String.format(
@@ -281,10 +401,11 @@ class ShowcaseActivity : Activity() {
         modalTitle.text = "Modal Focus Trap — ${tile.title} (${tile.subtitle})"
         for ((idx, btnView) in modalButtonViews.withIndex()) {
             val focused = model.modalOpen && idx == model.modalButtonIndex
-            btnView.setTextColor(if (focused) Color.parseColor("#0F172A") else Color.parseColor("#E2E8F0"))
-            btnView.background = roundedBox(
-                fillHex = if (focused) "#38BDF8" else "#334155",
-                strokeHex = if (focused) "#E0F2FE" else "#475569",
+            btnView.setTextColor(if (focused) COLOR_MODAL_FOCUS_TEXT else COLOR_TEXT_PRIMARY)
+            applyBoxColors(
+                drawable = modalButtonDrawables[idx],
+                fillColor = if (focused) COLOR_MODAL_ACCENT else COLOR_BORDER_MUTED,
+                strokeColor = if (focused) COLOR_MODAL_FOCUS_STROKE else COLOR_MODAL_IDLE_STROKE,
             )
         }
 
@@ -294,29 +415,86 @@ class ShowcaseActivity : Activity() {
                 val focused = !model.modalOpen && sIdx == model.activeShelf && cIdx == model.activeColumn
                 val saved = item.nodeId in model.bookmarkedNodeIds
                 card.text = "${item.title}\n${item.subtitle}${if (saved) " [★]" else ""}"
-                card.setTextColor(if (focused) Color.WHITE else Color.parseColor("#CBD5E1"))
-                card.background = roundedBox(
-                    fillHex = if (focused) "#1D4ED8" else "#1E293B",
-                    strokeHex = if (focused) "#93C5FD" else "#334155",
+                card.setTextColor(if (focused) Color.WHITE else COLOR_TEXT_SECONDARY)
+                applyBoxColors(
+                    drawable = tileDrawables[sIdx][cIdx],
+                    fillColor = if (focused) COLOR_TILE_FOCUS_FILL else COLOR_TILE_IDLE_FILL,
+                    strokeColor = if (focused) COLOR_ACCENT_LIGHT else COLOR_BORDER_MUTED,
                 )
+            }
+        }
+
+        if (!model.modalOpen && model.activeShelf != lastScrolledShelf) {
+            lastScrolledShelf = model.activeShelf
+            val targetRow = shelfRowViews.getOrNull(model.activeShelf)
+            if (targetRow != null) {
+                scrollView.post {
+                    targetRow.requestRectangleOnScreen(
+                        Rect(0, 0, targetRow.width, targetRow.height),
+                        false,
+                    )
+                }
             }
         }
 
         logText.text = model.events.joinToString("\n") { ev ->
             "#${ev.sequence} [${ev.action.name}] key=${ev.keyCode} (${ev.wireBytes}B NV0V): ${ev.note}"
         }.ifEmpty { "(press D-Pad, Enter/A, Back/B, Play/Pause, Menu, or Channel +/-)" }
+
+        syncPredictiveBackCallback()
     }
 
-    private fun roundedBox(fillHex: String, strokeHex: String): GradientDrawable =
+    private fun syncPredictiveBackCallback() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val shouldIntercept = model.shouldInterceptBack()
+        if (shouldIntercept && !isBackCallbackRegistered) {
+            val cb = (backCallback as? OnBackInvokedCallback) ?: OnBackInvokedCallback {
+                if (model.handleKeyDown(
+                        keyCode = KeyEvent.KEYCODE_BACK,
+                        timestampUs = SystemClock.uptimeMillis() * 1000L,
+                    )
+                ) {
+                    renderState()
+                }
+            }.also { backCallback = it }
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                cb,
+            )
+            isBackCallbackRegistered = true
+        } else if (!shouldIntercept && isBackCallbackRegistered) {
+            unregisterPredictiveBackCallback(force = false)
+        }
+    }
+
+    private fun unregisterPredictiveBackCallback(force: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val cb = backCallback as? OnBackInvokedCallback ?: return
+        if (force || isBackCallbackRegistered) {
+            onBackInvokedDispatcher.unregisterOnBackInvokedCallback(cb)
+            isBackCallbackRegistered = false
+        }
+    }
+
+    private fun roundedBox(fillColor: Int, strokeColor: Int): GradientDrawable =
         GradientDrawable().apply {
             cornerRadius = dp(8).toFloat()
-            setColor(Color.parseColor(fillHex))
-            setStroke(dp(2), Color.parseColor(strokeHex))
+            applyBoxColors(this, fillColor, strokeColor)
         }
 
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt().coerceAtLeast(1)
+    private fun applyBoxColors(drawable: GradientDrawable, fillColor: Int, strokeColor: Int) {
+        drawable.setColor(fillColor)
+        drawable.setStroke(strokeWidthPx, strokeColor)
+    }
+
+    internal fun dp(value: Int): Int {
+        if (value == 0) return 0
+        val scaled = (value * resources.displayMetrics.density).roundToInt()
+        return if (value > 0) scaled.coerceAtLeast(1) else scaled
+    }
 
     companion object {
+        const val TAG_ROOT_FRAME = "tv_root_frame"
         const val TAG_STATUS = "tv_status"
         const val TAG_OVERSCAN_BADGE = "tv_overscan_badge"
         const val TAG_MODAL_PANEL = "tv_modal_panel"
@@ -329,5 +507,25 @@ class ShowcaseActivity : Activity() {
         private const val KEY_MODAL_BTN = "nv.tv.modal_btn"
         private const val KEY_PLAYING = "nv.tv.playing"
         private const val KEY_OVERSCAN = "nv.tv.overscan"
+        private const val KEY_BOOKMARKED = "nv.tv.bookmarked"
+        private const val KEY_REMEMBERED_COLS = "nv.tv.remembered_cols"
+
+        private const val COLOR_CANVAS = 0xFF0D111A.toInt()
+        private const val COLOR_TITLE = 0xFFF5F7FC.toInt()
+        private const val COLOR_ACCENT_LIGHT = 0xFF93C5FD.toInt()
+        private const val COLOR_TEXT_PRIMARY = 0xFFE2E8F0.toInt()
+        private const val COLOR_TEXT_SECONDARY = 0xFFCBD5E1.toInt()
+        private const val COLOR_REMOTE_TEXT = 0xFFF8FAFC.toInt()
+        private const val COLOR_STATUS_FILL = 0xFF182032.toInt()
+        private const val COLOR_BORDER_MUTED = 0xFF334155.toInt()
+        private const val COLOR_TILE_IDLE_FILL = 0xFF1E293B.toInt()
+        private const val COLOR_TILE_FOCUS_FILL = 0xFF1D4ED8.toInt()
+        private const val COLOR_MODAL_ACCENT = 0xFF38BDF8.toInt()
+        private const val COLOR_MODAL_FOCUS_TEXT = 0xFF0F172A.toInt()
+        private const val COLOR_MODAL_FOCUS_STROKE = 0xFFE0F2FE.toInt()
+        private const val COLOR_MODAL_IDLE_STROKE = 0xFF475569.toInt()
+        private const val COLOR_LOG_TEXT = 0xFF94A3B8.toInt()
+        private const val COLOR_LOG_FILL = 0xFF111827.toInt()
+        private const val COLOR_LOG_STROKE = 0xFF1F2937.toInt()
     }
 }

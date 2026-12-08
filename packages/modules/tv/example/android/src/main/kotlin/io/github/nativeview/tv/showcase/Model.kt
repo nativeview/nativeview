@@ -74,6 +74,8 @@ class TvShowcaseModel(
     val focusedTile: TvTile
         get() = shelves[activeShelf].tiles[activeColumn]
 
+    fun shouldInterceptBack(): Boolean = modalOpen || activeShelf != 0 || activeColumn != 0
+
     fun restoreState(
         shelf: Int,
         column: Int,
@@ -81,7 +83,16 @@ class TvShowcaseModel(
         modalButtonIndex: Int,
         isPlaying: Boolean,
         showOverscanGuides: Boolean,
+        bookmarkedNodeIds: IntArray? = null,
+        rememberedColumns: IntArray? = null,
     ) {
+        rememberedColumn.fill(0)
+        if (rememberedColumns != null) {
+            val count = minOf(rememberedColumns.size, shelves.size)
+            for (i in 0 until count) {
+                rememberedColumn[i] = rememberedColumns[i].coerceIn(0, shelves[i].tiles.lastIndex)
+            }
+        }
         this.activeShelf = shelf.coerceIn(0, shelves.lastIndex)
         this.activeColumn = column.coerceIn(0, shelves[this.activeShelf].tiles.lastIndex)
         this.rememberedColumn[this.activeShelf] = this.activeColumn
@@ -89,6 +100,15 @@ class TvShowcaseModel(
         this.modalButtonIndex = modalButtonIndex.coerceIn(0, ModalButton.entries.lastIndex)
         this.isPlaying = isPlaying
         this.showOverscanGuides = showOverscanGuides
+        _bookmarked.clear()
+        if (bookmarkedNodeIds != null) {
+            val validIds = shelves.flatMap { it.tiles }.map { it.nodeId }.toHashSet()
+            for (id in bookmarkedNodeIds) {
+                if (id in validIds) {
+                    _bookmarked.add(id)
+                }
+            }
+        }
     }
 
     /**
@@ -103,6 +123,9 @@ class TvShowcaseModel(
         timestampUs: Long = 0L,
     ): Boolean {
         val action = NvTvKeyMapper.mapKeyCode(keyCode) ?: return false
+        if (action == NvTvAction.BACK && !shouldInterceptBack()) {
+            return false
+        }
         val encoded = bridge.encodeKeyDownToRing(
             surfaceId = SURFACE_ID,
             nodeId = focusedTile.nodeId,
@@ -127,10 +150,21 @@ class TvShowcaseModel(
     }
 
     fun selectTile(shelfIndex: Int, columnIndex: Int) {
+        if (modalOpen) return
         activeShelf = shelfIndex.coerceIn(0, shelves.lastIndex)
         activeColumn = columnIndex.coerceIn(0, shelves[activeShelf].tiles.lastIndex)
         rememberedColumn[activeShelf] = activeColumn
         lastSummary = "Focused ${focusedTile.title}"
+    }
+
+    fun activateModalButton(index: Int, timestampUs: Long = 0L): Boolean {
+        if (!modalOpen) return false
+        modalButtonIndex = index.coerceIn(0, ModalButton.entries.lastIndex)
+        return handleKeyDown(
+            keyCode = NvTvKeyMapper.KEYCODE_DPAD_CENTER,
+            repeatCount = 0,
+            timestampUs = timestampUs,
+        )
     }
 
     fun clearLog() {
@@ -138,8 +172,8 @@ class TvShowcaseModel(
         lastSummary = "Cleared TV event log"
     }
 
-    fun overscanForViewport(widthDp: Float, heightDp: Float): NvTvOverscanInsets =
-        NvTvOverscanInsets.forViewportDp(widthDp, heightDp)
+    fun overscanForViewportPx(widthPx: Int, heightPx: Int, density: Float): NvTvOverscanInsets =
+        NvTvOverscanInsets.forViewportPx(widthPx, heightPx, density)
 
     private fun applyAction(action: NvTvAction): String {
         if (modalOpen) {
