@@ -1,0 +1,28 @@
+[workspace]
+
+[package]
+name = "nativeview-storage-cxx-example-ffi"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Minimal Direct-FFI cdylib exporting nativeview-storage for the C++20 host showcase."
+publish = false
+
+[lib]
+name = "nv_storage_cxx_example"
+crate-type = ["cdylib"]
+
+[dependencies]
+nativeview-abi = { path = "../../../../../core/abi" }
+nativeview-storage = { path = "../../.." }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+unwrap_used = "deny"
+panic = "deny"

@@ -42,3 +42,20 @@ wasm-pack build packages/modules/storage/example --target web --out-dir web/pkg 
 ```
 
 Then serve `packages/modules/storage/example/web/` with any static HTTP server and open `index.html`.
+
+## C++20 Host Showcase (`cxx/`)
+
+Standalone CMake C++20 showcase in `packages/modules/storage/example/cxx/` calling the generated `nv::hybrid::StorageDirectClient` and `nv::hybrid::StorageBatch` (`nv/storage/StorageHybridSpec.generated.hpp`) against a minimal Direct-FFI `cdylib` (`ffi/`) backed by `DirectStorageEngine`.
+
+Run `cargo xtask codegen abi` first on a fresh checkout so `StorageHybridSpec.generated.hpp` exists, then build and test:
+
+```bash
+cargo xtask codegen abi
+cmake -S packages/modules/storage/example/cxx -B packages/modules/storage/example/cxx/build
+cmake --build packages/modules/storage/example/cxx/build
+ctest --test-dir packages/modules/storage/example/cxx/build --output-on-failure
+
+# Run interactive CLI (in-memory or with on-disk WAL persistence)
+./packages/modules/storage/example/cxx/build/storage_cxx_showcase
+./packages/modules/storage/example/cxx/build/storage_cxx_showcase --data-dir /tmp/nv-storage-cxx-demo
+```

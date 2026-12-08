@@ -1201,7 +1201,7 @@
           "web"
         ],
         "disposition": "keep",
-        "summary": "Standalone pure-Rust crash-safe NV_STORAGE_WAL disk/in-memory KV library with Phase 5 #[batchable] DirectStorageEngine::execute_batch coalescing same-namespace mutations into one atomic WAL fsync, zero-copy get_ref streaming, zero-web-sys browser localStorage leaf (nativeview-storage-web) with atomic quota rollback, studio-workspace native+wasm32 dogfooding, 0-alloc guards, Criterion benches, and standalone interactive packages/modules/storage/example showcase app (Skia desktop `NativeStorage` crash-safe WAL + `--headless-smoke` + Web `BrowserStorage` over `window.localStorage`)."
+        "summary": "Standalone pure-Rust crash-safe NV_STORAGE_WAL disk/in-memory KV library with Phase 5 #[batchable] DirectStorageEngine::execute_batch coalescing same-namespace mutations into one atomic WAL fsync, zero-copy get_ref streaming, zero-web-sys browser localStorage leaf (nativeview-storage-web) with atomic quota rollback, studio-workspace native+wasm32 dogfooding, 0-alloc guards, Criterion benches, and standalone interactive packages/modules/storage/example showcase apps (Skia desktop `NativeStorage` crash-safe WAL, Web `BrowserStorage` over `window.localStorage`, and C++20 `StorageDirectClient`/`StorageBatch` host showcase)."
       },
       {
         "id": "svg",
