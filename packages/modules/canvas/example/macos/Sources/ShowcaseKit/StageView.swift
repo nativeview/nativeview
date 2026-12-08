@@ -1,5 +1,4 @@
 import AppKit
-import Combine
 import NativeViewCanvasApple
 import NativeViewCanvasSwiftUI
 import NativeViewSwiftUI
@@ -10,7 +9,6 @@ import SwiftUI
 public struct CanvasShowcaseView: View {
     @State private var config: CanvasShowcaseConfig
     @StateObject private var bridge: CanvasShowcaseSceneBridge
-    private let timer = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()
 
     public init(initialConfig: CanvasShowcaseConfig = CanvasShowcaseConfig()) {
         _config = State(initialValue: initialConfig)
@@ -42,8 +40,15 @@ public struct CanvasShowcaseView: View {
         .onChange(of: config) { next in
             bridge.update(config: next)
         }
-        .onReceive(timer) { _ in
-            if config.animating {
+        .task(id: config.animating) {
+            guard config.animating else { return }
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(nanoseconds: 250_000_000)
+                } catch {
+                    return
+                }
+                guard !Task.isCancelled else { return }
                 config.stepFrame()
             }
         }

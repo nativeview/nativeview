@@ -18,8 +18,9 @@ public enum SvgSceneBuilder {
 
     public static func encode(config: SvgShowcaseConfig) -> (bytes: [UInt8], metrics: PictureMetrics) {
         let vb = zoomedViewBox(config.zoom.scale)
-        let hash = UInt64(config.scene.rawValue.hashValue & 0x7FFF_FFFF) ^ (UInt64(config.zoom.rawValue) << 32)
-        var enc = SvgPictureEncoder(viewBox: vb, contentHash: hash == 0 ? 1 : hash)
+        let sceneIndex = UInt64((ShowcaseScene.allCases.firstIndex(of: config.scene) ?? 0) + 1)
+        let hash = sceneIndex | (UInt64(config.zoom.rawValue) << 32)
+        var enc = SvgPictureEncoder(viewBox: vb, contentHash: hash)
         switch config.scene {
         case .iconsTint:
             emitIconsTint(into: &enc)
