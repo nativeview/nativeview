@@ -158,29 +158,15 @@ public final class NvBitmapCache implements AutoCloseable {
         return "nv-res://enc/" + resource + "/" + bytes.length + "/" + Arrays.hashCode(bytes);
     }
 
-    public static int requestedBucket(int reqW, int reqH, int fit) {
-        return NvBitmapDecoder.requestedBucket(reqW, reqH, fit);
-    }
-
-    static int computeTargetBucket(int rawW, int rawH, int reqW, int reqH, int fit) {
-        return NvBitmapDecoder.computeTargetBucket(rawW, rawH, reqW, reqH, fit);
-    }
-
-    static int calculateInSampleSize(int rawW, int rawH, int reqW, int reqH) {
-        return NvBitmapDecoder.calculateInSampleSize(rawW, rawH, reqW, reqH);
-    }
-
-    static String bucketKey(String srcKey, int bucketPx) {
-        return bucketPx <= 0 ? srcKey : (srcKey + "#b" + bucketPx);
-    }
+    public static int requestedBucket(int reqW, int reqH, int fit) { return NvBitmapDecoder.requestedBucket(reqW, reqH, fit); }
+    static int computeTargetBucket(int rawW, int rawH, int reqW, int reqH, int fit) { return NvBitmapDecoder.computeTargetBucket(rawW, rawH, reqW, reqH, fit); }
+    static int calculateInSampleSize(int rawW, int rawH, int reqW, int reqH) { return NvBitmapDecoder.calculateInSampleSize(rawW, rawH, reqW, reqH); }
+    static String bucketKey(String srcKey, int bucketPx) { return bucketPx <= 0 ? srcKey : (srcKey + "#b" + bucketPx); }
 
     private static final class InFlight {
         final long gen;
         final List<Consumer<Bitmap>> waiters = new ArrayList<>(1);
-
-        InFlight(long gen) {
-            this.gen = gen;
-        }
+        InFlight(long gen) { this.gen = gen; }
     }
 
     /**
@@ -222,22 +208,9 @@ public final class NvBitmapCache implements AutoCloseable {
     }
 
     long currentGeneration() { return generation.get(); }
-
-    int inFlightCount() {
-        synchronized (inflightLock) {
-            return inFlight.size();
-        }
-    }
-
-    int pendingJobsCount() {
-        synchronized (inflightLock) {
-            return pendingJobs;
-        }
-    }
-
-    int dimensionsCount() {
-        return dimensions.snapshot().size();
-    }
+    int inFlightCount() { synchronized (inflightLock) { return inFlight.size(); } }
+    int pendingJobsCount() { synchronized (inflightLock) { return pendingJobs; } }
+    int dimensionsCount() { return dimensions.snapshot().size(); }
 
     private int[] knownDimensions(String srcKey) {
         final int[] dims = dimensions.get(srcKey);
@@ -434,47 +407,70 @@ public final class NvBitmapCache implements AutoCloseable {
 
         try {
             executor.execute(() -> {
-                final NvBitmapDecoder.Decoded decoded = generation.get() == expectedGen
+                final NvBitmapDecoder.Decoded decoded = !closed && generation.get() == expectedGen
                         ? NvBitmapDecoder.decodeScaledSync(appContext, bytesCopy, url, reqW, reqH, fit)
                         : null;
                 final List<Consumer<Bitmap>> callbacks;
-                final List<Consumer<Bitmap>> woken = new ArrayList<>();
+                final List<Consumer<Bitmap>> woken;
                 final boolean current;
+                final boolean isClosed;
                 synchronized (inflightLock) {
                     if (inFlight.get(requestKey) == owner) inFlight.remove(requestKey);
                     callbacks = new ArrayList<>(owner.waiters);
                     owner.waiters.clear();
-                    if (pendingJobs > 0) pendingJobs--;
-                    final int wake = pendingJobs == 0
-                            ? deferred.size()
-                            : Math.min(deferred.size(), MAX_PENDING_JOBS - pendingJobs);
-                    for (int i = 0; i < wake; i++) woken.add(deferred.pollLast());
-                    current = generation.get() == expectedGen;
+                    isClosed = closed;
+                    if (!isClosed && pendingJobs > 0) pendingJobs--;
+                    woken = drainDeferredLocked();
+                    current = !isClosed && generation.get() == expectedGen;
                     if (current && decoded != null) {
                         commit(srcKey, decoded, reqW, reqH, fit);
                     } else if (current) {
                         recordFailure(srcKey);
                     }
                 }
+                if (isClosed) return;
                 // Current generation: deliver the bitmap even when it was too large to cache. Fenced:
                 // "request again". Failed decode: nothing (stays empty, never loops).
                 final Bitmap result = current ? (decoded != null ? decoded.bitmap : null) : null;
                 final boolean deliver = !current || decoded != null;
+                if (!deliver && woken == null) return;
                 mainHandler.post(() -> {
+                    if (closed) return;
                     if (deliver) {
                         for (int i = 0; i < callbacks.size(); i++) callbacks.get(i).accept(result);
                     }
-                    for (int i = 0; i < woken.size(); i++) woken.get(i).accept(null);
+                    if (woken != null) {
+                        for (int i = 0; i < woken.size(); i++) woken.get(i).accept(null);
+                    }
                 });
             });
         } catch (RejectedExecutionException rejected) {
+            final List<Consumer<Bitmap>> woken;
             synchronized (inflightLock) {
                 if (inFlight.get(requestKey) == owner) inFlight.remove(requestKey);
                 owner.waiters.clear();
                 if (!closed && pendingJobs > 0) pendingJobs--;
+                woken = drainDeferredLocked();
+            }
+            if (woken != null) {
+                mainHandler.post(() -> {
+                    if (closed) return;
+                    for (int i = 0; i < woken.size(); i++) woken.get(i).accept(null);
+                });
             }
         }
         return null;
+    }
+
+    private List<Consumer<Bitmap>> drainDeferredLocked() {
+        if (closed || deferred.isEmpty()) return null;
+        final int wake = pendingJobs == 0
+                ? deferred.size()
+                : Math.min(deferred.size(), MAX_PENDING_JOBS - pendingJobs);
+        if (wake <= 0) return null;
+        final List<Consumer<Bitmap>> woken = new ArrayList<>(wake);
+        for (int i = 0; i < wake; i++) woken.add(deferred.pollLast());
+        return woken;
     }
 
     /** Records natural dimensions and caches {@code decoded} when it fits (residency is optional). */

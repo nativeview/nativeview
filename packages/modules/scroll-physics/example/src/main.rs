@@ -18,6 +18,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .next()
                     .ok_or_else(|| std::io::Error::other("--screenshot requires a file path"))?;
                 screenshot = Some(PathBuf::from(path));
+                headless_smoke = true;
             }
             other => {
                 return Err(std::io::Error::other(format!("unknown argument: {other}")).into());

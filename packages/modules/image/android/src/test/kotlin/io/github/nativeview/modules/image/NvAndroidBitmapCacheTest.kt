@@ -410,4 +410,73 @@ class NvAndroidBitmapCacheTest {
         assertNull(racingCache.lookupOrLoad(null, secondUrl, null, secondUrl, 128, 128, fit, true) {})
         assertEquals("closed cache must not submit further jobs", 1, raceSubmitted)
     }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun rejectedExecuteWakesDeferredWaitersAndCloseSuppressesWorkerCallbacks() {
+        val fit = NvMediaFitValues.ImageFit.CONTAIN
+        val cap = NvImageCachePolicy.MAX_PENDING_DECODE_JOBS
+        val queued = ArrayDeque<Runnable>()
+        lateinit var cache: NvBitmapCache
+        val deferredUrl = writePng(256, 256)
+        val deferredSignals = mutableListOf<Bitmap?>()
+        var submitCount = 0
+
+        val flakyExec = java.util.concurrent.Executor { task ->
+            submitCount++
+            if (submitCount < cap) {
+                queued.addLast(task)
+            } else {
+                // While this job holds the final slot (`pendingJobs == cap`), a concurrent caller
+                // gets parked in `deferred`, then `execute(...)` rejects.
+                cache.lookupOrLoad(null, deferredUrl, null, deferredUrl, 128, 128, fit, true) {
+                    deferredSignals += it
+                }
+                throw java.util.concurrent.RejectedExecutionException("transient saturation")
+            }
+        }
+        cache = NvBitmapCache(16 * 1024 * 1024, flakyExec)
+        val fillUrls = (0 until cap).map { writePng(256, 256) }
+        for (u in fillUrls) {
+            cache.lookupOrLoad(null, u, null, u, 128, 128, fit, true) {}
+        }
+        assertEquals(cap - 1, cache.pendingJobsCount())
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(
+            "RejectedExecutionException while !closed must wake stranded deferred waiters",
+            listOf<Bitmap?>(null),
+            deferredSignals,
+        )
+        cache.close()
+
+        // Closing the cache before an in-flight worker completes must suppress posting callbacks.
+        val gated = ManualExecutor()
+        val closingCache = NvBitmapCache(8 * 1024 * 1024, gated)
+        val url = writePng(512, 512)
+        val postCloseDeliveries = mutableListOf<Bitmap?>()
+        closingCache.lookupOrLoad(null, url, null, url, 128, 128, fit, true) {
+            postCloseDeliveries += it
+        }
+        closingCache.close()
+        gated.settle()
+        assertTrue(
+            "worker completing after close() must not deliver null or bitmap callbacks",
+            postCloseDeliveries.isEmpty(),
+        )
+
+        // Closing the cache after worker completion while callback is queued on mainHandler must also suppress delivery.
+        val rawQueued = ArrayDeque<Runnable>()
+        val rawCache = NvBitmapCache(8 * 1024 * 1024) { rawQueued.addLast(it) }
+        val queuedDeliveries = mutableListOf<Bitmap?>()
+        rawCache.lookupOrLoad(null, url, null, url, 128, 128, fit, true) {
+            queuedDeliveries += it
+        }
+        rawQueued.removeFirst().run()
+        rawCache.close()
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertTrue(
+            "queued mainHandler callback must not fire after close()",
+            queuedDeliveries.isEmpty(),
+        )
+    }
 }

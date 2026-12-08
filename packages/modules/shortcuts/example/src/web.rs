@@ -7,7 +7,7 @@ use nativeview_backend_web_runtime::{
     WebSurfaceController, start_surface_app_with_mode,
 };
 use nativeview_shortcuts::PlatformKeyStyle;
-use nativeview_shortcuts_web::{install_shortcuts_web, install_shortcuts_web_with_platform};
+use nativeview_shortcuts_web::install_shortcuts_web_with_platform;
 use nativeview_text_input_web::TextInputWebSystem;
 use wasm_bindgen::prelude::*;
 
@@ -15,10 +15,6 @@ use crate::app::ShowcaseApp;
 
 fn register_tables(reg: &mut WebTableRegistry) {
     reg.register(TextInputWebSystem::new());
-}
-
-fn setup_detected_shortcuts(backend: &mut WebBackend) {
-    let _ = install_shortcuts_web(backend);
 }
 
 fn setup_apple_shortcuts(backend: &mut WebBackend) {
@@ -59,25 +55,16 @@ impl WebShortcutsShowcaseHandle {
 pub fn start_shortcuts_showcase(
     container_id: &str,
 ) -> Result<WebShortcutsShowcaseHandle, JsValue> {
-    let controller = start_surface_app_with_mode(
-        "app",
-        DEFAULT_SURFACE_ID,
-        container_id,
-        None,
-        false,
-        MountMode::Standalone,
-        move |sid, backend, vp| {
-            let app = ReactiveWebApp::from_view(
-                sid,
-                || ShowcaseApp::builder().build(),
-                register_tables,
+    let detected = web_sys::window()
+        .map(|w| w.navigator())
+        .map(|nav| {
+            PlatformKeyStyle::from_browser_strings(
+                &nav.platform().unwrap_or_default(),
+                &nav.user_agent().unwrap_or_default(),
             )
-            .with_backend_setup(setup_detected_shortcuts);
-            WebAppSession::with_app(sid, Box::new(app), backend, vp)
-        },
-        SurfaceRuntimeHooks::default(),
-    )?;
-    Ok(WebShortcutsShowcaseHandle { controller })
+        })
+        .unwrap_or_else(PlatformKeyStyle::current_compile_target);
+    start_shortcuts_showcase_with_platform(container_id, detected)
 }
 
 /// Mounts [`ShowcaseApp`] with an explicit [`PlatformKeyStyle`] (used by deterministic browser tests).

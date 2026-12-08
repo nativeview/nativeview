@@ -200,9 +200,16 @@ final class ShowcaseVerificationTests: XCTestCase {
             "old_api span must attach single strikethroughStyle"
         )
 
-        // 5. lookupResource must resolve from the caller thread's pinned borrowed snapshot even
+        // 5. lookupResource must return nil outside a borrow, and resolve from the caller thread's
+        //    pinned borrowed snapshot during an active scene_acquire/scene_release borrow even
         //    after publishedSnapshot is replaced mid-borrow (prevents UAF on spans buffer).
         let state = bridge.sceneState
+        XCTAssertEqual(state.activeBorrowCountForTesting, 0)
+        XCTAssertNil(
+            state.lookupResource(kShowcaseSpansResourceId),
+            "lookupResource must return nil outside an active scene_acquire borrow"
+        )
+
         _ = state.acquireScene()
         XCTAssertEqual(state.activeBorrowCountForTesting, 1)
         let pinnedBefore = try XCTUnwrap(state.lookupResource(kShowcaseSpansResourceId))
@@ -225,8 +232,26 @@ final class ShowcaseVerificationTests: XCTestCase {
         XCTAssertEqual(state.activeBorrowCountForTesting, 0)
         XCTAssertNil(
             state.lookupResource(kShowcaseSpansResourceId),
-            "after releasing borrow, lookupResource sees the new unspanned publishedSnapshot"
+            "after releasing borrow, lookupResource must return nil outside a borrow"
         )
+
+        // Confirm lookupResource still returns nil outside a borrow even when publishedSnapshot has spans,
+        // and returns valid non-nil spans again once re-acquired.
+        var reenabledConfig = bridge.config
+        reenabledConfig.enableSpans = true
+        _ = state.rebuild(config: reenabledConfig, stageSize: CGSize(width: 480, height: 48))
+        XCTAssertNil(
+            state.lookupResource(kShowcaseSpansResourceId),
+            "lookupResource must return nil outside a borrow even when publishedSnapshot has spans"
+        )
+        _ = state.acquireScene()
+        let reacquired = try XCTUnwrap(
+            state.lookupResource(kShowcaseSpansResourceId),
+            "lookupResource must return valid spans inside an active scene_acquire borrow"
+        )
+        XCTAssertGreaterThan(reacquired.len, 0)
+        XCTAssertEqual(state.releaseScene(), 0)
+        XCTAssertEqual(state.activeBorrowCountForTesting, 0)
 
         // 6. Toggling checkboxes never reverts live user edits, and toggling Secure off preserves
         //    non-password inputKind (.email) while restoring .text from .password.

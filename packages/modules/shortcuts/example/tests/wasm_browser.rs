@@ -4,7 +4,9 @@
 #![cfg(all(target_arch = "wasm32", feature = "web"))]
 
 use nativeview_shortcuts::PlatformKeyStyle;
-use nativeview_shortcuts_showcase::web::start_shortcuts_showcase_with_platform;
+use nativeview_shortcuts_showcase::web::{
+    start_shortcuts_showcase, start_shortcuts_showcase_with_platform,
+};
 use wasm_bindgen::JsCast;
 use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
 use web_sys::{KeyboardEvent, KeyboardEventInit};
@@ -108,6 +110,65 @@ fn shortcuts_web_prevent_default_modal_barrier_and_hint_formatting() {
     handle.flush();
     assert_eq!(text_of("hint-palette"), "Ctrl+K");
     assert_eq!(text_of("hint-save"), "Ctrl+S");
+
+    drop(handle);
+    let _ = body.remove_child(&mount);
+}
+
+#[wasm_bindgen_test]
+fn start_shortcuts_showcase_aligns_detected_platform_hints_and_primary_save() {
+    let window = web_sys::window().expect("window");
+    let doc = window.document().expect("document");
+    let body = doc.body().expect("body");
+    let mount = doc.create_element("div").expect("create mount div");
+    mount.set_id("shortcuts-browser-detected-test");
+    body.append_child(&mount).expect("append mount div");
+
+    let nav = window.navigator();
+    let expected_platform = PlatformKeyStyle::from_browser_strings(
+        &nav.platform().unwrap_or_default(),
+        &nav.user_agent().unwrap_or_default(),
+    );
+    let (expected_save_hint, expected_palette_hint, use_meta, use_ctrl) = match expected_platform {
+        PlatformKeyStyle::Apple => ("⌘S", "⌘K", true, false),
+        PlatformKeyStyle::Standard => ("Ctrl+S", "Ctrl+K", false, true),
+    };
+
+    let handle = start_shortcuts_showcase("shortcuts-browser-detected-test")
+        .expect("mount detected shortcuts showcase");
+    handle.flush();
+
+    let text_of = |test_id: &str| -> String {
+        doc.query_selector(&format!("[data-testid='{test_id}']"))
+            .ok()
+            .flatten()
+            .and_then(|el| el.text_content())
+            .unwrap_or_default()
+    };
+
+    assert_eq!(
+        text_of("hint-save"),
+        expected_save_hint,
+        "hint-save badge must match detected browser platform ({expected_platform:?})"
+    );
+    assert_eq!(
+        text_of("host-hint-palette"),
+        expected_palette_hint,
+        "ShortcutHint must match detected browser platform ({expected_platform:?})"
+    );
+    assert!(text_of("telemetry-counts").contains("Saves: 0"));
+
+    let prevented = dispatch_window_keydown(&window, "s", "KeyS", use_meta, use_ctrl);
+    handle.flush();
+    assert!(
+        prevented,
+        "start_shortcuts_showcase must synchronously preventDefault() on Primary+S ({expected_platform:?})"
+    );
+    assert!(
+        text_of("telemetry-counts").contains("Saves: 1"),
+        "matching Primary+S ({expected_platform:?}) must increment Saves, got: {}",
+        text_of("telemetry-counts")
+    );
 
     drop(handle);
     let _ = body.remove_child(&mount);

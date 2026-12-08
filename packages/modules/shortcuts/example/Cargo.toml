@@ -23,6 +23,7 @@ web = [
     "dep:nativeview-shortcuts-web",
     "dep:nativeview-text-input-web",
     "dep:wasm-bindgen",
+    "dep:web-sys",
 ]
 
 [dependencies]
@@ -42,6 +43,7 @@ nativeview-backend-web-runtime = { path = "../../../backends/web-runtime", optio
 nativeview-shortcuts-web = { path = "../web", optional = true }
 nativeview-text-input-web = { path = "../../text-input/web", optional = true }
 wasm-bindgen = { version = "0.2.130", optional = true }
+web-sys = { version = "0.3.107", optional = true, features = ["Navigator", "Window"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 nativeview-backend-skia = { path = "../../../backends/skia" }
@@ -52,7 +54,7 @@ nativeview-runtime = { path = "../../../core/runtime", default-features = false 
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3.80"
-web-sys = { version = "0.3.107", features = ["Document", "Element", "EventTarget", "HtmlElement", "KeyboardEvent", "KeyboardEventInit", "Window"] }
+web-sys = { version = "0.3.107", features = ["Document", "Element", "EventTarget", "HtmlElement", "KeyboardEvent", "KeyboardEventInit", "Navigator", "Window"] }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

@@ -226,9 +226,8 @@ internal final class TextInputSceneState: @unchecked Sendable {
     func lookupResource(_ id: UInt32) -> (kind: UInt64, ptr: UnsafePointer<UInt8>, len: Int)? {
         lock.lock()
         defer { lock.unlock() }
-        let snap = borrowedSnapshotsByThread[Self.currentThreadKey()]?.last ?? publishedSnapshot
         guard id == kShowcaseSpansResourceId,
-              let snap,
+              let snap = borrowedSnapshotsByThread[Self.currentThreadKey()]?.last,
               let ptr = snap.spansPtr,
               snap.spansLen > 0
         else { return nil }

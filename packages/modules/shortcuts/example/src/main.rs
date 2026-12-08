@@ -17,6 +17,7 @@ fn main() {
                     std::process::exit(2);
                 };
                 screenshot = Some(PathBuf::from(path));
+                headless_smoke = true;
             }
             "--help" | "-h" => {
                 println!(
