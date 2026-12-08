@@ -287,3 +287,58 @@ fn native_stepper_restores_form_draft() {
     let vals = submitted.borrow().clone().expect("FormSubmitPayload");
     assert_eq!(vals.get("qty").map(String::as_str), Some("7"));
 }
+
+#[test]
+fn native_stepper_collapses_non_finite_bounds_and_ignores_non_finite_draft() {
+    let mut storage = MemoryFormDraftStorage::new();
+    let fields = [("qty".to_owned(), "NaN".to_owned())].into_iter().collect();
+    let encoded = encode_form_draft(&fields).expect("encode draft");
+    storage.save_draft("st-nan-form", &encoded).expect("save draft");
+
+    let mut h = UiHarness::new(move || {
+        let ctrl = LocalSignal::new({
+            let mut c = FormController::with_persistence("st-nan-form", storage.clone());
+            assert!(c.restore_draft());
+            c
+        });
+        let val = LocalSignal::new(3.0f64);
+        let nan_bounds = NativeStepper::builder()
+            .test_id("nan-bounds")
+            .value(2.0)
+            .min(5.0)
+            .max(f64::NAN)
+            .build();
+        let inf_bounds = NativeStepper::builder()
+            .test_id("inf-bounds")
+            .value(2.0)
+            .min(-10.0)
+            .max(f64::INFINITY)
+            .build();
+        let draft_st = NativeStepper::builder()
+            .test_id("draft-st")
+            .name("qty")
+            .value(val)
+            .min(0.0)
+            .max(10.0)
+            .on_change(move |next: f64| val.set(next))
+            .build();
+        ThemeProvider::builder()
+            .theme(Theme::LIGHT)
+            .children(AnyView::new(
+                Form::builder()
+                    .controller(ctrl)
+                    .children(AnyView::new((nan_bounds, inf_bounds, draft_st)))
+                    .build(),
+            ))
+            .build()
+    });
+    h.render();
+
+    let store = h.surface.store();
+    let nan_row = store.try_row::<StepperTable>(h.find("nan-bounds")).expect("nan row");
+    assert_eq!((nan_row.min(), nan_row.max(), nan_row.value()), (0.0, 0.0, 0.0));
+    let inf_row = store.try_row::<StepperTable>(h.find("inf-bounds")).expect("inf row");
+    assert_eq!((inf_row.min(), inf_row.max(), inf_row.value()), (0.0, 0.0, 0.0));
+    let draft_row = store.try_row::<StepperTable>(h.find("draft-st")).expect("draft row");
+    assert_eq!(draft_row.value(), 3.0, "non-finite draft must be ignored");
+}

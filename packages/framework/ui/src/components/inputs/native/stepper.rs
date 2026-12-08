@@ -90,7 +90,13 @@ pub fn NativeStepper(
     });
 
     let bounds = CopyProp::from_derived(move || {
-        normalize_stepper_bounds(clamp_f64_to_f32(min_copy.get()), clamp_f64_to_f32(max_copy.get()))
+        let min_v = min_copy.get();
+        let max_v = max_copy.get();
+        if !min_v.is_finite() || !max_v.is_finite() {
+            (0.0_f32, 0.0_f32)
+        } else {
+            normalize_stepper_bounds(clamp_f64_to_f32(min_v), clamp_f64_to_f32(max_v))
+        }
     });
     let current_f32 = CopyProp::from_derived(move || {
         let (lo, hi) = bounds.get();
@@ -126,7 +132,9 @@ pub fn NativeStepper(
             }
         }));
         use_form_value(Some(field_name.clone()), submitted, true, move |draft| {
-            if let Ok(v) = draft.trim().parse::<f64>() {
+            if let Ok(v) = draft.trim().parse::<f64>()
+                && v.is_finite()
+            {
                 let (lo, hi) = untrack(|| bounds.get());
                 let clamped = f64::from(clamp_stepper_value(clamp_f64_to_f32(v), lo, hi));
                 if let Some(cb) = on_change {
@@ -322,7 +330,10 @@ pub fn NativeStepper(
                         if untrack(|| disabled_copy.get()) || ev.pointer_button() != 0 {
                             return;
                         }
-                        let Some(norm_x) = ev.target_norm_x() else {
+                        let Some(norm_x) = ev
+                            .target_norm_x()
+                            .filter(|x| x.is_finite() && (0.0..=1.0).contains(x))
+                        else {
                             return;
                         };
                         let rtl = untrack(|| is_rtl.get());

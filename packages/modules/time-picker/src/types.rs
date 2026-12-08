@@ -37,10 +37,10 @@ pub const fn normalize_step_seconds(step_seconds: u32) -> u32 {
     }
 }
 
-/// Returns `true` when `step_seconds` implies seconds-level granularity (`normalized < 60`).
+/// Returns `true` when `step_seconds` implies seconds-level granularity (`normalized % 60 != 0`).
 #[inline]
 pub const fn shows_seconds(step_seconds: u32) -> bool {
-    normalize_step_seconds(step_seconds) < 60
+    !normalize_step_seconds(step_seconds).is_multiple_of(60)
 }
 
 /// Packs a validated wall-clock time `(hour, minute, second)` into seconds since midnight

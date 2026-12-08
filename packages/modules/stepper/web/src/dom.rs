@@ -31,6 +31,23 @@ pub(crate) fn patch_stepper_in_place(el: &web_sys::Element, state: CommittedStep
     {
         return false;
     }
+    // Preserve keyboard focus when a boundary disables the currently focused button by moving
+    // focus to the opposite still-enabled button before disabling it.
+    let active_el = el.owner_document().and_then(|d| d.active_element());
+    if let Some(active) = active_el.as_ref() {
+        let dec_focused = active.is_same_node(Some(dec_el.as_ref()));
+        let inc_focused = active.is_same_node(Some(inc_el.as_ref()));
+        if dec_focused && state.dec_disabled && !state.inc_disabled {
+            if let Some(inc_html) = inc_el.dyn_ref::<web_sys::HtmlElement>() {
+                let _ = inc_html.focus();
+            }
+        } else if inc_focused && state.inc_disabled && !state.dec_disabled
+            && let Some(dec_html) = dec_el.dyn_ref::<web_sys::HtmlElement>()
+        {
+            let _ = dec_html.focus();
+        }
+    }
+
     let sync_btn = |btn_el: &web_sys::Element, is_disabled: bool| {
         if is_disabled {
             let _ = btn_el.set_attribute("disabled", "");
@@ -178,6 +195,7 @@ pub(crate) fn sync_root_listeners(
                 return;
             }
             kev.prevent_default();
+            let eff_rtl = group.matches(":dir(rtl)").unwrap_or(state.is_rtl);
             if let Some(next) = resolve_stepper_nav_key(
                 &key,
                 state.value,
@@ -185,7 +203,7 @@ pub(crate) fn sync_root_listeners(
                 state.max,
                 state.step,
                 state.wraps,
-                state.is_rtl,
+                eff_rtl,
             ) {
                 emit_stepper_value(&sinks, &chain, next);
             }

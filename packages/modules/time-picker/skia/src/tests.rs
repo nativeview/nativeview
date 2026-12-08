@@ -144,6 +144,143 @@ fn time_picker_skia_paints_ltr_rtl_disabled_dark_zero_alloc_and_defers_on_childr
         dis_center.0 > 100 && dis_center.0 < 150,
         "disabled white trigger dimmed ~50%: {dis_center:?}"
     );
+
+    // Direct paint with non-empty formatted time text (LTR) and placeholder (RTL) renders visible
+    // glyph ink on the expected reading side, and warm retained replay allocates 0 bytes.
+    let (text_ltr, text_rtl) = {
+        let mut tx = store.tx();
+        let tl = tx.create();
+        let tr = tx.create();
+        TimePickerValue {
+            value: pack_time(14, 30, 0).unwrap(),
+            min: TIME_NONE,
+            max: TIME_NONE,
+            step_seconds: 60,
+            use_24h: true,
+            disabled: false,
+            placeholder: "HH:MM".to_owned(),
+            label: "LTR text".to_owned(),
+            tint: None,
+        }
+        .write(&mut tx, tl);
+        TimePickerValue {
+            value: TIME_NONE,
+            min: TIME_NONE,
+            max: TIME_NONE,
+            step_seconds: 60,
+            use_24h: false,
+            disabled: false,
+            placeholder: "Select time".to_owned(),
+            label: "RTL placeholder".to_owned(),
+            tint: None,
+        }
+        .write(&mut tx, tr);
+        tx.edit::<Layout>(tr).direction(Direction::Rtl);
+        tx.set_children(NodeId::ROOT, &[ltr, rtl, disabled_node, with_child, with_hidden, tl, tr]);
+        tx.commit_into(&mut ChangeSet::default());
+        (tl, tr)
+    };
+    let count_dark_ink = |buf: &PixelBuffer, xs: std::ops::Range<u32>| -> usize {
+        (6..30)
+            .flat_map(|y| xs.clone().map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                let (r, g, b) = buf.get_rgb(x, y).unwrap();
+                r < 170 && g < 170 && b < 170
+            })
+            .count()
+    };
+
+    // Formatting onto stack buffer itself is strictly 0-alloc.
+    let mut stack_buf = [0u8; 11];
+    let (formatted, fmt_allocs) = nativeview_test_support::count_allocs(|| {
+        format_display_time(pack_time(14, 30, 0).unwrap(), true, false, &mut stack_buf)
+    });
+    assert_eq!(formatted, Some("14:30"));
+    assert_eq!(fmt_allocs, 0);
+
+    surf.canvas().clear(Color::BLACK);
+    let target = PluginCanvas::new(surf.canvas(), 156.0, 36.0, Rgba::WHITE);
+    assert!(TimePickerSkiaSystem.paint(&store, text_ltr, &target));
+    surf.copy_to_pixel_buffer(&mut buf).expect("readback");
+    assert!(count_dark_ink(&buf, 10..115) > 10, "expected LTR formatted time glyph ink");
+
+    surf.canvas().clear(Color::BLACK);
+    let target = PluginCanvas::new(surf.canvas(), 156.0, 36.0, Rgba::WHITE);
+    assert!(TimePickerSkiaSystem.paint(&store, text_rtl, &target));
+    surf.copy_to_pixel_buffer(&mut buf).expect("readback");
+    assert!(count_dark_ink(&buf, 40..146) > 10, "expected RTL placeholder glyph ink");
+
+    // Warm retained replay of both non-empty LTR time and RTL placeholder nodes is strictly 0-alloc.
+    let mut text_store = NodeStore::new();
+    let mut text_changes = ChangeSet::default();
+    {
+        let mut tx = text_store.tx();
+        let tl = tx.create();
+        let tr = tx.create();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(156.0))
+            .height(Length::points(72.0));
+        tx.edit::<Layout>(tl)
+            .width(Length::points(156.0))
+            .height(Length::points(36.0));
+        tx.edit::<Layout>(tr)
+            .width(Length::points(156.0))
+            .height(Length::points(36.0))
+            .direction(Direction::Rtl);
+        TimePickerValue {
+            value: pack_time(14, 30, 0).unwrap(),
+            min: TIME_NONE,
+            max: TIME_NONE,
+            step_seconds: 60,
+            use_24h: true,
+            disabled: false,
+            placeholder: "HH:MM".to_owned(),
+            label: "LTR".to_owned(),
+            tint: None,
+        }
+        .write(&mut tx, tl);
+        TimePickerValue {
+            value: TIME_NONE,
+            min: TIME_NONE,
+            max: TIME_NONE,
+            step_seconds: 60,
+            use_24h: false,
+            disabled: false,
+            placeholder: "Select time".to_owned(),
+            label: "RTL".to_owned(),
+            tint: None,
+        }
+        .write(&mut tx, tr);
+        tx.set_children(NodeId::ROOT, &[tl, tr]);
+        tx.commit_into(&mut text_changes);
+    }
+    let mut text_backend = SkiaBackend::new();
+    register(text_backend.table_registry_mut());
+    text_backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport { width: 156.0, height: 72.0, scale_factor: 1.0 },
+    );
+    text_backend.commit(&text_store, &text_changes).expect("text commit");
+    let mut text_surf = CpuSkiaSurface::new_with_scale(156, 72, 1.0).expect("text surface");
+    let (text_scene, text_reg) = text_backend.scene_paint_parts();
+    text_surf
+        .render_scene_cached_with_plugins(
+            text_scene,
+            1.0,
+            ColorRgba::BLACK,
+            Some((&text_store, text_reg)),
+        )
+        .expect("cold text render");
+    let (warm_res, warm_allocs) = nativeview_test_support::count_allocs(|| {
+        text_surf.render_scene_cached_with_plugins(
+            text_scene,
+            1.0,
+            ColorRgba::BLACK,
+            Some((&text_store, text_reg)),
+        )
+    });
+    warm_res.expect("warm text render");
+    assert_eq!(warm_allocs, 0, "warm cached replay of LTR time + RTL placeholder must allocate 0 bytes");
 }
 
 #[test]

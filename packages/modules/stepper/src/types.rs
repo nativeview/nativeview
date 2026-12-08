@@ -72,9 +72,12 @@ pub fn clamp_stepper_value(value: f32, min: f32, max: f32) -> f32 {
 
 /// Steps `current` by `delta_steps * normalize_stepper_step(step)` within normalized `[min, max]`.
 ///
-/// When `wraps` is `true`, stepping above `max` wraps to `min` and stepping below `min` wraps to
-/// `max`. Returns `None` when `delta_steps == 0`, the range is empty (`max <= min`), or clamping
-/// produces zero change (so boundary clicks never emit spurious events).
+/// Uses grid-aligned `f64` arithmetic relative to `min` with a small boundary tolerance so
+/// decimal steps like `0.1` reach exact `min`/`max` without floating-point drift or premature
+/// wrapping. When `wraps` is `true`, stepping past `max` from `max` wraps to `min` (and stepping
+/// below `min` from `min` wraps to `max`); stepping from an interior value reaches the boundary
+/// first so `can_increment`/`can_decrement` always agree with `step_stepper_value`. Returns `None`
+/// when `delta_steps == 0`, the range is empty (`max <= min`), or clamping produces zero change.
 #[inline]
 pub fn step_stepper_value(
     current: f32,
@@ -96,18 +99,41 @@ pub fn step_stepper_value(
     let lo64 = f64::from(lo);
     let hi64 = f64::from(hi);
     let cur64 = f64::from(cur);
-    let raw = cur64 + f64::from(delta_steps) * f64::from(st);
-    let next64 = if delta_steps > 0 {
-        if raw > hi64 {
-            if wraps { lo64 } else { hi64 }
+    let st64 = f64::from(st);
+    let span64 = hi64 - lo64;
+    let eps = (1e-5 * st64.max(1e-6)).min(span64 * 0.25);
+
+    let target = if span64.is_finite() && st64 >= span64 * 1e-7 {
+        let k_cur = (cur64 - lo64) / st64;
+        let k_round = k_cur.round();
+        if (k_cur - k_round).abs() <= 1e-4 {
+            lo64 + (k_round + f64::from(delta_steps)) * st64
         } else {
-            raw.clamp(lo64, hi64)
+            cur64 + f64::from(delta_steps) * st64
         }
-    } else if raw < lo64 {
-        if wraps { hi64 } else { lo64 }
     } else {
-        raw.clamp(lo64, hi64)
+        cur64 + f64::from(delta_steps) * st64
     };
+
+    let at_hi = (hi64 - cur64) <= eps;
+    let at_lo = (cur64 - lo64) <= eps;
+
+    let next64 = if delta_steps > 0 {
+        if at_hi {
+            if wraps { lo64 } else { hi64 }
+        } else if target >= hi64 - eps {
+            hi64
+        } else {
+            target.clamp(lo64, hi64)
+        }
+    } else if at_lo {
+        if wraps { hi64 } else { lo64 }
+    } else if target <= lo64 + eps {
+        lo64
+    } else {
+        target.clamp(lo64, hi64)
+    };
+
     let next = next64 as f32;
     let canonical = if next == 0.0 { 0.0 } else { next };
     if canonical == cur {

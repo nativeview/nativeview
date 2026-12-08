@@ -115,5 +115,21 @@ fn stepper_web_ssr_emits_group_two_buttons_boundary_disabled_and_css_layers() {
         "must preserve focus-visible outline: {}",
         ssr.style_css
     );
+    assert!(
+        ssr.style_css.contains("@media (forced-colors:active){.nv-stepper>button[data-nv-stepper-op]:disabled{opacity:1!important;color:GrayText;}}"),
+        "must style disabled stepper buttons for forced-colors: {}",
+        ssr.style_css
+    );
     assert!(ssr.style_css.contains("--nv-stepper-tint:"), "{}", ssr.style_css);
+
+    // Transitioning standalone -> composite removes committed state cleanly.
+    let mut tx2 = store.tx();
+    let extra = tx2.create();
+    tx2.edit::<TextContent>(extra).text("Now composite");
+    tx2.set_children(at_min, &[extra]);
+    let mut changes2 = ChangeSet::default();
+    tx2.commit_into(&mut changes2);
+    web.commit(&store, &changes2).expect("retag commit");
+    assert_eq!(sys.active_control_count(), 2);
+    assert_eq!(sys.committed_value(at_min), None);
 }

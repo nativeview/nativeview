@@ -237,6 +237,35 @@ mod tests {
         assert_eq!(step_stepper_value(10.0, 0.0, 10.0, 1.0, true, 1), Some(0.0));
         assert_eq!(step_stepper_value(0.0, 0.0, 10.0, 1.0, true, -1), Some(10.0));
 
+        // Decimal grid stepping without drift or premature wrap:
+        // 1) 0.0..=1.0, step=0.1, wraps=true: +1 ten times hits exact 1.0 then wraps to 0.0.
+        let mut v = 0.0_f32;
+        for _ in 0..10 {
+            v = step_stepper_value(v, 0.0, 1.0, 0.1, true, 1).expect("step +0.1");
+        }
+        assert_eq!(v, 1.0);
+        assert_eq!(step_stepper_value(v, 0.0, 1.0, 0.1, true, 1), Some(0.0));
+
+        // 2) -1 ten times from 1.0 hits exact 0.0 then wraps to 1.0.
+        let mut v_down = 1.0_f32;
+        for _ in 0..10 {
+            v_down = step_stepper_value(v_down, 0.0, 1.0, 0.1, true, -1).expect("step -0.1");
+        }
+        assert_eq!(v_down, 0.0);
+        assert_eq!(step_stepper_value(v_down, 0.0, 1.0, 0.1, true, -1), Some(1.0));
+
+        // 3) 0.1..=0.7, step=0.1, wraps=true from 0.6 hits exact 0.7 (no premature wrap to 0.1).
+        assert_eq!(step_stepper_value(0.6, 0.1, 0.7, 0.1, true, 1), Some(0.7));
+        assert_eq!(step_stepper_value(0.7, 0.1, 0.7, 0.1, true, 1), Some(0.1));
+
+        // 4) step > max - min (0..=10, step=20, wraps=true): can_increment/can_decrement agree.
+        assert!(can_increment(0.0, 0.0, 10.0, true, false));
+        assert!(can_decrement(0.0, 0.0, 10.0, true, false));
+        assert_eq!(step_stepper_value(0.0, 0.0, 10.0, 20.0, true, 1), Some(10.0));
+        assert_eq!(step_stepper_value(10.0, 0.0, 10.0, 20.0, true, 1), Some(0.0));
+        assert_eq!(step_stepper_value(0.0, 0.0, 10.0, 20.0, true, -1), Some(10.0));
+        assert_eq!(step_stepper_value(10.0, 0.0, 10.0, 20.0, true, -1), Some(0.0));
+
         // Boundary enablement flags.
         assert!(!can_decrement(0.0, 0.0, 10.0, false, false));
         assert!(can_increment(0.0, 0.0, 10.0, false, false));

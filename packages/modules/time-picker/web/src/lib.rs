@@ -89,6 +89,48 @@ pub fn should_sync_retagged_time_picker(store: &NodeStore, node: NodeId, tag: &s
     tag.eq_ignore_ascii_case("input") && !has_visual_children(store, node)
 }
 
+/// Parses a browser `<input type="time">` `.value` string against normalized `[min, max]` bounds,
+/// returning `None` when `bad_input` is `true` (so a partially cleared input is not mistaken for
+/// an intentional `TIME_NONE` clear):
+/// - `bad_input == true` -> `None`,
+/// - `""` -> `Some(TIME_NONE)` (cleared),
+/// - valid `"HH:MM"` or `"HH:MM:SS"` -> `Some(clamp_time(secs, min, max))`,
+/// - invalid string -> `None`.
+#[inline]
+pub fn parse_dom_time_change_with_validity(
+    raw: &str,
+    bad_input: bool,
+    min: i32,
+    max: i32,
+) -> Option<i32> {
+    if bad_input {
+        None
+    } else {
+        parse_dom_time_change(raw, min, max)
+    }
+}
+
+/// Determines whether a live `input` event on `<input type="time">` should schedule a controlled
+/// microtask snapback.
+///
+/// Guards against `bad_input` (partially typed time segments), snapping back on `input` when the
+/// control is disabled or has no `TimePickerEvent::Change` listener so uncontrolled DOM drift
+/// cannot linger before blur/dismiss.
+#[inline]
+pub const fn should_snap_time_input(
+    listens_change: bool,
+    effective_disabled: bool,
+    bad_input: bool,
+) -> bool {
+    if effective_disabled {
+        true
+    } else if bad_input {
+        false
+    } else {
+        !listens_change
+    }
+}
+
 /// Parses a browser `<input type="time">` `.value` string against normalized `[min, max]` bounds:
 /// - `""` -> `Some(TIME_NONE)` (cleared),
 /// - valid `"HH:MM"` or `"HH:MM:SS"` -> `Some(clamp_time(secs, min, max))`,
@@ -450,61 +492,11 @@ impl WebTableSystem for TimePickerWebSystem {
             return;
         }
 
-        let r = ctx.root.clone();
-        let sinks = ctx.sinks.clone();
-        let committed = Arc::clone(&self.committed_states);
-        let owner_key = self.microtask_owner_key();
-        ctx.on_root("change", false, move |ev| {
-            use wasm_bindgen::JsCast;
-            let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
-                return;
-            };
-            if !el.has_attribute("data-nv-time-picker") {
-                return;
-            }
-            let Some(inp) = el.dyn_ref::<web_sys::HtmlInputElement>() else {
-                return;
-            };
-            if !inp.type_().eq_ignore_ascii_case("time") {
-                return;
-            }
-            let chain = nativeview_backend_web::collect_ancestors(&el, &r);
-            let Some(&(target_id, _)) = chain.first() else {
-                return;
-            };
-            let snap_now = |committed: &Arc<Mutex<HashMap<NodeId, CommittedTimeState>>>,
-                            inp: &web_sys::HtmlInputElement| {
-                if let Some(expected) = committed
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .get(&target_id)
-                    .map(|s| s.value_str.clone())
-                    && inp.value() != expected
-                {
-                    inp.set_value(&expected);
-                }
-            };
-            let Some((min_t, max_t, state_disabled)) = committed
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get(&target_id)
-                .map(|s| (s.min, s.max, s.disabled))
-            else {
-                return;
-            };
-            if inp.disabled() || state_disabled {
-                snap_now(&committed, inp);
-                return;
-            }
-            let listener = sinks
-                .find(&chain, |st, n| st.listens::<TimePicker>(n, TimePickerEvent::Change))
-                .map(|&(id, _)| id);
-            let parsed = parse_dom_time_change(&inp.value(), min_t, max_t);
-            if let (Some(id), Some(secs)) = (listener, parsed) {
-                sinks.emit(|q, sid, ts| q.push_time_picker_change(sid, id, ts, secs));
-            }
-            snap_now(&committed, inp);
-            let committed_mt = Arc::clone(&committed);
+        let schedule_snap = |owner_key: usize,
+                             committed: &Arc<Mutex<HashMap<NodeId, CommittedTimeState>>>,
+                             target_id: NodeId,
+                             inp: &web_sys::HtmlInputElement| {
+            let committed_mt = Arc::clone(committed);
             let inp_mt = inp.clone();
             nativeview_backend_web::microtask::enqueue_microtask(owner_key, move || {
                 if inp_mt.is_connected()
@@ -513,12 +505,107 @@ impl WebTableSystem for TimePickerWebSystem {
                         .unwrap_or_else(|e| e.into_inner())
                         .get(&target_id)
                         .map(|s| s.value_str.clone())
-                    && inp_mt.value() != expected
+                    && (inp_mt.value() != expected || inp_mt.validity().bad_input())
                 {
                     inp_mt.set_value(&expected);
                 }
             });
-        });
+        };
+
+        // Guard live `input` drift when disabled or read-only (no `Change` listener), while
+        // respecting `validity.badInput` during in-progress typing.
+        {
+            let r = ctx.root.clone();
+            let sinks = ctx.sinks.clone();
+            let committed = Arc::clone(&self.committed_states);
+            let owner_key = self.microtask_owner_key();
+            ctx.on_root("input", false, move |ev| {
+                use wasm_bindgen::JsCast;
+                let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
+                    return;
+                };
+                if !el.has_attribute("data-nv-time-picker") {
+                    return;
+                }
+                let Some(inp) = el.dyn_ref::<web_sys::HtmlInputElement>() else {
+                    return;
+                };
+                if !inp.type_().eq_ignore_ascii_case("time") {
+                    return;
+                }
+                let chain = nativeview_backend_web::collect_ancestors(&el, &r);
+                let Some(&(target_id, _)) = chain.first() else {
+                    return;
+                };
+                let Some(state_disabled) = committed
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(&target_id)
+                    .map(|s| s.disabled)
+                else {
+                    return;
+                };
+                let effective_disabled = inp.disabled() || state_disabled;
+                let bad_input = inp.validity().bad_input();
+                let listens_change = sinks
+                    .find(&chain, |st, n| st.listens::<TimePicker>(n, TimePickerEvent::Change))
+                    .is_some();
+                if should_snap_time_input(listens_change, effective_disabled, bad_input) {
+                    schedule_snap(owner_key, &committed, target_id, inp);
+                }
+            });
+        }
+
+        // Emit `TimePickerEvent::Change` on committed browser `change` (ignoring `badInput`
+        // partial clears) and defer controlled snapback to a microtask so sync or async commits
+        // settle cleanly without spinbutton focus reset or flicker.
+        {
+            let r = ctx.root.clone();
+            let sinks = ctx.sinks.clone();
+            let committed = Arc::clone(&self.committed_states);
+            let owner_key = self.microtask_owner_key();
+            ctx.on_root("change", false, move |ev| {
+                use wasm_bindgen::JsCast;
+                let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
+                    return;
+                };
+                if !el.has_attribute("data-nv-time-picker") {
+                    return;
+                }
+                let Some(inp) = el.dyn_ref::<web_sys::HtmlInputElement>() else {
+                    return;
+                };
+                if !inp.type_().eq_ignore_ascii_case("time") {
+                    return;
+                }
+                let chain = nativeview_backend_web::collect_ancestors(&el, &r);
+                let Some(&(target_id, _)) = chain.first() else {
+                    return;
+                };
+                let Some((min_t, max_t, state_disabled)) = committed
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(&target_id)
+                    .map(|s| (s.min, s.max, s.disabled))
+                else {
+                    return;
+                };
+                if inp.disabled() || state_disabled {
+                    schedule_snap(owner_key, &committed, target_id, inp);
+                    return;
+                }
+                let bad_input = inp.validity().bad_input();
+                let listener = sinks
+                    .find(&chain, |st, n| st.listens::<TimePicker>(n, TimePickerEvent::Change))
+                    .map(|&(id, _)| id);
+                let parsed =
+                    parse_dom_time_change_with_validity(&inp.value(), bad_input, min_t, max_t);
+                if let (Some(id), Some(secs)) = (listener, parsed) {
+                    sinks.emit(|q, sid, ts| q.push_time_picker_change(sid, id, ts, secs));
+                }
+                schedule_snap(owner_key, &committed, target_id, inp);
+            });
+        }
     }
 
     #[cfg(target_arch = "wasm32")]

@@ -124,14 +124,27 @@ fn native_time_picker_handles_events_keys_clamping_disabled_tooltip_web_and_skia
         assert!(!bare_row.listeners().contains(TimePickerEvent::Change));
     }
 
-    // Keyboard stepping: ArrowUp (+1 min -> 14:31), ArrowDown (-1 min -> 14:30).
+    // PointerDown does NOT silently increment time (matches NativeDatePicker; OS hosts open picker).
+    {
+        let inter = h.surface.store().try_row::<Interaction>(tp_id).expect("inter");
+        assert!(
+            !inter.listeners().contains(InteractionEvent::PointerDown),
+            "NativeTimePicker must not attach a PointerDown +1 step listener"
+        );
+    }
+
+    // Keyboard stepping: ArrowUp (+1 min -> 14:31), ArrowDown (-1 min -> 14:30), End -> 17:00, Home -> 09:00.
     h.keydown("native-tp", "ArrowUp", false);
     h.keydown("native-tp", "ArrowDown", false);
+    h.keydown("native-tp", "End", false);
+    h.keydown("native-tp", "Home", false);
     assert_eq!(
         *change_log.borrow(),
         vec![
             Some(CalendarTime::new(14, 31, 0).unwrap()),
             Some(CalendarTime::new(14, 30, 0).unwrap()),
+            Some(CalendarTime::new(17, 0, 0).unwrap()),
+            Some(CalendarTime::new(9, 0, 0).unwrap()),
         ]
     );
 
@@ -146,6 +159,8 @@ fn native_time_picker_handles_events_keys_clamping_disabled_tooltip_web_and_skia
         vec![
             Some(CalendarTime::new(14, 31, 0).unwrap()),
             Some(CalendarTime::new(14, 30, 0).unwrap()),
+            Some(CalendarTime::new(17, 0, 0).unwrap()),
+            Some(CalendarTime::new(9, 0, 0).unwrap()),
             Some(CalendarTime::new(17, 0, 0).unwrap()),
             Some(CalendarTime::new(9, 0, 0).unwrap()),
         ]

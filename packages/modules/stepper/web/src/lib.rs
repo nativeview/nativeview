@@ -46,7 +46,7 @@ pub const STEPPER_DISABLED_CSS: &str = "cursor:not-allowed;opacity:0.5;";
 /// Deduplication key for the `@layer nv-base` stepper button rules.
 pub const STEPPER_PARTS_RULE_KEY: &str = "nv-stepper-parts";
 /// `@layer nv-base` CSS rules styling inner `<button data-nv-stepper-op="dec|inc">` buttons.
-pub const STEPPER_PARTS_CSS: &str = "@layer nv-base{.nv-stepper>button[data-nv-stepper-op]{flex:1 1 0;min-width:0;min-height:0;border:none;background:transparent;color:var(--nv-stepper-tint,inherit);font-family:inherit;font-size:16px;font-weight:500;line-height:1;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;margin:0;box-sizing:border-box;position:relative;transition:background-color 120ms ease;}.nv-stepper>button[data-nv-stepper-op=\"dec\"]{border-start-start-radius:7px;border-end-start-radius:7px;}.nv-stepper>button[data-nv-stepper-op=\"inc\"]{border-start-end-radius:7px;border-end-end-radius:7px;border-inline-start:1px solid color-mix(in srgb,CanvasText 18%,transparent);}.nv-stepper>button[data-nv-stepper-op]:hover:not(:disabled){background:color-mix(in srgb,CanvasText 8%,transparent);}.nv-stepper>button[data-nv-stepper-op]:active:not(:disabled){background:color-mix(in srgb,CanvasText 14%,transparent);}@supports (color:light-dark(white,black)){.nv-stepper[data-nv-stepper]{background:light-dark(color-mix(in srgb,CanvasText 5%,Canvas),color-mix(in srgb,CanvasText 9%,Canvas));border-color:light-dark(color-mix(in srgb,CanvasText 20%,transparent),color-mix(in srgb,CanvasText 26%,transparent));}.nv-stepper>button[data-nv-stepper-op=\"inc\"]{border-inline-start-color:light-dark(color-mix(in srgb,CanvasText 16%,transparent),color-mix(in srgb,CanvasText 22%,transparent));}}.nv-stepper>button[data-nv-stepper-op]:focus-visible{outline:2px solid var(--nv-stepper-tint,AccentColor);outline-offset:2px;z-index:1;}.nv-stepper>button[data-nv-stepper-op]:disabled{cursor:not-allowed;}.nv-stepper:not([data-nv-stepper-disabled=\"true\"])>button[data-nv-stepper-op]:disabled{opacity:0.4;}}";
+pub const STEPPER_PARTS_CSS: &str = "@layer nv-base{.nv-stepper>button[data-nv-stepper-op]{flex:1 1 0;min-width:0;min-height:0;border:none;background:transparent;color:var(--nv-stepper-tint,inherit);font-family:inherit;font-size:16px;font-weight:500;line-height:1;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;margin:0;box-sizing:border-box;position:relative;transition:background-color 120ms ease;}.nv-stepper>button[data-nv-stepper-op=\"dec\"]{border-start-start-radius:7px;border-end-start-radius:7px;}.nv-stepper>button[data-nv-stepper-op=\"inc\"]{border-start-end-radius:7px;border-end-end-radius:7px;border-inline-start:1px solid color-mix(in srgb,CanvasText 18%,transparent);}.nv-stepper>button[data-nv-stepper-op]:hover:not(:disabled){background:color-mix(in srgb,CanvasText 8%,transparent);}.nv-stepper>button[data-nv-stepper-op]:active:not(:disabled){background:color-mix(in srgb,CanvasText 14%,transparent);}@supports (color:light-dark(white,black)){.nv-stepper[data-nv-stepper]{background:light-dark(color-mix(in srgb,CanvasText 5%,Canvas),color-mix(in srgb,CanvasText 9%,Canvas));border-color:light-dark(color-mix(in srgb,CanvasText 20%,transparent),color-mix(in srgb,CanvasText 26%,transparent));}.nv-stepper>button[data-nv-stepper-op=\"inc\"]{border-inline-start-color:light-dark(color-mix(in srgb,CanvasText 16%,transparent),color-mix(in srgb,CanvasText 22%,transparent));}}.nv-stepper>button[data-nv-stepper-op]:focus-visible{outline:2px solid var(--nv-stepper-tint,AccentColor);outline-offset:2px;z-index:1;}.nv-stepper>button[data-nv-stepper-op]:disabled{cursor:not-allowed;}.nv-stepper:not([data-nv-stepper-disabled=\"true\"])>button[data-nv-stepper-op]:disabled{opacity:0.4;}@media (forced-colors:active){.nv-stepper>button[data-nv-stepper-op]:disabled{opacity:1!important;color:GrayText;}}}";
 
 const STEP_STATE_MASK: u32 = (1u32 << Stepper::VALUE.word())
     | (1u32 << Stepper::MIN.word())
@@ -356,24 +356,32 @@ impl WebTableSystem for StepperWebSystem {
             && !has_visual_children(store, node);
 
         let committed = is_standalone.then(|| resolve_stepper_state(store, node, &row, &core));
-        let prev_state = match committed {
-            Some(st) => self.record_committed_state(node, st),
+        let (prev_state, was_standalone) = match committed {
+            Some(st) => {
+                let prev = self.record_committed_state(node, st);
+                (prev, prev.is_some())
+            }
             None => {
-                self.committed_states
+                let removed = self
+                    .committed_states
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .remove(&node);
-                None
+                (None, removed.is_some())
             }
         };
         let is_new = committed.is_some() && prev_state.is_none();
         let watched_only = dirty_words == 0 && !ctx.is_retagged();
         let sync_all = ctx.is_retagged() || dirty_words == u32::MAX || is_new;
 
+        if was_standalone && !is_standalone {
+            ctx.clear_inner_html(node);
+        }
+
         if sync_all || watched_only {
             ctx.set_attr(node, "data-nv-stepper", "");
             ctx.sync_fallback_attr(node, "role", core.role, Some("group"));
-            if !is_standalone {
+            if !is_standalone && !was_standalone {
                 ctx.clear_inner_html(node);
             }
         }

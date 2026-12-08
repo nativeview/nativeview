@@ -53,7 +53,8 @@ pub struct TimePicker {
     #[effect(paint, semantics)]
     #[default(-1)]
     pub max: i32,
-    /// Step interval in seconds (`60` = 1-minute steps; `0` normalized to `60`; `< 60` shows seconds).
+    /// Step interval in seconds (`60` = 1-minute steps; `0` normalized to `60`; non-minute steps
+    /// where `normalized % 60 != 0` show seconds).
     #[effect(paint, semantics)]
     #[default(60)]
     pub step_seconds: u32,
@@ -213,7 +214,9 @@ mod tests {
         assert_eq!(normalize_step_seconds(15), 15);
         assert!(!shows_seconds(0));
         assert!(!shows_seconds(60));
+        assert!(!shows_seconds(120));
         assert!(shows_seconds(30));
+        assert!(shows_seconds(90));
         assert!(shows_seconds(1));
 
         // Bounds normalization & clamping.

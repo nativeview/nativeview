@@ -112,10 +112,20 @@ fn time_picker_web_ssr_emits_native_input_bounds_step_seconds_and_css_layers() {
 #[test]
 fn time_picker_web_parse_change_and_a11y_override() {
     assert_eq!(parse_dom_time_change("", 32_400, 61_200), Some(TIME_NONE));
+    assert_eq!(parse_dom_time_change_with_validity("", true, 32_400, 61_200), None);
+    assert_eq!(parse_dom_time_change_with_validity("", false, 32_400, 61_200), Some(TIME_NONE));
+    assert_eq!(parse_dom_time_change_with_validity("10:15", true, 32_400, 61_200), None);
     assert_eq!(parse_dom_time_change("10:15", 32_400, 61_200), Some(36_900));
     assert_eq!(parse_dom_time_change("07:00", 32_400, 61_200), Some(32_400));
     assert_eq!(parse_dom_time_change("22:00:00", 32_400, 61_200), Some(61_200));
     assert_eq!(parse_dom_time_change("99:99", 32_400, 61_200), None);
+
+    assert!(should_snap_time_input(false, false, false));
+    assert!(!should_snap_time_input(false, false, true));
+    assert!(!should_snap_time_input(true, false, false));
+    assert!(!should_snap_time_input(true, false, true));
+    assert!(should_snap_time_input(true, true, false));
+    assert!(should_snap_time_input(true, true, true));
 
     register_core_tables();
     let mut store = NodeStore::new();

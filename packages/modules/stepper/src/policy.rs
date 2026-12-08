@@ -1,8 +1,8 @@
 //! Single-source cross-host default stepper geometry and light/dark colors (`STEPPER_POLICY`).
 //!
 //! Colors are packed engine `Rgba` words (`r | g << 8 | b << 16 | a << 24`), stored in `[u64; 2]`
-//! `[light, dark]` tables so every target language (`C`, `Swift`, `Java`, `Dart`, `TypeScript`)
-//! receives every color word losslessly via `nv codegen abi` (`[INV:host-policy-single-source]`).
+//! `[light, dark]` tables so every target language (`C`, `Swift`, `Java`, `Dart`) receives every
+//! color word losslessly via `nv codegen abi` (`[INV:host-policy-single-source]`).
 
 use nativeview_abi::policy::{PolicyConsumer, PolicyHome, PolicyLang};
 use nativeview_store::Rgba;
@@ -25,10 +25,6 @@ nativeview_abi::nv_policy! {
         PolicyConsumer {
             lang: PolicyLang::Dart,
             path: "packages/modules/stepper/dart/lib/",
-        },
-        PolicyConsumer {
-            lang: PolicyLang::TypeScript,
-            path: "packages/modules/stepper/ts/",
         },
     ];
     /// Default stepper control width in logical px.

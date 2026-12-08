@@ -17,7 +17,7 @@ use nativeview_time_picker::{
     normalize_time_bounds, pack_time, parse_iso_time, shows_seconds, unpack_time,
 };
 #[cfg(not(target_arch = "wasm32"))]
-use nativeview_time_picker::step_time_seconds;
+use nativeview_time_picker::{MAX_TIME_SECONDS, step_time_seconds};
 use nativeview_view::{
     AriaProps, LeafNode, ModifierList, OptProp, OptTextProp, Prop, TextProp, TypedEventModifier,
     View, component, table_value,
@@ -239,7 +239,14 @@ pub fn NativeTimePicker(
                     let key = ev.key();
                     if !matches!(
                         key,
-                        "ArrowUp" | "ArrowDown" | "PageUp" | "PageDown" | "Backspace" | "Delete"
+                        "ArrowUp"
+                            | "ArrowDown"
+                            | "PageUp"
+                            | "PageDown"
+                            | "Home"
+                            | "End"
+                            | "Backspace"
+                            | "Delete"
                     ) {
                         return;
                     }
@@ -251,13 +258,6 @@ pub fn NativeTimePicker(
                         }
                         return;
                     }
-                    let delta = match key {
-                        "ArrowUp" => 1,
-                        "ArrowDown" => -1,
-                        "PageUp" => 10,
-                        "PageDown" => -10,
-                        _ => return,
-                    };
                     let (lo, hi, step) = untrack(|| {
                         let (lo, hi) = normalize_time_bounds(
                             calendar_time_to_secs(min_copy.get()),
@@ -265,39 +265,23 @@ pub fn NativeTimePicker(
                         );
                         (lo, hi, normalize_step_seconds(step_copy.get()))
                     });
-                    let base = calendar_time_to_secs(cur_opt);
-                    if let Some(next_secs) = step_time_seconds(base, lo, hi, step, delta)
-                        && let Some(next_time) = secs_to_calendar_time(next_secs)
-                        && cur_opt != Some(next_time)
-                    {
-                        let _ = handler.try_call(Some(next_time));
-                    }
-                }),
-            };
-
-            #[cfg(not(target_arch = "wasm32"))]
-            let ptr_mod = TypedEventModifier::<Interaction> {
-                event: InteractionEvent::PointerDown,
-                listener: Rc::new(move |cx| {
-                    let ev = cx.event();
-                    if untrack(|| disabled_copy.get()) || ev.pointer_button() != 0 {
-                        return;
-                    }
-                    let (cur_opt, lo, hi, step) = untrack(|| {
-                        let (lo, hi) = normalize_time_bounds(
-                            calendar_time_to_secs(min_copy.get()),
-                            calendar_time_to_secs(max_copy.get()),
-                        );
-                        (
-                            value_copy.get(),
-                            lo,
-                            hi,
-                            normalize_step_seconds(step_copy.get()),
-                        )
-                    });
-                    let base = calendar_time_to_secs(cur_opt);
-                    if let Some(next_secs) = step_time_seconds(base, lo, hi, step, 1)
-                        && let Some(next_time) = secs_to_calendar_time(next_secs)
+                    let next_secs = match key {
+                        "Home" => Some(if lo != TIME_NONE { lo } else { 0 }),
+                        "End" => Some(if hi != TIME_NONE { hi } else { MAX_TIME_SECONDS }),
+                        _ => {
+                            let delta = match key {
+                                "ArrowUp" => 1,
+                                "ArrowDown" => -1,
+                                "PageUp" => 10,
+                                "PageDown" => -10,
+                                _ => return,
+                            };
+                            let base = calendar_time_to_secs(cur_opt);
+                            step_time_seconds(base, lo, hi, step, delta)
+                        }
+                    };
+                    if let Some(secs) = next_secs
+                        && let Some(next_time) = secs_to_calendar_time(secs)
                         && cur_opt != Some(next_time)
                     {
                         let _ = handler.try_call(Some(next_time));
@@ -307,7 +291,7 @@ pub fn NativeTimePicker(
 
             #[cfg(not(target_arch = "wasm32"))]
             {
-                (change_mod, key_mod, ptr_mod)
+                (change_mod, key_mod)
             }
             #[cfg(target_arch = "wasm32")]
             {
