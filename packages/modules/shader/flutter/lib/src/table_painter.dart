@@ -11,7 +11,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart' show ChangeNotifier, Listenable, visibleForTesting;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
-import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_flutter/web.dart';
 import 'package:nativeview_shader_dart/nativeview_shader_dart.dart';
 
 import 'cache.dart';

@@ -6,7 +6,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/rendering.dart';
-import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_flutter/web.dart';
 import 'package:nativeview_svg_dart/nativeview_svg_dart.dart';
 
 import 'picture_painter.dart';

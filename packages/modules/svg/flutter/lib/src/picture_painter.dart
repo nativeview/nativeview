@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter/painting.dart';
-import 'package:nativeview_flutter/nativeview_flutter.dart' show nvColor;
+import 'package:nativeview_flutter/web.dart' show nvColor;
 import 'package:nativeview_svg_dart/nativeview_svg_dart.dart';
 
 /// Paints `nv.res.svg_picture` bytes (`nv.svg`) through the generated [NvSvgPicture] decoder

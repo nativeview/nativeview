@@ -3,7 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/rendering.dart';
 import 'package:nativeview_canvas_dart/nativeview_canvas_dart.dart';
-import 'package:nativeview_flutter/nativeview_flutter.dart' show nvColor;
+import 'package:nativeview_flutter/web.dart' show nvColor;
 
 /// Zero-copy flat `nv.res.draw_list` (`u32`-word) Flutter [Canvas] painter driven by the
 /// generated [NvDrawList] validator and balanced streaming decoder.

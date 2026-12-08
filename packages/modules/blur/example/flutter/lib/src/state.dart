@@ -5,7 +5,7 @@ library;
 import 'dart:ui' show Color, Rect;
 
 import 'package:nativeview_blur_flutter/nativeview_blur_flutter.dart';
-import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_flutter/web.dart';
 
 /// Packs RGBA channels into NativeView little-endian `r | g << 8 | b << 16 | a << 24`.
 int packRgba(int r, int g, int b, [int a = 255]) =>

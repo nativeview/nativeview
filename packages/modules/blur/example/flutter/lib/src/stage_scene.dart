@@ -8,7 +8,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
 import 'package:nativeview_blur_flutter/nativeview_blur_flutter.dart';
-import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_flutter/web.dart';
 
 import 'state.dart';
 
@@ -404,7 +404,10 @@ final class _RenderBlurSceneStage extends RenderBox {
   _RenderBlurSceneStage(this._config);
 
   BlurShowcaseConfig _config;
-  int _frameId = 1;
+  int _frameId = 0;
+  NvSceneTree? _cachedTree;
+  BlurShowcaseConfig? _cachedConfig;
+  Size? _cachedSize;
   final NvScenePainter _painter = NvScenePainter(
     layerPainters: <NvTableLayerPainter>[NvBlurTableLayerPainter()],
   );
@@ -415,7 +418,7 @@ final class _RenderBlurSceneStage extends RenderBox {
       return;
     }
     _config = value;
-    _frameId++;
+    _cachedTree = null;
     markNeedsPaint();
   }
 
@@ -424,9 +427,13 @@ final class _RenderBlurSceneStage extends RenderBox {
 
   @override
   void performLayout() {
-    size = constraints.constrain(
+    final nextSize = constraints.constrain(
       const Size(ShowcaseBackdrop.referenceWidth, ShowcaseBackdrop.referenceHeight),
     );
+    if (nextSize != _cachedSize) {
+      _cachedTree = null;
+    }
+    size = nextSize;
   }
 
   @override
@@ -434,7 +441,14 @@ final class _RenderBlurSceneStage extends RenderBox {
     if (size.isEmpty) {
       return;
     }
-    final tree = buildShowcaseSceneTree(_config, size, frameId: _frameId);
+    var tree = _cachedTree;
+    if (tree == null || _cachedConfig != _config || _cachedSize != size) {
+      _frameId++;
+      tree = buildShowcaseSceneTree(_config, size, frameId: _frameId);
+      _cachedTree = tree;
+      _cachedConfig = _config;
+      _cachedSize = size;
+    }
     _painter.paintWithContext(context, tree, offset);
   }
 

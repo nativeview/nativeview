@@ -5,7 +5,7 @@ library;
 import 'dart:typed_data';
 import 'dart:ui' show Color;
 
-import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_flutter/web.dart';
 import 'package:nativeview_shader_flutter/nativeview_shader_flutter.dart';
 
 /// All 5 built-in `NvShaderPreset` modes exercised by the Flutter showcase.

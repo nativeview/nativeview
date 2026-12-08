@@ -4,7 +4,7 @@ library;
 
 import 'package:flutter/rendering.dart';
 import 'package:nativeview_canvas_dart/nativeview_canvas_dart.dart';
-import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_flutter/web.dart';
 
 import 'draw_list_painter.dart';
 

@@ -8,7 +8,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
 import 'package:nativeview_canvas_flutter/nativeview_canvas_flutter.dart';
-import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_flutter/web.dart';
 
 import 'scenes.dart';
 import 'state.dart';

@@ -7,7 +7,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart' show Listenable;
 import 'package:flutter/rendering.dart';
 import 'package:nativeview_blur_dart/nativeview_blur_dart.dart';
-import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_flutter/web.dart';
 
 /// `nv.blur_surface` (`packages/modules/blur`): emits a [BackdropFilterLayer] with
 /// `ui.ImageFilter.blur` inside the clip already pushed by [NvScenePainter] (respecting `rect`
