@@ -10,9 +10,11 @@ Standalone interactive vector SVG showcase colocated inside `packages/modules/sv
   - `Transforms & Clip` — 2D-rotated geometric compass diamonds, vector lattice, and an `EvenOdd` aperture lens mask scaling smoothly across `viewBox` zoom presets.
   - `RTL Mirroring` — left-weighted asymmetric directional chevron & progress bars with `Svg::mirror_directional = true` verifying live horizontal mirroring when toggling `Direction::Ltr` ↔ `Direction::Rtl`.
 - **Interactive controls**: scene switcher, 4 tint modes (`Ocean`, `Sunset`, `Forest`, `Inherited`), `Direction: LTR / RTL` toggle, and `Zoom` (`75%` / `100%` / `125%`).
-- **Desktop Skia & Web Inline SVG targets**:
+- **Desktop Skia, Web Inline SVG, macOS SwiftUI, and Flutter targets**:
   - Desktop Skia binary (`svg-showcase`): runs an interactive Skia desktop window via `nativeview-backend-skia-desktop` + `SvgSkiaSystem`, or verifies cropped `<Svg>` interior pixels headlessly via `--headless-smoke` (with optional `--screenshot <path>`).
   - Web WASM (`--features web`): mounts `WebBackend` + `SvgWebSystem` into [`web/index.html`](./web/index.html).
+  - macOS SwiftUI (`macos/`): standalone SwiftPM package rendering live `nv.svg` scenes via `NvSvgPaintComponent` (`NativeViewSvgSwiftUI`) and CoreGraphics (`NativeViewSvgAppleCore`) inside `NvSceneCanvasView`.
+  - Flutter (`flutter/`): standalone Flutter package rendering live `nv.svg` scenes via `NvSvgTablePainter` (`nativeview_svg_flutter`) inside `NvScenePainter`.
 
 ## Build, Run & Verify
 
@@ -39,4 +41,33 @@ RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo clippy --manifest-path packages/modules
 CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node $(pwd)/scripts/wasm-browser-test-runner.mjs" \
   RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo test --manifest-path packages/modules/svg/example/Cargo.toml \
   --target wasm32-unknown-unknown --features web --test wasm_browser
+```
+
+## Apple macOS SwiftUI Showcase (`macos/`)
+
+Standalone SwiftPM package (`packages/modules/svg/example/macos/`) mounting `NvSvgPaintComponent` (`NativeViewSvgSwiftUI`) inside `NvSceneCanvasView` with controls for all 4 scenes (`Icons & Tint`, `Bezier & FillRules`, `Transforms & Clip`, `RTL Mirroring`), 4 `currentColor` tint presets (`Ocean`, `Sunset`, `Forest`, `Inherited`), `RTL Direction` and `Mirror Directional` toggles, `ViewBox Zoom`, and `Container Fit` modes.
+
+Run `cargo xtask codegen abi` once in a fresh checkout before building Swift or Dart packages so the gitignored `*.generated.*` ABI headers and table mirrors exist.
+
+```bash
+# Build (Swift 6, warnings as errors)
+swift build --package-path packages/modules/svg/example/macos -Xswiftc -warnings-as-errors
+
+# Run macOS SwiftUI showcase window
+swift run --package-path packages/modules/svg/example/macos
+
+# Run encoding, CoreGraphics tint/RTL pixel verification, and snapshot tests
+swift test --package-path packages/modules/svg/example/macos -Xswiftc -warnings-as-errors
+```
+
+## Flutter Showcase (`flutter/`)
+
+Standalone Flutter package (`packages/modules/svg/example/flutter/`) painting live `nv.svg` scenes through `NvSvgTablePainter` (`nativeview_svg_flutter`) and `NvScenePainter`, with controls for all 4 scenes, 4 `currentColor` tint presets, `RTL Direction` and `Mirror Directional` toggles, `ViewBox Zoom`, and `Container Fit` modes.
+
+```bash
+# Fetch dependencies, analyze, and run widget + rasterization tests
+(cd packages/modules/svg/example/flutter && flutter pub get && flutter analyze && flutter test)
+
+# Generate a platform runner (macOS shown; substitute ios/android/linux/windows/web as needed) and launch
+(cd packages/modules/svg/example/flutter && flutter create --platforms=macos . && flutter run -d macos)
 ```
