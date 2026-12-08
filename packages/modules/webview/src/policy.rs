@@ -8,6 +8,10 @@ nativeview_abi::nv_policy! {
     pub policy WEBVIEW_POLICY = "webview" in PolicyHome::Module("webview"), consumers [
         PolicyConsumer {
             lang: PolicyLang::C,
+            path: "packages/modules/webview/cxx/include/",
+        },
+        PolicyConsumer {
+            lang: PolicyLang::C,
             path: "packages/modules/webview/apple/Sources/NativeViewWebViewAppleCore/",
         },
         PolicyConsumer {

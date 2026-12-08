@@ -32,6 +32,8 @@ pub struct DirectHostOsBinding {
     pub core_accessor_expr: String,
     /// `true` when this binding only applies to the Apple native host shell.
     pub apple_host_only: bool,
+    /// `true` when a `windows` binding also compiles portably on non-Win32 hosts (`hosts/windows-shell` tests).
+    pub portable: bool,
 }
 
 /// Discovered `[package.metadata.nativeview.direct_host]` entry for one capability module.

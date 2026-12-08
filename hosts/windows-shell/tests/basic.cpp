@@ -376,6 +376,7 @@ void nv_test_win_keyboard_ime_and_frame0();
 void nv_test_win_text_input_spans();
 void nv_test_win_top_layer();
 void nv_test_win_direct_modules();
+void nv_test_win_webview_video();
 void nv_test_win_desktop_menu();
 #if defined(_WIN32)
 void nv_test_win_direct2d();
@@ -403,6 +404,7 @@ int main() {
   nv_test_win_text_input_spans();
   nv_test_win_top_layer();
   nv_test_win_direct_modules();
+  nv_test_win_webview_video();
   nv_test_win_desktop_menu();
 #if defined(_WIN32)
   nv_test_win_direct2d();

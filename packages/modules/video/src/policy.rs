@@ -10,6 +10,10 @@ nativeview_abi::nv_policy! {
     pub policy VIDEO_POLICY = "video" in PolicyHome::Module("video"), consumers [
         PolicyConsumer {
             lang: PolicyLang::C,
+            path: "packages/modules/video/cxx/include/",
+        },
+        PolicyConsumer {
+            lang: PolicyLang::C,
             path: "packages/modules/video/apple/Sources/NativeViewVideoAppleCore/",
         },
         PolicyConsumer {

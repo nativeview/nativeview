@@ -477,6 +477,7 @@ void nv_test_qt_input_and_scroll(); void nv_test_qt_widget_top_layer(); void nv_
 void nv_test_qt_a11y_and_media(); void nv_test_qt_canvas_and_pair(); void nv_test_qt_svg();
 void nv_test_qt_window_manager(); void nv_test_qt_desktop_menu();
 void nv_test_qt_direct_modules();
+void nv_test_qt_webview_video();
 void nv_test_qt_text_input_spans();
 void nv_test_qt_components();
 void nv_test_qt_button();
@@ -509,7 +510,7 @@ int main(int argc, char** argv) {
   nv_test_qt_lifecycle();
   nv_test_qt_input_and_scroll(); nv_test_qt_text_input_spans(); nv_test_qt_widget_top_layer(); nv_test_qt_shadows();
   nv_test_qt_a11y_and_media(); nv_test_qt_canvas_and_pair(); nv_test_qt_svg();
-  nv_test_qt_components(); nv_test_qt_button(); nv_test_qt_toggle_progress(); nv_test_qt_checkbox_slider(); nv_test_qt_select_date_picker(); nv_test_qt_segmented_color_picker(); nv_test_qt_time_picker_stepper(); nv_test_qt_leaf_measure_pointer_parity(); nv_test_qt_window_manager(); nv_test_qt_direct_modules();
+  nv_test_qt_components(); nv_test_qt_button(); nv_test_qt_toggle_progress(); nv_test_qt_checkbox_slider(); nv_test_qt_select_date_picker(); nv_test_qt_segmented_color_picker(); nv_test_qt_time_picker_stepper(); nv_test_qt_leaf_measure_pointer_parity(); nv_test_qt_window_manager(); nv_test_qt_direct_modules(); nv_test_qt_webview_video();
   nv_test_qt_desktop_menu(); nv_test_qt_conformance();
   std::cout << "nv_qt_shell_test: ok\n";
   return 0;

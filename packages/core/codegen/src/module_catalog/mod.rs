@@ -20,17 +20,17 @@ use crate::schema::export::GeneratedFile;
 /// Output path relative to the workspace root.
 pub const CMAKE_CATALOG_PATH: &str = "cxx/cmake/NvModuleCatalog.generated.cmake";
 
-const OS_KEYS: &[&str] = &["apple", "linux", "windows"];
+const OS_KEYS: &[&str] = &["apple", "linux", "windows", "gtk", "qt"];
 const BACKEND_KEYS: &[&str] = &["apple", "gtk", "qt", "windows"];
 const DIRECT_HOST_KEYS: &[&str] = &[
     "snake", "os_spec", "routing", "default_os_link", "apple_os_target", "apple_ios",
     "apple_extra_subdir", "apple_extra_guard", "optional", "core_accessor_name",
-    "apple", "linux", "windows",
+    "apple", "linux", "windows", "gtk", "qt",
 ];
 const DIRECT_HOST_OS_KEYS: &[&str] = &[
     "subdir", "guard_target", "target", "raw_targets", "include", "members", "set_sink",
     "register", "activate", "unregister", "core_accessor_type", "core_accessor_expr",
-    "apple_host_only",
+    "apple_host_only", "portable",
 ];
 const COMPONENT_KEYS: &[&str] = &["snake", "optional", "apple", "gtk", "qt", "windows"];
 const COMPONENT_BACKEND_KEYS: &[&str] = &[
@@ -206,6 +206,7 @@ fn parse_direct_host_os(tbl: &toml::Table, ctx: &str) -> Result<DirectHostOsBind
         core_accessor_type,
         core_accessor_expr,
         apple_host_only: opt_bool(tbl, "apple_host_only", false, ctx)?,
+        portable: opt_bool(tbl, "portable", false, ctx)?,
     })
 }
 
@@ -517,6 +518,7 @@ pub fn generate_cmake_module_catalog(catalog: &ModuleCatalog) -> Result<Generate
             let _ = writeln!(out, "set({p}_CORE_ACCESSOR_TYPE \"{}\")", cmake_escape(&b.core_accessor_type));
             let _ = writeln!(out, "set({p}_CORE_ACCESSOR_EXPR \"{}\")", cmake_escape(&b.core_accessor_expr));
             let _ = writeln!(out, "set({p}_APPLE_HOST_ONLY {})", if b.apple_host_only { 1 } else { 0 });
+            let _ = writeln!(out, "set({p}_PORTABLE {})", if b.portable { 1 } else { 0 });
         }
     }
 

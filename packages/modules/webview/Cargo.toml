@@ -51,6 +51,40 @@ activate = "    webview_.setEventSink(sink);\n"
 unregister = "    webview_.setEventSink(NvDirectEventSink{nullptr, nullptr});\n    webview_reg_.unregister();\n"
 apple_host_only = true
 
+[package.metadata.nativeview.direct_host.gtk]
+subdir = "webview/gtk"
+guard_target = "nv::webview_gtk"
+target = "nv::webview_gtk"
+raw_targets = ["nv_webview_gtk"]
+include = "<nv/webview/gtk/host.hpp>"
+members = "  nv::webview_gtk::GtkWebViewHost webview_;\n  nv::hybrid::WebViewHostRegistration webview_reg_{webview_};\n"
+register = "    rc = webview_reg_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+activate = "    webview_.set_event_sink(sink);\n"
+unregister = "    webview_.set_event_sink(NvDirectEventSink{nullptr, nullptr});\n    webview_reg_.unregister();\n"
+
+[package.metadata.nativeview.direct_host.qt]
+subdir = "webview/qt"
+guard_target = "nv::webview_qt"
+target = "nv::webview_qt"
+raw_targets = ["nv_webview_qt"]
+include = "<nv/webview/qt/host.hpp>"
+members = "  nv::webview_qt::QtWebViewHost webview_;\n  nv::hybrid::WebViewHostRegistration webview_reg_{webview_};\n"
+register = "    rc = webview_reg_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+activate = "    webview_.set_event_sink(sink);\n"
+unregister = "    webview_.set_event_sink(NvDirectEventSink{nullptr, nullptr});\n    webview_reg_.unregister();\n"
+
+[package.metadata.nativeview.direct_host.windows]
+subdir = "webview/windows"
+guard_target = "nv::webview_windows"
+target = "nv::webview_windows"
+raw_targets = ["nv_webview_windows"]
+include = "<nv/webview/windows/host.hpp>"
+members = "  nv::webview_windows::WinWebViewHost webview_;\n  nv::hybrid::WebViewHostRegistration webview_reg_{webview_};\n"
+register = "    rc = webview_reg_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+activate = "    webview_.set_event_sink(sink);\n"
+unregister = "    webview_.set_event_sink(NvDirectEventSink{nullptr, nullptr});\n    webview_reg_.unregister();\n"
+portable = true
+
 [package.metadata.nativeview.component]
 optional = true
 
@@ -61,3 +95,24 @@ raw_targets = ["nv_webview_apple", "nv_webview_view_apple"]
 header = "<nv/webview/apple/view.h>"
 objc = true
 factory = "nv::webview::apple::make_webview_table_plugin"
+
+[package.metadata.nativeview.component.gtk]
+subdir = "webview/gtk"
+target = "nv::webview_gtk"
+raw_targets = ["nv_webview_gtk"]
+header = "<nv/webview/gtk/component.hpp>"
+factory = "nv::webview_gtk::make_webview_component"
+
+[package.metadata.nativeview.component.qt]
+subdir = "webview/qt"
+target = "nv::webview_qt"
+raw_targets = ["nv_webview_qt"]
+header = "<nv/webview/qt/component.hpp>"
+factory = "nv::webview_qt::make_webview_component"
+
+[package.metadata.nativeview.component.windows]
+subdir = "webview/windows"
+target = "nv::webview_windows"
+raw_targets = ["nv_webview_windows"]
+header = "<nv/webview/windows/component.hpp>"
+factory = "nv::webview_windows::make_webview_component"

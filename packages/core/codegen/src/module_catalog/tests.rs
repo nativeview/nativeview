@@ -228,3 +228,29 @@ fn overlay_discovers_scaffolded_component_module() {
     let _ = std::fs::remove_dir_all(&base);
     let _ = std::fs::remove_dir_all(&overlay);
 }
+
+#[test]
+fn supports_toolkit_direct_hosts_and_portable_windows_flag() {
+    let root = temp_dir("toolkit_dh");
+    write_mod(
+        &root,
+        "webview",
+        "[package]\nname = \"nativeview-webview\"\n\n\
+         [package.metadata.nativeview.direct_host]\noptional = true\n\
+         [package.metadata.nativeview.direct_host.gtk]\n\
+         subdir = \"webview/gtk\"\nguard_target = \"nv::webview_gtk\"\ntarget = \"nv::webview_gtk\"\n\
+         include = \"<nv/webview/gtk/host.hpp>\"\n\
+         [package.metadata.nativeview.direct_host.qt]\n\
+         subdir = \"webview/qt\"\nguard_target = \"nv::webview_qt\"\ntarget = \"nv::webview_qt\"\n\
+         include = \"<nv/webview/qt/host.hpp>\"\n\
+         [package.metadata.nativeview.direct_host.windows]\n\
+         subdir = \"webview/windows\"\nguard_target = \"nv::webview_windows\"\ntarget = \"nv::webview_windows\"\n\
+         include = \"<nv/webview/windows/host.hpp>\"\nportable = true\n",
+    );
+    let catalog = discover_module_catalog_in(&[root.as_path()]).expect("discover toolkit direct hosts");
+    let file = generate_cmake_module_catalog(&catalog).expect("emit");
+    assert!(file.content.contains("NV_CATALOG_DIRECT_HOST_WEBVIEW_OS_LIST gtk qt windows"));
+    assert!(file.content.contains("NV_CATALOG_DIRECT_HOST_WEBVIEW_WINDOWS_PORTABLE 1"));
+    assert!(file.content.contains("NV_CATALOG_DIRECT_HOST_WEBVIEW_GTK_PORTABLE 0"));
+    let _ = std::fs::remove_dir_all(&root);
+}

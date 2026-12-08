@@ -49,6 +49,40 @@ activate = "    video_.setEventSink(sink);\n"
 unregister = "    video_.setEventSink(NvDirectEventSink{nullptr, nullptr});\n    video_reg_.unregister();\n"
 apple_host_only = true
 
+[package.metadata.nativeview.direct_host.gtk]
+subdir = "video/gtk"
+guard_target = "nv::video_gtk"
+target = "nv::video_gtk"
+raw_targets = ["nv_video_gtk"]
+include = "<nv/video/gtk/host.hpp>"
+members = "  nv::video_gtk::GtkVideoHost video_;\n  nv::hybrid::VideoHostRegistration video_reg_{video_};\n"
+register = "    rc = video_reg_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+activate = "    video_.set_event_sink(sink);\n"
+unregister = "    video_.set_event_sink(NvDirectEventSink{nullptr, nullptr});\n    video_reg_.unregister();\n"
+
+[package.metadata.nativeview.direct_host.qt]
+subdir = "video/qt"
+guard_target = "nv::video_qt"
+target = "nv::video_qt"
+raw_targets = ["nv_video_qt"]
+include = "<nv/video/qt/host.hpp>"
+members = "  nv::video_qt::QtVideoHost video_;\n  nv::hybrid::VideoHostRegistration video_reg_{video_};\n"
+register = "    rc = video_reg_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+activate = "    video_.set_event_sink(sink);\n"
+unregister = "    video_.set_event_sink(NvDirectEventSink{nullptr, nullptr});\n    video_reg_.unregister();\n"
+
+[package.metadata.nativeview.direct_host.windows]
+subdir = "video/windows"
+guard_target = "nv::video_windows"
+target = "nv::video_windows"
+raw_targets = ["nv_video_windows"]
+include = "<nv/video/windows/host.hpp>"
+members = "  nv::video_windows::WinVideoHost video_;\n  nv::hybrid::VideoHostRegistration video_reg_{video_};\n"
+register = "    rc = video_reg_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+activate = "    video_.set_event_sink(sink);\n"
+unregister = "    video_.set_event_sink(NvDirectEventSink{nullptr, nullptr});\n    video_reg_.unregister();\n"
+portable = true
+
 [package.metadata.nativeview.component]
 optional = true
 
@@ -59,3 +93,24 @@ raw_targets = ["nv_video_apple", "nv_video_view_apple"]
 header = "<nv/video/apple/player_view.h>"
 objc = true
 factory = "nv::video::apple::make_video_table_plugin"
+
+[package.metadata.nativeview.component.gtk]
+subdir = "video/gtk"
+target = "nv::video_gtk"
+raw_targets = ["nv_video_gtk"]
+header = "<nv/video/gtk/component.hpp>"
+factory = "nv::video_gtk::make_video_component"
+
+[package.metadata.nativeview.component.qt]
+subdir = "video/qt"
+target = "nv::video_qt"
+raw_targets = ["nv_video_qt"]
+header = "<nv/video/qt/component.hpp>"
+factory = "nv::video_qt::make_video_component"
+
+[package.metadata.nativeview.component.windows]
+subdir = "video/windows"
+target = "nv::video_windows"
+raw_targets = ["nv_video_windows"]
+header = "<nv/video/windows/component.hpp>"
+factory = "nv::video_windows::make_video_component"
