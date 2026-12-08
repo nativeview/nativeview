@@ -13,23 +13,12 @@ use nativeview_view::{
     View, component, table_value,
 };
 
-use crate::components::actions::ToggleAction;
+use crate::components::actions::{is_space_key, ToggleAction};
 use crate::components::inputs::form_view::use_form_value;
 use crate::components::interactive::InteractionProps;
 use crate::components::tooltip::{
     apply_tooltip_disabled_pointer_events, merge_aria_describedby, use_tooltip_trigger,
 };
-
-#[inline]
-fn is_checkbox_activation_key(ev: &nativeview_abi::ValidatedEvent<'_>) -> bool {
-    !ev.repeat()
-        && !ev.is_composing()
-        && !ev.meta()
-        && !ev.ctrl()
-        && !ev.alt()
-        && !ev.shift()
-        && matches!(ev.key(), " " | "Space")
-}
 
 /// Native OS tri-state checkbox primitive emitting a child-free [`LeafNode`] carrying
 /// `nv.checkbox`.
@@ -205,7 +194,7 @@ pub fn NativeCheckbox(
             let key_mod = TypedEventModifier::<Interaction> {
                 event: InteractionEvent::KeyDown,
                 listener: Rc::new(move |cx| {
-                    if is_checkbox_activation_key(cx.event()) {
+                    if is_space_key(cx.event()) {
                         cx.stop_propagation();
                         fire();
                     }

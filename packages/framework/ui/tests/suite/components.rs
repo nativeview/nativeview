@@ -135,11 +135,11 @@ fn layout_actions_theme_switching_and_explicit_style_resets() {
     );
     assert_eq!(h.backend.layout_of(icon).unwrap().height, 36.0);
 
-    // Primary button starts disabled: no press/keydown listeners attached, opacity=0.5, tabIndex=-1.
+    // Primary button starts disabled: no press/keydown listeners attached, opacity=0.5, no redundant tabIndex.
     let btn = h.find("primary-btn");
     assert_eq!(h.raw_str(btn, "accessibilityRole"), Some("button"));
     assert_eq!(h.raw_bool(btn, "disabled"), Some(true));
-    assert_eq!(h.raw_str(btn, "tabIndex"), Some("-1"));
+    assert_eq!(h.raw_str(btn, "tabIndex"), None);
     assert!((h.opacity(btn) - 0.5).abs() < 1e-3);
 
     let mut blocked_batch = nativeview_abi::EventBatchBuf::new();
@@ -149,11 +149,11 @@ fn layout_actions_theme_switching_and_explicit_style_resets() {
     assert!(!h.dispatch_events(blocked_batch.as_validated()));
     assert_eq!(h.text_of("press-count"), "0");
 
-    // Re-enable button -> explicit style reset restores opacity=1.0 and tabIndex=0.
+    // Re-enable button -> explicit style reset restores opacity=1.0 while keeping native focusability.
     h.press("toggle-disabled");
     let btn = h.find("primary-btn");
     assert_eq!(h.raw_bool(btn, "disabled"), Some(false));
-    assert_eq!(h.raw_str(btn, "tabIndex"), Some("0"));
+    assert_eq!(h.raw_str(btn, "tabIndex"), None);
     assert!((h.opacity(btn) - 1.0).abs() < 1e-3);
 
     // Declarative pseudo-states & cursor replace legacy focus-signal hacks.

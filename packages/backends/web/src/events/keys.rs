@@ -51,28 +51,22 @@ pub fn should_prevent_default_widget_key(
         return target_role == Some("combobox") && matches!(key, "ArrowUp" | "ArrowDown");
     }
     let is_native_button = target_tag.eq_ignore_ascii_case("BUTTON");
+    let is_override_role = matches!(target_role, Some("checkbox" | "radio" | "tab" | "menuitem"));
     match key {
+        " " if modifiers.shift() || (is_native_button && !is_override_role) => false,
         " " => {
-            if is_native_button || modifiers.shift() {
-                return false;
-            }
             nearest_summary_matches_key_el
+                || is_override_role
                 || matches!(
                     target_role,
-                    Some(
-                        "checkbox"
-                            | "switch"
-                            | "radio"
-                            | "option"
-                            | "tab"
-                            | "menuitem"
-                            | "slider"
-                            | "combobox"
-                            | "button"
-                    )
+                    Some("switch" | "option" | "slider" | "combobox" | "button")
                 )
         }
-        "Enter" => nearest_summary_matches_key_el || (target_tag.eq_ignore_ascii_case("INPUT") && target_role == Some("switch")),
+        "Enter" => {
+            nearest_summary_matches_key_el
+                || (is_native_button && is_override_role)
+                || (target_tag.eq_ignore_ascii_case("INPUT") && target_role == Some("switch"))
+        }
         "ArrowLeft" | "ArrowRight" => owned_arrows.owns_horizontal(),
         "ArrowUp" | "ArrowDown" => owned_arrows.owns_vertical(),
         "Home" | "End" => owned_arrows != ArrowAxes::NONE,

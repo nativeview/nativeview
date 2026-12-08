@@ -3,19 +3,22 @@
 //! and `Escape` dismissal (a runtime close request reaching the menu's `onclose`).
 
 use std::borrow::Cow;
+use std::rc::Rc;
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify, InteractionEvent};
 use nativeview_reactive::{create_effect, untrack, Callback, CopyProp, LocalSignal, ReadSignal};
 use nativeview_store::ValidatedEvent;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{
-    AriaHasPopup, AriaRole, AriaTriState, Overflow, OverflowWrap, OverlayLayer, TextAlign,
+    AriaHasPopup, AriaRole, AriaTriState, Interaction, Overflow, OverflowWrap, OverlayLayer,
+    TextAlign,
 };
 use nativeview_view::{
     component, AriaProps, EventCx, For, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
-    TextProp, View,
+    TextProp, TypedEventModifier, View,
 };
 
+use crate::components::actions::{PressActivationKeys, Pressable};
 use crate::components::html_tables::OverlaySpec;
 use crate::components::interactive::{use_instance_id, with_pressable_states, InteractionProps};
 use crate::components::overlays::close::{use_close_latch_with, CloseLatch};
@@ -77,7 +80,7 @@ fn dispatch_menu_key(
         return;
     }
     match ev.key() {
-        "Enter" | " " | "Space" if latch.is_open() => {
+        "Enter" | " " | "Space" if !ev.repeat() && latch.is_open() => {
             cx.stop_propagation();
             let selected = roving.with_untracked(|r| r.active_id().map(str::to_owned));
             if let Some(id) = selected {
@@ -184,72 +187,54 @@ pub(crate) fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
                     let is_destructive = move || row.with(|(_, it)| it.destructive);
                     let item_test_id = format!("{b_id}-item-{item_id}");
 
-                    Node::new()
-                        .debug_id(item_test_id.clone())
-                        .test_id(item_test_id)
-                        .aria(AriaProps::new().role(AriaRole::MenuItem))
-                        .with(
-                            InteractionProps::new()
-                                .disabled(is_disabled)
-                                .focusable(true)
-                                .tab_index(move || {
-                                    Some(roving.with(|r| r.tab_index_for(idx_get())) as i16)
+                    let item_style = move || {
+                        let theme = use_theme();
+                        let item_disabled = is_disabled();
+                        let is_active = !item_disabled
+                            && roving.with(|r| r.active_index() == Some(idx_get()));
+                        let bg = if is_active {
+                            theme.surface.subtle
+                        } else {
+                            ColorRgba::TRANSPARENT
+                        };
+                        let bc = if is_active {
+                            theme.border.focus
+                        } else {
+                            ColorRgba::TRANSPARENT
+                        };
+                        with_pressable_states(
+                            TypedStyle::new()
+                                .flex_shrink(0.0)
+                                .min_width_px(0.0)
+                                .min_height_px(theme.scaled_control_px(36.0))
+                                .padding_xy(theme.spacing.md, theme.spacing.sm)
+                                .justify_content(FlexJustify::FlexStart)
+                                .align_items(FlexAlign::Center)
+                                .flex_row()
+                                .surface(TypedSurfaceStyle {
+                                    background: bg,
+                                    border_width: 1.0,
+                                    border_color: bc,
+                                    border_radius: theme.radius.sm,
+                                    opacity: if item_disabled { 0.45 } else { 1.0 },
+                                    box_shadow: None,
                                 }),
+                            &theme,
+                            bg,
+                            item_disabled,
                         )
-                        .style(move || {
-                            let theme = use_theme();
-                            let item_disabled = is_disabled();
-                            let is_active = !item_disabled
-                                && roving.with(|r| r.active_index() == Some(idx_get()));
-                            let bg = if is_active {
-                                theme.surface.subtle
-                            } else {
-                                ColorRgba::TRANSPARENT
-                            };
-                            let bc = if is_active {
-                                theme.border.focus
-                            } else {
-                                ColorRgba::TRANSPARENT
-                            };
-                            with_pressable_states(
-                                TypedStyle::new()
-                                    .flex_shrink(0.0)
-                                    .min_width_px(0.0)
-                                    .min_height_px(theme.scaled_control_px(36.0))
-                                    .padding_xy(theme.spacing.md, theme.spacing.sm)
-                                    .justify_content(FlexJustify::FlexStart)
-                                    .align_items(FlexAlign::Center)
-                                    .flex_row()
-                                    .surface(TypedSurfaceStyle {
-                                        background: bg,
-                                        border_width: 1.0,
-                                        border_color: bc,
-                                        border_radius: theme.radius.sm,
-                                        opacity: if item_disabled { 0.45 } else { 1.0 },
-                                        box_shadow: None,
-                                    }),
-                                &theme,
-                                bg,
-                                item_disabled,
-                            )
-                        })
-                        .on_press(move |_| {
-                            let (cur_idx, item_disabled) =
-                                untrack(|| row.with(|(i, it)| (*i, it.disabled)));
-                            if !item_disabled && latch.is_open() {
-                                roving.with_mut(|r| {
-                                    let _ = r.set_active_index(cur_idx);
-                                });
-                                if let Some(handler) = on_select {
-                                    let _ = handler.try_call(item_id.clone());
-                                }
-                                let _ = latch.close(on_open_change);
-                            }
-                        })
-                        .on_key(InteractionEvent::KeyDown, move |cx| {
+                    };
+
+                    let mut key_mods = ModifierList::new();
+                    key_mods.push(TypedEventModifier::<Interaction> {
+                        event: InteractionEvent::KeyDown,
+                        listener: Rc::new(move |cx| {
                             dispatch_menu_key(cx, roving, latch, on_select, on_open_change);
-                        })
-                        .child(Text(move || row.with(|(_, it)| it.label.clone())).style(move || {
+                        }),
+                    });
+
+                    let label_text =
+                        Text(move || row.with(|(_, it)| it.label.clone())).style(move || {
                             let theme = use_theme();
                             let item_disabled = is_disabled();
                             let is_active = !item_disabled
@@ -271,7 +256,34 @@ pub(crate) fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
                                     text_align: TextAlign::Left,
                                     opacity: 1.0,
                                 })
-                        }))
+                        });
+
+                    Pressable::builder()
+                        .id(item_test_id.clone())
+                        .test_id(item_test_id)
+                        .aria_role(AriaRole::MenuItem)
+                        .disabled(Prop::Derived(Box::new(is_disabled)))
+                        .tab_index(OptProp::Derived(Box::new(move || {
+                            Some(roving.with(|r| r.tab_index_for(idx_get())) as i16)
+                        })))
+                        .activation_keys(PressActivationKeys::None)
+                        .nv_style(OptProp::Derived(Box::new(move || Some(item_style()))))
+                        .on_press(move |()| {
+                            let (cur_idx, item_disabled) =
+                                untrack(|| row.with(|(i, it)| (*i, it.disabled)));
+                            if !item_disabled && latch.is_open() {
+                                roving.with_mut(|r| {
+                                    let _ = r.set_active_index(cur_idx);
+                                });
+                                if let Some(handler) = on_select {
+                                    let _ = handler.try_call(item_id.clone());
+                                }
+                                let _ = latch.close(on_open_change);
+                            }
+                        })
+                        .with(key_mods)
+                        .children(label_text)
+                        .build()
                 },
             );
 
@@ -387,15 +399,6 @@ pub fn DropdownMenu(
     let menu_id = format!("{base_id}-menu");
 
     let controlled = on_open_change.is_some();
-    let menu_trigger_invoker = crate::components::html_tables::html_invoker_mod(
-        OptTextProp::Static(Some(Cow::Borrowed("button"))),
-        OptTextProp::default(),
-        OptTextProp::default(),
-        OptTextProp::Static((!controlled).then_some(Cow::Borrowed("toggle-popover"))),
-        OptTextProp::Static((!controlled).then(|| Cow::Owned(menu_id.clone()))),
-        OptTextProp::Static((!controlled).then(|| Cow::Owned(menu_id.clone()))),
-        OptTextProp::Static((!controlled).then_some(Cow::Borrowed("toggle"))),
-    );
 
     let menu_view = build_menu_panel(MenuPanelConfig {
         open: open_copy,
@@ -414,6 +417,97 @@ pub fn DropdownMenu(
         menu_id: menu_id.clone(),
     });
 
+    let trigger_style = move || {
+        let theme = use_theme();
+        with_pressable_states(
+            TypedStyle::new()
+                .min_width_px(0.0)
+                .min_height_px(theme.scaled_control_px(36.0))
+                .padding_xy(theme.spacing.md, theme.spacing.sm)
+                .justify_content(FlexJustify::Center)
+                .align_items(FlexAlign::Center)
+                .surface(TypedSurfaceStyle {
+                    background: theme.surface.base,
+                    border_width: 1.0,
+                    border_color: theme.border.default,
+                    border_radius: theme.radius.md,
+                    opacity: 1.0,
+                    box_shadow: None,
+                }),
+            &theme,
+            theme.surface.base,
+            false,
+        )
+    };
+
+    let mut trigger_key_mods = ModifierList::new();
+    trigger_key_mods.push(TypedEventModifier::<Interaction> {
+        event: InteractionEvent::KeyDown,
+        listener: Rc::new(move |cx| {
+            let ev = cx.event();
+            if ev.is_composing() || ev.meta() || ev.ctrl() || ev.alt() {
+                return;
+            }
+            if !latch.is_open() {
+                if !ev.repeat() && matches!(ev.key(), "ArrowDown" | "Enter" | " " | "Space") {
+                    cx.stop_propagation();
+                    if let Some(handler) = on_open_change {
+                        let _ = handler.try_call(true);
+                    }
+                }
+            } else {
+                dispatch_menu_key(cx, roving, latch, on_select, on_open_change);
+            }
+        }),
+    });
+
+    let trigger_label_view = Text(trigger_label).style(move || {
+        let theme = use_theme();
+        TypedStyle::new()
+            .flex_shrink(1.0)
+            .min_width_px(0.0)
+            .line_height_ratio(theme.typography.body.line_height)
+            .text_style(TypedTextStyle {
+                color: theme.text.primary,
+                font_size: theme.typography.body.size,
+                font_weight: 500,
+                text_align: TextAlign::Center,
+                opacity: 1.0,
+            })
+    });
+
+    let trigger_view = Pressable::builder()
+        .id(trigger_id.clone())
+        .test_id(trigger_id)
+        .aria_role(AriaRole::Button)
+        .aria_has_popup(AriaHasPopup::Menu)
+        .aria_expanded(OptProp::Derived(Box::new(move || {
+            Some(if open_copy.get() {
+                AriaTriState::True
+            } else {
+                AriaTriState::False
+            })
+        })))
+        .aria_controls(menu_id.clone())
+        .command(OptTextProp::Static(
+            (!controlled).then_some(Cow::Borrowed("toggle-popover")),
+        ))
+        .commandfor(OptTextProp::Static(
+            (!controlled).then(|| Cow::Owned(menu_id.clone())),
+        ))
+        .popovertarget(OptTextProp::Static(
+            (!controlled).then_some(Cow::Owned(menu_id)),
+        ))
+        .popovertargetaction(OptTextProp::Static(
+            (!controlled).then_some(Cow::Borrowed("toggle")),
+        ))
+        .activation_keys(PressActivationKeys::None)
+        .nv_style(OptProp::Derived(Box::new(move || Some(trigger_style()))))
+        .on_press(move |()| latch.toggle(on_open_change))
+        .with(trigger_key_mods)
+        .children(trigger_label_view)
+        .build();
+
     Node::new()
         .test_id(base_id)
         .with(with)
@@ -424,78 +518,6 @@ pub fn DropdownMenu(
                 .gap(theme.spacing.xs)
                 .merge_opt(nv_style.get().as_ref())
         })
-        .child(
-            Node::new()
-                .debug_id(trigger_id.clone())
-                .test_id(trigger_id)
-                .with(menu_trigger_invoker)
-                .aria(
-                    AriaProps::new()
-                        .role(AriaRole::Button)
-                        .has_popup(AriaHasPopup::Menu)
-                        .expanded(move || {
-                            Some(if open_copy.get() {
-                                AriaTriState::True
-                            } else {
-                                AriaTriState::False
-                            })
-                        })
-                        .controls(menu_id),
-                )
-                .with(InteractionProps::new().focusable(true).tab_index(0i16))
-                .style(move || {
-                    let theme = use_theme();
-                    with_pressable_states(
-                        TypedStyle::new()
-                            .min_width_px(0.0)
-                            .min_height_px(theme.scaled_control_px(36.0))
-                            .padding_xy(theme.spacing.md, theme.spacing.sm)
-                            .justify_content(FlexJustify::Center)
-                            .align_items(FlexAlign::Center)
-                            .surface(TypedSurfaceStyle {
-                                background: theme.surface.base,
-                                border_width: 1.0,
-                                border_color: theme.border.default,
-                                border_radius: theme.radius.md,
-                                opacity: 1.0,
-                                box_shadow: None,
-                            }),
-                        &theme,
-                        theme.surface.base,
-                        false,
-                    )
-                })
-                .on_press(move |_| latch.toggle(on_open_change))
-                .on_key(InteractionEvent::KeyDown, move |cx| {
-                    let ev = cx.event();
-                    if ev.is_composing() || ev.meta() || ev.ctrl() || ev.alt() {
-                        return;
-                    }
-                    if !latch.is_open() {
-                        if matches!(ev.key(), "ArrowDown" | "Enter" | " " | "Space") {
-                            cx.stop_propagation();
-                            if let Some(handler) = on_open_change {
-                                let _ = handler.try_call(true);
-                            }
-                        }
-                    } else {
-                        dispatch_menu_key(cx, roving, latch, on_select, on_open_change);
-                    }
-                })
-                .child(Text(trigger_label).style(move || {
-                    let theme = use_theme();
-                    TypedStyle::new()
-                        .flex_shrink(1.0)
-                        .min_width_px(0.0)
-                        .line_height_ratio(theme.typography.body.line_height)
-                        .text_style(TypedTextStyle {
-                            color: theme.text.primary,
-                            font_size: theme.typography.body.size,
-                            font_weight: 500,
-                            text_align: TextAlign::Center,
-                            opacity: 1.0,
-                        })
-                })),
-        )
+        .child(trigger_view)
         .child(menu_view)
 }

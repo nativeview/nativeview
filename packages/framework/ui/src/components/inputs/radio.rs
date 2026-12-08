@@ -4,19 +4,21 @@
 //! [`TooltipTriggerContext`] integration.
 
 use std::borrow::Cow;
+use std::rc::Rc;
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify, InteractionEvent};
 use nativeview_reactive::{untrack, Callback, Memo, ReadSignal};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{
-    AriaLive, AriaOrientation, AriaRole, AriaTriState, FlexWrap, TextAlign,
+    AriaLive, AriaOrientation, AriaRole, AriaTriState, FlexWrap, Interaction, TextAlign,
 };
 use nativeview_tables::LayoutDirection;
 use nativeview_view::{
     component, AriaProps, For, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
-    TextProp, View,
+    TextProp, TypedEventModifier, View,
 };
 
+use crate::components::actions::{PressActivationKeys, Pressable};
 use crate::components::control_chrome::{control_desc_style, control_label_style, use_is_rtl};
 use crate::components::form_view::{use_choice_form_value, HiddenInput};
 use crate::components::interactive::{use_instance_id, with_pressable_states, InteractionProps};
@@ -24,10 +26,6 @@ use crate::components::listbox::{
     first_enabled_index, last_enabled_index, step_enabled_index, ListOption,
 };
 use crate::components::roles::radio_colors;
-use crate::components::tooltip::{
-    apply_tooltip_disabled_pointer_events, merge_aria_describedby, use_tooltip_trigger,
-    TooltipTriggerContext,
-};
 use crate::focus::Orientation;
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::use_theme;
@@ -330,20 +328,14 @@ fn RadioOption(
     on_select: Callback<String>,
     on_nav: Callback<(usize, &'static str)>,
 ) -> impl View {
-    let tip_ctx = use_tooltip_trigger();
     let index = index.into_copy();
     let label = label.into_copy();
     let checked = checked.into_copy();
     let tab_stop = tab_stop.into_copy();
     let disabled = disabled.into_copy();
-    let aria_desc = aria_describedby.into_copy();
 
     let press_val = value.clone();
     let key_val = value;
-
-    let merged_desc = OptTextProp::Derived(Box::new(move || {
-        merge_aria_describedby(aria_desc.get().map(Cow::into_owned), tip_ctx).map(Cow::Owned)
-    }));
 
     let ring = Node::new()
         .style(move || {
@@ -388,70 +380,35 @@ fn RadioOption(
             })
         }));
 
-    Node::new()
-        .debug_id(item_id.clone())
-        .test_id(item_id)
-        .aria(
-            AriaProps::new()
-                .role(AriaRole::Radio)
-                .label(OptTextProp::Derived(Box::new(move || Some(label.get()))))
-                .checked(move || {
-                    Some(if checked.get() {
-                        AriaTriState::True
-                    } else {
-                        AriaTriState::False
-                    })
-                })
-                .described_by(merged_desc),
-        )
-        .with(
-            InteractionProps::new()
-                .disabled(disabled)
-                .focusable(true)
-                .tab_index(move || {
-                    Some(if tab_stop.get() && !disabled.get() {
-                        0i16
-                    } else {
-                        -1i16
-                    })
+    let option_style = move || {
+        let theme = use_theme();
+        let dis = disabled.get();
+        with_pressable_states(
+            TypedStyle::new()
+                .flex_row()
+                .align_items(FlexAlign::Center)
+                .min_width_px(0.0)
+                .min_height_px(theme.scaled_control_px(28.0))
+                .gap(theme.spacing.sm)
+                .padding_xy(theme.spacing.xs, 2.0)
+                .surface(TypedSurfaceStyle {
+                    background: ColorRgba::TRANSPARENT,
+                    border_width: 0.0,
+                    border_color: ColorRgba::TRANSPARENT,
+                    border_radius: theme.radius.sm,
+                    opacity: if dis { 0.5 } else { 1.0 },
+                    box_shadow: None,
                 }),
+            &theme,
+            ColorRgba::TRANSPARENT,
+            dis,
         )
-        .style(move || {
-            let theme = use_theme();
-            let dis = disabled.get();
-            apply_tooltip_disabled_pointer_events(
-                with_pressable_states(
-                    TypedStyle::new()
-                        .flex_row()
-                        .align_items(FlexAlign::Center)
-                        .min_width_px(0.0)
-                        .min_height_px(theme.scaled_control_px(28.0))
-                        .gap(theme.spacing.sm)
-                        .padding_xy(theme.spacing.xs, 2.0)
-                        .surface(TypedSurfaceStyle {
-                            background: ColorRgba::TRANSPARENT,
-                            border_width: 0.0,
-                            border_color: ColorRgba::TRANSPARENT,
-                            border_radius: theme.radius.sm,
-                            opacity: if dis { 0.5 } else { 1.0 },
-                            box_shadow: None,
-                        }),
-                    &theme,
-                    ColorRgba::TRANSPARENT,
-                    dis,
-                ),
-                dis,
-                tip_ctx,
-            )
-        })
-        .on_focus(move |_| TooltipTriggerContext::notify_focus(tip_ctx, untrack(|| disabled.get())))
-        .on_blur(move |_| TooltipTriggerContext::notify_blur(tip_ctx))
-        .on_press(move |_| {
-            if !untrack(|| disabled.get()) {
-                let _ = on_select.try_call(press_val.clone());
-            }
-        })
-        .on_key(InteractionEvent::KeyDown, move |cx| {
+    };
+
+    let mut key_mods = ModifierList::new();
+    key_mods.push(TypedEventModifier::<Interaction> {
+        event: InteractionEvent::KeyDown,
+        listener: Rc::new(move |cx| {
             let ev = cx.event();
             if untrack(|| disabled.get())
                 || ev.is_composing()
@@ -463,8 +420,10 @@ fn RadioOption(
             }
             let nav_key = match ev.key() {
                 " " | "Space" => {
-                    cx.stop_propagation();
-                    let _ = on_select.try_call(key_val.clone());
+                    if !ev.repeat() && !ev.shift() {
+                        cx.stop_propagation();
+                        let _ = on_select.try_call(key_val.clone());
+                    }
                     return;
                 }
                 "ArrowUp" => "ArrowUp",
@@ -477,22 +436,55 @@ fn RadioOption(
             };
             cx.stop_propagation();
             let _ = on_nav.try_call((untrack(|| index.get()), nav_key));
+        }),
+    });
+
+    let label_text = Text(move || label.get()).style(move || {
+        let theme = use_theme();
+        TypedStyle::new()
+            .flex_shrink(1.0)
+            .min_width_px(0.0)
+            .line_height_ratio(theme.typography.body.line_height)
+            .text_style(TypedTextStyle {
+                color: theme.text.primary,
+                font_size: theme.typography.body.size,
+                font_weight: 400,
+                text_align: TextAlign::Left,
+                opacity: 1.0,
+            })
+    });
+
+    Pressable::builder()
+        .id(item_id.clone())
+        .test_id(item_id)
+        .aria_role(AriaRole::Radio)
+        .accessibility_label(OptTextProp::Derived(Box::new(move || Some(label.get()))))
+        .aria_checked(OptProp::Derived(Box::new(move || {
+            Some(if checked.get() {
+                AriaTriState::True
+            } else {
+                AriaTriState::False
+            })
+        })))
+        .aria_describedby(aria_describedby)
+        .disabled(disabled)
+        .tab_index(OptProp::Derived(Box::new(move || {
+            Some(if tab_stop.get() && !disabled.get() {
+                0i16
+            } else {
+                -1i16
+            })
+        })))
+        .activation_keys(PressActivationKeys::None)
+        .nv_style(OptProp::Derived(Box::new(move || Some(option_style()))))
+        .on_press(move |()| {
+            if !untrack(|| disabled.get()) {
+                let _ = on_select.try_call(press_val.clone());
+            }
         })
-        .child(ring)
-        .child(Text(move || label.get()).style(move || {
-            let theme = use_theme();
-            TypedStyle::new()
-                .flex_shrink(1.0)
-                .min_width_px(0.0)
-                .line_height_ratio(theme.typography.body.line_height)
-                .text_style(TypedTextStyle {
-                    color: theme.text.primary,
-                    font_size: theme.typography.body.size,
-                    font_weight: 400,
-                    text_align: TextAlign::Left,
-                    opacity: 1.0,
-                })
-        }))
+        .with(key_mods)
+        .children((ring, label_text))
+        .build()
 }
 
 #[cfg(test)]

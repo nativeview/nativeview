@@ -218,13 +218,12 @@ impl WebTableSystem for ToggleWebSystem {
         let checked = row.checked();
         let disabled = row.disabled();
         let checked_str = if checked { "true" } else { "false" };
-        let is_new_input = {
+        let (is_new_input, was_input) = {
             let mut active = self.active_inputs.lock().unwrap_or_else(|e| e.into_inner());
             if is_input {
-                active.insert(node)
+                (active.insert(node), false)
             } else {
-                active.remove(&node);
-                false
+                (false, active.remove(&node))
             }
         };
         let watched_only = dirty_words == 0 && !ctx.is_retagged();
@@ -236,7 +235,7 @@ impl WebTableSystem for ToggleWebSystem {
         if sync_all || watched_only {
             if is_input {
                 ctx.set_attr(node, "type", "checkbox");
-            } else {
+            } else if was_input {
                 ctx.remove_attr(node, "type");
             }
         }
@@ -258,7 +257,7 @@ impl WebTableSystem for ToggleWebSystem {
         if sync_all || watched_only || (dirty_words & TOGGLE_DISABLED_MASK) != 0 {
             if is_input {
                 ctx.sync_fallback_attr(node, "disabled", core.disabled, disabled.then_some(""));
-            } else {
+            } else if was_input && !core.disabled {
                 ctx.remove_attr(node, "disabled");
             }
             ctx.sync_fallback_attr(

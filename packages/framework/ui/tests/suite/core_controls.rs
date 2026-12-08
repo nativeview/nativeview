@@ -200,8 +200,10 @@ fn radio_group_roving_tabindex_wraps_skips_disabled_and_follows_reorder() {
     h.keydown("r-skia", "End", false);
     assert_eq!(h.text_of("rg-value"), "headless");
 
-    // Disabled items ignore activation.
-    h.press("r-web");
+    // Disabled items detach Press listeners and ignore activation.
+    let mut dis_batch = nativeview_abi::EventBatchBuf::new();
+    h.push_press(&mut dis_batch, "r-web");
+    assert!(!h.dispatch_events(dis_batch.as_validated()));
     assert_eq!(h.text_of("rg-value"), "headless");
 
     // Reordering rebuilds navigation order (no append-only roster): Home is now "headless".

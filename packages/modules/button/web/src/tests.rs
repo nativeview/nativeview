@@ -256,3 +256,70 @@ fn button_base_rules_stay_in_nv_base_and_reflect_interaction_disabled() {
     assert!(s_slice.contains("color:#fef08a;"), "{s_slice}");
     assert!(s_slice.contains("font-size:20px;"), "{s_slice}");
 }
+
+#[test]
+fn pressable_web_renders_button_tag_for_trigger_roles_in_ssr_and_live_commit() {
+    let roles = [
+        (AriaRole::Checkbox, "checkbox"),
+        (AriaRole::Switch, "switch"),
+        (AriaRole::Radio, "radio"),
+        (AriaRole::Tab, "tab"),
+        (AriaRole::MenuItem, "menuitem"),
+    ];
+
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let mut nodes = Vec::new();
+    for (role, _) in roles {
+        let id = tx.create();
+        tx.edit::<Pressable>(id).role(ButtonRole::Button);
+        tx.edit::<Accessibility>(id).role(Some(role));
+        nodes.push(id);
+    }
+    tx.set_children(NodeId::ROOT, &nodes);
+    let mut changes = ChangeSet::default();
+    tx.commit_into(&mut changes);
+
+    let mut web = WebBackend::new();
+    register(web.table_registry_mut());
+    let ssr = web.render_ssr(&store);
+
+    assert_eq!(
+        ssr.html.matches("<button ").count(),
+        roles.len(),
+        "every trigger role must render as <button>: {}",
+        ssr.html
+    );
+    assert_eq!(
+        ssr.html.matches("data-nv-pressable=\"\"").count(),
+        roles.len(),
+        "{}",
+        ssr.html
+    );
+    assert_eq!(
+        ssr.html.matches("type=\"button\"").count(),
+        roles.len(),
+        "{}",
+        ssr.html
+    );
+    for (_, role_str) in roles {
+        assert!(
+            ssr.html.contains(&format!("role=\"{role_str}\"")),
+            "missing role={role_str}: {}",
+            ssr.html
+        );
+    }
+
+    web.commit(&store, &changes).expect("live commit");
+    for &id in &nodes {
+        let attrs = web.renderer().plugin_attrs(id);
+        assert!(
+            attrs.iter().any(|(k, v)| k == "type" && v == "button"),
+            "live commit must set type=button on trigger role button: {attrs:?}"
+        );
+        assert!(
+            attrs.iter().any(|(k, v)| k == "data-nv-pressable" && v.is_empty()),
+            "live commit must set data-nv-pressable: {attrs:?}"
+        );
+    }
+}
