@@ -32,6 +32,9 @@ class _WebViewStageCardState extends State<WebViewStageCard> {
   @override
   void didUpdateWidget(covariant WebViewStageCard oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.controller, widget.controller)) {
+      _detachFrom(oldWidget.controller);
+    }
     _syncAttachment();
   }
 
@@ -58,12 +61,14 @@ class _WebViewStageCardState extends State<WebViewStageCard> {
     }
   }
 
-  void _detachIfAttached() {
-    if (_attachedSessionId > 0 && !widget.controller.isDisposed) {
-      widget.controller.detachSessionView(_attachedSessionId, _viewToken);
+  void _detachFrom(WebViewShowcaseController controller) {
+    if (_attachedSessionId > 0 && !controller.isDisposed) {
+      controller.detachSessionView(_attachedSessionId, _viewToken);
     }
     _attachedSessionId = 0;
   }
+
+  void _detachIfAttached() => _detachFrom(widget.controller);
 
   @override
   Widget build(BuildContext context) {

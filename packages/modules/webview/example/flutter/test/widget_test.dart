@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -217,4 +219,232 @@ void main() {
       );
     },
   );
+
+  testWidgets(
+    'swapping controller detaches old stage view and attaches new controller cleanly, updating attached telemetry without lag',
+    (tester) async {
+      final first = WebViewShowcaseController(initialMode: WebViewBackendMode.inMemory);
+      final second = WebViewShowcaseController(initialMode: WebViewBackendMode.inMemory);
+      addTearDown(first.dispose);
+      addTearDown(second.dispose);
+
+      first.createSession(initialUrl: 'about:blank');
+      second.createSession(initialUrl: 'about:blank');
+
+      await tester.pumpWidget(WebViewShowcaseApp(controller: first));
+      // Post-frame attachment notify schedules one rebuild frame to reflect attached=true immediately.
+      await tester.pumpAndSettle();
+      expect(first.navigationState?.attached, isTrue);
+      expect(find.textContaining('attached=true'), findsOneWidget);
+
+      await tester.pumpWidget(WebViewShowcaseApp(controller: second));
+      await tester.pumpAndSettle();
+
+      expect(first.navigationState?.attached, isFalse);
+      expect(second.navigationState?.attached, isTrue);
+      expect(find.textContaining('attached=true'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'captures synchronous initial-URL callbacks during createSession and rolls back on failure',
+    (tester) async {
+      final backend = _RecordingWebViewBackend(emitSyncInitialLoad: true);
+      final controller = WebViewShowcaseController(customBackend: backend);
+      addTearDown(controller.dispose);
+
+      final firstSid = controller.createSession(initialUrl: 'https://example.com/start');
+      expect(firstSid, isNotNull);
+      expect(controller.sessionId, firstSid);
+      expect(controller.events.any((e) => e.kind == LogEventKind.loadStart), isTrue);
+      expect(controller.events.any((e) => e.kind == LogEventKind.loadEnd), isTrue);
+      expect(controller.currentUrl, 'https://example.com/start');
+
+      // If a subsequent createSession fails, the previous active session remains intact.
+      backend.failNextCreate = true;
+      final failedSid = controller.createSession(initialUrl: 'https://example.com/fail');
+      expect(failedSid, isNull);
+      expect(controller.sessionId, firstSid);
+      expect(controller.currentUrl, 'https://example.com/start');
+      expect(controller.lastError, contains('createSession'));
+    },
+  );
+
+  testWidgets(
+    'guards queryCapabilities against backend switch/dispose race and cancels superseded/closed/disposed evals',
+    (tester) async {
+      // 1. Stale refreshCapabilities completion after switchBackendMode / dispose is ignored.
+      final capsGate = Completer<Map<String, Object?>>();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(methodChannel, (call) {
+        if (call.method == 'capabilities') {
+          return capsGate.future;
+        }
+        return Future<Object?>.value(null);
+      });
+
+      final channelController = WebViewShowcaseController(initialMode: WebViewBackendMode.nativeChannel);
+      final capsFuture = channelController.queryCapabilities();
+      await channelController.switchBackendMode(WebViewBackendMode.inMemory);
+      expect(channelController.capabilities?.supported, isTrue);
+      capsGate.complete(<String, Object?>{
+        'supported': false,
+        'supportsEvaluateScript': false,
+        'supportsPostMessage': false,
+        'supportsHistoryQuery': false,
+        'supportsLoadHtml': false,
+      });
+      await capsFuture;
+      expect(channelController.capabilities?.supported, isTrue);
+      channelController.dispose();
+
+      // 2. Pending evaluateScript cancelled on supersession, closeSession, and dispose.
+      final backend = _RecordingWebViewBackend();
+      final controller = WebViewShowcaseController(customBackend: backend);
+      controller.createSession(initialUrl: 'about:blank');
+
+      final eval1 = controller.evaluateScript('first()');
+      final req1 = backend.evalCompleters.keys.single;
+      final eval2 = controller.evaluateScript('second()');
+      expect(backend.cancelledEvalIds, contains(req1));
+      final req2 = backend.evalCompleters.keys.where((id) => id != req1).single;
+
+      // Late completion of superseded eval1 must not overwrite state.
+      backend.evalCompleters[req1]!.complete('stale-1');
+      await eval1;
+      expect(controller.lastEvalResult, isNull);
+      expect(controller.isEvaluating, isTrue);
+
+      // Closing session cancels active eval2.
+      controller.closeSession();
+      expect(backend.cancelledEvalIds, contains(req2));
+      expect(controller.isEvaluating, isFalse);
+      backend.evalCompleters[req2]!.complete('late-2');
+      await eval2;
+      expect(controller.lastEvalResult, isNull);
+
+      // Disposing controller cancels active eval3.
+      controller.createSession(initialUrl: 'about:blank');
+      final eval3 = controller.evaluateScript('third()');
+      final req3 = backend.evalCompleters.keys.last;
+      controller.dispose();
+      expect(backend.cancelledEvalIds, contains(req3));
+      backend.evalCompleters[req3]!.complete('late-3');
+      await eval3;
+    },
+  );
+}
+
+final class _RecordingWebViewBackend implements NvWebViewPlatformBackend {
+  _RecordingWebViewBackend({this.emitSyncInitialLoad = false});
+
+  final bool emitSyncInitialLoad;
+  bool failNextCreate = false;
+  NvWebViewPlatformCallbacks? _callbacks;
+  final Map<int, String> _urls = <int, String>{};
+  final Map<int, Completer<String>> evalCompleters = <int, Completer<String>>{};
+  final List<int> cancelledEvalIds = <int>[];
+
+  @override
+  void attachCallbacks(NvWebViewPlatformCallbacks? callbacks) {
+    _callbacks = callbacks;
+  }
+
+  @override
+  WebViewCapabilities capabilities() => const WebViewCapabilities(
+        supported: true,
+        supportsEvaluateScript: true,
+        supportsPostMessage: true,
+        supportsHistoryQuery: true,
+        supportsLoadHtml: true,
+        reserved0: 0,
+        reserved1: 0,
+        reserved2: 0,
+      );
+
+  @override
+  void createSession(int sessionId, WebViewConfig config, String? validatedInitialUrl) {
+    if (failNextCreate) {
+      failNextCreate = false;
+      throw DirectException(ModStatus.internalError.code, 'injected create failure');
+    }
+    _urls[sessionId] = validatedInitialUrl ?? '';
+    if (emitSyncInitialLoad && validatedInitialUrl != null && validatedInitialUrl.isNotEmpty) {
+      _callbacks?.onNavigationStarted(sessionId, validatedInitialUrl);
+      _callbacks?.onNavigationFinished(
+        sessionId,
+        validatedInitialUrl,
+        canGoBack: false,
+        canGoForward: false,
+      );
+    }
+  }
+
+  @override
+  void destroySession(int sessionId) {
+    _urls.remove(sessionId);
+  }
+
+  @override
+  void navigate(int sessionId, String validatedUrl) {
+    _urls[sessionId] = validatedUrl;
+  }
+
+  @override
+  void loadHtml(int sessionId, String html, String? validatedBaseUrl) {
+    _urls[sessionId] = validatedBaseUrl ?? 'about:blank';
+  }
+
+  @override
+  void reload(int sessionId) {}
+
+  @override
+  void stopLoading(int sessionId) {}
+
+  @override
+  void goBack(int sessionId) {}
+
+  @override
+  void goForward(int sessionId) {}
+
+  @override
+  void setAllowsBackForward(int sessionId, bool enabled) {}
+
+  @override
+  void setScrollable(int sessionId, bool scrollable) {}
+
+  @override
+  void postMessage(int sessionId, String message) {}
+
+  @override
+  Future<String> evaluateScript(int sessionId, String script, {int requestId = 0}) {
+    final completer = Completer<String>();
+    evalCompleters[requestId] = completer;
+    return completer.future;
+  }
+
+  @override
+  void cancelEvaluateScript(int requestId) {
+    cancelledEvalIds.add(requestId);
+  }
+
+  @override
+  bool canGoBack(int sessionId) => false;
+
+  @override
+  bool canGoForward(int sessionId) => false;
+
+  @override
+  String? liveUrl(int sessionId) => _urls[sessionId];
+
+  @override
+  void attachView(int sessionId, Object viewToken, {required bool scrollable}) {}
+
+  @override
+  void detachView(int sessionId, Object viewToken) {}
+
+  @override
+  void dispose() {
+    _callbacks = null;
+  }
 }

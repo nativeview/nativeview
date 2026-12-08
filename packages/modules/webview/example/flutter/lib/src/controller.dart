@@ -2,7 +2,7 @@
 /// `InMemoryWebViewBackend`, and single-source `NvWebviewUrlPolicy`.
 library;
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:nativeview_host/nativeview_host.dart';
 import 'package:nativeview_webview_flutter/web.dart';
 
@@ -41,6 +41,8 @@ final class WebViewShowcaseController extends ChangeNotifier implements NvWebVie
   String? _loadedHtmlPreview;
   String? _lastEvalResult;
   bool _isEvaluating = false;
+  int? _pendingEvalRequestId;
+  bool _postFrameNotifyScheduled = false;
   int _postedMessageCount = 0;
   int _receivedMessageCount = 0;
   String? _lastPostedMessage;
@@ -118,13 +120,15 @@ final class WebViewShowcaseController extends ChangeNotifier implements NvWebVie
       try {
         await backend.refreshCapabilities();
       } on Object catch (e) {
-        _capabilities = _backend.capabilities();
+        if (_disposed || !identical(_backend, backend)) return;
+        _capabilities = backend.capabilities();
         _recordError('capabilities', e);
         return;
       }
+      if (_disposed || !identical(_backend, backend)) return;
     }
     _runGuarded('capabilities', () {
-      final caps = _backend.capabilities();
+      final caps = backend.capabilities();
       _capabilities = caps;
       _lastError = null;
       _lastOperation = 'Queried capabilities';
@@ -162,14 +166,38 @@ final class WebViewShowcaseController extends ChangeNotifier implements NvWebVie
       userAgent: null,
     );
     final created = _sessionIds.allocate(_activeSessionIds.contains);
+    final previous = _sessionId;
+    final prevAllowsBackForward = _allowsBackForward;
+    final prevJavascriptEnabled = _javascriptEnabled;
+    final prevIsLoading = _isLoading;
+    final prevProgressBps = _progressBps;
+    final prevLastRequestedUrl = _lastRequestedUrl;
+    final prevLastError = _lastError;
+
+    // Bind session ID and options before invoking the backend so synchronous initial-URL
+    // lifecycle callbacks emitted inside createSession() are captured rather than dropped.
+    _sessionId = created;
+    _allowsBackForward = allowBF;
+    _javascriptEnabled = javascriptEnabled;
+    _isLoading = false;
+    _progressBps = validatedInitial == null ? 0 : 10000;
+    _lastRequestedUrl = validatedInitial ?? '';
+    _lastError = null;
     try {
       _backend.createSession(created, config, validatedInitial);
     } on Object catch (e) {
+      _sessionId = previous;
+      _allowsBackForward = prevAllowsBackForward;
+      _javascriptEnabled = prevJavascriptEnabled;
+      _isLoading = prevIsLoading;
+      _progressBps = prevProgressBps;
+      _lastRequestedUrl = prevLastRequestedUrl;
+      _lastError = prevLastError;
       _recordError('createSession', e);
       return null;
     }
-    final previous = _sessionId;
     if (previous != 0) {
+      _cancelPendingEvaluation();
       if (_mountedViewToken case final tok?) {
         _backend.detachView(previous, tok);
         _mountedViewToken = null;
@@ -178,15 +206,8 @@ final class WebViewShowcaseController extends ChangeNotifier implements NvWebVie
       _activeSessionIds.remove(previous);
     }
     _activeSessionIds.add(created);
-    _sessionId = created;
-    _allowsBackForward = allowBF;
-    _javascriptEnabled = javascriptEnabled;
-    _isLoading = false;
-    _progressBps = validatedInitial == null ? 0 : 10000;
-    _lastRequestedUrl = validatedInitial ?? '';
     _loadedHtmlPreview = null;
     _lastEvalResult = null;
-    _lastError = null;
     _lastOperation = 'Created session #$created';
     _appendLog(
       LogEventKind.control,
@@ -298,10 +319,14 @@ final class WebViewShowcaseController extends ChangeNotifier implements NvWebVie
   bool attachSessionView(int sessionId, Object viewToken, {required bool scrollable}) {
     if (_disposed || sessionId <= 0 || sessionId != _sessionId) return false;
     if (_mountedViewToken != null && !identical(_mountedViewToken, viewToken)) return false;
+    final wasAttached = _mountedViewToken != null;
     _mountedViewToken = viewToken;
     _scrollable = scrollable;
     _backend.attachView(sessionId, viewToken, scrollable: scrollable);
     _refreshStateQuietly();
+    if (!wasAttached) {
+      _schedulePostFrameNotify();
+    }
     return true;
   }
 
@@ -317,6 +342,7 @@ final class WebViewShowcaseController extends ChangeNotifier implements NvWebVie
     _mountedViewToken = null;
     _backend.detachView(sessionId, viewToken);
     _refreshStateQuietly();
+    _schedulePostFrameNotify();
   }
 
   void refreshNavigationState({bool recordLog = true}) {
@@ -364,14 +390,23 @@ final class WebViewShowcaseController extends ChangeNotifier implements NvWebVie
       _recordError('evaluateScript', DirectException(ModStatus.permissionDenied.code, 'JS disabled'));
       return;
     }
+    _cancelPendingEvaluation();
     final targetSession = _sessionId;
+    final backend = _backend;
     final reqId = _nextRequestId++;
+    _pendingEvalRequestId = reqId;
     _isEvaluating = true;
     _lastOperation = 'Evaluating script...';
     _notifySafe();
     try {
-      final result = await _backend.evaluateScript(targetSession, script, requestId: reqId);
-      if (_disposed || _sessionId != targetSession) return;
+      final result = await backend.evaluateScript(targetSession, script, requestId: reqId);
+      if (_disposed ||
+          !identical(_backend, backend) ||
+          _sessionId != targetSession ||
+          _pendingEvalRequestId != reqId) {
+        return;
+      }
+      _pendingEvalRequestId = null;
       _isEvaluating = false;
       _lastEvalResult = result;
       _lastError = null;
@@ -379,7 +414,13 @@ final class WebViewShowcaseController extends ChangeNotifier implements NvWebVie
       _appendLog(LogEventKind.control, 'evaluateScript', '$script => $result');
       _notifySafe();
     } on Object catch (e) {
-      if (_disposed || _sessionId != targetSession) return;
+      if (_disposed ||
+          !identical(_backend, backend) ||
+          _sessionId != targetSession ||
+          _pendingEvalRequestId != reqId) {
+        return;
+      }
+      _pendingEvalRequestId = null;
       _isEvaluating = false;
       _recordError('evaluateScript', e);
     }
@@ -408,6 +449,7 @@ final class WebViewShowcaseController extends ChangeNotifier implements NvWebVie
 
   void closeSession() {
     if (!_requireActiveSession('closeSession')) return;
+    _cancelPendingEvaluation();
     final closingId = _sessionId;
     if (_mountedViewToken case final tok?) {
       _backend.detachView(closingId, tok);
@@ -505,6 +547,7 @@ final class WebViewShowcaseController extends ChangeNotifier implements NvWebVie
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _cancelPendingEvaluation();
     if (_sessionId != 0) {
       if (_mountedViewToken case final tok?) {
         _backend.detachView(_sessionId, tok);
@@ -517,6 +560,23 @@ final class WebViewShowcaseController extends ChangeNotifier implements NvWebVie
     _backend.attachCallbacks(null);
     _backend.dispose();
     super.dispose();
+  }
+
+  void _cancelPendingEvaluation() {
+    final pending = _pendingEvalRequestId;
+    if (pending == null) return;
+    _pendingEvalRequestId = null;
+    _isEvaluating = false;
+    _backend.cancelEvaluateScript(pending);
+  }
+
+  void _schedulePostFrameNotify() {
+    if (_disposed || _postFrameNotifyScheduled) return;
+    _postFrameNotifyScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _postFrameNotifyScheduled = false;
+      _notifySafe();
+    });
   }
 
   void _runSessionOp(String op, String okLabel, VoidCallback body) {
