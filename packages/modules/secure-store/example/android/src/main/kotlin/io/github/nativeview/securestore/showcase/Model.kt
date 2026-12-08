@@ -178,7 +178,7 @@ class ShowcaseModel(
             validateControlChars(service, account)
             val result = activeHost.get(SURFACE_TOKEN, service, account)
             clearLastReadBytes()
-            lastReadBytes = result?.copyOf()
+            lastReadBytes = result
             lastExistsResult = result != null
             clearError()
             if (result != null) {
@@ -198,7 +198,12 @@ class ShowcaseModel(
     fun checkExists(service: String, account: String): Boolean? {
         return try {
             validateControlChars(service, account)
-            val exists = activeHost.get(SURFACE_TOKEN, service, account) != null
+            val bytes = activeHost.get(SURFACE_TOKEN, service, account)
+            val exists = try {
+                bytes != null
+            } finally {
+                bytes?.fill(0)
+            }
             lastExistsResult = exists
             clearError()
             statusText = "Exists($service, $account) = $exists"

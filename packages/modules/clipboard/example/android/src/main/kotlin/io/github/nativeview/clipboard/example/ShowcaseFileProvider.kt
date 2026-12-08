@@ -10,6 +10,8 @@ import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import java.io.File
 import java.io.FileNotFoundException
+import java.io.IOException
+import java.util.Locale
 
 /**
  * Lightweight zero-AndroidX [ContentProvider] serving staged clipboard files strictly from
@@ -21,7 +23,7 @@ class ShowcaseFileProvider : ContentProvider() {
     override fun onCreate(): Boolean = true
 
     override fun getType(uri: Uri): String {
-        val last = uri.lastPathSegment?.lowercase() ?: ""
+        val last = uri.lastPathSegment?.lowercase(Locale.ROOT) ?: ""
         return when {
             last.endsWith(".png") -> "image/png"
             last.endsWith(".txt") -> "text/plain"
@@ -86,15 +88,27 @@ class ShowcaseFileProvider : ContentProvider() {
 
         fun stagingDir(context: Context): File = File(context.cacheDir, STAGING_SUBDIR)
 
+        private fun hasControlOrNul(value: String): Boolean =
+            value.any { ch -> ch == '\u0000' || ch.code < 0x20 || ch.code == 0x7F }
+
         fun uriForFile(context: Context, file: File): Uri {
-            val stagingRoot = stagingDir(context).canonicalFile
-            val target = file.canonicalFile
+            if (hasControlOrNul(file.path)) {
+                throw SecurityException("clipboard staging path contains control characters")
+            }
+            val stagingRoot: File
+            val target: File
+            try {
+                stagingRoot = stagingDir(context).canonicalFile
+                target = file.canonicalFile
+            } catch (e: IOException) {
+                throw SecurityException("failed to canonicalize clipboard staging path: ${e.message}", e)
+            }
             val prefix = stagingRoot.path + File.separator
             if (!target.path.startsWith(prefix)) {
                 throw SecurityException("file escapes clipboard staging directory: ${file.path}")
             }
             val rel = target.path.substring(prefix.length)
-            if (rel.isEmpty() || rel.contains('/') || rel.contains('\\') || rel == "." || rel == "..") {
+            if (rel.isEmpty() || rel.contains('/') || rel.contains('\\') || rel == "." || rel == ".." || hasControlOrNul(rel)) {
                 throw SecurityException("nested or invalid clipboard staging path: $rel")
             }
             return Uri.Builder()
@@ -118,11 +132,17 @@ class ShowcaseFileProvider : ContentProvider() {
                 throw SecurityException("unsupported provider path: ${uri.path}")
             }
             val rel = segments[1]
-            if (rel.isEmpty() || rel.contains('/') || rel.contains('\\') || rel == "." || rel == "..") {
+            if (rel.isEmpty() || rel.contains('/') || rel.contains('\\') || rel == "." || rel == ".." || hasControlOrNul(rel)) {
                 throw SecurityException("invalid provider file segment: $rel")
             }
-            val stagingRoot = stagingDir(context).canonicalFile
-            val candidate = File(stagingRoot, rel).canonicalFile
+            val stagingRoot: File
+            val candidate: File
+            try {
+                stagingRoot = stagingDir(context).canonicalFile
+                candidate = File(stagingRoot, rel).canonicalFile
+            } catch (e: IOException) {
+                throw SecurityException("failed to canonicalize provider file: ${e.message}", e)
+            }
             val prefix = stagingRoot.path + File.separator
             if (!candidate.path.startsWith(prefix) || candidate.parentFile != stagingRoot) {
                 throw SecurityException("path escapes clipboard staging directory: $rel")

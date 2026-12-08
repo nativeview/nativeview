@@ -219,6 +219,23 @@ class MainActivityTest {
         assertThrowsSecurityException("nested file in uriForFile") {
             ShowcaseFileProvider.uriForFile(activity.applicationContext, nestedFile)
         }
+
+        // 5. %00 (NUL) and ASCII control characters throw SecurityException (never raw IOException).
+        val nulUri = Uri.parse("content://$authority/${ShowcaseFileProvider.CACHE_SEGMENT}/bad%00name.txt")
+        assertThrowsSecurityException("NUL segment in resolveContainedFile") {
+            ShowcaseFileProvider.resolveContainedFile(activity, nulUri)
+        }
+        assertThrowsSecurityException("NUL segment via ContentResolver") {
+            activity.contentResolver.openFileDescriptor(nulUri, "r")
+        }
+        val ctrlUri = Uri.parse("content://$authority/${ShowcaseFileProvider.CACHE_SEGMENT}/bad%0Aname.txt")
+        assertThrowsSecurityException("ASCII control char segment in resolveContainedFile") {
+            ShowcaseFileProvider.resolveContainedFile(activity, ctrlUri)
+        }
+        val nulFile = File(stagingDir, "bad\u0000name.txt")
+        assertThrowsSecurityException("NUL path in uriForFile") {
+            ShowcaseFileProvider.uriForFile(activity.applicationContext, nulFile)
+        }
     }
 
     @Test

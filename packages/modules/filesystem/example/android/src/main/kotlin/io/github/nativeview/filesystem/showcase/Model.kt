@@ -557,7 +557,7 @@ class ShowcaseModel(
         fun formatBytesPreview(bytes: ByteArray): String {
             val hasControl = bytes.any { raw ->
                 val b = raw.toInt() and 0xFF
-                b < 0x09 || (b in 0x0B..0x1F) || b == 0x7F
+                b < 0x09 || b == 0x0B || b == 0x0C || (b in 0x0E..0x1F) || b == 0x7F
             }
             if (!hasControl) {
                 try {

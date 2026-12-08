@@ -79,6 +79,7 @@ class ShowcaseController(
     var operationCount: Int = 0
         private set
 
+    @Volatile
     var isShutdown: Boolean = false
         private set
 

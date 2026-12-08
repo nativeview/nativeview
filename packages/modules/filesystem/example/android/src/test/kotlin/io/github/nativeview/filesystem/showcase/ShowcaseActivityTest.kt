@@ -115,9 +115,12 @@ class ShowcaseActivityTest {
         assertEquals(false, activity.model.lastExistsResult)
         assertNull(activity.model.lastErrorStatus)
 
-        // Strict UTF-8 and control-byte preview formatting (0x0B..0x1F, 0x7F, invalid UTF-8 -> hex).
+        // Strict UTF-8 and control-byte preview formatting (TAB/LF/CRLF permitted; other control bytes & invalid UTF-8 -> hex).
         assertEquals("hello\tline\nnext", ShowcaseModel.formatBytesPreview("hello\tline\nnext".toByteArray()))
+        assertEquals("first\r\nsecond\r\n", ShowcaseModel.formatBytesPreview("first\r\nsecond\r\n".toByteArray()))
         assertTrue(ShowcaseModel.formatBytesPreview(byteArrayOf(0x41, 0x0B, 0x42)).startsWith("hex(3 B):"))
+        assertTrue(ShowcaseModel.formatBytesPreview(byteArrayOf(0x41, 0x0C, 0x42)).startsWith("hex(3 B):"))
+        assertTrue(ShowcaseModel.formatBytesPreview(byteArrayOf(0x41, 0x0E, 0x42)).startsWith("hex(3 B):"))
         assertTrue(ShowcaseModel.formatBytesPreview(byteArrayOf(0x41, 0x1B, 0x42)).startsWith("hex(3 B):"))
         assertTrue(ShowcaseModel.formatBytesPreview(byteArrayOf(0x41, 0x7F, 0x42)).startsWith("hex(3 B):"))
         assertTrue(ShowcaseModel.formatBytesPreview(byteArrayOf(0xFF.toByte(), 0xFE.toByte())).startsWith("hex(2 B):"))

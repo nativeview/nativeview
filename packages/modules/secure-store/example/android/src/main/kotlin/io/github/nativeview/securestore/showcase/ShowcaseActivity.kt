@@ -57,6 +57,14 @@ class ShowcaseActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (!isChangingConfigurations && ::secretInput.isInitialized) {
+            updatingSecretInput = true
+            try {
+                secretInput.text.clear()
+            } finally {
+                updatingSecretInput = false
+            }
+        }
         if (::model.isInitialized) {
             if (!isChangingConfigurations) {
                 model.clearEphemeralStore()

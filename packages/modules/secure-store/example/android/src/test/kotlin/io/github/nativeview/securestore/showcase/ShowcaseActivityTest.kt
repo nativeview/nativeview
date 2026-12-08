@@ -277,7 +277,8 @@ class ShowcaseActivityTest {
         assertNull(recreated.model.lastError)
 
         controller.destroy()
-        // Non-config destroy must clean up ephemeral ciphertext files on disk.
+        // Non-config destroy must clear secret input and clean up ephemeral ciphertext files on disk.
+        assertEquals("", recreated.secretInput.text.toString())
         assertEquals(0, recreated.model.entryCount())
     }
 }
