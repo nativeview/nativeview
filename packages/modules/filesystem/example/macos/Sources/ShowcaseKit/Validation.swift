@@ -40,13 +40,16 @@ public func validateWorkspaceRelativePath(_ rawPath: String) -> String? {
     if trimmed.isEmpty {
         return "Path must contain visible characters."
     }
-    if trimmed.hasPrefix("/") || trimmed.hasPrefix("\\") {
+    if trimmed != rawPath {
+        return "Sandbox path must not have leading or trailing whitespace."
+    }
+    if rawPath.hasPrefix("/") || rawPath.hasPrefix("\\") {
         return "Sandbox path must be relative, not absolute."
     }
-    if trimmed.contains("\\") {
+    if rawPath.contains("\\") {
         return "Sandbox path must use '/' separators."
     }
-    let segments = trimmed.split(separator: "/", omittingEmptySubsequences: false)
+    let segments = rawPath.split(separator: "/", omittingEmptySubsequences: false)
     for segment in segments {
         if segment.isEmpty || segment == "." || segment == ".." {
             return "Sandbox path must not contain empty, '.', or '..' traversal segments."

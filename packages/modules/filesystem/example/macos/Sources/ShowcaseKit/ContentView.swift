@@ -119,6 +119,7 @@ public struct FilesystemShowcaseView: View {
                             controller.pickFiles(preset: preset)
                         }
                         .buttonStyle(.borderedProminent)
+                        .disabled(controller.pendingRequestId != nil)
                     }
 
                     Button("Cancel Active") {
@@ -134,6 +135,7 @@ public struct FilesystemShowcaseView: View {
                     Button("Save File...") {
                         controller.saveFile()
                     }
+                    .disabled(controller.pendingRequestId != nil)
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
@@ -244,7 +246,8 @@ public struct FilesystemShowcaseView: View {
         GroupBox("Operation Log") {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text("\(controller.operationLog.count) event(s)")
+                    let total = controller.operationLog.count
+                    Text(total > 10 ? "Latest 10 of \(total) events" : "\(total) event(s)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()

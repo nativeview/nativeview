@@ -169,4 +169,63 @@ final class FilesystemShowcaseControllerTests: XCTestCase {
         controller.refreshWorkspace()
         XCTAssertEqual(controller.workspaceEntries, initialEntries)
     }
+
+    func testOwnedSandboxCleansUpOnDeinitWhileExternalSandboxPersists() throws {
+        var ownedRootPath: String?
+        do {
+            let ownedController = FilesystemShowcaseController(mode: .mockDriver)
+            ownedRootPath = ownedController.sandbox.rootPath
+            XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(ownedRootPath)))
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(ownedRootPath)))
+
+        let externalSandbox = try SandboxWorkspace(prefix: "nv-fs-test-external")
+        defer { externalSandbox.cleanup() }
+        do {
+            let externalController = FilesystemShowcaseController(
+                mode: .mockDriver,
+                sandbox: externalSandbox
+            )
+            XCTAssertEqual(externalController.sandbox.rootPath, externalSandbox.rootPath)
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: externalSandbox.rootPath))
+    }
+
+    func testConcurrentPickerCancelsPriorRequestAndSandboxRejectsWhitespacePaths() throws {
+        let sandbox = try SandboxWorkspace(prefix: "nv-fs-test-edge")
+        defer { sandbox.cleanup() }
+
+        // Root URL is symlink-resolved and standardized.
+        XCTAssertEqual(
+            sandbox.rootURL,
+            sandbox.rootURL.resolvingSymlinksInPath().standardizedFileURL
+        )
+
+        // Leading/trailing whitespace paths are rejected before disk I/O.
+        for badPath in [" welcome.txt", "welcome.txt ", "\nwelcome.txt", "notes/demo.txt\t"] {
+            XCTAssertNotNil(validateWorkspaceRelativePath(badPath), "Expected rejection for \(badPath)")
+            XCTAssertThrowsError(try sandbox.writeFile(relativePath: badPath, content: "nope"))
+        }
+
+        // Concurrent picker invocation cancels the prior in-flight request cleanly.
+        let mockHost = MockFilesystemHost()
+        mockHost.setPickHandler { _, _ in nil }
+        let controller = FilesystemShowcaseController(
+            host: mockHost,
+            mode: .mockDriver,
+            mockHost: mockHost,
+            sandbox: sandbox
+        )
+        let singlePreset = try XCTUnwrap(PickerPreset.all.first)
+        controller.pickFiles(preset: singlePreset)
+        let firstId = try XCTUnwrap(controller.pendingRequestId)
+
+        controller.pickFiles(preset: singlePreset)
+        let secondId = try XCTUnwrap(controller.pendingRequestId)
+        XCTAssertNotEqual(firstId, secondId)
+        XCTAssertEqual(mockHost.cancelledRequestIds, [firstId])
+
+        controller.cancelPendingDialog()
+        XCTAssertEqual(mockHost.cancelledRequestIds, [firstId, secondId])
+    }
 }

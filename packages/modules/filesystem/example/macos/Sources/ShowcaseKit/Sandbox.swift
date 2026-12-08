@@ -45,17 +45,24 @@ public final class SandboxWorkspace: @unchecked Sendable {
 
     public init(prefix: String = "nv-fs-showcase", fileManager: FileManager = .default) throws {
         self.fileManager = fileManager
-        let baseTemp = fileManager.temporaryDirectory.standardizedFileURL
+        let baseTemp = fileManager.temporaryDirectory.resolvingSymlinksInPath().standardizedFileURL
         let dir = baseTemp.appendingPathComponent("\(prefix)-\(UUID().uuidString)", isDirectory: true)
         try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
-        self.rootURL = dir.standardizedFileURL
+        self.rootURL = dir.resolvingSymlinksInPath().standardizedFileURL
+    }
+
+    internal init(uncreatedFallbackPrefix prefix: String, fileManager: FileManager = .default) {
+        self.fileManager = fileManager
+        let baseTemp = fileManager.temporaryDirectory.resolvingSymlinksInPath().standardizedFileURL
+        let dir = baseTemp.appendingPathComponent("\(prefix)-\(UUID().uuidString)", isDirectory: true)
+        self.rootURL = dir.resolvingSymlinksInPath().standardizedFileURL
     }
 
     private func resolveInsideSandbox(_ relativePath: String) throws -> URL {
         if let err = validateWorkspaceRelativePath(relativePath) {
             throw SandboxError.invalidPath(err)
         }
-        let candidate = rootURL.appendingPathComponent(relativePath).standardizedFileURL
+        let candidate = rootURL.appendingPathComponent(relativePath).resolvingSymlinksInPath().standardizedFileURL
         let rootPrefix = rootURL.path.hasSuffix("/") ? rootURL.path : rootURL.path + "/"
         guard candidate.path.hasPrefix(rootPrefix) else {
             throw SandboxError.escapedSandbox("Resolved path escapes sandbox root.")
@@ -157,7 +164,7 @@ public final class SandboxWorkspace: @unchecked Sendable {
         let rootPrefix = rootURL.path.hasSuffix("/") ? rootURL.path : rootURL.path + "/"
         var entries: [WorkspaceEntry] = []
         for case let itemURL as URL in enumerator {
-            let standardized = itemURL.standardizedFileURL
+            let standardized = itemURL.resolvingSymlinksInPath().standardizedFileURL
             guard standardized.path.hasPrefix(rootPrefix) else { continue }
             let rel = String(standardized.path.dropFirst(rootPrefix.count))
             let values = try? standardized.resourceValues(forKeys: Set(keys))

@@ -44,6 +44,7 @@ public final class FilesystemShowcaseController: ObservableObject {
 
     public let sandbox: SandboxWorkspace
 
+    private let ownsSandbox: Bool
     private let surface = NvSurfaceToken(surface_id: 1, reload_gen: 1)
     private let appleHost: any HybridFilesystemHost
     private let mockHost: MockFilesystemHost
@@ -59,14 +60,23 @@ public final class FilesystemShowcaseController: ObservableObject {
         sandbox: SandboxWorkspace? = nil
     ) {
         let resolvedSandbox: SandboxWorkspace
+        let ownsResolvedSandbox: Bool
+        var initError: String?
         if let sandbox {
             resolvedSandbox = sandbox
+            ownsResolvedSandbox = false
         } else {
-            // Fall back cleanly if the temporary workspace throws (should never happen on macOS).
-            resolvedSandbox = try! SandboxWorkspace()
-            try? resolvedSandbox.seedSamples()
+            ownsResolvedSandbox = true
+            do {
+                resolvedSandbox = try SandboxWorkspace()
+                try? resolvedSandbox.seedSamples()
+            } catch {
+                resolvedSandbox = SandboxWorkspace(uncreatedFallbackPrefix: "nv-fs-showcase")
+                initError = formatFilesystemError(error)
+            }
         }
         self.sandbox = resolvedSandbox
+        self.ownsSandbox = ownsResolvedSandbox
 
         let resolvedApple = appleHost ?? AppleFilesystemHost()
         let resolvedMock = mockHost ?? MockFilesystemHost(
@@ -83,6 +93,15 @@ public final class FilesystemShowcaseController: ObservableObject {
             self.activeHost = host
         } else {
             self.activeHost = mode == .appleHost ? resolvedApple : resolvedMock
+        }
+        if let initError {
+            self.lastError = initError
+        }
+    }
+
+    deinit {
+        if ownsSandbox {
+            sandbox.cleanup()
         }
     }
 
@@ -178,6 +197,7 @@ public final class FilesystemShowcaseController: ObservableObject {
             return
         }
 
+        cancelPendingDialog()
         validationErrors = []
         lastError = nil
         let reqId = allocateRequestId()
@@ -187,6 +207,9 @@ public final class FilesystemShowcaseController: ObservableObject {
         activeHost.pickFiles(surface: surface, requestId: reqId, opts: options) { [weak self] result in
             let handle: @MainActor () -> Void = {
                 guard let self else { return }
+                if let current = self.pendingRequestId, current != reqId {
+                    return
+                }
                 if self.pendingRequestId == reqId {
                     self.pendingRequestId = nil
                 }
@@ -240,6 +263,7 @@ public final class FilesystemShowcaseController: ObservableObject {
             return
         }
 
+        cancelPendingDialog()
         validationErrors = []
         lastError = nil
         let reqId = allocateRequestId()
@@ -249,6 +273,9 @@ public final class FilesystemShowcaseController: ObservableObject {
         activeHost.saveFile(surface: surface, requestId: reqId, opts: opts) { [weak self] result in
             let handle: @MainActor () -> Void = {
                 guard let self else { return }
+                if let current = self.pendingRequestId, current != reqId {
+                    return
+                }
                 if self.pendingRequestId == reqId {
                     self.pendingRequestId = nil
                 }
