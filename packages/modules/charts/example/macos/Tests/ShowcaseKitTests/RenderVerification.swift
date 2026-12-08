@@ -13,16 +13,20 @@ private func rgbaBuffer(of cgImage: CGImage) -> [UInt8] {
     let w = cgImage.width
     let h = cgImage.height
     var data = [UInt8](repeating: 0, count: w * h * 4)
-    let ctx = CGContext(
-        data: &data,
-        width: w,
-        height: h,
-        bitsPerComponent: 8,
-        bytesPerRow: w * 4,
-        space: CGColorSpaceCreateDeviceRGB(),
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
-    )!
-    ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
+    let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+    let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+    data.withUnsafeMutableBytes { buf in
+        let ctx = CGContext(
+            data: buf.baseAddress,
+            width: w,
+            height: h,
+            bitsPerComponent: 8,
+            bytesPerRow: w * 4,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        )!
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
+    }
     return data
 }
 
@@ -178,6 +182,7 @@ final class RenderVerificationTests: XCTestCase {
     @MainActor
     func testSwiftChartsNativeViewRendersAcrossAllSevenKinds() throws {
         let size = CGSize(width: 440, height: 220)
+        var frames: [NvChartKind: [UInt8]] = [:]
         for kind in orderedChartKinds {
             let (specBytes, _) = ChartSpecEncoder.encodeSpec(params: ChartSpecParams(kind: kind))
             let spec = try XCTUnwrap(NvChartSpecModel.decode(bytes: specBytes))
@@ -197,6 +202,16 @@ final class RenderVerificationTests: XCTestCase {
             let rgba = rgbaBuffer(of: cg)
             let colored = countPixelsMatching(rgba) { r, g, b, a in a > 200 && (r > 20 || g > 20 || b > 20) }
             XCTAssertGreaterThan(colored, 200, "NvChartView for \(kind) must paint visible pixels")
+            frames[kind] = rgba
+        }
+
+        for i in 0 ..< orderedChartKinds.count {
+            for j in (i + 1) ..< orderedChartKinds.count {
+                let a = orderedChartKinds[i]
+                let b = orderedChartKinds[j]
+                let d = diffPixels(frames[a]!, frames[b]!)
+                XCTAssertGreaterThan(d, 200, "NvChartView \(a) and \(b) must produce visually distinct renders")
+            }
         }
     }
 
@@ -214,6 +229,12 @@ final class RenderVerificationTests: XCTestCase {
         config.cycleKind()
         XCTAssertEqual(config.kind, .line)
 
+        config.selected = NvChartSelection(groupIdx: 1, itemIdx: 2)
+        config.selectKind(.bar)
+        XCTAssertEqual(config.kind, .bar)
+        XCTAssertNil(config.selected, "Switching chart kind must clear stale selection")
+        config.selectKind(.line)
+
         config.toggleScale()
         XCTAssertEqual(config.yScale, .log10)
         config.toggleScale()
@@ -224,7 +245,8 @@ final class RenderVerificationTests: XCTestCase {
         config.resetData()
         XCTAssertEqual(config.revision, 0)
 
-        // Verify overlapping acquire/update keeps borrowed scene & resources pinned until release.
+        // Verify overlapping acquire/update keeps borrowed scene & resources pinned until release
+        // while immediately releasing intermediate superseded snapshots.
         let bridge = try ChartsShowcaseSceneBridge(stageSize: CGSize(width: 320, height: 180), cornerRadius: 0)
         XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 0)
         XCTAssertEqual(
@@ -236,13 +258,21 @@ final class RenderVerificationTests: XCTestCase {
         try bridge.controller.session.withScene { borrowed in
             XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 1)
             let frame0 = borrowed.frameId
-            for kind in orderedChartKinds {
+            weak var intermediateSnapshot: AnyObject?
+            for (idx, kind) in orderedChartKinds.enumerated() {
                 bridge.update(
                     config: ChartsShowcaseConfig(kind: kind, palette: .ocean, revision: 2),
                     stageSize: CGSize(width: 480, height: 220)
                 )
+                if idx == 0 {
+                    intermediateSnapshot = bridge.state.publishedSnapshotForTesting
+                    XCTAssertNotNil(intermediateSnapshot)
+                }
             }
-            XCTAssertGreaterThanOrEqual(bridge.state.retiredSnapshotCountForTesting, 1)
+            XCTAssertNil(
+                intermediateSnapshot,
+                "Superseded intermediate snapshots must be reclaimed immediately rather than retained unboundedly"
+            )
             XCTAssertEqual(borrowed.frameId, frame0)
             let (resKind, resBytes) = try bridge.controller.session.resource(
                 ChartsSceneState.specResourceId,
@@ -252,7 +282,6 @@ final class RenderVerificationTests: XCTestCase {
             XCTAssertEqual(resBytes, initialSpecBytes)
         }
         XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 0)
-        XCTAssertEqual(bridge.state.retiredSnapshotCountForTesting, 0)
 
         let viewRenderer = ImageRenderer(
             content: ChartsShowcaseView(initialConfig: ChartsShowcaseConfig(kind: .bar, palette: .ocean))

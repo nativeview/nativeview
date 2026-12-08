@@ -12,16 +12,20 @@ private func rgbaBuffer(of cgImage: CGImage) -> [UInt8] {
     let w = cgImage.width
     let h = cgImage.height
     var data = [UInt8](repeating: 0, count: w * h * 4)
-    let ctx = CGContext(
-        data: &data,
-        width: w,
-        height: h,
-        bitsPerComponent: 8,
-        bytesPerRow: w * 4,
-        space: CGColorSpaceCreateDeviceRGB(),
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
-    )!
-    ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
+    let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+    let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+    data.withUnsafeMutableBytes { buf in
+        let ctx = CGContext(
+            data: buf.baseAddress,
+            width: w,
+            height: h,
+            bitsPerComponent: 8,
+            bytesPerRow: w * 4,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        )!
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
+    }
     return data
 }
 
@@ -37,6 +41,21 @@ private func diffPixels(_ a: [UInt8], _ b: [UInt8]) -> Int {
         }
     }
     return diff
+}
+
+private func countPixelsMatching(
+    _ rgba: [UInt8],
+    width: Int,
+    _ pred: (Int, Int, UInt8, UInt8, UInt8, UInt8) -> Bool
+) -> Int {
+    var count = 0
+    for i in stride(from: 0, to: rgba.count, by: 4) {
+        let px = i / 4
+        if pred(px % width, px / width, rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]) {
+            count += 1
+        }
+    }
+    return count
 }
 
 private func countPixelsMatching(
@@ -127,7 +146,14 @@ final class RenderVerificationTests: XCTestCase {
         XCTAssertGreaterThan(diffPixels(styleFrames[.circular]!, styleFrames[.linear]!), 1_000)
         XCTAssertGreaterThan(diffPixels(styleFrames[.circularCapacity]!, styleFrames[.linearCapacity]!), 1_000)
 
-        // 2. Stepping 0% -> 25% -> 50% -> 75% -> 100% strictly increases filled pixel count on Linear & Circular.
+        // 2. Stepping 0% -> 25% -> 50% -> 75% -> 100% strictly increases filled pixel count on Linear & Circular,
+        //    with exact 0 fill at p0 (-20°C) and ~25% linear fill ratio at p25 (15°C) proving signed lower bound.
+        let isEmerald: (UInt8, UInt8, UInt8, UInt8) -> Bool = { r, g, b, a in
+            a > 200 && g > 150 && b > 90 && r < 60
+        }
+        var linearFillByStep: [GaugeStep: Int] = [:]
+        var thermalCircularP50: [UInt8] = []
+        var thermalCircularP50Fill = 0
         for style in [NvGaugeTables.Values.GaugeStyle.linear, .circular] {
             var previousFill = -1
             var prevFrame: [UInt8]?
@@ -138,19 +164,57 @@ final class RenderVerificationTests: XCTestCase {
                     cornerRadius: 0
                 )
                 let rgba = try renderStage(bridge, size: size)
-                let emeraldFill = countPixelsMatching(rgba) { r, g, b, a in
-                    a > 200 && g > 150 && b > 90 && r < 60
+                let emeraldFill = countPixelsMatching(rgba, isEmerald)
+                if step == .p0 {
+                    XCTAssertEqual(emeraldFill, 0, "p0 (-20°C) must paint zero emerald fill pixels for \(style)")
                 }
                 XCTAssertGreaterThan(emeraldFill, previousFill, "step \(step) must strictly increase fill for \(style)")
                 if let prev = prevFrame {
                     XCTAssertGreaterThan(diffPixels(prev, rgba), 100, "step \(step) must mutate \(style) output")
                 }
+                if style == .linear {
+                    linearFillByStep[step] = emeraldFill
+                } else if step == .p50 {
+                    thermalCircularP50 = rgba
+                    thermalCircularP50Fill = emeraldFill
+                }
                 previousFill = emeraldFill
                 prevFrame = rgba
             }
         }
+        let p25LinearRatio = Double(try XCTUnwrap(linearFillByStep[.p25])) / Double(try XCTUnwrap(linearFillByStep[.p100]))
+        XCTAssertEqual(
+            p25LinearRatio,
+            0.25,
+            accuracy: 0.05,
+            "p25 (15°C in -20..120) linear fill ratio must match ~25% rather than 0-clamped 12.5%"
+        )
 
-        // 3. Explicit tints (Ocean, Emerald, Amber) vs Inherited (warm gold ancestor Typography.color) differ cleanly.
+        // 2b. At p50, .percent ("50%") vs .thermal ("50°C") circular gauges share identical arc fill
+        //     while rendering distinct centered valueText pixels.
+        bridge.update(
+            config: GaugeShowcaseConfig(style: .circular, step: .p50, range: .percent, tint: .emerald),
+            stageSize: size,
+            cornerRadius: 0
+        )
+        let percentCircularP50 = try renderStage(bridge, size: size)
+        let percentCircularP50Fill = countPixelsMatching(percentCircularP50, isEmerald)
+        XCTAssertEqual(
+            percentCircularP50Fill,
+            thermalCircularP50Fill,
+            "p50 .percent and .thermal circular gauges must paint identical 50% emerald arc fill"
+        )
+        XCTAssertGreaterThan(
+            diffPixels(percentCircularP50, thermalCircularP50),
+            20,
+            "p50 .percent (\"50%\") and .thermal (\"50°C\") must render distinct circular valueText pixels"
+        )
+
+        // 3. Explicit tints (Ocean, Emerald, Amber) vs Inherited (warm gold ancestor Typography.color) differ cleanly
+        //    on both Linear and Circular gauges (circular arc fill + centered valueText both inherit warm gold).
+        let isWarmGold: (UInt8, UInt8, UInt8, UInt8) -> Bool = { r, g, b, a in
+            a > 200 && r > 220 && g > 180 && b < 60
+        }
         var tintFrames: [GaugeTintPreset: [UInt8]] = [:]
         for tint in GaugeTintPreset.allCases {
             bridge.update(
@@ -160,9 +224,7 @@ final class RenderVerificationTests: XCTestCase {
             )
             tintFrames[tint] = try renderStage(bridge, size: size)
         }
-        let inheritedGold = countPixelsMatching(tintFrames[.inherited]!) { r, g, b, a in
-            a > 200 && r > 220 && g > 180 && b < 60
-        }
+        let inheritedGold = countPixelsMatching(tintFrames[.inherited]!, isWarmGold)
         XCTAssertGreaterThan(inheritedGold, 500, "Inherited tint must render warm gold from ancestor Typography.color")
         let amberOrange = countPixelsMatching(tintFrames[.amber]!) { r, g, b, a in
             a > 200 && r > 220 && g > 90 && g < 150 && b < 60
@@ -179,6 +241,44 @@ final class RenderVerificationTests: XCTestCase {
                 )
             }
         }
+
+        // Circular Inherited vs Ocean: both inherit warm gold valueText in center, and Inherited also paints gold arc.
+        bridge.update(
+            config: GaugeShowcaseConfig(style: .circular, step: .p75, range: .percent, tint: .inherited),
+            stageSize: size,
+            cornerRadius: 0
+        )
+        let circularInherited = try renderStage(bridge, size: size)
+        let cx = Double(size.width) * 0.5
+        let cy = Double(size.height) * 0.5
+        let width = Int(size.width)
+        let circularInheritedRingGold = countPixelsMatching(circularInherited, width: width) { x, y, r, g, b, a in
+            hypot(Double(x) - cx, Double(y) - cy) >= 46.0 && isWarmGold(r, g, b, a)
+        }
+        let circularInheritedTextGold = countPixelsMatching(circularInherited, width: width) { x, y, r, g, b, a in
+            hypot(Double(x) - cx, Double(y) - cy) < 44.0 && isWarmGold(r, g, b, a)
+        }
+        XCTAssertGreaterThan(
+            circularInheritedRingGold,
+            400,
+            "Circular Inherited gauge arc fill must inherit warm gold from ancestor Typography.color"
+        )
+        XCTAssertGreaterThan(
+            circularInheritedTextGold,
+            30,
+            "Circular Inherited gauge centered valueText must inherit warm gold from ancestor Typography.color"
+        )
+
+        let circularOcean = styleFrames[.circular]!
+        let circularOceanRingGold = countPixelsMatching(circularOcean, width: width) { x, y, r, g, b, a in
+            hypot(Double(x) - cx, Double(y) - cy) >= 46.0 && isWarmGold(r, g, b, a)
+        }
+        let circularOceanTextGold = countPixelsMatching(circularOcean, width: width) { x, y, r, g, b, a in
+            hypot(Double(x) - cx, Double(y) - cy) < 44.0 && isWarmGold(r, g, b, a)
+        }
+        XCTAssertEqual(circularOceanRingGold, 0, "Circular Ocean gauge arc must use explicit Ocean tint, not gold")
+        XCTAssertGreaterThan(circularOceanTextGold, 30, "Circular Ocean gauge centered valueText must inherit warm gold")
+        XCTAssertGreaterThan(diffPixels(circularOcean, circularInherited), 400)
     }
 
     @MainActor
@@ -220,20 +320,27 @@ final class RenderVerificationTests: XCTestCase {
         try bridge.controller.session.withScene { borrowed in
             XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 1)
             let initialFrame = borrowed.frameId
-            for style in orderedGaugeStyles {
+            weak var intermediateSnapshot: AnyObject?
+            for (idx, style) in orderedGaugeStyles.enumerated() {
                 bridge.update(
                     config: GaugeShowcaseConfig(style: style, step: .p100, range: .thermal, tint: .inherited),
                     stageSize: CGSize(width: 400, height: 200)
                 )
+                if idx == 0 {
+                    intermediateSnapshot = bridge.state.publishedSnapshotForTesting
+                    XCTAssertNotNil(intermediateSnapshot)
+                }
             }
-            XCTAssertGreaterThanOrEqual(bridge.state.retiredSnapshotCountForTesting, 1)
+            XCTAssertNil(
+                intermediateSnapshot,
+                "Superseded intermediate snapshots must be reclaimed immediately rather than retained unboundedly"
+            )
             XCTAssertEqual(borrowed.frameId, initialFrame)
             let decoded = try XCTUnwrap(NvGaugeModel.decode(reader: borrowed, node: 2))
             XCTAssertEqual(decoded.style, .circular)
             XCTAssertEqual(decoded.value, 50.0, accuracy: 1e-4)
         }
         XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 0)
-        XCTAssertEqual(bridge.state.retiredSnapshotCountForTesting, 0)
 
         let viewRenderer = ImageRenderer(
             content: GaugeShowcaseView(initialConfig: GaugeShowcaseConfig(style: .circular, step: .p75, range: .thermal, tint: .emerald))

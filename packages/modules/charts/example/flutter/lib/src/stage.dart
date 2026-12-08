@@ -279,6 +279,7 @@ final class _RenderChartSceneStage extends RenderBox {
   int _frameId = 0;
   ChartSpecMetrics? _lastReportedMetrics;
   int _lastReportedFrameId = 0;
+  bool _disposed = false;
 
   final ShowcaseSceneResources _resources = ShowcaseSceneResources();
   final NvChartTablePainter _chartPainter = NvChartTablePainter();
@@ -360,15 +361,20 @@ final class _RenderChartSceneStage extends RenderBox {
         (_lastReportedMetrics != frame.metrics || _lastReportedFrameId != _frameId)) {
       _lastReportedMetrics = frame.metrics;
       _lastReportedFrameId = _frameId;
-      final cb = onMetrics!;
       final m = frame.metrics;
       final g = _frameId;
-      WidgetsBinding.instance.addPostFrameCallback((_) => cb(m, g));
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_disposed || !attached) {
+          return;
+        }
+        onMetrics?.call(m, g);
+      });
     }
   }
 
   @override
   void dispose() {
+    _disposed = true;
     _painter.dispose();
     super.dispose();
   }

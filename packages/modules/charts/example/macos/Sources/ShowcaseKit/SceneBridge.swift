@@ -36,7 +36,6 @@ internal final class ChartsSceneState: @unchecked Sendable {
     private var publishedSnapshot: PublishedChartsSnapshot?
     private var borrowedSnapshotsByThread: [UInt: [PublishedChartsSnapshot]] = [:]
     private var activeBorrowCount: Int = 0
-    private var retiredSnapshots: [PublishedChartsSnapshot] = []
 
     private static func currentThreadKey() -> UInt {
         UInt(bitPattern: pthread_self())
@@ -54,10 +53,10 @@ internal final class ChartsSceneState: @unchecked Sendable {
         return activeBorrowCount
     }
 
-    internal var retiredSnapshotCountForTesting: Int {
+    internal var publishedSnapshotForTesting: AnyObject? {
         lock.lock()
         defer { lock.unlock() }
-        return retiredSnapshots.count
+        return publishedSnapshot
     }
 
     func rebuild(
@@ -158,7 +157,6 @@ internal final class ChartsSceneState: @unchecked Sendable {
 
     func releaseScene() -> Int32 {
         let released: PublishedChartsSnapshot
-        let retiredToDrop: [PublishedChartsSnapshot]
         let threadKey = Self.currentThreadKey()
         lock.lock()
         guard var threadStack = borrowedSnapshotsByThread.removeValue(forKey: threadKey), !threadStack.isEmpty else {
@@ -170,14 +168,8 @@ internal final class ChartsSceneState: @unchecked Sendable {
             borrowedSnapshotsByThread[threadKey] = threadStack
         }
         activeBorrowCount -= 1
-        if activeBorrowCount == 0, !retiredSnapshots.isEmpty {
-            retiredToDrop = retiredSnapshots
-            retiredSnapshots.removeAll(keepingCapacity: true)
-        } else {
-            retiredToDrop = []
-        }
         lock.unlock()
-        withExtendedLifetime((released, retiredToDrop)) {}
+        withExtendedLifetime(released) {}
         return 0
     }
 
@@ -198,14 +190,7 @@ internal final class ChartsSceneState: @unchecked Sendable {
         if let current = publishedSnapshot, current.frameId == frameId {
             return (current, nil)
         }
-        var droppedOld: PublishedChartsSnapshot?
-        if let old = publishedSnapshot {
-            if activeBorrowCount > 0 {
-                retiredSnapshots.append(old)
-            } else {
-                droppedOld = old
-            }
-        }
+        let droppedOld = publishedSnapshot
         let next = PublishedChartsSnapshot(
             frameId: frameId,
             rows: rows,

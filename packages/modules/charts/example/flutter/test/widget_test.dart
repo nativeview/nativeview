@@ -16,6 +16,7 @@ Future<Uint8List> _rasterizeFrame(
   final canvas = Canvas(recorder);
   final painter = NvScenePainter(
     tablePainters: <NvTablePainter>[tablePainter ?? NvChartTablePainter()],
+    ownsTablePainters: tablePainter == null,
   );
   try {
     painter.paint(canvas, frame.tree, Offset.zero, resources: frame.resources);
@@ -199,6 +200,7 @@ void main() {
     const stageSize = Size(360, 180);
     final resources = ShowcaseSceneResources();
     final tablePainter = NvChartTablePainter();
+    addTearDown(tablePainter.dispose);
 
     final darkFrame = buildChartSceneFrame(
       const ChartsShowcaseConfig(

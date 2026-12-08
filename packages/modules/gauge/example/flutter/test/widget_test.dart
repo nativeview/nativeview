@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -48,6 +49,21 @@ int _countMatching(Uint8List rgba, bool Function(int r, int g, int b, int a) pre
   var count = 0;
   for (var i = 0; i < rgba.length; i += 4) {
     if (pred(rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3])) {
+      count++;
+    }
+  }
+  return count;
+}
+
+int _countMatchingAt(
+  Uint8List rgba,
+  int width,
+  bool Function(int x, int y, int r, int g, int b, int a) pred,
+) {
+  var count = 0;
+  for (var i = 0; i < rgba.length; i += 4) {
+    final px = i ~/ 4;
+    if (pred(px % width, px ~/ width, rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3])) {
       count++;
     }
   }
@@ -142,7 +158,7 @@ void main() {
 
   test('NvGaugeTablePainter rasterizes all 4 styles, value steps, thermal range, and explicit vs inherited tints',
       () async {
-    const stageSize = Size(320, 160);
+    const stageSize = Size(320, 180);
 
     // 1. All 4 styles paint visible Ocean cyan pixels; Circular vs Linear are visually distinct.
     final styleRasters = <GaugeStyleOption, Uint8List>{};
@@ -175,7 +191,12 @@ void main() {
       greaterThan(1000),
     );
 
-    // 2. Stepping 0% -> 100% strictly increases filled pixel counts on both Linear and Circular gauges.
+    // 2. Stepping 0% -> 100% strictly increases filled pixel counts on both Linear and Circular gauges,
+    //    with exact 0 fill at p0 (-20°C) and ~25% linear fill ratio at p25 (15°C) proving signed lower bound.
+    bool isEmerald(int r, int g, int b, int a) => a > 200 && g > 150 && b > 90 && r < 60;
+    final linearFillByStep = <GaugeStep, int>{};
+    late Uint8List thermalCircularP50;
+    var thermalCircularP50Fill = 0;
     for (final style in const <GaugeStyleOption>[GaugeStyleOption.linear, GaugeStyleOption.circular]) {
       var prevFill = -1;
       Uint8List? prevRaster;
@@ -191,21 +212,61 @@ void main() {
           cornerRadius: 0.0,
         );
         final rgba = await _rasterizeFrame(frame, stageSize);
-        final emeraldFill = _countMatching(
-          rgba,
-          (r, g, b, a) => a > 200 && g > 150 && b > 90 && r < 60,
-        );
+        final emeraldFill = _countMatching(rgba, isEmerald);
+        if (step == GaugeStep.p0) {
+          expect(emeraldFill, 0, reason: 'p0 (-20°C) must paint zero emerald fill pixels for ${style.label}');
+        }
         expect(emeraldFill, greaterThan(prevFill),
             reason: 'step ${step.label} must strictly increase fill for ${style.label}');
         if (prevRaster != null) {
           expect(_diffPixels(prevRaster, rgba), greaterThan(100));
         }
+        if (style == GaugeStyleOption.linear) {
+          linearFillByStep[step] = emeraldFill;
+        } else if (step == GaugeStep.p50) {
+          thermalCircularP50 = rgba;
+          thermalCircularP50Fill = emeraldFill;
+        }
         prevFill = emeraldFill;
         prevRaster = rgba;
       }
     }
+    final p25LinearRatio = linearFillByStep[GaugeStep.p25]! / linearFillByStep[GaugeStep.p100]!;
+    expect(
+      p25LinearRatio,
+      closeTo(0.25, 0.05),
+      reason: 'p25 (15°C in -20..120) linear fill ratio must match ~25% rather than 0-clamped 12.5%',
+    );
 
-    // 3. Explicit tints vs Inherited tint (warm gold ancestor Typography.color) produce distinct pixels.
+    // 2b. At p50, percent ("50%") vs thermal ("50°C") circular gauges share identical arc fill
+    //     while rendering distinct centered valueText pixels.
+    final percentCircularP50 = await _rasterizeFrame(
+      buildGaugeSceneFrame(
+        const GaugeShowcaseConfig(
+          style: GaugeStyleOption.circular,
+          step: GaugeStep.p50,
+          range: GaugeRangePreset.percent,
+          tint: GaugeTintPreset.emerald,
+        ),
+        stageSize,
+        cornerRadius: 0.0,
+      ),
+      stageSize,
+    );
+    expect(
+      _countMatching(percentCircularP50, isEmerald),
+      thermalCircularP50Fill,
+      reason: 'p50 percent and thermal circular gauges must paint identical 50% emerald arc fill',
+    );
+    expect(
+      _diffPixels(percentCircularP50, thermalCircularP50),
+      greaterThan(20),
+      reason: 'p50 percent ("50%") and thermal ("50°C") must render distinct circular valueText pixels',
+    );
+
+    // 3. Explicit tints vs Inherited tint (warm gold ancestor Typography.color) produce distinct pixels
+    //    on both Linear and Circular gauges (circular arc fill + centered valueText both inherit warm gold).
+    bool isWarmGold(int r, int g, int b, int a) => a > 200 && r > 220 && g > 180 && b < 60;
     final tintRasters = <GaugeTintPreset, Uint8List>{};
     for (final tint in GaugeTintPreset.values) {
       final frame = buildGaugeSceneFrame(
@@ -221,10 +282,7 @@ void main() {
       tintRasters[tint] = await _rasterizeFrame(frame, stageSize);
     }
 
-    final inheritedGold = _countMatching(
-      tintRasters[GaugeTintPreset.inherited]!,
-      (r, g, b, a) => a > 200 && r > 220 && g > 180 && b < 60,
-    );
+    final inheritedGold = _countMatching(tintRasters[GaugeTintPreset.inherited]!, isWarmGold);
     expect(inheritedGold, greaterThan(500),
         reason: 'Inherited tint must paint warm gold from ancestor Typography.color');
 
@@ -239,6 +297,63 @@ void main() {
         );
       }
     }
+
+    // Circular Inherited vs Ocean: both inherit warm gold valueText in center, and Inherited also paints gold arc.
+    final circularInheritedFrame = buildGaugeSceneFrame(
+      const GaugeShowcaseConfig(
+        style: GaugeStyleOption.circular,
+        step: GaugeStep.p75,
+        range: GaugeRangePreset.percent,
+        tint: GaugeTintPreset.inherited,
+      ),
+      stageSize,
+      cornerRadius: 0.0,
+    );
+    final circularInherited = await _rasterizeFrame(circularInheritedFrame, stageSize);
+    final cx = stageSize.width * 0.5;
+    final cy = stageSize.height * 0.5;
+    final width = stageSize.width.round();
+    final innerRingRadius = (circularInheritedFrame.gaugeRect.width - 24.0) * 0.5;
+    final circularInheritedRingGold = _countMatchingAt(
+      circularInherited,
+      width,
+      (x, y, r, g, b, a) =>
+          math.sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy)) >= innerRingRadius - 2.0 && isWarmGold(r, g, b, a),
+    );
+    final circularInheritedTextGold = _countMatchingAt(
+      circularInherited,
+      width,
+      (x, y, r, g, b, a) =>
+          math.sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy)) < innerRingRadius - 4.0 && isWarmGold(r, g, b, a),
+    );
+    expect(
+      circularInheritedRingGold,
+      greaterThan(400),
+      reason: 'Circular Inherited gauge arc fill must inherit warm gold from ancestor Typography.color',
+    );
+    expect(
+      circularInheritedTextGold,
+      greaterThan(30),
+      reason: 'Circular Inherited gauge centered valueText must inherit warm gold from ancestor Typography.color',
+    );
+
+    final circularOcean = styleRasters[GaugeStyleOption.circular]!;
+    final circularOceanRingGold = _countMatchingAt(
+      circularOcean,
+      width,
+      (x, y, r, g, b, a) =>
+          math.sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy)) >= innerRingRadius - 2.0 && isWarmGold(r, g, b, a),
+    );
+    final circularOceanTextGold = _countMatchingAt(
+      circularOcean,
+      width,
+      (x, y, r, g, b, a) =>
+          math.sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy)) < innerRingRadius - 4.0 && isWarmGold(r, g, b, a),
+    );
+    expect(circularOceanRingGold, 0, reason: 'Circular Ocean gauge arc must use explicit Ocean tint, not gold');
+    expect(circularOceanTextGold, greaterThan(30),
+        reason: 'Circular Ocean gauge centered valueText must inherit warm gold');
+    expect(_diffPixels(circularOcean, circularInherited), greaterThan(400));
   });
 
   test('degenerate stage sizes safely fall back to defaultStageSize and normalizeGaugeFraction matches bounds', () {

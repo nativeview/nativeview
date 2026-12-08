@@ -245,6 +245,7 @@ final class _RenderGaugeSceneStage extends RenderBox {
   void Function(int generation)? onFrameBuilt;
   int _generation = 0;
   int _lastReportedGen = 0;
+  bool _disposed = false;
 
   final NvScenePainter _painter = NvScenePainter(
     tablePainters: <NvTablePainter>[NvGaugeTablePainter()],
@@ -300,14 +301,19 @@ final class _RenderGaugeSceneStage extends RenderBox {
     _painter.paint(context.canvas, frame.tree, offset);
     if (onFrameBuilt != null && _lastReportedGen != _generation) {
       _lastReportedGen = _generation;
-      final cb = onFrameBuilt!;
       final g = _generation;
-      WidgetsBinding.instance.addPostFrameCallback((_) => cb(g));
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_disposed || !attached) {
+          return;
+        }
+        onFrameBuilt?.call(g);
+      });
     }
   }
 
   @override
   void dispose() {
+    _disposed = true;
     _painter.dispose();
     super.dispose();
   }

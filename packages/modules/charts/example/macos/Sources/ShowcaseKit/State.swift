@@ -214,6 +214,12 @@ public struct ChartsShowcaseConfig: Equatable, Sendable {
         ChartSpecParams(kind: kind, yScale: yScale, revision: revision)
     }
 
+    public mutating func selectKind(_ next: NvChartKind) {
+        guard kind != next else { return }
+        kind = next
+        selected = nil
+    }
+
     public mutating func cycleKind() {
         kind = kind.nextShowcaseKind
         selected = nil

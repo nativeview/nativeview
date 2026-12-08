@@ -31,7 +31,6 @@ internal final class GaugeSceneState: @unchecked Sendable {
     private var publishedSnapshot: PublishedGaugeSnapshot?
     private var borrowedSnapshotsByThread: [UInt: [PublishedGaugeSnapshot]] = [:]
     private var activeBorrowCount: Int = 0
-    private var retiredSnapshots: [PublishedGaugeSnapshot] = []
 
     private static func currentThreadKey() -> UInt {
         UInt(bitPattern: pthread_self())
@@ -43,10 +42,10 @@ internal final class GaugeSceneState: @unchecked Sendable {
         return activeBorrowCount
     }
 
-    internal var retiredSnapshotCountForTesting: Int {
+    internal var publishedSnapshotForTesting: AnyObject? {
         lock.lock()
         defer { lock.unlock() }
-        return retiredSnapshots.count
+        return publishedSnapshot
     }
 
     func rebuild(
@@ -161,7 +160,6 @@ internal final class GaugeSceneState: @unchecked Sendable {
 
     func releaseScene() -> Int32 {
         let released: PublishedGaugeSnapshot
-        let retiredToDrop: [PublishedGaugeSnapshot]
         let threadKey = Self.currentThreadKey()
         lock.lock()
         guard var threadStack = borrowedSnapshotsByThread.removeValue(forKey: threadKey), !threadStack.isEmpty else {
@@ -173,14 +171,8 @@ internal final class GaugeSceneState: @unchecked Sendable {
             borrowedSnapshotsByThread[threadKey] = threadStack
         }
         activeBorrowCount -= 1
-        if activeBorrowCount == 0, !retiredSnapshots.isEmpty {
-            retiredToDrop = retiredSnapshots
-            retiredSnapshots.removeAll(keepingCapacity: true)
-        } else {
-            retiredToDrop = []
-        }
         lock.unlock()
-        withExtendedLifetime((released, retiredToDrop)) {}
+        withExtendedLifetime(released) {}
         return 0
     }
 
@@ -188,14 +180,7 @@ internal final class GaugeSceneState: @unchecked Sendable {
         if let current = publishedSnapshot, current.frameId == frameId {
             return (current, nil)
         }
-        var droppedOld: PublishedGaugeSnapshot?
-        if let old = publishedSnapshot {
-            if activeBorrowCount > 0 {
-                retiredSnapshots.append(old)
-            } else {
-                droppedOld = old
-            }
-        }
+        let droppedOld = publishedSnapshot
         let next = PublishedGaugeSnapshot(
             frameId: frameId,
             rows: rows,

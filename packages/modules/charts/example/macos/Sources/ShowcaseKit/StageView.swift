@@ -128,7 +128,13 @@ public struct ChartsShowcaseView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Chart Kind")
                     .font(.subheadline.weight(.semibold))
-                Picker("Chart Kind", selection: $config.kind) {
+                Picker(
+                    "Chart Kind",
+                    selection: Binding(
+                        get: { config.kind },
+                        set: { config.selectKind($0) }
+                    )
+                ) {
                     ForEach(orderedChartKinds, id: \.self) { kind in
                         Text(kind.showcaseLabel).tag(kind)
                     }
