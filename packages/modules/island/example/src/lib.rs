@@ -1,5 +1,7 @@
 //! Standalone Web/WASM and SSR showcase for `nativeview-island`.
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+
 pub mod app;
 pub mod ssr;
 #[cfg(all(target_arch = "wasm32", feature = "web"))]

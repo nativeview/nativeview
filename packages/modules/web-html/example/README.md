@@ -28,5 +28,6 @@ node scripts/wasm-browser-test-runner.mjs "$WASM"
 
 ```bash
 wasm-pack build packages/modules/web-html/example --target web --out-dir web/pkg -- --features web
-python3 -m http.server -d packages/modules/web-html/example/web 8088
 ```
+
+Then serve `packages/modules/web-html/example/web/` with any static HTTP server and open `index.html`.

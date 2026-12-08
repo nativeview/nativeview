@@ -118,7 +118,7 @@ async fn wait_for_island_state(
 #[wasm_bindgen_test]
 async fn live_island_load_suspend_resume_reset_room_unmount_remount_and_regions() {
     let reset_globals = js_sys::Function::new_no_args(
-        "document.__nvShowcaseIslandLog = []; document.__nvShowcaseIslandInits = 0;",
+        "document.__nvShowcaseIslandLog = []; document.__nvShowcaseIslandInits = 0; if (document.__nvHost) { delete document.__nvHost.modules; }",
     );
     let _ = reset_globals.call0(&wasm_bindgen::JsValue::NULL);
 
@@ -290,12 +290,14 @@ async fn live_island_load_suspend_resume_reset_room_unmount_remount_and_regions(
     assert!(log.iter().any(|l| l == "resume:showcase-counter"), "{log:?}");
     assert!(log.iter().any(|l| l == "reset:showcase-counter(1)"), "{log:?}");
     assert!(log.iter().any(|l| l == "reset:showcase-counter(2)"), "{log:?}");
-    assert!(
-        log.iter().filter(|l| *l == "unmount:showcase-counter").count() >= 2,
+    assert_eq!(
+        log.iter().filter(|l| *l == "unmount:showcase-counter").count(),
+        2,
         "expected unmount on both config change and Show::new hide: {log:?}"
     );
-    assert!(
-        log.iter().filter(|l| l.starts_with("mount:showcase-counter(")).count() >= 3,
+    assert_eq!(
+        log.iter().filter(|l| l.starts_with("mount:showcase-counter(")).count(),
+        3,
         "expected mount on initial load, config change, and Show::new remount: {log:?}"
     );
 

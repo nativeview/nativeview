@@ -24,7 +24,7 @@
     try {
       const mod = await import("./pkg/nativeview_island_showcase.js");
       await mod.default();
-      window.__nvIslandShowcase = mod.start_island_showcase("app");
+      window.__nvShowcaseHandle = mod.start_island_showcase("app");
     } catch (err) {
       const el = document.getElementById("app");
       if (el) {

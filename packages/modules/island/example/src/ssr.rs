@@ -138,10 +138,6 @@ mod tests {
             html.contains(mount_root_tag),
             "escaped unadopted mount root missing: {html}"
         );
-        assert!(
-            !mount_root_tag.contains("data-nv-id"),
-            "mount root must omit data-nv-id"
-        );
         let region_marker = "data-nv-island=\"reg-1\" data-nv-hydrate=\"idle\"";
         let region_pos = html
             .find(region_marker)

@@ -1,6 +1,6 @@
 //! Interactive `view!` UI mounting both an external `Island` (`nv.island`) backed by a
-//! self-contained ES module (`data:text/javascript,...`) and two in-tree `IslandRegion`
-//! boundaries (`IslandTrigger::Load` and `IslandTrigger::Interaction`).
+//! self-contained ES module (`data:text/javascript;charset=utf-8,...`) and two in-tree
+//! `IslandRegion` boundaries (`IslandTrigger::Load` and `IslandTrigger::Interaction`).
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nativeview_island::{
@@ -18,7 +18,7 @@ use nativeview_view::{Show, View, component, table_effect, table_fn, view};
 /// App slug for the external island.
 pub const EXTERNAL_ISLAND_APP: &str = "counter";
 
-/// Unique DOM instance id (`data-nv-island` and `<div data-nv-root id="...">`).
+/// Unique DOM instance id (`nativeview_island::attr::ISLAND` and `<div data-nv-root id="...">`).
 pub const EXTERNAL_ISLAND_INSTANCE: &str = "showcase-counter";
 
 /// Stable `data-testid` for the external `Island` host node.

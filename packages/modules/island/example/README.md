@@ -18,12 +18,13 @@ cargo test --manifest-path packages/modules/island/example/Cargo.toml
 
 ### Local Browser Preview (`web/index.html`)
 
-Build the `wasm32` bundle into `web/pkg` and serve `web/` over HTTP:
+Build the `wasm32` bundle into `web/pkg`:
 
 ```bash
 wasm-pack build packages/modules/island/example --target web --out-dir web/pkg -- --features web
-python3 -m http.server 8080 --directory packages/modules/island/example/web
 ```
+
+Then serve `packages/modules/island/example/web/` with any static HTTP server and open `index.html`.
 
 ### Live Headless Chrome Browser Test (`wasm32`)
 

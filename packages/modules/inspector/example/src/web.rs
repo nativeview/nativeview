@@ -199,6 +199,21 @@ fn sync_live_snapshot(session: &WebAppSession, bridge: &InspectorUiBridge, targe
 
 const MAX_TEARDOWN_ATTEMPTS: u8 = 16;
 
+/// Allocates a monotonic odd `owner_key` (`(n << 1) | 1`) for showcase-owned microtasks.
+///
+/// Odd integers never alias aligned `Rc` heap pointers used by `web-runtime`
+/// (`defer_session_unbind_host`) and never suffer ABA reuse across deferred teardowns.
+fn next_inspector_owner_key() -> usize {
+    thread_local! {
+        static NEXT: std::cell::Cell<usize> = const { std::cell::Cell::new(1) };
+    }
+    NEXT.with(|cell| {
+        let id = cell.get();
+        cell.set(id.wrapping_add(1).max(1));
+        (id << 1) | 1
+    })
+}
+
 fn teardown_inspector_hooks(session: &Rc<RefCell<WebAppSession>>, owner_key: usize) {
     nativeview_backend_web::microtask::cancel_owner_microtasks(owner_key);
     teardown_inspector_hooks_attempt(session, owner_key, 0);
@@ -245,13 +260,12 @@ fn teardown_inspector_hooks_attempt(
 pub struct WebInspectorShowcaseHandle {
     controller: WebSurfaceController,
     bridge: InspectorUiBridge,
-    owner_token: Rc<()>,
+    owner_key: usize,
 }
 
 impl Drop for WebInspectorShowcaseHandle {
     fn drop(&mut self) {
-        let owner_key = Rc::as_ptr(&self.owner_token) as usize;
-        teardown_inspector_hooks(self.controller.session(), owner_key);
+        teardown_inspector_hooks(self.controller.session(), self.owner_key);
         self.controller.unmount();
     }
 }
@@ -298,8 +312,7 @@ impl WebInspectorShowcaseHandle {
 #[wasm_bindgen]
 pub fn start_inspector_showcase(container_id: &str) -> Result<WebInspectorShowcaseHandle, JsValue> {
     let bridge = InspectorUiBridge::new();
-    let owner_token: Rc<()> = Rc::new(());
-    let owner_key = Rc::as_ptr(&owner_token) as usize;
+    let owner_key = next_inspector_owner_key();
     let session_slot: Rc<RefCell<Option<Weak<RefCell<WebAppSession>>>>> =
         Rc::new(RefCell::new(None));
 
@@ -428,6 +441,6 @@ pub fn start_inspector_showcase(container_id: &str) -> Result<WebInspectorShowca
     Ok(WebInspectorShowcaseHandle {
         controller,
         bridge,
-        owner_token,
+        owner_key,
     })
 }
