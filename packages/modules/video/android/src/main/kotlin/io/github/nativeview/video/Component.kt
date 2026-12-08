@@ -151,7 +151,12 @@ class VideoPlayerContainerView internal constructor(
                 fitMode = fit,
             )
         } finally {
-            attachingSessionId = 0
+            if (attachingSessionId == sessionId) {
+                attachingSessionId = 0
+            }
+        }
+        if (attachGeneration != gen) {
+            return false
         }
         attachedToHost = attached
         if (attached) {
@@ -187,12 +192,17 @@ class VideoPlayerContainerView internal constructor(
 
         if (boundSessionId != sessionId) {
             mainHandler.removeCallbacksAndMessages(null)
-            attachGeneration++
-            if (boundSessionId != 0 && attachedToHost) {
-                host.detachSessionSurface(boundSessionId, this)
-                attachedToHost = false
-            }
+            val prevSid = boundSessionId
+            val wasAttached = attachedToHost
+            val gen = ++attachGeneration
+            attachedToHost = false
             boundSessionId = sessionId
+            if (prevSid != 0 && wasAttached) {
+                host.detachSessionSurface(prevSid, this)
+                if (attachGeneration != gen) {
+                    return
+                }
+            }
             if (sessionId != 0) {
                 val dims = host.videoDimensionsOf(sessionId)
                 videoWidth = dims?.first ?: 0
@@ -216,15 +226,19 @@ class VideoPlayerContainerView internal constructor(
 
     fun detachAndCleanup() {
         mainHandler.removeCallbacksAndMessages(null)
-        attachGeneration++
         val sid = boundSessionId
-        if (sid != 0 && attachedToHost) {
-            host.detachSessionSurface(sid, this)
-        }
+        val wasAttached = attachedToHost
+        val gen = ++attachGeneration
         attachedToHost = false
         boundSessionId = 0
         videoWidth = 0
         videoHeight = 0
+        if (sid != 0 && wasAttached) {
+            host.detachSessionSurface(sid, this)
+            if (attachGeneration != gen) {
+                return
+            }
+        }
         if (holderCallbackRegistered) {
             surfaceView.holder.removeCallback(holderCallback)
             holderCallbackRegistered = false
@@ -235,11 +249,15 @@ class VideoPlayerContainerView internal constructor(
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         mainHandler.removeCallbacksAndMessages(null)
-        attachGeneration++
         val sid = boundSessionId
-        if (sid != 0 && attachedToHost) {
+        val wasAttached = attachedToHost
+        val gen = ++attachGeneration
+        attachedToHost = false
+        if (sid != 0 && wasAttached) {
             host.detachSessionSurface(sid, this)
-            attachedToHost = false
+            if (attachGeneration != gen) {
+                return
+            }
         }
     }
 

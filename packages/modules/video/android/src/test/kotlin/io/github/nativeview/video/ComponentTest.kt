@@ -419,29 +419,7 @@ class ComponentTest {
         val texture = SurfaceTexture(0)
         val validSurface = Surface(texture)
         try {
-            val validHolder = object : SurfaceHolder {
-                val callbacks = ArrayList<SurfaceHolder.Callback>()
-                override fun addCallback(callback: SurfaceHolder.Callback) {
-                    callbacks.add(callback)
-                }
-
-                override fun removeCallback(callback: SurfaceHolder.Callback) {
-                    callbacks.remove(callback)
-                }
-
-                override fun isCreating(): Boolean = false
-                @Deprecated("Deprecated in Java")
-                override fun setType(type: Int) {}
-                override fun setFixedSize(width: Int, height: Int) {}
-                override fun setSizeFromLayout() {}
-                override fun setFormat(format: Int) {}
-                override fun setKeepScreenOn(screenOn: Boolean) {}
-                override fun lockCanvas(): android.graphics.Canvas? = null
-                override fun lockCanvas(dirty: android.graphics.Rect?): android.graphics.Canvas? = null
-                override fun unlockCanvasAndPost(canvas: android.graphics.Canvas?) {}
-                override fun getSurfaceFrame(): android.graphics.Rect = android.graphics.Rect()
-                override fun getSurface(): Surface = validSurface
-            }
+            val validHolder = ValidSurfaceHolder(validSurface)
             val customSurfaceView = object : SurfaceView(RuntimeEnvironment.getApplication()) {
                 override fun getHolder(): SurfaceHolder = validHolder
             }
@@ -473,18 +451,7 @@ class ComponentTest {
     fun reentrantBindDuringSurfaceDestroyedDoesNotResurrectDyingSurface() {
         val context = RuntimeEnvironment.getApplication()
         val localBackends = ArrayList<FakeMediaBackend>()
-        var onPaused: ((Int) -> Unit)? = null
-        val reentrantSink = object : VideoEventSink {
-            override fun emitReady(surfaceToken: Long, sessionId: Int, durationMs: Long, width: Int, height: Int) {}
-            override fun emitStateChanged(surfaceToken: Long, sessionId: Int, state: VideoPlaybackState) {
-                if (state == VideoPlaybackState.Paused) {
-                    onPaused?.invoke(sessionId)
-                }
-            }
-            override fun emitProgress(surfaceToken: Long, sessionId: Int, positionMs: Long, durationMs: Long, bufferedMs: Long) {}
-            override fun emitEnded(surfaceToken: Long, sessionId: Int) {}
-            override fun emitError(surfaceToken: Long, sessionId: Int, code: Int, message: String) {}
-        }
+        val reentrantSink = PausedCallbackEventSink()
         val localHost = AndroidVideoHost(
             context = context,
             mediaFactory = { FakeMediaBackend().also { localBackends.add(it) } },
@@ -512,27 +479,7 @@ class ComponentTest {
         val texture = SurfaceTexture(0)
         val dyingSurface = Surface(texture)
         try {
-            val validHolder = object : SurfaceHolder {
-                val callbacks = ArrayList<SurfaceHolder.Callback>()
-                override fun addCallback(callback: SurfaceHolder.Callback) {
-                    callbacks.add(callback)
-                }
-                override fun removeCallback(callback: SurfaceHolder.Callback) {
-                    callbacks.remove(callback)
-                }
-                override fun isCreating(): Boolean = false
-                @Deprecated("Deprecated in Java")
-                override fun setType(type: Int) {}
-                override fun setFixedSize(width: Int, height: Int) {}
-                override fun setSizeFromLayout() {}
-                override fun setFormat(format: Int) {}
-                override fun setKeepScreenOn(screenOn: Boolean) {}
-                override fun lockCanvas(): android.graphics.Canvas? = null
-                override fun lockCanvas(dirty: android.graphics.Rect?): android.graphics.Canvas? = null
-                override fun unlockCanvasAndPost(canvas: android.graphics.Canvas?) {}
-                override fun getSurfaceFrame(): android.graphics.Rect = android.graphics.Rect()
-                override fun getSurface(): Surface = dyingSurface
-            }
+            val validHolder = ValidSurfaceHolder(dyingSurface)
             val customSurfaceView = object : SurfaceView(context) {
                 override fun getHolder(): SurfaceHolder = validHolder
             }
@@ -545,7 +492,7 @@ class ComponentTest {
             // Case 1: Re-entrant `bind(sid2)` from the synchronous `Paused` callback during `surfaceDestroyed`.
             // Per Android's SurfaceHolder contract, `dyingSurface.isValid` is still true during `surfaceDestroyed`.
             var reentrantBindCount = 0
-            onPaused = { pausedSid ->
+            reentrantSink.onPaused = { pausedSid ->
                 if (pausedSid == sid1) {
                     reentrantBindCount++
                     container.bind(sid2)
@@ -567,7 +514,7 @@ class ComponentTest {
 
             // Case 2: Re-entrant `detachAndCleanup()` + `bind(sid3)` during `surfaceDestroyed`
             // (resets holderCallbackRegistered=false while still inside surfaceDestroyed).
-            onPaused = { pausedSid ->
+            reentrantSink.onPaused = { pausedSid ->
                 if (pausedSid == sid2) {
                     reentrantBindCount++
                     container.detachAndCleanup()
@@ -588,6 +535,102 @@ class ComponentTest {
         } finally {
             localHost.close()
             dyingSurface.release()
+            texture.release()
+        }
+    }
+
+    @Test
+    fun reentrantBindDuringDetachPathsPreservesReentrantBindingWithoutLeaks() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val hostParent = FrameLayout(activity)
+        activity.setContentView(hostParent)
+
+        val localBackends = ArrayList<FakeMediaBackend>()
+        val reentrantSink = PausedCallbackEventSink()
+        val localHost = AndroidVideoHost(
+            context = activity,
+            mediaFactory = { FakeMediaBackend().also { localBackends.add(it) } },
+            eventSink = reentrantSink,
+            progressHandler = Handler(Looper.getMainLooper()),
+        )
+
+        val surfaceToken = 23L or (1L shl 32)
+        val cfg = { n: Int ->
+            VideoPlayerConfig(sourceUri = "https://example.com/re$n.mp4", autoplay = true, allowBackgroundAudio = false, volume = 1.0f)
+        }
+        val sid1 = localHost.createSession(surfaceToken, cfg(1))
+        val sid2 = localHost.createSession(surfaceToken, cfg(2))
+        val sid3 = localHost.createSession(surfaceToken, cfg(3))
+        localBackends[0].triggerPrepared(15_000L, 1280, 720)
+        localBackends[1].triggerPrepared(15_000L, 640, 480)
+        localBackends[2].triggerPrepared(15_000L, 1920, 1080)
+
+        val texture = SurfaceTexture(0)
+        val validSurface = Surface(texture)
+        try {
+            val validHolder = ValidSurfaceHolder(validSurface)
+            val customSurfaceView = object : SurfaceView(activity) {
+                override fun getHolder(): SurfaceHolder = validHolder
+            }
+            val container = VideoPlayerContainerView(activity, localHost, customSurfaceView)
+            hostParent.addView(container)
+
+            // 1. Re-entrant bind(sid3) triggered by Paused during bind(sid2).
+            container.bind(sid1)
+            assertSame(validHolder, localBackends[0].displayHolder)
+            reentrantSink.onPaused = { pausedSid ->
+                if (pausedSid == sid1) {
+                    reentrantSink.onPaused = null
+                    container.bind(sid3)
+                }
+            }
+            container.bind(sid2)
+            assertEquals(sid3, container.boundSessionId)
+            assertEquals(1920, container.videoWidth)
+            assertEquals(1080, container.videoHeight)
+            assertNull(localBackends[0].displayHolder)
+            assertNull(localBackends[1].displayHolder)
+            assertEquals(0, localBackends[1].displayHistory.count { it != null })
+            assertSame(validHolder, localBackends[2].displayHolder)
+
+            // 2. Re-entrant bind(sid2) triggered by Paused during detachAndCleanup().
+            reentrantSink.onPaused = { pausedSid ->
+                if (pausedSid == sid3) {
+                    reentrantSink.onPaused = null
+                    container.bind(sid2)
+                }
+            }
+            container.detachAndCleanup()
+            assertEquals(sid2, container.boundSessionId)
+            assertEquals(640, container.videoWidth)
+            assertEquals(480, container.videoHeight)
+            assertNull(localBackends[2].displayHolder)
+            assertSame(validHolder, localBackends[1].displayHolder)
+            assertEquals(1, validHolder.callbacks.size)
+
+            // 3. Re-entrant bind(sid3) triggered by Paused during onDetachedFromWindow().
+            localHost.play(surfaceToken, sid2)
+            reentrantSink.onPaused = { pausedSid ->
+                if (pausedSid == sid2) {
+                    reentrantSink.onPaused = null
+                    container.bind(sid3)
+                }
+            }
+            hostParent.removeView(container)
+            assertEquals(sid3, container.boundSessionId)
+            assertNull(localBackends[1].displayHolder)
+            assertSame(validHolder, localBackends[2].displayHolder)
+
+            // Final cleanup detaches sid3 cleanly (proves attachedToHost remained true, zero leaks).
+            container.detachAndCleanup()
+            assertEquals(0, container.boundSessionId)
+            assertNull(localBackends[0].displayHolder)
+            assertNull(localBackends[1].displayHolder)
+            assertNull(localBackends[2].displayHolder)
+            assertEquals(0, validHolder.callbacks.size)
+        } finally {
+            localHost.close()
+            validSurface.release()
             texture.release()
         }
     }

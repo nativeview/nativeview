@@ -260,3 +260,37 @@ internal class StubSurfaceHolder : SurfaceHolder {
     override fun getSurfaceFrame(): android.graphics.Rect = android.graphics.Rect()
     override fun getSurface(): Surface? = null
 }
+
+internal class ValidSurfaceHolder(private val validSurface: Surface) : SurfaceHolder {
+    val callbacks = ArrayList<SurfaceHolder.Callback>()
+    override fun addCallback(callback: SurfaceHolder.Callback) {
+        callbacks.add(callback)
+    }
+    override fun removeCallback(callback: SurfaceHolder.Callback) {
+        callbacks.remove(callback)
+    }
+    override fun isCreating(): Boolean = false
+    @Deprecated("Deprecated in Java")
+    override fun setType(type: Int) {}
+    override fun setFixedSize(width: Int, height: Int) {}
+    override fun setSizeFromLayout() {}
+    override fun setFormat(format: Int) {}
+    override fun setKeepScreenOn(screenOn: Boolean) {}
+    override fun lockCanvas(): android.graphics.Canvas? = null
+    override fun lockCanvas(dirty: android.graphics.Rect?): android.graphics.Canvas? = null
+    override fun unlockCanvasAndPost(canvas: android.graphics.Canvas?) {}
+    override fun getSurfaceFrame(): android.graphics.Rect = android.graphics.Rect()
+    override fun getSurface(): Surface = validSurface
+}
+
+internal class PausedCallbackEventSink(
+    var onPaused: ((Int) -> Unit)? = null,
+) : VideoEventSink {
+    override fun emitReady(surfaceToken: Long, sessionId: Int, durationMs: Long, width: Int, height: Int) {}
+    override fun emitStateChanged(surfaceToken: Long, sessionId: Int, state: VideoPlaybackState) {
+        if (state == VideoPlaybackState.Paused) onPaused?.invoke(sessionId)
+    }
+    override fun emitProgress(surfaceToken: Long, sessionId: Int, positionMs: Long, durationMs: Long, bufferedMs: Long) {}
+    override fun emitEnded(surfaceToken: Long, sessionId: Int) {}
+    override fun emitError(surfaceToken: Long, sessionId: Int, code: Int, message: String) {}
+}
