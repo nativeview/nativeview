@@ -46,6 +46,8 @@ mod native_date_picker;
 mod native_segmented_control;
 mod native_select;
 mod native_slider;
+mod native_stepper;
+mod native_time_picker;
 #[cfg(feature = "overlays")]
 mod overlay_key_parity;
 #[cfg(all(feature = "overlays", feature = "web-html"))]

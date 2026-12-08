@@ -30,7 +30,9 @@ pub const POLICIES: &[&Policy] = &[
     &nativeview_select::policy::SELECT_POLICY,
     &nativeview_shader::policy::SHADER_POLICY,
     &nativeview_slider::policy::SLIDER_POLICY,
+    &nativeview_stepper::policy::STEPPER_POLICY,
     &nativeview_text_input::spans::TEXT_INPUT_SPANS_POLICY,
+    &nativeview_time_picker::policy::TIME_PICKER_POLICY,
     &nativeview_toggle::policy::TOGGLE_POLICY,
 ];
 

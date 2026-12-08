@@ -52,9 +52,11 @@ nativeview-segmented-control = { workspace = true }
 nativeview-select = { workspace = true }
 nativeview-shader = { workspace = true }
 nativeview-slider = { workspace = true }
+nativeview-stepper = { workspace = true }
 nativeview-svg = { workspace = true }
 nativeview-system-env = { workspace = true }
 nativeview-text-input = { workspace = true }
+nativeview-time-picker = { workspace = true }
 nativeview-toggle = { workspace = true }
 nativeview-video = { workspace = true }
 nativeview-webview = { workspace = true }

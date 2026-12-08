@@ -47,10 +47,12 @@ nativeview-segmented-control = { workspace = true }
 nativeview-select = { workspace = true }
 nativeview-shortcuts = { workspace = true }
 nativeview-slider = { workspace = true }
+nativeview-stepper = { workspace = true }
 nativeview-style = { workspace = true }
 nativeview-svg = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-text-input = { workspace = true }
+nativeview-time-picker = { workspace = true }
 nativeview-toggle = { workspace = true }
 nativeview-view = { workspace = true, features = ["macros"] }
 nativeview-engine = { version = "0.1.0-rc.1", path = "../../core/engine", default-features = false }
@@ -89,11 +91,15 @@ nativeview-select = { workspace = true, features = ["layout"] }
 nativeview-select-web = { workspace = true }
 nativeview-slider = { workspace = true, features = ["layout"] }
 nativeview-slider-web = { workspace = true }
+nativeview-stepper = { workspace = true, features = ["layout"] }
+nativeview-stepper-web = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-rpc = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-svg-web = { workspace = true }
 nativeview-text-input-web = { workspace = true }
+nativeview-time-picker = { workspace = true, features = ["layout"] }
+nativeview-time-picker-web = { workspace = true }
 nativeview-toggle = { workspace = true, features = ["layout"] }
 nativeview-toggle-web = { workspace = true }
 nativeview-web-html-web = { workspace = true }
@@ -109,6 +115,8 @@ nativeview-progress-skia = { workspace = true }
 nativeview-segmented-control-skia = { workspace = true }
 nativeview-select-skia = { workspace = true }
 nativeview-slider-skia = { workspace = true }
+nativeview-stepper-skia = { workspace = true }
+nativeview-time-picker-skia = { workspace = true }
 nativeview-toggle-skia = { workspace = true }
 accesskit = { workspace = true }
 nativeview-workspace-hack = { workspace = true }

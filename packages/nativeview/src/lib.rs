@@ -392,6 +392,15 @@ pub mod modules {
     /// Web DOM & SSR leaf adapter for `nv.slider` (`SliderWebSystem`).
     #[cfg(feature = "web")]
     pub use nativeview_slider_web as slider_web;
+    /// Native stepper (`nv.stepper`) schema, `StepperEvent` ABI, policy, and layout hook module.
+    #[cfg(any(feature = "ui", feature = "desktop", feature = "web"))]
+    pub use nativeview_stepper as stepper;
+    /// Skia leaf adapter painting standalone `nv.stepper` controls (`StepperSkiaSystem`).
+    #[cfg(feature = "desktop")]
+    pub use nativeview_stepper_skia as stepper_skia;
+    /// Web DOM & SSR leaf adapter for `nv.stepper` (`StepperWebSystem`).
+    #[cfg(feature = "web")]
+    pub use nativeview_stepper_web as stepper_web;
     /// OS appearance polarity, locale, and reduced-motion detection module.
     #[cfg(feature = "docs")]
     pub use nativeview_system_env as system_env;
@@ -401,6 +410,15 @@ pub mod modules {
     /// Skia direct-paint renderer and editing host for `nativeview-text-input` (`nv.text_input`).
     #[cfg(feature = "desktop")]
     pub use nativeview_text_input_skia as text_input_skia;
+    /// Native time picker (`nv.time_picker`) schema, wall-clock helpers, `TimePickerEvent` ABI, policy, and layout hook module.
+    #[cfg(any(feature = "ui", feature = "desktop", feature = "web"))]
+    pub use nativeview_time_picker as time_picker;
+    /// Skia leaf adapter painting standalone `nv.time_picker` controls (`TimePickerSkiaSystem`).
+    #[cfg(feature = "desktop")]
+    pub use nativeview_time_picker_skia as time_picker_skia;
+    /// Web DOM & SSR leaf adapter for `nv.time_picker` (`TimePickerWebSystem`).
+    #[cfg(feature = "web")]
+    pub use nativeview_time_picker_web as time_picker_web;
     /// Accessible switch/checkbox toggle primitive module.
     #[cfg(any(feature = "ui", feature = "desktop", feature = "web"))]
     pub use nativeview_toggle as toggle;

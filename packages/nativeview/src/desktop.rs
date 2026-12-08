@@ -39,8 +39,12 @@ use nativeview_select::{Select as SelectTable, SelectMeasureHook};
 use nativeview_select_skia::SelectSkiaSystem;
 use nativeview_slider::{Slider as SliderTable, SliderMeasureHook};
 use nativeview_slider_skia::SliderSkiaSystem;
+use nativeview_stepper::{Stepper as StepperTable, StepperMeasureHook};
+use nativeview_stepper_skia::StepperSkiaSystem;
 use nativeview_store::NvTable;
 use nativeview_text_input_skia::TextInputSkiaSystem;
+use nativeview_time_picker::{TimePicker as TimePickerTable, TimePickerMeasureHook};
+use nativeview_time_picker_skia::TimePickerSkiaSystem;
 use nativeview_toggle::{Toggle as ToggleTable, ToggleMeasureHook};
 use nativeview_toggle_skia::ToggleSkiaSystem;
 use nativeview_view::View;
@@ -60,6 +64,8 @@ fn register_standard_skia_systems_with_canvas<L: StoreLayoutEngine>(
         .register_table_system(SegmentedControlSkiaSystem)
         .register_table_system(SelectSkiaSystem)
         .register_table_system(SliderSkiaSystem)
+        .register_table_system(StepperSkiaSystem)
+        .register_table_system(TimePickerSkiaSystem)
         .register_table_system(ToggleSkiaSystem)
         .register_table_system(ImageSkiaSystem::new())
         .register_table_system(canvas_sys)
@@ -75,6 +81,8 @@ fn register_standard_skia_systems_with_canvas<L: StoreLayoutEngine>(
     );
     backend.register_measure_hook(SelectTable::slot(), Arc::new(SelectMeasureHook));
     backend.register_measure_hook(SliderTable::slot(), Arc::new(SliderMeasureHook));
+    backend.register_measure_hook(StepperTable::slot(), Arc::new(StepperMeasureHook));
+    backend.register_measure_hook(TimePickerTable::slot(), Arc::new(TimePickerMeasureHook));
     backend.register_measure_hook(ToggleTable::slot(), Arc::new(ToggleMeasureHook));
     backend.register_measure_hook(ProgressTable::slot(), Arc::new(ProgressMeasureHook));
 }

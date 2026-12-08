@@ -25,12 +25,14 @@ const SKIA_A11Y_FILE: &str = "packages/backends/skia-desktop/src/a11y.rs";
 /// Component files whose focusable `#[component]`s must consume `TooltipTriggerContext`.
 const TOOLTIP_CONSUMERS: &[&str] = &[
     "date/native_date_picker.rs",
+    "date/native_time_picker.rs",
     "inputs/actions/pressable.rs",
     "inputs/actions/native_button.rs",
     "inputs/input.rs",
     "inputs/native_checkbox.rs",
     "inputs/native_color_picker.rs",
     "inputs/native_slider.rs",
+    "inputs/native_stepper.rs",
     "inputs/native_switch.rs",
     "selection/native_segmented_control.rs",
     "selection/native_select.rs",

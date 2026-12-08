@@ -28,12 +28,12 @@ pub mod workbench;
 
 pub use inputs::{
     actions, drag_drop, form_view, forms, native_checkbox, native_color_picker, native_slider,
-    native_switch, radio, range_slider, slider, slider_state, text as text_input,
+    native_stepper, native_switch, radio, range_slider, slider, slider_state, text as text_input,
 };
 pub use selection::{listbox, native_segmented_control, native_select};
 #[cfg(feature = "overlays")]
 pub use selection::{combobox, combobox_state, select, select_state};
-pub use date::native_date_picker;
+pub use date::{native_date_picker, native_time_picker};
 #[cfg(feature = "overlays")]
 pub use date::{
     calendar as date_picker_calendar, grid as date_picker_grid, input as date_picker_input,
@@ -146,7 +146,9 @@ pub use forms::{Checkbox, CheckboxState, Input, Switch};
 pub use native_checkbox::{CheckboxValue, NativeCheckbox};
 pub use native_color_picker::{ColorPickerEvent, ColorPickerValue, NativeColorPicker};
 pub use native_slider::{NativeSlider, SliderEvent, SliderValue};
+pub use native_stepper::{NativeStepper, StepperEvent, StepperValue};
 pub use native_date_picker::{DatePickerEvent, DatePickerValue, NativeDatePicker};
+pub use native_time_picker::{NativeTimePicker, TimePickerEvent, TimePickerValue};
 pub use native_segmented_control::{
     NativeSegmentedControl, SegmentOptionItem, SegmentedControlEvent, SegmentedControlValue,
     SegmentedOptions,

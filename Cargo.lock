@@ -2874,6 +2874,9 @@ dependencies = [
  "nativeview-slider-skia",
  "nativeview-slider-web",
  "nativeview-ssr",
+ "nativeview-stepper",
+ "nativeview-stepper-skia",
+ "nativeview-stepper-web",
  "nativeview-store",
  "nativeview-style",
  "nativeview-sync",
@@ -2884,6 +2887,9 @@ dependencies = [
  "nativeview-tables",
  "nativeview-text-input",
  "nativeview-text-input-skia",
+ "nativeview-time-picker",
+ "nativeview-time-picker-skia",
+ "nativeview-time-picker-web",
  "nativeview-timer",
  "nativeview-toggle",
  "nativeview-toggle-skia",
@@ -2951,11 +2957,13 @@ dependencies = [
  "nativeview-select",
  "nativeview-shader",
  "nativeview-slider",
+ "nativeview-stepper",
  "nativeview-store",
  "nativeview-svg",
  "nativeview-system-env",
  "nativeview-tables",
  "nativeview-text-input",
+ "nativeview-time-picker",
  "nativeview-toggle",
  "nativeview-video",
  "nativeview-webview",
@@ -5437,6 +5445,8 @@ dependencies = [
  "nativeview-shader-skia",
  "nativeview-slider",
  "nativeview-slider-skia",
+ "nativeview-stepper",
+ "nativeview-stepper-skia",
  "nativeview-store",
  "nativeview-style",
  "nativeview-svg-skia",
@@ -5445,6 +5455,8 @@ dependencies = [
  "nativeview-test-support",
  "nativeview-text-input",
  "nativeview-text-input-skia",
+ "nativeview-time-picker",
+ "nativeview-time-picker-skia",
  "nativeview-toggle",
  "nativeview-toggle-skia",
  "nativeview-view",
@@ -5527,6 +5539,51 @@ dependencies = [
  "nativeview-web-html-web",
  "nativeview-workspace-hack",
  "tokio",
+]
+
+[[package]]
+name = "nativeview-stepper"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-stepper",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-stepper-skia"
+version = "0.1.0-rc.1"
+dependencies = [
+ "nativeview-abi",
+ "nativeview-backend-skia",
+ "nativeview-engine",
+ "nativeview-stepper",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+ "skia-safe",
+]
+
+[[package]]
+name = "nativeview-stepper-web"
+version = "0.1.0-rc.1"
+dependencies = [
+ "nativeview-abi",
+ "nativeview-backend-web",
+ "nativeview-engine",
+ "nativeview-stepper",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-workspace-hack",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -5916,6 +5973,51 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-time-picker"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-time-picker",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-time-picker-skia"
+version = "0.1.0-rc.1"
+dependencies = [
+ "nativeview-abi",
+ "nativeview-backend-skia",
+ "nativeview-engine",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-time-picker",
+ "nativeview-workspace-hack",
+ "skia-safe",
+]
+
+[[package]]
+name = "nativeview-time-picker-web"
+version = "0.1.0-rc.1"
+dependencies = [
+ "nativeview-abi",
+ "nativeview-backend-web",
+ "nativeview-engine",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-time-picker",
+ "nativeview-workspace-hack",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "nativeview-timer"
 version = "0.1.0-rc.1"
 dependencies = [
@@ -6059,6 +6161,9 @@ dependencies = [
  "nativeview-slider",
  "nativeview-slider-skia",
  "nativeview-slider-web",
+ "nativeview-stepper",
+ "nativeview-stepper-skia",
+ "nativeview-stepper-web",
  "nativeview-store",
  "nativeview-style",
  "nativeview-svg",
@@ -6067,6 +6172,9 @@ dependencies = [
  "nativeview-test-support",
  "nativeview-text-input",
  "nativeview-text-input-web",
+ "nativeview-time-picker",
+ "nativeview-time-picker-skia",
+ "nativeview-time-picker-web",
  "nativeview-timer",
  "nativeview-toggle",
  "nativeview-toggle-skia",
@@ -6314,6 +6422,7 @@ dependencies = [
  "nativeview-shortcuts",
  "nativeview-shortcuts-web",
  "nativeview-slider-web",
+ "nativeview-stepper-web",
  "nativeview-store",
  "nativeview-studio-workspace-app",
  "nativeview-svg",
@@ -6324,6 +6433,7 @@ dependencies = [
  "nativeview-test-support",
  "nativeview-text-input",
  "nativeview-text-input-web",
+ "nativeview-time-picker-web",
  "nativeview-timer",
  "nativeview-toggle-web",
  "nativeview-tv-web",

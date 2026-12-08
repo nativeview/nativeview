@@ -1,0 +1,49 @@
+[package]
+name = "nativeview-time-picker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Native time picker primitive (nv.time_picker), wall-clock seconds helpers, TimePickerEvent ABI, policy, and layout hook for Native View Engine."
+keywords = ["nativeview", "gui", "ui", "time-picker", "cross-platform"]
+categories = ["gui"]
+include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+# Opt-in intrinsic layout hook (`TimePickerMeasureHook`) for `LaidOutScene` / Taffy / Yoga.
+layout = ["dep:nativeview-layout", "dep:nativeview-tables"]
+
+# `nv codegen abi` and `packages/tools/abi-codegen/build.rs` discover tables and policies.
+[package.metadata.nativeview]
+swift_target = "NativeViewTimePickerApple"
+java_package = "io.github.nativeview.modules.time_picker"
+tables = ["TimePicker"]
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-layout = { workspace = true, optional = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true, optional = true }
+
+[dev-dependencies]
+nativeview-engine = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-test-support = { workspace = true }
+nativeview-time-picker = { path = ".", features = ["layout"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "row_read"
+harness = false
+
+[lints]
+workspace = true

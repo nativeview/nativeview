@@ -162,6 +162,9 @@ members = [
     "packages/modules/slider",
     "packages/modules/slider/skia",
     "packages/modules/slider/web",
+    "packages/modules/stepper",
+    "packages/modules/stepper/skia",
+    "packages/modules/stepper/web",
     "packages/modules/storage",
     "packages/modules/storage/web",
     "packages/modules/svg",
@@ -173,6 +176,9 @@ members = [
     "packages/modules/text-input",
     "packages/modules/text-input/skia",
     "packages/modules/text-input/web",
+    "packages/modules/time-picker",
+    "packages/modules/time-picker/skia",
+    "packages/modules/time-picker/web",
     "packages/modules/toggle",
     "packages/modules/toggle/skia",
     "packages/modules/toggle/web",
@@ -376,6 +382,9 @@ nativeview-shortcuts-web = { path = "packages/modules/shortcuts/web" }
 nativeview-slider = { version = "0.1.0-rc.1", path = "packages/modules/slider" }
 nativeview-slider-skia = { version = "0.1.0-rc.1", path = "packages/modules/slider/skia" }
 nativeview-slider-web = { version = "0.1.0-rc.1", path = "packages/modules/slider/web" }
+nativeview-stepper = { version = "0.1.0-rc.1", path = "packages/modules/stepper" }
+nativeview-stepper-skia = { version = "0.1.0-rc.1", path = "packages/modules/stepper/skia" }
+nativeview-stepper-web = { version = "0.1.0-rc.1", path = "packages/modules/stepper/web" }
 nativeview-storage = { path = "packages/modules/storage" }
 nativeview-storage-web = { path = "packages/modules/storage/web" }
 nativeview-svg = { version = "0.1.0-rc.1", path = "packages/modules/svg" }
@@ -387,6 +396,9 @@ nativeview-system-env-web = { path = "packages/modules/system-env/web" }
 nativeview-text-input = { version = "0.1.0-rc.1", path = "packages/modules/text-input" }
 nativeview-text-input-skia = { version = "0.1.0-rc.1", path = "packages/modules/text-input/skia" }
 nativeview-text-input-web = { path = "packages/modules/text-input/web" }
+nativeview-time-picker = { version = "0.1.0-rc.1", path = "packages/modules/time-picker" }
+nativeview-time-picker-skia = { version = "0.1.0-rc.1", path = "packages/modules/time-picker/skia" }
+nativeview-time-picker-web = { version = "0.1.0-rc.1", path = "packages/modules/time-picker/web" }
 nativeview-toggle = { version = "0.1.0-rc.1", path = "packages/modules/toggle" }
 nativeview-toggle-skia = { version = "0.1.0-rc.1", path = "packages/modules/toggle/skia" }
 nativeview-toggle-web = { version = "0.1.0-rc.1", path = "packages/modules/toggle/web" }

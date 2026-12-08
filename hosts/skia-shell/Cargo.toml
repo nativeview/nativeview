@@ -48,8 +48,12 @@ nativeview-select-skia = { workspace = true }
 nativeview-shader-skia = { workspace = true }
 nativeview-slider = { workspace = true, features = ["layout"] }
 nativeview-slider-skia = { workspace = true }
+nativeview-stepper = { workspace = true, features = ["layout"] }
+nativeview-stepper-skia = { workspace = true }
 nativeview-svg-skia = { workspace = true }
 nativeview-text-input-skia = { workspace = true }
+nativeview-time-picker = { workspace = true, features = ["layout"] }
+nativeview-time-picker-skia = { workspace = true }
 nativeview-toggle = { workspace = true, features = ["layout"] }
 nativeview-toggle-skia = { workspace = true }
 nativeview-engine = { workspace = true }

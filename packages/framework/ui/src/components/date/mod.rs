@@ -7,6 +7,7 @@ pub mod grid;
 #[cfg(feature = "overlays")]
 pub mod input;
 pub mod native_date_picker;
+pub mod native_time_picker;
 #[cfg(feature = "overlays")]
 pub mod picker;
 #[cfg(feature = "overlays")]

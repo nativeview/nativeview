@@ -96,8 +96,10 @@ dev = [
     "dep:nativeview-segmented-control-web",
     "dep:nativeview-select-web",
     "dep:nativeview-slider-web",
+    "dep:nativeview-stepper-web",
     "dep:nativeview-svg-web",
     "dep:nativeview-text-input-web",
+    "dep:nativeview-time-picker-web",
     "dep:nativeview-toggle-web",
     "web-host-services",
 ]
@@ -131,9 +133,11 @@ nativeview-select-web = { workspace = true, optional = true }
 nativeview-shader = { workspace = true, optional = true }
 nativeview-shader-web = { workspace = true, optional = true }
 nativeview-slider-web = { workspace = true, optional = true }
+nativeview-stepper-web = { workspace = true, optional = true }
 nativeview-svg = { workspace = true, optional = true }
 nativeview-svg-web = { workspace = true, optional = true }
 nativeview-text-input-web = { workspace = true, optional = true }
+nativeview-time-picker-web = { workspace = true, optional = true }
 nativeview-toggle-web = { workspace = true, optional = true }
 nativeview-motion-web = { workspace = true }
 nativeview-web-html = { workspace = true }

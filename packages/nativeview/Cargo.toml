@@ -71,7 +71,9 @@ ui = [
     "dep:nativeview-select",
     "dep:nativeview-shortcuts",
     "dep:nativeview-slider",
+    "dep:nativeview-stepper",
     "dep:nativeview-text-input",
+    "dep:nativeview-time-picker",
     "dep:nativeview-toggle",
     "dep:nativeview-web-html",
     "dep:nativeview-i18n",
@@ -126,6 +128,12 @@ desktop = [
     "dep:nativeview-slider",
     "nativeview-slider/layout",
     "dep:nativeview-slider-skia",
+    "dep:nativeview-stepper",
+    "nativeview-stepper/layout",
+    "dep:nativeview-stepper-skia",
+    "dep:nativeview-time-picker",
+    "nativeview-time-picker/layout",
+    "dep:nativeview-time-picker-skia",
     "dep:nativeview-toggle",
     "nativeview-toggle/layout",
     "dep:nativeview-toggle-skia",
@@ -161,6 +169,10 @@ web = [
     "dep:nativeview-select-web",
     "dep:nativeview-slider",
     "dep:nativeview-slider-web",
+    "dep:nativeview-stepper",
+    "dep:nativeview-stepper-web",
+    "dep:nativeview-time-picker",
+    "dep:nativeview-time-picker-web",
     "dep:nativeview-toggle",
     "dep:nativeview-toggle-web",
 ]
@@ -368,9 +380,15 @@ nativeview-shortcuts = { workspace = true, optional = true }
 nativeview-slider = { workspace = true, optional = true }
 nativeview-slider-skia = { workspace = true, optional = true }
 nativeview-slider-web = { workspace = true, optional = true }
+nativeview-stepper = { workspace = true, optional = true }
+nativeview-stepper-skia = { workspace = true, optional = true }
+nativeview-stepper-web = { workspace = true, optional = true }
 nativeview-system-env = { workspace = true, optional = true }
 nativeview-text-input = { workspace = true, optional = true }
 nativeview-text-input-skia = { workspace = true, optional = true }
+nativeview-time-picker = { workspace = true, optional = true }
+nativeview-time-picker-skia = { workspace = true, optional = true }
+nativeview-time-picker-web = { workspace = true, optional = true }
 nativeview-toggle = { workspace = true, optional = true }
 nativeview-toggle-skia = { workspace = true, optional = true }
 nativeview-toggle-web = { workspace = true, optional = true }

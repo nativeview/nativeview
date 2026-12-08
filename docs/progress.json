@@ -1257,6 +1257,21 @@
         ]
       },
       {
+        "id": "stepper",
+        "category": "ui-primitive",
+        "level": "L1",
+        "direct_spec": false,
+        "leaves": {
+          "skia": "verified",
+          "web": "verified"
+        },
+        "disposition": "implement",
+        "summary": "Native stepper (`nv.stepper`) schema, bounded/wrapping stepping math, `StepperEvent` ABI (`Change`, `Commit`), `STEPPER_POLICY`, zero-alloc `StepperMeasureHook`, Web (`StepperWebSystem` emitting `role=\"group\"` with decrement/increment buttons and in-place DOM patching), Skia (`StepperSkiaSystem` with light/dark split pill, boundary dimming, and RTL hit-testing), and `nativeview-ui` `NativeStepper`.",
+        "gaps": [
+          "Native host widget leaves (Apple/SwiftUI, C++/GTK4/Qt 6/Windows, Android/Compose, Dart/Flutter) remain open for follow-up slices."
+        ]
+      },
+      {
         "id": "storage",
         "category": "storage",
         "level": "L3",
@@ -1350,6 +1365,21 @@
         "summary": "Standalone nv.text_input table (13-word row with value_gen and inherits_typography), TextInputEvent, InputKind, InputMode, AutofillHint, nativeview_ui::TextInput component, and all backend leaves: C++20 nv::text_input_cxx, Apple UIKit/AppKit nv::text_input_apple, SwiftUI NativeViewTextInputSwiftUI, Android View nativeview-text-input-android, Jetpack Compose nativeview-text-input-compose, pure-Dart nativeview_text_input_dart, Flutter nativeview_text_input_flutter, desktop NativeViewComponent leaves (GTK4, Qt6 Widgets/Quick, Win32 EDIT/IME/UIA), Skia/Desktop nativeview-text-input-skia, and Web DOM/SSR/Hydration nativeview-text-input-web. Core TextInput and SceneFact::ValueGeneration purged and locked by [INV:no-text-input-in-core-or-backends].",
         "gaps": [
           "Live Win32 execution on Windows host pending."
+        ]
+      },
+      {
+        "id": "time-picker",
+        "category": "ui-primitive",
+        "level": "L1",
+        "direct_spec": false,
+        "leaves": {
+          "skia": "verified",
+          "web": "verified"
+        },
+        "disposition": "implement",
+        "summary": "Native time picker (`nv.time_picker`) schema, wall-clock seconds math and zero-alloc ISO/display formatting and parsing, `TimePickerEvent` ABI (`Change`), `TIME_PICKER_POLICY`, zero-alloc `TimePickerMeasureHook`, Web (`TimePickerWebSystem` emitting `<input type=\"time\">` with controlled snapback), Skia (`TimePickerSkiaSystem` with light/dark surface, clock glyph, and keyboard/pointer helpers), and `nativeview-ui` `NativeTimePicker`.",
+        "gaps": [
+          "Native host widget leaves (Apple/SwiftUI, C++/GTK4/Qt 6/Windows, Android/Compose, Dart/Flutter) remain open for follow-up slices."
         ]
       },
       {

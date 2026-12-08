@@ -22,17 +22,18 @@ fn base_reset_css_hides_closed_dialog_and_popover_without_hiding_open_states() {
         assert!(!NV_BASE_RESET_CSS.contains(forbidden), "{forbidden}");
     }
     // All inputs/textareas inherit font-family, while native non-text `<input>` controls (and
-    // `NativeDatePicker` marked with `data-nv-date-picker`, without excluding generic
-    // `TextInput(InputKind::Date|Time)`) keep their UA border/background/focus outline.
+    // `NativeDatePicker` / `NativeTimePicker` marked with `data-nv-date-picker` /
+    // `data-nv-time-picker`, without excluding generic `TextInput(InputKind::Date|Time)`) keep
+    // their UA border/background/focus outline.
     assert!(
         NV_BASE_RESET_CSS.contains(":where(input.nv,textarea.nv){font-family:inherit}"),
         "all inputs/textareas must inherit font-family: {NV_BASE_RESET_CSS}"
     );
     assert!(
         NV_BASE_RESET_CSS.contains(
-            ":where(input.nv:not([type=\"checkbox\"],[type=\"radio\"],[type=\"range\"],[type=\"color\"],[data-nv-date-picker]),textarea.nv){color:inherit;background:transparent;border:none;outline:none}"
+            ":where(input.nv:not([type=\"checkbox\"],[type=\"radio\"],[type=\"range\"],[type=\"color\"],[data-nv-date-picker],[data-nv-time-picker]),textarea.nv){color:inherit;background:transparent;border:none;outline:none}"
         ),
-        "base reset must exclude native non-text controls & [data-nv-date-picker] without breaking TextInput(Date|Time): {NV_BASE_RESET_CSS}"
+        "base reset must exclude native non-text controls & [data-nv-date-picker]/[data-nv-time-picker] without breaking TextInput(Date|Time): {NV_BASE_RESET_CSS}"
     );
     assert!(
         !NV_BASE_RESET_CSS.contains("[type=\"date\"]")
