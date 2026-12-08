@@ -1,6 +1,5 @@
 package io.github.nativeview.camera.showcase
 
-import android.app.Activity
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
@@ -14,7 +13,10 @@ import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.activity.ComponentActivity
+import io.github.nativeview.camera.ActivityCameraDelegate
 import io.github.nativeview.camera.CameraPolicySupport
+import io.github.nativeview.camera.NvCameraPreviewView
 import io.github.nativeview.camera.generated.NvCameraTables
 import io.github.nativeview.hybrid.CameraTorchMode
 import io.github.nativeview.hybrid.CameraWhiteBalanceMode
@@ -60,8 +62,14 @@ internal data class ShowcasePalette(
  * Standalone Android SDK Views showcase Activity driving live [io.github.nativeview.camera.AndroidCameraHost]
  * and single-source [NvCameraPolicy] / [NvCameraTables] / [NvMediaFitValues] contracts.
  */
-class ShowcaseActivity : Activity() {
+class ShowcaseActivity : ComponentActivity() {
     lateinit var controller: ShowcaseController
+        private set
+
+    internal lateinit var cameraDelegate: ActivityCameraDelegate
+        private set
+
+    internal lateinit var previewSurfaceView: NvCameraPreviewView
         private set
 
     internal lateinit var palette: ShowcasePalette
@@ -79,7 +87,9 @@ class ShowcaseActivity : Activity() {
             Configuration.UI_MODE_NIGHT_YES
         palette = if (isDark) ShowcasePalette.Dark else ShowcasePalette.Light
 
+        cameraDelegate = ActivityCameraDelegate(this)
         controller = ShowcaseController(context = applicationContext)
+        controller.host.attachActivityDelegate(cameraDelegate)
         savedInstanceState?.let { state ->
             controller.restorePreviewSpec(
                 fit = state.getInt(KEY_FIT, NvCameraTables.Values.CameraResizeMode.COVER),
@@ -112,7 +122,13 @@ class ShowcaseActivity : Activity() {
     }
 
     override fun onDestroy() {
-        controller.dispose()
+        if (::previewSurfaceView.isInitialized) {
+            previewSurfaceView.unbind()
+        }
+        if (::controller.isInitialized) {
+            controller.host.attachActivityDelegate(null)
+            controller.dispose()
+        }
         super.onDestroy()
     }
 
@@ -178,6 +194,7 @@ class ShowcaseActivity : Activity() {
             makeButtonRow(
                 listOf(
                     "Refresh Hardware" to { controller.refreshHardware() },
+                    "Request Permission" to { controller.requestPermission() },
                     "Switch Device" to { controller.switchDevice() },
                 ),
             ),
@@ -193,6 +210,17 @@ class ShowcaseActivity : Activity() {
         column.addView(hwCard)
 
         val previewCard = makeCard("Preview Presentation (NvCameraTables)")
+        previewSurfaceView = NvCameraPreviewView(this).apply {
+            contentDescription = TAG_PREVIEW_SURFACE
+            setBackgroundColor(Color.BLACK)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(200),
+            ).apply {
+                bottomMargin = dp(8)
+            }
+        }
+        previewCard.addView(previewSurfaceView)
         previewText = TextView(this).apply {
             contentDescription = TAG_PREVIEW
             textSize = 12f
@@ -400,6 +428,7 @@ class ShowcaseActivity : Activity() {
                 (controller.lastError?.let { "\nerror=$it" } ?: "")
 
         val spec = controller.previewSpec
+        previewSurfaceView.bind(controller.host, spec)
         previewText.text =
             "sessionId=${spec.sessionId}  fit=${ShowcaseProbes.fitLabel(spec.fit)} (${spec.toPreviewViewScaleType().name})\n" +
                 "mirror=${ShowcaseProbes.mirrorLabel(spec.mirror)}  " +
@@ -423,6 +452,7 @@ class ShowcaseActivity : Activity() {
         const val TAG_HEADING = "camera_heading"
         const val TAG_STATUS = "camera_status"
         const val TAG_PREVIEW = "camera_preview"
+        const val TAG_PREVIEW_SURFACE = "camera_preview_surface"
         const val TAG_OPTICS = "camera_optics"
         const val TAG_AUDIO_CHECK = "camera_audio_check"
         const val TAG_LOG = "camera_log"

@@ -51,6 +51,7 @@ dependencies {
     implementation("io.github.nativeview:nativeview-host-java")
     implementation("io.github.nativeview:nativeview-media-fit-android")
     implementation("io.github.nativeview:nativeview-camera-android")
+    implementation("androidx.activity:activity:1.10.0")
     implementation("androidx.camera:camera-core:1.5.3")
     implementation("androidx.camera:camera-view:1.5.3")
 
