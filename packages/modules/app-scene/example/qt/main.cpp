@@ -4,18 +4,23 @@
 #include <cstdint>
 #include <cstring>
 #include <exception>
+#include <functional>
 #include <iostream>
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <QApplication>
+#include <QCloseEvent>
+#include <QEvent>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMainWindow>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <QWidget>
 
@@ -31,6 +36,7 @@ namespace sc = nv::app_scene::showcase;
 struct EventCollector {
   std::vector<sc::DecodedEvent> events;
   QPlainTextEdit* log_view = nullptr;
+  std::function<void(const sc::DecodedEvent&)> on_decoded;
 
   static int32_t on_direct_event(void* ctx, NvSurfaceToken, NvHostServiceId service_id,
                                  uint32_t event_id, uint32_t, const uint8_t* ptr,
@@ -42,7 +48,9 @@ struct EventCollector {
       if (self->log_view != nullptr) {
         self->log_view->appendPlainText(QString::fromStdString("[wire] " + decoded.summary));
       }
+      const auto cb = self->on_decoded;
       self->events.push_back(std::move(decoded));
+      if (cb) cb(self->events.back());
       return NV_MOD_OK;
     } catch (...) {
       return NV_MOD_INTERNAL_ERROR;
@@ -50,14 +58,77 @@ struct EventCollector {
   }
 };
 
+class SurfaceWindow final : public QWidget {
+ public:
+  explicit SurfaceWindow(std::function<void(QCloseEvent*)> on_close)
+      : QWidget(nullptr), on_close_(std::move(on_close)) {}
+
+ protected:
+  void closeEvent(QCloseEvent* event) override {
+    if (on_close_) {
+      on_close_(event);
+      return;
+    }
+    QWidget::closeEvent(event);
+  }
+
+ private:
+  std::function<void(QCloseEvent*)> on_close_;
+};
+
+class RootCloseFilter final : public QObject {
+ public:
+  explicit RootCloseFilter(std::function<void()> on_close) : on_close_(std::move(on_close)) {}
+
+ protected:
+  bool eventFilter(QObject* watched, QEvent* event) override {
+    if (event != nullptr && event->type() == QEvent::Close && on_close_) {
+      try {
+        on_close_();
+      } catch (...) {
+      }
+    }
+    return QObject::eventFilter(watched, event);
+  }
+
+ private:
+  std::function<void()> on_close_;
+};
+
 struct SurfaceWindowPool {
   std::unordered_map<uint32_t, std::unique_ptr<QWidget>> windows;
+  std::function<void(uint32_t)> on_window_removed;
+
+  void erase_window_deferred(uint32_t sid) {
+    if (auto it = windows.find(sid); it != windows.end()) {
+      QWidget* raw = it->second.release();
+      windows.erase(it);
+      if (raw != nullptr) {
+        raw->hide();
+        raw->deleteLater();
+      }
+      if (on_window_removed) on_window_removed(sid);
+    }
+  }
 
   void attach(QtAppSceneHost& host) {
     SceneHostCallbacks cb{};
-    cb.on_realize_surface = [this](uint32_t sid, const nv::hybrid::SurfaceOpenSpec& spec,
-                                   const nv::hybrid::ScreenRect& b) {
-      auto win = std::make_unique<QWidget>(nullptr);
+    cb.on_realize_surface = [this, &host](uint32_t sid, const nv::hybrid::SurfaceOpenSpec& spec,
+                                          const nv::hybrid::ScreenRect& b) {
+      auto win = std::make_unique<SurfaceWindow>([this, &host, sid](QCloseEvent* ev) {
+        try {
+          if (host.handle_os_close_request(sid)) {
+            if (ev != nullptr) ev->ignore();
+            return;
+          }
+          if (ev != nullptr) ev->accept();
+          erase_window_deferred(sid);
+          host.notify_surface_closed_external(sid);
+        } catch (...) {
+          if (ev != nullptr) ev->accept();
+          erase_window_deferred(sid);
+        }
+      });
       Qt::WindowFlags flags = Qt::Window;
       if (spec.role == nv::hybrid::SurfaceRole::AnchoredFlyout) {
         flags |= Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint;
@@ -92,14 +163,10 @@ struct SurfaceWindowPool {
         it->second->hide();
       }
     };
-    cb.on_close_surface = [this](uint32_t sid) {
-      if (auto it = windows.find(sid); it != windows.end()) {
-        if (it->second != nullptr) it->second->hide();
-        windows.erase(it);
-      }
-    };
+    cb.on_close_surface = [this](uint32_t sid) { erase_window_deferred(sid); };
     cb.on_focus_surface = [this](uint32_t sid) {
       if (auto it = windows.find(sid); it != windows.end() && it->second != nullptr) {
+        if (it->second->isHidden()) it->second->show();
         it->second->raise();
         it->second->activateWindow();
       }
@@ -125,6 +192,8 @@ struct SurfaceWindowPool {
         it->second->showMinimized();
       } else if (st == nv::hybrid::SceneState::Maximized) {
         it->second->showMaximized();
+      } else if (st == nv::hybrid::SceneState::Fullscreen) {
+        it->second->showFullScreen();
       } else if (st == nv::hybrid::SceneState::Normal) {
         it->second->showNormal();
       }
@@ -144,6 +213,15 @@ struct SurfaceWindowPool {
 };
 
 int run_self_test(int& argc, char** argv) {
+  // Isolate Qt QPA and Linux D-Bus/X11 in-process so direct `--self-test` invocations run
+  // headlessly without CTest env vars and never touch a live desktop session bus.
+  if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
+    qputenv("QT_QPA_PLATFORM", "offscreen");
+  }
+  qunsetenv("DBUS_SESSION_BUS_ADDRESS");
+  qunsetenv("XDG_RUNTIME_DIR");
+  qunsetenv("DISPLAY");
+
   QApplication app(argc, argv);
   QMainWindow root_win;
   root_win.resize(640, 400);
@@ -200,14 +278,64 @@ int run_self_test(int& argc, char** argv) {
   }
   host.setSurfaceBounds(sc::kSurface, settings_id, nv::hybrid::ScreenRect{40.0f, 50.0f, 480.0f, 340.0f});
   host.setSurfaceState(sc::kSurface, settings_id, nv::hybrid::SceneState::Minimized);
+  host.setSurfaceState(sc::kSurface, settings_id, nv::hybrid::SceneState::Fullscreen);
   host.setSurfaceState(sc::kSurface, settings_id, nv::hybrid::SceneState::Normal);
   if (!sc::has_lifecycle_event(collector.events, settings_id, nv::hybrid::SurfaceLifecycleKind::Opened) ||
       !sc::has_lifecycle_event(collector.events, settings_id, nv::hybrid::SurfaceLifecycleKind::Focused) ||
       !sc::has_event_id(collector.events, NV_MOD_APP_SCENE_EVENT_SURFACE_BOUNDS_CHANGED) ||
-      !sc::has_state_event(collector.events, settings_id, nv::hybrid::SceneState::Minimized)) {
+      !sc::has_state_event(collector.events, settings_id, nv::hybrid::SceneState::Minimized) ||
+      !sc::has_state_event(collector.events, settings_id, nv::hybrid::SceneState::Fullscreen)) {
     std::cerr << "FAIL: expected wire events missing for secondary surface lifecycle\n";
     return 1;
   }
+
+  // Hidden realized window must be re-shown by singleton reuse (`on_focus_surface`).
+  pool.windows[settings_id]->hide();
+  if (host.openSurface(sc::kSurface, sc::make_secondary_spec()) != settings_id ||
+      pool.windows[settings_id]->isHidden()) {
+    std::cerr << "FAIL: on_focus_surface did not re-show hidden singleton window\n";
+    return 1;
+  }
+
+  // OS close (`QEvent::Close`) invokes close-veto handshake and permits clean singleton reopen.
+  pool.windows[settings_id]->close();
+  if (!pool.windows.contains(settings_id) ||
+      !sc::has_lifecycle_event(collector.events, settings_id,
+                               nv::hybrid::SurfaceLifecycleKind::CloseRequested)) {
+    std::cerr << "FAIL: OS close on secondary window did not emit CloseRequested\n";
+    return 1;
+  }
+  host.respondCloseRequest(sc::kSurface, settings_id, /*allow=*/true);
+  if (pool.windows.contains(settings_id) ||
+      !sc::has_lifecycle_event(collector.events, settings_id, nv::hybrid::SurfaceLifecycleKind::Closed)) {
+    std::cerr << "FAIL: respondCloseRequest(allow=true) did not close OS-closed secondary window\n";
+    return 1;
+  }
+  const uint32_t reopened_settings_id = host.openSurface(sc::kSurface, sc::make_secondary_spec());
+  if (reopened_settings_id == 0u || reopened_settings_id == settings_id ||
+      !pool.windows.contains(reopened_settings_id) ||
+      pool.windows[reopened_settings_id]->isHidden()) {
+    std::cerr << "FAIL: singleton secondary window failed to reopen visibly after OS close\n";
+    return 1;
+  }
+
+  // External OS close when no event sink vetoes (`handle_os_close_request` returns false) must
+  // erase the widget and notify `AppSceneHostBase` so singleton reopen works cleanly.
+  const auto ext_spec = sc::make_secondary_spec("ext-close", "External Close Probe", true);
+  const uint32_t ext_id = host.openSurface(sc::kSurface, ext_spec);
+  host.set_event_sink(NvDirectEventSink{nullptr, nullptr});
+  pool.windows[ext_id]->close();
+  if (pool.windows.contains(ext_id)) {
+    std::cerr << "FAIL: unvetoed OS close did not remove realized window from pool\n";
+    return 1;
+  }
+  host.set_event_sink(sink);
+  const uint32_t ext_reopened = host.openSurface(sc::kSurface, ext_spec);
+  if (ext_reopened == 0u || ext_reopened == ext_id || !pool.windows.contains(ext_reopened)) {
+    std::cerr << "FAIL: singleton failed to reopen after unvetoed external OS close\n";
+    return 1;
+  }
+  host.closeSurface(sc::kSurface, ext_reopened, /*force=*/true);
 
   // 4. Anchored flyout toggle -> reanchor -> hibernate -> wake -> outside dismiss.
   const auto flyout_spec = sc::make_flyout_spec();
@@ -239,7 +367,7 @@ int run_self_test(int& argc, char** argv) {
   }
 
   // 5. Sheet open + non-forced close veto handshake.
-  const uint32_t sheet_id = host.openSurface(sc::kSurface, sc::make_sheet_spec(settings_id));
+  const uint32_t sheet_id = host.openSurface(sc::kSurface, sc::make_sheet_spec(reopened_settings_id));
   host.closeSurface(sc::kSurface, sheet_id, /*force=*/false);
   if (!sc::has_lifecycle_event(collector.events, sheet_id,
                                nv::hybrid::SurfaceLifecycleKind::CloseRequested)) {
@@ -280,7 +408,7 @@ int run_self_test(int& argc, char** argv) {
   }
 
   host.closeSurface(sc::kSurface, flyout_id, /*force=*/true);
-  host.closeSurface(sc::kSurface, settings_id, /*force=*/true);
+  host.closeSurface(sc::kSurface, reopened_settings_id, /*force=*/true);
   app.processEvents();
   host.shutdown();
   pool.clear();
@@ -321,6 +449,7 @@ int run_gui(int& argc, char** argv) {
 
   uint32_t flyout_sid = 0u;
   bool reanchor_alt = false;
+  bool gui_alive = true;
 
   auto refresh_status = [&]() {
     try {
@@ -336,6 +465,37 @@ int run_gui(int& argc, char** argv) {
       log_view->appendPlainText("status -> unknown error");
     }
   };
+
+  pool.on_window_removed = [&](uint32_t sid) {
+    if (flyout_sid == sid) flyout_sid = 0u;
+    if (gui_alive) refresh_status();
+  };
+  collector.on_decoded = [&](const sc::DecodedEvent& ev) {
+    if (!gui_alive) return;
+    if (ev.event_id == NV_MOD_APP_SCENE_EVENT_SURFACE_LIFECYCLE &&
+        ev.surface_id != sc::kRootSurfaceId &&
+        ev.lifecycle_kind == static_cast<uint8_t>(nv::hybrid::SurfaceLifecycleKind::CloseRequested)) {
+      const uint32_t sid = ev.surface_id;
+      QTimer::singleShot(0, &window, [&host, &gui_alive, &refresh_status, sid]() {
+        if (!gui_alive) return;
+        try {
+          host.respondCloseRequest(sc::kSurface, sid, /*allow=*/true);
+          refresh_status();
+        } catch (...) {
+        }
+      });
+    }
+  };
+
+  RootCloseFilter root_close_filter([&]() {
+    gui_alive = false;
+    if (host.effective_presence() != nv::hybrid::AppPresence::Standard) {
+      host.setAppPresence(sc::kSurface, nv::hybrid::AppPresence::Standard);
+    }
+    pool.clear();
+    QApplication::quit();
+  });
+  window.installEventFilter(&root_close_filter);
 
   auto* row = new QHBoxLayout();
   auto add_btn = [&](const char* label, auto fn) {
@@ -399,7 +559,10 @@ int run_gui(int& argc, char** argv) {
   refresh_status();
   window.show();
   const int rc = app.exec();
+  gui_alive = false;
+  collector.on_decoded = nullptr;
   collector.log_view = nullptr;
+  pool.on_window_removed = nullptr;
   host.shutdown();
   pool.clear();
   return rc;

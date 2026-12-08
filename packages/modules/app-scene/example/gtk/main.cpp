@@ -49,6 +49,12 @@ struct EventCollector {
 };
 
 int run_self_test() {
+  // Isolate Linux D-Bus and X11 in-process so direct `--self-test` invocations never connect
+  // to a live session bus or autolaunch `dbus-launch` outside CTest.
+  g_unsetenv("DBUS_SESSION_BUS_ADDRESS");
+  g_unsetenv("XDG_RUNTIME_DIR");
+  g_unsetenv("DISPLAY");
+
   auto gate = std::make_shared<nv::os_modules::UiDispatchGate>();
   EventCollector collector{};
   NvDirectEventSink sink{&collector, &EventCollector::on_direct_event};
@@ -99,23 +105,50 @@ int run_self_test() {
 
   // 3. Multi-surface callbacks + lifecycle + wire events (headless without display server).
   std::unordered_map<uint32_t, std::string> realized_titles;
+  std::unordered_map<uint32_t, nv::hybrid::FlyoutEdge> flyout_edges;
   size_t hibernate_calls = 0u;
   size_t show_calls = 0u;
+  size_t focus_calls = 0u;
+  size_t normal_bounds_calls = 0u;
+  size_t flyout_bounds_calls = 0u;
+  size_t state_calls = 0u;
+  nv::hybrid::SceneState last_state = nv::hybrid::SceneState::Normal;
   SceneHostCallbacks cb{};
   cb.on_realize_surface = [&](uint32_t sid, const nv::hybrid::SurfaceOpenSpec& spec,
-                              const nv::hybrid::ScreenRect&) { realized_titles[sid] = spec.title; };
+                              const nv::hybrid::ScreenRect&) {
+    realized_titles[sid] = spec.title;
+    if (spec.role == nv::hybrid::SurfaceRole::AnchoredFlyout) {
+      flyout_edges[sid] = spec.preferredEdge;
+    }
+  };
   cb.on_show_surface = [&](uint32_t, const nv::hybrid::ScreenRect&) { ++show_calls; };
   cb.on_hibernate_surface = [&](uint32_t) { ++hibernate_calls; };
-  cb.on_close_surface = [&](uint32_t sid) { realized_titles.erase(sid); };
+  cb.on_close_surface = [&](uint32_t sid) {
+    realized_titles.erase(sid);
+    flyout_edges.erase(sid);
+  };
+  cb.on_focus_surface = [&](uint32_t) { ++focus_calls; };
   cb.on_set_title = [&](uint32_t sid, std::string_view title) {
     realized_titles[sid] = std::string(title);
+  };
+  cb.on_set_bounds = [&](uint32_t sid, const nv::hybrid::ScreenRect&) {
+    if (flyout_edges.contains(sid)) {
+      ++flyout_bounds_calls;
+    } else {
+      ++normal_bounds_calls;
+    }
+  };
+  cb.on_set_state = [&](uint32_t, nv::hybrid::SceneState state) {
+    ++state_calls;
+    last_state = state;
   };
   host.set_callbacks(std::move(cb));
 
   const uint32_t settings_id = host.openSurface(sc::kSurface, sc::make_secondary_spec());
   const uint32_t reused_id = host.openSurface(sc::kSurface, sc::make_secondary_spec());
-  if (settings_id == 0u || reused_id != settings_id || !realized_titles.contains(settings_id)) {
-    std::cerr << "FAIL: secondary singleton open/reuse mismatch\n";
+  if (settings_id == 0u || reused_id != settings_id || !realized_titles.contains(settings_id) ||
+      focus_calls != 1u || flyout_edges.contains(settings_id)) {
+    std::cerr << "FAIL: secondary singleton open/reuse/focus mismatch\n";
     return 1;
   }
   host.setSurfaceTitle(sc::kSurface, settings_id, "Updated GTK Settings");
@@ -126,19 +159,30 @@ int run_self_test() {
   host.setSurfaceBounds(sc::kSurface, settings_id,
                         nv::hybrid::ScreenRect{40.0f, 60.0f, 460.0f, 320.0f});
   host.setSurfaceState(sc::kSurface, settings_id, nv::hybrid::SceneState::Maximized);
+  host.setSurfaceState(sc::kSurface, settings_id, nv::hybrid::SceneState::Fullscreen);
   host.setSurfaceState(sc::kSurface, settings_id, nv::hybrid::SceneState::Normal);
+  if (normal_bounds_calls != 1u || flyout_bounds_calls != 0u || state_calls != 3u ||
+      last_state != nv::hybrid::SceneState::Normal) {
+    std::cerr << "FAIL: on_set_bounds / on_set_state callbacks did not dispatch cleanly\n";
+    return 1;
+  }
 
   // 4. Anchored flyout toggle -> reanchor -> hibernate -> wake -> outside dismiss.
   const auto flyout_spec = sc::make_flyout_spec();
   const auto flyout_opt = host.toggleSurface(sc::kSurface, flyout_spec);
-  if (!flyout_opt.has_value()) {
+  if (!flyout_opt.has_value() || !flyout_edges.contains(*flyout_opt)) {
     std::cerr << "FAIL: toggleSurface did not open flyout\n";
     return 1;
   }
   const uint32_t flyout_id = *flyout_opt;
-  host.reanchorFlyout(
-      sc::kSurface,
-      sc::make_reanchor_spec(flyout_id, nv::hybrid::ScreenRect{540.0f, 0.0f, 24.0f, 24.0f}));
+  const auto reanchor =
+      sc::make_reanchor_spec(flyout_id, nv::hybrid::ScreenRect{540.0f, 0.0f, 24.0f, 24.0f});
+  flyout_edges[flyout_id] = reanchor.preferredEdge;
+  host.reanchorFlyout(sc::kSurface, reanchor);
+  if (flyout_bounds_calls != 1u) {
+    std::cerr << "FAIL: reanchorFlyout did not route through flyout on_set_bounds\n";
+    return 1;
+  }
   if (host.toggleSurface(sc::kSurface, flyout_spec).has_value() || hibernate_calls != 1u) {
     std::cerr << "FAIL: second toggleSurface did not hibernate flyout\n";
     return 1;
@@ -212,9 +256,11 @@ struct GuiState {
   std::shared_ptr<nv::os_modules::UiDispatchGate> gate =
       std::make_shared<nv::os_modules::UiDispatchGate>();
   std::unique_ptr<GtkAppSceneHost> host;
+  GtkApplication* app = nullptr;
   GtkWindow* root_window = nullptr;
   GtkLabel* status_label = nullptr;
   std::unordered_map<uint32_t, GtkWindow*> child_windows;
+  std::unordered_map<uint32_t, nv::hybrid::FlyoutEdge> flyout_edges;
   uint32_t flyout_sid = 0u;
   bool reanchor_alt = false;
 
@@ -249,6 +295,8 @@ struct GuiState {
     try {
       auto copy = std::move(child_windows);
       child_windows.clear();
+      flyout_edges.clear();
+      flyout_sid = 0u;
       for (auto& [_, win] : copy) {
         if (win != nullptr) gtk_window_destroy(win);
       }
@@ -308,7 +356,9 @@ void on_reanchor(GtkButton*, gpointer data) noexcept {
     const nv::hybrid::ScreenRect anchor =
         st.reanchor_alt ? nv::hybrid::ScreenRect{560.0f, 0.0f, 28.0f, 24.0f}
                         : nv::hybrid::ScreenRect{260.0f, 0.0f, 28.0f, 24.0f};
-    st.host->reanchorFlyout(sc::kSurface, sc::make_reanchor_spec(st.flyout_sid, anchor));
+    const auto spec = sc::make_reanchor_spec(st.flyout_sid, anchor);
+    st.flyout_edges[st.flyout_sid] = spec.preferredEdge;
+    st.host->reanchorFlyout(sc::kSurface, spec);
   });
 }
 
@@ -339,6 +389,17 @@ void on_window_destroy(GtkWidget*, gpointer data) noexcept {
   if (st == nullptr) return;
   st->clear_widgets();
   st->close_children();
+  if (st->host != nullptr) {
+    try {
+      if (st->host->effective_presence() != nv::hybrid::AppPresence::Standard) {
+        st->host->setAppPresence(sc::kSurface, nv::hybrid::AppPresence::Standard);
+      }
+    } catch (...) {
+    }
+  }
+  if (st->app != nullptr) {
+    g_application_quit(G_APPLICATION(st->app));
+  }
 }
 
 void on_child_window_destroy(GtkWidget* w, gpointer data) noexcept {
@@ -353,9 +414,13 @@ void on_child_window_destroy(GtkWidget* w, gpointer data) noexcept {
         break;
       }
     }
-    if (closed_sid != 0u && st->host != nullptr) {
-      st->host->notify_surface_closed_external(closed_sid);
-      st->refresh_status();
+    if (closed_sid != 0u) {
+      st->flyout_edges.erase(closed_sid);
+      if (st->flyout_sid == closed_sid) st->flyout_sid = 0u;
+      if (st->host != nullptr) {
+        st->host->notify_surface_closed_external(closed_sid);
+        st->refresh_status();
+      }
     }
   } catch (...) {
   }
@@ -370,12 +435,17 @@ void on_app_shutdown(GApplication*, gpointer data) noexcept {
     st->host->shutdown();
     st->host.reset();
   }
+  st->app = nullptr;
   st->gate->close();
 }
 
 void on_activate(GtkApplication* app, gpointer data) noexcept {
   auto* st = static_cast<GuiState*>(data);
   if (st == nullptr) return;
+  if (st->root_window != nullptr) {
+    gtk_window_present(st->root_window);
+    return;
+  }
   try {
     GtkWidget* window = gtk_application_window_new(app);
     gtk_window_set_title(GTK_WINDOW(window), "NV AppScene GTK4 Showcase");
@@ -435,6 +505,7 @@ void on_activate(GtkApplication* app, gpointer data) noexcept {
                                   std::max(1, static_cast<int>(std::lround(b.width))),
                                   std::max(1, static_cast<int>(std::lround(b.height))));
       if (spec.role == nv::hybrid::SurfaceRole::AnchoredFlyout) {
+        st->flyout_edges[sid] = spec.preferredEdge;
         (void)GtkAppSceneHost::configure_flyout_window(GTK_WINDOW(child), b, spec.preferredEdge);
       } else if (spec.role == nv::hybrid::SurfaceRole::Sheet && st->root_window != nullptr) {
         gtk_window_set_transient_for(GTK_WINDOW(child), st->root_window);
@@ -448,7 +519,13 @@ void on_activate(GtkApplication* app, gpointer data) noexcept {
     };
     cb.on_show_surface = [st](uint32_t sid, const nv::hybrid::ScreenRect& b) {
       if (auto it = st->child_windows.find(sid); it != st->child_windows.end() && it->second) {
-        (void)GtkAppSceneHost::update_flyout_position(it->second, b, nv::hybrid::FlyoutEdge::Auto);
+        if (auto fit = st->flyout_edges.find(sid); fit != st->flyout_edges.end()) {
+          (void)GtkAppSceneHost::update_flyout_position(it->second, b, fit->second);
+        } else {
+          gtk_window_set_default_size(it->second,
+                                      std::max(1, static_cast<int>(std::lround(b.width))),
+                                      std::max(1, static_cast<int>(std::lround(b.height))));
+        }
         gtk_widget_set_visible(GTK_WIDGET(it->second), TRUE);
         gtk_window_present(it->second);
       }
@@ -459,16 +536,59 @@ void on_activate(GtkApplication* app, gpointer data) noexcept {
       }
     };
     cb.on_close_surface = [st](uint32_t sid) {
+      st->flyout_edges.erase(sid);
+      if (st->flyout_sid == sid) st->flyout_sid = 0u;
       if (auto it = st->child_windows.find(sid); it != st->child_windows.end()) {
         GtkWindow* w = it->second;
         st->child_windows.erase(it);
         if (w != nullptr) gtk_window_destroy(w);
       }
     };
+    cb.on_focus_surface = [st](uint32_t sid) {
+      if (auto it = st->child_windows.find(sid); it != st->child_windows.end() && it->second) {
+        gtk_widget_set_visible(GTK_WIDGET(it->second), TRUE);
+        gtk_window_present(it->second);
+      }
+    };
     cb.on_set_title = [st](uint32_t sid, std::string_view title) {
       if (auto it = st->child_windows.find(sid); it != st->child_windows.end() && it->second) {
         const std::string copy(title);
         gtk_window_set_title(it->second, copy.c_str());
+      }
+    };
+    cb.on_set_bounds = [st](uint32_t sid, const nv::hybrid::ScreenRect& b) {
+      if (auto it = st->child_windows.find(sid); it != st->child_windows.end() && it->second) {
+        if (auto fit = st->flyout_edges.find(sid); fit != st->flyout_edges.end()) {
+          (void)GtkAppSceneHost::update_flyout_position(it->second, b, fit->second);
+        } else {
+          gtk_window_set_default_size(it->second,
+                                      std::max(1, static_cast<int>(std::lround(b.width))),
+                                      std::max(1, static_cast<int>(std::lround(b.height))));
+        }
+      }
+    };
+    cb.on_set_state = [st](uint32_t sid, nv::hybrid::SceneState state) {
+      auto it = st->child_windows.find(sid);
+      if (it == st->child_windows.end() || it->second == nullptr) return;
+      switch (state) {
+        case nv::hybrid::SceneState::Minimized:
+          gtk_window_minimize(it->second);
+          break;
+        case nv::hybrid::SceneState::Maximized:
+          gtk_window_unfullscreen(it->second);
+          gtk_window_maximize(it->second);
+          break;
+        case nv::hybrid::SceneState::Fullscreen:
+          gtk_window_fullscreen(it->second);
+          break;
+        case nv::hybrid::SceneState::Normal:
+          gtk_window_unfullscreen(it->second);
+          gtk_window_unmaximize(it->second);
+          gtk_window_present(it->second);
+          break;
+        case nv::hybrid::SceneState::Hibernated:
+          gtk_widget_set_visible(GTK_WIDGET(it->second), FALSE);
+          break;
       }
     };
     st->host->set_callbacks(std::move(cb));
@@ -491,6 +611,7 @@ int run_gui(int argc, char** argv) {
   GuiState state{};
   GtkApplication* app =
       gtk_application_new("io.github.nativeview.appscene.gtk", G_APPLICATION_NON_UNIQUE);
+  state.app = app;
   g_signal_connect(app, "activate", G_CALLBACK(on_activate), &state);
   g_signal_connect(app, "shutdown", G_CALLBACK(on_app_shutdown), &state);
   const int rc = g_application_run(G_APPLICATION(app), argc, argv);

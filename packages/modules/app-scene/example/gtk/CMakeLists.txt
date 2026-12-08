@@ -57,5 +57,5 @@ add_test(
   COMMAND app_scene_gtk_showcase --self-test
 )
 set_tests_properties(app_scene_gtk_self_test PROPERTIES
-  ENVIRONMENT "DBUS_SESSION_BUS_ADDRESS=;XDG_RUNTIME_DIR="
+  ENVIRONMENT "DBUS_SESSION_BUS_ADDRESS=;XDG_RUNTIME_DIR=;DISPLAY="
 )

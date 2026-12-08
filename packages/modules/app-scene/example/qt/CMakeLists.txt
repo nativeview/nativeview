@@ -30,9 +30,15 @@ add_subdirectory(
 set(NV_RUNTIME_NO_DEFAULT_FEATURES ON CACHE BOOL "" FORCE)
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../../cxx/cmake/NvRuntime.cmake")
 
-find_package(PkgConfig QUIET)
-if(PkgConfig_FOUND)
-  pkg_check_modules(GIO QUIET IMPORTED_TARGET gio-2.0)
+set(NV_APP_SCENE_QT_HAS_GIO OFF)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  find_package(PkgConfig QUIET)
+  if(PkgConfig_FOUND)
+    pkg_check_modules(GIO QUIET IMPORTED_TARGET gio-2.0)
+    if(GIO_FOUND)
+      set(NV_APP_SCENE_QT_HAS_GIO ON)
+    endif()
+  endif()
 endif()
 
 add_executable(app_scene_qt_showcase
@@ -42,7 +48,7 @@ add_executable(app_scene_qt_showcase
 )
 
 target_compile_definitions(app_scene_qt_showcase PRIVATE QT_NO_KEYWORDS)
-if(GIO_FOUND)
+if(NV_APP_SCENE_QT_HAS_GIO)
   target_compile_definitions(app_scene_qt_showcase PRIVATE NV_APP_SCENE_LINUX_HAS_GIO=1)
 endif()
 
@@ -59,11 +65,12 @@ target_link_libraries(app_scene_qt_showcase PRIVATE
   nv::runtime
   Qt6::Widgets
 )
-if(GIO_FOUND)
+if(NV_APP_SCENE_QT_HAS_GIO)
   target_link_libraries(app_scene_qt_showcase PRIVATE PkgConfig::GIO)
 endif()
 
 if(MSVC)
+  target_compile_definitions(app_scene_qt_showcase PRIVATE _CRT_SECURE_NO_WARNINGS)
   target_compile_options(app_scene_qt_showcase PRIVATE /W4 /WX)
 else()
   target_compile_options(app_scene_qt_showcase PRIVATE -Wall -Wextra -Werror)
@@ -75,5 +82,5 @@ add_test(
   COMMAND app_scene_qt_showcase --self-test
 )
 set_tests_properties(app_scene_qt_self_test PROPERTIES
-  ENVIRONMENT "QT_QPA_PLATFORM=offscreen;DBUS_SESSION_BUS_ADDRESS=;XDG_RUNTIME_DIR="
+  ENVIRONMENT "QT_QPA_PLATFORM=offscreen;DBUS_SESSION_BUS_ADDRESS=;XDG_RUNTIME_DIR=;DISPLAY="
 )
