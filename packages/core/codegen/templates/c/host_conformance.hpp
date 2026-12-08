@@ -275,7 +275,9 @@ inline Report run(std::string_view host, const std::function<std::unique_ptr<Pro
   }
   for (const Case& c : kCases) {
     const Skip* skip = nullptr;
-    for (const Skip& s : kSkips) if (s.host == host && s.case_name == c.name) skip = &s;
+    if constexpr (!kSkips.empty()) {
+      for (const Skip& s : kSkips) if (s.host == host && s.case_name == c.name) skip = &s;
+    }
     if (skip != nullptr) {
       report.skipped.emplace_back(c.name);
       continue;

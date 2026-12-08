@@ -89,13 +89,8 @@ foreach(_suite parity canvas_parity hit_test svg paint_components top_layer raw_
   nv_host_sanitize(nv_macos_${_suite}_test)  # every suite of this loop, so a new one cannot miss it
 endforeach()
 target_link_libraries(nv_macos_conformance_test PRIVATE nv::host_test_support)
-target_link_libraries(nv_macos_pack_conformance_test PRIVATE
-  nv::host_test_support
-  nv::canvas_apple
-  nv::svg_apple
-  nv::shader_apple
-  nv::gauge_apple
-)
+target_link_libraries(nv_macos_pack_conformance_test PRIVATE nv::host_test_support)
+nv_configure_host_modules(TARGET nv_macos_pack_conformance_test HOST macos SCOPE PRIVATE EXPLICIT_MODULES MODULES "canvas;svg;shader;gauge")
 target_link_libraries(nv_macos_parity_test PRIVATE nv::canvas_apple nv::canvas_cxx)
 target_link_libraries(nv_macos_canvas_parity_test PRIVATE nv::canvas_apple nv::canvas_cxx)
 target_link_libraries(nv_macos_svg_test PRIVATE nv::svg_apple nv::svg_cxx_fixture)

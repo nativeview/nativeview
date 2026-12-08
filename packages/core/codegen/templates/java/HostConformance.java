@@ -76,8 +76,18 @@ public final class {{ ident }} {
             return decodeHex(framesHex[i]);
         }
 
+        /** Receives packed {@code FlatResource} payloads attached to a packed {@code SurfaceRuntime} frame. */
+        public interface ResourceConsumer {
+            void accept(int id, long kindHash, byte[] bytes);
+        }
+
         /** Packed {@code NvJniFrame} scene produced by {@code SurfaceRuntime} for frame {@code i}. */
         public SceneReader attachPacked(int i, SceneReader dst) {
+            return attachPacked(i, dst, null);
+        }
+
+        /** Packed {@code NvJniFrame} scene plus its live {@code FlatResource} payloads for frame {@code i}. */
+        public SceneReader attachPacked(int i, SceneReader dst, ResourceConsumer resources) {
             final WireCodec.Reader r = new WireCodec.Reader(decodeHex(packedHex[i]));
             final int hLen = r.readU32();
             final long[] header = new long[hLen];
@@ -92,6 +102,13 @@ public final class {{ ident }} {
                     buf.flip();
                     slabs[k] = buf;
                 }
+            }
+            final int rLen = r.readU32();
+            for (int k = 0; k < rLen; k++) {
+                final int rid = r.readU32();
+                final long kindHash = r.readU64();
+                final byte[] bytes = r.readBytes();
+                if (resources != null) resources.accept(rid, kindHash, bytes);
             }
             r.requireEnd();
             return dst.attach(header, slabs);

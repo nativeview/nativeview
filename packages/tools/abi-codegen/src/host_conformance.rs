@@ -3,14 +3,15 @@
 //! Java, and JS host runners. Nothing here decides a verdict.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::mem::size_of;
 use std::rc::Rc;
 
 use nativeview_abi::table::{NV_ROW_INDEX_PAGE_LEN, NvTableView};
 use nativeview_abi::{
     EventBatchBuf, FrameId, Key64, NodeId, NvLayoutRect, NvNodeRow, NvOverlayItem,
-    NvParagraphSpan, NvSceneFact, NvSceneView, NvScrollOffset, NvTextRun, SceneFact, SurfaceId,
-    TimestampUs, ValidatedEvents,
+    NvParagraphSpan, NvSceneFact, NvSceneView, NvScrollOffset, NvTextRun, SceneFact,
+    SurfaceId, TimestampUs, ValidatedEvents,
 };
 use nativeview_codec::ByteWriter;
 use nativeview_codegen::abi::jni_frame;
@@ -20,6 +21,7 @@ use nativeview_host_conformance::{
     CaseVector, Check, FRAME_TOLERANCE, Host, PIXEL_TOLERANCE, SKIPS, Skip, WATCHED_EVENTS, cases,
     pack_cases,
 };
+use nativeview_store::ResourceId;
 use nv_runtime::{AppFrame, RuntimeApp, RuntimeBuilder};
 
 pub(crate) fn host_conformance_vectors() -> Result<HostConformanceVectors, String> {
@@ -96,6 +98,7 @@ fn pack_case_jni_frames(
         .app(Box::new(app))
         .build();
     let mut packed: Vec<Vec<u8>> = vec![Vec::new(); frames.len()];
+    let mut live_resources: BTreeMap<u32, (u64, Vec<u8>)> = BTreeMap::new();
     let mut out_checks = Vec::with_capacity(checks.len());
     let mut ts_us = 1u64;
     let mut evs = EventBatchBuf::new();
@@ -113,7 +116,21 @@ fn pack_case_jni_frames(
                 }
                 let _ = rt.tick(0.0).expect("conformance frame ticks cleanly");
                 let guard = rt.acquire_scene().expect("conformance SurfaceRuntime scene acquires cleanly");
-                packed[i as usize] = encode_jni_scene_view(guard.view())?;
+                let v = guard.view();
+                let dirty_res: &[u32] = if v.dirty_resources.is_null() || v.dirty_resource_count == 0 {
+                    &[]
+                } else {
+                    // SAFETY: `v.dirty_resources` covers `dirty_resource_count` u32 ids for the guard lifetime.
+                    unsafe { core::slice::from_raw_parts(v.dirty_resources, v.dirty_resource_count as usize) }
+                };
+                for &rid in dirty_res {
+                    if let Some((kind, bytes)) = guard.resource_payload(ResourceId(rid)) {
+                        live_resources.insert(rid, (kind.0, bytes.to_vec()));
+                    } else {
+                        live_resources.remove(&rid);
+                    }
+                }
+                packed[i as usize] = encode_jni_scene_view(v, &live_resources)?;
             }
             Check::Focus { node } => {
                 let target = NodeId::from_raw_or_null(node);
@@ -134,7 +151,7 @@ fn pack_case_jni_frames(
                         let guard = rt.acquire_scene().expect("post-focus acquire");
                         if guard.view().dirty_count > 0 {
                             let idx = packed.len();
-                            packed.push(encode_jni_scene_view(guard.view())?);
+                            packed.push(encode_jni_scene_view(guard.view(), &live_resources)?);
                             flat.value = u32::try_from(idx + 1).expect("packed frame idx fits u32");
                         }
                     }
@@ -159,7 +176,10 @@ unsafe fn raw_bytes<'a, T>(ptr: *const T, count: usize) -> &'a [u8] {
     unsafe { core::slice::from_raw_parts(ptr.cast::<u8>(), len) }
 }
 
-fn encode_jni_scene_view(v: &NvSceneView) -> Result<Vec<u8>, String> {
+fn encode_jni_scene_view(
+    v: &NvSceneView,
+    resources: &BTreeMap<u32, (u64, Vec<u8>)>,
+) -> Result<Vec<u8>, String> {
     let tables_n = v.table_count as usize;
     let tables: &[NvTableView] = if v.tables.is_null() || tables_n == 0 {
         &[]
@@ -281,6 +301,12 @@ fn encode_jni_scene_view(v: &NvSceneView) -> Result<Vec<u8>, String> {
     w.write_u32(u32::try_from(slabs.len()).expect("slab count fits u32"));
     for s in slabs {
         w.write_bytes(s).expect("packed JNI frame slab fits ByteWriter");
+    }
+    w.write_u32(u32::try_from(resources.len()).expect("resource count fits u32"));
+    for (&rid, (kind, bytes)) in resources {
+        w.write_u32(rid);
+        w.write_u64(*kind);
+        w.write_bytes(bytes).expect("packed JNI resource fits ByteWriter");
     }
     Ok(w.into_bytes())
 }

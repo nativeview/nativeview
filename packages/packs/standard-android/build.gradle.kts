@@ -101,6 +101,8 @@ dependencies {
     testImplementation(testFixtures("io.github.nativeview:nativeview-charts-android"))
     testImplementation(testFixtures("io.github.nativeview:nativeview-image-android"))
     testImplementation(testFixtures("io.github.nativeview:nativeview-svg-android"))
+    testImplementation("io.github.nativeview:nativeview-canvas-android")
+    testImplementation("io.github.nativeview:nativeview-shader-android")
 
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.11.4")

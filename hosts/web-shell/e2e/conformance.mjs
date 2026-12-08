@@ -105,7 +105,12 @@ async function createWebProbe({ cdp, evalJs, c, pack }) {
       el.id = ${JSON.stringify(MOUNT_ID)};
       el.style.cssText = 'position:fixed;left:0;top:0;width:${w}px;height:${h}px;margin:0;padding:0;box-sizing:border-box;overflow:hidden;z-index:2147483647;background:#ffffff;';
       document.body.appendChild(el);
-      window.__nvConfProbe = ${ctorExpr};
+      try {
+        window.__nvConfProbe = ${ctorExpr};
+      } catch (err) {
+        el.remove();
+        throw err;
+      }
     })()`
   );
 
@@ -326,40 +331,43 @@ async function createWebProbe({ cdp, evalJs, c, pack }) {
   };
 }
 
-/** Runs the full generated host conformance suite on real Chrome (`Host::Web`). */
-export async function runHostConformanceWebSuite({ cdp, evalJs }) {
-  console.log("==> Running Web Host Conformance Suite (HostConformance.run(\"web\"))...");
-  await cdp.send("Accessibility.enable");
+async function finishConformanceSuite({ cdp, report, label, failureTitle }) {
+  if (!report.print(label) || !report.complete()) {
+    throw new Error(`${failureTitle}:\n${report.failures.join("\n")}`);
+  }
+}
 
-  const report = await HostConformance.run("web", (c) => createWebProbe({ cdp, evalJs, c, pack: false }));
-
+async function resetDefaultViewport(cdp) {
   await cdp.send("Emulation.setDeviceMetricsOverride", {
     width: 1280,
     height: 840,
     deviceScaleFactor: 1,
     mobile: false,
   });
+}
 
-  if (!report.print("web") || !report.complete()) {
-    throw new Error(`Web host conformance failed:\n${report.failures.join("\n")}`);
+/** Runs the full generated host conformance suite on real Chrome (`Host::Web`). */
+export async function runHostConformanceWebSuite({ cdp, evalJs }) {
+  console.log("==> Running Web Host Conformance Suite (HostConformance.run(\"web\"))...");
+  await cdp.send("Accessibility.enable");
+  let report;
+  try {
+    report = await HostConformance.run("web", (c) => createWebProbe({ cdp, evalJs, c, pack: false }));
+  } finally {
+    await resetDefaultViewport(cdp);
   }
+  await finishConformanceSuite({ cdp, report, label: "web", failureTitle: "Web host conformance failed" });
 }
 
 /** Runs the opt-in pack-level module conformance suite (`nv.canvas`, `nv.svg`, `nv.shader`, `nv.gauge`) on Chrome. */
 export async function runPackConformanceWebSuite({ cdp, evalJs }) {
   console.log("==> Running Web Pack Module Conformance Suite (PackConformance.run(\"web\"))...");
   await cdp.send("Accessibility.enable");
-
-  const report = await PackConformance.run("web", (c) => createWebProbe({ cdp, evalJs, c, pack: true }));
-
-  await cdp.send("Emulation.setDeviceMetricsOverride", {
-    width: 1280,
-    height: 840,
-    deviceScaleFactor: 1,
-    mobile: false,
-  });
-
-  if (!report.print("web (pack)") || !report.complete()) {
-    throw new Error(`Web pack conformance failed:\n${report.failures.join("\n")}`);
+  let report;
+  try {
+    report = await PackConformance.run("web", (c) => createWebProbe({ cdp, evalJs, c, pack: true }));
+  } finally {
+    await resetDefaultViewport(cdp);
   }
+  await finishConformanceSuite({ cdp, report, label: "web (pack)", failureTitle: "Web pack conformance failed" });
 }

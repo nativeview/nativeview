@@ -28,6 +28,7 @@ if (gradle.parent == null) {
     includeBuild("../../modules/app-scene/android") { name = "nativeview-app-scene-android" }
     includeBuild("../../modules/button/android") { name = "nativeview-button-android" }
     includeBuild("../../modules/button/compose") { name = "nativeview-button-compose" }
+    includeBuild("../../modules/canvas/android") { name = "nativeview-canvas-android" }
     includeBuild("../../modules/charts/android") { name = "nativeview-charts-android" }
     includeBuild("../../modules/charts/compose") { name = "nativeview-charts-compose" }
     includeBuild("../../modules/checkbox/android") { name = "nativeview-checkbox-android" }
@@ -55,6 +56,7 @@ if (gradle.parent == null) {
     includeBuild("../../modules/segmented-control/compose") { name = "nativeview-segmented-control-compose" }
     includeBuild("../../modules/select/android") { name = "nativeview-select-android" }
     includeBuild("../../modules/select/compose") { name = "nativeview-select-compose" }
+    includeBuild("../../modules/shader/android") { name = "nativeview-shader-android" }
     includeBuild("../../modules/slider/android") { name = "nativeview-slider-android" }
     includeBuild("../../modules/slider/compose") { name = "nativeview-slider-compose" }
     includeBuild("../../modules/svg/android") { name = "nativeview-svg-android" }

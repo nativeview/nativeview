@@ -93,3 +93,37 @@ fn migration_map_names_existing_cases() {
         .collect();
     assert!(unknown.is_empty(), "[INV:host-conformance-single-source] the migration map names unknown cases: {unknown:?}");
 }
+
+/// [INV:host-conformance-single-source] every opt-in pack conformance runner executes the full
+/// generated pack suite for its host without filtering or naming individual cases.
+#[test]
+fn every_pack_conformance_runner_runs_the_whole_pack_list() {
+    let idx = repo_index();
+    let runners: &[(&str, &str, &str)] = &[
+        ("skia-shell", "hosts/skia-shell/src/window/conformance_tests.rs", "pack_cases()"),
+        ("macos", "hosts/macos-shell/tests/pack_conformance.mm", "pack::run(\"macos\""),
+        ("gtk", "hosts/gtk-shell/tests/pack_conformance.cpp", "pack::run(\"gtk\""),
+        ("qt", "hosts/qt-shell/tests/pack_conformance.cpp", "pack::run(\"qt\""),
+        ("android-jvm", "packages/packs/standard-android/src/test/kotlin/io/github/nativeview/compose/PackConformanceTest.kt", "PackConformance.run(\"android-jvm\""),
+        ("web", "hosts/web-shell/e2e/conformance.mjs", "PackConformance.run(\"web\""),
+    ];
+    let mut problems = Vec::new();
+    for &(host, path, needle) in runners {
+        let Some(text) = idx.read_text(path) else {
+            problems.push(format!("{host}: pack runner `{path}` is missing"));
+            continue;
+        };
+        if !text.contains(needle) {
+            problems.push(format!("{host}: `{path}` never calls `{needle}`"));
+        }
+        if !["assert_complete(", ".print(", ".complete()"].iter().any(|n| text.contains(n)) {
+            problems.push(format!("{host}: `{path}` ignores the pack runner's report"));
+        }
+        for forbidden in ["kCases", "kSkips", "pack_cases()[", "pack_cases().iter()", "pack_cases().into_iter()", "pack/"] {
+            if text.contains(forbidden) {
+                problems.push(format!("{host}: `{path}` filters or names pack cases directly (`{forbidden}`)"));
+            }
+        }
+    }
+    assert!(problems.is_empty(), "[INV:host-conformance-single-source] pack runners: {problems:#?}");
+}
