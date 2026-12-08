@@ -52,5 +52,5 @@ add_test(
   COMMAND notifications_linux_showcase --self-test
 )
 set_tests_properties(notifications_linux_self_test PROPERTIES
-  ENVIRONMENT "DBUS_SESSION_BUS_ADDRESS=;XDG_RUNTIME_DIR="
+  ENVIRONMENT "DBUS_SESSION_BUS_ADDRESS=disabled:;XDG_RUNTIME_DIR=;DISPLAY="
 )

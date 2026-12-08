@@ -152,6 +152,10 @@ struct IdleLogPayload {
   std::string line;
 };
 
+void destroy_idle_payload(gpointer data) noexcept {
+  delete static_cast<IdleLogPayload*>(data);
+}
+
 gboolean on_idle_append_log(gpointer data) noexcept {
   auto* payload = static_cast<IdleLogPayload*>(data);
   if (payload != nullptr) {
@@ -161,7 +165,6 @@ gboolean on_idle_append_log(gpointer data) noexcept {
       }
     } catch (...) {
     }
-    delete payload;
   }
   return G_SOURCE_REMOVE;
 }
@@ -176,11 +179,14 @@ struct EventCollector {
                                  size_t len) noexcept {
     try {
       if (ctx == nullptr || service_id != NV_MOD_NOTIFICATIONS_SERVICE_ID) return NV_MOD_OK;
+      if (len != 0u && ptr == nullptr) return NV_MOD_CODEC;
       auto* self = static_cast<EventCollector*>(ctx);
-      nv::host::WireReader reader(std::span<const uint8_t>(ptr, len));
+      nv::host::WireReader reader(len != 0u ? std::span<const uint8_t>(ptr, len)
+                                            : std::span<const uint8_t>{});
       std::string summary;
       if (event_id == NV_MOD_NOTIFICATIONS_EVENT_CLICKED) {
         const auto ev = nv::hybrid::NotificationsClickedEvent::decode_wire(reader);
+        if (!reader.require_end()) return NV_MOD_CODEC;
         summary = "push clicked(id=" + ev.id +
                   (ev.actionIndex.has_value()
                        ? (", action=" + std::to_string(*ev.actionIndex))
@@ -188,6 +194,7 @@ struct EventCollector {
                   ")";
       } else if (event_id == NV_MOD_NOTIFICATIONS_EVENT_DISMISSED) {
         const auto ev = nv::hybrid::NotificationsDismissedEvent::decode_wire(reader);
+        if (!reader.require_end()) return NV_MOD_CODEC;
         summary = "push dismissed(id=" + ev.id + ")";
       } else {
         summary = "push unknown(event_id=" + std::to_string(event_id) + ")";
@@ -200,7 +207,7 @@ struct EventCollector {
       }
       if (target_ui != nullptr && target_ui->alive.load(std::memory_order_acquire)) {
         auto* payload = new IdleLogPayload{std::move(target_ui), std::move(summary)};
-        g_idle_add(on_idle_append_log, payload);
+        g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, on_idle_append_log, payload, destroy_idle_payload);
       }
       return NV_MOD_OK;
     } catch (...) {
@@ -209,7 +216,73 @@ struct EventCollector {
   }
 };
 
+bool verify_event_codec_probes(EventCollector& collector, std::string* detail) {
+  const auto emit = [&](uint32_t event_id, const uint8_t* ptr, size_t len) {
+    return EventCollector::on_direct_event(&collector, kSurface, NV_MOD_NOTIFICATIONS_SERVICE_ID,
+                                           event_id, 0u, ptr, len);
+  };
+
+  if (emit(NV_MOD_NOTIFICATIONS_EVENT_CLICKED, nullptr, 4u) != NV_MOD_CODEC) {
+    if (detail != nullptr) *detail = "null ptr with non-zero len did not return NV_MOD_CODEC";
+    return false;
+  }
+
+  const uint8_t truncated_payload[] = {0x04u, 0x00u, 0x00u, 0x00u, 'a'};
+  if (emit(NV_MOD_NOTIFICATIONS_EVENT_CLICKED, truncated_payload, sizeof(truncated_payload)) !=
+          NV_MOD_CODEC ||
+      emit(NV_MOD_NOTIFICATIONS_EVENT_DISMISSED, truncated_payload, sizeof(truncated_payload)) !=
+          NV_MOD_CODEC) {
+    if (detail != nullptr) *detail = "truncated event payload did not return NV_MOD_CODEC";
+    return false;
+  }
+
+  nv::host::WireWriter clicked_w;
+  nv::hybrid::NotificationsClickedEvent clicked_ev{"demo-1", 1u};
+  clicked_ev.encode_wire(clicked_w);
+  auto clicked_trailing = clicked_w.take_bytes();
+  const size_t clicked_exact_len = clicked_trailing.size();
+  clicked_trailing.push_back(0xFFu);
+  if (emit(NV_MOD_NOTIFICATIONS_EVENT_CLICKED, clicked_trailing.data(), clicked_trailing.size()) !=
+      NV_MOD_CODEC) {
+    if (detail != nullptr) *detail = "clicked payload with trailing byte did not return NV_MOD_CODEC";
+    return false;
+  }
+
+  nv::host::WireWriter dismissed_w;
+  nv::hybrid::NotificationsDismissedEvent dismissed_ev{"demo-1"};
+  dismissed_ev.encode_wire(dismissed_w);
+  auto dismissed_trailing = dismissed_w.take_bytes();
+  dismissed_trailing.push_back(0xAAu);
+  if (emit(NV_MOD_NOTIFICATIONS_EVENT_DISMISSED, dismissed_trailing.data(),
+           dismissed_trailing.size()) != NV_MOD_CODEC) {
+    if (detail != nullptr) {
+      *detail = "dismissed payload with trailing byte did not return NV_MOD_CODEC";
+    }
+    return false;
+  }
+
+  if (emit(NV_MOD_NOTIFICATIONS_EVENT_CLICKED, clicked_trailing.data(), clicked_exact_len) !=
+      NV_MOD_OK) {
+    if (detail != nullptr) *detail = "valid clicked payload did not return NV_MOD_OK";
+    return false;
+  }
+  {
+    std::lock_guard<std::mutex> lock(collector.mu);
+    if (collector.lines.size() != 1u) {
+      if (detail != nullptr) *detail = "malformed payloads polluted collector.lines";
+      return false;
+    }
+  }
+  return true;
+}
+
 int run_self_test() {
+  // Isolate D-Bus in-process so direct `--self-test` runs never connect to a live session bus
+  // or autolaunch `dbus-launch` on X11 desktops outside CTest.
+  g_setenv("DBUS_SESSION_BUS_ADDRESS", "disabled:", TRUE);
+  g_unsetenv("XDG_RUNTIME_DIR");
+  g_unsetenv("DISPLAY");
+
   LinuxNotificationsHost host;
   EventCollector collector{};
   host.set_event_sink(NvDirectEventSink{&collector, &EventCollector::on_direct_event});
@@ -274,9 +347,15 @@ int run_self_test() {
     return 1;
   }
 
+  std::string codec_detail;
+  if (!verify_event_codec_probes(collector, &codec_detail)) {
+    std::cerr << "FAIL: wire event codec probe failed: " << codec_detail << "\n";
+    return 1;
+  }
+
   host.set_event_sink(NvDirectEventSink{nullptr, nullptr});
   std::cout << "PASS: notifications_linux_self_test (" << detail
-            << "; headless D-Bus NV_MOD_UNSUPPORTED; tombstone cancel verified)\n";
+            << "; headless D-Bus NV_MOD_UNSUPPORTED; tombstone cancel & wire codec verified)\n";
   return 0;
 }
 
@@ -284,6 +363,7 @@ struct GuiState {
   EventCollector collector{};
   std::shared_ptr<UiLogSink> ui_log = std::make_shared<UiLogSink>();
   std::unique_ptr<LinuxNotificationsHost> host;
+  GtkWindow* root_window = nullptr;
   GtkEditable* id_entry = nullptr;
   GtkEditable* title_entry = nullptr;
   GtkEditable* body_entry = nullptr;
@@ -320,6 +400,7 @@ struct GuiState {
   void clear_widgets() noexcept {
     ui_log->alive.store(false, std::memory_order_release);
     ui_log->buffer = nullptr;
+    root_window = nullptr;
     id_entry = nullptr;
     title_entry = nullptr;
     body_entry = nullptr;
@@ -411,11 +492,16 @@ void on_app_shutdown(GApplication*, gpointer data) noexcept {
 void on_activate(GtkApplication* app, gpointer data) noexcept {
   auto* st = static_cast<GuiState*>(data);
   if (st == nullptr) return;
+  if (st->root_window != nullptr) {
+    gtk_window_present(st->root_window);
+    return;
+  }
   try {
     GtkWidget* window = gtk_application_window_new(app);
     gtk_window_set_title(GTK_WINDOW(window), "NV Notifications Linux Showcase");
     gtk_window_set_default_size(GTK_WINDOW(window), 760, 520);
     g_signal_connect(window, "destroy", G_CALLBACK(on_window_destroy), st);
+    st->root_window = GTK_WINDOW(window);
 
     if (st->host == nullptr) st->host = std::make_unique<LinuxNotificationsHost>();
     {
