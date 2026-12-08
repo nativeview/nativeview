@@ -102,6 +102,7 @@ val testProjects = linkedMapOf(
     "nativeview-video-android" to "packages/modules/video/android",
     "nativeview-video-flutter-android" to "packages/modules/video/flutter/android",
     "nativeview-webview-android" to "packages/modules/webview/android",
+    "nativeview-webview-example-android" to "packages/modules/webview/example/android",
     "nativeview-webview-flutter-android" to "packages/modules/webview/flutter/android",
     "nativeview-widgets-android" to "packages/modules/widgets/android",
     // Standard Pack

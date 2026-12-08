@@ -1,12 +1,12 @@
 # `nativeview-webview` Standalone Showcase Examples
 
-Interactive cross-platform showcases exercising [`nativeview-webview`](../README.md) across Desktop Skia, Web WASM, macOS SwiftUI, and Flutter:
+Interactive cross-platform showcases exercising [`nativeview-webview`](../README.md) across Desktop Skia, Web WASM, macOS SwiftUI, Android, and Flutter:
 
-- **Control plane (`DirectWebViewClient` / `AppleWebViewHost` / `NvWebViewHost`)**:
-  - `capabilities`, `create_session` / `createSession`, `navigate` (`https://` and `about:blank`, plus blocked `javascript:alert(1)`, `file:///etc/passwd`, and embedded NUL rejections surfacing exact `InvalidArg`),
-  - `load_html` / `loadHtml` (offline interactive HTML document with zero network dependency), `go_back` / `goBack`, `go_forward` / `goForward`, `set_allows_back_forward` / `setAllowsBackForward`, `navigation_state` / `navigationState`, `current_url` / `currentUrl`, `post_message` / `postMessage`, async `evaluate_script` / `evaluateScript`, and `close_session` / `closeSession`.
+- **Control plane (`DirectWebViewClient` / `AppleWebViewHost` / `AndroidWebViewHost` / `NvWebViewHost`)**:
+  - `capabilities`, `create_session` / `createSession`, `navigate` (`https://` and `about:blank`, plus blocked `javascript:alert(1)`, `file:///etc/passwd`, `data:text/html,...`, embedded NUL, CRLF, missing authority, and oversized URL rejections surfacing exact `InvalidArg` / `ModStatus.INVALID_ARG`),
+  - `load_html` / `loadHtml` (offline interactive HTML document with zero network dependency), `go_back` / `goBack`, `go_forward` / `goForward`, `reload`, `stop_loading` / `stopLoading`, `set_allows_back_forward` / `setAllowsBackForward`, `navigation_state` / `navigationState`, `current_url` / `currentUrl`, `post_message` / `postMessage`, async `evaluate_script` / `evaluateScript` (with cancellation), and `close_session` / `closeSession`.
 - **Declarative `nv.web_view` (`WebView`) surface**:
-  - Live `session_id`, `scrollable`, and `initial_url` binding rendered as a sandboxed `<iframe>` on Web (`install_webview_web`), a mounted `WKWebView` via `NvWebViewHostView` on macOS SwiftUI, and native platform views (`AppKitView` / `UiKitView` / `AndroidView` / `HtmlElementView`) over `FlutterWebViewChannelBackend` on Flutter.
+  - Live `session_id`, `scrollable`, and `initial_url` binding rendered as a sandboxed `<iframe>` on Web (`install_webview_web`), a mounted `WKWebView` via `NvWebViewHostView` on macOS SwiftUI, a mounted `android.webkit.WebView` via `AndroidWebViewHost` on Android SDK Views, and native platform views (`AppKitView` / `UiKitView` / `AndroidView` / `HtmlElementView`) over `FlutterWebViewChannelBackend` on Flutter.
 - **Push events**:
   - Live `load_start` / `loadStart`, `load_end` / `loadEnd`, `error`, and `message` event decoding and logging.
 
@@ -54,6 +54,15 @@ Standalone SwiftPM showcase in `packages/modules/webview/example/macos/` dependi
 swift run --package-path packages/modules/webview/example/macos WebViewShowcaseApp
 swift build --package-path packages/modules/webview/example/macos -Xswiftc -warnings-as-errors
 swift test --package-path packages/modules/webview/example/macos -Xswiftc -warnings-as-errors
+```
+
+## Android
+
+Standalone Android SDK Views application in `packages/modules/webview/example/android/` depending on `nativeview-webview-android` and `nativeview-host-java` with zero AndroidX dependencies in `main`. Embeds a real `android.webkit.WebView` managed by `AndroidWebViewHost`, exercises session create/close, offline `loadHtml` documents, safe URL presets, back/forward/reload/stop controls, JavaScript/DOM storage/custom User-Agent/scrollable settings, `postMessage`, async `evaluateScript` + cancellation, `capabilities`, and single-source `NvWebviewPolicy` rejection probes (`ModStatus.INVALID_ARG`):
+
+```bash
+./gradlew -p packages/modules/webview/example/android testDebugUnitTest assembleDebug --no-daemon
+./scripts/test-android.sh :nativeview-webview-example-android:testDebugUnitTest :nativeview-webview-example-android:assembleDebug
 ```
 
 ## Flutter
