@@ -63,6 +63,7 @@ workspace:
   - packages/tools/test-support/flutter
 
   # Unpublished L1 Modules (publish_to: none)
+  - packages/modules/adaptive-paint/dart
   - packages/modules/blur/dart
   - packages/modules/blur/flutter
   - packages/modules/canvas/dart

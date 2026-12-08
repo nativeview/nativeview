@@ -1,0 +1,16 @@
+name: nativeview_adaptive_paint_dart
+description: >-
+  Pure-Dart web-safe NativeView nv.adaptive_paint word-table schema, SystemColor/SemanticTone
+  value sets, and Light/Dark adaptive paint resolution helpers.
+version: 0.1.0-rc.1
+publish_to: none
+
+environment:
+  sdk: ^3.6.0
+resolution: workspace
+
+dependencies:
+  nativeview_host: ^0.1.0-rc.1
+
+dev_dependencies:
+  test: ^1.25.0

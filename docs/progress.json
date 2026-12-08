@@ -480,13 +480,14 @@
         "leaves": {
           "android": "verified",
           "apple": "verified",
-          "cxx": "verified"
+          "cxx": "verified",
+          "dart": "verified"
         },
         "example_platforms": [
           "web"
         ],
         "disposition": "keep",
-        "summary": "Standalone nv.adaptive_paint sparse 4-word NvTable, SystemColor / SemanticTone OS roles, AdaptiveColor / AdaptivePaintSpec, TypedStyle integration (style/view feature), and generated C/C++, Swift, and Java table mirrors consumed by packages/modules/widgets."
+        "summary": "Standalone nv.adaptive_paint sparse 4-word NvTable, SystemColor / SemanticTone OS roles, AdaptiveColor / AdaptivePaintSpec, TypedStyle integration (style/view feature), and generated C/C++, Swift, Java, and Dart table mirrors consumed by packages/modules/widgets."
       },
       {
         "id": "app-scene",
