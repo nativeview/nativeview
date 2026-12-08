@@ -66,13 +66,16 @@ final class FlutterCameraTextureRegistry extends ChangeNotifier {
 
   final MethodChannel _channel;
   final Map<int, CameraTextureEntry> _entries = <int, CameraTextureEntry>{};
+  bool _disposed = false;
 
+  bool get isDisposed => _disposed;
   CameraTextureEntry? entryFor(int sessionId) => _entries[sessionId];
   int? textureIdFor(int sessionId) => _entries[sessionId]?.textureId;
   int get length => _entries.length;
 
   /// Registers or updates a local [CameraTextureEntry] directly and notifies listeners.
   void register(CameraTextureEntry entry) {
+    if (_disposed) return;
     if (_entries[entry.sessionId] == entry) return;
     _entries[entry.sessionId] = entry;
     notifyListeners();
@@ -80,6 +83,10 @@ final class FlutterCameraTextureRegistry extends ChangeNotifier {
 
   /// Removes a local entry for [sessionId] and notifies listeners.
   void unregister(int sessionId) {
+    if (_disposed) {
+      _entries.remove(sessionId);
+      return;
+    }
     if (_entries.remove(sessionId) != null) {
       notifyListeners();
     }
@@ -92,6 +99,7 @@ final class FlutterCameraTextureRegistry extends ChangeNotifier {
     int height = 0,
     bool isMirrored = false,
   }) async {
+    if (_disposed) return null;
     final result = await _channel.invokeMapMethod<String, Object?>('acquireTexture', <String, Object?>{
       'sessionId': sessionId,
       'width': width,
@@ -99,6 +107,10 @@ final class FlutterCameraTextureRegistry extends ChangeNotifier {
     });
     final texId = result?['textureId'];
     if (texId is! int) return null;
+    if (_disposed) {
+      await _releaseChannelBestEffort(sessionId);
+      return null;
+    }
     final entry = CameraTextureEntry(
       sessionId: sessionId,
       textureId: texId,
@@ -121,8 +133,19 @@ final class FlutterCameraTextureRegistry extends ChangeNotifier {
     }
   }
 
+  Future<void> _releaseChannelBestEffort(int sessionId) async {
+    try {
+      await _channel.invokeMethod<void>('releaseTexture', <String, Object?>{'sessionId': sessionId});
+    } on MissingPluginException {
+      // Headless / test environments without native plugin channel stay clean.
+    } on PlatformException {
+      // Post-dispose cleanup must never throw uncaught async exceptions.
+    }
+  }
+
   /// Updates frame geometry when the native camera stream reports a resolution/rotation change.
   void updateGeometry(int sessionId, {required int width, required int height, int? orientationDeg, bool? isMirrored}) {
+    if (_disposed) return;
     final prev = _entries[sessionId];
     if (prev == null) return;
     register(prev.copyWith(
@@ -135,6 +158,8 @@ final class FlutterCameraTextureRegistry extends ChangeNotifier {
 
   @override
   void dispose() {
+    if (_disposed) return;
+    _disposed = true;
     _entries.clear();
     super.dispose();
   }

@@ -224,8 +224,6 @@ class _PreviewCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final hasNativeTexture = entry != null && entry!.textureId >= 0;
-    const viewportRect = Rect.fromLTWH(0, 0, 320, 180);
-    final dst = controller.computePreviewDestRect(viewportRect);
     return Container(
       key: const Key('cam-preview-viewport'),
       height: 200,
@@ -234,34 +232,61 @@ class _PreviewCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(12),
       ),
       clipBehavior: Clip.antiAlias,
-      child: Stack(
-        fit: StackFit.expand,
-        children: <Widget>[
-          if (hasNativeTexture)
-            Texture(
-              textureId: entry!.textureId,
-              filterQuality: controller.effectiveFilterQuality,
-            )
-          else
-            Center(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Text(
-                  '${controller.isSessionActive ? "ACTIVE #${controller.sessionId}" : "IDLE"} · '
-                  '${controller.activeDevice.name}\n'
-                  'rot=${controller.effectiveRotationDeg}deg · '
-                  'mirror=${controller.effectiveMirrored} · '
-                  'filter=${controller.effectiveFilterQuality.name}\n'
-                  'dst=${dst.width.toStringAsFixed(0)}x${dst.height.toStringAsFixed(0)} · '
-                  'zoom=${controller.zoom.toStringAsFixed(1)}x · '
-                  'EV=${controller.exposureEv.toStringAsFixed(1)}',
-                  key: const Key('cam-preview-readout'),
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.white, fontSize: 13),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final width = constraints.maxWidth.isFinite && constraints.maxWidth > 0 ? constraints.maxWidth : 320.0;
+          final height = constraints.maxHeight.isFinite && constraints.maxHeight > 0 ? constraints.maxHeight : 200.0;
+          final viewportRect = Rect.fromLTWH(0, 0, width, height);
+          final dst = controller.computePreviewDestRect(viewportRect);
+          final rot = controller.effectiveRotationDeg;
+          final mirror = controller.effectiveMirrored;
+          final quarterTurn = (rot % 180) != 0;
+          final layerRect = quarterTurn
+              ? Rect.fromCenter(center: dst.center, width: dst.height, height: dst.width)
+              : dst;
+          final matrix = CameraTextureLayerPainter.buildTransformMatrix(dst, rot, mirror);
+          return Stack(
+            fit: StackFit.expand,
+            children: <Widget>[
+              if (hasNativeTexture)
+                Transform(
+                  key: const Key('cam-preview-transform'),
+                  transform: matrix,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: <Widget>[
+                      Positioned.fromRect(
+                        rect: layerRect,
+                        child: Texture(
+                          textureId: entry!.textureId,
+                          filterQuality: controller.effectiveFilterQuality,
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              else
+                Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text(
+                      '${controller.isSessionActive ? "ACTIVE #${controller.sessionId}" : "IDLE"} · '
+                      '${controller.activeDevice.name}\n'
+                      'rot=${rot}deg · '
+                      'mirror=$mirror · '
+                      'filter=${controller.effectiveFilterQuality.name}\n'
+                      'dst=${dst.width.toStringAsFixed(0)}x${dst.height.toStringAsFixed(0)} · '
+                      'zoom=${controller.zoom.toStringAsFixed(1)}x · '
+                      'EV=${controller.exposureEv.toStringAsFixed(1)}',
+                      key: const Key('cam-preview-readout'),
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.white, fontSize: 13),
+                    ),
+                  ),
                 ),
-              ),
-            ),
-        ],
+            ],
+          );
+        },
       ),
     );
   }

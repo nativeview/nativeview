@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:camera_showcase_flutter/main.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -114,10 +116,102 @@ void main() {
     expect(find.byType(Texture), findsOneWidget);
     expect(calls, contains('acquireTexture'));
 
-    await tester.tap(find.byKey(const Key('cam-btn-stop')));
-    await tester.pumpAndSettle();
+    // Toggling mirror updates the Transform wrapping the live native Texture widget.
+    final initialMatrix = tester.widget<Transform>(find.byKey(const Key('cam-preview-transform'))).transform.clone();
+    await _tapKey(tester, 'cam-btn-mirror');
+    final mirroredMatrix = tester.widget<Transform>(find.byKey(const Key('cam-preview-transform'))).transform;
+    expect(mirroredMatrix, isNot(equals(initialMatrix)));
+
+    await _tapKey(tester, 'cam-btn-stop');
     expect(controller.activeTexture, isNull);
     expect(find.byType(Texture), findsNothing);
     expect(calls, contains('releaseTexture'));
+  });
+
+  test('guards empty devices, concurrent start/stop races, PlatformException, and dispose mid-acquire', () async {
+    expect(() => CameraShowcaseController(devices: const <CameraDeviceInfo>[]), throwsArgumentError);
+
+    const channel = MethodChannel('io.github.nativeview.camera/test_showcase_lifecycle');
+    final pendingAcquires = <int, Completer<Map<String, Object?>>>{};
+    final releasedSessions = <int>[];
+    var failNextRelease = false;
+    var failNextAcquire = false;
+
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      channel,
+      (call) async {
+        final args = (call.arguments as Map<Object?, Object?>?) ?? const <Object?, Object?>{};
+        final sid = args['sessionId'] as int? ?? 0;
+        if (call.method == 'acquireTexture') {
+          if (failNextAcquire) {
+            failNextAcquire = false;
+            throw PlatformException(code: 'NV_CAMERA_BUSY', message: 'busy');
+          }
+          final c = Completer<Map<String, Object?>>();
+          pendingAcquires[sid] = c;
+          return c.future;
+        }
+        if (call.method == 'releaseTexture') {
+          releasedSessions.add(sid);
+          if (failNextRelease) {
+            failNextRelease = false;
+            throw PlatformException(code: 'NV_RELEASE_ERR', message: 'channel failure');
+          }
+          return null;
+        }
+        return null;
+      },
+    );
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+    });
+
+    // 1. Overlapping startSession() calls must release the stale first acquisition.
+    final c1 = CameraShowcaseController(channel: channel);
+    final f1 = c1.startSession();
+    final f2 = c1.startSession();
+    pendingAcquires[1]!.complete(<String, Object?>{'textureId': 101, 'width': 1280, 'height': 720});
+    pendingAcquires[2]!.complete(<String, Object?>{'textureId': 102, 'width': 1280, 'height': 720});
+    await Future.wait(<Future<void>>[f1, f2]);
+    expect(c1.sessionId, 2);
+    expect(c1.activeTexture?.textureId, 102);
+    expect(releasedSessions, contains(1));
+
+    // 2. PlatformException on releaseTexture during stopSession() is caught and logged cleanly.
+    failNextRelease = true;
+    await c1.stopSession();
+    expect(c1.isSessionActive, isFalse);
+    expect(c1.events.any((e) => e.contains('Plugin release error')), isTrue);
+
+    // 3. stopSession() during an in-flight startSession() cancels activation and releases late texture.
+    final f3 = c1.startSession();
+    await c1.stopSession();
+    pendingAcquires[3]!.complete(<String, Object?>{'textureId': 103, 'width': 1280, 'height': 720});
+    await f3;
+    expect(c1.isSessionActive, isFalse);
+    expect(releasedSessions, contains(3));
+
+    // 4. PlatformException on acquireTexture falls back to geometry preview cleanly.
+    failNextAcquire = true;
+    await c1.startSession();
+    expect(c1.isSessionActive, isTrue);
+    expect(c1.nativePluginAvailable, isFalse);
+    expect(c1.events.any((e) => e.contains('Plugin channel error')), isTrue);
+
+    // 5. dispose() while active releases the active session without throwing FlutterError.
+    final activeSid = c1.sessionId;
+    c1.dispose();
+    await Future<void>.delayed(Duration.zero);
+    expect(releasedSessions, contains(activeSid));
+
+    // 6. dispose() while acquireTexture is in-flight releases the late texture without throwing.
+    pendingAcquires.clear();
+    releasedSessions.clear();
+    final c2 = CameraShowcaseController(channel: channel);
+    final pendingStart = c2.startSession();
+    c2.dispose();
+    pendingAcquires[1]!.complete(<String, Object?>{'textureId': 201, 'width': 1280, 'height': 720});
+    await pendingStart;
+    expect(releasedSessions, <int>[1]);
   });
 }

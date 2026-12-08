@@ -1,3 +1,5 @@
+import 'dart:async' show unawaited;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -63,6 +65,9 @@ class CameraShowcaseController extends ChangeNotifier {
     List<CameraDeviceInfo>? devices,
   })  : _registry = FlutterCameraTextureRegistry(channel: channel),
         _devices = List<CameraDeviceInfo>.unmodifiable(devices ?? kShowcaseCameraDevices) {
+    if (_devices.isEmpty) {
+      throw ArgumentError.value(devices, 'devices', 'must contain at least one camera device');
+    }
     _registry.addListener(_onRegistryChanged);
   }
 
@@ -74,6 +79,7 @@ class CameraShowcaseController extends ChangeNotifier {
   int _deviceIndex = 0;
   int _sessionId = 0;
   int _nextSessionId = 1;
+  int _sessionOpGen = 0;
   bool _disposed = false;
   bool _nativePluginAvailable = false;
 
@@ -152,11 +158,24 @@ class CameraShowcaseController extends ChangeNotifier {
     }
   }
 
+  Future<void> _safeReleaseTexture(int sid) async {
+    try {
+      await _registry.releaseTexture(sid);
+    } on PlatformException catch (e) {
+      if (!_disposed) {
+        _log('Plugin release error: ${e.code} (${e.message ?? ''})');
+      }
+    }
+  }
+
   Future<void> startSession() async {
     if (_disposed) return;
+    final gen = ++_sessionOpGen;
     if (_sessionId != 0) {
-      await stopSession();
-      if (_disposed) return;
+      final prevSid = _sessionId;
+      _sessionId = 0;
+      await _safeReleaseTexture(prevSid);
+      if (_disposed || _sessionOpGen != gen) return;
     }
     final sid = _nextSessionId++;
     final isFront = activeDevice.position == CameraPosition.front;
@@ -168,18 +187,27 @@ class CameraShowcaseController extends ChangeNotifier {
         height: 720,
         isMirrored: isFront,
       );
-      if (_disposed) {
-        await _registry.releaseTexture(sid);
+      if (_disposed || _sessionOpGen != gen) {
+        if (entry != null) {
+          await _safeReleaseTexture(sid);
+        }
         return;
       }
       _nativePluginAvailable = entry != null;
     } on MissingPluginException {
+      if (_disposed || _sessionOpGen != gen) return;
       _nativePluginAvailable = false;
     } on PlatformException catch (e) {
+      if (_disposed || _sessionOpGen != gen) return;
       _nativePluginAvailable = false;
       _log('Plugin channel error: ${e.code} (${e.message ?? ''})');
     }
-    if (_disposed) return;
+    if (_disposed || _sessionOpGen != gen) {
+      if (entry != null) {
+        await _safeReleaseTexture(sid);
+      }
+      return;
+    }
     _sessionId = sid;
     if (entry != null) {
       _statusLine = 'Live native texture #${entry.textureId} (session #$sid · ${entry.width}x${entry.height})';
@@ -200,11 +228,13 @@ class CameraShowcaseController extends ChangeNotifier {
   }
 
   Future<void> stopSession() async {
-    if (_disposed || _sessionId == 0) return;
+    if (_disposed) return;
+    final gen = ++_sessionOpGen;
+    if (_sessionId == 0) return;
     final sid = _sessionId;
     _sessionId = 0;
-    await _registry.releaseTexture(sid);
-    if (_disposed) return;
+    await _safeReleaseTexture(sid);
+    if (_disposed || _sessionOpGen != gen) return;
     _statusLine = 'Stopped session #$sid';
     _log('Released session #$sid');
     notifyListeners();
@@ -362,8 +392,15 @@ class CameraShowcaseController extends ChangeNotifier {
 
   @override
   void dispose() {
+    if (_disposed) return;
     _disposed = true;
+    ++_sessionOpGen;
+    final activeSid = _sessionId;
+    _sessionId = 0;
     _registry.removeListener(_onRegistryChanged);
+    if (activeSid != 0) {
+      unawaited(_registry.releaseTexture(activeSid).catchError((Object _) {}));
+    }
     _registry.dispose();
     super.dispose();
   }

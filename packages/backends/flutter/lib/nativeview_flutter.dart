@@ -11,15 +11,11 @@
 /// (`packages/packs/standard-flutter`).
 library;
 
-export 'package:nativeview_host/nativeview_host.dart';
+export 'web.dart';
 export 'package:nativeview_host/ffi.dart';
 
 export 'src/canvas_semantics.dart';
 export 'src/canvas_controller.dart';
 export 'src/canvas_view.dart';
 export 'src/paired_surface.dart';
-export 'src/scene_effects.dart' show NvAffine2D, nvBoxPath;
-export 'src/scene_painter.dart';
-export 'src/scene_style.dart';
-export 'src/scene_tree.dart';
 export 'src/table_overlay.dart';
