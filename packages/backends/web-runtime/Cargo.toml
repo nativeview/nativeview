@@ -45,6 +45,10 @@ web-sys = { workspace = true, features = ["BinaryType", "BroadcastChannel", "Clo
 [dev-dependencies]
 nativeview-reactive = { workspace = true }
 
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+nativeview-style = { workspace = true }
+wasm-bindgen-test = { workspace = true }
+
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
 nativeview-test-support = { workspace = true }

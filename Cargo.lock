@@ -3258,12 +3258,14 @@ dependencies = [
  "nativeview-reactive",
  "nativeview-resources",
  "nativeview-store",
+ "nativeview-style",
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-view",
  "nativeview-wire-core",
  "nativeview-workspace-hack",
  "wasm-bindgen",
+ "wasm-bindgen-test",
  "web-sys",
 ]
 

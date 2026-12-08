@@ -1,16 +1,24 @@
 //! Browser `env(safe-area-inset-*)` probe pushing canonical `NV_EVENT_WINDOW_SAFE_AREA_INSETS`
-//! payloads into [`WebAppSession`] on mount, resize, and orientation change.
+//! payloads into [`WebAppSession`](crate::session::WebAppSession) on mount, resize, and
+//! orientation change.
 
+#[cfg(target_arch = "wasm32")]
 use std::cell::{Cell, RefCell};
+#[cfg(target_arch = "wasm32")]
 use std::rc::Rc;
 
+#[cfg(target_arch = "wasm32")]
+use nativeview_abi::FrameId;
 use nativeview_abi::{
     NvHostEventBatchBuilder, NV_EVENT_WINDOW_SAFE_AREA_INSETS, SERVICE_WINDOW,
 };
 use nativeview_interop::SafeAreaInsets;
+#[cfg(target_arch = "wasm32")]
 use wasm_bindgen::closure::Closure;
+#[cfg(target_arch = "wasm32")]
 use wasm_bindgen::JsCast;
 
+#[cfg(target_arch = "wasm32")]
 use crate::session::WebAppSession;
 
 /// Parses a CSS pixel value string (e.g. `"59px"`, `"0px"`) into a finite non-negative `f32`.
@@ -37,6 +45,7 @@ fn encode_safe_area_batch(insets: SafeAreaInsets) -> Vec<u8> {
     builder.into_bytes()
 }
 
+#[cfg(target_arch = "wasm32")]
 fn measure_probe(window: &web_sys::Window, probe: &web_sys::Element) -> SafeAreaInsets {
     let Ok(Some(style)) = window.get_computed_style(probe) else {
         return SafeAreaInsets::ZERO;
@@ -56,14 +65,27 @@ fn measure_probe(window: &web_sys::Window, probe: &web_sys::Element) -> SafeArea
     .sanitized()
 }
 
+#[cfg(target_arch = "wasm32")]
+fn deliver_safe_area(session: &mut WebAppSession, insets: SafeAreaInsets) {
+    let batch = encode_safe_area_batch(insets);
+    if session.frame_id() == FrameId::ZERO {
+        let _ = session.seed_host_events(&batch);
+    } else {
+        let _ = session.dispatch_host_events(&batch);
+    }
+}
+
 /// Owns a zero-size hidden DOM probe measuring CSS `env(safe-area-inset-{top,right,bottom,left})`
 /// and forwarding deduplicated changes to `session` on mount, `resize`, and `orientationchange`.
+#[cfg(target_arch = "wasm32")]
 pub(crate) struct SafeAreaInsetGuard {
+    window: web_sys::Window,
     probe: web_sys::Element,
     on_resize: Option<Closure<dyn FnMut(web_sys::Event)>>,
     on_orientation: Option<Closure<dyn FnMut(web_sys::Event)>>,
 }
 
+#[cfg(target_arch = "wasm32")]
 impl SafeAreaInsetGuard {
     pub(crate) fn install(
         window: &web_sys::Window,
@@ -92,11 +114,11 @@ impl SafeAreaInsetGuard {
             && let Ok(mut guard) = session.try_borrow_mut()
         {
             last.set(initial);
-            let batch = encode_safe_area_batch(initial);
-            let _ = guard.dispatch_host_events(&batch);
+            deliver_safe_area(&mut guard, initial);
         }
 
-        let make_cb = |probe_el: web_sys::Element,
+        let make_cb = |win: web_sys::Window,
+                       probe_el: web_sys::Element,
                        last_cell: Rc<Cell<SafeAreaInsets>>,
                        weak_sess: std::rc::Weak<RefCell<WebAppSession>>,
                        susp: Rc<Cell<bool>>| {
@@ -104,9 +126,6 @@ impl SafeAreaInsetGuard {
                 if susp.get() {
                     return;
                 }
-                let Some(win) = web_sys::window() else {
-                    return;
-                };
                 let next = measure_probe(&win, &probe_el);
                 if next == last_cell.get() {
                     return;
@@ -115,13 +134,13 @@ impl SafeAreaInsetGuard {
                     && let Ok(mut guard) = sess.try_borrow_mut()
                 {
                     last_cell.set(next);
-                    let batch = encode_safe_area_batch(next);
-                    let _ = guard.dispatch_host_events(&batch);
+                    deliver_safe_area(&mut guard, next);
                 }
             })
         };
 
         let cb_resize = make_cb(
+            window.clone(),
             probe.clone(),
             Rc::clone(&last),
             Rc::downgrade(session),
@@ -132,7 +151,13 @@ impl SafeAreaInsetGuard {
             .is_ok()
             .then_some(cb_resize);
 
-        let cb_orient = make_cb(probe.clone(), last, Rc::downgrade(session), suspended);
+        let cb_orient = make_cb(
+            window.clone(),
+            probe.clone(),
+            last,
+            Rc::downgrade(session),
+            suspended,
+        );
         let on_orientation = window
             .add_event_listener_with_callback(
                 "orientationchange",
@@ -142,6 +167,7 @@ impl SafeAreaInsetGuard {
             .then_some(cb_orient);
 
         Some(Self {
+            window: window.clone(),
             probe,
             on_resize,
             on_orientation,
@@ -149,20 +175,69 @@ impl SafeAreaInsetGuard {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
 impl Drop for SafeAreaInsetGuard {
     fn drop(&mut self) {
-        if let Some(window) = web_sys::window() {
-            if let Some(cb) = self.on_resize.take() {
-                let _ = window
-                    .remove_event_listener_with_callback("resize", cb.as_ref().unchecked_ref());
-            }
-            if let Some(cb) = self.on_orientation.take() {
-                let _ = window.remove_event_listener_with_callback(
-                    "orientationchange",
-                    cb.as_ref().unchecked_ref(),
-                );
-            }
+        if let Some(cb) = self.on_resize.take() {
+            let _ = self
+                .window
+                .remove_event_listener_with_callback("resize", cb.as_ref().unchecked_ref());
+        }
+        if let Some(cb) = self.on_orientation.take() {
+            let _ = self.window.remove_event_listener_with_callback(
+                "orientationchange",
+                cb.as_ref().unchecked_ref(),
+            );
         }
         self.probe.remove();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_css_px_handles_valid_edge_and_malformed_values() {
+        assert_eq!(parse_css_px("59px"), 59.0);
+        assert_eq!(parse_css_px("12.5px"), 12.5);
+        assert_eq!(parse_css_px("  24.25 px "), 24.25);
+        assert_eq!(parse_css_px("0").to_bits(), 0.0f32.to_bits());
+        assert_eq!(parse_css_px("0px").to_bits(), 0.0f32.to_bits());
+        assert_eq!(parse_css_px("-0px").to_bits(), 0.0f32.to_bits());
+        assert_eq!(parse_css_px("-4px").to_bits(), 0.0f32.to_bits());
+        assert_eq!(parse_css_px("NaN").to_bits(), 0.0f32.to_bits());
+        assert_eq!(parse_css_px("inf").to_bits(), 0.0f32.to_bits());
+        assert_eq!(parse_css_px("-inf").to_bits(), 0.0f32.to_bits());
+        assert_eq!(parse_css_px("infinity").to_bits(), 0.0f32.to_bits());
+        assert_eq!(parse_css_px("infpx").to_bits(), 0.0f32.to_bits());
+        assert_eq!(parse_css_px("").to_bits(), 0.0f32.to_bits());
+        assert_eq!(parse_css_px("   ").to_bits(), 0.0f32.to_bits());
+        assert_eq!(parse_css_px("auto").to_bits(), 0.0f32.to_bits());
+        assert_eq!(parse_css_px("1rem").to_bits(), 0.0f32.to_bits());
+        assert_eq!(parse_css_px("10%").to_bits(), 0.0f32.to_bits());
+    }
+
+    #[test]
+    fn encode_safe_area_batch_emits_sanitized_canonical_nvhb() {
+        use nativeview_abi::{HostServiceId, NvHostEventBatchRef, NvHostEventKind};
+
+        let bytes = encode_safe_area_batch(SafeAreaInsets::new(59.0, -4.0, 34.0, f32::NAN));
+        let reader = NvHostEventBatchRef::parse(&bytes).expect("valid NVHB batch");
+        let items: Vec<_> = reader.iter().collect();
+        assert_eq!(items.len(), 1);
+        let item = items[0];
+        assert_eq!(item.kind, NvHostEventKind::Push);
+        assert_eq!(item.service_id, HostServiceId(SERVICE_WINDOW));
+        assert_eq!(
+            item.method_or_event_or_channel,
+            NV_EVENT_WINDOW_SAFE_AREA_INSETS
+        );
+        assert_eq!(item.payload.len(), 16);
+        let read_f32 = |off: usize| f32::from_le_bytes(item.payload[off..off + 4].try_into().unwrap());
+        assert_eq!(read_f32(0), 59.0);
+        assert_eq!(read_f32(4), 0.0);
+        assert_eq!(read_f32(8), 34.0);
+        assert_eq!(read_f32(12), 0.0);
     }
 }

@@ -76,6 +76,8 @@ pub mod session;
 pub mod wake;
 #[cfg(target_arch = "wasm32")]
 pub mod wasm;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod wasm;
 
 pub use host::direct as host_direct;
 #[cfg(target_arch = "wasm32")]

@@ -1,15 +1,21 @@
 //! Browser `wasm32` surface lifecycle, controllers, pairing, popups, snapshots, and SSR bindings.
 
+#[cfg(target_arch = "wasm32")]
 pub mod api;
+#[cfg(target_arch = "wasm32")]
 pub mod controller;
+#[cfg(target_arch = "wasm32")]
 pub mod drag;
-#[cfg(feature = "dev")]
+#[cfg(all(target_arch = "wasm32", feature = "dev"))]
 pub mod hotreload;
-#[cfg(feature = "dev")]
+#[cfg(all(target_arch = "wasm32", feature = "dev"))]
 pub mod pair;
-#[cfg(feature = "multi-window")]
+#[cfg(all(target_arch = "wasm32", feature = "multi-window"))]
 pub mod popup;
 pub mod safe_area;
+#[cfg(target_arch = "wasm32")]
 pub mod snapshot;
+#[cfg(target_arch = "wasm32")]
 pub mod ssr;
+#[cfg(target_arch = "wasm32")]
 pub mod wake;

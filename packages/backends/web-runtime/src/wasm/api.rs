@@ -453,6 +453,10 @@ where
         }
     });
 
+    // Install the safe-area probe before `run_boot_pump` so Frame 1 mounts/hydrates with the
+    // real browser `env(safe-area-inset-*)` values instead of rendering `ZERO` and reflowing on Frame 2.
+    let safe_area_guard = SafeAreaInsetGuard::install(&window, &session, Rc::clone(&suspended));
+
     {
         let mut guard = session.borrow_mut();
         let boot_rendered = async_wake.run_boot_pump(&mut guard)?;
@@ -491,7 +495,6 @@ where
             web_sys::console::error_1(&JsValue::from_str(&format!("[NV Web] {err}")));
         }
     });
-    let safe_area_guard = SafeAreaInsetGuard::install(&window, &session, Rc::clone(&suspended));
     let visibility_pressure = VisibilityMemoryPressureGuard::install(&window, &session);
 
     #[cfg(feature = "dev")]

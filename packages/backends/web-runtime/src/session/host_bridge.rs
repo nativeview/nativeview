@@ -124,6 +124,13 @@ impl WebAppSession {
         }
     }
 
+    /// Delivers a canonical `NvHostEventBatch` (`NVHB` v1) byte buffer to the app without
+    /// committing a frame, allowing pre-boot host traits (such as safe-area insets) to be seeded
+    /// before Frame 1 renders.
+    pub fn seed_host_events(&mut self, batch: &[u8]) -> bool {
+        self.app.dispatch_host_events(batch)
+    }
+
     /// Dispatches a canonical `NvHostEventBatch` (`NVHB` v1) byte buffer to the app via
     /// `NV_IFACE_HOST = 5`, rendering an incremental frame if the app updated state.
     pub fn dispatch_host_events(

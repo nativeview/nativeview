@@ -129,6 +129,12 @@ impl WebAppSession {
         self.surface_id
     }
 
+    /// Returns the last committed [`FrameId`] (`FrameId::ZERO` before initial render).
+    #[inline]
+    pub fn frame_id(&self) -> FrameId {
+        self.frame_id
+    }
+
     /// Returns a shared reference to the hosted [`WebSessionApp`].
     pub fn app(&self) -> &dyn WebSessionApp {
         self.app.as_ref()
