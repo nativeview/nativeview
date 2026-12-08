@@ -21,7 +21,15 @@ const RING_CIRCUMFERENCE: f32 = 2.0 * core::f32::consts::PI * RING_RADIUS;
 /// Static `@layer nv-base` class for linear `<meter>` gauges (strictly below `@layer nv-s`).
 const LINEAR_BASE_CLASS: &str = "nv-gauge-lin";
 const LINEAR_BASE_CSS: &str = "display:block;height:8px;margin:0;vertical-align:middle;border:0;background:color-mix(in srgb,var(--nv-gauge-tint,currentColor) 20%,transparent);border-radius:9999px;overflow:hidden;";
-const LINEAR_PSEUDO_RULES: [(&str, &str); 10] = [
+const RING_SVG_RULE: (&str, &str) = (
+    "nv-gauge-ring-svg",
+    "svg.nv-gauge-ring{display:block;}",
+);
+const LINEAR_PSEUDO_RULES: [(&str, &str); 11] = [
+    (
+        "nv-gauge-wk-inner",
+        "meter.nv-gauge-lin::-webkit-meter-inner-element{border-radius:inherit;}",
+    ),
     (
         "nv-gauge-wk-bar",
         "meter.nv-gauge-lin::-webkit-meter-bar{height:100%;background:transparent;border:0;border-radius:inherit;}",
@@ -44,7 +52,7 @@ const LINEAR_PSEUDO_RULES: [(&str, &str); 10] = [
     ),
     (
         "nv-gauge-fc-track",
-        "@media (forced-colors:active){meter.nv-gauge-lin{border:1px solid CanvasText;forced-color-adjust:none;}}",
+        "@media (forced-colors:active){meter.nv-gauge-lin{border:1px solid CanvasText;background:Canvas;forced-color-adjust:none;}}",
     ),
     (
         "nv-gauge-fc-wk-opt",
@@ -133,7 +141,7 @@ impl GaugeWebSystem {
         let dash_offset = RING_CIRCUMFERENCE * (1.0 - frac);
         let _ = write!(
             out,
-            "<svg viewBox=\"0 0 36 36\" width=\"100%\" height=\"100%\" aria-hidden=\"true\" style=\"display:block\">"
+            "<svg viewBox=\"0 0 36 36\" width=\"100%\" height=\"100%\" class=\"nv-gauge-ring\" aria-hidden=\"true\">"
         );
         let _ = write!(
             out,
@@ -253,6 +261,8 @@ impl WebTableSystem for GaugeWebSystem {
             for (key, css) in LINEAR_PSEUDO_RULES {
                 out.push_at_rule(key, css);
             }
+        } else {
+            out.push_at_rule(RING_SVG_RULE.0, RING_SVG_RULE.1);
         }
         let mut decls = String::new();
         Self::write_tint_css(row.tint(), &mut decls);
@@ -498,14 +508,21 @@ mod tests {
             ssr.html
         );
         assert!(!ssr.html.contains("stroke=\"rgba("), "must not bake literal rgba into SVG: {}", ssr.html);
+        assert!(!ssr.html.contains(" style=\""), "strict-CSP output must emit zero inline style attributes: {}", ssr.html);
         assert!(ssr.style_css.contains("--nv-gauge-tint:#38bdf8;"), "{}", ssr.style_css);
+        assert!(ssr.style_css.contains("svg.nv-gauge-ring{display:block;}"), "{}", ssr.style_css);
+        assert!(
+            ssr.style_css.contains("meter.nv-gauge-lin::-webkit-meter-inner-element{border-radius:inherit;}"),
+            "{}",
+            ssr.style_css
+        );
         assert!(
             ssr.style_css.contains("meter.nv-gauge-lin::-webkit-meter-optimum-value{height:100%;background:var(--nv-gauge-tint,currentColor);border-radius:inherit;}"),
             "{}",
             ssr.style_css
         );
         assert!(
-            ssr.style_css.contains("@media (forced-colors:active){meter.nv-gauge-lin{border:1px solid CanvasText;forced-color-adjust:none;}}"),
+            ssr.style_css.contains("@media (forced-colors:active){meter.nv-gauge-lin{border:1px solid CanvasText;background:Canvas;forced-color-adjust:none;}}"),
             "{}",
             ssr.style_css
         );

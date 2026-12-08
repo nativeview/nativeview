@@ -420,7 +420,7 @@ impl WebTableSystem for MotionWebSystem {
             };
             if let Some(rule) = rule {
                 for &(prop_key, prop_css) in &rule.properties {
-                    out.push_at_rule(prop_key.to_owned(), prop_css.to_owned());
+                    out.push_at_rule(prop_key, prop_css);
                 }
                 for (name, body) in &rule.keyframes {
                     out.push_keyframes(name.clone(), body.clone());

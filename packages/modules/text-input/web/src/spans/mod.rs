@@ -233,10 +233,7 @@ pub fn resolve_spans_style(
     out: &mut ResolvedNodeStyle,
 ) {
     if active_spans(store, ti).is_some() {
-        out.push_at_rule(
-            SPANS_STYLE_RULE_KEY.to_owned(),
-            SPANS_STYLESHEET_RULES.to_owned(),
-        );
+        out.push_at_rule(SPANS_STYLE_RULE_KEY, SPANS_STYLESHEET_RULES);
     }
 }
 
