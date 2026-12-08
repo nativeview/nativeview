@@ -44,7 +44,11 @@ public struct ClipboardShowcaseView: View {
         .frame(minWidth: 720, minHeight: 680)
         #endif
         .onAppear {
+            #if os(iOS)
+            controller.probeFormats()
+            #else
             controller.refreshAll()
+            #endif
         }
     }
 
@@ -342,16 +346,18 @@ public struct ClipboardShowcaseView: View {
     private var fileListCard: some View {
         GroupBox("File List (NvClipboardPolicy max: \(ClipboardPolicyLimits.maxFileListCount) entries)") {
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    ForEach(FileListPreset.all) { preset in
-                        Button(preset.label) {
-                            controller.draftFilesText = preset.paths.joined(separator: "\n")
-                            controller.writeFiles(preset.paths)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(FileListPreset.all) { preset in
+                            Button(preset.label) {
+                                controller.draftFilesText = preset.paths.joined(separator: "\n")
+                                controller.writeFiles(preset.paths)
+                            }
+                            #if os(iOS)
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            #endif
                         }
-                        #if os(iOS)
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        #endif
                     }
                 }
 

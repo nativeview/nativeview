@@ -14,5 +14,4 @@ exec "$REPO_ROOT/scripts/build-ios-showcase.sh" \
   --bundle-id "io.github.nativeview.clipboard-showcase" \
   --build-dir "${NV_CLIPBOARD_IOS_BUILD_DIR:-$SCRIPT_DIR/build}" \
   --include "$REPO_ROOT/packages/modules/clipboard/apple/Sources/ClipboardHybridAbi/include" \
-  --include "$REPO_ROOT/packages/modules/clipboard/apple/Sources/NativeViewClipboardAppleCore/include" \
-  --framework UniformTypeIdentifiers
+  --include "$REPO_ROOT/packages/modules/clipboard/apple/Sources/NativeViewClipboardAppleCore/include"
