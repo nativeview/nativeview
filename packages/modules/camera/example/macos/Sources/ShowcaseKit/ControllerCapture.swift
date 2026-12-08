@@ -174,7 +174,7 @@ extension CameraShowcaseController {
     }
 
     public func startRecording() {
-        guard !isShutDown, !isRecording, !isStartingRecording else { return }
+        guard !isShutDown, !isRecording, !isStartingRecording, !isStoppingRecording else { return }
         let reqId = beginPendingRequest()
         let outUrl = makeTempOutputURL(prefix: "clip", reqId: reqId, ext: "mp4")
         let opts = RecordingOptions(
@@ -233,14 +233,22 @@ extension CameraShowcaseController {
     }
 
     public func stopRecording() {
-        guard !isShutDown else { return }
+        guard !isShutDown, !isStoppingRecording else { return }
         let reqId = beginPendingRequest()
         let sid = sessionId
+        activeStopRecordingRequestId = reqId
+        isStoppingRecording = true
+        lastOperation = "Stopping recording..."
         opsClient.stopRecording(surface: surface, requestId: reqId, sessionId: sid) { [weak self] result in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.endPendingRequest(reqId)
-                guard !self.isShutDown, self.sessionId == sid else { return }
+                guard !self.isShutDown,
+                      self.sessionId == sid,
+                      self.activeStopRecordingRequestId == reqId
+                else { return }
+                self.activeStopRecordingRequestId = 0
+                self.isStoppingRecording = false
                 self.isRecording = false
                 self.isRecordingPaused = false
                 switch result {

@@ -39,6 +39,11 @@ public final class AppleCameraHost: @unchecked Sendable {
         nv_camera_apple_core_set_event_sink(core, sink)
     }
 
+    @discardableResult
+    public func clearEventSink(ifContextMatches expectedCtx: UnsafeRawPointer?) -> Bool {
+        nv_camera_apple_core_clear_event_sink_if_ctx(core, expectedCtx)
+    }
+
     public func setFrameCallback(_ callback: NvCameraAppleFrameFn?, ctx: UnsafeMutableRawPointer? = nil) {
         nv_camera_apple_core_set_frame_callback(core, callback, ctx)
     }

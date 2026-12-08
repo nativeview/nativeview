@@ -35,6 +35,7 @@ extern "C" {
 #define nv_camera_apple_core_host_ops nv_camera_apple_rs_core_host_ops
 #define nv_camera_apple_core_objc_handle nv_camera_apple_rs_core_objc_handle
 #define nv_camera_apple_core_set_event_sink nv_camera_apple_rs_core_set_event_sink
+#define nv_camera_apple_core_clear_event_sink_if_ctx nv_camera_apple_rs_core_clear_event_sink_if_ctx
 #define nv_camera_apple_core_set_frame_callback nv_camera_apple_rs_core_set_frame_callback
 #define nv_camera_apple_core_set_session_closed_callback nv_camera_apple_rs_core_set_session_closed_callback
 #define nv_camera_apple_core_attach_preview nv_camera_apple_rs_core_attach_preview
@@ -97,6 +98,9 @@ const NvModCameraHostOps* nv_camera_apple_core_host_ops(const NativeViewCameraAp
 /* Returns an unretained ObjC handle (`id`) for weak-holding by native preview views. */
 void* nv_camera_apple_core_objc_handle(const NativeViewCameraAppleCore* core);
 void nv_camera_apple_core_set_event_sink(NativeViewCameraAppleCore* core, NvDirectEventSink sink);
+bool nv_camera_apple_core_clear_event_sink_if_ctx(
+    NativeViewCameraAppleCore* core,
+    const void* expected_ctx);
 void nv_camera_apple_core_set_frame_callback(
     NativeViewCameraAppleCore* core,
     NvCameraAppleFrameFn cb,

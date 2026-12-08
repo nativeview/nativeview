@@ -382,4 +382,247 @@ final class EventSinkDrainBarrierTests: XCTestCase {
         host.setEventSink(NvDirectEventSink(sink_ctx: nil, emit_fn: nil))
         host.opsPointer.pointee.on_surface_teardown?(host.opsPointer.pointee.host_ctx, surface)
     }
+
+    func testReentrantSwapDuringActiveExternalDrain() {
+        final class ReentrantSwapCtx: @unchecked Sendable {
+            let host: AppleCameraHost
+            let replacementSink: NvDirectEventSink
+            let entered = DispatchSemaphore(value: 0)
+            let allowReentrantSwap = DispatchSemaphore(value: 0)
+            let reentrantSwapReturned = DispatchSemaphore(value: 0)
+            let allowReturn = DispatchSemaphore(value: 0)
+            private let lock = NSLock()
+            private var _finished = false
+
+            init(host: AppleCameraHost, replacementSink: NvDirectEventSink) {
+                self.host = host
+                self.replacementSink = replacementSink
+            }
+
+            func onEmit() {
+                entered.signal()
+                allowReentrantSwap.wait()
+                host.setEventSink(replacementSink)
+                reentrantSwapReturned.signal()
+                allowReturn.wait()
+                lock.lock()
+                _finished = true
+                lock.unlock()
+            }
+
+            var isFinished: Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                return _finished
+            }
+        }
+
+        let trampoline: NvDirectEventSinkFn = { ctx, _, _, _, _, _, _ in
+            guard let ctx else { return ModStatus.nullHandle.rawValue }
+            Unmanaged<ReentrantSwapCtx>.fromOpaque(ctx).takeUnretainedValue().onEmit()
+            return ModStatus.ok.rawValue
+        }
+
+        let host = AppleCameraHost()
+        let sinkBBox = AtomicCounterBox()
+        let sinkCBox = AtomicCounterBox()
+        let sinkB = NvDirectEventSink(
+            sink_ctx: Unmanaged.passUnretained(sinkBBox).toOpaque(),
+            emit_fn: countingSinkTrampoline
+        )
+        let sinkC = NvDirectEventSink(
+            sink_ctx: Unmanaged.passUnretained(sinkCBox).toOpaque(),
+            emit_fn: countingSinkTrampoline
+        )
+        let ctx = ReentrantSwapCtx(host: host, replacementSink: sinkC)
+        host.setEventSink(NvDirectEventSink(
+            sink_ctx: Unmanaged.passUnretained(ctx).toOpaque(),
+            emit_fn: trampoline
+        ))
+
+        let surface = NvSurfaceToken(surface_id: 104, reload_gen: 1)
+        let emitDone = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = nv_camera_apple_core_insert_headless_session(host.rawCore, surface)
+            emitDone.signal()
+        }
+        XCTAssertEqual(ctx.entered.wait(timeout: .now() + 2.0), .success)
+
+        // External thread begins draining `sinkA -> sinkB`.
+        let externalSwapDone = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInitiated).async {
+            host.setEventSink(sinkB)
+            externalSwapDone.signal()
+        }
+        XCTAssertEqual(externalSwapDone.wait(timeout: .now() + 0.05), .timedOut)
+
+        // In-flight callback re-entrantly swaps to `sinkC` while external drain is active.
+        ctx.allowReentrantSwap.signal()
+        XCTAssertEqual(ctx.reentrantSwapReturned.wait(timeout: .now() + 2.0), .success)
+
+        // External caller (self_depth == 0) MUST still wait until the in-flight callback returns!
+        XCTAssertEqual(externalSwapDone.wait(timeout: .now() + 0.05), .timedOut)
+        XCTAssertFalse(ctx.isFinished)
+
+        ctx.allowReturn.signal()
+        XCTAssertEqual(externalSwapDone.wait(timeout: .now() + 2.0), .success)
+        XCTAssertEqual(emitDone.wait(timeout: .now() + 2.0), .success)
+        XCTAssertTrue(ctx.isFinished)
+
+        // Latest sink recorded during drain (`sinkC`) must be published, not stale `sinkB`.
+        _ = nv_camera_apple_core_insert_headless_session(host.rawCore, surface)
+        XCTAssertEqual(sinkBBox.count, 0)
+        XCTAssertGreaterThan(sinkCBox.count, 0)
+
+        host.setEventSink(NvDirectEventSink(sink_ctx: nil, emit_fn: nil))
+        host.opsPointer.pointee.on_surface_teardown?(host.opsPointer.pointee.host_ctx, surface)
+    }
+
+    func testMutualConcurrentReentrantSwapsDoNotDeadlock() {
+        final class MutualSwapCtx: @unchecked Sendable {
+            let host: AppleCameraHost
+            let replacementSink: NvDirectEventSink
+            let bothEntered = DispatchSemaphore(value: 0)
+            let proceed = DispatchSemaphore(value: 0)
+            private let lock = NSLock()
+            private var _arrived = 0
+
+            init(host: AppleCameraHost, replacementSink: NvDirectEventSink) {
+                self.host = host
+                self.replacementSink = replacementSink
+            }
+
+            func onEmit() {
+                lock.lock()
+                _arrived += 1
+                let count = _arrived
+                lock.unlock()
+                if count <= 2 {
+                    bothEntered.signal()
+                    proceed.wait()
+                    // Both in-flight callbacks concurrently swap the event sink on the same core.
+                    host.setEventSink(replacementSink)
+                }
+            }
+        }
+
+        let trampoline: NvDirectEventSinkFn = { ctx, _, _, _, _, _, _ in
+            guard let ctx else { return ModStatus.nullHandle.rawValue }
+            Unmanaged<MutualSwapCtx>.fromOpaque(ctx).takeUnretainedValue().onEmit()
+            return ModStatus.ok.rawValue
+        }
+
+        let host = AppleCameraHost()
+        let finalBox = AtomicCounterBox()
+        let finalSink = NvDirectEventSink(
+            sink_ctx: Unmanaged.passUnretained(finalBox).toOpaque(),
+            emit_fn: countingSinkTrampoline
+        )
+        let ctx = MutualSwapCtx(host: host, replacementSink: finalSink)
+        host.setEventSink(NvDirectEventSink(
+            sink_ctx: Unmanaged.passUnretained(ctx).toOpaque(),
+            emit_fn: trampoline
+        ))
+
+        let surface = NvSurfaceToken(surface_id: 105, reload_gen: 1)
+        let group = DispatchGroup()
+        for _ in 0..<2 {
+            group.enter()
+            DispatchQueue.global(qos: .userInitiated).async {
+                _ = nv_camera_apple_core_insert_headless_session(host.rawCore, surface)
+                group.leave()
+            }
+        }
+
+        // Wait until both threads are simultaneously inside `emit_fn` on the same core.
+        XCTAssertEqual(ctx.bothEntered.wait(timeout: .now() + 2.0), .success)
+        XCTAssertEqual(ctx.bothEntered.wait(timeout: .now() + 2.0), .success)
+        ctx.proceed.signal()
+        ctx.proceed.signal()
+
+        XCTAssertEqual(group.wait(timeout: .now() + 3.0), .success)
+
+        // New events after mutual swaps resolve must land on `finalSink`.
+        _ = nv_camera_apple_core_insert_headless_session(host.rawCore, surface)
+        XCTAssertGreaterThan(finalBox.count, 0)
+
+        host.setEventSink(NvDirectEventSink(sink_ctx: nil, emit_fn: nil))
+        host.opsPointer.pointee.on_surface_teardown?(host.opsPointer.pointee.host_ctx, surface)
+    }
+
+    func testTlsNestingBeyond64AndCompareAndClearEventSink() {
+        final class DeepNestCtx: @unchecked Sendable {
+            let host: AppleCameraHost
+            let surface: NvSurfaceToken
+            let targetDepth = 70
+            var maxDepthReached = 0
+            var currentDepth = 0
+            var swappedAtDepth = false
+
+            init(host: AppleCameraHost, surface: NvSurfaceToken) {
+                self.host = host
+                self.surface = surface
+            }
+
+            func onEmit() {
+                currentDepth += 1
+                if currentDepth > maxDepthReached {
+                    maxDepthReached = currentDepth
+                }
+                if currentDepth < targetDepth {
+                    _ = nv_camera_apple_core_insert_headless_session(host.rawCore, surface)
+                } else if !swappedAtDepth {
+                    swappedAtDepth = true
+                    // Re-entrant swap at depth 70 (> 64 inline TLS cap) must not deadlock.
+                    host.setEventSink(NvDirectEventSink(sink_ctx: nil, emit_fn: nil))
+                }
+                currentDepth -= 1
+            }
+        }
+
+        let deepTrampoline: NvDirectEventSinkFn = { ctx, _, _, _, _, _, _ in
+            guard let ctx else { return ModStatus.nullHandle.rawValue }
+            Unmanaged<DeepNestCtx>.fromOpaque(ctx).takeUnretainedValue().onEmit()
+            return ModStatus.ok.rawValue
+        }
+
+        let host = AppleCameraHost()
+        let surface = NvSurfaceToken(surface_id: 106, reload_gen: 1)
+        let deepCtx = DeepNestCtx(host: host, surface: surface)
+        host.setEventSink(NvDirectEventSink(
+            sink_ctx: Unmanaged.passUnretained(deepCtx).toOpaque(),
+            emit_fn: deepTrampoline
+        ))
+
+        let deepDone = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = nv_camera_apple_core_insert_headless_session(host.rawCore, surface)
+            deepDone.signal()
+        }
+        XCTAssertEqual(deepDone.wait(timeout: .now() + 3.0), .success)
+        XCTAssertEqual(deepCtx.maxDepthReached, 70)
+        XCTAssertTrue(deepCtx.swappedAtDepth)
+
+        // Compare-and-clear must ignore mismatched contexts and drain matching contexts.
+        let boxA = AtomicCounterBox()
+        let boxB = AtomicCounterBox()
+        let ptrA = Unmanaged.passUnretained(boxA).toOpaque()
+        let ptrB = Unmanaged.passUnretained(boxB).toOpaque()
+
+        host.setEventSink(NvDirectEventSink(sink_ctx: ptrA, emit_fn: countingSinkTrampoline))
+        host.setEventSink(NvDirectEventSink(sink_ctx: ptrB, emit_fn: countingSinkTrampoline))
+
+        XCTAssertFalse(host.clearEventSink(ifContextMatches: ptrA))
+        _ = nv_camera_apple_core_insert_headless_session(host.rawCore, surface)
+        XCTAssertEqual(boxA.count, 0)
+        XCTAssertGreaterThan(boxB.count, 0)
+
+        let beforeClear = boxB.count
+        XCTAssertTrue(host.clearEventSink(ifContextMatches: ptrB))
+        XCTAssertFalse(host.clearEventSink(ifContextMatches: ptrB))
+        _ = nv_camera_apple_core_insert_headless_session(host.rawCore, surface)
+        XCTAssertEqual(boxB.count, beforeClear)
+
+        host.opsPointer.pointee.on_surface_teardown?(host.opsPointer.pointee.host_ctx, surface)
+    }
 }

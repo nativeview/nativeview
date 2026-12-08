@@ -5,7 +5,7 @@ import Foundation
 import NativeViewCameraApple
 import NativeViewCameraAppleCore
 import NativeViewHost
-import ShowcaseKit
+@testable import ShowcaseKit
 import XCTest
 
 @MainActor
@@ -361,5 +361,197 @@ final class ShowcaseAsyncAndLifecycleTests: XCTestCase {
         })
 
         secondController.shutdown()
+    }
+
+    func testStaleStartAndStopRecordingCompletionsAndStoppingGuard() async {
+        let host = AppleCameraHost()
+        let controller = CameraShowcaseController(host: host, surfaceId: 63)
+
+        // 1. Overlapping stopRecording calls are guarded by `isStoppingRecording`.
+        controller.stopRecording()
+        XCTAssertTrue(controller.isStoppingRecording)
+        let pendingAfterFirstStop = controller.pendingRequestIds.count
+        XCTAssertEqual(pendingAfterFirstStop, 1)
+        controller.stopRecording()
+        XCTAssertEqual(controller.pendingRequestIds.count, 1)
+
+        for _ in 0..<50 where controller.isStoppingRecording {
+            await Task.yield()
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertFalse(controller.isStoppingRecording)
+        XCTAssertEqual(controller.lastStatusCode, ModStatus.notFound.rawValue)
+
+        // 2. Stale `startRecording` completion after `stopSession` must be dismissed cleanly.
+        let sid1 = nv_camera_apple_core_insert_headless_session(host.rawCore, controller.surface)
+        XCTAssertNotEqual(sid1, 0)
+        controller.sessionId = sid1
+        controller.startRecording()
+        XCTAssertTrue(controller.isStartingRecording)
+        controller.stopSession()
+        XCTAssertFalse(controller.isStartingRecording)
+        XCTAssertNil(controller.lastError)
+        XCTAssertEqual(controller.lastStatusCode, ModStatus.ok.rawValue)
+
+        for _ in 0..<20 {
+            await Task.yield()
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertFalse(controller.isStartingRecording)
+        XCTAssertFalse(controller.isRecording)
+        XCTAssertNil(controller.lastError)
+        XCTAssertEqual(controller.lastStatusCode, ModStatus.ok.rawValue)
+
+        // 3. Stale `stopRecording` completion after `stopSession` must be dismissed cleanly.
+        let sid2 = nv_camera_apple_core_insert_headless_session(host.rawCore, controller.surface)
+        XCTAssertNotEqual(sid2, 0)
+        controller.sessionId = sid2
+        controller.stopRecording()
+        XCTAssertTrue(controller.isStoppingRecording)
+        controller.stopSession()
+        XCTAssertFalse(controller.isStoppingRecording)
+        XCTAssertNil(controller.lastError)
+        XCTAssertEqual(controller.lastStatusCode, ModStatus.ok.rawValue)
+
+        for _ in 0..<20 {
+            await Task.yield()
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertFalse(controller.isStoppingRecording)
+        XCTAssertNil(controller.lastError)
+        XCTAssertEqual(controller.lastStatusCode, ModStatus.ok.rawValue)
+
+        controller.shutdown()
+    }
+
+    func testSwitchDeviceGuardsOpeningAndOverlapAndStaleCompletion() async {
+        let host = AppleCameraHost()
+        let controller = CameraShowcaseController(host: host, surfaceId: 64)
+        let devA = CameraDeviceInfo(
+            id: "fake-cam-a",
+            name: "Fake Back",
+            position: .back,
+            lensKind: .wide,
+            hasFlash: false,
+            hasTorch: false,
+            isMultiCam: false,
+            minZoom: 1.0,
+            maxZoom: 4.0,
+            neutralZoom: 1.0,
+            minExposureBias: -2.0,
+            maxExposureBias: 2.0,
+            sensorOrientationDeg: 0,
+            minIso: 50,
+            maxIso: 1600,
+            minExposureDurationNs: 1_000_000,
+            maxExposureDurationNs: 100_000_000,
+            supportsManual3a: false,
+            supportsWbGains: false,
+            supportsRaw: false,
+            virtualSwitchOverZoomFactors: []
+        )
+        let devB = CameraDeviceInfo(
+            id: "fake-cam-b",
+            name: "Fake Front",
+            position: .front,
+            lensKind: .wide,
+            hasFlash: false,
+            hasTorch: false,
+            isMultiCam: false,
+            minZoom: 1.0,
+            maxZoom: 2.0,
+            neutralZoom: 1.0,
+            minExposureBias: -2.0,
+            maxExposureBias: 2.0,
+            sensorOrientationDeg: 0,
+            minIso: 50,
+            maxIso: 1600,
+            minExposureDurationNs: 1_000_000,
+            maxExposureDurationNs: 100_000_000,
+            supportsManual3a: false,
+            supportsWbGains: false,
+            supportsRaw: false,
+            virtualSwitchOverZoomFactors: []
+        )
+        controller.devices = [devA, devB]
+        controller.selectedDeviceIndex = 0
+
+        // 1. `switchDevice()` while `isOpeningSession` is true must be a no-op.
+        controller.isOpeningSession = true
+        controller.switchDevice()
+        XCTAssertEqual(controller.selectedDeviceIndex, 0)
+        XCTAssertFalse(controller.isSwitchingDevice)
+        XCTAssertTrue(controller.pendingRequestIds.isEmpty)
+        controller.isOpeningSession = false
+
+        // 2. Overlapping `switchDevice()` while active switch is in flight ignores duplicate call
+        //    and clears `isSwitchingDevice` when async configureSession completes (using unknown
+        //    session 999 so the test never opens real AVFoundation hardware).
+        controller.sessionId = 999
+        controller.switchDevice()
+        XCTAssertTrue(controller.isSwitchingDevice)
+        XCTAssertEqual(controller.pendingRequestIds.count, 1)
+        controller.switchDevice()
+        XCTAssertEqual(controller.pendingRequestIds.count, 1)
+
+        for _ in 0..<50 where controller.isSwitchingDevice {
+            await Task.yield()
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertFalse(controller.isSwitchingDevice)
+        XCTAssertEqual(controller.selectedDeviceIndex, 0)
+        XCTAssertEqual(controller.lastStatusCode, ModStatus.notFound.rawValue)
+
+        // 3. Stale `switchDevice()` completion after `stopSession` is dismissed cleanly.
+        let sid2 = nv_camera_apple_core_insert_headless_session(host.rawCore, controller.surface)
+        XCTAssertNotEqual(sid2, 0)
+        controller.sessionId = sid2
+        controller.switchDevice()
+        XCTAssertTrue(controller.isSwitchingDevice)
+        controller.stopSession()
+        XCTAssertFalse(controller.isSwitchingDevice)
+        XCTAssertNil(controller.lastError)
+        XCTAssertEqual(controller.lastStatusCode, ModStatus.ok.rawValue)
+
+        for _ in 0..<20 {
+            await Task.yield()
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertFalse(controller.isSwitchingDevice)
+        XCTAssertNil(controller.lastError)
+        XCTAssertEqual(controller.lastStatusCode, ModStatus.ok.rawValue)
+
+        controller.shutdown()
+    }
+
+    func testOverlappingSharedHostControllerTeardownPreservesNewerSink() {
+        let sharedHost = AppleCameraHost()
+        let first = CameraShowcaseController(host: sharedHost, surfaceId: 71)
+        // Construct `second` BEFORE `first` shuts down (overlapping lifetimes on shared host).
+        let second = CameraShowcaseController(host: sharedHost, surfaceId: 72)
+
+        // Shutting down `first` must NOT clobber `second`'s active event sink.
+        first.shutdown()
+
+        let sid2 = nv_camera_apple_core_insert_headless_session(sharedHost.rawCore, second.surface)
+        XCTAssertNotEqual(sid2, 0)
+        XCTAssertTrue(second.eventLog.contains { entry in
+            entry.event == .sessionStateChanged(CameraSessionStateChangedEvent(sessionId: sid2, state: .ready))
+        })
+
+        // Also verify un-shutdown `deinit` on an older overlapping controller does not clobber a newer one.
+        var overlapping: CameraShowcaseController? = CameraShowcaseController(host: sharedHost, surfaceId: 73)
+        let third = CameraShowcaseController(host: sharedHost, surfaceId: 74)
+        overlapping = nil
+        _ = overlapping
+
+        let sid3 = nv_camera_apple_core_insert_headless_session(sharedHost.rawCore, third.surface)
+        XCTAssertNotEqual(sid3, 0)
+        XCTAssertTrue(third.eventLog.contains { entry in
+            entry.event == .sessionStateChanged(CameraSessionStateChangedEvent(sessionId: sid3, state: .ready))
+        })
+
+        second.shutdown()
+        third.shutdown()
     }
 }

@@ -70,6 +70,7 @@
 #define nv_cam_apple_sink_begin nv_cam_apple_rs_sink_begin
 #define nv_cam_apple_sink_end nv_cam_apple_rs_sink_end
 #define nv_cam_apple_sink_swap nv_cam_apple_rs_sink_swap
+#define nv_cam_apple_sink_clear_if_ctx nv_cam_apple_rs_sink_clear_if_ctx
 #define nv_cam_apple_sink_destroy_and_drain nv_cam_apple_rs_sink_destroy_and_drain
 #define nv_cam_apple_get_frame_cb nv_cam_apple_rs_get_frame_cb
 #define nv_cam_apple_notify_session_closed nv_cam_apple_rs_notify_session_closed
@@ -185,6 +186,7 @@ typedef struct NvCamAppleSinkState {
   pthread_cond_t cv;
   uint32_t inflight;
   uint32_t waiters;
+  uint32_t inflight_waiter_depth;
   bool draining;
   bool destroyed;
   NvDirectEventSink sink;
@@ -386,6 +388,8 @@ bool nv_cam_apple_sink_begin(
 void nv_cam_apple_sink_end(NvCamAppleSinkState* state, const void* owner_key);
 void nv_cam_apple_sink_swap(
     NvCamAppleSinkState* state, const void* owner_key, NvDirectEventSink new_sink);
+bool nv_cam_apple_sink_clear_if_ctx(
+    NvCamAppleSinkState* state, const void* owner_key, const void* expected_ctx);
 void nv_cam_apple_sink_destroy_and_drain(NvCamAppleSinkState* state, const void* owner_key);
 void nv_cam_apple_get_frame_cb(
     NvCameraAppleCoreObj* coreObj, NvCameraAppleFrameFn* out_cb, void** out_ctx);

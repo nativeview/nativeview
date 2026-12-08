@@ -12,14 +12,16 @@ public final class CameraShowcaseController: ObservableObject {
     @Published public private(set) var capabilities: CameraCapabilities?
     @Published public private(set) var permissionState: CameraPermissionState = .notDetermined
     @Published public var includeAudioPermission: Bool = false
-    @Published public private(set) var devices: [CameraDeviceInfo] = []
-    @Published public private(set) var selectedDeviceIndex: Int = 0
+    @Published public internal(set) var devices: [CameraDeviceInfo] = []
+    @Published public internal(set) var selectedDeviceIndex: Int = 0
     @Published public private(set) var formats: [CameraFormatInfo] = []
 
-    @Published public private(set) var sessionId: UInt32 = 0
+    @Published public internal(set) var sessionId: UInt32 = 0
     @Published public private(set) var sessionState: CameraSessionState = .idle
-    @Published public private(set) var isOpeningSession: Bool = false
+    @Published public internal(set) var isOpeningSession: Bool = false
+    @Published public private(set) var isSwitchingDevice: Bool = false
     @Published public internal(set) var isStartingRecording: Bool = false
+    @Published public internal(set) var isStoppingRecording: Bool = false
     @Published public internal(set) var isRecording: Bool = false
     @Published public internal(set) var isRecordingPaused: Bool = false
 
@@ -53,6 +55,7 @@ public final class CameraShowcaseController: ObservableObject {
     internal var pendingRequestIds: Set<UInt64> = []
     private var activeSwitchRequestId: UInt64 = 0
     internal var activeStartRecordingRequestId: UInt64 = 0
+    internal var activeStopRecordingRequestId: UInt64 = 0
 
     public init(host: AppleCameraHost = AppleCameraHost(), surfaceId: UInt32 = activeSurfaceId) {
         self.host = host
@@ -80,7 +83,7 @@ public final class CameraShowcaseController: ObservableObject {
 
     deinit {
         if sinkBridge.invalidate() {
-            host.setEventSink(NvDirectEventSink(sink_ctx: nil, emit_fn: nil))
+            host.clearEventSink(ifContextMatches: UnsafeRawPointer(Unmanaged.passUnretained(sinkBridge).toOpaque()))
             opsClient.onSurfaceTeardown(surface: surface)
         }
     }
@@ -93,10 +96,6 @@ public final class CameraShowcaseController: ObservableObject {
 
     public var isSinkInvalidated: Bool {
         sinkBridge.isInvalidated
-    }
-
-    public var isSwitchingDevice: Bool {
-        activeSwitchRequestId != 0
     }
 
     /// Refreshes live `capabilities()`, `checkPermission(includeAudio:)`, `listDevices()`, and `listFormats(deviceId:)`.
@@ -232,10 +231,13 @@ public final class CameraShowcaseController: ObservableObject {
             sessionId = 0
             sessionState = .idle
             isStartingRecording = false
+            isStoppingRecording = false
             isRecording = false
             isRecordingPaused = false
             activeSwitchRequestId = 0
+            isSwitchingDevice = false
             activeStartRecordingRequestId = 0
+            activeStopRecordingRequestId = 0
             lastError = nil
             lastStatusCode = ModStatus.ok.rawValue
             lastOperation = "Closed session #\(closing)"
@@ -247,6 +249,7 @@ public final class CameraShowcaseController: ObservableObject {
     /// Cycles to the next discovered camera device and reconfigures an active session if running.
     public func switchDevice() {
         guard !isShutDown else { return }
+        guard !isOpeningSession else { return }
         guard activeSwitchRequestId == 0 else { return }
         guard !devices.isEmpty else {
             lastStatusCode = ModStatus.notFound.rawValue
@@ -270,6 +273,7 @@ public final class CameraShowcaseController: ObservableObject {
         let sid = sessionId
         let reqId = beginPendingRequest()
         activeSwitchRequestId = reqId
+        isSwitchingDevice = true
         let config = makeSessionConfig(for: nextDevice)
         lastOperation = "Switching session #\(sid) to \(nextDevice.name)..."
         opsClient.configureSession(surface: surface, requestId: reqId, sessionId: sid, config: config) {
@@ -279,6 +283,7 @@ public final class CameraShowcaseController: ObservableObject {
                 self.endPendingRequest(reqId)
                 guard !self.isShutDown, self.sessionId == sid, self.activeSwitchRequestId == reqId else { return }
                 self.activeSwitchRequestId = 0
+                self.isSwitchingDevice = false
                 switch result {
                 case .success:
                     if let updatedIdx = self.devices.firstIndex(where: { $0.id == nextDevice.id }) {
@@ -323,12 +328,14 @@ public final class CameraShowcaseController: ObservableObject {
         guard !isShutDown else { return }
         isShutDown = true
         if sinkBridge.invalidate() {
-            host.setEventSink(NvDirectEventSink(sink_ctx: nil, emit_fn: nil))
+            host.clearEventSink(ifContextMatches: UnsafeRawPointer(Unmanaged.passUnretained(sinkBridge).toOpaque()))
         }
         let toCancel = pendingRequestIds
         pendingRequestIds.removeAll()
         activeSwitchRequestId = 0
+        isSwitchingDevice = false
         activeStartRecordingRequestId = 0
+        activeStopRecordingRequestId = 0
         for reqId in toCancel {
             opsClient.cancel(surface: surface, requestId: reqId)
         }
@@ -339,6 +346,7 @@ public final class CameraShowcaseController: ObservableObject {
         opsClient.onSurfaceTeardown(surface: surface)
         sessionState = .closed
         isStartingRecording = false
+        isStoppingRecording = false
         isRecording = false
         isRecordingPaused = false
         isOpeningSession = false
@@ -412,10 +420,13 @@ public final class CameraShowcaseController: ObservableObject {
             if ev.state == .closed {
                 sessionId = 0
                 isStartingRecording = false
+                isStoppingRecording = false
                 isRecording = false
                 isRecordingPaused = false
                 activeSwitchRequestId = 0
+                isSwitchingDevice = false
                 activeStartRecordingRequestId = 0
+                activeStopRecordingRequestId = 0
             }
         case let .error(ev) where ev.sessionId == sessionId || ev.sessionId == 0:
             lastError = "Event \(formatErrorCode(ev.code)): \(ev.message)"

@@ -1,9 +1,16 @@
 /* Thread-safe Direct-FFI event-sink drain barrier with per-core thread-local reentrancy tracking. */
 #import "internal.h"
 
+#include <limits.h>
 #include <stddef.h>
+#include <stdlib.h>
 
 enum { kNvCamAppleSinkTlsCap = 64u };
+
+typedef struct NvCamAppleSinkTlsOverflow {
+  const void** keys;
+  uint32_t cap;
+} NvCamAppleSinkTlsOverflow;
 
 typedef struct NvCamAppleSinkTlsStack {
   const void* keys[kNvCamAppleSinkTlsCap];
@@ -11,46 +18,146 @@ typedef struct NvCamAppleSinkTlsStack {
 } NvCamAppleSinkTlsStack;
 
 static _Thread_local NvCamAppleSinkTlsStack tl_nv_cam_apple_sink_stack = {{NULL}, 0u};
+static pthread_once_t g_nv_cam_apple_tls_key_once = PTHREAD_ONCE_INIT;
+static pthread_key_t g_nv_cam_apple_tls_overflow_key;
+static bool g_nv_cam_apple_tls_key_ready = false;
 
-static void nv_cam_apple_tls_push(const void* owner_key) {
-  if (tl_nv_cam_apple_sink_stack.depth < kNvCamAppleSinkTlsCap) {
-    tl_nv_cam_apple_sink_stack.keys[tl_nv_cam_apple_sink_stack.depth] = owner_key;
+static void nv_cam_apple_tls_overflow_dtor(void* ptr) {
+  NvCamAppleSinkTlsOverflow* ov = (NvCamAppleSinkTlsOverflow*)ptr;
+  if (ov != NULL) {
+    free(ov->keys);
+    free(ov);
   }
-  tl_nv_cam_apple_sink_stack.depth += 1u;
+}
+
+static void nv_cam_apple_tls_init_key(void) {
+  if (pthread_key_create(&g_nv_cam_apple_tls_overflow_key, nv_cam_apple_tls_overflow_dtor) == 0) {
+    g_nv_cam_apple_tls_key_ready = true;
+  }
+}
+
+static NvCamAppleSinkTlsOverflow* nv_cam_apple_tls_get_overflow(void) {
+  pthread_once(&g_nv_cam_apple_tls_key_once, nv_cam_apple_tls_init_key);
+  if (!g_nv_cam_apple_tls_key_ready) return NULL;
+  return (NvCamAppleSinkTlsOverflow*)pthread_getspecific(g_nv_cam_apple_tls_overflow_key);
+}
+
+static const void** nv_cam_apple_tls_slot(uint32_t idx, NvCamAppleSinkTlsOverflow* ov) {
+  if (idx < kNvCamAppleSinkTlsCap) {
+    return &tl_nv_cam_apple_sink_stack.keys[idx];
+  }
+  const uint32_t ov_idx = idx - kNvCamAppleSinkTlsCap;
+  if (ov != NULL && ov_idx < ov->cap) {
+    return &ov->keys[ov_idx];
+  }
+  return NULL;
+}
+
+static bool nv_cam_apple_tls_push(const void* owner_key) {
+  const uint32_t depth = tl_nv_cam_apple_sink_stack.depth;
+  if (depth == UINT32_MAX) return false;
+  if (depth < kNvCamAppleSinkTlsCap) {
+    tl_nv_cam_apple_sink_stack.keys[depth] = owner_key;
+    tl_nv_cam_apple_sink_stack.depth = depth + 1u;
+    return true;
+  }
+
+  pthread_once(&g_nv_cam_apple_tls_key_once, nv_cam_apple_tls_init_key);
+  if (!g_nv_cam_apple_tls_key_ready) return false;
+
+  NvCamAppleSinkTlsOverflow* ov =
+      (NvCamAppleSinkTlsOverflow*)pthread_getspecific(g_nv_cam_apple_tls_overflow_key);
+  if (ov == NULL) {
+    ov = (NvCamAppleSinkTlsOverflow*)calloc(1u, sizeof(NvCamAppleSinkTlsOverflow));
+    if (ov == NULL) return false;
+    if (pthread_setspecific(g_nv_cam_apple_tls_overflow_key, ov) != 0) {
+      free(ov);
+      return false;
+    }
+  }
+
+  const uint32_t ov_idx = depth - kNvCamAppleSinkTlsCap;
+  if (ov_idx >= ov->cap) {
+    uint32_t new_cap = ov->cap == 0u ? 64u : ov->cap * 2u;
+    if (new_cap < ov->cap || new_cap <= ov_idx) {
+      new_cap = ov_idx + 1u;
+    }
+    if ((size_t)new_cap > SIZE_MAX / sizeof(const void*)) return false;
+    const void** grown = (const void**)realloc(ov->keys, (size_t)new_cap * sizeof(const void*));
+    if (grown == NULL) return false;
+    ov->keys = grown;
+    ov->cap = new_cap;
+  }
+
+  ov->keys[ov_idx] = owner_key;
+  tl_nv_cam_apple_sink_stack.depth = depth + 1u;
+  return true;
 }
 
 static void nv_cam_apple_tls_pop(const void* owner_key) {
   if (tl_nv_cam_apple_sink_stack.depth == 0u) return;
-  tl_nv_cam_apple_sink_stack.depth -= 1u;
-  if (tl_nv_cam_apple_sink_stack.depth < kNvCamAppleSinkTlsCap) {
-    const uint32_t top = tl_nv_cam_apple_sink_stack.depth;
-    if (tl_nv_cam_apple_sink_stack.keys[top] == owner_key) {
-      tl_nv_cam_apple_sink_stack.keys[top] = NULL;
-    } else {
-      for (uint32_t i = top; i > 0u; --i) {
-        if (tl_nv_cam_apple_sink_stack.keys[i - 1u] == owner_key) {
-          for (uint32_t j = i - 1u; j < top; ++j) {
-            tl_nv_cam_apple_sink_stack.keys[j] = tl_nv_cam_apple_sink_stack.keys[j + 1u];
-          }
-          tl_nv_cam_apple_sink_stack.keys[top] = NULL;
-          break;
+  const uint32_t top = tl_nv_cam_apple_sink_stack.depth - 1u;
+  tl_nv_cam_apple_sink_stack.depth = top;
+
+  NvCamAppleSinkTlsOverflow* ov =
+      top >= kNvCamAppleSinkTlsCap ? nv_cam_apple_tls_get_overflow() : NULL;
+  const void** top_slot = nv_cam_apple_tls_slot(top, ov);
+  if (top_slot != NULL && *top_slot == owner_key) {
+    *top_slot = NULL;
+    return;
+  }
+
+  for (uint32_t i = top; i > 0u; --i) {
+    const void** cur = nv_cam_apple_tls_slot(i - 1u, ov);
+    if (cur != NULL && *cur == owner_key) {
+      for (uint32_t j = i - 1u; j < top; ++j) {
+        const void** dst = nv_cam_apple_tls_slot(j, ov);
+        const void** src = nv_cam_apple_tls_slot(j + 1u, ov);
+        if (dst != NULL && src != NULL) {
+          *dst = *src;
         }
       }
+      if (top_slot != NULL) *top_slot = NULL;
+      break;
     }
   }
 }
 
 static uint32_t nv_cam_apple_tls_self_depth(const void* owner_key) {
-  const uint32_t limit = tl_nv_cam_apple_sink_stack.depth < kNvCamAppleSinkTlsCap
-      ? tl_nv_cam_apple_sink_stack.depth
-      : kNvCamAppleSinkTlsCap;
+  const uint32_t depth = tl_nv_cam_apple_sink_stack.depth;
+  if (depth == 0u) return 0u;
+  NvCamAppleSinkTlsOverflow* ov =
+      depth > kNvCamAppleSinkTlsCap ? nv_cam_apple_tls_get_overflow() : NULL;
   uint32_t count = 0u;
-  for (uint32_t i = 0u; i < limit; ++i) {
-    if (tl_nv_cam_apple_sink_stack.keys[i] == owner_key) {
+  for (uint32_t i = 0u; i < depth; ++i) {
+    const void** slot = nv_cam_apple_tls_slot(i, ov);
+    if (slot != NULL && *slot == owner_key) {
       count += 1u;
     }
   }
   return count;
+}
+
+static void nv_cam_apple_sink_wait_locked(NvCamAppleSinkState* state, uint32_t self_depth) {
+  state->waiters += 1u;
+  if (self_depth == 0u) {
+    /* External callers must drain every active callback before returning. */
+    while (state->inflight > 0u) {
+      pthread_cond_wait(&state->cv, &state->lock);
+    }
+  } else {
+    /* Track combined in-flight depth of waiting callbacks so mutually re-entrant swaps/destroys
+     * break cycles instead of deadlocking while still draining non-waiting callbacks. */
+    state->inflight_waiter_depth += self_depth;
+    if (state->waiters > 1u) {
+      pthread_cond_broadcast(&state->cv);
+    }
+    while (state->inflight > state->inflight_waiter_depth) {
+      pthread_cond_wait(&state->cv, &state->lock);
+    }
+    state->inflight_waiter_depth -= self_depth;
+  }
+  state->waiters -= 1u;
 }
 
 void nv_cam_apple_sink_init(NvCamAppleSinkState* state) {
@@ -59,6 +166,7 @@ void nv_cam_apple_sink_init(NvCamAppleSinkState* state) {
   pthread_cond_init(&state->cv, NULL);
   state->inflight = 0u;
   state->waiters = 0u;
+  state->inflight_waiter_depth = 0u;
   state->draining = false;
   state->destroyed = false;
   state->sink.sink_ctx = NULL;
@@ -76,15 +184,16 @@ void nv_cam_apple_sink_deinit(NvCamAppleSinkState* state) {
 bool nv_cam_apple_sink_begin(
     NvCamAppleSinkState* state, const void* owner_key, NvDirectEventSink* out_sink) {
   if (state == NULL || out_sink == NULL) return false;
+  if (!nv_cam_apple_tls_push(owner_key)) return false;
   pthread_mutex_lock(&state->lock);
   if (state->destroyed || state->draining || state->sink.emit_fn == NULL) {
     pthread_mutex_unlock(&state->lock);
+    nv_cam_apple_tls_pop(owner_key);
     return false;
   }
   *out_sink = state->sink;
   state->inflight += 1u;
   pthread_mutex_unlock(&state->lock);
-  nv_cam_apple_tls_push(owner_key);
   return true;
 }
 
@@ -112,13 +221,9 @@ void nv_cam_apple_sink_swap(
     if (self_depth > 0u) {
       /* Another thread is already draining our active callback on this core. Record the latest
        * sink for that drainer to publish after all in-flight callbacks finish, and drain any
-       * other threads' callbacks before returning without deadlocking on `draining`. */
+       * other non-waiting callbacks before returning without deadlocking on `draining`. */
       state->pendingSink = new_sink;
-      state->waiters += 1u;
-      while (state->inflight > self_depth) {
-        pthread_cond_wait(&state->cv, &state->lock);
-      }
-      state->waiters -= 1u;
+      nv_cam_apple_sink_wait_locked(state, self_depth);
       pthread_mutex_unlock(&state->lock);
       return;
     }
@@ -140,11 +245,7 @@ void nv_cam_apple_sink_swap(
   state->sink.emit_fn = NULL;
   state->pendingSink = new_sink;
 
-  state->waiters += 1u;
-  while (state->inflight > self_depth) {
-    pthread_cond_wait(&state->cv, &state->lock);
-  }
-  state->waiters -= 1u;
+  nv_cam_apple_sink_wait_locked(state, self_depth);
 
   state->draining = false;
   if (!state->destroyed) {
@@ -156,6 +257,69 @@ void nv_cam_apple_sink_swap(
     pthread_cond_broadcast(&state->cv);
   }
   pthread_mutex_unlock(&state->lock);
+}
+
+bool nv_cam_apple_sink_clear_if_ctx(
+    NvCamAppleSinkState* state, const void* owner_key, const void* expected_ctx) {
+  if (state == NULL) return false;
+  const uint32_t self_depth = nv_cam_apple_tls_self_depth(owner_key);
+
+  pthread_mutex_lock(&state->lock);
+  if (state->destroyed) {
+    pthread_mutex_unlock(&state->lock);
+    return false;
+  }
+
+  if (state->draining) {
+    if (self_depth > 0u) {
+      bool matched = false;
+      if (state->pendingSink.emit_fn != NULL && state->pendingSink.sink_ctx == expected_ctx) {
+        state->pendingSink.sink_ctx = NULL;
+        state->pendingSink.emit_fn = NULL;
+        matched = true;
+      }
+      nv_cam_apple_sink_wait_locked(state, self_depth);
+      pthread_mutex_unlock(&state->lock);
+      return matched;
+    }
+
+    /* Wait for the active drain to finish so any in-flight callbacks for `expected_ctx` have
+     * completed before we inspect the newly installed sink and return. */
+    state->waiters += 1u;
+    while (state->draining && !state->destroyed) {
+      pthread_cond_wait(&state->cv, &state->lock);
+    }
+    state->waiters -= 1u;
+    if (state->destroyed) {
+      pthread_mutex_unlock(&state->lock);
+      return false;
+    }
+  }
+
+  if (state->sink.emit_fn == NULL || state->sink.sink_ctx != expected_ctx) {
+    pthread_mutex_unlock(&state->lock);
+    return false;
+  }
+
+  state->draining = true;
+  state->sink.sink_ctx = NULL;
+  state->sink.emit_fn = NULL;
+  state->pendingSink.sink_ctx = NULL;
+  state->pendingSink.emit_fn = NULL;
+
+  nv_cam_apple_sink_wait_locked(state, self_depth);
+
+  state->draining = false;
+  if (!state->destroyed) {
+    state->sink = state->pendingSink;
+  }
+  state->pendingSink.sink_ctx = NULL;
+  state->pendingSink.emit_fn = NULL;
+  if (state->waiters > 0u) {
+    pthread_cond_broadcast(&state->cv);
+  }
+  pthread_mutex_unlock(&state->lock);
+  return true;
 }
 
 void nv_cam_apple_sink_destroy_and_drain(NvCamAppleSinkState* state, const void* owner_key) {
@@ -171,10 +335,6 @@ void nv_cam_apple_sink_destroy_and_drain(NvCamAppleSinkState* state, const void*
   if (state->waiters > 0u) {
     pthread_cond_broadcast(&state->cv);
   }
-  state->waiters += 1u;
-  while (state->inflight > self_depth) {
-    pthread_cond_wait(&state->cv, &state->lock);
-  }
-  state->waiters -= 1u;
+  nv_cam_apple_sink_wait_locked(state, self_depth);
   pthread_mutex_unlock(&state->lock);
 }

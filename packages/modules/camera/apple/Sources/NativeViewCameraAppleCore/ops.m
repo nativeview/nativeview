@@ -560,6 +560,13 @@ void nv_camera_apple_core_set_event_sink(NativeViewCameraAppleCore* core, NvDire
   nv_cam_apple_sink_swap(&obj->_sinkState, (__bridge const void*)obj, sink);
 }
 
+bool nv_camera_apple_core_clear_event_sink_if_ctx(
+    NativeViewCameraAppleCore* core, const void* expected_ctx) {
+  NvCameraAppleCoreObj* obj = nv_cam_apple_core_obj(core);
+  if (obj == nil) return false;
+  return nv_cam_apple_sink_clear_if_ctx(&obj->_sinkState, (__bridge const void*)obj, expected_ctx);
+}
+
 void nv_camera_apple_core_set_frame_callback(
     NativeViewCameraAppleCore* core, NvCameraAppleFrameFn cb, void* ctx) {
   NvCameraAppleCoreObj* obj = nv_cam_apple_core_obj(core);

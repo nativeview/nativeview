@@ -2,8 +2,22 @@ import AppKit
 import ShowcaseKit
 import SwiftUI
 
+@MainActor
+final class CameraShowcaseAppDelegate: NSObject, NSApplicationDelegate {
+    weak var controller: CameraShowcaseController?
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        true
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        controller?.shutdown()
+    }
+}
+
 @main
 struct CameraShowcaseApp: App {
+    @NSApplicationDelegateAdaptor(CameraShowcaseAppDelegate.self) private var appDelegate
     @StateObject private var controller = CameraShowcaseController()
 
     init() {
@@ -12,10 +26,13 @@ struct CameraShowcaseApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("NativeView Camera Showcase") {
+        Window("NativeView Camera Showcase", id: "main") {
             CameraShowcaseView(controller: controller)
                 .frame(minWidth: 960, minHeight: 680)
-                .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                .onAppear {
+                    appDelegate.controller = controller
+                }
+                .onDisappear {
                     controller.shutdown()
                 }
         }

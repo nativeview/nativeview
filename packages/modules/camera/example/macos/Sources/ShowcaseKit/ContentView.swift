@@ -172,6 +172,7 @@ public struct CameraShowcaseView: View {
                         .disabled(controller.isOpeningSession)
                     Button("Stop Session") { controller.stopSession() }
                     Button("Switch Device") { controller.switchDevice() }
+                        .disabled(controller.isOpeningSession || controller.isSwitchingDevice)
                 }
                 Text("Last Op: \(controller.lastOperation)")
                     .font(.caption)
@@ -261,11 +262,12 @@ public struct CameraShowcaseView: View {
                 }
                 HStack {
                     Button("Start Rec") { controller.startRecording() }
-                        .disabled(controller.isRecording || controller.isStartingRecording)
+                        .disabled(controller.isRecording || controller.isStartingRecording || controller.isStoppingRecording)
                     Button(controller.isRecordingPaused ? "Resume" : "Pause") {
                         controller.togglePauseRecording()
                     }
                     Button("Stop Rec") { controller.stopRecording() }
+                        .disabled(controller.isStoppingRecording)
                 }
                 if let cap = controller.lastCaptureSummary {
                     Text(cap).font(.caption.monospaced()).foregroundStyle(.secondary)
