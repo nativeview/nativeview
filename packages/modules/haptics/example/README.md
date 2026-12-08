@@ -1,27 +1,29 @@
-# `nativeview-haptics` Standalone Showcase Example
+# `nativeview-haptics` Standalone Showcase Examples
 
-Interactive cross-platform showcase exercising declarative `nv.haptic` (`Haptic` 1-word 4-trigger sparse table, `NodeHapticExt` / `view!` `haptic:`, `haptic_down:`, and `haptic_long_press:` props, `HapticTrigger::{PressActivate, PressDown, LongPress, Snap}`, all 9 `PressHaptic` selection/impact/notification presets, `Switch` C1 `ToggleOn`/`ToggleOff` haptics, and global mute/restore teardown) across pure-spec Skia desktop preview (`MemoryHaptics` Direct-FFI; OS `NativeHaptics` is supplied by host shells such as `hosts/skia-shell`) and Web (`WebHaptics` PWM `navigator.vibrate` + `HapticWebSystem` iOS Safari switch overlay).
+Interactive cross-platform showcases exercising `nativeview-haptics` across Skia desktop (`MemoryHaptics` Direct-FFI preview; OS `NativeHaptics` is supplied by host shells such as `hosts/skia-shell`), Web (`WebHaptics` PWM `navigator.vibrate` + `HapticWebSystem` iOS Safari switch overlay), Apple macOS SwiftUI (`NativeViewHapticsApple` / `AppleHapticsHost`), and Flutter (`nativeview_haptics_dart` / `DartHapticsHost` + Flutter `HapticFeedback`).
 
-## Run Desktop Skia Window (Pure-Spec Direct-FFI Preview)
+## Desktop Skia Window (Pure-Spec Direct-FFI Preview)
 
 ```bash
 cargo run --manifest-path packages/modules/haptics/example/Cargo.toml
 ```
 
-## Run Headless Skia Smoke & Screenshot
+### Headless Skia Smoke & Screenshot
 
 ```bash
 cargo run --manifest-path packages/modules/haptics/example/Cargo.toml -- --headless-smoke
 cargo run --manifest-path packages/modules/haptics/example/Cargo.toml -- --screenshot /tmp/haptics-showcase.png
 ```
 
-## Run Native Headless, Interceptor & Skia Verification
+### Native Headless, Interceptor & Skia Verification
 
 ```bash
 cargo test --manifest-path packages/modules/haptics/example/Cargo.toml
 ```
 
-## Run Live Browser (`wasm32`) Verification
+## Web (`wasm32`) Showcase
+
+### Live Browser Verification
 
 On a fresh checkout, materialize generated Web PWM policy files first with `cargo xtask codegen abi`:
 
@@ -32,7 +34,7 @@ CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node $(pwd)/scripts/wasm-browser-tes
   --target wasm32-unknown-unknown --features web --test wasm_browser
 ```
 
-## Build Web Bundle
+### Build Web Bundle
 
 Run `cargo xtask codegen abi` first on a fresh checkout so `packages/modules/haptics/web/js/nv_haptics_web_policy.generated.js` exists:
 
@@ -43,6 +45,35 @@ wasm-pack build packages/modules/haptics/example --target web --out-dir web/pkg 
 
 Then serve `packages/modules/haptics/example/web/` with any static HTTP server and open `index.html`.
 
+## Apple macOS SwiftUI Showcase (`macos/`)
+
+Standalone SwiftPM package (`packages/modules/haptics/example/macos/`) exercising `AppleHapticsHost` (`NativeViewHapticsApple`) across all 5 `ImpactStyle` values, all 3 `NotificationHaptic` values, `selection`, declarative interactions (`tap`, `pressDown`, `toggleOn`, `toggleOff`, `longPress`, `snap`), `prepare` across all 12 `HapticStyle` values, mute/auto-prepare toggles, and a live trigger log.
+
+Note: run `cargo xtask codegen abi` once in a fresh checkout before building Swift or Dart packages so the gitignored `*.generated.*` ABI headers and bindings exist.
+
+```bash
+# Build (warnings as errors)
+swift build --package-path packages/modules/haptics/example/macos -Xswiftc -warnings-as-errors
+
+# Run macOS SwiftUI showcase window
+swift run --package-path packages/modules/haptics/example/macos
+
+# Run dispatch & host tests
+swift test --package-path packages/modules/haptics/example/macos -Xswiftc -warnings-as-errors
+```
+
+## Flutter Showcase (`flutter/`)
+
+Standalone Flutter package (`packages/modules/haptics/example/flutter/`) wiring `DartHapticsHost` (`nativeview_haptics_dart`) to Flutter's `HapticFeedback` platform channel with controls for all 5 `ImpactStyle` values, all 3 `NotificationHaptic` values, `selection`, declarative interactions (`tap`, `pressDown`, `toggleOn`, `toggleOff`, `longPress`, `snap`), `prepare` across all 12 `HapticStyle` values, and a live trigger log.
+
+```bash
+# Fetch dependencies, analyze, and run widget + platform channel tests
+(cd packages/modules/haptics/example/flutter && flutter pub get && flutter analyze && flutter test)
+
+# Launch the Flutter showcase app (macOS/desktop/mobile device)
+(cd packages/modules/haptics/example/flutter && flutter run)
+```
+
 ## Platform-Native Haptics Suites
 
 `nativeview-haptics` ships platform leaves across Web (`WebHaptics` PWM `navigator.vibrate` + `HapticWebSystem` iOS Safari switch overlay), Apple (`UIFeedbackGenerator` / AppKit Force Touch), Android / Compose, Windows (`SimpleHapticsController`), C++, and Dart/Flutter:
@@ -51,4 +82,5 @@ Then serve `packages/modules/haptics/example/web/` with any static HTTP server a
 cargo test -p nativeview-haptics --features view,runtime
 cargo test -p nativeview-haptics-web
 swift test --package-path packages/modules/haptics
+(cd packages/modules/haptics/dart && dart test)
 ```

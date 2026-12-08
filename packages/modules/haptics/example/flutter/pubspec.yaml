@@ -1,0 +1,29 @@
+name: nativeview_haptics_showcase
+description: Standalone interactive Flutter haptics showcase using nativeview_haptics_dart.
+version: 0.1.0-rc.1
+publish_to: none
+
+environment:
+  sdk: ^3.6.0
+  flutter: ">=3.27.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  nativeview_haptics_dart:
+    path: ../../dart
+  nativeview_host:
+    path: ../../../../core/host-dart
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+dependency_overrides:
+  nativeview_haptics_dart:
+    path: ../../dart
+  nativeview_host:
+    path: ../../../../core/host-dart
+
+flutter:
+  uses-material-design: true
