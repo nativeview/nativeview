@@ -1,5 +1,5 @@
 // Opt-in Qt 6 Widgets runner for the single-sourced pack-level module conformance suite
-// (`nv.canvas`, `nv.svg`, `nv.shader`, `nv.gauge`), strictly outside zero-module backend conformance.
+// (`nv.canvas`, `nv.svg`, `nv.shader`, `nv.gauge`, `nv.chart`), strictly outside zero-module backend conformance.
 #include "conformance_probe.hpp"
 #include "nv_host_modules.generated.h"
 

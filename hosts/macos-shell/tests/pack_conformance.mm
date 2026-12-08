@@ -1,5 +1,5 @@
 // Opt-in macOS AppKit runner for the single-sourced pack-level module conformance suite
-// (`nv.canvas`, `nv.svg`, `nv.shader`, `nv.gauge`), strictly outside zero-module backend conformance.
+// (`nv.canvas`, `nv.svg`, `nv.shader`, `nv.gauge`, `nv.chart`), strictly outside zero-module backend conformance.
 #import "conformance_probe.hpp"
 #import "nv_host_modules.generated.h"
 

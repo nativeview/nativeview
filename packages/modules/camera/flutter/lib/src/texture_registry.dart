@@ -147,7 +147,9 @@ final class FlutterCameraTextureRegistry extends ChangeNotifier {
       }
       if (_disposed || _acquireGen[sessionId] != token) {
         shouldReleaseStale = _disposed || !_activeSessions.contains(sessionId);
-        if (!shouldReleaseStale && !_entries.containsKey(sessionId)) {
+        if (shouldReleaseStale) {
+          _untrackedNativeSessions.remove(sessionId);
+        } else if (!_entries.containsKey(sessionId)) {
           _untrackedNativeSessions.add(sessionId);
         }
         return null;

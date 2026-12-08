@@ -347,17 +347,17 @@ async function resetDefaultViewport(cdp) {
 }
 
 async function runSuiteWithViewportReset(cdp, runFn) {
-  let primaryError = null;
+  let hasPrimaryError = false;
   try {
     return await runFn();
   } catch (err) {
-    primaryError = err;
+    hasPrimaryError = true;
     throw err;
   } finally {
     try {
       await resetDefaultViewport(cdp);
     } catch (resetErr) {
-      if (primaryError) {
+      if (hasPrimaryError) {
         console.warn("resetDefaultViewport failed during error unwind:", resetErr);
       } else {
         throw resetErr;

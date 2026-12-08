@@ -30,7 +30,7 @@ import kotlin.math.floor
 
 /**
  * Opt-in Android Views runner for the single-sourced pack-level module conformance suite
- * (`nv.canvas`, `nv.svg`, `nv.shader`, `nv.gauge`), strictly outside zero-module backend conformance.
+ * (`nv.canvas`, `nv.svg`, `nv.shader`, `nv.gauge`, `nv.chart`), strictly outside zero-module backend conformance.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])

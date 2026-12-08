@@ -157,6 +157,7 @@ fn every_pack_conformance_runner_runs_the_whole_pack_list() {
             "kSkips",
             "cases()[",
             "cases().",
+            "PackConformance.cases(",
             "PackConformance.SKIPS",
             "pack_cases()[",
             "pack_cases().iter()",

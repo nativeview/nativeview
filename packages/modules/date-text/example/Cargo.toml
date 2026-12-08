@@ -23,7 +23,6 @@ web = [
     "dep:nativeview-backend-web-runtime",
     "dep:nativeview-date-text-web",
     "dep:wasm-bindgen",
-    "dep:web-sys",
 ]
 
 [dependencies]
@@ -41,7 +40,6 @@ nativeview-backend-web = { path = "../../../backends/web", optional = true }
 nativeview-backend-web-runtime = { path = "../../../backends/web-runtime", optional = true }
 nativeview-date-text-web = { path = "../web", optional = true }
 wasm-bindgen = { version = "0.2.130", optional = true }
-web-sys = { version = "0.3.107", features = ["Document", "Element", "HtmlElement", "Node", "Window"], optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 nativeview-app = { path = "../../../core/app" }
@@ -51,6 +49,7 @@ nativeview-date-text-skia = { path = "../skia" }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3.80"
+web-sys = { version = "0.3.107", features = ["Document", "Element", "HtmlElement", "Node", "Window"] }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
