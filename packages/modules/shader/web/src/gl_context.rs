@@ -297,9 +297,13 @@ pub(crate) fn render_offscreen_webgl2_and_blit(
                     .insert(key, GlProgramEntry::Compiled(compiled));
             }
             None => {
-                shared
-                    .programs
-                    .insert(key, GlProgramEntry::Failed(Arc::from(frag_src)));
+                if shared.gl.is_context_lost() {
+                    shared.lost = true;
+                } else {
+                    shared
+                        .programs
+                        .insert(key, GlProgramEntry::Failed(Arc::from(frag_src)));
+                }
                 return false;
             }
         }

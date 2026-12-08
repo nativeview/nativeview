@@ -280,7 +280,7 @@ fn on_shared_context_lost() {
         let mut rt = cell.borrow_mut();
         if let Some(shared) = rt.shared_gl.as_mut() {
             shared.lost = true;
-            shared.programs.clear();
+            shared.delete_all_programs();
         }
     });
     schedule_full_redraw();
@@ -291,7 +291,7 @@ fn on_shared_context_restored() {
         let mut rt = cell.borrow_mut();
         if let Some(shared) = rt.shared_gl.as_mut() {
             shared.lost = false;
-            shared.programs.clear();
+            shared.delete_all_programs();
         }
         rt.gl_unavailable = false;
     });
@@ -392,6 +392,14 @@ fn decrement_watcher(rt: &mut WebShaderRuntime, system_id: u64) {
         rt.watchers.remove(&system_id);
         nv_web_shader_unwatch_dpr(system_id as f64);
     }
+}
+
+pub(crate) fn shared_webgl_canvas() -> Option<HtmlCanvasElement> {
+    RUNTIME.with(|cell| cell.borrow().shared_gl.as_ref().map(|s| s.canvas.clone()))
+}
+
+pub(crate) fn shared_webgl_context() -> Option<web_sys::WebGl2RenderingContext> {
+    RUNTIME.with(|cell| cell.borrow().shared_gl.as_ref().map(|s| s.gl.clone()))
 }
 
 pub(crate) fn remove_node(system_id: u64, node: NodeId) {

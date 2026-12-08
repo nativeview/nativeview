@@ -1,9 +1,7 @@
 use nativeview_abi::ColorRgba;
 use nativeview_backend_web::WebBackend;
-use nativeview_engine::StoreBackend;
-use nativeview_shader::{Shader, ShaderPreset, ShaderSource, ShaderView};
-use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
-use nativeview_tables::tables::Layout;
+use nativeview_shader::{ShaderPreset, ShaderSource, ShaderView};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
 use super::*;
 
@@ -97,6 +95,10 @@ fn ssr_emits_canvas_attributes_and_css_fallback_for_every_preset_and_custom() {
 #[test]
 fn live_commit_syncs_attrs_watches_layout_and_cleans_up() {
     use nativeview_backend_web::table_system::WebStoreRenderer;
+    use nativeview_engine::StoreBackend;
+    use nativeview_shader::Shader;
+    use nativeview_store::Length;
+    use nativeview_tables::tables::Layout;
 
     let sys = ShaderWebSystem::new();
     assert!(sys.watched_slots().contains(Layout::slot()));

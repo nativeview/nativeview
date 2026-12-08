@@ -55,6 +55,22 @@ impl ShaderWebSystem {
             system_id: NEXT_SYSTEM_ID.fetch_add(1, Ordering::Relaxed),
         }
     }
+
+    /// Returns the currently active shared offscreen WebGL2 `<canvas>` backing
+    /// `ShaderWebSystem`, or `None` when idle or when WebGL2 is unavailable.
+    #[cfg(target_arch = "wasm32")]
+    #[inline]
+    pub fn shared_webgl_canvas() -> Option<web_sys::HtmlCanvasElement> {
+        webgl::shared_webgl_canvas()
+    }
+
+    /// Returns the currently active shared `WebGl2RenderingContext` backing
+    /// `ShaderWebSystem`, or `None` when idle or when WebGL2 is unavailable.
+    #[cfg(target_arch = "wasm32")]
+    #[inline]
+    pub fn shared_webgl_context() -> Option<web_sys::WebGl2RenderingContext> {
+        webgl::shared_webgl_context()
+    }
 }
 
 impl WebTableSystem for ShaderWebSystem {
