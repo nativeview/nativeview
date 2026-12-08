@@ -80,7 +80,8 @@ final class RuntimeApi {
         setGestureSettings = vtable.ref.setGestureSettings.asFunction(),
         setReducedMotion = vtable.ref.setReducedMotion.asFunction(),
         addTickHook = vtable.ref.addTickHook.asFunction(),
-        removeTickHook = vtable.ref.removeTickHook.asFunction();
+        removeTickHook = vtable.ref.removeTickHook.asFunction(),
+        setLeafMeasurer = vtable.ref.setLeafMeasurer.asFunction();
 
   /// Resolves `nv_runtime_get_interface` from [library] and validates the returned vtable.
   ///
@@ -182,6 +183,7 @@ final class RuntimeApi {
   final NvRuntimeSetReducedMotionDart setReducedMotion;
   final NvRuntimeAddTickHookDart addTickHook;
   final NvRuntimeRemoveTickHookDart removeTickHook;
+  final NvRuntimeSetLeafMeasurerDart setLeafMeasurer;
 
   /// Non-reloaded `DirectEventHub` push-event sink backed by `vtable.ref.directEventEmit`.
   NvDirectEventSink get directEventSink => ffi.Struct.create<NvDirectEventSink>()

@@ -69,6 +69,28 @@ abstract class NvTableOverlay<S extends NvOverlayNodeSnapshot> {
   /// border underneath the overlay (e.g. a native button that renders its own rounded chrome).
   bool get ownsBoxChrome => false;
 
+  /// When `true`, [NvCanvasController] registers [measureLeaf] with the runtime via
+  /// `set_leaf_measurer` (`ABI v19`) for nodes carrying [tableKey].
+  bool get hasLeafMeasurer => false;
+
+  /// Measures intrinsic content-box dimensions for a standalone leaf node during runtime layout;
+  /// return `null` to defer (always return `null` when `input.hasVisualChildren` is `true`).
+  Size? measureLeaf(NvLeafMeasureInput input, NvLeafTextMeasurer textMeasurer) => null;
+
+  /// When `true` for [snapshot], [NvCanvasView] suppresses fallback raw `POINTER_DOWN` onto this
+  /// node so native pointer controls (`ColorPicker`, `SegmentedControl`, `Slider`) never race
+  /// Skia fallback handlers, while preserving top-layer modal barriers and light-dismiss.
+  bool ownsNativePointer(S snapshot) => false;
+
+  /// Type-erased helper invoked by [captureTableOverlays] to query [ownsNativePointer].
+  bool ownsNativePointerErased(NvOverlayNodeSnapshot snapshot) => ownsNativePointer(snapshot as S);
+
+  /// When `true`, this overlay manages a Flutter [FocusNode] synchronized with
+  /// [NvCanvasController.focusedNode] (for example `NvTextInputFlutterOverlay`'s `EditableText`),
+  /// so [NvCanvasView] lets it keep primary focus while its node is focused instead of reclaiming
+  /// primary focus onto the canvas [FocusNode].
+  bool get ownsKeyboardFocus => false;
+
   /// Captures a frame-independent snapshot for node [index] while [tree] is borrowed.
   /// [resources] exposes published resource payloads (valid only during this call: copy what the
   /// snapshot keeps). Return `null` to omit an overlay widget for this node on this frame.
@@ -105,20 +127,42 @@ final class NvCapturedOverlay {
 
 /// Frame snapshot of all active [NvTableOverlay] instances for one [NvCanvasView].
 final class NvOverlayCapture {
-  const NvOverlayCapture(this.sceneEpoch, this.entries, this.suppressedNodeIds, [this.chromeOwnedNodeIds = const <int>{}]);
+  const NvOverlayCapture(
+    this.sceneEpoch,
+    this.entries,
+    this.suppressedNodeIds, [
+    this.chromeOwnedNodeIds = const <int>{},
+    this.nativePointerNodeIds = const <int>{},
+  ]);
 
-  static const NvOverlayCapture empty = NvOverlayCapture(0, <NvCapturedOverlay>[], <int>{}, <int>{});
+  static const NvOverlayCapture empty = NvOverlayCapture(0, <NvCapturedOverlay>[], <int>{}, <int>{}, <int>{});
 
   final int sceneEpoch;
   final List<NvCapturedOverlay> entries;
   final Set<int> suppressedNodeIds;
   final Set<int> chromeOwnedNodeIds;
+  final Set<int> nativePointerNodeIds;
 
   /// `true` when [other] mounts identical overlays with equal snapshots and suppression sets.
   bool sameAs(NvOverlayCapture other) {
     if (identical(this, other)) return true;
-    if (entries.isEmpty && other.entries.isEmpty && suppressedNodeIds.isEmpty && other.suppressedNodeIds.isEmpty && chromeOwnedNodeIds.isEmpty && other.chromeOwnedNodeIds.isEmpty) return true;
-    if (sceneEpoch != other.sceneEpoch || entries.length != other.entries.length || !sameIntSet(suppressedNodeIds, other.suppressedNodeIds) || !sameIntSet(chromeOwnedNodeIds, other.chromeOwnedNodeIds)) return false;
+    if (entries.isEmpty &&
+        other.entries.isEmpty &&
+        suppressedNodeIds.isEmpty &&
+        other.suppressedNodeIds.isEmpty &&
+        chromeOwnedNodeIds.isEmpty &&
+        other.chromeOwnedNodeIds.isEmpty &&
+        nativePointerNodeIds.isEmpty &&
+        other.nativePointerNodeIds.isEmpty) {
+      return true;
+    }
+    if (sceneEpoch != other.sceneEpoch ||
+        entries.length != other.entries.length ||
+        !sameIntSet(suppressedNodeIds, other.suppressedNodeIds) ||
+        !sameIntSet(chromeOwnedNodeIds, other.chromeOwnedNodeIds) ||
+        !sameIntSet(nativePointerNodeIds, other.nativePointerNodeIds)) {
+      return false;
+    }
     for (var i = 0; i < entries.length; i++) {
       if (!identical(entries[i].overlay, other.entries[i].overlay) || entries[i].snapshot != other.entries[i].snapshot) return false;
     }
@@ -165,6 +209,7 @@ NvOverlayCapture captureTableOverlays(
   final entries = <NvCapturedOverlay>[];
   final suppressed = <int>{};
   final chromeOwned = <int>{};
+  final nativePointer = <int>{};
   var zOrder = 0;
 
   void visit(int index, Offset shift, bool parentHidden, bool parentDisabled, NvTextStyle inherited, Rect? clip, NvAffine2D? parentTf) {
@@ -208,6 +253,7 @@ NvOverlayCapture captureTableOverlays(
           entries.add(NvCapturedOverlay(overlay, snap));
           if (overlay.suppressesTablePainter) suppressed.add(snap.nodeId);
           if (overlay.ownsBoxChrome) chromeOwned.add(snap.nodeId);
+          if (overlay.ownsNativePointerErased(snap)) nativePointer.add(snap.nodeId);
         }
       }
     }
@@ -228,9 +274,9 @@ NvOverlayCapture captureTableOverlays(
     if (ovIdx < 0) continue;
     visit(ovIdx, Offset(s.x(ovIdx) - ov.x(k), s.y(ovIdx) - ov.y(k)), false, false, baseStyle, null, null);
   }
-  return entries.isEmpty && suppressed.isEmpty && chromeOwned.isEmpty
+  return entries.isEmpty && suppressed.isEmpty && chromeOwned.isEmpty && nativePointer.isEmpty
       ? NvOverlayCapture.empty
-      : NvOverlayCapture(s.sceneEpoch, entries, suppressed, chromeOwned);
+      : NvOverlayCapture(s.sceneEpoch, entries, suppressed, chromeOwned, nativePointer);
 }
 
 /// Shared lifecycle base for host-bound [NvTableOverlay] mount widgets (`initState`, host-swap

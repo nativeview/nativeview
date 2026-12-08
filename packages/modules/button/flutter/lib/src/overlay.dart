@@ -101,6 +101,58 @@ final class NvButtonFlutterOverlay extends NvTableOverlay<NvButtonOverlaySnapsho
   bool get ownsBoxChrome => true;
 
   @override
+  bool get hasLeafMeasurer => true;
+
+  @override
+  Size? measureLeaf(NvLeafMeasureInput input, NvLeafTextMeasurer textMeasurer) {
+    if (input.hasVisualChildren) return null;
+    var sz = input.rowBits(ButtonTable.size, fallback: 1);
+    if (sz >= NvButtonPolicy.buttonHeightPx.length) sz = 1;
+    final minH = NvButtonPolicy.buttonHeightPx[sz].toDouble();
+    final padX = NvButtonPolicy.buttonHpadPx[sz].toDouble();
+    final padY = NvButtonPolicy.buttonVpadPx[sz].toDouble();
+    final fontSize = (input.hasExplicitFontSize && input.fontSize.isFinite && input.fontSize > 0.0)
+        ? input.fontSize
+        : NvButtonPolicy.buttonFontSizePx[sz].toDouble();
+    final fontWeight = (input.hasExplicitFontWeight && input.fontWeight > 0) ? input.fontWeight : 600;
+    final expPx = NvLeafMeasureInput.clampNonNeg(input.paddingX);
+    final expPy = NvLeafMeasureInput.clampNonNeg(input.paddingY);
+    final expBw = NvLeafMeasureInput.clampNonNeg(input.borderWidth);
+    final extraPx = math.max(0.0, padX * 2.0 - expPx);
+    final extraPy = math.max(0.0, padY * 2.0 - expPy);
+    final minCw = math.max(0.0, minH - expPx - expBw * 2.0);
+    final minCh = math.max(0.0, minH - expPy - expBw * 2.0);
+    var maxTextW = double.infinity;
+    if (NvLeafMeasureInput.hasKnown(input.knownWidth)) {
+      maxTextW = math.max(0.0, NvLeafMeasureInput.clampNonNeg(input.knownWidth) - extraPx);
+    } else if (input.availWidthKind == nvAvailSpaceDefinite) {
+      maxTextW = math.max(0.0, NvLeafMeasureInput.clampNonNeg(input.availWidth) - extraPx);
+    } else if (input.availWidthKind == nvAvailSpaceMinContent) {
+      maxTextW = 0.0;
+    }
+    final label = input.rowStr(ButtonTable.label);
+    var textW = 0.0;
+    var textH = fontSize * 1.2;
+    if (label.isNotEmpty) {
+      final s = textMeasurer(label, fontSize: fontSize, fontWeight: fontWeight, maxWidth: maxTextW);
+      textW = s.width;
+      textH = s.height;
+    }
+    if (input.rowBits(ButtonTable.loading) != 0) {
+      final s = textMeasurer('...', fontSize: fontSize, fontWeight: fontWeight, maxWidth: maxTextW);
+      textW = math.max(textW, s.width);
+      textH = math.max(textH, s.height);
+    }
+    final outW = NvLeafMeasureInput.hasKnown(input.knownWidth)
+        ? NvLeafMeasureInput.clampNonNeg(input.knownWidth)
+        : math.max(textW + extraPx, minCw);
+    final outH = NvLeafMeasureInput.hasKnown(input.knownHeight)
+        ? NvLeafMeasureInput.clampNonNeg(input.knownHeight)
+        : math.max(textH + extraPy, minCh);
+    return Size(outW, outH);
+  }
+
+  @override
   NvButtonOverlaySnapshot? capture(
     NvSceneTree tree,
     TableReader table,

@@ -199,4 +199,65 @@ final class OverlaySlab {
 
   /// Output of [resolveVisualOffset].
   double visualDx = 0, visualDy = 0;
+
+  /// Top-layer press outcome at viewport `(px, py)` over native press hit [pressHit] (`0`: none);
+  /// invokes [dismiss] front-to-back for every light-dismissed overlay (mirrors Swift
+  /// `TopLayerPolicy.pressOutcome` and Java `OverlaySlab.pressOutcome`).
+  ({OverlayPressKind kind, int target, bool modalBarrier}) pressOutcome(
+    double px,
+    double py,
+    int pressHit, {
+    void Function(int nodeId)? dismiss,
+  }) {
+    bool contains(int i) {
+      final ox = x(i), oy = y(i);
+      return px >= ox && px < ox + width(i) && py >= oy && py < oy + height(i);
+    }
+
+    bool within(int ancestor) => ancestor != 0 && pressHit != 0 && isWithin(pressHit, ancestor);
+
+    final modal = topmostModalIndex;
+    var from = count;
+    var barrier = false;
+    var inside = false;
+    for (var i = count - 1; i >= 0; i--) {
+      final contained = within(nodeId(i)) || contains(i);
+      if (i != modal && !lightDismiss(i)) {
+        inside = inside || contained;
+        continue;
+      }
+      if (contained) {
+        inside = true;
+        break;
+      }
+      if (i == modal) {
+        barrier = !inside;
+        if (lightDismiss(i)) from = i;
+        break;
+      }
+      if (within(anchorNodeId(i)) && inActiveLayer(pressHit)) {
+        inside = true;
+        break;
+      }
+      from = i;
+    }
+    if (from >= count) {
+      return (
+        kind: barrier
+            ? OverlayPressKind.blockedByModal
+            : (inside ? OverlayPressKind.inside : OverlayPressKind.none),
+        target: 0,
+        modalBarrier: barrier,
+      );
+    }
+    if (dismiss != null) {
+      for (var i = count - 1; i >= from; i--) {
+        if (lightDismiss(i)) dismiss(nodeId(i));
+      }
+    }
+    return (kind: OverlayPressKind.lightDismiss, target: nodeId(from), modalBarrier: barrier);
+  }
 }
+
+/// Classification of a primary press against open top-layer overlays.
+enum OverlayPressKind { none, inside, blockedByModal, lightDismiss }

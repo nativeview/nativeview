@@ -1,3 +1,8 @@
+#if os(macOS)
+import AppKit
+#elseif os(iOS) || os(visionOS)
+import UIKit
+#endif
 import CNvAbi
 import CoreGraphics
 import Foundation
@@ -186,6 +191,73 @@ public final class NvProgressOverlayComponent: NvSwiftUIOverlayComponent, Sendab
     public var mountsNativeOverlays: Bool { true }
 
     public var paintsOwnChrome: Bool { true }
+
+    public var hasLeafMeasurer: Bool { true }
+
+    private static let probeLock = NSLock()
+    private nonisolated(unsafe) static var cachedBarHeight: CGFloat?
+    private nonisolated(unsafe) static var cachedSpinnerSize: CGSize?
+
+    private static func resolveBarHeight() -> CGFloat {
+        probeLock.lock()
+        if let cached = cachedBarHeight { probeLock.unlock(); return cached }
+        probeLock.unlock()
+        #if os(macOS)
+        let fallback: CGFloat = 16
+        #else
+        let fallback = CGFloat(NvProgressPolicy.progressDefaultHeightPx)
+        #endif
+        guard Thread.isMainThread else { return fallback }
+        let measured: CGFloat = MainActor.assumeIsolated {
+            #if os(macOS)
+            let probe = NSProgressIndicator(frame: .zero)
+            probe.style = .bar
+            let h = probe.fittingSize.height
+            return h > 0 ? h : fallback
+            #elseif os(iOS) || os(visionOS)
+            let probe = UIProgressView(progressViewStyle: .default)
+            let h = probe.sizeThatFits(CGSize(width: CGFloat(NvProgressPolicy.progressDefaultWidthPx), height: 0)).height
+            return h > 0 ? ceil(h) : fallback
+            #else
+            return fallback
+            #endif
+        }
+        probeLock.lock(); cachedBarHeight = measured; probeLock.unlock()
+        return measured
+    }
+
+    #if os(iOS) || os(visionOS)
+    private static func resolveSpinnerSize() -> CGSize {
+        probeLock.lock()
+        if let cached = cachedSpinnerSize { probeLock.unlock(); return cached }
+        probeLock.unlock()
+        let fallback = CGSize(width: 20, height: 20)
+        guard Thread.isMainThread else { return fallback }
+        let measured: CGSize = MainActor.assumeIsolated {
+            let probe = UIActivityIndicatorView(style: .medium)
+            let sz = probe.sizeThatFits(.zero)
+            return CGSize(width: sz.width > 0 ? ceil(sz.width) : 20, height: sz.height > 0 ? ceil(sz.height) : 20)
+        }
+        probeLock.lock(); cachedSpinnerSize = measured; probeLock.unlock()
+        return measured
+    }
+    #endif
+
+    public func measureLeaf(_ input: NvLeafMeasureInput, textMeasurer: NvLeafTextMeasurer) -> CGSize? {
+        _ = textMeasurer
+        if input.hasVisualChildren { return nil }
+        #if os(iOS) || os(visionOS)
+        if input.rowBits(NvProgressTables.Progress.indeterminate) != 0 {
+            let sz = Self.resolveSpinnerSize()
+            return input.measureFixedBox(width: sz.width, height: sz.height)
+        }
+        #endif
+        return input.measureClampedBox(
+            defaultWidth: CGFloat(NvProgressPolicy.progressDefaultWidthPx),
+            defaultHeight: Self.resolveBarHeight(),
+            minWidth: 0
+        )
+    }
 
     public func isTimeVarying(in tables: NvRuntimeTables, nodeIndex: Int) -> Bool {
         guard fixedNowEpochS == nil,

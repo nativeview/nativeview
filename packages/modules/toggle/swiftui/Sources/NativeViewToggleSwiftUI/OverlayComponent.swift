@@ -234,6 +234,48 @@ public final class NvToggleOverlayComponent: NvSwiftUIOverlayComponent, Sendable
 
     public var paintsOwnChrome: Bool { true }
 
+    public var hasLeafMeasurer: Bool { true }
+
+    private static let probeLock = NSLock()
+    private nonisolated(unsafe) static var cachedNativeSize: CGSize?
+
+    private static func resolveNativeSwitchSize() -> CGSize {
+        probeLock.lock()
+        if let cached = cachedNativeSize {
+            probeLock.unlock()
+            return cached
+        }
+        probeLock.unlock()
+        #if os(macOS)
+        let fallback = CGSize(width: 44, height: 24)
+        #else
+        let fallback = CGSize(width: 51, height: 31)
+        #endif
+        guard Thread.isMainThread else { return fallback }
+        let measured: CGSize = MainActor.assumeIsolated {
+            #if os(macOS)
+            let sz = NSSwitch(frame: .zero).fittingSize
+            return CGSize(width: sz.width > 0 ? sz.width : fallback.width, height: sz.height > 0 ? sz.height : fallback.height)
+            #elseif os(iOS) || os(visionOS)
+            let sz = UISwitch(frame: .zero).sizeThatFits(.zero)
+            return CGSize(width: sz.width > 0 ? sz.width : fallback.width, height: sz.height > 0 ? sz.height : fallback.height)
+            #else
+            return fallback
+            #endif
+        }
+        probeLock.lock()
+        cachedNativeSize = measured
+        probeLock.unlock()
+        return measured
+    }
+
+    public func measureLeaf(_ input: NvLeafMeasureInput, textMeasurer: NvLeafTextMeasurer) -> CGSize? {
+        _ = textMeasurer
+        if input.hasVisualChildren { return nil }
+        let sz = Self.resolveNativeSwitchSize()
+        return input.measureFixedBox(width: sz.width, height: sz.height)
+    }
+
     public func makeDescriptor(
         tables: NvRuntimeTables,
         table: TableReader,

@@ -353,6 +353,53 @@ public final class NvButtonOverlayComponent: NvSwiftUIOverlayComponent, Sendable
 
     public var paintsOwnChrome: Bool { true }
 
+    public var hasLeafMeasurer: Bool { true }
+
+    public func measureLeaf(_ input: NvLeafMeasureInput, textMeasurer: NvLeafTextMeasurer) -> CGSize? {
+        if input.hasVisualChildren { return nil }
+        var sz = Int(input.rowBits(NvButtonTables.Button.size, fallback: 1))
+        if sz >= NvButtonPolicy.buttonHeightPx.count { sz = 1 }
+        let minH = CGFloat(NvButtonPolicy.buttonHeightPx[sz])
+        let padX = CGFloat(NvButtonPolicy.buttonHpadPx[sz])
+        let padY = CGFloat(NvButtonPolicy.buttonVpadPx[sz])
+        let fontSize: Float = (input.hasExplicitFontSize && input.font_size.isFinite && input.font_size > 0)
+            ? input.font_size : Float(NvButtonPolicy.buttonFontSizePx[sz])
+        let fontWeight: UInt16 = (input.hasExplicitFontWeight && input.font_weight > 0) ? input.font_weight : 600
+        let expPx = NvLeafMeasureInput.clampNonNeg(input.padding_x)
+        let expPy = NvLeafMeasureInput.clampNonNeg(input.padding_y)
+        let expBw = NvLeafMeasureInput.clampNonNeg(input.border_width)
+        let extraPx = max(0, padX * 2 - expPx)
+        let extraPy = max(0, padY * 2 - expPy)
+        let minCw = max(0, minH - expPx - expBw * 2)
+        let minCh = max(0, minH - expPy - expBw * 2)
+        let maxTextW: Float
+        if input.known_width.isFinite {
+            maxTextW = Float(max(0, NvLeafMeasureInput.clampNonNeg(input.known_width) - extraPx))
+        } else if UInt32(input.avail_width_kind) == nvAvailSpaceDefinite {
+            maxTextW = Float(max(0, NvLeafMeasureInput.clampNonNeg(input.avail_width) - extraPx))
+        } else if UInt32(input.avail_width_kind) == nvAvailSpaceMinContent {
+            maxTextW = 0
+        } else {
+            maxTextW = .infinity
+        }
+        let label = input.rowString(NvButtonTables.Button.label)
+        var textW: CGFloat = 0
+        var textH: CGFloat = CGFloat(fontSize) * 1.2
+        if !label.isEmpty {
+            let s = textMeasurer.measure(label, fontSize: fontSize, fontWeight: fontWeight, maxWidth: maxTextW)
+            textW = s.width
+            textH = s.height
+        }
+        if input.rowBits(NvButtonTables.Button.loading) != 0 {
+            let s = textMeasurer.measure("...", fontSize: fontSize, fontWeight: fontWeight, maxWidth: maxTextW)
+            textW = max(textW, s.width)
+            textH = max(textH, s.height)
+        }
+        let outW = input.known_width.isFinite ? NvLeafMeasureInput.clampNonNeg(input.known_width) : max(textW + extraPx, minCw)
+        let outH = input.known_height.isFinite ? NvLeafMeasureInput.clampNonNeg(input.known_height) : max(textH + extraPy, minCh)
+        return CGSize(width: outW, height: outH)
+    }
+
     public func makeDescriptor(
         tables: NvRuntimeTables,
         table: TableReader,

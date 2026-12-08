@@ -125,6 +125,20 @@ final class NvProgressFlutterOverlay extends NvTableOverlay<NvProgressOverlaySna
   bool get ownsBoxChrome => true;
 
   @override
+  bool get hasLeafMeasurer => true;
+
+  @override
+  Size? measureLeaf(NvLeafMeasureInput input, NvLeafTextMeasurer textMeasurer) {
+    if (input.hasVisualChildren) return null;
+    final sz = input.measureClampedBox(
+      NvProgressPolicy.progressDefaultWidthPx.toDouble(),
+      NvProgressPolicy.progressDefaultHeightPx.toDouble(),
+      minWidth: 0.0,
+    );
+    return sz == null ? null : Size(sz.width, sz.height);
+  }
+
+  @override
   NvProgressOverlaySnapshot? capture(
     NvSceneTree tree,
     TableReader table,

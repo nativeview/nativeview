@@ -99,6 +99,16 @@ final class NvToggleFlutterOverlay extends NvTableOverlay<NvToggleOverlaySnapsho
   bool get ownsBoxChrome => true;
 
   @override
+  bool get hasLeafMeasurer => true;
+
+  @override
+  Size? measureLeaf(NvLeafMeasureInput input, NvLeafTextMeasurer textMeasurer) {
+    if (input.hasVisualChildren) return null;
+    final sz = input.measureFixedBox(44.0, 24.0);
+    return sz == null ? null : Size(sz.width, sz.height);
+  }
+
+  @override
   NvToggleOverlaySnapshot? capture(
     NvSceneTree tree,
     TableReader table,

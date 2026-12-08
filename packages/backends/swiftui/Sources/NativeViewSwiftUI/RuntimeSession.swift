@@ -85,6 +85,7 @@ public final class NvRuntimeSession {
     private var wakeBox: Unmanaged<WakeBox>?
     private var intrinsicSizeBox: Unmanaged<WakeBox>?
     private var measurerBox: Unmanaged<MeasurerBox>?
+    internal var leafMeasurerBoxes: [Key64: Unmanaged<LeafMeasurerBox>] = [:]
 
     /// The `NvRuntimeApi` of the `libnv_runtime` linked into this process, if any.
     public static func linkedApi() -> UnsafePointer<NvRuntimeApi>? {
@@ -138,6 +139,7 @@ public final class NvRuntimeSession {
         _ = try? setIntrinsicSizeInvalidatedHandler(nil)
         _ = try? setWakeHandler(nil)
         _ = try? setParagraphMeasurer(nil)
+        clearAllLeafMeasurers()
         api.pointee.destroy(handle)
     }
 

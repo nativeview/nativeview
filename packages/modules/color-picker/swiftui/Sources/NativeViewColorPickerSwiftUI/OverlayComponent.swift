@@ -197,6 +197,48 @@ public final class NvColorPickerOverlayComponent: NvSwiftUIOverlayComponent, Sen
 
     public var paintsOwnChrome: Bool { true }
 
+    public var hasLeafMeasurer: Bool { true }
+
+    public var ownsNativePointer: Bool { true }
+
+    public func ownsNativePointer(tables: NvRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int) -> Bool {
+        mountsNativeOverlays && !tables.hasVisualChildren(nodeIndex) && !tables.isSubtreeDisabled(nodeIndex)
+            && table.bool(rowIndex, NvColorPickerTables.ColorPicker.disabled) != true
+    }
+
+    private static let probeLock = NSLock()
+    private nonisolated(unsafe) static var cachedNativeSize: CGSize?
+
+    private static func resolveNativeSize() -> CGSize {
+        probeLock.lock()
+        if let cached = cachedNativeSize { probeLock.unlock(); return cached }
+        probeLock.unlock()
+        let policyW = CGFloat(NvColorPickerPolicy.colorPickerDefaultWidthPx)
+        let policyH = CGFloat(NvColorPickerPolicy.colorPickerDefaultHeightPx)
+        let fallback = CGSize(width: policyW, height: policyH)
+        guard Thread.isMainThread else { return fallback }
+        let measured: CGSize = MainActor.assumeIsolated {
+            #if os(macOS)
+            let sz = NSColorWell(frame: .zero).fittingSize
+            return CGSize(width: sz.width > 0 ? ceil(sz.width) : policyW, height: sz.height > 0 ? ceil(sz.height) : policyH)
+            #elseif os(iOS) || os(visionOS)
+            let sz = UIColorWell(frame: .zero).sizeThatFits(.zero)
+            return CGSize(width: sz.width > 0 ? ceil(sz.width) : policyW, height: sz.height > 0 ? ceil(sz.height) : policyH)
+            #else
+            return fallback
+            #endif
+        }
+        probeLock.lock(); cachedNativeSize = measured; probeLock.unlock()
+        return measured
+    }
+
+    public func measureLeaf(_ input: NvLeafMeasureInput, textMeasurer: NvLeafTextMeasurer) -> CGSize? {
+        _ = textMeasurer
+        if input.hasVisualChildren { return nil }
+        let sz = Self.resolveNativeSize()
+        return input.measureClampedBox(defaultWidth: sz.width, defaultHeight: sz.height, minWidth: sz.width)
+    }
+
     public func makeDescriptor(
         tables: NvRuntimeTables,
         table: TableReader,

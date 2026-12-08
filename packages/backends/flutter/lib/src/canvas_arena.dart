@@ -1,5 +1,95 @@
 part of 'canvas_view.dart';
 
+class _NvCanvasSurface extends LeafRenderObjectWidget {
+  const _NvCanvasSurface({
+    super.key,
+    required this.controller,
+    this.backgroundColor,
+    this.painter,
+    this.tablePainters,
+    this.layerPainters,
+    this.suppressedOverlayNodes,
+    this.chromeOwnedOverlayNodes,
+    this.nativePointerOverlayNodes,
+    required this.focusNode,
+  });
+
+  final NvCanvasController controller;
+  final Color? backgroundColor;
+  final NvScenePainter? painter;
+  final List<NvTablePainter>? tablePainters;
+  final List<NvTableLayerPainter>? layerPainters;
+  final Set<int>? suppressedOverlayNodes, chromeOwnedOverlayNodes, nativePointerOverlayNodes;
+  final FocusNode focusNode;
+
+  static double _touchSlop(BuildContext context) =>
+      MediaQuery.maybeGestureSettingsOf(context)?.touchSlop ?? NvGesturePolicy.touchSlopDp.toDouble();
+
+  @override
+  RenderNvCanvas createRenderObject(BuildContext context) {
+    controller.setReducedMotion(MediaQuery.maybeDisableAnimationsOf(context) ?? false);
+    return RenderNvCanvas(
+      controller: controller,
+      devicePixelRatio: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1,
+      touchSlop: _touchSlop(context),
+      backgroundColor: backgroundColor,
+      painter: painter,
+      tablePainters: tablePainters,
+      layerPainters: layerPainters,
+      suppressedOverlayNodes: suppressedOverlayNodes,
+      chromeOwnedOverlayNodes: chromeOwnedOverlayNodes,
+      nativePointerOverlayNodes: nativePointerOverlayNodes,
+      focusNode: focusNode,
+    );
+  }
+
+  @override
+  void updateRenderObject(BuildContext context, RenderNvCanvas renderObject) {
+    controller.setReducedMotion(MediaQuery.maybeDisableAnimationsOf(context) ?? false);
+    renderObject
+      ..controller = controller
+      ..devicePixelRatio = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1
+      ..touchSlop = _touchSlop(context)
+      ..backgroundColor = backgroundColor
+      ..suppressedOverlayNodes = suppressedOverlayNodes
+      ..chromeOwnedOverlayNodes = chromeOwnedOverlayNodes
+      ..nativePointerOverlayNodes = nativePointerOverlayNodes
+      ..configurePainter(painter: painter, tablePainters: tablePainters, layerPainters: layerPainters)
+      ..focusNode = focusNode;
+  }
+}
+
+extension _RenderNvCanvasNativePointerYield on RenderNvCanvas {
+  /// Returns `true` when raw pointer-down on [event] should yield to a mounted native control
+  /// overlay (`ownsNativePointer == true`), preserving open modal barriers and light-dismissing
+  /// non-modal popovers on primary press.
+  bool _shouldYieldNativePointer(PointerDownEvent event, int button) {
+    final owned = _nativePointerOverlayNodes;
+    if (owned == null || owned.isEmpty || _controller.isDisposed) return false;
+    final p = event.localPosition;
+    final hit = _controller.pressHit(p);
+    if (hit == null || hit == 0 || !owned.contains(hit)) return false;
+    final closes = <int>[];
+    final decision = _controller.withTree((t) {
+      final ov = t.s.overlays;
+      if (ov.count == 0) return (yield: true, isLightDismiss: false);
+      final res = ov.pressOutcome(p.dx, p.dy, hit, dismiss: closes.add);
+      if (res.kind == OverlayPressKind.blockedByModal || res.modalBarrier) {
+        return (yield: false, isLightDismiss: false);
+      }
+      return (yield: true, isLightDismiss: res.kind == OverlayPressKind.lightDismiss);
+    });
+    if (!decision.yield) return false;
+    if (decision.isLightDismiss && button == 0 && closes.isNotEmpty) {
+      final ts = event.timeStamp.inMicroseconds;
+      _controller.dispatch(<RuntimeEvent>[
+        for (final id in closes) RuntimeEvent.custom(id, 'close', flags: nvEventFlagNoBubble, timestampUs: ts),
+      ]);
+    }
+    return true;
+  }
+}
+
 /// The canvas's member of Flutter's gesture arena: every contact on the canvas is forwarded to
 /// the core pointer stage as raw samples (hit testing, capture, `:hover` / `:active`, `Press`,
 /// slop, touch scroll drags, long press: all decided by the core gesture arena). It accepts
@@ -19,8 +109,9 @@ final class _NvArenaMember extends OneSequenceGestureRecognizer {
 
   @override
   void addAllowedPointer(PointerDownEvent event) {
-    startTrackingPointer(event.pointer, event.transform);
     final button = RenderNvCanvas._button(event.buttons);
+    if (_canvas._shouldYieldNativePointer(event, button)) return;
+    startTrackingPointer(event.pointer, event.transform);
     _tracked[event.pointer] = (button, event.kind);
     final outcome = _canvas._forward(event, NvInteractionEvent.pointerDown, button);
     _keep(event.pointer, outcome);

@@ -189,6 +189,19 @@ public final class NvCheckboxOverlayComponent: NvSwiftUIOverlayComponent, Sendab
 
     public var paintsOwnChrome: Bool { true }
 
+    public var hasLeafMeasurer: Bool { true }
+
+    public func measureLeaf(_ input: NvLeafMeasureInput, textMeasurer: NvLeafTextMeasurer) -> CGSize? {
+        _ = textMeasurer
+        if input.hasVisualChildren { return nil }
+        #if os(macOS)
+        let sz = CGFloat(NvCheckboxPolicy.checkboxBoxSizePx)
+        #else
+        let sz = max(CGFloat(NvCheckboxPolicy.checkboxBoxSizePx), 24)
+        #endif
+        return input.measureFixedBox(width: sz, height: sz)
+    }
+
     public func makeDescriptor(
         tables: NvRuntimeTables,
         table: TableReader,

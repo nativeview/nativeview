@@ -169,6 +169,54 @@ public final class NvSegmentedControlOverlayComponent: NvSwiftUIOverlayComponent
 
     public var paintsOwnChrome: Bool { true }
 
+    public var hasLeafMeasurer: Bool { true }
+
+    public var ownsNativePointer: Bool { true }
+
+    public func ownsNativePointer(tables: NvRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int) -> Bool {
+        mountsNativeOverlays && !tables.hasVisualChildren(nodeIndex) && !tables.isSubtreeDisabled(nodeIndex)
+            && table.bool(rowIndex, NvSegmentedControlTables.SegmentedControl.disabled) != true
+    }
+
+    private static let probeLock = NSLock()
+    private nonisolated(unsafe) static var cachedNativeHeight: CGFloat?
+
+    private static func resolveNativeHeight() -> CGFloat {
+        probeLock.lock()
+        if let cached = cachedNativeHeight { probeLock.unlock(); return cached }
+        probeLock.unlock()
+        let policyH = CGFloat(NvSegmentedControlPolicy.segmentedControlDefaultHeightPx)
+        guard Thread.isMainThread else { return policyH }
+        let measured: CGFloat = MainActor.assumeIsolated {
+            #if os(macOS)
+            let probe = NSSegmentedControl(frame: .zero)
+            probe.segmentCount = 2
+            probe.setLabel("Item", forSegment: 0)
+            probe.setLabel("Item", forSegment: 1)
+            let h = probe.fittingSize.height
+            return h > 0 ? max(policyH, ceil(h)) : policyH
+            #elseif os(iOS) || os(tvOS) || os(visionOS)
+            let probe = UISegmentedControl(items: ["Item", "Item"])
+            let h = probe.sizeThatFits(.zero).height
+            return h > 0 ? max(policyH, ceil(h)) : policyH
+            #else
+            return policyH
+            #endif
+        }
+        probeLock.lock(); cachedNativeHeight = measured; probeLock.unlock()
+        return measured
+    }
+
+    public func measureLeaf(_ input: NvLeafMeasureInput, textMeasurer: NvLeafTextMeasurer) -> CGSize? {
+        _ = textMeasurer
+        if input.hasVisualChildren { return nil }
+        let minSegW = CGFloat(NvSegmentedControlPolicy.segmentedControlMinSegmentWidthPx)
+        let inset = CGFloat(NvSegmentedControlPolicy.segmentedControlInnerInsetPx)
+        let defaultW = minSegW * 2 + inset * 2
+        let minW = minSegW + inset * 2
+        return input.measureClampedBox(defaultWidth: defaultW, defaultHeight: Self.resolveNativeHeight(), minWidth: minW)
+    }
+
     public func makeDescriptor(
         tables: NvRuntimeTables,
         table: TableReader,

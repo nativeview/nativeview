@@ -11,6 +11,14 @@ nativeview_abi::nv_policy! {
             lang: PolicyLang::C,
             path: "packages/modules/progress/",
         },
+        PolicyConsumer {
+            lang: PolicyLang::Swift,
+            path: "packages/modules/progress/apple/Sources/NativeViewProgressApple/",
+        },
+        PolicyConsumer {
+            lang: PolicyLang::Dart,
+            path: "packages/modules/progress/dart/lib/",
+        },
     ];
     /// Default standalone linear progress bar width in logical px.
     pub const PROGRESS_DEFAULT_WIDTH_PX: u16 = 120;

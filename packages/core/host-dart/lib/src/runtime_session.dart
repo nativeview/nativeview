@@ -12,9 +12,11 @@ import 'dart:typed_data';
 import 'event_batch.dart';
 import 'generated/nv_abi_const.generated.dart';
 import 'generated/nv_abi_ffi.generated.dart';
-import 'generated/nv_runtime_abi.generated.dart';
+import 'generated/nv_runtime_abi.generated.dart' hide NvLeafMeasureInput;
+import 'generated/nv_runtime_abi.generated.dart' as abi show NvLeafMeasureInput;
 import 'hybrid_ffi.dart' show HybridArena, checkedNativeBytes, nvSurfaceToken;
 import 'key64.dart';
+import 'leaf_measure.dart';
 import 'native_heap.dart';
 import 'runtime_api.dart';
 import 'scene_reader.dart';
@@ -25,6 +27,7 @@ import 'value_tree.dart' show NvValueTree;
 export 'scene_view_ffi.dart' show readScene;
 
 part 'ingress.dart';
+part 'leaf_measurer_ffi.dart';
 
 final class RuntimeSession {
   /// Creates a surface; throws [RuntimeException] when `create` returns NULL.
@@ -61,6 +64,8 @@ final class RuntimeSession {
   NvRuntimeHandle _handle;
   ffi.NativeCallable<NvRuntimeWakeNative>? _wake;
   ffi.NativeCallable<NvRuntimeIntrinsicSizeInvalidatedNative>? _intrinsicSize;
+  final Map<Key64, ffi.NativeCallable<NvRuntimeMeasureLeafNative>> _leafMeasurers =
+      <Key64, ffi.NativeCallable<NvRuntimeMeasureLeafNative>>{};
   ffi.DynamicLibrary? _appLibrary;
 
   // One zeroed scratch block holds every fixed-size out-parameter / argument record (8-byte
@@ -79,7 +84,9 @@ final class RuntimeSession {
   static final int _atGesture = _atU64 + 8;
   static final int _atF32 = _atGesture + _align8(ffi.sizeOf<NvGestureSettings>());
   static final int _atU32 = _atF32 + 8;
-  static final int _scratchBytes = _atU32 + 8;
+  static final int _atLeafTextSlice = _atU32 + 8;
+  static final int _atLeafTextOut = _atLeafTextSlice + _align8(ffi.sizeOf<NvStrSlice>());
+  static final int _scratchBytes = _atLeafTextOut + 8;
 
   final ffi.Pointer<ffi.Uint8> _scratch = NativeHeap.zeroed<ffi.Uint8>(_scratchBytes);
   late final ffi.Pointer<NvSceneView> _view = _scratch.cast();
@@ -96,8 +103,11 @@ final class RuntimeSession {
   late final ffi.Pointer<NvGestureSettings> _gesture = (_scratch + _atGesture).cast();
   late final ffi.Pointer<ffi.Float> _outF32 = (_scratch + _atF32).cast();
   late final ffi.Pointer<ffi.Uint32> _outU32 = (_scratch + _atU32).cast();
+  late final ffi.Pointer<NvStrSlice> _leafTextSlice = (_scratch + _atLeafTextSlice).cast();
+  late final ffi.Pointer<ffi.Float> _leafTextOut = (_scratch + _atLeafTextOut).cast();
   final NativeBlock _bytes = NativeBlock();
   final NativeBlock _events = NativeBlock();
+  final NativeBlock _leafTextBuf = NativeBlock();
   bool _inScene = false;
 
   /// Validated reader of the last acquired view and the view bytes it was built from: an
@@ -611,6 +621,7 @@ final class RuntimeSession {
     if (_intrinsicSize != null) {
       api.setIntrinsicSizeInvalidatedCallback(_handle, ffi.nullptr, ffi.nullptr);
     }
+    clearAllLeafMeasurers();
     api.setHostCallbacks(_handle, ffi.nullptr);
     api.destroy(_handle);
     _handle = ffi.nullptr;
@@ -622,5 +633,6 @@ final class RuntimeSession {
     NativeHeap.free(_scratch);
     _bytes.free();
     _events.free();
+    _leafTextBuf.free();
   }
 }

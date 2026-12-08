@@ -118,6 +118,20 @@ final class NvSelectFlutterOverlay extends NvTableOverlay<NvSelectOverlaySnapsho
   bool get ownsBoxChrome => true;
 
   @override
+  bool get hasLeafMeasurer => true;
+
+  @override
+  Size? measureLeaf(NvLeafMeasureInput input, NvLeafTextMeasurer textMeasurer) {
+    if (input.hasVisualChildren) return null;
+    final sz = input.measureClampedBox(
+      NvSelectPolicy.selectDefaultWidthPx.toDouble(),
+      NvSelectPolicy.selectDefaultHeightPx.toDouble(),
+      minWidth: NvSelectPolicy.selectMinWidthPx.toDouble(),
+    );
+    return sz == null ? null : Size(sz.width, sz.height);
+  }
+
+  @override
   NvSelectOverlaySnapshot? capture(
     NvSceneTree tree,
     TableReader table,

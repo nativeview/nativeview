@@ -9,6 +9,8 @@
 /// `payload[0]`.
 library;
 
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_slider_dart/nativeview_slider_dart.dart';
@@ -107,6 +109,46 @@ final class NvSliderFlutterOverlay extends NvTableOverlay<NvSliderOverlaySnapsho
 
   @override
   bool get ownsBoxChrome => true;
+
+  @override
+  bool get hasLeafMeasurer => true;
+
+  @override
+  bool ownsNativePointer(NvSliderOverlaySnapshot snapshot) =>
+      snapshot.visible && !snapshot.disabled && !snapshot.pointerEventsNone;
+
+  @override
+  Size? measureLeaf(NvLeafMeasureInput input, NvLeafTextMeasurer textMeasurer) {
+    if (input.hasVisualChildren) return null;
+    final vertical = input.rowBits(SliderTable.vertical) != 0;
+    final insetX = NvLeafMeasureInput.clampNonNeg(input.paddingX) + NvLeafMeasureInput.clampNonNeg(input.borderWidth) * 2.0;
+    final insetY = NvLeafMeasureInput.clampNonNeg(input.paddingY) + NvLeafMeasureInput.clampNonNeg(input.borderWidth) * 2.0;
+    final thickness = NvSliderPolicy.sliderThicknessPx.toDouble();
+    final defLen = NvSliderPolicy.sliderDefaultLengthPx.toDouble();
+    final cw = math.max(0.0, (vertical ? thickness : defLen) - insetX);
+    final ch = math.max(0.0, (vertical ? defLen : thickness) - insetY);
+    final thumbW = math.max(0.0, NvSliderPolicy.sliderThumbDiameterPx.toDouble() - insetX);
+    final thumbH = math.max(0.0, NvSliderPolicy.sliderThumbDiameterPx.toDouble() - insetY);
+    var iw = cw;
+    var ih = ch;
+    if (!vertical) {
+      if (input.availWidthKind == nvAvailSpaceDefinite) {
+        iw = math.min(cw, NvLeafMeasureInput.clampNonNeg(input.availWidth));
+      } else if (input.availWidthKind == nvAvailSpaceMinContent) {
+        iw = thumbW;
+      }
+    } else {
+      if (input.availHeightKind == nvAvailSpaceDefinite) {
+        ih = math.min(ch, NvLeafMeasureInput.clampNonNeg(input.availHeight));
+      } else if (input.availHeightKind == nvAvailSpaceMinContent) {
+        ih = thumbH;
+      }
+    }
+    return Size(
+      NvLeafMeasureInput.hasKnown(input.knownWidth) ? NvLeafMeasureInput.clampNonNeg(input.knownWidth) : iw,
+      NvLeafMeasureInput.hasKnown(input.knownHeight) ? NvLeafMeasureInput.clampNonNeg(input.knownHeight) : ih,
+    );
+  }
 
   @override
   NvSliderOverlaySnapshot? capture(

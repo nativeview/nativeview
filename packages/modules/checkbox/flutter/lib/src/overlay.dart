@@ -82,6 +82,17 @@ final class NvCheckboxFlutterOverlay extends NvTableOverlay<NvCheckboxOverlaySna
   bool get ownsBoxChrome => true;
 
   @override
+  bool get hasLeafMeasurer => true;
+
+  @override
+  Size? measureLeaf(NvLeafMeasureInput input, NvLeafTextMeasurer textMeasurer) {
+    if (input.hasVisualChildren) return null;
+    final side = NvCheckboxPolicy.checkboxBoxSizePx.toDouble();
+    final sz = input.measureFixedBox(side, side);
+    return sz == null ? null : Size(sz.width, sz.height);
+  }
+
+  @override
   NvCheckboxOverlaySnapshot? capture(
     NvSceneTree tree,
     TableReader table,
@@ -153,18 +164,26 @@ final class NvCheckboxFlutterOverlay extends NvTableOverlay<NvCheckboxOverlaySna
         child: Center(
           child: FittedBox(
             fit: BoxFit.scaleDown,
-            child: Checkbox(
-              tristate: true,
-              value: triValue,
-              onChanged: onChanged,
-              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              visualDensity: VisualDensity.standard,
-              checkColor: checkColor,
-              fillColor: WidgetStateProperty.resolveWith<Color>(
-                (states) => st.isActive ? accentColor : uncheckedFillColor,
+            child: SizedBox(
+              width: Checkbox.width,
+              height: Checkbox.width,
+              child: OverflowBox(
+                maxWidth: 48.0,
+                maxHeight: 48.0,
+                child: Checkbox(
+                  tristate: true,
+                  value: triValue,
+                  onChanged: onChanged,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  visualDensity: VisualDensity.standard,
+                  checkColor: checkColor,
+                  fillColor: WidgetStateProperty.resolveWith<Color>(
+                    (states) => st.isActive ? accentColor : uncheckedFillColor,
+                  ),
+                  side: BorderSide(color: borderColor, width: st.borderWidth),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(st.radius)),
+                ),
               ),
-              side: BorderSide(color: borderColor, width: st.borderWidth),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(st.radius)),
             ),
           ),
         ),

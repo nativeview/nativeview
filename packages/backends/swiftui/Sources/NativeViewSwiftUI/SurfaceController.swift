@@ -71,6 +71,8 @@ public final class NvSurfaceController: ObservableObject {
     private var tickTimer: DispatchSourceTimer?
     private var memoryPressureObserver: NvMemoryPressureObserver?
     private var reduceMotionObserver: NSObjectProtocol?
+    private var leafMeasurerObserverId: UInt64 = 0
+    private var registeredLeafMeasurers: [Key64: ObjectIdentifier] = [:]
     internal var onTickSchedule: ((_ demand: UInt32, _ delayMs: UInt32) -> Void)?
     private let intrinsicLock = NSLock()
     private var intrinsicInvalidationScheduled = false
@@ -129,6 +131,17 @@ public final class NvSurfaceController: ObservableObject {
         }
         #endif
         memoryPressureObserver = NvMemoryPressureObserver { level in _ = weakSelf.value?.notifyMemoryPressure(level) }
+        syncLeafMeasurers()
+        leafMeasurerObserverId = components.addObserver {
+            if Thread.isMainThread {
+                weakSelf.value?.syncLeafMeasurers()
+            } else {
+                DispatchQueue.main.async {
+                    weakSelf.value?.syncLeafMeasurers()
+                    weakSelf.value?.schedulePump()
+                }
+            }
+        }
         if getInterface == nil, let dylibPath, !dylibPath.isEmpty {
             try load(dylibPath: dylibPath)
         } else if let resolved = NvInterfaceResolver.resolve(
@@ -147,11 +160,36 @@ public final class NvSurfaceController: ObservableObject {
             #endif
         }
         memoryPressureObserver?.stop()
+        if leafMeasurerObserverId != 0 { store.components.removeObserver(leafMeasurerObserverId) }
         scrollPaging.reset()
         cancelTickTimer()
         // Explicitly unregister and drain runtime callbacks before `session` tears down.
         _ = try? session.setIntrinsicSizeInvalidatedHandler(nil)
         _ = try? session.setWakeHandler(nil)
+        session.clearAllLeafMeasurers()
+    }
+
+    /// Synchronizes host intrinsic leaf measurers from `store.components` onto `session`.
+    public func syncLeafMeasurers() {
+        let overlays = store.components.overlayComponentsSnapshot()
+        var desired: [Key64: any NvSwiftUIOverlayComponent] = [:]
+        for overlay in overlays where overlay.hasLeafMeasurer {
+            desired[overlay.tableKey] = overlay
+        }
+        for key in Array(registeredLeafMeasurers.keys) where desired[key] == nil {
+            if (try? session.clearLeafMeasurer(tableKey: key)) != nil {
+                registeredLeafMeasurers.removeValue(forKey: key)
+            }
+        }
+        for (key, overlay) in desired {
+            let oid = ObjectIdentifier(overlay)
+            guard registeredLeafMeasurers[key] != oid else { continue }
+            if (try? session.setLeafMeasurer(tableKey: key) { input, textMeasurer in
+                overlay.measureLeaf(input, textMeasurer: textMeasurer)
+            }) != nil {
+                registeredLeafMeasurers[key] = oid
+            }
+        }
     }
 
     /// Forwards live OS `prefers-reduced-motion` (`true` = reduce) into the runtime session.

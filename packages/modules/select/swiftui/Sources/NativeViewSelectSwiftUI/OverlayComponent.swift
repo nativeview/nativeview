@@ -185,6 +185,23 @@ public final class NvSelectOverlayComponent: NvSwiftUIOverlayComponent, Sendable
 
     public var paintsOwnChrome: Bool { true }
 
+    public var hasLeafMeasurer: Bool { true }
+
+    public func measureLeaf(_ input: NvLeafMeasureInput, textMeasurer: NvLeafTextMeasurer) -> CGSize? {
+        _ = textMeasurer
+        if input.hasVisualChildren { return nil }
+        #if os(macOS)
+        let h = CGFloat(NvSelectPolicy.selectDefaultHeightPx)
+        #else
+        let h = max(CGFloat(NvSelectPolicy.selectDefaultHeightPx), 38)
+        #endif
+        return input.measureClampedBox(
+            defaultWidth: CGFloat(NvSelectPolicy.selectDefaultWidthPx),
+            defaultHeight: h,
+            minWidth: CGFloat(NvSelectPolicy.selectMinWidthPx)
+        )
+    }
+
     public func makeDescriptor(
         tables: NvRuntimeTables,
         table: TableReader,

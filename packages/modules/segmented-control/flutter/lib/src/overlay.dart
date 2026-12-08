@@ -121,6 +121,26 @@ final class NvSegmentedControlFlutterOverlay
   bool get ownsBoxChrome => true;
 
   @override
+  bool get hasLeafMeasurer => true;
+
+  @override
+  bool ownsNativePointer(NvSegmentedControlOverlaySnapshot snapshot) =>
+      snapshot.visible && !snapshot.disabled && !snapshot.pointerEventsNone;
+
+  @override
+  Size? measureLeaf(NvLeafMeasureInput input, NvLeafTextMeasurer textMeasurer) {
+    if (input.hasVisualChildren) return null;
+    final minSegW = NvSegmentedControlPolicy.segmentedControlMinSegmentWidthPx.toDouble();
+    final inset = NvSegmentedControlPolicy.segmentedControlInnerInsetPx.toDouble();
+    final sz = input.measureClampedBox(
+      minSegW * 2.0 + inset * 2.0,
+      NvSegmentedControlPolicy.segmentedControlDefaultHeightPx.toDouble(),
+      minWidth: minSegW + inset * 2.0,
+    );
+    return sz == null ? null : Size(sz.width, sz.height);
+  }
+
+  @override
   NvSegmentedControlOverlaySnapshot? capture(
     NvSceneTree tree,
     TableReader table,

@@ -115,6 +115,16 @@ public protocol NvSwiftUIOverlayComponent: AnyObject, Sendable {
     var rendersChildrenInOverlay: Bool { get }
     /// Whether this overlay owns its `Visual` background and border chrome (skipping canvas bg/border in mounted and fallback paths).
     var paintsOwnChrome: Bool { get }
+    /// Whether this overlay provides a host-side intrinsic leaf measurer (`NvRuntimeApi.set_leaf_measurer`).
+    var hasLeafMeasurer: Bool { get }
+    /// Measures intrinsic content-box dimensions for a standalone leaf node during runtime layout;
+    /// return `nil` to defer (always return `nil` when `input.hasVisualChildren` is `true`).
+    func measureLeaf(_ input: NvLeafMeasureInput, textMeasurer: NvLeafTextMeasurer) -> CGSize?
+    /// Whether this overlay's native control owns pointer down/drag gestures directly (suppressing
+    /// fallback raw `pointerDown` dispatch so native controls never race Skia fallback handlers).
+    var ownsNativePointer: Bool { get }
+    /// Per-node check whether `nodeIndex` currently owns native pointer handling.
+    func ownsNativePointer(tables: NvRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int) -> Bool
     func makeDescriptor(
         tables: NvRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int,
         nodeId: NodeId, borderBox: CGRect, visibleClip: CGRect?, opacity: Double
@@ -137,6 +147,12 @@ public extension NvSwiftUIOverlayComponent {
     var mountsNativeOverlays: Bool { true }
     var rendersChildrenInOverlay: Bool { false }
     var paintsOwnChrome: Bool { false }
+    var hasLeafMeasurer: Bool { false }
+    func measureLeaf(_ input: NvLeafMeasureInput, textMeasurer: NvLeafTextMeasurer) -> CGSize? { nil }
+    var ownsNativePointer: Bool { false }
+    func ownsNativePointer(tables: NvRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int) -> Bool {
+        ownsNativePointer && mountsNativeOverlays && !tables.hasVisualChildren(nodeIndex) && !tables.isSubtreeDisabled(nodeIndex)
+    }
     func paintFallback(_ paintContext: NvSwiftUIPaintContext, into context: inout GraphicsContext) {}
     func onMemoryPressure(_ level: NvMemoryPressureLevel) {}
     func accessibilityInfo(tables: NvRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int) -> NvOverlayAccessibilityInfo? { nil }
@@ -287,6 +303,11 @@ public final class NvSwiftUIComponentRegistry: @unchecked Sendable {
     public func overlayComponent(for tableKey: Key64) -> (any NvSwiftUIOverlayComponent)? {
         lock.lock(); defer { lock.unlock() }
         return overlayEntries.first { $0.tableKey == tableKey }
+    }
+
+    public func overlayComponentsSnapshot() -> [any NvSwiftUIOverlayComponent] {
+        lock.lock(); defer { lock.unlock() }
+        return overlayEntries
     }
 
     public func unregister(tableKey: Key64) {

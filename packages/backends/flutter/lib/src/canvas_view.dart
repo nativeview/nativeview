@@ -62,6 +62,7 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (widget.overlays != null) widget.controller.syncOverlayLeafMeasurers(widget.overlays);
     _syncOverlayListener(null);
     widget.controller.focusedNode.addListener(_onFocusedNodeChanged);
     _captureOverlays();
@@ -100,6 +101,9 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
     if (!identical(oldWidget.controller, widget.controller)) {
       oldWidget.controller.focusedNode.removeListener(_onFocusedNodeChanged);
       widget.controller.focusedNode.addListener(_onFocusedNodeChanged);
+      if (widget.overlays != null) widget.controller.syncOverlayLeafMeasurers(widget.overlays);
+    } else if (widget.overlays != null || oldWidget.overlays != null) {
+      widget.controller.syncOverlayLeafMeasurers(widget.overlays);
     }
     _syncOverlayListener(oldWidget.controller);
     _captureOverlays();
@@ -108,8 +112,9 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
   void _onFocusedNodeChanged() {
     if (!mounted || !_hasOverlays || !_focus.hasFocus || _focus.hasPrimaryFocus) return;
     final target = widget.controller.focusedNodeId;
-    final inOverlay = target != 0 && _captured.entries.any((e) => e.snapshot.nodeId == target);
-    if (!inOverlay) _focus.requestFocus();
+    final inFocusOverlay = target != 0 &&
+        _captured.entries.any((e) => e.snapshot.nodeId == target && e.overlay.ownsKeyboardFocus);
+    if (!inFocusOverlay) _focus.requestFocus();
   }
 
   void _syncOverlayListener(NvCanvasController? previous) {
@@ -198,6 +203,7 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
       layerPainters: widget.layerPainters,
       suppressedOverlayNodes: _captured.suppressedNodeIds.isEmpty ? null : _captured.suppressedNodeIds,
       chromeOwnedOverlayNodes: _captured.chromeOwnedNodeIds.isEmpty ? null : _captured.chromeOwnedNodeIds,
+      nativePointerOverlayNodes: _captured.nativePointerNodeIds.isEmpty ? null : _captured.nativePointerNodeIds,
       focusNode: _focus,
     );
     if (!_hasOverlays) return surface;
@@ -216,6 +222,25 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
     final snap = entry.snapshot;
     final key = ValueKey<(Key64, int, int)>((entry.overlay.tableKey, epoch, snap.nodeId));
     var built = entry.overlay.buildErased(context, c, snap);
+    final ownsPointer = entry.overlay.ownsNativePointerErased(snap);
+    final syncFocusOnPress = !entry.overlay.ownsKeyboardFocus;
+    if (ownsPointer || syncFocusOnPress) {
+      built = Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: (e) {
+          final primary = (e.buttons & kSecondaryButton) == 0 && (e.buttons & kMiddleMouseButton) == 0;
+          if (!primary) return;
+          final surfacePt = snap.rect.topLeft + e.localPosition;
+          if (ownsPointer) {
+            c.lightDismissOnOverlayPress(surfacePt, timestampUs: e.timeStamp.inMicroseconds);
+          }
+          if (syncFocusOnPress && c.focusOverlayOnPress(surfacePt)) {
+            _focus.requestFocus();
+          }
+        },
+        child: built,
+      );
+    }
     if (snap.transform case final m?) {
       final rx = snap.rect.left, ry = snap.rect.top;
       final localM = (a: m.a, b: m.b, c: m.c, d: m.d, tx: m.a * rx + m.c * ry + m.tx - rx, ty: m.b * rx + m.d * ry + m.ty - ry);
@@ -261,53 +286,13 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
   }
 }
 
-class _NvCanvasSurface extends LeafRenderObjectWidget {
-  const _NvCanvasSurface({super.key, required this.controller, this.backgroundColor, this.painter, this.tablePainters, this.layerPainters, this.suppressedOverlayNodes, this.chromeOwnedOverlayNodes, required this.focusNode});
-
-  final NvCanvasController controller;
-  final Color? backgroundColor;
-  final NvScenePainter? painter;
-  final List<NvTablePainter>? tablePainters;
-  final List<NvTableLayerPainter>? layerPainters;
-  final Set<int>? suppressedOverlayNodes, chromeOwnedOverlayNodes;
-  final FocusNode focusNode;
-
-  /// The device touch slop Flutter reports, else the shared policy default.
-  static double _touchSlop(BuildContext context) =>
-      MediaQuery.maybeGestureSettingsOf(context)?.touchSlop ?? NvGesturePolicy.touchSlopDp.toDouble();
-
-  @override
-  RenderNvCanvas createRenderObject(BuildContext context) {
-    controller.setReducedMotion(MediaQuery.maybeDisableAnimationsOf(context) ?? false);
-    return RenderNvCanvas(
-      controller: controller, devicePixelRatio: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1,
-      touchSlop: _touchSlop(context), backgroundColor: backgroundColor, painter: painter,
-      tablePainters: tablePainters, layerPainters: layerPainters,
-      suppressedOverlayNodes: suppressedOverlayNodes, chromeOwnedOverlayNodes: chromeOwnedOverlayNodes, focusNode: focusNode,
-    );
-  }
-
-  @override
-  void updateRenderObject(BuildContext context, RenderNvCanvas renderObject) {
-    controller.setReducedMotion(MediaQuery.maybeDisableAnimationsOf(context) ?? false);
-    renderObject
-      ..controller = controller
-      ..devicePixelRatio = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1
-      ..touchSlop = _touchSlop(context)
-      ..backgroundColor = backgroundColor
-      ..suppressedOverlayNodes = suppressedOverlayNodes
-      ..chromeOwnedOverlayNodes = chromeOwnedOverlayNodes
-      ..configurePainter(painter: painter, tablePainters: tablePainters, layerPainters: layerPainters)
-      ..focusNode = focusNode;
-  }
-}
-
 class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
-  RenderNvCanvas({required NvCanvasController controller, double devicePixelRatio = 1, double? touchSlop, Color? backgroundColor, NvScenePainter? painter, List<NvTablePainter>? tablePainters, List<NvTableLayerPainter>? layerPainters, Set<int>? suppressedOverlayNodes, Set<int>? chromeOwnedOverlayNodes, this.focusNode})
+  RenderNvCanvas({required NvCanvasController controller, double devicePixelRatio = 1, double? touchSlop, Color? backgroundColor, NvScenePainter? painter, List<NvTablePainter>? tablePainters, List<NvTableLayerPainter>? layerPainters, Set<int>? suppressedOverlayNodes, Set<int>? chromeOwnedOverlayNodes, Set<int>? nativePointerOverlayNodes, this.focusNode})
       : assert(painter == null || (tablePainters == null && layerPainters == null), 'Pass either painter or tablePainters/layerPainters, not both.'),
         _controller = controller, _dpr = devicePixelRatio, _background = backgroundColor,
         _touchSlop = touchSlop ?? NvGesturePolicy.touchSlopDp.toDouble(),
         _suppressedOverlayNodes = suppressedOverlayNodes, _chromeOwnedOverlayNodes = chromeOwnedOverlayNodes,
+        _nativePointerOverlayNodes = nativePointerOverlayNodes,
         _painter = painter ?? NvScenePainter(tablePainters: tablePainters, layerPainters: layerPainters),
         _ownsPainter = painter == null;
 
@@ -330,7 +315,7 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
   }
   double _dpr;
   Color? _background;
-  Set<int>? _suppressedOverlayNodes, _chromeOwnedOverlayNodes;
+  Set<int>? _suppressedOverlayNodes, _chromeOwnedOverlayNodes, _nativePointerOverlayNodes;
 
   /// Takes keyboard focus on every pointer down so `Escape` reaches the canvas.
   FocusNode? focusNode;
@@ -441,6 +426,7 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
     markNeedsSemanticsUpdate();
   }
   set chromeOwnedOverlayNodes(Set<int>? value) { if (!sameIntSet(_chromeOwnedOverlayNodes, value)) { _chromeOwnedOverlayNodes = value; markNeedsPaint(); } }
+  set nativePointerOverlayNodes(Set<int>? value) { _nativePointerOverlayNodes = value; }
 
   @override
   void attach(PipelineOwner owner) {

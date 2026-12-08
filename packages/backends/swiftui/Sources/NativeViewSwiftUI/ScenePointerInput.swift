@@ -21,6 +21,8 @@ final class NvScenePointerForwarder {
     private weak var controller: NvSurfaceController?
     /// Contacts the core has seen go down: platform contact key -> W3C pointer id and device.
     private var active: [AnyHashable: (id: UInt32, kind: Kind)] = [:]
+    /// Contacts yielded to a native overlay control (`ownsNativePointer == true`).
+    private var yielded: Set<AnyHashable> = []
     private var nextId: UInt32 = 2
     /// `true` once the core claims or consumes an active stream (stops enclosing scroll theft).
     private(set) var isClaimingStream = false
@@ -33,6 +35,10 @@ final class NvScenePointerForwarder {
     @discardableResult
     func sample(_ key: AnyHashable, kind: Kind, at p: CGPoint, ended: Bool = false, cancelled: Bool = false,
                 button: Int = 0, buttons: UInt16? = nil, pressure: CGFloat? = nil, timestampUs: UInt64? = nil) -> UInt32 {
+        if yielded.contains(key) {
+            if ended || cancelled { yielded.remove(key) }
+            return 0
+        }
         let (id, isNew): (UInt32, Bool) = {
             if let contact = active[key] { return (contact.id, false) }
             if kind == .mouse { return (1, true) }
@@ -42,6 +48,11 @@ final class NvScenePointerForwarder {
         let event: InteractionEventId
         if isNew {
             guard !ended && !cancelled else { return 0 }
+            let isPrimary = button == 0 && (kind == .mouse || active.isEmpty)
+            if controller?.shouldYieldRawPointer(at: p, isPrimary: isPrimary, timestampUs: timestampUs) == true {
+                yielded.insert(key)
+                return 0
+            }
             active[key] = (id, kind); event = .pointerDown
         } else { event = cancelled ? .pointerCancel : (ended ? .pointerUp : .pointerMove) }
         if ended || cancelled { active[key] = nil }
@@ -60,6 +71,7 @@ final class NvScenePointerForwarder {
 
     func cancelAll() {
         isClaimingStream = false
+        yielded.removeAll()
         for (_, c) in active { _ = send(.pointerCancel, at: .zero, id: c.id, kind: c.kind, button: 0, buttons: 0, pressure: nil, timestampUs: nil) }
         active.removeAll()
     }
@@ -82,6 +94,43 @@ final class NvScenePointerForwarder {
 }
 
 extension NvSurfaceController {
+    /// Returns `true` when raw pointer-down at `point` should yield to a mounted native control
+    /// overlay (`ownsNativePointer == true`), while preserving open modal barriers and
+    /// light-dismissing non-modal popovers on primary press.
+    internal func shouldYieldRawPointer(at point: CGPoint, isPrimary: Bool, timestampUs: UInt64? = nil) -> Bool {
+        guard let hit = try? session.hitTestPainted(point), !hit.isNull else { return false }
+        let decision: (yield: Bool, isLightDismiss: Bool, dismissIds: [NodeId])? = store.withTables { t in
+            guard let idx = t.scene.index(of: hit),
+                  let ov = t.registeredOverlayComponent(at: idx),
+                  ov.component.ownsNativePointer(tables: t, table: ov.table, rowIndex: ov.row, nodeIndex: idx)
+            else { return (false, false, []) }
+            let policy = t.scene.topLayer
+            if !policy.overlays.isEmpty {
+                var closes: [NodeId] = []
+                let press = policy.pressOutcome(
+                    x: Float(point.x), y: Float(point.y), hit: hit, tree: SceneTopLayerTree(t.scene)
+                ) { closes.append($0) }
+                if press.outcome == .blockedByModal || press.modalBarrier {
+                    return (false, false, [])
+                }
+                if press.outcome == .lightDismiss {
+                    return (true, true, isPrimary ? closes : [])
+                }
+            }
+            return (true, false, [])
+        }
+        guard let decision, decision.yield else { return false }
+        if decision.isLightDismiss, !decision.dismissIds.isEmpty {
+            let ts = timestampUs ?? NvEvent.nowUs()
+            dispatchBatch { batch in
+                for id in decision.dismissIds {
+                    batch.pushCustom(surface: surfaceId, node: id.raw, timestamp: ts, name: "close", data: EmptyCollection<UInt8>(), flags: .noBubble)
+                }
+            }
+        }
+        return true
+    }
+
     @discardableResult
     public func dispatchPointerRaw(
         _ event: InteractionEventId, x: Float, y: Float, pointerId: UInt32, button: Int = 0, buttons: UInt16 = 0,

@@ -1,3 +1,6 @@
+#if os(iOS) || os(visionOS)
+import UIKit
+#endif
 import CNvAbi
 import CoreGraphics
 import Foundation
@@ -215,6 +218,64 @@ public final class NvSliderOverlayComponent: NvSwiftUIOverlayComponent, Sendable
     }
 
     public var paintsOwnChrome: Bool { true }
+
+    public var hasLeafMeasurer: Bool { true }
+
+    public var ownsNativePointer: Bool { true }
+
+    public func ownsNativePointer(tables: NvRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int) -> Bool {
+        mountsNativeOverlays && !tables.hasVisualChildren(nodeIndex) && !tables.isSubtreeDisabled(nodeIndex)
+            && table.bool(rowIndex, NvSliderTables.Slider.disabled) != true
+    }
+
+    #if os(iOS) || os(visionOS)
+    private static let probeLock = NSLock()
+    private nonisolated(unsafe) static var cachedIosThickness: CGFloat?
+
+    private static func resolveIosThickness() -> CGFloat {
+        probeLock.lock()
+        if let cached = cachedIosThickness { probeLock.unlock(); return cached }
+        probeLock.unlock()
+        let base = CGFloat(NvSliderPolicy.sliderThicknessPx)
+        guard Thread.isMainThread else { return base }
+        let measured: CGFloat = MainActor.assumeIsolated {
+            let h = UISlider(frame: .zero).intrinsicContentSize.height
+            return h > 0 ? max(base, ceil(h)) : base
+        }
+        probeLock.lock(); cachedIosThickness = measured; probeLock.unlock()
+        return measured
+    }
+    #endif
+
+    public func measureLeaf(_ input: NvLeafMeasureInput, textMeasurer: NvLeafTextMeasurer) -> CGSize? {
+        _ = textMeasurer
+        if input.hasVisualChildren { return nil }
+        let vertical = input.rowBits(NvSliderTables.Slider.vertical) != 0
+        let insetX = NvLeafMeasureInput.clampNonNeg(input.padding_x) + NvLeafMeasureInput.clampNonNeg(input.border_width) * 2
+        let insetY = NvLeafMeasureInput.clampNonNeg(input.padding_y) + NvLeafMeasureInput.clampNonNeg(input.border_width) * 2
+        #if os(iOS) || os(visionOS)
+        let thickness = Self.resolveIosThickness()
+        #else
+        let thickness = CGFloat(NvSliderPolicy.sliderThicknessPx)
+        #endif
+        let defLen = CGFloat(NvSliderPolicy.sliderDefaultLengthPx)
+        let cw = max(0, (vertical ? thickness : defLen) - insetX)
+        let ch = max(0, (vertical ? defLen : thickness) - insetY)
+        let thumbW = max(0, CGFloat(NvSliderPolicy.sliderThumbDiameterPx) - insetX)
+        let thumbH = max(0, CGFloat(NvSliderPolicy.sliderThumbDiameterPx) - insetY)
+        var iw = cw
+        var ih = ch
+        if !vertical {
+            if UInt32(input.avail_width_kind) == nvAvailSpaceDefinite { iw = min(cw, NvLeafMeasureInput.clampNonNeg(input.avail_width)) }
+            else if UInt32(input.avail_width_kind) == nvAvailSpaceMinContent { iw = thumbW }
+        } else {
+            if UInt32(input.avail_height_kind) == nvAvailSpaceDefinite { ih = min(ch, NvLeafMeasureInput.clampNonNeg(input.avail_height)) }
+            else if UInt32(input.avail_height_kind) == nvAvailSpaceMinContent { ih = thumbH }
+        }
+        let outW = input.known_width.isFinite ? NvLeafMeasureInput.clampNonNeg(input.known_width) : iw
+        let outH = input.known_height.isFinite ? NvLeafMeasureInput.clampNonNeg(input.known_height) : ih
+        return CGSize(width: outW, height: outH)
+    }
 
     public func makeDescriptor(
         tables: NvRuntimeTables,

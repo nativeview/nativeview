@@ -15,28 +15,25 @@ import 'package:nativeview_host/ffi.dart';
 import 'canvas_focus.dart';
 import 'scene_tree.dart';
 import 'scroll_paging.dart';
+import 'table_overlay.dart';
 
-/// [NvSceneResources] over the session's `resource_payload`: valid inside [NvCanvasController.withTree].
-final class _SessionResources implements NvSceneResources {
-  _SessionResources(this.session);
-  final RuntimeSession session;
-  @override
-  final ResourceVersions versions = ResourceVersions();
-  @override
-  Uint8List? payload(int resourceId, {required Key64 expectedKind}) {
-    final entry = session.resourcePayload(resourceId);
-    return entry != null && entry.$1 == expectedKind ? entry.$2 : null;
-  }
-}
+part 'canvas_leaf_measurer.dart';
 
 /// Owns a [RuntimeSession] on the UI isolate. Runtime work happens only on scheduled frames:
 /// the runtime's wake callback, viewport changes, input, and scrolling schedule one coalesced
 /// `tick`, and a tick that publishes a new frame notifies listeners (repaint + semantics).
 class NvCanvasController extends ChangeNotifier {
   /// Wraps [session] (owned: disposed with this controller).
-  NvCanvasController(this.session, {this.defaultFontFamily, this.onEvent}) {
+  NvCanvasController(
+    this.session, {
+    this.defaultFontFamily,
+    this.onEvent,
+    Iterable<NvTableOverlay<NvOverlayNodeSnapshot>>? overlays,
+  }) {
+    _leafMeasurerState[this] = <Key64, NvTableOverlay<NvOverlayNodeSnapshot>>{};
     session.setWakeListener(scheduleTick);
     NvScrollPagingCoordinator.attach(this, _scrollPaging);
+    if (overlays != null) syncOverlayLeafMeasurers(overlays);
   }
 
   /// Creates a surface on `libnv_runtime` ([runtimeLibrary] path, else the platform default; iOS
@@ -47,9 +44,14 @@ class NvCanvasController extends ChangeNotifier {
     String appSymbol = 'nv_get_interface',
     String? defaultFontFamily,
     ValueChanged<RuntimeEvent>? onEvent,
+    Iterable<NvTableOverlay<NvOverlayNodeSnapshot>>? overlays,
   }) {
-    final controller = NvCanvasController(RuntimeSession(RuntimeApi.open(runtimeLibrary), width: 1, height: 1, scaleFactor: 1),
-        defaultFontFamily: defaultFontFamily, onEvent: onEvent);
+    final controller = NvCanvasController(
+      RuntimeSession(RuntimeApi.open(runtimeLibrary), width: 1, height: 1, scaleFactor: 1),
+      defaultFontFamily: defaultFontFamily,
+      onEvent: onEvent,
+      overlays: overlays,
+    );
     if (app != null) {
       try {
         controller.attachApp(app, symbol: appSymbol);
@@ -639,6 +641,7 @@ class NvCanvasController extends ChangeNotifier {
     _tickScheduled = false;
     _scrollPaging.reset();
     _cancelDeferredTick();
+    _leafMeasurerState[this]?.clear();
     session.dispose();
     _closeRequestTarget.dispose();
     _focusedNode.dispose();

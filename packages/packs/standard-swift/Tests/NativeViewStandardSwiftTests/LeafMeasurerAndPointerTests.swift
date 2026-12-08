@@ -1,0 +1,289 @@
+import CNvAbi
+import CoreGraphics
+import Darwin
+import Foundation
+import NativeViewButtonApple
+import NativeViewButtonSwiftUI
+import NativeViewCheckboxApple
+import NativeViewCheckboxSwiftUI
+import NativeViewColorPickerApple
+import NativeViewColorPickerSwiftUI
+import NativeViewDatePickerApple
+import NativeViewDatePickerSwiftUI
+import NativeViewHost
+import NativeViewProgressApple
+import NativeViewProgressSwiftUI
+import NativeViewSegmentedControlApple
+import NativeViewSegmentedControlSwiftUI
+import NativeViewSelectApple
+import NativeViewSelectSwiftUI
+import NativeViewSliderApple
+import NativeViewSliderSwiftUI
+import NativeViewStandardSwift
+@testable import NativeViewSwiftUI
+import NativeViewToggleApple
+import NativeViewToggleSwiftUI
+import SwiftUI
+import XCTest
+
+#if os(macOS)
+import AppKit
+#endif
+
+final class NvLeafMeasurerAndPointerTests: XCTestCase {
+    private static func findBuiltLibrary(env: String, stem: String) -> String? {
+        if let fromEnv = ProcessInfo.processInfo.environment[env], !fromEnv.isEmpty,
+           FileManager.default.fileExists(atPath: fromEnv) {
+            return fromEnv
+        }
+        var url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        for _ in 0..<8 {
+            if FileManager.default.fileExists(atPath: url.appendingPathComponent("Cargo.lock").path) {
+                let candidate = url.appendingPathComponent("target/debug/lib\(stem).dylib").path
+                return FileManager.default.fileExists(atPath: candidate) ? candidate : nil
+            }
+            url.deleteLastPathComponent()
+        }
+        return nil
+    }
+
+    func testAllNineOverlaysImplementMeasureLeafAndDeferWithVisualChildren() {
+        let overlays: [any NvSwiftUIOverlayComponent] = [
+            NvButtonOverlayComponent(),
+            NvToggleOverlayComponent(),
+            NvProgressOverlayComponent(),
+            NvCheckboxOverlayComponent(),
+            NvSliderOverlayComponent(),
+            NvSelectOverlayComponent(),
+            NvDatePickerOverlayComponent(),
+            NvSegmentedControlOverlayComponent(),
+            NvColorPickerOverlayComponent(),
+        ]
+        let textMeasurer = NvLeafTextMeasurer { text, fontSize, _, _ in
+            CGSize(width: CGFloat(text.count) * CGFloat(fontSize) * 0.6, height: CGFloat(fontSize) * 1.2)
+        }
+        var bare = NvLeafMeasureInput()
+        bare.known_width = .nan
+        bare.known_height = .nan
+        bare.avail_width_kind = UInt8(nvAvailSpaceMaxContent)
+        bare.avail_height_kind = UInt8(nvAvailSpaceMaxContent)
+        bare.font_size = 14
+        bare.font_weight = 400
+
+        var withKids = bare
+        withKids.flags = nvLeafMeasureHasVisualChildren
+
+        for ov in overlays {
+            XCTAssertTrue(ov.hasLeafMeasurer, "\(type(of: ov)) must opt into hasLeafMeasurer")
+            let measured = ov.measureLeaf(bare, textMeasurer: textMeasurer)
+            XCTAssertNotNil(measured, "\(type(of: ov)) must return non-nil intrinsic size")
+            XCTAssertGreaterThan(measured?.width ?? 0, 0, "\(type(of: ov)) width must be > 0")
+            XCTAssertGreaterThan(measured?.height ?? 0, 0, "\(type(of: ov)) height must be > 0")
+            XCTAssertNil(ov.measureLeaf(withKids, textMeasurer: textMeasurer),
+                         "\(type(of: ov)) must return nil when hasVisualChildren is set")
+        }
+
+        XCTAssertTrue(NvColorPickerOverlayComponent().ownsNativePointer)
+        XCTAssertTrue(NvSegmentedControlOverlayComponent().ownsNativePointer)
+        XCTAssertTrue(NvSliderOverlayComponent().ownsNativePointer)
+        XCTAssertFalse(NvButtonOverlayComponent().ownsNativePointer)
+        XCTAssertFalse(NvToggleOverlayComponent().ownsNativePointer)
+        XCTAssertFalse(NvProgressOverlayComponent().ownsNativePointer)
+        XCTAssertFalse(NvCheckboxOverlayComponent().ownsNativePointer)
+        XCTAssertFalse(NvSelectOverlayComponent().ownsNativePointer)
+        XCTAssertFalse(NvDatePickerOverlayComponent().ownsNativePointer)
+    }
+
+    #if os(macOS)
+    @MainActor
+    func testLiveKitchenSinkFormsAllNineControlsSizedAndNativePointerYields() throws {
+        guard let rtPath = Self.findBuiltLibrary(env: "NV_RUNTIME_LIB", stem: "nv_runtime"),
+              let ksPath = Self.findBuiltLibrary(env: "NV_KITCHEN_SINK_LIB", stem: "nativeview_example_kitchen_sink")
+        else {
+            throw XCTSkip("libnv_runtime.dylib / libnativeview_example_kitchen_sink.dylib not built")
+        }
+        guard let lib = dlopen(rtPath, RTLD_NOW | RTLD_LOCAL),
+              let sym = dlsym(lib, "nv_runtime_get_interface")
+        else {
+            XCTFail("Failed to load libnv_runtime at \(rtPath)")
+            return
+        }
+        typealias GetIface = @convention(c) (UInt32) -> UnsafePointer<NvRuntimeApi>?
+        let api = try XCTUnwrap(unsafeBitCast(sym, to: GetIface.self)(NV_RUNTIME_ABI_VERSION))
+
+        let registry = NvStandardComponents.makeRegistry()
+        let controller = try NvSurfaceController(
+            dylibPath: ksPath,
+            runtimeApi: api,
+            components: registry
+        )
+        let viewport = CGSize(width: 960, height: 1400)
+        controller.resize(viewport, scale: 2.0)
+
+        // Navigate Kitchen Sink to Forms tab.
+        let formsNodeId: NodeId? = controller.store.withTables { t -> NodeId? in
+            for i in 1..<t.scene.nodeCapacity {
+                guard t.scene.isLive(i), let txt = t.text(i), txt == "Forms" else { continue }
+                return t.scene.nodeId(at: i)
+            }
+            return nil
+        } ?? nil
+        let formsNode = try XCTUnwrap(formsNodeId, "Kitchen Sink Forms nav item must be present")
+        controller.dispatchEvent(NvEvent(
+            surfaceId: controller.surfaceId,
+            nodeId: formsNode.raw,
+            timestampUs: NvEvent.nowUs(),
+            kind: .press,
+            payload: .point(x: 40, y: 40)
+        ))
+        controller.pump()
+
+        // Verify ALL 9 native controls received real non-zero layout frames via `set_leaf_measurer`.
+        let expectedTables: [(name: String, key: Key64)] = [
+            ("nv.button", NvButtonTables.Button.key),
+            ("nv.toggle", NvToggleTables.Toggle.key),
+            ("nv.progress", NvProgressTables.Progress.key),
+            ("nv.checkbox", NvCheckboxTables.Checkbox.key),
+            ("nv.slider", NvSliderTables.Slider.key),
+            ("nv.select", NvSelectTables.Select.key),
+            ("nv.date_picker", NvDatePickerTables.DatePicker.key),
+            ("nv.segmented_control", NvSegmentedControlTables.SegmentedControl.key),
+            ("nv.color_picker", NvColorPickerTables.ColorPicker.key),
+        ]
+        var measuredSizes: [String: [CGSize]] = [:]
+        controller.store.withTables { t in
+            for (name, key) in expectedTables {
+                guard let tbl = t.scene.table(key: key) else { continue }
+                var sizes: [CGSize] = []
+                for r in 0..<tbl.rowCount {
+                    guard let owner = tbl.owner(r),
+                          let idx = t.scene.index(of: NodeId(raw: owner)),
+                          !t.hasVisualChildren(idx)
+                    else { continue }
+                    let rect = t.rect(idx)
+                    sizes.append(rect.size)
+                }
+                measuredSizes[name] = sizes
+            }
+        }
+        for (name, _) in expectedTables {
+            let sizes = measuredSizes[name] ?? []
+            XCTAssertFalse(sizes.isEmpty, "Kitchen Sink Forms must mount standalone \(name)")
+            for sz in sizes {
+                XCTAssertGreaterThan(sz.width, 0, "\(name) must have non-zero width via set_leaf_measurer")
+                XCTAssertGreaterThan(sz.height, 0, "\(name) must have non-zero height via set_leaf_measurer")
+            }
+        }
+
+        // First test Slider yield near the top of Forms (before scrolling down).
+        func scrollNodeIntoViewport(tableKey: Key64, targetTop: CGFloat = 240) {
+            let found: (scroller: NodeId, layoutY: CGFloat)? = controller.store.withTables { t -> (NodeId, CGFloat)? in
+                var scrollId: NodeId?
+                var bestOverflow: CGFloat = 50
+                for i in 1..<t.scene.nodeCapacity {
+                    guard t.scene.isLive(i), t.isScroll(i), !t.isDisplayNone(i) else { continue }
+                    let overflow = t.scrollContentSize(i).height - t.rect(i).height
+                    if overflow > bestOverflow, let id = t.scene.nodeId(at: i) {
+                        bestOverflow = overflow
+                        scrollId = id
+                    }
+                }
+                guard let scroller = scrollId, let tbl = t.scene.table(key: tableKey) else { return nil }
+                for r in 0..<tbl.rowCount {
+                    guard let owner = tbl.owner(r),
+                          let idx = t.scene.index(of: NodeId(raw: owner)),
+                          !t.hasVisualChildren(idx)
+                    else { continue }
+                    return (scroller, t.rect(idx).minY)
+                }
+                return nil
+            } ?? nil
+            guard let (scroller, layoutY) = found else { return }
+            let curScrollY = controller.store.scrollOffset(for: scroller).y
+            let screenY = layoutY - curScrollY
+            if screenY < 40 || screenY > viewport.height - 80 {
+                _ = controller.store.scroll(scroller, by: CGVector(dx: 0, dy: screenY - targetTop))
+                _ = try? controller.session.tick()
+                controller.store.sync()
+                controller.pump()
+            }
+        }
+
+        // Capture live SwiftUI NSHostingView PNG helper (safe NSWindow teardown with isReleasedWhenClosed = false).
+        _ = NSApplication.shared
+        let qaDir = ProcessInfo.processInfo.environment["NV_QA_OUT_DIR"]
+        func capturePng(_ filename: String) throws {
+            guard let qaDir, !qaDir.isEmpty else { return }
+            try FileManager.default.createDirectory(atPath: qaDir, withIntermediateDirectories: true)
+            let host = NSHostingView(
+                rootView: NvSceneCanvasView(
+                    controller: controller,
+                    backgroundColor: Color(nsColor: .windowBackgroundColor)
+                ).frame(width: viewport.width, height: viewport.height)
+            )
+            host.frame = CGRect(origin: .zero, size: viewport)
+            let window = NSWindow(
+                contentRect: CGRect(origin: .zero, size: viewport),
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: false
+            )
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            window.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.12))
+            if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                host.cacheDisplay(in: host.bounds, to: rep)
+                if let png = rep.representation(using: .png, properties: [:]) {
+                    try png.write(to: URL(fileURLWithPath: qaDir).appendingPathComponent(filename))
+                }
+            }
+            window.contentView = nil
+            window.orderOut(nil)
+        }
+
+        try capturePng("kitchen-sink-forms-top.png")
+
+        scrollNodeIntoViewport(tableKey: NvSliderTables.Slider.key)
+        if let sl = controller.store.sliders().first(where: { !$0.isDisabled && $0.frame.midY > 0 && $0.frame.midY < viewport.height }) {
+            let beforeVal = sl.model.value
+            let pt = CGPoint(x: sl.frame.minX + sl.frame.width * 0.9, y: sl.frame.midY)
+            _ = controller.scenePointers.sample(0, kind: .mouse, at: pt, ended: false, button: 0)
+            _ = controller.scenePointers.sample(0, kind: .mouse, at: pt, ended: true, button: 0)
+            let afterVal = controller.store.sliders().first(where: { $0.id == sl.id })?.model.value
+            XCTAssertEqual(afterVal, beforeVal, "Raw pointerDown on NativeSlider must yield and not race native drag")
+        } else {
+            XCTFail("Expected an enabled visible NativeSlider in Kitchen Sink Forms")
+        }
+
+        // Scroll Forms down so NativeSegmentedControl & NativeColorPicker are in viewport, then
+        // verify raw pointerDown over ColorPicker & SegmentedControl yields cleanly
+        // (zero +30° hue nudge, zero spurious segment switch).
+        scrollNodeIntoViewport(tableKey: NvSegmentedControlTables.SegmentedControl.key, targetTop: 200)
+        if let seg = controller.store.segmentedControls().first(where: { !$0.isDisabled && $0.frame.midY > 0 && $0.frame.midY < viewport.height }) {
+            let beforeSel = seg.model.validSelectedIndex
+            let pt = CGPoint(x: seg.frame.minX + seg.frame.width * 0.85, y: seg.frame.midY)
+            _ = controller.scenePointers.sample(0, kind: .mouse, at: pt, ended: false, button: 0)
+            _ = controller.scenePointers.sample(0, kind: .mouse, at: pt, ended: true, button: 0)
+            let afterIdx = controller.store.segmentedControls().first(where: { $0.id == seg.id })?.model.validSelectedIndex
+            XCTAssertEqual(afterIdx, beforeSel, "Raw pointerDown on NativeSegmentedControl must yield and not spuriously switch segments")
+        } else {
+            XCTFail("Expected an enabled visible NativeSegmentedControl in Kitchen Sink Forms")
+        }
+
+        scrollNodeIntoViewport(tableKey: NvColorPickerTables.ColorPicker.key, targetTop: 420)
+        if let cp = controller.store.colorPickers().first(where: { !$0.isDisabled && $0.frame.midY > 0 && $0.frame.midY < viewport.height }) {
+            let beforeHex = cp.model.hexString
+            let pt = CGPoint(x: cp.frame.midX, y: cp.frame.midY)
+            _ = controller.scenePointers.sample(0, kind: .mouse, at: pt, ended: false, button: 0)
+            _ = controller.scenePointers.sample(0, kind: .mouse, at: pt, ended: true, button: 0)
+            let afterHex = controller.store.colorPickers().first(where: { $0.id == cp.id })?.model.hexString
+            XCTAssertEqual(afterHex, beforeHex, "Raw pointerDown on NativeColorPicker must yield and not nudge hue (+30°)")
+        } else {
+            XCTFail("Expected an enabled visible NativeColorPicker in Kitchen Sink Forms")
+        }
+
+        try capturePng("kitchen-sink-forms-bottom.png")
+    }
+    #endif
+}

@@ -265,6 +265,9 @@ final class _TestIdOverlay extends NvTableOverlay<_TestIdSnap> {
   bool get suppressesTablePainter => false;
 
   @override
+  bool get ownsKeyboardFocus => true;
+
+  @override
   _TestIdSnap? capture(
     NvSceneTree tree,
     TableReader table,

@@ -123,6 +123,20 @@ final class NvDatePickerFlutterOverlay extends NvTableOverlay<NvDatePickerOverla
   bool get ownsBoxChrome => true;
 
   @override
+  bool get hasLeafMeasurer => true;
+
+  @override
+  Size? measureLeaf(NvLeafMeasureInput input, NvLeafTextMeasurer textMeasurer) {
+    if (input.hasVisualChildren) return null;
+    final sz = input.measureClampedBox(
+      NvDatePickerPolicy.datePickerDefaultWidthPx.toDouble(),
+      NvDatePickerPolicy.datePickerDefaultHeightPx.toDouble(),
+      minWidth: NvDatePickerPolicy.datePickerMinWidthPx.toDouble(),
+    );
+    return sz == null ? null : Size(sz.width, sz.height);
+  }
+
+  @override
   NvDatePickerOverlaySnapshot? capture(
     NvSceneTree tree,
     TableReader table,

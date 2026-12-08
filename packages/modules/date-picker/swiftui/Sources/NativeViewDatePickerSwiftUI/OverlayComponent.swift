@@ -1,3 +1,6 @@
+#if os(iOS) || os(visionOS)
+import UIKit
+#endif
 import CNvAbi
 import CoreGraphics
 import Foundation
@@ -197,6 +200,48 @@ public final class NvDatePickerOverlayComponent: NvSwiftUIOverlayComponent, Send
     }
 
     public var paintsOwnChrome: Bool { true }
+
+    public var hasLeafMeasurer: Bool { true }
+
+    #if os(iOS) || os(visionOS)
+    private static let probeLock = NSLock()
+    private nonisolated(unsafe) static var cachedIosSize: CGSize?
+
+    private static func resolveIosSize() -> CGSize {
+        probeLock.lock()
+        if let cached = cachedIosSize { probeLock.unlock(); return cached }
+        probeLock.unlock()
+        let policyW = CGFloat(NvDatePickerPolicy.datePickerDefaultWidthPx)
+        let policyH = CGFloat(NvDatePickerPolicy.datePickerDefaultHeightPx)
+        guard Thread.isMainThread else { return CGSize(width: policyW, height: policyH) }
+        let measured: CGSize = MainActor.assumeIsolated {
+            let probe = UIDatePicker(frame: .zero)
+            probe.datePickerMode = .date
+            probe.preferredDatePickerStyle = .compact
+            let sz = probe.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
+            return CGSize(width: max(policyW, ceil(sz.width)), height: max(policyH, ceil(sz.height)))
+        }
+        probeLock.lock(); cachedIosSize = measured; probeLock.unlock()
+        return measured
+    }
+    #endif
+
+    public func measureLeaf(_ input: NvLeafMeasureInput, textMeasurer: NvLeafTextMeasurer) -> CGSize? {
+        _ = textMeasurer
+        if input.hasVisualChildren { return nil }
+        #if os(iOS) || os(visionOS)
+        let sz = Self.resolveIosSize()
+        let w = sz.width, h = sz.height
+        #else
+        let w = CGFloat(NvDatePickerPolicy.datePickerDefaultWidthPx)
+        let h = CGFloat(NvDatePickerPolicy.datePickerDefaultHeightPx)
+        #endif
+        return input.measureClampedBox(
+            defaultWidth: w,
+            defaultHeight: h,
+            minWidth: CGFloat(NvDatePickerPolicy.datePickerMinWidthPx)
+        )
+    }
 
     public func makeDescriptor(
         tables: NvRuntimeTables,

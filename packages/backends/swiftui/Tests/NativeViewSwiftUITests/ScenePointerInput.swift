@@ -1,5 +1,6 @@
 import CNvAbi
 import NativeViewHost
+import SwiftUI
 import XCTest
 @testable import NativeViewSwiftUI
 
@@ -85,5 +86,82 @@ final class NvScenePointerInputTests: XCTestCase {
         XCTAssertTrue(p.isClaimingStream)
         p.cancelAll()
         XCTAssertFalse(p.isClaimingStream)
+    }
+
+    @MainActor
+    func testOwnsNativePointerYieldsAndPreservesLightDismissAndModalBarrier() throws {
+        let key = Key64.of("nv.test.native_ptr")
+        final class TestNativePtrComponent: NvSwiftUIOverlayComponent, @unchecked Sendable {
+            let tableKey: Key64
+            init(_ key: Key64) { self.tableKey = key }
+            var ownsNativePointer: Bool { true }
+            func makeDescriptor(
+                tables: NvRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int,
+                nodeId: NodeId, borderBox: CGRect, visibleClip: CGRect?, opacity: Double
+            ) -> NvAnyOverlayDescriptor? { nil }
+            @MainActor
+            func makeView(descriptor: NvAnyOverlayDescriptor, controller: NvSurfaceController) -> AnyView {
+                AnyView(EmptyView())
+            }
+        }
+
+        // 1. Standalone ownsNativePointer control: raw pointerDown/Move/Up yields cleanly (zero raw events).
+        var b = SceneBuilder()
+        let root = b.node(rect: CGRect(x: 0, y: 0, width: 400, height: 300))
+        let ctrl = b.node(parent: root, rect: CGRect(x: 20, y: 20, width: 120, height: 40))
+        b.sparse(key, words: 1, defaults: [0], ctrl, primary: true)
+        b.setChildren(root, [ctrl])
+        MockRuntime.shared.scene = b
+        MockRuntime.shared.hitResult = ctrl.raw
+        let registry = NvSwiftUIComponentRegistry(overlays: [TestNativePtrComponent(key)])
+        let controller = try NvSurfaceController(getInterface: noApp, runtimeApi: MockRuntime.api, components: registry)
+        controller.store.sync()
+
+        MockRuntime.shared.dispatched = []
+        let p = controller.scenePointers
+        _ = p.sample(0, kind: .mouse, at: CGPoint(x: 60, y: 40), ended: false, button: 0)
+        _ = p.sample(0, kind: .mouse, at: CGPoint(x: 70, y: 40), ended: false, button: 0)
+        _ = p.sample(0, kind: .mouse, at: CGPoint(x: 70, y: 40), ended: true, button: 0)
+        XCTAssertTrue(dispatched().isEmpty, "ownsNativePointer control must yield raw pointer stream")
+
+        // 2. Non-modal light-dismiss popover open: pressing outside over ownsNativePointer control
+        //    yields raw pointerDown AND dispatches non-bubbling "close" to the popover.
+        let pop = b.node(parent: root, rect: CGRect(x: 220, y: 20, width: 140, height: 100))
+        b.sparse(NvTables.Overlay.key, words: NvTables.Overlay.words, defaults: NvTables.Overlay.defaults, pop) {
+            SceneBuilder.put(&$0, NvTables.Overlay.options, NvOverlayFlags.open)
+        }
+        b.setChildren(root, [ctrl, pop])
+        b.addOverlay(
+            pop, rect: CGRect(x: 220, y: 20, width: 140, height: 100),
+            flags: UInt16(NV_OVERLAY_FLAG_LIGHT_DISMISS), layer: 1, backdropColor: 0
+        )
+        MockRuntime.shared.scene = b
+        MockRuntime.shared.hitResult = ctrl.raw
+        controller.store.sync()
+        MockRuntime.shared.dispatched = []
+        _ = p.sample(0, kind: .mouse, at: CGPoint(x: 60, y: 40), ended: false, button: 0)
+        _ = p.sample(0, kind: .mouse, at: CGPoint(x: 60, y: 40), ended: true, button: 0)
+        let popEvents = MockRuntime.shared.dispatched.flatMap { $0 }
+        XCTAssertFalse(popEvents.contains { $0.kind == .pointerDown }, "raw pointerDown must still yield")
+        XCTAssertTrue(popEvents.contains {
+            $0.kind == .custom && $0.nodeId == pop.raw && $0.name == "close"
+        }, "primary press on ownsNativePointer control outside popover must light-dismiss popover")
+
+        // 3. Modal overlay open: pressing background ownsNativePointer control must NOT yield so
+        //    the core modal barrier processes the press.
+        b.overlays = []
+        b.addOverlay(
+            pop, rect: CGRect(x: 220, y: 20, width: 140, height: 100),
+            flags: UInt16(NV_OVERLAY_FLAG_MODAL | NV_OVERLAY_FLAG_BACKDROP_SCRIM | NV_OVERLAY_FLAG_LIGHT_DISMISS),
+            layer: 2, backdropColor: 0x8000_0000
+        )
+        MockRuntime.shared.scene = b
+        MockRuntime.shared.hitResult = ctrl.raw
+        controller.store.sync()
+        MockRuntime.shared.dispatched = []
+        _ = p.sample(0, kind: .mouse, at: CGPoint(x: 60, y: 40), ended: false, button: 0)
+        _ = p.sample(0, kind: .mouse, at: CGPoint(x: 60, y: 40), ended: true, button: 0)
+        XCTAssertTrue(dispatched().contains { $0.0 == .pointerDown },
+                      "modal barrier must stop ownsNativePointer yield so modal handles the press")
     }
 }

@@ -123,6 +123,9 @@ final class NvTextInputFlutterOverlay extends NvTableOverlay<NvTextInputOverlayS
   Key64 get tableKey => TextInputTable.key;
 
   @override
+  bool get ownsKeyboardFocus => true;
+
+  @override
   NvTextInputOverlaySnapshot? capture(
     NvSceneTree tree,
     TableReader table,

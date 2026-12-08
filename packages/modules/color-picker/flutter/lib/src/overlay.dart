@@ -119,6 +119,22 @@ final class NvColorPickerFlutterOverlay extends NvTableOverlay<NvColorPickerOver
   bool get ownsBoxChrome => true;
 
   @override
+  bool get hasLeafMeasurer => true;
+
+  @override
+  bool ownsNativePointer(NvColorPickerOverlaySnapshot snapshot) =>
+      snapshot.visible && !snapshot.disabled && !snapshot.pointerEventsNone;
+
+  @override
+  Size? measureLeaf(NvLeafMeasureInput input, NvLeafTextMeasurer textMeasurer) {
+    if (input.hasVisualChildren) return null;
+    final w = NvColorPickerPolicy.colorPickerDefaultWidthPx.toDouble();
+    final h = NvColorPickerPolicy.colorPickerDefaultHeightPx.toDouble();
+    final sz = input.measureClampedBox(w, h, minWidth: w);
+    return sz == null ? null : Size(sz.width, sz.height);
+  }
+
+  @override
   NvColorPickerOverlaySnapshot? capture(
     NvSceneTree tree,
     TableReader table,
