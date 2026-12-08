@@ -87,6 +87,9 @@ public final class AppSceneShowcaseController: ObservableObject {
         realizer.onUserCloseRequest = { [weak self] surfaceId in
             self?.closeSurface(surfaceId: surfaceId, force: false)
         }
+        realizer.onPopoverClosed = { [weak self] surfaceId in
+            self?.closeSurface(surfaceId: surfaceId, force: false)
+        }
 
         bridge.setHandler { [weak self] eventId, payload in
             let decoded = AppSceneEventDecoder.decode(eventId: eventId, payload: payload)
@@ -111,6 +114,22 @@ public final class AppSceneShowcaseController: ObservableObject {
         bridge.setHandler(nil)
         host.setDelegate(nil)
         host.shutdown()
+        let realizer = self.realizer
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                realizer.onUserCloseRequest = nil
+                realizer.onPopoverClosed = nil
+                realizer.teardownAll()
+            }
+        } else {
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    realizer.onUserCloseRequest = nil
+                    realizer.onPopoverClosed = nil
+                    realizer.teardownAll()
+                }
+            }
+        }
     }
 
     public func activationPolicyForTesting() -> UInt8 {
@@ -495,6 +514,7 @@ public final class AppSceneShowcaseController: ObservableObject {
             try? host.closeSurface(surface: surfaceToken, surfaceId: surface.id, force: true)
         }
         realizer.onUserCloseRequest = nil
+        realizer.onPopoverClosed = nil
         realizer.teardownAll()
         host.setDelegate(nil)
         try? host.setAppBadge(surface: surfaceToken, label: nil)

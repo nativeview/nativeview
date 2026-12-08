@@ -310,4 +310,79 @@ final class NativeViewAppSceneAppleTests: XCTestCase {
         try host.respondCloseRequest(surface: zero, surfaceId: sid, allow: true)
         try host.closeSurface(surface: zero, surfaceId: fid, force: true)
     }
+
+    func testSingletonReusePreservesUpdatedTitleBoundsAndAnchorSpec() throws {
+        final class RecordingDelegate: NvAppSceneSurfaceDelegate, @unchecked Sendable {
+            let lock = NSLock()
+            var shownSpecs: [(UInt32, SurfaceOpenSpec)] = []
+
+            func onOpenSurface(surfaceId: UInt32, spec: SurfaceOpenSpec) {}
+            func onShowSurface(surfaceId: UInt32, spec: SurfaceOpenSpec) {
+                lock.lock()
+                shownSpecs.append((surfaceId, spec))
+                lock.unlock()
+            }
+            func onHibernateSurface(surfaceId: UInt32) {}
+            func onCloseSurface(surfaceId: UInt32) {}
+            func onFocusSurface(surfaceId: UInt32) {}
+            func onSetSurfaceTitle(surfaceId: UInt32, title: String) {}
+            func onSetSurfaceBounds(surfaceId: UInt32, bounds: ScreenRect) {}
+            func onSetSurfaceState(surfaceId: UInt32, state: SceneState) {}
+            func onReanchorFlyout(surfaceId: UInt32, spec: FlyoutReanchorSpec) {}
+            func onRequestAppQuit() {}
+        }
+
+        let delegate = RecordingDelegate()
+        let host = NvAppSceneAppleHost(delegate: delegate)
+        defer { host.shutdown() }
+        let zero = NvSurfaceToken(surface_id: 0, reload_gen: 0)
+
+        let initialSpec = SurfaceOpenSpec(
+            surfaceKey: "singleton-flyout",
+            singleton: true,
+            role: .anchoredFlyout,
+            title: "Original Title",
+            initialBounds: ScreenRect(x: 10, y: 20, width: 300, height: 200),
+            anchorKind: .screenRect,
+            anchorId: 0,
+            anchorRect: ScreenRect(x: 50, y: 60, width: 20, height: 20),
+            preferredEdge: .bottom,
+            hibernateOnDismiss: true
+        )
+        let sid = try host.openSurface(surface: zero, spec: initialSpec)
+
+        let updatedBounds = ScreenRect(x: 120, y: 140, width: 420, height: 310)
+        try host.setSurfaceTitle(surface: zero, surfaceId: sid, title: "Updated Title")
+        try host.setSurfaceBounds(surface: zero, surfaceId: sid, bounds: updatedBounds)
+        let updatedAnchorRect = ScreenRect(x: 320, y: 88, width: 32, height: 28)
+        try host.reanchorFlyout(
+            surface: zero,
+            spec: FlyoutReanchorSpec(
+                surfaceId: sid,
+                anchorKind: .statusItem,
+                anchorId: 7,
+                anchorRect: updatedAnchorRect,
+                preferredEdge: .right
+            )
+        )
+
+        // Hibernate via graceful close, then re-open with stale initialSpec.
+        try host.closeSurface(surface: zero, surfaceId: sid, force: false)
+        let reopened = try host.openSurface(surface: zero, spec: initialSpec)
+        XCTAssertEqual(reopened, sid)
+
+        delegate.lock.lock()
+        let shown = delegate.shownSpecs.last
+        delegate.lock.unlock()
+        let shownRecord = try XCTUnwrap(shown)
+        XCTAssertEqual(shownRecord.0, sid)
+        XCTAssertEqual(shownRecord.1.title, "Updated Title")
+        XCTAssertEqual(shownRecord.1.initialBounds, updatedBounds)
+        XCTAssertEqual(shownRecord.1.anchorKind, .statusItem)
+        XCTAssertEqual(shownRecord.1.anchorId, 7)
+        XCTAssertEqual(shownRecord.1.anchorRect, updatedAnchorRect)
+        XCTAssertEqual(shownRecord.1.preferredEdge, .right)
+
+        try host.closeSurface(surface: zero, surfaceId: sid, force: true)
+    }
 }

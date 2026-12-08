@@ -7,10 +7,17 @@ import Foundation
 /// Uses an in-flight emission counter and `NSCondition` drain mirroring `NativeViewAppSceneAppleCore`
 /// so `invalidate()` blocks until all other-thread emissions finish before callers free `sink_ctx`.
 public final class DirectEventSinkBox: @unchecked Sendable {
+    private struct Lease {
+        let threadId: ObjectIdentifier
+        let generation: UInt64
+    }
+
     private let condition = NSCondition()
     private var alive = true
     private var sink: NvDirectEventSink
-    private var inFlightThreads: [ObjectIdentifier] = []
+    private var sinkGeneration: UInt64 = 0
+    private var inFlightLeases: [Lease] = []
+    private var drainingThreads: Set<ObjectIdentifier> = []
     private var drainingWaiters: Int = 0
 
     public init(_ sink: NvDirectEventSink = NvDirectEventSink(sink_ctx: nil, emit_fn: nil)) {
@@ -21,9 +28,23 @@ public final class DirectEventSinkBox: @unchecked Sendable {
         condition.lock()
         defer { condition.unlock() }
         guard alive else { return }
+        let hadPreviousSink = sink.emit_fn != nil
+        let shouldDrain: Bool
+        let drainCutoff: UInt64
+        if hadPreviousSink {
+            sinkGeneration &+= 1
+            drainCutoff = sinkGeneration
+            shouldDrain = true
+        } else if next.emit_fn == nil {
+            drainCutoff = sinkGeneration
+            shouldDrain = true
+        } else {
+            drainCutoff = sinkGeneration
+            shouldDrain = false
+        }
         sink = next
-        if next.emit_fn == nil {
-            drainOtherThreadsLocked()
+        if shouldDrain {
+            drainOtherThreadsLocked(belowGeneration: drainCutoff)
         }
     }
 
@@ -33,12 +54,14 @@ public final class DirectEventSinkBox: @unchecked Sendable {
         condition.lock()
         alive = false
         sink = NvDirectEventSink(sink_ctx: nil, emit_fn: nil)
-        drainOtherThreadsLocked()
+        sinkGeneration &+= 1
+        drainOtherThreadsLocked(belowGeneration: nil)
         condition.unlock()
     }
 
     /// Executes `body` with the current `NvDirectEventSink` while holding an in-flight lease
-    /// that prevents `invalidate()` from returning on another thread until `body` completes.
+    /// that prevents `invalidate()` or sink replacement from returning on another thread until
+    /// `body` completes.
     @discardableResult
     public func emit<R>(_ body: (NvDirectEventSink) throws -> R) rethrows -> R? {
         let selfId = ObjectIdentifier(Thread.current)
@@ -48,12 +71,13 @@ public final class DirectEventSinkBox: @unchecked Sendable {
             return nil
         }
         let current = sink
-        inFlightThreads.append(selfId)
+        let gen = sinkGeneration
+        inFlightLeases.append(Lease(threadId: selfId, generation: gen))
         condition.unlock()
         defer {
             condition.lock()
-            if let idx = inFlightThreads.lastIndex(of: selfId) {
-                inFlightThreads.remove(at: idx)
+            if let idx = inFlightLeases.lastIndex(where: { $0.threadId == selfId && $0.generation == gen }) {
+                inFlightLeases.remove(at: idx)
             }
             if drainingWaiters > 0 {
                 condition.broadcast()
@@ -63,12 +87,29 @@ public final class DirectEventSinkBox: @unchecked Sendable {
         return try body(current)
     }
 
-    private func drainOtherThreadsLocked() {
+    private func drainOtherThreadsLocked(belowGeneration: UInt64?) {
         let selfId = ObjectIdentifier(Thread.current)
+        let inserted = drainingThreads.insert(selfId).inserted
         drainingWaiters += 1
-        while inFlightThreads.contains(where: { $0 != selfId }) {
+        if inserted && drainingWaiters > 1 {
+            condition.broadcast()
+        }
+        defer {
+            drainingWaiters -= 1
+            if inserted {
+                drainingThreads.remove(selfId)
+            }
+        }
+        while inFlightLeases.contains(where: { lease in
+            guard lease.threadId != selfId, !drainingThreads.contains(lease.threadId) else {
+                return false
+            }
+            if let cutoff = belowGeneration {
+                return lease.generation < cutoff
+            }
+            return true
+        }) {
             condition.wait()
         }
-        drainingWaiters -= 1
     }
 }

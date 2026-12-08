@@ -367,4 +367,112 @@ final class AppSceneShowcaseTests: XCTestCase {
         XCTAssertNotNil(controller.realizer.window(for: nonSingletonId))
         XCTAssertNil(controller.realizer.window(for: singletonId))
     }
+
+    func testPopoverDelegateCoordinatesStateTransitionsWindowFlagsAndDeinitTeardown() throws {
+        final class FlippedTestView: NSView {
+            override var isFlipped: Bool { true }
+        }
+
+        let controller = AppSceneShowcaseController()
+
+        // 1. popoverRelativeRect flips Y for unflipped Cocoa NSView and preserves Y for flipped view.
+        let unflipped = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        let flipped = FlippedTestView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        let localAnchor = ScreenRect(x: 20, y: 30, width: 40, height: 50)
+        XCTAssertEqual(
+            controller.realizer.popoverRelativeRect(localAnchor, in: unflipped),
+            NSRect(x: 20, y: 220, width: 40, height: 50)
+        )
+        XCTAssertEqual(
+            controller.realizer.popoverRelativeRect(localAnchor, in: flipped),
+            NSRect(x: 20, y: 30, width: 40, height: 50)
+        )
+
+        // 2. WindowFlags map resizable/closable/minimizable/always-on-top/decorated cleanly.
+        var customSpec = ShowcasePresets.secondarySpec(key: "custom-flags", title: "Custom Flags", singleton: false)
+        customSpec.flags = WindowFlags([.decorated, .closable, .alwaysOnTop]).rawValue
+        let customId = try XCTUnwrap(controller.openSurface(customSpec))
+        let customWin = try XCTUnwrap(controller.realizer.window(for: customId))
+        XCTAssertTrue(customWin.styleMask.contains(.titled))
+        XCTAssertTrue(customWin.styleMask.contains(.closable))
+        XCTAssertFalse(customWin.styleMask.contains(.resizable))
+        XCTAssertFalse(customWin.styleMask.contains(.miniaturizable))
+        XCTAssertEqual(customWin.level, .floating)
+
+        // 3. FlyoutPanel with .surfaceRect offsets anchorRect by parent window's top-left screen origin.
+        let parentBounds = ScreenRect(x: 300, y: 200, width: 400, height: 300)
+        controller.updateBounds(surfaceId: customId, bounds: parentBounds)
+        let surfaceFlyoutSpec = SurfaceOpenSpec(
+            surfaceKey: "surface-anchored-flyout",
+            singleton: true,
+            role: .anchoredFlyout,
+            title: "Surface Flyout",
+            initialBounds: ScreenRect(x: 0, y: 0, width: 200, height: 120),
+            parentSurfaceId: customId,
+            anchorKind: .surfaceRect,
+            anchorId: 0,
+            anchorRect: ScreenRect(x: 50, y: 40, width: 20, height: 20),
+            preferredEdge: .right,
+            chrome: .floatingPanel,
+            hibernateOnDismiss: true
+        )
+        let sfid = try XCTUnwrap(controller.openSurface(surfaceFlyoutSpec))
+        let sfWin = try XCTUnwrap(controller.realizer.window(for: sfid))
+        let expectedMinX = CGFloat(customWin.frame.origin.x + 50 + 20) + CGFloat(nv_app_scene_flyout_anchor_gap_px())
+        XCTAssertEqual(sfWin.frame.origin.x, expectedMinX, accuracy: 4.0)
+
+        // 4. Attached NSPopover sets delegate, syncs popoverDidClose, closes on minimize, and restores from hibernate via setSurfaceState(.normal).
+        let popoverSpec = SurfaceOpenSpec(
+            surfaceKey: "attached-popover",
+            singleton: true,
+            role: .anchoredFlyout,
+            title: "Attached Popover",
+            initialBounds: ScreenRect(x: 0, y: 0, width: 240, height: 160),
+            parentSurfaceId: customId,
+            anchorKind: .surfaceRect,
+            anchorId: 0,
+            anchorRect: ScreenRect(x: 24, y: 24, width: 32, height: 24),
+            preferredEdge: .bottom,
+            chrome: .attachedPopover,
+            dismiss: .transient,
+            hibernateOnDismiss: true
+        )
+        let pid = try XCTUnwrap(controller.openSurface(popoverSpec))
+        let popover = try XCTUnwrap(controller.realizer.popover(for: pid))
+        XCTAssertEqual(controller.realizer.surfaceKind(for: pid), .flyoutPopover)
+        XCTAssertTrue(popover.delegate === controller.realizer)
+        XCTAssertTrue(controller.realizer.isSurfaceVisible(pid))
+
+        // Simulate AppKit transient popover close -> delegate syncs visibility and hibernates surface.
+        controller.realizer.popoverDidClose(Notification(name: NSPopover.didCloseNotification, object: popover))
+        XCTAssertFalse(controller.realizer.isSurfaceVisible(pid))
+        XCTAssertEqual(controller.surfaces.first(where: { $0.id == pid })?.state, .hibernated)
+
+        // Transitioning .normal from hibernated restores popover via showMain.
+        controller.setSurfaceState(surfaceId: pid, state: .normal)
+        XCTAssertTrue(controller.realizer.isSurfaceVisible(pid))
+
+        // Minimizing closes popover cleanly.
+        controller.setSurfaceState(surfaceId: pid, state: .minimized)
+        XCTAssertFalse(controller.realizer.isSurfaceVisible(pid))
+        XCTAssertFalse(popover.isShown)
+
+        // 5. Sheet + window teardown ordering and deinit cleanup when shutdown() is skipped.
+        let sheetId = try XCTUnwrap(controller.openSurface(ShowcasePresets.sheetSpec(parentSurfaceId: customId, key: "deinit-sheet")))
+        let sheetWin = try XCTUnwrap(controller.realizer.window(for: sheetId))
+        XCTAssertNotNil(sheetWin.delegate)
+
+        // Skipping controller.shutdown(): dropping controller must tear down all realized windows cleanly on deinit.
+        var scopedController: AppSceneShowcaseController? = AppSceneShowcaseController()
+        let leakedId = try XCTUnwrap(scopedController?.openSecondary())
+        let leakedWin = try XCTUnwrap(scopedController?.realizer.window(for: leakedId))
+        XCTAssertNotNil(leakedWin.delegate)
+        scopedController = nil
+        XCTAssertNil(leakedWin.delegate, "deinit must tear down realized windows when shutdown() was skipped")
+
+        controller.shutdown()
+        XCTAssertNil(customWin.delegate)
+        XCTAssertNil(sheetWin.delegate)
+        XCTAssertNil(popover.delegate)
+    }
 }

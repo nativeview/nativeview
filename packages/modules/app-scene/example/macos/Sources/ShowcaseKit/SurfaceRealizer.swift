@@ -3,15 +3,6 @@ import AppSceneHybridAbi
 import Foundation
 import NativeViewAppSceneApple
 
-public enum RealizedSurfaceKind: Equatable, Sendable {
-    case window
-    case floatingPanel
-    case flyoutPanel
-    case flyoutPopover
-    case sheet
-}
-
-@MainActor
 private final class RealizedSurfaceEntry {
     let kind: RealizedSurfaceKind
     let window: NSWindow?
@@ -21,6 +12,7 @@ private final class RealizedSurfaceEntry {
     var spec: SurfaceOpenSpec
     var lastPreferredEdge: FlyoutEdge
     var isVisible: Bool
+    var isHibernated: Bool
 
     init(
         kind: RealizedSurfaceKind,
@@ -38,6 +30,17 @@ private final class RealizedSurfaceEntry {
         self.spec = spec
         self.lastPreferredEdge = spec.preferredEdge
         self.isVisible = true
+        self.isHibernated = false
+    }
+}
+
+private final class RealizedSurfaceStore: @unchecked Sendable {
+    var entries: [UInt32: RealizedSurfaceEntry] = [:]
+
+    func drainForTeardown() -> [(RealizedSurfaceKind, NSWindow?, NSPopover?, NSWindow?)] {
+        let items = entries.values.map { ($0.kind, $0.window, $0.popover, $0.attachedSheetParent) }
+        entries.removeAll()
+        return items
     }
 }
 
@@ -50,11 +53,18 @@ private final class NonActivatingFlyoutPanel: NSPanel {
 /// `NSPanel` (FloatingPanel), anchored borderless `NSPanel` / `NSPopover` (AnchoredFlyout),
 /// and `beginSheet`/`endSheet` (or modal panel fallback when no parent window is attached) for Sheet.
 @MainActor
-public final class SurfaceRealizer: NSObject, NvAppSceneSurfaceDelegate, NSWindowDelegate {
-    private var realized: [UInt32: RealizedSurfaceEntry] = [:]
+public final class SurfaceRealizer: NSObject, NvAppSceneSurfaceDelegate, NSWindowDelegate, NSPopoverDelegate {
+    private let store = RealizedSurfaceStore()
+    private var realized: [UInt32: RealizedSurfaceEntry] {
+        get { store.entries }
+        set { store.entries = newValue }
+    }
 
     /// Optional callback routed when the user clicks a realized window's close button.
     public var onUserCloseRequest: (@MainActor (UInt32) -> Void)?
+
+    /// Optional callback routed when an `NSPopover` closes natively (e.g. transient dismiss).
+    public var onPopoverClosed: (@MainActor (UInt32) -> Void)?
 
     /// Optional provider returning the host app's primary window for attaching sheets.
     public var parentWindowProvider: (@MainActor () -> NSWindow?)?
@@ -62,6 +72,17 @@ public final class SurfaceRealizer: NSObject, NvAppSceneSurfaceDelegate, NSWindo
     public override init() {
         super.init()
         _ = NSApplication.shared
+    }
+
+    deinit {
+        let remaining = store.drainForTeardown()
+        guard !remaining.isEmpty else { return }
+        let box = MainThreadTeardownBox(remaining)
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { box.teardown() }
+        } else {
+            DispatchQueue.main.async { MainActor.assumeIsolated { box.teardown() } }
+        }
     }
 
     public var realizedSurfaceIds: Set<UInt32> { Set(realized.keys) }
@@ -72,7 +93,10 @@ public final class SurfaceRealizer: NSObject, NvAppSceneSurfaceDelegate, NSWindo
     public func isSurfaceVisible(_ surfaceId: UInt32) -> Bool { realized[surfaceId]?.isVisible ?? false }
 
     public func teardownAll() {
-        for sid in Array(realized.keys) { closeMain(surfaceId: sid) }
+        let ordered = realized.sorted {
+            SurfaceGeometry.teardownPriority($0.value.kind) < SurfaceGeometry.teardownPriority($1.value.kind)
+        }.map(\.key)
+        for sid in ordered { closeMain(surfaceId: sid) }
     }
 
     // MARK: - NvAppSceneSurfaceDelegate
@@ -126,6 +150,18 @@ public final class SurfaceRealizer: NSObject, NvAppSceneSurfaceDelegate, NSWindo
         return false
     }
 
+    // MARK: - NSPopoverDelegate
+
+    public func popoverDidClose(_ notification: Notification) {
+        guard let popover = notification.object as? NSPopover,
+              let (sid, entry) = realized.first(where: { $0.value.popover === popover }) else {
+            return
+        }
+        guard entry.isVisible else { return }
+        entry.isVisible = false
+        onPopoverClosed?(sid)
+    }
+
     // MARK: - MainActor Realization
 
     private nonisolated func onMain(_ work: @escaping @MainActor @Sendable () -> Void) {
@@ -151,12 +187,9 @@ public final class SurfaceRealizer: NSObject, NvAppSceneSurfaceDelegate, NSWindo
             openMain(surfaceId: surfaceId, spec: spec)
             return
         }
+        entry.isHibernated = false
         if let popover = entry.popover {
-            if let anchorView = resolvePopoverAnchorView(parentSurfaceId: spec.parentSurfaceId) {
-                let relRect = popoverRelativeRect(spec.anchorRect, in: anchorView)
-                popover.show(relativeTo: relRect, of: anchorView, preferredEdge: nsRectEdge(entry.lastPreferredEdge))
-                entry.isVisible = true
-            }
+            showPopover(popover, entry: entry)
             return
         }
         guard let win = entry.window else { return }
@@ -172,6 +205,8 @@ public final class SurfaceRealizer: NSObject, NvAppSceneSurfaceDelegate, NSWindo
 
     private func hibernateMain(surfaceId: UInt32) {
         guard let entry = realized[surfaceId] else { return }
+        entry.isVisible = false
+        entry.isHibernated = true
         entry.popover?.close()
         if let win = entry.window {
             if let parent = entry.attachedSheetParent {
@@ -180,12 +215,16 @@ public final class SurfaceRealizer: NSObject, NvAppSceneSurfaceDelegate, NSWindo
             }
             win.orderOut(nil)
         }
-        entry.isVisible = false
     }
 
     private func closeMain(surfaceId: UInt32) {
         guard let entry = realized.removeValue(forKey: surfaceId) else { return }
-        entry.popover?.close()
+        entry.isVisible = false
+        entry.isHibernated = false
+        if let popover = entry.popover {
+            popover.delegate = nil
+            popover.close()
+        }
         if let win = entry.window {
             if let parent = entry.attachedSheetParent {
                 parent.endSheet(win)
@@ -195,7 +234,6 @@ public final class SurfaceRealizer: NSObject, NvAppSceneSurfaceDelegate, NSWindo
             win.orderOut(nil)
             win.close()
         }
-        entry.isVisible = false
     }
 
     private func focusMain(surfaceId: UInt32) {
@@ -225,6 +263,9 @@ public final class SurfaceRealizer: NSObject, NvAppSceneSurfaceDelegate, NSWindo
         case .hibernated:
             hibernateMain(surfaceId: surfaceId)
         case .minimized:
+            entry.isVisible = false
+            entry.isHibernated = false
+            entry.popover?.close()
             if let win = entry.window {
                 if NSApp.isRunning && win.styleMask.contains(.miniaturizable) {
                     win.miniaturize(nil)
@@ -232,8 +273,8 @@ public final class SurfaceRealizer: NSObject, NvAppSceneSurfaceDelegate, NSWindo
                     win.orderOut(nil)
                 }
             }
-            entry.isVisible = false
         case .maximized:
+            entry.isHibernated = false
             if let win = entry.window {
                 if win.isMiniaturized { win.deminiaturize(nil) }
                 if NSApp.isRunning && !win.isZoomed { win.zoom(nil) }
@@ -241,14 +282,32 @@ public final class SurfaceRealizer: NSObject, NvAppSceneSurfaceDelegate, NSWindo
                 entry.isVisible = true
             }
         case .fullscreen:
+            entry.isHibernated = false
             if let win = entry.window {
                 if NSApp.isRunning && !win.styleMask.contains(.fullScreen) { win.toggleFullScreen(nil) }
                 entry.isVisible = true
             }
         case .normal:
+            if entry.isHibernated {
+                showMain(surfaceId: surfaceId, spec: entry.spec)
+                return
+            }
+            if let popover = entry.popover {
+                if !entry.isVisible { showPopover(popover, entry: entry) }
+                return
+            }
             if let win = entry.window {
+                if NSApp.isRunning && win.styleMask.contains(.fullScreen) { win.toggleFullScreen(nil) }
+                if NSApp.isRunning && win.isZoomed { win.zoom(nil) }
                 if win.isMiniaturized { win.deminiaturize(nil) }
-                win.orderFront(nil)
+                if entry.kind == .sheet, entry.attachedSheetParent == nil,
+                   let parent = resolveSheetParent(parentSurfaceId: entry.spec.parentSurfaceId),
+                   parent.isVisible, parent.attachedSheet == nil {
+                    entry.attachedSheetParent = parent
+                    parent.beginSheet(win, completionHandler: nil)
+                } else {
+                    orderFront(win, activate: entry.kind == .window)
+                }
                 entry.isVisible = true
             }
         }
@@ -259,18 +318,24 @@ public final class SurfaceRealizer: NSObject, NvAppSceneSurfaceDelegate, NSWindo
         entry.lastPreferredEdge = spec.preferredEdge
         entry.spec.anchorKind = spec.anchorKind
         entry.spec.anchorId = spec.anchorId
+        if spec.anchorKind == .surfaceRect {
+            entry.spec.parentSurfaceId = spec.anchorId
+        }
         entry.spec.anchorRect = spec.anchorRect
         entry.spec.preferredEdge = spec.preferredEdge
 
-        if let popover = entry.popover,
-           let anchorView = resolvePopoverAnchorView(parentSurfaceId: spec.anchorId) {
-            let relRect = popoverRelativeRect(spec.anchorRect, in: anchorView)
-            popover.show(relativeTo: relRect, of: anchorView, preferredEdge: nsRectEdge(spec.preferredEdge))
-            entry.isVisible = true
+        if let popover = entry.popover {
+            showPopover(popover, entry: entry)
             return
         }
         if let win = entry.window {
-            let anchored = anchoredFlyoutRect(size: win.frame.size, anchor: spec.anchorRect, edge: spec.preferredEdge)
+            let screenAnchor = resolvedFlyoutScreenAnchor(
+                anchorKind: entry.spec.anchorKind,
+                anchorId: entry.spec.anchorId,
+                parentSurfaceId: entry.spec.parentSurfaceId,
+                anchorRect: entry.spec.anchorRect
+            )
+            let anchored = anchoredFlyoutRect(size: win.frame.size, anchor: screenAnchor, edge: spec.preferredEdge)
             win.setFrame(topLeftToCocoaRect(anchored), display: true)
         }
     }
@@ -278,13 +343,25 @@ public final class SurfaceRealizer: NSObject, NvAppSceneSurfaceDelegate, NSWindo
     // MARK: - Surface Builders
 
     private func realizeStandardWindow(surfaceId: UInt32, spec: SurfaceOpenSpec) {
-        var style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable]
-        if (spec.flags & (1 << 1)) == 0 && spec.flags != 0 { style.remove(.titled) }
+        let flags = spec.flags == 0 ? WindowFlags.standard : WindowFlags(rawValue: spec.flags)
+        var style: NSWindow.StyleMask = flags.contains(.decorated) ? [.titled] : [.borderless]
+        if flags.contains(.resizable) { style.insert(.resizable) }
+        if flags.contains(.closable) { style.insert(.closable) }
+        if flags.contains(.minimizable) { style.insert(.miniaturizable) }
+
         let cocoaRect = topLeftToCocoaRect(spec.initialBounds)
         let win = NSWindow(contentRect: cocoaRect, styleMask: style, backing: .buffered, defer: false)
         win.title = spec.title
         win.isReleasedWhenClosed = false
         win.delegate = self
+        if flags.contains(.alwaysOnTop) { win.level = .floating }
+        if flags.contains(.transparent) {
+            win.isOpaque = false
+            win.backgroundColor = .clear
+        }
+        if !flags.contains(.maximizable) {
+            win.standardWindowButton(.zoomButton)?.isEnabled = false
+        }
         applySizeLimits(to: win, spec: spec)
         let (contentView, label) = makeContentView(surfaceId: surfaceId, spec: spec, vibrant: false, rounded: false)
         win.contentView = contentView
@@ -320,7 +397,12 @@ public final class SurfaceRealizer: NSObject, NvAppSceneSurfaceDelegate, NSWindo
             surfaceId: surfaceId, spec: spec, vibrant: vibrant, rounded: spec.chrome != .attachedPopover
         )
         if spec.chrome == .attachedPopover,
-           let anchorView = resolvePopoverAnchorView(parentSurfaceId: spec.parentSurfaceId) {
+           let anchor = resolvePopoverAnchor(
+               anchorKind: spec.anchorKind,
+               anchorId: spec.anchorId,
+               parentSurfaceId: spec.parentSurfaceId,
+               anchorRect: spec.anchorRect
+           ) {
             let vc = NSViewController()
             contentView.frame = NSRect(origin: .zero, size: size)
             vc.view = contentView
@@ -328,14 +410,20 @@ public final class SurfaceRealizer: NSObject, NvAppSceneSurfaceDelegate, NSWindo
             popover.contentViewController = vc
             popover.contentSize = size
             popover.behavior = spec.dismiss == .transient ? .transient : .applicationDefined
-            popover.animates = true
-            let relRect = popoverRelativeRect(spec.anchorRect, in: anchorView)
-            popover.show(relativeTo: relRect, of: anchorView, preferredEdge: nsRectEdge(spec.preferredEdge))
+            popover.animates = NSApp.isRunning
+            popover.delegate = self
+            popover.show(relativeTo: anchor.rect, of: anchor.view, preferredEdge: nsRectEdge(spec.preferredEdge))
             realized[surfaceId] = RealizedSurfaceEntry(kind: .flyoutPopover, popover: popover, titleLabel: label, spec: spec)
             return
         }
 
-        let cocoaRect = topLeftToCocoaRect(anchoredFlyoutRect(size: size, anchor: spec.anchorRect, edge: spec.preferredEdge))
+        let screenAnchor = resolvedFlyoutScreenAnchor(
+            anchorKind: spec.anchorKind,
+            anchorId: spec.anchorId,
+            parentSurfaceId: spec.parentSurfaceId,
+            anchorRect: spec.anchorRect
+        )
+        let cocoaRect = topLeftToCocoaRect(anchoredFlyoutRect(size: size, anchor: screenAnchor, edge: spec.preferredEdge))
         let panel = NonActivatingFlyoutPanel(
             contentRect: cocoaRect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
         )
@@ -434,7 +522,7 @@ public final class SurfaceRealizer: NSObject, NvAppSceneSurfaceDelegate, NSWindo
     }
 
     private func resolveSheetParent(parentSurfaceId: UInt32) -> NSWindow? {
-        if let parentWin = realized[parentSurfaceId]?.window { return parentWin }
+        if parentSurfaceId != 0, let parentWin = realized[parentSurfaceId]?.window { return parentWin }
         if let provided = parentWindowProvider?() { return provided }
         let owned = Set(realized.values.compactMap { $0.window.map(ObjectIdentifier.init) })
         if let main = NSApp.mainWindow, !owned.contains(ObjectIdentifier(main)) { return main }
@@ -446,61 +534,85 @@ public final class SurfaceRealizer: NSObject, NvAppSceneSurfaceDelegate, NSWindo
         resolveSheetParent(parentSurfaceId: parentSurfaceId)?.contentView
     }
 
-    private func popoverRelativeRect(_ anchorRect: ScreenRect?, in view: NSView) -> NSRect {
-        guard let anchorRect else { return view.bounds }
-        return NSRect(
-            x: CGFloat(anchorRect.x), y: CGFloat(anchorRect.y),
-            width: max(CGFloat(anchorRect.width), 1), height: max(CGFloat(anchorRect.height), 1)
+    private func showPopover(_ popover: NSPopover, entry: RealizedSurfaceEntry) {
+        guard let anchor = resolvePopoverAnchor(
+            anchorKind: entry.spec.anchorKind,
+            anchorId: entry.spec.anchorId,
+            parentSurfaceId: entry.spec.parentSurfaceId,
+            anchorRect: entry.spec.anchorRect
+        ) else {
+            return
+        }
+        popover.show(relativeTo: anchor.rect, of: anchor.view, preferredEdge: nsRectEdge(entry.lastPreferredEdge))
+        entry.isVisible = true
+    }
+
+    private func resolvePopoverAnchor(
+        anchorKind: FlyoutAnchorKind,
+        anchorId: UInt32,
+        parentSurfaceId: UInt32,
+        anchorRect: ScreenRect?
+    ) -> (view: NSView, rect: NSRect)? {
+        let targetSurfaceId: UInt32
+        switch anchorKind {
+        case .surfaceRect:
+            targetSurfaceId = anchorId != 0 ? anchorId : parentSurfaceId
+        case .screenRect, .statusItem, .none:
+            targetSurfaceId = 0
+        }
+        guard let anchorView = resolvePopoverAnchorView(parentSurfaceId: targetSurfaceId) else {
+            return nil
+        }
+        switch anchorKind {
+        case .screenRect:
+            if let anchorRect, let win = anchorView.window {
+                let cocoaScreenRect = topLeftToCocoaRect(anchorRect)
+                let winRect = win.convertFromScreen(cocoaScreenRect)
+                let viewRect = anchorView.convert(winRect, from: nil)
+                return (anchorView, viewRect)
+            }
+            return (anchorView, anchorView.bounds)
+        case .surfaceRect:
+            return (anchorView, popoverRelativeRect(anchorRect, in: anchorView))
+        case .statusItem, .none:
+            return (anchorView, anchorView.bounds)
+        }
+    }
+
+    public func popoverRelativeRect(_ anchorRect: ScreenRect?, in view: NSView) -> NSRect {
+        SurfaceGeometry.popoverRelativeRect(anchorRect, in: view)
+    }
+
+    private func resolvedFlyoutScreenAnchor(
+        anchorKind: FlyoutAnchorKind,
+        anchorId: UInt32,
+        parentSurfaceId: UInt32,
+        anchorRect: ScreenRect?
+    ) -> ScreenRect? {
+        guard let anchorRect else { return nil }
+        guard anchorKind == .surfaceRect else { return anchorRect }
+        let targetSurfaceId = anchorId != 0 ? anchorId : parentSurfaceId
+        guard let parentWin = resolveSheetParent(parentSurfaceId: targetSurfaceId) else {
+            return anchorRect
+        }
+        let parentTopLeft = SurfaceGeometry.cocoaToTopLeftRect(parentWin.frame)
+        return ScreenRect(
+            x: parentTopLeft.x + anchorRect.x,
+            y: parentTopLeft.y + anchorRect.y,
+            width: anchorRect.width,
+            height: anchorRect.height
         )
     }
 
     private func nsRectEdge(_ edge: FlyoutEdge) -> NSRectEdge {
-        switch edge {
-        case .top: return .maxY
-        case .left: return .minX
-        case .right: return .maxX
-        case .bottom, .auto: return .minY
-        }
+        SurfaceGeometry.nsRectEdge(edge)
     }
 
     private func topLeftToCocoaRect(_ rect: ScreenRect) -> NSRect {
-        let primaryHeight = NSScreen.screens.first?.frame.height ?? 900.0
-        let w = max(CGFloat(rect.width), 1.0)
-        let h = max(CGFloat(rect.height), 1.0)
-        return NSRect(x: CGFloat(rect.x), y: primaryHeight - (CGFloat(rect.y) + h), width: w, height: h)
+        SurfaceGeometry.topLeftToCocoaRect(rect)
     }
 
     private func anchoredFlyoutRect(size: NSSize, anchor: ScreenRect?, edge: FlyoutEdge) -> ScreenRect {
-        let w = Float(max(size.width, 1.0))
-        let h = Float(max(size.height, 1.0))
-        guard let anchor else { return ScreenRect(x: 100, y: 100, width: w, height: h) }
-        let gap = Float(nv_app_scene_flyout_anchor_gap_px())
-        let margin = Float(nv_app_scene_flyout_screen_margin_px())
-        let x: Float
-        let y: Float
-        switch edge {
-        case .top:
-            x = anchor.x + (anchor.width - w) * 0.5
-            y = anchor.y - h - gap
-        case .left:
-            x = anchor.x - w - gap
-            y = anchor.y + (anchor.height - h) * 0.5
-        case .right:
-            x = anchor.x + anchor.width + gap
-            y = anchor.y + (anchor.height - h) * 0.5
-        case .bottom, .auto:
-            x = anchor.x + (anchor.width - w) * 0.5
-            y = anchor.y + anchor.height + gap
-        }
-        if let screen = NSScreen.screens.first {
-            let maxX = Float(screen.frame.width) - w - margin
-            let maxY = Float(screen.frame.height) - h - margin
-            return ScreenRect(
-                x: min(max(x, margin), max(margin, maxX)),
-                y: min(max(y, margin), max(margin, maxY)),
-                width: w, height: h
-            )
-        }
-        return ScreenRect(x: max(x, margin), y: max(y, margin), width: w, height: h)
+        SurfaceGeometry.anchoredFlyoutRect(size: size, anchor: anchor, edge: edge)
     }
 }

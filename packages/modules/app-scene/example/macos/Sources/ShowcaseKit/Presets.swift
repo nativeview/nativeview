@@ -68,7 +68,7 @@ public enum ShowcasePresets {
             initialBounds: ScreenRect(x: 96, y: 96, width: 440, height: 320),
             minSize: Size2f(width: 280, height: 180),
             maxSize: Size2f(width: 960, height: 720),
-            flags: 0x3,
+            flags: WindowFlags.standard.rawValue,
             parentSurfaceId: 0,
             anchorKind: .none,
             preferredEdge: .auto,

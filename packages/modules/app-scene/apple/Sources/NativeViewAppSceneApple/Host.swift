@@ -224,7 +224,7 @@ public final class NvAppSceneAppleHost: HybridAppSceneHost, @unchecked Sendable 
         if spec.singleton, let existing = singletons[spec.surfaceKey], var rec = surfaces[existing] {
             let wasHib = rec.hibernated
             rec.hibernated = false
-            rec.spec = spec
+            let preservedSpec = rec.spec
             surfaces[existing] = rec
             if wasHib { _ = wm?.setSceneState(existing, .normal) }
             _ = wm?.focusWindow(existing)
@@ -232,7 +232,7 @@ public final class NvAppSceneAppleHost: HybridAppSceneHost, @unchecked Sendable 
             stateLock.unlock()
             try? applyPresenceUnlocked(args)
             if wasHib {
-                del?.onShowSurface(surfaceId: existing, spec: spec)
+                del?.onShowSurface(surfaceId: existing, spec: preservedSpec)
                 sinkBox.emit { sink in
                     _ = AppSceneHostRegistration.emitSurfaceStateChanged(
                         sink: sink, target: NvSurfaceToken(surface_id: 0, reload_gen: 0),
