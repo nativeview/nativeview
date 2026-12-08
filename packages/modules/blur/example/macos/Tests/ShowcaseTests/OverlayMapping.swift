@@ -260,4 +260,47 @@ final class OverlayMappingTests: XCTestCase {
         XCTAssertEqual(phoneDesc.frame.width, 336, accuracy: 1e-4)
         XCTAssertEqual(phoneDesc.frame.minX, 12, accuracy: 1e-4)
     }
+
+    @MainActor
+    func testOverlappingSceneAcquireAndUpdateKeepsBorrowedSceneValidUntilRelease() throws {
+        let bridge = try BlurShowcaseSceneBridge(
+            initialConfig: BlurShowcaseConfig(material: .ultraThin, intensity: 0.5, tint: .clear)
+        )
+        XCTAssertEqual(bridge.activeBorrowCountForTesting, 0)
+        XCTAssertEqual(bridge.retiredSnapshotCountForTesting, 0)
+
+        try bridge.controller.session.withScene { borrowed in
+            XCTAssertEqual(bridge.activeBorrowCountForTesting, 1)
+            let firstFrameId = borrowed.frameId
+            let initialRootRect = try XCTUnwrap(borrowed.rect(1))
+            XCTAssertGreaterThan(borrowed.nodeCapacity, 1)
+
+            // Publish multiple new frames while the first borrow is still live.
+            for mat in ShowcaseMaterials.all {
+                bridge.update(
+                    config: BlurShowcaseConfig(material: mat, intensity: 0.95, tint: .deepIndigo),
+                    stageSize: CGSize(width: 480, height: 260)
+                )
+            }
+
+            XCTAssertEqual(bridge.activeBorrowCountForTesting, 1)
+            XCTAssertGreaterThanOrEqual(bridge.retiredSnapshotCountForTesting, 1)
+
+            // Borrowed slabs from the first snapshot must stay alive and intact until release.
+            XCTAssertEqual(borrowed.frameId, firstFrameId)
+            let postUpdateRect = try XCTUnwrap(borrowed.rect(1))
+            XCTAssertEqual(postUpdateRect.width, initialRootRect.width, accuracy: 0.01)
+            XCTAssertEqual(postUpdateRect.height, initialRootRect.height, accuracy: 0.01)
+        }
+
+        XCTAssertEqual(bridge.activeBorrowCountForTesting, 0)
+        XCTAssertEqual(bridge.retiredSnapshotCountForTesting, 0)
+
+        // Subsequent borrow observes the updated frame after all retired snapshots drained.
+        try bridge.controller.session.withScene { latest in
+            let latestRootRect = try XCTUnwrap(latest.rect(1))
+            XCTAssertEqual(latestRootRect.width, 480, accuracy: 0.01)
+            XCTAssertEqual(latestRootRect.height, 260, accuracy: 0.01)
+        }
+    }
 }

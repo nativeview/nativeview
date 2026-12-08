@@ -8,6 +8,31 @@ import NativeViewSwiftUI
 
 private func showcaseNoAppInterface(_ id: UInt32) -> UnsafeRawPointer? { nil }
 
+/// Immutable published `NvSceneView` snapshot owning all pinned slab allocations and
+/// `SceneFactsTable` storage until every overlapping `scene_acquire` borrow releases.
+private final class PublishedBlurSnapshot: @unchecked Sendable {
+    let view: NvSceneView
+    let frameId: UInt64
+    private let facts: SceneFactsTable<NvSceneFact>
+    private let pinned: [UnsafeMutableRawPointer]
+
+    init(
+        view: NvSceneView,
+        frameId: UInt64,
+        facts: SceneFactsTable<NvSceneFact>,
+        pinned: [UnsafeMutableRawPointer]
+    ) {
+        self.view = view
+        self.frameId = frameId
+        self.facts = facts
+        self.pinned = pinned
+    }
+
+    deinit {
+        for ptr in pinned { ptr.deallocate() }
+    }
+}
+
 /// Per-instance in-memory scene state backing `NvSceneCanvasView` + `NvBlurOverlayComponent`
 /// without requiring an external `libnv_runtime` dynamic library.
 private final class SceneState: @unchecked Sendable {
@@ -29,30 +54,21 @@ private final class SceneState: @unchecked Sendable {
     private var textSlab: [UInt8] = []
     private var tables: [TableBuffer] = []
     private var frameId: UInt64 = 0
-    private var publishedFrameId: UInt64 = 0
-    private var cachedSceneView: NvSceneView?
-    private var pinned: [UnsafeMutableRawPointer] = []
-    private var tableViews: [NvTableView] = []
-    private var facts = SceneFactsTable<NvSceneFact>(nodeCapacity: 0) {
-        NvSceneFact(fact_id: $0, stride: $1, count: $2, data: $3)
-    }
-
-    deinit {
-        lock.lock()
-        for ptr in pinned { ptr.deallocate() }
-        pinned.removeAll()
-        lock.unlock()
-    }
+    private var activeSnapshot: PublishedBlurSnapshot?
+    private var retiredSnapshots: [PublishedBlurSnapshot] = []
+    private var activeBorrows: Int = 0
 
     func rebuild(config: BlurShowcaseConfig, stageSize: CGSize) {
+        var toDrop: [PublishedBlurSnapshot] = []
         lock.lock()
-        defer { lock.unlock() }
-
-        for ptr in pinned { ptr.deallocate() }
-        pinned.removeAll()
-        tableViews.removeAll()
-        cachedSceneView = nil
-        publishedFrameId = 0
+        if let prev = activeSnapshot {
+            if activeBorrows > 0 {
+                retiredSnapshots.append(prev)
+            } else {
+                toDrop.append(prev)
+            }
+            activeSnapshot = nil
+        }
         rows = [NvNodeRow()]
         rects = [NvLayoutRect()]
         children = []
@@ -165,20 +181,22 @@ private final class SceneState: @unchecked Sendable {
 
         rootChildren.append(blurNode)
         setChildren(root, rootChildren)
+        lock.unlock()
+        _ = toDrop
     }
 
-    func publish() -> NvSceneView {
+    func acquireScene() -> NvSceneView {
+        var toDrop: [PublishedBlurSnapshot] = []
         lock.lock()
-        defer { lock.unlock() }
-
-        if let cached = cachedSceneView, publishedFrameId == frameId {
-            return cached
+        if let existing = activeSnapshot, existing.frameId == frameId {
+            activeBorrows += 1
+            let view = existing.view
+            lock.unlock()
+            return view
         }
 
-        for ptr in pinned { ptr.deallocate() }
-        pinned.removeAll()
-
-        tableViews = tables.map { t in
+        var pinned: [UnsafeMutableRawPointer] = []
+        let tableViews: [NvTableView] = tables.map { t in
             var dir: [UInt32] = []
             var pages: [UInt32] = []
             if t.sparse {
@@ -203,16 +221,16 @@ private final class SceneState: @unchecked Sendable {
                 row_index_dir_len: UInt32(dir.count),
                 row_index_page_count: UInt32(pages.count / Self.pageLen),
                 _pad0: 0,
-                rows: pin(t.rows),
-                owners: pin(t.owners),
+                rows: Self.pin(t.rows, into: &pinned),
+                owners: Self.pin(t.owners, into: &pinned),
                 dirty_owners: nil,
                 detached_owners: nil,
-                row_index_dir: pin(dir),
-                row_index_pages: pin(pages)
+                row_index_dir: Self.pin(dir, into: &pinned),
+                row_index_pages: Self.pin(pages, into: &pinned)
             )
         }
 
-        facts = SceneFactsTable(nodeCapacity: rows.count) {
+        let facts = SceneFactsTable(nodeCapacity: rows.count) {
             NvSceneFact(fact_id: $0, stride: $1, count: $2, data: $3)
         }
 
@@ -233,13 +251,13 @@ private final class SceneState: @unchecked Sendable {
             paragraph_run_count: 0,
             paragraph_text_len: 0,
             overlay_count: 0,
-            rows: pin(rows),
-            rects: pin(rects),
-            text_slab: pin(textSlab),
-            children_slab: pin(children),
+            rows: Self.pin(rows, into: &pinned),
+            rects: Self.pin(rects, into: &pinned),
+            text_slab: Self.pin(textSlab, into: &pinned),
+            children_slab: Self.pin(children, into: &pinned),
             dirty_indices: nil,
             removed_ids: nil,
-            tables: pin(tableViews),
+            tables: Self.pin(tableViews, into: &pinned),
             scroll_offsets: nil,
             dirty_resources: nil,
             moved_indices: nil,
@@ -251,12 +269,56 @@ private final class SceneState: @unchecked Sendable {
             facts: UnsafePointer(facts.entries.baseAddress),
             fact_count: facts.count
         )
-        cachedSceneView = view
-        publishedFrameId = frameId
+        let snapshot = PublishedBlurSnapshot(
+            view: view,
+            frameId: frameId,
+            facts: facts,
+            pinned: pinned
+        )
+        if let prev = activeSnapshot {
+            if activeBorrows > 0 {
+                retiredSnapshots.append(prev)
+            } else {
+                toDrop.append(prev)
+            }
+        }
+        activeSnapshot = snapshot
+        activeBorrows += 1
+        lock.unlock()
+        _ = toDrop
         return view
     }
 
-    private func pin<T>(_ values: [T]) -> UnsafePointer<T>? {
+    func releaseScene() -> Int32 {
+        var toDrop: [PublishedBlurSnapshot] = []
+        lock.lock()
+        guard activeBorrows > 0 else {
+            lock.unlock()
+            return Int32(NV_RUNTIME_INVALID_ARG.rawValue)
+        }
+        activeBorrows -= 1
+        if activeBorrows == 0 && !retiredSnapshots.isEmpty {
+            toDrop = retiredSnapshots
+            retiredSnapshots.removeAll()
+        }
+        lock.unlock()
+        _ = toDrop
+        return 0
+    }
+
+    var activeBorrowCountForTesting: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return activeBorrows
+    }
+
+    var retiredSnapshotCountForTesting: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return retiredSnapshots.count
+    }
+
+    private static func pin<T>(_ values: [T], into pinned: inout [UnsafeMutableRawPointer]) -> UnsafePointer<T>? {
         guard !values.isEmpty else { return nil }
         let p = UnsafeMutablePointer<T>.allocate(capacity: values.count)
         p.initialize(from: values, count: values.count)
@@ -447,15 +509,24 @@ private final class RuntimeRegistry: @unchecked Sendable {
         a.hit_test = { _, _, _, out in out?.pointee = 0; return 0 }
         a.scroll_by = { _, _, _, _, ox, oy in ox?.pointee = 0; oy?.pointee = 0; return 0 }
         a.scene_acquire = { handle, out in
-            guard let handle,
-                  let state = RuntimeRegistry.shared.state(forSurface: UInt32(UInt(bitPattern: handle)))
-            else {
+            guard let handle, let out else {
+                return Int32(NV_RUNTIME_INVALID_ARG.rawValue)
+            }
+            guard let state = RuntimeRegistry.shared.state(forSurface: UInt32(UInt(bitPattern: handle))) else {
                 return Int32(NV_RUNTIME_NOT_FOUND.rawValue)
             }
-            out?.pointee = state.publish()
+            out.pointee = state.acquireScene()
             return 0
         }
-        a.scene_release = { _ in 0 }
+        a.scene_release = { handle in
+            guard let handle else {
+                return Int32(NV_RUNTIME_INVALID_ARG.rawValue)
+            }
+            guard let state = RuntimeRegistry.shared.state(forSurface: UInt32(UInt(bitPattern: handle))) else {
+                return Int32(NV_RUNTIME_NOT_FOUND.rawValue)
+            }
+            return state.releaseScene()
+        }
         a.get_metrics = { _, _ in 0 }
         a.pair_connect = { _, _, _ in 0 }
         a.pair_disconnect = { _ in 0 }
@@ -570,4 +641,7 @@ public final class BlurShowcaseSceneBridge: ObservableObject {
     public var currentDescriptor: NvBlurSurfaceDescriptor? {
         controller.store.blurSurfaces().first
     }
+
+    public var activeBorrowCountForTesting: Int { state.activeBorrowCountForTesting }
+    public var retiredSnapshotCountForTesting: Int { state.retiredSnapshotCountForTesting }
 }
