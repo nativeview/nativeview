@@ -85,6 +85,7 @@ val testProjects = linkedMapOf(
     "nativeview-haptics-example-android" to "packages/modules/haptics/example/android",
     "nativeview-image-android" to "packages/modules/image/android",
     "nativeview-image-compose" to "packages/modules/image/compose",
+    "nativeview-image-example-android" to "packages/modules/image/example/android",
     "nativeview-linking-android" to "packages/modules/linking/android",
     "nativeview-linking-example-android" to "packages/modules/linking/example/android",
     "nativeview-media-fit-android" to "packages/modules/media-fit/android",

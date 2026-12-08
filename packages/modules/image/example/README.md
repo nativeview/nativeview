@@ -81,3 +81,12 @@ swift build
 swift test
 swift run ImageShowcaseApp
 ```
+
+## Standalone Android Views Showcase (`android/`)
+
+Zero-AndroidX Android Views showcase hosting `NvImageAndroidComponent` + `NvBitmapCache` inside `NvSceneRenderer`, verified on JVM with Robolectric `@GraphicsMode(NATIVE)`.
+
+```bash
+./scripts/test-android.sh --max-workers=2 --no-daemon :nativeview-image-example-android:testDebugUnitTest
+./gradlew -p packages/modules/image/example/android assembleDebug
+```
