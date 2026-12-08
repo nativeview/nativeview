@@ -7,6 +7,7 @@
 
 import zlib from "node:zlib";
 import { HostConformance } from "../../../packages/core/host-ts/test/host_conformance.generated.mjs";
+import { PackConformance } from "../../../packages/core/host-ts/test/pack_conformance.generated.mjs";
 
 const MOUNT_ID = "nv-conformance-root";
 
@@ -80,252 +81,257 @@ async function waitPaint(cdp, evalJs) {
   );
 }
 
+async function createWebProbe({ cdp, evalJs, c, pack }) {
+  const w = Math.ceil(c.width);
+  const h = Math.ceil(c.height);
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: w,
+    height: h,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  const ctorExpr = pack
+    ? `window.__nvWasmMod.NvWebConformanceProbe.new_pack(${JSON.stringify(MOUNT_ID)}, ${c.width}, ${c.height})`
+    : `new window.__nvWasmMod.NvWebConformanceProbe(${JSON.stringify(MOUNT_ID)}, ${c.width}, ${c.height})`;
+  await evalJs(
+    cdp,
+    `(() => {
+      if (window.__nvConfProbe) {
+        try { window.__nvConfProbe.destroy(); window.__nvConfProbe.free(); } catch {}
+        window.__nvConfProbe = null;
+      }
+      document.getElementById(${JSON.stringify(MOUNT_ID)})?.remove();
+      const el = document.createElement('div');
+      el.id = ${JSON.stringify(MOUNT_ID)};
+      el.style.cssText = 'position:fixed;left:0;top:0;width:${w}px;height:${h}px;margin:0;padding:0;box-sizing:border-box;overflow:hidden;z-index:2147483647;background:#ffffff;';
+      document.body.appendChild(el);
+      window.__nvConfProbe = ${ctorExpr};
+    })()`
+  );
+
+  return {
+    async deliver(frameBytes) {
+      const arr = Array.from(frameBytes);
+      await evalJs(
+        cdp,
+        `(() => {
+          window.__nvConfProbe.deliver(new Uint8Array(${JSON.stringify(arr)}));
+          const root = document.querySelector('#${MOUNT_ID} > [data-nv-id="1"]');
+          if (root) {
+            root.style.width = '100%';
+            root.style.height = '100%';
+          }
+        })()`
+      );
+      await waitPaint(cdp, evalJs);
+    },
+
+    async frame(node) {
+      return evalJs(
+        cdp,
+        `(() => {
+          const el = document.querySelector('#${MOUNT_ID} [data-nv-id="${node >>> 0}"]');
+          if (!el || el.getClientRects().length === 0) return null;
+          const r = el.getBoundingClientRect();
+          return [r.left, r.top, r.width, r.height];
+        })()`
+      );
+    },
+
+    async hit(x, y) {
+      return evalJs(
+        cdp,
+        `(() => {
+          const el = document.elementFromPoint(${x}, ${y});
+          const found = el?.closest('#${MOUNT_ID} [data-nv-id]');
+          return found ? (Number(found.getAttribute('data-nv-id')) >>> 0) : 0;
+        })()`
+      );
+    },
+
+    async click(x, y) {
+      await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+      await cdp.send("Input.dispatchMouseEvent", {
+        type: "mousePressed",
+        x,
+        y,
+        button: "left",
+        buttons: 1,
+        clickCount: 1,
+      });
+      await cdp.send("Input.dispatchMouseEvent", {
+        type: "mouseReleased",
+        x,
+        y,
+        button: "left",
+        buttons: 0,
+        clickCount: 1,
+      });
+      await waitPaint(cdp, evalJs);
+    },
+
+    async key(node, keyName) {
+      const focused = await evalJs(
+        cdp,
+        `(() => {
+          const el = document.querySelector('#${MOUNT_ID} [data-nv-id="${node >>> 0}"]');
+          if (!el) return false;
+          el.focus({ preventScroll: true });
+          return document.activeElement === el;
+        })()`
+      );
+      if (!focused) {
+        throw new Error(`conformance key: failed to focus node 0x${(node >>> 0).toString(16)}`);
+      }
+      const kp = cdpKeyParams(keyName);
+      await cdp.send("Input.dispatchKeyEvent", {
+        type: kp.text ? "keyDown" : "rawKeyDown",
+        key: kp.key,
+        code: kp.code,
+        windowsVirtualKeyCode: kp.vk,
+        nativeVirtualKeyCode: kp.vk,
+        ...(kp.text ? { text: kp.text, unmodifiedText: kp.text } : {}),
+      });
+      await cdp.send("Input.dispatchKeyEvent", {
+        type: "keyUp",
+        key: kp.key,
+        code: kp.code,
+        windowsVirtualKeyCode: kp.vk,
+        nativeVirtualKeyCode: kp.vk,
+      });
+      await waitPaint(cdp, evalJs);
+    },
+
+    async takeEvents() {
+      return evalJs(cdp, `Array.from(window.__nvConfProbe.take_events())`);
+    },
+
+    async a11y(node) {
+      const evalRes = await cdp.send("Runtime.evaluate", {
+        expression: `document.querySelector('#${MOUNT_ID} [data-nv-id="${node >>> 0}"]')`,
+        returnByValue: false,
+      });
+      const objectId = evalRes?.result?.objectId;
+      if (!objectId) return null;
+      try {
+        const ax = await cdp.send("Accessibility.getPartialAXTree", {
+          objectId,
+          fetchRelatives: false,
+        });
+        const axNode = ax?.nodes?.find((n) => !n.ignored && n.role?.value) || ax?.nodes?.[0];
+        if (!axNode?.role?.value) return null;
+        const roleStr = String(axNode.role.value);
+        const label = axNode.name?.value != null ? String(axNode.name.value) : "";
+        const role = await evalJs(
+          cdp,
+          `window.__nvWasmMod.nv_conformance_parse_aria_role(${JSON.stringify(roleStr)})`
+        );
+        if (role < 0) return null;
+        const props = Array.isArray(axNode.properties) ? axNode.properties : [];
+        let checked = -1;
+        const chkProp = props.find((p) => p.name === "checked")?.value?.value;
+        if (chkProp === "true" || chkProp === true) checked = 1;
+        else if (chkProp === "mixed") checked = 2;
+        else if (chkProp === "false" || chkProp === false) checked = 0;
+        let valueNow = null;
+        const valProp = props.find((p) => p.name === "valuenow")?.value?.value ?? axNode.value?.value;
+        if (valProp != null && valProp !== "") {
+          const parsed = Number(valProp);
+          if (Number.isFinite(parsed)) valueNow = parsed;
+        }
+        return { role, label, checked, valueNow };
+      } finally {
+        await cdp.send("Runtime.releaseObject", { objectId }).catch(() => {});
+      }
+    },
+
+    async pixel(x, y) {
+      await waitPaint(cdp, evalJs);
+      const { data } = await cdp.send("Page.captureScreenshot", {
+        format: "png",
+        clip: { x: Math.floor(x), y: Math.floor(y), width: 1, height: 1, scale: 1 },
+      });
+      return decodeFirstPixelRgba(Buffer.from(data, "base64"));
+    },
+
+    async focus(node) {
+      const ok = await evalJs(
+        cdp,
+        `(() => {
+          const el = document.querySelector('#${MOUNT_ID} [data-nv-id="${node >>> 0}"]');
+          if (!el) return false;
+          el.focus({ preventScroll: true });
+          return document.activeElement === el;
+        })()`
+      );
+      if (!ok) {
+        throw new Error(`conformance focus: failed to focus node 0x${(node >>> 0).toString(16)}`);
+      }
+    },
+
+    async focused() {
+      return evalJs(
+        cdp,
+        `(() => {
+          const found = document.activeElement?.closest('#${MOUNT_ID} [data-nv-id]');
+          return found ? (Number(found.getAttribute('data-nv-id')) >>> 0) : 0;
+        })()`
+      );
+    },
+
+    async takeCloseEvents() {
+      // Chromium dispatches `<dialog>` `close` / `[popover]` `toggle` on the next animation frame.
+      await cdp.send("Page.bringToFront");
+      await evalJs(
+        cdp,
+        `new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))`
+      );
+      return evalJs(cdp, `Array.from(window.__nvConfProbe.take_close_events())`);
+    },
+
+    async scroll(node, dx, dy) {
+      await evalJs(
+        cdp,
+        `(() => {
+          const el = document.querySelector('#${MOUNT_ID} [data-nv-id="${node >>> 0}"]');
+          if (el) el.scrollBy(${dx}, ${dy});
+        })()`
+      );
+      await waitPaint(cdp, evalJs);
+    },
+
+    async scrollOffset(node) {
+      return evalJs(
+        cdp,
+        `(() => {
+          const el = document.querySelector('#${MOUNT_ID} [data-nv-id="${node >>> 0}"]');
+          if (!el) return null;
+          return [el.scrollLeft, el.scrollTop];
+        })()`
+      );
+    },
+
+    async close() {
+      await evalJs(
+        cdp,
+        `(() => {
+          if (window.__nvConfProbe) {
+            try { window.__nvConfProbe.destroy(); window.__nvConfProbe.free(); } catch {}
+            window.__nvConfProbe = null;
+          }
+          document.getElementById(${JSON.stringify(MOUNT_ID)})?.remove();
+        })()`
+      );
+    },
+  };
+}
+
 /** Runs the full generated host conformance suite on real Chrome (`Host::Web`). */
 export async function runHostConformanceWebSuite({ cdp, evalJs }) {
   console.log("==> Running Web Host Conformance Suite (HostConformance.run(\"web\"))...");
   await cdp.send("Accessibility.enable");
 
-  const report = await HostConformance.run("web", async (c) => {
-    const w = Math.ceil(c.width);
-    const h = Math.ceil(c.height);
-    await cdp.send("Emulation.setDeviceMetricsOverride", {
-      width: w,
-      height: h,
-      deviceScaleFactor: 1,
-      mobile: false,
-    });
-    await evalJs(
-      cdp,
-      `(() => {
-        if (window.__nvConfProbe) {
-          try { window.__nvConfProbe.destroy(); window.__nvConfProbe.free(); } catch {}
-          window.__nvConfProbe = null;
-        }
-        document.getElementById(${JSON.stringify(MOUNT_ID)})?.remove();
-        const el = document.createElement('div');
-        el.id = ${JSON.stringify(MOUNT_ID)};
-        el.style.cssText = 'position:fixed;left:0;top:0;width:${w}px;height:${h}px;margin:0;padding:0;box-sizing:border-box;overflow:hidden;z-index:2147483647;background:#ffffff;';
-        document.body.appendChild(el);
-        window.__nvConfProbe = new window.__nvWasmMod.NvWebConformanceProbe(${JSON.stringify(MOUNT_ID)}, ${c.width}, ${c.height});
-      })()`
-    );
-
-    return {
-      async deliver(frameBytes) {
-        const arr = Array.from(frameBytes);
-        await evalJs(
-          cdp,
-          `(() => {
-            window.__nvConfProbe.deliver(new Uint8Array(${JSON.stringify(arr)}));
-            const root = document.querySelector('#${MOUNT_ID} > [data-nv-id="1"]');
-            if (root) {
-              root.style.width = '100%';
-              root.style.height = '100%';
-            }
-          })()`
-        );
-        await waitPaint(cdp, evalJs);
-      },
-
-      async frame(node) {
-        return evalJs(
-          cdp,
-          `(() => {
-            const el = document.querySelector('#${MOUNT_ID} [data-nv-id="${node >>> 0}"]');
-            if (!el || el.getClientRects().length === 0) return null;
-            const r = el.getBoundingClientRect();
-            return [r.left, r.top, r.width, r.height];
-          })()`
-        );
-      },
-
-      async hit(x, y) {
-        return evalJs(
-          cdp,
-          `(() => {
-            const el = document.elementFromPoint(${x}, ${y});
-            const found = el?.closest('#${MOUNT_ID} [data-nv-id]');
-            return found ? (Number(found.getAttribute('data-nv-id')) >>> 0) : 0;
-          })()`
-        );
-      },
-
-      async click(x, y) {
-        await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
-        await cdp.send("Input.dispatchMouseEvent", {
-          type: "mousePressed",
-          x,
-          y,
-          button: "left",
-          buttons: 1,
-          clickCount: 1,
-        });
-        await cdp.send("Input.dispatchMouseEvent", {
-          type: "mouseReleased",
-          x,
-          y,
-          button: "left",
-          buttons: 0,
-          clickCount: 1,
-        });
-        await waitPaint(cdp, evalJs);
-      },
-
-      async key(node, keyName) {
-        const focused = await evalJs(
-          cdp,
-          `(() => {
-            const el = document.querySelector('#${MOUNT_ID} [data-nv-id="${node >>> 0}"]');
-            if (!el) return false;
-            el.focus({ preventScroll: true });
-            return document.activeElement === el;
-          })()`
-        );
-        if (!focused) {
-          throw new Error(`conformance key: failed to focus node 0x${(node >>> 0).toString(16)}`);
-        }
-        const kp = cdpKeyParams(keyName);
-        await cdp.send("Input.dispatchKeyEvent", {
-          type: kp.text ? "keyDown" : "rawKeyDown",
-          key: kp.key,
-          code: kp.code,
-          windowsVirtualKeyCode: kp.vk,
-          nativeVirtualKeyCode: kp.vk,
-          ...(kp.text ? { text: kp.text, unmodifiedText: kp.text } : {}),
-        });
-        await cdp.send("Input.dispatchKeyEvent", {
-          type: "keyUp",
-          key: kp.key,
-          code: kp.code,
-          windowsVirtualKeyCode: kp.vk,
-          nativeVirtualKeyCode: kp.vk,
-        });
-        await waitPaint(cdp, evalJs);
-      },
-
-      async takeEvents() {
-        return evalJs(cdp, `Array.from(window.__nvConfProbe.take_events())`);
-      },
-
-      async a11y(node) {
-        const evalRes = await cdp.send("Runtime.evaluate", {
-          expression: `document.querySelector('#${MOUNT_ID} [data-nv-id="${node >>> 0}"]')`,
-          returnByValue: false,
-        });
-        const objectId = evalRes?.result?.objectId;
-        if (!objectId) return null;
-        try {
-          const ax = await cdp.send("Accessibility.getPartialAXTree", {
-            objectId,
-            fetchRelatives: false,
-          });
-          const axNode = ax?.nodes?.find((n) => !n.ignored && n.role?.value) || ax?.nodes?.[0];
-          if (!axNode?.role?.value) return null;
-          const roleStr = String(axNode.role.value);
-          const label = axNode.name?.value != null ? String(axNode.name.value) : "";
-          const role = await evalJs(
-            cdp,
-            `window.__nvWasmMod.nv_conformance_parse_aria_role(${JSON.stringify(roleStr)})`
-          );
-          if (role < 0) return null;
-          const props = Array.isArray(axNode.properties) ? axNode.properties : [];
-          let checked = -1;
-          const chkProp = props.find((p) => p.name === "checked")?.value?.value;
-          if (chkProp === "true" || chkProp === true) checked = 1;
-          else if (chkProp === "mixed") checked = 2;
-          else if (chkProp === "false" || chkProp === false) checked = 0;
-          let valueNow = null;
-          const valProp = props.find((p) => p.name === "valuenow")?.value?.value ?? axNode.value?.value;
-          if (valProp != null && valProp !== "") {
-            const parsed = Number(valProp);
-            if (Number.isFinite(parsed)) valueNow = parsed;
-          }
-          return { role, label, checked, valueNow };
-        } finally {
-          await cdp.send("Runtime.releaseObject", { objectId }).catch(() => {});
-        }
-      },
-
-      async pixel(x, y) {
-        await waitPaint(cdp, evalJs);
-        const { data } = await cdp.send("Page.captureScreenshot", {
-          format: "png",
-          clip: { x: Math.floor(x), y: Math.floor(y), width: 1, height: 1, scale: 1 },
-        });
-        return decodeFirstPixelRgba(Buffer.from(data, "base64"));
-      },
-
-      async focus(node) {
-        const ok = await evalJs(
-          cdp,
-          `(() => {
-            const el = document.querySelector('#${MOUNT_ID} [data-nv-id="${node >>> 0}"]');
-            if (!el) return false;
-            el.focus({ preventScroll: true });
-            return document.activeElement === el;
-          })()`
-        );
-        if (!ok) {
-          throw new Error(`conformance focus: failed to focus node 0x${(node >>> 0).toString(16)}`);
-        }
-      },
-
-      async focused() {
-        return evalJs(
-          cdp,
-          `(() => {
-            const found = document.activeElement?.closest('#${MOUNT_ID} [data-nv-id]');
-            return found ? (Number(found.getAttribute('data-nv-id')) >>> 0) : 0;
-          })()`
-        );
-      },
-
-      async takeCloseEvents() {
-        // Chromium dispatches `<dialog>` `close` / `[popover]` `toggle` on the next animation frame.
-        await cdp.send("Page.bringToFront");
-        await evalJs(
-          cdp,
-          `new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))`
-        );
-        return evalJs(cdp, `Array.from(window.__nvConfProbe.take_close_events())`);
-      },
-
-      async scroll(node, dx, dy) {
-        await evalJs(
-          cdp,
-          `(() => {
-            const el = document.querySelector('#${MOUNT_ID} [data-nv-id="${node >>> 0}"]');
-            if (el) el.scrollBy(${dx}, ${dy});
-          })()`
-        );
-        await waitPaint(cdp, evalJs);
-      },
-
-      async scrollOffset(node) {
-        return evalJs(
-          cdp,
-          `(() => {
-            const el = document.querySelector('#${MOUNT_ID} [data-nv-id="${node >>> 0}"]');
-            if (!el) return null;
-            return [el.scrollLeft, el.scrollTop];
-          })()`
-        );
-      },
-
-      async close() {
-        await evalJs(
-          cdp,
-          `(() => {
-            if (window.__nvConfProbe) {
-              try { window.__nvConfProbe.destroy(); window.__nvConfProbe.free(); } catch {}
-              window.__nvConfProbe = null;
-            }
-            document.getElementById(${JSON.stringify(MOUNT_ID)})?.remove();
-          })()`
-        );
-      },
-    };
-  });
+  const report = await HostConformance.run("web", (c) => createWebProbe({ cdp, evalJs, c, pack: false }));
 
   await cdp.send("Emulation.setDeviceMetricsOverride", {
     width: 1280,
@@ -336,5 +342,24 @@ export async function runHostConformanceWebSuite({ cdp, evalJs }) {
 
   if (!report.print("web") || !report.complete()) {
     throw new Error(`Web host conformance failed:\n${report.failures.join("\n")}`);
+  }
+}
+
+/** Runs the opt-in pack-level module conformance suite (`nv.canvas`, `nv.svg`, `nv.shader`, `nv.gauge`) on Chrome. */
+export async function runPackConformanceWebSuite({ cdp, evalJs }) {
+  console.log("==> Running Web Pack Module Conformance Suite (PackConformance.run(\"web\"))...");
+  await cdp.send("Accessibility.enable");
+
+  const report = await PackConformance.run("web", (c) => createWebProbe({ cdp, evalJs, c, pack: true }));
+
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 1280,
+    height: 840,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+
+  if (!report.print("web (pack)") || !report.complete()) {
+    throw new Error(`Web pack conformance failed:\n${report.failures.join("\n")}`);
   }
 }

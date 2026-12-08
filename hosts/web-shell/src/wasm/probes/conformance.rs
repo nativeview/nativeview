@@ -4,6 +4,7 @@
 use nativeview_abi::{EventBatchBuf, SurfaceId};
 use nativeview_backend_web::WebBackend;
 use nativeview_engine::{StoreBackend, StoreWireReplica, Viewport};
+use nativeview_store::NvTable as _;
 use nativeview_tables::tables::{AriaRole, core_realization_order, register_core_tables};
 use wasm_bindgen::prelude::*;
 
@@ -18,11 +19,27 @@ pub struct NvWebConformanceProbe {
 
 #[wasm_bindgen]
 impl NvWebConformanceProbe {
-    /// Mounts a fresh `WebBackend` into `#<container_id>` at `(width, height)` DIPs.
+    /// Mounts a fresh zero-module `WebBackend` into `#<container_id>` at `(width, height)` DIPs.
     #[wasm_bindgen(constructor)]
     pub fn new(container_id: &str, width: f32, height: f32) -> Result<Self, JsValue> {
+        Self::mount(container_id, width, height, false)
+    }
+
+    /// Mounts a `WebBackend` with the opt-in module pack (`nv.canvas`, `nv.svg`, `nv.shader`,
+    /// `nv.gauge`) registered for `PackConformance` verification.
+    pub fn new_pack(container_id: &str, width: f32, height: f32) -> Result<Self, JsValue> {
+        Self::mount(container_id, width, height, true)
+    }
+
+    fn mount(container_id: &str, width: f32, height: f32, register_pack: bool) -> Result<Self, JsValue> {
         register_core_tables();
         nativeview_web_html::register_web_html_tables();
+        if register_pack {
+            let _ = nativeview_canvas::Canvas::slot();
+            let _ = nativeview_svg::Svg::slot();
+            let _ = nativeview_shader::Shader::slot();
+            let _ = nativeview_gauge::Gauge::slot();
+        }
         let doc = web_sys::window()
             .and_then(|w| w.document())
             .ok_or_else(|| JsValue::from_str("missing document"))?;
@@ -31,6 +48,12 @@ impl NvWebConformanceProbe {
             .ok_or_else(|| JsValue::from_str(&format!("mount '#{container_id}' not found")))?;
         let mut web = WebBackend::mount_into(container);
         nativeview_web_html_web::register_web_html_systems(web.table_registry_mut());
+        if register_pack {
+            web.register_table_system(nativeview_canvas_web::CanvasWebSystem::new())
+                .register_table_system(nativeview_svg_web::SvgWebSystem)
+                .register_table_system(nativeview_shader_web::ShaderWebSystem::new())
+                .register_table_system(nativeview_gauge_web::GaugeWebSystem);
+        }
         web.set_viewport(SurfaceId::ROOT, Viewport { width, height, scale_factor: 1.0 });
         Ok(Self {
             replica: StoreWireReplica::new(web, core_realization_order()),

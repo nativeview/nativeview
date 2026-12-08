@@ -5,7 +5,9 @@
 
 #include <nv/host/testing/scratch_dir.hpp>
 #include <nv/host/testing/scripted_app.hpp>
+#if __has_include(<nv/text_input/hints.hpp>)
 #include <nv/text_input/hints.hpp>
+#endif
 
 #include <cmath>
 #include <cstdlib>

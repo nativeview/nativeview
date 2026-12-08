@@ -9,7 +9,7 @@ import { runCanvasParitySuite } from "./canvas_parity.mjs";
 import { runChartsParitySuite } from "./charts_parity.mjs";
 import { runClipboardWebSuite } from "./clipboard.mjs";
 import { runCloseRequestSuite } from "./close_request.mjs";
-import { runHostConformanceWebSuite } from "./conformance.mjs";
+import { runHostConformanceWebSuite, runPackConformanceWebSuite } from "./conformance.mjs";
 import { runContainerQuerySuite } from "./container_query.mjs";
 import { runCoreControlsSuite } from "./core_controls.mjs";
 import { runForcedColorsBehavioralSuite } from "./forced_colors.mjs";
@@ -112,6 +112,12 @@ const ONLY_SUITES = {
     url: "?app=studio&ws=off&bundle=dev",
     ready: STUDIO_DEV_READY,
     run: (ctx) => runHostConformanceWebSuite(ctx),
+  },
+  "pack-conformance": {
+    bundle: "dev",
+    url: "?app=studio&ws=off&bundle=dev",
+    ready: STUDIO_DEV_READY,
+    run: (ctx) => runPackConformanceWebSuite(ctx),
   },
   "native-component": {
     bundle: "dev",

@@ -33,19 +33,6 @@ pub fn pack_cases() -> Vec<CaseVector> {
     ]
 }
 
-fn root_canvas(b: &mut CaseBuilder, w: f32, h: f32) -> (NodeId, NodeId) {
-    b.frame(|tx| {
-        let root = tx.create();
-        tx.edit::<Layout>(root).width(Length::points(w)).height(Length::points(h));
-        tx.edit::<Visual>(root).background(BG_DARK);
-        let child = tx.create();
-        tx.edit::<Layout>(child).width(Length::points(w)).height(Length::points(h));
-        tx.set_children(root, &[child]);
-        tx.set_children(NodeId::ROOT, &[root]);
-        (root, child)
-    })
-}
-
 /// Canonical 12-op, 68-word 96x96 `nv.canvas` cross-host parity scene.
 fn canvas_parity_96x96() -> CaseVector {
     let mut b = CaseBuilder::new("pack/canvas_parity_96x96", 96.0, 96.0);
@@ -148,7 +135,6 @@ fn svg_tint_and_rtl_mirror() -> CaseVector {
 /// and rounded `border_radius` clipping (`SHADER_FLAG_CLIP_TO_BOUNDS`).
 fn shader_presets_and_uniforms() -> CaseVector {
     let mut b = CaseBuilder::new("pack/shader_presets_and_uniforms", 128.0, 128.0);
-    let (_root, node) = root_canvas(&mut b, 128.0, 128.0);
 
     let mesh_uniforms = ShaderUniforms::new()
         .with_color("uColorA", ColorRgba::rgb(220, 38, 38))
@@ -161,15 +147,26 @@ fn shader_presets_and_uniforms() -> CaseVector {
     let mesh_view = ShaderUniforms::view(
         ValidatedWords::<ShaderUniforms>::try_new(&mesh_words).expect("valid mesh uniforms"),
     );
-    let mesh_center = eval_preset_rgba(ShaderPreset::MeshGradient, 0.5, 0.5, 0.0, Some(mesh_view));
+    // Sample at the exact pixel center of pixel (64, 64) on a 128x128 surface.
+    let center_uv = 64.5 / 128.0;
+    let mesh_center = eval_preset_rgba(ShaderPreset::MeshGradient, center_uv, center_uv, 0.0, Some(mesh_view));
 
-    b.frame(|tx| {
-        tx.edit::<Visual>(node).border_radius(24.0);
-        tx.edit::<Shader>(node)
+    let node = b.frame(|tx| {
+        let root = tx.create();
+        tx.edit::<Layout>(root).width(Length::points(128.0)).height(Length::points(128.0));
+        tx.edit::<Visual>(root).background(BG_DARK);
+
+        let child = tx.create();
+        tx.edit::<Layout>(child).width(Length::points(128.0)).height(Length::points(128.0));
+        tx.edit::<Visual>(child).border_radius(24.0);
+        tx.edit::<Shader>(child)
             .preset(ShaderPreset::MeshGradient)
             .uniforms(Some(&mesh_uniforms))
             .time_s(0.0)
             .shader_flags(SHADER_FLAG_CLIP_TO_BOUNDS);
+        tx.set_children(root, &[child]);
+        tx.set_children(NodeId::ROOT, &[root]);
+        child
     });
     b.expect_frames(&[node])
         .expect_pixel(64.0, 64.0, Rgba::rgb(mesh_center[0], mesh_center[1], mesh_center[2]))
@@ -185,7 +182,7 @@ fn shader_presets_and_uniforms() -> CaseVector {
     let aurora_view = ShaderUniforms::view(
         ValidatedWords::<ShaderUniforms>::try_new(&aurora_words).expect("valid aurora uniforms"),
     );
-    let aurora_center = eval_preset_rgba(ShaderPreset::AuroraGlow, 0.5, 0.5, 1.25, Some(aurora_view));
+    let aurora_center = eval_preset_rgba(ShaderPreset::AuroraGlow, center_uv, center_uv, 1.25, Some(aurora_view));
 
     b.frame(|tx| {
         tx.edit::<Shader>(node)
@@ -202,6 +199,8 @@ fn shader_presets_and_uniforms() -> CaseVector {
 /// `nv.gauge` linear fill fraction & live delta update.
 fn gauge_linear_fill() -> CaseVector {
     let mut b = CaseBuilder::new("pack/gauge_linear_fill", 200.0, 32.0);
+    // Unfilled linear track: `track_alpha = 51` (0.20) of `GREEN` composited over `BG_DARK`.
+    let unfilled_track = Rgba::rgb(15, 55, 59);
     let node = b.frame(|tx| {
         let root = tx.create();
         tx.edit::<Layout>(root).width(Length::points(200.0)).height(Length::points(32.0));
@@ -223,8 +222,10 @@ fn gauge_linear_fill() -> CaseVector {
         tx.set_children(NodeId::ROOT, &[root]);
         g
     });
-    // Left half is filled with GREEN.
-    b.expect_frames(&[node]).expect_pixel(30.0, 16.0, GREEN);
+    // Left half is filled with GREEN; right half shows the unfilled translucent track over BG_DARK.
+    b.expect_frames(&[node])
+        .expect_pixel(30.0, 16.0, GREEN)
+        .expect_pixel(170.0, 16.0, unfilled_track);
 
     // Update to 100% -> right side also fills with GREEN.
     b.frame(|tx| {

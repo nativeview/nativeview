@@ -127,7 +127,14 @@ nv_set_desktop_warnings(nv_qt_backend_consumer_check QT_MSVC)
 target_link_libraries(nv_qt_backend_consumer_check PRIVATE nv::backend_qt)
 add_test(NAME qt_backend_consumer_check COMMAND nv_qt_backend_consumer_check)
 
-nv_host_sanitize(nv_backend_qt nv_qt_shell nv_qt_shell_test nv_qt_dpr_reparent_test nv_qt_backend_consumer_check)
+add_executable(nv_qt_pack_conformance_test tests/pack_conformance.cpp)
+nv_set_desktop_warnings(nv_qt_pack_conformance_test QT_MSVC)
+target_link_libraries(nv_qt_pack_conformance_test PRIVATE nv::backend_qt nv::host_test_support)
+nv_configure_host_modules(TARGET nv_qt_pack_conformance_test HOST qt SCOPE PRIVATE EXPLICIT_MODULES MODULES "canvas;svg;shader;gauge")
+add_test(NAME qt_pack_conformance_test COMMAND nv_qt_pack_conformance_test)
+set_tests_properties(qt_pack_conformance_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+nv_host_sanitize(nv_backend_qt nv_qt_shell nv_qt_shell_test nv_qt_dpr_reparent_test nv_qt_backend_consumer_check nv_qt_pack_conformance_test)
 
 # Qt Quick host (`NvQtQuickItem`, QML `import Nv 1.0` / `NvSurface`): optional with the Quick
 # component (Homebrew: qtdeclarative).

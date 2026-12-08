@@ -81,7 +81,7 @@ add_dependencies(nv_macos_shell_test
   nv_test_dylib_no_entry nv_test_dylib_no_surface nv_test_dylib_stateful nv_test_dylib_create_fail)
 add_test(NAME macos_shell_test COMMAND nv_macos_shell_test)
 
-foreach(_suite parity canvas_parity hit_test svg paint_components top_layer raw_pointer scroll_snap external_drag text_fit shortcuts blur conformance)
+foreach(_suite parity canvas_parity hit_test svg paint_components top_layer raw_pointer scroll_snap external_drag text_fit shortcuts blur conformance pack_conformance)
   add_executable(nv_macos_${_suite}_test tests/${_suite}.mm)
   target_compile_options(nv_macos_${_suite}_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
   target_link_libraries(nv_macos_${_suite}_test PRIVATE nv_test_macos_shell)
@@ -89,6 +89,13 @@ foreach(_suite parity canvas_parity hit_test svg paint_components top_layer raw_
   nv_host_sanitize(nv_macos_${_suite}_test)  # every suite of this loop, so a new one cannot miss it
 endforeach()
 target_link_libraries(nv_macos_conformance_test PRIVATE nv::host_test_support)
+target_link_libraries(nv_macos_pack_conformance_test PRIVATE
+  nv::host_test_support
+  nv::canvas_apple
+  nv::svg_apple
+  nv::shader_apple
+  nv::gauge_apple
+)
 target_link_libraries(nv_macos_parity_test PRIVATE nv::canvas_apple nv::canvas_cxx)
 target_link_libraries(nv_macos_canvas_parity_test PRIVATE nv::canvas_apple nv::canvas_cxx)
 target_link_libraries(nv_macos_svg_test PRIVATE nv::svg_apple nv::svg_cxx_fixture)
