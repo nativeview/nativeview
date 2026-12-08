@@ -20,6 +20,8 @@ extern "C" {
 #define nv_system_env_apple_observer_start nv_system_env_apple_rs_observer_start
 #define nv_system_env_apple_observer_stop nv_system_env_apple_rs_observer_stop
 #define nv_system_env_apple_observer_destroy nv_system_env_apple_rs_observer_destroy
+#define nv_system_env_apple_clamp_font_scale_x1000 nv_system_env_apple_rs_clamp_font_scale_x1000
+#define nv_system_env_apple_clamp_scale_factor_x100 nv_system_env_apple_rs_clamp_scale_factor_x100
 #endif
 
 /* 12-byte POD matching `RawThemeSnapshot` (`color_scheme`: 0=Unspecified, 1=Light, 2=Dark;
@@ -72,6 +74,10 @@ void nv_system_env_apple_observer_stop(NvSystemEnvAppleObserver* obs);
 
 /* Stops and releases `obs`. NULL is a no-op. */
 void nv_system_env_apple_observer_destroy(NvSystemEnvAppleObserver* obs);
+
+/* Single-source C11 font scale and display scale factor clamping helpers (`theme_helpers_c.h`). */
+uint16_t nv_system_env_apple_clamp_font_scale_x1000(double factor);
+uint16_t nv_system_env_apple_clamp_scale_factor_x100(double factor);
 
 #ifdef __cplusplus
 }

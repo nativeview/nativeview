@@ -23,6 +23,7 @@ extern "C" {
 /* Cargo builds rename symbols so static Rust + Swift/ObjC host linkage can never collide. */
 #ifdef NV_LINKING_APPLE_RUST_BUILD
 #define nv_linking_apple_validate_url nv_linking_apple_rs_validate_url
+#define nv_linking_apple_validate_outgoing_url nv_linking_apple_rs_validate_outgoing_url
 #define nv_linking_apple_open_url nv_linking_apple_rs_open_url
 #define nv_linking_apple_can_open_url nv_linking_apple_rs_can_open_url
 #define nv_linking_apple_queue_create nv_linking_apple_rs_queue_create
@@ -49,6 +50,29 @@ uint8_t nv_linking_apple_validate_url(
     size_t max_url_bytes,
     size_t* out_start,
     size_t* out_len);
+
+/* Outgoing URL validation status codes (matching `url_validate_c.h`). */
+#define NV_LINKING_APPLE_URL_OK 0u
+#define NV_LINKING_APPLE_URL_ERR_EMPTY 1u
+#define NV_LINKING_APPLE_URL_ERR_TOO_LONG 2u
+#define NV_LINKING_APPLE_URL_ERR_CONTROL_OR_WHITESPACE 3u
+#define NV_LINKING_APPLE_URL_ERR_MISSING_SCHEME 4u
+#define NV_LINKING_APPLE_URL_ERR_INVALID_SCHEME 5u
+#define NV_LINKING_APPLE_URL_ERR_MISSING_TARGET 6u
+#define NV_LINKING_APPLE_URL_ERR_MISSING_AUTHORITY 7u
+#define NV_LINKING_APPLE_URL_ERR_BLOCKED_SCHEME 8u
+#define NV_LINKING_APPLE_URL_ERR_BACKSLASH_BEFORE_QUERY 9u
+
+/* Validates an outgoing URL via single-source `url_validate_c.h` (`nv_linking_c_validate_outgoing_url`),
+ * returning `NV_LINKING_APPLE_URL_OK` or an `NV_LINKING_APPLE_URL_ERR_*` code. */
+uint8_t nv_linking_apple_validate_outgoing_url(
+    const uint8_t* url,
+    size_t url_len,
+    size_t max_url_bytes,
+    uint8_t deny_blocked_schemes,
+    size_t* out_start,
+    size_t* out_len,
+    size_t* out_colon);
 
 /* Opens a validated external URL via `NSWorkspace` (macOS) or `UIApplication` (iOS/visionOS). */
 int32_t nv_linking_apple_open_url(const uint8_t* url, size_t url_len);

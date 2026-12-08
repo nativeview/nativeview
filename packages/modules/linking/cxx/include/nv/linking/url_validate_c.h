@@ -100,4 +100,116 @@ static inline uint8_t nv_linking_c_validate_url(
   return 1u;
 }
 
+/* Structured validation codes returned by `nv_linking_c_validate_outgoing_url`. */
+enum {
+  NV_LINKING_URL_OK = 0,
+  NV_LINKING_URL_ERR_EMPTY = 1,
+  NV_LINKING_URL_ERR_TOO_LONG = 2,
+  NV_LINKING_URL_ERR_CONTROL_OR_WHITESPACE = 3,
+  NV_LINKING_URL_ERR_MISSING_SCHEME = 4,
+  NV_LINKING_URL_ERR_INVALID_SCHEME = 5,
+  NV_LINKING_URL_ERR_MISSING_TARGET = 6,
+  NV_LINKING_URL_ERR_MISSING_AUTHORITY = 7,
+  NV_LINKING_URL_ERR_BLOCKED_SCHEME = 8,
+  NV_LINKING_URL_ERR_BACKSLASH_BEFORE_QUERY = 9,
+};
+
+static inline int nv_linking_c_ascii_iequals(const uint8_t* ptr, size_t len, const char* lit) {
+  size_t i = 0u;
+  for (; lit[i] != '\0'; ++i) {
+    if (i >= len) return 0;
+    uint8_t a = ptr[i];
+    uint8_t b = (uint8_t)lit[i];
+    if (a >= 'A' && a <= 'Z') a = (uint8_t)(a + ('a' - 'A'));
+    if (b >= 'A' && b <= 'Z') b = (uint8_t)(b + ('a' - 'A'));
+    if (a != b) return 0;
+  }
+  return i == len;
+}
+
+static inline int nv_linking_c_is_denied_scheme(const uint8_t* scheme, size_t scheme_len) {
+  if (scheme_len < 2u) return 1;
+  static const char* const kDeniedSchemes[] = {
+      "file",        "javascript",      "vbscript",      "data",        "cmd",
+      "shell",       "ms-msdt",         "search",        "search-ms",   "ms-cxh",
+      "ms-officecmd","ms-appinstaller", "ms-word",       "ms-excel",    "ms-powerpoint",
+      "ms-access",   "ms-visio",        "ms-project",    "mhtml",       "jscript",
+      "wsh",         "powershell",
+  };
+  const size_t count = sizeof(kDeniedSchemes) / sizeof(kDeniedSchemes[0]);
+  for (size_t i = 0u; i < count; ++i) {
+    if (nv_linking_c_ascii_iequals(scheme, scheme_len, kDeniedSchemes[i])) return 1;
+  }
+  return 0;
+}
+
+/* Validates an outgoing URL per `nativeview_linking::contract`, returning `NV_LINKING_URL_OK`
+ * or a specific `NV_LINKING_URL_ERR_*` code. When `deny_blocked_schemes != 0`, rejects dangerous
+ * schemes, single-letter drive prefixes, and backslashes before `?` or `#`. Also requires an
+ * authority host for `http`/`https`. */
+static inline uint8_t nv_linking_c_validate_outgoing_url(
+    const uint8_t* url,
+    size_t url_len,
+    size_t max_url_bytes,
+    uint8_t deny_blocked_schemes,
+    size_t* out_start,
+    size_t* out_len,
+    size_t* out_colon) {
+  if (url_len > 0u && url == NULL) return NV_LINKING_URL_ERR_EMPTY;
+  size_t cap = max_url_bytes > 0u ? max_url_bytes : (size_t)NV_MAX_URL_BYTES;
+  size_t start = 0u;
+  size_t end = url_len;
+  while (start < end && nv_linking_c_is_trim(url[start])) start += 1u;
+  while (end > start && nv_linking_c_is_trim(url[end - 1u])) end -= 1u;
+  size_t len = end - start;
+  if (len == 0u) return NV_LINKING_URL_ERR_EMPTY;
+  if (len > cap) return NV_LINKING_URL_ERR_TOO_LONG;
+  if (!nv_linking_c_is_valid_utf8(url + start, len)) return NV_LINKING_URL_ERR_CONTROL_OR_WHITESPACE;
+
+  size_t colon = len;
+  for (size_t i = 0u; i < len; ++i) {
+    uint8_t b = url[start + i];
+    if (b <= 0x20u || b == 0x7Fu) return NV_LINKING_URL_ERR_CONTROL_OR_WHITESPACE;
+    if (colon == len && b == 0x3Au) colon = i;
+  }
+  if (colon == len) return NV_LINKING_URL_ERR_MISSING_SCHEME;
+  if (colon == 0u || !nv_linking_c_is_alpha(url[start])) return NV_LINKING_URL_ERR_INVALID_SCHEME;
+  for (size_t i = 1u; i < colon; ++i) {
+    uint8_t b = url[start + i];
+    if (!(nv_linking_c_is_alpha(b) || nv_linking_c_is_digit(b) ||
+          b == '+' || b == '-' || b == '.')) {
+      return NV_LINKING_URL_ERR_INVALID_SCHEME;
+    }
+  }
+  if (colon + 1u >= len) return NV_LINKING_URL_ERR_MISSING_TARGET;
+
+  const uint8_t* trimmed = url + start;
+  const uint8_t* rest = trimmed + colon + 1u;
+  const size_t rest_len = len - colon - 1u;
+
+  if (out_start != NULL) *out_start = start;
+  if (out_len != NULL) *out_len = len;
+  if (out_colon != NULL) *out_colon = colon;
+
+  if (nv_linking_c_ascii_iequals(trimmed, colon, "http") ||
+      nv_linking_c_ascii_iequals(trimmed, colon, "https")) {
+    if (rest_len <= 2u || rest[0] != '/' || rest[1] != '/' ||
+        rest[2] == '/' || rest[2] == '\\' || rest[2] == '?' || rest[2] == '#') {
+      return NV_LINKING_URL_ERR_MISSING_AUTHORITY;
+    }
+  }
+
+  if (deny_blocked_schemes != 0u) {
+    if (nv_linking_c_is_denied_scheme(trimmed, colon)) {
+      return NV_LINKING_URL_ERR_BLOCKED_SCHEME;
+    }
+    for (size_t i = 0u; i < rest_len; ++i) {
+      if (rest[i] == '?' || rest[i] == '#') break;
+      if (rest[i] == '\\') return NV_LINKING_URL_ERR_BACKSLASH_BEFORE_QUERY;
+    }
+  }
+
+  return NV_LINKING_URL_OK;
+}
+
 #endif /* NV_LINKING_URL_VALIDATE_C_H */

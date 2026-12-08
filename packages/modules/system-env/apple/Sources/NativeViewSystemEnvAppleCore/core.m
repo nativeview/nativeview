@@ -135,6 +135,14 @@ static void nv_read_live_theme_impl(NvSystemEnvAppleTheme* out) {
   }
 }
 
+uint16_t nv_system_env_apple_clamp_font_scale_x1000(double factor) {
+  return nv_sysenv_c_clamp_font_scale_x1000(factor);
+}
+
+uint16_t nv_system_env_apple_clamp_scale_factor_x100(double factor) {
+  return nv_sysenv_c_clamp_scale_factor_x100(factor);
+}
+
 void nv_system_env_apple_get_theme(NvSystemEnvAppleTheme* out_theme) {
   if (out_theme == NULL) return;
   if ([NSThread isMainThread]) {

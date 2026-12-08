@@ -56,6 +56,19 @@ private func readCoreLocaleSnapshot() -> LocaleSnapshot {
     return box.value
 }
 
+/// Single-source scale clamping helpers backed by `NativeViewSystemEnvAppleCore` (`theme_helpers_c.h`).
+public enum SystemEnvClamp {
+    /// Clamps a logical font scale into `[500, 3500]` milli-units (`1000` when invalid).
+    public static func fontScaleX1000(_ factor: Double) -> UInt16 {
+        nv_system_env_apple_clamp_font_scale_x1000(factor)
+    }
+
+    /// Clamps a display scale factor (DPR) into `[50, 800]` centi-units (`100` when invalid).
+    public static func scaleFactorX100(_ factor: Double) -> UInt16 {
+        nv_system_env_apple_clamp_scale_factor_x100(factor)
+    }
+}
+
 /// Native Apple Direct-FFI system-environment leaf backed by canonical `NativeViewSystemEnvAppleCore`.
 public final class AppleSystemEnvHost: HybridSystemEnvHost, @unchecked Sendable {
     private let lock = NSLock()

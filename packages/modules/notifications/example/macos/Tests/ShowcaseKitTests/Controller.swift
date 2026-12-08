@@ -160,6 +160,9 @@ final class NotificationsShowcaseControllerTests: XCTestCase {
     }
 
     func testDelayedNotificationCanBeCancelledBeforeDelivery() async {
+        let started = expectation(description: "scheduled sleep started")
+        let cancelled = expectation(description: "scheduled task received cancellation")
+        let finished = expectation(description: "scheduled sleep exited")
         let gate = AsyncStream<Void>.makeStream()
         let driver = SimulatedNotificationsHost(initialPermission: .granted)
         let controller = NotificationsShowcaseController(
@@ -167,7 +170,14 @@ final class NotificationsShowcaseControllerTests: XCTestCase {
             mode: .simulated,
             simulatedHost: driver,
             sleep: { _ in
-                for await _ in gate.stream {}
+                started.fulfill()
+                defer { finished.fulfill() }
+                await withTaskCancellationHandler {
+                    for await _ in gate.stream {}
+                } onCancel: {
+                    cancelled.fulfill()
+                    gate.continuation.finish()
+                }
             }
         )
 
@@ -176,14 +186,58 @@ final class NotificationsShowcaseControllerTests: XCTestCase {
             delaySeconds: 5
         )
         XCTAssertEqual(controller.pendingDelayedIds, ["cancel-me"])
+        await fulfillment(of: [started], timeout: 2.0)
 
         controller.cancelNotification(id: "cancel-me")
-        gate.continuation.finish()
+        await fulfillment(of: [cancelled, finished], timeout: 2.0)
+        await Task.yield()
         await Task.yield()
 
         XCTAssertTrue(controller.pendingDelayedIds.isEmpty)
         XCTAssertTrue(controller.activeNotifications.isEmpty)
         XCTAssertEqual(controller.deliveredCount, 0)
+    }
+
+    func testReschedulingOrImmediateDeliveryCancelsPriorDelayedTask() async {
+        let firstStarted = expectation(description: "first delayed task started")
+        let firstCancelled = expectation(description: "first delayed task cancelled")
+        let firstFinished = expectation(description: "first delayed task exited")
+        let gate = AsyncStream<Void>.makeStream()
+        let driver = SimulatedNotificationsHost(initialPermission: .granted)
+        let controller = NotificationsShowcaseController(
+            host: driver,
+            mode: .simulated,
+            simulatedHost: driver,
+            sleep: { _ in
+                firstStarted.fulfill()
+                defer { firstFinished.fulfill() }
+                await withTaskCancellationHandler {
+                    for await _ in gate.stream {}
+                } onCancel: {
+                    firstCancelled.fulfill()
+                    gate.continuation.finish()
+                }
+            }
+        )
+
+        controller.send(
+            request: NotificationRequest(id: "same-id", title: "Old Delayed", body: "Should be superseded"),
+            delaySeconds: 5
+        )
+        await fulfillment(of: [firstStarted], timeout: 2.0)
+
+        // Immediate delivery for the same ID must cancel the pending delayed task.
+        controller.send(
+            request: NotificationRequest(id: "same-id", title: "Immediate", body: "Supersedes delayed"),
+            delaySeconds: 0
+        )
+        await fulfillment(of: [firstCancelled, firstFinished], timeout: 2.0)
+        await Task.yield()
+        await Task.yield()
+
+        XCTAssertTrue(controller.pendingDelayedIds.isEmpty)
+        XCTAssertEqual(controller.deliveredCount, 1)
+        XCTAssertEqual(controller.activeNotifications.map(\.title), ["Immediate"])
     }
 
     func testC11ValidationRejectsOversizedBodySubtitleAndTag() {

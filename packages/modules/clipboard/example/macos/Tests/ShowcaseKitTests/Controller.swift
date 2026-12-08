@@ -50,7 +50,7 @@ final class ClipboardShowcaseControllerTests: XCTestCase {
         controller.readRich()
         XCTAssertEqual(controller.lastRich, rich)
 
-        // PNG image write / read + NSImage decode verification.
+        // PNG image write / read + cached NSImage verification.
         let samplePng = makeSamplePngBytes()
         XCTAssertEqual(Array(samplePng.prefix(8)), ClipboardPolicyLimits.pngSignature)
         XCTAssertNotNil(NSImage(data: Data(samplePng)))
@@ -58,13 +58,17 @@ final class ClipboardShowcaseControllerTests: XCTestCase {
         XCTAssertNil(controller.lastError)
         XCTAssertEqual(controller.formatPresence[.imagePng], true)
         XCTAssertEqual(controller.formatPresence[.plainText], false)
+        let cachedImage = controller.lastPngImage
+        XCTAssertNotNil(cachedImage)
         controller.readPng()
         XCTAssertEqual(controller.lastPngBytes, samplePng)
+        XCTAssertTrue(controller.lastPngImage === cachedImage, "Identical PNG bytes should keep cached NSImage instance")
 
         // File list write / read / hasFormat.
         let files = ["/tmp/hello world.txt", "/tmp/caf\u{00E9}/notes.md"]
         controller.writeFiles(files)
         XCTAssertNil(controller.lastError)
+        XCTAssertNil(controller.lastPngImage)
         XCTAssertEqual(controller.formatPresence[.fileList], true)
         XCTAssertEqual(controller.formatPresence[.imagePng], false)
         controller.readFiles()

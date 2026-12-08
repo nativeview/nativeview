@@ -128,10 +128,18 @@ final class LinkingShowcaseControllerTests: XCTestCase {
         controller.runInvalidUrlProbe(.embeddedNul)
         XCTAssertTrue(controller.lastError?.contains("Invalid Argument") == true)
 
+        // Launch URL replay on real AppleLinkingHost deduplicates via deliverLaunchUrl (enqueueLaunch).
+        controller.simulateInitialUrl("  nvdemo://apple-launch/1  ")
+        controller.simulateInitialUrl("nvdemo://apple-launch/1")
+        XCTAssertEqual(controller.initialUrl, "nvdemo://apple-launch/1")
+        XCTAssertEqual(controller.takeNextDeepLink(), "nvdemo://apple-launch/1")
+        XCTAssertNil(controller.takeNextDeepLink())
+
         // Inbound deep links enqueue on real AppleLinkingHost and wake through NvDirectEventSink.
+        let wakesBeforeInbound = controller.wakeCount
         controller.simulateIncomingDeepLink("nvdemo://apple-other", targetSurface: 2)
         controller.simulateIncomingDeepLink("  nvdemo://apple-live/42 \n", targetSurface: 0)
-        XCTAssertEqual(controller.wakeCount, 2)
+        XCTAssertEqual(controller.wakeCount, wakesBeforeInbound + 2)
 
         controller.discardSurface(2)
         XCTAssertEqual(controller.pollDeepLinks(), ["nvdemo://apple-live/42"])

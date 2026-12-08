@@ -33,6 +33,18 @@ uint8_t nv_linking_apple_validate_url(
   return nv_linking_c_validate_url(url, url_len, max_url_bytes, out_start, out_len, NULL);
 }
 
+uint8_t nv_linking_apple_validate_outgoing_url(
+    const uint8_t* url,
+    size_t url_len,
+    size_t max_url_bytes,
+    uint8_t deny_blocked_schemes,
+    size_t* out_start,
+    size_t* out_len,
+    size_t* out_colon) {
+  return nv_linking_c_validate_outgoing_url(
+      url, url_len, max_url_bytes, deny_blocked_schemes, out_start, out_len, out_colon);
+}
+
 static NSURL* nv_nsurl_from_validated_utf8(const uint8_t* ptr, size_t len) {
   NSString* s = [[NSString alloc] initWithBytes:ptr length:len encoding:NSUTF8StringEncoding];
   if (s == nil) return nil;

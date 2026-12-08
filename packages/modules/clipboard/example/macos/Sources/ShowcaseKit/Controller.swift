@@ -1,3 +1,4 @@
+import AppKit
 import CNvAbi
 import Foundation
 import NativeViewClipboardApple
@@ -40,7 +41,14 @@ public final class ClipboardShowcaseController: ObservableObject {
     @Published public private(set) var formatPresence: [ClipboardFormat: Bool] = [:]
     @Published public private(set) var lastPlainText: String?
     @Published public private(set) var lastRich: RichClipboardPayload?
-    @Published public private(set) var lastPngBytes: [UInt8]?
+    @Published public private(set) var lastPngBytes: [UInt8]? {
+        didSet {
+            if lastPngBytes != oldValue {
+                lastPngImage = lastPngBytes.flatMap { NSImage(data: Data($0)) }
+            }
+        }
+    }
+    @Published public private(set) var lastPngImage: NSImage?
     @Published public private(set) var lastFiles: [String]?
     @Published public private(set) var lastOperation: String = "Ready"
     @Published public private(set) var lastError: String?

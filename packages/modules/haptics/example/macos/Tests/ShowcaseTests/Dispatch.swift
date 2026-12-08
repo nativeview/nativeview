@@ -214,4 +214,24 @@ final class HapticsDispatchTests: XCTestCase {
         XCTAssertEqual(controller.preparedCount, 12)
         XCTAssertTrue(controller.capability.performerAvailable)
     }
+
+    func testLongPressTriggerGatePreventsHoldReleaseDoubleFire() {
+        var gate = LongPressTriggerGate()
+
+        // Short click triggers once.
+        gate.beginPressIfNeeded()
+        XCTAssertTrue(gate.shouldTriggerOnClick())
+
+        // Hold + release inside button fires on long press and suppresses release click.
+        gate.beginPressIfNeeded()
+        XCTAssertTrue(gate.handleLongPressEnded())
+        XCTAssertFalse(gate.shouldTriggerOnClick())
+
+        // Hold + drag outside (no click) followed by a normal click still triggers the next click once.
+        gate.beginPressIfNeeded()
+        XCTAssertTrue(gate.handleLongPressEnded())
+        gate.endPress()
+        gate.beginPressIfNeeded()
+        XCTAssertTrue(gate.shouldTriggerOnClick())
+    }
 }

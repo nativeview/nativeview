@@ -1,11 +1,11 @@
 import Foundation
 import NativeViewClipboardApple
 
-/// Single-sourced clipboard policy caps read directly from generated `NvClipboardPolicy`.
+/// Single-sourced clipboard policy caps forwarded from `NativeViewClipboardApple.ClipboardValidation`.
 public enum ClipboardPolicyLimits {
-    public static let pngSignature: [UInt8] = NvClipboardPolicy.clipboardPngSignature.map(UInt8.init)
-    public static let maxImagePngBytes: Int = NvClipboardPolicy.clipboardMaxImagePngBytes
-    public static let maxFileListCount: Int = NvClipboardPolicy.clipboardMaxFileListCount
+    public static let pngSignature: [UInt8] = ClipboardValidation.pngSignature
+    public static let maxImagePngBytes: Int = ClipboardValidation.maxImagePngBytes
+    public static let maxFileListCount: Int = ClipboardValidation.maxFileListCount
 }
 
 /// All five `ClipboardFormat` variants probed by the showcase inspector.
@@ -28,77 +28,24 @@ public func clipboardFormatLabel(_ format: ClipboardFormat) -> String {
     }
 }
 
-/// Validates plain-text clipboard input against the shared NV contract (rejects embedded NULs).
+/// Validates plain-text clipboard input via `NativeViewClipboardApple.ClipboardValidation`.
 public func validatePlainText(_ text: String) -> String? {
-    if text.utf8.contains(0) {
-        return "Plain text must not contain embedded NUL bytes."
-    }
-    return nil
+    ClipboardValidation.validatePlainText(text)
 }
 
-/// Validates a `RichClipboardPayload` against the shared NV contract.
+/// Validates a `RichClipboardPayload` via `NativeViewClipboardApple.ClipboardValidation`.
 public func validateRichPayload(_ payload: RichClipboardPayload) -> [String] {
-    var errors: [String] = []
-    if payload.plainText == nil && payload.html == nil && payload.rtf == nil {
-        errors.append("Rich clipboard payload must contain at least one representation (Plain, HTML, or RTF).")
-        return errors
-    }
-    if let plain = payload.plainText, plain.utf8.contains(0) {
-        errors.append("Rich plain text must not contain embedded NUL bytes.")
-    }
-    if let html = payload.html, html.utf8.contains(0) {
-        errors.append("Rich HTML must not contain embedded NUL bytes.")
-    }
-    if let rtf = payload.rtf, rtf.utf8.contains(0) {
-        errors.append("Rich RTF must not contain embedded NUL bytes.")
-    }
-    return errors
+    ClipboardValidation.validateRichPayload(payload)
 }
 
-/// Validates PNG bytes against `NvClipboardPolicy` (8-byte PNG signature and max byte size cap).
+/// Validates PNG bytes via `NativeViewClipboardApple.ClipboardValidation`.
 public func validatePngBytes(_ png: [UInt8]) -> String? {
-    let sig = ClipboardPolicyLimits.pngSignature
-    if png.count < sig.count {
-        return "PNG payload must be at least \(sig.count) bytes (got \(png.count))."
-    }
-    if png.count > ClipboardPolicyLimits.maxImagePngBytes {
-        return "PNG payload exceeds \(ClipboardPolicyLimits.maxImagePngBytes) bytes (got \(png.count))."
-    }
-    for i in 0..<sig.count where png[i] != sig[i] {
-        return "PNG payload does not start with the 8-byte PNG signature."
-    }
-    return nil
+    ClipboardValidation.validatePngBytes(png)
 }
 
-/// Validates a clipboard file list against `NvClipboardPolicy` count, emptiness, NUL, and local-URI rules.
+/// Validates a clipboard file list via `NativeViewClipboardApple.ClipboardValidation`.
 public func validateFilePaths(_ paths: [String]) -> String? {
-    let maxCount = ClipboardPolicyLimits.maxFileListCount
-    if paths.isEmpty {
-        return "File list must contain at least 1 entry."
-    }
-    if paths.count > maxCount {
-        return "File list exceeds maximum of \(maxCount) entries (got \(paths.count))."
-    }
-    for (idx, path) in paths.enumerated() {
-        if path.isEmpty {
-            return "File path #\(idx + 1) must not be empty."
-        }
-        if path.utf8.contains(0) {
-            return "File path #\(idx + 1) must not contain embedded NUL bytes."
-        }
-        if path.lowercased().hasPrefix("file://") {
-            guard let url = URL(string: path), url.isFileURL else {
-                return "File URI #\(idx + 1) is malformed."
-            }
-            if let host = url.host, !host.isEmpty, host.lowercased() != "localhost" {
-                return "File URI #\(idx + 1) must reference the local host."
-            }
-            if path.lowercased().contains("%00") {
-                return "File URI #\(idx + 1) must not contain percent-encoded NUL bytes."
-            }
-        }
-    }
-    return nil
+    ClipboardValidation.validateFilePaths(paths)
 }
 
 private func pngChunk(type: [UInt8], data: [UInt8]) -> [UInt8] {

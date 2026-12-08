@@ -129,9 +129,9 @@ public final class LinkingShowcaseController: ObservableObject {
     }
 
     deinit {
+        appleHost.setEventSink(NvDirectEventSink(sink_ctx: nil, emit_fn: nil))
         sinkBridge.setHandler(nil)
         memoryHost.setWakeHandler(nil)
-        appleHost.setEventSink(NvDirectEventSink(sink_ctx: nil, emit_fn: nil))
     }
 
     private var activeHost: any HybridLinkingHost {
@@ -243,7 +243,7 @@ public final class LinkingShowcaseController: ObservableObject {
         let status: Int32
         switch mode {
         case .appleHost:
-            status = appleHost.handleIncomingUrl(raw, target: target)
+            status = appleHost.deliverLaunchUrl(raw, target: target)
         case .inMemory:
             status = memoryHost.enqueueDeepLink(raw, target: target, isLaunch: true)
         }

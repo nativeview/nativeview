@@ -1,3 +1,4 @@
+import AppKit
 import CNvAbi
 import Foundation
 import NativeViewDesktopMenuApple
@@ -334,6 +335,18 @@ public final class DesktopMenuShowcaseController: ObservableObject {
         }
     }
 
+    public func resetDemoState() {
+        autoSaveChecked = true
+        exportEnabled = true
+        dirtySaveLabel = false
+        selectedZoomId = ShowcaseMenuIDs.zoom100Item
+        contextPinned = false
+        installAppMenu()
+        if lastError == nil {
+            statusMessage = "Reset demo flags and reinstalled app menu"
+        }
+    }
+
     public func clearEvents() {
         events.removeAll()
     }
@@ -362,9 +375,18 @@ public final class DesktopMenuShowcaseController: ObservableObject {
         if case let .menuAction(_, _, itemId) = event {
             switch itemId {
             case ShowcaseMenuIDs.autoSaveItem:
-                autoSaveChecked.toggle()
+                toggleAutoSave()
+            case ShowcaseMenuIDs.zoom100Item,
+                 ShowcaseMenuIDs.zoom125Item,
+                 ShowcaseMenuIDs.zoom150Item:
+                selectZoom(itemId)
             case ShowcaseMenuIDs.contextPinItem:
                 contextPinned.toggle()
+            case ShowcaseMenuIDs.contextResetItem:
+                resetDemoState()
+            case ShowcaseMenuIDs.trayShowItem:
+                NSApplication.shared.activate(ignoringOtherApps: true)
+                statusMessage = "Activated showcase app from tray"
             case ShowcaseMenuIDs.trayQuitItem:
                 removeTrayIcon()
             default:

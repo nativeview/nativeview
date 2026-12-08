@@ -1,12 +1,93 @@
 import CNvAbi
+import Darwin
 import Foundation
 import NativeViewHost
 import NativeViewHostAbi
 import NativeViewLinkingAppleCore
 
+private final class LinkingEmitTlsState {
+    var owner: UInt = 0
+    var depth: Int = 0
+}
+
+private enum LinkingEmitTls {
+    private static let key: pthread_key_t = {
+        var k: pthread_key_t = 0
+        pthread_key_create(&k) { raw in
+            Unmanaged<LinkingEmitTlsState>.fromOpaque(raw).release()
+        }
+        return k
+    }()
+
+    private static func currentState() -> LinkingEmitTlsState {
+        if let raw = pthread_getspecific(key) {
+            return Unmanaged<LinkingEmitTlsState>.fromOpaque(raw).takeUnretainedValue()
+        }
+        let state = LinkingEmitTlsState()
+        pthread_setspecific(key, Unmanaged.passRetained(state).toOpaque())
+        return state
+    }
+
+    static func depth(for owner: UInt) -> Int {
+        guard let raw = pthread_getspecific(key) else { return 0 }
+        let state = Unmanaged<LinkingEmitTlsState>.fromOpaque(raw).takeUnretainedValue()
+        return state.owner == owner ? state.depth : 0
+    }
+
+    static func push(owner: UInt) -> (UInt, Int) {
+        let state = currentState()
+        let prev = (state.owner, state.depth)
+        state.owner = owner
+        state.depth = (prev.0 == owner) ? (prev.1 + 1) : 1
+        return prev
+    }
+
+    static func pop(_ prev: (UInt, Int)) {
+        let state = currentState()
+        state.owner = prev.0
+        state.depth = prev.1
+    }
+}
+
+/// Structured URL policy rejection error returned by `validateOutgoingLinkingUrl`.
+public enum LinkingUrlValidationError: Error, Equatable, Sendable {
+    case empty
+    case exceedsMaxBytes(actual: Int, max: Int)
+    case controlOrWhitespace
+    case missingScheme
+    case invalidScheme
+    case missingTarget
+    case missingAuthority(scheme: String)
+    case blockedScheme(String)
+    case backslashBeforeQuery
+
+    public var message: String {
+        switch self {
+        case .empty:
+            return "URL must not be empty."
+        case let .exceedsMaxBytes(actual, max):
+            return "URL length \(actual) bytes exceeds NvDeepLinkPolicy.maxUrlBytes (\(max) bytes)."
+        case .controlOrWhitespace:
+            return "URL must not contain NUL, ASCII control bytes, or interior whitespace."
+        case .missingScheme:
+            return "URL must include a scheme followed by ':'."
+        case .invalidScheme:
+            return "URL scheme must match RFC 3986 ALPHA *( ALPHA / DIGIT / '+' / '-' / '.' )."
+        case .missingTarget:
+            return "URL must include a non-empty target after ':'."
+        case let .missingAuthority(scheme):
+            return "\(scheme) URL requires an authority host (e.g. \(scheme)://example.com)."
+        case let .blockedScheme(scheme):
+            return "Blocked URL scheme '\(scheme):' is refused by outgoing link policy."
+        case .backslashBeforeQuery:
+            return "URL authority/path must not contain backslashes before '?' or '#'."
+        }
+    }
+}
+
 /// Validates a deep link per `nativeview_linking::contract` via `NativeViewLinkingAppleCore`, returning the
 /// trimmed URL or `nil`.
-func validateLinkingUrl(_ raw: String) -> String? {
+public func validateLinkingUrl(_ raw: String) -> String? {
     let bytes = Array(raw.utf8)
     var start: Int = 0
     var len: Int = 0
@@ -21,6 +102,64 @@ func validateLinkingUrl(_ raw: String) -> String? {
     }
     guard ok != 0 else { return nil }
     return String(decoding: bytes[start..<(start + len)], as: UTF8.self)
+}
+
+/// Validates an outgoing URL via single-source `NativeViewLinkingAppleCore` (`url_validate_c.h`),
+/// enforcing `NvDeepLinkPolicy.maxUrlBytes`, HTTP(S) authority checks, and dangerous-scheme blocking.
+public func validateOutgoingLinkingUrl(
+    _ raw: String,
+    denyBlockedSchemes: Bool = true
+) -> Result<String, LinkingUrlValidationError> {
+    let bytes = Array(raw.utf8)
+    var start: Int = 0
+    var len: Int = 0
+    var colon: Int = 0
+    let status = bytes.withUnsafeBufferPointer { buf in
+        nv_linking_apple_validate_outgoing_url(
+            buf.baseAddress,
+            buf.count,
+            NvDeepLinkPolicy.maxUrlBytes,
+            denyBlockedSchemes ? 1 : 0,
+            &start,
+            &len,
+            &colon
+        )
+    }
+
+    switch UInt32(status) {
+    case NV_LINKING_APPLE_URL_OK:
+        let trimmed = String(decoding: bytes[start..<(start + len)], as: UTF8.self)
+        let scheme = String(decoding: bytes[start..<(start + colon)], as: UTF8.self).lowercased()
+        if scheme == "http" || scheme == "https" {
+            guard let parsed = URL(string: trimmed), let host = parsed.host, !host.isEmpty else {
+                return .failure(.missingAuthority(scheme: scheme))
+            }
+        }
+        return .success(trimmed)
+    case NV_LINKING_APPLE_URL_ERR_EMPTY:
+        return .failure(.empty)
+    case NV_LINKING_APPLE_URL_ERR_TOO_LONG:
+        let trimmedLen = raw.trimmingCharacters(in: CharacterSet(charactersIn: " \t\n\u{0C}\r")).utf8.count
+        return .failure(.exceedsMaxBytes(actual: trimmedLen, max: NvDeepLinkPolicy.maxUrlBytes))
+    case NV_LINKING_APPLE_URL_ERR_CONTROL_OR_WHITESPACE:
+        return .failure(.controlOrWhitespace)
+    case NV_LINKING_APPLE_URL_ERR_MISSING_SCHEME:
+        return .failure(.missingScheme)
+    case NV_LINKING_APPLE_URL_ERR_INVALID_SCHEME:
+        return .failure(.invalidScheme)
+    case NV_LINKING_APPLE_URL_ERR_MISSING_TARGET:
+        return .failure(.missingTarget)
+    case NV_LINKING_APPLE_URL_ERR_MISSING_AUTHORITY:
+        let scheme = String(decoding: bytes[start..<(start + colon)], as: UTF8.self).lowercased()
+        return .failure(.missingAuthority(scheme: scheme))
+    case NV_LINKING_APPLE_URL_ERR_BLOCKED_SCHEME:
+        let scheme = String(decoding: bytes[start..<(start + colon)], as: UTF8.self).lowercased()
+        return .failure(.blockedScheme(scheme))
+    case NV_LINKING_APPLE_URL_ERR_BACKSLASH_BEFORE_QUERY:
+        return .failure(.backslashBeforeQuery)
+    default:
+        return .failure(.invalidScheme)
+    }
 }
 
 /// Thread-safe bounded FIFO of validated deep links backed by `NativeViewLinkingAppleCore`
@@ -83,11 +222,53 @@ final class PendingUrlQueue: @unchecked Sendable {
 /// `NativeViewLinkingAppleCore`. The host forwards every inbound deep link (SwiftUI `.onOpenURL`,
 /// `AppDelegate` / `SceneDelegate` callbacks) to `handleIncomingUrl`.
 public final class AppleLinkingHost: HybridLinkingHost, @unchecked Sendable {
-    private let sinkLock = NSLock()
+    private let mutex: UnsafeMutablePointer<pthread_mutex_t>
+    private let cond: UnsafeMutablePointer<pthread_cond_t>
     private let pending = PendingUrlQueue()
     private var eventSink = NvDirectEventSink(sink_ctx: nil, emit_fn: nil)
+    private var inFlightEmits: Int = 0
 
-    public init() {}
+    public init() {
+        self.mutex = .allocate(capacity: 1)
+        self.cond = .allocate(capacity: 1)
+        pthread_mutex_init(self.mutex, nil)
+        pthread_cond_init(self.cond, nil)
+    }
+
+    deinit {
+        setEventSink(NvDirectEventSink(sink_ctx: nil, emit_fn: nil))
+        pthread_cond_destroy(cond)
+        pthread_mutex_destroy(mutex)
+        cond.deallocate()
+        mutex.deallocate()
+    }
+
+    private var ownerAddr: UInt {
+        UInt(bitPattern: ObjectIdentifier(self))
+    }
+
+    private func emitUrlReceivedWake() -> Int32 {
+        pthread_mutex_lock(mutex)
+        let sink = eventSink
+        if sink.emit_fn != nil {
+            inFlightEmits += 1
+        }
+        pthread_mutex_unlock(mutex)
+
+        guard sink.emit_fn != nil else { return ModStatus.ok.rawValue }
+        let prevTls = LinkingEmitTls.push(owner: ownerAddr)
+        defer {
+            LinkingEmitTls.pop(prevTls)
+            pthread_mutex_lock(mutex)
+            inFlightEmits -= 1
+            pthread_cond_broadcast(cond)
+            pthread_mutex_unlock(mutex)
+        }
+        return LinkingHostRegistration.emitUrlReceived(
+            sink: sink,
+            target: NvSurfaceToken(surface_id: 0, reload_gen: 0)
+        )
+    }
 
     public func openUrl(surface _: NvSurfaceToken, url: String) throws {
         let bytes = Array(url.utf8)
@@ -125,14 +306,20 @@ public final class AppleLinkingHost: HybridLinkingHost, @unchecked Sendable {
         guard pending.enqueue(url, target: target.surface_id) else {
             return ModStatus.invalidArg.rawValue
         }
-        sinkLock.lock()
-        let sink = eventSink
-        sinkLock.unlock()
-        guard sink.emit_fn != nil else { return ModStatus.ok.rawValue }
-        return LinkingHostRegistration.emitUrlReceived(
-            sink: sink,
-            target: NvSurfaceToken(surface_id: 0, reload_gen: 0)
-        )
+        return emitUrlReceivedWake()
+    }
+
+    /// Replays a cold-start launch deep link for `target.surface_id` (`0` = broadcast) without
+    /// duplicating an identical undrained entry (`enqueueLaunch`), then emits `url_received`.
+    @discardableResult
+    public func deliverLaunchUrl(
+        _ url: String,
+        target: NvSurfaceToken = NvSurfaceToken(surface_id: 0, reload_gen: 0)
+    ) -> Int32 {
+        guard pending.enqueueLaunch(url, target: target.surface_id) else {
+            return ModStatus.invalidArg.rawValue
+        }
+        return emitUrlReceivedWake()
     }
 
     /// Drops a destroyed surface's (e.g. a closed window's) targeted deep links.
@@ -141,9 +328,17 @@ public final class AppleLinkingHost: HybridLinkingHost, @unchecked Sendable {
     }
 
     /// Attaches (or, with a null sink, detaches) the runtime's `url_received` event sink.
+    /// Blocks until any in-flight emits on other threads complete before returning.
     public func setEventSink(_ sink: NvDirectEventSink) {
-        sinkLock.lock()
+        let selfDepth = LinkingEmitTls.depth(for: ownerAddr)
+        pthread_mutex_lock(mutex)
+        let hadPrev = eventSink.emit_fn != nil
         eventSink = sink
-        sinkLock.unlock()
+        if hadPrev {
+            while inFlightEmits > selfDepth {
+                pthread_cond_wait(cond, mutex)
+            }
+        }
+        pthread_mutex_unlock(mutex)
     }
 }

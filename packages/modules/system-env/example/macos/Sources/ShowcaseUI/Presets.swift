@@ -181,18 +181,14 @@ public enum SystemEnvCatalog {
         return (r, g, b, a)
     }
 
-    /// Clamps a logical font scale into `[500, 3500]` milli-units (`1000` when invalid).
+    /// Clamps a logical font scale into `[500, 3500]` milli-units (`1000` when invalid) via C core.
     public static func clampFontScaleX1000(_ scale: Double) -> UInt16 {
-        guard scale.isFinite && scale > 0 else { return 1000 }
-        let rounded = Int((scale * 1000.0).rounded())
-        return UInt16(min(max(rounded, 500), 3500))
+        SystemEnvClamp.fontScaleX1000(scale)
     }
 
-    /// Clamps a display scale factor (DPR) into `[50, 1000]` centi-units (`100` when invalid).
+    /// Clamps a display scale factor (DPR) into `[50, 800]` centi-units (`100` when invalid) via C core.
     public static func clampScaleFactorX100(_ factor: Double) -> UInt16 {
-        guard factor.isFinite && factor > 0 else { return 100 }
-        let rounded = Int((factor * 100.0).rounded())
-        return UInt16(min(max(rounded, 50), 1000))
+        SystemEnvClamp.scaleFactorX100(factor)
     }
 
     public static func fontScaleText(_ x1000: UInt16) -> String {

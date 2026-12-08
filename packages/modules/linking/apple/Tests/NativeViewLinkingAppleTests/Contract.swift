@@ -90,4 +90,82 @@ final class LinkingContractTests: XCTestCase {
             XCTAssertEqual(code, ModStatus.ioError.rawValue)
         }
     }
+
+    func testDeliverLaunchUrlDeduplicatesAndOutgoingValidationUsesCore() throws {
+        let host = AppleLinkingHost()
+        let surf = NvSurfaceToken(surface_id: 1, reload_gen: 0)
+
+        XCTAssertEqual(host.deliverLaunchUrl("  nv://launch/1  "), ModStatus.ok.rawValue)
+        XCTAssertEqual(host.deliverLaunchUrl("nv://launch/1"), ModStatus.ok.rawValue)
+        XCTAssertEqual(try host.takePendingUrl(surface: surf), "nv://launch/1")
+        XCTAssertNil(try host.takePendingUrl(surface: surf))
+        XCTAssertEqual(host.deliverLaunchUrl("not a url"), ModStatus.invalidArg.rawValue)
+
+        XCTAssertEqual(validateOutgoingLinkingUrl("  https://nativeview.org/docs  "), .success("https://nativeview.org/docs"))
+        XCTAssertEqual(validateOutgoingLinkingUrl("javascript:alert(1)"), .failure(.blockedScheme("javascript")))
+        XCTAssertEqual(validateOutgoingLinkingUrl("file:///etc/passwd"), .failure(.blockedScheme("file")))
+        XCTAssertEqual(validateOutgoingLinkingUrl(#"nvdemo://host\unc"#), .failure(.backslashBeforeQuery))
+        XCTAssertEqual(validateOutgoingLinkingUrl("https://"), .failure(.missingAuthority(scheme: "https")))
+    }
+
+    /// `setEventSink(empty)` must drain in-flight emits on background threads and allow re-entrant detach.
+    func testSetEventSinkDrainsInFlightEmitsAndAllowsReentrantDetach() {
+        final class SyncProbe: @unchecked Sendable {
+            let host = AppleLinkingHost()
+            let entered = DispatchSemaphore(value: 0)
+            let release = DispatchSemaphore(value: 0)
+            let lock = NSLock()
+            var emitFinished = false
+        }
+        let probe = SyncProbe()
+        let ctx = Unmanaged.passUnretained(probe).toOpaque()
+        let emit: NvDirectEventSinkFn = { ctx, _, _, _, _, _, _ in
+            let p = Unmanaged<SyncProbe>.fromOpaque(ctx!).takeUnretainedValue()
+            p.entered.signal()
+            p.release.wait()
+            p.lock.withLock { p.emitFinished = true }
+            return ModStatus.ok.rawValue
+        }
+        probe.host.setEventSink(NvDirectEventSink(sink_ctx: ctx, emit_fn: emit))
+
+        let emitDone = expectation(description: "background emit completed")
+        DispatchQueue.global().async {
+            _ = probe.host.handleIncomingUrl("nv://in-flight")
+            emitDone.fulfill()
+        }
+        XCTAssertEqual(probe.entered.wait(timeout: .now() + 2.0), .success)
+
+        let detachDone = expectation(description: "setEventSink drained in-flight emit")
+        DispatchQueue.global().async {
+            probe.host.setEventSink(NvDirectEventSink(sink_ctx: nil, emit_fn: nil))
+            let finished = probe.lock.withLock { probe.emitFinished }
+            XCTAssertTrue(finished, "setEventSink must not return before in-flight emit finishes")
+            detachDone.fulfill()
+        }
+        // Release the blocked emit; detach must observe emitFinished == true.
+        probe.release.signal()
+        wait(for: [emitDone, detachDone], timeout: 2.0)
+
+        // Re-entrant detach from inside an emit callback must not deadlock.
+        let reentrantDone = expectation(description: "re-entrant setEventSink completed")
+        final class ReentrantBox: @unchecked Sendable {
+            let host: AppleLinkingHost
+            let exp: XCTestExpectation
+            init(host: AppleLinkingHost, exp: XCTestExpectation) {
+                self.host = host
+                self.exp = exp
+            }
+        }
+        let rbox = ReentrantBox(host: probe.host, exp: reentrantDone)
+        let rctx = Unmanaged.passUnretained(rbox).toOpaque()
+        let reentrantEmit: NvDirectEventSinkFn = { ctx, _, _, _, _, _, _ in
+            let b = Unmanaged<ReentrantBox>.fromOpaque(ctx!).takeUnretainedValue()
+            b.host.setEventSink(NvDirectEventSink(sink_ctx: nil, emit_fn: nil))
+            b.exp.fulfill()
+            return ModStatus.ok.rawValue
+        }
+        probe.host.setEventSink(NvDirectEventSink(sink_ctx: rctx, emit_fn: reentrantEmit))
+        XCTAssertEqual(probe.host.handleIncomingUrl("nv://reentrant"), ModStatus.ok.rawValue)
+        wait(for: [reentrantDone], timeout: 2.0)
+    }
 }

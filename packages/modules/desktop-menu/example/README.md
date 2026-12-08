@@ -30,7 +30,7 @@ cargo test --manifest-path packages/modules/desktop-menu/example/Cargo.toml
 
 ## Apple SwiftUI (macOS)
 
-Standalone SwiftPM showcase in `packages/modules/desktop-menu/example/macos/` depending on `NativeViewDesktopMenuApple` (`NvDesktopMenuAppleHost`). The GUI executable installs menus and a Retina status-bar item directly on macOS AppKit (`applyToNSApp: true`); `swift test` runs in isolated mode (`applyToNSApp: false`) so it never mutates `NSApp.mainMenu`.
+Standalone SwiftPM showcase in `packages/modules/desktop-menu/example/macos/` depending on `NativeViewDesktopMenuApple` (`NvDesktopMenuAppleHost`). The GUI executable installs menus and a Retina status-bar item directly on macOS AppKit (`applyToNSApp: true`); `swift test` runs with `applyToNSApp: false` for the menu bar (so it never mutates `NSApp.mainMenu`), while briefly exercising a real `NSStatusItem` with clean teardown on `shutdown()`.
 
 ```bash
 swift build --package-path packages/modules/desktop-menu/example/macos -Xswiftc -warnings-as-errors

@@ -25,6 +25,9 @@ public struct ClipboardShowcaseView: View {
             .padding(20)
         }
         .frame(minWidth: 720, minHeight: 680)
+        .onAppear {
+            controller.refreshAll()
+        }
     }
 
     private var headerCard: some View {
@@ -165,7 +168,7 @@ public struct ClipboardShowcaseView: View {
                     .buttonStyle(.borderedProminent)
                 Button("Read PNG") { controller.readPng() }
 
-                if let bytes = controller.lastPngBytes, let image = NSImage(data: Data(bytes)) {
+                if let bytes = controller.lastPngBytes, let image = controller.lastPngImage {
                     Image(nsImage: image)
                         .resizable()
                         .interpolation(.none)

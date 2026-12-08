@@ -122,13 +122,17 @@ final class SystemEnvSnapshotTests: XCTestCase {
         XCTAssertEqual(controller.activeTheme.fontScaleX1000, 500)
         controller.setFontScale(9.0)
         XCTAssertEqual(controller.activeTheme.fontScaleX1000, 3500)
+        controller.setFontScale(1e300)
+        XCTAssertEqual(controller.activeTheme.fontScaleX1000, 3500)
         controller.setFontScale(.nan)
         XCTAssertEqual(controller.activeTheme.fontScaleX1000, 1000)
 
         controller.setScaleFactor(0.1)
         XCTAssertEqual(controller.activeTheme.scaleFactorX100, 50)
         controller.setScaleFactor(15.0)
-        XCTAssertEqual(controller.activeTheme.scaleFactorX100, 1000)
+        XCTAssertEqual(controller.activeTheme.scaleFactorX100, 800)
+        controller.setScaleFactor(1e300)
+        XCTAssertEqual(controller.activeTheme.scaleFactorX100, 800)
         controller.setScaleFactor(-2.0)
         XCTAssertEqual(controller.activeTheme.scaleFactorX100, 100)
     }

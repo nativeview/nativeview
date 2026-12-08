@@ -232,4 +232,24 @@ final class AppleClipboardHostTests: XCTestCase {
         XCTAssertFalse(try host.hasFormat(surface: surface, format: .fileList))
         XCTAssertNil(try host.readFiles(surface: surface))
     }
+
+    func testClipboardValidationReadsNvClipboardPolicy() {
+        XCTAssertEqual(ClipboardValidation.pngSignature, NvClipboardPolicy.clipboardPngSignature.map(UInt8.init))
+        XCTAssertEqual(ClipboardValidation.maxImagePngBytes, NvClipboardPolicy.clipboardMaxImagePngBytes)
+        XCTAssertEqual(ClipboardValidation.maxFileListCount, NvClipboardPolicy.clipboardMaxFileListCount)
+
+        XCTAssertNil(ClipboardValidation.validatePlainText("ok"))
+        XCTAssertNotNil(ClipboardValidation.validatePlainText("bad\0nul"))
+        XCTAssertFalse(
+            ClipboardValidation.validateRichPayload(
+                RichClipboardPayload(plainText: nil, html: nil, rtf: nil)
+            ).isEmpty
+        )
+        XCTAssertNil(ClipboardValidation.validatePngBytes(ClipboardValidation.pngSignature))
+        XCTAssertNotNil(ClipboardValidation.validatePngBytes([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x00, 0x00]))
+        XCTAssertNotNil(ClipboardValidation.validateFilePaths([]))
+        XCTAssertNil(ClipboardValidation.validateFilePaths(["/tmp/file.txt"]))
+        XCTAssertNotNil(ClipboardValidation.validateFilePaths(["file://evil.host/etc/passwd"]))
+        XCTAssertNotNil(ClipboardValidation.validateFilePaths(["file:///tmp/bad%00.txt"]))
+    }
 }

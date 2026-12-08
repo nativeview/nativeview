@@ -39,6 +39,91 @@ private func appleClipboardBytesCallback(
     }
 }
 
+/// Single-source clipboard payload validation backed directly by generated `NvClipboardPolicy`.
+public enum ClipboardValidation {
+    /// Standard 8-byte PNG file signature (`NvClipboardPolicy.clipboardPngSignature`).
+    public static let pngSignature: [UInt8] = NvClipboardPolicy.clipboardPngSignature.map(UInt8.init)
+    /// Maximum PNG image payload size in bytes (`NvClipboardPolicy.clipboardMaxImagePngBytes`).
+    public static let maxImagePngBytes: Int = NvClipboardPolicy.clipboardMaxImagePngBytes
+    /// Maximum number of file entries per write (`NvClipboardPolicy.clipboardMaxFileListCount`).
+    public static let maxFileListCount: Int = NvClipboardPolicy.clipboardMaxFileListCount
+
+    /// Validates plain-text clipboard input (rejects embedded NUL bytes).
+    public static func validatePlainText(_ text: String) -> String? {
+        if text.utf8.contains(0) {
+            return "Plain text must not contain embedded NUL bytes."
+        }
+        return nil
+    }
+
+    /// Validates a multi-format `RichClipboardPayload`.
+    public static func validateRichPayload(_ payload: RichClipboardPayload) -> [String] {
+        var errors: [String] = []
+        if payload.plainText == nil && payload.html == nil && payload.rtf == nil {
+            errors.append("Rich clipboard payload must contain at least one representation (Plain, HTML, or RTF).")
+            return errors
+        }
+        if let plain = payload.plainText, plain.utf8.contains(0) {
+            errors.append("Rich plain text must not contain embedded NUL bytes.")
+        }
+        if let html = payload.html, html.utf8.contains(0) {
+            errors.append("Rich HTML must not contain embedded NUL bytes.")
+        }
+        if let rtf = payload.rtf, rtf.utf8.contains(0) {
+            errors.append("Rich RTF must not contain embedded NUL bytes.")
+        }
+        return errors
+    }
+
+    /// Validates PNG image bytes against `NvClipboardPolicy.clipboardPngSignature` and
+    /// `NvClipboardPolicy.clipboardMaxImagePngBytes`.
+    public static func validatePngBytes(_ png: [UInt8]) -> String? {
+        let sig = NvClipboardPolicy.clipboardPngSignature
+        if png.count < sig.count {
+            return "PNG payload must be at least \(sig.count) bytes (got \(png.count))."
+        }
+        if png.count > NvClipboardPolicy.clipboardMaxImagePngBytes {
+            return "PNG payload exceeds \(NvClipboardPolicy.clipboardMaxImagePngBytes) bytes (got \(png.count))."
+        }
+        for i in 0..<sig.count where Int(png[i]) != sig[i] {
+            return "PNG payload does not start with the 8-byte PNG signature."
+        }
+        return nil
+    }
+
+    /// Validates a clipboard file list against `NvClipboardPolicy.clipboardMaxFileListCount`,
+    /// emptiness, NUL bytes, and local `file://` URI rules.
+    public static func validateFilePaths(_ paths: [String]) -> String? {
+        let maxCount = NvClipboardPolicy.clipboardMaxFileListCount
+        if paths.isEmpty {
+            return "File list must contain at least 1 entry."
+        }
+        if paths.count > maxCount {
+            return "File list exceeds maximum of \(maxCount) entries (got \(paths.count))."
+        }
+        for (idx, path) in paths.enumerated() {
+            if path.isEmpty {
+                return "File path #\(idx + 1) must not be empty."
+            }
+            if path.utf8.contains(0) {
+                return "File path #\(idx + 1) must not contain embedded NUL bytes."
+            }
+            if path.lowercased().hasPrefix("file://") {
+                guard let url = URL(string: path), url.isFileURL else {
+                    return "File URI #\(idx + 1) is malformed."
+                }
+                if let host = url.host, !host.isEmpty, host.lowercased() != "localhost" {
+                    return "File URI #\(idx + 1) must reference the local host."
+                }
+                if path.lowercased().contains("%00") {
+                    return "File URI #\(idx + 1) must not contain percent-encoded NUL bytes."
+                }
+            }
+        }
+        return nil
+    }
+}
+
 /// Apple (macOS `NSPasteboard` / iOS & visionOS `UIPasteboard`) Swift 6 Direct-FFI Clipboard leaf,
 /// delegating all pasteboard operations to the canonical `NativeViewClipboardAppleCore` C/ObjC core.
 public final class AppleClipboardHost: HybridClipboardHost, @unchecked Sendable {
@@ -276,6 +361,9 @@ public final class AppleClipboardHost: HybridClipboardHost, @unchecked Sendable 
 
     public func writeImagePng(surface: NvSurfaceToken, png: [UInt8]) throws {
         _ = surface
+        guard ClipboardValidation.validatePngBytes(png) == nil else {
+            throw DirectError.status(ModStatus.invalidArg.rawValue)
+        }
         let rc: Int32 = png.withUnsafeBufferPointer { buf in
             withPasteboardName { namePtr, nameLen in
                 nv_clip_apple_write_image_png(
@@ -352,7 +440,7 @@ public final class AppleClipboardHost: HybridClipboardHost, @unchecked Sendable 
 
     public func writeFiles(surface: NvSurfaceToken, paths: [String]) throws {
         _ = surface
-        guard !paths.isEmpty && paths.count <= Int(nv_clip_apple_max_file_list_count()) else {
+        guard !paths.isEmpty && paths.count <= NvClipboardPolicy.clipboardMaxFileListCount else {
             throw DirectError.status(ModStatus.invalidArg.rawValue)
         }
         var nulBuf: [UInt8] = []

@@ -42,172 +42,23 @@ public struct UrlPreset: Identifiable, Sendable {
     ]
 }
 
-/// Dangerous schemes blocked by outgoing URL policy before invoking OS launchers.
-public let blockedUrlSchemes: Set<String> = [
-    "file",
-    "javascript",
-    "vbscript",
-    "data",
-    "cmd",
-    "shell",
-    "ms-msdt",
-    "search-ms",
-    "ms-cxh",
-    "mhtml",
-    "jscript",
-    "wsh",
-    "powershell",
-]
+/// Structured URL policy rejection error re-exported from `NativeViewLinkingApple`.
+public typealias UrlValidationError = LinkingUrlValidationError
 
-/// Structured URL policy rejection error returned by showcase validation helpers.
-public enum UrlValidationError: Error, Equatable, Sendable {
-    case empty
-    case exceedsMaxBytes(actual: Int, max: Int)
-    case controlOrWhitespace
-    case missingScheme
-    case invalidScheme
-    case missingTarget
-    case missingAuthority(scheme: String)
-    case blockedScheme(String)
-    case backslashBeforeQuery
-
-    public var message: String {
-        switch self {
-        case .empty:
-            return "URL must not be empty."
-        case let .exceedsMaxBytes(actual, max):
-            return "URL length \(actual) bytes exceeds NvDeepLinkPolicy.maxUrlBytes (\(max) bytes)."
-        case .controlOrWhitespace:
-            return "URL must not contain NUL, ASCII control bytes, or interior whitespace."
-        case .missingScheme:
-            return "URL must include a scheme followed by ':'."
-        case .invalidScheme:
-            return "URL scheme must match RFC 3986 ALPHA *( ALPHA / DIGIT / '+' / '-' / '.' )."
-        case .missingTarget:
-            return "URL must include a non-empty target after ':'."
-        case let .missingAuthority(scheme):
-            return "\(scheme) URL requires an authority host (e.g. \(scheme)://example.com)."
-        case let .blockedScheme(scheme):
-            return "Blocked URL scheme '\(scheme):' is refused by outgoing link policy."
-        case .backslashBeforeQuery:
-            return "URL authority/path must not contain backslashes before '?' or '#'."
-        }
-    }
-}
-
-private func isAsciiTrimByte(_ byte: UInt8) -> Bool {
-    byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0C || byte == 0x0D
-}
-
-private func isAsciiAlpha(_ byte: UInt8) -> Bool {
-    (byte >= 0x41 && byte <= 0x5A) || (byte >= 0x61 && byte <= 0x7A)
-}
-
-private func isAsciiDigit(_ byte: UInt8) -> Bool {
-    byte >= 0x30 && byte <= 0x39
-}
-
-private func hasBackslashBeforeQueryOrFragment(_ url: String, colonIndex: Int) -> Bool {
-    let bytes = Array(url.utf8)
-    guard colonIndex + 1 < bytes.count else { return false }
-    for b in bytes[(colonIndex + 1)...] {
-        if b == 0x3F || b == 0x23 { // '?' or '#'
-            return false
-        }
-        if b == 0x5C { // '\'
-            return true
-        }
-    }
-    return false
-}
-
-/// Validates a deep-link URL against the shared linking contract (`NvDeepLinkPolicy.maxUrlBytes`,
-/// ASCII whitespace trimming, no NUL/control/interior whitespace, RFC 3986 scheme, non-empty target).
+/// Validates a deep-link URL against the shared linking contract via `NativeViewLinkingAppleCore`.
 public func validateDeepLinkUrl(_ raw: String) -> Result<String, UrlValidationError> {
-    let bytes = Array(raw.utf8)
-    var start = 0
-    var end = bytes.count
-    while start < end && isAsciiTrimByte(bytes[start]) {
-        start += 1
+    if let trimmed = validateLinkingUrl(raw) {
+        return .success(trimmed)
     }
-    while end > start && isAsciiTrimByte(bytes[end - 1]) {
-        end -= 1
-    }
-    let len = end - start
-    if len == 0 {
-        return .failure(.empty)
-    }
-    if len > LinkingPolicyLimits.maxUrlBytes {
-        return .failure(.exceedsMaxBytes(actual: len, max: LinkingPolicyLimits.maxUrlBytes))
-    }
-
-    var colon: Int?
-    for i in start..<end {
-        let b = bytes[i]
-        if b <= 0x20 || b == 0x7F {
-            return .failure(.controlOrWhitespace)
-        }
-        if colon == nil && b == 0x3A {
-            colon = i - start
-        }
-    }
-
-    guard let colonIndex = colon else {
-        return .failure(.missingScheme)
-    }
-    if colonIndex == 0 || !isAsciiAlpha(bytes[start]) {
-        return .failure(.invalidScheme)
-    }
-    for i in 1..<colonIndex {
-        let b = bytes[start + i]
-        if !(isAsciiAlpha(b) || isAsciiDigit(b) || b == 0x2B || b == 0x2D || b == 0x2E) {
-            return .failure(.invalidScheme)
-        }
-    }
-    if colonIndex + 1 >= len {
-        return .failure(.missingTarget)
-    }
-
-    let trimmed = String(decoding: bytes[start..<end], as: UTF8.self)
-    return .success(trimmed)
+    return validateOutgoingLinkingUrl(raw, denyBlockedSchemes: false)
 }
 
-/// Validates an outgoing URL, enforcing the shared contract plus HTTP(S) authority and blocked-scheme rules.
+/// Validates an outgoing URL via `NativeViewLinkingAppleCore`, enforcing HTTP(S) authority and blocked-scheme rules.
 public func validateOutgoingUrl(
     _ raw: String,
     denyBlockedSchemes: Bool = true
 ) -> Result<String, UrlValidationError> {
-    switch validateDeepLinkUrl(raw) {
-    case let .failure(err):
-        return .failure(err)
-    case let .success(trimmed):
-        guard let colonOffset = trimmed.utf8.firstIndex(of: 0x3A) else {
-            return .failure(.missingScheme)
-        }
-        let colonInt = trimmed.utf8.distance(from: trimmed.utf8.startIndex, to: colonOffset)
-        let scheme = String(trimmed[..<colonOffset]).lowercased()
-        let rest = String(trimmed[trimmed.index(after: colonOffset)...])
-
-        if scheme == "http" || scheme == "https" {
-            guard rest.hasPrefix("//"),
-                  let parsed = URL(string: trimmed),
-                  let host = parsed.host,
-                  !host.isEmpty
-            else {
-                return .failure(.missingAuthority(scheme: scheme))
-            }
-        }
-
-        if denyBlockedSchemes {
-            if scheme.count < 2 || blockedUrlSchemes.contains(scheme) {
-                return .failure(.blockedScheme(scheme))
-            }
-            if hasBackslashBeforeQueryOrFragment(trimmed, colonIndex: colonInt) {
-                return .failure(.backslashBeforeQuery)
-            }
-        }
-        return .success(trimmed)
-    }
+    validateOutgoingLinkingUrl(raw, denyBlockedSchemes: denyBlockedSchemes)
 }
 
 /// Policy rejection probes exercising `NvDeepLinkPolicy` limits and scheme/syntax validation.

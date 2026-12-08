@@ -1,9 +1,46 @@
 import NativeViewHapticsApple
 import SwiftUI
 
+/// Prevents a combined click + long-press button from double-firing on hold followed by release.
+public struct LongPressTriggerGate: Sendable {
+    private var isPressing = false
+    private var handledByLongPress = false
+
+    public init() {}
+
+    /// Marks the beginning of a new press interaction so a prior cancelled hold never eats a new click.
+    public mutating func beginPressIfNeeded() {
+        if !isPressing {
+            isPressing = true
+            handledByLongPress = false
+        }
+    }
+
+    /// Marks the end of the pointer press interaction.
+    public mutating func endPress() {
+        isPressing = false
+    }
+
+    /// Consumes a completed long-press gesture and returns `true` to trigger the haptic once.
+    public mutating func handleLongPressEnded() -> Bool {
+        handledByLongPress = true
+        return true
+    }
+
+    /// Returns `true` when the button release should trigger the haptic (i.e. not already fired by long press).
+    public mutating func shouldTriggerOnClick() -> Bool {
+        defer {
+            handledByLongPress = false
+            isPressing = false
+        }
+        return !handledByLongPress
+    }
+}
+
 /// Interactive macOS SwiftUI showcase exercising `NativeViewHapticsApple` (`AppleHapticsHost`).
 public struct HapticsShowcaseView: View {
     @StateObject private var controller: HapticsShowcaseController
+    @State private var longPressGate = LongPressTriggerGate()
 
     @MainActor
     public init(controller: HapticsShowcaseController? = nil) {
@@ -165,7 +202,9 @@ public struct HapticsShowcaseView: View {
                     interactionButton(.tap, subtitle: "PressActivate")
                     interactionButton(.pressDown, subtitle: "PressDown")
                     Button {
-                        controller.triggerDeclarative(.longPress)
+                        if longPressGate.shouldTriggerOnClick() {
+                            controller.triggerDeclarative(.longPress)
+                        }
                     } label: {
                         VStack(spacing: 2) {
                             Text("Long Press")
@@ -179,8 +218,15 @@ public struct HapticsShowcaseView: View {
                     }
                     .buttonStyle(.bordered)
                     .simultaneousGesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { _ in longPressGate.beginPressIfNeeded() }
+                            .onEnded { _ in longPressGate.endPress() }
+                    )
+                    .simultaneousGesture(
                         LongPressGesture(minimumDuration: 0.45).onEnded { _ in
-                            controller.triggerDeclarative(.longPress)
+                            if longPressGate.handleLongPressEnded() {
+                                controller.triggerDeclarative(.longPress)
+                            }
                         }
                     )
                 }

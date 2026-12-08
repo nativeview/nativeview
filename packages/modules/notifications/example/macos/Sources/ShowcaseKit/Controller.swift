@@ -463,11 +463,12 @@ public final class NotificationsShowcaseController: ObservableObject {
 
     @discardableResult
     private func cancelScheduledTask(for id: String) -> Bool {
-        let hadTask = scheduledTasks.removeValue(forKey: id) != nil
-        if hadTask {
-            pendingDelayedIds.removeAll { $0 == id }
+        guard let task = scheduledTasks.removeValue(forKey: id) else {
+            return false
         }
-        return hadTask
+        task.cancel()
+        pendingDelayedIds.removeAll { $0 == id }
+        return true
     }
 
     private func cancelScheduledTasksOnly() {

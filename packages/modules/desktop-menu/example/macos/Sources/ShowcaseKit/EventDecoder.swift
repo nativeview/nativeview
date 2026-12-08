@@ -47,32 +47,25 @@ public enum DesktopMenuEventDecoder {
     public static func decode(eventId: UInt32, payload: [UInt8]) -> DecodedDesktopMenuEvent {
         var reader = WireReader(payload)
         do {
+            let decoded: DecodedDesktopMenuEvent
             switch eventId {
             case DesktopMenuDirectConstants.event_menuAction:
-                let sourceRaw = try reader.readU8()
-                let surfaceId = try reader.readU32()
-                let itemId = try reader.readU32()
-                guard let source = MenuEventSource(rawValue: sourceRaw) else {
-                    return .unknown(eventId: eventId)
-                }
-                return .menuAction(source: source, surfaceId: surfaceId, itemId: itemId)
+                let ev = try DesktopMenuMenuActionEvent.decodeWire(from: &reader)
+                decoded = .menuAction(source: ev.source, surfaceId: ev.surfaceId, itemId: ev.itemId)
             case DesktopMenuDirectConstants.event_contextMenuClosed:
-                let requestId = try reader.readU64()
-                return .contextMenuClosed(requestId: requestId)
+                let ev = try DesktopMenuContextMenuClosedEvent.decodeWire(from: &reader)
+                decoded = .contextMenuClosed(requestId: ev.requestId)
             case DesktopMenuDirectConstants.event_trayActivated:
-                let trayId = try reader.readU32()
-                let triggerRaw = try reader.readU8()
-                let anchor = try TrayAnchorRect.decodeWire(from: &reader)
-                guard let trigger = TrayTrigger(rawValue: triggerRaw) else {
-                    return .unknown(eventId: eventId)
-                }
-                return .trayActivated(trayId: trayId, trigger: trigger, anchor: anchor)
+                let ev = try DesktopMenuTrayActivatedEvent.decodeWire(from: &reader)
+                decoded = .trayActivated(trayId: ev.trayId, trigger: ev.trigger, anchor: ev.anchor)
             case DesktopMenuDirectConstants.event_trayAvailabilityChanged:
-                let available = try reader.readBool()
-                return .trayAvailabilityChanged(available: available)
+                let ev = try DesktopMenuTrayAvailabilityChangedEvent.decodeWire(from: &reader)
+                decoded = .trayAvailabilityChanged(available: ev.available)
             default:
                 return .unknown(eventId: eventId)
             }
+            try reader.requireEnd()
+            return decoded
         } catch {
             return .unknown(eventId: eventId)
         }
