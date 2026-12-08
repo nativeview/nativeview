@@ -3,7 +3,6 @@ package io.github.nativeview.shader.example
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.os.Build
 import android.view.View
 import android.widget.FrameLayout
 import io.github.nativeview.android.NvAndroidComponentRegistry
@@ -84,8 +83,6 @@ class StageHost(
         private set
     var lastHeightDp: Float = DEFAULT_STAGE_HEIGHT_DP
         private set
-    var runtimeShaderProbeCompiled: Boolean = false
-        private set
     var isDisposed: Boolean = false
         private set
 
@@ -114,36 +111,34 @@ class StageHost(
             dirtyUniforms = uniformsDirty && frameId > 1L,
         )
         renderer.apply(reader, frameHost)
-
-        if (Build.VERSION.SDK_INT >= 33) {
-            val uniformsView = ShaderUniforms.View.tryDecode(uniformBytes)
-            val compiled = runtimeCache.prepareRuntimeShader(
-                config.preset.wireValue,
-                null,
-                w,
-                h,
-                config.sanitizedTimeS,
-                1f,
-                uniformsView,
-            )
-            runtimeShaderProbeCompiled = compiled != null
-        } else {
-            runtimeShaderProbeCompiled = false
-        }
     }
 
     /** Renders the live `NvAndroidPaintView` into a software ARGB_8888 [Bitmap] for verification. */
-    fun renderSnapshot(widthPx: Int = 96, heightPx: Int = 64): Bitmap {
+    internal fun renderSnapshot(widthPx: Int = 96, heightPx: Int = 64): Bitmap {
         val view = checkNotNull(shaderView()) { "nv.shader view is not realized" }
         val w = widthPx.coerceAtLeast(1)
         val h = heightPx.coerceAtLeast(1)
+        val prevLeft = view.left
+        val prevTop = view.top
+        val prevRight = view.right
+        val prevBottom = view.bottom
+        val prevMeasuredWidth = view.measuredWidth
+        val prevMeasuredHeight = view.measuredHeight
         view.measure(
             View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY),
         )
         view.layout(0, 0, w, h)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        view.draw(Canvas(bmp))
+        try {
+            view.draw(Canvas(bmp))
+        } finally {
+            view.measure(
+                View.MeasureSpec.makeMeasureSpec(prevMeasuredWidth, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(prevMeasuredHeight, View.MeasureSpec.EXACTLY),
+            )
+            view.layout(prevLeft, prevTop, prevRight, prevBottom)
+        }
         return bmp
     }
 

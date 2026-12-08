@@ -72,6 +72,11 @@ class MainActivity : Activity() {
     private val paletteButtons = LinkedHashMap<ShowcasePalette, Button>()
     private val zoomButtons = LinkedHashMap<ShowcaseZoom, Button>()
     private lateinit var clipButton: Button
+    private val pendingResizeRunnable = Runnable {
+        if (!isDestroyed && !isFinishing && ::stageHost.isInitialized && !stageHost.isDisposed) {
+            applyConfig()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -105,6 +110,9 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (::stageFrame.isInitialized) {
+            stageFrame.removeCallbacks(pendingResizeRunnable)
+        }
         if (::stageHost.isInitialized) {
             stageHost.dispose()
         }
@@ -189,8 +197,9 @@ class MainActivity : Activity() {
             tag = TAG_STAGE
             setBackgroundColor(Color.parseColor("#0D1524"))
             addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
-                if (::stageHost.isInitialized && (r - l != or - ol || b - t != ob - ot)) {
-                    applyConfig()
+                if (::stageHost.isInitialized && !stageHost.isDisposed && (r - l != or - ol || b - t != ob - ot)) {
+                    stageFrame.removeCallbacks(pendingResizeRunnable)
+                    stageFrame.post(pendingResizeRunnable)
                 }
             }
         }

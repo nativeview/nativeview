@@ -1,6 +1,7 @@
 package io.github.nativeview.svg.example
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.view.View
 import android.widget.Button
@@ -231,5 +232,71 @@ class MainActivityTest {
         recreated.destroy()
         assertTrue(second.stageHost.isDisposed)
         assertNull(second.stageHost.svgView())
+    }
+
+    @Test
+    fun containerNodeResizesOnSubsequentFramesAndSmallViewportStaysBounded() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        try {
+            val container = checkNotNull(activity.stageHost.containerView()) { "node 2 container must be realized" }
+            val initialWidth = container.layoutParams.width
+            activity.stageHost.apply(activity.config, 600f, 180f)
+            val expandedWidth = container.layoutParams.width
+            assertTrue(
+                "node 2 container LayoutParams.width must grow on frame 2+ resize ($initialWidth -> $expandedWidth)",
+                expandedWidth > initialWidth,
+            )
+            assertTrue(
+                "node 2 container LayoutParams.width should match 600dp ($expandedWidth)",
+                expandedWidth >= (599f * activity.stageHost.density).toInt(),
+            )
+
+            // Small viewport must not clamp up to 96dp / 64dp floors.
+            activity.stageHost.apply(activity.config, 48f, 32f)
+            assertEquals(48f, activity.stageHost.lastWidthDp, 1e-4f)
+            assertEquals(32f, activity.stageHost.lastHeightDp, 1e-4f)
+            for (fit in ShowcaseFitMode.entries) {
+                val rect = fit.svgRect(48f, 32f)
+                assertTrue("fit ${fit.name} width must fit within 48dp: $rect", rect.width in 1f..48f)
+                assertTrue("fit ${fit.name} height must fit within 32dp: $rect", rect.height in 1f..32f)
+            }
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun stageRootHierarchyRendersAndSnapshotRestoresViewBounds() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        try {
+            val stageRoot = activity.stageHost.stageRoot
+            val w = 340
+            val h = 180
+            stageRoot.measure(
+                View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY),
+            )
+            stageRoot.layout(0, 0, w, h)
+            val stageBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            stageRoot.draw(Canvas(stageBmp))
+            val stageBg = Color.parseColor("#0B1120")
+            var paintedPixels = 0
+            for (y in 0 until h step 2) {
+                for (x in 0 until w step 2) {
+                    if (stageBmp.getPixel(x, y) != stageBg) paintedPixels++
+                }
+            }
+            assertTrue("stageRoot hierarchy draw must paint SVG pixels beyond background ($paintedPixels)", paintedPixels > 500)
+
+            val svgView = checkNotNull(activity.stageHost.svgView())
+            val beforeBounds = listOf(svgView.left, svgView.top, svgView.right, svgView.bottom)
+            activity.stageHost.renderSnapshot(96, 48)
+            val afterBounds = listOf(svgView.left, svgView.top, svgView.right, svgView.bottom)
+            assertEquals("renderSnapshot must restore prior view layout bounds", beforeBounds, afterBounds)
+        } finally {
+            controller.destroy()
+        }
     }
 }

@@ -131,8 +131,8 @@ class DrawListEncoder {
 /** Encodes the active [ShowcaseScene] for [config] at logical size `widthDp x heightDp`. */
 object ShowcaseScenes {
     fun encode(config: ShowcaseConfig, widthDp: Float, heightDp: Float): EncodedDrawList {
-        val w = max(96f, if (widthDp.isFinite()) widthDp else StageHost.DEFAULT_STAGE_WIDTH_DP)
-        val h = max(96f, if (heightDp.isFinite()) heightDp else StageHost.DEFAULT_STAGE_HEIGHT_DP)
+        val w = max(1f, if (widthDp.isFinite() && widthDp > 0f) widthDp else StageHost.DEFAULT_STAGE_WIDTH_DP)
+        val h = max(1f, if (heightDp.isFinite() && heightDp > 0f) heightDp else StageHost.DEFAULT_STAGE_HEIGHT_DP)
         val enc = DrawListEncoder()
         val colors = config.palette.colors
         when (config.scene) {
@@ -202,7 +202,7 @@ object ShowcaseScenes {
         if (config.clipEnabled) {
             val insetX = width * 0.14f
             val insetY = height * 0.14f
-            p.clipRect(insetX, insetY, width - insetX * 2f, height - insetY * 2f)
+            p.clipRect(insetX, insetY, max(1f, width - insetX * 2f), max(1f, height - insetY * 2f))
         }
 
         val (rx, ry) = scaled(18f, 18f, width, height, zoom)
@@ -284,7 +284,8 @@ object ShowcaseScenes {
         paintSparkline(p, samples, width, height, colors.primary, colors.backdrop, colors.wash(config.clampedWashOpacity))
 
         if (config.clipEnabled) {
-            p.clipRect(width * 0.2f, 20f, width * 0.6f, height - 40f)
+            val clipY = min(20f, height * 0.2f)
+            p.clipRect(width * 0.2f, clipY, max(1f, width * 0.6f), max(1f, height - clipY * 2f))
         }
         for (band in 0 until 4) {
             val bx = 36f + band * 76f + (config.phaseStep % 5) * 6f
@@ -362,7 +363,7 @@ object ShowcaseScenes {
         p.clear(colors.backdrop)
 
         val pad1 = (20f / zoom).coerceIn(10f, 48f)
-        p.clipRect(pad1, pad1, width - pad1 * 2f, height - pad1 * 2f)
+        p.clipRect(pad1, pad1, max(1f, width - pad1 * 2f), max(1f, height - pad1 * 2f))
         p.fillRect(0f, 0f, width, height, colors.surface)
         for (i in 0 until 12) {
             val x = -30f + i * 38f + offset
@@ -371,7 +372,7 @@ object ShowcaseScenes {
 
         val extra = if (config.clipEnabled) 32f else 18f
         val pad2 = pad1 + extra
-        p.clipRect(pad2, pad2, max(24f, width - pad2 * 2f), max(24f, height - pad2 * 2f))
+        p.clipRect(pad2, pad2, max(1f, width - pad2 * 2f), max(1f, height - pad2 * 2f))
         p.fillRoundedRect(0f, 0f, width, height, 16f, wash)
         p.fillCircle(width * 0.5f, height * 0.5f, 64f * zoom, colors.primary)
         p.fillCircle(width * 0.5f + (offset - 16f), height * 0.5f, 32f * zoom, colors.secondary)
@@ -393,21 +394,24 @@ object ShowcaseScenes {
     ) {
         emitCanonicalParity96x96(p)
         val x0 = 108f
-        val panelW = max(60f, width - x0 - 12f)
+        val panelW = max(1f, width - x0 - 12f)
+        val panelH = max(1f, height - 24f)
         if (config.clipEnabled) {
-            p.clipRect(x0, 12f, panelW, height - 24f)
+            p.clipRect(x0, 12f, panelW, panelH)
         }
-        p.fillRoundedRect(x0, 12f, panelW, height - 24f, 10f, colors.surface)
+        p.fillRoundedRect(x0, 12f, panelW, panelH, 10f, colors.surface)
         val barCount = 6
         val zoom = config.zoom.scale
-        val slotW = (panelW - 24f) / barCount
+        val slotW = max(1f, panelW - 24f) / barCount
+        val maxBarH = max(1f, height - 48f)
+        val minBarH = min(14f, maxBarH)
         for (i in 0 until barCount) {
             val bx = x0 + 12f + i * slotW
             val phaseH = 26f + ((i + config.phaseStep) % 6) * 20f
-            val bh = (phaseH * zoom).coerceIn(14f, height - 48f)
+            val bh = (phaseH * zoom).coerceIn(minBarH, maxBarH)
             val by = height - 22f - bh
             val col = if (i % 2 == 0) colors.primary else colors.secondary
-            p.fillRoundedRect(bx, by, max(8f, slotW - 6f), bh, 4f, col)
+            p.fillRoundedRect(bx, by, max(1f, slotW - 6f), bh, 4f, col)
         }
         if (config.clipEnabled) {
             p.restoreClip()

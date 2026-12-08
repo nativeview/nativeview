@@ -1,6 +1,7 @@
 package io.github.nativeview.shader.example
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.os.Looper
 import android.view.View
@@ -181,10 +182,17 @@ class MainActivityTest {
     fun runtimeShaderCompilesOnApi34AndDestroyCleansUpResources() {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val activity = controller.get()
-        assertTrue(
-            "API 34 RuntimeShader probe must compile built-in AGSL preset",
-            activity.stageHost.runtimeShaderProbeCompiled,
+        val uniformsView = ShaderUniforms.View.tryDecode(activity.stageHost.lastUniformBytes())
+        val compiled = activity.stageHost.runtimeCache.prepareRuntimeShader(
+            activity.config.preset.wireValue,
+            null,
+            activity.stageHost.lastWidthDp,
+            activity.stageHost.lastHeightDp,
+            activity.config.sanitizedTimeS,
+            1f,
+            uniformsView,
         )
+        assertNotNull("API 34 RuntimeShader must compile built-in AGSL preset", compiled)
         activity.requireByTag<Button>(MainActivity.TAG_BTN_ANIMATE).performClick()
         assertTrue(activity.stageHost.component.hasLiveNodes())
         assertTrue(activity.stageHost.runtimeCache.shaderCacheSize() > 0)
@@ -195,6 +203,61 @@ class MainActivityTest {
         assertFalse(activity.stageHost.component.isTickScheduled())
         assertEquals(0, activity.stageHost.runtimeCache.shaderCacheSize())
         assertEquals(0, activity.stageHost.runtimeCache.bitmapCacheSize())
+    }
+
+    @Test
+    fun onStopPausesLiveTickerWithoutMutatingConfigAndOnStartResumes() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        try {
+            activity.requireByTag<Button>(MainActivity.TAG_BTN_ANIMATE).performClick()
+            assertTrue(activity.config.isRunning)
+            assertTrue(activity.stageHost.component.isTickScheduled())
+
+            controller.pause().stop()
+            assertFalse("onStop must stop the 60 Hz ticker while backgrounded", activity.stageHost.component.isTickScheduled())
+            assertFalse("onStop must not mutate saved config.paused", activity.config.paused)
+            assertTrue("saved config.isRunning must remain true across backgrounding", activity.config.isRunning)
+
+            controller.start().resume()
+            assertTrue("onStart must resume the 60 Hz ticker", activity.stageHost.component.isTickScheduled())
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun stageRootHierarchyRendersAndSnapshotRestoresViewBounds() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        try {
+            val stageRoot = activity.stageHost.stageRoot
+            val w = 160
+            val h = 100
+            stageRoot.measure(
+                View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY),
+            )
+            stageRoot.layout(0, 0, w, h)
+            val stageBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            stageRoot.draw(Canvas(stageBmp))
+            val stageBg = Color.parseColor("#0B1120")
+            var paintedPixels = 0
+            for (y in 0 until h step 2) {
+                for (x in 0 until w step 2) {
+                    if (stageBmp.getPixel(x, y) != stageBg) paintedPixels++
+                }
+            }
+            assertTrue("stageRoot hierarchy draw must paint shader pixels beyond background ($paintedPixels)", paintedPixels > 1000)
+
+            val shaderView = checkNotNull(activity.stageHost.shaderView())
+            val beforeBounds = listOf(shaderView.left, shaderView.top, shaderView.right, shaderView.bottom)
+            activity.stageHost.renderSnapshot(96, 64)
+            val afterBounds = listOf(shaderView.left, shaderView.top, shaderView.right, shaderView.bottom)
+            assertEquals("renderSnapshot must restore prior view layout bounds", beforeBounds, afterBounds)
+        } finally {
+            controller.destroy()
+        }
     }
 
     @Test

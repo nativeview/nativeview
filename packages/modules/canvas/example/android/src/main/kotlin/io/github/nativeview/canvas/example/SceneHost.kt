@@ -21,6 +21,7 @@ import io.github.nativeview.modules.canvas.generated.NvCanvasTables
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Arrays
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 /** In-memory [FrameHost] serving `nv.res.draw_list` flat resources to [NvSceneRenderer]. */
@@ -94,8 +95,8 @@ class StageHost(
     /** Encodes [config] into `nv.res.draw_list` and reconciles a real `NvSceneView` frame. */
     fun apply(config: ShowcaseConfig, widthDp: Float = lastWidthDp, heightDp: Float = lastHeightDp) {
         if (isDisposed) return
-        val w = if (widthDp.isFinite() && widthDp >= 96f) widthDp else DEFAULT_STAGE_WIDTH_DP
-        val h = if (heightDp.isFinite() && heightDp >= 96f) heightDp else DEFAULT_STAGE_HEIGHT_DP
+        val w = if (widthDp.isFinite() && widthDp > 0f) max(1f, widthDp) else DEFAULT_STAGE_WIDTH_DP
+        val h = if (heightDp.isFinite() && heightDp > 0f) max(1f, heightDp) else DEFAULT_STAGE_HEIGHT_DP
         lastWidthDp = w
         lastHeightDp = h
 
@@ -117,20 +118,34 @@ class StageHost(
     }
 
     /** Renders the live `NvAndroidPaintView` into a software ARGB_8888 [Bitmap] for verification. */
-    fun renderSnapshot(
+    internal fun renderSnapshot(
         widthPx: Int = (lastWidthDp * density).roundToInt(),
         heightPx: Int = (lastHeightDp * density).roundToInt(),
     ): Bitmap {
         val view = checkNotNull(canvasView()) { "nv.canvas view is not realized" }
         val w = widthPx.coerceAtLeast(1)
         val h = heightPx.coerceAtLeast(1)
+        val prevLeft = view.left
+        val prevTop = view.top
+        val prevRight = view.right
+        val prevBottom = view.bottom
+        val prevMeasuredWidth = view.measuredWidth
+        val prevMeasuredHeight = view.measuredHeight
         view.measure(
             View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY),
         )
         view.layout(0, 0, w, h)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        view.draw(Canvas(bmp))
+        try {
+            view.draw(Canvas(bmp))
+        } finally {
+            view.measure(
+                View.MeasureSpec.makeMeasureSpec(prevMeasuredWidth, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(prevMeasuredHeight, View.MeasureSpec.EXACTLY),
+            )
+            view.layout(prevLeft, prevTop, prevRight, prevBottom)
+        }
         return bmp
     }
 

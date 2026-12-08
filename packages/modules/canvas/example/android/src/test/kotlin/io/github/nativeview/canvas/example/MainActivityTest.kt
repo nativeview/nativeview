@@ -1,6 +1,7 @@
 package io.github.nativeview.canvas.example
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.view.View
 import android.widget.Button
@@ -195,5 +196,51 @@ class MainActivityTest {
         recreated.destroy()
         assertTrue(second.stageHost.isDisposed)
         assertNull(second.stageHost.canvasView())
+    }
+
+    @Test
+    fun smallViewportEncodesValidDrawListsAcrossAllScenesWithoutFloorClamp() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        try {
+            for (scene in ShowcaseScene.entries) {
+                val cfg = ShowcaseConfig(scene = scene, clipEnabled = true, zoom = ShowcaseZoom.Compact)
+                activity.stageHost.apply(cfg, 64f, 48f)
+                assertEquals(64f, activity.stageHost.lastWidthDp, 1e-4f)
+                assertEquals(48f, activity.stageHost.lastHeightDp, 1e-4f)
+                assertNull("64x48 draw list must validate for ${scene.name}", DrawList.validate(activity.stageHost.lastDrawListBytes))
+                val bmp = activity.stageHost.renderSnapshot(64, 48)
+                assertEquals(255, Color.alpha(bmp.getPixel(32, 24)))
+            }
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun stageRootHierarchyRendersAndSnapshotRestoresViewBounds() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        try {
+            val stageRoot = activity.stageHost.stageRoot
+            val w = 320
+            val h = 200
+            stageRoot.measure(
+                View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY),
+            )
+            stageRoot.layout(0, 0, w, h)
+            val stageBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            stageRoot.draw(Canvas(stageBmp))
+            assertTrue("stageRoot hierarchy draw must contain multiple colors", distinctColorCount(stageBmp) >= 8)
+
+            val canvasView = checkNotNull(activity.stageHost.canvasView())
+            val beforeBounds = listOf(canvasView.left, canvasView.top, canvasView.right, canvasView.bottom)
+            activity.stageHost.renderSnapshot(96, 64)
+            val afterBounds = listOf(canvasView.left, canvasView.top, canvasView.right, canvasView.bottom)
+            assertEquals("renderSnapshot must restore prior view layout bounds", beforeBounds, afterBounds)
+        } finally {
+            controller.destroy()
+        }
     }
 }

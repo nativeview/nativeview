@@ -75,6 +75,11 @@ class MainActivity : Activity() {
     private lateinit var pauseButton: Button
     private lateinit var clipButton: Button
     private lateinit var curveButton: Button
+    private val pendingResizeRunnable = Runnable {
+        if (!isDestroyed && !isFinishing && ::stageHost.isInitialized && !stageHost.isDisposed) {
+            applyConfig()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -111,7 +116,24 @@ class MainActivity : Activity() {
         outState.putInt(KEY_CURVE, config.cornerCurve.ordinal)
     }
 
+    override fun onStart() {
+        super.onStart()
+        if (::stageHost.isInitialized && !stageHost.isDisposed) {
+            applyConfig()
+        }
+    }
+
+    override fun onStop() {
+        if (::stageHost.isInitialized && !stageHost.isDisposed && config.isRunning) {
+            stageHost.apply(config.copy(paused = true))
+        }
+        super.onStop()
+    }
+
     override fun onDestroy() {
+        if (::stageFrame.isInitialized) {
+            stageFrame.removeCallbacks(pendingResizeRunnable)
+        }
         if (::stageHost.isInitialized) {
             stageHost.dispose()
         }
@@ -150,7 +172,7 @@ class MainActivity : Activity() {
         curveButton.text = "Corners: ${config.cornerCurve.label}"
         styleButton(curveButton, config.cornerCurve == ShowcaseCornerCurve.Continuous)
 
-        val apiMode = if (Build.VERSION.SDK_INT >= 33 && stageHost.runtimeShaderProbeCompiled) {
+        val apiMode = if (stageFrame.isHardwareAccelerated && Build.VERSION.SDK_INT >= 33) {
             "RuntimeShader (API ${Build.VERSION.SDK_INT})"
         } else {
             "CPU fallback (API ${Build.VERSION.SDK_INT})"
@@ -208,8 +230,9 @@ class MainActivity : Activity() {
             tag = TAG_STAGE
             setBackgroundColor(Color.parseColor("#0B1120"))
             addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
-                if (::stageHost.isInitialized && (r - l != or - ol || b - t != ob - ot)) {
-                    applyConfig()
+                if (::stageHost.isInitialized && !stageHost.isDisposed && (r - l != or - ol || b - t != ob - ot)) {
+                    stageFrame.removeCallbacks(pendingResizeRunnable)
+                    stageFrame.post(pendingResizeRunnable)
                 }
             }
         }

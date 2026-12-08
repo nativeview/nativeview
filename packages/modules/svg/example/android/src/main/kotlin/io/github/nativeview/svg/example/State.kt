@@ -94,26 +94,28 @@ enum class ShowcaseFitMode(val label: String, val tag: String) {
     ;
 
     fun svgRect(stageWidthDp: Float, stageHeightDp: Float): StageRect {
-        val pad = 10f
-        val availW = max(64f, stageWidthDp - pad * 2f)
-        val availH = max(64f, stageHeightDp - pad * 2f)
+        val safeW = max(1f, if (stageWidthDp.isFinite()) stageWidthDp else 1f)
+        val safeH = max(1f, if (stageHeightDp.isFinite()) stageHeightDp else 1f)
+        val pad = min(10f, min(safeW, safeH) * 0.25f)
+        val availW = max(1f, safeW - pad * 2f)
+        val availH = max(1f, safeH - pad * 2f)
         return when (this) {
             Wide -> StageRect(pad, pad, availW, availH)
             Square -> {
                 val side = min(availW, availH)
                 StageRect(
-                    x = (stageWidthDp - side) * 0.5f,
-                    y = (stageHeightDp - side) * 0.5f,
+                    x = (safeW - side) * 0.5f,
+                    y = (safeH - side) * 0.5f,
                     width = side,
                     height = side,
                 )
             }
 
             Compact -> {
-                val targetH = min(availH, availW / 3f)
+                val targetH = max(1f, min(availH, availW / 3f))
                 StageRect(
                     x = pad,
-                    y = (stageHeightDp - targetH) * 0.5f,
+                    y = (safeH - targetH) * 0.5f,
                     width = availW,
                     height = targetH,
                 )
