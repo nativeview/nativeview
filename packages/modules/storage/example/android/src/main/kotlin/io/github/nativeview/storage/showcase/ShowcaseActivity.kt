@@ -10,6 +10,7 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import io.github.nativeview.storage.StorageCodec
 
 /**
  * Standalone Android SDK (`android.app.Activity`) showcase for `AndroidStorageHost`:
@@ -44,8 +45,13 @@ class ShowcaseActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val prefsName = intent?.getStringExtra(EXTRA_PREFS_NAME)
-            ?.takeIf { it.isNotEmpty() }
+        val rawPrefsName = try {
+            intent?.getStringExtra(EXTRA_PREFS_NAME)
+        } catch (_: RuntimeException) {
+            null
+        }
+        val prefsName = rawPrefsName
+            ?.takeIf { StorageCodec.isValidPrefsName(it) }
             ?: ShowcaseModel.DEFAULT_PREFS_NAME
         model = ShowcaseModel(this, prefsName = prefsName)
 

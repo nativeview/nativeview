@@ -6,6 +6,7 @@ import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.StorageDirectConstants
 import io.github.nativeview.storage.AndroidStorageHost
 import io.github.nativeview.storage.StorageCodec
+import io.github.nativeview.storage.StorageWriteOp
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -83,7 +84,7 @@ class ShowcaseActivityTest {
             // Batch seed + clear namespace.
             click(activity, ShowcaseActivity.TAG_BTN_BATCH_SEED)
             assertEquals(3, activity.model.keyCount)
-            assertEquals(1, activity.model.counterValue)
+            assertEquals(1u, activity.model.counterValue)
             click(activity, ShowcaseActivity.TAG_BTN_CLEAR_NS)
             assertEquals(0, activity.model.keyCount)
         } finally {
@@ -108,7 +109,7 @@ class ShowcaseActivityTest {
 
             click(activity, ShowcaseActivity.TAG_BTN_INC_COUNTER)
             click(activity, ShowcaseActivity.TAG_BTN_INC_COUNTER)
-            assertEquals(2, activity.model.counterValue)
+            assertEquals(2u, activity.model.counterValue)
             assertArrayEquals(byteArrayOf(0x02, 0x00, 0x00, 0x00), activity.model.counterRaw)
 
             // Prefix filter returns matching keys only.
@@ -203,12 +204,12 @@ class ShowcaseActivityTest {
             click(current, ShowcaseActivity.TAG_BTN_BATCH_SEED)
             click(current, ShowcaseActivity.TAG_BTN_SAVE_DRAFT)
             click(current, ShowcaseActivity.TAG_BTN_INC_COUNTER)
-            assertEquals(2, current.model.counterValue)
+            assertEquals(2u, current.model.counterValue)
 
             // 1. Reopen host inside the running Activity.
             click(current, ShowcaseActivity.TAG_BTN_REOPEN)
             assertEquals(3, current.model.keyCount)
-            assertEquals(2, current.model.counterValue)
+            assertEquals(2u, current.model.counterValue)
             assertEquals("Offline draft #2 — café 🚀", current.model.draftNote)
 
             // 2. Recreate Activity completely and verify persisted SharedPreferences state reloads.
@@ -216,7 +217,7 @@ class ShowcaseActivityTest {
             assertEquals(3, current.model.keyCount)
             assertEquals("dark-ocean", current.model.themePref)
             assertEquals("Offline draft #2 — café 🚀", current.model.draftNote)
-            assertEquals(2, current.model.counterValue)
+            assertEquals(2u, current.model.counterValue)
 
             // 3. Direct AndroidStorageHost against same prefsName sees identical data.
             val independentHost = AndroidStorageHost(RuntimeEnvironment.getApplication(), prefsName = prefsName)
@@ -263,6 +264,84 @@ class ShowcaseActivityTest {
             assertEquals(1, StorageDirectConstants.METHOD_GET)
             assertEquals(2, StorageDirectConstants.METHOD_PUT)
             assertEquals(3, StorageDirectConstants.METHOD_DELETE)
+        } finally {
+            activity.model.clearAllForTeardown()
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun maliciousIntentPrefsNameFallsBackSafelyAndDirectGetHandlesHighUIntCounters() {
+        // Malicious external Intent EXTRA_PREFS_NAME values never crash the exported Activity.
+        for (badPrefs in listOf("", ".", "..", "../escape", "dir/sub", "dir\\sub", "null\u0000byte")) {
+            val intent = Intent(RuntimeEnvironment.getApplication(), ShowcaseActivity::class.java)
+                .putExtra(ShowcaseActivity.EXTRA_PREFS_NAME, badPrefs)
+            val ctrl = Robolectric.buildActivity(ShowcaseActivity::class.java, intent).setup()
+            try {
+                assertEquals(
+                    "bad prefsName '$badPrefs' must fall back to DEFAULT_PREFS_NAME",
+                    ShowcaseModel.DEFAULT_PREFS_NAME,
+                    ctrl.get().model.prefsName,
+                )
+            } finally {
+                ctrl.destroy()
+            }
+        }
+
+        // Direct get() reads presets even when >256 lexicographically earlier keys exist,
+        // and counter_bytes formats unsigned UInt by key name (not heuristic zero-byte scan).
+        val (controller, _) = launchIsolated()
+        val activity = controller.get()
+        try {
+            val highCounter: UInt = 0x80010203u // > Int.MAX_VALUE and zero-byte free
+            val ops = ArrayList<StorageWriteOp>(263)
+            for (idx in 0 until 260) {
+                val key = String.format("000_pad_%03d", idx).toByteArray(StandardCharsets.UTF_8)
+                ops.add(StorageWriteOp.Put(key, "pad".toByteArray(StandardCharsets.UTF_8)))
+            }
+            ops.add(
+                StorageWriteOp.Put(
+                    ShowcasePresets.KEY_THEME_PREF.toByteArray(StandardCharsets.UTF_8),
+                    "high-contrast".toByteArray(StandardCharsets.UTF_8),
+                ),
+            )
+            ops.add(
+                StorageWriteOp.Put(
+                    ShowcasePresets.KEY_DRAFT_NOTE.toByteArray(StandardCharsets.UTF_8),
+                    "deep-note".toByteArray(StandardCharsets.UTF_8),
+                ),
+            )
+            ops.add(
+                StorageWriteOp.Put(
+                    ShowcasePresets.KEY_COUNTER_BYTES.toByteArray(StandardCharsets.UTF_8),
+                    ShowcasePresets.encodeCounterBytes(highCounter),
+                ),
+            )
+            activity.model.host.commitBatch(activity.model.namespace, ops)
+            activity.model.reload("Reload >256 keys")
+
+            assertEquals(ShowcaseModel.DEFAULT_SCAN_LIMIT, activity.model.entries.size)
+            assertEquals("high-contrast", activity.model.themePref)
+            assertEquals("deep-note", activity.model.draftNote)
+            assertEquals(highCounter, activity.model.counterValue)
+
+            // Unsigned UInt formatting by key name vs hex fallback for arbitrary 4-byte binary keys.
+            assertEquals(
+                "$highCounter [03 02 01 80]",
+                ShowcasePresets.formatDisplayValue(
+                    ShowcasePresets.encodeCounterBytes(highCounter),
+                    key = ShowcasePresets.KEY_COUNTER_BYTES,
+                ),
+            )
+            assertEquals(
+                "hex: 00 01 02 03",
+                ShowcasePresets.formatDisplayValue(byteArrayOf(0x00, 0x01, 0x02, 0x03), key = "raw_blob"),
+            )
+            assertArrayEquals(
+                ShowcasePresets.encodeCounterBytes(highCounter),
+                activity.model.getValue(ShowcasePresets.KEY_COUNTER_BYTES),
+            )
+            assertEquals("$highCounter [03 02 01 80]", activity.model.formattedLastRead())
         } finally {
             activity.model.clearAllForTeardown()
             controller.destroy()

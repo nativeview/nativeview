@@ -50,6 +50,8 @@ class ShowcaseModel(
         private set
     var lastReadBytes: ByteArray? = null
         private set
+    var lastReadKey: String? = null
+        private set
     var lastOp: String = "Loaded"
         private set
     var statusText: String = "Status: OK"
@@ -67,8 +69,8 @@ class ShowcaseModel(
     val keyCount: Int
         get() = entries.size
 
-    val counterValue: Int
-        get() = counterRaw?.let(ShowcasePresets::decodeCounterBytes) ?: 0
+    val counterValue: UInt
+        get() = counterRaw?.let(ShowcasePresets::decodeCounterBytes) ?: 0u
 
     init {
         reload("Loaded")
@@ -77,6 +79,7 @@ class ShowcaseModel(
     fun switchNamespace(newNamespace: String) {
         namespace = newNamespace
         lastReadBytes = null
+        lastReadKey = null
         reload("Namespace -> $newNamespace")
     }
 
@@ -94,35 +97,28 @@ class ShowcaseModel(
         try {
             val prefixBytes = prefixFilter.toByteArray(StandardCharsets.UTF_8)
             val scanned = host.scanPrefix(namespace, prefixBytes, DEFAULT_SCAN_LIMIT)
-            val allEntries = if (prefixBytes.isEmpty()) {
-                scanned
-            } else {
-                host.scanPrefix(namespace, ByteArray(0), DEFAULT_SCAN_LIMIT)
-            }
 
-            themePref = null
-            draftNote = null
-            counterRaw = null
-            val themeKeyBytes = ShowcasePresets.KEY_THEME_PREF.toByteArray(StandardCharsets.UTF_8)
-            val draftKeyBytes = ShowcasePresets.KEY_DRAFT_NOTE.toByteArray(StandardCharsets.UTF_8)
-            val counterKeyBytes = ShowcasePresets.KEY_COUNTER_BYTES.toByteArray(StandardCharsets.UTF_8)
-            for (entry in allEntries) {
-                when {
-                    entry.key.contentEquals(themeKeyBytes) ->
-                        themePref = String(entry.value, StandardCharsets.UTF_8)
-                    entry.key.contentEquals(draftKeyBytes) ->
-                        draftNote = String(entry.value, StandardCharsets.UTF_8)
-                    entry.key.contentEquals(counterKeyBytes) ->
-                        counterRaw = entry.value.copyOf()
-                }
-            }
+            // Read preset keys directly via O(1) get() so >256 entries never hide them.
+            themePref = host.get(
+                namespace,
+                ShowcasePresets.KEY_THEME_PREF.toByteArray(StandardCharsets.UTF_8),
+            )?.let { String(it, StandardCharsets.UTF_8) }
+            draftNote = host.get(
+                namespace,
+                ShowcasePresets.KEY_DRAFT_NOTE.toByteArray(StandardCharsets.UTF_8),
+            )?.let { String(it, StandardCharsets.UTF_8) }
+            counterRaw = host.get(
+                namespace,
+                ShowcasePresets.KEY_COUNTER_BYTES.toByteArray(StandardCharsets.UTF_8),
+            )?.copyOf()
 
             entries = scanned.map { entry ->
+                val keyText = String(entry.key, StandardCharsets.UTF_8)
                 ShowcaseEntryRow(
-                    keyText = String(entry.key, StandardCharsets.UTF_8),
+                    keyText = keyText,
                     rawKey = entry.key,
                     rawValue = entry.value,
-                    displayValue = ShowcasePresets.formatDisplayValue(entry.value),
+                    displayValue = ShowcasePresets.formatDisplayValue(entry.value, key = keyText),
                 )
             }
             clearError()
@@ -153,7 +149,7 @@ class ShowcaseModel(
     }
 
     fun incrementCounter(): Boolean {
-        val next = counterValue + 1
+        val next = counterValue + 1u
         return putRaw(
             ShowcasePresets.KEY_COUNTER_BYTES.toByteArray(StandardCharsets.UTF_8),
             ShowcasePresets.encodeCounterBytes(next),
@@ -162,7 +158,7 @@ class ShowcaseModel(
     }
 
     fun batchSeed(): Boolean {
-        val next = counterValue + 1
+        val next = counterValue + 1u
         val ops = listOf(
             StorageWriteOp.Put(
                 ShowcasePresets.KEY_THEME_PREF.toByteArray(StandardCharsets.UTF_8),
@@ -205,6 +201,7 @@ class ShowcaseModel(
         return try {
             host.put(namespace, key, value)
             lastReadBytes = value.copyOf()
+            lastReadKey = String(key, StandardCharsets.UTF_8)
             reload(label)
             true
         } catch (e: WireCodec.DirectException) {
@@ -218,10 +215,11 @@ class ShowcaseModel(
     fun getRaw(key: ByteArray): ByteArray? {
         return try {
             val value = host.get(namespace, key)
+            val keyLabel = String(key, StandardCharsets.UTF_8)
             lastReadBytes = value?.copyOf()
+            lastReadKey = if (value != null) keyLabel else null
             clearError()
             lastOp = "Get"
-            val keyLabel = String(key, StandardCharsets.UTF_8)
             if (value != null) {
                 statusText = "Status: read ${value.size} B for '$keyLabel'"
                 appendLog("GET $namespace/$keyLabel -> ${value.size} B", isError = false)
@@ -243,6 +241,7 @@ class ShowcaseModel(
             val removed = host.delete(namespace, key)
             if (removed) {
                 lastReadBytes = null
+                lastReadKey = null
             }
             val keyLabel = String(key, StandardCharsets.UTF_8)
             reload(if (removed) "Deleted '$keyLabel'" else "Delete Absent '$keyLabel'")
@@ -257,6 +256,7 @@ class ShowcaseModel(
         return try {
             val removed = host.clear(namespace)
             lastReadBytes = null
+            lastReadKey = null
             reload("Cleared $removed keys")
             removed
         } catch (e: WireCodec.DirectException) {
@@ -311,12 +311,13 @@ class ShowcaseModel(
 
     fun clearAllForTeardown() {
         lastReadBytes = null
+        lastReadKey = null
         host.clearAllPreferences()
     }
 
     fun formattedLastRead(): String {
         val bytes = lastReadBytes ?: return "<not found>"
-        return ShowcasePresets.formatDisplayValue(bytes)
+        return ShowcasePresets.formatDisplayValue(bytes, key = lastReadKey)
     }
 
     private fun clearError() {

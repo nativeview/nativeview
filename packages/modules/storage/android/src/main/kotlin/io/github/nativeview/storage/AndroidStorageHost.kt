@@ -37,18 +37,26 @@ class AndroidStorageHost(
     val prefsName: String = DEFAULT_PREFS_NAME,
     val keyPrefix: String = StorageCodec.DEFAULT_KEY_PREFIX,
 ) : StorageStore {
+    init {
+        StorageCodec.validatePrefsName(prefsName)
+    }
+
     private val appContext: Context = context.applicationContext ?: context
     private val prefs: SharedPreferences = appContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
     private val lock = Any()
 
     override fun get(namespace: String, key: ByteArray): ByteArray? {
         val encodedKey = StorageCodec.encodeKey(namespace, key, keyPrefix)
-        val raw = synchronized(lock) {
-            if (!prefs.contains(encodedKey)) return null
-            prefs.all[encodedKey]
+        val str = synchronized(lock) {
+            try {
+                prefs.getString(encodedKey, null)
+            } catch (_: ClassCastException) {
+                throw WireCodec.DirectException(
+                    WireCodec.ModStatus.CODEC.code,
+                    "storage entry is not a String envelope",
+                )
+            }
         } ?: return null
-        val str = raw as? String
-            ?: throw WireCodec.DirectException(WireCodec.ModStatus.CODEC.code, "storage entry is not a String envelope")
         return StorageCodec.decodeValue(str)
     }
 

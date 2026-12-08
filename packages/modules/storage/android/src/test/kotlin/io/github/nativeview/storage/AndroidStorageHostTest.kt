@@ -1,5 +1,6 @@
 package io.github.nativeview.storage
 
+import android.content.Context
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.StorageDirectConstants
 import org.junit.Assert.assertArrayEquals
@@ -122,6 +123,70 @@ class AndroidStorageHostTest {
                 assertEquals(WireCodec.ModStatus.INVALID_ARG.code, e.statusCode())
             }
             assertNull(host.get("valid_ns", utf8("should_not_commit")))
+        } finally {
+            host.clearAllPreferences()
+        }
+    }
+
+    @Test
+    fun rejectsMalformedBase64NonStringEnvelopesAndInvalidPrefsNames() {
+        val context = RuntimeEnvironment.getApplication()
+
+        // Invalid SharedPreferences names throw DirectException(INVALID_ARG), not IllegalArgumentException.
+        for (badPrefs in listOf("", ".", "..", "../escape", "dir/file", "dir\\file", "a..b", "bad\u0000name")) {
+            try {
+                AndroidStorageHost(context, prefsName = badPrefs)
+                fail("expected INVALID_ARG for prefsName '$badPrefs'")
+            } catch (e: WireCodec.DirectException) {
+                assertEquals("prefsName='$badPrefs'", WireCodec.ModStatus.INVALID_ARG.code, e.statusCode())
+            }
+        }
+
+        // Strict RFC 4648 base64 validation rejects whitespace, unpadded, bad padding, and base64url.
+        assertArrayEquals(ByteArray(0), StorageCodec.decodeValue("v1:"))
+        assertArrayEquals(byteArrayOf(0x41), StorageCodec.decodeValue("v1:QQ=="))
+        assertArrayEquals(byteArrayOf(0x41, 0x42), StorageCodec.decodeValue("v1:QUI="))
+        assertArrayEquals(byteArrayOf(0x41, 0x42, 0x43), StorageCodec.decodeValue("v1:QUJD"))
+
+        val badEnvelopes = listOf(
+            "QQ==",          // missing v1: prefix
+            "v2:QQ==",       // wrong version prefix
+            "v1:QQ",         // unpadded (len % 4 != 0)
+            "v1:QUI",        // unpadded (len % 4 != 0)
+            "v1:QQ==\n",     // trailing newline
+            "v1: QQ==",      // leading space
+            "v1:Q Q==",      // embedded whitespace
+            "v1:====",       // 4 pad chars
+            "v1:A===",       // 3 pad chars
+            "v1:QQ=A",       // pad not at end
+            "v1:QQ==QQ==",   // mid-string pad
+            "v1:QQ-_",       // base64url chars
+            "v1:QQ@!",       // illegal chars
+        )
+        for (bad in badEnvelopes) {
+            try {
+                StorageCodec.decodeValue(bad)
+                fail("expected CODEC error for malformed envelope '$bad'")
+            } catch (e: WireCodec.DirectException) {
+                assertEquals("envelope='$bad'", WireCodec.ModStatus.CODEC.code, e.statusCode())
+            }
+        }
+
+        // Non-String entry in SharedPreferences throws DirectException(CODEC) via O(1) getString().
+        val prefsName = "nv_storage_cast_${UUID.randomUUID()}"
+        val host = AndroidStorageHost(context, prefsName = prefsName)
+        try {
+            val encodedKey = StorageCodec.encodeKey("cast_ns", utf8("int_entry"))
+            context.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+                .edit()
+                .putInt(encodedKey, 42)
+                .commit()
+            try {
+                host.get("cast_ns", utf8("int_entry"))
+                fail("expected CODEC error for non-String SharedPreferences entry")
+            } catch (e: WireCodec.DirectException) {
+                assertEquals(WireCodec.ModStatus.CODEC.code, e.statusCode())
+            }
         } finally {
             host.clearAllPreferences()
         }

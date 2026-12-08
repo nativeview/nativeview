@@ -45,12 +45,12 @@ object ShowcasePresets {
         return if (idx < 0) cycle[0] else cycle[(idx + 1) % cycle.size]
     }
 
-    fun encodeCounterBytes(count: Int): ByteArray =
-        ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(count).array()
+    fun encodeCounterBytes(count: UInt): ByteArray =
+        ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(count.toInt()).array()
 
-    fun decodeCounterBytes(raw: ByteArray): Int? {
+    fun decodeCounterBytes(raw: ByteArray): UInt? {
         if (raw.size != 4) return null
-        return ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN).int
+        return ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN).int.toUInt()
     }
 
     fun formatHex(bytes: ByteArray): String {
@@ -58,11 +58,13 @@ object ShowcasePresets {
         return bytes.joinToString(" ") { b -> String.format("%02X", b.toInt() and 0xFF) }
     }
 
-    fun formatDisplayValue(bytes: ByteArray): String {
+    fun formatDisplayValue(bytes: ByteArray, key: String? = null): String {
         if (bytes.isEmpty()) return "(empty, 0 B)"
-        if (bytes.size == 4 && bytes.any { it == 0.toByte() }) {
-            val count = decodeCounterBytes(bytes) ?: 0
-            return "$count [${formatHex(bytes)}]"
+        if (key == KEY_COUNTER_BYTES) {
+            val count = decodeCounterBytes(bytes)
+            if (count != null) {
+                return "$count [${formatHex(bytes)}]"
+            }
         }
         if (bytes.none { it == 0.toByte() }) {
             try {

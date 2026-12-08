@@ -18,6 +18,20 @@ object StorageCodec {
 
     private val HEX_DIGITS = "0123456789abcdef".toCharArray()
 
+    fun isValidPrefsName(prefsName: String): Boolean {
+        if (prefsName.isEmpty() || prefsName == "." || prefsName.contains("..")) return false
+        for (ch in prefsName) {
+            if (ch == '/' || ch == '\\' || ch == '\u0000') return false
+        }
+        return true
+    }
+
+    fun validatePrefsName(prefsName: String) {
+        if (!isValidPrefsName(prefsName)) {
+            throw invalidArg("SharedPreferences name must be non-empty and must not contain '/', '\\\\', '..', or NUL")
+        }
+    }
+
     fun validateNamespace(namespace: String) {
         if (namespace.isEmpty() || namespace.length > MAX_NAMESPACE_LEN) {
             throw invalidArg("storage namespace length must be 1..=$MAX_NAMESPACE_LEN")
@@ -116,8 +130,9 @@ object StorageCodec {
         }
         val b64 = raw.substring(VALUE_ENVELOPE_PREFIX.length)
         if (b64.isEmpty()) return ByteArray(0)
+        validateStrictRfc4648Base64(b64)
         val decoded = try {
-            Base64.decode(b64, Base64.DEFAULT)
+            Base64.decode(b64, Base64.NO_WRAP)
         } catch (e: IllegalArgumentException) {
             throw WireCodec.DirectException(
                 WireCodec.ModStatus.CODEC.code,
@@ -131,6 +146,32 @@ object StorageCodec {
             )
         }
         return decoded
+    }
+
+    private fun validateStrictRfc4648Base64(b64: String) {
+        val len = b64.length
+        if (len % 4 != 0) {
+            throw WireCodec.DirectException(
+                WireCodec.ModStatus.CODEC.code,
+                "base64 payload length ($len) must be a multiple of 4",
+            )
+        }
+        val padCount = when {
+            b64[len - 1] != '=' -> 0
+            b64[len - 2] == '=' -> 2
+            else -> 1
+        }
+        val dataEnd = len - padCount
+        for (i in 0 until dataEnd) {
+            val ch = b64[i]
+            val valid = (ch in 'A'..'Z') || (ch in 'a'..'z') || (ch in '0'..'9') || ch == '+' || ch == '/'
+            if (!valid) {
+                throw WireCodec.DirectException(
+                    WireCodec.ModStatus.CODEC.code,
+                    "invalid RFC 4648 base64 character at index $i",
+                )
+            }
+        }
     }
 
     fun encodeHex(bytes: ByteArray): String {
