@@ -17,8 +17,17 @@ const Set<String> deniedLinkingSchemes = <String>{
   'cmd',
   'shell',
   'ms-msdt',
+  'search',
   'search-ms',
   'ms-cxh',
+  'ms-officecmd',
+  'ms-appinstaller',
+  'ms-word',
+  'ms-excel',
+  'ms-powerpoint',
+  'ms-access',
+  'ms-visio',
+  'ms-project',
   'mhtml',
   'jscript',
   'wsh',
@@ -75,15 +84,7 @@ String? contractValidateLinkingUrl(String raw) {
   return utf8.decode(bytes.sublist(start, end));
 }
 
-/// Validates an outgoing URL: the contract, plus a parseable [Uri], an authority for `http(s)`,
-/// and (when [denyDangerousSchemes] is `true`) no script/shell/local-file schemes, single-letter
-/// drive prefixes such as `C:\...`, or backslashes before the query.
-///
-/// Throws [DirectException] (`ModStatus.invalidArg`) on malformed or refused input.
-Uri validateLinkingUrl(String raw, {bool denyDangerousSchemes = false}) {
-  final url = contractValidateLinkingUrl(raw);
-  if (url == null) throw DirectException(ModStatus.invalidArg.code, 'URL violates the linking contract');
-  final colon = url.indexOf(':');
+Uri _parseOutgoingUri(String url, int colon) {
   final uri = Uri.tryParse(url);
   if (uri == null || uri.scheme.isEmpty) {
     throw DirectException(ModStatus.invalidArg.code, 'unparseable URL');
@@ -93,6 +94,20 @@ Uri validateLinkingUrl(String raw, {bool denyDangerousSchemes = false}) {
       (!url.startsWith('${url.substring(0, colon)}://') || uri.host.isEmpty)) {
     throw DirectException(ModStatus.invalidArg.code, '$schemeLower URL requires an authority host');
   }
+  return uri;
+}
+
+/// Validates an outgoing URL: the contract, plus a parseable [Uri], an authority for `http(s)`,
+/// and (when [denyDangerousSchemes] is `true`) no script/shell/local-file schemes, single-letter
+/// drive prefixes such as `C:\...`, or backslashes before the query.
+///
+/// Throws [DirectException] (`ModStatus.invalidArg`) on malformed or refused input.
+Uri validateLinkingUrl(String raw, {bool denyDangerousSchemes = false}) {
+  final url = contractValidateLinkingUrl(raw);
+  if (url == null) throw DirectException(ModStatus.invalidArg.code, 'URL violates the linking contract');
+  final colon = url.indexOf(':');
+  final uri = _parseOutgoingUri(url, colon);
+  final schemeLower = uri.scheme.toLowerCase();
   if (denyDangerousSchemes) {
     if (schemeLower.length < 2 || deniedLinkingSchemes.contains(schemeLower)) {
       throw DirectException(ModStatus.invalidArg.code, 'disallowed URL scheme: $schemeLower');
@@ -100,6 +115,23 @@ Uri validateLinkingUrl(String raw, {bool denyDangerousSchemes = false}) {
     if (hasBackslashBeforeQueryOrFragment(url, colon)) {
       throw DirectException(ModStatus.invalidArg.code, 'URL path/authority must not contain backslashes');
     }
+  }
+  return uri;
+}
+
+/// Validates [raw] once for `canOpenUrl`: throws [DirectException] (`ModStatus.invalidArg`) on
+/// malformed URLs, returns `null` when the URL uses a denied scheme or contains a backslash
+/// before `?`/`#`, and otherwise returns the parsed [Uri] to probe on the platform adapter.
+Uri? validateCanOpenLinkingUrl(String raw) {
+  final url = contractValidateLinkingUrl(raw);
+  if (url == null) throw DirectException(ModStatus.invalidArg.code, 'URL violates the linking contract');
+  final colon = url.indexOf(':');
+  final uri = _parseOutgoingUri(url, colon);
+  final schemeLower = uri.scheme.toLowerCase();
+  if (schemeLower.length < 2 ||
+      deniedLinkingSchemes.contains(schemeLower) ||
+      hasBackslashBeforeQueryOrFragment(url, colon)) {
+    return null;
   }
   return uri;
 }
@@ -203,16 +235,8 @@ final class WebLinkingHost {
   /// denied dangerous schemes or backslashes before the query/fragment, and throwing
   /// [DirectException] with [ModStatus.invalidArg] for malformed URLs).
   bool canOpenUrl(String raw) {
-    final uri = validateLinkingUrl(raw);
-    final trimmed = contractValidateLinkingUrl(raw)!;
-    final colon = trimmed.indexOf(':');
-    final scheme = uri.scheme.toLowerCase();
-    if (scheme.length < 2 ||
-        deniedLinkingSchemes.contains(scheme) ||
-        (colon > 0 && hasBackslashBeforeQueryOrFragment(trimmed, colon))) {
-      return false;
-    }
-    return _adapter.canOpenUrl(uri);
+    final uri = validateCanOpenLinkingUrl(raw);
+    return uri != null && _adapter.canOpenUrl(uri);
   }
 
   /// Validates [raw] (including dangerous-scheme denial) and opens it through [adapter].

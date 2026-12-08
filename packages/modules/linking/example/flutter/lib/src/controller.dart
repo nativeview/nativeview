@@ -1,6 +1,6 @@
 /// Testable [ChangeNotifier] driving the web-safe `nativeview_linking_dart/web.dart` contract
-/// (`LinkingPlatformAdapter`, `PendingUrlQueue`, `validateLinkingUrl`) for the standalone Flutter
-/// linking showcase (zero `dart:ffi`).
+/// ([WebLinkingHost], [LinkingPlatformAdapter], [contractValidateLinkingUrl]) for the standalone
+/// Flutter linking showcase (zero `dart:ffi`).
 library;
 
 import 'dart:collection' show UnmodifiableListView;

@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
+import android.graphics.Color
 import android.net.Uri
 import android.view.View
 import android.widget.EditText
@@ -125,5 +126,17 @@ class ShowcaseActivityTest {
         findByDesc(activity, "btn:Clear Log").performClick()
         assertEquals("(no events)", logText.text.toString())
         assertFalse(activity.controller.events.any())
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "night")
+    fun darkModeUsesDarkSurfaceAndLightReadableText() {
+        val activity = Robolectric.buildActivity(ShowcaseActivity::class.java).setup().get()
+        val statusText = findByDesc(activity, ShowcaseActivity.TAG_STATUS) as TextView
+        val logText = findByDesc(activity, ShowcaseActivity.TAG_LOG) as TextView
+        val input = findByDesc(activity, ShowcaseActivity.TAG_URL_INPUT) as EditText
+        assertEquals(Color.parseColor("#F2F5FA"), statusText.currentTextColor)
+        assertEquals(Color.parseColor("#F2F5FA"), logText.currentTextColor)
+        assertEquals(Color.parseColor("#F2F5FA"), input.currentTextColor)
     }
 }

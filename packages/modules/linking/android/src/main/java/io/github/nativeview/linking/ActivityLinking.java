@@ -108,6 +108,11 @@ public final class ActivityLinking {
         return surfaceId;
     }
 
+    /** The latest deep link delivered to this Activity (persisted across recreation), or {@code null}. */
+    public String latestUrl() {
+        return latestUrl;
+    }
+
     /** Queues an {@code onNewIntent} deep link for this Activity's surface, then wakes it. */
     public void onNewIntent(Intent intent) {
         final String url = intent != null ? intent.getDataString() : null;

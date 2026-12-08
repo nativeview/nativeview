@@ -32,6 +32,24 @@ void main() {
     final host = WebLinkingHost();
     expect(host.canOpenUrl('https://example.com'), isFalse);
     expect(host.canOpenUrl('javascript:alert(1)'), isFalse);
+    for (final scheme in <String>[
+      'search',
+      'ms-officecmd',
+      'ms-appinstaller',
+      'ms-word',
+      'ms-excel',
+      'ms-powerpoint',
+      'ms-access',
+      'ms-visio',
+      'ms-project',
+    ]) {
+      expect(host.canOpenUrl('$scheme:payload'), isFalse, reason: 'canOpenUrl must deny $scheme');
+      expect(
+        () => host.openUrl('$scheme:payload'),
+        throwsA(isA<DirectException>()),
+        reason: 'openUrl must reject $scheme',
+      );
+    }
     expect(() => host.canOpenUrl('not a url'), throwsA(isA<DirectException>()));
     expect(() => host.openUrl('javascript:alert(1)'), throwsA(isA<DirectException>()));
 

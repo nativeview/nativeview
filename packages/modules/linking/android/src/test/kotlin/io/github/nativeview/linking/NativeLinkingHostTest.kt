@@ -75,6 +75,15 @@ class NativeLinkingHostTest {
         assertEquals(WireCodec.ModStatus.UNSUPPORTED.code, opener.open("nv-unregistered-scheme://foo"))
     }
 
+    private fun assertInvalidArg(url: String, denyDangerous: Boolean = true) {
+        try {
+            UrlValidator.validateOutgoingUrl(url, denyDangerous)
+            throw AssertionError("Expected DirectException(INVALID_ARG) for: $url")
+        } catch (e: WireCodec.DirectException) {
+            assertEquals("Expected INVALID_ARG for: $url", WireCodec.ModStatus.INVALID_ARG.code, e.statusCode())
+        }
+    }
+
     @Test
     fun urlValidatorEnforcesGeneratedPolicyCapsAndDangerousSchemes() {
         assertEquals(16, UrlValidator.maxPendingUrls())
@@ -83,12 +92,71 @@ class NativeLinkingHostTest {
         assertNull(UrlValidator.validateContractUrl("   "))
         assertNull(UrlValidator.validateContractUrl("https://example.com/" + "a".repeat(UrlValidator.maxUrlBytes())))
         assertNull(UrlValidator.validateContractUrl("https://example.com/a\u0000b"))
+        assertNull(UrlValidator.validateContractUrl("https://example.com/has space"))
+        assertNull(UrlValidator.validateContractUrl("no-scheme.dev/docs"))
+        assertNull(UrlValidator.validateContractUrl("1abc://bad-scheme"))
+        assertNull(UrlValidator.validateContractUrl("https:"))
+
+        // Valid RFC 3986 outgoing URLs including query backslashes, pipes in path, IPv6, and custom schemes.
         assertEquals("https://nativeview.dev/docs", UrlValidator.validateOutgoingUrl("https://nativeview.dev/docs", true))
-        try {
-            UrlValidator.validateOutgoingUrl("javascript:alert(1)", true)
-            throw AssertionError("Expected DirectException")
-        } catch (e: WireCodec.DirectException) {
-            assertEquals(WireCodec.ModStatus.INVALID_ARG.code, e.statusCode())
+        assertEquals("https://example.com/?q=a\\b", UrlValidator.validateOutgoingUrl("https://example.com/?q=a\\b", true))
+        assertEquals("https://example.com/a|b", UrlValidator.validateOutgoingUrl("https://example.com/a|b", true))
+        assertEquals("https://[::1]:8080/ok", UrlValidator.validateOutgoingUrl("https://[::1]:8080/ok", true))
+        assertEquals("https://[::1]/ok", UrlValidator.validateOutgoingUrl("https://[::1]/ok", true))
+        assertEquals("https://user:pass@example.com:8443/ok", UrlValidator.validateOutgoingUrl("https://user:pass@example.com:8443/ok", true))
+        assertEquals("mailto:hello@nativeview.dev", UrlValidator.validateOutgoingUrl("mailto:hello@nativeview.dev", true))
+        assertEquals("nvdemo://room/42?tab=chat", UrlValidator.validateOutgoingUrl("nvdemo://room/42?tab=chat", true))
+
+        // Empty-host & malformed http(s) authorities rejected even when denyDangerousSchemes=false.
+        for (badAuth in listOf(
+            "https://:8080/path",
+            "https://user@/path",
+            "https://@/path",
+            "https:///path",
+            "https://",
+            "http:example.com",
+            "https://[]/ok",
+            "https://[::1]extra/ok",
+            "https://[::1]:abc/ok",
+            "https://example.com:abc/ok",
+        )) {
+            assertInvalidArg(badAuth, denyDangerous = false)
+            assertInvalidArg(badAuth, denyDangerous = true)
+        }
+
+        // Backslash before query/fragment rejected when denyDangerousSchemes=true.
+        assertInvalidArg("https://example.com\\evil/path", denyDangerous = true)
+        assertInvalidArg("https://example.com/a\\b?q=1", denyDangerous = true)
+        assertTrue(UrlValidator.isDangerousOutgoingUrl("https://example.com/a\\b?q=1"))
+
+        // All 22 denied schemes (including newly synced Office/search schemes) and single-letter drives rejected.
+        for (denied in listOf(
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "data:text/html,hi",
+            "vbscript:msgbox(1)",
+            "cmd:calc",
+            "shell:desktop",
+            "ms-msdt:/id",
+            "search:query=foo",
+            "search-ms:query=foo",
+            "ms-cxh:oob",
+            "ms-officecmd:open",
+            "ms-appinstaller:?source=https://evil.example/app.appinstaller",
+            "ms-word:ofe|u|https://evil.example/doc.docx",
+            "ms-excel:ofe|u|https://evil.example/sheet.xlsx",
+            "ms-powerpoint:ofe|u|https://evil.example/deck.pptx",
+            "ms-access:ofe|u|https://evil.example/db.accdb",
+            "ms-visio:ofe|u|https://evil.example/diag.vsdx",
+            "ms-project:ofe|u|https://evil.example/plan.mpp",
+            "mhtml:https://evil.example/a.mht",
+            "jscript:alert(1)",
+            "wsh:run",
+            "powershell:calc",
+            "c:windows/system32",
+        )) {
+            assertInvalidArg(denied, denyDangerous = true)
+            assertTrue("Expected dangerous flag for: $denied", UrlValidator.isDangerousOutgoingUrl(denied))
         }
     }
 }

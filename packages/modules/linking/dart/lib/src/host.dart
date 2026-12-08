@@ -46,16 +46,8 @@ final class DartLinkingHost extends HybridLinkingHost {
 
   @override
   bool canOpenUrl(NvSurfaceToken surface, String url) {
-    final uri = validateLinkingUrl(url);
-    final scheme = uri.scheme.toLowerCase();
-    final trimmed = contractValidateLinkingUrl(url)!;
-    final colon = trimmed.indexOf(':');
-    if (scheme.length < 2 ||
-        deniedLinkingSchemes.contains(scheme) ||
-        (colon > 0 && hasBackslashBeforeQueryOrFragment(trimmed, colon))) {
-      return false;
-    }
-    return _adapter.canOpenUrl(uri);
+    final uri = validateCanOpenLinkingUrl(url);
+    return uri != null && _adapter.canOpenUrl(uri);
   }
 
   @override

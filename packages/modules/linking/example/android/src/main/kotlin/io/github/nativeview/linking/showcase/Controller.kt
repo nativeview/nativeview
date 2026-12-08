@@ -91,17 +91,7 @@ class ShowcaseController(
         lastCanOpenUrl = raw
         return try {
             val validated = UrlValidator.validateOutgoingUrl(raw, false)
-            val colon = validated.indexOf(':')
-            val allowed = try {
-                UrlValidator.validateOutgoingUrl(validated, true)
-                opener.canOpen(validated) == 1
-            } catch (_: WireCodec.DirectException) {
-                false
-            }
-            if (colon <= 0) {
-                lastCanOpenResult = false
-                return false
-            }
+            val allowed = !UrlValidator.isDangerousOutgoingUrl(validated) && opener.canOpen(validated) == 1
             lastCanOpenResult = allowed
             lastError = null
             lastOperation = if (allowed) "canOpen: Allowed" else "canOpen: Denied"

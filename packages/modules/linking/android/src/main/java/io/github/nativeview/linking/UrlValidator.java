@@ -3,7 +3,6 @@ package io.github.nativeview.linking;
 import io.github.nativeview.host.WireCodec;
 import io.github.nativeview.linking.generated.NvDeepLinkPolicy;
 
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Collections;
@@ -24,8 +23,17 @@ public final class UrlValidator {
             "cmd",
             "shell",
             "ms-msdt",
+            "search",
             "search-ms",
             "ms-cxh",
+            "ms-officecmd",
+            "ms-appinstaller",
+            "ms-word",
+            "ms-excel",
+            "ms-powerpoint",
+            "ms-access",
+            "ms-visio",
+            "ms-project",
             "mhtml",
             "jscript",
             "wsh",
@@ -96,9 +104,72 @@ public final class UrlValidator {
         return new String(bytes, start, end - start, StandardCharsets.UTF_8);
     }
 
+    private static boolean isValidPort(String s, int start) {
+        for (int i = start; i < s.length(); i++) {
+            final char c = s.charAt(i);
+            if (c < '0' || c > '9') return false;
+        }
+        return true;
+    }
+
+    private static void validateHttpAuthority(String url, int colon, String schemeLower) {
+        if (colon + 3 >= url.length()
+                || url.charAt(colon + 1) != '/'
+                || url.charAt(colon + 2) != '/') {
+            throw new WireCodec.DirectException(
+                    WireCodec.ModStatus.INVALID_ARG.code, schemeLower + " URL requires an authority host");
+        }
+        final int authStart = colon + 3;
+        int authEnd = authStart;
+        while (authEnd < url.length()) {
+            final char c = url.charAt(authEnd);
+            if (c == '/' || c == '?' || c == '#' || c == '\\') break;
+            authEnd++;
+        }
+        final String authority = url.substring(authStart, authEnd);
+        if (authority.isEmpty()) {
+            throw new WireCodec.DirectException(
+                    WireCodec.ModStatus.INVALID_ARG.code, schemeLower + " URL requires an authority host");
+        }
+        final int at = authority.lastIndexOf('@');
+        final String hostPort = at >= 0 ? authority.substring(at + 1) : authority;
+        if (hostPort.isEmpty()) {
+            throw new WireCodec.DirectException(
+                    WireCodec.ModStatus.INVALID_ARG.code, schemeLower + " URL requires an authority host");
+        }
+        if (hostPort.charAt(0) == '[') {
+            final int closeBracket = hostPort.indexOf(']');
+            if (closeBracket <= 1) {
+                throw new WireCodec.DirectException(
+                        WireCodec.ModStatus.INVALID_ARG.code, schemeLower + " URL has invalid IPv6 host");
+            }
+            if (closeBracket + 1 < hostPort.length()) {
+                if (hostPort.charAt(closeBracket + 1) != ':' || !isValidPort(hostPort, closeBracket + 2)) {
+                    throw new WireCodec.DirectException(
+                            WireCodec.ModStatus.INVALID_ARG.code, schemeLower + " URL has invalid authority port");
+                }
+            }
+            return;
+        }
+        if (hostPort.indexOf('[') >= 0 || hostPort.indexOf(']') >= 0) {
+            throw new WireCodec.DirectException(
+                    WireCodec.ModStatus.INVALID_ARG.code, schemeLower + " URL has invalid host brackets");
+        }
+        final int portColon = hostPort.indexOf(':');
+        final String host = portColon >= 0 ? hostPort.substring(0, portColon) : hostPort;
+        if (host.isEmpty()) {
+            throw new WireCodec.DirectException(
+                    WireCodec.ModStatus.INVALID_ARG.code, schemeLower + " URL requires an authority host");
+        }
+        if (portColon >= 0 && !isValidPort(hostPort, portColon + 1)) {
+            throw new WireCodec.DirectException(
+                    WireCodec.ModStatus.INVALID_ARG.code, schemeLower + " URL has invalid authority port");
+        }
+    }
+
     /**
-     * Validates an outgoing URL per the linking contract, plus parseable URI / {@code http(s)}
-     * authority host and optional dangerous-scheme / backslash rejection.
+     * Validates an outgoing URL per the linking contract, plus RFC 3986 {@code http(s)}
+     * authority host parsing and optional dangerous-scheme / backslash rejection.
      *
      * @throws WireCodec.DirectException with {@link WireCodec.ModStatus#INVALID_ARG} on failure.
      */
@@ -110,21 +181,8 @@ public final class UrlValidator {
         }
         final int colon = url.indexOf(':');
         final String schemeLower = url.substring(0, colon).toLowerCase(Locale.ROOT);
-        final URI parsed;
-        try {
-            parsed = URI.create(url);
-        } catch (IllegalArgumentException e) {
-            throw new WireCodec.DirectException(
-                    WireCodec.ModStatus.INVALID_ARG.code, "unparseable URL: " + e.getMessage());
-        }
         if ("http".equals(schemeLower) || "https".equals(schemeLower)) {
-            final String authority = parsed.getRawAuthority();
-            if (!url.regionMatches(true, 0, schemeLower + "://", 0, schemeLower.length() + 3)
-                    || authority == null
-                    || authority.isEmpty()) {
-                throw new WireCodec.DirectException(
-                        WireCodec.ModStatus.INVALID_ARG.code, schemeLower + " URL requires an authority host");
-            }
+            validateHttpAuthority(url, colon, schemeLower);
         }
         if (denyDangerousSchemes) {
             if (schemeLower.length() < 2 || DENIED_SCHEMES.contains(schemeLower)) {
@@ -137,6 +195,19 @@ public final class UrlValidator {
             }
         }
         return url;
+    }
+
+    /**
+     * Returns {@code true} when an already contract-validated URL uses a disallowed scheme or
+     * contains a backslash before {@code '?'} or {@code '#'}.
+     */
+    public static boolean isDangerousOutgoingUrl(String validatedUrl) {
+        final int colon = validatedUrl.indexOf(':');
+        if (colon <= 0) return true;
+        final String schemeLower = validatedUrl.substring(0, colon).toLowerCase(Locale.ROOT);
+        return schemeLower.length() < 2
+                || DENIED_SCHEMES.contains(schemeLower)
+                || hasBackslashBeforeQueryOrFragment(validatedUrl, colon);
     }
 
     /** Returns {@code true} if {@code url} has a {@code '\\'} between {@code ':'} and {@code '?'} / {@code '#'}. */

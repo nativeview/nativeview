@@ -20,7 +20,9 @@ dependencyResolutionManagement {
 
 rootProject.name = "nativeview-linking-example-android"
 
-includeBuild("../../../../core/host-java")
-includeBuild("../../android") {
-    name = "nativeview-linking-android"
+if (gradle.parent == null) {
+    includeBuild("../../../../core/host-java")
+    includeBuild("../../android") {
+        name = "nativeview-linking-android"
+    }
 }

@@ -2,6 +2,7 @@ package io.github.nativeview.linking.showcase
 
 import android.app.Activity
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -27,6 +28,17 @@ class ShowcaseActivity : Activity() {
     lateinit var controller: ShowcaseController
         private set
 
+    private data class Palette(
+        val pageBg: Int,
+        val cardBg: Int,
+        val cardBorder: Int,
+        val primaryFg: Int,
+        val secondaryFg: Int,
+        val inputBg: Int,
+        val inputHintFg: Int,
+    )
+
+    private lateinit var palette: Palette
     private lateinit var urlInput: EditText
     private lateinit var statusText: TextView
     private lateinit var inboundText: TextView
@@ -36,9 +48,9 @@ class ShowcaseActivity : Activity() {
         super.onCreate(savedInstanceState)
         activityLinking = ActivityLinking.onCreate(this, savedInstanceState, intent)
         controller = ShowcaseController(NativeLinkingHost.createIntentOpener(this))
+        palette = resolvePalette()
 
-        val launchUrl = extractLaunchUrl(intent, savedInstanceState)
-        controller.attachSurface(activityLinking.surfaceId(), launchUrl)
+        controller.attachSurface(activityLinking.surfaceId(), activityLinking.latestUrl())
 
         setContentView(buildUi())
         renderState()
@@ -62,9 +74,35 @@ class ShowcaseActivity : Activity() {
         super.onDestroy()
     }
 
+    private fun resolvePalette(): Palette {
+        val isDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        return if (isDark) {
+            Palette(
+                pageBg = Color.parseColor("#111318"),
+                cardBg = Color.parseColor("#1B1F2A"),
+                cardBorder = Color.parseColor("#2E3548"),
+                primaryFg = Color.parseColor("#F2F5FA"),
+                secondaryFg = Color.parseColor("#A5B1C6"),
+                inputBg = Color.parseColor("#242A38"),
+                inputHintFg = Color.parseColor("#8894AA"),
+            )
+        } else {
+            Palette(
+                pageBg = Color.parseColor("#F5F7FB"),
+                cardBg = Color.WHITE,
+                cardBorder = Color.parseColor("#D6DCE8"),
+                primaryFg = Color.parseColor("#141923"),
+                secondaryFg = Color.parseColor("#4B5568"),
+                inputBg = Color.parseColor("#F0F3F9"),
+                inputHintFg = Color.parseColor("#6B7280"),
+            )
+        }
+    }
+
     private fun buildUi(): View {
         val scroll = ScrollView(this).apply {
-            setBackgroundColor(Color.parseColor("#F5F7FB"))
+            setBackgroundColor(palette.pageBg)
         }
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -81,12 +119,14 @@ class ShowcaseActivity : Activity() {
                 text = "NV Linking Showcase"
                 textSize = 20f
                 setTypeface(null, Typeface.BOLD)
+                setTextColor(palette.primaryFg)
             },
         )
         column.addView(
             TextView(this).apply {
                 text = "ActivityLinking + Intent.ACTION_VIEW + NvDeepLinkPolicy (${UrlValidator.maxUrlBytes()}B / ${UrlValidator.maxPendingUrls()} entries)"
                 textSize = 12f
+                setTextColor(palette.secondaryFg)
                 setPadding(0, dp(4), 0, dp(12))
             },
         )
@@ -96,6 +136,7 @@ class ShowcaseActivity : Activity() {
             contentDescription = TAG_STATUS
             textSize = 13f
             typeface = Typeface.MONOSPACE
+            setTextColor(palette.primaryFg)
         }
         statusCard.addView(statusText)
         column.addView(statusCard)
@@ -105,6 +146,10 @@ class ShowcaseActivity : Activity() {
             contentDescription = TAG_URL_INPUT
             setText(UrlPreset.HTTPS.url)
             setSingleLine(true)
+            setTextColor(palette.primaryFg)
+            setHintTextColor(palette.inputHintFg)
+            setBackgroundColor(palette.inputBg)
+            setPadding(dp(8), dp(6), dp(8), dp(6))
         }
         urlCard.addView(urlInput)
         urlCard.addView(
@@ -155,6 +200,7 @@ class ShowcaseActivity : Activity() {
             contentDescription = TAG_INBOUND
             textSize = 12f
             typeface = Typeface.MONOSPACE
+            setTextColor(palette.primaryFg)
         }
         inboundCard.addView(inboundText)
         column.addView(inboundCard)
@@ -174,6 +220,7 @@ class ShowcaseActivity : Activity() {
             contentDescription = TAG_LOG
             textSize = 12f
             typeface = Typeface.MONOSPACE
+            setTextColor(palette.primaryFg)
             setPadding(0, dp(6), 0, 0)
         }
         logCard.addView(logText)
@@ -189,8 +236,8 @@ class ShowcaseActivity : Activity() {
             setPadding(p, p, p, p)
             background = GradientDrawable().apply {
                 cornerRadius = dp(10).toFloat()
-                setColor(Color.WHITE)
-                setStroke(dp(1), Color.parseColor("#D6DCE8"))
+                setColor(palette.cardBg)
+                setStroke(dp(1), palette.cardBorder)
             }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -204,6 +251,7 @@ class ShowcaseActivity : Activity() {
                 text = title
                 textSize = 14f
                 setTypeface(null, Typeface.BOLD)
+                setTextColor(palette.primaryFg)
                 setPadding(0, 0, 0, dp(6))
             },
         )
@@ -256,15 +304,5 @@ class ShowcaseActivity : Activity() {
         const val TAG_URL_INPUT = "linking_url_input"
         const val TAG_INBOUND = "linking_inbound"
         const val TAG_LOG = "linking_log"
-
-        private const val SAVED_LATEST_URL_KEY = "io.github.nativeview.linking.latest_url"
-
-        internal fun extractLaunchUrl(intent: Intent?, savedInstanceState: Bundle?): String? {
-            val saved = savedInstanceState?.getString(SAVED_LATEST_URL_KEY)
-            if (saved != null) return saved
-            if (intent == null) return null
-            if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return null
-            return intent.dataString
-        }
     }
 }

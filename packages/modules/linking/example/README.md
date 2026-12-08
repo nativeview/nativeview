@@ -62,7 +62,7 @@ Standalone Android application in `packages/modules/linking/example/android/` de
 ./gradlew -p packages/modules/linking/example/android testDebugUnitTest assembleDebug --no-daemon
 
 # Install on an Android emulator or device and deliver a live deep link
-adb install -r packages/modules/linking/example/android/build/outputs/apk/debug/android-debug.apk
+adb install -r packages/modules/linking/example/android/build/outputs/apk/debug/nativeview-linking-example-android-debug.apk
 adb shell am start -a android.intent.action.VIEW -d "nvdemo://docs/getting-started"
 ```
 
