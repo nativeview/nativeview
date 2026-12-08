@@ -70,3 +70,14 @@ flutter pub get
 flutter analyze
 flutter test
 ```
+
+## Standalone macOS SwiftUI Showcase (`macos/`)
+
+Swift 6 strict-concurrency package built on `NativeViewImageSwiftUI` (`NvImagePaintComponent`, `NvImageCache`), `NativeViewImageApple` (`NvImageSource`, `NvImageTables`), and `NativeViewSwiftUI` (`NvSceneCanvasView`).
+
+```bash
+cd packages/modules/image/example/macos
+swift build
+swift test
+swift run ImageShowcaseApp
+```
