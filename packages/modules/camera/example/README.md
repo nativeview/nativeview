@@ -105,3 +105,14 @@ cargo nv run packages/modules/camera/example -t linux
 cargo nv build packages/modules/camera/example -t linux --shell gtk
 cargo nv build packages/modules/camera/example -t linux --shell qt
 ```
+
+### 9. Standalone Flutter Showcase (`flutter/`)
+
+Standalone web-safe Flutter showcase (`packages/modules/camera/example/flutter/`) wired directly to `nativeview_camera_flutter/web.dart` (`FlutterCameraTextureRegistry`, `CameraTextureLayerPainter`, and single-source `CameraPolicyHelpers` / `NvCameraPolicy`):
+
+```bash
+cd packages/modules/camera/example/flutter
+flutter pub get
+flutter analyze
+flutter test
+```

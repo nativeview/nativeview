@@ -7,7 +7,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show Listenable;
 import 'package:flutter/rendering.dart';
-import 'package:nativeview_camera_dart/nativeview_camera_dart.dart';
+import 'package:nativeview_camera_dart/web.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_media_fit_dart/nativeview_media_fit_dart.dart' show NvImageSampling;
 

@@ -1,0 +1,39 @@
+name: camera_showcase_flutter
+description: Standalone web-safe Flutter showcase exercising nativeview_camera_flutter (TextureLayer geometry, MethodChannel texture registry, and single-source generated camera policy).
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.6.0
+  flutter: ">=3.27.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  nativeview_camera_dart:
+    path: ../../dart
+  nativeview_camera_flutter:
+    path: ../../flutter
+  nativeview_host:
+    path: ../../../../core/host-dart
+  nativeview_media_fit_dart:
+    path: ../../../media-fit/dart
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+dependency_overrides:
+  nativeview_camera_dart:
+    path: ../../dart
+  nativeview_camera_flutter:
+    path: ../../flutter
+  nativeview_flutter:
+    path: ../../../../backends/flutter
+  nativeview_host:
+    path: ../../../../core/host-dart
+  nativeview_media_fit_dart:
+    path: ../../../media-fit/dart
+
+flutter:
+  uses-material-design: true
