@@ -23,25 +23,39 @@
 #if TARGET_OS_OSX
 /// Native `NSColorWell` subclass preserving first-click activation, runtime focus forwarding,
 /// per-well `NSColorPanel.showsAlpha` sync on activation, and `Commit` flush on deactivation.
-@interface NvMacColorWell : NSColorWell
+@interface NvMacColorWell : NSColorWell <NvNativePointerView>
 @property (nonatomic, assign) uint32_t nvNodeId;
 @property (nonatomic, weak, nullable) NvAppleComponentHost *nvFocusHost;
 @property (nonatomic, weak, nullable) NvAppleColorPickerTarget *nvActionTarget;
 @property (nonatomic, assign) BOOL nvSupportsAlpha;
 @end
 #else
+/// `UIColorWell` subclass owning primary pointer taps directly and preserving custom VoiceOver labels
+/// (UIKit's `UIColorWell` otherwise overrides `-accessibilityLabel` with localized `"Color"`).
+@interface NvIosColorWell : UIColorWell <NvNativePointerView>
+@property (nonatomic, copy, nullable) NSString *nvAccessibilityLabel;
+@end
+
+@implementation NvIosColorWell
+- (BOOL)nvOwnsNativePointer { return self.enabled; }
+- (nullable NSString *)accessibilityLabel {
+  return self.nvAccessibilityLabel.length > 0u ? self.nvAccessibilityLabel : [super accessibilityLabel];
+}
+@end
+
 /// Wrapper `UIView` anchoring a native `UIColorWell` so stretched flex containers preserve its
 /// intrinsic swatch size and disabled dimming never fights `Visual::opacity` on the outer layer.
-@interface NvIosColorPickerContainer : UIView
-@property (nonatomic, strong, readonly) UIColorWell *well;
+@interface NvIosColorPickerContainer : UIView <NvNativePointerView>
+@property (nonatomic, strong, readonly) NvIosColorWell *well;
 @property (nonatomic, assign) BOOL nvRtl;
 @end
 
 @implementation NvIosColorPickerContainer
+- (BOOL)nvOwnsNativePointer { return _well.enabled; }
 
 - (instancetype)initWithFrame:(CGRect)frame {
   if ((self = [super initWithFrame:frame])) {
-    _well = [[UIColorWell alloc] initWithFrame:CGRectZero];
+    _well = [[NvIosColorWell alloc] initWithFrame:CGRectZero];
     [self addSubview:_well];
     self.isAccessibilityElement = NO;
     self.accessibilityElements = @[_well];
@@ -90,6 +104,8 @@
 
 #if TARGET_OS_OSX
 @implementation NvMacColorWell
+
+- (BOOL)nvOwnsNativePointer { return self.enabled; }
 
 - (BOOL)acceptsFirstMouse:(NSEvent *)event {
   (void)event;
@@ -295,9 +311,11 @@ void apply_color_picker_accessibility(NvPlatformView *view,
     view.accessibilityValue = hexVal;
   }
 #else
+  NvIosColorWell *iosWell = [view isKindOfClass:[NvIosColorWell class]] ? (NvIosColorWell *)view : nil;
   view.accessibilityElementsHidden = hidden ? YES : NO;
   if (hidden) {
     view.isAccessibilityElement = NO;
+    iosWell.nvAccessibilityLabel = nil;
     view.accessibilityLabel = nil;
     view.accessibilityHint = nil;
     view.accessibilityValue = nil;
@@ -311,19 +329,14 @@ void apply_color_picker_accessibility(NvPlatformView *view,
   if (!interactive) traits |= UIAccessibilityTraitNotEnabled;
   else traits &= ~UIAccessibilityTraitNotEnabled;
   view.accessibilityTraits = traits;
-  if (explicit_label) {
-    view.accessibilityLabel = nv::apple::nsstring_or_nil_from_utf8(sem->label);
-  } else {
-    view.accessibilityLabel =
-        props.label.empty() ? nil : nv::apple::nsstring_or_nil_from_utf8(props.label);
-  }
+  NSString *a11yLabel = explicit_label
+      ? nv::apple::nsstring_or_nil_from_utf8(sem->label)
+      : (props.label.empty() ? nil : nv::apple::nsstring_or_nil_from_utf8(props.label));
+  iosWell.nvAccessibilityLabel = a11yLabel;
+  view.accessibilityLabel = a11yLabel;
   view.accessibilityHint =
       (sem != nullptr && !sem->hint.empty()) ? nv::apple::nsstring_or_nil_from_utf8(sem->hint) : nil;
-  if (explicit_value) {
-    view.accessibilityValue = nv::apple::nsstring_or_nil_from_utf8(sem->value) ?: @"";
-  } else {
-    view.accessibilityValue = hexVal;
-  }
+  view.accessibilityValue = explicit_value ? (nv::apple::nsstring_or_nil_from_utf8(sem->value) ?: @"") : hexVal;
 #endif
 }
 

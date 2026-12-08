@@ -102,12 +102,14 @@ NSString *nsstring_from_sv(std::string_view sv) {
 
 #if TARGET_OS_OSX
 /// Native `NSSegmentedControl` subclass preserving first-click activation and runtime focus forwarding.
-@interface NvMacSegmentedControl : NSSegmentedControl
+@interface NvMacSegmentedControl : NSSegmentedControl <NvNativePointerView>
 @property (nonatomic, assign) uint32_t nvNodeId;
 @property (nonatomic, weak, nullable) NvAppleComponentHost *nvFocusHost;
 @end
 
 @implementation NvMacSegmentedControl
+
+- (BOOL)nvOwnsNativePointer { return self.enabled; }
 
 - (BOOL)acceptsFirstMouse:(NSEvent *)event {
   (void)event;
@@ -122,6 +124,15 @@ NSString *nsstring_from_sv(std::string_view sv) {
   return nv::apple::notify_responder_focus([super resignFirstResponder], self.nvFocusHost, self.nvNodeId, NO);
 }
 
+@end
+#else
+/// Native `UISegmentedControl` subclass owning primary pointer taps directly while letting
+/// enclosing `UIScrollView`s cancel touches for vertical scrolling (`touchesShouldCancelInContentView:`).
+@interface NvIosSegmentedControl : UISegmentedControl <NvNativePointerView>
+@end
+
+@implementation NvIosSegmentedControl
+- (BOOL)nvOwnsNativePointer { return self.enabled; }
 @end
 #endif
 
@@ -413,7 +424,7 @@ class SegmentedControlViewComponent final : public nv::apple::NativeViewComponen
     control.wantsLayer = YES;
     return control;
 #else
-    UISegmentedControl *control = [[UISegmentedControl alloc] initWithFrame:CGRectZero];
+    NvIosSegmentedControl *control = [[NvIosSegmentedControl alloc] initWithFrame:CGRectZero];
     control.tag = static_cast<NSInteger>(ctx.node_id);
     control.userInteractionEnabled = YES;
     [control addTarget:target

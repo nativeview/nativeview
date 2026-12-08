@@ -532,9 +532,12 @@ void test_live_segmented_events_snapback_resource_update_and_child_swaps() {
   EXPECT(LiveSegmentedApp::events.empty());
 
   // 6. Disabled guard blocks action dispatch; clearing label clears stale accessibilityLabel.
+  EXPECT(nv::apple::owns_native_pointer(seg));
+  EXPECT(!nv::apple::owns_continuous_drag(seg));
   LiveSegmentedApp::current->selected_index = 0;
   step_live_app(v, LiveSegmentedApp::Step::DisableControl);
   EXPECT(!seg.enabled);
+  EXPECT(!nv::apple::owns_native_pointer(seg));
   seg.selectedSegment = 1;
   (void)[seg sendAction:seg.action to:seg.target];
   EXPECT(LiveSegmentedApp::events.empty());
@@ -543,6 +546,7 @@ void test_live_segmented_events_snapback_resource_update_and_child_swaps() {
 
   step_live_app(v, LiveSegmentedApp::Step::EnableAndClearLabel);
   EXPECT(seg.enabled);
+  EXPECT(nv::apple::owns_native_pointer(seg));
   EXPECT(seg.accessibilityLabel == nil);
 
   // 6b. Dynamic ancestor Interaction::disabled toggle re-syncs child NSSegmentedControl.
@@ -565,6 +569,7 @@ void test_live_segmented_events_snapback_resource_update_and_child_swaps() {
   NSView *composite = [v nativeViewForNodeId:LiveSegmentedApp::kComposite];
   EXPECT([composite isKindOfClass:[NvAppleContainerView class]]);
   EXPECT(![composite isKindOfClass:[NSSegmentedControl class]]);
+  EXPECT(!nv::apple::owns_native_pointer(composite));
   EXPECT([composite.accessibilityRole isEqualToString:NSAccessibilityRadioGroupRole]);
 
   step_live_app(v, LiveSegmentedApp::Step::RemoveCompositeChild);

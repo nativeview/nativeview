@@ -141,7 +141,7 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
   if (host != nil) {
     NSMutableSet<UITouch *> *keep = nil;
     for (UITouch *touch in touches) {
-      if (nv::apple::owns_continuous_drag(touch.view)) {
+      if (nv::apple::owns_native_pointer(touch.view)) {
         const BOOL blocked =
             host.hasOpenTopLayerOverlay && [host pressTopLayerAtPoint:[touch locationInView:self.view] hitView:touch.view];
         if (!blocked) { [self ignoreTouch:touch forEvent:event]; continue; }
@@ -512,11 +512,11 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
        t == NSEventTypeLeftMouseUp || t == NSEventTypeRightMouseUp || t == NSEventTypeOtherMouseUp ||
        t == NSEventTypeMouseExited);
   if (!isDragOrUp && !NSPointInRect(p, overlay.bounds)) return NO;
-  // Let continuous-drag controls (e.g. `NSSlider`) handle `LeftMouseDown` through AppKit's modal
-  // tracking loop; run `pressTopLayerAtPoint:hitView:` first if any top-layer overlay is open.
+  // Let native pointer-owning controls (e.g. sliders, segmented controls, color wells) handle
+  // `LeftMouseDown` directly; run `pressTopLayerAtPoint:hitView:` first if an overlay is open.
   if (t == NSEventTypeLeftMouseDown && root.superview != nil) {
     NSView *hit = [root hitTest:[root.superview convertPoint:event.locationInWindow fromView:nil]];
-    if (nv::apple::owns_continuous_drag(hit)) {
+    if (nv::apple::owns_native_pointer(hit)) {
       if (![_reconciler topLayer].empty() && [self pressTopLayerAtPoint:p hitView:hit]) return YES;
       return NO;
     }

@@ -37,6 +37,12 @@ typedef void (^NvAppleInvalidateNode)(uint32_t nodeId);
 - (BOOL)nvOwnsContinuousDrag;
 @end
 
+/// Implemented by native Apple views that own primary pointer handling directly (e.g. segmented
+/// controls, color wells), letting host raw-pointer dispatch yield without blocking scroll cancel.
+@protocol NvNativePointerView <NSObject>
+- (BOOL)nvOwnsNativePointer;
+@end
+
 NS_ASSUME_NONNULL_END
 
 #ifdef __cplusplus
@@ -162,6 +168,22 @@ inline bool blur_platform_view(NvPlatformView *_Nonnull view) { return [view res
   for (NvPlatformView *v = view; v != nil; v = v.superview) {
     if ([v conformsToProtocol:@protocol(NvContinuousDragView)]) {
       return [(id<NvContinuousDragView>)v nvOwnsContinuousDrag] ? true : false;
+    }
+  }
+  return false;
+}
+
+/// Returns true when `view` is or sits inside a native view that owns primary pointer handling
+/// directly (`NvNativePointerView` or `NvContinuousDragView`), suppressing fallback raw-pointer down.
+[[nodiscard]] inline bool owns_native_pointer(NvPlatformView *_Nullable view) noexcept {
+  for (NvPlatformView *v = view; v != nil; v = v.superview) {
+    if ([v conformsToProtocol:@protocol(NvContinuousDragView)] &&
+        [(id<NvContinuousDragView>)v nvOwnsContinuousDrag]) {
+      return true;
+    }
+    if ([v conformsToProtocol:@protocol(NvNativePointerView)] &&
+        [(id<NvNativePointerView>)v nvOwnsNativePointer]) {
+      return true;
     }
   }
   return false;

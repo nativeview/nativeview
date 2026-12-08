@@ -543,9 +543,12 @@ void test_live_color_picker_events_alpha_p3_snapback_and_child_swaps() {
   const uint32_t lockedColor = srgb_word(well.color);
 
   // 4. Disabled guard blocks action dispatch; clearing label clears stale accessibilityLabel.
+  EXPECT(nv::apple::owns_native_pointer(well));
+  EXPECT(!nv::apple::owns_continuous_drag(well));
   LiveColorPickerApp::events.clear();
   step_live_app(v, LiveColorPickerApp::Step::DisablePicker);
   EXPECT(!well.enabled);
+  EXPECT(!nv::apple::owns_native_pointer(well));
   well.color = [NSColor colorWithSRGBRed:0.0 green:1.0 blue:0.0 alpha:1.0];
   (void)[well sendAction:well.action to:well.target];
   EXPECT(LiveColorPickerApp::events.empty());
@@ -554,6 +557,7 @@ void test_live_color_picker_events_alpha_p3_snapback_and_child_swaps() {
 
   step_live_app(v, LiveColorPickerApp::Step::EnableAndClearLabel);
   EXPECT(well.enabled);
+  EXPECT(nv::apple::owns_native_pointer(well));
   EXPECT(well.accessibilityLabel == nil);
 
   // 4b. Dynamic ancestor Interaction::disabled toggle re-syncs child NSColorWell.
@@ -576,6 +580,7 @@ void test_live_color_picker_events_alpha_p3_snapback_and_child_swaps() {
   NSView *composite = [v nativeViewForNodeId:LiveColorPickerApp::kComposite];
   EXPECT([composite isKindOfClass:[NvAppleContainerView class]]);
   EXPECT(![composite isKindOfClass:[NSColorWell class]]);
+  EXPECT(!nv::apple::owns_native_pointer(composite));
   EXPECT([composite.accessibilityRole isEqualToString:NSAccessibilityColorWellRole]);
 
   step_live_app(v, LiveColorPickerApp::Step::RemoveCompositeChild);
