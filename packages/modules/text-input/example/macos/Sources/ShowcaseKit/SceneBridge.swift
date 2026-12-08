@@ -51,6 +51,12 @@ internal final class TextInputSceneState: @unchecked Sendable {
         return currentInputNodeId
     }
 
+    internal var currentValue: String {
+        lock.lock()
+        defer { lock.unlock() }
+        return currentConfig.value
+    }
+
     func setEventObserver(_ observer: (@Sendable ([NativeViewSwiftUI.NvEvent]) -> Void)?) {
         lock.lock()
         onDispatchedEvents = observer
@@ -60,6 +66,10 @@ internal final class TextInputSceneState: @unchecked Sendable {
     func rebuild(config: TextInputShowcaseConfig, stageSize: CGSize) -> NodeId {
         lock.lock()
         defer { lock.unlock() }
+        return rebuildLocked(config: config, stageSize: stageSize)
+    }
+
+    private func rebuildLocked(config: TextInputShowcaseConfig, stageSize: CGSize) -> NodeId {
 
         currentConfig = config
         currentStageSize = stageSize
@@ -204,11 +214,11 @@ internal final class TextInputSceneState: @unchecked Sendable {
                 changed = true
             }
         }
+        if changed {
+            _ = rebuildLocked(config: nextConfig, stageSize: size)
+        }
         lock.unlock()
 
-        if changed {
-            _ = rebuild(config: nextConfig, stageSize: size)
-        }
         observer?(events)
         return changed
     }
@@ -216,8 +226,9 @@ internal final class TextInputSceneState: @unchecked Sendable {
     func lookupResource(_ id: UInt32) -> (kind: UInt64, ptr: UnsafePointer<UInt8>, len: Int)? {
         lock.lock()
         defer { lock.unlock() }
+        let snap = borrowedSnapshotsByThread[Self.currentThreadKey()]?.last ?? publishedSnapshot
         guard id == kShowcaseSpansResourceId,
-              let snap = publishedSnapshot,
+              let snap,
               let ptr = snap.spansPtr,
               snap.spansLen > 0
         else { return nil }
@@ -354,8 +365,10 @@ private final class TextInputRuntimeRegistry: @unchecked Sendable {
     func allocate() -> (surfaceId: UInt32, state: TextInputSceneState) {
         lock.lock()
         defer { lock.unlock() }
+        if nextSurfaceId == 0 { nextSurfaceId = 1 }
         let id = nextSurfaceId
         nextSurfaceId &+= 1
+        if nextSurfaceId == 0 { nextSurfaceId = 1 }
         let state = TextInputSceneState()
         states[id] = state
         return (id, state)
@@ -508,15 +521,22 @@ private final class TextInputRuntimeRegistry: @unchecked Sendable {
 public final class TextInputSceneBridge: ObservableObject {
     public let controller: NvSurfaceController
     internal let sceneState: TextInputSceneState
+    @Published public private(set) var config: TextInputShowcaseConfig
     @Published public private(set) var changeCount: Int = 0
     @Published public private(set) var submitCount: Int = 0
     @Published public private(set) var lastSubmitted: String = ""
     @Published public private(set) var lastValue: String = ""
 
-    public init(config: TextInputShowcaseConfig = TextInputShowcaseConfig(), stageSize: CGSize = CGSize(width: 520, height: 132)) throws {
+    public static func defaultStageSize(for config: TextInputShowcaseConfig) -> CGSize {
+        CGSize(width: 520, height: config.effectiveMultiline ? 124 : 52)
+    }
+
+    public init(config: TextInputShowcaseConfig = TextInputShowcaseConfig(), stageSize: CGSize? = nil) throws {
         let (surfaceId, state) = TextInputRuntimeRegistry.shared.allocate()
         self.sceneState = state
-        _ = state.rebuild(config: config, stageSize: stageSize)
+        self.config = config
+        let resolvedSize = stageSize ?? Self.defaultStageSize(for: config)
+        _ = state.rebuild(config: config, stageSize: resolvedSize)
         self.lastValue = config.value
         let components = NvSwiftUIComponentRegistry(overlays: [NvTextInputOverlayComponent()])
         do {
@@ -532,16 +552,67 @@ public final class TextInputSceneBridge: ObservableObject {
         }
         self.controller.store.sync()
         state.setEventObserver { [weak self] events in
-            Task { @MainActor [weak self] in
-                self?.recordEvents(events)
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    self?.recordEvents(events)
+                }
+            } else {
+                Task { @MainActor [weak self] in
+                    self?.recordEvents(events)
+                }
             }
         }
     }
 
     public func apply(config: TextInputShowcaseConfig, stageSize: CGSize = CGSize(width: 520, height: 132)) {
+        self.config = config
         _ = sceneState.rebuild(config: config, stageSize: stageSize)
         lastValue = config.value
         controller.store.sync()
+    }
+
+    public func selectPreset(_ preset: FieldPreset, stageSize: CGSize? = nil) {
+        var next = config
+        next.applyPreset(preset)
+        apply(config: next, stageSize: stageSize ?? Self.defaultStageSize(for: next))
+    }
+
+    public func setSecure(_ on: Bool, stageSize: CGSize? = nil) {
+        mutatePreservingLiveValue(stageSize: stageSize) { $0.setSecure(on) }
+    }
+
+    public func setMultiline(_ on: Bool, stageSize: CGSize? = nil) {
+        mutatePreservingLiveValue(stageSize: stageSize) { $0.multiline = on }
+    }
+
+    public func setReadOnly(_ on: Bool, stageSize: CGSize? = nil) {
+        mutatePreservingLiveValue(stageSize: stageSize) { $0.readOnly = on }
+    }
+
+    public func setEnableSpans(_ on: Bool, stageSize: CGSize? = nil) {
+        mutatePreservingLiveValue(stageSize: stageSize) { $0.enableSpans = on }
+    }
+
+    public func resetValue(stageSize: CGSize? = nil) {
+        var next = config
+        next.resetValue()
+        apply(config: next, stageSize: stageSize ?? Self.defaultStageSize(for: next))
+    }
+
+    public func clearValue(stageSize: CGSize? = nil) {
+        var next = config
+        next.clearValue()
+        apply(config: next, stageSize: stageSize ?? Self.defaultStageSize(for: next))
+    }
+
+    private func mutatePreservingLiveValue(
+        stageSize: CGSize?,
+        _ mutate: (inout TextInputShowcaseConfig) -> Void
+    ) {
+        var next = config
+        next.value = sceneState.currentValue
+        mutate(&next)
+        apply(config: next, stageSize: stageSize ?? Self.defaultStageSize(for: next))
     }
 
     public var inputNodeId: NodeId { sceneState.inputNodeId }
@@ -555,7 +626,9 @@ public final class TextInputSceneBridge: ObservableObject {
             else { continue }
             if eventId == NvTextInputTables.TextInput.Event.change.rawValue {
                 changeCount += 1
-                lastValue = text
+                let liveValue = sceneState.currentValue
+                lastValue = liveValue
+                config.value = liveValue
             } else if eventId == NvTextInputTables.TextInput.Event.submit.rawValue {
                 submitCount += 1
                 lastSubmitted = text

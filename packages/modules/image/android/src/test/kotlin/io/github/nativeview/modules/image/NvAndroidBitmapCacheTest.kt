@@ -367,4 +367,47 @@ class NvAndroidBitmapCacheTest {
             sharedExec.shutdownNow()
         }
     }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun closeAndRejectingExecutorCleanUpInFlightPendingJobsAndDimensionsWithoutThrowing() {
+        val fit = NvMediaFitValues.ImageFit.CONTAIN
+        val url = writePng(512, 512)
+
+        // 1. A rejecting executor rolls back inFlight and pendingJobs cleanly without crashing.
+        val rejectingExec = java.util.concurrent.Executor {
+            throw java.util.concurrent.RejectedExecutionException("pool closed")
+        }
+        val rejectingCache = NvBitmapCache(4 * 1024 * 1024, rejectingExec)
+        val delivered = mutableListOf<Bitmap?>()
+        assertNull(rejectingCache.lookupOrLoad(null, url, null, url, 128, 128, fit, true) { delivered += it })
+        assertEquals("rejected execute must roll back inFlight", 0, rejectingCache.inFlightCount())
+        assertEquals("rejected execute must roll back pendingJobs", 0, rejectingCache.pendingJobsCount())
+        assertTrue(delivered.isEmpty())
+        rejectingCache.close()
+
+        // 2. Concurrent close() racing between inflightLock release and executor.execute() handles
+        //    RejectedExecutionException cleanly and clears dimensions.
+        lateinit var racingCache: NvBitmapCache
+        var raceSubmitted = 0
+        val racingExec = java.util.concurrent.Executor {
+            raceSubmitted++
+            racingCache.close()
+            throw java.util.concurrent.RejectedExecutionException("closed mid-submit")
+        }
+        racingCache = NvBitmapCache(4 * 1024 * 1024, racingExec)
+        assertNotNull(racingCache.lookupOrLoad(null, url, null, url, 128, 128, fit, false, null))
+        assertTrue("sync decode populates dimensions cache", racingCache.dimensionsCount() > 0)
+
+        val secondUrl = writePng(512, 512)
+        assertNull(racingCache.lookupOrLoad(null, secondUrl, null, secondUrl, 128, 128, fit, true) {})
+        assertEquals(1, raceSubmitted)
+        assertEquals("close() must evict cached dimensions", 0, racingCache.dimensionsCount())
+        assertEquals(0, racingCache.inFlightCount())
+        assertEquals(0, racingCache.pendingJobsCount())
+
+        // 3. Subsequent lookupOrLoad after close() returns null without invoking executor.
+        assertNull(racingCache.lookupOrLoad(null, secondUrl, null, secondUrl, 128, 128, fit, true) {})
+        assertEquals("closed cache must not submit further jobs", 1, raceSubmitted)
+    }
 }

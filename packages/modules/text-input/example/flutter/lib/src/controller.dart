@@ -372,9 +372,6 @@ final class ShowcaseCanvasController extends ChangeNotifier implements NvCanvasC
   @override
   MemoryTrimReport? notifyMemoryPressure(NvMemoryPressureLevel level) => null;
 
-  /// Pure-Dart showcase controller has no native runtime session for leaf measurers.
-  bool syncOverlayLeafMeasurers(Iterable<NvTableOverlay<NvOverlayNodeSnapshot>>? overlays) => false;
-
   @override
   bool tick([double dtSeconds = 0]) => false;
 

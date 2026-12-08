@@ -4,13 +4,10 @@ import NativeViewTextInputSwiftUI
 import SwiftUI
 
 public struct TextInputShowcaseView: View {
-    @State private var config = TextInputShowcaseConfig()
     @StateObject private var bridge: TextInputSceneBridge
 
     public init() {
-        let initial = TextInputShowcaseConfig()
-        _config = State(initialValue: initial)
-        _bridge = StateObject(wrappedValue: try! TextInputSceneBridge(config: initial))
+        _bridge = StateObject(wrappedValue: try! TextInputSceneBridge(config: TextInputShowcaseConfig()))
     }
 
     public var body: some View {
@@ -21,65 +18,49 @@ public struct TextInputShowcaseView: View {
             HStack(spacing: 8) {
                 ForEach(FieldPreset.allCases) { preset in
                     Button(preset.label) {
-                        config.applyPreset(preset)
-                        syncBridge()
+                        bridge.selectPreset(preset)
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(config.preset == preset ? .accentColor : .secondary.opacity(0.3))
+                    .tint(bridge.config.preset == preset ? .accentColor : .secondary.opacity(0.3))
                 }
             }
 
             HStack(spacing: 12) {
                 Toggle("Secure", isOn: Binding(
-                    get: { config.secure },
-                    set: { on in
-                        config.secure = on
-                        config.inputKind = on ? .password : .text
-                        syncBridge()
-                    }
+                    get: { bridge.config.secure },
+                    set: { bridge.setSecure($0) }
                 ))
                 Toggle("Multiline", isOn: Binding(
-                    get: { config.multiline },
-                    set: { on in
-                        config.multiline = on
-                        syncBridge()
-                    }
+                    get: { bridge.config.multiline },
+                    set: { bridge.setMultiline($0) }
                 ))
                 Toggle("Read Only", isOn: Binding(
-                    get: { config.readOnly },
-                    set: { on in
-                        config.readOnly = on
-                        syncBridge()
-                    }
+                    get: { bridge.config.readOnly },
+                    set: { bridge.setReadOnly($0) }
                 ))
                 Toggle("Styled Spans", isOn: Binding(
-                    get: { config.enableSpans },
-                    set: { on in
-                        config.enableSpans = on
-                        syncBridge()
-                    }
+                    get: { bridge.config.enableSpans },
+                    set: { bridge.setEnableSpans($0) }
                 ))
                 Spacer()
                 Button("Reset (value_gen++)") {
-                    config.resetValue()
-                    syncBridge()
+                    bridge.resetValue()
                 }
                 Button("Clear") {
-                    config.clearValue()
-                    syncBridge()
+                    bridge.clearValue()
                 }
             }
             .toggleStyle(.checkbox)
 
             NvSceneCanvasView(controller: bridge.controller)
-                .frame(width: 520, height: config.effectiveMultiline ? 124 : 52)
+                .frame(width: 520, height: bridge.config.effectiveMultiline ? 124 : 52)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
 
             Text(
-                "Mode: \(config.effectiveModeLabel) | " +
+                "Mode: \(bridge.config.effectiveModeLabel) | " +
                 "Changes: \(bridge.changeCount) | " +
                 "Submits: \(bridge.submitCount) | " +
-                "value_gen: \(config.valueGen) | " +
+                "value_gen: \(bridge.config.valueGen) | " +
                 "Last submit: \"\(bridge.lastSubmitted)\""
             )
             .font(.footnote.monospaced())
@@ -89,10 +70,5 @@ public struct TextInputShowcaseView: View {
         }
         .padding(20)
         .frame(minWidth: 680, minHeight: 340)
-    }
-
-    private func syncBridge() {
-        let size = CGSize(width: 520, height: config.effectiveMultiline ? 124 : 52)
-        bridge.apply(config: config, stageSize: size)
     }
 }

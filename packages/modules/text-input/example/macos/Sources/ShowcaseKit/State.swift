@@ -145,6 +145,15 @@ public struct TextInputShowcaseConfig: Equatable, Sendable {
         valueGen &+= 1
     }
 
+    public mutating func setSecure(_ on: Bool) {
+        secure = on
+        if on {
+            inputKind = .password
+        } else if inputKind == .password {
+            inputKind = .text
+        }
+    }
+
     public mutating func resetValue() {
         value = preset.spec.initialValue
         valueGen &+= 1

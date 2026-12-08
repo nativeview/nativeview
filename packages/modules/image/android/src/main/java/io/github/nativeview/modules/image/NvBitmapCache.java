@@ -21,6 +21,7 @@ import java.util.Map;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -222,6 +223,22 @@ public final class NvBitmapCache implements AutoCloseable {
 
     long currentGeneration() { return generation.get(); }
 
+    int inFlightCount() {
+        synchronized (inflightLock) {
+            return inFlight.size();
+        }
+    }
+
+    int pendingJobsCount() {
+        synchronized (inflightLock) {
+            return pendingJobs;
+        }
+    }
+
+    int dimensionsCount() {
+        return dimensions.snapshot().size();
+    }
+
     private int[] knownDimensions(String srcKey) {
         final int[] dims = dimensions.get(srcKey);
         return dims != null && dims.length == 2 ? dims : null;
@@ -398,6 +415,7 @@ public final class NvBitmapCache implements AutoCloseable {
         final byte[] bytesCopy = inlineBytes != null ? inlineBytes.clone() : null;
         final InFlight owner;
         synchronized (inflightLock) {
+            if (closed) return null;
             final InFlight existing = inFlight.get(requestKey);
             if (existing != null && existing.gen >= expectedGen) {
                 existing.waiters.add(onReady);
@@ -414,45 +432,54 @@ public final class NvBitmapCache implements AutoCloseable {
             pendingJobs++;
         }
 
-        executor.execute(() -> {
-            final NvBitmapDecoder.Decoded decoded = generation.get() == expectedGen
-                    ? NvBitmapDecoder.decodeScaledSync(appContext, bytesCopy, url, reqW, reqH, fit)
-                    : null;
-            final List<Consumer<Bitmap>> callbacks;
-            final List<Consumer<Bitmap>> woken = new ArrayList<>();
-            final boolean current;
+        try {
+            executor.execute(() -> {
+                final NvBitmapDecoder.Decoded decoded = generation.get() == expectedGen
+                        ? NvBitmapDecoder.decodeScaledSync(appContext, bytesCopy, url, reqW, reqH, fit)
+                        : null;
+                final List<Consumer<Bitmap>> callbacks;
+                final List<Consumer<Bitmap>> woken = new ArrayList<>();
+                final boolean current;
+                synchronized (inflightLock) {
+                    if (inFlight.get(requestKey) == owner) inFlight.remove(requestKey);
+                    callbacks = new ArrayList<>(owner.waiters);
+                    owner.waiters.clear();
+                    if (pendingJobs > 0) pendingJobs--;
+                    final int wake = pendingJobs == 0
+                            ? deferred.size()
+                            : Math.min(deferred.size(), MAX_PENDING_JOBS - pendingJobs);
+                    for (int i = 0; i < wake; i++) woken.add(deferred.pollLast());
+                    current = generation.get() == expectedGen;
+                    if (current && decoded != null) {
+                        commit(srcKey, decoded, reqW, reqH, fit);
+                    } else if (current) {
+                        recordFailure(srcKey);
+                    }
+                }
+                // Current generation: deliver the bitmap even when it was too large to cache. Fenced:
+                // "request again". Failed decode: nothing (stays empty, never loops).
+                final Bitmap result = current ? (decoded != null ? decoded.bitmap : null) : null;
+                final boolean deliver = !current || decoded != null;
+                mainHandler.post(() -> {
+                    if (deliver) {
+                        for (int i = 0; i < callbacks.size(); i++) callbacks.get(i).accept(result);
+                    }
+                    for (int i = 0; i < woken.size(); i++) woken.get(i).accept(null);
+                });
+            });
+        } catch (RejectedExecutionException rejected) {
             synchronized (inflightLock) {
                 if (inFlight.get(requestKey) == owner) inFlight.remove(requestKey);
-                callbacks = new ArrayList<>(owner.waiters);
                 owner.waiters.clear();
-                if (pendingJobs > 0) pendingJobs--;
-                final int wake = pendingJobs == 0
-                        ? deferred.size()
-                        : Math.min(deferred.size(), MAX_PENDING_JOBS - pendingJobs);
-                for (int i = 0; i < wake; i++) woken.add(deferred.pollLast());
-                current = generation.get() == expectedGen;
-                if (current && decoded != null) {
-                    commit(srcKey, decoded, reqW, reqH, fit);
-                } else if (current) {
-                    recordFailure(srcKey);
-                }
+                if (!closed && pendingJobs > 0) pendingJobs--;
             }
-            // Current generation: deliver the bitmap even when it was too large to cache. Fenced:
-            // "request again". Failed decode: nothing (stays empty, never loops).
-            final Bitmap result = current ? (decoded != null ? decoded.bitmap : null) : null;
-            final boolean deliver = !current || decoded != null;
-            mainHandler.post(() -> {
-                if (deliver) {
-                    for (int i = 0; i < callbacks.size(); i++) callbacks.get(i).accept(result);
-                }
-                for (int i = 0; i < woken.size(); i++) woken.get(i).accept(null);
-            });
-        });
+        }
         return null;
     }
 
     /** Records natural dimensions and caches {@code decoded} when it fits (residency is optional). */
     private void commit(String srcKey, NvBitmapDecoder.Decoded decoded, int reqW, int reqH, int fit) {
+        if (closed) return;
         failedAtMs.remove(srcKey);
         if (decoded.rawW > 0 && decoded.rawH > 0) dimensions.put(srcKey, new int[] {decoded.rawW, decoded.rawH});
         put(storeKey(srcKey, decoded, reqW, reqH, fit), decoded.bitmap);
@@ -572,6 +599,7 @@ public final class NvBitmapCache implements AutoCloseable {
             }
         }
         lru.evictAll();
+        dimensions.evictAll();
         failedAtMs.evictAll();
     }
 
@@ -597,6 +625,7 @@ public final class NvBitmapCache implements AutoCloseable {
             pendingJobs = 0;
         }
         lru.evictAll();
+        dimensions.evictAll();
         failedAtMs.evictAll();
         if (ownedExecutor != null) {
             ownedExecutor.shutdownNow();

@@ -111,6 +111,9 @@ class StageHost(
     var isDisposed: Boolean = false
         private set
 
+    internal var lastScene: SceneReader? = null
+        private set
+
     fun editText(): EditText? = renderer.viewOf(PRIMARY_NODE_ID) as? EditText
 
     fun apply(
@@ -124,6 +127,7 @@ class StageHost(
         val spansResId = frameHost.updateSpans(state.enableSpans, state.value)
         frameId += 1L
         val scene = buildTextInputFrame(frameId, w, h, state, spansResId)
+        lastScene = scene
         renderer.apply(scene, frameHost)
     }
 
@@ -261,7 +265,7 @@ class StageHost(
             h[NvJniFrame.H_NODE_CAPACITY] = CAPACITY.toLong()
             h[NvJniFrame.H_TEXT_LEN] = (valueUtf8.size + placeholderUtf8.size).toLong()
             h[NvJniFrame.H_DIRTY_COUNT] = 1L
-            h[NvJniFrame.H_MOVED_COUNT] = 1L
+            h[NvJniFrame.H_MOVED_COUNT] = 2L
             h[NvJniFrame.H_CHILDREN_LEN] = 1L
             h[NvJniFrame.H_TABLE_COUNT] = 3L
             h[NvJniFrame.H_SCENE_EPOCH] = SCENE_EPOCH.toLong()
@@ -337,7 +341,7 @@ class StageHost(
             s[NvJniFrame.S_TEXT] = textBuf
             s[NvJniFrame.S_CHILDREN] = intBuf(PRIMARY_NODE_ID)
             s[NvJniFrame.S_DIRTY] = intBuf(PRIMARY_INDEX)
-            s[NvJniFrame.S_MOVED] = intBuf(PRIMARY_INDEX)
+            s[NvJniFrame.S_MOVED] = intBuf(ROOT_INDEX, PRIMARY_INDEX)
             s[NvJniFrame.S_REMOVED] = directBuf(0)
             s[NvJniFrame.S_DIRTY_RESOURCES] = directBuf(0)
             s[NvJniFrame.S_SCROLL_OFFSETS] = directBuf(0)

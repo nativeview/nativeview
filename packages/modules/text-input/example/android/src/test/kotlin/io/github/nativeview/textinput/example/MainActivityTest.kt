@@ -26,22 +26,27 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import kotlin.math.roundToInt
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class MainActivityTest {
-    private fun renderStage(activity: MainActivity): Bitmap {
+    private fun captureStagePixels(activity: MainActivity, w: Int = 360, h: Int = 148): IntArray {
         val stage = activity.stageContainer
-        val w = 360
-        val h = 148
         stage.measure(
             View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY),
         )
         stage.layout(0, 0, w, h)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        stage.draw(Canvas(bmp))
-        return bmp
+        try {
+            stage.draw(Canvas(bmp))
+            val pixels = IntArray(w * h)
+            bmp.getPixels(pixels, 0, w, 0, 0, w, h)
+            return pixels
+        } finally {
+            bmp.recycle()
+        }
     }
 
     @Test
@@ -59,8 +64,13 @@ class MainActivityTest {
         assertEquals(listOf(View.AUTOFILL_HINT_NAME), edit.autofillHints?.toList())
         assertTrue((edit.inputType and InputType.TYPE_TEXT_FLAG_CAP_WORDS) != 0)
         assertEquals(0, edit.inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE)
-        val initialBmp = renderStage(activity)
-        assertTrue(initialBmp.width > 0 && initialBmp.height > 0)
+        val initialPixels = captureStagePixels(activity)
+        val distinctInitialColors = HashSet<Int>(initialPixels.size / 16)
+        for (px in initialPixels) distinctInitialColors.add(px)
+        assertTrue(
+            "initial stage draw must paint non-uniform pixels (backdrop, border, text), found ${distinctInitialColors.size} distinct color(s)",
+            distinctInitialColors.size >= 4,
+        )
 
         // 2. Real EditText typing emits Change and IME action emits Submit via EventRingWriter -> FrameHost.send.
         edit.setText("Ada Byron")
@@ -158,15 +168,24 @@ class MainActivityTest {
         assertEquals("nv.text_input attaches monospace TypefaceSpan", 1, monos.size)
         assertEquals("monospace", monos[0].family)
 
-        val spansBmp = renderStage(activity)
-        assertTrue(spansBmp.width > 0 && spansBmp.height > 0)
+        val spansOnPixels = captureStagePixels(activity)
 
-        // Toggling Styled Spans OFF removes all applied spans.
+        // Toggling Styled Spans OFF removes all applied spans and visibly changes rendered pixels.
         activity.spansButton.performClick()
         assertFalse(activity.state.enableSpans)
         assertEquals(0, ed.getSpans(0, ed.length, ForegroundColorSpan::class.java).size)
         assertEquals(0, ed.getSpans(0, ed.length, BackgroundColorSpan::class.java).size)
         assertEquals(0, ed.getSpans(0, ed.length, StrikethroughSpan::class.java).size)
+
+        val spansOffPixels = captureStagePixels(activity)
+        var differingPixels = 0
+        for (i in spansOnPixels.indices) {
+            if (spansOnPixels[i] != spansOffPixels[i]) differingPixels++
+        }
+        assertTrue(
+            "StyledSpans enableSpans=true vs false must produce distinct rendered pixels (diff=$differingPixels)",
+            differingPixels > 20,
+        )
 
         // 7. Read Only toggle clears and restores keyListener.
         activity.readOnlyButton.performClick()
@@ -190,7 +209,37 @@ class MainActivityTest {
         assertEquals(genBeforeClear + 2, activity.state.valueGen)
         assertEquals("controlled Reset must not emit spurious Change", changesBeforeClear, activity.state.changeCount)
 
-        // 9. Teardown cleans renderer and component cleanly.
+        // 9. Stage resize updates both ROOT_INDEX and PRIMARY_INDEX dimensions via S_MOVED.
+        val density = activity.stageHost.density
+        val resizedWDp = 600f
+        val resizedHDp = 220f
+        val resizedW = (resizedWDp * density).roundToInt()
+        val resizedH = (resizedHDp * density).roundToInt()
+        activity.stageHost.apply(activity.state, resizedWDp, resizedHDp)
+        val resizedScene = checkNotNull(activity.stageHost.lastScene)
+        val rootIdx = resizedScene.resolve(StageHost.ROOT_NODE_ID)
+        val primaryIdx = resizedScene.resolve(StageHost.PRIMARY_NODE_ID)
+        assertEquals("S_MOVED must include both ROOT_INDEX and PRIMARY_INDEX", 2, resizedScene.movedCount())
+        assertEquals(rootIdx, resizedScene.movedIndex(0))
+        assertEquals(primaryIdx, resizedScene.movedIndex(1))
+        assertEquals("ROOT_INDEX width must update on stage resize", resizedWDp, resizedScene.width(rootIdx), 0.5f)
+        assertEquals("ROOT_INDEX height must update on stage resize", resizedHDp, resizedScene.height(rootIdx), 0.5f)
+        assertEquals("PRIMARY_INDEX width must update on stage resize", resizedWDp - 24f, resizedScene.width(primaryIdx), 0.5f)
+        val expectedFieldW = ((resizedWDp - 24f) * density).roundToInt()
+        assertEquals("live EditText width must update on stage resize", expectedFieldW, edit.layoutParams.width)
+        val resizedPixels = captureStagePixels(activity, resizedW, resizedH)
+        val rightHalfColors = HashSet<Int>()
+        for (y in 0 until resizedH) {
+            for (x in (400 * density).roundToInt() until resizedW) {
+                rightHalfColors.add(resizedPixels[y * resizedW + x])
+            }
+        }
+        assertTrue(
+            "resized stage must paint input surface/border beyond original 360dp width",
+            rightHalfColors.size >= 3,
+        )
+
+        // 10. Teardown cleans renderer and component cleanly.
         controller.destroy()
         assertTrue(activity.stageHost.isDisposed)
     }
