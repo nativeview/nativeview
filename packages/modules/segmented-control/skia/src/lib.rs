@@ -56,11 +56,6 @@ fn luma(c: Rgba) -> u32 {
 }
 
 #[inline]
-fn is_dark_context(inherited_fg: Rgba) -> bool {
-    inherited_fg.a() > 0 && luma(inherited_fg) >= 140
-}
-
-#[inline]
 fn contrasting_text_on(bg: Rgba) -> Rgba {
     if luma(bg) >= 150 {
         Rgba::rgb(0x0F, 0x17, 0x2A)
@@ -262,7 +257,7 @@ impl SkiaTableSystem for SegmentedControlSkiaSystem {
         let disabled = row.disabled() || core_disabled;
         let use_disabled_layer = disabled && !has_explicit_opacity;
         let is_rtl = is_effective_rtl(store, node).unwrap_or_else(|| target.is_rtl());
-        let is_dark = is_dark_context(target.inherited_text_color());
+        let is_dark = target.is_dark_color_scheme();
         let tint = row.tint();
 
         let canvas = target.canvas();

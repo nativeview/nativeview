@@ -74,8 +74,7 @@ pub(crate) fn register_shell_skia_capabilities(backend: &mut ShellSkiaBackend) {
     backend.register_measure_hook(nativeview_checkbox::Checkbox::slot(), Arc::new(nativeview_checkbox::CheckboxMeasureHook));
     backend.register_measure_hook(nativeview_slider::Slider::slot(), Arc::new(nativeview_slider::SliderMeasureHook));
     backend.register_measure_hook(nativeview_select::Select::slot(), Arc::new(nativeview_select::SelectMeasureHook));
-    backend.register_measure_hook(nativeview_date_picker::DatePicker::slot(), Arc::new(nativeview_date_picker::DatePickerMeasureHook));
-    backend.register_measure_hook(nativeview_segmented_control::SegmentedControl::slot(), Arc::new(nativeview_segmented_control::SegmentedControlMeasureHook)); backend.register_measure_hook(nativeview_color_picker::ColorPicker::slot(), Arc::new(nativeview_color_picker::ColorPickerMeasureHook));
+    backend.register_measure_hook(nativeview_date_picker::DatePicker::slot(), Arc::new(nativeview_date_picker::DatePickerMeasureHook)); backend.register_measure_hook(nativeview_segmented_control::SegmentedControl::slot(), Arc::new(nativeview_segmented_control::SegmentedControlMeasureHook)); backend.register_measure_hook(nativeview_color_picker::ColorPicker::slot(), Arc::new(nativeview_color_picker::ColorPickerMeasureHook));
     backend.register_measure_hook(nativeview_toggle::Toggle::slot(), Arc::new(nativeview_toggle::ToggleMeasureHook));
     backend.register_measure_hook(nativeview_progress::Progress::slot(), Arc::new(nativeview_progress::ProgressMeasureHook));
     backend.register_hit_test_hook(SvgTable::slot(), Arc::new(SvgHitTestHook));

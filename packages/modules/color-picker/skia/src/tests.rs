@@ -103,7 +103,8 @@ fn color_picker_skia_paints_swatch_checkerboard_hex_disabled_zero_alloc_and_disp
     let center = buf.get_rgb(22, 16).expect("center");
     assert!(center.1 > 170 && center.0 < 50, "expected green swatch: {center:?}");
 
-    // Translucent swatch paints alternating checkerboard pixels beneath alpha fill with 0 allocs.
+    // Translucent swatch paints alternating checkerboard pixels beneath alpha fill with 0 allocs
+    // in both light and dark color schemes.
     surf.canvas().clear(Color::BLACK);
     let alpha_target = PluginCanvas::new(surf.canvas(), 44.0, 32.0, Rgba::BLACK);
     let (drew_alpha, allocs_alpha) = nativeview_test_support::count_allocs(|| {
@@ -115,6 +116,18 @@ fn color_picker_skia_paints_swatch_checkerboard_hex_disabled_zero_alloc_and_disp
     let p_a = buf.get_rgb(10, 10).expect("tile a");
     let p_b = buf.get_rgb(14, 10).expect("tile b");
     assert_ne!(p_a, p_b, "checkerboard tiles must alternate beneath translucent color");
+
+    surf.canvas().clear(Color::BLACK);
+    let dark_alpha_target = PluginCanvas::new(surf.canvas(), 44.0, 32.0, Rgba::WHITE)
+        .with_dark_color_scheme(true);
+    let (drew_dark, allocs_dark) = nativeview_test_support::count_allocs(|| {
+        ColorPickerSkiaSystem.paint(&store, translucent, &dark_alpha_target)
+    });
+    assert!(drew_dark);
+    assert_eq!(allocs_dark, 0, "dark-mode checkerboard swatch paint must be 0 alloc");
+    surf.copy_to_pixel_buffer(&mut buf).expect("readback dark alpha");
+    let dark_frame = buf.get_rgb(2, 16).expect("dark frame");
+    assert!(dark_frame.0 < 80, "dark color scheme paints dark surface frame: {dark_frame:?}");
 
     // Disabled swatch dims green channel via single alpha layer.
     surf.canvas().clear(Color::BLACK);

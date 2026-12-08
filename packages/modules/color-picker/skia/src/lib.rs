@@ -52,18 +52,6 @@ fn to_sk_color(c: Rgba) -> Color {
     Color::from_argb(c.a(), c.r(), c.g(), c.b())
 }
 
-#[inline]
-fn is_dark_context(inherited_fg: Rgba) -> bool {
-    if inherited_fg.a() == 0 {
-        return false;
-    }
-    let luma = (u32::from(inherited_fg.r()) * 299
-        + u32::from(inherited_fg.g()) * 587
-        + u32::from(inherited_fg.b()) * 114)
-        / 1000;
-    luma >= 140
-}
-
 /// Paints an alternating checkerboard grid clipped to `rect` (`zero heap allocations`).
 fn draw_checkerboard(
     canvas: &skia_safe::Canvas,
@@ -265,7 +253,7 @@ impl SkiaTableSystem for ColorPickerSkiaSystem {
             .is_some_and(|i| i.disabled());
         let disabled = row.disabled() || core_disabled;
         let use_disabled_layer = disabled && !has_explicit_opacity;
-        let is_dark = is_dark_context(target.inherited_text_color());
+        let is_dark = target.is_dark_color_scheme();
         let is_rtl = is_effective_rtl(store, node).unwrap_or_else(|| target.is_rtl());
         let supports_alpha = row.supports_alpha();
         let value = normalize_color_alpha(row.value(), supports_alpha);

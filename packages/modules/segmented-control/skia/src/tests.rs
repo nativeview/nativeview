@@ -129,7 +129,8 @@ fn segmented_control_skia_paints_light_dark_rtl_disabled_zero_alloc_and_dispatch
     assert!(light_track.0 < light_pill.0, "light track dimmer than pill: {light_track:?}");
 
     surf.canvas().clear(Color::TRANSPARENT);
-    let dark_target = PluginCanvas::new(surf.canvas(), 240.0, 32.0, Rgba::WHITE);
+    let dark_target = PluginCanvas::new(surf.canvas(), 240.0, 32.0, Rgba::WHITE)
+        .with_dark_color_scheme(true);
     let (drew_dark, allocs_dark) = nativeview_test_support::count_allocs(|| {
         SegmentedControlSkiaSystem.paint(&store, ltr, &dark_target)
     });
