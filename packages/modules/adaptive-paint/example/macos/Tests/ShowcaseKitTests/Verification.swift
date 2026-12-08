@@ -277,6 +277,7 @@ final class AdaptivePaintShowcaseTests: XCTestCase {
         let lightPixels = try rasterize(.light)
         let darkPixels = try rasterize(.dark)
         XCTAssertEqual(lightPixels.count, darkPixels.count)
+        guard lightPixels.count == darkPixels.count else { return }
 
         func distinctPixelCount(_ pixels: [UInt8]) -> Int {
             var unique = Set<UInt32>()

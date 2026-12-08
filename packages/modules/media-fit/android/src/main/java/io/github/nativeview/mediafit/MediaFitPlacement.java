@@ -24,6 +24,24 @@ public final class MediaFitPlacement {
             this.width = width;
             this.height = height;
         }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof Dimensions)) return false;
+            final Dimensions that = (Dimensions) o;
+            return width == that.width && height == that.height;
+        }
+
+        @Override
+        public int hashCode() {
+            return 31 * width + height;
+        }
+
+        @Override
+        public String toString() {
+            return "Dimensions{width=" + width + ", height=" + height + '}';
+        }
     }
 
     public static final class Rect {
@@ -41,6 +59,31 @@ public final class MediaFitPlacement {
 
         boolean allFinite() {
             return Float.isFinite(x) && Float.isFinite(y) && Float.isFinite(w) && Float.isFinite(h);
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof Rect)) return false;
+            final Rect that = (Rect) o;
+            return Float.compare(that.x, x) == 0
+                    && Float.compare(that.y, y) == 0
+                    && Float.compare(that.w, w) == 0
+                    && Float.compare(that.h, h) == 0;
+        }
+
+        @Override
+        public int hashCode() {
+            int result = Float.hashCode(x);
+            result = 31 * result + Float.hashCode(y);
+            result = 31 * result + Float.hashCode(w);
+            result = 31 * result + Float.hashCode(h);
+            return result;
+        }
+
+        @Override
+        public String toString() {
+            return "Rect{x=" + x + ", y=" + y + ", w=" + w + ", h=" + h + '}';
         }
     }
 
@@ -76,6 +119,40 @@ public final class MediaFitPlacement {
                     && Float.isFinite(dstY)
                     && Float.isFinite(dstW)
                     && Float.isFinite(dstH);
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof Placement)) return false;
+            final Placement that = (Placement) o;
+            return Float.compare(that.srcX, srcX) == 0
+                    && Float.compare(that.srcY, srcY) == 0
+                    && Float.compare(that.srcW, srcW) == 0
+                    && Float.compare(that.srcH, srcH) == 0
+                    && Float.compare(that.dstX, dstX) == 0
+                    && Float.compare(that.dstY, dstY) == 0
+                    && Float.compare(that.dstW, dstW) == 0
+                    && Float.compare(that.dstH, dstH) == 0;
+        }
+
+        @Override
+        public int hashCode() {
+            int result = Float.hashCode(srcX);
+            result = 31 * result + Float.hashCode(srcY);
+            result = 31 * result + Float.hashCode(srcW);
+            result = 31 * result + Float.hashCode(srcH);
+            result = 31 * result + Float.hashCode(dstX);
+            result = 31 * result + Float.hashCode(dstY);
+            result = 31 * result + Float.hashCode(dstW);
+            result = 31 * result + Float.hashCode(dstH);
+            return result;
+        }
+
+        @Override
+        public String toString() {
+            return "Placement{srcX=" + srcX + ", srcY=" + srcY + ", srcW=" + srcW + ", srcH=" + srcH
+                    + ", dstX=" + dstX + ", dstY=" + dstY + ", dstW=" + dstW + ", dstH=" + dstH + '}';
         }
     }
 
