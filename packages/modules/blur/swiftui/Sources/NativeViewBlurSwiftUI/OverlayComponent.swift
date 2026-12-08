@@ -32,6 +32,7 @@ public struct NvBlurSurfaceDescriptor: Identifiable, Equatable, Sendable {
     public let frame: CGRect
     public let visibleClip: CGRect?
     public let cornerRadius: CGFloat
+    public let continuousCorners: Bool
     public let props: NvBlurSurfaceProps
     public let baseOpacity: Double
     public let hasForegroundContent: Bool
@@ -43,12 +44,14 @@ public struct NvBlurSurfaceDescriptor: Identifiable, Equatable, Sendable {
         cornerRadius: CGFloat,
         props: NvBlurSurfaceProps,
         baseOpacity: Double,
-        hasForegroundContent: Bool = false
+        hasForegroundContent: Bool = false,
+        continuousCorners: Bool = false
     ) {
         self.id = id
         self.frame = frame
         self.visibleClip = visibleClip
         self.cornerRadius = NvBlurMaterial.clampCornerRadius(cornerRadius, in: frame.size)
+        self.continuousCorners = continuousCorners
         self.props = props
         self.baseOpacity = baseOpacity.isFinite ? min(1.0, max(0.0, baseOpacity)) : 1.0
         self.hasForegroundContent = hasForegroundContent
@@ -143,6 +146,7 @@ public final class NvBlurOverlayComponent: NvSwiftUIOverlayComponent, Sendable {
         guard !clipped.isNull, clipped.width > 0, clipped.height > 0 else { return nil }
         let props = NvBlurSurfaceProps.decode(table: table, row: rowIndex)
         let radius = NvOverlayGeometry.clampedCornerRadius(tables.borderRadius(nodeIndex), in: borderBox.size)
+        let continuous = tables.cornerCurveContinuous(nodeIndex)
         let hasForeground = NvOverlayGeometry.hasForegroundContent(tables: tables, nodeIndex: nodeIndex)
         let payload = NvBlurSurfaceDescriptor(
             id: nodeId,
@@ -151,7 +155,8 @@ public final class NvBlurOverlayComponent: NvSwiftUIOverlayComponent, Sendable {
             cornerRadius: radius,
             props: props,
             baseOpacity: opacity,
-            hasForegroundContent: hasForeground
+            hasForegroundContent: hasForeground,
+            continuousCorners: continuous
         )
         // Effective alpha (`baseOpacity * intensity`) is applied once inside `NvAppleBlurSurfaceView`.
         return NvAnyOverlayDescriptor(
@@ -167,8 +172,9 @@ public final class NvBlurOverlayComponent: NvSwiftUIOverlayComponent, Sendable {
     public func paintFallback(_ paintContext: NvSwiftUIPaintContext, into context: inout GraphicsContext) {
         let props = NvBlurSurfaceProps.decode(table: paintContext.table, row: paintContext.rowIndex)
         guard props.intensity > 0 else { return }
+        let cornerStyle: RoundedCornerStyle = paintContext.tables.cornerCurveContinuous(paintContext.nodeIndex) ? .continuous : .circular
         let shape = paintContext.cornerRadius > 0
-            ? Path(roundedRect: paintContext.rect, cornerRadius: paintContext.cornerRadius)
+            ? Path(roundedRect: paintContext.rect, cornerRadius: paintContext.cornerRadius, style: cornerStyle)
             : Path(paintContext.rect)
         let frostedAlpha: Double = switch props.material {
         case .ultraThin: 0.22
@@ -205,7 +211,8 @@ public final class NvBlurOverlayComponent: NvSwiftUIOverlayComponent, Sendable {
                 store: controller.store,
                 hasForegroundContent: desc.hasForegroundContent,
                 foregroundOpacity: desc.baseOpacity,
-                allowsHitTesting: false
+                allowsHitTesting: false,
+                cornerStyle: desc.continuousCorners ? .continuous : .circular
             ) {
                 NvPlatformBlurView(descriptor: desc)
             }

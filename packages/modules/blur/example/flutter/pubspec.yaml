@@ -1,0 +1,33 @@
+name: nativeview_blur_showcase
+description: Standalone interactive Flutter backdrop blur showcase using nativeview_blur_flutter.
+version: 0.1.0-rc.1
+publish_to: none
+
+environment:
+  sdk: ^3.6.0
+  flutter: ">=3.27.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  nativeview_blur_flutter:
+    path: ../../flutter
+  nativeview_flutter:
+    path: ../../../../backends/flutter
+  nativeview_host:
+    path: ../../../../core/host-dart
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+dependency_overrides:
+  nativeview_blur_dart:
+    path: ../../dart
+  nativeview_flutter:
+    path: ../../../../backends/flutter
+  nativeview_host:
+    path: ../../../../core/host-dart
+
+flutter:
+  uses-material-design: true

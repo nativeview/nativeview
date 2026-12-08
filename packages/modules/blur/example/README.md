@@ -1,26 +1,28 @@
-# `nativeview-blur` Standalone Showcase Example
+# `nativeview-blur` Standalone Showcase Examples
 
-Interactive showcase exercising declarative `nv.blur_surface` (`BlurSurface`, all 6 `BlurMaterial` presets, variable `intensity`, optional `tint`, and `STACKING_CONTEXT` isolation) over a vivid layered backdrop with crisp foreground card content across Desktop Skia (`BlurSkiaSystem`) and Web WASM (`BlurWebSystem`).
+Interactive showcases exercising `nv.blur_surface` (`BlurSurface`, all 6 `BlurMaterial` presets, variable `intensity`, optional `tint`, `Circular` vs `Continuous` corner curves, and `STACKING_CONTEXT` isolation) over a layered backdrop with foreground card content across Desktop Skia (`BlurSkiaSystem`), Web WASM (`BlurWebSystem`), Apple macOS SwiftUI (`NativeViewBlurSwiftUI`), and Flutter (`nativeview_blur_flutter`).
 
-## Run Desktop Skia Window
+## Desktop Skia Window
 
 ```bash
 cargo run --manifest-path packages/modules/blur/example/Cargo.toml --bin blur-showcase
 ```
 
-## Run Headless CPU-Skia Smoke Verification
+### Headless CPU-Skia Smoke Verification
 
 ```bash
 cargo run --manifest-path packages/modules/blur/example/Cargo.toml --bin blur-showcase -- --headless-smoke
 ```
 
-## Run Native Unit & Headless Verification
+### Native Unit & Headless Verification
 
 ```bash
 cargo test --manifest-path packages/modules/blur/example/Cargo.toml
 ```
 
-## Run Live Browser (`wasm32`) Verification
+## Web (`wasm32`) Showcase
+
+### Live Browser Verification
 
 ```bash
 CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node $(pwd)/scripts/wasm-browser-test-runner.mjs" \
@@ -28,13 +30,42 @@ CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node $(pwd)/scripts/wasm-browser-tes
   --target wasm32-unknown-unknown --features web --test wasm_browser
 ```
 
-## Build Web Bundle
+### Build Web Bundle
 
 ```bash
 wasm-pack build packages/modules/blur/example --target web --out-dir web/pkg -- --features web
 ```
 
 Then serve `packages/modules/blur/example/web/` with any static HTTP server and open `index.html`.
+
+## Apple macOS SwiftUI Showcase (`macos/`)
+
+Standalone SwiftPM package (`packages/modules/blur/example/macos/`) mounting `NvBlurOverlayComponent` (`NativeViewBlurSwiftUI`) and AppKit `NSVisualEffectView` inside `NvSceneCanvasView` with controls for all 6 `NvBlurMaterial` variants, intensity slider, tint presets, and `Circular` vs `Continuous` corner curves.
+
+Note: run `cargo xtask codegen abi` once in a fresh checkout before building Swift or Dart packages so the gitignored `*.generated.*` ABI headers and table mirrors exist.
+
+```bash
+# Build (warnings as errors)
+swift build --package-path packages/modules/blur/example/macos -Xswiftc -warnings-as-errors
+
+# Run macOS SwiftUI showcase window
+swift run --package-path packages/modules/blur/example/macos
+
+# Run SwiftUI overlay & material tests
+swift test --package-path packages/modules/blur/example/macos -Xswiftc -warnings-as-errors
+```
+
+## Flutter Showcase (`flutter/`)
+
+Standalone Flutter package (`packages/modules/blur/example/flutter/`) rendering live `NvBlurTableLayerPainter` (`BackdropFilterLayer` via `NvScenePainter`) alongside 6 `BackdropFilter` material tiles, an interactive intensity slider, translucent tint chips, and `Circular` vs `Continuous` corner curves.
+
+```bash
+# Fetch dependencies, analyze, and run widget + rasterization tests
+(cd packages/modules/blur/example/flutter && flutter pub get && flutter analyze && flutter test)
+
+# Launch the Flutter showcase app (macOS/desktop/mobile device)
+(cd packages/modules/blur/example/flutter && flutter run)
+```
 
 ## Platform-Native Blur Suites (Skia / Apple / SwiftUI / Dart / Flutter)
 
