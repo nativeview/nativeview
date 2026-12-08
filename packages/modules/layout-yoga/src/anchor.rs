@@ -5,7 +5,10 @@ use nativeview_engine::{InteractionTracker, LayoutRect, Viewport};
 use nativeview_layout::overlay::{
     PositionOptions, Rect, Size, Viewport as OverlayViewport, compute_overlay_position,
 };
-use nativeview_layout::{MAX_TREE_DEPTH, is_ancestor_of, is_scroll_container};
+use nativeview_layout::{
+    MAX_TREE_DEPTH, is_ancestor_of, is_scroll_container, round_to_pixel_grid,
+    sanitize_scale_factor,
+};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableStorage};
 use nativeview_tables::tables::{
     AnchorFlags, Display, Layout as NvLayout, Position as NvPosition, Responsive, TopLayerState,
@@ -133,10 +136,11 @@ impl YogaLayoutEngine {
                 &self.resolved_text,
                 &self.measurer_panicked,
             );
+            let scale = sanitize_scale_factor(viewport.scale_factor);
             // SAFETY: `self.config` and `yg` are live owned Yoga handles; `_scope` stays live
             // across `nv_yg_node_calculate_layout`.
             unsafe {
-                nv_yg_config_set_point_scale_factor(self.config, viewport.scale_factor);
+                nv_yg_config_set_point_scale_factor(self.config, scale);
                 nv_yg_node_apply_layout(yg, &props);
                 nv_yg_node_calculate_layout(yg, avail_w, avail_h);
             }
@@ -413,7 +417,11 @@ impl YogaLayoutEngine {
                     OverlayViewport::new(clip_w, clip_h),
                     &opts,
                 );
-                ((computed.x + clip_x).round(), (computed.y + clip_y).round())
+                let scale = sanitize_scale_factor(viewport.scale_factor);
+                (
+                    round_to_pixel_grid(computed.x + clip_x, scale),
+                    round_to_pixel_grid(computed.y + clip_y, scale),
+                )
             }
         };
         let dx = new_x - cur.x;

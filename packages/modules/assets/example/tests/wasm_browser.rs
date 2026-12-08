@@ -78,7 +78,7 @@ fn assets_web_resolves_valid_uris_encodes_spaces_and_blocks_traversal() {
             .contains("REJECTED")
     );
 
-    // 4. Click Backslash probe: asset://badges\win.png must also keep src absent.
+    // 4. Click Backslash probe: asset://badges\win.png must activate backslash preset and keep src absent.
     click_tid("preset-backslash");
     handle.flush();
     assert_eq!(
@@ -86,11 +86,15 @@ fn assets_web_resolves_valid_uris_encodes_spaces_and_blocks_traversal() {
         None,
         "rejected backslash asset:// URI must strip <img src>"
     );
+    let backslash_status = by_tid("telemetry-status").text_content().unwrap_or_default();
     assert!(
-        by_tid("telemetry-status")
-            .text_content()
-            .unwrap_or_default()
-            .contains("REJECTED")
+        backslash_status.contains("Preset: backslash") && backslash_status.contains("REJECTED"),
+        "expected backslash REJECTED telemetry status, got: {backslash_status}"
+    );
+    let backslash_uri = by_tid("probe-uri").text_content().unwrap_or_default();
+    assert!(
+        backslash_uri.contains("badges\\win.png"),
+        "expected backslash probe URI, got: {backslash_uri}"
     );
     assert!(
         by_tid("probe-web-url")
@@ -99,10 +103,38 @@ fn assets_web_resolves_valid_uris_encodes_spaces_and_blocks_traversal() {
             .contains("rejected:")
     );
 
-    // 5. Click NUL probe: asset://badges/bad%00null.png must also keep src absent.
+    // 5. Switch back to a valid image preset so step 6 verifies <img src> is actively stripped.
+    click_tid("preset-ocean");
+    handle.flush();
+    assert_eq!(
+        img.get_attribute("src").as_deref(),
+        Some("assets/badges/ocean.png"),
+        "switching back to valid ocean preset must restore <img src>"
+    );
+    let ocean_status = by_tid("telemetry-status").text_content().unwrap_or_default();
+    assert!(
+        ocean_status.contains("Preset: ocean") && ocean_status.contains("VALID"),
+        "expected ocean VALID telemetry status, got: {ocean_status}"
+    );
+
+    // 6. Click NUL probe: asset://badges/bad%00null.png must activate nul preset and actively strip src.
     click_tid("preset-nul");
     handle.flush();
-    assert_eq!(img.get_attribute("src"), None);
+    assert_eq!(
+        img.get_attribute("src"),
+        None,
+        "rejected NUL asset:// URI must actively strip <img src>"
+    );
+    let nul_status = by_tid("telemetry-status").text_content().unwrap_or_default();
+    assert!(
+        nul_status.contains("Preset: nul") && nul_status.contains("REJECTED"),
+        "expected nul REJECTED telemetry status, got: {nul_status}"
+    );
+    let nul_uri = by_tid("probe-uri").text_content().unwrap_or_default();
+    assert!(
+        nul_uri.contains("bad%00null.png"),
+        "expected NUL probe URI, got: {nul_uri}"
+    );
     assert!(
         by_tid("probe-web-url")
             .text_content()
@@ -110,7 +142,7 @@ fn assets_web_resolves_valid_uris_encodes_spaces_and_blocks_traversal() {
             .contains("rejected:")
     );
 
-    // 6. Clean unmount on drop.
+    // 7. Clean unmount on drop.
     drop(handle);
     assert_eq!(mount.child_element_count(), 0);
     let _ = body.remove_child(&mount);

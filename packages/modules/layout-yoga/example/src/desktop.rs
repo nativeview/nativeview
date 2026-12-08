@@ -246,14 +246,18 @@ pub fn run_headless_smoke(screenshot_path: Option<&Path>) -> Result<SmokeReport,
                         scale.label()
                     )
                 })?;
-                let tol = if preset == ParityPreset::AspectRatioClamps {
-                    FRACTIONAL_PARITY_TOLERANCE_PX
-                } else {
-                    PARITY_TOLERANCE_PX
-                };
-                if !delta.is_finite() || delta > tol {
+                if !snap.within_tolerance() {
                     return Err(format!(
-                        "Taffy-vs-Yoga parity failed for `{}` ({}): max_delta_px={delta:.3} > {tol}",
+                        "Taffy-vs-Yoga parity failed for `{}` ({}): max_delta_px={delta:.3} >= {PARITY_TOLERANCE_PX}",
+                        preset.label(),
+                        scale.label()
+                    ));
+                }
+                if preset == ParityPreset::AspectRatioClamps
+                    && delta > FRACTIONAL_PARITY_TOLERANCE_PX
+                {
+                    return Err(format!(
+                        "Taffy-vs-Yoga fractional parity failed for `{}` ({}): max_delta_px={delta:.3} > {FRACTIONAL_PARITY_TOLERANCE_PX}",
                         preset.label(),
                         scale.label()
                     ));

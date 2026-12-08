@@ -515,3 +515,67 @@ fn scroll_axes_overflow_parity_between_taffy_and_yoga_including_detach() {
         "detaching Scroll must restore intrinsic height parity between Taffy and Yoga"
     );
 }
+
+#[test]
+fn in_tree_anchor_dpr_2x_flush_parity_between_taffy_and_yoga() {
+    if !require_yoga_or_skip() {
+        return;
+    }
+    use nativeview_layout::TaffyStoreLayout;
+    use nativeview_tables::tables::{AnchorFlags, AnchorPlacement, Position, Responsive};
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (target, popover) = {
+        let mut tx = store.tx();
+        tx.edit::<Responsive>(NodeId::ROOT)
+            .anchor_flags(AnchorFlags::SCOPE_ALL);
+
+        let target = tx.create();
+        // 150 / (16/9) = 84.375 -> 84.5 at 2x DPR, 84.0 at 1x DPR.
+        tx.edit::<Layout>(target)
+            .width(Length::points(150.0))
+            .aspect_ratio(Some(16.0 / 9.0));
+        tx.edit::<Responsive>(target).anchor_name("card");
+
+        let popover = tx.create();
+        tx.edit::<Layout>(popover)
+            .position(Position::Absolute)
+            .width(Length::points(100.0))
+            .height(Length::points(32.0));
+        tx.edit::<Responsive>(popover)
+            .anchor_target("card")
+            .anchor_placement(AnchorPlacement::BottomStart);
+
+        tx.set_children(NodeId::ROOT, &[target, popover]);
+        tx.commit_into(&mut changes);
+        (target, popover)
+    };
+
+    let mut taffy = TaffyStoreLayout::new();
+    let mut yoga = YogaLayoutEngine::new().expect("yoga");
+    taffy.sync_changes(&store, &changes);
+    yoga.sync_changes(&store, &changes);
+
+    let vp_2x = Viewport { width: 400.0, height: 300.0, scale_factor: 2.0 };
+    assert!(taffy.compute_layout(&store, NodeId::ROOT, vp_2x));
+    assert!(yoga.compute_layout(&store, NodeId::ROOT, vp_2x));
+
+    let t_target = taffy.layout_of(target).expect("taffy target");
+    let y_target = yoga.layout_of(target).expect("yoga target");
+    let t_pop = taffy.layout_of(popover).expect("taffy popover");
+    let y_pop = yoga.layout_of(popover).expect("yoga popover");
+    assert_eq!(t_target.height, 84.5);
+    assert_eq!(y_target.height, 84.5);
+    assert_eq!(t_pop.y, 84.5, "Taffy 2x DPR anchor popover must sit flush at 84.5");
+    assert_eq!(y_pop.y, 84.5, "Yoga 2x DPR anchor popover must sit flush at 84.5");
+
+    // Degenerate tiny/subnormal scale falls back to 1.0 in both engines.
+    let vp_bad = Viewport { scale_factor: f32::from_bits(1), ..vp_2x };
+    let _ = taffy.compute_layout(&store, NodeId::ROOT, vp_bad);
+    let _ = yoga.compute_layout(&store, NodeId::ROOT, vp_bad);
+    assert_eq!(taffy.layout_of(target).expect("taffy target 1x").height, 84.0);
+    assert_eq!(yoga.layout_of(target).expect("yoga target 1x").height, 84.0);
+    assert_eq!(taffy.layout_of(popover).expect("taffy popover 1x").y, 84.0);
+    assert_eq!(yoga.layout_of(popover).expect("yoga popover 1x").y, 84.0);
+}

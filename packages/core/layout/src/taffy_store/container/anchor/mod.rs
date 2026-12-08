@@ -450,6 +450,7 @@ impl TaffyStoreLayout {
 
         let (clip_x, clip_y, clip_w, clip_h) =
             self.in_tree_collision_bounds(store, id, is_viewport_fixed, viewport, scroll_offset);
+        let scale = self.last_scale_factor;
         let compute_pos = |w: f32, h: f32| match placement.adjacent() {
             None => (ar.x, ar.y, ResolvedAnchorFallback::inset()),
             Some(ov_placement) => {
@@ -469,8 +470,8 @@ impl TaffyStoreLayout {
                     &opts,
                 );
                 (
-                    (computed.x + clip_x).round(),
-                    (computed.y + clip_y).round(),
+                    crate::taffy_store::round_to_pixel_grid(computed.x + clip_x, scale),
+                    crate::taffy_store::round_to_pixel_grid(computed.y + clip_y, scale),
                     computed.fallback,
                 )
             }

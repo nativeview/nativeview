@@ -27,12 +27,37 @@ fn same_rect_bits(a: LayoutRect, b: LayoutRect) -> bool {
         && a.height.to_bits() == b.height.to_bits()
 }
 
+/// Sanitizes a viewport display scale factor (`viewport.scale_factor`) for physical pixel-grid
+/// rounding.
+///
+/// Rejects `NaN`, infinities, non-positive values, subnormals, and degenerate tiny scales
+/// (`< 1e-3`) by falling back to `1.0`.
 #[inline(always)]
-fn round_to_pixel_grid(value: f32, scale: f32) -> f32 {
+#[must_use]
+pub fn sanitize_scale_factor(scale: f32) -> f32 {
+    if scale.is_normal() && scale >= 1e-3 {
+        scale
+    } else {
+        1.0
+    }
+}
+
+/// Rounds a logical coordinate to the physical pixel grid at `scale` (DPR).
+///
+/// Preserves Rust `f32::round` / `f64::round` half-away-from-zero semantics at both `1.0x` and
+/// `Nx` DPR. Arithmetic widens to `f64` to avoid intermediate `value * scale` overflow near
+/// `f32::MAX` and preserve precision across non-power-of-two DPRs (e.g. `1.5x`, `3.0x`), falling
+/// back to `value.round()` if the rounded result is non-finite.
+#[inline(always)]
+#[must_use]
+pub fn round_to_pixel_grid(value: f32, scale: f32) -> f32 {
+    let scale = sanitize_scale_factor(scale);
     if scale == 1.0 {
         value.round()
     } else {
-        (value * scale).round() / scale
+        let s = f64::from(scale);
+        let out = ((f64::from(value) * s).round() / s) as f32;
+        if out.is_finite() { out } else { value.round() }
     }
 }
 
@@ -371,9 +396,12 @@ impl TaffyStoreLayout {
 mod tests {
     use nativeview_engine::Viewport;
     use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
-    use nativeview_tables::tables::{Layout as NvLayout, register_core_tables};
+    use nativeview_tables::tables::{
+        AnchorFlags, AnchorPlacement, Layout as NvLayout, Position, Responsive,
+        register_core_tables,
+    };
 
-    use super::TaffyStoreLayout;
+    use super::{TaffyStoreLayout, round_to_pixel_grid, sanitize_scale_factor};
 
     #[test]
     fn pixel_grid_rounding_tracks_viewport_scale_factor_and_clean_frames() {
@@ -405,9 +433,104 @@ mod tests {
         assert_eq!(engine.layout_of(box_id).map(|r| r.height), Some(84.5));
         assert!(!engine.compute_layout(&store, NodeId::ROOT, vp_2x));
 
-        // Non-positive / non-finite scale factors fall back safely to 1.0.
-        let vp_bad = Viewport { scale_factor: 0.0, ..vp_1x };
-        assert!(engine.compute_layout(&store, NodeId::ROOT, vp_bad));
-        assert_eq!(engine.layout_of(box_id).map(|r| r.height), Some(84.0));
+        // Non-positive, non-finite, subnormal, and tiny (< 1e-3) scales fall back safely to 1.0.
+        for bad_scale in [0.0, -2.0, f32::NAN, f32::INFINITY, 1e-38, f32::from_bits(1)] {
+            let vp_bad = Viewport { scale_factor: bad_scale, ..vp_1x };
+            let _ = engine.compute_layout(&store, NodeId::ROOT, vp_bad);
+            assert_eq!(engine.last_scale_factor, 1.0, "bad scale {bad_scale:?}");
+            assert_eq!(engine.layout_of(box_id).map(|r| r.height), Some(84.0));
+        }
+
+        // `reset()` must restore `last_scale_factor` to `1.0`.
+        assert!(engine.compute_layout(&store, NodeId::ROOT, vp_2x));
+        assert_eq!(engine.last_scale_factor, 2.0);
+        engine.reset();
+        assert_eq!(engine.last_scale_factor, 1.0);
+        assert!(engine.last_viewport.is_none());
+    }
+
+    #[test]
+    fn round_to_pixel_grid_handles_overflow_extremes_negatives_and_non_pow2_dprs() {
+        // Large finite values must not overflow intermediate `value * scale` to infinity.
+        for val in [f32::MAX, -f32::MAX, 1e38, -1e38] {
+            for scale in [1.0, 1.5, 2.0, 3.0, 1e38] {
+                let r = round_to_pixel_grid(val, scale);
+                assert!(r.is_finite(), "non-finite for val={val} scale={scale}: {r}");
+            }
+        }
+
+        // Subnormal and tiny (< 1e-3) scales sanitize to 1.0.
+        for bad in [0.0, -1.0, f32::NAN, f32::INFINITY, 1e-38, f32::from_bits(1)] {
+            assert_eq!(sanitize_scale_factor(bad), 1.0);
+            assert_eq!(round_to_pixel_grid(84.375, bad), 84.0);
+            assert_eq!(round_to_pixel_grid(-84.375, bad), -84.0);
+        }
+
+        // Half-away-from-zero semantics on positive and negative coordinates.
+        assert_eq!(round_to_pixel_grid(0.5, 1.0), 1.0);
+        assert_eq!(round_to_pixel_grid(-0.5, 1.0), -1.0);
+        assert_eq!(round_to_pixel_grid(0.25, 2.0), 0.5);
+        assert_eq!(round_to_pixel_grid(-0.25, 2.0), -0.5);
+        assert_eq!(round_to_pixel_grid(-84.375, 2.0), -84.5);
+
+        // Non-power-of-two DPRs (`1.5x`, `3.0x`) round in `f64` precision.
+        let r_15_pos = round_to_pixel_grid(84.375, 1.5);
+        assert!((r_15_pos - (127.0_f64 / 1.5) as f32).abs() < 1e-5);
+        let r_15_neg = round_to_pixel_grid(-84.375, 1.5);
+        assert!((r_15_neg + (127.0_f64 / 1.5) as f32).abs() < 1e-5);
+        let r_3_pos = round_to_pixel_grid(84.375, 3.0);
+        assert!((r_3_pos - (253.0_f64 / 3.0) as f32).abs() < 1e-5);
+        let r_3_neg = round_to_pixel_grid(-0.2, 3.0);
+        assert!((r_3_neg + (1.0_f64 / 3.0) as f32).abs() < 1e-5);
+    }
+
+    #[test]
+    fn in_tree_anchor_snaps_to_dpr_pixel_grid_without_half_point_gap() {
+        register_core_tables();
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let (target, popover) = {
+            let mut tx = store.tx();
+            tx.edit::<Responsive>(NodeId::ROOT)
+                .anchor_flags(AnchorFlags::SCOPE_ALL);
+
+            let target = tx.create();
+            // 150 / (16/9) = 84.375 -> 84.5 at 2x DPR, 84.0 at 1x DPR.
+            tx.edit::<NvLayout>(target)
+                .width(Length::points(150.0))
+                .aspect_ratio(Some(16.0 / 9.0));
+            tx.edit::<Responsive>(target).anchor_name("trigger");
+
+            let popover = tx.create();
+            tx.edit::<NvLayout>(popover)
+                .position(Position::Absolute)
+                .width(Length::points(100.0))
+                .height(Length::points(32.0));
+            tx.edit::<Responsive>(popover)
+                .anchor_target("trigger")
+                .anchor_placement(AnchorPlacement::BottomStart);
+
+            tx.set_children(NodeId::ROOT, &[target, popover]);
+            tx.commit_into(&mut changes);
+            (target, popover)
+        };
+
+        let mut engine = TaffyStoreLayout::new();
+        engine.sync_changes(&store, &changes);
+
+        let vp_2x = Viewport { width: 400.0, height: 300.0, scale_factor: 2.0 };
+        assert!(engine.compute_layout(&store, NodeId::ROOT, vp_2x));
+        let r_target = engine.layout_of(target).expect("target rect");
+        let r_popover = engine.layout_of(popover).expect("popover rect");
+        assert_eq!(r_target.height, 84.5);
+        assert_eq!(
+            r_popover.y, 84.5,
+            "2x DPR anchored popover must sit flush at y=84.5 (not 85.0)"
+        );
+
+        let vp_1x = Viewport { scale_factor: 1.0, ..vp_2x };
+        assert!(engine.compute_layout(&store, NodeId::ROOT, vp_1x));
+        assert_eq!(engine.layout_of(target).map(|r| r.height), Some(84.0));
+        assert_eq!(engine.layout_of(popover).map(|r| r.y), Some(84.0));
     }
 }

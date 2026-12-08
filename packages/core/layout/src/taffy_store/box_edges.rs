@@ -320,6 +320,7 @@ impl TaffyStoreLayout {
         self.changed_rects.clear();
         self.all_rects_changed = false;
         self.last_viewport = None;
+        self.last_scale_factor = 1.0;
         self.committed_store_rev = None;
         self.inherit_dirty = true;
         self.inherit_full = true;

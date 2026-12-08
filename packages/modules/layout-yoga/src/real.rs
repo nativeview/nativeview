@@ -370,7 +370,8 @@ impl StoreLayoutEngine for YogaLayoutEngine {
             self.layout_dirty = true;
             return true;
         }
-        let pass_key = (root, viewport.width, viewport.height, viewport.scale_factor);
+        let scale = nativeview_layout::sanitize_scale_factor(viewport.scale_factor);
+        let pass_key = (root, viewport.width, viewport.height, scale);
         if let Some((prev_root, _, _, _)) = self.last_pass
             && prev_root != root
         {
@@ -424,7 +425,7 @@ impl StoreLayoutEngine for YogaLayoutEngine {
             // SAFETY: `self.config` and `root_yg` are live owned Yoga handles; `_scope` stays
             // live for the entire synchronous Yoga layout call.
             unsafe {
-                nv_yg_config_set_point_scale_factor(self.config, viewport.scale_factor);
+                nv_yg_config_set_point_scale_factor(self.config, scale);
                 nv_yg_node_set_fixed_size(root_yg, viewport.width, viewport.height);
                 nv_yg_node_calculate_layout(root_yg, viewport.width, viewport.height);
             }

@@ -21,6 +21,8 @@ mod style;
 mod sync;
 mod transform_cb;
 
+pub use round::{round_to_pixel_grid, sanitize_scale_factor};
+
 use std::cell::RefCell;
 use std::sync::Arc;
 
@@ -114,7 +116,7 @@ pub struct TaffyStoreLayout {
     /// Set only when `changed_rects` cannot cover the invalidation (e.g. dead root).
     all_rects_changed: bool,
     last_viewport: Option<(NodeId, f32, f32)>,
-    /// Validated `viewport.scale_factor` (`> 0` and finite, else `1.0`) used for pixel-grid rounding.
+    /// Validated `viewport.scale_factor` (normal and `>= 1e-3`, else `1.0`) used for pixel-grid rounding.
     last_scale_factor: f32,
     committed_store_rev: Option<(u64, u64)>,
     measurer: Arc<dyn TextMeasurer>,
@@ -382,11 +384,7 @@ impl TaffyStoreLayout {
 
         // Unrounded layout runs in logical points, while committed `LayoutRect`s snap to the
         // physical pixel grid (`viewport.scale_factor`), matching `YogaLayoutEngine`.
-        let scale = if viewport.scale_factor.is_finite() && viewport.scale_factor > 0.0 {
-            viewport.scale_factor
-        } else {
-            1.0
-        };
+        let scale = round::sanitize_scale_factor(viewport.scale_factor);
         let vp_key = (root, viewport.width, viewport.height);
         if self.last_viewport != Some(vp_key) {
             if self.last_viewport.is_some_and(|(r, _, _)| r != root) {

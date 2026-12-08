@@ -137,7 +137,7 @@ pub use scene::{
     store_maintain_container_affected, store_resolve_maintain_list_parent, visible_item_band,
     visible_point_band, visual_snapshot_of,
 };
-pub use taffy_store::TaffyStoreLayout;
+pub use taffy_store::{TaffyStoreLayout, round_to_pixel_grid, sanitize_scale_factor};
 pub use taffy_store::container::anchor::index::{
     AnchorIndex, AnchoredFallbackSubtreeRules, is_after_in_tree_order, is_ancestor_of,
     is_scroll_container, owner_anchor_scope, subtree_has_anchored_fallback_rules,
