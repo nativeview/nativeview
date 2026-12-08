@@ -13,9 +13,11 @@ Standalone interactive charts showcase colocated inside `packages/modules/charts
   - `Treemap` — two-level nested squarified treemap with grouped tiles, detail captions, and diagonal hatching.
   - `Heatmap` — 2D intensity matrix with row/column labels and per-cell annotations.
 - **Interactive controls**: chart kind switcher, `Scale: Linear / Log10` Y-axis scale toggle, 3 palette presets (`Dark`, `Light`, `Ocean`) that update `Chart::palette` without rebuilding `Chart::spec`, and deterministic live dataset updates (`Update Data`) with header telemetry badges showing active chart kind, axis scale, datum count, and palette.
-- **Desktop Skia & Web SVG targets**:
+- **Desktop Skia, Web SVG, Qt 6 Widgets, and GTK4 targets**:
   - Desktop Skia binary (`charts-showcase`): launches an interactive Skia desktop window via `nativeview-backend-skia-desktop` + `ChartSkiaSystem`, or verifies cropped `<Chart>` interior pixels headlessly via `--headless-smoke` (with optional `--screenshot <path>`).
   - Web WASM (`--features web`): mounts `WebBackend` + `ChartWebSystem` into [`web/index.html`](./web/index.html).
+  - Qt 6 Widgets (`qt/`): standalone CMake C++20 app painting flat `nv.res.chart_spec` payloads via `nv::charts_qt::paint_chart` (`QPainter`) and shared [`scenes.hpp`](./scenes.hpp).
+  - GTK4 (`gtk/`): standalone CMake C++20 app painting flat `nv.res.chart_spec` payloads via `nv::charts_gtk::render_chart_to_cairo` (Cairo + Pango) and shared [`scenes.hpp`](./scenes.hpp).
 
 ## Build, Run & Verify
 
@@ -42,4 +44,34 @@ RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo clippy --manifest-path packages/modules
 CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node $(pwd)/scripts/wasm-browser-test-runner.mjs" \
   RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo test --manifest-path packages/modules/charts/example/Cargo.toml \
   --target wasm32-unknown-unknown --features web --test wasm_browser
+```
+
+## Qt 6 Widgets Showcase (`qt/`)
+
+Standalone CMake C++20 showcase (`packages/modules/charts/example/qt/`) painting flat `nv.res.chart_spec` payloads built by [`scenes.hpp`](./scenes.hpp) via `nv::charts_qt::paint_chart` inside a custom `QWidget::paintEvent`. Supports all 7 `ChartKind`s (`Line`, `Area`, `Bar`, `StackedBar`, `Sparkline`, `Treemap`, `Heatmap`), `Linear` / `Log10` Y-axis scaling (disabled on non-Cartesian kinds), 3 palette presets (`Dark`, `Light`, `Ocean`), and deterministic live data updates.
+
+Run `cargo xtask codegen abi` once in a fresh checkout before configuring CMake so the gitignored `*.generated.*` headers exist.
+
+```bash
+# Configure, build (-Wall -Wextra -Werror), and run offscreen self-test
+cmake -S packages/modules/charts/example/qt -B /tmp/nv-charts-showcase-qt -G Ninja
+cmake --build /tmp/nv-charts-showcase-qt
+ctest --test-dir /tmp/nv-charts-showcase-qt --output-on-failure
+
+# Launch interactive Qt 6 Widgets window
+/tmp/nv-charts-showcase-qt/charts_qt_showcase
+```
+
+## GTK4 Showcase (`gtk/`)
+
+Standalone CMake C++20 showcase (`packages/modules/charts/example/gtk/`) painting flat `nv.res.chart_spec` payloads built by [`scenes.hpp`](./scenes.hpp) via `nv::charts_gtk::render_chart_to_cairo` inside a `GtkDrawingArea`. Supports all 7 `ChartKind`s, `Linear` / `Log10` Y-axis scaling (disabled on non-Cartesian kinds), 3 palette presets (`Dark`, `Light`, `Ocean`), and deterministic live data updates.
+
+```bash
+# Configure, build (-Wall -Wextra -Werror), and run Cairo offscreen self-test
+cmake -S packages/modules/charts/example/gtk -B /tmp/nv-charts-showcase-gtk -G Ninja
+cmake --build /tmp/nv-charts-showcase-gtk
+ctest --test-dir /tmp/nv-charts-showcase-gtk --output-on-failure
+
+# Launch interactive GTK4 window
+/tmp/nv-charts-showcase-gtk/charts_gtk_showcase
 ```

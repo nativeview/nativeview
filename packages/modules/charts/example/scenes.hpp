@@ -1,0 +1,330 @@
+// Shared C++20 chart specs, palettes, controls, and pixel helpers for Qt 6 and GTK4 `nv.chart` showcases.
+#pragma once
+
+#include <nv/charts/model.hpp>
+#include <nv/charts/spec_encoder.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace nv::charts::showcase {
+
+inline constexpr float kChartWidth = 718.0f;
+inline constexpr float kChartHeight = 280.0f;
+
+inline constexpr std::array<ChartKind, 7u> kAllChartKinds = {
+    ChartKind::Line,
+    ChartKind::Area,
+    ChartKind::Bar,
+    ChartKind::StackedBar,
+    ChartKind::Sparkline,
+    ChartKind::Treemap,
+    ChartKind::Heatmap,
+};
+
+[[nodiscard]] constexpr bool is_cartesian(ChartKind kind) noexcept {
+  switch (kind) {
+    case ChartKind::Line:
+    case ChartKind::Area:
+    case ChartKind::Bar:
+    case ChartKind::StackedBar: return true;
+    case ChartKind::Sparkline:
+    case ChartKind::Treemap:
+    case ChartKind::Heatmap: return false;
+  }
+  return false;
+}
+
+[[nodiscard]] constexpr const char* kind_label(ChartKind kind) noexcept {
+  switch (kind) {
+    case ChartKind::Line: return "Line";
+    case ChartKind::Area: return "Area";
+    case ChartKind::Bar: return "Bar";
+    case ChartKind::StackedBar: return "StackedBar";
+    case ChartKind::Sparkline: return "Sparkline";
+    case ChartKind::Treemap: return "Treemap";
+    case ChartKind::Heatmap: return "Heatmap";
+  }
+  return "Line";
+}
+
+[[nodiscard]] constexpr const char* kind_title(ChartKind kind) noexcept {
+  switch (kind) {
+    case ChartKind::Line: return "Request Throughput (Linear / Log10)";
+    case ChartKind::Area: return "Cumulative Traffic Volume";
+    case ChartKind::Bar: return "Regional Throughput Comparison";
+    case ChartKind::StackedBar: return "Service Latency Breakdown";
+    case ChartKind::Sparkline: return "Frame Pacing Trend";
+    case ChartKind::Treemap: return "Workspace Module Footprint";
+    case ChartKind::Heatmap: return "Host Latency Matrix";
+  }
+  return "Request Throughput (Linear / Log10)";
+}
+
+enum class PalettePreset : uint8_t {
+  Dark = 0u,
+  Light = 1u,
+  Ocean = 2u,
+};
+
+inline constexpr std::array<PalettePreset, 3u> kAllPalettes = {
+    PalettePreset::Dark,
+    PalettePreset::Light,
+    PalettePreset::Ocean,
+};
+
+[[nodiscard]] constexpr const char* palette_label(PalettePreset preset) noexcept {
+  switch (preset) {
+    case PalettePreset::Dark: return "Dark";
+    case PalettePreset::Light: return "Light";
+    case PalettePreset::Ocean: return "Ocean";
+  }
+  return "Dark";
+}
+
+inline constexpr ChartPalette kOceanPalette{
+    pack_rgba(0x08u, 0x18u, 0x2Au),
+    pack_rgba(0x0Fu, 0x29u, 0x42u),
+    pack_rgba(0x7Du, 0xD3u, 0xFCu, 0x33u),
+    pack_rgba(0x38u, 0xBDu, 0xF8u),
+    pack_rgba(0xE0u, 0xF2u, 0xFEu),
+    pack_rgba(0x7Du, 0xD3u, 0xFCu),
+    pack_rgba(0xFBu, 0xBFu, 0x24u),
+    pack_rgba(0xF4u, 0x3Fu, 0x5Eu),
+    {
+        pack_rgba(0x22u, 0xD3u, 0xEEu),
+        pack_rgba(0xFBu, 0x92u, 0x3Cu),
+        pack_rgba(0xA3u, 0xE6u, 0x35u),
+        pack_rgba(0xE8u, 0x79u, 0xF9u),
+        pack_rgba(0xF4u, 0x3Fu, 0x5Eu),
+        pack_rgba(0x94u, 0xA3u, 0xB8u),
+    },
+};
+
+[[nodiscard]] constexpr ChartPalette resolve_palette(PalettePreset preset) noexcept {
+  switch (preset) {
+    case PalettePreset::Dark: return kDefaultDarkPalette;
+    case PalettePreset::Light: return kDefaultLightPalette;
+    case PalettePreset::Ocean: return kOceanPalette;
+  }
+  return kDefaultDarkPalette;
+}
+
+struct ChartParams {
+  ChartKind kind = ChartKind::Line;
+  AxisScale y_scale = AxisScale::Linear;
+  PalettePreset palette = PalettePreset::Dark;
+  uint32_t revision = 0u;
+};
+
+struct EncodedChartSpec {
+  std::vector<uint8_t> bytes;
+  size_t point_count = 0u;
+};
+
+namespace detail {
+
+[[nodiscard]] inline float perturb(float base, uint32_t rev, size_t salt) noexcept {
+  if (rev == 0u) return base;
+  const size_t phase = (static_cast<size_t>(rev) * 5u + salt * 3u) % 7u;
+  constexpr std::array<float, 7u> kFactors = {0.62f, 1.38f, 0.78f, 1.55f, 0.85f, 1.24f, 0.70f};
+  return std::round(std::max(4.0f, base * kFactors[phase]));
+}
+
+inline void add_series(ChartSpecEncoder& enc, uint32_t idx, ColorSlot slot, std::string_view name,
+                       std::span<const float> base_ys, uint32_t rev, size_t salt_offset, uint32_t flags,
+                       size_t& point_count) {
+  enc.series_meta(idx, slot, name, flags);
+  for (size_t i = 0u; i < base_ys.size(); ++i) {
+    enc.data_point(idx, static_cast<float>(i), perturb(base_ys[i], rev, salt_offset + i));
+    ++point_count;
+  }
+}
+
+inline void add_x_labels(ChartSpecEncoder& enc, std::span<const std::string_view> labels) {
+  for (size_t i = 0u; i < labels.size(); ++i) {
+    enc.axis_label(kAxisX, static_cast<uint32_t>(i), labels[i]);
+  }
+}
+
+inline void add_y_labels(ChartSpecEncoder& enc, std::span<const std::string_view> labels) {
+  for (size_t i = 0u; i < labels.size(); ++i) {
+    enc.axis_label(kAxisY, static_cast<uint32_t>(i), labels[i]);
+  }
+}
+
+}  // namespace detail
+
+[[nodiscard]] inline EncodedChartSpec build_showcase_spec(const ChartParams& params) {
+  const uint32_t rev = params.revision;
+  size_t points = 0u;
+  constexpr uint32_t kCartesianFlags = kChartFlagShowGrid | kChartFlagShowAxes | kChartFlagShowLegend;
+
+  switch (params.kind) {
+    case ChartKind::Line: {
+      ChartSpecEncoder enc(ChartKind::Line, kCartesianFlags);
+      enc.y_scale(params.y_scale).y_format(AxisFormat::Number).x_title("Load Tier").y_title("Req/s");
+      constexpr std::array<std::string_view, 6u> kX = {"T1", "T2", "T3", "T4", "T5", "T6"};
+      constexpr std::array<float, 6u> kPrimary = {12.0f, 48.0f, 155.0f, 460.0f, 1020.0f, 1880.0f};
+      constexpr std::array<float, 6u> kSecondary = {8.0f, 26.0f, 88.0f, 240.0f, 620.0f, 1240.0f};
+      detail::add_x_labels(enc, kX);
+      detail::add_series(enc, 0u, ColorSlot::Series0, "Edge", kPrimary, rev, 0u, 0u, points);
+      detail::add_series(enc, 1u, ColorSlot::Series1, "Origin", kSecondary, rev, 11u, kSeriesFlagDashed, points);
+      enc.reference_line(kAxisY, 500.0f, ColorSlot::Threshold, kRefLineFlagDashed, "SLA");
+      return {enc.finish(), points};
+    }
+    case ChartKind::Area: {
+      ChartSpecEncoder enc(ChartKind::Area, kCartesianFlags);
+      enc.y_scale(params.y_scale).y_format(AxisFormat::Auto).x_title("Window").y_title("Ops");
+      constexpr std::array<std::string_view, 6u> kX = {"00h", "04h", "08h", "12h", "16h", "20h"};
+      constexpr std::array<float, 6u> kInbound = {18.0f, 64.0f, 190.0f, 520.0f, 940.0f, 1480.0f};
+      constexpr std::array<float, 6u> kCached = {10.0f, 36.0f, 110.0f, 290.0f, 540.0f, 880.0f};
+      detail::add_x_labels(enc, kX);
+      detail::add_series(enc, 0u, ColorSlot::Series0, "Total", kInbound, rev, 3u, kSeriesFlagAreaFill, points);
+      detail::add_series(enc, 1u, ColorSlot::Series3, "Cached", kCached, rev, 17u, kSeriesFlagAreaFill, points);
+      enc.reference_line(kAxisY, 600.0f, ColorSlot::Threshold, kRefLineFlagDashed, "Target");
+      return {enc.finish(), points};
+    }
+    case ChartKind::Bar: {
+      ChartSpecEncoder enc(ChartKind::Bar, kCartesianFlags);
+      enc.y_scale(params.y_scale).y_format(AxisFormat::Number).x_title("Region").y_title("Sessions");
+      constexpr std::array<std::string_view, 5u> kX = {"US-E", "US-W", "EU-C", "AP-N", "SA-E"};
+      constexpr std::array<float, 5u> kDesktop = {24.0f, 120.0f, 380.0f, 890.0f, 1340.0f};
+      constexpr std::array<float, 5u> kWeb = {16.0f, 84.0f, 260.0f, 640.0f, 1020.0f};
+      detail::add_x_labels(enc, kX);
+      detail::add_series(enc, 0u, ColorSlot::Series0, "Skia", kDesktop, rev, 5u, 0u, points);
+      detail::add_series(enc, 1u, ColorSlot::Series2, "Web", kWeb, rev, 19u, 0u, points);
+      enc.reference_line(kAxisY, 700.0f, ColorSlot::Threshold, kRefLineFlagDashed, "Cap");
+      return {enc.finish(), points};
+    }
+    case ChartKind::StackedBar: {
+      ChartSpecEncoder enc(ChartKind::StackedBar, kCartesianFlags);
+      enc.y_scale(params.y_scale).y_format(AxisFormat::Number).x_title("Batch").y_title("Units");
+      constexpr std::array<std::string_view, 5u> kX = {"B1", "B2", "B3", "B4", "B5"};
+      constexpr std::array<float, 5u> kLayout = {18.0f, 42.0f, 95.0f, 210.0f, 440.0f};
+      constexpr std::array<float, 5u> kPaint = {28.0f, 68.0f, 140.0f, 320.0f, 520.0f};
+      constexpr std::array<float, 5u> kSync = {14.0f, 32.0f, 74.0f, 150.0f, 260.0f};
+      detail::add_x_labels(enc, kX);
+      detail::add_series(enc, 0u, ColorSlot::Series0, "Layout", kLayout, rev, 7u, 0u, points);
+      detail::add_series(enc, 1u, ColorSlot::Series1, "Paint", kPaint, rev, 23u, 0u, points);
+      detail::add_series(enc, 2u, ColorSlot::Series4, "Commit", kSync, rev, 31u, 0u, points);
+      enc.reference_line(kAxisY, 500.0f, ColorSlot::Threshold, kRefLineFlagDashed, "Budget");
+      return {enc.finish(), points};
+    }
+    case ChartKind::Sparkline: {
+      ChartSpecEncoder enc(ChartKind::Sparkline, 0u);
+      constexpr std::array<float, 16u> kSamples = {
+          42.0f, 48.0f, 45.0f, 56.0f, 61.0f, 58.0f, 72.0f,  69.0f,
+          84.0f, 79.0f, 92.0f, 88.0f, 96.0f, 91.0f, 108.0f, 114.0f,
+      };
+      detail::add_series(enc, 0u, ColorSlot::Series1, "FPS", kSamples, rev, 9u, kSeriesFlagAreaFill, points);
+      return {enc.finish(), points};
+    }
+    case ChartKind::Treemap: {
+      ChartSpecEncoder enc(ChartKind::Treemap, 0u);
+      enc.weighting(TreemapWeighting::Sqrt);
+      const auto emit_tile = [&](uint32_t group_idx, std::string_view name, float base, size_t salt, ColorSlot slot,
+                                 uint32_t flags = 0u) {
+        const float w = detail::perturb(base, rev, salt);
+        const std::string detail_str = std::to_string(static_cast<int>(std::lround(w))) + " KB";
+        enc.treemap_tile(group_idx, w, slot, name, detail_str, flags);
+        ++points;
+      };
+      enc.treemap_group(0u, ColorSlot::Series0, "Core");
+      emit_tile(0u, "store", 120.0f, 1u, ColorSlot::Series0);
+      emit_tile(0u, "layout", 92.0f, 2u, ColorSlot::Series1);
+      emit_tile(0u, "abi", 58.0f, 3u, ColorSlot::Series5, kTileFlagHatched);
+      enc.treemap_group(1u, ColorSlot::Series2, "Backends");
+      emit_tile(1u, "skia", 145.0f, 4u, ColorSlot::Series2);
+      emit_tile(1u, "web", 84.0f, 5u, ColorSlot::Series3);
+      enc.treemap_group(2u, ColorSlot::Series4, "Modules");
+      emit_tile(2u, "charts", 76.0f, 6u, ColorSlot::Series4);
+      emit_tile(2u, "gauge", 38.0f, 7u, ColorSlot::Series1);
+      return {enc.finish(), points};
+    }
+    case ChartKind::Heatmap: {
+      ChartSpecEncoder enc(ChartKind::Heatmap, kChartFlagShowAxes);
+      constexpr std::array<std::string_view, 4u> kRows = {"Line", "Bar", "Tree", "Heat"};
+      constexpr std::array<std::string_view, 5u> kCols = {"Skia", "Web", "Apple", "Qt", "GTK"};
+      constexpr std::array<std::array<float, 5u>, 4u> kBase = {{
+          {12.0f, 18.0f, 14.0f, 22.0f, 26.0f},
+          {16.0f, 15.0f, 19.0f, 28.0f, 31.0f},
+          {34.0f, 29.0f, 38.0f, 44.0f, 48.0f},
+          {21.0f, 24.0f, 27.0f, 36.0f, 41.0f},
+      }};
+      enc.x_title("Host").y_title("Kind");
+      detail::add_x_labels(enc, kCols);
+      detail::add_y_labels(enc, kRows);
+      for (uint32_t r = 0u; r < 4u; ++r) {
+        for (uint32_t c = 0u; c < 5u; ++c) {
+          const float val = detail::perturb(kBase[r][c], rev, static_cast<size_t>(r) * 5u + c);
+          const ColorSlot slot = val < 20.0f   ? ColorSlot::Series1
+                                 : val < 32.0f ? ColorSlot::Series0
+                                 : val < 44.0f ? ColorSlot::Series2
+                                               : ColorSlot::Series4;
+          const std::string label = std::to_string(static_cast<int>(std::lround(val))) + "ms";
+          enc.heatmap_cell(r, c, val, slot, label);
+          ++points;
+        }
+      }
+      return {enc.finish(), points};
+    }
+  }
+  return {};
+}
+
+[[nodiscard]] inline std::string format_scale_label(const ChartParams& params) {
+  if (!is_cartesian(params.kind)) return "Y-Axis: N/A";
+  return params.y_scale == AxisScale::Log10 ? "Y-Axis: Log10" : "Y-Axis: Linear";
+}
+
+[[nodiscard]] inline std::string format_status(const ChartParams& params, const EncodedChartSpec& spec) {
+  const char* scale_str = !is_cartesian(params.kind)         ? "N/A"
+                          : params.y_scale == AxisScale::Log10 ? "Log10"
+                                                               : "Linear";
+  return std::string("Kind: ") + kind_label(params.kind) +
+         " | Scale: " + scale_str +
+         " | Palette: " + palette_label(params.palette) +
+         " | Rev #" + std::to_string(params.revision) +
+         " | " + std::to_string(spec.point_count) + " points, " +
+         std::to_string(spec.bytes.size()) + " bytes";
+}
+
+[[nodiscard]] inline bool has_non_uniform_pixels(std::span<const uint8_t> rgba) noexcept {
+  if (rgba.size() < 8u || (rgba.size() % 4u) != 0u) return false;
+  const uint8_t r0 = rgba[0], g0 = rgba[1], b0 = rgba[2], a0 = rgba[3];
+  for (size_t i = 4u; i < rgba.size(); i += 4u) {
+    if (rgba[i] != r0 || rgba[i + 1u] != g0 || rgba[i + 2u] != b0 || rgba[i + 3u] != a0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+[[nodiscard]] inline size_t count_differing_pixels(std::span<const uint8_t> a, std::span<const uint8_t> b) noexcept {
+  if (a.size() != b.size() || (a.size() % 4u) != 0u) return 0u;
+  size_t diff = 0u;
+  for (size_t i = 0u; i < a.size(); i += 4u) {
+    if (a[i] != b[i] || a[i + 1u] != b[i + 1u] || a[i + 2u] != b[i + 2u] || a[i + 3u] != b[i + 3u]) {
+      ++diff;
+    }
+  }
+  return diff;
+}
+
+[[nodiscard]] inline std::array<uint8_t, 3u> sample_rgb(std::span<const uint8_t> rgba, int width, int height, int x,
+                                                        int y) noexcept {
+  if (width <= 0 || height <= 0 || x < 0 || y < 0 || x >= width || y >= height) return {0u, 0u, 0u};
+  const size_t idx = (static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)) * 4u;
+  if (idx + 3u >= rgba.size()) return {0u, 0u, 0u};
+  return {rgba[idx], rgba[idx + 1u], rgba[idx + 2u]};
+}
+
+}  // namespace nv::charts::showcase
