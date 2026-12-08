@@ -1,8 +1,8 @@
 # `nativeview-video` Standalone Showcase Examples
 
-Interactive cross-platform showcases exercising [`nativeview-video`](../README.md) across Desktop Skia, Web WASM, Apple macOS SwiftUI, and Flutter:
+Interactive cross-platform showcases exercising [`nativeview-video`](../README.md) across Desktop Skia, Web WASM, Apple macOS SwiftUI, Android, and Flutter:
 
-- **Control plane (`DirectVideoClient`, `AppleVideoHost`, `NvVideoPlatformBackend`)**:
+- **Control plane (`DirectVideoClient`, `AppleVideoHost`, `AndroidVideoHost`, `NvVideoPlatformBackend`)**:
   - `capabilities`, `create_session` / `createSession`, `set_source` / `setSource`, `play`, `pause`, `seek_ms` / `seekMs`, `set_volume` / `setVolume`, `set_muted` / `setMuted`, `set_looping` / `setLooping`, `set_playback_rate` / `setPlaybackRate` (`0.5x`, `1.0x`, `1.5x`, `2.0x`), `playback_state` / `playbackState` snapshot readout, and `close_session` / `closeSession`.
 - **Single-source validation & rejection probes**:
   - Safe `https://`, `http://`, and `file://` media URIs alongside blocked schemes (`javascript:`, `data:`), missing authority, embedded NUL, invalid playback rates (`0.0`, `-1.0`), and non-finite volume (`NaN`), surfacing structured `InvalidArg` errors without disturbing the active session.
@@ -54,6 +54,17 @@ swift run --package-path packages/modules/video/example/macos VideoShowcaseApp
 swift build --package-path packages/modules/video/example/macos -Xswiftc -warnings-as-errors
 swift test --package-path packages/modules/video/example/macos -Xswiftc -warnings-as-errors
 ```
+
+## Android
+
+Standalone Android SDK Views application in `packages/modules/video/example/android/` depending on `nativeview-video-android` and `nativeview-host-java` with zero AndroidX dependencies in `main`. Embeds `VideoPlayerContainerView` (`SurfaceView` + `SurfaceSizing`) bound to `AndroidVideoHost`, switches between `Offline Driver` (`OfflineMediaBackend`) and `Android MediaPlayer` (`AndroidMediaBackend`), exercises session create/close, source presets, play/pause/seek, playback rates (`0.5x`, `1.0x`, `1.5x`, `2.0x`), volume/mute/loop/background-audio toggles, `VideoResizeMode` (`contain`, `cover`, `fill`), `capabilities`, `VideoEventSink` callbacks, and single-source `NvVideoPolicy` / `UriPolicy` rejection probes (`ModStatus.INVALID_ARG`):
+
+```bash
+./gradlew -p packages/modules/video/example/android testDebugUnitTest assembleDebug --no-daemon
+./scripts/test-android.sh :nativeview-video-example-android:testDebugUnitTest :nativeview-video-example-android:assembleDebug
+```
+
+Debug APK output: `packages/modules/video/example/android/build/outputs/apk/debug/nativeview-video-example-android-debug.apk`.
 
 ## Flutter
 

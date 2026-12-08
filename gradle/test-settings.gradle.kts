@@ -100,6 +100,7 @@ val testProjects = linkedMapOf(
     "nativeview-toggle-compose" to "packages/modules/toggle/compose",
     "nativeview-tv-android" to "packages/modules/tv/android",
     "nativeview-video-android" to "packages/modules/video/android",
+    "nativeview-video-example-android" to "packages/modules/video/example/android",
     "nativeview-video-flutter-android" to "packages/modules/video/flutter/android",
     "nativeview-webview-android" to "packages/modules/webview/android",
     "nativeview-webview-example-android" to "packages/modules/webview/example/android",

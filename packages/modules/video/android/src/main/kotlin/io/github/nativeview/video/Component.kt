@@ -103,7 +103,12 @@ class VideoPlayerContainerView(
         surfaceView.holder.addCallback(holderCallback)
     }
 
-    internal fun bind(sessionId: Int, fit: Int, controls: Boolean, poster: String) {
+    fun bind(
+        sessionId: Int,
+        fit: Int = VideoResizeMode.CONTAIN,
+        controls: Boolean = true,
+        poster: String = "",
+    ) {
         val normalizedFit = when (fit) {
             VideoResizeMode.CONTAIN, VideoResizeMode.COVER, VideoResizeMode.FILL -> fit
             else -> VideoResizeMode.CONTAIN
@@ -152,7 +157,7 @@ class VideoPlayerContainerView(
         }
     }
 
-    internal fun detachAndCleanup() {
+    fun detachAndCleanup() {
         val sid = boundSessionId
         if (sid != 0 && attachedToHost) {
             host.detachSessionSurface(sid, this)
