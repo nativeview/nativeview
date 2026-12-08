@@ -59,3 +59,28 @@ ctest --test-dir packages/modules/storage/example/cxx/build --output-on-failure
 ./packages/modules/storage/example/cxx/build/storage_cxx_showcase
 ./packages/modules/storage/example/cxx/build/storage_cxx_showcase --data-dir /tmp/nv-storage-cxx-demo
 ```
+
+## macOS SwiftUI Showcase (`macos/`)
+
+Standalone Swift 6 macOS SwiftUI showcase in `packages/modules/storage/example/macos/` wired to `NativeViewStorageApple` (`AppleStorageHost` backed by an isolated `UserDefaults(suiteName:)` domain and `AppleFileStorageHost` backed by atomic files in a dedicated directory).
+
+Run `cargo xtask codegen abi` first on a fresh checkout so `StorageHybridSpec.generated.swift` and `StorageHybridAbi.generated.h` exist, then test, build, and run:
+
+```bash
+cargo xtask codegen abi
+swift test --package-path packages/modules/storage -Xswiftc -warnings-as-errors
+swift test --package-path packages/modules/storage/example/macos -Xswiftc -warnings-as-errors
+swift build --package-path packages/modules/storage/example/macos -Xswiftc -warnings-as-errors
+swift run --package-path packages/modules/storage/example/macos StorageShowcaseApp
+```
+
+## Android Showcase (`android/`)
+
+Standalone Android SDK (`android.app.Activity`) showcase in `packages/modules/storage/example/android/` wired to `AndroidStorageHost` (`packages/modules/storage/android`, backed by `SharedPreferences` with deterministic hex key scoping and base64 binary envelopes).
+
+Run `cargo xtask codegen abi` first on a fresh checkout so `StorageHybridSpec.generated.kt` exists, then run the Robolectric JVM unit test suites:
+
+```bash
+cargo xtask codegen abi
+./scripts/test-android.sh :nativeview-storage-android:testDebugUnitTest :nativeview-storage-example-android:testDebugUnitTest --no-daemon
+```
