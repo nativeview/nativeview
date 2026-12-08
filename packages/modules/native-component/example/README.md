@@ -35,4 +35,7 @@ CARGO_TARGET_DIR=$PWD/target cargo test --manifest-path packages/modules/native-
 CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node $(pwd)/scripts/wasm-browser-test-runner.mjs" \
   CARGO_TARGET_DIR=$PWD/target cargo test --manifest-path packages/modules/native-component/example/Cargo.toml \
   --target wasm32-unknown-unknown --features web --test wasm_browser
+
+# Run the standalone Flutter showcase analyzer and widget tests
+(cd packages/modules/native-component/example/flutter && flutter pub get && flutter analyze && flutter test)
 ```

@@ -1,0 +1,37 @@
+name: nativeview_native_component_showcase
+description: Standalone interactive Flutter showcase exercising nativeview_native_component_flutter with RatingCard and unregistered placeholder nodes.
+version: 0.1.0-rc.1
+publish_to: none
+
+environment:
+  sdk: ^3.6.0
+  flutter: ">=3.27.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  nativeview_flutter:
+    path: ../../../../backends/flutter
+  nativeview_host:
+    path: ../../../../core/host-dart
+  nativeview_native_component_dart:
+    path: ../../dart
+  nativeview_native_component_flutter:
+    path: ../../flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+dependency_overrides:
+  nativeview_flutter:
+    path: ../../../../backends/flutter
+  nativeview_host:
+    path: ../../../../core/host-dart
+  nativeview_native_component_dart:
+    path: ../../dart
+  nativeview_native_component_flutter:
+    path: ../../flutter
+
+flutter:
+  uses-material-design: true
