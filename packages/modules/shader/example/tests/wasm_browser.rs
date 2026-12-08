@@ -15,7 +15,7 @@
 use nativeview_shader::{ShaderPreset, ShaderUniforms, eval_preset_rgba};
 use nativeview_shader_showcase::{
     SHADER_HEIGHT, SHADER_WIDTH, ShaderMode, ShaderPalette, ShaderShowcaseParams,
-    state::build_uniforms, web_mount::start_shader_showcase,
+    build_custom_shader_source, state::build_uniforms, web_mount::start_shader_showcase,
 };
 use nativeview_store::{FlatResource, ValidatedWords};
 use wasm_bindgen::JsCast;
@@ -72,8 +72,8 @@ fn query_canvas(doc: &Document, test_id: &str) -> HtmlCanvasElement {
         .expect("shader node must be an HtmlCanvasElement")
 }
 
-/// Samples a 5x5 interior grid from `canvas` via its 2D blit target and returns `(r, g, b, a)`.
-fn sample_canvas_grid(canvas: &HtmlCanvasElement) -> Vec<[u8; 4]> {
+/// Reads the entire 2D blit target of `canvas` once as `(width, height, rgba_bytes)`.
+fn read_canvas_rgba(canvas: &HtmlCanvasElement) -> (u32, u32, Vec<u8>) {
     let w = canvas.width();
     let h = canvas.height();
     assert!(w >= 16 && h >= 16, "backing store too small: {w}x{h}");
@@ -86,17 +86,27 @@ fn sample_canvas_grid(canvas: &HtmlCanvasElement) -> Vec<[u8; 4]> {
     let img = ctx
         .get_image_data(0.0, 0.0, f64::from(w), f64::from(h))
         .expect("get_image_data");
-    let data = img.data();
+    (w, h, img.data().0)
+}
+
+/// Samples a 5x5 interior grid from an RGBA pixel buffer.
+fn sample_grid_from_rgba(w: u32, h: u32, raw: &[u8]) -> Vec<[u8; 4]> {
     let mut out = Vec::with_capacity(25);
     for gy in 1..=5u32 {
         let py = (h * gy) / 6;
         for gx in 1..=5u32 {
             let px = (w * gx) / 6;
             let idx = ((py * w + px) * 4) as usize;
-            out.push([data[idx], data[idx + 1], data[idx + 2], data[idx + 3]]);
+            out.push([raw[idx], raw[idx + 1], raw[idx + 2], raw[idx + 3]]);
         }
     }
     out
+}
+
+/// Samples a 5x5 interior grid from `canvas` via its 2D blit target and returns `(r, g, b, a)`.
+fn sample_canvas_grid(canvas: &HtmlCanvasElement) -> Vec<[u8; 4]> {
+    let (w, h, raw) = read_canvas_rgba(canvas);
+    sample_grid_from_rgba(w, h, &raw)
 }
 
 fn max_channel_diff(a: &[[u8; 4]], b: &[[u8; 4]]) -> u8 {
@@ -156,8 +166,10 @@ fn shader_showcase_webgl2_presets_custom_glsl_and_uniforms_render_live() {
         canvas.height()
     );
 
-    // 1. Verify MeshGradient GPU pixels match the CPU reference evaluator at interior points.
-    let mesh_samples = sample_canvas_grid(&canvas);
+    // 1. Verify MeshGradient GPU pixels strictly match the top-down CPU reference evaluator
+    //    (single readback reused for both the 5x5 grid and the 3x3 parity comparison).
+    let (w, h, raw) = read_canvas_rgba(&canvas);
+    let mesh_samples = sample_grid_from_rgba(w, h, &raw);
     assert!(
         mesh_samples.iter().all(|p| p[3] >= 250),
         "MeshGradient pixels must be opaque"
@@ -168,49 +180,30 @@ fn shader_showcase_webgl2_presets_custom_glsl_and_uniforms_render_live() {
     assert!(default_uniforms.write_words(&mut uniform_words), "encode default uniforms");
     let uview = ValidatedWords::<ShaderUniforms>::try_new(&uniform_words).map(ShaderUniforms::view);
     let mut max_ref_err = 0u8;
-    let w = canvas.width();
-    let h = canvas.height();
-    let ctx: CanvasRenderingContext2d = canvas
-        .get_context("2d")
-        .expect("2d")
-        .expect("2d ctx")
-        .dyn_into()
-        .expect("CanvasRenderingContext2d");
-    let img = ctx
-        .get_image_data(0.0, 0.0, f64::from(w), f64::from(h))
-        .expect("get_image_data");
-    let raw = img.data();
     for gy in 1..=3u32 {
         let py = (h * gy) / 4;
         for gx in 1..=3u32 {
             let px = (w * gx) / 4;
             let idx = ((py * w + px) * 4) as usize;
             let got = [raw[idx], raw[idx + 1], raw[idx + 2], raw[idx + 3]];
-            // WebGL gl_FragCoord.y is bottom-up; Canvas2D blit flips Y relative to top-down UV.
+            // `GLSL_MESH_GRADIENT` already normalizes `gl_FragCoord.y` top-down and WebGL2 blits
+            // top-down onto the 2D canvas, so canvas `(px, py)` matches `eval_preset_rgba` directly.
             let uv_x = (px as f32 + 0.5) / (w as f32);
             let uv_y = (py as f32 + 0.5) / (h as f32);
-            let expected_top = eval_preset_rgba(
+            let expected = eval_preset_rgba(
                 ShaderPreset::MeshGradient,
                 uv_x,
                 uv_y,
                 default_params.time_s,
                 uview,
             );
-            let expected_bot = eval_preset_rgba(
-                ShaderPreset::MeshGradient,
-                uv_x,
-                1.0 - uv_y,
-                default_params.time_s,
-                uview,
-            );
-            let err_top = (0..4).map(|c| got[c].abs_diff(expected_top[c])).max().unwrap_or(0);
-            let err_bot = (0..4).map(|c| got[c].abs_diff(expected_bot[c])).max().unwrap_or(0);
-            max_ref_err = max_ref_err.max(err_top.min(err_bot));
+            let err = (0..4).map(|c| got[c].abs_diff(expected[c])).max().unwrap_or(0);
+            max_ref_err = max_ref_err.max(err);
         }
     }
     assert!(
-        max_ref_err <= 24,
-        "WebGL2 MeshGradient diverged from CPU reference by {max_ref_err} channels"
+        max_ref_err <= 4,
+        "WebGL2 MeshGradient diverged from top-down CPU reference by {max_ref_err} channels"
     );
 
     // 2. Switch across every built-in preset and verify live DOM attrs & distinct GPU pixels.
@@ -311,7 +304,7 @@ fn shader_showcase_webgl2_presets_custom_glsl_and_uniforms_render_live() {
 }
 
 #[wasm_bindgen_test]
-fn invalid_custom_glsl_falls_back_gracefully_and_recovers_to_builtin_preset() {
+fn invalid_custom_glsl_falls_back_gracefully_and_recovers_webgl2() {
     use nativeview_backend_web::WebTableRegistry;
     use nativeview_backend_web_runtime::mount_reactive_app_with;
     use nativeview_shader::{ShaderSource, ShaderView, shader_modifier};
@@ -324,16 +317,23 @@ fn invalid_custom_glsl_falls_back_gracefully_and_recovers_to_builtin_preset() {
 
     let controller = mount_reactive_app_with(
         || {
-            let use_broken = nativeview_reactive::LocalSignal::new(true);
+            // 0 = broken custom GLSL, 1 = valid custom GLSL (proves live WebGL2 recovery because
+            // Canvas2D fallback clears transparent for custom shaders), 2 = built-in MeshGradient.
+            let phase = nativeview_reactive::LocalSignal::new(0u8);
             let broken_source = ShaderSource::new().with_glsl_es300(
                 "#version 300 es\nprecision highp float;\nvoid main() { THIS_IS_NOT_VALID_GLSL }\n",
             );
-            let m = shader_modifier(move || {
-                if use_broken.get() {
-                    ShaderView::custom(broken_source.clone()).time_s(0.5)
-                } else {
-                    ShaderView::preset(ShaderPreset::MeshGradient).time_s(0.5)
-                }
+            let valid_custom = build_custom_shader_source();
+            let valid_uniforms = build_uniforms(ShaderShowcaseParams {
+                mode: ShaderMode::CustomPlasma,
+                ..ShaderShowcaseParams::default()
+            });
+            let m = shader_modifier(move || match phase.get() {
+                0 => ShaderView::custom(broken_source.clone()).time_s(0.5),
+                1 => ShaderView::custom(valid_custom.clone())
+                    .time_s(0.5)
+                    .uniforms(valid_uniforms.clone()),
+                _ => ShaderView::preset(ShaderPreset::MeshGradient).time_s(0.5),
             });
             view! {
                 Node(style: TypedStyle::col().gap(8.0)) {
@@ -343,11 +343,18 @@ fn invalid_custom_glsl_falls_back_gracefully_and_recovers_to_builtin_preset() {
                         style: TypedStyle::new().width_px(120.0).height_px(80.0),
                     )
                     Button(
-                        test_id: "btn-recover-shader",
+                        test_id: "btn-recover-custom",
                         size: ButtonSize::Sm,
-                        on_press: move |()| use_broken.set(false),
+                        on_press: move |()| phase.set(1),
                     ) {
-                        Text("Recover")
+                        Text("Recover Custom")
+                    }
+                    Button(
+                        test_id: "btn-recover-preset",
+                        size: ButtonSize::Sm,
+                        on_press: move |()| phase.set(2),
+                    ) {
+                        Text("Recover Preset")
                     }
                 }
             }
@@ -369,14 +376,31 @@ fn invalid_custom_glsl_falls_back_gracefully_and_recovers_to_builtin_preset() {
         "broken custom GLSL must fall back to cleared transparent canvas (got {broken_samples:?})"
     );
 
-    // Frame 2: switching back to MeshGradient recovers live GPU WebGL2 rendering cleanly.
-    query_html(&doc, "btn-recover-shader").click();
+    // Frame 2: switching to valid custom GLSL ES 3.00 proves the shared WebGL2 context itself
+    // recovered (Canvas2D fallback always clears transparent for custom shaders).
+    query_html(&doc, "btn-recover-custom").click();
+    let _ = controller.pump_events();
+    assert_eq!(canvas.get_attribute("data-nv-shader").as_deref(), Some("custom"));
+    let custom_recovered = sample_canvas_grid(&canvas);
+    assert!(
+        custom_recovered.iter().all(|p| p[3] >= 250),
+        "valid custom GLSL after a broken shader must render opaque GPU pixels via WebGL2 (got {custom_recovered:?})"
+    );
+    let min_r = custom_recovered.iter().map(|p| p[0]).min().unwrap_or(0);
+    let max_r = custom_recovered.iter().map(|p| p[0]).max().unwrap_or(0);
+    assert!(
+        max_r.saturating_sub(min_r) >= 10,
+        "recovered custom GLSL must vary spatially across the canvas (r range {min_r}..{max_r})"
+    );
+
+    // Frame 3: switching to built-in MeshGradient also renders opaque GPU pixels cleanly.
+    query_html(&doc, "btn-recover-preset").click();
     let _ = controller.pump_events();
     assert_eq!(canvas.get_attribute("data-nv-shader").as_deref(), Some("preset"));
-    let recovered_samples = sample_canvas_grid(&canvas);
+    let preset_recovered = sample_canvas_grid(&canvas);
     assert!(
-        recovered_samples.iter().all(|p| p[3] >= 250),
-        "switching back from broken GLSL to MeshGradient must render opaque GPU pixels"
+        preset_recovered.iter().all(|p| p[3] >= 250),
+        "switching to MeshGradient must render opaque GPU pixels"
     );
 
     controller.unmount();
