@@ -73,9 +73,17 @@ final class LinkingShowcaseControllerTests: XCTestCase {
             entry.detail.hasSuffix(suffix),
             "Expected truncated detail ending with '\(suffix)', got '\(entry.detail)'"
         )
-        let prefixByteCount = entry.detail.utf8.count - suffix.utf8.count
-        XCTAssertLessThanOrEqual(prefixByteCount, LinkingShowcaseController.maxEventDetailBytes)
+        XCTAssertLessThanOrEqual(entry.detail.utf8.count, LinkingShowcaseController.maxEventDetailBytes)
         XCTAssertTrue(entry.detail.hasPrefix("https://example.com/"))
+
+        // Near-boundary 260-byte input must never exceed maxEventDetailBytes once the suffix is appended.
+        let nearBoundaryPrefix = "https://example.com/"
+        let nearBoundaryUrl = nearBoundaryPrefix + String(repeating: "a", count: 260 - nearBoundaryPrefix.utf8.count)
+        XCTAssertEqual(nearBoundaryUrl.utf8.count, 260)
+        controller.openUrl(nearBoundaryUrl)
+        let nearBoundaryEntry = try XCTUnwrap(controller.events.first)
+        XCTAssertTrue(nearBoundaryEntry.detail.hasSuffix("… (260 B)"))
+        XCTAssertLessThanOrEqual(nearBoundaryEntry.detail.utf8.count, LinkingShowcaseController.maxEventDetailBytes)
 
         // Short URLs remain untruncated.
         let shortUrl = "https://nativeview.org/docs"
@@ -93,7 +101,7 @@ final class LinkingShowcaseControllerTests: XCTestCase {
         XCTAssertGreaterThan(multibyteBytes, LinkingShowcaseController.maxEventDetailBytes)
         XCTAssertTrue(multibyteEntry.detail.hasSuffix(multibyteSuffix))
         XCTAssertLessThanOrEqual(
-            multibyteEntry.detail.utf8.count - multibyteSuffix.utf8.count,
+            multibyteEntry.detail.utf8.count,
             LinkingShowcaseController.maxEventDetailBytes
         )
     }

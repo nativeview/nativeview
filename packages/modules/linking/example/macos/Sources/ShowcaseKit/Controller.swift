@@ -407,18 +407,20 @@ public final class LinkingShowcaseController: ObservableObject {
     private static func truncateEventDetail(_ detail: String) -> String {
         let byteCount = detail.utf8.count
         guard byteCount > maxEventDetailBytes else { return detail }
+        let suffix = "… (\(byteCount) B)"
+        let prefixBudget = max(0, maxEventDetailBytes - suffix.utf8.count)
         var prefix = ""
-        prefix.reserveCapacity(maxEventDetailBytes)
+        prefix.reserveCapacity(prefixBudget)
         var keptBytes = 0
         for character in detail {
             let charBytes = character.utf8.count
-            if keptBytes + charBytes > maxEventDetailBytes {
+            if keptBytes + charBytes > prefixBudget {
                 break
             }
             prefix.append(character)
             keptBytes += charBytes
         }
-        return "\(prefix)… (\(byteCount) B)"
+        return "\(prefix)\(suffix)"
     }
 
     private func appendEvent(

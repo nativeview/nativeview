@@ -211,11 +211,13 @@ public struct NotificationsShowcaseView: View {
                         #if os(iOS)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .submitLabel(.done)
                         #endif
                     TextField("Tag (optional)", text: $controller.draftTag)
                         #if os(iOS)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .submitLabel(.done)
                         #endif
                 }
                 .textFieldStyle(.roundedBorder)
@@ -225,9 +227,15 @@ public struct NotificationsShowcaseView: View {
                     TextField("Subtitle (optional)", text: $controller.draftSubtitle)
                 }
                 .textFieldStyle(.roundedBorder)
+                #if os(iOS)
+                .submitLabel(.done)
+                #endif
 
                 TextField("Body (<= \(NotificationsPolicyLimits.maxBodyBytes)B)", text: $controller.draftBody)
                     .textFieldStyle(.roundedBorder)
+                    #if os(iOS)
+                    .submitLabel(.done)
+                    #endif
 
                 #if os(iOS)
                 VStack(alignment: .leading, spacing: 10) {
@@ -294,6 +302,9 @@ public struct NotificationsShowcaseView: View {
                                 )
                             )
                             .textFieldStyle(.roundedBorder)
+                            #if os(iOS)
+                            .submitLabel(.done)
+                            #endif
                             Button("Remove") {
                                 controller.removeActionLabel(at: idx)
                             }
@@ -310,6 +321,9 @@ public struct NotificationsShowcaseView: View {
                     Button("Validate Only") {
                         controller.validateDraft()
                     }
+                    #if os(iOS)
+                    .buttonStyle(.bordered)
+                    #endif
                     Spacer()
                 }
 
@@ -380,6 +394,7 @@ public struct NotificationsShowcaseView: View {
                         .textFieldStyle(.roundedBorder)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .submitLabel(.done)
                     LazyVGrid(columns: twoColumnGrid, spacing: 8) {
                         gridButton("Cancel ID") { controller.cancelNotification(id: controller.cancelIdInput) }
                             .buttonStyle(.bordered)
@@ -502,9 +517,15 @@ public struct NotificationsShowcaseView: View {
                     Button("Poll Events") {
                         controller.pollEvents()
                     }
+                    #if os(iOS)
+                    .buttonStyle(.bordered)
+                    #endif
                     Button("Clear Log") {
                         controller.clearEventLog()
                     }
+                    #if os(iOS)
+                    .buttonStyle(.bordered)
+                    #endif
                     .disabled(controller.eventLog.isEmpty)
                     Spacer()
                     Text("Queue cap: \(NotificationsPolicyLimits.maxPendingEvents)")

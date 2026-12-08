@@ -3,7 +3,7 @@ import Foundation
 import NativeViewFilesystemApple
 import NativeViewHost
 
-/// Active host backend selected in the macOS filesystem showcase.
+/// Active host backend selected in the Apple filesystem showcase (macOS & iOS).
 public enum FilesystemBackendMode: String, CaseIterable, Identifiable, Sendable {
     case appleHost = "Apple Host"
     case mockDriver = "Simulated Picker"

@@ -3,6 +3,7 @@
 // Headless self-test runner and shared showcase helpers for `linking_qt_showcase`.
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <iostream>

@@ -272,8 +272,57 @@ final class FilesystemShowcaseControllerTests: XCTestCase {
         controller.queryAllStandardPaths()
         XCTAssertNil(controller.lastError)
         XCTAssertNil(controller.standardPaths[.downloads])
+        XCTAssertNil(controller.lastResolvedPath)
         XCTAssertTrue(controller.standardPathNotes[.downloads]?.contains("Unsupported") == true)
         XCTAssertEqual(controller.standardPaths.count, allStandardPathKinds.count - 1)
+
+        // Non-unsupported failures (e.g. notFound / permissionDenied) also clear stale cached paths and lastResolvedPath.
+        host.setResult(.success("/tmp/cached-documents"), for: .documents)
+        XCTAssertEqual(controller.queryStandardPath(.documents), "/tmp/cached-documents")
+        XCTAssertEqual(controller.lastResolvedPath, "/tmp/cached-documents")
+
+        host.setResult(.failure(.status(ModStatus.notFound.rawValue)), for: .documents)
+        XCTAssertNil(controller.queryStandardPath(.documents))
+        XCTAssertNil(controller.standardPaths[.documents])
+        XCTAssertNil(controller.lastResolvedPath)
+        XCTAssertTrue(controller.standardPathNotes[.documents]?.contains("Not Found") == true)
+        XCTAssertTrue(controller.lastError?.contains("Not Found") == true)
+
+        host.setResult(.success("/tmp/cached-documents-2"), for: .documents)
+        XCTAssertEqual(controller.queryStandardPath(.documents), "/tmp/cached-documents-2")
+        XCTAssertEqual(controller.lastResolvedPath, "/tmp/cached-documents-2")
+
+        host.setResult(.failure(.status(ModStatus.permissionDenied.rawValue)), for: .documents)
+        host.setResult(.failure(.status(ModStatus.notFound.rawValue)), for: .cache)
+        controller.queryAllStandardPaths()
+        XCTAssertNil(controller.standardPaths[.documents])
+        XCTAssertNil(controller.standardPaths[.cache])
+        XCTAssertNil(controller.lastResolvedPath)
+        XCTAssertTrue(controller.standardPathNotes[.documents]?.contains("Permission Denied") == true)
+        XCTAssertTrue(controller.standardPathNotes[.cache]?.contains("Not Found") == true)
+        XCTAssertTrue(controller.lastError?.contains("Not Found") == true)
+
+        // switchMode clears stale standard path state before querying the newly selected host.
+        let sparseMock = MockFilesystemHost(
+            pathOverrides: [.documents: "/tmp/mock-only-documents"],
+            delegateStandardPathsToApple: false
+        )
+        let switchController = FilesystemShowcaseController(
+            host: host,
+            mode: .appleHost,
+            appleHost: host,
+            mockHost: sparseMock,
+            sandbox: sandbox
+        )
+        switchController.queryAllStandardPaths()
+        XCTAssertEqual(switchController.standardPaths[.config], "/tmp/mock-config")
+
+        switchController.selectedPathKind = .config
+        switchController.switchMode(.mockDriver)
+        XCTAssertEqual(switchController.standardPaths[.documents], "/tmp/mock-only-documents")
+        XCTAssertNil(switchController.standardPaths[.config])
+        XCTAssertNil(switchController.lastResolvedPath)
+        XCTAssertTrue(switchController.standardPathNotes[.config]?.contains("Not Found") == true)
     }
 }
 

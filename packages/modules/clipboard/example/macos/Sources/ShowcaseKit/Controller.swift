@@ -61,20 +61,29 @@ public final class ClipboardShowcaseController: ObservableObject {
     @Published public private(set) var validationErrors: [String] = []
     @Published public private(set) var operationCount: Int = 0
 
+    #if os(iOS)
+    public static let defaultDeferSystemPasteboardReads = true
+    #else
+    public static let defaultDeferSystemPasteboardReads = false
+    #endif
+
     private let surface = NvSurfaceToken(surface_id: 1, reload_gen: 1)
     private let appleHost: any HybridClipboardHost
     private let memoryHost: InMemoryClipboardHost
+    private let deferSystemPasteboardReads: Bool
     private var activeHost: any HybridClipboardHost
 
     public init(
         host: (any HybridClipboardHost)? = nil,
         mode: ClipboardBackendMode = .appleHost,
         appleHost: (any HybridClipboardHost)? = nil,
-        memoryHost: InMemoryClipboardHost = InMemoryClipboardHost()
+        memoryHost: InMemoryClipboardHost = InMemoryClipboardHost(),
+        deferSystemPasteboardReads: Bool = ClipboardShowcaseController.defaultDeferSystemPasteboardReads
     ) {
         let resolvedApple = appleHost ?? AppleClipboardHost()
         self.appleHost = resolvedApple
         self.memoryHost = memoryHost
+        self.deferSystemPasteboardReads = deferSystemPasteboardReads
         self.mode = mode
         if let host {
             self.activeHost = host
@@ -92,7 +101,18 @@ public final class ClipboardShowcaseController: ObservableObject {
         validationErrors = []
         lastError = nil
         lastOperation = "Switched to \(newMode.rawValue)"
-        refreshAll()
+        if deferSystemPasteboardReads && newMode == .appleHost {
+            lastPlainText = nil
+            lastRich = nil
+            lastPngBytes = nil
+            lastFiles = nil
+            probeFormats()
+        } else {
+            refreshAll()
+            if lastError == nil {
+                lastOperation = "Switched to \(newMode.rawValue)"
+            }
+        }
     }
 
     public func writePlainText(_ text: String) {

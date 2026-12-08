@@ -166,4 +166,202 @@ final class ClipboardShowcaseControllerTests: XCTestCase {
         controller.clearClipboard()
         XCTAssertFalse(controller.hasText)
     }
+
+    func testSwitchModePreservesStatusAndDefersPasteboardReadsOnIOSPolicy() throws {
+        let appleSpy = SpyClipboardHost()
+        try appleSpy.writeText(surface: NvSurfaceToken(surface_id: 1, reload_gen: 1), text: "System Pasteboard Value")
+
+        let memoryHost = InMemoryClipboardHost()
+        let macController = ClipboardShowcaseController(
+            mode: .inMemory,
+            appleHost: appleSpy,
+            memoryHost: memoryHost,
+            deferSystemPasteboardReads: false
+        )
+        macController.writePlainText("Memory Value")
+        XCTAssertEqual(macController.lastPlainText, "Memory Value")
+
+        // On macOS (non-deferred), switching to .appleHost refreshes readouts and keeps the switch status.
+        macController.switchMode(.appleHost)
+        XCTAssertEqual(macController.mode, .appleHost)
+        XCTAssertEqual(macController.lastPlainText, "System Pasteboard Value")
+        XCTAssertEqual(macController.lastOperation, "Switched to \(ClipboardBackendMode.appleHost.rawValue)")
+        XCTAssertNil(macController.lastError)
+        XCTAssertEqual(appleSpy.readCallCount, 4)
+
+        // On iOS (deferred), switching to .appleHost clears cached readouts, probes metadata only,
+        // never triggers payload reads (avoiding iOS 16+ "Allow Paste" prompts), and keeps the status.
+        appleSpy.resetReadCounts()
+        let iosController = ClipboardShowcaseController(
+            mode: .inMemory,
+            appleHost: appleSpy,
+            memoryHost: memoryHost,
+            deferSystemPasteboardReads: true
+        )
+        iosController.writePlainText("Memory Value")
+        iosController.writeRich(RichClipboardPayload(plainText: "Rich", html: "<b>Rich</b>", rtf: nil))
+        iosController.writeSamplePng()
+        iosController.writeFiles(["/tmp/example.txt"])
+        XCTAssertEqual(iosController.lastFiles, ["/tmp/example.txt"])
+
+        iosController.switchMode(.appleHost)
+        XCTAssertEqual(iosController.mode, .appleHost)
+        XCTAssertEqual(iosController.lastOperation, "Switched to \(ClipboardBackendMode.appleHost.rawValue)")
+        XCTAssertNil(iosController.lastError)
+        XCTAssertNil(iosController.lastPlainText)
+        XCTAssertNil(iosController.lastRich)
+        XCTAssertNil(iosController.lastPngBytes)
+        XCTAssertNil(iosController.lastPngImage)
+        XCTAssertNil(iosController.lastFiles)
+        XCTAssertTrue(iosController.hasText)
+        XCTAssertEqual(iosController.formatPresence[.plainText], true)
+        XCTAssertEqual(appleSpy.readCallCount, 0, "iOS switchMode(.appleHost) must not read pasteboard payloads")
+        XCTAssertGreaterThan(appleSpy.probeCallCount, 0)
+
+        // Switching back to .inMemory refreshes in-memory payloads and preserves the switch status.
+        iosController.switchMode(.inMemory)
+        XCTAssertEqual(iosController.mode, .inMemory)
+        XCTAssertEqual(iosController.lastOperation, "Switched to \(ClipboardBackendMode.inMemory.rawValue)")
+        XCTAssertEqual(iosController.lastFiles, ["/tmp/example.txt"])
+        XCTAssertNil(iosController.lastError)
+    }
+}
+
+private final class SpyClipboardHost: HybridClipboardHost, @unchecked Sendable {
+    private let inner = InMemoryClipboardHost()
+    private let lock = NSLock()
+    private var _readCallCount = 0
+    private var _probeCallCount = 0
+
+    var readCallCount: Int { lock.withLock { _readCallCount } }
+    var probeCallCount: Int { lock.withLock { _probeCallCount } }
+
+    func resetReadCounts() {
+        lock.withLock {
+            _readCallCount = 0
+            _probeCallCount = 0
+        }
+    }
+
+    func readText(surface: NvSurfaceToken) throws -> String? {
+        lock.withLock { _readCallCount += 1 }
+        return try inner.readText(surface: surface)
+    }
+
+    func writeText(surface: NvSurfaceToken, text: String) throws {
+        try inner.writeText(surface: surface, text: text)
+    }
+
+    func clear(surface: NvSurfaceToken) throws {
+        try inner.clear(surface: surface)
+    }
+
+    func hasText(surface: NvSurfaceToken) throws -> Bool {
+        lock.withLock { _probeCallCount += 1 }
+        return try inner.hasText(surface: surface)
+    }
+
+    func readRich(surface: NvSurfaceToken) throws -> RichClipboardPayload? {
+        lock.withLock { _readCallCount += 1 }
+        return try inner.readRich(surface: surface)
+    }
+
+    func writeRich(surface: NvSurfaceToken, payload: RichClipboardPayload) throws {
+        try inner.writeRich(surface: surface, payload: payload)
+    }
+
+    func readImagePng(surface: NvSurfaceToken) throws -> [UInt8]? {
+        lock.withLock { _readCallCount += 1 }
+        return try inner.readImagePng(surface: surface)
+    }
+
+    func writeImagePng(surface: NvSurfaceToken, png: [UInt8]) throws {
+        try inner.writeImagePng(surface: surface, png: png)
+    }
+
+    func readFiles(surface: NvSurfaceToken) throws -> [String]? {
+        lock.withLock { _readCallCount += 1 }
+        return try inner.readFiles(surface: surface)
+    }
+
+    func writeFiles(surface: NvSurfaceToken, paths: [String]) throws {
+        try inner.writeFiles(surface: surface, paths: paths)
+    }
+
+    func hasFormat(surface: NvSurfaceToken, format: ClipboardFormat) throws -> Bool {
+        lock.withLock { _probeCallCount += 1 }
+        return try inner.hasFormat(surface: surface, format: format)
+    }
+
+    func readTextAsync(
+        surface: NvSurfaceToken,
+        requestId: UInt64,
+        completion: @escaping @Sendable (Result<String?, DirectError>) -> Void
+    ) {
+        lock.withLock { _readCallCount += 1 }
+        inner.readTextAsync(surface: surface, requestId: requestId, completion: completion)
+    }
+
+    func writeTextAsync(
+        surface: NvSurfaceToken,
+        requestId: UInt64,
+        text: String,
+        completion: @escaping @Sendable (Result<Void, DirectError>) -> Void
+    ) {
+        inner.writeTextAsync(surface: surface, requestId: requestId, text: text, completion: completion)
+    }
+
+    func readRichAsync(
+        surface: NvSurfaceToken,
+        requestId: UInt64,
+        completion: @escaping @Sendable (Result<RichClipboardPayload?, DirectError>) -> Void
+    ) {
+        lock.withLock { _readCallCount += 1 }
+        inner.readRichAsync(surface: surface, requestId: requestId, completion: completion)
+    }
+
+    func writeRichAsync(
+        surface: NvSurfaceToken,
+        requestId: UInt64,
+        payload: RichClipboardPayload,
+        completion: @escaping @Sendable (Result<Void, DirectError>) -> Void
+    ) {
+        inner.writeRichAsync(surface: surface, requestId: requestId, payload: payload, completion: completion)
+    }
+
+    func readImagePngAsync(
+        surface: NvSurfaceToken,
+        requestId: UInt64,
+        completion: @escaping @Sendable (Result<[UInt8]?, DirectError>) -> Void
+    ) {
+        lock.withLock { _readCallCount += 1 }
+        inner.readImagePngAsync(surface: surface, requestId: requestId, completion: completion)
+    }
+
+    func writeImagePngAsync(
+        surface: NvSurfaceToken,
+        requestId: UInt64,
+        png: [UInt8],
+        completion: @escaping @Sendable (Result<Void, DirectError>) -> Void
+    ) {
+        inner.writeImagePngAsync(surface: surface, requestId: requestId, png: png, completion: completion)
+    }
+
+    func readFilesAsync(
+        surface: NvSurfaceToken,
+        requestId: UInt64,
+        completion: @escaping @Sendable (Result<[String]?, DirectError>) -> Void
+    ) {
+        lock.withLock { _readCallCount += 1 }
+        inner.readFilesAsync(surface: surface, requestId: requestId, completion: completion)
+    }
+
+    func writeFilesAsync(
+        surface: NvSurfaceToken,
+        requestId: UInt64,
+        paths: [String],
+        completion: @escaping @Sendable (Result<Void, DirectError>) -> Void
+    ) {
+        inner.writeFilesAsync(surface: surface, requestId: requestId, paths: paths, completion: completion)
+    }
 }

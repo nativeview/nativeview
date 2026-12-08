@@ -16,7 +16,7 @@ public struct OperationLogEntry: Identifiable, Equatable, Sendable {
     }
 }
 
-/// Testable SwiftUI controller driving the macOS filesystem showcase over `HybridFilesystemHost`
+/// Testable SwiftUI controller driving the Apple filesystem showcase (macOS & iOS) over `HybridFilesystemHost`
 /// and an isolated temporary `SandboxWorkspace`.
 @MainActor
 public final class FilesystemShowcaseController: ObservableObject {
@@ -112,6 +112,9 @@ public final class FilesystemShowcaseController: ObservableObject {
         activeHost = newMode == .appleHost ? appleHost : mockHost
         validationErrors = []
         lastError = nil
+        standardPaths = [:]
+        standardPathNotes = [:]
+        lastResolvedPath = nil
         recordSuccess("Switched backend to \(newMode.rawValue)")
         queryAllStandardPaths()
     }
@@ -131,9 +134,10 @@ public final class FilesystemShowcaseController: ObservableObject {
             return path
         } catch {
             let message = formatFilesystemError(error)
-            if case DirectError.status(ModStatus.unsupported.rawValue) = error {
-                standardPaths.removeValue(forKey: kind)
-                standardPathNotes[kind] = message
+            standardPaths.removeValue(forKey: kind)
+            standardPathNotes[kind] = message
+            if kind == selectedPathKind {
+                lastResolvedPath = nil
             }
             lastError = message
             recordFailure("standardPath(\(standardPathKindLabel(kind))) failed: \(message)")
@@ -161,10 +165,19 @@ public final class FilesystemShowcaseController: ObservableObject {
                 standardPathNotes[kind] = formatFilesystemError(
                     DirectError.status(ModStatus.unsupported.rawValue)
                 )
+                if kind == selectedPathKind {
+                    lastResolvedPath = nil
+                }
                 unsupportedCount += 1
             } catch {
+                let message = formatFilesystemError(error)
+                standardPaths.removeValue(forKey: kind)
+                standardPathNotes[kind] = message
+                if kind == selectedPathKind {
+                    lastResolvedPath = nil
+                }
                 if firstError == nil {
-                    firstError = "\(standardPathKindLabel(kind)): \(formatFilesystemError(error))"
+                    firstError = "\(standardPathKindLabel(kind)): \(message)"
                 }
             }
         }

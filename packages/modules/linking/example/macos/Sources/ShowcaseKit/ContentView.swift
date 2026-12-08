@@ -272,6 +272,8 @@ public struct LinkingShowcaseView: View {
                         Text(controller.initialUrl ?? "<none>")
                             .font(.caption.monospaced())
                             .foregroundStyle(.secondary)
+                            .lineLimit(4)
+                            .truncationMode(.middle)
                             .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
                     }
@@ -289,6 +291,8 @@ public struct LinkingShowcaseView: View {
                     Text(controller.initialUrl ?? "<none>")
                         .font(.caption.monospaced())
                         .foregroundStyle(.secondary)
+                        .lineLimit(4)
+                        .truncationMode(.middle)
                         .textSelection(.enabled)
                     Spacer()
                     Button("Simulate Launch URL") {
@@ -385,6 +389,8 @@ public struct LinkingShowcaseView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Last drained: \(controller.lastDrainedUrl ?? "<none>")")
                         .font(.caption.monospaced())
+                        .lineLimit(4)
+                        .truncationMode(.middle)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                     if !controller.drainedUrls.isEmpty {

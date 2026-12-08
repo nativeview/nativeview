@@ -17,6 +17,7 @@ BUILD_DIR=""
 IOS_MIN="16.0"
 EXTRA_PLIST=""
 ENTITLEMENTS=""
+ENTITLEMENTS_SET=0
 SKIP_CODEGEN="${NV_SKIP_CODEGEN:-0}"
 SOURCES=()
 INCLUDES=()
@@ -48,7 +49,16 @@ while [[ $# -gt 0 ]]; do
     --framework) need_val "$@"; FRAMEWORKS+=("$2"); shift 2 ;;
     --ios-min) need_val "$@"; IOS_MIN="$2"; shift 2 ;;
     --extra-plist) need_val "$@"; EXTRA_PLIST="$2"; shift 2 ;;
-    --entitlements) need_val "$@"; ENTITLEMENTS="$2"; shift 2 ;;
+    --entitlements)
+      need_val "$@"
+      if [[ -z "$2" ]]; then
+        echo "error: --entitlements requires a non-empty file path" >&2
+        exit 2
+      fi
+      ENTITLEMENTS="$2"
+      ENTITLEMENTS_SET=1
+      shift 2
+      ;;
     --skip-codegen) SKIP_CODEGEN=1; shift ;;
     -h|--help) usage ;;
     *) echo "error: unknown argument: $1" >&2; usage ;;
@@ -57,6 +67,20 @@ done
 
 if [[ -z "$PACKAGE_DIR" || -z "$SCHEME" || -z "$APP_NAME" || -z "$DISPLAY_NAME" || -z "$BUNDLE_ID" || -z "$BUILD_DIR" || "${#SOURCES[@]}" -eq 0 ]]; then
   usage
+fi
+
+if [[ "$ENTITLEMENTS_SET" == "1" ]]; then
+  if [[ ! -f "$ENTITLEMENTS" ]]; then
+    echo "error: entitlements file not found: $ENTITLEMENTS" >&2
+    exit 2
+  fi
+  ENTITLEMENTS_DIR="$(cd "$(dirname "$ENTITLEMENTS")" && pwd)"
+  ENTITLEMENTS="${ENTITLEMENTS_DIR}/$(basename "$ENTITLEMENTS")"
+  if ! plutil -lint -s "$ENTITLEMENTS"; then
+    echo "error: invalid entitlements plist: $ENTITLEMENTS" >&2
+    plutil -lint "$ENTITLEMENTS" >&2 || true
+    exit 2
+  fi
 fi
 
 SIM_ARCH="${NV_IOS_SIM_ARCH:-$(uname -m)}"
@@ -192,10 +216,6 @@ PLIST
 
 CODESIGN_FLAGS=(--force --sign -)
 if [[ -n "$ENTITLEMENTS" ]]; then
-  if [[ ! -f "$ENTITLEMENTS" ]]; then
-    echo "error: entitlements file not found: $ENTITLEMENTS" >&2
-    exit 2
-  fi
   CODESIGN_FLAGS+=(--entitlements "$ENTITLEMENTS")
 fi
 codesign "${CODESIGN_FLAGS[@]}" "$APP_BUNDLE"

@@ -14,6 +14,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../../cxx/cmake/NvRuntime.cmake")
 
 add_executable(linking_qt_showcase
   main.cpp
+  self_test.hpp
   ../../linux/core.c
   ../../linux/Core.cpp
 )
