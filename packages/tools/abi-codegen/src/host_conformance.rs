@@ -16,12 +16,26 @@ use nativeview_codec::ByteWriter;
 use nativeview_codegen::abi::jni_frame;
 use nativeview_codegen::{ConformanceCase, ConformanceCheck, HostConformanceVectors};
 use nativeview_engine::Viewport;
-use nativeview_host_conformance::{Check, FRAME_TOLERANCE, Host, PIXEL_TOLERANCE, SKIPS, WATCHED_EVENTS, cases};
+use nativeview_host_conformance::{
+    CaseVector, Check, FRAME_TOLERANCE, Host, PIXEL_TOLERANCE, SKIPS, Skip, WATCHED_EVENTS, cases,
+    pack_cases,
+};
 use nv_runtime::{AppFrame, RuntimeApp, RuntimeBuilder};
 
 pub(crate) fn host_conformance_vectors() -> Result<HostConformanceVectors, String> {
+    vectors_from_cases(cases(), SKIPS)
+}
+
+pub(crate) fn pack_conformance_vectors() -> Result<HostConformanceVectors, String> {
+    vectors_from_cases(pack_cases(), &[])
+}
+
+fn vectors_from_cases(
+    input_cases: Vec<CaseVector>,
+    skips: &[Skip],
+) -> Result<HostConformanceVectors, String> {
     let mut out_cases = Vec::new();
-    for c in cases() {
+    for c in input_cases {
         let (packed_jni_frames, checks) =
             pack_case_jni_frames(c.viewport.0, c.viewport.1, &c.frames, &c.checks)?;
         out_cases.push(ConformanceCase {
@@ -35,7 +49,7 @@ pub(crate) fn host_conformance_vectors() -> Result<HostConformanceVectors, Strin
     }
     Ok(HostConformanceVectors {
         cases: out_cases,
-        skips: SKIPS.iter().map(|s| (s.host.id(), s.case, s.reason)).collect(),
+        skips: skips.iter().map(|s| (s.host.id(), s.case, s.reason)).collect(),
         hosts: Host::ALL.iter().map(|h| h.id()).collect(),
         frame_tolerance: FRAME_TOLERANCE,
         pixel_tolerance: PIXEL_TOLERANCE,

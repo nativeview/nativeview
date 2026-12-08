@@ -178,6 +178,11 @@ pub fn abi_generated_files(
         nativeview_codegen::generate_host_conformance_files(&conformance_vectors)
             .map_err(|e| format!("host conformance codegen failed: {e}"))?,
     );
+    let pack_vectors = host_conformance::pack_conformance_vectors()?;
+    files.extend(
+        nativeview_codegen::generate_pack_conformance_files(&pack_vectors)
+            .map_err(|e| format!("pack conformance codegen failed: {e}"))?,
+    );
     let specs = discovered_specs(out_root)?;
     let module_layouts = discovered_module_layouts(out_root, &specs)?;
     files.extend(

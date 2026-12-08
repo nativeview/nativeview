@@ -124,6 +124,7 @@ pub use direct_specs::{
 pub use module_catalog::{CMAKE_CATALOG_PATH, ModuleCatalog, discover_module_catalog_in, generate_cmake_module_catalog};
 pub use abi::host_conformance::{
     ConformanceCase, ConformanceCheck, HostConformanceVectors, generate_host_conformance_files,
+    generate_pack_conformance_files,
 };
 pub use abi::top_layer_vectors::{PressVector, TopLayerVectors, generate_top_layer_vector_files};
 pub use targets::export_common::{

@@ -138,6 +138,7 @@ macro_rules! conformance_templates {
         #[derive(Template)]
         #[template(path = $path, escape = "none")]
         struct $name<'a> {
+            ident: &'a str,
             v: &'a HostConformanceVectors,
             cases: &'a [CaseView<'a>],
             kinds: &'a [(String, String)],
@@ -180,8 +181,15 @@ fn validate(v: &HostConformanceVectors) -> Result<(), CodegenError> {
     Ok(())
 }
 
-/// The C++ and Java runner files.
-pub fn generate_host_conformance_files(v: &HostConformanceVectors) -> Result<Vec<GeneratedFile>, CodegenError> {
+fn render_conformance_suite(
+    v: &HostConformanceVectors,
+    cxx_ns: &str,
+    cxx_path: String,
+    java_class: &str,
+    java_path: String,
+    js_export: &str,
+    js_path: String,
+) -> Result<Vec<GeneratedFile>, CodegenError> {
     validate(v)?;
     let cases: Vec<CaseView<'_>> = v
         .cases
@@ -208,20 +216,34 @@ pub fn generate_host_conformance_files(v: &HostConformanceVectors) -> Result<Vec
     let (cases, kinds, frame_tolerance) = (cases.as_slice(), kinds.as_slice(), F(v.frame_tolerance));
     const CAP: usize = 2 * 1024 * 1024;
     Ok(vec![
-        render_with_cap(
-            &CxxConformance { v, cases, kinds, frame_tolerance },
-            format!("{CXX}/tests/support/include/nv/host/testing/host_conformance.generated.hpp"),
-            CAP,
-        )?,
-        render_with_cap(
-            &JavaConformance { v, cases, kinds, frame_tolerance },
-            format!("{JAVA}/testFixtures/java/io/github/nativeview/host/generated/HostConformance.java"),
-            CAP,
-        )?,
-        render_with_cap(
-            &JsConformance { v, cases, kinds, frame_tolerance },
-            format!("{TS}/test/host_conformance.generated.mjs"),
-            CAP,
-        )?,
+        render_with_cap(&CxxConformance { ident: cxx_ns, v, cases, kinds, frame_tolerance }, cxx_path, CAP)?,
+        render_with_cap(&JavaConformance { ident: java_class, v, cases, kinds, frame_tolerance }, java_path, CAP)?,
+        render_with_cap(&JsConformance { ident: js_export, v, cases, kinds, frame_tolerance }, js_path, CAP)?,
     ])
+}
+
+/// The C++, Java, and JS core host conformance runner files.
+pub fn generate_host_conformance_files(v: &HostConformanceVectors) -> Result<Vec<GeneratedFile>, CodegenError> {
+    render_conformance_suite(
+        v,
+        "conformance",
+        format!("{CXX}/tests/support/include/nv/host/testing/host_conformance.generated.hpp"),
+        "HostConformance",
+        format!("{JAVA}/testFixtures/java/io/github/nativeview/host/generated/HostConformance.java"),
+        "HostConformance",
+        format!("{TS}/test/host_conformance.generated.mjs"),
+    )
+}
+
+/// The C++, Java, and JS opt-in pack-level module conformance runner files.
+pub fn generate_pack_conformance_files(v: &HostConformanceVectors) -> Result<Vec<GeneratedFile>, CodegenError> {
+    render_conformance_suite(
+        v,
+        "pack_conformance",
+        format!("{CXX}/tests/support/include/nv/host/testing/pack_conformance.generated.hpp"),
+        "PackConformance",
+        format!("{JAVA}/testFixtures/java/io/github/nativeview/host/generated/PackConformance.java"),
+        "PackConformance",
+        format!("{TS}/test/pack_conformance.generated.mjs"),
+    )
 }

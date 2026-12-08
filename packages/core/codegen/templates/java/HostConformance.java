@@ -15,8 +15,8 @@ import java.util.function.Function;
  * Host conformance cases, the probe a host implements once, and the runner loop: a host calls
  * {@link #run} with its id; skips are data ({@link #SKIPS}, with reasons), never host filters.
  */
-public final class HostConformance {
-    private HostConformance() {}
+public final class {{ ident }} {
+    private {{ ident }}() {}
 
     public static final float FRAME_TOLERANCE = {{ frame_tolerance.java() }};
     public static final int PIXEL_TOLERANCE = {{ v.pixel_tolerance }};

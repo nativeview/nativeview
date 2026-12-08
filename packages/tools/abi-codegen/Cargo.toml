@@ -19,7 +19,7 @@ nativeview-abi = { workspace = true }
 nativeview-codec = { workspace = true }
 nativeview-codegen = { workspace = true }
 nativeview-engine = { workspace = true }
-nativeview-host-conformance = { workspace = true }
+nativeview-host-conformance = { workspace = true, features = ["pack-probes"] }
 nativeview-layout = { workspace = true }
 nativeview-runtime = { path = "../../core/runtime", default-features = false }
 nativeview-store = { workspace = true }

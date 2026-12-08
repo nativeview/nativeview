@@ -184,7 +184,7 @@ async function runCheck(probe, c, k) {
   }
 }
 
-export const HostConformance = {
+export const {{ ident }} = {
   FRAME_TOLERANCE,
   PIXEL_TOLERANCE,
   SKIPS,

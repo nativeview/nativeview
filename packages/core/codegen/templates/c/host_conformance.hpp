@@ -18,7 +18,7 @@
 #include <string_view>
 #include <vector>
 
-namespace nv::host::conformance {
+namespace nv::host::{{ ident }} {
 
 inline constexpr float kFrameTolerance = {{ frame_tolerance.c() }};
 inline constexpr uint32_t kPixelTolerance = {{ v.pixel_tolerance }}u;
@@ -89,11 +89,15 @@ inline constexpr Case kCases[] = {
 {%- endfor %}
 };
 
+{% if v.skips.is_empty() -%}
+inline constexpr std::array<Skip, 0> kSkips{};
+{%- else -%}
 inline constexpr std::array<Skip, {{ v.skips.len() }}> kSkips{ {
 {%- for (host, case, reason) in v.skips %}
     {"{{ host }}", "{{ case }}", "{{ reason }}"},
 {%- endfor %}
 } };
+{%- endif %}
 
 inline constexpr std::string_view kHosts[] = { {%- for h in v.hosts %}"{{ h }}", {% endfor -%} };
 
@@ -288,4 +292,14 @@ inline Report run(std::string_view host, const std::function<std::unique_ptr<Pro
   return report;
 }
 
-}  // namespace nv::host::conformance
+/// Type bundle letting a host probe template over both `conformance` and `pack_conformance`.
+struct Suite {
+  using Probe = nv::host::{{ ident }}::Probe;
+  using Case = nv::host::{{ ident }}::Case;
+  using Rect = nv::host::{{ ident }}::Rect;
+  using Event = nv::host::{{ ident }}::Event;
+  using A11y = nv::host::{{ ident }}::A11y;
+  using Report = nv::host::{{ ident }}::Report;
+};
+
+}  // namespace nv::host::{{ ident }}
