@@ -1091,6 +1091,7 @@
           "windows": "cross-verified"
         },
         "example_platforms": [
+          "android",
           "web"
         ],
         "disposition": "keep-and-harden",

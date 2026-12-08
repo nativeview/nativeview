@@ -91,6 +91,7 @@ val testProjects = linkedMapOf(
     "nativeview-media-fit-android" to "packages/modules/media-fit/android",
     "nativeview-native-component-android" to "packages/modules/native-component/android",
     "nativeview-native-component-compose" to "packages/modules/native-component/compose",
+    "nativeview-native-component-example-android" to "packages/modules/native-component/example/android",
     "nativeview-notifications-android" to "packages/modules/notifications/android",
     "nativeview-notifications-example-android" to "packages/modules/notifications/example/android",
     "nativeview-notifications-flutter-android" to "packages/modules/notifications/flutter/android",

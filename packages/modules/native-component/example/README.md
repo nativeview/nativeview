@@ -38,4 +38,9 @@ CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node $(pwd)/scripts/wasm-browser-tes
 
 # Run the standalone Flutter showcase analyzer and widget tests
 (cd packages/modules/native-component/example/flutter && flutter pub get && flutter analyze && flutter test)
+
+# Run the standalone zero-AndroidX Android Views showcase Robolectric tests and debug APK build
+./scripts/test-android.sh --max-workers=2 --no-daemon \
+  :nativeview-native-component-example-android:testDebugUnitTest \
+  :nativeview-native-component-example-android:assembleDebug
 ```
