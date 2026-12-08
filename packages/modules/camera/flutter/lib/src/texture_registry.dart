@@ -94,6 +94,7 @@ final class FlutterCameraTextureRegistry extends ChangeNotifier {
   /// Registers or updates a local [CameraTextureEntry] directly and notifies listeners.
   void register(CameraTextureEntry entry) {
     if (_disposed) return;
+    _untrackedNativeSessions.remove(entry.sessionId);
     if (_entries[entry.sessionId] == entry) return;
     _entries[entry.sessionId] = entry;
     notifyListeners();
@@ -102,8 +103,8 @@ final class FlutterCameraTextureRegistry extends ChangeNotifier {
   /// Removes a local entry for [sessionId], invalidates any in-flight acquire, and notifies listeners.
   void unregister(int sessionId) {
     _activeSessions.remove(sessionId);
-    _untrackedNativeSessions.remove(sessionId);
     if (_disposed) {
+      _untrackedNativeSessions.remove(sessionId);
       _entries.remove(sessionId);
       return;
     }
@@ -111,6 +112,7 @@ final class FlutterCameraTextureRegistry extends ChangeNotifier {
       _acquireGen[sessionId] = (_acquireGen[sessionId] ?? 0) + 1;
     } else {
       _acquireGen.remove(sessionId);
+      _untrackedNativeSessions.remove(sessionId);
     }
     if (_entries.remove(sessionId) != null) {
       notifyListeners();
@@ -145,7 +147,7 @@ final class FlutterCameraTextureRegistry extends ChangeNotifier {
       }
       if (_disposed || _acquireGen[sessionId] != token) {
         shouldReleaseStale = _disposed || !_activeSessions.contains(sessionId);
-        if (!shouldReleaseStale) {
+        if (!shouldReleaseStale && !_entries.containsKey(sessionId)) {
           _untrackedNativeSessions.add(sessionId);
         }
         return null;
@@ -158,7 +160,6 @@ final class FlutterCameraTextureRegistry extends ChangeNotifier {
         orientationDeg: (result?['orientationDeg'] as int?) ?? 0,
         isMirrored: (result?['isMirrored'] as bool?) ?? isMirrored,
       );
-      _untrackedNativeSessions.remove(sessionId);
       register(entry);
       return entry;
     } catch (_) {
@@ -188,6 +189,7 @@ final class FlutterCameraTextureRegistry extends ChangeNotifier {
   /// Releases the native texture binding for [sessionId] and removes it from the registry.
   Future<void> releaseTexture(int sessionId) async {
     unregister(sessionId);
+    _untrackedNativeSessions.remove(sessionId);
     try {
       await _channel.invokeMethod<void>('releaseTexture', <String, Object?>{'sessionId': sessionId});
     } on MissingPluginException {
