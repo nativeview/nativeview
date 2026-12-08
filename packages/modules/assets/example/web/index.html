@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NativeView Assets Showcase</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 24px;
+      background: #020617;
+      color: #f8fafc;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    #app {
+      display: flex;
+      justify-content: center;
+    }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+  <script type="module">
+    import init, { start_assets_showcase } from "./pkg/nativeview_assets_showcase.js";
+    await init();
+    window.__nvAssetsShowcase = start_assets_showcase("app");
+  </script>
+</body>
+</html>
