@@ -69,6 +69,7 @@ ui = [
     "dep:nativeview-scroll-physics",
     "dep:nativeview-segmented-control",
     "dep:nativeview-select",
+    "dep:nativeview-share",
     "dep:nativeview-shortcuts",
     "dep:nativeview-slider",
     "dep:nativeview-stepper",
@@ -377,6 +378,7 @@ nativeview-segmented-control-web = { workspace = true, optional = true }
 nativeview-select = { workspace = true, optional = true }
 nativeview-select-skia = { workspace = true, optional = true }
 nativeview-select-web = { workspace = true, optional = true }
+nativeview-share = { workspace = true, optional = true }
 nativeview-shortcuts = { workspace = true, optional = true }
 nativeview-slider = { workspace = true, optional = true }
 nativeview-slider-skia = { workspace = true, optional = true }

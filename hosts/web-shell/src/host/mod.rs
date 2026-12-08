@@ -23,6 +23,8 @@ use nativeview_host_services::{CompletionSink, HostCallbackBridge, HostEvent, Ho
 mod tests;
 use nativeview_linking::LinkingService;
 use nativeview_linking_web::{WebLinking, web_linking_host_ops};
+use nativeview_share::ShareService;
+use nativeview_share_web::{web_share, web_share_host_ops};
 use nativeview_system_env::SystemEnvService;
 use nativeview_system_env_web::{WebSystemEnv, web_system_env_host_ops};
 use nativeview_video::VideoService;
@@ -78,6 +80,7 @@ impl WebHostServices {
         let webview = web_web_view();
         let video = web_video();
         let web_auth = web_web_auth();
+        let share = web_share();
         let (linking, haptics, desktop_menu) = (
             Arc::new(WebLinking::default()), Arc::new(WebHaptics::default()), Arc::new(WebDesktopMenu::new()),
         );
@@ -87,6 +90,7 @@ impl WebHostServices {
             Box::new(web_clipboard_host_ops(Arc::clone(&clipboard))),
             Box::new(web_system_env_host_ops(Arc::clone(&system_env))),
             Box::new(web_linking_host_ops(Arc::clone(&linking))),
+            Box::new(web_share_host_ops(Arc::clone(&share))),
             Box::new(box_haptics_host_ops(Arc::clone(&haptics))),
             Box::new(box_desktop_menu_host_ops(Arc::clone(&desktop_menu))),
             Box::new(web_web_view_host_ops(Arc::clone(&webview))),
@@ -106,6 +110,7 @@ impl WebHostServices {
             .set_value(ClipboardService::new(Arc::clone(&clipboard)))
             .set_value(SystemEnvService::new(Arc::clone(&system_env)))
             .set_value(LinkingService::new(linking))
+            .set::<ShareService>(Arc::new(ShareService::new(share)))
             .set::<HapticsService>(Arc::new(HapticsService::new(haptics)))
             .set::<DesktopMenuService>(Arc::new(DesktopMenuService::new(desktop_menu)))
             .set::<WebViewService>(Arc::new(WebViewService::new(Arc::clone(&webview))))

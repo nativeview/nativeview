@@ -29,6 +29,8 @@ web-host-services = [
     "dep:nativeview-hybrid-web",
     "dep:nativeview-linking",
     "dep:nativeview-linking-web",
+    "dep:nativeview-share",
+    "dep:nativeview-share-web",
     "dep:nativeview-video",
     "dep:nativeview-video-web",
     "dep:nativeview-web-auth",
@@ -168,6 +170,8 @@ nativeview-island = { workspace = true }
 nativeview-island-web = { workspace = true }
 nativeview-linking = { workspace = true, optional = true }
 nativeview-linking-web = { workspace = true, optional = true }
+nativeview-share = { workspace = true, optional = true }
+nativeview-share-web = { workspace = true, optional = true }
 nativeview-native-component = { workspace = true, optional = true }
 nativeview-native-component-web = { workspace = true, optional = true }
 nativeview-system-env-web = { workspace = true }

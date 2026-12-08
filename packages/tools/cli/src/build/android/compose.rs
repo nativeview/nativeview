@@ -104,6 +104,7 @@ pub(crate) fn render_compose_settings_gradle(
         ("packages/modules/segmented-control/compose", "nativeview-segmented-control-compose"),
         ("packages/modules/select/android", "nativeview-select-android"),
         ("packages/modules/select/compose", "nativeview-select-compose"),
+        ("packages/modules/share/android", "nativeview-share-android"),
         ("packages/modules/slider/android", "nativeview-slider-android"),
         ("packages/modules/slider/compose", "nativeview-slider-compose"),
         ("packages/modules/stepper/android", "nativeview-stepper-android"),

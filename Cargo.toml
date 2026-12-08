@@ -157,6 +157,8 @@ members = [
     "packages/modules/shader",
     "packages/modules/shader/skia",
     "packages/modules/shader/web",
+    "packages/modules/share",
+    "packages/modules/share/web",
     "packages/modules/shortcuts",
     "packages/modules/shortcuts/web",
     "packages/modules/slider",
@@ -379,6 +381,8 @@ nativeview-select-web = { version = "0.1.0-rc.1", path = "packages/modules/selec
 nativeview-shader = { version = "0.1.0-rc.1", path = "packages/modules/shader" }
 nativeview-shader-skia = { path = "packages/modules/shader/skia" }
 nativeview-shader-web = { path = "packages/modules/shader/web" }
+nativeview-share = { version = "0.1.0-rc.1", path = "packages/modules/share" }
+nativeview-share-web = { path = "packages/modules/share/web" }
 nativeview-shortcuts = { version = "0.1.0-rc.1", path = "packages/modules/shortcuts" }
 nativeview-shortcuts-web = { path = "packages/modules/shortcuts/web" }
 nativeview-slider = { version = "0.1.0-rc.1", path = "packages/modules/slider" }

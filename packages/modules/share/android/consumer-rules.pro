@@ -1,0 +1,3 @@
+-keep class io.github.nativeview.share.** { *; }
+-keep class io.github.nativeview.hybrid.ShareHybridSpec** { *; }
+-keep class io.github.nativeview.hybrid.HybridShareHost** { *; }

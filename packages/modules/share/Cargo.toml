@@ -1,0 +1,87 @@
+[package]
+name = "nativeview-share"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Standalone opt-in NV native OS share sheet capability module (NV_MOD_SHARE_SERVICE_ID = 0x001E)"
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "gui", "ui", "cross-platform"]
+categories = ["gui"]
+include = ["Cargo.toml", "README.md", "build.rs", "src/**", "tests/**", "benches/**", "apple/Sources/NativeViewShareAppleCore/**", "windows/core.c", "windows/core.h", "linux/core.c", "linux/include/**", "cxx/include/nv/share/validation.h"]
+
+[package.metadata.docs.rs]
+features = ["spec"]
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+default = ["spec"]
+spec = []
+# Opt-in native OS share cores (Apple NSSharingServicePicker / UIActivityViewController,
+# Linux XDG Desktop Portal / xdg-email / xdg-open, Windows Win32 IDataTransferManagerInterop)
+# and Rust FFI wrapper (`NativeShare`). Leave disabled on pure-spec clients and dynamically
+# loaded app dylibs so only the host process links the OS core.
+native = []
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-host-services = { workspace = true }
+nativeview-hybrid-macros = { workspace = true }
+
+[build-dependencies]
+nativeview-module-build = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "bench"
+harness = false
+
+[dev-dependencies]
+nativeview-share = { path = ".", features = ["native"] }
+nativeview-test-support = { workspace = true }
+
+[lints]
+workspace = true
+
+# `nv codegen abi` writes the Swift bindings of `src/spec.rs` into `apple/Sources/<swift_target>`.
+[package.metadata.nativeview]
+swift_target = "NativeViewShareApple"
+host_module = "share"
+java_package = "io.github.nativeview.share"
+
+[package.metadata.nativeview.direct_host]
+optional = true
+
+[package.metadata.nativeview.direct_host.apple]
+subdir = "share"
+guard_target = "nv_share_cxx"
+target = "nv::share_apple"
+raw_targets = ["nv_share_apple"]
+include = "<nv/share/apple/host.h>"
+members = "  nv::share::apple::AppleShareHost share_;\n  nv::hybrid::ShareHostRegistration share_reg_{share_};\n"
+register = "    rc = share_reg_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    share_reg_.unregister();\n"
+
+[package.metadata.nativeview.direct_host.linux]
+subdir = "share"
+guard_target = "nv_share_cxx"
+target = "nv::share_linux"
+raw_targets = ["nv_share_linux"]
+include = "<nv/share/linux/host.h>"
+members = "  nv::share::linux_host::LinuxShareHost share_;\n  nv::hybrid::ShareHostRegistration share_reg_{share_};\n"
+register = "    rc = share_reg_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    share_reg_.unregister();\n"
+
+[package.metadata.nativeview.direct_host.windows]
+subdir = "share"
+guard_target = "nv_share_cxx"
+target = "nv::share_win"
+raw_targets = ["nv_share_win"]
+include = "<nv/share/windows/host.h>"
+members = "  nv::share::windows::WindowsShareHost share_;\n  nv::hybrid::ShareHostRegistration share_reg_{share_};\n"
+register = "    rc = share_reg_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    share_reg_.unregister();\n"

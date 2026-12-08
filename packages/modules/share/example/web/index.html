@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>NativeView Share Showcase</title>
+    <style>
+      html {
+        margin: 0;
+        min-height: 100%;
+        background: #0b101b;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: #0b101b;
+        color: #e2e8f0;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      }
+      main {
+        max-width: 780px;
+        margin: 0 auto;
+        padding: 24px 16px;
+      }
+      header {
+        margin-bottom: 12px;
+        font-size: 13px;
+        color: #94a3b8;
+      }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        color: inherit;
+        font-weight: 600;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        Standalone <code>nativeview-share</code> Web showcase (<code>WebShare</code> Direct-FFI + browser Web Share API).
+      </header>
+      <div id="share-root">Loading WASM bundle...</div>
+    </main>
+    <script type="module">
+      import init, { mount_share_showcase } from "./pkg/nativeview_share_showcase.js";
+
+      async function boot() {
+        await init();
+        window.__nvShareHandle = mount_share_showcase("share-root");
+      }
+
+      boot().catch((err) => {
+        const el = document.getElementById("share-root");
+        if (el) el.textContent = `Failed to start Share showcase: ${String(err)}`;
+      });
+    </script>
+  </body>
+</html>

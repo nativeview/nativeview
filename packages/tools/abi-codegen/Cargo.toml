@@ -51,6 +51,7 @@ nativeview-secure-store = { workspace = true }
 nativeview-segmented-control = { workspace = true }
 nativeview-select = { workspace = true }
 nativeview-shader = { workspace = true }
+nativeview-share = { workspace = true }
 nativeview-slider = { workspace = true }
 nativeview-stepper = { workspace = true }
 nativeview-svg = { workspace = true }

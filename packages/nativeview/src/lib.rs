@@ -380,6 +380,9 @@ pub mod modules {
     /// Web DOM & SSR leaf adapter for `nv.select` (`SelectWebSystem`).
     #[cfg(feature = "web")]
     pub use nativeview_select_web as select_web;
+    /// Native OS share sheet capability module (`ShareService`, `SharePayload`, `ShareResult`).
+    #[cfg(feature = "ui")]
+    pub use nativeview_share as share;
     /// Platform-aware keyboard shortcut registration and chord matching module.
     #[cfg(feature = "ui")]
     pub use nativeview_shortcuts as shortcuts;

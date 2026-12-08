@@ -2869,6 +2869,7 @@ dependencies = [
  "nativeview-select-skia",
  "nativeview-select-web",
  "nativeview-server",
+ "nativeview-share",
  "nativeview-shortcuts",
  "nativeview-slider",
  "nativeview-slider-skia",
@@ -2957,6 +2958,7 @@ dependencies = [
  "nativeview-segmented-control",
  "nativeview-select",
  "nativeview-shader",
+ "nativeview-share",
  "nativeview-slider",
  "nativeview-stepper",
  "nativeview-store",
@@ -5372,6 +5374,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-share"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-host-services",
+ "nativeview-hybrid-macros",
+ "nativeview-module-build",
+ "nativeview-share",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-share-web"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-host-services",
+ "nativeview-hybrid-web",
+ "nativeview-share",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
 name = "nativeview-shortcuts"
 version = "0.1.0-rc.1"
 dependencies = [
@@ -5454,6 +5482,7 @@ dependencies = [
  "nativeview-select",
  "nativeview-select-skia",
  "nativeview-shader-skia",
+ "nativeview-share",
  "nativeview-slider",
  "nativeview-slider-skia",
  "nativeview-stepper",
@@ -6457,6 +6486,8 @@ dependencies = [
  "nativeview-select-web",
  "nativeview-shader",
  "nativeview-shader-web",
+ "nativeview-share",
+ "nativeview-share-web",
  "nativeview-shortcuts",
  "nativeview-shortcuts-web",
  "nativeview-slider-web",

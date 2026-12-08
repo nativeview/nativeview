@@ -75,6 +75,7 @@ nativeview-system-env = { workspace = true, features = ["native"] }
 nativeview-haptics = { workspace = true, features = ["native"] }
 nativeview-notifications = { workspace = true, features = ["native"] }
 nativeview-web-auth = { workspace = true, features = ["native"] }
+nativeview-share = { workspace = true, features = ["native"] }
 nativeview-desktop-menu = { workspace = true, features = ["native"] }
 nativeview-app-scene = { workspace = true, features = ["native"] }
 nativeview-camera = { workspace = true, features = ["native"] }

@@ -1,0 +1,2 @@
+extern module SharePolicy "../../../../cxx/include/module.modulemap"
+extern module ShareHybridAbi "../../../../cxx/include/module.modulemap"

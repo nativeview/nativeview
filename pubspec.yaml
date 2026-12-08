@@ -29,6 +29,7 @@ workspace:
   - packages/modules/secure-store/dart
   - packages/modules/segmented-control/dart
   - packages/modules/select/dart
+  - packages/modules/share/dart
   - packages/modules/slider/dart
   - packages/modules/stepper/dart
   - packages/modules/svg/dart
@@ -73,6 +74,7 @@ workspace:
   - packages/modules/notifications/flutter
   - packages/modules/shader/dart
   - packages/modules/shader/flutter
+  - packages/modules/share/flutter
   - packages/modules/storage/dart
   - packages/modules/video/dart
   - packages/modules/video/flutter

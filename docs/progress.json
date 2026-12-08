@@ -1275,6 +1275,31 @@
         ]
       },
       {
+        "id": "share",
+        "category": "os-service",
+        "level": "L2",
+        "direct_spec": true,
+        "interface_id": "0x001E",
+        "leaves": {
+          "android": "verified",
+          "apple": "verified",
+          "cxx": "verified",
+          "dart": "verified",
+          "flutter": "verified",
+          "linux": "cross-verified",
+          "web": "verified",
+          "windows": "cross-verified"
+        },
+        "example_platforms": [
+          "web"
+        ],
+        "disposition": "keep",
+        "summary": "Standalone Direct-FFI native OS share sheet capability (SLOT_SHARE, SHARE_POLICY) with zero-alloc payload/URL validation, deterministic MemoryShare, Apple NSSharingServicePicker (macOS) and UIActivityViewController (iOS with iPad popover anchoring), Swift 6 package (NativeViewShareApple), C++20 host adapters (Apple/Linux/Windows wired into macos-shell, ios-shell, gtk-shell, qt-shell, windows-shell, skia-shell, web-shell, and android-shell), Linux XDG Desktop Portal / xdg-email / xdg-open pure-C11 core, Windows Win32 IDataTransferManagerInterop + ShellExecuteW core, zero-AndroidX Android Intent.ACTION_SEND / ACTION_SEND_MULTIPLE chooser host, pure-Dart web-safe leaf, Flutter plugin, Web Share API leaf, and standalone Skia desktop + Web/WASM interactive showcase.",
+        "gaps": [
+          "Live bundled macOS/iOS app, live Linux portal desktop, live Windows desktop, and Android Emulator share-sheet QA remain for target-host verification."
+        ]
+      },
+      {
         "id": "shortcuts",
         "category": "input",
         "level": "L3",
@@ -1866,10 +1891,6 @@
     {
       "id": "sensors",
       "reason": "Deleted pure-L0 stub; re-introduce only with real CoreMotion/SensorManager backends."
-    },
-    {
-      "id": "share",
-      "reason": "Deleted pure-L0 stub; re-introduce only with real UIActivityViewController/Android ShareSheet/Web Share backends."
     }
   ],
   "ui_maturity": {

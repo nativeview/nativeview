@@ -1,0 +1,11 @@
+module SharePolicy [system] {
+  header "nv/share/nv_share_policy.generated.h"
+  header "nv/share/validation.h"
+  export *
+}
+
+module ShareHybridAbi [system] {
+  header "nv/share/ShareHybridAbi.generated.h"
+  header "nv/share/ShareHybridWire.generated.h"
+  export *
+}

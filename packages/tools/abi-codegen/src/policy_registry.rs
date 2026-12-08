@@ -29,6 +29,7 @@ pub const POLICIES: &[&Policy] = &[
     &nativeview_segmented_control::policy::SEGMENTED_CONTROL_POLICY,
     &nativeview_select::policy::SELECT_POLICY,
     &nativeview_shader::policy::SHADER_POLICY,
+    &nativeview_share::contract::SHARE_POLICY,
     &nativeview_slider::policy::SLIDER_POLICY,
     &nativeview_stepper::policy::STEPPER_POLICY,
     &nativeview_text_input::spans::TEXT_INPUT_SPANS_POLICY,
