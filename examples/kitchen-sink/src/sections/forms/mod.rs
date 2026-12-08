@@ -7,6 +7,7 @@ pub mod core_controls_card;
 pub mod extras;
 pub mod native_controls_card;
 mod native_controls_rows;
+mod native_controls_time_stepper;
 
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_reactive::LocalSignal;

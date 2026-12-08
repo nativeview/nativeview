@@ -16,6 +16,8 @@ export const NATIVE_IDS = [
   "ks-native-date-picker",
   "ks-native-segmented",
   "ks-native-color-picker",
+  "ks-native-time-picker",
+  "ks-native-stepper",
 ];
 
 export async function verifySegmentedAndColorInitialDom(cdp, evalJs, q) {
@@ -226,7 +228,7 @@ export async function verifyTabFocusSchemeAndMobile({
   capturePng,
   qaDir,
 }) {
-  // 5. Real CDP Tab traversal + non-vacuous :focus-visible outline check (all 8 interactive controls)
+  // 5. Real CDP Tab traversal + non-vacuous :focus-visible outline check (all 10 interactive controls)
   const INTERACTIVE_NATIVE_IDS = [
     "ks-native-button",
     "ks-native-switch",
@@ -236,14 +238,17 @@ export async function verifyTabFocusSchemeAndMobile({
     "ks-native-date-picker",
     "ks-native-segmented",
     "ks-native-color-picker",
+    "ks-native-time-picker",
+    "ks-native-stepper",
   ];
   await evalJs(cdp, `${q("ks-native-button")}.scrollIntoView({ block: 'center' }); ${q("ks-native-button")}.focus()`);
   await pressKey(cdp, { key: "Tab", ...KEYS.Tab, modifiers: 8 });
   const visitedFocus = new Map();
   let segOuterFocused = false;
   let segTabStops = 0;
+  let stepperOuterFocused = false;
 
-  for (let step = 0; step < 64 && visitedFocus.size < INTERACTIVE_NATIVE_IDS.length; step++) {
+  for (let step = 0; step < 120 && visitedFocus.size < INTERACTIVE_NATIVE_IDS.length; step++) {
     await key("Tab");
     const info = await evalJs(
       cdp,
@@ -253,12 +258,15 @@ export async function verifyTabFocusSchemeAndMobile({
         const directId = el.getAttribute("data-testid") || "";
         const segGroup = el.closest('[data-testid="ks-native-segmented"]');
         const isSegRadio = Boolean(segGroup && el.matches('button[role="radio"]'));
-        const id = isSegRadio ? "ks-native-segmented" : directId;
+        const stepperGroup = el.closest('[data-testid="ks-native-stepper"]');
+        const isStepperBtn = Boolean(stepperGroup && el.matches('button[data-nv-stepper-op]'));
+        const id = isSegRadio ? "ks-native-segmented" : (isStepperBtn ? "ks-native-stepper" : directId);
         const cs = getComputedStyle(el);
         return {
           id,
           isSegOuter: directId === "ks-native-segmented",
           isSegRadio,
+          isStepperOuter: directId === "ks-native-stepper",
           focused: document.activeElement === el,
           focusVisible: el.matches(":focus-visible"),
           outlineStyle: cs.outlineStyle,
@@ -269,6 +277,7 @@ export async function verifyTabFocusSchemeAndMobile({
     if (!info) continue;
     if (info.isSegOuter) segOuterFocused = true;
     if (info.isSegRadio) segTabStops += 1;
+    if (info.isStepperOuter) stepperOuterFocused = true;
     if (INTERACTIVE_NATIVE_IDS.includes(info.id) && !visitedFocus.has(info.id)) {
       visitedFocus.set(info.id, info);
     }
@@ -278,6 +287,9 @@ export async function verifyTabFocusSchemeAndMobile({
   }
   if (segTabStops !== 1) {
     throw new Error(`NativeSegmentedControl expected exactly 1 Tab stop inside radiogroup, got ${segTabStops}`);
+  }
+  if (stepperOuterFocused) {
+    throw new Error("NativeStepper outer group div received Tab focus (must focus inner dec/inc buttons)");
   }
   const missingFocus = INTERACTIVE_NATIVE_IDS.filter((id) => !visitedFocus.has(id));
   if (missingFocus.length > 0) {
@@ -289,7 +301,7 @@ export async function verifyTabFocusSchemeAndMobile({
   if (badFocus.length > 0) {
     throw new Error(`Native control :focus-visible outline defect: ${JSON.stringify(badFocus)}`);
   }
-  console.log("    PASS Real CDP Tab traversal & :focus-visible outlines verified across all 8 interactive native controls (single tab stop for SegmentedControl)");
+  console.log("    PASS Real CDP Tab traversal & :focus-visible outlines verified across all 10 interactive native controls");
 
   // 6. Dark/Light color-scheme parity + Mobile (390x844) overflow check & screenshots
   const SCHEME_IDS = [
@@ -301,6 +313,8 @@ export async function verifyTabFocusSchemeAndMobile({
     "ks-native-date-picker",
     "ks-native-segmented",
     "ks-native-color-picker",
+    "ks-native-time-picker",
+    "ks-native-stepper",
   ];
   const readContrastJs = `(() => {
     const schemes = ${JSON.stringify(SCHEME_IDS)}.map((id) => ({
@@ -357,7 +371,12 @@ export async function verifyTabFocusSchemeAndMobile({
           const r = el.getBoundingClientRect();
           return { id, left: r.left, top: r.top, right: r.right, bottom: r.bottom, w: r.width, h: r.height };
         });
-        const styledRects = ["ks-styled-segmented", "ks-styled-color-picker"].map((id) => {
+        const styledRects = [
+          "ks-styled-segmented",
+          "ks-styled-color-picker",
+          "ks-styled-time-controls",
+          "ks-styled-stepper-controls",
+        ].map((id) => {
           const el = document.querySelector('#app [data-testid="' + id + '"]');
           const r = el.getBoundingClientRect();
           return { id, left: r.left, top: r.top, right: r.right, bottom: r.bottom, w: r.width, h: r.height };

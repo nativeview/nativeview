@@ -1,4 +1,4 @@
-//! Web SSR semantic HTML and Skia per-control rasterization tests for all 9 native OS controls
+//! Web SSR semantic HTML and Skia per-control rasterization tests for all 11 native OS controls
 //! in Kitchen Sink's `NativeControlsCard`.
 
 use nativeview_abi::{ColorRgba, SurfaceId};
@@ -42,7 +42,7 @@ fn find_input_attrs<'a>(html: &'a str, test_id: &str) -> Option<&'a str> {
 }
 
 #[test]
-fn native_controls_web_ssr_emits_all_nine_semantic_html_elements() {
+fn native_controls_web_ssr_emits_all_eleven_semantic_html_elements() {
     let (app, _headless) = open_forms_headless(Viewport {
         width: 1280.0,
         height: 900.0,
@@ -174,6 +174,35 @@ fn native_controls_web_ssr_emits_all_nine_semantic_html_elements() {
     assert!(cp_tag.contains("value=\"#2563eb\""), "{cp_tag}");
     assert!(cp_tag.contains("data-nv-color-picker"), "{cp_tag}");
 
+    // 10. NativeTimePicker -> <input ... type="time" value="09:30" min="08:00" max="18:00" step="60" ...>
+    let tp_tag = find_input_attrs(&ssr.html, "ks-native-time-picker")
+        .expect("ks-native-time-picker <input>");
+    assert!(tp_tag.contains("type=\"time\""), "{tp_tag}");
+    assert!(
+        tp_tag.contains("value=\"09:30\" min=\"08:00\" max=\"18:00\" step=\"60\""),
+        "{tp_tag}"
+    );
+    assert!(tp_tag.contains("data-nv-time-picker=\"true\""), "{tp_tag}");
+
+    // 11. NativeStepper -> <div ... role="group" ... data-nv-stepper=""> with two inner <button>s
+    let st_el = extract_element(&ssr.html, "div", "ks-native-stepper")
+        .expect("ks-native-stepper element");
+    let (st_open, st_inner) = st_el.split_once('>').expect("stepper opening tag");
+    assert!(st_open.contains("role=\"group\""), "{st_open}");
+    assert!(st_open.contains("data-nv-stepper"), "{st_open}");
+    assert!(
+        !st_open.contains("tabindex="),
+        "outer stepper div must not carry tabindex: {st_open}"
+    );
+    assert!(
+        st_inner.contains("data-nv-stepper-op=\"dec\""),
+        "expected decrement button inside stepper: {st_inner}"
+    );
+    assert!(
+        st_inner.contains("data-nv-stepper-op=\"inc\""),
+        "expected increment button inside stepper: {st_inner}"
+    );
+
     // Style layer ordering invariant: @layer nv-base must precede @layer nv-s.
     let base_pos = ssr.style_css.find("@layer nv-base{").expect("@layer nv-base");
     let struct_pos = ssr.style_css.find("@layer nv-s{").expect("@layer nv-s");
@@ -182,10 +211,10 @@ fn native_controls_web_ssr_emits_all_nine_semantic_html_elements() {
 
 #[test]
 fn native_controls_skia_measure_hooks_and_per_control_rasterization() {
-    // Tall viewport so every card in `FormsSection` (including all 10 native control nodes inside
+    // Tall viewport so every card in `FormsSection` (including all 12 native control nodes inside
     // `NativeControlsCard`) lays out strictly within the rasterized pixel buffer without clipping.
     const VP_W: u32 = 1280;
-    const VP_H: u32 = 4200;
+    const VP_H: u32 = 4600;
     let vp = Viewport {
         width: VP_W as f32,
         height: VP_H as f32,
@@ -232,6 +261,8 @@ fn native_controls_skia_measure_hooks_and_per_control_rasterization() {
         "ks-native-date-picker",
         "ks-native-segmented",
         "ks-native-color-picker",
+        "ks-native-time-picker",
+        "ks-native-stepper",
     ] {
         let id = store.get_by_test_id(tid).expect("native control mounted");
         let rect = skia_with.layout_of(id).expect("expected Skia layout rect");

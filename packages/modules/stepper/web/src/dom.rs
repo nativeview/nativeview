@@ -31,23 +31,6 @@ pub(crate) fn patch_stepper_in_place(el: &web_sys::Element, state: CommittedStep
     {
         return false;
     }
-    // Preserve keyboard focus when a boundary disables the currently focused button by moving
-    // focus to the opposite still-enabled button before disabling it.
-    let active_el = el.owner_document().and_then(|d| d.active_element());
-    if let Some(active) = active_el.as_ref() {
-        let dec_focused = active.is_same_node(Some(dec_el.as_ref()));
-        let inc_focused = active.is_same_node(Some(inc_el.as_ref()));
-        if dec_focused && state.dec_disabled && !state.inc_disabled {
-            if let Some(inc_html) = inc_el.dyn_ref::<web_sys::HtmlElement>() {
-                let _ = inc_html.focus();
-            }
-        } else if inc_focused && state.inc_disabled && !state.dec_disabled
-            && let Some(dec_html) = dec_el.dyn_ref::<web_sys::HtmlElement>()
-        {
-            let _ = dec_html.focus();
-        }
-    }
-
     let sync_btn = |btn_el: &web_sys::Element, is_disabled: bool| {
         if is_disabled {
             let _ = btn_el.set_attribute("disabled", "");
@@ -68,8 +51,40 @@ pub(crate) fn patch_stepper_in_place(el: &web_sys::Element, state: CommittedStep
             }
         }
     };
-    sync_btn(&dec_el, state.dec_disabled);
-    sync_btn(&inc_el, state.inc_disabled);
+
+    // Enable any button transitioning to enabled BEFORE moving focus so direct `min -> max`
+    // (`End`) or `max -> min` (`Home`) jumps can focus the opposite button while enabled
+    // (calling `.focus()` on a still-disabled `<button>` is a browser no-op).
+    if !state.dec_disabled {
+        sync_btn(&dec_el, false);
+    }
+    if !state.inc_disabled {
+        sync_btn(&inc_el, false);
+    }
+
+    // Preserve keyboard focus when a boundary disables the currently focused button by moving
+    // focus to the opposite still-enabled button before disabling it.
+    let active_el = el.owner_document().and_then(|d| d.active_element());
+    if let Some(active) = active_el.as_ref() {
+        let dec_focused = active.is_same_node(Some(dec_el.as_ref()));
+        let inc_focused = active.is_same_node(Some(inc_el.as_ref()));
+        if dec_focused && state.dec_disabled && !state.inc_disabled {
+            if let Some(inc_html) = inc_el.dyn_ref::<web_sys::HtmlElement>() {
+                let _ = inc_html.focus();
+            }
+        } else if inc_focused && state.inc_disabled && !state.dec_disabled
+            && let Some(dec_html) = dec_el.dyn_ref::<web_sys::HtmlElement>()
+        {
+            let _ = dec_html.focus();
+        }
+    }
+
+    if state.dec_disabled {
+        sync_btn(&dec_el, true);
+    }
+    if state.inc_disabled {
+        sync_btn(&inc_el, true);
+    }
     true
 }
 

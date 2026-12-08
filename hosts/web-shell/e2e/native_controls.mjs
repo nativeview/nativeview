@@ -23,12 +23,17 @@ import {
   verifySegmentedAndColorInitialDom,
   verifyTabFocusSchemeAndMobile,
 } from "./native_controls_extra.mjs";
+import {
+  verifyTimeAndStepperForwardAndReverse,
+  verifyTimeAndStepperInitialDom,
+} from "./native_controls_time_stepper.mjs";
 
 const KEYS = {
   Tab: { code: "Tab", windowsVirtualKeyCode: 9 },
   Enter: { code: "Enter", windowsVirtualKeyCode: 13, text: "\r" },
   " ": { code: "Space", windowsVirtualKeyCode: 32, text: " " },
   ArrowLeft: { code: "ArrowLeft", windowsVirtualKeyCode: 37 },
+  ArrowUp: { code: "ArrowUp", windowsVirtualKeyCode: 38 },
   ArrowRight: { code: "ArrowRight", windowsVirtualKeyCode: 39 },
   ArrowDown: { code: "ArrowDown", windowsVirtualKeyCode: 40 },
   Home: { code: "Home", windowsVirtualKeyCode: 36 },
@@ -240,11 +245,12 @@ export async function runNativeControlsSuite({
     throw new Error(`NativeDatePicker initial DOM wrong: ${JSON.stringify(initialDom.dp)}`);
   }
   await verifySegmentedAndColorInitialDom(cdp, evalJs, q);
+  await verifyTimeAndStepperInitialDom(cdp, evalJs, q);
   assertNonCollapsedAndNonOverlapping(initialDom.rects, 16, 6, "NativeControlsCard desktop");
   if (initialDom.clipped.length > 0) {
     throw new Error(`Native controls clipped outside card: ${JSON.stringify(initialDom.clipped)}`);
   }
-  console.log("    PASS NativeControlsCard: all 9 real native HTML elements mounted, non-overlapping, unclipped");
+  console.log("    PASS NativeControlsCard: all 11 real native HTML elements mounted, non-overlapping, unclipped");
 
   // -------------------------------------------------------------------------
   // 2. Capture initial visual QA screenshots in Dark, Light, and Mobile
@@ -511,6 +517,16 @@ export async function runNativeControlsSuite({
   console.log("    PASS Reverse sync: first 6 interactive Styled controls updated Native DOM IDL properties + NativeProgress");
 
   await verifySegmentedAndColorForwardAndReverse({
+    cdp,
+    evalJs,
+    waitForCondition,
+    clickElement,
+    key,
+    q,
+    waitStatus,
+  });
+
+  await verifyTimeAndStepperForwardAndReverse({
     cdp,
     evalJs,
     waitForCondition,

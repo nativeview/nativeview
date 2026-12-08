@@ -204,13 +204,13 @@ fn kitchen_sink_skia_native_controls_live_interaction_and_qa_screenshots() {
     use nativeview_backend_skia::PixelBuffer;
 
     let app = nativeview_example_kitchen_sink_app::create_surface(SurfaceId::ROOT);
-    // Tall 1280x1800 viewport at 1.0 scale so the entire 9-row NativeControlsCard fits in one crisp frame.
+    // Tall 1280x2200 viewport at 1.0 scale so the entire 11-row NativeControlsCard fits in one crisp frame.
     let mut session = DesktopSession::new(
         RuntimeAppDesktopBridge::new(app),
         SurfaceId::ROOT,
         Viewport {
             width: 1280.0,
-            height: 1800.0,
+            height: 2200.0,
             scale_factor: 1.0,
         },
         ColorRgba::BLACK,
@@ -223,7 +223,7 @@ fn kitchen_sink_skia_native_controls_live_interaction_and_qa_screenshots() {
     // Navigate to Forms section.
     click_test_id(&mut session, "ks-nav-forms");
 
-    // Verify all 10 native control nodes (9 controls; progress has det + indet) have non-zero measured layout rects inside skia-shell.
+    // Verify all 12 native control nodes (11 controls; progress has det + indet) have non-zero measured layout rects inside skia-shell.
     let native_tids = [
         "ks-native-button",
         "ks-native-switch",
@@ -235,6 +235,8 @@ fn kitchen_sink_skia_native_controls_live_interaction_and_qa_screenshots() {
         "ks-native-date-picker",
         "ks-native-segmented",
         "ks-native-color-picker",
+        "ks-native-time-picker",
+        "ks-native-stepper",
     ];
     for tid in native_tids {
         let (id, r) = ensure_visible_in_viewport(&mut session, tid);
@@ -290,7 +292,7 @@ fn kitchen_sink_skia_native_controls_live_interaction_and_qa_screenshots() {
     };
     assert_eq!(
         status(&session),
-        "presses=0 switch=on checkbox=indeterminate slider=40 commits=0 progress=40% select=none date=2026-11-25 segment=day color=#2563eb color_commits=0"
+        "presses=0 switch=on checkbox=indeterminate slider=40 commits=0 progress=40% select=none date=2026-11-25 segment=day color=#2563eb color_commits=0 time=09:30 time_24h=0 stepper=3 stepper_commits=0"
     );
 
     // 1. Live click NativeButton
@@ -435,6 +437,92 @@ fn kitchen_sink_skia_native_controls_live_interaction_and_qa_screenshots() {
             .value(),
         nativeview_store::Rgba::rgb(0x10, 0xB9, 0x81),
         "reverse sync must update NativeColorPicker store row value to #10b981"
+    );
+
+    // 10. Live focus click + ArrowUp / PageUp + styled preset & 24h toggle on NativeTimePicker
+    click_test_id(&mut session, "ks-native-time-picker");
+    session
+        .handle_keyboard_input(&Key::Named(NamedKey::ArrowUp), None, none)
+        .expect("time picker ArrowUp");
+    assert!(
+        status(&session).contains("time=09:31 "),
+        "NativeTimePicker ArrowUp must step 09:30 -> 09:31: {}",
+        status(&session)
+    );
+    session
+        .handle_keyboard_input(&Key::Named(NamedKey::PageUp), None, none)
+        .expect("time picker PageUp");
+    assert!(
+        status(&session).contains("time=09:41 "),
+        "NativeTimePicker PageUp must step 09:31 -> 09:41: {}",
+        status(&session)
+    );
+    click_test_id(&mut session, "ks-styled-time-preset-1445");
+    assert!(
+        status(&session).contains("time=14:45 time_24h=0"),
+        "styled 14:45 preset must sync NativeTimePicker: {}",
+        status(&session)
+    );
+    click_test_id(&mut session, "ks-styled-time-24h-toggle");
+    assert!(
+        status(&session).contains("time=14:45 time_24h=1"),
+        "24h toggle must update NativeTimePicker row & status: {}",
+        status(&session)
+    );
+    let tp_id = session.store().find_by_test_id("ks-native-time-picker").unwrap();
+    let tp_row = session
+        .store()
+        .try_row::<nativeview_time_picker::TimePicker>(tp_id)
+        .unwrap();
+    assert_eq!(tp_row.value(), nativeview_time_picker::pack_time(14, 45, 0).unwrap());
+    assert!(tp_row.use_24h());
+
+    // 11. Live pointer click (+/- halves) + keyboard stepping + boundary clamp + wraps on NativeStepper
+    let (_, st_rect) = ensure_visible_in_viewport(&mut session, "ks-native-stepper");
+    let st_y = st_rect.y + st_rect.height * 0.5;
+    session
+        .handle_click_logical(st_rect.x + st_rect.width * 0.75, st_y)
+        .expect("stepper click +");
+    assert!(
+        status(&session).contains("stepper=4 stepper_commits=1"),
+        "clicking right half (+) of NativeStepper must increment 3 -> 4: {}",
+        status(&session)
+    );
+    session
+        .handle_click_logical(st_rect.x + st_rect.width * 0.25, st_y)
+        .expect("stepper click -");
+    assert!(
+        status(&session).contains("stepper=3 stepper_commits=2"),
+        "clicking left half (-) of NativeStepper must decrement 4 -> 3: {}",
+        status(&session)
+    );
+    session
+        .handle_keyboard_input(&Key::Named(NamedKey::End), None, none)
+        .expect("stepper End");
+    assert!(
+        status(&session).contains("stepper=10 "),
+        "End key on NativeStepper must jump to max=10: {}",
+        status(&session)
+    );
+    // Clamped at 10 when wraps=false.
+    session
+        .handle_click_logical(st_rect.x + st_rect.width * 0.75, st_y)
+        .expect("stepper click + at max");
+    assert!(
+        status(&session).contains("stepper=10 "),
+        "NativeStepper must clamp at max=10 when wraps=false: {}",
+        status(&session)
+    );
+    // Toggle wraps=true and click + to wrap 10 -> 0.
+    click_test_id(&mut session, "ks-styled-stepper-wraps-toggle");
+    let (_, st_rect) = ensure_visible_in_viewport(&mut session, "ks-native-stepper");
+    session
+        .handle_click_logical(st_rect.x + st_rect.width * 0.75, st_rect.y + st_rect.height * 0.5)
+        .expect("stepper wrap +");
+    assert!(
+        status(&session).contains("stepper=0 "),
+        "NativeStepper with wraps=true must wrap 10 -> 0: {}",
+        status(&session)
     );
 
     // Save interacted state PNG in light & dark mode too!

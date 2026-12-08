@@ -309,8 +309,9 @@ class TimePickerViewComponent final : public nv::apple::NativeViewComponent {
         probe.locale = locale_for_clock(use_24h);
         probe.dateValue = nsdate_from_seconds(45296);  // 12:34:56
         const CGSize sz = probe.fittingSize;
-        w = std::max(policy_w, static_cast<float>(std::ceil(sz.width)));
-        h = std::max(policy_h, static_cast<float>(std::ceil(sz.height)));
+        const float min_w = static_cast<float>(NV_TIME_PICKER_MIN_WIDTH_PX);
+        w = sz.width > 0.0 ? std::max(min_w, static_cast<float>(std::ceil(sz.width))) : policy_w;
+        h = sz.height > 0.0 ? static_cast<float>(std::ceil(sz.height)) : policy_h;
       }
       s_w[slot].store(w, std::memory_order_relaxed);
       s_h[slot].store(h, std::memory_order_relaxed);

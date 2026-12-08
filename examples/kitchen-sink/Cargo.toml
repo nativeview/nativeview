@@ -27,8 +27,10 @@ web = [
     "dep:nativeview-segmented-control-web",
     "dep:nativeview-select-web",
     "dep:nativeview-slider-web",
+    "dep:nativeview-stepper-web",
     "dep:nativeview-svg-web",
     "dep:nativeview-text-input-web",
+    "dep:nativeview-time-picker-web",
     "dep:nativeview-toggle-web",
     "dep:nativeview-web-html-web",
 ]
@@ -50,8 +52,10 @@ nativeview-progress-web = { workspace = true, optional = true }
 nativeview-segmented-control-web = { workspace = true, optional = true }
 nativeview-select-web = { workspace = true, optional = true }
 nativeview-slider-web = { workspace = true, optional = true }
+nativeview-stepper-web = { workspace = true, optional = true }
 nativeview-svg-web = { workspace = true, optional = true }
 nativeview-text-input-web = { workspace = true, optional = true }
+nativeview-time-picker-web = { workspace = true, optional = true }
 nativeview-toggle-web = { workspace = true, optional = true }
 nativeview-tv = { workspace = true, optional = true }
 nativeview-tv-web = { workspace = true, optional = true }
@@ -111,12 +115,18 @@ nativeview-select-web = { workspace = true }
 nativeview-slider = { workspace = true, features = ["layout"] }
 nativeview-slider-skia = { workspace = true }
 nativeview-slider-web = { workspace = true }
+nativeview-stepper = { workspace = true, features = ["layout"] }
+nativeview-stepper-skia = { workspace = true }
+nativeview-stepper-web = { workspace = true }
 nativeview-svg-skia = { workspace = true }
 nativeview-svg-web = { workspace = true }
 nativeview-test-support = { workspace = true }
 nativeview-text-input = { workspace = true }
 nativeview-text-input-skia = { workspace = true }
 nativeview-text-input-web = { workspace = true }
+nativeview-time-picker = { workspace = true, features = ["layout"] }
+nativeview-time-picker-skia = { workspace = true }
+nativeview-time-picker-web = { workspace = true }
 nativeview-toggle = { workspace = true, features = ["layout"] }
 nativeview-toggle-skia = { workspace = true }
 nativeview-toggle-web = { workspace = true }

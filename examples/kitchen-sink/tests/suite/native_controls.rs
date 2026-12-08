@@ -33,7 +33,7 @@ use nativeview_toggle::Toggle as ToggleTable;
 
 use crate::common::press_test_id;
 
-fn status_text(app: &nativeview_app::ReactiveRuntimeApp) -> String {
+pub(crate) fn status_text(app: &nativeview_app::ReactiveRuntimeApp) -> String {
     let store = app.surface().store();
     let id = store
         .get_by_test_id("ks-native-controls-status")
@@ -45,7 +45,7 @@ fn status_text(app: &nativeview_app::ReactiveRuntimeApp) -> String {
         .to_owned()
 }
 
-fn subtree_text(app: &nativeview_app::ReactiveRuntimeApp, test_id: &str) -> String {
+pub(crate) fn subtree_text(app: &nativeview_app::ReactiveRuntimeApp, test_id: &str) -> String {
     let store = app.surface().store();
     let root = store.get_by_test_id(test_id).expect("missing test_id");
     let mut out = String::new();
@@ -95,6 +95,8 @@ fn native_controls_headless_reactive_sync_across_all_nine_controls() {
         "ks-native-date-picker",
         "ks-native-segmented",
         "ks-native-color-picker",
+        "ks-native-time-picker",
+        "ks-native-stepper",
     ] {
         let store = app.surface().store();
         let id = store.get_by_test_id(tid).expect("expected native control");
@@ -107,7 +109,7 @@ fn native_controls_headless_reactive_sync_across_all_nine_controls() {
     // Initial state baseline.
     assert_eq!(
         status_text(&app),
-        "presses=0 switch=on checkbox=indeterminate slider=40 commits=0 progress=40% select=none date=2026-11-25 segment=day color=#2563eb color_commits=0"
+        "presses=0 switch=on checkbox=indeterminate slider=40 commits=0 progress=40% select=none date=2026-11-25 segment=day color=#2563eb color_commits=0 time=09:30 time_24h=0 stepper=3 stepper_commits=0"
     );
 
     // 1. Button: NativeButton press syncs styled Button; styled Button press syncs NativeButton.

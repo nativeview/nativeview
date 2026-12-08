@@ -146,14 +146,14 @@ void run_live_kitchen_sink_native_controls_qa(const char *dylib_path) {
   log_native_fitting_sizes();
 
   NSWindow *window = [[NSWindow alloc]
-      initWithContentRect:NSMakeRect(0, 0, 1280, 2100)
+      initWithContentRect:NSMakeRect(0, 0, 1280, 2500)
                 styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskResizable)
                   backing:NSBackingStoreBuffered
                     defer:NO];
   window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
 
   RCTNvMacComponentView *root =
-      [[RCTNvMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 1280, 2100)];
+      [[RCTNvMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 1280, 2500)];
   [root registerTablePlugin:nv::svg::apple::make_svg_paint_component()];
   [root registerTablePlugin:nv::image::apple::make_image_view_component()];
   [root registerTablePlugin:nv::text_input::apple::make_text_input_view_component()];
@@ -190,7 +190,7 @@ void run_live_kitchen_sink_native_controls_qa(const char *dylib_path) {
 
   [root layoutSubtreeIfNeeded];
 
-  // Locate all 9 real AppKit native controls mounted inside Kitchen Sink Forms -> NativeControlsCard.
+  // Locate all 11 real AppKit native controls mounted inside Kitchen Sink Forms -> NativeControlsCard.
   NSButton *pushBtn = nil;
   NSButton *checkbox = nil;
   for (NSButton *b in views_of_class(root, [NSButton class])) {
@@ -208,13 +208,20 @@ void run_live_kitchen_sink_native_controls_qa(const char *dylib_path) {
   NSArray<NSDatePicker *> *datePickers = views_of_class(root, [NSDatePicker class]);
   NSArray<NSSegmentedControl *> *segmentedControls = views_of_class(root, [NSSegmentedControl class]);
   NSArray<NSColorWell *> *colorWells = views_of_class(root, [NSColorWell class]);
+  NSArray<NSStepper *> *steppers = views_of_class(root, [NSStepper class]);
 
   NSSwitch *sw = switches.firstObject;
   NSSlider *slider = sliders.firstObject;
   NSPopUpButton *popUp = popUps.firstObject;
-  NSDatePicker *datePicker = datePickers.firstObject;
+  NSDatePicker *datePicker = nil;
+  NSDatePicker *timePicker = nil;
+  for (NSDatePicker *dp in datePickers) {
+    if ((dp.datePickerElements & NSDatePickerElementFlagYearMonthDay) != 0) datePicker = dp;
+    else if ((dp.datePickerElements & NSDatePickerElementFlagHourMinute) != 0) timePicker = dp;
+  }
   NSSegmentedControl *segmented = segmentedControls.firstObject;
   NSColorWell *colorWell = colorWells.firstObject;
+  NSStepper *stepper = steppers.firstObject;
   NSProgressIndicator *detProg = nil;
   NSProgressIndicator *indetProg = nil;
   for (NSProgressIndicator *p in progressBars) {
@@ -243,6 +250,8 @@ void run_live_kitchen_sink_native_controls_qa(const char *dylib_path) {
   log_view("NativeDatePicker", datePicker);
   log_view("NativeSegmentedControl", segmented);
   log_view("NativeColorPicker", colorWell);
+  log_view("NativeTimePicker", timePicker);
+  log_view("NativeStepper", stepper);
 
   CHECK(pushBtn != nil);
   CHECK(sw != nil);
@@ -254,6 +263,8 @@ void run_live_kitchen_sink_native_controls_qa(const char *dylib_path) {
   CHECK(datePicker != nil);
   CHECK(segmented != nil);
   CHECK(colorWell != nil);
+  CHECK(timePicker != nil);
+  CHECK(stepper != nil);
 
   // Verify every single one received a real non-zero layout frame!
   auto check_non_zero = [](const char *name, NSView *v) {
@@ -274,6 +285,8 @@ void run_live_kitchen_sink_native_controls_qa(const char *dylib_path) {
   check_non_zero("NativeDatePicker", datePicker);
   check_non_zero("NativeSegmentedControl", segmented);
   check_non_zero("NativeColorPicker", colorWell);
+  check_non_zero("NativeTimePicker", timePicker);
+  check_non_zero("NativeStepper", stepper);
 
   // Capture Dark Aqua PNG of the card + full view if NV_KS_QA_DIR is set.
   const char *qa_dir = std::getenv("NV_KS_QA_DIR");
@@ -319,9 +332,15 @@ void run_live_kitchen_sink_native_controls_qa(const char *dylib_path) {
   sw = views_of_class(root, [NSSwitch class]).firstObject;
   slider = views_of_class(root, [NSSlider class]).firstObject;
   popUp = views_of_class(root, [NSPopUpButton class]).firstObject;
-  datePicker = views_of_class(root, [NSDatePicker class]).firstObject;
+  datePicker = nil;
+  timePicker = nil;
+  for (NSDatePicker *dp in views_of_class(root, [NSDatePicker class])) {
+    if ((dp.datePickerElements & NSDatePickerElementFlagYearMonthDay) != 0) datePicker = dp;
+    else if ((dp.datePickerElements & NSDatePickerElementFlagHourMinute) != 0) timePicker = dp;
+  }
   segmented = views_of_class(root, [NSSegmentedControl class]).firstObject;
   colorWell = views_of_class(root, [NSColorWell class]).firstObject;
+  stepper = views_of_class(root, [NSStepper class]).firstObject;
   detProg = nil;
   for (NSProgressIndicator *p in views_of_class(root, [NSProgressIndicator class])) {
     if (!p.indeterminate) detProg = p;
@@ -424,6 +443,39 @@ void run_live_kitchen_sink_native_controls_qa(const char *dylib_path) {
   std::printf("After NativeColorPicker #10b981: %s\n", st.UTF8String);
   CHECK([st containsString:@"color=#10b981"]);
   CHECK([st containsString:@"color_commits=1"]);
+
+  // 10. NativeTimePicker action -> set 14:45 UTC (anchored to 2000-01-01 to stay inside minDate..maxDate)
+  NSDateComponents *tc = [[NSDateComponents alloc] init];
+  tc.calendar = utc;
+  tc.timeZone = utc.timeZone;
+  tc.era = 1;
+  tc.year = 2000;
+  tc.month = 1;
+  tc.day = 1;
+  tc.hour = 14;
+  tc.minute = 45;
+  tc.second = 0;
+  timePicker.dateValue = [utc dateFromComponents:tc];
+  [timePicker sendAction:timePicker.action to:timePicker.target];
+  pump_runloop(0.05);
+  st = find_status_text(root);
+  std::printf("After NativeTimePicker 14:45: %s\n", st.UTF8String);
+  CHECK([st containsString:@"time=14:45"]);
+
+  // 11. NativeStepper action -> virtual delta +1 (3 -> 4) then -1 (4 -> 3)
+  stepper.doubleValue = 1.0;
+  [stepper sendAction:stepper.action to:stepper.target];
+  pump_runloop(0.05);
+  st = find_status_text(root);
+  std::printf("After NativeStepper +1: %s\n", st.UTF8String);
+  CHECK([st containsString:@"stepper=4 stepper_commits=1"]);
+
+  stepper.doubleValue = -1.0;
+  [stepper sendAction:stepper.action to:stepper.target];
+  pump_runloop(0.05);
+  st = find_status_text(root);
+  std::printf("After NativeStepper -1: %s\n", st.UTF8String);
+  CHECK([st containsString:@"stepper=3 stepper_commits=2"]);
 
   if (qa_dir != nullptr && *qa_dir != '\0') {
     save_view_png(find_native_controls_card(root) ?: root,

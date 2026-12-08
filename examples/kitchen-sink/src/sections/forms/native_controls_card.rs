@@ -1,10 +1,9 @@
-//! Interactive side-by-side showcase comparing the 9 native OS control primitives
+//! Interactive side-by-side showcase comparing all 11 native OS control primitives
 //! (`NativeButton`, `NativeSwitch`, `NativeCheckbox`, `NativeSlider`, `NativeProgress`,
-//! `NativeSelect`, `NativeDatePicker`, `NativeSegmentedControl`, `NativeColorPicker`) against
-//! their cross-platform styled `nativeview-ui` counterparts (`Button`, `Switch`, `Checkbox`,
-//! `Slider`, composite styled progress bar, `Select`, `DatePicker`, styled segmented buttons,
-//! and styled swatch selector). Both columns bind to the same reactive signals so interacting
-//! with either side updates the other immediately.
+//! `NativeSelect`, `NativeDatePicker`, `NativeSegmentedControl`, `NativeColorPicker`,
+//! `NativeTimePicker`, `NativeStepper`) against their cross-platform styled `nativeview-ui`
+//! counterparts. Both columns bind to the same reactive signals so interacting with either side
+//! updates the other immediately.
 
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_i18n::CalendarDate;
@@ -22,6 +21,9 @@ use nativeview_view::{component, view, AnyView, AriaProps, Prop, View};
 
 use super::native_controls_rows::{
     format_color_hex, ColorPickerRow, ComparisonRow, SegmentedControlRow, INITIAL_PICKED_COLOR,
+};
+use super::native_controls_time_stepper::{
+    format_time_hm, StepperRow, TimePickerRow, INITIAL_STEPPER_VALUE, INITIAL_TIME,
 };
 use crate::i18n_copy::copy;
 use crate::sections::{title_text_style, ui_secondary_style, ui_text_style};
@@ -63,7 +65,7 @@ fn next_tri_state(current: CheckboxState) -> CheckboxState {
     }
 }
 
-/// Side-by-side card exercising all 9 native control modules alongside styled `nativeview-ui`
+/// Side-by-side card exercising all 11 native control modules alongside styled `nativeview-ui`
 /// controls via shared reactive signals.
 #[component]
 pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
@@ -78,6 +80,11 @@ pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
     let selected_range = LocalSignal::new("day".to_owned());
     let picked_color = LocalSignal::new(INITIAL_PICKED_COLOR);
     let color_commits = LocalSignal::new(0u32);
+    let picked_time = LocalSignal::new(Some(INITIAL_TIME));
+    let time_24h = LocalSignal::new(false);
+    let stepper_val = LocalSignal::new(INITIAL_STEPPER_VALUE);
+    let stepper_commits = LocalSignal::new(0u32);
+    let stepper_wraps = LocalSignal::new(false);
 
     let target_options = vec![
         ListOption::new("macos", "macOS (AppKit)"),
@@ -112,7 +119,7 @@ pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
                     style: title_text_style,
                 )
                 Badge(
-                    label: move || copy("9 Native Controls", pseudo.get()),
+                    label: move || copy("11 Native Controls", pseudo.get()),
                     variant: BadgeVariant::Accent,
                 )
             }
@@ -437,6 +444,17 @@ pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
             // 9. ColorPicker (native swatch + styled preset swatches & hex readout)
             ColorPickerRow(color: picked_color, commits: color_commits, pseudo: pseudo)
 
+            // 10. TimePicker (bounded 08:00..=18:00, 12h/24h toggle, live readout & presets)
+            TimePickerRow(time: picked_time, use_24h: time_24h, pseudo: pseudo)
+
+            // 11. Stepper (0..=10 step 1, live readout badge, boundary clamping & wraps toggle)
+            StepperRow(
+                value: stepper_val,
+                commits: stepper_commits,
+                wraps: stepper_wraps,
+                pseudo: pseudo,
+            )
+
             Separator()
 
             Text(
@@ -447,8 +465,9 @@ pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
                     let date = format_date_iso(picked_date.get());
                     let range = selected_range.get();
                     let hex = format_color_hex(picked_color.get());
+                    let time = format_time_hm(picked_time.get());
                     format!(
-                        "presses={} switch={} checkbox={} slider={} commits={} progress={}% select={} date={} segment={} color={} color_commits={}",
+                        "presses={} switch={} checkbox={} slider={} commits={} progress={}% select={} date={} segment={} color={} color_commits={} time={} time_24h={} stepper={} stepper_commits={}",
                         presses.get(),
                         if switch_on.get() { "on" } else { "off" },
                         checkbox_state_label(checkbox_state.get()),
@@ -460,6 +479,10 @@ pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
                         range,
                         hex,
                         color_commits.get(),
+                        time,
+                        if time_24h.get() { 1 } else { 0 },
+                        stepper_val.get().round() as i64,
+                        stepper_commits.get(),
                     )
                 },
                 test_id: "ks-native-controls-status",

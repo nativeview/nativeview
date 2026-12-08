@@ -5,6 +5,7 @@ mod dogfood;
 mod host;
 mod native_controls;
 mod native_controls_render;
+mod native_controls_time_stepper;
 #[cfg(not(target_arch = "wasm32"))]
 mod parity_yoga;
 mod showcase;

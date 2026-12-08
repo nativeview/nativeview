@@ -11,7 +11,7 @@ use nativeview_store::NvTable;
 use nativeview_tables::TestIdExt;
 
 /// Registers all Kitchen Sink Web table systems (HTML, accessibility, linking, media, text input,
-/// and all 9 native OS controls) on `web`.
+/// and all 11 native OS controls) on `web`.
 pub fn register_all_web_systems(web: &mut WebBackend) {
     let reg = web.table_registry_mut();
     #[cfg(feature = "web")]
@@ -30,6 +30,8 @@ pub fn register_all_web_systems(web: &mut WebBackend) {
         nativeview_progress_web::register(reg);
         nativeview_select_web::register(reg);
         nativeview_date_picker_web::register(reg);
+        nativeview_time_picker_web::register(reg);
+        nativeview_stepper_web::register(reg);
         nativeview_segmented_control_web::register(reg);
         nativeview_color_picker_web::register(reg);
         reg.register(nativeview_image_web::ImageWebSystem);
@@ -41,7 +43,7 @@ pub fn register_all_web_systems(web: &mut WebBackend) {
 }
 
 /// Registers the non-native-control Skia table systems plus all Kitchen Sink measure hooks
-/// (including the 9 native control measure hooks) so layout geometry matches
+/// (including the 11 native control measure hooks) so layout geometry matches
 /// [`register_all_skia_systems`] identically.
 pub fn register_base_skia_systems_and_measure_hooks(skia: &mut SkiaBackend) {
     skia.register_table_system(nativeview_image_skia::ImageSkiaSystem::new());
@@ -92,9 +94,17 @@ pub fn register_base_skia_systems_and_measure_hooks(skia: &mut SkiaBackend) {
         nativeview_color_picker::ColorPicker::slot(),
         Arc::new(nativeview_color_picker::ColorPickerMeasureHook),
     );
+    skia.register_measure_hook(
+        nativeview_time_picker::TimePicker::slot(),
+        Arc::new(nativeview_time_picker::TimePickerMeasureHook),
+    );
+    skia.register_measure_hook(
+        nativeview_stepper::Stepper::slot(),
+        Arc::new(nativeview_stepper::StepperMeasureHook),
+    );
 }
 
-/// Registers all Kitchen Sink Skia table systems (media, canvas, svg, text input, and all 9
+/// Registers all Kitchen Sink Skia table systems (media, canvas, svg, text input, and all 11
 /// native OS controls) plus all measure hooks on `skia`.
 pub fn register_all_skia_systems(skia: &mut SkiaBackend) {
     register_base_skia_systems_and_measure_hooks(skia);
@@ -105,6 +115,8 @@ pub fn register_all_skia_systems(skia: &mut SkiaBackend) {
     nativeview_progress_skia::register(skia.table_registry_mut());
     nativeview_select_skia::register(skia.table_registry_mut());
     nativeview_date_picker_skia::register(skia.table_registry_mut());
+    nativeview_time_picker_skia::register(skia.table_registry_mut());
+    nativeview_stepper_skia::register(skia.table_registry_mut());
     nativeview_segmented_control_skia::register(skia.table_registry_mut());
     nativeview_color_picker_skia::register(skia.table_registry_mut());
 }
