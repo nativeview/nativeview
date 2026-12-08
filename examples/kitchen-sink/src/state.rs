@@ -94,7 +94,7 @@ impl GallerySection {
     pub const fn keywords(self) -> &'static str {
         match self {
             Self::Overview => "overview primitives counter button iconbutton badge card separator row col stack scaledrow dynamic type text scale reflow hover active focus cursor",
-            Self::Forms => "inputs forms input autofill inputmode otp checkbox tristate switch radio radiogroup slider range rangeslider select typeahead tooltip formstate validation password undoredostack history notes",
+            Self::Forms => "inputs forms input autofill inputmode otp checkbox tristate switch radio radiogroup slider range rangeslider select typeahead tooltip formstate validation password undoredostack history notes native nativebutton nativeswitch nativecheckbox nativeslider nativeprogress nativeselect nativedatepicker progress",
             Self::Selection => "selection dates combobox multi tags datepicker daterangepicker calendar locale i18n icu plural currency number rtl",
             Self::Overlays => "overlays feedback dialog modal popover placement positioning dropdown menu tooltip toast bottomsheet detent peek half full desktop tray context",
             Self::Layout => "layout virtualization splitpane tabs tablist tabtrigger tabpanel virtuallist fenwick 1000 rows keyboardavoidingview drag drop draggable dropzone files",
@@ -107,7 +107,7 @@ impl GallerySection {
     pub const fn badge_count(self) -> &'static str {
         match self {
             Self::Overview => "8",
-            Self::Forms => "10",
+            Self::Forms => "17",
             Self::Selection => "4",
             Self::Overlays => "8",
             Self::Layout => "4",

@@ -15,12 +15,19 @@ name = "nativeview_example_kitchen_sink_app"
 web = [
     "dep:nativeview-accessibility-web",
     "dep:nativeview-backend-web",
+    "dep:nativeview-button-web",
     "dep:nativeview-camera-web",
     "dep:nativeview-canvas-web",
+    "dep:nativeview-checkbox-web",
+    "dep:nativeview-date-picker-web",
     "dep:nativeview-image-web",
     "dep:nativeview-linking-web",
+    "dep:nativeview-progress-web",
+    "dep:nativeview-select-web",
+    "dep:nativeview-slider-web",
     "dep:nativeview-svg-web",
     "dep:nativeview-text-input-web",
+    "dep:nativeview-toggle-web",
     "dep:nativeview-web-html-web",
 ]
 tv-web = ["web", "dep:nativeview-tv", "dep:nativeview-tv-web", "dep:wasm-bindgen", "dep:web-sys"]
@@ -28,13 +35,20 @@ tv-web = ["web", "dep:nativeview-tv", "dep:nativeview-tv-web", "dep:wasm-bindgen
 [dependencies]
 nativeview-accessibility-web = { workspace = true, optional = true }
 nativeview-backend-web = { workspace = true, optional = true }
+nativeview-button-web = { workspace = true, optional = true }
 nativeview-camera = { workspace = true }
 nativeview-camera-web = { workspace = true, optional = true }
 nativeview-canvas-web = { workspace = true, optional = true }
+nativeview-checkbox-web = { workspace = true, optional = true }
+nativeview-date-picker-web = { workspace = true, optional = true }
 nativeview-image-web = { workspace = true, optional = true }
 nativeview-linking-web = { workspace = true, optional = true }
+nativeview-progress-web = { workspace = true, optional = true }
+nativeview-select-web = { workspace = true, optional = true }
+nativeview-slider-web = { workspace = true, optional = true }
 nativeview-svg-web = { workspace = true, optional = true }
 nativeview-text-input-web = { workspace = true, optional = true }
+nativeview-toggle-web = { workspace = true, optional = true }
 nativeview-tv = { workspace = true, optional = true }
 nativeview-tv-web = { workspace = true, optional = true }
 nativeview-web-html-web = { workspace = true, optional = true }
@@ -63,17 +77,38 @@ nativeview-accessibility-web = { workspace = true }
 nativeview-backend-headless = { workspace = true }
 nativeview-backend-skia = { workspace = true }
 nativeview-backend-web = { workspace = true }
+nativeview-button = { workspace = true, features = ["layout"] }
+nativeview-button-skia = { workspace = true }
+nativeview-button-web = { workspace = true }
 nativeview-canvas-skia = { workspace = true }
 nativeview-canvas-web = { workspace = true }
+nativeview-checkbox = { workspace = true, features = ["layout"] }
+nativeview-checkbox-skia = { workspace = true }
+nativeview-checkbox-web = { workspace = true }
+nativeview-date-picker = { workspace = true, features = ["layout"] }
+nativeview-date-picker-skia = { workspace = true }
+nativeview-date-picker-web = { workspace = true }
 nativeview-image-skia = { workspace = true }
 nativeview-image-web = { workspace = true }
 nativeview-linking-web = { workspace = true }
+nativeview-progress = { workspace = true, features = ["layout"] }
+nativeview-progress-skia = { workspace = true }
+nativeview-progress-web = { workspace = true }
+nativeview-select = { workspace = true, features = ["layout"] }
+nativeview-select-skia = { workspace = true }
+nativeview-select-web = { workspace = true }
+nativeview-slider = { workspace = true, features = ["layout"] }
+nativeview-slider-skia = { workspace = true }
+nativeview-slider-web = { workspace = true }
 nativeview-svg-skia = { workspace = true }
 nativeview-svg-web = { workspace = true }
 nativeview-test-support = { workspace = true }
 nativeview-text-input = { workspace = true }
 nativeview-text-input-skia = { workspace = true }
 nativeview-text-input-web = { workspace = true }
+nativeview-toggle = { workspace = true, features = ["layout"] }
+nativeview-toggle-skia = { workspace = true }
+nativeview-toggle-web = { workspace = true }
 nativeview-web-html-web = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
