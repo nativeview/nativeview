@@ -44,4 +44,8 @@ static inline size_t nv_app_scene_max_initial_props_bytes(void) {
   return (size_t)NV_MAX_INITIAL_PROPS_BYTES;
 }
 
+static inline uint32_t nv_app_scene_valid_window_flags_mask(void) {
+  return (uint32_t)NV_VALID_WINDOW_FLAGS_MASK;
+}
+
 #endif /* NV_APP_SCENE_POLICY_H */

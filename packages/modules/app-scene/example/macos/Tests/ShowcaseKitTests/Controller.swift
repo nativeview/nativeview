@@ -1,3 +1,4 @@
+import AppKit
 import AppSceneHybridAbi
 import Combine
 import Foundation
@@ -64,23 +65,23 @@ final class AppSceneShowcaseTests: XCTestCase {
 
         // Presence transitions drive real NSApplication.activationPolicy.
         controller.setPresence(.adaptive)
-        XCTAssertEqual(controller.host.activationPolicyForTesting(), 1) // Accessory with 0 promoting windows
+        XCTAssertEqual(controller.activationPolicyForTesting(), 1) // Accessory with 0 promoting windows
         waitForEvents(on: controller, description: "presenceChanged(.adaptive)") { entries in
             entries.contains { $0.event == .presenceChanged(.adaptive) }
         }
 
         controller.setPresence(.accessory)
-        XCTAssertEqual(controller.host.activationPolicyForTesting(), 1)
+        XCTAssertEqual(controller.activationPolicyForTesting(), 1)
         controller.setPresence(.standard)
-        XCTAssertEqual(controller.host.activationPolicyForTesting(), 0) // Regular
+        XCTAssertEqual(controller.activationPolicyForTesting(), 0) // Regular
 
         // Dock badge set and clear through live NvAppSceneAppleHost.
         controller.applyBadge("7")
-        XCTAssertEqual(controller.host.badgeLabelForTesting(), "7")
+        XCTAssertEqual(controller.badgeLabelForTesting(), "7")
         XCTAssertEqual(controller.activeBadge, "7")
 
         controller.applyBadge(nil)
-        XCTAssertNil(controller.host.badgeLabelForTesting())
+        XCTAssertNil(controller.badgeLabelForTesting())
         XCTAssertNil(controller.activeBadge)
     }
 
@@ -202,7 +203,7 @@ final class AppSceneShowcaseTests: XCTestCase {
         controller.applyBadge("5")
         XCTAssertTrue(controller.runAllValidationProbes())
         XCTAssertNil(controller.lastError)
-        XCTAssertEqual(controller.host.badgeLabelForTesting(), "5")
+        XCTAssertEqual(controller.badgeLabelForTesting(), "5")
         XCTAssertTrue(controller.surfaces.isEmpty)
 
         // Wire event round-trip checks for all 5 generated event structs.
@@ -245,5 +246,125 @@ final class AppSceneShowcaseTests: XCTestCase {
             AppSceneEventDecoder.decode(eventId: AppSceneDirectConstants.event_presenceChanged, payload: w5.bytes),
             .presenceChanged(.adaptive)
         )
+
+        // P2-6: corrupt/truncated payloads and trailing bytes produce .decodeError (not .unknown).
+        let truncated = AppSceneEventDecoder.decode(
+            eventId: AppSceneDirectConstants.event_surfaceLifecycle,
+            payload: [0x01]
+        )
+        if case let .decodeError(eventId, detail) = truncated {
+            XCTAssertEqual(eventId, AppSceneDirectConstants.event_surfaceLifecycle)
+            XCTAssertFalse(detail.isEmpty)
+        } else {
+            XCTFail("Expected .decodeError for truncated payload, got \(truncated)")
+        }
+
+        let trailing = AppSceneEventDecoder.decode(
+            eventId: AppSceneDirectConstants.event_presenceChanged,
+            payload: w5.bytes + [0xFF]
+        )
+        if case let .decodeError(eventId, detail) = trailing {
+            XCTAssertEqual(eventId, AppSceneDirectConstants.event_presenceChanged)
+            XCTAssertFalse(detail.isEmpty)
+        } else {
+            XCTFail("Expected .decodeError for trailing bytes, got \(trailing)")
+        }
+
+        // Unknown eventId still decodes as .unknown.
+        XCTAssertEqual(
+            AppSceneEventDecoder.decode(eventId: 0xDEAD_BEEF, payload: []),
+            .unknown(eventId: 0xDEAD_BEEF)
+        )
+    }
+
+    func testRealAppKitSurfaceRealizationUpdatesReanchorAndTeardown() throws {
+        let controller = AppSceneShowcaseController()
+        defer { controller.shutdown() }
+
+        // 1. Secondary -> real NSWindow (not NSPanel), title & bounds updates, hibernate & restore.
+        let sid = try XCTUnwrap(controller.openSecondary())
+        let secWin = try XCTUnwrap(controller.realizer.window(for: sid))
+        XCTAssertEqual(controller.realizer.surfaceKind(for: sid), .window)
+        XCTAssertFalse(secWin is NSPanel)
+        XCTAssertEqual(secWin.title, "AppScene Settings")
+        XCTAssertTrue(controller.realizer.isSurfaceVisible(sid))
+
+        controller.updateTitle(surfaceId: sid, title: "Live AppKit Settings")
+        XCTAssertEqual(secWin.title, "Live AppKit Settings")
+
+        let resized = ScreenRect(x: 160, y: 140, width: 540, height: 380)
+        controller.updateBounds(surfaceId: sid, bounds: resized)
+        XCTAssertEqual(secWin.frame.width, 540, accuracy: 2.0)
+        XCTAssertEqual(secWin.frame.height, 380, accuracy: 2.0)
+
+        controller.setSurfaceState(surfaceId: sid, state: .hibernated)
+        XCTAssertFalse(controller.realizer.isSurfaceVisible(sid))
+        XCTAssertTrue(controller.realizer.window(for: sid) === secWin)
+
+        // Singleton restore preserves the existing AppKit window and updated title.
+        let restoredId = controller.openSecondary()
+        XCTAssertEqual(restoredId, sid)
+        XCTAssertTrue(controller.realizer.window(for: sid) === secWin)
+        XCTAssertEqual(secWin.title, "Live AppKit Settings")
+        XCTAssertEqual(controller.surfaces.first(where: { $0.id == sid })?.title, "Live AppKit Settings")
+        XCTAssertTrue(controller.realizer.isSurfaceVisible(sid))
+
+        // 2. FloatingPanel -> real vibrant floating NSPanel.
+        let hudId = try XCTUnwrap(controller.openFloatingPanel())
+        let hudPanel = try XCTUnwrap(controller.realizer.window(for: hudId) as? NSPanel)
+        XCTAssertEqual(controller.realizer.surfaceKind(for: hudId), .floatingPanel)
+        XCTAssertEqual(hudPanel.level, .floating)
+        XCTAssertTrue(hudPanel.contentView is NSVisualEffectView)
+
+        // 3. AnchoredFlyout -> real borderless vibrant NSPanel + reanchor moves frame.
+        let fid = try XCTUnwrap(controller.toggleFlyout())
+        let flyoutPanel = try XCTUnwrap(controller.realizer.window(for: fid) as? NSPanel)
+        XCTAssertEqual(controller.realizer.surfaceKind(for: fid), .flyoutPanel)
+        XCTAssertEqual(flyoutPanel.level, .popUpMenu)
+        XCTAssertTrue(flyoutPanel.contentView is NSVisualEffectView)
+        let originBefore = flyoutPanel.frame.origin
+        controller.reanchorFlyout()
+        XCTAssertNotEqual(flyoutPanel.frame.origin.x, originBefore.x)
+
+        // 4. Sheet -> real NSPanel (attached via beginSheet if parent is visible, or modal panel fallback).
+        let sheetId = try XCTUnwrap(controller.openSheet())
+        let sheetPanel = try XCTUnwrap(controller.realizer.window(for: sheetId) as? NSPanel)
+        XCTAssertEqual(controller.realizer.surfaceKind(for: sheetId), .sheet)
+        XCTAssertEqual(sheetPanel.title, "Modal Sheet")
+
+        // 5. Shutdown tears down every realized AppKit surface and resets badge/presence.
+        controller.applyBadge("9")
+        controller.setPresence(.accessory)
+        controller.shutdown()
+        XCTAssertTrue(controller.realizer.realizedSurfaceIds.isEmpty)
+        XCTAssertNil(controller.realizer.window(for: sid))
+        XCTAssertNil(controller.realizer.window(for: hudId))
+        XCTAssertNil(controller.realizer.window(for: fid))
+        XCTAssertNil(controller.realizer.window(for: sheetId))
+        XCTAssertNil(controller.badgeLabelForTesting())
+        XCTAssertEqual(controller.activationPolicyForTesting(), 0)
+    }
+
+    func testToggleSurfaceTargetsSingletonNotNonSingletonWithSameKey() throws {
+        let controller = AppSceneShowcaseController()
+        defer { controller.shutdown() }
+
+        // Open a non-singleton surface with key "settings" first, then toggle the singleton "settings".
+        let nonSingletonId = try XCTUnwrap(
+            controller.openSurface(ShowcasePresets.secondarySpec(key: "settings", title: "Instance 1", singleton: false))
+        )
+        let singletonId = try XCTUnwrap(
+            controller.toggleSurface(ShowcasePresets.secondarySpec(key: "settings", title: "Singleton", singleton: true))
+        )
+        XCTAssertNotEqual(nonSingletonId, singletonId)
+        XCTAssertEqual(controller.surfaces.count, 2)
+
+        // Toggling OFF must close ONLY the singleton entry, leaving the non-singleton instance intact.
+        let toggledOff = controller.toggleSurface(ShowcasePresets.secondarySpec(key: "settings", title: "Singleton", singleton: true))
+        XCTAssertNil(toggledOff)
+        XCTAssertTrue(controller.surfaces.contains(where: { $0.id == nonSingletonId }))
+        XCTAssertFalse(controller.surfaces.contains(where: { $0.id == singletonId }))
+        XCTAssertNotNil(controller.realizer.window(for: nonSingletonId))
+        XCTAssertNil(controller.realizer.window(for: singletonId))
     }
 }

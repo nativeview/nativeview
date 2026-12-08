@@ -102,4 +102,212 @@ final class NativeViewAppSceneAppleTests: XCTestCase {
         )))
         XCTAssertThrowsError(try host.setAppBadge(surface: zero, label: "bad\0badge"))
     }
+
+    func testValidationEdgeCasesAndCloseRequestDedup() throws {
+        let captured = CapturedAppSceneEvents()
+        let sink = NvDirectEventSink(
+            sink_ctx: Unmanaged.passUnretained(captured).toOpaque(),
+            emit_fn: testAppSceneEmitFn
+        )
+        let host = NvAppSceneAppleHost(eventSink: sink)
+        defer { host.shutdown() }
+        let zero = NvSurfaceToken(surface_id: 0, reload_gen: 0)
+
+        func expectInvalidArg(_ body: () throws -> Void, file: StaticString = #filePath, line: UInt = #line) {
+            do {
+                try body()
+                XCTFail("Expected DirectError.status(INVALID_ARG)", file: file, line: line)
+            } catch let DirectError.status(code) {
+                XCTAssertEqual(code, ModStatus.invalidArg.rawValue, file: file, line: line)
+            } catch {
+                XCTFail("Unexpected error: \(error)", file: file, line: line)
+            }
+        }
+
+        // initialProps > cap
+        let maxProps = Int(nv_app_scene_max_initial_props_bytes())
+        expectInvalidArg {
+            _ = try host.openSurface(
+                surface: zero,
+                spec: SurfaceOpenSpec(
+                    surfaceKey: "oversized-props",
+                    role: .secondary,
+                    initialProps: [UInt8](repeating: 0x41, count: maxProps + 1),
+                    initialBounds: ScreenRect(x: 0, y: 0, width: 200, height: 200)
+                )
+            )
+        }
+
+        // Sub-epsilon bounds rejected (matching Rust validate.rs `>= f32::EPSILON`)
+        let subEpsilon = Float.ulpOfOne * 0.5
+        expectInvalidArg {
+            _ = try host.openSurface(
+                surface: zero,
+                spec: SurfaceOpenSpec(
+                    surfaceKey: "sub-eps-w",
+                    role: .secondary,
+                    initialBounds: ScreenRect(x: 0, y: 0, width: subEpsilon, height: 100)
+                )
+            )
+        }
+        expectInvalidArg {
+            _ = try host.openSurface(
+                surface: zero,
+                spec: SurfaceOpenSpec(
+                    surfaceKey: "sub-eps-h",
+                    role: .secondary,
+                    initialBounds: ScreenRect(x: 0, y: 0, width: 100, height: subEpsilon)
+                )
+            )
+        }
+
+        // Embedded NUL byte in title (including adjacent to combining scalar) rejected via UTF-8 byte scan
+        expectInvalidArg {
+            _ = try host.openSurface(
+                surface: zero,
+                spec: SurfaceOpenSpec(
+                    surfaceKey: "nul-title",
+                    role: .secondary,
+                    title: "e\u{0301}\0tail",
+                    initialBounds: ScreenRect(x: 0, y: 0, width: 200, height: 200)
+                )
+            )
+        }
+
+        // Unknown WindowFlags bits rejected via generated VALID_WINDOW_FLAGS_MASK
+        expectInvalidArg {
+            _ = try host.openSurface(
+                surface: zero,
+                spec: SurfaceOpenSpec(
+                    surfaceKey: "bad-flags",
+                    role: .secondary,
+                    initialBounds: ScreenRect(x: 0, y: 0, width: 200, height: 200),
+                    flags: nv_app_scene_valid_window_flags_mask() + 1
+                )
+            )
+        }
+
+        // StatusItem anchor with anchorId == 0
+        expectInvalidArg {
+            _ = try host.openSurface(
+                surface: zero,
+                spec: SurfaceOpenSpec(
+                    surfaceKey: "flyout-status-zero",
+                    role: .anchoredFlyout,
+                    initialBounds: ScreenRect(x: 0, y: 0, width: 200, height: 200),
+                    anchorKind: .statusItem,
+                    anchorId: 0
+                )
+            )
+        }
+
+        // SurfaceRect anchor missing anchorRect (and parentSurfaceId == 0)
+        expectInvalidArg {
+            _ = try host.openSurface(
+                surface: zero,
+                spec: SurfaceOpenSpec(
+                    surfaceKey: "flyout-surf-missing-rect",
+                    role: .anchoredFlyout,
+                    initialBounds: ScreenRect(x: 0, y: 0, width: 200, height: 200),
+                    parentSurfaceId: 1,
+                    anchorKind: .surfaceRect,
+                    anchorRect: nil
+                )
+            )
+        }
+        expectInvalidArg {
+            _ = try host.openSurface(
+                surface: zero,
+                spec: SurfaceOpenSpec(
+                    surfaceKey: "flyout-surf-zero-parent",
+                    role: .anchoredFlyout,
+                    initialBounds: ScreenRect(x: 0, y: 0, width: 200, height: 200),
+                    parentSurfaceId: 0,
+                    anchorKind: .surfaceRect,
+                    anchorRect: ScreenRect(x: 10, y: 10, width: 20, height: 20)
+                )
+            )
+        }
+
+        // ScreenRect anchor missing anchorRect
+        expectInvalidArg {
+            _ = try host.openSurface(
+                surface: zero,
+                spec: SurfaceOpenSpec(
+                    surfaceKey: "flyout-screen-missing-rect",
+                    role: .anchoredFlyout,
+                    initialBounds: ScreenRect(x: 0, y: 0, width: 200, height: 200),
+                    anchorKind: .screenRect,
+                    anchorRect: nil
+                )
+            )
+        }
+
+        // Open a real surface and validate setSurfaceBounds & reanchorFlyout invalid cases
+        let sid = try host.openSurface(
+            surface: zero,
+            spec: SurfaceOpenSpec(
+                surfaceKey: "bounds-target",
+                role: .secondary,
+                title: "Target",
+                initialBounds: ScreenRect(x: 10, y: 10, width: 200, height: 200)
+            )
+        )
+        expectInvalidArg {
+            try host.setSurfaceBounds(surface: zero, surfaceId: 0, bounds: ScreenRect(x: 0, y: 0, width: 100, height: 100))
+        }
+        expectInvalidArg {
+            try host.setSurfaceBounds(surface: zero, surfaceId: sid, bounds: ScreenRect(x: 0, y: 0, width: 0, height: 100))
+        }
+        expectInvalidArg {
+            try host.setSurfaceBounds(surface: zero, surfaceId: sid, bounds: ScreenRect(x: 0, y: 0, width: subEpsilon, height: 100))
+        }
+        expectInvalidArg {
+            try host.setSurfaceBounds(surface: zero, surfaceId: sid, bounds: ScreenRect(x: .nan, y: 0, width: 100, height: 100))
+        }
+        expectInvalidArg {
+            try host.setSurfaceBounds(surface: zero, surfaceId: sid, bounds: ScreenRect(x: 0, y: 0, width: 100, height: .infinity))
+        }
+
+        // Reanchor flyout invalid anchors
+        let fid = try host.openSurface(
+            surface: zero,
+            spec: SurfaceOpenSpec(
+                surfaceKey: "reanchor-target",
+                role: .anchoredFlyout,
+                initialBounds: ScreenRect(x: 0, y: 0, width: 200, height: 200),
+                anchorKind: .screenRect,
+                anchorRect: ScreenRect(x: 50, y: 50, width: 24, height: 24)
+            )
+        )
+        expectInvalidArg {
+            try host.reanchorFlyout(
+                surface: zero,
+                spec: FlyoutReanchorSpec(surfaceId: fid, anchorKind: .statusItem, anchorId: 0, anchorRect: nil, preferredEdge: .auto)
+            )
+        }
+        expectInvalidArg {
+            try host.reanchorFlyout(
+                surface: zero,
+                spec: FlyoutReanchorSpec(surfaceId: fid, anchorKind: .surfaceRect, anchorId: sid, anchorRect: nil, preferredEdge: .auto)
+            )
+        }
+        expectInvalidArg {
+            try host.reanchorFlyout(
+                surface: zero,
+                spec: FlyoutReanchorSpec(surfaceId: fid, anchorKind: .screenRect, anchorId: 0, anchorRect: nil, preferredEdge: .auto)
+            )
+        }
+
+        // P2-5: duplicate graceful closeSurface(force: false) must emit closeRequested only once
+        captured.records.removeAll()
+        try host.closeSurface(surface: zero, surfaceId: sid, force: false)
+        try host.closeSurface(surface: zero, surfaceId: sid, force: false)
+        let closeReqCount = captured.records.filter {
+            $0.eventId == AppSceneDirectConstants.event_surfaceLifecycle
+        }.count
+        XCTAssertEqual(closeReqCount, 1, "duplicate graceful closeSurface emitted multiple closeRequested events")
+        try host.respondCloseRequest(surface: zero, surfaceId: sid, allow: true)
+        try host.closeSurface(surface: zero, surfaceId: fid, force: true)
+    }
 }

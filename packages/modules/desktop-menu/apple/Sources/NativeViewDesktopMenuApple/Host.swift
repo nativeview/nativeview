@@ -31,52 +31,56 @@ private func anchorFromC(_ raw: NvDmAppleTrayAnchorRect) -> TrayAnchorRect {
 }
 
 private let swiftOnMenuAction: nv_dm_apple_menu_action_cb = { ctx, sid, rgen, sourceRaw, targetSid, iid in
-    guard let ctx else { return }
+    guard let ctx, let source = MenuEventSource(rawValue: sourceRaw) else { return }
     let box = Unmanaged<DirectEventSinkBox>.fromOpaque(ctx).takeUnretainedValue()
-    guard let sink = box.snapshot(), let source = MenuEventSource(rawValue: sourceRaw) else { return }
-    _ = DesktopMenuHostRegistration.emitMenuAction(
-        sink: sink,
-        target: NvSurfaceToken(surface_id: sid, reload_gen: rgen),
-        source: source,
-        surfaceId: targetSid,
-        itemId: iid
-    )
+    box.emit { sink in
+        _ = DesktopMenuHostRegistration.emitMenuAction(
+            sink: sink,
+            target: NvSurfaceToken(surface_id: sid, reload_gen: rgen),
+            source: source,
+            surfaceId: targetSid,
+            itemId: iid
+        )
+    }
 }
 
 private let swiftOnContextClosed: nv_dm_apple_ctx_closed_cb = { ctx, sid, rgen, reqId in
     guard let ctx else { return }
     let box = Unmanaged<DirectEventSinkBox>.fromOpaque(ctx).takeUnretainedValue()
-    guard let sink = box.snapshot() else { return }
-    _ = DesktopMenuHostRegistration.emitContextMenuClosed(
-        sink: sink,
-        target: NvSurfaceToken(surface_id: sid, reload_gen: rgen),
-        requestId: reqId
-    )
+    box.emit { sink in
+        _ = DesktopMenuHostRegistration.emitContextMenuClosed(
+            sink: sink,
+            target: NvSurfaceToken(surface_id: sid, reload_gen: rgen),
+            requestId: reqId
+        )
+    }
 }
 
 private let swiftOnTrayActivated: nv_dm_apple_tray_activated_cb = { ctx, sid, rgen, tid, trigRaw, anchorPtr in
-    guard let ctx else { return }
+    guard let ctx, let trig = TrayTrigger(rawValue: trigRaw) else { return }
     let box = Unmanaged<DirectEventSinkBox>.fromOpaque(ctx).takeUnretainedValue()
-    guard let sink = box.snapshot(), let trig = TrayTrigger(rawValue: trigRaw) else { return }
     let anchor = anchorPtr.map { anchorFromC($0.pointee) } ?? TrayAnchorRect()
-    _ = DesktopMenuHostRegistration.emitTrayActivated(
-        sink: sink,
-        target: NvSurfaceToken(surface_id: sid, reload_gen: rgen),
-        trayId: tid,
-        trigger: trig,
-        anchor: anchor
-    )
+    box.emit { sink in
+        _ = DesktopMenuHostRegistration.emitTrayActivated(
+            sink: sink,
+            target: NvSurfaceToken(surface_id: sid, reload_gen: rgen),
+            trayId: tid,
+            trigger: trig,
+            anchor: anchor
+        )
+    }
 }
 
 private let swiftOnTrayAvailabilityChanged: nv_dm_apple_tray_availability_cb = { ctx, available in
     guard let ctx else { return }
     let box = Unmanaged<DirectEventSinkBox>.fromOpaque(ctx).takeUnretainedValue()
-    guard let sink = box.snapshot() else { return }
-    _ = DesktopMenuHostRegistration.emitTrayAvailabilityChanged(
-        sink: sink,
-        target: NvSurfaceToken(surface_id: 0, reload_gen: 0),
-        available: available != 0
-    )
+    box.emit { sink in
+        _ = DesktopMenuHostRegistration.emitTrayAvailabilityChanged(
+            sink: sink,
+            target: NvSurfaceToken(surface_id: 0, reload_gen: 0),
+            available: available != 0
+        )
+    }
 }
 
 private func makeSwiftAppleCallbacks(_ box: DirectEventSinkBox) -> NvDmAppleCallbacks {

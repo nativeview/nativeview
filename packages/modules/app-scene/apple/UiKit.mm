@@ -28,7 +28,7 @@ namespace nv::app_scene::apple {
 namespace {
 
 constexpr size_t kMaxDisplays = 16u;
-constexpr uint32_t kValidWindowFlagsMask = 0x1FFu;
+constexpr uint32_t kValidWindowFlagsMask = NV_VALID_WINDOW_FLAGS_MASK;
 
 void throw_if_error(int32_t rc, const char* detail) {
   if (rc != NV_APP_SCENE_UIKIT_OK) {

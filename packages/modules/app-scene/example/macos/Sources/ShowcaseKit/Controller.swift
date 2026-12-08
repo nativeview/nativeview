@@ -13,6 +13,7 @@ public struct ShowcaseEventEntry: Identifiable, Equatable, Sendable {
 public struct TrackedSurface: Identifiable, Equatable, Sendable {
     public let id: UInt32
     public var key: String
+    public var singleton: Bool
     public var role: SurfaceRole
     public var title: String
     public var bounds: ScreenRect
@@ -68,8 +69,9 @@ public final class AppSceneShowcaseController: ObservableObject {
     @Published public private(set) var lastProbeSummary: String? = nil
     @Published public private(set) var events: [ShowcaseEventEntry] = []
 
-    public let host: NvAppSceneAppleHost
+    private let host: NvAppSceneAppleHost
     private let bridge: EventSinkBridge
+    public let realizer: SurfaceRealizer
     private let surfaceToken = NvSurfaceToken(surface_id: ShowcasePresets.rootSurfaceId, reload_gen: 1)
     private var nextEventId: Int = 1
     private var boundsBumpCount: Int = 0
@@ -77,13 +79,21 @@ public final class AppSceneShowcaseController: ObservableObject {
 
     public init() {
         let bridge = EventSinkBridge()
+        let realizer = SurfaceRealizer()
         self.bridge = bridge
-        self.host = NvAppSceneAppleHost()
+        self.realizer = realizer
+        self.host = NvAppSceneAppleHost(delegate: realizer)
+
+        realizer.onUserCloseRequest = { [weak self] surfaceId in
+            self?.closeSurface(surfaceId: surfaceId, force: false)
+        }
 
         bridge.setHandler { [weak self] eventId, payload in
             let decoded = AppSceneEventDecoder.decode(eventId: eventId, payload: payload)
-            Task { @MainActor [weak self] in
-                self?.handleDecodedEvent(decoded)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self?.handleDecodedEvent(decoded)
+                }
             }
         }
         let sink = NvDirectEventSink(
@@ -99,7 +109,16 @@ public final class AppSceneShowcaseController: ObservableObject {
 
     deinit {
         bridge.setHandler(nil)
+        host.setDelegate(nil)
         host.shutdown()
+    }
+
+    public func activationPolicyForTesting() -> UInt8 {
+        host.activationPolicyForTesting()
+    }
+
+    public func badgeLabelForTesting() -> String? {
+        host.badgeLabelForTesting()
     }
 
     public var secondarySurfaceId: UInt32? {
@@ -203,9 +222,9 @@ public final class AppSceneShowcaseController: ObservableObject {
     public func openSurface(_ spec: SurfaceOpenSpec) -> UInt32? {
         do {
             let sid = try host.openSurface(surface: surfaceToken, spec: spec)
-            upsertTrackedSurface(surfaceId: sid, spec: spec)
+            let tracked = upsertTrackedSurface(surfaceId: sid, spec: spec)
             selectedSurfaceId = sid
-            titleDraft = spec.title
+            titleDraft = tracked.title
             refreshHostIntrospection()
             lastError = nil
             statusMessage = "Opened \(ShowcasePresets.roleLabel(spec.role)) \"\(spec.surfaceKey)\" (#\(sid))"
@@ -221,12 +240,12 @@ public final class AppSceneShowcaseController: ObservableObject {
         do {
             let maybeId = try host.toggleSurface(surface: surfaceToken, spec: spec)
             if let sid = maybeId {
-                upsertTrackedSurface(surfaceId: sid, spec: spec)
+                let tracked = upsertTrackedSurface(surfaceId: sid, spec: spec, singletonOverride: true)
                 selectedSurfaceId = sid
-                titleDraft = spec.title
+                titleDraft = tracked.title
                 statusMessage = "Toggled ON \(ShowcasePresets.roleLabel(spec.role)) \"\(spec.surfaceKey)\" (#\(sid))"
             } else {
-                if let idx = surfaces.firstIndex(where: { $0.key == spec.surfaceKey }) {
+                if let idx = surfaces.firstIndex(where: { $0.singleton && $0.key == spec.surfaceKey }) {
                     if surfaces[idx].hibernateOnDismiss {
                         surfaces[idx].state = .hibernated
                     } else {
@@ -475,6 +494,9 @@ public final class AppSceneShowcaseController: ObservableObject {
         for surface in surfaces {
             try? host.closeSurface(surface: surfaceToken, surfaceId: surface.id, force: true)
         }
+        realizer.onUserCloseRequest = nil
+        realizer.teardownAll()
+        host.setDelegate(nil)
         try? host.setAppBadge(surface: surfaceToken, label: nil)
         try? host.setAppPresence(surface: surfaceToken, presence: .standard)
         surfaces.removeAll()
@@ -485,25 +507,29 @@ public final class AppSceneShowcaseController: ObservableObject {
         statusMessage = "Host shut down cleanly"
     }
 
-    private func upsertTrackedSurface(surfaceId: UInt32, spec: SurfaceOpenSpec) {
+    private func upsertTrackedSurface(
+        surfaceId: UInt32,
+        spec: SurfaceOpenSpec,
+        singletonOverride: Bool? = nil
+    ) -> TrackedSurface {
         if let idx = surfaces.firstIndex(where: { $0.id == surfaceId }) {
-            surfaces[idx].title = spec.title
-            surfaces[idx].bounds = spec.initialBounds
             surfaces[idx].state = .normal
             surfaces[idx].closePending = false
+            return surfaces[idx]
         } else {
-            surfaces.append(
-                TrackedSurface(
-                    id: surfaceId,
-                    key: spec.surfaceKey,
-                    role: spec.role,
-                    title: spec.title,
-                    bounds: spec.initialBounds,
-                    state: .normal,
-                    closePending: false,
-                    hibernateOnDismiss: spec.hibernateOnDismiss
-                )
+            let entry = TrackedSurface(
+                id: surfaceId,
+                key: spec.surfaceKey,
+                singleton: singletonOverride ?? spec.singleton,
+                role: spec.role,
+                title: spec.title,
+                bounds: spec.initialBounds,
+                state: .normal,
+                closePending: false,
+                hibernateOnDismiss: spec.hibernateOnDismiss
             )
+            surfaces.append(entry)
+            return entry
         }
     }
 
@@ -566,6 +592,8 @@ public final class AppSceneShowcaseController: ObservableObject {
                     surfaces[idx].state = .normal
                 }
             }
+        case let .decodeError(eventId, detail):
+            lastError = "Event decode failed (eventId=\(eventId)): \(detail)"
         case .unknown:
             break
         }

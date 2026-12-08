@@ -8,6 +8,7 @@ public enum DecodedAppSceneEvent: Equatable, Sendable {
     case surfaceStateChanged(surfaceId: UInt32, state: SceneState)
     case displaysChanged([DisplayInfo])
     case presenceChanged(AppPresence)
+    case decodeError(eventId: UInt32, detail: String)
     case unknown(eventId: UInt32)
 
     public var summary: String {
@@ -28,6 +29,8 @@ public enum DecodedAppSceneEvent: Equatable, Sendable {
             return "displaysChanged(count=\(displays.count)\(desc.isEmpty ? "" : " [\(desc)]"))"
         case let .presenceChanged(presence):
             return "presenceChanged(\(ShowcasePresets.presenceLabel(presence)))"
+        case let .decodeError(eventId, detail):
+            return "decodeError(eventId=\(eventId), detail=\(detail))"
         case let .unknown(eventId):
             return "unknown(eventId=\(eventId))"
         }
@@ -61,7 +64,7 @@ public enum AppSceneEventDecoder {
             try reader.requireEnd()
             return decoded
         } catch {
-            return .unknown(eventId: eventId)
+            return .decodeError(eventId: eventId, detail: String(describing: error))
         }
     }
 }

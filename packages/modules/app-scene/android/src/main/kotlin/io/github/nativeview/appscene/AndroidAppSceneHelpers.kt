@@ -33,7 +33,6 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 
 internal object AndroidAppSceneHelpers {
-    private const val VALID_WINDOW_FLAGS_MASK = 0x1FF
     private const val FEATURE_PC = "android.hardware.type.pc"
     private const val FEATURE_PICTURE_IN_PICTURE = "android.software.picture_in_picture"
     private const val MAIN_THREAD_WAIT_MS = 5_000L
@@ -200,7 +199,7 @@ internal object AndroidAppSceneHelpers {
             throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "invalid surface_key")
         }
         validateTitle(spec.title)
-        if ((spec.flags and VALID_WINDOW_FLAGS_MASK.inv()) != 0) {
+        if ((spec.flags and NvAppSceneSurfacePolicy.VALID_WINDOW_FLAGS_MASK.inv()) != 0) {
             throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "unknown window flags bits")
         }
         val maxProps = NvAppSceneSurfacePolicy.MAX_INITIAL_PROPS_BYTES

@@ -36,6 +36,8 @@ nativeview_abi::nv_policy! {
     pub const MAX_APP_BADGE_BYTES: usize = 64;
     /// Maximum initial props payload accepted on a single `open_surface` call (1 MiB).
     pub const MAX_INITIAL_PROPS_BYTES: usize = 1024 * 1024;
+    /// Bitmask of all valid `WindowFlags` bits accepted by `open_surface`.
+    pub const VALID_WINDOW_FLAGS_MASK: u32 = 0x1FF;
 }
 
 const _: () = {
@@ -46,4 +48,5 @@ const _: () = {
         FLYOUT_ANCHOR_GAP_PX as f32 == nativeview_interop::DEFAULT_FLYOUT_ANCHOR_GAP_PX
     );
     assert!(TRAY_TOGGLE_DEBOUNCE_MS == nativeview_interop::DEFAULT_TRAY_TOGGLE_DEBOUNCE_MS);
+    assert!(VALID_WINDOW_FLAGS_MASK == nativeview_interop::WindowFlags::ALL.bits());
 };

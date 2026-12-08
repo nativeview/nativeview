@@ -38,7 +38,6 @@ private func displayInfoFromC(_ raw: NvAsAppleDisplayInfo) -> DisplayInfo {
 private let swiftOnDisplaysChanged: nv_as_apple_displays_changed_cb = { ctx, ptr, count in
     guard let ctx else { return }
     let box = Unmanaged<DirectEventSinkBox>.fromOpaque(ctx).takeUnretainedValue()
-    guard let sink = box.snapshot() else { return }
     var displays: [DisplayInfo] = []
     if let ptr, count > 0 {
         displays.reserveCapacity(count)
@@ -47,11 +46,13 @@ private let swiftOnDisplaysChanged: nv_as_apple_displays_changed_cb = { ctx, ptr
             displays.append(displayInfoFromC(item))
         }
     }
-    _ = AppSceneHostRegistration.emitDisplaysChanged(
-        sink: sink,
-        target: NvSurfaceToken(surface_id: 0, reload_gen: 0),
-        displays: displays
-    )
+    box.emit { sink in
+        _ = AppSceneHostRegistration.emitDisplaysChanged(
+            sink: sink,
+            target: NvSurfaceToken(surface_id: 0, reload_gen: 0),
+            displays: displays
+        )
+    }
 }
 
 private func makeSwiftAppSceneCallbacks(_ box: DirectEventSinkBox) -> NvAsAppleCallbacks {
@@ -186,7 +187,7 @@ public final class NvAppSceneAppleHost: HybridAppSceneHost, @unchecked Sendable 
         stateLock.unlock()
 
         try applyPresenceUnlocked(args)
-        if let sink = sinkBox.snapshot() {
+        sinkBox.emit { sink in
             _ = AppSceneHostRegistration.emitPresenceChanged(
                 sink: sink, target: NvSurfaceToken(surface_id: 0, reload_gen: 0), presence: presence)
         }
@@ -232,7 +233,7 @@ public final class NvAppSceneAppleHost: HybridAppSceneHost, @unchecked Sendable 
             try? applyPresenceUnlocked(args)
             if wasHib {
                 del?.onShowSurface(surfaceId: existing, spec: spec)
-                if let sink = sinkBox.snapshot() {
+                sinkBox.emit { sink in
                     _ = AppSceneHostRegistration.emitSurfaceStateChanged(
                         sink: sink, target: NvSurfaceToken(surface_id: 0, reload_gen: 0),
                         surfaceId: existing, state: .normal)
@@ -243,7 +244,7 @@ public final class NvAppSceneAppleHost: HybridAppSceneHost, @unchecked Sendable 
             } else {
                 del?.onFocusSurface(surfaceId: existing)
             }
-            if let sink = sinkBox.snapshot() {
+            sinkBox.emit { sink in
                 _ = AppSceneHostRegistration.emitSurfaceLifecycle(
                     sink: sink, target: NvSurfaceToken(surface_id: 0, reload_gen: 0),
                     surfaceId: existing, kind: .focused)
@@ -265,7 +266,7 @@ public final class NvAppSceneAppleHost: HybridAppSceneHost, @unchecked Sendable 
 
         try? applyPresenceUnlocked(args)
         del?.onOpenSurface(surfaceId: sid, spec: spec)
-        if let sink = sinkBox.snapshot() {
+        sinkBox.emit { sink in
             _ = AppSceneHostRegistration.emitSurfaceLifecycle(
                 sink: sink, target: NvSurfaceToken(surface_id: 0, reload_gen: 0),
                 surfaceId: sid, kind: .opened)
@@ -312,7 +313,7 @@ public final class NvAppSceneAppleHost: HybridAppSceneHost, @unchecked Sendable 
             if !already {
                 try? applyPresenceUnlocked(args)
                 del?.onHibernateSurface(surfaceId: surfaceId)
-                if let sink = sinkBox.snapshot() {
+                sinkBox.emit { sink in
                     _ = AppSceneHostRegistration.emitSurfaceStateChanged(
                         sink: sink, target: NvSurfaceToken(surface_id: 0, reload_gen: 0),
                         surfaceId: surfaceId, state: .hibernated)
@@ -324,7 +325,7 @@ public final class NvAppSceneAppleHost: HybridAppSceneHost, @unchecked Sendable 
             return
         }
         if !force {
-            var emitted = true
+            let emitted: Bool
             if let wm {
                 let (rc, em) = wm.requestClose(surfaceId)
                 if rc != 0 {
@@ -332,14 +333,18 @@ public final class NvAppSceneAppleHost: HybridAppSceneHost, @unchecked Sendable 
                     throw DirectError.status(ModStatus.invalidArg.rawValue)
                 }
                 emitted = em
+            } else {
+                emitted = !rec.closePending
             }
             rec.closePending = true
             surfaces[surfaceId] = rec
             stateLock.unlock()
-            if emitted, let sink = sinkBox.snapshot() {
-                _ = AppSceneHostRegistration.emitSurfaceLifecycle(
-                    sink: sink, target: NvSurfaceToken(surface_id: 0, reload_gen: 0),
-                    surfaceId: surfaceId, kind: .closeRequested)
+            if emitted {
+                sinkBox.emit { sink in
+                    _ = AppSceneHostRegistration.emitSurfaceLifecycle(
+                        sink: sink, target: NvSurfaceToken(surface_id: 0, reload_gen: 0),
+                        surfaceId: surfaceId, kind: .closeRequested)
+                }
             }
             return
         }
@@ -363,7 +368,7 @@ public final class NvAppSceneAppleHost: HybridAppSceneHost, @unchecked Sendable 
         try? applyPresenceUnlocked(args)
         for cid in closedIds {
             del?.onCloseSurface(surfaceId: cid)
-            if let sink = sinkBox.snapshot() {
+            sinkBox.emit { sink in
                 _ = AppSceneHostRegistration.emitSurfaceLifecycle(
                     sink: sink, target: NvSurfaceToken(surface_id: 0, reload_gen: 0),
                     surfaceId: cid, kind: .closed)
@@ -385,7 +390,7 @@ public final class NvAppSceneAppleHost: HybridAppSceneHost, @unchecked Sendable 
         let del = surfaceDelegate
         stateLock.unlock()
         del?.onFocusSurface(surfaceId: surfaceId)
-        if let sink = sinkBox.snapshot() {
+        sinkBox.emit { sink in
             _ = AppSceneHostRegistration.emitSurfaceLifecycle(
                 sink: sink, target: NvSurfaceToken(surface_id: 0, reload_gen: 0),
                 surfaceId: surfaceId, kind: .focused)
@@ -434,7 +439,7 @@ public final class NvAppSceneAppleHost: HybridAppSceneHost, @unchecked Sendable 
         let del = surfaceDelegate
         stateLock.unlock()
         del?.onSetSurfaceBounds(surfaceId: surfaceId, bounds: bounds)
-        if let sink = sinkBox.snapshot() {
+        sinkBox.emit { sink in
             _ = AppSceneHostRegistration.emitSurfaceBoundsChanged(
                 sink: sink, target: NvSurfaceToken(surface_id: 0, reload_gen: 0),
                 update: SurfaceBoundsUpdate(
@@ -461,7 +466,7 @@ public final class NvAppSceneAppleHost: HybridAppSceneHost, @unchecked Sendable 
         stateLock.unlock()
         try? applyPresenceUnlocked(args)
         del?.onSetSurfaceState(surfaceId: surfaceId, state: state)
-        if let sink = sinkBox.snapshot() {
+        sinkBox.emit { sink in
             _ = AppSceneHostRegistration.emitSurfaceStateChanged(
                 sink: sink, target: NvSurfaceToken(surface_id: 0, reload_gen: 0),
                 surfaceId: surfaceId, state: state)
@@ -521,7 +526,7 @@ public final class NvAppSceneAppleHost: HybridAppSceneHost, @unchecked Sendable 
         if let presenceArgs { try? applyPresenceUnlocked(presenceArgs) }
         for cid in closedIds {
             del?.onCloseSurface(surfaceId: cid)
-            if let sink = sinkBox.snapshot() {
+            sinkBox.emit { sink in
                 _ = AppSceneHostRegistration.emitSurfaceLifecycle(
                     sink: sink, target: NvSurfaceToken(surface_id: 0, reload_gen: 0),
                     surfaceId: cid, kind: .closed)

@@ -4,15 +4,13 @@ import NativeViewHost
 /// Single-source ingress validation for `NvAppSceneAppleHost` using generated
 /// `APP_SCENE_SURFACE_POLICY` caps from `AppSceneHybridAbi` (`nv/app_scene/policy.h`).
 internal enum AppSceneValidation {
-    private static let validWindowFlagsMask: UInt32 = 0x1FF
-
     static func containsControlChar(_ text: String) -> Bool {
         text.utf8.contains { $0 < 0x20 || $0 == 0x7F }
     }
 
     static func validateTitle(_ title: String) throws {
         let maxTitle = Int(nv_app_scene_max_window_title_bytes())
-        if title.utf8.count > maxTitle || title.contains("\0") {
+        if title.utf8.count > maxTitle || title.utf8.contains(0) {
             throw DirectError.status(ModStatus.invalidArg.rawValue)
         }
     }
@@ -36,7 +34,7 @@ internal enum AppSceneValidation {
             throw DirectError.status(ModStatus.invalidArg.rawValue)
         }
         if requirePositive {
-            if rect.width <= 0 || rect.height <= 0 {
+            if rect.width < Float.ulpOfOne || rect.height < Float.ulpOfOne {
                 throw DirectError.status(ModStatus.invalidArg.rawValue)
             }
         } else if rect.width < 0 || rect.height < 0 {
@@ -79,7 +77,7 @@ internal enum AppSceneValidation {
             throw DirectError.status(ModStatus.invalidArg.rawValue)
         }
         try validateTitle(spec.title)
-        if (spec.flags & ~validWindowFlagsMask) != 0 {
+        if (spec.flags & ~nv_app_scene_valid_window_flags_mask()) != 0 {
             throw DirectError.status(ModStatus.invalidArg.rawValue)
         }
         if spec.initialProps.count > Int(nv_app_scene_max_initial_props_bytes()) {

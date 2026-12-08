@@ -22,7 +22,7 @@ namespace nv::app_scene {
 
 inline constexpr size_t kMaxAppBadgeBytes = NV_MAX_APP_BADGE_BYTES;
 inline constexpr size_t kMaxInitialPropsBytes = NV_MAX_INITIAL_PROPS_BYTES;
-inline constexpr uint32_t kKnownWindowFlagsMask = (1u << 9u) - 1u;
+inline constexpr uint32_t kKnownWindowFlagsMask = NV_VALID_WINDOW_FLAGS_MASK;
 
 struct ResolvedAnchor {
   nv::hybrid::ScreenRect rect{};
