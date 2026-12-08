@@ -21,12 +21,29 @@ android {
     buildFeatures {
         buildConfig = false
     }
+
+    testOptions {
+        unitTests {
+            isReturnDefaultValues = true
+            all { test ->
+                test.useJUnitPlatform()
+                test.testLogging {
+                    events("passed", "skipped", "failed")
+                    showStandardStreams = false
+                }
+            }
+        }
+    }
 }
 
 tasks.withType<JavaCompile>().configureEach {
-    options.compilerArgs.addAll(listOf("-Xlint:all", "-Xlint:-options", "-Werror"))
+    if (!name.contains("Test")) {
+        options.compilerArgs.addAll(listOf("-Xlint:all", "-Xlint:-options", "-Werror"))
+    }
 }
 
 dependencies {
     api("io.github.nativeview:nativeview-host-java")
+    testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.11.4")
 }
