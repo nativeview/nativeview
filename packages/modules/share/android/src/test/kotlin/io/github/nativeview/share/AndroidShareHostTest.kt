@@ -1,6 +1,7 @@
 package io.github.nativeview.share
 
 import android.app.Activity
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.ResolveInfo
@@ -50,10 +51,11 @@ class AndroidShareHostTest {
 
         registerChooserAndSendTargets(activity)
         assertTrue(host.canShare(1L))
+        host.dispose()
     }
 
     @Test
-    fun rejectsEmptyPayloadBlockedSchemesAndFileUris() {
+    fun rejectsEmptyPayloadBlockedSchemesEmptyAuthorityNbspAndFileUris() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         registerChooserAndSendTargets(activity)
         val host = AndroidShareHost(activity, activity = activity, mainExecutor = directExecutor)
@@ -62,21 +64,43 @@ class AndroidShareHostTest {
         host.share(1L, 1L, SharePayload(null, null, null, emptyList(), null)) { st, _ -> lastStatus = st }
         assertEquals(WireCodec.ModStatus.INVALID_ARG.code, lastStatus)
 
-        host.share(1L, 2L, SharePayload(null, null, "javascript:alert(1)", emptyList(), null)) { st, _ -> lastStatus = st }
+        for (badUrl in listOf(
+            "javascript:alert(1)",
+            "https:///",
+            "http://?q=1",
+            "https://#frag",
+            "https://nativeview.org\u00A0bad",
+            "https://nativeview.org\u2007bad",
+            "https://nativeview.org\u202Fbad",
+        )) {
+            lastStatus = 0
+            host.share(1L, 2L, SharePayload(null, null, badUrl, emptyList(), null)) { st, _ -> lastStatus = st }
+            assertEquals("Expected INVALID_ARG for $badUrl", WireCodec.ModStatus.INVALID_ARG.code, lastStatus)
+        }
+
+        // NBSP-only text has no visible content.
+        lastStatus = 0
+        host.share(1L, 3L, SharePayload(null, "\u00A0\u2007\u202F", null, emptyList(), null)) { st, _ -> lastStatus = st }
         assertEquals(WireCodec.ModStatus.INVALID_ARG.code, lastStatus)
 
-        host.share(1L, 3L, SharePayload(null, null, null, listOf("file:///sdcard/secret.txt"), null)) { st, _ -> lastStatus = st }
-        assertEquals(WireCodec.ModStatus.INVALID_ARG.code, lastStatus)
+        // file:// and empty-authority content:/// URIs are rejected.
+        for (badFile in listOf("file:///sdcard/secret.txt", "/tmp/raw.txt", "content:///no-authority")) {
+            lastStatus = 0
+            host.share(1L, 4L, SharePayload(null, null, null, listOf(badFile), null)) { st, _ -> lastStatus = st }
+            assertEquals("Expected INVALID_ARG for $badFile", WireCodec.ModStatus.INVALID_ARG.code, lastStatus)
+        }
+        host.dispose()
     }
 
     @Test
-    fun launchesChooserWithCombinedTextUrlAndCompletesViaActivityResult() {
+    fun chosenComponentBroadcastCompletesEvenWhenActivityResultReturnsCanceled() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         registerChooserAndSendTargets(activity)
         val host = AndroidShareHost(activity, activity = activity, mainExecutor = directExecutor)
 
         var doneStatus: Int? = null
         var doneResult: ShareResult? = null
+        var callbackCount = 0
         host.share(
             surfaceToken = 1L,
             requestId = 42L,
@@ -88,6 +112,7 @@ class AndroidShareHostTest {
                 subject = "NativeView",
             ),
         ) { status, res ->
+            callbackCount += 1
             doneStatus = status
             doneResult = res
         }
@@ -95,6 +120,8 @@ class AndroidShareHostTest {
         val started = Shadows.shadowOf(activity).nextStartedActivityForResult
         assertNotNull(started)
         assertEquals(Intent.ACTION_CHOOSER, started.intent.action)
+        assertNotNull(started.intent.getParcelableExtra<android.content.IntentSender>(Intent.EXTRA_CHOSEN_COMPONENT_INTENT_SENDER))
+
         @Suppress("DEPRECATION")
         val target = started.intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
         assertNotNull(target)
@@ -103,13 +130,53 @@ class AndroidShareHostTest {
         assertEquals("Check this out\nhttps://nativeview.org", target.getStringExtra(Intent.EXTRA_TEXT))
         assertEquals("NativeView", target.getStringExtra(Intent.EXTRA_SUBJECT))
 
-        assertTrue(host.onActivityResult(started.requestCode, Activity.RESULT_OK, null))
+        // Real Android ChooserActivity broadcasts EXTRA_CHOSEN_COMPONENT and returns RESULT_CANCELED.
+        val chosenBroadcast = Intent(host.chosenBroadcastAction())
+            .setPackage(activity.packageName)
+            .putExtra(AndroidShareHost.EXTRA_NV_REQUEST_CODE, started.requestCode)
+            .putExtra(
+                Intent.EXTRA_CHOSEN_COMPONENT,
+                ComponentName("com.example.mail", "com.example.mail.ComposeActivity"),
+            )
+        activity.sendBroadcast(chosenBroadcast)
+        Shadows.shadowOf(activity.mainLooper).idle()
+
+        assertEquals(1, callbackCount)
         assertEquals(WireCodec.ModStatus.OK.code, doneStatus)
         assertEquals(ShareOutcome.Completed, doneResult?.outcome)
+        assertEquals("com.example.mail/.ComposeActivity", doneResult?.activityType)
+
+        // Subsequent RESULT_CANCELED from ChooserActivity is consumed without double-invoking onDone.
+        assertTrue(host.onActivityResult(started.requestCode, Activity.RESULT_CANCELED, null))
+        assertEquals(1, callbackCount)
+        host.dispose()
     }
 
     @Test
-    fun multipleContentUrisBuildActionSendMultipleIntent() {
+    fun chooserDismissalWithoutChosenComponentReportsDismissedAndDisposeCancelsPending() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        registerChooserAndSendTargets(activity)
+        val host = AndroidShareHost(activity, activity = activity, mainExecutor = directExecutor)
+
+        var dismissedResult: ShareResult? = null
+        host.share(1L, 50L, SharePayload(null, "Hello", null, emptyList(), null)) { _, res ->
+            dismissedResult = res
+        }
+        val first = Shadows.shadowOf(activity).nextStartedActivityForResult
+        assertTrue(host.onActivityResult(first.requestCode, Activity.RESULT_CANCELED, null))
+        assertEquals(ShareOutcome.Dismissed, dismissedResult?.outcome)
+        assertNull(dismissedResult?.activityType)
+
+        var disposedStatus: Int? = null
+        host.share(1L, 51L, SharePayload(null, "Pending on dispose", null, emptyList(), null)) { st, _ ->
+            disposedStatus = st
+        }
+        host.dispose()
+        assertEquals(WireCodec.ModStatus.CANCELLED.code, disposedStatus)
+    }
+
+    @Test
+    fun multipleContentUrisAttachClipDataAndGrantFlagsOnBothIntents() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         val nativeHost = NativeShareHost(activity)
         val chooser = nativeHost.buildChooserIntent(
@@ -120,10 +187,16 @@ class AndroidShareHostTest {
             null,
         )
         assertNotNull(chooser)
+        assertTrue((chooser!!.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0)
         @Suppress("DEPRECATION")
-        val target = chooser!!.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
+        val target = chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
         assertNotNull(target)
         assertEquals(Intent.ACTION_SEND_MULTIPLE, target!!.action)
+        assertTrue((target.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0)
+        assertNotNull(target.clipData)
+        assertEquals(2, target.clipData!!.itemCount)
+        assertEquals(Uri.parse("content://io.github.nativeview.files/1"), target.clipData!!.getItemAt(0).uri)
+        assertEquals(Uri.parse("content://io.github.nativeview.files/2"), target.clipData!!.getItemAt(1).uri)
         @Suppress("DEPRECATION")
         val uris = target.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
         assertEquals(2, uris?.size)

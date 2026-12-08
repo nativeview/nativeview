@@ -1,6 +1,7 @@
 #include <nv/share/windows/host.h>
 
-#include "core.h"
+#include <nv/share/validation.h>
+#include <nv/share/windows/core.h>
 
 #include <string>
 #include <utility>
@@ -88,10 +89,11 @@ void WindowsShareHost::share(NvSurfaceToken /*surface*/,
                     ? static_cast<nv::hybrid::ShareOutcome>(c_res.outcome)
                     : nv::hybrid::ShareOutcome::Dismissed;
   if (c_res.activity_type_len > 0u) {
-    const size_t capped = c_res.activity_type_len < NV_MAX_SHARE_ACTIVITY_TYPE_BYTES
-                              ? c_res.activity_type_len
-                              : static_cast<size_t>(NV_MAX_SHARE_ACTIVITY_TYPE_BYTES);
-    out.activityType = std::string(reinterpret_cast<const char*>(c_res.activity_type), capped);
+    const size_t capped = nv_share_utf8_truncate_len(
+        c_res.activity_type, c_res.activity_type_len, static_cast<size_t>(NV_MAX_SHARE_ACTIVITY_TYPE_BYTES));
+    if (capped > 0u) {
+      out.activityType = std::string(reinterpret_cast<const char*>(c_res.activity_type), capped);
+    }
   }
   on_done(rc, std::move(out));
 }

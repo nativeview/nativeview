@@ -25,13 +25,21 @@ public final class ShareValidator {
                 || (cp >= 0x2066 && cp <= 0x2069);
     }
 
+    private static boolean isWhitespaceOrSpace(int cp) {
+        return Character.isWhitespace(cp) || Character.isSpaceChar(cp);
+    }
+
+    private static boolean isUrlHostStart(char c) {
+        return c != '/' && c != '?' && c != '#';
+    }
+
     public static boolean hasVisibleContent(String s) {
         if (s == null || s.isEmpty()) return false;
         int i = 0;
         while (i < s.length()) {
             int cp = s.codePointAt(i);
             i += Character.charCount(cp);
-            if (cp <= 0x001F || cp == 0x007F || isUnicodeDisallowed(cp) || Character.isWhitespace(cp)) {
+            if (cp <= 0x001F || cp == 0x007F || isUnicodeDisallowed(cp) || isWhitespaceOrSpace(cp)) {
                 continue;
             }
             return true;
@@ -77,13 +85,13 @@ public final class ShareValidator {
         while (i < url.length()) {
             int cp = url.codePointAt(i);
             i += Character.charCount(cp);
-            if (cp <= 0x0020 || cp == 0x007F || isUnicodeDisallowed(cp) || Character.isWhitespace(cp)) {
+            if (cp <= 0x0020 || cp == 0x007F || isUnicodeDisallowed(cp) || isWhitespaceOrSpace(cp)) {
                 return false;
             }
         }
         String lower = url.toLowerCase(Locale.ROOT);
-        if (lower.startsWith("https://")) return url.length() > 8;
-        if (lower.startsWith("http://")) return url.length() > 7;
+        if (lower.startsWith("https://")) return url.length() > 8 && isUrlHostStart(url.charAt(8));
+        if (lower.startsWith("http://")) return url.length() > 7 && isUrlHostStart(url.charAt(7));
         if (lower.startsWith("mailto:")) return url.length() > 7;
         return false;
     }

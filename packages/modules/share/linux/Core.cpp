@@ -1,7 +1,9 @@
 #include <nv/share/linux/host.h>
 
 #include <nv/share/linux/core.h>
+#include <nv/share/validation.h>
 
+#include <memory>
 #include <string>
 #include <utility>
 
@@ -17,16 +19,57 @@ static_assert(NV_SHARE_LINUX_IO_ERROR == NV_MOD_IO_ERROR, "Linux share IO_ERROR 
 static_assert(NV_SHARE_LINUX_INTERNAL_ERROR == NV_MOD_INTERNAL_ERROR,
               "Linux share INTERNAL_ERROR mismatch");
 
+namespace {
+
 using nv::share_detail::bytes_or_null;
+using nv::share_detail::ShareCancelTracker;
 using nv::share_detail::throw_if_status_error;
 using nv::share_detail::validate_payload_or_throw;
 
-LinuxShareHost::LinuxShareHost() {
+struct LinuxShareCallbackState {
+  uint64_t request_id = 0u;
+  std::shared_ptr<ShareCancelTracker> tracker;
+  std::shared_ptr<std::atomic<bool>> cancelled;
+  std::function<void(int32_t, nv::hybrid::ShareResult)> on_done;
+};
+
+void on_linux_share_done(void* ctx,
+                         int32_t status,
+                         uint8_t outcome_raw,
+                         const uint8_t* activity_type,
+                         size_t activity_type_len) {
+  if (ctx == nullptr) return;
+  std::unique_ptr<LinuxShareCallbackState> state(static_cast<LinuxShareCallbackState*>(ctx));
+  if (state->tracker->finish_and_check_suppressed(state->request_id, state->cancelled)) {
+    return;
+  }
+  nv::hybrid::ShareResult result{};
+  result.outcome = nv::hybrid::is_valid_ShareOutcome(outcome_raw)
+                       ? static_cast<nv::hybrid::ShareOutcome>(outcome_raw)
+                       : nv::hybrid::ShareOutcome::Dismissed;
+  if (activity_type != nullptr && activity_type_len > 0u) {
+    const size_t capped = nv_share_utf8_truncate_len(
+        activity_type, activity_type_len, static_cast<size_t>(NV_MAX_SHARE_ACTIVITY_TYPE_BYTES));
+    if (capped > 0u) {
+      result.activityType = std::string(reinterpret_cast<const char*>(activity_type), capped);
+    }
+  }
+  try {
+    if (state->on_done) {
+      state->on_done(status, std::move(result));
+    }
+  } catch (...) {
+  }
+}
+
+}  // namespace
+
+LinuxShareHost::LinuxShareHost() : cancel_tracker_(std::make_shared<ShareCancelTracker>()) {
   raw_ = nv_share_linux_create();
 }
 
 LinuxShareHost::~LinuxShareHost() {
-  cancel_tracker_.mark_destroyed();
+  cancel_tracker_->mark_destroyed();
   if (raw_ != nullptr) {
     nv_share_linux_destroy(raw_);
     raw_ = nullptr;
@@ -44,14 +87,14 @@ void LinuxShareHost::share(NvSurfaceToken /*surface*/,
                            uint64_t request_id,
                            const nv::hybrid::SharePayload& payload,
                            std::function<void(int32_t, nv::hybrid::ShareResult)> on_done) {
-  auto flag = cancel_tracker_.register_or_suppress(request_id);
-  if (!flag || !on_done) return;
+  auto flag = cancel_tracker_->register_or_suppress(request_id);
+  if (!flag) return;
 
   nv::share_detail::FileSlicePack files{};
   try {
     files = validate_payload_or_throw(payload);
   } catch (const nv::host::DirectError& err) {
-    if (!cancel_tracker_.finish_and_check_suppressed(request_id, flag)) {
+    if (!cancel_tracker_->finish_and_check_suppressed(request_id, flag) && on_done) {
       on_done(err.code(), nv::hybrid::ShareResult{});
     }
     return;
@@ -79,25 +122,16 @@ void LinuxShareHost::share(NvSurfaceToken /*surface*/,
   c_payload.file_lens = files.count > 0u ? files.lens.data() : nullptr;
   c_payload.file_count = files.count;
 
-  NvShareLinuxResult c_res{};
-  const int32_t rc = nv_share_linux_share(raw_, &c_payload, &c_res);
-  if (cancel_tracker_.finish_and_check_suppressed(request_id, flag)) return;
-
-  nv::hybrid::ShareResult out{};
-  out.outcome = nv::hybrid::is_valid_ShareOutcome(c_res.outcome)
-                    ? static_cast<nv::hybrid::ShareOutcome>(c_res.outcome)
-                    : nv::hybrid::ShareOutcome::Dismissed;
-  if (c_res.activity_type_len > 0u) {
-    const size_t capped = c_res.activity_type_len < NV_MAX_SHARE_ACTIVITY_TYPE_BYTES
-                              ? c_res.activity_type_len
-                              : static_cast<size_t>(NV_MAX_SHARE_ACTIVITY_TYPE_BYTES);
-    out.activityType = std::string(reinterpret_cast<const char*>(c_res.activity_type), capped);
-  }
-  on_done(rc, std::move(out));
+  auto state = std::make_unique<LinuxShareCallbackState>();
+  state->request_id = request_id;
+  state->tracker = cancel_tracker_;
+  state->cancelled = std::move(flag);
+  state->on_done = std::move(on_done);
+  nv_share_linux_share(raw_, &c_payload, &on_linux_share_done, state.release());
 }
 
 void LinuxShareHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id) {
-  cancel_tracker_.cancel(request_id);
+  cancel_tracker_->cancel(request_id);
 }
 
 }  // namespace nv::share::linux_host

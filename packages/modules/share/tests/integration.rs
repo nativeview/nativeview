@@ -25,6 +25,10 @@ fn payload_validation_enforces_content_scheme_and_bounds() {
         validate_share_payload(&SharePayload::empty()),
         Err(NvModStatus::InvalidArg)
     );
+    // Empty-authority URLs are rejected across all leaves.
+    for bad in ["https:///", "http://?q=1", "https://#x", "https://example.com\u{00A0}x"] {
+        assert_eq!(validate_share_url(bad), Err(NvModStatus::InvalidArg));
+    }
     assert_eq!(
         validate_share_payload(&SharePayload::empty().with_title("Only title")),
         Err(NvModStatus::InvalidArg)

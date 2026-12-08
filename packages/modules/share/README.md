@@ -18,7 +18,7 @@ Build a `SharePayload` with at least one of non-empty `text`, a valid `url` (`ht
 
 ```rust
 use std::sync::Arc;
-use nativeview_share::{MemoryShare, ShareOutcome, SharePayload, ShareService};
+use nativeview_share::{MemoryShare, SharePayload, ShareService};
 
 let backend = Arc::new(MemoryShare::new());
 let service = ShareService::new(backend);

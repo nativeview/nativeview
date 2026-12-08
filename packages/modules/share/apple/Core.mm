@@ -1,6 +1,7 @@
 #include <nv/share/apple/host.h>
 
 #include <nv/share/apple/core.h>
+#include <nv/share/validation.h>
 
 #include <memory>
 #include <string>
@@ -47,10 +48,11 @@ void on_apple_share_done(void* ctx,
                        ? static_cast<nv::hybrid::ShareOutcome>(outcome_raw)
                        : nv::hybrid::ShareOutcome::Dismissed;
   if (activity_type != nullptr && activity_type_len > 0u) {
-    const size_t capped = activity_type_len < NV_MAX_SHARE_ACTIVITY_TYPE_BYTES
-                              ? activity_type_len
-                              : static_cast<size_t>(NV_MAX_SHARE_ACTIVITY_TYPE_BYTES);
-    result.activityType = std::string(reinterpret_cast<const char*>(activity_type), capped);
+    const size_t capped = nv_share_utf8_truncate_len(
+        activity_type, activity_type_len, static_cast<size_t>(NV_MAX_SHARE_ACTIVITY_TYPE_BYTES));
+    if (capped > 0u) {
+      result.activityType = std::string(reinterpret_cast<const char*>(activity_type), capped);
+    }
   }
   try {
     if (state->on_done) {

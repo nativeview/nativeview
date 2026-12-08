@@ -79,8 +79,12 @@ void validateShareUrl(String url) {
     }
   }
   final lower = url.toLowerCase();
-  final validPrefix = (lower.startsWith('https://') && url.length > 8) ||
-      (lower.startsWith('http://') && url.length > 7) ||
+  final validPrefix = (lower.startsWith('https://') &&
+          url.length > 8 &&
+          !const <String>['/', '?', '#'].contains(url[8])) ||
+      (lower.startsWith('http://') &&
+          url.length > 7 &&
+          !const <String>['/', '?', '#'].contains(url[7])) ||
       (lower.startsWith('mailto:') && url.length > 7);
   if (!validPrefix) {
     throw DirectException(ModStatus.invalidArg.code, 'share url scheme must be http, https, or mailto');

@@ -50,9 +50,13 @@ static void nvFlutterShareDone(
         reply.result = nil;
         NSString *activity = nil;
         if (activityType != NULL && activityTypeLen > 0u) {
-            activity = [[NSString alloc] initWithBytes:activityType
-                                                length:activityTypeLen
-                                              encoding:NSUTF8StringEncoding];
+            size_t safeLen = nv_share_utf8_truncate_len(
+                activityType, activityTypeLen, (size_t)NV_MAX_SHARE_ACTIVITY_TYPE_BYTES);
+            if (safeLen > 0u) {
+                activity = [[NSString alloc] initWithBytes:activityType
+                                                    length:safeLen
+                                                  encoding:NSUTF8StringEncoding];
+            }
         }
         nvShareDispatchMain(^{
             if (status == NV_SHARE_APPLE_OK) {
@@ -69,7 +73,10 @@ static void nvFlutterShareDone(
 
 @interface NvShareFlutterPlugin () {
     pthread_mutex_t _lock;
+    pthread_cond_t _cond;
     NvShareAppleHost *_core;
+    NSUInteger _inFlight;
+    BOOL _detached;
 }
 @property(nonatomic, weak) FlutterMethodChannel *channel;
 @end
@@ -96,20 +103,33 @@ static void nvFlutterShareDone(
     self = [super init];
     if (self != nil) {
         pthread_mutex_init(&_lock, NULL);
+        pthread_cond_init(&_cond, NULL);
         _channel = channel;
         _core = nv_share_apple_create();
+        _inFlight = 0u;
+        _detached = NO;
     }
     return self;
 }
 
 - (void)dealloc {
     [self detach];
+    pthread_cond_destroy(&_cond);
     pthread_mutex_destroy(&_lock);
+}
+
+- (void)detachFromEngineForRegistrar:(NSObject<FlutterPluginRegistrar> *)registrar {
+    (void)registrar;
+    [self detach];
 }
 
 - (void)detach {
     NvShareAppleHost *toFree = NULL;
     pthread_mutex_lock(&_lock);
+    _detached = YES;
+    while (_inFlight > 0u) {
+        pthread_cond_wait(&_cond, &_lock);
+    }
     toFree = _core;
     _core = NULL;
     pthread_mutex_unlock(&_lock);
@@ -118,10 +138,31 @@ static void nvFlutterShareDone(
     }
 }
 
-- (void)handleMethodCall:(FlutterMethodCall *)call result:(FlutterResult)result {
+- (NvShareAppleHost *)acquireCore {
     pthread_mutex_lock(&_lock);
+    if (_detached || _core == NULL) {
+        pthread_mutex_unlock(&_lock);
+        return NULL;
+    }
+    _inFlight += 1u;
     NvShareAppleHost *core = _core;
     pthread_mutex_unlock(&_lock);
+    return core;
+}
+
+- (void)releaseCore {
+    pthread_mutex_lock(&_lock);
+    if (_inFlight > 0u) {
+        _inFlight -= 1u;
+    }
+    if (_inFlight == 0u && _detached) {
+        pthread_cond_broadcast(&_cond);
+    }
+    pthread_mutex_unlock(&_lock);
+}
+
+- (void)handleMethodCall:(FlutterMethodCall *)call result:(FlutterResult)result {
+    NvShareAppleHost *core = [self acquireCore];
     if (core == NULL) {
         result(nvShareMakeError(-10, @"Share plugin detached"));
         return;
@@ -130,6 +171,7 @@ static void nvFlutterShareDone(
     if ([call.method isEqualToString:@"canShare"]) {
         uint8_t can = 0u;
         int32_t rc = nv_share_apple_can_share(core, &can);
+        [self releaseCore];
         if (rc != NV_SHARE_APPLE_OK) {
             result(nvShareMakeError(rc, @"Apple canShare failed"));
         } else {
@@ -142,14 +184,22 @@ static void nvFlutterShareDone(
         NSDictionary *args = [call.arguments isKindOfClass:[NSDictionary class]]
                                  ? (NSDictionary *)call.arguments
                                  : @{};
+        id rawUrl = args[@"url"];
+        if (rawUrl != nil && rawUrl != [NSNull null]) {
+            if (![rawUrl isKindOfClass:[NSString class]] || [(NSString *)rawUrl length] == 0u) {
+                [self releaseCore];
+                result(nvShareMakeError(NV_SHARE_APPLE_INVALID_ARG, @"invalid or empty url"));
+                return;
+            }
+        }
         NSData *titleData = [args[@"title"] isKindOfClass:[NSString class]]
                                 ? [(NSString *)args[@"title"] dataUsingEncoding:NSUTF8StringEncoding]
                                 : nil;
         NSData *textData = [args[@"text"] isKindOfClass:[NSString class]]
                                ? [(NSString *)args[@"text"] dataUsingEncoding:NSUTF8StringEncoding]
                                : nil;
-        NSData *urlData = [args[@"url"] isKindOfClass:[NSString class]]
-                              ? [(NSString *)args[@"url"] dataUsingEncoding:NSUTF8StringEncoding]
+        NSData *urlData = [rawUrl isKindOfClass:[NSString class]]
+                              ? [(NSString *)rawUrl dataUsingEncoding:NSUTF8StringEncoding]
                               : nil;
         NSData *subjectData = [args[@"subject"] isKindOfClass:[NSString class]]
                                   ? [(NSString *)args[@"subject"] dataUsingEncoding:NSUTF8StringEncoding]
@@ -158,17 +208,20 @@ static void nvFlutterShareDone(
                                 ? (NSArray *)args[@"filePaths"]
                                 : @[];
         if (rawFiles.count > (NSUInteger)NV_MAX_SHARE_FILE_PATHS) {
+            [self releaseCore];
             result(nvShareMakeError(NV_SHARE_APPLE_INVALID_ARG, @"too many filePaths"));
             return;
         }
         NSMutableArray<NSData *> *fileDatas = [NSMutableArray arrayWithCapacity:rawFiles.count];
         for (id entry in rawFiles) {
             if (![entry isKindOfClass:[NSString class]]) {
+                [self releaseCore];
                 result(nvShareMakeError(NV_SHARE_APPLE_INVALID_ARG, @"invalid filePath entry"));
                 return;
             }
             NSData *d = [(NSString *)entry dataUsingEncoding:NSUTF8StringEncoding];
             if (d == nil) {
+                [self releaseCore];
                 result(nvShareMakeError(NV_SHARE_APPLE_INVALID_ARG, @"invalid UTF-8 filePath"));
                 return;
             }
@@ -199,9 +252,11 @@ static void nvFlutterShareDone(
         reply.result = result;
         void *ctx = (void *)CFBridgingRetain(reply);
         nv_share_apple_share(core, &payload, nvFlutterShareDone, ctx);
+        [self releaseCore];
         return;
     }
 
+    [self releaseCore];
     result(FlutterMethodNotImplemented);
 }
 

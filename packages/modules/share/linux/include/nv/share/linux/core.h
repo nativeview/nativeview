@@ -1,5 +1,6 @@
 /* Canonical Linux share sheet core (XDG Desktop Portal `org.freedesktop.portal.OpenURI` over GIO
- * with `xdg-email` and `xdg-open` POSIX fallbacks). Zero GTK3 dependency. */
+ * with `org.freedesktop.portal.Request::Response` signal handling and `xdg-email` / `xdg-open`
+ * fallbacks executed asynchronously off the calling UI thread). Zero GTK3 dependency. */
 #ifndef NV_SHARE_LINUX_CORE_H
 #define NV_SHARE_LINUX_CORE_H
 
@@ -28,6 +29,8 @@ extern "C" {
 #define nv_share_linux_destroy nv_share_linux_rs_destroy
 #define nv_share_linux_can_share nv_share_linux_rs_can_share
 #define nv_share_linux_share nv_share_linux_rs_share
+#define nv_share_linux_decode_file_uri nv_share_linux_rs_decode_file_uri
+#define nv_share_linux_safe_cli_path nv_share_linux_rs_safe_cli_path
 #endif
 
 typedef struct NvShareLinuxHost NvShareLinuxHost;
@@ -46,19 +49,26 @@ typedef struct NvShareLinuxPayload {
   size_t file_count;
 } NvShareLinuxPayload;
 
-typedef struct NvShareLinuxResult {
-  uint8_t outcome;
-  uint8_t activity_type[NV_MAX_SHARE_ACTIVITY_TYPE_BYTES];
-  size_t activity_type_len;
-} NvShareLinuxResult;
+typedef void (*nv_share_linux_done_cb)(
+    void* ctx,
+    int32_t status,
+    uint8_t outcome,
+    const uint8_t* activity_type,
+    size_t activity_type_len);
 
 NvShareLinuxHost* nv_share_linux_create(void);
 void nv_share_linux_destroy(NvShareLinuxHost* host);
 int32_t nv_share_linux_can_share(NvShareLinuxHost* host, uint8_t* out_can);
-int32_t nv_share_linux_share(
+void nv_share_linux_share(
     NvShareLinuxHost* host,
     const NvShareLinuxPayload* payload,
-    NvShareLinuxResult* out_res);
+    nv_share_linux_done_cb on_done,
+    void* ctx);
+
+/* Exposed for unit tests: decodes `file://` URIs (case-insensitive, percent-decoded) and
+ * returns a `malloc`-allocated local path safe against `-`-prefixed CLI flag injection. */
+char* nv_share_linux_decode_file_uri(const char* raw);
+char* nv_share_linux_safe_cli_path(const char* raw);
 
 #ifdef __cplusplus
 }

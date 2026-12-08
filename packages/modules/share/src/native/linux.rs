@@ -1,33 +1,14 @@
+use std::ffi::c_void;
+
 use nativeview_abi::NvModStatus;
 
-use super::{decode_activity_type, map_outcome, map_status};
-use crate::spec::{SharePayload, ShareResult};
+use super::async_ffi::{AsyncShareTracker, RawSharePayload, ShareCallback, ShareDoneCb};
+use super::map_status;
+use crate::spec::SharePayload;
 
 #[repr(C)]
 struct NvShareLinuxHost {
     _private: [u8; 0],
-}
-
-#[repr(C)]
-struct RawSharePayload {
-    title: *const u8,
-    title_len: usize,
-    text: *const u8,
-    text_len: usize,
-    url: *const u8,
-    url_len: usize,
-    subject: *const u8,
-    subject_len: usize,
-    file_ptrs: *const *const u8,
-    file_lens: *const usize,
-    file_count: usize,
-}
-
-#[repr(C)]
-struct RawShareResult {
-    outcome: u8,
-    activity_type: [u8; crate::MAX_SHARE_ACTIVITY_TYPE_BYTES],
-    activity_type_len: usize,
 }
 
 unsafe extern "C" {
@@ -37,21 +18,24 @@ unsafe extern "C" {
     fn nv_share_linux_rs_share(
         host: *mut NvShareLinuxHost,
         payload: *const RawSharePayload,
-        out_res: *mut RawShareResult,
-    ) -> i32;
+        on_done: ShareDoneCb,
+        ctx: *mut c_void,
+    );
 }
 
 pub struct OsHost {
     raw: *mut NvShareLinuxHost,
+    tracker: AsyncShareTracker,
 }
 
-// SAFETY: `NvShareLinuxHost` methods are thread-safe.
+// SAFETY: `NvShareLinuxHost` synchronizes async worker state internally via atomics.
 unsafe impl Send for OsHost {}
 // SAFETY: `NvShareLinuxHost` methods are thread-safe and `raw` only mutates in `Drop`.
 unsafe impl Sync for OsHost {}
 
 impl Drop for OsHost {
     fn drop(&mut self) {
+        self.tracker.cancel_all();
         if !self.raw.is_null() {
             // SAFETY: frees the opaque Linux share host.
             unsafe { nv_share_linux_rs_destroy(self.raw) };
@@ -64,7 +48,10 @@ impl OsHost {
     pub fn new() -> Self {
         // SAFETY: allocates the opaque Linux share host.
         let raw = unsafe { nv_share_linux_rs_create() };
-        Self { raw }
+        Self {
+            raw,
+            tracker: AsyncShareTracker::new(),
+        }
     }
 
     pub fn can_share(&self) -> Result<bool, NvModStatus> {
@@ -81,68 +68,21 @@ impl OsHost {
         }
     }
 
-    pub fn share(
-        &self,
-        payload: &SharePayload,
-        on_done: Box<dyn FnOnce(Result<ShareResult, NvModStatus>) + Send>,
-    ) -> Option<u64> {
+    pub fn share(&self, payload: &SharePayload, on_done: ShareCallback) -> Option<u64> {
         if self.raw.is_null() {
             on_done(Err(NvModStatus::Unsupported));
             return None;
         }
-        let mut file_ptrs: [*const u8; crate::MAX_SHARE_FILE_PATHS] =
-            [std::ptr::null(); crate::MAX_SHARE_FILE_PATHS];
-        let mut file_lens: [usize; crate::MAX_SHARE_FILE_PATHS] = [0; crate::MAX_SHARE_FILE_PATHS];
-        let file_count = payload.file_paths.len().min(crate::MAX_SHARE_FILE_PATHS);
-        for (i, path) in payload.file_paths.iter().take(file_count).enumerate() {
-            file_ptrs[i] = path.as_ptr();
-            file_lens[i] = path.len();
-        }
-        let raw_payload = RawSharePayload {
-            title: payload.title.as_deref().map_or(std::ptr::null(), str::as_ptr),
-            title_len: payload.title.as_deref().map_or(0, str::len),
-            text: payload.text.as_deref().map_or(std::ptr::null(), str::as_ptr),
-            text_len: payload.text.as_deref().map_or(0, str::len),
-            url: payload.url.as_deref().map_or(std::ptr::null(), str::as_ptr),
-            url_len: payload.url.as_deref().map_or(0, str::len),
-            subject: payload
-                .subject
-                .as_deref()
-                .map_or(std::ptr::null(), str::as_ptr),
-            subject_len: payload.subject.as_deref().map_or(0, str::len),
-            file_ptrs: if file_count > 0 {
-                file_ptrs.as_ptr()
-            } else {
-                std::ptr::null()
-            },
-            file_lens: if file_count > 0 {
-                file_lens.as_ptr()
-            } else {
-                std::ptr::null()
-            },
-            file_count,
-        };
-        let mut out_res = RawShareResult {
-            outcome: 0,
-            activity_type: [0u8; crate::MAX_SHARE_ACTIVITY_TYPE_BYTES],
-            activity_type_len: 0,
-        };
-        // SAFETY: `raw_payload` pointers borrow from `payload` and stack arrays for this call.
-        let rc = unsafe { nv_share_linux_rs_share(self.raw, &raw_payload, &mut out_res) };
-        let res = if rc == 0 {
-            Ok(ShareResult {
-                outcome: map_outcome(out_res.outcome),
-                activity_type: decode_activity_type(
-                    out_res.activity_type.as_ptr(),
-                    out_res.activity_type_len,
-                ),
+        let raw_host = self.raw;
+        self.tracker
+            .dispatch(payload, on_done, |raw_payload, cb, ctx| {
+                // SAFETY: `nv_share_linux_rs_share` copies all payload bytes synchronously before
+                // spawning its worker and invokes `cb` exactly once.
+                unsafe { nv_share_linux_rs_share(raw_host, raw_payload, cb, ctx) };
             })
-        } else {
-            Err(map_status(rc))
-        };
-        on_done(res);
-        None
     }
 
-    pub fn cancel_request(&self, _request_id: u64) {}
+    pub fn cancel_request(&self, request_id: u64) {
+        self.tracker.cancel(request_id);
+    }
 }

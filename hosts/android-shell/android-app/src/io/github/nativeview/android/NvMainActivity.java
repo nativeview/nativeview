@@ -19,6 +19,7 @@ import android.widget.TextView;
 import io.github.nativeview.host.generated.NvAbi;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
 import io.github.nativeview.linking.ActivityLinking;
+import io.github.nativeview.share.NativeShareHost;
 import io.github.nativeview.webauth.ActivityWebAuth;
 import io.github.nativeview.webauth.NativeWebAuthHost;
 import io.github.nativeview.modules.canvas.NvCanvasAndroidComponent;
@@ -55,6 +56,7 @@ public final class NvMainActivity extends Activity {
         webAuth = ActivityWebAuth.onCreate(this, launchIntent);
         final String[] pair = pairTarget(launchIntent);
         linking = ActivityLinking.onCreate(this, savedInstanceState, pair == null ? launchIntent : null);
+        NativeShareHost.onHostCreate(this);
 
         surfaceView = new NvAndroidViewSurface(this, linking.surfaceId());
         surfaceView.registerComponent(new NvImageAndroidComponent());
@@ -132,6 +134,15 @@ public final class NvMainActivity extends Activity {
         }
     }
 
+    @SuppressWarnings("deprecation")
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (NativeShareHost.onHostActivityResult(requestCode, resultCode, data)) {
+            return;
+        }
+        super.onActivityResult(requestCode, resultCode, data);
+    }
+
     @Override
     protected void onPause() {
         if (webAuth != null) {
@@ -206,6 +217,7 @@ public final class NvMainActivity extends Activity {
             linking.onDestroy(isChangingConfigurations());
             linking = null;
         }
+        NativeShareHost.onHostDestroy(this);
         super.onDestroy();
     }
 }

@@ -129,6 +129,20 @@ static inline int nv_share_ascii_eq_ci(const uint8_t* bytes, const char* lit, si
   return 1;
 }
 
+static inline size_t nv_share_utf8_truncate_len(
+    const uint8_t* bytes, size_t len, size_t max_bytes) {
+  if (bytes == NULL || len == 0u || max_bytes == 0u) return 0u;
+  size_t end = len < max_bytes ? len : max_bytes;
+  while (end > 0u && end < len && (bytes[end] & 0xC0u) == 0x80u) {
+    --end;
+  }
+  return end;
+}
+
+static inline int nv_share_is_url_host_start(uint8_t ch) {
+  return (ch != '/' && ch != '?' && ch != '#') ? 1 : 0;
+}
+
 static inline int nv_share_validate_url(const uint8_t* bytes, size_t len) {
   if (bytes == NULL || len == 0u || len > (size_t)NV_MAX_SHARE_URL_BYTES) return 0;
   size_t i = 0u;
@@ -140,8 +154,12 @@ static inline int nv_share_validate_url(const uint8_t* bytes, size_t len) {
       return 0;
     }
   }
-  if (len > 8u && nv_share_ascii_eq_ci(bytes, "https://", 8u)) return 1;
-  if (len > 7u && nv_share_ascii_eq_ci(bytes, "http://", 7u)) return 1;
+  if (len > 8u && nv_share_ascii_eq_ci(bytes, "https://", 8u)) {
+    return nv_share_is_url_host_start(bytes[8]);
+  }
+  if (len > 7u && nv_share_ascii_eq_ci(bytes, "http://", 7u)) {
+    return nv_share_is_url_host_start(bytes[7]);
+  }
   if (len > 7u && nv_share_ascii_eq_ci(bytes, "mailto:", 7u)) return 1;
   return 0;
 }

@@ -3,7 +3,7 @@
 
 #import <Foundation/Foundation.h>
 #import <TargetConditionals.h>
-#import <pthread.h>
+#import <stdatomic.h>
 #import <stdlib.h>
 #import <string.h>
 
@@ -40,12 +40,14 @@ static void nvShareInvokeDone(
     if (activityType != nil && activityType.length > 0u) {
         NSData *utf8 = [activityType dataUsingEncoding:NSUTF8StringEncoding];
         if (utf8 != nil && utf8.length > 0u) {
-            size_t len = (size_t)utf8.length;
-            if (len > (size_t)NV_MAX_SHARE_ACTIVITY_TYPE_BYTES) {
-                len = (size_t)NV_MAX_SHARE_ACTIVITY_TYPE_BYTES;
+            size_t len = nv_share_utf8_truncate_len(
+                (const uint8_t *)utf8.bytes,
+                (size_t)utf8.length,
+                (size_t)NV_MAX_SHARE_ACTIVITY_TYPE_BYTES);
+            if (len > 0u) {
+                on_done(ctx, status, outcome, (const uint8_t *)utf8.bytes, len);
+                return;
             }
-            on_done(ctx, status, outcome, (const uint8_t *)utf8.bytes, len);
-            return;
         }
     }
     on_done(ctx, status, outcome, NULL, 0u);
@@ -214,6 +216,66 @@ static NSView *nvMacFindAnchorView(void) {
 
 @end
 
+@interface NvIosShareSession : NSObject {
+    nv_share_apple_done_cb _onDone;
+    void *_ctx;
+    BOOL _settled;
+    __weak UIActivityViewController *_vc;
+    void (^_onFinish)(NvIosShareSession *session);
+}
+- (instancetype)initWithOnDone:(nv_share_apple_done_cb)onDone
+                           ctx:(void *)ctx
+                      onFinish:(void (^)(NvIosShareSession *))onFinish;
+- (void)attachController:(UIActivityViewController *)vc;
+- (void)settleWithStatus:(int32_t)status outcome:(uint8_t)outcome activity:(NSString *)activity;
+- (void)cancelForDestroy;
+@end
+
+@implementation NvIosShareSession
+
+- (instancetype)initWithOnDone:(nv_share_apple_done_cb)onDone
+                           ctx:(void *)ctx
+                      onFinish:(void (^)(NvIosShareSession *))onFinish {
+    self = [super init];
+    if (self != nil) {
+        _onDone = onDone;
+        _ctx = ctx;
+        _settled = NO;
+        _onFinish = [onFinish copy];
+    }
+    return self;
+}
+
+- (void)attachController:(UIActivityViewController *)vc {
+    _vc = vc;
+}
+
+- (void)settleWithStatus:(int32_t)status outcome:(uint8_t)outcome activity:(NSString *)activity {
+    if (_settled) return;
+    _settled = YES;
+    nv_share_apple_done_cb cb = _onDone;
+    void *ctx = _ctx;
+    _onDone = NULL;
+    _ctx = NULL;
+    _vc = nil;
+    void (^finish)(NvIosShareSession *) = _onFinish;
+    _onFinish = nil;
+    nvShareInvokeDone(cb, ctx, status, outcome, activity);
+    if (finish != nil) {
+        finish(self);
+    }
+}
+
+- (void)cancelForDestroy {
+    UIActivityViewController *vc = _vc;
+    if (vc != nil && vc.presentingViewController != nil && !vc.isBeingDismissed) {
+        [vc dismissViewControllerAnimated:NO completion:nil];
+    }
+    [self settleWithStatus:NV_SHARE_APPLE_CANCELLED outcome:NV_SHARE_OUTCOME_DISMISSED activity:nil];
+}
+
+@end
+
 static UIViewController *nvIosFindTopViewController(void) {
     UIApplication *app = [UIApplication sharedApplication];
     if (app == nil) return nil;
@@ -246,15 +308,97 @@ static UIViewController *nvIosFindTopViewController(void) {
     return top;
 }
 
+static BOOL nvIosCanPresentOnController(UIViewController *presenter) {
+    return presenter != nil && presenter.view != nil && presenter.view.window != nil &&
+           presenter.presentedViewController == nil && !presenter.isBeingDismissed &&
+           !presenter.isBeingPresented;
+}
+
 #endif
 
-struct NvShareAppleHost {
-    pthread_mutex_t lock;
-    int destroyed;
+/* ARC-owned state object retained by `NvShareAppleHost`, queued main-thread blocks, and active
+ * share sessions so `nv_share_apple_destroy` never causes a UAF or main-thread data race. */
+@interface NvShareAppleState : NSObject {
+@public
+    _Atomic int destroyedAtomic;
+}
+@property(nonatomic, assign) BOOL destroyed;
 #if TARGET_OS_OSX
-    void *active_sessions_cf; /* CFMutableArrayRef / NSMutableArray<NvMacShareSession *> */
+@property(nonatomic, strong, readonly) NSMutableArray<NvMacShareSession *> *macSessions;
+#elif TARGET_OS_IPHONE
+@property(nonatomic, strong, readonly) NSMutableArray<NvIosShareSession *> *iosSessions;
 #endif
+- (void)markDestroyedAndCancelAllOnMain;
+@end
+
+@implementation NvShareAppleState
+
+- (instancetype)init {
+    self = [super init];
+    if (self != nil) {
+        atomic_init(&destroyedAtomic, 0);
+        _destroyed = NO;
+#if TARGET_OS_OSX
+        _macSessions = [NSMutableArray array];
+#elif TARGET_OS_IPHONE
+        _iosSessions = [NSMutableArray array];
+#endif
+    }
+    return self;
+}
+
+- (void)markDestroyedAndCancelAllOnMain {
+    _destroyed = YES;
+#if TARGET_OS_OSX
+    NSArray<NvMacShareSession *> *snapshot = [_macSessions copy];
+    [_macSessions removeAllObjects];
+    for (NvMacShareSession *session in snapshot) {
+        [session cancelForDestroy];
+    }
+#elif TARGET_OS_IPHONE
+    NSArray<NvIosShareSession *> *snapshot = [_iosSessions copy];
+    [_iosSessions removeAllObjects];
+    for (NvIosShareSession *session in snapshot) {
+        [session cancelForDestroy];
+    }
+#endif
+}
+
+@end
+
+struct NvShareAppleHost {
+    void *state_cf; /* CFBridgingRetain(NvShareAppleState *) */
 };
+
+static NSURL *nvBuildShareUrl(NSString *urlStr) {
+    if (urlStr == nil || urlStr.length == 0u) return nil;
+    NSURL *url = [NSURL URLWithString:urlStr];
+    if (url != nil) return url;
+    /* Fallback for valid non-ASCII IRIs: percent-encode while preserving URL delimiters. */
+    NSCharacterSet *allowed = [NSCharacterSet URLFragmentAllowedCharacterSet];
+    NSString *encoded = [urlStr stringByAddingPercentEncodingWithAllowedCharacters:allowed];
+    return encoded != nil ? [NSURL URLWithString:encoded] : nil;
+}
+
+static NSURL *nvBuildFileShareUrl(NSString *path) {
+    if (path == nil || path.length == 0u) return nil;
+    NSString *lower = [path lowercaseString];
+    if ([lower hasPrefix:@"file://"]) {
+        NSURL *parsed = [NSURL URLWithString:path];
+        if (parsed != nil && parsed.isFileURL) {
+            return parsed;
+        }
+        NSString *rest = [path substringFromIndex:7u];
+        if ([[rest lowercaseString] hasPrefix:@"localhost/"]) {
+            rest = [rest substringFromIndex:9u];
+        }
+        NSString *decoded = [rest stringByRemovingPercentEncoding];
+        NSString *localPath = decoded != nil ? decoded : rest;
+        if (localPath.length == 0u) return nil;
+        return [NSURL fileURLWithPath:localPath];
+    }
+    return [NSURL fileURLWithPath:path];
+}
 
 static NSArray *nvBuildShareItems(
     NSString *text,
@@ -278,7 +422,7 @@ static NSArray *nvBuildShareItems(
 #endif
     }
     if (urlStr != nil && urlStr.length > 0u) {
-        NSURL *url = [NSURL URLWithString:urlStr];
+        NSURL *url = nvBuildShareUrl(urlStr);
         if (url != nil) {
 #if TARGET_OS_IPHONE
             if (!wrappedSubject && subject != nil && subject.length > 0u) {
@@ -293,9 +437,7 @@ static NSArray *nvBuildShareItems(
         }
     }
     for (NSString *path in filePaths) {
-        if (path.length == 0u) continue;
-        NSURL *fileUrl = [path hasPrefix:@"file://"] ? [NSURL URLWithString:path]
-                                                     : [NSURL fileURLWithPath:path];
+        NSURL *fileUrl = nvBuildFileShareUrl(path);
         if (fileUrl != nil) {
             [items addObject:fileUrl];
         }
@@ -303,76 +445,73 @@ static NSArray *nvBuildShareItems(
     return items;
 }
 
-NvShareAppleHost *nv_share_apple_create(void) {
-    NvShareAppleHost *host = (NvShareAppleHost *)calloc(1u, sizeof(*host));
-    if (host == NULL) return NULL;
-    pthread_mutex_init(&host->lock, NULL);
-    host->destroyed = 0;
+static uint8_t nvProbeShareAvailableOnMain(void) {
 #if TARGET_OS_OSX
-    NSMutableArray *sessions = [NSMutableArray array];
-    host->active_sessions_cf = (void *)CFBridgingRetain(sessions);
+    return nvMacFindAnchorView() != nil ? 1u : 0u;
+#elif TARGET_OS_IPHONE
+    return nvIosCanPresentOnController(nvIosFindTopViewController()) ? 1u : 0u;
+#else
+    return 0u;
 #endif
-    return host;
+}
+
+/* Probes availability strictly on the main thread without deadlocking headless CLI/test binaries
+ * that have no active CFRunLoop on the main thread. */
+static uint8_t nvProbeShareAvailableSafe(void) {
+    if ([NSThread isMainThread]) {
+        return nvProbeShareAvailableOnMain();
+    }
+    __block uint8_t available = 0u;
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        available = nvProbeShareAvailableOnMain();
+        dispatch_semaphore_signal(sem);
+    });
+    dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(50 * NSEC_PER_MSEC));
+    if (dispatch_semaphore_wait(sem, deadline) != 0) {
+        return 0u;
+    }
+    return available;
+}
+
+NvShareAppleHost *nv_share_apple_create(void) {
+    @autoreleasepool {
+        NvShareAppleHost *host = (NvShareAppleHost *)calloc(1u, sizeof(*host));
+        if (host == NULL) return NULL;
+        NvShareAppleState *state = [[NvShareAppleState alloc] init];
+        host->state_cf = (void *)CFBridgingRetain(state);
+        return host;
+    }
 }
 
 void nv_share_apple_destroy(NvShareAppleHost *host) {
     if (host == NULL) return;
-#if TARGET_OS_OSX
-    NSArray<NvMacShareSession *> *toCancel = nil;
-    pthread_mutex_lock(&host->lock);
-    host->destroyed = 1;
-    if (host->active_sessions_cf != NULL) {
-        NSMutableArray<NvMacShareSession *> *sessions =
-            (__bridge NSMutableArray<NvMacShareSession *> *)host->active_sessions_cf;
-        toCancel = [sessions copy];
-        [sessions removeAllObjects];
+    @autoreleasepool {
+        NvShareAppleState *state = nil;
+        if (host->state_cf != NULL) {
+            state = (NvShareAppleState *)CFBridgingRelease(host->state_cf);
+            host->state_cf = NULL;
+        }
+        free(host);
+        if (state != nil) {
+            atomic_store(&state->destroyedAtomic, 1);
+            nvShareRunOnMain(^{
+                [state markDestroyedAndCancelAllOnMain];
+            });
+        }
     }
-    pthread_mutex_unlock(&host->lock);
-    for (NvMacShareSession *session in toCancel) {
-        [session cancelForDestroy];
-    }
-    if (host->active_sessions_cf != NULL) {
-        CFRelease(host->active_sessions_cf);
-        host->active_sessions_cf = NULL;
-    }
-#else
-    pthread_mutex_lock(&host->lock);
-    host->destroyed = 1;
-    pthread_mutex_unlock(&host->lock);
-#endif
-    pthread_mutex_destroy(&host->lock);
-    free(host);
 }
 
 int32_t nv_share_apple_can_share(NvShareAppleHost *host, uint8_t *out_can) {
     if (out_can == NULL) return NV_SHARE_APPLE_INVALID_ARG;
     *out_can = 0u;
-    if (host == NULL) return NV_SHARE_APPLE_OK;
+    if (host == NULL || host->state_cf == NULL) return NV_SHARE_APPLE_OK;
     @autoreleasepool {
-        __block uint8_t available = 0u;
-        void (^probe)(void) = ^{
-#if TARGET_OS_OSX
-            available = nvMacFindAnchorView() != nil ? 1u : 0u;
-#elif TARGET_OS_IPHONE
-            available = nvIosFindTopViewController() != nil ? 1u : 0u;
-#else
-            available = 0u;
-#endif
-        };
-        if ([NSThread isMainThread]) {
-            probe();
-        } else {
-            /* Safe non-blocking probe: avoid deadlocking if caller holds a lock while main
-             * queue is idle in a CLI/test binary without a running CFRunLoop. */
-            if (NSThread.isMultiThreaded) {
-#if TARGET_OS_OSX
-                available = (NSApp != nil && NSApp.windows.count > 0u) ? 1u : 0u;
-#elif TARGET_OS_IPHONE
-                dispatch_sync(dispatch_get_main_queue(), probe);
-#endif
-            }
+        NvShareAppleState *state = (__bridge NvShareAppleState *)host->state_cf;
+        if (atomic_load(&state->destroyedAtomic) != 0) {
+            return NV_SHARE_APPLE_OK;
         }
-        *out_can = available;
+        *out_can = nvProbeShareAvailableSafe();
     }
     return NV_SHARE_APPLE_OK;
 }
@@ -383,7 +522,7 @@ void nv_share_apple_share(
     nv_share_apple_done_cb on_done,
     void *ctx) {
     if (on_done == NULL) return;
-    if (host == NULL || payload == NULL) {
+    if (host == NULL || host->state_cf == NULL || payload == NULL) {
         nvShareInvokeDone(on_done, ctx, NV_SHARE_APPLE_INVALID_ARG, NV_SHARE_OUTCOME_DISMISSED, nil);
         return;
     }
@@ -399,6 +538,12 @@ void nv_share_apple_share(
     }
 
     @autoreleasepool {
+        NvShareAppleState *state = (__bridge NvShareAppleState *)host->state_cf;
+        if (atomic_load(&state->destroyedAtomic) != 0) {
+            nvShareInvokeDone(on_done, ctx, NV_SHARE_APPLE_CANCELLED, NV_SHARE_OUTCOME_DISMISSED, nil);
+            return;
+        }
+
         NSString *text = nvShareCopyUtf8(payload->text, payload->text_len);
         NSString *urlStr = nvShareCopyUtf8(payload->url, payload->url_len);
         NSString *subject = nvShareCopyUtf8(payload->subject, payload->subject_len);
@@ -415,16 +560,19 @@ void nv_share_apple_share(
             return;
         }
 
-        pthread_mutex_lock(&host->lock);
-        int isDestroyed = host->destroyed;
-        pthread_mutex_unlock(&host->lock);
-        if (isDestroyed) {
-            nvShareInvokeDone(on_done, ctx, NV_SHARE_APPLE_CANCELLED, NV_SHARE_OUTCOME_DISMISSED, nil);
+        if (![NSThread isMainThread] && nvProbeShareAvailableSafe() == 0u) {
+            nvShareInvokeDone(on_done, ctx, NV_SHARE_APPLE_UNSUPPORTED, NV_SHARE_OUTCOME_DISMISSED, nil);
             return;
         }
 
+        /* Retain `state` (ARC) — never capture raw `NvShareAppleHost *host`. */
+        nvShareRunOnMain(^{
+            if (state.destroyed || atomic_load(&state->destroyedAtomic) != 0) {
+                nvShareInvokeDone(
+                    on_done, ctx, NV_SHARE_APPLE_CANCELLED, NV_SHARE_OUTCOME_DISMISSED, nil);
+                return;
+            }
 #if TARGET_OS_OSX
-        if ([NSThread isMainThread]) {
             NSView *anchor = nvMacFindAnchorView();
             if (anchor == nil) {
                 nvShareInvokeDone(
@@ -436,67 +584,27 @@ void nv_share_apple_share(
                          onDone:on_done
                             ctx:ctx
                        onFinish:^(NvMacShareSession *finished) {
-                           pthread_mutex_lock(&host->lock);
-                           if (!host->destroyed && host->active_sessions_cf != NULL) {
-                               NSMutableArray *sessions =
-                                   (__bridge NSMutableArray *)host->active_sessions_cf;
-                               [sessions removeObjectIdenticalTo:finished];
-                           }
-                           pthread_mutex_unlock(&host->lock);
+                           [state.macSessions removeObjectIdenticalTo:finished];
                        }];
-            pthread_mutex_lock(&host->lock);
-            if (!host->destroyed && host->active_sessions_cf != NULL) {
-                NSMutableArray *sessions = (__bridge NSMutableArray *)host->active_sessions_cf;
-                [sessions addObject:session];
-            }
-            pthread_mutex_unlock(&host->lock);
+            [state.macSessions addObject:session];
             [session presentItems:items inView:anchor];
-        } else {
-            if (NSApp == nil || NSApp.windows.count == 0u) {
-                nvShareInvokeDone(
-                    on_done, ctx, NV_SHARE_APPLE_UNSUPPORTED, NV_SHARE_OUTCOME_DISMISSED, nil);
-                return;
-            }
-            nvShareRunOnMain(^{
-                NSView *anchor = nvMacFindAnchorView();
-                if (anchor == nil) {
-                    nvShareInvokeDone(
-                        on_done, ctx, NV_SHARE_APPLE_UNSUPPORTED, NV_SHARE_OUTCOME_DISMISSED, nil);
-                    return;
-                }
-                NvMacShareSession *session = [[NvMacShareSession alloc]
-                    initWithSubject:subject
-                             onDone:on_done
-                                ctx:ctx
-                           onFinish:^(NvMacShareSession *finished) {
-                               pthread_mutex_lock(&host->lock);
-                               if (!host->destroyed && host->active_sessions_cf != NULL) {
-                                   NSMutableArray *sessions =
-                                       (__bridge NSMutableArray *)host->active_sessions_cf;
-                                   [sessions removeObjectIdenticalTo:finished];
-                               }
-                               pthread_mutex_unlock(&host->lock);
-                           }];
-                pthread_mutex_lock(&host->lock);
-                if (!host->destroyed && host->active_sessions_cf != NULL) {
-                    NSMutableArray *sessions = (__bridge NSMutableArray *)host->active_sessions_cf;
-                    [sessions addObject:session];
-                }
-                pthread_mutex_unlock(&host->lock);
-                [session presentItems:items inView:anchor];
-            });
-        }
 #elif TARGET_OS_IPHONE
-        nvShareRunOnMain(^{
             UIViewController *presenter = nvIosFindTopViewController();
-            if (presenter == nil) {
+            if (!nvIosCanPresentOnController(presenter)) {
                 nvShareInvokeDone(
                     on_done, ctx, NV_SHARE_APPLE_UNSUPPORTED, NV_SHARE_OUTCOME_DISMISSED, nil);
                 return;
             }
+            NvIosShareSession *session = [[NvIosShareSession alloc]
+                initWithOnDone:on_done
+                           ctx:ctx
+                      onFinish:^(NvIosShareSession *finished) {
+                          [state.iosSessions removeObjectIdenticalTo:finished];
+                      }];
             UIActivityViewController *vc =
                 [[UIActivityViewController alloc] initWithActivityItems:items
                                                   applicationActivities:nil];
+            [session attachController:vc];
             UIPopoverPresentationController *popover = vc.popoverPresentationController;
             if (popover != nil && presenter.view != nil) {
                 popover.sourceView = presenter.view;
@@ -504,32 +612,33 @@ void nv_share_apple_share(
                 popover.sourceRect = CGRectMake(CGRectGetMidX(b), CGRectGetMidY(b), 1.0, 1.0);
                 popover.permittedArrowDirections = 0;
             }
-            __block BOOL settled = NO;
             vc.completionWithItemsHandler = ^(UIActivityType activityType,
                                               BOOL completed,
                                               NSArray *returnedItems,
                                               NSError *activityError) {
                 (void)returnedItems;
-                if (settled) return;
-                settled = YES;
                 if (completed) {
-                    nvShareInvokeDone(
-                        on_done, ctx, NV_SHARE_APPLE_OK, NV_SHARE_OUTCOME_COMPLETED, activityType);
+                    [session settleWithStatus:NV_SHARE_APPLE_OK
+                                      outcome:NV_SHARE_OUTCOME_COMPLETED
+                                     activity:activityType];
                 } else if (activityError != nil &&
                            !([activityError.domain isEqualToString:NSCocoaErrorDomain] &&
                              activityError.code == NSUserCancelledError)) {
-                    nvShareInvokeDone(
-                        on_done, ctx, NV_SHARE_APPLE_IO_ERROR, NV_SHARE_OUTCOME_DISMISSED,
-                        activityType);
+                    [session settleWithStatus:NV_SHARE_APPLE_IO_ERROR
+                                      outcome:NV_SHARE_OUTCOME_DISMISSED
+                                     activity:activityType];
                 } else {
-                    nvShareInvokeDone(
-                        on_done, ctx, NV_SHARE_APPLE_OK, NV_SHARE_OUTCOME_DISMISSED, activityType);
+                    [session settleWithStatus:NV_SHARE_APPLE_OK
+                                      outcome:NV_SHARE_OUTCOME_DISMISSED
+                                     activity:activityType];
                 }
             };
+            [state.iosSessions addObject:session];
             [presenter presentViewController:vc animated:YES completion:nil];
-        });
 #else
-        nvShareInvokeDone(on_done, ctx, NV_SHARE_APPLE_UNSUPPORTED, NV_SHARE_OUTCOME_DISMISSED, nil);
+            nvShareInvokeDone(
+                on_done, ctx, NV_SHARE_APPLE_UNSUPPORTED, NV_SHARE_OUTCOME_DISMISSED, nil);
 #endif
+        });
     }
 }

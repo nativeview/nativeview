@@ -2,22 +2,28 @@ package io.github.nativeview.share;
 
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentSender;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
+import java.lang.ref.WeakReference;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
 /**
  * Pure Android SDK share sheet host (zero AndroidX) built on {@link Intent#ACTION_SEND},
- * {@link Intent#ACTION_SEND_MULTIPLE}, and {@link Intent#createChooser(Intent, CharSequence)}.
+ * {@link Intent#ACTION_SEND_MULTIPLE}, and {@link Intent#createChooser(Intent, CharSequence, IntentSender)}.
  *
- * <p>On Android API 24+, file shares must use {@code content://} URIs (raw {@code file://} URIs
- * or bare filesystem paths are rejected with {@link #STATUS_INVALID_ARG} instead of crashing with
- * {@code FileUriExposedException}).
+ * <p>On Android API 24+, file shares must use {@code content://} URIs with a non-empty authority
+ * (raw {@code file://} URIs or bare filesystem paths are rejected with {@link #STATUS_INVALID_ARG}
+ * instead of crashing with {@code FileUriExposedException}). All shared {@code content://} URIs are
+ * attached to {@link ClipData} with {@link Intent#FLAG_GRANT_READ_URI_PERMISSION} on both the inner
+ * send intent and the returned chooser intent.
  */
 public final class NativeShareHost {
     public static final int STATUS_OK = 0;
@@ -31,6 +37,19 @@ public final class NativeShareHost {
     public static final int OUTCOME_COMPLETED = 1;
     public static final int OUTCOME_DISMISSED = 2;
 
+    /** Callback hook used by {@code AndroidShareHost} to receive host Activity results. */
+    public interface ActivityResultDelegate {
+        void onHostActivityAttached(Activity activity);
+
+        boolean onHostActivityResult(int requestCode, int resultCode, Intent data);
+    }
+
+    private static final Object HOST_LOCK = new Object();
+    private static WeakReference<Activity> hostActivityRef;
+    private static WeakReference<ActivityResultDelegate> activeDelegateRef;
+    private static AutoCloseable activeRegistration;
+    private static Object activeKotlinHost;
+
     private final Context appContext;
 
     public NativeShareHost(Context context) {
@@ -39,6 +58,124 @@ public final class NativeShareHost {
         }
         Context app = context.getApplicationContext();
         this.appContext = app != null ? app : context;
+    }
+
+    /** Registers the active Kotlin {@code AndroidShareHost} delegate to receive Activity results. */
+    public static void registerActiveDelegate(ActivityResultDelegate delegate) {
+        Activity current;
+        synchronized (HOST_LOCK) {
+            activeDelegateRef = delegate != null ? new WeakReference<>(delegate) : null;
+            current = hostActivityRef != null ? hostActivityRef.get() : null;
+        }
+        if (delegate != null && current != null) {
+            delegate.onHostActivityAttached(current);
+        }
+    }
+
+    /** Unregisters {@code delegate} if it is currently the active delegate. */
+    public static void unregisterActiveDelegate(ActivityResultDelegate delegate) {
+        synchronized (HOST_LOCK) {
+            if (activeDelegateRef != null && activeDelegateRef.get() == delegate) {
+                activeDelegateRef = null;
+            }
+        }
+    }
+
+    /** Returns the currently attached host {@link Activity}, if alive. */
+    public static Activity currentHostActivity() {
+        synchronized (HOST_LOCK) {
+            return hostActivityRef != null ? hostActivityRef.get() : null;
+        }
+    }
+
+    /**
+     * Called from {@code NvMainActivity.onCreate}: binds the host {@link Activity} and, when the
+     * Kotlin Direct-FFI {@code AndroidShareHost} + {@code ShareHostBridge} classes are present on
+     * the runtime classpath, registers the Direct-FFI share host automatically.
+     */
+    public static void onHostCreate(Activity activity) {
+        if (activity == null) return;
+        ActivityResultDelegate delegate;
+        synchronized (HOST_LOCK) {
+            hostActivityRef = new WeakReference<>(activity);
+            delegate = activeDelegateRef != null ? activeDelegateRef.get() : null;
+            if (activeKotlinHost == null) {
+                tryRegisterDirectHostLocked(activity);
+            }
+        }
+        if (delegate != null) {
+            delegate.onHostActivityAttached(activity);
+        }
+    }
+
+    /** Called from {@code NvMainActivity.onActivityResult} to complete pending share requests. */
+    public static boolean onHostActivityResult(int requestCode, int resultCode, Intent data) {
+        ActivityResultDelegate delegate;
+        synchronized (HOST_LOCK) {
+            delegate = activeDelegateRef != null ? activeDelegateRef.get() : null;
+        }
+        return delegate != null && delegate.onHostActivityResult(requestCode, resultCode, data);
+    }
+
+    /** Called from {@code NvMainActivity.onDestroy} to detach and dispose any auto-registered host. */
+    public static void onHostDestroy(Activity activity) {
+        ActivityResultDelegate delegate = null;
+        AutoCloseable toClose = null;
+        Object kotlinHostToDispose = null;
+        synchronized (HOST_LOCK) {
+            if (hostActivityRef != null && hostActivityRef.get() == activity) {
+                hostActivityRef = null;
+                delegate = activeDelegateRef != null ? activeDelegateRef.get() : null;
+                toClose = activeRegistration;
+                activeRegistration = null;
+                kotlinHostToDispose = activeKotlinHost;
+                activeKotlinHost = null;
+            }
+        }
+        if (delegate != null) {
+            delegate.onHostActivityAttached(null);
+        }
+        if (toClose != null) {
+            try {
+                toClose.close();
+            } catch (Throwable ignored) {
+            }
+        }
+        if (kotlinHostToDispose != null) {
+            try {
+                Method dispose = kotlinHostToDispose.getClass().getMethod("dispose");
+                dispose.invoke(kotlinHostToDispose);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static void tryRegisterDirectHostLocked(Activity activity) {
+        try {
+            Class<?> hostCls = Class.forName("io.github.nativeview.share.AndroidShareHost");
+            Class<?> bridgeCls = Class.forName("io.github.nativeview.hybrid.ShareHostBridge");
+            Class<?> ifaceCls = Class.forName("io.github.nativeview.hybrid.HybridShareHost");
+            Class<?> directCls = Class.forName("io.github.nativeview.host.DirectHost");
+
+            Object host = hostCls.getConstructor(Context.class, Activity.class, java.util.concurrent.Executor.class)
+                    .newInstance(activity.getApplicationContext(), activity, null);
+            activeKotlinHost = host;
+
+            long regFn = (Long) directCls.getMethod("registerHostFnPtr").invoke(null);
+            long unregFn = (Long) directCls.getMethod("unregisterHostFnPtr").invoke(null);
+            long wireFn = (Long) directCls.getMethod("registerWireBridgeFnPtr").invoke(null);
+            if (regFn != 0L) {
+                Object bridgeInstance = bridgeCls.getField("INSTANCE").get(null);
+                Method register = bridgeCls.getMethod(
+                        "register", long.class, ifaceCls, long.class, long.class);
+                Object reg = register.invoke(bridgeInstance, regFn, host, unregFn, wireFn);
+                if (reg instanceof AutoCloseable) {
+                    activeRegistration = (AutoCloseable) reg;
+                }
+            }
+        } catch (Throwable ignored) {
+            // Pure-Java zero-Kotlin build or native library not yet loaded; Java host remains usable.
+        }
     }
 
     /**
@@ -63,6 +200,21 @@ public final class NativeShareHost {
             String url,
             List<String> filePaths,
             String subject) {
+        return buildChooserIntent(title, text, url, filePaths, subject, null);
+    }
+
+    /**
+     * Builds the validated Android chooser {@link Intent}, optionally supplying an
+     * {@link IntentSender} (API 22+) that receives {@link Intent#EXTRA_CHOSEN_COMPONENT} when the
+     * user picks a target application.
+     */
+    public Intent buildChooserIntent(
+            String title,
+            String text,
+            String url,
+            List<String> filePaths,
+            String subject,
+            IntentSender chosenComponentSender) {
         if (!ShareValidator.isValidPayload(title, text, url, filePaths, subject)) {
             return null;
         }
@@ -71,12 +223,17 @@ public final class NativeShareHost {
         if (filePaths != null && !filePaths.isEmpty()) {
             for (String raw : filePaths) {
                 String lower = raw.toLowerCase(Locale.ROOT);
-                // Enforce content:// URIs on API 24+ so FileUriExposedException is never thrown.
+                // Enforce content:// URIs with non-empty authority on API 24+ so
+                // FileUriExposedException is never thrown.
                 if (!lower.startsWith("content://")) {
                     return null;
                 }
                 Uri parsed = Uri.parse(raw);
-                if (parsed == null || !"content".equalsIgnoreCase(parsed.getScheme())) {
+                String authority = parsed != null ? parsed.getAuthority() : null;
+                if (parsed == null
+                        || !"content".equalsIgnoreCase(parsed.getScheme())
+                        || authority == null
+                        || authority.isEmpty()) {
                     return null;
                 }
                 streamUris.add(parsed);
@@ -99,6 +256,15 @@ public final class NativeShareHost {
             sendIntent.setType("text/plain");
         }
 
+        CharSequence chooserTitle = (title != null && !title.isEmpty()) ? title : null;
+        if (!streamUris.isEmpty()) {
+            ClipData clipData = ClipData.newRawUri(chooserTitle, streamUris.get(0));
+            for (int i = 1; i < streamUris.size(); ++i) {
+                clipData.addItem(new ClipData.Item(streamUris.get(i)));
+            }
+            sendIntent.setClipData(clipData);
+        }
+
         String combinedText = combineTextAndUrl(text, url);
         if (combinedText != null) {
             sendIntent.putExtra(Intent.EXTRA_TEXT, combinedText);
@@ -111,8 +277,25 @@ public final class NativeShareHost {
             sendIntent.putExtra(Intent.EXTRA_TITLE, title);
         }
 
-        CharSequence chooserTitle = (title != null && !title.isEmpty()) ? title : null;
-        return Intent.createChooser(sendIntent, chooserTitle);
+        Intent chooser = chosenComponentSender != null
+                ? Intent.createChooser(sendIntent, chooserTitle, chosenComponentSender)
+                : Intent.createChooser(sendIntent, chooserTitle);
+        if (!streamUris.isEmpty()) {
+            chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        }
+        return chooser;
+    }
+
+    /** Convenience overload without a chooser target {@link IntentSender}. */
+    public int launchShare(
+            Activity activity,
+            int requestCode,
+            String title,
+            String text,
+            String url,
+            List<String> filePaths,
+            String subject) {
+        return launchShare(activity, requestCode, title, text, url, filePaths, subject, null);
     }
 
     /**
@@ -127,11 +310,13 @@ public final class NativeShareHost {
             String text,
             String url,
             List<String> filePaths,
-            String subject) {
+            String subject,
+            IntentSender chosenComponentSender) {
         if (!ShareValidator.isValidPayload(title, text, url, filePaths, subject)) {
             return STATUS_INVALID_ARG;
         }
-        Intent chooser = buildChooserIntent(title, text, url, filePaths, subject);
+        Intent chooser = buildChooserIntent(
+                title, text, url, filePaths, subject, chosenComponentSender);
         if (chooser == null) {
             return STATUS_INVALID_ARG;
         }
@@ -177,5 +362,9 @@ public final class NativeShareHost {
             return pm.resolveActivity(intent, PackageManager.ResolveInfoFlags.of(0L)) != null;
         }
         return pm.resolveActivity(intent, 0) != null;
+    }
+
+    Context appContext() {
+        return appContext;
     }
 }

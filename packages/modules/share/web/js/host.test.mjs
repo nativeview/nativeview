@@ -78,6 +78,11 @@ test('navigator.share resolves to Completed and maps AbortError/NotAllowedError 
           e.name = 'NotAllowedError';
           throw e;
         }
+        if (data.text === 'data-err') {
+          const e = new Error('bad data');
+          e.name = 'DataError';
+          throw e;
+        }
       },
     },
     async () => {
@@ -139,6 +144,43 @@ test('navigator.share resolves to Completed and maps AbortError/NotAllowedError 
             subject: null,
           }),
         (err) => err.code === rt.InvalidArg,
+      );
+
+      for (const badUrl of ['https:///', 'http://?q=1', 'https://#frag']) {
+        await assert.rejects(
+          () =>
+            host.share({
+              title: null,
+              text: null,
+              url: badUrl,
+              filePaths: [],
+              subject: null,
+            }),
+          (err) => err.code === rt.InvalidArg,
+        );
+      }
+
+      // Empty title falls back to subject.
+      await host.share({
+        title: '',
+        text: 'Body',
+        url: null,
+        filePaths: [],
+        subject: 'Fallback Subject',
+      });
+      assert.equal(calls[calls.length - 1].title, 'Fallback Subject');
+
+      // DataError maps explicitly to Unsupported.
+      await assert.rejects(
+        () =>
+          host.share({
+            title: null,
+            text: 'data-err',
+            url: null,
+            filePaths: [],
+            subject: null,
+          }),
+        (err) => err.code === rt.Unsupported,
       );
     },
   );

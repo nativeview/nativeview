@@ -143,10 +143,13 @@ pub fn validate_share_url(url: &str) -> Result<&str, NvModStatus> {
     }
 
     let bytes = url.as_bytes();
-    let has_allowed_scheme = (bytes.len() > 8 && bytes[..8].eq_ignore_ascii_case(b"https://"))
+    let has_allowed_scheme = (bytes.len() > 8
+        && bytes[..8].eq_ignore_ascii_case(b"https://")
+        && !matches!(bytes[8], b'/' | b'?' | b'#'))
         || (bytes.len() > 7
-            && (bytes[..7].eq_ignore_ascii_case(b"http://")
-                || bytes[..7].eq_ignore_ascii_case(b"mailto:")));
+            && bytes[..7].eq_ignore_ascii_case(b"http://")
+            && !matches!(bytes[7], b'/' | b'?' | b'#'))
+        || (bytes.len() > 7 && bytes[..7].eq_ignore_ascii_case(b"mailto:"));
     if !has_allowed_scheme {
         return Err(NvModStatus::InvalidArg);
     }

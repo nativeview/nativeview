@@ -16,13 +16,15 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     const POLICY_H: &str = "cxx/include/nv/share/nv_share_policy.generated.h";
     const VALIDATION_H: &str = "cxx/include/nv/share/validation.h";
-    rerun_if_changed(&[POLICY_H, VALIDATION_H]);
+    rerun_if_changed(&[POLICY_H, VALIDATION_H, "windows/winrt_abi.h", "linux/portal.h"]);
 
     // On a fresh clone/worktree before `nv codegen abi` has run, provide a bootstrap policy header
     // in `OUT_DIR` so `nativeview-share --features native` still compiles cleanly.
     let out_dir = PathBuf::from(env::var("OUT_DIR")?);
     let bootstrap_inc = if !Path::new(POLICY_H).exists() {
-        let fallback = out_dir.join("nv_share_policy.generated.h");
+        let policy_dir = out_dir.join("nv/share");
+        fs::create_dir_all(&policy_dir)?;
+        let fallback = policy_dir.join("nv_share_policy.generated.h");
         fs::write(
             &fallback,
             concat!(
@@ -44,8 +46,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         None
     };
     let mut extra_inc: Vec<&Path> = vec![Path::new("cxx/include")];
+    let bootstrap_sub = bootstrap_inc.as_ref().map(|d| d.join("nv/share"));
     if let Some(dir) = bootstrap_inc.as_deref() {
         extra_inc.push(dir);
+    }
+    if let Some(sub) = bootstrap_sub.as_deref() {
+        extra_inc.push(sub);
     }
 
     compile_apple_core(&AppleCoreConfig {
@@ -63,8 +69,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     compile_win_core(&WinCoreConfig {
         source: "windows/core.c",
-        header: "windows/core.h",
-        include_dir: "windows",
+        header: "windows/include/nv/share/windows/core.h",
+        include_dir: "windows/include",
         extra_files: &[],
         extra_includes: &extra_inc,
         defines: &[("NV_SHARE_WIN_RUST_BUILD", "1")],

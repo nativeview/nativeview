@@ -74,8 +74,12 @@ function isAllowedShareUrl(url) {
     if (/\s/.test(url[i])) return false;
   }
   const lower = url.toLowerCase();
-  if (lower.startsWith('https://')) return url.length > 8;
-  if (lower.startsWith('http://')) return url.length > 7;
+  if (lower.startsWith('https://')) {
+    return url.length > 8 && !'/?#'.includes(url[8]);
+  }
+  if (lower.startsWith('http://')) {
+    return url.length > 7 && !'/?#'.includes(url[7]);
+  }
   if (lower.startsWith('mailto:')) return url.length > 7;
   return false;
 }
@@ -197,8 +201,13 @@ class WebShareHost {
 
     /** @type {ShareData} */
     const shareData = {};
-    const effectiveTitle = payload.title ?? payload.subject ?? undefined;
-    if (effectiveTitle !== undefined && effectiveTitle.length > 0) {
+    const effectiveTitle =
+      payload.title && payload.title.length > 0
+        ? payload.title
+        : payload.subject && payload.subject.length > 0
+          ? payload.subject
+          : undefined;
+    if (effectiveTitle !== undefined) {
       shareData.title = effectiveTitle;
     }
     if (hasText && payload.text !== null && payload.text !== undefined) {
@@ -234,6 +243,9 @@ class WebShareHost {
       }
       if (name === 'NotAllowedError') {
         throw this.rt.fail(this.rt.PermissionDenied, 'Web Share requires a transient user gesture');
+      }
+      if (name === 'DataError') {
+        throw this.rt.fail(this.rt.Unsupported, 'Web Share payload is unsupported by browser');
       }
       if (name === 'TypeError') {
         throw this.rt.fail(this.rt.InvalidArg, 'Invalid Web Share payload');

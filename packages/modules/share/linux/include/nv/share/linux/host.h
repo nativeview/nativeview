@@ -5,13 +5,14 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 
 struct NvShareLinuxHost;
 
 namespace nv::share::linux_host {
 
 /// Linux (XDG Desktop Portal `org.freedesktop.portal.OpenURI` / `xdg-email` / `xdg-open`)
-/// Direct-FFI Share host leaf, delegating to the canonical `linux/core.c` pure-C11 core.
+/// Direct-FFI Share host leaf, delegating to the canonical `linux/core.c` pure-C11 async core.
 class LinuxShareHost final : public nv::hybrid::HybridShareHost {
  public:
   LinuxShareHost();
@@ -29,7 +30,7 @@ class LinuxShareHost final : public nv::hybrid::HybridShareHost {
 
  private:
   NvShareLinuxHost* raw_ = nullptr;
-  nv::share_detail::ShareCancelTracker cancel_tracker_;
+  std::shared_ptr<nv::share_detail::ShareCancelTracker> cancel_tracker_;
 };
 
 }  // namespace nv::share::linux_host
