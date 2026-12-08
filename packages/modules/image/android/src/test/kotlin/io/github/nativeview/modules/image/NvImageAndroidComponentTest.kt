@@ -235,4 +235,39 @@ class NvImageAndroidComponentTest {
         renderer.components().notifyMemoryPressure(io.github.nativeview.host.generated.NvAbi.MEMORY_PRESSURE_CRITICAL)
         assertNull("registry notifyMemoryPressure trims image cache", cache.getSync("k", 32, 32, NvMediaFitValues.ImageFit.CONTAIN))
     }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun samplingControlsBitmapDrawableFilterWithoutRedecodingOnToggle() {
+        host.resources[11] = imageSourceBytes(1, pngBytes(0xFF38BDF8.toInt(), 8, 8))
+        val f1 = TestScene(frameId = 1, epoch = 1).node(2, 1, 0f, 0f, 64f, 64f)
+        val img1 = f1.table(NvImageTables.Image.KEY, NvImageTables.Image.WORDS)
+        f1.primary(2, 0)
+            .set(img1, 2, NvImageTables.Image.SRC, 11)
+            .set(img1, 2, NvImageTables.Image.SAMPLING, NvMediaFitValues.ImageSampling.NEAREST)
+        apply(f1)
+
+        val iv = renderer.viewOf(f1.id(2)) as ImageView
+        assertEquals(1, host.reads[11])
+        assertEquals(
+            "NEAREST must disable BitmapDrawable bilinear filtering",
+            false,
+            (iv.drawable as BitmapDrawable).paint.isFilterBitmap,
+        )
+
+        // Delta frame switches SAMPLING from NEAREST -> LINEAR without changing SRC.
+        val f2 = TestScene(frameId = 2, epoch = 1).node(2, 1, 0f, 0f, 64f, 64f).also { it.dirty = intArrayOf(2) }
+        val img2 = f2.table(NvImageTables.Image.KEY, NvImageTables.Image.WORDS)
+        f2.primary(2, 0)
+            .set(img2, 2, NvImageTables.Image.SRC, 11)
+            .set(img2, 2, NvImageTables.Image.SAMPLING, NvMediaFitValues.ImageSampling.LINEAR)
+        apply(f2)
+
+        assertEquals("sampling change reuses decoded bitmap without re-reading resource", 1, host.reads[11])
+        assertEquals(
+            "LINEAR must enable BitmapDrawable bilinear filtering",
+            true,
+            (iv.drawable as BitmapDrawable).paint.isFilterBitmap,
+        )
+    }
 }

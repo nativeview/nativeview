@@ -285,7 +285,7 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
                     }
                 },
             readOnly = input.readOnly,
-            singleLine = !input.multiline,
+            singleLine = !NvTextInputHints.effectiveMultiline(input.multiline, input.secure, input.inputKind),
             textStyle = style,
             visualTransformation = visualTransformation,
             keyboardOptions = NvTextInputComposeHints.keyboardOptions(input),

@@ -118,6 +118,7 @@ val testProjects = linkedMapOf(
     "nativeview-system-env-showcase-android" to "packages/modules/system-env/example/android",
     "nativeview-text-input-android" to "packages/modules/text-input/android",
     "nativeview-text-input-compose" to "packages/modules/text-input/compose",
+    "nativeview-text-input-example-android" to "packages/modules/text-input/example/android",
     "nativeview-time-picker-android" to "packages/modules/time-picker/android",
     "nativeview-time-picker-compose" to "packages/modules/time-picker/compose",
     "nativeview-toggle-android" to "packages/modules/toggle/android",

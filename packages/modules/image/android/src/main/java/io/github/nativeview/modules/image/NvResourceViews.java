@@ -3,6 +3,8 @@ package io.github.nativeview.modules.image;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.PorterDuff;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.Drawable;
 import android.widget.ImageView;
 
 import io.github.nativeview.host.FrameHost;
@@ -41,6 +43,7 @@ final class NvResourceViews {
         int boundEpoch;
         float boundDensity;
         int boundBucket = -1;
+        boolean filterBitmap = true;
         String appliedAlt;
 
         ImageSlot(int nodeId, ImageView view) {
@@ -127,6 +130,10 @@ final class NvResourceViews {
         final ImageView view = slot.view;
         final int fit = table.u32(row, NvImageTables.Image.FIT);
         view.setScaleType(scaleType(fit));
+        final int sampling = table.u32(row, NvImageTables.Image.SAMPLING);
+        final boolean filterBitmap = sampling != NvMediaFitValues.ImageSampling.NEAREST;
+        slot.filterBitmap = filterBitmap;
+        applyFilterBitmap(view, filterBitmap);
         if (table.isPresent(row, NvImageTables.Image.TINT)) {
             view.setColorFilter(Rgba.toArgb(table.color(row, NvImageTables.Image.TINT)), PorterDuff.Mode.SRC_IN);
         } else {
@@ -177,8 +184,23 @@ final class NvResourceViews {
         final String cacheKey = inline != null ? NvBitmapCache.encodedKey(res, inline) : url;
         final ImageRequest request = new ImageRequest(this, view, slot, cacheKey, inline, url, reqW, reqH, fit, res, reqSeq);
         final Bitmap immediate = request.issue();
-        if (immediate != null) view.setImageBitmap(immediate);
+        if (immediate != null) setImageBitmapWithSampling(view, immediate, slot.filterBitmap);
         else view.setImageDrawable(null);
+    }
+
+    private static void applyFilterBitmap(ImageView view, boolean filterBitmap) {
+        final Drawable drawable = view.getDrawable();
+        if (drawable instanceof BitmapDrawable) {
+            final BitmapDrawable bd = (BitmapDrawable) drawable;
+            if (bd.getPaint().isFilterBitmap() != filterBitmap) {
+                bd.setFilterBitmap(filterBitmap);
+            }
+        }
+    }
+
+    private static void setImageBitmapWithSampling(ImageView view, Bitmap bitmap, boolean filterBitmap) {
+        view.setImageBitmap(bitmap);
+        applyFilterBitmap(view, filterBitmap);
     }
 
     /**
@@ -232,7 +254,7 @@ final class NvResourceViews {
             final Long currentSeq = self.activeImageSeq.get(target);
             if (currentSeq == null || currentSeq != seq || s.resourceId != res) return;
             final Bitmap bitmap = decoded != null ? decoded : issue();
-            if (bitmap != null) target.setImageBitmap(bitmap);
+            if (bitmap != null) setImageBitmapWithSampling(target, bitmap, s.filterBitmap);
         }
     }
 

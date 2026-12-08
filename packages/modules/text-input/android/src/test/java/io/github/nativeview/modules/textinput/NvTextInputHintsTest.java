@@ -88,6 +88,19 @@ final class NvTextInputHintsTest {
         assertEquals(
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD,
                 NvTextInputHints.inputType(false, false, InputKind.PASSWORD, InputMode.TEXT, -1));
+        assertFalse(NvTextInputHints.effectiveMultiline(true, true, InputKind.PASSWORD));
+        assertFalse(NvTextInputHints.effectiveMultiline(true, false, InputKind.PASSWORD));
+        assertTrue(NvTextInputHints.effectiveMultiline(true, false, InputKind.TEXT));
+        assertEquals(
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD,
+                NvTextInputHints.inputType(true, true, InputKind.PASSWORD, InputMode.TEXT, -1));
+        assertEquals(
+                EditorInfo.IME_ACTION_DONE
+                        | EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                        | (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O
+                                ? EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+                                : 0),
+                NvTextInputHints.imeOptions(true, InputKind.PASSWORD, InputMode.TEXT, true));
         assertEquals(
                 InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL,
                 NvTextInputHints.inputType(false, false, InputKind.NUMBER, InputMode.TEXT, -1));

@@ -85,3 +85,11 @@ swift build
 swift test
 swift run TextInputShowcaseApp
 ```
+
+## Android Views Showcase (`android/`)
+
+Zero-AndroidX standalone Android Views showcase exercising `NvTextInputAndroidComponent`, `NvEditText`, `NvTextInputSpans`, and `NvSceneRenderer` across all 5 presets (`Plain Text`, `Email`, `Password` single-line + span suppression, `Multiline`, `Styled Spans`), live toggles (`Secure`, `Multiline`, `Read Only`, `Styled Spans`), controlled `Reset`/`Clear` (`valueGen`), and `EventRingWriter` `Change`/`Submit` telemetry.
+
+```bash
+./scripts/test-android.sh :nativeview-text-input-example-android:testDebugUnitTest :nativeview-text-input-example-android:assembleDebug
+```

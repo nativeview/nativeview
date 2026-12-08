@@ -349,4 +349,22 @@ class NvAndroidBitmapCacheTest {
         NvDiskImageCache.shared(ctx)?.clear()
         server.close()
     }
+
+    @Test
+    fun closeShutsDownOwnedExecutorWithoutClosingSharedCallerExecutor() {
+        val owned = NvBitmapCache(1024 * 1024)
+        assertFalse(owned.isOwnedExecutorShutdown())
+        owned.close()
+        assertTrue("owned private decode executor must shut down on close()", owned.isOwnedExecutorShutdown())
+
+        val sharedExec = java.util.concurrent.Executors.newSingleThreadExecutor()
+        try {
+            val borrowing = NvBitmapCache(1024 * 1024, sharedExec)
+            borrowing.close()
+            assertFalse("caller-supplied shared executor must stay alive after close()", sharedExec.isShutdown)
+            assertFalse(borrowing.isOwnedExecutorShutdown())
+        } finally {
+            sharedExec.shutdownNow()
+        }
+    }
 }

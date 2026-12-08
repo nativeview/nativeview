@@ -19,6 +19,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -94,7 +95,9 @@ public final class NvBitmapCache implements AutoCloseable {
     private final ArrayDeque<Consumer<Bitmap>> deferred = new ArrayDeque<>();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Executor executor;
+    private final ExecutorService ownedExecutor;
     private final LongSupplier clockMs;
+    private volatile boolean closed;
     private int pendingJobs;
     /** Process-wide {@code ComponentCallbacks2} registration shared by every embedding surface. */
     private ComponentCallbacks2 componentCallbacks;
@@ -105,7 +108,7 @@ public final class NvBitmapCache implements AutoCloseable {
     private static final Object NATIVE_BACKOFF_SENTINEL = new Object();
 
     public NvBitmapCache(int maxBytes) {
-        this(maxBytes, defaultExecutor(), NvBitmapCache::monotonicNowMs);
+        this(maxBytes, null, NvBitmapCache::monotonicNowMs);
     }
 
     /** A cache decoding on {@code executor} (tests inject a gated one to land purges mid-decode). */
@@ -123,11 +126,17 @@ public final class NvBitmapCache implements AutoCloseable {
                 return Math.max(1, value.getAllocationByteCount());
             }
         };
-        this.executor = executor != null ? executor : defaultExecutor();
+        if (executor != null) {
+            this.ownedExecutor = null;
+            this.executor = executor;
+        } else {
+            this.ownedExecutor = defaultExecutor();
+            this.executor = this.ownedExecutor;
+        }
         this.clockMs = clockMs != null ? clockMs : NvBitmapCache::monotonicNowMs;
     }
 
-    private static Executor defaultExecutor() {
+    private static ExecutorService defaultExecutor() {
         final int threads = Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() / 2));
         final AtomicInteger idx = new AtomicInteger(0);
         return Executors.newFixedThreadPool(threads, r -> {
@@ -135,6 +144,10 @@ public final class NvBitmapCache implements AutoCloseable {
             t.setDaemon(true);
             return t;
         });
+    }
+
+    boolean isOwnedExecutorShutdown() {
+        return ownedExecutor != null && ownedExecutor.isShutdown();
     }
 
     static int quantizeBucket(int px) { return NvBitmapDecoder.quantizeBucket(px); }
@@ -280,7 +293,7 @@ public final class NvBitmapCache implements AutoCloseable {
     }
 
     public Bitmap getSync(String srcKey, int reqW, int reqH, int fit) {
-        if (srcKey == null || srcKey.isEmpty()) return null;
+        if (closed || srcKey == null || srcKey.isEmpty()) return null;
         final int bucket = neededBucket(srcKey, reqW, reqH, fit);
         final Object nativeHit = probeNative(srcKey, bucket);
         if (nativeHit instanceof Bitmap) return (Bitmap) nativeHit;
@@ -342,7 +355,7 @@ public final class NvBitmapCache implements AutoCloseable {
             int fit,
             boolean asyncAllowed,
             Consumer<Bitmap> onReady) {
-        if (srcKey == null || srcKey.isEmpty()) return null;
+        if (closed || srcKey == null || srcKey.isEmpty()) return null;
         final int bucket = neededBucket(srcKey, reqW, reqH, fit);
         final Object nativeProbe = probeNative(srcKey, bucket);
         if (nativeProbe == NATIVE_BACKOFF_SENTINEL) return null;
@@ -562,9 +575,14 @@ public final class NvBitmapCache implements AutoCloseable {
         failedAtMs.evictAll();
     }
 
-    /** Destroys the native cache handle and releases all pinned native {@code GlobalRef} bitmaps. */
+    /**
+     * Destroys the native cache handle, releases all pinned native {@code GlobalRef} bitmaps,
+     * and shuts down any private decode executor owned by this instance (never a caller-supplied
+     * shared executor).
+     */
     @Override
     public void close() {
+        closed = true;
         generation.incrementAndGet();
         synchronized (nativeLock) {
             if (nativeHandle != 0L) {
@@ -573,7 +591,15 @@ public final class NvBitmapCache implements AutoCloseable {
                 NvNativeImageCache.nativeDestroy(h);
             }
         }
+        synchronized (inflightLock) {
+            inFlight.clear();
+            deferred.clear();
+            pendingJobs = 0;
+        }
         lru.evictAll();
         failedAtMs.evictAll();
+        if (ownedExecutor != null) {
+            ownedExecutor.shutdownNow();
+        }
     }
 }

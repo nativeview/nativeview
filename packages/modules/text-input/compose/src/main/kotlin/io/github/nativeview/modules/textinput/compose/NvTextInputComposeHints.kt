@@ -77,8 +77,9 @@ object NvTextInputComposeHints {
             }
         }
 
+        val effMultiline = NvTextInputHints.effectiveMultiline(input.multiline, input.secure, input.inputKind)
         val imeAction = when {
-            input.multiline -> ImeAction.Default
+            effMultiline -> ImeAction.Default
             mode == InputMode.SEARCH || input.inputKind == InputKind.SEARCH -> ImeAction.Search
             else -> ImeAction.Done
         }

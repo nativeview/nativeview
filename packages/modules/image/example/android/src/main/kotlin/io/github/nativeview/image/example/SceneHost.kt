@@ -43,12 +43,25 @@ private class ImageShowcaseFrameHost : FrameHost {
  * Hosts a live [NvSceneRenderer] + [NvImageAndroidComponent] pair rendering the primary
  * `nv.image` [ImageView] and a 5-fit live comparison strip inside one `NvSceneView` frame.
  */
-class StageHost(
+class StageHost private constructor(
     context: Context,
     val stageRoot: FrameLayout,
     rawDensity: Float,
-    val cache: NvBitmapCache = NvBitmapCache(16 * 1024 * 1024),
+    val cache: NvBitmapCache,
+    private val ownsCache: Boolean,
 ) {
+    constructor(
+        context: Context,
+        stageRoot: FrameLayout,
+        rawDensity: Float,
+        cache: NvBitmapCache? = null,
+    ) : this(
+        context = context,
+        stageRoot = stageRoot,
+        rawDensity = rawDensity,
+        cache = cache ?: NvBitmapCache(16 * 1024 * 1024),
+        ownsCache = cache == null,
+    )
     val density: Float = if (rawDensity.isFinite() && rawDensity > 0f) rawDensity else 1f
     val component: NvImageAndroidComponent = NvImageAndroidComponent(cache)
     private val registry: NvAndroidComponentRegistry = NvAndroidComponentRegistry().register(component)
@@ -81,7 +94,9 @@ class StageHost(
         isDisposed = true
         renderer.clear()
         component.clear()
-        cache.clear()
+        if (ownsCache) {
+            cache.close()
+        }
     }
 
     companion object {
@@ -159,6 +174,10 @@ class StageHost(
             val row = NvTables.Visual.defaults()
             writeField(row, NvTables.Visual.BACKGROUND, bgRgba)
             writeField(row, NvTables.Visual.BORDER_RADIUS, java.lang.Float.floatToRawIntBits(radiusDp))
+            if (radiusDp > 0f) {
+                writeField(row, NvTables.Visual.OVERFLOW_X, NvTables.Values.Overflow.HIDDEN)
+                writeField(row, NvTables.Visual.OVERFLOW_Y, NvTables.Values.Overflow.HIDDEN)
+            }
             return row
         }
 

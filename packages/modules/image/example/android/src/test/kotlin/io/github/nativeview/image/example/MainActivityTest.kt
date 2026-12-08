@@ -3,8 +3,11 @@ package io.github.nativeview.image.example
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.GradientDrawable
 import android.view.View
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -136,12 +139,45 @@ class MainActivityTest {
         activity.tintButtons[ShowcaseTint.Original]!!.performClick()
         assertNull(activity.stageHost.primaryImageView()?.colorFilter)
 
-        // 5. Rounded 18px button updates state cleanly.
+        // 5. Rounded 18px toggles clipToOutline and outline radius on the primary ImageView.
+        val ivBeforeRound = checkNotNull(activity.stageHost.primaryImageView())
+        assertFalse("unrounded image does not clipToOutline", ivBeforeRound.clipToOutline)
         activity.roundedButton.performClick()
         assertTrue(activity.config.rounded)
         assertEquals("Rounded: On", activity.roundedButton.text.toString())
+        val ivRounded = checkNotNull(activity.stageHost.primaryImageView())
+        assertTrue("rounded image enables clipToOutline", ivRounded.clipToOutline)
+        val roundedBg = ivRounded.background as? GradientDrawable
+        assertNotNull("rounded image installs GradientDrawable outline", roundedBg)
+        assertEquals(18f * activity.stageHost.density, roundedBg!!.cornerRadius, 0.01f)
+        activity.roundedButton.performClick()
+        assertFalse(activity.config.rounded)
+        assertFalse("clearing rounded disables clipToOutline", ivRounded.clipToOutline)
+        assertEquals(0f, (ivRounded.background as GradientDrawable).cornerRadius, 0.01f)
 
-        // 6. Teardown cleans renderer and bitmap cache cleanly.
+        // 6. Sampling Nearest vs Linear on upscaled 8x8 PixelSprite toggles BitmapDrawable filter flag and rendered pixels.
+        activity.updateConfig(
+            ShowcaseConfig(
+                preset = ShowcasePreset.PixelSprite,
+                fit = ShowcaseFit.Contain,
+                sampling = ShowcaseSampling.Nearest,
+                stage = ShowcaseStage.Square,
+            ),
+        )
+        val nearestDrawable = checkNotNull(activity.stageHost.primaryImageView()?.drawable as? BitmapDrawable)
+        assertFalse("Nearest sampling disables filterBitmap", nearestDrawable.paint.isFilterBitmap)
+        val nearestBmp = renderPrimary(activity)
+
+        activity.samplingButtons[ShowcaseSampling.Linear]!!.performClick()
+        val linearDrawable = checkNotNull(activity.stageHost.primaryImageView()?.drawable as? BitmapDrawable)
+        assertTrue("Linear sampling enables filterBitmap", linearDrawable.paint.isFilterBitmap)
+        val linearBmp = renderPrimary(activity)
+        assertTrue(
+            "Nearest vs Linear upscaling of 8x8 PixelSprite must diverge visually",
+            diffPixels(nearestBmp, linearBmp) > 64,
+        )
+
+        // 7. Teardown disposes renderer and closes the owned bitmap cache cleanly.
         controller.destroy()
         assertTrue(activity.stageHost.isDisposed)
     }

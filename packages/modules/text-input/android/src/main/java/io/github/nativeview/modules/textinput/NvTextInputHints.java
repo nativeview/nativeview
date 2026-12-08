@@ -116,6 +116,14 @@ public final class NvTextInputHints {
         return secure || kind == InputKind.PASSWORD;
     }
 
+    /**
+     * Canonical cross-backend multiline rule matching Rust {@code effective_multiline}: password /
+     * secure inputs stay single-line even when {@code multiline} is set.
+     */
+    public static boolean effectiveMultiline(boolean multiline, boolean secure, int kind) {
+        return multiline && !isSecure(secure, kind);
+    }
+
     /** Returns {@code true} when {@code inputType} disables IME suggestions / autocomplete. */
     public static boolean isSuggestionsDisabled(int inputType) {
         return (inputType & InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0;
@@ -140,9 +148,6 @@ public final class NvTextInputHints {
                 }
             } else {
                 type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD;
-                if (multiline) {
-                    type |= InputType.TYPE_TEXT_FLAG_MULTI_LINE;
-                }
             }
             return type;
         }
@@ -202,7 +207,7 @@ public final class NvTextInputHints {
      */
     public static int imeOptions(boolean multiline, int kind, int mode, boolean secure) {
         final int effMode = effectiveInputMode(mode, kind);
-        final int action = multiline
+        final int action = effectiveMultiline(multiline, secure, kind)
                 ? EditorInfo.IME_ACTION_NONE
                 : (effMode == InputMode.SEARCH || kind == InputKind.SEARCH)
                         ? EditorInfo.IME_ACTION_SEARCH
