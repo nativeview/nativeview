@@ -23,12 +23,16 @@ struct AppleTextInputNodeState {
   bool read_only = false;
   bool disabled = false;
   bool multiline = false;
+  bool secure = false;
+  bool base_style_synced = false;
   uint32_t max_length = 0u;
   std::string last_committed;
   std::string pre_comp;
   std::string comp_text;
   std::optional<std::string> pending_app;
   std::optional<uint32_t> pending_value_gen;
+  nv::apple::NodeStyle last_style{};
+  std::optional<nv::text_input::DecodedTextInputSpans> last_spans;
   AppleSpansCacheKey spans_cache;
 };
 
@@ -42,6 +46,7 @@ struct TextInputPluginState : std::enable_shared_from_this<TextInputPluginState>
                    NSString *_Nullable marked_text, void (^_Nullable write_back)(NSString *_Nonnull next_text));
   void handle_focus(uint32_t node_id, BOOL focused);
   BOOL handle_submit(uint32_t node_id, NSString *_Nonnull text, BOOL has_marked);
+  void reapply_spans(uint32_t node_id, bool force = false);
   void clear_node(uint32_t node_id);
 
   bool is_composing(uint32_t node_id) const noexcept;

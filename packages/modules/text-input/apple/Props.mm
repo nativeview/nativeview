@@ -51,14 +51,19 @@ void write_text_input_preserving_selection(NvPlatformView *view, NSString *text)
 #else
   if ([view isKindOfClass:[UITextField class]]) {
     UITextField *field = (UITextField *)view;
+    // Capture integer selection offsets BEFORE mutating `field.text`, as mutation invalidates
+    // `UITextPosition` instances from the previous document snapshot.
     UITextRange *prev = field.selectedTextRange;
+    const BOOL has_prev_sel = (prev != nil);
+    const NSInteger prev_s_off =
+        has_prev_sel ? [field offsetFromPosition:field.beginningOfDocument toPosition:prev.start] : 0;
+    const NSInteger prev_e_off =
+        has_prev_sel ? [field offsetFromPosition:field.beginningOfDocument toPosition:prev.end] : 0;
     field.text = safe;
-    if (prev != nil) {
+    if (has_prev_sel) {
       const NSInteger len = static_cast<NSInteger>(safe.length);
-      const NSInteger s_off =
-          std::clamp([field offsetFromPosition:field.beginningOfDocument toPosition:prev.start], NSInteger{0}, len);
-      const NSInteger e_off =
-          std::clamp([field offsetFromPosition:field.beginningOfDocument toPosition:prev.end], s_off, len);
+      const NSInteger s_off = std::clamp(prev_s_off, NSInteger{0}, len);
+      const NSInteger e_off = std::clamp(prev_e_off, s_off, len);
       UITextPosition *s_pos = [field positionFromPosition:field.beginningOfDocument offset:s_off];
       UITextPosition *e_pos = [field positionFromPosition:field.beginningOfDocument offset:e_off];
       if (s_pos != nil && e_pos != nil) field.selectedTextRange = [field textRangeFromPosition:s_pos toPosition:e_pos];

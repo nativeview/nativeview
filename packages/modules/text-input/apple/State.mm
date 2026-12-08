@@ -196,9 +196,11 @@ void TextInputPluginState::handle_edit(uint32_t node_id, NSString *text, BOOL ha
   if (clamped && write_back != nil) {
     const auto scope = st.controlled.host_write();
     write_back(safe_text);
+    st.spans_cache.invalidate();
   }
 
   std::vector<TextEventSpec> batch;
+  const bool was_composing = st.composing;
   if (st.composing) {
     const std::string committed = committed_segment(st.pre_comp, cur);
     st.composing = false;
@@ -218,6 +220,7 @@ void TextInputPluginState::handle_edit(uint32_t node_id, NSString *text, BOOL ha
   auto it = nodes.find(node_id);
   if (it == nodes.end()) return;
 
+  bool wrote_back = clamped;
   if (emitted) {
     if (host != nil && host.dispatchesSynchronously) {
       if (const auto answer = read_live_app_value(host, node_id)) {
@@ -230,10 +233,13 @@ void TextInputPluginState::handle_edit(uint32_t node_id, NSString *text, BOOL ha
           const auto scope = it2->second.controlled.host_write();
           if (write_back != nil) {
             write_back(nv::apple::nsstring_from_utf8_or_empty(it2->second.controlled.app_value()));
+            it2->second.spans_cache.invalidate();
+            wrote_back = true;
           }
         }
       }
     }
+    if (was_composing || wrote_back) reapply_spans(node_id, /*force=*/was_composing);
     return;
   }
 
@@ -248,9 +254,14 @@ void TextInputPluginState::handle_edit(uint32_t node_id, NSString *text, BOOL ha
       it->second.synced = true;
       it->second.last_committed = deferred;
       const auto scope = it->second.controlled.host_write();
-      if (write_back != nil) write_back(nv::apple::nsstring_from_utf8_or_empty(deferred));
+      if (write_back != nil) {
+        write_back(nv::apple::nsstring_from_utf8_or_empty(deferred));
+        it->second.spans_cache.invalidate();
+        wrote_back = true;
+      }
     }
   }
+  if (was_composing || wrote_back) reapply_spans(node_id, /*force=*/was_composing);
 }
 
 void TextInputPluginState::handle_focus(uint32_t node_id, BOOL focused) {
@@ -266,6 +277,27 @@ void TextInputPluginState::handle_focus(uint32_t node_id, BOOL focused) {
     it->second.pre_comp.clear();
   }
   dispatch_focus_events(host, node_id, close_comp, focused == YES);
+  if (!focused) {
+#if TARGET_OS_OSX
+    // On macOS, blurring an `NSTextField` detaches the shared field editor; re-apply spans onto
+    // `attributedStringValue` so styled spans survive blur and IME-abort-on-blur.
+    reapply_spans(node_id, /*force=*/true);
+#else
+    if (close_comp) reapply_spans(node_id, /*force=*/true);
+#endif
+  }
+}
+
+void TextInputPluginState::reapply_spans(uint32_t node_id, bool force) {
+  auto it = nodes.find(node_id);
+  if (it == nodes.end()) return;
+  auto &st = it->second;
+  NvPlatformView *view = st.view;
+  if (view == nil || !st.base_style_synced || is_text_input_composing_ime(view)) return;
+  if (!st.last_spans.has_value() && !st.spans_cache.has_spans) return;
+  if (force) st.spans_cache.invalidate();
+  const auto scope = st.controlled.host_write();
+  apply_text_input_spans(view, st.last_style, st.last_spans ? &*st.last_spans : nullptr, st.secure, st.spans_cache);
 }
 
 BOOL TextInputPluginState::handle_submit(uint32_t node_id, NSString *text, BOOL has_marked) {

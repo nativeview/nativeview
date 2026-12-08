@@ -22,12 +22,12 @@ NSDictionary<NSAttributedStringKey, id> *base_attributes_for_style(const nv::app
 NSDictionary<NSAttributedStringKey, id> *span_attributes_for(const nv::text_input::TextInputSpan &span,
                                                              const nv::apple::NodeStyle &style) {
   NSMutableDictionary<NSAttributedStringKey, id> *attrs = [NSMutableDictionary dictionaryWithCapacity:5];
-  if (span.color_rgba != 0u) {
+  if (span.has_color()) {
     if (auto *fg = nv::apple::color_from_rgba(span.color_rgba)) {
       attrs[NSForegroundColorAttributeName] = fg;
     }
   }
-  if (span.background_rgba != 0u) {
+  if (span.has_background()) {
     if (auto *bg = nv::apple::color_from_rgba(span.background_rgba)) {
       attrs[NSBackgroundColorAttributeName] = bg;
     }
@@ -120,6 +120,7 @@ void apply_text_input_spans(NvPlatformView *view, const nv::apple::NodeStyle &st
   const char *cstr = shown.UTF8String;
   const std::string utf8_str = cstr != nullptr ? std::string(cstr) : std::string();
   AppleSpansCacheKey next_key{};
+  next_key.initialized = true;
   next_key.has_spans = (eff != nullptr);
   next_key.spans_hash = eff != nullptr ? eff->content_hash : 0u;
   next_key.text = utf8_str;
@@ -129,7 +130,7 @@ void apply_text_input_spans(NvPlatformView *view, const nv::apple::NodeStyle &st
   next_key.italic = style.italic;
   next_key.font_family = style.font_family;
 
-  if (cache_key == next_key) return;
+  if (cache_key.initialized && cache_key == next_key) return;
   if (eff == nullptr && !cache_key.has_spans) {
     cache_key = std::move(next_key);
     return;
@@ -179,7 +180,14 @@ void apply_text_input_spans(NvPlatformView *view, const nv::apple::NodeStyle &st
     tv.typingAttributes = base_attrs;
   } else if ([view isKindOfClass:[UITextField class]]) {
     UITextField *field = (UITextField *)view;
+    // Read integer UTF-16 offsets BEFORE mutating `attributedText`/`text`, since mutating
+    // invalidates `UITextPosition` objects tied to the previous document snapshot.
     UITextRange *prev = field.selectedTextRange;
+    const BOOL has_prev_sel = (prev != nil);
+    const NSInteger prev_s_off =
+        has_prev_sel ? [field offsetFromPosition:field.beginningOfDocument toPosition:prev.start] : 0;
+    const NSInteger prev_e_off =
+        has_prev_sel ? [field offsetFromPosition:field.beginningOfDocument toPosition:prev.end] : 0;
     if (eff != nullptr) {
       field.attributedText = build_attributed_string(shown, utf8_str, style, *eff);
     } else {
@@ -187,12 +195,10 @@ void apply_text_input_spans(NvPlatformView *view, const nv::apple::NodeStyle &st
       field.textColor = nv::apple::color_from_rgba(style.text_rgba);
       field.font = nv::apple::platform_font(style.font_size, style.font_weight, style.italic, style.font_family);
     }
-    if (prev != nil) {
+    if (has_prev_sel) {
       const NSInteger len = static_cast<NSInteger>(shown.length);
-      const NSInteger s_off =
-          std::clamp([field offsetFromPosition:field.beginningOfDocument toPosition:prev.start], NSInteger{0}, len);
-      const NSInteger e_off =
-          std::clamp([field offsetFromPosition:field.beginningOfDocument toPosition:prev.end], s_off, len);
+      const NSInteger s_off = std::clamp(prev_s_off, NSInteger{0}, len);
+      const NSInteger e_off = std::clamp(prev_e_off, s_off, len);
       UITextPosition *s_pos = [field positionFromPosition:field.beginningOfDocument offset:s_off];
       UITextPosition *e_pos = [field positionFromPosition:field.beginningOfDocument offset:e_off];
       if (s_pos != nil && e_pos != nil) field.selectedTextRange = [field textRangeFromPosition:s_pos toPosition:e_pos];

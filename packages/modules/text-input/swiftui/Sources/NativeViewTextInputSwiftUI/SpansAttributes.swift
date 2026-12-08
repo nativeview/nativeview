@@ -33,6 +33,20 @@ internal func resolveTextInputSpans(
     return decoded
 }
 
+@MainActor
+internal func resolveEffectiveSpans(
+    descriptor: NvTextInputDescriptor,
+    store: NvSceneStore
+) -> NvTextInputSpans? {
+    guard !descriptor.props.secure else { return nil }
+    if let spans = descriptor.spans { return spans }
+    return resolveTextInputSpans(
+        resourceId: descriptor.props.spansResourceId,
+        secure: false,
+        store: store
+    )
+}
+
 #if os(macOS)
 
 @MainActor
@@ -71,10 +85,10 @@ internal func nvMacBaseAttributes(style: NvTextStyle) -> [NSAttributedString.Key
 @MainActor
 internal func nvMacSpanAttributes(span: NvTextInputSpan, baseStyle: NvTextStyle) -> [NSAttributedString.Key: Any] {
     var attrs: [NSAttributedString.Key: Any] = [:]
-    if span.colorRgba != 0, let c = NvColor(Rgba(packed: span.colorRgba)) {
+    if span.hasColor, let c = NvColor(Rgba(packed: span.colorRgba)) {
         attrs[.foregroundColor] = nvMacColor(for: c)
     }
-    if span.backgroundRgba != 0, let bg = NvColor(Rgba(packed: span.backgroundRgba)) {
+    if span.hasBackground, let bg = NvColor(Rgba(packed: span.backgroundRgba)) {
         attrs[.backgroundColor] = nvMacColor(for: bg)
     }
     let hasMono = span.flags.contains(.monospace)
@@ -104,13 +118,10 @@ internal func nvBuildMacAttributedString(
 ) -> NSAttributedString {
     let attr = NSMutableAttributedString(string: text, attributes: nvMacBaseAttributes(style: style))
     guard let spans, !spans.spans.isEmpty, !text.isEmpty else { return attr }
-    for span in spans.spans {
-        guard let range = NvTextInputSpans.clampToUtf16Range(
-            text: text, startByte: span.startByte, endByte: span.endByte)
-        else { continue }
-        let spanAttrs = nvMacSpanAttributes(span: span, baseStyle: style)
+    for mapped in spans.mapToUtf16Ranges(in: text) {
+        let spanAttrs = nvMacSpanAttributes(span: mapped.span, baseStyle: style)
         if !spanAttrs.isEmpty {
-            attr.addAttributes(spanAttrs, range: range)
+            attr.addAttributes(spanAttrs, range: mapped.range)
         }
     }
     return attr
@@ -133,6 +144,10 @@ internal func nvApplyMacTextViewSpans(
         style: style
     )
     if appliedState == nextState { return }
+    if spans == nil && appliedState?.hasSpans != true {
+        appliedState = nextState
+        return
+    }
     let baseAttrs = nvMacBaseAttributes(style: style)
     let utf16Len = (text as NSString).length
     if utf16Len > 0, let storage = tv.textStorage {
@@ -140,13 +155,10 @@ internal func nvApplyMacTextViewSpans(
         storage.beginEditing()
         storage.setAttributes(baseAttrs, range: NSRange(location: 0, length: utf16Len))
         if let spans {
-            for span in spans.spans {
-                guard let range = NvTextInputSpans.clampToUtf16Range(
-                    text: text, startByte: span.startByte, endByte: span.endByte)
-                else { continue }
-                let spanAttrs = nvMacSpanAttributes(span: span, baseStyle: style)
+            for mapped in spans.mapToUtf16Ranges(in: text) {
+                let spanAttrs = nvMacSpanAttributes(span: mapped.span, baseStyle: style)
                 if !spanAttrs.isEmpty {
-                    storage.addAttributes(spanAttrs, range: range)
+                    storage.addAttributes(spanAttrs, range: mapped.range)
                 }
             }
         }
@@ -190,13 +202,10 @@ internal func nvApplyMacTextFieldSpans(
             storage.beginEditing()
             storage.setAttributes(baseAttrs, range: NSRange(location: 0, length: utf16Len))
             if let effectiveSpans {
-                for span in effectiveSpans.spans {
-                    guard let range = NvTextInputSpans.clampToUtf16Range(
-                        text: editor.string, startByte: span.startByte, endByte: span.endByte)
-                    else { continue }
-                    let spanAttrs = nvMacSpanAttributes(span: span, baseStyle: style)
+                for mapped in effectiveSpans.mapToUtf16Ranges(in: editor.string) {
+                    let spanAttrs = nvMacSpanAttributes(span: mapped.span, baseStyle: style)
                     if !spanAttrs.isEmpty {
-                        storage.addAttributes(spanAttrs, range: range)
+                        storage.addAttributes(spanAttrs, range: mapped.range)
                     }
                 }
             }
@@ -253,10 +262,10 @@ internal func nvUiBaseAttributes(style: NvTextStyle) -> [NSAttributedString.Key:
 @MainActor
 internal func nvUiSpanAttributes(span: NvTextInputSpan, baseStyle: NvTextStyle) -> [NSAttributedString.Key: Any] {
     var attrs: [NSAttributedString.Key: Any] = [:]
-    if span.colorRgba != 0, let c = NvColor(Rgba(packed: span.colorRgba)) {
+    if span.hasColor, let c = NvColor(Rgba(packed: span.colorRgba)) {
         attrs[.foregroundColor] = nvUiColor(for: c)
     }
-    if span.backgroundRgba != 0, let bg = NvColor(Rgba(packed: span.backgroundRgba)) {
+    if span.hasBackground, let bg = NvColor(Rgba(packed: span.backgroundRgba)) {
         attrs[.backgroundColor] = nvUiColor(for: bg)
     }
     let hasMono = span.flags.contains(.monospace)
@@ -286,13 +295,10 @@ internal func nvBuildUiAttributedString(
 ) -> NSAttributedString {
     let attr = NSMutableAttributedString(string: text, attributes: nvUiBaseAttributes(style: style))
     guard let spans, !spans.spans.isEmpty, !text.isEmpty else { return attr }
-    for span in spans.spans {
-        guard let range = NvTextInputSpans.clampToUtf16Range(
-            text: text, startByte: span.startByte, endByte: span.endByte)
-        else { continue }
-        let spanAttrs = nvUiSpanAttributes(span: span, baseStyle: style)
+    for mapped in spans.mapToUtf16Ranges(in: text) {
+        let spanAttrs = nvUiSpanAttributes(span: mapped.span, baseStyle: style)
         if !spanAttrs.isEmpty {
-            attr.addAttributes(spanAttrs, range: range)
+            attr.addAttributes(spanAttrs, range: mapped.range)
         }
     }
     return attr
@@ -326,13 +332,10 @@ internal func nvApplyUiTextViewSpans(
         tv.textStorage.beginEditing()
         tv.textStorage.setAttributes(baseAttrs, range: NSRange(location: 0, length: utf16Len))
         if let spans {
-            for span in spans.spans {
-                guard let range = NvTextInputSpans.clampToUtf16Range(
-                    text: text, startByte: span.startByte, endByte: span.endByte)
-                else { continue }
-                let spanAttrs = nvUiSpanAttributes(span: span, baseStyle: style)
+            for mapped in spans.mapToUtf16Ranges(in: text) {
+                let spanAttrs = nvUiSpanAttributes(span: mapped.span, baseStyle: style)
                 if !spanAttrs.isEmpty {
-                    tv.textStorage.addAttributes(spanAttrs, range: range)
+                    tv.textStorage.addAttributes(spanAttrs, range: mapped.range)
                 }
             }
         }
@@ -367,7 +370,14 @@ internal func nvApplyUiTextFieldSpans(
         appliedState = nextState
         return
     }
-    let prev = field.selectedTextRange
+    // Capture integer selection offsets BEFORE mutating `attributedText`/`text` (#8),
+    // since mutation invalidates `UITextPosition` instances from the prior document snapshot.
+    let prevOffsets: (Int, Int)? = field.selectedTextRange.map { prev in
+        (
+            field.offset(from: field.beginningOfDocument, to: prev.start),
+            field.offset(from: field.beginningOfDocument, to: prev.end)
+        )
+    }
     if let effectiveSpans {
         field.attributedText = nvBuildUiAttributedString(text: text, style: style, spans: effectiveSpans)
     } else {
@@ -375,12 +385,12 @@ internal func nvApplyUiTextFieldSpans(
         field.font = nvUiFont(for: style)
         field.textColor = nvUiColor(for: style.color)
     }
-    if let prev {
+    if let (rawStart, rawEnd) = prevOffsets {
         let utf16Len = (text as NSString).length
-        let sOff = min(field.offset(from: field.beginningOfDocument, to: prev.start), utf16Len)
-        let eOff = min(field.offset(from: field.beginningOfDocument, to: prev.end), utf16Len)
+        let sOff = max(0, min(rawStart, utf16Len))
+        let eOff = max(sOff, min(rawEnd, utf16Len))
         if let s = field.position(from: field.beginningOfDocument, offset: sOff),
-           let e = field.position(from: field.beginningOfDocument, offset: max(sOff, eOff))
+           let e = field.position(from: field.beginningOfDocument, offset: eOff)
         {
             field.selectedTextRange = field.textRange(from: s, to: e)
         }

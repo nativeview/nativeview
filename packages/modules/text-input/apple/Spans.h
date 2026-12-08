@@ -11,6 +11,7 @@
 namespace nv::text_input::apple {
 
 struct AppleSpansCacheKey {
+  bool initialized = false;
   bool has_spans = false;
   uint64_t spans_hash = 0u;
   std::string text;
@@ -19,6 +20,8 @@ struct AppleSpansCacheKey {
   uint16_t font_weight = 400u;
   bool italic = false;
   std::string font_family;
+
+  void invalidate() noexcept { initialized = false; }
 
   friend bool operator==(const AppleSpansCacheKey &, const AppleSpansCacheKey &) = default;
 };
