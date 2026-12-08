@@ -6,8 +6,11 @@ import NativeViewSwiftUITestSupport
 import XCTest
 @testable import ShowcaseKit
 
-private func diffPixels(_ a: CGImage, _ b: CGImage) -> Int {
-    guard a.width == b.width, a.height == b.height else { return 0 }
+private func diffPixels(_ a: CGImage, _ b: CGImage, file: StaticString = #filePath, line: UInt = #line) -> Int {
+    guard a.width == b.width, a.height == b.height else {
+        XCTFail("Image dimensions differ: \(a.width)x\(a.height) vs \(b.width)x\(b.height)", file: file, line: line)
+        return Int.max
+    }
     var diff = 0
     for y in 0..<a.height {
         for x in 0..<a.width {

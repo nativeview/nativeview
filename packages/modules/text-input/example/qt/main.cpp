@@ -1,5 +1,7 @@
 // Standalone Qt 6 Widgets showcase for `nativeview-text-input` (`nv::text_input_qt` on `NvQtWidget`).
 #include <nv/host/testing/scripted_app.hpp>
+#include <nv/host/testing/showcase_pixels.hpp>
+#include <nv/host/testing/showcase_qt.hpp>
 #include <nv/qt/widget.hpp>
 #include <nv/text_input/qt/component.hpp>
 #include <nv/text_input/qt/spans.hpp>
@@ -129,8 +131,9 @@ int run_self_test(int& argc, char** argv) {
   }
 
   // 3. Password preset (secure=true, multiline=true) stays single-line QLineEdit with EchoMode::Password
-  //    and suppresses styled spans even if enabled.
+  //    and suppresses styled spans even when spans with matching keywords are enabled.
   st.apply_preset(sc::FieldPreset::Password);
+  st.value = sc::preset_spec(sc::FieldPreset::StyledSpans).initial_value;
   st.enable_spans = true;
   sc::write_showcase_scene(scripted.w, st, false, 460.0f);
   flush_host(nv_widget.host());
@@ -138,6 +141,11 @@ int run_self_test(int& argc, char** argv) {
   line = dynamic_cast<QLineEdit*>(nv_widget.nativeWidgetForNodeId(sc::kInputNodeId));
   if (line == nullptr || line->echoMode() != QLineEdit::Password) {
     std::cerr << "FAIL: Password preset did not keep single-line Password QLineEdit\n";
+    return 1;
+  }
+  const QImage password_grab = line->grab().toImage().convertToFormat(QImage::Format_RGBA8888);
+  if (password_grab.isNull() || has_span_tint_pixel(password_grab)) {
+    std::cerr << "FAIL: Password QLineEdit grab did not suppress styled span pixels\n";
     return 1;
   }
 
@@ -162,8 +170,9 @@ int run_self_test(int& argc, char** argv) {
     return 1;
   }
 
-  // 5. Styled Spans single-line QLineEdit renders colored span pixels on QWidget::grab(), and
-  //    read-only + controlled reset (value_gen bump) sync cleanly without spurious Change events.
+  // 5. Styled Spans single-line QLineEdit renders colored span pixels on QWidget::grab() that
+  //    diverge cleanly from plain text on the same value, and read-only + controlled clear sync
+  //    cleanly without spurious Change events.
   st.apply_preset(sc::FieldPreset::StyledSpans);
   sc::write_showcase_scene(scripted.w, st, false, 460.0f);
   flush_host(nv_widget.host());
@@ -176,6 +185,21 @@ int run_self_test(int& argc, char** argv) {
   const QImage styled_grab = line->grab().toImage().convertToFormat(QImage::Format_RGBA8888);
   if (styled_grab.isNull() || !has_span_tint_pixel(styled_grab)) {
     std::cerr << "FAIL: Styled Spans QLineEdit grab did not paint visible span pixels\n";
+    return 1;
+  }
+
+  st.enable_spans = false;
+  sc::write_showcase_scene(scripted.w, st, false, 460.0f);
+  flush_host(nv_widget.host());
+  spin_events();
+  const QImage plain_grab = line->grab().toImage().convertToFormat(QImage::Format_RGBA8888);
+  if (plain_grab.isNull() || has_span_tint_pixel(plain_grab)) {
+    std::cerr << "FAIL: Plain QLineEdit grab unexpectedly painted span tint pixels\n";
+    return 1;
+  }
+  const std::vector<uint8_t> styled_px = nv::host::testing::qimage_to_tight_rgba(styled_grab);
+  const std::vector<uint8_t> plain_px = nv::host::testing::qimage_to_tight_rgba(plain_grab);
+  if (!nv::host::testing::verify_distinct("Styled Spans vs Plain QLineEdit", styled_px, plain_px, 64u)) {
     return 1;
   }
 

@@ -70,10 +70,13 @@ class NvQtQuickTextInputItem final : public QQuickPaintedItem {
     const bool next_multiline = snap.effective_multiline();
     const bool next_secure = snap.effective_secure();
     const uint8_t next_mode = snap.effective_mode();
+    const bool hints_changed =
+        multiline_ != next_multiline || secure_ != next_secure || effective_mode_ != next_mode;
+    const bool im_enabled_changed = (read_only_ || disabled_) != (snap.read_only || disabled);
     const QString next_placeholder = nv::qt::scene_string(snap.placeholder);
-    if (multiline_ != next_multiline || secure_ != next_secure || effective_mode_ != next_mode ||
-        read_only_ != snap.read_only || max_length_ != snap.max_length || placeholder_ != next_placeholder ||
-        !(style_ == style) || content_box_ != content_box || disabled_ != disabled) {
+    if (hints_changed || read_only_ != snap.read_only || max_length_ != snap.max_length ||
+        placeholder_ != next_placeholder || !(style_ == style) || content_box_ != content_box ||
+        disabled_ != disabled) {
       multiline_ = next_multiline;
       secure_ = next_secure;
       effective_mode_ = next_mode;
@@ -105,6 +108,14 @@ class NvQtQuickTextInputItem final : public QQuickPaintedItem {
     if (dirty) {
       update_display_properties();
       update();
+    }
+    if ((hints_changed || im_enabled_changed) && (focused_ || hasActiveFocus())) {
+      if (QInputMethod* im = QGuiApplication::inputMethod()) {
+        Qt::InputMethodQueries queries;
+        if (hints_changed) queries |= Qt::ImHints;
+        if (im_enabled_changed) queries |= Qt::ImEnabled;
+        im->update(queries);
+      }
     }
   }
 

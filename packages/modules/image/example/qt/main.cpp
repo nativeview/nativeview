@@ -32,17 +32,13 @@
 #include <nv/host/testing/showcase_pixels.hpp>
 #include <nv/host/testing/showcase_qt.hpp>
 #include <nv/image/qt/paint_component.hpp>
+#include <nv/qt/paint.hpp>
 #include "../scenes.hpp"
 
 namespace {
 
 namespace sc = nv::image::showcase;
 namespace test = nv::host::testing;
-
-QColor qcolor_from_packed(uint32_t rgba) noexcept {
-  return QColor(static_cast<int>(rgba & 0xFFu), static_cast<int>((rgba >> 8u) & 0xFFu),
-                static_cast<int>((rgba >> 16u) & 0xFFu), static_cast<int>((rgba >> 24u) & 0xFFu));
-}
 
 QImage resolve_preset_image(nv::image_qt::NvQtImageCache& cache, sc::ImagePreset preset,
                             sc::TintPreset tint, bool via_data_uri = false) {
@@ -53,7 +49,7 @@ QImage resolve_preset_image(nv::image_qt::NvQtImageCache& cache, sc::ImagePreset
   QImage img = cache.get(src);
   if (!img.isNull()) {
     if (const auto rgba = sc::tint_rgba(tint)) {
-      img = nv::image_qt::tinted_image(img, qcolor_from_packed(*rgba));
+      img = nv::image_qt::tinted_image(img, nv::qt::qcolor(*rgba));
     }
   }
   return img;
@@ -93,6 +89,17 @@ class StageWidget final : public QWidget {
     if (on_params_changed_) on_params_changed_(params_);
   }
 
+  [[nodiscard]] QRectF primary_stage_rect() const noexcept {
+    const QRectF panel = QRectF(rect()).adjusted(8.0, 8.0, -8.0, -8.0);
+    const QRectF primary_card(panel.left() + 14.0, panel.top() + 14.0,
+                              std::max(160.0, panel.width() - 28.0), 218.0);
+    const auto [sw, sh] = sc::stage_size(params_.stage);
+    const qreal box_w = std::min<qreal>(sw, std::max(32.0, primary_card.width() - 28.0));
+    const qreal box_h = std::min<qreal>(sh, std::max(32.0, primary_card.height() - 24.0));
+    return QRectF(primary_card.center().x() - box_w * 0.5,
+                  primary_card.center().y() - box_h * 0.5, box_w, box_h);
+  }
+
  protected:
   void paintEvent(QPaintEvent*) override {
     if (width() <= 0 || height() <= 0) return;
@@ -114,11 +121,7 @@ class StageWidget final : public QWidget {
     painter.setBrush(QColor(sc::kCardBgRgb[0], sc::kCardBgRgb[1], sc::kCardBgRgb[2]));
     painter.drawRoundedRect(primary_card, 8.0, 8.0);
 
-    const auto [sw, sh] = sc::stage_size(params_.stage);
-    const qreal box_w = std::min<qreal>(sw, std::max(32.0, primary_card.width() - 28.0));
-    const qreal box_h = std::min<qreal>(sh, std::max(32.0, primary_card.height() - 24.0));
-    const QRectF stage_rect(primary_card.center().x() - box_w * 0.5,
-                            primary_card.center().y() - box_h * 0.5, box_w, box_h);
+    const QRectF stage_rect = primary_stage_rect();
 
     painter.setPen(Qt::NoPen);
     painter.setBrush(QColor(sc::kStageBgRgb[0], sc::kStageBgRgb[1], sc::kStageBgRgb[2]));
@@ -266,10 +269,28 @@ int run_self_test_impl(int& argc, char** argv) {
 
     StageWidget widget;
     widget.resize(static_cast<int>(sc::kCanvasWidth), static_cast<int>(sc::kCanvasHeight));
-    const QImage grab = widget.grab().toImage().convertToFormat(QImage::Format_RGBA8888);
-    const std::vector<uint8_t> px = test::qimage_to_tight_rgba(grab);
-    if (!test::has_non_uniform_pixels(px)) {
-      std::cerr << "FAIL: StageWidget::grab() produced uniform pixels\n";
+
+    sc::ImageShowcaseParams p1 = widget.params();
+    p1.preset = sc::ImagePreset::LandscapeBands;
+    p1.fit = NV_IMAGE_FIT_CONTAIN;
+    widget.set_params(p1);
+    const QImage grab1 = widget.grab().toImage().convertToFormat(QImage::Format_RGBA8888);
+
+    sc::ImageShowcaseParams p2 = p1;
+    p2.preset = sc::ImagePreset::AlphaBadge;
+    widget.set_params(p2);
+    const QImage grab2 = widget.grab().toImage().convertToFormat(QImage::Format_RGBA8888);
+
+    // Compare cropped primary stage interior so chrome/borders alone cannot satisfy the check.
+    const QRectF stage_rect = widget.primary_stage_rect().adjusted(4.0, 4.0, -4.0, -4.0);
+    const qreal dpr = grab1.devicePixelRatio();
+    const QRect interior(static_cast<int>(stage_rect.x() * dpr),
+                         static_cast<int>(stage_rect.y() * dpr),
+                         static_cast<int>(stage_rect.width() * dpr),
+                         static_cast<int>(stage_rect.height() * dpr));
+    const std::vector<uint8_t> px1 = test::qimage_to_tight_rgba(grab1.copy(interior));
+    const std::vector<uint8_t> px2 = test::qimage_to_tight_rgba(grab2.copy(interior));
+    if (!test::verify_distinct("StageWidget grab LandscapeBands vs AlphaBadge", px1, px2, 500u)) {
       return 1;
     }
   }

@@ -14,6 +14,8 @@
 #include <gtk/gtk.h>
 #include <pango/pangocairo.h>
 
+#include <nv/gtk/host.hpp>
+#include <nv/host/testing/scripted_app.hpp>
 #include <nv/host/testing/showcase_cairo.hpp>
 #include <nv/host/testing/showcase_pixels.hpp>
 #include <nv/image/gtk/component.hpp>
@@ -141,6 +143,7 @@ struct GuiState {
 
   sc::ImageShowcaseParams params{};
   nv::image_gtk::GtkTextureLruCache cache{16u};
+  GtkWidget* window = nullptr;
   GtkWidget* drawing_area = nullptr;
   GtkWidget* status_label = nullptr;
   bool active = false;
@@ -161,6 +164,7 @@ struct GuiState {
     if (drawing_area != nullptr) {
       gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(drawing_area), nullptr, nullptr, nullptr);
     }
+    window = nullptr;
     drawing_area = nullptr;
     status_label = nullptr;
   }
@@ -316,7 +320,8 @@ int run_self_test_impl(int&, char**) {
     comp->clear();
   }
 
-  // 8. When a GTK display is available, verify `GtkPicture` widget instantiation + paintable bind.
+  // 8. When a GTK display is available, verify `GtkPicture` widget instantiation + paintable bind
+  //    and live `NvGtkHost` mounting/unmounting of `nv::image_gtk::make_image_component()`.
   if (gtk_init_check() != FALSE) {
     const TextureResult tex =
         resolve_preset_texture(cache, sc::ImagePreset::AlphaBadge, sc::TintPreset::Cyan, true);
@@ -332,6 +337,56 @@ int run_self_test_impl(int&, char**) {
     }
     g_object_ref_sink(pic);
     g_object_unref(pic);
+
+    constexpr uint32_t kRootId = 1u;
+    constexpr uint32_t kImageNodeId = 2u;
+    constexpr uint32_t kImageResId = 101u;
+    const sc::PresetAsset& asset = sc::preset_asset(sc::ImagePreset::LandscapeBands);
+    test::ScriptedApp scripted;
+    scripted.w.create(kRootId);
+    scripted.w.create(kImageNodeId);
+    const uint32_t kids[] = {kImageNodeId};
+    scripted.w.set_children(kRootId, kids);
+    scripted.w.set(kImageNodeId, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH,
+                   nv::host::length_points(128.0f));
+    scripted.w.set(kImageNodeId, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT,
+                   nv::host::length_points(64.0f));
+    scripted.w.define_resource(kImageResId, nv::image::kImageSrcKind,
+                               nv::image::encode_image_bytes(asset.png_bytes));
+    scripted.w.set(kImageNodeId, NV_TABLE_IMAGE_DESC, NV_TABLE_IMAGE_SRC, kImageResId);
+    scripted.w.set(kImageNodeId, NV_TABLE_IMAGE_DESC, NV_TABLE_IMAGE_FIT, NV_IMAGE_FIT_CONTAIN);
+    scripted.w.set(kImageNodeId, NV_TABLE_IMAGE_DESC, NV_TABLE_IMAGE_SAMPLING,
+                   NV_IMAGE_SAMPLING_LINEAR);
+    (void)scripted.w.set_str(kImageNodeId, NV_TABLE_IMAGE_DESC, NV_TABLE_IMAGE_ALT,
+                             "LandscapeBands");
+
+    nv::gtk::NvGtkHost host(nv::gtk::GtkHostConfig{.width = 256.0f, .height = 128.0f});
+    if (!host.register_component(nv::image_gtk::make_image_component())) {
+      std::cerr << "FAIL: register_component(make_image_component) returned false\n";
+      return 1;
+    }
+    if (!host.attach_interface(&test::ScriptedApp::get_interface)) {
+      std::cerr << "FAIL: NvGtkHost::attach_interface failed: " << host.last_error() << "\n";
+      return 1;
+    }
+    while (g_main_context_pending(nullptr)) g_main_context_iteration(nullptr, FALSE);
+
+    GtkWidget* mounted = host.widget_for_node_id(kImageNodeId);
+    if (mounted == nullptr || !GTK_IS_PICTURE(mounted) ||
+        gtk_picture_get_paintable(GTK_PICTURE(mounted)) == nullptr) {
+      std::cerr << "FAIL: NvGtkHost did not mount GtkPicture with paintable for nv.image node\n";
+      return 1;
+    }
+
+    scripted.w.set_children(kRootId, {});
+    scripted.w.remove(kImageNodeId);
+    (void)host.session().dispatch(test::ScriptedApp::flush_event(host.surface_id()));
+    (void)host.pump();
+    while (g_main_context_pending(nullptr)) g_main_context_iteration(nullptr, FALSE);
+    if (host.widget_for_node_id(kImageNodeId) != nullptr) {
+      std::cerr << "FAIL: NvGtkHost did not unmount nv.image GtkPicture cleanly\n";
+      return 1;
+    }
   }
 
   std::cout << "PASS: image GTK4 showcase self-test (4 presets, 5 fits, sampling, alpha+tint, rounded clip, cache, component lifecycle)\n";
@@ -355,8 +410,13 @@ void connect_toggle(GtkWidget* btn, Fn&& on_active) {
 void on_activate(GtkApplication* app, gpointer user_data) {
   auto* st = static_cast<GuiState*>(user_data);
   if (st == nullptr) return;
+  if (st->window != nullptr) {
+    gtk_window_present(GTK_WINDOW(st->window));
+    return;
+  }
 
   GtkWidget* win = gtk_application_window_new(app);
+  st->window = win;
   gtk_window_set_title(GTK_WINDOW(win), "nativeview-image · GTK4 Showcase");
   gtk_window_set_default_size(GTK_WINDOW(win), 900, 620);
 

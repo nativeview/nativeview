@@ -196,19 +196,22 @@ struct InteractiveCtx {
   sc::ShowcaseState st;
   ScriptedApp scripted;
   std::unique_ptr<nv::gtk::NvGtkHost> host;
+  GtkWidget* window = nullptr;
   GtkLabel* status_lbl = nullptr;
   GtkCheckButton* chk_secure = nullptr;
   GtkCheckButton* chk_multiline = nullptr;
   GtkCheckButton* chk_readonly = nullptr;
   GtkCheckButton* chk_spans = nullptr;
+  bool active = false;
   bool updating_ui = false;
 
   void refresh_chrome() {
+    if (!active || status_lbl == nullptr) return;
     updating_ui = true;
-    gtk_check_button_set_active(chk_secure, st.secure);
-    gtk_check_button_set_active(chk_multiline, st.multiline);
-    gtk_check_button_set_active(chk_readonly, st.read_only);
-    gtk_check_button_set_active(chk_spans, st.enable_spans);
+    if (chk_secure != nullptr) gtk_check_button_set_active(chk_secure, st.secure);
+    if (chk_multiline != nullptr) gtk_check_button_set_active(chk_multiline, st.multiline);
+    if (chk_readonly != nullptr) gtk_check_button_set_active(chk_readonly, st.read_only);
+    if (chk_spans != nullptr) gtk_check_button_set_active(chk_spans, st.enable_spans);
     const std::string line =
         std::string("Mode: ") + sc::effective_mode_label(st.secure, st.input_kind, st.multiline) +
         " | Changes: " + std::to_string(st.change_count) +
@@ -220,20 +223,39 @@ struct InteractiveCtx {
   }
 
   void push_scene() {
+    if (!active || status_lbl == nullptr || !host) return;
     sc::write_showcase_scene(scripted.w, st, false, 560.0f);
     flush_host(*host);
     refresh_chrome();
+  }
+
+  void teardown() noexcept {
+    active = false;
+    scripted.on_event = {};
+    host.reset();
+    window = nullptr;
+    status_lbl = nullptr;
+    chk_secure = nullptr;
+    chk_multiline = nullptr;
+    chk_readonly = nullptr;
+    chk_spans = nullptr;
   }
 };
 
 void on_activate(GtkApplication* app, gpointer user_data) {
   auto* ctx = static_cast<InteractiveCtx*>(user_data);
+  if (ctx == nullptr) return;
+  if (ctx->window != nullptr) {
+    gtk_window_present(GTK_WINDOW(ctx->window));
+    return;
+  }
   sc::write_showcase_scene(ctx->scripted.w, ctx->st, /*create_nodes=*/true, 560.0f);
 
   ctx->host = std::make_unique<nv::gtk::NvGtkHost>(nv::gtk::GtkHostConfig{.width = 580.0f, .height = 160.0f});
   (void)ctx->host->register_component(nv::text_input_gtk::make_text_input_component());
 
   ctx->scripted.on_event = [ctx](ScriptedApp& self, const RecordedEvent& rec) {
+    if (!ctx->active) return;
     if (rec.ev.table != NV_TABLE_TEXT_INPUT_KEY || rec.ev.node != sc::kInputNodeId) return;
     if (rec.ev.event == NV_TEXT_INPUT_EVENT_CHANGE) {
       ++ctx->st.change_count;
@@ -249,6 +271,7 @@ void on_activate(GtkApplication* app, gpointer user_data) {
   (void)ctx->host->attach_interface(&ScriptedApp::get_interface);
 
   GtkWidget* win = gtk_application_window_new(app);
+  ctx->window = win;
   gtk_window_set_title(GTK_WINDOW(win), "NativeView TextInput Showcase — GTK4");
   gtk_window_set_default_size(GTK_WINDOW(win), 680, 400);
 
@@ -340,7 +363,13 @@ void on_activate(GtkApplication* app, gpointer user_data) {
   ctx->status_lbl = GTK_LABEL(gtk_label_new(""));
   gtk_label_set_wrap(ctx->status_lbl, TRUE);
   gtk_box_append(GTK_BOX(vbox), GTK_WIDGET(ctx->status_lbl));
+  ctx->active = true;
   ctx->refresh_chrome();
+
+  g_signal_connect(
+      win, "destroy",
+      G_CALLBACK(+[](GtkWidget*, gpointer data) { static_cast<InteractiveCtx*>(data)->teardown(); }),
+      ctx);
 
   gtk_window_present(GTK_WINDOW(win));
 }
@@ -355,7 +384,7 @@ int main(int argc, char** argv) {
   GtkApplication* app = gtk_application_new("dev.nativeview.TextInputShowcase", G_APPLICATION_DEFAULT_FLAGS);
   g_signal_connect(app, "activate", G_CALLBACK(on_activate), &ctx);
   const int status = g_application_run(G_APPLICATION(app), argc, argv);
-  ctx.host.reset();
+  ctx.teardown();
   g_object_unref(app);
   return status;
 }

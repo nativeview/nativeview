@@ -3,12 +3,41 @@ import NativeViewSwiftUI
 import SwiftUI
 
 @MainActor
+private final class ImageShowcaseCacheHolder: ObservableObject {
+    let cache: NvImageCache
+
+    init() {
+        self.cache = NvImageCache(
+            maxEntries: 32,
+            maxBytes: 16 * 1024 * 1024,
+            observeSystemPressure: true
+        )
+    }
+}
+
+@MainActor
 private struct ImageCanvasTile: View {
     let config: ImageShowcaseConfig
     let size: CGSize
     let fitOverride: FitOption?
     let cornerRadiusOverride: Float?
     @StateObject private var bridge: ImageShowcaseSceneBridge
+
+    private static func makeBridge(
+        config: ImageShowcaseConfig,
+        size: CGSize,
+        fitOverride: FitOption?,
+        cornerRadiusOverride: Float?,
+        cache: NvImageCache
+    ) -> ImageShowcaseSceneBridge {
+        try! ImageShowcaseSceneBridge(
+            initialConfig: config,
+            stageSize: size,
+            fitOverride: fitOverride,
+            cornerRadiusOverride: cornerRadiusOverride,
+            imageCache: cache
+        )
+    }
 
     init(
         config: ImageShowcaseConfig,
@@ -21,14 +50,15 @@ private struct ImageCanvasTile: View {
         self.size = size
         self.fitOverride = fitOverride
         self.cornerRadiusOverride = cornerRadiusOverride
-        let created = try! ImageShowcaseSceneBridge(
-            initialConfig: config,
-            stageSize: size,
-            fitOverride: fitOverride,
-            cornerRadiusOverride: cornerRadiusOverride,
-            imageCache: cache
+        _bridge = StateObject(
+            wrappedValue: Self.makeBridge(
+                config: config,
+                size: size,
+                fitOverride: fitOverride,
+                cornerRadiusOverride: cornerRadiusOverride,
+                cache: cache
+            )
         )
-        _bridge = StateObject(wrappedValue: created)
     }
 
     var body: some View {
@@ -57,7 +87,7 @@ private struct ImageCanvasTile: View {
 @MainActor
 public struct ImageShowcaseView: View {
     @State private var config: ImageShowcaseConfig
-    private let sharedCache = NvImageCache(maxEntries: 32, maxBytes: 16 * 1024 * 1024, observeSystemPressure: true)
+    @StateObject private var cacheHolder = ImageShowcaseCacheHolder()
 
     public init(initialConfig: ImageShowcaseConfig = ImageShowcaseConfig()) {
         _config = State(initialValue: initialConfig)
@@ -110,7 +140,7 @@ public struct ImageShowcaseView: View {
                     RoundedRectangle(cornerRadius: 12)
                         .fill(Color(red: 0.07, green: 0.09, blue: 0.15))
                         .frame(height: 224)
-                    ImageCanvasTile(config: config, size: config.stage.size, cache: sharedCache)
+                    ImageCanvasTile(config: config, size: config.stage.size, cache: cacheHolder.cache)
                         .overlay(
                             RoundedRectangle(cornerRadius: CGFloat(config.cornerRadius))
                                 .stroke(Color(red: 0.22, green: 0.74, blue: 0.97), lineWidth: 1.5)
@@ -128,7 +158,7 @@ public struct ImageShowcaseView: View {
                                 size: CGSize(width: 128, height: 84),
                                 fitOverride: fit,
                                 cornerRadiusOverride: 0,
-                                cache: sharedCache
+                                cache: cacheHolder.cache
                             )
                         }
                         .padding(8)
