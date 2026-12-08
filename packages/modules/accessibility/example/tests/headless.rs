@@ -9,7 +9,7 @@ use nativeview_accessibility_showcase::state::run_live_accesskit_audit;
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_backend_skia_desktop::press_test_id;
-use nativeview_tables::tables::{Accessibility, AriaLive, AriaTriState, TextContent};
+use nativeview_tables::tables::{Accessibility, AriaLive, AriaRole, AriaTriState, TextContent};
 use nativeview_tables::TestIdExt;
 
 fn a11y_text(app: &ReactiveRuntimeApp, test_id: &str) -> String {
@@ -63,6 +63,55 @@ fn interactive_sort_disclosure_live_priority_and_accesskit_audit_work_end_to_end
             .try_row::<SetSemantics>(rank_id)
             .map(|r| (r.pos_in_set(), r.set_size())),
         Some((1, 3))
+    );
+
+    // Verify valid WAI-ARIA 1.2 owned-child hierarchy:
+    // - `a11y-table` owns exactly 4 `role="row"` children (1 header + 3 data rows with `role="cell"`).
+    // - `a11y-table-summary`, `a11y-active-rank`, and `a11y-disclosure-body` are outside `a11y-table`.
+    // - `a11y-active-rank` (`role="listitem"`) is owned by `a11y-rank-list` (`role="list"`).
+    // - `a11y-disclosure-body` (`role="region"`) has a non-empty accessible label.
+    let store = app.surface().store();
+    let table_id = store.get_by_test_id("a11y-table").expect("a11y-table");
+    let table_children = store.children(table_id);
+    assert_eq!(table_children.len(), 4, "table must own header + 3 data rows");
+    for (idx, &row_id) in table_children.iter().enumerate() {
+        assert_eq!(
+            store.try_row::<Accessibility>(row_id).and_then(|r| r.role()),
+            Some(AriaRole::Row),
+            "table child #{idx} must have role=row"
+        );
+        let cells = store.children(row_id);
+        assert_eq!(cells.len(), 3, "row #{idx} must have 3 cells/headers");
+        let expected_cell_role = if idx == 0 {
+            AriaRole::ColumnHeader
+        } else {
+            AriaRole::Cell
+        };
+        for &cell_id in cells {
+            assert_eq!(
+                store.try_row::<Accessibility>(cell_id).and_then(|r| r.role()),
+                Some(expected_cell_role)
+            );
+        }
+    }
+    let summary_id = store.get_by_test_id("a11y-table-summary").expect("a11y-table-summary");
+    let rank_list_id = store.get_by_test_id("a11y-rank-list").expect("a11y-rank-list");
+    let disclosure_id = store.get_by_test_id("a11y-disclosure-body").expect("a11y-disclosure-body");
+    assert_ne!(store.parent(summary_id), Some(table_id));
+    assert_ne!(store.parent(rank_list_id), Some(table_id));
+    assert_ne!(store.parent(disclosure_id), Some(table_id));
+    assert_eq!(
+        store.try_row::<Accessibility>(rank_list_id).and_then(|r| r.role()),
+        Some(AriaRole::List)
+    );
+    assert_eq!(store.parent(rank_id), Some(rank_list_id));
+    assert_eq!(
+        store.try_row::<Accessibility>(disclosure_id).and_then(|r| r.role()),
+        Some(AriaRole::Region)
+    );
+    assert_eq!(
+        store.try_row::<Accessibility>(disclosure_id).map(|r| r.label()),
+        Some("Bridge contract details")
     );
 
     press_test_id(app.surface_mut(), "action-toggle-sort").expect("toggle sort");

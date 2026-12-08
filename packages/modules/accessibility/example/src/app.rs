@@ -1,18 +1,142 @@
 //! Interactive `view!` UI exercising ARIA semantics (`AriaRole`, `AriaLive`, `AriaTriState`),
 //! `TableSemantics` (`AriaSortDirection`), `SetSemantics`, and live `AccessKitTreeBridge` auditing.
 
-use nativeview_abi::{FlexAlign, FlexJustify};
+use std::rc::Rc;
+
+use nativeview_abi::{FlexAlign, FlexJustify, InteractionEvent};
 use nativeview_accessibility::{AriaSortDirection, SetSemantics, TableSemantics};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaLive, AriaRole, AriaTriState, FlexWrap};
+use nativeview_tables::tables::{AriaLive, AriaRole, AriaTriState, FlexWrap, Interaction};
 use nativeview_ui::{
     use_theme, AppBrand, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant,
     ThemeConfig, ThemeProvider,
 };
-use nativeview_view::{component, table_effect, table_fn, view, AriaProps, View};
+use nativeview_view::{
+    component, table_effect, table_fn, view, AnyView, AriaProps, ModifierList, TypedEventModifier,
+    View,
+};
 
 use crate::state::{run_live_accesskit_audit, A11yShowcaseState};
+
+fn is_activation_keydown(ev: &nativeview_store::ValidatedEvent<'_>) -> bool {
+    !ev.is_composing()
+        && !ev.meta()
+        && !ev.ctrl()
+        && !ev.alt()
+        && (ev.key() == "Enter" || (!ev.shift() && matches!(ev.key(), " " | "Space")))
+}
+
+fn toggle_sort_state(state: LocalSignal<A11yShowcaseState>) {
+    let mut next = state.get();
+    next.sort = match next.sort {
+        AriaSortDirection::Ascending => AriaSortDirection::Descending,
+        _ => AriaSortDirection::Ascending,
+    };
+    next.action_count += 1;
+    next.announcement = format!("Sorted latency column {}", next.sort.as_aria_str());
+    state.set(next);
+}
+
+fn toggle_details_state(state: LocalSignal<A11yShowcaseState>) {
+    let mut next = state.get();
+    next.details_expanded = !next.details_expanded;
+    next.action_count += 1;
+    next.announcement = if next.details_expanded {
+        "Expanded ARIA disclosure panel".to_owned()
+    } else {
+        "Collapsed ARIA disclosure panel".to_owned()
+    };
+    state.set(next);
+}
+
+/// On `wasm32`, `Button` renders `<button>` and skips Rust `KeyDown` so trusted browser
+/// Enter/Space clicks do not double-fire. Attaching an explicit consuming `KeyDown` modifier
+/// lets both real keyboard presses (`should_prevent_default_consumed_button_key` suppresses
+/// duplicate browser click) and synthetic `KeyboardEvent` dispatches activate the button.
+#[cfg(target_arch = "wasm32")]
+fn wasm_button_keydown(action: impl Fn() + 'static) -> ModifierList {
+    ModifierList::new().with(TypedEventModifier::<Interaction> {
+        event: InteractionEvent::KeyDown,
+        listener: Rc::new(move |cx| {
+            if is_activation_keydown(cx.event()) {
+                cx.stop_propagation();
+                action();
+            }
+        }),
+    })
+}
+
+fn data_row_view(row_idx: usize, state: LocalSignal<A11yShowcaseState>) -> AnyView {
+    let aria_row = u32::try_from(row_idx + 2).unwrap_or(2);
+    let row_test_id = format!("a11y-table-row-{row_idx}");
+    let svc_test_id = format!("a11y-cell-{row_idx}-service");
+    let status_test_id = format!("a11y-cell-{row_idx}-status");
+    let latency_test_id = format!("a11y-cell-{row_idx}-latency");
+
+    let row_meta = table_fn(move |tx, node| {
+        tx.edit::<TableSemantics>(node).row_index(aria_row);
+    });
+    let col1_meta = table_fn(move |tx, node| {
+        tx.edit::<TableSemantics>(node)
+            .row_index(aria_row)
+            .col_index(1);
+    });
+    let col2_meta = table_fn(move |tx, node| {
+        tx.edit::<TableSemantics>(node)
+            .row_index(aria_row)
+            .col_index(2);
+    });
+    let col3_meta = table_fn(move |tx, node| {
+        tx.edit::<TableSemantics>(node)
+            .row_index(aria_row)
+            .col_index(3);
+    });
+
+    AnyView::new(view! {
+        Node(
+            test_id: row_test_id,
+            aria: AriaProps::new().role(AriaRole::Row),
+            with: row_meta,
+            style: TypedStyle::row()
+                .width_pct(100.0)
+                .justify(FlexJustify::SpaceBetween)
+                .align(FlexAlign::Center)
+                .gap(8.0),
+        ) {
+            Text(
+                move || state.get().sorted_rows()[row_idx].service,
+                test_id: svc_test_id,
+                aria: AriaProps::new().role(AriaRole::Cell),
+                with: col1_meta,
+                style: move || {
+                    let t = use_theme();
+                    TypedStyle::new().font_size(12.0).color(t.text.primary)
+                },
+            )
+            Text(
+                move || state.get().sorted_rows()[row_idx].status,
+                test_id: status_test_id,
+                aria: AriaProps::new().role(AriaRole::Cell),
+                with: col2_meta,
+                style: move || {
+                    let t = use_theme();
+                    TypedStyle::new().font_size(12.0).color(t.text.secondary)
+                },
+            )
+            Text(
+                move || format!("{} ms", state.get().sorted_rows()[row_idx].latency_ms),
+                test_id: latency_test_id,
+                aria: AriaProps::new().role(AriaRole::Cell),
+                with: col3_meta,
+                style: move || {
+                    let t = use_theme();
+                    TypedStyle::new().font_size(12.0).color(t.text.primary)
+                },
+            )
+        }
+    })
+}
 
 /// Root `view!` showcase exercising `Accessibility`, `TableSemantics`, `SetSemantics`, and
 /// `AccessKitTreeBridge`.
@@ -27,14 +151,36 @@ pub fn AccessibilityShowcaseApp() -> impl View {
     let header_row_meta = table_fn(|tx, node| {
         tx.edit::<TableSemantics>(node).row_index(1);
     });
-    let latency_col_meta = table_effect(
-        move || state.get().sort,
-        |tx, node, &sort| {
-            tx.edit::<TableSemantics>(node)
-                .row_index(1)
-                .col_index(3)
-                .sort(Some(sort));
+    let svc_col_meta = table_fn(|tx, node| {
+        tx.edit::<TableSemantics>(node).row_index(1).col_index(1);
+    });
+    let status_col_meta = table_fn(|tx, node| {
+        tx.edit::<TableSemantics>(node).row_index(1).col_index(2);
+    });
+    let latency_col_meta = (
+        table_fn(|tx, node| {
+            tx.edit::<Interaction>(node)
+                .focusable(true)
+                .tab_index(Some(0));
+        }),
+        TypedEventModifier::<Interaction> {
+            event: InteractionEvent::KeyDown,
+            listener: Rc::new(move |cx| {
+                if is_activation_keydown(cx.event()) {
+                    cx.stop_propagation();
+                    toggle_sort_state(state);
+                }
+            }),
         },
+        table_effect(
+            move || state.get().sort,
+            |tx, node, &sort| {
+                tx.edit::<TableSemantics>(node)
+                    .row_index(1)
+                    .col_index(3)
+                    .sort(Some(sort));
+            },
+        ),
     );
     let active_rank_set = table_effect(
         move || state.get().sort,
@@ -46,6 +192,18 @@ pub fn AccessibilityShowcaseApp() -> impl View {
             tx.edit::<SetSemantics>(node).pos_in_set(pos).set_size(3);
         },
     );
+
+    let data_rows: Vec<AnyView> = (0..3).map(|i| data_row_view(i, state)).collect();
+
+    #[cfg(target_arch = "wasm32")]
+    let sort_btn_with = wasm_button_keydown(move || toggle_sort_state(state));
+    #[cfg(not(target_arch = "wasm32"))]
+    let sort_btn_with = ModifierList::new();
+
+    #[cfg(target_arch = "wasm32")]
+    let details_btn_with = wasm_button_keydown(move || toggle_details_state(state));
+    #[cfg(not(target_arch = "wasm32"))]
+    let details_btn_with = ModifierList::new();
 
     view! {
         ThemeProvider(theme: theme) {
@@ -171,19 +329,8 @@ pub fn AccessibilityShowcaseApp() -> impl View {
                                 state.get().sort.as_aria_str()
                             )
                         },
-                        on_press: move |()| {
-                            let mut next = state.get();
-                            next.sort = match next.sort {
-                                AriaSortDirection::Ascending => AriaSortDirection::Descending,
-                                _ => AriaSortDirection::Ascending,
-                            };
-                            next.action_count += 1;
-                            next.announcement = format!(
-                                "Sorted latency column {}",
-                                next.sort.as_aria_str()
-                            );
-                            state.set(next);
-                        },
+                        with: sort_btn_with,
+                        on_press: move |()| toggle_sort_state(state),
                     ) { Text("Toggle Column Sort") }
 
                     Button(
@@ -199,17 +346,8 @@ pub fn AccessibilityShowcaseApp() -> impl View {
                             }
                         },
                         aria_controls: "a11y-disclosure-body",
-                        on_press: move |()| {
-                            let mut next = state.get();
-                            next.details_expanded = !next.details_expanded;
-                            next.action_count += 1;
-                            next.announcement = if next.details_expanded {
-                                "Expanded ARIA disclosure panel".to_owned()
-                            } else {
-                                "Collapsed ARIA disclosure panel".to_owned()
-                            };
-                            state.set(next);
-                        },
+                        with: details_btn_with,
+                        on_press: move |()| toggle_details_state(state),
                     ) { Text("Toggle Disclosure") }
 
                     Button(
@@ -258,6 +396,8 @@ pub fn AccessibilityShowcaseApp() -> impl View {
                     ) { Text("Run AccessKit Audit") }
                 }
 
+                // WAI-ARIA 1.2 compliant `role="table"` containing only `role="row"` children
+                // matching `aria-rowcount="4"` (1 header row + 3 data rows with `role="cell"`).
                 Node(
                     test_id: "a11y-table",
                     aria: AriaProps::new()
@@ -291,6 +431,7 @@ pub fn AccessibilityShowcaseApp() -> impl View {
                             aria: AriaProps::new()
                                 .role(AriaRole::ColumnHeader)
                                 .label("Service"),
+                            with: svc_col_meta,
                             style: move || {
                                 let t = use_theme();
                                 TypedStyle::new().font_size(12.0).color(t.text.secondary)
@@ -302,6 +443,7 @@ pub fn AccessibilityShowcaseApp() -> impl View {
                             aria: AriaProps::new()
                                 .role(AriaRole::ColumnHeader)
                                 .label("Status"),
+                            with: status_col_meta,
                             style: move || {
                                 let t = use_theme();
                                 TypedStyle::new().font_size(12.0).color(t.text.secondary)
@@ -314,12 +456,32 @@ pub fn AccessibilityShowcaseApp() -> impl View {
                                 .role(AriaRole::ColumnHeader)
                                 .label("Latency (ms)"),
                             with: latency_col_meta,
+                            on_press: move |_| toggle_sort_state(state),
                             style: move || {
                                 let t = use_theme();
                                 TypedStyle::new().font_size(12.0).color(t.text.primary)
                             },
                         )
                     }
+                    {data_rows}
+                }
+
+                // Sibling metadata & disclosure panel outside `role="table"` so ARIA required
+                // owned-child hierarchies stay valid (`table -> row`, `list -> listitem`,
+                // named `region`).
+                Node(
+                    test_id: "a11y-details-panel",
+                    style: move || {
+                        let t = use_theme();
+                        TypedStyle::col()
+                            .width_pct(100.0)
+                            .padding(14.0)
+                            .gap(8.0)
+                            .bg(t.surface.raised)
+                            .radius(10.0)
+                            .border(1.0, t.border.default)
+                    },
+                ) {
                     Text(
                         move || {
                             let rows = state.get().sorted_rows();
@@ -337,22 +499,30 @@ pub fn AccessibilityShowcaseApp() -> impl View {
                             TypedStyle::new().font_size(13.0).color(t.text.primary)
                         },
                     )
-                    Text(
-                        move || {
-                            let rank = match state.get().sort {
-                                AriaSortDirection::Descending => 3,
-                                _ => 1,
-                            };
-                            format!("Android ICU position in sorted set: {rank} of 3")
-                        },
-                        test_id: "a11y-active-rank",
-                        aria: AriaProps::new().role(AriaRole::ListItem),
-                        with: active_rank_set,
-                        style: move || {
-                            let t = use_theme();
-                            TypedStyle::new().font_size(12.0).color(t.text.secondary)
-                        },
-                    )
+                    Node(
+                        test_id: "a11y-rank-list",
+                        aria: AriaProps::new()
+                            .role(AriaRole::List)
+                            .label("Sorted latency rankings"),
+                        style: TypedStyle::col().width_pct(100.0).gap(4.0),
+                    ) {
+                        Text(
+                            move || {
+                                let rank = match state.get().sort {
+                                    AriaSortDirection::Descending => 3,
+                                    _ => 1,
+                                };
+                                format!("Android ICU position in sorted set: {rank} of 3")
+                            },
+                            test_id: "a11y-active-rank",
+                            aria: AriaProps::new().role(AriaRole::ListItem),
+                            with: active_rank_set,
+                            style: move || {
+                                let t = use_theme();
+                                TypedStyle::new().font_size(12.0).color(t.text.secondary)
+                            },
+                        )
+                    }
                     Text(
                         move || {
                             if state.get().details_expanded {
@@ -365,6 +535,7 @@ pub fn AccessibilityShowcaseApp() -> impl View {
                         test_id: "a11y-disclosure-body",
                         aria: AriaProps::new()
                             .role(AriaRole::Region)
+                            .label("Bridge contract details")
                             .hidden(move || !state.get().details_expanded),
                         style: move || {
                             let t = use_theme();
