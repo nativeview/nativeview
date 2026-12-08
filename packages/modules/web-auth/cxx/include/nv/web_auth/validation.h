@@ -222,6 +222,15 @@ static inline int nv_web_auth_validate_callback_scheme(const uint8_t* ptr, size_
   return 1;
 }
 
+#ifndef NV_MAX_WEB_AUTH_LOOPBACK_HTTP_BYTES
+#define NV_MAX_WEB_AUTH_LOOPBACK_HTTP_BYTES 16384u
+#endif
+
+static inline int nv_web_auth_validate_callback_url(const uint8_t* ptr, size_t len) {
+  if (ptr == NULL || len == 0u || len > (size_t)NV_MAX_WEB_AUTH_CALLBACK_URL_BYTES) return 0;
+  return nv_web_auth_has_valid_url_chars(ptr, len);
+}
+
 static inline int nv_web_auth_validate_request(
     const uint8_t* url,
     size_t url_len,

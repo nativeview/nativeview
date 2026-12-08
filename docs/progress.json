@@ -1533,7 +1533,6 @@
           "windows": "verified"
         },
         "example_platforms": [
-          "skia",
           "web"
         ],
         "disposition": "keep",
@@ -1870,10 +1869,6 @@
     {
       "id": "share",
       "reason": "Deleted pure-L0 stub; re-introduce only with real UIActivityViewController/Android ShareSheet/Web Share backends."
-    },
-    {
-      "id": "web-auth",
-      "reason": "Deleted pure-L0 stub; re-introduce only with real ASWebAuthenticationSession/CustomTabs/WebAuthn backends."
     }
   ],
   "ui_maturity": {

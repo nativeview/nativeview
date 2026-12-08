@@ -147,6 +147,16 @@ void validateWebAuthCallbackScheme(String scheme) {
   }
 }
 
+/// Validates a returned callback URL against [NvWebAuthPolicy.maxWebAuthCallbackUrlBytes].
+void validateWebAuthCallbackUrl(String callbackUrl) {
+  const maxBytes = NvWebAuthPolicy.maxWebAuthCallbackUrlBytes;
+  if (callbackUrl.isEmpty ||
+      utf8.encode(callbackUrl).length > maxBytes ||
+      _hasDisallowedUrlChars(callbackUrl)) {
+    throw DirectException(ModStatus.invalidArg.code, 'invalid web-auth callback URL');
+  }
+}
+
 /// Validates a complete [WebAuthRequest].
 void validateWebAuthRequest(WebAuthRequest request) {
   validateWebAuthUrl(request.url);
@@ -195,6 +205,7 @@ final class InMemoryWebAuthAdapter implements WebAuthPlatformAdapter {
 
   /// Completes a deferred in-flight session with [callbackUrl].
   void completePending(String callbackUrl) {
+    validateWebAuthCallbackUrl(callbackUrl);
     final pending = _pending;
     final req = _activeRequest;
     if (pending == null || req == null) {

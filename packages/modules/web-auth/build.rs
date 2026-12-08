@@ -32,7 +32,6 @@ fn main() -> Result<(), Box<dyn Error>> {
                 "#define NV_MAX_WEB_AUTH_URL_BYTES 8192u\n",
                 "#define NV_MAX_WEB_AUTH_CALLBACK_SCHEME_BYTES 64u\n",
                 "#define NV_MAX_WEB_AUTH_CALLBACK_URL_BYTES 8192u\n",
-                "#define NV_MAX_WEB_AUTH_LOOPBACK_HTTP_BYTES 16384u\n",
                 "#endif\n",
             ),
         )?;

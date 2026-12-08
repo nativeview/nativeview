@@ -37,9 +37,10 @@ nativeview_abi::nv_policy! {
     pub const MAX_WEB_AUTH_CALLBACK_SCHEME_BYTES: usize = 64;
     /// Maximum UTF-8 byte length of a returned callback URL.
     pub const MAX_WEB_AUTH_CALLBACK_URL_BYTES: usize = 8_192;
-    /// Maximum HTTP request buffer size accepted by RFC 8252 desktop loopback listeners.
-    pub const MAX_WEB_AUTH_LOOPBACK_HTTP_BYTES: usize = 16_384;
 }
+
+/// Maximum HTTP request buffer size accepted by RFC 8252 desktop loopback listeners.
+pub const MAX_WEB_AUTH_LOOPBACK_HTTP_BYTES: usize = 16_384;
 
 const DISALLOWED_CALLBACK_SCHEMES: &[&str] = &[
     "javascript",
@@ -302,10 +303,6 @@ mod tests {
             (
                 "NV_MAX_WEB_AUTH_CALLBACK_URL_BYTES",
                 MAX_WEB_AUTH_CALLBACK_URL_BYTES,
-            ),
-            (
-                "NV_MAX_WEB_AUTH_LOOPBACK_HTTP_BYTES",
-                MAX_WEB_AUTH_LOOPBACK_HTTP_BYTES,
             ),
         ] {
             let expected = format!("#define {name} {val}u");
