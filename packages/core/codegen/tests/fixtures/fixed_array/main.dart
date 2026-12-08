@@ -179,7 +179,7 @@ void codecChecks() {
   expect(raw.v[3] == 3.25 && raw.points[1].y == 4 && raw.grid[2][1] == 15, 'toAbi copies elements');
   expect(raw.kinds[0] == FixedKind.gamma.rawValue && raw.flags[0][32] && !raw.flags[1][4], 'toAbi nested');
   expect(raw.one[0] == 21 && raw.cells[0][0].y == 6 && raw.cells[1][0].x == 7, 'toAbi N = 1');
-  expect(same(FixedPod.fromAbi(raw), pod), 'fromAbi restores every element');
+  expect(same(raw.toDart(), pod), 'toDart restores every element');
   expectThrows<RangeError>('toAbi of a 1-element v', () => samplePod(v: const <double>[1.0]).toAbi());
   expectThrows<RangeError>(
     'toAbi of a 3-element grid row',

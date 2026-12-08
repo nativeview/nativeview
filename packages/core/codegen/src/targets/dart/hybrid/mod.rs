@@ -24,7 +24,9 @@ use direct::codec::{
     emit_dart_wire_write,
 };
 use direct::emitter::{emit_dart_direct_host_ffi_only, emit_dart_direct_module};
-use pod_abi::{dart_ffi_array_annotation, emit_dart_pod_abi_conversions};
+use pod_abi::{
+    dart_ffi_array_annotation, emit_dart_pod_ffi_struct, emit_dart_pod_option_structs,
+};
 use type_helpers::*;
 
 use crate::error::CodegenError;
@@ -40,9 +42,10 @@ use crate::schema::hybrid::{
 
 /// Emits `<stem>_hybrid.generated.dart` using `dart:ffi` and `package:nativeview_host`.
 ///
-/// For pure Direct `impl = "host"` specs with non-POD structs (zero views), also emits a
-/// web-safe `<stem>_hybrid_types.generated.dart` (zero `dart:ffi` / `dart:isolate`) and
-/// re-exports it from `<stem>_hybrid.generated.dart`.
+/// For pure Direct `impl = "host"` specs (zero views), also emits a web-safe
+/// `<stem>_hybrid_types.generated.dart` (zero `dart:ffi` / `dart:isolate`) containing the pure
+/// Dart enums, value structs, and event classes, while keeping POD `ffi.Struct`s, ABI conversion
+/// extensions, and FFI thunks in `<stem>_hybrid.generated.dart` (which re-exports the types file).
 pub fn generate_hybrid_dart(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>, CodegenError> {
     spec.validate()?;
     let stem = spec.stem_snake();
@@ -51,8 +54,7 @@ pub fn generate_hybrid_dart(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>,
         && spec
             .modules
             .iter()
-            .all(|m| m.binding == HybridBinding::Direct && m.implementation == HybridImpl::Host)
-        && spec.structs.iter().all(|s| !s.is_pod(spec));
+            .all(|m| m.binding == HybridBinding::Direct && m.implementation == HybridImpl::Host);
 
     if split_web_types {
         let mut types_body = CodeWriter::with_capacity(8 * 1024);
@@ -61,7 +63,7 @@ pub fn generate_hybrid_dart(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>,
             emit_dart_enum(&mut types_body, e);
         }
         for s in spec.structs_topological() {
-            emit_dart_struct(&mut types_body, s, spec)?;
+            emit_dart_struct(&mut types_body, s, spec);
         }
         for m in &spec.modules {
             let pascal = to_pascal_case(&m.name);
@@ -98,6 +100,12 @@ pub fn generate_hybrid_dart(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>,
         types_out.push_str(&types_str);
 
         let mut ffi_body = CodeWriter::with_capacity(12 * 1024);
+        for s in spec.structs_topological() {
+            if s.is_pod(spec) {
+                emit_dart_pod_ffi_struct(&mut ffi_body, s, spec)?;
+            }
+        }
+        emit_dart_pod_option_structs(&mut ffi_body, spec)?;
         for m in &spec.modules {
             let pascal = to_pascal_case(&m.name);
             for (idx, ev) in m.events.iter().enumerate() {
@@ -178,32 +186,13 @@ pub fn generate_hybrid_dart(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>,
     }
 
     for s in spec.structs_topological() {
-        emit_dart_struct(&mut body, s, spec)?;
+        emit_dart_struct(&mut body, s, spec);
+        if s.is_pod(spec) {
+            emit_dart_pod_ffi_struct(&mut body, s, spec)?;
+        }
     }
 
-    // Private POD Option FFI structs (library-private to avoid cross-file export collisions)
-    for (suffix, inner) in spec.collect_pod_option_types(PodOptionScope::Interfaces) {
-        let (ann, field_ty) = if matches!(inner, HybridType::Bool) {
-            (Some("@ffi.Uint8()".to_string()), "int".to_string())
-        } else {
-            (
-                dart_ffi_field_annotation(&inner, spec),
-                dart_ffi_struct_field_type(&inner, spec)?,
-            )
-        };
-        writeln!(
-            body,
-            "final class _NvHybridOpt{suffix} extends ffi.Struct {{"
-        );
-        writeln!(body, "  @ffi.Uint8()");
-        writeln!(body, "  external int isSome;");
-        if let Some(ann) = ann {
-            writeln!(body, "  {ann}");
-        }
-        writeln!(body, "  external {field_ty} value;");
-        writeln!(body, "}}");
-        writeln!(body);
-    }
+    emit_dart_pod_option_structs(&mut body, spec)?;
 
     for m in &spec.modules {
         emit_dart_module(&mut body, m, spec);
@@ -310,25 +299,7 @@ pub(super) fn named_params(empty: bool) -> (&'static str, &'static str) {
     if empty { ("", "") } else { ("{", "}") }
 }
 
-fn emit_dart_struct(
-    out: &mut CodeWriter,
-    s: &HybridStructSpec,
-    spec: &HybridFileSpec,
-) -> Result<(), CodegenError> {
-    if s.is_pod(spec) {
-        writeln!(out, "final class NvHybrid{} extends ffi.Struct {{", s.name);
-        for f in &s.fields {
-            if let Some(ann) = dart_ffi_field_annotation(&f.ty, spec) {
-                writeln!(out, "  {ann}");
-            }
-            let fname = dart_ident(&f.name);
-            let field_ty = dart_ffi_struct_field_type(&f.ty, spec)?;
-            writeln!(out, "  external {field_ty} {fname};");
-        }
-        writeln!(out, "}}");
-        writeln!(out);
-    }
-
+fn emit_dart_struct(out: &mut CodeWriter, s: &HybridStructSpec, spec: &HybridFileSpec) {
     writeln!(out, "class {} {{", s.name);
     for f in &s.fields {
         let fname = dart_ident(&f.name);
@@ -342,10 +313,6 @@ fn emit_dart_struct(
         write!(out, "required this.{fname}, ");
     }
     writeln!(out, "{close});");
-
-    if s.is_pod(spec) {
-        emit_dart_pod_abi_conversions(out, s);
-    }
 
     writeln!(out);
     writeln!(out, "  void encodeBin(BinWriter _nvW) {{");
@@ -413,7 +380,6 @@ fn emit_dart_struct(
     }
     writeln!(out, "}}");
     writeln!(out);
-    Ok(())
 }
 
 fn emit_dart_module(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &HybridFileSpec) {

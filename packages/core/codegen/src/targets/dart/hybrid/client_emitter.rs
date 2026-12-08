@@ -484,8 +484,8 @@ pub(super) fn emit_dart_return_decode(
         | HybridType::F32
         | HybridType::F64 => writeln!(out, "{indent}return {var};"),
         HybridType::Enum(e) => writeln!(out, "{indent}return {e}.fromRaw({var});"),
-        HybridType::Struct(s) if ty.is_pod(spec) => {
-            writeln!(out, "{indent}return {s}.fromAbi({var});")
+        HybridType::Struct(_) if ty.is_pod(spec) => {
+            writeln!(out, "{indent}return {var}.toDart();")
         }
         HybridType::String => writeln!(out, "{indent}return hybridTakeString({var}, _freeBytes);"),
         HybridType::Bytes => writeln!(out, "{indent}return hybridTakeBytes({var}, _freeBytes);"),
@@ -512,8 +512,8 @@ pub(super) fn emit_dart_return_decode(
                 HybridType::Enum(e) => {
                     writeln!(out, "{indent}return {e}.fromRaw({var}.value);")
                 }
-                HybridType::Struct(s) => {
-                    writeln!(out, "{indent}return {s}.fromAbi({var}.value);")
+                HybridType::Struct(_) => {
+                    writeln!(out, "{indent}return {var}.value.toDart();")
                 }
                 _ => writeln!(out, "{indent}return {var}.value;"),
             }

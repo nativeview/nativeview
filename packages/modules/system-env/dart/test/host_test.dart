@@ -137,7 +137,7 @@ void main() {
       HybridArena.using<void>((arena) {
         final outTheme = arena.allocStruct<NvHybridRawThemeSnapshot>(ffi.sizeOf<NvHybridRawThemeSnapshot>());
         expect(themeFn(ops.hostCtx, surface, outTheme), ModStatus.ok.code);
-        final decoded = RawThemeSnapshot.fromAbi(outTheme.ref);
+        final decoded = outTheme.ref.toDart();
         expect(decoded.colorScheme, RawColorScheme.dark);
         expect(decoded.fontScaleX1000, 1250);
         expect(decoded.scaleFactorX100, 200);

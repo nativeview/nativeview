@@ -285,7 +285,7 @@ pub(crate) fn emit_dart_scalar_return(out: &mut CodeWriter, indent: &str, var: &
         HybridType::Bool => writeln!(out, "{indent}return decodeBoolAbi({var});"),
         HybridType::ModStatus => writeln!(out, "{indent}return ModStatus.decodeCode({var}).code;"),
         HybridType::Enum(e) => writeln!(out, "{indent}return {e}.fromRaw({var});"),
-        HybridType::Struct(s) => writeln!(out, "{indent}return {s}.fromAbi({var});"),
+        HybridType::Struct(_) => writeln!(out, "{indent}return {var}.toDart();"),
         _ => writeln!(out, "{indent}return {var};"),
     }
 }

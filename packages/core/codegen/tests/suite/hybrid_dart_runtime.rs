@@ -337,7 +337,7 @@ void main() {
 
   // 1. Live `toAbi()` / `fromAbi()` across [PodStruct; 2], [Enum; 3], [bool; 2], [usize; 2], [u8; 4].
   final abi = sample.toAbi();
-  final fromAbi = FixedPodBundle.fromAbi(abi);
+  final fromAbi = abi.toDart();
   expectEq(fromAbi.points.length, 2, 'fromAbi points len');
   expectEq(fromAbi.points[0].x, 1.5, 'fromAbi points[0].x');
   expectEq(fromAbi.points[0].y, -2.25, 'fromAbi points[0].y');

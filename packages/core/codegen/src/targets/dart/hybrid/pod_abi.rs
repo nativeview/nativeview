@@ -16,10 +16,28 @@ pub(super) fn dart_ffi_array_annotation(ty: &HybridType) -> String {
     }
 }
 
-/// `_writeAbi` / `toAbi` / `fromAbi` of POD struct `s`.
-pub(super) fn emit_dart_pod_abi_conversions(out: &mut CodeWriter, s: &HybridStructSpec) {
+/// Emits `NvHybrid<Name>` (`ffi.Struct`), `NvHybrid<Name>Abi` (`_writeAbi` / `toAbi`), and
+/// `NvHybrid<Name>Decode` (`toDart`) in the FFI library so the Dart value class stays web-safe.
+pub(super) fn emit_dart_pod_ffi_struct(
+    out: &mut CodeWriter,
+    s: &HybridStructSpec,
+    spec: &HybridFileSpec,
+) -> Result<(), CodegenError> {
+    writeln!(out, "final class NvHybrid{} extends ffi.Struct {{", s.name);
+    for f in &s.fields {
+        if let Some(ann) = dart_ffi_field_annotation(&f.ty, spec) {
+            writeln!(out, "  {ann}");
+        }
+        let fname = dart_ident(&f.name);
+        let field_ty = dart_ffi_struct_field_type(&f.ty, spec)?;
+        writeln!(out, "  external {field_ty} {fname};");
+    }
+    writeln!(out, "}}");
     writeln!(out);
-    writeln!(out, "  void _writeAbi(NvHybrid{} _nvDst) {{", s.name);
+
+    let name = &s.name;
+    writeln!(out, "extension NvHybrid{name}Abi on {name} {{");
+    writeln!(out, "  void _writeAbi(NvHybrid{name} _nvDst) {{");
     for f in &s.fields {
         let fname = dart_ident(&f.name);
         let field = escape_dart_single_quoted_string(&f.name);
@@ -27,19 +45,57 @@ pub(super) fn emit_dart_pod_abi_conversions(out: &mut CodeWriter, s: &HybridStru
     }
     writeln!(out, "  }}");
     writeln!(out);
-    writeln!(out, "  NvHybrid{} toAbi() {{", s.name);
-    writeln!(out, "    final _nvRaw = ffi.Struct.create<NvHybrid{}>();", s.name);
+    writeln!(out, "  NvHybrid{name} toAbi() {{");
+    writeln!(out, "    final _nvRaw = ffi.Struct.create<NvHybrid{name}>();");
     writeln!(out, "    _writeAbi(_nvRaw);");
     writeln!(out, "    return _nvRaw;");
     writeln!(out, "  }}");
+    writeln!(out, "}}");
     writeln!(out);
-    let name = &s.name;
-    writeln!(out, "  factory {name}.fromAbi(NvHybrid{name} _nvRaw) => {name}(");
+
+    writeln!(out, "extension NvHybrid{name}Decode on NvHybrid{name} {{");
+    writeln!(out, "  {name} toDart() {{");
+    writeln!(out, "    final _nvRaw = this;");
+    writeln!(out, "    return {name}(");
     for f in &s.fields {
         let fname = dart_ident(&f.name);
-        writeln!(out, "    {fname}: {},", abi_read(&format!("_nvRaw.{fname}"), &f.ty, 0));
+        writeln!(out, "      {fname}: {},", abi_read(&format!("_nvRaw.{fname}"), &f.ty, 0));
     }
-    writeln!(out, "  );");
+    writeln!(out, "    );");
+    writeln!(out, "  }}");
+    writeln!(out, "}}");
+    writeln!(out);
+    Ok(())
+}
+
+/// Emits library-private POD Option `ffi.Struct`s (`_NvHybridOpt*`).
+pub(super) fn emit_dart_pod_option_structs(
+    out: &mut CodeWriter,
+    spec: &HybridFileSpec,
+) -> Result<(), CodegenError> {
+    for (suffix, inner) in spec.collect_pod_option_types(PodOptionScope::Interfaces) {
+        let (ann, field_ty) = if matches!(inner, HybridType::Bool) {
+            (Some("@ffi.Uint8()".to_string()), "int".to_string())
+        } else {
+            (
+                dart_ffi_field_annotation(&inner, spec),
+                dart_ffi_struct_field_type(&inner, spec)?,
+            )
+        };
+        writeln!(
+            out,
+            "final class _NvHybridOpt{suffix} extends ffi.Struct {{"
+        );
+        writeln!(out, "  @ffi.Uint8()");
+        writeln!(out, "  external int isSome;");
+        if let Some(ann) = ann {
+            writeln!(out, "  {ann}");
+        }
+        writeln!(out, "  external {field_ty} value;");
+        writeln!(out, "}}");
+        writeln!(out);
+    }
+    Ok(())
 }
 
 /// Writes `src` (a Dart value of `ty`) into the C memory `dst`. Every array level checks its length
@@ -79,7 +135,7 @@ fn abi_read(src: &str, ty: &HybridType, depth: usize) -> String {
     match ty {
         HybridType::Enum(e) => format!("{e}.fromRaw({src})"),
         HybridType::ModStatus => format!("ModStatus.decodeCode({src}).code"),
-        HybridType::Struct(s) => format!("{s}.fromAbi({src})"),
+        HybridType::Struct(_) => format!("{src}.toDart()"),
         HybridType::FixedArray { elem, len } => {
             let i = format!("_nvI{depth}");
             let elem_expr = abi_read(&format!("{src}[{i}]"), elem, depth + 1);

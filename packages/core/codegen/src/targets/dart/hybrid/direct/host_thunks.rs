@@ -86,7 +86,7 @@ pub(crate) fn emit_dart_host_thunk(
                 }
                 HybridType::Enum(e) => writeln!(out, "      final {local} = {e}.fromRaw(_p{pidx});"),
                 HybridType::ModStatus => writeln!(out, "      final {local} = ModStatus.decodeCode(_p{pidx}).code;"),
-                HybridType::Struct(s) => writeln!(out, "      final {local} = {s}.fromAbi(_p{pidx});"),
+                HybridType::Struct(_) => writeln!(out, "      final {local} = _p{pidx}.toDart();"),
                 _ => writeln!(out, "      final {local} = _p{pidx};"),
             },
             DirectParamKind::OptPod { inner, .. } => {
@@ -98,7 +98,7 @@ pub(crate) fn emit_dart_host_thunk(
                     HybridType::Bool => format!("_p{pidx}.value != 0"),
                     HybridType::Enum(e) => format!("{e}.fromRaw(_p{pidx}.value)"),
                     HybridType::ModStatus => format!("ModStatus.decodeCode(_p{pidx}.value).code"),
-                    HybridType::Struct(s) => format!("{s}.fromAbi(_p{pidx}.value)"),
+                    HybridType::Struct(_) => format!("_p{pidx}.value.toDart()"),
                     _ => format!("_p{pidx}.value"),
                 };
                 writeln!(out, "      final {local} = _p{pidx}.isSome == 0 ? null : {val_expr};");
