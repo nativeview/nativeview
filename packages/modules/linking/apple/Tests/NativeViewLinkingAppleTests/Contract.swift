@@ -106,6 +106,24 @@ final class LinkingContractTests: XCTestCase {
         XCTAssertEqual(validateOutgoingLinkingUrl("file:///etc/passwd"), .failure(.blockedScheme("file")))
         XCTAssertEqual(validateOutgoingLinkingUrl(#"nvdemo://host\unc"#), .failure(.backslashBeforeQuery))
         XCTAssertEqual(validateOutgoingLinkingUrl("https://"), .failure(.missingAuthority(scheme: "https")))
+
+        // Blocked schemes report `canOpenUrl == false` and fail `openUrl` with `INVALID_ARG`.
+        XCTAssertFalse(try host.canOpenUrl(surface: surf, url: "javascript:alert(1)"))
+        XCTAssertThrowsError(try host.openUrl(surface: surf, url: "javascript:alert(1)")) { err in
+            guard case let DirectError.status(code) = err else {
+                XCTFail("expected DirectError.status, got \(err)")
+                return
+            }
+            XCTAssertEqual(code, ModStatus.invalidArg.rawValue)
+        }
+        // Unparseable NSURL (`ns_url == nil`, e.g. invalid IPv6 host) fails `canOpenUrl` with `INVALID_ARG`.
+        XCTAssertThrowsError(try host.canOpenUrl(surface: surf, url: "https://[invalid")) { err in
+            guard case let DirectError.status(code) = err else {
+                XCTFail("expected DirectError.status, got \(err)")
+                return
+            }
+            XCTAssertEqual(code, ModStatus.invalidArg.rawValue)
+        }
     }
 
     /// `setEventSink(empty)` must drain in-flight emits on background threads and allow re-entrant detach.

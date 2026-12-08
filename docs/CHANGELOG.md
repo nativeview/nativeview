@@ -12,7 +12,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
   - **Root-cause host fixes exposed by live pack conformance**: added macOS isolated pasteboard support (`NativeClipboard::with_pasteboard_name` with `Drop` release) in `packages/modules/clipboard`, and tightened `nv_linking_apple_open_url` / `nv_linking_apple_can_open_url` in `packages/modules/linking/apple/Sources/NativeViewLinkingAppleCore/core.m` to enforce `nv_linking_apple_validate_outgoing_url(..., deny_blocked_schemes = 1)` matching `linking/linux/core.c`.
 - **Standalone Multi-Platform Showcases (`charts`, `gauge`, `date-text`)**:
   - **`charts` & `gauge`**: shipped standalone interactive showcases across Skia desktop, Web/WASM (verified live in headless Chrome; strict-CSP `GaugeWebSystem` stylesheet rules with zero inline styles), Qt 6 Widgets, GTK4, macOS SwiftUI, web-safe Flutter (zero `dart:ffi`/`dart:io`), and zero-AndroidX Android Views (Robolectric `@GraphicsMode(NATIVE)`).
-  - **`date-text`**: shipped standalone Skia desktop and Web/WASM interactive showcase exercising all 6 `DateTextMode`s, pre-1970 and leap-day timestamps, and live headless-Chrome verification.
+  - **`date-text`**: shipped standalone interactive showcases across Skia desktop, Web/WASM (verified live in headless Chrome), Qt 6 Widgets, GTK4, macOS SwiftUI, web-safe Flutter (zero `dart:ffi`/`dart:io`), and zero-AndroidX Android Views (Robolectric `@GraphicsMode(NATIVE)`), exercising all 6 `DateTextMode`s, pre-1970 and leap-day timestamps, and bounds-hardened Qt/GTK cores.
 
 ---
 

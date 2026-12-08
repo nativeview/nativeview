@@ -362,6 +362,13 @@ pub fn run_direct_pack(_host: Host, probe: &mut dyn DirectPackProbe) -> Report {
                 other => report.failures.push(format!("{case}: can_open_url({bad:?}) returned {other:?}, want InvalidArg")),
             }
         }
+        match probe.linking_can_open_url(v.linking_blocked_open_url) {
+            Ok(false) => {}
+            other => report.failures.push(format!(
+                "{case}: can_open_url({:?}) returned {other:?}, want Ok(false)",
+                v.linking_blocked_open_url
+            )),
+        }
         match probe.linking_open_url(v.linking_blocked_open_url) {
             Err(NvModStatus::InvalidArg | NvModStatus::PermissionDenied) => {}
             other => report.failures.push(format!(

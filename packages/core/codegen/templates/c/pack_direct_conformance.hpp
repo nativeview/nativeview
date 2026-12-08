@@ -324,6 +324,15 @@ inline Report run(
           report.failures.push_back("pack_direct/linking_url_validation: invalid url #" + std::to_string(i) + " returned " + std::to_string(st_bad));
         }
       }
+      uint8_t blk_can = 1u;
+      const int32_t st_blk_can = lnk->can_open_url(
+          lnk->host_ctx, surface,
+          reinterpret_cast<const uint8_t*>(kLinkingBlockedOpenUrl.data()), kLinkingBlockedOpenUrl.size(), &blk_can);
+      if (st_blk_can != NV_MOD_OK || blk_can != 0u) {
+        report.failures.push_back(
+            "pack_direct/linking_url_validation: blocked can_open_url returned (" +
+            std::to_string(st_blk_can) + ", " + std::to_string(blk_can) + ")");
+      }
       const int32_t st_blk = lnk->open_url(
           lnk->host_ctx, surface,
           reinterpret_cast<const uint8_t*>(kLinkingBlockedOpenUrl.data()), kLinkingBlockedOpenUrl.size());

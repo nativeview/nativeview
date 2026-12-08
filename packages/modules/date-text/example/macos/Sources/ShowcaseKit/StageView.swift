@@ -187,10 +187,11 @@ public struct DateTextShowcaseView: View {
                     .strokeBorder(
                         selected
                             ? Color(.sRGB, red: 56 / 255, green: 189 / 255, blue: 248 / 255, opacity: 1)
-                            : Color.primary.opacity(0.16),
+                            : Color.white.opacity(0.16),
                         lineWidth: selected ? 1.5 : 1
                     )
             )
+            .environment(\.colorScheme, .dark)
         }
         .buttonStyle(.plain)
     }

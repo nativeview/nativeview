@@ -32,6 +32,11 @@
 
 #if defined(__APPLE__)
 #include <unistd.h>
+#elif defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
 #endif
 
 #include <atomic>
@@ -520,29 +525,33 @@ void test_qt_direct_cdylib_retained_events_and_teardown() {
 
   // Single-sourced Direct-FFI + desktop-menu pack conformance (`[INV:host-conformance-single-source]`).
   {
+#if defined(_WIN32)
+    HWND pack_hwnd = ::CreateWindowExW(
+        0, L"STATIC", L"", 0, 0, 0, 100, 100, HWND_MESSAGE, nullptr, ::GetModuleHandleW(nullptr), nullptr);
+    NV_CHECK(pack_hwnd != nullptr);
+    mods.desktop_menu().bind_window_hwnd(kSurf.surface_id, pack_hwnd);
+#endif
     const auto direct_report = nv::host::pack_direct::run(
-        "qt",
-        api,
-        kSurf,
-        [&](uint32_t item_id) -> nv::host::pack_direct::MenuItemDump {
+        "qt", api, kSurf, [&](uint32_t item_id) -> nv::host::pack_direct::MenuItemDump {
           auto& dm = mods.desktop_menu();
 #if defined(__APPLE__)
           if (dm.item_handle(item_id) == nullptr) return {};
-          return nv::host::pack_direct::MenuItemDump{
-              true, dm.item_title(item_id), dm.item_enabled(item_id), dm.item_checked(item_id)};
+          return {true, dm.item_title(item_id), dm.item_enabled(item_id), dm.item_checked(item_id)};
 #elif !defined(_WIN32)
           QAction* act = dm.action_for_item(item_id);
-          if (act == nullptr) return {};
-          return nv::host::pack_direct::MenuItemDump{
-              true, act->text().toStdString(), act->isEnabled(), act->isChecked()};
+          return act ? nv::host::pack_direct::MenuItemDump{true, act->text().toStdString(), act->isEnabled(), act->isChecked()}
+                     : nv::host::pack_direct::MenuItemDump{};
 #else
-          if (const auto spec = dm.find_window_item(kSurf.surface_id, item_id); spec.has_value()) {
-            return nv::host::pack_direct::MenuItemDump{true, spec->label, spec->enabled, spec->checked};
-          }
-          return {};
+          const auto spec = dm.find_window_item(kSurf.surface_id, item_id);
+          return spec ? nv::host::pack_direct::MenuItemDump{true, spec->label, spec->enabled, spec->checked}
+                      : nv::host::pack_direct::MenuItemDump{};
 #endif
         });
     NV_CHECK(direct_report.print("qt (pack_direct)"));
+#if defined(_WIN32)
+    mods.desktop_menu().unbind_window_hwnd(kSurf.surface_id);
+    if (pack_hwnd != nullptr) ::DestroyWindow(pack_hwnd);
+#endif
   }
 
   test_qt_offthread_wire_bridge_and_shutdown(mods);
