@@ -13,12 +13,19 @@ import 'package:nativeview_svg_flutter/nativeview_svg_flutter.dart';
 import 'scenes.dart';
 import 'state.dart';
 
-final class _ShowcaseSceneResources implements NvSceneResources {
-  _ShowcaseSceneResources(this._payloads);
+/// Mutable in-memory [NvSceneResources] owned persistently by a stage so [NvSvgTablePainter]
+/// retains its [Expando]-keyed [ResourceVersions] and `hasCurrentColor` validation cache.
+final class ShowcaseSceneResources implements NvSceneResources {
+  ShowcaseSceneResources([Map<int, (Key64, Uint8List)>? initial])
+      : _payloads = initial ?? <int, (Key64, Uint8List)>{};
 
   final Map<int, (Key64, Uint8List)> _payloads;
   @override
   final ResourceVersions versions = ResourceVersions();
+
+  void setPayload(int resourceId, Key64 kind, Uint8List bytes) {
+    _payloads[resourceId] = (kind, bytes);
+  }
 
   @override
   Uint8List? payload(int resourceId, {required Key64 expectedKind}) {
@@ -53,10 +60,21 @@ SvgSceneFrame buildSvgSceneFrame(
   Size stageSize, {
   int frameId = 1,
   double cornerRadius = 10.0,
+  ShowcaseSceneResources? resources,
+  Uint8List? cachedPictureBytes,
+  PictureMetrics? cachedMetrics,
+  bool markResourceDirty = true,
 }) {
   const schema = Key64(0x1234, 0x5678);
   const resourceId = 1;
-  final (pictureBytes, metrics) = encodeShowcasePicture(config);
+  final Uint8List pictureBytes;
+  final PictureMetrics metrics;
+  if (cachedPictureBytes != null && cachedMetrics != null) {
+    pictureBytes = cachedPictureBytes;
+    metrics = cachedMetrics;
+  } else {
+    (pictureBytes, metrics) = encodeShowcasePicture(config);
+  }
 
   final width = math.max(96.0, stageSize.width.isFinite ? stageSize.width : SvgShowcaseConfig.defaultStageSize.width);
   final height = math.max(96.0, stageSize.height.isFinite ? stageSize.height : SvgShowcaseConfig.defaultStageSize.height);
@@ -159,7 +177,9 @@ SvgSceneFrame buildSvgSceneFrame(
       schemaHash: schema,
       frameId: Key64(frameId, 0),
       sceneEpoch: 1,
-      dirtyResources: Uint32List.fromList(const <int>[resourceId]),
+      dirtyResources: markResourceDirty
+          ? Uint32List.fromList(const <int>[resourceId])
+          : Uint32List(0),
       nodeCapacity: cap,
       rows: rows,
       rects: rects,
@@ -179,12 +199,11 @@ SvgSceneFrame buildSvgSceneFrame(
     ),
   );
 
-  final resources = _ShowcaseSceneResources(<int, (Key64, Uint8List)>{
-    resourceId: (SvgTable.pictureResourceKind, pictureBytes),
-  });
+  final sceneResources = resources ?? ShowcaseSceneResources();
+  sceneResources.setPayload(resourceId, SvgTable.pictureResourceKind, pictureBytes);
   return SvgSceneFrame(
     tree: tree,
-    resources: resources,
+    resources: sceneResources,
     metrics: metrics,
     pictureBytes: pictureBytes,
   );
@@ -215,27 +234,44 @@ final class NvSvgSceneStage extends LeafRenderObjectWidget {
   const NvSvgSceneStage({
     super.key,
     required this.config,
+    this.onMetrics,
   });
 
   final SvgShowcaseConfig config;
+  final void Function(PictureMetrics metrics)? onMetrics;
 
   @override
-  RenderObject createRenderObject(BuildContext context) => _RenderSvgSceneStage(config);
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderSvgSceneStage(config, onMetrics);
 
   @override
   void updateRenderObject(
     BuildContext context,
     covariant _RenderSvgSceneStage renderObject,
   ) {
-    renderObject.config = config;
+    renderObject
+      ..onMetrics = onMetrics
+      ..config = config;
   }
 }
 
 final class _RenderSvgSceneStage extends RenderBox {
-  _RenderSvgSceneStage(this._config);
+  _RenderSvgSceneStage(this._config, this.onMetrics);
 
   SvgShowcaseConfig _config;
-  int _frameId = 1;
+  void Function(PictureMetrics metrics)? onMetrics;
+  int _frameId = 0;
+
+  final ShowcaseSceneResources _resources = ShowcaseSceneResources();
+  SvgSceneFrame? _cachedFrame;
+  SvgShowcaseConfig? _cachedConfig;
+  Size? _cachedSize;
+  ShowcaseScene? _cachedPictureScene;
+  ShowcaseZoom? _cachedPictureZoom;
+  Uint8List? _cachedPictureBytes;
+  PictureMetrics? _cachedPictureMetrics;
+  PictureMetrics? _lastReportedMetrics;
+
   final NvScenePainter _painter = NvScenePainter(
     tablePainters: <NvTablePainter>[NvSvgTablePainter()],
   );
@@ -246,13 +282,49 @@ final class _RenderSvgSceneStage extends RenderBox {
       return;
     }
     _config = value;
-    _frameId++;
+    _cachedFrame = null;
     markNeedsPaint();
   }
 
   @override
   void performLayout() {
-    size = constraints.constrain(SvgShowcaseConfig.defaultStageSize);
+    final nextSize = constraints.constrain(SvgShowcaseConfig.defaultStageSize);
+    if (nextSize != _cachedSize) {
+      _cachedFrame = null;
+    }
+    size = nextSize;
+  }
+
+  SvgSceneFrame _ensureFrame(Size stageSize) {
+    final existing = _cachedFrame;
+    if (existing != null && _cachedConfig == _config && _cachedSize == stageSize) {
+      return existing;
+    }
+    final pictureChanged = _cachedPictureBytes == null ||
+        _cachedPictureScene != _config.scene ||
+        _cachedPictureZoom != _config.zoom;
+    if (pictureChanged) {
+      final (bytes, metrics) = encodeShowcasePicture(_config);
+      _cachedPictureBytes = bytes;
+      _cachedPictureMetrics = metrics;
+      _cachedPictureScene = _config.scene;
+      _cachedPictureZoom = _config.zoom;
+    }
+    _frameId++;
+    final built = buildSvgSceneFrame(
+      _config,
+      stageSize,
+      frameId: _frameId,
+      cornerRadius: 10.0,
+      resources: _resources,
+      cachedPictureBytes: _cachedPictureBytes,
+      cachedMetrics: _cachedPictureMetrics,
+      markResourceDirty: pictureChanged,
+    );
+    _cachedFrame = built;
+    _cachedConfig = _config;
+    _cachedSize = stageSize;
+    return built;
   }
 
   @override
@@ -260,8 +332,14 @@ final class _RenderSvgSceneStage extends RenderBox {
     if (size.isEmpty) {
       return;
     }
-    final frame = buildSvgSceneFrame(_config, size, frameId: _frameId, cornerRadius: 10.0);
+    final frame = _ensureFrame(size);
     _painter.paint(context.canvas, frame.tree, offset, resources: frame.resources);
+    if (onMetrics != null && _lastReportedMetrics != frame.metrics) {
+      _lastReportedMetrics = frame.metrics;
+      final cb = onMetrics!;
+      final m = frame.metrics;
+      WidgetsBinding.instance.addPostFrameCallback((_) => cb(m));
+    }
   }
 
   @override

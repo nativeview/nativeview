@@ -235,4 +235,68 @@ void main() {
     expect(_countCyan(rtlUnmirrored, 320, 160, 16, 160), greaterThan(1000));
     expect(_countCyan(rtlUnmirrored, 320, 160, 160, 304), lessThan(100));
   });
+
+  test('persistent ShowcaseSceneResources preserves NvSvgTablePainter validation cache across repaints and tint/RTL updates',
+      () {
+    const size = Size(320, 160);
+    final resources = ShowcaseSceneResources();
+    final svgPainter = NvSvgTablePainter();
+    final scenePainter = NvScenePainter(tablePainters: <NvTablePainter>[svgPainter]);
+
+    void paintOnce(SvgSceneFrame frame) {
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      scenePainter.paint(canvas, frame.tree, Offset.zero, resources: frame.resources);
+      recorder.endRecording().dispose();
+    }
+
+    try {
+      const baseCfg = SvgShowcaseConfig(scene: ShowcaseScene.iconsTint, tint: ShowcaseTint.ocean);
+      final (baseBytes, baseMetrics) = encodeShowcasePicture(baseCfg);
+      final f1 = buildSvgSceneFrame(
+        baseCfg,
+        size,
+        frameId: 1,
+        resources: resources,
+        cachedPictureBytes: baseBytes,
+        cachedMetrics: baseMetrics,
+        markResourceDirty: true,
+      );
+      paintOnce(f1);
+      expect(svgPainter.validateCount, 1);
+
+      // Repainting the same frame hits the cache with zero re-validation.
+      paintOnce(f1);
+      expect(svgPainter.validateCount, 1);
+
+      // Updating tint / RTL without mutating the picture resource keeps cache warm.
+      final f2 = buildSvgSceneFrame(
+        baseCfg.copyWith(tint: ShowcaseTint.sunset, isRtl: true),
+        size,
+        frameId: 2,
+        resources: resources,
+        cachedPictureBytes: baseBytes,
+        cachedMetrics: baseMetrics,
+        markResourceDirty: false,
+      );
+      paintOnce(f2);
+      expect(svgPainter.validateCount, 1);
+      expect(svgPainter.cacheLength, 1);
+
+      // Switching scene marks resource dirty, retiring the old cache entry and validating once.
+      const nextCfg = SvgShowcaseConfig(scene: ShowcaseScene.bezierFillRules);
+      final f3 = buildSvgSceneFrame(
+        nextCfg,
+        size,
+        frameId: 3,
+        resources: resources,
+        markResourceDirty: true,
+      );
+      paintOnce(f3);
+      expect(svgPainter.validateCount, 2);
+      expect(svgPainter.cacheLength, 1);
+    } finally {
+      scenePainter.dispose();
+    }
+  });
 }

@@ -4,7 +4,6 @@ library;
 
 import 'package:flutter/material.dart';
 
-import 'scenes.dart';
 import 'stage.dart';
 import 'state.dart';
 
@@ -49,6 +48,12 @@ final class SvgShowcaseScreen extends StatefulWidget {
 
 final class _SvgShowcaseScreenState extends State<SvgShowcaseScreen> {
   late SvgShowcaseConfig _config = widget.initialConfig;
+  PictureMetrics _metrics = const PictureMetrics(
+    shapeCount: 0,
+    opCount: 0,
+    byteCount: 0,
+    hasCurrentColor: false,
+  );
 
   void _update(SvgShowcaseConfig next) {
     setState(() => _config = next);
@@ -57,7 +62,7 @@ final class _SvgShowcaseScreenState extends State<SvgShowcaseScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final metrics = encodeShowcasePicture(_config).$2;
+    final metrics = _metrics;
 
     return Scaffold(
       body: SafeArea(
@@ -131,6 +136,12 @@ final class _SvgShowcaseScreenState extends State<SvgShowcaseScreen> {
                         child: NvSvgSceneStage(
                           key: const ValueKey<String>('svg-scene-stage'),
                           config: _config,
+                          onMetrics: (metrics) {
+                            if (!mounted || _metrics == metrics) {
+                              return;
+                            }
+                            setState(() => _metrics = metrics);
+                          },
                         ),
                       ),
                     ),

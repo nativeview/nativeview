@@ -16,18 +16,17 @@ final class DrawListEncoder {
     _u32(0);
   }
 
-  final BytesBuilder _bytes = BytesBuilder(copy: false);
+  final List<int> _words = <int>[];
   final ByteData _scratch = ByteData(4);
   int _opCount = 0;
 
   void _u32(int v) {
-    _scratch.setUint32(0, v & 0xFFFFFFFF, Endian.little);
-    _bytes.add(Uint8List.fromList(_scratch.buffer.asUint8List()));
+    _words.add(v & 0xFFFFFFFF);
   }
 
   void _f32(double v) {
     _scratch.setFloat32(0, v, Endian.little);
-    _bytes.add(Uint8List.fromList(_scratch.buffer.asUint8List()));
+    _words.add(_scratch.getUint32(0, Endian.little));
   }
 
   void clear(int rgba) {
@@ -105,11 +104,15 @@ final class DrawListEncoder {
 
   /// Finalizes the flat-word buffer and returns `(bytes, metrics)`.
   (Uint8List, DrawListMetrics) finish() {
-    final out = _bytes.toBytes();
-    ByteData.sublistView(out).setUint32(0, _opCount, Endian.little);
+    _words[0] = _opCount & 0xFFFFFFFF;
+    final out = Uint8List(_words.length * 4);
+    final view = ByteData.sublistView(out);
+    for (var i = 0; i < _words.length; i++) {
+      view.setUint32(i * 4, _words[i], Endian.little);
+    }
     final metrics = DrawListMetrics(
       opCount: _opCount,
-      wordCount: out.lengthInBytes ~/ 4,
+      wordCount: _words.length,
       byteCount: out.lengthInBytes,
     );
     return (out, metrics);

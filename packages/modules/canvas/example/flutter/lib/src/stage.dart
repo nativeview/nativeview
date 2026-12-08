@@ -13,12 +13,19 @@ import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'scenes.dart';
 import 'state.dart';
 
-final class _ShowcaseSceneResources implements NvSceneResources {
-  _ShowcaseSceneResources(this._payloads);
+/// Mutable in-memory [NvSceneResources] owned persistently by a stage so table painters
+/// retain stable [Expando] / [ResourceVersions] caches across frames.
+final class ShowcaseSceneResources implements NvSceneResources {
+  ShowcaseSceneResources([Map<int, (Key64, Uint8List)>? initial])
+      : _payloads = initial ?? <int, (Key64, Uint8List)>{};
 
   final Map<int, (Key64, Uint8List)> _payloads;
   @override
   final ResourceVersions versions = ResourceVersions();
+
+  void setPayload(int resourceId, Key64 kind, Uint8List bytes) {
+    _payloads[resourceId] = (kind, bytes);
+  }
 
   @override
   Uint8List? payload(int resourceId, {required Key64 expectedKind}) {
@@ -74,6 +81,7 @@ CanvasSceneFrame buildCanvasSceneFrame(
   Size stageSize, {
   int frameId = 1,
   double cornerRadius = 12.0,
+  ShowcaseSceneResources? resources,
 }) {
   final (bytes, metrics) = encodeShowcaseScene(config, stageSize);
   return buildCanvasSceneFrameFromBytes(
@@ -82,6 +90,7 @@ CanvasSceneFrame buildCanvasSceneFrame(
     stageSize,
     frameId: frameId,
     cornerRadius: cornerRadius,
+    resources: resources,
   );
 }
 
@@ -92,6 +101,7 @@ CanvasSceneFrame buildCanvasSceneFrameFromBytes(
   Size stageSize, {
   int frameId = 1,
   double cornerRadius = 0.0,
+  ShowcaseSceneResources? resources,
 }) {
   const schema = Key64(0x1234, 0x5678);
   const resourceId = 1;
@@ -182,12 +192,11 @@ CanvasSceneFrame buildCanvasSceneFrameFromBytes(
     ),
   );
 
-  final resources = _ShowcaseSceneResources(<int, (Key64, Uint8List)>{
-    resourceId: (CanvasTable.drawListResourceKind, drawListBytes),
-  });
+  final sceneResources = resources ?? ShowcaseSceneResources();
+  sceneResources.setPayload(resourceId, CanvasTable.drawListResourceKind, drawListBytes);
   return CanvasSceneFrame(
     tree: tree,
-    resources: resources,
+    resources: sceneResources,
     metrics: metrics,
     drawListBytes: drawListBytes,
   );
@@ -230,9 +239,14 @@ final class _RenderCanvasSceneStage extends RenderBox {
 
   CanvasShowcaseConfig _config;
   void Function(DrawListMetrics metrics, int generation)? onMetrics;
-  int _generation = 1;
+  int _generation = 0;
   DrawListMetrics? _lastReportedMetrics;
   int _lastReportedGen = 0;
+
+  final ShowcaseSceneResources _resources = ShowcaseSceneResources();
+  CanvasSceneFrame? _cachedFrame;
+  CanvasShowcaseConfig? _cachedConfig;
+  Size? _cachedSize;
 
   final NvScenePainter _painter = NvScenePainter(
     tablePainters: <NvTablePainter>[NvCanvasTablePainter()],
@@ -244,13 +258,36 @@ final class _RenderCanvasSceneStage extends RenderBox {
       return;
     }
     _config = value;
-    _generation++;
+    _cachedFrame = null;
     markNeedsPaint();
   }
 
   @override
   void performLayout() {
-    size = constraints.constrain(CanvasShowcaseConfig.defaultStageSize);
+    final nextSize = constraints.constrain(CanvasShowcaseConfig.defaultStageSize);
+    if (nextSize != _cachedSize) {
+      _cachedFrame = null;
+    }
+    size = nextSize;
+  }
+
+  CanvasSceneFrame _ensureFrame(Size stageSize) {
+    final existing = _cachedFrame;
+    if (existing != null && _cachedConfig == _config && _cachedSize == stageSize) {
+      return existing;
+    }
+    _generation++;
+    final built = buildCanvasSceneFrame(
+      _config,
+      stageSize,
+      frameId: _generation,
+      cornerRadius: 12.0,
+      resources: _resources,
+    );
+    _cachedFrame = built;
+    _cachedConfig = _config;
+    _cachedSize = stageSize;
+    return built;
   }
 
   @override
@@ -258,12 +295,7 @@ final class _RenderCanvasSceneStage extends RenderBox {
     if (size.isEmpty) {
       return;
     }
-    final frame = buildCanvasSceneFrame(
-      _config,
-      size,
-      frameId: _generation,
-      cornerRadius: 12.0,
-    );
+    final frame = _ensureFrame(size);
     _painter.paint(context.canvas, frame.tree, offset, resources: frame.resources);
     if (onMetrics != null &&
         (_lastReportedMetrics != frame.metrics || _lastReportedGen != _generation)) {

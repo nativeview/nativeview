@@ -122,7 +122,7 @@ void main() {
 
   test('NvCanvasTablePainter rasterizes all 4 scenes with distinct non-empty pixels and canonical 96x96 parity',
       () async {
-    // 1. Canonical 96x96 parity verification.
+    // 1. Canonical 96x96 parity verification (all 12 probes from packages/modules/canvas/src/parity.rs).
     final (parityBytes, parityMetrics) = encodeCanonicalParity96x96();
     expect(parityMetrics.opCount, 12);
     expect(parityMetrics.wordCount, 68);
@@ -140,8 +140,18 @@ void main() {
     expect(_pixelAt(parityRgba, 96, 2, 2), (10, 20, 30, 255));
     expect(_pixelAt(parityRgba, 96, 16, 16), (220, 38, 38, 255));
     expect(_pixelAt(parityRgba, 96, 46, 16), (16, 185, 129, 255));
+    expect(_pixelAt(parityRgba, 96, 34, 4), (10, 20, 30, 255));
     expect(_pixelAt(parityRgba, 96, 76, 16), (37, 99, 235, 255));
+    final (tr, tg, tb, ta) = _pixelAt(parityRgba, 96, 16, 34);
+    expect((tr - 133).abs(), lessThanOrEqualTo(2));
+    expect((tg - 138).abs(), lessThanOrEqualTo(2));
+    expect((tb - 143).abs(), lessThanOrEqualTo(2));
+    expect(ta, 255);
     expect(_pixelAt(parityRgba, 96, 48, 42), (245, 158, 11, 255));
+    final (pr, _, pb, pa) = _pixelAt(parityRgba, 96, 48, 52);
+    expect(pr, greaterThanOrEqualTo(201));
+    expect(pb, greaterThanOrEqualTo(121));
+    expect(pa, 255);
     expect(_pixelAt(parityRgba, 96, 84, 80), (251, 146, 60, 255));
     expect(_pixelAt(parityRgba, 96, 25, 80), (255, 255, 255, 255));
     expect(_pixelAt(parityRgba, 96, 50, 80), (10, 20, 30, 255));
@@ -181,7 +191,7 @@ void main() {
       }
     }
 
-    // 3. Control mutations (clip mask, palette, phase step) visibly update output.
+    // 3. Control mutations (clip mask, palette, zoom, wash opacity, phase step) visibly update output.
     final base = rasters[ShowcaseScene.primitives]!;
     final clipped = await _rasterizeFrame(
       buildCanvasSceneFrame(
@@ -192,6 +202,45 @@ void main() {
       stageSize,
     );
     expect(_diffPixels(base, clipped), greaterThan(1000));
+
+    final sunset = await _rasterizeFrame(
+      buildCanvasSceneFrame(
+        const CanvasShowcaseConfig(
+          scene: ShowcaseScene.primitives,
+          palette: ShowcasePalette.sunset,
+        ),
+        stageSize,
+        cornerRadius: 0.0,
+      ),
+      stageSize,
+    );
+    expect(_diffPixels(base, sunset), greaterThan(1000));
+
+    final zoomed = await _rasterizeFrame(
+      buildCanvasSceneFrame(
+        const CanvasShowcaseConfig(
+          scene: ShowcaseScene.primitives,
+          zoom: ShowcaseZoom.enlarged,
+        ),
+        stageSize,
+        cornerRadius: 0.0,
+      ),
+      stageSize,
+    );
+    expect(_diffPixels(base, zoomed), greaterThan(1000));
+
+    final highWash = await _rasterizeFrame(
+      buildCanvasSceneFrame(
+        const CanvasShowcaseConfig(
+          scene: ShowcaseScene.primitives,
+          washOpacity: 0.9,
+        ),
+        stageSize,
+        cornerRadius: 0.0,
+      ),
+      stageSize,
+    );
+    expect(_diffPixels(base, highWash), greaterThan(500));
 
     final stepped = await _rasterizeFrame(
       buildCanvasSceneFrame(

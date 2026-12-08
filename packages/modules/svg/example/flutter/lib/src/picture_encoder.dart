@@ -29,20 +29,19 @@ final class SvgPictureEncoder {
     _f32(math.max(1e-3, viewBoxHeight));
   }
 
-  final BytesBuilder _bytes = BytesBuilder(copy: false);
+  final List<int> _words = <int>[];
   final ByteData _scratch = ByteData(4);
   int _opCount = 0;
   int _shapeCount = 0;
   bool _hasCurrentColor = false;
 
   void _u32(int v) {
-    _scratch.setUint32(0, v & 0xFFFFFFFF, Endian.little);
-    _bytes.add(Uint8List.fromList(_scratch.buffer.asUint8List()));
+    _words.add(v & 0xFFFFFFFF);
   }
 
   void _f32(double v) {
     _scratch.setFloat32(0, v, Endian.little);
-    _bytes.add(Uint8List.fromList(_scratch.buffer.asUint8List()));
+    _words.add(_scratch.getUint32(0, Endian.little));
   }
 
   void moveTo(double x, double y) {
@@ -143,8 +142,12 @@ final class SvgPictureEncoder {
   }
 
   (Uint8List, PictureMetrics) finish() {
-    final out = _bytes.toBytes();
-    ByteData.sublistView(out).setUint32(0, _opCount, Endian.little);
+    _words[0] = _opCount & 0xFFFFFFFF;
+    final out = Uint8List(_words.length * 4);
+    final view = ByteData.sublistView(out);
+    for (var i = 0; i < _words.length; i++) {
+      view.setUint32(i * 4, _words[i], Endian.little);
+    }
     final metrics = PictureMetrics(
       shapeCount: _shapeCount,
       opCount: _opCount,

@@ -6,7 +6,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import 'scenes.dart';
 import 'stage.dart';
 import 'state.dart';
 
@@ -51,7 +50,7 @@ final class CanvasShowcaseScreen extends StatefulWidget {
 
 final class _CanvasShowcaseScreenState extends State<CanvasShowcaseScreen> {
   late CanvasShowcaseConfig _config = widget.initialConfig;
-  late DrawListMetrics _metrics = encodeShowcaseScene(widget.initialConfig).$2;
+  DrawListMetrics _metrics = const DrawListMetrics(opCount: 0, wordCount: 0, byteCount: 0);
   int _generation = 1;
   Timer? _timer;
 
@@ -85,7 +84,6 @@ final class _CanvasShowcaseScreenState extends State<CanvasShowcaseScreen> {
     final animChanged = next.animating != _config.animating;
     setState(() {
       _config = next;
-      _metrics = encodeShowcaseScene(next).$2;
     });
     if (animChanged) {
       _syncTimer();
