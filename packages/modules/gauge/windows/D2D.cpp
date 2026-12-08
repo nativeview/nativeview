@@ -8,6 +8,7 @@
 #include <vector>
 
 #if defined(_WIN32)
+#include <nv/win_d2d_helpers.hpp>
 #include <nv/windows/d2d_clip_guard.hpp>
 #include <dwrite.h>
 #include <nv/host/utf16.hpp>
@@ -66,9 +67,7 @@ class DWriteGaugeFormatCache {
   std::vector<Entry> entries_;
 };
 
-D2D1_COLOR_F to_d2d(host::Rgba c) noexcept {
-  return D2D1::ColorF(c.r() / 255.0f, c.g() / 255.0f, c.b() / 255.0f, c.a() / 255.0f);
-}
+inline constexpr auto to_d2d = &nv::win_d2d::to_d2d_color;
 
 void draw_centered_text_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, IDWriteFactory* dwrite,
                             DWriteGaugeFormatCache& formats, const D2D1_RECT_F& rect, std::string_view text,

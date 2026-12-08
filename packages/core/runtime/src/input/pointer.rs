@@ -2,7 +2,7 @@
 //! the runtime input funnel, plus the live OS gesture settings.
 
 use nativeview_abi::runtime::NvGestureSettings;
-use nativeview_abi::{EventBatchBuf, InteractionEvent, SurfaceId, TimestampUs, ValidatedEvents};
+use nativeview_abi::{EventBatchBuf, InteractionEvent, ScrollEvent, SurfaceId, TimestampUs, ValidatedEvents};
 use nativeview_engine::ext::input::{annotate_pointer_norms, has_ancestor_listener, needs_pointer_norms};
 use nativeview_engine::tracker::PointerCaptureRequests;
 use nativeview_layout::{PointerOutcomeFlags, ScrollInputKind, ScrollTouchPhase};
@@ -46,6 +46,10 @@ impl RuntimeInner {
         let (store, _, state) = self.split_store_and_state();
         if raw || has_wheel {
             let extra_emit = state.input_interceptors.kinds_mask();
+            let watch_snap = state
+                .input_interceptors
+                .scroll_kinds_mask()
+                .contains(ScrollEvent::Snap);
             let has_rect_overrides = state.override_buffers.rects_active();
             let has_overrides =
                 has_rect_overrides || state.publish_overrides.has_transform_overrides();
@@ -71,6 +75,17 @@ impl RuntimeInner {
                             prepared.outcome.insert(r.outcome);
                             prepared.scene_dirty |= r.changed || r.scrolled;
                             prepared.gesture_pending |= r.animating;
+                            if !scene.last_physics_snapped_nodes().is_empty() {
+                                scene.push_scroll_snap_events(
+                                    store,
+                                    ev.surface(),
+                                    ev.timestamp(),
+                                    scene.last_physics_snapped_nodes(),
+                                    watch_snap,
+                                    &mut out,
+                                );
+                                scene.clear_physics_snapped_nodes();
+                            }
                         }
                     }
                 } else if ev.interaction() == Some(InteractionEvent::Wheel) && !ev.node().is_null() {
@@ -97,6 +112,17 @@ impl RuntimeInner {
                             scene.last_scroll_chain_clamped_changed(),
                             &mut out,
                         );
+                        if !scene.last_physics_snapped_nodes().is_empty() {
+                            scene.push_scroll_snap_events(
+                                store,
+                                ev.surface(),
+                                ev.timestamp(),
+                                scene.last_physics_snapped_nodes(),
+                                watch_snap,
+                                &mut out,
+                            );
+                            scene.clear_physics_snapped_nodes();
+                        }
                     }
                     if extra_emit.contains(InteractionEvent::Wheel)
                         || has_ancestor_listener(store, ev.node(), InteractionEvent::Wheel)
@@ -148,10 +174,24 @@ impl RuntimeInner {
         if let Some(scene) = state.scene.as_mut() {
             let r = scene.tick_gestures(store, surface_id, now_ms, &mut out);
             state.needs_publish |= r.changed || r.scrolled;
+            let ts = TimestampUs(now_ms.saturating_mul(1_000));
             if stepped {
-                let scene = &*scene;
-                let ts = TimestampUs(now_ms.saturating_mul(1_000));
                 scene.push_scroll_events(store, surface_id, ts, scene.last_physics_clamped_changed(), &mut out);
+            }
+            if !scene.last_physics_snapped_nodes().is_empty() {
+                let watch_snap = state
+                    .input_interceptors
+                    .scroll_kinds_mask()
+                    .contains(ScrollEvent::Snap);
+                scene.push_scroll_snap_events(
+                    store,
+                    surface_id,
+                    ts,
+                    scene.last_physics_snapped_nodes(),
+                    watch_snap,
+                    &mut out,
+                );
+                scene.clear_physics_snapped_nodes();
             }
         }
         if !out.is_empty() {
@@ -160,6 +200,58 @@ impl RuntimeInner {
             self.state.needs_publish |= outcome.scene_dirty;
         }
         self.state.gesture_scratch = out;
+    }
+
+    /// Drains any pending `LaidOutScene::last_physics_snapped_nodes()` (for example after
+    /// `set_scroll_reduced_motion(true)`) and dispatches them immediately through the input
+    /// funnel so `ScrollEvent::Snap` and Stage 2 interceptors fire without waiting for a tick.
+    pub(crate) fn dispatch_pending_scroll_snaps(
+        &mut self,
+        surface_id: SurfaceId,
+        now_ms: u64,
+    ) -> bool {
+        let has_snaps = self
+            .state
+            .scene
+            .as_ref()
+            .is_some_and(|s| !s.last_physics_snapped_nodes().is_empty());
+        if !has_snaps {
+            return false;
+        }
+        if self.app.is_none() {
+            if let Some(scene) = self.state.scene.as_mut() {
+                scene.clear_physics_snapped_nodes();
+            }
+            return false;
+        }
+        let mut out = std::mem::take(&mut self.state.gesture_scratch);
+        out.clear();
+        let (store, _, state) = self.split_store_and_state();
+        if let Some(scene) = state.scene.as_mut() {
+            let ts = TimestampUs(now_ms.saturating_mul(1_000));
+            let watch_snap = state
+                .input_interceptors
+                .scroll_kinds_mask()
+                .contains(ScrollEvent::Snap);
+            scene.push_scroll_snap_events(
+                store,
+                surface_id,
+                ts,
+                scene.last_physics_snapped_nodes(),
+                watch_snap,
+                &mut out,
+            );
+            scene.clear_physics_snapped_nodes();
+        }
+        let mut changed = false;
+        if !out.is_empty() {
+            let outcome = self.dispatch_app_events_with_outcome(surface_id, out.as_validated());
+            self.state.needs_render |= outcome.dirty;
+            self.state.needs_publish |= outcome.scene_dirty;
+            changed = outcome.dirty || outcome.scene_dirty;
+        }
+        self.state.gesture_scratch = out;
+        changed
     }
 
     /// Returns a prepared batch's buffer for reuse.

@@ -233,10 +233,105 @@ void main() {
       actionLabels: <String>[],
     ));
 
+    // All 5 newly single-sourced policy byte caps (title, body, subtitle, tag, actionLabel).
+    expectInvalid(NotificationRequest(
+      id: 'ok-id',
+      title: 't' * (NvNotificationsPolicy.maxNotificationTitleBytes + 1),
+      body: 'Body',
+      subtitle: null,
+      tag: null,
+      urgency: NotificationUrgency.normal,
+      silent: false,
+      actionLabels: const <String>[],
+    ));
+    expectInvalid(NotificationRequest(
+      id: 'ok-id',
+      title: 'Title',
+      body: 'b' * (NvNotificationsPolicy.maxNotificationBodyBytes + 1),
+      subtitle: null,
+      tag: null,
+      urgency: NotificationUrgency.normal,
+      silent: false,
+      actionLabels: const <String>[],
+    ));
+    expectInvalid(NotificationRequest(
+      id: 'ok-id',
+      title: 'Title',
+      body: 'Body',
+      subtitle: 's' * (NvNotificationsPolicy.maxNotificationSubtitleBytes + 1),
+      tag: null,
+      urgency: NotificationUrgency.normal,
+      silent: false,
+      actionLabels: const <String>[],
+    ));
+    expectInvalid(NotificationRequest(
+      id: 'ok-id',
+      title: 'Title',
+      body: 'Body',
+      subtitle: null,
+      tag: 'g' * (NvNotificationsPolicy.maxNotificationTagBytes + 1),
+      urgency: NotificationUrgency.normal,
+      silent: false,
+      actionLabels: const <String>[],
+    ));
+    expectInvalid(NotificationRequest(
+      id: 'ok-id',
+      title: 'Title',
+      body: 'Body',
+      subtitle: null,
+      tag: null,
+      urgency: NotificationUrgency.normal,
+      silent: false,
+      actionLabels: <String>['l' * (NvNotificationsPolicy.maxNotificationActionLabelBytes + 1)],
+    ));
+
+    // Control/Bidi sanitization & blank subtitle normalization.
+    client.scheduleOrShow(const NotificationRequest(
+      id: 'clean-1',
+      title: 'Hi\u0007\u202EWorld',
+      body: 'Line1\n\tLine2\u0001',
+      subtitle: '   \u200B  ',
+      tag: 'grp-1',
+      urgency: NotificationUrgency.normal,
+      silent: false,
+      actionLabels: <String>['Go\u0008Now'],
+    ));
+    final stored = host.activeNotifications.single;
+    expect(stored.title, 'HiWorld');
+    expect(stored.body, 'Line1\n\tLine2');
+    expect(stored.subtitle, isNull);
+    expect(stored.actionLabels, <String>['GoNow']);
+
+    // simulateClick enforces actionIndex bounds [0, maxNotificationActionLabels) (P2-2).
+    expect(
+      () => host.simulateClick('clean-1', actionIndex: -1),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
+    );
+    expect(
+      () => host.simulateClick('clean-1', actionIndex: NvNotificationsPolicy.maxNotificationActionLabels),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
+    );
+
     expect(
       () => client.cancelNotification(''),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
     );
+  });
+
+  test('DartNotificationsHost.requestPermission guards completer when adapter cancels synchronously before throwing', () async {
+    late final DartNotificationsHost host;
+    final adapter = InMemoryNotificationsAdapter(
+      asyncRequestPermissionHook: (_) {
+        host.cancel(77);
+        throw StateError('sync failure after cancel');
+      },
+    );
+    host = DartNotificationsHost(adapter: adapter);
+    await expectLater(
+      host.requestPermission(nvSurfaceToken(), requestId: 77),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.cancelled.code)),
+    );
+    expect(host.pendingRequestCount, 0);
   });
 
   test('MemoryNotificationsHost + NotificationsClient lifecycle, FIFO overflow, and async cancel', () async {

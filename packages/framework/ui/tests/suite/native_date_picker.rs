@@ -16,8 +16,13 @@ use nativeview_i18n::CalendarDate;
 use nativeview_reactive::LocalSignal;
 use nativeview_store::Rgba;
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{Accessibility, Interaction};
-use nativeview_ui::{NativeDatePicker, Theme, ThemeProvider, Tooltip};
+use nativeview_tables::tables::{Accessibility, DebugId, Interaction};
+#[cfg(feature = "overlays")]
+use nativeview_ui::Tooltip;
+use nativeview_ui::{
+    Form, FormController, FormDraftStorage, MemoryFormDraftStorage, NativeDatePicker, Theme,
+    ThemeProvider, encode_form_draft,
+};
 use nativeview_view::{AnyView, View, component};
 
 #[test]
@@ -31,6 +36,8 @@ fn native_date_picker_handles_events_keys_clamping_disabled_gating_tooltip_web_a
         let ch = Rc::clone(&change_log);
 
         let native_dp = NativeDatePicker::builder()
+            .id("event-date")
+            .name("event_date")
             .test_id("native-dp")
             .value(move || val.get())
             .min_date(CalendarDate::new(2026, 1, 1).unwrap())
@@ -46,12 +53,15 @@ fn native_date_picker_handles_events_keys_clamping_disabled_gating_tooltip_web_a
             .nv_style(TypedStyle::new().width_px(180.0).height_px(38.0))
             .build();
 
+        #[cfg(feature = "overlays")]
         let wrapped = Tooltip::builder()
             .content("Choose a 2026 date")
             .open(true)
             .test_id("ndp-tip")
             .children(AnyView::new(native_dp))
             .build();
+        #[cfg(not(feature = "overlays"))]
+        let wrapped = native_dp;
 
         let readonly_dp = NativeDatePicker::builder()
             .test_id("readonly-dp")
@@ -92,6 +102,11 @@ fn native_date_picker_handles_events_keys_clamping_disabled_gating_tooltip_web_a
 
         let a11y = store.try_row::<Accessibility>(dp_id).expect("a11y");
         assert_eq!(a11y.label(), "Event date");
+        let dbg = store.try_row::<DebugId>(dp_id).expect("debug id");
+        assert_eq!(dbg.id(), "event-date");
+        let inter = store.try_row::<Interaction>(dp_id).expect("inter");
+        assert_eq!(inter.tab_index(), None, "no redundant tab_index(Some(0))");
+        #[cfg(feature = "overlays")]
         assert_eq!(h.raw_str(dp_id, "ariaDescribedBy"), Some("ndp-tip-bubble"));
 
         let ro_row = store.try_row::<DatePickerTable>(ro_id).expect("ro dp");
@@ -134,9 +149,13 @@ fn native_date_picker_handles_events_keys_clamping_disabled_gating_tooltip_web_a
 
     // Web SSR verification: native <input type="date"> + ISO bounds, @layer nv-base < @layer nv-s.
     let mut web = WebBackend::new();
+    nativeview_web_html_web::register_web_html_systems(web.table_registry_mut());
     nativeview_date_picker_web::register(web.table_registry_mut());
     let ssr = web.render_ssr(h.surface.store());
     assert!(ssr.html.contains("type=\"date\""), "{}", ssr.html);
+    assert!(ssr.html.contains("id=\"event-date\""), "{}", ssr.html);
+    #[cfg(feature = "web-html")]
+    assert!(ssr.html.contains("name=\"event_date\""), "{}", ssr.html);
     assert!(
         ssr.html
             .contains("value=\"2026-01-01\" min=\"2026-01-01\" max=\"2026-12-31\""),
@@ -193,7 +212,119 @@ fn native_date_picker_handles_events_keys_clamping_disabled_gating_tooltip_web_a
         assert!(row.disabled());
         assert!(!row.listeners().contains(DatePickerEvent::Change));
         let inter = store.try_row::<Interaction>(dp_id).unwrap();
+        assert_eq!(
+            inter.tab_index(),
+            None,
+            "disabled native <input type=\"date\"> must not force tabindex=-1"
+        );
         assert!(!inter.listeners().contains(InteractionEvent::KeyDown));
         assert!(!inter.listeners().contains(InteractionEvent::Focus));
     }
+}
+
+#[test]
+fn native_date_picker_clamps_extreme_year_keys_and_restores_form_draft() {
+    let mut storage = MemoryFormDraftStorage::new();
+    let fields = [("due".to_owned(), "2026-06-15".to_owned())]
+        .into_iter()
+        .collect();
+    let encoded = encode_form_draft(&fields).expect("encode draft");
+    storage.save_draft("date-form", &encoded).expect("save draft");
+
+    let log: Rc<RefCell<Vec<Option<CalendarDate>>>> = Rc::new(RefCell::new(Vec::new()));
+    let submitted: Rc<RefCell<Option<std::collections::BTreeMap<String, String>>>> =
+        Rc::new(RefCell::new(None));
+    let log_in = Rc::clone(&log);
+    let sub_in = Rc::clone(&submitted);
+
+    let mut h = UiHarness::new(move || {
+        let ctrl = LocalSignal::new({
+            let mut c = FormController::with_persistence("date-form", storage.clone());
+            assert!(c.restore_draft());
+            c
+        });
+        let val_low = LocalSignal::new(Some(CalendarDate::new(1, 1, 1).unwrap()));
+        let val_high = LocalSignal::new(Some(CalendarDate::new(9999, 12, 31).unwrap()));
+        let val_draft = LocalSignal::new(None::<CalendarDate>);
+        let l1 = Rc::clone(&log_in);
+        let l2 = Rc::clone(&log_in);
+        let l3 = Rc::clone(&log_in);
+        let s1 = Rc::clone(&sub_in);
+
+        let low = NativeDatePicker::builder()
+            .test_id("dp-low")
+            .value(move || val_low.get())
+            .min_date(CalendarDate::new(2026, 1, 1).unwrap())
+            .max_date(CalendarDate::new(2026, 12, 31).unwrap())
+            .on_change(move |next| {
+                l1.borrow_mut().push(next);
+                val_low.set(next);
+            })
+            .build();
+        let high = NativeDatePicker::builder()
+            .test_id("dp-high")
+            .value(move || val_high.get())
+            .min_date(CalendarDate::new(2026, 1, 1).unwrap())
+            .max_date(CalendarDate::new(2026, 12, 31).unwrap())
+            .on_change(move |next| {
+                l2.borrow_mut().push(next);
+                val_high.set(next);
+            })
+            .build();
+        let drafted = NativeDatePicker::builder()
+            .test_id("dp-draft")
+            .name("due")
+            .value(move || val_draft.get())
+            .min_date(CalendarDate::new(2026, 1, 1).unwrap())
+            .max_date(CalendarDate::new(2026, 12, 31).unwrap())
+            .on_change(move |next| {
+                l3.borrow_mut().push(next);
+                val_draft.set(next);
+            })
+            .build();
+        let dis = NativeDatePicker::builder()
+            .test_id("dp-dis")
+            .name("locked")
+            .disabled(true)
+            .value(Some(CalendarDate::new(2026, 5, 1).unwrap()))
+            .build();
+        let submit = nativeview_ui::FormSubmitButton::builder()
+            .test_id("dp-submit")
+            .children(AnyView::new(nativeview_view::Text("Submit")))
+            .build();
+
+        ThemeProvider::builder()
+            .theme(Theme::LIGHT)
+            .children(AnyView::new(
+                Form::builder()
+                    .controller(ctrl)
+                    .on_submit(move |payload: nativeview_ui::FormSubmitPayload| {
+                        *s1.borrow_mut() = Some(payload.values);
+                    })
+                    .children(AnyView::new((low, high, drafted, dis, submit)))
+                    .build(),
+            ))
+            .build()
+    });
+    h.render();
+
+    // Draft restored to 2026-06-15 on mount and submitted cleanly while disabled field is omitted.
+    assert_eq!(*log.borrow(), vec![Some(CalendarDate::new(2026, 6, 15).unwrap())]);
+    h.press("dp-submit");
+    let vals = submitted.borrow().clone().expect("FormSubmitPayload");
+    assert_eq!(vals.get("due").map(String::as_str), Some("2026-06-15"));
+    assert_eq!(vals.get("locked").map(String::as_str).unwrap_or(""), "");
+
+    // Pressing ArrowDown at 0001-01-01 (below min_date) clamps up to min_date instead of dropping.
+    h.keydown("dp-low", "ArrowDown", false);
+    // Pressing ArrowUp at 9999-12-31 (above max_date) clamps down to max_date instead of dropping.
+    h.keydown("dp-high", "ArrowUp", false);
+    assert_eq!(
+        *log.borrow(),
+        vec![
+            Some(CalendarDate::new(2026, 6, 15).unwrap()),
+            Some(CalendarDate::new(2026, 1, 1).unwrap()),
+            Some(CalendarDate::new(2026, 12, 31).unwrap()),
+        ]
+    );
 }

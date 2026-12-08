@@ -86,7 +86,9 @@ public final class NvSceneStore: ObservableObject {
     public func withTables<R>(_ body: (NvRuntimeTables) -> R) -> R? {
         let result: R?? = try? session.withScene { scene in
             guard scene.nodeCapacity > 1 else { return nil }
-            return body(NvRuntimeTables(scene: scene, boundComponents: resolveBoundSlots(for: scene)))
+            return body(NvRuntimeTables(scene: scene, boundComponents: resolveBoundSlots(for: scene)) { [weak self] id, kind, s in
+                self?.flatResource(id, kind: kind, in: s)
+            })
         }
         return result ?? nil
     }

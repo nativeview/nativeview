@@ -8,8 +8,6 @@ use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_backend_skia::SkiaBackend;
 use nativeview_backend_web::WebBackend;
-use nativeview_canvas_skia::CanvasSkiaSystem;
-use nativeview_canvas_web::CanvasWebSystem;
 use nativeview_engine::loader::HotAppInstance;
 use nativeview_engine::{HotPatchMsg, NvApp, RuntimeApp, StoreBackend, StoreWireReplica, Viewport};
 use nativeview_example_kitchen_sink_app::{
@@ -20,9 +18,8 @@ use nativeview_example_kitchen_sink_app::{
 use nativeview_i18n::CalendarDate;
 use nativeview_tables::TestIdExt;
 use nativeview_ui::DateRange;
-use nativeview_web_html_web::register_web_html_systems;
 
-use super::common::press_test_id;
+use super::common::{press_test_id, register_all_skia_systems, register_all_web_systems};
 
 #[test]
 fn binary_state_codec_roundtrips_all_fields_and_rejects_corruption() {
@@ -84,16 +81,9 @@ fn single_command_buffer_drives_headless_skia_and_web_with_events() {
     let mut app = create_surface(SurfaceId::ROOT);
     let mut headless = HeadlessBackend::new();
     let mut skia = SkiaBackend::new();
-    skia.register_table_system(nativeview_image_skia::ImageSkiaSystem::new());
-    skia.register_table_system(CanvasSkiaSystem::new());
-    skia.register_table_system(nativeview_text_input_skia::TextInputSkiaSystem::new());
+    register_all_skia_systems(&mut skia);
     let mut web = WebBackend::new();
-    register_web_html_systems(web.table_registry_mut());
-    nativeview_accessibility_web::register_accessibility_web_tables(web.table_registry_mut());
-    nativeview_linking_web::register_linking_web_tables(web.table_registry_mut());
-    web.register_table_system(nativeview_image_web::ImageWebSystem);
-    web.register_table_system(CanvasWebSystem::new());
-    web.register_table_system(nativeview_text_input_web::TextInputWebSystem::new());
+    register_all_web_systems(&mut web);
 
     let vp = Viewport {
         width: 1280.0,

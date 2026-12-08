@@ -14,24 +14,19 @@
 use nativeview_abi::{ColorRgba, ColorScheme, ContrastLevel, EventBatchBuf, FrameId, SurfaceId, TimestampUs};
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_backend_skia::{PixelBuffer, SkiaBackend};
-use nativeview_canvas_skia::CanvasSkiaSystem;
 use nativeview_engine::{NvApp, RuntimeApp, StoreBackend, Viewport};
 use nativeview_example_kitchen_sink_app::{create_surface, KitchenSinkModule};
-use nativeview_svg_skia::SvgSkiaSystem;
 use nativeview_system_env::{ThemeSnapshot, EVENT_THEME_CHANGED, NV_MOD_SYSTEM_ENV_SERVICE_ID};
 use nativeview_tables::tables::{Accessibility, AriaCurrent, AriaLive, AriaRole, Overlay, Scroll};
 use nativeview_tables::TestIdExt;
 use nativeview_test_support::rgb_l1;
 use nativeview_text_input::TextInputEventBufExt;
 
-use crate::common::{dispatch_press, press_test_id};
+use crate::common::{dispatch_press, press_test_id, register_all_skia_systems};
 
 fn new_skia_with_systems(vp: Viewport) -> SkiaBackend {
     let mut skia = SkiaBackend::new();
-    skia.register_table_system(nativeview_image_skia::ImageSkiaSystem::new());
-    skia.register_table_system(CanvasSkiaSystem::new());
-    skia.register_table_system(SvgSkiaSystem);
-    skia.register_table_system(nativeview_text_input_skia::TextInputSkiaSystem::new());
+    register_all_skia_systems(&mut skia);
     skia.set_viewport(SurfaceId::ROOT, vp);
     skia
 }

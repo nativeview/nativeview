@@ -95,6 +95,36 @@ int main(int argc, const char *argv[]) {
                    [((FlutterError *)badUrgencyBool).code isEqualToString:@"NV_-4"],
                @"boolean urgency rejected with NV_-4");
 
+        // Policy byte caps for title, body, subtitle, tag, and action labels.
+        NSMutableString *oversizedTitle = [NSMutableString string];
+        for (size_t i = 0; i < NV_MAX_NOTIFICATION_TITLE_BYTES + 1u; ++i) [oversizedTitle appendString:@"t"];
+        id badTitleRes = invokeSync(plugin, @"scheduleOrShow", @{@"id": @"ok", @"title": oversizedTitle});
+        EXPECT([badTitleRes isKindOfClass:[FlutterError class]] &&
+                   [((FlutterError *)badTitleRes).code isEqualToString:@"NV_-4"],
+               @"oversized title rejected with NV_-4");
+
+        NSMutableString *oversizedBody = [NSMutableString string];
+        for (size_t i = 0; i < NV_MAX_NOTIFICATION_BODY_BYTES + 1u; ++i) [oversizedBody appendString:@"b"];
+        id badBodyRes = invokeSync(plugin, @"scheduleOrShow", @{@"id": @"ok", @"title": @"Hi", @"body": oversizedBody});
+        EXPECT([badBodyRes isKindOfClass:[FlutterError class]] &&
+                   [((FlutterError *)badBodyRes).code isEqualToString:@"NV_-4"],
+               @"oversized body rejected with NV_-4");
+
+        NSMutableString *oversizedLabel = [NSMutableString string];
+        for (size_t i = 0; i < NV_MAX_NOTIFICATION_ACTION_LABEL_BYTES + 1u; ++i) [oversizedLabel appendString:@"a"];
+        id badLabelRes = invokeSync(plugin, @"scheduleOrShow", @{
+            @"id": @"ok", @"title": @"Hi", @"actionLabels": @[oversizedLabel]
+        });
+        EXPECT([badLabelRes isKindOfClass:[FlutterError class]] &&
+                   [((FlutterError *)badLabelRes).code isEqualToString:@"NV_-4"],
+               @"oversized action label rejected with NV_-4");
+
+        // Invalid OS event IDs are filtered on ingress before entering event ring.
+        [plugin recordEventKind:NV_NOTIFICATIONS_EVENT_CLICKED id:@"bad id with space" actionIndex:0u];
+        [plugin recordEventKind:NV_NOTIFICATIONS_EVENT_CLICKED id:@"bidi\u202Eid" actionIndex:0u];
+        EXPECT(((NSArray *)invokeSync(plugin, @"pollEvents", nil)).count == 0u,
+               @"invalid event IDs filtered on ingress");
+
         // 4. Valid scheduleOrShow, cancelNotification, cancelAll in unbundled binary return NV_-2.
         id showRes = invokeSync(plugin, @"scheduleOrShow", @{
             @"id": @"deploy-1",
@@ -161,9 +191,36 @@ int main(int argc, const char *argv[]) {
         EXPECT(unimpl == FlutterMethodNotImplemented,
                @"unknown method returns FlutterMethodNotImplemented");
 
-        // 7. Detach calls nv_notifications_apple_destroy and subsequent calls return NV_-10.
+        // 7. Pending requestPermission FlutterResult fails with NV_-10 on detach (P1-6),
+        // and concurrent handleMethodCall vs detach completes safely (P0-2).
+        __block id pendingPermResult = nil;
+        __block int pendingPermCount = 0;
+        [plugin registerPendingPermissionForTesting:^(id res) {
+            pendingPermResult = res;
+            pendingPermCount += 1;
+        }];
+
+        // Concurrent checkPermission calls while detaching must never UAF `_core`.
+        dispatch_group_t grp = dispatch_group_create();
+        for (int i = 0; i < 8; ++i) {
+            dispatch_group_async(grp, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                FlutterMethodCall *c = [FlutterMethodCall methodCallWithMethodName:@"checkPermission" arguments:nil];
+                [plugin handleMethodCall:c result:^(id res) { (void)res; }];
+            });
+        }
+
         [plugin detach];
         [plugin detach]; // idempotent
+        dispatch_group_wait(grp, DISPATCH_TIME_FOREVER);
+
+        NSDate *permDeadline = [NSDate dateWithTimeIntervalSinceNow:2.0];
+        while (pendingPermCount == 0 && [permDeadline timeIntervalSinceNow] > 0.0) {
+            [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        }
+        EXPECT(pendingPermCount == 1 && [pendingPermResult isKindOfClass:[FlutterError class]] &&
+                   [((FlutterError *)pendingPermResult).code isEqualToString:@"NV_-10"],
+               @"detach fails pending requestPermission result once with NV_-10");
+
         id detachedRes = invokeSync(plugin, @"checkPermission", nil);
         EXPECT([detachedRes isKindOfClass:[FlutterError class]] &&
                    [((FlutterError *)detachedRes).code isEqualToString:@"NV_-10"],

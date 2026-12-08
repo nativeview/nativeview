@@ -1,0 +1,50 @@
+[package]
+name = "nativeview-math"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Standalone pure-Rust LaTeX math parser, spoken-text accessibility label generator, TeX box/SVG renderer, and declarative NativeView MathView component."
+keywords = ["nativeview", "latex", "math", "svg", "gui"]
+categories = ["gui", "rendering", "text-processing"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+default = ["view"]
+# Declarative `MathView` NativeView component (`Node`, `Text`, `TypedStyle`, `AriaProps`).
+# Disable default features for a zero-dependency pure-Rust parser, speech, layout, and SVG crate.
+view = [
+    "dep:nativeview-abi",
+    "dep:nativeview-style",
+    "dep:nativeview-tables",
+    "dep:nativeview-view",
+]
+
+[dependencies]
+nativeview-abi = { workspace = true, optional = true }
+nativeview-style = { workspace = true, optional = true }
+nativeview-tables = { workspace = true, optional = true }
+nativeview-view = { workspace = true, optional = true, features = ["macros"] }
+
+[dev-dependencies]
+nativeview-abi = { workspace = true }
+nativeview-reactive = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "perf"
+harness = false
+
+[lints]
+workspace = true

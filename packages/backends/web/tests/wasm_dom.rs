@@ -757,3 +757,58 @@ fn dom_maintain_scroll_rtl_horizontal_and_ssr_hydration() {
     drop(live);
     hyd_container.remove();
 }
+
+#[wasm_bindgen_test]
+fn scrollsnapchange_dispatches_scroll_snap_event_lazily() {
+    let container = make_mount_container("nv-scroll-snap-test");
+    let mut backend = WebBackend::mount_into(container.clone());
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (scroller, child) = {
+        let mut tx = store.tx();
+        let sc = tx.create();
+        let child = tx.create();
+        tx.edit::<Layout>(sc)
+            .width(Length::points(300.0))
+            .height(Length::points(200.0));
+        tx.edit::<Scroll>(sc)
+            .axes(ScrollAxes::Horizontal)
+            .paging(true)
+            .listen(ScrollEvent::Snap);
+        tx.edit::<Layout>(child)
+            .width(Length::points(900.0))
+            .height(Length::points(200.0))
+            .flex_shrink(0.0);
+        tx.set_children(sc, &[child]);
+        tx.set_children(NodeId::ROOT, &[sc]);
+        tx.commit_into(&mut changes);
+        (sc, child)
+    };
+    backend.commit(&store, &changes).expect("mount snap scroller");
+    let sc_el = query_node(&container, scroller).expect("scroller el");
+    let child_el = query_node(&container, child).expect("child el");
+    sc_el.set_scroll_left(300);
+
+    // Non-bubbling scrollsnapchange on inner child must NOT misattribute to outer scroller.
+    let inner_ev = web_sys::Event::new("scrollsnapchange").expect("inner scrollsnapchange");
+    let _ = child_el.dispatch_event(&inner_ev);
+    let mut inner_batch = EventBatchBuf::new();
+    backend.drain_events(&mut inner_batch);
+    assert!(
+        inner_batch.as_validated().iter().all(|e| e.scroll_event() != Some(ScrollEvent::Snap)),
+        "nested child scrollsnapchange must not misattribute to outer listening container"
+    );
+
+    let snap_ev = web_sys::Event::new("scrollsnapchange").expect("scrollsnapchange");
+    let _ = sc_el.dispatch_event(&snap_ev);
+    let mut batch = EventBatchBuf::new();
+    backend.drain_events(&mut batch);
+    let found = batch.as_validated().iter().find(|e| {
+        e.node() == scroller && e.scroll_event() == Some(ScrollEvent::Snap)
+    });
+    let ev = found.expect("scrollsnapchange must emit ScrollEvent::Snap");
+    assert_eq!(ev.x(), sc_el.scroll_left() as f32);
+
+    drop(backend);
+    container.remove();
+}

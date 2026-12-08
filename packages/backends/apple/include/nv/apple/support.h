@@ -167,6 +167,8 @@ struct NodeView {
   uint32_t scroll_requested_seq{0u};
   float scroll_fading_edge_length{0.0f};
   bool scroll_bounce{false};
+  bool scroll_paging{false};
+  uint32_t scroll_events{0u};
 };
 
 using host::apple::color_from_rgba;

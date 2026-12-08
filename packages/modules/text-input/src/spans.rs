@@ -42,9 +42,27 @@ nativeview_abi::nv_policy! {
             lang: PolicyLang::C,
             path: "packages/modules/text-input/cxx/include/nv/text_input/",
         },
+        PolicyConsumer {
+            lang: PolicyLang::Swift,
+            path: "packages/modules/text-input/apple/Sources/NativeViewTextInputApple/",
+        },
+        PolicyConsumer {
+            lang: PolicyLang::Java,
+            path: "packages/modules/text-input/android/src/main/java/",
+        },
+        PolicyConsumer {
+            lang: PolicyLang::Dart,
+            path: "packages/modules/text-input/dart/lib/",
+        },
     ];
     /// Maximum number of styled spans encoded in a single `TextInputSpans` resource.
     pub const MAX_TEXT_INPUT_SPANS: usize = 2_048;
+    /// Number of `u32` words in the `nv.res.text_input_spans` header (`[count, hash_lo, hash_hi]`).
+    pub const TEXT_INPUT_SPANS_HEADER_WORDS: usize = 3;
+    /// Number of `u32` words per encoded `TextInputSpan` entry.
+    pub const TEXT_INPUT_SPAN_ENTRY_WORDS: usize = 5;
+    /// Maximum valid explicit CSS font weight (`1..=1000`; `0` = inherit).
+    pub const MAX_TEXT_INPUT_SPAN_FONT_WEIGHT: u16 = 1_000;
     /// Render glyphs in italic / oblique slant.
     pub const TEXT_INPUT_SPAN_FLAG_ITALIC: u32 = 1 << 0;
     /// Render a baseline underline beneath the span.
@@ -54,13 +72,6 @@ nativeview_abi::nv_policy! {
     /// Render glyphs with a monospace font family.
     pub const TEXT_INPUT_SPAN_FLAG_MONOSPACE: u32 = 1 << 3;
 }
-
-/// Number of `u32` words in the `nv.res.text_input_spans` header (`[count, hash_lo, hash_hi]`).
-pub const TEXT_INPUT_SPANS_HEADER_WORDS: usize = 3;
-/// Number of `u32` words per encoded [`TextInputSpan`] entry.
-pub const TEXT_INPUT_SPAN_ENTRY_WORDS: usize = 5;
-/// Maximum valid explicit CSS font weight (`1..=1000`; `0` = inherit).
-pub const MAX_TEXT_INPUT_SPAN_FONT_WEIGHT: u16 = 1_000;
 
 const KNOWN_FLAGS_MASK: u16 = (TEXT_INPUT_SPAN_FLAG_ITALIC
     | TEXT_INPUT_SPAN_FLAG_UNDERLINE
@@ -201,29 +212,41 @@ impl TextInputSpan {
     /// Adds [`TextInputSpanFlags::MONOSPACE`].
     #[inline] pub const fn monospace(self) -> Self { self.with_flag(TextInputSpanFlags::MONOSPACE) }
 
-    /// Unpacks [`Self::color_rgba`] as `Some(ColorRgba)` when non-zero (non-inherited).
+    /// Unpacks [`Self::color_rgba`] as `Some(ColorRgba)` when its alpha channel is non-zero
+    /// (`alpha == 0` inherits the input text color across every host).
     #[inline]
     pub const fn color(self) -> Option<ColorRgba> {
-        if self.color_rgba == 0 { None } else { Some(ColorRgba::from_u32(self.color_rgba)) }
+        if (self.color_rgba >> 24) == 0 { None } else { Some(ColorRgba::from_u32(self.color_rgba)) }
     }
 
-    /// Unpacks [`Self::background_rgba`] as `Some(ColorRgba)` when non-zero.
+    /// Unpacks [`Self::background_rgba`] as `Some(ColorRgba)` when its alpha channel is non-zero
+    /// (`alpha == 0` renders no background highlight across every host).
     #[inline]
     pub const fn background(self) -> Option<ColorRgba> {
-        if self.background_rgba == 0 { None } else { Some(ColorRgba::from_u32(self.background_rgba)) }
+        if (self.background_rgba >> 24) == 0 {
+            None
+        } else {
+            Some(ColorRgba::from_u32(self.background_rgba))
+        }
     }
 
     /// Returns `true` when at least one visual style attribute is set on this span.
     #[inline]
     pub const fn has_style(self) -> bool {
-        self.color_rgba != 0
-            || self.background_rgba != 0
+        (self.color_rgba >> 24) != 0
+            || (self.background_rgba >> 24) != 0
             || self.font_weight != 0
             || !self.flags.is_empty()
     }
 
     #[inline]
     const fn sanitized(mut self) -> Self {
+        if (self.color_rgba >> 24) == 0 {
+            self.color_rgba = 0;
+        }
+        if (self.background_rgba >> 24) == 0 {
+            self.background_rgba = 0;
+        }
         if self.font_weight > MAX_TEXT_INPUT_SPAN_FONT_WEIGHT {
             self.font_weight = MAX_TEXT_INPUT_SPAN_FONT_WEIGHT;
         }

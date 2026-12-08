@@ -11,8 +11,9 @@ import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_text_input_dart/nativeview_text_input_dart.dart';
 
 import 'hints.dart';
+import 'spans_controller.dart';
 
-typedef _PainterCacheKey = (String, NvTextStyle, double, int?, int?);
+typedef _PainterCacheKey = (String, NvTextStyle, double, int?, int?, Key64?);
 
 /// Paints `nv.text_input` rows onto Flutter's [Canvas] and provides text-field semantics when no
 /// live [NvTextInputFlutterOverlay] widget is mounted for the node.
@@ -24,12 +25,27 @@ final class NvTextInputTablePainter extends NvTablePainter {
   final Map<_PainterCacheKey, TextPainter> _cache = <_PainterCacheKey, TextPainter>{};
   final Set<_PainterCacheKey> _used = <_PainterCacheKey>{};
   final Map<int, _PainterCacheKey> _nodeKeys = <int, _PainterCacheKey>{};
+  final NvTextInputSpansCache _spansCache = NvTextInputSpansCache();
 
   @visibleForTesting
   int get cachedPainterCount => _cache.length;
 
   @visibleForTesting
+  int get spansDecodeCount => _spansCache.decodeCount;
+
+  @visibleForTesting
+  int get cachedSpansCount => _spansCache.length;
+
+  @visibleForTesting
   bool containsCachedText(String text) => _cache.keys.any((k) => k.$1 == text);
+
+  @visibleForTesting
+  InlineSpan? debugCachedTextSpan(String text) {
+    for (final entry in _cache.entries) {
+      if (entry.key.$1 == text) return entry.value.text;
+    }
+    return null;
+  }
 
   void _evictNodeKey(int nodeId) {
     final prev = _nodeKeys.remove(nodeId);
@@ -45,6 +61,7 @@ final class NvTextInputTablePainter extends NvTablePainter {
 
   @override
   void onFrame(NvSceneTree tree, NvSceneResources? resources) {
+    _spansCache.observeFrame(tree.s, resources);
     if (_cache.isNotEmpty) {
       _cache.removeWhere((k, p) {
         final stale = !_used.contains(k);
@@ -56,6 +73,13 @@ final class NvTextInputTablePainter extends NvTablePainter {
       _nodeKeys.removeWhere((_, k) => !_used.contains(k));
     }
     _used.clear();
+  }
+
+  @override
+  void onMemoryPressure(NvMemoryPressureLevel level) {
+    if (level != NvMemoryPressureLevel.moderate) {
+      _spansCache.clear();
+    }
   }
 
   @override
@@ -123,11 +147,20 @@ final class NvTextInputTablePainter extends NvTablePainter {
       }
       return;
     }
-    final key = (shown, style, inner.width, maxLines, colorOverride);
+    final spansId = (secure || value.isEmpty) ? 0 : table.resource(row, TextInputTable.spans);
+    final spans = _spansCache.resolve(s, ctx.resources, spansId);
+    final baseTextStyle = style.toTextStyle(colorOverride: colorOverride);
+    final key = (shown, style, inner.width, maxLines, colorOverride, spans?.contentHash);
     _nodeKeys[nodeId] = key;
     _used.add(key);
     final painter = _cache[key] ??= TextPainter(
-      text: TextSpan(text: shown, style: style.toTextStyle(colorOverride: colorOverride)),
+      text: buildTextInputStyledSpan(
+            text: shown,
+            baseStyle: baseTextStyle,
+            spans: spans,
+            secure: secure,
+          ) ??
+          TextSpan(text: shown, style: baseTextStyle),
       textAlign: style.flutterAlign,
       textDirection: TextDirection.ltr,
       maxLines: maxLines,
@@ -149,5 +182,6 @@ final class NvTextInputTablePainter extends NvTablePainter {
     _cache.clear();
     _used.clear();
     _nodeKeys.clear();
+    _spansCache.clear();
   }
 }

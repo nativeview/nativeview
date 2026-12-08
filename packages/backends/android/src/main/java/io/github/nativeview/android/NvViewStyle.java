@@ -403,6 +403,10 @@ final class NvViewStyle {
 
     static void applyScrollOverscroll(NvViewNode n, SceneReader s, Tables t, int index, int axes, float density) {
         final int r = s.rowOf(t.scroll, index);
+        n.scrollPaging = t.scroll.bool(r, NvTables.Scroll.PAGING);
+        n.scrollDisabled = SceneSemantics.disabled(s, t, index);
+        n.wantsScrollSnap = !n.scrollDisabled && (t.scroll.events(r, NvTables.Scroll.EVENTS_WORD)
+                & (1 << io.github.nativeview.host.generated.NvAbi.SCROLL_EVENT_SNAP)) != 0;
         final int mX = t.scroll.u32(r, NvTables.Scroll.OVERSCROLL_BEHAVIOR_X) == NvTables.Values.OverscrollBehavior.NONE
                 ? View.OVER_SCROLL_NEVER : View.OVER_SCROLL_IF_CONTENT_SCROLLS;
         final int mY = t.scroll.u32(r, NvTables.Scroll.OVERSCROLL_BEHAVIOR_Y) == NvTables.Values.OverscrollBehavior.NONE

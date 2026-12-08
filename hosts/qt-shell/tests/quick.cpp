@@ -608,6 +608,7 @@ void test_shadow_bounds() {
   }
 }
 
+void nv_test_qt_quick_text_input_spans();
 void nv_test_qt_quick_components();
 
 int main(int argc, char** argv) {
@@ -620,6 +621,7 @@ int main(int argc, char** argv) {
   test_queued_wakes_never_outlive_the_item();
   test_live_kitchen_sink_if_configured();
   nv_test_qt_quick_input();
+  nv_test_qt_quick_text_input_spans();
   nv_test_qt_quick_top_layer();
   nv_test_qt_quick_media_canvas_a11y();
   nv_test_qt_quick_svg();

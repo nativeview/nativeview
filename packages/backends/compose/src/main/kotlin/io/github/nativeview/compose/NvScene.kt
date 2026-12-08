@@ -136,6 +136,10 @@ data class NvNode(
     val scrollContentHeight: Float = height,
     /** `nv.scroll.fading_edge_length` (dp) for scroll edge alpha masks (`0` = disabled). */
     val fadingEdgeLength: Float = 0f,
+    /** `nv.scroll.paging`: snaps user scroll settle to nearest viewport page multiple. */
+    val scrollPaging: Boolean = false,
+    /** Whether this node listens for `NvAbi.SCROLL_EVENT_SNAP`. */
+    val wantsScrollSnap: Boolean = false,
     /** Resolved per-node layout direction (`NvTables.Values.LayoutDirection`, 0 = LTR, 1 = RTL). */
     val layoutDirection: Int = 0,
 ) {

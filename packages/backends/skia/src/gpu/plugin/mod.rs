@@ -122,8 +122,8 @@ impl PluginPictureCache {
         match log.since(self.removed_cursor) {
             Some(removed) => {
                 for &node in removed {
-                    let base = node.index() << 1;
-                    for key in [base, base | 1] {
+                    let base = node.index() << 2;
+                    for key in [base, base | 1, base | 2] {
                         if self
                             .entries
                             .peek(&key)
@@ -163,7 +163,12 @@ impl PluginPictureCache {
         {
             return;
         }
-        let key = (node.index() << 1) | usize::from(phase == SkiaPaintPhase::BeforeBorders);
+        let phase_idx = match phase {
+            SkiaPaintPhase::BeforeBackground => 0,
+            SkiaPaintPhase::BeforeBorders => 1,
+            SkiaPaintPhase::Foreground => 2,
+        };
+        let key = (node.index() << 2) | phase_idx;
         let tv_mask = paint_mask & registry.may_be_time_varying_mask();
         if tv_mask != 0 && registry.any_in_mask(tv_mask, |sys| sys.is_time_varying(store, node)) {
             self.entries.remove(&key);

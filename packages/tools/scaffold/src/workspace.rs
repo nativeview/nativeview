@@ -56,6 +56,7 @@ fn insert_sorted(
     lines: &mut Vec<String>,
     line: String,
     key: impl Fn(&str) -> Option<String>,
+    file: &str,
     what: &str,
 ) -> Result<(), ScaffoldError> {
     let keyed: Vec<(usize, String)> = lines
@@ -65,12 +66,12 @@ fn insert_sorted(
         .collect();
     let (Some(&(first, _)), Some(&(last, _))) = (keyed.first(), keyed.last()) else {
         return Err(ScaffoldError(format!(
-            "root Cargo.toml has no {what} under {MODULES_PREFIX}"
+            "{file} has no {what} under {MODULES_PREFIX}"
         )));
     };
     if last - first + 1 != keyed.len() || keyed.windows(2).any(|w| w[0].1 >= w[1].1) {
         return Err(ScaffoldError(format!(
-            "root Cargo.toml {what} under {MODULES_PREFIX} must be one sorted block"
+            "{file} {what} under {MODULES_PREFIX} must be one sorted block"
         )));
     }
     let new_key = key(&line).ok_or_else(|| ScaffoldError(format!("{line:?} is not a {what} line")))?;
@@ -115,11 +116,12 @@ pub fn edit_root_manifest(
         )
     }));
     for (package, path) in &crates {
-        insert_sorted(&mut lines, format!("    \"{path}\","), member_key, "workspace members")?;
+        insert_sorted(&mut lines, format!("    \"{path}\","), member_key, "root Cargo.toml", "workspace members")?;
         insert_sorted(
             &mut lines,
             format!("{package} = {{ version = \"{version}\", path = \"{path}\" }}"),
             dependency_key,
+            "root Cargo.toml",
             "workspace dependencies",
         )?;
     }
@@ -129,6 +131,39 @@ pub fn edit_root_manifest(
     }
     Ok(PlannedFile {
         rel: "Cargo.toml".into(),
+        content,
+        edits_existing: true,
+    })
+}
+
+const GRADLE_TEST_SETTINGS_REL: &str = "gradle/test-settings.gradle.kts";
+
+fn gradle_test_settings_key(line: &str) -> Option<String> {
+    let (_, rhs) = line.trim().split_once("\" to \"")?;
+    let path = rhs.strip_suffix("\",")?;
+    path.starts_with(MODULES_PREFIX).then(|| path.to_string())
+}
+
+/// Registers a scaffolded Android library leaf in `gradle/test-settings.gradle.kts` (`testProjects`)
+/// in sorted order so `./scripts/test-android.sh` sweeps it automatically.
+pub fn edit_gradle_test_settings(repo_root: &Path, name: &CapName) -> Result<PlannedFile, ScaffoldError> {
+    let text = read(repo_root, GRADLE_TEST_SETTINGS_REL)?;
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let artifact = format!("nativeview-{}-android", name.kebab);
+    let rel_path = format!("{MODULES_PREFIX}{}/android", name.kebab);
+    insert_sorted(
+        &mut lines,
+        format!("    \"{artifact}\" to \"{rel_path}\","),
+        gradle_test_settings_key,
+        GRADLE_TEST_SETTINGS_REL,
+        "testProjects entries",
+    )?;
+    let mut content = lines.join("\n");
+    if text.ends_with('\n') {
+        content.push('\n');
+    }
+    Ok(PlannedFile {
+        rel: GRADLE_TEST_SETTINGS_REL.into(),
         content,
         edits_existing: true,
     })

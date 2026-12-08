@@ -1,4 +1,6 @@
-import 'package:nativeview_host/nativeview_host.dart' show constId;
+import 'dart:typed_data';
+
+import 'package:nativeview_host/nativeview_host.dart' show Key64, Xxh64Hasher, constId, write32LE;
 import 'package:nativeview_text_input_dart/nativeview_text_input_dart.dart';
 
 final class TextInputCheck {
@@ -163,4 +165,186 @@ void runTextInputSuite(TextInputCheck c) {
   c.eq(comp.lastValueGen, 2, 'comp gen stays 2 until app answers');
   c.eq(comp.appPublished('server', 'committed', valueGen: 3), true, 'comp next frame resets');
   c.eq(comp.lastValueGen, 3, 'comp gen now 3');
+
+  _runTextInputSpansSuite(c);
+}
+
+Uint8List _rawSpanWordsWithHash(List<int> words) {
+  final bytes = Uint8List(words.length * 4);
+  for (var i = 0; i < words.length; i++) {
+    write32LE(bytes, i * 4, words[i]);
+  }
+  if (words.length >= NvTextInputSpans.headerWords) {
+    final hash = (Xxh64Hasher(TextInputTable.spansResourceKind)..update(bytes, 12, bytes.length)).digest();
+    write32LE(bytes, 4, hash.lo);
+    write32LE(bytes, 8, hash.hi);
+  }
+  return bytes;
+}
+
+void _runTextInputSpansSuite(TextInputCheck c) {
+  // Policy constants and resource kind match Rust schema.
+  c.eq(TextInputTable.spansResourceKind, constId('nv.res.text_input_spans'), 'spansResourceKind');
+  c.eq(nvMaxTextInputSpans, NvTextInputSpansPolicy.maxTextInputSpans, 'maxTextInputSpans');
+  c.eq(nvMaxTextInputSpans, 2048, 'maxTextInputSpans value');
+  c.eq(nvTextInputSpanFlagItalic, NvTextInputSpansPolicy.textInputSpanFlagItalic, 'flag italic');
+  c.eq(nvTextInputSpanFlagUnderline, NvTextInputSpansPolicy.textInputSpanFlagUnderline, 'flag underline');
+  c.eq(nvTextInputSpanFlagStrikethrough, NvTextInputSpansPolicy.textInputSpanFlagStrikethrough, 'flag strike');
+  c.eq(nvTextInputSpanFlagMonospace, NvTextInputSpansPolicy.textInputSpanFlagMonospace, 'flag mono');
+  c.eq(nvKnownTextInputSpanFlagsMask, 0x0F, 'known flags mask');
+
+  // Canonical Rust 3-span wire format roundtrip.
+  final bg0 = packTextInputSpanRgba(0xAA, 0xBB, 0xCC, 0x40);
+  final fg2 = packTextInputSpanRgba(0x11, 0x22, 0x33, 0xFF);
+  final rustWire = _rawSpanWordsWithHash(<int>[
+    3, 0, 0,
+    0, 4, 0, bg0, nvTextInputSpanFlagMonospace << 16,
+    4, 10, 0, 0, 700 | (nvTextInputSpanFlagStrikethrough << 16),
+    10, 15, fg2, 0, 1000 | ((nvTextInputSpanFlagItalic | nvTextInputSpanFlagUnderline) << 16),
+  ]);
+  final decoded = decodeTextInputSpans(rustWire);
+  c.ok(decoded != null, 'rustWire decoded');
+  if (decoded != null) {
+    c.eq(decoded.length, 3, 'decoded.length');
+    c.eq(decoded.isEmpty, false, 'decoded.isEmpty');
+    c.ok(decoded.contentHash != const Key64(0, 0), 'contentHash non-zero');
+    c.eq(decoded[0].startByte, 0, 's0.start');
+    c.eq(decoded[0].endByte, 4, 's0.end');
+    c.eq(decoded[0].backgroundChannels, (0xAA, 0xBB, 0xCC, 0x40), 's0.bg');
+    c.eq(decoded[0].monospace, true, 's0.mono');
+    c.eq(decoded[1].fontWeight, 700, 's1.weight');
+    c.eq(decoded[1].strikethrough, true, 's1.strike');
+    c.eq(decoded[2].colorChannels, (0x11, 0x22, 0x33, 0xFF), 's2.fg');
+    c.eq(decoded[2].fontWeight, 1000, 's2.weight');
+    c.eq(decoded[2].italic, true, 's2.italic');
+    c.eq(decoded[2].underline, true, 's2.underline');
+  }
+
+  // Canonical encoder normalizes unsorted, overlapping, empty, over-weight, and unknown-flag spans.
+  final encoded = encodeTextInputSpans(<NvTextInputSpan>[
+    NvTextInputSpan(
+      startByte: 10,
+      endByte: 15,
+      colorRgba: fg2,
+      fontWeight: 1200,
+      flags: nvTextInputSpanFlagItalic | nvTextInputSpanFlagUnderline | 0x80,
+    ),
+    const NvTextInputSpan(startByte: 5, endByte: 5),
+    const NvTextInputSpan(startByte: 8, endByte: 6),
+    NvTextInputSpan(startByte: 0, endByte: 4, backgroundRgba: bg0, flags: nvTextInputSpanFlagMonospace),
+    const NvTextInputSpan(startByte: 2, endByte: 6, flags: nvTextInputSpanFlagStrikethrough),
+    const NvTextInputSpan(startByte: 4, endByte: 10, fontWeight: 700, flags: nvTextInputSpanFlagStrikethrough),
+  ]);
+  c.eq(encoded.length, rustWire.length, 'encoded length parity');
+  for (var i = 0; i < rustWire.length; i++) {
+    c.eq(encoded[i], rustWire[i], 'encoded byte $i');
+  }
+  c.eq(decodeTextInputSpans(encoded), decoded, 'decoded equality');
+
+  // Empty span buffer decodes cleanly.
+  final emptyBuf = encodeTextInputSpans(const <NvTextInputSpan>[]);
+  c.eq(emptyBuf.length, 12, 'empty len');
+  final emptyDecoded = decodeTextInputSpans(emptyBuf);
+  c.ok(emptyDecoded != null && emptyDecoded.isEmpty, 'empty decodes');
+
+  // Reject malformed, tampered, overlapping, unsorted, bad-weight, unknown-flags, and oversized buffers.
+  c.eq(decodeTextInputSpans(null), null, 'null rejected');
+  c.eq(decodeTextInputSpans(Uint8List(0)), null, '0 bytes rejected');
+  c.eq(decodeTextInputSpans(Uint8List(8)), null, '8 bytes rejected');
+  c.eq(decodeTextInputSpans(Uint8List(13)), null, 'misaligned rejected');
+
+  final badHash = Uint8List.fromList(rustWire);
+  badHash[4] ^= 1;
+  c.eq(decodeTextInputSpans(badHash), null, 'tampered hash rejected');
+  c.eq(decodeTextInputSpans(rustWire.sublist(0, rustWire.length - 4)), null, 'truncated rejected');
+  c.eq(decodeTextInputSpans(_rawSpanWordsWithHash(<int>[1, 0, 0, 4, 4, 0, 0, 0])), null, 'empty span rejected');
+  c.eq(decodeTextInputSpans(_rawSpanWordsWithHash(<int>[1, 0, 0, 5, 4, 0, 0, 0])), null, 'reversed span rejected');
+  c.eq(
+    decodeTextInputSpans(_rawSpanWordsWithHash(<int>[2, 0, 0, 0, 4, 0, 0, 0, 3, 8, 0, 0, 0])),
+    null,
+    'overlapping span rejected',
+  );
+  c.eq(
+    decodeTextInputSpans(_rawSpanWordsWithHash(<int>[2, 0, 0, 4, 8, 0, 0, 0, 0, 4, 0, 0, 0])),
+    null,
+    'unsorted span rejected',
+  );
+  c.eq(decodeTextInputSpans(_rawSpanWordsWithHash(<int>[1, 0, 0, 0, 4, 0, 0, 1001])), null, 'weight > 1000 rejected');
+  c.eq(
+    decodeTextInputSpans(_rawSpanWordsWithHash(<int>[1, 0, 0, 0, 4, 0, 0, (1 << 4) << 16])),
+    null,
+    'unknown flag bit rejected',
+  );
+
+  final overCount = nvMaxTextInputSpans + 1;
+  final overWords = List<int>.filled(NvTextInputSpans.headerWords + overCount * NvTextInputSpans.entryWords, 0);
+  overWords[0] = overCount;
+  for (var i = 0; i < overCount; i++) {
+    final base = NvTextInputSpans.headerWords + i * NvTextInputSpans.entryWords;
+    overWords[base] = i * 2;
+    overWords[base + 1] = i * 2 + 1;
+  }
+  c.eq(decodeTextInputSpans(_rawSpanWordsWithHash(overWords)), null, 'count > MAX_TEXT_INPUT_SPANS rejected');
+
+  // UTF-8 -> UTF-16 clamping parity with Rust clamp_span_to_text across ASCII, Latin, Arabic, CJK, emoji.
+  c.eq(clampSpanUtf8ToUtf16('hello world', 0, 5), (0, 5), 'ascii start');
+  c.eq(clampSpanUtf8ToUtf16('hello world', 6, 999), (6, 11), 'ascii clamp end');
+  c.eq(clampSpanUtf8ToUtf16('', 0, 4), null, 'empty text');
+  c.eq(clampSpanUtf8ToUtf16('café!', 3, 5), (3, 4), 'accented 2-byte');
+  c.eq(clampSpanUtf8ToUtf16('café!', 4, 5), null, 'accented mid-char');
+  c.eq(clampSpanUtf8ToUtf16('سلام', 2, 6), (1, 3), 'arabic 2-byte');
+
+  // "🚀你好a": 🚀 = 0..4 (u16 0..2), 你 = 4..7 (u16 2..3), 好 = 7..10 (u16 3..4), a = 10..11 (u16 4..5)
+  const sample = '\u{1F680}\u4F60\u597Da';
+  c.eq(clampSpanUtf8ToUtf16(sample, 0, 4), (0, 2), 'emoji exact');
+  c.eq(clampSpanUtf8ToUtf16(sample, 1, 3), null, 'emoji mid-surrogate');
+  c.eq(clampSpanUtf8ToUtf16(sample, 1, 7), (2, 3), 'emoji round-up to CJK');
+  c.eq(clampSpanUtf8ToUtf16(sample, 5, 9), null, 'cjk mid-char');
+  c.eq(clampSpanUtf8ToUtf16(sample, 7, 999), (3, 5), 'cjk to end');
+  c.eq(clampSpanUtf8ToUtf16(sample, 99, 120), null, 'past end');
+
+  // Single-pass forEachClamped matches clampSpanUtf8ToUtf16 identically.
+  final multi = decodeTextInputSpans(
+    encodeTextInputSpans(const <NvTextInputSpan>[
+      NvTextInputSpan(startByte: 0, endByte: 2, colorRgba: 0xFF0000FF),
+      NvTextInputSpan(startByte: 2, endByte: 3, colorRgba: 0xFF00FF00),
+      NvTextInputSpan(startByte: 3, endByte: 7, colorRgba: 0xFFFF0000),
+      NvTextInputSpan(startByte: 7, endByte: 999, colorRgba: 0xFF112233),
+    ]),
+  )!;
+  final visited = <(int, int)>[];
+  multi.forEachClamped(sample, (_, s, e) => visited.add((s, e)));
+  c.eq(visited.length, 2, 'forEachClamped count');
+  c.eq(visited[0], (2, 3), 'forEachClamped[0]');
+  c.eq(visited[1], (3, 5), 'forEachClamped[1]');
+
+  // Unsigned 32-bit masking parity (Dart VM vs dart2js): negative (-1), high-bit (0x80000000+),
+  // and >32-bit out-of-range (0x100000005) offsets and colors mask identically via `& 0xFFFFFFFF`.
+  final u32Encoded = encodeTextInputSpans(const <NvTextInputSpan>[
+    // -1 masks to 0xFFFFFFFF >= 5 -> dropped
+    NvTextInputSpan(startByte: -1, endByte: 5, colorRgba: -1),
+    // 0x100000002..0x100000005 masks to 2..5, color masks to 0xFF112233, bg masks to 0xFFFFFFFF
+    NvTextInputSpan(startByte: 0x100000002, endByte: 0x100000005, colorRgba: 0x2FF112233, backgroundRgba: -1),
+    // 0x100000005..0x100000002 masks to 5..2 (start >= end) -> dropped
+    NvTextInputSpan(startByte: 0x100000005, endByte: 0x100000002),
+    // High-bit unsigned 32-bit range 0x80000000..0x80000004
+    NvTextInputSpan(startByte: 0x80000000, endByte: 0x80000004, colorRgba: 0x80AABBCC),
+    // Near-max unsigned 32-bit range ending at -1 (0xFFFFFFFF)
+    NvTextInputSpan(startByte: 0xFFFFFFF0, endByte: -1, backgroundRgba: 0x80000001),
+  ]);
+  final u32Decoded = decodeTextInputSpans(u32Encoded);
+  c.ok(u32Decoded != null, 'u32 masked spans decode cleanly');
+  if (u32Decoded != null) {
+    c.eq(u32Decoded.length, 3, 'u32 masked count');
+    c.eq(u32Decoded[0].startByte, 2, 'u32[0].start');
+    c.eq(u32Decoded[0].endByte, 5, 'u32[0].end');
+    c.eq(u32Decoded[0].colorRgba, 0xFF112233, 'u32[0].color masked');
+    c.eq(u32Decoded[0].backgroundRgba, 0xFFFFFFFF, 'u32[0].bg -1 masked');
+    c.eq(u32Decoded[1].startByte, 0x80000000, 'u32[1].start high-bit');
+    c.eq(u32Decoded[1].endByte, 0x80000004, 'u32[1].end high-bit');
+    c.eq(u32Decoded[1].colorRgba, 0x80AABBCC, 'u32[1].color high-bit');
+    c.eq(u32Decoded[2].startByte, 0xFFFFFFF0, 'u32[2].start near-max');
+    c.eq(u32Decoded[2].endByte, 0xFFFFFFFF, 'u32[2].end -1 masked');
+    c.eq(u32Decoded[2].backgroundRgba, 0x80000001, 'u32[2].bg high-bit');
+  }
 }

@@ -150,17 +150,18 @@ impl CompositorScene {
         {
             return false;
         }
-        let has_bb = env.plugins.before_borders_mask() != 0;
+        let has_pre_fg = (env.plugins.before_background_mask() | env.plugins.before_borders_mask()) != 0;
         for &id in &self.dirty_nodes_scratch {
             let Some(cidx) = self.live_chunk_idx(id) else { return false };
             let meta = self.chunks[cidx.index()];
-            let found = if !has_bb {
+            let found = if !has_pre_fg {
                 meta.op_len
                     .get()
                     .checked_sub(1)
                     .and_then(|d| self.arenas.ops.get(meta.op_start as usize + d as usize))
                     .is_some_and(|op| matches!(*op, LocalPaintOp::Plugin { node_id, .. } if node_id == id))
             } else {
+                let want_bg = env.plugins.has_before_background_on(env.store, id);
                 let want_bb = env.plugins.has_before_borders_on(env.store, id);
                 let want_fg = env.plugins.has_foreground_on(env.store, id);
                 let (s, e) = (
@@ -168,18 +169,22 @@ impl CompositorScene {
                     (meta.op_start as usize).saturating_add(meta.op_len.as_usize()),
                 );
                 self.arenas.ops.get(s..e).is_some_and(|ops| {
-                    let (mut have_bb, mut have_fg) = (false, false);
+                    let (mut have_bg, mut have_bb, mut have_fg) = (false, false, false);
                     for op in ops {
                         if let LocalPaintOp::Plugin { node_id, phase, .. } = *op
                             && node_id == id
                         {
                             match phase {
+                                PluginPaintPhase::BeforeBackground => have_bg = true,
                                 PluginPaintPhase::BeforeBorders => have_bb = true,
                                 PluginPaintPhase::Foreground => have_fg = true,
                             }
                         }
                     }
-                    have_bb == want_bb && have_fg == want_fg && (have_bb || have_fg)
+                    have_bg == want_bg
+                        && have_bb == want_bb
+                        && have_fg == want_fg
+                        && (have_bg || have_bb || have_fg)
                 })
             };
             if !found { return false; }
@@ -190,7 +195,7 @@ impl CompositorScene {
             let epoch = env.plugin_epoch_of(id);
             let meta = &mut self.chunks[cidx.index()];
             meta.plugin_epoch = epoch;
-            if !has_bb {
+            if !has_pre_fg {
                 if let LocalPaintOp::Plugin { plugin_epoch, .. } = &mut self.arenas.ops[meta.op_start as usize + meta.op_len.as_usize() - 1] {
                     *plugin_epoch = epoch;
                 }

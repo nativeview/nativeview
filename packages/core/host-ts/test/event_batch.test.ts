@@ -117,15 +117,16 @@ test('EventBatchBuilder + NV0V v2 wire round-trip (inline/split keys, custom, ra
     [42, 0x89ab_cdef, 0x0123_4567, 0, 0, 0],
     Uint8Array.of(0xff, 0xfe),
   );
+  b.pushScrollSnap(surface, node, new Key64(130, 0), 320.0, 0.0, 960.0, 200.0);
 
-  assert.equal(b.length, 17);
+  assert.equal(b.length, 18);
   const wire = b.encodeWire();
-  assert.equal(wire.byteLength, NV_EVENT_WIRE_HEADER_SIZE + 17 * NV_EVENT_SIZE + b.bytesLen);
+  assert.equal(wire.byteLength, NV_EVENT_WIRE_HEADER_SIZE + 18 * NV_EVENT_SIZE + b.bytesLen);
 
   // Both sealed O(1) reader and wire-decoded reader agree completely.
   for (const view of [b.toReader(), EventBatchReader.decodeWire(wire)]) {
-    assert.equal(view.length, 17);
-    assert.equal([...view].length, 17);
+    assert.equal(view.length, 18);
+    assert.equal([...view].length, 18);
 
     const e0 = view.get(0);
     assert.ok(e0.table.equals(NV_TABLE_INTERACTION));
@@ -203,6 +204,11 @@ test('EventBatchBuilder + NV0V v2 wire round-trip (inline/split keys, custom, ra
     assert.deepEqual(e16.bytes(), Uint8Array.of(0xff, 0xfe));
     assert.equal(e16.text(), '', 'invalid UTF-8 never exposed as text()');
     assert.equal(e16.payloadU64(1).toBigInt(), 0x0123_4567_89ab_cdefn);
+
+    const e17 = view.get(17);
+    assert.ok(e17.table.equals(NV_TABLE_SCROLL));
+    assert.equal(e17.event, NV_SCROLL_EVENT.SNAP);
+    assert.deepEqual([e17.x, e17.y, e17.width, e17.height], [320.0, 0.0, 960.0, 200.0]);
   }
 
   // clear() reuses builder cleanly

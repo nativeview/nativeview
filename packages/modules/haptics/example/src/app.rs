@@ -275,7 +275,7 @@ pub fn HapticsShowcaseApp() -> impl View {
                                 "Haptics Muted (nv.haptic detached on all surfaces)".to_owned()
                             } else if trigger.get() == HapticTrigger::Snap {
                                 format!(
-                                    "Snap (schema-reserved; scroll-snap firing pending) · {}",
+                                    "Snap (fires on scroll-snap settle) · {}",
                                     preset_label(style.get())
                                 )
                             } else {

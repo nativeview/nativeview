@@ -12,6 +12,8 @@
 
 #include "nv/host/runtime_session.hpp"
 #include "nv/host/scene_reader.hpp"
+#include "nv/host/scrollbar.hpp"
+#include "nv/host/session.hpp"
 #include "check.h"
 #include "scene_fixture.hpp"
 
@@ -395,10 +397,35 @@ void test_scene_reader_and_session_mock() {
   g_mock = nullptr;
 }
 
+void test_scroll_snap_events() {
+  nv::host::OwnedEvents evs;
+  CHECK(evs.push_scroll_snap(2u, 9u, 61u, 320.0f, 0.0f, 960.0f, 200.0f));
+  const auto dec = nv::host::OwnedEvents::decode_wire(evs.to_wire_bytes());
+  CHECK(dec.has_value() && dec->size() == 1u);
+  if (dec) {
+    const NvEvent& e = dec->events()[0];
+    CHECK(nv::host::is_scroll_event(e, NV_SCROLL_EVENT_SNAP) && e.surface == 2u && e.node == 9u && e.timestamp == 61u);
+    CHECK(nv::host::event_payload_f32(e, 0u) == 320.0f && nv::host::event_payload_f32(e, 1u) == 0.0f &&
+          nv::host::event_payload_f32(e, 2u) == 960.0f && nv::host::event_payload_f32(e, 3u) == 200.0f);
+  }
+  const nv::host::EventFactory f{2u};
+  const NvEvent snap = f.scroll_snap(9u, 320.0f, 0.0f, 960.0f, 200.0f);
+  CHECK(nv::host::is_scroll_event(snap, NV_SCROLL_EVENT_SNAP) && snap.surface == 2u && snap.node == 9u);
+  CHECK(nv::host::event_payload_f32(snap, 0u) == 320.0f && nv::host::event_payload_f32(snap, 1u) == 0.0f &&
+        nv::host::event_payload_f32(snap, 2u) == 960.0f && nv::host::event_payload_f32(snap, 3u) == 200.0f);
+  const auto p1 = nv::host::paging_snap_target(NV_SCROLL_AXES_HORIZONTAL, 210.0f, 50.0f, 300.0f, 200.0f, 900.0f, 200.0f);
+  CHECK(p1.x == 300.0f && p1.y == 50.0f);
+  const auto p2 = nv::host::paging_snap_target(NV_SCROLL_AXES_VERTICAL, 10.0f, 120.0f, 300.0f, 200.0f, 300.0f, 500.0f);
+  CHECK(p2.x == 10.0f && p2.y == 200.0f);
+  const auto p3 = nv::host::paging_snap_target(NV_SCROLL_AXES_VERTICAL, 0.0f, 310.0f, 300.0f, 200.0f, 300.0f, 500.0f);
+  CHECK(p3.y == 300.0f);  // clamped to max_scroll = 500 - 200
+}
+
 }  // namespace
 
 int main() {
   test_scene_reader_and_session_mock();
+  test_scroll_snap_events();
   if (g_failures != 0) {
     fprintf(stderr, "nv_host_session_mock_test: %d failure(s)\n", g_failures);
     return 1;

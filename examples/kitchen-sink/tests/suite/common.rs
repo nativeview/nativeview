@@ -1,9 +1,85 @@
 //! Helpers shared by the Kitchen Sink integration test suite.
 
+use std::sync::Arc;
+
 use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
 use nativeview_backend_headless::HeadlessBackend;
+use nativeview_backend_skia::SkiaBackend;
+use nativeview_backend_web::WebBackend;
 use nativeview_engine::RuntimeApp;
+use nativeview_store::NvTable;
 use nativeview_tables::TestIdExt;
+
+/// Registers all Kitchen Sink Web table systems (HTML, accessibility, linking, media, text input,
+/// and all 7 native OS controls) on `web`.
+pub fn register_all_web_systems(web: &mut WebBackend) {
+    let reg = web.table_registry_mut();
+    #[cfg(feature = "web")]
+    {
+        nativeview_example_kitchen_sink_app::register_web_systems(reg);
+    }
+    #[cfg(not(feature = "web"))]
+    {
+        nativeview_web_html_web::register_web_html_systems(reg);
+        nativeview_accessibility_web::register_accessibility_web_tables(reg);
+        nativeview_linking_web::register_linking_web_tables(reg);
+        nativeview_button_web::register(reg);
+        nativeview_toggle_web::register(reg);
+        nativeview_checkbox_web::register(reg);
+        nativeview_slider_web::register(reg);
+        nativeview_progress_web::register(reg);
+        nativeview_select_web::register(reg);
+        nativeview_date_picker_web::register(reg);
+        reg.register(nativeview_image_web::ImageWebSystem);
+        reg.register(nativeview_canvas_web::CanvasWebSystem::new());
+        reg.register(nativeview_svg_web::SvgWebSystem);
+        reg.register(nativeview_text_input_web::TextInputWebSystem::new());
+    }
+}
+
+/// Registers all Kitchen Sink Skia table systems (media, canvas, svg, text input, and all 7
+/// native OS controls) plus the 7 native control measure hooks on `skia`.
+pub fn register_all_skia_systems(skia: &mut SkiaBackend) {
+    skia.register_table_system(nativeview_image_skia::ImageSkiaSystem::new());
+    skia.register_table_system(nativeview_canvas_skia::CanvasSkiaSystem::new());
+    skia.register_table_system(nativeview_svg_skia::SvgSkiaSystem);
+    skia.register_table_system(nativeview_text_input_skia::TextInputSkiaSystem::new());
+    nativeview_button_skia::register(skia.table_registry_mut());
+    nativeview_toggle_skia::register(skia.table_registry_mut());
+    nativeview_checkbox_skia::register(skia.table_registry_mut());
+    nativeview_slider_skia::register(skia.table_registry_mut());
+    nativeview_progress_skia::register(skia.table_registry_mut());
+    nativeview_select_skia::register(skia.table_registry_mut());
+    nativeview_date_picker_skia::register(skia.table_registry_mut());
+    skia.register_measure_hook(
+        nativeview_button::Button::slot(),
+        Arc::new(nativeview_button::ButtonMeasureHook),
+    );
+    skia.register_measure_hook(
+        nativeview_toggle::Toggle::slot(),
+        Arc::new(nativeview_toggle::ToggleMeasureHook),
+    );
+    skia.register_measure_hook(
+        nativeview_checkbox::Checkbox::slot(),
+        Arc::new(nativeview_checkbox::CheckboxMeasureHook),
+    );
+    skia.register_measure_hook(
+        nativeview_slider::Slider::slot(),
+        Arc::new(nativeview_slider::SliderMeasureHook),
+    );
+    skia.register_measure_hook(
+        nativeview_progress::Progress::slot(),
+        Arc::new(nativeview_progress::ProgressMeasureHook),
+    );
+    skia.register_measure_hook(
+        nativeview_select::Select::slot(),
+        Arc::new(nativeview_select::SelectMeasureHook),
+    );
+    skia.register_measure_hook(
+        nativeview_date_picker::DatePicker::slot(),
+        Arc::new(nativeview_date_picker::DatePickerMeasureHook),
+    );
+}
 
 /// Presses the node with `test_id` at its laid-out origin and commits the resulting frame.
 pub fn press_test_id(

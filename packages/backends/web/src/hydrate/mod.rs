@@ -210,12 +210,9 @@ pub(crate) fn pair_ssr_dom<T: SsrDomTree>(
     registry: &WebTableRegistry,
     report: &mut HydrationReport,
 ) -> HydrationPairing<T::El> {
-    let mut out = HydrationPairing {
-        adopted: Vec::new(),
-        stale: Vec::new(),
-        pass: HydrationPass::default(),
-    };
+    let mut out = HydrationPairing { adopted: Vec::new(), stale: Vec::new(), pass: HydrationPass::default() };
     let mut stack = vec![(NodeId::ROOT, root)];
+    let mut inner_probe = String::new();
     while let Some((node, el)) = stack.pop() {
         if !store.is_live(node) {
             continue;
@@ -224,11 +221,7 @@ pub(crate) fn pair_ssr_dom<T: SsrDomTree>(
         let actual = tree.tag(&el);
         if !actual.eq_ignore_ascii_case(expected) {
             report.replaced_nodes += 1;
-            report.mismatches.push(HydrationMismatch {
-                node_id: node,
-                expected_tag: expected.to_owned(),
-                actual_tag: actual,
-            });
+            report.mismatches.push(HydrationMismatch { node_id: node, expected_tag: expected.to_owned(), actual_tag: actual });
             out.stale.push(el);
             continue;
         }
@@ -239,7 +232,13 @@ pub(crate) fn pair_ssr_dom<T: SsrDomTree>(
         if registry.has_value_control_on(store, node) {
             out.pass.controls.push((node, tree.control_state(&el, expected)));
         }
-        if registry.owns_children(store, node) {
+        let void_tag = crate::html::is_void_html_tag(expected);
+        let inner_mask = registry.active_mask(store, node) & registry.ssr_inner_mask();
+        let owns_inner = !void_tag && inner_mask != 0 && registry.find_map_in_mask(inner_mask, |sys| {
+            inner_probe.clear();
+            sys.write_ssr_inner(store, node, &mut inner_probe).then_some(())
+        }).is_some();
+        if void_tag || registry.owns_children(store, node) || owns_inner {
             out.adopted.push((node, el));
             continue;
         }
@@ -254,20 +253,13 @@ pub(crate) fn pair_ssr_dom<T: SsrDomTree>(
         for &missing in &kids[paired..] {
             report.replaced_nodes += 1;
             report.mismatches.push(HydrationMismatch {
-                node_id: missing,
-                expected_tag: registry.resolve_tag(store, missing).0.to_owned(),
-                actual_tag: "<missing>".to_owned(),
+                node_id: missing, expected_tag: registry.resolve_tag(store, missing).0.to_owned(), actual_tag: "<missing>".to_owned(),
             });
         }
         let mut dom_kids = dom_kids.into_iter();
-        let pairs: Vec<(NodeId, T::El)> =
-            kids.iter().copied().zip(dom_kids.by_ref()).collect();
+        let pairs: Vec<(NodeId, T::El)> = kids.iter().copied().zip(dom_kids.by_ref()).collect();
         for extra in dom_kids {
-            report.mismatches.push(HydrationMismatch {
-                node_id: node,
-                expected_tag: String::new(),
-                actual_tag: tree.tag(&extra),
-            });
+            report.mismatches.push(HydrationMismatch { node_id: node, expected_tag: String::new(), actual_tag: tree.tag(&extra) });
             out.stale.push(extra);
         }
         stack.extend(pairs.into_iter().rev());

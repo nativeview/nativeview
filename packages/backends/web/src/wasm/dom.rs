@@ -89,6 +89,7 @@ impl WebBackend {
         self.focus_dfs_scratch.clear();
         self.last_input_modality = nativeview_tables::FocusModality::Pointer;
         self.programmatic_scroll_guard.borrow_mut().clear();
+        self.programmatic_snap_guard.borrow_mut().clear();
         self.overlay_anchors.clear();
         self.overlay_anchor_targets.clear();
         self.dropped_files.borrow_mut().clear();

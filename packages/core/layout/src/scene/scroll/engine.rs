@@ -322,6 +322,15 @@ pub trait ScrollPhysicsEngine: Send {
     /// Controls whether phased trackpad/touch releases spawn synthetic momentum (`false` on macOS
     /// by default because AppKit delivers native OS momentum via `PixelDelta`).
     fn set_synthetic_momentum(&mut self, _enabled: bool) {}
+
+    /// Drains node IDs whose scroll-snap animation or immediate snap settled since the previous
+    /// drain into `out` (deduplicated, zero steady-state allocations).
+    ///
+    /// **Mandatory drain contract:** callers (`LaidOutScene`) MUST drain `take_snapped_nodes`
+    /// after every [`Self::step`], [`Self::on_gesture_end`], and [`Self::set_reduced_motion`] so
+    /// fixed-capacity internal queues (such as `PooledScrollPhysics`) never overflow or retain
+    /// stale settlements across frames.
+    fn take_snapped_nodes(&mut self, _out: &mut Vec<NodeId>) {}
 }
 
 /// Zero-size, zero-allocation default [`ScrollPhysicsEngine`]: immediate clamped scroll offsets

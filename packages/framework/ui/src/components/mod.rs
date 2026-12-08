@@ -6,7 +6,6 @@ pub mod command_palette;
 pub(crate) mod control_chrome;
 #[cfg(feature = "virtual-list")]
 pub mod data_grid;
-#[cfg(feature = "overlays")]
 pub mod date;
 pub mod document;
 pub mod feedback;
@@ -34,11 +33,11 @@ pub use inputs::{
 pub use selection::{listbox, native_select};
 #[cfg(feature = "overlays")]
 pub use selection::{combobox, combobox_state, select, select_state};
+pub use date::native_date_picker;
 #[cfg(feature = "overlays")]
 pub use date::{
     calendar as date_picker_calendar, grid as date_picker_grid, input as date_picker_input,
-    native_date_picker, picker as date_picker, range_state as date_picker_range_state,
-    state as date_picker_state,
+    picker as date_picker, range_state as date_picker_range_state, state as date_picker_state,
 };
 #[cfg(feature = "overlays")]
 pub use overlays::{bottom_sheet, bottom_sheet_state, context_menu, dropdown, hover_card, sheet};
@@ -109,7 +108,8 @@ pub use data_grid::{
 };
 pub use actions::{
     Badge, BadgeVariant, Button, ButtonRole, ButtonSize, ButtonValue, ButtonVariant, ControlAction,
-    IconButton, NativeButton, PressAction, Pressable, PressableValue, ToggleAction,
+    IconButton, NativeButton, PressAction, PressActivationKeys, Pressable, PressableValue,
+    ToggleAction,
 };
 #[cfg(feature = "overlays")]
 pub use bottom_sheet::{
@@ -145,7 +145,6 @@ pub use form_view::{
 pub use forms::{Checkbox, CheckboxState, Input, Switch};
 pub use native_checkbox::{CheckboxValue, NativeCheckbox};
 pub use native_slider::{NativeSlider, SliderEvent, SliderValue};
-#[cfg(feature = "overlays")]
 pub use native_date_picker::{DatePickerEvent, DatePickerValue, NativeDatePicker};
 pub use native_select::{NativeSelect, SelectEvent, SelectOptionItem, SelectOptions, SelectValue};
 pub use native_switch::{NativeSwitch, ToggleValue};

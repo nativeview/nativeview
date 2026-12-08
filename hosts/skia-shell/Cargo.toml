@@ -24,6 +24,7 @@ yoga = ["dep:nativeview-layout-yoga"]
 nativeview-abi = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
+nativeview-blur-skia = { workspace = true }
 nativeview-button = { workspace = true, features = ["layout"] }
 nativeview-button-skia = { workspace = true }
 nativeview-canvas-skia = { workspace = true }
@@ -40,6 +41,7 @@ nativeview-progress-skia = { workspace = true }
 nativeview-scroll-physics = { workspace = true }
 nativeview-select = { workspace = true, features = ["layout"] }
 nativeview-select-skia = { workspace = true }
+nativeview-shader-skia = { workspace = true }
 nativeview-slider = { workspace = true, features = ["layout"] }
 nativeview-slider-skia = { workspace = true }
 nativeview-svg-skia = { workspace = true }

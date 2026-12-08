@@ -14,27 +14,81 @@ fn widget_prevent_default_guards_scroll_and_never_breaks_native_button_or_browse
     let cmd = EventFlags::MOD_META;
     let alt = EventFlags::MOD_ALT;
 
-    // 1. Native <button> must NEVER preventDefault Space or Enter (native click handles it).
-    assert!(!should_prevent_default_widget_key(
-        " ",
-        none,
-        false,
-        "BUTTON",
-        Some("button"),
-        false,
-        ArrowAxes::NONE,
-        true
-    ));
-    assert!(!should_prevent_default_widget_key(
-        "Enter",
-        none,
-        false,
-        "BUTTON",
-        Some("button"),
-        false,
-        ArrowAxes::NONE,
-        true
-    ));
+    // 1. Native <button> and <button role="switch"> must NEVER preventDefault Space or Enter
+    // (native click handles both Enter and Space).
+    for role in [None, Some("button"), Some("switch")] {
+        assert!(
+            !should_prevent_default_widget_key(
+                " ",
+                none,
+                false,
+                "BUTTON",
+                role,
+                false,
+                ArrowAxes::NONE,
+                true
+            ),
+            "Space on <button role={role:?}> must keep native click"
+        );
+        assert!(
+            !should_prevent_default_widget_key(
+                "Enter",
+                none,
+                false,
+                "BUTTON",
+                role,
+                false,
+                ArrowAxes::NONE,
+                true
+            ),
+            "Enter on <button role={role:?}> must keep native click"
+        );
+    }
+
+    // 1b. Override-role <button> triggers (`checkbox`, `radio`, `tab`, `menuitem`) prevent default
+    // on Space and Enter when listening to KeyDown so browser `<button>` click synthesis never
+    // double-fires or activates checkboxes/radios on Enter. Shift+Space stays page-up scroll.
+    for role in ["checkbox", "radio", "tab", "menuitem"] {
+        assert!(
+            should_prevent_default_widget_key(
+                " ",
+                none,
+                false,
+                "BUTTON",
+                Some(role),
+                false,
+                ArrowAxes::NONE,
+                true
+            ),
+            "Space on <button role={role}> must prevent native click double-fire"
+        );
+        assert!(
+            should_prevent_default_widget_key(
+                "Enter",
+                none,
+                false,
+                "BUTTON",
+                Some(role),
+                false,
+                ArrowAxes::NONE,
+                true
+            ),
+            "Enter on <button role={role}> must prevent native click synthesis"
+        );
+        assert!(
+            !should_prevent_default_widget_key(
+                " ",
+                EventFlags::MOD_SHIFT,
+                false,
+                "BUTTON",
+                Some(role),
+                false,
+                ArrowAxes::NONE,
+                true
+            ),
+            "Shift+Space on <button role={role}> must remain browser scroll"
+        );
+    }
 
     // 2. Non-button ARIA controls prevent Space scroll when listening to KeyDown.
     for role in [

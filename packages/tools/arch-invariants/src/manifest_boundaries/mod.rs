@@ -22,6 +22,7 @@ pub mod cmake;
 pub mod gradle;
 pub mod packs;
 pub mod parsers;
+pub mod test_settings;
 
 use std::collections::BTreeSet;
 

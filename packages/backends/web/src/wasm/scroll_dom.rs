@@ -75,7 +75,8 @@ impl WebBackend {
         if self.last_requested_scroll_seq.get(idx).is_some_and(|&(nid, _)| nid == id) {
             self.last_requested_scroll_seq[idx] = (NodeId::NULL, 0);
         }
-        self.programmatic_scroll_guard.borrow_mut().remove(&id);
+        self.programmatic_scroll_guard.borrow_mut().remove(id);
+        self.programmatic_snap_guard.borrow_mut().remove(id);
     }
 
     pub(crate) fn sync_maintain_scroll_nodes(&mut self, store: &NodeStore, changes: &ChangeSet) {
@@ -175,8 +176,13 @@ impl WebBackend {
         el.scroll_to_with_x_and_y(nx, ny);
         let after = (read_scroll_f64(el, "scrollLeft", el.scroll_left()), read_scroll_f64(el, "scrollTop", el.scroll_top()));
         if (after.0 - before.0).abs() > 1e-4 || (after.1 - before.1).abs() > 1e-4 {
-            if self.event_state.borrow().listens::<Scroll>(id, ScrollEvent::Scroll) {
-                self.programmatic_scroll_guard.borrow_mut().insert(id, (el.scroll_left(), el.scroll_top()));
+            let (lx, ly) = (el.scroll_left(), el.scroll_top());
+            let st = self.event_state.borrow();
+            if st.listens::<Scroll>(id, ScrollEvent::Scroll) {
+                self.programmatic_scroll_guard.borrow_mut().record(id, lx, ly);
+            }
+            if st.listens::<Scroll>(id, ScrollEvent::Snap) {
+                self.programmatic_snap_guard.borrow_mut().record(id, lx, ly);
             }
             return true;
         }

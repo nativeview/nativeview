@@ -246,6 +246,29 @@ final class RuntimeEvent {
           timestamp: timestamp,
         );
 
+  /// Scroll container settled onto a scroll-snap target ([x], [y] = offset; [contentWidth] / [contentHeight] = extent).
+  const RuntimeEvent.scrollSnap(
+    int nodeId,
+    double x,
+    double y,
+    double contentWidth,
+    double contentHeight, {
+    int surfaceId = 0,
+    int timestampUs = 0,
+    Key64? timestamp,
+  }) : this(
+          table: nvTableScroll,
+          event: 1, // NvScrollEvent.snap
+          surfaceId: surfaceId,
+          nodeId: nodeId,
+          x: x,
+          y: y,
+          width: contentWidth,
+          height: contentHeight,
+          timestampUs: timestampUs,
+          timestamp: timestamp,
+        );
+
   const RuntimeEvent.layout(
     int nodeId,
     double x,

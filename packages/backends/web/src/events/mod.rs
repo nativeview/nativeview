@@ -12,6 +12,8 @@ pub use keys::IME_PROCESS_KEY_CODE;
 #[cfg(any(target_arch = "wasm32", test))] pub(crate) mod capture_slots;
 #[cfg(target_arch = "wasm32")] pub(crate) mod pointer;
 pub mod replay;
+mod scroll_snap;
 mod state;
 #[cfg(target_arch = "wasm32")] pub(crate) mod wasm_helpers;
+pub use scroll_snap::{ProgrammaticScrollGuard, ScrollSnapFallbackTracker};
 pub use state::*;

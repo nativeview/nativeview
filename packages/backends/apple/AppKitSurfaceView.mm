@@ -6,6 +6,7 @@
 #import <nv/apple/text_core.h>
 
 #include <nv/generated/nv_tables.generated.h>
+#include <nv/host/scrollbar.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -25,6 +26,8 @@ using nv::apple::NodeView;
 @property (nonatomic, assign) uint8_t nvOverscrollBehaviorX;
 @property (nonatomic, assign) uint8_t nvOverscrollBehaviorY;
 @property (nonatomic, assign) float nvFadingEdgeLength;
+@property (nonatomic, assign) BOOL nvScrollPaging;
+@property (nonatomic, assign) BOOL nvWantsScrollSnap;
 @property (nonatomic, assign) uint32_t nvBackgroundRgba;
 - (void)nvSetBackgroundRgba:(uint32_t)rgba wideColor:(const std::optional<nv::host::WideColor> &)wideColor;
 - (void)nvSyncFadingEdgeMask;
@@ -173,6 +176,10 @@ using nv::apple::NodeView;
              selector:@selector(_handleScrollViewBoundsChanged:)
                  name:NSViewBoundsDidChangeNotification
                object:scroll.contentView];
+      [nc addObserver:self
+             selector:@selector(_handleScrollViewDidEndLiveScroll:)
+                 name:NSScrollViewDidEndLiveScrollNotification
+               object:scroll];
       return scroll;
     }
     case NodeKind::Container: {
@@ -240,6 +247,8 @@ using nv::apple::NodeView;
       nvScroll.nvOverscrollBehaviorX = node.overscroll_behavior_x;
       nvScroll.nvOverscrollBehaviorY = node.overscroll_behavior_y;
       nvScroll.nvFadingEdgeLength = node.scroll_fading_edge_length;
+      nvScroll.nvScrollPaging = node.scroll_paging ? YES : NO;
+      nvScroll.nvWantsScrollSnap = (node.scroll_events & NV_SCROLL_EVENT_SET_SNAP) != 0u ? YES : NO;
       [nvScroll nvSyncFadingEdgeMask];
     }
     const bool allow_x =
@@ -318,6 +327,9 @@ using nv::apple::NodeView;
     [nc removeObserver:self
                   name:NSViewBoundsDidChangeNotification
                 object:((NSScrollView *)view).contentView];
+    [nc removeObserver:self
+                  name:NSScrollViewDidEndLiveScrollNotification
+                object:view];
   }
 }
 
@@ -382,6 +394,36 @@ using nv::apple::NodeView;
                                      y:static_cast<float>(clip.bounds.origin.y)
                           contentWidth:static_cast<float>(doc.width)
                          contentHeight:static_cast<float>(doc.height)];
+}
+
+- (void)_handleScrollViewDidEndLiveScroll:(NSNotification *)note {
+  if (_updatingScrollFrame || ![note.object isKindOfClass:[NvMacScrollView class]]) return;
+  NvMacScrollView *scroll = (NvMacScrollView *)note.object;
+  if (!scroll.nvScrollPaging) return;
+  const uint32_t nodeId = scroll.nvNodeId != 0u ? scroll.nvNodeId : [self.nvHost nodeIdForNativeView:scroll];
+  if (nodeId == 0u || _disabledNodes.contains(nodeId)) return;
+  const NSSize doc = scroll.documentView != nil ? scroll.documentView.frame.size : NSZeroSize;
+  const NSRect clip = scroll.contentView.bounds;
+  const nv::host::PagingSnapTarget snap = nv::host::paging_snap_target(
+      scroll.nvScrollAxes, static_cast<float>(clip.origin.x), static_cast<float>(clip.origin.y),
+      static_cast<float>(clip.size.width), static_cast<float>(clip.size.height),
+      static_cast<float>(doc.width), static_cast<float>(doc.height));
+  if (std::abs(snap.x - static_cast<float>(clip.origin.x)) > 0.5f ||
+      std::abs(snap.y - static_cast<float>(clip.origin.y)) > 0.5f) {
+    _updatingScrollFrame = YES;
+    [scroll.contentView scrollToPoint:NSMakePoint(snap.x, snap.y)];
+    [scroll reflectScrolledClipView:scroll.contentView];
+    _updatingScrollFrame = NO;
+    [scroll nvSyncFadingEdgeMask];
+    [self.nvHost dispatchScrollOnNodeId:nodeId x:snap.x y:snap.y
+                           contentWidth:static_cast<float>(doc.width)
+                          contentHeight:static_cast<float>(doc.height)];
+  }
+  if (scroll.nvWantsScrollSnap && !_disabledNodes.contains(nodeId) && [self.nvHost nodeIdForNativeView:scroll] == nodeId) {
+    [self.nvHost dispatchScrollSnapOnNodeId:nodeId x:snap.x y:snap.y
+                               contentWidth:static_cast<float>(doc.width)
+                              contentHeight:static_cast<float>(doc.height)];
+  }
 }
 
 - (void)_handleNodeClick:(NvAppleNodePressRecognizer *)recognizer {

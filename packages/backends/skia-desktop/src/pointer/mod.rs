@@ -64,7 +64,13 @@ impl<A: DesktopApp> DesktopSession<A> {
         let r = match (pushed, raw.as_validated().get(0)) {
             (Ok(()), Some(ev)) => {
                 let (store, backend) = self.replica.store_and_backend_mut();
-                backend.resolve_pointer(store, &ev, events).unwrap_or_default()
+                let r = backend.resolve_pointer(store, &ev, events).unwrap_or_default();
+                if !backend.last_physics_snapped_nodes().is_empty() {
+                    let scene = backend.layout_tree().scene();
+                    scene.push_scroll_snap_events(store, self.surface_id, ts, scene.last_physics_snapped_nodes(), false, events);
+                    backend.clear_physics_snapped_nodes();
+                }
+                r
             }
             _ => PointerResolution::default(),
         };

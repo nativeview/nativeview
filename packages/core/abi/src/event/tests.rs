@@ -31,7 +31,7 @@ fn nv_event_and_batch_layout_contracts() {
 #[test]
 fn event_enum_and_event_set_operations_and_bitor() {
     assert_eq!(InteractionEvent::COUNT, 15);
-    assert_eq!(ScrollEvent::COUNT, 1);
+    assert_eq!(ScrollEvent::COUNT, 2);
     assert_eq!(LayoutEvent::COUNT, 1);
 
     let set = InteractionEvent::Press | InteractionEvent::KeyDown | InteractionEvent::Wheel;
@@ -51,8 +51,15 @@ fn event_enum_and_event_set_operations_and_bitor() {
     );
     // Out-of-range bits are masked out by `from_raw`.
     let clamped = EventSet::<ScrollEvent>::from_raw(u32::MAX);
-    assert_eq!(clamped.raw(), 1);
-    assert_eq!(clamped.iter().collect::<Vec<_>>(), vec![ScrollEvent::Scroll]);
+    assert_eq!(clamped.raw(), 3);
+    assert_eq!(
+        clamped.iter().collect::<Vec<_>>(),
+        vec![ScrollEvent::Scroll, ScrollEvent::Snap]
+    );
+    let snap_set = ScrollEvent::Scroll | ScrollEvent::Snap;
+    assert_eq!(snap_set.len(), 2);
+    assert!(snap_set.contains(ScrollEvent::Snap));
+    assert_eq!(ScrollEvent::from_event_id(EventId(ScrollEvent::COUNT as u32)), None);
     assert_eq!(
         InteractionEvent::from_event_id(EventId(InteractionEvent::COUNT as u32)),
         None
@@ -141,6 +148,14 @@ fn event_batch_buf_builders_inline_and_long_keys_custom_and_wire_roundtrip() {
     let e1 = view.get(1).unwrap();
     assert_eq!(e1.scroll_event(), Some(ScrollEvent::Scroll));
     assert_eq!((e1.x(), e1.y(), e1.width(), e1.height()), (1.0, 2.0, 300.0, 900.0));
+
+    let mut snap_buf = EventBatchBuf::with_capacity(1, 0);
+    snap_buf.push_scroll_snap(s, n, TimestampUs(25), 320.0, 0.0, 1280.0, 600.0);
+    let snap_ev = snap_buf.as_validated().get(0).unwrap();
+    assert_eq!(snap_ev.table(), NV_TABLE_SCROLL);
+    assert_eq!(snap_ev.scroll_event(), Some(ScrollEvent::Snap));
+    assert_eq!((snap_ev.x(), snap_ev.y(), snap_ev.width(), snap_ev.height()), (320.0, 0.0, 1280.0, 600.0));
+    assert_eq!(EventBatchBuf::decode_wire(&snap_buf.to_wire_bytes()).unwrap(), snap_buf);
 
     let e2 = view.get(2).unwrap();
     assert_eq!(e2.table(), TEST_TEXT_TABLE);

@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use nativeview_abi::{ColorRgba, EventBatchBuf, FrameId, NodeId, SurfaceId, SurfaceToken};
+use nativeview_abi::{ColorRgba, EventBatchBuf, FrameId, NodeId, SurfaceId, SurfaceToken, TimestampUs};
 use nativeview_backend_skia::gpu::{FrameTelemetry, MemoryPressureLevel};
 use nativeview_backend_skia::{GpuSurface, PixelBuffer, SkiaBackend};
 use nativeview_engine::{StoreBackend, StoreWireReplica, Viewport};
@@ -113,8 +113,10 @@ pub struct DesktopSession<A: DesktopApp> {
     pub(crate) monotonic_origin: Instant,
     pub(crate) tick_wake_bridge: Arc<nativeview_engine::WakeBridge>,
     pub(crate) tick_hooks: nativeview_engine::FrameTickRegistry,
-    /// Reusable event batch scratch buffer for zero-alloc keydown & focus-recovery dispatch.
+    /// Reusable event batch scratch buffer for zero-alloc keydown, scroll, & focus dispatch.
     pub(crate) event_batch_scratch: EventBatchBuf,
+    /// Reusable deduplicated node list across coalesced wheel/scroll input steps.
+    pub(crate) scroll_changed_scratch: Vec<NodeId>,
     /// The one raw pointer sample fed to the core pointer stage (`crate::pointer`).
     pub(crate) raw_pointer_scratch: EventBatchBuf,
     /// Reusable batch of a routed close request (`crate::app_dispatch`).
@@ -275,6 +277,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             tick_wake_bridge,
             tick_hooks,
             event_batch_scratch: EventBatchBuf::with_capacity(4, 64),
+            scroll_changed_scratch: Vec::with_capacity(4),
             raw_pointer_scratch: EventBatchBuf::with_capacity(1, 32),
             close_request_batch: Self::new_close_request_batch(),
             key_interceptors: Self::shell_key_interceptors(),
@@ -328,9 +331,42 @@ impl<A: DesktopApp> DesktopSession<A> {
         }
     }
 
+    /// Drains any pending settled scroll-snap nodes into `event_batch_scratch` and dispatches
+    /// them to the app with zero steady-state allocations.
+    pub(crate) fn dispatch_pending_scroll_snaps(&mut self) -> bool {
+        if self.replica.backend().last_physics_snapped_nodes().is_empty() {
+            return false;
+        }
+        let mut batch = std::mem::take(&mut self.event_batch_scratch);
+        batch.clear();
+        let ts = TimestampUs(now_us());
+        {
+            let (store, backend) = self.replica.store_and_backend_mut();
+            let scene = backend.layout_tree().scene();
+            scene.push_scroll_snap_events(
+                store,
+                self.surface_id,
+                ts,
+                scene.last_physics_snapped_nodes(),
+                false,
+                &mut batch,
+            );
+            backend.clear_physics_snapped_nodes();
+        }
+        let handled = if !batch.is_empty() {
+            self.dispatch_app_events(batch.as_validated())
+        } else {
+            false
+        };
+        self.event_batch_scratch = batch;
+        handled
+    }
+
     /// Dispatches a direct typed [`DesktopHostEvent`] into the mounted app.
     pub fn dispatch_host_event(&mut self, event: &DesktopHostEvent) -> bool {
         let mut scale_invalidated = false;
+        let mut snap_handled = false;
+        let mut reduced_snapped_visual = false;
         if let DesktopHostEvent::DirectEvent {
             reduce_animations,
             font_scale_x1000,
@@ -340,6 +376,10 @@ impl<A: DesktopApp> DesktopSession<A> {
             if let Some(rm) = reduce_animations {
                 let (store, backend) = self.replica.store_and_backend_mut();
                 backend.set_reduce_animations(store, *rm);
+                if !backend.last_physics_snapped_nodes().is_empty() {
+                    reduced_snapped_visual = true;
+                    snap_handled = self.dispatch_pending_scroll_snaps();
+                }
             }
             if let Some(fs) = font_scale_x1000 {
                 if self.last_font_scale_x1000.is_some_and(|prev| prev != *fs) {
@@ -354,7 +394,12 @@ impl<A: DesktopApp> DesktopSession<A> {
         if scale_invalidated && !app_handled {
             let _ = self.replica.commit_changes(&ChangeSet::default());
         }
-        app_handled || scale_invalidated
+        if snap_handled {
+            let _ = self.render_and_rasterize();
+        } else if reduced_snapped_visual {
+            self.pixel_buffer_dirty = true;
+        }
+        app_handled || snap_handled || reduced_snapped_visual || scale_invalidated
     }
 
     /// Dispatches a canonical `NvHostEventBatch` (`NVHB` v1) drained from `CompletionSink`.

@@ -1,5 +1,6 @@
 // `nv.text_input` GTK4 `NativeViewComponent` plugin (`GtkEntry` / `GtkTextView`).
 #include <nv/text_input/gtk/component.hpp>
+#include "Spans.hpp"
 
 #include <nv/text_input/controlled.hpp>
 #include <nv/text_input/nv_text_input_tables.generated.h>
@@ -99,8 +100,11 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
     uint32_t id = 0u;
     GtkWidget* widget = nullptr;
     bool multiline = false;
+    bool secure = false;
     bool disabled = false;
     bool read_only = false;
+    uint32_t spans_res = 0u;
+    AppliedGtkSpans spans;
     gulong changed_handler = 0u;
     gulong activate_handler = 0u;
     gulong realize_handler = 0u;
@@ -131,6 +135,14 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
     }
     const GtkAccessibleRole role = resolve_role(scene, tables, index, is_search);
     return static_cast<uint16_t>(base | (static_cast<uint16_t>(role) << 8u));
+  }
+
+  void prepare_batch(const host::SceneReader& scene, const host::SceneTables&, const host::TableReader& table,
+                     std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
+                     std::span<const uint32_t> resource_dirty_owners, host::ResourceBinder& binder,
+                     host::ResourceLookup resources, bool full) override {
+    spans_cache_.prepare_batch(scene, table, dirty_owners, detached_owners, resource_dirty_owners, binder, resources,
+                               full);
   }
 
   void mount_batch(GtkNativeSyncContext& ctx, const host::SceneReader& scene, const host::SceneTables& tables,
@@ -187,6 +199,8 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
       }
       f.disabled = disabled;
       f.read_only = snap.read_only;
+      f.secure = snap.effective_secure();
+      f.spans_res = snap.spans_res;
 
       if (!f.multiline) {
         GtkEntry* e = GTK_ENTRY(f.widget);
@@ -235,6 +249,7 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
           const auto write = f.text.host_write();
           write_widget_text(f.widget, f.multiline, snap.value);
         }
+        sync_field_spans(f);
       }
     }
   }
@@ -269,8 +284,13 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
     const auto alive = ctx.host->alive_token();
     (void)ctx.host->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id,
                                               NV_TEXT_INPUT_EVENT_COMPOSITION_END, {});
-    if (!flush_edit || !alive->load(std::memory_order_acquire)) return;
-    if (Field* cur = find_by_id(id)) edit_text(*cur);
+    if (!alive->load(std::memory_order_acquire)) return;
+    if (Field* cur = find_by_id(id)) {
+      if (flush_edit) edit_text(*cur);
+      if (alive->load(std::memory_order_acquire)) {
+        if (Field* cur2 = find_by_id(id)) sync_field_spans(*cur2);
+      }
+    }
   }
 
   [[nodiscard]] bool captures_text_keys(GtkWidget* const& widget) const noexcept override { return widget != nullptr; }
@@ -288,8 +308,12 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
 
   void clear() noexcept override {
     for (auto& [id, f] : fields_) {
-      if (f) disconnect_signals(*f);
+      if (f) {
+        clear_gtk_spans(f->widget, f->multiline, f->spans);
+        disconnect_signals(*f);
+      }
     }
+    spans_cache_.clear();
     by_widget_.clear();
     fields_.clear();
   }
@@ -336,13 +360,22 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
   }
 
   void teardown_field(uint32_t id) {
+    spans_cache_.erase(id);
     const auto it = fields_.find(id);
     if (it == fields_.end()) return;
     if (it->second) {
+      clear_gtk_spans(it->second->widget, it->second->multiline, it->second->spans);
       by_widget_.erase(it->second->widget);
       disconnect_signals(*it->second);
     }
     fields_.erase(it);
+  }
+
+  void sync_field_spans(Field& f) {
+    if (f.spans_res == 0u && !f.spans.active) return;
+    const std::string displayed = read_widget_text(f.widget, f.multiline);
+    apply_gtk_spans(f.widget, f.multiline, f.secure, f.composing || f.preedit_ended_awaiting_commit, f.spans_res,
+                    spans_cache_.find(f.id), displayed, f.spans);
   }
 
   void attach_im_context(Field& f) {
@@ -394,8 +427,13 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
     if (host == nullptr) return;
     const auto alive = host->alive_token();
     (void)host->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id, NV_TEXT_INPUT_EVENT_COMPOSITION_END, {});
-    if (!flush_edit || !alive->load(std::memory_order_acquire)) return;
-    if (Field* cur = find_by_id(id)) edit_text(*cur);
+    if (!alive->load(std::memory_order_acquire)) return;
+    if (Field* cur = find_by_id(id)) {
+      if (flush_edit) edit_text(*cur);
+      if (alive->load(std::memory_order_acquire)) {
+        if (Field* cur2 = find_by_id(id)) sync_field_spans(*cur2);
+      }
+    }
   }
 
   void handle_changed(Field& f) {
@@ -514,8 +552,13 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
     const std::string committed = text != nullptr ? text : "";
     (void)host->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id,
                                           NV_TEXT_INPUT_EVENT_COMPOSITION_END, committed);
-    if (!flush_edit || !alive->load(std::memory_order_acquire)) return;
-    if (Field* cur = find_by_id(id)) edit_text(*cur);
+    if (!alive->load(std::memory_order_acquire)) return;
+    if (Field* cur = find_by_id(id)) {
+      if (flush_edit) edit_text(*cur);
+      if (alive->load(std::memory_order_acquire)) {
+        if (Field* cur2 = find_by_id(id)) sync_field_spans(*cur2);
+      }
+    }
   }
 
   static void on_entry_changed(GtkEditable*, gpointer data) {
@@ -552,6 +595,7 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
   }
 
   std::shared_ptr<std::atomic<bool>> comp_alive_ = std::make_shared<std::atomic<bool>>(true);
+  nv::text_input::TextInputSpansCache spans_cache_;
   std::unordered_map<uint32_t, std::unique_ptr<Field>> fields_;
   std::unordered_map<GtkWidget*, Field*> by_widget_;
 };

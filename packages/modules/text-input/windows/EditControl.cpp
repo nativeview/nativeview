@@ -12,6 +12,7 @@
 
 #include <commctrl.h>
 #include <imm.h>
+#include <richedit.h>
 
 #include <algorithm>
 #include <cmath>
@@ -85,7 +86,7 @@ std::string read_control_text_win32(HWND control) {
   const int len = ::GetWindowTextLengthW(control);
   std::wstring w(static_cast<size_t>(std::max(0, len)) + 1u, L'\0');
   w.resize(static_cast<size_t>(std::max(0, ::GetWindowTextW(control, w.data(), len + 1))));
-  std::erase_if(w, [](wchar_t c) { return c == L'\r'; });
+  normalize_win32_newlines_to_lf(w);
   return host::wstring_to_utf8_or_empty(w);
 }
 
@@ -105,6 +106,7 @@ bool WinTextInputComponent::is_composing(const WinNativeViewHandle& handle) cons
 void WinTextInputComponent::clear() noexcept {
   const Busy busy(busy_);
   for (auto& [id, f] : fields_) destroy_hwnd(f);
+  spans_cache_.clear();
   by_hwnd_.clear();
   fields_.clear();
 }
@@ -136,16 +138,20 @@ void WinTextInputComponent::sync_native_children(WinNativeSyncContext& ctx, NvWi
     if (v == nullptr) continue;
     const bool multiline = f.snap.effective_multiline();
     const bool secure = f.snap.effective_secure();
-    if (f.hwnd != nullptr && (f.multiline != multiline || f.secure != secure)) {
+    const bool wants_rich = !secure && f.snap.spans_res != 0u && ensure_richedit_loaded();
+    bool restore_focus = false;
+    if (f.hwnd != nullptr && (f.multiline != multiline || f.secure != secure || (!f.is_rich && wants_rich))) {
+      restore_focus = (::GetFocus() == f.hwnd);
       destroy_hwnd(f);
       tree.set_native_view_handle(id, WinNativeViewHandle{nullptr});
     }
     const auto frame = tree.frame_of(id);
     if (!frame) continue;
-    if (f.hwnd == nullptr) create_hwnd(id, f, multiline, secure);
+    if (f.hwnd == nullptr) create_hwnd(id, f, multiline, secure, wants_rich);
     if (f.hwnd != nullptr) {
       tree.set_native_view_handle(id, WinNativeViewHandle{f.hwnd});
-      update_hwnd(f, *v, *frame, safe_scale);
+      update_hwnd(id, f, *v, *frame, safe_scale);
+      if (restore_focus) ::SetFocus(f.hwnd);
     }
   }
 }
@@ -209,12 +215,13 @@ bool WinTextInputComponent::handle_a11y_action(WinNativeSyncContext& ctx, uint32
           multiline ? std::string(action.text) : nv::text_input::sanitize_single_line(action.text);
       const std::wstring wcur = host::utf8_to_wstring_lossy(s.value);
       size_t lo = wcur.size(), hi = wcur.size();
+      const bool crlf = multiline && !it->second.is_rich;
       if (HWND edit = it->second.hwnd; edit != nullptr && ::IsWindow(edit)) {
         DWORD s0 = 0u, s1 = 0u;
         ::SendMessageW(edit, EM_GETSEL, reinterpret_cast<WPARAM>(&s0), reinterpret_cast<LPARAM>(&s1));
         const size_t raw_lo = std::min(s0, s1), raw_hi = std::max(s0, s1);
-        lo = std::min(multiline ? nv::text_input::lf_utf16_offset_from_crlf(s.value, raw_lo) : raw_lo, wcur.size());
-        hi = std::min(multiline ? nv::text_input::lf_utf16_offset_from_crlf(s.value, raw_hi) : raw_hi, wcur.size());
+        lo = std::min(crlf ? nv::text_input::lf_utf16_offset_from_crlf(s.value, raw_lo) : raw_lo, wcur.size());
+        hi = std::min(crlf ? nv::text_input::lf_utf16_offset_from_crlf(s.value, raw_hi) : raw_hi, wcur.size());
       }
       std::wstring wnext;
       wnext.append(wcur.data(), lo);
@@ -232,10 +239,11 @@ bool WinTextInputComponent::handle_a11y_action(WinNativeSyncContext& ctx, uint32
       return true;
     }
     case WinA11yActionKind::SetTextSelection: {
+      const bool crlf = multiline && !it->second.is_rich;
       const size_t a16_lf = nv::text_input::utf16_offset_for_char_index(s.value, action.anchor_char);
       const size_t f16_lf = nv::text_input::utf16_offset_for_char_index(s.value, action.focus_char);
-      const size_t a16 = multiline ? nv::text_input::crlf_utf16_offset_from_lf(s.value, a16_lf) : a16_lf;
-      const size_t f16 = multiline ? nv::text_input::crlf_utf16_offset_from_lf(s.value, f16_lf) : f16_lf;
+      const size_t a16 = crlf ? nv::text_input::crlf_utf16_offset_from_lf(s.value, a16_lf) : a16_lf;
+      const size_t f16 = crlf ? nv::text_input::crlf_utf16_offset_from_lf(s.value, f16_lf) : f16_lf;
       if (ctx.on_focus != nullptr) {
         if (!ctx.on_focus(ctx.window_user, node_id) || !comp_alive->load(std::memory_order_acquire) ||
             !host_alive->load(std::memory_order_acquire) || host_ == nullptr) {
@@ -268,8 +276,11 @@ void WinTextInputComponent::destroy_hwnd(Field& f) noexcept {
     f.background = nullptr;
   }
   f.font_key = FontKey{};
+  f.resolved_family.clear();
   f.placeholder.clear();
+  f.spans.clear();
   f.props_synced = false;
+  f.is_rich = false;
   f.placement.reset();
 }
 
@@ -278,28 +289,40 @@ uint32_t WinTextInputComponent::node_of(HWND control) const noexcept {
   return it != by_hwnd_.end() ? it->second : 0u;
 }
 
-void WinTextInputComponent::create_hwnd(uint32_t node_id, Field& f, bool multiline, bool secure) {
+void WinTextInputComponent::create_hwnd(uint32_t node_id, Field& f, bool multiline, bool secure, bool wants_rich) {
   const DWORD style = WS_CHILD | WS_TABSTOP | WS_CLIPSIBLINGS |
                       (multiline ? ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL : ES_AUTOHSCROLL) |
                       (secure && !multiline ? ES_PASSWORD : 0);
-  f.hwnd = ::CreateWindowExW(0, L"EDIT", L"", style, 0, 0, 0, 0, parent_,
+  const wchar_t* cls = wants_rich ? L"RICHEDIT50W" : L"EDIT";
+  f.hwnd = ::CreateWindowExW(0, cls, L"", style, 0, 0, 0, 0, parent_,
                              reinterpret_cast<HMENU>(static_cast<UINT_PTR>(next_control_id_++)),
                              ::GetModuleHandleW(nullptr), nullptr);
+  if (f.hwnd == nullptr && wants_rich) {
+    wants_rich = false;
+    f.hwnd = ::CreateWindowExW(0, L"EDIT", L"", style, 0, 0, 0, 0, parent_,
+                               reinterpret_cast<HMENU>(static_cast<UINT_PTR>(next_control_id_++)),
+                               ::GetModuleHandleW(nullptr), nullptr);
+  }
   if (f.hwnd == nullptr) return;
   f.multiline = multiline;
   f.secure = secure;
+  f.is_rich = wants_rich;
+  if (f.is_rich) configure_richedit_hwnd(f.hwnd, ::GetSysColor(COLOR_WINDOW));
   by_hwnd_[f.hwnd] = node_id;
   ::SetWindowSubclass(f.hwnd, &WinTextInputComponent::control_proc, node_id, reinterpret_cast<DWORD_PTR>(this));
 }
 
-void WinTextInputComponent::update_hwnd(Field& f, const WinNodeVisual& v, const PaintFrame& frame, float scale) {
+void WinTextInputComponent::update_hwnd(uint32_t node_id, Field& f, const WinNodeVisual& v, const PaintFrame& frame,
+                                        float scale) {
+  bool text_written = false;
   if (!f.composing &&
       f.control.app_published_with_gen_lazy(f.snap.value, f.snap.value_gen,
                                             [hwnd = f.hwnd] { return read_control_text_win32(hwnd); })) {
     const auto write = f.control.host_write();
     ::SetWindowTextW(f.hwnd, to_control_text(f.snap.value).c_str());
+    text_written = true;
   }
-  if (f.placeholder != f.snap.placeholder) {
+  if (!f.is_rich && f.placeholder != f.snap.placeholder) {
     f.placeholder = f.snap.placeholder;
     const std::wstring cue = host::utf8_to_wstring_lossy(f.placeholder);
     ::SendMessageW(f.hwnd, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(cue.c_str()));
@@ -308,7 +331,8 @@ void WinTextInputComponent::update_hwnd(Field& f, const WinNodeVisual& v, const 
   const uint32_t limit = f.snap.max_length == 0u ? kEditMax : std::min(f.snap.max_length, kEditMax);
   const bool enabled = !v.interaction.disabled;
   if (!f.props_synced || f.limit_sent != limit) {
-    ::SendMessageW(f.hwnd, EM_SETLIMITTEXT, static_cast<WPARAM>(limit), 0);
+    if (f.is_rich) ::SendMessageW(f.hwnd, EM_EXLIMITTEXT, 0, static_cast<LPARAM>(limit));
+    else ::SendMessageW(f.hwnd, EM_SETLIMITTEXT, static_cast<WPARAM>(limit), 0);
     f.limit_sent = limit;
   }
   if (!f.props_synced || f.read_only_sent != f.snap.read_only) {
@@ -340,6 +364,7 @@ void WinTextInputComponent::update_hwnd(Field& f, const WinNodeVisual& v, const 
       ::SendMessageW(f.hwnd, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
       if (f.font != nullptr) ::DeleteObject(f.font);
       f.font = font;
+      f.resolved_family = family;
       f.font_key = FontKey{t.font_family, height, t.font_weight, t.font_style, t.text_decoration, true};
       restyled = true;
     }
@@ -351,13 +376,35 @@ void WinTextInputComponent::update_hwnd(Field& f, const WinNodeVisual& v, const 
     f.background = ::CreateSolidBrush(bg);
     f.background_color = bg;
     f.text_color = fg;
+    if (f.is_rich) ::SendMessageW(f.hwnd, EM_SETBKGNDCOLOR, 0, static_cast<LPARAM>(bg));
     restyled = true;
   }
-  if (restyled) ::InvalidateRect(f.hwnd, nullptr, TRUE);
+  if (f.is_rich && !f.composing && (f.snap.spans_res != 0u || f.spans.active || text_written || restyled)) {
+    sync_field_spans(node_id, f, text_written || restyled);
+  } else if (restyled) {
+    ::InvalidateRect(f.hwnd, nullptr, TRUE);
+  }
   const Rect& r = frame.rect;
   const Rect shown = frame.clipped ? r.intersect(frame.clip) : r;
   nv::win_child::place_hwnd(f.hwnd, f.placement, r.x, r.y, r.right(), r.bottom(), shown.x, shown.y, shown.right(),
                             shown.bottom(), shown.empty(), shown == r, frame.visible && frame.opacity > 0.0f, scale);
+}
+
+void WinTextInputComponent::sync_field_spans(uint32_t node_id, Field& f, bool force_apply) {
+  if (!f.is_rich || f.hwnd == nullptr || f.composing) return;
+  if (!force_apply && f.snap.spans_res == 0u && !f.spans.active) return;
+  const std::string displayed = read_control_text_win32(f.hwnd);
+  const bool use_raw_crlf = nv::text_input::equals_crlf_normalized(f.snap.value, displayed);
+  const std::string_view source = use_raw_crlf ? std::string_view(f.snap.value) : std::string_view(displayed);
+  const bool spans_changed =
+      sync_win_spans(f.secure, f.snap.spans_res, spans_cache_.find(node_id), source, f.spans, use_raw_crlf);
+  if (spans_changed || force_apply) {
+    const auto write = f.control.host_write();
+    const uint16_t weight = f.font_key.valid ? f.font_key.weight : 400u;
+    const uint8_t style = f.font_key.valid ? f.font_key.style : NV_FONT_STYLE_NORMAL;
+    const uint8_t decor = f.font_key.valid ? f.font_key.decoration : 0u;
+    apply_richedit_spans(f.hwnd, f.text_color, f.resolved_family, weight, style, decor, f.spans.ranges);
+  }
 }
 
 void WinTextInputComponent::flush_controlled_change(uint32_t id, HWND control) {
@@ -406,10 +453,12 @@ bool WinTextInputComponent::on_command(WPARAM wparam, LPARAM lparam) {
       flush_controlled_change(id, control);
       return true;
     case EN_SETFOCUS: (void)host_->dispatch_focus(id, true); return true;
-    case EN_KILLFOCUS:
+    case EN_KILLFOCUS: {
+      bool ended_compose = false;
       if (f.composing) {
         f.composing = false;
         f.pending_change_after_compose = false;
+        ended_compose = true;
         (void)host_->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id,
                                                NV_TEXT_INPUT_EVENT_COMPOSITION_END, {});
         if (!comp_alive->load(std::memory_order_acquire) || !host_alive->load(std::memory_order_acquire) ||
@@ -417,8 +466,12 @@ bool WinTextInputComponent::on_command(WPARAM wparam, LPARAM lparam) {
           return true;
         }
       }
+      if (ended_compose) {
+        if (const auto cur = fields_.find(id); cur != fields_.end()) sync_field_spans(id, cur->second);
+      }
       (void)host_->dispatch_focus(id, false);
       return true;
+    }
     default: return false;
   }
 }
@@ -479,6 +532,11 @@ LRESULT CALLBACK WinTextInputComponent::control_proc(HWND hwnd, UINT msg, WPARAM
               if (!node_alive()) return res;
             }
             if (pending || !committed.empty()) self->flush_controlled_change(id, hwnd);
+            if (node_alive()) {
+              if (const auto cur2 = self->fields_.find(id); cur2 != self->fields_.end()) {
+                self->sync_field_spans(id, cur2->second);
+              }
+            }
           }
           return res;
         }
@@ -493,6 +551,11 @@ LRESULT CALLBACK WinTextInputComponent::control_proc(HWND hwnd, UINT msg, WPARAM
         (void)self->host_->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id,
                                                      NV_TEXT_INPUT_EVENT_COMPOSITION_END, {});
         if (node_alive() && pending) self->flush_controlled_change(id, hwnd);
+        if (node_alive()) {
+          if (const auto cur2 = self->fields_.find(id); cur2 != self->fields_.end()) {
+            self->sync_field_spans(id, cur2->second);
+          }
+        }
       }
       return res;
     }

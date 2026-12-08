@@ -48,6 +48,7 @@ static_assert(NV_TABLE_SCROLL_EVENTS_WORD == 0u && NV_TABLE_LAYOUT_EVENTS_WORD =
 static_assert(NV_INTERACTION_EVENT_SET_PRESS == (1u << NV_INTERACTION_EVENT_PRESS));
 static_assert(NV_INTERACTION_EVENT_SET_WHEEL == (1u << NV_INTERACTION_EVENT_WHEEL));
 static_assert(NV_SCROLL_EVENT_SET_SCROLL == (1u << NV_SCROLL_EVENT_SCROLL));
+static_assert(NV_SCROLL_EVENT_SET_SNAP == (1u << NV_SCROLL_EVENT_SNAP));
 static_assert(NV_LAYOUT_EVENT_SET_LAYOUT == (1u << NV_LAYOUT_EVENT_LAYOUT));
 
 void test_scene_over_generated_runtime_view() {

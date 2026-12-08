@@ -130,12 +130,16 @@ fn for_lists_update_keyed_items_reactively_across_all_five_components() {
     assert_eq!(h.text_of("rg-r1"), "Radio New");
     assert_eq!(h.raw_str(h.find("rg-r1"), "accessibilityLabel"), Some("Radio New"));
     assert_eq!(h.raw_bool(h.find("rg-r1"), "disabled"), Some(true));
-    h.press("rg-r1");
+    let mut dis_radio = EventBatchBuf::new();
+    h.push_press(&mut dis_radio, "rg-r1");
+    assert!(!h.dispatch_events(dis_radio.as_validated()));
     assert_eq!(h.text_of("radio-log"), "", "disabled radio must not select");
 
     assert_eq!(h.text_of("dd-item-m1"), "Menu New");
     assert_eq!(h.raw_bool(h.find("dd-item-m1"), "disabled"), Some(true));
-    h.press("dd-item-m1");
+    let mut dis_menu = EventBatchBuf::new();
+    h.push_press(&mut dis_menu, "dd-item-m1");
+    assert!(!h.dispatch_events(dis_menu.as_validated()));
     assert_eq!(h.text_of("menu-log"), "", "disabled menu item must not select");
 
     assert_eq!(h.text_of("sel-option-s1"), "Select New");

@@ -1,9 +1,10 @@
 //! Zero-allocation 4-stage input dispatch funnel on [`RuntimeInner`].
 
-use nativeview_abi::{EventBatchBuf, InteractionEvent, NodeId, SurfaceId, ValidatedEvents};
+use nativeview_abi::{EventBatchBuf, InteractionEvent, NodeId, ScrollEvent, SurfaceId, ValidatedEvents};
 use nativeview_engine::ext::input::{DefaultAction, Disposition};
 use nativeview_layout::{CloseRequestAction, DynLayoutEngine, LaidOutScene};
 use nativeview_store::NodeStore;
+use nativeview_tables::tables::Scroll;
 
 use super::{
     merge_disposition, sync_incoming_focus_event, InputDispatchOutcome, RuntimeInputCtx,
@@ -103,10 +104,9 @@ impl RuntimeInner {
         let mut took_filter_scratch = false;
         let mut filter_scratch = EventBatchBuf::new();
         if !self.state.input_interceptors.is_empty() {
-            let mask = self.state.input_interceptors.kinds_mask();
             let any_match = events
                 .iter()
-                .any(|ev| ev.interaction().is_some_and(|k| mask.contains(k)));
+                .any(|ev| self.state.input_interceptors.matches(&ev));
             if any_match {
                 filter_scratch = std::mem::take(&mut self.state.input_filter_scratch);
                 took_filter_scratch = true;
@@ -119,8 +119,7 @@ impl RuntimeInner {
                     &mut state.input_synthetic_scratch,
                 );
                 for (idx, ev) in events.iter().enumerate() {
-                    let matched = ev.interaction().is_some_and(|k| mask.contains(k));
-                    if matched {
+                    if state.input_interceptors.matches(&ev) {
                         let d = state
                             .input_interceptors
                             .run(&ev, |hook| hook.intercept(&ev, &mut cx));
@@ -137,6 +136,23 @@ impl RuntimeInner {
                             }
                             continue;
                         }
+                    }
+                    // Suppress interceptor-only `ScrollEvent::Snap` events before Stage 3 app
+                    // dispatch when the target node does not subscribe to `ScrollEvent::Snap`.
+                    if ev.scroll_event() == Some(ScrollEvent::Snap)
+                        && !cx
+                            .store()
+                            .try_row::<Scroll>(ev.node())
+                            .is_some_and(|s| s.listeners().contains(ScrollEvent::Snap))
+                    {
+                        if !filtered {
+                            filter_scratch.clear();
+                            for prev in events.iter().take(idx) {
+                                filter_scratch.push_validated(prev);
+                            }
+                            filtered = true;
+                        }
+                        continue;
                     }
                     cx.sync_incoming_focus(&ev);
                     if filtered {
@@ -329,6 +345,7 @@ impl RuntimeInner {
         close_done: &mut bool,
     ) -> (bool, bool, Disposition, bool) {
         let da_mask = self.state.default_actions.kinds_mask();
+        let da_scroll_mask = self.state.default_actions.scroll_kinds_mask();
         let mut dirty = false;
         let mut scene_dirty = false;
         let mut disposition = Disposition::PassThrough;
@@ -343,6 +360,7 @@ impl RuntimeInner {
                     ev.is_close_request_key_down()
                         || ev.is_context_menu_key_down()
                         || ev.interaction().is_some_and(|k| da_mask.contains(k))
+                        || ev.scroll_event().is_some_and(|k| da_scroll_mask.contains(k))
                 })
                 .map_or(rest.len(), |i| i + 1);
             let (part, tail) = rest.split_at(end);
@@ -360,8 +378,10 @@ impl RuntimeInner {
             let is_close_key = boundary_ev.is_some_and(|ev| ev.is_close_request_key_down());
             let is_key_down =
                 boundary_ev.is_some_and(|ev| ev.interaction() == Some(InteractionEvent::KeyDown));
-            let matches_da =
-                boundary_ev.is_some_and(|ev| ev.interaction().is_some_and(|k| da_mask.contains(k)));
+            let matches_da = boundary_ev.is_some_and(|ev| {
+                ev.interaction().is_some_and(|k| da_mask.contains(k))
+                    || ev.scroll_event().is_some_and(|k| da_scroll_mask.contains(k))
+            });
 
             if part_dirty
                 && !unconsumed_key

@@ -3,6 +3,7 @@
 mod common;
 mod dogfood;
 mod host;
+mod native_controls;
 #[cfg(not(target_arch = "wasm32"))]
 mod parity_yoga;
 mod showcase;

@@ -13,7 +13,7 @@ use nativeview_abi::{
     DragPayload, EventBatchBuf, EventEnum, EventId, EventSet, LayoutEvent, ValidatedEvent,
 };
 use nativeview_engine::ext::input::{
-    InputChain, InputHookId, InputInterceptor, InputKinds, InputPriority,
+    InputChain, InputHookId, InputInterceptor, InputKinds, InputPriority, ScrollKinds,
 };
 use nativeview_engine::tracker::PointerCaptureRequests;
 use nativeview_reactive::ScopeId;
@@ -63,6 +63,23 @@ fn sync_typed_listeners<T: HasEvents>(tx: &mut Transaction<'_>, node: NodeId, ma
     }
 }
 
+fn sync_typed_listeners_if_attached<T: HasEvents>(
+    tx: &mut Transaction<'_>,
+    node: NodeId,
+    mask: u32,
+) {
+    if tx.store().is_live(node) && tx.store().has::<T>(node) {
+        tx.set(node, T::LISTENERS, EventSet::<T::Event>::from_raw(mask));
+    }
+}
+
+pub(crate) struct PassiveSubscription {
+    pub(crate) token: ListenerToken,
+    pub(crate) table: TableKey,
+    pub(crate) event: EventId,
+    pub(crate) sync_fn: SyncListenersFn,
+}
+
 pub(crate) struct RegisteredListener {
     pub(crate) token: ListenerToken,
     pub(crate) scope: ScopeId,
@@ -85,12 +102,13 @@ pub(crate) struct CustomListenerBucket {
 pub(crate) struct NodeListeners {
     pub(crate) buckets: SmallVec<[ListenerBucket; 2]>,
     pub(crate) custom: SmallVec<[CustomListenerBucket; 1]>,
+    pub(crate) passive: SmallVec<[PassiveSubscription; 1]>,
 }
 
 impl NodeListeners {
     #[inline]
     pub(crate) fn is_empty(&self) -> bool {
-        self.buckets.is_empty() && self.custom.is_empty()
+        self.buckets.is_empty() && self.custom.is_empty() && self.passive.is_empty()
     }
 
     pub(crate) fn table_mask_and_sync(&self, table: TableKey) -> (u32, Option<SyncListenersFn>) {
@@ -103,6 +121,16 @@ impl NodeListeners {
                 }
                 if sync_fn.is_none() {
                     sync_fn = b.sync_fn;
+                }
+            }
+        }
+        for p in &self.passive {
+            if p.table == table {
+                if p.event.raw() < 32 {
+                    mask |= 1u32 << p.event.raw();
+                }
+                if sync_fn.is_none() {
+                    sync_fn = Some(p.sync_fn);
                 }
             }
         }
@@ -148,6 +176,19 @@ impl EventRegistry {
         self.interceptors.push_with_priority(kinds, priority, interceptor)
     }
 
+    /// Registers a pre-dispatch [`ViewInputInterceptor`] (X1) for both interaction `kinds` and
+    /// `scroll_kinds` at `priority`.
+    pub fn add_input_interceptor_with_scroll_kinds(
+        &mut self,
+        kinds: InputKinds,
+        scroll_kinds: ScrollKinds,
+        priority: InputPriority,
+        interceptor: Box<ViewInputInterceptor>,
+    ) -> InputHookId {
+        self.interceptors
+            .push_with_scroll_kinds(kinds, scroll_kinds, priority, interceptor)
+    }
+
     /// Registers a keyed pre-dispatch [`ViewInputInterceptor`] once per [`EventRegistry`].
     /// Subsequent calls with the same `key` are O(1) no-ops without invoking `make`.
     pub fn ensure_input_interceptor(
@@ -157,11 +198,25 @@ impl EventRegistry {
         priority: InputPriority,
         make: impl FnOnce() -> Box<ViewInputInterceptor>,
     ) -> bool {
+        self.ensure_input_interceptor_with_scroll_kinds(key, kinds, ScrollKinds::EMPTY, priority, make)
+    }
+
+    /// Registers a keyed pre-dispatch [`ViewInputInterceptor`] once per [`EventRegistry`]
+    /// watching both interaction `kinds` and `scroll_kinds`.
+    pub fn ensure_input_interceptor_with_scroll_kinds(
+        &mut self,
+        key: u64,
+        kinds: InputKinds,
+        scroll_kinds: ScrollKinds,
+        priority: InputPriority,
+        make: impl FnOnce() -> Box<ViewInputInterceptor>,
+    ) -> bool {
         if self.interceptor_keys.contains(&key) {
             return false;
         }
         self.interceptor_keys.push(key);
-        self.interceptors.push_with_priority(kinds, priority, make());
+        self.interceptors
+            .push_with_scroll_kinds(kinds, scroll_kinds, priority, make());
         true
     }
 
@@ -222,6 +277,75 @@ impl EventRegistry {
         ) | Self::layout_rect_extra_mask(table, has_rect_observer);
         sync_fn(tx, node, mask);
         token
+    }
+
+    /// Registers a passive host-event subscription for `(T, event)` without installing any
+    /// listener callback (never sets `any_handled = true`). When `only_if_attached` is `true`,
+    /// `T::LISTENERS` is only written if `node` already has table `T` attached.
+    pub fn add_passive_subscription<T: HasEvents>(
+        &mut self,
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+        event: T::Event,
+        only_if_attached: bool,
+    ) -> ListenerToken {
+        let token = self.alloc_token();
+        let table = T::DESC.key;
+        let event_id = event.event_id();
+        let sync_fn: SyncListenersFn = if only_if_attached {
+            sync_typed_listeners_if_attached::<T>
+        } else {
+            sync_typed_listeners::<T>
+        };
+        let nl = if self.nodes.get(node).is_some() {
+            match self.nodes.get_mut(node) {
+                Some(v) => v,
+                None => return token,
+            }
+        } else {
+            self.nodes.insert(node, NodeListeners::default());
+            match self.nodes.get_mut(node) {
+                Some(v) => v,
+                None => return token,
+            }
+        };
+        nl.passive.push(PassiveSubscription {
+            token,
+            table,
+            event: event_id,
+            sync_fn,
+        });
+        let (mask, effective_sync) = nl.table_mask_and_sync(table);
+        (effective_sync.unwrap_or(sync_fn))(tx, node, mask);
+        token
+    }
+
+    /// Removes a passive host-event subscription by `token` and re-syncs `T::LISTENERS` unless
+    /// `node_scope_disposing`.
+    pub fn remove_passive_subscription(
+        &mut self,
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+        token: ListenerToken,
+        node_scope_disposing: bool,
+    ) {
+        let Some(nl) = self.nodes.get_mut(node) else {
+            return;
+        };
+        let mut resync: Option<(u32, SyncListenersFn)> = None;
+        if let Some(pos) = nl.passive.iter().position(|p| p.token == token) {
+            let removed = nl.passive.remove(pos);
+            if !node_scope_disposing {
+                let (mask, effective_sync) = nl.table_mask_and_sync(removed.table);
+                resync = Some((mask, effective_sync.unwrap_or(removed.sync_fn)));
+            }
+        }
+        if nl.is_empty() {
+            let _ = self.nodes.remove(node);
+        }
+        if let Some((mask, sf)) = resync {
+            sf(tx, node, mask);
+        }
     }
 
     /// Registers a raw `(TableKey, EventId)` listener without requiring a static `HasEvents` type.

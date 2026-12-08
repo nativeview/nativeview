@@ -1,5 +1,6 @@
 // `nv.text_input` Qt Quick `NativeViewComponent` plugin (`QQuickPaintedItem`).
 #include <nv/text_input/qt/component.hpp>
+#include <nv/text_input/qt/spans.hpp>
 
 #include <nv/qt/paint.hpp>
 #include <nv/qt/quick_item.hpp>
@@ -64,7 +65,7 @@ class NvQtQuickTextInputItem final : public QQuickPaintedItem {
   [[nodiscard]] uint64_t paint_count() const noexcept { return paint_count_.load(std::memory_order_relaxed); }
 
   void sync_from_snapshot(const TextInputSnapshot& snap, const QtTextStyle& style, const QRectF& content_box,
-                          bool disabled) {
+                          bool disabled, const nv::text_input::DecodedTextInputSpans* decoded_spans) {
     bool dirty = false;
     const bool next_multiline = snap.effective_multiline();
     const bool next_secure = snap.effective_secure();
@@ -87,6 +88,15 @@ class NvQtQuickTextInputItem final : public QQuickPaintedItem {
         const auto write = control_.host_write();
         edit_ = nv::qt::scene_string(snap.value, multiline_);
         caret_ = static_cast<int>(edit_.size());
+        dirty = true;
+      }
+    }
+    if (snap.spans_res != 0u || spans_.active) {
+      const std::string displayed = edit_.toStdString();
+      const bool use_raw_crlf = multiline_ && nv::text_input::equals_crlf_normalized(snap.value, displayed);
+      const std::string_view source =
+          use_raw_crlf ? std::string_view(snap.value) : std::string_view(displayed);
+      if (sync_qt_spans(secure_, snap.spans_res, decoded_spans, source, style_.font, spans_, use_raw_crlf)) {
         dirty = true;
       }
     }
@@ -128,6 +138,13 @@ class NvQtQuickTextInputItem final : public QQuickPaintedItem {
       QtTextStyle dim = style;
       dim.color.setAlphaF(style.color.alphaF() * 0.5f);
       (void)nv::qt::layout_text(placeholder_, dim, content.width(), p, content.topLeft());
+    } else if (!secure_ && spans_.active && !spans_.formats.isEmpty()) {
+      QString layout_str = text;
+      if (multiline_) layout_str.replace(QChar(u'\n'), QChar::LineSeparator);
+      const QList<QTextLayout::FormatRange> formats =
+          preedit_.isEmpty() ? spans_.formats
+                             : shift_format_ranges_for_preedit(spans_.formats, caret, static_cast<int>(preedit_.size()));
+      (void)layout_cache_.paint(layout_str, style, content.width(), p, content.topLeft(), formats);
     } else {
       (void)nv::qt::layout_text(text, style, content.width(), p, content.topLeft());
     }
@@ -194,6 +211,8 @@ class NvQtQuickTextInputItem final : public QQuickPaintedItem {
   bool pending_change_after_compose_ = false;
   QtTextStyle style_;
   QRectF content_box_;
+  AppliedQtSpans spans_;
+  nv::qt::TextLayoutCache layout_cache_;
   ControlledText control_;
   std::atomic<uint64_t> paint_count_{0u};
 
@@ -209,6 +228,14 @@ class QtQuickTextInputComponent final : public QtQuickNativeViewComponent {
   [[nodiscard]] uint16_t subtag(const host::SceneReader& scene, const host::SceneTables&,
                                 uint32_t index) const noexcept override {
     return nv::text_input::text_input_subtag(scene, index, false);
+  }
+
+  void prepare_batch(const host::SceneReader& scene, const host::SceneTables&, const host::TableReader& table,
+                     std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
+                     std::span<const uint32_t> resource_dirty_owners, host::ResourceBinder& binder,
+                     host::ResourceLookup resources, bool full) override {
+    spans_cache_.prepare_batch(scene, table, dirty_owners, detached_owners, resource_dirty_owners, binder, resources,
+                               full);
   }
 
   void mount_batch(QtQuickSyncContext& ctx, const host::SceneReader&, const host::SceneTables&,
@@ -235,7 +262,7 @@ class QtQuickTextInputComponent final : public QtQuickNativeViewComponent {
       const host::NodeData node = host::read_node(scene, tables, it.index, ts);
       const QtTextStyle style = nv::qt::text_style(ts);
       const QRectF content(node.content.x, node.content.y, node.content.width, node.content.height);
-      item->sync_from_snapshot(snap, style, content, node.interaction.disabled);
+      item->sync_from_snapshot(snap, style, content, node.interaction.disabled, spans_cache_.find(it.id));
 
       if (ctx.host != nullptr) {
         const QString placeholder = nv::qt::scene_string(snap.placeholder);
@@ -287,6 +314,7 @@ class QtQuickTextInputComponent final : public QtQuickNativeViewComponent {
     for (auto& [id, item] : items_) {
       if (item != nullptr) item->detach();
     }
+    spans_cache_.clear();
     by_item_.clear();
     items_.clear();
   }
@@ -304,6 +332,7 @@ class QtQuickTextInputComponent final : public QtQuickNativeViewComponent {
   }
 
   void forget(uint32_t id) noexcept {
+    spans_cache_.erase(id);
     const auto it = items_.find(id);
     if (it == items_.end()) return;
     if (it->second != nullptr) {
@@ -313,6 +342,7 @@ class QtQuickTextInputComponent final : public QtQuickNativeViewComponent {
     items_.erase(it);
   }
 
+  nv::text_input::TextInputSpansCache spans_cache_;
   std::unordered_map<uint32_t, NvQtQuickTextInputItem*> items_;
   std::unordered_map<QQuickItem*, NvQtQuickTextInputItem*> by_item_;
 };

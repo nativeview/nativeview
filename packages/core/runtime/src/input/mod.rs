@@ -29,7 +29,7 @@ use nativeview_abi::{
 };
 use nativeview_engine::ext::input::{
     DefaultAction, Disposition, InputChain, InputHookId, InputInterceptor, InputKinds,
-    InputPriority,
+    InputPriority, ScrollKinds,
 };
 use nativeview_layout::{
     DynLayoutEngine, FocusMove, FocusTraversalOutcome, FocusTraverseFlags, LaidOutScene,
@@ -373,11 +373,24 @@ impl SurfaceRuntime {
         priority: InputPriority,
         interceptor: Box<RuntimeInputInterceptor>,
     ) -> Result<InputHookId, RuntimeError> {
+        self.add_input_interceptor_with_scroll_kinds(kinds, ScrollKinds::EMPTY, priority, interceptor)
+    }
+
+    /// Registers an input interceptor for both interaction `kinds` and `scroll_kinds` at `priority`.
+    pub fn add_input_interceptor_with_scroll_kinds(
+        &mut self,
+        kinds: InputKinds,
+        scroll_kinds: ScrollKinds,
+        priority: InputPriority,
+        interceptor: Box<RuntimeInputInterceptor>,
+    ) -> Result<InputHookId, RuntimeError> {
         self.with_write(|inner| {
-            Ok(inner
-                .state
-                .input_interceptors
-                .push_with_priority(kinds, priority, interceptor))
+            Ok(inner.state.input_interceptors.push_with_scroll_kinds(
+                kinds,
+                scroll_kinds,
+                priority,
+                interceptor,
+            ))
         })
     }
 

@@ -9,6 +9,7 @@ pub mod forms;
 pub mod forms_extras;
 pub mod layout;
 pub mod motion;
+pub mod native_controls_card;
 pub mod overview;
 pub mod overlays;
 pub mod portal_clip_card;

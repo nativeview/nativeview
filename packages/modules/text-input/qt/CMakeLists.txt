@@ -10,7 +10,7 @@ if(NOT TARGET nv_text_input_qt)
     add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../cxx" "${CMAKE_BINARY_DIR}/nv_text_input_cxx")
   endif()
 
-  set(_sources Widget.cpp)
+  set(_sources Widget.cpp Spans.cpp)
   set(_libs nv::text_input_cxx Qt6::Widgets)
   if(TARGET Qt6::Quick)
     list(APPEND _sources Quick.cpp)

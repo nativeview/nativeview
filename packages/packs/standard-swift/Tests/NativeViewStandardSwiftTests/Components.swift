@@ -9,6 +9,8 @@ import NativeViewChartsApple
 import NativeViewChartsSwiftUI
 import NativeViewCheckboxApple
 import NativeViewCheckboxSwiftUI
+import NativeViewDatePickerApple
+import NativeViewDatePickerSwiftUI
 import NativeViewDateTextApple
 import NativeViewDateTextSwiftUI
 import NativeViewGaugeApple
@@ -19,6 +21,8 @@ import NativeViewImageSwiftUI
 import NativeViewMediaFit
 import NativeViewProgressApple
 import NativeViewProgressSwiftUI
+import NativeViewSelectApple
+import NativeViewSelectSwiftUI
 import NativeViewSliderApple
 import NativeViewSliderSwiftUI
 import NativeViewStandardSwift
@@ -50,15 +54,49 @@ final class NvStandardComponentsTests: XCTestCase {
         NvSwiftUISceneDouble.shared.reset()
     }
 
-    func testStandardComponentsRegistersAllFourteenComponents() {
+    func testStandardComponentsRegistersAllSixteenComponents() {
         let registry = NvStandardComponents.makeRegistry()
         XCTAssertEqual(registry.paintCount, 5)
-        XCTAssertEqual(registry.overlayCount, 9)
-        XCTAssertEqual(registry.count, 14)
+        XCTAssertEqual(registry.overlayCount, 11)
+        XCTAssertEqual(registry.count, 16)
         NvStandardComponents.register(on: registry)
         XCTAssertEqual(registry.paintCount, 5)
-        XCTAssertEqual(registry.overlayCount, 9)
-        XCTAssertEqual(registry.count, 14)
+        XCTAssertEqual(registry.overlayCount, 11)
+        XCTAssertEqual(registry.count, 16)
+    }
+
+    @MainActor
+    func testStandardComponentsMountsAndPaintsSelectAndDatePickerEndToEnd() throws {
+        let d = NvSwiftUISceneDouble.shared
+        let root = d.addNode(rect: CGRect(x: 0, y: 0, width: 380, height: 60))
+        let sel = d.addNode(parent: root, rect: CGRect(x: 10, y: 12, width: 170, height: 36))
+        let dp = d.addNode(parent: root, rect: CGRect(x: 196, y: 12, width: 170, height: 36))
+        d.setChildren(root, [sel, dp])
+        let optBytes = try XCTUnwrap(NvSelectOptionsCodec.encode([
+            NvSelectOption(value: "a", label: "Alpha"),
+            NvSelectOption(value: "b", label: "Beta"),
+        ]))
+        d.resources[31] = (NvSelectOptionsCodec.resourceKind.value, optBytes)
+        d.edit(NvSelectTables.Select.key, words: NvSelectTables.Select.words, sparse: true, defaults: NvSelectTables.Select.defaults, sel, primary: true) {
+            NvSwiftUISceneDouble.put(&$0, NvSelectTables.Select.options, 31)
+            NvSwiftUISceneDouble.put(&$0, NvSelectTables.Select.selectedIndex, UInt32(bitPattern: 1))
+            NvSwiftUISceneDouble.put(&$0, NvSelectTables.Select.tint, Rgba.pack(30, 190, 90))
+        }
+        d.edit(NvDatePickerTables.DatePicker.key, words: NvDatePickerTables.DatePicker.words, sparse: true, defaults: NvDatePickerTables.DatePicker.defaults, dp, primary: true) {
+            NvSwiftUISceneDouble.put(&$0, NvDatePickerTables.DatePicker.value, UInt32(bitPattern: 20261207))
+            NvSwiftUISceneDouble.put(&$0, NvDatePickerTables.DatePicker.tint, Rgba.pack(30, 120, 240))
+        }
+        let controller = try d.makeController(surfaceId: 60, components: NvStandardComponents.makeRegistry())
+        controller.store.sync()
+        XCTAssertEqual(controller.store.selects().count, 1)
+        XCTAssertEqual(controller.store.selects()[0].model.displayText, "Beta")
+        XCTAssertEqual(controller.store.datePickers().count, 1)
+        XCTAssertEqual(controller.store.datePickers()[0].model.displayText, "2026-12-07")
+        let cg = try XCTUnwrap(nvRenderScene(controller.store, width: 380, height: 60))
+        let greenPx = nvCountPixels(cg, in: CGRect(x: 10, y: 12, width: 170, height: 36)) { r, g, b, _ in g > 130 && r < 100 && b < 130 }
+        let bluePx = nvCountPixels(cg, in: CGRect(x: 196, y: 12, width: 170, height: 36)) { r, _, b, _ in b > 170 && r < 100 }
+        XCTAssertGreaterThan(greenPx, 30)
+        XCTAssertGreaterThan(bluePx, 30)
     }
 
     @MainActor

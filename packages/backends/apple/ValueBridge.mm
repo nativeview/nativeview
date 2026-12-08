@@ -195,6 +195,7 @@ NSString *event_name(const NvEvent &ev, NvEventBatch batch) {
     }
   } else if (ev.table == NV_TABLE_SCROLL) {
     if (ev.event == NV_SCROLL_EVENT_SCROLL) return @"scroll";
+    if (ev.event == NV_SCROLL_EVENT_SNAP) return @"scrollSnap";
   } else if (ev.table == NV_TABLE_LAYOUT) {
     if (ev.event == NV_LAYOUT_EVENT_LAYOUT) return @"layout";
   } else {

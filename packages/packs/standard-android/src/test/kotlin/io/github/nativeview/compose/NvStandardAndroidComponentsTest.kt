@@ -10,6 +10,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.SeekBar
+import android.widget.Spinner
 import android.widget.Switch
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas
@@ -39,6 +40,9 @@ import io.github.nativeview.modules.checkbox.compose.NvCheckboxComposeComponent
 import io.github.nativeview.modules.checkbox.compose.NvCheckboxSnapshot
 import io.github.nativeview.modules.checkbox.generated.NvCheckboxTables
 import io.github.nativeview.modules.checkbox.generated.NvCheckboxValues.CheckboxState
+import io.github.nativeview.modules.date_picker.compose.NvDatePickerComposeComponent
+import io.github.nativeview.modules.date_picker.compose.NvDatePickerSnapshot
+import io.github.nativeview.modules.date_picker.generated.NvDatePickerTables
 import io.github.nativeview.modules.datetext.NvDateTextAndroidComponent
 import io.github.nativeview.modules.datetext.compose.NvDateTextComposeComponent
 import io.github.nativeview.modules.datetext.generated.NvDateTextTables
@@ -57,6 +61,10 @@ import io.github.nativeview.modules.progress.NvProgressAndroidComponent
 import io.github.nativeview.modules.progress.compose.NvProgressComposeComponent
 import io.github.nativeview.modules.progress.compose.NvProgressSnapshot
 import io.github.nativeview.modules.progress.generated.NvProgressTables
+import io.github.nativeview.modules.select.SelectModel
+import io.github.nativeview.modules.select.compose.NvSelectComposeComponent
+import io.github.nativeview.modules.select.compose.NvSelectSnapshot
+import io.github.nativeview.modules.select.generated.NvSelectTables
 import io.github.nativeview.modules.slider.compose.NvSliderComposeComponent
 import io.github.nativeview.modules.slider.compose.NvSliderSnapshot
 import io.github.nativeview.modules.slider.generated.NvSliderTables
@@ -150,8 +158,8 @@ class NvStandardAndroidComponentsTest {
     fun standardPackRegistersResolvesAndPaintsAllEightComponentsInOneScene() {
         val compose = NvStandardAndroidComponents.composeRegistry()
         val android = NvStandardAndroidComponents.androidRegistry()
-        assertEquals(12, compose.size)
-        assertEquals(12, android.size())
+        assertEquals(14, compose.size)
+        assertEquals(14, android.size())
 
         val svgBytes = SvgFixture.picture
         val chartSpecBytes = ChartTestFixtures.sampleSpec(ChartModel.Kind.BAR)
@@ -171,6 +179,8 @@ class NvStandardAndroidComponentsTest {
             .node(11, 1, 210f, 250f, 120f, 38f) // button
             .node(12, 1, 0f, 300f, 28f, 28f) // checkbox
             .node(13, 1, 40f, 300f, 160f, 28f) // slider
+            .node(14, 1, 0f, 340f, 180f, 36f) // select
+            .node(15, 1, 190f, 340f, 160f, 36f) // date-picker
 
         scene.table(NvTables.Typography.KEY, NvTables.Typography.WORDS)
             .set(1, NvTables.Typography.COLOR, packRgba(240, 240, 245, 255))
@@ -186,6 +196,8 @@ class NvStandardAndroidComponentsTest {
         val buttonTbl = scene.table(NvButtonTables.Button.KEY, NvButtonTables.Button.WORDS)
         val checkboxTbl = scene.table(NvCheckboxTables.Checkbox.KEY, NvCheckboxTables.Checkbox.WORDS)
         val sliderTbl = scene.table(NvSliderTables.Slider.KEY, NvSliderTables.Slider.WORDS)
+        val selectTbl = scene.table(NvSelectTables.Select.KEY, NvSelectTables.Select.WORDS)
+        val datePickerTbl = scene.table(NvDatePickerTables.DatePicker.KEY, NvDatePickerTables.DatePicker.WORDS)
 
         svgTbl.set(2, NvSvgTables.Svg.PICTURE, 10)
         toggleTbl.set(4, NvToggleTables.Toggle.CHECKED, true)
@@ -208,6 +220,9 @@ class NvStandardAndroidComponentsTest {
         buttonTbl.set(11, NvButtonTables.Button.LABEL, "Pack Save")
         checkboxTbl.set(12, NvCheckboxTables.Checkbox.STATE, CheckboxState.CHECKED)
         sliderTbl.set(13, NvSliderTables.Slider.VALUE, 40f).set(13, NvSliderTables.Slider.MAX, 100f)
+        selectTbl.set(14, NvSelectTables.Select.OPTIONS, 14)
+            .set(14, NvSelectTables.Select.SELECTED_INDEX, 0)
+        datePickerTbl.set(15, NvDatePickerTables.DatePicker.VALUE, 20261207)
 
         scene.primary(2, 1)
             .primary(4, 2)
@@ -220,7 +235,10 @@ class NvStandardAndroidComponentsTest {
             .primary(11, 9)
             .primary(12, 10)
             .primary(13, 11)
+            .primary(14, 12)
+            .primary(15, 13)
 
+        val selectOptBytes = SelectModel.encodeOptions(listOf(SelectModel.Option("a", "Alpha", false)))!!
         val imgColor = 0xFF0EA5E9.toInt()
         val imgPng = pngBytes(imgColor)
         val imgWire = imageSourceBytes(1, imgPng)
@@ -229,6 +247,7 @@ class NvStandardAndroidComponentsTest {
                 10 -> NvResource(SvgPicture.KIND, ByteBuffer.wrap(svgBytes))
                 12 -> NvResource(NvChartsTables.Chart.SPEC_RESOURCE_KIND, ByteBuffer.wrap(chartSpecBytes))
                 13 -> NvResource(ImageSource.KIND, imgWire)
+                14 -> NvResource(NvSelectTables.Select.OPTIONS_RESOURCE_KIND, ByteBuffer.wrap(selectOptBytes))
                 else -> null
             }
         }
@@ -315,11 +334,20 @@ class NvStandardAndroidComponentsTest {
         assertTrue(compose.componentAtSlot(slNode.componentSlot) is NvSliderComposeComponent)
         assertEquals(40f, (slNode.component as NvSliderSnapshot).value, 0.001f)
 
+        val selNode = state[scene.id(14)]!!
+        assertTrue(compose.componentAtSlot(selNode.componentSlot) is NvSelectComposeComponent)
+        assertEquals(0, (selNode.component as NvSelectSnapshot).selectedIndex)
+
+        val dpNode = state[scene.id(15)]!!
+        assertTrue(compose.componentAtSlot(dpNode.componentSlot) is NvDatePickerComposeComponent)
+        assertEquals(20261207, (dpNode.component as NvDatePickerSnapshot).value)
+
         // 2. Android Views: paint leaves + native widgets (ImageView, EditText, Button, Switch, ProgressBar).
         val host = TestResourceHost()
         host.put(10, SvgPicture.KIND, ByteBuffer.wrap(svgBytes))
         host.put(12, NvChartsTables.Chart.SPEC_RESOURCE_KIND, ByteBuffer.wrap(chartSpecBytes))
         host.put(13, ImageSource.KIND, imgWire)
+        host.put(14, NvSelectTables.Select.OPTIONS_RESOURCE_KIND, ByteBuffer.wrap(selectOptBytes))
 
         val context = RuntimeEnvironment.getApplication()
         val renderer = NvSceneRenderer(context, FrameLayout(context), 1f, android)
@@ -368,6 +396,12 @@ class NvStandardAndroidComponentsTest {
 
         val sb = renderer.viewOf(scene.id(13)) as SeekBar
         assertEquals(4000, sb.progress)
+
+        val sp = renderer.viewOf(scene.id(14)) as Spinner
+        assertEquals(0, sp.selectedItemPosition)
+
+        val dpBtn = renderer.viewOf(scene.id(15)) as Button
+        assertEquals("2026-12-07", dpBtn.text.toString())
     }
 
     @Test

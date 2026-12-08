@@ -63,6 +63,18 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         self.layout_tree.scene().last_physics_clamped_changed()
     }
 
+    /// Returns containers whose scroll-snap target settled during the last physics step or gesture end.
+    #[inline]
+    pub fn last_physics_snapped_nodes(&self) -> &[NodeId] {
+        self.layout_tree.scene().last_physics_snapped_nodes()
+    }
+
+    /// Clears [`Self::last_physics_snapped_nodes`] after draining pending snap events.
+    #[inline]
+    pub fn clear_physics_snapped_nodes(&mut self) {
+        self.layout_tree.scene_mut().clear_physics_snapped_nodes();
+    }
+
     /// Runs nested scroll chaining (`Scroll::axes` + `OverscrollBehavior::{Auto, Contain, None}`)
     /// and updates the retained compositor property tree + open overlays in O(affected) with zero
     /// steady-state heap allocations.

@@ -83,6 +83,9 @@ using nv::apple::NodeView;
 @interface NvIosScrollView : UIScrollView
 @property (nonatomic, assign) uint8_t nvScrollAxes;
 @property (nonatomic, assign) float nvFadingEdgeLength;
+@property (nonatomic, assign) BOOL nvScrollPaging;
+@property (nonatomic, assign) BOOL nvWantsScrollSnap;
+@property (nonatomic, assign) BOOL nvScrollDisabled;
 - (void)nvSyncFadingEdgeMask;
 @end
 
@@ -266,10 +269,14 @@ using nv::apple::NodeView;
         allow_x && node.scroll_bounce && node.overscroll_behavior_x != NV_OVERSCROLL_BEHAVIOR_NONE;
     scroll.alwaysBounceVertical =
         allow_y && node.scroll_bounce && node.overscroll_behavior_y != NV_OVERSCROLL_BEHAVIOR_NONE;
+    scroll.pagingEnabled = node.scroll_paging ? YES : NO;
     if ([scroll isKindOfClass:[NvIosScrollView class]]) {
       NvIosScrollView *nvScroll = (NvIosScrollView *)scroll;
       nvScroll.nvScrollAxes = node.scroll_axes;
       nvScroll.nvFadingEdgeLength = node.scroll_fading_edge_length;
+      nvScroll.nvScrollPaging = node.scroll_paging ? YES : NO;
+      nvScroll.nvWantsScrollSnap = (node.scroll_events & NV_SCROLL_EVENT_SET_SNAP) != 0u ? YES : NO;
+      nvScroll.nvScrollDisabled = node.semantics.disabled ? YES : NO;
       [nvScroll nvSyncFadingEdgeMask];
     }
   }
@@ -334,6 +341,27 @@ using nv::apple::NodeView;
                                      y:static_cast<float>(scrollView.contentOffset.y)
                           contentWidth:static_cast<float>(scrollView.contentSize.width)
                          contentHeight:static_cast<float>(scrollView.contentSize.height)];
+}
+
+- (void)_emitScrollSnapIfNeeded:(UIScrollView *)scrollView {
+  if (_updatingScrollFrame || ![scrollView isKindOfClass:[NvIosScrollView class]]) return;
+  NvIosScrollView *nvScroll = (NvIosScrollView *)scrollView;
+  if (!nvScroll.nvScrollPaging || !nvScroll.nvWantsScrollSnap || nvScroll.nvScrollDisabled) return;
+  const auto nodeId = static_cast<uint32_t>(scrollView.tag);
+  if (nodeId == 0u) return;
+  [self.nvHost dispatchScrollSnapOnNodeId:nodeId
+                                        x:static_cast<float>(scrollView.contentOffset.x)
+                                        y:static_cast<float>(scrollView.contentOffset.y)
+                             contentWidth:static_cast<float>(scrollView.contentSize.width)
+                            contentHeight:static_cast<float>(scrollView.contentSize.height)];
+}
+
+- (void)scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate {
+  if (!decelerate) [self _emitScrollSnapIfNeeded:scrollView];
+}
+
+- (void)scrollViewDidEndDecelerating:(UIScrollView *)scrollView {
+  [self _emitScrollSnapIfNeeded:scrollView];
 }
 
 - (void)_handleNodeTap:(UITapGestureRecognizer *)recognizer {

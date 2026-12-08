@@ -4,10 +4,10 @@
 use std::rc::Rc;
 
 use nativeview_abi::{
-    DragDropEvent, EventBatchBuf, InteractionEvent, LayoutEvent, NV_TABLE_CUSTOM,
+    DragDropEvent, EventBatchBuf, InteractionEvent, LayoutEvent, ScrollEvent, NV_TABLE_CUSTOM,
     NV_TABLE_DRAG_DROP, NV_TABLE_INTERACTION, NV_TABLE_LAYOUT, NV_TABLE_SCROLL,
 };
-use nativeview_engine::LayoutRect;
+use nativeview_engine::{is_subtree_disabled, LayoutRect};
 use nativeview_reactive::{
     catch_boundary_panic, in_scope, is_scope_alive, is_scope_faulted, throw_error, ScopeId,
 };
@@ -163,18 +163,16 @@ impl EventRegistry {
 
             if ev.table() == NV_TABLE_INTERACTION {
                 self.pointer_captures.observe(store, &ev);
-                if !self.interceptors.is_empty()
-                    && ev
-                        .interaction()
-                        .is_some_and(|k| self.interceptors.kinds_mask().contains(k))
-                {
-                    let mut icx = super::ViewInputCtx::new(store);
-                    let d = self.interceptors.run(&ev, |hook| hook.intercept(&ev, &mut icx));
-                    if d.is_consumed() {
-                        any_handled = true;
+            }
+            if !self.interceptors.is_empty() && self.interceptors.matches(&ev) {
+                let mut icx = super::ViewInputCtx::new(store);
+                let d = self.interceptors.run(&ev, |hook| hook.intercept(&ev, &mut icx));
+                if d.is_consumed() {
+                    any_handled = true;
+                    if ev.table() == NV_TABLE_INTERACTION {
                         self.pointer_captures.observe_end(&ev);
-                        continue;
                     }
+                    continue;
                 }
             }
 
@@ -182,6 +180,16 @@ impl EventRegistry {
             let is_key_down = ev.table() == NV_TABLE_INTERACTION
                 && ev.interaction() == Some(InteractionEvent::KeyDown);
             let is_close_key = is_key_down && ev.is_close_request_key_down();
+
+            // Suppress `ScrollEvent::Snap` callbacks on disabled nodes/subtrees (matching
+            // `dispatch_haptic_event` and native hosts).
+            if ev.table() == NV_TABLE_SCROLL
+                && ev.scroll_event() == Some(ScrollEvent::Snap)
+                && !target.is_null()
+                && is_subtree_disabled(store, target)
+            {
+                continue;
+            }
 
             // Snapshot ancestor chain strictly on stack (0 heap allocations!).
             let mut chain = [NodeId::NULL; MAX_TREE_DEPTH];

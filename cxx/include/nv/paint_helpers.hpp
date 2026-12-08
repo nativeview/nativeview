@@ -35,6 +35,7 @@ namespace nv::host {
 /// Shared `Visual` and `Typography` overrides extracted for native control leaves (`checkbox`, `slider`, etc.).
 struct ControlStyleOverrides {
   std::optional<Rgba> visual_background;
+  bool has_background_fill = false;
   std::optional<Rgba> visual_border_color;
   std::optional<float> visual_border_width;
   std::optional<float> visual_border_radius;
@@ -66,6 +67,7 @@ inline void read_control_style_overrides(const SceneReader& scene, const SceneTa
     if (const RowRef vr = tables.visual.at(node_index, *node_row); vr.present()) {
       const Rgba bg{vr.bits(NV_TABLE_VISUAL_BACKGROUND)};
       if (bg.a() > 0u) out.visual_background = bg;
+      out.has_background_fill = vr.bits(NV_TABLE_VISUAL_BACKGROUND_FILL) != 0u;
 
       const Rgba bc{vr.bits(NV_TABLE_VISUAL_BORDER_COLOR)};
       if (bc.a() > 0u) out.visual_border_color = bc;
@@ -73,11 +75,22 @@ inline void read_control_style_overrides(const SceneReader& scene, const SceneTa
       const float bw = vr.f32(NV_TABLE_VISUAL_BORDER_WIDTH);
       if (std::isfinite(bw) && bw > 0.0f) out.visual_border_width = bw;
 
-      const float br = vr.f32(NV_TABLE_VISUAL_BORDER_RADIUS);
-      if (std::isfinite(br) && br > 0.0f) out.visual_border_radius = br;
-
       const float op = vr.f32(NV_TABLE_VISUAL_OPACITY);
       if (std::isfinite(op) && op >= 0.0f && op < 1.0f) out.has_explicit_opacity = true;
+
+      const bool has_explicit_bg = out.visual_background.has_value() || out.has_background_fill;
+      const bool has_explicit_border = out.visual_border_width.has_value();
+      const float br = vr.f32(NV_TABLE_VISUAL_BORDER_RADIUS);
+      if (std::isfinite(br) && br > 0.0f) {
+        out.visual_border_radius = br;
+      } else if (br == 0.0f && !has_explicit_bg && !has_explicit_border && !out.has_explicit_opacity &&
+                 !vr.opt_bits(NV_TABLE_VISUAL_Z_INDEX).has_value() && vr.bits(NV_TABLE_VISUAL_BOX_SHADOWS) == 0u &&
+                 vr.f32(NV_TABLE_VISUAL_OUTLINE_WIDTH) <= 0.0f &&
+                 vr.bits(NV_TABLE_VISUAL_VISIBILITY) == NV_VISIBILITY_INHERIT &&
+                 vr.bits(NV_TABLE_VISUAL_OVERFLOW_X) == NV_OVERFLOW_VISIBLE &&
+                 vr.bits(NV_TABLE_VISUAL_OVERFLOW_Y) == NV_OVERFLOW_VISIBLE) {
+        out.visual_border_radius = 0.0f;
+      }
     }
 
     if (const RowRef tr = tables.typography.at(node_index, *node_row); tr.present()) {
@@ -188,5 +201,71 @@ class ResolvedPaintState {
  private:
   std::unordered_map<uint32_t, Entry> entries_;
 };
+
+/// Resolved trigger-box fallback paint geometry shared by dropdown/picker controls (`select`, `date-picker`).
+struct TriggerBoxLayout {
+  float width = 0.0f;
+  float height = 0.0f;
+  float radius = 0.0f;
+  float disabled_layer_alpha = 1.0f;
+  bool draw_bg = false;
+  bool draw_border = false;
+  float border_width = 1.0f;
+  float icon_cx = 0.0f;
+  float icon_cy = 0.0f;
+  float icon_size = 0.0f;
+  float text_left = 0.0f;
+  float text_right = 0.0f;
+  Rgba bg_color{};
+  Rgba border_color{};
+  Rgba text_color{};
+  Rgba icon_color{};
+};
+
+/// Computes RTL-aware trigger-box layout, single-layer disabled alpha, and trailing/leading icon slot.
+[[nodiscard]] inline std::optional<TriggerBoxLayout> compute_trigger_box_layout(
+    float w, float h, bool defer_to_children, bool disabled, bool rtl, bool is_placeholder,
+    const std::optional<Rgba>& tint, const ControlStyleOverrides& style, float default_radius,
+    float default_pad_x, float default_icon_size, float icon_height_ratio, Rgba default_bg,
+    Rgba default_border, Rgba default_text, Rgba default_placeholder, float disabled_alpha) noexcept {
+  if (defer_to_children || !std::isfinite(w) || !std::isfinite(h) || w <= 0.0f || h <= 0.0f) {
+    return std::nullopt;
+  }
+  const float raw_radius = style.visual_border_radius.value_or(default_radius);
+  const float exp_bw = style.visual_border_width.value_or(0.0f);
+
+  TriggerBoxLayout g{};
+  g.width = w;
+  g.height = h;
+  g.radius = std::min({std::max(0.0f, raw_radius), w * 0.5f, h * 0.5f});
+  g.disabled_layer_alpha =
+      (disabled && !style.has_explicit_opacity)
+          ? (std::isfinite(disabled_alpha) ? std::clamp(disabled_alpha, 0.0f, 1.0f) : 1.0f)
+          : 1.0f;
+  g.draw_bg = !style.visual_background.has_value() && !style.has_background_fill;
+  g.draw_border = !style.has_visual_border();
+  g.border_width = std::min({1.0f, w * 0.25f, h * 0.25f});
+  g.bg_color = default_bg;
+  g.border_color = tint.value_or(default_border);
+  g.text_color = is_placeholder ? default_placeholder : style.text_color.value_or(default_text);
+  g.icon_color = tint.value_or(default_text);
+
+  const float inset_l = std::min(default_pad_x + exp_bw, w * 0.5f);
+  const float inset_r = std::min(default_pad_x + exp_bw, w * 0.5f);
+  const float avail = std::max(0.0f, w - inset_l - inset_r);
+  g.icon_size = std::min({default_icon_size, h * icon_height_ratio, avail});
+  const float gap = std::min(6.0f, w * 0.1f);
+  g.icon_cy = h * 0.5f;
+  if (rtl) {
+    g.icon_cx = inset_l + g.icon_size * 0.5f;
+    g.text_left = std::min(inset_l + g.icon_size + gap, w - inset_r);
+    g.text_right = std::max(w - inset_r, g.text_left);
+  } else {
+    g.icon_cx = w - inset_r - g.icon_size * 0.5f;
+    g.text_left = inset_l;
+    g.text_right = std::max(w - inset_r - g.icon_size - gap, inset_l);
+  }
+  return g;
+}
 
 }  // namespace nv::host

@@ -1,0 +1,55 @@
+// swift-tools-version: 6.0
+import PackageDescription
+
+let package = Package(
+    name: "NativeViewSelectApple",
+    platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
+    products: [
+        .library(name: "NativeViewSelectApple", targets: ["NativeViewSelectApple"]),
+        .library(name: "NativeViewSelectSwiftUI", targets: ["NativeViewSelectSwiftUI"]),
+    ],
+    dependencies: [
+        .package(path: "../../core/host-swift"),
+        .package(path: "../../backends/swiftui"),
+        .package(path: "../../tools/test-support/swift"),
+    ],
+    targets: [
+        .target(
+            name: "NativeViewSelectApple",
+            dependencies: [
+                .product(name: "NativeViewHost", package: "host-swift"),
+            ],
+            path: "apple/Sources/NativeViewSelectApple"
+        ),
+        .target(
+            name: "NativeViewSelectSwiftUI",
+            dependencies: [
+                "NativeViewSelectApple",
+                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+            ],
+            path: "swiftui/Sources/NativeViewSelectSwiftUI"
+        ),
+        .testTarget(
+            name: "NativeViewSelectAppleTests",
+            dependencies: [
+                "NativeViewSelectApple",
+                .product(name: "NativeViewHost", package: "host-swift"),
+            ],
+            path: "apple/Tests/NativeViewSelectAppleTests"
+        ),
+        .testTarget(
+            name: "NativeViewSelectSwiftUITests",
+            dependencies: [
+                "NativeViewSelectSwiftUI",
+                "NativeViewSelectApple",
+                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewSwiftUITestSupport", package: "swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "CNvAbi", package: "host-swift"),
+            ],
+            path: "swiftui/Tests/NativeViewSelectSwiftUITests"
+        ),
+    ],
+    swiftLanguageModes: [.v6]
+)

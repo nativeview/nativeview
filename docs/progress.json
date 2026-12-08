@@ -357,6 +357,15 @@
         ]
       },
       {
+        "id": "math",
+        "level": "L2",
+        "disposition": "keep",
+        "summary": "Opt-in pure-Rust zero-WebView LaTeX math add-on (bounded recursive-descent TeX parser with graceful error recovery, Unicode Greek/operator/blackboard-bold symbols, natural spoken-text screen-reader label generator, deterministic TeX 2D box layout and XML-escaped vector SVG emitter, declarative NativeView MathView component behind default view feature, wasm32-unknown-unknown clean, CountingAlloc guards, and Criterion benches).",
+        "gaps": [
+          "Visual glyph metrics use portable proportional heuristics rather than embedded OpenType MATH table shaping."
+        ]
+      },
+      {
         "id": "mdx",
         "level": "L3",
         "disposition": "keep",
@@ -694,13 +703,22 @@
         "level": "L1",
         "direct_spec": false,
         "leaves": {
+          "android": "verified",
+          "apple": "verified",
+          "compose": "verified",
+          "cxx": "verified",
+          "dart": "verified",
+          "flutter": "verified",
+          "gtk": "verified",
+          "qt": "verified",
           "skia": "verified",
-          "web": "verified"
+          "web": "verified",
+          "windows": "cross-verified"
         },
         "disposition": "implement",
-        "summary": "Native date picker (`nv.date_picker`) schema, packed YYYYMMDD calendar math and zero-alloc ISO-8601 formatting/parsing, `DatePickerEvent` ABI, `DATE_PICKER_POLICY`, zero-alloc `DatePickerMeasureHook`, Web (`DatePickerWebSystem` emitting `<input type=\"date\">` with controlled snapback), Skia (`DatePickerSkiaSystem`), and `nativeview-ui` `NativeDatePicker`.",
+        "summary": "Native date picker (`nv.date_picker`) schema, packed YYYYMMDD calendar math and zero-alloc ISO-8601 formatting/parsing, `DatePickerEvent` ABI, `DATE_PICKER_POLICY`, zero-alloc `DatePickerMeasureHook`, Web (`DatePickerWebSystem` emitting `<input type=\"date\">` with controlled snapback), Skia (`DatePickerSkiaSystem`), Apple AppKit/UIKit (`nv::date_picker_apple` UTC Gregorian `NSDatePicker`/`UIDatePicker`) + SwiftUI (`NvDatePickerOverlayComponent`), Android Views (`Button` + `DatePickerDialog`), Jetpack Compose (Material3 `DatePickerDialog` + `DatePicker`), pure Dart, Flutter (`showDatePicker` overlay + canvas fallback), shared C++20 core (`nv::date_picker_cxx`), GTK4 (`GtkMenuButton` + `GtkPopover` + `GtkCalendar`), Qt 6 Widgets (`QDateEdit`) & Quick (`QQuickPaintedItem`), Windows Win32 (`DATETIMEPICK_CLASSW`) & Direct2D fallback, and `nativeview-ui` `NativeDatePicker`.",
         "gaps": [
-          "Native host widget leaves (Apple/SwiftUI, C++/GTK4/Qt 6/Windows, Android/Compose, Dart/Flutter) remain open for follow-up slices."
+          "Live Windows hardware execution remains pending off-machine."
         ]
       },
       {
@@ -1075,13 +1093,22 @@
         "level": "L1",
         "direct_spec": false,
         "leaves": {
+          "android": "verified",
+          "apple": "verified",
+          "compose": "verified",
+          "cxx": "verified",
+          "dart": "verified",
+          "flutter": "verified",
+          "gtk": "verified",
+          "qt": "verified",
           "skia": "verified",
-          "web": "verified"
+          "web": "verified",
+          "windows": "cross-verified"
         },
         "disposition": "implement",
-        "summary": "Native select (`nv.select`) schema, zero-copy `SelectOptions` FlatResource (`nv.res.select_options`), `SelectEvent` ABI, `SELECT_POLICY`, zero-alloc `SelectMeasureHook`, Web (`SelectWebSystem` emitting `<select>` + `<option>` with controlled snapback), Skia (`SelectSkiaSystem`), and `nativeview-ui` `NativeSelect`.",
+        "summary": "Native select (`nv.select`) schema, zero-copy `SelectOptions` FlatResource (`nv.res.select_options`), `SelectEvent` ABI, `SELECT_POLICY`, zero-alloc `SelectMeasureHook`, Web (`SelectWebSystem` emitting `<select>` + `<option>` with controlled snapback), Skia (`SelectSkiaSystem`), Apple AppKit/UIKit (`nv::select_apple` `NSPopUpButton`/`UIButton`+`UIMenu`) + SwiftUI (`NvSelectOverlayComponent`), Android Views (`Spinner` + custom `BaseAdapter`), Jetpack Compose (Material3 `ExposedDropdownMenuBox`), pure Dart, Flutter (`DropdownButton` overlay + canvas fallback), shared C++20 core (`nv::select_cxx`), GTK4 (`GtkDropDown` + `GtkStringList`), Qt 6 Widgets (`QComboBox`) & Quick (`QQuickPaintedItem`), Windows Win32 (`WC_COMBOBOXW`) & Direct2D fallback, and `nativeview-ui` `NativeSelect`.",
         "gaps": [
-          "Native host widget leaves (Apple/SwiftUI, C++/GTK4/Qt 6/Windows, Android/Compose, Dart/Flutter) remain open for follow-up slices."
+          "Live Windows hardware execution remains pending off-machine."
         ]
       },
       {
@@ -1108,7 +1135,7 @@
         "disposition": "keep",
         "summary": "Standalone portable fragment shader module (`nv.shader` NvTable, `nv.res.shader_uniforms` xxh64-sorted finite-sanitized FlatResource with 0-alloc ShaderUniformsView, `nv.res.shader_source` validated multi-target bundle, 5 built-in presets lowered to SkSL/GLSL ES 3.00/WGSL/MSL + 0-alloc CPU reference evaluator `eval_preset_rgba`) with leaves across Skia (`SkRuntimeEffect`), Web (WebGL2/Canvas2D/SSR), C++20 core + GTK4 (Cairo) + Qt 6 (`QImage`) + Windows Direct2D (`ID2D1Bitmap`), Apple Metal GPU + SwiftUI + ObjC++ `PaintComponent`, Android 13+ (`RuntimeShader` AGSL + CPU fallback) + Jetpack Compose (`ShaderBrush`), pure Dart (VM + `dart2js`) + Flutter (`NvShaderTablePainter`), and standalone Skia desktop + Web showcase example.",
         "gaps": [
-          "Live headless-browser WebGL2 tests, live Windows Direct2D execution on Windows hardware, Wave 3.50 adversarial review fixes, and optional build-time `naga` compiler integration remain open."
+          "Live headless-browser WebGL2 tests, live Windows Direct2D execution on Windows hardware, and optional build-time `naga` compiler integration remain open."
         ]
       },
       {
@@ -2052,7 +2079,7 @@
                 "id": "variable-fonts-runtime-shaders",
                 "name": "Analytical Squircles, Variable Fonts & Lottie/Rive/Runtime Shaders",
                 "status": "partial",
-                "evidence": "Analytical squircles (CornerCurve::Continuous), OpenType variable fonts (Typography::font_variations across Web, Skia, Flutter, Apple/SwiftUI, Android/Compose, GTK4, Qt6, Windows + @media/@container/StateRules cascade), and standalone portable fragment shaders (packages/modules/shader, Skia SkRuntimeEffect, Web WebGL2/Canvas2D/SSR) are shipped; native host shader leaves (Apple Metal/SwiftUI, Android RuntimeShader/Compose, Dart/Flutter, C++/GTK/Qt/Windows) and Lottie/Rive remain open.",
+                "evidence": "Analytical squircles (CornerCurve::Continuous), OpenType variable fonts (Typography::font_variations across Web, Skia, Flutter, Apple/SwiftUI, Android/Compose, GTK4, Qt6, Windows + @media/@container/StateRules cascade + per-run measurement/painting), and standalone portable fragment shaders (packages/modules/shader with single-source SHADER_POLICY across Skia SkRuntimeEffect, Web WebGL2/Canvas2D/SSR, Apple Metal GPU/SwiftUI/ObjC++, Android 13+ RuntimeShader/Compose, Dart/Flutter, C++/GTK4/Qt6/Windows D2D, and standalone desktop+Web showcase) are shipped; Lottie/Rive remain open.",
                 "edge_cases": "Multi-axis variation cache keys and dirty_resources invalidation; bounded LRU shader compilation caches with negative caching."
               }
             ]

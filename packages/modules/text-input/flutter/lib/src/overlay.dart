@@ -11,6 +11,7 @@ import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_text_input_dart/nativeview_text_input_dart.dart';
 
 import 'hints.dart';
+import 'spans_controller.dart';
 
 /// Frame-independent snapshot of one live `nv.text_input` node captured by
 /// [NvTextInputFlutterOverlay].
@@ -36,6 +37,7 @@ final class NvTextInputOverlaySnapshot extends NvOverlayNodeSnapshot {
     required this.valueGen,
     required this.listeners,
     required this.innerPadding,
+    this.spans,
   });
 
   final String value;
@@ -50,6 +52,7 @@ final class NvTextInputOverlaySnapshot extends NvOverlayNodeSnapshot {
   final int valueGen;
   final int listeners;
   final EdgeInsets innerPadding;
+  final NvTextInputSpans? spans;
 
   @override
   bool operator ==(Object other) =>
@@ -73,10 +76,11 @@ final class NvTextInputOverlaySnapshot extends NvOverlayNodeSnapshot {
       other.maxLength == maxLength &&
       other.valueGen == valueGen &&
       other.listeners == listeners &&
-      other.innerPadding == innerPadding;
+      other.innerPadding == innerPadding &&
+      other.spans == spans;
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll(<Object?>[
         nodeId,
         rect,
         textStyle,
@@ -97,12 +101,23 @@ final class NvTextInputOverlaySnapshot extends NvOverlayNodeSnapshot {
         valueGen,
         listeners,
         innerPadding,
-      );
+        spans,
+      ]);
 }
 
 /// Interactive Flutter widget overlay for `nv.text_input`, mounted via [NvCanvasView.overlays].
 final class NvTextInputFlutterOverlay extends NvTableOverlay<NvTextInputOverlaySnapshot> {
   const NvTextInputFlutterOverlay();
+
+  static final Expando<NvTextInputSpansCache> _spansCacheByResources =
+      Expando<NvTextInputSpansCache>('NvTextInputFlutterOverlay.spansCache');
+
+  static NvTextInputSpansCache _spansCacheFor(NvSceneResources resources) =>
+      _spansCacheByResources[resources] ??= NvTextInputSpansCache();
+
+  @visibleForTesting
+  static int debugDecodeCountFor(NvSceneResources resources) =>
+      _spansCacheByResources[resources]?.decodeCount ?? 0;
 
   @override
   Key64 get tableKey => TextInputTable.key;
@@ -123,6 +138,17 @@ final class NvTextInputFlutterOverlay extends NvTableOverlay<NvTextInputOverlayS
     NvSceneResources? resources,
   }) {
     final s = tree.s;
+    final secure = table.boolean(row, TextInputTable.secure);
+    final inputKind = table.enumValue(row, TextInputTable.inputKind);
+    final masked = isSecureInput(secure, inputKind);
+    final spansId = masked ? 0 : table.resource(row, TextInputTable.spans);
+    NvTextInputSpans? spans;
+    if (resources != null) {
+      final cache = _spansCacheFor(resources)..observeFrame(s, resources);
+      if (spansId != 0) {
+        spans = cache.resolve(s, resources, spansId);
+      }
+    }
     return NvTextInputOverlaySnapshot(
       nodeId: s.nodeId(index),
       rect: visualRect,
@@ -134,16 +160,17 @@ final class NvTextInputFlutterOverlay extends NvTableOverlay<NvTextInputOverlayS
       transform: transform,
       value: s.str(table, row, TextInputTable.value),
       placeholder: s.str(table, row, TextInputTable.placeholder),
-      secure: table.boolean(row, TextInputTable.secure),
+      secure: secure,
       multiline: table.boolean(row, TextInputTable.multiline),
       readOnly: table.boolean(row, TextInputTable.readOnly),
-      inputKind: table.enumValue(row, TextInputTable.inputKind),
+      inputKind: inputKind,
       inputMode: table.enumValue(row, TextInputTable.inputMode),
       autofill: table.optEnumValue(row, TextInputTable.autofill),
       maxLength: table.optU32(row, TextInputTable.maxLength) ?? 0,
       valueGen: table.u32(row, TextInputTable.valueGen),
       listeners: table.eventMask(row, TextInputTable.eventsWord),
       innerPadding: NvTextInputFlutterHints.innerPadding(tree, index, visualRect, textStyle.fontSize),
+      spans: spans,
     );
   }
 
@@ -163,7 +190,7 @@ class _NvTextInputOverlayWidget extends StatefulWidget {
 }
 
 class _NvTextInputOverlayWidgetState extends State<_NvTextInputOverlayWidget> {
-  late final TextEditingController _textController;
+  late final NvRichTextEditingController _textController;
   late final FocusNode _focusNode;
   final NvControlledText _controlled = NvControlledText();
   bool _wasFocused = false;
@@ -174,7 +201,11 @@ class _NvTextInputOverlayWidgetState extends State<_NvTextInputOverlayWidget> {
   void initState() {
     super.initState();
     final snap = widget.snapshot;
-    _textController = TextEditingController(text: snap.value);
+    _textController = NvRichTextEditingController(
+      text: snap.value,
+      spans: snap.spans,
+      secure: isSecureInput(snap.secure, snap.inputKind),
+    );
     _controlled.appPublished(snap.value, snap.value, valueGen: snap.valueGen);
     _textController.addListener(_onEditingValueChanged);
     _focusNode = FocusNode(debugLabel: 'NvTextInput(${snap.nodeId})')..addListener(_onFocusChanged);
@@ -195,6 +226,11 @@ class _NvTextInputOverlayWidgetState extends State<_NvTextInputOverlayWidget> {
       widget.controller.focusedNode.addListener(_onControllerFocusChanged);
     }
     final snap = widget.snapshot;
+    _textController.updateSpans(
+      snap.spans,
+      secure: isSecureInput(snap.secure, snap.inputKind),
+      notify: false,
+    );
     final val = _textController.value;
     final composing = val.composing.isValid && !val.composing.isCollapsed;
     if (composing) {

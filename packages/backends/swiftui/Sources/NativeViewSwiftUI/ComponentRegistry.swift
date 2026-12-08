@@ -144,14 +144,21 @@ public extension NvSwiftUIOverlayComponent {
 }
 
 public extension View {
-    /// Applies explicit `Visual` background fill, corner-radius clip, and border stroke onto a native SwiftUI overlay.
+    /// Applies explicit `Visual` background fill (or wide-gamut `backgroundColor`), corner-radius clip, and border stroke onto a native SwiftUI overlay.
     @ViewBuilder
-    func nvOverlayChrome(background: NvColor?, borderColor: NvColor?, borderWidth: CGFloat, cornerRadius: CGFloat) -> some View {
-        let withBg = self.background(NvSceneRenderer.color(background) ?? .clear)
+    func nvOverlayChrome(background: NvColor? = nil, backgroundColor: Color? = nil, borderColor: NvColor?, borderWidth: CGFloat, cornerRadius: CGFloat) -> some View {
+        let withBg = self.background(backgroundColor ?? NvSceneRenderer.color(background) ?? .clear)
         let clipped: AnyView = cornerRadius > 0 ? AnyView(withBg.clipShape(RoundedRectangle(cornerRadius: cornerRadius))) : AnyView(withBg)
         if borderWidth > 0, let stroke = NvSceneRenderer.color(borderColor) {
             clipped.overlay(RoundedRectangle(cornerRadius: cornerRadius).strokeBorder(stroke, lineWidth: borderWidth))
         } else { clipped }
+    }
+
+    /// Applies conditional non-empty accessibility label and hint metadata to a native SwiftUI overlay.
+    @ViewBuilder
+    func nvOverlayAccessibility(label: String, hint: String?) -> some View {
+        let labeled: AnyView = label.isEmpty ? AnyView(self) : AnyView(self.accessibilityLabel(Text(label)))
+        if let hint, !hint.isEmpty { labeled.accessibilityHint(Text(hint)) } else { labeled }
     }
 
     /// Absorbs pointer/tap hits over a disabled native SwiftUI control so taps never fall through to underlying nodes.

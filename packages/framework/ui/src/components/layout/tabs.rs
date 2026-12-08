@@ -17,14 +17,16 @@ use nativeview_store::{NodeId, NodeStore, MAX_TREE_DEPTH};
 use nativeview_style::TypedStyle;
 use nativeview_tables::semantics::{resolve_effective_visibility_hidden, StaticSemanticOracle};
 use nativeview_tables::tables::{
-    Accessibility, AriaOrientation, AriaRole, AriaTriState, Display, FlexWrap, Layout, TextAlign,
-    Visibility, Visual,
+    Accessibility, AriaOrientation, AriaRole, AriaTriState, Display, FlexWrap, Interaction, Layout,
+    TextAlign, Visibility, Visual,
 };
 use nativeview_view::{
     component, table_fn, use_controlled_signal, use_node_ref, AnyView, AriaProps, ChildrenFn,
-    ControlledSignal, ModifierList, Node, NodeRef, OptProp, OptTextProp, Prop, Show, View,
+    ControlledSignal, ModifierList, Node, NodeRef, OptProp, OptTextProp, Prop, Show,
+    TypedEventModifier, View,
 };
 
+use crate::components::actions::{PressActivationKeys, Pressable};
 use crate::components::interactive::{use_instance_id, with_pressable_states, InteractionProps};
 use crate::components::roles::{tab_colors, ControlColors};
 use crate::focus::{FocusableEntry, Orientation, RovingFocus};
@@ -331,75 +333,13 @@ pub fn TabTrigger(
     let ctx_key = ctx;
     let val_key = value;
 
-    Node::new()
-        .debug_id(tab_id_default)
-        .test_id(resolved_test_id)
-        .with(register_mod)
-        .with(with)
-        .aria(
-            AriaProps::new()
-                .role(AriaRole::Tab)
-                .selected(move || {
-                    Some(if is_sel_aria() {
-                        AriaTriState::True
-                    } else {
-                        AriaTriState::False
-                    })
-                })
-                .controls(controls_id),
-        )
-        .with(
-            InteractionProps::new()
-                .disabled(disabled)
-                .focusable(true)
-                .tab_index(move || {
-                    Some(if is_sel_tab() && !disabled.get() {
-                        0i16
-                    } else {
-                        -1i16
-                    })
-                }),
-        )
-        .style(move || {
-            let theme = use_theme();
-            let sel = is_sel_style();
-            let dis = disabled.get();
-            let ControlColors {
-                bg,
-                border_width: bw,
-                border: bc,
-                ..
-            } = tab_colors(&theme, sel, false);
-
-            with_pressable_states(
-                TypedStyle::new()
-                    .min_width_px(0.0)
-                    .min_height_px(theme.scaled_control_px(34.0))
-                    .padding_xy(theme.spacing.md, theme.spacing.sm)
-                    .justify_content(FlexJustify::Center)
-                    .align_items(FlexAlign::Center)
-                    .surface(TypedSurfaceStyle {
-                        background: bg,
-                        border_width: bw,
-                        border_color: bc,
-                        border_radius: theme.radius.sm,
-                        opacity: if dis { 0.45 } else { 1.0 },
-                        box_shadow: None,
-                    }),
-                &theme,
-                bg,
-                dis,
-            )
-            .merge_opt(nv_style.get().as_ref())
-        })
-        .on_press(move |_| {
-            if !untrack(|| disabled.get())
-                && let Some(ref c) = ctx_press
-            {
-                c.select(val_press.clone());
-            }
-        })
-        .on_key(InteractionEvent::KeyDown, move |cx| {
+    let mut mods = ModifierList::new();
+    if let Some(reg) = register_mod {
+        mods.push(reg);
+    }
+    mods.push(TypedEventModifier::<Interaction> {
+        event: InteractionEvent::KeyDown,
+        listener: Rc::new(move |cx| {
             let ev = cx.event();
             if ev.is_composing() || ev.meta() || ev.ctrl() || ev.alt() {
                 return;
@@ -407,7 +347,7 @@ pub fn TabTrigger(
             let key = ev.key().to_owned();
             if let Some(ref c) = ctx_key {
                 match key.as_str() {
-                    "Enter" | " " | "Space" if !untrack(|| disabled.get()) => {
+                    "Enter" | " " | "Space" if !ev.repeat() && !untrack(|| disabled.get()) => {
                         cx.stop_propagation();
                         c.select(val_key.clone());
                     }
@@ -418,27 +358,96 @@ pub fn TabTrigger(
                     }
                 }
             }
-        })
-        .child(
-            Node::new()
-                .style(move || {
-                    let theme = use_theme();
-                    let sel = is_sel_text();
-                    let ControlColors { fg, .. } = tab_colors(&theme, sel, false);
-                    TypedStyle::new()
-                        .flex_shrink(1.0)
-                        .min_width_px(0.0)
-                        .line_height_ratio(theme.typography.ui.line_height)
-                        .text_style(TypedTextStyle {
-                            color: fg,
-                            font_size: theme.typography.ui.size,
-                            font_weight: if sel { 600 } else { 500 },
-                            text_align: TextAlign::Center,
-                            opacity: 1.0,
-                        })
-                })
-                .child(children),
+        }),
+    });
+    mods.extend_list(with);
+
+    let tab_style = move || {
+        let theme = use_theme();
+        let sel = is_sel_style();
+        let dis = disabled.get();
+        let ControlColors {
+            bg,
+            border_width: bw,
+            border: bc,
+            ..
+        } = tab_colors(&theme, sel, false);
+
+        with_pressable_states(
+            TypedStyle::new()
+                .min_width_px(0.0)
+                .min_height_px(theme.scaled_control_px(34.0))
+                .padding_xy(theme.spacing.md, theme.spacing.sm)
+                .justify_content(FlexJustify::Center)
+                .align_items(FlexAlign::Center)
+                .surface(TypedSurfaceStyle {
+                    background: bg,
+                    border_width: bw,
+                    border_color: bc,
+                    border_radius: theme.radius.sm,
+                    opacity: if dis { 0.45 } else { 1.0 },
+                    box_shadow: None,
+                }),
+            &theme,
+            bg,
+            dis,
         )
+        .merge_opt(nv_style.get().as_ref())
+    };
+
+    let inner = Node::new()
+        .style(move || {
+            let theme = use_theme();
+            let sel = is_sel_text();
+            let ControlColors { fg, .. } = tab_colors(&theme, sel, false);
+            TypedStyle::new()
+                .flex_shrink(1.0)
+                .min_width_px(0.0)
+                .line_height_ratio(theme.typography.ui.line_height)
+                .text_style(TypedTextStyle {
+                    color: fg,
+                    font_size: theme.typography.ui.size,
+                    font_weight: if sel { 600 } else { 500 },
+                    text_align: TextAlign::Center,
+                    opacity: 1.0,
+                })
+        })
+        .child(children);
+
+    let mut pressable = Pressable::builder()
+        .id(tab_id_default)
+        .test_id(resolved_test_id)
+        .aria_role(AriaRole::Tab)
+        .aria_selected(OptProp::Derived(Box::new(move || {
+            Some(if is_sel_aria() {
+                AriaTriState::True
+            } else {
+                AriaTriState::False
+            })
+        })))
+        .aria_controls(controls_id)
+        .disabled(disabled)
+        .tab_index(OptProp::Derived(Box::new(move || {
+            Some(if is_sel_tab() && !disabled.get() {
+                0i16
+            } else {
+                -1i16
+            })
+        })))
+        .activation_keys(PressActivationKeys::None)
+        .nv_style(OptProp::Derived(Box::new(move || Some(tab_style()))))
+        .with(mods)
+        .children(inner);
+
+    if let Some(c) = ctx_press {
+        pressable = pressable.on_press(move |()| {
+            if !untrack(|| disabled.get()) {
+                c.select(val_press.clone());
+            }
+        });
+    }
+
+    pressable.build()
 }
 
 /// Content panel paired with a [`TabTrigger`] (`accessibilityRole="tabpanel"`, `aria-labelledby`).

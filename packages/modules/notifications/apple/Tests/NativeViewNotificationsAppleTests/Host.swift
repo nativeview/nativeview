@@ -1,13 +1,49 @@
 import CNvAbi
 import Foundation
 import NativeViewHost
-import NativeViewNotificationsApple
+@testable import NativeViewNotificationsApple
+import NativeViewNotificationsAppleCore
 import NotificationsHybridAbi
 import NotificationsPolicy
 import XCTest
 
+private final class SwiftSinkCapture: @unchecked Sendable {
+    let lock = NSLock()
+    var clickedIds: [String] = []
+    var clickedActions: [UInt32?] = []
+    var dismissedIds: [String] = []
+}
+
+private final class SwiftDrainStressCtx: @unchecked Sendable {
+    let entered = DispatchSemaphore(value: 0)
+    let release = DispatchSemaphore(value: 0)
+    let lock = NSLock()
+    var freed = false
+    var emits = 0
+}
+
+private final class SwiftReentrantCtx: @unchecked Sendable {
+    unowned let host: AppleNotificationsHost
+    let lock = NSLock()
+    var calls = 0
+
+    init(host: AppleNotificationsHost) {
+        self.host = host
+    }
+}
+
 final class AppleNotificationsHostTests: XCTestCase {
     private let surface = NvSurfaceToken(surface_id: 1, reload_gen: 1)
+
+    private func assertInvalidArg(_ block: () throws -> Void) {
+        XCTAssertThrowsError(try block()) { err in
+            guard case DirectError.status(let code) = err else {
+                XCTFail("Expected DirectError.status, got \(err)")
+                return
+            }
+            XCTAssertEqual(code, ModStatus.invalidArg.rawValue)
+        }
+    }
 
     func testUnbundledProcessSafelyReportsNotDeterminedAndUnsupported() throws {
         // `swift test` runs inside an unbundled `xctest` executable — `UNUserNotificationCenter`
@@ -44,27 +80,84 @@ final class AppleNotificationsHostTests: XCTestCase {
         }
         XCTAssertFalse(flag.called)
 
-        // scheduleOrShow rejects invalid empty id / too-many actions before hitting the OS core.
-        XCTAssertThrowsError(try host.scheduleOrShow(surface: surface, request: NotificationRequest(id: ""))) { err in
-            guard case DirectError.status(let code) = err else {
-                XCTFail("Expected DirectError.status, got \(err)")
-                return
-            }
-            XCTAssertEqual(code, ModStatus.invalidArg.rawValue)
+        // Full contract.rs validation rejections before hitting the OS core.
+        assertInvalidArg { try host.scheduleOrShow(surface: surface, request: NotificationRequest(id: "")) }
+        assertInvalidArg {
+            try host.scheduleOrShow(
+                surface: surface,
+                request: NotificationRequest(id: "has space", title: "Hello", body: "World")
+            )
         }
-
-        let tooManyActions = NotificationRequest(
-            id: "act-overflow",
-            title: "Hello",
-            body: "World",
-            actionLabels: Array(repeating: "Btn", count: Int(NV_MAX_NOTIFICATION_ACTION_LABELS) + 1)
-        )
-        XCTAssertThrowsError(try host.scheduleOrShow(surface: surface, request: tooManyActions)) { err in
-            guard case DirectError.status(let code) = err else {
-                XCTFail("Expected DirectError.status, got \(err)")
-                return
-            }
-            XCTAssertEqual(code, ModStatus.invalidArg.rawValue)
+        assertInvalidArg {
+            try host.scheduleOrShow(
+                surface: surface,
+                request: NotificationRequest(id: "bidi\u{202E}id", title: "Hello", body: "World")
+            )
+        }
+        assertInvalidArg {
+            try host.scheduleOrShow(
+                surface: surface,
+                request: NotificationRequest(id: "ok", title: "   \u{200B}  ", body: "World")
+            )
+        }
+        assertInvalidArg {
+            try host.scheduleOrShow(
+                surface: surface,
+                request: NotificationRequest(
+                    id: "ok",
+                    title: String(repeating: "t", count: Int(NV_MAX_NOTIFICATION_TITLE_BYTES) + 1),
+                    body: "World"
+                )
+            )
+        }
+        assertInvalidArg {
+            try host.scheduleOrShow(
+                surface: surface,
+                request: NotificationRequest(
+                    id: "ok",
+                    title: "Hello",
+                    body: String(repeating: "b", count: Int(NV_MAX_NOTIFICATION_BODY_BYTES) + 1)
+                )
+            )
+        }
+        assertInvalidArg {
+            try host.scheduleOrShow(
+                surface: surface,
+                request: NotificationRequest(
+                    id: "ok",
+                    title: "Hello",
+                    body: "World",
+                    subtitle: String(repeating: "s", count: Int(NV_MAX_NOTIFICATION_SUBTITLE_BYTES) + 1)
+                )
+            )
+        }
+        assertInvalidArg {
+            try host.scheduleOrShow(
+                surface: surface,
+                request: NotificationRequest(id: "ok", title: "Hello", body: "World", tag: "")
+            )
+        }
+        assertInvalidArg {
+            try host.scheduleOrShow(
+                surface: surface,
+                request: NotificationRequest(
+                    id: "act-overflow",
+                    title: "Hello",
+                    body: "World",
+                    actionLabels: Array(repeating: "Btn", count: Int(NV_MAX_NOTIFICATION_ACTION_LABELS) + 1)
+                )
+            )
+        }
+        assertInvalidArg {
+            try host.scheduleOrShow(
+                surface: surface,
+                request: NotificationRequest(
+                    id: "act-too-long",
+                    title: "Hello",
+                    body: "World",
+                    actionLabels: [String(repeating: "x", count: Int(NV_MAX_NOTIFICATION_ACTION_LABEL_BYTES) + 1)]
+                )
+            )
         }
 
         // Valid request on unbundled CLI process returns unsupported cleanly.
@@ -86,14 +179,9 @@ final class AppleNotificationsHostTests: XCTestCase {
             XCTAssertEqual(code, ModStatus.unsupported.rawValue)
         }
 
-        // cancelNotification rejects empty id and returns unsupported on unbundled process for valid id.
-        XCTAssertThrowsError(try host.cancelNotification(surface: surface, id: "")) { err in
-            guard case DirectError.status(let code) = err else {
-                XCTFail("Expected DirectError.status, got \(err)")
-                return
-            }
-            XCTAssertEqual(code, ModStatus.invalidArg.rawValue)
-        }
+        // cancelNotification rejects invalid id and returns unsupported on unbundled process for valid id.
+        assertInvalidArg { try host.cancelNotification(surface: surface, id: "") }
+        assertInvalidArg { try host.cancelNotification(surface: surface, id: "bad id") }
         XCTAssertThrowsError(try host.cancelNotification(surface: surface, id: "notif-1")) { err in
             guard case DirectError.status(let code) = err else {
                 XCTFail("Expected DirectError.status, got \(err)")
@@ -108,6 +196,173 @@ final class AppleNotificationsHostTests: XCTestCase {
             }
             XCTAssertEqual(code, ModStatus.unsupported.rawValue)
         }
+    }
+
+    func testSetEventSinkPushEmissionIngressFilteringAndDeinit() throws {
+        let cap = SwiftSinkCapture()
+        let capCtx = Unmanaged.passRetained(cap).toOpaque()
+        defer { Unmanaged<SwiftSinkCapture>.fromOpaque(capCtx).release() }
+
+        let emitFn: @convention(c) (
+            UnsafeMutableRawPointer?, NvSurfaceToken, UInt32, UInt32, UInt32,
+            UnsafePointer<UInt8>?, Int
+        ) -> Int32 = { ctx, _, svc, evId, _, ptr, len in
+            guard let ctx, svc == NotificationsDirectConstants.serviceId else {
+                return ModStatus.invalidArg.rawValue
+            }
+            let c = Unmanaged<SwiftSinkCapture>.fromOpaque(ctx).takeUnretainedValue()
+            let bytes = (ptr != nil && len > 0) ? Data(bytes: ptr!, count: len) : Data()
+            c.lock.lock()
+            defer { c.lock.unlock() }
+            if evId == 1 {
+                var reader = WireReader(Array(bytes))
+                if let ev = try? NotificationsClickedEvent.decodeWire(from: &reader) {
+                    c.clickedIds.append(ev.id)
+                    c.clickedActions.append(ev.actionIndex)
+                }
+            } else if evId == 2 {
+                c.dismissedIds.append(String(decoding: bytes, as: UTF8.self))
+            }
+            return ModStatus.ok.rawValue
+        }
+
+        do {
+            let host = AppleNotificationsHost()
+            host.setEventSink(NvDirectEventSink(sink_ctx: capCtx, emit_fn: emitFn))
+
+            // Invalid OS event IDs are filtered on ingress (never queued or pushed).
+            host.pushEventForTesting(kindRaw: NotificationEventKind.clicked.rawValue, id: "bad id", actionIndexRaw: 0)
+            host.pushEventForTesting(kindRaw: NotificationEventKind.clicked.rawValue, id: "bidi\u{202E}bad", actionIndexRaw: 0)
+
+            // Valid click & dismiss (dismiss clamps actionIndex to nil).
+            host.pushEventForTesting(kindRaw: NotificationEventKind.clicked.rawValue, id: "ev-click", actionIndexRaw: 1)
+            host.pushEventForTesting(kindRaw: NotificationEventKind.dismissed.rawValue, id: "ev-dismiss", actionIndexRaw: 2)
+
+            let drained = try host.pollEvents(surface: surface)
+            XCTAssertEqual(drained.count, 2)
+            XCTAssertEqual(drained[0].id, "ev-click")
+            XCTAssertEqual(drained[0].actionIndex, 1)
+            XCTAssertEqual(drained[1].id, "ev-dismiss")
+            XCTAssertNil(drained[1].actionIndex)
+
+            XCTAssertEqual(cap.clickedIds, ["ev-click"])
+            XCTAssertEqual(cap.clickedActions, [1])
+            XCTAssertEqual(cap.dismissedIds, ["ev-dismiss"])
+            // `host` goes out of scope here, exercising `deinit` sink teardown + native destroy.
+        }
+    }
+
+    func testConcurrentSetEventSinkNullDrainsInFlightEmitAndReentrantClearDoesNotDeadlock() {
+        let host = AppleNotificationsHost()
+
+        // 1. Concurrent teardown drain barrier.
+        let stress = SwiftDrainStressCtx()
+        let stressCtx = Unmanaged.passRetained(stress).toOpaque()
+        defer { Unmanaged<SwiftDrainStressCtx>.fromOpaque(stressCtx).release() }
+
+        let blockingEmit: @convention(c) (
+            UnsafeMutableRawPointer?, NvSurfaceToken, UInt32, UInt32, UInt32,
+            UnsafePointer<UInt8>?, Int
+        ) -> Int32 = { ctx, _, _, _, _, _, _ in
+            guard let ctx else { return ModStatus.ok.rawValue }
+            let st = Unmanaged<SwiftDrainStressCtx>.fromOpaque(ctx).takeUnretainedValue()
+            st.entered.signal()
+            st.release.wait()
+            st.lock.lock()
+            let wasFreed = st.freed
+            st.emits += 1
+            st.lock.unlock()
+            XCTAssertFalse(wasFreed, "sink ctx freed while emit was still in flight!")
+            return ModStatus.ok.rawValue
+        }
+
+        host.setEventSink(NvDirectEventSink(sink_ctx: stressCtx, emit_fn: blockingEmit))
+
+        let emitterDone = expectation(description: "emitter done")
+        DispatchQueue.global().async {
+            host.pushEventForTesting(kindRaw: NotificationEventKind.clicked.rawValue, id: "drain-1", actionIndexRaw: 0)
+            emitterDone.fulfill()
+        }
+
+        stress.entered.wait()
+
+        let clearedFlag = SwiftDrainStressCtx()
+        let clearerDone = expectation(description: "clearer done")
+        DispatchQueue.global().async {
+            host.setEventSink(NvDirectEventSink(sink_ctx: nil, emit_fn: nil))
+            clearedFlag.lock.lock()
+            clearedFlag.emits = 1
+            clearedFlag.lock.unlock()
+            clearerDone.fulfill()
+        }
+
+        Thread.sleep(forTimeInterval: 0.025)
+        clearedFlag.lock.lock()
+        let clearedTooEarly = clearedFlag.emits != 0
+        clearedFlag.lock.unlock()
+        XCTAssertFalse(clearedTooEarly, "setEventSink(null) must block until in-flight emit returns")
+
+        stress.release.signal()
+        wait(for: [clearerDone, emitterDone], timeout: 2.0)
+
+        stress.lock.lock()
+        stress.freed = true
+        let emitCount = stress.emits
+        stress.lock.unlock()
+        XCTAssertEqual(emitCount, 1)
+
+        // 2. Re-entrant setEventSink(null) from inside emit_fn does not self-deadlock.
+        let rctx = SwiftReentrantCtx(host: host)
+        let rptr = Unmanaged.passRetained(rctx).toOpaque()
+        defer { Unmanaged<SwiftReentrantCtx>.fromOpaque(rptr).release() }
+
+        let reentrantEmit: @convention(c) (
+            UnsafeMutableRawPointer?, NvSurfaceToken, UInt32, UInt32, UInt32,
+            UnsafePointer<UInt8>?, Int
+        ) -> Int32 = { ctx, _, _, _, _, _, _ in
+            guard let ctx else { return ModStatus.ok.rawValue }
+            let st = Unmanaged<SwiftReentrantCtx>.fromOpaque(ctx).takeUnretainedValue()
+            st.lock.lock()
+            st.calls += 1
+            st.lock.unlock()
+            st.host.setEventSink(NvDirectEventSink(sink_ctx: nil, emit_fn: nil))
+            return ModStatus.ok.rawValue
+        }
+
+        host.setEventSink(NvDirectEventSink(sink_ctx: rptr, emit_fn: reentrantEmit))
+        host.pushEventForTesting(kindRaw: NotificationEventKind.dismissed.rawValue, id: "reentrant-1")
+        host.pushEventForTesting(kindRaw: NotificationEventKind.dismissed.rawValue, id: "reentrant-2")
+        XCTAssertEqual(rctx.calls, 1)
+    }
+
+    func testDuplicateRequestIdCancelsSupersededToken() {
+        let host = AppleNotificationsHost()
+        final class Counter: @unchecked Sendable {
+            let lock = NSLock()
+            var firstCalled = false
+            var secondCalled = false
+        }
+        let counter = Counter()
+        let ctx1 = host.registerPermissionForTesting(requestId: 77) { _ in
+            counter.lock.lock()
+            counter.firstCalled = true
+            counter.lock.unlock()
+        }
+        let ctx2 = host.registerPermissionForTesting(requestId: 77) { _ in
+            counter.lock.lock()
+            counter.secondCalled = true
+            counter.lock.unlock()
+        }
+        XCTAssertNotNil(ctx1)
+        XCTAssertNotNil(ctx2)
+
+        AppleNotificationsHost.completePermissionForTesting(
+            ctx: ctx1, status: NV_NOTIFICATIONS_APPLE_OK, permRaw: NotificationPermission.granted.rawValue)
+        AppleNotificationsHost.completePermissionForTesting(
+            ctx: ctx2, status: NV_NOTIFICATIONS_APPLE_OK, permRaw: NotificationPermission.granted.rawValue)
+
+        XCTAssertFalse(counter.firstCalled, "superseded duplicate requestId must be cancelled")
+        XCTAssertTrue(counter.secondCalled)
     }
 
     func testDirectRegistrationOpsTable() throws {

@@ -348,6 +348,8 @@ pub enum InteractionEvent {
 pub enum ScrollEvent {
     /// Scroll container offset or content size updated.
     Scroll = 0,
+    /// Scroll container settled onto a scroll-snap target.
+    Snap = 1,
 }
 
 /// Events emitted by the `Layout` table (`nv.layout`).

@@ -17,6 +17,7 @@ use nativeview_view::{component, view, AriaProps, View};
 use crate::i18n_copy::copy;
 use crate::sections::core_controls_card::CoreControlsCard;
 use crate::sections::forms_extras::{MobileAutofillSelectionCard, UndoRedoHistoryCard};
+use crate::sections::native_controls_card::NativeControlsCard;
 use crate::sections::{responsive_two_col, responsive_two_col_cell, SectionHeader};
 use crate::shell::AppHandle;
 
@@ -120,10 +121,10 @@ pub fn FormsSection(handle: AppHandle) -> impl View {
             SectionHeader(
                 title: move || copy("Inputs & Forms", pseudo()),
                 subtitle: move || copy(
-                    "Typed AutofillHint + InputMode text fields, tri-state Checkbox/Switch toggles, RadioGroup, Slider/RangeSlider, typeahead Select, Tooltip, live FormState sync + cross-field validation, and UndoRedoStack history.",
+                    "Typed AutofillHint + InputMode text fields, tri-state Checkbox/Switch toggles, RadioGroup, Slider/RangeSlider, typeahead Select, Tooltip, side-by-side Native OS Controls vs. styled controls, live FormState validation, and UndoRedoStack history.",
                     pseudo(),
                 ),
-                tag: "10 Controls",
+                tag: "17 Controls",
             )
 
             Node(style: move || responsive_two_col(use_theme().text_scale)) {
@@ -428,6 +429,8 @@ pub fn FormsSection(handle: AppHandle) -> impl View {
                     CoreControlsCard(pseudo: pseudo)
                 }
             }
+
+            NativeControlsCard(handle: handle, pseudo: pseudo)
         }
     }
 }

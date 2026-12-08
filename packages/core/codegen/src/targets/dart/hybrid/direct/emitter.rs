@@ -29,6 +29,18 @@ use super::codec::{
 use super::host::emit_dart_direct_host_module;
 use super::super::type_helpers::{dart_direct_method_sig, dart_key64_const, dart_type};
 
+pub(crate) fn emit_dart_direct_host_ffi_only(
+    out: &mut CodeWriter,
+    m: &HybridModuleSpec,
+    spec: &HybridFileSpec,
+) {
+    let pascal = to_pascal_case(&m.name);
+    if let Some(ref batch) = DirectBatchSpec::from_module(m, spec) {
+        emit_dart_batch_builder(out, batch, spec);
+    }
+    emit_dart_direct_host_module(out, m, &pascal, spec);
+}
+
 pub(crate) fn emit_dart_direct_module(
     out: &mut CodeWriter,
     m: &HybridModuleSpec,

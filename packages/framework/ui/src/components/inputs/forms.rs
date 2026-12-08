@@ -1,32 +1,29 @@
 //! Accessible form controls: [`Input`], [`Checkbox`], and [`Switch`].
 
 use std::borrow::Cow;
-use std::rc::Rc;
 
-use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify, InteractionEvent};
+use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nativeview_haptics::PressHaptic;
 use nativeview_reactive::{untrack, Callback};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, AriaTriState, Interaction, TextAlign};
+use nativeview_tables::tables::{AriaRole, AriaTriState, TextAlign};
 use nativeview_view::{
-    component, table_value, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
-    TypedEventModifier, View,
+    component, table_value, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, View,
 };
 
-use crate::components::actions::ToggleAction;
+use crate::components::actions::{PressActivationKeys, Pressable, ToggleAction};
 use crate::components::form_view::CheckedFormField;
 pub use crate::components::inputs::input::Input;
-use crate::components::interactive::{with_pressable_states, InteractionProps};
+use crate::components::interactive::with_pressable_states;
 use crate::components::roles::{checkbox_colors, switch_colors};
-use crate::components::tooltip::{
-    apply_tooltip_disabled_pointer_events, merge_aria_describedby, use_tooltip_trigger,
-};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::use_theme;
 
 pub use nativeview_checkbox::CheckboxState;
 
 /// Accessible tri-state checkbox (`CheckboxState`, `aria-checked="true"|"false"|"mixed"`,
-/// `Space` toggle, draft-safe `FormHiddenField`, and `TooltipTriggerContext` integration).
+/// `Space`-only toggle, draft-safe `FormHiddenField`, and `TooltipTriggerContext` integration)
+/// built on [`Pressable`].
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn Checkbox(
@@ -44,11 +41,9 @@ pub fn Checkbox(
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
 ) -> impl View {
-    let tip_ctx = use_tooltip_trigger();
     let checked = checked.into_copy();
     let disabled = disabled.into_copy();
     let label_copy = label.into_copy();
-    let aria_desc = aria_describedby.into_copy();
     let a11y_copy = accessibility_label.into_copy();
     let nv_style = nv_style.into_copy();
 
@@ -66,9 +61,6 @@ pub fn Checkbox(
 
     let a11y_label =
         OptTextProp::Derived(Box::new(move || a11y_copy.get().or_else(|| label_copy.get())));
-    let merged_desc = OptTextProp::Derived(Box::new(move || {
-        merge_aria_describedby(aria_desc.get().map(Cow::into_owned), tip_ctx).map(Cow::Owned)
-    }));
 
     let checkbox_box = Node::new()
         .style(move || {
@@ -149,120 +141,72 @@ pub fn Checkbox(
         cf.build()
     });
 
-    let mut node = Node::new()
-        .debug_id(id)
-        .test_id(test_id)
-        .aria(
-            AriaProps::new()
-                .role(AriaRole::Checkbox)
-                .label(a11y_label)
-                .checked(move || {
-                    Some(match checked.get() {
-                        CheckboxState::Unchecked => AriaTriState::False,
-                        CheckboxState::Checked => AriaTriState::True,
-                        CheckboxState::Indeterminate => AriaTriState::Mixed,
-                    })
-                })
-                .described_by(merged_desc),
+    let row_style = move || {
+        let theme = use_theme();
+        let dis = disabled.get();
+        with_pressable_states(
+            TypedStyle::new()
+                .flex_row()
+                .align_items(FlexAlign::Center)
+                .min_width_px(0.0)
+                .min_height_px(theme.scaled_control_px(28.0))
+                .gap(theme.spacing.sm)
+                .padding_xy(theme.spacing.xs, 2.0)
+                .surface(TypedSurfaceStyle {
+                    background: ColorRgba::TRANSPARENT,
+                    border_width: 0.0,
+                    border_color: ColorRgba::TRANSPARENT,
+                    border_radius: theme.radius.sm,
+                    opacity: if dis { 0.5 } else { 1.0 },
+                    box_shadow: None,
+                }),
+            &theme,
+            ColorRgba::TRANSPARENT,
+            dis,
         )
-        .with(
-            InteractionProps::new()
-                .disabled(disabled)
-                .focusable(true)
-                .tab_index(move || Some(if disabled.get() { -1i16 } else { 0i16 })),
-        )
-        .style(move || {
-            let theme = use_theme();
-            let dis = disabled.get();
-            apply_tooltip_disabled_pointer_events(
-                with_pressable_states(
-                    TypedStyle::new()
-                        .flex_row()
-                        .align_items(FlexAlign::Center)
-                        .min_width_px(0.0)
-                        .min_height_px(theme.scaled_control_px(28.0))
-                        .gap(theme.spacing.sm)
-                        .padding_xy(theme.spacing.xs, 2.0)
-                        .surface(TypedSurfaceStyle {
-                            background: ColorRgba::TRANSPARENT,
-                            border_width: 0.0,
-                            border_color: ColorRgba::TRANSPARENT,
-                            border_radius: theme.radius.sm,
-                            opacity: if dis { 0.5 } else { 1.0 },
-                            box_shadow: None,
-                        }),
-                    &theme,
-                    ColorRgba::TRANSPARENT,
-                    dis,
-                )
-                .merge_opt(nv_style.get().as_ref()),
-                dis,
-                tip_ctx,
-            )
-        })
-        .with(mods);
+        .merge_opt(nv_style.get().as_ref())
+    };
 
-    if let Some(tip) = tip_ctx {
-        node = node
-            .on_blur(move |_| {
-                let _ = tip.on_blur.try_call(());
+    let mut pressable = Pressable::builder()
+        .id(id)
+        .test_id(test_id)
+        .aria_role(AriaRole::Checkbox)
+        .aria_checked(OptProp::Derived(Box::new(move || {
+            Some(match checked.get() {
+                CheckboxState::Unchecked => AriaTriState::False,
+                CheckboxState::Checked => AriaTriState::True,
+                CheckboxState::Indeterminate => AriaTriState::Mixed,
             })
-            .when(
-                move || !disabled.get(),
-                move || TypedEventModifier::<Interaction> {
-                    event: InteractionEvent::Focus,
-                    listener: Rc::new(move |_| {
-                        let _ = tip.on_focus.try_call(());
-                    }),
-                },
-            );
-    }
+        })))
+        .activation_keys(PressActivationKeys::SpaceOnly)
+        .disabled(disabled)
+        .accessibility_label(a11y_label)
+        .aria_describedby(aria_describedby)
+        .nv_style(OptProp::Derived(Box::new(move || Some(row_style()))))
+        .with(mods)
+        .children((checkbox_box, label_view, hidden_field));
 
     if has_toggle_handler {
-        let toggle_active = Prop::Derived(Box::new(move || !disabled.get()));
-        node = node.when(toggle_active, move || {
-            let fire = move || {
-                if untrack(|| disabled.get()) {
-                    return;
-                }
-                let next = untrack(|| checked.get()).toggled_bool();
-                if let Some(handler) = on_change {
-                    let _ = handler.try_call(next);
-                }
-                if let Some(act) = action_invoke {
-                    let _ = act.try_call(next);
-                }
-            };
-            let press_mod = TypedEventModifier::<Interaction> {
-                event: InteractionEvent::Press,
-                listener: Rc::new(move |_| fire()),
-            };
-            let key_mod = TypedEventModifier::<Interaction> {
-                event: InteractionEvent::KeyDown,
-                listener: Rc::new(move |cx| {
-                    let ev = cx.event();
-                    if !ev.is_composing()
-                        && !ev.meta()
-                        && !ev.ctrl()
-                        && !ev.alt()
-                        && matches!(ev.key(), " " | "Space")
-                    {
-                        cx.stop_propagation();
-                        fire();
-                    }
-                }),
-            };
-            (press_mod, key_mod)
+        pressable = pressable.on_press(move |()| {
+            if untrack(|| disabled.get()) {
+                return;
+            }
+            let next = untrack(|| checked.get()).toggled_bool();
+            if let Some(handler) = on_change {
+                let _ = handler.try_call(next);
+            }
+            if let Some(act) = action_invoke {
+                let _ = act.try_call(next);
+            }
         });
     }
 
-    node.child(checkbox_box)
-        .child(label_view)
-        .child(hidden_field)
+    pressable.build()
 }
 
 /// Accessible toggle switch (`accessibilityRole="switch"`, `aria-checked`, `Space`/`Enter` toggle)
-/// emitting the standalone `nv.toggle` table alongside fallback track/thumb children.
+/// built on [`Pressable`], emitting the standalone `nv.toggle` table alongside fallback track/thumb
+/// children.
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn Switch(
@@ -280,12 +224,10 @@ pub fn Switch(
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
 ) -> impl View {
-    let tip_ctx = use_tooltip_trigger();
     let checked = checked.into_copy();
     let disabled = disabled.into_copy();
     let label_copy = label.into_copy();
     let tint = tint.into_copy();
-    let aria_desc = aria_describedby.into_copy();
     let a11y_copy = accessibility_label.into_copy();
     let nv_style = nv_style.into_copy();
 
@@ -307,26 +249,10 @@ pub fn Switch(
     };
 
     let has_toggle_handler = on_change.is_some() || action_invoke.is_some();
-    if has_toggle_handler {
-        // C1 declarative toggle haptics (`ToggleOn` / `ToggleOff` by next state); user `with`
-        // modifiers follow so callers can override or customize the style.
-        mods.push(nativeview_haptics::press_haptic_modifier(Prop::Derived(Box::new(
-            move || {
-                if checked.get() {
-                    nativeview_haptics::PressHaptic::ToggleOff
-                } else {
-                    nativeview_haptics::PressHaptic::ToggleOn
-                }
-            },
-        ))));
-    }
     mods.extend_list(with);
 
     let a11y_label =
         OptTextProp::Derived(Box::new(move || a11y_copy.get().or_else(|| label_copy.get())));
-    let merged_desc = OptTextProp::Derived(Box::new(move || {
-        merge_aria_describedby(aria_desc.get().map(Cow::into_owned), tip_ctx).map(Cow::Owned)
-    }));
 
     let track_view = Node::new()
         .style(move || {
@@ -420,79 +346,64 @@ pub fn Switch(
         cf.build()
     });
 
-    let mut node = Node::new()
-        .debug_id(id)
-        .test_id(test_id)
-        .aria(
-            AriaProps::new()
-                .role(AriaRole::Switch)
-                .label(a11y_label)
-                .checked(move || {
-                    Some(if checked.get() {
-                        AriaTriState::True
-                    } else {
-                        AriaTriState::False
-                    })
-                })
-                .described_by(merged_desc),
+    let row_style = move || {
+        let theme = use_theme();
+        let dis = disabled.get();
+        with_pressable_states(
+            TypedStyle::new()
+                .flex_row()
+                .align_items(FlexAlign::Center)
+                .min_width_px(0.0)
+                .min_height_px(theme.scaled_control_px(28.0))
+                .gap(theme.spacing.sm)
+                .padding_xy(theme.spacing.xs, 2.0)
+                .surface(TypedSurfaceStyle {
+                    background: ColorRgba::TRANSPARENT,
+                    border_width: 0.0,
+                    border_color: ColorRgba::TRANSPARENT,
+                    border_radius: theme.radius.sm,
+                    opacity: if dis { 0.5 } else { 1.0 },
+                    box_shadow: None,
+                }),
+            &theme,
+            ColorRgba::TRANSPARENT,
+            dis,
         )
-        .with(
-            InteractionProps::new()
-                .disabled(disabled)
-                .focusable(true)
-                .tab_index(move || Some(if disabled.get() { -1i16 } else { 0i16 })),
-        )
-        .style(move || {
-            let theme = use_theme();
-            let dis = disabled.get();
-            apply_tooltip_disabled_pointer_events(
-                with_pressable_states(
-                    TypedStyle::new()
-                        .flex_row()
-                        .align_items(FlexAlign::Center)
-                        .min_width_px(0.0)
-                        .min_height_px(theme.scaled_control_px(28.0))
-                        .gap(theme.spacing.sm)
-                        .padding_xy(theme.spacing.xs, 2.0)
-                        .surface(TypedSurfaceStyle {
-                            background: ColorRgba::TRANSPARENT,
-                            border_width: 0.0,
-                            border_color: ColorRgba::TRANSPARENT,
-                            border_radius: theme.radius.sm,
-                            opacity: if dis { 0.5 } else { 1.0 },
-                            box_shadow: None,
-                        }),
-                    &theme,
-                    ColorRgba::TRANSPARENT,
-                    dis,
-                )
-                .merge_opt(nv_style.get().as_ref()),
-                dis,
-                tip_ctx,
-            )
-        })
-        .with(mods);
+        .merge_opt(nv_style.get().as_ref())
+    };
 
-    if let Some(tip) = tip_ctx {
-        node = node
-            .on_blur(move |_| {
-                let _ = tip.on_blur.try_call(());
+    // Keep track first child, label second, hidden field last.
+    let mut pressable = Pressable::builder()
+        .id(id)
+        .test_id(test_id)
+        .aria_role(AriaRole::Switch)
+        .aria_checked(OptProp::Derived(Box::new(move || {
+            Some(if checked.get() {
+                AriaTriState::True
+            } else {
+                AriaTriState::False
             })
-            .when(
-                move || !disabled.get(),
-                move || TypedEventModifier::<Interaction> {
-                    event: InteractionEvent::Focus,
-                    listener: Rc::new(move |_| {
-                        let _ = tip.on_focus.try_call(());
-                    }),
-                },
-            );
-    }
+        })))
+        .activation_keys(PressActivationKeys::EnterAndSpace)
+        .disabled(disabled)
+        .accessibility_label(a11y_label)
+        .aria_describedby(aria_describedby)
+        .nv_style(OptProp::Derived(Box::new(move || Some(row_style()))))
+        .with(mods)
+        .children((track_view, label_view, hidden_field));
 
     if has_toggle_handler {
-        let toggle_active = Prop::Derived(Box::new(move || !disabled.get()));
-        node = node.when(toggle_active, move || {
-            let fire = move || {
+        // C1 declarative toggle haptics (`ToggleOn` / `ToggleOff` by next state); caller `with`
+        // modifiers run after built-in haptics inside `Pressable` so callers can override.
+        pressable = pressable
+            .haptic(OptProp::Derived(Box::new(move || {
+                Some(if checked.get() {
+                    PressHaptic::ToggleOff
+                } else {
+                    PressHaptic::ToggleOn
+                })
+            })))
+            .on_press(move |()| {
                 if untrack(|| disabled.get()) {
                     return;
                 }
@@ -503,30 +414,8 @@ pub fn Switch(
                 if let Some(act) = action_invoke {
                     let _ = act.try_call(next);
                 }
-            };
-            let press_mod = TypedEventModifier::<Interaction> {
-                event: InteractionEvent::Press,
-                listener: Rc::new(move |_| fire()),
-            };
-            let key_mod = TypedEventModifier::<Interaction> {
-                event: InteractionEvent::KeyDown,
-                listener: Rc::new(move |cx| {
-                    let ev = cx.event();
-                    if !ev.is_composing()
-                        && !ev.meta()
-                        && !ev.ctrl()
-                        && !ev.alt()
-                        && matches!(ev.key(), " " | "Space" | "Enter")
-                    {
-                        cx.stop_propagation();
-                        fire();
-                    }
-                }),
-            };
-            (press_mod, key_mod)
-        });
+            });
     }
 
-    // Keep track first child, label second, hidden field last.
-    node.child(track_view).child(label_view).child(hidden_field)
+    pressable.build()
 }

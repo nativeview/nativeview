@@ -15,8 +15,8 @@ use nativeview_arch_invariants::placement::capability_names::{
     capability_tokens, check_capability_names, file_hits, module_dirs, CAPABILITY_NAME_EXCEPTIONS,
 };
 use nativeview_arch_invariants::placement::host_policy::{
-    check_policy_families, scan_policy_sources, POLICY_FAMILIES, POLICY_FAMILY_BASELINE,
-    POLICY_SCAN_ROOTS,
+    check_no_ffi_targets, check_policy_families, scan_policy_sources, NoFfiTarget, NO_FFI_TARGETS,
+    POLICY_FAMILIES, POLICY_FAMILY_BASELINE, POLICY_SCAN_ROOTS,
 };
 use nativeview_arch_invariants::placement::loc_ratchet::{
     check_loc_ceilings, LOC_SLACK,
@@ -304,24 +304,38 @@ pub fn stripped(rel: &str, text: &str) -> Vec<(String, String)> {
 #[test]
 fn host_policy_rejects_copies() {
     let class = stripped("hosts/gtk-shell/NvGtkQueue.hpp", "class PendingUrlQueue final {\n};\n");
-    let v = check_policy_families(POLICY_FAMILIES, &[], &class);
+    let v = check_policy_families(POLICY_FAMILIES, &[], &[], &class);
     assert!(
         v.iter().any(|v| v.reason.contains("`deep-link-queue`") && v.line == 1),
         "[INV:host-policy-single-source] a new deep-link-queue class must fail: {:?}",
         reasons(&v)
     );
     let quiet = stripped("hosts/gtk-shell/A.cpp", "// class PendingUrlQueue\nauto s = \"PendingUrlQueue\";\n");
-    assert!(check_policy_families(POLICY_FAMILIES, &[], &quiet).is_empty());
+    assert!(check_policy_families(POLICY_FAMILIES, &[], &[], &quiet).is_empty());
     let owner = stripped("packages/modules/linking/src/queue.rs", "struct PendingUrlQueue;\n");
-    assert!(check_policy_families(POLICY_FAMILIES, &[], &owner).is_empty(), "the owner may define it");
-    let stale = check_policy_families(POLICY_FAMILIES, POLICY_FAMILY_BASELINE, &[]);
+    assert!(check_policy_families(POLICY_FAMILIES, &[], &[], &owner).is_empty(), "the owner may define it");
+    let stale = check_policy_families(POLICY_FAMILIES, POLICY_FAMILY_BASELINE, &[], &[]);
     assert_eq!(stale.len(), POLICY_FAMILY_BASELINE.len(), "a baseline row whose copy is gone fails");
+    let stale_no_ffi = check_policy_families(POLICY_FAMILIES, &[], NO_FFI_TARGETS, &[]);
+    assert_eq!(stale_no_ffi.len(), NO_FFI_TARGETS.len(), "a stale NO_FFI_TARGETS row must fail");
+
+    let bad_no_ffi = [NoFfiTarget {
+        family: "deep-link-queue",
+        path: "packages/modules/linking/dart/lib/src/host.dart",
+        vector_test: "packages/modules/linking/dart/test/missing_test.dart",
+        vectors_ref: "linking_contract_vectors.generated.dart",
+        why: "too short",
+    }];
+    let nv = check_no_ffi_targets(repo_index(), &bad_no_ffi);
+    assert!(nv.iter().any(|v| v.reason.contains("FFI-free")), "NO_FFI_TARGETS must reject dart:ffi files: {:?}", reasons(&nv));
+    assert!(nv.iter().any(|v| v.reason.contains("contract-vector test")), "NO_FFI_TARGETS must require vector test: {:?}", reasons(&nv));
+    assert!(nv.iter().any(|v| v.reason.contains("justify")), "NO_FFI_TARGETS must enforce MIN_WHY_CHARS: {:?}", reasons(&nv));
 
     let row = POLICY_FAMILY_BASELINE.iter().find(|c| c.family == "deep-link-queue").expect("a deep-link-queue row");
     let live = scan_policy_sources(repo_index());
     let (_, text) = live.iter().find(|(r, _)| r == row.path).expect("baselined file is scanned");
     let grown = vec![(row.path.to_string(), format!("{text}\nclass PendingUrlQueueExtra {{}};\n"))];
-    let v = check_policy_families(POLICY_FAMILIES, &[*row], &grown);
+    let v = check_policy_families(POLICY_FAMILIES, &[*row], &[], &grown);
     assert!(v.iter().any(|v| v.reason.contains("hand copy")), "a second copy in a baselined file fails: {:?}", reasons(&v));
 
     let hits = |text: &str| constant_hits(POLICIES, &strip_path("a.swift", text, Strip::CommentsAndStrings).expect("swift"));

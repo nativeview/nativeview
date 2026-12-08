@@ -19,8 +19,8 @@ use crate::components::roles::{badge_colors, badge_subtle_colors, button_colors,
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::{use_theme, Theme};
 pub use native_button::NativeButton;
-pub(crate) use pressable::is_activation_key;
-pub use pressable::Pressable;
+pub(crate) use pressable::{is_activation_key, is_space_key};
+pub use pressable::{PressActivationKeys, Pressable};
 pub use types::{
     BadgeVariant, ButtonRole, ButtonSize, ButtonValue, ButtonVariant, ControlAction, PressAction,
     PressableValue, ToggleAction,

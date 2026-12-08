@@ -223,6 +223,9 @@ impl SurfaceRuntime {
                     changed = true;
                 }
             }
+            if reduced_changed && inner.dispatch_pending_scroll_snaps(self.core.surface_id, now_ms) {
+                changed = true;
+            }
             if reduced_changed {
                 inner.state.tick_hooks.set_reduced_motion(env.reduced_motion, now_ms);
                 if inner.state.tick_hooks.take_publish_dirty() {
@@ -268,6 +271,9 @@ impl SurfaceRuntime {
                 if scene.set_scroll_reduced_motion(reduced) {
                     changed = true;
                 }
+            }
+            if inner.dispatch_pending_scroll_snaps(self.core.surface_id, now_ms) {
+                changed = true;
             }
             inner.state.tick_hooks.set_reduced_motion(reduced, now_ms);
             if inner.state.tick_hooks.take_publish_dirty() {
@@ -484,6 +490,7 @@ impl RuntimeInner {
         // mark `needs_publish` so `NvSceneView::scroll_offsets` updates; clamped changes are
         // retained inside `LaidOutScene` for scroll-event dispatch without forcing layout.
         let mut scroll_physics_active = false;
+        let mut stepped_scroll_physics = false;
         if self
             .state
             .scene
@@ -494,11 +501,12 @@ impl RuntimeInner {
             let scene = state.scene.as_mut().expect("checked scene.is_some()");
             let (still_active, visual_changed) = scene.step_scroll_physics(store, dt_s);
             scroll_physics_active = still_active;
+            stepped_scroll_physics = true;
             if visual_changed {
                 state.needs_publish = true;
             }
         }
-        self.tick_gesture_events(surface_id, now_ms, scroll_physics_active);
+        self.tick_gesture_events(surface_id, now_ms, stepped_scroll_physics);
 
         let layout_invalidated = self.state.intrinsic_size_dirty
             || (has_changes && changes_affect_layout(&self.state.merged_changes));

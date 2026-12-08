@@ -7,7 +7,7 @@ use std::sync::Arc;
 use nativeview_abi::ColorRgba;
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 use skia_safe::gpu::DirectContext;
-use skia_safe::{Canvas, Color, FontMgr, Matrix, Paint, PaintStyle, RRect, Rect};
+use skia_safe::{Canvas, Color, FontMgr, Paint, PaintStyle, RRect, Rect};
 
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 pub(crate) use crate::gpu::cpu_surface::read_surface_to_pixel_buffer;
@@ -18,8 +18,7 @@ use crate::gpu::renderer_cache::SkiaRendererCaches;
 use crate::gpu::sanitize_scale_factor;
 use super::graphics::draw_rounded_rect_gradient_curved;
 use super::primitives::{
-    apply_clip, draw_border_rrect, draw_fill_rrect, draw_shadow_cached, draw_text_cached,
-    FramePaints,
+    draw_border_rrect, draw_fill_rrect, draw_shadow_cached, draw_text_cached, FramePaints,
 };
 use crate::text::{CosmicTextEngine, TextAlign};
 use crate::{DisplayList, PaintOp};
@@ -216,8 +215,7 @@ impl SkiaCanvasRenderer {
         caches.external_textures.begin_frame();
 
         let mut paints = FramePaints::new();
-        let mut save_depth = 0usize;
-        let mut fading_edges: Vec<(nativeview_engine::LayoutRect, nativeview_tables::tables::FadingEdgeExtents)> = Vec::new();
+        let mut scopes = crate::retained::replay::skia::ScopeStack::new();
 
         for op in &display_list.ops {
             match op {
@@ -227,73 +225,75 @@ impl SkiaCanvasRenderer {
                     } else {
                         1.0
                     };
-                    if safe_alpha >= 0.999 {
-                        canvas.save();
-                    } else {
-                        canvas.save_layer_alpha_f(None, safe_alpha);
-                    }
-                    save_depth += 1;
-                }
-                PaintOp::Restore => {
-                    if save_depth > 0 {
-                        canvas.restore();
-                        save_depth -= 1;
-                    }
+                    scopes.push(crate::retained::replay::skia::DeferredScope::Opacity(safe_alpha));
+                    continue;
                 }
                 PaintOp::PushClip { rect, radius } => {
-                    canvas.save();
-                    save_depth += 1;
-                    apply_clip(canvas, *rect, *radius);
+                    scopes.push(crate::retained::replay::skia::DeferredScope::Clip(
+                        *rect,
+                        *radius,
+                        nativeview_tables::tables::CornerCurve::Circular,
+                    ));
+                    continue;
                 }
                 PaintOp::PushContinuousClip { rect, radius } => {
-                    canvas.save();
-                    save_depth += 1;
-                    super::shapes::apply_clip_curved(canvas, *rect, *radius, nativeview_tables::tables::CornerCurve::Continuous);
-                }
-                PaintOp::PopClip | PaintOp::PopClipPath => {
-                    if save_depth > 0 {
-                        canvas.restore();
-                        save_depth -= 1;
-                    }
+                    scopes.push(crate::retained::replay::skia::DeferredScope::Clip(
+                        *rect,
+                        *radius,
+                        nativeview_tables::tables::CornerCurve::Continuous,
+                    ));
+                    continue;
                 }
                 PaintOp::PushClipPath { rect, shape } => {
-                    canvas.save();
-                    save_depth += 1;
-                    super::shapes::apply_clip_path(canvas, *rect, shape);
+                    let shape_idx = scopes.push_clip_path_shape(shape);
+                    scopes.push(crate::retained::replay::skia::DeferredScope::ClipPath(*rect, shape_idx));
+                    continue;
                 }
                 PaintOp::PushFadingEdge { rect, edges } => {
-                    let b = skia_safe::Rect::from_xywh(rect.x, rect.y, rect.width.max(0.0), rect.height.max(0.0));
-                    canvas.save_layer(&skia_safe::canvas::SaveLayerRec::default().bounds(&b));
-                    save_depth += 1;
-                    fading_edges.push((*rect, *edges));
-                }
-                PaintOp::PopFadingEdge => {
-                    if let Some((rect, edges)) = fading_edges.pop() {
-                        super::shapes::draw_fading_edge_mask(canvas, rect, edges, &mut paints.gradient);
-                    }
-                    if save_depth > 0 {
-                        canvas.restore();
-                        save_depth -= 1;
-                    }
+                    scopes.push(crate::retained::replay::skia::DeferredScope::FadingEdge(*rect, *edges));
+                    continue;
                 }
                 PaintOp::PushTransform { matrix } => {
-                    canvas.save();
-                    save_depth += 1;
-                    if matrix.iter().all(|v| v.is_finite()) {
-                        let m = Matrix::new_all(
-                            matrix[0], matrix[2], matrix[4],
-                            matrix[1], matrix[3], matrix[5],
-                            0.0, 0.0, 1.0,
-                        );
-                        canvas.concat(&m);
-                    }
+                    scopes.push(crate::retained::replay::skia::DeferredScope::Transform(*matrix));
+                    continue;
                 }
-                PaintOp::PopTransform => {
-                    if save_depth > 0 {
-                        canvas.restore();
-                        save_depth -= 1;
-                    }
+                PaintOp::Restore
+                | PaintOp::PopClip
+                | PaintOp::PopClipPath
+                | PaintOp::PopFadingEdge
+                | PaintOp::PopTransform => {
+                    scopes.pop(canvas, &mut paints.gradient);
+                    continue;
                 }
+                PaintOp::PluginBeforeBackground { .. }
+                | PaintOp::PluginBeforeBorders { .. }
+                | PaintOp::Plugin { .. }
+                    if plugins.is_none() =>
+                {
+                    continue;
+                }
+                _ => {}
+            }
+
+            let before_bg_state = if matches!(op, PaintOp::PluginBeforeBackground { .. }) {
+                scopes.flush_for_before_background(canvas)
+            } else {
+                scopes.flush_to_canvas(canvas);
+                None
+            };
+
+            match op {
+                PaintOp::SaveOpacity(_)
+                | PaintOp::Restore
+                | PaintOp::PushClip { .. }
+                | PaintOp::PushContinuousClip { .. }
+                | PaintOp::PopClip
+                | PaintOp::PushClipPath { .. }
+                | PaintOp::PopClipPath
+                | PaintOp::PushFadingEdge { .. }
+                | PaintOp::PopFadingEdge
+                | PaintOp::PushTransform { .. }
+                | PaintOp::PopTransform => {}
                 PaintOp::DrawShadow {
                     rect,
                     radius,
@@ -427,7 +427,15 @@ impl SkiaCanvasRenderer {
                         paragraph,
                     );
                 }
-                PaintOp::PluginBeforeBorders {
+                PaintOp::PluginBeforeBackground {
+                    node_id,
+                    rect,
+                    radius,
+                    inherited_text_color,
+                    plugin_epoch,
+                    is_rtl,
+                }
+                | PaintOp::PluginBeforeBorders {
                     node_id,
                     rect,
                     radius,
@@ -444,11 +452,16 @@ impl SkiaCanvasRenderer {
                     is_rtl,
                 } => {
                     if let Some(plugins) = plugins {
-                        let phase = if matches!(op, PaintOp::PluginBeforeBorders { .. }) {
-                            crate::table_system::SkiaPaintPhase::BeforeBorders
-                        } else {
-                            crate::table_system::SkiaPaintPhase::Foreground
+                        let phase = match op {
+                            PaintOp::PluginBeforeBackground { .. } => {
+                                crate::table_system::SkiaPaintPhase::BeforeBackground
+                            }
+                            PaintOp::PluginBeforeBorders { .. } => {
+                                crate::table_system::SkiaPaintPhase::BeforeBorders
+                            }
+                            _ => crate::table_system::SkiaPaintPhase::Foreground,
                         };
+                        let opacity = before_bg_state.map_or(1.0, |(a, _)| a);
                         let (font_size, font_weight) = nativeview_tables::tables::resolve_inherited_font(plugins.0, *node_id, 14.0, crate::text::DEFAULT_FONT_WEIGHT);
                         crate::gpu::plugin::direct::draw_plugin_op(
                             canvas,
@@ -462,6 +475,7 @@ impl SkiaCanvasRenderer {
                             *rect,
                             *radius,
                             scale,
+                            opacity,
                             *inherited_text_color,
                             *is_rtl,
                             font_size,
@@ -475,6 +489,9 @@ impl SkiaCanvasRenderer {
                             ))]
                             direct_context.as_deref_mut(),
                         );
+                    }
+                    if let Some((_, saved)) = before_bg_state {
+                        canvas.restore_to_count(saved);
                     }
                 }
             }

@@ -298,10 +298,19 @@ pub(crate) fn emit_dart_module_event(
     ev: &HybridEventSpec,
     spec: &HybridFileSpec,
 ) {
+    emit_dart_module_event_class(out, pascal, ev, spec);
+    emit_dart_module_event_emitter(out, m, pascal, event_id, ev);
+}
+
+pub(crate) fn emit_dart_module_event_class(
+    out: &mut CodeWriter,
+    pascal: &str,
+    ev: &HybridEventSpec,
+    spec: &HybridFileSpec,
+) {
     let ev_pascal = to_pascal_case(&ev.name);
     let ev_class = format!("{pascal}{ev_pascal}Event");
     let shape = classify_wire_params(&ev.params, spec);
-    let retained = if ev.retained { "true" } else { "false" };
 
     writeln!(out, "final class {ev_class} {{");
     for p in &ev.params {
@@ -417,7 +426,18 @@ pub(crate) fn emit_dart_module_event(
     writeln!(out, "  }}");
     writeln!(out, "}}");
     writeln!(out);
+}
 
+pub(crate) fn emit_dart_module_event_emitter(
+    out: &mut CodeWriter,
+    m: &HybridModuleSpec,
+    pascal: &str,
+    event_id: usize,
+    ev: &HybridEventSpec,
+) {
+    let ev_pascal = to_pascal_case(&ev.name);
+    let ev_class = format!("{pascal}{ev_pascal}Event");
+    let retained = if ev.retained { "true" } else { "false" };
     writeln!(
         out,
         "int emit{pascal}{ev_pascal}(NvDirectEventSink sink, NvSurfaceToken target, {ev_class} event) =>"

@@ -63,6 +63,8 @@ pub struct ActiveScrollAxis {
     pub target: f32,
     /// Starting offset captured when entering a closed-form animation phase.
     pub start_pos: f32,
+    /// Clamped scroll position at the beginning of the current drag gesture.
+    pub drag_start_pos: f32,
     /// Starting velocity captured when entering a closed-form animation phase.
     pub start_vel: f32,
     /// Total elapsed seconds in the current closed-form animation phase.
@@ -91,6 +93,7 @@ impl Default for ActiveScrollAxis {
             overscroll: 0.0,
             target: 0.0,
             start_pos: 0.0,
+            drag_start_pos: 0.0,
             start_vel: 0.0,
             elapsed_s: 0.0,
             max: 0.0,
@@ -128,6 +131,7 @@ impl ActiveScrollAxis {
         if self.phase == AxisPhase::Idle {
             self.pos = pos.clamp(0.0, self.max);
             self.target = self.pos;
+            self.drag_start_pos = self.pos;
         }
     }
 
@@ -174,6 +178,9 @@ impl ActiveScrollAxis {
             self.start_vel = 0.0;
             self.elapsed_s = 0.0;
             if is_phased_drag {
+                if self.phase != AxisPhase::Dragging {
+                    self.drag_start_pos = self.pos;
+                }
                 self.phase = AxisPhase::Dragging;
                 self.record_drag_velocity(-prev, dt_ms);
             } else {
@@ -190,6 +197,9 @@ impl ActiveScrollAxis {
             self.start_vel = 0.0;
             self.elapsed_s = 0.0;
             if is_phased_drag {
+                if self.phase != AxisPhase::Dragging {
+                    self.drag_start_pos = self.pos;
+                }
                 self.phase = AxisPhase::Dragging;
                 self.record_drag_velocity(vis_delta, dt_ms);
             } else if self.phase == AxisPhase::RubberBand {
@@ -216,6 +226,9 @@ impl ActiveScrollAxis {
         self.start_pos = next_vis;
         self.start_vel = 0.0;
         self.elapsed_s = 0.0;
+        if self.phase != AxisPhase::Dragging {
+            self.drag_start_pos = self.pos;
+        }
         self.phase = AxisPhase::Dragging;
         self.record_drag_velocity(vis_delta, dt_ms);
         changed
@@ -245,7 +258,7 @@ impl ActiveScrollAxis {
     }
 
     /// Transitions a `Dragging` axis on gesture end/cancel into `RubberBand`, `Snap`, `Momentum`,
-    /// or `Idle`. Returns `true` if `self.pos` snapped immediately (e.g. reduced motion).
+    /// or `Idle`. Reports separately whether `self.pos` changed and whether a snap settled.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn finish_drag(
         &mut self,
@@ -257,9 +270,9 @@ impl ActiveScrollAxis {
         spring: SpringSpec,
         snap_target_fn: impl FnOnce(SnapQuery) -> Option<f32>,
         paused_ms: u64,
-    ) -> bool {
+    ) -> FinishDragOutcome {
         if self.phase != AxisPhase::Dragging && self.overscroll.abs() <= 1e-4 {
-            return false;
+            return FinishDragOutcome::default();
         }
         if paused_ms > VELOCITY_PAUSE_RESET_MS {
             self.vel = 0.0;
@@ -279,7 +292,7 @@ impl ActiveScrollAxis {
             self.start_vel = v0;
             self.elapsed_s = 0.0;
             self.phase = AxisPhase::RubberBand;
-            return false;
+            return FinishDragOutcome::default();
         }
 
         let vel_for_proj = if !cancelled && allow_synthetic_momentum {
@@ -306,19 +319,29 @@ impl ActiveScrollAxis {
             let target = raw_target.clamp(0.0, self.max);
             let dist = target - self.pos;
             if dist.abs() <= SPRING_POS_EPS_PX {
-                let moved = dist.abs() > 1e-4;
+                let prev_pos = self.pos;
+                let snap_settled = (target - self.drag_start_pos).abs() > 1e-4;
                 self.pos = target;
                 self.target = target;
+                self.drag_start_pos = target;
                 self.vel = 0.0;
                 self.phase = AxisPhase::Idle;
-                return moved;
+                return FinishDragOutcome {
+                    pos_changed: (self.pos - prev_pos).abs() > 1e-4,
+                    snap_settled,
+                };
             }
             if reduced_motion {
+                let prev_pos = self.pos;
                 self.pos = target;
                 self.target = target;
+                self.drag_start_pos = target;
                 self.vel = 0.0;
                 self.phase = AxisPhase::Idle;
-                return true;
+                return FinishDragOutcome {
+                    pos_changed: (self.pos - prev_pos).abs() > 1e-4,
+                    snap_settled: true,
+                };
             }
             let mut v0 = if cancelled { 0.0 } else { self.vel };
             if v0 * dist <= 0.0 {
@@ -333,7 +356,7 @@ impl ActiveScrollAxis {
             self.vel = v0;
             self.elapsed_s = 0.0;
             self.phase = AxisPhase::Snap;
-            return false;
+            return FinishDragOutcome::default();
         }
 
         if !cancelled
@@ -355,7 +378,7 @@ impl ActiveScrollAxis {
             self.vel = 0.0;
             self.phase = AxisPhase::Idle;
         }
-        false
+        FinishDragOutcome::default()
     }
 
     /// Starts free-flight momentum explicitly (used for boundary chaining).
@@ -399,13 +422,14 @@ impl ActiveScrollAxis {
         (self.overscroll - prev).abs() > 1e-4 || self.phase == AxisPhase::Idle
     }
 
-    fn step_snap(&mut self, dt_s: f32, spring: SpringSpec) -> (bool, bool) {
+    fn step_snap(&mut self, dt_s: f32, spring: SpringSpec) -> (bool, bool, bool) {
         let prev = self.pos;
         self.elapsed_s += dt_s;
         let mut state = SpringState::with_velocity(self.start_pos, self.start_vel, self.target);
         let settled = state.step(&spring, self.elapsed_s);
         if settled {
             self.pos = self.target.clamp(0.0, self.max);
+            self.drag_start_pos = self.pos;
             self.vel = 0.0;
             self.phase = AxisPhase::Idle;
         } else {
@@ -413,10 +437,10 @@ impl ActiveScrollAxis {
             self.vel = state.velocity;
         }
         let clamped_changed = (self.pos - prev).abs() > 1e-4;
-        (clamped_changed || self.phase == AxisPhase::Idle, clamped_changed)
+        (clamped_changed || settled, clamped_changed, settled)
     }
 
-    /// Advances this axis by `dt_s`. Returns `(visual_changed, clamped_changed, chain_residual)`.
+    /// Advances this axis by `dt_s`. Returns [`AxisStepOutcome`].
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn step(
         &mut self,
@@ -426,12 +450,12 @@ impl ActiveScrollAxis {
         spring: SpringSpec,
         wheel_opt: Option<SmoothWheelSpec>,
         can_chain_ancestor: bool,
-    ) -> (bool, bool, Option<(f32, f32)>) {
+    ) -> AxisStepOutcome {
         if dt_s <= 0.0 || !dt_s.is_finite() {
-            return (false, false, None);
+            return AxisStepOutcome::default();
         }
         match self.phase {
-            AxisPhase::Idle | AxisPhase::Dragging => (false, false, None),
+            AxisPhase::Idle | AxisPhase::Dragging => AxisStepOutcome::default(),
             AxisPhase::SmoothWheel => {
                 let prev = self.pos;
                 let (next, settled) = match wheel_opt {
@@ -444,13 +468,21 @@ impl ActiveScrollAxis {
                     self.phase = AxisPhase::Idle;
                 }
                 let changed = (self.pos - prev).abs() > 1e-4;
-                (changed || self.phase == AxisPhase::Idle, changed, None)
+                AxisStepOutcome {
+                    visual_changed: changed || self.phase == AxisPhase::Idle,
+                    clamped_changed: changed,
+                    snap_settled: false,
+                    chain_residual: None,
+                }
             }
             AxisPhase::Momentum => {
                 let Some(decay) = decay_opt else {
                     self.vel = 0.0;
                     self.phase = AxisPhase::Idle;
-                    return (true, false, None);
+                    return AxisStepOutcome {
+                        visual_changed: true,
+                        ..Default::default()
+                    };
                 };
                 let prev_pos = self.pos;
                 let prev_ov = self.overscroll;
@@ -475,7 +507,12 @@ impl ActiveScrollAxis {
                         self.overscroll = 0.0;
                         self.phase = AxisPhase::Idle;
                         let clamped_changed = (self.pos - prev_pos).abs() > 1e-4;
-                        return (true, clamped_changed, Some((v_hit, t_rem)));
+                        return AxisStepOutcome {
+                            visual_changed: true,
+                            clamped_changed,
+                            snap_settled: false,
+                            chain_residual: Some((v_hit, t_rem)),
+                        };
                     }
 
                     let impact_v = IMPACT_VEL_DAMPING * v_hit;
@@ -502,16 +539,42 @@ impl ActiveScrollAxis {
                 let visual_changed = clamped_changed
                     || (self.overscroll - prev_ov).abs() > 1e-4
                     || self.phase == AxisPhase::Idle;
-                (visual_changed, clamped_changed, None)
+                AxisStepOutcome {
+                    visual_changed,
+                    clamped_changed,
+                    snap_settled: false,
+                    chain_residual: None,
+                }
             }
-            AxisPhase::RubberBand => {
-                let changed = self.step_rubber_band(dt_s, spring);
-                (changed, false, None)
-            }
+            AxisPhase::RubberBand => AxisStepOutcome {
+                visual_changed: self.step_rubber_band(dt_s, spring),
+                ..Default::default()
+            },
             AxisPhase::Snap => {
-                let (vis, clamped) = self.step_snap(dt_s, spring);
-                (vis, clamped, None)
+                let (visual_changed, clamped_changed, snap_settled) = self.step_snap(dt_s, spring);
+                AxisStepOutcome {
+                    visual_changed,
+                    clamped_changed,
+                    snap_settled,
+                    chain_residual: None,
+                }
             }
         }
     }
+}
+
+/// Outcome of ending a drag gesture on one [`ActiveScrollAxis`].
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct FinishDragOutcome {
+    pub(crate) pos_changed: bool,
+    pub(crate) snap_settled: bool,
+}
+
+/// Outcome of advancing one [`ActiveScrollAxis`] by one frame timestep.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct AxisStepOutcome {
+    pub(crate) visual_changed: bool,
+    pub(crate) clamped_changed: bool,
+    pub(crate) snap_settled: bool,
+    pub(crate) chain_residual: Option<(f32, f32)>,
 }

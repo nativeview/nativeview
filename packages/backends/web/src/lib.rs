@@ -287,7 +287,9 @@ pub struct WebBackend {
     #[cfg(target_arch = "wasm32")]
     pub(crate) last_input_modality: nativeview_tables::FocusModality,
     #[cfg(target_arch = "wasm32")]
-    pub(crate) programmatic_scroll_guard: Rc<RefCell<HashMap<NodeId, (i32, i32)>>>,
+    pub(crate) programmatic_scroll_guard: Rc<RefCell<events::ProgrammaticScrollGuard>>,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) programmatic_snap_guard: Rc<RefCell<events::ProgrammaticScrollGuard>>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) overlay_anchors: overlay_anchor::OverlayAnchorFallbackManager,
     #[cfg(target_arch = "wasm32")]
@@ -406,7 +408,9 @@ impl WebBackend {
             #[cfg(target_arch = "wasm32")]
             last_input_modality: nativeview_tables::FocusModality::Pointer,
             #[cfg(target_arch = "wasm32")]
-            programmatic_scroll_guard: Rc::new(RefCell::new(HashMap::default())),
+            programmatic_scroll_guard: Rc::new(RefCell::new(events::ProgrammaticScrollGuard::default())),
+            #[cfg(target_arch = "wasm32")]
+            programmatic_snap_guard: Rc::new(RefCell::new(events::ProgrammaticScrollGuard::default())),
             #[cfg(target_arch = "wasm32")]
             overlay_anchors: overlay_anchor::OverlayAnchorFallbackManager::default(),
             #[cfg(target_arch = "wasm32")]

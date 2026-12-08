@@ -252,6 +252,76 @@ class NvSceneRendererTest : RendererTestBase() {
     }
 
     @Test
+    fun scrollPagingSnapsOnSettleAndGatesSnapEvent() {
+        fun buildPagingScene(frame: Long, paging: Boolean, listenSnap: Boolean, disabled: Boolean, scrollX: Float? = null): TestScene {
+            val s = TestScene(frameId = frame)
+                .node(2, 1, 0f, 0f, 300f, 100f)
+                .node(3, 2, 0f, 0f, 900f, 100f)
+            val sc = s.table(NvTables.Scroll.KEY, NvTables.Scroll.WORDS)
+            s.set(sc, 2, NvTables.Scroll.AXES, NvTables.Values.ScrollAxes.HORIZONTAL)
+            s.set(sc, 2, NvTables.Scroll.PAGING, if (paging) 1 else 0)
+            s.setEvents(sc, 2, NvTables.Scroll.EVENTS_WORD,
+                NvTables.Values.ScrollEventSet.SCROLL or (if (listenSnap) NvTables.Values.ScrollEventSet.SNAP else 0))
+            if (disabled) {
+                val inter = s.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
+                s.set(inter, 2, NvTables.Interaction.DISABLED, 1)
+            }
+            if (scrollX != null) s.scroll(2, scrollX, 0f)
+            return s
+        }
+        fun simulateUserScrollAndSettle(sv: HorizontalScrollView, targetX: Int) {
+            val down = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, 150f, 50f, 0)
+            sv.onTouchEvent(down)
+            down.recycle()
+            sv.scrollTo(targetX, 0)
+            val up = MotionEvent.obtain(0L, 10L, MotionEvent.ACTION_UP, 150f, 50f, 0)
+            sv.onTouchEvent(up)
+            up.recycle()
+            org.robolectric.shadows.ShadowLooper.idleMainLooper(100L, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }
+        fun snaps() = host.rings.filter { it.isEvent(NvAbi.TABLE_SCROLL, NvAbi.SCROLL_EVENT_SNAP) }
+
+        // 1. Paging + Snap listener: snaps 180 -> 300 and emits SCROLL_EVENT_SNAP.
+        val s1 = buildPagingScene(1L, paging = true, listenSnap = true, disabled = false)
+        apply(s1)
+        val sv = view(s1, 2) as HorizontalScrollView
+        layout(sv, 300, 100)
+        host.rings.clear()
+        simulateUserScrollAndSettle(sv, 180)
+        assertEquals(300, sv.scrollX)
+        assertEquals(1, snaps().size)
+        assertEquals(300f, snaps()[0].payloadF32(0, 0), 0.5f)
+        assertEquals(900f, snaps()[0].payloadF32(0, 2), 0.5f)
+
+        // 2. Programmatic scroll offset update emits zero SCROLL_EVENT_SNAP events.
+        host.rings.clear()
+        apply(buildPagingScene(2L, paging = true, listenSnap = true, disabled = false, scrollX = 600f))
+        org.robolectric.shadows.ShadowLooper.idleMainLooper(100L, java.util.concurrent.TimeUnit.MILLISECONDS)
+        assertEquals(600, sv.scrollX)
+        assertTrue("programmatic scroll must emit zero snap events", snaps().isEmpty())
+
+        // 3. Paging without SNAP listener still snaps visually, emits zero snap events.
+        apply(buildPagingScene(3L, paging = true, listenSnap = false, disabled = false).also { it.dirty = intArrayOf(2) })
+        host.rings.clear()
+        simulateUserScrollAndSettle(sv, 180)
+        assertEquals(300, sv.scrollX)
+        assertTrue("no SNAP listener -> zero snap events", snaps().isEmpty())
+
+        // 4. Non-paging with SNAP listener neither snaps nor emits snap events.
+        apply(buildPagingScene(4L, paging = false, listenSnap = true, disabled = false).also { it.dirty = intArrayOf(2) })
+        host.rings.clear()
+        simulateUserScrollAndSettle(sv, 180)
+        assertEquals(180, sv.scrollX)
+        assertTrue("paging=false -> zero snap events", snaps().isEmpty())
+
+        // 5. Disabled paging container with SNAP listener emits zero snap events.
+        apply(buildPagingScene(5L, paging = true, listenSnap = true, disabled = true).also { it.dirty = intArrayOf(2) })
+        host.rings.clear()
+        simulateUserScrollAndSettle(sv, 180)
+        assertTrue("disabled -> zero snap events", snaps().isEmpty())
+    }
+
+    @Test
     fun losingItsAccessibilityRowClearsSelection() {
         val s = scene(1)
         s.set(s.table(NvTables.Accessibility.KEY, NvTables.Accessibility.WORDS), 5, NvTables.Accessibility.SELECTED, NvTables.Values.AriaTriState.TRUE)

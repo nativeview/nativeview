@@ -246,7 +246,8 @@ pub trait SkiaTableSystem: Send + Sync + 'static {
     /// contexts).
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool;
 
-    /// Paint phase for this plugin (`BeforeBorders` vs `Foreground`). Defaults to `Foreground`.
+    /// Paint phase for this plugin (`BeforeBackground`, `BeforeBorders`, or `Foreground`).
+    /// Defaults to `Foreground`.
     fn paint_phase(&self) -> SkiaPaintPhase {
         SkiaPaintPhase::Foreground
     }
@@ -366,6 +367,7 @@ pub struct SkiaTableRegistry {
     may_be_time_varying: u128,
     external_texture: u128,
     paints_directly: u128,
+    before_background: u128,
     before_borders: u128,
     invalidates_on_children: u128,
     remove_node: u128,
@@ -389,6 +391,7 @@ impl SkiaTableRegistry {
             may_be_time_varying: 0,
             external_texture: 0,
             paints_directly: 0,
+            before_background: 0,
             before_borders: 0,
             invalidates_on_children: 0,
             remove_node: 0,
@@ -415,7 +418,9 @@ impl SkiaTableRegistry {
         let tv = system.may_be_time_varying();
         let ext = system.is_external_texture_system();
         let direct = system.paints_directly();
-        let bb = system.paint_phase() == SkiaPaintPhase::BeforeBorders;
+        let phase = system.paint_phase();
+        let bg = phase == SkiaPaintPhase::BeforeBackground;
+        let bb = phase == SkiaPaintPhase::BeforeBorders;
         let inv_children = system.invalidates_on_children();
         let handles_remove = system.may_handle_remove_node();
         let supp_text = system.suppresses_text_content();
@@ -428,6 +433,7 @@ impl SkiaTableRegistry {
         self.may_be_time_varying = (self.may_be_time_varying & !bit) | if tv { bit } else { 0 };
         self.external_texture = (self.external_texture & !bit) | if ext { bit } else { 0 };
         self.paints_directly = (self.paints_directly & !bit) | if direct { bit } else { 0 };
+        self.before_background = (self.before_background & !bit) | if bg { bit } else { 0 };
         self.before_borders = (self.before_borders & !bit) | if bb { bit } else { 0 };
         self.invalidates_on_children = (self.invalidates_on_children & !bit) | if inv_children { bit } else { 0 };
         self.remove_node = (self.remove_node & !bit) | if handles_remove { bit } else { 0 };
@@ -449,10 +455,14 @@ impl SkiaTableRegistry {
     #[inline] pub fn external_texture_mask(&self) -> u128 { self.external_texture }
     /// Bitmask of slots painting directly onto the live Skia canvas.
     #[inline] pub fn paints_directly_mask(&self) -> u128 { self.paints_directly }
+    /// Bitmask of slots painting in [`SkiaPaintPhase::BeforeBackground`].
+    #[inline] pub fn before_background_mask(&self) -> u128 { self.before_background }
     /// Bitmask of slots painting in [`SkiaPaintPhase::BeforeBorders`].
     #[inline] pub fn before_borders_mask(&self) -> u128 { self.before_borders }
     /// Bitmask of slots painting in [`SkiaPaintPhase::Foreground`].
-    #[inline] pub fn foreground_mask(&self) -> u128 { self.slots.registered_mask() & !self.before_borders }
+    #[inline] pub fn foreground_mask(&self) -> u128 {
+        self.slots.registered_mask() & !(self.before_background | self.before_borders)
+    }
     /// Bitmask of slots invalidated when a node's child list changes.
     #[inline] pub fn invalidates_on_children_mask(&self) -> u128 { self.invalidates_on_children }
     /// Bitmask of slots handling per-node removal cleanup.
@@ -517,13 +527,19 @@ impl SkiaTableRegistry {
     /// Bitmask of registered plugin slots attached to `node` for `phase`.
     #[inline]
     pub fn active_phase_mask(&self, store: &NodeStore, node: NodeId, phase: SkiaPaintPhase) -> u128 {
-        let bits = match phase { SkiaPaintPhase::BeforeBorders => self.before_borders, SkiaPaintPhase::Foreground => self.foreground_mask() };
+        let bits = match phase {
+            SkiaPaintPhase::BeforeBackground => self.before_background,
+            SkiaPaintPhase::BeforeBorders => self.before_borders,
+            SkiaPaintPhase::Foreground => self.foreground_mask(),
+        };
         if bits == 0 { 0 } else { store.node_tables(node).raw() & bits }
     }
     /// Returns `true` if `node` carries any registered plugin table.
     #[inline] pub fn has_any_on(&self, store: &NodeStore, node: NodeId) -> bool { self.active_mask(store, node) != 0 }
     /// Returns `true` if `node` carries any foreground plugin table.
     #[inline] pub fn has_foreground_on(&self, store: &NodeStore, node: NodeId) -> bool { self.active_phase_mask(store, node, SkiaPaintPhase::Foreground) != 0 }
+    /// Returns `true` if `node` carries any `BeforeBackground` plugin table.
+    #[inline] pub fn has_before_background_on(&self, store: &NodeStore, node: NodeId) -> bool { self.active_phase_mask(store, node, SkiaPaintPhase::BeforeBackground) != 0 }
     /// Returns `true` if `node` carries any `BeforeBorders` plugin table.
     #[inline] pub fn has_before_borders_on(&self, store: &NodeStore, node: NodeId) -> bool { self.active_phase_mask(store, node, SkiaPaintPhase::BeforeBorders) != 0 }
 
@@ -591,6 +607,7 @@ impl nativeview_compositor::CompositorPlugins for SkiaTableRegistry {
     #[inline] fn is_empty(&self) -> bool { SkiaTableRegistry::is_empty(self) }
     #[inline] fn has_slot(&self, slot: TableSlot) -> bool { self.get(slot).is_some() }
     #[inline] fn active_mask(&self, store: &NodeStore, node: NodeId) -> u128 { SkiaTableRegistry::active_mask(self, store, node) }
+    #[inline] fn before_background_mask(&self) -> u128 { SkiaTableRegistry::before_background_mask(self) }
     #[inline] fn before_borders_mask(&self) -> u128 { SkiaTableRegistry::before_borders_mask(self) }
     #[inline] fn foreground_mask(&self) -> u128 { SkiaTableRegistry::foreground_mask(self) }
     #[inline] fn suppresses_text_mask(&self) -> u128 { SkiaTableRegistry::suppresses_text_mask(self) }

@@ -44,7 +44,7 @@ fn quote_literals_cannot_hide_a_family_copy() {
         ("hosts/x/A.java", "String s = \"\"\"\n  \" \n  \"\"\";\nchar c = '\"';\nclass PendingUrlQueue {}\n"),
     ];
     for (rel, text) in cases {
-        let v = check_policy_families(POLICY_FAMILIES, &[], &stripped(rel, text));
+        let v = check_policy_families(POLICY_FAMILIES, &[], &[], &stripped(rel, text));
         assert!(v.iter().any(|v| v.reason.contains("`deep-link-queue`")), "{rel}: {text:?} lost sync: {:?}", reasons(&v));
     }
 }

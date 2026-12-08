@@ -73,6 +73,7 @@ final class GeneratedAbiTests: XCTestCase {
         XCTAssertEqual(InteractionEventId.press.eventBit, NvInteractionEventSet.press)
         XCTAssertEqual(InteractionEventId.wheel.eventBit, NvInteractionEventSet.wheel)
         XCTAssertEqual(ScrollEventId.scroll.eventBit, NvScrollEventSet.scroll)
+        XCTAssertEqual(ScrollEventId.snap.eventBit, NvScrollEventSet.snap)
         XCTAssertEqual(LayoutEventId.layout.eventBit, NvLayoutEventSet.layout)
     }
 

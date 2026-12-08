@@ -37,12 +37,14 @@ impl ActiveScrollEntry {
         let x = ActiveScrollAxis {
             pos: x_pos,
             target: x_pos,
+            drag_start_pos: x_pos,
             last_input_ms: now_ms,
             ..Default::default()
         };
         let y = ActiveScrollAxis {
             pos: y_pos,
             target: y_pos,
+            drag_start_pos: y_pos,
             last_input_ms: now_ms,
             ..Default::default()
         };
@@ -100,6 +102,8 @@ pub struct PooledScrollPhysics<B: ScrollBehavior> {
     pub(super) behavior: B,
     pub(super) entries: [ActiveScrollEntry; MAX_ACTIVE_SCROLL_ENTRIES],
     pub(super) entry_len: PoolEntryLen,
+    pub(super) snapped_nodes: [NodeId; MAX_ACTIVE_SCROLL_ENTRIES],
+    pub(super) snapped_len: usize,
     pub(super) latch: GestureLatch,
     pub(super) reduced_motion: bool,
     pub(super) synthetic_momentum: bool,
@@ -121,6 +125,8 @@ impl<B: ScrollBehavior> PooledScrollPhysics<B> {
             behavior,
             entries: [ActiveScrollEntry::default(); MAX_ACTIVE_SCROLL_ENTRIES],
             entry_len: PoolEntryLen(0),
+            snapped_nodes: [NodeId::NULL; MAX_ACTIVE_SCROLL_ENTRIES],
+            snapped_len: 0,
             latch: GestureLatch::default(),
             reduced_motion: false,
             // CRITICAL macOS rule: AppKit already delivers native OS momentum via winit PixelDelta
@@ -158,6 +164,32 @@ impl<B: ScrollBehavior> PooledScrollPhysics<B> {
     #[inline]
     pub fn active_count(&self) -> usize {
         self.entry_len.0
+    }
+
+    #[inline]
+    pub(super) fn record_snapped(&mut self, id: NodeId) {
+        if id.is_null() || self.snapped_nodes[..self.snapped_len].contains(&id) {
+            return;
+        }
+        debug_assert!(
+            self.snapped_len < MAX_ACTIVE_SCROLL_ENTRIES,
+            "PooledScrollPhysics::snapped_nodes overflowed MAX_ACTIVE_SCROLL_ENTRIES ({MAX_ACTIVE_SCROLL_ENTRIES}); callers must drain take_snapped_nodes after each step/gesture_end/set_reduced_motion"
+        );
+        if self.snapped_len < MAX_ACTIVE_SCROLL_ENTRIES {
+            self.snapped_nodes[self.snapped_len] = id;
+            self.snapped_len += 1;
+        }
+    }
+
+    #[inline]
+    pub(super) fn remove_snapped(&mut self, id: NodeId) {
+        if let Some(pos) = self.snapped_nodes[..self.snapped_len].iter().position(|&n| n == id) {
+            self.snapped_len -= 1;
+            if pos < self.snapped_len {
+                self.snapped_nodes[pos] = self.snapped_nodes[self.snapped_len];
+            }
+            self.snapped_nodes[self.snapped_len] = NodeId::NULL;
+        }
     }
 
     #[inline]
@@ -339,15 +371,14 @@ impl<B: ScrollBehavior> PooledScrollPhysics<B> {
                     *visual_changed = true;
                     *clamped_changed = true;
                     if is_phased_drag {
-                        let (nx, ny) = if is_y {
-                            (other_cur, *next_pos)
-                        } else {
-                            (*next_pos, other_cur)
-                        };
-                        let idx = self.get_or_insert_idx(ctx.node, nx, ny, seed_ms);
+                        let idx = self.get_or_insert_idx(ctx.node, init_x, init_y, seed_ms);
                         let ax = self.entries[idx].axis_mut(is_y);
                         let dt_ms = now_ms.saturating_sub(ax.last_input_ms);
+                        let entering_drag = ax.phase != AxisPhase::Dragging;
                         ax.sync_bounds(*next_pos, max, viewport, bounce, ob);
+                        if entering_drag {
+                            ax.drag_start_pos = cur;
+                        }
                         ax.pos = *next_pos;
                         ax.phase = AxisPhase::Dragging;
                         ax.record_drag_velocity(used, dt_ms);
@@ -356,6 +387,7 @@ impl<B: ScrollBehavior> PooledScrollPhysics<B> {
                         let ax = self.entries[idx].axis_mut(is_y);
                         ax.pos = *next_pos;
                         ax.target = *next_pos;
+                        ax.drag_start_pos = *next_pos;
                         ax.vel = 0.0;
                         ax.phase = AxisPhase::Idle;
                     }
@@ -500,14 +532,14 @@ impl<B: ScrollBehavior> PooledScrollPhysics<B> {
         let ax = self.entries[idx].axis_mut(is_y);
         ax.sync_bounds(pos, max, vp, bounce, ob);
         ax.start_momentum(pos, vel, min_fling, max_vel);
-        let (visual, clamped, _) = ax.step(t_rem, Some(decay), min_fling, spring, wheel, false);
+        let out = ax.step(t_rem, Some(decay), min_fling, spring, wheel, false);
         let nx = self.entries[idx].x.pos;
         let ny = self.entries[idx].y.pos;
-        if clamped {
+        if out.clamped_changed {
             scroll.set_raw(anc, nx, ny);
             push_unique_node(out_clamped, anc);
         }
-        if visual {
+        if out.visual_changed {
             push_unique_node(out_visual, anc);
         }
     }

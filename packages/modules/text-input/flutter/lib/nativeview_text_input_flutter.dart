@@ -7,4 +7,5 @@ export 'package:nativeview_text_input_dart/nativeview_text_input_dart.dart';
 
 export 'src/hints.dart';
 export 'src/overlay.dart';
+export 'src/spans_controller.dart' hide NvTextInputSpansCache;
 export 'src/table_painter.dart';

@@ -1,9 +1,14 @@
 //! Synchronous mount/reconcile context ([`MountCx`]), child-insertion target ([`ChildTarget`]),
 //! and zero-TLS payload carrier for `nativeview_reactive::flush_with_payload`.
 
+mod child_target;
+
+pub use child_target::ChildTarget;
+
 use core::any::Any;
 use core::ptr::NonNull;
 
+use nativeview_abi::{EventSet, ScrollEvent};
 use nativeview_engine::LayoutRect;
 #[cfg(feature = "hot-reload")]
 use nativeview_hot_reload::{AnchorKey, HotPatchIndex};
@@ -12,12 +17,13 @@ use nativeview_reactive::{
     dispose_scope_with_payload, in_scope, is_scope_alive, is_scope_faulted,
     on_node_cleanup_in_scope, throw_error, with_component_mount, ScopeId, WriteSignal,
 };
-use nativeview_store::{NodeId, NodeSlotTable, NodeStore, Transaction};
+use nativeview_store::{HasEvents, NodeId, NodeSlotTable, NodeStore, Transaction};
 use nativeview_style::StyleOverrideMask;
+use nativeview_tables::tables::Scroll;
 use smallvec::SmallVec;
 
 use crate::events::EventRegistry;
-use crate::region::{ChildGroupTree, RegionId};
+use crate::region::ChildGroupTree;
 
 /// Optional instrumentation counters enabled under `#[cfg(any(test, feature = "probe"))]`.
 #[cfg(any(test, feature = "probe"))]
@@ -290,6 +296,66 @@ impl<'a> MountCx<'a> {
         self.events.ensure_input_interceptor(key, kinds, priority, make)
     }
 
+    /// [`Self::ensure_input_interceptor`] also subscribing to [`nativeview_engine::ext::input::ScrollKinds`].
+    #[inline]
+    pub fn ensure_input_interceptor_with_scroll_kinds(
+        &mut self,
+        key: u64,
+        kinds: nativeview_engine::ext::input::InputKinds,
+        scroll_kinds: nativeview_engine::ext::input::ScrollKinds,
+        priority: nativeview_engine::ext::input::InputPriority,
+        make: impl FnOnce() -> Box<crate::events::ViewInputInterceptor>,
+    ) -> bool {
+        self.events
+            .ensure_input_interceptor_with_scroll_kinds(key, kinds, scroll_kinds, priority, make)
+    }
+
+    /// Registers a scope-bound passive host-event subscription for `(T, event)` without installing
+    /// any user callback (never sets `any_handled = true` or forces a re-render).
+    ///
+    /// When `only_if_attached` is `true`, `T::LISTENERS` is written only if `node` already has
+    /// table `T` attached (preventing passive subscriptions on `Scroll` from materializing a
+    /// default `ScrollAxes::Vertical` row on non-scroll nodes).
+    pub fn subscribe_event_passive<T: HasEvents>(
+        &mut self,
+        node: NodeId,
+        event: T::Event,
+        only_if_attached: bool,
+    ) {
+        let cur_scope = current_scope_id();
+        let node_scope = self.node_scope(node).unwrap_or(cur_scope);
+        let token = self
+            .events
+            .add_passive_subscription::<T>(&mut self.tx, node, event, only_if_attached);
+        on_node_cleanup_in_scope(cur_scope, node_scope, move |payload, node_scope_disposing| {
+            let _ = with_mount_cx(payload, |cx| {
+                cx.events.remove_passive_subscription(
+                    &mut cx.tx,
+                    node,
+                    token,
+                    node_scope_disposing,
+                );
+            });
+        });
+    }
+
+    /// Registers a passive `ScrollEvent::Snap` host subscription on `node` without attaching a
+    /// `Scroll` row to non-scroll nodes and without registering a callback that forces re-renders.
+    ///
+    /// Also checks post-mount so modifier ordering (`haptic_snap` before `scroll(...)`) still
+    /// synchronizes `Scroll::LISTENERS |= ScrollEvent::Snap` once `Scroll` is attached.
+    pub fn subscribe_scroll_snap_passive(&mut self, node: NodeId) {
+        self.subscribe_event_passive::<Scroll>(node, ScrollEvent::Snap, true);
+        self.on_node_post_mount(node, move |tx| {
+            if let Some(sc) = tx.store().try_row::<Scroll>(node) {
+                let cur = sc.listeners();
+                if !cur.contains(ScrollEvent::Snap) {
+                    tx.set(node, Scroll::LISTENERS, cur | EventSet::one(ScrollEvent::Snap));
+                }
+            }
+        });
+    }
+
     /// Registers `node` under hot-patch anchor `key` (zero-cost inline no-op when
     /// `not(feature = "hot-reload")`). Preserves the innermost anchor if `node` is already bound.
     #[inline]
@@ -469,158 +535,5 @@ impl<'a> MountCx<'a> {
                 self.probe.nodes_removed += 1;
             }
         }
-    }
-}
-
-enum ChildTargetMode<'a> {
-    /// Static container fast path: collects direct child `NodeId`s on stack with zero
-    /// `ChildGroup` overhead unless a dynamic control-flow child lazily promotes it.
-    Direct {
-        buf: &'a mut SmallVec<[NodeId; 8]>,
-        promoted: &'a mut Option<RegionId>,
-    },
-    /// Dynamic child insertion directly into an existing [`RegionId`].
-    Region(RegionId),
-}
-
-/// Destination where a [`crate::View`] mounts its emitted [`NodeId`]s or dynamic [`RegionId`]s.
-pub struct ChildTarget<'a> {
-    parent: NodeId,
-    mode: ChildTargetMode<'a>,
-    anchor_capture: Option<&'a mut Option<NodeId>>,
-}
-
-impl<'a> ChildTarget<'a> {
-    /// Creates a direct static-container target backed by stack `buf`.
-    #[inline]
-    pub(crate) fn direct(
-        parent: NodeId,
-        buf: &'a mut SmallVec<[NodeId; 8]>,
-        promoted: &'a mut Option<RegionId>,
-    ) -> Self {
-        Self {
-            parent,
-            mode: ChildTargetMode::Direct { buf, promoted },
-            anchor_capture: None,
-        }
-    }
-
-    /// Creates a target emitting directly into an existing [`RegionId`].
-    #[inline]
-    pub(crate) fn region(parent: NodeId, region_id: RegionId) -> Self {
-        Self {
-            parent,
-            mode: ChildTargetMode::Region(region_id),
-            anchor_capture: None,
-        }
-    }
-
-    /// Returns the owning container `NodeId` in `NodeStore`.
-    #[inline]
-    pub fn parent(&self) -> NodeId {
-        self.parent
-    }
-
-    /// Records `node` as the first emitted root node if an enclosing [`crate::AnchoredView`] is
-    /// listening.
-    #[inline]
-    fn record_anchor(&mut self, node: NodeId) {
-        if let Some(slot) = self.anchor_capture.as_deref_mut()
-            && slot.is_none()
-        {
-            *slot = Some(node);
-        }
-    }
-
-    /// Appends one mounted `node` to this target.
-    #[inline]
-    pub fn push_node(&mut self, cx: &mut MountCx<'_>, node: NodeId) {
-        self.record_anchor(node);
-        match &mut self.mode {
-            ChildTargetMode::Direct { buf, promoted } => {
-                if let Some(rid) = **promoted {
-                    cx.regions.push_node(rid, node);
-                } else {
-                    buf.push(node);
-                }
-            }
-            ChildTargetMode::Region(rid) => {
-                cx.regions.push_node(*rid, node);
-            }
-        }
-    }
-
-    /// Ensures this target is backed by a [`RegionId`] (lazily promoting a static container's
-    /// stack buffer on first dynamic child).
-    pub fn ensure_region(&mut self, cx: &mut MountCx<'_>) -> RegionId {
-        match &mut self.mode {
-            ChildTargetMode::Region(rid) => *rid,
-            ChildTargetMode::Direct { buf, promoted } => {
-                if let Some(rid) = **promoted {
-                    return rid;
-                }
-                let rid = cx.regions.create_root_group(self.parent);
-                for node in buf.drain(..) {
-                    cx.regions.push_node(rid, node);
-                }
-                **promoted = Some(rid);
-                rid
-            }
-        }
-    }
-
-    /// Allocates and appends a nested [`crate::region::Region::Group`] under this target.
-    pub fn push_group(&mut self, cx: &mut MountCx<'_>) -> RegionId {
-        let owner = self.ensure_region(cx);
-        cx.regions.create_child_group(self.parent, owner)
-    }
-
-    /// Allocates and appends a nested [`crate::region::Region::Switch`] (`[branch0, branch1]`) under this target.
-    pub fn push_switch(
-        &mut self,
-        cx: &mut MountCx<'_>,
-        initial_active: u8,
-    ) -> (RegionId, [RegionId; 2]) {
-        let owner = self.ensure_region(cx);
-        cx.regions
-            .create_child_switch(self.parent, owner, initial_active)
-    }
-
-    /// Runs `f` with a sub-target targeting `sub_region` while propagating anchor capture back to
-    /// any enclosing [`crate::AnchoredView`].
-    pub(crate) fn mount_into_region<R>(
-        &mut self,
-        sub_region: RegionId,
-        f: impl FnOnce(&mut ChildTarget<'_>) -> R,
-    ) -> R {
-        let mut sub = ChildTarget {
-            parent: self.parent,
-            mode: ChildTargetMode::Region(sub_region),
-            anchor_capture: self.anchor_capture.as_deref_mut(),
-        };
-        f(&mut sub)
-    }
-
-    /// Runs `f` capturing the first root [`NodeId`] emitted into `slot` without propagating the
-    /// claimed node outward to outer [`crate::AnchoredView`] wrappers (so nested anchors keep
-    /// their innermost `AnchorKey`).
-    pub fn with_anchor_capture<R>(
-        &mut self,
-        slot: &mut Option<NodeId>,
-        f: impl FnOnce(&mut ChildTarget<'_>) -> R,
-    ) -> R {
-        let mut sub = match &mut self.mode {
-            ChildTargetMode::Direct { buf, promoted } => ChildTarget {
-                parent: self.parent,
-                mode: ChildTargetMode::Direct { buf, promoted },
-                anchor_capture: Some(slot),
-            },
-            ChildTargetMode::Region(rid) => ChildTarget {
-                parent: self.parent,
-                mode: ChildTargetMode::Region(*rid),
-                anchor_capture: Some(slot),
-            },
-        };
-        f(&mut sub)
     }
 }

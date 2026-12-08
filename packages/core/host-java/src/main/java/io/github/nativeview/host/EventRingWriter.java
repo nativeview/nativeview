@@ -278,6 +278,13 @@ public final class EventRingWriter {
                 Float.floatToRawIntBits(contentWidth), Float.floatToRawIntBits(contentHeight), 0, 0, 0, 0);
     }
 
+    /** Scroll container settled onto a scroll-snap target. */
+    public EventRingWriter scrollSnap(int nodeId, long timestampUs, float x, float y, float contentWidth, float contentHeight) {
+        return writeEvent(TABLE_SCROLL, NvAbi.SCROLL_EVENT_SNAP, nodeId, timestampUs, 0,
+                Float.floatToRawIntBits(x), Float.floatToRawIntBits(y),
+                Float.floatToRawIntBits(contentWidth), Float.floatToRawIntBits(contentHeight), 0, 0, 0, 0);
+    }
+
     /** Layout change: the node's new frame. */
     public EventRingWriter layout(int nodeId, long timestampUs, float x, float y, float width, float height) {
         return writeEvent(TABLE_LAYOUT, NvAbi.LAYOUT_EVENT_LAYOUT, nodeId, timestampUs, 0,

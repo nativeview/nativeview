@@ -2,6 +2,7 @@
 #pragma once
 
 #include <nv/text_input/windows/component.hpp>
+#include <nv/text_input/windows/spans.hpp>
 
 #include <nv/windows/host.hpp>
 
@@ -36,6 +37,7 @@ class WinTextInputComponent final : public nv::win::WinNativeViewComponent, publ
   struct Field {
     nv::text_input::TextInputSnapshot snap;
     nv::text_input::ControlledText control;
+    AppliedWinSpans spans;
     bool composing = false;
     bool pending_change_after_compose = false;
 #if defined(_WIN32)
@@ -45,6 +47,7 @@ class WinTextInputComponent final : public nv::win::WinNativeViewComponent, publ
     COLORREF text_color = 0;
     COLORREF background_color = 0;
     FontKey font_key;
+    std::wstring resolved_family;
     std::string placeholder;
     uint32_t limit_sent = 0u;
     bool read_only_sent = false;
@@ -52,6 +55,7 @@ class WinTextInputComponent final : public nv::win::WinNativeViewComponent, publ
     bool props_synced = false;
     bool multiline = false;
     bool secure = false;
+    bool is_rich = false;
     nv::win_child::PlacementState placement;
 #endif
   };
@@ -62,6 +66,11 @@ class WinTextInputComponent final : public nv::win::WinNativeViewComponent, publ
 
   [[nodiscard]] uint16_t subtag(const host::SceneReader& scene, const host::SceneTables&,
                                 uint32_t index) const noexcept override;
+
+  void prepare_batch(const host::SceneReader& scene, const host::SceneTables&, const host::TableReader& table,
+                     std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
+                     std::span<const uint32_t> resource_dirty_owners, host::ResourceBinder& binder,
+                     host::ResourceLookup resources, bool full) override;
 
   void mount_batch(nv::win::WinNativeSyncContext& ctx, const host::SceneReader&, const host::SceneTables&,
                    std::span<host::MountItem<nv::win::WinNativeViewHandle>> items, host::ResourceLookup) override;
@@ -91,6 +100,7 @@ class WinTextInputComponent final : public nv::win::WinNativeViewComponent, publ
   // --- Introspection ---------------------------------------------------------------------------
   [[nodiscard]] size_t count() const noexcept { return fields_.size(); }
   [[nodiscard]] const nv::text_input::TextInputSnapshot* snapshot_for(uint32_t node_id) const noexcept;
+  [[nodiscard]] const nv::text_input::DecodedTextInputSpans* spans_for(uint32_t node_id) const noexcept;
 #if defined(_WIN32)
   [[nodiscard]] HWND hwnd_for(uint32_t node_id) const noexcept;
 #endif
@@ -101,8 +111,10 @@ class WinTextInputComponent final : public nv::win::WinNativeViewComponent, publ
 #if defined(_WIN32)
   void destroy_hwnd(Field& f) noexcept;
   [[nodiscard]] uint32_t node_of(HWND control) const noexcept;
-  void create_hwnd(uint32_t node_id, Field& f, bool multiline, bool secure);
-  void update_hwnd(Field& f, const nv::win::WinNodeVisual& v, const nv::win::PaintFrame& frame, float scale);
+  void create_hwnd(uint32_t node_id, Field& f, bool multiline, bool secure, bool wants_rich);
+  void update_hwnd(uint32_t node_id, Field& f, const nv::win::WinNodeVisual& v, const nv::win::PaintFrame& frame,
+                   float scale);
+  void sync_field_spans(uint32_t node_id, Field& f, bool force_apply = false);
   void flush_controlled_change(uint32_t id, HWND control);
   bool on_command(WPARAM wparam, LPARAM lparam);
   HBRUSH on_ctl_color(HDC dc, HWND control);
@@ -119,6 +131,7 @@ class WinTextInputComponent final : public nv::win::WinNativeViewComponent, publ
 
   nv::win::NvWinHost* host_ = nullptr;
   std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
+  nv::text_input::TextInputSpansCache spans_cache_;
   std::unordered_map<uint32_t, Field> fields_;
 };
 

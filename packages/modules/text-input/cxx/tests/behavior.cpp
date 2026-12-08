@@ -451,28 +451,33 @@ void test_text_input_state_decoder_and_subtags() {
 }
 
 void test_spans_wire_decoder() {
-  const uint32_t words[8] = {
-      1u,           // count
-      0x12345678u,  // hash_lo
-      0x9ABCDEF0u,  // hash_hi
-      0u,           // start_byte
-      5u,           // end_byte
-      0xFF00AA22u,  // color_rgba
-      0x80112233u,  // background_rgba
-      700u | ((NV_TEXT_INPUT_SPAN_FLAG_ITALIC | NV_TEXT_INPUT_SPAN_FLAG_UNDERLINE) << 16u),
+  const TextInputSpan item[1] = {
+      TextInputSpan{
+          .start_byte = 0u,
+          .end_byte = 5u,
+          .color_rgba = 0xFF00AA22u,
+          .background_rgba = 0x80112233u,
+          .font_weight = 700u,
+          .flags = static_cast<uint16_t>(NV_TEXT_INPUT_SPAN_FLAG_ITALIC | NV_TEXT_INPUT_SPAN_FLAG_UNDERLINE),
+      },
   };
-  const std::span<const uint8_t> raw(reinterpret_cast<const uint8_t*>(words), sizeof(words));
+  const std::vector<uint8_t> raw = encode_text_input_spans(item);
   const auto decoded = decode_text_input_spans(raw);
   assert(decoded.has_value());
-  assert(decoded->content_hash == 0x9ABCDEF012345678ull);
+  assert(decoded->content_hash != 0u);
   assert(decoded->spans.size() == 1u);
   assert(decoded->spans[0].start_byte == 0u && decoded->spans[0].end_byte == 5u);
   assert(decoded->spans[0].font_weight == 700u);
   assert(decoded->spans[0].italic() && decoded->spans[0].underline());
   assert(!decoded->spans[0].strikethrough() && !decoded->spans[0].monospace());
 
+  // Tampered content hash is rejected.
+  std::vector<uint8_t> tampered = raw;
+  tampered[4u] ^= 0x01u;
+  assert(!decode_text_input_spans(tampered).has_value());
+
   // Truncated buffer is rejected.
-  assert(!decode_text_input_spans(raw.subspan(0u, sizeof(words) - 4u)).has_value());
+  assert(!decode_text_input_spans(std::span<const uint8_t>(raw).subspan(0u, raw.size() - 4u)).has_value());
 }
 
 }  // namespace

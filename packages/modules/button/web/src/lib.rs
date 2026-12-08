@@ -63,7 +63,17 @@ fn is_button_compatible_role(store: &NodeStore, node: NodeId) -> bool {
     store
         .try_row::<Accessibility>(node)
         .and_then(|a| a.role())
-        .is_none_or(|r| r == AriaRole::Button)
+        .is_none_or(|r| {
+            matches!(
+                r,
+                AriaRole::Button
+                    | AriaRole::Checkbox
+                    | AriaRole::Switch
+                    | AriaRole::Radio
+                    | AriaRole::Tab
+                    | AriaRole::MenuItem
+            )
+        })
 }
 
 fn write_tint_var(tint: Option<Rgba>, out: &mut String) {

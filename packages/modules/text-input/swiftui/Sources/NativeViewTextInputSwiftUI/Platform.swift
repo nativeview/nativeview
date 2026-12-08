@@ -212,6 +212,19 @@ internal struct NvMacTextInputRepresentable: NSViewRepresentable, NvTextInputPla
                 Coordinator.writePreservingSelection(props.value, to: field, editor: editor)
             }
         }
+        let spans = resolveTextInputSpans(
+            resourceId: props.spansResourceId, secure: props.secure, store: controller.store)
+        coordinator.state.withHostWrite {
+            nvApplyMacTextFieldSpans(
+                field,
+                editor: editor,
+                style: descriptor.style,
+                spans: spans,
+                secure: props.secure,
+                hasMarked: hasMarked,
+                appliedState: &coordinator.appliedSpans
+            )
+        }
     }
 
     func applyMultilineProps(to tv: NvPlatformNSTextView, coordinator: Coordinator) {
@@ -251,12 +264,24 @@ internal struct NvMacTextInputRepresentable: NSViewRepresentable, NvTextInputPla
                 Coordinator.writePreservingSelection(props.value, to: tv)
             }
         }
+        let spans = resolveTextInputSpans(
+            resourceId: props.spansResourceId, secure: props.secure, store: controller.store)
+        coordinator.state.withHostWrite {
+            nvApplyMacTextViewSpans(
+                tv,
+                style: descriptor.style,
+                spans: spans,
+                hasMarked: hasMarked,
+                appliedState: &coordinator.appliedSpans
+            )
+        }
     }
 
     @MainActor
     final class Coordinator: NSObject, NSTextFieldDelegate, NSTextViewDelegate, NvTextInputPlatformCoordinator {
         var descriptor: NvTextInputDescriptor
         var lastApplied: NvTextInputDescriptor?
+        var appliedSpans: NvAppliedSpansState?
         let controller: NvSurfaceController
         let state = NvControlledTextState()
         weak var textField: NSTextField?

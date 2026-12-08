@@ -9,7 +9,7 @@ set(CMAKE_OBJCXX_STANDARD 20)
 set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-set(NV_MODULES "svg;canvas;image;text-input;button;toggle;progress;checkbox;slider;notifications" CACHE STRING "Semicolon-separated optional NV modules to link into host shells (e.g. svg;canvas;image;text-input;button;toggle;progress;checkbox;slider;notifications;camera;blur;video;webview)")
+set(NV_MODULES "svg;canvas;image;text-input;button;toggle;progress;checkbox;slider;select;date-picker;notifications" CACHE STRING "Semicolon-separated optional NV modules to link into host shells (e.g. svg;canvas;image;text-input;button;toggle;progress;checkbox;slider;select;date-picker;notifications;camera;blur;video;webview)")
 
 # `nv::host_cxx` + `nv::runtime`.
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NvHostStack.cmake")
@@ -81,7 +81,7 @@ add_dependencies(nv_macos_shell_test
   nv_test_dylib_no_entry nv_test_dylib_no_surface nv_test_dylib_stateful nv_test_dylib_create_fail)
 add_test(NAME macos_shell_test COMMAND nv_macos_shell_test)
 
-foreach(_suite parity canvas_parity hit_test svg paint_components top_layer raw_pointer external_drag text_fit shortcuts blur conformance)
+foreach(_suite parity canvas_parity hit_test svg paint_components top_layer raw_pointer scroll_snap external_drag text_fit shortcuts blur conformance)
   add_executable(nv_macos_${_suite}_test tests/${_suite}.mm)
   target_compile_options(nv_macos_${_suite}_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
   target_link_libraries(nv_macos_${_suite}_test PRIVATE nv_test_macos_shell)
@@ -217,6 +217,20 @@ target_compile_options(nv_apple_slider_plugin_test PRIVATE -fobjc-arc -Wall -Wex
 target_link_libraries(nv_apple_slider_plugin_test PRIVATE nv::slider_apple nv_test_macos_shell)
 add_test(NAME apple_slider_plugin_test COMMAND nv_apple_slider_plugin_test)
 
+add_executable(nv_apple_select_plugin_test
+  "${NV_MODULES_DIR}/select/apple/Tests/plugin.mm"
+)
+target_compile_options(nv_apple_select_plugin_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
+target_link_libraries(nv_apple_select_plugin_test PRIVATE nv::select_apple nv_test_macos_shell)
+add_test(NAME apple_select_plugin_test COMMAND nv_apple_select_plugin_test)
+
+add_executable(nv_apple_date_picker_plugin_test
+  "${NV_MODULES_DIR}/date-picker/apple/Tests/plugin.mm"
+)
+target_compile_options(nv_apple_date_picker_plugin_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
+target_link_libraries(nv_apple_date_picker_plugin_test PRIVATE nv::date_picker_apple nv_test_macos_shell)
+add_test(NAME apple_date_picker_plugin_test COMMAND nv_apple_date_picker_plugin_test)
+
 add_executable(nv_apple_native_component_test
   "${NV_MODULES_DIR}/native-component/apple/Tests/behavior.mm")
 target_compile_options(nv_apple_native_component_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
@@ -242,6 +256,8 @@ nv_host_sanitize(
   nv_progress_apple
   nv_checkbox_apple
   nv_slider_apple
+  nv_select_apple
+  nv_date_picker_apple
   nv_date_text_apple
   nv_charts_apple
   nv_blur_apple
@@ -271,6 +287,8 @@ nv_host_sanitize(
   nv_apple_progress_plugin_test
   nv_apple_checkbox_plugin_test
   nv_apple_slider_plugin_test
+  nv_apple_select_plugin_test
+  nv_apple_date_picker_plugin_test
   nv_native_component_apple
   nv_apple_native_component_test
 )

@@ -2,6 +2,8 @@
 /// directly to `NativeViewNotificationsAppleCore` (iOS/macOS) and `NativeNotificationsHost`
 /// (Android), with fallback to [UnsupportedNotificationsAdapter] on unsupported platforms or when
 /// the native plugin is unavailable.
+///
+/// Pure Flutter / Dart (zero `dart:ffi` imports), safe on Flutter Web.
 library;
 
 import 'dart:async';
@@ -9,9 +11,9 @@ import 'dart:collection';
 
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/services.dart';
-import 'package:nativeview_flutter/nativeview_flutter.dart' show nvMapPlatformException;
+import 'package:nativeview_flutter/platform_errors.dart' show nvMapPlatformException;
 import 'package:nativeview_host/nativeview_host.dart';
-import 'package:nativeview_notifications_dart/nativeview_notifications_dart.dart';
+import 'package:nativeview_notifications_dart/web.dart';
 
 /// Default Flutter MethodChannel name for the native notifications plugin.
 const String nvNotificationsFlutterChannelName = 'io.github.nativeview.notifications/host';
@@ -40,6 +42,14 @@ bool _isNativePluginPlatform(TargetPlatform platform) =>
 /// - On unsupported platforms (Web, Linux, Windows, Fuchsia) or when the plugin throws
 ///   [MissingPluginException], delegates to [fallback] ([UnsupportedNotificationsAdapter] by default).
 /// - Validates all identifiers, requests, and decoded events strictly against [NvNotificationsPolicy].
+/// - Serializes all `pollEvents` channel calls (sync background refreshes and [pollEventsAsync])
+///   so events are always delivered in strict FIFO order.
+/// - Cold-start synchronous methods on a supported platform cannot synchronously await a
+///   [MethodChannel]; on the first call before [primeCache] or any `*Async()` call, a missing
+///   native plugin triggers [MissingPluginException] asynchronously (delegating to [fallback],
+///   reporting any fallback error to [onAsyncError], and latching unavailable mode so subsequent
+///   sync calls delegate to [fallback] synchronously). Call [primeCache] or prefer `*Async()`
+///   methods when deterministic cold-start probing is required.
 final class FlutterNotificationsAdapter implements NotificationsPlatformAdapter {
   FlutterNotificationsAdapter({
     MethodChannel channel = const MethodChannel(nvNotificationsFlutterChannelName),
@@ -59,6 +69,7 @@ final class FlutterNotificationsAdapter implements NotificationsPlatformAdapter 
 
   final Set<Future<void>> _pendingCalls = <Future<void>>{};
   final Queue<NotificationEventRecord> _bufferedEvents = Queue<NotificationEventRecord>();
+  Future<void> _pollChain = Future<void>.value();
   NotificationPermission _cachedPermission = NotificationPermission.notDetermined;
   bool _pluginUnavailable = false;
 
@@ -107,6 +118,12 @@ final class FlutterNotificationsAdapter implements NotificationsPlatformAdapter 
     );
     _pendingCalls.add(tracked);
     unawaited(tracked);
+  }
+
+  Future<void> _runSerializedPoll(Future<void> Function() task) {
+    final next = _pollChain.then<void>((_) => task());
+    _pollChain = next.catchError((Object _, StackTrace __) {});
+    return next;
   }
 
   void _enqueueBufferedEvents(Iterable<NotificationEventRecord> records) {
@@ -216,10 +233,10 @@ final class FlutterNotificationsAdapter implements NotificationsPlatformAdapter 
 
   /// Validates and displays/schedules [request] asynchronously over the platform channel.
   Future<void> scheduleOrShowAsync(NotificationRequest request) async {
-    validateNotificationRequest(request);
+    final clean = sanitizeNotificationRequest(request);
     await _invokeChannel<void>(
-      () => _channel.invokeMethod<void>('scheduleOrShow', _encodeRequest(request)),
-      () => _fallback.scheduleOrShowSync(request),
+      () => _channel.invokeMethod<void>('scheduleOrShow', _encodeRequest(clean)),
+      () => _fallback.scheduleOrShowSync(clean),
     );
   }
 
@@ -238,25 +255,36 @@ final class FlutterNotificationsAdapter implements NotificationsPlatformAdapter 
         _fallback.cancelAllSync,
       );
 
-  /// Atomically drains queued click and dismiss events from the native plugin in FIFO order.
-  Future<List<NotificationEventRecord>> pollEventsAsync() async {
-    final remote = await _invokeChannel<List<NotificationEventRecord>>(
-      () async {
-        final raw = await _channel.invokeListMethod<Object?>('pollEvents');
-        return _decodeEvents(raw);
-      },
-      _fallback.pollEventsSync,
+  /// Atomically drains queued click and dismiss events from the native plugin in strict FIFO order,
+  /// awaiting any previously dispatched background sync poll before draining native events.
+  Future<List<NotificationEventRecord>> pollEventsAsync() {
+    final completer = Completer<List<NotificationEventRecord>>();
+    unawaited(
+      _runSerializedPoll(() async {
+        try {
+          final remote = await _invokeChannel<List<NotificationEventRecord>>(
+            () async {
+              final raw = await _channel.invokeListMethod<Object?>('pollEvents');
+              return _decodeEvents(raw);
+            },
+            _fallback.pollEventsSync,
+          );
+          if (_bufferedEvents.isEmpty) {
+            completer.complete(remote);
+            return;
+          }
+          const cap = NvNotificationsPolicy.maxNotificationPendingEvents;
+          final combined = <NotificationEventRecord>[..._bufferedEvents, ...remote];
+          _bufferedEvents.clear();
+          completer.complete(
+            combined.length > cap ? combined.sublist(combined.length - cap) : combined,
+          );
+        } on Object catch (err, st) {
+          completer.completeError(err, st);
+        }
+      }),
     );
-    if (_bufferedEvents.isEmpty) {
-      return remote;
-    }
-    const cap = NvNotificationsPolicy.maxNotificationPendingEvents;
-    final combined = <NotificationEventRecord>[..._bufferedEvents, ...remote];
-    _bufferedEvents.clear();
-    if (combined.length > cap) {
-      return combined.sublist(combined.length - cap);
-    }
-    return combined;
+    return completer.future;
   }
 
   @override
@@ -283,12 +311,12 @@ final class FlutterNotificationsAdapter implements NotificationsPlatformAdapter 
 
   @override
   void scheduleOrShowSync(NotificationRequest request) {
-    validateNotificationRequest(request);
+    final clean = sanitizeNotificationRequest(request);
     if (!_canUseChannel) {
-      _fallback.scheduleOrShowSync(request);
+      _fallback.scheduleOrShowSync(clean);
       return;
     }
-    _trackBackground(scheduleOrShowAsync(request));
+    _trackBackground(scheduleOrShowAsync(clean));
   }
 
   @override
@@ -320,30 +348,17 @@ final class FlutterNotificationsAdapter implements NotificationsPlatformAdapter 
         : _bufferedEvents.toList(growable: false);
     _bufferedEvents.clear();
     _trackBackground(
-      _invokeChannel<List<NotificationEventRecord>>(
-        () async {
-          final raw = await _channel.invokeListMethod<Object?>('pollEvents');
-          return _decodeEvents(raw);
-        },
-        _fallback.pollEventsSync,
-      ).then<void>(_enqueueBufferedEvents),
+      _runSerializedPoll(() async {
+        final records = await _invokeChannel<List<NotificationEventRecord>>(
+          () async {
+            final raw = await _channel.invokeListMethod<Object?>('pollEvents');
+            return _decodeEvents(raw);
+          },
+          _fallback.pollEventsSync,
+        );
+        _enqueueBufferedEvents(records);
+      }),
     );
     return drained;
   }
 }
-
-/// Convenience factory creating a [DartNotificationsHost] backed by [FlutterNotificationsAdapter].
-DartNotificationsHost createFlutterNotificationsHost({
-  MethodChannel channel = const MethodChannel(nvNotificationsFlutterChannelName),
-  NotificationsPlatformAdapter fallback = const UnsupportedNotificationsAdapter(),
-  TargetPlatform? platformOverride,
-  NotificationsAsyncErrorHandler? onAsyncError,
-}) =>
-    DartNotificationsHost(
-      adapter: FlutterNotificationsAdapter(
-        channel: channel,
-        fallback: fallback,
-        platformOverride: platformOverride,
-        onAsyncError: onAsyncError,
-      ),
-    );

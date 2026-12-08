@@ -306,9 +306,23 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
         }
         let shadow_len = (arenas.ops.len() as u32) - shadow_start;
 
-        // 2. Body ops in CSS paint order: background gradient/fill -> BeforeBorders plugins ->
-        //    inset shadows -> border -> text -> Foreground plugins.
+        // 2. Body ops in CSS paint order: BeforeBackground plugins -> background gradient/fill ->
+        //    BeforeBorders plugins -> inset shadows -> border -> text -> Foreground plugins.
         let op_start = arenas.ops.len() as u32;
+
+        let active_plugins = self.plugins.active_mask(self.store, id);
+        let plugin_rtl = active_plugins != 0 && self.layout_scene.style_cascade().is_rtl(self.store, id);
+        if (active_plugins & self.plugins.before_background_mask()) != 0 {
+            arenas.ops.push(LocalPaintOp::Plugin {
+                node_id: id,
+                local_rect,
+                radius,
+                inherited_text_color: Rgba::from(resolved_text.text_color),
+                plugin_epoch,
+                phase: PluginPaintPhase::BeforeBackground,
+                is_rtl: plugin_rtl,
+            });
+        }
 
         let mut painted_gradient = false;
         if let Some(fill_res) = self.layout_scene.effective_background_fill_res(self.store, id)
@@ -332,8 +346,6 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
             });
         }
 
-        let active_plugins = self.plugins.active_mask(self.store, id);
-        let plugin_rtl = active_plugins != 0 && self.layout_scene.style_cascade().is_rtl(self.store, id);
         if (active_plugins & self.plugins.before_borders_mask()) != 0 {
             arenas.ops.push(LocalPaintOp::Plugin {
                 node_id: id,

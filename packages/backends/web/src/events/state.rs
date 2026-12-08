@@ -328,6 +328,13 @@ impl WebEventState {
         self.drop_target_count > 0
     }
 
+    /// Whether any live node subscribes to `ScrollEvent::Snap` (lazy `scrollsnapchange` listener).
+    #[inline]
+    pub fn want_scroll_snap_listener(&self) -> bool {
+        self.tracker
+            .has_active_of::<Scroll>(nativeview_abi::ScrollEvent::Snap)
+    }
+
     /// Clears all tracked subscriptions, node-kind flags, drag payloads, and counters.
     pub fn reset(&mut self) {
         self.tracker.reset();
@@ -421,6 +428,29 @@ pub fn resolve_focus_dispatch(
 ) -> Option<NodeId> {
     let target_id = chain_ids.next()?;
     st.listens::<Interaction>(target_id, event).then_some(target_id)
+}
+
+/// Resolves the target [`NodeId`] for a non-bubbling DOM `scroll` / `scrollsnapchange` event
+/// from an innermost-first `data-nv-id` chain. Only the owning target node (`chain.first()`)
+/// matches, preventing nested inner scrollers from misattributing events to outer ancestors.
+#[inline]
+pub fn resolve_scroll_dispatch(
+    st: &WebEventState,
+    mut chain_ids: impl Iterator<Item = NodeId>,
+    kind: nativeview_abi::ScrollEvent,
+) -> Option<NodeId> {
+    let target_id = chain_ids.next()?;
+    st.listens::<Scroll>(target_id, kind).then_some(target_id)
+}
+
+/// Resolves the target [`NodeId`] for a non-bubbling DOM `scrollsnapchange` (or Safari/Firefox
+/// `scrollend` / debounced `scroll` fallback) event from an innermost-first `data-nv-id` chain.
+#[inline]
+pub fn resolve_scroll_snap_dispatch(
+    st: &WebEventState,
+    chain_ids: impl Iterator<Item = NodeId>,
+) -> Option<NodeId> {
+    resolve_scroll_dispatch(st, chain_ids, nativeview_abi::ScrollEvent::Snap)
 }
 
 /// Returns `true` when an `<a href="...">` explicitly opts out of client-side SPA interception

@@ -186,6 +186,7 @@ fn native_overlays_disclosure_accordion_and_form_emit_exact_html5_and_hydrate_ze
     {
         let mut hydrated = WebBackend::hydrate_from_ssr(&ssr);
         register_web_html_systems(hydrated.table_registry_mut());
+        nativeview_button_web::register(hydrated.table_registry_mut());
         hydrated
             .table_registry_mut()
             .register(nativeview_text_input_web::TextInputWebSystem::new());
@@ -530,6 +531,7 @@ fn form_does_not_attach_text_input_hydrates_children_and_dispatches_html_form_su
     // Hydrate with a pre-hydration Submit on `<form>` and verify all children adopt + Submit fires.
     let mut client = WebBackend::hydrate_from_ssr(&ssr);
     register_web_html_systems(client.table_registry_mut());
+    nativeview_button_web::register(client.table_registry_mut());
     client.register_table_system(nativeview_text_input_web::TextInputWebSystem::new());
     client.queue_pre_hydration_events(vec![CapturedPreHydrationEvent::Submit {
         node_id: form_id,

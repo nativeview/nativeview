@@ -13,10 +13,13 @@ use nativeview_reactive::LocalSignal;
 use nativeview_select::{Select as SelectTable, SelectEvent, SelectEventBufExt, read_select_options};
 use nativeview_store::Rgba;
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{Accessibility, AriaRole, Interaction};
+use nativeview_tables::tables::{Accessibility, AriaRole, DebugId, Interaction};
 #[cfg(feature = "overlays")]
 use nativeview_ui::Tooltip;
-use nativeview_ui::{ListOption, NativeSelect, Theme, ThemeProvider};
+use nativeview_ui::{
+    Form, FormController, FormDraftStorage, ListOption, MemoryFormDraftStorage, NativeSelect,
+    Theme, ThemeProvider, encode_form_draft,
+};
 use nativeview_view::{AnyView, View, component};
 
 #[test]
@@ -37,6 +40,8 @@ fn native_select_handles_events_keys_disabled_gating_tooltip_web_and_skia() {
         ];
 
         let native_sel = NativeSelect::builder()
+            .id("country-select")
+            .name("country")
             .test_id("native-sel")
             .options(opts)
             .value(move || val.get())
@@ -103,6 +108,10 @@ fn native_select_handles_events_keys_disabled_gating_tooltip_web_and_skia() {
         let a11y = store.try_row::<Accessibility>(sel_id).expect("a11y");
         assert_eq!(a11y.role(), Some(AriaRole::ComboBox));
         assert_eq!(a11y.label(), "Country");
+        let dbg = store.try_row::<DebugId>(sel_id).expect("debug id");
+        assert_eq!(dbg.id(), "country-select");
+        let inter = store.try_row::<Interaction>(sel_id).expect("inter");
+        assert_eq!(inter.tab_index(), None, "no redundant tab_index(Some(0))");
         #[cfg(feature = "overlays")]
         assert_eq!(h.raw_str(sel_id, "ariaDescribedBy"), Some("nsel-tip-bubble"));
 
@@ -141,9 +150,13 @@ fn native_select_handles_events_keys_disabled_gating_tooltip_web_and_skia() {
 
     // Web SSR verification: native <select> + <option>s, @layer nv-base < @layer nv-s.
     let mut web = WebBackend::new();
+    nativeview_web_html_web::register_web_html_systems(web.table_registry_mut());
     nativeview_select_web::register(web.table_registry_mut());
     let ssr = web.render_ssr(h.surface.store());
     assert!(ssr.html.contains("<select"), "{}", ssr.html);
+    assert!(ssr.html.contains("id=\"country-select\""), "{}", ssr.html);
+    #[cfg(feature = "web-html")]
+    assert!(ssr.html.contains("name=\"country\""), "{}", ssr.html);
     assert!(ssr.html.contains("<option value=\"jp\" selected>Japan</option>"), "{}", ssr.html);
     assert!(ssr.html.contains("<option value=\"de\" disabled>Germany</option>"), "{}", ssr.html);
     assert!(
@@ -194,7 +207,98 @@ fn native_select_handles_events_keys_disabled_gating_tooltip_web_and_skia() {
         assert!(row.disabled());
         assert!(!row.listeners().contains(SelectEvent::Change));
         let inter = store.try_row::<Interaction>(sel_id).unwrap();
+        assert_eq!(inter.tab_index(), None, "disabled native <select> must not force tabindex=-1");
         assert!(!inter.listeners().contains(InteractionEvent::KeyDown));
         assert!(!inter.listeners().contains(InteractionEvent::Focus));
     }
+}
+
+#[test]
+fn native_select_restores_form_draft_and_ignores_disabled_option_drafts() {
+    let mut storage = MemoryFormDraftStorage::new();
+    let fields = [
+        ("country".to_owned(), "jp".to_owned()),
+        ("blocked".to_owned(), "de".to_owned()),
+    ]
+    .into_iter()
+    .collect();
+    let encoded = encode_form_draft(&fields).expect("encode draft");
+    storage.save_draft("select-form", &encoded).expect("save draft");
+    let restored: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+    let submitted: Rc<RefCell<Option<std::collections::BTreeMap<String, String>>>> =
+        Rc::new(RefCell::new(None));
+    let r = Rc::clone(&restored);
+    let sub = Rc::clone(&submitted);
+
+    let mut h = UiHarness::new(move || {
+        let ctrl = LocalSignal::new({
+            let mut c = FormController::with_persistence("select-form", storage.clone());
+            assert!(c.restore_draft());
+            c
+        });
+        let val = LocalSignal::new(Some("us".to_owned()));
+        let blocked_val = LocalSignal::new(Some("us".to_owned()));
+        let r1 = Rc::clone(&r);
+        let r2 = Rc::clone(&r);
+        let s1 = Rc::clone(&sub);
+        let sel = NativeSelect::builder()
+            .test_id("form-sel")
+            .name("country")
+            .options(vec![
+                ListOption::new("us", "United States"),
+                ListOption::new("jp", "Japan"),
+            ])
+            .value(move || val.get())
+            .on_change(move |next: String| {
+                r1.borrow_mut().push(next.clone());
+                val.set(Some(next));
+            })
+            .build();
+        let blocked = NativeSelect::builder()
+            .test_id("form-sel-blocked")
+            .name("blocked")
+            .options(vec![
+                ListOption::new("us", "United States"),
+                ListOption::new("de", "Germany").disabled(true),
+            ])
+            .value(move || blocked_val.get())
+            .on_change(move |next: String| {
+                r2.borrow_mut().push(next.clone());
+                blocked_val.set(Some(next));
+            })
+            .build();
+        let dis = NativeSelect::builder()
+            .test_id("form-sel-dis")
+            .name("locked")
+            .disabled(true)
+            .options(vec![ListOption::new("us", "United States")])
+            .value(Some("us".to_owned()))
+            .build();
+        let submit = nativeview_ui::FormSubmitButton::builder()
+            .test_id("sel-submit")
+            .children(AnyView::new(nativeview_view::Text("Submit")))
+            .build();
+        ThemeProvider::builder()
+            .theme(Theme::LIGHT)
+            .children(AnyView::new(
+                Form::builder()
+                    .controller(ctrl)
+                    .on_submit(move |payload: nativeview_ui::FormSubmitPayload| {
+                        *s1.borrow_mut() = Some(payload.values);
+                    })
+                    .children(AnyView::new((sel, blocked, dis, submit)))
+                    .build(),
+            ))
+            .build()
+    });
+    h.render();
+    assert_eq!(
+        *restored.borrow(),
+        vec!["jp".to_owned()],
+        "must restore enabled draft and ignore disabled option draft"
+    );
+    h.press("sel-submit");
+    let vals = submitted.borrow().clone().expect("FormSubmitPayload");
+    assert_eq!(vals.get("country").map(String::as_str), Some("jp"));
+    assert_eq!(vals.get("locked").map(String::as_str).unwrap_or(""), "");
 }

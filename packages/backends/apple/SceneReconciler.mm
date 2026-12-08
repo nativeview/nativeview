@@ -322,6 +322,11 @@ struct NvAppleAdapter {
     return plugins.native_view_at(slot) != nullptr;
   }
 
+  [[nodiscard]] bool has_visual_watchers() const noexcept { return false; }
+  [[nodiscard]] bool has_interaction_watchers() const noexcept { return plugins.has_native_views(); }
+  template <class Fn> void for_each_visual_watcher(const NvNodeRow &, Fn &&) const noexcept {}
+  template <class Fn> void for_each_interaction_watcher(const NvNodeRow &row, Fn &&fn) const { if (plugins.native_view_at(row.primary_slot) != nullptr) fn(row.primary_slot); }
+
   void sync_batch(const SceneReader &s, const SceneTables &tables, const TableReader &table,
                   std::span<const SyncItem<AppleView>> items, std::span<const uint32_t> detached_owners) {
     (void)detached_owners;

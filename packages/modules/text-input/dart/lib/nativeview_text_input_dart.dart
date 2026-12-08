@@ -2,6 +2,8 @@
 /// (`NvInputKind`, `NvInputMode`, `NvAutofillHint`), and controlled-text helpers.
 library;
 
+export 'src/nv_text_input_spans_policy.generated.dart';
 export 'src/nv_text_input_tables.generated.dart';
 export 'src/nv_text_input_values.generated.dart';
 export 'src/hints.dart';
+export 'src/spans.dart';

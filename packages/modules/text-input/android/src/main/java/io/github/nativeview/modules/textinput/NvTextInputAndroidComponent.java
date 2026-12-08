@@ -20,6 +20,7 @@ import io.github.nativeview.host.TableReader;
 import io.github.nativeview.host.Utf8;
 import io.github.nativeview.modules.textinput.generated.NvTextInputTables.TextInput;
 
+import java.nio.ByteBuffer;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -115,7 +116,7 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
             });
         });
 
-        applyRow(state, nodeId, scene, table, host);
+        applyRow(state, nodeId, scene, table, host, true);
         return edit;
     }
 
@@ -130,13 +131,14 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
             boolean full) {
         final NodeState state = states.get(nodeId);
         if (state == null || state.edit != view) return;
-        applyRow(state, nodeId, scene, table, host);
+        applyRow(state, nodeId, scene, table, host, full);
     }
 
     @Override
     public void unmount(View view, int nodeId) {
         final NodeState state = states.remove(nodeId);
         if (state != null) {
+            state.spanApplier.clear(state.edit.getText());
             state.edit.clearListeners();
         } else if (view instanceof NvEditText) {
             ((NvEditText) view).clearListeners();
@@ -146,12 +148,26 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
     @Override
     public void clear() {
         for (NodeState state : states.values()) {
+            state.spanApplier.clear(state.edit.getText());
             state.edit.clearListeners();
         }
         states.clear();
     }
 
-    private void applyRow(NodeState st, int nodeId, SceneReader scene, TableReader table, FrameHost host) {
+    @Override
+    public void onDirtyResource(int resourceId, SceneReader scene, TableReader table, FrameHost host, float density) {
+        if (resourceId == 0) return;
+        for (Map.Entry<Integer, NodeState> entry : states.entrySet()) {
+            final NodeState st = entry.getValue();
+            if (st.spansResId == resourceId && !st.effectiveSecure) {
+                st.spansDirty = true;
+                syncSpans(st, resourceId, host);
+            }
+        }
+    }
+
+    private void applyRow(
+            NodeState st, int nodeId, SceneReader scene, TableReader table, FrameHost host, boolean full) {
         st.host = host;
         final int nodeIndex = scene.resolve(nodeId);
         if (nodeIndex <= 0) return;
@@ -211,6 +227,47 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
         } else if (st.controlled.appPublished(value, current == null ? "" : current.toString(), valueGen)) {
             quietly(() -> showValue(edit, st.controlled.appValue()));
         }
+
+        final boolean effectiveSecure = NvTextInputHints.isSecure(secure, kind);
+        final int spansResId = effectiveSecure ? 0 : table.u32(row, TextInput.SPANS);
+        if (st.effectiveSecure != effectiveSecure) {
+            st.effectiveSecure = effectiveSecure;
+            st.spansDirty = true;
+        }
+        if (spansResId != st.spansResId || (spansResId != 0 && (full || scene.isResourceDirty(spansResId)))) {
+            st.spansDirty = true;
+        }
+        syncSpans(st, spansResId, host);
+    }
+
+    private void syncSpans(NodeState st, int spansResId, FrameHost host) {
+        if (st.effectiveSecure || spansResId == 0) {
+            st.spansResId = 0;
+            st.spans = null;
+            st.spansDirty = false;
+            quietly(() -> st.spanApplier.apply(st.edit.getText(), null, 0, st.edit.editGeneration()));
+            return;
+        }
+        if (st.spansDirty || st.spansResId != spansResId) {
+            st.spansResId = spansResId;
+            st.spans = decodeSpansResource(host, spansResId);
+            st.spansDirty = false;
+        }
+        quietly(() -> st.spanApplier.apply(st.edit.getText(), st.spans, st.spansResId, st.edit.editGeneration()));
+    }
+
+    private void reapplySpans(NodeState st) {
+        if (!st.effectiveSecure && st.spans != null) {
+            quietly(() -> st.spanApplier.apply(
+                    st.edit.getText(), st.spans, st.spansResId, st.edit.editGeneration()));
+        }
+    }
+
+    private static NvTextInputSpans decodeSpansResource(FrameHost host, int resId) {
+        if (host == null || resId == 0) return null;
+        final ByteBuffer buf = host.resource(resId);
+        if (buf == null || !TextInput.SPANS_RESOURCE_KIND.equals(host.resourceKind())) return null;
+        return NvTextInputSpans.decode(buf);
     }
 
     private String commit(int nodeId, NodeState st, boolean forceEndComposition) {
@@ -239,8 +296,18 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
             if (st.host.dispatchesSynchronously()) {
                 showVerdict(nodeId, seqBefore, fallbackValue, fallbackGen);
             }
+            if (states.get(nodeId) == st) {
+                reapplySpans(st);
+            }
         } else if (st.controlled.replayPendingPublish(text)) {
-            quietly(() -> showValue(st.edit, st.controlled.appValue()));
+            quietly(() -> {
+                showValue(st.edit, st.controlled.appValue());
+                if (!st.effectiveSecure && st.spans != null) {
+                    st.spanApplier.apply(st.edit.getText(), st.spans, st.spansResId, st.edit.editGeneration());
+                }
+            });
+        } else {
+            reapplySpans(st);
         }
         return st.host.dispatchesSynchronously() ? st.controlled.appValue() : st.controlled.dispatched();
     }
@@ -252,7 +319,12 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
         final String verdict = publishedDuringSend ? st.controlled.appValue() : fallbackValue;
         final int verdictGen = publishedDuringSend ? st.controlled.lastValueGen() : fallbackGen;
         if (st.controlled.appAnswered(verdict, verdictGen)) {
-            quietly(() -> showValue(st.edit, st.controlled.appValue()));
+            quietly(() -> {
+                showValue(st.edit, st.controlled.appValue());
+                if (!st.effectiveSecure && st.spans != null) {
+                    st.spanApplier.apply(st.edit.getText(), st.spans, st.spansResId, st.edit.editGeneration());
+                }
+            });
         }
     }
 
@@ -308,12 +380,17 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
         final NvEditText edit;
         FrameHost host;
         final NvControlledText controlled = new NvControlledText();
+        final NvTextInputSpanApplier spanApplier = new NvTextInputSpanApplier();
         int listeners;
         int inputType = -1;
         int imeOptions = -1;
         int autofillHint = Integer.MIN_VALUE;
         int maxLength = -1;
         boolean readOnly;
+        boolean effectiveSecure;
+        int spansResId;
+        NvTextInputSpans spans;
+        boolean spansDirty;
 
         NodeState(NvEditText edit, FrameHost host) {
             this.edit = edit;

@@ -42,13 +42,14 @@ final class EventCodecTests: XCTestCase {
         b.pushEventText(table: sampleTable, surface: 1, node: 15, timestamp: 110, event: 1, text: "done")
         b.pushEventText(table: sampleTable, surface: 1, node: 15, timestamp: 111, event: 3, text: "にほ")
         b.pushScroll(surface: 1, node: 16, timestamp: 112, x: 0, y: 240, contentWidth: 320, contentHeight: 1200)
+        b.pushScrollSnap(surface: 1, node: 16, timestamp: 112, x: 320, y: 0, contentWidth: 960, contentHeight: 200)
         b.pushLayout(surface: 1, node: 17, timestamp: 113, x: 10, y: 20, width: 300, height: 80)
         b.pushCustom(surface: 1, node: 18, timestamp: 114, name: "my.event", data: [0x00, 0xFF, 0xFE, 0x01])
         b.pushCustom(surface: 1, node: 19, timestamp: 115, name: "close", data: [UInt8](), flags: [.noBubble, .utf8Bytes])
 
-        XCTAssertEqual(b.count, 16)
+        XCTAssertEqual(b.count, 17)
         let wire = b.toWireBytes()
-        XCTAssertEqual(wire.count, EventWire.headerSize + 16 * 64 + b.bytes.count)
+        XCTAssertEqual(wire.count, EventWire.headerSize + 17 * 64 + b.bytes.count)
         // Verify NV0V v2 header bytes verbatim.
         XCTAssertEqual(Array(wire[0..<6]), [0x4E, 0x56, 0x30, 0x56, 0x02, 0x00])
 
@@ -56,7 +57,7 @@ final class EventCodecTests: XCTestCase {
         XCTAssertEqual(decoded.toWireBytes(), wire)
 
         try EventBatchReader.withValidatedWire(wire) { r in
-            XCTAssertEqual(r.count, 16)
+            XCTAssertEqual(r.count, 17)
             let e0 = try XCTUnwrap(r.record(at: 0))
             XCTAssertEqual(e0.interaction, .press)
             XCTAssertEqual(e0.x, 12.5)
@@ -106,21 +107,25 @@ final class EventCodecTests: XCTestCase {
             XCTAssertEqual(e12.height, 1200)
 
             let e13 = try XCTUnwrap(r.record(at: 13))
-            XCTAssertEqual(e13.layoutEvent, .layout)
-            XCTAssertEqual([e13.x, e13.y, e13.width, e13.height], [10, 20, 300, 80])
+            XCTAssertEqual(e13.scrollEvent, .snap)
+            XCTAssertEqual([e13.x, e13.y, e13.width, e13.height], [320, 0, 960, 200])
 
             let e14 = try XCTUnwrap(r.record(at: 14))
-            XCTAssertTrue(e14.isCustom)
-            XCTAssertTrue(e14.bubbles)
-            XCTAssertEqual(r.customName(at: 14), "my.event")
-            XCTAssertEqual(Array(r.customData(at: 14)), [0x00, 0xFF, 0xFE, 0x01])
+            XCTAssertEqual(e14.layoutEvent, .layout)
+            XCTAssertEqual([e14.x, e14.y, e14.width, e14.height], [10, 20, 300, 80])
 
             let e15 = try XCTUnwrap(r.record(at: 15))
             XCTAssertTrue(e15.isCustom)
-            XCTAssertFalse(e15.bubbles)
-            XCTAssertEqual(e15.flags, [.noBubble, .customNamed])
-            XCTAssertEqual(r.customName(at: 15), "close")
-            XCTAssertTrue(r.customData(at: 15).isEmpty)
+            XCTAssertTrue(e15.bubbles)
+            XCTAssertEqual(r.customName(at: 15), "my.event")
+            XCTAssertEqual(Array(r.customData(at: 15)), [0x00, 0xFF, 0xFE, 0x01])
+
+            let e16 = try XCTUnwrap(r.record(at: 16))
+            XCTAssertTrue(e16.isCustom)
+            XCTAssertFalse(e16.bubbles)
+            XCTAssertEqual(e16.flags, [.noBubble, .customNamed])
+            XCTAssertEqual(r.customName(at: 16), "close")
+            XCTAssertTrue(r.customData(at: 16).isEmpty)
         }
     }
 

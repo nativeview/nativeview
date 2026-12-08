@@ -546,6 +546,14 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                 }
             }
             if in_clip {
+                if self.table_registry.has_before_background_on(self.store, id) {
+                    let rt = self.resolved_text.get(id.index()).copied().unwrap_or_default();
+                    let plugin_epoch = self.plugin_epochs.get(id.index()).copied().unwrap_or(0).max(self.base_plugin_epoch);
+                    let is_rtl = self.layout_tree.scene().style_cascade().is_rtl(self.store, id);
+                    self.ops.push(PaintOp::PluginBeforeBackground {
+                        node_id: id, rect, radius, inherited_text_color: Rgba::from(rt.text_color), plugin_epoch, is_rtl,
+                    });
+                }
                 let mut painted_gradient = false;
                 if let Some(fill_res) =
                     self.layout_tree.scene().effective_background_fill_res(self.store, id)

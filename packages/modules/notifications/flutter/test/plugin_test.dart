@@ -1,8 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nativeview_host/ffi.dart' show nvSurfaceToken;
 import 'package:nativeview_host/nativeview_host.dart';
-import 'package:nativeview_notifications_flutter/nativeview_notifications_flutter.dart';
+import 'package:nativeview_notifications_flutter/ffi.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -381,6 +383,143 @@ void main() {
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
     );
 
+    // Newly single-sourced policy byte caps enforced client-side before channel calls.
+    await expectLater(
+      adapter.scheduleOrShowAsync(NotificationRequest(
+        id: 'ok-id',
+        title: 't' * (NvNotificationsPolicy.maxNotificationTitleBytes + 1),
+        body: 'Body',
+        subtitle: null,
+        tag: null,
+        urgency: NotificationUrgency.normal,
+        silent: false,
+        actionLabels: const <String>[],
+      )),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
+    );
+    await expectLater(
+      adapter.scheduleOrShowAsync(NotificationRequest(
+        id: 'ok-id',
+        title: 'Title',
+        body: 'b' * (NvNotificationsPolicy.maxNotificationBodyBytes + 1),
+        subtitle: null,
+        tag: null,
+        urgency: NotificationUrgency.normal,
+        silent: false,
+        actionLabels: const <String>[],
+      )),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
+    );
+    await expectLater(
+      adapter.scheduleOrShowAsync(NotificationRequest(
+        id: 'ok-id',
+        title: 'Title',
+        body: 'Body',
+        subtitle: null,
+        tag: null,
+        urgency: NotificationUrgency.normal,
+        silent: false,
+        actionLabels: <String>['l' * (NvNotificationsPolicy.maxNotificationActionLabelBytes + 1)],
+      )),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
+    );
+
     expect(invoked, 0);
+  });
+
+  test('pollEventsSync followed immediately by pollEventsAsync preserves strict FIFO ordering', () async {
+    var callNum = 0;
+    final firstPollGate = Completer<List<Map<String, Object?>>>();
+
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(methodChannel, (call) async {
+      if (call.method == 'pollEvents') {
+        callNum += 1;
+        if (callNum == 1) {
+          return firstPollGate.future;
+        }
+        return <Map<String, Object?>>[
+          <String, Object?>{
+            'kind': NotificationEventKind.clicked.rawValue,
+            'id': 'ev-2',
+            'actionIndex': null,
+          },
+        ];
+      }
+      return null;
+    });
+
+    final adapter = FlutterNotificationsAdapter(platformOverride: TargetPlatform.iOS);
+    // Start background sync poll (returns empty synchronously, leaves call #1 in flight).
+    expect(adapter.pollEventsSync(), isEmpty);
+    // Immediately call pollEventsAsync BEFORE call #1 completes.
+    final asyncFuture = adapter.pollEventsAsync();
+
+    // Yield microtasks so pollEventsAsync is queued behind call #1 — call #2 must NOT have fired yet.
+    await Future<void>.delayed(Duration.zero);
+    expect(callNum, 1);
+
+    // Complete call #1 with ev-1; pollEventsAsync must drain [ev-1, ev-2] in strict FIFO order.
+    firstPollGate.complete(<Map<String, Object?>>[
+      <String, Object?>{
+        'kind': NotificationEventKind.clicked.rawValue,
+        'id': 'ev-1',
+        'actionIndex': 0,
+      },
+    ]);
+    final ordered = await asyncFuture;
+    expect(callNum, 2);
+    expect(ordered.map((e) => e.id).toList(), <String>['ev-1', 'ev-2']);
+    expect(ordered.first.actionIndex, 0);
+    await adapter.flushPending();
+  });
+
+  test('cold-start MissingPluginException on sync methods routes cleanly without prior async call', () async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(methodChannel, (call) async {
+      throw MissingPluginException('plugin not registered');
+    });
+
+    // 1. Fresh adapter with default UnsupportedNotificationsAdapter: first sync call reports
+    //    MissingPluginException -> Unsupported via onAsyncError (never unhandled) and latches
+    //    unavailable mode so subsequent sync calls throw DirectException(unsupported) synchronously.
+    final asyncErrors = <Object>[];
+    final coldUnsupported = FlutterNotificationsAdapter(
+      platformOverride: TargetPlatform.android,
+      onAsyncError: (err, _) => asyncErrors.add(err),
+    );
+    expect(coldUnsupported.checkPermissionSync(), NotificationPermission.notDetermined);
+    await coldUnsupported.flushPending();
+    expect(asyncErrors.length, 1);
+    expect(
+      asyncErrors.single,
+      isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code),
+    );
+    expect(
+      () => coldUnsupported.checkPermissionSync(),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
+    );
+
+    // 2. Fresh adapter with stateful fallback: cold-start sync calls replay cleanly into fallback.
+    final memFallback = InMemoryNotificationsAdapter(initialPermission: NotificationPermission.granted);
+    final coldFallback = FlutterNotificationsAdapter(
+      platformOverride: TargetPlatform.iOS,
+      fallback: memFallback,
+    );
+    const req = NotificationRequest(
+      id: 'cold-1',
+      title: 'Cold Start',
+      body: 'Delivered to fallback',
+      subtitle: null,
+      tag: null,
+      urgency: NotificationUrgency.normal,
+      silent: false,
+      actionLabels: <String>[],
+    );
+    coldFallback.scheduleOrShowSync(req);
+    await coldFallback.flushPending();
+    expect(memFallback.activeNotifications.map((n) => n.id).toList(), <String>['cold-1']);
+    // Subsequent sync call hits fallback synchronously.
+    expect(coldFallback.checkPermissionSync(), NotificationPermission.granted);
   });
 }

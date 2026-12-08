@@ -65,7 +65,7 @@ void write_event(rnw::IJSValueWriter const& writer, const EmittedEvent& e) {
   writer.WriteInt64(static_cast<int64_t>(e.ev.flags));
   writer.WritePropertyName(L"name");
   writer.WriteString(winrt::to_hstring(e.name));
-  const bool has_xywh = host::is_scroll_event(e.ev, NV_SCROLL_EVENT_SCROLL) ||
+  const bool has_xywh = e.ev.table == NV_TABLE_SCROLL ||
                         host::is_layout_event(e.ev, NV_LAYOUT_EVENT_LAYOUT);
   const bool has_xy = e.ev.table == NV_TABLE_INTERACTION &&
                       e.ev.event != static_cast<uint32_t>(NV_INTERACTION_EVENT_FOCUS) &&

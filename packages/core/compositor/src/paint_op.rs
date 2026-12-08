@@ -158,6 +158,21 @@ pub enum PaintOp {
         /// Shared self-contained paragraph snapshot.
         paragraph: Arc<SceneParagraph>,
     },
+    /// Invokes table-system paint plugins in the `BeforeBackground` backdrop phase.
+    PluginBeforeBackground {
+        /// Owning node identifier.
+        node_id: NodeId,
+        /// World-space node border box.
+        rect: LayoutRect,
+        /// Node corner radius in logical pixels.
+        radius: f32,
+        /// Inherited foreground text color for `currentColor` plugins.
+        inherited_text_color: Rgba,
+        /// Monotonic plugin invalidation epoch for caching.
+        plugin_epoch: u64,
+        /// `true` when the node's resolved layout direction is RTL.
+        is_rtl: bool,
+    },
     /// Invokes table-system paint plugins in the `BeforeBorders` background phase.
     PluginBeforeBorders {
         /// Owning node identifier.

@@ -19,6 +19,7 @@ fn date_picker_skia_paints_ltr_rtl_square_disabled_zero_alloc_and_defers_on_chil
     let mut store = NodeStore::new();
     let mut tx = store.tx();
     let ltr = tx.create();
+    let explicit_ltr = tx.create();
     let rtl = tx.create();
     let square = tx.create();
     let disabled_node = tx.create();
@@ -38,6 +39,18 @@ fn date_picker_skia_paints_ltr_rtl_square_disabled_zero_alloc_and_defers_on_chil
         tint: Some(Rgba::rgb(0, 180, 0)),
     }
     .write(&mut tx, ltr);
+
+    DatePickerValue {
+        value: DATE_NONE,
+        min: DATE_NONE,
+        max: DATE_NONE,
+        disabled: false,
+        placeholder: String::new(),
+        label: "ExplicitLTR".to_owned(),
+        tint: Some(Rgba::rgb(0, 180, 0)),
+    }
+    .write(&mut tx, explicit_ltr);
+    tx.edit::<Layout>(explicit_ltr).direction(Direction::Ltr);
 
     DatePickerValue {
         value: DATE_NONE,
@@ -95,7 +108,7 @@ fn date_picker_skia_paints_ltr_rtl_square_disabled_zero_alloc_and_defers_on_chil
 
     tx.set_children(
         NodeId::ROOT,
-        &[ltr, rtl, square, disabled_node, explicit_op, with_child, with_hidden],
+        &[ltr, explicit_ltr, rtl, square, disabled_node, explicit_op, with_child, with_hidden],
     );
     tx.commit_into(&mut ChangeSet::default());
 
@@ -149,6 +162,30 @@ fn date_picker_skia_paints_ltr_rtl_square_disabled_zero_alloc_and_defers_on_chil
     surf.copy_to_pixel_buffer(&mut buf).expect("readback");
     assert!(has_green_in(&buf, 8..30), "RTL calendar glyph mirrored to left edge");
     assert!(!has_green_in(&buf, 132..154), "RTL right edge free of calendar glyph");
+
+    // Inherited `target.with_rtl(true)` mirrors calendar glyph when `Layout::direction` is unset.
+    surf.canvas().clear(Color::BLACK);
+    let rtl_target = PluginCanvas::new(surf.canvas(), 160.0, 36.0, Rgba::WHITE).with_rtl(true);
+    let (drew_inherited_rtl, inherited_allocs) = nativeview_test_support::count_allocs(|| {
+        DatePickerSkiaSystem.paint(&store, ltr, &rtl_target)
+    });
+    assert!(drew_inherited_rtl);
+    assert_eq!(inherited_allocs, 0);
+    surf.copy_to_pixel_buffer(&mut buf).expect("readback");
+    assert!(has_green_in(&buf, 8..30), "target.is_rtl() mirrors calendar glyph to left edge");
+    assert!(!has_green_in(&buf, 132..154), "target.is_rtl() right edge free of calendar glyph");
+
+    // Explicit `Direction::Ltr` overrides inherited `target.with_rtl(true)`.
+    surf.canvas().clear(Color::BLACK);
+    let rtl_target = PluginCanvas::new(surf.canvas(), 160.0, 36.0, Rgba::WHITE).with_rtl(true);
+    let (drew_exp_ltr, exp_ltr_allocs) = nativeview_test_support::count_allocs(|| {
+        DatePickerSkiaSystem.paint(&store, explicit_ltr, &rtl_target)
+    });
+    assert!(drew_exp_ltr);
+    assert_eq!(exp_ltr_allocs, 0);
+    surf.copy_to_pixel_buffer(&mut buf).expect("readback");
+    assert!(has_green_in(&buf, 132..154), "explicit Direction::Ltr overrides target.is_rtl()");
+    assert!(!has_green_in(&buf, 8..30), "explicit Direction::Ltr left edge free of calendar glyph");
 
     // Explicit border_radius(0.0) fills corner pixel (0, 0).
     surf.canvas().clear(Color::BLACK);
@@ -245,4 +282,31 @@ fn date_picker_skia_full_scene_draws_iso_date_and_replays_zero_alloc_warm() {
     });
     warm_res.expect("warm render");
     assert_eq!(warm_allocs, 0, "warm cached replay of date picker must allocate 0 bytes");
+
+    // Verify `DatePicker::min` and `DatePicker::max` carry paint effects and Skia clamps `value`
+    // identically to Web (tightening `min` above `value` invalidates paint and renders clamped date).
+    let effects = DatePicker::DESC.word_effects;
+    assert_ne!(
+        effects[DatePicker::MIN.word() as usize] & nativeview_store::effect::PAINT,
+        0,
+        "min must trigger paint"
+    );
+    assert_ne!(
+        effects[DatePicker::MAX.word() as usize] & nativeview_store::effect::PAINT,
+        0,
+        "max must trigger paint"
+    );
+
+    let mut tx2 = store.tx();
+    tx2.edit::<DatePicker>(dp).min(20261225).max(20261231);
+    let mut changes2 = ChangeSet::default();
+    tx2.commit_into(&mut changes2);
+    backend.commit(&store, &changes2).expect("clamped commit");
+    let (scene2, registry2) = backend.scene_paint_parts();
+    surface
+        .render_scene_cached_with_plugins(scene2, 1.0, ColorRgba::BLACK, Some((&store, registry2)))
+        .expect("clamped render");
+    let mut buf2 = PixelBuffer::new(160, 36);
+    surface.copy_to_pixel_buffer(&mut buf2).expect("clamped readback");
+    assert_ne!(buf.pixels(), buf2.pixels(), "tightening min must re-render clamped date pixels");
 }

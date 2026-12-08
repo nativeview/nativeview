@@ -83,10 +83,16 @@ public struct NvRuntimeTables {
     public let scene: NvScene
     public let layout, visual, typography, text, scroll, accessibility, interaction: TableReader?
     public let boundComponents: BoundComponentSlots?
+    private let resourceLookup: ((UInt32, Key64, NvScene) -> [UInt8]?)?
 
-    public init(scene: NvScene, boundComponents: BoundComponentSlots? = nil) {
+    public init(
+        scene: NvScene,
+        boundComponents: BoundComponentSlots? = nil,
+        resourceLookup: ((UInt32, Key64, NvScene) -> [UInt8]?)? = nil
+    ) {
         self.scene = scene
         self.boundComponents = boundComponents
+        self.resourceLookup = resourceLookup
         layout = scene.table(key: NvTables.Layout.key)
         visual = scene.table(key: NvTables.Visual.key)
         typography = scene.table(key: NvTables.Typography.key)
@@ -96,8 +102,13 @@ public struct NvRuntimeTables {
         interaction = scene.table(key: NvTables.Interaction.key)
     }
 
-    public init(scene: NvScene, components: NvSwiftUIComponentRegistry?) {
-        self.init(scene: scene, boundComponents: components?.bind(scene: scene))
+    public init(scene: NvScene, components: NvSwiftUIComponentRegistry?, resourceLookup: ((UInt32, Key64, NvScene) -> [UInt8]?)? = nil) {
+        self.init(scene: scene, boundComponents: components?.bind(scene: scene), resourceLookup: resourceLookup)
+    }
+
+    /// Kind-checked flat module resource lookup (e.g. `nv.res.select_options`) routed through the owning store.
+    public func flatResource(_ id: UInt32, kind: Key64) -> [UInt8]? {
+        id != 0 ? resourceLookup?(id, kind, scene) : nil
     }
 
     /// Single bitmask check whether node `index` is realized by a registered `PaintComponent`.
@@ -191,6 +202,18 @@ public struct NvRuntimeTables {
     public func borderColor(_ i: Int) -> NvColor? { NvColor(visualField(i) { $0.color($1, NvTables.Visual.borderColor) }) }
     public func borderWidth(_ i: Int) -> CGFloat { CGFloat(max(0, visualField(i) { $0.f32($1, NvTables.Visual.borderWidth) } ?? 0)) }
     public func borderRadius(_ i: Int) -> CGFloat { CGFloat(max(0, visualField(i) { $0.f32($1, NvTables.Visual.borderRadius) } ?? 0)) }
+    public func hasExplicitZeroBorderRadius(_ i: Int) -> Bool {
+        guard let visual, let r = row(visual, i) else { return false }
+        let br = visual.f32(r, NvTables.Visual.borderRadius) ?? 0
+        return br == 0 && background(i) == nil && borderColor(i) == nil && borderWidth(i) <= 0
+            && opacity(i) >= 1.0 && visual.i32(r, NvTables.Visual.zIndex) == nil
+            && (visual.enumValue(r, NvTables.Visual.isolation) ?? 0) == 0 && !cornerCurveContinuous(i)
+            && (visual.u32(r, NvTables.Visual.boxShadows) ?? 0) == 0 && backgroundFillResourceId(i) == 0
+            && clipPathResourceId(i) == 0 && outlineColor(i) == nil && outlineWidth(i) <= 0 && outlineOffset(i) == 0
+            && (visual.enumValue(r, NvTables.Visual.visibility) ?? 0) == NvVisibility.inherit.rawValue
+            && (visual.enumValue(r, NvTables.Visual.overflowX) ?? 0) == NvOverflow.visible.rawValue
+            && (visual.enumValue(r, NvTables.Visual.overflowY) ?? 0) == NvOverflow.visible.rawValue
+    }
     public func cornerCurveContinuous(_ i: Int) -> Bool {
         (visualField(i) { $0.enumValue($1, NvTables.Visual.cornerCurve) } ?? 0) == NvCornerCurve.continuous.rawValue
     }

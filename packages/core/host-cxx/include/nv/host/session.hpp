@@ -106,6 +106,15 @@ struct EventFactory {
     return ev;
   }
 
+  [[nodiscard]] NvEvent scroll_snap(uint32_t node, float x, float y, float content_w, float content_h) const noexcept {
+    NvEvent ev = base(NV_TABLE_SCROLL, node, NV_SCROLL_EVENT_SNAP);
+    ev.payload[0] = std::bit_cast<uint32_t>(x);
+    ev.payload[1] = std::bit_cast<uint32_t>(y);
+    ev.payload[2] = std::bit_cast<uint32_t>(content_w);
+    ev.payload[3] = std::bit_cast<uint32_t>(content_h);
+    return ev;
+  }
+
   [[nodiscard]] NvEvent layout(uint32_t node, float x, float y, float width, float height) const noexcept {
     NvEvent ev = base(NV_TABLE_LAYOUT, node, NV_LAYOUT_EVENT_LAYOUT);
     ev.payload[0] = std::bit_cast<uint32_t>(x);

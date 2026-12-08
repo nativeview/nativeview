@@ -489,9 +489,10 @@ void test_event_bits() {
   static_assert(event_set_bit(NV_INTERACTION_EVENT_WHEEL) == NV_INTERACTION_EVENT_SET_WHEEL);
   static_assert(event_set_bit(NV_INTERACTION_EVENT_POINTER_CANCEL) == NV_INTERACTION_EVENT_SET_POINTER_CANCEL);
   static_assert(event_set_bit(NV_SCROLL_EVENT_SCROLL) == NV_SCROLL_EVENT_SET_SCROLL);
+  static_assert(event_set_bit(NV_SCROLL_EVENT_SNAP) == NV_SCROLL_EVENT_SET_SNAP);
   static_assert(event_set_bit(NV_LAYOUT_EVENT_LAYOUT) == NV_LAYOUT_EVENT_SET_LAYOUT);
   CHECK(event_set_bit(static_cast<NvInteractionEvent>(13)) == 0u);
-  CHECK(event_set_bit(static_cast<NvScrollEvent>(1)) == 0u);
+  CHECK(event_set_bit(static_cast<NvScrollEvent>(2)) == 0u);
   CHECK(event_set_bit(static_cast<NvLayoutEvent>(1)) == 0u);
   uint32_t all_int = 0u;
   for (uint32_t k = 0u; k <= static_cast<uint32_t>(NV_INTERACTION_EVENT_POINTER_CANCEL); ++k) {

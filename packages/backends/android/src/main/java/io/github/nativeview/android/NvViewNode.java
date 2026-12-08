@@ -22,6 +22,9 @@ final class NvViewNode {
     float scrollY;
     /** A scroll offset waits for the view's next layout (before it, a scroll view clamps to 0). */
     boolean scrollPending;
+    boolean scrollPaging;
+    boolean wantsScrollSnap;
+    boolean scrollDisabled;
     final NvViewStyle.ViewState style = new NvViewStyle.ViewState();
     /** Renderer pass that last synced this node / sized its scroll content. */
     int boundPass;

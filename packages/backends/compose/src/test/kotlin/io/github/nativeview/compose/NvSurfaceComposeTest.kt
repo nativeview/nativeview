@@ -301,6 +301,78 @@ class NvSurfaceComposeTest {
     }
 
     @Test
+    fun scrollPagingSnapsOnSettleAndSuppressesProgrammatic() {
+        fun buildScene(paging: Boolean, listenSnap: Boolean, disabled: Boolean, scrollY: Float = 0f): TestScene {
+            val s = TestScene()
+                .node(2, 1, 0f, 0f, 200f, 200f)
+                .node(3, 2, 0f, 0f, 200f, 600f)
+                .also { if (scrollY != 0f) it.scroll(2, 0f, scrollY) }
+            val sc = s.table(NvTables.Scroll.KEY, NvTables.Scroll.WORDS)
+            s.set(sc, 2, NvTables.Scroll.AXES, NvTables.Values.ScrollAxes.VERTICAL)
+            s.set(sc, 2, NvTables.Scroll.PAGING, if (paging) 1 else 0)
+            s.setEvents(sc, 2, NvTables.Scroll.EVENTS_WORD,
+                NvTables.Values.ScrollEventSet.SCROLL or (if (listenSnap) NvTables.Values.ScrollEventSet.SNAP else 0))
+            if (disabled) {
+                val inter = s.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
+                s.set(inter, 2, NvTables.Interaction.DISABLED, 1)
+            }
+            s.set(s.table(NvTables.DebugId.KEY, NvTables.DebugId.WORDS), 3, NvTables.DebugId.TEST_ID, "page-content")
+            return s
+        }
+        val s1 = buildScene(paging = true, listenSnap = true, disabled = false, scrollY = 200f)
+        val host = FakeRuntimeHost(s1)
+        val controller = NvSurfaceController(host)
+        controller.start(NvSource.App("/libnv_app.so"))
+        compose.setContent { NvSurface(controller, Modifier.size(200.dp, 200.dp)) }
+        compose.waitForIdle()
+        assertTrue("programmatic initial scroll emits zero snap events",
+            host.rings.none { it.isEvent(NvAbi.TABLE_SCROLL, NvAbi.SCROLL_EVENT_SNAP) })
+
+        // User swipe up advances past page 1 -> snaps to page multiple (200f or 400f) and emits SCROLL_EVENT_SNAP.
+        compose.onNodeWithTag("page-content").performTouchInput { swipeUp() }
+        compose.waitForIdle()
+        val snaps = host.rings.filter { it.isEvent(NvAbi.TABLE_SCROLL, NvAbi.SCROLL_EVENT_SNAP) }
+        assertEquals("one snap event after user swipe settle", 1, snaps.size)
+        val snappedY = snaps[0].payloadF32(0, 1)
+        assertEquals("snapped to exact 200dp page multiple ($snappedY)", 0f, snappedY % 200f, 0.5f)
+        assertEquals(600f, snaps[0].payloadF32(0, 3), 0.5f)
+    }
+
+    @Test
+    fun scrollSnapIsSuppressedWhenPagingOffOrUnlistenedOrDisabled() {
+        val s = TestScene()
+            .node(2, 1, 0f, 0f, 200f, 200f)
+            .node(3, 2, 0f, 0f, 200f, 600f)
+        val sc = s.table(NvTables.Scroll.KEY, NvTables.Scroll.WORDS)
+        val inter = s.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
+        s.set(sc, 2, NvTables.Scroll.AXES, NvTables.Values.ScrollAxes.VERTICAL)
+        s.set(s.table(NvTables.DebugId.KEY, NvTables.DebugId.WORDS), 3, NvTables.DebugId.TEST_ID, "supp-content")
+        val host = FakeRuntimeHost(s)
+        val controller = NvSurfaceController(host)
+        controller.start(NvSource.App("/libnv_app.so"))
+        compose.setContent { NvSurface(controller, Modifier.size(200.dp, 200.dp)) }
+        compose.waitForIdle()
+        for ((paging, listenSnap, disabled) in listOf(
+            Triple(true, false, false),
+            Triple(false, true, false),
+            Triple(true, true, true),
+        )) {
+            s.set(sc, 2, NvTables.Scroll.PAGING, if (paging) 1 else 0)
+            s.setEvents(sc, 2, NvTables.Scroll.EVENTS_WORD,
+                NvTables.Values.ScrollEventSet.SCROLL or (if (listenSnap) NvTables.Values.ScrollEventSet.SNAP else 0))
+            s.set(inter, 2, NvTables.Interaction.DISABLED, if (disabled) 1 else 0)
+            s.dirty = intArrayOf(2)
+            compose.runOnIdle { controller.render() }
+            compose.waitForIdle()
+            host.rings.clear()
+            compose.onNodeWithTag("supp-content").performTouchInput { swipeUp() }
+            compose.waitForIdle()
+            assertTrue("no snap for paging=$paging listen=$listenSnap disabled=$disabled",
+                host.rings.none { it.isEvent(NvAbi.TABLE_SCROLL, NvAbi.SCROLL_EVENT_SNAP) })
+        }
+    }
+
+    @Test
     fun aClippingContainerStillFollowsItsRuntimeScrollOffset() {
         // ScrollAxes.NONE container(3) at runtime offset (10, 30) over a 400x400 row(4).
         val s = TestScene().node(2, 1, 0f, 0f, 300f, 400f).node(3, 2, 0f, 0f, 200f, 200f).node(4, 3, 0f, 0f, 400f, 400f)

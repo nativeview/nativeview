@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import io.github.nativeview.host.BinReader
 import io.github.nativeview.host.BinWriter
@@ -18,6 +19,7 @@ import io.github.nativeview.hybrid.NotificationEventRecord
 import io.github.nativeview.hybrid.NotificationPermission
 import io.github.nativeview.hybrid.NotificationRequest
 import io.github.nativeview.hybrid.NotificationUrgency
+import io.github.nativeview.hybrid.NotificationsHostRegistration
 import io.github.nativeview.notifications.generated.NvNotificationsPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -465,5 +467,117 @@ class AndroidNotificationsHostTest {
         ev.encodeBin(evBinW)
         val evFromBin = NotificationEventRecord.decodeBin(BinReader(evBinW.toByteArray()))
         assertEquals(ev, evFromBin)
+    }
+
+    @Test
+    fun defaultMainLooperHandlerDispatchAndDisposeWithInFlightRequestPermission() {
+        val ctx = appContext()
+        Shadows.shadowOf(notificationManager()).setNotificationsEnabled(true)
+        denyPostNotifications()
+
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        // Default `mainExecutor = null` exercises real Handler(Looper.getMainLooper()) dispatch.
+        val host = AndroidNotificationsHost(ctx, activity = activity)
+
+        var fired = false
+        val bgThread = Thread {
+            host.requestPermission(0L, 501L) { _, _ -> fired = true }
+        }
+        bgThread.start()
+        bgThread.join()
+
+        // Not run yet until main looper drains the posted runnable.
+        assertNull(Shadows.shadowOf(activity).lastRequestedPermission)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        val prompt = Shadows.shadowOf(activity).lastRequestedPermission
+        assertNotNull(prompt)
+
+        // Disposing while requestPermission is in flight suppresses late onRequestPermissionsResult.
+        host.dispose()
+        grantPostNotifications()
+        host.onRequestPermissionsResult(
+            prompt.requestCode,
+            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+            intArrayOf(PackageManager.PERMISSION_GRANTED),
+        )
+        assertFalse(fired)
+    }
+
+    @Test
+    fun directFfiNotificationsHostRegistrationAndContractValidationParity() {
+        val ctx = appContext()
+        val nmShadow = Shadows.shadowOf(notificationManager())
+        nmShadow.setNotificationsEnabled(true)
+        grantPostNotifications()
+
+        val host = AndroidNotificationsHost(ctx, mainExecutor = directExecutor)
+        val reg = NotificationsHostRegistration(host)
+
+        // Direct-FFI checkPermission returns OK + Granted (2).
+        val permR = WireCodec.Reader(reg._nvDispatchCheckPermission(0L))
+        assertEquals(WireCodec.ModStatus.OK.code, permR.readI32())
+        assertEquals(NotificationPermission.Granted.rawValue, permR.readU8())
+        permR.requireEnd()
+
+        // Direct-FFI scheduleOrShow sanitizes control/Bidi chars and normalizes blank subtitle.
+        val dirtyReq = NotificationRequest(
+            id = "direct-1",
+            title = "Hi\u0007\u202EWorld",
+            body = "L1\n\tL2\u0001",
+            subtitle = "   \u200B  ",
+            tag = "grp-1",
+            urgency = NotificationUrgency.Normal,
+            silent = false,
+            actionLabels = listOf("Go\u0008Now"),
+        )
+        val w = WireCodec.Writer()
+        dirtyReq.encodeWire(w)
+        val showR = WireCodec.Reader(reg._nvDispatchScheduleOrShow(0L, w.toByteArray()))
+        assertEquals(WireCodec.ModStatus.OK.code, showR.readI32())
+        showR.requireEnd()
+
+        val posted = nmShadow.getNotification("direct-1", NativeNotificationsHost.stableNotificationId("direct-1"))
+        assertNotNull(posted)
+        assertEquals("HiWorld", posted.extras.getCharSequence(Notification.EXTRA_TITLE))
+        assertEquals("L1\n\tL2", posted.extras.getCharSequence(Notification.EXTRA_TEXT))
+        assertNull(posted.extras.getCharSequence(Notification.EXTRA_SUB_TEXT))
+        assertEquals("GoNow", posted.actions[0].title.toString())
+
+        // Invalid Bidi ID and oversized body rejected with INVALID_ARG; invalid event IDs filtered on ingress.
+        assertDirectError(WireCodec.ModStatus.INVALID_ARG) {
+            host.scheduleOrShow(0L, NotificationRequest(id = "bidi\u202Eid", title = "Hi", body = "Body"))
+        }
+        assertDirectError(WireCodec.ModStatus.INVALID_ARG) {
+            host.scheduleOrShow(
+                0L,
+                NotificationRequest(
+                    id = "ok",
+                    title = "Hi",
+                    body = "b".repeat(NvNotificationsPolicy.MAX_NOTIFICATION_BODY_BYTES + 1),
+                ),
+            )
+        }
+        NativeNotificationsHost.dispatchEvent(NativeNotificationsHost.EVENT_CLICKED, "bad id", 0)
+        NativeNotificationsHost.dispatchEvent(NativeNotificationsHost.EVENT_DISMISSED, "direct-1", 2)
+
+        val pollR = WireCodec.Reader(reg._nvDispatchPollEvents(0L))
+        assertEquals(WireCodec.ModStatus.OK.code, pollR.readI32())
+        assertEquals(1, pollR.readU32())
+        val polledEv = NotificationEventRecord.decodeWire(pollR)
+        pollR.requireEnd()
+        assertEquals("direct-1", polledEv.id)
+        assertEquals(NotificationEventKind.Dismissed, polledEv.kind)
+        assertNull(polledEv.actionIndex)
+
+        val cancelR = WireCodec.Reader(reg._nvDispatchCancelNotification(0L, "direct-1"))
+        assertEquals(WireCodec.ModStatus.OK.code, cancelR.readI32())
+        cancelR.requireEnd()
+        assertEquals(0, nmShadow.size())
+
+        val cancelAllR = WireCodec.Reader(reg._nvDispatchCancelAll(0L))
+        assertEquals(WireCodec.ModStatus.OK.code, cancelAllR.readI32())
+        cancelAllR.requireEnd()
+        host.dispose()
     }
 }

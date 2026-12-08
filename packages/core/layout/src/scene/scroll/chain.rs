@@ -309,7 +309,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     }
 
     /// Ends the latched phased gesture (`on_gesture_end`), appending its immediate changes to the
-    /// chain's changed / clamped lists.
+    /// chain's changed / clamped lists and draining any immediately settled snap targets into
+    /// [`Self::last_physics_snapped_nodes`].
     fn finish_scroll_gesture(&mut self, store: &NodeStore, now_ms: ScrollTimestampMs, end: ScrollGestureEnd) {
         let mut out_visual = std::mem::take(&mut self.scroll.chain_changed_scratch);
         let mut out_clamped = std::mem::take(&mut self.scroll.chain_clamped_scratch);
@@ -317,6 +318,23 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             .on_gesture_end(store, &mut self.scroll, now_ms, end, &mut out_visual, &mut out_clamped);
         self.scroll.chain_changed_scratch = out_visual;
         self.scroll.chain_clamped_scratch = out_clamped;
+        self.scroll_physics
+            .take_snapped_nodes(&mut self.scroll.step_snapped_scratch);
+    }
+
+    /// Pending nodes whose scroll-snap target settled since the last explicit
+    /// [`Self::clear_physics_snapped_nodes`] drain (append-only, deduplicated across
+    /// `step_scroll_physics`, `apply_scroll_chain`, `end_scroll_gesture`, and
+    /// `set_scroll_reduced_motion`).
+    #[inline]
+    pub fn last_physics_snapped_nodes(&self) -> &[NodeId] {
+        &self.scroll.step_snapped_scratch
+    }
+
+    /// Clears [`Self::last_physics_snapped_nodes`] after a host drains its pending snap events.
+    #[inline]
+    pub fn clear_physics_snapped_nodes(&mut self) {
+        self.scroll.step_snapped_scratch.clear();
     }
 
     /// Ends a core touch scroll drag (the gesture arena's `ScrollDrag`) with its release
@@ -407,6 +425,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let any_visual = !out_visual.is_empty();
         self.scroll.step_visual_scratch = out_visual;
         self.scroll.step_clamped_scratch = out_clamped;
+        self.scroll_physics
+            .take_snapped_nodes(&mut self.scroll.step_snapped_scratch);
         (still_active, any_visual)
     }
 }

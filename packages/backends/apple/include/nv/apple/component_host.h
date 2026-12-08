@@ -68,6 +68,11 @@ extern NSErrorUserInfoKey const NvAppleRuntimeStatusErrorKey;
                              y:(float)y
                   contentWidth:(float)contentWidth
                  contentHeight:(float)contentHeight;
+- (void)dispatchScrollSnapOnNodeId:(uint32_t)nodeId
+                                 x:(float)x
+                                 y:(float)y
+                      contentWidth:(float)contentWidth
+                     contentHeight:(float)contentHeight;
 /// Dispatches one typed module-table `NvEvent` (`payloadCount` <= 6) and pumps the runtime.
 /// Deferred to the next main-queue turn when invoked during reconcile.
 - (void)dispatchTableEvent:(uint32_t)eventId

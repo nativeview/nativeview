@@ -1,6 +1,7 @@
 #pragma once
 
 #import <nv/text_input/apple/plugin.h>
+#import "Spans.h"
 
 #include <nv/text_input/controlled.hpp>
 
@@ -28,6 +29,7 @@ struct AppleTextInputNodeState {
   std::string comp_text;
   std::optional<std::string> pending_app;
   std::optional<uint32_t> pending_value_gen;
+  AppleSpansCacheKey spans_cache;
 };
 
 struct TextInputPluginState : std::enable_shared_from_this<TextInputPluginState> {
