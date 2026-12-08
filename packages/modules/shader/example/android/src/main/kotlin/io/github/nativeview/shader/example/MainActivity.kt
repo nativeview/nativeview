@@ -154,7 +154,8 @@ class MainActivity : Activity() {
         val density = resources.displayMetrics.density.takeIf { it.isFinite() && it > 0f } ?: 1f
         val widthDp = if (stageFrame.width > 0) stageFrame.width / density else StageHost.DEFAULT_STAGE_WIDTH_DP
         val heightDp = if (stageFrame.height > 0) stageFrame.height / density else StageHost.DEFAULT_STAGE_HEIGHT_DP
-        stageHost.apply(config, widthDp, heightDp)
+        val effectiveConfig = if (!isStarted && config.isRunning) config.copy(paused = true) else config
+        stageHost.apply(effectiveConfig, widthDp, heightDp)
         refreshUi()
     }
 
