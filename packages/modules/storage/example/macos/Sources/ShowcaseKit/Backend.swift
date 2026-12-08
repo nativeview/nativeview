@@ -11,7 +11,8 @@ public enum DriverMode: String, CaseIterable, Identifiable, Sendable {
 
 /// Manages real `AppleStorageHost` (`UserDefaults(suiteName:)`) and `AppleFileStorageHost`
 /// instances bound to isolated suite/directory locations, with explicit reopen and teardown.
-public final class StorageDriverPool: @unchecked Sendable {
+@MainActor
+public final class StorageDriverPool {
     public let suiteName: String
     public let storageDirectory: URL
 
@@ -50,17 +51,17 @@ public final class StorageDriverPool: @unchecked Sendable {
         fileHost.removeAllData()
     }
 
-    public static func defaultSuiteName() -> String {
+    public nonisolated static func defaultSuiteName() -> String {
         "io.github.nativeview.storage.showcase"
     }
 
-    public static func defaultStorageDirectory() -> URL {
+    public nonisolated static func defaultStorageDirectory() -> URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         return base.appendingPathComponent("NativeViewStorageShowcase", isDirectory: true)
     }
 
-    public static func makeEphemeralTestLocation(tag: String = UUID().uuidString) -> (suiteName: String, directory: URL) {
+    public nonisolated static func makeEphemeralTestLocation(tag: String = UUID().uuidString) -> (suiteName: String, directory: URL) {
         let suite = "io.github.nativeview.storage.showcase.test.\(tag)"
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("nv-storage-showcase-test-\(tag)", isDirectory: true)

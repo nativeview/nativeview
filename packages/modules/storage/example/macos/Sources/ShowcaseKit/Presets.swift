@@ -48,12 +48,11 @@ public enum ShowcasePresets {
         return bytes.map { String(format: "%02X", $0) }.joined(separator: " ")
     }
 
-    public static func formatDisplayValue(_ bytes: [UInt8]) -> String {
+    public static func formatDisplayValue(_ bytes: [UInt8], key: String? = nil) -> String {
         if bytes.isEmpty {
             return "(empty, 0 B)"
         }
-        if bytes.count == 4, bytes.contains(0) {
-            let count = decodeCounterBytes(bytes) ?? 0
+        if key == keyCounterBytes, let count = decodeCounterBytes(bytes) {
             return "\(count) [\(formatHex(bytes))]"
         }
         if !bytes.contains(0), let utf8 = String(bytes: bytes, encoding: .utf8) {

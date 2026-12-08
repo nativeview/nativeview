@@ -177,20 +177,26 @@ final class StorageShowcaseControllerTests: XCTestCase {
             let (controller, _) = try makeController(mode: mode)
 
             controller.probeInvalidNamespace("", label: "empty namespace")
-            XCTAssertEqual(controller.lastErrorStatus, ModStatus.invalidArg.rawValue, "mode=\(mode)")
+            XCTAssertEqual(controller.lastProbeStatus, .invalidArg, "mode=\(mode)")
+            XCTAssertNil(controller.lastError, "passing probe must clear lastError (mode=\(mode))")
+            XCTAssertNil(controller.lastErrorStatus, "mode=\(mode)")
             XCTAssertTrue(controller.statusMessage.contains("Validation probe passed"), "mode=\(mode)")
 
             controller.probeInvalidNamespace("bad..ns", label: "traversal namespace")
-            XCTAssertEqual(controller.lastErrorStatus, ModStatus.invalidArg.rawValue, "mode=\(mode)")
+            XCTAssertEqual(controller.lastProbeStatus, .invalidArg, "mode=\(mode)")
+            XCTAssertNil(controller.lastError, "mode=\(mode)")
 
             controller.probeInvalidNamespace("CON", label: "reserved namespace")
-            XCTAssertEqual(controller.lastErrorStatus, ModStatus.invalidArg.rawValue, "mode=\(mode)")
+            XCTAssertEqual(controller.lastProbeStatus, .invalidArg, "mode=\(mode)")
+            XCTAssertNil(controller.lastError, "mode=\(mode)")
 
             controller.probeEmptyKey()
-            XCTAssertEqual(controller.lastErrorStatus, ModStatus.invalidArg.rawValue, "mode=\(mode)")
+            XCTAssertEqual(controller.lastProbeStatus, .invalidArg, "mode=\(mode)")
+            XCTAssertNil(controller.lastError, "mode=\(mode)")
 
             controller.probeOversizedKey()
-            XCTAssertEqual(controller.lastErrorStatus, ModStatus.invalidArg.rawValue, "mode=\(mode)")
+            XCTAssertEqual(controller.lastProbeStatus, .invalidArg, "mode=\(mode)")
+            XCTAssertNil(controller.lastError, "mode=\(mode)")
 
             // Event log is bounded and clearable.
             for idx in 0..<(StorageShowcaseController.maxLogEntries + 10) {
@@ -200,5 +206,52 @@ final class StorageShowcaseControllerTests: XCTestCase {
             controller.clearLogs()
             XCTAssertTrue(controller.logs.isEmpty, "mode=\(mode)")
         }
+    }
+
+    func testPresetsDirectGetBeyondScanLimitNamespaceInputStagingAndCounterFormatting() throws {
+        let (controller, _) = try makeController(mode: .fileDirectory)
+
+        // Seed 260 keys that sort lexicographically BEFORE "theme_pref" / "draft_note" / "counter_bytes".
+        var batchOps: [StorageWriteOp] = (0..<260).map { idx in
+            let name = String(format: "000_pad_%03d", idx)
+            return .put(key: Array(name.utf8), value: Array("pad".utf8))
+        }
+        let highCounter: UInt32 = 0x01020304 // no 0x00 bytes
+        batchOps.append(.put(key: Array(ShowcasePresets.keyThemePref.utf8), value: Array("high-contrast".utf8)))
+        batchOps.append(.put(key: Array(ShowcasePresets.keyDraftNote.utf8), value: Array("deep-note".utf8)))
+        batchOps.append(.put(key: Array(ShowcasePresets.keyCounterBytes.utf8), value: ShowcasePresets.encodeCounterBytes(highCounter)))
+        try controller.pool.store(for: .fileDirectory).commitBatch(namespace: controller.namespace, ops: batchOps)
+
+        controller.reload(label: "Reload >256 keys")
+        XCTAssertEqual(controller.entries.count, StorageShowcaseController.defaultScanLimit)
+        XCTAssertEqual(controller.themePref, "high-contrast")
+        XCTAssertEqual(controller.draftNote, "deep-note")
+        XCTAssertEqual(controller.counterValue, highCounter)
+
+        // Counter formatting uses key name (not heuristic bytes.contains(0)).
+        XCTAssertEqual(
+            ShowcasePresets.formatDisplayValue(ShowcasePresets.encodeCounterBytes(highCounter), key: ShowcasePresets.keyCounterBytes),
+            "\(highCounter) [04 03 02 01]"
+        )
+        XCTAssertEqual(
+            ShowcasePresets.formatDisplayValue([0x00, 0x01, 0x02, 0x03], key: "raw_blob"),
+            "hex: 00 01 02 03"
+        )
+        XCTAssertEqual(controller.getRaw(key: Array(ShowcasePresets.keyCounterBytes.utf8)), ShowcasePresets.encodeCounterBytes(highCounter))
+        XCTAssertEqual(controller.formattedLastRead, "\(highCounter) [04 03 02 01]")
+
+        // Typing into namespaceInput does not change active namespace or entries until applyNamespaceInput().
+        controller.namespaceInput = ShowcasePresets.secondaryNamespace
+        XCTAssertEqual(controller.namespace, ShowcasePresets.defaultNamespace)
+        XCTAssertEqual(controller.entries.count, StorageShowcaseController.defaultScanLimit)
+        controller.applyNamespaceInput()
+        XCTAssertEqual(controller.namespace, ShowcasePresets.secondaryNamespace)
+        XCTAssertEqual(controller.entries.count, 0)
+
+        // Applying an invalid namespace records error and preserves active namespace + entries.
+        controller.namespaceInput = "bad..ns"
+        controller.applyNamespaceInput()
+        XCTAssertEqual(controller.namespace, ShowcasePresets.secondaryNamespace)
+        XCTAssertEqual(controller.lastErrorStatus, ModStatus.invalidArg.rawValue)
     }
 }

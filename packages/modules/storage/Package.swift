@@ -6,6 +6,7 @@ let package = Package(
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
         .library(name: "NativeViewStorageApple", targets: ["NativeViewStorageApple"]),
+        .library(name: "NativeViewStorageDirect", targets: ["NativeViewStorageDirect"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
@@ -21,17 +22,26 @@ let package = Package(
         .target(
             name: "NativeViewStorageApple",
             dependencies: [
+                .product(name: "NativeViewHost", package: "host-swift"),
+            ],
+            path: "apple/Sources/NativeViewStorageApple"
+        ),
+        .target(
+            name: "NativeViewStorageDirect",
+            dependencies: [
                 "StorageHybridAbi",
+                "NativeViewStorageApple",
                 .product(name: "CNvAbi", package: "host-swift"),
                 .product(name: "NativeViewHost", package: "host-swift"),
                 .product(name: "NativeViewHostAbi", package: "host-swift"),
             ],
-            path: "apple/Sources/NativeViewStorageApple"
+            path: "apple/Sources/NativeViewStorageDirect"
         ),
         .testTarget(
             name: "NativeViewStorageAppleTests",
             dependencies: [
                 "NativeViewStorageApple",
+                "StorageHybridAbi",
                 .product(name: "CNvAbi", package: "host-swift"),
                 .product(name: "NativeViewHost", package: "host-swift"),
             ],

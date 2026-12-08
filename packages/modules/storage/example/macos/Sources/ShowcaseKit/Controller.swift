@@ -31,7 +31,8 @@ public final class StorageShowcaseController: ObservableObject {
             }
         }
     }
-    @Published public var namespace: String = ShowcasePresets.defaultNamespace
+    @Published public private(set) var namespace: String = ShowcasePresets.defaultNamespace
+    @Published public var namespaceInput: String = ShowcasePresets.defaultNamespace
     @Published public var keyText: String = ShowcasePresets.keyThemePref
     @Published public var valueText: String = ShowcasePresets.themePrefCycle[0]
     @Published public var prefixFilter: String = ""
@@ -41,10 +42,12 @@ public final class StorageShowcaseController: ObservableObject {
     @Published public private(set) var draftNote: String?
     @Published public private(set) var counterRaw: [UInt8]?
     @Published public private(set) var lastReadBytes: [UInt8]?
+    @Published public private(set) var lastReadKey: String?
     @Published public private(set) var lastOp: String = "Loaded"
     @Published public private(set) var statusMessage: String = "Ready"
     @Published public private(set) var lastError: String?
     @Published public private(set) var lastErrorStatus: Int32?
+    @Published public private(set) var lastProbeStatus: ModStatus?
     @Published public private(set) var logs: [ShowcaseLogEntry] = []
 
     public let pool: StorageDriverPool
@@ -87,12 +90,24 @@ public final class StorageShowcaseController: ObservableObject {
 
     public var formattedLastRead: String {
         guard let bytes = lastReadBytes else { return "<not found>" }
-        return ShowcasePresets.formatDisplayValue(bytes)
+        return ShowcasePresets.formatDisplayValue(bytes, key: lastReadKey)
+    }
+
+    public func applyNamespaceInput() {
+        switchNamespace(namespaceInput)
     }
 
     public func switchNamespace(_ newNamespace: String) {
+        namespaceInput = newNamespace
+        do {
+            try StorageValidation.validateNamespace(newNamespace)
+        } catch {
+            recordError(op: "Namespace -> \(newNamespace)", error: error)
+            return
+        }
         namespace = newNamespace
         lastReadBytes = nil
+        lastReadKey = nil
         reload(label: "Namespace -> \(newNamespace)")
     }
 
@@ -104,22 +119,23 @@ public final class StorageShowcaseController: ObservableObject {
                 prefix: prefixBytes,
                 limit: Self.defaultScanLimit
             )
-            let allEntries = prefixBytes.isEmpty
-                ? scanned
-                : try activeStore.scanPrefix(namespace: namespace, prefix: [], limit: Self.defaultScanLimit)
 
-            themePref = nil
-            draftNote = nil
-            counterRaw = nil
-            for entry in allEntries {
-                if entry.key == Array(ShowcasePresets.keyThemePref.utf8) {
-                    themePref = String(decoding: entry.value, as: UTF8.self)
-                } else if entry.key == Array(ShowcasePresets.keyDraftNote.utf8) {
-                    draftNote = String(decoding: entry.value, as: UTF8.self)
-                } else if entry.key == Array(ShowcasePresets.keyCounterBytes.utf8) {
-                    counterRaw = entry.value
-                }
-            }
+            // Read preset keys directly via O(1) get() so >256 entries never hide them.
+            let themeRaw = try activeStore.get(
+                namespace: namespace,
+                key: Array(ShowcasePresets.keyThemePref.utf8)
+            )
+            let draftRaw = try activeStore.get(
+                namespace: namespace,
+                key: Array(ShowcasePresets.keyDraftNote.utf8)
+            )
+            let counterBytes = try activeStore.get(
+                namespace: namespace,
+                key: Array(ShowcasePresets.keyCounterBytes.utf8)
+            )
+            themePref = themeRaw.map { String(decoding: $0, as: UTF8.self) }
+            draftNote = draftRaw.map { String(decoding: $0, as: UTF8.self) }
+            counterRaw = counterBytes
 
             entries = scanned.map { entry in
                 let keyStr = String(decoding: entry.key, as: UTF8.self)
@@ -128,7 +144,7 @@ public final class StorageShowcaseController: ObservableObject {
                     keyText: keyStr,
                     rawKey: entry.key,
                     rawValue: entry.value,
-                    displayValue: ShowcasePresets.formatDisplayValue(entry.value)
+                    displayValue: ShowcasePresets.formatDisplayValue(entry.value, key: keyStr)
                 )
             }
             clearError()
@@ -192,6 +208,7 @@ public final class StorageShowcaseController: ObservableObject {
         do {
             try activeStore.put(namespace: namespace, key: key, value: value)
             lastReadBytes = value
+            lastReadKey = String(decoding: key, as: UTF8.self)
             reload(label: label)
         } catch {
             recordError(op: label, error: error)
@@ -207,15 +224,17 @@ public final class StorageShowcaseController: ObservableObject {
     public func getRaw(key: [UInt8]) -> [UInt8]? {
         do {
             let value = try activeStore.get(namespace: namespace, key: key)
+            let keyStr = String(decoding: key, as: UTF8.self)
             lastReadBytes = value
+            lastReadKey = value == nil ? nil : keyStr
             clearError()
             lastOp = "Get"
             if let value {
-                statusMessage = "Status: read \(value.count) B for '\(String(decoding: key, as: UTF8.self))'"
-                appendLog("GET [\(mode.rawValue)] \(namespace)/\(String(decoding: key, as: UTF8.self)) -> \(value.count) B", isError: false)
+                statusMessage = "Status: read \(value.count) B for '\(keyStr)'"
+                appendLog("GET [\(mode.rawValue)] \(namespace)/\(keyStr) -> \(value.count) B", isError: false)
             } else {
-                statusMessage = "Status: key '\(String(decoding: key, as: UTF8.self))' not found"
-                appendLog("GET [\(mode.rawValue)] \(namespace)/\(String(decoding: key, as: UTF8.self)) -> nil", isError: false)
+                statusMessage = "Status: key '\(keyStr)' not found"
+                appendLog("GET [\(mode.rawValue)] \(namespace)/\(keyStr) -> nil", isError: false)
             }
             return value
         } catch {
@@ -235,6 +254,7 @@ public final class StorageShowcaseController: ObservableObject {
             let removed = try activeStore.delete(namespace: namespace, key: key)
             if removed {
                 lastReadBytes = nil
+                lastReadKey = nil
             }
             let keyLabel = String(decoding: key, as: UTF8.self)
             reload(label: removed ? "Deleted '\(keyLabel)'" : "Delete Absent '\(keyLabel)'")
@@ -250,6 +270,7 @@ public final class StorageShowcaseController: ObservableObject {
         do {
             let removed = try activeStore.clear(namespace: namespace)
             lastReadBytes = nil
+            lastReadKey = nil
             reload(label: "Cleared \(removed) keys")
             return removed
         } catch {
@@ -289,18 +310,20 @@ public final class StorageShowcaseController: ObservableObject {
     private func runValidationProbe(label: String, action: () throws -> Void) {
         do {
             try action()
+            lastProbeStatus = nil
             lastError = "Validation probe (\(label)) unexpectedly succeeded"
             lastErrorStatus = nil
             statusMessage = "Probe failed"
             appendLog("PROBE FAIL [\(mode.rawValue)] \(label) succeeded unexpectedly", isError: true)
         } catch DirectError.status(ModStatus.invalidArg.rawValue) {
             let code = ModStatus.invalidArg.rawValue
-            lastError = "Rejected \(label) as expected: invalidArg (\(code))"
-            lastErrorStatus = code
+            clearError()
+            lastProbeStatus = .invalidArg
             lastOp = "Probe OK"
-            statusMessage = "Validation probe passed (\(label))"
+            statusMessage = "Validation probe passed (\(label)): invalidArg (\(code))"
             appendLog("PROBE OK [\(mode.rawValue)] \(label) -> invalidArg (\(code))", isError: false)
         } catch {
+            lastProbeStatus = nil
             recordError(op: "Probe \(label)", error: error)
         }
     }

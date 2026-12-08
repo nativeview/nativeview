@@ -40,6 +40,8 @@ public struct StorageShowcaseView: View {
             }
 
             HStack(spacing: 12) {
+                Text("Namespace: \(controller.namespace)")
+                    .font(.callout.monospaced())
                 Text("Keys: \(controller.keyCount)")
                     .font(.callout.monospaced())
                 Text("Counter: \(controller.counterValue)")
@@ -76,9 +78,15 @@ public struct StorageShowcaseView: View {
                     Text("Namespace:")
                         .font(.callout)
                         .foregroundStyle(.secondary)
-                    TextField("Namespace", text: $controller.namespace)
+                    TextField("Namespace", text: $controller.namespaceInput)
                         .textFieldStyle(.roundedBorder)
-                        .frame(maxWidth: 220)
+                        .frame(maxWidth: 200)
+                        .onSubmit {
+                            controller.applyNamespaceInput()
+                        }
+                    Button("Apply") {
+                        controller.applyNamespaceInput()
+                    }
                     Button(ShowcasePresets.defaultNamespace) {
                         controller.switchNamespace(ShowcasePresets.defaultNamespace)
                     }
