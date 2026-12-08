@@ -1262,7 +1262,7 @@
           "web"
         ],
         "disposition": "keep-and-harden",
-        "summary": "Canonical per-OS Direct-FFI system theme, text scale, locale, timezone, and reduced-motion cores across Apple ARC ObjC, C11 Win32 Registry/SPI/DWM, Linux pure-GIO XDG Settings Portal + GTK4/Qt6 integration, Android Configuration/UiModeManager, Dart/Flutter dart:ffi, browser ResizeObserver probes, and standalone packages/modules/system-env/example showcase apps (Skia desktop, Web/WASM, macOS SwiftUI `AppleSystemEnvHost`, Android `AndroidSystemEnvHost`, and Flutter `DartSystemEnvHost`).",
+        "summary": "Canonical per-OS Direct-FFI system theme, text scale, locale, timezone, and reduced-motion cores across Apple ARC ObjC, C11 Win32 Registry/SPI/DWM, Linux pure-GIO XDG Settings Portal + GTK4/Qt6 integration, Android Configuration/UiModeManager, Dart/Flutter dart:ffi, browser ResizeObserver probes, and standalone packages/modules/system-env/example showcase apps (Skia desktop, Web/WASM, macOS SwiftUI `AppleSystemEnvHost`, Android `AndroidSystemEnvHost`, Flutter `DartSystemEnvHost`, Qt 6 Widgets `QtSystemEnvHost`, and GTK4 `GtkSystemEnvHost`).",
         "gaps": [
           "Live Win32 and Linux XDG Settings Portal runs pending off-machine."
         ]

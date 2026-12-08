@@ -1,6 +1,6 @@
 # `nativeview-system-env` Standalone Showcase Examples
 
-Cross-platform showcases exercising `nativeview-system-env` across Skia desktop (`MemorySystemEnv` Direct-FFI preview), Web/WASM (`WebSystemEnv` reading `matchMedia`, `devicePixelRatio`, `navigator.language`, and `Intl`), Apple macOS SwiftUI (`NativeViewSystemEnvApple` / `AppleSystemEnvHost`), Android (`nativeview-system-env-android` / `AndroidSystemEnvHost`), and Flutter (`nativeview_system_env_dart` / `DartSystemEnvHost` + `SystemEnvSnapshotProvider`):
+Cross-platform showcases exercising `nativeview-system-env` across Skia desktop (`MemorySystemEnv` Direct-FFI preview), Web/WASM (`WebSystemEnv` reading `matchMedia`, `devicePixelRatio`, `navigator.language`, and `Intl`), Apple macOS SwiftUI (`NativeViewSystemEnvApple` / `AppleSystemEnvHost`), Android (`nativeview-system-env-android` / `AndroidSystemEnvHost`), Flutter (`nativeview_system_env_dart` / `DartSystemEnvHost` + `SystemEnvSnapshotProvider`), Qt 6 Widgets (`QtSystemEnvHost`), and GTK4 (`GtkSystemEnvHost`):
 
 - Live `RawThemeSnapshot` readout: color scheme, contrast level, reduced motion, reduced transparency, packed RGBA accent color, font scale, and display scale factor (DPR),
 - Live `LocaleSnapshot` readout: normalized BCP-47 tag, language, region, LTR/RTL text direction, 12h/24h clock preference, and timezone,
@@ -83,6 +83,30 @@ Standalone Flutter package (`packages/modules/system-env/example/flutter/`) wiri
 
 # Generate local platform runner scaffolding (gitignored) and launch the Flutter showcase app
 (cd packages/modules/system-env/example/flutter && flutter create --platforms=macos . && flutter run -d macos)
+```
+
+## Qt 6 Widgets (`qt/`)
+
+Standalone CMake C++20 Qt 6 Widgets showcase (`packages/modules/system-env/example/qt/`) wired directly to `nv::system_env_qt::QtSystemEnvHost` (`QStyleHints`, `QPalette::Accent`, `QLocale`, `QScreen`, and retained `theme_changed` / `locale_changed` wire events), sharing snapshot formatting and validation helpers with `gtk/` via `presets.hpp`:
+
+```bash
+cmake -S packages/modules/system-env/example/qt -B packages/modules/system-env/example/qt/build
+cmake --build packages/modules/system-env/example/qt/build
+QT_QPA_PLATFORM=offscreen ctest --test-dir packages/modules/system-env/example/qt/build --output-on-failure
+packages/modules/system-env/example/qt/build/system_env_qt_showcase
+```
+
+On macOS with Homebrew Qt 6, pass `-DCMAKE_PREFIX_PATH=/opt/homebrew/opt/qt` (or `/opt/homebrew/opt/qtbase`) if Qt 6 is not already on `CMAKE_PREFIX_PATH`.
+
+## GTK4 (`gtk/`)
+
+Standalone CMake C++20 GTK4 showcase (`packages/modules/system-env/example/gtk/`) wired directly to `nv::system_env_gtk::GtkSystemEnvHost` (`org.freedesktop.portal.Settings` on Linux, `GtkSettings`, and POSIX/GLib locale/timezone):
+
+```bash
+cmake -S packages/modules/system-env/example/gtk -B packages/modules/system-env/example/gtk/build
+cmake --build packages/modules/system-env/example/gtk/build
+ctest --test-dir packages/modules/system-env/example/gtk/build --output-on-failure
+packages/modules/system-env/example/gtk/build/system_env_gtk_showcase
 ```
 
 ## Platform-Native SystemEnv Suites
