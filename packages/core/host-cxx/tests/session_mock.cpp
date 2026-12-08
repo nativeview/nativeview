@@ -12,6 +12,7 @@
 
 #include "nv/host/runtime_session.hpp"
 #include "nv/host/scene_reader.hpp"
+#include "nv/host/scrollbar.hpp"
 #include "nv/host/session.hpp"
 #include "check.h"
 #include "scene_fixture.hpp"
@@ -412,6 +413,12 @@ void test_scroll_snap_events() {
   CHECK(nv::host::is_scroll_event(snap, NV_SCROLL_EVENT_SNAP) && snap.surface == 2u && snap.node == 9u);
   CHECK(nv::host::event_payload_f32(snap, 0u) == 320.0f && nv::host::event_payload_f32(snap, 1u) == 0.0f &&
         nv::host::event_payload_f32(snap, 2u) == 960.0f && nv::host::event_payload_f32(snap, 3u) == 200.0f);
+  const auto p1 = nv::host::paging_snap_target(NV_SCROLL_AXES_HORIZONTAL, 210.0f, 50.0f, 300.0f, 200.0f, 900.0f, 200.0f);
+  CHECK(p1.x == 300.0f && p1.y == 50.0f);
+  const auto p2 = nv::host::paging_snap_target(NV_SCROLL_AXES_VERTICAL, 10.0f, 120.0f, 300.0f, 200.0f, 300.0f, 500.0f);
+  CHECK(p2.x == 10.0f && p2.y == 200.0f);
+  const auto p3 = nv::host::paging_snap_target(NV_SCROLL_AXES_VERTICAL, 0.0f, 310.0f, 300.0f, 200.0f, 300.0f, 500.0f);
+  CHECK(p3.y == 300.0f);  // clamped to max_scroll = 500 - 200
 }
 
 }  // namespace

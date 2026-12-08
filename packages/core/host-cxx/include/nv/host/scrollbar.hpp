@@ -6,6 +6,11 @@
 #pragma once
 
 #include <cstdint>
+#ifdef __cplusplus
+#include <algorithm>
+#include <cmath>
+#include "../generated/nv_tables.generated.h"
+#endif
 
 #include "../generated/nv_runtime_abi.generated.h"
 
@@ -56,6 +61,34 @@ struct ScrollbarThumbs {
 
 /// Thumb colour, packed `r | g << 8 | b << 16 | a << 24`.
 [[nodiscard]] inline uint32_t scrollbar_thumb_rgba() noexcept { return nv_scrollbar_thumb_rgba(); }
+
+/// Nearest viewport-multiple paging snap offset along one axis, clamped to `[0, max(0, content - viewport)]`.
+[[nodiscard]] inline float paging_snap_axis(float offset, float viewport, float content) noexcept {
+  if (!std::isfinite(offset) || !std::isfinite(viewport) || !std::isfinite(content) || !(viewport > 0.0f)) {
+    return std::isfinite(offset) && offset > 0.0f ? offset : 0.0f;
+  }
+  const float max_scroll = std::max(0.0f, content - viewport);
+  if (max_scroll <= 0.5f) return 0.0f;
+  const float clamped = std::clamp(offset, 0.0f, max_scroll);
+  return std::clamp(std::round(clamped / viewport) * viewport, 0.0f, max_scroll);
+}
+
+struct PagingSnapTarget {
+  float x = 0.0f;
+  float y = 0.0f;
+};
+
+/// Paging snap target `(x, y)` respecting `axes` (`NV_SCROLL_AXES_*`).
+[[nodiscard]] inline PagingSnapTarget paging_snap_target(uint8_t axes, float x, float y, float viewport_w,
+                                                         float viewport_h, float content_w,
+                                                         float content_h) noexcept {
+  const bool allow_x = axes == NV_SCROLL_AXES_HORIZONTAL || axes == NV_SCROLL_AXES_BOTH;
+  const bool allow_y = axes == NV_SCROLL_AXES_VERTICAL || axes == NV_SCROLL_AXES_BOTH;
+  return PagingSnapTarget{
+      allow_x ? paging_snap_axis(x, viewport_w, content_w) : (std::isfinite(x) && x > 0.0f ? x : 0.0f),
+      allow_y ? paging_snap_axis(y, viewport_h, content_h) : (std::isfinite(y) && y > 0.0f ? y : 0.0f),
+  };
+}
 
 }  // namespace nv::host
 #endif

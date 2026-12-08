@@ -302,6 +302,10 @@ final class EventRingTest {
         c.that(r.payloadF32(0, 0) == 320.0f && r.payloadF32(0, 1) == 0.0f
                 && r.payloadF32(0, 2) == 960.0f && r.payloadF32(0, 3) == 200.0f,
                 "scrollSnap xywh payload");
+        c.that(SceneSemantics.pagingSnapAxis(210f, 300f, 900f) == 300f, "pagingSnapAxis rounds up to next page");
+        c.that(SceneSemantics.pagingSnapAxis(90f, 300f, 900f) == 0f, "pagingSnapAxis rounds down to page 0");
+        c.that(SceneSemantics.pagingSnapAxis(310f, 200f, 500f) == 300f, "pagingSnapAxis clamps to max scroll");
+        c.that(SceneSemantics.pagingSnapAxis(Float.NaN, 200f, 500f) == 0f, "pagingSnapAxis handles NaN");
     }
 
     static void androidKeys(Check c) {

@@ -266,6 +266,32 @@ public final class SceneSemantics {
     private static final int STYLE_FIELDS = COLOR_BIT | FONT_SIZE_BIT | LETTER_SPACING_BIT
             | FONT_WEIGHT_BIT | FONT_STYLE_BIT | TEXT_ALIGN_BIT | USER_SELECT_BIT | FONT_VARIATIONS_BIT;
 
+    /** True when node {@code index} listens for {@code scrollEvent} (`NvAbi.SCROLL_EVENT_*`) and is not disabled. */
+    public static boolean wantsScrollEvent(SceneReader s, Tables t, int index, int scrollEvent) {
+        if (t.scroll == null || disabled(s, t, index)) return false;
+        final int r = s.rowOf(t.scroll, index);
+        return r >= 0 && (t.scroll.events(r, NvTables.Scroll.EVENTS_WORD) & (1 << scrollEvent)) != 0;
+    }
+
+    /** True when node {@code index} has {@code Scroll::paging} enabled. */
+    public static boolean scrollPaging(SceneReader s, Tables t, int index) {
+        if (t.scroll == null) return false;
+        final int r = s.rowOf(t.scroll, index);
+        return r >= 0 && t.scroll.bool(r, NvTables.Scroll.PAGING);
+    }
+
+    /** Nearest viewport-multiple paging snap offset along one axis, clamped to {@code [0, max(0, content - viewport)]}. */
+    public static float pagingSnapAxis(float offset, float viewport, float content) {
+        if (!Float.isFinite(offset) || !Float.isFinite(viewport) || !Float.isFinite(content) || !(viewport > 0f)) {
+            return Float.isFinite(offset) && offset > 0f ? offset : 0f;
+        }
+        final float maxScroll = Math.max(0f, content - viewport);
+        if (maxScroll <= 0.5f) return 0f;
+        final float clamped = Math.max(0f, Math.min(offset, maxScroll));
+        final float snapped = Math.round(clamped / viewport) * viewport;
+        return Math.max(0f, Math.min(snapped, maxScroll));
+    }
+
     /** Resolves inherited {@code nv.typography.color} using pre-resolved {@code typo} (or {@link #DEFAULT_COLOR}). */
     public static int resolveInheritedColor(SceneReader scene, TableReader typo, int nodeIndex) {
         if (scene == null || typo == null || nodeIndex <= 0) return DEFAULT_COLOR;

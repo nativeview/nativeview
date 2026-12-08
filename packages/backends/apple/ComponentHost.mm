@@ -358,22 +358,28 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
   [self dispatchCustomEvent:name onNodeId:nodeId flags:NV_EVENT_FLAG_NO_BUBBLE];
 }
 
-- (void)dispatchScrollOnNodeId:(uint32_t)nodeId x:(float)x y:(float)y contentWidth:(float)cw contentHeight:(float)ch {
+- (void)_dispatchScrollKind:(NvScrollEvent)kind nodeId:(uint32_t)nodeId x:(float)x y:(float)y cw:(float)cw ch:(float)ch {
   if (nodeId == 0u) return;
   if (_reconciling) {
-    [self _deferToNextTurn:^(NvAppleComponentHost *host) {
-      [host dispatchScrollOnNodeId:nodeId x:x y:y contentWidth:cw contentHeight:ch];
-    }];
+    [self _deferToNextTurn:^(NvAppleComponentHost *host) { [host _dispatchScrollKind:kind nodeId:nodeId x:x y:y cw:cw ch:ch]; }];
     return;
   }
-  const float sx = std::isfinite(x) ? x : 0.0f;
-  const float sy = std::isfinite(y) ? y : 0.0f;
-  const float scw = (std::isfinite(cw) && cw >= 0.0f) ? cw : 0.0f;
-  const float sch = (std::isfinite(ch) && ch >= 0.0f) ? ch : 0.0f;
+  if (kind == NV_SCROLL_EVENT_SNAP && [self _isSubtreeDisabledForNodeId:nodeId]) return;
+  const float sx = std::isfinite(x) ? x : 0.0f, sy = std::isfinite(y) ? y : 0.0f;
+  const float scw = (std::isfinite(cw) && cw >= 0.0f) ? cw : 0.0f, sch = (std::isfinite(ch) && ch >= 0.0f) ? ch : 0.0f;
   float rx = sx, ry = sy;
   (void)_session.scroll_to(nodeId, sx, sy, &rx, &ry);
   [_reconciler recordNativeScrollOffset:CGPointMake(rx, ry) forNodeId:nodeId];
-  [self _dispatchEvent:nv::host::EventFactory{_surfaceId}.scroll(nodeId, sx, sy, scw, sch)];
+  const nv::host::EventFactory f{_surfaceId};
+  [self _dispatchEvent:kind == NV_SCROLL_EVENT_SNAP ? f.scroll_snap(nodeId, rx, ry, scw, sch) : f.scroll(nodeId, sx, sy, scw, sch)];
+}
+
+- (void)dispatchScrollOnNodeId:(uint32_t)nodeId x:(float)x y:(float)y contentWidth:(float)cw contentHeight:(float)ch {
+  [self _dispatchScrollKind:NV_SCROLL_EVENT_SCROLL nodeId:nodeId x:x y:y cw:cw ch:ch];
+}
+
+- (void)dispatchScrollSnapOnNodeId:(uint32_t)nodeId x:(float)x y:(float)y contentWidth:(float)cw contentHeight:(float)ch {
+  [self _dispatchScrollKind:NV_SCROLL_EVENT_SNAP nodeId:nodeId x:x y:y cw:cw ch:ch];
 }
 
 - (void)dispatchTableEvent:(uint32_t)eventId
