@@ -279,7 +279,7 @@ public final class NvColorPickerOverlayComponent: NvSwiftUIOverlayComponent, Sen
 
         let rawRadius: CGFloat = borderRadius > 0
             ? borderRadius
-            : (explicitZero ? 0 : CGFloat(NvColorPickerPolicy.colorPickerCornerRadiusPx))
+            : (explicitZero ? 0 : CGFloat(NvColorPickerModel.cornerRadiusPx))
         let radius = NvOverlayGeometry.clampedCornerRadius(rawRadius, in: rect.size)
         let shape = radius > 0 ? Path(roundedRect: rect, cornerRadius: radius) : Path(rect)
         if let bg = bgFillColor {
@@ -348,7 +348,7 @@ public final class NvColorPickerOverlayComponent: NvSwiftUIOverlayComponent, Sen
         let h = rect.height
         guard w.isFinite, h.isFinite, w > 0, h > 0 else { return }
 
-        let radius = min(cornerRadius ?? CGFloat(NvColorPickerPolicy.colorPickerCornerRadiusPx), min(w, h) * 0.5)
+        let radius = min(cornerRadius ?? CGFloat(NvColorPickerModel.cornerRadiusPx), min(w, h) * 0.5)
         let shape = radius > 0 ? Path(roundedRect: rect, cornerRadius: radius) : Path(rect)
         let showHex = w >= hexLabelMinWidthPx
 
@@ -401,7 +401,7 @@ public final class NvColorPickerOverlayComponent: NvSwiftUIOverlayComponent, Sen
         }
 
         if !hasExplicitBorder {
-            let bw = min(CGFloat(NvColorPickerPolicy.colorPickerBorderWidthPx), min(w, h) * 0.25)
+            let bw = min(CGFloat(NvColorPickerModel.borderWidthPx), min(w, h) * 0.25)
             let half = bw * 0.5
             let sr = rect.insetBy(dx: half, dy: half)
             let border = model.tint ?? NvColorPickerModel.defaultBorderColor()
@@ -413,7 +413,7 @@ public final class NvColorPickerOverlayComponent: NvSwiftUIOverlayComponent, Sen
     }
 
     private static func drawCheckerboard(in rect: CGRect, clipPath: Path, into context: inout GraphicsContext) {
-        let tile = max(2.0, CGFloat(NvColorPickerPolicy.colorPickerCheckerSizePx))
+        let tile = max(2.0, CGFloat(NvColorPickerModel.checkerSizePx))
         let light = NvSceneRenderer.color(NvColor(NvColorPickerModel.defaultCheckerLightColor())) ?? .white
         let dark = NvSceneRenderer.color(NvColor(NvColorPickerModel.defaultCheckerDarkColor())) ?? .gray
         var clipped = context

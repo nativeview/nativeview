@@ -276,7 +276,7 @@ public final class NvSegmentedControlOverlayComponent: NvSwiftUIOverlayComponent
 
         let rawRadius: CGFloat = borderRadius > 0
             ? borderRadius
-            : (explicitZero ? 0 : CGFloat(NvSegmentedControlPolicy.segmentedControlOuterRadiusPx))
+            : (explicitZero ? 0 : CGFloat(NvSegmentedControlModel.outerRadiusPx))
         let radius = NvOverlayGeometry.clampedCornerRadius(rawRadius, in: rect.size)
         let shape = radius > 0 ? Path(roundedRect: rect, cornerRadius: radius) : Path(rect)
         if let bg = bgFillColor {
@@ -345,7 +345,7 @@ public final class NvSegmentedControlOverlayComponent: NvSwiftUIOverlayComponent
         let h = rect.height
         guard w.isFinite, h.isFinite, w > 0, h > 0 else { return }
 
-        let radius = min(cornerRadius ?? CGFloat(NvSegmentedControlPolicy.segmentedControlOuterRadiusPx), min(w, h) * 0.5)
+        let radius = min(cornerRadius ?? CGFloat(NvSegmentedControlModel.outerRadiusPx), min(w, h) * 0.5)
         let shape = radius > 0 ? Path(roundedRect: rect, cornerRadius: radius) : Path(rect)
 
         if !hasExplicitBackground {
@@ -366,11 +366,11 @@ public final class NvSegmentedControlOverlayComponent: NvSwiftUIOverlayComponent
         let count = model.options.count
         guard count > 0 else { return }
 
-        let inset = min(CGFloat(NvSegmentedControlPolicy.segmentedControlInnerInsetPx), min(w, h) * 0.25)
+        let inset = min(CGFloat(NvSegmentedControlModel.innerInsetPx), min(w, h) * 0.25)
         let inner = rect.insetBy(dx: inset, dy: inset)
         guard inner.width > 0, inner.height > 0 else { return }
         let segW = inner.width / CGFloat(count)
-        let pillR = min(CGFloat(NvSegmentedControlPolicy.segmentedControlPillRadiusPx), min(segW, inner.height) * 0.5)
+        let pillR = min(CGFloat(NvSegmentedControlModel.pillRadiusPx), min(segW, inner.height) * 0.5)
         let activeIdx = model.validSelectedIndex
 
         // Dividers between adjacent unselected segments.

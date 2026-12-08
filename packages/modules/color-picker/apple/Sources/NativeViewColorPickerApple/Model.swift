@@ -121,7 +121,13 @@ public struct NvColorPickerModel: Hashable, Sendable {
         return nil
     }
 
-    // MARK: - Policy Colors
+    // MARK: - Policy Geometry & Colors
+
+    public static var defaultWidthPx: Double { Double(NvColorPickerPolicy.colorPickerDefaultWidthPx) }
+    public static var defaultHeightPx: Double { Double(NvColorPickerPolicy.colorPickerDefaultHeightPx) }
+    public static var cornerRadiusPx: Double { Double(NvColorPickerPolicy.colorPickerCornerRadiusPx) }
+    public static var borderWidthPx: Double { Double(NvColorPickerPolicy.colorPickerBorderWidthPx) }
+    public static var checkerSizePx: Double { Double(NvColorPickerPolicy.colorPickerCheckerSizePx) }
 
     public static func defaultBorderColor(dark: Bool = false) -> Rgba {
         Rgba(packed: UInt32(truncatingIfNeeded: NvColorPickerPolicy.colorPickerBorderRgba[dark ? 1 : 0]))

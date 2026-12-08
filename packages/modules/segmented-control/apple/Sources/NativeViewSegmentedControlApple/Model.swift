@@ -143,7 +143,14 @@ public struct NvSegmentedControlModel: Hashable, Sendable {
         selectedOption?.label ?? ""
     }
 
-    /// Single-sourced `SEGMENTED_CONTROL_POLICY` light (`dark == false`) or dark (`dark == true`) colors.
+    /// Single-sourced `SEGMENTED_CONTROL_POLICY` geometry and light/dark colors.
+    public static var defaultHeightPx: Double { Double(NvSegmentedControlPolicy.segmentedControlDefaultHeightPx) }
+    public static var minSegmentWidthPx: Double { Double(NvSegmentedControlPolicy.segmentedControlMinSegmentWidthPx) }
+    public static var segmentPaddingXPx: Double { Double(NvSegmentedControlPolicy.segmentedControlSegmentPaddingXPx) }
+    public static var outerRadiusPx: Double { Double(NvSegmentedControlPolicy.segmentedControlOuterRadiusPx) }
+    public static var pillRadiusPx: Double { Double(NvSegmentedControlPolicy.segmentedControlPillRadiusPx) }
+    public static var innerInsetPx: Double { Double(NvSegmentedControlPolicy.segmentedControlInnerInsetPx) }
+
     public static func defaultTrackColor(dark: Bool = false) -> Rgba {
         Rgba(packed: UInt32(truncatingIfNeeded: NvSegmentedControlPolicy.segmentedControlTrackRgba[dark ? 1 : 0]))
     }
