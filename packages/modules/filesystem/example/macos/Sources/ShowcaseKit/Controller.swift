@@ -132,6 +132,7 @@ public final class FilesystemShowcaseController: ObservableObject {
         } catch {
             let message = formatFilesystemError(error)
             if case DirectError.status(ModStatus.unsupported.rawValue) = error {
+                standardPaths.removeValue(forKey: kind)
                 standardPathNotes[kind] = message
             }
             lastError = message

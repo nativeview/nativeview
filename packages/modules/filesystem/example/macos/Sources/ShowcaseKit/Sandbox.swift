@@ -74,8 +74,10 @@ public final class SandboxWorkspace: @unchecked Sendable {
     public func seedSamples() throws {
         #if os(iOS)
         let banner = "NativeView Filesystem iOS Showcase\nIsolated sandbox workspace.\n"
+        let checklist = "- Standard paths\n- Document pickers\n- Sandboxed I/O\n"
         #else
         let banner = "NativeView Filesystem macOS Showcase\nIsolated sandbox workspace.\n"
+        let checklist = "- Standard paths\n- Open/Save panels\n- Sandboxed I/O\n"
         #endif
         _ = try writeFile(
             relativePath: "welcome.txt",
@@ -83,7 +85,7 @@ public final class SandboxWorkspace: @unchecked Sendable {
         )
         _ = try writeFile(
             relativePath: "notes/checklist.md",
-            content: "- Standard paths\n- Open/Save panels\n- Sandboxed I/O\n"
+            content: checklist
         )
     }
 

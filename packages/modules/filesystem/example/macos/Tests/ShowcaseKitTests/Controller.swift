@@ -228,4 +228,94 @@ final class FilesystemShowcaseControllerTests: XCTestCase {
         controller.cancelPendingDialog()
         XCTAssertEqual(mockHost.cancelledRequestIds, [firstId, secondId])
     }
+
+    func testUnsupportedStandardPathClearsStaleCachedPath() throws {
+        let sandbox = try SandboxWorkspace(prefix: "nv-fs-test-unsupported")
+        defer { sandbox.cleanup() }
+
+        let initialResults: [StandardPathKind: Result<String, DirectError>] = [
+            .documents: .success("/tmp/mock-documents"),
+            .cache: .success("/tmp/mock-cache"),
+            .config: .success("/tmp/mock-config"),
+            .data: .success("/tmp/mock-data"),
+            .temp: .success("/tmp/mock-temp"),
+            .downloads: .success("/tmp/cached-downloads"),
+        ]
+        let host = ConfigurableStandardPathHost(results: initialResults)
+        let controller = FilesystemShowcaseController(
+            host: host,
+            mode: .appleHost,
+            appleHost: host,
+            sandbox: sandbox
+        )
+
+        // Seed cached standard paths first.
+        controller.queryAllStandardPaths()
+        XCTAssertNil(controller.lastError)
+        XCTAssertEqual(controller.standardPaths[.downloads], "/tmp/cached-downloads")
+        XCTAssertNil(controller.standardPathNotes[.downloads])
+
+        // Single-path Unsupported clears stale cached standardPaths[.downloads] and records note.
+        host.setResult(.failure(.status(ModStatus.unsupported.rawValue)), for: .downloads)
+        XCTAssertNil(controller.queryStandardPath(.downloads))
+        XCTAssertNil(controller.standardPaths[.downloads])
+        XCTAssertTrue(controller.standardPathNotes[.downloads]?.contains("Unsupported") == true)
+        XCTAssertTrue(controller.lastError?.contains("Unsupported") == true)
+
+        // Re-populate cached path, then verify queryAllStandardPaths() also clears stale entry on Unsupported.
+        host.setResult(.success("/tmp/cached-downloads-2"), for: .downloads)
+        XCTAssertEqual(controller.queryStandardPath(.downloads), "/tmp/cached-downloads-2")
+        XCTAssertEqual(controller.standardPaths[.downloads], "/tmp/cached-downloads-2")
+        XCTAssertNil(controller.standardPathNotes[.downloads])
+
+        host.setResult(.failure(.status(ModStatus.unsupported.rawValue)), for: .downloads)
+        controller.queryAllStandardPaths()
+        XCTAssertNil(controller.lastError)
+        XCTAssertNil(controller.standardPaths[.downloads])
+        XCTAssertTrue(controller.standardPathNotes[.downloads]?.contains("Unsupported") == true)
+        XCTAssertEqual(controller.standardPaths.count, allStandardPathKinds.count - 1)
+    }
+}
+
+private final class ConfigurableStandardPathHost: HybridFilesystemHost, @unchecked Sendable {
+    private let lock = NSLock()
+    private var results: [StandardPathKind: Result<String, DirectError>]
+
+    init(results: [StandardPathKind: Result<String, DirectError>]) {
+        self.results = results
+    }
+
+    func setResult(_ result: Result<String, DirectError>, for kind: StandardPathKind) {
+        lock.withLock { results[kind] = result }
+    }
+
+    func standardPath(surface: NvSurfaceToken, kind: StandardPathKind) throws -> String {
+        _ = surface
+        let result = lock.withLock { results[kind] } ?? .failure(.status(ModStatus.notFound.rawValue))
+        return try result.get()
+    }
+
+    func pickFiles(
+        surface: NvSurfaceToken,
+        requestId: UInt64,
+        opts: FilePickerOptions,
+        completion: @escaping @Sendable (Result<[String], DirectError>) -> Void
+    ) {
+        _ = (surface, requestId, opts)
+        completion(.success([]))
+    }
+
+    func saveFile(
+        surface: NvSurfaceToken,
+        requestId: UInt64,
+        opts: SaveFileOptions,
+        completion: @escaping @Sendable (Result<String?, DirectError>) -> Void
+    ) {
+        _ = (surface, requestId, opts)
+        completion(.success(nil))
+    }
+
+    func cancel(surface: NvSurfaceToken, requestId: UInt64) {
+        _ = (surface, requestId)
+    }
 }
