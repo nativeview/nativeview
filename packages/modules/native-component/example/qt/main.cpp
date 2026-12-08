@@ -71,8 +71,9 @@ class RatingCardWidget final : public QFrame {
       btn->setObjectName(QStringLiteral("star-%1").arg(i));
       connections_.push_back(QObject::connect(btn, &QPushButton::clicked, this, [this, i]() {
         if (!props_.interactive || !emit_) return;
+        const auto emit = emit_;
         const auto payload = nct::encode_rate_event(i, props_.rating, "qt-star-" + std::to_string(i));
-        (void)emit_("onRate", payload);
+        (void)emit("onRate", payload);
       }));
       star_buttons_.push_back(btn);
       row->addWidget(btn);
@@ -82,7 +83,8 @@ class RatingCardWidget final : public QFrame {
     reset_button_->setObjectName(QStringLiteral("rating-reset"));
     connections_.push_back(QObject::connect(reset_button_, &QPushButton::clicked, this, [this]() {
       if (!props_.interactive || !emit_) return;
-      (void)emit_("onReset", {});
+      const auto emit = emit_;
+      (void)emit("onReset", {});
     }));
     row->addWidget(reset_button_);
     root->addLayout(row);

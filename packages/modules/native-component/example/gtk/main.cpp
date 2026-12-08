@@ -55,8 +55,9 @@ void on_star_clicked(GtkButton*, gpointer user_data) {
   if (ctx == nullptr) return;
   const auto st = ctx->state.lock();
   if (!st || !st->props.interactive || !st->emit) return;
+  const auto emit = st->emit;
   const auto payload = nct::encode_rate_event(ctx->star, st->props.rating, "gtk-star-" + std::to_string(ctx->star));
-  (void)st->emit("onRate", payload);
+  (void)emit("onRate", payload);
 }
 
 void on_reset_clicked(GtkButton*, gpointer user_data) {
@@ -64,7 +65,8 @@ void on_reset_clicked(GtkButton*, gpointer user_data) {
   if (ctx == nullptr) return;
   const auto st = ctx->state.lock();
   if (!st || !st->props.interactive || !st->emit) return;
-  (void)st->emit("onReset", {});
+  const auto emit = st->emit;
+  (void)emit("onReset", {});
 }
 
 void apply_card_props(CardViewState& st, std::span<const uint8_t> raw_bytes) {
@@ -395,6 +397,7 @@ void on_app_activate(GtkApplication* gapp, gpointer user_data) {
 
   GtkWidget* win = gtk_application_window_new(gapp);
   ctx->window = GTK_WINDOW(win);
+  g_object_add_weak_pointer(G_OBJECT(win), reinterpret_cast<gpointer*>(&ctx->window));
   gtk_window_set_title(ctx->window, "NativeView Native Component — GTK4 Showcase");
   gtk_window_set_default_size(ctx->window, 640, 340);
   ctx->host->attach_window_resize(ctx->window);
@@ -405,12 +408,17 @@ void on_app_activate(GtkApplication* gapp, gpointer user_data) {
   gtk_window_present(ctx->window);
 }
 
+void detach_window(InteractiveApp& ctx) {
+  if (ctx.window == nullptr) return;
+  GtkWindow* win = ctx.window;
+  g_object_remove_weak_pointer(G_OBJECT(win), reinterpret_cast<gpointer*>(&ctx.window));
+  ctx.window = nullptr;
+  gtk_window_set_child(win, nullptr);
+}
+
 void on_app_shutdown(GApplication*, gpointer user_data) {
   auto* ctx = static_cast<InteractiveApp*>(user_data);
-  if (ctx->window != nullptr) {
-    gtk_window_set_child(ctx->window, nullptr);
-    ctx->window = nullptr;
-  }
+  detach_window(*ctx);
   ctx->host.reset();
 }
 
@@ -421,6 +429,7 @@ int run_interactive(int argc, char** argv) {
   g_signal_connect(app, "activate", G_CALLBACK(on_app_activate), &ctx);
   g_signal_connect(app, "shutdown", G_CALLBACK(on_app_shutdown), &ctx);
   const int status = g_application_run(G_APPLICATION(app), argc, argv);
+  detach_window(ctx);
   ctx.host.reset();
   g_object_unref(app);
   return ctx.exit_code != 0 ? ctx.exit_code : status;
