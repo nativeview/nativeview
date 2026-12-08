@@ -89,7 +89,7 @@ public final class NvWebViewHostView: NvWebViewPlatformBaseView {
     #else
     public override func layoutSubviews() {
         super.layoutSubviews()
-        for sub in subviews {
+        for sub in subviews where sub.frame != bounds {
             sub.frame = bounds
         }
     }
