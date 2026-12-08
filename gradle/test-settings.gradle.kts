@@ -62,6 +62,7 @@ val testProjects = linkedMapOf(
     "nativeview-canvas-example-android" to "packages/modules/canvas/example/android",
     "nativeview-charts-android" to "packages/modules/charts/android",
     "nativeview-charts-compose" to "packages/modules/charts/compose",
+    "nativeview-charts-example-android" to "packages/modules/charts/example/android",
     "nativeview-checkbox-android" to "packages/modules/checkbox/android",
     "nativeview-checkbox-compose" to "packages/modules/checkbox/compose",
     "nativeview-clipboard-android" to "packages/modules/clipboard/android",
