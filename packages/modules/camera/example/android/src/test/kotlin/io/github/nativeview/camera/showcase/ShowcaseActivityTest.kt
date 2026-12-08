@@ -15,7 +15,6 @@ import io.github.nativeview.camera.AndroidCameraHost
 import io.github.nativeview.camera.CameraActivityDelegate
 import io.github.nativeview.camera.CameraDiscoveryBackend
 import io.github.nativeview.camera.CameraFrameCallback
-import io.github.nativeview.camera.CameraSessionPipeline
 import io.github.nativeview.camera.NvCameraPreviewView
 import io.github.nativeview.camera.generated.NvCameraTables
 import io.github.nativeview.host.WireCodec
@@ -31,12 +30,7 @@ import io.github.nativeview.hybrid.CameraSessionState
 import io.github.nativeview.hybrid.CameraThermalState
 import io.github.nativeview.hybrid.CameraTorchMode
 import io.github.nativeview.hybrid.CameraWhiteBalanceMode
-import io.github.nativeview.hybrid.CapturedPhoto
 import io.github.nativeview.hybrid.NvCameraPolicy
-import io.github.nativeview.hybrid.PhotoCaptureOptions
-import io.github.nativeview.hybrid.RecordedVideo
-import io.github.nativeview.hybrid.RecordingOptions
-import io.github.nativeview.hybrid.SnapshotOptions
 import io.github.nativeview.mediafit.generated.NvMediaFitValues
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -50,7 +44,9 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -58,6 +54,17 @@ import kotlin.math.pow
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class ShowcaseActivityTest {
+
+    private fun assertStateLockNotHeld(ctrl: ShowcaseController) {
+        val acquired = CountDownLatch(1)
+        val t = Thread {
+            val unused = ctrl.isDisposed
+            if (unused || !unused) acquired.countDown()
+        }
+        t.start()
+        assertTrue("Callback must not run while holding stateLock", acquired.await(2, TimeUnit.SECONDS))
+        t.join(2000)
+    }
 
     private fun findByDesc(activity: ShowcaseActivity, desc: String): View {
         val matches = ArrayList<View>()
@@ -210,7 +217,7 @@ class ShowcaseActivityTest {
         val activity = Robolectric.buildActivity(ShowcaseActivity::class.java).setup().get()
         var released = false
         var lastBoundOwner: LifecycleOwner? = null
-        val fakePipeline = object : CameraSessionPipeline {
+        val fakePipeline = object : StubCameraPipeline() {
             override fun bind(
                 sessionId: Int,
                 config: CameraSessionConfig,
@@ -224,31 +231,6 @@ class ShowcaseActivityTest {
                 lastBoundOwner = lifecycleOwner
                 onDone(WireCodec.ModStatus.OK.code)
             }
-            override fun setSurfaceProvider(provider: Preview.SurfaceProvider?) {}
-            override fun setFrameCallback(callback: CameraFrameCallback?) {}
-            override fun setActive(active: Boolean) {}
-            override fun setZoom(zoom: Float) {}
-            override fun setTorch(mode: CameraTorchMode) {}
-            override fun focusPoint(x: Float, y: Float) {}
-            override fun setExposureBias(ev: Float) {}
-            override fun setManualExposure(iso: Float, durationNs: Long) {}
-            override fun setWhiteBalance(mode: CameraWhiteBalanceMode, temperatureK: Float, tint: Float) {}
-            override fun set3aLock(lockAf: Boolean, lockAe: Boolean, lockAwb: Boolean) {}
-            override fun takePhoto(opts: PhotoCaptureOptions, onDone: (Int, CapturedPhoto?) -> Unit) =
-                onDone(WireCodec.ModStatus.OK.code, CapturedPhoto())
-            override fun takeSnapshot(opts: SnapshotOptions, onDone: (Int, CapturedPhoto?) -> Unit) =
-                onDone(WireCodec.ModStatus.OK.code, CapturedPhoto())
-            override fun startRecording(
-                opts: RecordingOptions,
-                onProgress: (Long, Long) -> Unit,
-                onAutoStoppedDiskFull: (RecordedVideo?) -> Unit,
-                onRecordingFinalized: () -> Unit,
-                onStarted: (Int) -> Unit,
-            ) = onStarted(WireCodec.ModStatus.OK.code)
-            override fun pauseRecording() {}
-            override fun resumeRecording() {}
-            override fun stopRecording(onDone: (Int, RecordedVideo?) -> Unit) =
-                onDone(WireCodec.ModStatus.OK.code, RecordedVideo())
             override fun release() { released = true }
         }
 
@@ -319,7 +301,7 @@ class ShowcaseActivityTest {
         // Case 1: Double-tap openSession while bind is pending only invokes bind once.
         var bindCalls = 0
         var pendingDone: ((Int) -> Unit)? = null
-        val deferredPipeline = object : CameraSessionPipeline {
+        val deferredPipeline = object : StubCameraPipeline() {
             override fun bind(
                 sessionId: Int,
                 config: CameraSessionConfig,
@@ -333,29 +315,6 @@ class ShowcaseActivityTest {
                 bindCalls++
                 pendingDone = onDone
             }
-            override fun setSurfaceProvider(provider: Preview.SurfaceProvider?) {}
-            override fun setFrameCallback(callback: CameraFrameCallback?) {}
-            override fun setActive(active: Boolean) {}
-            override fun setZoom(zoom: Float) {}
-            override fun setTorch(mode: CameraTorchMode) {}
-            override fun focusPoint(x: Float, y: Float) {}
-            override fun setExposureBias(ev: Float) {}
-            override fun setManualExposure(iso: Float, durationNs: Long) {}
-            override fun setWhiteBalance(mode: CameraWhiteBalanceMode, temperatureK: Float, tint: Float) {}
-            override fun set3aLock(lockAf: Boolean, lockAe: Boolean, lockAwb: Boolean) {}
-            override fun takePhoto(opts: PhotoCaptureOptions, onDone: (Int, CapturedPhoto?) -> Unit) {}
-            override fun takeSnapshot(opts: SnapshotOptions, onDone: (Int, CapturedPhoto?) -> Unit) {}
-            override fun startRecording(
-                opts: RecordingOptions,
-                onProgress: (Long, Long) -> Unit,
-                onAutoStoppedDiskFull: (RecordedVideo?) -> Unit,
-                onRecordingFinalized: () -> Unit,
-                onStarted: (Int) -> Unit,
-            ) {}
-            override fun pauseRecording() {}
-            override fun resumeRecording() {}
-            override fun stopRecording(onDone: (Int, RecordedVideo?) -> Unit) {}
-            override fun release() {}
         }
 
         val host1 = AndroidCameraHost(
@@ -369,7 +328,16 @@ class ShowcaseActivityTest {
         var firstResult: Int? = null
         ctrl1.openSession { firstResult = it }
         assertTrue(ctrl1.isOpeningSession)
-        ctrl1.openSession() // concurrent double-tap must be ignored
+        // Concurrent double-tap must invoke onDone(null) OUTSIDE stateLock without re-binding.
+        var concurrentInvoked = false
+        var concurrentResult: Int? = -1
+        ctrl1.openSession { sid ->
+            assertStateLockNotHeld(ctrl1)
+            concurrentInvoked = true
+            concurrentResult = sid
+        }
+        assertTrue(concurrentInvoked)
+        assertNull(concurrentResult)
         assertEquals(1, bindCalls)
 
         pendingDone!!.invoke(WireCodec.ModStatus.OK.code)
@@ -379,10 +347,31 @@ class ShowcaseActivityTest {
         assertEquals(1, host1.sessionCount())
         ctrl1.dispose()
 
+        // Disposed openSession and requestPermission must invoke onDone(null) OUTSIDE stateLock.
+        var disposedOpenCalled = false
+        var disposedOpenResult: Int? = -1
+        ctrl1.openSession { sid ->
+            assertStateLockNotHeld(ctrl1)
+            disposedOpenCalled = true
+            disposedOpenResult = sid
+        }
+        assertTrue(disposedOpenCalled)
+        assertNull(disposedOpenResult)
+
+        var disposedPermCalled = false
+        var disposedPermResult: CameraPermissionState? = CameraPermissionState.Granted
+        ctrl1.requestPermission { state ->
+            assertStateLockNotHeld(ctrl1)
+            disposedPermCalled = true
+            disposedPermResult = state
+        }
+        assertTrue(disposedPermCalled)
+        assertNull(disposedPermResult)
+
         // Case 2: Async openSession completing after dispose() must not resurrect session state or leak.
         var lateDone: ((Int) -> Unit)? = null
         var lateReleased = false
-        val latePipeline = object : CameraSessionPipeline {
+        val latePipeline = object : StubCameraPipeline() {
             override fun bind(
                 sessionId: Int,
                 config: CameraSessionConfig,
@@ -395,28 +384,6 @@ class ShowcaseActivityTest {
             ) {
                 lateDone = onDone
             }
-            override fun setSurfaceProvider(provider: Preview.SurfaceProvider?) {}
-            override fun setFrameCallback(callback: CameraFrameCallback?) {}
-            override fun setActive(active: Boolean) {}
-            override fun setZoom(zoom: Float) {}
-            override fun setTorch(mode: CameraTorchMode) {}
-            override fun focusPoint(x: Float, y: Float) {}
-            override fun setExposureBias(ev: Float) {}
-            override fun setManualExposure(iso: Float, durationNs: Long) {}
-            override fun setWhiteBalance(mode: CameraWhiteBalanceMode, temperatureK: Float, tint: Float) {}
-            override fun set3aLock(lockAf: Boolean, lockAe: Boolean, lockAwb: Boolean) {}
-            override fun takePhoto(opts: PhotoCaptureOptions, onDone: (Int, CapturedPhoto?) -> Unit) {}
-            override fun takeSnapshot(opts: SnapshotOptions, onDone: (Int, CapturedPhoto?) -> Unit) {}
-            override fun startRecording(
-                opts: RecordingOptions,
-                onProgress: (Long, Long) -> Unit,
-                onAutoStoppedDiskFull: (RecordedVideo?) -> Unit,
-                onRecordingFinalized: () -> Unit,
-                onStarted: (Int) -> Unit,
-            ) {}
-            override fun pauseRecording() {}
-            override fun resumeRecording() {}
-            override fun stopRecording(onDone: (Int, RecordedVideo?) -> Unit) {}
             override fun release() { lateReleased = true }
         }
         val host2 = AndroidCameraHost(

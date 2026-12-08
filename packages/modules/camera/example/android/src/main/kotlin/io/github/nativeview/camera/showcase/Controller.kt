@@ -32,6 +32,7 @@ class ShowcaseController(
     internal var disposed = false
     private var initialized = false
     private var refreshingHardware = false
+    private var refreshPending = false
     private var _isOpeningSession = false
     private var _activeSwitchRequestId = 0L
 
@@ -87,6 +88,9 @@ class ShowcaseController(
     val isOpeningSession: Boolean
         get() = synchronized(stateLock) { _isOpeningSession }
 
+    val isSwitchingDevice: Boolean
+        get() = synchronized(stateLock) { _activeSwitchRequestId != 0L }
+
     private var _previewSpec: CameraPreviewSpec = CameraPreviewSpec()
     val previewSpec: CameraPreviewSpec
         get() = synchronized(stateLock) { _previewSpec }
@@ -141,7 +145,14 @@ class ShowcaseController(
             val shouldRefresh = synchronized(stateLock) {
                 if (disposed) return
                 recordLocked("event", "deviceListChanged", "EVENT")
-                initialized && !refreshingHardware
+                if (!initialized) {
+                    false
+                } else if (refreshingHardware) {
+                    refreshPending = true
+                    false
+                } else {
+                    true
+                }
             }
             if (shouldRefresh) {
                 refreshHardware()
@@ -207,56 +218,88 @@ class ShowcaseController(
     }
 
     fun refreshHardware() {
-        val includeAud = synchronized(stateLock) {
-            if (disposed || refreshingHardware) return
+        var includeAud = synchronized(stateLock) {
+            if (disposed) return
+            if (refreshingHardware) {
+                refreshPending = true
+                return
+            }
             refreshingHardware = true
+            refreshPending = false
             _includeAudio
         }
-        try {
-            val caps = host.capabilities(SURFACE_TOKEN)
-            val perm = host.checkPermission(SURFACE_TOKEN, includeAud)
-            val listed = host.listDevices(SURFACE_TOKEN)
-            val selIdx = synchronized(stateLock) {
-                if (listed.isEmpty()) 0 else _selectedDeviceIndex.coerceIn(0, listed.lastIndex)
-            }
-            val fmts = if (listed.isEmpty()) {
-                emptyList()
-            } else {
-                runCatching { host.listFormats(SURFACE_TOKEN, listed[selIdx].id) }.getOrDefault(emptyList())
-            }
-            val shouldNotify = synchronized(stateLock) {
-                refreshingHardware = false
-                if (disposed) {
-                    false
-                } else {
-                    _capabilities = caps
-                    _permissionState = perm
-                    _devices = listed
-                    _selectedDeviceIndex = selIdx
-                    _formats = fmts
-                    _lastError = null
-                    _lastStatusCode = WireCodec.ModStatus.OK.code
-                    _lastOperation = "Hardware: ${listed.size} device(s), ${fmts.size} format(s), perm=${perm.name}"
-                    recordLocked("refresh", "hasCam=${caps.hasCamera} devs=${listed.size} perm=${perm.name}", "OK")
-                    true
+        while (true) {
+            try {
+                val caps = host.capabilities(SURFACE_TOKEN)
+                val perm = host.checkPermission(SURFACE_TOKEN, includeAud)
+                val listed = host.listDevices(SURFACE_TOKEN)
+                val selIdx = synchronized(stateLock) {
+                    if (listed.isEmpty()) 0 else _selectedDeviceIndex.coerceIn(0, listed.lastIndex)
                 }
+                val fmts = if (listed.isEmpty()) {
+                    emptyList()
+                } else {
+                    runCatching { host.listFormats(SURFACE_TOKEN, listed[selIdx].id) }.getOrDefault(emptyList())
+                }
+                var shouldNotify = false
+                var nextIncludeAud: Boolean? = null
+                synchronized(stateLock) {
+                    if (!disposed) {
+                        _capabilities = caps
+                        _permissionState = perm
+                        _devices = listed
+                        _selectedDeviceIndex = selIdx
+                        _formats = fmts
+                        _lastError = null
+                        _lastStatusCode = WireCodec.ModStatus.OK.code
+                        _lastOperation = "Hardware: ${listed.size} device(s), ${fmts.size} format(s), perm=${perm.name}"
+                        recordLocked("refresh", "hasCam=${caps.hasCamera} devs=${listed.size} perm=${perm.name}", "OK")
+                        shouldNotify = true
+                    }
+                    if (refreshPending && !disposed) {
+                        refreshPending = false
+                        nextIncludeAud = _includeAudio
+                    } else {
+                        refreshPending = false
+                        refreshingHardware = false
+                    }
+                }
+                if (shouldNotify) notifyChanged()
+                if (nextIncludeAud == null) return
+                includeAud = nextIncludeAud!!
+            } catch (e: WireCodec.DirectException) {
+                var nextIncludeAud: Boolean? = null
+                synchronized(stateLock) {
+                    if (refreshPending && !disposed) {
+                        refreshPending = false
+                        nextIncludeAud = _includeAudio
+                    } else {
+                        refreshPending = false
+                        refreshingHardware = false
+                    }
+                }
+                if (!isDisposed) {
+                    recordFailure("refresh", e.statusCode(), e.message ?: "DirectException")
+                }
+                if (nextIncludeAud == null) return
+                includeAud = nextIncludeAud!!
+            } catch (t: Throwable) {
+                synchronized(stateLock) {
+                    refreshPending = false
+                    refreshingHardware = false
+                }
+                throw t
             }
-            if (shouldNotify) notifyChanged()
-        } catch (e: WireCodec.DirectException) {
-            synchronized(stateLock) { refreshingHardware = false }
-            if (!isDisposed) {
-                recordFailure("refresh", e.statusCode(), e.message ?: "DirectException")
-            }
-        } catch (t: Throwable) {
-            synchronized(stateLock) { refreshingHardware = false }
-            throw t
         }
     }
 
     fun requestPermission(onDone: ((CameraPermissionState?) -> Unit)? = null) {
         val includeAud = synchronized(stateLock) {
-            if (disposed) return
-            _includeAudio
+            if (disposed) null else _includeAudio
+        }
+        if (includeAud == null) {
+            onDone?.invoke(null)
+            return
         }
         host.requestPermission(SURFACE_TOKEN, allocateRequestId(), includeAud) { status, state ->
             if (status == WireCodec.ModStatus.OK.code && state != null) {
@@ -298,7 +341,7 @@ class ShowcaseController(
         val includeAud: Boolean
         val switchReqId: Long
         synchronized(stateLock) {
-            if (disposed) return
+            if (disposed || _activeSwitchRequestId != 0L) return
             if (_devices.isEmpty()) {
                 // Release lock via early return after recording outside lock.
                 nextIndex = -1
@@ -389,29 +432,25 @@ class ShowcaseController(
     }
 
     fun openSession(onDone: ((Int?) -> Unit)? = null) {
-        val dev: CameraDeviceInfo?
-        val includeAud: Boolean
-        val existing: Int
+        var immediateDone = false
+        var immediateResult: Int? = null
+        var dev: CameraDeviceInfo? = null
+        var includeAud = false
         synchronized(stateLock) {
-            if (disposed) {
-                onDone?.invoke(null)
-                return
-            }
-            if (_sessionId != 0) {
-                existing = _sessionId
-                dev = null
-                includeAud = false
-            } else if (_isOpeningSession) {
-                return
+            if (disposed || _isOpeningSession) {
+                immediateDone = true
+                immediateResult = null
+            } else if (_sessionId != 0) {
+                immediateDone = true
+                immediateResult = _sessionId
             } else {
-                existing = 0
                 _isOpeningSession = true
                 dev = if (_devices.isEmpty()) null else _devices[_selectedDeviceIndex.coerceIn(0, _devices.lastIndex)]
                 includeAud = _includeAudio
             }
         }
-        if (existing != 0) {
-            onDone?.invoke(existing)
+        if (immediateDone) {
+            onDone?.invoke(immediateResult)
             return
         }
 
@@ -545,6 +584,7 @@ class ShowcaseController(
         synchronized(stateLock) {
             if (disposed) return
             disposed = true
+            refreshPending = false
             _isOpeningSession = false
             _activeSwitchRequestId = 0L
             _onChanged = null
