@@ -1,3 +1,4 @@
+import 'package:nativeview_host/nativeview_host.dart';
 import 'package:nativeview_linking_dart/web.dart';
 import 'package:test/test.dart';
 
@@ -25,5 +26,22 @@ void main() {
       }
     }
     expect(q.length, 0);
+  });
+
+  test('WebLinkingHost enforces single-source URL validation and queue routing', () {
+    final host = WebLinkingHost();
+    expect(host.canOpenUrl('https://example.com'), isFalse);
+    expect(host.canOpenUrl('javascript:alert(1)'), isFalse);
+    expect(() => host.canOpenUrl('not a url'), throwsA(isA<DirectException>()));
+    expect(() => host.openUrl('javascript:alert(1)'), throwsA(isA<DirectException>()));
+
+    expect(host.deliverLaunchUrl('nv://boot', targetSurfaceId: 0), isTrue);
+    expect(host.deliverLaunchUrl('nv://boot', targetSurfaceId: 0), isTrue);
+    expect(host.pendingLength, 1);
+    expect(host.handleIncomingUrl('nv://other', targetSurfaceId: 2), isTrue);
+    expect(host.takePendingUrl(1), 'nv://boot');
+    expect(host.takePendingUrl(1), isNull);
+    host.discardSurface(2);
+    expect(host.pendingLength, 0);
   });
 }

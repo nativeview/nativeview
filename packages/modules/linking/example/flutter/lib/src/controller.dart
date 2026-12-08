@@ -49,8 +49,8 @@ final class LinkingEventEntry {
   final String? errorMessage;
 }
 
-/// Interactive controller wiring Flutter UI actions through [LinkingPlatformAdapter] and
-/// [PendingUrlQueue] (web-safe, zero `dart:ffi`).
+/// Interactive controller wiring Flutter UI actions through [WebLinkingHost] and
+/// [LinkingPlatformAdapter] (web-safe, zero `dart:ffi`).
 final class LinkingShowcaseController extends ChangeNotifier {
   LinkingShowcaseController({
     InMemoryLinkingAdapter? inMemoryAdapter,
@@ -58,9 +58,11 @@ final class LinkingShowcaseController extends ChangeNotifier {
     String? initialUrl,
   })  : _inMemoryAdapter = inMemoryAdapter ?? InMemoryLinkingAdapter(),
         _driverMode = initialDriver {
-    _adapter = _driverMode == LinkingDriverMode.inMemory
-        ? _inMemoryAdapter
-        : const UnsupportedLinkingAdapter();
+    _host = WebLinkingHost(
+      adapter: _driverMode == LinkingDriverMode.inMemory
+          ? _inMemoryAdapter
+          : const UnsupportedLinkingAdapter(),
+    );
     if (initialUrl != null && initialUrl.isNotEmpty) {
       simulateInitialUrl(initialUrl);
     }
@@ -75,8 +77,7 @@ final class LinkingShowcaseController extends ChangeNotifier {
   static const int _maxEventLogEntries = 60;
 
   final InMemoryLinkingAdapter _inMemoryAdapter;
-  final PendingUrlQueue _pending = PendingUrlQueue();
-  late LinkingPlatformAdapter _adapter;
+  late final WebLinkingHost _host;
 
   LinkingDriverMode _driverMode;
   int _targetSurfaceId = 0;
@@ -94,7 +95,7 @@ final class LinkingShowcaseController extends ChangeNotifier {
   bool _disposed = false;
 
   InMemoryLinkingAdapter get inMemoryAdapter => _inMemoryAdapter;
-  LinkingPlatformAdapter get adapter => _adapter;
+  LinkingPlatformAdapter get adapter => _host.adapter;
   LinkingDriverMode get driverMode => _driverMode;
   int get targetSurfaceId => _targetSurfaceId;
   String? get initialUrl => _initialUrl;
@@ -128,7 +129,7 @@ final class LinkingShowcaseController extends ChangeNotifier {
   void switchDriver(LinkingDriverMode mode) {
     if (_driverMode == mode) return;
     _driverMode = mode;
-    _adapter = mode == LinkingDriverMode.inMemory
+    _host.adapter = mode == LinkingDriverMode.inMemory
         ? _inMemoryAdapter
         : const UnsupportedLinkingAdapter();
     _lastError = null;
@@ -145,18 +146,11 @@ final class LinkingShowcaseController extends ChangeNotifier {
     _notify();
   }
 
-  /// Probes `canOpenUrl` for [raw] using the single-source contract validation helpers.
+  /// Probes `canOpenUrl` for [raw] through [WebLinkingHost].
   void checkCanOpenUrl(String raw) {
     _lastCanOpenUrl = raw;
     try {
-      final uri = validateLinkingUrl(raw);
-      final scheme = uri.scheme.toLowerCase();
-      final trimmed = contractValidateLinkingUrl(raw)!;
-      final colon = trimmed.indexOf(':');
-      final allowed = !(scheme.length < 2 ||
-              deniedLinkingSchemes.contains(scheme) ||
-              (colon > 0 && hasBackslashBeforeQueryOrFragment(trimmed, colon))) &&
-          _adapter.canOpenUrl(uri);
+      final allowed = _host.canOpenUrl(raw);
       _lastCanOpenResult = allowed;
       _lastError = null;
       _lastOperation = allowed ? 'canOpenUrl: Allowed' : 'canOpenUrl: Denied';
@@ -179,10 +173,10 @@ final class LinkingShowcaseController extends ChangeNotifier {
     _notify();
   }
 
-  /// Invokes [LinkingPlatformAdapter.openUrl] for [raw], enforcing dangerous-scheme and contract validation.
+  /// Invokes [WebLinkingHost.openUrl] for [raw], enforcing dangerous-scheme and contract validation.
   void openUrl(String raw) {
     try {
-      _adapter.openUrl(validateLinkingUrl(raw, denyDangerousSchemes: true));
+      _host.openUrl(raw);
       _openedCount += 1;
       _lastError = null;
       _lastOperation = 'Opened $raw';
@@ -205,9 +199,9 @@ final class LinkingShowcaseController extends ChangeNotifier {
     openUrl(probe.buildUrl());
   }
 
-  /// Simulates cold-start launch deep link delivery via [PendingUrlQueue.enqueueLaunch].
+  /// Simulates cold-start launch deep link delivery via [WebLinkingHost.deliverLaunchUrl].
   void simulateInitialUrl(String raw) {
-    if (_pending.enqueueLaunch(raw, 0)) {
+    if (_host.deliverLaunchUrl(raw, targetSurfaceId: 0)) {
       _emitWake();
       _initialUrl = contractValidateLinkingUrl(raw) ?? raw;
       _lastError = null;
@@ -232,10 +226,10 @@ final class LinkingShowcaseController extends ChangeNotifier {
     _notify();
   }
 
-  /// Simulates an inbound OS deep link via [PendingUrlQueue.enqueue].
+  /// Simulates an inbound OS deep link via [WebLinkingHost.handleIncomingUrl].
   void simulateIncomingDeepLink(String raw, {int? targetSurfaceId}) {
     final targetId = targetSurfaceId ?? _targetSurfaceId;
-    if (_pending.enqueue(raw, targetId)) {
+    if (_host.handleIncomingUrl(raw, targetSurfaceId: targetId)) {
       _emitWake();
       _lastError = null;
       _lastOperation = 'Queued inbound deep link (target=$targetId)';
@@ -262,9 +256,9 @@ final class LinkingShowcaseController extends ChangeNotifier {
     _notify();
   }
 
-  /// Drains one queued deep link for the active surface via [PendingUrlQueue.take].
+  /// Drains one queued deep link for the active surface via [WebLinkingHost.takePendingUrl].
   String? takeNextDeepLink() {
-    final next = _pending.take(activeSurfaceId);
+    final next = _host.takePendingUrl(activeSurfaceId);
     _lastError = null;
     if (next != null) {
       _lastDrainedUrl = next;
@@ -287,7 +281,7 @@ final class LinkingShowcaseController extends ChangeNotifier {
     final batch = <String>[];
     final cap = NvDeepLinkPolicy.maxPendingUrls + 1;
     while (batch.length < cap) {
-      final next = _pending.take(activeSurfaceId);
+      final next = _host.takePendingUrl(activeSurfaceId);
       if (next == null) break;
       batch.add(next);
     }
@@ -316,7 +310,7 @@ final class LinkingShowcaseController extends ChangeNotifier {
 
   /// Drops queued entries targeted at [surfaceId] while keeping broadcast entries.
   void discardSurface(int surfaceId) {
-    _pending.discard(surfaceId);
+    _host.discardSurface(surfaceId);
     _lastError = null;
     _lastOperation = 'Discarded surface #$surfaceId entries';
     _record(

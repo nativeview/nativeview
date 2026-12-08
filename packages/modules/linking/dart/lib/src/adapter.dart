@@ -180,3 +180,58 @@ final class UnsupportedLinkingAdapter implements LinkingPlatformAdapter {
   @override
   bool canOpenUrl(Uri uri) => false;
 }
+
+/// Web-safe (zero `dart:ffi`) Linking host combining a [LinkingPlatformAdapter], single-source
+/// URL validation, and the contract's bounded per-surface deep-link queue.
+final class WebLinkingHost {
+  WebLinkingHost({LinkingPlatformAdapter adapter = const UnsupportedLinkingAdapter()})
+      : _adapter = adapter;
+
+  LinkingPlatformAdapter _adapter;
+  final PendingUrlQueue _queue = PendingUrlQueue();
+
+  LinkingPlatformAdapter get adapter => _adapter;
+
+  set adapter(LinkingPlatformAdapter value) {
+    _adapter = value;
+  }
+
+  /// Number of currently queued deep links across all surfaces.
+  int get pendingLength => _queue.length;
+
+  /// Validates [raw] and checks whether the active adapter can open it (returning `false` for
+  /// denied dangerous schemes or backslashes before the query/fragment, and throwing
+  /// [DirectException] with [ModStatus.invalidArg] for malformed URLs).
+  bool canOpenUrl(String raw) {
+    final uri = validateLinkingUrl(raw);
+    final trimmed = contractValidateLinkingUrl(raw)!;
+    final colon = trimmed.indexOf(':');
+    final scheme = uri.scheme.toLowerCase();
+    if (scheme.length < 2 ||
+        deniedLinkingSchemes.contains(scheme) ||
+        (colon > 0 && hasBackslashBeforeQueryOrFragment(trimmed, colon))) {
+      return false;
+    }
+    return _adapter.canOpenUrl(uri);
+  }
+
+  /// Validates [raw] (including dangerous-scheme denial) and opens it through [adapter].
+  void openUrl(String raw) {
+    _adapter.openUrl(validateLinkingUrl(raw, denyDangerousSchemes: true));
+  }
+
+  /// Enqueues a cold-start launch deep link for [targetSurfaceId] (`0` = broadcast), idempotent
+  /// while the identical entry is still pending.
+  bool deliverLaunchUrl(String raw, {int targetSurfaceId = 0}) =>
+      _queue.enqueueLaunch(raw, targetSurfaceId);
+
+  /// Enqueues an inbound OS deep link for [targetSurfaceId] (`0` = broadcast).
+  bool handleIncomingUrl(String raw, {int targetSurfaceId = 0}) =>
+      _queue.enqueue(raw, targetSurfaceId);
+
+  /// Pops the oldest queued deep link matching [surfaceId] or broadcast (`0`).
+  String? takePendingUrl(int surfaceId) => _queue.take(surfaceId);
+
+  /// Drops queued entries targeted at [surfaceId] while keeping broadcast entries.
+  void discardSurface(int surfaceId) => _queue.discard(surfaceId);
+}
