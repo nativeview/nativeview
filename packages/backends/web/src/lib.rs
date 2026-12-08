@@ -228,6 +228,7 @@ pub use visual_viewport::{
 /// Unified Web DOM / WASM / SSR / Hydration [`nativeview_engine::StoreBackend`].
 pub struct WebBackend {
     pub(crate) instance_id: u64,
+    /// Must precede `overlay_layer` so `WebInspectorState::drop` sees `strong_count() == 0`.
     pub(crate) liveness: Rc<()>,
     pub(crate) surface_id: Rc<Cell<SurfaceId>>,
     pub(crate) viewport: Viewport,

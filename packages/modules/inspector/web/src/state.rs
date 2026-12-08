@@ -68,16 +68,18 @@ fn prune_dead_hooks() {
 
 fn lookup_hooks(backend_id: u64) -> InspectorHooks {
     let mut evicted = Vec::new();
-    let hooks = INSPECTOR_HOOKS.with(|cell| {
-        let mut map = cell.borrow_mut();
-        collect_dead_entries(&mut map, &mut evicted);
-        if backend_id == 0 {
-            return InspectorHooks::default();
-        }
-        map.get(&backend_id)
-            .map(|entry| entry.hooks.clone())
-            .unwrap_or_default()
-    });
+    let hooks = INSPECTOR_HOOKS
+        .try_with(|cell| {
+            let mut map = cell.borrow_mut();
+            collect_dead_entries(&mut map, &mut evicted);
+            if backend_id == 0 {
+                return InspectorHooks::default();
+            }
+            map.get(&backend_id)
+                .map(|entry| entry.hooks.clone())
+                .unwrap_or_default()
+        })
+        .unwrap_or_default();
     drop(evicted);
     hooks
 }
@@ -88,26 +90,29 @@ fn update_hooks<R>(
     f: impl FnOnce(&mut InspectorHooks) -> R,
 ) -> Option<R> {
     let mut evicted = Vec::new();
-    let prev = INSPECTOR_HOOKS.with(|cell| {
-        let mut map = cell.borrow_mut();
-        collect_dead_entries(&mut map, &mut evicted);
-        if backend_id == 0 || liveness.strong_count() == 0 {
-            return None;
-        }
-        let entry = map.entry(backend_id).or_insert_with(|| HookEntry {
-            liveness: liveness.clone(),
-            hooks: InspectorHooks::default(),
-        });
-        entry.liveness = liveness;
-        let out = f(&mut entry.hooks);
-        if entry.hooks.on_close.is_none()
-            && entry.hooks.on_flags_change.is_none()
-            && let Some(removed) = map.remove(&backend_id)
-        {
-            evicted.push(removed);
-        }
-        Some(out)
-    });
+    let prev = INSPECTOR_HOOKS
+        .try_with(|cell| {
+            let mut map = cell.borrow_mut();
+            collect_dead_entries(&mut map, &mut evicted);
+            if backend_id == 0 || liveness.strong_count() == 0 {
+                return None;
+            }
+            let entry = map.entry(backend_id).or_insert_with(|| HookEntry {
+                liveness: liveness.clone(),
+                hooks: InspectorHooks::default(),
+            });
+            entry.liveness = liveness;
+            let out = f(&mut entry.hooks);
+            if entry.hooks.on_close.is_none()
+                && entry.hooks.on_flags_change.is_none()
+                && let Some(removed) = map.remove(&backend_id)
+            {
+                evicted.push(removed);
+            }
+            Some(out)
+        })
+        .ok()
+        .flatten();
     drop(evicted);
     prev
 }

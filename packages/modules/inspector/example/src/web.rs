@@ -197,14 +197,18 @@ fn sync_live_snapshot(session: &WebAppSession, bridge: &InspectorUiBridge, targe
     }
 }
 
-const MAX_TEARDOWN_RETRIES: u8 = 4;
+const MAX_TEARDOWN_ATTEMPTS: u8 = 16;
 
 fn teardown_inspector_hooks(session: &Rc<RefCell<WebAppSession>>) {
-    teardown_inspector_hooks_attempt(session, MAX_TEARDOWN_RETRIES);
+    let owner_key = Rc::as_ptr(session) as usize;
+    nativeview_backend_web::microtask::cancel_owner_microtasks(owner_key);
+    teardown_inspector_hooks_attempt(session, 0);
 }
 
-fn teardown_inspector_hooks_attempt(session: &Rc<RefCell<WebAppSession>>, retries_left: u8) {
+fn teardown_inspector_hooks_attempt(session: &Rc<RefCell<WebAppSession>>, attempt: u8) {
+    let owner_key = Rc::as_ptr(session) as usize;
     if let Ok(mut guard) = session.try_borrow_mut() {
+        nativeview_backend_web::microtask::cancel_owner_microtasks(owner_key);
         guard.backend_mut().set_inspector_on_close(None);
         guard.backend_mut().set_inspector_on_flags_change(None);
         guard
@@ -212,16 +216,20 @@ fn teardown_inspector_hooks_attempt(session: &Rc<RefCell<WebAppSession>>, retrie
             .set_inspector_flags(InspectorFlags::NONE);
         return;
     }
-    if retries_left == 0 {
+    if attempt >= MAX_TEARDOWN_ATTEMPTS {
         return;
     }
     let weak = Rc::downgrade(session);
-    let owner_key = Rc::as_ptr(session) as usize;
-    nativeview_backend_web::microtask::enqueue_microtask(owner_key, move || {
+    let task = move || {
         if let Some(s) = weak.upgrade() {
-            teardown_inspector_hooks_attempt(&s, retries_left - 1);
+            teardown_inspector_hooks_attempt(&s, attempt.saturating_add(1));
         }
-    });
+    };
+    if attempt < 4 {
+        nativeview_backend_web::microtask::enqueue_microtask(owner_key, task);
+    } else {
+        nativeview_backend_web::microtask::enqueue_macrotask(owner_key, task);
+    }
 }
 
 /// Live handle keeping the mounted browser inspector showcase surface alive until dropped.
