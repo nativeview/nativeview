@@ -4,6 +4,18 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Opt-In Pack & Direct-FFI Host Conformance + `charts` / `gauge` / `date-text` Standalone Showcases (`packages/tools/host-conformance`, `packages/modules/{charts,gauge,date-text,clipboard,linking,camera}`)
+
+- **Single-Sourced Opt-In Pack Conformance (`feature = "pack-probes"`, `[INV:host-conformance-single-source]`)**:
+  - **Pack paint & `FlatResource` delta probes (5/5, 0 skips across all 6 live hosts)**: added `android-jvm` Robolectric `@GraphicsMode(NATIVE)` pack runner (`packages/packs/standard-android`) and `pack/charts_stacked_bar_and_heatmap` (`StackedBar` → `Heatmap` live resource delta + released-resource pruning in `abi-codegen`) across `skia-shell`, `macos`, `gtk`, `qt`, `android-jvm`, and `web` (real Chrome CDP), enforced by `every_pack_conformance_runner_runs_the_whole_pack_list`.
+  - **Direct-FFI & `desktop-menu` pack probes (5/5, 0 skips across all 4 live desktop hosts)**: added `packages/tools/host-conformance/src/pack_direct.rs` and generated `pack_direct_conformance.generated.hpp` exercising canonical `desktop-menu` tree realization, live item patching, and invalid-DAG rejection plus `clipboard`, `filesystem`, `linking`, and `system-env` Direct-FFI contracts across `skia-shell`, `macos-shell`, `gtk-shell`, and `qt-shell`, enforced by `every_direct_pack_conformance_runner_runs_the_whole_direct_suite`.
+  - **Root-cause host fixes exposed by live pack conformance**: added macOS isolated pasteboard support (`NativeClipboard::with_pasteboard_name` with `Drop` release) in `packages/modules/clipboard`, and tightened `nv_linking_apple_open_url` / `nv_linking_apple_can_open_url` in `packages/modules/linking/apple/Sources/NativeViewLinkingAppleCore/core.m` to enforce `nv_linking_apple_validate_outgoing_url(..., deny_blocked_schemes = 1)` matching `linking/linux/core.c`.
+- **Standalone Multi-Platform Showcases (`charts`, `gauge`, `date-text`)**:
+  - **`charts` & `gauge`**: shipped standalone interactive showcases across Skia desktop, Web/WASM (verified live in headless Chrome; strict-CSP `GaugeWebSystem` stylesheet rules with zero inline styles), Qt 6 Widgets, GTK4, macOS SwiftUI, web-safe Flutter (zero `dart:ffi`/`dart:io`), and zero-AndroidX Android Views (Robolectric `@GraphicsMode(NATIVE)`).
+  - **`date-text`**: shipped standalone Skia desktop and Web/WASM interactive showcase exercising all 6 `DateTextMode`s, pre-1970 and leap-day timestamps, and live headless-Chrome verification.
+
+---
+
 ## Native OS Controls Live OS QA, `NvRuntimeApi::set_leaf_measurer`, & `segmented-control` + `color-picker` Across All 10 Platforms (`packages/modules/{segmented-control,color-picker}`, `packages/core/{abi,runtime,tables,compositor}`, `packages/backends/*`, `examples/kitchen-sink`)
 
 - **Live OS Runtime Verification & Engine Fixes Across All 7 Existing Native Controls (Web Chrome CDP, Skia Desktop, macOS AppKit, SwiftUI, iOS Simulator `iPhone 17 Pro`, Android Emulator `Pixel_10`, Flutter)**:
