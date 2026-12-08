@@ -1,0 +1,213 @@
+import CoreGraphics
+import Foundation
+import NativeViewCanvasApple
+import NativeViewCanvasSwiftUI
+import NativeViewHost
+import NativeViewSwiftUI
+import ShowcaseKit
+import SwiftUI
+import XCTest
+
+private func rgbaBuffer(of cgImage: CGImage) -> [UInt8] {
+    let w = cgImage.width
+    let h = cgImage.height
+    var data = [UInt8](repeating: 0, count: w * h * 4)
+    let ctx = CGContext(
+        data: &data,
+        width: w,
+        height: h,
+        bitsPerComponent: 8,
+        bytesPerRow: w * 4,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+    )!
+    ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
+    return data
+}
+
+private func pixelAt(_ rgba: [UInt8], width: Int, x: Int, y: Int) -> (UInt8, UInt8, UInt8, UInt8) {
+    let o = (y * width + x) * 4
+    return (rgba[o], rgba[o + 1], rgba[o + 2], rgba[o + 3])
+}
+
+private func diffPixels(_ a: [UInt8], _ b: [UInt8]) -> Int {
+    precondition(a.count == b.count)
+    var diff = 0
+    for i in stride(from: 0, to: a.count, by: 4) {
+        if abs(Int(a[i]) - Int(b[i])) > 3
+            || abs(Int(a[i + 1]) - Int(b[i + 1])) > 3
+            || abs(Int(a[i + 2]) - Int(b[i + 2])) > 3
+        {
+            diff += 1
+        }
+    }
+    return diff
+}
+
+@MainActor
+private func renderStage(_ bridge: CanvasShowcaseSceneBridge, size: CGSize) throws -> [UInt8] {
+    let view = Canvas { ctx, _ in
+        NvSceneRenderer.draw(store: bridge.controller.store, into: &ctx, displayScale: 1.0)
+    }
+    .frame(width: size.width, height: size.height)
+    let renderer = ImageRenderer(content: view)
+    renderer.scale = 1.0
+    let cg = try XCTUnwrap(renderer.cgImage)
+    XCTAssertEqual(cg.width, Int(size.width))
+    XCTAssertEqual(cg.height, Int(size.height))
+    return rgbaBuffer(of: cg)
+}
+
+final class RenderVerificationTests: XCTestCase {
+    func testAllScenesEncodeValidDrawListsMatchingValidator() throws {
+        for scene in ShowcaseScene.allCases {
+            for palette in ShowcasePalette.allCases {
+                let config = CanvasShowcaseConfig(
+                    scene: scene,
+                    palette: palette,
+                    clipEnabled: true,
+                    zoom: .enlarged,
+                    washOpacity: 0.55,
+                    phaseStep: 3
+                )
+                let (bytes, metrics) = CanvasSceneBuilder.encode(config: config)
+                XCTAssertEqual(bytes.count, metrics.byteCount)
+                XCTAssertEqual(bytes.count, metrics.wordCount * 4)
+                let header = try NvDrawListRenderer.validate(Data(bytes))
+                XCTAssertEqual(header.opCount, metrics.opCount)
+                XCTAssertGreaterThan(metrics.opCount, 8)
+            }
+        }
+    }
+
+    @MainActor
+    func testCanonical96x96ParitySceneMatchesExactPixelsThroughCanvasPaintComponent() throws {
+        let (bytes, metrics) = CanvasSceneBuilder.encodeCanonicalParity96x96()
+        XCTAssertEqual(metrics.opCount, 12)
+        XCTAssertEqual(metrics.wordCount, 68)
+        XCTAssertEqual(metrics.byteCount, 272)
+
+        let header = try NvDrawListRenderer.validate(Data(bytes))
+        XCTAssertEqual(header.opCount, 12)
+
+        let size = CGSize(width: 96, height: 96)
+        let bridge = try CanvasShowcaseSceneBridge(stageSize: size, cornerRadius: 0)
+        bridge.publishRaw(bytes: bytes, metrics: metrics, stageSize: size, cornerRadius: 0)
+        let rgba = try renderStage(bridge, size: size)
+
+        func checkRgb(_ x: Int, _ y: Int, _ r: UInt8, _ g: UInt8, _ b: UInt8, tol: Int = 2) {
+            let px = pixelAt(rgba, width: 96, x: x, y: y)
+            XCTAssertLessThanOrEqual(abs(Int(px.0) - Int(r)), tol, "r at (\(x),\(y)) got \(px)")
+            XCTAssertLessThanOrEqual(abs(Int(px.1) - Int(g)), tol, "g at (\(x),\(y)) got \(px)")
+            XCTAssertLessThanOrEqual(abs(Int(px.2) - Int(b)), tol, "b at (\(x),\(y)) got \(px)")
+            XCTAssertEqual(px.3, 255, "a at (\(x),\(y))")
+        }
+
+        checkRgb(2, 2, 10, 20, 30)
+        checkRgb(16, 16, 220, 38, 38)
+        checkRgb(46, 16, 16, 185, 129)
+        checkRgb(34, 4, 10, 20, 30)
+        checkRgb(76, 16, 37, 99, 235)
+        checkRgb(16, 34, 133, 138, 143)
+        checkRgb(48, 42, 245, 158, 11)
+        let apex = pixelAt(rgba, width: 96, x: 48, y: 52)
+        XCTAssertGreaterThan(apex.0, 200)
+        XCTAssertGreaterThan(apex.2, 120)
+        XCTAssertEqual(apex.3, 255)
+        checkRgb(84, 80, 251, 146, 60)
+        checkRgb(25, 80, 255, 255, 255)
+        checkRgb(50, 80, 10, 20, 30)
+        checkRgb(60, 80, 56, 189, 248)
+    }
+
+    @MainActor
+    func testAllFourScenesAndControlsProduceNonEmptyDistinctRenderedPixels() throws {
+        let size = CanvasShowcaseConfig.defaultStageSize
+        let bridge = try CanvasShowcaseSceneBridge(stageSize: size, cornerRadius: 0)
+        var sceneFrames: [ShowcaseScene: [UInt8]] = [:]
+
+        for scene in ShowcaseScene.allCases {
+            bridge.update(
+                config: CanvasShowcaseConfig(scene: scene, palette: .ocean),
+                stageSize: size,
+                cornerRadius: 0
+            )
+            let rgba = try renderStage(bridge, size: size)
+            let nonZeroAlpha = stride(from: 3, to: rgba.count, by: 4).filter { rgba[$0] > 0 }.count
+            XCTAssertGreaterThan(nonZeroAlpha, 10_000, "scene \(scene) must paint non-empty pixels")
+            sceneFrames[scene] = rgba
+        }
+
+        let ordered = ShowcaseScene.allCases
+        for i in 0 ..< ordered.count {
+            for j in (i + 1) ..< ordered.count {
+                let d = diffPixels(sceneFrames[ordered[i]]!, sceneFrames[ordered[j]]!)
+                XCTAssertGreaterThan(d, 1_500, "\(ordered[i]) and \(ordered[j]) must be visually distinct")
+            }
+        }
+
+        // Verify palette, clip mask, zoom, wash opacity, and phase stepping mutate rendered output + generation.
+        var cfg = CanvasShowcaseConfig(scene: .primitives, palette: .ocean)
+        bridge.update(config: cfg, stageSize: size, cornerRadius: 0)
+        let baseRgba = try renderStage(bridge, size: size)
+        let baseGen = bridge.generation
+
+        cfg.palette = .sunset
+        bridge.update(config: cfg, stageSize: size, cornerRadius: 0)
+        XCTAssertGreaterThan(bridge.generation, baseGen)
+        XCTAssertGreaterThan(diffPixels(baseRgba, try renderStage(bridge, size: size)), 5_000)
+
+        cfg.palette = .ocean
+        cfg.clipEnabled = true
+        bridge.update(config: cfg, stageSize: size, cornerRadius: 0)
+        XCTAssertGreaterThan(diffPixels(baseRgba, try renderStage(bridge, size: size)), 1_000)
+
+        cfg.clipEnabled = false
+        cfg.washOpacity = 0.90
+        bridge.update(config: cfg, stageSize: size, cornerRadius: 0)
+        XCTAssertGreaterThan(diffPixels(baseRgba, try renderStage(bridge, size: size)), 300)
+
+        cfg.washOpacity = 0.35
+        cfg.stepFrame()
+        bridge.update(config: cfg, stageSize: size, cornerRadius: 0)
+        XCTAssertGreaterThan(diffPixels(baseRgba, try renderStage(bridge, size: size)), 200)
+    }
+
+    @MainActor
+    func testControlStateTransitionsAndShowcaseViewSnapshot() throws {
+        var config = CanvasShowcaseConfig()
+        XCTAssertEqual(config.scene, .primitives)
+        config.cycleScene()
+        XCTAssertEqual(config.scene, .telemetry)
+        config.cycleScene()
+        XCTAssertEqual(config.scene, .clipStack)
+        config.cycleScene()
+        XCTAssertEqual(config.scene, .parity96)
+        config.cycleScene()
+        XCTAssertEqual(config.scene, .primitives)
+
+        XCTAssertEqual(config.zoom, .normal)
+        config.cycleZoom()
+        XCTAssertEqual(config.zoom, .enlarged)
+        config.cycleZoom()
+        XCTAssertEqual(config.zoom, .compact)
+        config.cycleZoom()
+        XCTAssertEqual(config.zoom, .normal)
+
+        config.washOpacity = .nan
+        XCTAssertEqual(config.clampedWashOpacity, 0.35, accuracy: 1e-6)
+        config.washOpacity = 5.0
+        XCTAssertEqual(config.clampedWashOpacity, 0.95, accuracy: 1e-6)
+        config.washOpacity = -2.0
+        XCTAssertEqual(config.clampedWashOpacity, 0.05, accuracy: 1e-6)
+
+        let renderer = ImageRenderer(
+            content: CanvasShowcaseView(initialConfig: CanvasShowcaseConfig(scene: .primitives, palette: .forest))
+                .frame(width: 740, height: 600)
+        )
+        renderer.scale = 1.0
+        let cg = try XCTUnwrap(renderer.cgImage)
+        XCTAssertGreaterThan(cg.width, 0)
+        XCTAssertGreaterThan(cg.height, 0)
+    }
+}
