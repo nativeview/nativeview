@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
-import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
@@ -9,6 +8,7 @@ import 'package:nativeview_host/nativeview_host.dart';
 import 'package:nativeview_image_dart/nativeview_image_dart.dart' show NvImageCachePolicy;
 
 import 'asset_path.dart';
+import 'file_loader_stub.dart' if (dart.library.io) 'file_loader_io.dart';
 
 final Stopwatch _monotonicClock = Stopwatch()..start();
 int _defaultNowMs() => _monotonicClock.elapsedMilliseconds;
@@ -292,19 +292,8 @@ class NvSceneImageCache {
     }
 
     if (lower.startsWith('file://')) {
-      File? file;
-      try {
-        final parsed = Uri.parse(trimmed);
-        if (parsed.isScheme('file')) {
-          file = File.fromUri(parsed);
-        }
-      } catch (_) {
-        // Fallback below for unescaped spaces.
-      }
-      file ??= File(Uri.decodeFull(trimmed.substring(7)));
-      if (!await file.exists()) return null;
-      final bytes = await file.readAsBytes();
-      if (bytes.isEmpty) return null;
+      final bytes = await readLocalFileBytes(trimmed);
+      if (bytes == null || bytes.isEmpty) return null;
       return decodeEncodedBytes(bytes);
     }
 

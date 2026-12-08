@@ -59,3 +59,14 @@ cmake --build /tmp/nv-image-gtk-build --parallel
 ctest --test-dir /tmp/nv-image-gtk-build --output-on-failure
 GDK_BACKEND=none /tmp/nv-image-gtk-build/image_gtk_showcase --self-test
 ```
+
+## Standalone Web-Safe Flutter Showcase (`flutter/`)
+
+Uses `nativeview_image_flutter` (`NvImageTablePainter`, `NvSceneImageCache`, `NvImagePlacement`, `ImageTable`) with zero `dart:io` or `dart:ffi` imports in `lib/`.
+
+```bash
+cd packages/modules/image/example/flutter
+flutter pub get
+flutter analyze
+flutter test
+```

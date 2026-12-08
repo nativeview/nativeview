@@ -1,0 +1,35 @@
+name: nativeview_image_showcase
+description: Standalone interactive web-safe Flutter Image showcase using nativeview_image_flutter.
+version: 0.1.0-rc.1
+publish_to: none
+
+environment:
+  sdk: ^3.6.0
+  flutter: ">=3.27.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  nativeview_image_flutter:
+    path: ../../flutter
+  nativeview_flutter:
+    path: ../../../../backends/flutter
+  nativeview_host:
+    path: ../../../../core/host-dart
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+dependency_overrides:
+  nativeview_image_dart:
+    path: ../../dart
+  nativeview_media_fit_dart:
+    path: ../../../media-fit/dart
+  nativeview_flutter:
+    path: ../../../../backends/flutter
+  nativeview_host:
+    path: ../../../../core/host-dart
+
+flutter:
+  uses-material-design: true

@@ -7,7 +7,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show ChangeNotifier, Listenable;
 import 'package:flutter/rendering.dart';
-import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_flutter/web.dart';
 import 'package:nativeview_image_dart/nativeview_image_dart.dart';
 
 import 'scene_image_cache.dart';
