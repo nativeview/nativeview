@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -701,5 +703,131 @@ void main() {
     expect(updates1, <(int, int, int?)>[(sid1, 3200, 20000)]);
     expect(backend1.currentPositionMs(sid1), 3200);
     expect(backend1.durationMs(sid1), 20000);
+  });
+
+  testWidgets(
+      'FlutterVideoChannelBackend drops unknown/released onPositionUpdate ticks, sanitizes negative durationMs, and guards refreshCapabilities after dispose',
+      (tester) async {
+    const channel = MethodChannel('test.nv.video.pos_and_dispose');
+    const codec = StandardMethodCodec();
+    var capabilityCalls = 0;
+    Completer<Map<String, Object?>?>? pendingCaps;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'capabilities') {
+        capabilityCalls++;
+        if (pendingCaps != null) return pendingCaps.future;
+        return <String, Object?>{
+          'supported': true,
+          'supportsHardwareDecode': true,
+          'supportsExternalTexture': false,
+          'supportsRateControl': true,
+          'supportsPip': false,
+        };
+      }
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
+
+    final updates = <(int, int, int?)>[];
+    final backend = FlutterVideoChannelBackend(
+      channel: channel,
+      onPositionUpdate: (sid, pos, dur) => updates.add((sid, pos, dur)),
+    );
+    final host = NvVideoHost(backend: backend);
+    var hostDisposed = false;
+    addTearDown(() {
+      if (!hostDisposed) host.dispose();
+    });
+
+    final surface = nvSurfaceToken(surfaceId: 1, reloadGen: 1);
+    final sid = host.createSession(surface, _videoCfg('https://cdn.example/sanitize.mp4'));
+
+    // 1. Unknown session id tick must be ignored before calling onPositionUpdate.
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      channel.name,
+      codec.encodeMethodCall(
+        MethodCall('onPositionUpdate', <String, Object?>{
+          'sessionId': sid + 999,
+          'sourceGen': 0,
+          'positionMs': 5000,
+          'durationMs': 30000,
+        }),
+      ),
+      (_) {},
+    );
+    expect(updates, isEmpty);
+
+    // 2. Valid positive duration populates cache, then negative durationMs (-1) sanitizes to null
+    //    in both cache (preserved) and onPositionUpdate callback.
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      channel.name,
+      codec.encodeMethodCall(
+        MethodCall('onPositionUpdate', <String, Object?>{
+          'sessionId': sid,
+          'sourceGen': 0,
+          'positionMs': 1000,
+          'durationMs': 25000,
+        }),
+      ),
+      (_) {},
+    );
+    expect(updates, <(int, int, int?)>[(sid, 1000, 25000)]);
+    expect(backend.durationMs(sid), 25000);
+
+    updates.clear();
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      channel.name,
+      codec.encodeMethodCall(
+        MethodCall('onPositionUpdate', <String, Object?>{
+          'sessionId': sid,
+          'sourceGen': 0,
+          'positionMs': 2000,
+          'durationMs': -1,
+        }),
+      ),
+      (_) {},
+    );
+    expect(updates, <(int, int, int?)>[(sid, 2000, null)]);
+    expect(backend.currentPositionMs(sid), 2000);
+    expect(backend.durationMs(sid), 25000);
+
+    // 3. After releasePlayer / closeSession, late ticks for the released session must be dropped.
+    host.closeSession(surface, sid);
+    updates.clear();
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      channel.name,
+      codec.encodeMethodCall(
+        MethodCall('onPositionUpdate', <String, Object?>{
+          'sessionId': sid,
+          'sourceGen': 0,
+          'positionMs': 3000,
+          'durationMs': 25000,
+        }),
+      ),
+      (_) {},
+    );
+    expect(updates, isEmpty);
+
+    // 4. Disposing while refreshCapabilities() is in-flight ignores the late response,
+    //    and calling refreshCapabilities() after dispose issues zero channel calls.
+    pendingCaps = Completer<Map<String, Object?>?>();
+    final inflight = backend.refreshCapabilities();
+    expect(capabilityCalls, 1);
+
+    host.dispose();
+    hostDisposed = true;
+    pendingCaps.complete(<String, Object?>{
+      'supported': true,
+      'supportsHardwareDecode': true,
+      'supportsExternalTexture': true,
+      'supportsRateControl': true,
+      'supportsPip': true,
+    });
+    await inflight;
+    expect(backend.capabilities().supported, isFalse);
+
+    pendingCaps = null;
+    await backend.refreshCapabilities();
+    expect(capabilityCalls, 1);
   });
 }

@@ -35,6 +35,7 @@ static inline void nv_video_run_main_sync(dispatch_block_t block) {
 }
 
 static inline float nv_video_clamp_volume(float v) {
+  if (!isfinite(v)) return 1.0f;
   return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
 }
 

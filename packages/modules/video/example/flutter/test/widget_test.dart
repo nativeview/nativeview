@@ -400,10 +400,20 @@ void main() {
     expect(controller.snapshot?.positionMs, 0);
     expect(controller.snapshot?.durationMs, 0);
 
-    // Disposing controller then calling switchDriverMode must be a safe no-op.
+    // Disposing controller then calling switchDriverMode or queryCapabilities must be safe no-ops
+    // issuing zero MethodChannel calls.
+    var postDisposeCalls = 0;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      postDisposeCalls++;
+      return null;
+    });
     controller.dispose();
     disposed = true;
+    postDisposeCalls = 0;
     await controller.switchDriverMode(VideoDriverMode.inMemory);
+    await controller.queryCapabilities();
     expect(controller.driverMode, VideoDriverMode.methodChannel);
+    expect(postDisposeCalls, 0);
   });
 }

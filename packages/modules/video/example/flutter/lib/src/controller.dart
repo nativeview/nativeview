@@ -114,6 +114,7 @@ final class VideoShowcaseController extends ChangeNotifier implements NvVideoPla
 
   /// Queries capabilities on the active backend (refreshing over MethodChannel when active).
   Future<void> queryCapabilities() async {
+    if (_disposed) return;
     final requestGen = ++_capabilitiesRequestGen;
     final targetMode = _mode;
     try {

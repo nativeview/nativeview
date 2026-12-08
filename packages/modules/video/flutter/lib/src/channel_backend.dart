@@ -115,8 +115,10 @@ final class FlutterVideoChannelBackend implements NvVideoPlatformBackend {
       nvMapChannelError(error, pluginName: 'Video');
 
   Future<void> refreshCapabilities() async {
+    if (_disposed) return;
     try {
       final raw = await _channel.invokeMapMethod<String, Object?>('capabilities');
+      if (_disposed) return;
       if (raw == null) {
         _capabilities = _unsupportedVideoCapabilities;
         return;
@@ -132,9 +134,11 @@ final class FlutterVideoChannelBackend implements NvVideoPlatformBackend {
         reserved2: 0,
       );
     } on MissingPluginException catch (e) {
+      if (_disposed) return;
       _capabilities = _unsupportedVideoCapabilities;
       throw mapChannelError(e);
     } on PlatformException catch (e) {
+      if (_disposed) return;
       throw mapPlatformException(e);
     }
   }
@@ -170,19 +174,21 @@ final class FlutterVideoChannelBackend implements NvVideoPlatformBackend {
         final h = (args['height'] as int?) ?? 0;
         _callbacks?.onBackendVideoSizeChanged(sid, gen, w, h);
       case 'onPositionUpdate':
+        final entry = _cache[sid];
+        if (entry == null) {
+          return null;
+        }
+        final hasSourceGen = args.containsKey('sourceGen') && args['sourceGen'] != null;
+        if (hasSourceGen && gen != entry.sourceGen) {
+          return null;
+        }
         final rawPos = (args['positionMs'] as int?) ?? 0;
         final pos = rawPos < 0 ? 0 : rawPos;
         final dur = args['durationMs'] as int?;
-        final entry = _cache[sid];
-        final hasSourceGen = args.containsKey('sourceGen') && args['sourceGen'] != null;
-        if (entry != null) {
-          if (hasSourceGen && gen != entry.sourceGen) {
-            return null;
-          }
-          entry.positionMs = pos;
-          if (dur != null && dur > 0) entry.durationMs = dur;
-        }
-        _onPositionUpdate?.call(sid, pos, dur);
+        final safeDur = (dur != null && dur > 0) ? dur : null;
+        entry.positionMs = pos;
+        if (safeDur != null) entry.durationMs = safeDur;
+        _onPositionUpdate?.call(sid, pos, safeDur);
       case 'onError':
         final code = (args['code'] as int?) ?? ModStatus.ioError.code;
         final msg = (args['message'] as String?) ?? 'Video playback failed';
