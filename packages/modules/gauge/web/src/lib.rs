@@ -18,6 +18,32 @@ const RING_RADIUS: f32 = 15.0;
 /// Circumference `2 * pi * 15.0`.
 const RING_CIRCUMFERENCE: f32 = 2.0 * core::f32::consts::PI * RING_RADIUS;
 
+/// Static `@layer nv-base` class for linear `<meter>` gauges (strictly below `@layer nv-s`).
+const LINEAR_BASE_CLASS: &str = "nv-gauge-lin";
+const LINEAR_BASE_CSS: &str = "display:block;border:0;background:color-mix(in srgb,var(--nv-gauge-tint,currentColor) 20%,transparent);border-radius:9999px;overflow:hidden;";
+const LINEAR_PSEUDO_RULES: [(&str, &str); 5] = [
+    (
+        "nv-gauge-wk-bar",
+        "meter.nv-gauge-lin::-webkit-meter-bar{background:transparent;border:0;border-radius:9999px;}",
+    ),
+    (
+        "nv-gauge-wk-opt",
+        "meter.nv-gauge-lin::-webkit-meter-optimum-value{background:var(--nv-gauge-tint,currentColor);border-radius:9999px;}",
+    ),
+    (
+        "nv-gauge-wk-sub",
+        "meter.nv-gauge-lin::-webkit-meter-suboptimum-value{background:var(--nv-gauge-tint,currentColor);border-radius:9999px;}",
+    ),
+    (
+        "nv-gauge-wk-low",
+        "meter.nv-gauge-lin::-webkit-meter-even-less-good-value{background:var(--nv-gauge-tint,currentColor);border-radius:9999px;}",
+    ),
+    (
+        "nv-gauge-moz-bar",
+        "meter.nv-gauge-lin::-moz-meter-bar{background:var(--nv-gauge-tint,currentColor);border-radius:9999px;}",
+    ),
+];
+
 /// Core `Accessibility` ownership flags shared identically by SSR and live DOM commits.
 struct CoreGaugeAria {
     role: bool,
@@ -110,15 +136,11 @@ impl GaugeWebSystem {
         out.push_str("</svg>");
     }
 
-    fn write_tint_css(tint: Option<Rgba>, is_linear: bool, out: &mut String) {
+    fn write_tint_css(tint: Option<Rgba>, out: &mut String) {
         let Some(c) = tint else {
             return;
         };
-        out.push_str(if is_linear {
-            "accent-color:"
-        } else {
-            "--nv-gauge-tint:"
-        });
+        out.push_str("--nv-gauge-tint:");
         ColorRgba::from(c).write_css(out);
         out.push(';');
     }
@@ -206,8 +228,14 @@ impl WebTableSystem for GaugeWebSystem {
         let Some(row) = store.try_row::<Gauge>(node) else {
             return;
         };
+        if row.style().is_linear() {
+            out.push_base_class_rule(LINEAR_BASE_CLASS, LINEAR_BASE_CSS);
+            for (key, css) in LINEAR_PSEUDO_RULES {
+                out.push_at_rule(key.to_owned(), css.to_owned());
+            }
+        }
         let mut decls = String::new();
-        Self::write_tint_css(row.tint(), row.style().is_linear(), &mut decls);
+        Self::write_tint_css(row.tint(), &mut decls);
         if !decls.is_empty() {
             out.push_hashed_class_rule("nv-g-", decls);
         }
@@ -451,7 +479,11 @@ mod tests {
         );
         assert!(!ssr.html.contains("stroke=\"rgba("), "must not bake literal rgba into SVG: {}", ssr.html);
         assert!(ssr.style_css.contains("--nv-gauge-tint:#38bdf8;"), "{}", ssr.style_css);
-        assert!(ssr.style_css.contains("accent-color:#38bdf8;"), "{}", ssr.style_css);
+        assert!(
+            ssr.style_css.contains("meter.nv-gauge-lin::-webkit-meter-optimum-value{background:var(--nv-gauge-tint,currentColor);"),
+            "{}",
+            ssr.style_css
+        );
 
         let mut reg = WebTableRegistry::new();
         reg.register(GaugeWebSystem);
@@ -466,7 +498,7 @@ mod tests {
             "{overrides:?}"
         );
         assert!(
-            overrides.iter().any(|r| r.selector.starts_with(expected_prefix) && r.declarations == "accent-color:#0284c7;"),
+            overrides.iter().any(|r| r.selector.contains(LINEAR_BASE_CLASS) && r.declarations == "--nv-gauge-tint:#0284c7;"),
             "{overrides:?}"
         );
     }
