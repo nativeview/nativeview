@@ -221,6 +221,9 @@ class NvWinVisualTree {
     components_.notify_memory_pressure(level);
   }
   [[nodiscard]] bool has_live_paint() const noexcept { return components_.has_live_paint(); }
+  [[nodiscard]] bool drain_leaf_measure_dirty(host::LeafMeasurerBinder& binder, host::RuntimeSession& session) noexcept {
+    return components_.drain_leaf_measure_dirty(binder, session);
+  }
   bool tick_live_paint() noexcept;
 
   /// Mirrors `scene` (resources are copied while its guard is held). Returns views created or updated.

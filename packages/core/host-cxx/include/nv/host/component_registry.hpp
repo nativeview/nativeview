@@ -117,24 +117,14 @@ class PaintComponent {
  public:
   virtual ~PaintComponent() = default;
 
-  /// `TableDesc::key` (`xxh64("nv.svg")`, `xxh64("nv.canvas")`, ...) bound to this component.
   [[nodiscard]] virtual uint64_t table_key() const noexcept = 0;
-  /// `BeforeBorders` (default) or `Foreground`.
   [[nodiscard]] virtual PaintLayer paint_layer() const noexcept { return PaintLayer::BeforeBorders; }
-  /// `false` (default) for realizing components (dispatched by `primary_slot`); `true` for
-  /// priority-0 modifier painters that overlay any node carrying their table.
   [[nodiscard]] virtual bool is_modifier() const noexcept { return false; }
-  /// `true` when painted state depends on the owner node's children (e.g. `Toggle` defer).
   [[nodiscard]] virtual bool invalidates_on_children() const noexcept { return false; }
-  /// `true` when painted state reads inherited `nv.typography` (node or ancestor).
   [[nodiscard]] virtual bool watches_typography() const noexcept { return false; }
-  /// `true` when painted state reads `nv.visual` (background, border, radius, opacity).
   [[nodiscard]] virtual bool watches_visual() const noexcept { return false; }
-  /// `true` when painted state reads `nv.interaction` (node or ancestor `disabled`).
   [[nodiscard]] virtual bool watches_interaction() const noexcept { return false; }
-  /// `true` while at least one live node needs periodic 1 Hz repaints.
   [[nodiscard]] virtual bool has_live_paint() const noexcept { return false; }
-  /// Invalidates every live time-varying node owned by this component.
   virtual void invalidate_live_nodes(PaintInvalidator) noexcept {}
 
   /// Table-major batch preparation driven by ABI v15 `dirty_owners`, `detached_owners`, and
@@ -153,17 +143,16 @@ class PaintComponent {
   /// Drops all per-node state (host `clear()` / `scene_epoch` reset).
   virtual void clear() noexcept {}
 
-  /// Releases device/GPU-bound cached resources (e.g. D2D render-target reset) while keeping
-  /// portable per-node snapshot state intact.
+  /// Releases GPU/device cached resources while keeping portable per-node snapshot state intact.
   virtual void prune_resources() noexcept {}
-
-  /// Responds to OS memory pressure (`NV_MEMORY_PRESSURE_*`); defaults to `prune_resources()`
-  /// at `NV_MEMORY_PRESSURE_BACKGROUND` or higher.
+  /// Responds to OS memory pressure (`NV_MEMORY_PRESSURE_*`); defaults to `prune_resources()` >= BACKGROUND.
   virtual void on_memory_pressure(NvMemoryPressureLevel level) noexcept {
     if (level >= NV_MEMORY_PRESSURE_BACKGROUND) prune_resources();
   }
   [[nodiscard]] virtual bool has_leaf_measurer() const noexcept { return false; }
   [[nodiscard]] virtual bool measure_leaf(const NvLeafMeasureInput&, float&, float&) const noexcept { return false; }
+  /// Consumes whether newly decoded resource state invalidates cached intrinsic leaf measurements.
+  [[nodiscard]] virtual bool take_leaf_measure_dirty() noexcept { return false; }
 };
 
 /// Backend-independent contract for table-driven native-widget/view components (`webview`, `video`,
@@ -207,25 +196,16 @@ class NativeViewComponent {
   [[nodiscard]] virtual bool owns_native_pointer(uint32_t, const NativeHandle&) const noexcept { return false; }
   [[nodiscard]] virtual bool has_leaf_measurer() const noexcept { return false; }
   [[nodiscard]] virtual bool measure_leaf(const NvLeafMeasureInput&, float&, float&) const noexcept { return false; }
+  [[nodiscard]] virtual bool take_leaf_measure_dirty() noexcept { return false; }
   /// `true` when synced native state depends on the owner node's visual children.
   [[nodiscard]] virtual bool invalidates_on_children() const noexcept { return false; }
-  /// `true` when synced native state reads `nv.typography` (node or ancestor).
   [[nodiscard]] virtual bool watches_typography() const noexcept { return false; }
-  /// `true` when synced native state reads `nv.visual` (background, border, radius, opacity).
   [[nodiscard]] virtual bool watches_visual() const noexcept { return false; }
-  /// `true` when synced native state reads `nv.interaction` (node or ancestor `disabled`).
   [[nodiscard]] virtual bool watches_interaction() const noexcept { return false; }
   virtual void on_before_key(SyncContext&, NativeHandle&) {}
-
   [[nodiscard]] virtual NativeHandle child_container(const NativeHandle&) const noexcept { return NativeHandle{}; }
-
   virtual void clear() noexcept {}
-
-  /// Releases device/GPU/decoded cached resources (e.g. hibernation) while keeping per-node state.
   virtual void prune_resources() noexcept {}
-
-  /// Responds to OS memory pressure (`NV_MEMORY_PRESSURE_*`); defaults to `prune_resources()`
-  /// at `NV_MEMORY_PRESSURE_BACKGROUND` or higher.
   virtual void on_memory_pressure(NvMemoryPressureLevel level) noexcept {
     if (level >= NV_MEMORY_PRESSURE_BACKGROUND) prune_resources();
   }
@@ -415,6 +395,17 @@ class ComponentRegistry {
   void notify_memory_pressure(NvMemoryPressureLevel level) noexcept {
     for (auto& p : paint_plugins_) p->on_memory_pressure(level);
     for (auto& n : native_plugins_) n->on_memory_pressure(level);
+  }
+  /// Drains plugins whose decoded resource state invalidated intrinsic leaf measurements.
+  [[nodiscard]] bool drain_leaf_measure_dirty(LeafMeasurerBinder& binder, RuntimeSession& session) noexcept {
+    bool invalidated = false;
+    for (auto& p : paint_plugins_) {
+      if (p->take_leaf_measure_dirty() && binder.invalidate_key(session, p->table_key())) invalidated = true;
+    }
+    for (auto& n : native_plugins_) {
+      if (n->take_leaf_measure_dirty() && binder.invalidate_key(session, n->table_key())) invalidated = true;
+    }
+    return invalidated;
   }
 
   void reset_binding() noexcept {

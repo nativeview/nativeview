@@ -55,15 +55,30 @@ NvLayoutRect scene_rect(QtHost& host, uint32_t node_id) {
   return *r;
 }
 
-size_t count_pointer_down(const std::vector<RecordedEvent>& evs, size_t from, uint32_t node_id) {
+NvLayoutRect overlay_rect(QtHost& host, uint32_t node_id) {
+  auto guard = host.session().runtime().acquire_scene();
+  NV_CHECK(guard.has_value());
+  for (const NvOverlayItem& ov : guard->reader().overlays()) {
+    if (ov.node_id == node_id) return NvLayoutRect{ov.x, ov.y, ov.width, ov.height};
+  }
+  NV_CHECK(false);
+  return NvLayoutRect{};
+}
+
+size_t count_pointer_event(const std::vector<RecordedEvent>& evs, size_t from, uint32_t node_id,
+                           NvInteractionEvent kind) {
   size_t n = 0u;
   for (size_t i = from; i < evs.size(); ++i) {
     if (evs[i].ev.node == node_id && evs[i].ev.table == NV_TABLE_INTERACTION_KEY &&
-        evs[i].ev.event == static_cast<uint32_t>(NV_INTERACTION_EVENT_POINTER_DOWN)) {
+        evs[i].ev.event == static_cast<uint32_t>(kind)) {
       ++n;
     }
   }
   return n;
+}
+
+size_t count_pointer_down(const std::vector<RecordedEvent>& evs, size_t from, uint32_t node_id) {
+  return count_pointer_event(evs, from, node_id, NV_INTERACTION_EVENT_POINTER_DOWN);
 }
 
 #if NV_MOD_BUTTON && NV_MOD_TOGGLE && NV_MOD_PROGRESS && NV_MOD_CHECKBOX && NV_MOD_SLIDER && NV_MOD_SELECT && \
@@ -127,7 +142,9 @@ void test_quick_all_nine_controls_intrinsic_sizing_and_surface_rebind() {
              approx(scene_rect(host, kSel).height, NV_SELECT_DEFAULT_HEIGHT_PX));
     NV_CHECK(approx(scene_rect(host, kDp).width, NV_DATE_PICKER_DEFAULT_WIDTH_PX) &&
              approx(scene_rect(host, kDp).height, NV_DATE_PICKER_DEFAULT_HEIGHT_PX));
-    NV_CHECK(scene_rect(host, kSeg).width >= static_cast<float>(NV_SEGMENTED_CONTROL_MIN_SEGMENT_WIDTH_PX * 2u) &&
+    const float seg_min3 =
+        static_cast<float>(NV_SEGMENTED_CONTROL_MIN_SEGMENT_WIDTH_PX * 3u + NV_SEGMENTED_CONTROL_INNER_INSET_PX * 2u);
+    NV_CHECK(scene_rect(host, kSeg).width >= seg_min3 - 0.5f &&
              approx(scene_rect(host, kSeg).height, NV_SEGMENTED_CONTROL_DEFAULT_HEIGHT_PX));
     NV_CHECK(approx(scene_rect(host, kCp).width, NV_COLOR_PICKER_DEFAULT_WIDTH_PX) &&
              approx(scene_rect(host, kCp).height, NV_COLOR_PICKER_DEFAULT_HEIGHT_PX));
@@ -141,6 +158,27 @@ void test_quick_all_nine_controls_intrinsic_sizing_and_surface_rebind() {
   nv::host_modules::register_component_plugins(host);
   NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
   check_all(host);
+
+  // Wide-label SegmentedControl option update triggers automatic relayout; empty options shrink to 1-segment floor.
+  const float seg_min3 =
+      static_cast<float>(NV_SEGMENTED_CONTROL_MIN_SEGMENT_WIDTH_PX * 3u + NV_SEGMENTED_CONTROL_INNER_INSET_PX * 2u);
+  const std::array<nv::segmented_control::SegmentOptionView, 3> wide_opts{{
+      {"a", "Quarterly Forecast", false},
+      {"b", "Annual Overview", false},
+      {"c", "Custom Range", false},
+  }};
+  app.w.define_resource(kSegRes, nv::segmented_control::kSegmentedOptionsKind,
+                        nv::segmented_control::encode_segmented_options_bytes(wide_opts));
+  flush(host);
+  NV_CHECK(scene_rect(host, kSeg).width > seg_min3 + 40.0f);
+
+  const std::array<nv::segmented_control::SegmentOptionView, 0> empty_opts{};
+  app.w.define_resource(kSegRes, nv::segmented_control::kSegmentedOptionsKind,
+                        nv::segmented_control::encode_segmented_options_bytes(empty_opts));
+  flush(host);
+  const float seg_min1 =
+      static_cast<float>(NV_SEGMENTED_CONTROL_MIN_SEGMENT_WIDTH_PX + NV_SEGMENTED_CONTROL_INNER_INSET_PX * 2u);
+  NV_CHECK(approx(scene_rect(host, kSeg).width, seg_min1));
 
   // Visual-child deferral: adding a visible 12x12 child defers `measure_leaf` to children.
   app.w.create(kChild);
@@ -202,24 +240,33 @@ void test_quick_owns_native_pointer_hook_and_top_layer() {
     std::unordered_set<uint32_t> owned_;
   };
 
-  constexpr uint32_t kBox = 2u, kCp = 3u, kPop = 4u;
+  constexpr uint32_t kBox = 2u, kCp = 3u, kCp2 = 5u, kPop = 4u, kPopCp = 6u;
   ScriptedApp app;
   h::Nv02Writer& w = app.w;
   w.create(1u);
   w.set(1u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_FLEX_DIRECTION, NV_FLEX_DIRECTION_COLUMN);
   w.set(1u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_ALIGN_ITEMS, NV_ALIGN_ITEMS_FLEX_START);
-  for (uint32_t id : {kBox, kCp, kPop}) w.create(id);
+  for (uint32_t id : {kBox, kCp, kCp2, kPop, kPopCp}) w.create(id);
   size_node(w, kBox, 80.0f, 30.0f);
-  subscribe(w, kBox, {NV_INTERACTION_EVENT_POINTER_DOWN});
+  const auto ptr_evs = {NV_INTERACTION_EVENT_POINTER_DOWN, NV_INTERACTION_EVENT_POINTER_MOVE,
+                        NV_INTERACTION_EVENT_POINTER_UP, NV_INTERACTION_EVENT_PRESS};
+  subscribe(w, kBox, ptr_evs);
   w.set(kCp, NV_TABLE_COLOR_PICKER_DESC, NV_TABLE_COLOR_PICKER_VALUE, h::rgba(37, 99, 235));
-  subscribe(w, kCp, {NV_INTERACTION_EVENT_POINTER_DOWN});
+  (void)w.set_str(kCp, NV_TABLE_DEBUG_ID_DESC, NV_TABLE_DEBUG_ID_ID, "quick_anchor");
+  subscribe(w, kCp, ptr_evs);
+  w.set(kCp2, NV_TABLE_COLOR_PICKER_DESC, NV_TABLE_COLOR_PICKER_VALUE, h::rgba(239, 68, 68));
+  subscribe(w, kCp2, ptr_evs);
 
   w.set(kPop, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_INSET_LEFT, h::length_points(200.0f));
   w.set(kPop, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_INSET_TOP, h::length_points(10.0f));
   size_node(w, kPop, 80.0f, 40.0f);
   w.set(kPop, NV_TABLE_OVERLAY_DESC, NV_TABLE_OVERLAY_LAYER, NV_OVERLAY_LAYER_POPOVER);
   w.set(kPop, NV_TABLE_OVERLAY_DESC, NV_TABLE_OVERLAY_OPTIONS, 0u);
-  const uint32_t kids[] = {kBox, kCp, kPop};
+  w.set(kPopCp, NV_TABLE_COLOR_PICKER_DESC, NV_TABLE_COLOR_PICKER_VALUE, h::rgba(16, 185, 129));
+  subscribe(w, kPopCp, ptr_evs);
+  const uint32_t pop_kids[] = {kPopCp};
+  w.set_children(kPop, pop_kids);
+  const uint32_t kids[] = {kBox, kCp, kCp2, kPop};
   w.set_children(1u, kids);
 
   QuickHarness q(QSize(320, 200));
@@ -231,23 +278,38 @@ void test_quick_owns_native_pointer_hook_and_top_layer() {
   q.press(q.center(kBox));
   NV_CHECK(count_pointer_down(app.events, mark, kBox) == 1u);
 
-  // Enabled owning Quick plugin suppresses primary PointerDown.
+  // Enabled owning Quick plugin suppresses full DOWN -> MOVE -> UP -> PRESS stream.
   mark = app.events.size();
-  q.press(q.center(kCp));
-  NV_CHECK(count_pointer_down(app.events, mark, kCp) == 0u);
+  q.mouse(QEvent::MouseButtonPress, q.center(kCp), Qt::LeftButton, Qt::LeftButton);
+  q.mouse(QEvent::MouseMove, q.center(kCp) + QPointF(4.0, 0.0), Qt::NoButton, Qt::LeftButton);
+  q.mouse(QEvent::MouseButtonRelease, q.center(kCp) + QPointF(4.0, 0.0), Qt::LeftButton, Qt::NoButton);
+  NV_CHECK(count_pointer_event(app.events, mark, kCp, NV_INTERACTION_EVENT_POINTER_DOWN) == 0u);
+  NV_CHECK(count_pointer_event(app.events, mark, kCp, NV_INTERACTION_EVENT_POINTER_MOVE) == 0u);
+  NV_CHECK(count_pointer_event(app.events, mark, kCp, NV_INTERACTION_EVENT_POINTER_UP) == 0u);
+  NV_CHECK(count_pointer_event(app.events, mark, kCp, NV_INTERACTION_EVENT_PRESS) == 0u);
 
   // Secondary button passes through.
   mark = app.events.size();
   q.mouse(QEvent::MouseButtonPress, q.center(kCp), Qt::RightButton, Qt::RightButton);
   NV_CHECK(count_pointer_down(app.events, mark, kCp) == 1u);
+  q.mouse(QEvent::MouseButtonRelease, q.center(kCp), Qt::RightButton, Qt::NoButton);
 
-  // Open non-modal popover still light-dismisses while suppressing PointerDown on owning plugin.
+  // Open light-dismiss popover anchored to kCp: pressing inside kPopCp OR on anchor kCp does NOT dismiss.
+  (void)w.set_str(kPop, NV_TABLE_OVERLAY_DESC, NV_TABLE_OVERLAY_ANCHOR_ID, "quick_anchor");
   w.set(kPop, NV_TABLE_OVERLAY_DESC, NV_TABLE_OVERLAY_OPTIONS, NV_OVERLAY_FLAGS_OPEN | NV_OVERLAY_FLAGS_LIGHT_DISMISS);
   flush(q.host());
   app.events.clear();
+  const NvLayoutRect pop_r = overlay_rect(q.host(), kPop);
+  q.press(QPointF(pop_r.x + 10.0f, pop_r.y + 10.0f));
+  NV_CHECK(app.close_count(kPop) == 0u);
+  NV_CHECK(count_pointer_down(app.events, 0u, kPopCp) == 0u);
   q.press(q.center(kCp));
+  NV_CHECK(app.close_count(kPop) == 0u);
+
+  // Outside owning Quick plugin (kCp2) still light-dismisses while suppressing PointerDown.
+  q.press(q.center(kCp2));
   NV_CHECK(app.close_count(kPop) == 1u);
-  NV_CHECK(count_pointer_down(app.events, 0u, kCp) == 0u);
+  NV_CHECK(count_pointer_down(app.events, 0u, kCp2) == 0u);
 
   // Open modal barrier blocks press cleanly.
   w.set(kPop, NV_TABLE_OVERLAY_DESC, NV_TABLE_OVERLAY_LAYER, NV_OVERLAY_LAYER_MODAL);
@@ -255,9 +317,9 @@ void test_quick_owns_native_pointer_hook_and_top_layer() {
         NV_OVERLAY_FLAGS_OPEN | NV_OVERLAY_FLAGS_BACKDROP_SCRIM | NV_OVERLAY_FLAGS_LIGHT_DISMISS);
   flush(q.host());
   app.events.clear();
-  q.press(q.center(kCp));
+  q.press(q.center(kCp2));
   NV_CHECK(app.close_count(kPop) == 1u);
-  NV_CHECK(count_pointer_down(app.events, 0u, kCp) == 0u);
+  NV_CHECK(count_pointer_down(app.events, 0u, kCp2) == 0u);
 }
 
 void test_quick_live_kitchen_sink_forms_native_controls() {

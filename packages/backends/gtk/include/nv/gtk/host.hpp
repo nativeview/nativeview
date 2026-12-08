@@ -21,6 +21,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace nv::gtk {
@@ -393,6 +394,7 @@ class NvGtkHost {
   bool raw_pointer_handled_release_ = false;
   uint64_t raw_release_gen_ = 0u;
   std::unordered_map<GdkEventSequence*, uint32_t> touch_ids_;
+  std::unordered_set<uint32_t> yielded_native_pointers_;
   uint32_t next_touch_id_ = 2u;
   host::OverlayFocusRestore modal_focus_;
   bool background_inert_ = false;

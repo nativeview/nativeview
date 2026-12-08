@@ -186,41 +186,27 @@ void QtHost::shutdown() noexcept {
 // Every source change starts a new runtime `scene_epoch`: the next sync is a full pass that keeps
 // views whose node still matches (focus survives a hot reload) and destroys the rest.
 
-bool QtHost::attach_interface(NvGetInterfaceFn get_interface) {
-  if (!session_->attach(get_interface)) return false;
-  (void)pump();
-  return true;
-}
-
-bool QtHost::attach_shared_module(NvModuleHandle module, std::string_view entry,
-                                  std::span<const uint8_t> init_payload,
+bool QtHost::attach_interface(NvGetInterfaceFn get_interface) { if (!session_->attach(get_interface)) return false; (void)pump(); return true; }
+bool QtHost::attach_shared_module(NvModuleHandle module, std::string_view entry, std::span<const uint8_t> init_payload,
                                   host::ModuleError* out_error, std::string* out_message) {
-  return session_->attach_shared_and_pump(module, entry, init_payload, [this] { return pump(); },
-                                          out_error, out_message);
+  return session_->attach_shared_and_pump(module, entry, init_payload, [this] { return pump(); }, out_error, out_message);
 }
-
 bool QtHost::load_dylib(std::string_view path, host::ModuleError* out_error, std::string* out_message) {
   if (!session_->load_module(path, out_error, out_message)) return false;
   (void)pump();
   return true;
 }
-
 bool QtHost::reload_dylib(std::string_view path, host::ModuleError* out_error, std::string* out_message) {
   if (!session_->reload_module(path, out_error, out_message)) return false;
   (void)pump();
   return true;
 }
-
 bool QtHost::connect_paired(std::string_view uri, std::string_view token, std::string* out_error) {
   if (!session_->pair(uri, token, out_error)) return false;
   (void)pump();
   return true;
 }
-
-void QtHost::disconnect_paired() {
-  session_->unpair();
-  (void)pump();
-}
+void QtHost::disconnect_paired() { session_->unpair(); (void)pump(); }
 
 bool QtHost::is_paired() const noexcept { return session_->runtime().pair_is_connected(); }
 
@@ -237,9 +223,7 @@ bool QtHost::register_paint_component(std::unique_ptr<QtPaintComponent> componen
 
 // --- App state & dev loop ----------------------------------------------------------------------
 
-bool QtHost::save_state(std::string_view path, uint32_t schema_version) {
-  return session_->save_state(path, schema_version);
-}
+bool QtHost::save_state(std::string_view path, uint32_t schema_version) { return session_->save_state(path, schema_version); }
 
 bool QtHost::restore_state(std::string_view path, uint32_t schema_version) {
   if (!session_->restore_state_file(path, schema_version)) return false;
@@ -267,22 +251,9 @@ bool QtHost::boot_frame0_bytes(std::span<const uint8_t> envelope, uint64_t app_b
   return true;
 }
 
-bool QtHost::apply_props(std::span<const NvMapEntry> props) {
-  const bool ok = session_->set_props(props);
-  (void)sync();
-  return ok;
-}
-
-bool QtHost::apply_hot_patch(std::span<const uint8_t> patch) {
-  const bool changed = session_->apply_hot_patch(patch);
-  (void)sync();
-  return changed;
-}
-
-void QtHost::set_event_callback(EventCallback callback) {
-  sink_ = std::move(callback);
-  session_->set_event_sink(sink_);
-}
+bool QtHost::apply_props(std::span<const NvMapEntry> props) { const bool ok = session_->set_props(props); (void)sync(); return ok; }
+bool QtHost::apply_hot_patch(std::span<const uint8_t> patch) { const bool changed = session_->apply_hot_patch(patch); (void)sync(); return changed; }
+void QtHost::set_event_callback(EventCallback callback) { sink_ = std::move(callback); session_->set_event_sink(sink_); }
 
 void QtHost::set_paragraph_measurer(TextMeasurer measurer) {
   measurer_ = std::move(measurer);
@@ -301,13 +272,23 @@ size_t QtHost::sync() {
   if (syncing_) return 0u;
   syncing_ = true;
   size_t touched = 0u;
-  {
-    const auto guard = session_->runtime().acquire_scene();
-    if (guard) {
-      scene_ = &*guard;
-      touched = sync_views(*guard);
-      scene_ = nullptr;
+  for (int pass = 0; pass < 2; ++pass) {
+    bool had_scene = false;
+    {
+      const auto guard = session_->runtime().acquire_scene();
+      if (guard) {
+        had_scene = true;
+        scene_ = &*guard;
+        touched += sync_views(*guard);
+        scene_ = nullptr;
+      }
     }
+    if (pass == 0 && had_scene) {
+      const bool dirty_paint = paint_components_.drain_leaf_measure_dirty(leaf_measurers_, session_->runtime());
+      const bool dirty_native = drain_native_leaf_measure_dirty();
+      if ((dirty_paint || dirty_native) && session_->runtime().tick(0.0f) == NV_RUNTIME_OK) continue;
+    }
+    break;
   }
   update_live_paint_timer();
   sync_tick_timer();

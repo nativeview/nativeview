@@ -141,6 +141,7 @@ class WinSegmentedControlPaintComponent final : public nv::win::WinPaintComponen
     return nv::segmented_control::measure_segmented_control_leaf(input, entry != nullptr ? &entry->options : nullptr,
                                                                  out_w, out_h);
   }
+  [[nodiscard]] bool take_leaf_measure_dirty() noexcept override { return state_.take_layout_dirty(); }
   [[nodiscard]] bool invalidates_on_children() const noexcept override { return true; }
   [[nodiscard]] bool watches_typography() const noexcept override { return true; }
   [[nodiscard]] bool watches_visual() const noexcept override { return true; }

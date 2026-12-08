@@ -164,10 +164,8 @@ gboolean on_host_legacy_event(GtkEventControllerLegacy* ctrl, GdkEvent* ev, gpoi
   }
   const uint64_t ts_us = static_cast<uint64_t>(gdk_event_get_time(ev)) * 1000ULL;
   if (remove_touch) host->erase_touch_id(gdk_event_get_event_sequence(ev));
-  const bool native_touch_begin = type == GDK_TOUCH_BEGIN && host->owns_native_pointer_at(x, y);
   const uint32_t outcome = host->dispatch_raw_pointer(kind, x, y, pointer_id, pointer_type, button, buttons, ext_ptr, ts_us);
   constexpr uint32_t kClaim = NV_POINTER_OUTCOME_MODAL_BARRIER | NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_CONSUMED;
-  if (native_touch_begin && (outcome & kClaim) == 0u) host->erase_touch_id(gdk_event_get_event_sequence(ev));
   return (outcome & kClaim) != 0u ? TRUE : FALSE;
 }
 
@@ -249,6 +247,10 @@ bool NvGtkHost::owns_native_pointer_at(float x, float y) const noexcept {
   if (picked != nullptr) {
     if (check_chain(picked)) return true;
     if (gtk_internal::view_at_or_above(picked) != nullptr) return false;
+    if (top_layer_fixed_ != nullptr &&
+        (picked == top_layer_fixed_ || gtk_widget_is_ancestor(picked, top_layer_fixed_))) {
+      return false;
+    }
   }
   uint32_t hit_id = 0u;
   if (session_ && session_->runtime().hit_test_painted(x, y, &hit_id) == NV_RUNTIME_OK && hit_id != 0u) {
@@ -262,9 +264,30 @@ uint32_t NvGtkHost::dispatch_raw_pointer(NvInteractionEvent kind, float x, float
                                          uint8_t pointer_type, uint8_t button, uint16_t buttons,
                                          const NvPointerExt* ext, uint64_t timestamp_us) {
   if (syncing_ || !session_ || !session_->has_app()) return 0u;
-  if (kind == NV_INTERACTION_EVENT_POINTER_DOWN && button == 0u && owns_native_pointer_at(x, y)) {
+  if (kind == NV_INTERACTION_EVENT_POINTER_DOWN && button == 0u) {
+    yielded_native_pointers_.erase(pointer_id);
+    if (owns_native_pointer_at(x, y)) {
+      raw_pointer_handled_release_ = false;
+      const auto alive = alive_;
+      if (!tree_.top_layer().empty()) {
+        const bool blocked = press_top_layer(x, y);
+        if (!alive->load(std::memory_order_acquire)) return blocked ? NV_POINTER_OUTCOME_MODAL_BARRIER : 0u;
+        if (blocked) return NV_POINTER_OUTCOME_MODAL_BARRIER;
+      }
+      yielded_native_pointers_.insert(pointer_id);
+      return 0u;
+    }
+  } else if (kind == NV_INTERACTION_EVENT_POINTER_MOVE && yielded_native_pointers_.contains(pointer_id)) {
+    if (pointer_type == NV_POINTER_TYPE_MOUSE && (buttons & 1u) == 0u) {
+      yielded_native_pointers_.erase(pointer_id);
+    } else {
+      raw_pointer_handled_release_ = false;
+      return 0u;
+    }
+  } else if ((kind == NV_INTERACTION_EVENT_POINTER_CANCEL ||
+              (kind == NV_INTERACTION_EVENT_POINTER_UP && button == 0u)) &&
+             yielded_native_pointers_.erase(pointer_id) > 0u) {
     raw_pointer_handled_release_ = false;
-    if (!tree_.top_layer().empty() && press_top_layer(x, y)) return NV_POINTER_OUTCOME_MODAL_BARRIER;
     return 0u;
   }
   const auto alive = alive_;
@@ -293,11 +316,17 @@ bool NvGtkHost::consume_raw_pointer_release() noexcept {
 
 bool NvGtkHost::press_top_layer(float x, float y) {
   if (syncing_ || tree_.top_layer().empty()) return false;
-  const GtkNodeView* hit =
-      gtk_internal::view_at_or_above(gtk_widget_pick(overlay_wrapper_, x, y, GTK_PICK_DEFAULT));
+  GtkWidget* picked = overlay_wrapper_ != nullptr ? gtk_widget_pick(overlay_wrapper_, x, y, GTK_PICK_DEFAULT) : nullptr;
+  uint32_t hit_id = 0u;
+  if (const GtkNodeView* hit = gtk_internal::view_at_or_above(picked); hit != nullptr) {
+    hit_id = hit->id;
+  } else if (session_ && (picked == nullptr || top_layer_fixed_ == nullptr ||
+                          (picked != top_layer_fixed_ && !gtk_widget_is_ancestor(picked, top_layer_fixed_)))) {
+    (void)session_->runtime().hit_test_painted(x, y, &hit_id);
+  }
   const auto alive = alive_;
-  const host::PressResult r = session_->press_top_layer(x, y, hit != nullptr ? hit->id : 0u);
-  if (!alive->load(std::memory_order_acquire)) return false;
+  const host::PressResult r = session_->press_top_layer(x, y, hit_id);
+  if (!alive->load(std::memory_order_acquire)) return r.modal_barrier;
   if (r.outcome == host::PressOutcome::LightDismiss) sync_views();
   return r.modal_barrier;
 }

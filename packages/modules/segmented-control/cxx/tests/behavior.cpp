@@ -188,6 +188,15 @@ void test_navigation_hit_testing_and_measure() {
   // Visual children cause deferral (`false`).
   in.flags = NV_LEAF_MEASURE_HAS_VISUAL_CHILDREN;
   assert(!measure_segmented_control_leaf(in, &*opts, w, h));
+
+  // Vector overload distinguishes `nullptr` (Frame-0 2-segment fallback) from empty vector (1-segment floor).
+  in.flags = 0u;
+  in.avail_width_kind = NV_AVAIL_SPACE_MAX_CONTENT;
+  assert(measure_segmented_control_leaf(in, static_cast<const std::vector<SegmentOption>*>(nullptr), w, h));
+  assert(std::fabs(w - (policy_min_segment_width_px() * 2.0f + policy_inner_inset_px() * 2.0f)) < 0.01f);
+  const std::vector<SegmentOption> empty_vec;
+  assert(measure_segmented_control_leaf(in, &empty_vec, w, h));
+  assert(std::fabs(w - (policy_min_segment_width_px() + policy_inner_inset_px() * 2.0f)) < 0.01f);
 }
 
 void test_geometry_light_dark_and_scene_resolution() {
@@ -318,7 +327,13 @@ void test_geometry_light_dark_and_scene_resolution() {
   nv::host::ResourceBinder binder(users, 0u);
   SegmentedOptionsCache cache;
   const uint32_t dirty[] = {3u, 4u, 6u};
+  assert(!cache.take_layout_dirty());
   cache.prepare_batch(*reader, *tbl, dirty, {}, {}, binder, res_lookup, true);
+  assert(cache.take_layout_dirty());
+  assert(!cache.take_layout_dirty());
+  // Re-running with identical resource bytes does not re-dirty layout.
+  cache.prepare_batch(*reader, *tbl, dirty, {}, {}, binder, res_lookup, false);
+  assert(!cache.take_layout_dirty());
 
   SegmentedControlResolvedState s3;
   assert(resolve_segmented_control_state(*reader, tables, *tbl, 3u, cache.find(3u), s3));
@@ -339,15 +354,18 @@ void test_geometry_light_dark_and_scene_resolution() {
   size_t invalidations = 0u;
   nv::host::PaintInvalidator inv{[](void* u, uint32_t) noexcept { ++(*static_cast<size_t*>(u)); }, &invalidations};
   paint_state.prepare_batch(*reader, tables, *tbl, dirty, {}, {}, binder, res_lookup, inv, true);
+  assert(paint_state.take_layout_dirty());
+  assert(!paint_state.take_layout_dirty());
   assert(paint_state.size() == 3u && invalidations == 3u);
   assert(paint_state.find(3u) != nullptr && paint_state.find(3u)->style.is_dark);
 
-  // In-place resource mutation updates options and invalidates node 3.
+  // In-place resource mutation updates options, dirties layout, and invalidates node 3.
   const std::array<SegmentOptionView, 3> opt_views2{
       {{"d", "24h", false}, {"w", "7d", false}, {"m", "30d", false}}};
   res_map[20u] = encode_segmented_options_bytes(opt_views2);
   const uint32_t res_dirty[] = {3u};
   paint_state.prepare_batch(*reader, tables, *tbl, {}, {}, res_dirty, binder, res_lookup, inv, false);
+  assert(paint_state.take_layout_dirty());
   assert(paint_state.find(3u)->options[2].label == "30d" && invalidations == 4u);
 }
 

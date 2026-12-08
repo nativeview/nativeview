@@ -113,8 +113,8 @@ namespace nv::segmented_control {
   return host::leaf_measure_clamped_box(input, preferred_w, policy_default_height_px(), min_w, out_w, out_h);
 }
 
-/// Overload consuming decoded `std::vector<SegmentOption>` cache (falls back to 2-segment policy
-/// width before the first `prepare_batch` populates options, matching Apple/Android Frame-0).
+/// Overload consuming decoded `std::vector<SegmentOption>` cache (`nullptr`: Frame-0 2-segment
+/// fallback before `prepare_batch`; empty vector: 1-segment floor matching Rust `SegmentedControlMeasureHook`).
 [[nodiscard]] inline bool measure_segmented_control_leaf(const NvLeafMeasureInput& input,
                                                          const std::vector<SegmentOption>* options, float& out_w,
                                                          float& out_h,
@@ -123,9 +123,13 @@ namespace nv::segmented_control {
   const float min_seg_w = policy_min_segment_width_px();
   const float pad_x = policy_segment_padding_x_px();
   const float inset = policy_inner_inset_px();
-  if (options == nullptr || options->empty()) {
+  if (options == nullptr) {
     return host::leaf_measure_clamped_box(input, min_seg_w * 2.0f + inset * 2.0f, default_h,
                                           min_seg_w + inset * 2.0f, out_w, out_h);
+  }
+  if (options->empty()) {
+    return host::leaf_measure_clamped_box(input, min_seg_w + inset * 2.0f, default_h, min_seg_w + inset * 2.0f, out_w,
+                                          out_h);
   }
   const float font_size = (std::isfinite(input.font_size) && input.font_size > 0.0f) ? input.font_size : 13.0f;
   const uint16_t font_weight = input.font_weight > 0u ? input.font_weight : 500u;
@@ -316,6 +320,7 @@ class SegmentedOptionsCache {
         if (inserted || !std::ranges::equal(bytes, c.raw_bytes)) {
           c.raw_bytes.assign(bytes.begin(), bytes.end());
           (void)decode_segmented_options(c.raw_bytes, c.options);
+          layout_dirty_ = true;
         }
       }
     };
@@ -327,8 +332,13 @@ class SegmentedOptionsCache {
     return it == entries_.end() ? nullptr : &it->second.options;
   }
 
+  [[nodiscard]] bool take_layout_dirty() noexcept { return std::exchange(layout_dirty_, false); }
+
   void erase(uint32_t node_id) { entries_.erase(node_id); }
-  void clear() noexcept { entries_.clear(); }
+  void clear() noexcept {
+    entries_.clear();
+    layout_dirty_ = false;
+  }
 
  private:
   struct Cached {
@@ -337,6 +347,7 @@ class SegmentedOptionsCache {
     std::vector<SegmentOption> options;
   };
   std::unordered_map<uint32_t, Cached> entries_;
+  bool layout_dirty_ = false;
 };
 
 /// Resolves one `nv.segmented_control` node's fields, decoded options, disabled state, style, and color scheme.
@@ -405,6 +416,7 @@ class SegmentedControlPaintState {
     return it == entries_.end() ? nullptr : &it->second;
   }
 
+  [[nodiscard]] bool take_layout_dirty() noexcept { return options_.take_layout_dirty(); }
   [[nodiscard]] size_t size() const noexcept { return entries_.size(); }
   void clear() noexcept {
     options_.clear();

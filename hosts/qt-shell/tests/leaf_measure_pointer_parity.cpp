@@ -52,15 +52,30 @@ NvLayoutRect scene_rect(QtHost& host, uint32_t node_id) {
   return *r;
 }
 
-size_t count_pointer_down(const std::vector<RecordedEvent>& evs, size_t from, uint32_t node_id) {
+NvLayoutRect overlay_rect(QtHost& host, uint32_t node_id) {
+  auto guard = host.session().runtime().acquire_scene();
+  NV_CHECK(guard.has_value());
+  for (const NvOverlayItem& ov : guard->reader().overlays()) {
+    if (ov.node_id == node_id) return NvLayoutRect{ov.x, ov.y, ov.width, ov.height};
+  }
+  NV_CHECK(false);
+  return NvLayoutRect{};
+}
+
+size_t count_pointer_event(const std::vector<RecordedEvent>& evs, size_t from, uint32_t node_id,
+                           NvInteractionEvent kind) {
   size_t n = 0u;
   for (size_t i = from; i < evs.size(); ++i) {
     if (evs[i].ev.node == node_id && evs[i].ev.table == NV_TABLE_INTERACTION_KEY &&
-        evs[i].ev.event == static_cast<uint32_t>(NV_INTERACTION_EVENT_POINTER_DOWN)) {
+        evs[i].ev.event == static_cast<uint32_t>(kind)) {
       ++n;
     }
   }
   return n;
+}
+
+size_t count_pointer_down(const std::vector<RecordedEvent>& evs, size_t from, uint32_t node_id) {
+  return count_pointer_event(evs, from, node_id, NV_INTERACTION_EVENT_POINTER_DOWN);
 }
 
 void test_qt_widget_all_nine_controls_intrinsic_sizing() {
@@ -134,10 +149,30 @@ void test_qt_widget_all_nine_controls_intrinsic_sizing() {
   NV_CHECK(approx(r_sel.width, NV_SELECT_DEFAULT_WIDTH_PX) && approx(r_sel.height, NV_SELECT_DEFAULT_HEIGHT_PX));
   NV_CHECK(approx(r_dp.width, NV_DATE_PICKER_DEFAULT_WIDTH_PX) &&
            approx(r_dp.height, NV_DATE_PICKER_DEFAULT_HEIGHT_PX));
-  NV_CHECK(r_seg.width >= static_cast<float>(NV_SEGMENTED_CONTROL_MIN_SEGMENT_WIDTH_PX * 2u) &&
-           approx(r_seg.height, NV_SEGMENTED_CONTROL_DEFAULT_HEIGHT_PX));
+  const float seg_min3 =
+      static_cast<float>(NV_SEGMENTED_CONTROL_MIN_SEGMENT_WIDTH_PX * 3u + NV_SEGMENTED_CONTROL_INNER_INSET_PX * 2u);
+  NV_CHECK(r_seg.width >= seg_min3 - 0.5f && approx(r_seg.height, NV_SEGMENTED_CONTROL_DEFAULT_HEIGHT_PX));
   NV_CHECK(approx(r_cp.width, NV_COLOR_PICKER_DEFAULT_WIDTH_PX) &&
            approx(r_cp.height, NV_COLOR_PICKER_DEFAULT_HEIGHT_PX));
+
+  // Wide-label SegmentedControl option update triggers automatic relayout; empty options shrink to 1-segment floor.
+  const std::array<nv::segmented_control::SegmentOptionView, 3> wide_opts{{
+      {"a", "Quarterly Forecast", false},
+      {"b", "Annual Overview", false},
+      {"c", "Custom Range", false},
+  }};
+  w.define_resource(kSegRes, nv::segmented_control::kSegmentedOptionsKind,
+                    nv::segmented_control::encode_segmented_options_bytes(wide_opts));
+  flush(host);
+  NV_CHECK(scene_rect(host, kSeg).width > seg_min3 + 40.0f);
+
+  const std::array<nv::segmented_control::SegmentOptionView, 0> empty_opts{};
+  w.define_resource(kSegRes, nv::segmented_control::kSegmentedOptionsKind,
+                    nv::segmented_control::encode_segmented_options_bytes(empty_opts));
+  flush(host);
+  const float seg_min1 =
+      static_cast<float>(NV_SEGMENTED_CONTROL_MIN_SEGMENT_WIDTH_PX + NV_SEGMENTED_CONTROL_INNER_INSET_PX * 2u);
+  NV_CHECK(approx(scene_rect(host, kSeg).width, seg_min1));
 
   // Visual-child deferral: adding a visible 12x12 child defers `measure_leaf` to children.
   w.create(kChild);
@@ -150,7 +185,7 @@ void test_qt_widget_all_nine_controls_intrinsic_sizing() {
 }
 
 void test_qt_widget_owns_native_pointer_and_top_layer() {
-  constexpr uint32_t kBox = 2u, kCp = 3u, kSeg = 4u, kSl = 5u, kSlDeg = 6u, kPop = 7u, kChild = 8u;
+  constexpr uint32_t kBox = 2u, kCp = 3u, kSeg = 4u, kSl = 5u, kSlDeg = 6u, kPop = 7u, kChild = 8u, kPopCp = 9u;
   constexpr uint32_t kSegRes = 92u;
   const std::array<nv::segmented_control::SegmentOptionView, 2> seg_opts{{{"a", "A", false}, {"b", "B", false}}};
 
@@ -160,12 +195,17 @@ void test_qt_widget_owns_native_pointer_and_top_layer() {
   w.set(1u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_FLEX_DIRECTION, NV_FLEX_DIRECTION_COLUMN);
   w.set(1u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_ALIGN_ITEMS, NV_ALIGN_ITEMS_FLEX_START);
 
-  for (uint32_t id : {kBox, kCp, kSeg, kSl, kSlDeg, kPop}) {
+  for (uint32_t id : {kBox, kCp, kSeg, kSl, kSlDeg, kPop, kPopCp}) {
     w.create(id);
-    if (id != kPop) subscribe(w, id, {NV_INTERACTION_EVENT_POINTER_DOWN});
+    if (id != kPop) {
+      subscribe(w, id,
+                {NV_INTERACTION_EVENT_POINTER_DOWN, NV_INTERACTION_EVENT_POINTER_MOVE, NV_INTERACTION_EVENT_POINTER_UP,
+                 NV_INTERACTION_EVENT_PRESS});
+    }
   }
   size_node(w, kBox, 80.0f, 30.0f);
   w.set(kCp, NV_TABLE_COLOR_PICKER_DESC, NV_TABLE_COLOR_PICKER_VALUE, h::rgba(37, 99, 235));
+  (void)w.set_str(kCp, NV_TABLE_DEBUG_ID_DESC, NV_TABLE_DEBUG_ID_ID, "cp_anchor");
   w.define_resource(kSegRes, nv::segmented_control::kSegmentedOptionsKind,
                     nv::segmented_control::encode_segmented_options_bytes(seg_opts));
   w.set(kSeg, NV_TABLE_SEGMENTED_CONTROL_DESC, NV_TABLE_SEGMENTED_CONTROL_OPTIONS, kSegRes);
@@ -182,6 +222,9 @@ void test_qt_widget_owns_native_pointer_and_top_layer() {
   size_node(w, kPop, 100.0f, 40.0f);
   w.set(kPop, NV_TABLE_OVERLAY_DESC, NV_TABLE_OVERLAY_LAYER, NV_OVERLAY_LAYER_POPOVER);
   w.set(kPop, NV_TABLE_OVERLAY_DESC, NV_TABLE_OVERLAY_OPTIONS, 0u);
+  w.set(kPopCp, NV_TABLE_COLOR_PICKER_DESC, NV_TABLE_COLOR_PICKER_VALUE, h::rgba(16, 185, 129));
+  const uint32_t pop_kids[] = {kPopCp};
+  w.set_children(kPop, pop_kids);
 
   const uint32_t kids[] = {kBox, kCp, kSeg, kSl, kSlDeg, kPop};
   w.set_children(1u, kids);
@@ -194,41 +237,63 @@ void test_qt_widget_owns_native_pointer_and_top_layer() {
   NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
   auto& impl = static_cast<NvQtWidget::Impl&>(host);
 
-  const auto press_at = [&](uint32_t id, uint8_t button = 0u) -> uint32_t {
+  const auto sample_at = [&](NvInteractionEvent kind, uint32_t id, uint8_t button = 0u, uint16_t buttons = 1u,
+                             const QWidget* target = nullptr, bool use_node_widget = true) -> uint32_t {
     const NvLayoutRect r = scene_rect(host, id);
-    return impl.dispatch_raw_pointer(NV_INTERACTION_EVENT_POINTER_DOWN, r.x + r.width * 0.5f, r.y + r.height * 0.5f, 1u,
-                                     NV_POINTER_TYPE_MOUSE, button, button == 0u ? 1u : 2u, nullptr, 0u,
-                                     widget.nativeWidgetForNodeId(id));
+    return impl.dispatch_raw_pointer(kind, r.x + r.width * 0.5f, r.y + r.height * 0.5f, 1u, NV_POINTER_TYPE_MOUSE,
+                                     button, buttons, nullptr, 0u,
+                                     use_node_widget ? widget.nativeWidgetForNodeId(id) : target);
+  };
+  const auto press_at = [&](uint32_t id, uint8_t button = 0u) -> uint32_t {
+    return sample_at(NV_INTERACTION_EVENT_POINTER_DOWN, id, button, button == 0u ? 1u : 2u);
   };
 
-  // Plain box receives primary PointerDown; enabled ColorPicker/SegmentedControl/Slider suppress it.
+  // Plain box receives primary PointerDown; enabled ColorPicker/SegmentedControl/Slider suppress DOWN+MOVE+UP+PRESS.
   size_t mark = app.events.size();
   (void)press_at(kBox, 0u);
   NV_CHECK(count_pointer_down(app.events, mark, kBox) == 1u);
+  (void)sample_at(NV_INTERACTION_EVENT_POINTER_UP, kBox, 0u, 0u);
+
+  // `content_root_` target falls back to `hit_test_painted` cleanly.
+  const NvLayoutRect cp_rect0 = scene_rect(host, kCp);
+  NV_CHECK(impl.owns_native_pointer_at(cp_rect0.x + cp_rect0.width * 0.5f, cp_rect0.y + cp_rect0.height * 0.5f,
+                                       impl.content_root_));
 
   for (uint32_t id : {kCp, kSeg, kSl}) {
     mark = app.events.size();
     NV_CHECK(press_at(id, 0u) == 0u);
-    NV_CHECK(count_pointer_down(app.events, mark, id) == 0u);
+    NV_CHECK(sample_at(NV_INTERACTION_EVENT_POINTER_MOVE, id, 0u, 1u) == 0u);
+    NV_CHECK(sample_at(NV_INTERACTION_EVENT_POINTER_UP, id, 0u, 0u) == 0u);
+    NV_CHECK(!impl.consume_raw_pointer_release());
+    NV_CHECK(count_pointer_event(app.events, mark, id, NV_INTERACTION_EVENT_POINTER_DOWN) == 0u);
+    NV_CHECK(count_pointer_event(app.events, mark, id, NV_INTERACTION_EVENT_POINTER_MOVE) == 0u);
+    NV_CHECK(count_pointer_event(app.events, mark, id, NV_INTERACTION_EVENT_POINTER_UP) == 0u);
+    NV_CHECK(count_pointer_event(app.events, mark, id, NV_INTERACTION_EVENT_PRESS) == 0u);
 
-    // Real QMouseEvent press routed through PressFilter on the native child widget is also suppressed.
+    // Real QMouseEvent press/release routed through PressFilter on the native child widget is also suppressed.
     QWidget* native_w = widget.nativeWidgetForNodeId(id);
     NV_CHECK(native_w != nullptr);
     const QPointF center(native_w->width() * 0.5, native_w->height() * 0.5);
     QMouseEvent press(QEvent::MouseButtonPress, center, native_w->mapToGlobal(center), Qt::LeftButton, Qt::LeftButton,
                       Qt::NoModifier);
     QApplication::sendEvent(native_w, &press);
+    QMouseEvent rel(QEvent::MouseButtonRelease, center, native_w->mapToGlobal(center), Qt::LeftButton, Qt::NoButton,
+                    Qt::NoModifier);
+    QApplication::sendEvent(native_w, &rel);
     NV_CHECK(count_pointer_down(app.events, mark, id) == 0u);
+    NV_CHECK(count_pointer_event(app.events, mark, id, NV_INTERACTION_EVENT_POINTER_UP) == 0u);
   }
 
   // Secondary button and degenerate slider are NOT suppressed.
   mark = app.events.size();
   (void)press_at(kCp, 2u);
   NV_CHECK(count_pointer_down(app.events, mark, kCp) == 1u);
+  (void)sample_at(NV_INTERACTION_EVENT_POINTER_UP, kCp, 2u, 0u);
 
   mark = app.events.size();
   (void)press_at(kSlDeg, 0u);
   NV_CHECK(count_pointer_down(app.events, mark, kSlDeg) == 1u);
+  (void)sample_at(NV_INTERACTION_EVENT_POINTER_UP, kSlDeg, 0u, 0u);
 
   // Disabled control does NOT claim native pointer ownership.
   w.set_bool(kCp, NV_TABLE_COLOR_PICKER_DESC, NV_TABLE_COLOR_PICKER_DISABLED, true);
@@ -247,17 +312,32 @@ void test_qt_widget_owns_native_pointer_and_top_layer() {
   mark = app.events.size();
   (void)press_at(kCp, 0u);
   NV_CHECK(count_pointer_down(app.events, mark, kCp) == 1u);
+  (void)sample_at(NV_INTERACTION_EVENT_POINTER_UP, kCp, 0u, 0u);
   const uint32_t empty_kids[1] = {0u};
   w.set_children(kCp, std::span<const uint32_t>(empty_kids, 0u));
   flush(host);
 
-  // Open non-modal popover: pressing ColorPicker STILL light-dismisses popover while suppressing PointerDown.
+  // Open light-dismiss popover anchored to kCp: pressing inside kPopCp OR on anchor kCp (even with null target_widget) does NOT dismiss.
+  (void)w.set_str(kPop, NV_TABLE_OVERLAY_DESC, NV_TABLE_OVERLAY_ANCHOR_ID, "cp_anchor");
   w.set(kPop, NV_TABLE_OVERLAY_DESC, NV_TABLE_OVERLAY_OPTIONS, NV_OVERLAY_FLAGS_OPEN | NV_OVERLAY_FLAGS_LIGHT_DISMISS);
   flush(host);
   app.events.clear();
-  (void)press_at(kCp, 0u);
+  const NvLayoutRect pop_r = overlay_rect(host, kPop);
+  NV_CHECK(impl.dispatch_raw_pointer(NV_INTERACTION_EVENT_POINTER_DOWN, pop_r.x + 10.0f, pop_r.y + 10.0f, 1u,
+                                     NV_POINTER_TYPE_MOUSE, 0u, 1u, nullptr, 0u, nullptr) == 0u);
+  NV_CHECK(app.close_count(kPop) == 0u);
+  NV_CHECK(count_pointer_down(app.events, 0u, kPopCp) == 0u);
+  (void)impl.dispatch_raw_pointer(NV_INTERACTION_EVENT_POINTER_UP, pop_r.x + 10.0f, pop_r.y + 10.0f, 1u,
+                                  NV_POINTER_TYPE_MOUSE, 0u, 0u, nullptr, 0u, nullptr);
+  NV_CHECK(sample_at(NV_INTERACTION_EVENT_POINTER_DOWN, kCp, 0u, 1u, nullptr, false) == 0u);
+  NV_CHECK(app.close_count(kPop) == 0u);
+  (void)sample_at(NV_INTERACTION_EVENT_POINTER_UP, kCp, 0u, 0u, nullptr, false);
+
+  // Pressing an unrelated outside native control (kSeg) STILL light-dismisses popover while suppressing PointerDown.
+  NV_CHECK(press_at(kSeg, 0u) == 0u);
   NV_CHECK(app.close_count(kPop) == 1u);
-  NV_CHECK(count_pointer_down(app.events, 0u, kCp) == 0u);
+  NV_CHECK(count_pointer_down(app.events, 0u, kSeg) == 0u);
+  (void)sample_at(NV_INTERACTION_EVENT_POINTER_UP, kSeg, 0u, 0u);
 
   // Open modal overlay: pressing ColorPicker returns NV_POINTER_OUTCOME_MODAL_BARRIER.
   w.set(kPop, NV_TABLE_OVERLAY_DESC, NV_TABLE_OVERLAY_LAYER, NV_OVERLAY_LAYER_MODAL);
@@ -272,8 +352,8 @@ void test_qt_widget_live_kitchen_sink_forms_native_controls() {
   const char* path = std::getenv("NV_TEST_KITCHEN_SINK_DYLIB");
   if (path == nullptr || *path == '\0') return;
 
-  NvQtWidget widget(QtHostConfig{.surface_id = 1u, .width = 1280.0f, .height = 2000.0f});
-  widget.resize(1280, 2000);
+  NvQtWidget widget(QtHostConfig{.surface_id = 1u, .width = 1280.0f, .height = 4500.0f});
+  widget.resize(1280, 4500);
   widget.show();
   QtHost& host = widget.host();
   nv::host_modules::register_component_plugins(host);
@@ -342,9 +422,13 @@ void test_qt_widget_live_kitchen_sink_forms_native_controls() {
   const std::string status_before = find_status();
   NV_CHECK(!status_before.empty());
   auto& impl = static_cast<NvQtWidget::Impl&>(host);
-  (void)impl.dispatch_raw_pointer(NV_INTERACTION_EVENT_POINTER_DOWN, cp_rect.x + cp_rect.width * 0.5f,
-                                  cp_rect.y + cp_rect.height * 0.5f, 1u, NV_POINTER_TYPE_MOUSE, 0u, 1u, nullptr, 0u,
-                                  widget.nativeWidgetForNodeId(cp_node_id));
+  const float cx = cp_rect.x + cp_rect.width * 0.5f;
+  const float cy = cp_rect.y + cp_rect.height * 0.5f;
+  NV_CHECK(impl.owns_native_pointer_at(cx, cy, widget.nativeWidgetForNodeId(cp_node_id)));
+  (void)impl.dispatch_raw_pointer(NV_INTERACTION_EVENT_POINTER_DOWN, cx, cy, 1u, NV_POINTER_TYPE_MOUSE, 0u, 1u, nullptr,
+                                  0u, widget.nativeWidgetForNodeId(cp_node_id));
+  (void)impl.dispatch_raw_pointer(NV_INTERACTION_EVENT_POINTER_UP, cx, cy, 1u, NV_POINTER_TYPE_MOUSE, 0u, 0u, nullptr,
+                                  0u, widget.nativeWidgetForNodeId(cp_node_id));
   NV_CHECK(find_status() == status_before);
   spin();
 }

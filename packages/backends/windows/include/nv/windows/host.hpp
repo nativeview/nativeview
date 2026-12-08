@@ -12,6 +12,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 
 #if defined(_WIN32)
 #include <nv/windows/text_measurer.hpp>
@@ -214,6 +215,8 @@ class NvWinHost {
   bool dispatch(const NvEvent& ev);
   /// The app source changed (a new `scene_epoch`): the next sync is a full
   /// pass keeping views whose node still matches.
+  /// Resets transient input/drag/snap state after a source or Frame-0 swap.
+  void reset_input_state() noexcept;
   void source_changed();
   void sync_views();
   void notify_if_changed(uint64_t before);
@@ -244,6 +247,7 @@ class NvWinHost {
   uint32_t pending_snap_node_ = 0u;
   uint32_t drag_snap_node_ = 0u;
   std::vector<uint32_t> drag_snap_candidates_;
+  std::unordered_set<uint32_t> yielded_native_pointers_;
   std::vector<std::string> active_drag_files_;
   std::string active_drag_text_;
   bool syncing_ = false;

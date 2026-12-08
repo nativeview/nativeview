@@ -139,7 +139,10 @@ LRESULT NvWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPAR
     case WM_MOUSELEAVE: return on_mouse(msg, wparam, lparam);
     case WM_PARENTNOTIFY:
       if (LOWORD(wparam) == WM_LBUTTONDOWN && !host_->visual_tree().top_layer().empty()) {
-        (void)host_->press_top_layer(dip(GET_X_LPARAM(lparam)), dip(GET_Y_LPARAM(lparam)));
+        const float px = dip(GET_X_LPARAM(lparam));
+        const float py = dip(GET_Y_LPARAM(lparam));
+        const WinNodeVisual* hit = host_->visual_tree().hit_test(px, py);
+        (void)host_->press_top_layer(px, py, hit != nullptr ? hit->id : 0u);
       }
       break;
     case WM_POINTERDOWN:

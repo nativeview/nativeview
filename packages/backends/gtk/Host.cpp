@@ -252,14 +252,9 @@ void NvGtkHost::resume() noexcept {
 }
 
 void NvGtkHost::cancel_tick_pacing() noexcept {
-  if (tick_timer_id_ != 0u) {
-    g_source_remove(tick_timer_id_);
-    tick_timer_id_ = 0u;
-  }
+  if (tick_timer_id_ != 0u) { g_source_remove(tick_timer_id_); tick_timer_id_ = 0u; }
   if (tick_id_ != 0u && !in_frame_tick_) {
-    if (overlay_wrapper_ != nullptr) {
-      gtk_widget_remove_tick_callback(overlay_wrapper_, tick_id_);
-    }
+    if (overlay_wrapper_ != nullptr) gtk_widget_remove_tick_callback(overlay_wrapper_, tick_id_);
     tick_id_ = 0u;
   }
 }
@@ -356,34 +351,23 @@ bool NvGtkHost::register_native_view_component(std::unique_ptr<GtkNativeViewComp
 
 // --- App state & dev loop ----------------------------------------------------------------------
 
-bool NvGtkHost::save_state(std::string_view path, uint32_t schema_version) {
-  return session_->save_state(path, schema_version);
-}
-
-bool NvGtkHost::restore_state(std::string_view path, uint32_t schema_version) {
-  if (!session_->restore_state_file(path, schema_version)) return false;
-  (void)pump();
-  return true;
-}
-
+bool NvGtkHost::save_state(std::string_view path, uint32_t schema_version) { return session_->save_state(path, schema_version); }
+bool NvGtkHost::restore_state(std::string_view path, uint32_t schema_version) { if (!session_->restore_state_file(path, schema_version)) return false; (void)pump(); return true; }
 bool NvGtkHost::clear_state(std::string_view path) { return session_->clear_state_file(path); }
-
-bool NvGtkHost::save_frame0_file(std::string_view path, uint64_t app_build_id, uint64_t env_hash) {
-  return session_->save_frame0_file(path, app_build_id, env_hash);
-}
+bool NvGtkHost::save_frame0_file(std::string_view path, uint64_t app_build_id, uint64_t env_hash) { return session_->save_frame0_file(path, app_build_id, env_hash); }
 
 bool NvGtkHost::boot_frame0_file(std::string_view path, uint64_t app_build_id, uint64_t env_hash) {
   if (!session_->boot_frame0_file(path, app_build_id, env_hash)) return false;
-  focused_node_id_ = 0u;
-  pending_blur_id_ = 0u;
+  focused_node_id_ = pending_blur_id_ = 0u;
+  yielded_native_pointers_.clear();
   (void)pump();
   return true;
 }
 
 bool NvGtkHost::boot_frame0_bytes(std::span<const uint8_t> envelope, uint64_t app_build_id, uint64_t env_hash) {
   if (!session_->boot_frame0_bytes(envelope, app_build_id, env_hash)) return false;
-  focused_node_id_ = 0u;
-  pending_blur_id_ = 0u;
+  focused_node_id_ = pending_blur_id_ = 0u;
+  yielded_native_pointers_.clear();
   (void)pump();
   return true;
 }
@@ -416,28 +400,37 @@ void NvGtkHost::sync_views() {
   if (syncing_) return;
   syncing_ = true;
   std::vector<NvScrollOffset> published_scrolls;
-  {
-    auto guard = session_->runtime().acquire_scene();
-    if (guard) {
-      scene_ = &*guard;
-      const size_t touched = tree_.sync(guard->reader(), tables_, adapter_);
-      modal_focus_.update(tree_.top_layer(), focused_node_id_);
-      if (const uint32_t n = guard->reader().node_capacity(); touched > 0u || focusable_facts_.size() != n) {
-        focusable_facts_.resize(n);
-        for (uint32_t i = 0u; i < n; ++i) focusable_facts_[i] = guard->reader().facts().focusable_at(i);
-      }
-      if (focused_node_id_ != 0u && tree_.find(focused_node_id_) == nullptr) {
-        const uint32_t fi = host::node_index(focused_node_id_);
-        const NvNodeRow* fr = guard->reader().is_live(fi) ? guard->reader().row(fi) : nullptr;
-        if (fr == nullptr || fr->generation != host::node_generation(focused_node_id_) ||
-            fi >= focusable_facts_.size() || focusable_facts_[fi] == 0u) {
-          pending_blur_id_ = std::exchange(focused_node_id_, 0u);
+  for (int pass = 0; pass < 2; ++pass) {
+    bool had_scene = false;
+    {
+      auto guard = session_->runtime().acquire_scene();
+      if (guard) {
+        had_scene = true;
+        scene_ = &*guard;
+        const size_t touched = tree_.sync(guard->reader(), tables_, adapter_);
+        modal_focus_.update(tree_.top_layer(), focused_node_id_);
+        if (const uint32_t n = guard->reader().node_capacity(); touched > 0u || focusable_facts_.size() != n) {
+          focusable_facts_.resize(n);
+          for (uint32_t i = 0u; i < n; ++i) focusable_facts_[i] = guard->reader().facts().focusable_at(i);
         }
+        if (focused_node_id_ != 0u && tree_.find(focused_node_id_) == nullptr) {
+          const uint32_t fi = host::node_index(focused_node_id_);
+          const NvNodeRow* fr = guard->reader().is_live(fi) ? guard->reader().row(fi) : nullptr;
+          if (fr == nullptr || fr->generation != host::node_generation(focused_node_id_) ||
+              fi >= focusable_facts_.size() || focusable_facts_[fi] == 0u) {
+            pending_blur_id_ = std::exchange(focused_node_id_, 0u);
+          }
+        }
+        const auto offs = guard->reader().scroll_offsets();
+        published_scrolls.assign(offs.begin(), offs.end());
+        scene_ = nullptr;
       }
-      const auto offs = guard->reader().scroll_offsets();
-      published_scrolls.assign(offs.begin(), offs.end());
-      scene_ = nullptr;
     }
+    if (pass == 0 && had_scene && components_.drain_leaf_measure_dirty(leaf_measurers_, session_->runtime()) &&
+        session_->runtime().tick(0.0f) == NV_RUNTIME_OK) {
+      continue;
+    }
+    break;
   }
   update_scroll_extents();
   const auto apply_adj = [](GtkNodeView& v, GtkAdjustment* adj, float target) {
@@ -533,18 +526,11 @@ void NvGtkHost::attach_surface_scale() {
 }
 
 void NvGtkHost::detach_surface_scale() {
-  if (observed_surface_ != nullptr) {
-    if (surface_scale_handler_ != 0u) {
-      g_signal_handler_disconnect(observed_surface_, surface_scale_handler_);
-      surface_scale_handler_ = 0u;
-    }
-    if (surface_layout_handler_ != 0u) {
-      g_signal_handler_disconnect(observed_surface_, surface_layout_handler_);
-      surface_layout_handler_ = 0u;
-    }
-    g_object_unref(observed_surface_);
-    observed_surface_ = nullptr;
-  }
+  if (observed_surface_ == nullptr) return;
+  if (surface_scale_handler_ != 0u) { g_signal_handler_disconnect(observed_surface_, surface_scale_handler_); surface_scale_handler_ = 0u; }
+  if (surface_layout_handler_ != 0u) { g_signal_handler_disconnect(observed_surface_, surface_layout_handler_); surface_layout_handler_ = 0u; }
+  g_object_unref(observed_surface_);
+  observed_surface_ = nullptr;
 }
 
 void NvGtkHost::sync_surface_size_from_widget() {

@@ -211,6 +211,7 @@ void NvQtWidget::Impl::teardown_top_layer() {
   active_scrim_count_ = 0u;
   open_overlays_.clear();
   prev_overlays_.clear();
+  yielded_native_pointers_.clear();
 }
 
 bool NvQtWidget::Impl::owns_native_pointer_at(float x, float y, const QWidget* target_widget) const noexcept {
@@ -227,7 +228,9 @@ bool NvQtWidget::Impl::owns_native_pointer_at(float x, float y, const QWidget* t
     }
     return false;
   };
-  if (target_widget != nullptr && target_widget != owner_) return check_chain(target_widget);
+  if (target_widget != nullptr && target_widget != owner_ && target_widget != content_root_) {
+    return check_chain(target_widget);
+  }
   uint32_t hit_id = 0u;
   auto* self = const_cast<Impl*>(this);
   if (self->session().runtime().hit_test_painted(x, y, &hit_id) == NV_RUNTIME_OK && hit_id != 0u) {
@@ -241,16 +244,35 @@ uint32_t NvQtWidget::Impl::dispatch_raw_pointer(NvInteractionEvent kind, float x
                                                 const NvPointerExt* ext, uint64_t timestamp_us,
                                                 const QWidget* target_widget) {
   if (tearing_down_ || !is_loaded()) return 0u;
-  if (kind == NV_INTERACTION_EVENT_POINTER_DOWN && button == 0u && owns_native_pointer_at(x, y, target_widget)) {
-    raw_pointer_handled_release_ = false;
-    if (!tree_.top_layer().empty()) {
-      const uint32_t hit_node = target_widget != nullptr ? node_id_at_or_above(target_widget) : 0u;
-      const auto alive = alive_token();
-      const host::PressResult r = session().press_top_layer(x, y, hit_node);
-      if (!alive->load(std::memory_order_acquire)) return r.modal_barrier ? NV_POINTER_OUTCOME_MODAL_BARRIER : 0u;
-      if (r.outcome == host::PressOutcome::LightDismiss) (void)sync();
-      if (r.modal_barrier) return NV_POINTER_OUTCOME_MODAL_BARRIER;
+  if (kind == NV_INTERACTION_EVENT_POINTER_DOWN && button == 0u) {
+    yielded_native_pointers_.erase(pointer_id);
+    if (owns_native_pointer_at(x, y, target_widget)) {
+      raw_pointer_handled_release_ = false;
+      if (!tree_.top_layer().empty()) {
+        uint32_t hit_node = (target_widget != nullptr && target_widget != owner_ && target_widget != content_root_)
+                                ? node_id_at_or_above(target_widget)
+                                : 0u;
+        if (hit_node == 0u) (void)session().runtime().hit_test_painted(x, y, &hit_node);
+        const auto alive = alive_token();
+        const host::PressResult r = session().press_top_layer(x, y, hit_node);
+        if (!alive->load(std::memory_order_acquire)) return r.modal_barrier ? NV_POINTER_OUTCOME_MODAL_BARRIER : 0u;
+        if (r.outcome == host::PressOutcome::LightDismiss) (void)sync();
+        if (r.modal_barrier) return NV_POINTER_OUTCOME_MODAL_BARRIER;
+      }
+      yielded_native_pointers_.insert(pointer_id);
+      return 0u;
     }
+  } else if (kind == NV_INTERACTION_EVENT_POINTER_MOVE && yielded_native_pointers_.contains(pointer_id)) {
+    if (pointer_type == NV_POINTER_TYPE_MOUSE && (buttons & 1u) == 0u) {
+      yielded_native_pointers_.erase(pointer_id);
+    } else {
+      raw_pointer_handled_release_ = false;
+      return 0u;
+    }
+  } else if ((kind == NV_INTERACTION_EVENT_POINTER_CANCEL ||
+              (kind == NV_INTERACTION_EVENT_POINTER_UP && button == 0u)) &&
+             yielded_native_pointers_.erase(pointer_id) > 0u) {
+    raw_pointer_handled_release_ = false;
     return 0u;
   }
   const auto alive = alive_token();

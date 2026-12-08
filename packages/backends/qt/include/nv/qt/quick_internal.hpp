@@ -239,6 +239,7 @@ class NvQtQuickItem::Impl final : public QtHost {
   // Input state.
   uint32_t focused_ = 0u;
   std::vector<std::pair<uint32_t, uint8_t>> touches_;  // active (id, pointer_type) contacts (cancelled on ungrab)
+  std::unordered_set<uint32_t> yielded_native_pointers_;
   bool mouse_pressed_ = false;           // a mouse button is down (an ungrab then cancels it)
   std::vector<uint8_t> focusable_facts_;  // live `SceneFact::Focusable` per slot
   QTimer* scroll_settle_timer_ = nullptr;
@@ -259,6 +260,10 @@ class NvQtQuickItem::Impl final : public QtHost {
   void after_sync() override;
   void on_frame0_booted() override;
   void force_resync() noexcept override { tree_.force_resync(); }
+  bool drain_native_leaf_measure_dirty() noexcept override {
+    return runtime_session() != nullptr &&
+           native_components_.drain_leaf_measure_dirty(leaf_measurers(), *runtime_session());
+  }
   [[nodiscard]] QScreen* host_screen() const noexcept override;
 
  private:

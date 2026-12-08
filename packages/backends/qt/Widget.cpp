@@ -90,6 +90,7 @@ void NvQtWidget::Impl::clear_views() {
   native_components_.reset_binding();
   modal_focus_.clear();
   virtual_focused_node_ = 0u;
+  yielded_native_pointers_.clear();
   restack_.clear();
   scroll_dirty_.clear();
   root_synced_ = false;

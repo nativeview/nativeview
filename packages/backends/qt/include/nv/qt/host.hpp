@@ -238,6 +238,8 @@ class QtHost {
   virtual void on_frame0_booted() {}
   /// Forces the derived host's `RetainedTree` to run a full pass after plugin registration.
   virtual void force_resync() noexcept {}
+  /// Drains native plugins whose decoded resource state invalidated cached leaf measurements.
+  [[nodiscard]] virtual bool drain_native_leaf_measure_dirty() noexcept { return false; }
   /// Marks `node_id` for repaint after a `QtPaintComponent` invalidates it during `prepare_batch`.
   virtual void invalidate_node_paint(uint32_t node_id) noexcept { (void)node_id; }
   /// Screen currently displaying this host (nullptr falls back to `QGuiApplication::primaryScreen`).

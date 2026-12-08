@@ -325,6 +325,7 @@ class QtWidgetSegmentedControlComponent final : public QtWidgetNativeViewCompone
   [[nodiscard]] bool measure_leaf(const NvLeafMeasureInput& input, float& out_w, float& out_h) const noexcept override {
     return nv::segmented_control::measure_segmented_control_leaf(input, options_cache_.find(input.node_id), out_w, out_h);
   }
+  [[nodiscard]] bool take_leaf_measure_dirty() noexcept override { return options_cache_.take_layout_dirty(); }
   [[nodiscard]] bool owns_native_pointer(uint32_t node_id, QWidget* const&) const noexcept override {
     const auto it = entries_.find(node_id);
     return it != entries_.end() && it->second && !it->second->has_visual_children &&

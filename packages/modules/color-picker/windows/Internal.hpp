@@ -42,7 +42,8 @@ class WinColorPickerComponent final : public nv::win::WinNativeViewComponent, pu
   [[nodiscard]] bool measure_leaf(const NvLeafMeasureInput& input, float& out_w, float& out_h) const noexcept override {
     return nv::color_picker::measure_color_picker_leaf(input, out_w, out_h);
   }
-  [[nodiscard]] bool owns_native_pointer(uint32_t node_id, const nv::win::WinNativeViewHandle&) const noexcept override {
+  [[nodiscard]] bool owns_native_pointer(uint32_t node_id, const nv::win::WinNativeViewHandle& handle) const noexcept override {
+    if (handle.hwnd == nullptr) return false;
     const auto it = entries_.find(node_id);
     return it != entries_.end() && !it->second.state.defer_to_children() && !it->second.state.effective_disabled();
   }

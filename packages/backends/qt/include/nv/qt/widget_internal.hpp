@@ -266,6 +266,7 @@ class NvQtWidget::Impl final : public QtHost {
   QWidget* content_root_ = nullptr;
   bool raw_pointer_handled_release_ = false;
   uint64_t raw_release_gen_ = 0u;
+  std::unordered_set<uint32_t> yielded_native_pointers_;
   QPointer<NvQtNodeWidget> pressed_node_;
   std::vector<QtNodeView*> open_overlays_;  // mounted overlay roots (last handoff)
   std::vector<QtNodeView*> prev_overlays_;  // scratch: the handoff before
@@ -299,6 +300,10 @@ class NvQtWidget::Impl final : public QtHost {
   void after_sync() override;
   void on_frame0_booted() override;
   void force_resync() noexcept override { tree_.force_resync(); }
+  bool drain_native_leaf_measure_dirty() noexcept override {
+    return runtime_session() != nullptr &&
+           native_components_.drain_leaf_measure_dirty(leaf_measurers(), *runtime_session());
+  }
   [[nodiscard]] QScreen* host_screen() const noexcept override;
 
  private:

@@ -108,6 +108,7 @@ struct PagingBefore {
 uint32_t NvQtQuickItem::Impl::pointer(NvInteractionEvent kind, QPointF pos, uint32_t id, uint8_t type,
                                       uint8_t button, uint16_t buttons, uint64_t timestamp_us) {
   if (kind == NV_INTERACTION_EVENT_POINTER_DOWN && button == 0u) {
+    yielded_native_pointers_.erase(id);
     QuickNodeView* hit = pick(pos);
     for (const QuickNodeView* v = hit; v != nullptr && v != &root_; v = v->parent) {
       if (v->native_item != nullptr && native_components_.owns_native_pointer(v->primary_slot, v->id, v->native_item)) {
@@ -119,10 +120,21 @@ uint32_t NvQtQuickItem::Impl::pointer(NvInteractionEvent kind, QPointF pos, uint
           if (r.outcome == host::PressOutcome::LightDismiss) (void)sync();
           if (r.modal_barrier) return NV_POINTER_OUTCOME_MODAL_BARRIER;
         }
+        yielded_native_pointers_.insert(id);
         return 0u;
       }
       if (v->top_layer) break;
     }
+  } else if (kind == NV_INTERACTION_EVENT_POINTER_MOVE && yielded_native_pointers_.contains(id)) {
+    if (type == NV_POINTER_TYPE_MOUSE && (buttons & 1u) == 0u) {
+      yielded_native_pointers_.erase(id);
+    } else {
+      return 0u;
+    }
+  } else if ((kind == NV_INTERACTION_EVENT_POINTER_CANCEL ||
+              (kind == NV_INTERACTION_EVENT_POINTER_UP && button == 0u)) &&
+             yielded_native_pointers_.erase(id) > 0u) {
+    return 0u;
   }
   std::vector<PagingBefore> paging_before;
   if (kind == NV_INTERACTION_EVENT_POINTER_MOVE && (buttons != 0u || type == NV_POINTER_TYPE_TOUCH) &&

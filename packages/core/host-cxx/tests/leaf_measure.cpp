@@ -206,6 +206,7 @@ struct BinderMockRuntime {
   std::unordered_map<uint64_t, Bound> bound;
   int set_calls = 0;
   int clear_calls = 0;
+  bool fail_set = false;
   bool fail_clear = false;
   bool* destroyed_flag_to_check = nullptr;
   bool saw_owner_alive_during_swap = true;
@@ -318,6 +319,7 @@ NvRuntimeApi make_binder_mock_api() {
       return NV_RUNTIME_OK;
     }
     ++g_binder_mock->set_calls;
+    if (g_binder_mock->fail_set) return NV_RUNTIME_ERROR;
     g_binder_mock->bound[table_key] = {fn, ctx};
     return NV_RUNTIME_OK;
   };
@@ -396,13 +398,68 @@ void test_leaf_measurer_binder_lifecycle() {
   binder.bind_all(sess);
   EXPECT_TRUE(binder.bound_count() == 1u && mock.bound.contains(kKey));
 
-  // 5. Failed clear pins owner rather than freeing it (RV2 UAF fail-safe).
+  // 5. Failed set_leaf_measurer creates zero orphan slot and preserves existing active source.
+  mock.fail_set = true;
+  bool orphan_dead = false;
+  {
+    auto orphan = std::make_shared<FakeComp>(true, 88.0f, 22.0f, &orphan_dead);
+    EXPECT_TRUE(!binder.sync_source(&sess, kKey + 1u, true, nv::host::make_leaf_measurer_source(orphan)));
+  }
+  EXPECT_TRUE(orphan_dead && binder.slot_count() == 1u && binder.bound_count() == 1u);
+  bool bad_replace_dead = false;
+  {
+    auto bad_replace = std::make_shared<FakeComp>(true, 99.0f, 33.0f, &bad_replace_dead);
+    EXPECT_TRUE(!binder.sync_source(&sess, kKey, true, nv::host::make_leaf_measurer_source(bad_replace)));
+  }
+  EXPECT_TRUE(bad_replace_dead && binder.bound_count() == 1u);
+  EXPECT_TRUE(mock.bound[kKey].fn(mock.bound[kKey].ctx, &in, &mw, &mh) == 1u);
+  EXPECT_NEAR(mw, 44.0f);
+  mock.fail_set = false;
+
+  // 6. invalidate_key re-registers the active source with the runtime.
+  const int sets_before_inv = mock.set_calls;
+  EXPECT_TRUE(binder.invalidate_key(sess, kKey));
+  EXPECT_TRUE(mock.set_calls == sets_before_inv + 1);
+  EXPECT_TRUE(!binder.invalidate_key(sess, kKey + 99u));
+
+  // 7. Native-before-paint registration order keeps native active and retains paint fallback.
+  constexpr uint64_t kKey2 = 0x9988'7766ULL;
+  bool n2_dead = false, p2_dead = false;
+  {
+    auto n2 = std::make_shared<FakeComp>(true, 70.0f, 30.0f, &n2_dead);
+    EXPECT_TRUE(binder.sync_source(&sess, kKey2, true, nv::host::make_leaf_measurer_source(n2)));
+    auto p2 = std::make_shared<FakeComp>(true, 55.0f, 20.0f, &p2_dead);
+    EXPECT_TRUE(binder.sync_source(&sess, kKey2, false, nv::host::make_leaf_measurer_source(p2)));
+  }
+  EXPECT_TRUE(!n2_dead && !p2_dead);
+  EXPECT_TRUE(mock.bound[kKey2].fn(mock.bound[kKey2].ctx, &in, &mw, &mh) == 1u);
+  EXPECT_NEAR(mw, 70.0f);
+  {
+    auto non_meas = std::make_shared<FakeComp>(false, 0.0f, 0.0f, nullptr);
+    EXPECT_TRUE(binder.sync_source(&sess, kKey2, true, nv::host::make_leaf_measurer_source(non_meas)));
+  }
+  EXPECT_TRUE(n2_dead && !p2_dead);
+  EXPECT_TRUE(mock.bound[kKey2].fn(mock.bound[kKey2].ctx, &in, &mw, &mh) == 1u);
+  EXPECT_NEAR(mw, 55.0f);
+
+  // 8. Failed clear pins owner rather than freeing it (RV2 UAF fail-safe).
   mock.fail_clear = true;
   binder.clear_from_session(sess, false);
-  EXPECT_TRUE(binder.bound_count() == 0u && !paint_dead);
+  EXPECT_TRUE(binder.bound_count() == 0u && binder.slot_count() == 0u && !paint_dead && !p2_dead);
   // Runtime callback remains safe to invoke because owner was pinned.
   EXPECT_TRUE(mock.bound[kKey].fn(mock.bound[kKey].ctx, &in, &mw, &mh) == 1u);
   EXPECT_NEAR(mw, 44.0f);
+
+  // 9. Clearing against an invalid session defensively pins active owner.
+  mock.fail_clear = false;
+  bool inv_dead = false;
+  {
+    auto inv_comp = std::make_shared<FakeComp>(true, 60.0f, 25.0f, &inv_dead);
+    EXPECT_TRUE(binder.sync_source(&sess, kKey, true, nv::host::make_leaf_measurer_source(inv_comp)));
+  }
+  nv::host::RuntimeSession invalid_sess{};
+  binder.clear_from_session(invalid_sess, false);
+  EXPECT_TRUE(!inv_dead && binder.bound_count() == 0u && binder.slot_count() == 0u);
   g_binder_mock = nullptr;
 }
 

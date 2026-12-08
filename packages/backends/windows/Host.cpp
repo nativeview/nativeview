@@ -69,33 +69,13 @@ NvWinHost::~NvWinHost() {
 // --- App sources -------------------------------------------------------------------------------
 
 void NvWinHost::source_changed() {
-  focused_ = 0u;  // the focus target belongs to the previous source's nodes
-  active_drop_node_ = active_drag_session_ = 0u;
-  pending_snap_node_ = drag_snap_node_ = 0u;
-  drag_snap_candidates_.clear();
-  active_drag_files_.clear();
-  active_drag_text_.clear();
+  reset_input_state();
   (void)pump();
 }
 
-bool NvWinHost::attach_interface(NvGetInterfaceFn get_interface) {
-  if (!session_->attach(get_interface)) return false;
-  source_changed();
-  return true;
-}
-
-bool NvWinHost::load_dylib(std::string_view path, host::ModuleError* out_error, std::string* out_message) {
-  if (!session_->load_module(path, out_error, out_message)) return false;
-  source_changed();
-  return true;
-}
-
-bool NvWinHost::reload_dylib(std::string_view path, host::ModuleError* out_error, std::string* out_message) {
-  if (!session_->reload_module(path, out_error, out_message)) return false;
-  source_changed();
-  return true;
-}
-
+bool NvWinHost::attach_interface(NvGetInterfaceFn get_interface) { if (!session_->attach(get_interface)) return false; source_changed(); return true; }
+bool NvWinHost::load_dylib(std::string_view path, host::ModuleError* out_error, std::string* out_message) { if (!session_->load_module(path, out_error, out_message)) return false; source_changed(); return true; }
+bool NvWinHost::reload_dylib(std::string_view path, host::ModuleError* out_error, std::string* out_message) { if (!session_->reload_module(path, out_error, out_message)) return false; source_changed(); return true; }
 bool NvWinHost::attach_shared_module(NvModuleHandle module, std::string_view surface_key,
                                       std::span<const uint8_t> props_bytes, host::ModuleError* out_error,
                                       std::string* out_message) {
@@ -103,91 +83,44 @@ bool NvWinHost::attach_shared_module(NvModuleHandle module, std::string_view sur
   source_changed();
   return true;
 }
-
-bool NvWinHost::connect_paired(std::string_view uri, std::string_view token, std::string* out_error) {
-  if (!session_->pair(uri, token, out_error)) return false;
-  source_changed();
-  return true;
-}
-
-void NvWinHost::disconnect_paired() {
-  session_->unpair();
-  source_changed();
-}
-
+bool NvWinHost::connect_paired(std::string_view uri, std::string_view token, std::string* out_error) { if (!session_->pair(uri, token, out_error)) return false; source_changed(); return true; }
+void NvWinHost::disconnect_paired() { session_->unpair(); source_changed(); }
 bool NvWinHost::is_paired() const noexcept { return session_->runtime().pair_is_connected(); }
-
-bool NvWinHost::submit_frame(std::span<const uint8_t> nv02) {
-  return host::submit_frame_and_pump(session_->runtime(), nv02, [this] { return pump(); });
-}
+bool NvWinHost::submit_frame(std::span<const uint8_t> nv02) { return host::submit_frame_and_pump(session_->runtime(), nv02, [this] { return pump(); }); }
 
 // --- App state & dev loop ----------------------------------------------------------------------
 
-bool NvWinHost::save_state(std::string_view path, uint32_t schema_version) {
-  return session_->save_state(path, schema_version);
-}
-
-bool NvWinHost::restore_state(std::string_view path, uint32_t schema_version) {
-  if (!session_->restore_state_file(path, schema_version)) return false;
-  (void)pump();
-  return true;
-}
-
+bool NvWinHost::save_state(std::string_view path, uint32_t schema_version) { return session_->save_state(path, schema_version); }
+bool NvWinHost::restore_state(std::string_view path, uint32_t schema_version) { if (!session_->restore_state_file(path, schema_version)) return false; (void)pump(); return true; }
 bool NvWinHost::clear_state(std::string_view path) { return session_->clear_state_file(path); }
+bool NvWinHost::save_frame0_file(std::string_view path, uint64_t app_build_id, uint64_t env_hash) { return session_->save_frame0_file(path, app_build_id, env_hash); }
 
-bool NvWinHost::save_frame0_file(std::string_view path, uint64_t app_build_id, uint64_t env_hash) {
-  return session_->save_frame0_file(path, app_build_id, env_hash);
+void NvWinHost::reset_input_state() noexcept {
+  focused_ = active_drop_node_ = active_drag_session_ = pending_snap_node_ = drag_snap_node_ = 0u;
+  drag_snap_candidates_.clear();
+  yielded_native_pointers_.clear();
+  active_drag_files_.clear();
+  active_drag_text_.clear();
 }
 
 bool NvWinHost::boot_frame0_file(std::string_view path, uint64_t app_build_id, uint64_t env_hash) {
   if (!session_->boot_frame0_file(path, app_build_id, env_hash)) return false;
-  focused_ = 0u;
-  active_drop_node_ = active_drag_session_ = 0u;
-  pending_snap_node_ = drag_snap_node_ = 0u;
-  drag_snap_candidates_.clear();
-  active_drag_files_.clear();
-  active_drag_text_.clear();
+  reset_input_state();
   sync_views();
   return true;
 }
-
 bool NvWinHost::boot_frame0_bytes(std::span<const uint8_t> envelope, uint64_t app_build_id, uint64_t env_hash) {
   if (!session_->boot_frame0_bytes(envelope, app_build_id, env_hash)) return false;
-  focused_ = 0u;
-  active_drop_node_ = active_drag_session_ = 0u;
-  pending_snap_node_ = drag_snap_node_ = 0u;
-  drag_snap_candidates_.clear();
-  active_drag_files_.clear();
-  active_drag_text_.clear();
+  reset_input_state();
   sync_views();
   return true;
 }
-
-bool NvWinHost::apply_props(std::span<const NvMapEntry> props) {
-  const bool ok = session_->set_props(props);
-  sync_views();
-  return ok;
-}
-
-bool NvWinHost::apply_hot_patch(std::span<const uint8_t> patch) {
-  const bool changed = session_->apply_hot_patch(patch);
-  sync_views();
-  return changed;
-}
-
+bool NvWinHost::apply_props(std::span<const NvMapEntry> props) { const bool ok = session_->set_props(props); sync_views(); return ok; }
+bool NvWinHost::apply_hot_patch(std::span<const uint8_t> patch) { const bool changed = session_->apply_hot_patch(patch); sync_views(); return changed; }
 void NvWinHost::set_event_callback(EventCallback callback) { session_->set_event_sink(std::move(callback)); }
-
 void NvWinHost::set_wake_poster(host::HostSession::WakePoster poster) { session_->set_wake_poster(std::move(poster)); }
-
-bool NvWinHost::register_paint_component(std::unique_ptr<WinPaintComponent> component) {
-  return tree_.register_paint_component(std::move(component), &leaf_measurers_,
-                                        session_ ? &session_->runtime() : nullptr);
-}
-
-bool NvWinHost::register_native_view_component(std::unique_ptr<WinNativeViewComponent> component) {
-  return tree_.register_native_view_component(std::move(component), &leaf_measurers_,
-                                              session_ ? &session_->runtime() : nullptr);
-}
+bool NvWinHost::register_paint_component(std::unique_ptr<WinPaintComponent> component) { return tree_.register_paint_component(std::move(component), &leaf_measurers_, session_ ? &session_->runtime() : nullptr); }
+bool NvWinHost::register_native_view_component(std::unique_ptr<WinNativeViewComponent> component) { return tree_.register_native_view_component(std::move(component), &leaf_measurers_, session_ ? &session_->runtime() : nullptr); }
 
 bool NvWinHost::tick_live_paint() {
   const uint64_t before = tree_.revision();
@@ -211,27 +144,36 @@ void NvWinHost::sync_views() {
   syncing_ = true;
   const uint64_t before = tree_.revision();
   bool synced = false;
-  {
-    auto guard = session_->runtime().acquire_scene();
-    if (guard) {
-      (void)tree_.sync(*guard);
-      for (const uint32_t id : tree_.scroll_seq_changed()) {
-        if (pending_snap_node_ == id) pending_snap_node_ = 0u;
-        if (drag_snap_node_ == id) drag_snap_node_ = 0u;
+  for (int pass = 0; pass < 2; ++pass) {
+    bool had_scene = false;
+    {
+      auto guard = session_->runtime().acquire_scene();
+      if (guard) {
+        had_scene = true;
+        (void)tree_.sync(*guard);
+        for (const uint32_t id : tree_.scroll_seq_changed()) {
+          if (pending_snap_node_ == id) pending_snap_node_ = 0u;
+          if (drag_snap_node_ == id) drag_snap_node_ = 0u;
+        }
+        if (pending_snap_node_ != 0u) {
+          const WinNodeVisual* pv = tree_.find(pending_snap_node_);
+          if (pv == nullptr || !pv->scrollable() || !pv->scroll.paging) pending_snap_node_ = 0u;
+        }
+        if (drag_snap_node_ != 0u) {
+          const WinNodeVisual* dv = tree_.find(drag_snap_node_);
+          if (dv == nullptr || !dv->scrollable() || !dv->scroll.paging) drag_snap_node_ = 0u;
+        }
+        if (focused_ != 0u && tree_.find(focused_) == nullptr) focused_ = 0u;
+        modal_focus_.update(tree_.top_layer(), focused_);
+        synced = true;
+        if (on_scene_sync_) on_scene_sync_(*guard);
       }
-      if (pending_snap_node_ != 0u) {
-        const WinNodeVisual* pv = tree_.find(pending_snap_node_);
-        if (pv == nullptr || !pv->scrollable() || !pv->scroll.paging) pending_snap_node_ = 0u;
-      }
-      if (drag_snap_node_ != 0u) {
-        const WinNodeVisual* dv = tree_.find(drag_snap_node_);
-        if (dv == nullptr || !dv->scrollable() || !dv->scroll.paging) drag_snap_node_ = 0u;
-      }
-      if (focused_ != 0u && tree_.find(focused_) == nullptr) focused_ = 0u;
-      modal_focus_.update(tree_.top_layer(), focused_);
-      synced = true;
-      if (on_scene_sync_) on_scene_sync_(*guard);
     }
+    if (pass == 0 && had_scene && tree_.drain_leaf_measure_dirty(leaf_measurers_, session_->runtime()) &&
+        session_->runtime().tick(0.0f) == NV_RUNTIME_OK) {
+      continue;
+    }
+    break;
   }
   syncing_ = false;
   const auto alive = alive_;  // the change callback may destroy this host
@@ -267,17 +209,35 @@ uint32_t NvWinHost::pointer(NvInteractionEvent kind, float x, float y, uint32_t 
                             uint8_t button, uint16_t buttons, const NvPointerExt* ext, uint64_t timestamp_us) {
   if (syncing_) return 0u;
   if (kind == NV_INTERACTION_EVENT_POINTER_DOWN) {
-    uint32_t hit_id = 0u;
-    if (button == 0u && tree_.owns_native_pointer_at(x, y, &hit_id)) {
-      return press_top_layer(x, y, hit_id) ? NV_POINTER_OUTCOME_MODAL_BARRIER : 0u;
-    }
     drag_snap_candidates_.clear();
     drag_snap_node_ = 0u;
+    if (button == 0u) {
+      yielded_native_pointers_.erase(pointer_id);
+      uint32_t hit_id = 0u;
+      if (tree_.owns_native_pointer_at(x, y, &hit_id)) {
+        const auto alive = alive_;
+        const bool blocked = press_top_layer(x, y, hit_id);
+        if (!alive->load(std::memory_order_acquire)) return blocked ? NV_POINTER_OUTCOME_MODAL_BARRIER : 0u;
+        if (blocked) return NV_POINTER_OUTCOME_MODAL_BARRIER;
+        yielded_native_pointers_.insert(pointer_id);
+        return 0u;
+      }
+    }
     for (const WinNodeVisual* v = tree_.hit_test(x, y); v != nullptr; v = tree_.parent_in_layer(v)) {
       if (v->scrollable() && v->scroll.paging && !is_node_disabled(v->id)) {
         drag_snap_candidates_.push_back(v->id);
       }
     }
+  } else if (kind == NV_INTERACTION_EVENT_POINTER_MOVE && yielded_native_pointers_.contains(pointer_id)) {
+    if (pointer_type == NV_POINTER_TYPE_MOUSE && (buttons & 1u) == 0u) {
+      yielded_native_pointers_.erase(pointer_id);
+    } else {
+      return 0u;
+    }
+  } else if ((kind == NV_INTERACTION_EVENT_POINTER_CANCEL ||
+              (kind == NV_INTERACTION_EVENT_POINTER_UP && button == 0u)) &&
+             yielded_native_pointers_.erase(pointer_id) > 0u) {
+    return 0u;
   }
   struct PagingBefore {
     uint32_t id;

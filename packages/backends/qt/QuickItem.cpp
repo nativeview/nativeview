@@ -154,6 +154,7 @@ void NvQtQuickItem::Impl::clear_views() {
   top_layers_dirty_ = true;
   scrollers_.clear();
   focused_ = 0u;
+  yielded_native_pointers_.clear();
   modal_focus_.clear();
   focusable_facts_.clear();
   mark_dirty(root_);
