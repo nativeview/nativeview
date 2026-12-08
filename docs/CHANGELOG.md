@@ -4,6 +4,25 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Layout DPR Pixel-Grid Parity, Web CSS Padding/RTL Fixes, Dart Hybrid Codegen, Pure-Java Module Helpers, & Multi-Platform Showcases (`packages/core/{layout,style,codegen}`, `packages/backends/web`, `packages/modules/{adaptive-paint,assets,inspector,island,layout-yoga,media-fit,native-component,text-input}`)
+
+- **Layout Engine DPR Rounding & Taffy-vs-Yoga Parity (`0d04788c9`, `01d724b9c`, `eddcbd3c68`, `641f93ada`)**:
+  - Fixed `TaffyStoreLayout` (`packages/core/layout/src/taffy_store/{mod.rs,round.rs}`) to round committed rects and in-tree anchor positions to the active `viewport.scale_factor` using shared `sanitize_scale_factor` and `f64` `round_to_pixel_grid` (with `reset()` clearing `last_scale_factor`), matching `YogaLayoutEngine` (`packages/modules/layout-yoga/src/anchor.rs`, `worst_max_delta = 0.00px` at `2x` DPR).
+  - Fixed real RN Yoga `shim.cpp` measure-hook detach dirtying (`YGNodeMarkDirty` before `YGNodeSetMeasureFunc(nullptr)`) and split `packages/modules/layout-yoga/src/sync/` into `sync/{mod.rs,delta.rs}`.
+  - Added standalone Skia desktop Taffy-vs-Yoga parity showcase (`packages/modules/layout-yoga/example/`).
+- **Web CSS Horizontal Padding/RTL Composition & Inspector Hook Soundness (`f5e33d6b5`, `27d3c019b0`, `a764dd4c30`, `f3a893d27`, `9a360f266`, `96a3a96a76`)**:
+  - Canonicalized physical + logical horizontal padding in `packages/core/style/src/layout_ext.rs` across `Ltr`/`Rtl`/`None` directions and `TypedStyle::merge`, and switched `packages/backends/web` to `@property --nv-rtl` (`inherits: true`, boundary-scoped resets) and composed `--nv-pl`/`--nv-pr`/`--nv-pil`/`--nv-pxl`/`--nv-pxr` custom properties with shared `snap_non_neg_px` reused by `packages/modules/text-input/web` (6/6 live headless Chrome tests).
+  - Re-keyed `INSPECTOR_HOOKS` in `packages/modules/inspector/web` by monotonic `u64` `WebBackend::instance_id` + `Weak<()>` liveness token (with `try_with` TLS teardown safety, drop-order invariant, and bounded microtask/macrotask teardown retries + `cancel_owner_microtasks` in `inspector/example`).
+- **Dart Hybrid Codegen & Complete Module Dart Coverage (`8480b0f44`, `9d599b7b4`, `9a360f266`)**:
+  - Replaced raw-text scanning in `packages/core/codegen/src/targets/dart/hybrid/pod_abi.rs` with direct `BTreeSet<String>` POD option tracking so unused `_NvHybridOpt*` structs are never emitted (`445/445` `codegen abi --check`).
+  - Wired and verified the remaining non-control Dart leaves (`adaptive-paint/dart`, `app-scene/dart`, `desktop-menu/dart`, `widgets/dart`; `dart analyze` 0 issues across all 27 non-control Dart leaves).
+- **Pure-Java Module Helpers & Multi-Platform Standalone Showcases (`8f65c8500`..`d98c7151f0`)**:
+  - **Pure-Java Android helpers (`-Xlint:all -Werror`, JUnit 5)**: Added `MediaFitPlacement.java` (`compute`, `computeScaled`, `unclippedDestRect`, `computeScaledDimensions`, `computeMatrixSamplingFlags`, `resolveSamplingMode`, value equality) in `packages/modules/media-fit/android/` and `AdaptivePaintResolver.java` (`FieldSpec`-driven 4-word `packRow`, zero-boxing primitive `resolveChannel`, zero-copy `TableReader` overloads, `bgTone`/`fgTone`) in `packages/modules/adaptive-paint/android/`.
+  - **`native-component` (all 7 locally runnable platforms)**: Added standalone Flutter (`RatingCard`), zero-AndroidX Android Views (Robolectric `@GraphicsMode(NATIVE)` + `assembleDebug`), Qt 6 Widgets, GTK4 (with `g_object_add_weak_pointer` shutdown guard & exit code `77` headless skip), and macOS AppKit showcases alongside Skia desktop and Web.
+  - **`adaptive-paint`, `media-fit`, `assets`, & `island`**: Added standalone Skia desktop + Web/WASM (`adaptive-paint`), macOS SwiftUI (`assets`, `media-fit`, `adaptive-paint`), zero-AndroidX Android Views (`media-fit`, `adaptive-paint`, Robolectric `@GraphicsMode(NATIVE)` + `assembleDebug`), and Web/WASM + SSR (`island`, live headless Chrome ES module + `IslandRegion` trigger verification) showcases.
+
+---
+
 ## Desktop/SwiftUI/Flutter `set_leaf_measurer` + `ownsNativePointer` Parity & `time-picker` + `stepper` Across All 10 Platforms (`packages/modules/{time-picker,stepper}`, `packages/core/host-{cxx,swift,dart}`, `packages/backends/*`, `examples/kitchen-sink`)
 
 - **Cross-Platform `set_leaf_measurer` (ABI v19) & Generic `ownsNativePointer` Parity Across GTK4, Qt 6, Windows, SwiftUI, and Dart/Flutter (`9725a08a8`, `9b95341f35`, `cf4a28c1e`, `07d7e827b6`)**:
