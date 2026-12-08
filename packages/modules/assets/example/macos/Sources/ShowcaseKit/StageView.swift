@@ -16,13 +16,22 @@ public struct StageView: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
 
-            HStack(spacing: 8) {
-                ForEach(AssetPreset.allCases) { preset in
-                    Button(preset.title) {
-                        model.select(preset)
+            let validPresets: [AssetPreset] = [.oceanPng, .amberTileEncoded, .manifestJson]
+            let blockedPresets: [AssetPreset] = [.traversalBlocked, .backslashBlocked, .httpSchemeRejected, .byteCapExceeded]
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    ForEach(validPresets) { preset in
+                        Button(preset.title) { model.select(preset) }
+                            .buttonStyle(.borderedProminent)
+                            .tint(model.selected == preset ? .accentColor : .gray)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(model.selected == preset ? .accentColor : .gray)
+                }
+                HStack(spacing: 8) {
+                    ForEach(blockedPresets) { preset in
+                        Button(preset.title) { model.select(preset) }
+                            .buttonStyle(.borderedProminent)
+                            .tint(model.selected == preset ? .accentColor : .gray)
+                    }
                 }
             }
 

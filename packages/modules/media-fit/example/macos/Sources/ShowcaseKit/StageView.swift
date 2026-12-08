@@ -26,12 +26,28 @@ public struct StageView: View {
             HStack(spacing: 8) {
                 ForEach(NvImageSampling.allCases, id: \.rawValue) { s in
                     Button(ShowcaseModel.samplingLabel(s)) { model.sampling = s }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.borderedProminent)
+                        .tint(model.sampling == s ? .accentColor : .gray)
                 }
                 Spacer()
                 ForEach(SourcePreset.allCases) { src in
                     Button(src.title) { model.source = src }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.borderedProminent)
+                        .tint(model.source == src ? .accentColor : .gray)
+                }
+            }
+
+            HStack(spacing: 8) {
+                ForEach(ContainerPreset.allCases) { boxPreset in
+                    Button(boxPreset.title) { model.container = boxPreset }
+                        .buttonStyle(.borderedProminent)
+                        .tint(model.container == boxPreset ? .accentColor : .gray)
+                }
+                Spacer()
+                ForEach([UInt32(0), UInt32(256), UInt32(128)], id: \.self) { cap in
+                    Button(cap == 0 ? "Cap: Full" : "Cap: \(cap)px") { model.maxEdge = cap }
+                        .buttonStyle(.borderedProminent)
+                        .tint(model.maxEdge == cap ? .accentColor : .gray)
                 }
             }
 

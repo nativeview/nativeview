@@ -1,4 +1,3 @@
-import AppKit
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -18,7 +17,7 @@ private final class BytesSink {
     var data: Data?
 }
 
-public final class BundleBridge: @unchecked Sendable {
+public final class BundleBridge: Sendable {
     public let rootURL: URL
     private let ownsRoot: Bool
 
@@ -48,7 +47,11 @@ public final class BundleBridge: @unchecked Sendable {
             { ctx, ptr, len in
                 guard let ctx else { return }
                 let box = Unmanaged<BytesSink>.fromOpaque(ctx).takeUnretainedValue()
-                box.data = len == 0 ? Data() : Data(bytes: ptr!, count: len)
+                if len == 0 {
+                    box.data = Data()
+                } else if let ptr {
+                    box.data = Data(bytes: ptr, count: len)
+                }
             },
             Unmanaged.passUnretained(sink).toOpaque()
         )
@@ -61,23 +64,33 @@ public final class BundleBridge: @unchecked Sendable {
     public func read(uri: String, maxBytes: UInt64 = UInt64(NV_ASSET_DEFAULT_MAX_BYTES)) -> AssetReadOutcome {
         let sink = BytesSink()
         var observedSize: UInt64 = 0
-        let base = rootURL.path
-        let rc = base.withCString { rootPtr in
-            uri.withCString { uriPtr in
-                nv_assets_apple_read(
-                    rootPtr,
-                    strlen(rootPtr),
-                    uriPtr,
-                    strlen(uriPtr),
-                    maxBytes,
-                    &observedSize,
-                    { ctx, ptr, len in
-                        guard let ctx else { return }
-                        let box = Unmanaged<BytesSink>.fromOpaque(ctx).takeUnretainedValue()
-                        box.data = len == 0 ? Data() : Data(bytes: ptr!, count: len)
-                    },
-                    Unmanaged.passUnretained(sink).toOpaque()
-                )
+        let rootUtf8 = Array(rootURL.path.utf8)
+        let uriUtf8 = Array(uri.utf8)
+        let rc = rootUtf8.withUnsafeBufferPointer { rootBuf in
+            uriUtf8.withUnsafeBufferPointer { uriBuf in
+                let rootPtr = rootBuf.baseAddress?.withMemoryRebound(to: CChar.self, capacity: rootBuf.count) { $0 }
+                let uriPtr = uriBuf.baseAddress?.withMemoryRebound(to: CChar.self, capacity: uriBuf.count) { $0 }
+                let empty: CChar = 0
+                return withUnsafePointer(to: empty) { emptyPtr in
+                    nv_assets_apple_read(
+                        rootPtr ?? emptyPtr,
+                        rootBuf.count,
+                        uriPtr ?? emptyPtr,
+                        uriBuf.count,
+                        maxBytes,
+                        &observedSize,
+                        { ctx, ptr, len in
+                            guard let ctx else { return }
+                            let box = Unmanaged<BytesSink>.fromOpaque(ctx).takeUnretainedValue()
+                            if len == 0 {
+                                box.data = Data()
+                            } else if let ptr {
+                                box.data = Data(bytes: ptr, count: len)
+                            }
+                        },
+                        Unmanaged.passUnretained(sink).toOpaque()
+                    )
+                }
             }
         }
         let raw = UInt32(bitPattern: rc)

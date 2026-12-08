@@ -33,3 +33,11 @@ cargo test --manifest-path packages/modules/assets/example/Cargo.toml \
 WASM=$(ls -t packages/modules/assets/example/target/wasm32-unknown-unknown/debug/deps/wasm_browser-*.wasm | head -n 1)
 node scripts/wasm-browser-test-runner.mjs "$WASM"
 ```
+
+## Run Standalone macOS SwiftUI Showcase
+
+```bash
+cd packages/modules/assets/example/macos
+swift test
+swift run AssetsShowcaseApp
+```

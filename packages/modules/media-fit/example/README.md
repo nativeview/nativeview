@@ -37,3 +37,11 @@ CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node $(pwd)/scripts/wasm-browser-tes
   cargo test --manifest-path packages/modules/media-fit/example/Cargo.toml \
   --target wasm32-unknown-unknown --features web --test wasm_browser
 ```
+
+### Standalone macOS SwiftUI Showcase
+
+```bash
+cd packages/modules/media-fit/example/macos
+swift test
+swift run MediaFitShowcaseApp
+```

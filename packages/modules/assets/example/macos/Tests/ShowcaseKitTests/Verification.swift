@@ -67,6 +67,11 @@ final class AssetsShowcaseTests: XCTestCase {
         let res = bridge.read(uri: "asset://escape.txt")
         XCTAssertEqual(res.statusRaw, NV_ASSET_PATH_TRAVERSAL.rawValue)
         XCTAssertNil(res.bytes)
+
+        // Embedded NUL byte must reach C-ABI intact (not truncated by strlen) and be rejected.
+        let nulRes = bridge.read(uri: "asset://ocean.png\u{0}ignored")
+        XCTAssertFalse(nulRes.isOk)
+        XCTAssertNil(nulRes.bytes)
     }
 
     @MainActor
