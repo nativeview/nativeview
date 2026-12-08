@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 namespace nv::date_text_gtk {
@@ -40,7 +41,11 @@ class FontCache {
 
 bool render_date_text_impl(cairo_t* cr, double width, double height, const date_text::DateTextEntry& entry,
                            int64_t now_epoch_s, FontCache* cache) noexcept {
-  if (cr == nullptr || !std::isfinite(width) || !std::isfinite(height) || width <= 0.0 || height <= 0.0) return false;
+  constexpr double kMaxFloat = static_cast<double>(std::numeric_limits<float>::max());
+  if (cr == nullptr || !std::isfinite(width) || !std::isfinite(height) || width <= 0.0 || height <= 0.0 ||
+      width > kMaxFloat || height > kMaxFloat) {
+    return false;
+  }
   char buf[64]{};
   const std::string_view text = date_text::resolve_view(entry.start_epoch_s, entry.target_epoch_s, entry.mode,
                                                         entry.fallback, now_epoch_s, buf);
@@ -106,8 +111,13 @@ class GtkDateTextPaintComponent final : public nv::gtk::GtkPaintComponent {
   }
 
   bool paint(nv::gtk::GtkPaintContext& ctx, uint32_t node_id, const NvLayoutRect& content_rect) override {
+    if (ctx.cr == nullptr || !std::isfinite(content_rect.x) || !std::isfinite(content_rect.y) ||
+        !std::isfinite(content_rect.width) || !std::isfinite(content_rect.height) || content_rect.width <= 0.0f ||
+        content_rect.height <= 0.0f) {
+      return false;
+    }
     const date_text::DateTextEntry* e = state_.find(node_id);
-    if (e == nullptr || ctx.cr == nullptr) return false;
+    if (e == nullptr) return false;
     const bool offset = content_rect.x != 0.0f || content_rect.y != 0.0f;
     if (offset) {
       cairo_save(ctx.cr);

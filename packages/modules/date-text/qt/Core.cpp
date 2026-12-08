@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 namespace nv::date_text_qt {
@@ -35,7 +36,12 @@ class QFontCache {
 
 bool paint_date_text_impl(QPainter& p, const QRectF& bounds, const date_text::DateTextEntry& entry,
                           int64_t now_epoch_s, QFontCache* fonts) {
-  if (!std::isfinite(bounds.x()) || !std::isfinite(bounds.y()) || bounds.width() <= 0.0 || bounds.height() <= 0.0) {
+  constexpr double kMaxFloat = static_cast<double>(std::numeric_limits<float>::max());
+  if (!std::isfinite(bounds.x()) || !std::isfinite(bounds.y()) || !std::isfinite(bounds.width()) ||
+      !std::isfinite(bounds.height()) || bounds.width() <= 0.0 || bounds.height() <= 0.0 ||
+      std::abs(bounds.x()) > kMaxFloat || std::abs(bounds.y()) > kMaxFloat || bounds.width() > kMaxFloat ||
+      bounds.height() > kMaxFloat || !std::isfinite(bounds.right()) || !std::isfinite(bounds.bottom()) ||
+      std::abs(bounds.right()) > kMaxFloat || std::abs(bounds.bottom()) > kMaxFloat) {
     return false;
   }
   char buf[64]{};
