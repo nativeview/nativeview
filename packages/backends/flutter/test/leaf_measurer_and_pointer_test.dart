@@ -1,11 +1,13 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_flutter_test_support/nativeview_flutter_test_support.dart';
 
 final Key64 _kNativePtrTable = Key64.of('nv.test.native_ptr');
+final Key64 _kFocusOverlayTable = Key64.of('nv.test.focus_overlay');
 
 final class _TestNativePtrSnapshot extends NvOverlayNodeSnapshot {
   const _TestNativePtrSnapshot({
@@ -25,17 +27,19 @@ final class _TestNativePtrSnapshot extends NvOverlayNodeSnapshot {
       other.nodeId == nodeId &&
       other.rect == rect &&
       other.disabled == disabled &&
-      other.visible == visible;
+      other.visible == visible &&
+      other.transform == transform;
 
   @override
-  int get hashCode => Object.hash(nodeId, rect, disabled, visible);
+  int get hashCode => Object.hash(nodeId, rect, disabled, visible, transform);
 }
 
 final class _TestNativePtrOverlay extends NvTableOverlay<_TestNativePtrSnapshot> {
-  const _TestNativePtrOverlay({this.ownPointer = true, this.passThroughWidget = false});
+  const _TestNativePtrOverlay({this.ownPointer = true, this.passThroughWidget = false, this.forcedTransform});
 
   final bool ownPointer;
   final bool passThroughWidget;
+  final NvAffine2D? forcedTransform;
 
   @override
   Key64 get tableKey => _kNativePtrTable;
@@ -45,18 +49,43 @@ final class _TestNativePtrOverlay extends NvTableOverlay<_TestNativePtrSnapshot>
 
   @override
   _TestNativePtrSnapshot? capture(
-    NvSceneTree tree,
-    TableReader table,
-    int row,
-    int index,
-    Rect visualRect,
-    NvTextStyle textStyle, {
-    required bool visible,
-    required bool disabled,
-    required int zOrder,
-    Rect? clipRect,
-    NvAffine2D? transform,
-    NvSceneResources? resources,
+    NvSceneTree tree, TableReader table, int row, int index, Rect visualRect, NvTextStyle textStyle, {
+    required bool visible, required bool disabled, required int zOrder,
+    Rect? clipRect, NvAffine2D? transform, NvSceneResources? resources,
+  }) =>
+      _TestNativePtrSnapshot(
+        nodeId: tree.s.nodeId(index),
+        rect: visualRect,
+        textStyle: textStyle,
+        visible: visible,
+        disabled: disabled,
+        zOrder: zOrder,
+        clipRect: clipRect,
+        transform: forcedTransform ?? transform,
+      );
+
+  @override
+  Widget buildOverlay(BuildContext context, NvCanvasController controller, _TestNativePtrSnapshot snapshot) {
+    return passThroughWidget
+        ? const IgnorePointer(child: SizedBox.expand())
+        : const SizedBox.expand(child: ColoredBox(color: Color(0x220000FF)));
+  }
+}
+
+final class _TestFocusOverlay extends NvTableOverlay<_TestNativePtrSnapshot> {
+  const _TestFocusOverlay(this.focusNode);
+  final FocusNode focusNode;
+
+  @override
+  Key64 get tableKey => _kFocusOverlayTable;
+  @override
+  bool get ownsKeyboardFocus => true;
+
+  @override
+  _TestNativePtrSnapshot? capture(
+    NvSceneTree tree, TableReader table, int row, int index, Rect visualRect, NvTextStyle textStyle, {
+    required bool visible, required bool disabled, required int zOrder,
+    Rect? clipRect, NvAffine2D? transform, NvSceneResources? resources,
   }) =>
       _TestNativePtrSnapshot(
         nodeId: tree.s.nodeId(index),
@@ -70,25 +99,27 @@ final class _TestNativePtrOverlay extends NvTableOverlay<_TestNativePtrSnapshot>
       );
 
   @override
-  Widget buildOverlay(BuildContext context, NvCanvasController controller, _TestNativePtrSnapshot snapshot) {
-    // When `passThroughWidget` is true, clicks fall through to `RenderNvCanvas` directly so we
-    // test `RenderNvCanvas._shouldYieldNativePointer`; when false, the widget itself absorbs taps
-    // so we test the mounted-widget light-dismiss path.
-    return passThroughWidget
-        ? const IgnorePointer(child: SizedBox.expand())
-        : const SizedBox.expand(child: ColoredBox(color: Color(0x220000FF)));
-  }
+  Widget buildOverlay(BuildContext context, NvCanvasController controller, _TestNativePtrSnapshot snapshot) =>
+      GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {},
+        child: Focus(focusNode: focusNode, child: const SizedBox.expand()),
+      );
 }
 
 final class _FakePointerController extends ChangeNotifier implements NvCanvasController {
-  _FakePointerController(this._scene, {required this.hitResolver});
+  _FakePointerController(this._scene, {required this.hitResolver, this.onTraverseFocus});
 
-  SceneReader _scene;
+  final SceneReader _scene;
   final int Function(Offset point) hitResolver;
+  final bool Function({required bool reverse, required int flags})? onTraverseFocus;
+  final List<Offset> hitQueries = <Offset>[];
   final List<RuntimeEvent> dispatched = <RuntimeEvent>[];
   final List<RuntimeEvent> rawPointers = <RuntimeEvent>[];
   final ValueNotifier<int> _close = ValueNotifier<int>(0);
   final ValueNotifier<int> _focused = ValueNotifier<int>(0);
+
+  void setFocused(int id) => _focused.value = id;
 
   @override
   bool get isDisposed => false;
@@ -111,7 +142,10 @@ final class _FakePointerController extends ChangeNotifier implements NvCanvasCon
   @override
   T withTree<T>(T Function(NvSceneTree tree) read) => read(NvSceneTree(_scene));
   @override
-  int? pressHit(Offset point) => hitResolver(point);
+  int? pressHit(Offset point) {
+    hitQueries.add(point);
+    return hitResolver(point);
+  }
   @override
   void dispatch(List<RuntimeEvent> events) => dispatched.addAll(events);
   @override
@@ -119,7 +153,9 @@ final class _FakePointerController extends ChangeNotifier implements NvCanvasCon
     rawPointers.add(sample);
     return 0;
   }
-
+  @override
+  bool traverseFocus({bool reverse = false, int flags = 0}) =>
+      onTraverseFocus?.call(reverse: reverse, flags: flags) ?? false;
   @override
   void setViewport(Size size, double dpr) {}
   @override
@@ -127,7 +163,7 @@ final class _FakePointerController extends ChangeNotifier implements NvCanvasCon
   @override
   void setReducedMotion(bool reduced) {}
   @override
-  void focusOnPress(int hit) {}
+  void focusOnPress(int hit) => _focused.value = hit;
   @override
   int? scrollableAt(Offset point) => null;
   @override
@@ -136,13 +172,25 @@ final class _FakePointerController extends ChangeNotifier implements NvCanvasCon
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-SceneReader _buildScene({bool withPopover = false, bool withModal = false, bool controlDisabled = false}) {
+SceneReader _buildScene({
+  bool withPopover = false,
+  bool withModal = false,
+  bool setTopmostModal = true,
+  bool controlDisabled = false,
+  bool withFocusOverlay = false,
+}) {
   final tableShape = TableShape(_kNativePtrTable, 1, true, const <int>[0]);
+  final focusShape = TableShape(_kFocusOverlayTable, 1, true, const <int>[0]);
   final b = SceneBuilder();
   final root = b.node(const Rect.fromLTWH(0, 0, 400, 200));
   final ctrl = b.node(const Rect.fromLTWH(20, 20, 120, 36), parent: root);
   b.attach(tableShape, ctrl);
   if (controlDisabled) b.bits(interactionShape, ctrl, InteractionTable.disabled, 1);
+
+  if (withFocusOverlay) {
+    final input = b.node(const Rect.fromLTWH(20, 20, 120, 36), parent: root);
+    b.attach(focusShape, input);
+  }
 
   if (withPopover || withModal) {
     final overlayNode = b.node(const Rect.fromLTWH(200, 20, 140, 80), parent: root);
@@ -155,13 +203,34 @@ SceneReader _buildScene({bool withPopover = false, bool withModal = false, bool 
       flags: flags,
       layer: withModal ? nvOverlayLayerModal : nvOverlayLayerPopover,
     );
-    if (withModal) b.topmostModal = overlayNode;
+    if (withModal && setTopmostModal) b.topmostModal = overlayNode;
   }
   return b.build();
 }
 
+List<RuntimeEvent> _closeEvents(List<RuntimeEvent> events, int targetId) => events
+    .where((e) => e.nodeId == targetId && e.name == 'close' && (e.flags & nvEventFlagNoBubble) != 0)
+    .toList();
+
+final class _DirectCanvasWidget extends LeafRenderObjectWidget {
+  const _DirectCanvasWidget({required this.controller, this.nativePointerOverlayNodes});
+  final NvCanvasController controller;
+  final Set<int>? nativePointerOverlayNodes;
+
+  @override
+  RenderNvCanvas createRenderObject(BuildContext context) =>
+      RenderNvCanvas(controller: controller, nativePointerOverlayNodes: nativePointerOverlayNodes);
+
+  @override
+  void updateRenderObject(BuildContext context, RenderNvCanvas renderObject) {
+    renderObject
+      ..controller = controller
+      ..nativePointerOverlayNodes = nativePointerOverlayNodes;
+  }
+}
+
 void main() {
-  testWidgets('ownsNativePointer suppresses fallback pointerRaw DOWN on enabled control', (tester) async {
+  testWidgets('ownsNativePointer suppresses fallback pointerRaw DOWN on enabled control but not when disabled', (tester) async {
     final scene = _buildScene();
     final ctrlId = scene.nodeId(2);
     final c = _FakePointerController(scene, hitResolver: (p) => p.dx < 150 ? ctrlId : 0);
@@ -169,8 +238,7 @@ void main() {
     await tester.pumpWidget(Directionality(
       textDirection: TextDirection.ltr,
       child: SizedBox(
-        width: 400,
-        height: 200,
+        width: 400, height: 200,
         child: NvCanvasView(
           controller: c,
           overlays: const <NvTableOverlay<NvOverlayNodeSnapshot>>[
@@ -180,18 +248,36 @@ void main() {
       ),
     ));
 
-    // Tap directly over the ownsNativePointer control: raw pointerDown MUST be suppressed.
     await tester.tapAt(const Offset(60, 38));
     await tester.pump();
     expect(c.rawPointers.where((e) => e.event == NvInteractionEvent.pointerDown.code), isEmpty);
 
-    // Tap empty canvas outside control: raw pointerDown MUST flow normally.
     await tester.tapAt(const Offset(260, 140));
     await tester.pump();
     expect(c.rawPointers.where((e) => e.event == NvInteractionEvent.pointerDown.code), isNotEmpty);
+
+    // Disabled control must NOT own native pointer -> raw pointerDown reaches canvas.
+    final disabledScene = _buildScene(controlDisabled: true);
+    final disabledCtrlId = disabledScene.nodeId(2);
+    final cDisabled = _FakePointerController(disabledScene, hitResolver: (p) => p.dx < 150 ? disabledCtrlId : 0);
+    await tester.pumpWidget(Directionality(
+      textDirection: TextDirection.ltr,
+      child: SizedBox(
+        width: 400, height: 200,
+        child: NvCanvasView(
+          controller: cDisabled,
+          overlays: const <NvTableOverlay<NvOverlayNodeSnapshot>>[
+            _TestNativePtrOverlay(ownPointer: true, passThroughWidget: true),
+          ],
+        ),
+      ),
+    ));
+    await tester.tapAt(const Offset(60, 38));
+    await tester.pump();
+    expect(cDisabled.rawPointers.where((e) => e.event == NvInteractionEvent.pointerDown.code), isNotEmpty);
   });
 
-  testWidgets('ownsNativePointer yields raw pointerDown while still light-dismissing non-modal popover', (tester) async {
+  testWidgets('pass-through ownsNativePointer yields raw pointerDown and dispatches strictly ONE light-dismiss close', (tester) async {
     final scene = _buildScene(withPopover: true);
     final ctrlId = scene.nodeId(2);
     final popId = scene.nodeId(3);
@@ -200,8 +286,7 @@ void main() {
     await tester.pumpWidget(Directionality(
       textDirection: TextDirection.ltr,
       child: SizedBox(
-        width: 400,
-        height: 200,
+        width: 400, height: 200,
         child: NvCanvasView(
           controller: c,
           overlays: const <NvTableOverlay<NvOverlayNodeSnapshot>>[
@@ -211,72 +296,191 @@ void main() {
       ),
     ));
 
+    // Secondary button must NOT light-dismiss.
+    await tester.tapAt(const Offset(60, 38), buttons: kSecondaryMouseButton);
+    await tester.pump();
+    expect(_closeEvents(c.dispatched, popId), isEmpty);
+
+    // Primary button must yield raw pointerDown and dispatch strictly ONE close event (zero duplicates).
+    c.rawPointers.clear();
     await tester.tapAt(const Offset(60, 38));
     await tester.pump();
-
     expect(c.rawPointers.where((e) => e.event == NvInteractionEvent.pointerDown.code), isEmpty);
-    expect(
-      c.dispatched.any((e) => e.nodeId == popId && e.name == 'close' && (e.flags & nvEventFlagNoBubble) != 0),
-      isTrue,
-      reason: 'non-modal light-dismiss popover must still receive close on outside tap over native pointer control',
-    );
+    expect(_closeEvents(c.dispatched, popId).length, 1);
   });
 
-  testWidgets('mounted ownsNativePointer widget light-dismisses non-modal popover when widget absorbs tap', (tester) async {
-    final scene = _buildScene(withPopover: true);
+  testWidgets('opaque overlays (both ownsNativePointer and non-ownsNativePointer) light-dismiss popover strictly once', (tester) async {
+    for (final ownPointer in <bool>[true, false]) {
+      final scene = _buildScene(withPopover: true);
+      final ctrlId = scene.nodeId(2);
+      final popId = scene.nodeId(3);
+      final c = _FakePointerController(scene, hitResolver: (p) => p.dx < 150 ? ctrlId : 0);
+
+      await tester.pumpWidget(Directionality(
+        textDirection: TextDirection.ltr,
+        child: SizedBox(
+          width: 400, height: 200,
+          child: NvCanvasView(
+            controller: c,
+            overlays: <NvTableOverlay<NvOverlayNodeSnapshot>>[
+              _TestNativePtrOverlay(ownPointer: ownPointer, passThroughWidget: false),
+            ],
+          ),
+        ),
+      ));
+
+      await tester.tapAt(const Offset(60, 38));
+      await tester.pump();
+      expect(_closeEvents(c.dispatched, popId).length, 1,
+          reason: 'opaque overlay (ownPointer=$ownPointer) must dispatch strictly 1 light-dismiss close');
+    }
+  });
+
+  testWidgets('modal barrier blocks ownsNativePointer yield via OverlaySlab.pressOutcome', (tester) async {
+    final scene = _buildScene(withModal: true, setTopmostModal: true);
     final ctrlId = scene.nodeId(2);
-    final popId = scene.nodeId(3);
     final c = _FakePointerController(scene, hitResolver: (p) => p.dx < 150 ? ctrlId : 0);
 
+    // Mount RenderNvCanvas directly with ctrlId in nativePointerOverlayNodes while a modal is open
+    // so _shouldYieldNativePointer directly exercises the OverlayPressKind.blockedByModal branch.
     await tester.pumpWidget(Directionality(
       textDirection: TextDirection.ltr,
       child: SizedBox(
-        width: 400,
-        height: 200,
-        child: NvCanvasView(
-          controller: c,
-          overlays: const <NvTableOverlay<NvOverlayNodeSnapshot>>[
-            _TestNativePtrOverlay(ownPointer: true, passThroughWidget: false),
-          ],
-        ),
+        width: 400, height: 200,
+        child: _DirectCanvasWidget(controller: c, nativePointerOverlayNodes: <int>{ctrlId}),
       ),
     ));
 
     await tester.tapAt(const Offset(60, 38));
     await tester.pump();
-
-    expect(c.rawPointers.where((e) => e.event == NvInteractionEvent.pointerDown.code), isEmpty);
-    expect(
-      c.dispatched.any((e) => e.nodeId == popId && e.name == 'close' && (e.flags & nvEventFlagNoBubble) != 0),
-      isTrue,
-    );
-  });
-
-  testWidgets('modal barrier is preserved when tapping outside modal over background ownsNativePointer control', (tester) async {
-    final scene = _buildScene(withModal: true);
-    final ctrlId = scene.nodeId(2);
-    final c = _FakePointerController(scene, hitResolver: (p) => p.dx < 150 ? ctrlId : 0);
-
-    await tester.pumpWidget(Directionality(
-      textDirection: TextDirection.ltr,
-      child: SizedBox(
-        width: 400,
-        height: 200,
-        child: NvCanvasView(
-          controller: c,
-          overlays: const <NvTableOverlay<NvOverlayNodeSnapshot>>[
-            _TestNativePtrOverlay(ownPointer: true, passThroughWidget: true),
-          ],
-        ),
-      ),
-    ));
-
-    await tester.tapAt(const Offset(60, 38));
-    await tester.pump();
-
-    // Modal is open: background overlay is NOT mounted (`nativePointerNodeIds` empty) and core
-    // receives the pointerDown so the modal barrier swallows it cleanly without dispatching close.
-    expect(c.rawPointers.where((e) => e.event == NvInteractionEvent.pointerDown.code), isNotEmpty);
+    expect(c.rawPointers.where((e) => e.event == NvInteractionEvent.pointerDown.code), isNotEmpty,
+        reason: 'modal barrier must stop ownsNativePointer yield so core handles modal press');
     expect(c.dispatched.where((e) => e.name == 'close'), isEmpty);
+  });
+
+  testWidgets('transformed overlay Listener converts pointer via surface globalToLocal', (tester) async {
+    final scene = _buildScene(withPopover: true);
+    final ctrlId = scene.nodeId(2);
+    final popId = scene.nodeId(3);
+    // Translated by +100 X so overlay renders at x=[120..240]; hitResolver only accepts x >= 120.
+    final c = _FakePointerController(scene, hitResolver: (p) => (p.dx >= 120 && p.dx <= 240) ? ctrlId : 0);
+
+    await tester.pumpWidget(Directionality(
+      textDirection: TextDirection.ltr,
+      child: Align(
+        alignment: Alignment.topLeft,
+        child: SizedBox(
+          width: 400, height: 200,
+          child: NvCanvasView(
+            controller: c,
+            overlays: const <NvTableOverlay<NvOverlayNodeSnapshot>>[
+              _TestNativePtrOverlay(
+                ownPointer: true,
+                passThroughWidget: false,
+                forcedTransform: (a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx: 100.0, ty: 0.0),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ));
+
+    await tester.tapAt(const Offset(160, 38));
+    await tester.pump();
+    expect(c.hitQueries.any((p) => (p.dx - 160).abs() < 1.0 && (p.dy - 38).abs() < 1.0), isTrue);
+    expect(_closeEvents(c.dispatched, popId).length, 1);
+  });
+
+  testWidgets('Tab exit past last focus-owning overlay (target == 0) advances focus outside NvCanvasView', (tester) async {
+    final scene = _buildScene(withFocusOverlay: true);
+    final focusNodeId = scene.nodeId(3);
+    final overlayFocus = FocusNode(debugLabel: 'overlayInput');
+    final outsideFocus = FocusNode(debugLabel: 'outsideSibling');
+    addTearDown(() {
+      overlayFocus.dispose();
+      outsideFocus.dispose();
+    });
+
+    late final _FakePointerController c;
+    c = _FakePointerController(
+      scene,
+      hitResolver: (_) => focusNodeId,
+      onTraverseFocus: ({required reverse, required flags}) {
+        // Simulate NO_WRAP exiting past the last focusable node: runtime clears focusedNodeId to 0.
+        c.setFocused(0);
+        return false;
+      },
+    );
+    c.setFocused(focusNodeId);
+
+    await tester.pumpWidget(Directionality(
+      textDirection: TextDirection.ltr,
+      child: Shortcuts(
+        shortcuts: const <ShortcutActivator, Intent>{
+          SingleActivator(LogicalKeyboardKey.tab): NextFocusIntent(),
+        },
+        child: Actions(
+          actions: <Type, Action<Intent>>{NextFocusIntent: NextFocusAction()},
+          child: FocusTraversalGroup(
+            child: Column(
+              children: <Widget>[
+                SizedBox(
+                  width: 400, height: 200,
+                  child: NvCanvasView(
+                    controller: c,
+                    overlays: <NvTableOverlay<NvOverlayNodeSnapshot>>[_TestFocusOverlay(overlayFocus)],
+                  ),
+                ),
+                Focus(focusNode: outsideFocus, child: const SizedBox(width: 40, height: 20)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ));
+
+    overlayFocus.requestFocus();
+    await tester.pump();
+    expect(overlayFocus.hasPrimaryFocus, isTrue);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    expect(c.focusedNodeId, 0);
+    expect(outsideFocus.hasPrimaryFocus, isTrue,
+        reason: 'Tab exit at target == 0 must advance focus to the sibling outside NvCanvasView');
+  });
+
+  testWidgets('pass-through overlay over underlying focus-owning overlay never steals its primary focus', (tester) async {
+    final scene = _buildScene(withFocusOverlay: true);
+    final inputId = scene.nodeId(3);
+    final inputFocus = FocusNode(debugLabel: 'underlyingInput');
+    addTearDown(inputFocus.dispose);
+
+    // pressHit returns underlying inputId (not ctrlId), matching a pointerEventsNone overlay over TextInput.
+    final c = _FakePointerController(scene, hitResolver: (_) => inputId);
+    c.setFocused(inputId);
+
+    await tester.pumpWidget(Directionality(
+      textDirection: TextDirection.ltr,
+      child: SizedBox(
+        width: 400, height: 200,
+        child: NvCanvasView(
+          controller: c,
+          overlays: <NvTableOverlay<NvOverlayNodeSnapshot>>[
+            _TestFocusOverlay(inputFocus),
+            const _TestNativePtrOverlay(ownPointer: false, passThroughWidget: true),
+          ],
+        ),
+      ),
+    ));
+
+    inputFocus.requestFocus();
+    await tester.pump();
+    expect(inputFocus.hasPrimaryFocus, isTrue);
+
+    await tester.tapAt(const Offset(60, 38));
+    await tester.pump();
+    expect(inputFocus.hasPrimaryFocus, isTrue,
+        reason: 'non-hit pass-through overlay must not steal primary focus from underlying TextInput');
   });
 }

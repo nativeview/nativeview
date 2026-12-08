@@ -7,6 +7,10 @@ public struct NvProgressModel: Hashable, Sendable {
     public static let minRepresentableEpochS: Int64 = -62_135_596_800
     /// Latest Unix epoch second safely representable in ICU/Foundation `Date` (`9999-12-31T23:59:59Z`).
     public static let maxRepresentableEpochS: Int64 = 253_402_300_799
+    /// Default standalone linear progress bar width in logical points (from `PROGRESS_POLICY`).
+    public static let defaultWidthPx: Double = Double(NvProgressPolicy.progressDefaultWidthPx)
+    /// Default standalone linear progress bar height in logical points (from `PROGRESS_POLICY`).
+    public static let defaultHeightPx: Double = Double(NvProgressPolicy.progressDefaultHeightPx)
 
     public let value: Float
     public let total: Float

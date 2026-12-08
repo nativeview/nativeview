@@ -163,5 +163,48 @@ final class NvScenePointerInputTests: XCTestCase {
         _ = p.sample(0, kind: .mouse, at: CGPoint(x: 60, y: 40), ended: true, button: 0)
         XCTAssertTrue(dispatched().contains { $0.0 == .pointerDown },
                       "modal barrier must stop ownsNativePointer yield so modal handles the press")
+
+        // 4. Right-click (button 2) over ownsNativePointer control does NOT yield (preserves context menus),
+        //    and mouse hover never interleaves a yielded primary mouse drag.
+        b.overlays = []
+        MockRuntime.shared.scene = b
+        MockRuntime.shared.hitResult = ctrl.raw
+        controller.store.sync()
+        MockRuntime.shared.dispatched = []
+        _ = p.sample(0, kind: .mouse, at: CGPoint(x: 60, y: 40), ended: false, button: 2)
+        _ = p.sample(0, kind: .mouse, at: CGPoint(x: 60, y: 40), ended: true, button: 2)
+        XCTAssertTrue(dispatched().contains { $0.0 == .pointerDown },
+                      "secondary button over ownsNativePointer must not yield")
+
+        // Yielded primary mouse drag suppresses intervening hover moves and blurs prior focus.
+        let other = b.node(parent: root, rect: CGRect(x: 220, y: 140, width: 100, height: 30))
+        b.setChildren(root, [ctrl, other])
+        b.focusable = [other.raw]
+        MockRuntime.shared.scene = b
+        MockRuntime.shared.hitResult = ctrl.raw
+        controller.store.sync()
+        controller.setFocusedNode(other.raw)
+        XCTAssertEqual(controller.focusedNodeId, other.raw)
+        MockRuntime.shared.dispatched = []
+        _ = p.sample(0, kind: .mouse, at: CGPoint(x: 60, y: 40), ended: false, button: 0)
+        p.hover(CGPoint(x: 65, y: 40))
+        _ = p.sample(0, kind: .mouse, at: CGPoint(x: 65, y: 40), ended: true, button: 0)
+        XCTAssertFalse(dispatched().contains { $0.0 == .pointerMove || $0.0 == .pointerDown },
+                       "hover must not interleave a yielded mouse drag")
+        XCTAssertEqual(controller.focusedNodeId, 0, "yielded primary press must run focusOnPress to blur prior focus")
+
+        // 5. Escaped NvLeafTextMeasurer returns .zero after LeafMeasureScope deactivates.
+        let scope = LeafMeasureScope()
+        scope.active = true
+        var input = NvLeafMeasureInput()
+        input.measure_text = { _, _, _, _, _, outW, outH in
+            outW?.pointee = 42
+            outH?.pointee = 18
+        }
+        let scopedMeasurer = NvLeafTextMeasurer(input: input, scope: scope)
+        XCTAssertEqual(scopedMeasurer.measure("Hi", fontSize: 14), CGSize(width: 42, height: 18))
+        scope.active = false
+        XCTAssertEqual(scopedMeasurer.measure("Hi", fontSize: 14), .zero,
+                       "escaped NvLeafTextMeasurer must safely return .zero once scope ends")
     }
 }

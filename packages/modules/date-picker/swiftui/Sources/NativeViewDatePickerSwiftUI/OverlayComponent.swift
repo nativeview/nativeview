@@ -205,15 +205,20 @@ public final class NvDatePickerOverlayComponent: NvSwiftUIOverlayComponent, Send
 
     #if os(iOS) || os(visionOS)
     private static let probeLock = NSLock()
-    private nonisolated(unsafe) static var cachedIosSize: CGSize?
+    private nonisolated(unsafe) static var cachedIosSize: (category: UIContentSizeCategory, size: CGSize)?
 
     private static func resolveIosSize() -> CGSize {
-        probeLock.lock()
-        if let cached = cachedIosSize { probeLock.unlock(); return cached }
-        probeLock.unlock()
         let policyW = CGFloat(NvDatePickerPolicy.datePickerDefaultWidthPx)
         let policyH = CGFloat(NvDatePickerPolicy.datePickerDefaultHeightPx)
-        guard Thread.isMainThread else { return CGSize(width: policyW, height: policyH) }
+        let fallback = CGSize(width: policyW, height: policyH)
+        guard Thread.isMainThread else {
+            probeLock.lock(); defer { probeLock.unlock() }
+            return cachedIosSize?.size ?? fallback
+        }
+        let category = MainActor.assumeIsolated { UIApplication.shared.preferredContentSizeCategory }
+        probeLock.lock()
+        if let cached = cachedIosSize, cached.category == category { probeLock.unlock(); return cached.size }
+        probeLock.unlock()
         let measured: CGSize = MainActor.assumeIsolated {
             let probe = UIDatePicker(frame: .zero)
             probe.datePickerMode = .date
@@ -221,7 +226,7 @@ public final class NvDatePickerOverlayComponent: NvSwiftUIOverlayComponent, Send
             let sz = probe.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
             return CGSize(width: max(policyW, ceil(sz.width)), height: max(policyH, ceil(sz.height)))
         }
-        probeLock.lock(); cachedIosSize = measured; probeLock.unlock()
+        probeLock.lock(); cachedIosSize = (category, measured); probeLock.unlock()
         return measured
     }
     #endif

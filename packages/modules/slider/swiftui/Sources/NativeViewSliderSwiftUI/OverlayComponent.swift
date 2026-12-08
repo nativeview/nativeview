@@ -230,19 +230,23 @@ public final class NvSliderOverlayComponent: NvSwiftUIOverlayComponent, Sendable
 
     #if os(iOS) || os(visionOS)
     private static let probeLock = NSLock()
-    private nonisolated(unsafe) static var cachedIosThickness: CGFloat?
+    private nonisolated(unsafe) static var cachedIosThickness: (category: UIContentSizeCategory, height: CGFloat)?
 
     private static func resolveIosThickness() -> CGFloat {
-        probeLock.lock()
-        if let cached = cachedIosThickness { probeLock.unlock(); return cached }
-        probeLock.unlock()
         let base = CGFloat(NvSliderPolicy.sliderThicknessPx)
-        guard Thread.isMainThread else { return base }
+        guard Thread.isMainThread else {
+            probeLock.lock(); defer { probeLock.unlock() }
+            return cachedIosThickness?.height ?? base
+        }
+        let category = MainActor.assumeIsolated { UIApplication.shared.preferredContentSizeCategory }
+        probeLock.lock()
+        if let cached = cachedIosThickness, cached.category == category { probeLock.unlock(); return cached.height }
+        probeLock.unlock()
         let measured: CGFloat = MainActor.assumeIsolated {
             let h = UISlider(frame: .zero).intrinsicContentSize.height
             return h > 0 ? max(base, ceil(h)) : base
         }
-        probeLock.lock(); cachedIosThickness = measured; probeLock.unlock()
+        probeLock.lock(); cachedIosThickness = (category, measured); probeLock.unlock()
         return measured
     }
     #endif

@@ -22,7 +22,7 @@ final class NvScenePointerForwarder {
     /// Contacts the core has seen go down: platform contact key -> W3C pointer id and device.
     private var active: [AnyHashable: (id: UInt32, kind: Kind)] = [:]
     /// Contacts yielded to a native overlay control (`ownsNativePointer == true`).
-    private var yielded: Set<AnyHashable> = []
+    private var yielded: [AnyHashable: Kind] = [:]
     private var nextId: UInt32 = 2
     /// `true` once the core claims or consumes an active stream (stops enclosing scroll theft).
     private(set) var isClaimingStream = false
@@ -35,8 +35,8 @@ final class NvScenePointerForwarder {
     @discardableResult
     func sample(_ key: AnyHashable, kind: Kind, at p: CGPoint, ended: Bool = false, cancelled: Bool = false,
                 button: Int = 0, buttons: UInt16? = nil, pressure: CGFloat? = nil, timestampUs: UInt64? = nil) -> UInt32 {
-        if yielded.contains(key) {
-            if ended || cancelled { yielded.remove(key) }
+        if yielded[key] != nil {
+            if ended || cancelled { yielded[key] = nil }
             return 0
         }
         let (id, isNew): (UInt32, Bool) = {
@@ -48,16 +48,19 @@ final class NvScenePointerForwarder {
         let event: InteractionEventId
         if isNew {
             guard !ended && !cancelled else { return 0 }
-            let isPrimary = button == 0 && (kind == .mouse || active.isEmpty)
-            if controller?.shouldYieldRawPointer(at: p, isPrimary: isPrimary, timestampUs: timestampUs) == true {
-                yielded.insert(key)
+            let isPrimary = button == 0 && (kind == .mouse || (active.isEmpty && yielded.isEmpty))
+            if button == 0,
+               controller?.shouldYieldRawPointer(at: p, isPrimary: isPrimary, timestampUs: timestampUs) == true
+            {
+                yielded[key] = kind
+                if isPrimary { controller?.focusOnPress(at: p) }
                 return 0
             }
             active[key] = (id, kind); event = .pointerDown
         } else { event = cancelled ? .pointerCancel : (ended ? .pointerUp : .pointerMove) }
         if ended || cancelled { active[key] = nil }
         let mask: UInt16 = event == .pointerUp || event == .pointerCancel ? 0 : (buttons ?? Self.w3cButtons(for: button))
-        let isPrimaryDown = event == .pointerDown && button == 0 && (kind == .mouse || active.count == 1)
+        let isPrimaryDown = event == .pointerDown && button == 0 && (kind == .mouse || (active.count == 1 && yielded.isEmpty))
         let outcome = send(event, at: p, id: id, kind: kind, button: button, buttons: mask, pressure: pressure, timestampUs: timestampUs)
         if active.isEmpty { isClaimingStream = false } else if (outcome & Self.keepStreamMask) != 0 { isClaimingStream = true }
         if isPrimaryDown && (outcome & UInt32(NV_POINTER_OUTCOME_MODAL_BARRIER)) == 0 { controller?.focusOnPress(at: p) }
@@ -65,7 +68,9 @@ final class NvScenePointerForwarder {
     }
 
     func hover(_ p: CGPoint?) {
-        guard !active.values.contains(where: { $0.kind == .mouse }) else { return }
+        guard !active.values.contains(where: { $0.kind == .mouse }),
+              !yielded.values.contains(.mouse)
+        else { return }
         _ = send(p == nil ? .pointerLeave : .pointerMove, at: p ?? .zero, id: 1, kind: .mouse, button: 0, buttons: 0, pressure: nil, timestampUs: nil)
     }
 

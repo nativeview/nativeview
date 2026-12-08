@@ -555,9 +555,7 @@ class NvCanvasController extends ChangeNotifier {
 
   /// Requests one coalesced tick on the next frame (safe from the wake callback).
   void scheduleTick() {
-    if (_tickScheduled || isDisposed) {
-      return;
-    }
+    if (_tickScheduled || isDisposed) return;
     _cancelDeferredTick();
     _tickScheduled = true;
     _frameCallbackId = SchedulerBinding.instance.scheduleFrameCallback(_onFrame);
@@ -566,9 +564,7 @@ class NvCanvasController extends ChangeNotifier {
 
   /// Broadcasts OS memory pressure to the runtime's `MemoryPressureHub` (`null` when disposed).
   MemoryTrimReport? notifyMemoryPressure(NvMemoryPressureLevel level) {
-    if (isDisposed) {
-      return null;
-    }
+    if (isDisposed) return null;
     try {
       return session.notifyMemoryPressure(level);
     } on RuntimeException catch (e, st) {
@@ -579,9 +575,7 @@ class NvCanvasController extends ChangeNotifier {
 
   /// Ticks the runtime now via `tickEx`; `true` when a new frame was published.
   bool tick([double dtSeconds = 0]) {
-    if (isDisposed) {
-      return false;
-    }
+    if (isDisposed) return false;
     final TickOutcome outcome;
     try {
       outcome = session.tickEx(dtSeconds, _clock.elapsedMilliseconds);
@@ -602,9 +596,7 @@ class NvCanvasController extends ChangeNotifier {
     try {
       if (onAppEvent case final listener?) {
         for (final event in emitted) {
-          if (isDisposed) {
-            break;
-          }
+          if (isDisposed) break;
           listener(event);
         }
       }
@@ -638,13 +630,9 @@ class NvCanvasController extends ChangeNotifier {
       SchedulerBinding.instance.cancelFrameCallbackWithId(id);
       _frameCallbackId = null;
     }
-    _tickScheduled = false;
-    _scrollPaging.reset();
-    _cancelDeferredTick();
+    _tickScheduled = false; _scrollPaging.reset(); _cancelDeferredTick();
     _leafMeasurerState[this]?.clear();
-    session.dispose();
-    _closeRequestTarget.dispose();
-    _focusedNode.dispose();
+    session.dispose(); _closeRequestTarget.dispose(); _focusedNode.dispose();
     super.dispose();
   }
 }

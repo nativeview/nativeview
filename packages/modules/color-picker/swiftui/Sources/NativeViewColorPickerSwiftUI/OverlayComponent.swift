@@ -207,22 +207,39 @@ public final class NvColorPickerOverlayComponent: NvSwiftUIOverlayComponent, Sen
     }
 
     private static let probeLock = NSLock()
+    #if os(iOS) || os(visionOS)
+    private nonisolated(unsafe) static var cachedIosSize: (category: UIContentSizeCategory, size: CGSize)?
+    #else
     private nonisolated(unsafe) static var cachedNativeSize: CGSize?
+    #endif
 
     private static func resolveNativeSize() -> CGSize {
-        probeLock.lock()
-        if let cached = cachedNativeSize { probeLock.unlock(); return cached }
-        probeLock.unlock()
         let policyW = CGFloat(NvColorPickerPolicy.colorPickerDefaultWidthPx)
         let policyH = CGFloat(NvColorPickerPolicy.colorPickerDefaultHeightPx)
         let fallback = CGSize(width: policyW, height: policyH)
+        #if os(iOS) || os(visionOS)
+        guard Thread.isMainThread else {
+            probeLock.lock(); defer { probeLock.unlock() }
+            return cachedIosSize?.size ?? fallback
+        }
+        let category = MainActor.assumeIsolated { UIApplication.shared.preferredContentSizeCategory }
+        probeLock.lock()
+        if let cached = cachedIosSize, cached.category == category { probeLock.unlock(); return cached.size }
+        probeLock.unlock()
+        let measured: CGSize = MainActor.assumeIsolated {
+            let sz = UIColorWell(frame: .zero).sizeThatFits(.zero)
+            return CGSize(width: sz.width > 0 ? ceil(sz.width) : policyW, height: sz.height > 0 ? ceil(sz.height) : policyH)
+        }
+        probeLock.lock(); cachedIosSize = (category, measured); probeLock.unlock()
+        return measured
+        #else
+        probeLock.lock()
+        if let cached = cachedNativeSize { probeLock.unlock(); return cached }
+        probeLock.unlock()
         guard Thread.isMainThread else { return fallback }
         let measured: CGSize = MainActor.assumeIsolated {
             #if os(macOS)
             let sz = NSColorWell(frame: .zero).fittingSize
-            return CGSize(width: sz.width > 0 ? ceil(sz.width) : policyW, height: sz.height > 0 ? ceil(sz.height) : policyH)
-            #elseif os(iOS) || os(visionOS)
-            let sz = UIColorWell(frame: .zero).sizeThatFits(.zero)
             return CGSize(width: sz.width > 0 ? ceil(sz.width) : policyW, height: sz.height > 0 ? ceil(sz.height) : policyH)
             #else
             return fallback
@@ -230,6 +247,7 @@ public final class NvColorPickerOverlayComponent: NvSwiftUIOverlayComponent, Sen
         }
         probeLock.lock(); cachedNativeSize = measured; probeLock.unlock()
         return measured
+        #endif
     }
 
     public func measureLeaf(_ input: NvLeafMeasureInput, textMeasurer: NvLeafTextMeasurer) -> CGSize? {

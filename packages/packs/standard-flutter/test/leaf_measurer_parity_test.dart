@@ -216,6 +216,28 @@ void main() {
     }
     expect(c.lastError, isNull);
 
+    // Verify ownsNativePointer parity across all 9 captured native controls in Kitchen Sink Forms.
+    final nativePointerKeys = <Key64>{SliderTable.key, SegmentedControlTable.key, ColorPickerTable.key};
+    final expectedKeys = <Key64>{
+      ButtonTable.key, ToggleTable.key, ProgressTable.key, CheckboxTable.key, SliderTable.key,
+      SelectTable.key, DatePickerTable.key, SegmentedControlTable.key, ColorPickerTable.key,
+    };
+    final seenKeys = <Key64>{};
+    c.withTree((t) {
+      final captured = captureTableOverlays(t, overlays, resources: c.resources);
+      for (final entry in captured.entries) {
+        final key = entry.overlay.tableKey;
+        if (!expectedKeys.contains(key)) continue;
+        seenKeys.add(key);
+        final wantOwn = nativePointerKeys.contains(key) && entry.snapshot.visible && !entry.snapshot.disabled;
+        expect(entry.overlay.ownsNativePointerErased(entry.snapshot), wantOwn,
+            reason: '${entry.overlay.runtimeType}.ownsNativePointer parity (disabled=${entry.snapshot.disabled})');
+        expect(captured.nativePointerNodeIds.contains(entry.snapshot.nodeId), wantOwn,
+            reason: 'captured.nativePointerNodeIds must match ownsNativePointer for ${entry.overlay.runtimeType}');
+      }
+    });
+    expect(seenKeys, expectedKeys, reason: 'all 9 native control overlays must be captured in Kitchen Sink Forms');
+
     final qaDir = Platform.environment['NV_QA_OUT_DIR'];
     if (qaDir != null && qaDir.isNotEmpty) {
       await tester.runAsync(() async {

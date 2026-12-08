@@ -91,10 +91,10 @@ extension RuntimeSessionLeafMeasurer on RuntimeSession {
         rowWords: rowWords,
         textSlab: textSlab,
       );
-      final measureTextFn = raw.measureText == ffi.nullptr
-          ? null
-          : raw.measureText.asFunction<NvRuntimeMeasureLeafTextDart>();
+      final rawMeasureText = raw.measureText;
       final measureTextCtx = raw.measureTextCtx;
+      NvRuntimeMeasureLeafTextDart? measureTextFn;
+      var active = true;
 
       NvLeafMeasureSize measureText(
         String text, {
@@ -102,7 +102,8 @@ extension RuntimeSessionLeafMeasurer on RuntimeSession {
         int fontWeight = 400,
         double maxWidth = double.infinity,
       }) {
-        if (measureTextFn == null || text.isEmpty) return NvLeafMeasureSize.zero;
+        if (!active || rawMeasureText == ffi.nullptr || text.isEmpty) return NvLeafMeasureSize.zero;
+        final fn = measureTextFn ??= rawMeasureText.asFunction<NvRuntimeMeasureLeafTextDart>();
         final len = utf8EncodedLength(text);
         final buf = len == 0 ? ffi.nullptr : _leafTextBuf.reserve(len);
         if (len > 0) encodeUtf8Into(text, buf.asTypedList(len), 0);
@@ -111,14 +112,19 @@ extension RuntimeSessionLeafMeasurer on RuntimeSession {
           ..len = len;
         _leafTextOut[0] = 0.0;
         _leafTextOut[1] = 0.0;
-        measureTextFn(measureTextCtx, slice, fontSize, fontWeight, maxWidth, _leafTextOut, _leafTextOut + 1);
+        fn(measureTextCtx, slice, fontSize, fontWeight, maxWidth, _leafTextOut, _leafTextOut + 1);
         return NvLeafMeasureSize(
           NvLeafMeasureInput.clampNonNeg(_leafTextOut[0]),
           NvLeafMeasureInput.clampNonNeg(_leafTextOut[1]),
         );
       }
 
-      final size = measurer(input, measureText);
+      final NvLeafMeasureSize? size;
+      try {
+        size = measurer(input, measureText);
+      } finally {
+        active = false;
+      }
       if (size == null || !size.width.isFinite || !size.height.isFinite) return 0;
       outWidth.value = NvLeafMeasureInput.clampNonNeg(size.width);
       outHeight.value = NvLeafMeasureInput.clampNonNeg(size.height);

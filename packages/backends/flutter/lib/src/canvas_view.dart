@@ -109,12 +109,13 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
     _captureOverlays();
   }
 
+  bool _isFocusOwningOverlay(int nodeId) =>
+      nodeId != 0 && _captured.entries.any((e) => e.snapshot.nodeId == nodeId && e.overlay.ownsKeyboardFocus);
+
   void _onFocusedNodeChanged() {
     if (!mounted || !_hasOverlays || !_focus.hasFocus || _focus.hasPrimaryFocus) return;
     final target = widget.controller.focusedNodeId;
-    final inFocusOverlay = target != 0 &&
-        _captured.entries.any((e) => e.snapshot.nodeId == target && e.overlay.ownsKeyboardFocus);
-    if (!inFocusOverlay) _focus.requestFocus();
+    if (target != 0 && !_isFocusOwningOverlay(target)) _focus.requestFocus();
   }
 
   void _syncOverlayListener(NvCanvasController? previous) {
@@ -218,29 +219,33 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
     );
   }
 
+  Offset _surfacePoint(Offset globalPosition, Offset fallback) {
+    final ro = _surfaceKey.currentContext?.findRenderObject();
+    return ro is RenderBox && ro.hasSize ? ro.globalToLocal(globalPosition) : fallback;
+  }
+
   Widget _buildPositionedOverlay(BuildContext context, NvCanvasController c, int epoch, NvCapturedOverlay entry) {
     final snap = entry.snapshot;
     final key = ValueKey<(Key64, int, int)>((entry.overlay.tableKey, epoch, snap.nodeId));
     var built = entry.overlay.buildErased(context, c, snap);
-    final ownsPointer = entry.overlay.ownsNativePointerErased(snap);
     final syncFocusOnPress = !entry.overlay.ownsKeyboardFocus;
-    if (ownsPointer || syncFocusOnPress) {
-      built = Listener(
-        behavior: HitTestBehavior.translucent,
-        onPointerDown: (e) {
-          final primary = (e.buttons & kSecondaryButton) == 0 && (e.buttons & kMiddleMouseButton) == 0;
-          if (!primary) return;
-          final surfacePt = snap.rect.topLeft + e.localPosition;
-          if (ownsPointer) {
-            c.lightDismissOnOverlayPress(surfacePt, timestampUs: e.timeStamp.inMicroseconds);
-          }
-          if (syncFocusOnPress && c.focusOverlayOnPress(surfacePt)) {
-            _focus.requestFocus();
-          }
-        },
-        child: built,
-      );
-    }
+    built = Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (e) {
+        final primary = (e.buttons & kSecondaryButton) == 0 && (e.buttons & kMiddleMouseButton) == 0;
+        if (!primary) return;
+        final surfacePt = _surfacePoint(e.position, snap.rect.topLeft + e.localPosition);
+        final hit = c.pressHit(surfacePt) ?? 0;
+        if (!c.isHitWithinOverlay(hit, snap.nodeId)) return;
+        final ro = _surfaceKey.currentContext?.findRenderObject();
+        if (ro is RenderNvCanvas) ro.noteOverlayLightDismiss(e.pointer, e.timeStamp);
+        c.lightDismissOnOverlayPress(surfacePt, timestampUs: e.timeStamp.inMicroseconds, knownHit: hit);
+        if (syncFocusOnPress && c.focusOverlayOnPress(surfacePt, knownHit: hit) && !_isFocusOwningOverlay(c.focusedNodeId)) {
+          _focus.requestFocus();
+        }
+      },
+      child: built,
+    );
     if (snap.transform case final m?) {
       final rx = snap.rect.left, ry = snap.rect.top;
       final localM = (a: m.a, b: m.b, c: m.c, d: m.d, tx: m.a * rx + m.c * ry + m.tx - rx, ty: m.b * rx + m.d * ry + m.ty - ry);
@@ -316,6 +321,8 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
   double _dpr;
   Color? _background;
   Set<int>? _suppressedOverlayNodes, _chromeOwnedOverlayNodes, _nativePointerOverlayNodes;
+  int? _lastOverlayDismissPointer;
+  Duration? _lastOverlayDismissTime;
 
   /// Takes keyboard focus on every pointer down so `Escape` reaches the canvas.
   FocusNode? focusNode;

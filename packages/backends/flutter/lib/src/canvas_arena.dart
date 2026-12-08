@@ -60,6 +60,13 @@ class _NvCanvasSurface extends LeafRenderObjectWidget {
 }
 
 extension _RenderNvCanvasNativePointerYield on RenderNvCanvas {
+  /// Records that a mounted overlay `Listener` already handled light-dismiss for this synchronous
+  /// `PointerDownEvent` so [RenderNvCanvas] never dispatches a duplicate `"close"`.
+  void noteOverlayLightDismiss(int pointer, Duration timeStamp) {
+    _lastOverlayDismissPointer = pointer;
+    _lastOverlayDismissTime = timeStamp;
+  }
+
   /// Returns `true` when raw pointer-down on [event] should yield to a mounted native control
   /// overlay (`ownsNativePointer == true`), preserving open modal barriers and light-dismissing
   /// non-modal popovers on primary press.
@@ -80,7 +87,9 @@ extension _RenderNvCanvasNativePointerYield on RenderNvCanvas {
       return (yield: true, isLightDismiss: res.kind == OverlayPressKind.lightDismiss);
     });
     if (!decision.yield) return false;
-    if (decision.isLightDismiss && button == 0 && closes.isNotEmpty) {
+    final alreadyLightDismissed =
+        _lastOverlayDismissPointer == event.pointer && _lastOverlayDismissTime == event.timeStamp;
+    if (!alreadyLightDismissed && decision.isLightDismiss && button == 0 && closes.isNotEmpty) {
       final ts = event.timeStamp.inMicroseconds;
       _controller.dispatch(<RuntimeEvent>[
         for (final id in closes) RuntimeEvent.custom(id, 'close', flags: nvEventFlagNoBubble, timestampUs: ts),

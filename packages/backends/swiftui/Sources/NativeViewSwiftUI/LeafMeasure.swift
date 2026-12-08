@@ -3,18 +3,48 @@ import CoreGraphics
 import Foundation
 import NativeViewHost
 
+/// Reusable lifetime gate shared between `LeafMeasurerBox` and `NvLeafTextMeasurer` so an escaped
+/// `NvLeafTextMeasurer` never invokes a borrowed C `measure_text` pointer after the trampoline exits.
+internal final class LeafMeasureScope {
+    var active = false
+}
+
 /// Text measurement helper passed to `NvSwiftUIOverlayComponent.measureLeaf(_:textMeasurer:)`,
 /// backed by the surface's active `TextMeasurer` (`NvLeafMeasureInput.measure_text`) during layout.
 public struct NvLeafTextMeasurer {
-    private let measureFn: (String, Float, UInt16, Float) -> CGSize
+    private enum Backend {
+        case ffi(
+            ctx: UnsafeMutableRawPointer?,
+            fn: NvRuntimeMeasureLeafTextFn?,
+            scope: LeafMeasureScope?
+        )
+        case custom((String, Float, UInt16, Float) -> CGSize)
+    }
+
+    private let backend: Backend
 
     /// Wraps the borrowed `measure_text` callback from `input` (valid only during the enclosing
-    /// `measureLeaf` call).
+    /// `measureLeaf` call; zero per-call heap allocation).
     public init(input: NvLeafMeasureInput) {
-        let ctx = input.measure_text_ctx
-        let fn = input.measure_text
-        self.measureFn = { text, fontSize, fontWeight, maxWidth in
-            guard let fn, !text.isEmpty else { return .zero }
+        self.backend = .ffi(ctx: input.measure_text_ctx, fn: input.measure_text, scope: nil)
+    }
+
+    internal init(input: NvLeafMeasureInput, scope: LeafMeasureScope) {
+        self.backend = .ffi(ctx: input.measure_text_ctx, fn: input.measure_text, scope: scope)
+    }
+
+    /// Creates a custom text measurer (primarily for unit tests).
+    public init(_ measure: @escaping (_ text: String, _ fontSize: Float, _ fontWeight: UInt16, _ maxWidth: Float) -> CGSize) {
+        self.backend = .custom(measure)
+    }
+
+    /// Measures `text` at `fontSize` / CSS `fontWeight` within `maxWidth` (`.infinity` unconstrained).
+    public func measure(_ text: String, fontSize: Float, fontWeight: UInt16 = 400, maxWidth: Float = .infinity) -> CGSize {
+        guard !text.isEmpty else { return .zero }
+        switch backend {
+        case let .ffi(ctx, fn, scope):
+            if let scope, !scope.active { return .zero }
+            guard let fn else { return .zero }
             var copy = text
             return copy.withUTF8 { buf in
                 var outW: Float = 0
@@ -24,22 +54,13 @@ public struct NvLeafTextMeasurer {
                 let h = outH.isFinite && outH >= 0 ? CGFloat(outH) : 0
                 return CGSize(width: w, height: h)
             }
+        case let .custom(measureFn):
+            let s = measureFn(text, fontSize, fontWeight, maxWidth)
+            return CGSize(
+                width: s.width.isFinite && s.width >= 0 ? s.width : 0,
+                height: s.height.isFinite && s.height >= 0 ? s.height : 0
+            )
         }
-    }
-
-    /// Creates a custom text measurer (primarily for unit tests).
-    public init(_ measure: @escaping (_ text: String, _ fontSize: Float, _ fontWeight: UInt16, _ maxWidth: Float) -> CGSize) {
-        self.measureFn = measure
-    }
-
-    /// Measures `text` at `fontSize` / CSS `fontWeight` within `maxWidth` (`.infinity` unconstrained).
-    public func measure(_ text: String, fontSize: Float, fontWeight: UInt16 = 400, maxWidth: Float = .infinity) -> CGSize {
-        guard !text.isEmpty else { return .zero }
-        let s = measureFn(text, fontSize, fontWeight, maxWidth)
-        return CGSize(
-            width: s.width.isFinite && s.width >= 0 ? s.width : 0,
-            height: s.height.isFinite && s.height >= 0 ? s.height : 0
-        )
     }
 }
 
@@ -121,6 +142,7 @@ public extension NvLeafMeasureInput {
 
 internal final class LeafMeasurerBox {
     let measure: (NvLeafMeasureInput, NvLeafTextMeasurer) -> CGSize?
+    let scope = LeafMeasureScope()
     init(_ measure: @escaping (NvLeafMeasureInput, NvLeafTextMeasurer) -> CGSize?) { self.measure = measure }
 }
 
@@ -133,7 +155,9 @@ private func nvSwiftLeafMeasureTrampoline(
     guard let ctx, let inputPtr, let outWidth, let outHeight else { return 0 }
     let input = inputPtr.pointee
     let box = Unmanaged<LeafMeasurerBox>.fromOpaque(ctx).takeUnretainedValue()
-    guard let size = box.measure(input, NvLeafTextMeasurer(input: input)),
+    box.scope.active = true
+    defer { box.scope.active = false }
+    guard let size = box.measure(input, NvLeafTextMeasurer(input: input, scope: box.scope)),
           size.width.isFinite, size.height.isFinite
     else { return 0 }
     outWidth.pointee = max(0, Float(size.width))

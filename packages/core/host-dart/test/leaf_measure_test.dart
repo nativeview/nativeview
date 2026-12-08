@@ -86,8 +86,10 @@ void main() {
         expect(buttonKey.hi >= 0x80000000, isTrue);
         var measureCalls = 0;
         var textMeasured = false;
+        NvLeafTextMeasurer? escapedTextMeasurer;
         session.setLeafMeasurer(buttonKey, (input, textMeasurer) {
           measureCalls++;
+          escapedTextMeasurer = textMeasurer;
           if (input.hasVisualChildren) return null;
           final s = textMeasurer('Click', fontSize: 14.0, fontWeight: 600);
           if (s.width > 0 && s.height > 0) textMeasured = true;
@@ -116,6 +118,11 @@ void main() {
 
         expect(measureCalls, greaterThan(0), reason: 'setLeafMeasurer callback must run during Taffy layout');
         expect(textMeasured, isTrue, reason: 'measureText trampoline inside leaf measurer must return non-zero dimensions');
+        // Escaped textMeasurer invoked after trampoline exit must return zero safely (no UAF).
+        expect(escapedTextMeasurer, isNotNull);
+        final afterExit = escapedTextMeasurer!('stale', fontSize: 14.0);
+        expect(afterExit.width, 0.0);
+        expect(afterExit.height, 0.0);
 
         // Replace with throwing callback: exception must be caught at FFI boundary (never unwind/crash).
         var throwingCalls = 0;

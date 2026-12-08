@@ -159,6 +159,7 @@ final class NvCheckboxFlutterOverlay extends NvTableOverlay<NvCheckboxOverlaySna
 
     final checkboxWidget = Material(
       type: MaterialType.transparency,
+      clipBehavior: Clip.hardEdge,
       child: Theme(
         data: Theme.of(context).copyWith(visualDensity: VisualDensity.standard),
         child: Center(
@@ -176,6 +177,7 @@ final class NvCheckboxFlutterOverlay extends NvTableOverlay<NvCheckboxOverlaySna
                   onChanged: onChanged,
                   materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   visualDensity: VisualDensity.standard,
+                  splashRadius: Checkbox.width * 0.5,
                   checkColor: checkColor,
                   fillColor: WidgetStateProperty.resolveWith<Color>(
                     (states) => st.isActive ? accentColor : uncheckedFillColor,

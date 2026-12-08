@@ -1,6 +1,14 @@
 /// Deterministic progress fraction evaluation matching `nativeview-progress` Rust spec (web-safe 64-bit).
 library;
 
+import 'nv_progress_policy.generated.dart';
+
+/// Default standalone linear progress bar width in logical pixels (from `PROGRESS_POLICY`).
+const int progressDefaultWidthPx = NvProgressPolicy.progressDefaultWidthPx;
+
+/// Default standalone linear progress bar height in logical pixels (from `PROGRESS_POLICY`).
+const int progressDefaultHeightPx = NvProgressPolicy.progressDefaultHeightPx;
+
 /// Computes the resolved progress fraction in `[0.0, 1.0]` at [nowEpochS], or `null` when
 /// [indeterminate] is `true`.
 ///

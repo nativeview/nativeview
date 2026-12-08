@@ -20,8 +20,10 @@ final Expando<Map<Key64, NvTableOverlay<NvOverlayNodeSnapshot>>> _leafMeasurerSt
 extension NvCanvasControllerLeafMeasurer on NvCanvasController {
   /// Registers a host intrinsic leaf measurer for [tableKey] and schedules a relayout tick.
   void setLeafMeasurer(Key64 tableKey, NvLeafMeasurer measurer) {
-    if (isDisposed || _leafMeasurerState[this] == null) return;
+    final map = _leafMeasurerState[this];
+    if (isDisposed || map == null) return;
     session.setLeafMeasurer(tableKey, measurer);
+    map.remove(tableKey);
     scheduleTick();
   }
 
@@ -74,11 +76,28 @@ extension NvCanvasControllerLeafMeasurer on NvCanvasController {
     return changed;
   }
 
+  /// Returns `true` when [hit] is [overlayNodeId] or a descendant of it in the published scene.
+  bool isHitWithinOverlay(int hit, int overlayNodeId) {
+    if (hit == 0 || overlayNodeId == 0) return false;
+    if (hit == overlayNodeId) return true;
+    if (isDisposed) return false;
+    return withTree((t) {
+      var cur = t.s.indexOf(hit);
+      for (var depth = 0; cur > 0 && depth < 64; depth++) {
+        if (t.s.nodeId(cur) == overlayNodeId) return true;
+        final pid = t.s.parentId(cur);
+        if (pid == 0) return false;
+        cur = t.s.indexOf(pid);
+      }
+      return false;
+    });
+  }
+
   /// Light-dismisses any open non-modal popover outside [point] when a mounted overlay widget
   /// absorbs a primary press before [RenderNvCanvas] sees it.
-  void lightDismissOnOverlayPress(Offset point, {int timestampUs = 0}) {
+  void lightDismissOnOverlayPress(Offset point, {int timestampUs = 0, int? knownHit}) {
     if (isDisposed) return;
-    final hit = pressHit(point) ?? 0;
+    final hit = knownHit ?? pressHit(point) ?? 0;
     final closes = <int>[];
     final shouldDismiss = withTree((t) {
       final ov = t.s.overlays;
@@ -96,10 +115,11 @@ extension NvCanvasControllerLeafMeasurer on NvCanvasController {
 
   /// Synchronizes press focus when a non-focus-owning mounted overlay widget absorbs a primary
   /// press before [RenderNvCanvas] receives it (no-op on test fakes and modal backdrops).
-  bool focusOverlayOnPress(Offset point) {
+  bool focusOverlayOnPress(Offset point, {int? knownHit}) {
     if (isDisposed || _leafMeasurerState[this] == null) return false;
     if (isBlockedByModalBackdrop(point)) return false;
-    if (pressHit(point) case final hit?) {
+    final hit = knownHit ?? pressHit(point);
+    if (hit != null && hit != 0) {
       focusOnPress(hit);
       return true;
     }

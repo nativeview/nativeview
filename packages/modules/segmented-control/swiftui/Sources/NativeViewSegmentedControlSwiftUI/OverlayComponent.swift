@@ -179,13 +179,34 @@ public final class NvSegmentedControlOverlayComponent: NvSwiftUIOverlayComponent
     }
 
     private static let probeLock = NSLock()
+    #if os(iOS) || os(tvOS) || os(visionOS)
+    private nonisolated(unsafe) static var cachedIosHeight: (category: UIContentSizeCategory, height: CGFloat)?
+    #else
     private nonisolated(unsafe) static var cachedNativeHeight: CGFloat?
+    #endif
 
     private static func resolveNativeHeight() -> CGFloat {
+        let policyH = CGFloat(NvSegmentedControlPolicy.segmentedControlDefaultHeightPx)
+        #if os(iOS) || os(tvOS) || os(visionOS)
+        guard Thread.isMainThread else {
+            probeLock.lock(); defer { probeLock.unlock() }
+            return cachedIosHeight?.height ?? policyH
+        }
+        let category = MainActor.assumeIsolated { UIApplication.shared.preferredContentSizeCategory }
+        probeLock.lock()
+        if let cached = cachedIosHeight, cached.category == category { probeLock.unlock(); return cached.height }
+        probeLock.unlock()
+        let measured: CGFloat = MainActor.assumeIsolated {
+            let probe = UISegmentedControl(items: ["Item", "Item"])
+            let h = probe.sizeThatFits(.zero).height
+            return h > 0 ? max(policyH, ceil(h)) : policyH
+        }
+        probeLock.lock(); cachedIosHeight = (category, measured); probeLock.unlock()
+        return measured
+        #else
         probeLock.lock()
         if let cached = cachedNativeHeight { probeLock.unlock(); return cached }
         probeLock.unlock()
-        let policyH = CGFloat(NvSegmentedControlPolicy.segmentedControlDefaultHeightPx)
         guard Thread.isMainThread else { return policyH }
         let measured: CGFloat = MainActor.assumeIsolated {
             #if os(macOS)
@@ -195,16 +216,13 @@ public final class NvSegmentedControlOverlayComponent: NvSwiftUIOverlayComponent
             probe.setLabel("Item", forSegment: 1)
             let h = probe.fittingSize.height
             return h > 0 ? max(policyH, ceil(h)) : policyH
-            #elseif os(iOS) || os(tvOS) || os(visionOS)
-            let probe = UISegmentedControl(items: ["Item", "Item"])
-            let h = probe.sizeThatFits(.zero).height
-            return h > 0 ? max(policyH, ceil(h)) : policyH
             #else
             return policyH
             #endif
         }
         probeLock.lock(); cachedNativeHeight = measured; probeLock.unlock()
         return measured
+        #endif
     }
 
     public func measureLeaf(_ input: NvLeafMeasureInput, textMeasurer: NvLeafTextMeasurer) -> CGSize? {
