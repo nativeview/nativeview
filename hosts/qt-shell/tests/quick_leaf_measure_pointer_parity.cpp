@@ -9,7 +9,7 @@
 #include <nv/host/runtime_scene_guard.hpp>
 
 #if NV_MOD_BUTTON && NV_MOD_TOGGLE && NV_MOD_PROGRESS && NV_MOD_CHECKBOX && NV_MOD_SLIDER && NV_MOD_SELECT && \
-    NV_MOD_DATE_PICKER && NV_MOD_SEGMENTED_CONTROL && NV_MOD_COLOR_PICKER
+    NV_MOD_DATE_PICKER && NV_MOD_SEGMENTED_CONTROL && NV_MOD_COLOR_PICKER && NV_MOD_TIME_PICKER && NV_MOD_STEPPER
 #include <nv/button/nv_button_policy.generated.h>
 #include <nv/button/nv_button_tables.generated.h>
 #include <nv/checkbox/nv_checkbox_policy.generated.h>
@@ -29,6 +29,10 @@
 #include <nv/select/state.hpp>
 #include <nv/slider/nv_slider_policy.generated.h>
 #include <nv/slider/nv_slider_tables.generated.h>
+#include <nv/stepper/nv_stepper_policy.generated.h>
+#include <nv/stepper/nv_stepper_tables.generated.h>
+#include <nv/time_picker/nv_time_picker_policy.generated.h>
+#include <nv/time_picker/nv_time_picker_tables.generated.h>
 #include <nv/toggle/nv_toggle_policy.generated.h>
 #include <nv/toggle/nv_toggle_tables.generated.h>
 #endif
@@ -82,10 +86,10 @@ size_t count_pointer_down(const std::vector<RecordedEvent>& evs, size_t from, ui
 }
 
 #if NV_MOD_BUTTON && NV_MOD_TOGGLE && NV_MOD_PROGRESS && NV_MOD_CHECKBOX && NV_MOD_SLIDER && NV_MOD_SELECT && \
-    NV_MOD_DATE_PICKER && NV_MOD_SEGMENTED_CONTROL && NV_MOD_COLOR_PICKER
-void test_quick_all_nine_controls_intrinsic_sizing_and_surface_rebind() {
+    NV_MOD_DATE_PICKER && NV_MOD_SEGMENTED_CONTROL && NV_MOD_COLOR_PICKER && NV_MOD_TIME_PICKER && NV_MOD_STEPPER
+void test_quick_all_eleven_controls_intrinsic_sizing_and_surface_rebind() {
   constexpr uint32_t kBtn = 2u, kToggle = 3u, kProg = 4u, kCb = 5u, kSlH = 6u, kSlV = 7u, kSel = 8u, kDp = 9u,
-                     kSeg = 10u, kCp = 11u, kChild = 12u;
+                     kSeg = 10u, kCp = 11u, kTp = 12u, kStp = 13u, kChild = 14u;
   constexpr uint32_t kSelRes = 90u, kSegRes = 91u;
 
   const std::array<nv::select::SelectOptionView, 2> sel_opts{{{"a", "Alpha", false}, {"b", "Beta", false}}};
@@ -99,7 +103,7 @@ void test_quick_all_nine_controls_intrinsic_sizing_and_surface_rebind() {
     w.create(1u);
     w.set(1u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_FLEX_DIRECTION, NV_FLEX_DIRECTION_COLUMN);
     w.set(1u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_ALIGN_ITEMS, NV_ALIGN_ITEMS_FLEX_START);
-    for (uint32_t id = kBtn; id <= kCp; ++id) w.create(id);
+    for (uint32_t id = kBtn; id <= kStp; ++id) w.create(id);
     (void)w.set_str(kBtn, NV_TABLE_BUTTON_DESC, NV_TABLE_BUTTON_LABEL, "Submit");
     w.set(kToggle, NV_TABLE_TOGGLE_DESC, NV_TABLE_TOGGLE_CHECKED, 1u);
     w.set_f32(kProg, NV_TABLE_PROGRESS_DESC, NV_TABLE_PROGRESS_VALUE, 40.0f);
@@ -121,7 +125,11 @@ void test_quick_all_nine_controls_intrinsic_sizing_and_surface_rebind() {
     w.set(kSeg, NV_TABLE_SEGMENTED_CONTROL_DESC, NV_TABLE_SEGMENTED_CONTROL_OPTIONS, kSegRes);
     w.set(kSeg, NV_TABLE_SEGMENTED_CONTROL_DESC, NV_TABLE_SEGMENTED_CONTROL_SELECTED_INDEX, 0u);
     w.set(kCp, NV_TABLE_COLOR_PICKER_DESC, NV_TABLE_COLOR_PICKER_VALUE, h::rgba(37, 99, 235));
-    const uint32_t kids[] = {kBtn, kToggle, kProg, kCb, kSlH, kSlV, kSel, kDp, kSeg, kCp};
+    w.set(kTp, NV_TABLE_TIME_PICKER_DESC, NV_TABLE_TIME_PICKER_VALUE, 52200u);
+    w.set_f32(kStp, NV_TABLE_STEPPER_DESC, NV_TABLE_STEPPER_VALUE, 5.0f);
+    w.set_f32(kStp, NV_TABLE_STEPPER_DESC, NV_TABLE_STEPPER_MIN, 0.0f);
+    w.set_f32(kStp, NV_TABLE_STEPPER_DESC, NV_TABLE_STEPPER_MAX, 10.0f);
+    const uint32_t kids[] = {kBtn, kToggle, kProg, kCb, kSlH, kSlV, kSel, kDp, kSeg, kCp, kTp, kStp};
     w.set_children(1u, kids);
   };
 
@@ -148,6 +156,10 @@ void test_quick_all_nine_controls_intrinsic_sizing_and_surface_rebind() {
              approx(scene_rect(host, kSeg).height, NV_SEGMENTED_CONTROL_DEFAULT_HEIGHT_PX));
     NV_CHECK(approx(scene_rect(host, kCp).width, NV_COLOR_PICKER_DEFAULT_WIDTH_PX) &&
              approx(scene_rect(host, kCp).height, NV_COLOR_PICKER_DEFAULT_HEIGHT_PX));
+    NV_CHECK(approx(scene_rect(host, kTp).width, NV_TIME_PICKER_DEFAULT_WIDTH_PX) &&
+             approx(scene_rect(host, kTp).height, NV_TIME_PICKER_DEFAULT_HEIGHT_PX));
+    NV_CHECK(approx(scene_rect(host, kStp).width, NV_STEPPER_DEFAULT_WIDTH_PX) &&
+             approx(scene_rect(host, kStp).height, NV_STEPPER_DEFAULT_HEIGHT_PX));
   };
 
   ScriptedApp app;
@@ -158,6 +170,7 @@ void test_quick_all_nine_controls_intrinsic_sizing_and_surface_rebind() {
   nv::host_modules::register_component_plugins(host);
   NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
   check_all(host);
+  (void)q.grab();
 
   // Wide-label SegmentedControl option update triggers automatic relayout; empty options shrink to 1-segment floor.
   const float seg_min3 =
@@ -194,6 +207,7 @@ void test_quick_all_nine_controls_intrinsic_sizing_and_surface_rebind() {
   host.set_surface_id(7u);
   NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
   check_all(host);
+  (void)q.grab();
 }
 
 void test_quick_owns_native_pointer_hook_and_top_layer() {
@@ -368,8 +382,8 @@ void test_quick_live_kitchen_sink_forms_native_controls() {
 
 void nv_test_qt_quick_leaf_measure_pointer_parity() {
 #if NV_MOD_BUTTON && NV_MOD_TOGGLE && NV_MOD_PROGRESS && NV_MOD_CHECKBOX && NV_MOD_SLIDER && NV_MOD_SELECT && \
-    NV_MOD_DATE_PICKER && NV_MOD_SEGMENTED_CONTROL && NV_MOD_COLOR_PICKER
-  test_quick_all_nine_controls_intrinsic_sizing_and_surface_rebind();
+    NV_MOD_DATE_PICKER && NV_MOD_SEGMENTED_CONTROL && NV_MOD_COLOR_PICKER && NV_MOD_TIME_PICKER && NV_MOD_STEPPER
+  test_quick_all_eleven_controls_intrinsic_sizing_and_surface_rebind();
   test_quick_owns_native_pointer_hook_and_top_layer();
   test_quick_live_kitchen_sink_forms_native_controls();
 #endif

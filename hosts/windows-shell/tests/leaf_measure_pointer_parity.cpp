@@ -1,12 +1,12 @@
-// Windows (Win32 + D2D) Item 1 Slice 1A parity tests: `set_leaf_measurer` intrinsic sizing for
-// all 9 native controls (both bundled Native+D2D and D2D-only paint plugins), `owns_native_pointer`
+// Windows (Win32 + D2D) Item 1+2 parity tests: `set_leaf_measurer` intrinsic sizing for all 11
+// native controls (both bundled Native+D2D and D2D-only paint plugins), `owns_native_pointer`
 // primary `POINTER_DOWN` suppression (preserving top-layer light-dismiss & modal barriers), and
 // live Kitchen Sink Forms cdylib verification.
 #include "helpers.hpp"
 #include "nv_host_modules.generated.h"
 
 #if NV_MOD_BUTTON && NV_MOD_TOGGLE && NV_MOD_PROGRESS && NV_MOD_CHECKBOX && NV_MOD_SLIDER && NV_MOD_SELECT && \
-    NV_MOD_DATE_PICKER && NV_MOD_SEGMENTED_CONTROL && NV_MOD_COLOR_PICKER
+    NV_MOD_DATE_PICKER && NV_MOD_SEGMENTED_CONTROL && NV_MOD_COLOR_PICKER && NV_MOD_TIME_PICKER && NV_MOD_STEPPER
 #include <nv/button/nv_button_policy.generated.h>
 #include <nv/button/nv_button_tables.generated.h>
 #include <nv/button/windows/component.hpp>
@@ -33,6 +33,12 @@
 #include <nv/slider/nv_slider_policy.generated.h>
 #include <nv/slider/nv_slider_tables.generated.h>
 #include <nv/slider/windows/component.hpp>
+#include <nv/stepper/nv_stepper_policy.generated.h>
+#include <nv/stepper/nv_stepper_tables.generated.h>
+#include <nv/stepper/windows/component.hpp>
+#include <nv/time_picker/nv_time_picker_policy.generated.h>
+#include <nv/time_picker/nv_time_picker_tables.generated.h>
+#include <nv/time_picker/windows/component.hpp>
 #include <nv/toggle/nv_toggle_policy.generated.h>
 #include <nv/toggle/nv_toggle_tables.generated.h>
 #include <nv/toggle/windows/component.hpp>
@@ -86,9 +92,9 @@ size_t count_pointer_down(const std::vector<h::testing::RecordedEvent>& evs, siz
   return count_pointer_event(evs, from, node_id, NV_INTERACTION_EVENT_POINTER_DOWN);
 }
 
-void build_nine_controls_scene(h::Nv02Writer& w) {
+void build_eleven_controls_scene(h::Nv02Writer& w) {
   constexpr uint32_t kBtn = 2u, kToggle = 3u, kProg = 4u, kCb = 5u, kSlH = 6u, kSlV = 7u, kSel = 8u, kDp = 9u,
-                     kSeg = 10u, kCp = 11u;
+                     kSeg = 10u, kCp = 11u, kTp = 12u, kStp = 13u;
   constexpr uint32_t kSelRes = 90u, kSegRes = 91u;
   const std::array<nv::select::SelectOptionView, 2> sel_opts{{{"a", "Alpha", false}, {"b", "Beta", false}}};
   const std::array<nv::segmented_control::SegmentOptionView, 3> seg_opts{{
@@ -99,7 +105,7 @@ void build_nine_controls_scene(h::Nv02Writer& w) {
   w.create(1u);
   w.set(1u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_FLEX_DIRECTION, NV_FLEX_DIRECTION_COLUMN);
   w.set(1u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_ALIGN_ITEMS, NV_ALIGN_ITEMS_FLEX_START);
-  for (uint32_t id = kBtn; id <= kCp; ++id) w.create(id);
+  for (uint32_t id = kBtn; id <= kStp; ++id) w.create(id);
   (void)w.set_str(kBtn, NV_TABLE_BUTTON_DESC, NV_TABLE_BUTTON_LABEL, "Submit");
   w.set(kToggle, NV_TABLE_TOGGLE_DESC, NV_TABLE_TOGGLE_CHECKED, 1u);
   w.set_f32(kProg, NV_TABLE_PROGRESS_DESC, NV_TABLE_PROGRESS_VALUE, 40.0f);
@@ -121,11 +127,15 @@ void build_nine_controls_scene(h::Nv02Writer& w) {
   w.set(kSeg, NV_TABLE_SEGMENTED_CONTROL_DESC, NV_TABLE_SEGMENTED_CONTROL_OPTIONS, kSegRes);
   w.set(kSeg, NV_TABLE_SEGMENTED_CONTROL_DESC, NV_TABLE_SEGMENTED_CONTROL_SELECTED_INDEX, 0u);
   w.set(kCp, NV_TABLE_COLOR_PICKER_DESC, NV_TABLE_COLOR_PICKER_VALUE, h::rgba(37, 99, 235));
-  const uint32_t kids[] = {kBtn, kToggle, kProg, kCb, kSlH, kSlV, kSel, kDp, kSeg, kCp};
+  w.set(kTp, NV_TABLE_TIME_PICKER_DESC, NV_TABLE_TIME_PICKER_VALUE, 52200u);
+  w.set_f32(kStp, NV_TABLE_STEPPER_DESC, NV_TABLE_STEPPER_VALUE, 5.0f);
+  w.set_f32(kStp, NV_TABLE_STEPPER_DESC, NV_TABLE_STEPPER_MIN, 0.0f);
+  w.set_f32(kStp, NV_TABLE_STEPPER_DESC, NV_TABLE_STEPPER_MAX, 10.0f);
+  const uint32_t kids[] = {kBtn, kToggle, kProg, kCb, kSlH, kSlV, kSel, kDp, kSeg, kCp, kTp, kStp};
   w.set_children(1u, kids);
 }
 
-void assert_nine_controls_measured(NvWinHost& host) {
+void assert_eleven_controls_measured(NvWinHost& host) {
   NV_CHECK(scene_rect(host, 2u).width > 32.0f &&
            approx(scene_rect(host, 2u).height, NV_BUTTON_HEIGHT_PX[NV_BUTTON_SIZE_MD]));
   NV_CHECK(approx(scene_rect(host, 3u).width, NV_TOGGLE_CAPSULE_WIDTH_PX) &&
@@ -148,6 +158,10 @@ void assert_nine_controls_measured(NvWinHost& host) {
            approx(scene_rect(host, 10u).height, NV_SEGMENTED_CONTROL_DEFAULT_HEIGHT_PX));
   NV_CHECK(approx(scene_rect(host, 11u).width, NV_COLOR_PICKER_DEFAULT_WIDTH_PX) &&
            approx(scene_rect(host, 11u).height, NV_COLOR_PICKER_DEFAULT_HEIGHT_PX));
+  NV_CHECK(approx(scene_rect(host, 12u).width, NV_TIME_PICKER_DEFAULT_WIDTH_PX) &&
+           approx(scene_rect(host, 12u).height, NV_TIME_PICKER_DEFAULT_HEIGHT_PX));
+  NV_CHECK(approx(scene_rect(host, 13u).width, NV_STEPPER_DEFAULT_WIDTH_PX) &&
+           approx(scene_rect(host, 13u).height, NV_STEPPER_DEFAULT_HEIGHT_PX));
 }
 
 void assert_segmented_dynamic_relayout(h::Nv02Writer& w, NvWinHost& host) {
@@ -173,20 +187,20 @@ void assert_segmented_dynamic_relayout(h::Nv02Writer& w, NvWinHost& host) {
   NV_CHECK(approx(scene_rect(host, kSeg).width, seg_min1));
 }
 
-void test_win_all_nine_controls_intrinsic_sizing() {
+void test_win_all_eleven_controls_intrinsic_sizing() {
   // 1. Full bundled Native+D2D registration (`register_component_plugins`).
   {
     ScriptedApp app;
-    build_nine_controls_scene(app.w);
+    build_eleven_controls_scene(app.w);
     const auto host_owner = make_host(WinHostConfig{.width = 600.0f, .height = 900.0f});
     NvWinHost& host = *host_owner;
     nv::host_modules::register_component_plugins(host);
     NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
-    assert_nine_controls_measured(host);
+    assert_eleven_controls_measured(host);
     assert_segmented_dynamic_relayout(app.w, host);
 
     // Visual-child deferral: adding a visible 12x12 child defers `measure_leaf` to children.
-    constexpr uint32_t kChild = 12u;
+    constexpr uint32_t kChild = 14u;
     app.w.create(kChild);
     sized(app.w, kChild, 12.0f, 12.0f);
     const uint32_t cp_kids[] = {kChild};
@@ -198,7 +212,7 @@ void test_win_all_nine_controls_intrinsic_sizing() {
   // 2. D2D-only paint plugin registration (verifies every `D2D.cpp` leaf measurer standalone).
   {
     ScriptedApp app;
-    build_nine_controls_scene(app.w);
+    build_eleven_controls_scene(app.w);
     const auto host_owner = make_host(WinHostConfig{.width = 600.0f, .height = 900.0f});
     NvWinHost& host = *host_owner;
     NV_CHECK(host.register_paint_component(nv::button_windows::make_button_component().paint));
@@ -210,14 +224,17 @@ void test_win_all_nine_controls_intrinsic_sizing() {
     NV_CHECK(host.register_paint_component(nv::date_picker_windows::make_date_picker_component().paint));
     NV_CHECK(host.register_paint_component(nv::segmented_control_windows::make_segmented_control_component().paint));
     NV_CHECK(host.register_paint_component(nv::color_picker_windows::make_color_picker_component().paint));
+    NV_CHECK(host.register_paint_component(nv::time_picker_windows::make_time_picker_component().paint));
+    NV_CHECK(host.register_paint_component(nv::stepper_windows::make_stepper_component().paint));
     NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
-    assert_nine_controls_measured(host);
+    assert_eleven_controls_measured(host);
     assert_segmented_dynamic_relayout(app.w, host);
   }
 }
 
 void test_win_owns_native_pointer_and_top_layer() {
-  constexpr uint32_t kBox = 2u, kCp = 3u, kSeg = 4u, kSl = 5u, kSlDeg = 6u, kPop = 7u, kChild = 8u, kPopCp = 9u;
+  constexpr uint32_t kBox = 2u, kCp = 3u, kSeg = 4u, kSl = 5u, kSlDeg = 6u, kPop = 7u, kChild = 8u, kPopCp = 9u,
+                     kTp = 10u, kStp = 11u;
   constexpr uint32_t kSegRes = 92u;
   const std::array<nv::segmented_control::SegmentOptionView, 2> seg_opts{{{"a", "A", false}, {"b", "B", false}}};
 
@@ -227,7 +244,7 @@ void test_win_owns_native_pointer_and_top_layer() {
   w.set(1u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_FLEX_DIRECTION, NV_FLEX_DIRECTION_COLUMN);
   w.set(1u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_ALIGN_ITEMS, NV_ALIGN_ITEMS_FLEX_START);
 
-  for (uint32_t id : {kBox, kCp, kSeg, kSl, kSlDeg, kPop, kPopCp}) {
+  for (uint32_t id : {kBox, kCp, kSeg, kSl, kSlDeg, kTp, kStp, kPop, kPopCp}) {
     w.create(id);
     if (id != kPop) {
       events(w, id,
@@ -248,6 +265,10 @@ void test_win_owns_native_pointer_and_top_layer() {
   w.set_f32(kSlDeg, NV_TABLE_SLIDER_DESC, NV_TABLE_SLIDER_VALUE, 10.0f);
   w.set_f32(kSlDeg, NV_TABLE_SLIDER_DESC, NV_TABLE_SLIDER_MIN, 10.0f);
   w.set_f32(kSlDeg, NV_TABLE_SLIDER_DESC, NV_TABLE_SLIDER_MAX, 10.0f);
+  w.set(kTp, NV_TABLE_TIME_PICKER_DESC, NV_TABLE_TIME_PICKER_VALUE, 52200u);
+  w.set_f32(kStp, NV_TABLE_STEPPER_DESC, NV_TABLE_STEPPER_VALUE, 5.0f);
+  w.set_f32(kStp, NV_TABLE_STEPPER_DESC, NV_TABLE_STEPPER_MIN, 0.0f);
+  w.set_f32(kStp, NV_TABLE_STEPPER_DESC, NV_TABLE_STEPPER_MAX, 10.0f);
 
   w.set(kPop, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_INSET_LEFT, h::length_points(300.0f));
   w.set(kPop, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_INSET_TOP, h::length_points(10.0f));
@@ -258,10 +279,10 @@ void test_win_owns_native_pointer_and_top_layer() {
   const uint32_t pop_kids[] = {kPopCp};
   w.set_children(kPop, pop_kids);
 
-  const uint32_t kids[] = {kBox, kCp, kSeg, kSl, kSlDeg, kPop};
+  const uint32_t kids[] = {kBox, kCp, kSeg, kSl, kSlDeg, kTp, kStp, kPop};
   w.set_children(1u, kids);
 
-  const auto host_owner = make_host(WinHostConfig{.width = 500.0f, .height = 400.0f});
+  const auto host_owner = make_host(WinHostConfig{.width = 500.0f, .height = 500.0f});
   NvWinHost& host = *host_owner;
   nv::host_modules::register_component_plugins(host);
   NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
@@ -276,7 +297,7 @@ void test_win_owns_native_pointer_and_top_layer() {
 
   // Headless D2D mode (`handle.hwnd == nullptr`): Windows native plugins do NOT claim pointer ownership,
   // preserving full core D2D interaction fallback.
-  for (uint32_t id : {kCp, kSeg, kSl}) {
+  for (uint32_t id : {kCp, kSeg, kSl, kTp, kStp}) {
     const NvLayoutRect r = scene_rect(host, id);
     NV_CHECK(!host.visual_tree().owns_native_pointer_at(r.x + r.width * 0.5f, r.y + r.height * 0.5f));
     const size_t m0 = app.events.size();
@@ -285,11 +306,13 @@ void test_win_owns_native_pointer_and_top_layer() {
     (void)sample_at(NV_INTERACTION_EVENT_POINTER_UP, id, 0u, 0u);
   }
 
-  // With a live child HWND attached, ColorPicker / SegmentedControl / Slider own primary pointer streams.
+  // With a live child HWND attached, ColorPicker / SegmentedControl / Slider / TimePicker / Stepper own primary pointers.
   const auto attach_fake_hwnds = [&]() {
     int dummy = 0;
     const WinNativeViewHandle fake_hwnd{&dummy};
-    for (uint32_t id : {kCp, kSeg, kSl, kSlDeg, kPopCp}) host.visual_tree().set_native_view_handle(id, fake_hwnd);
+    for (uint32_t id : {kCp, kSeg, kSl, kSlDeg, kTp, kStp, kPopCp}) {
+      host.visual_tree().set_native_view_handle(id, fake_hwnd);
+    }
   };
   attach_fake_hwnds();
 
@@ -298,7 +321,7 @@ void test_win_owns_native_pointer_and_top_layer() {
   NV_CHECK(count_pointer_down(app.events, mark, kBox) == 1u);
   (void)sample_at(NV_INTERACTION_EVENT_POINTER_UP, kBox, 0u, 0u);
 
-  for (uint32_t id : {kCp, kSeg, kSl}) {
+  for (uint32_t id : {kCp, kSeg, kSl, kTp, kStp}) {
     mark = app.events.size();
     NV_CHECK(press_at(id, 0u) == 0u);
     NV_CHECK(sample_at(NV_INTERACTION_EVENT_POINTER_MOVE, id, 0u, 1u) == 0u);
@@ -474,8 +497,8 @@ void test_win_live_kitchen_sink_forms_native_controls() {
 
 void nv_test_win_leaf_measure_pointer_parity() {
 #if NV_MOD_BUTTON && NV_MOD_TOGGLE && NV_MOD_PROGRESS && NV_MOD_CHECKBOX && NV_MOD_SLIDER && NV_MOD_SELECT && \
-    NV_MOD_DATE_PICKER && NV_MOD_SEGMENTED_CONTROL && NV_MOD_COLOR_PICKER
-  test_win_all_nine_controls_intrinsic_sizing();
+    NV_MOD_DATE_PICKER && NV_MOD_SEGMENTED_CONTROL && NV_MOD_COLOR_PICKER && NV_MOD_TIME_PICKER && NV_MOD_STEPPER
+  test_win_all_eleven_controls_intrinsic_sizing();
   test_win_owns_native_pointer_and_top_layer();
   test_win_live_kitchen_sink_forms_native_controls();
 #endif

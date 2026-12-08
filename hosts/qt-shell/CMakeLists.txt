@@ -7,7 +7,7 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Default desktop shell modules (override with -DNV_MODULES="" for zero-plugin builds).
-set(NV_MODULES "image;text-input;button;svg;canvas;toggle;checkbox;slider;select;date-picker;segmented-control;color-picker;gauge;progress;date-text;charts;notifications" CACHE STRING "Semicolon-separated NV modules linked into nv-qt-shell")
+set(NV_MODULES "image;text-input;button;svg;canvas;toggle;checkbox;slider;select;date-picker;segmented-control;color-picker;time-picker;stepper;gauge;progress;date-text;charts;notifications" CACHE STRING "Semicolon-separated NV modules linked into nv-qt-shell")
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NvDesktopToolkits.cmake")
 nv_enable_apple_objc_if_needed()
@@ -48,6 +48,7 @@ add_executable(nv_qt_shell_test
   tests/checkbox_slider.cpp
   tests/select_date_picker.cpp
   tests/segmented_color_picker.cpp
+  tests/time_picker_stepper.cpp
   tests/leaf_measure_pointer_parity.cpp
   tests/window_manager.cpp
   tests/direct_modules.cpp
@@ -90,6 +91,12 @@ endif()
 if(NOT TARGET nv::color_picker_cxx)
   add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/color-picker/cxx" "${CMAKE_BINARY_DIR}/nv_color_picker_cxx")
 endif()
+if(NOT TARGET nv::time_picker_cxx)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/time-picker/cxx" "${CMAKE_BINARY_DIR}/nv_time_picker_cxx")
+endif()
+if(NOT TARGET nv::stepper_cxx)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/stepper/cxx" "${CMAKE_BINARY_DIR}/nv_stepper_cxx")
+endif()
 target_link_libraries(nv_qt_shell_test PRIVATE
   nv::backend_qt
   nv::image_cxx
@@ -103,6 +110,8 @@ target_link_libraries(nv_qt_shell_test PRIVATE
   nv::date_picker_cxx
   nv::segmented_control_cxx
   nv::color_picker_cxx
+  nv::time_picker_cxx
+  nv::stepper_cxx
   nv::canvas_cxx
   nv::svg_cxx
   nv::host_test_support
@@ -168,6 +177,8 @@ if(TARGET nv::backend_qt_quick)
     nv::date_picker_cxx
     nv::segmented_control_cxx
     nv::color_picker_cxx
+    nv::time_picker_cxx
+    nv::stepper_cxx
     nv::canvas_cxx
     nv::svg_cxx
     nv::host_test_support

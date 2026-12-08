@@ -36,6 +36,27 @@ header = "<nv/stepper/apple/plugin.h>"
 objc = true
 factory = "nv::stepper::apple::make_stepper_view_component"
 
+[package.metadata.nativeview.component.gtk]
+subdir = "stepper/gtk"
+target = "nv::stepper_gtk"
+raw_targets = ["nv_stepper_gtk"]
+header = "<nv/stepper/gtk/component.hpp>"
+factory = "nv::stepper_gtk::make_stepper_component"
+
+[package.metadata.nativeview.component.qt]
+subdir = "stepper/qt"
+target = "nv::stepper_qt"
+raw_targets = ["nv_stepper_qt"]
+header = "<nv/stepper/qt/component.hpp>"
+factory = "nv::stepper_qt::make_stepper_component"
+
+[package.metadata.nativeview.component.windows]
+subdir = "stepper/windows"
+target = "nv::stepper_windows"
+raw_targets = ["nv_stepper_windows"]
+header = "<nv/stepper/windows/component.hpp>"
+factory = "nv::stepper_windows::make_stepper_component"
+
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-layout = { workspace = true, optional = true }

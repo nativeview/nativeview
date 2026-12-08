@@ -1,0 +1,264 @@
+// C++20 unit tests for `nv::stepper`: generated light/dark policy/tables/events, bounded &
+// wrapping step math (`normalize_stepper_bounds`, `normalize_stepper_step`, `clamp_stepper_value`,
+// `step_stepper_value`, `can_decrement`, `can_increment`, `resolve_stepper_nav`,
+// `hit_test_stepper_part`), `f32` payload codec, `measure_stepper_leaf`, split-pill geometry, and
+// synthetic scene resolution.
+#include <nv/generated/nv_abi.generated.h>
+#include <nv/generated/nv_tables.generated.h>
+#include <nv/stepper/nv_stepper_policy.generated.h>
+#include <nv/stepper/nv_stepper_tables.generated.h>
+#include <nv/stepper/state.hpp>
+#include <nv/testing/synthetic_scene.hpp>
+
+#include <array>
+#include <bit>
+#include <cassert>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <limits>
+#include <string>
+
+namespace {
+
+using namespace nv::stepper;
+using nv::testing::SyntheticTable;
+using nv::testing::write_field_bits;
+using nv::testing::write_field_str;
+
+void test_policy_and_stepper_math() {
+  assert(policy_default_width_px() == static_cast<float>(NV_STEPPER_DEFAULT_WIDTH_PX));
+  assert(policy_default_height_px() == static_cast<float>(NV_STEPPER_DEFAULT_HEIGHT_PX));
+  assert(policy_min_width_px() == static_cast<float>(NV_STEPPER_MIN_WIDTH_PX));
+  assert(policy_corner_radius_px() == static_cast<float>(NV_STEPPER_CORNER_RADIUS_PX));
+  assert(policy_border_width_px() == static_cast<float>(NV_STEPPER_BORDER_WIDTH_PX));
+  assert(std::fabs(policy_disabled_alpha() - 0.5f) < 1e-6f);
+  assert(policy_surface_color(false).packed == static_cast<uint32_t>(NV_STEPPER_SURFACE_RGBA[0]));
+  assert(policy_surface_color(true).packed == static_cast<uint32_t>(NV_STEPPER_SURFACE_RGBA[1]));
+  assert(policy_border_color(false).packed == static_cast<uint32_t>(NV_STEPPER_BORDER_RGBA[0]));
+  assert(policy_border_color(true).packed == static_cast<uint32_t>(NV_STEPPER_BORDER_RGBA[1]));
+  assert(policy_divider_color(false).packed == static_cast<uint32_t>(NV_STEPPER_DIVIDER_RGBA[0]));
+  assert(policy_divider_color(true).packed == static_cast<uint32_t>(NV_STEPPER_DIVIDER_RGBA[1]));
+  assert(policy_glyph_color(false).packed == static_cast<uint32_t>(NV_STEPPER_GLYPH_RGBA[0]));
+  assert(policy_glyph_color(true).packed == static_cast<uint32_t>(NV_STEPPER_GLYPH_RGBA[1]));
+  assert(policy_accent_color(false).packed == static_cast<uint32_t>(NV_STEPPER_ACCENT_RGBA[0]));
+  assert(policy_accent_color(true).packed == static_cast<uint32_t>(NV_STEPPER_ACCENT_RGBA[1]));
+  assert(NV_STEPPER_EVENT_CHANGE == 0);
+  assert(NV_STEPPER_EVENT_COMMIT == 1);
+
+  // Bounds, step, clamping, NaN/inf safety.
+  assert((normalize_stepper_bounds(10.0f, 2.0f) == std::pair<float, float>{2.0f, 10.0f}));
+  assert((normalize_stepper_bounds(std::nanf(""), 10.0f) == std::pair<float, float>{0.0f, 0.0f}));
+  assert((normalize_stepper_bounds(-std::numeric_limits<float>::infinity(), 10.0f) ==
+          std::pair<float, float>{0.0f, 0.0f}));
+  assert(normalize_stepper_step(0.0f) == 1.0f);
+  assert(normalize_stepper_step(-2.0f) == 1.0f);
+  assert(normalize_stepper_step(std::nanf("")) == 1.0f);
+  assert(normalize_stepper_step(0.5f) == 0.5f);
+  assert(clamp_stepper_value(15.0f, 0.0f, 10.0f) == 10.0f);
+  assert(clamp_stepper_value(-5.0f, 0.0f, 10.0f) == 0.0f);
+  assert(clamp_stepper_value(std::nanf(""), 2.0f, 10.0f) == 2.0f);
+
+  // Stepping & wrapping.
+  assert(!step_stepper_value(0.0f, 0.0f, 10.0f, 1.0f, false, -1).has_value());
+  assert(!step_stepper_value(10.0f, 0.0f, 10.0f, 1.0f, false, 1).has_value());
+  assert(step_stepper_value(9.5f, 0.0f, 10.0f, 1.0f, false, 1) == 10.0f);
+  assert(step_stepper_value(5.0f, 0.0f, 10.0f, 0.0f, false, 1) == 6.0f);
+  assert(!step_stepper_value(5.0f, 0.0f, 10.0f, 1.0f, false, 0).has_value());
+  assert(!step_stepper_value(5.0f, 5.0f, 5.0f, 1.0f, true, 1).has_value());
+  assert(step_stepper_value(10.0f, 0.0f, 10.0f, 1.0f, true, 1) == 0.0f);
+  assert(step_stepper_value(0.0f, 0.0f, 10.0f, 1.0f, true, -1) == 10.0f);
+
+  // Boundary flags.
+  assert(!can_decrement(0.0f, 0.0f, 10.0f, false, false));
+  assert(can_increment(0.0f, 0.0f, 10.0f, false, false));
+  assert(can_decrement(10.0f, 0.0f, 10.0f, false, false));
+  assert(!can_increment(10.0f, 0.0f, 10.0f, false, false));
+  assert(can_decrement(0.0f, 0.0f, 10.0f, true, false));
+  assert(can_increment(10.0f, 0.0f, 10.0f, true, false));
+  assert(!can_decrement(5.0f, 0.0f, 10.0f, true, true));
+  assert(!can_increment(5.0f, 0.0f, 10.0f, true, true));
+
+  // RTL keyboard & pointer hit-testing.
+  assert(resolve_stepper_nav(StepperNavKey::ArrowUp, 5.0f, 0.0f, 10.0f, 1.0f, false, false) == 6.0f);
+  assert(resolve_stepper_nav(StepperNavKey::ArrowDown, 5.0f, 0.0f, 10.0f, 1.0f, false, false) == 4.0f);
+  assert(resolve_stepper_nav(StepperNavKey::ArrowRight, 5.0f, 0.0f, 10.0f, 1.0f, false, false) == 6.0f);
+  assert(resolve_stepper_nav(StepperNavKey::ArrowRight, 5.0f, 0.0f, 10.0f, 1.0f, false, true) == 4.0f);
+  assert(resolve_stepper_nav(StepperNavKey::ArrowLeft, 5.0f, 0.0f, 10.0f, 1.0f, false, true) == 6.0f);
+  assert(resolve_stepper_nav(StepperNavKey::Home, 5.0f, 0.0f, 10.0f, 1.0f, false, false) == 0.0f);
+  assert(resolve_stepper_nav(StepperNavKey::End, 5.0f, 0.0f, 10.0f, 1.0f, false, false) == 10.0f);
+  assert(!resolve_stepper_nav(StepperNavKey::Home, 0.0f, 0.0f, 10.0f, 1.0f, false, false).has_value());
+
+  assert(hit_test_stepper_part(10.0f, 94.0f, 5.0f, 0.0f, 10.0f, false, false, false) == StepperPart::Decrement);
+  assert(hit_test_stepper_part(70.0f, 94.0f, 5.0f, 0.0f, 10.0f, false, false, false) == StepperPart::Increment);
+  assert(hit_test_stepper_part(10.0f, 94.0f, 5.0f, 0.0f, 10.0f, false, true, false) == StepperPart::Increment);
+  assert(!hit_test_stepper_part(10.0f, 94.0f, 0.0f, 0.0f, 10.0f, false, false, false).has_value());
+  assert(!hit_test_stepper_part(10.0f, 94.0f, 5.0f, 0.0f, 10.0f, false, false, true).has_value());
+
+  // Payload codec.
+  assert(encode_stepper_value(-0.0f) == 0u);
+  assert(decode_stepper_value(encode_stepper_value(5.5f)) == 5.5f);
+  assert(decode_stepper_value(std::bit_cast<uint32_t>(-0.0f)) == 0.0f);
+  assert(!decode_stepper_value(std::bit_cast<uint32_t>(std::nanf(""))).has_value());
+  assert(!decode_stepper_value(std::bit_cast<uint32_t>(std::numeric_limits<float>::infinity())).has_value());
+
+  // Leaf measure helper.
+  NvLeafMeasureInput in{};
+  in.known_width = std::numeric_limits<float>::quiet_NaN();
+  in.known_height = std::numeric_limits<float>::quiet_NaN();
+  in.avail_width_kind = NV_AVAIL_SPACE_MAX_CONTENT;
+  in.avail_height_kind = NV_AVAIL_SPACE_MAX_CONTENT;
+  float mw = 0.0f, mh = 0.0f;
+  assert(measure_stepper_leaf(in, mw, mh));
+  assert(std::fabs(mw - policy_default_width_px()) < 0.01f && std::fabs(mh - policy_default_height_px()) < 0.01f);
+  in.avail_width_kind = NV_AVAIL_SPACE_MIN_CONTENT;
+  assert(measure_stepper_leaf(in, mw, mh) && std::fabs(mw - policy_min_width_px()) < 0.01f);
+  in.flags = NV_LEAF_MEASURE_HAS_VISUAL_CHILDREN;
+  assert(!measure_stepper_leaf(in, mw, mh));
+}
+
+void test_geometry_and_scene_resolution() {
+  StepperEntry e{};
+  e.value = 0.0f;
+  e.min = 0.0f;
+  e.max = 10.0f;
+  const auto g_ltr = compute_stepper_geometry(e, 94.0f, 32.0f);
+  assert(g_ltr.has_value() && g_ltr->draw_surface && g_ltr->draw_border && g_ltr->draw_divider);
+  assert(!g_ltr->dec_enabled && g_ltr->inc_enabled);
+  assert(g_ltr->dec_cx < g_ltr->inc_cx);
+  assert(g_ltr->dec_color.a() < g_ltr->inc_color.a());
+  assert(g_ltr->surface_color.packed == policy_surface_color(false).packed);
+
+  StepperEntry e_dark_rtl = e;
+  e_dark_rtl.rtl = true;
+  e_dark_rtl.disabled = true;
+  e_dark_rtl.style.is_dark = true;
+  const auto g_dark = compute_stepper_geometry(e_dark_rtl, 94.0f, 32.0f);
+  assert(g_dark.has_value() && g_dark->dec_cx > g_dark->inc_cx);
+  assert(g_dark->surface_color.packed == policy_surface_color(true).packed);
+  assert(std::fabs(g_dark->disabled_layer_alpha - policy_disabled_alpha()) < 1e-6f);
+
+  assert(!compute_stepper_geometry(e, 0.0f, 32.0f).has_value());
+  assert(!compute_stepper_geometry(e, std::nanf(""), 32.0f).has_value());
+  e_dark_rtl.defer_to_children = true;
+  assert(!compute_stepper_geometry(e_dark_rtl, 94.0f, 32.0f).has_value());
+
+  // Synthetic scene decoding.
+  const std::string slab = "Copies";
+  constexpr uint32_t kCap = 10u;
+  std::array<NvNodeRow, kCap> rows{};
+  std::array<NvLayoutRect, kCap> rects{};
+  for (uint32_t i = 1u; i <= 7u; ++i) {
+    rows[i].flags = NV_NODE_ROW_FLAG_LIVE;
+    rows[i].primary_slot = NV_PRIMARY_SLOT_NONE;
+    rows[i].parent = (i == 1u) ? 0u : 1u;
+  }
+  rows[3].parent = 2u;  // under disabled + dark parent 2
+  rows[5].parent = 4u;  // live visual child of node 4
+  rows[7].parent = 6u;  // display:none child of node 6
+  const uint32_t children_slab[3] = {3u, 5u, 7u};
+  rows[2].child_off = 0u;
+  rows[2].child_len = 1u;
+  rows[4].child_off = 1u;
+  rows[4].child_len = 1u;
+  rows[6].child_off = 2u;
+  rows[6].child_len = 1u;
+
+  SyntheticTable st_tbl, visual_tbl, typo_tbl, inter_tbl;
+  st_tbl.init(NV_TABLE_STEPPER_DESC, 0u);
+  visual_tbl.init(NV_TABLE_VISUAL_DESC, 1u);
+  typo_tbl.init(NV_TABLE_TYPOGRAPHY_DESC, 2u);
+  inter_tbl.init(NV_TABLE_INTERACTION_DESC, 3u);
+
+  {
+    uint32_t* ir = inter_tbl.add_row(NV_TABLE_INTERACTION_DESC, 2u, rows.data());
+    write_field_bits(ir, NV_TABLE_INTERACTION_DISABLED, 1u);
+    uint32_t* vr = visual_tbl.add_row(NV_TABLE_VISUAL_DESC, 2u, rows.data());
+    write_field_bits(vr, NV_TABLE_VISUAL_COLOR_SCHEME, NV_COLOR_SCHEME_HINT_DARK);
+  }
+  const auto custom_tint = nv::host::rgba_color(37u, 99u, 235u, 255u);
+  {
+    uint32_t* r = st_tbl.add_row(NV_TABLE_STEPPER_DESC, 3u, rows.data());
+    write_field_bits(r, NV_TABLE_STEPPER_VALUE, encode_stepper_value(12.0f));  // clamped to 10
+    write_field_bits(r, NV_TABLE_STEPPER_MIN, encode_stepper_value(10.0f));    // inverted -> [1, 10]
+    write_field_bits(r, NV_TABLE_STEPPER_MAX, encode_stepper_value(1.0f));
+    write_field_bits(r, NV_TABLE_STEPPER_STEP, encode_stepper_value(0.5f));
+    write_field_bits(r, NV_TABLE_STEPPER_WRAPS, 1u);
+    write_field_str(r, NV_TABLE_STEPPER_LABEL, 0u, 6u);  // "Copies"
+    write_field_bits(r, NV_TABLE_STEPPER_TINT, custom_tint.packed);
+  }
+  {
+    (void)st_tbl.add_row(NV_TABLE_STEPPER_DESC, 4u, rows.data());
+  }
+  {
+    uint32_t* r = st_tbl.add_row(NV_TABLE_STEPPER_DESC, 6u, rows.data());
+    write_field_bits(r, NV_TABLE_STEPPER_VALUE, encode_stepper_value(5.0f));
+    write_field_bits(r, NV_TABLE_STEPPER_MIN, encode_stepper_value(0.0f));
+    write_field_bits(r, NV_TABLE_STEPPER_MAX, encode_stepper_value(10.0f));
+    write_field_bits(r, NV_TABLE_STEPPER_STEP, encode_stepper_value(1.0f));
+  }
+
+  const NvTableView views[4] = {st_tbl.view(), visual_tbl.view(), typo_tbl.view(), inter_tbl.view()};
+  NvSceneView sv{};
+  sv.schema_hash = NV_RUNTIME_SCHEMA_HASH;
+  sv.node_capacity = kCap;
+  sv.rows = rows.data();
+  sv.rects = rects.data();
+  sv.children_slab = children_slab;
+  sv.children_slab_len = 3u;
+  sv.text_slab = reinterpret_cast<const uint8_t*>(slab.data());
+  sv.text_slab_len = static_cast<uint32_t>(slab.size());
+  sv.tables = views;
+  sv.table_count = 4u;
+
+  nv::host::SceneFactsTable facts{};
+  facts.top_layer_states.assign(kCap, 0u);
+  facts.box_kinds.assign(kCap, NV_BOX_KIND_BOX);
+  facts.box_kinds[7u] = NV_BOX_KIND_NONE;
+  facts.layout_direction.assign(kCap, NV_LAYOUT_DIR_LTR);
+  facts.layout_direction[6u] = NV_LAYOUT_DIR_RTL;
+  facts.bind(sv);
+
+  const auto reader = nv::host::SceneReader::open(&sv);
+  assert(reader.has_value());
+  nv::host::SceneTables tables;
+  tables.bind(*reader);
+  const auto tbl = reader->find_table(nv::host::Key64{NV_TABLE_STEPPER_KEY});
+  assert(tbl.has_value());
+
+  StepperResolvedState s3;
+  assert(resolve_stepper_state(*reader, tables, *tbl, 3u, s3));
+  assert(s3.core_disabled && s3.effective_disabled());
+  assert(s3.style.is_dark && resolve_effective_is_dark(*reader, tables, 3u));
+  assert(s3.min == 1.0f && s3.max == 10.0f && s3.value == 10.0f && s3.step == 0.5f && s3.wraps);
+  assert(s3.label == "Copies" && s3.tint.has_value() && s3.tint->packed == custom_tint.packed);
+  assert(!s3.decrement_enabled() && !s3.increment_enabled());
+  assert(stepper_subtag(*reader, 3u) == 0u);
+
+  StepperResolvedState s4;
+  assert(resolve_stepper_state(*reader, tables, *tbl, 4u, s4));
+  assert(s4.defer_to_children() && stepper_subtag(*reader, 4u) == 1u);
+
+  StepperResolvedState s6;
+  assert(resolve_stepper_state(*reader, tables, *tbl, 6u, s6));
+  assert(!s6.defer_to_children() && s6.rtl && !s6.style.is_dark && stepper_subtag(*reader, 6u) == 0u);
+  assert(s6.decrement_enabled() && s6.increment_enabled() && s6.step_by(1) == 6.0f && s6.step_by(-1) == 4.0f);
+
+  StepperPaintState paint_state;
+  const uint32_t dirty[] = {3u, 4u, 6u};
+  size_t invalidations = 0u;
+  nv::host::PaintInvalidator inv{[](void* u, uint32_t) noexcept { ++(*static_cast<size_t*>(u)); }, &invalidations};
+  paint_state.prepare_batch(*reader, tables, *tbl, dirty, {}, inv, true);
+  assert(paint_state.size() == 3u && invalidations == 3u);
+  assert(paint_state.find(3u) != nullptr && paint_state.find(3u)->value == 10.0f);
+  assert(paint_state.find(6u) != nullptr && paint_state.find(6u)->value == 5.0f);
+}
+
+}  // namespace
+
+int main() {
+  test_policy_and_stepper_math();
+  test_geometry_and_scene_resolution();
+  std::puts("nv_stepper_cxx_test: ok");
+  return 0;
+}

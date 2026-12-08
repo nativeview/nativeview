@@ -1,11 +1,11 @@
-// GTK4 Item 1 Slice 1A parity tests: `set_leaf_measurer` intrinsic sizing for all 9 native
-// controls, `owns_native_pointer` primary `POINTER_DOWN` suppression (preserving top-layer
-// light-dismiss & modal barriers), and live Kitchen Sink Forms cdylib verification.
+// GTK4 Item 1+2 parity tests: `set_leaf_measurer` intrinsic sizing for all 11 native controls,
+// `owns_native_pointer` primary `POINTER_DOWN` suppression (preserving top-layer light-dismiss &
+// modal barriers), and live Kitchen Sink Forms cdylib verification.
 #include "helpers.hpp"
 #include "nv_host_modules.generated.h"
 
 #if NV_MOD_BUTTON && NV_MOD_TOGGLE && NV_MOD_PROGRESS && NV_MOD_CHECKBOX && NV_MOD_SLIDER && NV_MOD_SELECT && \
-    NV_MOD_DATE_PICKER && NV_MOD_SEGMENTED_CONTROL && NV_MOD_COLOR_PICKER
+    NV_MOD_DATE_PICKER && NV_MOD_SEGMENTED_CONTROL && NV_MOD_COLOR_PICKER && NV_MOD_TIME_PICKER && NV_MOD_STEPPER
 #include <nv/button/nv_button_policy.generated.h>
 #include <nv/button/nv_button_tables.generated.h>
 #include <nv/checkbox/nv_checkbox_policy.generated.h>
@@ -24,6 +24,10 @@
 #include <nv/select/state.hpp>
 #include <nv/slider/nv_slider_policy.generated.h>
 #include <nv/slider/nv_slider_tables.generated.h>
+#include <nv/stepper/nv_stepper_policy.generated.h>
+#include <nv/stepper/nv_stepper_tables.generated.h>
+#include <nv/time_picker/nv_time_picker_policy.generated.h>
+#include <nv/time_picker/nv_time_picker_tables.generated.h>
 #include <nv/toggle/nv_toggle_policy.generated.h>
 #include <nv/toggle/nv_toggle_tables.generated.h>
 
@@ -77,9 +81,9 @@ size_t count_pointer_down(const std::vector<h::testing::RecordedEvent>& evs, siz
   return count_pointer_event(evs, from, node_id, NV_INTERACTION_EVENT_POINTER_DOWN);
 }
 
-void test_gtk_all_nine_controls_intrinsic_sizing() {
+void test_gtk_all_eleven_controls_intrinsic_sizing() {
   constexpr uint32_t kBtn = 2u, kToggle = 3u, kProg = 4u, kCb = 5u, kSlH = 6u, kSlV = 7u, kSel = 8u, kDp = 9u,
-                     kSeg = 10u, kCp = 11u, kChild = 12u;
+                     kSeg = 10u, kCp = 11u, kTp = 12u, kStp = 13u, kChild = 14u;
   constexpr uint32_t kSelRes = 90u, kSegRes = 91u;
 
   const std::array<nv::select::SelectOptionView, 2> sel_opts{{{"a", "Alpha", false}, {"b", "Beta", false}}};
@@ -95,7 +99,7 @@ void test_gtk_all_nine_controls_intrinsic_sizing() {
   w.set(1u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_FLEX_DIRECTION, NV_FLEX_DIRECTION_COLUMN);
   w.set(1u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_ALIGN_ITEMS, NV_ALIGN_ITEMS_FLEX_START);
 
-  for (uint32_t id = kBtn; id <= kCp; ++id) w.create(id);
+  for (uint32_t id = kBtn; id <= kStp; ++id) w.create(id);
   (void)w.set_str(kBtn, NV_TABLE_BUTTON_DESC, NV_TABLE_BUTTON_LABEL, "Submit");
   w.set(kToggle, NV_TABLE_TOGGLE_DESC, NV_TABLE_TOGGLE_CHECKED, 1u);
   w.set_f32(kProg, NV_TABLE_PROGRESS_DESC, NV_TABLE_PROGRESS_VALUE, 40.0f);
@@ -117,8 +121,12 @@ void test_gtk_all_nine_controls_intrinsic_sizing() {
   w.set(kSeg, NV_TABLE_SEGMENTED_CONTROL_DESC, NV_TABLE_SEGMENTED_CONTROL_OPTIONS, kSegRes);
   w.set(kSeg, NV_TABLE_SEGMENTED_CONTROL_DESC, NV_TABLE_SEGMENTED_CONTROL_SELECTED_INDEX, 0u);
   w.set(kCp, NV_TABLE_COLOR_PICKER_DESC, NV_TABLE_COLOR_PICKER_VALUE, h::rgba(37, 99, 235));
+  w.set(kTp, NV_TABLE_TIME_PICKER_DESC, NV_TABLE_TIME_PICKER_VALUE, 52200u);
+  w.set_f32(kStp, NV_TABLE_STEPPER_DESC, NV_TABLE_STEPPER_VALUE, 5.0f);
+  w.set_f32(kStp, NV_TABLE_STEPPER_DESC, NV_TABLE_STEPPER_MIN, 0.0f);
+  w.set_f32(kStp, NV_TABLE_STEPPER_DESC, NV_TABLE_STEPPER_MAX, 10.0f);
 
-  const uint32_t kids[] = {kBtn, kToggle, kProg, kCb, kSlH, kSlV, kSel, kDp, kSeg, kCp};
+  const uint32_t kids[] = {kBtn, kToggle, kProg, kCb, kSlH, kSlV, kSel, kDp, kSeg, kCp, kTp, kStp};
   w.set_children(1u, kids);
 
   NvGtkHost host(GtkHostConfig{.surface_id = 1u, .width = 600.0f, .height = 900.0f});
@@ -135,6 +143,8 @@ void test_gtk_all_nine_controls_intrinsic_sizing() {
   const auto r_dp = scene_rect(host, kDp);
   const auto r_seg = scene_rect(host, kSeg);
   const auto r_cp = scene_rect(host, kCp);
+  const auto r_tp = scene_rect(host, kTp);
+  const auto r_stp = scene_rect(host, kStp);
 
   NV_CHECK(r_btn.width > 32.0f && approx(r_btn.height, NV_BUTTON_HEIGHT_PX[NV_BUTTON_SIZE_MD]));
   NV_CHECK(approx(r_tog.width, NV_TOGGLE_CAPSULE_WIDTH_PX) && approx(r_tog.height, NV_TOGGLE_CAPSULE_HEIGHT_PX));
@@ -150,6 +160,9 @@ void test_gtk_all_nine_controls_intrinsic_sizing() {
   NV_CHECK(r_seg.width >= seg_min3 - 0.5f && approx(r_seg.height, NV_SEGMENTED_CONTROL_DEFAULT_HEIGHT_PX));
   NV_CHECK(approx(r_cp.width, NV_COLOR_PICKER_DEFAULT_WIDTH_PX) &&
            approx(r_cp.height, NV_COLOR_PICKER_DEFAULT_HEIGHT_PX));
+  NV_CHECK(approx(r_tp.width, NV_TIME_PICKER_DEFAULT_WIDTH_PX) &&
+           approx(r_tp.height, NV_TIME_PICKER_DEFAULT_HEIGHT_PX));
+  NV_CHECK(approx(r_stp.width, NV_STEPPER_DEFAULT_WIDTH_PX) && approx(r_stp.height, NV_STEPPER_DEFAULT_HEIGHT_PX));
 
   // Wide-label SegmentedControl option update triggers automatic relayout; empty options shrink to 1-segment floor.
   const std::array<nv::segmented_control::SegmentOptionView, 3> wide_opts{{
@@ -182,7 +195,8 @@ void test_gtk_all_nine_controls_intrinsic_sizing() {
 }
 
 void test_gtk_owns_native_pointer_and_top_layer() {
-  constexpr uint32_t kBox = 2u, kCp = 3u, kSeg = 4u, kSl = 5u, kSlDeg = 6u, kPop = 7u, kChild = 8u, kPopCp = 9u;
+  constexpr uint32_t kBox = 2u, kCp = 3u, kSeg = 4u, kSl = 5u, kSlDeg = 6u, kPop = 7u, kChild = 8u, kPopCp = 9u,
+                     kTp = 10u, kStp = 11u;
   constexpr uint32_t kSegRes = 92u;
   const std::array<nv::segmented_control::SegmentOptionView, 2> seg_opts{{{"a", "A", false}, {"b", "B", false}}};
 
@@ -196,7 +210,7 @@ void test_gtk_owns_native_pointer_and_top_layer() {
                             h::event_set_bit(NV_INTERACTION_EVENT_POINTER_MOVE) |
                             h::event_set_bit(NV_INTERACTION_EVENT_POINTER_UP) |
                             h::event_set_bit(NV_INTERACTION_EVENT_PRESS);
-  for (uint32_t id : {kBox, kCp, kSeg, kSl, kSlDeg, kPop, kPopCp}) {
+  for (uint32_t id : {kBox, kCp, kSeg, kSl, kSlDeg, kTp, kStp, kPop, kPopCp}) {
     w.create(id);
     if (id != kPop) w.set_events(id, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_EVENTS_WORD, ptr_bits);
   }
@@ -214,6 +228,10 @@ void test_gtk_owns_native_pointer_and_top_layer() {
   w.set_f32(kSlDeg, NV_TABLE_SLIDER_DESC, NV_TABLE_SLIDER_VALUE, 10.0f);
   w.set_f32(kSlDeg, NV_TABLE_SLIDER_DESC, NV_TABLE_SLIDER_MIN, 10.0f);
   w.set_f32(kSlDeg, NV_TABLE_SLIDER_DESC, NV_TABLE_SLIDER_MAX, 10.0f);
+  w.set(kTp, NV_TABLE_TIME_PICKER_DESC, NV_TABLE_TIME_PICKER_VALUE, 52200u);
+  w.set_f32(kStp, NV_TABLE_STEPPER_DESC, NV_TABLE_STEPPER_VALUE, 5.0f);
+  w.set_f32(kStp, NV_TABLE_STEPPER_DESC, NV_TABLE_STEPPER_MIN, 0.0f);
+  w.set_f32(kStp, NV_TABLE_STEPPER_DESC, NV_TABLE_STEPPER_MAX, 10.0f);
 
   // Top-layer popover placed to the right (x=300..400), hosting a native ColorPicker child.
   w.set(kPop, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_INSET_LEFT, h::length_points(300.0f));
@@ -226,10 +244,10 @@ void test_gtk_owns_native_pointer_and_top_layer() {
   const uint32_t pop_kids[] = {kPopCp};
   w.set_children(kPop, pop_kids);
 
-  const uint32_t kids[] = {kBox, kCp, kSeg, kSl, kSlDeg, kPop};
+  const uint32_t kids[] = {kBox, kCp, kSeg, kSl, kSlDeg, kTp, kStp, kPop};
   w.set_children(1u, kids);
 
-  NvGtkHost host(GtkHostConfig{.surface_id = 1u, .width = 500.0f, .height = 400.0f});
+  NvGtkHost host(GtkHostConfig{.surface_id = 1u, .width = 500.0f, .height = 500.0f});
   nv::host_modules::register_component_plugins(host);
   NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
 
@@ -248,7 +266,7 @@ void test_gtk_owns_native_pointer_and_top_layer() {
   NV_CHECK(count_pointer_down(app.events, mark, kBox) == 1u);
   (void)sample_at(NV_INTERACTION_EVENT_POINTER_UP, kBox, 0u, 0u);
 
-  for (uint32_t id : {kCp, kSeg, kSl}) {
+  for (uint32_t id : {kCp, kSeg, kSl, kTp, kStp}) {
     mark = app.events.size();
     NV_CHECK(press_at(id, 0u) == 0u);
     NV_CHECK(sample_at(NV_INTERACTION_EVENT_POINTER_MOVE, id, 0u, 1u) == 0u);
@@ -417,8 +435,8 @@ void test_gtk_live_kitchen_sink_forms_native_controls() {
 
 void nv_test_gtk_leaf_measure_pointer_parity() {
 #if NV_MOD_BUTTON && NV_MOD_TOGGLE && NV_MOD_PROGRESS && NV_MOD_CHECKBOX && NV_MOD_SLIDER && NV_MOD_SELECT && \
-    NV_MOD_DATE_PICKER && NV_MOD_SEGMENTED_CONTROL && NV_MOD_COLOR_PICKER
-  test_gtk_all_nine_controls_intrinsic_sizing();
+    NV_MOD_DATE_PICKER && NV_MOD_SEGMENTED_CONTROL && NV_MOD_COLOR_PICKER && NV_MOD_TIME_PICKER && NV_MOD_STEPPER
+  test_gtk_all_eleven_controls_intrinsic_sizing();
   test_gtk_owns_native_pointer_and_top_layer();
   test_gtk_live_kitchen_sink_forms_native_controls();
 #endif

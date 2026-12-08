@@ -36,6 +36,27 @@ header = "<nv/time_picker/apple/plugin.h>"
 objc = true
 factory = "nv::time_picker::apple::make_time_picker_view_component"
 
+[package.metadata.nativeview.component.gtk]
+subdir = "time-picker/gtk"
+target = "nv::time_picker_gtk"
+raw_targets = ["nv_time_picker_gtk"]
+header = "<nv/time_picker/gtk/component.hpp>"
+factory = "nv::time_picker_gtk::make_time_picker_component"
+
+[package.metadata.nativeview.component.qt]
+subdir = "time-picker/qt"
+target = "nv::time_picker_qt"
+raw_targets = ["nv_time_picker_qt"]
+header = "<nv/time_picker/qt/component.hpp>"
+factory = "nv::time_picker_qt::make_time_picker_component"
+
+[package.metadata.nativeview.component.windows]
+subdir = "time-picker/windows"
+target = "nv::time_picker_windows"
+raw_targets = ["nv_time_picker_windows"]
+header = "<nv/time_picker/windows/component.hpp>"
+factory = "nv::time_picker_windows::make_time_picker_component"
+
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-layout = { workspace = true, optional = true }
