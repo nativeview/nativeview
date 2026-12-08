@@ -266,7 +266,7 @@ fn DocsShellRoot() -> impl View {
 pub fn DocsShell() -> impl View {
     let state = use_docs_state();
     if let Some(highlighter) = state.with_untracked(|s| s.config.code_highlighter.clone())
-        && !crate::render::code_block::has_matching_ambient_code_highlighter(&highlighter)
+        && !crate::render::code_block::has_matching_ambient_code_highlighter(&highlighter, false)
     {
         crate::render::code_block::provide_ambient_code_highlighter(highlighter, false);
     }
@@ -396,7 +396,7 @@ mod tests {
     fn ambient_highlighter_cache_hits_and_evicts_at_cap() {
         let calls = Arc::new(AtomicUsize::new(0));
         let hl: Arc<dyn CodeHighlighter> = Arc::new(TestCounterHighlighter(Arc::clone(&calls)));
-        let ambient = crate::render::code_block::AmbientCodeHighlighter::new(Some(hl), false);
+        let ambient = crate::render::code_block::AmbientCodeHighlighter::new(Some(hl), false, false);
 
         // Repeated calls with same input hit cache without invoking highlighter again.
         let _ = ambient.highlight_cached(Some("rust"), "let cached = 1;", &[1]);
@@ -409,5 +409,86 @@ mod tests {
             let _ = ambient.highlight_cached(Some("rust"), &code, &[]);
         }
         assert!(ambient.cache_len() <= 256);
+    }
+
+    #[test]
+    fn docs_shell_does_not_reuse_mutable_ambient_highlighter_even_when_prehighlighted_matches() {
+        let h1_calls = Arc::new(AtomicUsize::new(0));
+        let h2_calls = Arc::new(AtomicUsize::new(0));
+        let h1: Arc<dyn CodeHighlighter> = Arc::new(TestCounterHighlighter(Arc::clone(&h1_calls)));
+        let h2: Arc<dyn CodeHighlighter> = Arc::new(TestCounterHighlighter(Arc::clone(&h2_calls)));
+
+        let mut src = SiteSource::new();
+        src.insert(
+            "index.mdx",
+            "---\ntitle: MutableIso\n---\n\n<CodeGroup>\n```rust title=\"One\"\nlet one = 1;\n```\n```rust title=\"Two\"\nlet two = 2;\n```\n</CodeGroup>\n",
+        );
+        let site = Arc::new(compile_site(&src, &CompileOptions::default()));
+        let config = DocsSiteConfig::new("MutableIso")
+            .with_docs_prefix("/docs")
+            .with_shared_code_highlighter(Arc::clone(&h1));
+        let initial = DocsAppState::new(
+            config,
+            site,
+            Arc::new(PlaygroundRegistry::new()),
+            DocsHostServices::new(),
+            DocsRoute::new("/docs"),
+            DocsViewport::desktop_default(),
+        );
+
+        let outer_ambient_slot: std::rc::Rc<
+            std::cell::RefCell<Option<crate::render::code_block::AmbientCodeHighlighter>>,
+        > = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let slot_for_mount = std::rc::Rc::clone(&outer_ambient_slot);
+        let h1_for_outer = Arc::clone(&h1);
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            // Same Arc + same `prehighlighted_at_parse = false`, differing ONLY in `mutable = true`.
+            let outer = crate::render::code_block::provide_mutable_ambient_code_highlighter(
+                Some(Arc::clone(&h1_for_outer)),
+                false,
+            );
+            *slot_for_mount.borrow_mut() = Some(outer);
+            let (docs_state, _sig) = DocsState::mount_from(initial);
+            provide_context(docs_state);
+            DocsShell::new()
+        });
+        let mut backend = HeadlessBackend::new();
+        surface.commit_to(FrameId(1), &mut backend).expect("frame 1");
+        assert_eq!(h1_calls.load(Ordering::Relaxed), 1);
+        assert_eq!(h2_calls.load(Ordering::Relaxed), 0);
+
+        // Mutate the outer ambient in place to H2 while DocsShell stays mounted.
+        outer_ambient_slot
+            .borrow()
+            .as_ref()
+            .expect("outer ambient")
+            .sync_highlighter(Some(Arc::clone(&h2)));
+
+        let two = surface
+            .store()
+            .live_nodes()
+            .find(|&id| {
+                surface
+                    .store()
+                    .try_row::<TextContent>(id)
+                    .is_some_and(|t| t.text() == "Two")
+            })
+            .map(|id| surface.store().parent(id).unwrap_or(id))
+            .expect("Two tab trigger");
+        let mut batch = EventBatchBuf::with_capacity(1, 0);
+        batch.push_press(SurfaceId::ROOT, two, TimestampUs::ZERO, 2.0, 2.0);
+        surface.dispatch_events(batch.as_validated());
+        surface.commit_to(FrameId(2), &mut backend).expect("frame 2");
+
+        assert_eq!(
+            h1_calls.load(Ordering::Relaxed),
+            2,
+            "DocsShell must keep using its own immutable H1 ambient after outer mutable ambient swaps"
+        );
+        assert_eq!(
+            h2_calls.load(Ordering::Relaxed),
+            0,
+            "mutating outer mutable ambient to H2 must not affect nested DocsShell"
+        );
     }
 }

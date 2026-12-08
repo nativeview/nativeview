@@ -18,6 +18,7 @@ use nativeview_view::{component, AnyView, AriaProps, Node, Show, Text, View};
 use crate::hooks::try_use_docs_state;
 use crate::render::markdown::{dispatch_standalone_copy, try_use_markdown_callbacks};
 use crate::render::{focusable_mod, html_data_attrs, scroll_y};
+use crate::state::DocsState;
 use crate::theme::syntax_color;
 
 const MAX_HIGHLIGHT_CACHE_ENTRIES: usize = 256;
@@ -32,6 +33,7 @@ struct HighlightCacheEntry {
 struct AmbientHighlighterInner {
     highlighter: Option<Arc<dyn CodeHighlighter>>,
     prehighlighted_at_parse: bool,
+    mutable: bool,
     cache: HashMap<u64, HighlightCacheEntry>,
 }
 
@@ -55,11 +57,13 @@ impl AmbientCodeHighlighter {
     pub(crate) fn new(
         highlighter: Option<Arc<dyn CodeHighlighter>>,
         prehighlighted_at_parse: bool,
+        mutable: bool,
     ) -> Self {
         Self {
             inner: Rc::new(RefCell::new(AmbientHighlighterInner {
                 highlighter,
                 prehighlighted_at_parse,
+                mutable,
                 cache: HashMap::default(),
             })),
         }
@@ -83,11 +87,18 @@ impl AmbientCodeHighlighter {
     }
 
     fn matches_highlighter(&self, target: &Arc<dyn CodeHighlighter>) -> bool {
-        self.inner
-            .borrow()
-            .highlighter
-            .as_ref()
-            .is_some_and(|h| Arc::ptr_eq(h, target))
+        self.inner.borrow().highlighter.as_ref().is_some_and(|h| Arc::ptr_eq(h, target))
+    }
+
+    fn matches_reusable(
+        &self,
+        target: &Arc<dyn CodeHighlighter>,
+        prehighlighted_at_parse: bool,
+    ) -> bool {
+        let inner = self.inner.borrow();
+        !inner.mutable
+            && inner.prehighlighted_at_parse == prehighlighted_at_parse
+            && inner.highlighter.as_ref().is_some_and(|h| Arc::ptr_eq(h, target))
     }
 
     fn prehighlighted_at_parse(&self) -> bool {
@@ -115,11 +126,7 @@ impl AmbientCodeHighlighter {
 
         let computed = highlighter.highlight(lang, code, highlight_lines);
         let mut inner = self.inner.borrow_mut();
-        if inner
-            .highlighter
-            .as_ref()
-            .is_some_and(|h| Arc::ptr_eq(h, &highlighter))
-        {
+        if inner.highlighter.as_ref().is_some_and(|h| Arc::ptr_eq(h, &highlighter)) {
             if inner.cache.len() >= MAX_HIGHLIGHT_CACHE_ENTRIES {
                 inner.cache.clear();
             }
@@ -156,19 +163,24 @@ fn is_code_highlighting_deferred() -> bool {
     try_use_context::<DeferCodeHighlighting>().is_some_and(|d| d.0)
 }
 
-/// Returns `true` when an enclosing [`AmbientCodeHighlighter`] already provides the same
-/// [`CodeHighlighter`] instance (`Arc::ptr_eq`).
-pub(crate) fn has_matching_ambient_code_highlighter(target: &Arc<dyn CodeHighlighter>) -> bool {
+/// Returns `true` when an enclosing immutable [`AmbientCodeHighlighter`] already provides the
+/// same [`CodeHighlighter`] (`Arc::ptr_eq`) and `prehighlighted_at_parse` mode.
+pub(crate) fn has_matching_ambient_code_highlighter(
+    target: &Arc<dyn CodeHighlighter>,
+    prehighlighted_at_parse: bool,
+) -> bool {
     try_use_context::<AmbientCodeHighlighter>()
-        .is_some_and(|ambient| ambient.matches_highlighter(target))
+        .is_some_and(|ambient| ambient.matches_reusable(target, prehighlighted_at_parse))
 }
 
-/// Provides an ambient [`CodeHighlighter`] context for descendant code renderers.
+/// Provides an immutable ambient [`CodeHighlighter`] context for descendant code renderers.
 pub(crate) fn provide_ambient_code_highlighter(
     highlighter: Arc<dyn CodeHighlighter>,
     prehighlighted_at_parse: bool,
 ) -> AmbientCodeHighlighter {
-    provide_mutable_ambient_code_highlighter(Some(highlighter), prehighlighted_at_parse)
+    let ambient = AmbientCodeHighlighter::new(Some(highlighter), prehighlighted_at_parse, false);
+    provide_context(ambient.clone());
+    ambient
 }
 
 /// Provides a mutable ambient [`CodeHighlighter`] context that can be synchronized after mount.
@@ -176,7 +188,7 @@ pub(crate) fn provide_mutable_ambient_code_highlighter(
     highlighter: Option<Arc<dyn CodeHighlighter>>,
     prehighlighted_at_parse: bool,
 ) -> AmbientCodeHighlighter {
-    let ambient = AmbientCodeHighlighter::new(highlighter, prehighlighted_at_parse);
+    let ambient = AmbientCodeHighlighter::new(highlighter, prehighlighted_at_parse, true);
     provide_context(ambient.clone());
     ambient
 }
@@ -247,16 +259,10 @@ pub fn CodeBlockView(block: CodeBlock, block_key: String) -> impl View {
             if ambient.prehighlighted_at_parse() && !block.highlighted.is_empty() {
                 Some(block.highlighted.clone())
             } else {
-                ambient.highlight_cached(
-                    block.lang.as_deref(),
-                    &block.code,
-                    &block.highlight_lines,
-                )
+                ambient.highlight_cached(block.lang.as_deref(), &block.code, &block.highlight_lines)
             }
         } else {
-            winner.and_then(|h| {
-                h.highlight(block.lang.as_deref(), &block.code, &block.highlight_lines)
-            })
+            winner.and_then(|h| h.highlight(block.lang.as_deref(), &block.code, &block.highlight_lines))
         };
         custom.unwrap_or_else(|| {
             if !block.highlighted.is_empty() {
@@ -271,6 +277,10 @@ pub fn CodeBlockView(block: CodeBlock, block_key: String) -> impl View {
         .lang(block.lang)
         .title(block.title)
         .show_line_numbers(block.show_line_numbers)
+}
+
+fn is_code_copied(state: Option<DocsState>, local_copied: LocalSignal<bool>, key: &str) -> bool {
+    state.map_or_else(|| local_copied.get(), |s| s.is_code_copied(key))
 }
 
 /// Reusable highlighted code-block component shared by fenced blocks, `<CodeGroup>`, and
@@ -530,10 +540,7 @@ pub fn HighlightedCodeView(
                                 )]))
                                 .style(move || {
                                     let theme = use_theme();
-                                    let copied = state.map_or_else(
-                                        || local_copied.get(),
-                                        |s| s.is_code_copied(&key_for_style),
-                                    );
+                                    let copied = is_code_copied(state, local_copied, &key_for_style);
                                     let copy_bg = if copied {
                                         theme.status.accent.subtle
                                     } else {
@@ -564,11 +571,7 @@ pub fn HighlightedCodeView(
                                 })
                                 .child(
                                     Text(move || {
-                                        let copied = state.map_or_else(
-                                            || local_copied.get(),
-                                            |s| s.is_code_copied(&key_for_label),
-                                        );
-                                        if copied {
+                                        if is_code_copied(state, local_copied, &key_for_label) {
                                             "✓ Copied"
                                         } else {
                                             "Copy"
@@ -576,11 +579,7 @@ pub fn HighlightedCodeView(
                                     })
                                     .style(move || {
                                         let theme = use_theme();
-                                        let copied = state.map_or_else(
-                                            || local_copied.get(),
-                                            |s| s.is_code_copied(&key_for_fg),
-                                        );
-                                        let copy_fg = if copied {
+                                        let copy_fg = if is_code_copied(state, local_copied, &key_for_fg) {
                                             theme.status.accent.text
                                         } else {
                                             theme.text.secondary
@@ -608,12 +607,7 @@ pub fn HighlightedCodeView(
                                         .overflow_mode(Overflow::Hidden),
                                 )
                                 .child(Show::new(
-                                    move || {
-                                        state.map_or_else(
-                                            || local_copied.get(),
-                                            |s| s.is_code_copied(&key_for_live),
-                                        )
-                                    },
+                                    move || is_code_copied(state, local_copied, &key_for_live),
                                     || {
                                         Text("Copied to clipboard").style(move || {
                                             let theme = use_theme();

@@ -13,6 +13,7 @@ use nativeview_docs::{
     PlaygroundMeta, PlaygroundRegistry, StreamingMarkdownHandle, StreamingMarkdownView,
     create_docs_surface_with_pages, create_docs_surface_with_state, syntax_color,
 };
+use nativeview_docs::render::DocsArticle;
 use nativeview_docs::render::code_block::CodeBlockView;
 use nativeview_mdx::{
     ApiCrate, ApiIndex, ApiItem, ApiItemKind, ApiMember, ApiMemberKind, CodeBlock, CompileOptions,
@@ -822,4 +823,203 @@ fn streaming_markdown_view_resets_defer_context_for_committed_branch_and_syncs_t
         "stale H1 tokens must be invalidated after set_code_highlighter"
     );
     assert_eq!(h2_calls.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn docs_shell_nested_in_markdown_view_with_same_highlighter_invokes_config_highlighter() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let shared_hl: Arc<dyn CodeHighlighter> = Arc::new(CountingTokenHighlighter {
+        target_lang: "rust",
+        kind: MdxTokenKind::DiffAdd,
+        calls: Arc::clone(&calls),
+    });
+
+    // `compile_site` pre-populates `block.highlighted` using `limn-hl` at compile time.
+    let mut site_src = SiteSource::new();
+    site_src.insert(
+        "index.mdx",
+        "---\ntitle: Nested\n---\n\n```rust\nlet shell_prehighlighted = 123;\n```\n",
+    );
+    let site = Arc::new(compile_site(&site_src, &CompileOptions::default()));
+    let compiled_page = site.pages[0].clone();
+    assert!(
+        !compiled_page.blocks.is_empty(),
+        "compiled docs page must contain pre-highlighted code block"
+    );
+
+    let nested_entered = Arc::new(AtomicBool::new(false));
+    let hl_for_outer = Arc::clone(&shared_hl);
+    let mut custom_pages = CustomPageRegistry::new();
+    custom_pages.register("/nested-md", move || {
+        if !nested_entered.swap(true, Ordering::Relaxed) {
+            let callbacks = MarkdownCallbacks::new()
+                .with_shared_code_highlighter(Arc::clone(&hl_for_outer))
+                .with_custom_block(|block| {
+                    if matches!(
+                        block,
+                        nativeview_mdx::Block::Paragraph { content, .. }
+                            if matches!(content.as_slice(), [nativeview_mdx::Inline::Text(t)] if t == "OUTER_SHELL_HOST")
+                    ) {
+                        Some(AnyView::new(DocsShell::new()))
+                    } else {
+                        None
+                    }
+                });
+            AnyView::new(
+                MarkdownView::new("OUTER_SHELL_HOST\n\n".to_owned())
+                    .callbacks(Some(callbacks))
+                    .scope_prefix("outer-md-same-arc".to_owned()),
+            )
+        } else {
+            AnyView::new(DocsArticle::new(compiled_page.clone()))
+        }
+    });
+
+    let config = DocsSiteConfig::new("Nested Docs")
+        .with_docs_prefix("/docs")
+        .with_shared_code_highlighter(Arc::clone(&shared_hl));
+    let mut surface = create_docs_surface_with_pages(
+        SurfaceId::ROOT,
+        "/nested-md",
+        DocsViewport::desktop_default(),
+        config,
+        site,
+        Arc::new(PlaygroundRegistry::new()),
+        Arc::new(custom_pages),
+        DocsHostServices::new(),
+    );
+    let mut backend = HeadlessBackend::new();
+    surface
+        .commit_to(FrameId(1), &mut backend)
+        .expect("nested docs shell in MarkdownView frame");
+
+    let dark_theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let hl_color = syntax_color(&dark_theme.syntax, MdxTokenKind::DiffAdd);
+    assert!(
+        has_colored_text(surface.store(), "let shell_prehighlighted = 123;", hl_color),
+        "DocsShell nested inside MarkdownView with the same Arc highlighter must not inherit prehighlighted_at_parse=true"
+    );
+    assert_eq!(
+        calls.load(Ordering::Relaxed),
+        1,
+        "DocsShell must invoke config.code_highlighter once on its compiled page code block"
+    );
+}
+
+#[test]
+fn docs_shell_nested_in_streaming_markdown_view_with_same_highlighter_isolated_from_swap() {
+    let h1_calls = Arc::new(AtomicUsize::new(0));
+    let h2_calls = Arc::new(AtomicUsize::new(0));
+    let h1: Arc<dyn CodeHighlighter> = Arc::new(CountingTokenHighlighter {
+        target_lang: "rust",
+        kind: MdxTokenKind::DiffAdd,
+        calls: Arc::clone(&h1_calls),
+    });
+    let h2: Arc<dyn CodeHighlighter> = Arc::new(CountingTokenHighlighter {
+        target_lang: "rust",
+        kind: MdxTokenKind::DiffDel,
+        calls: Arc::clone(&h2_calls),
+    });
+
+    let mut site_src = SiteSource::new();
+    site_src.insert(
+        "index.mdx",
+        "---\ntitle: StreamNested\n---\n\n<CodeGroup>\n```rust title=\"Alpha\"\nlet alpha_code = 1;\n```\n```rust title=\"Beta\"\nlet beta_code = 2;\n```\n</CodeGroup>\n",
+    );
+    let site = Arc::new(compile_site(&site_src, &CompileOptions::default()));
+    let compiled_page = site.pages[0].clone();
+
+    let stream = StreamingMarkdownHandle::new().with_shared_code_highlighter(Arc::clone(&h1));
+    let _ = stream.push_chunk("OUTER_SHELL_HOST\n\n");
+    let _ = stream.finish();
+
+    let nested_entered = Arc::new(AtomicBool::new(false));
+    let stream_for_view = stream.clone();
+    let mut custom_pages = CustomPageRegistry::new();
+    custom_pages.register("/nested-stream", move || {
+        if !nested_entered.swap(true, Ordering::Relaxed) {
+            let callbacks = MarkdownCallbacks::new().with_custom_block(|block| {
+                if matches!(
+                    block,
+                    nativeview_mdx::Block::Paragraph { content, .. }
+                        if matches!(content.as_slice(), [nativeview_mdx::Inline::Text(t)] if t == "OUTER_SHELL_HOST")
+                ) {
+                    Some(AnyView::new(DocsShell::new()))
+                } else {
+                    None
+                }
+            });
+            AnyView::new(
+                StreamingMarkdownView::new(stream_for_view.clone())
+                    .callbacks(Some(callbacks))
+                    .scope_prefix("outer-stream-same-arc".to_owned()),
+            )
+        } else {
+            AnyView::new(DocsArticle::new(compiled_page.clone()))
+        }
+    });
+
+    let config = DocsSiteConfig::new("Stream Nested Docs")
+        .with_docs_prefix("/docs")
+        .with_shared_code_highlighter(Arc::clone(&h1));
+    let mut surface = create_docs_surface_with_pages(
+        SurfaceId::ROOT,
+        "/nested-stream",
+        DocsViewport::desktop_default(),
+        config,
+        site,
+        Arc::new(PlaygroundRegistry::new()),
+        Arc::new(custom_pages),
+        DocsHostServices::new(),
+    );
+    let mut backend = HeadlessBackend::new();
+    surface
+        .commit_to(FrameId(1), &mut backend)
+        .expect("frame 1");
+
+    let dark_theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let h1_color = syntax_color(&dark_theme.syntax, MdxTokenKind::DiffAdd);
+    let h2_color = syntax_color(&dark_theme.syntax, MdxTokenKind::DiffDel);
+    assert!(
+        has_colored_text(surface.store(), "let alpha_code = 1;", h1_color),
+        "initial DocsShell tab must use H1 even when nested in StreamingMarkdownView sharing the same Arc"
+    );
+    assert_eq!(h1_calls.load(Ordering::Relaxed), 1);
+    assert_eq!(h2_calls.load(Ordering::Relaxed), 0);
+
+    // Swap the outer StreamingMarkdownHandle's highlighter to H2 after mount.
+    stream.set_code_highlighter(Some(Arc::clone(&h2)));
+    surface
+        .commit_to(FrameId(2), &mut backend)
+        .expect("frame 2");
+
+    // Switch to tab "Beta" inside DocsShell: it must STILL render with H1, not H2!
+    let beta_tab = surface
+        .store()
+        .live_nodes()
+        .find(|&id| {
+            surface
+                .store()
+                .try_row::<TextContent>(id)
+                .is_some_and(|t| t.text() == "Beta")
+        })
+        .map(|id| surface.store().parent(id).unwrap_or(id))
+        .expect("Beta tab trigger");
+    press_node(&mut surface, beta_tab);
+    surface
+        .commit_to(FrameId(3), &mut backend)
+        .expect("frame 3");
+
+    assert!(
+        has_colored_text(surface.store(), "let beta_code = 2;", h1_color),
+        "DocsShell ambient highlighter must stay isolated from outer stream.set_code_highlighter swaps"
+    );
+    assert!(
+        !has_colored_text(surface.store(), "let beta_code = 2;", h2_color),
+        "outer StreamingMarkdownView swap to H2 must not leak into nested DocsShell"
+    );
+    // Frame 1 highlighted Alpha (1), frame 2's committed_rev remounted DocsShell with Alpha (2),
+    // and frame 3 switched to Beta (3) — every call used H1 and zero calls leaked to H2.
+    assert_eq!(h1_calls.load(Ordering::Relaxed), 3);
+    assert_eq!(h2_calls.load(Ordering::Relaxed), 0);
 }

@@ -218,8 +218,14 @@ pub fn MarkdownView(
         .as_ref()
         .and_then(|c| c.code_highlighter.clone())
         .or_else(try_use_ambient_code_highlighter);
-    if let Some(cb) = callbacks {
+    if let Some(mut cb) = callbacks {
+        cb.code_highlighter = None;
         provide_context(cb);
+    } else if let Some(mut outer_cb) = try_use_markdown_callbacks()
+        && outer_cb.code_highlighter.is_some()
+    {
+        outer_cb.code_highlighter = None;
+        provide_context(outer_cb);
     }
     provide_defer_code_highlighting(false);
     if let Some(ref h) = active_highlighter {
