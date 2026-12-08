@@ -156,25 +156,7 @@ public final class NvAppSceneAppleHost: HybridAppSceneHost, @unchecked Sendable 
     }
 
     private func validateOpenSpec(_ spec: SurfaceOpenSpec) throws {
-        let maxKey = Int(nv_app_scene_max_surface_key_bytes())
-        let maxTitle = Int(nv_app_scene_max_window_title_bytes())
-        if spec.surfaceKey.isEmpty || spec.surfaceKey.utf8.count > maxKey || spec.surfaceKey.contains("\0") {
-            throw DirectError.status(ModStatus.invalidArg.rawValue)
-        }
-        if spec.title.utf8.count > maxTitle || spec.title.contains("\0") {
-            throw DirectError.status(ModStatus.invalidArg.rawValue)
-        }
-        let b = spec.initialBounds
-        if !b.x.isFinite || !b.y.isFinite || !b.width.isFinite || !b.height.isFinite ||
-            b.width <= 0 || b.height <= 0 {
-            throw DirectError.status(ModStatus.invalidArg.rawValue)
-        }
-        if spec.role == .sheet && spec.parentSurfaceId == 0 {
-            throw DirectError.status(ModStatus.invalidArg.rawValue)
-        }
-        if spec.role == .anchoredFlyout && spec.anchorKind == .none {
-            throw DirectError.status(ModStatus.invalidArg.rawValue)
-        }
+        try AppSceneValidation.validateOpenSpec(spec)
     }
 
     public func capabilities(surface: NvSurfaceToken) throws -> AppSceneCapabilities {
@@ -212,9 +194,7 @@ public final class NvAppSceneAppleHost: HybridAppSceneHost, @unchecked Sendable 
 
     public func setAppBadge(surface: NvSurfaceToken, label: String?) throws {
         _ = surface
-        if let label, label.contains("\0") {
-            throw DirectError.status(ModStatus.invalidArg.rawValue)
-        }
+        try AppSceneValidation.validateBadge(label)
         let rc: Int32
         if let label {
             let bytes = Array(label.utf8)
@@ -414,10 +394,10 @@ public final class NvAppSceneAppleHost: HybridAppSceneHost, @unchecked Sendable 
 
     public func setSurfaceTitle(surface: NvSurfaceToken, surfaceId: UInt32, title: String) throws {
         _ = surface
-        let maxTitle = Int(nv_app_scene_max_window_title_bytes())
-        guard surfaceId != 0, !title.contains("\0"), title.utf8.count <= maxTitle else {
+        guard surfaceId != 0 else {
             throw DirectError.status(ModStatus.invalidArg.rawValue)
         }
+        try AppSceneValidation.validateTitle(title)
         stateLock.lock()
         guard var rec = surfaces[surfaceId] else {
             stateLock.unlock()
@@ -436,11 +416,10 @@ public final class NvAppSceneAppleHost: HybridAppSceneHost, @unchecked Sendable 
 
     public func setSurfaceBounds(surface: NvSurfaceToken, surfaceId: UInt32, bounds: ScreenRect) throws {
         _ = surface
-        guard surfaceId != 0, bounds.x.isFinite, bounds.y.isFinite,
-              bounds.width.isFinite, bounds.height.isFinite,
-              bounds.width >= 0, bounds.height >= 0 else {
+        guard surfaceId != 0 else {
             throw DirectError.status(ModStatus.invalidArg.rawValue)
         }
+        try AppSceneValidation.validateRect(bounds, requirePositive: true)
         stateLock.lock()
         guard var rec = surfaces[surfaceId] else {
             stateLock.unlock()
@@ -491,9 +470,7 @@ public final class NvAppSceneAppleHost: HybridAppSceneHost, @unchecked Sendable 
 
     public func reanchorFlyout(surface: NvSurfaceToken, spec: FlyoutReanchorSpec) throws {
         _ = surface
-        guard spec.surfaceId != 0, spec.anchorKind != .none else {
-            throw DirectError.status(ModStatus.invalidArg.rawValue)
-        }
+        try AppSceneValidation.validateReanchorSpec(spec)
         stateLock.lock()
         guard var rec = surfaces[spec.surfaceId], rec.spec.role == .anchoredFlyout else {
             stateLock.unlock()

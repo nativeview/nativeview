@@ -106,3 +106,15 @@ cmake --build packages/modules/app-scene/example/gtk/build
 ctest --test-dir packages/modules/app-scene/example/gtk/build --output-on-failure
 packages/modules/app-scene/example/gtk/build/app_scene_gtk_showcase
 ```
+
+## Standalone macOS SwiftUI Showcase (`macos/`)
+
+Standalone Swift 6 SwiftUI showcase (`packages/modules/app-scene/example/macos/`) wired directly to `NvAppSceneAppleHost` (`NativeViewAppSceneApple` + `AppSceneHybridAbi`), exercising live `NSScreen` displays, `AppPresence` (`NSApplication.activationPolicy`), Dock tile badges, multi-surface lifecycle controls (secondary, floating panel, anchored flyout, modal sheet), close-veto handling, and generated `APP_SCENE_POLICY` validation probes.
+
+Run `cargo xtask codegen abi` first on a fresh checkout so generated ABI and policy headers exist:
+
+```bash
+swift test --package-path packages/modules/app-scene/example/macos -Xswiftc -warnings-as-errors
+swift build --package-path packages/modules/app-scene/example/macos -Xswiftc -warnings-as-errors
+swift run --package-path packages/modules/app-scene/example/macos AppSceneShowcaseApp
+```
