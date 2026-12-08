@@ -994,6 +994,9 @@
         "leaves": {
           "web": "verified"
         },
+        "example_platforms": [
+          "web"
+        ],
         "disposition": "keep",
         "summary": "Pure-spec nv.island NvTable and permanent-teardown IslandState lifecycle state machine with canonical IslandTrigger (Load/Visible/Idle/Interaction) and lazy browser loader leaf (nativeview-island-web) shared by nativeview-docs, nativeview-mdx, and web-shell."
       },

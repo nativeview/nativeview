@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NativeView Island Showcase</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 24px;
+      background: #0b1120;
+      color: #e2e8f0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    #app {
+      display: flex;
+      justify-content: center;
+    }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+  <script type="module">
+    import init, { start_island_showcase } from "../pkg/nativeview_island_showcase.js";
+    await init();
+    window.__nvIslandShowcase = start_island_showcase("app");
+  </script>
+</body>
+</html>
