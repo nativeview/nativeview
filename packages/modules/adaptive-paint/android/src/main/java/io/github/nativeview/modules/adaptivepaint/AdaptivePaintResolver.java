@@ -44,6 +44,17 @@ public final class AdaptivePaintResolver {
         }
     }
 
+    private static void validateReader(TableReader reader) {
+        Objects.requireNonNull(reader, "reader");
+        if (!AdaptivePaint.KEY.equals(reader.key())) {
+            throw new IllegalArgumentException("TableReader key mismatch: expected nv.adaptive_paint");
+        }
+        if (reader.words() < AdaptivePaint.WORDS) {
+            throw new IllegalArgumentException(
+                    "TableReader words " + reader.words() + " < " + AdaptivePaint.WORDS);
+        }
+    }
+
     private static int readBits(int[] rowWords, FieldSpec spec) {
         return (rowWords[spec.word] >>> spec.shift) & fieldMask(spec);
     }
@@ -110,13 +121,13 @@ public final class AdaptivePaintResolver {
 
     /** Reads {@link AdaptivePaint#BG_TONE} directly from a {@link TableReader} without copying. */
     public static int bgTone(TableReader reader, int row) {
-        Objects.requireNonNull(reader, "reader");
+        validateReader(reader);
         return reader.u32(row, AdaptivePaint.BG_TONE);
     }
 
     /** Reads {@link AdaptivePaint#FG_TONE} directly from a {@link TableReader} without copying. */
     public static int fgTone(TableReader reader, int row) {
-        Objects.requireNonNull(reader, "reader");
+        validateReader(reader);
         return reader.u32(row, AdaptivePaint.FG_TONE);
     }
 
@@ -184,11 +195,18 @@ public final class AdaptivePaintResolver {
             int lightFallbackRgba,
             boolean darkMode,
             SystemColorLookup systemLookup) {
-        Objects.requireNonNull(reader, "reader");
+        validateReader(reader);
         final int role = reader.u32(row, systemSpec);
-        final boolean hasDark = reader.isPresent(row, darkSpec);
-        final int darkRgba = hasDark ? reader.color(row, darkSpec) : 0;
-        return resolveChannel(role, lightFallbackRgba, hasDark, darkRgba, darkMode, systemLookup);
+        if (role != SystemColor.NONE && systemLookup != null) {
+            final Integer resolved = systemLookup.resolve(role, darkMode);
+            if (resolved != null) {
+                return resolved.intValue();
+            }
+        }
+        if (darkMode && reader.isPresent(row, darkSpec)) {
+            return reader.color(row, darkSpec);
+        }
+        return lightFallbackRgba;
     }
 
     /** Resolves background paint from a packed row array; returns packed {@code RGBA8888}. */

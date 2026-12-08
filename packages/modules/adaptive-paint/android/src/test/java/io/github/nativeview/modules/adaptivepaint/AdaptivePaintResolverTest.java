@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.Rgba;
 import io.github.nativeview.host.TableReader;
 import io.github.nativeview.modules.adaptivepaint.generated.NvAdaptivePaintTables.AdaptivePaint;
@@ -301,5 +302,46 @@ final class AdaptivePaintResolverTest {
         assertThrows(
                 NullPointerException.class,
                 () -> AdaptivePaintResolver.resolveBorder((TableReader) null, 0, 0, false, null));
+
+        final ByteBuffer dummyBuf = ByteBuffer.allocateDirect(16).order(ByteOrder.LITTLE_ENDIAN);
+        final TableReader wrongKeyReader = new TableReader().attach(
+                Key64.fromHalves(0x11111111, 0x22222222),
+                0,
+                AdaptivePaint.WORDS,
+                1,
+                dummyBuf,
+                null,
+                null,
+                0,
+                null,
+                0,
+                null,
+                0,
+                null,
+                0);
+        assertThrows(IllegalArgumentException.class, () -> AdaptivePaintResolver.bgTone(wrongKeyReader, 0));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> AdaptivePaintResolver.resolveBackground(wrongKeyReader, 0, 0, true, null));
+
+        final TableReader shortWordsReader = new TableReader().attach(
+                AdaptivePaint.KEY,
+                0,
+                2,
+                1,
+                dummyBuf,
+                null,
+                null,
+                0,
+                null,
+                0,
+                null,
+                0,
+                null,
+                0);
+        assertThrows(IllegalArgumentException.class, () -> AdaptivePaintResolver.fgTone(shortWordsReader, 0));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> AdaptivePaintResolver.resolveBorder(shortWordsReader, 0, 0, true, null));
     }
 }
