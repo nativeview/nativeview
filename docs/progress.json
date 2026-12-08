@@ -706,6 +706,21 @@
         ]
       },
       {
+        "id": "color-picker",
+        "category": "ui-primitive",
+        "level": "L1",
+        "direct_spec": false,
+        "leaves": {
+          "skia": "verified",
+          "web": "verified"
+        },
+        "disposition": "implement",
+        "summary": "Native color picker (`nv.color_picker`) schema, zero-alloc hex codec, `ColorPickerEvent` ABI (`Change`/`Commit`), `COLOR_PICKER_POLICY`, zero-alloc `ColorPickerMeasureHook`, Web (`ColorPickerWebSystem` emitting `<input type=\"color\">` with controlled snapback), Skia (`ColorPickerSkiaSystem` with alpha checkerboard and optional hex readout), and `nativeview-ui` `NativeColorPicker`.",
+        "gaps": [
+          "Native host widget leaves (Apple/SwiftUI, C++/GTK4/Qt 6/Windows, Android/Compose, Dart/Flutter) remain open for follow-up slices."
+        ]
+      },
+      {
         "id": "date-picker",
         "category": "ui-primitive",
         "level": "L1",
@@ -1117,6 +1132,21 @@
         "summary": "Canonical per-OS Direct-FFI secret storage cores with zero plaintext fallback: Apple SecItem* Keychain, Win32 CredMan (2,560 B limit + SecureZeroMemory), Linux pure-GIO org.freedesktop.secrets, Android AndroidKeyStore AES-256-GCM + AAD, Dart/Flutter (native dart:ffi + web-safe contract), and standalone interactive packages/modules/secure-store/example showcase apps (Skia desktop, macOS & iOS Simulator SwiftUI, Android, Linux GTK4+GIO, and Flutter).",
         "gaps": [
           "Live Win32 CredMan and Linux Secret Service daemon runs pending off-machine."
+        ]
+      },
+      {
+        "id": "segmented-control",
+        "category": "ui-primitive",
+        "level": "L1",
+        "direct_spec": false,
+        "leaves": {
+          "skia": "verified",
+          "web": "verified"
+        },
+        "disposition": "implement",
+        "summary": "Native segmented control (`nv.segmented_control`) schema, zero-copy `SegmentedOptions` FlatResource (`nv.res.segmented_options`), `SegmentedControlEvent` ABI, `SEGMENTED_CONTROL_POLICY`, zero-alloc `SegmentedControlMeasureHook`, Web (`SegmentedControlWebSystem` emitting `role=\"radiogroup\"` + `role=\"radio\"` buttons), Skia (`SegmentedControlSkiaSystem` with light/dark track/pill/dividers), and `nativeview-ui` `NativeSegmentedControl`.",
+        "gaps": [
+          "Native host widget leaves (Apple/SwiftUI, C++/GTK4/Qt 6/Windows, Android/Compose, Dart/Flutter) remain open for follow-up slices."
         ]
       },
       {

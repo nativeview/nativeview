@@ -41,7 +41,9 @@ mod m4a_review_fixes;
 #[cfg(feature = "overlays")]
 mod modal_shortcut_barrier;
 mod native_checkbox;
+mod native_color_picker;
 mod native_date_picker;
+mod native_segmented_control;
 mod native_select;
 mod native_slider;
 #[cfg(feature = "overlays")]

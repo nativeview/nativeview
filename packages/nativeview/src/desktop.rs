@@ -17,6 +17,8 @@ use nativeview_button::{Button as ButtonTable, ButtonMeasureHook};
 use nativeview_button_skia::ButtonSkiaSystem;
 use nativeview_checkbox::{Checkbox as CheckboxTable, CheckboxMeasureHook};
 use nativeview_checkbox_skia::CheckboxSkiaSystem;
+use nativeview_color_picker::{ColorPicker as ColorPickerTable, ColorPickerMeasureHook};
+use nativeview_color_picker_skia::ColorPickerSkiaSystem;
 use nativeview_date_picker::{DatePicker as DatePickerTable, DatePickerMeasureHook};
 use nativeview_date_picker_skia::DatePickerSkiaSystem;
 use nativeview_canvas::DirectCanvasRegistry;
@@ -29,6 +31,10 @@ use nativeview_interop::{AppPresence, SurfacePresentation};
 use nativeview_layout::StoreLayoutEngine;
 use nativeview_progress::{Progress as ProgressTable, ProgressMeasureHook};
 use nativeview_progress_skia::ProgressSkiaSystem;
+use nativeview_segmented_control::{
+    SegmentedControl as SegmentedControlTable, SegmentedControlMeasureHook,
+};
+use nativeview_segmented_control_skia::SegmentedControlSkiaSystem;
 use nativeview_select::{Select as SelectTable, SelectMeasureHook};
 use nativeview_select_skia::SelectSkiaSystem;
 use nativeview_slider::{Slider as SliderTable, SliderMeasureHook};
@@ -49,7 +55,9 @@ fn register_standard_skia_systems_with_canvas<L: StoreLayoutEngine>(
         .register_table_system(TextInputSkiaSystem::new())
         .register_table_system(ButtonSkiaSystem)
         .register_table_system(CheckboxSkiaSystem)
+        .register_table_system(ColorPickerSkiaSystem)
         .register_table_system(DatePickerSkiaSystem)
+        .register_table_system(SegmentedControlSkiaSystem)
         .register_table_system(SelectSkiaSystem)
         .register_table_system(SliderSkiaSystem)
         .register_table_system(ToggleSkiaSystem)
@@ -59,7 +67,12 @@ fn register_standard_skia_systems_with_canvas<L: StoreLayoutEngine>(
     backend.register_measure_hook(Image::slot(), Arc::new(ImageMeasureHook));
     backend.register_measure_hook(ButtonTable::slot(), Arc::new(ButtonMeasureHook));
     backend.register_measure_hook(CheckboxTable::slot(), Arc::new(CheckboxMeasureHook));
+    backend.register_measure_hook(ColorPickerTable::slot(), Arc::new(ColorPickerMeasureHook));
     backend.register_measure_hook(DatePickerTable::slot(), Arc::new(DatePickerMeasureHook));
+    backend.register_measure_hook(
+        SegmentedControlTable::slot(),
+        Arc::new(SegmentedControlMeasureHook),
+    );
     backend.register_measure_hook(SelectTable::slot(), Arc::new(SelectMeasureHook));
     backend.register_measure_hook(SliderTable::slot(), Arc::new(SliderMeasureHook));
     backend.register_measure_hook(ToggleTable::slot(), Arc::new(ToggleMeasureHook));

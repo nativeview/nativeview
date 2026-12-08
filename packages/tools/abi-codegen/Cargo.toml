@@ -34,6 +34,7 @@ nativeview-canvas = { workspace = true }
 nativeview-charts = { workspace = true }
 nativeview-checkbox = { workspace = true }
 nativeview-clipboard = { workspace = true }
+nativeview-color-picker = { workspace = true }
 nativeview-date-picker = { workspace = true }
 nativeview-date-text = { workspace = true }
 nativeview-desktop-menu = { workspace = true }
@@ -47,6 +48,7 @@ nativeview-native-component = { workspace = true }
 nativeview-notifications = { workspace = true }
 nativeview-progress = { workspace = true }
 nativeview-secure-store = { workspace = true }
+nativeview-segmented-control = { workspace = true }
 nativeview-select = { workspace = true }
 nativeview-shader = { workspace = true }
 nativeview-slider = { workspace = true }

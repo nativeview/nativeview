@@ -57,6 +57,7 @@ ui = [
     "dep:nativeview-button",
     "dep:nativeview-charts",
     "dep:nativeview-checkbox",
+    "dep:nativeview-color-picker",
     "dep:nativeview-date-picker",
     "dep:nativeview-date-text",
     "dep:nativeview-gauge",
@@ -66,6 +67,7 @@ ui = [
     "dep:nativeview-motion",
     "dep:nativeview-progress",
     "dep:nativeview-scroll-physics",
+    "dep:nativeview-segmented-control",
     "dep:nativeview-select",
     "dep:nativeview-shortcuts",
     "dep:nativeview-slider",
@@ -102,6 +104,9 @@ desktop = [
     "dep:nativeview-checkbox",
     "nativeview-checkbox/layout",
     "dep:nativeview-checkbox-skia",
+    "dep:nativeview-color-picker",
+    "nativeview-color-picker/layout",
+    "dep:nativeview-color-picker-skia",
     "dep:nativeview-date-picker",
     "nativeview-date-picker/layout",
     "dep:nativeview-date-picker-skia",
@@ -112,6 +117,9 @@ desktop = [
     "dep:nativeview-progress",
     "nativeview-progress/layout",
     "dep:nativeview-progress-skia",
+    "dep:nativeview-segmented-control",
+    "nativeview-segmented-control/layout",
+    "dep:nativeview-segmented-control-skia",
     "dep:nativeview-select",
     "nativeview-select/layout",
     "dep:nativeview-select-skia",
@@ -141,10 +149,14 @@ web = [
     "dep:nativeview-button-web",
     "dep:nativeview-checkbox",
     "dep:nativeview-checkbox-web",
+    "dep:nativeview-color-picker",
+    "dep:nativeview-color-picker-web",
     "dep:nativeview-date-picker",
     "dep:nativeview-date-picker-web",
     "dep:nativeview-progress",
     "dep:nativeview-progress-web",
+    "dep:nativeview-segmented-control",
+    "dep:nativeview-segmented-control-web",
     "dep:nativeview-select",
     "dep:nativeview-select-web",
     "dep:nativeview-slider",
@@ -326,6 +338,9 @@ nativeview-checkbox = { workspace = true, optional = true }
 nativeview-checkbox-skia = { workspace = true, optional = true }
 nativeview-checkbox-web = { workspace = true, optional = true }
 nativeview-clipboard = { workspace = true, optional = true }
+nativeview-color-picker = { workspace = true, optional = true }
+nativeview-color-picker-skia = { workspace = true, optional = true }
+nativeview-color-picker-web = { workspace = true, optional = true }
 nativeview-date-picker = { workspace = true, optional = true }
 nativeview-date-picker-skia = { workspace = true, optional = true }
 nativeview-date-picker-web = { workspace = true, optional = true }
@@ -343,6 +358,9 @@ nativeview-progress = { workspace = true, optional = true }
 nativeview-progress-skia = { workspace = true, optional = true }
 nativeview-progress-web = { workspace = true, optional = true }
 nativeview-scroll-physics = { workspace = true, optional = true }
+nativeview-segmented-control = { workspace = true, optional = true }
+nativeview-segmented-control-skia = { workspace = true, optional = true }
+nativeview-segmented-control-web = { workspace = true, optional = true }
 nativeview-select = { workspace = true, optional = true }
 nativeview-select-skia = { workspace = true, optional = true }
 nativeview-select-web = { workspace = true, optional = true }

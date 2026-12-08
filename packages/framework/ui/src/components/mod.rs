@@ -27,10 +27,10 @@ pub mod virtual_list;
 pub mod workbench;
 
 pub use inputs::{
-    actions, drag_drop, form_view, forms, native_checkbox, native_slider, native_switch, radio,
-    range_slider, slider, slider_state, text as text_input,
+    actions, drag_drop, form_view, forms, native_checkbox, native_color_picker, native_slider,
+    native_switch, radio, range_slider, slider, slider_state, text as text_input,
 };
-pub use selection::{listbox, native_select};
+pub use selection::{listbox, native_segmented_control, native_select};
 #[cfg(feature = "overlays")]
 pub use selection::{combobox, combobox_state, select, select_state};
 pub use date::native_date_picker;
@@ -144,8 +144,13 @@ pub use form_view::{
 };
 pub use forms::{Checkbox, CheckboxState, Input, Switch};
 pub use native_checkbox::{CheckboxValue, NativeCheckbox};
+pub use native_color_picker::{ColorPickerEvent, ColorPickerValue, NativeColorPicker};
 pub use native_slider::{NativeSlider, SliderEvent, SliderValue};
 pub use native_date_picker::{DatePickerEvent, DatePickerValue, NativeDatePicker};
+pub use native_segmented_control::{
+    NativeSegmentedControl, SegmentOptionItem, SegmentedControlEvent, SegmentedControlValue,
+    SegmentedOptions,
+};
 pub use native_select::{NativeSelect, SelectEvent, SelectOptionItem, SelectOptions, SelectValue};
 pub use native_switch::{NativeSwitch, ToggleValue};
 pub use text_input::{

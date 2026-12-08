@@ -99,6 +99,9 @@ members = [
     "packages/modules/checkbox/web",
     "packages/modules/clipboard",
     "packages/modules/clipboard/web",
+    "packages/modules/color-picker",
+    "packages/modules/color-picker/skia",
+    "packages/modules/color-picker/web",
     "packages/modules/date-picker",
     "packages/modules/date-picker/skia",
     "packages/modules/date-picker/web",
@@ -145,6 +148,9 @@ members = [
     "packages/modules/progress/web",
     "packages/modules/scroll-physics",
     "packages/modules/secure-store",
+    "packages/modules/segmented-control",
+    "packages/modules/segmented-control/skia",
+    "packages/modules/segmented-control/web",
     "packages/modules/select",
     "packages/modules/select/skia",
     "packages/modules/select/web",
@@ -308,6 +314,9 @@ nativeview-checkbox-skia = { version = "0.1.0-rc.1", path = "packages/modules/ch
 nativeview-checkbox-web = { version = "0.1.0-rc.1", path = "packages/modules/checkbox/web" }
 nativeview-clipboard = { version = "0.1.0-rc.1", path = "packages/modules/clipboard" }
 nativeview-clipboard-web = { path = "packages/modules/clipboard/web" }
+nativeview-color-picker = { version = "0.1.0-rc.1", path = "packages/modules/color-picker" }
+nativeview-color-picker-skia = { version = "0.1.0-rc.1", path = "packages/modules/color-picker/skia" }
+nativeview-color-picker-web = { version = "0.1.0-rc.1", path = "packages/modules/color-picker/web" }
 nativeview-date-picker = { version = "0.1.0-rc.1", path = "packages/modules/date-picker" }
 nativeview-date-picker-skia = { version = "0.1.0-rc.1", path = "packages/modules/date-picker/skia" }
 nativeview-date-picker-web = { version = "0.1.0-rc.1", path = "packages/modules/date-picker/web" }
@@ -353,6 +362,9 @@ nativeview-progress-skia = { version = "0.1.0-rc.1", path = "packages/modules/pr
 nativeview-progress-web = { version = "0.1.0-rc.1", path = "packages/modules/progress/web" }
 nativeview-scroll-physics = { version = "0.1.0-rc.1", path = "packages/modules/scroll-physics" }
 nativeview-secure-store = { path = "packages/modules/secure-store" }
+nativeview-segmented-control = { version = "0.1.0-rc.1", path = "packages/modules/segmented-control" }
+nativeview-segmented-control-skia = { version = "0.1.0-rc.1", path = "packages/modules/segmented-control/skia" }
+nativeview-segmented-control-web = { version = "0.1.0-rc.1", path = "packages/modules/segmented-control/web" }
 nativeview-select = { version = "0.1.0-rc.1", path = "packages/modules/select" }
 nativeview-select-skia = { version = "0.1.0-rc.1", path = "packages/modules/select/skia" }
 nativeview-select-web = { version = "0.1.0-rc.1", path = "packages/modules/select/web" }

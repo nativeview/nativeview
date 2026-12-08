@@ -302,6 +302,15 @@ pub mod modules {
     /// Cross-platform OS clipboard Direct-FFI capability module.
     #[cfg(feature = "docs")]
     pub use nativeview_clipboard as clipboard;
+    /// Native color picker (`nv.color_picker`) schema, hex codec, `ColorPickerEvent` ABI, policy, and layout hook module.
+    #[cfg(any(feature = "ui", feature = "desktop", feature = "web"))]
+    pub use nativeview_color_picker as color_picker;
+    /// Skia leaf adapter painting standalone `nv.color_picker` swatches (`ColorPickerSkiaSystem`).
+    #[cfg(feature = "desktop")]
+    pub use nativeview_color_picker_skia as color_picker_skia;
+    /// Web DOM & SSR leaf adapter for `nv.color_picker` (`ColorPickerWebSystem`).
+    #[cfg(feature = "web")]
+    pub use nativeview_color_picker_web as color_picker_web;
     /// Native date picker (`nv.date_picker`) schema, calendar helpers, policy, and layout hook module.
     #[cfg(any(feature = "ui", feature = "desktop", feature = "web"))]
     pub use nativeview_date_picker as date_picker;
@@ -353,6 +362,15 @@ pub mod modules {
     /// Configurable deceleration, rubber-band, and snap scroll-physics module.
     #[cfg(any(feature = "ui", feature = "desktop"))]
     pub use nativeview_scroll_physics as scroll_physics;
+    /// Native segmented control (`nv.segmented_control`) schema, `SegmentedOptions` resource, `SegmentedControlEvent` ABI, policy, and layout hook module.
+    #[cfg(any(feature = "ui", feature = "desktop", feature = "web"))]
+    pub use nativeview_segmented_control as segmented_control;
+    /// Skia leaf adapter painting standalone `nv.segmented_control` controls (`SegmentedControlSkiaSystem`).
+    #[cfg(feature = "desktop")]
+    pub use nativeview_segmented_control_skia as segmented_control_skia;
+    /// Web DOM & SSR leaf adapter for `nv.segmented_control` (`SegmentedControlWebSystem`).
+    #[cfg(feature = "web")]
+    pub use nativeview_segmented_control_web as segmented_control_web;
     /// Native select (`nv.select`) schema, `SelectOptions` resource, `SelectEvent` ABI, policy, and layout hook module.
     #[cfg(any(feature = "ui", feature = "desktop", feature = "web"))]
     pub use nativeview_select as select;
