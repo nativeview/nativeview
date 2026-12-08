@@ -6,7 +6,7 @@ library;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/rendering.dart';
 import 'package:nativeview_charts_dart/nativeview_charts_dart.dart';
-import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_flutter/web.dart';
 
 import 'painter.dart';
 

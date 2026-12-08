@@ -5,7 +5,7 @@ library;
 import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart';
-import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_flutter/web.dart';
 import 'package:nativeview_gauge_dart/nativeview_gauge_dart.dart';
 
 /// `nv.gauge` (`packages/modules/gauge`): paints circular (`drawCircle` + `drawArc` + optional

@@ -6,7 +6,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart';
 import 'package:nativeview_charts_dart/nativeview_charts_dart.dart';
-import 'package:nativeview_flutter/nativeview_flutter.dart' show nvColor;
+import 'package:nativeview_flutter/web.dart' show nvColor;
 
 final class NvChartPainter {
   NvChartPainter();

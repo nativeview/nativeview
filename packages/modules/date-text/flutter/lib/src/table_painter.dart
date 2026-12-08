@@ -8,7 +8,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show ChangeNotifier, Listenable, VoidCallback;
 import 'package:flutter/rendering.dart';
 import 'package:nativeview_date_text_dart/nativeview_date_text_dart.dart';
-import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_flutter/web.dart';
 
 /// Self-cleaning 1 Hz one-shot repaint ticker: arms only when a live time-varying node is painted
 /// while a render object is listening, stops naturally once no live node is painted, and cancels
