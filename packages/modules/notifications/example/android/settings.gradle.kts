@@ -20,7 +20,9 @@ dependencyResolutionManagement {
 
 rootProject.name = "nativeview-notifications-example-android"
 
-includeBuild("../../../../core/host-java")
-includeBuild("../../android") {
-    name = "nativeview-notifications-android"
+if (gradle.parent == null) {
+    includeBuild("../../../../core/host-java")
+    includeBuild("../../android") {
+        name = "nativeview-notifications-android"
+    }
 }

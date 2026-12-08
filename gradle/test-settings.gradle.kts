@@ -83,6 +83,7 @@ val testProjects = linkedMapOf(
     "nativeview-native-component-android" to "packages/modules/native-component/android",
     "nativeview-native-component-compose" to "packages/modules/native-component/compose",
     "nativeview-notifications-android" to "packages/modules/notifications/android",
+    "nativeview-notifications-example-android" to "packages/modules/notifications/example/android",
     "nativeview-notifications-flutter-android" to "packages/modules/notifications/flutter/android",
     "nativeview-progress-android" to "packages/modules/progress/android",
     "nativeview-progress-compose" to "packages/modules/progress/compose",

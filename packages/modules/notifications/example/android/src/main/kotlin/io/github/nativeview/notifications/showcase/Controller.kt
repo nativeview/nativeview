@@ -58,41 +58,80 @@ enum class ValidationProbe(val label: String) {
 class ShowcaseController(
     val host: AndroidNotificationsHost,
 ) {
+    private val stateLock = Any()
     private val _events = ArrayDeque<LogEntry>()
     private val _polledRecords = ArrayDeque<NotificationEventRecord>()
     private var nextSeq = 1
     private var nextRequestId = 1L
+    private var disposed = false
 
-    var onChanged: (() -> Unit)? = null
+    private var _onChanged: (() -> Unit)? = null
+    var onChanged: (() -> Unit)?
+        get() = synchronized(stateLock) { _onChanged }
+        set(value) {
+            synchronized(stateLock) {
+                _onChanged = if (disposed) null else value
+            }
+        }
 
-    var permission: NotificationPermission = NotificationPermission.NotDetermined
-        private set
-    var urgency: NotificationUrgency = NotificationUrgency.Normal
-    var silent: Boolean = false
-    var lastPostedId: String = "nv-demo-1"
-    var postedCount: Int = 0
-        private set
-    var pushWakeCount: Int = 0
-        private set
-    var lastOperation: String = "Ready"
-        private set
-    var lastError: String? = null
-        private set
-    var lastErrorStatus: Int? = null
-        private set
+    private var _permission: NotificationPermission = NotificationPermission.NotDetermined
+    val permission: NotificationPermission
+        get() = synchronized(stateLock) { _permission }
+
+    private var _urgency: NotificationUrgency = NotificationUrgency.Normal
+    var urgency: NotificationUrgency
+        get() = synchronized(stateLock) { _urgency }
+        set(value) = synchronized(stateLock) { _urgency = value }
+
+    private var _silent: Boolean = false
+    var silent: Boolean
+        get() = synchronized(stateLock) { _silent }
+        set(value) = synchronized(stateLock) { _silent = value }
+
+    private var _lastPostedId: String = "nv-demo-1"
+    var lastPostedId: String
+        get() = synchronized(stateLock) { _lastPostedId }
+        set(value) = synchronized(stateLock) { _lastPostedId = value }
+
+    private var _postedCount: Int = 0
+    val postedCount: Int
+        get() = synchronized(stateLock) { _postedCount }
+
+    private var _pushWakeCount: Int = 0
+    val pushWakeCount: Int
+        get() = synchronized(stateLock) { _pushWakeCount }
+
+    private var _lastOperation: String = "Ready"
+    val lastOperation: String
+        get() = synchronized(stateLock) { _lastOperation }
+
+    private var _lastError: String? = null
+    val lastError: String?
+        get() = synchronized(stateLock) { _lastError }
+
+    private var _lastErrorStatus: Int? = null
+    val lastErrorStatus: Int?
+        get() = synchronized(stateLock) { _lastErrorStatus }
 
     val events: List<LogEntry>
-        get() = _events.toList()
+        get() = synchronized(stateLock) { _events.toList() }
 
     val polledRecords: List<NotificationEventRecord>
-        get() = _polledRecords.toList()
+        get() = synchronized(stateLock) { _polledRecords.toList() }
 
     init {
         host.setListener(
             NativeNotificationsHost.EventListener { rec ->
-                pushWakeCount += 1
-                record("push", "kind=${rec.kind} id=${rec.id} action=${rec.actionIndex}", "EVENT")
-                onChanged?.invoke()
+                val shouldNotify = synchronized(stateLock) {
+                    if (disposed) {
+                        false
+                    } else {
+                        _pushWakeCount += 1
+                        recordLocked("push", "kind=${rec.kind} id=${rec.id} action=${rec.actionIndex}", "EVENT")
+                        true
+                    }
+                }
+                if (shouldNotify) notifyChanged()
             },
         )
         refreshPermission()
@@ -101,12 +140,14 @@ class ShowcaseController(
     fun refreshPermission(): NotificationPermission {
         return try {
             val perm = host.checkPermission(SURFACE_TOKEN)
-            permission = perm
-            lastError = null
-            lastErrorStatus = null
-            lastOperation = "checkPermission: ${perm.name}"
-            record("checkPermission", perm.name, "OK")
-            onChanged?.invoke()
+            synchronized(stateLock) {
+                _permission = perm
+                _lastError = null
+                _lastErrorStatus = null
+                _lastOperation = "checkPermission: ${perm.name}"
+                recordLocked("checkPermission", perm.name, "OK")
+            }
+            notifyChanged()
             perm
         } catch (e: WireCodec.DirectException) {
             recordFailure("checkPermission", e.statusCode(), e.message ?: "DirectException")
@@ -118,21 +159,31 @@ class ShowcaseController(
     }
 
     fun requestPermission() {
-        val reqId = nextRequestId++
+        val reqId = synchronized(stateLock) {
+            if (disposed) return
+            nextRequestId++
+        }
         host.requestPermission(SURFACE_TOKEN, reqId) { status, perm ->
-            if (status == WireCodec.ModStatus.OK.code && perm != null) {
-                permission = perm
-                lastError = null
-                lastErrorStatus = null
-                lastOperation = "requestPermission: ${perm.name}"
-                record("requestPermission", perm.name, "OK")
-            } else {
-                lastErrorStatus = status
-                lastError = "requestPermission failed: status=$status"
-                lastOperation = "requestPermission Failed ($status)"
-                record("requestPermission", "status=$status", "ERR($status)")
+            val shouldNotify = synchronized(stateLock) {
+                if (disposed) {
+                    false
+                } else {
+                    if (status == WireCodec.ModStatus.OK.code && perm != null) {
+                        _permission = perm
+                        _lastError = null
+                        _lastErrorStatus = null
+                        _lastOperation = "requestPermission: ${perm.name}"
+                        recordLocked("requestPermission", perm.name, "OK")
+                    } else {
+                        _lastErrorStatus = status
+                        _lastError = "requestPermission failed: status=$status"
+                        _lastOperation = "requestPermission Failed ($status)"
+                        recordLocked("requestPermission", "status=$status", "ERR($status)")
+                    }
+                    true
+                }
             }
-            onChanged?.invoke()
+            if (shouldNotify) notifyChanged()
         }
     }
 
@@ -144,25 +195,28 @@ class ShowcaseController(
         tag: String? = "showcase",
         actions: List<String> = listOf("Reply", "Snooze"),
     ): Boolean {
+        val (currentUrgency, currentSilent) = synchronized(stateLock) { _urgency to _silent }
         val request = NotificationRequest(
             id = id,
             title = title,
             body = body,
             subtitle = subtitle,
             tag = tag,
-            urgency = urgency,
-            silent = silent,
+            urgency = currentUrgency,
+            silent = currentSilent,
             actionLabels = actions,
         )
         return try {
             host.scheduleOrShow(SURFACE_TOKEN, request)
-            lastPostedId = id
-            postedCount += 1
-            lastError = null
-            lastErrorStatus = null
-            lastOperation = "Posted '$id' (${urgency.name}, silent=$silent)"
-            record("scheduleOrShow", "id=$id actions=${actions.size}", "OK")
-            onChanged?.invoke()
+            synchronized(stateLock) {
+                _lastPostedId = id
+                _postedCount += 1
+                _lastError = null
+                _lastErrorStatus = null
+                _lastOperation = "Posted '$id' (${currentUrgency.name}, silent=$currentSilent)"
+                recordLocked("scheduleOrShow", "id=$id actions=${actions.size}", "OK")
+            }
+            notifyChanged()
             true
         } catch (e: WireCodec.DirectException) {
             recordFailure("scheduleOrShow", e.statusCode(), e.message ?: "DirectException")
@@ -176,11 +230,13 @@ class ShowcaseController(
     fun cancelById(id: String): Boolean {
         return try {
             host.cancelNotification(SURFACE_TOKEN, id)
-            lastError = null
-            lastErrorStatus = null
-            lastOperation = "Cancelled '$id'"
-            record("cancelNotification", id, "OK")
-            onChanged?.invoke()
+            synchronized(stateLock) {
+                _lastError = null
+                _lastErrorStatus = null
+                _lastOperation = "Cancelled '$id'"
+                recordLocked("cancelNotification", id, "OK")
+            }
+            notifyChanged()
             true
         } catch (e: WireCodec.DirectException) {
             recordFailure("cancelNotification", e.statusCode(), e.message ?: "DirectException")
@@ -194,11 +250,13 @@ class ShowcaseController(
     fun cancelAll(): Boolean {
         return try {
             host.cancelAll(SURFACE_TOKEN)
-            lastError = null
-            lastErrorStatus = null
-            lastOperation = "Cancelled all notifications"
-            record("cancelAll", "cleared", "OK")
-            onChanged?.invoke()
+            synchronized(stateLock) {
+                _lastError = null
+                _lastErrorStatus = null
+                _lastOperation = "Cancelled all notifications"
+                recordLocked("cancelAll", "cleared", "OK")
+            }
+            notifyChanged()
             true
         } catch (e: WireCodec.DirectException) {
             recordFailure("cancelAll", e.statusCode(), e.message ?: "DirectException")
@@ -212,17 +270,19 @@ class ShowcaseController(
     fun pollEvents(): List<NotificationEventRecord> {
         return try {
             val drained = host.pollEvents(SURFACE_TOKEN)
-            for (rec in drained) {
-                if (_polledRecords.size >= NvNotificationsPolicy.MAX_NOTIFICATION_PENDING_EVENTS) {
-                    _polledRecords.removeLast()
+            synchronized(stateLock) {
+                for (rec in drained) {
+                    if (_polledRecords.size >= NvNotificationsPolicy.MAX_NOTIFICATION_PENDING_EVENTS) {
+                        _polledRecords.removeLast()
+                    }
+                    _polledRecords.addFirst(rec)
                 }
-                _polledRecords.addFirst(rec)
+                _lastError = null
+                _lastErrorStatus = null
+                _lastOperation = "pollEvents: drained ${drained.size}"
+                recordLocked("pollEvents", "count=${drained.size}", "OK")
             }
-            lastError = null
-            lastErrorStatus = null
-            lastOperation = "pollEvents: drained ${drained.size}"
-            record("pollEvents", "count=${drained.size}", "OK")
-            onChanged?.invoke()
+            notifyChanged()
             drained
         } catch (e: WireCodec.DirectException) {
             recordFailure("pollEvents", e.statusCode(), e.message ?: "DirectException")
@@ -236,54 +296,70 @@ class ShowcaseController(
     fun runValidationProbe(probe: ValidationProbe): Int {
         return try {
             host.scheduleOrShow(SURFACE_TOKEN, probe.buildRequest())
-            lastErrorStatus = WireCodec.ModStatus.OK.code
-            lastError = "Probe ${probe.label} unexpectedly succeeded"
-            lastOperation = "Probe Failed: ${probe.label}"
-            record("probe", "${probe.label} -> unexpectedly accepted", "FAIL")
-            onChanged?.invoke()
+            synchronized(stateLock) {
+                _lastErrorStatus = WireCodec.ModStatus.OK.code
+                _lastError = "Probe ${probe.label} unexpectedly succeeded"
+                _lastOperation = "Probe Failed: ${probe.label}"
+                recordLocked("probe", "${probe.label} -> unexpectedly accepted", "FAIL")
+            }
+            notifyChanged()
             WireCodec.ModStatus.OK.code
         } catch (e: WireCodec.DirectException) {
             val code = e.statusCode()
-            lastErrorStatus = code
-            if (code == WireCodec.ModStatus.INVALID_ARG.code) {
-                lastError = null
-                lastOperation = "Probe Rejected (${probe.label}: INVALID_ARG)"
-                record("probe", "${probe.label} -> INVALID_ARG ($code)", "PASS")
-            } else {
-                lastError = "Probe ${probe.label} returned unexpected status=$code"
-                lastOperation = "Probe Unexpected ($code)"
-                record("probe", "${probe.label} -> status=$code", "FAIL")
+            synchronized(stateLock) {
+                _lastErrorStatus = code
+                if (code == WireCodec.ModStatus.INVALID_ARG.code) {
+                    _lastError = null
+                    _lastOperation = "Probe Rejected (${probe.label}: INVALID_ARG)"
+                    recordLocked("probe", "${probe.label} -> INVALID_ARG ($code)", "PASS")
+                } else {
+                    _lastError = "Probe ${probe.label} returned unexpected status=$code"
+                    _lastOperation = "Probe Unexpected ($code)"
+                    recordLocked("probe", "${probe.label} -> status=$code", "FAIL")
+                }
             }
-            onChanged?.invoke()
+            notifyChanged()
             code
         }
     }
 
     fun clearLog() {
-        _events.clear()
-        _polledRecords.clear()
-        lastError = null
-        lastErrorStatus = null
-        lastOperation = "Cleared log"
-        onChanged?.invoke()
+        synchronized(stateLock) {
+            _events.clear()
+            _polledRecords.clear()
+            _lastError = null
+            _lastErrorStatus = null
+            _lastOperation = "Cleared log"
+        }
+        notifyChanged()
     }
 
     fun dispose() {
-        onChanged = null
+        synchronized(stateLock) {
+            disposed = true
+            _onChanged = null
+        }
         host.setListener(null)
         host.attachActivity(null)
         host.dispose()
     }
 
-    private fun recordFailure(action: String, code: Int, message: String) {
-        lastErrorStatus = code
-        lastError = "status=$code ($message)"
-        lastOperation = "$action Failed ($code)"
-        record(action, "status=$code: $message", "ERR($code)")
-        onChanged?.invoke()
+    private fun notifyChanged() {
+        val cb = synchronized(stateLock) { if (disposed) null else _onChanged }
+        cb?.invoke()
     }
 
-    private fun record(action: String, detail: String, status: String) {
+    private fun recordFailure(action: String, code: Int, message: String) {
+        synchronized(stateLock) {
+            _lastErrorStatus = code
+            _lastError = "status=$code ($message)"
+            _lastOperation = "$action Failed ($code)"
+            recordLocked(action, "status=$code: $message", "ERR($code)")
+        }
+        notifyChanged()
+    }
+
+    private fun recordLocked(action: String, detail: String, status: String) {
         if (_events.size >= MAX_LOG_ENTRIES) {
             _events.removeLast()
         }

@@ -1,6 +1,8 @@
 package io.github.nativeview.notifications.showcase
 
 import android.app.Activity
+import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -17,6 +19,50 @@ import io.github.nativeview.hybrid.NotificationUrgency
 import io.github.nativeview.notifications.AndroidNotificationsHost
 import io.github.nativeview.notifications.generated.NvNotificationsPolicy
 
+internal data class ShowcasePalette(
+    val isDark: Boolean,
+    val rootBg: Int,
+    val cardBg: Int,
+    val cardBorder: Int,
+    val primaryText: Int,
+    val secondaryText: Int,
+    val hintText: Int,
+    val inputBg: Int,
+    val inputBorder: Int,
+    val buttonBg: Int,
+    val buttonText: Int,
+) {
+    companion object {
+        val Light = ShowcasePalette(
+            isDark = false,
+            rootBg = Color.parseColor("#F5F7FB"),
+            cardBg = Color.parseColor("#FFFFFF"),
+            cardBorder = Color.parseColor("#D6DCE8"),
+            primaryText = Color.parseColor("#111827"),
+            secondaryText = Color.parseColor("#4B5563"),
+            hintText = Color.parseColor("#6B7280"),
+            inputBg = Color.parseColor("#F9FAFB"),
+            inputBorder = Color.parseColor("#CBD5E1"),
+            buttonBg = Color.parseColor("#E2E8F0"),
+            buttonText = Color.parseColor("#0F172A"),
+        )
+
+        val Dark = ShowcasePalette(
+            isDark = true,
+            rootBg = Color.parseColor("#0F172A"),
+            cardBg = Color.parseColor("#1E293B"),
+            cardBorder = Color.parseColor("#334155"),
+            primaryText = Color.parseColor("#F8FAFC"),
+            secondaryText = Color.parseColor("#CBD5E1"),
+            hintText = Color.parseColor("#94A3B8"),
+            inputBg = Color.parseColor("#0F172A"),
+            inputBorder = Color.parseColor("#475569"),
+            buttonBg = Color.parseColor("#334155"),
+            buttonText = Color.parseColor("#F8FAFC"),
+        )
+    }
+}
+
 /**
  * Standalone zero-AndroidX Android showcase Activity exercising [AndroidNotificationsHost]
  * directly on Android SDK Views.
@@ -24,6 +70,11 @@ import io.github.nativeview.notifications.generated.NvNotificationsPolicy
 class ShowcaseActivity : Activity() {
     lateinit var controller: ShowcaseController
         private set
+
+    internal lateinit var palette: ShowcasePalette
+        private set
+
+    private var skipInitialResumeRefresh = true
 
     private lateinit var idInput: EditText
     private lateinit var titleInput: EditText
@@ -35,6 +86,10 @@ class ShowcaseActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val isDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        palette = if (isDark) ShowcasePalette.Dark else ShowcasePalette.Light
+
         val host = AndroidNotificationsHost(
             context = applicationContext,
             smallIconResId = android.R.drawable.ic_dialog_info,
@@ -47,9 +102,28 @@ class ShowcaseActivity : Activity() {
             controller.lastPostedId = state.getString(KEY_LAST_ID) ?: "nv-demo-1"
         }
 
-        setContentView(buildUi())
-        controller.onChanged = { renderState() }
+        val initialId = savedInstanceState?.getString(KEY_DRAFT_ID) ?: controller.lastPostedId
+        val initialTitle = savedInstanceState?.getString(KEY_DRAFT_TITLE) ?: DEFAULT_TITLE
+        val initialBody = savedInstanceState?.getString(KEY_DRAFT_BODY) ?: DEFAULT_BODY
+
+        setContentView(buildUi(initialId, initialTitle, initialBody))
+        controller.onChanged = {
+            runOnUiThread {
+                if (!isDestroyed && !isFinishing) {
+                    renderState()
+                }
+            }
+        }
         renderState()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (skipInitialResumeRefresh) {
+            skipInitialResumeRefresh = false
+        } else {
+            controller.refreshPermission()
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -67,6 +141,15 @@ class ShowcaseActivity : Activity() {
         outState.putBoolean(KEY_SILENT, controller.silent)
         outState.putInt(KEY_URGENCY, controller.urgency.rawValue)
         outState.putString(KEY_LAST_ID, controller.lastPostedId)
+        if (::idInput.isInitialized) {
+            outState.putString(KEY_DRAFT_ID, idInput.text.toString())
+        }
+        if (::titleInput.isInitialized) {
+            outState.putString(KEY_DRAFT_TITLE, titleInput.text.toString())
+        }
+        if (::bodyInput.isInitialized) {
+            outState.putString(KEY_DRAFT_BODY, bodyInput.text.toString())
+        }
     }
 
     override fun onDestroy() {
@@ -74,9 +157,10 @@ class ShowcaseActivity : Activity() {
         super.onDestroy()
     }
 
-    private fun buildUi(): View {
+    private fun buildUi(initialId: String, initialTitle: String, initialBody: String): View {
         val scroll = ScrollView(this).apply {
-            setBackgroundColor(Color.parseColor("#F5F7FB"))
+            contentDescription = TAG_ROOT
+            setBackgroundColor(palette.rootBg)
         }
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -90,8 +174,10 @@ class ShowcaseActivity : Activity() {
 
         column.addView(
             TextView(this).apply {
+                contentDescription = TAG_HEADING
                 text = "NV Notifications Showcase"
                 textSize = 20f
+                setTextColor(palette.primaryText)
                 setTypeface(null, Typeface.BOLD)
             },
         )
@@ -102,6 +188,7 @@ class ShowcaseActivity : Activity() {
                     "body=${NvNotificationsPolicy.MAX_NOTIFICATION_BODY_BYTES}B, " +
                     "actions=${NvNotificationsPolicy.MAX_NOTIFICATION_ACTION_LABELS}"
                 textSize = 12f
+                setTextColor(palette.secondaryText)
                 setPadding(0, dp(4), 0, dp(12))
             },
         )
@@ -110,6 +197,7 @@ class ShowcaseActivity : Activity() {
         statusText = TextView(this).apply {
             contentDescription = TAG_STATUS
             textSize = 13f
+            setTextColor(palette.primaryText)
             typeface = Typeface.MONOSPACE
         }
         statusCard.addView(statusText)
@@ -125,27 +213,14 @@ class ShowcaseActivity : Activity() {
         column.addView(statusCard)
 
         val composeCard = makeCard("Post & Cancel Notifications")
-        idInput = EditText(this).apply {
-            contentDescription = TAG_ID_INPUT
-            setText(controller.lastPostedId)
-            hint = "Notification ID"
-            setSingleLine(true)
-        }
-        titleInput = EditText(this).apply {
-            contentDescription = TAG_TITLE_INPUT
-            setText("Build Finished")
-            hint = "Title"
-            setSingleLine(true)
-        }
-        bodyInput = EditText(this).apply {
-            contentDescription = TAG_BODY_INPUT
-            setText("All native checks passed on Android.")
-            hint = "Body"
-            setSingleLine(true)
-        }
+        idInput = makeInput(TAG_ID_INPUT, initialId, "Notification ID")
+        titleInput = makeInput(TAG_TITLE_INPUT, initialTitle, "Title")
+        bodyInput = makeInput(TAG_BODY_INPUT, initialBody, "Body")
         silentCheck = CheckBox(this).apply {
             contentDescription = TAG_SILENT_CHECK
             text = "Silent delivery"
+            setTextColor(palette.primaryText)
+            buttonTintList = ColorStateList.valueOf(palette.primaryText)
             isChecked = controller.silent
             setOnCheckedChangeListener { _, checked ->
                 controller.silent = checked
@@ -199,6 +274,7 @@ class ShowcaseActivity : Activity() {
         polledText = TextView(this).apply {
             contentDescription = TAG_POLLED
             textSize = 12f
+            setTextColor(palette.primaryText)
             typeface = Typeface.MONOSPACE
         }
         polledCard.addView(polledText)
@@ -206,15 +282,12 @@ class ShowcaseActivity : Activity() {
 
         val logCard = makeCard("Operation Log")
         logCard.addView(
-            Button(this).apply {
-                text = "Clear Log"
-                contentDescription = "btn:Clear Log"
-                setOnClickListener { controller.clearLog() }
-            },
+            makeButton("Clear Log") { controller.clearLog() },
         )
         logText = TextView(this).apply {
             contentDescription = TAG_LOG
             textSize = 12f
+            setTextColor(palette.primaryText)
             typeface = Typeface.MONOSPACE
             setPadding(0, dp(6), 0, 0)
         }
@@ -224,6 +297,31 @@ class ShowcaseActivity : Activity() {
         return scroll
     }
 
+    private fun makeInput(desc: String, initialValue: String, hintText: String): EditText {
+        return EditText(this).apply {
+            contentDescription = desc
+            setText(initialValue)
+            hint = hintText
+            setSingleLine(true)
+            setTextColor(palette.primaryText)
+            setHintTextColor(palette.hintText)
+            val hPad = dp(10)
+            val vPad = dp(8)
+            setPadding(hPad, vPad, hPad, vPad)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(6).toFloat()
+                setColor(palette.inputBg)
+                setStroke(dp(1), palette.inputBorder)
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                bottomMargin = dp(8)
+            }
+        }
+    }
+
     private fun makeCard(heading: String): LinearLayout {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -231,8 +329,8 @@ class ShowcaseActivity : Activity() {
             setPadding(p, p, p, p)
             background = GradientDrawable().apply {
                 cornerRadius = dp(10).toFloat()
-                setColor(Color.WHITE)
-                setStroke(dp(1), Color.parseColor("#D6DCE8"))
+                setColor(palette.cardBg)
+                setStroke(dp(1), palette.cardBorder)
             }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -245,11 +343,33 @@ class ShowcaseActivity : Activity() {
             TextView(this).apply {
                 text = heading
                 textSize = 14f
+                setTextColor(palette.primaryText)
                 setTypeface(null, Typeface.BOLD)
                 setPadding(0, 0, 0, dp(6))
             },
         )
         return card
+    }
+
+    private fun makeButton(label: String, handler: () -> Unit): Button {
+        return Button(this).apply {
+            text = label
+            contentDescription = "btn:$label"
+            textSize = 11f
+            isAllCaps = false
+            setTextColor(palette.buttonText)
+            val hPad = dp(8)
+            val vPad = dp(6)
+            setPadding(hPad, vPad, hPad, vPad)
+            minHeight = dp(36)
+            minimumHeight = dp(36)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(6).toFloat()
+                setColor(palette.buttonBg)
+                setStroke(dp(1), palette.cardBorder)
+            }
+            setOnClickListener { handler() }
+        }
     }
 
     private fun makeButtonRow(actions: List<Pair<String, () -> Unit>>): LinearLayout {
@@ -259,15 +379,10 @@ class ShowcaseActivity : Activity() {
         }
         for ((label, handler) in actions) {
             row.addView(
-                Button(this).apply {
-                    text = label
-                    contentDescription = "btn:$label"
-                    textSize = 11f
-                    isAllCaps = false
+                makeButton(label, handler).apply {
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                         marginEnd = dp(4)
                     }
-                    setOnClickListener { handler() }
                 },
             )
         }
@@ -293,6 +408,8 @@ class ShowcaseActivity : Activity() {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt().coerceAtLeast(1)
 
     companion object {
+        const val TAG_ROOT = "notifications_root"
+        const val TAG_HEADING = "notifications_heading"
         const val TAG_STATUS = "notifications_status"
         const val TAG_ID_INPUT = "notifications_id_input"
         const val TAG_TITLE_INPUT = "notifications_title_input"
@@ -301,8 +418,14 @@ class ShowcaseActivity : Activity() {
         const val TAG_POLLED = "notifications_polled"
         const val TAG_LOG = "notifications_log"
 
+        private const val DEFAULT_TITLE = "Build Finished"
+        private const val DEFAULT_BODY = "All native checks passed on Android."
+
         private const val KEY_SILENT = "nv.notifications.silent"
         private const val KEY_URGENCY = "nv.notifications.urgency"
         private const val KEY_LAST_ID = "nv.notifications.last_id"
+        private const val KEY_DRAFT_ID = "nv.notifications.draft_id"
+        private const val KEY_DRAFT_TITLE = "nv.notifications.draft_title"
+        private const val KEY_DRAFT_BODY = "nv.notifications.draft_body"
     }
 }

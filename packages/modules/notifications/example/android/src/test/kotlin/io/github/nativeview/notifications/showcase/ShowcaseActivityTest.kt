@@ -5,35 +5,119 @@ import android.app.Application
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
+import android.os.Looper
 import android.view.View
+import android.widget.Button
 import android.widget.CheckBox
+import android.widget.EditText
 import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.NotificationEventKind
 import io.github.nativeview.hybrid.NotificationPermission
 import io.github.nativeview.hybrid.NotificationUrgency
+import io.github.nativeview.notifications.NativeNotificationsHost
 import io.github.nativeview.notifications.NotificationActionReceiver
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class ShowcaseActivityTest {
+
+    @Before
+    fun clearPending() {
+        NativeNotificationsHost.clearPendingEvents()
+    }
 
     private fun findByDesc(activity: ShowcaseActivity, desc: String): View {
         val matches = ArrayList<View>()
         activity.window.decorView.findViewsWithText(matches, desc, View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION)
         assertTrue("Expected view with contentDescription='$desc'", matches.isNotEmpty())
         return matches[0]
+    }
+
+    private fun relativeLuminance(color: Int): Double {
+        fun channel(c: Int): Double {
+            val s = c / 255.0
+            return if (s <= 0.03928) s / 12.92 else ((s + 0.055) / 1.055).pow(2.4)
+        }
+        return 0.2126 * channel(Color.red(color)) +
+            0.7152 * channel(Color.green(color)) +
+            0.0722 * channel(Color.blue(color))
+    }
+
+    private fun contrastRatio(fg: Int, bg: Int): Double {
+        val l1 = relativeLuminance(fg)
+        val l2 = relativeLuminance(bg)
+        return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+    }
+
+    private fun assertReadablePalette(activity: ShowcaseActivity, expectDark: Boolean) {
+        assertEquals(expectDark, activity.palette.isDark)
+
+        val root = findByDesc(activity, ShowcaseActivity.TAG_ROOT)
+        val rootBg = (root.background as ColorDrawable).color
+        assertEquals(activity.palette.rootBg, rootBg)
+
+        val heading = findByDesc(activity, ShowcaseActivity.TAG_HEADING) as TextView
+        assertTrue(
+            "Heading contrast on root must be >= 4.5",
+            contrastRatio(heading.currentTextColor, rootBg) >= 4.5,
+        )
+
+        val status = findByDesc(activity, ShowcaseActivity.TAG_STATUS) as TextView
+        val cardView = status.parent as View
+        val cardBg = (cardView.background as GradientDrawable).color!!.defaultColor
+        assertEquals(activity.palette.cardBg, cardBg)
+        assertTrue(
+            "Status text contrast on card must be >= 4.5",
+            contrastRatio(status.currentTextColor, cardBg) >= 4.5,
+        )
+
+        val logText = findByDesc(activity, ShowcaseActivity.TAG_LOG) as TextView
+        assertTrue(
+            "Log text contrast on card must be >= 4.5",
+            contrastRatio(logText.currentTextColor, cardBg) >= 4.5,
+        )
+
+        val idInput = findByDesc(activity, ShowcaseActivity.TAG_ID_INPUT) as EditText
+        val inputBg = (idInput.background as GradientDrawable).color!!.defaultColor
+        assertTrue(
+            "Input text contrast on input background must be >= 4.5",
+            contrastRatio(idInput.currentTextColor, inputBg) >= 4.5,
+        )
+
+        val silentCheck = findByDesc(activity, ShowcaseActivity.TAG_SILENT_CHECK) as CheckBox
+        assertTrue(
+            "CheckBox text contrast on card must be >= 4.5",
+            contrastRatio(silentCheck.currentTextColor, cardBg) >= 4.5,
+        )
+
+        val postButton = findByDesc(activity, "btn:Post") as Button
+        val buttonBg = (postButton.background as GradientDrawable).color!!.defaultColor
+        assertTrue(
+            "Button text contrast on button background must be >= 4.5",
+            contrastRatio(postButton.currentTextColor, buttonBg) >= 4.5,
+        )
     }
 
     @Test
@@ -100,6 +184,78 @@ class ShowcaseActivityTest {
     }
 
     @Test
+    fun workerThreadPushEventMarshalsOntoMainThreadWithoutError() {
+        val controller = Robolectric.buildActivity(ShowcaseActivity::class.java).setup()
+        val activity = controller.get()
+        val receiver = NotificationActionReceiver()
+        val workerFailure = AtomicReference<Throwable?>(null)
+
+        val worker = Thread {
+            try {
+                receiver.onReceive(
+                    activity,
+                    Intent(NotificationActionReceiver.ACTION_CLICKED).apply {
+                        putExtra(NotificationActionReceiver.EXTRA_ID, "bg-push-1")
+                        putExtra(NotificationActionReceiver.EXTRA_ACTION_INDEX, 0)
+                    },
+                )
+            } catch (t: Throwable) {
+                workerFailure.set(t)
+            }
+        }
+        worker.start()
+        worker.join(5_000)
+
+        assertNull("Worker-thread push delivery must not throw", workerFailure.get())
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(1, activity.controller.pushWakeCount)
+        val statusText = findByDesc(activity, ShowcaseActivity.TAG_STATUS) as TextView
+        assertTrue(statusText.text.toString().contains("pushWakes=1"))
+        val logText = findByDesc(activity, ShowcaseActivity.TAG_LOG) as TextView
+        assertTrue(logText.text.toString().contains("id=bg-push-1"))
+    }
+
+    @Test
+    fun requestPermissionButtonForwardsOnRequestPermissionsResult() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val controller = Robolectric.buildActivity(ShowcaseActivity::class.java).setup()
+        val activity = controller.get()
+
+        findByDesc(activity, "btn:Request Perm").performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val lastReq = shadowOf(activity).lastRequestedPermission
+        assertNotNull("Clicking Request Perm must invoke Activity.requestPermissions", lastReq)
+        assertEquals(Manifest.permission.POST_NOTIFICATIONS, lastReq.requestedPermissions[0])
+
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        activity.onRequestPermissionsResult(
+            lastReq.requestCode,
+            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+            intArrayOf(PackageManager.PERMISSION_GRANTED),
+        )
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(NotificationPermission.Granted, activity.controller.permission)
+        val statusText = findByDesc(activity, ShowcaseActivity.TAG_STATUS) as TextView
+        assertTrue(statusText.text.toString().contains("permission=Granted"))
+    }
+
+    @Test
+    fun lightModePaletteMaintainsReadableContrast() {
+        val controller = Robolectric.buildActivity(ShowcaseActivity::class.java).setup()
+        assertReadablePalette(controller.get(), expectDark = false)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "+night")
+    fun darkModePaletteMaintainsReadableContrast() {
+        val controller = Robolectric.buildActivity(ShowcaseActivity::class.java).setup()
+        assertReadablePalette(controller.get(), expectDark = true)
+    }
+
+    @Test
     fun allValidationProbesRejectWithExactInvalidArg() {
         val controller = Robolectric.buildActivity(ShowcaseActivity::class.java).setup()
         val activity = controller.get()
@@ -120,20 +276,66 @@ class ShowcaseActivityTest {
     }
 
     @Test
-    fun recreationPreservesSilentUrgencyAndClearLogResetsHistory() {
+    fun recreationPreservesDraftInputsSilentUrgencyAndClearLogResetsHistory() {
         val controller = Robolectric.buildActivity(ShowcaseActivity::class.java).setup()
         val activity = controller.get()
 
+        (findByDesc(activity, ShowcaseActivity.TAG_ID_INPUT) as EditText).setText("draft-id-42")
+        (findByDesc(activity, ShowcaseActivity.TAG_TITLE_INPUT) as EditText).setText("Draft Title")
+        (findByDesc(activity, ShowcaseActivity.TAG_BODY_INPUT) as EditText).setText("Draft Body Content")
         (findByDesc(activity, ShowcaseActivity.TAG_SILENT_CHECK) as CheckBox).isChecked = true
         findByDesc(activity, "btn:Urgency: Critical").performClick()
 
         val recreated = controller.recreate()
-        assertTrue(recreated.get().controller.silent)
-        assertEquals(NotificationUrgency.Critical, recreated.get().controller.urgency)
+        val recreatedActivity = recreated.get()
+        assertTrue(recreatedActivity.controller.silent)
+        assertEquals(NotificationUrgency.Critical, recreatedActivity.controller.urgency)
+        assertEquals("draft-id-42", (findByDesc(recreatedActivity, ShowcaseActivity.TAG_ID_INPUT) as EditText).text.toString())
+        assertEquals("Draft Title", (findByDesc(recreatedActivity, ShowcaseActivity.TAG_TITLE_INPUT) as EditText).text.toString())
+        assertEquals("Draft Body Content", (findByDesc(recreatedActivity, ShowcaseActivity.TAG_BODY_INPUT) as EditText).text.toString())
 
-        findByDesc(recreated.get(), "btn:Clear Log").performClick()
-        val logText = findByDesc(recreated.get(), ShowcaseActivity.TAG_LOG) as TextView
+        findByDesc(recreatedActivity, "btn:Clear Log").performClick()
+        val logText = findByDesc(recreatedActivity, ShowcaseActivity.TAG_LOG) as TextView
         assertEquals("(no events)", logText.text.toString())
-        assertFalse(recreated.get().controller.events.any())
+        assertFalse(recreatedActivity.controller.events.any())
+    }
+
+    @Test
+    fun onResumeRefreshesPermissionWithoutStartupDoubleLog() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val controller = Robolectric.buildActivity(ShowcaseActivity::class.java).setup()
+        val activity = controller.get()
+
+        val startupChecks = activity.controller.events.count { it.action == "checkPermission" }
+        assertEquals("Startup should record checkPermission exactly once", 1, startupChecks)
+        assertEquals(NotificationPermission.NotDetermined, activity.controller.permission)
+
+        controller.pause()
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        controller.resume()
+
+        assertEquals(NotificationPermission.Granted, activity.controller.permission)
+        assertEquals(2, activity.controller.events.count { it.action == "checkPermission" })
+        val statusText = findByDesc(activity, ShowcaseActivity.TAG_STATUS) as TextView
+        assertTrue(statusText.text.toString().contains("permission=Granted"))
+    }
+
+    @Test
+    fun onDestroyDetachesListenerAndIgnoresSubsequentPushEvents() {
+        val controller = Robolectric.buildActivity(ShowcaseActivity::class.java).setup()
+        val activity = controller.get()
+        val initialWakes = activity.controller.pushWakeCount
+
+        controller.pause().stop().destroy()
+
+        NotificationActionReceiver().onReceive(
+            activity,
+            Intent(NotificationActionReceiver.ACTION_DISMISSED).apply {
+                putExtra(NotificationActionReceiver.EXTRA_ID, "after-destroy-1")
+            },
+        )
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(initialWakes, activity.controller.pushWakeCount)
     }
 }
