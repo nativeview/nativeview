@@ -32,6 +32,9 @@ public struct LinkingShowcaseView: View {
             .frame(maxWidth: 920, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
+        #if os(iOS)
+        .scrollDismissesKeyboard(.interactively)
+        #endif
         .clipped()
         #if os(macOS)
         .frame(minWidth: 740, minHeight: 700)
@@ -71,6 +74,8 @@ public struct LinkingShowcaseView: View {
                     Text("Status: \(controller.lastOperation)")
                         .font(.callout)
                         .foregroundStyle(.secondary)
+                        .lineLimit(3)
+                        .truncationMode(.middle)
                         .fixedSize(horizontal: false, vertical: true)
                     Text(
                         "Policy cap: \(LinkingPolicyLimits.maxUrlBytes) B URL / \(LinkingPolicyLimits.maxQueueDepth) queued"
@@ -93,6 +98,8 @@ public struct LinkingShowcaseView: View {
                     Text("Status: \(controller.lastOperation)")
                         .font(.callout)
                         .foregroundStyle(.secondary)
+                        .lineLimit(3)
+                        .truncationMode(.middle)
                     Spacer()
                     Text(
                         "Policy cap: \(LinkingPolicyLimits.maxUrlBytes) B URL / \(LinkingPolicyLimits.maxQueueDepth) queued"
@@ -261,6 +268,7 @@ public struct LinkingShowcaseView: View {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text("initialUrl:")
                             .font(.caption.weight(.semibold))
+                            .fixedSize()
                         Text(controller.initialUrl ?? "<none>")
                             .font(.caption.monospaced())
                             .foregroundStyle(.secondary)
@@ -277,6 +285,7 @@ public struct LinkingShowcaseView: View {
                 HStack(spacing: 8) {
                     Text("initialUrl:")
                         .font(.caption.weight(.semibold))
+                        .fixedSize()
                     Text(controller.initialUrl ?? "<none>")
                         .font(.caption.monospaced())
                         .foregroundStyle(.secondary)
@@ -426,6 +435,8 @@ public struct LinkingShowcaseView: View {
                                 Text(entry.detail)
                                     .font(.caption.monospaced())
                                     .foregroundStyle(.primary)
+                                    .lineLimit(4)
+                                    .truncationMode(.middle)
                                     .fixedSize(horizontal: false, vertical: true)
                                 if let err = entry.error {
                                     Text(err)
@@ -468,6 +479,7 @@ public struct LinkingShowcaseView: View {
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled(true)
             .keyboardType(.URL)
+            .submitLabel(.done)
         #else
         TextField(placeholder, text: text)
             .textFieldStyle(.roundedBorder)

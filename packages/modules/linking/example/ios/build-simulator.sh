@@ -14,6 +14,7 @@ EXTRA_PLIST="$(cat <<'PLIST'
       <key>CFBundleURLSchemes</key>
       <array>
         <string>nvdemo</string>
+        <string>nv</string>
       </array>
     </dict>
   </array>
@@ -23,6 +24,7 @@ EXTRA_PLIST="$(cat <<'PLIST'
     <string>http</string>
     <string>mailto</string>
     <string>nvdemo</string>
+    <string>nv</string>
   </array>
 PLIST
 )"

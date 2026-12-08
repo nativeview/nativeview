@@ -55,6 +55,49 @@ final class LinkingShowcaseControllerTests: XCTestCase {
         XCTAssertTrue(memory.openedUrls.isEmpty)
     }
 
+    func testOversizeProbeEventDetailIsBounded() throws {
+        let memory = InMemoryLinkingHost()
+        let controller = LinkingShowcaseController(mode: .inMemory, memoryHost: memory)
+
+        let oversizeUrl = InvalidUrlProbe.oversizeUrl.makeUrl()
+        let expectedByteCount = oversizeUrl.utf8.count
+        XCTAssertGreaterThan(expectedByteCount, LinkingPolicyLimits.maxUrlBytes)
+
+        controller.runInvalidUrlProbe(.oversizeUrl)
+
+        let entry = try XCTUnwrap(controller.events.first)
+        XCTAssertEqual(entry.action, "openUrl")
+        XCTAssertEqual(entry.outcome, .rejected)
+        let suffix = "… (\(expectedByteCount) B)"
+        XCTAssertTrue(
+            entry.detail.hasSuffix(suffix),
+            "Expected truncated detail ending with '\(suffix)', got '\(entry.detail)'"
+        )
+        let prefixByteCount = entry.detail.utf8.count - suffix.utf8.count
+        XCTAssertLessThanOrEqual(prefixByteCount, LinkingShowcaseController.maxEventDetailBytes)
+        XCTAssertTrue(entry.detail.hasPrefix("https://example.com/"))
+
+        // Short URLs remain untruncated.
+        let shortUrl = "https://nativeview.org/docs"
+        controller.openUrl(shortUrl)
+        let shortEntry = try XCTUnwrap(controller.events.first)
+        XCTAssertEqual(shortEntry.detail, shortUrl)
+
+        // Multi-byte UTF-8 payloads truncate on character boundaries without exceeding the byte cap.
+        let multibyteUrl = "nvdemo://item/" + String(repeating: "é", count: 200)
+        let multibyteBytes = multibyteUrl.utf8.count
+        controller.simulateIncomingDeepLink(multibyteUrl, targetSurface: 0)
+        let multibyteEntry = try XCTUnwrap(controller.events.first)
+        let multibyteFullDetail = "\(multibyteUrl) [target=0]"
+        let multibyteSuffix = "… (\(multibyteFullDetail.utf8.count) B)"
+        XCTAssertGreaterThan(multibyteBytes, LinkingShowcaseController.maxEventDetailBytes)
+        XCTAssertTrue(multibyteEntry.detail.hasSuffix(multibyteSuffix))
+        XCTAssertLessThanOrEqual(
+            multibyteEntry.detail.utf8.count - multibyteSuffix.utf8.count,
+            LinkingShowcaseController.maxEventDetailBytes
+        )
+    }
+
     func testInboundDeepLinkQueueInitialUrlPollOverflowAndDiscard() {
         let memory = InMemoryLinkingHost()
         let controller = LinkingShowcaseController(

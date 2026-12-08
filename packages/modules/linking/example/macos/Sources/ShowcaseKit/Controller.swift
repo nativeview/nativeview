@@ -71,6 +71,7 @@ private let appleSinkTrampoline: NvDirectEventSinkFn = { ctx, target, _, _, _, _
 public final class LinkingShowcaseController: ObservableObject {
     public static let activeSurfaceId: UInt32 = 1
     public static let backgroundSurfaceId: UInt32 = 2
+    public static let maxEventDetailBytes: Int = 256
     private static let maxEventLogEntries = 60
 
     @Published public var mode: LinkingBackendMode
@@ -403,6 +404,23 @@ public final class LinkingShowcaseController: ObservableObject {
         )
     }
 
+    private static func truncateEventDetail(_ detail: String) -> String {
+        let byteCount = detail.utf8.count
+        guard byteCount > maxEventDetailBytes else { return detail }
+        var prefix = ""
+        prefix.reserveCapacity(maxEventDetailBytes)
+        var keptBytes = 0
+        for character in detail {
+            let charBytes = character.utf8.count
+            if keptBytes + charBytes > maxEventDetailBytes {
+                break
+            }
+            prefix.append(character)
+            keptBytes += charBytes
+        }
+        return "\(prefix)… (\(byteCount) B)"
+    }
+
     private func appendEvent(
         action: String,
         detail: String,
@@ -412,7 +430,7 @@ public final class LinkingShowcaseController: ObservableObject {
         let entry = LinkingEventEntry(
             id: nextEventId,
             action: action,
-            detail: detail,
+            detail: Self.truncateEventDetail(detail),
             outcome: outcome,
             error: error
         )

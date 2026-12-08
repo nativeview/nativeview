@@ -55,14 +55,17 @@ swift test --package-path packages/modules/linking/example/macos -Xswiftc -warni
 
 ### iOS Simulator (`ios/`)
 
-Build the standalone `NvLinkingShowcase.app` iOS Simulator bundle (reusing `ShowcaseKit`, wiring SwiftUI `.onOpenURL` into `AppleLinkingHost`, and registering the `nvdemo` custom URL scheme + `LSApplicationQueriesSchemes` for `https`, `http`, `mailto`, and `nvdemo`):
+Build the standalone `NvLinkingShowcase.app` iOS Simulator bundle (reusing `ShowcaseKit`, wiring SwiftUI `.onOpenURL` into `AppleLinkingHost`, and registering the `nvdemo` and `nv` custom URL schemes + `LSApplicationQueriesSchemes` for `https`, `http`, `mailto`, `nvdemo`, and `nv`):
 
 ```bash
 ./packages/modules/linking/example/ios/build-simulator.sh
 xcrun simctl install booted packages/modules/linking/example/ios/build/NvLinkingShowcase.app
 xcrun simctl launch booted io.github.nativeview.linking-showcase
 xcrun simctl openurl booted "nvdemo://item/42?src=sim"
+xcrun simctl openurl booted "nv://inbox/welcome-42"
 ```
+
+Live iOS Simulator visual and `simctl openurl` runtime verification of `NvLinkingShowcase.app` requires a healthy `CoreSimulatorService` and remains tracked in `docs/progress.json`.
 
 ## Android (`android/`)
 
