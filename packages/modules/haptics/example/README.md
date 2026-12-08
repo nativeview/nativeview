@@ -70,8 +70,8 @@ Standalone Flutter package (`packages/modules/haptics/example/flutter/`) wiring 
 # Fetch dependencies, analyze, and run widget + platform channel tests
 (cd packages/modules/haptics/example/flutter && flutter pub get && flutter analyze && flutter test)
 
-# Launch the Flutter showcase app (macOS/desktop/mobile device)
-(cd packages/modules/haptics/example/flutter && flutter run)
+# Generate local platform runner scaffolding once (omitted from git), then launch
+(cd packages/modules/haptics/example/flutter && flutter create --platforms=macos . && flutter run -d macos)
 ```
 
 ## Platform-Native Haptics Suites

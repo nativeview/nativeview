@@ -3,3 +3,9 @@ build/
 .flutter-plugins
 .flutter-plugins-dependencies
 pubspec.lock
+android/
+ios/
+linux/
+macos/
+web/
+windows/

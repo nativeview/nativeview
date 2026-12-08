@@ -52,12 +52,13 @@ swift test --package-path packages/modules/notifications/example/macos -Xswiftc 
 
 ## Flutter
 
-Standalone Flutter showcase in `packages/modules/notifications/example/flutter/` depending on `nativeview_notifications_flutter` and `nativeview_notifications_dart`:
+Standalone Flutter showcase in `packages/modules/notifications/example/flutter/` depending on `nativeview_notifications_flutter` and `nativeview_notifications_dart`. Because the repository omits generated Flutter platform runner scaffolding, run `flutter create --platforms=macos .` (or your target platform) once locally before `flutter run`:
 
 ```bash
 cd packages/modules/notifications/example/flutter
 flutter pub get
 flutter analyze
 flutter test
-flutter run
+flutter create --platforms=macos .
+flutter run -d macos
 ```

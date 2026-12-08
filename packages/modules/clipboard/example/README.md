@@ -55,12 +55,13 @@ swift test --package-path packages/modules/clipboard/example/macos -Xswiftc -war
 
 ## Flutter
 
-Standalone Flutter showcase in `packages/modules/clipboard/example/flutter/` depending on `nativeview_clipboard_flutter` and `nativeview_clipboard_dart`:
+Standalone Flutter showcase in `packages/modules/clipboard/example/flutter/` depending on `nativeview_clipboard_flutter` and `nativeview_clipboard_dart`. Because the repository omits generated Flutter platform runner scaffolding, run `flutter create --platforms=macos .` (or your target platform) once locally before `flutter run`:
 
 ```bash
 cd packages/modules/clipboard/example/flutter
 flutter pub get
 flutter analyze
 flutter test
-flutter run
+flutter create --platforms=macos .
+flutter run -d macos
 ```
