@@ -19,10 +19,9 @@ inline constexpr uint32_t kParityOpCount = 12u;
 inline constexpr size_t kParityWordLen = 68u;
 inline constexpr size_t kParityByteLen = kParityWordLen * 4u;
 
-inline std::vector<uint8_t> build_canonical_parity_96x96() {
+inline void append_canonical_parity_96x96(DrawListEncoder& enc) {
   const DrawPoint poly[] = {{6.0f, 62.0f}, {48.0f, 52.0f}, {90.0f, 62.0f}};
   const DrawPoint dot[] = {{84.0f, 80.0f}};
-  DrawListEncoder enc;
   enc.clear(DrawColorRgba::rgb(10, 20, 30))
       .fill_rect(4.0f, 4.0f, 24.0f, 24.0f, DrawColorRgba::rgb(220, 38, 38))
       .fill_rounded_rect(34.0f, 4.0f, 24.0f, 24.0f, 6.0f, DrawColorRgba::rgb(16, 185, 129))
@@ -35,6 +34,11 @@ inline std::vector<uint8_t> build_canonical_parity_96x96() {
       .fill_rect(0.0f, 70.0f, 70.0f, 20.0f, DrawColorRgba::rgb(255, 255, 255))
       .restore_clip()
       .fill_rect(52.0f, 74.0f, 16.0f, 12.0f, DrawColorRgba::rgb(56, 189, 248));
+}
+
+inline std::vector<uint8_t> build_canonical_parity_96x96() {
+  DrawListEncoder enc;
+  append_canonical_parity_96x96(enc);
   return enc.finish();
 }
 

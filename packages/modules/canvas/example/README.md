@@ -11,11 +11,14 @@ Standalone interactive vector canvas showcase colocated inside `packages/modules
   - `Clip Stack` — nested concentric `clip_rect` / `restore_clip` apertures verifying strict clip unwind and post-restore painting.
   - `Parity 96x96` — single-source 12-op cross-host parity scene (`nativeview_canvas::parity::paint_canonical_parity_96x96`).
 - **Interactive controls**: scene switcher, 3 palettes (`Ocean`, `Sunset`, `Forest`), `Clip Mask` toggle, `Zoom` (`75%` / `100%` / `125%`), and `Step Frame (+1)` bumping ephemeral `DrawList` updates and `Canvas::generation`.
-- **Desktop Skia, Web Canvas2D, macOS SwiftUI, and Flutter targets**:
+- **Desktop Skia, Web Canvas2D, macOS SwiftUI, Flutter, Android, Qt 6 Widgets, and GTK4 targets**:
   - Desktop Skia binary (`canvas-showcase`): runs an interactive Skia desktop window via `nativeview-backend-skia-desktop` + `CanvasSkiaSystem`, or verifies every scene headlessly via `--headless-smoke` (with optional `--screenshot <path>`).
   - Web WASM (`--features web`): mounts `WebBackend` + `CanvasWebSystem` into [`web/index.html`](./web/index.html).
   - macOS SwiftUI (`macos/`): standalone SwiftPM package rendering live `nv.canvas` scenes via `NvCanvasPaintComponent` (`NativeViewCanvasSwiftUI`) and CoreGraphics (`NativeViewCanvasAppleCore`) inside `NvSceneCanvasView`.
   - Flutter (`flutter/`): standalone Flutter package rendering live `nv.canvas` scenes via `NvCanvasTablePainter` (`nativeview_canvas_flutter`) inside `NvScenePainter`.
+  - Android (`android/`): standalone Android Views app mounting `NvCanvasAndroidComponent` inside `NvSceneRenderer`.
+  - Qt 6 Widgets (`qt/`): standalone CMake C++20 app painting flat `nv.res.draw_list` streams directly via `nv::canvas_qt::paint_draw_list` (`QPainter`) and shared [`scenes.hpp`](./scenes.hpp).
+  - GTK4 (`gtk/`): standalone CMake C++20 app painting flat `nv.res.draw_list` streams directly via `nv::canvas_gtk::render_draw_list_to_cairo` (Cairo) and shared [`scenes.hpp`](./scenes.hpp).
 
 ## Build, Run & Verify
 
@@ -80,4 +83,34 @@ Standalone Android Views application (`packages/modules/canvas/example/android/`
 ```bash
 # Run Robolectric @GraphicsMode(NATIVE) activity & pixel verification tests
 ./scripts/test-android.sh :nativeview-canvas-example-android:testDebugUnitTest --no-daemon
+```
+
+## Qt 6 Widgets Showcase (`qt/`)
+
+Standalone CMake C++20 showcase (`packages/modules/canvas/example/qt/`) painting flat `nv.res.draw_list` payloads encoded by [`scenes.hpp`](./scenes.hpp) via `nv::canvas_qt::paint_draw_list` inside a custom `QWidget::paintEvent`. Supports all 4 scenes (`Primitives`, `Telemetry`, `Clip Stack`, `Parity 96x96`), 3 palettes (`Ocean`, `Sunset`, `Forest`), `Zoom` (`75%` / `100%` / `125%`), `Clip Mask`, `Step Frame (+1)`, and a live `ops` / `bytes` status bar.
+
+Run `cargo xtask codegen abi` once in a fresh checkout before configuring CMake so the gitignored `*.generated.*` headers exist.
+
+```bash
+# Configure, build (-Wall -Wextra -Werror), and run offscreen self-test (4 scenes + 12 parity probes)
+cmake -S packages/modules/canvas/example/qt -B /tmp/nv-qt-canvas-build -G Ninja
+cmake --build /tmp/nv-qt-canvas-build
+ctest --test-dir /tmp/nv-qt-canvas-build --output-on-failure
+
+# Launch interactive Qt 6 Widgets window
+/tmp/nv-qt-canvas-build/canvas_qt_showcase
+```
+
+## GTK4 Showcase (`gtk/`)
+
+Standalone CMake C++20 showcase (`packages/modules/canvas/example/gtk/`) painting flat `nv.res.draw_list` payloads encoded by [`scenes.hpp`](./scenes.hpp) via `nv::canvas_gtk::render_draw_list_to_cairo` inside a `GtkDrawingArea`. Supports all 4 scenes, 3 palettes, `Zoom`, `Clip Mask`, `Step Frame (+1)`, and a live `ops` / `bytes` status bar.
+
+```bash
+# Configure, build (-Wall -Wextra -Werror), and run Cairo offscreen self-test (4 scenes + 12 parity probes)
+cmake -S packages/modules/canvas/example/gtk -B /tmp/nv-gtk-canvas-build -G Ninja
+cmake --build /tmp/nv-gtk-canvas-build
+ctest --test-dir /tmp/nv-gtk-canvas-build --output-on-failure
+
+# Launch interactive GTK4 window
+/tmp/nv-gtk-canvas-build/canvas_gtk_showcase
 ```

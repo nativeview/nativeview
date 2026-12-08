@@ -3,8 +3,6 @@
 #include <nv/canvas/paint_state.hpp>
 #include <nv/canvas/qt/paint_component.hpp>
 
-#include <nv/qt/paint.hpp>
-
 #include <QPaintDevice>
 #include <QPainterPath>
 #include <QPen>
@@ -19,6 +17,17 @@ namespace {
 using namespace nv::canvas;
 
 QColor color_of(DrawColorRgba c) noexcept { return QColor(c.r, c.g, c.b, c.a); }
+
+QPainterPath rounded_rect_path(const QRectF& r, qreal radius) {
+  QPainterPath path;
+  const qreal clamped = std::clamp(radius, 0.0, std::min(r.width(), r.height()) * 0.5);
+  if (clamped > 0.0) {
+    path.addRoundedRect(r, clamped, clamped);
+  } else {
+    path.addRect(r);
+  }
+  return path;
+}
 
 QPen stroke_pen(DrawColorRgba color, float width) {
   return QPen(color_of(color), static_cast<qreal>(width), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
@@ -47,7 +56,7 @@ struct PainterVisitor {
 
   void on_fill_rounded_rect(const DrawFillRoundedRectOp& op) {
     if (op.w <= 0.0f || op.h <= 0.0f || op.color.a == 0u) return;
-    p.fillPath(nv::qt::rounded_path(QRectF(op.x, op.y, op.w, op.h), static_cast<qreal>(op.radius)), color_of(op.color));
+    p.fillPath(rounded_rect_path(QRectF(op.x, op.y, op.w, op.h), static_cast<qreal>(op.radius)), color_of(op.color));
   }
 
   void on_fill_circle(const DrawFillCircleOp& op) {
