@@ -97,8 +97,13 @@ pub fn parse_markdown_body_with_highlighter(
 }
 
 /// Recursively re-highlights every [`CodeBlock`] inside `blocks` using `highlighter` (falling back
-/// to `limn-hl` when `highlighter` is `None` or returns `None`).
-pub(crate) fn rehighlight_blocks(blocks: &mut [Block], highlighter: Option<&dyn CodeHighlighter>) {
+/// to `limn-hl` when `highlighter` is `None` or returns `None`). Returns `true` if at least one
+/// [`CodeBlock`] was visited.
+pub(crate) fn rehighlight_blocks(
+    blocks: &mut [Block],
+    highlighter: Option<&dyn CodeHighlighter>,
+) -> bool {
+    let mut touched = false;
     for block in blocks {
         match block {
             Block::CodeBlock(cb) => {
@@ -108,36 +113,41 @@ pub(crate) fn rehighlight_blocks(blocks: &mut [Block], highlighter: Option<&dyn 
                     &cb.code,
                     &cb.highlight_lines,
                 );
+                touched = true;
             }
-            Block::Blockquote { blocks, .. } => rehighlight_blocks(blocks, highlighter),
+            Block::Blockquote { blocks, .. } => {
+                touched |= rehighlight_blocks(blocks, highlighter);
+            }
             Block::List { items, .. } => {
                 for item in items {
-                    rehighlight_blocks(&mut item.blocks, highlighter);
+                    touched |= rehighlight_blocks(&mut item.blocks, highlighter);
                 }
             }
             Block::Directive(dir) => match dir {
                 crate::ast::DirectiveBlock::Callout { blocks, .. }
                 | crate::ast::DirectiveBlock::Demo { blocks, .. }
                 | crate::ast::DirectiveBlock::Custom { blocks, .. } => {
-                    rehighlight_blocks(blocks, highlighter);
+                    touched |= rehighlight_blocks(blocks, highlighter);
                 }
                 crate::ast::DirectiveBlock::Tabs { items, .. } => {
                     for item in items {
-                        rehighlight_blocks(&mut item.blocks, highlighter);
+                        touched |= rehighlight_blocks(&mut item.blocks, highlighter);
                     }
                 }
                 crate::ast::DirectiveBlock::Steps { items, .. } => {
                     for item in items {
-                        rehighlight_blocks(&mut item.blocks, highlighter);
+                        touched |= rehighlight_blocks(&mut item.blocks, highlighter);
                     }
                 }
                 crate::ast::DirectiveBlock::Cards { items, .. } => {
                     for item in items {
-                        rehighlight_blocks(&mut item.blocks, highlighter);
+                        touched |= rehighlight_blocks(&mut item.blocks, highlighter);
                     }
                 }
             },
-            Block::Component(comp) => rehighlight_blocks(&mut comp.children, highlighter),
+            Block::Component(comp) => {
+                touched |= rehighlight_blocks(&mut comp.children, highlighter);
+            }
             Block::Heading { .. }
             | Block::Paragraph { .. }
             | Block::Math { .. }
@@ -145,6 +155,7 @@ pub(crate) fn rehighlight_blocks(blocks: &mut [Block], highlighter: Option<&dyn 
             | Block::ThematicBreak { .. } => {}
         }
     }
+    touched
 }
 
 impl<'a> ParseCtx<'a> {

@@ -26,7 +26,8 @@ use nativeview_view::{component, AnyView, AriaProps, Match, Node, OptProp, Prop,
 
 use crate::render::blocks::BlocksView;
 use crate::render::code_block::{
-    provide_ambient_code_highlighter, try_use_ambient_code_highlighter,
+    provide_ambient_code_highlighter, provide_defer_code_highlighting,
+    provide_mutable_ambient_code_highlighter, try_use_ambient_code_highlighter,
 };
 use crate::route::DocsRoute;
 use crate::state::{navigate_to_target, DocsState};
@@ -220,6 +221,7 @@ pub fn MarkdownView(
     if let Some(cb) = callbacks {
         provide_context(cb);
     }
+    provide_defer_code_highlighting(false);
     if let Some(ref h) = active_highlighter {
         provide_ambient_code_highlighter(Arc::clone(h), true);
     }
@@ -324,6 +326,15 @@ impl StreamingMarkdownHandle {
             .code_highlighter()
     }
 
+    /// Returns the parser's configured [`StreamOptions`].
+    #[must_use]
+    pub fn options(&self) -> StreamOptions {
+        self.parser
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .options()
+    }
+
     /// Appends one streamed UTF-8 chunk from any thread, updating committed and/or tail signals
     /// minimally.
     pub fn push_chunk(&self, chunk: &str) -> StreamDelta {
@@ -400,6 +411,16 @@ impl StreamingMarkdownHandle {
     }
 }
 
+#[component]
+fn StreamingTailBlocksView(
+    blocks: Vec<Block>,
+    scope_prefix: String,
+    defer_code_highlighting: bool,
+) -> impl View {
+    provide_defer_code_highlighting(defer_code_highlighting);
+    BlocksView::new(blocks, scope_prefix)
+}
+
 /// Incremental real-time streaming Markdown view backed by [`StreamingMarkdownHandle`].
 ///
 /// Renders committed blocks and the active streaming tail in separate reactive regions so
@@ -422,18 +443,26 @@ pub fn StreamingMarkdownView(
     #[prop(default)]
     direction: OptProp<LayoutDirection>,
 ) -> impl View {
-    let active_highlighter = callbacks
+    let initial_highlighter = callbacks
         .as_ref()
         .and_then(|c| c.code_highlighter.clone())
         .or_else(|| stream.code_highlighter())
         .or_else(try_use_ambient_code_highlighter);
-    if let Some(cb) = callbacks {
+    if let Some(mut cb) = callbacks {
+        cb.code_highlighter = None;
         provide_context(cb);
+    } else if let Some(mut outer_cb) = try_use_markdown_callbacks()
+        && outer_cb.code_highlighter.is_some()
+    {
+        outer_cb.code_highlighter = None;
+        provide_context(outer_cb);
     }
-    if let Some(ref h) = active_highlighter {
+    if let Some(ref h) = initial_highlighter {
         stream.set_code_highlighter(Some(Arc::clone(h)));
-        provide_ambient_code_highlighter(Arc::clone(h), true);
     }
+    let ambient = provide_mutable_ambient_code_highlighter(stream.code_highlighter(), true);
+    let committed_ambient = ambient.clone();
+    let tail_ambient = ambient;
 
     let committed_sub = stream.committed_rev.subscribe();
     let tail_sub = stream.tail_rev.subscribe();
@@ -461,12 +490,15 @@ pub fn StreamingMarkdownView(
             move || committed_sub.get(),
             {
                 let sc = Rc::clone(&committed_scope);
+                let ambient = committed_ambient;
                 move |_rev: &u64| {
-                    let blocks = committed_parser
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .committed()
-                        .to_vec();
+                    let (current_hl, blocks) = {
+                        let guard = committed_parser
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner());
+                        (guard.code_highlighter(), guard.committed().to_vec())
+                    };
+                    ambient.sync_highlighter(current_hl);
                     if blocks.is_empty() {
                         AnyView::empty()
                     } else {
@@ -479,16 +511,25 @@ pub fn StreamingMarkdownView(
             move || tail_sub.get(),
             {
                 let sc = Rc::clone(&tail_scope);
+                let ambient = tail_ambient;
                 move |_rev: &u64| {
-                    let blocks = tail_parser
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .tail()
-                        .to_vec();
+                    let (current_hl, defer, blocks) = {
+                        let guard = tail_parser.lock().unwrap_or_else(|e| e.into_inner());
+                        (
+                            guard.code_highlighter(),
+                            !guard.options().highlight_streaming_code,
+                            guard.tail().to_vec(),
+                        )
+                    };
+                    ambient.sync_highlighter(current_hl);
                     if blocks.is_empty() {
                         AnyView::empty()
                     } else {
-                        AnyView::new(BlocksView::new(blocks, (*sc).clone()))
+                        AnyView::new(StreamingTailBlocksView::new(
+                            blocks,
+                            (*sc).clone(),
+                            defer,
+                        ))
                     }
                 }
             },

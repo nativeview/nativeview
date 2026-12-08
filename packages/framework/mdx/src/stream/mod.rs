@@ -164,8 +164,8 @@ impl StreamingMarkdownParser {
     }
 
     /// Replaces the parser's [`CodeHighlighter`], re-highlighting any already-parsed committed and
-    /// tail code blocks once in place when the highlighter changes. Returns `true` if existing
-    /// blocks were updated.
+    /// tail code blocks once in place when the highlighter changes. Returns `true` if `committed`
+    /// is non-empty or at least one tail code block was re-highlighted.
     pub fn set_code_highlighter(&mut self, highlighter: Option<Arc<dyn CodeHighlighter>>) -> bool {
         let same = match (&self.highlighter, &highlighter) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
@@ -176,20 +176,30 @@ impl StreamingMarkdownParser {
             return false;
         }
         self.highlighter = highlighter;
-        let updated = !self.committed.is_empty() || !self.tail.is_empty();
-        if !self.committed.is_empty() {
-            rehighlight_blocks(&mut self.committed, self.highlighter.as_deref());
-        }
-        if !self.tail.is_empty() && self.options.highlight_streaming_code {
-            rehighlight_blocks(&mut self.tail, self.highlighter.as_deref());
-        }
-        updated
+        let committed_updated = if !self.committed.is_empty() {
+            let _ = rehighlight_blocks(&mut self.committed, self.highlighter.as_deref());
+            true
+        } else {
+            false
+        };
+        let tail_updated = if !self.tail.is_empty() && self.options.highlight_streaming_code {
+            rehighlight_blocks(&mut self.tail, self.highlighter.as_deref())
+        } else {
+            false
+        };
+        committed_updated || tail_updated
     }
 
     /// Returns the configured [`CodeHighlighter`], if any.
     #[must_use]
     pub fn code_highlighter(&self) -> Option<Arc<dyn CodeHighlighter>> {
         self.highlighter.clone()
+    }
+
+    /// Returns the configured [`StreamOptions`].
+    #[must_use]
+    pub const fn options(&self) -> StreamOptions {
+        self.options
     }
 
     /// Clears document state while retaining allocated buffers for reuse across streamed messages.

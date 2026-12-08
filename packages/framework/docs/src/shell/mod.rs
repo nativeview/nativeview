@@ -265,6 +265,11 @@ fn DocsShellRoot() -> impl View {
 #[component]
 pub fn DocsShell() -> impl View {
     let state = use_docs_state();
+    if !crate::render::code_block::has_ambient_code_highlighter()
+        && let Some(highlighter) = state.with_untracked(|s| s.config.code_highlighter.clone())
+    {
+        crate::render::code_block::provide_ambient_code_highlighter(highlighter, false);
+    }
 
     ThemeProvider::new()
         .theme(move || state.theme())
@@ -272,4 +277,137 @@ pub fn DocsShell() -> impl View {
             DocsGlobalShortcuts::new(),
             DocsShellRoot::new(),
         )))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
+    use nativeview_backend_headless::HeadlessBackend;
+    use nativeview_mdx::{
+        compile_site, highlight_lines_from_tokens, CodeHighlighter, CompileOptions, HighlightLine,
+        HighlightTokenRef, MdxTokenKind, SiteSource,
+    };
+    use nativeview_reactive::provide_context;
+    use nativeview_tables::tables::TextContent;
+    use nativeview_view::ReactiveSurface;
+
+    use super::DocsShell;
+    use crate::{
+        DocsAppState, DocsHostServices, DocsRoute, DocsSiteConfig, DocsState, DocsViewport,
+        PlaygroundRegistry,
+    };
+
+    struct TestCounterHighlighter(Arc<AtomicUsize>);
+
+    impl CodeHighlighter for TestCounterHighlighter {
+        fn highlight(
+            &self,
+            lang_tag: Option<&str>,
+            code: &str,
+            highlight_lines: &[usize],
+        ) -> Option<Vec<HighlightLine>> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            if lang_tag != Some("rust") {
+                return None;
+            }
+            Some(highlight_lines_from_tokens(code, highlight_lines, |emit| {
+                emit(HighlightTokenRef {
+                    kind: MdxTokenKind::DiffAdd,
+                    text: code,
+                    start: 0,
+                    end: code.len(),
+                });
+            }))
+        }
+    }
+
+    #[test]
+    fn docs_shell_direct_mount_provides_ambient_highlighter_cache() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let hl: Arc<dyn CodeHighlighter> = Arc::new(TestCounterHighlighter(Arc::clone(&calls)));
+
+        let mut src = SiteSource::new();
+        src.insert(
+            "index.mdx",
+            "---\ntitle: Shell\n---\n\n<CodeGroup>\n```rust title=\"One\"\nlet a = 1;\n```\n```rust title=\"Two\"\nlet b = 2;\n```\n</CodeGroup>\n",
+        );
+        let site = Arc::new(compile_site(&src, &CompileOptions::default()));
+        let config = DocsSiteConfig::new("Shell")
+            .with_docs_prefix("/docs")
+            .with_shared_code_highlighter(hl);
+        let initial = DocsAppState::new(
+            config,
+            site,
+            Arc::new(PlaygroundRegistry::new()),
+            DocsHostServices::new(),
+            DocsRoute::new("/docs"),
+            DocsViewport::desktop_default(),
+        );
+
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            let (docs_state, _sig) = DocsState::mount_from(initial);
+            provide_context(docs_state);
+            DocsShell::new()
+        });
+        let mut backend = HeadlessBackend::new();
+        surface.commit_to(FrameId(1), &mut backend).expect("frame 1");
+
+        let find_trigger = |surface: &ReactiveSurface, label: &str| {
+            let id = surface
+                .store()
+                .live_nodes()
+                .find(|&id| {
+                    surface
+                        .store()
+                        .try_row::<TextContent>(id)
+                        .is_some_and(|t| t.text() == label)
+                })
+                .expect("tab text");
+            surface.store().parent(id).unwrap_or(id)
+        };
+        let press = |surface: &mut ReactiveSurface, id| {
+            let mut batch = EventBatchBuf::with_capacity(1, 0);
+            batch.push_press(SurfaceId::ROOT, id, TimestampUs::ZERO, 2.0, 2.0);
+            surface.dispatch_events(batch.as_validated());
+        };
+
+        let two = find_trigger(&surface, "Two");
+        let one = find_trigger(&surface, "One");
+        press(&mut surface, two);
+        surface.commit_to(FrameId(2), &mut backend).expect("frame 2");
+        let after_both = calls.load(Ordering::Relaxed);
+        assert!(after_both >= 2);
+
+        press(&mut surface, one);
+        surface.commit_to(FrameId(3), &mut backend).expect("frame 3");
+        press(&mut surface, two);
+        surface.commit_to(FrameId(4), &mut backend).expect("frame 4");
+        assert_eq!(
+            calls.load(Ordering::Relaxed),
+            after_both,
+            "DocsShell direct mount must cache highlight results via AmbientCodeHighlighter"
+        );
+    }
+
+    #[test]
+    fn ambient_highlighter_cache_hits_and_evicts_at_cap() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let hl: Arc<dyn CodeHighlighter> = Arc::new(TestCounterHighlighter(Arc::clone(&calls)));
+        let ambient = crate::render::code_block::AmbientCodeHighlighter::new(Some(hl), false);
+
+        // Repeated calls with same input hit cache without invoking highlighter again.
+        let _ = ambient.highlight_cached(Some("rust"), "let cached = 1;", &[1]);
+        let _ = ambient.highlight_cached(Some("rust"), "let cached = 1;", &[1]);
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+
+        // Filling beyond 256 distinct entries evicts cleanly and stays bounded <= 256.
+        for i in 0..300usize {
+            let code = format!("let item_{i} = {i};");
+            let _ = ambient.highlight_cached(Some("rust"), &code, &[]);
+        }
+        assert!(ambient.cache_len() <= 256);
+    }
 }

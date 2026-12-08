@@ -223,12 +223,19 @@ fn highlight_lines_from_tokens_skips_invalid_overlapping_non_monotonic_and_mid_u
             start: 4,
             end: 4,
         });
-        // Mid-UTF-8 char boundary: skipped without panicking.
+        // Mid-UTF-8 char boundary on `tok.end`: skipped without panicking.
         emit(HighlightTokenRef {
             kind: MdxTokenKind::TypeName,
             text: "",
             start: cafe_start,
             end: e_acute_mid,
+        });
+        // Mid-UTF-8 char boundary on `tok.start`: skipped without panicking.
+        emit(HighlightTokenRef {
+            kind: MdxTokenKind::TypeName,
+            text: "",
+            start: e_acute_mid,
+            end: cafe_start + "café".len(),
         });
         // Out-of-bounds end (> code.len()): skipped without panicking.
         emit(HighlightTokenRef {
@@ -410,4 +417,93 @@ fn compile_options_and_streaming_parser_highlight_each_block_once_without_o_n_sq
             other => panic!("expected CodeBlock, got {other:?}"),
         }
     }
+}
+
+#[test]
+fn highlight_lines_from_tokens_handles_trailing_lf_and_crlf_at_eof() {
+    // 1. Trailing `\n` at EOF (both inside token and in trailing plain gap).
+    let lf = "let a = 1;\n";
+    let lf_full = highlight_lines_from_tokens(lf, &[1, 2], |emit| {
+        emit(HighlightTokenRef {
+            kind: MdxTokenKind::Keyword,
+            text: "let",
+            start: 0,
+            end: 3,
+        });
+    });
+    assert_eq!(lf_full.len(), 2);
+    assert_eq!(joined_lines(&lf_full), vec!["let a = 1;", ""]);
+    assert_eq!(lf_full[0].line_no, 1);
+    assert!(lf_full[0].highlighted);
+    assert_eq!(lf_full[1].line_no, 2);
+    assert!(lf_full[1].highlighted);
+    assert!(lf_full[1].tokens.is_empty());
+
+    // 2. Trailing `\r\n` at EOF (contiguous token and split across token boundary).
+    let crlf = "let b = 2;\r\n";
+    let crlf_full = highlight_lines_from_tokens(crlf, &[2], |emit| {
+        emit(HighlightTokenRef {
+            kind: MdxTokenKind::StringLit,
+            text: crlf,
+            start: 0,
+            end: crlf.len(),
+        });
+    });
+    assert_eq!(crlf_full.len(), 2);
+    assert_eq!(joined_lines(&crlf_full), vec!["let b = 2;", ""]);
+    assert_eq!(crlf_full[0].tokens[0].kind, MdxTokenKind::StringLit);
+    assert!(!crlf_full[0].highlighted);
+    assert!(crlf_full[1].highlighted);
+
+    let crlf_split = highlight_lines_from_tokens(crlf, &[], |emit| {
+        emit(HighlightTokenRef {
+            kind: MdxTokenKind::Keyword,
+            text: "let b = 2;\r",
+            start: 0,
+            end: crlf.len() - 1,
+        });
+    });
+    assert_eq!(crlf_split.len(), 2);
+    assert_eq!(joined_lines(&crlf_split), vec!["let b = 2;", ""]);
+}
+
+#[test]
+fn streaming_parser_set_code_highlighter_returns_false_when_no_blocks_rehighlighted() {
+    let hl1: Arc<dyn CodeHighlighter> = Arc::new(LimnHighlighter);
+    let hl2: Arc<dyn CodeHighlighter> = Arc::new(LimnHighlighter);
+
+    // 1. Empty parser returns false.
+    let mut empty = StreamingMarkdownParser::new();
+    assert!(!empty.set_code_highlighter(Some(Arc::clone(&hl1))));
+
+    // 2. Empty committed + highlight_streaming_code=false + tail code block -> false.
+    let mut deferred = StreamingMarkdownParser::with_options(StreamOptions {
+        close_unclosed_inlines: true,
+        highlight_streaming_code: false,
+    });
+    let _ = deferred.push_chunk("```rust\nlet pending = 1;\n");
+    assert!(deferred.committed().is_empty());
+    assert!(!deferred.tail().is_empty());
+    assert!(!deferred.set_code_highlighter(Some(Arc::clone(&hl1))));
+    // Setting the exact same Arc is a no-op returning false.
+    assert!(!deferred.set_code_highlighter(Some(Arc::clone(&hl1))));
+
+    // 3. Empty committed + highlight_streaming_code=true + paragraph-only tail -> false.
+    let mut para_only = StreamingMarkdownParser::new();
+    let _ = para_only.push_chunk("Streaming paragraph without code");
+    assert!(para_only.committed().is_empty());
+    assert!(!para_only.tail().is_empty());
+    assert!(!para_only.set_code_highlighter(Some(Arc::clone(&hl1))));
+
+    // 4. Empty committed + highlight_streaming_code=true + tail code block -> true.
+    let mut active_code = StreamingMarkdownParser::new();
+    let _ = active_code.push_chunk("```rust\nlet active = 2;\n");
+    assert!(active_code.committed().is_empty());
+    assert!(active_code.set_code_highlighter(Some(Arc::clone(&hl1))));
+    assert!(active_code.set_code_highlighter(Some(Arc::clone(&hl2))));
+
+    // 5. Committed blocks present -> true.
+    let _ = active_code.finish();
+    assert!(!active_code.committed().is_empty());
+    assert!(active_code.set_code_highlighter(None));
 }

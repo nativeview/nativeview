@@ -8,16 +8,18 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use nativeview_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs};
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_docs::{
-    CodeHighlighter, DocsAppState, DocsHostServices, DocsNavSection, DocsRoute, DocsSiteConfig,
-    DocsStateHandle, DocsViewport, MarkdownCallbacks, MarkdownView, PlaygroundMeta,
-    PlaygroundRegistry, StreamingMarkdownHandle, StreamingMarkdownView,
-    create_docs_surface_with_state, syntax_color,
+    CodeHighlighter, CustomPageRegistry, DocsAppState, DocsHostServices, DocsNavSection, DocsRoute,
+    DocsSiteConfig, DocsStateHandle, DocsViewport, MarkdownCallbacks, MarkdownView,
+    PlaygroundMeta, PlaygroundRegistry, StreamingMarkdownHandle, StreamingMarkdownView,
+    create_docs_surface_with_pages, create_docs_surface_with_state, syntax_color,
 };
+use nativeview_docs::render::code_block::CodeBlockView;
 use nativeview_mdx::{
-    ApiCrate, ApiIndex, ApiItem, ApiItemKind, ApiMember, ApiMemberKind, CompileOptions,
+    ApiCrate, ApiIndex, ApiItem, ApiItemKind, ApiMember, ApiMemberKind, CodeBlock, CompileOptions,
     HighlightLine, HighlightTokenRef, MdxTokenKind, SiteSource, StreamOptions, compile_site,
     highlight_lines_from_tokens,
 };
+use nativeview_reactive::provide_context;
 use nativeview_store::NodeStore;
 use nativeview_tables::TestIdExt;
 use nativeview_tables::tables::{TextContent, Typography};
@@ -381,4 +383,198 @@ SECOND_OP
         2,
         "switching CodeGroup tabs in MarkdownView must perform zero additional highlight calls"
     );
+}
+
+#[test]
+fn markdown_callbacks_highlighter_overrides_outer_docs_app_highlighter() {
+    let h1_calls = Arc::new(AtomicUsize::new(0));
+    let h2_calls = Arc::new(AtomicUsize::new(0));
+    let h1: Arc<dyn CodeHighlighter> = Arc::new(CountingTokenHighlighter {
+        target_lang: "rust",
+        kind: MdxTokenKind::DiffAdd,
+        calls: Arc::clone(&h1_calls),
+    });
+    let h2: Arc<dyn CodeHighlighter> = Arc::new(CountingTokenHighlighter {
+        target_lang: "rust",
+        kind: MdxTokenKind::DiffDel,
+        calls: Arc::clone(&h2_calls),
+    });
+
+    let mut src = SiteSource::new();
+    src.insert("index.mdx", "---\ntitle: Home\n---\n\n# Home\n");
+    let site = Arc::new(compile_site(&src, &CompileOptions::default()));
+
+    let h2_for_page = Arc::clone(&h2);
+    let mut custom_pages = CustomPageRegistry::new();
+    custom_pages.register("/override", move || {
+        // Provide MarkdownCallbacks(H2) directly inside DocsApp(H1) WITHOUT a MarkdownView wrapper,
+        // proving CodeBlockView resolves MarkdownCallbacks before outer AmbientCodeHighlighter(H1).
+        provide_context(MarkdownCallbacks::new().with_shared_code_highlighter(Arc::clone(&h2_for_page)));
+        AnyView::new(CodeBlockView::new(
+            CodeBlock {
+                lang: Some("rust".to_owned()),
+                title: None,
+                code: "let nested_override = 7;".to_owned(),
+                highlight_lines: Vec::new(),
+                show_line_numbers: false,
+                live: false,
+                meta: String::new(),
+                highlighted: Vec::new(),
+                line: 1,
+            },
+            "override-cb".to_owned(),
+        ))
+    });
+
+    let config = DocsSiteConfig::new("Override Test")
+        .with_docs_prefix("/docs")
+        .with_shared_code_highlighter(Arc::clone(&h1));
+
+    let mut surface = create_docs_surface_with_pages(
+        SurfaceId::ROOT,
+        "/override",
+        DocsViewport::desktop_default(),
+        config,
+        site,
+        Arc::new(PlaygroundRegistry::new()),
+        Arc::new(custom_pages),
+        DocsHostServices::new(),
+    );
+    let mut backend = HeadlessBackend::new();
+    surface.commit_to(FrameId(1), &mut backend).expect("override frame");
+
+    let dark_theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let h1_color = syntax_color(&dark_theme.syntax, MdxTokenKind::DiffAdd);
+    let h2_color = syntax_color(&dark_theme.syntax, MdxTokenKind::DiffDel);
+
+    assert!(
+        has_colored_text(surface.store(), "let nested_override = 7;", h2_color),
+        "inner MarkdownCallbacks::code_highlighter (H2) must override outer DocsApp AmbientCodeHighlighter (H1)"
+    );
+    assert!(
+        !has_colored_text(surface.store(), "let nested_override = 7;", h1_color),
+        "outer H1 color must not be used when inner MarkdownCallbacks provides H2"
+    );
+    assert_eq!(h1_calls.load(Ordering::Relaxed), 0);
+    assert_eq!(h2_calls.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn streaming_markdown_view_defers_unclosed_fence_highlighting_until_commit() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let hl: Arc<dyn CodeHighlighter> = Arc::new(CountingTokenHighlighter {
+        target_lang: "mydsl",
+        kind: MdxTokenKind::Macro,
+        calls: Arc::clone(&calls),
+    });
+
+    let stream = StreamingMarkdownHandle::with_options(StreamOptions {
+        close_unclosed_inlines: true,
+        highlight_streaming_code: false,
+    })
+    .with_shared_code_highlighter(Arc::clone(&hl));
+    let stream_for_view = stream.clone();
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+        ThemeProvider::new().theme(theme).children(
+            StreamingMarkdownView::new(stream_for_view.clone()).scope_prefix("defer-hl".to_owned()),
+        )
+    });
+    let mut backend = HeadlessBackend::new();
+    surface.commit_to(FrameId(1), &mut backend).expect("frame 1");
+
+    let dark_theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let plain_color = dark_theme.syntax.plain;
+    let macro_color = syntax_color(&dark_theme.syntax, MdxTokenKind::Macro);
+
+    // Stream an unclosed fenced code block across 4 chunks: 0 highlighter calls while streaming.
+    for (idx, chunk) in [
+        "```mydsl\n",
+        "STEP_ONE\n",
+        "STEP_TWO\n",
+        "STEP_THREE\n",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let _ = stream.push_chunk(chunk);
+        surface
+            .commit_to(FrameId((idx + 2) as u64), &mut backend)
+            .expect("chunk frame");
+        assert_eq!(
+            calls.load(Ordering::Relaxed),
+            0,
+            "highlight_streaming_code=false must make 0 highlighter calls while fence is open (chunk {idx})"
+        );
+    }
+    assert!(
+        has_colored_text(surface.store(), "STEP_THREE", plain_color),
+        "deferred tail code block must render plain text while streaming"
+    );
+
+    // Close and commit the fence -> strictly 1 highlighter call total and custom color renders.
+    let _ = stream.push_chunk("```\n\n");
+    surface.commit_to(FrameId(10), &mut backend).expect("commit frame");
+    assert_eq!(
+        calls.load(Ordering::Relaxed),
+        1,
+        "closing deferred fence must invoke highlighter strictly once on commit"
+    );
+    assert!(
+        has_colored_text(surface.store(), "STEP_THREE", macro_color),
+        "committed code block must render custom highlighter color"
+    );
+}
+
+#[test]
+fn streaming_markdown_view_syncs_set_code_highlighter_after_mount_and_invalidates_cache() {
+    let h1_calls = Arc::new(AtomicUsize::new(0));
+    let h2_calls = Arc::new(AtomicUsize::new(0));
+    let h1: Arc<dyn CodeHighlighter> = Arc::new(CountingTokenHighlighter {
+        target_lang: "mydsl",
+        kind: MdxTokenKind::DiffAdd,
+        calls: Arc::clone(&h1_calls),
+    });
+    let h2: Arc<dyn CodeHighlighter> = Arc::new(CountingTokenHighlighter {
+        target_lang: "mydsl",
+        kind: MdxTokenKind::DiffDel,
+        calls: Arc::clone(&h2_calls),
+    });
+
+    let stream = StreamingMarkdownHandle::new().with_shared_code_highlighter(Arc::clone(&h1));
+    let stream_for_view = stream.clone();
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+        ThemeProvider::new().theme(theme).children(
+            StreamingMarkdownView::new(stream_for_view.clone()).scope_prefix("swap-hl".to_owned()),
+        )
+    });
+    let mut backend = HeadlessBackend::new();
+    surface.commit_to(FrameId(1), &mut backend).expect("frame 1");
+
+    let dark_theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let h1_color = syntax_color(&dark_theme.syntax, MdxTokenKind::DiffAdd);
+    let h2_color = syntax_color(&dark_theme.syntax, MdxTokenKind::DiffDel);
+
+    let _ = stream.push_chunk("```mydsl\nSWAP_TOKEN\n```\n\n");
+    surface.commit_to(FrameId(2), &mut backend).expect("frame 2");
+    assert!(has_colored_text(surface.store(), "SWAP_TOKEN", h1_color));
+    assert_eq!(h1_calls.load(Ordering::Relaxed), 1);
+
+    // Swap to H2 after mount: committed block re-highlights and AmbientCodeHighlighter syncs.
+    stream.set_code_highlighter(Some(Arc::clone(&h2)));
+    surface.commit_to(FrameId(3), &mut backend).expect("frame 3");
+    assert!(
+        has_colored_text(surface.store(), "SWAP_TOKEN", h2_color),
+        "stream.set_code_highlighter(Some(H2)) must update rendered tokens after mount"
+    );
+    assert_eq!(h2_calls.load(Ordering::Relaxed), 1);
+
+    // Clear highlighter after mount: must fall back to limn-hl (neither H1 nor H2 color).
+    stream.set_code_highlighter(None);
+    surface.commit_to(FrameId(4), &mut backend).expect("frame 4");
+    assert!(!has_colored_text(surface.store(), "SWAP_TOKEN", h1_color));
+    assert!(!has_colored_text(surface.store(), "SWAP_TOKEN", h2_color));
 }

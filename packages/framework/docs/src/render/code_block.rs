@@ -2,10 +2,11 @@
 //! highlighted-line accent, theme code font stack, live-region copy feedback, and clipboard copy.
 
 use std::cell::RefCell;
+use std::hash::{BuildHasher, Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use nativeview_abi::hash::HashMap;
+use nativeview_abi::hash::{FxBuildHasher, HashMap};
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nativeview_mdx::{highlight_code, highlight_code_with, CodeBlock, CodeHighlighter, HighlightLine};
 use nativeview_reactive::{provide_context, try_use_context, LocalSignal};
@@ -19,74 +20,196 @@ use crate::render::markdown::{dispatch_standalone_copy, try_use_markdown_callbac
 use crate::render::{focusable_mod, html_data_attrs, scroll_y};
 use crate::theme::syntax_color;
 
-type HighlightCacheKey = (Option<String>, String, Vec<usize>);
+const MAX_HIGHLIGHT_CACHE_ENTRIES: usize = 256;
 
-/// Ambient syntax highlighter context shared across [`crate::DocsApp`], [`crate::MarkdownView`],
-/// [`crate::StreamingMarkdownView`], [`CodeBlockView`], [`crate::render::live_demo::LiveDemoView`],
-/// and [`crate::api_view::signature::ApiSignatureView`].
+struct HighlightCacheEntry {
+    lang: Option<Box<str>>,
+    code: Box<str>,
+    highlight_lines: Box<[usize]>,
+    result: Option<Vec<HighlightLine>>,
+}
+
+struct AmbientHighlighterInner {
+    highlighter: Option<Arc<dyn CodeHighlighter>>,
+    prehighlighted_at_parse: bool,
+    cache: HashMap<u64, HighlightCacheEntry>,
+}
+
+fn hash_highlight_key(lang: Option<&str>, code: &str, highlight_lines: &[usize]) -> u64 {
+    let mut hasher = FxBuildHasher.build_hasher();
+    lang.hash(&mut hasher);
+    code.hash(&mut hasher);
+    highlight_lines.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Ambient syntax highlighter context shared across [`crate::DocsApp`], [`crate::DocsShell`],
+/// [`crate::MarkdownView`], [`crate::StreamingMarkdownView`], [`CodeBlockView`],
+/// [`crate::render::live_demo::LiveDemoView`], and [`crate::api_view::signature::ApiSignatureView`].
 #[derive(Clone)]
 pub(crate) struct AmbientCodeHighlighter {
-    highlighter: Arc<dyn CodeHighlighter>,
-    prehighlighted_at_parse: bool,
-    cache: Rc<RefCell<HashMap<HighlightCacheKey, Option<Vec<HighlightLine>>>>>,
+    inner: Rc<RefCell<AmbientHighlighterInner>>,
 }
 
 impl AmbientCodeHighlighter {
-    fn new(highlighter: Arc<dyn CodeHighlighter>, prehighlighted_at_parse: bool) -> Self {
+    pub(crate) fn new(
+        highlighter: Option<Arc<dyn CodeHighlighter>>,
+        prehighlighted_at_parse: bool,
+    ) -> Self {
         Self {
-            highlighter,
-            prehighlighted_at_parse,
-            cache: Rc::new(RefCell::new(HashMap::default())),
+            inner: Rc::new(RefCell::new(AmbientHighlighterInner {
+                highlighter,
+                prehighlighted_at_parse,
+                cache: HashMap::default(),
+            })),
         }
     }
 
-    fn highlight_cached(
+    pub(crate) fn sync_highlighter(&self, next: Option<Arc<dyn CodeHighlighter>>) {
+        let mut inner = self.inner.borrow_mut();
+        let same = match (&inner.highlighter, &next) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            inner.highlighter = next;
+            inner.cache.clear();
+        }
+    }
+
+    fn current_highlighter(&self) -> Option<Arc<dyn CodeHighlighter>> {
+        self.inner.borrow().highlighter.clone()
+    }
+
+    fn matches_highlighter(&self, target: &Arc<dyn CodeHighlighter>) -> bool {
+        self.inner
+            .borrow()
+            .highlighter
+            .as_ref()
+            .is_some_and(|h| Arc::ptr_eq(h, target))
+    }
+
+    fn prehighlighted_at_parse(&self) -> bool {
+        self.inner.borrow().prehighlighted_at_parse
+    }
+
+    pub(crate) fn highlight_cached(
         &self,
         lang: Option<&str>,
         code: &str,
         highlight_lines: &[usize],
     ) -> Option<Vec<HighlightLine>> {
-        let key = (
-            lang.map(str::to_owned),
-            code.to_owned(),
-            highlight_lines.to_vec(),
-        );
-        if let Some(cached) = self.cache.borrow().get(&key) {
-            return cached.clone();
+        let key = hash_highlight_key(lang, code, highlight_lines);
+        let highlighter = {
+            let inner = self.inner.borrow();
+            if let Some(entry) = inner.cache.get(&key)
+                && entry.lang.as_deref() == lang
+                && entry.code.as_ref() == code
+                && entry.highlight_lines.as_ref() == highlight_lines
+            {
+                return entry.result.clone();
+            }
+            inner.highlighter.clone()?
+        };
+
+        let computed = highlighter.highlight(lang, code, highlight_lines);
+        let mut inner = self.inner.borrow_mut();
+        if inner
+            .highlighter
+            .as_ref()
+            .is_some_and(|h| Arc::ptr_eq(h, &highlighter))
+        {
+            if inner.cache.len() >= MAX_HIGHLIGHT_CACHE_ENTRIES {
+                inner.cache.clear();
+            }
+            inner.cache.insert(
+                key,
+                HighlightCacheEntry {
+                    lang: lang.map(Box::from),
+                    code: Box::from(code),
+                    highlight_lines: Box::from(highlight_lines),
+                    result: computed.clone(),
+                },
+            );
         }
-        let computed = self.highlighter.highlight(lang, code, highlight_lines);
-        self.cache.borrow_mut().insert(key, computed.clone());
         computed
     }
+
+    #[cfg(test)]
+    pub(crate) fn cache_len(&self) -> usize {
+        self.inner.borrow().cache.len()
+    }
+}
+
+/// Scoped marker telling [`CodeBlockView`] that an empty `block.highlighted` inside a streaming
+/// tail is intentionally deferred (`StreamOptions::highlight_streaming_code == false`).
+#[derive(Clone, Copy)]
+struct DeferCodeHighlighting(bool);
+
+/// Sets whether descendant [`CodeBlockView`]s should leave empty `block.highlighted` unhighlighted.
+pub(crate) fn provide_defer_code_highlighting(defer: bool) {
+    provide_context(DeferCodeHighlighting(defer));
+}
+
+fn is_code_highlighting_deferred() -> bool {
+    try_use_context::<DeferCodeHighlighting>().is_some_and(|d| d.0)
+}
+
+/// Returns `true` when an enclosing [`AmbientCodeHighlighter`] is already provided in context.
+pub(crate) fn has_ambient_code_highlighter() -> bool {
+    try_use_context::<AmbientCodeHighlighter>().is_some()
 }
 
 /// Provides an ambient [`CodeHighlighter`] context for descendant code renderers.
 pub(crate) fn provide_ambient_code_highlighter(
     highlighter: Arc<dyn CodeHighlighter>,
     prehighlighted_at_parse: bool,
+) -> AmbientCodeHighlighter {
+    provide_mutable_ambient_code_highlighter(Some(highlighter), prehighlighted_at_parse)
+}
+
+/// Provides a mutable ambient [`CodeHighlighter`] context that can be synchronized after mount.
+pub(crate) fn provide_mutable_ambient_code_highlighter(
+    highlighter: Option<Arc<dyn CodeHighlighter>>,
+    prehighlighted_at_parse: bool,
+) -> AmbientCodeHighlighter {
+    let ambient = AmbientCodeHighlighter::new(highlighter, prehighlighted_at_parse);
+    provide_context(ambient.clone());
+    ambient
+}
+
+/// Resolves the winning [`CodeHighlighter`] (`MarkdownCallbacks` > `AmbientCodeHighlighter` >
+/// `DocsSiteConfig`) alongside the enclosing [`AmbientCodeHighlighter`] cache only when its
+/// active highlighter matches the winner by `Arc::ptr_eq`.
+fn resolve_active_highlighter() -> (
+    Option<Arc<dyn CodeHighlighter>>,
+    Option<AmbientCodeHighlighter>,
 ) {
-    provide_context(AmbientCodeHighlighter::new(
-        highlighter,
-        prehighlighted_at_parse,
-    ));
+    let ambient = try_use_context::<AmbientCodeHighlighter>();
+    if let Some(cb_hl) = try_use_markdown_callbacks().and_then(|cb| cb.code_highlighter) {
+        let matching = ambient.filter(|a| a.matches_highlighter(&cb_hl));
+        return (Some(cb_hl), matching);
+    }
+    if let Some(ambient) = ambient {
+        let current = ambient.current_highlighter();
+        let matching = current.is_some().then_some(ambient);
+        return (current, matching);
+    }
+    let from_docs =
+        try_use_docs_state().and_then(|s| s.with_untracked(|st| st.config.code_highlighter.clone()));
+    (from_docs, None)
 }
 
 /// Resolves the active ambient [`CodeHighlighter`] from enclosing [`MarkdownCallbacks`],
 /// ambient [`AmbientCodeHighlighter`], or [`crate::DocsSiteConfig`].
 pub(crate) fn try_use_ambient_code_highlighter() -> Option<Arc<dyn CodeHighlighter>> {
-    if let Some(cb) = try_use_markdown_callbacks()
-        && let Some(h) = cb.code_highlighter
-    {
-        return Some(h);
-    }
-    if let Some(ambient) = try_use_context::<AmbientCodeHighlighter>() {
-        return Some(ambient.highlighter);
-    }
-    try_use_docs_state().and_then(|s| s.with_untracked(|st| st.config.code_highlighter.clone()))
+    resolve_active_highlighter().0
 }
 
-/// Highlights `code` using the ambient [`CodeHighlighter`] when present (cached per surface),
-/// falling back to `limn-hl` ([`highlight_code`]). Skips highlighting on empty input.
+/// Highlights `code` using the active [`CodeHighlighter`] when present (cached per surface when
+/// matching the ambient cache), falling back to `limn-hl` ([`highlight_code`]). Skips highlighting
+/// on empty input.
 pub(crate) fn highlight_with_ambient_highlighter(
     lang: Option<&str>,
     code: &str,
@@ -95,13 +218,14 @@ pub(crate) fn highlight_with_ambient_highlighter(
     if code.is_empty() {
         return Vec::new();
     }
-    if let Some(ambient) = try_use_context::<AmbientCodeHighlighter>() {
+    let (winner, matching_ambient) = resolve_active_highlighter();
+    if let Some(ambient) = matching_ambient {
         if let Some(custom) = ambient.highlight_cached(lang, code, highlight_lines) {
             return custom;
         }
         return highlight_code(lang, code, highlight_lines);
     }
-    if let Some(h) = try_use_ambient_code_highlighter() {
+    if let Some(h) = winner {
         return highlight_code_with(Some(h.as_ref()), lang, code, highlight_lines);
     }
     highlight_code(lang, code, highlight_lines)
@@ -111,35 +235,34 @@ pub(crate) fn highlight_with_ambient_highlighter(
 /// highlights, and Copy button.
 #[component]
 pub fn CodeBlockView(block: CodeBlock, block_key: String) -> impl View {
-    let lines = if block.code.is_empty() {
+    let lines = if block.code.is_empty()
+        || (is_code_highlighting_deferred() && block.highlighted.is_empty())
+    {
         Vec::new()
-    } else if let Some(ambient) = try_use_context::<AmbientCodeHighlighter>() {
-        if ambient.prehighlighted_at_parse && !block.highlighted.is_empty() {
-            block.highlighted.clone()
-        } else if let Some(custom) = ambient.highlight_cached(
-            block.lang.as_deref(),
-            &block.code,
-            &block.highlight_lines,
-        ) {
-            custom
-        } else if !block.highlighted.is_empty() {
-            block.highlighted.clone()
-        } else {
-            highlight_code(block.lang.as_deref(), &block.code, &block.highlight_lines)
-        }
-    } else if let Some(h) = try_use_ambient_code_highlighter() {
-        if let Some(custom) = h.highlight(block.lang.as_deref(), &block.code, &block.highlight_lines)
-        {
-            custom
-        } else if !block.highlighted.is_empty() {
-            block.highlighted.clone()
-        } else {
-            highlight_code(block.lang.as_deref(), &block.code, &block.highlight_lines)
-        }
-    } else if !block.highlighted.is_empty() {
-        block.highlighted.clone()
     } else {
-        highlight_code(block.lang.as_deref(), &block.code, &block.highlight_lines)
+        let (winner, matching_ambient) = resolve_active_highlighter();
+        let custom = if let Some(ambient) = matching_ambient {
+            if ambient.prehighlighted_at_parse() && !block.highlighted.is_empty() {
+                Some(block.highlighted.clone())
+            } else {
+                ambient.highlight_cached(
+                    block.lang.as_deref(),
+                    &block.code,
+                    &block.highlight_lines,
+                )
+            }
+        } else {
+            winner.and_then(|h| {
+                h.highlight(block.lang.as_deref(), &block.code, &block.highlight_lines)
+            })
+        };
+        custom.unwrap_or_else(|| {
+            if !block.highlighted.is_empty() {
+                block.highlighted.clone()
+            } else {
+                highlight_code(block.lang.as_deref(), &block.code, &block.highlight_lines)
+            }
+        })
     };
 
     HighlightedCodeView::new(block.code, lines, block_key)
