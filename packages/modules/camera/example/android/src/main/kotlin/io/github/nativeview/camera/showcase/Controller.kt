@@ -26,7 +26,7 @@ class ShowcaseController(
     hostOverride: AndroidCameraHost? = null,
 ) {
     internal val stateLock = Any()
-    private val _events = ArrayDeque<LogEntry>()
+    internal val _events = ArrayDeque<LogEntry>()
     private var nextSeq = 1
     private var nextRequestId = 1L
     internal var disposed = false
@@ -51,7 +51,7 @@ class ShowcaseController(
     val capabilities: CameraCapabilities
         get() = synchronized(stateLock) { _capabilities }
 
-    private var _permissionState: CameraPermissionState = CameraPermissionState.NotDetermined
+    internal var _permissionState: CameraPermissionState = CameraPermissionState.NotDetermined
     val permissionState: CameraPermissionState
         get() = synchronized(stateLock) { _permissionState }
 
@@ -91,7 +91,7 @@ class ShowcaseController(
     val isSwitchingDevice: Boolean
         get() = synchronized(stateLock) { _activeSwitchRequestId != 0L }
 
-    private var _previewSpec: CameraPreviewSpec = CameraPreviewSpec()
+    internal var _previewSpec: CameraPreviewSpec = CameraPreviewSpec()
     val previewSpec: CameraPreviewSpec
         get() = synchronized(stateLock) { _previewSpec }
 
@@ -145,9 +145,7 @@ class ShowcaseController(
             val shouldRefresh = synchronized(stateLock) {
                 if (disposed) return
                 recordLocked("event", "deviceListChanged", "EVENT")
-                if (!initialized) {
-                    false
-                } else if (refreshingHardware) {
+                if (refreshingHardware || !initialized) {
                     refreshPending = true
                     false
                 } else {
@@ -211,10 +209,25 @@ class ShowcaseController(
         }
     }
 
+    private data class RefreshSelectionSnapshot(
+        val sessionId: Int,
+        val selectedDeviceId: String?,
+        val selectedDeviceIndex: Int,
+        val switchRequestId: Long,
+    )
+
     init {
         host.events.observer = eventObserver
         refreshHardware()
-        synchronized(stateLock) { initialized = true }
+        val needsFollowUp = synchronized(stateLock) {
+            initialized = true
+            val pending = refreshPending && !disposed
+            refreshPending = false
+            pending
+        }
+        if (needsFollowUp) {
+            refreshHardware()
+        }
     }
 
     fun refreshHardware() {
@@ -233,8 +246,21 @@ class ShowcaseController(
                 val caps = host.capabilities(SURFACE_TOKEN)
                 val perm = host.checkPermission(SURFACE_TOKEN, includeAud)
                 val listed = host.listDevices(SURFACE_TOKEN)
-                val selIdx = synchronized(stateLock) {
-                    if (listed.isEmpty()) 0 else _selectedDeviceIndex.coerceIn(0, listed.lastIndex)
+                val snap = synchronized(stateLock) {
+                    RefreshSelectionSnapshot(
+                        sessionId = _sessionId,
+                        selectedDeviceId = _devices.getOrNull(_selectedDeviceIndex)?.id,
+                        selectedDeviceIndex = _selectedDeviceIndex,
+                        switchRequestId = _activeSwitchRequestId,
+                    )
+                }
+                val targetId = (if (snap.sessionId != 0) host.deviceOf(snap.sessionId)?.id else null)
+                    ?: snap.selectedDeviceId
+                val selIdx = if (listed.isEmpty()) {
+                    0
+                } else {
+                    val matched = if (targetId != null) listed.indexOfFirst { it.id == targetId } else -1
+                    if (matched >= 0) matched else 0
                 }
                 val fmts = if (listed.isEmpty()) {
                     emptyList()
@@ -245,16 +271,25 @@ class ShowcaseController(
                 var nextIncludeAud: Boolean? = null
                 synchronized(stateLock) {
                     if (!disposed) {
-                        _capabilities = caps
-                        _permissionState = perm
-                        _devices = listed
-                        _selectedDeviceIndex = selIdx
-                        _formats = fmts
-                        _lastError = null
-                        _lastStatusCode = WireCodec.ModStatus.OK.code
-                        _lastOperation = "Hardware: ${listed.size} device(s), ${fmts.size} format(s), perm=${perm.name}"
-                        recordLocked("refresh", "hasCam=${caps.hasCamera} devs=${listed.size} perm=${perm.name}", "OK")
-                        shouldNotify = true
+                        val curSelectedId = _devices.getOrNull(_selectedDeviceIndex)?.id
+                        val selectionChanged = _sessionId != snap.sessionId ||
+                            _activeSwitchRequestId != snap.switchRequestId ||
+                            _selectedDeviceIndex != snap.selectedDeviceIndex ||
+                            curSelectedId != snap.selectedDeviceId
+                        if (selectionChanged) {
+                            refreshPending = true
+                        } else {
+                            _capabilities = caps
+                            _permissionState = perm
+                            _devices = listed
+                            _selectedDeviceIndex = selIdx
+                            _formats = fmts
+                            _lastError = null
+                            _lastStatusCode = WireCodec.ModStatus.OK.code
+                            _lastOperation = "Hardware: ${listed.size} device(s), ${fmts.size} format(s), perm=${perm.name}"
+                            recordLocked("refresh", "hasCam=${caps.hasCamera} devs=${listed.size} perm=${perm.name}", "OK")
+                            shouldNotify = true
+                        }
                     }
                     if (refreshPending && !disposed) {
                         refreshPending = false
@@ -293,47 +328,6 @@ class ShowcaseController(
         }
     }
 
-    fun requestPermission(onDone: ((CameraPermissionState?) -> Unit)? = null) {
-        val includeAud = synchronized(stateLock) {
-            if (disposed) null else _includeAudio
-        }
-        if (includeAud == null) {
-            onDone?.invoke(null)
-            return
-        }
-        host.requestPermission(SURFACE_TOKEN, allocateRequestId(), includeAud) { status, state ->
-            if (status == WireCodec.ModStatus.OK.code && state != null) {
-                val updated = synchronized(stateLock) {
-                    if (disposed) {
-                        false
-                    } else {
-                        _permissionState = state
-                        _lastError = null
-                        _lastStatusCode = status
-                        _lastOperation = "Permission: ${state.name}"
-                        recordLocked("requestPermission", state.name, "OK")
-                        true
-                    }
-                }
-                if (updated) {
-                    if (state == CameraPermissionState.Granted) {
-                        refreshHardware()
-                    } else {
-                        notifyChanged()
-                    }
-                    onDone?.invoke(state)
-                } else {
-                    onDone?.invoke(null)
-                }
-            } else {
-                if (!isDisposed) {
-                    recordFailure("requestPermission", status, ShowcaseProbes.statusName(status))
-                }
-                onDone?.invoke(null)
-            }
-        }
-    }
-
     fun switchDevice() {
         val nextIndex: Int
         val nextDev: CameraDeviceInfo
@@ -341,7 +335,7 @@ class ShowcaseController(
         val includeAud: Boolean
         val switchReqId: Long
         synchronized(stateLock) {
-            if (disposed || _activeSwitchRequestId != 0L) return
+            if (disposed || _isOpeningSession || _activeSwitchRequestId != 0L) return
             if (_devices.isEmpty()) {
                 // Release lock via early return after recording outside lock.
                 nextIndex = -1
@@ -388,46 +382,59 @@ class ShowcaseController(
         }
 
         val config = makeSessionConfig(nextDev, includeAud)
-        host.configureSession(SURFACE_TOKEN, switchReqId, activeSid, config) { status ->
-            if (status == WireCodec.ModStatus.OK.code) {
-                val actualZoom = host.currentZoomOf(activeSid) ?: config.zoom
-                val fmts = runCatching { host.listFormats(SURFACE_TOKEN, nextDev.id) }.getOrDefault(emptyList())
-                val applied = synchronized(stateLock) {
-                    if (disposed || _sessionId != activeSid || _activeSwitchRequestId != switchReqId) {
-                        false
-                    } else {
-                        _activeSwitchRequestId = 0L
-                        val idx = _devices.indexOfFirst { it.id == nextDev.id }
-                        _selectedDeviceIndex = if (idx >= 0) {
-                            idx
-                        } else if (_devices.isNotEmpty()) {
-                            nextIndex.coerceIn(0, _devices.lastIndex)
+        try {
+            host.configureSession(SURFACE_TOKEN, switchReqId, activeSid, config) { status ->
+                if (status == WireCodec.ModStatus.OK.code) {
+                    val actualZoom = host.currentZoomOf(activeSid) ?: config.zoom
+                    val fmts = runCatching { host.listFormats(SURFACE_TOKEN, nextDev.id) }.getOrDefault(emptyList())
+                    val applied = synchronized(stateLock) {
+                        if (disposed || _sessionId != activeSid || _activeSwitchRequestId != switchReqId) {
+                            false
                         } else {
-                            0
+                            _activeSwitchRequestId = 0L
+                            val idx = _devices.indexOfFirst { it.id == nextDev.id }
+                            _selectedDeviceIndex = if (idx >= 0) {
+                                idx
+                            } else if (_devices.isNotEmpty()) {
+                                nextIndex.coerceIn(0, _devices.lastIndex)
+                            } else {
+                                0
+                            }
+                            _formats = fmts
+                            _zoom = actualZoom
+                            _lastError = null
+                            _lastStatusCode = status
+                            _lastOperation = "Switched session #$activeSid to ${nextDev.name}"
+                            recordLocked("switchDevice", "sid=$activeSid dev=${nextDev.id}", "OK")
+                            true
                         }
-                        _formats = fmts
-                        _zoom = actualZoom
-                        _lastError = null
-                        _lastStatusCode = status
-                        _lastOperation = "Switched session #$activeSid to ${nextDev.name}"
-                        recordLocked("switchDevice", "sid=$activeSid dev=${nextDev.id}", "OK")
-                        true
                     }
-                }
-                if (applied) notifyChanged()
-            } else {
-                val shouldRecord = synchronized(stateLock) {
-                    if (disposed || _sessionId != activeSid || _activeSwitchRequestId != switchReqId) {
-                        false
-                    } else {
-                        _activeSwitchRequestId = 0L
-                        true
+                    if (applied) notifyChanged()
+                } else {
+                    val shouldRecord = synchronized(stateLock) {
+                        if (disposed || _sessionId != activeSid || _activeSwitchRequestId != switchReqId) {
+                            false
+                        } else {
+                            _activeSwitchRequestId = 0L
+                            true
+                        }
                     }
-                }
-                if (shouldRecord) {
-                    recordFailure("switchDevice", status, ShowcaseProbes.statusName(status))
+                    if (shouldRecord) {
+                        recordFailure("switchDevice", status, ShowcaseProbes.statusName(status))
+                    }
                 }
             }
+        } catch (t: Throwable) {
+            synchronized(stateLock) {
+                if (_activeSwitchRequestId == switchReqId) {
+                    _activeSwitchRequestId = 0L
+                }
+            }
+            if (t is WireCodec.DirectException) {
+                recordFailure("switchDevice", t.statusCode(), t.message ?: ShowcaseProbes.statusName(t.statusCode()))
+                return
+            }
+            throw t
         }
     }
 
@@ -455,129 +462,92 @@ class ShowcaseController(
         }
 
         val config = makeSessionConfig(dev, includeAud)
-        host.openSession(SURFACE_TOKEN, allocateRequestId(), config) { status, sid ->
-            val actualZoom = if (status == WireCodec.ModStatus.OK.code && sid != null) {
-                host.currentZoomOf(sid) ?: config.zoom
-            } else {
-                config.zoom
-            }
-            var leakSidToClose: Int? = null
-            var opened = false
-            var failed = false
-            synchronized(stateLock) {
-                _isOpeningSession = false
-                if (disposed) {
-                    if (status == WireCodec.ModStatus.OK.code && sid != null) {
-                        leakSidToClose = sid
-                    }
-                } else if (status == WireCodec.ModStatus.OK.code && sid != null) {
-                    _sessionId = sid
-                    _sessionState = CameraSessionState.Active
-                    _previewSpec = _previewSpec.copy(sessionId = sid)
-                    _zoom = actualZoom
-                    _lastError = null
-                    _lastStatusCode = status
-                    _lastOperation = "Opened session #$sid"
-                    recordLocked("openSession", "sid=$sid dev=${dev?.id ?: "auto"}", "OK")
-                    opened = true
+        try {
+            host.openSession(SURFACE_TOKEN, allocateRequestId(), config) { status, sid ->
+                val actualZoom = if (status == WireCodec.ModStatus.OK.code && sid != null) {
+                    host.currentZoomOf(sid) ?: config.zoom
                 } else {
-                    failed = true
+                    config.zoom
+                }
+                var leakSidToClose: Int? = null
+                var opened = false
+                var failed = false
+                synchronized(stateLock) {
+                    _isOpeningSession = false
+                    if (disposed) {
+                        if (status == WireCodec.ModStatus.OK.code && sid != null) {
+                            leakSidToClose = sid
+                        }
+                    } else if (status == WireCodec.ModStatus.OK.code && sid != null) {
+                        _sessionId = sid
+                        _sessionState = CameraSessionState.Active
+                        _previewSpec = _previewSpec.copy(sessionId = sid)
+                        _zoom = actualZoom
+                        _lastError = null
+                        _lastStatusCode = status
+                        _lastOperation = "Opened session #$sid"
+                        recordLocked("openSession", "sid=$sid dev=${dev?.id ?: "auto"}", "OK")
+                        opened = true
+                    } else {
+                        failed = true
+                    }
+                }
+                if (leakSidToClose != null) {
+                    runCatching { host.closeSession(SURFACE_TOKEN, leakSidToClose!!) }
+                    onDone?.invoke(null)
+                    return@openSession
+                }
+                if (opened) {
+                    notifyChanged()
+                    onDone?.invoke(sid)
+                } else if (failed) {
+                    recordFailure("openSession", status, ShowcaseProbes.statusName(status))
+                    onDone?.invoke(null)
+                } else {
+                    onDone?.invoke(null)
                 }
             }
-            if (leakSidToClose != null) {
-                runCatching { host.closeSession(SURFACE_TOKEN, leakSidToClose!!) }
+        } catch (t: Throwable) {
+            synchronized(stateLock) { _isOpeningSession = false }
+            if (t is WireCodec.DirectException) {
+                recordFailure("openSession", t.statusCode(), t.message ?: ShowcaseProbes.statusName(t.statusCode()))
                 onDone?.invoke(null)
-                return@openSession
+                return
             }
-            if (opened) {
-                notifyChanged()
-                onDone?.invoke(sid)
-            } else if (failed) {
-                recordFailure("openSession", status, ShowcaseProbes.statusName(status))
-                onDone?.invoke(null)
-            } else {
-                onDone?.invoke(null)
-            }
+            throw t
         }
     }
 
     fun closeSession(): Boolean {
-        if (isDisposed) return false
-        val sid = synchronized(stateLock) { _sessionId }
+        val sid = synchronized(stateLock) {
+            if (disposed) return false
+            _sessionId
+        }
         return try {
             host.closeSession(SURFACE_TOKEN, sid)
-            synchronized(stateLock) {
-                _sessionId = 0
-                _activeSwitchRequestId = 0L
-                _sessionState = CameraSessionState.Idle
-                _previewSpec = _previewSpec.copy(sessionId = 0)
-                _lastError = null
-                _lastStatusCode = WireCodec.ModStatus.OK.code
-                _lastOperation = "Closed session #$sid"
-                recordLocked("closeSession", "sid=$sid", "OK")
+            val updated = synchronized(stateLock) {
+                if (disposed) {
+                    false
+                } else {
+                    if (_sessionId == sid || _sessionId == 0) {
+                        _sessionId = 0
+                        _activeSwitchRequestId = 0L
+                        _sessionState = CameraSessionState.Idle
+                        _previewSpec = _previewSpec.copy(sessionId = 0)
+                    }
+                    _lastError = null
+                    _lastStatusCode = WireCodec.ModStatus.OK.code
+                    _lastOperation = "Closed session #$sid"
+                    recordLocked("closeSession", "sid=$sid", "OK")
+                    true
+                }
             }
-            notifyChanged()
-            true
+            if (updated) notifyChanged()
+            updated
         } catch (e: WireCodec.DirectException) {
             recordFailure("closeSession", e.statusCode(), e.message ?: ShowcaseProbes.statusName(e.statusCode()))
             false
         }
-    }
-
-    fun setFit(fit: Int) {
-        synchronized(stateLock) {
-            _previewSpec = _previewSpec.copy(fit = fit)
-            _lastOperation = "Preview fit: ${ShowcaseProbes.fitLabel(fit)} (${_previewSpec.toPreviewViewScaleType().name})"
-            recordLocked("previewFit", ShowcaseProbes.fitLabel(fit), "OK")
-        }
-        notifyChanged()
-    }
-
-    fun setMirror(mirror: Int) {
-        synchronized(stateLock) {
-            _previewSpec = _previewSpec.copy(mirror = mirror)
-            _lastOperation = "Preview mirror: ${ShowcaseProbes.mirrorLabel(mirror)}"
-            recordLocked("previewMirror", ShowcaseProbes.mirrorLabel(mirror), "OK")
-        }
-        notifyChanged()
-    }
-
-    fun setOrientationLock(lock: Int) {
-        synchronized(stateLock) {
-            _previewSpec = _previewSpec.copy(orientationLock = lock)
-            _lastOperation = "Orientation lock: ${ShowcaseProbes.orientationLabel(lock)}"
-            recordLocked("previewOrientation", ShowcaseProbes.orientationLabel(lock), "OK")
-        }
-        notifyChanged()
-    }
-
-    fun setSampling(sampling: Int) {
-        synchronized(stateLock) {
-            _previewSpec = _previewSpec.copy(sampling = sampling)
-            _lastOperation = "Preview sampling: ${ShowcaseProbes.samplingLabel(sampling)}"
-            recordLocked("previewSampling", ShowcaseProbes.samplingLabel(sampling), "OK")
-        }
-        notifyChanged()
-    }
-
-    fun restorePreviewSpec(fit: Int, mirror: Int, orientationLock: Int, sampling: Int) {
-        synchronized(stateLock) {
-            _previewSpec = _previewSpec.copy(
-                fit = fit,
-                mirror = mirror,
-                orientationLock = orientationLock,
-                sampling = sampling,
-            )
-        }
-    }
-
-    fun clearLog() {
-        synchronized(stateLock) {
-            _events.clear()
-            _lastError = null
-            _lastOperation = "Cleared log"
-        }
-        notifyChanged()
     }
 
     fun dispose() {

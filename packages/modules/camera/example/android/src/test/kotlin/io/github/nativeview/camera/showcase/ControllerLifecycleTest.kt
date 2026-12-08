@@ -30,7 +30,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 internal open class StubCameraPipeline : CameraSessionPipeline {
     override fun bind(
@@ -208,6 +212,222 @@ class ControllerLifecycleTest {
         assertEquals(fmtFront, ctrl.formats)
         assertEquals(1.0f, ctrl.zoom, 1e-4f)
         assertNull(ctrl.lastError)
+
+        ctrl.dispose()
+    }
+
+    @Test
+    fun initWindowHotPlugDoesNotDropEvent() {
+        val deviceList = mutableListOf(
+            CameraDeviceInfo(id = "0", name = "Back (0)", position = CameraPosition.Back, neutralZoom = 1.0f),
+        )
+        var listCalls = 0
+        var injectedDuringInit = false
+        lateinit var host: AndroidCameraHost
+        val initHotPlugDiscovery = object : CameraDiscoveryBackend {
+            override fun capabilities() = CameraCapabilities(hasCamera = deviceList.isNotEmpty(), maxConcurrentSessions = 1)
+            override fun listDevices(): List<CameraDeviceInfo> {
+                listCalls++
+                val snapshot = deviceList.toList()
+                if (!injectedDuringInit) {
+                    injectedDuringInit = true
+                    deviceList.add(
+                        CameraDeviceInfo(id = "1", name = "External (1)", position = CameraPosition.External, neutralZoom = 1.0f),
+                    )
+                    // Fires during ShowcaseController.init while initial refreshHardware() is running.
+                    host.events.emitDeviceListChanged()
+                }
+                return snapshot
+            }
+            override fun listFormats(deviceId: String) = listOf(
+                CameraFormatInfo(formatId = deviceId.toIntOrNull() ?: 1, videoWidth = 1920, videoHeight = 1080),
+            )
+        }
+        host = AndroidCameraHost(
+            context = RuntimeEnvironment.getApplication(),
+            discovery = initHotPlugDiscovery,
+            mainExecutor = Executor { it.run() },
+            permissionChecker = { PackageManager.PERMISSION_GRANTED },
+        )
+        val ctrl = ShowcaseController(context = RuntimeEnvironment.getApplication(), hostOverride = host)
+        assertEquals(2, listCalls)
+        assertEquals(listOf("0", "1"), ctrl.devices.map { it.id })
+        ctrl.dispose()
+    }
+
+    @Test
+    fun multiThreadedHotPlugCoalescingAndConcurrentSwitchSafety() {
+        val back = CameraDeviceInfo(id = "0", name = "Back (0)", position = CameraPosition.Back, neutralZoom = 1.0f)
+        val front = CameraDeviceInfo(id = "1", name = "Front (1)", position = CameraPosition.Front, neutralZoom = 1.0f)
+        val ext = CameraDeviceInfo(id = "2", name = "External (2)", position = CameraPosition.External, neutralZoom = 1.0f)
+        val devicesLock = Any()
+        val deviceList = mutableListOf(back, front)
+        val fmtById = mapOf(
+            "0" to listOf(CameraFormatInfo(formatId = 10, videoWidth = 3840, videoHeight = 2160)),
+            "1" to listOf(CameraFormatInfo(formatId = 20, videoWidth = 1920, videoHeight = 1080)),
+            "2" to listOf(CameraFormatInfo(formatId = 30, videoWidth = 1280, videoHeight = 720)),
+        )
+
+        val enteredFirstPass = CountDownLatch(1)
+        val releaseFirstPass = CountDownLatch(1)
+        val blockNextRefresh = AtomicInteger(0)
+        val listDeviceCalls = AtomicInteger(0)
+
+        val threadedDiscovery = object : CameraDiscoveryBackend {
+            override fun capabilities() = synchronized(devicesLock) {
+                CameraCapabilities(hasCamera = deviceList.isNotEmpty(), maxConcurrentSessions = 2)
+            }
+            override fun listDevices(): List<CameraDeviceInfo> {
+                listDeviceCalls.incrementAndGet()
+                val snap = synchronized(devicesLock) { deviceList.toList() }
+                if (blockNextRefresh.compareAndSet(1, 0)) {
+                    enteredFirstPass.countDown()
+                    assertTrue(releaseFirstPass.await(3, TimeUnit.SECONDS))
+                }
+                return snap
+            }
+            override fun listFormats(deviceId: String) = fmtById[deviceId].orEmpty()
+        }
+        val host = AndroidCameraHost(
+            context = RuntimeEnvironment.getApplication(),
+            discovery = threadedDiscovery,
+            pipelineFactory = { _, _, _ -> StubCameraPipeline() },
+            mainExecutor = Executor { it.run() },
+            permissionChecker = { PackageManager.PERMISSION_GRANTED },
+        )
+        val ctrl = ShowcaseController(context = RuntimeEnvironment.getApplication(), hostOverride = host)
+        ctrl.openSession()
+        assertEquals("0", ctrl.selectedDevice?.id)
+
+        // Start refreshHardware() on Thread A and block mid-pass; meanwhile Thread B hot-plugs "2"
+        // and switches the active session to "1".
+        blockNextRefresh.set(1)
+        val refreshErr = AtomicReference<Throwable?>(null)
+        val refreshThread = Thread {
+            try {
+                ctrl.refreshHardware()
+            } catch (t: Throwable) {
+                refreshErr.set(t)
+            }
+        }
+        refreshThread.start()
+        assertTrue(enteredFirstPass.await(3, TimeUnit.SECONDS))
+
+        // While Thread A is mid-refresh, Thread B fires multiple hot-plug events and switches device to "1".
+        val hotPlugDone = CountDownLatch(1)
+        val hotPlugThread = Thread {
+            synchronized(devicesLock) {
+                deviceList.clear()
+                deviceList.addAll(listOf(ext, front, back))
+            }
+            host.events.emitDeviceListChanged()
+            host.events.emitDeviceListChanged()
+            ctrl.switchDevice()
+            hotPlugDone.countDown()
+        }
+        hotPlugThread.start()
+        assertTrue(hotPlugDone.await(3, TimeUnit.SECONDS))
+        releaseFirstPass.countDown()
+        refreshThread.join(3000)
+        hotPlugThread.join(3000)
+
+        assertNull(refreshErr.get())
+        // Re-verification + coalesced follow-up pass must preserve active session device "1" and its formats.
+        assertEquals(listOf("2", "1", "0"), ctrl.devices.map { it.id })
+        assertEquals("1", ctrl.selectedDevice?.id)
+        assertEquals("1", host.deviceOf(ctrl.sessionId)?.id)
+        assertEquals(fmtById["1"], ctrl.formats)
+        ctrl.dispose()
+    }
+
+    @Test
+    fun hotPlugReorderAndDisconnectPreserveOrFallbackSelectionAndSyncThrowsResetGuards() {
+        val back = CameraDeviceInfo(id = "0", name = "Back (0)", position = CameraPosition.Back, neutralZoom = 1.0f)
+        val front = CameraDeviceInfo(id = "1", name = "Front (1)", position = CameraPosition.Front, neutralZoom = 1.0f)
+        val ext = CameraDeviceInfo(id = "2", name = "External (2)", position = CameraPosition.External, neutralZoom = 1.0f)
+        val deviceList = mutableListOf(back, front)
+        val fmtById = mapOf(
+            "0" to listOf(CameraFormatInfo(formatId = 10, videoWidth = 3840, videoHeight = 2160)),
+            "1" to listOf(CameraFormatInfo(formatId = 20, videoWidth = 1920, videoHeight = 1080)),
+            "2" to listOf(CameraFormatInfo(formatId = 30, videoWidth = 1280, videoHeight = 720)),
+        )
+        val dynamicDiscovery = object : CameraDiscoveryBackend {
+            override fun capabilities() = CameraCapabilities(hasCamera = deviceList.isNotEmpty(), maxConcurrentSessions = 2)
+            override fun listDevices() = deviceList.toList()
+            override fun listFormats(deviceId: String) = fmtById[deviceId].orEmpty()
+        }
+
+        var throwOnBind = false
+        var deferOpenBind = false
+        var deferredOpenDone: ((Int) -> Unit)? = null
+        val pipeline = object : StubCameraPipeline() {
+            override fun bind(
+                sessionId: Int,
+                config: CameraSessionConfig,
+                device: CameraDeviceInfo,
+                format: CameraFormatInfo?,
+                lifecycleOwner: LifecycleOwner?,
+                surfaceProvider: Preview.SurfaceProvider?,
+                frameCallback: CameraFrameCallback?,
+                onDone: (Int) -> Unit,
+            ) {
+                if (throwOnBind) throw IllegalStateException("simulated sync bind failure")
+                if (deferOpenBind) {
+                    deferredOpenDone = onDone
+                } else {
+                    onDone(WireCodec.ModStatus.OK.code)
+                }
+            }
+        }
+        val host = AndroidCameraHost(
+            context = RuntimeEnvironment.getApplication(),
+            discovery = dynamicDiscovery,
+            pipelineFactory = { _, _, _ -> pipeline },
+            mainExecutor = Executor { it.run() },
+            permissionChecker = { PackageManager.PERMISSION_GRANTED },
+        )
+        val ctrl = ShowcaseController(context = RuntimeEnvironment.getApplication(), hostOverride = host)
+        // Select "1" while idle.
+        ctrl.switchDevice()
+        assertEquals("1", ctrl.selectedDevice?.id)
+        assertEquals(fmtById["1"], ctrl.formats)
+
+        // 1. Reorder devices -> "1" must stay selected by ID with matching formats.
+        deviceList.clear()
+        deviceList.addAll(listOf(ext, back, front))
+        host.events.emitDeviceListChanged()
+        assertEquals("1", ctrl.selectedDevice?.id)
+        assertEquals(fmtById["1"], ctrl.formats)
+
+        // 2. Disconnect "1" -> falls back cleanly to index 0 ("2") with matching formats.
+        deviceList.clear()
+        deviceList.addAll(listOf(ext, back))
+        host.events.emitDeviceListChanged()
+        assertEquals("2", ctrl.selectedDevice?.id)
+        assertEquals(fmtById["2"], ctrl.formats)
+
+        // 3. switchDevice() while openSession() is in flight must be ignored.
+        deferOpenBind = true
+        ctrl.openSession()
+        assertTrue(ctrl.isOpeningSession)
+        ctrl.switchDevice()
+        assertEquals("2", ctrl.selectedDevice?.id)
+        assertFalse(ctrl.isSwitchingDevice)
+        deferredOpenDone!!.invoke(WireCodec.ModStatus.OK.code)
+        deferOpenBind = false
+        assertFalse(ctrl.isOpeningSession)
+
+        // 4. Synchronous throw from configureSession resets isSwitchingDevice before rethrowing.
+        throwOnBind = true
+        val switchEx = runCatching { ctrl.switchDevice() }.exceptionOrNull()
+        assertTrue(switchEx is IllegalStateException)
+        assertFalse(ctrl.isSwitchingDevice)
+
+        // 5. Synchronous throw from openSession resets isOpeningSession before rethrowing.
+        assertTrue(ctrl.closeSession())
+        val openEx = runCatching { ctrl.openSession() }.exceptionOrNull()
+        assertTrue(openEx is IllegalStateException)
+        assertFalse(ctrl.isOpeningSession)
 
         ctrl.dispose()
     }

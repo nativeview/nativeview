@@ -10,26 +10,7 @@ import androidx.camera.core.Preview
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import io.github.nativeview.host.WireCodec
-import io.github.nativeview.hybrid.CameraCapabilities
-import io.github.nativeview.hybrid.CameraDeviceInfo
-import io.github.nativeview.hybrid.CameraErrorCode
-import io.github.nativeview.hybrid.CameraFormatInfo
-import io.github.nativeview.hybrid.CameraInterruptionReason
-import io.github.nativeview.hybrid.CameraPermissionState
-import io.github.nativeview.hybrid.CameraSessionConfig
-import io.github.nativeview.hybrid.CameraSessionState
-import io.github.nativeview.hybrid.CameraThermalState
-import io.github.nativeview.hybrid.CameraReactionKind
-import io.github.nativeview.hybrid.CameraTorchMode
-import io.github.nativeview.hybrid.CameraVideoEffectKind
-import io.github.nativeview.hybrid.CameraVideoEffectsState
-import io.github.nativeview.hybrid.CameraWhiteBalanceMode
-import io.github.nativeview.hybrid.CapturedPhoto
-import io.github.nativeview.hybrid.HybridCameraHost
-import io.github.nativeview.hybrid.PhotoCaptureOptions
-import io.github.nativeview.hybrid.RecordedVideo
-import io.github.nativeview.hybrid.RecordingOptions
-import io.github.nativeview.hybrid.SnapshotOptions
+import io.github.nativeview.hybrid.*
 import java.io.File
 import java.util.concurrent.Executor
 import java.util.concurrent.ScheduledExecutorService
@@ -216,6 +197,24 @@ class AndroidCameraHost(
     override fun listFormats(surfaceToken: Long, deviceId: String): List<CameraFormatInfo> =
         discovery.listFormats(deviceId)
 
+    private fun resolveTarget(
+        config: CameraSessionConfig,
+        devices: List<CameraDeviceInfo>,
+    ): Triple<CameraDeviceInfo?, CameraFormatInfo?, Int?> {
+        val device = CameraPolicySupport.selectDevice(devices, config.deviceId, config.position, config.lensKind)
+            ?: return Triple(null, null, WireCodec.ModStatus.NOT_FOUND.code)
+        val format = try {
+            CameraPolicySupport.negotiateFormat(
+                runCatching { discovery.listFormats(device.id) }.getOrDefault(emptyList()),
+                config.formatId,
+                config.constraints,
+            )
+        } catch (e: WireCodec.DirectException) {
+            return Triple(null, null, e.statusCode())
+        }
+        return Triple(device, format, null)
+    }
+
     override fun openSession(
         surfaceToken: Long,
         requestId: Long,
@@ -232,63 +231,50 @@ class AndroidCameraHost(
             return
         }
         val devices = discovery.listDevices()
-        val device = CameraPolicySupport.selectDevice(devices, config.deviceId, config.position, config.lensKind)
-            ?: return onDone(WireCodec.ModStatus.NOT_FOUND.code, null)
+        val (device, format, resolveErr) = resolveTarget(config, devices)
+        if (resolveErr != null || device == null) return onDone(resolveErr ?: WireCodec.ModStatus.NOT_FOUND.code, null)
         val maxConcurrent = discovery.maxConcurrentSessions(devices).coerceAtLeast(1)
-        val format = try {
-            CameraPolicySupport.negotiateFormat(
-                runCatching { discovery.listFormats(device.id) }.getOrDefault(emptyList()),
-                config.formatId,
-                config.constraints,
-            )
-        } catch (e: WireCodec.DirectException) {
-            return onDone(e.statusCode(), null)
-        }
 
-        val session: ManagedCameraSession
-        val owner: androidx.lifecycle.LifecycleOwner?
+        var earlyErr: Int? = null
+        var session: ManagedCameraSession? = null
+        var owner: androidx.lifecycle.LifecycleOwner? = null
         synchronized(lock) {
-            if (closed) return onDone(WireCodec.ModStatus.NULL_HANDLE.code, null)
-            if (sessions.size >= maxConcurrent) {
-                return onDone(WireCodec.ModStatus.INVALID_ARG.code, null)
+            if (closed) {
+                earlyErr = WireCodec.ModStatus.NULL_HANDLE.code
+            } else if (sessions.size >= maxConcurrent) {
+                earlyErr = WireCodec.ModStatus.INVALID_ARG.code
+            } else {
+                val sid = nextSessionId++
+                if (nextSessionId <= 0) nextSessionId = 1
+                owner = delegate?.lifecycleOwner
+                val pendingSurf = pendingSurfaceProviders[sid]
+                session = ManagedCameraSession(
+                    sessionId = sid,
+                    ownerSurfaceToken = surfaceToken,
+                    config = config,
+                    device = device,
+                    format = format,
+                    pipeline = pipelineFactory.create(appContext, diskSpaceProvider, mainExecutor),
+                    state = if (config.active) CameraSessionState.Active else CameraSessionState.Ready,
+                    currentZoom = CameraPolicySupport.clampZoom(config.zoom, device),
+                    surfaceProvider = pendingSurf?.first,
+                    previewView = pendingSurf?.second,
+                    frameCallback = pendingFrameCallbacks[sid],
+                )
+                sessions[sid] = session!!
             }
-            val sid = nextSessionId++
-            if (nextSessionId <= 0) nextSessionId = 1
-            owner = delegate?.lifecycleOwner
-            val pendingSurf = pendingSurfaceProviders[sid]
-            session = ManagedCameraSession(
-                sessionId = sid,
-                ownerSurfaceToken = surfaceToken,
-                config = config,
-                device = device,
-                format = format,
-                pipeline = pipelineFactory.create(appContext, diskSpaceProvider, mainExecutor),
-                state = if (config.active) CameraSessionState.Active else CameraSessionState.Ready,
-                currentZoom = CameraPolicySupport.clampZoom(config.zoom, device),
-                surfaceProvider = pendingSurf?.first,
-                previewView = pendingSurf?.second,
-                frameCallback = pendingFrameCallbacks[sid],
-            )
-            sessions[sid] = session
         }
-
-        if (session.previewView != null) session.pipeline.setPreviewView(session.previewView)
-        session.pipeline.bind(
-            session.sessionId,
-            config,
-            device,
-            format,
-            owner,
-            session.surfaceProvider,
-            session.frameCallback,
-        ) { status ->
+        if (earlyErr != null) return onDone(earlyErr!!, null)
+        val created = session!!
+        if (created.previewView != null) created.pipeline.setPreviewView(created.previewView)
+        created.pipeline.bind(created.sessionId, config, device, format, owner, created.surfaceProvider, created.frameCallback) { status ->
             if (status < 0) {
-                synchronized(lock) { sessions.remove(session.sessionId) }
-                session.pipeline.release()
+                synchronized(lock) { sessions.remove(created.sessionId) }
+                created.pipeline.release()
                 onDone(status, null)
             } else {
-                events.emitSessionStateChanged(surfaceToken, session.sessionId, session.state)
-                onDone(WireCodec.ModStatus.OK.code, session.sessionId)
+                events.emitSessionStateChanged(surfaceToken, created.sessionId, created.state)
+                onDone(WireCodec.ModStatus.OK.code, created.sessionId)
             }
         }
     }
@@ -305,36 +291,47 @@ class AndroidCameraHost(
         } catch (e: WireCodec.DirectException) {
             return onDone(e.statusCode())
         }
-        val device = CameraPolicySupport.selectDevice(discovery.listDevices(), config.deviceId, config.position, config.lensKind)
-            ?: return onDone(WireCodec.ModStatus.NOT_FOUND.code)
-        val format = try {
-            CameraPolicySupport.negotiateFormat(
-                runCatching { discovery.listFormats(device.id) }.getOrDefault(emptyList()),
-                config.formatId,
-                config.constraints,
-            )
-        } catch (e: WireCodec.DirectException) {
-            return onDone(e.statusCode())
-        }
+        val (device, format, resolveErr) = resolveTarget(config, discovery.listDevices())
+        if (resolveErr != null || device == null) return onDone(resolveErr ?: WireCodec.ModStatus.NOT_FOUND.code)
 
-        val sess: ManagedCameraSession
-        val owner: androidx.lifecycle.LifecycleOwner?
+        val nextZoom = CameraPolicySupport.clampZoom(config.zoom, device)
+        val nextState = if (config.active) CameraSessionState.Active else CameraSessionState.Ready
+        var earlyErr: Int? = null
+        var sess: ManagedCameraSession? = null
+        var owner: androidx.lifecycle.LifecycleOwner? = null
+        var surf: Preview.SurfaceProvider? = null
+        var frameCb: CameraFrameCallback? = null
         synchronized(lock) {
-            sess = sessions[sessionId]?.takeIf { it.ownerSurfaceToken == surfaceToken }
-                ?: return onDone(WireCodec.ModStatus.NOT_FOUND.code)
-            if (sess.recordingActive) return onDone(WireCodec.ModStatus.INVALID_ARG.code)
-            sess.cancelRamp()
-            sess.config = config
-            sess.device = device
-            sess.format = format
-            sess.currentZoom = CameraPolicySupport.clampZoom(config.zoom, device)
-            sess.state = if (config.active) CameraSessionState.Active else CameraSessionState.Ready
-            owner = delegate?.lifecycleOwner
-        }
-        sess.pipeline.bind(sessionId, config, device, format, owner, sess.surfaceProvider, sess.frameCallback) { status ->
-            if (status == WireCodec.ModStatus.OK.code) {
-                events.emitSessionStateChanged(sess.ownerSurfaceToken, sessionId, sess.state)
+            val s = sessions[sessionId]?.takeIf { it.ownerSurfaceToken == surfaceToken }
+            when {
+                s == null -> earlyErr = WireCodec.ModStatus.NOT_FOUND.code
+                s.recordingActive -> earlyErr = WireCodec.ModStatus.INVALID_ARG.code
+                else -> {
+                    sess = s
+                    owner = delegate?.lifecycleOwner
+                    surf = s.surfaceProvider
+                    frameCb = s.frameCallback
+                }
             }
+        }
+        if (earlyErr != null) return onDone(earlyErr!!)
+        val target = sess!!
+        target.pipeline.bind(sessionId, config, device, format, owner, surf, frameCb) { status ->
+            var emitState: CameraSessionState? = null
+            if (status == WireCodec.ModStatus.OK.code) {
+                synchronized(lock) {
+                    if (sessions[sessionId] === target) {
+                        target.cancelRamp()
+                        target.config = config
+                        target.device = device
+                        target.format = format
+                        target.currentZoom = nextZoom
+                        target.state = nextState
+                        emitState = nextState
+                    }
+                }
+            }
+            if (emitState != null) events.emitSessionStateChanged(target.ownerSurfaceToken, sessionId, emitState!!)
             onDone(status)
         }
     }
@@ -484,48 +481,27 @@ class AndroidCameraHost(
     ) {
         if (opts.outputPath.isBlank()) return onDone(WireCodec.ModStatus.INVALID_ARG.code)
         // Validate session ownership & idle recording state BEFORE querying disk space.
-        val sess = synchronized(lock) {
-            val s = sessions[sessionId]?.takeIf { it.ownerSurfaceToken == surfaceToken }
-                ?: return onDone(WireCodec.ModStatus.NOT_FOUND.code)
-            if (s.recordingActive) return onDone(WireCodec.ModStatus.INVALID_ARG.code)
-            s
-        }
+        val (sess, preErr) = lookupRecordingSession(surfaceToken, sessionId, expectActive = false, markActive = false)
+        if (preErr != null) return onDone(preErr)
+        val target = sess!!
         val outDir = File(opts.outputPath).parentFile ?: File(".")
         val availableBytes = diskSpaceProvider.availableBytes(outDir)
         if (availableBytes != null && availableBytes < CameraPolicySupport.minStartDiskBytes) {
-            events.emitError(sess.ownerSurfaceToken, sessionId, CameraErrorCode.DiskFull.rawValue, "insufficient disk space")
+            events.emitError(target.ownerSurfaceToken, sessionId, CameraErrorCode.DiskFull.rawValue, "insufficient disk space")
             return onDone(WireCodec.ModStatus.IO_ERROR.code)
         }
-        synchronized(lock) {
-            val s = sessions[sessionId]?.takeIf { it.ownerSurfaceToken == surfaceToken }
-                ?: return onDone(WireCodec.ModStatus.NOT_FOUND.code)
-            if (s.recordingActive) return onDone(WireCodec.ModStatus.INVALID_ARG.code)
-            s.recordingActive = true
-            s.recordingPaused = false
-        }
-        sess.pipeline.startRecording(
+        val (_, claimErr) = lookupRecordingSession(surfaceToken, sessionId, expectActive = false, markActive = true)
+        if (claimErr != null) return onDone(claimErr)
+        target.pipeline.startRecording(
             opts = opts,
-            onProgress = { d, b -> events.emitRecordingProgress(sess.ownerSurfaceToken, sessionId, d, b) },
+            onProgress = { d, b -> events.emitRecordingProgress(target.ownerSurfaceToken, sessionId, d, b) },
             onAutoStoppedDiskFull = {
-                synchronized(lock) {
-                    sess.recordingActive = false
-                    sess.recordingPaused = false
-                }
-                events.emitError(sess.ownerSurfaceToken, sessionId, CameraErrorCode.DiskFull.rawValue, "disk full")
+                synchronized(lock) { target.recordingActive = false; target.recordingPaused = false }
+                events.emitError(target.ownerSurfaceToken, sessionId, CameraErrorCode.DiskFull.rawValue, "disk full")
             },
-            onRecordingFinalized = {
-                synchronized(lock) {
-                    sess.recordingActive = false
-                    sess.recordingPaused = false
-                }
-            },
+            onRecordingFinalized = { synchronized(lock) { target.recordingActive = false; target.recordingPaused = false } },
             onStarted = { status ->
-                if (status < 0) {
-                    synchronized(lock) {
-                        sess.recordingActive = false
-                        sess.recordingPaused = false
-                    }
-                }
+                if (status < 0) synchronized(lock) { target.recordingActive = false; target.recordingPaused = false }
                 onDone(status)
             },
         )
@@ -537,9 +513,7 @@ class AndroidCameraHost(
     private fun setRecordingPaused(surfaceToken: Long, sessionId: Int, paused: Boolean) {
         val sess = synchronized(lock) {
             val s = requireSessionLocked(surfaceToken, sessionId)
-            if (!s.recordingActive) {
-                throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "no active recording")
-            }
+            if (!s.recordingActive) throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "no active recording")
             s.recordingPaused = paused
             s
         }
@@ -552,19 +526,29 @@ class AndroidCameraHost(
         sessionId: Int,
         onDone: (Int, RecordedVideo?) -> Unit,
     ) {
-        val sess = synchronized(lock) {
-            val s = sessions[sessionId]?.takeIf { it.ownerSurfaceToken == surfaceToken }
-                ?: return onDone(WireCodec.ModStatus.NOT_FOUND.code, null)
-            if (!s.recordingActive) return onDone(WireCodec.ModStatus.INVALID_ARG.code, null)
-            s
-        }
-        sess.pipeline.stopRecording { status, video ->
-            synchronized(lock) {
-                sess.recordingActive = false
-                sess.recordingPaused = false
-            }
+        val (sess, err) = lookupRecordingSession(surfaceToken, sessionId, expectActive = true, markActive = false)
+        if (err != null) return onDone(err, null)
+        val target = sess!!
+        target.pipeline.stopRecording { status, video ->
+            synchronized(lock) { target.recordingActive = false; target.recordingPaused = false }
             onDone(status, video)
         }
+    }
+
+    private fun lookupRecordingSession(
+        surfaceToken: Long,
+        sessionId: Int,
+        expectActive: Boolean,
+        markActive: Boolean,
+    ): Pair<ManagedCameraSession?, Int?> = synchronized(lock) {
+        val s = sessions[sessionId]?.takeIf { it.ownerSurfaceToken == surfaceToken }
+            ?: return@synchronized null to WireCodec.ModStatus.NOT_FOUND.code
+        if (s.recordingActive != expectActive) return@synchronized null to WireCodec.ModStatus.INVALID_ARG.code
+        if (markActive) {
+            s.recordingActive = true
+            s.recordingPaused = false
+        }
+        s to null
     }
 
     override fun onSurfaceTeardown(surfaceToken: Long) {

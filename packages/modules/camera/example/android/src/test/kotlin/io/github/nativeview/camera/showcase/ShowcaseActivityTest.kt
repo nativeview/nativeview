@@ -345,6 +345,19 @@ class ShowcaseActivityTest {
         assertNotNull(firstResult)
         assertEquals(firstResult, ctrl1.sessionId)
         assertEquals(1, host1.sessionCount())
+
+        // Already-open openSession must invoke onDone(existingSessionId) OUTSIDE stateLock.
+        var existingInvoked = false
+        var existingResult: Int? = null
+        ctrl1.openSession { sid ->
+            assertStateLockNotHeld(ctrl1)
+            existingInvoked = true
+            existingResult = sid
+        }
+        assertTrue(existingInvoked)
+        assertEquals(firstResult, existingResult)
+        assertEquals(1, bindCalls)
+
         ctrl1.dispose()
 
         // Disposed openSession and requestPermission must invoke onDone(null) OUTSIDE stateLock.
