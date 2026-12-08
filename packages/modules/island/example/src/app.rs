@@ -13,7 +13,7 @@ use nativeview_ui::{
     AppBrand, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, ThemeConfig,
     ThemeProvider, use_theme,
 };
-use nativeview_view::{Show, View, component, table_effect, view};
+use nativeview_view::{Show, View, component, table_effect, table_fn, view};
 
 /// App slug for the external island.
 pub const EXTERNAL_ISLAND_APP: &str = "counter";
@@ -40,10 +40,13 @@ pub const INTERACTION_REGION_TEST_ID: &str = "region-interaction";
 ///
 /// Exports `default()` (memoized module init) and `mount_island(app, mountId, config)` returning
 /// `{ suspend, resume, reset, unmount }`. Records every lifecycle transition in
-/// `document.__nvShowcaseIslandLog` and updates the mount root text so both interactive users
-/// and headless Chrome tests observe live partial hydration without external network fetches.
+/// `document.__nvShowcaseIslandLog`, preserves `'paused'` across `reset()` while suspended, and
+/// treats `'destroyed'` as an absorbing terminal state matching `IslandState::Destroyed`.
+///
+/// Note: inline `data:` module imports are intended for offline self-contained showcases; strict
+/// `script-src 'self'` CSPs require serving the island bundle from an allowed origin instead.
 pub const EXTERNAL_ISLAND_SRC: &str = concat!(
-    "data:text/javascript,",
+    "data:text/javascript;charset=utf-8,",
     "const log=(op,id,cfg)=>{",
     "const arr=(document.__nvShowcaseIslandLog??=[]);",
     "arr.push(op+':'+id+(cfg?'('+cfg+')':''));",
@@ -54,14 +57,14 @@ pub const EXTERNAL_ISLAND_SRC: &str = concat!(
     "export function mount_island(app,mountId,config){",
     "let resets=0;let state='mounted';",
     "const el=document.getElementById(mountId);",
-    "const paint=()=>{if(el){el.setAttribute('data-nv-live','true');",
+    "const paint=()=>{if(el&&state!=='destroyed'){el.setAttribute('data-nv-live','true');",
     "el.textContent='Live island ['+app+'@'+mountId+'] state='+state+' resets='+resets+' cfg='+config;}};",
     "log('mount',mountId,config);paint();",
     "return{",
-    "suspend(){state='paused';log('suspend',mountId,'');paint();},",
-    "resume(){state='resumed';log('resume',mountId,'');paint();},",
-    "reset(){resets+=1;state='mounted';log('reset',mountId,String(resets));paint();},",
-    "unmount(){state='destroyed';log('unmount',mountId,'');}",
+    "suspend(){if(state==='destroyed')return;state='paused';log('suspend',mountId,'');paint();},",
+    "resume(){if(state==='destroyed')return;state='resumed';log('resume',mountId,'');paint();},",
+    "reset(){if(state==='destroyed')return;resets+=1;if(state!=='paused')state='mounted';log('reset',mountId,String(resets));paint();},",
+    "unmount(){if(state==='destroyed')return;state='destroyed';log('unmount',mountId,'');}",
     "};",
     "}"
 );
@@ -114,23 +117,17 @@ pub fn IslandShowcaseApp() -> impl View {
     let room = LocalSignal::new(RoomPreset::Lobby);
     let mounted = LocalSignal::new(true);
 
-    let load_region_modifier = table_effect(
-        || (),
-        |tx, node, ()| {
-            tx.edit::<IslandRegion>(node)
-                .id(LOAD_REGION_ID)
-                .trigger(IslandTrigger::Load);
-        },
-    );
+    let load_region_modifier = table_fn(|tx, node| {
+        tx.edit::<IslandRegion>(node)
+            .id(LOAD_REGION_ID)
+            .trigger(IslandTrigger::Load);
+    });
 
-    let interaction_region_modifier = table_effect(
-        || (),
-        |tx, node, ()| {
-            tx.edit::<IslandRegion>(node)
-                .id(INTERACTION_REGION_ID)
-                .trigger(IslandTrigger::Interaction);
-        },
-    );
+    let interaction_region_modifier = table_fn(|tx, node| {
+        tx.edit::<IslandRegion>(node)
+            .id(INTERACTION_REGION_ID)
+            .trigger(IslandTrigger::Interaction);
+    });
 
     let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
 

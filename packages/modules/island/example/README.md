@@ -16,6 +16,15 @@ Standalone Web/WASM and SSR showcase for `nativeview-island` and `nativeview-isl
 cargo test --manifest-path packages/modules/island/example/Cargo.toml
 ```
 
+### Local Browser Preview (`web/index.html`)
+
+Build the `wasm32` bundle into `web/pkg` and serve `web/` over HTTP:
+
+```bash
+wasm-pack build packages/modules/island/example --target web --out-dir web/pkg -- --features web
+python3 -m http.server 8080 --directory packages/modules/island/example/web
+```
+
 ### Live Headless Chrome Browser Test (`wasm32`)
 
 ```bash

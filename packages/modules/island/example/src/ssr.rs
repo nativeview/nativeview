@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use nativeview_backend_web::WebBackend;
+use nativeview_backend_web::html::push_text_escaped;
 use nativeview_island::{IslandRegionValue, IslandValue};
 use nativeview_island_web::{IslandWebSystem, register_island_systems};
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
@@ -47,7 +48,12 @@ pub fn render_showcase_ssr() -> String {
     let store = ReactiveSurface::render_to_store(|| IslandShowcaseApp::builder().build());
     let mut web = WebBackend::new();
     let system = IslandWebSystem::new().with_frame0(Arc::new(|app, instance| {
-        Some(format!("<p class=\"frame0\">SSR Frame-0 for {app}@{instance}</p>"))
+        let mut out = String::from("<p class=\"frame0\">SSR Frame-0 for ");
+        push_text_escaped(app, &mut out);
+        out.push('@');
+        push_text_escaped(instance, &mut out);
+        out.push_str("</p>");
+        Some(out)
     }));
     register_island_systems(web.renderer_mut().registry_mut(), system);
     web.render_ssr(&store).html
@@ -127,9 +133,27 @@ mod tests {
             html.contains("data-nv-island=\"inst-&quot;quoted&quot;\" data-nv-hydrate=\"visible\""),
             "escaped island attrs missing: {html}"
         );
+        let mount_root_tag = "<div data-nv-root id=\"inst-&quot;quoted&quot;\" data-nv-scope=\"inst-&quot;quoted&quot;\" data-nv-app=\"studio\">";
         assert!(
-            html.contains("data-nv-island=\"reg-1\" data-nv-hydrate=\"idle\""),
-            "region attrs missing: {html}"
+            html.contains(mount_root_tag),
+            "escaped unadopted mount root missing: {html}"
+        );
+        assert!(
+            !mount_root_tag.contains("data-nv-id"),
+            "mount root must omit data-nv-id"
+        );
+        let region_marker = "data-nv-island=\"reg-1\" data-nv-hydrate=\"idle\"";
+        let region_pos = html
+            .find(region_marker)
+            .expect("region attrs present in SSR HTML");
+        let after_region = &html[region_pos..];
+        let region_end = after_region
+            .find("</div></div>")
+            .expect("region closing tag plus child closing tag present");
+        let region_slice = &after_region[..region_end];
+        assert!(
+            region_slice.contains("<div data-nv-id=\""),
+            "host-owned region child must remain inside IslandRegion with data-nv-id: {region_slice}"
         );
         assert!(html.contains("<span>frame0</span>"), "frame0 missing: {html}");
     }
