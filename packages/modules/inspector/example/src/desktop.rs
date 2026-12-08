@@ -73,6 +73,8 @@ impl SkiaInspectorOverlay {
         let node = store.find_by_test_id(target.test_id());
         if desired_flags.is_enabled() {
             self.inspector.set_inspected_node(node);
+        } else {
+            self.bridge.clear_live_snapshot();
         }
     }
 }
@@ -103,15 +105,13 @@ impl DebugOverlayHost for SkiaInspectorOverlay {
             self.inspector
                 .set_inspected_node(store.find_by_test_id(target.test_id()));
         }
-        self.bridge.set_flags(next);
-        self.synced_version = self.bridge.version();
+        self.bridge.set_flags_from_host(next);
     }
 
     fn set_flags_bits_no_store(&mut self, backend: &mut ShellSkiaBackend, bits: u8) {
         let next = InspectorFlags::from_bits_truncate(bits);
         self.inspector.set_flags(backend, next);
-        self.bridge.set_flags(next);
-        self.synced_version = self.bridge.version();
+        self.bridge.set_flags_from_host(next);
     }
 
     fn flip_enabled(&mut self, backend: &mut ShellSkiaBackend, store: &NodeStore) -> u8 {
@@ -156,8 +156,7 @@ impl DebugOverlayHost for SkiaInspectorOverlay {
         let hit = self.inspector.pin_at(backend, store, x, y);
         let next = self.inspector.flags().without(InspectorFlags::PICKER_MODE);
         self.inspector.set_flags_with_store(backend, store, next);
-        self.bridge.set_flags(next);
-        self.synced_version = self.bridge.version();
+        self.bridge.set_flags_from_host(next);
         hit
     }
 
@@ -170,8 +169,7 @@ impl DebugOverlayHost for SkiaInspectorOverlay {
             let next = flags.without(InspectorFlags::PICKER_MODE);
             self.inspector.set_flags_with_store(backend, store, next);
             self.inspector.set_hovered_node(None);
-            self.bridge.set_flags(next);
-            self.synced_version = self.bridge.version();
+            self.bridge.set_flags_from_host(next);
             return true;
         }
         if self
@@ -221,11 +219,15 @@ impl DebugOverlayHost for SkiaInspectorOverlay {
         last_record_us: u64,
     ) {
         self.sync_from_bridge(backend, store);
-        let target = self.bridge.target();
-        if let Some(id) = store.find_by_test_id(target.test_id())
-            && let Some(snap) = self.inspector.node_snapshot(backend, store, id)
-        {
-            self.bridge.set_live_snapshot(target, snap);
+        if self.inspector.flags().is_enabled() {
+            let target = self.bridge.target();
+            if let Some(id) = store.find_by_test_id(target.test_id())
+                && let Some(snap) = self.inspector.node_snapshot(backend, store, id)
+            {
+                self.bridge.set_live_snapshot(target, snap);
+            }
+        } else {
+            self.bridge.clear_live_snapshot();
         }
         let _ = self.inspector.build_overlays(backend, store, last_record_us);
     }
@@ -593,5 +595,53 @@ mod tests {
         assert!(report.overflow_clip_detected);
         assert!(report.churn_recompose_count >= 1);
         assert!(report.active_flashes_after_churn >= 1);
+    }
+
+    #[test]
+    fn host_driven_transitions_sync_reactively_to_ui_telemetry() {
+        let bridge = InspectorUiBridge::new();
+        let view_bridge = bridge.clone();
+        let host_bridge = Arc::new(InspectorDesktopBridge::with_bridge(bridge));
+        let options = default_window_options();
+        let mut host = DesktopWindowHost::new_runtime_app_with_bridge(
+            ReactiveRuntimeApp::from_view(options.surface_id, move || showcase_view(view_bridge, None)),
+            options,
+            host_bridge,
+        )
+        .expect("host init");
+
+        fn read_flags<A: DesktopApp>(h: &DesktopWindowHost<A>) -> String {
+            let id = h.session().store().find_by_test_id("telemetry-flags").expect("flags node");
+            h.session().store().try_row::<TextContent>(id).expect("text").text().to_owned()
+        }
+        fn pump<A: DesktopApp>(h: &mut DesktopWindowHost<A>) {
+            while h.session_mut().app_mut().poll_async_work() {
+                h.session_mut().ingest_frame().expect("ingest");
+            }
+        }
+
+        // 1. F12 flip disables inspector -> UI telemetry-flags syncs to NONE.
+        let _ = host.session_mut().flip_debug_overlay();
+        pump(&mut host);
+        assert!(read_flags(&host).contains("NONE"), "got {}", read_flags(&host));
+
+        // 2. F12 flip re-enables InspectorFlags::ALL (includes PICKER_MODE) -> UI syncs to PICK.
+        let _ = host.session_mut().flip_debug_overlay();
+        pump(&mut host);
+        assert!(read_flags(&host).contains("PICK"), "got {}", read_flags(&host));
+
+        // 3. Escape exits PICKER_MODE -> UI syncs immediately.
+        assert!(host.session_mut().debug_overlay_escape());
+        pump(&mut host);
+        assert!(!read_flags(&host).contains("PICK"), "got {}", read_flags(&host));
+
+        // 4. Re-enter PICKER_MODE and pin a node -> exits PICKER_MODE and syncs UI.
+        host.session_mut()
+            .set_debug_overlay_flags_bits(InspectorFlags::ALL.bits());
+        pump(&mut host);
+        assert!(read_flags(&host).contains("PICK"));
+        let _ = host.session_mut().debug_overlay_pin_at(160.0, 260.0);
+        pump(&mut host);
+        assert!(!read_flags(&host).contains("PICK"), "got {}", read_flags(&host));
     }
 }

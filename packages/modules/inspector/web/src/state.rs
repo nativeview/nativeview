@@ -26,6 +26,8 @@ use nativeview_backend_web::{DomOverlayCommitCtx, DomOverlayLayer, WebBackend};
 thread_local! {
     static ON_CLOSE_HOOK: std::cell::RefCell<Option<Rc<dyn Fn()>>> =
         const { std::cell::RefCell::new(None) };
+    static ON_FLAGS_CHANGE_HOOK: std::cell::RefCell<Option<Rc<dyn Fn(InspectorFlags)>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 pub(crate) const MAX_SC_CANDIDATES: usize = 64;
@@ -93,6 +95,8 @@ pub struct WebInspectorState {
     pub(crate) dom: Option<crate::dom::WebInspectorOverlay>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) on_close: Option<Rc<dyn Fn()>>,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) on_flags_change: Option<Rc<dyn Fn(InspectorFlags)>>,
 }
 
 impl WebInspectorState {
@@ -110,6 +114,8 @@ impl WebInspectorState {
             dom: None,
             #[cfg(target_arch = "wasm32")]
             on_close: None,
+            #[cfg(target_arch = "wasm32")]
+            on_flags_change: None,
         }
     }
 
@@ -215,12 +221,22 @@ impl DomOverlayLayer for WebInspectorState {
             if self.dom.as_ref().is_some_and(|d| !d.is_connected()) {
                 self.dom = None;
             }
-            let on_close = self.on_close.clone();
+            let on_close = self
+                .on_close
+                .clone()
+                .or_else(|| ON_CLOSE_HOOK.with(|slot| slot.borrow().clone()));
+            self.on_close = on_close.clone();
+            let on_flags_change = self
+                .on_flags_change
+                .clone()
+                .or_else(|| ON_FLAGS_CHANGE_HOOK.with(|slot| slot.borrow().clone()));
+            self.on_flags_change = on_flags_change.clone();
             let overlay = self.dom.get_or_insert_with(|| {
                 crate::dom::WebInspectorOverlay::attach(
                     mount_root.clone(),
                     Rc::clone(&self.flags),
                     on_close,
+                    on_flags_change,
                 )
             });
             overlay.sync_after_commit(
@@ -261,6 +277,8 @@ pub trait WebBackendInspectorExt {
     fn inspector_flags(&self) -> InspectorFlags;
     #[cfg(target_arch = "wasm32")]
     fn set_inspector_on_close(&mut self, cb: Option<Rc<dyn Fn()>>);
+    #[cfg(target_arch = "wasm32")]
+    fn set_inspector_on_flags_change(&mut self, cb: Option<Rc<dyn Fn(InspectorFlags)>>);
     fn set_inspector_flags(&mut self, flags: InspectorFlags);
     fn set_inspector_flags_with_store(&mut self, store: &NodeStore, flags: InspectorFlags);
     fn toggle_inspector(&mut self) -> InspectorFlags;
@@ -282,7 +300,24 @@ impl WebBackendInspectorExt for WebBackend {
             .overlay_layer_mut()
             .and_then(|l| l.as_any_mut().downcast_mut::<WebInspectorState>())
         {
+            if let Some(dom) = insp.dom.as_ref() {
+                dom.set_on_close(cb.clone());
+            }
             insp.on_close = cb;
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn set_inspector_on_flags_change(&mut self, cb: Option<Rc<dyn Fn(InspectorFlags)>>) {
+        ON_FLAGS_CHANGE_HOOK.with(|slot| *slot.borrow_mut() = cb.clone());
+        if let Some(insp) = self
+            .overlay_layer_mut()
+            .and_then(|l| l.as_any_mut().downcast_mut::<WebInspectorState>())
+        {
+            if let Some(dom) = insp.dom.as_ref() {
+                dom.set_on_flags_change(cb.clone());
+            }
+            insp.on_flags_change = cb;
         }
     }
 
@@ -383,11 +418,17 @@ fn set_inspector_flags_inner(backend: &mut WebBackend, store: Option<&NodeStore>
             .clone()
             .or_else(|| ON_CLOSE_HOOK.with(|slot| slot.borrow().clone()));
         insp.on_close = on_close.clone();
+        let on_flags_change = insp
+            .on_flags_change
+            .clone()
+            .or_else(|| ON_FLAGS_CHANGE_HOOK.with(|slot| slot.borrow().clone()));
+        insp.on_flags_change = on_flags_change.clone();
         let overlay = insp.dom.get_or_insert_with(|| {
             crate::dom::WebInspectorOverlay::attach(
                 mount_root,
                 Rc::clone(&insp.flags),
                 on_close,
+                on_flags_change,
             )
         });
         overlay.sync_flags_and_view(

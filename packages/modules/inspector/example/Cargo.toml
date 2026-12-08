@@ -44,9 +44,13 @@ nativeview-backend-web-runtime = { path = "../../../backends/web-runtime", optio
 nativeview-inspector-web = { path = "../web", optional = true }
 wasm-bindgen = { version = "0.2.130", optional = true }
 web-sys = { version = "0.3.107", features = [
+    "CssStyleDeclaration",
     "Document",
+    "DomRect",
     "Element",
     "HtmlElement",
+    "KeyboardEvent",
+    "KeyboardEventInit",
     "Node",
     "NodeList",
     "ShadowRoot",

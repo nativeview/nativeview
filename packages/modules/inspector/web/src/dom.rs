@@ -108,7 +108,7 @@ fn sync_picker_listeners(inner: &Rc<RefCell<SharedOverlay>>) {
 
     let inner_click = Rc::clone(inner);
     let click_cb = Closure::<dyn FnMut(web_sys::MouseEvent)>::new(move |ev: web_sys::MouseEvent| {
-        let should_detach = {
+        let detached = {
             let Ok(mut st) = inner_click.try_borrow_mut() else { return };
             if !st.flags.get().contains(InspectorFlags::PICKER_MODE) || target_is_in_hud(ev.target(), &st) {
                 return;
@@ -129,13 +129,16 @@ fn sync_picker_listeners(inner: &Rc<RefCell<SharedOverlay>>) {
                     st.write_box_model(&read, None);
                 }
                 st.refresh_hud();
-                true
+                Some((next, st.on_flags_change.clone()))
             } else {
-                false
+                None
             }
         };
-        if should_detach {
+        if let Some((next, on_flags_change)) = detached {
             inner_click.borrow_mut().detach_picker();
+            if let Some(cb) = on_flags_change {
+                cb(next);
+            }
         }
     });
 
@@ -160,30 +163,34 @@ fn attach_session_guards(inner: &Rc<RefCell<SharedOverlay>>) {
         if ev.key() != "Escape" || ev.repeat() || ev.is_composing() {
             return;
         }
-        let should_detach = {
+        let detached = {
             let Ok(mut st) = inner_esc.try_borrow_mut() else { return };
             let cur = st.flags.get();
             if cur.contains(InspectorFlags::PICKER_MODE) {
                 ev.prevent_default();
                 ev.stop_propagation();
-                st.flags.set(cur.without(InspectorFlags::PICKER_MODE));
+                let next = cur.without(InspectorFlags::PICKER_MODE);
+                st.flags.set(next);
                 st.hovered_el = None;
                 st.refresh_box_model();
                 st.refresh_hud();
-                true
+                Some((next, st.on_flags_change.clone()))
             } else if st.pinned_el.is_some() {
                 ev.prevent_default();
                 ev.stop_propagation();
                 st.pinned_el = None;
                 st.hovered_el = None;
                 st.hide_box_model();
-                false
+                None
             } else {
-                false
+                None
             }
         };
-        if should_detach {
+        if let Some((next, on_flags_change)) = detached {
             inner_esc.borrow_mut().detach_picker();
+            if let Some(cb) = on_flags_change {
+                cb(next);
+            }
         }
     });
 
@@ -267,6 +274,7 @@ impl WebInspectorOverlay {
         mount_root: web_sys::Element,
         flags: Rc<Cell<InspectorFlags>>,
         on_close: Option<Rc<dyn Fn()>>,
+        on_flags_change: Option<Rc<dyn Fn(InspectorFlags)>>,
     ) -> Self {
         let (doc, _) = owner_doc_and_win(&mount_root).expect("mount_root owner document & window");
         let host: web_sys::HtmlElement = doc
@@ -356,6 +364,7 @@ impl WebInspectorOverlay {
             host,
             flags,
             on_close,
+            on_flags_change,
             bands: BandElements { layer: box_layer, margin, border, padding, content, outline, tooltip },
             flashes,
             flash_cursor: 0,
@@ -390,13 +399,18 @@ impl WebInspectorOverlay {
                 return;
             };
             ev.stop_propagation();
-            let close_cb = {
+            let (close_cb, flags_cb) = {
                 let mut st = inner_hud.borrow_mut();
                 let cur = st.flags.get();
                 if flag_name == "close" {
                     st.flags.set(InspectorFlags::NONE);
                     st.teardown_dom();
-                    st.on_close.clone()
+                    (
+                        st.on_close.clone(),
+                        st.on_flags_change
+                            .clone()
+                            .map(|cb| (cb, InspectorFlags::NONE)),
+                    )
                 } else {
                     let next = match flag_name.as_str() {
                         "box" => cur.toggle(InspectorFlags::BOX_MODEL),
@@ -416,9 +430,15 @@ impl WebInspectorOverlay {
                     }
                     st.refresh_box_and_sc(true, true);
                     st.refresh_hud();
-                    None
+                    let notify = (next != cur)
+                        .then(|| st.on_flags_change.clone().map(|cb| (cb, next)))
+                        .flatten();
+                    (None, notify)
                 }
             };
+            if let Some((cb, next)) = flags_cb {
+                cb(next);
+            }
             if let Some(cb) = close_cb {
                 cb();
             } else {
@@ -582,6 +602,14 @@ impl WebInspectorOverlay {
         if flashed_any {
             schedule_flash_decay(&self.inner);
         }
+    }
+
+    pub(crate) fn set_on_close(&self, cb: Option<Rc<dyn Fn()>>) {
+        self.inner.borrow_mut().on_close = cb;
+    }
+
+    pub(crate) fn set_on_flags_change(&self, cb: Option<Rc<dyn Fn(InspectorFlags)>>) {
+        self.inner.borrow_mut().on_flags_change = cb;
     }
 
     pub(crate) fn is_connected(&self) -> bool {

@@ -136,7 +136,7 @@ type CanonicalReactiveFactory = Arc<dyn Fn(SurfaceId) -> ReactiveRuntimeApp>;
 pub struct ReactiveWebApp {
     app: ReactiveRuntimeApp,
     register: fn(&mut WebTableRegistry),
-    on_register_backend: Option<fn(&mut WebBackend)>,
+    on_register_backend: Option<Arc<dyn Fn(&mut WebBackend)>>,
     pending_initial_viewport: Option<(SurfaceId, Viewport)>,
     app_slug: Option<&'static str>,
     schema_version: u32,
@@ -155,7 +155,7 @@ impl ReactiveWebApp {
         Self::new(ReactiveRuntimeApp::from_view(sid, root), register)
     }
     /// Installs a backend-level setup hook invoked on every `register_web_systems` call.
-    pub fn with_backend_setup(mut self, setup: fn(&mut WebBackend)) -> Self { self.on_register_backend = Some(setup); self }
+    pub fn with_backend_setup(mut self, setup: impl Fn(&mut WebBackend) + 'static) -> Self { self.on_register_backend = Some(Arc::new(setup)); self }
     /// Configures snapshot persistence metadata and an optional canonical Frame-0 builder.
     pub fn with_persistence(mut self, slug: &'static str, schema_version: u32, canonical: impl Fn(SurfaceId) -> ReactiveRuntimeApp + 'static) -> Self {
         self.app_slug = Some(slug);
@@ -175,7 +175,7 @@ impl DerefMut for ReactiveWebApp { #[inline] fn deref_mut(&mut self) -> &mut Sel
 impl WebSessionApp for ReactiveWebApp {
     fn register_web_systems(&self, backend: &mut WebBackend) {
         (self.register)(backend.table_registry_mut());
-        if let Some(setup) = self.on_register_backend { setup(backend); }
+        if let Some(setup) = self.on_register_backend.as_ref() { setup(backend); }
     }
     fn app_slug(&self) -> Option<&'static str> { self.app_slug }
     fn schema_version(&self) -> u32 { self.schema_version }
@@ -220,7 +220,7 @@ impl WebSessionApp for ReactiveWebApp {
         if bytes.is_empty() { return None; }
         let mut app = (self.canonical_factory.as_ref()?)(sid);
         app.restore_state_checked(bytes).ok()?;
-        Some(Box::new(Self { app, register: self.register, on_register_backend: self.on_register_backend, pending_initial_viewport: None, app_slug: self.app_slug, schema_version: self.schema_version, canonical_factory: self.canonical_factory.clone() }))
+        Some(Box::new(Self { app, register: self.register, on_register_backend: self.on_register_backend.clone(), pending_initial_viewport: None, app_slug: self.app_slug, schema_version: self.schema_version, canonical_factory: self.canonical_factory.clone() }))
     }
     fn as_any(&self) -> &dyn Any { self }
     fn as_any_mut(&mut self) -> &mut dyn Any { self }

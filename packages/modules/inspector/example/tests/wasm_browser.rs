@@ -2,9 +2,9 @@
 //!
 //! Verifies end-to-end that `nativeview-inspector-web` (`DomOverlayLayer` installed via
 //! `ReactiveWebApp::with_backend_setup`, surviving `replace_backend_with_viewport`) attaches its
-//! isolated ShadowRoot host to `document.body`, updates HUD / stacking-context / paint-flash /
-//! box-model overlay layers when flags and churn buttons are toggled, updates live telemetry, and
-//! tears down cleanly on drop.
+//! isolated ShadowRoot host to `document.body`, measures live DOM box/overflow/stacking state into
+//! telemetry, synchronizes host-driven transitions (HUD flag toggles, HUD `×` close, picker click,
+//! `F12`, and `Escape`) back to the reactive UI toolbar, and tears down hooks cleanly on drop.
 
 #![cfg(all(target_arch = "wasm32", feature = "web"))]
 
@@ -25,6 +25,28 @@ fn click_test_id(container: &web_sys::Element, test_id: &str) {
         .dyn_into()
         .expect("HtmlElement");
     el.click();
+}
+
+fn click_shadow_flag(shadow: &web_sys::ShadowRoot, flag: &str) {
+    let selector = format!("[data-role='hud'] [data-flag='{flag}']");
+    let el: web_sys::HtmlElement = shadow
+        .query_selector(&selector)
+        .expect("querySelector hud flag")
+        .expect("missing hud flag button")
+        .dyn_into()
+        .expect("HtmlElement");
+    el.click();
+}
+
+fn dispatch_window_key(window: &web_sys::Window, key: &str, code: &str) {
+    let init = web_sys::KeyboardEventInit::new();
+    init.set_key(key);
+    init.set_code(code);
+    init.set_bubbles(true);
+    init.set_cancelable(true);
+    let ev = web_sys::KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &init)
+        .expect("create KeyboardEvent");
+    let _ = window.dispatch_event(&ev);
 }
 
 fn text_of(container: &web_sys::Element, test_id: &str) -> String {
@@ -78,30 +100,16 @@ fn web_inspector_showcase_mounts_dom_overlay_toggles_flags_flashes_and_updates_t
         .query_selector("[data-role='hud']")
         .expect("query hud")
         .expect("inspector HUD pill");
-    assert_eq!(
-        hud.query_selector("[data-flag='box']")
-            .expect("q box")
-            .expect("box btn")
-            .get_attribute("data-active")
-            .as_deref(),
-        Some("true")
-    );
-    assert_eq!(
-        hud.query_selector("[data-flag='flashes']")
-            .expect("q flashes")
-            .expect("flashes btn")
-            .get_attribute("data-active")
-            .as_deref(),
-        Some("true")
-    );
-    assert_eq!(
-        hud.query_selector("[data-flag='sc']")
-            .expect("q sc")
-            .expect("sc btn")
-            .get_attribute("data-active")
-            .as_deref(),
-        Some("true")
-    );
+    for flag in ["box", "flashes", "sc"] {
+        assert_eq!(
+            hud.query_selector(&format!("[data-flag='{flag}']"))
+                .expect("q flag")
+                .expect("flag btn")
+                .get_attribute("data-active")
+                .as_deref(),
+            Some("true")
+        );
+    }
 
     // Stacking-context badge for `sample-stacking-card` (`z-index: 4`) must be active in `sc-layer`.
     let sc_badges = shadow
@@ -129,24 +137,46 @@ fn web_inspector_showcase_mounts_dom_overlay_toggles_flags_flashes_and_updates_t
         "expected active paint-flash overlay slots after churn commit"
     );
 
-    // 3. Selecting the Overflow Card updates telemetry with OVERFLOW_CLIP warning.
+    // 3. Selecting the Overflow Card measures REAL live DOM overflow (`scroll > client`) and live
+    //    bounding rect into telemetry (never hardcoded `baseline_snapshot()` constants).
     click_test_id(&container, "target-btn-overflow");
     handle.flush();
+    let ov_el = container
+        .query_selector("[data-testid='sample-overflow-card']")
+        .expect("query overflow card")
+        .expect("missing sample-overflow-card");
+    assert!(
+        ov_el.scroll_height() > ov_el.client_height() || ov_el.scroll_width() > ov_el.client_width(),
+        "sample-overflow-card must genuinely overflow in live DOM (scroll {}x{}, client {}x{})",
+        ov_el.scroll_width(),
+        ov_el.scroll_height(),
+        ov_el.client_width(),
+        ov_el.client_height()
+    );
+    let ov_rect = ov_el.get_bounding_client_rect();
+    let expected_dims = format!("{:.0}x{:.0}", ov_rect.width(), ov_rect.height());
+    let live_bounds = text_of(&container, "telemetry-bounds");
+    assert!(
+        live_bounds.contains(&expected_dims),
+        "expected live DOM bounds `{expected_dims}` in telemetry-bounds, got `{live_bounds}`"
+    );
     assert!(
         text_of(&container, "telemetry-warnings").contains("OVERFLOW_CLIP"),
-        "expected OVERFLOW_CLIP warning in telemetry-warnings, got `{}`",
+        "expected OVERFLOW_CLIP warning from live DOM measurement, got `{}`",
         text_of(&container, "telemetry-warnings")
     );
 
     // 4. Enabling PICKER_MODE via toolbar and clicking `sample-box-card` pins it in the ShadowRoot
-    //    box-model overlay (`data-test-id="sample-box-card"` + populated tooltip).
+    //    box-model overlay AND syncs exiting PICKER_MODE back to `telemetry-flags` in the UI.
     click_test_id(&container, "flag-btn-picker");
     handle.flush();
     assert_eq!(
         handle.inspector_flags_bits(),
         DEFAULT_INSPECTOR_FLAGS.with(InspectorFlags::PICKER_MODE).bits()
     );
+    assert!(text_of(&container, "telemetry-flags").contains("PICK"));
     click_test_id(&container, "sample-box-card");
+    handle.flush();
     let box_layer = shadow
         .query_selector("[data-role='box-model']")
         .expect("query box-model")
@@ -166,42 +196,83 @@ fn web_inspector_showcase_mounts_dom_overlay_toggles_flags_flashes_and_updates_t
         tooltip_txt.contains("sample-box-card"),
         "expected box-model tooltip to reference sample-box-card, got `{tooltip_txt}`"
     );
+    assert_eq!(
+        handle.inspector_flags_bits(),
+        DEFAULT_INSPECTOR_FLAGS.bits(),
+        "picker click must exit PICKER_MODE"
+    );
+    assert!(
+        !text_of(&container, "telemetry-flags").contains("PICK"),
+        "picker click exiting PICKER_MODE must sync back to telemetry-flags, got `{}`",
+        text_of(&container, "telemetry-flags")
+    );
 
-    // 5. Clicking "Off" clears InspectorFlags and removes `<div data-nv-inspector-host="1">`.
-    click_test_id(&container, "flag-btn-off");
+    // 5. Clicking a Web HUD flag button (`SC`) toggles the flag and syncs back to UI telemetry.
+    click_shadow_flag(&shadow, "sc");
+    handle.flush();
+    assert!(
+        !text_of(&container, "telemetry-flags").contains("SC"),
+        "toggling SC off in Web HUD must sync back to telemetry-flags, got `{}`",
+        text_of(&container, "telemetry-flags")
+    );
+
+    // 6. Clicking Web HUD `×` close tears down the ShadowRoot host, syncs `telemetry-flags` to
+    //    NONE, AND clears `telemetry-warnings` (proving OVERFLOW_CLIP requires active inspector).
+    click_shadow_flag(&shadow, "close");
     handle.flush();
     assert_eq!(handle.inspector_flags_bits(), InspectorFlags::NONE.bits());
     assert!(
+        inspector_host(&document).is_none(),
+        "clicking Web HUD × must remove the ShadowRoot host from document.body"
+    );
+    assert!(
         text_of(&container, "telemetry-flags").contains("NONE"),
-        "expected NONE in telemetry-flags, got `{}`",
+        "clicking Web HUD × must sync telemetry-flags back to NONE, got `{}`",
         text_of(&container, "telemetry-flags")
     );
     assert!(
-        inspector_host(&document).is_none(),
-        "disabling inspector flags must tear down the ShadowRoot host from document.body"
+        !text_of(&container, "telemetry-warnings").contains("OVERFLOW_CLIP"),
+        "OVERFLOW_CLIP must not be reported while nativeview-inspector-web is inactive, got `{}`",
+        text_of(&container, "telemetry-warnings")
     );
 
-    // 6. Clicking "All" re-mounts the ShadowRoot host cleanly with all visual overlays active.
-    click_test_id(&container, "flag-btn-all");
+    // 7. Pressing `F12` toggles inspector ON (`InspectorFlags::ALL`) and syncs UI telemetry;
+    //    pressing `Escape` exits `PICKER_MODE` and syncs back to UI telemetry.
+    dispatch_window_key(&window, "F12", "F12");
     handle.flush();
-    assert_eq!(handle.inspector_flags_bits(), DEFAULT_INSPECTOR_FLAGS.bits());
+    assert_eq!(handle.inspector_flags_bits(), InspectorFlags::ALL.bits());
+    assert!(inspector_host(&document).is_some());
     assert!(
-        inspector_host(&document).is_some(),
-        "re-enabling inspector flags must re-mount the ShadowRoot host"
+        text_of(&container, "telemetry-flags").contains("PICK"),
+        "F12 enabling InspectorFlags::ALL must sync telemetry-flags, got `{}`",
+        text_of(&container, "telemetry-flags")
+    );
+    dispatch_window_key(&window, "Escape", "Escape");
+    handle.flush();
+    assert!(
+        !text_of(&container, "telemetry-flags").contains("PICK"),
+        "Escape exiting PICKER_MODE must sync telemetry-flags, got `{}`",
+        text_of(&container, "telemetry-flags")
     );
 
-    // 7. Reset restores default flags & clears churn count.
+    // 8. Reset restores default flags & clears churn count.
     click_test_id(&container, "action-reset");
     handle.flush();
     assert_eq!(handle.inspector_flags_bits(), DEFAULT_INSPECTOR_FLAGS.bits());
     assert!(text_of(&container, "telemetry-heat").contains("churn=0"));
 
-    // 8. Dropping the handle unmounts `#mount_id` and removes the inspector host.
+    // 9. Dropping the handle unmounts `#mount_id`, clears ON_CLOSE/ON_FLAGS_CHANGE hooks, and
+    //    removes the inspector host; re-mounting a second instance works cleanly with no stale hook.
     drop(handle);
     assert_eq!(container.child_element_count(), 0);
     assert!(
         inspector_host(&document).is_none(),
         "dropping showcase handle must tear down inspector host"
     );
+
+    let handle2 = start_inspector_showcase(mount_id).expect("second mount");
+    assert_eq!(handle2.inspector_flags_bits(), DEFAULT_INSPECTOR_FLAGS.bits());
+    drop(handle2);
+    assert!(inspector_host(&document).is_none());
     container.remove();
 }

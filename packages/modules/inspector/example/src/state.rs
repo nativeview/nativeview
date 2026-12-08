@@ -1,7 +1,8 @@
 //! Pure-spec state, `InspectorFlags` presets, `InspectorHeatTracker` model, `InspectorNodeSnapshot`
 //! formatting, and UI-to-host synchronization bridge for the `nativeview-inspector` showcase.
 
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use nativeview_abi::NodeId;
 use nativeview_engine::LayoutRect;
@@ -10,6 +11,7 @@ use nativeview_inspector::{
     NodeHeat,
 };
 use nativeview_layout::{ResolvedBoxEdges, SceneDirtyKind, StackingReasonFlags, ZOrder};
+use nativeview_reactive::SharedSignal;
 
 /// Default visual overlay flags enabled on startup (picker remains off so toolbar clicks pass through).
 pub const DEFAULT_INSPECTOR_FLAGS: InspectorFlags = InspectorFlags::BOX_MODEL
@@ -330,98 +332,125 @@ impl ShowcaseHeatModel {
     }
 }
 
-#[derive(Debug, Clone)]
-struct BridgeState {
-    flags: InspectorFlags,
-    target: SampleTarget,
-    version: u64,
-    live_snapshot: Option<(SampleTarget, InspectorNodeSnapshot)>,
-}
-
-impl Default for BridgeState {
-    fn default() -> Self {
-        Self {
-            flags: DEFAULT_INSPECTOR_FLAGS,
-            target: SampleTarget::BoxCard,
-            version: 1,
-            live_snapshot: None,
+fn set_if_changed<T: PartialEq + Send + Sync + 'static>(sig: &SharedSignal<T>, next: T) {
+    let _ = sig.update_if(|cur| {
+        if *cur == next {
+            false
+        } else {
+            *cur = next;
+            true
         }
-    }
+    });
 }
 
-/// Thread-safe synchronization bridge connecting the reactive `ShowcaseApp` toolbar to host-side
-/// `SkiaInspector` (desktop) or `WebInspectorState` (Web/WASM).
-#[derive(Clone, Default)]
+/// Thread-safe reactive synchronization bridge connecting the `ShowcaseApp` toolbar to host-side
+/// `SkiaInspector` (desktop) or `WebInspectorState` (Web/WASM) in both directions.
+#[derive(Clone)]
 pub struct InspectorUiBridge {
-    inner: Arc<Mutex<BridgeState>>,
+    flags: SharedSignal<InspectorFlags>,
+    target: SharedSignal<SampleTarget>,
+    live_snapshot: SharedSignal<Option<(SampleTarget, InspectorNodeSnapshot)>>,
+    version: Arc<AtomicU64>,
+}
+
+impl Default for InspectorUiBridge {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl InspectorUiBridge {
     /// Creates a bridge initialized to [`DEFAULT_INSPECTOR_FLAGS`] and [`SampleTarget::BoxCard`].
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            flags: SharedSignal::new(DEFAULT_INSPECTOR_FLAGS),
+            target: SharedSignal::new(SampleTarget::BoxCard),
+            live_snapshot: SharedSignal::new(None),
+            version: Arc::new(AtomicU64::new(1)),
+        }
     }
 
-    /// Returns the active [`InspectorFlags`] requested by the UI.
+    #[must_use]
+    pub fn flags_signal(&self) -> SharedSignal<InspectorFlags> {
+        self.flags.clone()
+    }
+
+    #[must_use]
+    pub fn target_signal(&self) -> SharedSignal<SampleTarget> {
+        self.target.clone()
+    }
+
+    #[must_use]
+    pub fn live_snapshot_signal(&self) -> SharedSignal<Option<(SampleTarget, InspectorNodeSnapshot)>> {
+        self.live_snapshot.clone()
+    }
+
     #[must_use]
     pub fn flags(&self) -> InspectorFlags {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .flags
+        self.flags.get()
     }
 
-    /// Updates the desired [`InspectorFlags`] and bumps the sync version.
+    /// Updates [`InspectorFlags`] from UI interaction and bumps the UI sync version.
     pub fn set_flags(&self, flags: InspectorFlags) {
-        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        g.flags = flags;
-        g.version = g.version.wrapping_add(1).max(1);
+        set_if_changed(&self.flags, flags);
+        if !flags.is_enabled() {
+            self.clear_live_snapshot();
+        }
+        self.bump_version();
     }
 
-    /// Returns the currently selected [`SampleTarget`] card.
+    /// Updates [`InspectorFlags`] from a host transition (`F12`, `Escape`, picker, Web HUD) and
+    /// wakes subscribed reactive UI signals without bumping UI `version`.
+    pub fn set_flags_from_host(&self, flags: InspectorFlags) {
+        set_if_changed(&self.flags, flags);
+        if !flags.is_enabled() {
+            self.clear_live_snapshot();
+        }
+    }
+
     #[must_use]
     pub fn target(&self) -> SampleTarget {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .target
+        self.target.get()
     }
 
-    /// Updates the selected [`SampleTarget`] card and bumps the sync version.
+    /// Updates the selected [`SampleTarget`] card and bumps the UI sync version.
     pub fn set_target(&self, target: SampleTarget) {
-        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        g.target = target;
-        g.version = g.version.wrapping_add(1).max(1);
+        set_if_changed(&self.target, target);
+        self.bump_version();
     }
 
-    /// Monotonic version counter incremented on every flag or target update.
+    /// Increments the monotonic UI-originated sync version counter and returns the new value.
+    pub fn bump_version(&self) -> u64 {
+        let next = self.version.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
+        if next == 0 {
+            self.version.store(1, Ordering::Release);
+            1
+        } else {
+            next
+        }
+    }
+
     #[must_use]
     pub fn version(&self) -> u64 {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .version
+        self.version.load(Ordering::Acquire)
     }
 
-    /// Records a real host-measured [`InspectorNodeSnapshot`] for `target`.
+    /// Records a host-measured [`InspectorNodeSnapshot`] for `target`, waking UI only on change.
     pub fn set_live_snapshot(&self, target: SampleTarget, snapshot: InspectorNodeSnapshot) {
-        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        g.live_snapshot = Some((target, snapshot));
+        set_if_changed(&self.live_snapshot, Some((target, snapshot)));
     }
 
-    /// Returns the host-measured [`InspectorNodeSnapshot`] if it matches `target`.
     #[must_use]
     pub fn live_snapshot_for(&self, target: SampleTarget) -> Option<InspectorNodeSnapshot> {
-        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        g.live_snapshot
+        self.live_snapshot
+            .get()
             .and_then(|(t, snap)| (t == target).then_some(snap))
     }
 
-    /// Clears any cached live host snapshot (e.g. on Reset).
+    /// Clears any cached live host snapshot (e.g. when inspector is disabled or reset).
     pub fn clear_live_snapshot(&self) {
-        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        g.live_snapshot = None;
+        set_if_changed(&self.live_snapshot, None);
     }
 }
 

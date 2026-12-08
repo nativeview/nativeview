@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nativeview_inspector::{InspectorFlags, InspectorNodeSnapshot, LayoutWarningFlags};
-use nativeview_reactive::LocalSignal;
+use nativeview_reactive::{LocalSignal, use_shared_signal};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{FlexWrap, Overflow};
 use nativeview_ui::{
@@ -86,8 +86,9 @@ pub fn ShowcaseApp() -> impl View {
 
 /// Constructs the showcase UI bound to an explicit [`InspectorUiBridge`] and optional host notifier.
 pub fn showcase_view(bridge: InspectorUiBridge, on_sync: Option<UiSyncCallback>) -> impl View {
-    let flags = LocalSignal::new(bridge.flags());
-    let target = LocalSignal::new(bridge.target());
+    let flags = use_shared_signal(&bridge.flags_signal());
+    let target = use_shared_signal(&bridge.target_signal());
+    let live_snapshot = use_shared_signal(&bridge.live_snapshot_signal());
     let heat = LocalSignal::new(ShowcaseHeatModel::new());
 
     let notify = move |next_flags: InspectorFlags, next_target: SampleTarget| {
@@ -96,70 +97,69 @@ pub fn showcase_view(bridge: InspectorUiBridge, on_sync: Option<UiSyncCallback>)
         }
     };
 
-    let bridge_flag = bridge.clone();
-    let notify_flag = notify.clone();
-    let toggle_flag = move |bit: InspectorFlags| {
-        let next = flags.peek().toggle(bit);
-        flags.set(next);
-        bridge_flag.set_flags(next);
-        notify_flag(next, target.peek());
+    let apply_flags = {
+        let (b, f, s, n) = (bridge.clone(), flags.clone(), live_snapshot.clone(), notify.clone());
+        move |next: InspectorFlags| {
+            f.set(next);
+            if !next.is_enabled() {
+                s.set(None);
+            }
+            b.bump_version();
+            n(next, b.target());
+        }
     };
-
-    let bridge_all = bridge.clone();
-    let notify_all = notify.clone();
-    let set_all_flags = move |next: InspectorFlags| {
-        flags.set(next);
-        bridge_all.set_flags(next);
-        notify_all(next, target.peek());
+    let toggle_flag = {
+        let (b, apply) = (bridge.clone(), apply_flags.clone());
+        move |bit: InspectorFlags| apply(b.flags().toggle(bit))
     };
-
-    let bridge_target = bridge.clone();
-    let notify_target = notify.clone();
-    let select_target = move |next: SampleTarget| {
-        target.set(next);
-        bridge_target.set_target(next);
-        notify_target(flags.peek(), next);
+    let select_target = {
+        let (b, t, n) = (bridge.clone(), target.clone(), notify.clone());
+        move |next: SampleTarget| {
+            t.set(next);
+            b.bump_version();
+            n(b.flags(), next);
+        }
     };
-
-    let bridge_reset = bridge.clone();
-    let notify_reset = notify;
-    let reset_all = move || {
-        let mut h = heat.peek();
-        h.reset();
-        heat.set(h);
-        flags.set(DEFAULT_INSPECTOR_FLAGS);
-        target.set(SampleTarget::BoxCard);
-        bridge_reset.set_flags(DEFAULT_INSPECTOR_FLAGS);
-        bridge_reset.set_target(SampleTarget::BoxCard);
-        bridge_reset.clear_live_snapshot();
-        notify_reset(DEFAULT_INSPECTOR_FLAGS, SampleTarget::BoxCard);
+    let reset_all = {
+        let (b, f, t, s, n) = (bridge.clone(), flags.clone(), target.clone(), live_snapshot.clone(), notify);
+        move || {
+            let mut h = heat.peek();
+            h.reset();
+            heat.set(h);
+            f.set(DEFAULT_INSPECTOR_FLAGS);
+            t.set(SampleTarget::BoxCard);
+            s.set(None);
+            b.bump_version();
+            n(DEFAULT_INSPECTOR_FLAGS, SampleTarget::BoxCard);
+        }
     };
-
     let trigger_churn = move || {
         let mut h = heat.peek();
         h.record_churn();
         heat.set(h);
     };
+    let set_all_flags = apply_flags;
 
-    let bridge_snap = bridge;
-    let current_snapshot = move || -> InspectorNodeSnapshot {
-        let t = target.get();
-        let h = heat.get();
-        bridge_snap
-            .live_snapshot_for(t)
-            .unwrap_or_else(|| t.baseline_snapshot(h.churn_count(), &h))
+    let target_snap = target.clone();
+    let live_snap_read = live_snapshot;
+    let current_snapshot = move || -> Option<InspectorNodeSnapshot> {
+        let t = target_snap.get();
+        live_snap_read
+            .get()
+            .and_then(|(lt, snap)| (lt == t).then_some(snap))
     };
 
     let flag_buttons: Vec<AnyView> = FlagToggle::ALL
         .into_iter()
         .map(|item| {
             let toggle = toggle_flag.clone();
+            let flags_btn = flags.clone();
             AnyView::new(view! {
                 Button(
                     test_id: item.test_id(),
                     size: ButtonSize::Sm,
                     variant: move || {
-                        if flags.get().contains(item.flag()) {
+                        if flags_btn.get().contains(item.flag()) {
                             ButtonVariant::Primary
                         } else {
                             ButtonVariant::Outline
@@ -177,12 +177,13 @@ pub fn showcase_view(bridge: InspectorUiBridge, on_sync: Option<UiSyncCallback>)
         .into_iter()
         .map(|item| {
             let select = select_target.clone();
+            let target_btn = target.clone();
             AnyView::new(view! {
                 Button(
                     test_id: item.button_test_id(),
                     size: ButtonSize::Sm,
                     variant: move || {
-                        if target.get() == item {
+                        if target_btn.get() == item {
                             ButtonVariant::Primary
                         } else {
                             ButtonVariant::Secondary
@@ -246,23 +247,30 @@ pub fn showcase_view(bridge: InspectorUiBridge, on_sync: Option<UiSyncCallback>)
     let snap_stack = current_snapshot.clone();
     let snap_warn = current_snapshot.clone();
     let snap_warn_color = current_snapshot;
+    let flags_row = flags.clone();
+    let flags_warn = flags;
+    let target_row = target.clone();
+    let target_box = target.clone();
+    let target_sc = target.clone();
+    let target_ov = target.clone();
+    let target_churn = target;
 
     let telemetry_rows: Vec<AnyView> = vec![
         telemetry_row("Active InspectorFlags", "telemetry-flags", CONTENT_SWATCH, move || {
-            format_flags(flags.get())
+            format_flags(flags_row.get())
         }),
         telemetry_row("Selected Node", "telemetry-target", ColorRgba::rgb(241, 245, 249), move || {
-            let t = target.get();
+            let t = target_row.get();
             format!("{} [{}]", t.label(), t.test_id())
         }),
         telemetry_row("Border Box Bounds", "telemetry-bounds", CONTENT_SWATCH, move || {
-            format_bounds(snap_bounds().border_box)
+            snap_bounds().map_or_else(|| "—".to_owned(), |s| format_bounds(s.border_box))
         }),
         telemetry_row("CompactEdges (m / b / p)", "telemetry-edges", PADDING_SWATCH, move || {
-            format_edges(snap_edges().edges)
+            snap_edges().map_or_else(|| "—".to_owned(), |s| format_edges(s.edges))
         }),
         telemetry_row("Stacking Context", "telemetry-stacking", INDIGO_ACCENT, move || {
-            format_stacking(&snap_stack())
+            snap_stack().map_or_else(|| "—".to_owned(), |s| format_stacking(&s))
         }),
         AnyView::new(view! {
             Node(
@@ -276,10 +284,14 @@ pub fn showcase_view(bridge: InspectorUiBridge, on_sync: Option<UiSyncCallback>)
             ) {
                 Text("LayoutWarningFlags", style: move || TypedStyle::new().font_size(10.0).color(use_theme().text.secondary))
                 Text(
-                    move || format_warnings(snap_warn().warnings),
+                    move || match snap_warn() {
+                        Some(s) => format_warnings(s.warnings),
+                        None if !flags_warn.get().is_enabled() => "NONE (inspector off)".to_owned(),
+                        None => "—".to_owned(),
+                    },
                     test_id: "telemetry-warnings",
                     style: move || {
-                        let color = if snap_warn_color().warnings == LayoutWarningFlags::NONE {
+                        let color = if snap_warn_color().is_none_or(|s| s.warnings == LayoutWarningFlags::NONE) {
                             PADDING_SWATCH
                         } else {
                             ROSE_ACCENT
@@ -435,7 +447,7 @@ pub fn showcase_view(bridge: InspectorUiBridge, on_sync: Option<UiSyncCallback>)
                             Node(
                                 test_id: "sample-box-card",
                                 style: move || {
-                                    let selected = target.get() == SampleTarget::BoxCard;
+                                    let selected = target_box.get() == SampleTarget::BoxCard;
                                     let border_col = if selected { CARD_SELECTED_BORDER } else { CARD_BORDER };
                                     let churn_tint = if heat.get().churn_count().is_multiple_of(2) {
                                         CARD_BG
@@ -476,7 +488,7 @@ pub fn showcase_view(bridge: InspectorUiBridge, on_sync: Option<UiSyncCallback>)
                             Node(
                                 test_id: "sample-stacking-card",
                                 style: move || {
-                                    let selected = target.get() == SampleTarget::StackingCard;
+                                    let selected = target_sc.get() == SampleTarget::StackingCard;
                                     TypedStyle::col()
                                         .flex_grow(1.0)
                                         .flex_basis_px(0.0)
@@ -504,7 +516,7 @@ pub fn showcase_view(bridge: InspectorUiBridge, on_sync: Option<UiSyncCallback>)
                             Node(
                                 test_id: "sample-overflow-card",
                                 style: move || {
-                                    let selected = target.get() == SampleTarget::OverflowCard;
+                                    let selected = target_ov.get() == SampleTarget::OverflowCard;
                                     TypedStyle::col()
                                         .flex_grow(1.0)
                                         .flex_basis_px(0.0)
@@ -543,7 +555,7 @@ pub fn showcase_view(bridge: InspectorUiBridge, on_sync: Option<UiSyncCallback>)
                                 test_id: "sample-churn-card",
                                 style: move || {
                                     let c = heat.get().churn_count();
-                                    let selected = target.get() == SampleTarget::ChurnCard;
+                                    let selected = target_churn.get() == SampleTarget::ChurnCard;
                                     let pad = if c.is_multiple_of(2) { 12.0 } else { 18.0 };
                                     let bg = if c == 0 {
                                         CARD_BG

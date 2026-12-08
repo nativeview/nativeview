@@ -92,6 +92,7 @@ pub(super) struct SharedOverlay {
     pub(super) host: web_sys::HtmlElement,
     pub(super) flags: Rc<Cell<InspectorFlags>>,
     pub(super) on_close: Option<Rc<dyn Fn()>>,
+    pub(super) on_flags_change: Option<Rc<dyn Fn(InspectorFlags)>>,
     pub(super) bands: BandElements,
     pub(super) flashes: Vec<FlashSlot>,
     pub(super) flash_cursor: usize,
