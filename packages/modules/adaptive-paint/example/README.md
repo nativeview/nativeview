@@ -38,3 +38,17 @@ CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node $(pwd)/scripts/wasm-browser-tes
   cargo test --manifest-path packages/modules/adaptive-paint/example/Cargo.toml \
   --target wasm32-unknown-unknown --features web --test wasm_browser
 ```
+
+### macOS SwiftUI Showcase
+
+```bash
+swift test --package-path packages/modules/adaptive-paint/example/macos
+```
+
+### Android Views Showcase (Zero-AndroidX)
+
+```bash
+./scripts/test-android.sh --max-workers=2 --no-daemon \
+  :nativeview-adaptive-paint-example-android:testDebugUnitTest \
+  :nativeview-adaptive-paint-example-android:assembleDebug
+```
