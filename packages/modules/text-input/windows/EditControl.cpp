@@ -380,13 +380,7 @@ void WinTextInputComponent::update_hwnd(uint32_t node_id, Field& f, const WinNod
     restyled = true;
   }
   if (f.is_rich && !f.composing && (f.snap.spans_res != 0u || f.spans.active || text_written || restyled)) {
-    const std::string displayed = read_control_text_win32(f.hwnd);
-    const bool spans_changed = sync_win_spans(f.secure, f.snap.spans_res, spans_cache_.find(node_id), displayed, f.spans);
-    if (spans_changed || text_written || restyled) {
-      const auto write = f.control.host_write();
-      apply_richedit_spans(f.hwnd, f.text_color, f.resolved_family, t.font_weight, t.font_style, t.text_decoration,
-                           f.spans.ranges);
-    }
+    sync_field_spans(node_id, f, text_written || restyled);
   } else if (restyled) {
     ::InvalidateRect(f.hwnd, nullptr, TRUE);
   }
@@ -394,6 +388,23 @@ void WinTextInputComponent::update_hwnd(uint32_t node_id, Field& f, const WinNod
   const Rect shown = frame.clipped ? r.intersect(frame.clip) : r;
   nv::win_child::place_hwnd(f.hwnd, f.placement, r.x, r.y, r.right(), r.bottom(), shown.x, shown.y, shown.right(),
                             shown.bottom(), shown.empty(), shown == r, frame.visible && frame.opacity > 0.0f, scale);
+}
+
+void WinTextInputComponent::sync_field_spans(uint32_t node_id, Field& f, bool force_apply) {
+  if (!f.is_rich || f.hwnd == nullptr || f.composing) return;
+  if (!force_apply && f.snap.spans_res == 0u && !f.spans.active) return;
+  const std::string displayed = read_control_text_win32(f.hwnd);
+  const bool use_raw_crlf = nv::text_input::equals_crlf_normalized(f.snap.value, displayed);
+  const std::string_view source = use_raw_crlf ? std::string_view(f.snap.value) : std::string_view(displayed);
+  const bool spans_changed =
+      sync_win_spans(f.secure, f.snap.spans_res, spans_cache_.find(node_id), source, f.spans, use_raw_crlf);
+  if (spans_changed || force_apply) {
+    const auto write = f.control.host_write();
+    const uint16_t weight = f.font_key.valid ? f.font_key.weight : 400u;
+    const uint8_t style = f.font_key.valid ? f.font_key.style : NV_FONT_STYLE_NORMAL;
+    const uint8_t decor = f.font_key.valid ? f.font_key.decoration : 0u;
+    apply_richedit_spans(f.hwnd, f.text_color, f.resolved_family, weight, style, decor, f.spans.ranges);
+  }
 }
 
 void WinTextInputComponent::flush_controlled_change(uint32_t id, HWND control) {
@@ -442,10 +453,12 @@ bool WinTextInputComponent::on_command(WPARAM wparam, LPARAM lparam) {
       flush_controlled_change(id, control);
       return true;
     case EN_SETFOCUS: (void)host_->dispatch_focus(id, true); return true;
-    case EN_KILLFOCUS:
+    case EN_KILLFOCUS: {
+      bool ended_compose = false;
       if (f.composing) {
         f.composing = false;
         f.pending_change_after_compose = false;
+        ended_compose = true;
         (void)host_->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id,
                                                NV_TEXT_INPUT_EVENT_COMPOSITION_END, {});
         if (!comp_alive->load(std::memory_order_acquire) || !host_alive->load(std::memory_order_acquire) ||
@@ -453,8 +466,12 @@ bool WinTextInputComponent::on_command(WPARAM wparam, LPARAM lparam) {
           return true;
         }
       }
+      if (ended_compose) {
+        if (const auto cur = fields_.find(id); cur != fields_.end()) sync_field_spans(id, cur->second);
+      }
       (void)host_->dispatch_focus(id, false);
       return true;
+    }
     default: return false;
   }
 }
@@ -515,6 +532,11 @@ LRESULT CALLBACK WinTextInputComponent::control_proc(HWND hwnd, UINT msg, WPARAM
               if (!node_alive()) return res;
             }
             if (pending || !committed.empty()) self->flush_controlled_change(id, hwnd);
+            if (node_alive()) {
+              if (const auto cur2 = self->fields_.find(id); cur2 != self->fields_.end()) {
+                self->sync_field_spans(id, cur2->second);
+              }
+            }
           }
           return res;
         }
@@ -529,6 +551,11 @@ LRESULT CALLBACK WinTextInputComponent::control_proc(HWND hwnd, UINT msg, WPARAM
         (void)self->host_->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id,
                                                      NV_TEXT_INPUT_EVENT_COMPOSITION_END, {});
         if (node_alive() && pending) self->flush_controlled_change(id, hwnd);
+        if (node_alive()) {
+          if (const auto cur2 = self->fields_.find(id); cur2 != self->fields_.end()) {
+            self->sync_field_spans(id, cur2->second);
+          }
+        }
       }
       return res;
     }

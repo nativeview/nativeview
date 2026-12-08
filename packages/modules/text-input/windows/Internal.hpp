@@ -2,7 +2,7 @@
 #pragma once
 
 #include <nv/text_input/windows/component.hpp>
-#include "Spans.hpp"
+#include <nv/text_input/windows/spans.hpp>
 
 #include <nv/windows/host.hpp>
 
@@ -114,6 +114,7 @@ class WinTextInputComponent final : public nv::win::WinNativeViewComponent, publ
   void create_hwnd(uint32_t node_id, Field& f, bool multiline, bool secure, bool wants_rich);
   void update_hwnd(uint32_t node_id, Field& f, const nv::win::WinNodeVisual& v, const nv::win::PaintFrame& frame,
                    float scale);
+  void sync_field_spans(uint32_t node_id, Field& f, bool force_apply = false);
   void flush_controlled_change(uint32_t id, HWND control);
   bool on_command(WPARAM wparam, LPARAM lparam);
   HBRUSH on_ctl_color(HDC dc, HWND control);

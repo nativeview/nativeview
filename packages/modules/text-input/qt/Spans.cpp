@@ -1,5 +1,5 @@
 // Shared Qt 6 `nv.res.text_input_spans` formatting implementation.
-#include "Spans.hpp"
+#include <nv/text_input/qt/spans.hpp>
 
 #include <nv/qt/text.hpp>
 
@@ -64,9 +64,9 @@ QTextCharFormat make_span_char_format(const TextInputSpan& span, const QFont& ba
 
 QList<QTextLayout::FormatRange> build_span_format_ranges(std::string_view text_utf8,
                                                          std::span<const TextInputSpan> spans,
-                                                         const QFont& base_font) {
+                                                         const QFont& base_font, bool crlf_normalized) {
   QList<QTextLayout::FormatRange> out;
-  const std::vector<Utf16SpanRange> mapped = map_spans_to_utf16(text_utf8, spans);
+  const std::vector<Utf16SpanRange> mapped = map_spans_to_utf16(text_utf8, spans, crlf_normalized);
   out.reserve(static_cast<qsizetype>(mapped.size()));
   for (const Utf16SpanRange& r : mapped) {
     QTextLayout::FormatRange fr;
@@ -105,23 +105,29 @@ QList<QTextLayout::FormatRange> shift_format_ranges_for_preedit(const QList<QTex
 }
 
 bool sync_qt_spans(bool secure, uint32_t spans_res, const DecodedTextInputSpans* decoded,
-                   std::string_view displayed_text_utf8, const QFont& base_font, AppliedQtSpans& state) {
+                   std::string_view displayed_text_utf8, const QFont& base_font, AppliedQtSpans& state,
+                   bool crlf_normalized) {
   if (secure || spans_res == 0u || decoded == nullptr || decoded->spans.empty() || displayed_text_utf8.empty()) {
     const bool had = state.active || !state.formats.isEmpty();
     state.clear();
     return had;
   }
-  if (state.active && state.spans_res == spans_res && state.content_hash == decoded->content_hash &&
-      state.applied_text == displayed_text_utf8 && state.applied_font == base_font) {
+  if (state.synced && state.spans_res == spans_res && state.content_hash == decoded->content_hash &&
+      state.crlf_normalized == crlf_normalized && state.applied_text == displayed_text_utf8 &&
+      state.applied_font == base_font) {
     return false;
   }
-  QList<QTextLayout::FormatRange> next = build_span_format_ranges(displayed_text_utf8, decoded->spans, base_font);
-  const bool changed = !state.active || !nv::qt::formats_equal(state.formats, next);
+  QList<QTextLayout::FormatRange> next =
+      build_span_format_ranges(displayed_text_utf8, decoded->spans, base_font, crlf_normalized);
+  const bool next_active = !next.isEmpty();
+  const bool changed = (state.active != next_active) || (next_active && !nv::qt::formats_equal(state.formats, next));
   state.spans_res = spans_res;
   state.content_hash = decoded->content_hash;
   state.applied_text.assign(displayed_text_utf8);
   state.applied_font = base_font;
-  state.active = !next.isEmpty();
+  state.crlf_normalized = crlf_normalized;
+  state.synced = true;
+  state.active = next_active;
   state.formats = std::move(next);
   return changed;
 }
@@ -155,7 +161,7 @@ void NvTextInputSpanHighlighter::highlightBlock(const QString& text) {
 }
 
 void paint_line_edit_with_spans(QLineEdit& edit, const QList<QTextLayout::FormatRange>& span_formats,
-                                const QColor& default_text_color) {
+                                const QColor& default_text_color, qreal& hscroll) {
   QPainter p(&edit);
   QStyleOptionFrame panel;
   panel.initFrom(&edit);
@@ -197,16 +203,27 @@ void paint_line_edit_with_spans(QLineEdit& edit, const QList<QTextLayout::Format
   const int cursor_pos = std::clamp(edit.cursorPosition(), 0, static_cast<int>(text.size()));
   const qreal cursor_x = line.cursorToX(cursor_pos);
   const qreal text_w = line.naturalTextWidth();
+  const qreal avail_w = static_cast<qreal>(r.width());
   qreal dx = 0.0;
-  if (text_w <= static_cast<qreal>(r.width())) {
+  if (text_w <= avail_w) {
+    hscroll = 0.0;
     if (edit.alignment() & Qt::AlignHCenter) {
-      dx = (static_cast<qreal>(r.width()) - text_w) * 0.5;
+      dx = (avail_w - text_w) * 0.5;
     } else if (edit.alignment() & Qt::AlignRight) {
-      dx = static_cast<qreal>(r.width()) - text_w;
+      dx = avail_w - text_w;
     }
   } else {
-    const qreal avail = std::max<qreal>(1.0, static_cast<qreal>(r.width()) - 2.0);
-    if (cursor_x > avail) dx = avail - cursor_x;
+    // Maintain stateful horizontal scroll matching `QLineEdit`'s own viewport hysteresis so
+    // stepping the caret left/right inside an overflowing input never jumps or drops tail spans.
+    constexpr qreal kCaretMargin = 2.0;
+    const qreal max_scroll = std::max<qreal>(0.0, text_w - avail_w + kCaretMargin);
+    if (cursor_x < hscroll) {
+      hscroll = cursor_x;
+    } else if (cursor_x - hscroll > std::max<qreal>(1.0, avail_w - kCaretMargin)) {
+      hscroll = cursor_x - std::max<qreal>(1.0, avail_w - kCaretMargin);
+    }
+    hscroll = std::clamp(hscroll, 0.0, max_scroll);
+    dx = -hscroll;
   }
   const qreal dy = (static_cast<qreal>(r.height()) - line.height()) * 0.5;
   const QPointF origin(static_cast<qreal>(r.left()) + dx, static_cast<qreal>(r.top()) + dy);

@@ -1,6 +1,6 @@
 // `nv.text_input` Qt Quick `NativeViewComponent` plugin (`QQuickPaintedItem`).
 #include <nv/text_input/qt/component.hpp>
-#include "Spans.hpp"
+#include <nv/text_input/qt/spans.hpp>
 
 #include <nv/qt/paint.hpp>
 #include <nv/qt/quick_item.hpp>
@@ -92,7 +92,11 @@ class NvQtQuickTextInputItem final : public QQuickPaintedItem {
       }
     }
     if (snap.spans_res != 0u || spans_.active) {
-      if (sync_qt_spans(secure_, snap.spans_res, decoded_spans, edit_.toStdString(), style_.font, spans_)) {
+      const std::string displayed = edit_.toStdString();
+      const bool use_raw_crlf = multiline_ && nv::text_input::equals_crlf_normalized(snap.value, displayed);
+      const std::string_view source =
+          use_raw_crlf ? std::string_view(snap.value) : std::string_view(displayed);
+      if (sync_qt_spans(secure_, snap.spans_res, decoded_spans, source, style_.font, spans_, use_raw_crlf)) {
         dirty = true;
       }
     }

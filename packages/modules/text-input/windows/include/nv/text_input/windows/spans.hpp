@@ -23,6 +23,8 @@ struct AppliedWinSpans {
   uint32_t spans_res = 0u;
   uint64_t content_hash = 0u;
   std::string applied_text;
+  bool crlf_normalized = false;
+  bool synced = false;
   bool active = false;
   std::vector<nv::text_input::Utf16SpanRange> ranges;
 
@@ -30,6 +32,8 @@ struct AppliedWinSpans {
     spans_res = 0u;
     content_hash = 0u;
     applied_text.clear();
+    crlf_normalized = false;
+    synced = false;
     active = false;
     ranges.clear();
   }
@@ -41,11 +45,12 @@ void normalize_win32_newlines_to_lf(std::u16string& text);
 void normalize_win32_newlines_to_lf(std::wstring& text);
 #endif
 
-/// Updates `state` from `(secure, spans_res, decoded, displayed_text_utf8)`.
+/// Updates `state` from `(secure, spans_res, decoded, source_text_utf8, crlf_normalized)`.
 /// Returns `true` when `state.ranges` or active state changed.
 [[nodiscard]] bool sync_win_spans(bool secure, uint32_t spans_res,
                                   const nv::text_input::DecodedTextInputSpans* decoded,
-                                  std::string_view displayed_text_utf8, AppliedWinSpans& state);
+                                  std::string_view displayed_text_utf8, AppliedWinSpans& state,
+                                  bool crlf_normalized = false);
 
 #if defined(_WIN32)
 /// Ensures `Msftedit.dll` (`RICHEDIT50W`) is loaded once per process.

@@ -1,6 +1,6 @@
 // `nv.text_input` Qt Widgets `NativeViewComponent` plugin (`QLineEdit` / `QPlainTextEdit`).
 #include <nv/text_input/qt/component.hpp>
-#include "Spans.hpp"
+#include <nv/text_input/qt/spans.hpp>
 
 #include <nv/qt/paint.hpp>
 #include <nv/qt/text.hpp>
@@ -346,6 +346,31 @@ class QtWidgetTextInputComponent final : public QtWidgetNativeViewComponent {
     (void)f.host->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, f.id, kind, text);
   }
 
+  void sync_field_spans(WidgetField& f) {
+    if (f.spans_res == 0u && !f.spans.active) return;
+    const std::string displayed = read_field_text(f);
+    const bool use_raw_crlf =
+        f.text_edit != nullptr && nv::text_input::equals_crlf_normalized(f.control.app_value(), displayed);
+    const std::string_view source =
+        use_raw_crlf ? std::string_view(f.control.app_value()) : std::string_view(displayed);
+    const bool changed = sync_qt_spans(f.secure, f.spans_res, spans_cache_.find(f.id), source,
+                                       f.widget->font(), f.spans, use_raw_crlf);
+    if (f.text_edit != nullptr) {
+      // `QSyntaxHighlighter::rehighlight()` emits `QTextDocument::contentsChanged` ->
+      // `QPlainTextEdit::textChanged`; guard with `host_write()` so re-highlighting never
+      // dispatches a spurious user edit (critical when app text has CRLF normalized to LF).
+      const auto write = f.control.host_write();
+      if (f.spans.active) {
+        if (f.highlighter == nullptr) f.highlighter = new NvTextInputSpanHighlighter(f.text_edit->document());
+        f.highlighter->set_ranges(f.spans.formats);
+      } else if (f.highlighter != nullptr) {
+        f.highlighter->clear_ranges();
+      }
+    } else if (f.line != nullptr && changed) {
+      f.line->update();
+    }
+  }
+
  private:
   [[nodiscard]] WidgetField* find_by_id(uint32_t id) noexcept {
     return nv::text_input::find_unique_ptr(fields_, id);
@@ -378,23 +403,6 @@ class QtWidgetTextInputComponent final : public QtWidgetNativeViewComponent {
       detach_widget(it->second.get());
     }
     fields_.erase(it);
-  }
-
-  void sync_field_spans(WidgetField& f) {
-    if (f.spans_res == 0u && !f.spans.active) return;
-    const std::string displayed = read_field_text(f);
-    const bool changed = sync_qt_spans(f.secure, f.spans_res, spans_cache_.find(f.id), displayed,
-                                       f.widget->font(), f.spans);
-    if (f.text_edit != nullptr) {
-      if (f.spans.active) {
-        if (f.highlighter == nullptr) f.highlighter = new NvTextInputSpanHighlighter(f.text_edit->document());
-        f.highlighter->set_ranges(f.spans.formats);
-      } else if (f.highlighter != nullptr) {
-        f.highlighter->clear_ranges();
-      }
-    } else if (f.line != nullptr && changed) {
-      f.line->update();
-    }
   }
 
   nv::text_input::TextInputSpansCache spans_cache_;
@@ -435,6 +443,10 @@ void NvTextInputWidgetBase<Base>::inputMethodEvent(QInputMethodEvent* event) {
     field_->pending_change_after_compose = true;
   } else if (!field_->composing && (commits || std::exchange(field_->pending_change_after_compose, false))) {
     field_->owner->on_text_edited(*field_);
+    if (self.isNull() || field_ == nullptr) return;
+  }
+  if (was_composing && !now_composing) {
+    field_->owner->sync_field_spans(*field_);
   }
 }
 
@@ -481,6 +493,10 @@ void NvTextInputWidgetBase<Base>::focusOutEvent(QFocusEvent* event) {
     field_->owner->on_text_edited(*field_);
     if (self.isNull() || field_ == nullptr) return;
   }
+  if (was_composing) {
+    field_->owner->sync_field_spans(*field_);
+    if (self.isNull() || field_ == nullptr) return;
+  }
   if (field_->host != nullptr) field_->host->forward_native_focus(field_->id, false);
 }
 
@@ -519,7 +535,7 @@ NvTextInputLineEdit::NvTextInputLineEdit(WidgetField* field, QWidget* parent)
 void NvTextInputLineEdit::paintEvent(QPaintEvent* event) {
   if (field_ != nullptr && field_->spans.active && !field_->spans.formats.isEmpty() && !field_->secure &&
       !field_->composing && !field_->in_ime && echoMode() == QLineEdit::Normal && !text().isEmpty()) {
-    paint_line_edit_with_spans(*this, field_->spans.formats, field_->text_color);
+    paint_line_edit_with_spans(*this, field_->spans.formats, field_->text_color, field_->spans.hscroll);
     return;
   }
   QLineEdit::paintEvent(event);

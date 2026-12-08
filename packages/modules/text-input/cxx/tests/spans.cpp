@@ -21,30 +21,16 @@ namespace {
 
 using namespace nv::text_input;
 
-std::vector<uint8_t> encode_spans_words(uint64_t hash, std::span<const TextInputSpan> spans) {
-  std::vector<uint32_t> words;
-  words.reserve(kSpansHeaderWords + spans.size() * kSpanEntryWords);
-  words.push_back(static_cast<uint32_t>(spans.size()));
-  words.push_back(static_cast<uint32_t>(hash & 0xFFFFFFFFu));
-  words.push_back(static_cast<uint32_t>(hash >> 32u));
-  for (const TextInputSpan& s : spans) {
-    words.push_back(s.start_byte);
-    words.push_back(s.end_byte);
-    words.push_back(s.color_rgba);
-    words.push_back(s.background_rgba);
-    words.push_back(static_cast<uint32_t>(s.font_weight) | (static_cast<uint32_t>(s.flags) << 16u));
-  }
-  std::vector<uint8_t> bytes(words.size() * sizeof(uint32_t));
-  std::memcpy(bytes.data(), words.data(), bytes.size());
-  return bytes;
+std::vector<uint8_t> encode_spans_words(std::span<const TextInputSpan> spans) {
+  return encode_text_input_spans(spans);
 }
 
 void test_decode_valid_and_malformed() {
-  // Empty span list (0 spans) is valid.
-  const std::vector<uint8_t> empty_bytes = encode_spans_words(0xAABBCCDDEEFF0011ull, {});
+  // Empty span list (0 spans) is valid with canonical empty-payload xxh64 hash.
+  const std::vector<uint8_t> empty_bytes = encode_spans_words({});
   const auto empty_dec = decode_text_input_spans(empty_bytes);
   assert(empty_dec.has_value());
-  assert(empty_dec->content_hash == 0xAABBCCDDEEFF0011ull);
+  assert(empty_dec->content_hash == nv::host::xxh64(std::span<const uint8_t>{}, kTextInputSpansKind.value));
   assert(empty_dec->spans.empty());
 
   // Multi-span payload with all flags, RGBA channels, and weights.
@@ -66,10 +52,12 @@ void test_decode_valid_and_malformed() {
           .flags = NV_TEXT_INPUT_SPAN_FLAG_UNDERLINE | NV_TEXT_INPUT_SPAN_FLAG_STRIKETHROUGH,
       },
   };
-  const std::vector<uint8_t> valid = encode_spans_words(0x1122334455667788ull, items);
+  const std::vector<uint8_t> valid = encode_spans_words(items);
   const auto dec = decode_text_input_spans(valid);
   assert(dec.has_value() && dec->spans.size() == 2u);
-  assert(dec->content_hash == 0x1122334455667788ull);
+  assert(dec->content_hash ==
+         nv::host::xxh64(std::span<const uint8_t>(valid).subspan(kSpansHeaderWords * sizeof(uint32_t)),
+                         kTextInputSpansKind.value));
   assert(dec->spans[0].has_color() && dec->spans[0].has_background() && dec->spans[0].has_style());
   assert(span_rgba_r(dec->spans[0].color_rgba) == 0x33u);
   assert(span_rgba_g(dec->spans[0].color_rgba) == 0x22u);
@@ -79,6 +67,14 @@ void test_decode_valid_and_malformed() {
   assert(!dec->spans[0].underline() && !dec->spans[0].strikethrough());
   assert(!dec->spans[1].has_color() && !dec->spans[1].has_background() && dec->spans[1].has_style());
   assert(dec->spans[1].underline() && dec->spans[1].strikethrough() && dec->spans[1].font_weight == 1000u);
+
+  // Tampered hash rejected (even when structural invariants hold).
+  std::vector<uint8_t> bad_hash = valid;
+  bad_hash[4u] ^= 0x80u;
+  assert(!decode_text_input_spans(bad_hash).has_value());
+  std::vector<uint8_t> bad_payload = valid;
+  bad_payload.back() ^= 0x01u;
+  assert(!decode_text_input_spans(bad_payload).has_value());
 
   // Unaligned byte length rejected.
   assert(!decode_text_input_spans(std::span<const uint8_t>(valid).subspan(0u, valid.size() - 1u)).has_value());
@@ -96,33 +92,33 @@ void test_decode_valid_and_malformed() {
 
   // Empty span (start == end) rejected.
   const TextInputSpan empty_span[1] = {TextInputSpan{.start_byte = 3u, .end_byte = 3u}};
-  assert(!decode_text_input_spans(encode_spans_words(1u, empty_span)).has_value());
+  assert(!decode_text_input_spans(encode_spans_words(empty_span)).has_value());
 
   // Inverted span (start > end) rejected.
   const TextInputSpan inverted[1] = {TextInputSpan{.start_byte = 5u, .end_byte = 2u}};
-  assert(!decode_text_input_spans(encode_spans_words(1u, inverted)).has_value());
+  assert(!decode_text_input_spans(encode_spans_words(inverted)).has_value());
 
   // Overlapping spans rejected.
   const TextInputSpan overlap[2] = {
       TextInputSpan{.start_byte = 0u, .end_byte = 6u},
       TextInputSpan{.start_byte = 5u, .end_byte = 9u},
   };
-  assert(!decode_text_input_spans(encode_spans_words(1u, overlap)).has_value());
+  assert(!decode_text_input_spans(encode_spans_words(overlap)).has_value());
 
   // Out-of-order spans rejected.
   const TextInputSpan reversed[2] = {
       TextInputSpan{.start_byte = 6u, .end_byte = 9u},
       TextInputSpan{.start_byte = 0u, .end_byte = 4u},
   };
-  assert(!decode_text_input_spans(encode_spans_words(1u, reversed)).has_value());
+  assert(!decode_text_input_spans(encode_spans_words(reversed)).has_value());
 
   // Font weight > 1000 rejected.
   const TextInputSpan bad_weight[1] = {TextInputSpan{.start_byte = 0u, .end_byte = 3u, .font_weight = 1001u}};
-  assert(!decode_text_input_spans(encode_spans_words(1u, bad_weight)).has_value());
+  assert(!decode_text_input_spans(encode_spans_words(bad_weight)).has_value());
 
   // Unknown flag bit rejected.
   const TextInputSpan bad_flags[1] = {TextInputSpan{.start_byte = 0u, .end_byte = 3u, .flags = 0x0010u}};
-  assert(!decode_text_input_spans(encode_spans_words(1u, bad_flags)).has_value());
+  assert(!decode_text_input_spans(encode_spans_words(bad_flags)).has_value());
 }
 
 void test_utf8_and_utf16_clamping_multibyte() {
@@ -182,6 +178,27 @@ void test_utf8_and_utf16_clamping_multibyte() {
   assert(mapped.size() == 2u);
   assert(mapped[0].start_u16 == 0u && mapped[0].end_u16 == 2u && mapped[0].style.color_rgba == 0xFF0000FFu);
   assert(mapped[1].start_u16 == 3u && mapped[1].end_u16 == 6u && mapped[1].style.italic());
+
+  // CRLF-normalized mapping: `\r\n` advances 2 UTF-8 bytes / 1 UTF-16 unit, matching `QPlainTextEdit`/`RICHEDIT50W`.
+  // "ab\r\n🚀\r\ncd":
+  //   "ab" = [0,2) u16 [0,2)
+  //   "\r\n" = [2,4) u16 [2,3)
+  //   "🚀" = [4,8) u16 [3,5)
+  //   "\r\n" = [8,10) u16 [5,6)
+  //   "cd" = [10,12) u16 [6,8)
+  const std::string crlf_text = "ab\r\n\xF0\x9F\x9A\x80\r\ncd";
+  assert(equals_crlf_normalized(crlf_text, "ab\n\xF0\x9F\x9A\x80\ncd"));
+  assert(!equals_crlf_normalized(crlf_text, "ab\n\xF0\x9F\x9A\x80\nce"));
+  const TextInputSpan crlf_spans[3] = {
+      TextInputSpan{.start_byte = 0u, .end_byte = 2u, .font_weight = 700u},
+      TextInputSpan{.start_byte = 4u, .end_byte = 8u, .flags = NV_TEXT_INPUT_SPAN_FLAG_ITALIC},
+      TextInputSpan{.start_byte = 10u, .end_byte = 12u, .flags = NV_TEXT_INPUT_SPAN_FLAG_UNDERLINE},
+  };
+  const std::vector<Utf16SpanRange> crlf_mapped = map_spans_to_utf16(crlf_text, crlf_spans, /*crlf_normalized=*/true);
+  assert(crlf_mapped.size() == 3u);
+  assert(crlf_mapped[0].start_u16 == 0u && crlf_mapped[0].end_u16 == 2u);
+  assert(crlf_mapped[1].start_u16 == 3u && crlf_mapped[1].end_u16 == 5u);
+  assert(crlf_mapped[2].start_u16 == 6u && crlf_mapped[2].end_u16 == 8u);
 }
 
 void test_snapshot_resolve_password_suppression_and_cache() {
@@ -192,8 +209,14 @@ void test_snapshot_resolve_password_suppression_and_cache() {
   const TextInputSpan s2[1] = {
       TextInputSpan{.start_byte = 1u, .end_byte = 4u, .background_rgba = 0xFF00FFFFu, .flags = NV_TEXT_INPUT_SPAN_FLAG_UNDERLINE}};
   std::unordered_map<uint32_t, std::pair<nv::host::Key64, std::vector<uint8_t>>> res_map;
-  res_map[77u] = {kTextInputSpansKind, encode_spans_words(0x101u, s1)};
-  res_map[88u] = {nv::host::Key64::of("nv.res.wrong_kind"), encode_spans_words(0x202u, s1)};
+  const std::vector<uint8_t> s1_bytes = encode_spans_words(s1);
+  const std::vector<uint8_t> s2_bytes = encode_spans_words(s2);
+  const uint64_t h1 = nv::host::xxh64(std::span<const uint8_t>(s1_bytes).subspan(kSpansHeaderWords * sizeof(uint32_t)),
+                                      kTextInputSpansKind.value);
+  const uint64_t h2 = nv::host::xxh64(std::span<const uint8_t>(s2_bytes).subspan(kSpansHeaderWords * sizeof(uint32_t)),
+                                      kTextInputSpansKind.value);
+  res_map[77u] = {kTextInputSpansKind, s1_bytes};
+  res_map[88u] = {nv::host::Key64::of("nv.res.wrong_kind"), s1_bytes};
 
   struct FakeGuard {
     struct Res {
@@ -225,7 +248,7 @@ void test_snapshot_resolve_password_suppression_and_cache() {
   // Normal input resolves cleanly via both `ResourceLookup` and guard overloads.
   const auto r1 = resolve_text_input_spans(snap, lookup);
   const auto r2 = resolve_text_input_spans(snap, &guard);
-  assert(r1.has_value() && r2.has_value() && *r1 == *r2 && r1->content_hash == 0x101u);
+  assert(r1.has_value() && r2.has_value() && *r1 == *r2 && r1->content_hash == h1);
 
   // `secure = true` or `InputKind::Password` strictly suppresses spans.
   snap.secure = true;
@@ -308,15 +331,15 @@ void test_snapshot_resolve_password_suppression_and_cache() {
 
   // Node 1 decoded & subscribed; Node 2 (secure) strictly suppressed.
   const DecodedTextInputSpans* d1 = cache.find(1u);
-  assert(d1 != nullptr && d1->content_hash == 0x101u && d1->spans.size() == 1u);
+  assert(d1 != nullptr && d1->content_hash == h1 && d1->spans.size() == 1u);
   assert(cache.find(2u) == nullptr);
 
   // Mutate resource 77 in-place and deliver via `resource_dirty_owners`.
-  res_map[77u] = {kTextInputSpansKind, encode_spans_words(0x303u, s2)};
+  res_map[77u] = {kTextInputSpansKind, s2_bytes};
   const uint32_t res_dirty[1] = {1u};
   cache.prepare_batch(*reader, *tbl, {}, {}, res_dirty, binder, lookup, false);
   const DecodedTextInputSpans* d1_next = cache.find(1u);
-  assert(d1_next != nullptr && d1_next->content_hash == 0x303u && d1_next->spans[0].underline());
+  assert(d1_next != nullptr && d1_next->content_hash == h2 && d1_next->spans[0].underline());
 
   // Detaching node 1 drops its cached spans cleanly.
   const uint32_t detached[1] = {1u};

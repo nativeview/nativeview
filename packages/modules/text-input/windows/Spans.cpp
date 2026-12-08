@@ -1,11 +1,12 @@
 // Portable + Win32 (`RICHEDIT50W` `CHARFORMAT2W`) + Direct2D/DirectWrite (`IDWriteTextLayout`)
 // styled-span formatting implementation for `packages/modules/text-input/windows`.
-#include "Spans.hpp"
+#include <nv/text_input/windows/spans.hpp>
 
 #if defined(_WIN32)
 #include <nv/windows/text_measurer.hpp>
 #include <d2d1.h>
 #include <richedit.h>
+#include <tom.h>
 #endif
 
 #include <algorithm>
@@ -63,23 +64,26 @@ void normalize_win32_newlines_to_lf(std::wstring& text) { normalize_newlines_imp
 #endif
 
 bool sync_win_spans(bool secure, uint32_t spans_res, const nv::text_input::DecodedTextInputSpans* decoded,
-                    std::string_view displayed_text_utf8, AppliedWinSpans& state) {
+                    std::string_view displayed_text_utf8, AppliedWinSpans& state, bool crlf_normalized) {
   if (secure || spans_res == 0u || decoded == nullptr || decoded->spans.empty() || displayed_text_utf8.empty()) {
     const bool had = state.active || !state.ranges.empty();
     state.clear();
     return had;
   }
-  if (state.active && state.spans_res == spans_res && state.content_hash == decoded->content_hash &&
-      state.applied_text == displayed_text_utf8) {
+  if (state.synced && state.spans_res == spans_res && state.content_hash == decoded->content_hash &&
+      state.crlf_normalized == crlf_normalized && state.applied_text == displayed_text_utf8) {
     return false;
   }
   std::vector<nv::text_input::Utf16SpanRange> next =
-      nv::text_input::map_spans_to_utf16(displayed_text_utf8, decoded->spans);
-  const bool changed = !state.active || state.ranges != next;
+      nv::text_input::map_spans_to_utf16(displayed_text_utf8, decoded->spans, crlf_normalized);
+  const bool next_active = !next.empty();
+  const bool changed = (state.active != next_active) || (next_active && state.ranges != next);
   state.spans_res = spans_res;
   state.content_hash = decoded->content_hash;
   state.applied_text.assign(displayed_text_utf8);
-  state.active = !next.empty();
+  state.crlf_normalized = crlf_normalized;
+  state.synced = true;
+  state.active = next_active;
   state.ranges = std::move(next);
   return changed;
 }
@@ -102,8 +106,29 @@ void apply_richedit_spans(HWND hwnd, COLORREF default_fg, std::wstring_view base
                           uint8_t base_style, uint8_t base_decoration,
                           std::span<const nv::text_input::Utf16SpanRange> ranges) {
   if (hwnd == nullptr) return;
-  ::SendMessageW(hwnd, WM_SETREDRAW, FALSE, 0);
 
+  // Acquire TOM `ITextDocument` to suspend undo recording and freeze layout/repaint while
+  // re-formatting runs, preventing undo-stack pollution and scroll jumps on every span update.
+  static constexpr IID kIidITextDocument = {
+      0x8CC497C0u, 0xA1DFu, 0x11CEu, {0x80u, 0x98u, 0x00u, 0xAAu, 0x00u, 0x47u, 0xBEu, 0x5Du}};
+  IUnknown* ole = nullptr;
+  ITextDocument* doc = nullptr;
+  bool undo_suspended = false;
+  bool frozen = false;
+  if (::SendMessageW(hwnd, EM_GETOLEINTERFACE, 0, reinterpret_cast<LPARAM>(&ole)) != 0 && ole != nullptr) {
+    void* raw_doc = nullptr;
+    if (SUCCEEDED(ole->QueryInterface(kIidITextDocument, &raw_doc)) && raw_doc != nullptr) {
+      doc = static_cast<ITextDocument*>(raw_doc);
+      frozen = SUCCEEDED(doc->Freeze(nullptr));
+      undo_suspended = SUCCEEDED(doc->Undo(tomSuspend, nullptr));
+    }
+  }
+
+  ::SendMessageW(hwnd, WM_SETREDRAW, FALSE, 0);
+  ::SendMessageW(hwnd, EM_HIDESELECTION, TRUE, 0);
+
+  POINT saved_scroll{0, 0};
+  ::SendMessageW(hwnd, EM_GETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&saved_scroll));
   CHARRANGE saved_sel{0, 0};
   ::SendMessageW(hwnd, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&saved_sel));
 
@@ -162,6 +187,16 @@ void apply_richedit_spans(HWND hwnd, COLORREF default_fg, std::wstring_view base
   }
 
   ::SendMessageW(hwnd, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&saved_sel));
+  ::SendMessageW(hwnd, EM_SETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&saved_scroll));
+  ::SendMessageW(hwnd, EM_HIDESELECTION, FALSE, 0);
+
+  if (doc != nullptr) {
+    if (undo_suspended) (void)doc->Undo(tomResume, nullptr);
+    if (frozen) (void)doc->Unfreeze(nullptr);
+    doc->Release();
+  }
+  if (ole != nullptr) ole->Release();
+
   ::SendMessageW(hwnd, WM_SETREDRAW, TRUE, 0);
   ::InvalidateRect(hwnd, nullptr, FALSE);
 }

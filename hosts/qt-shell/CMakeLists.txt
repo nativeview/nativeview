@@ -34,6 +34,7 @@ nv_add_app_module_fixtures(nv_qt_fixture)
 
 add_executable(nv_qt_shell_test
   tests/basic.cpp
+  tests/lifecycle.cpp
   tests/input_scroll.cpp
   tests/text_input_spans.cpp
   tests/widget_top_layer.cpp

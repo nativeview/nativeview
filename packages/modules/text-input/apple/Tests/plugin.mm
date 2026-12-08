@@ -507,10 +507,15 @@ void test_styled_spans_clamping_appkit_and_password_suppression() {
   const uint32_t bg_rgba = 0xFFC7F3FEu;   // R=254, G=243, B=199, A=255
   const uint32_t flags =
       static_cast<uint32_t>(NV_TEXT_INPUT_SPAN_FLAG_ITALIC | NV_TEXT_INPUT_SPAN_FLAG_UNDERLINE);
-  const std::array<uint32_t, 8> words = {
-      1u, 0x11223344u, 0x55667788u,
+  std::array<uint32_t, 8> words = {
+      1u, 0u, 0u,
       8u, 16u, red_rgba, bg_rgba, 700u | (flags << 16u),
   };
+  const uint64_t payload_hash = nv::host::xxh64(
+      std::span<const uint8_t>(reinterpret_cast<const uint8_t *>(words.data() + 3u), 5u * sizeof(uint32_t)),
+      NV_TABLE_TEXT_INPUT_SPANS_RESOURCE_KIND);
+  words[1u] = static_cast<uint32_t>(payload_hash & 0xFFFFFFFFu);
+  words[2u] = static_cast<uint32_t>(payload_hash >> 32u);
   NSData *payload = [NSData dataWithBytes:words.data() length:words.size() * sizeof(uint32_t)];
   NvAppleResourceProvider provider = ^NSData *_Nullable(uint32_t res_id, uint64_t kind) {
     if (res_id == 7u && kind == NV_TABLE_TEXT_INPUT_SPANS_RESOURCE_KIND) return payload;

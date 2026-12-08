@@ -5,6 +5,8 @@
 #include "nv/text_input/nv_text_input_spans_policy.generated.h"
 #include "nv/text_input/nv_text_input_tables.generated.h"
 
+#include <nv/host/xxh64.hpp>
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -19,11 +21,11 @@
 namespace nv::text_input {
 
 /// Number of little-endian `uint32_t` header words (`[count, hash_lo, hash_hi]`).
-inline constexpr size_t kSpansHeaderWords = 3u;
+inline constexpr size_t kSpansHeaderWords = NV_TEXT_INPUT_SPANS_HEADER_WORDS;
 /// Number of little-endian `uint32_t` words per span entry.
-inline constexpr size_t kSpanEntryWords = 5u;
+inline constexpr size_t kSpanEntryWords = NV_TEXT_INPUT_SPAN_ENTRY_WORDS;
 /// Maximum explicit CSS font weight (`0` = inherit, `1..=1000` = explicit weight).
-inline constexpr uint16_t kMaxSpanFontWeight = 1000u;
+inline constexpr uint16_t kMaxSpanFontWeight = static_cast<uint16_t>(NV_MAX_TEXT_INPUT_SPAN_FONT_WEIGHT);
 
 /// Bitmask of all known `NV_TEXT_INPUT_SPAN_FLAG_*` bits.
 inline constexpr uint16_t kKnownSpanFlagsMask =
@@ -105,8 +107,14 @@ struct DecodedTextInputSpans {
     return std::nullopt;
   }
 
+  const uint64_t stored_hash =
+      static_cast<uint64_t>(read_u32(1u)) | (static_cast<uint64_t>(read_u32(2u)) << 32u);
+  const uint64_t expected_hash =
+      host::xxh64(bytes.subspan(kSpansHeaderWords * sizeof(uint32_t)), NV_TABLE_TEXT_INPUT_SPANS_RESOURCE_KIND);
+  if (stored_hash != expected_hash) return std::nullopt;
+
   DecodedTextInputSpans out;
-  out.content_hash = static_cast<uint64_t>(read_u32(1u)) | (static_cast<uint64_t>(read_u32(2u)) << 32u);
+  out.content_hash = stored_hash;
   out.spans.reserve(count);
 
   uint32_t prev_end = 0u;
@@ -157,22 +165,49 @@ struct DecodedTextInputSpans {
   return std::pair<uint32_t, uint32_t>{static_cast<uint32_t>(start), static_cast<uint32_t>(end)};
 }
 
+/// Returns `true` when `raw` normalized for `\r\n` and lone `\r` -> `\n` equals `lf_normalized`
+/// (zero allocations; used by CRLF-normalizing controls such as `QPlainTextEdit` and `RICHEDIT50W`).
+[[nodiscard]] constexpr bool equals_crlf_normalized(std::string_view raw,
+                                                    std::string_view lf_normalized) noexcept {
+  size_t i = 0u;
+  size_t j = 0u;
+  const size_t n = raw.size();
+  const size_t m = lf_normalized.size();
+  while (i < n && j < m) {
+    char c = raw[i++];
+    if (c == '\r') {
+      if (i < n && raw[i] == '\n') ++i;
+      c = '\n';
+    }
+    if (c != lf_normalized[j++]) return false;
+  }
+  return i == n && j == m;
+}
+
 /// Monotonic O(N) cursor mapping sorted UTF-8 byte offsets into both Unicode scalar indices
 /// (`char_pos`, for GTK `GtkTextBuffer`) and UTF-16 code-unit offsets (`utf16_pos`, for Qt/Win32).
 /// Matches WHATWG / `nv::host::utf8_to_utf16_lossy` maximal-subpart decoding on ill-formed UTF-8.
+/// When `crlf_normalized` is `true`, each `\r\n` sequence advances 2 UTF-8 bytes while emitting
+/// 1 character / 1 UTF-16 code unit (matching `QPlainTextEdit` and `RICHEDIT50W`).
 struct Utf8OffsetCursor {
   std::string_view text;
+  bool crlf_normalized = false;
   size_t byte_pos = 0u;
   size_t char_pos = 0u;
   size_t utf16_pos = 0u;
 
-  explicit constexpr Utf8OffsetCursor(std::string_view s) noexcept : text(s) {}
+  explicit constexpr Utf8OffsetCursor(std::string_view s, bool crlf = false) noexcept
+      : text(s), crlf_normalized(crlf) {}
 
   constexpr void advance_to_byte(size_t target_byte) noexcept {
     const size_t limit = std::min(target_byte, text.size());
     while (byte_pos < limit) {
       const auto lead = static_cast<unsigned char>(text[byte_pos]);
       if (lead < 0x80u) {
+        if (crlf_normalized && lead == '\r' && byte_pos + 1u < text.size() && text[byte_pos + 1u] == '\n') {
+          ++byte_pos;
+          continue;
+        }
         ++byte_pos;
         ++char_pos;
         ++utf16_pos;
@@ -232,18 +267,19 @@ struct Utf16SpanRange {
 };
 
 /// Maps canonical `spans` onto clamped UTF-16 code-unit ranges of `text` in a single O(N + S) pass,
-/// skipping unstyled or empty-after-clamping spans.
+/// skipping unstyled or empty-after-clamping spans. Set `crlf_normalized = true` when mapping
+/// raw CRLF-bearing app text onto `\n`/`\r`-normalized native controls (`QPlainTextEdit`, `RICHEDIT50W`).
 [[nodiscard]] inline std::vector<Utf16SpanRange> map_spans_to_utf16(
-    std::string_view text, std::span<const TextInputSpan> spans) {
+    std::string_view text, std::span<const TextInputSpan> spans, bool crlf_normalized = false) {
   std::vector<Utf16SpanRange> out;
   if (text.empty() || spans.empty()) return out;
   out.reserve(spans.size());
-  Utf8OffsetCursor cur(text);
+  Utf8OffsetCursor cur(text, crlf_normalized);
   for (const TextInputSpan& span : spans) {
     if (!span.has_style()) continue;
     const auto clamped = clamp_span_to_utf8(text, span.start_byte, span.end_byte);
     if (!clamped) continue;
-    if (clamped->first < cur.byte_pos) cur = Utf8OffsetCursor(text);
+    if (clamped->first < cur.byte_pos) cur = Utf8OffsetCursor(text, crlf_normalized);
     cur.advance_to_byte(clamped->first);
     const size_t s16 = cur.utf16_pos;
     cur.advance_to_byte(clamped->second);

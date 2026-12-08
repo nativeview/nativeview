@@ -6,6 +6,7 @@
 #include "nv_host_modules.generated.h"
 #include "helpers.hpp"
 
+#include <nv/text_input/qt/spans.hpp>
 #include <nv/text_input/spans.hpp>
 #include <nv/text_input/state.hpp>
 
@@ -184,6 +185,91 @@ void test_qt_widgets_single_line_pixels_and_password_suppression() {
   widget.hide();
 }
 
+void test_qt_widgets_crlf_and_overflowing_line_edit() {
+  constexpr uint32_t kNotes = 2u, kLine = 3u, kSpansNotes = 602u, kSpansLine = 603u;
+  // CRLF line endings: "Alpha\r\nBeta" -> "Alpha"=[0,5), "\r\n"=[5,7), "Beta"=[7,11).
+  // QPlainTextEdit normalizes `\r\n` to `\n`, so block 1 ("Beta") must highlight [0, 4) with ZERO drift.
+  const std::string kCrlf = "Alpha\r\nBeta";
+  const ti::TextInputSpan crlf_spans[2] = {
+      ti::TextInputSpan{.start_byte = 0u, .end_byte = 5u, .color_rgba = h::rgba(220u, 30u, 40u, 255u)},
+      ti::TextInputSpan{.start_byte = 7u, .end_byte = 11u, .color_rgba = h::rgba(30u, 140u, 240u, 255u)},
+  };
+
+  // Overflowing single-line input: cursor moves to end, then back 6 chars; painted spans stay aligned.
+  const std::string kLong = "0123456789_ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz_TAIL";
+  const ti::TextInputSpan tail_span[1] = {
+      ti::TextInputSpan{
+          .start_byte = static_cast<uint32_t>(kLong.size() - 4u),
+          .end_byte = static_cast<uint32_t>(kLong.size()),
+          .background_rgba = h::rgba(255u, 240u, 0u, 255u),
+      },
+  };
+
+  ScriptedApp app;
+  h::Nv02Writer& w = app.w;
+  w.create(1u);
+  w.create(kNotes);
+  size_node(w, kNotes, 300.0f, 90.0f);
+  w.define_resource(kSpansNotes, ti::kTextInputSpansKind, ti::encode_text_input_spans(crlf_spans));
+  w.set_bool(kNotes, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_MULTILINE, true);
+  (void)w.set_str(kNotes, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_VALUE, kCrlf);
+  w.set(kNotes, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_SPANS, kSpansNotes);
+
+  w.create(kLine);
+  size_node(w, kLine, 120.0f, 34.0f);
+  w.set(kLine, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(255, 255, 255));
+  w.define_resource(kSpansLine, ti::kTextInputSpansKind, ti::encode_text_input_spans(tail_span));
+  (void)w.set_str(kLine, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_VALUE, kLong);
+  w.set(kLine, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_SPANS, kSpansLine);
+
+  const uint32_t kids[] = {kNotes, kLine};
+  w.set_children(1u, kids);
+
+  NvQtWidget widget(QtHostConfig{.width = 340.0f, .height = 160.0f});
+  QtHost& host = widget.host();
+  nv::host_modules::register_component_plugins(host);
+  NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  widget.show();
+  spin();
+
+  auto* notes = dynamic_cast<QPlainTextEdit*>(widget.nativeWidgetForNodeId(kNotes));
+  NV_CHECK(notes != nullptr);
+  const QList<QTextLayout::FormatRange> f0 = notes->document()->findBlockByNumber(0).layout()->formats();
+  const QList<QTextLayout::FormatRange> f1 = notes->document()->findBlockByNumber(1).layout()->formats();
+  NV_CHECK(f0.size() == 1 && f0[0].start == 0 && f0[0].length == 5);
+  NV_CHECK(f1.size() == 1 && f1[0].start == 0 && f1[0].length == 4);
+  NV_CHECK(f1[0].format.foreground().color() == QColor(30, 140, 240, 255));
+
+  auto* line = dynamic_cast<QLineEdit*>(widget.nativeWidgetForNodeId(kLine));
+  NV_CHECK(line != nullptr);
+  line->setFocus();
+  line->setCursorPosition(static_cast<int>(kLong.size()));
+  spin();
+  const auto is_yellow = [](const QColor& c) { return c.red() > 220 && c.green() > 200 && c.blue() < 60; };
+  NV_CHECK(has_pixel_matching(line->grab().toImage(), is_yellow));
+  // Stepping cursor slightly left inside the scrolled viewport keeps the highlighted tail visible.
+  line->setCursorPosition(static_cast<int>(kLong.size() - 6u));
+  spin();
+  NV_CHECK(has_pixel_matching(line->grab().toImage(), is_yellow));
+  // Jumping cursor back to index 0 scrolls the viewport back to the start (tail scrolls offscreen).
+  line->setCursorPosition(0);
+  spin();
+  NV_CHECK(!has_pixel_matching(line->grab().toImage(), is_yellow));
+  widget.hide();
+
+  // Regression (#11): repeated `sync_qt_spans` calls with all-empty clamped spans must NOT loop dirty.
+  const ti::TextInputSpan oob_span[1] = {
+      ti::TextInputSpan{.start_byte = 50u, .end_byte = 60u, .color_rgba = h::rgba(255u, 0u, 0u, 255u)},
+  };
+  const auto decoded_oob = ti::decode_text_input_spans(ti::encode_text_input_spans(oob_span));
+  NV_CHECK(decoded_oob.has_value());
+  nv::text_input_qt::AppliedQtSpans qt_state;
+  const QFont font;
+  NV_CHECK(!nv::text_input_qt::sync_qt_spans(false, 900u, &*decoded_oob, "hi", font, qt_state));
+  NV_CHECK(qt_state.synced && !qt_state.active && qt_state.formats.isEmpty());
+  NV_CHECK(!nv::text_input_qt::sync_qt_spans(false, 900u, &*decoded_oob, "hi", font, qt_state));
+}
+
 #endif  // NV_MOD_TEXT_INPUT
 
 }  // namespace
@@ -192,5 +278,6 @@ void nv_test_qt_text_input_spans() {
 #if NV_MOD_TEXT_INPUT
   test_qt_widgets_multiline_highlighter_emoji_and_undo_clean();
   test_qt_widgets_single_line_pixels_and_password_suppression();
+  test_qt_widgets_crlf_and_overflowing_line_edit();
 #endif
 }
