@@ -63,6 +63,7 @@ public final class NvColorPickerAndroidComponent implements NvAndroidNativeViewC
     @Override public boolean ownsVisualStyle() { return true; }
     @Override public boolean ownsVisualStyle(int subtag) { return subtag == SUBTAG_BUTTON; }
     @Override public boolean ownsClickListener(int subtag) { return subtag == SUBTAG_BUTTON; }
+    @Override public boolean ownsNativePointer(View view, int subtag) { return subtag == SUBTAG_BUTTON && view != null && view.isEnabled(); }
     @Override public boolean hasLeafMeasurer() { return true; }
 
     @Override
@@ -287,7 +288,8 @@ public final class NvColorPickerAndroidComponent implements NvAndroidNativeViewC
                 3f * density,
                 true,
                 showHex,
-                isRtl);
+                isRtl,
+                density);
         if (btn.getBackground() != st.swatchDrawable) btn.setBackground(st.swatchDrawable);
 
         final String hex = ColorPickerModel.formatPickerHex(st.valueRgba, st.supportsAlpha);

@@ -2,6 +2,8 @@ package io.github.nativeview.android;
 
 import android.content.Context;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewParent;
 
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Key64;
@@ -154,5 +156,48 @@ final class NvComponentSync {
                 backend.setLeafMeasurer(comp.tableKey(), null);
             }
         }
+    }
+
+    /**
+     * Returns {@code true} when the deepest visible {@link View} at {@code (x, y)} (checking
+     * hoisted overlays in {@code overlayRoot} before {@code contentRoot}) belongs to a realized
+     * native component whose {@link NvAndroidNativeViewComponent#ownsNativePointer} returns
+     * {@code true}.
+     */
+    static boolean ownsNativePointerAt(
+            NvSceneRenderer r, ViewGroup overlayRoot, ViewGroup contentRoot, float x, float y) {
+        if (r == null) return false;
+        View hit = findDeepestChildAt(overlayRoot, x, y);
+        if (hit == null) hit = findDeepestChildAt(contentRoot, x, y);
+        for (View v = hit; v != null && v != overlayRoot && v != contentRoot; ) {
+            final NvViewNode n = r.nodeOfView(v);
+            if (n != null) {
+                return n.component instanceof NvAndroidNativeViewComponent
+                        && ((NvAndroidNativeViewComponent) n.component)
+                                .ownsNativePointer(n.view, n.componentSubtag);
+            }
+            final ViewParent p = v.getParent();
+            v = p instanceof View ? (View) p : null;
+        }
+        return false;
+    }
+
+    private static View findDeepestChildAt(ViewGroup vg, float x, float y) {
+        if (vg == null || vg.getVisibility() != View.VISIBLE) return null;
+        final float sx = x + vg.getScrollX();
+        final float sy = y + vg.getScrollY();
+        for (int i = vg.getChildCount() - 1; i >= 0; i--) {
+            final View child = vg.getChildAt(i);
+            if (child.getVisibility() != View.VISIBLE) continue;
+            final float cx = sx - child.getLeft() - child.getTranslationX();
+            final float cy = sy - child.getTop() - child.getTranslationY();
+            if (cx < 0f || cy < 0f || cx >= child.getWidth() || cy >= child.getHeight()) continue;
+            if (child instanceof ViewGroup) {
+                final View nested = findDeepestChildAt((ViewGroup) child, cx, cy);
+                if (nested != null) return nested;
+            }
+            return child;
+        }
+        return null;
     }
 }

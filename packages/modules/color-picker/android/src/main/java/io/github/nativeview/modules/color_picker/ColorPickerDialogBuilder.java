@@ -2,8 +2,10 @@ package io.github.nativeview.modules.color_picker;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Context;
 import android.graphics.Typeface;
 import android.util.TypedValue;
+import android.view.ContextThemeWrapper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -38,8 +40,11 @@ final class ColorPickerDialogBuilder {
             boolean rtl,
             float density,
             Listener listener) {
+        final int themeRes = dark
+                ? android.R.style.Theme_DeviceDefault_Dialog_Alert
+                : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert;
+        final Context themed = new ContextThemeWrapper(activity, themeRes);
         final int pad = Math.max(8, Math.round(16f * density));
-        final int surfaceArgb = Rgba.toArgb(ColorPickerModel.surfaceRgba(dark));
         final int textArgb = Rgba.toArgb(ColorPickerModel.textRgba(dark));
         final int borderArgb = Rgba.toArgb(ColorPickerModel.borderRgba(dark));
         final int checkerLightArgb = Rgba.toArgb(ColorPickerModel.checkerLightRgba(dark));
@@ -47,23 +52,22 @@ final class ColorPickerDialogBuilder {
         final int layoutDir = rtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR;
         final int[] current = {ColorPickerModel.normalizeAlpha(initialRgba, supportsAlpha)};
 
-        final LinearLayout root = new LinearLayout(activity);
+        final LinearLayout root = new LinearLayout(themed);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setLayoutDirection(layoutDir);
-        root.setBackgroundColor(surfaceArgb);
-        root.setPaddingRelative(pad, pad, pad, pad);
+        root.setPaddingRelative(pad, pad, pad, Math.max(4, Math.round(8f * density)));
 
-        final LinearLayout previewRow = new LinearLayout(activity);
+        final LinearLayout previewRow = new LinearLayout(themed);
         previewRow.setOrientation(LinearLayout.HORIZONTAL);
         previewRow.setLayoutDirection(layoutDir);
         previewRow.setGravity(Gravity.CENTER_VERTICAL);
-        final View previewView = new View(activity);
+        final View previewView = new View(themed);
         final ColorSwatchDrawable previewDrawable = new ColorSwatchDrawable();
         previewView.setBackground(previewDrawable);
         previewRow.addView(previewView, new LinearLayout.LayoutParams(
                 Math.round(52f * density), Math.round(36f * density)));
 
-        final TextView hexText = new TextView(activity);
+        final TextView hexText = new TextView(themed);
         hexText.setTypeface(Typeface.MONOSPACE);
         hexText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
         hexText.setTextColor(textArgb);
@@ -83,21 +87,22 @@ final class ColorPickerDialogBuilder {
             hexText.setText(ColorPickerModel.formatPickerHex(c, supportsAlpha));
         };
 
-        final LinearLayout swatchGrid = new LinearLayout(activity);
+        final LinearLayout swatchGrid = new LinearLayout(themed);
         swatchGrid.setOrientation(LinearLayout.VERTICAL);
         swatchGrid.setLayoutDirection(layoutDir);
-        swatchGrid.setPadding(0, Math.round(12f * density), 0, Math.round(12f * density));
+        swatchGrid.setPadding(0, Math.round(12f * density), 0, Math.round(8f * density));
         final int cols = 6;
-        final int swatchSz = Math.round(30f * density);
-        final int swatchGap = Math.round(6f * density);
+        final int swatchSz = Math.round(34f * density);
+        final int swatchGap = Math.round(8f * density);
         final int total = ColorPickerModel.PRESET_SWATCHES.length;
         for (int rowStart = 0; rowStart < total; rowStart += cols) {
-            final LinearLayout swatchRow = new LinearLayout(activity);
+            final LinearLayout swatchRow = new LinearLayout(themed);
             swatchRow.setOrientation(LinearLayout.HORIZONTAL);
             swatchRow.setLayoutDirection(layoutDir);
-            for (int c = rowStart; c < Math.min(rowStart + cols, total); c++) {
+            final int rowEnd = Math.min(rowStart + cols, total);
+            for (int c = rowStart; c < rowEnd; c++) {
                 final int preset = ColorPickerModel.PRESET_SWATCHES[c];
-                final Button sw = new Button(activity);
+                final Button sw = new Button(themed);
                 sw.setMinWidth(0);
                 sw.setMinimumWidth(0);
                 sw.setMinHeight(0);
@@ -109,7 +114,7 @@ final class ColorPickerDialogBuilder {
                 final ColorSwatchDrawable sd = new ColorSwatchDrawable();
                 sd.configure(
                         0, borderArgb, preset, checkerLightArgb, checkerDarkArgb,
-                        1f * density, 4f * density, ColorPickerModel.checkerSizeDp() * density, 0f, false);
+                        1f * density, 6f * density, ColorPickerModel.checkerSizeDp() * density, 0f, false);
                 sw.setBackground(sd);
                 sw.setOnClickListener(v -> {
                     final int a = supportsAlpha ? Rgba.a(current[0]) : 255;
@@ -136,8 +141,8 @@ final class ColorPickerDialogBuilder {
                     refreshPreview.run();
                     listener.onChange(current[0]);
                 });
-                final LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(swatchSz, swatchSz);
-                slp.setMarginEnd(swatchGap);
+                final LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, swatchSz, 1f);
+                if (c + 1 < rowEnd) slp.setMarginEnd(swatchGap);
                 slp.bottomMargin = swatchGap;
                 swatchRow.addView(sw, slp);
             }
@@ -149,19 +154,21 @@ final class ColorPickerDialogBuilder {
         final int[] initVals = supportsAlpha
                 ? new int[] {Rgba.r(current[0]), Rgba.g(current[0]), Rgba.b(current[0]), Rgba.a(current[0])}
                 : new int[] {Rgba.r(current[0]), Rgba.g(current[0]), Rgba.b(current[0])};
+        final int rowPadY = Math.round(4f * density);
         for (int ch = 0; ch < names.length; ch++) {
             final int channelIdx = ch;
-            final LinearLayout chRow = new LinearLayout(activity);
+            final LinearLayout chRow = new LinearLayout(themed);
             chRow.setOrientation(LinearLayout.HORIZONTAL);
             chRow.setLayoutDirection(layoutDir);
             chRow.setGravity(Gravity.CENTER_VERTICAL);
-            final TextView lbl = new TextView(activity);
+            chRow.setPadding(0, rowPadY, 0, rowPadY);
+            final TextView lbl = new TextView(themed);
             lbl.setText(names[ch]);
             lbl.setTextColor(textArgb);
             lbl.setMinWidth(Math.round(22f * density));
             chRow.addView(lbl);
 
-            final SeekBar sb = new SeekBar(activity);
+            final SeekBar sb = new SeekBar(themed);
             sb.setMax(255);
             sb.setProgress(initVals[ch]);
             sb.setTag("nv_channel_" + names[ch]);
@@ -169,7 +176,7 @@ final class ColorPickerDialogBuilder {
             bars[ch] = sb;
             chRow.addView(sb, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-            final TextView val = new TextView(activity);
+            final TextView val = new TextView(themed);
             val.setText(String.valueOf(initVals[ch]));
             val.setTextColor(textArgb);
             val.setMinWidth(Math.round(32f * density));
@@ -202,14 +209,10 @@ final class ColorPickerDialogBuilder {
 
         refreshPreview.run();
 
-        final ScrollView scroll = new ScrollView(activity);
+        final ScrollView scroll = new ScrollView(themed);
         scroll.setLayoutDirection(layoutDir);
-        scroll.setBackgroundColor(surfaceArgb);
         scroll.addView(root);
-        final int themeRes = dark
-                ? android.R.style.Theme_DeviceDefault_Dialog_Alert
-                : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert;
-        final AlertDialog dialog = new AlertDialog.Builder(activity, themeRes)
+        final AlertDialog dialog = new AlertDialog.Builder(themed)
                 .setTitle(title == null || title.isEmpty() ? "Color" : title)
                 .setView(scroll)
                 .setNegativeButton(android.R.string.cancel, (dInterface, which) -> {})

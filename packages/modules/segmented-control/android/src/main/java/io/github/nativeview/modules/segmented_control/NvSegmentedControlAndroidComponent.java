@@ -70,6 +70,7 @@ public final class NvSegmentedControlAndroidComponent implements NvAndroidNative
     @Override public boolean ownsVisualStyle() { return true; }
     @Override public boolean ownsVisualStyle(int subtag) { return subtag == SUBTAG_CONTROL; }
     @Override public boolean ownsClickListener(int subtag) { return subtag == SUBTAG_CONTROL; }
+    @Override public boolean ownsNativePointer(View view, int subtag) { return subtag == SUBTAG_CONTROL && view != null && view.isEnabled(); }
     @Override public boolean hasLeafMeasurer() { return true; }
 
     @Override
@@ -197,9 +198,7 @@ public final class NvSegmentedControlAndroidComponent implements NvAndroidNative
 
     @Override
     public void clear() {
-        for (NodeState state : states.values()) {
-            state.detach();
-        }
+        for (NodeState state : states.values()) state.detach();
         states.clear();
     }
 

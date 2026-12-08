@@ -1104,6 +1104,157 @@ class NvAndroidViewSurfaceTest {
         surface.destroy()
     }
 
+    @Test
+    fun nativePointerOwningComponentYieldsRawTouchWhilePreservingTopLayerOverlays() {
+        val activity = Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
+        val backend = FakeSurfaceBackend().apply { rawPointerEnabled = true }
+        val compKey = Key64.of("nv.test.native_pointer_ctrl")
+        var nativeClicks = 0
+        var modalClicks = 0
+        val comp = object : NvAndroidNativeViewComponent {
+            override fun tableKey(): Key64 = compKey
+            override fun clear() = Unit
+            override fun ownsClickListener(subtag: Int): Boolean = subtag == 0
+            override fun ownsNativePointer(view: android.view.View, subtag: Int): Boolean =
+                subtag == 0 && view.isEnabled
+            override fun mount(
+                ctx: android.content.Context, nodeId: Int, subtag: Int,
+                scene: io.github.nativeview.host.SceneReader, table: io.github.nativeview.host.TableReader,
+                host: FrameHost, density: Float,
+            ): android.view.View {
+                val row = android.widget.LinearLayout(ctx)
+                val btn = android.widget.Button(ctx).apply {
+                    isFocusableInTouchMode = false
+                    setOnClickListener {
+                        if (scene.nodeId(6) == nodeId) modalClicks++ else nativeClicks++
+                    }
+                }
+                row.addView(btn, android.widget.LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                ))
+                return row
+            }
+            override fun sync(
+                view: android.view.View, nodeId: Int,
+                scene: io.github.nativeview.host.SceneReader, table: io.github.nativeview.host.TableReader,
+                host: FrameHost, density: Float, full: Boolean,
+            ) = Unit
+            override fun unmount(view: android.view.View, nodeId: Int) = Unit
+        }
+        val tagField = io.github.nativeview.host.FieldSpec(
+            0, 0, 32, io.github.nativeview.host.FieldKind.U32,
+            io.github.nativeview.host.OptEncoding.REQUIRED,
+            io.github.nativeview.host.FieldSpec.NO_WORD,
+            io.github.nativeview.host.FieldSpec.NO_WORD, false,
+        )
+        fun buildScene(frameId: Long, overlayFlags: Int, topmostModal: Int, modalCtrl: Boolean): TestScene {
+            val s = TestScene(capacity = 10, frameId = frameId)
+                .node(1, 0, 0f, 0f, 300f, 400f)
+                .node(2, 1, 0f, 0f, 300f, 200f)
+                .node(3, 2, 20f, 220f, 120f, 40f)
+                .node(4, 1, 180f, 20f, 100f, 60f)
+                .node(5, 2, 0f, 500f, 300f, 100f)
+            val scroll = s.table(NvTables.Scroll.KEY, NvTables.Scroll.WORDS)
+            s.set(scroll, 2, NvTables.Scroll.AXES, NvTables.Values.ScrollAxes.VERTICAL)
+            s.scroll(2, 0f, 200f)
+            val ct = s.table(compKey, 1)
+            s.set(ct, 3, tagField, 1).primary(3, 1)
+            if (modalCtrl) {
+                s.node(6, 4, 190f, 30f, 80f, 40f)
+                s.set(ct, 6, tagField, 1).primary(6, 1)
+            }
+            if (overlayFlags != 0) {
+                s.overlay(4, 180f, 20f, 100f, 60f, overlayFlags, 1)
+                    .facts(closeTarget = if (topmostModal != 0) 4 else 0, topmostModal = topmostModal)
+            }
+            return s
+        }
+
+        val surface = NvAndroidViewSurface(activity, 15, backend)
+        surface.registerComponent(comp)
+        activity.setContentView(surface)
+
+        // 1. Scrolled native pointer owner yields raw touch (zero POINTER_DOWN/MOVE/UP) and receives native click.
+        backend.nextScene = buildScene(1L, 0, 0, false)
+        assertTrue(surface.render())
+        surface.measure(MeasureSpec.makeMeasureSpec(300, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(400, MeasureSpec.EXACTLY))
+        surface.layout(0, 0, 300, 400)
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        val ctrlView = surface.findNativeViewForNodeId(backend.nextScene!!.id(3))!!
+
+        backend.sentRings.clear()
+        val d1 = MotionEvent.obtain(10L, 10L, MotionEvent.ACTION_DOWN, 60f, 35f, 0)
+        val m1 = MotionEvent.obtain(10L, 15L, MotionEvent.ACTION_MOVE, 61f, 35f, 0)
+        val u1 = MotionEvent.obtain(10L, 20L, MotionEvent.ACTION_UP, 61f, 35f, 0)
+        surface.dispatchTouchEvent(d1); surface.dispatchTouchEvent(m1); surface.dispatchTouchEvent(u1)
+        d1.recycle(); m1.recycle(); u1.recycle()
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals("enabled ownsNativePointer control must suppress raw pointer forwarding", 0, backend.sentRings.size)
+        assertEquals("native child OnClickListener must still fire", 1, nativeClicks)
+
+        // 2. Disabled native control returns ownsNativePointer=false -> raw pointer forwarding resumes.
+        ctrlView.isEnabled = false
+        (ctrlView as android.view.ViewGroup).getChildAt(0).isEnabled = false
+        backend.sentRings.clear()
+        val d2 = MotionEvent.obtain(30L, 30L, MotionEvent.ACTION_DOWN, 60f, 35f, 0)
+        val u2 = MotionEvent.obtain(30L, 40L, MotionEvent.ACTION_UP, 60f, 35f, 0)
+        surface.dispatchTouchEvent(d2); surface.dispatchTouchEvent(u2)
+        d2.recycle(); u2.recycle()
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(2, backend.sentRings.size)
+        assertEquals(NvAbi.INTERACTION_EVENT_POINTER_DOWN, backend.sentRings[0].event(0))
+        assertEquals(1, nativeClicks)
+        ctrlView.isEnabled = true
+        ctrlView.getChildAt(0).isEnabled = true
+
+        // 3. Non-modal light-dismiss popover open: tapping native control outside still closes popover without firing POINTER_DOWN.
+        backend.nextScene = buildScene(2L, NvRuntimeAbi.OVERLAY_FLAG_LIGHT_DISMISS, 0, false)
+        assertTrue(surface.render())
+        surface.measure(MeasureSpec.makeMeasureSpec(300, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(400, MeasureSpec.EXACTLY))
+        surface.layout(0, 0, 300, 400)
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        backend.sentRings.clear()
+        val d3 = MotionEvent.obtain(50L, 50L, MotionEvent.ACTION_DOWN, 60f, 35f, 0)
+        val u3 = MotionEvent.obtain(50L, 60L, MotionEvent.ACTION_UP, 60f, 35f, 0)
+        surface.dispatchTouchEvent(d3); surface.dispatchTouchEvent(u3)
+        d3.recycle(); u3.recycle()
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(1, backend.sentRings.size)
+        assertEquals("close", backend.sentRings[0].customName(0))
+        assertEquals(2, nativeClicks)
+
+        // 4. Modal overlay open: tapping background native control is blocked by modal barrier (no native click),
+        //    while tapping a native control INSIDE the modal still yields raw pointer and triggers its click.
+        val modalScene = buildScene(3L, NvRuntimeAbi.OVERLAY_FLAG_MODAL, 4, true)
+        backend.nextScene = modalScene
+        assertTrue(surface.render())
+        surface.measure(MeasureSpec.makeMeasureSpec(300, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(400, MeasureSpec.EXACTLY))
+        surface.layout(0, 0, 300, 400)
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        backend.sentRings.clear()
+        backend.rawOutcomeHandler = { NvRuntimeAbi.POINTER_OUTCOME_MODAL_BARRIER }
+        val d4 = MotionEvent.obtain(70L, 70L, MotionEvent.ACTION_DOWN, 60f, 35f, 0)
+        val u4 = MotionEvent.obtain(70L, 80L, MotionEvent.ACTION_UP, 60f, 35f, 0)
+        surface.dispatchTouchEvent(d4); surface.dispatchTouchEvent(u4)
+        d4.recycle(); u4.recycle()
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertTrue("modal barrier must forward raw touch instead of yielding to background native control", backend.sentRings.isNotEmpty())
+        assertEquals("background native control must not click through modal", 2, nativeClicks)
+
+        backend.sentRings.clear()
+        backend.rawOutcomeHandler = { 0 }
+        val d5 = MotionEvent.obtain(90L, 90L, MotionEvent.ACTION_DOWN, 220f, 50f, 0)
+        val u5 = MotionEvent.obtain(90L, 100L, MotionEvent.ACTION_UP, 220f, 50f, 0)
+        surface.dispatchTouchEvent(d5); surface.dispatchTouchEvent(u5)
+        d5.recycle(); u5.recycle()
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals("native control inside open modal must suppress raw pointer forwarding", 0, backend.sentRings.size)
+        assertEquals("native control inside open modal must still receive click", 1, modalClicks)
+        surface.destroy()
+    }
+
     private fun findTextView(root: android.view.View, label: String): TextView? {
         if (root is TextView && root.text.toString() == label) return root
         if (root is android.view.ViewGroup) {

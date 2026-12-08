@@ -62,40 +62,18 @@ final class NvOverlayLayer {
         ensureMounted();
     }
 
-    FrameLayout contentRoot() {
-        ensureMounted();
-        return contentRoot;
-    }
-
-    FrameLayout overlayRoot() {
-        ensureMounted();
-        return overlayRoot;
-    }
-
+    FrameLayout contentRoot() { ensureMounted(); return contentRoot; }
+    FrameLayout overlayRoot() { ensureMounted(); return overlayRoot; }
     /** The {@code close_target} fact: non-zero iff a forwarded {@code Escape} / {@code GoBack} closes it. */
-    int closeTarget() {
-        return closeTarget;
-    }
-
+    int closeTarget() { return closeTarget; }
     /** Whether the runtime's {@code back_handler} fact is non-zero (KeyDown default action / listener). */
-    boolean hasBackHandler() {
-        return hasBackHandler;
-    }
-
+    boolean hasBackHandler() { return hasBackHandler; }
     /** Consumes whether the immediately preceding raw touch release already targeted a node in core. */
-    boolean consumeRawPointerRelease(View target) {
-        return overlayRoot.consumeRawPointerRelease(target);
-    }
-
+    boolean consumeRawPointerRelease(View target) { return overlayRoot.consumeRawPointerRelease(target); }
     /** Clears or queues per-target raw touch release suppression once `dispatchTouchEvent` unwinds. */
-    void finishRawTouchDispatch(boolean attachedToWindow) {
-        overlayRoot.finishRawTouchDispatch(attachedToWindow, root);
-    }
-
+    void finishRawTouchDispatch(boolean attachedToWindow) { overlayRoot.finishRawTouchDispatch(attachedToWindow, root); }
     /** Immediately clears any pending raw touch release suppression. */
-    void clearRawPointerRelease() {
-        overlayRoot.clearRawPointerRelease();
-    }
+    void clearRawPointerRelease() { overlayRoot.clearRawPointerRelease(); }
 
     int virtualFocusedNodeId() { return virtualFocusedNodeId; }
 
@@ -152,14 +130,12 @@ final class NvOverlayLayer {
     }
 
     /** Forwards a surface-level touch event to core before any child View sees it. */
-    int dispatchRawTouch(MotionEvent ev) {
-        return overlayRoot.dispatchRawTouch(ev, root);
+    int dispatchRawTouch(MotionEvent ev, NvSceneRenderer renderer) {
+        return overlayRoot.dispatchRawTouch(ev, root, contentRoot, renderer);
     }
 
     /** Forwards surface-level mouse/stylus hover events to core. */
-    void dispatchRawGenericMotion(MotionEvent ev) {
-        overlayRoot.dispatchRawGenericMotion(ev);
-    }
+    void dispatchRawGenericMotion(MotionEvent ev) { overlayRoot.dispatchRawGenericMotion(ev); }
 
     void ensureMounted() {
         final FrameLayout.LayoutParams match =
@@ -281,15 +257,8 @@ final class NvOverlayLayer {
         private FrameHost surface;
         private NvSceneRenderer renderer;
 
-        void bind(FrameHost surface, NvSceneRenderer renderer) {
-            this.surface = surface;
-            this.renderer = renderer;
-        }
-
-        void unbind() {
-            this.surface = null;
-            this.renderer = null;
-        }
+        void bind(FrameHost surface, NvSceneRenderer renderer) { this.surface = surface; this.renderer = renderer; }
+        void unbind() { this.surface = null; this.renderer = null; }
 
         @Override public int focusedNode() { return renderer.focusedNodeId(root.findFocus()); }
         @Override public boolean focusNode(int nodeId) { return renderer.focusNode(nodeId, surface); }
@@ -372,17 +341,11 @@ final class NvOverlayLayer {
         private boolean inRawTouchUp;
         private boolean rawClaimed;
         private boolean rawForwardedToChildren;
+        private boolean rawYielded;
         private int prevButtons;
 
-        PressLayer(Context context) {
-            super(context);
-        }
-
-        void bind(OverlaySlab overlays, FrameHost surface, float density) {
-            this.overlays = overlays;
-            this.surface = surface;
-            this.density = density;
-        }
+        PressLayer(Context context) { super(context); }
+        void bind(OverlaySlab overlays, FrameHost surface, float density) { this.overlays = overlays; this.surface = surface; this.density = density; }
 
         boolean consumeRawPointerRelease(View target) {
             if (inRawTouchUp && rawHandledRelease) {
@@ -432,6 +395,7 @@ final class NvOverlayLayer {
         void clearRawPointerRelease() {
             inRawTouchUp = false;
             rawHandledRelease = false;
+            rawYielded = false;
             clearPendingReleases();
         }
 
@@ -519,13 +483,38 @@ final class NvOverlayLayer {
             return dispOut[1];
         }
 
-        int dispatchRawTouch(MotionEvent ev, FrameLayout surfaceRoot) {
+        private boolean shouldYieldToNativePointer(MotionEvent ev, FrameHost s) {
+            final OverlaySlab ov = overlays;
+            if (ov == null || ov.count() == 0) return true;
+            final float x = ev.getX() / density;
+            final float y = ev.getY() / density;
+            closes.clear();
+            final long press = ov.pressOutcome(x, y, s.pressHit(x, y), closes);
+            final int kind = OverlaySlab.pressKind(press);
+            if (kind == OverlaySlab.PRESS_BLOCKED_BY_MODAL) return false;
+            if (kind == OverlaySlab.PRESS_LIGHT_DISMISS) {
+                if (OverlaySlab.pressBarrier(press)) return false;
+                if (isPrimaryPress(ev)) closes.dispatchClose(s, NvSceneRenderer.now());
+            }
+            return true;
+        }
+
+        int dispatchRawTouch(MotionEvent ev, FrameLayout surfaceRoot, ViewGroup contentRoot, NvSceneRenderer renderer) {
             final FrameHost s = surface;
             if (s == null || !s.handlesRawPointer()) return RAW_PASS;
             final int action = ev.getActionMasked();
+            final boolean terminal = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL;
             if (action == MotionEvent.ACTION_DOWN) {
-                rawClaimed = rawForwardedToChildren = false;
+                rawClaimed = rawForwardedToChildren = rawYielded = false;
                 rawHandledRelease = inRawTouchUp = false;
+                if (NvComponentSync.ownsNativePointerAt(renderer, this, contentRoot, ev.getX(), ev.getY())
+                        && shouldYieldToNativePointer(ev, s)) {
+                    rawYielded = true;
+                    return RAW_PASS;
+                }
+            } else if (rawYielded) {
+                if (terminal) rawYielded = false;
+                return RAW_PASS;
             }
             int outcome = 0;
             if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
@@ -557,7 +546,6 @@ final class NvOverlayLayer {
                     outcome |= forwardPointerSample(ev, i, NvAbi.INTERACTION_EVENT_POINTER_CANCEL, 0, 0);
                 }
             }
-            final boolean terminal = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL;
             if ((outcome & NvRuntimeAbi.POINTER_OUTCOME_MODAL_BARRIER) != 0) {
                 final boolean cancelChildren = !rawClaimed && rawForwardedToChildren;
                 rawClaimed = !terminal;

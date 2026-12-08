@@ -86,6 +86,11 @@ public final class NvSliderAndroidComponent implements NvAndroidNativeViewCompon
     }
 
     @Override
+    public boolean ownsNativePointer(View view, int subtag) {
+        return subtag != SUBTAG_CONTAINER && view != null && view.isEnabled();
+    }
+
+    @Override
     public boolean hasLeafMeasurer() {
         return true;
     }

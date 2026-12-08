@@ -120,9 +120,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     public boolean blurNode(int nodeId) {
         final NvViewNode n = nodes.get(nodeId);
         if (n == null) return false;
-        if (n.component instanceof NvAndroidNativeViewComponent) {
-            return ((NvAndroidNativeViewComponent) n.component).blur(n.view);
-        }
+        if (n.component instanceof NvAndroidNativeViewComponent) return ((NvAndroidNativeViewComponent) n.component).blur(n.view);
         n.view.clearFocus();
         return true;
     }
@@ -157,7 +155,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     /** The last frame's {@code close_target} scene fact: Back is consumed iff it is non-zero. */
     int closeTarget() { return overlayLayer.closeTarget(); }
     boolean hasBackHandler() { return overlayLayer.hasBackHandler(); }
-    int dispatchRawTouch(MotionEvent ev) { return overlayLayer.dispatchRawTouch(ev); }
+    int dispatchRawTouch(MotionEvent ev) { return overlayLayer.dispatchRawTouch(ev, this); }
     void finishRawTouchDispatch(boolean attachedToWindow) { overlayLayer.finishRawTouchDispatch(attachedToWindow); }
     void clearRawPointerRelease() { overlayLayer.clearRawPointerRelease(); }
     void dispatchRawGenericMotion(MotionEvent ev) { overlayLayer.dispatchRawGenericMotion(ev); }
@@ -376,6 +374,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     int pass() { return pass; }
     SceneSemantics.Tables tables() { return tables; }
     NvViewNode node(int nodeId) { return nodes.get(nodeId); }
+    NvViewNode nodeOfView(View view) { return byView.get(view); }
     boolean reconciling() { return reconciling; }
 
     /** Runs {@code change} as renderer-caused: the listener callbacks it fires are not user input. */

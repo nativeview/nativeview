@@ -274,8 +274,14 @@ public final class NvSegmentedControlAndroidComponentTest {
         assertEquals(NvAbi.INTERACTION_EVENT_BLUR, host.events.get(2).eventId);
         assertEquals(s.id(2), host.events.get(2).nodeId);
 
-        // Node 3 with visual child defers to FrameLayout.
-        assertTrue(r.viewOf(s.id(3)) instanceof FrameLayout);
+        // Node 3 with visual child defers to FrameLayout and does not own native pointer.
+        final View deferred = r.viewOf(s.id(3));
+        assertTrue(deferred instanceof FrameLayout);
+        assertTrue(comp.ownsNativePointer(row, NvSegmentedControlAndroidComponent.SUBTAG_CONTROL));
+        row.setEnabled(false);
+        assertFalse(comp.ownsNativePointer(row, NvSegmentedControlAndroidComponent.SUBTAG_CONTROL));
+        row.setEnabled(true);
+        assertFalse(comp.ownsNativePointer(deferred, NvSegmentedControlAndroidComponent.SUBTAG_CONTAINER));
 
         // Mounted measureLeaf uses decoded 3-segment count; Frame-0 unmounted uses 2-segment default; visual children defer.
         final LeafMeasure.Input in = new LeafMeasure.Input();

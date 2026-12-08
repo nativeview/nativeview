@@ -49,6 +49,13 @@ public interface NvAndroidNativeViewComponent extends NvAndroidComponent {
     /** Returns {@code true} when this component owns its view's click listener (prevents renderer {@code setOnClickListener} from overwriting it or throwing on {@code AdapterView}). */
     default boolean ownsClickListener(int subtag) { return false; }
 
+    /**
+     * Returns {@code true} when this component's native {@link View} directly handles primary
+     * pointer gestures for {@code subtag}, so {@link NvOverlayLayer} yields raw-pointer forwarding
+     * (preserving top-layer light-dismiss and modal barriers when overlays are open).
+     */
+    default boolean ownsNativePointer(View view, int subtag) { return false; }
+
     /** Called before {@link NvSceneRenderer} starts applying a frame (callbacks during reconciliation are not user input). */
     default void onReconcileStart() {}
 

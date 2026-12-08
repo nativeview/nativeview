@@ -222,10 +222,27 @@ public final class NvColorPickerAndroidComponentTest {
         assertEquals(NvColorPickerTables.ColorPicker.Event.COMMIT, host.events.get(1).eventId);
         assertEquals(ColorPickerModel.packRgba(0x25, 0x63, 0xEB, 0x40), host.events.get(1).colorWord);
 
-        // Node 4 with visual child defers to non-clickable FrameLayout.
+        // Node 4 with visual child defers to non-clickable FrameLayout and does not own native pointer.
         final View deferred = r.viewOf(s.id(4));
         assertTrue(deferred instanceof FrameLayout);
         assertFalse(deferred.isClickable());
+        final NvColorPickerAndroidComponent probeComp = new NvColorPickerAndroidComponent();
+        assertTrue(probeComp.ownsNativePointer(btnOpaque, NvColorPickerAndroidComponent.SUBTAG_BUTTON));
+        btnOpaque.setEnabled(false);
+        assertFalse(probeComp.ownsNativePointer(btnOpaque, NvColorPickerAndroidComponent.SUBTAG_BUTTON));
+        btnOpaque.setEnabled(true);
+        assertFalse(probeComp.ownsNativePointer(deferred, NvColorPickerAndroidComponent.SUBTAG_CONTAINER));
+
+        // Hidpi compactHexMode swatch scales with density (3x density -> 24dp = 72px swatch, not clamped to 32px).
+        final ColorSwatchDrawable hidpiSw = new ColorSwatchDrawable();
+        final int solidRed = ColorPickerModel.packRgba(0xDC, 0x26, 0x26, 0xFF);
+        hidpiSw.configure(
+                0xFFFFFFFF, 0xFF94A3B8, solidRed, 0xFFFFFFFF, 0xFFCBD5E1,
+                3f, 18f, 12f, 9f, true, true, false, 3f);
+        hidpiSw.setBounds(0, 0, 420, 96);
+        hidpiSw.draw(new Canvas(Bitmap.createBitmap(420, 96, Bitmap.Config.ARGB_8888)));
+        assertEquals(72f, hidpiSw.swatchBounds().width(), 0.01f);
+        assertEquals(72f, hidpiSw.swatchBounds().height(), 0.01f);
 
         // Extreme aspect-ratio translucent swatch bounds checkerboard tile count cleanly.
         final ColorSwatchDrawable wideSw = new ColorSwatchDrawable();

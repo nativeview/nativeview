@@ -36,6 +36,7 @@ final class ColorSwatchDrawable extends Drawable {
     private boolean showOuterFrame = true;
     private boolean compactHexMode;
     private boolean rtl;
+    private float density = 1f;
 
     ColorSwatchDrawable() {
         fillPaint.setStyle(Paint.Style.FILL);
@@ -56,7 +57,7 @@ final class ColorSwatchDrawable extends Drawable {
             float padPx,
             boolean showOuterFrame) {
         configure(surfaceArgb, borderArgb, swatchRgba, checkerLightArgb, checkerDarkArgb,
-                strokePx, radiusPx, checkerSizePx, padPx, showOuterFrame, false, false);
+                strokePx, radiusPx, checkerSizePx, padPx, showOuterFrame, false, false, 1f);
     }
 
     void configure(
@@ -71,7 +72,8 @@ final class ColorSwatchDrawable extends Drawable {
             float padPx,
             boolean showOuterFrame,
             boolean compactHexMode,
-            boolean rtl) {
+            boolean rtl,
+            float density) {
         this.surfaceArgb = surfaceArgb;
         this.borderArgb = borderArgb;
         this.swatchRgba = swatchRgba;
@@ -84,7 +86,12 @@ final class ColorSwatchDrawable extends Drawable {
         this.showOuterFrame = showOuterFrame;
         this.compactHexMode = compactHexMode;
         this.rtl = rtl;
+        this.density = Float.isFinite(density) && density > 0f ? density : 1f;
         invalidateSelf();
+    }
+
+    RectF swatchBounds() {
+        return swatchRect;
     }
 
     @Override
@@ -117,7 +124,7 @@ final class ColorSwatchDrawable extends Drawable {
         if (showOuterFrame && compactHexMode) {
             final float innerH = Math.max(0f, h - inset * 2f);
             final float maxSw = Math.max(0f, w - inset * 2f);
-            final float sw = Math.min(maxSw, Math.max(Math.min(innerH, 16f), Math.min(innerH, 32f)));
+            final float sw = Math.min(maxSw, Math.max(Math.min(innerH, 16f * density), Math.min(innerH, 32f * density)));
             final float sy = b.top + (h - sw) * 0.5f;
             final float sx = rtl ? (b.right - inset - sw) : (b.left + inset);
             swatchRect.set(sx, sy, sx + sw, sy + sw);
@@ -129,7 +136,7 @@ final class ColorSwatchDrawable extends Drawable {
         final float swR = radiusPx == 0f
                 ? 0f
                 : Math.min(
-                        Math.max(2f, r - (showOuterFrame ? 2f : 0f)),
+                        Math.max(2f * density, r - (showOuterFrame ? 2f * density : 0f)),
                         Math.min(swatchRect.width(), swatchRect.height()) * 0.5f);
 
         final int a = Rgba.a(swatchRgba);
