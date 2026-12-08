@@ -4,6 +4,29 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 3.54B+C — All-Platform Native `Scroll::paging` & `NV_SCROLL_EVENT_SNAP` Emission + 14 Adversarial Review Fixes (`packages/backends/*`, `packages/core/{host-java,host-dart}`)
+
+- **All-Platform Scroll Paging & Snap Event Emission**:
+  - Wired `Scroll::paging` (`NV_SCROLL_FLAG_PAGING`) and native `NV_SCROLL_EVENT_SNAP` delivery across Qt Quick (`QuickInput.cpp`), Qt Widgets (`WidgetsScroll.cpp`), GTK4 (`Scroll.cpp`), Windows (`Scroll.cpp`), Apple AppKit/UIKit (`ComponentHost`, `ScrollView`), SwiftUI (`NvScrollView`), Android Views (`NvScrollContainer`), Jetpack Compose (`NvComposeScroll`), `packages/core/host-java`, `packages/core/host-dart`, and Flutter (`NvScrollWrapper`).
+- **Adversarial Review Closure**:
+  - Fresh-eyes review identified 14 findings across all 10 host layers (including re-entrant Qt Quick `alive_token` safety, GTK4/Qt/Windows/AppKit/SwiftUI/Android/Compose/Flutter paging snap settlement and edge cases); all 14 were fixed at root cause with regression tests verified under ASan+UBSan, SwiftUI (7/7), Android/Compose Gradle (61/61), Dart (2944/2944), and Flutter (5/5).
+
+---
+
+## Waves 3.59–3.66 — Standalone Platform-Native Module Showcases & Pluggable `CodeHighlighter` Seam (`packages/modules/*`, `packages/framework/{mdx,docs}`)
+
+- **macOS SwiftUI & Web-Safe Flutter Showcases (`notifications`, `haptics`, `clipboard`, `system-env`, `linking`, `desktop-menu`, `secure-store`, `filesystem`, `webview`, `video`)**:
+  - Added runnable standalone macOS SwiftUI (`example/macos/`, Swift 6 with `NSApplication.shared.setActivationPolicy(.regular)` and single-source generated wire decoders/policy tables) and web-safe Flutter (`example/flutter/`, zero `dart:ffi` / `dart:io` on web paths) showcase apps across `notifications`, `haptics`, `clipboard`, `system-env`, `linking`, `secure-store`, `filesystem`, `webview`, and `video`, plus macOS SwiftUI showcase for `desktop-menu`.
+  - Exposed web-safe `packages/modules/webview/flutter/lib/web.dart` and resolved all 15 adversarial review findings across Waves 3.59–3.63 + `desktop-menu` (clearing `host_policy` single-source clipboard checks and making all showcase Flutter apps web-safe).
+- **C++20 Direct-FFI `storage` Showcase (`packages/modules/storage/example/cxx/`)**:
+  - Added standalone CMake C++20 Direct-FFI host showcase (`CMakeLists.txt`, `main.cpp`, minimal `ffi/` `export_storage_direct!` cdylib bridge) exercising generated `nv::hybrid::StorageDirectClient`, atomic `StorageBatch`, and WAL reopen persistence (`ctest` 2/2).
+- **Web/WASM `tv` Showcase (`packages/modules/tv/example/`)**:
+  - Added runnable Web/WASM showcase (`web/index.html`, `src/web_mount.rs`, `tests/wasm_browser.rs`) wiring `WebTvController::install` (`nativeview-tv-web`) with Gamepad polling and live headless-Chrome verification.
+- **Pluggable `CodeHighlighter` Seam (`packages/framework/{mdx,docs}`)**:
+  - Added `CodeHighlighter` trait, `LimnHighlighter`, `highlight_code_with`, and `highlight_lines_from_tokens` in `nativeview-mdx`, and wired `MarkdownCallbacks::with_code_highlighter(...)` into `nativeview-docs`.
+
+---
+
 ## `Pressable` Trigger Migration, Unified Android/Compose Gradle Sweeps & Kitchen Sink Native Controls Showcase (`nativeview-ui`, `gradle`, `arch-invariants`, `scaffold`, `examples/kitchen-sink`)
 
 - **`Pressable` (`nv.pressable`) Trigger Migration (`packages/framework/ui`, `packages/modules/{button,toggle}`, `packages/backends/web`)**:
