@@ -285,7 +285,7 @@ pub fn run_headless_smoke(screenshot_path: Option<&Path>) -> Result<SmokeReport,
     }
     let decoded_txt = text_of(&surface, "telemetry-decoded")?;
     let inv_txt = text_of(&surface, "telemetry-invariants")?;
-    if !decoded_txt.contains("144x256") || !decoded_txt.contains("Cubic") && !decoded_txt.contains("Trilinear") {
+    if !decoded_txt.contains("144x256") || !decoded_txt.contains("Cubic") {
         return Err(format!("unexpected decoded/sampling telemetry: `{decoded_txt}`"));
     }
     if !inv_txt.contains("PASS") {

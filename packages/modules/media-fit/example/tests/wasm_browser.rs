@@ -183,11 +183,13 @@ fn media_fit_showcase_updates_dom_geometry_canvas_pixels_and_telemetry() {
     assert_close(c_w, 240.0, "Small Contain dst_w");
     assert_close(c_h, 160.0, "Small Contain dst_h");
 
-    // 6. Portrait 9:16 + Wide container + 256px decode cap + High sampling updates DOM & telemetry.
+    // 6. Portrait 9:16 + Wide container + 256px decode cap + Cover magnifies (144x256 -> 340x192)
+    //    and deterministically resolves Auto -> Linear, High -> Cubic, Nearest -> Nearest.
     click_test_id(&container, SourcePreset::Portrait9x16.test_id());
     click_test_id(&container, ContainerPreset::Wide.test_id());
     click_test_id(&container, DecodeCapPreset::Px256.test_id());
-    click_test_id(&container, sampling_test_id(ImageSampling::High));
+    click_test_id(&container, fit_test_id(ImageFit::Cover));
+    click_test_id(&container, sampling_test_id(ImageSampling::Auto));
     handle.flush();
 
     let vp = container
@@ -197,12 +199,22 @@ fn media_fit_showcase_updates_dom_geometry_canvas_pixels_and_telemetry() {
         .get_bounding_client_rect();
     assert_close(vp.width(), 340.0, "Wide viewport width");
     assert_close(vp.height(), 192.0, "Wide viewport height");
-    assert!(
-        text_of(&container, "telemetry-decoded").contains("144x256"),
-        "expected 144x256 scaled dimensions, got {}",
-        text_of(&container, "telemetry-decoded")
-    );
-    assert!(text_of(&container, "telemetry-invariants").contains("PASS"));
+    for (sampling, expected_mode) in [
+        (ImageSampling::Auto, "Sampling: Linear"),
+        (ImageSampling::High, "Sampling: Cubic"),
+        (ImageSampling::Nearest, "Sampling: Nearest"),
+    ] {
+        click_test_id(&container, sampling_test_id(sampling));
+        handle.flush();
+        let decoded = text_of(&container, "telemetry-decoded");
+        assert!(
+            decoded.contains("144x256")
+                && decoded.contains(expected_mode)
+                && decoded.contains("minify=false"),
+            "expected 144x256 + {expected_mode} + minify=false for {sampling:?}, got `{decoded}`"
+        );
+        assert!(text_of(&container, "telemetry-invariants").contains("PASS"));
+    }
 
     // 7. Clean unmount on drop.
     drop(handle);

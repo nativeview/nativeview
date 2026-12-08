@@ -94,6 +94,13 @@ impl BitAndAssign for LayoutMask {
     }
 }
 
+impl BitAndAssign<u32> for LayoutMask {
+    #[inline]
+    fn bitand_assign(&mut self, rhs: u32) {
+        self.0 &= rhs;
+    }
+}
+
 impl Not for LayoutMask {
     type Output = Self;
     #[inline]

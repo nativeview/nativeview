@@ -7,13 +7,14 @@ use nativeview_tables::layout_ext::LayoutExt;
 use crate::mask::{
     E_ASPECT_RATIO, E_COL_GAP, E_CONTAINER_TYPE, E_DIRECTION, E_DISPLAY, E_FLEX_BASIS, E_GRID_COLS,
     E_GRID_COL_ITEM, E_GRID_ROWS, E_GRID_ROW_ITEM, E_INSET_BOTTOM, E_INSET_LEFT, E_INSET_RIGHT,
-    E_INSET_TOP, E_LAYOUT_TABLE_BITS, E_MAR_INLINE_END, E_MAR_INLINE_START, E_PAD_INLINE_END,
-    E_PAD_INLINE_START, E_PAD_PHYS_X, E_POSITION, E_ROW_GAP, L_ALIGN_ITEMS, L_ALIGN_SELF, L_FLEX_DIR,
-    L_FLEX_GROW, L_FLEX_SHRINK, L_GAP, L_HEIGHT, L_JUSTIFY, L_MAR_BOTTOM, L_MAR_LEFT, L_MAR_RIGHT,
-    L_MAR_TOP, L_MAX_HEIGHT, L_MAX_WIDTH, L_MIN_HEIGHT, L_MIN_WIDTH, L_PAD_BOTTOM, L_PAD_LEFT,
-    L_PAD_RIGHT, L_PAD_TOP, L_WIDTH, OV_X, OV_Y, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS,
-    S_BORDER_WIDTH, S_COLOR_SCHEME, S_CORNER_CURVE, S_FONT_SIZE, S_OPACITY, S_OUTLINE_COLOR, S_OUTLINE_OFFSET,
-    S_OUTLINE_WIDTH, S_TEXT_COLOR, S_TYPO_BITS, S_VISUAL_BITS, S_Z_INDEX,
+    E_INSET_TOP, E_LAYOUT_TABLE_BITS, E_MAR_INLINE_END, E_MAR_INLINE_START, E_PAD_INLINE_ANY,
+    E_PAD_INLINE_END, E_PAD_INLINE_START, E_PAD_PHYS_X, E_POSITION, E_ROW_GAP, L_ALIGN_ITEMS,
+    L_ALIGN_SELF, L_FLEX_DIR, L_FLEX_GROW, L_FLEX_SHRINK, L_GAP, L_HEIGHT, L_JUSTIFY, L_MAR_BOTTOM,
+    L_MAR_LEFT, L_MAR_RIGHT, L_MAR_TOP, L_MAX_HEIGHT, L_MAX_WIDTH, L_MIN_HEIGHT, L_MIN_WIDTH,
+    L_PAD_BOTTOM, L_PAD_LEFT, L_PAD_RIGHT, L_PAD_TOP, L_PAD_X, L_WIDTH, OV_X, OV_Y, S_BG,
+    S_BORDER_COLOR, S_BORDER_RADIUS, S_BORDER_WIDTH, S_COLOR_SCHEME, S_CORNER_CURVE, S_FONT_SIZE,
+    S_OPACITY, S_OUTLINE_COLOR, S_OUTLINE_OFFSET, S_OUTLINE_WIDTH, S_TEXT_COLOR, S_TYPO_BITS,
+    S_VISUAL_BITS, S_Z_INDEX,
 };
 use crate::TypedStyle;
 
@@ -59,9 +60,17 @@ impl TypedStyle {
     /// Rule vectors (`responsive`, `container_rules`, `state_rules`) share via `Arc::clone` when
     /// `self` has none, and append copy-on-write via `Arc::make_mut` when both sides carry rules.
     pub fn merge(&mut self, other: &TypedStyle) -> &mut Self {
+        let eff_dir = other.direction_value().or_else(|| self.direction_value());
         let lm = other.layout_mask.bits();
         if lm != 0 {
             let l = &other.layout;
+            if lm & L_PAD_X != 0 {
+                self.clear_horizontal_padding_ext(
+                    lm & L_PAD_LEFT != 0,
+                    lm & L_PAD_RIGHT != 0,
+                    eff_dir,
+                );
+            }
             if lm & L_WIDTH != 0 { self.layout.width = l.width; }
             if lm & L_HEIGHT != 0 { self.layout.height = l.height; }
             if lm & L_MIN_WIDTH != 0 { self.layout.min_width = l.min_width; }
@@ -79,9 +88,6 @@ impl TypedStyle {
             if lm & L_PAD_RIGHT != 0 { self.layout.padding.right = l.padding.right; }
             if lm & L_PAD_BOTTOM != 0 { self.layout.padding.bottom = l.padding.bottom; }
             if lm & L_PAD_LEFT != 0 { self.layout.padding.left = l.padding.left; }
-            if lm & (L_PAD_LEFT | L_PAD_RIGHT) != 0 {
-                self.clear_padding_phys_x();
-            }
             if lm & L_MAR_TOP != 0 { self.layout.margin.top = l.margin.top; }
             if lm & L_MAR_RIGHT != 0 { self.layout.margin.right = l.margin.right; }
             if lm & L_MAR_BOTTOM != 0 { self.layout.margin.bottom = l.margin.bottom; }
@@ -146,6 +152,14 @@ impl TypedStyle {
         if let Some(ref other_ext) = other.layout_ext {
             let em = other.layout_ext_mask.bits();
             if em != 0 {
+                if em & E_PAD_INLINE_ANY != 0 {
+                    self.prepare_inline_padding(
+                        em & E_PAD_INLINE_START != 0,
+                        em & E_PAD_INLINE_END != 0,
+                        eff_dir,
+                        em & E_PAD_PHYS_X == 0,
+                    );
+                }
                 apply_layout_ext_merge(self.ext_mut(), other_ext, em);
                 self.layout_ext_mask |= em;
             }

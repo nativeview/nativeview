@@ -308,20 +308,12 @@ impl TypedStyle {
 
     // --- Box spacing ---
 
-    #[inline]
-    pub(crate) fn clear_padding_phys_x(&mut self) {
-        if (self.layout_ext_mask.bits() & E_PAD_PHYS_X) != 0 {
-            self.ext_mut().padding_phys_x = (0.0, 0.0);
-            self.layout_ext_mask &= !E_PAD_PHYS_X;
-        }
-    }
-
     /// Sets uniform padding on all four edges in logical points.
     #[inline]
     pub fn padding(mut self, v: f32) -> Self {
         self.layout.padding = EdgeInsets::all(Self::sanitize(v).max(0.0));
         self.layout_mask |= L_PAD_ALL;
-        self.clear_padding_phys_x();
+        self.clear_horizontal_padding_ext(true, true, self.direction_value());
         self
     }
 
@@ -333,7 +325,7 @@ impl TypedStyle {
             Self::sanitize(horizontal).max(0.0),
         );
         self.layout_mask |= L_PAD_ALL;
-        self.clear_padding_phys_x();
+        self.clear_horizontal_padding_ext(true, true, self.direction_value());
         self
     }
 
@@ -344,7 +336,7 @@ impl TypedStyle {
         self.layout.padding.left = p;
         self.layout.padding.right = p;
         self.layout_mask |= L_PAD_X;
-        self.clear_padding_phys_x();
+        self.clear_horizontal_padding_ext(true, true, self.direction_value());
         self
     }
 
@@ -369,9 +361,9 @@ impl TypedStyle {
     /// Sets right padding in logical points.
     #[inline]
     pub fn padding_right(mut self, v: f32) -> Self {
+        self.clear_horizontal_padding_ext(false, true, self.direction_value());
         self.layout.padding.right = Self::sanitize(v).max(0.0);
         self.layout_mask |= L_PAD_RIGHT;
-        self.clear_padding_phys_x();
         self
     }
 
@@ -386,9 +378,9 @@ impl TypedStyle {
     /// Sets left padding in logical points.
     #[inline]
     pub fn padding_left(mut self, v: f32) -> Self {
+        self.clear_horizontal_padding_ext(true, false, self.direction_value());
         self.layout.padding.left = Self::sanitize(v).max(0.0);
         self.layout_mask |= L_PAD_LEFT;
-        self.clear_padding_phys_x();
         self
     }
 
@@ -402,7 +394,7 @@ impl TypedStyle {
             left: Self::sanitize(insets.left).max(0.0),
         };
         self.layout_mask |= L_PAD_ALL;
-        self.clear_padding_phys_x();
+        self.clear_horizontal_padding_ext(true, true, self.direction_value());
         self
     }
 

@@ -3,7 +3,7 @@
 
 use nativeview_abi::Dimension;
 use nativeview_tables::layout_ext::{
-    GridTrack, GridTrackPlacement, LayoutDirection, PositionMode,
+    GridTrack, GridTrackPlacement, LayoutDirection, LogicalInlineEdges, PositionMode,
 };
 use nativeview_tables::container::{AnchoredFallbackQuery, ContainerQuery};
 use nativeview_tables::tables::{AnchorPlacement, AnchorSizeMatch, ContainerType, Display};
@@ -12,8 +12,8 @@ use nativeview_tables::transform::Transform2D;
 use crate::mask::{
     E_ASPECT_RATIO, E_COL_GAP, E_CONTAINER_TYPE, E_DIRECTION, E_DISPLAY, E_FLEX_BASIS, E_GRID_COLS,
     E_GRID_COL_ITEM, E_GRID_ROWS, E_GRID_ROW_ITEM, E_INSET_BOTTOM, E_INSET_LEFT, E_INSET_RIGHT,
-    E_INSET_TOP, E_MAR_INLINE_END, E_MAR_INLINE_START, E_PAD_INLINE_END, E_PAD_INLINE_START,
-    E_POSITION, E_ROW_GAP,
+    E_INSET_TOP, E_MAR_INLINE_END, E_MAR_INLINE_START, E_PAD_INLINE_ANY, E_PAD_INLINE_END,
+    E_PAD_INLINE_START, E_PAD_PHYS_X, E_POSITION, E_ROW_GAP, L_PAD_LEFT, L_PAD_RIGHT, L_PAD_X,
 };
 use crate::TypedStyle;
 
@@ -395,9 +395,111 @@ impl TypedStyle {
         self.direction(LayoutDirection::Ltr)
     }
 
+    /// Clears horizontal logical-inline and additive physical-overlay padding state when physical
+    /// horizontal padding edges are overwritten by a setter or [`TypedStyle::merge`].
+    ///
+    /// Clears `padding_phys_x` per-edge (`clear_left` -> `.0`, `clear_right` -> `.1`), dropping
+    /// `E_PAD_PHYS_X` once both edges reach `0.0`. Also clears `E_PAD_INLINE_ANY` (promoting the
+    /// untouched inline edge into `layout.padding` on single-edge overrides, respecting `Rtl`) so
+    /// stale logical inline edges cannot shadow newly written physical edges.
+    pub(crate) fn clear_horizontal_padding_ext(
+        &mut self,
+        clear_left: bool,
+        clear_right: bool,
+        dir: Option<LayoutDirection>,
+    ) {
+        let em = self.layout_ext_mask.bits();
+        if (em & (E_PAD_INLINE_ANY | E_PAD_PHYS_X)) == 0 {
+            return;
+        }
+        if (em & E_PAD_INLINE_ANY) != 0 {
+            if clear_left != clear_right {
+                let (pad_start, pad_end) = self.layout_ext.as_deref().map_or((None, None), |e| {
+                    (
+                        ((em & E_PAD_INLINE_START) != 0).then_some(e.padding_inline.start).flatten(),
+                        ((em & E_PAD_INLINE_END) != 0).then_some(e.padding_inline.end).flatten(),
+                    )
+                });
+                let is_rtl = dir == Some(LayoutDirection::Rtl);
+                if clear_left {
+                    if let Some(v) = if is_rtl { pad_start } else { pad_end } {
+                        self.layout.padding.right = v;
+                        self.layout_mask |= L_PAD_RIGHT;
+                    }
+                } else if let Some(v) = if is_rtl { pad_end } else { pad_start } {
+                    self.layout.padding.left = v;
+                    self.layout_mask |= L_PAD_LEFT;
+                }
+            }
+            self.ext_mut().padding_inline = LogicalInlineEdges::default();
+            self.layout_ext_mask &= !E_PAD_INLINE_ANY;
+        }
+        if (em & E_PAD_PHYS_X) != 0 {
+            let ext = self.ext_mut();
+            if clear_left {
+                ext.padding_phys_x.0 = 0.0;
+            }
+            if clear_right {
+                ext.padding_phys_x.1 = 0.0;
+            }
+            if ext.padding_phys_x == (0.0, 0.0) {
+                self.layout_ext_mask &= !E_PAD_PHYS_X;
+            }
+        }
+    }
+
+    /// Clears conflicting physical horizontal padding bits and stale `padding_phys_x` overlay
+    /// when logical `padding_inline_start` / `padding_inline_end` is set or merged.
+    pub(crate) fn prepare_inline_padding(
+        &mut self,
+        set_start: bool,
+        set_end: bool,
+        dir: Option<LayoutDirection>,
+        clear_phys: bool,
+    ) {
+        if clear_phys && (self.layout_ext_mask.bits() & E_PAD_PHYS_X) != 0 {
+            let ext = self.ext_mut();
+            match dir {
+                Some(LayoutDirection::Ltr) => {
+                    if set_start { ext.padding_phys_x.0 = 0.0; }
+                    if set_end { ext.padding_phys_x.1 = 0.0; }
+                }
+                Some(LayoutDirection::Rtl) => {
+                    if set_start { ext.padding_phys_x.1 = 0.0; }
+                    if set_end { ext.padding_phys_x.0 = 0.0; }
+                }
+                None => ext.padding_phys_x = (0.0, 0.0),
+            }
+            if ext.padding_phys_x == (0.0, 0.0) {
+                self.layout_ext_mask &= !E_PAD_PHYS_X;
+            }
+        }
+        let lm = self.layout_mask.bits();
+        if (lm & L_PAD_X) == 0 {
+            return;
+        }
+        if dir == Some(LayoutDirection::Rtl) {
+            let em = self.layout_ext_mask.bits();
+            if set_start && !set_end && (lm & L_PAD_LEFT) != 0 && (em & E_PAD_INLINE_END) == 0 {
+                self.ext_mut().padding_inline.end = Some(self.layout.padding.left);
+                self.layout_ext_mask |= E_PAD_INLINE_END;
+            }
+            if !set_start && set_end && (lm & L_PAD_RIGHT) != 0 && (em & E_PAD_INLINE_START) == 0 {
+                self.ext_mut().padding_inline.start = Some(self.layout.padding.right);
+                self.layout_ext_mask |= E_PAD_INLINE_START;
+            }
+            self.layout_mask &= !L_PAD_X;
+        } else {
+            if set_start { self.layout_mask &= !L_PAD_LEFT; }
+            if set_end { self.layout_mask &= !L_PAD_RIGHT; }
+        }
+    }
+
     /// Sets logical `padding-inline-start` in points (maps to left in LTR, right in RTL).
     #[inline]
     pub fn padding_inline_start(mut self, v: f32) -> Self {
+        let dir = self.direction_value();
+        self.prepare_inline_padding(true, false, dir, true);
         self.ext_mut().padding_inline.start = Some(Self::sanitize(v).max(0.0));
         self.layout_ext_mask |= E_PAD_INLINE_START;
         self
@@ -406,6 +508,8 @@ impl TypedStyle {
     /// Sets logical `padding-inline-end` in points (maps to right in LTR, left in RTL).
     #[inline]
     pub fn padding_inline_end(mut self, v: f32) -> Self {
+        let dir = self.direction_value();
+        self.prepare_inline_padding(false, true, dir, true);
         self.ext_mut().padding_inline.end = Some(Self::sanitize(v).max(0.0));
         self.layout_ext_mask |= E_PAD_INLINE_END;
         self

@@ -204,74 +204,181 @@ fn inherited_direction_logical_padding_uses_sparse_overlay_only_when_asymmetric_
 }
 
 #[test]
-fn horizontal_padding_setters_and_merge_clear_stale_padding_phys_x() {
+fn horizontal_padding_setters_and_merge_clear_stale_inline_and_padding_phys_x() {
     let base_with_phys = TypedStyle::new()
         .padding_inline_start(16.0)
         .padding_inline_end(4.0)
-        .add_padding_insets(EdgeInsets { top: 0.0, right: 0.0, bottom: 0.0, left: 59.0 });
+        .add_padding_insets(EdgeInsets { top: 0.0, right: 20.0, bottom: 0.0, left: 59.0 });
     assert_ne!(base_with_phys.layout_ext_mask().bits() & E_PAD_PHYS_X, 0);
+    assert_eq!(base_with_phys.layout_ext_mask().bits() & E_PAD_INLINE_ANY, E_PAD_INLINE_ANY);
 
-    // Every horizontal physical padding setter must clear E_PAD_PHYS_X and reset padding_phys_x.
+    // 1. Full horizontal physical padding setters clear both E_PAD_INLINE_* and E_PAD_PHYS_X
+    //    and write the exact physical values into the applied Layout row.
     for overwritten in [
         base_with_phys.clone().padding(12.0),
         base_with_phys.clone().padding_xy(12.0, 8.0),
         base_with_phys.clone().padding_x(12.0),
-        base_with_phys.clone().padding_left(12.0),
-        base_with_phys.clone().padding_right(12.0),
         base_with_phys.clone().padding_insets(EdgeInsets::all(12.0)),
     ] {
-        assert_eq!(overwritten.layout_ext_mask().bits() & E_PAD_PHYS_X, 0);
+        assert_eq!(overwritten.layout_ext_mask().bits() & (E_PAD_INLINE_ANY | E_PAD_PHYS_X), 0);
         assert_eq!(
             overwritten.layout_ext().map_or((0.0, 0.0), |e| e.padding_phys_x),
             (0.0, 0.0),
         );
         let (store, node) = apply_style(&overwritten);
         let lay = store.row::<Layout>(node);
+        assert!(!lay.padding_inline_logical());
+        assert_eq!(lay.padding_left(), Length::points(12.0));
+        assert_eq!(lay.padding_right(), Length::points(12.0));
         assert_eq!((lay.padding_phys_left(), lay.padding_phys_right()), (0.0, 0.0));
     }
 
-    // Vertical-only padding setters preserve E_PAD_PHYS_X.
+    // 2. Single-edge physical setters clear E_PAD_INLINE_ANY (promoting the untouched edge),
+    //    clear only the overwritten edge's padding_phys_x, and preserve the untouched edge's
+    //    padding_phys_* value.
+    let over_left = base_with_phys.clone().padding_left(12.0);
+    assert_eq!(over_left.layout_ext_mask().bits() & E_PAD_INLINE_ANY, 0);
+    assert_ne!(over_left.layout_ext_mask().bits() & E_PAD_PHYS_X, 0);
+    let (store, node) = apply_style(&over_left);
+    let lay = store.row::<Layout>(node);
+    assert!(!lay.padding_inline_logical());
+    assert_eq!(lay.padding_left(), Length::points(12.0));
+    assert_eq!(lay.padding_right(), Length::points(4.0));
+    assert_eq!((lay.padding_phys_left(), lay.padding_phys_right()), (0.0, 20.0));
+
+    let over_right = base_with_phys.clone().padding_right(12.0);
+    assert_eq!(over_right.layout_ext_mask().bits() & E_PAD_INLINE_ANY, 0);
+    assert_ne!(over_right.layout_ext_mask().bits() & E_PAD_PHYS_X, 0);
+    let (store, node) = apply_style(&over_right);
+    let lay = store.row::<Layout>(node);
+    assert!(!lay.padding_inline_logical());
+    assert_eq!(lay.padding_left(), Length::points(16.0));
+    assert_eq!(lay.padding_right(), Length::points(12.0));
+    assert_eq!((lay.padding_phys_left(), lay.padding_phys_right()), (59.0, 0.0));
+
+    // When the untouched edge had 0.0 physical overlay, overriding the active edge drops E_PAD_PHYS_X.
+    let left_only_phys = TypedStyle::new()
+        .padding_inline_start(16.0)
+        .padding_inline_end(4.0)
+        .add_padding_insets(EdgeInsets { top: 0.0, right: 0.0, bottom: 0.0, left: 59.0 });
+    let cleared_left = left_only_phys.clone().padding_left(12.0);
+    assert_eq!(cleared_left.layout_ext_mask().bits() & (E_PAD_INLINE_ANY | E_PAD_PHYS_X), 0);
+    let (store, node) = apply_style(&cleared_left);
+    let lay = store.row::<Layout>(node);
+    assert!(!lay.padding_inline_logical());
+    assert_eq!(lay.padding_left(), Length::points(12.0));
+    assert_eq!(lay.padding_right(), Length::points(4.0));
+    assert_eq!((lay.padding_phys_left(), lay.padding_phys_right()), (0.0, 0.0));
+
+    // Explicit RTL single-edge physical override resolves inline-start -> right, inline-end -> left.
+    let rtl_over_left = TypedStyle::new()
+        .rtl()
+        .padding_inline_start(16.0)
+        .padding_inline_end(4.0)
+        .padding_left(12.0);
+    let (store, node) = apply_style(&rtl_over_left);
+    let lay = store.row::<Layout>(node);
+    assert!(!lay.padding_inline_logical());
+    assert_eq!(lay.padding_left(), Length::points(12.0));
+    assert_eq!(lay.padding_right(), Length::points(16.0));
+
+    // 3. Vertical-only padding setters preserve E_PAD_INLINE_ANY and E_PAD_PHYS_X.
     let vertical_only = base_with_phys.clone().padding_top(10.0).padding_y(6.0);
     assert_ne!(vertical_only.layout_ext_mask().bits() & E_PAD_PHYS_X, 0);
+    assert_eq!(vertical_only.layout_ext_mask().bits() & E_PAD_INLINE_ANY, E_PAD_INLINE_ANY);
     assert_eq!(
         vertical_only.layout_ext().map(|e| e.padding_phys_x),
-        Some((59.0, 0.0)),
+        Some((59.0, 20.0)),
     );
 
-    // Merging a style that overwrites horizontal padding clears stale E_PAD_PHYS_X.
+    // 4. Merging full horizontal physical padding clears E_PAD_INLINE_* and E_PAD_PHYS_X.
     for other in [
         TypedStyle::new().padding(20.0),
+        TypedStyle::new().padding_xy(20.0, 6.0),
         TypedStyle::new().padding_x(20.0),
-        TypedStyle::new().padding_left(20.0),
-        TypedStyle::new().padding_right(20.0),
+        TypedStyle::new().padding_insets(EdgeInsets::all(20.0)),
     ] {
         let merged = base_with_phys.clone().merged(&other);
-        assert_eq!(merged.layout_ext_mask().bits() & E_PAD_PHYS_X, 0);
-        assert_eq!(
-            merged.layout_ext().map_or((0.0, 0.0), |e| e.padding_phys_x),
-            (0.0, 0.0),
-        );
+        assert_eq!(merged.layout_ext_mask().bits() & (E_PAD_INLINE_ANY | E_PAD_PHYS_X), 0);
+        let (store, node) = apply_style(&merged);
+        let lay = store.row::<Layout>(node);
+        assert!(!lay.padding_inline_logical());
+        assert_eq!(lay.padding_left(), Length::points(20.0));
+        assert_eq!(lay.padding_right(), Length::points(20.0));
+        assert_eq!((lay.padding_phys_left(), lay.padding_phys_right()), (0.0, 0.0));
     }
 
-    // Merging a style that carries its own E_PAD_PHYS_X replaces the previous overlay cleanly.
+    // 5. Merging single-edge physical padding clears only the overwritten edge's padding_phys_*
+    //    and demotes the untouched inline edge so !padding_inline_logical() holds.
+    let merged_left = base_with_phys.clone().merged(&TypedStyle::new().padding_left(20.0));
+    let (store, node) = apply_style(&merged_left);
+    let lay = store.row::<Layout>(node);
+    assert!(!lay.padding_inline_logical());
+    assert_eq!(lay.padding_left(), Length::points(20.0));
+    assert_eq!(lay.padding_right(), Length::points(4.0));
+    assert_eq!((lay.padding_phys_left(), lay.padding_phys_right()), (0.0, 20.0));
+
+    let merged_right = base_with_phys.clone().merged(&TypedStyle::new().padding_right(20.0));
+    let (store, node) = apply_style(&merged_right);
+    let lay = store.row::<Layout>(node);
+    assert!(!lay.padding_inline_logical());
+    assert_eq!(lay.padding_left(), Length::points(16.0));
+    assert_eq!(lay.padding_right(), Length::points(20.0));
+    assert_eq!((lay.padding_phys_left(), lay.padding_phys_right()), (59.0, 0.0));
+
+    // 6. Symmetric case: logical inline setters and merges after add_padding_insets / physical
+    //    padding clear stale E_PAD_PHYS_X and respect explicit RTL promotion.
+    let inline_over = base_with_phys.clone().padding_inline_start(24.0);
+    assert_eq!(inline_over.layout_ext_mask().bits() & E_PAD_PHYS_X, 0);
+    let (store, node) = apply_style(&inline_over);
+    let lay = store.row::<Layout>(node);
+    assert!(lay.padding_inline_logical());
+    assert_eq!(lay.padding_left(), Length::points(24.0));
+    assert_eq!(lay.padding_right(), Length::points(4.0));
+    assert_eq!((lay.padding_phys_left(), lay.padding_phys_right()), (0.0, 0.0));
+
+    let merged_inline = base_with_phys.clone().merged(&TypedStyle::new().padding_inline_end(18.0));
+    assert_eq!(merged_inline.layout_ext_mask().bits() & E_PAD_PHYS_X, 0);
+    let (store, node) = apply_style(&merged_inline);
+    let lay = store.row::<Layout>(node);
+    assert!(lay.padding_inline_logical());
+    assert_eq!(lay.padding_left(), Length::points(16.0));
+    assert_eq!(lay.padding_right(), Length::points(18.0));
+    assert_eq!((lay.padding_phys_left(), lay.padding_phys_right()), (0.0, 0.0));
+
+    let rtl_phys_then_inline = TypedStyle::new()
+        .rtl()
+        .padding_left(10.0)
+        .padding_right(20.0)
+        .padding_inline_start(16.0);
+    let (store, node) = apply_style(&rtl_phys_then_inline);
+    let lay = store.row::<Layout>(node);
+    assert!(lay.padding_inline_logical());
+    assert_eq!(lay.padding_left(), Length::points(16.0)); // inline-start (physical right in RTL)
+    assert_eq!(lay.padding_right(), Length::points(10.0)); // promoted inline-end (physical left)
+
+    // 7. Merging a style that carries its own E_PAD_PHYS_X replaces the previous overlay cleanly.
     let other_with_phys = TypedStyle::new()
         .padding_inline_start(10.0)
         .padding_inline_end(2.0)
         .add_padding_insets(EdgeInsets { top: 0.0, right: 44.0, bottom: 0.0, left: 0.0 });
     let merged_phys = base_with_phys.clone().merged(&other_with_phys);
     assert_ne!(merged_phys.layout_ext_mask().bits() & E_PAD_PHYS_X, 0);
-    assert_eq!(
-        merged_phys.layout_ext().map(|e| e.padding_phys_x),
-        Some((0.0, 44.0)),
-    );
+    let (store, node) = apply_style(&merged_phys);
+    let lay = store.row::<Layout>(node);
+    assert!(lay.padding_inline_logical());
+    assert_eq!(lay.padding_left(), Length::points(10.0));
+    assert_eq!(lay.padding_right(), Length::points(2.0));
+    assert_eq!((lay.padding_phys_left(), lay.padding_phys_right()), (0.0, 44.0));
 
-    // Merging vertical-only padding keeps E_PAD_PHYS_X intact.
+    // 8. Merging vertical-only padding keeps E_PAD_INLINE_ANY and E_PAD_PHYS_X intact.
     let merged_v = base_with_phys.clone().merged(&TypedStyle::new().padding_bottom(14.0));
     assert_ne!(merged_v.layout_ext_mask().bits() & E_PAD_PHYS_X, 0);
-    assert_eq!(
-        merged_v.layout_ext().map(|e| e.padding_phys_x),
-        Some((59.0, 0.0)),
-    );
+    let (store, node) = apply_style(&merged_v);
+    let lay = store.row::<Layout>(node);
+    assert!(lay.padding_inline_logical());
+    assert_eq!(lay.padding_bottom(), Length::points(14.0));
+    assert_eq!((lay.padding_phys_left(), lay.padding_phys_right()), (59.0, 20.0));
 }
 
 #[test]
