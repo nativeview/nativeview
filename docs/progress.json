@@ -1050,6 +1050,7 @@
           "dart": "verified"
         },
         "example_platforms": [
+          "android",
           "macos",
           "web"
         ],

@@ -89,6 +89,7 @@ val testProjects = linkedMapOf(
     "nativeview-linking-android" to "packages/modules/linking/android",
     "nativeview-linking-example-android" to "packages/modules/linking/example/android",
     "nativeview-media-fit-android" to "packages/modules/media-fit/android",
+    "nativeview-media-fit-example-android" to "packages/modules/media-fit/example/android",
     "nativeview-native-component-android" to "packages/modules/native-component/android",
     "nativeview-native-component-compose" to "packages/modules/native-component/compose",
     "nativeview-native-component-example-android" to "packages/modules/native-component/example/android",

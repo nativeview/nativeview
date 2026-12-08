@@ -1,6 +1,6 @@
 # `nativeview-example-media-fit-showcase`
 
-Standalone interactive showcase for `nativeview-media-fit` across Skia desktop and Web/WASM, rendering the computed destination rectangle and source crop window live through `nv.canvas` (`CanvasSkiaSystem` / `CanvasWebSystem`) and laid-out overlay frames.
+Standalone interactive showcase for `nativeview-media-fit` across Skia desktop, Web/WASM, macOS SwiftUI, and Android Views, rendering the computed destination rectangle and source crop window live through `nv.canvas` (`CanvasSkiaSystem` / `CanvasWebSystem`), SwiftUI, and Android `Canvas` (`MediaFitPlacement`).
 
 ## What It Exercises
 
@@ -44,4 +44,12 @@ CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node $(pwd)/scripts/wasm-browser-tes
 cd packages/modules/media-fit/example/macos
 swift test
 swift run MediaFitShowcaseApp
+```
+
+### Standalone Android Views Showcase (Robolectric Native + APK)
+
+```bash
+./scripts/test-android.sh --max-workers=2 --no-daemon \
+  :nativeview-media-fit-example-android:testDebugUnitTest \
+  :nativeview-media-fit-example-android:assembleDebug
 ```
