@@ -57,6 +57,7 @@ val testProjects = linkedMapOf(
     "nativeview-camera-android" to "packages/modules/camera/android",
     "nativeview-canvas-android" to "packages/modules/canvas/android",
     "nativeview-canvas-compose" to "packages/modules/canvas/compose",
+    "nativeview-canvas-example-android" to "packages/modules/canvas/example/android",
     "nativeview-charts-android" to "packages/modules/charts/android",
     "nativeview-charts-compose" to "packages/modules/charts/compose",
     "nativeview-checkbox-android" to "packages/modules/checkbox/android",

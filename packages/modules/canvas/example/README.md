@@ -72,3 +72,12 @@ Standalone Flutter package (`packages/modules/canvas/example/flutter/`) painting
 # Generate a platform runner (macOS shown; substitute ios/android/linux/windows/web as needed) and launch
 (cd packages/modules/canvas/example/flutter && flutter create --platforms=macos . && flutter run -d macos)
 ```
+
+## Android Showcase (`android/`)
+
+Standalone Android Views application (`packages/modules/canvas/example/android/`) mounting `NvCanvasAndroidComponent` inside `NvSceneRenderer` (`NvAndroidPaintView`) with flat `nv.res.draw_list` streaming for all 4 scenes (`Primitives`, `Telemetry`, `Clip Stack`, `Parity 96x96`), 3 palettes (`Ocean`, `Sunset`, `Forest`), zoom presets (`75%` / `100%` / `125%`), `Clip Mask`, and generation-bumped frame stepping.
+
+```bash
+# Run Robolectric @GraphicsMode(NATIVE) activity & pixel verification tests
+./scripts/test-android.sh :nativeview-canvas-example-android:testDebugUnitTest --no-daemon
+```
