@@ -9,9 +9,9 @@ const DOCS_ASSET_PREFIX: &str = "https://nativeview.org/assets/docs/";
 /// - Expands themed `https://nativeview.org/assets/docs/<name>.svg` images into dark + light `<picture>` sets.
 /// - Rewrites Rust intra-doc links to `https://docs.rs/<crate>/latest/<lib_name>/?search=<item>`
 ///   (or sibling crate / `doc.rust-lang.org` URLs for cross-crate and stdlib paths).
-/// Converts rustdoc markdown into GitHub / crates.io markdown, emitting `docs.rs` links for
-/// local items only when `self_publishable` is `true` (unpublished workspace modules keep
-/// clean inline code without broken `docs.rs` URLs).
+///
+/// Emits `docs.rs` links for local items only when `self_publishable` is `true` (unpublished
+/// workspace modules keep clean inline code without broken `docs.rs` URLs).
 pub fn transform_rustdoc_to_markdown_with_publish(
     input: &str,
     crate_name: &str,
@@ -61,11 +61,11 @@ pub fn transform_rustdoc_to_markdown_with_publish(
             if in_rust_fence && is_hidden_doctest_line(line) {
                 continue;
             }
-            if in_rust_fence {
-                if let Some(unescaped) = line.strip_prefix("##") {
-                    out.push(format!("#{unescaped}"));
-                    continue;
-                }
+            if in_rust_fence
+                && let Some(unescaped) = line.strip_prefix("##")
+            {
+                out.push(format!("#{unescaped}"));
+                continue;
             }
             out.push(line.to_owned());
         }
@@ -122,7 +122,7 @@ fn is_rust_fence_info(info: &str) -> bool {
         return true;
     }
     let tokens: Vec<&str> = info.split([',', ' ']).filter(|s| !s.is_empty()).collect();
-    if tokens.iter().any(|t| *t == "rust") {
+    if tokens.contains(&"rust") {
         return true;
     }
     tokens.iter().all(|t| {
@@ -271,68 +271,58 @@ fn rewrite_intradoc_links(
             continue;
         }
 
-        if bytes[i] == b'[' {
-            if let Some(close_bracket) = find_matching_bracket(line, i) {
-                let label = &line[i + 1..close_bracket];
-                let after = close_bracket + 1;
+        if bytes[i] == b'['
+            && let Some(close_bracket) = find_matching_bracket(line, i)
+        {
+            let label = &line[i + 1..close_bracket];
+            let after = close_bracket + 1;
 
-                // Explicit link `[label](target)`
-                if after < bytes.len() && bytes[after] == b'(' {
-                    if let Some(close_paren) = line[after + 1..].find(')') {
-                        let target = &line[after + 1..after + 1 + close_paren];
-                        if looks_like_rust_path(target) {
-                            match docs_rs_url(
-                                crate_name,
-                                lib_name,
-                                self_publishable,
-                                target,
-                                siblings,
-                            ) {
-                                Some(url) => out.push_str(&format!("[{label}]({url})")),
-                                None => out.push_str(label),
-                            }
-                        } else {
-                            out.push_str(&line[i..after + 2 + close_paren]);
-                        }
-                        i = after + 2 + close_paren;
-                        continue;
-                    }
-                }
-
-                // Reference link `[label][target]`
-                if after < bytes.len() && bytes[after] == b'[' {
-                    if let Some(close_ref) = line[after + 1..].find(']') {
-                        let target = &line[after + 1..after + 1 + close_ref];
-                        if looks_like_rust_path(target) {
-                            match docs_rs_url(
-                                crate_name,
-                                lib_name,
-                                self_publishable,
-                                target,
-                                siblings,
-                            ) {
-                                Some(url) => out.push_str(&format!("[{label}]({url})")),
-                                None => out.push_str(label),
-                            }
-                            i = after + 2 + close_ref;
-                            continue;
-                        }
-                    }
-                }
-
-                // Shortcut intra-doc link `` [`Type`] `` or `` [`mod::Type`] ``
-                if label.starts_with('`')
-                    && label.ends_with('`')
-                    && label.len() > 2
-                    && looks_like_rust_path(label)
-                {
-                    match docs_rs_url(crate_name, lib_name, self_publishable, label, siblings) {
+            // Explicit link `[label](target)`
+            if after < bytes.len()
+                && bytes[after] == b'('
+                && let Some(close_paren) = line[after + 1..].find(')')
+            {
+                let target = &line[after + 1..after + 1 + close_paren];
+                if looks_like_rust_path(target) {
+                    match docs_rs_url(crate_name, lib_name, self_publishable, target, siblings) {
                         Some(url) => out.push_str(&format!("[{label}]({url})")),
                         None => out.push_str(label),
                     }
-                    i = after;
+                } else {
+                    out.push_str(&line[i..after + 2 + close_paren]);
+                }
+                i = after + 2 + close_paren;
+                continue;
+            }
+
+            // Reference link `[label][target]`
+            if after < bytes.len()
+                && bytes[after] == b'['
+                && let Some(close_ref) = line[after + 1..].find(']')
+            {
+                let target = &line[after + 1..after + 1 + close_ref];
+                if looks_like_rust_path(target) {
+                    match docs_rs_url(crate_name, lib_name, self_publishable, target, siblings) {
+                        Some(url) => out.push_str(&format!("[{label}]({url})")),
+                        None => out.push_str(label),
+                    }
+                    i = after + 2 + close_ref;
                     continue;
                 }
+            }
+
+            // Shortcut intra-doc link `` [`Type`] `` or `` [`mod::Type`] ``
+            if label.starts_with('`')
+                && label.ends_with('`')
+                && label.len() > 2
+                && looks_like_rust_path(label)
+            {
+                match docs_rs_url(crate_name, lib_name, self_publishable, label, siblings) {
+                    Some(url) => out.push_str(&format!("[{label}]({url})")),
+                    None => out.push_str(label),
+                }
+                i = after;
+                continue;
             }
         }
 

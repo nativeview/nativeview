@@ -131,10 +131,10 @@ pub fn run_docs_sync(
         synced += 1;
     }
 
-    if let Some(filter) = only_package {
-        if !matched {
-            return Err(format!("publishable crate `{filter}` not found in workspace"));
-        }
+    if let Some(filter) = only_package
+        && !matched
+    {
+        return Err(format!("publishable crate `{filter}` not found in workspace"));
     }
 
     if require_all && !skipped_legacy.is_empty() {
@@ -260,8 +260,6 @@ pub fn extract_crate_inner_doc(src: &str) -> String {
             lines.push(content.trim_end());
         } else if !started && (trimmed.is_empty() || trimmed.starts_with("#![")) {
             continue;
-        } else if started && trimmed.is_empty() {
-            break;
         } else {
             break;
         }
