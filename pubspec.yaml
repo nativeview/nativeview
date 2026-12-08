@@ -72,6 +72,7 @@ workspace:
   - packages/modules/notifications/flutter
   - packages/modules/shader/dart
   - packages/modules/shader/flutter
+  - packages/modules/storage/dart
   - packages/modules/video/dart
   - packages/modules/video/flutter
   - packages/modules/webview/dart
