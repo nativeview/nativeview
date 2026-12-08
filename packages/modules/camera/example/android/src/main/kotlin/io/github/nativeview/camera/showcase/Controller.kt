@@ -15,6 +15,7 @@ import io.github.nativeview.hybrid.CameraSessionState
 import io.github.nativeview.hybrid.CameraThermalState
 import io.github.nativeview.hybrid.CameraTorchMode
 import io.github.nativeview.hybrid.CameraWhiteBalanceMode
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Interactive state holder driving live [AndroidCameraHost], single-source
@@ -382,10 +383,10 @@ class ShowcaseController(
         }
 
         val config = makeSessionConfig(nextDev, includeAud)
-        var callbackEntered = false
+        val callbackEntered = AtomicBoolean(false)
         try {
             host.configureSession(SURFACE_TOKEN, switchReqId, activeSid, config) { status ->
-                callbackEntered = true
+                callbackEntered.set(true)
                 if (status == WireCodec.ModStatus.OK.code) {
                     val actualZoom = host.currentZoomOf(activeSid) ?: config.zoom
                     val fmts = runCatching { host.listFormats(SURFACE_TOKEN, nextDev.id) }.getOrDefault(emptyList())
@@ -427,7 +428,7 @@ class ShowcaseController(
                 }
             }
         } catch (t: Throwable) {
-            if (callbackEntered) throw t
+            if (!callbackEntered.compareAndSet(false, true)) throw t
             synchronized(stateLock) {
                 if (_activeSwitchRequestId == switchReqId) {
                     _activeSwitchRequestId = 0L
@@ -465,10 +466,10 @@ class ShowcaseController(
         }
 
         val config = makeSessionConfig(dev, includeAud)
-        var callbackEntered = false
+        val callbackEntered = AtomicBoolean(false)
         try {
             host.openSession(SURFACE_TOKEN, allocateRequestId(), config) { status, sid ->
-                callbackEntered = true
+                callbackEntered.set(true)
                 val actualZoom = if (status == WireCodec.ModStatus.OK.code && sid != null) {
                     host.currentZoomOf(sid) ?: config.zoom
                 } else {
@@ -513,7 +514,7 @@ class ShowcaseController(
                 }
             }
         } catch (t: Throwable) {
-            if (callbackEntered) throw t
+            if (!callbackEntered.compareAndSet(false, true)) throw t
             synchronized(stateLock) { _isOpeningSession = false }
             if (t is WireCodec.DirectException) {
                 recordFailure("openSession", t.statusCode(), t.message ?: ShowcaseProbes.statusName(t.statusCode()))

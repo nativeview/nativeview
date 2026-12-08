@@ -14,6 +14,7 @@ import io.github.nativeview.hybrid.*
 import java.io.File
 import java.util.concurrent.Executor
 import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
 /**
@@ -37,8 +38,6 @@ class AndroidCameraHost(
     private val rampTickMs: Long = 16L,
 ) : HybridCameraHost, AutoCloseable {
 
-    private data class PendingPermission(val surfaceToken: Long, val cancel: () -> Unit)
-
     private val ownsRampScheduler: Boolean = rampScheduler == null
     private val rampScheduler: ScheduledExecutorService = rampScheduler ?: defaultCameraRampScheduler()
     private val appContext: Context = context.applicationContext ?: context
@@ -46,7 +45,7 @@ class AndroidCameraHost(
     private val sessions = LinkedHashMap<Int, ManagedCameraSession>()
     private val pendingSurfaceProviders = HashMap<Int, Pair<Preview.SurfaceProvider, PreviewView?>>()
     private val pendingFrameCallbacks = HashMap<Int, CameraFrameCallback>()
-    private val activePermissionCancels = HashMap<Long, PendingPermission>()
+    private val activePermissionCancels = HashMap<Long, PendingCameraPermission>()
     private var delegate: CameraActivityDelegate? = activityDelegate
     private var nextSessionId: Int = 1
     private var closed: Boolean = false
@@ -155,7 +154,7 @@ class AndroidCameraHost(
             } else {
                 activePermissionCancels.values.map { it.cancel }.also {
                     activePermissionCancels.clear()
-                    activePermissionCancels[requestId] = PendingPermission(surfaceToken) {
+                    activePermissionCancels[requestId] = PendingCameraPermission(surfaceToken) {
                         onDone(WireCodec.ModStatus.CANCELLED.code, null)
                     }
                 }
@@ -197,24 +196,6 @@ class AndroidCameraHost(
     override fun listFormats(surfaceToken: Long, deviceId: String): List<CameraFormatInfo> =
         discovery.listFormats(deviceId)
 
-    private fun resolveTarget(
-        config: CameraSessionConfig,
-        devices: List<CameraDeviceInfo>,
-    ): Triple<CameraDeviceInfo?, CameraFormatInfo?, Int?> {
-        val device = CameraPolicySupport.selectDevice(devices, config.deviceId, config.position, config.lensKind)
-            ?: return Triple(null, null, WireCodec.ModStatus.NOT_FOUND.code)
-        val format = try {
-            CameraPolicySupport.negotiateFormat(
-                runCatching { discovery.listFormats(device.id) }.getOrDefault(emptyList()),
-                config.formatId,
-                config.constraints,
-            )
-        } catch (e: WireCodec.DirectException) {
-            return Triple(null, null, e.statusCode())
-        }
-        return Triple(device, format, null)
-    }
-
     override fun openSession(
         surfaceToken: Long,
         requestId: Long,
@@ -231,7 +212,7 @@ class AndroidCameraHost(
             return
         }
         val devices = discovery.listDevices()
-        val (device, format, resolveErr) = resolveTarget(config, devices)
+        val (device, format, resolveErr) = resolveCameraTarget(discovery, config, devices)
         if (resolveErr != null || device == null) return onDone(resolveErr ?: WireCodec.ModStatus.NOT_FOUND.code, null)
         val maxConcurrent = discovery.maxConcurrentSessions(devices).coerceAtLeast(1)
 
@@ -266,11 +247,11 @@ class AndroidCameraHost(
         }
         if (earlyErr != null) return onDone(earlyErr!!, null)
         val created = session!!
-        var doneCalled = false
+        val doneCalled = AtomicBoolean(false)
         try {
             if (created.previewView != null) created.pipeline.setPreviewView(created.previewView)
             created.pipeline.bind(created.sessionId, config, device, format, owner, created.surfaceProvider, created.frameCallback) { status ->
-                doneCalled = true
+                doneCalled.set(true)
                 if (status < 0) {
                     synchronized(lock) {
                         if (sessions[created.sessionId] === created) sessions.remove(created.sessionId)
@@ -278,12 +259,17 @@ class AndroidCameraHost(
                     created.pipeline.release()
                     onDone(status, null)
                 } else {
-                    events.emitSessionStateChanged(surfaceToken, created.sessionId, created.state)
-                    onDone(WireCodec.ModStatus.OK.code, created.sessionId)
+                    val stillRegistered = synchronized(lock) { sessions[created.sessionId] === created }
+                    if (stillRegistered) {
+                        events.emitSessionStateChanged(surfaceToken, created.sessionId, created.state)
+                        onDone(WireCodec.ModStatus.OK.code, created.sessionId)
+                    } else {
+                        onDone(WireCodec.ModStatus.CANCELLED.code, null)
+                    }
                 }
             }
         } catch (t: Throwable) {
-            if (!doneCalled) {
+            if (doneCalled.compareAndSet(false, true)) {
                 synchronized(lock) {
                     if (sessions[created.sessionId] === created) sessions.remove(created.sessionId)
                 }
@@ -305,7 +291,7 @@ class AndroidCameraHost(
         } catch (e: WireCodec.DirectException) {
             return onDone(e.statusCode())
         }
-        val (device, format, resolveErr) = resolveTarget(config, discovery.listDevices())
+        val (device, format, resolveErr) = resolveCameraTarget(discovery, config, discovery.listDevices())
         if (resolveErr != null || device == null) return onDone(resolveErr ?: WireCodec.ModStatus.NOT_FOUND.code)
 
         val nextZoom = CameraPolicySupport.clampZoom(config.zoom, device)
@@ -336,15 +322,17 @@ class AndroidCameraHost(
             if (status == WireCodec.ModStatus.OK.code) {
                 synchronized(lock) {
                     if (sessions[sessionId] === target) {
-                        target.cancelRamp()
-                        target.config = config
-                        target.device = device
-                        target.format = format
-                        target.currentZoom = nextZoom
-                        target.state = nextState
+                        target.commitReconfigure(config, device, format, nextZoom, nextState)
                         emitState = nextState
                     } else {
                         finalStatus = WireCodec.ModStatus.CANCELLED.code
+                    }
+                }
+            } else if (!target.pipeline.isActive) {
+                synchronized(lock) {
+                    if (sessions[sessionId] === target && target.state != CameraSessionState.Ready) {
+                        target.state = CameraSessionState.Ready
+                        emitState = CameraSessionState.Ready
                     }
                 }
             }

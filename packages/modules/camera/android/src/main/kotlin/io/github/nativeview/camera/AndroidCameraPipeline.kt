@@ -92,8 +92,10 @@ class CameraXSessionPipeline internal constructor(
     private var recordingWidth: Int = 1920
     private var recordingHeight: Int = 1080
 
+    override val isActive: Boolean get() = synchronized(stateLock) { sessionActive }
+
     internal val boundDeviceForTest: CameraDeviceInfo? get() = synchronized(stateLock) { boundDevice }
-    internal val isSessionActiveForTest: Boolean get() = sessionActive
+    internal val isSessionActiveForTest: Boolean get() = isActive
     internal val recordingDimsForTest: Pair<Int, Int> get() = synchronized(stateLock) { recordingWidth to recordingHeight }
     internal val boundUseCaseCountForTest: Int get() = synchronized(stateLock) { boundUseCases.size }
     internal val lastBindSpecDeviceIdForTest: String? get() = synchronized(stateLock) { lastBindSpec?.device?.id }
@@ -129,7 +131,7 @@ class CameraXSessionPipeline internal constructor(
                     onDone(WireCodec.ModStatus.CANCELLED.code)
                     return@requestProvider
                 }
-                try {
+                val status = try {
                     cameraProvider = provider
                     val effectiveSurface = synchronized(stateLock) {
                         if (surfaceProviderVersion != startSurfVer) lastSurfaceProvider else surfaceProvider
@@ -149,10 +151,11 @@ class CameraXSessionPipeline internal constructor(
                         }
                         snapshotHelper.clearCachedFrame()
                     }
-                    onDone(if (released.get()) WireCodec.ModStatus.CANCELLED.code else WireCodec.ModStatus.OK.code)
+                    if (released.get()) WireCodec.ModStatus.CANCELLED.code else WireCodec.ModStatus.OK.code
                 } catch (_: Throwable) {
-                    onDone(WireCodec.ModStatus.IO_ERROR.code)
+                    WireCodec.ModStatus.IO_ERROR.code
                 }
+                onDone(status)
             },
             onError = { _ ->
                 onDone(if (released.get()) WireCodec.ModStatus.CANCELLED.code else WireCodec.ModStatus.IO_ERROR.code)
@@ -224,8 +227,8 @@ class CameraXSessionPipeline internal constructor(
             prevBitrate = videoBitrateBps
         }
         var unboundPrev = false
-        try {
-            val bound = bindBackend.bindUseCases(
+        val bound = try {
+            bindBackend.bindUseCases(
                 provider = provider,
                 appContext = appContext,
                 mainExecutor = mainExecutor,
@@ -239,17 +242,6 @@ class CameraXSessionPipeline internal constructor(
                 attachAnalyzer = ::attachAnalyzer,
                 onBeforeUnbind = { unboundPrev = true },
             )
-            if (released.get()) {
-                runCatching { bindBackend.unbindUseCases(provider, bound.boundUseCases) }
-                return
-            }
-            synchronized(stateLock) {
-                applyBoundStateLocked(bound)
-                photoJpegQuality = jpegQuality
-                videoBitrateBps = bitrateBps
-                commitSpecLocked(spec, surfaceProv, frameCb, expectedSurfVer, expectedFrameVer, active = true)
-            }
-            applyBoundControls(bound.camera, spec)
         } catch (t: Throwable) {
             if (unboundPrev) {
                 val restoreSpec = prevSpec
@@ -268,7 +260,7 @@ class CameraXSessionPipeline internal constructor(
                         applyBoundStateLocked(restored)
                         sessionActive = true
                     }
-                    applyBoundControls(restored.camera, restoreSpec!!)
+                    runCatching { applyBoundControls(restored.camera, restoreSpec!!) }
                 } else {
                     synchronized(stateLock) {
                         clearBoundUseCasesLocked()
@@ -279,6 +271,17 @@ class CameraXSessionPipeline internal constructor(
             }
             throw t
         }
+        if (released.get()) {
+            runCatching { bindBackend.unbindUseCases(provider, bound.boundUseCases) }
+            return
+        }
+        synchronized(stateLock) {
+            applyBoundStateLocked(bound)
+            photoJpegQuality = jpegQuality
+            videoBitrateBps = bitrateBps
+            commitSpecLocked(spec, surfaceProv, frameCb, expectedSurfVer, expectedFrameVer, active = true)
+        }
+        runCatching { applyBoundControls(bound.camera, spec) }
     }
 
     private fun attachAnalyzer(analysis: ImageAnalysis, sessionId: Int, callback: CameraFrameCallback?) {
@@ -315,7 +318,7 @@ class CameraXSessionPipeline internal constructor(
     }
 
     override fun setActive(active: Boolean) {
-        sessionActive = active
+        synchronized(stateLock) { sessionActive = active }
         if (!active) snapshotHelper.clearCachedFrame()
         mainExecutor.execute {
             if (released.get()) return@execute

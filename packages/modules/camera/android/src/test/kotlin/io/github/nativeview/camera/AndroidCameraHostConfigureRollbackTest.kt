@@ -80,6 +80,8 @@ class AndroidCameraHostConfigureRollbackTest {
     }
 
     private open class ControllablePipeline : CameraSessionPipeline {
+        var activeState: Boolean = true
+        override val isActive: Boolean get() = activeState
         var nextBindStatus: Int = WireCodec.ModStatus.OK.code
         var lastTorch: CameraTorchMode = CameraTorchMode.Off
 
@@ -518,5 +520,74 @@ class AndroidCameraHostConfigureRollbackTest {
         assertEquals(0, pipeline.boundUseCaseCountForTest)
 
         pipeline.release()
+    }
+
+    @Test
+    fun cameraXBindOnDoneThrowPropagatesOnceAndPreservesLiveSession() {
+        val owner = object : LifecycleOwner {
+            private val reg = LifecycleRegistry(this).apply { currentState = Lifecycle.State.RESUMED }
+            override val lifecycle: Lifecycle get() = reg
+        }
+        val fakeBackend = object : CameraXBindBackend {
+            override fun requestProvider(
+                appContext: Context,
+                executor: Executor,
+                onReady: (ProcessCameraProvider?) -> Unit,
+                onError: (Throwable) -> Unit,
+            ) = onReady(null)
+
+            override fun bindUseCases(
+                provider: ProcessCameraProvider?,
+                appContext: Context,
+                mainExecutor: Executor,
+                spec: CameraXBindSpec,
+                surfaceProvider: Preview.SurfaceProvider?,
+                frameCallback: CameraFrameCallback?,
+                hasPreviewView: Boolean,
+                jpegQuality: Int,
+                bitrateBps: Int,
+                prevUseCases: List<UseCase>,
+                attachAnalyzer: (ImageAnalysis, Int, CameraFrameCallback?) -> Unit,
+                onBeforeUnbind: () -> Unit,
+            ): CameraXBoundState {
+                val p = Preview.Builder().build()
+                return CameraXBoundState(null, p, null, null, null, listOf(p))
+            }
+
+            override fun unbindUseCases(provider: ProcessCameraProvider?, useCases: List<UseCase>) {}
+        }
+        val pipeline = CameraXSessionPipeline(
+            context = RuntimeEnvironment.getApplication(),
+            diskSpaceProvider = { 512L * 1024L * 1024L },
+            mainExecutor = Executor { it.run() },
+            bindBackend = fakeBackend,
+        )
+        val delegate = object : CameraActivityDelegate {
+            override val lifecycleOwner: LifecycleOwner = owner
+            override fun requestPermissions(permissions: Array<String>, onResult: (Map<String, Boolean>) -> Unit) {}
+        }
+        AndroidCameraHost(
+            context = RuntimeEnvironment.getApplication(),
+            activityDelegate = delegate,
+            discovery = discovery,
+            pipelineFactory = { _, _, _ -> pipeline },
+            diskSpaceProvider = { 512L * 1024L * 1024L },
+            mainExecutor = Executor { it.run() },
+            permissionChecker = { PackageManager.PERMISSION_GRANTED },
+        ).use { host ->
+            var onDoneCalls = 0
+            val ex = runCatching {
+                host.openSession(42L, 1L, CameraSessionConfig(deviceId = "0", active = true)) { st, sid ->
+                    onDoneCalls++
+                    assertEquals(WireCodec.ModStatus.OK.code, st)
+                    assertEquals(1, sid)
+                    throw IllegalStateException("downstream onDone boom")
+                }
+            }.exceptionOrNull()
+            assertTrue(ex is IllegalStateException)
+            assertEquals(1, onDoneCalls)
+            assertEquals(1, host.sessionCount())
+            assertTrue(pipeline.isActive)
+        }
     }
 }

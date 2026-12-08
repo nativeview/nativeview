@@ -1,13 +1,14 @@
 package io.github.nativeview.camera
 
+import android.os.Handler
+import android.os.Looper
 import androidx.camera.core.Preview
 import androidx.camera.view.PreviewView
+import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.CameraDeviceInfo
 import io.github.nativeview.hybrid.CameraFormatInfo
 import io.github.nativeview.hybrid.CameraSessionConfig
 import io.github.nativeview.hybrid.CameraSessionState
-import android.os.Handler
-import android.os.Looper
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
@@ -84,6 +85,42 @@ internal data class ManagedCameraSession(
         }
         return next
     }
+
+    fun commitReconfigure(
+        nextConfig: CameraSessionConfig,
+        nextDevice: CameraDeviceInfo,
+        nextFormat: CameraFormatInfo?,
+        nextZoom: Float,
+        nextState: CameraSessionState,
+    ) {
+        cancelRamp()
+        config = nextConfig
+        device = nextDevice
+        format = nextFormat
+        currentZoom = nextZoom
+        state = nextState
+    }
+}
+
+internal data class PendingCameraPermission(val surfaceToken: Long, val cancel: () -> Unit)
+
+internal fun resolveCameraTarget(
+    discovery: CameraDiscoveryBackend,
+    config: CameraSessionConfig,
+    devices: List<CameraDeviceInfo>,
+): Triple<CameraDeviceInfo?, CameraFormatInfo?, Int?> {
+    val device = CameraPolicySupport.selectDevice(devices, config.deviceId, config.position, config.lensKind)
+        ?: return Triple(null, null, WireCodec.ModStatus.NOT_FOUND.code)
+    val format = try {
+        CameraPolicySupport.negotiateFormat(
+            runCatching { discovery.listFormats(device.id) }.getOrDefault(emptyList()),
+            config.formatId,
+            config.constraints,
+        )
+    } catch (e: WireCodec.DirectException) {
+        return Triple(null, null, e.statusCode())
+    }
+    return Triple(device, format, null)
 }
 
 internal fun defaultCameraMainExecutor(): Executor {

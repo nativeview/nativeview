@@ -23,6 +23,8 @@ import java.util.concurrent.Executor
  * a lightweight fake factory to test every L4 control, ramp, disk-full guard, and lifecycle path.
  */
 interface CameraSessionPipeline {
+    val isActive: Boolean get() = true
+
     fun bind(
         sessionId: Int,
         config: CameraSessionConfig,
