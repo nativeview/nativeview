@@ -269,6 +269,33 @@ class MainActivityTest {
     }
 
     @Test
+    fun clickingAnimateWhileStoppedDoesNotStartTickerUntilOnStart() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).create()
+        val activity = controller.get()
+        try {
+            activity.requireByTag<Button>(MainActivity.TAG_BTN_ANIMATE).performClick()
+            assertTrue("clicking animate while stopped must update config.isRunning", activity.config.isRunning)
+            assertFalse(
+                "clicking animate before onStart must not schedule ticker while stopped",
+                activity.stageHost.component.isTickScheduled(),
+            )
+            assertFalse(
+                "clicking animate before onStart must not register live shader nodes while stopped",
+                activity.stageHost.component.hasLiveNodes(),
+            )
+
+            controller.start()
+            assertTrue(
+                "onStart must schedule ticker once activity starts",
+                activity.stageHost.component.isTickScheduled(),
+            )
+            assertTrue(activity.stageHost.component.hasLiveNodes())
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
     fun startupAppliesSinglePreAttachFrameAndSmallPositiveSizesUseOneDpFloor() {
         val controller = Robolectric.buildActivity(MainActivity::class.java).create().start()
         val activity = controller.get()
