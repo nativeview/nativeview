@@ -286,10 +286,15 @@ class NvDatePickerComposeComponent : NvComposeNativeViewComponent {
         val shape: Shape = if (radiusDp > 0f) RoundedCornerShape(radiusDp.dp) else RectangleShape
         val hasCustomColor = (snap.hasExplicitTextColor || node.textStyle.color != SceneSemantics.DEFAULT_COLOR) &&
             Rgba.a(node.textStyle.color) > 0
-        val textColor = when {
-            iso == null -> Color(Rgba.toArgb(DatePickerModel.defaultPlaceholderRgba()))
-            hasCustomColor -> Color(Rgba.toArgb(node.textStyle.color))
-            else -> Color(Rgba.toArgb(DatePickerModel.defaultTextRgba()))
+        val resolvedTextColor = if (hasCustomColor) {
+            Color(Rgba.toArgb(node.textStyle.color))
+        } else {
+            Color(Rgba.toArgb(DatePickerModel.defaultTextRgba()))
+        }
+        val textColor = if (iso != null) {
+            resolvedTextColor
+        } else {
+            Color(Rgba.toArgb(DatePickerModel.defaultPlaceholderRgba()))
         }
         val fontSizeSp = if (
             (snap.hasExplicitFontSize || node.textStyle.fontSize != SceneSemantics.DEFAULT_FONT_SIZE) &&
@@ -311,7 +316,7 @@ class NvDatePickerComposeComponent : NvComposeNativeViewComponent {
         val iconColor = if (snap.hasTint) {
             Color(Rgba.toArgb(snap.tintRgba))
         } else {
-            Color(Rgba.toArgb(DatePickerModel.defaultTextRgba()))
+            resolvedTextColor
         }
         val padX = NvDatePickerPolicy.DATE_PICKER_PADDING_X_PX.dp
         val iconSz = NvDatePickerPolicy.DATE_PICKER_ICON_SIZE_PX.dp

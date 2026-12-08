@@ -305,4 +305,50 @@ void main() {
     final bareDropdown = tester.widget<DropdownButton<int>>(find.byType(DropdownButton<int>));
     expect(bareDropdown.onChanged, isNull);
   });
+
+  testWidgets('NvSelectFlutterOverlay syncs dropdownColor to opaque Visual.background and chevron to explicit text color',
+      (tester) async {
+    final optBytes = encodeSelectOptions(const <NvSelectOption>[
+      NvSelectOption(value: 'a', label: 'Alpha'),
+    ])!;
+    final darkBg = packRgba(30, 41, 59);
+    final lightFg = packRgba(241, 245, 249);
+    final b = SceneBuilder();
+    final root = b.node(const Rect.fromLTWH(0, 0, 240, 80));
+    final sel = b.node(const Rect.fromLTWH(10, 10, 200, 40), parent: root);
+    b
+      ..pinSlot(_selectShape, 24)
+      ..bits(_selectShape, sel, SelectTable.options, 10)
+      ..bits(_selectShape, sel, SelectTable.selectedIndex, 0)
+      ..bits(visualShape, sel, VisualTable.background, darkBg)
+      ..bits(typographyShape, sel, TypographyTable.color, lightFg)
+      ..explicit(typographyShape, sel, <FieldSpec>[TypographyTable.color])
+      ..primarySlot(sel, 24);
+    final controller = FakeNvCanvasController(b.build());
+    controller.payloads[10] = (SelectTable.optionsResourceKind, optBytes);
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(brightness: Brightness.light),
+        home: Scaffold(
+          body: SizedBox(
+            width: 240,
+            height: 80,
+            child: NvCanvasView(
+              controller: controller,
+              tablePainters: <NvTablePainter>[NvSelectTablePainter()],
+              overlays: const <NvTableOverlay<NvOverlayNodeSnapshot>>[NvSelectFlutterOverlay()],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final dd = tester.widget<DropdownButton<int>>(find.byType(DropdownButton<int>));
+    expect(dd.dropdownColor, nvColor(darkBg));
+    expect(dd.iconEnabledColor, nvColor(lightFg));
+    expect(dd.iconDisabledColor, nvColor(lightFg));
+  });
 }

@@ -240,10 +240,15 @@ class NvSelectComposeComponent : NvComposeNativeViewComponent {
         val shape: Shape = if (radiusDp > 0f) RoundedCornerShape(radiusDp.dp) else RectangleShape
         val hasCustomColor = (snap.hasExplicitTextColor || node.textStyle.color != SceneSemantics.DEFAULT_COLOR) &&
             Rgba.a(node.textStyle.color) > 0
-        val textColor = when {
-            !hasSelection -> Color(Rgba.toArgb(SelectModel.defaultPlaceholderRgba()))
-            hasCustomColor -> Color(Rgba.toArgb(node.textStyle.color))
-            else -> Color(Rgba.toArgb(SelectModel.defaultTextRgba()))
+        val resolvedTextColor = if (hasCustomColor) {
+            Color(Rgba.toArgb(node.textStyle.color))
+        } else {
+            Color(Rgba.toArgb(SelectModel.defaultTextRgba()))
+        }
+        val textColor = if (hasSelection) {
+            resolvedTextColor
+        } else {
+            Color(Rgba.toArgb(SelectModel.defaultPlaceholderRgba()))
         }
         val fontSizeSp = if (
             (snap.hasExplicitFontSize || node.textStyle.fontSize != SceneSemantics.DEFAULT_FONT_SIZE) &&
@@ -262,9 +267,11 @@ class NvSelectComposeComponent : NvComposeNativeViewComponent {
         } else {
             FontWeight.Normal
         }
-        val chevronColor = Color(
-            Rgba.toArgb(if (snap.hasTint) snap.tintRgba else SelectModel.defaultTextRgba()),
-        )
+        val chevronColor = if (snap.hasTint) {
+            Color(Rgba.toArgb(snap.tintRgba))
+        } else {
+            resolvedTextColor
+        }
         val padX = NvSelectPolicy.SELECT_PADDING_X_PX.dp
 
         CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {

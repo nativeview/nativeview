@@ -598,7 +598,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
             }
             return raw == NvOverlayLayer.RAW_SWALLOW || super.dispatchTouchEvent(ev);
         } finally {
-            if (!destroyed) renderer.clearRawPointerRelease();
+            if (!destroyed) renderer.finishRawTouchDispatch(isAttachedToWindow());
         }
     }
 

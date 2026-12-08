@@ -405,8 +405,8 @@ public final class NvButtonAndroidComponent implements NvAndroidNativeViewCompon
         } else if (view.isFocusable() != focusable) {
             view.setFocusable(focusable);
         }
-        if (view.isFocusableInTouchMode() != focusable) {
-            view.setFocusableInTouchMode(focusable);
+        if (view.isFocusableInTouchMode()) {
+            view.setFocusableInTouchMode(false);
         }
     }
 

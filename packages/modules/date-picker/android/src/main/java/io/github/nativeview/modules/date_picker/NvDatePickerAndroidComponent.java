@@ -372,9 +372,10 @@ public final class NvDatePickerAndroidComponent implements NvAndroidNativeViewCo
             btn.setText(displayText);
         }
 
+        final int resolvedTextArgb = resolveTextArgb(scene, nodeIndex);
         final int textArgb = isPlaceholder
                 ? Rgba.toArgb(DatePickerModel.defaultPlaceholderRgba())
-                : resolveTextArgb(scene, nodeIndex);
+                : resolvedTextArgb;
         if (!st.textStyled || st.lastTextArgb != textArgb) {
             btn.setTextColor(textArgb);
             st.lastTextArgb = textArgb;
@@ -396,7 +397,7 @@ public final class NvDatePickerAndroidComponent implements NvAndroidNativeViewCo
 
         final int iconArgb = model.hasTint()
                 ? Rgba.toArgb(model.tintRgba())
-                : Rgba.toArgb(DatePickerModel.defaultTextRgba());
+                : resolvedTextArgb;
         final int iconDensityBits = Float.floatToRawIntBits(density);
         if (!st.iconStyled
                 || st.lastIconArgb != iconArgb
@@ -535,8 +536,8 @@ public final class NvDatePickerAndroidComponent implements NvAndroidNativeViewCo
         } else if (view.isFocusable() != focusable) {
             view.setFocusable(focusable);
         }
-        if (view.isFocusableInTouchMode() != focusable) {
-            view.setFocusableInTouchMode(focusable);
+        if (view.isFocusableInTouchMode()) {
+            view.setFocusableInTouchMode(false);
         }
     }
 

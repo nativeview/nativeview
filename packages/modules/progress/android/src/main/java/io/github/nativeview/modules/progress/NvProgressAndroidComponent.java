@@ -472,8 +472,8 @@ public final class NvProgressAndroidComponent implements NvAndroidNativeViewComp
         } else if (view.isFocusable() != focusable) {
             view.setFocusable(focusable);
         }
-        if (view.isFocusableInTouchMode() != focusable) {
-            view.setFocusableInTouchMode(focusable);
+        if (view.isFocusableInTouchMode()) {
+            view.setFocusableInTouchMode(false);
         }
     }
 

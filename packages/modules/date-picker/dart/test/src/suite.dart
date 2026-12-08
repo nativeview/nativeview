@@ -104,4 +104,8 @@ void runDatePickerSuite(DatePickerCheck c) {
   final zeroRad = resolveDatePickerStyle(explicitZeroRadius: true, disabled: true);
   c.eq(zeroRad.radius, 0.0, 'explicit zero radius');
   c.eq(zeroRad.opacity, nvDatePickerDisabledOpacity, 'disabled opacity');
+  final lightOnDark = resolveDatePickerStyle(explicitTextRgba: 0xFFF9F5F1);
+  c.eq(lightOnDark.iconRgba, 0xFFF9F5F1, 'calendar icon inherits explicit text color when untinted');
+  final tintedDark = resolveDatePickerStyle(explicitTextRgba: 0xFFF9F5F1, tintRgba: 0xFFEB6325);
+  c.eq(tintedDark.iconRgba, 0xFFEB6325, 'explicit tint overrides text color for calendar icon');
 }

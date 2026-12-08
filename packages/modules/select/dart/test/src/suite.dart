@@ -139,4 +139,8 @@ void runSelectSuite(SelectCheck c) {
   final explicitOp = resolveSelectStyle(disabled: true, explicitOpacity: 0.25);
   c.eq(explicitOp.opacity, 0.25, 'explicit opacity overrides disabled');
   c.ok(explicitOp.hasExplicitOpacity, 'hasExplicitOpacity');
+  final lightOnDark = resolveSelectStyle(explicitTextRgba: 0xFFF9F5F1);
+  c.eq(lightOnDark.chevronRgba, 0xFFF9F5F1, 'chevron inherits explicit text color when untinted');
+  final tintedDark = resolveSelectStyle(explicitTextRgba: 0xFFF9F5F1, tintRgba: 0xFFEB6325);
+  c.eq(tintedDark.chevronRgba, 0xFFEB6325, 'explicit tint overrides text color for chevron');
 }

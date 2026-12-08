@@ -134,7 +134,7 @@ NvResolvedSelectStyle resolveSelectStyle({
   final textRgba = (explicitTextRgba != null && ((explicitTextRgba >>> 24) & 0xFF) > 0)
       ? explicitTextRgba
       : NvSelectPolicy.selectTextRgba;
-  final chevronRgba = tintRgba ?? NvSelectPolicy.selectTextRgba;
+  final chevronRgba = tintRgba ?? textRgba;
 
   final double radius;
   if (visBorderRadius.isFinite && visBorderRadius > 0.0) {

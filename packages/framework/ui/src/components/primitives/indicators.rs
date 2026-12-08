@@ -134,6 +134,7 @@ pub fn Progress(
             TypedStyle::new()
                 .width_pct(100.0)
                 .min_width_px(0.0)
+                .min_height_px(nativeview_progress::PROGRESS_DEFAULT_HEIGHT)
                 .color(theme.status.accent.solid)
                 .merge_opt(nv_style.get().as_ref())
         })

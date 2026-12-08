@@ -5,11 +5,7 @@ use nativeview_store::Length;
 use nativeview_tables::tables::{Layout, Visual, has_visual_children};
 
 use crate::Toggle;
-
-/// Default switch capsule track width in logical points.
-pub const TOGGLE_CAPSULE_WIDTH: f32 = 44.0;
-/// Default switch capsule track height in logical points.
-pub const TOGGLE_CAPSULE_HEIGHT: f32 = 24.0;
+pub use crate::{TOGGLE_CAPSULE_HEIGHT, TOGGLE_CAPSULE_WIDTH};
 
 #[inline]
 fn clamp_non_neg(v: f32) -> f32 {

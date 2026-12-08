@@ -168,12 +168,13 @@ pub fn NativeSwitch(
                 .tab_index(move || tab_index.get()),
         );
 
-    if nv_style.is_reactive() || nv_style.get().is_some() || tip_ctx.is_some() {
-        node = node.style(move || {
-            let base = nv_style.get().unwrap_or_default();
-            apply_tooltip_disabled_pointer_events(base, disabled.get(), tip_ctx)
-        });
-    }
+    node = node.style(move || {
+        let base = TypedStyle::new()
+            .min_width_px(nativeview_toggle::TOGGLE_CAPSULE_WIDTH)
+            .min_height_px(nativeview_toggle::TOGGLE_CAPSULE_HEIGHT)
+            .merge_opt(nv_style.get().as_ref());
+        apply_tooltip_disabled_pointer_events(base, disabled.get(), tip_ctx)
+    });
 
     node = node.with(mods);
 

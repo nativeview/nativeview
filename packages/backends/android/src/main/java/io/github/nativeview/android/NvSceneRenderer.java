@@ -158,6 +158,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     int closeTarget() { return overlayLayer.closeTarget(); }
     boolean hasBackHandler() { return overlayLayer.hasBackHandler(); }
     int dispatchRawTouch(MotionEvent ev) { return overlayLayer.dispatchRawTouch(ev); }
+    void finishRawTouchDispatch(boolean attachedToWindow) { overlayLayer.finishRawTouchDispatch(attachedToWindow); }
     void clearRawPointerRelease() { overlayLayer.clearRawPointerRelease(); }
     void dispatchRawGenericMotion(MotionEvent ev) { overlayLayer.dispatchRawGenericMotion(ev); }
 
@@ -505,7 +506,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             NvBoxViews.syncPressRipple(n.view, n.style, Float.intBitsToFloat(n.style.lastRadiusBits));
         }
         n.view.setOnClickListener(v -> {
-            if (!overlayLayer.consumeRawPointerRelease() && !isSubtreeDisabled(v))
+            if (!overlayLayer.consumeRawPointerRelease(v) && !isSubtreeDisabled(v))
                 surface.send(r -> r.press(n.id, now(), n.w * 0.5f, n.h * 0.5f));
         });
     }

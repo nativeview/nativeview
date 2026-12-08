@@ -5,6 +5,7 @@ import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
@@ -118,6 +119,8 @@ public final class NvToggleAndroidComponent implements NvAndroidNativeViewCompon
             sw.setMinHeight(0);
             sw.setMinimumHeight(0);
             sw.setSwitchMinWidth(0);
+            sw.setPadding(0, 0, 0, 0);
+            sw.setGravity(Gravity.CENTER);
             sw.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
             view = sw;
         }
@@ -367,8 +370,8 @@ public final class NvToggleAndroidComponent implements NvAndroidNativeViewCompon
         } else if (view.isFocusable() != focusable) {
             view.setFocusable(focusable);
         }
-        if (view.isFocusableInTouchMode() != focusable) {
-            view.setFocusableInTouchMode(focusable);
+        if (view.isFocusableInTouchMode()) {
+            view.setFocusableInTouchMode(false);
         }
     }
 

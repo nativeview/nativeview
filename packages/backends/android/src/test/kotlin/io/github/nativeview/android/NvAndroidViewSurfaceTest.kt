@@ -788,6 +788,68 @@ class NvAndroidViewSurfaceTest {
     }
 
     @Test
+    fun attachedWindowDeferredPerformClickDoesNotDoubleEmitPressAfterRawTouchUp() {
+        val activity = Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
+        val backend = FakeSurfaceBackend().apply { rawPointerEnabled = true }
+        val scene = TestScene(frameId = 1L)
+            .node(2, 1, 0f, 0f, 200f, 100f)
+            .node(3, 2, 0f, 50f, 100f, 40f)
+        val interaction = scene.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
+        scene.setEvents(interaction, 3, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
+        val text = scene.table(NvTables.Text.KEY, NvTables.Text.WORDS)
+        scene.set(text, 3, NvTables.Text.TEXT, "Action")
+        backend.nextScene = scene
+
+        val surface = NvAndroidViewSurface(activity, 9, backend)
+        activity.setContentView(surface)
+        surface.attachApp("/libnv_app.so", false)
+        surface.measure(MeasureSpec.makeMeasureSpec(200, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(100, MeasureSpec.EXACTLY))
+        surface.layout(0, 0, 200, 100)
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertTrue(surface.isAttachedToWindow)
+
+        val buttonView = findTextView(surface, "Action")
+        assertNotNull(buttonView)
+
+        // 1. Touch DOWN + UP directly on the attached pressable View: AOSP queues View.post(mPerformClick).
+        //    Raw pointer UP already targeted core (POINTER_OUTCOME_TARGETED), so running the Looper
+        //    must suppress the deferred OnClickListener instead of emitting a duplicate PRESS.
+        backend.sentRings.clear()
+        backend.rawOutcomeHandler = { NvRuntimeAbi.POINTER_OUTCOME_TARGETED }
+        val d1 = MotionEvent.obtain(100L, 100L, MotionEvent.ACTION_DOWN, 20f, 70f, 0)
+        val u1 = MotionEvent.obtain(100L, 120L, MotionEvent.ACTION_UP, 20f, 70f, 0)
+        surface.dispatchTouchEvent(d1)
+        surface.dispatchTouchEvent(u1)
+        d1.recycle()
+        u1.recycle()
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(2, backend.sentRings.size)
+        assertEquals(NvAbi.INTERACTION_EVENT_POINTER_DOWN, backend.sentRings[0].event(0))
+        assertEquals(NvAbi.INTERACTION_EVENT_POINTER_UP, backend.sentRings[1].event(0))
+
+        // 2. Subsequent programmatic / TalkBack performClick() must still emit PRESS.
+        backend.sentRings.clear()
+        assertTrue(buttonView!!.performClick())
+        assertEquals(1, backend.sentRings.size)
+        assertEquals(NvAbi.INTERACTION_EVENT_PRESS, backend.sentRings[0].event(0))
+
+        // 3. Touch UP outside buttonView while attached must NOT block an immediate performClick() on buttonView.
+        backend.sentRings.clear()
+        val d2 = MotionEvent.obtain(200L, 200L, MotionEvent.ACTION_DOWN, 10f, 10f, 0)
+        val u2 = MotionEvent.obtain(200L, 220L, MotionEvent.ACTION_UP, 10f, 10f, 0)
+        surface.dispatchTouchEvent(d2)
+        surface.dispatchTouchEvent(u2)
+        d2.recycle()
+        u2.recycle()
+        backend.sentRings.clear()
+        assertTrue(buttonView.performClick())
+        assertEquals(1, backend.sentRings.size)
+        assertEquals(NvAbi.INTERACTION_EVENT_PRESS, backend.sentRings[0].event(0))
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        surface.destroy()
+    }
+
+    @Test
     fun liveReducedMotionContentObserverUpdatesAndUnregistersCleanly() {
         val activity = Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
         val cr = activity.contentResolver

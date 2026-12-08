@@ -5,11 +5,7 @@ use nativeview_store::Length;
 use nativeview_tables::tables::{Layout, Visual, has_visual_children};
 
 use crate::Progress;
-
-/// Default intrinsic width of a standalone linear progress bar in logical points.
-pub const PROGRESS_DEFAULT_WIDTH: f32 = 120.0;
-/// Default intrinsic height of a standalone linear progress bar in logical points.
-pub const PROGRESS_DEFAULT_HEIGHT: f32 = 8.0;
+pub use crate::{PROGRESS_DEFAULT_HEIGHT, PROGRESS_DEFAULT_WIDTH};
 
 #[inline]
 fn clamp_non_neg(v: f32) -> f32 {

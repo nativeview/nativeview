@@ -215,24 +215,24 @@ pub fn NativeSlider(
         )
         .with(inter_props);
 
-    let needs_style = nv_style_copy.is_reactive()
-        || nv_style_copy.get().is_some()
-        || direction_copy.is_reactive()
-        || direction_copy.get().is_some()
-        || untrack(|| is_rtl.get())
-        || tip_ctx.is_some();
-    if needs_style {
-        node = node.style(move || {
-            let mut base = TypedStyle::new();
-            if let Some(dir) = direction_copy.get() {
-                base = base.direction(dir);
-            } else if is_rtl.get() {
-                base = base.direction(LayoutDirection::Rtl);
-            }
-            let merged = base.merge_opt(nv_style_copy.get().as_ref());
-            apply_tooltip_disabled_pointer_events(merged, disabled_copy.get(), tip_ctx)
-        });
-    }
+    node = node.style(move || {
+        let mut base = if orientation_copy.get() == Orientation::Vertical {
+            TypedStyle::new()
+                .min_width_px(nativeview_slider::policy::slider_thickness())
+                .min_height_px(nativeview_slider::policy::slider_default_length())
+        } else {
+            TypedStyle::new()
+                .min_width_px(nativeview_slider::policy::slider_thumb_diameter())
+                .min_height_px(nativeview_slider::policy::slider_thickness())
+        };
+        if let Some(dir) = direction_copy.get() {
+            base = base.direction(dir);
+        } else if is_rtl.get() {
+            base = base.direction(LayoutDirection::Rtl);
+        }
+        let merged = base.merge_opt(nv_style_copy.get().as_ref());
+        apply_tooltip_disabled_pointer_events(merged, disabled_copy.get(), tip_ctx)
+    });
 
     node = node.with(mods);
 

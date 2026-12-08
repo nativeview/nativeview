@@ -58,6 +58,11 @@ use nativeview_store::{NvTable, Rgba, Str};
 #[cfg(feature = "layout")]
 pub use layout_hooks::ToggleMeasureHook;
 
+/// Default switch capsule track width in logical points.
+pub const TOGGLE_CAPSULE_WIDTH: f32 = 44.0;
+/// Default switch capsule track height in logical points.
+pub const TOGGLE_CAPSULE_HEIGHT: f32 = 24.0;
+
 /// Semantic toggle switch node table (`nv.toggle`).
 ///
 /// # Examples

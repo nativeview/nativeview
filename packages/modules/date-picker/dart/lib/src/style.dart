@@ -134,7 +134,7 @@ NvResolvedDatePickerStyle resolveDatePickerStyle({
   final textRgba = (explicitTextRgba != null && ((explicitTextRgba >>> 24) & 0xFF) > 0)
       ? explicitTextRgba
       : NvDatePickerPolicy.datePickerTextRgba;
-  final iconRgba = tintRgba ?? NvDatePickerPolicy.datePickerTextRgba;
+  final iconRgba = tintRgba ?? textRgba;
 
   final double radius;
   if (visBorderRadius.isFinite && visBorderRadius > 0.0) {

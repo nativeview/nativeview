@@ -375,7 +375,7 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
         st.resolvedRadiusDp = radiusDp;
         final int chevronArgb = model.hasTint()
                 ? Rgba.toArgb(model.tintRgba())
-                : Rgba.toArgb(SelectModel.defaultTextRgba());
+                : textArgb;
         final GradientDrawable bg = st.background;
         if (!st.bgStyled
                 || st.lastFillArgb != fillArgb
@@ -383,6 +383,8 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
                 || st.lastStrokePx != strokePx) {
             bg.setColor(fillArgb);
             bg.setStroke(strokePx, borderArgb);
+            st.popupBackground.setColor(fillArgb);
+            st.popupBackground.setStroke(strokePx, borderArgb);
             st.lastFillArgb = fillArgb;
             st.lastBorderArgb = borderArgb;
             st.lastStrokePx = strokePx;
@@ -398,6 +400,10 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
         }
         if (sp.getBackground() != st.layeredBackground) {
             sp.setBackground(st.layeredBackground);
+        }
+        if (!st.popupBgAttached) {
+            sp.setPopupBackgroundDrawable(st.popupBackground);
+            st.popupBgAttached = true;
         }
         applyGeometryClamp(st);
     }
@@ -480,7 +486,13 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
     }
 
     private static void applyGeometryClamp(NodeState st) {
-        if (st.spinner == null || !st.bgStyled) return;
+        if (st.spinner == null) return;
+        final int wPx = Math.round(st.widthDp * st.density);
+        if (wPx > 0 && st.lastDropDownWidthPx != wPx) {
+            st.spinner.setDropDownWidth(wPx);
+            st.lastDropDownWidthPx = wPx;
+        }
+        if (!st.bgStyled) return;
         final float maxRadiusDp = (st.widthDp > 0f && st.heightDp > 0f)
                 ? Math.min(st.widthDp, st.heightDp) * 0.5f
                 : st.resolvedRadiusDp;
@@ -488,6 +500,7 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
         final int radiusBits = Float.floatToRawIntBits(radiusPx);
         if (st.lastRadiusBits != radiusBits) {
             st.background.setCornerRadius(radiusPx);
+            st.popupBackground.setCornerRadius(radiusPx);
             st.lastRadiusBits = radiusBits;
         }
     }
@@ -499,8 +512,8 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
         } else if (view.isFocusable() != focusable) {
             view.setFocusable(focusable);
         }
-        if (view.isFocusableInTouchMode() != focusable) {
-            view.setFocusableInTouchMode(focusable);
+        if (view.isFocusableInTouchMode()) {
+            view.setFocusableInTouchMode(false);
         }
     }
 
@@ -527,6 +540,7 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
         final SelectAdapter adapter;
         final int subtag;
         final GradientDrawable background = new GradientDrawable();
+        final GradientDrawable popupBackground = new GradientDrawable();
         final ChevronDrawable chevronDrawable = new ChevronDrawable();
         final LayerDrawable layeredBackground =
                 new LayerDrawable(new Drawable[] {background, chevronDrawable});
@@ -546,10 +560,12 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
         boolean syncing;
         boolean appliedFallbackLabel;
         boolean bgStyled;
+        boolean popupBgAttached;
         int lastFillArgb;
         int lastBorderArgb;
         int lastStrokePx;
         int lastRadiusBits = -1;
+        int lastDropDownWidthPx;
         int lastLayoutDirection = -1;
         int lastChevronArgb;
         boolean lastChevronRtl;

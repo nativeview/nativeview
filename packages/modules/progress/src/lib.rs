@@ -69,6 +69,11 @@ mod tick_hook;
 pub use layout_hooks::ProgressMeasureHook;
 pub use tick_hook::ProgressTickHook;
 
+/// Default intrinsic width of a standalone linear progress bar in logical points.
+pub const PROGRESS_DEFAULT_WIDTH: f32 = 120.0;
+/// Default intrinsic height of a standalone linear progress bar in logical points.
+pub const PROGRESS_DEFAULT_HEIGHT: f32 = 8.0;
+
 use nativeview_store::{NvTable, Rgba};
 
 /// Progress indicator node table (`nv.progress`).

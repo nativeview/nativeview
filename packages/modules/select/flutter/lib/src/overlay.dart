@@ -237,6 +237,7 @@ final class NvSelectFlutterOverlay extends NvTableOverlay<NvSelectOverlaySnapsho
               disabledHint: selectedTextWidget,
               isExpanded: true,
               isDense: true,
+              dropdownColor: ((st.bgRgba >>> 24) & 0xFF) >= 0xF0 ? nvColor(st.bgRgba) : null,
               iconEnabledColor: nvColor(st.chevronRgba),
               iconDisabledColor: nvColor(st.chevronRgba),
               iconSize: nvSelectChevronSize + 4.0,
