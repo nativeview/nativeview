@@ -26,7 +26,7 @@ impl NvWebConformanceProbe {
     }
 
     /// Mounts a `WebBackend` with the opt-in module pack (`nv.canvas`, `nv.svg`, `nv.shader`,
-    /// `nv.gauge`) registered for `PackConformance` verification.
+    /// `nv.gauge`, `nv.chart`) registered for `PackConformance` verification.
     pub fn new_pack(container_id: &str, width: f32, height: f32) -> Result<Self, JsValue> {
         Self::mount(container_id, width, height, true)
     }
@@ -39,6 +39,7 @@ impl NvWebConformanceProbe {
             let _ = nativeview_svg::Svg::slot();
             let _ = nativeview_shader::Shader::slot();
             let _ = nativeview_gauge::Gauge::slot();
+            let _ = nativeview_charts::Chart::slot();
         }
         let doc = web_sys::window()
             .and_then(|w| w.document())
@@ -52,7 +53,8 @@ impl NvWebConformanceProbe {
             web.register_table_system(nativeview_canvas_web::CanvasWebSystem::new())
                 .register_table_system(nativeview_svg_web::SvgWebSystem)
                 .register_table_system(nativeview_shader_web::ShaderWebSystem::new())
-                .register_table_system(nativeview_gauge_web::GaugeWebSystem);
+                .register_table_system(nativeview_gauge_web::GaugeWebSystem)
+                .register_table_system(nativeview_charts_web::ChartWebSystem);
         }
         web.set_viewport(SurfaceId::ROOT, Viewport { width, height, scale_factor: 1.0 });
         Ok(Self {

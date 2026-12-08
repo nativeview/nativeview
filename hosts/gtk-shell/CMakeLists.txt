@@ -134,7 +134,7 @@ add_test(NAME gtk_native_component_test COMMAND nv_gtk_native_component_test)
 add_executable(nv_gtk_pack_conformance_test tests/pack_conformance.cpp)
 nv_set_desktop_warnings(nv_gtk_pack_conformance_test)
 target_link_libraries(nv_gtk_pack_conformance_test PRIVATE nv::backend_gtk nv::host_test_support)
-nv_configure_host_modules(TARGET nv_gtk_pack_conformance_test HOST gtk SCOPE PRIVATE EXPLICIT_MODULES MODULES "canvas;svg;shader;gauge")
+nv_configure_host_modules(TARGET nv_gtk_pack_conformance_test HOST gtk SCOPE PRIVATE EXPLICIT_MODULES MODULES "canvas;svg;shader;gauge;charts")
 add_test(NAME gtk_pack_conformance_test COMMAND nv_gtk_pack_conformance_test)
 
 nv_host_sanitize(nv_backend_gtk nv_gtk_shell nv_gtk_shell_test nv_gtk_backend_consumer_check nv_native_component_gtk nv_gtk_native_component_test nv_gtk_pack_conformance_test)

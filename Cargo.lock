@@ -4349,6 +4349,7 @@ version = "0.1.0-rc.1"
 dependencies = [
  "nativeview-abi",
  "nativeview-canvas",
+ "nativeview-charts",
  "nativeview-engine",
  "nativeview-gauge",
  "nativeview-layout",

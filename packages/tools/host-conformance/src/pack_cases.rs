@@ -2,10 +2,17 @@
 //!
 //! Runs strictly outside the zero-module backend conformance loop (`cases()`), verifying
 //! single-sourced cross-host rendering parity for optional capability modules (`nv.canvas`,
-//! `nv.svg`, `nv.shader`, `nv.gauge`) over the exact same `NV02` + `Probe` contract.
+//! `nv.svg`, `nv.shader`, `nv.gauge`, `nv.chart`) over the exact same `NV02` + `Probe` contract.
 
 use nativeview_abi::ColorRgba;
 use nativeview_canvas::{Canvas, parity::canonical_parity_96x96_draw_list};
+use nativeview_charts::{
+    Chart,
+    parity::{
+        PARITY_HEIGHT, PARITY_WIDTH, blend_over, canonical_heatmap_spec, canonical_parity_palette,
+        canonical_stacked_bar_spec,
+    },
+};
 use nativeview_gauge::{GaugeStyle, GaugeValue};
 use nativeview_shader::{
     SHADER_FLAG_CLIP_TO_BOUNDS, Shader, ShaderPreset, ShaderUniforms, eval_preset_rgba,
@@ -30,6 +37,7 @@ pub fn pack_cases() -> Vec<CaseVector> {
         svg_tint_and_rtl_mirror(),
         shader_presets_and_uniforms(),
         gauge_linear_fill(),
+        charts_stacked_bar_and_heatmap(),
     ]
 }
 
@@ -242,6 +250,58 @@ fn gauge_linear_fill() -> CaseVector {
     });
     b.expect_pixel(30.0, 16.0, GREEN)
         .expect_pixel(170.0, 16.0, GREEN);
+
+    b.finish()
+}
+
+/// `nv.chart` canonical `160x96` `StackedBar` -> `Heatmap` live `FlatResource` delta update.
+fn charts_stacked_bar_and_heatmap() -> CaseVector {
+    let w = PARITY_WIDTH as f32;
+    let h = PARITY_HEIGHT as f32;
+    let mut b = CaseBuilder::new("pack/charts_stacked_bar_and_heatmap", w, h);
+    let stacked = canonical_stacked_bar_spec();
+    let heatmap = canonical_heatmap_spec();
+    let palette = canonical_parity_palette();
+
+    let node = b.frame(|tx| {
+        let root = tx.create();
+        tx.edit::<Layout>(root).width(Length::points(w)).height(Length::points(h));
+        tx.edit::<Visual>(root).background(BG_DARK);
+
+        let chart = tx.create();
+        tx.edit::<Layout>(chart).width(Length::points(w)).height(Length::points(h));
+        tx.edit::<Chart>(chart)
+            .spec(Some(&stacked))
+            .palette(Some(&palette));
+        tx.set_children(root, &[chart]);
+        tx.set_children(NodeId::ROOT, &[root]);
+        chart
+    });
+    // Frame 0: canonical StackedBar interior probes (bg, both categories x both series, threshold).
+    b.expect_frames(&[node])
+        .expect_pixel(80.0, 4.0, palette.bg)
+        .expect_pixel(43.0, 15.0, palette.bg)
+        .expect_pixel(43.0, 71.0, palette.series[0])
+        .expect_pixel(43.0, 41.0, palette.series[1])
+        .expect_pixel(110.0, 79.0, palette.series[0])
+        .expect_pixel(110.0, 49.0, palette.series[1])
+        .expect_pixel(77.0, 60.0, palette.bg)
+        .expect_pixel(110.0, 19.0, palette.threshold);
+
+    // Frame 1: swap `Chart::spec` resource to canonical 2x2 Heatmap (0.28 alpha cells + gap).
+    b.frame(|tx| {
+        tx.edit::<Chart>(node).spec(Some(&heatmap));
+    });
+    let c00 = blend_over(palette.bg, palette.series[0], 0.28);
+    let c01 = blend_over(palette.bg, palette.series[1], 0.28);
+    let c10 = blend_over(palette.bg, palette.series[2], 0.28);
+    let c11 = blend_over(palette.bg, palette.series[4], 0.28);
+    b.expect_pixel(80.0, 4.0, palette.bg)
+        .expect_pixel(45.0, 29.0, Rgba::rgb(c00[0], c00[1], c00[2]))
+        .expect_pixel(114.0, 29.0, Rgba::rgb(c01[0], c01[1], c01[2]))
+        .expect_pixel(45.0, 66.0, Rgba::rgb(c10[0], c10[1], c10[2]))
+        .expect_pixel(114.0, 66.0, Rgba::rgb(c11[0], c11[1], c11[2]))
+        .expect_pixel(79.0, 47.0, palette.bg);
 
     b.finish()
 }

@@ -12,6 +12,7 @@ import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.PackConformance
 import io.github.nativeview.modules.canvas.NvCanvasAndroidComponent
+import io.github.nativeview.modules.charts.NvChartsAndroidComponent
 import io.github.nativeview.modules.gauge.NvGaugeAndroidComponent
 import io.github.nativeview.modules.shader.NvShaderAndroidComponent
 import io.github.nativeview.modules.svg.NvSvgAndroidComponent
@@ -75,6 +76,7 @@ class PackConformanceTest {
             .register(NvSvgAndroidComponent())
             .register(NvShaderAndroidComponent())
             .register(NvGaugeAndroidComponent())
+            .register(NvChartsAndroidComponent())
         private val renderer = NvSceneRenderer(context, root, 1f, components)
         private val reader = SceneReader()
 
