@@ -243,4 +243,21 @@ final class OverlayMappingTests: XCTestCase {
         XCTAssertEqual(blurView.layer?.cornerCurve, .continuous)
         XCTAssertEqual(blurView.nvTintOverlayView?.layer?.cornerCurve, .continuous)
     }
+
+    @MainActor
+    func testCompactStageWidthClampsCardCleanlyWithinNarrowViewport() throws {
+        let bridge = try BlurShowcaseSceneBridge()
+        let config = BlurShowcaseConfig()
+
+        bridge.update(config: config, stageSize: CGSize(width: 240, height: 220))
+        let narrowDesc = try XCTUnwrap(bridge.currentDescriptor)
+        XCTAssertEqual(narrowDesc.frame.width, 220, accuracy: 1e-4)
+        XCTAssertGreaterThanOrEqual(narrowDesc.frame.minX, 0)
+        XCTAssertLessThanOrEqual(narrowDesc.frame.maxX, 240)
+
+        bridge.update(config: config, stageSize: CGSize(width: 360, height: 240))
+        let phoneDesc = try XCTUnwrap(bridge.currentDescriptor)
+        XCTAssertEqual(phoneDesc.frame.width, 336, accuracy: 1e-4)
+        XCTAssertEqual(phoneDesc.frame.minX, 12, accuracy: 1e-4)
+    }
 }

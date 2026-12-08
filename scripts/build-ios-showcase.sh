@@ -57,11 +57,15 @@ fi
 
 DERIVED_DATA="$BUILD_DIR/DerivedData"
 APP_BUNDLE="$BUILD_DIR/${APP_NAME}.app"
-HOST_ARCH="$(uname -m)"
-if [[ "$HOST_ARCH" != "arm64" && "$HOST_ARCH" != "x86_64" ]]; then
-  HOST_ARCH="arm64"
-fi
-TARGET_TRIPLE="${HOST_ARCH}-apple-ios${IOS_MIN}-simulator"
+SIM_ARCH="${NV_IOS_SIM_ARCH:-$(uname -m)}"
+case "$SIM_ARCH" in
+  arm64|x86_64) ;;
+  *)
+    echo "error: unsupported iOS Simulator architecture: $SIM_ARCH (expected arm64 or x86_64)" >&2
+    exit 2
+    ;;
+esac
+TARGET_TRIPLE="${SIM_ARCH}-apple-ios${IOS_MIN}-simulator"
 
 if [[ "$SKIP_CODEGEN" != "1" ]]; then
   echo "==> [1/4] Generating NV ABI / Swift bindings..."
@@ -70,7 +74,8 @@ else
   echo "==> [1/4] Skipping NV ABI codegen (NV_SKIP_CODEGEN=1)..."
 fi
 
-echo "==> [2/4] Building ${SCHEME} for iOS Simulator..."
+echo "==> [2/4] Building ${SCHEME} for iOS Simulator (${SIM_ARCH})..."
+rm -rf "$APP_BUNDLE"
 mkdir -p "$BUILD_DIR" "$APP_BUNDLE"
 XCODE_LOG="$BUILD_DIR/xcodebuild.log"
 if ! (
@@ -79,8 +84,10 @@ if ! (
     -scheme "$SCHEME" \
     -destination 'generic/platform=iOS Simulator' \
     -derivedDataPath "$DERIVED_DATA" \
+    ARCHS="$SIM_ARCH" \
+    ONLY_ACTIVE_ARCH=YES \
     CODE_SIGNING_ALLOWED=NO \
-    OTHER_SWIFT_FLAGS="-warnings-as-errors" \
+    OTHER_SWIFT_FLAGS='$(inherited) -warnings-as-errors' \
     >"$XCODE_LOG" 2>&1
 ); then
   cat "$XCODE_LOG" >&2
@@ -98,9 +105,12 @@ while IFS= read -r -d '' lib; do
 done < <(find "$PRODUCTS_DIR" -maxdepth 2 \( -name "*.o" -o -name "lib*.a" \) ! -name "*Tests*" -print0)
 
 MODULE_MAP_FLAGS=()
-while IFS= read -r -d '' mmap; do
-  MODULE_MAP_FLAGS+=(-Xcc "-fmodule-map-file=$mmap")
-done < <(find "$GEN_MODULE_MAPS" -maxdepth 1 -name "*.modulemap" -print0 2>/dev/null)
+if [[ -d "$GEN_MODULE_MAPS" ]]; then
+  MODULE_MAP_FLAGS+=(-I "$GEN_MODULE_MAPS")
+  while IFS= read -r -d '' mmap; do
+    MODULE_MAP_FLAGS+=(-Xcc "-fmodule-map-file=$mmap")
+  done < <(find "$GEN_MODULE_MAPS" -maxdepth 1 -name "*.modulemap" -print0)
+fi
 
 if [[ "${#SWIFT_OBJ_LIBS[@]}" -eq 0 ]]; then
   echo "error: no compiled Swift/ObjC products found under $PRODUCTS_DIR" >&2
@@ -125,7 +135,6 @@ xcrun --sdk iphonesimulator swiftc \
   -warnings-as-errors \
   -I "$PRODUCTS_DIR" \
   -I "$PRODUCTS_DIR/include" \
-  -I "$GEN_MODULE_MAPS" \
   "${INCLUDE_FLAGS[@]}" \
   ${MODULE_MAP_FLAGS[@]+"${MODULE_MAP_FLAGS[@]}"} \
   -L "$PRODUCTS_DIR" \

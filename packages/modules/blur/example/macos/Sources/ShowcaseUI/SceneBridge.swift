@@ -61,7 +61,7 @@ private final class SceneState: @unchecked Sendable {
         frameId &+= 1
         if frameId == 0 { frameId = 1 }
 
-        let width = max(320, stageSize.width)
+        let width = max(240, stageSize.width)
         let height = max(200, stageSize.height)
         let sx = width / ShowcaseBackdrop.stageSize.width
         let sy = height / ShowcaseBackdrop.stageSize.height
@@ -90,7 +90,7 @@ private final class SceneState: @unchecked Sendable {
             rootChildren.append(node)
         }
 
-        let cardW = width < 460 ? min(max(260, width - 24), 340) : min(max(260, width * 0.62), 420)
+        let cardW = width < 460 ? min(max(220, width - 24), 340) : min(max(260, width * 0.62), 420)
         let cardH = min(max(148, height * 0.74), 184)
         let cardRect = CGRect(
             x: (width - cardW) * 0.5,

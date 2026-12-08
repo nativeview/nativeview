@@ -289,14 +289,19 @@ public struct BlurShowcaseView: View {
             Text("Tint Overlay")
                 .font(.subheadline.weight(.semibold))
             if compactGrid {
+                let all = ShowcaseTint.allCases
+                let rowStarts = Array(stride(from: 0, to: all.count, by: 2))
                 VStack(spacing: 8) {
-                    HStack(spacing: 8) {
-                        tintButton(for: .clear, expand: true)
-                        tintButton(for: .frostedLight, expand: true)
-                    }
-                    HStack(spacing: 8) {
-                        tintButton(for: .deepIndigo, expand: true)
-                        tintButton(for: .warmAmber, expand: true)
+                    ForEach(rowStarts, id: \.self) { start in
+                        HStack(spacing: 8) {
+                            tintButton(for: all[start], expand: true)
+                            if start + 1 < all.count {
+                                tintButton(for: all[start + 1], expand: true)
+                            } else {
+                                Color.clear
+                                    .frame(maxWidth: .infinity, maxHeight: 0)
+                            }
+                        }
                     }
                 }
             } else {
