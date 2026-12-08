@@ -15,6 +15,7 @@ workspace:
   - packages/modules/charts/dart
   - packages/modules/checkbox/dart
   - packages/modules/clipboard/dart
+  - packages/modules/color-picker/dart
   - packages/modules/date-picker/dart
   - packages/modules/date-text/dart
   - packages/modules/filesystem/dart
@@ -26,6 +27,7 @@ workspace:
   - packages/modules/notifications/dart
   - packages/modules/progress/dart
   - packages/modules/secure-store/dart
+  - packages/modules/segmented-control/dart
   - packages/modules/select/dart
   - packages/modules/slider/dart
   - packages/modules/svg/dart
@@ -39,11 +41,13 @@ workspace:
   - packages/modules/charts/flutter
   - packages/modules/checkbox/flutter
   - packages/modules/clipboard/flutter
+  - packages/modules/color-picker/flutter
   - packages/modules/date-picker/flutter
   - packages/modules/date-text/flutter
   - packages/modules/gauge/flutter
   - packages/modules/image/flutter
   - packages/modules/progress/flutter
+  - packages/modules/segmented-control/flutter
   - packages/modules/select/flutter
   - packages/modules/slider/flutter
   - packages/modules/svg/flutter

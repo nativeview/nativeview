@@ -1,0 +1,9 @@
+!lib/**/*.generated.dart
+!lib/*.generated.dart
+build/
+.dart_tool/
+pubspec.lock
+test/**/*.generated.dart
+test/generated/
+test/goldens/
+*.iml

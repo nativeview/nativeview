@@ -6,12 +6,14 @@ library;
 import 'package:nativeview_button_flutter/nativeview_button_flutter.dart';
 import 'package:nativeview_charts_flutter/nativeview_charts_flutter.dart';
 import 'package:nativeview_checkbox_flutter/nativeview_checkbox_flutter.dart';
+import 'package:nativeview_color_picker_flutter/nativeview_color_picker_flutter.dart';
 import 'package:nativeview_date_picker_flutter/nativeview_date_picker_flutter.dart';
 import 'package:nativeview_date_text_flutter/nativeview_date_text_flutter.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_gauge_flutter/nativeview_gauge_flutter.dart';
 import 'package:nativeview_image_flutter/nativeview_image_flutter.dart';
 import 'package:nativeview_progress_flutter/nativeview_progress_flutter.dart';
+import 'package:nativeview_segmented_control_flutter/nativeview_segmented_control_flutter.dart';
 import 'package:nativeview_select_flutter/nativeview_select_flutter.dart';
 import 'package:nativeview_slider_flutter/nativeview_slider_flutter.dart';
 import 'package:nativeview_svg_flutter/nativeview_svg_flutter.dart';
@@ -40,6 +42,8 @@ void registerStandardFlutterPainters(
     NvSliderTablePainter(),
     NvSelectTablePainter(),
     NvDatePickerTablePainter(),
+    NvSegmentedControlTablePainter(),
+    NvColorPickerTablePainter(),
   ]);
 }
 
@@ -64,6 +68,8 @@ void registerStandardFlutterOverlays(
     const NvSliderFlutterOverlay(),
     const NvSelectFlutterOverlay(),
     const NvDatePickerFlutterOverlay(),
+    const NvSegmentedControlFlutterOverlay(),
+    const NvColorPickerFlutterOverlay(),
   ]);
 }
 

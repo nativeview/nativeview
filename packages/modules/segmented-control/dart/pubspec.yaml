@@ -1,0 +1,23 @@
+name: nativeview_segmented_control_dart
+description: >-
+  Pure-Dart NativeView nv.segmented_control table mirror (SegmentedControlTable),
+  NvSegmentedControlPolicy, SegmentedOptions flat-word codec, index/navigation helpers,
+  and style resolution across VM and Web.
+version: 0.1.0-rc.1
+repository: https://github.com/nativeview/nativeview
+homepage: https://nativeview.github.io/nativeview
+issue_tracker: https://github.com/nativeview/nativeview/issues
+topics:
+  - nativeview
+  - segmented-control
+  - ui
+
+environment:
+  sdk: ^3.6.0
+resolution: workspace
+
+dependencies:
+  nativeview_host: ^0.1.0-rc.1
+
+dev_dependencies:
+  test: ^1.25.0

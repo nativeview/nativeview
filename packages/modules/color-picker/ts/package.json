@@ -1,0 +1,17 @@
+{
+  "name": "@nativeview/color-picker",
+  "version": "0.1.0-rc.1",
+  "description": "NativeView ColorPicker TypeScript bindings: generated nv.color_picker table mirror, NvColorPickerPolicy, RGBA8888 / hex codec, and alpha normalization.",
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "dependencies": {
+    "@nativeview/host": "0.1.0-rc.1"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "test": "node --import ../../../core/host-ts/test/resolve_source.mjs --test test/*.test.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  }
+}

@@ -108,6 +108,8 @@ void main() {
       SliderTable.key,
       SelectTable.key,
       DatePickerTable.key,
+      SegmentedControlTable.key,
+      ColorPickerTable.key,
     ]);
     final layerKeys = standardFlutterLayerPainters().map((p) => p.tableKey).toList();
     expect(layerKeys, isEmpty);
@@ -122,6 +124,8 @@ void main() {
       SliderTable.key,
       SelectTable.key,
       DatePickerTable.key,
+      SegmentedControlTable.key,
+      ColorPickerTable.key,
     ]);
 
     final svgBytes = File('../../modules/svg/tests/fixtures/native_paint.svgpic').readAsBytesSync();

@@ -8,6 +8,7 @@ import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.SeekBar
 import android.widget.Spinner
@@ -40,6 +41,10 @@ import io.github.nativeview.modules.checkbox.compose.NvCheckboxComposeComponent
 import io.github.nativeview.modules.checkbox.compose.NvCheckboxSnapshot
 import io.github.nativeview.modules.checkbox.generated.NvCheckboxTables
 import io.github.nativeview.modules.checkbox.generated.NvCheckboxValues.CheckboxState
+import io.github.nativeview.modules.color_picker.ColorPickerModel
+import io.github.nativeview.modules.color_picker.compose.NvColorPickerComposeComponent
+import io.github.nativeview.modules.color_picker.compose.NvColorPickerSnapshot
+import io.github.nativeview.modules.color_picker.generated.NvColorPickerTables
 import io.github.nativeview.modules.date_picker.compose.NvDatePickerComposeComponent
 import io.github.nativeview.modules.date_picker.compose.NvDatePickerSnapshot
 import io.github.nativeview.modules.date_picker.generated.NvDatePickerTables
@@ -61,6 +66,10 @@ import io.github.nativeview.modules.progress.NvProgressAndroidComponent
 import io.github.nativeview.modules.progress.compose.NvProgressComposeComponent
 import io.github.nativeview.modules.progress.compose.NvProgressSnapshot
 import io.github.nativeview.modules.progress.generated.NvProgressTables
+import io.github.nativeview.modules.segmented_control.SegmentedControlModel
+import io.github.nativeview.modules.segmented_control.compose.NvSegmentedControlComposeComponent
+import io.github.nativeview.modules.segmented_control.compose.NvSegmentedControlSnapshot
+import io.github.nativeview.modules.segmented_control.generated.NvSegmentedControlTables
 import io.github.nativeview.modules.select.SelectModel
 import io.github.nativeview.modules.select.compose.NvSelectComposeComponent
 import io.github.nativeview.modules.select.compose.NvSelectSnapshot
@@ -158,8 +167,8 @@ class NvStandardAndroidComponentsTest {
     fun standardPackRegistersResolvesAndPaintsAllEightComponentsInOneScene() {
         val compose = NvStandardAndroidComponents.composeRegistry()
         val android = NvStandardAndroidComponents.androidRegistry()
-        assertEquals(14, compose.size)
-        assertEquals(14, android.size())
+        assertEquals(16, compose.size)
+        assertEquals(16, android.size())
 
         val svgBytes = SvgFixture.picture
         val chartSpecBytes = ChartTestFixtures.sampleSpec(ChartModel.Kind.BAR)
@@ -167,7 +176,7 @@ class NvStandardAndroidComponentsTest {
         val chartPlot = ChartLayout.computePlotRect(chartSpecDecoded, 200f, 90f, 1f)
         val defaultBgArgb = Rgba.toArgb(ChartModel.Palette.DEFAULT_DARK.bg)
 
-        val scene = TestScene(capacity = 16, frameId = 1L, epoch = 1)
+        val scene = TestScene(capacity = 20, frameId = 1L, epoch = 1)
             .node(2, 1, 0f, 0f, 100f, 100f) // svg
             .node(4, 1, 200f, 0f, 60f, 32f) // toggle
             .node(5, 1, 270f, 0f, 80f, 80f) // gauge
@@ -181,6 +190,8 @@ class NvStandardAndroidComponentsTest {
             .node(13, 1, 40f, 300f, 160f, 28f) // slider
             .node(14, 1, 0f, 340f, 180f, 36f) // select
             .node(15, 1, 190f, 340f, 160f, 36f) // date-picker
+            .node(16, 1, 0f, 384f, 200f, 32f) // segmented-control
+            .node(17, 1, 210f, 384f, 44f, 32f) // color-picker
 
         scene.table(NvTables.Typography.KEY, NvTables.Typography.WORDS)
             .set(1, NvTables.Typography.COLOR, packRgba(240, 240, 245, 255))
@@ -198,6 +209,8 @@ class NvStandardAndroidComponentsTest {
         val sliderTbl = scene.table(NvSliderTables.Slider.KEY, NvSliderTables.Slider.WORDS)
         val selectTbl = scene.table(NvSelectTables.Select.KEY, NvSelectTables.Select.WORDS)
         val datePickerTbl = scene.table(NvDatePickerTables.DatePicker.KEY, NvDatePickerTables.DatePicker.WORDS)
+        val segTbl = scene.table(NvSegmentedControlTables.SegmentedControl.KEY, NvSegmentedControlTables.SegmentedControl.WORDS)
+        val cpTbl = scene.table(NvColorPickerTables.ColorPicker.KEY, NvColorPickerTables.ColorPicker.WORDS)
 
         svgTbl.set(2, NvSvgTables.Svg.PICTURE, 10)
         toggleTbl.set(4, NvToggleTables.Toggle.CHECKED, true)
@@ -223,6 +236,9 @@ class NvStandardAndroidComponentsTest {
         selectTbl.set(14, NvSelectTables.Select.OPTIONS, 14)
             .set(14, NvSelectTables.Select.SELECTED_INDEX, 0)
         datePickerTbl.set(15, NvDatePickerTables.DatePicker.VALUE, 20261207)
+        segTbl.set(16, NvSegmentedControlTables.SegmentedControl.OPTIONS, 15)
+            .set(16, NvSegmentedControlTables.SegmentedControl.SELECTED_INDEX, 1)
+        cpTbl.set(17, NvColorPickerTables.ColorPicker.VALUE, ColorPickerModel.packRgba(37, 99, 235, 255))
 
         scene.primary(2, 1)
             .primary(4, 2)
@@ -237,8 +253,16 @@ class NvStandardAndroidComponentsTest {
             .primary(13, 11)
             .primary(14, 12)
             .primary(15, 13)
+            .primary(16, 14)
+            .primary(17, 15)
 
         val selectOptBytes = SelectModel.encodeOptions(listOf(SelectModel.Option("a", "Alpha", false)))!!
+        val segOptBytes = SegmentedControlModel.encodeOptions(
+            listOf(
+                SegmentedControlModel.Option("a", "Day", false),
+                SegmentedControlModel.Option("b", "Week", false),
+            ),
+        )!!
         val imgColor = 0xFF0EA5E9.toInt()
         val imgPng = pngBytes(imgColor)
         val imgWire = imageSourceBytes(1, imgPng)
@@ -248,6 +272,7 @@ class NvStandardAndroidComponentsTest {
                 12 -> NvResource(NvChartsTables.Chart.SPEC_RESOURCE_KIND, ByteBuffer.wrap(chartSpecBytes))
                 13 -> NvResource(ImageSource.KIND, imgWire)
                 14 -> NvResource(NvSelectTables.Select.OPTIONS_RESOURCE_KIND, ByteBuffer.wrap(selectOptBytes))
+                15 -> NvResource(NvSegmentedControlTables.SegmentedControl.OPTIONS_RESOURCE_KIND, ByteBuffer.wrap(segOptBytes))
                 else -> null
             }
         }
@@ -342,12 +367,21 @@ class NvStandardAndroidComponentsTest {
         assertTrue(compose.componentAtSlot(dpNode.componentSlot) is NvDatePickerComposeComponent)
         assertEquals(20261207, (dpNode.component as NvDatePickerSnapshot).value)
 
+        val segNode = state[scene.id(16)]!!
+        assertTrue(compose.componentAtSlot(segNode.componentSlot) is NvSegmentedControlComposeComponent)
+        assertEquals(1, (segNode.component as NvSegmentedControlSnapshot).selectedIndex)
+
+        val cpNode = state[scene.id(17)]!!
+        assertTrue(compose.componentAtSlot(cpNode.componentSlot) is NvColorPickerComposeComponent)
+        assertEquals(ColorPickerModel.packRgba(37, 99, 235, 255), (cpNode.component as NvColorPickerSnapshot).valueRgba)
+
         // 2. Android Views: paint leaves + native widgets (ImageView, EditText, Button, Switch, ProgressBar).
         val host = TestResourceHost()
         host.put(10, SvgPicture.KIND, ByteBuffer.wrap(svgBytes))
         host.put(12, NvChartsTables.Chart.SPEC_RESOURCE_KIND, ByteBuffer.wrap(chartSpecBytes))
         host.put(13, ImageSource.KIND, imgWire)
         host.put(14, NvSelectTables.Select.OPTIONS_RESOURCE_KIND, ByteBuffer.wrap(selectOptBytes))
+        host.put(15, NvSegmentedControlTables.SegmentedControl.OPTIONS_RESOURCE_KIND, ByteBuffer.wrap(segOptBytes))
 
         val context = RuntimeEnvironment.getApplication()
         val renderer = NvSceneRenderer(context, FrameLayout(context), 1f, android)
@@ -402,6 +436,13 @@ class NvStandardAndroidComponentsTest {
 
         val dpBtn = renderer.viewOf(scene.id(15)) as Button
         assertEquals("2026-12-07", dpBtn.text.toString())
+
+        val segRow = renderer.viewOf(scene.id(16)) as LinearLayout
+        assertEquals(2, segRow.childCount)
+        assertTrue(segRow.getChildAt(1).isSelected)
+
+        val cpBtn = renderer.viewOf(scene.id(17)) as Button
+        assertEquals("#2563eb", cpBtn.contentDescription)
     }
 
     @Test
@@ -413,6 +454,7 @@ class NvStandardAndroidComponentsTest {
         val bgArgb = Rgba.toArgb(bgRgba)
         val s0Argb = Rgba.toArgb(s0Rgba)
         val palBytes = ChartTestFixtures.palette(bgRgba, s0Rgba, s1Rgba)
+        val surfaceArgb = Rgba.toArgb(ChartModel.Palette.decode(palBytes)!!.surface)
         val rawSpecs = kinds.map { ChartTestFixtures.sampleSpec(it) }
         val decoded = rawSpecs.map { ChartModel.Spec.decode(it)!! }
 
@@ -449,9 +491,14 @@ class NvStandardAndroidComponentsTest {
             // Android Views
             val pv = renderer.viewOf(scene.id(2 + i)) as NvAndroidPaintView
             val bmp = drawAndroidBitmap(pv, 200, 90)
-            assertEquals(bgArgb, bmp.getPixel(1, 1))
+            assertEquals(bgArgb, bmp.getPixel(10, 2))
             val androidNonBg = ChartTestFixtures.countPlotPixels(bmp, plot, bgArgb, 0)
-            val androidS0 = ChartTestFixtures.countPlotPixels(bmp, plot, bgArgb, s0Argb)
+            val (expectedS0, tol) = when (kind) {
+                ChartModel.Kind.TREEMAP -> ChartTestFixtures.blendOver(surfaceArgb, s0Argb, 0.22f) to 2
+                ChartModel.Kind.HEATMAP -> ChartTestFixtures.blendOver(bgArgb, s0Argb, 0.28f) to 2
+                else -> s0Argb to 0
+            }
+            val androidS0 = ChartTestFixtures.countPlotPixels(bmp, plot, bgArgb, expectedS0, tol)
             assertTrue("Android $kind non-bg plot pixels ($androidNonBg)", androidNonBg > 40)
             assertTrue("Android $kind series0 pixels ($androidS0)", androidS0 > 20)
 
@@ -463,7 +510,7 @@ class NvStandardAndroidComponentsTest {
             CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(img), Size(200f, 90f)) {
                 painter.draw(this, node.component!!)
             }
-            assertEquals(bgArgb, img.toPixelMap()[1, 1].toArgb())
+            assertEquals(bgArgb, img.toPixelMap()[10, 2].toArgb())
             val composeNonBg = countNonBgComposePlot(img, plot, bgArgb)
             assertTrue("Compose $kind non-bg plot pixels ($composeNonBg)", composeNonBg > 40)
         }

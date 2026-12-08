@@ -33,6 +33,8 @@ if (gradle.parent == null) {
     includeBuild("../../modules/checkbox/android") { name = "nativeview-checkbox-android" }
     includeBuild("../../modules/checkbox/compose") { name = "nativeview-checkbox-compose" }
     includeBuild("../../modules/clipboard/android") { name = "nativeview-clipboard-android" }
+    includeBuild("../../modules/color-picker/android") { name = "nativeview-color-picker-android" }
+    includeBuild("../../modules/color-picker/compose") { name = "nativeview-color-picker-compose" }
     includeBuild("../../modules/date-picker/android") { name = "nativeview-date-picker-android" }
     includeBuild("../../modules/date-picker/compose") { name = "nativeview-date-picker-compose" }
     includeBuild("../../modules/date-text/android") { name = "nativeview-date-text-android" }
@@ -49,6 +51,8 @@ if (gradle.parent == null) {
     includeBuild("../../modules/progress/android") { name = "nativeview-progress-android" }
     includeBuild("../../modules/progress/compose") { name = "nativeview-progress-compose" }
     includeBuild("../../modules/secure-store/android") { name = "nativeview-secure-store-android" }
+    includeBuild("../../modules/segmented-control/android") { name = "nativeview-segmented-control-android" }
+    includeBuild("../../modules/segmented-control/compose") { name = "nativeview-segmented-control-compose" }
     includeBuild("../../modules/select/android") { name = "nativeview-select-android" }
     includeBuild("../../modules/select/compose") { name = "nativeview-select-compose" }
     includeBuild("../../modules/slider/android") { name = "nativeview-slider-android" }

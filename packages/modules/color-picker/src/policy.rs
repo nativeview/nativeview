@@ -27,6 +27,10 @@ nativeview_abi::nv_policy! {
             lang: PolicyLang::Dart,
             path: "packages/modules/color-picker/dart/lib/",
         },
+        PolicyConsumer {
+            lang: PolicyLang::TypeScript,
+            path: "packages/modules/color-picker/ts/",
+        },
     ];
     /// Default swatch control width in logical px.
     pub const COLOR_PICKER_DEFAULT_WIDTH_PX: u16 = 44;

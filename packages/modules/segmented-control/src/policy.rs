@@ -27,6 +27,10 @@ nativeview_abi::nv_policy! {
             lang: PolicyLang::Dart,
             path: "packages/modules/segmented-control/dart/lib/",
         },
+        PolicyConsumer {
+            lang: PolicyLang::TypeScript,
+            path: "packages/modules/segmented-control/ts/",
+        },
     ];
     /// Default control height in logical px.
     pub const SEGMENTED_CONTROL_DEFAULT_HEIGHT_PX: u16 = 32;
