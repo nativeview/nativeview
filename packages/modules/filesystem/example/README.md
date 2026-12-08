@@ -1,6 +1,6 @@
 # `nativeview-filesystem` Standalone Showcase Examples
 
-Interactive showcases exercising `nativeview-filesystem` across Desktop Skia, Apple SwiftUI (macOS), and Flutter:
+Interactive showcases exercising `nativeview-filesystem` across Desktop Skia, Apple SwiftUI (macOS), Android, and Flutter:
 
 - Resolving all six `StandardPathKind` directories (`Data`, `Cache`, `Config`, `Temp`, `Documents`, `Downloads`),
 - Opening file, directory, and save pickers (`pick_files` / `pickFiles`, `save_file` / `saveFile`) with extension filter presets and request cancellation,
@@ -37,6 +37,18 @@ Standalone SwiftPM showcase in `packages/modules/filesystem/example/macos/` depe
 swift run --package-path packages/modules/filesystem/example/macos FilesystemShowcaseApp
 swift build --package-path packages/modules/filesystem/example/macos -Xswiftc -warnings-as-errors
 swift test --package-path packages/modules/filesystem/example/macos -Xswiftc -warnings-as-errors
+```
+
+## Android
+
+Standalone Gradle Android application in `packages/modules/filesystem/example/android/` depending on `nativeview-filesystem-android` (`AndroidFilesystemHost`) with pure `android.app.Activity` / Android SDK Views (zero AndroidX in `main` source). Exercises all six `StandardPathKind` directories, app-private sandboxed read/write/exists/list/delete operations, Storage Access Framework picker/save intents with `onActivityResult` forwarding, validation probes, and generated wire round-trips.
+
+Run Robolectric unit tests and assemble the debug APK (requires JDK 17+ and Android SDK 36):
+
+```bash
+JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home" \
+ANDROID_HOME="$HOME/Library/Android/sdk" \
+./gradlew -p packages/modules/filesystem/example/android testDebugUnitTest assembleDebug --no-daemon --console=plain
 ```
 
 ## Flutter

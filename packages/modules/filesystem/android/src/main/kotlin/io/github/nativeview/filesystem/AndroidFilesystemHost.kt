@@ -272,7 +272,7 @@ class AndroidFilesystemHost(
             }
         }
 
-        internal fun sanitizeExtension(raw: String): String? {
+        fun sanitizeExtension(raw: String): String? {
             var ext = raw.trim()
             if (ext.startsWith("*.")) ext = ext.substring(2)
             ext = ext.trimStart('.').lowercase()
@@ -287,7 +287,7 @@ class AndroidFilesystemHost(
             return ext
         }
 
-        internal fun mimeTypesFor(filters: List<FileFilter>): Array<String> {
+        fun mimeTypesFor(filters: List<FileFilter>): Array<String> {
             val out = LinkedHashSet<String>()
             val map = MimeTypeMap.getSingleton()
             for (f in filters) {
