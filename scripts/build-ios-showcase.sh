@@ -32,19 +32,21 @@ EOF
   exit 2
 }
 
+need_val() { [[ $# -ge 2 ]] || usage; }
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --package-dir) PACKAGE_DIR="$2"; shift 2 ;;
-    --scheme) SCHEME="$2"; shift 2 ;;
-    --source) SOURCES+=("$2"); shift 2 ;;
-    --app-name) APP_NAME="$2"; shift 2 ;;
-    --display-name) DISPLAY_NAME="$2"; shift 2 ;;
-    --bundle-id) BUNDLE_ID="$2"; shift 2 ;;
-    --build-dir) BUILD_DIR="$2"; shift 2 ;;
-    --include) INCLUDES+=("$2"); shift 2 ;;
-    --framework) FRAMEWORKS+=("$2"); shift 2 ;;
-    --ios-min) IOS_MIN="$2"; shift 2 ;;
-    --extra-plist) EXTRA_PLIST="$2"; shift 2 ;;
+    --package-dir) need_val "$@"; PACKAGE_DIR="$2"; shift 2 ;;
+    --scheme) need_val "$@"; SCHEME="$2"; shift 2 ;;
+    --source) need_val "$@"; SOURCES+=("$2"); shift 2 ;;
+    --app-name) need_val "$@"; APP_NAME="$2"; shift 2 ;;
+    --display-name) need_val "$@"; DISPLAY_NAME="$2"; shift 2 ;;
+    --bundle-id) need_val "$@"; BUNDLE_ID="$2"; shift 2 ;;
+    --build-dir) need_val "$@"; BUILD_DIR="$2"; shift 2 ;;
+    --include) need_val "$@"; INCLUDES+=("$2"); shift 2 ;;
+    --framework) need_val "$@"; FRAMEWORKS+=("$2"); shift 2 ;;
+    --ios-min) need_val "$@"; IOS_MIN="$2"; shift 2 ;;
+    --extra-plist) need_val "$@"; EXTRA_PLIST="$2"; shift 2 ;;
     --skip-codegen) SKIP_CODEGEN=1; shift ;;
     -h|--help) usage ;;
     *) echo "error: unknown argument: $1" >&2; usage ;;
@@ -55,8 +57,6 @@ if [[ -z "$PACKAGE_DIR" || -z "$SCHEME" || -z "$APP_NAME" || -z "$DISPLAY_NAME" 
   usage
 fi
 
-DERIVED_DATA="$BUILD_DIR/DerivedData"
-APP_BUNDLE="$BUILD_DIR/${APP_NAME}.app"
 SIM_ARCH="${NV_IOS_SIM_ARCH:-$(uname -m)}"
 case "$SIM_ARCH" in
   arm64|x86_64) ;;
@@ -66,6 +66,11 @@ case "$SIM_ARCH" in
     ;;
 esac
 TARGET_TRIPLE="${SIM_ARCH}-apple-ios${IOS_MIN}-simulator"
+
+mkdir -p "$BUILD_DIR"
+BUILD_DIR="$(cd "$BUILD_DIR" && pwd)"
+DERIVED_DATA="$BUILD_DIR/DerivedData"
+APP_BUNDLE="$BUILD_DIR/${APP_NAME}.app"
 
 if [[ "$SKIP_CODEGEN" != "1" ]]; then
   echo "==> [1/4] Generating NV ABI / Swift bindings..."
