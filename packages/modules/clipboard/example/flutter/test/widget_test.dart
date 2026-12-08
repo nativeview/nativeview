@@ -108,11 +108,25 @@ void main() {
     RichClipboardPayload? storedRich;
     Uint8List? storedPng;
     List<String>? storedFiles;
+    final methodCalls = <String>[];
 
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(methodChannel, (call) async {
+      methodCalls.add(call.method);
       final args = call.arguments as Map<Object?, Object?>?;
       switch (call.method) {
+        case 'hasText':
+          return storedText != null && storedText!.isNotEmpty;
+        case 'hasFormat':
+          final fmt = args?['format'] as String?;
+          return switch (fmt) {
+            'plainText' => storedText != null && storedText!.isNotEmpty,
+            'html' => storedRich?.html != null && storedRich!.html!.isNotEmpty,
+            'rtf' => storedRich?.rtf != null && storedRich!.rtf!.isNotEmpty,
+            'imagePng' => storedPng != null && storedPng!.isNotEmpty,
+            'fileList' => storedFiles != null && storedFiles!.isNotEmpty,
+            _ => false,
+          };
         case 'writeText':
           storedText = args?['text'] as String?;
           storedRich = null;
@@ -172,8 +186,16 @@ void main() {
     await tester.pumpWidget(ClipboardShowcaseApp(controller: controller));
     await tester.pumpAndSettle();
 
+    // initState triggers an initial async probe over the MethodChannel.
+    expect(methodCalls, contains('hasText'));
+    expect(methodCalls, contains('hasFormat'));
+    expect(controller.lastError, isNull);
+
+    methodCalls.clear();
     await _scrollAndTap(tester, find.byKey(const Key('preset-text-hello')));
     expect(storedText, 'Hello, Native View! 🚀');
+    expect(methodCalls, containsAll(<String>['writeText', 'hasText', 'hasFormat']));
+    expect(controller.hasText, isTrue);
     expect(controller.formats[ClipboardFormat.plainText], isTrue);
 
     await _scrollAndTap(tester, find.byKey(const Key('btn-write-png')));
@@ -184,5 +206,30 @@ void main() {
     await tester.pumpAndSettle();
     expect(storedPng, isNull);
     expect(controller.formats[ClipboardFormat.imagePng], isFalse);
+  });
+
+  testWidgets('probeFormats surfaces unsupported errors instead of swallowing them', (tester) async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(methodChannel, (call) async {
+      if (call.method == 'hasText') {
+        return false;
+      }
+      if (call.method == 'hasFormat') {
+        throw PlatformException(
+          code: 'NV_${ModStatus.unsupported.code}',
+          message: 'rich format unsupported on this host',
+        );
+      }
+      return null;
+    });
+
+    final controller = ClipboardShowcaseController(adapter: FlutterClipboardAdapter());
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(ClipboardShowcaseApp(controller: controller));
+    await tester.pumpAndSettle();
+
+    expect(controller.lastError, contains('Error (${ModStatus.unsupported.code}):'));
+    expect(find.byKey(const Key('status-error-banner')), findsOneWidget);
   });
 }

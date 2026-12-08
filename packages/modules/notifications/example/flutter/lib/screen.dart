@@ -33,6 +33,7 @@ class _NotificationsShowcaseScreenState extends State<NotificationsShowcaseScree
     TextEditingController(text: 'Open'),
     TextEditingController(text: 'Dismiss'),
   ];
+  final Set<TextEditingController> _pendingDispose = <TextEditingController>{};
 
   NotificationUrgency _urgency = NotificationUrgency.normal;
   bool _silent = false;
@@ -57,7 +58,20 @@ class _NotificationsShowcaseScreenState extends State<NotificationsShowcaseScree
     for (final c in _actionControllers) {
       c.dispose();
     }
+    for (final c in _pendingDispose) {
+      c.dispose();
+    }
+    _pendingDispose.clear();
     super.dispose();
+  }
+
+  void _deferDispose(TextEditingController controller) {
+    _pendingDispose.add(controller);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_pendingDispose.remove(controller)) {
+        controller.dispose();
+      }
+    });
   }
 
   NotificationRequest _buildDraft() {
@@ -81,17 +95,32 @@ class _NotificationsShowcaseScreenState extends State<NotificationsShowcaseScree
     _bodyController.text = request.body;
     _subtitleController.text = request.subtitle ?? '';
     _tagController.text = request.tag ?? '';
-    for (final c in _actionControllers) {
-      c.dispose();
+
+    final labels = request.actionLabels;
+    final shared = _actionControllers.length < labels.length
+        ? _actionControllers.length
+        : labels.length;
+    for (var i = 0; i < shared; i++) {
+      _actionControllers[i].text = labels[i];
     }
-    _actionControllers
-      ..clear()
-      ..addAll(request.actionLabels.map((label) => TextEditingController(text: label)));
+    for (var i = shared; i < labels.length; i++) {
+      _actionControllers.add(TextEditingController(text: labels[i]));
+    }
+    final excess = _actionControllers.length > labels.length
+        ? _actionControllers.sublist(labels.length)
+        : const <TextEditingController>[];
+    if (excess.isNotEmpty) {
+      _actionControllers.removeRange(labels.length, _actionControllers.length);
+    }
+
     setState(() {
       _urgency = request.urgency;
       _silent = request.silent;
       _delaySeconds = delaySeconds;
     });
+    for (final c in excess) {
+      _deferDispose(c);
+    }
   }
 
   void _addActionField() {
@@ -108,8 +137,8 @@ class _NotificationsShowcaseScreenState extends State<NotificationsShowcaseScree
   void _removeActionField(int index) {
     if (index < 0 || index >= _actionControllers.length) return;
     final removed = _actionControllers.removeAt(index);
-    removed.dispose();
     setState(() {});
+    _deferDispose(removed);
   }
 
   Future<void> _triggerOversizedTitleProbe() async {
@@ -233,6 +262,22 @@ class _NotificationsShowcaseScreenState extends State<NotificationsShowcaseScree
       runSpacing: 8,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: <Widget>[
+        SegmentedButton<NotificationsDriverMode>(
+          key: const Key('driver-mode-toggle'),
+          segments: const <ButtonSegment<NotificationsDriverMode>>[
+            ButtonSegment<NotificationsDriverMode>(
+              value: NotificationsDriverMode.nativePlugin,
+              label: Text('Native Plugin'),
+            ),
+            ButtonSegment<NotificationsDriverMode>(
+              value: NotificationsDriverMode.inMemorySimulator,
+              label: Text('In-Memory Simulator'),
+            ),
+          ],
+          selected: <NotificationsDriverMode>{_controller.driverMode},
+          onSelectionChanged: (selection) =>
+              unawaited(_controller.switchDriverMode(selection.first)),
+        ),
         Chip(
           key: const Key('badge-permission'),
           label: Text('Permission: ${permissionLabel(_controller.permission)}'),

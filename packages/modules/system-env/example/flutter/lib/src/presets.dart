@@ -1,7 +1,7 @@
 /// Theme and locale simulation presets and formatting helpers for the Flutter showcase.
 library;
 
-import 'package:nativeview_system_env_dart/nativeview_system_env_dart.dart' as nv;
+import 'package:nativeview_system_env_dart/web.dart' as nv;
 
 /// Interactive theme simulation preset.
 final class ThemePreset {

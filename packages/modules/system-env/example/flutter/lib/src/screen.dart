@@ -2,7 +2,7 @@
 library;
 
 import 'package:flutter/material.dart';
-import 'package:nativeview_system_env_dart/nativeview_system_env_dart.dart' as nv;
+import 'package:nativeview_system_env_dart/web.dart' as nv;
 
 import 'cards.dart';
 import 'controller.dart';
@@ -80,9 +80,7 @@ final class _SystemEnvShowcaseScreenState extends State<SystemEnvShowcaseScreen>
     _controller = widget.controller ?? SystemEnvShowcaseController();
   }
 
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
+  void _syncFromContext({required bool notify}) {
     final media = MediaQuery.of(context);
     final locale = _resolvePlatformLocale(context);
     _controller.syncFromFlutter(
@@ -90,19 +88,31 @@ final class _SystemEnvShowcaseScreenState extends State<SystemEnvShowcaseScreen>
       locale,
       accentColor: widget.accentColor,
       timezone: widget.timezone,
-      notify: false,
+      notify: notify,
     );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncFromContext(notify: false);
   }
 
   @override
   void didUpdateWidget(covariant SystemEnvShowcaseScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.controller != widget.controller) {
+    final controllerChanged = oldWidget.controller != widget.controller;
+    if (controllerChanged) {
       if (_ownsController) {
         _controller.dispose();
       }
       _ownsController = widget.controller == null;
       _controller = widget.controller ?? SystemEnvShowcaseController();
+    }
+    if (controllerChanged ||
+        oldWidget.accentColor != widget.accentColor ||
+        oldWidget.timezone != widget.timezone) {
+      _syncFromContext(notify: false);
     }
   }
 

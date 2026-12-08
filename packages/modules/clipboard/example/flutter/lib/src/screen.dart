@@ -1,3 +1,5 @@
+import 'dart:async' show unawaited;
+
 import 'package:flutter/material.dart';
 import 'package:nativeview_clipboard_flutter/nativeview_clipboard_flutter.dart';
 
@@ -34,6 +36,12 @@ class _ClipboardShowcaseScreenState extends State<ClipboardShowcaseScreen> {
   final TextEditingController _filesController = TextEditingController(
     text: '/tmp/hello world.txt\n/tmp/caf\u00e9/notes.md',
   );
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(widget.controller.probeFormats());
+  }
 
   @override
   void dispose() {
@@ -79,7 +87,7 @@ class _ClipboardShowcaseScreenState extends State<ClipboardShowcaseScreen> {
             actions: <Widget>[
               TextButton.icon(
                 key: const Key('btn-probe-formats'),
-                onPressed: ctrl.probeFormats,
+                onPressed: () => unawaited(ctrl.probeFormats()),
                 icon: const Icon(Icons.refresh),
                 label: const Text('Probe'),
               ),
@@ -171,7 +179,7 @@ class _ClipboardShowcaseScreenState extends State<ClipboardShowcaseScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Text('Format Presence (hasFormatSync)', style: Theme.of(context).textTheme.titleMedium),
+            Text('Format Presence', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 8),
             Wrap(
               spacing: 8,

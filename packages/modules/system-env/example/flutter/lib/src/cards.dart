@@ -2,7 +2,7 @@
 library;
 
 import 'package:flutter/material.dart';
-import 'package:nativeview_system_env_dart/nativeview_system_env_dart.dart' as nv;
+import 'package:nativeview_system_env_dart/web.dart' as nv;
 
 import 'controller.dart';
 import 'presets.dart';
@@ -68,11 +68,12 @@ final class ThemeSnapshotCard extends StatelessWidget {
           children: <Widget>[
             Row(
               children: <Widget>[
-                Text(
-                  'Theme Snapshot (RawThemeSnapshot)',
-                  style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                Expanded(
+                  child: Text(
+                    'Theme Snapshot (RawThemeSnapshot)',
+                    style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                  ),
                 ),
-                const Spacer(),
                 if (isOverridden) showcaseBadge(label: 'Simulated', color: Colors.orange),
               ],
             ),
@@ -164,11 +165,12 @@ final class LocaleSnapshotCard extends StatelessWidget {
           children: <Widget>[
             Row(
               children: <Widget>[
-                Text(
-                  'Locale Snapshot (LocaleSnapshot)',
-                  style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                Expanded(
+                  child: Text(
+                    'Locale Snapshot (LocaleSnapshot)',
+                    style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                  ),
                 ),
-                const Spacer(),
                 if (isOverridden) showcaseBadge(label: 'Simulated', color: Colors.orange),
               ],
             ),
@@ -256,11 +258,12 @@ final class EventLogCard extends StatelessWidget {
           children: <Widget>[
             Row(
               children: <Widget>[
-                Text(
-                  'Retained Change-Event Log',
-                  style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                Expanded(
+                  child: Text(
+                    'Retained Change-Event Log',
+                    style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                  ),
                 ),
-                const Spacer(),
                 TextButton(
                   key: const ValueKey<String>('action-clear-log'),
                   onPressed: onClear,

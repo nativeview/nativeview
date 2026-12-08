@@ -4,7 +4,7 @@ library;
 import 'dart:async' show unawaited;
 
 import 'package:flutter/services.dart' show HapticFeedback;
-import 'package:nativeview_haptics_dart/nativeview_haptics_dart.dart';
+import 'package:nativeview_haptics_dart/web.dart';
 
 /// Platform adapter mapping `HapticsSpec` methods onto Flutter's [HapticFeedback] channel.
 final class FlutterHapticsAdapter implements HapticsPlatformAdapter {

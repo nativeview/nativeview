@@ -1,7 +1,7 @@
 /// Ordered preset catalogs and declarative interaction definitions matching `HapticsSpec`.
 library;
 
-import 'package:nativeview_haptics_dart/nativeview_haptics_dart.dart';
+import 'package:nativeview_haptics_dart/web.dart';
 
 /// Metadata for one [ImpactStyle] button.
 final class ImpactPreset {

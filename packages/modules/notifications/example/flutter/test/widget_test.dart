@@ -70,6 +70,9 @@ void main() {
     expect(active['notif-1']?['title'], 'Build Finished');
     expect(active['notif-1']?['actionLabels'], <String>['Open', 'Dismiss']);
     expect(find.text('Active: 1'), findsOneWidget);
+    // In Native Plugin mode, synthetic Click/Dismiss simulation buttons are not shown.
+    expect(find.byKey(const Key('sim-click-notif-1')), findsNothing);
+    expect(find.byKey(const Key('sim-dismiss-notif-1')), findsNothing);
 
     // 3. Post multi-action preset (4 actions = NvNotificationsPolicy.maxNotificationActionLabels).
     await _scrollAndTap(tester, find.byKey(const Key('preset-actions')));
@@ -188,5 +191,52 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     controllerDisposed = true;
     controller.dispose();
+  });
+
+  testWidgets('driver mode toggle gates Click/Dismiss simulation and preset swaps dispose safely',
+      (tester) async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(methodChannel, (call) async {
+      if (call.method == 'checkPermission') {
+        return NotificationPermission.granted.rawValue;
+      }
+      if (call.method == 'scheduleOrShow') {
+        return null;
+      }
+      return null;
+    });
+
+    final controller = NotificationsShowcaseController(
+      adapter: FlutterNotificationsAdapter(platformOverride: TargetPlatform.macOS),
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(NotificationsShowcaseApp(controller: controller));
+    await tester.pumpAndSettle();
+
+    // Native Plugin mode hides simulation buttons.
+    await _scrollAndTap(tester, find.byKey(const Key('preset-actions')));
+    expect(find.byKey(const Key('sim-click-notif-actions')), findsNothing);
+    expect(find.byKey(const Key('sim-dismiss-notif-actions')), findsNothing);
+
+    // Switch to In-Memory Simulator via the explicit mode toggle.
+    await _scrollAndTap(tester, find.text('In-Memory Simulator'));
+    expect(controller.driverMode, NotificationsDriverMode.inMemorySimulator);
+    expect(controller.simulator, isNotNull);
+
+    // Rapidly swap presets with 4 actions -> 0 actions -> 4 actions -> 0 actions to exercise deferred disposal.
+    await _scrollAndTap(tester, find.byKey(const Key('preset-actions')));
+    await _scrollAndTap(tester, find.byKey(const Key('preset-normal')));
+    await _scrollAndTap(tester, find.byKey(const Key('preset-actions')));
+    await _scrollAndTap(tester, find.byKey(const Key('preset-critical')));
+    await tester.pumpAndSettle();
+
+    // Simulation buttons now appear and actually record Click/Dismiss events.
+    expect(find.byKey(const Key('sim-click-notif-actions')), findsOneWidget);
+    expect(find.byKey(const Key('sim-dismiss-notif-normal')), findsOneWidget);
+    await _scrollAndTap(tester, find.byKey(const Key('sim-click-notif-actions')));
+    await _scrollAndTap(tester, find.byKey(const Key('sim-dismiss-notif-normal')));
+    expect(find.text('#1 Clicked notif-actions (action #0)'), findsOneWidget);
+    expect(find.text('#2 Dismissed notif-normal'), findsOneWidget);
   });
 }

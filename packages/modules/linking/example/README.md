@@ -55,7 +55,7 @@ swift test --package-path packages/modules/linking/example/macos -Xswiftc -warni
 
 ## Flutter
 
-Standalone Flutter showcase in `packages/modules/linking/example/flutter/` depending on `nativeview_linking_dart` (`DartLinkingHost`, `LinkingPlatformAdapter`, `NvDeepLinkPolicy`).
+Standalone Flutter showcase in `packages/modules/linking/example/flutter/` depending on `nativeview_linking_dart/web.dart` (`LinkingPlatformAdapter`, `PendingUrlQueue`, `validateLinkingUrl`, `NvDeepLinkPolicy`; zero `dart:ffi`). There is no OS Flutter plugin for `linking` yet, so the showcase runs against `InMemoryLinkingAdapter` and `UnsupportedLinkingAdapter` via the header driver toggle.
 
 Generated Flutter platform runner directories (`macos/`, `ios/`, `android/`, `linux/`, `windows/`, `web/`) are intentionally omitted from git. To analyze and run widget tests:
 

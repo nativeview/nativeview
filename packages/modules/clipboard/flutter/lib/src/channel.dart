@@ -3,7 +3,7 @@
 library;
 
 import 'package:flutter/services.dart';
-import 'package:nativeview_clipboard_dart/nativeview_clipboard_dart.dart';
+import 'package:nativeview_clipboard_dart/web.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 
 /// Default Flutter MethodChannel name for the native rich clipboard plugin.

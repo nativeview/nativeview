@@ -1,5 +1,6 @@
-/// ChangeNotifier controller wiring [DartSystemEnvHost] and [FlutterSystemEnvProvider]
-/// to live MediaQuery/PlatformDispatcher reads, simulation overrides, and retained wire events.
+/// ChangeNotifier controller wiring [FlutterSystemEnvProvider] and web-safe
+/// `nativeview_system_env_dart/web.dart` wire events to live MediaQuery/PlatformDispatcher reads
+/// and simulation overrides (zero `dart:ffi`).
 library;
 
 import 'dart:collection' show UnmodifiableListView;
@@ -7,14 +8,12 @@ import 'dart:ui' show Color, Locale;
 
 import 'package:flutter/foundation.dart' show ChangeNotifier;
 import 'package:flutter/widgets.dart' show MediaQueryData;
-import 'package:nativeview_host/ffi.dart' show NvSurfaceToken, nvSurfaceToken;
-import 'package:nativeview_host/nativeview_host.dart' show ModStatus;
-import 'package:nativeview_system_env_dart/nativeview_system_env_dart.dart' as nv;
+import 'package:nativeview_system_env_dart/web.dart' as nv;
 
 import 'presets.dart';
 import 'provider.dart';
 
-/// Retained Direct-FFI event type emitted by [nv.DartSystemEnvHost].
+/// Retained event type emitted through the generated SystemEnv wire codec.
 enum SystemEnvEventKind {
   themeChanged('theme_changed'),
   localeChanged('locale_changed');
@@ -53,28 +52,26 @@ final class SystemEnvEventEntry {
   final bool retained;
 }
 
-/// Interactive controller driving [nv.DartSystemEnvHost] over [FlutterSystemEnvProvider].
+/// Interactive controller driving [FlutterSystemEnvProvider] and web-safe SystemEnv wire codecs.
 final class SystemEnvShowcaseController extends ChangeNotifier {
   SystemEnvShowcaseController({
     FlutterSystemEnvProvider? provider,
-    nv.DartSystemEnvHost? host,
-    NvSurfaceToken? surface,
-    this.backendSummary = 'DartSystemEnvHost -> FlutterSystemEnvProvider',
+    void Function(nv.RawThemeSnapshot snapshot)? onThemeChanged,
+    void Function(nv.LocaleSnapshot locale)? onLocaleChanged,
+    this.backendSummary = 'SystemEnvSnapshotProvider -> FlutterSystemEnvProvider',
   })  : _provider = provider ?? FlutterSystemEnvProvider(),
-        surface = surface ?? nvSurfaceToken(surfaceId: 1, reloadGen: 1) {
-    _host = host ?? nv.DartSystemEnvHost(provider: _provider);
-    _host.themeEmitter = _onThemeEvent;
-    _host.localeEmitter = _onLocaleEvent;
-  }
+        _themeListener = onThemeChanged,
+        _localeListener = onLocaleChanged;
 
   static const int maxHistoryCount = 60;
 
   final FlutterSystemEnvProvider _provider;
-  late final nv.DartSystemEnvHost _host;
-  final NvSurfaceToken surface;
   final String backendSummary;
+  void Function(nv.RawThemeSnapshot snapshot)? _themeListener;
+  void Function(nv.LocaleSnapshot locale)? _localeListener;
 
   bool _hasInitialSync = false;
+  bool _disposed = false;
   SystemEnvEventSource _pendingSource = SystemEnvEventSource.liveMediaQuery;
   int _themeEventCount = 0;
   int _localeEventCount = 0;
@@ -82,11 +79,11 @@ final class SystemEnvShowcaseController extends ChangeNotifier {
   String? _lastError;
   final List<SystemEnvEventEntry> _events = <SystemEnvEventEntry>[];
 
-  nv.DartSystemEnvHost get host => _host;
   FlutterSystemEnvProvider get provider => _provider;
+  bool get isDisposed => _disposed;
 
-  nv.RawThemeSnapshot get activeTheme => _host.getTheme(surface);
-  nv.LocaleSnapshot get activeLocale => _host.getLocale(surface);
+  nv.RawThemeSnapshot get activeTheme => _provider.readTheme();
+  nv.LocaleSnapshot get activeLocale => _provider.readLocale();
   nv.RawThemeSnapshot get liveTheme => _provider.liveTheme;
   nv.LocaleSnapshot get liveLocale => _provider.liveLocale;
 
@@ -98,10 +95,16 @@ final class SystemEnvShowcaseController extends ChangeNotifier {
   String? get lastError => _lastError;
   List<SystemEnvEventEntry> get events => UnmodifiableListView<SystemEnvEventEntry>(_events);
 
+  void _notify() {
+    if (!_disposed) {
+      notifyListeners();
+    }
+  }
+
   /// Updates live snapshots from Flutter [MediaQueryData] and [Locale].
   ///
-  /// When called inside `State.didChangeDependencies`, pass `notify: false` so the
-  /// upcoming `build` pass renders the updated state without scheduling extra frames.
+  /// When called inside `State.didChangeDependencies` or `State.didUpdateWidget`, pass
+  /// `notify: false` so the upcoming `build` pass renders the updated state cleanly.
   void syncFromFlutter(
     MediaQueryData media,
     Locale locale, {
@@ -110,6 +113,7 @@ final class SystemEnvShowcaseController extends ChangeNotifier {
     bool forceEmit = false,
     bool notify = true,
   }) {
+    if (_disposed) return;
     final (themeChanged, localeChanged) = _provider.syncFromFlutter(
       media,
       locale,
@@ -125,17 +129,17 @@ final class SystemEnvShowcaseController extends ChangeNotifier {
 
     if (emitTheme) {
       _emitWithSource(SystemEnvEventSource.liveMediaQuery, () {
-        _host.notifyThemeChanged(snapshot: _provider.liveTheme, target: surface);
+        _emitThemeSnapshot(_provider.liveTheme);
       });
     }
     if (emitLocale) {
       _emitWithSource(SystemEnvEventSource.liveMediaQuery, () {
-        _host.notifyLocaleChanged(locale: _provider.liveLocale, target: surface);
+        _emitLocaleSnapshot(_provider.liveLocale);
       });
     }
 
     if (notify && (emitTheme || emitLocale || themeChanged || localeChanged)) {
-      notifyListeners();
+      _notify();
     }
   }
 
@@ -147,6 +151,7 @@ final class SystemEnvShowcaseController extends ChangeNotifier {
     Color? accentColor,
     String? timezone,
   }) {
+    if (_disposed) return;
     _provider.setOverrideTheme(null);
     _provider.setOverrideLocale(null);
     _provider.syncFromFlutter(
@@ -157,12 +162,14 @@ final class SystemEnvShowcaseController extends ChangeNotifier {
     );
     _hasInitialSync = true;
     _emitWithSource(SystemEnvEventSource.liveMediaQuery, () {
-      _host.emitCurrentSnapshots(target: surface);
+      _emitThemeSnapshot(activeTheme);
+      _emitLocaleSnapshot(activeLocale);
     });
-    notifyListeners();
+    _notify();
   }
 
   void clearOverrides() {
+    if (_disposed) return;
     final hadTheme = _provider.isThemeOverridden;
     final hadLocale = _provider.isLocaleOverridden;
     if (!hadTheme && !hadLocale) return;
@@ -170,30 +177,32 @@ final class SystemEnvShowcaseController extends ChangeNotifier {
     _provider.setOverrideLocale(null);
     _emitWithSource(SystemEnvEventSource.liveMediaQuery, () {
       if (hadTheme) {
-        _host.notifyThemeChanged(target: surface);
+        _emitThemeSnapshot(activeTheme);
       }
       if (hadLocale) {
-        _host.notifyLocaleChanged(target: surface);
+        _emitLocaleSnapshot(activeLocale);
       }
     });
-    notifyListeners();
+    _notify();
   }
 
   void applyThemePreset(ThemePreset preset) {
+    if (_disposed) return;
     _provider.setOverrideTheme(preset.snapshot);
     _emitWithSource(SystemEnvEventSource.override, () {
-      _host.notifyThemeChanged(snapshot: preset.snapshot, target: surface);
+      _emitThemeSnapshot(preset.snapshot);
     });
-    notifyListeners();
+    _notify();
   }
 
   void applyLocalePreset(LocalePreset preset) {
+    if (_disposed) return;
     final snapshot = preset.toSnapshot();
     _provider.setOverrideLocale(snapshot);
     _emitWithSource(SystemEnvEventSource.override, () {
-      _host.notifyLocaleChanged(locale: snapshot, target: surface);
+      _emitLocaleSnapshot(snapshot);
     });
-    notifyListeners();
+    _notify();
   }
 
   void setColorScheme(nv.RawColorScheme scheme) {
@@ -295,17 +304,19 @@ final class SystemEnvShowcaseController extends ChangeNotifier {
   }
 
   void clearLog() {
+    if (_disposed) return;
     _events.clear();
     _lastError = null;
-    notifyListeners();
+    _notify();
   }
 
   void _updateThemeOverride(nv.RawThemeSnapshot next) {
+    if (_disposed) return;
     _provider.setOverrideTheme(next);
     _emitWithSource(SystemEnvEventSource.override, () {
-      _host.notifyThemeChanged(snapshot: next, target: surface);
+      _emitThemeSnapshot(next);
     });
-    notifyListeners();
+    _notify();
   }
 
   void _emitWithSource(SystemEnvEventSource source, void Function() action) {
@@ -320,7 +331,7 @@ final class SystemEnvShowcaseController extends ChangeNotifier {
     }
   }
 
-  int _onThemeEvent(NvSurfaceToken _, nv.RawThemeSnapshot snapshot) {
+  void _emitThemeSnapshot(nv.RawThemeSnapshot snapshot) {
     final wireBytes = nv.SystemEnvThemeChangedEvent(snapshot: snapshot).encodeWire();
     final decoded = nv.SystemEnvThemeChangedEvent.decodeWire(wireBytes).snapshot;
     _themeEventCount += 1;
@@ -331,10 +342,10 @@ final class SystemEnvShowcaseController extends ChangeNotifier {
       summary: SystemEnvCatalog.themeSummary(decoded),
       wireBytesCount: wireBytes.length,
     );
-    return ModStatus.ok.code;
+    _themeListener?.call(decoded);
   }
 
-  int _onLocaleEvent(NvSurfaceToken _, nv.LocaleSnapshot locale) {
+  void _emitLocaleSnapshot(nv.LocaleSnapshot locale) {
     final wireBytes = nv.SystemEnvLocaleChangedEvent(locale: locale).encodeWire();
     final decoded = nv.SystemEnvLocaleChangedEvent.decodeWire(wireBytes).locale;
     _localeEventCount += 1;
@@ -345,7 +356,7 @@ final class SystemEnvShowcaseController extends ChangeNotifier {
       summary: SystemEnvCatalog.localeSummary(decoded),
       wireBytesCount: wireBytes.length,
     );
-    return ModStatus.ok.code;
+    _localeListener?.call(decoded);
   }
 
   void _record({
@@ -368,5 +379,13 @@ final class SystemEnvShowcaseController extends ChangeNotifier {
     if (_events.length > maxHistoryCount) {
       _events.removeRange(maxHistoryCount, _events.length);
     }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _themeListener = null;
+    _localeListener = null;
+    super.dispose();
   }
 }

@@ -2,7 +2,7 @@
 library;
 
 import 'package:flutter/material.dart';
-import 'package:nativeview_haptics_dart/nativeview_haptics_dart.dart';
+import 'package:nativeview_haptics_dart/web.dart';
 
 import 'controller.dart';
 import 'presets.dart';
@@ -206,7 +206,7 @@ final class _HapticsShowcaseScreenState extends State<HapticsShowcaseScreen> {
           ),
           const SizedBox(height: 4),
           Text(
-            'Surface #${_controller.surface.surfaceId} (gen ${_controller.surface.reloadGen}) · Flutter services.HapticFeedback platform channel',
+            'Surface #${_controller.surfaceId} (gen ${_controller.reloadGen}) · Flutter services.HapticFeedback platform channel',
             style: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
           ),
           if (_controller.lastError != null) ...<Widget>[

@@ -5,7 +5,7 @@ library;
 import 'dart:ui' show Brightness, Color, Locale;
 
 import 'package:flutter/widgets.dart' show MediaQueryData;
-import 'package:nativeview_system_env_dart/nativeview_system_env_dart.dart' as nv;
+import 'package:nativeview_system_env_dart/web.dart' as nv;
 
 /// Packs a Flutter [Color] into canonical `0xRRGGBBAA` format using `packAccentRgba`.
 int packFlutterColorRgba(Color color) {

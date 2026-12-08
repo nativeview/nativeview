@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nativeview_haptics_dart/nativeview_haptics_dart.dart';
+import 'package:nativeview_haptics_dart/web.dart';
 import 'package:nativeview_haptics_showcase/main.dart';
 
 final class _RecordingHapticsAdapter implements HapticsPlatformAdapter {

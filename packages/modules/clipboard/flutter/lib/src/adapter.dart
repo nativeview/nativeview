@@ -8,7 +8,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart' as services;
-import 'package:nativeview_clipboard_dart/nativeview_clipboard_dart.dart';
+import 'package:nativeview_clipboard_dart/web.dart';
 import 'package:nativeview_host/nativeview_host.dart';
 
 import 'channel.dart';

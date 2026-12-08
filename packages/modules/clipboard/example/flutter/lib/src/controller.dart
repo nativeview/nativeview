@@ -68,27 +68,59 @@ final class ClipboardShowcaseController extends ChangeNotifier {
     }
   }
 
-  void _probeFormatsSync() {
+  Future<Object?> _refreshFormats() async {
+    Object? firstError;
+    final adapter = _adapter;
+    if (adapter is FlutterClipboardAdapter) {
+      try {
+        _hasText = await adapter.hasTextAsync();
+      } on Object catch (err) {
+        _hasText = false;
+        firstError ??= err;
+      }
+      if (_disposed) return firstError;
+      for (final fmt in ClipboardFormat.values) {
+        try {
+          _formats[fmt] = await adapter.hasFormatAsync(fmt);
+        } on Object catch (err) {
+          _formats[fmt] = false;
+          firstError ??= err;
+        }
+        if (_disposed) return firstError;
+      }
+      return firstError;
+    }
+
     try {
-      _hasText = _adapter.hasTextSync();
-    } on DirectException {
+      _hasText = adapter.hasTextSync();
+    } on Object catch (err) {
       _hasText = false;
+      firstError ??= err;
     }
     for (final fmt in ClipboardFormat.values) {
       try {
-        _formats[fmt] = _adapter.hasFormatSync(fmt);
-      } on DirectException {
+        _formats[fmt] = adapter.hasFormatSync(fmt);
+      } on Object catch (err) {
         _formats[fmt] = false;
+        firstError ??= err;
       }
     }
+    return firstError;
   }
 
-  /// Refreshes format presence flags using [ClipboardPlatformAdapter.hasFormatSync].
-  void probeFormats() {
-    _probeFormatsSync();
-    _lastOperation = 'Probed Formats';
-    _lastError = null;
+  /// Refreshes format presence flags via async OS channel probes on [FlutterClipboardAdapter]
+  /// (or synchronous probes on in-memory adapters), surfacing unsupported/channel errors.
+  Future<void> probeFormats() async {
+    final probeErr = await _refreshFormats();
+    if (_disposed) return;
     _operationCount += 1;
+    if (probeErr != null) {
+      _lastOperation = 'Probed Formats (Unsupported)';
+      _lastError = formatClipboardError(probeErr);
+    } else {
+      _lastOperation = 'Probed Formats';
+      _lastError = null;
+    }
     _notify();
   }
 
@@ -105,7 +137,8 @@ final class ClipboardShowcaseController extends ChangeNotifier {
       _lastOperation = 'Wrote Plain Text (${text.length} chars)';
       _lastError = null;
       _operationCount += 1;
-      _probeFormatsSync();
+      await _refreshFormats();
+      if (_disposed) return;
     } on Object catch (err) {
       if (_disposed) return;
       _lastOperation = 'Write Plain Text Rejected';
@@ -123,7 +156,8 @@ final class ClipboardShowcaseController extends ChangeNotifier {
       _lastOperation = text == null ? 'Read Plain Text (empty)' : 'Read Plain Text';
       _lastError = null;
       _operationCount += 1;
-      _probeFormatsSync();
+      await _refreshFormats();
+      if (_disposed) return;
     } on Object catch (err) {
       if (_disposed) return;
       _lastOperation = 'Read Plain Text Failed';
@@ -145,7 +179,8 @@ final class ClipboardShowcaseController extends ChangeNotifier {
       _lastOperation = 'Wrote Rich Payload';
       _lastError = null;
       _operationCount += 1;
-      _probeFormatsSync();
+      await _refreshFormats();
+      if (_disposed) return;
     } on Object catch (err) {
       if (_disposed) return;
       _lastOperation = 'Write Rich Payload Rejected';
@@ -164,7 +199,8 @@ final class ClipboardShowcaseController extends ChangeNotifier {
       _lastOperation = payload == null ? 'Read Rich Payload (empty)' : 'Read Rich Payload';
       _lastError = null;
       _operationCount += 1;
-      _probeFormatsSync();
+      await _refreshFormats();
+      if (_disposed) return;
     } on Object catch (err) {
       if (_disposed) return;
       _lastOperation = 'Read Rich Payload Failed';
@@ -189,7 +225,8 @@ final class ClipboardShowcaseController extends ChangeNotifier {
       _lastOperation = 'Wrote PNG (${png.length} B)';
       _lastError = null;
       _operationCount += 1;
-      _probeFormatsSync();
+      await _refreshFormats();
+      if (_disposed) return;
     } on Object catch (err) {
       if (_disposed) return;
       _lastOperation = 'Write PNG Rejected';
@@ -207,7 +244,8 @@ final class ClipboardShowcaseController extends ChangeNotifier {
       _lastOperation = png == null ? 'Read PNG (empty)' : 'Read PNG (${png.length} B)';
       _lastError = null;
       _operationCount += 1;
-      _probeFormatsSync();
+      await _refreshFormats();
+      if (_disposed) return;
     } on Object catch (err) {
       if (_disposed) return;
       _lastOperation = 'Read PNG Failed';
@@ -229,7 +267,8 @@ final class ClipboardShowcaseController extends ChangeNotifier {
       _lastOperation = 'Wrote ${paths.length} File Path(s)';
       _lastError = null;
       _operationCount += 1;
-      _probeFormatsSync();
+      await _refreshFormats();
+      if (_disposed) return;
     } on Object catch (err) {
       if (_disposed) return;
       _lastOperation = 'Write Files Rejected';
@@ -247,7 +286,8 @@ final class ClipboardShowcaseController extends ChangeNotifier {
       _lastOperation = files == null ? 'Read Files (empty)' : 'Read ${files.length} File Path(s)';
       _lastError = null;
       _operationCount += 1;
-      _probeFormatsSync();
+      await _refreshFormats();
+      if (_disposed) return;
     } on Object catch (err) {
       if (_disposed) return;
       _lastOperation = 'Read Files Failed';
@@ -273,7 +313,8 @@ final class ClipboardShowcaseController extends ChangeNotifier {
       _lastOperation = 'Cleared Clipboard';
       _lastError = null;
       _operationCount += 1;
-      _probeFormatsSync();
+      await _refreshFormats();
+      if (_disposed) return;
     } on Object catch (err) {
       if (_disposed) return;
       _lastOperation = 'Clear Failed';

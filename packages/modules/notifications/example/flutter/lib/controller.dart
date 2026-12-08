@@ -135,24 +135,38 @@ String formatNotificationsError(Object error) {
   return error.toString();
 }
 
+/// Active notification backend mode selectable in the Flutter showcase UI.
+enum NotificationsDriverMode {
+  nativePlugin('Native Plugin'),
+  inMemorySimulator('In-Memory Simulator');
+
+  const NotificationsDriverMode(this.label);
+
+  final String label;
+}
+
 /// Testable [ChangeNotifier] driving the Flutter notifications showcase over
-/// [FlutterNotificationsAdapter] and [NotificationsPlatformAdapter].
+/// [FlutterNotificationsAdapter] and [InMemoryNotificationsAdapter].
 final class NotificationsShowcaseController extends ChangeNotifier {
   NotificationsShowcaseController({
     NotificationsPlatformAdapter? adapter,
     InMemoryNotificationsAdapter? simulationFallback,
-  }) : _simulationFallback = simulationFallback {
-    if (adapter != null) {
-      _adapter = adapter;
+    NotificationsDriverMode? initialMode,
+  }) {
+    if (adapter is InMemoryNotificationsAdapter) {
+      _inMemoryAdapter = adapter;
+      _nativeAdapter = FlutterNotificationsAdapter(fallback: adapter);
+      _driverMode = initialMode ?? NotificationsDriverMode.inMemorySimulator;
     } else {
-      final fallback = simulationFallback ?? InMemoryNotificationsAdapter();
-      _simulationFallback = fallback;
-      _adapter = FlutterNotificationsAdapter(fallback: fallback);
+      _inMemoryAdapter = simulationFallback ?? InMemoryNotificationsAdapter();
+      _nativeAdapter = adapter ?? FlutterNotificationsAdapter(fallback: _inMemoryAdapter);
+      _driverMode = initialMode ?? NotificationsDriverMode.nativePlugin;
     }
   }
 
-  late final NotificationsPlatformAdapter _adapter;
-  InMemoryNotificationsAdapter? _simulationFallback;
+  late final NotificationsPlatformAdapter _nativeAdapter;
+  late final InMemoryNotificationsAdapter _inMemoryAdapter;
+  late NotificationsDriverMode _driverMode;
 
   NotificationPermission _permission = NotificationPermission.notDetermined;
   final List<NotificationRequest> _activeNotifications = <NotificationRequest>[];
@@ -166,11 +180,26 @@ final class NotificationsShowcaseController extends ChangeNotifier {
   String? _lastError;
   bool _disposed = false;
 
-  NotificationsPlatformAdapter get adapter => _adapter;
+  NotificationsDriverMode get driverMode => _driverMode;
 
-  /// Returns an [InMemoryNotificationsAdapter] when simulation controls are available.
+  NotificationsPlatformAdapter get adapter =>
+      _driverMode == NotificationsDriverMode.inMemorySimulator ? _inMemoryAdapter : _nativeAdapter;
+
+  /// Returns the active [InMemoryNotificationsAdapter] only when simulator mode is selected.
   InMemoryNotificationsAdapter? get simulator =>
-      _adapter is InMemoryNotificationsAdapter ? _adapter : _simulationFallback;
+      _driverMode == NotificationsDriverMode.inMemorySimulator ? _inMemoryAdapter : null;
+
+  /// Switches between the native OS plugin channel and the in-memory simulator.
+  Future<void> switchDriverMode(NotificationsDriverMode mode) async {
+    if (_driverMode == mode) return;
+    _cancelAllTimers();
+    _driverMode = mode;
+    _activeNotifications.clear();
+    _lastError = null;
+    _lastOperation = 'Switched to ${mode.label}';
+    notifyListeners();
+    await checkPermission();
+  }
 
   NotificationPermission get permission => _permission;
   List<NotificationRequest> get activeNotifications =>
@@ -185,9 +214,10 @@ final class NotificationsShowcaseController extends ChangeNotifier {
   /// [NotificationsPlatformAdapter.checkPermissionSync].
   Future<void> checkPermission() async {
     try {
-      final perm = _adapter is FlutterNotificationsAdapter
-          ? await _adapter.checkPermissionAsync()
-          : _adapter.checkPermissionSync();
+      final active = adapter;
+      final perm = active is FlutterNotificationsAdapter
+          ? await active.checkPermissionAsync()
+          : active.checkPermissionSync();
       if (_disposed) return;
       _permission = perm;
       _lastOperation = 'Checked Permission';
@@ -203,7 +233,7 @@ final class NotificationsShowcaseController extends ChangeNotifier {
   /// Requests notification permission asynchronously.
   Future<void> requestPermission() async {
     try {
-      final perm = await _adapter.requestPermissionAsync();
+      final perm = await adapter.requestPermissionAsync();
       if (_disposed) return;
       _permission = perm;
       _lastOperation = 'Requested Permission';
@@ -267,10 +297,11 @@ final class NotificationsShowcaseController extends ChangeNotifier {
     _cancelPendingTimer(request.id);
     try {
       final clean = sanitizeNotificationRequest(request);
-      if (_adapter is FlutterNotificationsAdapter) {
-        await _adapter.scheduleOrShowAsync(clean);
+      final active = adapter;
+      if (active is FlutterNotificationsAdapter) {
+        await active.scheduleOrShowAsync(clean);
       } else {
-        _adapter.scheduleOrShowSync(clean);
+        active.scheduleOrShowSync(clean);
       }
       if (_disposed) return;
       final existingIdx = _activeNotifications.indexWhere((n) => n.id == clean.id);
@@ -311,10 +342,11 @@ final class NotificationsShowcaseController extends ChangeNotifier {
     }
 
     try {
-      if (_adapter is FlutterNotificationsAdapter) {
-        await _adapter.cancelNotificationAsync(id);
+      final active = adapter;
+      if (active is FlutterNotificationsAdapter) {
+        await active.cancelNotificationAsync(id);
       } else {
-        _adapter.cancelNotificationSync(id);
+        active.cancelNotificationSync(id);
       }
       if (_disposed) return;
       _activeNotifications.removeWhere((n) => n.id == id);
@@ -332,10 +364,11 @@ final class NotificationsShowcaseController extends ChangeNotifier {
   Future<void> cancelAll() async {
     _cancelAllTimers();
     try {
-      if (_adapter is FlutterNotificationsAdapter) {
-        await _adapter.cancelAllAsync();
+      final active = adapter;
+      if (active is FlutterNotificationsAdapter) {
+        await active.cancelAllAsync();
       } else {
-        _adapter.cancelAllSync();
+        active.cancelAllSync();
       }
       if (_disposed) return;
       _activeNotifications.clear();
@@ -352,9 +385,10 @@ final class NotificationsShowcaseController extends ChangeNotifier {
   /// Atomically drains queued click and dismiss events into [eventLog].
   Future<void> pollEvents() async {
     try {
-      final drained = _adapter is FlutterNotificationsAdapter
-          ? await _adapter.pollEventsAsync()
-          : _adapter.pollEventsSync();
+      final active = adapter;
+      final drained = active is FlutterNotificationsAdapter
+          ? await active.pollEventsAsync()
+          : active.pollEventsSync();
       if (_disposed) return;
       for (final rec in drained) {
         _activeNotifications.removeWhere((n) => n.id == rec.id);

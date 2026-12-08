@@ -1,13 +1,13 @@
-/// Testable [ChangeNotifier] driving `DartLinkingHost` (`nativeview_linking_dart`) for the
-/// standalone Flutter linking showcase.
+/// Testable [ChangeNotifier] driving the web-safe `nativeview_linking_dart/web.dart` contract
+/// (`LinkingPlatformAdapter`, `PendingUrlQueue`, `validateLinkingUrl`) for the standalone Flutter
+/// linking showcase (zero `dart:ffi`).
 library;
 
 import 'dart:collection' show UnmodifiableListView;
 
 import 'package:flutter/foundation.dart' show ChangeNotifier;
-import 'package:nativeview_host/ffi.dart' show NvSurfaceToken, nvSurfaceToken;
 import 'package:nativeview_host/nativeview_host.dart';
-import 'package:nativeview_linking_dart/nativeview_linking_dart.dart';
+import 'package:nativeview_linking_dart/web.dart';
 
 import 'adapter.dart';
 import 'presets.dart';
@@ -49,21 +49,18 @@ final class LinkingEventEntry {
   final String? errorMessage;
 }
 
-/// Interactive controller wiring Flutter UI actions through [DartLinkingHost].
+/// Interactive controller wiring Flutter UI actions through [LinkingPlatformAdapter] and
+/// [PendingUrlQueue] (web-safe, zero `dart:ffi`).
 final class LinkingShowcaseController extends ChangeNotifier {
   LinkingShowcaseController({
     InMemoryLinkingAdapter? inMemoryAdapter,
     LinkingDriverMode initialDriver = LinkingDriverMode.inMemory,
     String? initialUrl,
   })  : _inMemoryAdapter = inMemoryAdapter ?? InMemoryLinkingAdapter(),
-        _driverMode = initialDriver,
-        _activeSurface = nvSurfaceToken(surfaceId: activeSurfaceId, reloadGen: 1) {
-    _host = DartLinkingHost(
-      adapter: _driverMode == LinkingDriverMode.inMemory
-          ? _inMemoryAdapter
-          : const UnsupportedLinkingAdapter(),
-      eventEmitter: _onWakeReceived,
-    );
+        _driverMode = initialDriver {
+    _adapter = _driverMode == LinkingDriverMode.inMemory
+        ? _inMemoryAdapter
+        : const UnsupportedLinkingAdapter();
     if (initialUrl != null && initialUrl.isNotEmpty) {
       simulateInitialUrl(initialUrl);
     }
@@ -78,8 +75,8 @@ final class LinkingShowcaseController extends ChangeNotifier {
   static const int _maxEventLogEntries = 60;
 
   final InMemoryLinkingAdapter _inMemoryAdapter;
-  final NvSurfaceToken _activeSurface;
-  late final DartLinkingHost _host;
+  final PendingUrlQueue _pending = PendingUrlQueue();
+  late LinkingPlatformAdapter _adapter;
 
   LinkingDriverMode _driverMode;
   int _targetSurfaceId = 0;
@@ -97,7 +94,7 @@ final class LinkingShowcaseController extends ChangeNotifier {
   bool _disposed = false;
 
   InMemoryLinkingAdapter get inMemoryAdapter => _inMemoryAdapter;
-  DartLinkingHost get host => _host;
+  LinkingPlatformAdapter get adapter => _adapter;
   LinkingDriverMode get driverMode => _driverMode;
   int get targetSurfaceId => _targetSurfaceId;
   String? get initialUrl => _initialUrl;
@@ -117,22 +114,21 @@ final class LinkingShowcaseController extends ChangeNotifier {
     }
   }
 
-  int _onWakeReceived(NvSurfaceToken target) {
+  void _emitWake({int targetSurfaceId = 0}) {
     _wakeCount += 1;
     _record(
       action: 'url_received',
-      detail: 'Payload-free wake-up (target=${target.surfaceId})',
+      detail: 'Payload-free wake-up (target=$targetSurfaceId)',
       status: LinkingEventStatus.wake,
     );
-    return ModStatus.ok.code;
   }
 
-  /// Switches the active [DartLinkingHost.adapter] between [InMemoryLinkingAdapter] and
+  /// Switches the active [LinkingPlatformAdapter] between [InMemoryLinkingAdapter] and
   /// [UnsupportedLinkingAdapter].
   void switchDriver(LinkingDriverMode mode) {
     if (_driverMode == mode) return;
     _driverMode = mode;
-    _host.adapter = mode == LinkingDriverMode.inMemory
+    _adapter = mode == LinkingDriverMode.inMemory
         ? _inMemoryAdapter
         : const UnsupportedLinkingAdapter();
     _lastError = null;
@@ -149,11 +145,18 @@ final class LinkingShowcaseController extends ChangeNotifier {
     _notify();
   }
 
-  /// Probes [DartLinkingHost.canOpenUrl] for [raw].
+  /// Probes `canOpenUrl` for [raw] using the single-source contract validation helpers.
   void checkCanOpenUrl(String raw) {
     _lastCanOpenUrl = raw;
     try {
-      final allowed = _host.canOpenUrl(_activeSurface, raw);
+      final uri = validateLinkingUrl(raw);
+      final scheme = uri.scheme.toLowerCase();
+      final trimmed = contractValidateLinkingUrl(raw)!;
+      final colon = trimmed.indexOf(':');
+      final allowed = !(scheme.length < 2 ||
+              deniedLinkingSchemes.contains(scheme) ||
+              (colon > 0 && hasBackslashBeforeQueryOrFragment(trimmed, colon))) &&
+          _adapter.canOpenUrl(uri);
       _lastCanOpenResult = allowed;
       _lastError = null;
       _lastOperation = allowed ? 'canOpenUrl: Allowed' : 'canOpenUrl: Denied';
@@ -176,10 +179,10 @@ final class LinkingShowcaseController extends ChangeNotifier {
     _notify();
   }
 
-  /// Invokes [DartLinkingHost.openUrl] for [raw], enforcing dangerous-scheme and contract validation.
+  /// Invokes [LinkingPlatformAdapter.openUrl] for [raw], enforcing dangerous-scheme and contract validation.
   void openUrl(String raw) {
     try {
-      _host.openUrl(_activeSurface, raw);
+      _adapter.openUrl(validateLinkingUrl(raw, denyDangerousSchemes: true));
       _openedCount += 1;
       _lastError = null;
       _lastOperation = 'Opened $raw';
@@ -202,10 +205,10 @@ final class LinkingShowcaseController extends ChangeNotifier {
     openUrl(probe.buildUrl());
   }
 
-  /// Simulates cold-start launch deep link delivery via [DartLinkingHost.deliverLaunchUrl].
+  /// Simulates cold-start launch deep link delivery via [PendingUrlQueue.enqueueLaunch].
   void simulateInitialUrl(String raw) {
-    final code = _host.deliverLaunchUrl(raw);
-    if (code == ModStatus.ok.code) {
+    if (_pending.enqueueLaunch(raw, 0)) {
+      _emitWake();
       _initialUrl = contractValidateLinkingUrl(raw) ?? raw;
       _lastError = null;
       _lastOperation = 'Queued initialUrl';
@@ -216,7 +219,7 @@ final class LinkingShowcaseController extends ChangeNotifier {
       );
     } else {
       _lastError = formatLinkingError(
-        DirectException(code, 'initialUrl violates the linking contract'),
+        DirectException(ModStatus.invalidArg.code, 'initialUrl violates the linking contract'),
       );
       _lastOperation = 'initialUrl Rejected';
       _record(
@@ -229,12 +232,11 @@ final class LinkingShowcaseController extends ChangeNotifier {
     _notify();
   }
 
-  /// Simulates an inbound OS deep link via [DartLinkingHost.handleIncomingUrl].
+  /// Simulates an inbound OS deep link via [PendingUrlQueue.enqueue].
   void simulateIncomingDeepLink(String raw, {int? targetSurfaceId}) {
     final targetId = targetSurfaceId ?? _targetSurfaceId;
-    final token = targetId == 0 ? null : nvSurfaceToken(surfaceId: targetId, reloadGen: 1);
-    final code = _host.handleIncomingUrl(raw, target: token);
-    if (code == ModStatus.ok.code) {
+    if (_pending.enqueue(raw, targetId)) {
+      _emitWake();
       _lastError = null;
       _lastOperation = 'Queued inbound deep link (target=$targetId)';
       _record(
@@ -244,7 +246,10 @@ final class LinkingShowcaseController extends ChangeNotifier {
       );
     } else {
       _lastError = formatLinkingError(
-        DirectException(code, 'incoming deep link violates the linking contract'),
+        DirectException(
+          ModStatus.invalidArg.code,
+          'incoming deep link violates the linking contract',
+        ),
       );
       _lastOperation = 'Inbound Deep Link Rejected';
       _record(
@@ -257,9 +262,9 @@ final class LinkingShowcaseController extends ChangeNotifier {
     _notify();
   }
 
-  /// Drains one queued deep link for the active surface via [DartLinkingHost.takePendingUrl].
+  /// Drains one queued deep link for the active surface via [PendingUrlQueue.take].
   String? takeNextDeepLink() {
-    final next = _host.takePendingUrl(_activeSurface);
+    final next = _pending.take(activeSurfaceId);
     _lastError = null;
     if (next != null) {
       _lastDrainedUrl = next;
@@ -282,7 +287,7 @@ final class LinkingShowcaseController extends ChangeNotifier {
     final batch = <String>[];
     final cap = NvDeepLinkPolicy.maxPendingUrls + 1;
     while (batch.length < cap) {
-      final next = _host.takePendingUrl(_activeSurface);
+      final next = _pending.take(activeSurfaceId);
       if (next == null) break;
       batch.add(next);
     }
@@ -311,7 +316,7 @@ final class LinkingShowcaseController extends ChangeNotifier {
 
   /// Drops queued entries targeted at [surfaceId] while keeping broadcast entries.
   void discardSurface(int surfaceId) {
-    _host.discardSurface(surfaceId);
+    _pending.discard(surfaceId);
     _lastError = null;
     _lastOperation = 'Discarded surface #$surfaceId entries';
     _record(

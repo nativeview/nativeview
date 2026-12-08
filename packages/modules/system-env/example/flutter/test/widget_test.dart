@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nativeview_system_env_dart/nativeview_system_env_dart.dart' as nv;
+import 'package:nativeview_system_env_dart/web.dart' as nv;
 import 'package:nativeview_system_env_showcase/main.dart';
 
 void main() {
@@ -186,5 +186,54 @@ void main() {
 
     expect(controller.events, isEmpty);
     expect(find.byKey(const ValueKey<String>('event-log-empty')), findsOneWidget);
+  });
+
+  testWidgets('didUpdateWidget re-syncs swapped controller and dispose clears listeners',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1920, 2400);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+    tester.platformDispatcher.localeTestValue = const Locale('fr', 'FR');
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+
+    var firstListenerCalls = 0;
+    final first = SystemEnvShowcaseController(
+      onThemeChanged: (_) => firstListenerCalls += 1,
+    );
+    final second = SystemEnvShowcaseController();
+    addTearDown(second.dispose);
+
+    await tester.pumpWidget(
+      SystemEnvShowcaseApp(
+        controller: first,
+        timezone: 'Europe/Paris',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(first.activeTheme.colorScheme, nv.RawColorScheme.dark);
+    expect(first.activeLocale.tag, 'fr-FR');
+    expect(firstListenerCalls, 1);
+
+    // Swap controller -> didUpdateWidget must immediately sync `second` from live MediaQuery/Locale.
+    await tester.pumpWidget(
+      SystemEnvShowcaseApp(
+        controller: second,
+        timezone: 'Europe/Paris',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(second.activeTheme.colorScheme, nv.RawColorScheme.dark);
+    expect(second.activeLocale.tag, 'fr-FR');
+    expect(second.themeEventCount, 1);
+    expect(second.localeEventCount, 1);
+
+    // Disposing `first` clears its listeners cleanly.
+    first.dispose();
+    expect(first.isDisposed, isTrue);
+    first.clearOverrides();
+    expect(firstListenerCalls, 1);
   });
 }
