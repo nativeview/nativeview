@@ -7,7 +7,7 @@
 #![cfg(all(target_arch = "wasm32", feature = "web"))]
 
 use nativeview_adaptive_paint_showcase::app::{
-    BRAND_CARD_TEST_ID, CANVAS_TEST_ID, FIXED_CARD_TEST_ID,
+    BRAND_CARD_TEST_ID, CANVAS_TEST_ID, FIXED_CARD_TEST_ID, SANDBOX_CARD_TEST_ID,
 };
 use nativeview_adaptive_paint_showcase::web::start_adaptive_paint_showcase;
 use wasm_bindgen::JsCast;
@@ -106,22 +106,48 @@ fn adaptive_paint_web_toggles_light_dark_updates_colors_and_sparse_row_telemetry
     );
 
     // 3. Exercise Tier 2 (SemanticTone::Attention) and Tier 3 (Fixed RGBA -> row count 12 -> 11).
+    let sandbox_card = query_test_id(&container, SANDBOX_CARD_TEST_ID);
+
     click_test_id(&container, "tier-btn-pair");
     click_test_id(&container, "tone-btn-attention");
     handle.flush();
     assert!(text_of(&container, "sandbox-row-fields").contains("bg_tone: Attention"));
     assert!(text_of(&container, "telemetry-rows").contains("12 / 13"));
+    assert_eq!(
+        computed_prop(&window, &sandbox_card, "background-color"),
+        "rgb(127, 29, 29)"
+    );
+    assert_eq!(
+        computed_prop(&window, &sandbox_card, "border-top-color"),
+        "rgb(239, 68, 68)"
+    );
 
     click_test_id(&container, "tier-btn-fixed");
     handle.flush();
     assert!(text_of(&container, "sandbox-row-fields").contains("DETACHED (0 B)"));
     assert!(text_of(&container, "telemetry-rows").contains("11 / 13"));
+    assert_eq!(
+        computed_prop(&window, &sandbox_card, "background-color"),
+        "rgb(51, 65, 85)"
+    );
+    assert_eq!(
+        computed_prop(&window, &sandbox_card, "border-top-color"),
+        "rgb(148, 163, 184)"
+    );
 
     // 4. Click Accent swatch in gallery -> jumps back to Tier 1 SystemColor::Accent (rows 11 -> 12).
     click_test_id(&container, "swatch-card-accent");
     handle.flush();
     assert!(text_of(&container, "sandbox-row-fields").contains("bg_system: Accent"));
     assert!(text_of(&container, "telemetry-rows").contains("12 / 13"));
+    assert_eq!(
+        computed_prop(&window, &sandbox_card, "background-color"),
+        "rgb(96, 165, 250)"
+    );
+    assert_eq!(
+        computed_prop(&window, &sandbox_card, "border-top-color"),
+        "rgb(100, 116, 139)"
+    );
 
     // 5. Toggle back to Light via scheme-toggle-btn and verify clean restoration.
     click_test_id(&container, "scheme-toggle-btn");
@@ -130,6 +156,14 @@ fn adaptive_paint_web_toggles_light_dark_updates_colors_and_sparse_row_telemetry
     assert_eq!(
         computed_prop(&window, &canvas, "background-color"),
         "rgb(248, 250, 252)"
+    );
+    assert_eq!(
+        computed_prop(&window, &sandbox_card, "background-color"),
+        "rgb(37, 99, 235)"
+    );
+    assert_eq!(
+        computed_prop(&window, &sandbox_card, "border-top-color"),
+        "rgb(148, 163, 184)"
     );
 
     // 6. Clean unmount on drop.

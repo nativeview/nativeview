@@ -28,6 +28,10 @@ pub const WINDOW_WIDTH: u32 = 756;
 /// Default desktop window height in logical pixels.
 pub const WINDOW_HEIGHT: u32 = 460;
 const BACKDROP: ColorRgba = ColorRgba::rgb(2, 6, 23);
+/// Inset large enough to stay strictly inside `asset-preview-image`'s `radius(8.0) + border(1.0)`
+/// so an undecoded box renders a uniform interior fill and `has_non_uniform_pixels` genuinely
+/// proves decoded PNG pixels.
+const IMAGE_CROP_INSET_PX: u32 = 12;
 
 /// Temporary on-disk fixture bundle populated with deterministic PNGs and text files.
 pub struct FixtureBundle {
@@ -165,7 +169,7 @@ fn wait_for_non_uniform_image(
             WINDOW_HEIGHT,
             BACKDROP,
             "asset-preview-image",
-            2,
+            IMAGE_CROP_INSET_PX,
         )?;
         frame_no += 1;
         if has_non_uniform_pixels(&frame.rgba) {

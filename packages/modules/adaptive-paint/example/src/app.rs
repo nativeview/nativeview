@@ -8,7 +8,7 @@ use nativeview_adaptive_paint::{
     AdaptiveColor, AdaptiveNodeExt, SemanticTone, SystemColor, TypedStyleAdaptiveExt,
     adaptive_bg, adaptive_border_color, adaptive_color, default_system_fallbacks,
 };
-use nativeview_reactive::LocalSignal;
+use nativeview_reactive::{LocalSignal, Memo};
 use nativeview_style::TypedStyle;
 use nativeview_tables::interaction::CursorKind;
 use nativeview_tables::tables::FlexWrap;
@@ -18,7 +18,7 @@ use crate::state::{
     BRAND_DARK_BG, BRAND_DARK_BORDER, BRAND_DARK_FG, BRAND_LIGHT_BG, BRAND_LIGHT_BORDER,
     BRAND_LIGHT_FG, ColorScheme, FIXED_CARD_BG, FIXED_CARD_BORDER, FIXED_CARD_FG,
     FIXED_CARD_MUTED, PrecedenceTier, SANDBOX_FIXED_BG, SANDBOX_FIXED_BORDER, SWATCH_ROLES,
-    TONE_PRESETS, contrasting_label, format_hex, preview_pair, preview_pair_default,
+    StoreAudit, TONE_PRESETS, contrasting_label, format_hex, preview_pair, preview_pair_default,
     preview_system, run_store_audit, semantic_tone_name, system_color_name, tone_preset,
 };
 
@@ -152,15 +152,7 @@ fn build_header(scheme: LocalSignal<ColorScheme>) -> AnyView {
     })
 }
 
-fn build_telemetry_strip(
-    scheme: LocalSignal<ColorScheme>,
-    tier: LocalSignal<PrecedenceTier>,
-    selected_role: LocalSignal<SystemColor>,
-    selected_tone: LocalSignal<SemanticTone>,
-) -> AnyView {
-    let audit =
-        move || run_store_audit(tier.get(), selected_role.get(), selected_tone.get(), scheme.get());
-
+fn build_telemetry_strip(scheme: LocalSignal<ColorScheme>, audit: Memo<StoreAudit>) -> AnyView {
     AnyView::new(view! {
         Node(
             test_id: "telemetry-strip",
@@ -184,29 +176,33 @@ fn build_telemetry_strip(
             )
             Text(
                 move || {
-                    let a = audit();
-                    format!(
-                        "Sparse rows: {} / {} ({} B · {} B/row)",
-                        a.adaptive_rows, a.total_nodes, a.total_adaptive_bytes, a.row_bytes
-                    )
+                    audit.with(|a| {
+                        format!(
+                            "Sparse rows: {} / {} ({} B · {} B/row)",
+                            a.adaptive_rows, a.total_nodes, a.total_adaptive_bytes, a.row_bytes
+                        )
+                    })
                 },
                 test_id: "telemetry-rows",
                 style: move || sys_text_style(11.0, 600, SystemColor::LabelPrimary, scheme.get()),
             )
             Text(
-                move || format!("Fixed card rows: {}", usize::from(audit().fixed_node_has_row)),
+                move || {
+                    audit.with(|a| format!("Fixed card rows: {}", usize::from(a.fixed_node_has_row)))
+                },
                 test_id: "telemetry-fixed-proof",
                 style: move || sys_text_style(11.0, 600, SystemColor::Success, scheme.get()),
             )
             Text(
                 move || {
-                    let a = audit();
-                    format!(
-                        "Active {} (L {} · D {})",
-                        format_hex(a.sandbox_active),
-                        format_hex(a.sandbox_light),
-                        format_hex(a.sandbox_dark),
-                    )
+                    audit.with(|a| {
+                        format!(
+                            "Active {} (L {} · D {})",
+                            format_hex(a.sandbox_active),
+                            format_hex(a.sandbox_light),
+                            format_hex(a.sandbox_dark),
+                        )
+                    })
                 },
                 test_id: "telemetry-resolved",
                 style: move || sys_text_style(11.0, 500, SystemColor::LabelSecondary, scheme.get()),
@@ -220,6 +216,7 @@ fn build_sandbox_card(
     tier: LocalSignal<PrecedenceTier>,
     selected_role: LocalSignal<SystemColor>,
     selected_tone: LocalSignal<SemanticTone>,
+    audit: Memo<StoreAudit>,
 ) -> AnyView {
     let tier_buttons: Vec<AnyView> = PrecedenceTier::ALL
         .into_iter()
@@ -253,9 +250,7 @@ fn build_sandbox_card(
         })
         .collect();
 
-    let audit =
-        move || run_store_audit(tier.get(), selected_role.get(), selected_tone.get(), scheme.get());
-    let sandbox_fg = move || contrasting_label(audit().sandbox_active);
+    let sandbox_fg = move || audit.with(|a| contrasting_label(a.sandbox_active));
 
     let sandbox_card = Node::new()
         .test_id(SANDBOX_CARD_TEST_ID)
@@ -340,29 +335,36 @@ fn build_sandbox_card(
             ) {
                 Text(
                     move || {
-                        let a = audit();
-                        let row_status = if a.sandbox_has_row { "ATTACHED (16 B)" } else { "DETACHED (0 B)" };
-                        format!(
-                            "bg_system: {} · bg_tone: {} · row: {}",
-                            system_color_name(a.sandbox_bg_system),
-                            semantic_tone_name(a.sandbox_bg_tone),
-                            row_status,
-                        )
+                        audit.with(|a| {
+                            let row_status = if a.sandbox_has_row {
+                                "ATTACHED (16 B)"
+                            } else {
+                                "DETACHED (0 B)"
+                            };
+                            format!(
+                                "bg_system: {} · bg_tone: {} · row: {}",
+                                system_color_name(a.sandbox_bg_system),
+                                semantic_tone_name(a.sandbox_bg_tone),
+                                row_status,
+                            )
+                        })
                     },
                     test_id: "sandbox-row-fields",
                     style: move || sys_text_style(11.0, 600, SystemColor::LabelPrimary, scheme.get()),
                 )
                 Text(
                     move || {
-                        let a = audit();
-                        let dark_str = a.sandbox_dark_bg.map_or_else(|| "None".to_owned(), format_hex);
-                        format!(
-                            "dark_bg: {} · Light: {} · Dark: {} · Resolved: {}",
-                            dark_str,
-                            format_hex(a.sandbox_light),
-                            format_hex(a.sandbox_dark),
-                            format_hex(a.sandbox_active),
-                        )
+                        audit.with(|a| {
+                            let dark_str =
+                                a.sandbox_dark_bg.map_or_else(|| "None".to_owned(), format_hex);
+                            format!(
+                                "dark_bg: {} · Light: {} · Dark: {} · Resolved: {}",
+                                dark_str,
+                                format_hex(a.sandbox_light),
+                                format_hex(a.sandbox_dark),
+                                format_hex(a.sandbox_active),
+                            )
+                        })
                     },
                     test_id: "sandbox-row-hex",
                     style: move || sys_text_style(11.0, 500, SystemColor::LabelSecondary, scheme.get()),
@@ -596,10 +598,13 @@ pub fn ShowcaseApp() -> impl View {
     let tier = LocalSignal::new(PrecedenceTier::SystemRole);
     let selected_role = LocalSignal::new(SystemColor::SurfaceElevated);
     let selected_tone = LocalSignal::new(SemanticTone::Accent);
+    let audit = Memo::new(move || {
+        run_store_audit(tier.get(), selected_role.get(), selected_tone.get(), scheme.get())
+    });
 
     let header = build_header(scheme);
-    let telemetry = build_telemetry_strip(scheme, tier, selected_role, selected_tone);
-    let sandbox = build_sandbox_card(scheme, tier, selected_role, selected_tone);
+    let telemetry = build_telemetry_strip(scheme, audit);
+    let sandbox = build_sandbox_card(scheme, tier, selected_role, selected_tone, audit);
     let brand_card = build_brand_card(scheme, selected_tone);
     let fixed_card = build_fixed_card();
     let gallery = build_swatch_gallery(scheme, tier, selected_role);

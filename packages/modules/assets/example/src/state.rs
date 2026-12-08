@@ -11,8 +11,6 @@ pub struct AssetPreset {
     pub label: &'static str,
     /// Candidate `asset://` URI.
     pub uri: &'static str,
-    /// Whether the preset points to a valid renderable PNG asset.
-    pub is_image: bool,
     /// Short explanation of the policy rule demonstrated.
     pub note: &'static str,
 }
@@ -23,42 +21,36 @@ pub const PRESETS: &[AssetPreset] = &[
         id: "ocean",
         label: "Ocean PNG",
         uri: "asset://badges/ocean.png",
-        is_image: true,
         note: "Valid bundled PNG resolved via BundleAssetSource / assets/badges/ocean.png",
     },
     AssetPreset {
         id: "amber-space",
         label: "Amber Tile (Space)",
         uri: "asset://badges/amber tile.png",
-        is_image: true,
         note: "Spaces percent-encode cleanly to assets/badges/amber%20tile.png",
     },
     AssetPreset {
         id: "manifest",
         label: "Manifest Text",
         uri: "asset://manifest/info.txt",
-        is_image: false,
         note: "Valid non-image text asset under bundle root",
     },
     AssetPreset {
         id: "traversal",
         label: "Reject: .. Traversal",
         uri: "asset://../secret.txt",
-        is_image: false,
         note: "Parent-segment traversal is rejected identically on every platform",
     },
     AssetPreset {
         id: "backslash",
         label: "Reject: Backslash",
         uri: "asset://badges\\win.png",
-        is_image: false,
         note: "Windows-style backslashes are rejected by the portable asset policy",
     },
     AssetPreset {
         id: "nul",
         label: "Reject: Embedded NUL",
         uri: "asset://badges/bad%00null.png",
-        is_image: false,
         note: "Percent-encoded NUL bytes are rejected before touching the OS filesystem",
     },
 ];

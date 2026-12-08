@@ -27,6 +27,15 @@ fn same_rect_bits(a: LayoutRect, b: LayoutRect) -> bool {
         && a.height.to_bits() == b.height.to_bits()
 }
 
+#[inline(always)]
+fn round_to_pixel_grid(value: f32, scale: f32) -> f32 {
+    if scale == 1.0 {
+        value.round()
+    } else {
+        (value * scale).round() / scale
+    }
+}
+
 /// One pending node of the commit walk.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct RoundFrame {
@@ -160,6 +169,7 @@ impl TaffyStoreLayout {
         cur_valid_gen: u64,
         interaction: Option<&InteractionTracker>,
     ) -> bool {
+        let scale = self.last_scale_factor;
         let mut envs_changed = false;
         let any_cont = self.container_node_count > 0;
         let track_scopes = any_cont || self.has_anchor_fallbacks;
@@ -219,13 +229,13 @@ impl TaffyStoreLayout {
             };
             let cx = f.px + b.x;
             let cy = f.py + b.y;
-            let rx = cx.round();
-            let ry = cy.round();
+            let rx = round_to_pixel_grid(cx, scale);
+            let ry = round_to_pixel_grid(cy, scale);
             let new_rect = LayoutRect {
                 x: rx,
                 y: ry,
-                width: (cx + b.w).round() - rx,
-                height: (cy + b.h).round() - ry,
+                width: round_to_pixel_grid(cx + b.w, scale) - rx,
+                height: round_to_pixel_grid(cy + b.h, scale) - ry,
             };
             let tag = gen_tag(id);
             let was_valid = prev_valid_gen != 0
@@ -354,5 +364,50 @@ impl TaffyStoreLayout {
             }
         }
         envs_changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nativeview_engine::Viewport;
+    use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+    use nativeview_tables::tables::{Layout as NvLayout, register_core_tables};
+
+    use super::TaffyStoreLayout;
+
+    #[test]
+    fn pixel_grid_rounding_tracks_viewport_scale_factor_and_clean_frames() {
+        register_core_tables();
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let box_id = {
+            let mut tx = store.tx();
+            let b = tx.create();
+            // 150 / (16/9) = 84.375 logical px -> 84.0 at 1x DPR, 84.5 at 2x DPR.
+            tx.edit::<NvLayout>(b)
+                .width(Length::points(150.0))
+                .aspect_ratio(Some(16.0 / 9.0));
+            tx.set_children(NodeId::ROOT, &[b]);
+            tx.commit_into(&mut changes);
+            b
+        };
+
+        let mut engine = TaffyStoreLayout::new();
+        engine.sync_changes(&store, &changes);
+
+        let vp_1x = Viewport { width: 300.0, height: 200.0, scale_factor: 1.0 };
+        assert!(engine.compute_layout(&store, NodeId::ROOT, vp_1x));
+        assert_eq!(engine.layout_of(box_id).map(|r| r.height), Some(84.0));
+        assert!(!engine.compute_layout(&store, NodeId::ROOT, vp_1x));
+
+        let vp_2x = Viewport { scale_factor: 2.0, ..vp_1x };
+        assert!(engine.compute_layout(&store, NodeId::ROOT, vp_2x));
+        assert_eq!(engine.layout_of(box_id).map(|r| r.height), Some(84.5));
+        assert!(!engine.compute_layout(&store, NodeId::ROOT, vp_2x));
+
+        // Non-positive / non-finite scale factors fall back safely to 1.0.
+        let vp_bad = Viewport { scale_factor: 0.0, ..vp_1x };
+        assert!(engine.compute_layout(&store, NodeId::ROOT, vp_bad));
+        assert_eq!(engine.layout_of(box_id).map(|r| r.height), Some(84.0));
     }
 }

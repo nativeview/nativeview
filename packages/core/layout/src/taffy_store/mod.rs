@@ -114,6 +114,8 @@ pub struct TaffyStoreLayout {
     /// Set only when `changed_rects` cannot cover the invalidation (e.g. dead root).
     all_rects_changed: bool,
     last_viewport: Option<(NodeId, f32, f32)>,
+    /// Validated `viewport.scale_factor` (`> 0` and finite, else `1.0`) used for pixel-grid rounding.
+    last_scale_factor: f32,
     committed_store_rev: Option<(u64, u64)>,
     measurer: Arc<dyn TextMeasurer>,
     /// Table-slot indexed intrinsic leaf measurement hooks (32 B inline when empty, 0 alloc).
@@ -255,6 +257,7 @@ impl TaffyStoreLayout {
             changed_rects: Vec::new(),
             all_rects_changed: false,
             last_viewport: None,
+            last_scale_factor: 1.0,
             committed_store_rev: None,
             measurer: Arc::new(HeuristicTextMeasurer),
             measure_hooks: SlotRegistry::new(),
@@ -377,8 +380,13 @@ impl TaffyStoreLayout {
             self.full_layout_needed = true;
         }
 
-        // Layout runs in logical points; `scale_factor` only maps the result to device pixels
-        // downstream, so it is not part of the key.
+        // Unrounded layout runs in logical points, while committed `LayoutRect`s snap to the
+        // physical pixel grid (`viewport.scale_factor`), matching `YogaLayoutEngine`.
+        let scale = if viewport.scale_factor.is_finite() && viewport.scale_factor > 0.0 {
+            viewport.scale_factor
+        } else {
+            1.0
+        };
         let vp_key = (root, viewport.width, viewport.height);
         if self.last_viewport != Some(vp_key) {
             if self.last_viewport.is_some_and(|(r, _, _)| r != root) {
@@ -399,6 +407,11 @@ impl TaffyStoreLayout {
             }
             self.caches[root.index()].clear();
             self.last_viewport = Some(vp_key);
+            self.last_scale_factor = scale;
+            self.layout_dirty = true;
+            self.full_layout_needed = true;
+        } else if self.last_scale_factor.to_bits() != scale.to_bits() {
+            self.last_scale_factor = scale;
             self.layout_dirty = true;
             self.full_layout_needed = true;
         }

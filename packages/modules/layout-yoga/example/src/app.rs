@@ -219,12 +219,14 @@ pub fn ShowcaseApp() -> impl View {
                 s.nodes
                     .iter()
                     .enumerate()
-                    .map(|(i, n)| VisualBox {
-                        key: format!("t-{:?}-{i}-{}", s.preset, n.label),
-                        label: n.label,
-                        role: n.role,
-                        rect: n.taffy,
-                        delta_px: None,
+                    .filter_map(|(i, n)| {
+                        n.taffy.map(|rect| VisualBox {
+                            key: format!("t-{:?}-{i}-{}", s.preset, n.label),
+                            label: n.label,
+                            role: n.role,
+                            rect,
+                            delta_px: None,
+                        })
                     })
                     .collect()
             })
@@ -284,7 +286,10 @@ pub fn ShowcaseApp() -> impl View {
                             .color(ColorRgba::rgb(226, 232, 240)),
                     )
                     Text(
-                        move || fmt_rect(entry.get().1.taffy),
+                        move || match entry.get().1.taffy {
+                            Some(r) => fmt_rect(r),
+                            None => "missing".to_owned(),
+                        },
                         style: TypedStyle::new()
                             .width_px(228.0)
                             .font_size(11.0)
