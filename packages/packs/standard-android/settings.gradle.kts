@@ -59,11 +59,15 @@ if (gradle.parent == null) {
     includeBuild("../../modules/shader/android") { name = "nativeview-shader-android" }
     includeBuild("../../modules/slider/android") { name = "nativeview-slider-android" }
     includeBuild("../../modules/slider/compose") { name = "nativeview-slider-compose" }
+    includeBuild("../../modules/stepper/android") { name = "nativeview-stepper-android" }
+    includeBuild("../../modules/stepper/compose") { name = "nativeview-stepper-compose" }
     includeBuild("../../modules/svg/android") { name = "nativeview-svg-android" }
     includeBuild("../../modules/svg/compose") { name = "nativeview-svg-compose" }
     includeBuild("../../modules/system-env/android") { name = "nativeview-system-env-android" }
     includeBuild("../../modules/text-input/android") { name = "nativeview-text-input-android" }
     includeBuild("../../modules/text-input/compose") { name = "nativeview-text-input-compose" }
+    includeBuild("../../modules/time-picker/android") { name = "nativeview-time-picker-android" }
+    includeBuild("../../modules/time-picker/compose") { name = "nativeview-time-picker-compose" }
     includeBuild("../../modules/toggle/android") { name = "nativeview-toggle-android" }
     includeBuild("../../modules/toggle/compose") { name = "nativeview-toggle-compose" }
 }

@@ -30,9 +30,11 @@ workspace:
   - packages/modules/segmented-control/dart
   - packages/modules/select/dart
   - packages/modules/slider/dart
+  - packages/modules/stepper/dart
   - packages/modules/svg/dart
   - packages/modules/system-env/dart
   - packages/modules/text-input/dart
+  - packages/modules/time-picker/dart
   - packages/modules/toggle/dart
 
   # Wave 1 Flutter Module Leaves
@@ -50,8 +52,10 @@ workspace:
   - packages/modules/segmented-control/flutter
   - packages/modules/select/flutter
   - packages/modules/slider/flutter
+  - packages/modules/stepper/flutter
   - packages/modules/svg/flutter
   - packages/modules/text-input/flutter
+  - packages/modules/time-picker/flutter
   - packages/modules/toggle/flutter
 
   # Wave 1 Standard Pack & Test Support

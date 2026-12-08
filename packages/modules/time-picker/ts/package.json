@@ -1,0 +1,17 @@
+{
+  "name": "@nativeview/time-picker",
+  "version": "0.1.0-rc.1",
+  "description": "NativeView TimePicker TypeScript bindings: generated nv.time_picker table mirror, NvTimePickerPolicy, wall-clock seconds math, and 12h/24h formatting/parsing.",
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "dependencies": {
+    "@nativeview/host": "0.1.0-rc.1"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "test": "node --import ../../../core/host-ts/test/resolve_source.mjs --test test/*.test.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  }
+}

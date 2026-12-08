@@ -41,9 +41,11 @@ dependencies:
   nativeview_segmented_control_flutter: ^0.1.0-rc.1
   nativeview_select_flutter: ^0.1.0-rc.1
   nativeview_slider_flutter: ^0.1.0-rc.1
+  nativeview_stepper_flutter: ^0.1.0-rc.1
   nativeview_svg_flutter: ^0.1.0-rc.1
   nativeview_system_env_dart: ^0.1.0-rc.1
   nativeview_text_input_flutter: ^0.1.0-rc.1
+  nativeview_time_picker_flutter: ^0.1.0-rc.1
   nativeview_toggle_flutter: ^0.1.0-rc.1
 
 dev_dependencies:

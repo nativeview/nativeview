@@ -16,8 +16,10 @@ import 'package:nativeview_progress_flutter/nativeview_progress_flutter.dart';
 import 'package:nativeview_segmented_control_flutter/nativeview_segmented_control_flutter.dart';
 import 'package:nativeview_select_flutter/nativeview_select_flutter.dart';
 import 'package:nativeview_slider_flutter/nativeview_slider_flutter.dart';
+import 'package:nativeview_stepper_flutter/nativeview_stepper_flutter.dart';
 import 'package:nativeview_svg_flutter/nativeview_svg_flutter.dart';
 import 'package:nativeview_text_input_flutter/nativeview_text_input_flutter.dart';
+import 'package:nativeview_time_picker_flutter/nativeview_time_picker_flutter.dart';
 import 'package:nativeview_toggle_flutter/nativeview_toggle_flutter.dart';
 
 /// Appends the standard component [NvTablePainter]s onto [target].
@@ -44,6 +46,8 @@ void registerStandardFlutterPainters(
     NvDatePickerTablePainter(),
     NvSegmentedControlTablePainter(),
     NvColorPickerTablePainter(),
+    NvTimePickerTablePainter(),
+    NvStepperTablePainter(),
   ]);
 }
 
@@ -70,6 +74,8 @@ void registerStandardFlutterOverlays(
     const NvDatePickerFlutterOverlay(),
     const NvSegmentedControlFlutterOverlay(),
     const NvColorPickerFlutterOverlay(),
+    const NvTimePickerFlutterOverlay(),
+    const NvStepperFlutterOverlay(),
   ]);
 }
 

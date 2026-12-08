@@ -15,6 +15,8 @@ import 'package:nativeview_segmented_control_dart/nativeview_segmented_control_d
 import 'package:nativeview_select_dart/nativeview_select_dart.dart';
 import 'package:nativeview_slider_dart/nativeview_slider_dart.dart';
 import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
+import 'package:nativeview_stepper_dart/nativeview_stepper_dart.dart';
+import 'package:nativeview_time_picker_dart/nativeview_time_picker_dart.dart';
 import 'package:nativeview_toggle_dart/nativeview_toggle_dart.dart';
 
 String? _findLib(String env, String stem) {
@@ -31,7 +33,7 @@ String? _findLib(String env, String stem) {
 }
 
 void main() {
-  test('all 9 standard Flutter control overlays implement measureLeaf and defer on visual children', () {
+  test('all 11 standard Flutter control overlays implement measureLeaf, defer on visual children, and enforce ownsNativePointer', () {
     final overlays = standardFlutterOverlays();
     final expectedKeys = <Key64>{
       ButtonTable.key,
@@ -41,6 +43,8 @@ void main() {
       SliderTable.key,
       SelectTable.key,
       DatePickerTable.key,
+      TimePickerTable.key,
+      StepperTable.key,
       SegmentedControlTable.key,
       ColorPickerTable.key,
     };
@@ -72,6 +76,98 @@ void main() {
       measuredKeys.add(ov.tableKey);
     }
     expect(measuredKeys, expectedKeys);
+
+    // Verify ownsNativePointer on TimePicker & Stepper overlays (enabled vs disabled).
+    const tpOverlay = NvTimePickerFlutterOverlay();
+    const stOverlay = NvStepperFlutterOverlay();
+    const emptyText = NvTextStyle(fontSize: 14.0, fontWeight: 400, color: 0xFFFFFFFF);
+    final tpEnabled = NvTimePickerOverlaySnapshot(
+      nodeId: 1,
+      rect: const Rect.fromLTWH(0, 0, 156, 36),
+      textStyle: emptyText,
+      visible: true,
+      disabled: false,
+      zOrder: 0,
+      value: 52200,
+      min: nvTimeNone,
+      max: nvTimeNone,
+      stepSeconds: 60,
+      use24h: true,
+      placeholder: '',
+      label: '',
+      isRtl: false,
+      style: resolveTimePickerStyle(),
+      fontSize: 14.0,
+      fontWeight: 400,
+      pointerEventsNone: false,
+      a11yLabel: '',
+      a11yHint: '',
+    );
+    final tpDisabled = NvTimePickerOverlaySnapshot(
+      nodeId: 2,
+      rect: const Rect.fromLTWH(0, 0, 156, 36),
+      textStyle: emptyText,
+      visible: true,
+      disabled: true,
+      zOrder: 0,
+      value: 52200,
+      min: nvTimeNone,
+      max: nvTimeNone,
+      stepSeconds: 60,
+      use24h: true,
+      placeholder: '',
+      label: '',
+      isRtl: false,
+      style: resolveTimePickerStyle(disabled: true),
+      fontSize: 14.0,
+      fontWeight: 400,
+      pointerEventsNone: false,
+      a11yLabel: '',
+      a11yHint: '',
+    );
+    expect(tpOverlay.ownsNativePointer(tpEnabled), isTrue);
+    expect(tpOverlay.ownsNativePointer(tpDisabled), isFalse);
+
+    final stEnabled = NvStepperOverlaySnapshot(
+      nodeId: 3,
+      rect: const Rect.fromLTWH(0, 0, 94, 32),
+      textStyle: emptyText,
+      visible: true,
+      disabled: false,
+      zOrder: 0,
+      value: 5.0,
+      min: 0.0,
+      max: 10.0,
+      step: 1.0,
+      wraps: false,
+      label: '',
+      isRtl: false,
+      style: resolveStepperStyle(),
+      pointerEventsNone: false,
+      a11yLabel: '',
+      a11yHint: '',
+    );
+    final stDisabled = NvStepperOverlaySnapshot(
+      nodeId: 4,
+      rect: const Rect.fromLTWH(0, 0, 94, 32),
+      textStyle: emptyText,
+      visible: true,
+      disabled: true,
+      zOrder: 0,
+      value: 5.0,
+      min: 0.0,
+      max: 10.0,
+      step: 1.0,
+      wraps: false,
+      label: '',
+      isRtl: false,
+      style: resolveStepperStyle(disabled: true),
+      pointerEventsNone: false,
+      a11yLabel: '',
+      a11yHint: '',
+    );
+    expect(stOverlay.ownsNativePointer(stEnabled), isTrue);
+    expect(stOverlay.ownsNativePointer(stDisabled), isFalse);
   });
 
   testWidgets('live Kitchen Sink Forms: all 9 native controls receive non-zero frames via set_leaf_measurer', (tester) async {

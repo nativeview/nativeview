@@ -27,6 +27,10 @@ nativeview_abi::nv_policy! {
             lang: PolicyLang::Dart,
             path: "packages/modules/time-picker/dart/lib/",
         },
+        PolicyConsumer {
+            lang: PolicyLang::TypeScript,
+            path: "packages/modules/time-picker/ts/",
+        },
     ];
     /// Default trigger box width in logical px.
     pub const TIME_PICKER_DEFAULT_WIDTH_PX: u16 = 156;

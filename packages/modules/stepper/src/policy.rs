@@ -26,6 +26,10 @@ nativeview_abi::nv_policy! {
             lang: PolicyLang::Dart,
             path: "packages/modules/stepper/dart/lib/",
         },
+        PolicyConsumer {
+            lang: PolicyLang::TypeScript,
+            path: "packages/modules/stepper/ts/",
+        },
     ];
     /// Default stepper control width in logical px.
     pub const STEPPER_DEFAULT_WIDTH_PX: u16 = 94;

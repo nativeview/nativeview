@@ -70,6 +70,12 @@ import io.github.nativeview.modules.segmented_control.SegmentedControlModel
 import io.github.nativeview.modules.segmented_control.compose.NvSegmentedControlComposeComponent
 import io.github.nativeview.modules.segmented_control.compose.NvSegmentedControlSnapshot
 import io.github.nativeview.modules.segmented_control.generated.NvSegmentedControlTables
+import io.github.nativeview.modules.stepper.compose.NvStepperComposeComponent
+import io.github.nativeview.modules.stepper.compose.NvStepperSnapshot
+import io.github.nativeview.modules.stepper.generated.NvStepperTables
+import io.github.nativeview.modules.time_picker.compose.NvTimePickerComposeComponent
+import io.github.nativeview.modules.time_picker.compose.NvTimePickerSnapshot
+import io.github.nativeview.modules.time_picker.generated.NvTimePickerTables
 import io.github.nativeview.modules.select.SelectModel
 import io.github.nativeview.modules.select.compose.NvSelectComposeComponent
 import io.github.nativeview.modules.select.compose.NvSelectSnapshot
@@ -167,8 +173,8 @@ class NvStandardAndroidComponentsTest {
     fun standardPackRegistersResolvesAndPaintsAllEightComponentsInOneScene() {
         val compose = NvStandardAndroidComponents.composeRegistry()
         val android = NvStandardAndroidComponents.androidRegistry()
-        assertEquals(16, compose.size)
-        assertEquals(16, android.size())
+        assertEquals(18, compose.size)
+        assertEquals(18, android.size())
 
         val svgBytes = SvgFixture.picture
         val chartSpecBytes = ChartTestFixtures.sampleSpec(ChartModel.Kind.BAR)
@@ -176,7 +182,7 @@ class NvStandardAndroidComponentsTest {
         val chartPlot = ChartLayout.computePlotRect(chartSpecDecoded, 200f, 90f, 1f)
         val defaultBgArgb = Rgba.toArgb(ChartModel.Palette.DEFAULT_DARK.bg)
 
-        val scene = TestScene(capacity = 20, frameId = 1L, epoch = 1)
+        val scene = TestScene(capacity = 24, frameId = 1L, epoch = 1)
             .node(2, 1, 0f, 0f, 100f, 100f) // svg
             .node(4, 1, 200f, 0f, 60f, 32f) // toggle
             .node(5, 1, 270f, 0f, 80f, 80f) // gauge
@@ -192,6 +198,8 @@ class NvStandardAndroidComponentsTest {
             .node(15, 1, 190f, 340f, 160f, 36f) // date-picker
             .node(16, 1, 0f, 384f, 200f, 32f) // segmented-control
             .node(17, 1, 210f, 384f, 44f, 32f) // color-picker
+            .node(18, 1, 0f, 424f, 156f, 36f) // time-picker
+            .node(19, 1, 170f, 424f, 94f, 32f) // stepper
 
         scene.table(NvTables.Typography.KEY, NvTables.Typography.WORDS)
             .set(1, NvTables.Typography.COLOR, packRgba(240, 240, 245, 255))
@@ -211,6 +219,8 @@ class NvStandardAndroidComponentsTest {
         val datePickerTbl = scene.table(NvDatePickerTables.DatePicker.KEY, NvDatePickerTables.DatePicker.WORDS)
         val segTbl = scene.table(NvSegmentedControlTables.SegmentedControl.KEY, NvSegmentedControlTables.SegmentedControl.WORDS)
         val cpTbl = scene.table(NvColorPickerTables.ColorPicker.KEY, NvColorPickerTables.ColorPicker.WORDS)
+        val tpTbl = scene.table(NvTimePickerTables.TimePicker.KEY, NvTimePickerTables.TimePicker.WORDS)
+        val stTbl = scene.table(NvStepperTables.Stepper.KEY, NvStepperTables.Stepper.WORDS)
 
         svgTbl.set(2, NvSvgTables.Svg.PICTURE, 10)
         toggleTbl.set(4, NvToggleTables.Toggle.CHECKED, true)
@@ -239,6 +249,13 @@ class NvStandardAndroidComponentsTest {
         segTbl.set(16, NvSegmentedControlTables.SegmentedControl.OPTIONS, 15)
             .set(16, NvSegmentedControlTables.SegmentedControl.SELECTED_INDEX, 1)
         cpTbl.set(17, NvColorPickerTables.ColorPicker.VALUE, ColorPickerModel.packRgba(37, 99, 235, 255))
+        tpTbl.set(18, NvTimePickerTables.TimePicker.VALUE, 52_200)
+            .set(18, NvTimePickerTables.TimePicker.STEP_SECONDS, 60)
+            .set(18, NvTimePickerTables.TimePicker.USE_24H, true)
+        stTbl.set(19, NvStepperTables.Stepper.VALUE, 4f)
+            .set(19, NvStepperTables.Stepper.MIN, 0f)
+            .set(19, NvStepperTables.Stepper.MAX, 10f)
+            .set(19, NvStepperTables.Stepper.STEP, 1f)
 
         scene.primary(2, 1)
             .primary(4, 2)
@@ -255,6 +272,8 @@ class NvStandardAndroidComponentsTest {
             .primary(15, 13)
             .primary(16, 14)
             .primary(17, 15)
+            .primary(18, 16)
+            .primary(19, 17)
 
         val selectOptBytes = SelectModel.encodeOptions(listOf(SelectModel.Option("a", "Alpha", false)))!!
         val segOptBytes = SegmentedControlModel.encodeOptions(
@@ -375,6 +394,14 @@ class NvStandardAndroidComponentsTest {
         assertTrue(compose.componentAtSlot(cpNode.componentSlot) is NvColorPickerComposeComponent)
         assertEquals(ColorPickerModel.packRgba(37, 99, 235, 255), (cpNode.component as NvColorPickerSnapshot).valueRgba)
 
+        val tpNode = state[scene.id(18)]!!
+        assertTrue(compose.componentAtSlot(tpNode.componentSlot) is NvTimePickerComposeComponent)
+        assertEquals(52_200, (tpNode.component as NvTimePickerSnapshot).value)
+
+        val stNode = state[scene.id(19)]!!
+        assertTrue(compose.componentAtSlot(stNode.componentSlot) is NvStepperComposeComponent)
+        assertEquals(4f, (stNode.component as NvStepperSnapshot).value, 0.001f)
+
         // 2. Android Views: paint leaves + native widgets (ImageView, EditText, Button, Switch, ProgressBar).
         val host = TestResourceHost()
         host.put(10, SvgPicture.KIND, ByteBuffer.wrap(svgBytes))
@@ -443,6 +470,12 @@ class NvStandardAndroidComponentsTest {
 
         val cpBtn = renderer.viewOf(scene.id(17)) as Button
         assertEquals("#2563eb", cpBtn.contentDescription)
+
+        val tpBtn = renderer.viewOf(scene.id(18)) as Button
+        assertEquals("14:30", tpBtn.text.toString())
+
+        val stRow = renderer.viewOf(scene.id(19)) as LinearLayout
+        assertEquals(3, stRow.childCount)
     }
 
     @Test
