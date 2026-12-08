@@ -10,24 +10,44 @@ import android.util.Size
 import androidx.annotation.OptIn
 import androidx.camera.camera2.interop.Camera2CameraControl
 import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
+import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ConcurrentCamera
+import androidx.camera.core.DynamicRange
 import androidx.camera.core.FocusMeteringAction
+import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.Preview
 import androidx.camera.core.SurfaceOrientedMeteringPointFactory
+import androidx.camera.core.UseCase
+import androidx.camera.core.UseCaseGroup
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
+import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.Quality
 import androidx.camera.video.QualitySelector
+import androidx.camera.video.Recorder
+import androidx.camera.video.VideoCapture
+import androidx.lifecycle.LifecycleOwner
+import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.CameraDeviceInfo
+import io.github.nativeview.hybrid.CameraFlashMode
 import io.github.nativeview.hybrid.CameraFormatInfo
 import io.github.nativeview.hybrid.CameraPhotoQualityPrioritization
 import io.github.nativeview.hybrid.CameraPosition
+import io.github.nativeview.hybrid.CameraSessionConfig
 import io.github.nativeview.hybrid.CameraWhiteBalanceMode
+import io.github.nativeview.hybrid.CapturedPhoto
+import io.github.nativeview.hybrid.PhotoCaptureOptions
+import java.io.File
+import java.util.concurrent.Executor
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -231,5 +251,246 @@ internal object CameraXUseCaseHelpers {
             else -> {}
         }
         return builder.build()
+    }
+
+    fun executeImageCapture(
+        appContext: Context,
+        ioExecutor: Executor,
+        cap: ImageCapture,
+        opts: PhotoCaptureOptions,
+        isFront: Boolean,
+        onDone: (Int, CapturedPhoto?) -> Unit,
+    ) {
+        cap.flashMode = when (opts.flash) {
+            CameraFlashMode.Off -> ImageCapture.FLASH_MODE_OFF
+            CameraFlashMode.On -> ImageCapture.FLASH_MODE_ON
+            CameraFlashMode.Auto -> ImageCapture.FLASH_MODE_AUTO
+        }
+        val outFile = opts.outputPath?.takeIf { it.isNotBlank() }?.let { File(it) }
+            ?: File(appContext.cacheDir, "nv_camera_${System.nanoTime()}.jpg")
+        outFile.parentFile?.mkdirs()
+        val meta = ImageCapture.Metadata().apply { isReversedHorizontal = isFront }
+        val outputOptions = ImageCapture.OutputFileOptions.Builder(outFile).setMetadata(meta).build()
+        cap.takePicture(
+            outputOptions,
+            ioExecutor,
+            object : ImageCapture.OnImageSavedCallback {
+                override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                    val exif = CameraPolicySupport.extractPhotoExif(outFile)
+                    if (!opts.preserveExif) CameraPolicySupport.stripExifPreservingOrientation(outFile)
+                    onDone(
+                        WireCodec.ModStatus.OK.code,
+                        CapturedPhoto(
+                            filePath = outFile.absolutePath,
+                            width = exif.width,
+                            height = exif.height,
+                            orientationDeg = exif.orientationDeg,
+                            isMirrored = exif.isMirrored || isFront,
+                            timestampNs = System.nanoTime(),
+                            rawFilePath = null,
+                            iso = if (opts.preserveExif) exif.iso else 0f,
+                            exposureDurationNs = if (opts.preserveExif) exif.exposureDurationNs else 0L,
+                            apertureFNumber = if (opts.preserveExif) exif.apertureFNumber else 0f,
+                            focalLengthMm = if (opts.preserveExif) exif.focalLengthMm else 0f,
+                        ),
+                    )
+                }
+
+                override fun onError(exception: ImageCaptureException) {
+                    onDone(WireCodec.ModStatus.IO_ERROR.code, null)
+                }
+            },
+        )
+    }
+}
+
+internal data class CameraXBindSpec(
+    val sessionId: Int,
+    val config: CameraSessionConfig,
+    val device: CameraDeviceInfo,
+    val format: CameraFormatInfo?,
+    val owner: LifecycleOwner,
+)
+
+internal data class CameraXBoundState(
+    val camera: Camera?,
+    val preview: Preview?,
+    val imageCapture: ImageCapture?,
+    val videoCapture: VideoCapture<Recorder>?,
+    val imageAnalysis: ImageAnalysis?,
+    val boundUseCases: List<UseCase>,
+)
+
+internal interface CameraXBindBackend {
+    fun requestProvider(
+        appContext: Context,
+        executor: Executor,
+        onReady: (ProcessCameraProvider?) -> Unit,
+        onError: (Throwable) -> Unit,
+    )
+
+    fun bindUseCases(
+        provider: ProcessCameraProvider?,
+        appContext: Context,
+        mainExecutor: Executor,
+        spec: CameraXBindSpec,
+        surfaceProvider: Preview.SurfaceProvider?,
+        frameCallback: CameraFrameCallback?,
+        hasPreviewView: Boolean,
+        jpegQuality: Int,
+        bitrateBps: Int,
+        prevUseCases: List<UseCase>,
+        attachAnalyzer: (ImageAnalysis, Int, CameraFrameCallback?) -> Unit,
+        onBeforeUnbind: () -> Unit,
+    ): CameraXBoundState
+
+    fun unbindUseCases(provider: ProcessCameraProvider?, useCases: List<UseCase>)
+}
+
+@OptIn(ExperimentalCamera2Interop::class)
+internal object DefaultCameraXBindBackend : CameraXBindBackend {
+    override fun requestProvider(
+        appContext: Context,
+        executor: Executor,
+        onReady: (ProcessCameraProvider?) -> Unit,
+        onError: (Throwable) -> Unit,
+    ) {
+        val future = ProcessCameraProvider.getInstance(appContext)
+        future.addListener({
+            val provider = try {
+                future.get()
+            } catch (t: Throwable) {
+                onError(t)
+                return@addListener
+            }
+            onReady(provider)
+        }, executor)
+    }
+
+    override fun bindUseCases(
+        provider: ProcessCameraProvider?,
+        appContext: Context,
+        mainExecutor: Executor,
+        spec: CameraXBindSpec,
+        surfaceProvider: Preview.SurfaceProvider?,
+        frameCallback: CameraFrameCallback?,
+        hasPreviewView: Boolean,
+        jpegQuality: Int,
+        bitrateBps: Int,
+        prevUseCases: List<UseCase>,
+        attachAnalyzer: (ImageAnalysis, Int, CameraFrameCallback?) -> Unit,
+        onBeforeUnbind: () -> Unit,
+    ): CameraXBoundState {
+        val camProvider = requireNotNull(provider) { "ProcessCameraProvider is null" }
+        val config = spec.config
+        val device = spec.device
+        val format = spec.format
+        val dynamicRange = if (config.enableHdr && format?.supportsVideoHdr == true) {
+            DynamicRange.HLG_10_BIT
+        } else {
+            DynamicRange.SDR
+        }
+        val selector = CameraXUseCaseHelpers.buildCameraSelector(device)
+        val fpsRange = CameraXUseCaseHelpers.validatedFpsRange(appContext, device.id, config.targetFps)
+        val previewSelector = CameraXUseCaseHelpers.buildResolutionSelector(format?.videoWidth, format?.videoHeight)
+
+        // Build all replacement use cases BEFORE unbinding prior use cases so construction failures
+        // leave the previously bound session completely undisturbed.
+        val previewBuilder = Preview.Builder()
+            .setDynamicRange(dynamicRange)
+            .setResolutionSelector(previewSelector)
+        if (fpsRange != null) {
+            Camera2Interop.Extender(previewBuilder)
+                .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
+        }
+        val newPreview = previewBuilder.build()
+        if (surfaceProvider != null) newPreview.setSurfaceProvider(mainExecutor, surfaceProvider)
+
+        val useCases = ArrayList<UseCase>(4)
+        useCases.add(newPreview)
+
+        val newPhoto = if (config.enablePhoto) {
+            CameraXUseCaseHelpers.buildImageCapture(
+                provider = camProvider,
+                selector = selector,
+                config = config,
+                format = format,
+                isSdr = dynamicRange == DynamicRange.SDR,
+                jpegQuality = jpegQuality,
+            ).also { useCases.add(it) }
+        } else {
+            null
+        }
+
+        val newVideo = if (config.enableVideo) {
+            val recBuilder = Recorder.Builder().setQualitySelector(CameraXUseCaseHelpers.buildQualitySelector(format))
+            if (bitrateBps > 0) recBuilder.setTargetVideoEncodingBitRate(bitrateBps)
+            VideoCapture.Builder(recBuilder.build()).setDynamicRange(dynamicRange).build().also { useCases.add(it) }
+        } else {
+            null
+        }
+
+        val newAnalysis = if (config.enableFrameProcessor || frameCallback != null || !hasPreviewView) {
+            ImageAnalysis.Builder()
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .setResolutionSelector(previewSelector)
+                .build()
+                .apply { attachAnalyzer(this, spec.sessionId, frameCallback) }
+                .also { useCases.add(it) }
+        } else {
+            null
+        }
+
+        if (prevUseCases.isNotEmpty()) {
+            onBeforeUnbind()
+            camProvider.unbind(*prevUseCases.toTypedArray())
+        }
+        val boundCam = bindSingleOrConcurrent(camProvider, spec.owner, selector, device.id, config.enableMultiCam, useCases)
+        return CameraXBoundState(
+            camera = boundCam,
+            preview = newPreview,
+            imageCapture = newPhoto,
+            videoCapture = newVideo,
+            imageAnalysis = newAnalysis,
+            boundUseCases = useCases.toList(),
+        )
+    }
+
+    override fun unbindUseCases(provider: ProcessCameraProvider?, useCases: List<UseCase>) {
+        if (provider != null && useCases.isNotEmpty()) {
+            provider.unbind(*useCases.toTypedArray())
+        }
+    }
+
+    private fun cameraIdOf(info: CameraInfo): String? =
+        runCatching { Camera2CameraInfo.from(info).cameraId }.getOrNull()
+
+    private fun bindSingleOrConcurrent(
+        provider: ProcessCameraProvider,
+        owner: LifecycleOwner,
+        primarySelector: CameraSelector,
+        primaryDeviceId: String,
+        enableMultiCam: Boolean,
+        useCases: MutableList<UseCase>,
+    ): Camera? {
+        if (enableMultiCam) {
+            val pair = provider.availableConcurrentCameraInfos.firstOrNull { infos ->
+                infos.size >= 2 && infos.any { cameraIdOf(it) == primaryDeviceId }
+            } ?: provider.availableConcurrentCameraInfos.firstOrNull { it.size >= 2 }
+            val sibling = pair?.firstOrNull { cameraIdOf(it) != primaryDeviceId }
+            if (sibling != null) {
+                val secondaryPreview = Preview.Builder().build()
+                val primaryGroup = UseCaseGroup.Builder().apply { useCases.forEach(::addUseCase) }.build()
+                val secondaryGroup = UseCaseGroup.Builder().addUseCase(secondaryPreview).build()
+                val configs = listOf(
+                    ConcurrentCamera.SingleCameraConfig(primarySelector, primaryGroup, owner),
+                    ConcurrentCamera.SingleCameraConfig(sibling.cameraSelector, secondaryGroup, owner),
+                )
+                val bound = provider.bindToLifecycle(configs)
+                useCases.add(secondaryPreview)
+                return bound.cameras.firstOrNull()
+            }
+        }
+        return provider.bindToLifecycle(owner, primarySelector, *useCases.toTypedArray())
     }
 }

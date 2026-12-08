@@ -365,7 +365,7 @@ class ShowcaseController(
         if (activeSid == 0) {
             val fmts = runCatching { host.listFormats(SURFACE_TOKEN, nextDev.id) }.getOrDefault(emptyList())
             val updated = synchronized(stateLock) {
-                if (disposed) {
+                if (disposed || _sessionId != 0 || _devices.getOrNull(_selectedDeviceIndex)?.id != nextDev.id) {
                     false
                 } else {
                     _formats = fmts
@@ -382,8 +382,10 @@ class ShowcaseController(
         }
 
         val config = makeSessionConfig(nextDev, includeAud)
+        var callbackEntered = false
         try {
             host.configureSession(SURFACE_TOKEN, switchReqId, activeSid, config) { status ->
+                callbackEntered = true
                 if (status == WireCodec.ModStatus.OK.code) {
                     val actualZoom = host.currentZoomOf(activeSid) ?: config.zoom
                     val fmts = runCatching { host.listFormats(SURFACE_TOKEN, nextDev.id) }.getOrDefault(emptyList())
@@ -425,6 +427,7 @@ class ShowcaseController(
                 }
             }
         } catch (t: Throwable) {
+            if (callbackEntered) throw t
             synchronized(stateLock) {
                 if (_activeSwitchRequestId == switchReqId) {
                     _activeSwitchRequestId = 0L
@@ -462,8 +465,10 @@ class ShowcaseController(
         }
 
         val config = makeSessionConfig(dev, includeAud)
+        var callbackEntered = false
         try {
             host.openSession(SURFACE_TOKEN, allocateRequestId(), config) { status, sid ->
+                callbackEntered = true
                 val actualZoom = if (status == WireCodec.ModStatus.OK.code && sid != null) {
                     host.currentZoomOf(sid) ?: config.zoom
                 } else {
@@ -508,6 +513,7 @@ class ShowcaseController(
                 }
             }
         } catch (t: Throwable) {
+            if (callbackEntered) throw t
             synchronized(stateLock) { _isOpeningSession = false }
             if (t is WireCodec.DirectException) {
                 recordFailure("openSession", t.statusCode(), t.message ?: ShowcaseProbes.statusName(t.statusCode()))

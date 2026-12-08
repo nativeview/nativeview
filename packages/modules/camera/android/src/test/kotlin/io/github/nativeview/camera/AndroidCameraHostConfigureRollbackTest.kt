@@ -1,9 +1,16 @@
 package io.github.nativeview.camera
 
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
+import androidx.camera.core.UseCase
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.CameraCapabilities
 import io.github.nativeview.hybrid.CameraDeviceInfo
@@ -20,6 +27,7 @@ import io.github.nativeview.hybrid.RecordedVideo
 import io.github.nativeview.hybrid.RecordingOptions
 import io.github.nativeview.hybrid.SnapshotOptions
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -271,5 +279,244 @@ class AndroidCameraHostConfigureRollbackTest {
             closedOpen = st
         }
         assertEquals(WireCodec.ModStatus.NULL_HANDLE.code, closedOpen)
+    }
+
+    @Test
+    fun configureSessionClosedMidBindDeliversCancelledAndNoStateEvent() {
+        var deferBind = false
+        var deferredDone: ((Int) -> Unit)? = null
+        val pipeline = object : ControllablePipeline() {
+            override fun bind(
+                sessionId: Int,
+                config: CameraSessionConfig,
+                device: CameraDeviceInfo,
+                format: CameraFormatInfo?,
+                lifecycleOwner: LifecycleOwner?,
+                surfaceProvider: Preview.SurfaceProvider?,
+                frameCallback: CameraFrameCallback?,
+                onDone: (Int) -> Unit,
+            ) {
+                if (deferBind) {
+                    deferredDone = onDone
+                } else {
+                    onDone(WireCodec.ModStatus.OK.code)
+                }
+            }
+        }
+        val stateEvents = CopyOnWriteArrayList<CameraSessionState>()
+        AndroidCameraHost(
+            context = RuntimeEnvironment.getApplication(),
+            discovery = discovery,
+            pipelineFactory = { _, _, _ -> pipeline },
+            diskSpaceProvider = { 512L * 1024L * 1024L },
+            mainExecutor = Executor { it.run() },
+            permissionChecker = { PackageManager.PERMISSION_GRANTED },
+        ).use { host ->
+            host.events.observer = object : CameraEventObserver {
+                override fun onSessionStateChanged(targetToken: Long, sessionId: Int, state: CameraSessionState) {
+                    stateEvents.add(state)
+                }
+            }
+            var sid = -1
+            host.openSession(42L, 1L, CameraSessionConfig(deviceId = "0", active = true)) { st, id ->
+                assertEquals(WireCodec.ModStatus.OK.code, st)
+                sid = id!!
+            }
+
+            deferBind = true
+            var configureStatus = Int.MIN_VALUE
+            host.configureSession(42L, 2L, sid, CameraSessionConfig(deviceId = "1", active = true)) { st ->
+                configureStatus = st
+            }
+            host.closeSession(42L, sid)
+            assertEquals(listOf(CameraSessionState.Active, CameraSessionState.Closed), stateEvents.toList())
+
+            // Mid-bind completion for an already-closed session must deliver CANCELLED (not OK).
+            deferredDone!!.invoke(WireCodec.ModStatus.OK.code)
+            assertEquals(WireCodec.ModStatus.CANCELLED.code, configureStatus)
+            assertEquals(listOf(CameraSessionState.Active, CameraSessionState.Closed), stateEvents.toList())
+        }
+    }
+
+    @Test
+    fun openSessionSyncThrowCleansUpSessionAndReleasesPipeline() {
+        var releases = 0
+        var throwOnBind = false
+        var throwOnPreview = false
+        val pipeline = object : ControllablePipeline() {
+            override fun setPreviewView(view: PreviewView?) {
+                if (throwOnPreview) throw IllegalStateException("preview boom")
+            }
+
+            override fun bind(
+                sessionId: Int,
+                config: CameraSessionConfig,
+                device: CameraDeviceInfo,
+                format: CameraFormatInfo?,
+                lifecycleOwner: LifecycleOwner?,
+                surfaceProvider: Preview.SurfaceProvider?,
+                frameCallback: CameraFrameCallback?,
+                onDone: (Int) -> Unit,
+            ) {
+                if (throwOnBind) throw IllegalStateException("bind boom")
+                onDone(WireCodec.ModStatus.OK.code)
+            }
+
+            override fun release() {
+                releases++
+            }
+        }
+        AndroidCameraHost(
+            context = RuntimeEnvironment.getApplication(),
+            discovery = discovery,
+            pipelineFactory = { _, _, _ -> pipeline },
+            diskSpaceProvider = { 512L * 1024L * 1024L },
+            mainExecutor = Executor { it.run() },
+            permissionChecker = { PackageManager.PERMISSION_GRANTED },
+        ).use { host ->
+            throwOnBind = true
+            val ex1 = runCatching {
+                host.openSession(42L, 1L, CameraSessionConfig(deviceId = "0", active = true)) { _, _ -> }
+            }.exceptionOrNull()
+            assertTrue(ex1 is IllegalStateException)
+            assertEquals(0, host.sessionCount())
+            assertEquals(1, releases)
+
+            throwOnBind = false
+            throwOnPreview = true
+            val previewView = PreviewView(RuntimeEnvironment.getApplication())
+            host.setPreviewSurfaceProvider(2, previewView.surfaceProvider, previewView)
+            val ex2 = runCatching {
+                host.openSession(42L, 2L, CameraSessionConfig(deviceId = "0", active = true)) { _, _ -> }
+            }.exceptionOrNull()
+            assertTrue(ex2 is IllegalStateException)
+            assertEquals(0, host.sessionCount())
+            assertEquals(2, releases)
+        }
+    }
+
+    @Test
+    fun cameraXSessionPipelineBindDefersCommitAndRollsBackOnFailure() {
+        val owner = object : LifecycleOwner {
+            private val reg = LifecycleRegistry(this).apply { currentState = Lifecycle.State.RESUMED }
+            override val lifecycle: Lifecycle get() = reg
+        }
+        val fmt0 = CameraFormatInfo(formatId = 1, videoWidth = 3840, videoHeight = 2160)
+        val fmt1 = CameraFormatInfo(formatId = 2, videoWidth = 1280, videoHeight = 720)
+
+        var failProvider = false
+        var failBeforeUnbind = false
+        var failAfterUnbind = false
+        var failRestore = false
+        val bindHistory = ArrayList<String>()
+
+        val fakeBackend = object : CameraXBindBackend {
+            override fun requestProvider(
+                appContext: Context,
+                executor: Executor,
+                onReady: (ProcessCameraProvider?) -> Unit,
+                onError: (Throwable) -> Unit,
+            ) {
+                if (failProvider) onError(RuntimeException("provider unavailable")) else onReady(null)
+            }
+
+            override fun bindUseCases(
+                provider: ProcessCameraProvider?,
+                appContext: Context,
+                mainExecutor: Executor,
+                spec: CameraXBindSpec,
+                surfaceProvider: Preview.SurfaceProvider?,
+                frameCallback: CameraFrameCallback?,
+                hasPreviewView: Boolean,
+                jpegQuality: Int,
+                bitrateBps: Int,
+                prevUseCases: List<UseCase>,
+                attachAnalyzer: (ImageAnalysis, Int, CameraFrameCallback?) -> Unit,
+                onBeforeUnbind: () -> Unit,
+            ): CameraXBoundState {
+                bindHistory.add(spec.device.id)
+                if (failBeforeUnbind) throw IllegalStateException("build use-case failed")
+                if (prevUseCases.isNotEmpty()) onBeforeUnbind()
+                if (failAfterUnbind) {
+                    failAfterUnbind = false
+                    throw IllegalStateException("rebind failed after unbind")
+                }
+                if (failRestore) {
+                    throw IllegalStateException("restore failed")
+                }
+                val stubPreview = Preview.Builder().build()
+                return CameraXBoundState(
+                    camera = null,
+                    preview = stubPreview,
+                    imageCapture = null,
+                    videoCapture = null,
+                    imageAnalysis = null,
+                    boundUseCases = listOf(stubPreview),
+                )
+            }
+
+            override fun unbindUseCases(provider: ProcessCameraProvider?, useCases: List<UseCase>) {}
+        }
+
+        val pipeline = CameraXSessionPipeline(
+            context = RuntimeEnvironment.getApplication(),
+            diskSpaceProvider = { 512L * 1024L * 1024L },
+            mainExecutor = Executor { it.run() },
+            bindBackend = fakeBackend,
+        )
+
+        // 1. Initial active bind on device "0" (3840x2160) commits cleanly.
+        var st = -1
+        pipeline.bind(1, CameraSessionConfig(deviceId = "0", active = true), backDevice, fmt0, owner, null, null) { st = it }
+        assertEquals(WireCodec.ModStatus.OK.code, st)
+        assertEquals("0", pipeline.boundDeviceForTest?.id)
+        assertEquals("0", pipeline.lastBindSpecDeviceIdForTest)
+        assertTrue(pipeline.isSessionActiveForTest)
+        assertEquals(3840 to 2160, pipeline.recordingDimsForTest)
+        assertEquals(1, pipeline.boundUseCaseCountForTest)
+
+        // 2. Provider failure on reconfigure to "1" (inactive) leaves prior state untouched.
+        failProvider = true
+        pipeline.bind(1, CameraSessionConfig(deviceId = "1", active = false), frontDevice, fmt1, owner, null, null) { st = it }
+        assertEquals(WireCodec.ModStatus.IO_ERROR.code, st)
+        assertEquals("0", pipeline.boundDeviceForTest?.id)
+        assertEquals("0", pipeline.lastBindSpecDeviceIdForTest)
+        assertTrue(pipeline.isSessionActiveForTest)
+        assertEquals(3840 to 2160, pipeline.recordingDimsForTest)
+        failProvider = false
+
+        // 3. Failure before unbind leaves prior state untouched.
+        failBeforeUnbind = true
+        pipeline.bind(1, CameraSessionConfig(deviceId = "1", active = true), frontDevice, fmt1, owner, null, null) { st = it }
+        assertEquals(WireCodec.ModStatus.IO_ERROR.code, st)
+        assertEquals("0", pipeline.boundDeviceForTest?.id)
+        assertTrue(pipeline.isSessionActiveForTest)
+        assertEquals(3840 to 2160, pipeline.recordingDimsForTest)
+        assertEquals(1, pipeline.boundUseCaseCountForTest)
+        failBeforeUnbind = false
+
+        // 4. Failure after unbind restores prior active device "0" cleanly.
+        bindHistory.clear()
+        failAfterUnbind = true
+        pipeline.bind(1, CameraSessionConfig(deviceId = "1", active = true), frontDevice, fmt1, owner, null, null) { st = it }
+        assertEquals(WireCodec.ModStatus.IO_ERROR.code, st)
+        assertEquals(listOf("1", "0"), bindHistory)
+        assertEquals("0", pipeline.boundDeviceForTest?.id)
+        assertTrue(pipeline.isSessionActiveForTest)
+        assertEquals(3840 to 2160, pipeline.recordingDimsForTest)
+        assertEquals(1, pipeline.boundUseCaseCountForTest)
+
+        // 5. Failure after unbind when restoration ALSO fails leaves pipeline state honest (inactive, 0 use cases).
+        bindHistory.clear()
+        failAfterUnbind = true
+        failRestore = true
+        pipeline.bind(1, CameraSessionConfig(deviceId = "1", active = true), frontDevice, fmt1, owner, null, null) { st = it }
+        assertEquals(WireCodec.ModStatus.IO_ERROR.code, st)
+        assertEquals(listOf("1", "0"), bindHistory)
+        assertEquals("0", pipeline.boundDeviceForTest?.id)
+        assertFalse(pipeline.isSessionActiveForTest)
+        assertEquals(0, pipeline.boundUseCaseCountForTest)
+
+        pipeline.release()
     }
 }

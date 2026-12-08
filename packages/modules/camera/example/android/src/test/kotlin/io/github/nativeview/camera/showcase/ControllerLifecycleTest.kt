@@ -423,11 +423,165 @@ class ControllerLifecycleTest {
         assertTrue(switchEx is IllegalStateException)
         assertFalse(ctrl.isSwitchingDevice)
 
-        // 5. Synchronous throw from openSession resets isOpeningSession before rethrowing.
+        // 5. Synchronous throw from openSession resets isOpeningSession AND cleans up leaked session/pipeline.
         assertTrue(ctrl.closeSession())
         val openEx = runCatching { ctrl.openSession() }.exceptionOrNull()
         assertTrue(openEx is IllegalStateException)
         assertFalse(ctrl.isOpeningSession)
+        assertEquals(0, host.sessionCount())
+
+        ctrl.dispose()
+    }
+
+    @Test
+    fun listFormatsPauseSelectionChangedDiscardsStaleRefreshAndReRunsWithoutDeviceListEvent() {
+        val back = CameraDeviceInfo(id = "0", name = "Back (0)", position = CameraPosition.Back, neutralZoom = 1.0f)
+        val front = CameraDeviceInfo(id = "1", name = "Front (1)", position = CameraPosition.Front, neutralZoom = 1.0f)
+        val fmtById = mapOf(
+            "0" to listOf(CameraFormatInfo(formatId = 10, videoWidth = 3840, videoHeight = 2160)),
+            "1" to listOf(CameraFormatInfo(formatId = 20, videoWidth = 1920, videoHeight = 1080)),
+        )
+        val enteredListFormats0 = CountDownLatch(1)
+        val releaseListFormats0 = CountDownLatch(1)
+        val pauseNextFormat0 = AtomicInteger(0)
+        val listDeviceCalls = AtomicInteger(0)
+
+        val discovery = object : CameraDiscoveryBackend {
+            override fun capabilities() = CameraCapabilities(hasCamera = true, maxConcurrentSessions = 2)
+            override fun listDevices(): List<CameraDeviceInfo> {
+                listDeviceCalls.incrementAndGet()
+                return listOf(back, front)
+            }
+            override fun listFormats(deviceId: String): List<CameraFormatInfo> {
+                if (deviceId == "0" && pauseNextFormat0.compareAndSet(1, 0)) {
+                    enteredListFormats0.countDown()
+                    assertTrue(releaseListFormats0.await(3, TimeUnit.SECONDS))
+                }
+                return fmtById[deviceId].orEmpty()
+            }
+        }
+        val host = AndroidCameraHost(
+            context = RuntimeEnvironment.getApplication(),
+            discovery = discovery,
+            pipelineFactory = { _, _, _ -> StubCameraPipeline() },
+            mainExecutor = Executor { it.run() },
+            permissionChecker = { PackageManager.PERMISSION_GRANTED },
+        )
+        val ctrl = ShowcaseController(context = RuntimeEnvironment.getApplication(), hostOverride = host)
+        assertEquals("0", ctrl.selectedDevice?.id)
+        assertEquals(fmtById["0"], ctrl.formats)
+        val callsBefore = listDeviceCalls.get()
+
+        // Pause inside `listFormats("0")` strictly AFTER `RefreshSelectionSnapshot` is captured.
+        pauseNextFormat0.set(1)
+        val refreshErr = AtomicReference<Throwable?>(null)
+        val refreshThread = Thread {
+            try {
+                ctrl.refreshHardware()
+            } catch (t: Throwable) {
+                refreshErr.set(t)
+            }
+        }
+        refreshThread.start()
+        assertTrue(enteredListFormats0.await(3, TimeUnit.SECONDS))
+
+        // Switch to "1" WITHOUT emitting `deviceListChanged`.
+        ctrl.switchDevice()
+        assertEquals("1", ctrl.selectedDevice?.id)
+        assertEquals(fmtById["1"], ctrl.formats)
+
+        releaseListFormats0.countDown()
+        refreshThread.join(3000)
+
+        assertNull(refreshErr.get())
+        // Stale "0" pass must have detected `selectionChanged`, discarded its commit, and run a follow-up pass.
+        assertEquals(callsBefore + 2, listDeviceCalls.get())
+        assertEquals("1", ctrl.selectedDevice?.id)
+        assertEquals(fmtById["1"], ctrl.formats)
+        ctrl.dispose()
+    }
+
+    @Test
+    fun idleSwitchDeviceDiscardsStaleCommitAndCallbackExceptionsRethrowWithoutDoubleInvoke() {
+        val back = CameraDeviceInfo(id = "0", name = "Back (0)", position = CameraPosition.Back, neutralZoom = 1.0f)
+        val front = CameraDeviceInfo(id = "1", name = "Front (1)", position = CameraPosition.Front, neutralZoom = 1.5f)
+        val fmtById = mapOf(
+            "0" to listOf(CameraFormatInfo(formatId = 10, videoWidth = 3840, videoHeight = 2160)),
+            "1" to listOf(CameraFormatInfo(formatId = 20, videoWidth = 1920, videoHeight = 1080)),
+        )
+        val enteredSwitchFormats = CountDownLatch(1)
+        val releaseSwitchFormats = CountDownLatch(1)
+        val pauseFormat1 = AtomicInteger(0)
+
+        val discovery = object : CameraDiscoveryBackend {
+            override fun capabilities() = CameraCapabilities(hasCamera = true, maxConcurrentSessions = 2)
+            override fun listDevices() = listOf(back, front)
+            override fun listFormats(deviceId: String): List<CameraFormatInfo> {
+                if (deviceId == "1" && pauseFormat1.compareAndSet(1, 0)) {
+                    enteredSwitchFormats.countDown()
+                    assertTrue(releaseSwitchFormats.await(3, TimeUnit.SECONDS))
+                }
+                return fmtById[deviceId].orEmpty()
+            }
+        }
+        val host = AndroidCameraHost(
+            context = RuntimeEnvironment.getApplication(),
+            discovery = discovery,
+            pipelineFactory = { _, _, _ -> StubCameraPipeline() },
+            mainExecutor = Executor { it.run() },
+            permissionChecker = { PackageManager.PERMISSION_GRANTED },
+        )
+        val ctrl = ShowcaseController(context = RuntimeEnvironment.getApplication(), hostOverride = host)
+        assertEquals("0", ctrl.selectedDevice?.id)
+        assertEquals(fmtById["0"], ctrl.formats)
+
+        // 1. Idle `switchDevice()` paused mid-`listFormats("1")` while another thread switches back to "0".
+        pauseFormat1.set(1)
+        val switchThread = Thread { ctrl.switchDevice() }
+        switchThread.start()
+        assertTrue(enteredSwitchFormats.await(3, TimeUnit.SECONDS))
+
+        // Selection moves back to "0" before the paused idle switch commits.
+        ctrl.switchDevice()
+        assertEquals("0", ctrl.selectedDevice?.id)
+        assertEquals(fmtById["0"], ctrl.formats)
+
+        releaseSwitchFormats.countDown()
+        switchThread.join(3000)
+
+        // Stale "1" commit MUST be discarded, preserving "0", its formats, and its zoom.
+        assertEquals("0", ctrl.selectedDevice?.id)
+        assertEquals(fmtById["0"], ctrl.formats)
+        assertEquals(1.0f, ctrl.zoom, 1e-4f)
+
+        // 2. DirectException thrown from `onDone` inside `openSession` callback must rethrow once
+        //    without calling `recordFailure` or invoking `onDone(null)` a second time.
+        var openDoneCalls = 0
+        val openCallbackEx = runCatching {
+            ctrl.openSession {
+                openDoneCalls++
+                throw WireCodec.DirectException(WireCodec.ModStatus.INTERNAL_ERROR.code, "caller onDone threw")
+            }
+        }.exceptionOrNull()
+        assertTrue(openCallbackEx is WireCodec.DirectException)
+        assertEquals(1, openDoneCalls)
+        assertNull(ctrl.lastError)
+        assertEquals(WireCodec.ModStatus.OK.code, ctrl.lastStatusCode)
+        assertTrue(ctrl.sessionId > 0)
+
+        // 3. DirectException thrown from `onChanged` inside `switchDevice` callback must rethrow cleanly
+        //    without calling `recordFailure`.
+        ctrl.onChanged = {
+            if (ctrl.selectedDevice?.id == "1") {
+                throw WireCodec.DirectException(WireCodec.ModStatus.INTERNAL_ERROR.code, "observer threw")
+            }
+        }
+        val switchCallbackEx = runCatching { ctrl.switchDevice() }.exceptionOrNull()
+        ctrl.onChanged = null
+        assertTrue(switchCallbackEx is WireCodec.DirectException)
+        assertNull(ctrl.lastError)
+        assertEquals(WireCodec.ModStatus.OK.code, ctrl.lastStatusCode)
+        assertEquals("1", ctrl.selectedDevice?.id)
 
         ctrl.dispose()
     }

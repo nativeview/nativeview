@@ -266,16 +266,30 @@ class AndroidCameraHost(
         }
         if (earlyErr != null) return onDone(earlyErr!!, null)
         val created = session!!
-        if (created.previewView != null) created.pipeline.setPreviewView(created.previewView)
-        created.pipeline.bind(created.sessionId, config, device, format, owner, created.surfaceProvider, created.frameCallback) { status ->
-            if (status < 0) {
-                synchronized(lock) { sessions.remove(created.sessionId) }
-                created.pipeline.release()
-                onDone(status, null)
-            } else {
-                events.emitSessionStateChanged(surfaceToken, created.sessionId, created.state)
-                onDone(WireCodec.ModStatus.OK.code, created.sessionId)
+        var doneCalled = false
+        try {
+            if (created.previewView != null) created.pipeline.setPreviewView(created.previewView)
+            created.pipeline.bind(created.sessionId, config, device, format, owner, created.surfaceProvider, created.frameCallback) { status ->
+                doneCalled = true
+                if (status < 0) {
+                    synchronized(lock) {
+                        if (sessions[created.sessionId] === created) sessions.remove(created.sessionId)
+                    }
+                    created.pipeline.release()
+                    onDone(status, null)
+                } else {
+                    events.emitSessionStateChanged(surfaceToken, created.sessionId, created.state)
+                    onDone(WireCodec.ModStatus.OK.code, created.sessionId)
+                }
             }
+        } catch (t: Throwable) {
+            if (!doneCalled) {
+                synchronized(lock) {
+                    if (sessions[created.sessionId] === created) sessions.remove(created.sessionId)
+                }
+                runCatching { created.pipeline.release() }
+            }
+            throw t
         }
     }
 
@@ -318,6 +332,7 @@ class AndroidCameraHost(
         val target = sess!!
         target.pipeline.bind(sessionId, config, device, format, owner, surf, frameCb) { status ->
             var emitState: CameraSessionState? = null
+            var finalStatus = status
             if (status == WireCodec.ModStatus.OK.code) {
                 synchronized(lock) {
                     if (sessions[sessionId] === target) {
@@ -328,11 +343,13 @@ class AndroidCameraHost(
                         target.currentZoom = nextZoom
                         target.state = nextState
                         emitState = nextState
+                    } else {
+                        finalStatus = WireCodec.ModStatus.CANCELLED.code
                     }
                 }
             }
             if (emitState != null) events.emitSessionStateChanged(target.ownerSurfaceToken, sessionId, emitState!!)
-            onDone(status)
+            onDone(finalStatus)
         }
     }
 
