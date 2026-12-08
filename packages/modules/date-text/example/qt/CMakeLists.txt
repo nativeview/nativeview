@@ -20,6 +20,7 @@ add_executable(date_text_qt_showcase main.cpp)
 target_compile_definitions(date_text_qt_showcase PRIVATE QT_NO_KEYWORDS)
 target_link_libraries(date_text_qt_showcase PRIVATE
   nv::date_text_qt
+  nv::host_test_support
   Qt6::Widgets
 )
 nv_set_desktop_warnings(date_text_qt_showcase QT_MSVC)

@@ -2,6 +2,7 @@
 #pragma once
 
 #include <nv/gauge/paint_state.hpp>
+#include <nv/host/testing/showcase_pixels.hpp>
 
 #include <array>
 #include <cmath>
@@ -179,35 +180,9 @@ struct GaugeParams {
          " | Style: " + (params.capacity_style ? "Capacity" : "Standard");
 }
 
-[[nodiscard]] inline bool has_non_uniform_pixels(std::span<const uint8_t> rgba) noexcept {
-  if (rgba.size() < 8u || (rgba.size() % 4u) != 0u) return false;
-  const uint8_t r0 = rgba[0], g0 = rgba[1], b0 = rgba[2], a0 = rgba[3];
-  for (size_t i = 4u; i < rgba.size(); i += 4u) {
-    if (rgba[i] != r0 || rgba[i + 1u] != g0 || rgba[i + 2u] != b0 || rgba[i + 3u] != a0) {
-      return true;
-    }
-  }
-  return false;
-}
-
-[[nodiscard]] inline size_t count_differing_pixels(std::span<const uint8_t> a, std::span<const uint8_t> b) noexcept {
-  if (a.size() != b.size() || (a.size() % 4u) != 0u) return 0u;
-  size_t diff = 0u;
-  for (size_t i = 0u; i < a.size(); i += 4u) {
-    if (a[i] != b[i] || a[i + 1u] != b[i + 1u] || a[i + 2u] != b[i + 2u] || a[i + 3u] != b[i + 3u]) {
-      ++diff;
-    }
-  }
-  return diff;
-}
-
-[[nodiscard]] inline std::array<uint8_t, 3u> sample_rgb(std::span<const uint8_t> rgba, int width, int height, int x,
-                                                        int y) noexcept {
-  if (width <= 0 || height <= 0 || x < 0 || y < 0 || x >= width || y >= height) return {0u, 0u, 0u};
-  const size_t idx = (static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)) * 4u;
-  if (idx + 3u >= rgba.size()) return {0u, 0u, 0u};
-  return {rgba[idx], rgba[idx + 1u], rgba[idx + 2u]};
-}
+using host::testing::count_differing_pixels;
+using host::testing::has_non_uniform_pixels;
+using host::testing::sample_rgb;
 
 template <class RasterizeFn>
 [[nodiscard]] inline bool check_fill_track_ocean(const char* prefix, const GaugeParams& base, bool capacity_style,

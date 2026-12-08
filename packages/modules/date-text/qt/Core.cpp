@@ -2,7 +2,9 @@
 // painted via `QPainter` as a `QtPaintComponent` plugin.
 #include <nv/date_text/qt/paint_component.hpp>
 
+#include <QColor>
 #include <QFont>
+#include <QString>
 
 #include <algorithm>
 #include <cmath>
@@ -13,10 +15,18 @@ namespace nv::date_text_qt {
 
 namespace {
 
+struct QPainterSaveGuard {
+  QPainter& painter;
+  explicit QPainterSaveGuard(QPainter& p) : painter(p) { painter.save(); }
+  ~QPainterSaveGuard() { painter.restore(); }
+  QPainterSaveGuard(const QPainterSaveGuard&) = delete;
+  QPainterSaveGuard& operator=(const QPainterSaveGuard&) = delete;
+};
+
 class QFontCache {
  public:
   [[nodiscard]] const QFont& get(int px, QFont::Weight weight) {
-    const int clamped = std::max(1, px);
+    const int clamped = std::clamp(px, 1, static_cast<int>(date_text::kMaxFontSizePx));
     for (const auto& e : entries_) {
       if (e.px == clamped && e.weight == weight) return e.font;
     }
@@ -37,7 +47,7 @@ class QFontCache {
 bool paint_date_text_impl(QPainter& p, const QRectF& bounds, const date_text::DateTextEntry& entry,
                           int64_t now_epoch_s, QFontCache* fonts) {
   constexpr double kMaxFloat = static_cast<double>(std::numeric_limits<float>::max());
-  if (!std::isfinite(bounds.x()) || !std::isfinite(bounds.y()) || !std::isfinite(bounds.width()) ||
+  if (!p.isActive() || !std::isfinite(bounds.x()) || !std::isfinite(bounds.y()) || !std::isfinite(bounds.width()) ||
       !std::isfinite(bounds.height()) || bounds.width() <= 0.0 || bounds.height() <= 0.0 ||
       std::abs(bounds.x()) > kMaxFloat || std::abs(bounds.y()) > kMaxFloat || bounds.width() > kMaxFloat ||
       bounds.height() > kMaxFloat || !std::isfinite(bounds.right()) || !std::isfinite(bounds.bottom()) ||
@@ -49,12 +59,12 @@ bool paint_date_text_impl(QPainter& p, const QRectF& bounds, const date_text::Da
                                                         entry.fallback, now_epoch_s, buf);
   if (text.empty()) return false;
 
-  p.save();
+  QPainterSaveGuard save(p);
   p.setRenderHint(QPainter::TextAntialiasing, true);
   p.setClipRect(bounds, Qt::IntersectClip);
 
   const float fs = date_text::resolve_font_size(entry, static_cast<float>(bounds.height()));
-  const int px = std::max(1, static_cast<int>(std::lround(fs)));
+  const int px = std::clamp(static_cast<int>(std::lround(fs)), 1, static_cast<int>(date_text::kMaxFontSizePx));
   const auto weight = static_cast<QFont::Weight>(std::clamp<int>(entry.font_weight, 100, 900));
   if (fonts != nullptr) {
     p.setFont(fonts->get(px, weight));
@@ -72,7 +82,6 @@ bool paint_date_text_impl(QPainter& p, const QRectF& bounds, const date_text::Da
   else flags |= Qt::AlignLeft;
 
   p.drawText(bounds, flags, QString::fromUtf8(text.data(), static_cast<qsizetype>(text.size())));
-  p.restore();
   return true;
 }
 

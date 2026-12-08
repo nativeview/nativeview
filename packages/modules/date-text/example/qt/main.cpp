@@ -1,9 +1,7 @@
 // Standalone Qt 6 Widgets showcase for `nativeview-date-text` (`nv::date_text_qt`).
 #include <algorithm>
-#include <cmath>
 #include <cstdint>
 #include <cstring>
-#include <exception>
 #include <functional>
 #include <iostream>
 #include <limits>
@@ -13,26 +11,33 @@
 
 #include <QApplication>
 #include <QButtonGroup>
+#include <QColor>
 #include <QFont>
 #include <QHBoxLayout>
 #include <QImage>
 #include <QLabel>
 #include <QMainWindow>
+#include <QPaintEvent>
 #include <QPainter>
 #include <QPen>
 #include <QPointer>
 #include <QPushButton>
+#include <QRectF>
 #include <QStatusBar>
+#include <QString>
 #include <QVBoxLayout>
 #include <QWidget>
 #include <QtGlobal>
 
 #include <nv/date_text/qt/paint_component.hpp>
+#include <nv/host/testing/showcase_pixels.hpp>
+#include <nv/host/testing/showcase_qt.hpp>
 #include "../scenes.hpp"
 
 namespace {
 
 namespace sc = nv::date_text::showcase;
+namespace test = nv::host::testing;
 
 class StageWidget final : public QWidget {
  public:
@@ -128,19 +133,6 @@ class StageWidget final : public QWidget {
   std::function<void(const sc::DateTextParams&)> on_params_changed_;
 };
 
-std::vector<uint8_t> image_to_tight_rgba(const QImage& img) {
-  if (img.isNull() || img.width() <= 0 || img.height() <= 0) return {};
-  const QImage rgba = img.format() == QImage::Format_RGBA8888 ? img : img.convertToFormat(QImage::Format_RGBA8888);
-  const int w = rgba.width();
-  const int h = rgba.height();
-  std::vector<uint8_t> out(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u);
-  for (int y = 0; y < h; ++y) {
-    std::memcpy(out.data() + static_cast<size_t>(y) * static_cast<size_t>(w) * 4u, rgba.constScanLine(y),
-                static_cast<size_t>(w) * 4u);
-  }
-  return out;
-}
-
 std::vector<uint8_t> rasterize_qt_date_text(const nv::date_text::DateTextEntry& entry, int64_t now_epoch_s, int width,
                                             int height) {
   if (width <= 0 || height <= 0) return {};
@@ -152,7 +144,7 @@ std::vector<uint8_t> rasterize_qt_date_text(const nv::date_text::DateTextEntry& 
         painter, QRectF(0.0, 0.0, static_cast<qreal>(width), static_cast<qreal>(height)), entry, now_epoch_s);
     if (!ok) return {};
   }
-  return image_to_tight_rgba(img);
+  return test::qimage_to_tight_rgba(img);
 }
 
 int run_self_test_impl(int& argc, char** argv) {
@@ -174,7 +166,9 @@ int run_self_test_impl(int& argc, char** argv) {
     const double max_f = static_cast<double>(std::numeric_limits<float>::max());
     const double huge_d = max_f * 2.0;
     const double three_quarter_max_f = max_f * 0.75;
-    if (nv::date_text_qt::paint_date_text(guard_painter, QRectF(nan_d, 0.0, 32.0, 32.0), entry, sc::kReferenceEpochS) ||
+    QPainter inactive_painter;
+    if (nv::date_text_qt::paint_date_text(inactive_painter, QRectF(0.0, 0.0, 32.0, 32.0), entry, sc::kReferenceEpochS) ||
+        nv::date_text_qt::paint_date_text(guard_painter, QRectF(nan_d, 0.0, 32.0, 32.0), entry, sc::kReferenceEpochS) ||
         nv::date_text_qt::paint_date_text(guard_painter, QRectF(0.0, nan_d, 32.0, 32.0), entry, sc::kReferenceEpochS) ||
         nv::date_text_qt::paint_date_text(guard_painter, QRectF(inf_d, 0.0, 32.0, 32.0), entry, sc::kReferenceEpochS) ||
         nv::date_text_qt::paint_date_text(guard_painter, QRectF(0.0, -inf_d, 32.0, 32.0), entry, sc::kReferenceEpochS) ||
@@ -207,7 +201,7 @@ int run_self_test_impl(int& argc, char** argv) {
       QImage img(stage->size(), QImage::Format_RGBA8888);
       img.fill(Qt::transparent);
       stage->render(&img);
-      return image_to_tight_rgba(img);
+      return test::qimage_to_tight_rgba(img);
     };
     const auto frame_a = render_stage();
     sc::DateTextParams next = stage->params();
@@ -228,18 +222,6 @@ int run_self_test_impl(int& argc, char** argv) {
 
   std::cout << "PASS: date_text_qt_self_test (6 modes, 5 presets, 3 UTC epochs incl. pre-1970, nudges, bounds, widget)\n";
   return 0;
-}
-
-int run_self_test(int& argc, char** argv) noexcept {
-  try {
-    return run_self_test_impl(argc, argv);
-  } catch (const std::exception& err) {
-    std::cerr << "FAIL: unexpected exception: " << err.what() << "\n";
-    return 1;
-  } catch (...) {
-    std::cerr << "FAIL: unexpected unknown exception\n";
-    return 1;
-  }
 }
 
 int run_gui(int& argc, char** argv) {
@@ -367,10 +349,5 @@ int run_gui(int& argc, char** argv) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  for (int i = 1; i < argc; ++i) {
-    if (std::strcmp(argv[i], "--self-test") == 0) {
-      return run_self_test(argc, argv);
-    }
-  }
-  return run_gui(argc, argv);
+  return test::run_showcase_entry(argc, argv, run_self_test_impl, run_gui);
 }

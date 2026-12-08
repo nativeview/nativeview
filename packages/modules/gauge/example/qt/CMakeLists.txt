@@ -20,6 +20,7 @@ add_executable(gauge_qt_showcase main.cpp)
 target_compile_definitions(gauge_qt_showcase PRIVATE QT_NO_KEYWORDS)
 target_link_libraries(gauge_qt_showcase PRIVATE
   nv::gauge_qt
+  nv::host_test_support
   Qt6::Widgets
 )
 nv_set_desktop_warnings(gauge_qt_showcase QT_MSVC)

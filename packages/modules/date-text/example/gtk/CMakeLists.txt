@@ -19,6 +19,7 @@ add_subdirectory(
 add_executable(date_text_gtk_showcase main.cpp)
 target_link_libraries(date_text_gtk_showcase PRIVATE
   nv::date_text_gtk
+  nv::host_test_support
   PkgConfig::GTK4
 )
 nv_set_desktop_warnings(date_text_gtk_showcase)

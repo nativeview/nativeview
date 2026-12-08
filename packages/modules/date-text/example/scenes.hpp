@@ -3,6 +3,7 @@
 #pragma once
 
 #include <nv/date_text/paint_state.hpp>
+#include <nv/host/testing/showcase_pixels.hpp>
 
 #include <algorithm>
 #include <array>
@@ -281,52 +282,10 @@ struct ResolvedSpec {
          " | Clock: " + (spec.is_time_varying() ? "live" : "static");
 }
 
-[[nodiscard]] inline bool has_non_uniform_pixels(std::span<const uint8_t> rgba) noexcept {
-  if (rgba.size() < 8u || (rgba.size() % 4u) != 0u) return false;
-  const uint8_t r0 = rgba[0], g0 = rgba[1], b0 = rgba[2], a0 = rgba[3];
-  for (size_t i = 4u; i < rgba.size(); i += 4u) {
-    if (rgba[i] != r0 || rgba[i + 1u] != g0 || rgba[i + 2u] != b0 || rgba[i + 3u] != a0) {
-      return true;
-    }
-  }
-  return false;
-}
-
-[[nodiscard]] inline size_t count_differing_pixels(std::span<const uint8_t> a, std::span<const uint8_t> b) noexcept {
-  if (a.size() != b.size() || (a.size() % 4u) != 0u) return 0u;
-  size_t diff = 0u;
-  for (size_t i = 0u; i < a.size(); i += 4u) {
-    if (a[i] != b[i] || a[i + 1u] != b[i + 1u] || a[i + 2u] != b[i + 2u] || a[i + 3u] != b[i + 3u]) {
-      ++diff;
-    }
-  }
-  return diff;
-}
-
-[[nodiscard]] inline bool verify_non_blank(const char* label, const std::vector<uint8_t>& px, size_t expected_bytes) {
-  if (px.empty() || px.size() != expected_bytes || !has_non_uniform_pixels(px)) {
-    std::cerr << "FAIL: blank or malformed buffer for " << label << " (bytes=" << px.size()
-              << ", expected=" << expected_bytes << ")\n";
-    return false;
-  }
-  return true;
-}
-
-[[nodiscard]] inline bool verify_distinct(const char* label, const std::vector<uint8_t>& a,
-                                          const std::vector<uint8_t>& b, size_t min_diff_pixels = 12u) {
-  if (a.empty() || b.empty() || a.size() != b.size() || !has_non_uniform_pixels(a) || !has_non_uniform_pixels(b)) {
-    std::cerr << "FAIL: empty, uniform, or mismatched buffer sizes for " << label << " (a=" << a.size()
-              << ", b=" << b.size() << ")\n";
-    return false;
-  }
-  const size_t diff = count_differing_pixels(a, b);
-  if (diff < min_diff_pixels) {
-    std::cerr << "FAIL: insufficient pixel diff for " << label << " (diff=" << diff
-              << ", required>=" << min_diff_pixels << ")\n";
-    return false;
-  }
-  return true;
-}
+using host::testing::count_differing_pixels;
+using host::testing::has_non_uniform_pixels;
+using host::testing::verify_distinct;
+using host::testing::verify_non_blank;
 
 template <class RasterizeFn>
 [[nodiscard]] inline bool run_shared_pixel_self_test(RasterizeFn&& rasterize) {
@@ -520,6 +479,33 @@ template <class RasterizeFn>
     if (px_reset.size() != px_base.size() || px_reset != px_base) {
       std::cerr << "FAIL: Reset nudge did not restore exact baseline pixels\n";
       return false;
+    }
+  }
+
+  // 6. Extreme/non-finite entry.font_size (FLT_MAX, NaN, negative) clamps safely without UB.
+  {
+    const std::array<float, 3u> kExtremeSizes = {
+        std::numeric_limits<float>::max(),
+        std::numeric_limits<float>::quiet_NaN(),
+        -4.0f,
+    };
+    const DateTextEntry base_e = build_entry(DateTextParams{}, DateTextMode::Timer, true);
+    for (const float bad_fs : kExtremeSizes) {
+      DateTextEntry e = base_e;
+      e.font_size = bad_fs;
+      const float resolved = resolve_font_size(e, kStageHeight);
+      if (!std::isfinite(resolved) || resolved < kMinFontSizePx || resolved > kMaxFontSizePx) {
+        std::cerr << "FAIL: resolve_font_size failed to clamp extreme font_size\n";
+        return false;
+      }
+      const auto px = rasterize(e, kReferenceEpochS, kW, kH);
+      if (px.size() != kExpectedBytes) {
+        std::cerr << "FAIL: rasterizing clamped font_size returned wrong buffer size\n";
+        return false;
+      }
+      if (!std::isfinite(bad_fs) || bad_fs <= 0.0f) {
+        if (!verify_non_blank("fallback font_size", px, kExpectedBytes)) return false;
+      }
     }
   }
 

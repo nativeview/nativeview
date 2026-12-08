@@ -20,6 +20,7 @@ add_subdirectory(
 add_executable(charts_gtk_showcase main.cpp)
 target_link_libraries(charts_gtk_showcase PRIVATE
   nv::charts_gtk
+  nv::host_test_support
   PkgConfig::GTK4
 )
 nv_set_desktop_warnings(charts_gtk_showcase)

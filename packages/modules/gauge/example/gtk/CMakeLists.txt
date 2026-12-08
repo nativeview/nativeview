@@ -19,6 +19,7 @@ add_subdirectory(
 add_executable(gauge_gtk_showcase main.cpp)
 target_link_libraries(gauge_gtk_showcase PRIVATE
   nv::gauge_gtk
+  nv::host_test_support
   PkgConfig::GTK4
 )
 nv_set_desktop_warnings(gauge_gtk_showcase)

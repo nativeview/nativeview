@@ -26,11 +26,14 @@
 #include <QtGlobal>
 
 #include <nv/gauge/qt/paint_component.hpp>
+#include <nv/host/testing/showcase_pixels.hpp>
+#include <nv/host/testing/showcase_qt.hpp>
 #include "../scenes.hpp"
 
 namespace {
 
 namespace sc = nv::gauge::showcase;
+namespace test = nv::host::testing;
 
 class GaugeStageWidget final : public QWidget {
  public:
@@ -106,19 +109,6 @@ class GaugeStageWidget final : public QWidget {
   std::function<void(const sc::GaugeParams&)> on_params_changed_;
 };
 
-std::vector<uint8_t> image_to_tight_rgba(const QImage& img) {
-  if (img.isNull() || img.width() <= 0 || img.height() <= 0) return {};
-  const QImage rgba = img.format() == QImage::Format_RGBA8888 ? img : img.convertToFormat(QImage::Format_RGBA8888);
-  const int w = rgba.width();
-  const int h = rgba.height();
-  std::vector<uint8_t> out(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u);
-  for (int y = 0; y < h; ++y) {
-    std::memcpy(out.data() + static_cast<size_t>(y) * static_cast<size_t>(w) * 4u, rgba.constScanLine(y),
-                static_cast<size_t>(w) * 4u);
-  }
-  return out;
-}
-
 std::vector<uint8_t> rasterize_qt_gauge(const nv::gauge::GaugeEntry& entry, int width, int height) {
   if (width <= 0 || height <= 0) return {};
   QImage img(width, height, QImage::Format_RGBA8888);
@@ -129,7 +119,7 @@ std::vector<uint8_t> rasterize_qt_gauge(const nv::gauge::GaugeEntry& entry, int 
         painter, QRectF(0.0, 0.0, static_cast<qreal>(width), static_cast<qreal>(height)), entry);
     if (!ok) return {};
   }
-  return image_to_tight_rgba(img);
+  return test::qimage_to_tight_rgba(img);
 }
 
 int run_self_test_impl(int& argc, char** argv) {
@@ -174,7 +164,7 @@ int run_self_test_impl(int& argc, char** argv) {
       QImage img(stage->size(), QImage::Format_RGBA8888);
       img.fill(Qt::transparent);
       stage->render(&img);
-      return image_to_tight_rgba(img);
+      return test::qimage_to_tight_rgba(img);
     };
     const auto frame_a = render_stage();
     sc::GaugeParams next = stage->params();
@@ -197,18 +187,6 @@ int run_self_test_impl(int& argc, char** argv) {
 
   std::cout << "PASS: gauge_qt_self_test (0/50/100% fill+track, capacity, -20..120C, explicit+inherited tints)\n";
   return 0;
-}
-
-int run_self_test(int& argc, char** argv) noexcept {
-  try {
-    return run_self_test_impl(argc, argv);
-  } catch (const std::exception& err) {
-    std::cerr << "FAIL: unexpected exception: " << err.what() << "\n";
-    return 1;
-  } catch (...) {
-    std::cerr << "FAIL: unexpected unknown exception\n";
-    return 1;
-  }
 }
 
 int run_gui(int& argc, char** argv) {
@@ -306,10 +284,5 @@ int run_gui(int& argc, char** argv) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  for (int i = 1; i < argc; ++i) {
-    if (std::strcmp(argv[i], "--self-test") == 0) {
-      return run_self_test(argc, argv);
-    }
-  }
-  return run_gui(argc, argv);
+  return test::run_showcase_entry(argc, argv, run_self_test_impl, run_gui);
 }

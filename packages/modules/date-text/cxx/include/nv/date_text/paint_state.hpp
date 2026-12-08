@@ -279,9 +279,15 @@ struct DateTextEntry {
   }
 };
 
+inline constexpr float kMinFontSizePx = 1.0f;
+inline constexpr float kMaxFontSizePx = 4096.0f;
+
 [[nodiscard]] inline float resolve_font_size(const DateTextEntry& entry, float h) noexcept {
-  if (std::isfinite(entry.font_size) && entry.font_size > 0.0f) return entry.font_size;
-  return std::clamp(h * 0.65f, 10.0f, 28.0f);
+  if (std::isfinite(entry.font_size) && entry.font_size > 0.0f) {
+    return std::clamp(entry.font_size, kMinFontSizePx, kMaxFontSizePx);
+  }
+  const float fallback = std::isfinite(h) ? h * 0.65f : 16.0f;
+  return std::clamp(fallback, 10.0f, 28.0f);
 }
 
 class DateTextPaintState {

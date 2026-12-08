@@ -1,83 +1,46 @@
 // Standalone GTK4 showcase for `nativeview-date-text` (`nv::date_text_gtk`).
 #include <algorithm>
-#include <cmath>
+#include <array>
 #include <cstdint>
 #include <cstring>
-#include <exception>
 #include <iostream>
 #include <limits>
-#include <memory>
 #include <string>
 #include <vector>
 
 #include <cairo.h>
+#include <gio/gio.h>
+#include <glib-object.h>
 #include <gtk/gtk.h>
 #include <pango/pangocairo.h>
 
 #include <nv/date_text/gtk/paint_component.hpp>
+#include <nv/gtk/component.hpp>
+#include <nv/host/component_registry.hpp>
+#include <nv/host/scene_reader.hpp>
+#include <nv/host/testing/showcase_cairo.hpp>
+#include <nv/host/testing/showcase_pixels.hpp>
 #include "../scenes.hpp"
 
 namespace {
 
 namespace sc = nv::date_text::showcase;
-
-using CairoSurfacePtr = std::unique_ptr<cairo_surface_t, decltype(&cairo_surface_destroy)>;
-using CairoContextPtr = std::unique_ptr<cairo_t, decltype(&cairo_destroy)>;
-
-std::vector<uint8_t> extract_surface_rgba(cairo_surface_t* surface, int width, int height) {
-  if (surface == nullptr || width <= 0 || height <= 0) return {};
-  if (cairo_surface_get_type(surface) != CAIRO_SURFACE_TYPE_IMAGE ||
-      cairo_image_surface_get_format(surface) != CAIRO_FORMAT_ARGB32) {
-    return {};
-  }
-  const unsigned char* data = cairo_image_surface_get_data(surface);
-  const int surf_w = cairo_image_surface_get_width(surface);
-  const int surf_h = cairo_image_surface_get_height(surface);
-  const int stride = cairo_image_surface_get_stride(surface);
-  if (data == nullptr || surf_w < width || surf_h < height || stride < 0 ||
-      static_cast<size_t>(stride) < static_cast<size_t>(width) * 4u) {
-    return {};
-  }
-  std::vector<uint8_t> out(static_cast<size_t>(width) * static_cast<size_t>(height) * 4u);
-  for (int y = 0; y < height; ++y) {
-    const unsigned char* row_bytes = data + static_cast<size_t>(y) * static_cast<size_t>(stride);
-    for (int x = 0; x < width; ++x) {
-      uint32_t argb = 0u;
-      std::memcpy(&argb, row_bytes + static_cast<size_t>(x) * 4u, sizeof(argb));
-      const uint8_t a = static_cast<uint8_t>((argb >> 24u) & 0xFFu);
-      uint8_t r = static_cast<uint8_t>((argb >> 16u) & 0xFFu);
-      uint8_t g = static_cast<uint8_t>((argb >> 8u) & 0xFFu);
-      uint8_t b = static_cast<uint8_t>(argb & 0xFFu);
-      if (a > 0u && a < 255u) {
-        r = static_cast<uint8_t>(std::min<uint32_t>(255u, (static_cast<uint32_t>(r) * 255u + a / 2u) / a));
-        g = static_cast<uint8_t>(std::min<uint32_t>(255u, (static_cast<uint32_t>(g) * 255u + a / 2u) / a));
-        b = static_cast<uint8_t>(std::min<uint32_t>(255u, (static_cast<uint32_t>(b) * 255u + a / 2u) / a));
-      }
-      const size_t dst = (static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)) * 4u;
-      out[dst + 0u] = r;
-      out[dst + 1u] = g;
-      out[dst + 2u] = b;
-      out[dst + 3u] = a;
-    }
-  }
-  return out;
-}
+namespace test = nv::host::testing;
 
 std::vector<uint8_t> rasterize_cairo_date_text(const nv::date_text::DateTextEntry& entry, int64_t now_epoch_s,
                                                int width, int height) {
   if (width <= 0 || height <= 0) return {};
-  CairoSurfacePtr surface(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height), &cairo_surface_destroy);
+  test::CairoSurfacePtr surface(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height), &cairo_surface_destroy);
   if (!surface || cairo_surface_status(surface.get()) != CAIRO_STATUS_SUCCESS) return {};
-  CairoContextPtr cr(cairo_create(surface.get()), &cairo_destroy);
+  test::CairoContextPtr cr(cairo_create(surface.get()), &cairo_destroy);
   cairo_set_source_rgb(cr.get(), sc::kPanelBgRgb[0] / 255.0, sc::kPanelBgRgb[1] / 255.0, sc::kPanelBgRgb[2] / 255.0);
   cairo_paint(cr.get());
 
   const bool drawn = nv::date_text_gtk::render_date_text_to_cairo(
       cr.get(), static_cast<double>(width), static_cast<double>(height), entry, now_epoch_s);
   cr.reset();
-  cairo_surface_flush(surface.get());
   if (!drawn) return {};
-  return extract_surface_rgba(surface.get(), width, height);
+  return test::extract_cairo_surface_rgba(surface.get(), width, height);
 }
 
 void draw_left_caption(cairo_t* cr, double x, double y, const std::string& text, double px, PangoWeight weight,
@@ -224,36 +187,29 @@ void on_draw(GtkDrawingArea*, cairo_t* cr, int width, int height, gpointer user_
   }
 }
 
-std::vector<uint8_t> render_probe_on_draw(GtkDrawingArea* area, GuiState& probe, int width, int height) {
-  CairoSurfacePtr surface(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height), &cairo_surface_destroy);
-  if (!surface || cairo_surface_status(surface.get()) != CAIRO_STATUS_SUCCESS) return {};
-  CairoContextPtr cr(cairo_create(surface.get()), &cairo_destroy);
-  cairo_set_operator(cr.get(), CAIRO_OPERATOR_CLEAR);
-  cairo_paint(cr.get());
-  cairo_set_operator(cr.get(), CAIRO_OPERATOR_OVER);
-  on_draw(area, cr.get(), width, height, &probe);
-  cr.reset();
-  cairo_surface_flush(surface.get());
-  return extract_surface_rgba(surface.get(), width, height);
-}
-
-int run_self_test_impl() {
+int run_self_test_impl(int&, char**) {
   constexpr int kCanvasW = static_cast<int>(sc::kCanvasWidth);
   constexpr int kCanvasH = static_cast<int>(sc::kCanvasHeight);
+  auto render_probe = [](GtkDrawingArea* area, GuiState& probe, int width, int height) {
+    return test::render_cairo_offscreen(width, height,
+                                        [&](cairo_t* cr) { on_draw(area, cr, width, height, &probe); });
+  };
 
-  // 1-5. Shared formatting + pixel assertions across all 6 modes, 5 presets, 3 UTC epochs (incl. pre-1970), nudges.
+  // 1-6. Shared formatting + pixel assertions across all 6 modes, 5 presets, 3 UTC epochs, nudges, extreme font sizes.
   if (!sc::run_shared_pixel_self_test(rasterize_cairo_date_text)) return 1;
 
-  // 6. Cairo render_date_text_to_cairo and GtkDateTextPaintComponent NaN/Inf/FLT_MAX bounds guards.
+  // 7. Cairo render_date_text_to_cairo bounds/error-context guards and non-vacuous GtkDateTextPaintComponent::paint.
   {
     const nv::date_text::DateTextEntry entry =
         sc::build_entry(sc::DateTextParams{}, nv::date_text::DateTextMode::Timer, true);
-    CairoSurfacePtr surface(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 32, 32), &cairo_surface_destroy);
-    CairoContextPtr cr(cairo_create(surface.get()), &cairo_destroy);
+    test::CairoSurfacePtr surface(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 180, 48), &cairo_surface_destroy);
+    test::CairoContextPtr cr(cairo_create(surface.get()), &cairo_destroy);
+    test::CairoContextPtr err_cr(cairo_create(nullptr), &cairo_destroy);
     const double nan_d = std::numeric_limits<double>::quiet_NaN();
     const double inf_d = std::numeric_limits<double>::infinity();
     const double huge_d = static_cast<double>(std::numeric_limits<float>::max()) * 2.0;
     if (nv::date_text_gtk::render_date_text_to_cairo(nullptr, 32.0, 32.0, entry, sc::kReferenceEpochS) ||
+        nv::date_text_gtk::render_date_text_to_cairo(err_cr.get(), 32.0, 32.0, entry, sc::kReferenceEpochS) ||
         nv::date_text_gtk::render_date_text_to_cairo(cr.get(), nan_d, 32.0, entry, sc::kReferenceEpochS) ||
         nv::date_text_gtk::render_date_text_to_cairo(cr.get(), 32.0, nan_d, entry, sc::kReferenceEpochS) ||
         nv::date_text_gtk::render_date_text_to_cairo(cr.get(), inf_d, 32.0, entry, sc::kReferenceEpochS) ||
@@ -265,33 +221,112 @@ int run_self_test_impl() {
       std::cerr << "FAIL: render_date_text_to_cairo accepted invalid input\n";
       return 1;
     }
+
+    // Populate node_id = 1u in GtkDateTextPaintComponent via prepare_batch on a real in-memory NvSceneView
+    // so that both valid painting and non-finite/degenerate rect rejection are exercised non-vacuously.
+    std::array<NvNodeRow, 2u> node_rows{};
+    node_rows[0].flags = static_cast<uint8_t>(NV_NODE_ROW_FLAG_LIVE);
+    node_rows[1].flags = static_cast<uint8_t>(NV_NODE_ROW_FLAG_LIVE);
+    const std::array<NvLayoutRect, 2u> rects = {{{0.0f, 0.0f, 180.0f, 48.0f}, {0.0f, 0.0f, 180.0f, 48.0f}}};
+    nv::host::SceneFactsTable facts{
+        .top_layer_states = {NV_TOP_LAYER_STATE_NONE, NV_TOP_LAYER_STATE_NONE},
+        .box_kinds = {NV_BOX_KIND_BOX, NV_BOX_KIND_BOX},
+    };
+    const char fallback_text[] = "--";
+    const uint64_t target_bits = static_cast<uint64_t>(sc::kEpochLeapDay2024);
+    const std::array<uint32_t, NV_TABLE_DATE_TEXT_WORDS> row_words = {
+        0u,
+        0u,
+        static_cast<uint32_t>(target_bits & 0xFFFFFFFFu),
+        static_cast<uint32_t>(target_bits >> 32u),
+        NV_DATE_TEXT_MODE_DATE,
+        0u,
+        2u,
+    };
+    const std::array<uint32_t, 1u> owners = {1u};
+    const std::array<uint32_t, 1u> row_dir = {0u};
+    std::vector<uint32_t> row_pages(NV_ROW_INDEX_PAGE_LEN, 0u);
+    row_pages[1u] = 1u;  // node index 1 -> row 0 (stored as row + 1)
+    const nv::host::Key64 dt_key{NV_TABLE_DATE_TEXT_KEY};
+    const NvTableView dt_table_view{
+        dt_key.lo(), dt_key.hi(), 0u, NV_TABLE_DATE_TEXT_WORDS, 1u, 1u, 0u, 1u, 1u, 0u, row_words.data(),
+        owners.data(), owners.data(), nullptr, row_dir.data(), row_pages.data(),
+    };
+    NvSceneView scene_view{};
+    scene_view.schema_hash = NV_RUNTIME_SCHEMA_HASH;
+    scene_view.frame_id = 1u;
+    scene_view.node_capacity = static_cast<uint32_t>(node_rows.size());
+    scene_view.rows = node_rows.data();
+    scene_view.rects = rects.data();
+    facts.bind(scene_view);
+    scene_view.text_slab = reinterpret_cast<const uint8_t*>(fallback_text);
+    scene_view.text_slab_len = 2u;
+    scene_view.tables = &dt_table_view;
+    scene_view.table_count = 1u;
+
+    const auto reader = nv::host::SceneReader::open(&scene_view);
+    if (!reader) {
+      std::cerr << "FAIL: could not open in-memory NvSceneView for GtkDateTextPaintComponent test\n";
+      return 1;
+    }
+    const auto table = reader->find_table(dt_key);
+    if (!table) {
+      std::cerr << "FAIL: nv.date_text table missing from in-memory SceneReader\n";
+      return 1;
+    }
     auto component = nv::date_text_gtk::make_date_text_paint_component();
+    nv::host::ResourceUsers users{};
+    nv::host::ResourceBinder binder(users, 0u);
+    component->prepare_batch(*reader, nv::host::SceneTables{}, *table, owners, {}, {}, binder,
+                             nv::host::ResourceLookup{}, nv::host::PaintInvalidator{}, true);
+
+    cairo_set_source_rgb(cr.get(), 1.0, 1.0, 1.0);
+    cairo_paint(cr.get());
     nv::gtk::GtkPaintContext ctx{};
     ctx.cr = cr.get();
+    if (!component->paint(ctx, 1u, NvLayoutRect{4.0f, 4.0f, 160.0f, 36.0f}) ||
+        cairo_status(cr.get()) != CAIRO_STATUS_SUCCESS) {
+      std::cerr << "FAIL: populated GtkDateTextPaintComponent::paint failed on valid rect\n";
+      return 1;
+    }
+    const auto painted_px = test::extract_cairo_surface_rgba(surface.get(), 180, 48);
+    if (!sc::has_non_uniform_pixels(painted_px)) {
+      std::cerr << "FAIL: populated GtkDateTextPaintComponent::paint produced blank surface\n";
+      return 1;
+    }
     const float nan_f = std::numeric_limits<float>::quiet_NaN();
     const float inf_f = std::numeric_limits<float>::infinity();
     if (component->paint(ctx, 1u, NvLayoutRect{nan_f, 0.0f, 32.0f, 32.0f}) ||
         component->paint(ctx, 1u, NvLayoutRect{0.0f, inf_f, 32.0f, 32.0f}) ||
+        component->paint(ctx, 1u, NvLayoutRect{0.0f, -inf_f, 32.0f, 32.0f}) ||
+        component->paint(ctx, 1u, NvLayoutRect{0.0f, 0.0f, 0.0f, 32.0f}) ||
+        component->paint(ctx, 1u, NvLayoutRect{0.0f, 0.0f, 32.0f, -4.0f}) ||
         cairo_status(cr.get()) != CAIRO_STATUS_SUCCESS) {
-      std::cerr << "FAIL: GtkDateTextPaintComponent::paint poisoned cairo context or accepted non-finite offset\n";
+      std::cerr << "FAIL: GtkDateTextPaintComponent::paint poisoned cairo context or accepted invalid rect\n";
+      return 1;
+    }
+    nv::gtk::GtkPaintContext err_ctx{};
+    err_ctx.cr = err_cr.get();
+    if (component->paint(err_ctx, 1u, NvLayoutRect{0.0f, 0.0f, 32.0f, 32.0f})) {
+      std::cerr << "FAIL: GtkDateTextPaintComponent::paint accepted errored cairo context\n";
       return 1;
     }
   }
 
-  // 7. Live on_draw offscreen surface verification + post-teardown no-op check.
+  // 8. Live on_draw offscreen surface verification + post-teardown no-op check.
   {
     GuiState probe{};
     probe.active = true;
-    const auto frame_a = render_probe_on_draw(nullptr, probe, kCanvasW, kCanvasH);
+    const auto frame_a = render_probe(nullptr, probe, kCanvasW, kCanvasH);
     probe.params.mode = nv::date_text::DateTextMode::Date;
     probe.params.preset = sc::TimestampPreset::RecentPast;
     probe.params.epoch = sc::EpochPreset::Pre1970;
     probe.params.nudge_s = sc::kNudgeStepS;
-    const auto frame_b = render_probe_on_draw(nullptr, probe, kCanvasW, kCanvasH);
+    const auto frame_b = render_probe(nullptr, probe, kCanvasW, kCanvasH);
     if (!sc::verify_distinct("on_draw state update", frame_a, frame_b)) return 1;
 
     probe.teardown();
-    const auto after_teardown = render_probe_on_draw(nullptr, probe, kCanvasW, kCanvasH);
+    const auto after_teardown = render_probe(nullptr, probe, kCanvasW, kCanvasH);
     if (after_teardown.empty() || !std::all_of(after_teardown.begin(), after_teardown.end(), [](uint8_t b) {
           return b == 0u;
         })) {
@@ -310,7 +345,7 @@ int run_self_test_impl() {
     g_object_ref_sink(area);
     probe.active = true;
     probe.drawing_area = area;
-    const auto active_draw = render_probe_on_draw(GTK_DRAWING_AREA(area), probe, kCanvasW, kCanvasH);
+    const auto active_draw = render_probe(GTK_DRAWING_AREA(area), probe, kCanvasW, kCanvasH);
     if (active_draw.empty() || !sc::has_non_uniform_pixels(active_draw)) {
       std::cerr << "FAIL: gtk_init_check on_draw produced blank output while active\n";
       probe.teardown();
@@ -318,7 +353,7 @@ int run_self_test_impl() {
       return 1;
     }
     probe.teardown();
-    const auto after_teardown = render_probe_on_draw(GTK_DRAWING_AREA(area), probe, kCanvasW, kCanvasH);
+    const auto after_teardown = render_probe(GTK_DRAWING_AREA(area), probe, kCanvasW, kCanvasH);
     g_object_unref(area);
     if (after_teardown.empty() || !std::all_of(after_teardown.begin(), after_teardown.end(), [](uint8_t b) {
           return b == 0u;
@@ -332,18 +367,6 @@ int run_self_test_impl() {
   std::cout << "PASS: date_text_gtk_self_test (6 modes, 5 presets, 3 UTC epochs incl. pre-1970, nudges, bounds, widget="
             << (widget_checked ? "checked" : "headless") << ")\n";
   return 0;
-}
-
-int run_self_test() noexcept {
-  try {
-    return run_self_test_impl();
-  } catch (const std::exception& err) {
-    std::cerr << "FAIL: unexpected exception: " << err.what() << "\n";
-    return 1;
-  } catch (...) {
-    std::cerr << "FAIL: unexpected unknown exception\n";
-    return 1;
-  }
 }
 
 void on_mode_toggled(GtkToggleButton* btn, gpointer user_data) {
@@ -392,15 +415,7 @@ void on_nudge_reset_clicked(GtkButton*, gpointer user_data) {
   st->queue_redraw();
 }
 
-void on_drawing_area_destroy(GtkWidget* area, gpointer user_data) {
-  auto* st = static_cast<GuiState*>(user_data);
-  if (st != nullptr && st->drawing_area == area) {
-    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(area), nullptr, nullptr, nullptr);
-    st->drawing_area = nullptr;
-  }
-}
-
-void on_container_destroy(GtkWidget*, gpointer user_data) {
+void on_widget_destroy(GtkWidget*, gpointer user_data) {
   auto* st = static_cast<GuiState*>(user_data);
   if (st != nullptr) st->teardown();
 }
@@ -428,6 +443,7 @@ void on_activate(GtkApplication* app, gpointer user_data) {
   GtkWidget* desc = gtk_label_new(sc::mode_description(st->params.mode));
   gtk_label_set_xalign(GTK_LABEL(desc), 0.0f);
   st->desc_label = desc;
+  g_signal_connect(desc, "destroy", G_CALLBACK(on_widget_destroy), st);
   gtk_box_append(GTK_BOX(root), desc);
 
   // Row 1: All 6 DateTextMode toggle buttons.
@@ -500,21 +516,23 @@ void on_activate(GtkApplication* app, gpointer user_data) {
   gtk_widget_set_hexpand(area, TRUE);
   gtk_widget_set_vexpand(area, TRUE);
   gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(area), on_draw, st, nullptr);
-  g_signal_connect(area, "destroy", G_CALLBACK(on_drawing_area_destroy), st);
+  g_signal_connect(area, "destroy", G_CALLBACK(on_widget_destroy), st);
   st->drawing_area = area;
   gtk_box_append(GTK_BOX(root), area);
 
   GtkWidget* status = gtk_label_new("");
   gtk_label_set_xalign(GTK_LABEL(status), 0.0f);
+  g_signal_connect(status, "destroy", G_CALLBACK(on_widget_destroy), st);
   st->status_label = status;
   gtk_box_append(GTK_BOX(root), status);
 
   st->active = true;
   st->sync_labels();
 
-  // Connect destroy on window, root, and drawing_area so sibling pointers never dangle during GtkWindow::dispose.
-  g_signal_connect(window, "destroy", G_CALLBACK(on_container_destroy), st);
-  g_signal_connect(root, "destroy", G_CALLBACK(on_container_destroy), st);
+  // Connect destroy on desc (first child disposed by GtkBox::dispose), area, status, root, and window so
+  // sibling label pointers never dangle while grouped toggle buttons are torn down.
+  g_signal_connect(window, "destroy", G_CALLBACK(on_widget_destroy), st);
+  g_signal_connect(root, "destroy", G_CALLBACK(on_widget_destroy), st);
   gtk_window_set_child(GTK_WINDOW(window), root);
   gtk_window_present(GTK_WINDOW(window));
 }
@@ -538,10 +556,5 @@ int run_gui(int argc, char** argv) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  for (int i = 1; i < argc; ++i) {
-    if (std::strcmp(argv[i], "--self-test") == 0) {
-      return run_self_test();
-    }
-  }
-  return run_gui(argc, argv);
+  return test::run_showcase_entry(argc, argv, run_self_test_impl, run_gui);
 }

@@ -15,11 +15,13 @@ Standalone interactive showcase colocated inside `packages/modules/date-text/exa
   - Switch between `+2m 30s` (future countdown), `+2h 15m` (multi-hour offset), `-45m` (past timestamp clamping `BoundedCountdown` to `0:00`), `Stopwatch` (`start_epoch_s` set with `target_epoch_s = 0`), and `Fallback` (unset anchors rendering verbatim escaped fallback text and omitting `<time datetime>`).
   - Switch reference epochs (`2024-02-29 UTC`, `2030-06-21 UTC`, `1969-12-31 UTC`) and nudge the target by `-60s` / `+60s`.
   - Live comparison strip mounting all 6 `DateTextMode` nodes side by side alongside the primary display and ISO-8601 UTC metadata badges.
-- **Desktop Skia, Web `<time>`, macOS SwiftUI, and Flutter targets**:
+- **Desktop Skia, Web `<time>`, macOS SwiftUI, Flutter, Qt 6 Widgets, and GTK4 targets**:
   - Desktop Skia binary (`date-text-showcase`): opens an interactive desktop window with `DateTextSkiaSystem` + `DateTextTickHook` at `TickPriority::TIMER`, or runs deterministic CPU-Skia verification via `--headless-smoke` (with optional `--screenshot <path>`).
   - Web WASM (`--features web`): mounts `WebBackend` + `DateTextWebSystem` + `DateTextTickHook` into [`web/index.html`](./web/index.html) via `start_date_text_showcase("app")` and exposes `start_date_text_showcase_pinned` for deterministic browser tests.
   - macOS SwiftUI (`macos/`): standalone SwiftPM package rendering live `nv.date_text` nodes via `NvDateTextPaintComponent` (`NativeViewDateTextSwiftUI`) inside `NvSceneCanvasView` and `NvDateTextView` (`NativeViewDateTextApple`).
   - Flutter (`flutter/`): standalone web-safe Flutter package rendering live `nv.date_text` nodes via `NvDateTextTablePainter` (`nativeview_date_text_flutter`) inside `NvScenePainter`.
+  - Qt 6 Widgets (`qt/`): standalone CMake C++20 app rendering the primary `DateText` stage and 6-mode comparison strip via `nv::date_text_qt::paint_date_text` (`QPainter`) and shared [`scenes.hpp`](./scenes.hpp).
+  - GTK4 (`gtk/`): standalone CMake C++20 app rendering the primary `DateText` stage and 6-mode comparison strip via `nv::date_text_gtk::render_date_text_to_cairo` (Cairo + Pango) and shared [`scenes.hpp`](./scenes.hpp).
 
 ## Build, Run & Verify
 
@@ -75,4 +77,34 @@ Standalone web-safe Flutter package (`packages/modules/date-text/example/flutter
 
 # Generate a platform runner (macOS shown; substitute web/ios/android/linux/windows as needed) and launch
 (cd packages/modules/date-text/example/flutter && flutter create --platforms=macos . && flutter run -d macos)
+```
+
+## Qt 6 Widgets Showcase (`qt/`)
+
+Standalone CMake C++20 showcase (`packages/modules/date-text/example/qt/`) painting the primary `DateText` stage and 6-mode comparison strip via `nv::date_text_qt::paint_date_text` inside a custom `QWidget::paintEvent`. Supports all 6 `DateTextMode` variants, 5 timestamp presets (including unset fallback text and elapsed stopwatch), 3 UTC reference epochs (`2024-02-29`, `2030-06-21`, `1969-12-31`), and `-60s` / `+60s` / `Reset` target nudges.
+
+Run `cargo xtask codegen abi` once in a fresh checkout before configuring CMake so the gitignored `*.generated.*` headers exist.
+
+```bash
+# Configure, build (-Wall -Wextra -Werror), and run offscreen self-test
+cmake -S packages/modules/date-text/example/qt -B /tmp/nv-date-text-showcase-qt -G Ninja
+cmake --build /tmp/nv-date-text-showcase-qt
+ctest --test-dir /tmp/nv-date-text-showcase-qt --output-on-failure
+
+# Launch interactive Qt 6 Widgets window
+/tmp/nv-date-text-showcase-qt/date_text_qt_showcase
+```
+
+## GTK4 Showcase (`gtk/`)
+
+Standalone CMake C++20 showcase (`packages/modules/date-text/example/gtk/`) painting the primary `DateText` stage and 6-mode comparison strip via `nv::date_text_gtk::render_date_text_to_cairo` inside a `GtkDrawingArea`. Supports all 6 `DateTextMode` variants, 5 timestamp presets, 3 UTC reference epochs (including pre-1970 negative Unix epochs), and `-60s` / `+60s` / `Reset` target nudges.
+
+```bash
+# Configure, build (-Wall -Wextra -Werror), and run Cairo offscreen self-test
+cmake -S packages/modules/date-text/example/gtk -B /tmp/nv-date-text-showcase-gtk -G Ninja
+cmake --build /tmp/nv-date-text-showcase-gtk
+ctest --test-dir /tmp/nv-date-text-showcase-gtk --output-on-failure
+
+# Launch interactive GTK4 window
+/tmp/nv-date-text-showcase-gtk/date_text_gtk_showcase
 ```

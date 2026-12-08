@@ -21,6 +21,7 @@ add_executable(charts_qt_showcase main.cpp)
 target_compile_definitions(charts_qt_showcase PRIVATE QT_NO_KEYWORDS)
 target_link_libraries(charts_qt_showcase PRIVATE
   nv::charts_qt
+  nv::host_test_support
   Qt6::Widgets
 )
 nv_set_desktop_warnings(charts_qt_showcase QT_MSVC)

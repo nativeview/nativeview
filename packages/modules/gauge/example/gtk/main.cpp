@@ -14,68 +14,28 @@
 #include <pango/pangocairo.h>
 
 #include <nv/gauge/gtk/paint_component.hpp>
+#include <nv/host/testing/showcase_cairo.hpp>
+#include <nv/host/testing/showcase_pixels.hpp>
 #include "../scenes.hpp"
 
 namespace {
 
 namespace sc = nv::gauge::showcase;
-
-using CairoSurfacePtr = std::unique_ptr<cairo_surface_t, decltype(&cairo_surface_destroy)>;
-using CairoContextPtr = std::unique_ptr<cairo_t, decltype(&cairo_destroy)>;
-
-std::vector<uint8_t> extract_surface_rgba(cairo_surface_t* surface, int width, int height) {
-  if (surface == nullptr || width <= 0 || height <= 0) return {};
-  if (cairo_surface_get_type(surface) != CAIRO_SURFACE_TYPE_IMAGE ||
-      cairo_image_surface_get_format(surface) != CAIRO_FORMAT_ARGB32) {
-    return {};
-  }
-  const unsigned char* data = cairo_image_surface_get_data(surface);
-  const int surf_w = cairo_image_surface_get_width(surface);
-  const int surf_h = cairo_image_surface_get_height(surface);
-  const int stride = cairo_image_surface_get_stride(surface);
-  if (data == nullptr || surf_w < width || surf_h < height || stride < 0 ||
-      static_cast<size_t>(stride) < static_cast<size_t>(width) * 4u) {
-    return {};
-  }
-  std::vector<uint8_t> out(static_cast<size_t>(width) * static_cast<size_t>(height) * 4u);
-  for (int y = 0; y < height; ++y) {
-    const unsigned char* row_bytes = data + static_cast<size_t>(y) * static_cast<size_t>(stride);
-    for (int x = 0; x < width; ++x) {
-      uint32_t argb = 0u;
-      std::memcpy(&argb, row_bytes + static_cast<size_t>(x) * 4u, sizeof(argb));
-      const uint8_t a = static_cast<uint8_t>((argb >> 24u) & 0xFFu);
-      uint8_t r = static_cast<uint8_t>((argb >> 16u) & 0xFFu);
-      uint8_t g = static_cast<uint8_t>((argb >> 8u) & 0xFFu);
-      uint8_t b = static_cast<uint8_t>(argb & 0xFFu);
-      if (a > 0u && a < 255u) {
-        r = static_cast<uint8_t>(std::min<uint32_t>(255u, (static_cast<uint32_t>(r) * 255u + a / 2u) / a));
-        g = static_cast<uint8_t>(std::min<uint32_t>(255u, (static_cast<uint32_t>(g) * 255u + a / 2u) / a));
-        b = static_cast<uint8_t>(std::min<uint32_t>(255u, (static_cast<uint32_t>(b) * 255u + a / 2u) / a));
-      }
-      const size_t dst = (static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)) * 4u;
-      out[dst + 0u] = r;
-      out[dst + 1u] = g;
-      out[dst + 2u] = b;
-      out[dst + 3u] = a;
-    }
-  }
-  return out;
-}
+namespace test = nv::host::testing;
 
 std::vector<uint8_t> rasterize_cairo_gauge(const nv::gauge::GaugeEntry& entry, int width, int height) {
   if (width <= 0 || height <= 0) return {};
-  CairoSurfacePtr surface(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height), &cairo_surface_destroy);
+  test::CairoSurfacePtr surface(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height), &cairo_surface_destroy);
   if (!surface || cairo_surface_status(surface.get()) != CAIRO_STATUS_SUCCESS) return {};
-  CairoContextPtr cr(cairo_create(surface.get()), &cairo_destroy);
+  test::CairoContextPtr cr(cairo_create(surface.get()), &cairo_destroy);
   cairo_set_source_rgb(cr.get(), sc::kPanelBgRgb[0] / 255.0, sc::kPanelBgRgb[1] / 255.0, sc::kPanelBgRgb[2] / 255.0);
   cairo_paint(cr.get());
 
   const bool drawn = nv::gauge_gtk::render_gauge_to_cairo(
       cr.get(), static_cast<double>(width), static_cast<double>(height), entry);
   cr.reset();
-  cairo_surface_flush(surface.get());
   if (!drawn) return {};
-  return extract_surface_rgba(surface.get(), width, height);
+  return test::extract_cairo_surface_rgba(surface.get(), width, height);
 }
 
 void draw_centered_caption(cairo_t* cr, double cx, double y, const std::string& text, double px, PangoWeight weight,
@@ -196,22 +156,13 @@ void on_draw(GtkDrawingArea*, cairo_t* cr, int width, int height, gpointer user_
                         148.0 / 255.0, 163.0 / 255.0, 184.0 / 255.0);
 }
 
-std::vector<uint8_t> render_probe_on_draw(GtkDrawingArea* area, GuiState& probe, int width, int height) {
-  CairoSurfacePtr surface(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height), &cairo_surface_destroy);
-  if (!surface || cairo_surface_status(surface.get()) != CAIRO_STATUS_SUCCESS) return {};
-  CairoContextPtr cr(cairo_create(surface.get()), &cairo_destroy);
-  cairo_set_operator(cr.get(), CAIRO_OPERATOR_CLEAR);
-  cairo_paint(cr.get());
-  cairo_set_operator(cr.get(), CAIRO_OPERATOR_OVER);
-  on_draw(area, cr.get(), width, height, &probe);
-  cr.reset();
-  cairo_surface_flush(surface.get());
-  return extract_surface_rgba(surface.get(), width, height);
-}
-
-int run_self_test_impl() {
+int run_self_test_impl(int&, char**) {
   constexpr int kStageW = static_cast<int>(sc::kStageWidth);
   constexpr int kStageH = static_cast<int>(sc::kStageHeight);
+  auto render_probe = [](GtkDrawingArea* area, GuiState& probe, int width, int height) {
+    return test::render_cairo_offscreen(width, height,
+                                        [&](cairo_t* cr) { on_draw(area, cr, width, height, &probe); });
+  };
 
   // 1-5. Shared normalization, 0/50/100% fill+track, tints, thermal range, and NaN/inverted-bounds entry tests.
   if (!sc::run_shared_pixel_self_test(rasterize_cairo_gauge)) return 1;
@@ -219,8 +170,8 @@ int run_self_test_impl() {
   // 5b. Cairo render_gauge_to_cairo finite coordinate, degenerate dimension, and float-range guards.
   {
     const nv::gauge::GaugeEntry entry = sc::build_entry(sc::GaugeParams{}, true);
-    CairoSurfacePtr surface(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 32, 32), &cairo_surface_destroy);
-    CairoContextPtr cr(cairo_create(surface.get()), &cairo_destroy);
+    test::CairoSurfacePtr surface(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 32, 32), &cairo_surface_destroy);
+    test::CairoContextPtr cr(cairo_create(surface.get()), &cairo_destroy);
     const double nan_d = std::numeric_limits<double>::quiet_NaN();
     const double inf_d = std::numeric_limits<double>::infinity();
     const double huge_d = static_cast<double>(std::numeric_limits<float>::max()) * 2.0;
@@ -240,19 +191,19 @@ int run_self_test_impl() {
   {
     GuiState probe{};
     probe.active = true;
-    const auto frame_a = render_probe_on_draw(nullptr, probe, kStageW, kStageH);
+    const auto frame_a = render_probe(nullptr, probe, kStageW, kStageH);
     probe.params.step = sc::GaugeStep::P100;
     probe.params.range = sc::GaugeRange::Thermal;
     probe.params.tint = sc::GaugeTint::Inherited;
     probe.params.capacity_style = true;
-    const auto frame_b = render_probe_on_draw(nullptr, probe, kStageW, kStageH);
+    const auto frame_b = render_probe(nullptr, probe, kStageW, kStageH);
     if (!sc::has_non_uniform_pixels(frame_a) || !sc::has_non_uniform_pixels(frame_b) ||
         sc::count_differing_pixels(frame_a, frame_b) == 0u) {
       std::cerr << "FAIL: on_draw did not produce distinct non-blank frames\n";
       return 1;
     }
     probe.teardown();
-    const auto after_teardown = render_probe_on_draw(nullptr, probe, kStageW, kStageH);
+    const auto after_teardown = render_probe(nullptr, probe, kStageW, kStageH);
     if (after_teardown.empty() || !std::all_of(after_teardown.begin(), after_teardown.end(), [](uint8_t b) {
           return b == 0u;
         })) {
@@ -271,7 +222,7 @@ int run_self_test_impl() {
     g_object_ref_sink(area);
     probe.active = true;
     probe.drawing_area = area;
-    const auto active_draw = render_probe_on_draw(GTK_DRAWING_AREA(area), probe, kStageW, kStageH);
+    const auto active_draw = render_probe(GTK_DRAWING_AREA(area), probe, kStageW, kStageH);
     if (!sc::has_non_uniform_pixels(active_draw)) {
       std::cerr << "FAIL: gtk_init_check on_draw produced blank output while active\n";
       probe.teardown();
@@ -279,7 +230,7 @@ int run_self_test_impl() {
       return 1;
     }
     probe.teardown();
-    const auto after_teardown = render_probe_on_draw(GTK_DRAWING_AREA(area), probe, kStageW, kStageH);
+    const auto after_teardown = render_probe(GTK_DRAWING_AREA(area), probe, kStageW, kStageH);
     g_object_unref(area);
     if (after_teardown.empty() || !std::all_of(after_teardown.begin(), after_teardown.end(), [](uint8_t b) {
           return b == 0u;
@@ -293,18 +244,6 @@ int run_self_test_impl() {
   std::cout << "PASS: gauge_gtk_self_test (0/50/100% fill+track, capacity, -20..120C, explicit+inherited tints, widget="
             << (widget_checked ? "checked" : "headless") << ")\n";
   return 0;
-}
-
-int run_self_test() noexcept {
-  try {
-    return run_self_test_impl();
-  } catch (const std::exception& err) {
-    std::cerr << "FAIL: unexpected exception: " << err.what() << "\n";
-    return 1;
-  } catch (...) {
-    std::cerr << "FAIL: unexpected unknown exception\n";
-    return 1;
-  }
 }
 
 void on_step_toggled(GtkToggleButton* btn, gpointer user_data) {
@@ -456,10 +395,5 @@ int run_gui(int argc, char** argv) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  for (int i = 1; i < argc; ++i) {
-    if (std::strcmp(argv[i], "--self-test") == 0) {
-      return run_self_test();
-    }
-  }
-  return run_gui(argc, argv);
+  return test::run_showcase_entry(argc, argv, run_self_test_impl, run_gui);
 }
