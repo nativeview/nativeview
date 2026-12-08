@@ -34,6 +34,8 @@ async function runBrowser(url) {
     cdp = await connectFirstPage(chrome);
     await cdp.send("Page.enable");
     await cdp.send("Runtime.enable");
+    await cdp.send("Page.bringToFront");
+    await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
     cdp.on("Runtime.exceptionThrown", (params) => {
       const text = params?.exceptionDetails?.text || "uncaught exception";
       const desc = params?.exceptionDetails?.exception?.description || "";

@@ -1,4 +1,4 @@
-//! Standalone pure-spec Desktop Skia showcase for `nativeview-tv`.
+//! Standalone pure-spec Desktop Skia and Web/WASM showcase for `nativeview-tv`.
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 pub mod app;

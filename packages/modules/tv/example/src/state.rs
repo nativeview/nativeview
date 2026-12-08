@@ -152,6 +152,61 @@ impl TvController {
         self.snapshot()
     }
 
+    /// Syncs controller state when a tile receives direct DOM or pointer focus.
+    pub fn focus_tile(&self, raw_id: u32, source: &str) -> TvUiSnapshot {
+        let prev = self.engine.borrow().focused().map(NodeId::raw);
+        if let Some(id) = NodeId::from_raw(raw_id) {
+            let _ = self.engine.borrow_mut().set_focus(id);
+        }
+        if prev != Some(raw_id) {
+            *self.moves_count.borrow_mut() += 1;
+        }
+        *self.last_event.borrow_mut() = format!("{source}: -> {} (#{raw_id})", title_of(raw_id));
+        self.snapshot()
+    }
+
+    /// Activates the tile identified by `raw_id` (Select / Enter / Click).
+    pub fn activate_tile(&self, raw_id: u32) -> TvUiSnapshot {
+        if raw_id == MODAL_TILES[1].raw_id && *self.modal_open.borrow() {
+            return self.toggle_modal();
+        }
+        if let Some(id) = NodeId::from_raw(raw_id) {
+            let _ = self.engine.borrow_mut().set_focus(id);
+        }
+        *self.last_event.borrow_mut() =
+            format!("Activated: {} (#{raw_id})", title_of(raw_id));
+        self.snapshot()
+    }
+
+    /// Routes a live non-directional [`RemoteAction`] delivered by `WebTvController`.
+    /// Returns `Some(snapshot)` when the showcase handled and consumed the action.
+    pub fn handle_remote_action(
+        &self,
+        action: RemoteAction,
+        platform: WebTvPlatform,
+    ) -> Option<TvUiSnapshot> {
+        match action {
+            RemoteAction::Back => {
+                *self.key_probe_summary.borrow_mut() =
+                    format!("WebTvController ({platform:?}) -> Some(Back)");
+                if *self.modal_open.borrow() {
+                    return Some(self.toggle_modal());
+                }
+                *self.last_event.borrow_mut() =
+                    format!("WebTvController ({platform:?}): Back at root");
+                Some(self.snapshot())
+            }
+            RemoteAction::Select => None,
+            other => {
+                *self.key_probe_summary.borrow_mut() =
+                    format!("WebTvController ({platform:?}) -> Some({other:?})");
+                *self.last_event.borrow_mut() =
+                    format!("WebTvController ({platform:?}): {other:?}");
+                Some(self.snapshot())
+            }
+        }
+    }
+
     /// Exercises `map_web_tv_key` for a Tizen / webOS hardware remote key and routes `Back`.
     pub fn probe_tv_key(&self, platform: WebTvPlatform, key_code: u32) -> TvUiSnapshot {
         let ev = WebKeyInput {

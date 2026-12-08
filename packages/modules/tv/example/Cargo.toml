@@ -5,7 +5,7 @@ name = "nativeview-example-tv-showcase"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-description = "Standalone pure-spec Desktop Skia showcase for nativeview-tv (SpatialFocusEngine, group LRU memory, modal focus trap, TvOverscanInsets, and TV/Gamepad key normalization)."
+description = "Standalone pure-spec Desktop Skia and Web/WASM showcase for nativeview-tv (SpatialFocusEngine, group LRU memory, modal focus trap, TvOverscanInsets, WebTvController, and TV/Gamepad key normalization)."
 publish = false
 
 [lib]
@@ -51,7 +51,7 @@ nativeview-backend-headless = { path = "../../../backends/headless" }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3.80"
-web-sys = { version = "0.3.107", features = ["Document", "Element", "HtmlElement", "Window"] }
+web-sys = { version = "0.3.107", features = ["Document", "Element", "HtmlElement", "KeyboardEvent", "KeyboardEventInit", "Window"] }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

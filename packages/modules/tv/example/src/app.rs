@@ -1,25 +1,83 @@
 //! Interactive 10-foot `view!` UI exercising `nativeview-tv` (`SpatialFocusEngine`, group LRU
 //! memory, modal focus trap, `TvOverscanInsets`, `map_web_tv_key`, and `GamepadRepeater`).
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_reactive::LocalSignal;
+use nativeview_reactive::{
+    current_scope_id, current_surface_waker, on_cleanup, register_drain_hook, LocalSignal,
+};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::FlexWrap;
-use nativeview_tv::{FocusDirection, WebTvPlatform};
+use nativeview_tables::tables::{AriaRole, FlexWrap, Interaction};
+use nativeview_tv::{FocusDirection, RemoteAction, WebTvPlatform};
 use nativeview_ui::{
     use_theme, AppBrand, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant,
     ThemeConfig, ThemeProvider,
 };
-use nativeview_view::{component, view, AnyView, View};
+use nativeview_view::{component, table_fn, view, AnyView, AriaProps, View};
 
 use crate::state::{TvController, TvTileSpec, TvUiSnapshot, MODAL_TILES, SHELF_TILES};
 
-fn tile_card_view(tile: TvTileSpec, snap: LocalSignal<TvUiSnapshot>) -> AnyView {
+type RemoteActionCallback = Box<dyn FnMut(RemoteAction, WebTvPlatform) -> bool>;
+
+/// Shared bridge allowing host controllers (such as `WebTvController` on `wasm32`) to deliver
+/// non-directional remote actions directly into the live mounted [`TvShowcaseApp`].
+#[derive(Default)]
+pub struct TvRemoteBridge {
+    handler: RefCell<Option<RemoteActionCallback>>,
+}
+
+impl TvRemoteBridge {
+    /// Creates an unbound remote bridge.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Installs the active reactive showcase handler; cleared automatically on unmount.
+    pub fn bind(&self, handler: impl FnMut(RemoteAction, WebTvPlatform) -> bool + 'static) {
+        *self.handler.borrow_mut() = Some(Box::new(handler));
+    }
+
+    /// Detaches any active handler so dropped surfaces are never invoked.
+    pub fn clear(&self) {
+        let prev = self.handler.borrow_mut().take();
+        drop(prev);
+    }
+
+    /// Delivers `action` from `platform` to the live showcase; returns `true` if handled.
+    pub fn dispatch(&self, action: RemoteAction, platform: WebTvPlatform) -> bool {
+        let taken = self.handler.try_borrow_mut().ok().and_then(|mut slot| slot.take());
+        let Some(mut handler) = taken else {
+            return false;
+        };
+        let handled = handler(action, platform);
+        if let Ok(mut slot) = self.handler.try_borrow_mut()
+            && slot.is_none()
+        {
+            *slot = Some(handler);
+        }
+        handled
+    }
+}
+
+fn tile_card_view(
+    tile: TvTileSpec,
+    controller: Rc<TvController>,
+    snap: LocalSignal<TvUiSnapshot>,
+) -> AnyView {
+    let c_focus = Rc::clone(&controller);
+    let c_press = controller;
     AnyView::new(view! {
         Node(
             test_id: tile.test_id,
+            aria: AriaProps::new().label(tile.title),
+            with: table_fn(|tx, id| {
+                tx.edit::<Interaction>(id).focusable(true).tab_index(Some(0));
+            }),
+            on_focus: move |_| snap.set(c_focus.focus_tile(tile.raw_id, "SpatialNav")),
+            on_press: move |_| snap.set(c_press.activate_tile(tile.raw_id)),
             style: move || {
                 let t = use_theme();
                 let is_focused = snap.get().focused_raw_id == tile.raw_id;
@@ -65,21 +123,49 @@ fn tile_card_view(tile: TvTileSpec, snap: LocalSignal<TvUiSnapshot>) -> AnyView 
 /// Root `view!` showcase exercising `SpatialFocusEngine`, per-group LRU memory, modal traps,
 /// title-safe overscan geometry, TV browser key normalization, and gamepad edge repeat.
 #[component]
-pub fn TvShowcaseApp() -> impl View {
+pub fn TvShowcaseApp(
+    #[prop(optional)] remote_bridge: Option<Rc<TvRemoteBridge>>,
+) -> impl View {
     let controller = Rc::new(TvController::new());
     let snap = LocalSignal::new(controller.snapshot());
 
+    if let Some(bridge) = remote_bridge {
+        let pending_snap: Rc<RefCell<Option<TvUiSnapshot>>> = Rc::new(RefCell::new(None));
+        let pending_push = Rc::clone(&pending_snap);
+        let pending_drain = Rc::clone(&pending_snap);
+        let c_remote = Rc::clone(&controller);
+        let waker = current_surface_waker();
+
+        let _ = register_drain_hook(current_scope_id(), move || {
+            if let Some(next) = pending_drain.borrow_mut().take() {
+                snap.set(next);
+            }
+        });
+
+        bridge.bind(move |action, platform| {
+            if let Some(next) = c_remote.handle_remote_action(action, platform) {
+                *pending_push.borrow_mut() = Some(next);
+                waker.wake();
+                true
+            } else {
+                false
+            }
+        });
+        let bridge_cleanup = Rc::clone(&bridge);
+        on_cleanup(move || bridge_cleanup.clear());
+    }
+
     let featured_nodes: Vec<AnyView> = SHELF_TILES[0..3]
         .iter()
-        .map(|&tile| tile_card_view(tile, snap))
+        .map(|&tile| tile_card_view(tile, Rc::clone(&controller), snap))
         .collect();
     let continue_nodes: Vec<AnyView> = SHELF_TILES[3..6]
         .iter()
-        .map(|&tile| tile_card_view(tile, snap))
+        .map(|&tile| tile_card_view(tile, Rc::clone(&controller), snap))
         .collect();
     let modal_nodes: Vec<AnyView> = MODAL_TILES
         .iter()
-        .map(|&tile| tile_card_view(tile, snap))
+        .map(|&tile| tile_card_view(tile, Rc::clone(&controller), snap))
         .collect();
 
     let c_up = Rc::clone(&controller);
@@ -293,7 +379,10 @@ pub fn TvShowcaseApp() -> impl View {
                             TypedStyle::new().font_size(12.0).color(t.text.secondary)
                         },
                     )
-                    Node(style: TypedStyle::row().flex_wrap(FlexWrap::Wrap).gap(10.0)) {
+                    Node(
+                        test_id: "tv-shelf-featured",
+                        style: TypedStyle::row().flex_wrap(FlexWrap::Wrap).gap(10.0),
+                    ) {
                         {featured_nodes}
                     }
                     Text(
@@ -303,7 +392,10 @@ pub fn TvShowcaseApp() -> impl View {
                             TypedStyle::new().font_size(12.0).color(t.text.secondary)
                         },
                     )
-                    Node(style: TypedStyle::row().flex_wrap(FlexWrap::Wrap).gap(10.0)) {
+                    Node(
+                        test_id: "tv-shelf-continue",
+                        style: TypedStyle::row().flex_wrap(FlexWrap::Wrap).gap(10.0),
+                    ) {
                         {continue_nodes}
                     }
                     Text(
@@ -313,7 +405,14 @@ pub fn TvShowcaseApp() -> impl View {
                             TypedStyle::new().font_size(12.0).color(t.text.secondary)
                         },
                     )
-                    Node(style: TypedStyle::row().flex_wrap(FlexWrap::Wrap).gap(10.0)) {
+                    Node(
+                        test_id: "tv-modal-group",
+                        aria: AriaProps::new()
+                            .role(move || snap.get().modal_open.then_some(AriaRole::AlertDialog))
+                            .modal(move || snap.get().modal_open)
+                            .label("Modal Trap Group"),
+                        style: TypedStyle::row().flex_wrap(FlexWrap::Wrap).gap(10.0),
+                    ) {
                         {modal_nodes}
                     }
                 }
