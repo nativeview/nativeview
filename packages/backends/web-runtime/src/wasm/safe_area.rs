@@ -20,6 +20,8 @@ use wasm_bindgen::JsCast;
 
 #[cfg(target_arch = "wasm32")]
 use crate::session::WebAppSession;
+#[cfg(target_arch = "wasm32")]
+use crate::wasm_wake::AsyncWakeHandle;
 
 /// Parses a CSS pixel value string (e.g. `"59px"`, `"0px"`) into a finite non-negative `f32`.
 #[inline]
@@ -150,6 +152,7 @@ impl SafeAreaInsetGuard {
         window: &web_sys::Window,
         session: &Rc<RefCell<WebAppSession>>,
         suspended: Rc<Cell<bool>>,
+        async_wake: AsyncWakeHandle,
     ) -> Option<Self> {
         let doc = window.document()?;
         let probe = doc.create_element("div").ok()?;
@@ -171,31 +174,49 @@ impl SafeAreaInsetGuard {
         let active = Rc::new(Cell::new(true));
         let pending_reprobe = Rc::new(Cell::new(false));
         let initial = measure_probe(window, &probe);
-        if !initial.is_zero()
-            && let Ok(mut guard) = session.try_borrow_mut()
-        {
-            last.set(initial);
-            deliver_safe_area(&mut guard, initial);
+        if !initial.is_zero() {
+            match session.try_borrow_mut() {
+                Ok(mut guard) => {
+                    last.set(initial);
+                    deliver_safe_area(&mut guard, initial);
+                }
+                Err(_) => {
+                    pending_reprobe.set(true);
+                    async_wake.wake();
+                }
+            }
         }
 
         let make_cb = |win: web_sys::Window,
                        probe_el: web_sys::Element,
                        last_cell: Rc<Cell<SafeAreaInsets>>,
                        weak_sess: std::rc::Weak<RefCell<WebAppSession>>,
-                       susp: Rc<Cell<bool>>| {
+                       susp: Rc<Cell<bool>>,
+                       act: Rc<Cell<bool>>,
+                       pending: Rc<Cell<bool>>,
+                       wake: AsyncWakeHandle| {
             Closure::<dyn FnMut(web_sys::Event)>::new(move |_ev: web_sys::Event| {
-                if susp.get() {
+                if !act.get() || susp.get() {
                     return;
                 }
                 let next = measure_probe(&win, &probe_el);
                 if next == last_cell.get() {
                     return;
                 }
-                if let Some(sess) = weak_sess.upgrade()
-                    && let Ok(mut guard) = sess.try_borrow_mut()
-                {
-                    last_cell.set(next);
-                    deliver_safe_area(&mut guard, next);
+                if let Some(sess) = weak_sess.upgrade() {
+                    match sess.try_borrow_mut() {
+                        Ok(mut guard) => {
+                            pending.set(false);
+                            last_cell.set(next);
+                            deliver_safe_area(&mut guard, next);
+                        }
+                        Err(_) => {
+                            if act.get() {
+                                pending.set(true);
+                                wake.wake();
+                            }
+                        }
+                    }
                 }
             })
         };
@@ -206,6 +227,9 @@ impl SafeAreaInsetGuard {
             Rc::clone(&last),
             Rc::downgrade(session),
             Rc::clone(&suspended),
+            Rc::clone(&active),
+            Rc::clone(&pending_reprobe),
+            async_wake.clone(),
         );
         let on_resize = window
             .add_event_listener_with_callback("resize", cb_resize.as_ref().unchecked_ref())
@@ -218,6 +242,9 @@ impl SafeAreaInsetGuard {
             Rc::clone(&last),
             Rc::downgrade(session),
             suspended,
+            Rc::clone(&active),
+            Rc::clone(&pending_reprobe),
+            async_wake,
         );
         let on_orientation = window
             .add_event_listener_with_callback(

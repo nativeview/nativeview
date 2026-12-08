@@ -253,3 +253,39 @@ fn row_patch_merges_and_applies_extended_layout_and_transform() {
     assert_eq!(tf.scale_x, 1.1);
     assert_eq!(tf.scale_y, 1.1);
 }
+
+#[test]
+fn snapshots_apply_patch_propagates_padding_phys_x_for_owned_and_view() {
+    use nativeview_store::{FlatResource, RowPatchView};
+    use nativeview_tables::snapshots::{apply_patch_to_layout_ext, apply_patch_view_to_layout_ext};
+    use nativeview_tables::tables::Layout;
+
+    let mut patch = RowPatch::new();
+    patch
+        .set(Layout::PADDING_INLINE_LOGICAL, true)
+        .set(Layout::PADDING_LEFT, nativeview_store::Length::points(16.0))
+        .set(Layout::PADDING_PHYS_LEFT, 59.0)
+        .set(Layout::PADDING_PHYS_RIGHT, 12.0);
+
+    let mut ext_owned = LayoutExt::default();
+    apply_patch_to_layout_ext(&patch, &mut ext_owned);
+    assert_eq!(ext_owned.padding_inline.start, Some(16.0));
+    assert_eq!(ext_owned.padding_phys_x, (59.0, 12.0));
+    assert!(!ext_owned.is_default());
+
+    let mut words = Vec::new();
+    assert!(patch.write_words(&mut words));
+    let view = RowPatchView::from_words(&words).expect("valid patch view");
+    let mut ext_view = LayoutExt::default();
+    apply_patch_view_to_layout_ext(view, &mut ext_view);
+    assert_eq!(ext_view.padding_inline.start, Some(16.0));
+    assert_eq!(ext_view.padding_phys_x, (59.0, 12.0));
+
+    // Negative / non-finite values sanitize to 0.0 and overwrite prior insets cleanly.
+    let mut clear = RowPatch::new();
+    clear
+        .set(Layout::PADDING_PHYS_LEFT, f32::NAN)
+        .set(Layout::PADDING_PHYS_RIGHT, -8.0);
+    apply_patch_to_layout_ext(&clear, &mut ext_owned);
+    assert_eq!(ext_owned.padding_phys_x, (0.0, 0.0));
+}

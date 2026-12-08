@@ -464,7 +464,12 @@ where
 
     // Install the safe-area probe before `run_boot_pump` so Frame 1 mounts/hydrates with the
     // real browser `env(safe-area-inset-*)` values instead of rendering `ZERO` and reflowing on Frame 2.
-    let safe_area_guard = SafeAreaInsetGuard::install(&window, &session, Rc::clone(&suspended));
+    let safe_area_guard = SafeAreaInsetGuard::install(
+        &window,
+        &session,
+        Rc::clone(&suspended),
+        async_wake.handle(),
+    );
     let safe_area_probe = safe_area_guard.as_ref().map(SafeAreaInsetGuard::handle);
 
     {

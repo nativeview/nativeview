@@ -551,7 +551,7 @@ pub fn write_store_node_css_scoped(
             emit_edge("padding-top:", pad_lens[0], false, out);
             emit_edge("padding-bottom:", pad_lens[2], false, out);
             layout_ext::write_directional_padding_css(
-                l.direction(), l.padding_inline_logical(), px(pad_lens[3]), px(pad_lens[1]), ex_l, ex_r, out,
+                l.direction(), l.padding_inline_logical(), pad_lens[3], pad_lens[1], ex_l, ex_r, out,
             );
         } else if l.padding_inline_logical() || pad_lens.iter().any(|x| !x.is_points()) {
             emit_edge("padding-top:", pad_lens[0], false, out);

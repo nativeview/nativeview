@@ -311,6 +311,14 @@ fn apply_layout_ext_words(
                 ext.padding_inline.end = Some(Layout::PADDING_RIGHT.get(l_words).value());
             }
         }
+        if prop_written(l_mask, Layout::PADDING_PHYS_LEFT) {
+            let v = Layout::PADDING_PHYS_LEFT.get(l_words);
+            ext.padding_phys_x.0 = if v.is_finite() { v.max(0.0) } else { 0.0 };
+        }
+        if prop_written(l_mask, Layout::PADDING_PHYS_RIGHT) {
+            let v = Layout::PADDING_PHYS_RIGHT.get(l_words);
+            ext.padding_phys_x.1 = if v.is_finite() { v.max(0.0) } else { 0.0 };
+        }
         let mar_logical = prop_written(l_mask, Layout::MARGIN_INLINE_LOGICAL)
             && Layout::MARGIN_INLINE_LOGICAL.get(l_words);
         if mar_logical {

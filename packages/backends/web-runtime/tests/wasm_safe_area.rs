@@ -411,3 +411,226 @@ fn safe_area_guard_reprobes_on_resume_and_handles_inherited_rtl_asymmetric_notch
     style.remove();
     root.remove();
 }
+
+async fn yield_microtask() {
+    use std::cell::RefCell;
+    use std::task::{Poll, Waker};
+    use wasm_bindgen::closure::Closure;
+    use wasm_bindgen::JsValue;
+
+    let done = Rc::new(Cell::new(false));
+    let waker_slot: Rc<RefCell<Option<Waker>>> = Rc::new(RefCell::new(None));
+    let done_cb = Rc::clone(&done);
+    let waker_cb = Rc::clone(&waker_slot);
+    let cb = Closure::<dyn FnMut(JsValue)>::new(move |_: JsValue| {
+        done_cb.set(true);
+        if let Some(w) = waker_cb.borrow_mut().take() {
+            w.wake();
+        }
+    });
+    let _ = js_sys::Promise::resolve(&JsValue::UNDEFINED).then(&cb);
+    std::future::poll_fn(|cx| {
+        if done.get() {
+            Poll::Ready(())
+        } else {
+            *waker_slot.borrow_mut() = Some(cx.waker().clone());
+            Poll::Pending
+        }
+    })
+    .await;
+    drop(cb);
+}
+
+#[wasm_bindgen_test]
+async fn safe_area_guard_defers_updates_under_borrow_contention_and_flushes_on_microtask() {
+    let mount_id = "nv-wasm-safe-area-borrow-root";
+    let style_id = "nv-wasm-safe-area-borrow-style";
+    let (window, root, style) =
+        setup_dom_fixture(mount_id, style_id, &probe_css(59.0, 0.0, 34.0, 0.0));
+
+    let sid = SurfaceId::from_raw_or_null(9105);
+    let ctrl = start_surface_app_with_mode(
+        "safe-area-borrow-contention-test",
+        sid,
+        mount_id,
+        None,
+        false,
+        MountMode::Embedded {
+            snapshot_key: None,
+            reset: true,
+        },
+        move |surface_id, backend, vp| {
+            WebAppSession::new_reactive(
+                surface_id,
+                ReactiveRuntimeApp::from_view(surface_id, || {
+                    (
+                        Text(|| {
+                            let s = use_safe_area_insets();
+                            format!("{}:{}:{}:{}", s.top, s.right, s.bottom, s.left)
+                        })
+                        .test_id("bc-readout"),
+                        SafeArea::new()
+                            .test_id("bc-box")
+                            .nv_style(TypedStyle::new().padding(10.0))
+                            .child(Text("borrow-contention")),
+                    )
+                }),
+                |_| {},
+                backend,
+                vp,
+            )
+        },
+        SurfaceRuntimeHooks::default(),
+    )
+    .expect("start_surface_app_with_mode");
+
+    let readout = root
+        .query_selector("[data-testid=\"bc-readout\"]")
+        .expect("query readout")
+        .expect("readout");
+    let box_el = root
+        .query_selector("[data-testid=\"bc-box\"]")
+        .expect("query box")
+        .expect("box");
+    assert_eq!(readout.text_content().as_deref(), Some("59:0:34:0"));
+
+    // 1. Hold an active mutable borrow on `session` while `orientationchange` fires.
+    {
+        let _held = ctrl.session().borrow_mut();
+        style.set_text_content(Some(&probe_css(0.0, 59.0, 21.0, 59.0)));
+        let orient_ev = web_sys::Event::new("orientationchange").expect("orientationchange");
+        window
+            .dispatch_event(&orient_ev)
+            .expect("dispatch orientationchange under borrow");
+        assert_eq!(
+            readout.text_content().as_deref(),
+            Some("59:0:34:0"),
+            "update must be deferred while session is borrowed"
+        );
+    }
+
+    // Flush scheduled microtask pump once borrow is released.
+    yield_microtask().await;
+    yield_microtask().await;
+    assert_eq!(
+        readout.text_content().as_deref(),
+        Some("0:59:21:59"),
+        "deferred orientationchange update must flush on next microtask"
+    );
+    let comp_orient = window.get_computed_style(&box_el).expect("cs").expect("decl");
+    assert_eq!(comp_orient.get_property_value("padding-left").as_deref(), Ok("69px"));
+    assert_eq!(comp_orient.get_property_value("padding-right").as_deref(), Ok("69px"));
+
+    // 2. Hold an active mutable borrow on `session` while `resize` fires.
+    {
+        let _held = ctrl.session().borrow_mut();
+        style.set_text_content(Some(&probe_css(47.0, 12.0, 34.0, 8.0)));
+        let resize_ev = web_sys::Event::new("resize").expect("resize");
+        window
+            .dispatch_event(&resize_ev)
+            .expect("dispatch resize under borrow");
+        assert_eq!(readout.text_content().as_deref(), Some("0:59:21:59"));
+    }
+
+    yield_microtask().await;
+    yield_microtask().await;
+    assert_eq!(
+        readout.text_content().as_deref(),
+        Some("47:12:34:8"),
+        "deferred resize update must flush on next microtask"
+    );
+    let comp_resize = window.get_computed_style(&box_el).expect("cs").expect("decl");
+    assert_eq!(comp_resize.get_property_value("padding-top").as_deref(), Ok("57px"));
+    assert_eq!(comp_resize.get_property_value("padding-left").as_deref(), Ok("18px"));
+
+    // 3. Teardown while a deferred reprobe is queued must complete without panicking.
+    {
+        let _held = ctrl.session().borrow_mut();
+        style.set_text_content(Some(&probe_css(10.0, 0.0, 10.0, 0.0)));
+        let resize_ev = web_sys::Event::new("resize").expect("resize");
+        window.dispatch_event(&resize_ev).expect("dispatch before unmount");
+    }
+    ctrl.unmount();
+    yield_microtask().await;
+    yield_microtask().await;
+
+    style.remove();
+    root.remove();
+}
+
+#[wasm_bindgen_test]
+fn directional_padding_percent_calc_and_patch_nv_rtl_compute_in_live_chrome() {
+    use nativeview_backend_web::css::patch::write_row_patch_view_decls;
+    use nativeview_backend_web::{write_store_node_css, NV_BASE_RESET_CSS};
+    use nativeview_store::{ChangeSet, FlatResource, Length, NodeId, NodeStore, RowPatch, RowPatchView};
+    use nativeview_tables::tables::{Direction, Layout};
+
+    register_core_tables();
+    let window = web_sys::window().expect("window");
+    let doc = window.document().expect("document");
+    let body = doc.body().expect("body");
+
+    let mut store = NodeStore::new();
+    let (phys_pct, inh_pct) = {
+        let mut tx = store.tx();
+        let a = tx.create();
+        tx.edit::<Layout>(a)
+            .padding_left(Length::percent(10.0))
+            .padding_phys_left(59.0);
+        let b = tx.create();
+        tx.edit::<Layout>(b)
+            .padding_left(Length::percent(10.0))
+            .padding_right(Length::points(4.0))
+            .padding_inline_logical(true)
+            .padding_phys_left(59.0);
+        tx.set_children(NodeId::ROOT, &[a, b]);
+        tx.commit_into(&mut ChangeSet::default());
+        (a, b)
+    };
+
+    let (mut css_a, mut css_b) = (String::new(), String::new());
+    write_store_node_css(&store, phys_pct, false, &mut css_a);
+    write_store_node_css(&store, inh_pct, false, &mut css_b);
+
+    let mut words = Vec::new();
+    RowPatch::new().set(Layout::DIRECTION, Direction::Rtl).write_words(&mut words);
+    let mut patch_rtl = String::new();
+    write_row_patch_view_decls(RowPatchView::from_words(&words).expect("patch"), None, &mut patch_rtl);
+
+    let style = doc.create_element("style").expect("style");
+    style.set_text_content(Some(&format!(
+        "{NV_BASE_RESET_CSS}\
+         @layer nv-s {{ .t-a{{{css_a}}} .t-b{{{css_b}}} }}\
+         @layer nv-m {{ .t-rtl{{{patch_rtl}}} }}"
+    )));
+    body.append_child(&style).expect("append style");
+
+    let host = doc.create_element("div").expect("host");
+    host.set_attribute("style", "width:200px;").expect("width");
+    let el_a = doc.create_element("div").expect("a");
+    el_a.set_class_name("nv t-a");
+    let el_b = doc.create_element("div").expect("b");
+    el_b.set_class_name("nv t-b");
+    host.append_child(&el_a).expect("append a");
+    host.append_child(&el_b).expect("append b");
+    body.append_child(&host).expect("append host");
+
+    // 10% of 200px = 20px; 20px + 59px = 79px.
+    let ca = window.get_computed_style(&el_a).expect("cs").expect("decl");
+    assert_eq!(ca.get_property_value("padding-left").as_deref(), Ok("79px"));
+
+    // Inherited LTR: left = 10%(20) + 59 = 79px, right = 4px.
+    let cb_ltr = window.get_computed_style(&el_b).expect("cs").expect("decl");
+    assert_eq!(cb_ltr.get_property_value("padding-left").as_deref(), Ok("79px"));
+    assert_eq!(cb_ltr.get_property_value("padding-right").as_deref(), Ok("4px"));
+
+    // CSS-only patch (`direction:rtl;--nv-rtl:1;`) without HTML `dir` attr flips calc to RTL:
+    // left = 4px + 59px = 63px, right = 10%(20px) = 20px.
+    el_b.set_class_name("nv t-b t-rtl");
+    let cb_rtl = window.get_computed_style(&el_b).expect("cs").expect("decl");
+    assert_eq!(cb_rtl.get_property_value("padding-left").as_deref(), Ok("63px"));
+    assert_eq!(cb_rtl.get_property_value("padding-right").as_deref(), Ok("20px"));
+
+    host.remove();
+    style.remove();
+}

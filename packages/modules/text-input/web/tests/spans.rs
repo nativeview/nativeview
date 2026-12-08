@@ -190,3 +190,80 @@ fn spans_ssr_attrs_inline_css_password_suppression_and_xss_escaping() {
     assert!(!cleared.html.contains("data-nv-spans"), "{}", cleared.html);
     assert!(!cleared.html.contains("--nv-tis-caret"), "{}", cleared.html);
 }
+
+#[test]
+fn spans_backdrop_mirrors_padding_phys_with_rtl_and_percent_lengths() {
+    use nativeview_tables::tables::Direction;
+    use nativeview_text_input_web::SPANS_STYLESHEET_RULES;
+
+    assert!(
+        SPANS_STYLESHEET_RULES.contains(":where([data-nv-spans-backdrop=\"1\"]:dir(rtl)){--nv-rtl:1}"),
+        "backdrop stylesheet must flip --nv-rtl inside :dir(rtl) subtrees"
+    );
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut spans = TextInputSpans::new();
+    spans.push(TextInputSpan::new(0, 4).with_color(ColorRgba::rgba(37, 99, 235, 255)));
+
+    let (inh_rtl, exp_rtl, phys_pct) = {
+        let mut tx = store.tx();
+        let a = tx.create();
+        let b = tx.create();
+        let c = tx.create();
+        tx.set_children(NodeId::ROOT, &[a, b, c]);
+
+        // 1. Inherited direction + logical inline-start 16px + physical left notch 59px.
+        tx.edit::<Layout>(a)
+            .padding_left(Length::points(16.0))
+            .padding_right(Length::points(4.0))
+            .padding_inline_logical(true)
+            .padding_phys_left(59.0);
+        tx.edit::<TextInput>(a).value("test").spans(Some(&spans));
+
+        // 2. Explicit RTL + logical inline-start 16px + physical left notch 59px.
+        tx.edit::<Layout>(b)
+            .direction(Direction::Rtl)
+            .padding_left(Length::points(16.0))
+            .padding_right(Length::points(0.0))
+            .padding_inline_logical(true)
+            .padding_phys_left(59.0);
+        tx.edit::<TextInput>(b).value("test").spans(Some(&spans));
+
+        // 3. Physical percentage + physical left notch 59px -> calc(10% + 59px).
+        tx.edit::<Layout>(c)
+            .padding_left(Length::percent(10.0))
+            .padding_right(Length::points(8.0))
+            .padding_phys_left(59.0);
+        tx.edit::<TextInput>(c).value("test").spans(Some(&spans));
+
+        tx.commit_into(&mut changes);
+        (a, b, c)
+    };
+
+    let mut words = Vec::new();
+    assert!(spans.write_words(&mut words));
+    let view = TextInputSpansView::decode(&words).expect("valid spans");
+
+    let mut css = String::new();
+    write_backdrop_node_css(&store, inh_rtl, view, &mut css);
+    assert!(
+        css.contains("padding-left:calc(75px - 12px * var(--nv-rtl,0));"),
+        "inherited logical backdrop left mismatch: {css}"
+    );
+    assert!(
+        css.contains("padding-right:calc(4px + 12px * var(--nv-rtl,0));"),
+        "inherited logical backdrop right mismatch: {css}"
+    );
+
+    css.clear();
+    write_backdrop_node_css(&store, exp_rtl, view, &mut css);
+    assert!(css.contains("direction:rtl;"), "{css}");
+    assert!(css.contains("padding-left:59px;"), "{css}");
+    assert!(css.contains("padding-right:16px;"), "{css}");
+
+    css.clear();
+    write_backdrop_node_css(&store, phys_pct, view, &mut css);
+    assert!(css.contains("padding-left:calc(10% + 59px);"), "{css}");
+    assert!(css.contains("padding-right:8px;"), "{css}");
+}

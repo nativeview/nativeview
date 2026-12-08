@@ -23,6 +23,7 @@ pub(crate) use dom::SpanBackdropStore;
 use core::fmt::Write as _;
 
 use nativeview_abi::{ColorRgba, NodeId};
+use nativeview_backend_web::css::layout_ext::write_directional_padding_css;
 use nativeview_backend_web::css::{write_font_style_css, write_px, WriteCss};
 use nativeview_backend_web::html::push_text_escaped;
 use nativeview_backend_web::ResolvedNodeStyle;
@@ -68,6 +69,7 @@ pub const SPANS_STYLESHEET_RULES: &str = concat!(
     "[data-nv-spans-backdrop=\"1\"][data-nv-spans-multiline=\"1\"]{",
     "white-space:pre-wrap;overflow-wrap:break-word}",
     "[data-nv-spans-backdrop=\"1\"][data-nv-spans-composing=\"1\"]{visibility:hidden}",
+    ":where([data-nv-spans-backdrop=\"1\"]:dir(rtl)){--nv-rtl:1}",
     "@supports (anchor-name:--nv-a){",
     "[data-nv-spans-backdrop=\"1\"]{",
     "inset:auto;top:anchor(top);left:anchor(left);width:anchor-size(width);height:anchor-size(height)}}",
@@ -341,7 +343,19 @@ pub fn write_backdrop_node_css(
         };
         emit_pad("padding-top:", l.padding_top(), out);
         emit_pad("padding-bottom:", l.padding_bottom(), out);
-        if l.padding_inline_logical() {
+        let ex_l = if l.padding_phys_left().is_finite() { l.padding_phys_left().max(0.0) } else { 0.0 };
+        let ex_r = if l.padding_phys_right().is_finite() { l.padding_phys_right().max(0.0) } else { 0.0 };
+        if ex_l > 0.0 || ex_r > 0.0 {
+            write_directional_padding_css(
+                l.direction(),
+                l.padding_inline_logical(),
+                l.padding_left(),
+                l.padding_right(),
+                ex_l,
+                ex_r,
+                out,
+            );
+        } else if l.padding_inline_logical() {
             emit_pad("padding-inline-start:", l.padding_left(), out);
             emit_pad("padding-inline-end:", l.padding_right(), out);
         } else {

@@ -158,10 +158,14 @@ fn emit_layout_decls(lw: &[Word], lm: &[u32], out: &mut String) {
         }
         out.push(';');
     };
-    let has_pt = prop_written(lm, Layout::PADDING_TOP);
-    let has_pr = prop_written(lm, Layout::PADDING_RIGHT);
-    let has_pb = prop_written(lm, Layout::PADDING_BOTTOM);
-    let has_pl = prop_written(lm, Layout::PADDING_LEFT);
+    let (has_pt, has_pr, has_pb, has_pl) = (
+        prop_written(lm, Layout::PADDING_TOP),
+        prop_written(lm, Layout::PADDING_RIGHT),
+        prop_written(lm, Layout::PADDING_BOTTOM),
+        prop_written(lm, Layout::PADDING_LEFT),
+    );
+    let has_ex_l = prop_written(lm, Layout::PADDING_PHYS_LEFT);
+    let has_ex_r = prop_written(lm, Layout::PADDING_PHYS_RIGHT);
     let pad_logical =
         prop_written(lm, Layout::PADDING_INLINE_LOGICAL) && Layout::PADDING_INLINE_LOGICAL.get(lw);
     let (pt, pr, pb, pl) = (
@@ -170,7 +174,34 @@ fn emit_layout_decls(lw: &[Word], lm: &[u32], out: &mut String) {
         Layout::PADDING_BOTTOM.get(lw),
         Layout::PADDING_LEFT.get(lw),
     );
-    if !pad_logical
+    if has_ex_l || has_ex_r {
+        if has_pt {
+            emit_patch_edge("padding-top:", pt, true, out);
+        }
+        if has_pb {
+            emit_patch_edge("padding-bottom:", pb, true, out);
+        }
+        let san = |v: f32| if v.is_finite() { v.max(0.0) } else { 0.0 };
+        let ex_l = if has_ex_l { san(Layout::PADDING_PHYS_LEFT.get(lw)) } else { 0.0 };
+        let ex_r = if has_ex_r { san(Layout::PADDING_PHYS_RIGHT.get(lw)) } else { 0.0 };
+        let dir = if prop_written(lm, Layout::DIRECTION) {
+            Layout::DIRECTION.get(lw)
+        } else {
+            Direction::Inherit
+        };
+        crate::css::layout_ext::write_directional_padding_css_opts(
+            dir,
+            pad_logical,
+            if has_pl { pl } else { nativeview_store::Length::ZERO },
+            if has_pr { pr } else { nativeview_store::Length::ZERO },
+            ex_l,
+            ex_r,
+            pad_logical || has_pl || has_ex_l,
+            pad_logical || has_pr || has_ex_r,
+            true,
+            out,
+        );
+    } else if !pad_logical
         && has_pt
         && has_pr
         && has_pb
@@ -182,28 +213,15 @@ fn emit_layout_decls(lw: &[Word], lm: &[u32], out: &mut String) {
     {
         write_override_edges(
             "padding",
-            EdgeInsets {
-                top: pt.value(),
-                right: pr.value(),
-                bottom: pb.value(),
-                left: pl.value(),
-            },
+            EdgeInsets { top: pt.value(), right: pr.value(), bottom: pb.value(), left: pl.value() },
             out,
         );
     } else {
         for (name, written, len) in [
             ("padding-top:", has_pt, pt),
-            (
-                if pad_logical { "padding-inline-end:" } else { "padding-right:" },
-                has_pr,
-                pr,
-            ),
+            (if pad_logical { "padding-inline-end:" } else { "padding-right:" }, has_pr, pr),
             ("padding-bottom:", has_pb, pb),
-            (
-                if pad_logical { "padding-inline-start:" } else { "padding-left:" },
-                has_pl,
-                pl,
-            ),
+            (if pad_logical { "padding-inline-start:" } else { "padding-left:" }, has_pl, pl),
         ] {
             if written {
                 emit_patch_edge(name, len, true, out);
@@ -314,8 +332,8 @@ fn emit_layout_decls(lw: &[Word], lm: &[u32], out: &mut String) {
     }
     if prop_written(lm, Layout::DIRECTION) {
         match Layout::DIRECTION.get(lw) {
-            Direction::Ltr => out.push_str("direction:ltr;"),
-            Direction::Rtl => out.push_str("direction:rtl;"),
+            Direction::Ltr => out.push_str("direction:ltr;--nv-rtl:0;"),
+            Direction::Rtl => out.push_str("direction:rtl;--nv-rtl:1;"),
             Direction::Inherit => {}
         }
     }

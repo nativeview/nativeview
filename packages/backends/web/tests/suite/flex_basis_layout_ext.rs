@@ -129,3 +129,137 @@ fn directional_padding_insets_emit_dir_calc_for_inherited_and_physical_for_expli
     assert!(css.contains("padding-left:59px;"), "got: {css}");
     assert!(css.contains("padding-right:16px;"), "got: {css}");
 }
+
+#[test]
+fn directional_padding_preserves_non_point_lengths_with_physical_insets() {
+    use nativeview_backend_web::write_store_node_css;
+    use nativeview_tables::tables::Direction;
+
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+
+    // Physical percentage + additive left inset -> calc(10% + 59px), right stays 4px.
+    let phys_pct = tx.create();
+    tx.edit::<Layout>(phys_pct)
+        .padding_left(Length::percent(10.0))
+        .padding_right(Length::points(4.0))
+        .padding_phys_left(59.0);
+
+    // Physical container unit + additive right inset -> left stays 5cqi, right gets calc(5cqi + 24px).
+    let phys_cqi = tx.create();
+    tx.edit::<Layout>(phys_cqi)
+        .padding_left(Length::cqi(5.0))
+        .padding_right(Length::cqi(5.0))
+        .padding_phys_right(24.0);
+
+    // Logical percentage with inherited direction + left notch -> direction-aware calc().
+    let inh_pct = tx.create();
+    tx.edit::<Layout>(inh_pct)
+        .padding_left(Length::percent(10.0))
+        .padding_right(Length::points(4.0))
+        .padding_inline_logical(true)
+        .padding_phys_left(59.0);
+
+    // Logical percentage with explicit RTL + left notch -> left=63px, right=10%.
+    let rtl_pct = tx.create();
+    tx.edit::<Layout>(rtl_pct)
+        .direction(Direction::Rtl)
+        .padding_left(Length::percent(10.0))
+        .padding_right(Length::points(4.0))
+        .padding_inline_logical(true)
+        .padding_phys_left(59.0);
+
+    tx.set_children(NodeId::ROOT, &[phys_pct, phys_cqi, inh_pct, rtl_pct]);
+    tx.commit_into(&mut nativeview_store::ChangeSet::default());
+
+    let mut css = String::new();
+    write_store_node_css(&store, phys_pct, false, &mut css);
+    assert!(css.contains("padding-left:calc(10% + 59px);"), "got: {css}");
+    assert!(css.contains("padding-right:4px;"), "got: {css}");
+
+    css.clear();
+    write_store_node_css(&store, phys_cqi, false, &mut css);
+    assert!(css.contains("padding-left:5cqi;"), "got: {css}");
+    assert!(css.contains("padding-right:calc(5cqi + 24px);"), "got: {css}");
+
+    css.clear();
+    write_store_node_css(&store, inh_pct, false, &mut css);
+    assert!(
+        css.contains("padding-left:calc(10% * (1 - var(--nv-rtl,0)) + 4px * var(--nv-rtl,0) + 59px);"),
+        "got: {css}"
+    );
+    assert!(
+        css.contains("padding-right:calc(4px * (1 - var(--nv-rtl,0)) + 10% * var(--nv-rtl,0));"),
+        "got: {css}"
+    );
+
+    css.clear();
+    write_store_node_css(&store, rtl_pct, false, &mut css);
+    assert!(css.contains("padding-left:63px;"), "got: {css}");
+    assert!(css.contains("padding-right:10%;"), "got: {css}");
+}
+
+#[test]
+fn patch_decls_emit_padding_phys_and_nv_rtl_direction_overrides() {
+    use nativeview_backend_web::css::patch::write_row_patch_view_decls;
+    use nativeview_store::{FlatResource, RowPatch, RowPatchView};
+    use nativeview_tables::tables::Direction;
+
+    let render_patch = |patch: &RowPatch| -> String {
+        let mut words = Vec::new();
+        assert!(patch.write_words(&mut words));
+        let view = RowPatchView::from_words(&words).expect("valid patch");
+        let mut out = String::new();
+        write_row_patch_view_decls(view, None, &mut out);
+        out
+    };
+
+    // 1. Direction-only patches emit `--nv-rtl:1;` / `--nv-rtl:0;` alongside `direction:*`.
+    let rtl_dir = render_patch(RowPatch::new().set(Layout::DIRECTION, Direction::Rtl));
+    assert_eq!(rtl_dir, "direction:rtl;--nv-rtl:1;");
+    let ltr_dir = render_patch(RowPatch::new().set(Layout::DIRECTION, Direction::Ltr));
+    assert_eq!(ltr_dir, "direction:ltr;--nv-rtl:0;");
+
+    // 2. Logical padding + padding_phys_left in a conditional patch (inherited direction).
+    let mut logical_patch = RowPatch::new();
+    logical_patch
+        .set(Layout::PADDING_LEFT, Length::points(16.0))
+        .set(Layout::PADDING_RIGHT, Length::points(4.0))
+        .set(Layout::PADDING_INLINE_LOGICAL, true)
+        .set(Layout::PADDING_PHYS_LEFT, 59.0);
+    let logical_css = render_patch(&logical_patch);
+    assert!(
+        logical_css.contains("padding-left:calc(75px - 12px * var(--nv-rtl,0));"),
+        "got: {logical_css}"
+    );
+    assert!(
+        logical_css.contains("padding-right:calc(4px + 12px * var(--nv-rtl,0));"),
+        "got: {logical_css}"
+    );
+
+    // 3. Explicit RTL direction + logical padding + padding_phys_left resolves physically & emits `--nv-rtl:1;`.
+    let mut rtl_logical = RowPatch::new();
+    rtl_logical
+        .set(Layout::DIRECTION, Direction::Rtl)
+        .set(Layout::PADDING_LEFT, Length::points(16.0))
+        .set(Layout::PADDING_RIGHT, Length::points(0.0))
+        .set(Layout::PADDING_INLINE_LOGICAL, true)
+        .set(Layout::PADDING_PHYS_LEFT, 59.0);
+    let rtl_logical_css = render_patch(&rtl_logical);
+    assert!(rtl_logical_css.contains("padding-left:59px;"), "got: {rtl_logical_css}");
+    assert!(rtl_logical_css.contains("padding-right:16px;"), "got: {rtl_logical_css}");
+    assert!(rtl_logical_css.contains("direction:rtl;--nv-rtl:1;"), "got: {rtl_logical_css}");
+
+    // 4. Physical percent + padding_phys_left in a patch preserves `calc(10% + 59px)`.
+    let mut pct_patch = RowPatch::new();
+    pct_patch
+        .set(Layout::PADDING_LEFT, Length::percent(10.0))
+        .set(Layout::PADDING_PHYS_LEFT, 59.0);
+    let pct_css = render_patch(&pct_patch);
+    assert_eq!(pct_css, "padding-left:calc(10% + 59px);");
+
+    // 5. Clearing padding_phys_left to 0 emits explicit `padding-left:0;` so overrides take effect.
+    let mut clear_patch = RowPatch::new();
+    clear_patch.set(Layout::PADDING_PHYS_LEFT, 0.0);
+    assert_eq!(render_patch(&clear_patch), "padding-left:0;");
+}
