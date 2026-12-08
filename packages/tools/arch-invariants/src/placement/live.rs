@@ -8,7 +8,7 @@ use super::backend_allowlist::{check_backend_submodules, BACKEND_SUBMODULES};
 use super::backend_tree::{scan_backend_tree, BackendTree};
 use super::capability_names::{capability_tokens, check_capability_names, module_dirs, scan_backend_name_hits, CAPABILITY_NAME_EXCEPTIONS};
 use super::host_policy::{
-    check_no_ffi_targets, check_policy_families, scan_policy_sources, NO_FFI_TARGETS,
+    check_policy_families, scan_policy_sources, validate_no_ffi_targets, NO_FFI_TARGETS,
     POLICY_FAMILIES, POLICY_FAMILY_BASELINE,
 };
 use super::loc_ratchet::{
@@ -62,7 +62,7 @@ pub fn check_host_policy_families(idx: &RepoIndex) -> Vec<Violation> {
         NO_FFI_TARGETS,
         &scan_policy_sources(idx),
     );
-    v.extend(check_no_ffi_targets(idx, NO_FFI_TARGETS));
+    v.extend(validate_no_ffi_targets(idx, NO_FFI_TARGETS));
     v
 }
 

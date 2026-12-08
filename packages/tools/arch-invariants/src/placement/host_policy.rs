@@ -167,7 +167,7 @@ pub fn check_policy_families(
 
 /// Validates every [`NoFfiTarget`] entry: long enough `why`, genuinely FFI-free source file, and a
 /// tracked contract-vector conformance test referencing `vectors_ref`.
-pub fn check_no_ffi_targets(idx: &RepoIndex, no_ffi: &[NoFfiTarget]) -> Vec<Violation> {
+pub fn validate_no_ffi_targets(idx: &RepoIndex, no_ffi: &[NoFfiTarget]) -> Vec<Violation> {
     let mut v = Vec::new();
     for t in no_ffi {
         v.extend(why_violations(t.path, t.family, t.why, None));

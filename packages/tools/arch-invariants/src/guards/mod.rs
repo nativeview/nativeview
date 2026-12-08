@@ -137,6 +137,7 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     idx hygiene::check_zero_json_buzzword,
     idx hygiene::check_personal_endpoints_or_paths,
     idx hygiene::check_crate_readmes_and_doctest_hooks,
+    idx hygiene::docs_prose::check_user_facing_docs_honesty,
     idx hygiene::check_production_file_sizes,
     idx hygiene::dir_clutter::check_no_flat_dir_clutter,
     idx hygiene::stutter_names::check_no_stutter_names,

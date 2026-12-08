@@ -15,7 +15,7 @@ use nativeview_arch_invariants::placement::capability_names::{
     capability_tokens, check_capability_names, file_hits, module_dirs, CAPABILITY_NAME_EXCEPTIONS,
 };
 use nativeview_arch_invariants::placement::host_policy::{
-    check_no_ffi_targets, check_policy_families, scan_policy_sources, NoFfiTarget, NO_FFI_TARGETS,
+    check_policy_families, scan_policy_sources, validate_no_ffi_targets, NoFfiTarget, NO_FFI_TARGETS,
     POLICY_FAMILIES, POLICY_FAMILY_BASELINE, POLICY_SCAN_ROOTS,
 };
 use nativeview_arch_invariants::placement::loc_ratchet::{
@@ -326,7 +326,7 @@ fn host_policy_rejects_copies() {
         vectors_ref: "linking_contract_vectors.generated.dart",
         why: "too short",
     }];
-    let nv = check_no_ffi_targets(repo_index(), &bad_no_ffi);
+    let nv = validate_no_ffi_targets(repo_index(), &bad_no_ffi);
     assert!(nv.iter().any(|v| v.reason.contains("FFI-free")), "NO_FFI_TARGETS must reject dart:ffi files: {:?}", reasons(&nv));
     assert!(nv.iter().any(|v| v.reason.contains("contract-vector test")), "NO_FFI_TARGETS must require vector test: {:?}", reasons(&nv));
     assert!(nv.iter().any(|v| v.reason.contains("justify")), "NO_FFI_TARGETS must enforce MIN_WHY_CHARS: {:?}", reasons(&nv));
