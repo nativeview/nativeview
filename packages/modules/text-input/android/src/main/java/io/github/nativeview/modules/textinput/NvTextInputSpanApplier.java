@@ -79,10 +79,10 @@ final class NvTextInputSpanApplier {
 
         spans.forEachClamped(currentText, (span, start, end) -> {
             if (!span.hasStyle()) return;
-            if (span.colorRgba != 0) {
+            if (span.hasColor()) {
                 attach(editable, new ForegroundColorSpan(span.colorArgb()), start, end);
             }
-            if (span.backgroundRgba != 0) {
+            if (span.hasBackground()) {
                 attach(editable, new BackgroundColorSpan(span.backgroundArgb()), start, end);
             }
             if (span.isMonospace()) {

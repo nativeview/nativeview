@@ -46,8 +46,8 @@ class SpansVisualTransformation(
 
 internal fun NvTextInputSpans.Span.toComposeSpanStyle(): SpanStyle? {
     if (!hasStyle()) return null
-    val color = if (colorRgba != 0) Color(colorArgb()) else Color.Unspecified
-    val background = if (backgroundRgba != 0) Color(backgroundArgb()) else Color.Unspecified
+    val color = if (hasColor()) Color(colorArgb()) else Color.Unspecified
+    val background = if (hasBackground()) Color(backgroundArgb()) else Color.Unspecified
     val weight = if (fontWeight > 0) FontWeight(fontWeight) else null
     val fontStyle = if (isItalic) FontStyle.Italic else null
     val fontFamily = if (isMonospace) FontFamily.Monospace else null

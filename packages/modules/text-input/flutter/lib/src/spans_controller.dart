@@ -118,8 +118,8 @@ TextStyle _applySpanStyle(
       ? _combineDecorations(base: base.decoration, underline: underline, lineThrough: strike)
       : base.decoration;
   return base.copyWith(
-    color: span.colorRgba != 0 ? nvSpanRgbaColor(span.colorRgba) : null,
-    backgroundColor: span.backgroundRgba != 0 ? nvSpanRgbaColor(span.backgroundRgba) : null,
+    color: span.hasColor ? nvSpanRgbaColor(span.colorRgba) : null,
+    backgroundColor: span.hasBackground ? nvSpanRgbaColor(span.backgroundRgba) : null,
     fontWeight: span.fontWeight > 0 ? nvSpanFontWeight(span.fontWeight) : null,
     fontStyle: span.italic ? FontStyle.italic : null,
     fontFamily: span.monospace ? 'monospace' : null,

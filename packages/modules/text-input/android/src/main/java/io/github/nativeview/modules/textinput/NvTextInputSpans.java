@@ -27,11 +27,11 @@ public final class NvTextInputSpans {
     /** Resource kind key for {@code nv.res.text_input_spans}. */
     public static final Key64 KIND = TextInput.SPANS_RESOURCE_KIND;
     /** Number of little-endian 32-bit words in the resource header. */
-    public static final int HEADER_WORDS = 3;
+    public static final int HEADER_WORDS = NvTextInputSpansPolicy.TEXT_INPUT_SPANS_HEADER_WORDS;
     /** Number of little-endian 32-bit words per span entry. */
-    public static final int ENTRY_WORDS = 5;
+    public static final int ENTRY_WORDS = NvTextInputSpansPolicy.TEXT_INPUT_SPAN_ENTRY_WORDS;
     /** Maximum valid explicit CSS font weight ({@code 0} = inherit, {@code 1..=1000} = explicit). */
-    public static final int MAX_FONT_WEIGHT = 1000;
+    public static final int MAX_FONT_WEIGHT = NvTextInputSpansPolicy.MAX_TEXT_INPUT_SPAN_FONT_WEIGHT;
 
     /** Maximum span count permitted by {@link NvTextInputSpansPolicy}. */
     public static final int MAX_SPANS = NvTextInputSpansPolicy.MAX_TEXT_INPUT_SPANS;
@@ -91,19 +91,29 @@ public final class NvTextInputSpans {
             return (flags & FLAG_MONOSPACE) != 0;
         }
 
+        /** Returns {@code true} when foreground color has non-zero alpha (not inherited). */
+        public boolean hasColor() {
+            return (colorRgba >>> 24) != 0;
+        }
+
+        /** Returns {@code true} when background color has non-zero alpha (visible highlight). */
+        public boolean hasBackground() {
+            return (backgroundRgba >>> 24) != 0;
+        }
+
         /** Returns {@code true} when at least one visual style attribute is set. */
         public boolean hasStyle() {
-            return colorRgba != 0 || backgroundRgba != 0 || fontWeight != 0 || flags != 0;
+            return hasColor() || hasBackground() || fontWeight != 0 || flags != 0;
         }
 
-        /** Android packed ARGB foreground color ({@code 0} when inherited). */
+        /** Android packed ARGB foreground color ({@code 0} when inherited / alpha == 0). */
         public int colorArgb() {
-            return colorRgba == 0 ? 0 : rgbaToArgb(colorRgba);
+            return hasColor() ? rgbaToArgb(colorRgba) : 0;
         }
 
-        /** Android packed ARGB background color ({@code 0} when transparent/none). */
+        /** Android packed ARGB background color ({@code 0} when transparent / alpha == 0). */
         public int backgroundArgb() {
-            return backgroundRgba == 0 ? 0 : rgbaToArgb(backgroundRgba);
+            return hasBackground() ? rgbaToArgb(backgroundRgba) : 0;
         }
 
         @Override

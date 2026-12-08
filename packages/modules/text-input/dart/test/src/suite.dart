@@ -347,4 +347,18 @@ void _runTextInputSpansSuite(TextInputCheck c) {
     c.eq(u32Decoded[2].endByte, 0xFFFFFFFF, 'u32[2].end -1 masked');
     c.eq(u32Decoded[2].backgroundRgba, 0x80000001, 'u32[2].bg high-bit');
   }
+
+  // Zero-alpha RGBA (alpha byte == 0 with non-zero RGB) must be treated as inherit/none across
+  // all platforms (consistent with Rust TextInputSpan::color/background/has_style).
+  const zeroAlpha = NvTextInputSpan(
+    startByte: 0,
+    endByte: 4,
+    colorRgba: 0x00112233,
+    backgroundRgba: 0x00445566,
+  );
+  c.ok(!zeroAlpha.hasColor, 'alpha==0 foreground is inherited');
+  c.ok(!zeroAlpha.hasBackground, 'alpha==0 background is none');
+  c.ok(!zeroAlpha.hasStyle, 'alpha==0 only has no style');
+  c.eq(zeroAlpha.colorChannels, null, 'alpha==0 colorChannels is null');
+  c.eq(zeroAlpha.backgroundChannels, null, 'alpha==0 backgroundChannels is null');
 }

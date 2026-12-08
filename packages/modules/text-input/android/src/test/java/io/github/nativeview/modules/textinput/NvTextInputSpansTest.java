@@ -276,4 +276,21 @@ final class NvTextInputSpansTest {
         assertArrayEquals(new int[] { 2, 3 }, visited.get(0));
         assertArrayEquals(new int[] { 3, 5 }, visited.get(1));
     }
+
+    @Test
+    void zeroAlphaRgbaIsTreatedAsInheritedAndNoStyle() {
+        final Span zeroAlpha = new Span(0, 4, 0x00112233, 0x00445566, 0, 0);
+        assertFalse(zeroAlpha.hasColor());
+        assertFalse(zeroAlpha.hasBackground());
+        assertFalse(zeroAlpha.hasStyle());
+        assertEquals(0, zeroAlpha.colorArgb());
+        assertEquals(0, zeroAlpha.backgroundArgb());
+
+        final Span visible = new Span(0, 4, 0x01112233, 0x80445566, 0, 0);
+        assertTrue(visible.hasColor());
+        assertTrue(visible.hasBackground());
+        assertTrue(visible.hasStyle());
+        assertNotEquals(0, visible.colorArgb());
+        assertNotEquals(0, visible.backgroundArgb());
+    }
 }

@@ -69,17 +69,23 @@ final class NvTextInputSpan {
   bool get strikethrough => (flags & nvTextInputSpanFlagStrikethrough) != 0;
   bool get monospace => (flags & nvTextInputSpanFlagMonospace) != 0;
 
+  /// Returns `true` when foreground color has non-zero alpha (not inherited).
+  bool get hasColor => (colorRgba >>> 24) != 0;
+
+  /// Returns `true` when background color has non-zero alpha (visible highlight).
+  bool get hasBackground => (backgroundRgba >>> 24) != 0;
+
   /// Returns `true` when at least one visual style attribute is set on this span.
   bool get hasStyle =>
-      colorRgba != 0 || backgroundRgba != 0 || fontWeight != 0 || (flags & nvKnownTextInputSpanFlagsMask) != 0;
+      hasColor || hasBackground || fontWeight != 0 || (flags & nvKnownTextInputSpanFlagsMask) != 0;
 
-  /// Unpacks [colorRgba] as `(r, g, b, a)` 0..255 channels, or `null` when inherited (`0`).
-  (int, int, int, int)? get colorChannels => colorRgba == 0
+  /// Unpacks [colorRgba] as `(r, g, b, a)` 0..255 channels, or `null` when inherited (`alpha == 0`).
+  (int, int, int, int)? get colorChannels => !hasColor
       ? null
       : (colorRgba & 0xFF, (colorRgba >>> 8) & 0xFF, (colorRgba >>> 16) & 0xFF, (colorRgba >>> 24) & 0xFF);
 
-  /// Unpacks [backgroundRgba] as `(r, g, b, a)` 0..255 channels, or `null` when none (`0`).
-  (int, int, int, int)? get backgroundChannels => backgroundRgba == 0
+  /// Unpacks [backgroundRgba] as `(r, g, b, a)` 0..255 channels, or `null` when none (`alpha == 0`).
+  (int, int, int, int)? get backgroundChannels => !hasBackground
       ? null
       : (
           backgroundRgba & 0xFF,
@@ -105,13 +111,13 @@ final class NvTextInputSpan {
 /// Decoded, validated `nv.res.text_input_spans` payload plus its 64-bit `XXH64` [contentHash].
 final class NvTextInputSpans {
   /// Number of little-endian 32-bit words in the resource header (`[count, hash_lo, hash_hi]`).
-  static const int headerWords = 3;
+  static const int headerWords = NvTextInputSpansPolicy.textInputSpansHeaderWords;
 
   /// Number of little-endian 32-bit words per span entry.
-  static const int entryWords = 5;
+  static const int entryWords = NvTextInputSpansPolicy.textInputSpanEntryWords;
 
   /// Maximum valid explicit CSS font weight (`0` = inherit, `1..=1000` = explicit weight).
-  static const int maxFontWeight = 1000;
+  static const int maxFontWeight = NvTextInputSpansPolicy.maxTextInputSpanFontWeight;
 
   NvTextInputSpans({
     required this.contentHash,
