@@ -78,6 +78,36 @@ Standalone Android Views application (`packages/modules/shader/example/android/`
 ./scripts/test-android.sh :nativeview-shader-example-android:testDebugUnitTest --no-daemon
 ```
 
+## Qt 6 Widgets Showcase (`qt/`)
+
+Standalone CMake C++20 showcase (`packages/modules/shader/example/qt/`) driving `nv::shader_qt::QtShaderPaintComponent` inside a custom `QWidget::paintEvent` using shared scene and uniform builders in [`scenes.hpp`](./scenes.hpp). Supports all 5 built-in presets (`MeshGradient`, `AuroraGlow`, `RippleWave`, `NoiseGrain`, `ChromaticGlass`), 3 palettes (`Oceanic`, `Sunset`, `Emerald`), `iTime` stepping (`+0.25s`, `Reset`), `Animate` toggle, `Clip to Bounds` with `Circular` / `Continuous` corner curves, and a live surface cache readout with memory-pressure trimming.
+
+Run `cargo xtask codegen abi` once in a fresh checkout before configuring CMake so the gitignored `*.generated.*` headers exist.
+
+```bash
+# Configure, build (-Wall -Wextra -Werror), and run offscreen self-test
+cmake -S packages/modules/shader/example/qt -B /tmp/nv-qt-shader-build -G Ninja
+cmake --build /tmp/nv-qt-shader-build
+ctest --test-dir /tmp/nv-qt-shader-build --output-on-failure
+
+# Launch interactive Qt 6 Widgets window
+/tmp/nv-qt-shader-build/shader_qt_showcase
+```
+
+## GTK4 Showcase (`gtk/`)
+
+Standalone CMake C++20 showcase (`packages/modules/shader/example/gtk/`) driving `nv::shader_gtk::GtkShaderPaintComponent` inside a `GtkDrawingArea` using shared [`scenes.hpp`](./scenes.hpp). Supports all 5 built-in presets, 3 palettes, `iTime` stepping/reset, `Animate` toggle, `Clip to Bounds` + `Circular` / `Continuous` corner curves, and live cache count / memory-pressure trimming.
+
+```bash
+# Configure, build (-Wall -Wextra -Werror), and run Cairo offscreen self-test
+cmake -S packages/modules/shader/example/gtk -B /tmp/nv-gtk-shader-build -G Ninja
+cmake --build /tmp/nv-gtk-shader-build
+ctest --test-dir /tmp/nv-gtk-shader-build --output-on-failure
+
+# Launch interactive GTK4 window
+/tmp/nv-gtk-shader-build/shader_gtk_showcase
+```
+
 ## Tests
 
 ```bash
