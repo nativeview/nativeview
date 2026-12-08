@@ -307,7 +307,7 @@ pub fn BottomSheet(
                 .width_pct(100.0)
                 .height_px(sheet_h)
                 .flex_col()
-                .padding_insets(safe.add_to_edge_insets(EdgeInsets::all(theme.spacing.lg)))
+                .padding_insets(EdgeInsets::all(theme.spacing.lg))
                 .gap(theme.spacing.md)
                 .z_index(Layer::Modal.z() + 1)
                 .surface(TypedSurfaceStyle {
@@ -319,6 +319,7 @@ pub fn BottomSheet(
                     box_shadow: theme.elevation.overlay,
                 })
                 .merge_opt(nv_style_copy.get().as_ref())
+                .add_padding_insets(safe.to_edge_insets())
         };
 
         Node::new()

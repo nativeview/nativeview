@@ -102,8 +102,9 @@ pub fn AppShell(
                     .flex_shrink(1.0)
                     .width_pct(100.0)
                     .min_height_px(0.0)
+                    .padding_insets(base)
                     .merge_opt(content_style.get().as_ref())
-                    .padding_insets(safe.add_to_edge_insets(base))
+                    .add_padding_insets(safe.to_edge_insets())
             })
             .child(body_scoped),
     );

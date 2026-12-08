@@ -245,3 +245,156 @@ fn sheet_and_bottom_sheet_respect_and_consume_safe_area_by_default() {
     assert!(bs_pad.top > 0.0, "BottomSheet should retain theme base padding");
     assert_eq!(h.text_of("bot-sheet-inner"), "59:0:0:0");
 }
+
+#[test]
+fn caller_nv_style_padding_combines_additively_with_safe_area_across_layout_chrome() {
+    use nativeview_style::TypedStyle;
+
+    SAFE_STORE.with(|s| *s.borrow_mut() = None);
+    let mut h = UiHarness::new(|| {
+        with_safe_area_store(SafeAreaInsets::new(59.0, 20.0, 34.0, 16.0), || {
+            view! {
+                Node {
+                    SafeArea(
+                        test_id: "sa-pad",
+                        nv_style: TypedStyle::new().padding(12.0),
+                    ) {
+                        Text("sa")
+                    }
+                    AppShell(
+                        test_id: "shell-pad",
+                        content_style: TypedStyle::new().padding(12.0),
+                    ) {
+                        Text("body")
+                    }
+                    Navbar(
+                        test_id: "nav-pad",
+                        nv_style: TypedStyle::new().padding(12.0),
+                    ) {
+                        Text("nav")
+                    }
+                    KeyboardAvoidingView(
+                        test_id: "kav-pad",
+                        nv_style: TypedStyle::new().padding(12.0),
+                    ) {
+                        Text("kav")
+                    }
+                }
+            }
+        })
+    });
+    let store = SAFE_STORE
+        .with(|s| s.borrow().clone())
+        .expect("trait store");
+
+    // SafeArea: top 59+12=71, right 20+12=32, bottom 34+12=46, left 16+12=28.
+    assert_eq!(
+        h.padding(h.find("sa-pad")),
+        EdgeInsets {
+            top: 71.0,
+            right: 32.0,
+            bottom: 46.0,
+            left: 28.0,
+        }
+    );
+
+    // AppShell body (direct child of root shell when no top/bottom slots are provided):
+    let shell_children = h.surface.store().children(h.find("shell-pad")).to_vec();
+    assert_eq!(shell_children.len(), 1);
+    assert_eq!(
+        h.padding(shell_children[0]),
+        EdgeInsets {
+            top: 71.0,
+            right: 32.0,
+            bottom: 46.0,
+            left: 28.0,
+        }
+    );
+
+    // Navbar defaults to TOP | HORIZONTAL: top 59+12=71, right 20+12=32, bottom 0+12=12, left 16+12=28.
+    assert_eq!(
+        h.padding(h.find("nav-pad")),
+        EdgeInsets {
+            top: 71.0,
+            right: 32.0,
+            bottom: 12.0,
+            left: 28.0,
+        }
+    );
+
+    // KeyboardAvoidingView adds BOTTOM=34 on top of caller padding(12): bottom 34+12=46, others 12.
+    assert_eq!(
+        h.padding(h.find("kav-pad")),
+        EdgeInsets {
+            top: 12.0,
+            right: 12.0,
+            bottom: 46.0,
+            left: 12.0,
+        }
+    );
+
+    // Rotate to desktop/zero insets: every component keeps caller padding(12) cleanly.
+    h.surface.in_root_scope(|| {
+        assert!(store.set::<SafeAreaInsets>(SafeAreaInsets::ZERO));
+    });
+    h.render();
+    assert_eq!(h.padding(h.find("sa-pad")), EdgeInsets::all(12.0));
+    assert_eq!(h.padding(shell_children[0]), EdgeInsets::all(12.0));
+    assert_eq!(h.padding(h.find("nav-pad")), EdgeInsets::all(12.0));
+    assert_eq!(h.padding(h.find("kav-pad")), EdgeInsets::all(12.0));
+}
+
+#[cfg(feature = "overlays")]
+#[test]
+fn caller_nv_style_padding_combines_additively_with_safe_area_across_sheets() {
+    use nativeview_style::TypedStyle;
+    use nativeview_ui::{BottomSheet, Sheet, SheetSide};
+
+    SAFE_STORE.with(|s| *s.borrow_mut() = None);
+    let h = UiHarness::new(|| {
+        with_safe_area_store(SafeAreaInsets::new(59.0, 20.0, 34.0, 16.0), || {
+            let open = Signal::new(true);
+            view! {
+                Node {
+                    Sheet(
+                        open: open,
+                        side: SheetSide::Left,
+                        test_id: "left-sheet-pad",
+                        nv_style: TypedStyle::new().padding(12.0),
+                    ) {
+                        Text("sheet")
+                    }
+                    BottomSheet(
+                        open: open,
+                        test_id: "bot-sheet-pad",
+                        nv_style: TypedStyle::new().padding(12.0),
+                    ) {
+                        Text("bottom-sheet")
+                    }
+                }
+            }
+        })
+    });
+
+    // Left Sheet masks TOP|BOTTOM|LEFT (59, 0, 34, 16) + caller padding(12) => (71, 12, 46, 28).
+    assert_eq!(
+        h.padding(h.find("left-sheet-pad")),
+        EdgeInsets {
+            top: 71.0,
+            right: 12.0,
+            bottom: 46.0,
+            left: 28.0,
+        }
+    );
+
+    // BottomSheet masks BOTTOM|HORIZONTAL (0, 20, 34, 16) + caller padding(12) => (12, 32, 46, 28).
+    assert_eq!(
+        h.padding(h.find("bot-sheet-pad")),
+        EdgeInsets {
+            top: 12.0,
+            right: 32.0,
+            bottom: 46.0,
+            left: 28.0,
+        }
+    );
+}

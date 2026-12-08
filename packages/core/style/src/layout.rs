@@ -2,14 +2,16 @@
 //! builders on [`TypedStyle`].
 
 use nativeview_abi::{Dimension, EdgeInsets, FlexAlign, FlexDirection, FlexJustify};
+use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_tables::tables::FlexWrap;
 
 use crate::builders::{parse_flex_align, parse_flex_direction, parse_flex_justify};
 use crate::mask::{
-    L_ALIGN_ITEMS, L_ALIGN_SELF, L_FLEX_DIR, L_FLEX_GROW, L_FLEX_SHRINK, L_GAP, L_HEIGHT,
-    L_JUSTIFY, L_MAR_ALL, L_MAR_BOTTOM, L_MAR_LEFT, L_MAR_RIGHT, L_MAR_TOP, L_MAR_X, L_MAR_Y,
-    L_MAX_HEIGHT, L_MAX_WIDTH, L_MIN_HEIGHT, L_MIN_WIDTH, L_PAD_ALL, L_PAD_BOTTOM, L_PAD_LEFT,
-    L_PAD_RIGHT, L_PAD_TOP, L_PAD_X, L_PAD_Y, L_WIDTH,
+    E_PAD_INLINE_ANY, E_PAD_INLINE_END, E_PAD_INLINE_START, L_ALIGN_ITEMS, L_ALIGN_SELF,
+    L_FLEX_DIR, L_FLEX_GROW, L_FLEX_SHRINK, L_GAP, L_HEIGHT, L_JUSTIFY, L_MAR_ALL, L_MAR_BOTTOM,
+    L_MAR_LEFT, L_MAR_RIGHT, L_MAR_TOP, L_MAR_X, L_MAR_Y, L_MAX_HEIGHT, L_MAX_WIDTH, L_MIN_HEIGHT,
+    L_MIN_WIDTH, L_PAD_ALL, L_PAD_BOTTOM, L_PAD_LEFT, L_PAD_RIGHT, L_PAD_TOP, L_PAD_X, L_PAD_Y,
+    L_WIDTH,
 };
 use crate::TypedStyle;
 
@@ -390,6 +392,71 @@ impl TypedStyle {
         self
     }
 
+    /// Adds `insets` (clamped to finite non-negative points) onto this style's current padding on
+    /// all four edges, setting `L_PAD_ALL` so previously unset edges start from `0.0` and dynamic
+    /// inset reductions (such as device rotation) update every edge.
+    ///
+    /// If logical `padding_inline_start` / `padding_inline_end` are set on this style, the
+    /// corresponding horizontal inset (accounting for explicit [`LayoutDirection::Rtl`]) is also
+    /// added so applying the style preserves additive safe-area / inset padding.
+    #[inline]
+    pub fn add_padding_insets(mut self, insets: EdgeInsets) -> Self {
+        let add_top = Self::sanitize(insets.top).max(0.0);
+        let add_right = Self::sanitize(insets.right).max(0.0);
+        let add_bottom = Self::sanitize(insets.bottom).max(0.0);
+        let add_left = Self::sanitize(insets.left).max(0.0);
+        let m = self.layout_mask.bits();
+        let cur_top = if (m & L_PAD_TOP) != 0 {
+            self.layout.padding.top
+        } else {
+            0.0
+        };
+        let cur_right = if (m & L_PAD_RIGHT) != 0 {
+            self.layout.padding.right
+        } else {
+            0.0
+        };
+        let cur_bottom = if (m & L_PAD_BOTTOM) != 0 {
+            self.layout.padding.bottom
+        } else {
+            0.0
+        };
+        let cur_left = if (m & L_PAD_LEFT) != 0 {
+            self.layout.padding.left
+        } else {
+            0.0
+        };
+        self.layout.padding = EdgeInsets {
+            top: Self::sanitize(cur_top + add_top).max(0.0),
+            right: Self::sanitize(cur_right + add_right).max(0.0),
+            bottom: Self::sanitize(cur_bottom + add_bottom).max(0.0),
+            left: Self::sanitize(cur_left + add_left).max(0.0),
+        };
+        self.layout_mask |= L_PAD_ALL;
+
+        let em = self.layout_ext_mask.bits();
+        if (em & E_PAD_INLINE_ANY) != 0 {
+            let is_rtl = self.direction_value() == Some(LayoutDirection::Rtl);
+            let (add_start, add_end) = if is_rtl {
+                (add_right, add_left)
+            } else {
+                (add_left, add_right)
+            };
+            let ext = self.ext_mut();
+            if (em & E_PAD_INLINE_START) != 0
+                && let Some(start) = ext.padding_inline.start
+            {
+                ext.padding_inline.start = Some(Self::sanitize(start + add_start).max(0.0));
+            }
+            if (em & E_PAD_INLINE_END) != 0
+                && let Some(end) = ext.padding_inline.end
+            {
+                ext.padding_inline.end = Some(Self::sanitize(end + add_end).max(0.0));
+            }
+        }
+        self
+    }
+
     /// Sets uniform margin on all four edges in logical points.
     #[inline]
     pub fn margin(mut self, v: f32) -> Self {
@@ -470,5 +537,81 @@ impl TypedStyle {
         };
         self.layout_mask |= L_MAR_ALL;
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn add_padding_insets_merges_additively_with_caller_and_sanitizes() {
+        let safe = EdgeInsets {
+            top: 59.0,
+            right: 20.0,
+            bottom: 34.0,
+            left: 16.0,
+        };
+        // Full caller padding overrides base then adds safe-area insets.
+        let s = TypedStyle::new()
+            .padding_insets(EdgeInsets::all(4.0))
+            .merge_opt(Some(&TypedStyle::new().padding(12.0)))
+            .add_padding_insets(safe);
+        assert_eq!(
+            s.layout().padding,
+            EdgeInsets {
+                top: 71.0,
+                right: 32.0,
+                bottom: 46.0,
+                left: 28.0,
+            }
+        );
+        assert!(s.layout_mask().contains(L_PAD_ALL));
+
+        // Partial caller padding on an empty style starts unset edges from 0.0.
+        let partial = TypedStyle::new()
+            .padding_top(10.0)
+            .add_padding_insets(EdgeInsets {
+                top: 59.0,
+                right: -5.0,
+                bottom: f32::NAN,
+                left: f32::INFINITY,
+            });
+        assert_eq!(
+            partial.layout().padding,
+            EdgeInsets {
+                top: 69.0,
+                right: 0.0,
+                bottom: 0.0,
+                left: 0.0,
+            }
+        );
+        assert!(partial.layout_mask().contains(L_PAD_ALL));
+    }
+
+    #[test]
+    fn add_padding_insets_updates_logical_inline_padding_ltr_and_rtl() {
+        let safe = EdgeInsets {
+            top: 0.0,
+            right: 20.0,
+            bottom: 0.0,
+            left: 16.0,
+        };
+        let ltr = TypedStyle::new()
+            .padding_inline_start(8.0)
+            .padding_inline_end(12.0)
+            .add_padding_insets(safe);
+        let ltr_ext = ltr.layout_ext().expect("layout_ext");
+        assert_eq!(ltr_ext.padding_inline.start, Some(24.0));
+        assert_eq!(ltr_ext.padding_inline.end, Some(32.0));
+
+        let rtl = TypedStyle::new()
+            .rtl()
+            .padding_inline_start(8.0)
+            .padding_inline_end(12.0)
+            .add_padding_insets(safe);
+        let rtl_ext = rtl.layout_ext().expect("layout_ext");
+        assert_eq!(rtl_ext.padding_inline.start, Some(28.0));
+        assert_eq!(rtl_ext.padding_inline.end, Some(28.0));
     }
 }

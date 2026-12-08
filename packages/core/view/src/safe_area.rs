@@ -178,11 +178,11 @@ impl View for SafeArea {
             .style(move || {
                 let safe = use_safe_area_insets().masked(edges.get());
                 let base = base_padding.get().unwrap_or(EdgeInsets::all(0.0));
-                let combined = safe.add_to_edge_insets(base);
                 TypedStyle::new()
                     .flex_col()
+                    .padding_insets(base)
                     .merge_opt(nv_style.get().as_ref())
-                    .padding_insets(combined)
+                    .add_padding_insets(safe.to_edge_insets())
             })
             .child(inner)
             .mount(cx, target);

@@ -345,7 +345,6 @@ pub fn Sheet(
                     .max_width_pct(88.0)
                     .height_pct(100.0)
                     .flex_col()
-                    .padding_insets(safe.to_edge_insets())
                     .z_index(Layer::Modal.z())
                     .surface(TypedSurfaceStyle {
                         background: theme.surface.overlay,
@@ -360,6 +359,7 @@ pub fn Sheet(
                     SheetSide::Right => base.inset_right_px(0.0),
                 })
                 .merge_opt(nv_style_copy.get().as_ref())
+                .add_padding_insets(safe.to_edge_insets())
             })
             .on_press(move |cx| cx.stop_propagation())
             .on_custom("close", move |_| {

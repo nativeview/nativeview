@@ -79,13 +79,13 @@ pub fn KeyboardAvoidingView(
             TypedStyle::new()
                 .flex_col()
                 .width_pct(100.0)
-                .padding_insets(EdgeInsets {
+                .merge_opt(nv_style.get().as_ref())
+                .add_padding_insets(EdgeInsets {
                     top: 0.0,
                     right: 0.0,
                     bottom,
                     left: 0.0,
                 })
-                .merge_opt(nv_style.get().as_ref())
         })
         .child(scoped_children)
 }

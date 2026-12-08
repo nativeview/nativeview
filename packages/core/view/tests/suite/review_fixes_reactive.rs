@@ -579,3 +579,68 @@ fn view_safe_area_pads_consumes_and_exposes_window_insets_without_ui() {
     assert_eq!(inner_l.padding_top().value(), 0.0);
     assert_eq!(inner_l.padding_bottom().value(), 34.0);
 }
+
+#[test]
+fn view_safe_area_caller_nv_style_padding_merges_additively_with_insets() {
+    use nativeview_abi::EdgeInsets;
+    use nativeview_interop::traits::{ReactiveTraitStore, TraitStore};
+    use nativeview_style::TypedStyle;
+    use nativeview_tables::tables::Layout;
+    use nativeview_tables::TestIdExt;
+    use nativeview_view::{SafeArea, SafeAreaEdges, SafeAreaInsets, Text, TraitProvider};
+
+    let mut raw = TraitStore::new();
+    raw.set::<SafeAreaInsets>(SafeAreaInsets::new(59.0, 20.0, 34.0, 16.0));
+    let store = ReactiveTraitStore::new_root(raw);
+    let store_for_mount = store.clone();
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        TraitProvider::new(
+            store_for_mount,
+            (
+                SafeArea::new()
+                    .test_id("sa-all")
+                    .nv_style(TypedStyle::new().padding(12.0))
+                    .child(Text("all")),
+                SafeArea::new()
+                    .test_id("sa-partial")
+                    .edges(SafeAreaEdges::TOP | SafeAreaEdges::HORIZONTAL)
+                    .base_padding(EdgeInsets::all(8.0))
+                    .nv_style(TypedStyle::new().padding_top(12.0))
+                    .child(Text("partial")),
+            ),
+        )
+    });
+
+    surface.reconcile(FrameId(1));
+    let sa_all = surface.store().find_by_test_id("sa-all").expect("sa-all");
+    let all_l = surface.store().try_row::<Layout>(sa_all).expect("layout");
+    assert_eq!(all_l.padding_top().value(), 71.0);
+    assert_eq!(all_l.padding_right().value(), 32.0);
+    assert_eq!(all_l.padding_bottom().value(), 46.0);
+    assert_eq!(all_l.padding_left().value(), 28.0);
+
+    let sa_partial = surface
+        .store()
+        .find_by_test_id("sa-partial")
+        .expect("sa-partial");
+    let part_l = surface
+        .store()
+        .try_row::<Layout>(sa_partial)
+        .expect("layout");
+    assert_eq!(part_l.padding_top().value(), 71.0);
+    assert_eq!(part_l.padding_right().value(), 28.0);
+    assert_eq!(part_l.padding_bottom().value(), 8.0);
+    assert_eq!(part_l.padding_left().value(), 24.0);
+
+    // Rotate to zero insets: caller padding stays intact while safe-area drops cleanly to 0.
+    surface.run_in_runtime(|| {
+        assert!(store.set::<SafeAreaInsets>(SafeAreaInsets::ZERO));
+    });
+    surface.reconcile(FrameId(2));
+    let all_l2 = surface.store().try_row::<Layout>(sa_all).expect("layout");
+    assert_eq!(all_l2.padding_top().value(), 12.0);
+    assert_eq!(all_l2.padding_right().value(), 12.0);
+    assert_eq!(all_l2.padding_bottom().value(), 12.0);
+    assert_eq!(all_l2.padding_left().value(), 12.0);
+}

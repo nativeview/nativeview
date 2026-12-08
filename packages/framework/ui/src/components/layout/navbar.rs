@@ -138,7 +138,7 @@ pub fn Navbar(
                 .flex_row()
                 .width_pct(100.0)
                 .min_height_px(h + safe.top + safe.bottom)
-                .padding_insets(safe.add_to_edge_insets(EdgeInsets::symmetric(py, px)))
+                .padding_insets(EdgeInsets::symmetric(py, px))
                 .align_items(FlexAlign::Center)
                 .surface(TypedSurfaceStyle {
                     background: if is_elevated {
@@ -161,6 +161,7 @@ pub fn Navbar(
                     },
                 })
                 .merge_opt(nv_style.get().as_ref())
+                .add_padding_insets(safe.to_edge_insets())
         })
         .child(scoped_row)
 }
