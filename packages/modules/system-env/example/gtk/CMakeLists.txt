@@ -48,3 +48,6 @@ add_test(
   NAME system_env_gtk_self_test
   COMMAND system_env_gtk_showcase --self-test
 )
+set_tests_properties(system_env_gtk_self_test PROPERTIES
+  ENVIRONMENT "DBUS_SESSION_BUS_ADDRESS=;XDG_RUNTIME_DIR="
+)

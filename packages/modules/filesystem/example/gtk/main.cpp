@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -60,6 +61,7 @@ int run_self_test() {
     return 1;
   }
 
+#if GTK_CHECK_VERSION(4, 10, 0)
   // 4. Off-thread async pickFiles/saveFile queued onto GMainContext + cancel before dispatch
   //    completes deterministically with NV_MOD_CANCELLED even with no GUI display.
   std::atomic<int32_t> pick_status{0};
@@ -109,6 +111,20 @@ int run_self_test() {
               << closed_save << ")\n";
     return 1;
   }
+#else
+  // GTK < 4.10 lacks GtkFileDialog; verify pickFiles/saveFile report NV_MOD_UNSUPPORTED.
+  int32_t unsup_pick = 0;
+  int32_t unsup_save = 0;
+  host.pickFiles(sc::kSurface, 701u, sc::make_pick_options(temp_dir, true, false),
+                 [&](int32_t st, std::vector<std::string>) { unsup_pick = st; });
+  host.saveFile(sc::kSurface, 702u, sc::make_save_options(temp_dir),
+                [&](int32_t st, std::optional<std::string>) { unsup_save = st; });
+  if (unsup_pick != NV_MOD_UNSUPPORTED || unsup_save != NV_MOD_UNSUPPORTED) {
+    std::cerr << "FAIL: GTK < 4.10 did not report NV_MOD_UNSUPPORTED (" << unsup_pick << ", "
+              << unsup_save << ")\n";
+    return 1;
+  }
+#endif
 
   std::cout << "PASS: filesystem_gtk_self_test (" << detail << ")\n";
   return 0;
@@ -129,6 +145,17 @@ struct GuiState {
     gtk_text_buffer_insert(log_buffer, &end, text.c_str(), static_cast<int>(text.size()));
   }
 
+  void safe_append_log(std::string_view prefix, const char* detail = nullptr) noexcept {
+    try {
+      std::string line(prefix);
+      if (detail != nullptr) {
+        line += detail;
+      }
+      append_log(line);
+    } catch (...) {
+    }
+  }
+
   void refresh_paths() {
     if (paths_label == nullptr || host == nullptr) return;
     const std::string text = sc::format_standard_paths(*host);
@@ -138,16 +165,20 @@ struct GuiState {
 
 void on_refresh(GtkButton*, gpointer user_data) {
   auto* st = static_cast<GuiState*>(user_data);
+  if (st == nullptr || st->host == nullptr) return;
   try {
     st->refresh_paths();
     st->append_log("standardPath -> refreshed all 6 kinds");
   } catch (const std::exception& err) {
-    st->append_log(std::string("standardPath -> ") + err.what());
+    st->safe_append_log("standardPath -> ", err.what());
+  } catch (...) {
+    st->safe_append_log("standardPath -> unknown error");
   }
 }
 
 void on_sandbox(GtkButton*, gpointer user_data) {
   auto* st = static_cast<GuiState*>(user_data);
+  if (st == nullptr || st->host == nullptr) return;
   try {
     const std::string temp_dir =
         st->host->standardPath(sc::kSurface, nv::hybrid::StandardPathKind::Temp);
@@ -156,12 +187,15 @@ void on_sandbox(GtkButton*, gpointer user_data) {
         sc::run_sandbox_file_roundtrip(std::filesystem::path(temp_dir), "gtk_gui", &detail);
     st->append_log(std::string("sandbox -> ") + (ok ? "OK: " : "FAIL: ") + detail);
   } catch (const std::exception& err) {
-    st->append_log(std::string("sandbox -> ") + err.what());
+    st->safe_append_log("sandbox -> ", err.what());
+  } catch (...) {
+    st->safe_append_log("sandbox -> unknown error");
   }
 }
 
 void on_pick(GtkButton*, gpointer user_data) {
   auto* st = static_cast<GuiState*>(user_data);
+  if (st == nullptr || st->host == nullptr) return;
   try {
     const std::string initial_dir =
         st->host->standardPath(sc::kSurface, nv::hybrid::StandardPathKind::Documents);
@@ -169,19 +203,28 @@ void on_pick(GtkButton*, gpointer user_data) {
     st->active_request_id = req;
     st->host->pickFiles(sc::kSurface, req, sc::make_pick_options(initial_dir, true, false),
                         [st, req](int32_t status, std::vector<std::string> files) {
-                          std::string msg = "pickFiles(req=" + std::to_string(req) +
-                                            ") -> status=" + std::to_string(status) +
-                                            ", count=" + std::to_string(files.size());
-                          for (const auto& f : files) msg += "\n  " + f;
-                          st->append_log(msg);
+                          try {
+                            if (st->active_request_id == req) {
+                              st->active_request_id = 0u;
+                            }
+                            std::string msg = "pickFiles(req=" + std::to_string(req) +
+                                              ") -> status=" + std::to_string(status) +
+                                              ", count=" + std::to_string(files.size());
+                            for (const auto& f : files) msg += "\n  " + f;
+                            st->append_log(msg);
+                          } catch (...) {
+                          }
                         });
   } catch (const std::exception& err) {
-    st->append_log(std::string("pickFiles -> ") + err.what());
+    st->safe_append_log("pickFiles -> ", err.what());
+  } catch (...) {
+    st->safe_append_log("pickFiles -> unknown error");
   }
 }
 
 void on_save(GtkButton*, gpointer user_data) {
   auto* st = static_cast<GuiState*>(user_data);
+  if (st == nullptr || st->host == nullptr) return;
   try {
     const std::string initial_dir =
         st->host->standardPath(sc::kSurface, nv::hybrid::StandardPathKind::Documents);
@@ -189,19 +232,28 @@ void on_save(GtkButton*, gpointer user_data) {
     st->active_request_id = req;
     st->host->saveFile(sc::kSurface, req, sc::make_save_options(initial_dir),
                        [st, req](int32_t status, std::optional<std::string> path) {
-                         const std::string msg =
-                             "saveFile(req=" + std::to_string(req) +
-                             ") -> status=" + std::to_string(status) +
-                             ", path=" + (path.has_value() ? *path : std::string("(none)"));
-                         st->append_log(msg);
+                         try {
+                           if (st->active_request_id == req) {
+                             st->active_request_id = 0u;
+                           }
+                           const std::string msg =
+                               "saveFile(req=" + std::to_string(req) +
+                               ") -> status=" + std::to_string(status) +
+                               ", path=" + (path.has_value() ? *path : std::string("(none)"));
+                           st->append_log(msg);
+                         } catch (...) {
+                         }
                        });
   } catch (const std::exception& err) {
-    st->append_log(std::string("saveFile -> ") + err.what());
+    st->safe_append_log("saveFile -> ", err.what());
+  } catch (...) {
+    st->safe_append_log("saveFile -> unknown error");
   }
 }
 
 void on_cancel(GtkButton*, gpointer user_data) {
   auto* st = static_cast<GuiState*>(user_data);
+  if (st == nullptr || st->host == nullptr) return;
   try {
     if (st->active_request_id != 0u) {
       st->host->cancel(sc::kSurface, st->active_request_id);
@@ -211,12 +263,15 @@ void on_cancel(GtkButton*, gpointer user_data) {
       st->append_log("cancel -> no active request");
     }
   } catch (const std::exception& err) {
-    st->append_log(std::string("cancel -> ") + err.what());
+    st->safe_append_log("cancel -> ", err.what());
+  } catch (...) {
+    st->safe_append_log("cancel -> unknown error");
   }
 }
 
 void on_probes(GtkButton*, gpointer user_data) {
   auto* st = static_cast<GuiState*>(user_data);
+  if (st == nullptr || st->host == nullptr) return;
   try {
     std::string detail;
     if (!sc::verify_extension_sanitization_probes(&detail)) {
@@ -229,69 +284,85 @@ void on_probes(GtkButton*, gpointer user_data) {
     }
     st->append_log("probes -> PASS: extension sanitization + NV_MOD_INVALID_ARG/CODEC/UNSUPPORTED");
   } catch (const std::exception& err) {
-    st->append_log(std::string("probes -> ") + err.what());
+    st->safe_append_log("probes -> ", err.what());
+  } catch (...) {
+    st->safe_append_log("probes -> unknown error");
   }
 }
 
 void on_window_destroy(GtkWidget*, gpointer user_data) {
   auto* st = static_cast<GuiState*>(user_data);
-  st->paths_label = nullptr;
-  st->log_buffer = nullptr;
-  st->host.reset();
+  if (st == nullptr) return;
+  try {
+    st->paths_label = nullptr;
+    st->log_buffer = nullptr;
+    st->active_request_id = 0u;
+    st->host.reset();
+  } catch (...) {
+  }
 }
 
 void on_activate(GtkApplication* app, gpointer user_data) {
-  auto* st = static_cast<GuiState*>(user_data);
+  if (app == nullptr || user_data == nullptr) return;
+  try {
+    if (GtkWindow* existing = gtk_application_get_active_window(app)) {
+      gtk_window_present(existing);
+      return;
+    }
 
-  GtkWidget* window = gtk_application_window_new(app);
-  gtk_window_set_title(GTK_WINDOW(window), "NV Filesystem GTK4 Showcase");
-  gtk_window_set_default_size(GTK_WINDOW(window), 780, 520);
-  g_signal_connect(window, "destroy", G_CALLBACK(on_window_destroy), st);
+    auto* st = static_cast<GuiState*>(user_data);
 
-  st->host = std::make_unique<GtkFilesystemHost>(GTK_WINDOW(window));
+    GtkWidget* window = gtk_application_window_new(app);
+    gtk_window_set_title(GTK_WINDOW(window), "NV Filesystem GTK4 Showcase");
+    gtk_window_set_default_size(GTK_WINDOW(window), 780, 520);
+    g_signal_connect(window, "destroy", G_CALLBACK(on_window_destroy), st);
 
-  GtkWidget* root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
-  gtk_box_append(
-      GTK_BOX(root),
-      gtk_label_new(
-          "GtkFilesystemHost: GLib XDG standard paths + async GtkFileDialog + validation probes"));
+    st->host = std::make_unique<GtkFilesystemHost>(GTK_WINDOW(window));
 
-  GtkWidget* paths = gtk_label_new("");
-  gtk_label_set_xalign(GTK_LABEL(paths), 0.0f);
-  gtk_label_set_selectable(GTK_LABEL(paths), TRUE);
-  st->paths_label = GTK_LABEL(paths);
-  gtk_box_append(GTK_BOX(root), paths);
+    GtkWidget* root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    gtk_box_append(
+        GTK_BOX(root),
+        gtk_label_new(
+            "GtkFilesystemHost: GLib XDG standard paths + async GtkFileDialog + validation probes"));
 
-  GtkWidget* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-  GtkWidget* refresh_btn = gtk_button_new_with_label("Refresh Paths");
-  GtkWidget* sandbox_btn = gtk_button_new_with_label("Temp File Round-Trip");
-  GtkWidget* pick_btn = gtk_button_new_with_label("Open File Picker");
-  GtkWidget* save_btn = gtk_button_new_with_label("Save File Dialog");
-  GtkWidget* cancel_btn = gtk_button_new_with_label("Cancel Active Dialog");
-  GtkWidget* probes_btn = gtk_button_new_with_label("Run Validation Probes");
-  g_signal_connect(refresh_btn, "clicked", G_CALLBACK(on_refresh), st);
-  g_signal_connect(sandbox_btn, "clicked", G_CALLBACK(on_sandbox), st);
-  g_signal_connect(pick_btn, "clicked", G_CALLBACK(on_pick), st);
-  g_signal_connect(save_btn, "clicked", G_CALLBACK(on_save), st);
-  g_signal_connect(cancel_btn, "clicked", G_CALLBACK(on_cancel), st);
-  g_signal_connect(probes_btn, "clicked", G_CALLBACK(on_probes), st);
-  gtk_box_append(GTK_BOX(row), refresh_btn);
-  gtk_box_append(GTK_BOX(row), sandbox_btn);
-  gtk_box_append(GTK_BOX(row), pick_btn);
-  gtk_box_append(GTK_BOX(row), save_btn);
-  gtk_box_append(GTK_BOX(row), cancel_btn);
-  gtk_box_append(GTK_BOX(row), probes_btn);
-  gtk_box_append(GTK_BOX(root), row);
+    GtkWidget* paths = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(paths), 0.0f);
+    gtk_label_set_selectable(GTK_LABEL(paths), TRUE);
+    st->paths_label = GTK_LABEL(paths);
+    gtk_box_append(GTK_BOX(root), paths);
 
-  GtkWidget* text_view = gtk_text_view_new();
-  gtk_text_view_set_editable(GTK_TEXT_VIEW(text_view), FALSE);
-  gtk_widget_set_vexpand(text_view, TRUE);
-  st->log_buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(text_view));
-  gtk_box_append(GTK_BOX(root), text_view);
+    GtkWidget* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget* refresh_btn = gtk_button_new_with_label("Refresh Paths");
+    GtkWidget* sandbox_btn = gtk_button_new_with_label("Temp File Round-Trip");
+    GtkWidget* pick_btn = gtk_button_new_with_label("Open File Picker");
+    GtkWidget* save_btn = gtk_button_new_with_label("Save File Dialog");
+    GtkWidget* cancel_btn = gtk_button_new_with_label("Cancel Active Dialog");
+    GtkWidget* probes_btn = gtk_button_new_with_label("Run Validation Probes");
+    g_signal_connect(refresh_btn, "clicked", G_CALLBACK(on_refresh), st);
+    g_signal_connect(sandbox_btn, "clicked", G_CALLBACK(on_sandbox), st);
+    g_signal_connect(pick_btn, "clicked", G_CALLBACK(on_pick), st);
+    g_signal_connect(save_btn, "clicked", G_CALLBACK(on_save), st);
+    g_signal_connect(cancel_btn, "clicked", G_CALLBACK(on_cancel), st);
+    g_signal_connect(probes_btn, "clicked", G_CALLBACK(on_probes), st);
+    gtk_box_append(GTK_BOX(row), refresh_btn);
+    gtk_box_append(GTK_BOX(row), sandbox_btn);
+    gtk_box_append(GTK_BOX(row), pick_btn);
+    gtk_box_append(GTK_BOX(row), save_btn);
+    gtk_box_append(GTK_BOX(row), cancel_btn);
+    gtk_box_append(GTK_BOX(row), probes_btn);
+    gtk_box_append(GTK_BOX(root), row);
 
-  gtk_window_set_child(GTK_WINDOW(window), root);
-  st->refresh_paths();
-  gtk_window_present(GTK_WINDOW(window));
+    GtkWidget* text_view = gtk_text_view_new();
+    gtk_text_view_set_editable(GTK_TEXT_VIEW(text_view), FALSE);
+    gtk_widget_set_vexpand(text_view, TRUE);
+    st->log_buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(text_view));
+    gtk_box_append(GTK_BOX(root), text_view);
+
+    gtk_window_set_child(GTK_WINDOW(window), root);
+    st->refresh_paths();
+    gtk_window_present(GTK_WINDOW(window));
+  } catch (...) {
+  }
 }
 
 int run_gui(int argc, char** argv) {

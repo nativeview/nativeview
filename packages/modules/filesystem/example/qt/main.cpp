@@ -2,8 +2,10 @@
 #include <cstring>
 #include <filesystem>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <QApplication>
@@ -12,6 +14,7 @@
 #include <QLabel>
 #include <QMainWindow>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QPushButton>
 #include <QVBoxLayout>
 #include <QWidget>
@@ -23,6 +26,19 @@ namespace {
 
 using nv::filesystem_qt::QtFilesystemHost;
 namespace sc = nv::filesystem::showcase;
+
+void safe_append_log(
+    QPlainTextEdit* log_view, std::string_view prefix, const char* detail = nullptr) noexcept {
+  if (log_view == nullptr) return;
+  try {
+    std::string line(prefix);
+    if (detail != nullptr) {
+      line += detail;
+    }
+    log_view->appendPlainText(QString::fromStdString(line));
+  } catch (...) {
+  }
+}
 
 void pump_qt(QApplication& app, int rounds = 8) {
   for (int i = 0; i < rounds; ++i) {
@@ -138,7 +154,7 @@ int run_gui(int& argc, char** argv) {
   log_view->setReadOnly(true);
 
   uint64_t next_request_id = 1u;
-  uint64_t active_request_id = 0u;
+  auto active_request_id = std::make_shared<uint64_t>(0u);
 
   auto refresh_paths = [&]() {
     paths_label->setText(QString::fromStdString(sc::format_standard_paths(host)));
@@ -162,8 +178,14 @@ int run_gui(int& argc, char** argv) {
   window.setCentralWidget(central);
 
   QObject::connect(refresh_btn, &QPushButton::clicked, &window, [&]() {
-    refresh_paths();
-    log_view->appendPlainText("standardPath -> refreshed all 6 kinds");
+    try {
+      refresh_paths();
+      log_view->appendPlainText("standardPath -> refreshed all 6 kinds");
+    } catch (const std::exception& err) {
+      safe_append_log(log_view, "standardPath -> ", err.what());
+    } catch (...) {
+      safe_append_log(log_view, "standardPath -> unknown error");
+    }
   });
 
   QObject::connect(sandbox_btn, &QPushButton::clicked, &window, [&]() {
@@ -174,7 +196,9 @@ int run_gui(int& argc, char** argv) {
       log_view->appendPlainText(
           QString::fromStdString(std::string("sandbox -> ") + (ok ? "OK: " : "FAIL: ") + detail));
     } catch (const std::exception& err) {
-      log_view->appendPlainText(QString::fromStdString(std::string("sandbox -> ") + err.what()));
+      safe_append_log(log_view, "sandbox -> ", err.what());
+    } catch (...) {
+      safe_append_log(log_view, "sandbox -> unknown error");
     }
   });
 
@@ -183,17 +207,27 @@ int run_gui(int& argc, char** argv) {
       const std::string initial_dir =
           host.standardPath(sc::kSurface, nv::hybrid::StandardPathKind::Documents);
       const uint64_t req = next_request_id++;
-      active_request_id = req;
+      *active_request_id = req;
+      QPointer<QPlainTextEdit> safe_log(log_view);
       host.pickFiles(sc::kSurface, req, sc::make_pick_options(initial_dir, true, false),
-                     [log_view, req](int32_t status, std::vector<std::string> files) {
-                       std::string msg = "pickFiles(req=" + std::to_string(req) +
-                                         ") -> status=" + std::to_string(status) +
-                                         ", count=" + std::to_string(files.size());
-                       for (const auto& f : files) msg += "\n  " + f;
-                       log_view->appendPlainText(QString::fromStdString(msg));
+                     [safe_log, active_request_id, req](int32_t status, std::vector<std::string> files) {
+                       try {
+                         if (*active_request_id == req) {
+                           *active_request_id = 0u;
+                         }
+                         if (safe_log == nullptr) return;
+                         std::string msg = "pickFiles(req=" + std::to_string(req) +
+                                           ") -> status=" + std::to_string(status) +
+                                           ", count=" + std::to_string(files.size());
+                         for (const auto& f : files) msg += "\n  " + f;
+                         safe_log->appendPlainText(QString::fromStdString(msg));
+                       } catch (...) {
+                       }
                      });
     } catch (const std::exception& err) {
-      log_view->appendPlainText(QString::fromStdString(std::string("pickFiles -> ") + err.what()));
+      safe_append_log(log_view, "pickFiles -> ", err.what());
+    } catch (...) {
+      safe_append_log(log_view, "pickFiles -> unknown error");
     }
   });
 
@@ -202,42 +236,64 @@ int run_gui(int& argc, char** argv) {
       const std::string initial_dir =
           host.standardPath(sc::kSurface, nv::hybrid::StandardPathKind::Documents);
       const uint64_t req = next_request_id++;
-      active_request_id = req;
+      *active_request_id = req;
+      QPointer<QPlainTextEdit> safe_log(log_view);
       host.saveFile(sc::kSurface, req, sc::make_save_options(initial_dir),
-                    [log_view, req](int32_t status, std::optional<std::string> path) {
-                      const std::string msg =
-                          "saveFile(req=" + std::to_string(req) +
-                          ") -> status=" + std::to_string(status) +
-                          ", path=" + (path.has_value() ? *path : std::string("(none)"));
-                      log_view->appendPlainText(QString::fromStdString(msg));
+                    [safe_log, active_request_id, req](int32_t status, std::optional<std::string> path) {
+                      try {
+                        if (*active_request_id == req) {
+                          *active_request_id = 0u;
+                        }
+                        if (safe_log == nullptr) return;
+                        const std::string msg =
+                            "saveFile(req=" + std::to_string(req) +
+                            ") -> status=" + std::to_string(status) +
+                            ", path=" + (path.has_value() ? *path : std::string("(none)"));
+                        safe_log->appendPlainText(QString::fromStdString(msg));
+                      } catch (...) {
+                      }
                     });
     } catch (const std::exception& err) {
-      log_view->appendPlainText(QString::fromStdString(std::string("saveFile -> ") + err.what()));
+      safe_append_log(log_view, "saveFile -> ", err.what());
+    } catch (...) {
+      safe_append_log(log_view, "saveFile -> unknown error");
     }
   });
 
   QObject::connect(cancel_btn, &QPushButton::clicked, &window, [&]() {
-    if (active_request_id != 0u) {
-      host.cancel(sc::kSurface, active_request_id);
-      log_view->appendPlainText(
-          QString::fromStdString("cancel -> req=" + std::to_string(active_request_id)));
-      active_request_id = 0u;
-    } else {
-      log_view->appendPlainText("cancel -> no active request");
+    try {
+      if (*active_request_id != 0u) {
+        const uint64_t req = *active_request_id;
+        host.cancel(sc::kSurface, req);
+        log_view->appendPlainText(QString::fromStdString("cancel -> req=" + std::to_string(req)));
+        *active_request_id = 0u;
+      } else {
+        log_view->appendPlainText("cancel -> no active request");
+      }
+    } catch (const std::exception& err) {
+      safe_append_log(log_view, "cancel -> ", err.what());
+    } catch (...) {
+      safe_append_log(log_view, "cancel -> unknown error");
     }
   });
 
   QObject::connect(probes_btn, &QPushButton::clicked, &window, [&]() {
-    std::string detail;
-    const bool ext_ok = sc::verify_extension_sanitization_probes(&detail);
-    if (!ext_ok) {
-      log_view->appendPlainText(QString::fromStdString("probes -> FAIL: " + detail));
-      return;
+    try {
+      std::string detail;
+      const bool ext_ok = sc::verify_extension_sanitization_probes(&detail);
+      if (!ext_ok) {
+        log_view->appendPlainText(QString::fromStdString("probes -> FAIL: " + detail));
+        return;
+      }
+      const bool wire_ok = sc::verify_wire_and_enum_probes(host, &detail);
+      log_view->appendPlainText(QString::fromStdString(
+          wire_ok ? "probes -> PASS: extension sanitization + NV_MOD_INVALID_ARG/CODEC/UNSUPPORTED"
+                  : ("probes -> FAIL: " + detail)));
+    } catch (const std::exception& err) {
+      safe_append_log(log_view, "probes -> ", err.what());
+    } catch (...) {
+      safe_append_log(log_view, "probes -> unknown error");
     }
-    const bool wire_ok = sc::verify_wire_and_enum_probes(host, &detail);
-    log_view->appendPlainText(QString::fromStdString(
-        wire_ok ? "probes -> PASS: extension sanitization + NV_MOD_INVALID_ARG/CODEC/UNSUPPORTED"
-                : ("probes -> FAIL: " + detail)));
   });
 
   refresh_paths();

@@ -2,6 +2,7 @@
 #include <cstring>
 #include <iostream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <QApplication>
@@ -17,6 +18,7 @@
 #include <QScreen>
 #include <QVBoxLayout>
 #include <QWidget>
+#include <QtGlobal>
 
 #include <nv/system_env/qt/host.hpp>
 #include "../presets.hpp"
@@ -72,15 +74,36 @@ struct WireCapture {
   std::vector<uint8_t> bytes;
 };
 
+void safe_append_log(
+    QPlainTextEdit* log_view, std::string_view prefix, const char* detail = nullptr) noexcept {
+  if (log_view == nullptr) return;
+  try {
+    std::string line(prefix);
+    if (detail != nullptr) {
+      line += detail;
+    }
+    log_view->appendPlainText(QString::fromStdString(line));
+  } catch (...) {
+  }
+}
+
 void on_wire_done(
     void* ctx, uint64_t req_id, int32_t status, const uint8_t* ptr, size_t len) noexcept {
   auto* cap = static_cast<WireCapture*>(ctx);
   if (cap == nullptr) return;
-  cap->done = true;
-  cap->req_id = req_id;
-  cap->status = status;
-  if (ptr != nullptr && len > 0u) {
-    cap->bytes.assign(ptr, ptr + len);
+  try {
+    cap->done = true;
+    cap->req_id = req_id;
+    cap->status = status;
+    cap->bytes.clear();
+    if (ptr != nullptr && len > 0u) {
+      cap->bytes.assign(ptr, ptr + len);
+    }
+  } catch (...) {
+    cap->done = true;
+    cap->req_id = req_id;
+    cap->status = NV_MOD_INTERNAL_ERROR;
+    cap->bytes.clear();
   }
 }
 
@@ -171,7 +194,11 @@ int run_self_test(int& argc, char** argv) {
   const uint32_t expected_accent =
       (theme.accentRgba == 0x2266AAFFu) ? 0x3377BBFFu : 0x2266AAFFu;
   updated_pal.setColor(
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
       QPalette::Accent,
+#else
+      QPalette::Highlight,
+#endif
       QColor(static_cast<int>((expected_accent >> 24u) & 0xFFu),
              static_cast<int>((expected_accent >> 16u) & 0xFFu),
              static_cast<int>((expected_accent >> 8u) & 0xFFu),
@@ -240,17 +267,26 @@ int run_gui(int& argc, char** argv) {
   NvDirectEventSink sink{&collector, &EventCollector::on_direct_event};
   bool subscribed = false;
 
-  auto refresh_panel = [&]() {
+  auto refresh_panel = [&]() noexcept -> bool {
     try {
       const auto theme = host.getTheme(sc::kSurface);
       const auto loc = host.getLocale(sc::kSurface);
       snapshot_label->setText(QString::fromStdString(
           sc::format_snapshot_panel(theme, loc, primary_screen_refresh_hz())));
+      return true;
     } catch (const nv::host::DirectError& err) {
-      log_view->appendPlainText(
-          QString::fromStdString("snapshot -> status=" + std::to_string(err.code())));
+      try {
+        const std::string code_str = std::to_string(err.code());
+        safe_append_log(log_view, "snapshot -> status=", code_str.c_str());
+      } catch (...) {
+      }
+      return false;
     } catch (const std::exception& err) {
-      log_view->appendPlainText(QString::fromStdString(std::string("snapshot -> ") + err.what()));
+      safe_append_log(log_view, "snapshot -> ", err.what());
+      return false;
+    } catch (...) {
+      safe_append_log(log_view, "snapshot -> unknown error");
+      return false;
     }
   };
 
@@ -268,8 +304,15 @@ int run_gui(int& argc, char** argv) {
   window.setCentralWidget(central);
 
   QObject::connect(refresh_btn, &QPushButton::clicked, &window, [&]() {
-    refresh_panel();
-    log_view->appendPlainText("refresh -> snapshot updated");
+    try {
+      if (refresh_panel()) {
+        log_view->appendPlainText("refresh -> snapshot updated");
+      }
+    } catch (const std::exception& err) {
+      safe_append_log(log_view, "refresh -> ", err.what());
+    } catch (...) {
+      safe_append_log(log_view, "refresh -> unknown error");
+    }
   });
 
   QObject::connect(toggle_sub_btn, &QPushButton::clicked, &window, [&]() {
@@ -286,8 +329,9 @@ int run_gui(int& argc, char** argv) {
         log_view->appendPlainText("subscription -> started");
       }
     } catch (const std::exception& err) {
-      log_view->appendPlainText(
-          QString::fromStdString(std::string("subscription -> ") + err.what()));
+      safe_append_log(log_view, "subscription -> ", err.what());
+    } catch (...) {
+      safe_append_log(log_view, "subscription -> unknown error");
     }
   });
 
@@ -295,8 +339,9 @@ int run_gui(int& argc, char** argv) {
     try {
       host.notify_theme_changed(true);
     } catch (const std::exception& err) {
-      log_view->appendPlainText(
-          QString::fromStdString(std::string("notify_theme_changed -> ") + err.what()));
+      safe_append_log(log_view, "notify_theme_changed -> ", err.what());
+    } catch (...) {
+      safe_append_log(log_view, "notify_theme_changed -> unknown error");
     }
   });
 
@@ -304,8 +349,9 @@ int run_gui(int& argc, char** argv) {
     try {
       host.notify_locale_changed(true);
     } catch (const std::exception& err) {
-      log_view->appendPlainText(
-          QString::fromStdString(std::string("notify_locale_changed -> ") + err.what()));
+      safe_append_log(log_view, "notify_locale_changed -> ", err.what());
+    } catch (...) {
+      safe_append_log(log_view, "notify_locale_changed -> unknown error");
     }
   });
 

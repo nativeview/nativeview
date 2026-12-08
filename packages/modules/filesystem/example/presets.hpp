@@ -12,10 +12,18 @@
 #include <fstream>
 #include <iostream>
 #include <optional>
+#include <random>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#if defined(_WIN32)
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
 
 #include <nv/filesystem/FilesystemHybridSpec.generated.hpp>
 #include <nv/filesystem/helpers.hpp>
@@ -107,20 +115,50 @@ inline std::string format_standard_paths(nv::hybrid::HybridFilesystemHost& host)
 class ScopedTempWorkspace final {
  public:
   ScopedTempWorkspace(const std::filesystem::path& temp_root, const char* tag) {
+    if (temp_root.empty()) {
+      throw std::invalid_argument("ScopedTempWorkspace: temp_root must not be empty");
+    }
     static std::atomic<uint64_t> seq{0u};
-    const auto ticks = std::chrono::steady_clock::now().time_since_epoch().count();
-    const uint64_t id = seq.fetch_add(1u, std::memory_order_relaxed);
-    root_ = temp_root / (std::string("nv_fs_showcase_") + tag + "_" + std::to_string(ticks) +
-                         "_" + std::to_string(id));
-    std::filesystem::create_directories(root_);
+    const char* safe_tag = (tag != nullptr && tag[0] != '\0') ? tag : "ws";
+#if defined(_WIN32)
+    const auto pid = static_cast<uint64_t>(_getpid());
+#else
+    const auto pid = static_cast<uint64_t>(::getpid());
+#endif
+    std::random_device rd;
+    std::mt19937_64 rng(
+        (static_cast<uint64_t>(rd()) << 32u) ^ static_cast<uint64_t>(rd()) ^
+        static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count()) ^
+        (pid << 16u));
+
+    for (int attempt = 0; attempt < 64; ++attempt) {
+      const auto ticks = std::chrono::steady_clock::now().time_since_epoch().count();
+      const uint64_t id = seq.fetch_add(1u, std::memory_order_relaxed);
+      const uint64_t rnd = rng();
+      std::filesystem::path candidate =
+          temp_root / (std::string("nv_fs_showcase_") + safe_tag + "_" + std::to_string(pid) +
+                       "_" + std::to_string(ticks) + "_" + std::to_string(rnd) + "_" +
+                       std::to_string(id));
+      std::error_code ec;
+      if (std::filesystem::create_directory(candidate, ec)) {
+        root_ = std::move(candidate);
+        created_ = true;
+        return;
+      }
+      if (ec && ec != std::errc::file_exists) {
+        throw std::filesystem::filesystem_error(
+            "ScopedTempWorkspace: create_directory failed", candidate, ec);
+      }
+    }
+    throw std::runtime_error("ScopedTempWorkspace: failed to create unique temp directory");
   }
 
   ScopedTempWorkspace(const ScopedTempWorkspace&) = delete;
   ScopedTempWorkspace& operator=(const ScopedTempWorkspace&) = delete;
 
   ~ScopedTempWorkspace() {
-    std::error_code ec;
-    if (!root_.empty()) {
+    if (created_ && !root_.empty()) {
+      std::error_code ec;
       std::filesystem::remove_all(root_, ec);
     }
   }
@@ -129,6 +167,7 @@ class ScopedTempWorkspace final {
 
  private:
   std::filesystem::path root_;
+  bool created_ = false;
 };
 
 /// Exercises write / stat / read / list / delete inside an isolated temp directory cleaned on exit.
@@ -191,6 +230,9 @@ inline bool run_sandbox_file_roundtrip(
     return true;
   } catch (const std::exception& ex) {
     if (detail != nullptr) *detail = ex.what();
+    return false;
+  } catch (...) {
+    if (detail != nullptr) *detail = "unknown error";
     return false;
   }
 }
@@ -302,10 +344,18 @@ inline bool verify_wire_and_enum_probes(
   const auto on_done = [](void* ctx, uint64_t, int32_t status, const uint8_t* ptr,
                           size_t len) noexcept {
     auto* c = static_cast<WireCap*>(ctx);
-    c->done = true;
-    c->status = status;
-    if (ptr != nullptr && len > 0u) {
-      c->value.assign(reinterpret_cast<const char*>(ptr), len);
+    if (c == nullptr) return;
+    try {
+      c->done = true;
+      c->status = status;
+      c->value.clear();
+      if (ptr != nullptr && len > 0u) {
+        c->value.assign(reinterpret_cast<const char*>(ptr), len);
+      }
+    } catch (...) {
+      c->done = true;
+      c->status = NV_MOD_INTERNAL_ERROR;
+      c->value.clear();
     }
   };
 

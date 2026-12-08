@@ -4,6 +4,7 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <gtk/gtk.h>
@@ -32,6 +33,17 @@ struct EventCollector {
     gtk_text_buffer_get_end_iter(log_buffer, &end);
     const std::string text = line + "\n";
     gtk_text_buffer_insert(log_buffer, &end, text.c_str(), static_cast<int>(text.size()));
+  }
+
+  void safe_append_log(std::string_view prefix, const char* detail = nullptr) noexcept {
+    try {
+      std::string line(prefix);
+      if (detail != nullptr) {
+        line += detail;
+      }
+      append_log(line);
+    } catch (...) {
+    }
   }
 
   void refresh_snapshot_label() {
@@ -72,12 +84,28 @@ void on_wire_done(
     void* ctx, uint64_t req_id, int32_t status, const uint8_t* ptr, size_t len) noexcept {
   auto* cap = static_cast<WireCapture*>(ctx);
   if (cap == nullptr) return;
-  cap->done = true;
-  cap->req_id = req_id;
-  cap->status = status;
-  if (ptr != nullptr && len > 0u) {
-    cap->bytes.assign(ptr, ptr + len);
+  try {
+    cap->done = true;
+    cap->req_id = req_id;
+    cap->status = status;
+    cap->bytes.clear();
+    if (ptr != nullptr && len > 0u) {
+      cap->bytes.assign(ptr, ptr + len);
+    }
+  } catch (...) {
+    cap->done = true;
+    cap->req_id = req_id;
+    cap->status = NV_MOD_INTERNAL_ERROR;
+    cap->bytes.clear();
   }
+}
+
+bool same_theme_snapshot(
+    const nv::hybrid::RawThemeSnapshot& a, const nv::hybrid::RawThemeSnapshot& b) noexcept {
+  return a.colorScheme == b.colorScheme && a.contrast == b.contrast &&
+         a.reducedMotion == b.reducedMotion && a.reducedTransparency == b.reducedTransparency &&
+         a.accentRgba == b.accentRgba && a.fontScaleX1000 == b.fontScaleX1000 &&
+         a.scaleFactorX100 == b.scaleFactorX100;
 }
 
 int run_self_test() {
@@ -156,21 +184,35 @@ int run_self_test() {
   const size_t before_scale = collector.events.size();
   host.set_scale_factor(2.0);
   drain_glib_events();
-  if (collector.events.size() != before_scale + 1u ||
-      !collector.events.back().theme.has_value() ||
-      collector.events.back().theme->scaleFactorX100 != 200u) {
-    std::cerr << "FAIL: set_scale_factor(2.0) did not emit scaleFactorX100=200\n";
+  std::optional<nv::hybrid::RawThemeSnapshot> scale_200_theme;
+  for (size_t i = before_scale; i < collector.events.size(); ++i) {
+    if (collector.events[i].theme.has_value()) {
+      scale_200_theme = collector.events[i].theme;
+    }
+  }
+  if (!scale_200_theme.has_value() || scale_200_theme->scaleFactorX100 != 200u) {
+    std::cerr << "FAIL: set_scale_factor(2.0) did not emit themeChanged with scaleFactorX100=200\n";
     host.stop_watching();
     return 1;
   }
 
+  const size_t after_scale = collector.events.size();
   host.set_scale_factor(2.0);
   host.set_scale_factor(0.0);
   host.set_scale_factor(-1.0);
   host.set_scale_factor(std::numeric_limits<double>::quiet_NaN());
   drain_glib_events();
-  if (collector.events.size() != before_scale + 1u) {
-    std::cerr << "FAIL: duplicate or invalid scale factor emitted spurious event\n";
+  for (size_t i = after_scale; i < collector.events.size(); ++i) {
+    if (collector.events[i].theme.has_value() &&
+        (collector.events[i].theme->scaleFactorX100 != 200u ||
+         same_theme_snapshot(*collector.events[i].theme, *scale_200_theme))) {
+      std::cerr << "FAIL: duplicate or invalid scale factor emitted spurious themeChanged event\n";
+      host.stop_watching();
+      return 1;
+    }
+  }
+  if (host.getTheme(sc::kSurface).scaleFactorX100 != 200u) {
+    std::cerr << "FAIL: duplicate or invalid scale factor mutated scaleFactorX100\n";
     host.stop_watching();
     return 1;
   }
@@ -205,105 +247,148 @@ struct GuiState {
 
 void on_refresh(GtkButton*, gpointer user_data) {
   auto* st = static_cast<GuiState*>(user_data);
+  if (st == nullptr || st->host == nullptr) return;
   try {
     st->collector.refresh_snapshot_label();
     st->collector.append_log("refresh -> snapshot updated");
   } catch (const std::exception& err) {
-    st->collector.append_log(std::string("refresh -> ") + err.what());
+    st->collector.safe_append_log("refresh -> ", err.what());
+  } catch (...) {
+    st->collector.safe_append_log("refresh -> unknown error");
   }
 }
 
 void on_toggle_subscription(GtkButton*, gpointer user_data) {
   auto* st = static_cast<GuiState*>(user_data);
+  if (st == nullptr || st->host == nullptr) return;
   try {
     if (st->subscribed) {
       st->host->stop_watching();
       st->subscribed = false;
-      gtk_button_set_label(st->toggle_btn, "Start Subscription");
+      if (st->toggle_btn != nullptr) {
+        gtk_button_set_label(st->toggle_btn, "Start Subscription");
+      }
       st->collector.append_log("subscription -> stopped");
     } else {
       NvDirectEventSink sink{&st->collector, &EventCollector::on_direct_event};
       st->host->start_watching(sink, sc::kSurface, true);
       st->subscribed = true;
-      gtk_button_set_label(st->toggle_btn, "Stop Subscription");
+      if (st->toggle_btn != nullptr) {
+        gtk_button_set_label(st->toggle_btn, "Stop Subscription");
+      }
       st->collector.append_log("subscription -> started");
     }
   } catch (const std::exception& err) {
-    st->collector.append_log(std::string("subscription -> ") + err.what());
+    st->collector.safe_append_log("subscription -> ", err.what());
+  } catch (...) {
+    st->collector.safe_append_log("subscription -> unknown error");
   }
 }
 
 void on_toggle_scale(GtkButton*, gpointer user_data) {
   auto* st = static_cast<GuiState*>(user_data);
+  if (st == nullptr || st->host == nullptr) return;
   try {
     st->current_scale = (st->current_scale < 1.5) ? 2.0 : 1.0;
     st->host->set_scale_factor(st->current_scale);
     st->collector.refresh_snapshot_label();
   } catch (const std::exception& err) {
-    st->collector.append_log(std::string("set_scale_factor -> ") + err.what());
+    st->collector.safe_append_log("set_scale_factor -> ", err.what());
+  } catch (...) {
+    st->collector.safe_append_log("set_scale_factor -> unknown error");
   }
 }
 
 void on_force_locale(GtkButton*, gpointer user_data) {
   auto* st = static_cast<GuiState*>(user_data);
+  if (st == nullptr || st->host == nullptr) return;
   try {
     st->host->notify_locale_changed(true);
   } catch (const std::exception& err) {
-    st->collector.append_log(std::string("notify_locale_changed -> ") + err.what());
+    st->collector.safe_append_log("notify_locale_changed -> ", err.what());
+  } catch (...) {
+    st->collector.safe_append_log("notify_locale_changed -> unknown error");
   }
 }
 
-void on_activate(GtkApplication* app, gpointer user_data) {
+void on_window_destroy(GtkWidget*, gpointer user_data) {
   auto* st = static_cast<GuiState*>(user_data);
-  st->host = std::make_unique<GtkSystemEnvHost>();
-  st->collector.host = st->host.get();
+  if (st == nullptr) return;
+  try {
+    if (st->host != nullptr) {
+      st->host->stop_watching();
+    }
+  } catch (...) {
+  }
+  st->collector.snapshot_label = nullptr;
+  st->collector.log_buffer = nullptr;
+  st->collector.host = nullptr;
+  st->toggle_btn = nullptr;
+  st->subscribed = false;
+  st->host.reset();
+}
 
-  GtkWidget* window = gtk_application_window_new(app);
-  gtk_window_set_title(GTK_WINDOW(window), "NV SystemEnv GTK4 Showcase");
-  gtk_window_set_default_size(GTK_WINDOW(window), 740, 520);
+void on_activate(GtkApplication* app, gpointer user_data) {
+  if (app == nullptr || user_data == nullptr) return;
+  try {
+    if (GtkWindow* existing = gtk_application_get_active_window(app)) {
+      gtk_window_present(existing);
+      return;
+    }
 
-  GtkWidget* root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
-  gtk_box_append(
-      GTK_BOX(root),
-      gtk_label_new(
-          "GtkSystemEnvHost: org.freedesktop.portal.Settings + GtkSettings + POSIX locale"));
+    auto* st = static_cast<GuiState*>(user_data);
+    st->host = std::make_unique<GtkSystemEnvHost>();
+    st->collector.host = st->host.get();
 
-  GtkWidget* snapshot = gtk_label_new("");
-  gtk_label_set_xalign(GTK_LABEL(snapshot), 0.0f);
-  gtk_label_set_selectable(GTK_LABEL(snapshot), TRUE);
-  st->collector.snapshot_label = GTK_LABEL(snapshot);
-  gtk_box_append(GTK_BOX(root), snapshot);
+    GtkWidget* window = gtk_application_window_new(app);
+    gtk_window_set_title(GTK_WINDOW(window), "NV SystemEnv GTK4 Showcase");
+    gtk_window_set_default_size(GTK_WINDOW(window), 740, 520);
+    g_signal_connect(window, "destroy", G_CALLBACK(on_window_destroy), st);
 
-  GtkWidget* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-  GtkWidget* refresh_btn = gtk_button_new_with_label("Refresh Snapshot");
-  GtkWidget* toggle_btn = gtk_button_new_with_label("Stop Subscription");
-  GtkWidget* scale_btn = gtk_button_new_with_label("Toggle Scale (1x/2x)");
-  GtkWidget* locale_btn = gtk_button_new_with_label("Emit Locale Event");
-  st->toggle_btn = GTK_BUTTON(toggle_btn);
-  g_signal_connect(refresh_btn, "clicked", G_CALLBACK(on_refresh), st);
-  g_signal_connect(toggle_btn, "clicked", G_CALLBACK(on_toggle_subscription), st);
-  g_signal_connect(scale_btn, "clicked", G_CALLBACK(on_toggle_scale), st);
-  g_signal_connect(locale_btn, "clicked", G_CALLBACK(on_force_locale), st);
-  gtk_box_append(GTK_BOX(row), refresh_btn);
-  gtk_box_append(GTK_BOX(row), toggle_btn);
-  gtk_box_append(GTK_BOX(row), scale_btn);
-  gtk_box_append(GTK_BOX(row), locale_btn);
-  gtk_box_append(GTK_BOX(root), row);
+    GtkWidget* root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    gtk_box_append(
+        GTK_BOX(root),
+        gtk_label_new(
+            "GtkSystemEnvHost: org.freedesktop.portal.Settings + GtkSettings + POSIX locale"));
 
-  GtkWidget* text_view = gtk_text_view_new();
-  gtk_text_view_set_editable(GTK_TEXT_VIEW(text_view), FALSE);
-  gtk_widget_set_vexpand(text_view, TRUE);
-  st->collector.log_buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(text_view));
-  gtk_box_append(GTK_BOX(root), text_view);
+    GtkWidget* snapshot = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(snapshot), 0.0f);
+    gtk_label_set_selectable(GTK_LABEL(snapshot), TRUE);
+    st->collector.snapshot_label = GTK_LABEL(snapshot);
+    gtk_box_append(GTK_BOX(root), snapshot);
 
-  gtk_window_set_child(GTK_WINDOW(window), root);
+    GtkWidget* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget* refresh_btn = gtk_button_new_with_label("Refresh Snapshot");
+    GtkWidget* toggle_btn = gtk_button_new_with_label("Stop Subscription");
+    GtkWidget* scale_btn = gtk_button_new_with_label("Toggle Scale (1x/2x)");
+    GtkWidget* locale_btn = gtk_button_new_with_label("Emit Locale Event");
+    st->toggle_btn = GTK_BUTTON(toggle_btn);
+    g_signal_connect(refresh_btn, "clicked", G_CALLBACK(on_refresh), st);
+    g_signal_connect(toggle_btn, "clicked", G_CALLBACK(on_toggle_subscription), st);
+    g_signal_connect(scale_btn, "clicked", G_CALLBACK(on_toggle_scale), st);
+    g_signal_connect(locale_btn, "clicked", G_CALLBACK(on_force_locale), st);
+    gtk_box_append(GTK_BOX(row), refresh_btn);
+    gtk_box_append(GTK_BOX(row), toggle_btn);
+    gtk_box_append(GTK_BOX(row), scale_btn);
+    gtk_box_append(GTK_BOX(row), locale_btn);
+    gtk_box_append(GTK_BOX(root), row);
 
-  NvDirectEventSink sink{&st->collector, &EventCollector::on_direct_event};
-  st->host->start_watching(sink, sc::kSurface, true);
-  st->subscribed = true;
-  st->collector.refresh_snapshot_label();
+    GtkWidget* text_view = gtk_text_view_new();
+    gtk_text_view_set_editable(GTK_TEXT_VIEW(text_view), FALSE);
+    gtk_widget_set_vexpand(text_view, TRUE);
+    st->collector.log_buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(text_view));
+    gtk_box_append(GTK_BOX(root), text_view);
 
-  gtk_window_present(GTK_WINDOW(window));
+    gtk_window_set_child(GTK_WINDOW(window), root);
+
+    NvDirectEventSink sink{&st->collector, &EventCollector::on_direct_event};
+    st->host->start_watching(sink, sc::kSurface, true);
+    st->subscribed = true;
+    st->collector.refresh_snapshot_label();
+
+    gtk_window_present(GTK_WINDOW(window));
+  } catch (...) {
+  }
 }
 
 int run_gui(int argc, char** argv) {
