@@ -149,8 +149,12 @@ fn schedule_demo_pump(session: Rc<RefCell<WebDemoSession>>) {
         return;
     }
     let owner_key = Rc::as_ptr(&session) as usize;
+    let weak = Rc::downgrade(&session);
+    drop(session);
     nativeview_backend_web::microtask::enqueue_microtask(owner_key, move || {
-        if let Ok(mut guard) = session.try_borrow_mut() {
+        if let Some(session) = weak.upgrade()
+            && let Ok(mut guard) = session.try_borrow_mut()
+        {
             guard.pump_all();
         }
     });

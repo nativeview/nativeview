@@ -47,6 +47,22 @@ nativeview-runtime = { path = "../../../core/runtime", default-features = false 
 nativeview-store = { path = "../../../core/store" }
 toml = { version = "1.2.3", default-features = false, features = ["std", "parse", "serde"] }
 
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+js-sys = "0.3.107"
+wasm-bindgen-futures = "0.4.80"
+wasm-bindgen-test = "0.3.80"
+web-sys = { version = "0.3.107", features = [
+    "CssStyleDeclaration",
+    "Document",
+    "Element",
+    "Event",
+    "HtmlElement",
+    "HtmlMediaElement",
+    "HtmlVideoElement",
+    "MediaStream",
+    "Window",
+] }
+
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 

@@ -17,6 +17,7 @@ use nativeview_camera::{
 };
 use nativeview_reactive::{SharedReadGuard, SharedSignal, SharedSignalHandle, use_shared_signal};
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::format::photo_extension;
 
 static OUTPUT_SEQ: AtomicU64 = AtomicU64::new(1);

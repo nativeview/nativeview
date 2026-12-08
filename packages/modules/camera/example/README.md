@@ -16,6 +16,8 @@ Colocated, standalone, multi-platform Camera reference app demonstrating `native
 RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo test --manifest-path packages/modules/camera/example/Cargo.toml
 RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo clippy --manifest-path packages/modules/camera/example/Cargo.toml --no-deps --all-targets -- -D warnings
 RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo check --manifest-path packages/modules/camera/example/Cargo.toml --target wasm32-unknown-unknown --features web
+RUSTC_WRAPPER= CARGO_INCREMENTAL=0 CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node scripts/wasm-browser-test-runner.mjs" \
+  cargo test --manifest-path packages/modules/camera/example/Cargo.toml --target wasm32-unknown-unknown --features web --test wasm_browser
 ```
 
 ## Platform Builds & Run Instructions
