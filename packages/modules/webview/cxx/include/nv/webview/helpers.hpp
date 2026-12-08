@@ -223,13 +223,22 @@ class EvalCancelTracker final {
   using Callback = std::function<void(int32_t, std::string)>;
   static constexpr size_t kMaxTombstones = 256u;
 
-  /// Registers a pending eval callback. Returns `false` if already pre-cancelled or shut down
-  /// (in which case `cb` is NOT invoked here; caller may invoke it with `NV_MOD_CANCELLED` if needed).
+  /// Registers a pending eval callback. If already pre-cancelled or shut down, invokes `cb` with
+  /// `NV_MOD_CANCELLED` outside the lock and returns `false`.
   [[nodiscard]] bool register_eval(uint64_t request_id, uint32_t session_id, Callback cb) {
-    std::lock_guard<std::mutex> lock(mu_);
-    if (closed_) return false;
-    if (tombstones_.erase(request_id) > 0u) return false;
-    pending_[request_id] = Entry{session_id, std::move(cb)};
+    bool rejected = false;
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      if (closed_ || tombstones_.erase(request_id) > 0u) {
+        rejected = true;
+      } else {
+        pending_[request_id] = Entry{session_id, std::move(cb)};
+      }
+    }
+    if (rejected) {
+      if (cb) cb(NV_MOD_CANCELLED, {});
+      return false;
+    }
     return true;
   }
 

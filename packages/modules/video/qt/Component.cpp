@@ -90,7 +90,9 @@ class QtVideoComponent final : public QtWidgetNativeViewComponent {
   void detach_entry(Entry* e) noexcept {
     if (e == nullptr) return;
     if (e->bound_session != 0u) {
-      detach_session_widget(registry_, e->bound_session, e->container.data());
+      if (!e->container.isNull()) {
+        detach_session_widget(registry_, e->bound_session, e->container.data());
+      }
       e->bound_session = 0u;
     }
     e->container.clear();

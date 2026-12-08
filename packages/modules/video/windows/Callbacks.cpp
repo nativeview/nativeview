@@ -3,6 +3,7 @@
 
 #include <nv/video/validation.hpp>
 
+#include <climits>
 #include <utility>
 
 #if defined(_WIN32)
@@ -12,39 +13,36 @@ namespace nv::video_windows {
 namespace hy = nv::hybrid;
 namespace vid = nv::video_cxx;
 
-MfPlayLoaderRef* acquire_mfplay_loader() noexcept {
-  HMODULE mod = ::LoadLibraryW(L"mfplay.dll");
-  if (mod == nullptr) return nullptr;
-  FARPROC raw = ::GetProcAddress(mod, "MFPCreateMediaPlayer");
-  if (raw == nullptr) {
-    ::FreeLibrary(mod);
-    return nullptr;
-  }
-  auto* ref = new MfPlayLoaderRef{};
-  ref->mod = mod;
-  std::memcpy(&ref->create_player, &raw, sizeof(raw));
-  return ref;
-}
-
-void addref_loader(MfPlayLoaderRef* ref) noexcept {
-  if (ref != nullptr) ::InterlockedIncrement(&ref->refs);
-}
-
-void release_loader(MfPlayLoaderRef* ref) noexcept {
-  if (ref == nullptr) return;
-  if (::InterlockedDecrement(&ref->refs) == 0) {
-    if (ref->mod != nullptr) ::FreeLibrary(ref->mod);
-    delete ref;
-  }
+abi::MfpCreateMediaPlayerFn get_mfplay_create_player() noexcept {
+  static const abi::MfpCreateMediaPlayerFn kFn = []() noexcept -> abi::MfpCreateMediaPlayerFn {
+    HMODULE mod = ::LoadLibraryW(L"mfplay.dll");
+    if (mod == nullptr) return nullptr;
+    FARPROC raw = ::GetProcAddress(mod, "MFPCreateMediaPlayer");
+    if (raw == nullptr) {
+      ::FreeLibrary(mod);
+      return nullptr;
+    }
+    // Pin DLL for process lifetime so COM callbacks never self-unload inside Release().
+    HMODULE pinned = nullptr;
+    (void)::GetModuleHandleExW(
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+        reinterpret_cast<LPCWSTR>(raw), &pinned);
+    abi::MfpCreateMediaPlayerFn fn = nullptr;
+    std::memcpy(&fn, &raw, sizeof(raw));
+    return fn;
+  }();
+  return kFn;
 }
 
 std::wstring utf8_to_wide(std::string_view s) {
-  if (s.empty()) return {};
-  const int needed =
-      ::MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+  if (s.empty() || s.size() > static_cast<size_t>(INT_MAX)) return {};
+  const int slen = static_cast<int>(s.size());
+  const int needed = ::MultiByteToWideChar(CP_UTF8, 0, s.data(), slen, nullptr, 0);
   if (needed <= 0) return {};
   std::wstring out(static_cast<size_t>(needed), L'\0');
-  (void)::MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), needed);
+  const int written = ::MultiByteToWideChar(CP_UTF8, 0, s.data(), slen, out.data(), needed);
+  if (written <= 0) return {};
+  out.resize(static_cast<size_t>(written));
   return out;
 }
 
@@ -56,41 +54,55 @@ DWORD to_mf_aspect_mode(uint32_t fit) noexcept {
   }
 }
 
-void query_player_metrics_locked(WinVideoSession& s) noexcept {
-  if (s.player == nullptr) return;
+PlayerMetrics query_player_metrics_unlocked(abi::IMFPMediaPlayer* player) noexcept {
+  PlayerMetrics m{};
+  if (player == nullptr) return m;
   PROPVARIANT pv;
   ::PropVariantInit(&pv);
-  if (SUCCEEDED(s.player->lpVtbl->GetPosition(s.player, abi::kMfpPositionType100Ns, &pv)) &&
+  if (SUCCEEDED(player->lpVtbl->GetPosition(player, abi::kMfpPositionType100Ns, &pv)) &&
       pv.vt == VT_I8) {
-    s.snapshot.positionMs = vid::hns_to_clamped_ms(pv.hVal.QuadPart);
+    m.has_pos = true;
+    m.position_ms = vid::hns_to_clamped_ms(pv.hVal.QuadPart);
   }
   ::PropVariantClear(&pv);
 
   ::PropVariantInit(&pv);
-  if (SUCCEEDED(s.player->lpVtbl->GetDuration(s.player, abi::kMfpPositionType100Ns, &pv)) &&
+  if (SUCCEEDED(player->lpVtbl->GetDuration(player, abi::kMfpPositionType100Ns, &pv)) &&
       pv.vt == VT_I8) {
-    s.snapshot.durationMs = vid::hns_to_clamped_ms(pv.hVal.QuadPart);
+    m.has_dur = true;
+    m.duration_ms = vid::hns_to_clamped_ms(pv.hVal.QuadPart);
   }
   ::PropVariantClear(&pv);
 
   SIZE native_sz{0, 0};
   SIZE ar_sz{0, 0};
-  if (SUCCEEDED(s.player->lpVtbl->GetNativeVideoSize(s.player, &native_sz, &ar_sz))) {
+  if (SUCCEEDED(player->lpVtbl->GetNativeVideoSize(player, &native_sz, &ar_sz))) {
     if (native_sz.cx > 0 && native_sz.cy > 0) {
-      s.snapshot.videoWidth = static_cast<uint32_t>(native_sz.cx);
-      s.snapshot.videoHeight = static_cast<uint32_t>(native_sz.cy);
+      m.has_size = true;
+      m.width = static_cast<uint32_t>(native_sz.cx);
+      m.height = static_cast<uint32_t>(native_sz.cy);
     }
+  }
+  return m;
+}
+
+void apply_metrics_locked(WinVideoSession& s, const PlayerMetrics& m) noexcept {
+  if (m.has_pos) s.snapshot.positionMs = m.position_ms;
+  if (m.has_dur) s.snapshot.durationMs = m.duration_ms;
+  if (m.has_size) {
+    s.snapshot.videoWidth = m.width;
+    s.snapshot.videoHeight = m.height;
   }
 }
 
 namespace {
 
-void emit_state_unlocked(const std::shared_ptr<WinVideoRegistry>& reg, const WinVideoSession& s,
-                         hy::VideoPlaybackState next) noexcept {
-  if (!reg) return;
+void emit_state_unlocked(const std::shared_ptr<WinVideoRegistry>& reg, NvSurfaceToken owner,
+                         uint32_t sid, hy::VideoPlaybackState next) noexcept {
+  if (!reg || owner.surface_id == 0u) return;
   const NvDirectEventSink sink = reg->sink();
-  if (sink.emit_fn != nullptr && s.owner.surface_id != 0u) {
-    (void)hy::VideoHostRegistration::pushStateChanged(sink, s.owner, s.session_id, next);
+  if (sink.emit_fn != nullptr) {
+    (void)hy::VideoHostRegistration::pushStateChanged(sink, owner, sid, next);
   }
 }
 
@@ -99,6 +111,16 @@ void CALLBACK on_progress_timer(PVOID param, BOOLEAN) {
   if (raw_weak == nullptr) return;
   auto s = raw_weak->lock();
   if (!s || s->closed.load(std::memory_order_acquire)) return;
+
+  abi::IMFPMediaPlayer* player = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(s->mu);
+    if (!s->progress_throttle.enabled() || s->player == nullptr) return;
+    player = addref_player_locked(*s);
+  }
+  const PlayerMetrics m = query_player_metrics_unlocked(player);
+  player->lpVtbl->Release(player);
+
   uint64_t pos = 0u;
   uint64_t dur = 0u;
   uint64_t buf = 0u;
@@ -107,8 +129,8 @@ void CALLBACK on_progress_timer(PVOID param, BOOLEAN) {
   std::shared_ptr<WinVideoRegistry> reg;
   {
     std::lock_guard<std::mutex> lock(s->mu);
-    if (!s->progress_throttle.enabled() || s->player == nullptr) return;
-    query_player_metrics_locked(*s);
+    if (s->closed.load(std::memory_order_acquire) || !s->progress_throttle.enabled()) return;
+    apply_metrics_locked(*s, m);
     pos = s->snapshot.positionMs;
     dur = s->snapshot.durationMs;
     buf = s->snapshot.bufferedMs;
@@ -128,8 +150,6 @@ struct MfpCallbackImpl {
   const abi::IMFPMediaPlayerCallbackVtbl* lpVtbl;
   LONG refs;
   std::weak_ptr<WinVideoSession> session;
-  MfPlayLoaderRef* loader;
-  std::weak_ptr<WinVideoSession>* timer_ctx;
 };
 
 HRESULT STDMETHODCALLTYPE cb_qi(abi::IMFPMediaPlayerCallback* base, REFIID riid, void** ppv) {
@@ -152,11 +172,7 @@ ULONG STDMETHODCALLTYPE cb_addref(abi::IMFPMediaPlayerCallback* base) {
 ULONG STDMETHODCALLTYPE cb_release(abi::IMFPMediaPlayerCallback* base) {
   auto* self = reinterpret_cast<MfpCallbackImpl*>(base);
   const ULONG rc = static_cast<ULONG>(::InterlockedDecrement(&self->refs));
-  if (rc == 0u) {
-    delete self->timer_ctx;
-    release_loader(self->loader);
-    delete self;
-  }
+  if (rc == 0u) delete self;
   return rc;
 }
 
@@ -168,15 +184,25 @@ void STDMETHODCALLTYPE cb_on_event(abi::IMFPMediaPlayerCallback* base, abi::MfpE
   auto reg = s->registry.lock();
   if (!reg) return;
 
+  NvSurfaceToken owner{};
+  uint32_t sid = 0u;
+  {
+    std::lock_guard<std::mutex> lock(s->mu);
+    // Ignore stale events from a previously shut-down player after HWND recreation.
+    if (s->player != nullptr && hdr->player != nullptr && s->player != hdr->player) return;
+    owner = s->owner;
+    sid = s->session_id;
+  }
+
   if (FAILED(hdr->hr_event)) {
     {
       std::lock_guard<std::mutex> lock(s->mu);
       s->snapshot.state = hy::VideoPlaybackState::Failed;
     }
-    emit_state_unlocked(reg, *s, hy::VideoPlaybackState::Failed);
+    emit_state_unlocked(reg, owner, sid, hy::VideoPlaybackState::Failed);
     const NvDirectEventSink sink = reg->sink();
-    if (sink.emit_fn != nullptr && s->owner.surface_id != 0u) {
-      (void)hy::VideoHostRegistration::pushError(sink, s->owner, s->session_id,
+    if (sink.emit_fn != nullptr && owner.surface_id != 0u) {
+      (void)hy::VideoHostRegistration::pushError(sink, owner, sid,
                                                  static_cast<int32_t>(hdr->hr_event),
                                                  "Media Foundation playback error");
     }
@@ -192,6 +218,39 @@ void STDMETHODCALLTYPE cb_on_event(abi::IMFPMediaPlayerCallback* base, abi::MfpE
       break;
     }
     case abi::kMfpEventMediaItemSet: {
+      float vol = 1.0f;
+      bool muted = false;
+      float rate = 1.0f;
+      uint32_t fit = NV_VIDEO_RESIZE_MODE_CONTAIN;
+      bool do_seek = false;
+      uint64_t seek_ms = 0u;
+      abi::IMFPMediaPlayer* player = hdr->player;
+      if (player != nullptr) player->lpVtbl->AddRef(player);
+      {
+        std::lock_guard<std::mutex> lock(s->mu);
+        vol = s->snapshot.volume;
+        muted = s->snapshot.muted;
+        rate = s->snapshot.playbackRate;
+        fit = s->fit;
+        do_seek = std::exchange(s->has_pending_seek, false);
+        seek_ms = s->pending_seek_ms;
+        if (player == nullptr) player = addref_player_locked(*s);
+      }
+      PlayerMetrics m{};
+      if (player != nullptr) {
+        (void)player->lpVtbl->SetVolume(player, vol);
+        (void)player->lpVtbl->SetMute(player, muted ? TRUE : FALSE);
+        (void)player->lpVtbl->SetRate(player, rate);
+        (void)player->lpVtbl->SetAspectRatioMode(player, to_mf_aspect_mode(fit));
+        if (do_seek) {
+          PROPVARIANT pv;
+          ::PropVariantInit(&pv);
+          pv.vt = VT_I8;
+          pv.hVal.QuadPart = vid::ms_to_clamped_hns(seek_ms);
+          (void)player->lpVtbl->SetPosition(player, abi::kMfpPositionType100Ns, &pv);
+        }
+        m = query_player_metrics_unlocked(player);
+      }
       uint64_t dur = 0u;
       uint32_t w = 0u;
       uint32_t h = 0u;
@@ -200,33 +259,31 @@ void STDMETHODCALLTYPE cb_on_event(abi::IMFPMediaPlayerCallback* base, abi::MfpE
       hy::VideoPlaybackState next = hy::VideoPlaybackState::Ready;
       {
         std::lock_guard<std::mutex> lock(s->mu);
-        if (s->player != nullptr) {
-          (void)s->player->lpVtbl->SetVolume(s->player, s->snapshot.volume);
-          (void)s->player->lpVtbl->SetMute(s->player, s->snapshot.muted ? TRUE : FALSE);
-          (void)s->player->lpVtbl->SetRate(s->player, s->snapshot.playbackRate);
-          (void)s->player->lpVtbl->SetAspectRatioMode(s->player, to_mf_aspect_mode(s->fit));
-          query_player_metrics_locked(*s);
-        }
+        apply_metrics_locked(*s, m);
         dur = s->snapshot.durationMs;
         w = s->snapshot.videoWidth;
         h = s->snapshot.videoHeight;
+        const bool pending_play = std::exchange(s->pending_play, false);
         if (!s->ready_emitted) {
           s->ready_emitted = true;
           emit_ready = true;
-          next = s->autoplay ? hy::VideoPlaybackState::Playing : hy::VideoPlaybackState::Ready;
+          should_play = s->autoplay || pending_play;
+          next = should_play ? hy::VideoPlaybackState::Playing : hy::VideoPlaybackState::Ready;
           s->snapshot.state = next;
-          should_play = s->autoplay;
+        } else if (pending_play) {
+          should_play = true;
         }
       }
       if (emit_ready) {
         const NvDirectEventSink sink = reg->sink();
-        if (sink.emit_fn != nullptr && s->owner.surface_id != 0u) {
-          (void)hy::VideoHostRegistration::pushReady(sink, s->owner, s->session_id, dur, w, h);
+        if (sink.emit_fn != nullptr && owner.surface_id != 0u) {
+          (void)hy::VideoHostRegistration::pushReady(sink, owner, sid, dur, w, h);
         }
-        emit_state_unlocked(reg, *s, next);
+        emit_state_unlocked(reg, owner, sid, next);
       }
-      if (should_play && hdr->player != nullptr) {
-        (void)hdr->player->lpVtbl->Play(hdr->player);
+      if (player != nullptr) {
+        if (should_play) (void)player->lpVtbl->Play(player);
+        player->lpVtbl->Release(player);
       }
       break;
     }
@@ -239,7 +296,7 @@ void STDMETHODCALLTYPE cb_on_event(abi::IMFPMediaPlayerCallback* base, abi::MfpE
           changed = true;
         }
       }
-      if (changed) emit_state_unlocked(reg, *s, hy::VideoPlaybackState::Playing);
+      if (changed) emit_state_unlocked(reg, owner, sid, hy::VideoPlaybackState::Playing);
       break;
     }
     case abi::kMfpEventPause: {
@@ -251,7 +308,7 @@ void STDMETHODCALLTYPE cb_on_event(abi::IMFPMediaPlayerCallback* base, abi::MfpE
           changed = true;
         }
       }
-      if (changed) emit_state_unlocked(reg, *s, hy::VideoPlaybackState::Paused);
+      if (changed) emit_state_unlocked(reg, owner, sid, hy::VideoPlaybackState::Paused);
       break;
     }
     case abi::kMfpEventPlaybackEnded: {
@@ -269,10 +326,10 @@ void STDMETHODCALLTYPE cb_on_event(abi::IMFPMediaPlayerCallback* base, abi::MfpE
         (void)hdr->player->lpVtbl->SetPosition(hdr->player, abi::kMfpPositionType100Ns, &zero);
         (void)hdr->player->lpVtbl->Play(hdr->player);
       } else {
-        emit_state_unlocked(reg, *s, hy::VideoPlaybackState::Ended);
+        emit_state_unlocked(reg, owner, sid, hy::VideoPlaybackState::Ended);
         const NvDirectEventSink sink = reg->sink();
-        if (sink.emit_fn != nullptr && s->owner.surface_id != 0u) {
-          (void)hy::VideoHostRegistration::pushEnded(sink, s->owner, s->session_id);
+        if (sink.emit_fn != nullptr && owner.surface_id != 0u) {
+          (void)hy::VideoHostRegistration::pushEnded(sink, owner, sid);
         }
       }
       break;
@@ -282,10 +339,10 @@ void STDMETHODCALLTYPE cb_on_event(abi::IMFPMediaPlayerCallback* base, abi::MfpE
         std::lock_guard<std::mutex> lock(s->mu);
         s->snapshot.state = hy::VideoPlaybackState::Failed;
       }
-      emit_state_unlocked(reg, *s, hy::VideoPlaybackState::Failed);
+      emit_state_unlocked(reg, owner, sid, hy::VideoPlaybackState::Failed);
       const NvDirectEventSink sink = reg->sink();
-      if (sink.emit_fn != nullptr && s->owner.surface_id != 0u) {
-        (void)hy::VideoHostRegistration::pushError(sink, s->owner, s->session_id,
+      if (sink.emit_fn != nullptr && owner.surface_id != 0u) {
+        (void)hy::VideoHostRegistration::pushError(sink, owner, sid,
                                                    static_cast<int32_t>(hdr->hr_event),
                                                    "Media Foundation error event");
       }
@@ -301,40 +358,116 @@ constexpr abi::IMFPMediaPlayerCallbackVtbl kCallbackVtbl = {cb_qi, cb_addref, cb
 
 }  // namespace
 
-void sync_progress_timer_locked(WinVideoSession& s) noexcept {
-  if (s.timer_queue_timer != nullptr) {
-    HANDLE old = std::exchange(s.timer_queue_timer, nullptr);
-    (void)::DeleteTimerQueueTimer(nullptr, old, nullptr);
+void sync_progress_timer(const std::shared_ptr<WinVideoSession>& s) noexcept {
+  if (!s) return;
+  HANDLE old = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(s->mu);
+    old = std::exchange(s->timer_queue_timer, nullptr);
   }
-  if (s.progress_throttle.enabled() && s.callback != nullptr) {
-    auto* impl = reinterpret_cast<MfpCallbackImpl*>(s.callback);
-    const DWORD period = static_cast<DWORD>(s.progress_throttle.interval_ms);
-    (void)::CreateTimerQueueTimer(&s.timer_queue_timer, nullptr, &on_progress_timer,
-                                  impl->timer_ctx, period, period, WT_EXECUTEDEFAULT);
+  // Wait for every in-flight timer callback outside `s->mu` so `timer_ctx` cannot UAF.
+  if (old != nullptr) {
+    (void)::DeleteTimerQueueTimer(nullptr, old, INVALID_HANDLE_VALUE);
   }
+  std::lock_guard<std::mutex> lock(s->mu);
+  if (s->closed.load(std::memory_order_acquire) || !s->progress_throttle.enabled() ||
+      s->player == nullptr || s->timer_queue_timer != nullptr) {
+    return;
+  }
+  if (s->timer_ctx == nullptr) {
+    s->timer_ctx = new std::weak_ptr<WinVideoSession>(s);
+  }
+  const DWORD period = static_cast<DWORD>(s->progress_throttle.interval_ms);
+  (void)::CreateTimerQueueTimer(&s->timer_queue_timer, nullptr, &on_progress_timer, s->timer_ctx,
+                                period, period, WT_EXECUTEDEFAULT);
 }
 
-void ensure_mfplay_player_locked(const std::shared_ptr<WinVideoSession>& s, HWND hwnd) noexcept {
-  if (s->player != nullptr || s->loader == nullptr) return;
-  addref_loader(s->loader);
-  auto* cb_impl = new MfpCallbackImpl{&kCallbackVtbl, 1, s, s->loader,
-                                      new std::weak_ptr<WinVideoSession>(s)};
-  abi::IMFPMediaPlayer* player = nullptr;
-  const std::wstring wuri = utf8_to_wide(s->source_uri);
-  const HRESULT hr = s->loader->create_player(
-      wuri.empty() ? nullptr : wuri.c_str(), s->autoplay ? TRUE : FALSE,
-      abi::kMfpOptionFreeThreadedCallback,
-      reinterpret_cast<abi::IMFPMediaPlayerCallback*>(cb_impl), hwnd, &player);
-  if (SUCCEEDED(hr) && player != nullptr) {
-    s->player = player;
-    s->callback = reinterpret_cast<abi::IMFPMediaPlayerCallback*>(cb_impl);
-    (void)player->lpVtbl->SetVolume(player, s->snapshot.volume);
-    (void)player->lpVtbl->SetMute(player, s->snapshot.muted ? TRUE : FALSE);
-    (void)player->lpVtbl->SetAspectRatioMode(player, to_mf_aspect_mode(s->fit));
-    sync_progress_timer_locked(*s);
-  } else {
-    cb_release(reinterpret_cast<abi::IMFPMediaPlayerCallback*>(cb_impl));
+void ensure_mfplay_player(const std::shared_ptr<WinVideoSession>& s, HWND hwnd) noexcept {
+  const abi::MfpCreateMediaPlayerFn create_player = get_mfplay_create_player();
+  if (!s || create_player == nullptr || hwnd == nullptr || !::IsWindow(hwnd)) return;
+
+  HANDLE old_timer = nullptr;
+  abi::IMFPMediaPlayer* old_player = nullptr;
+  abi::IMFPMediaPlayerCallback* old_cb = nullptr;
+  std::string uri;
+  float vol = 1.0f;
+  bool muted = false;
+  uint32_t fit = NV_VIDEO_RESIZE_MODE_CONTAIN;
+  {
+    std::lock_guard<std::mutex> lock(s->mu);
+    if (s->closed.load(std::memory_order_acquire) || s->creating_player) return;
+    if (s->player != nullptr) {
+      if (s->bound_hwnd == hwnd && ::IsWindow(s->bound_hwnd)) return;
+      // Re-attaching to a new HWND after DestroyWindow: tear down the old player and restore state.
+      old_timer = std::exchange(s->timer_queue_timer, nullptr);
+      old_player = std::exchange(s->player, nullptr);
+      old_cb = std::exchange(s->callback, nullptr);
+      s->bound_hwnd = nullptr;
+      if (s->snapshot.state == hy::VideoPlaybackState::Playing) s->pending_play = true;
+      if (s->snapshot.positionMs > 0u && !s->has_pending_seek) {
+        s->has_pending_seek = true;
+        s->pending_seek_ms = s->snapshot.positionMs;
+      }
+    }
+    s->creating_player = true;
+    uri = s->source_uri;
+    vol = s->snapshot.volume;
+    muted = s->snapshot.muted;
+    fit = s->fit;
   }
+
+  if (old_timer != nullptr) {
+    (void)::DeleteTimerQueueTimer(nullptr, old_timer, INVALID_HANDLE_VALUE);
+  }
+  if (old_player != nullptr) {
+    (void)old_player->lpVtbl->Shutdown(old_player);
+    old_player->lpVtbl->Release(old_player);
+  }
+  if (old_cb != nullptr) {
+    old_cb->lpVtbl->Release(old_cb);
+  }
+
+  auto* cb_impl = new MfpCallbackImpl{&kCallbackVtbl, 1, s};
+  abi::IMFPMediaPlayer* player = nullptr;
+  const std::wstring wuri = utf8_to_wide(uri);
+  // Pass fStartPlayback = FALSE so kMfpEventMediaItemSet applies volume/mute/rate/seek before Play.
+  const HRESULT hr = create_player(wuri.empty() ? nullptr : wuri.c_str(), FALSE,
+                                   abi::kMfpOptionFreeThreadedCallback,
+                                   reinterpret_cast<abi::IMFPMediaPlayerCallback*>(cb_impl), hwnd,
+                                   &player);
+  if (FAILED(hr) || player == nullptr) {
+    cb_release(reinterpret_cast<abi::IMFPMediaPlayerCallback*>(cb_impl));
+    std::lock_guard<std::mutex> lock(s->mu);
+    s->creating_player = false;
+    return;
+  }
+
+  bool discard = false;
+  abi::IMFPMediaPlayer* local_ref = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(s->mu);
+    s->creating_player = false;
+    if (s->closed.load(std::memory_order_acquire) || s->host_hwnd != hwnd || s->player != nullptr) {
+      discard = true;
+    } else {
+      s->player = player;
+      s->callback = reinterpret_cast<abi::IMFPMediaPlayerCallback*>(cb_impl);
+      s->bound_hwnd = hwnd;
+      local_ref = addref_player_locked(*s);
+    }
+  }
+  if (discard) {
+    (void)player->lpVtbl->Shutdown(player);
+    player->lpVtbl->Release(player);
+    cb_release(reinterpret_cast<abi::IMFPMediaPlayerCallback*>(cb_impl));
+    return;
+  }
+  (void)local_ref->lpVtbl->SetVolume(local_ref, vol);
+  (void)local_ref->lpVtbl->SetMute(local_ref, muted ? TRUE : FALSE);
+  (void)local_ref->lpVtbl->SetAspectRatioMode(local_ref, to_mf_aspect_mode(fit));
+  (void)local_ref->lpVtbl->UpdateVideo(local_ref);
+  local_ref->lpVtbl->Release(local_ref);
+  sync_progress_timer(s);
 }
 
 }  // namespace nv::video_windows

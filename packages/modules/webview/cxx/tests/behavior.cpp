@@ -148,9 +148,11 @@ void test_session_table_scoping_and_teardown() {
 void test_eval_cancel_tracker() {
   EvalCancelTracker tracker;
 
-  // Pre-cancel tombstone suppresses subsequent registration.
+  // Pre-cancel tombstone suppresses subsequent registration and settles cb with NV_MOD_CANCELLED.
   tracker.cancel(50u);
-  assert(!tracker.register_eval(50u, 1u, [](int32_t, std::string) {}));
+  int32_t pre_cancel_st = 0;
+  assert(!tracker.register_eval(50u, 1u, [&](int32_t st, std::string) { pre_cancel_st = st; }));
+  assert(pre_cancel_st == NV_MOD_CANCELLED);
 
   // Normal completion fires once.
   int32_t got_st = -999;
@@ -173,7 +175,9 @@ void test_eval_cancel_tracker() {
 
   tracker.close_all();
   assert(s2_st == NV_MOD_CANCELLED);
-  assert(!tracker.register_eval(54u, 2u, [](int32_t, std::string) {}));
+  int32_t post_close_st = 0;
+  assert(!tracker.register_eval(54u, 2u, [&](int32_t st, std::string) { post_close_st = st; }));
+  assert(post_close_st == NV_MOD_CANCELLED);
 }
 
 }  // namespace

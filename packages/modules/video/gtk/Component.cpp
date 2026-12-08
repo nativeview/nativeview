@@ -99,7 +99,9 @@ class GtkVideoComponent final : public GtkNativeViewComponent {
   void detach_and_disconnect(Entry* e) noexcept {
     if (e == nullptr) return;
     if (e->bound_session != 0u) {
-      detach_session_picture(registry_, e->bound_session, e->picture);
+      if (e->picture != nullptr) {
+        detach_session_picture(registry_, e->bound_session, e->picture);
+      }
       e->bound_session = 0u;
     }
     if (e->picture != nullptr) {

@@ -11,6 +11,8 @@
 #if defined(NV_HAS_QT_WEBENGINE) && NV_HAS_QT_WEBENGINE
 #include "Bridge.hpp"
 
+#include <QFile>
+#include <QIODevice>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -22,6 +24,8 @@
 #include <QWebEngineHistory>
 #include <QWebEnginePage>
 #include <QWebEngineProfile>
+#include <QWebEngineScript>
+#include <QWebEngineScriptCollection>
 #include <QWebEngineSettings>
 #include <QWebEngineView>
 #endif
@@ -36,6 +40,87 @@ namespace nv::webview_qt {
 namespace hy = nv::hybrid;
 namespace wv = nv::webview_cxx;
 
+#if defined(NV_HAS_QT_WEBENGINE) && NV_HAS_QT_WEBENGINE
+namespace {
+
+class PolicyWebEnginePage final : public QWebEnginePage {
+ public:
+  explicit PolicyWebEnginePage(QWebEngineProfile* profile, QObject* parent = nullptr)
+      : QWebEnginePage(profile, parent) {}
+
+  void allowNextHtmlLoad() noexcept { allow_next_html_load_ = true; }
+  void clearPendingHtmlLoad() noexcept { allow_next_html_load_ = false; }
+
+ protected:
+  bool acceptNavigationRequest(const QUrl& url, NavigationType, bool isMainFrame) override {
+    if (allow_next_html_load_ && isMainFrame) {
+      allow_next_html_load_ = false;
+      if (url.scheme() == QLatin1String("data") ||
+          url == QUrl(QStringLiteral("about:blank"))) {
+        return true;
+      }
+    }
+    const QByteArray utf8 = url.toString().toUtf8();
+    return wv::is_safe_url(std::string_view(utf8.constData(), static_cast<size_t>(utf8.size())));
+  }
+
+ private:
+  bool allow_next_html_load_ = false;
+};
+
+void install_bridge_script(QWebEnginePage* page) {
+  if (page == nullptr) return;
+  QFile qwc_file(QStringLiteral(":/qtwebchannel/qwebchannel.js"));
+  if (!qwc_file.open(QIODevice::ReadOnly)) return;
+  const QString qwc_src = QString::fromUtf8(qwc_file.readAll());
+  const QString bootstrap = QStringLiteral(
+      "\n(function(){\n"
+      "  if (window.nvBridge) return;\n"
+      "  var queue = [];\n"
+      "  var nativeObj = null;\n"
+      "  window.nvBridge = { postMessage: function(msg) {\n"
+      "    var s = String(msg);\n"
+      "    if (nativeObj) { nativeObj.postMessage(s); } else { queue.push(s); }\n"
+      "  } };\n"
+      "  if (typeof QWebChannel === 'function' && window.qt && window.qt.webChannelTransport) {\n"
+      "    new QWebChannel(window.qt.webChannelTransport, function(ch) {\n"
+      "      nativeObj = ch.objects.nvBridge || null;\n"
+      "      if (nativeObj) {\n"
+      "        while (queue.length > 0) nativeObj.postMessage(queue.shift());\n"
+      "      }\n"
+      "    });\n"
+      "  }\n"
+      "})();\n");
+  QWebEngineScript script;
+  script.setName(QStringLiteral("nv-webchannel-bridge"));
+  script.setInjectionPoint(QWebEngineScript::DocumentCreation);
+  script.setWorldId(QWebEngineScript::MainWorld);
+  script.setRunsOnSubFrames(false);
+  script.setSourceCode(qwc_src + bootstrap);
+  page->scripts().insert(script);
+}
+
+std::string stringify_qvariant(const QVariant& val) {
+  if (!val.isValid()) return "undefined";
+  if (val.isNull() || val.typeId() == QMetaType::Nullptr) return "null";
+  if (val.typeId() == QMetaType::Bool) return val.toBool() ? "true" : "false";
+  if (val.typeId() == QMetaType::QString) return val.toString().toStdString();
+  if (val.typeId() == QMetaType::QVariantMap) {
+    return QJsonDocument(QJsonObject::fromVariantMap(val.toMap()))
+        .toJson(QJsonDocument::Compact)
+        .toStdString();
+  }
+  if (val.typeId() == QMetaType::QVariantList) {
+    return QJsonDocument(QJsonArray::fromVariantList(val.toList()))
+        .toJson(QJsonDocument::Compact)
+        .toStdString();
+  }
+  return val.toString().toStdString();
+}
+
+}  // namespace
+#endif  // NV_HAS_QT_WEBENGINE
+
 struct QtWebViewSession {
   uint32_t session_id = 0u;
   NvSurfaceToken owner{0u, 0u};
@@ -48,6 +133,7 @@ struct QtWebViewSession {
   std::string last_url;
   QPointer<QWidget> container;
 #if defined(NV_HAS_QT_WEBENGINE) && NV_HAS_QT_WEBENGINE
+  QPointer<QWebEngineProfile> profile;
   QPointer<QWebEngineView> view;
 #endif
 };
@@ -70,15 +156,20 @@ class QtWebViewRegistry : public std::enable_shared_from_this<QtWebViewRegistry>
     if (!s) return;
     evals_.cancel_for_session(s->session_id);
 #if defined(NV_HAS_QT_WEBENGINE) && NV_HAS_QT_WEBENGINE
+    QWebEngineProfile* prof = s->profile.data();
+    s->profile.clear();
     if (!s->view.isNull()) {
       QWebEngineView* v = s->view.data();
       v->stop();
       v->disconnect();
-      if (v->page() != nullptr) v->page()->disconnect();
+      // Disconnect only signals targeting `v` so `page::destroyed -> profile::deleteLater` stays intact.
+      if (v->page() != nullptr) v->page()->disconnect(v);
       v->setParent(nullptr);
       v->hide();
       v->deleteLater();
       s->view.clear();
+    } else if (prof != nullptr) {
+      prof->deleteLater();
     }
 #endif
     s->container.clear();
@@ -97,42 +188,6 @@ class QtWebViewRegistry : public std::enable_shared_from_this<QtWebViewRegistry>
   mutable std::mutex sink_mu_;
   NvDirectEventSink sink_{nullptr, nullptr};
 };
-
-#if defined(NV_HAS_QT_WEBENGINE) && NV_HAS_QT_WEBENGINE
-namespace {
-
-class PolicyWebEnginePage final : public QWebEnginePage {
- public:
-  explicit PolicyWebEnginePage(QWebEngineProfile* profile, QObject* parent = nullptr)
-      : QWebEnginePage(profile, parent) {}
-
- protected:
-  bool acceptNavigationRequest(const QUrl& url, NavigationType, bool) override {
-    const QByteArray utf8 = url.toString().toUtf8();
-    return wv::is_safe_url(std::string_view(utf8.constData(), static_cast<size_t>(utf8.size())));
-  }
-};
-
-std::string stringify_qvariant(const QVariant& val) {
-  if (!val.isValid()) return "undefined";
-  if (val.isNull() || val.typeId() == QMetaType::Nullptr) return "null";
-  if (val.typeId() == QMetaType::Bool) return val.toBool() ? "true" : "false";
-  if (val.typeId() == QMetaType::QString) return val.toString().toStdString();
-  if (val.typeId() == QMetaType::QVariantMap) {
-    return QJsonDocument(QJsonObject::fromVariantMap(val.toMap()))
-        .toJson(QJsonDocument::Compact)
-        .toStdString();
-  }
-  if (val.typeId() == QMetaType::QVariantList) {
-    return QJsonDocument(QJsonArray::fromVariantList(val.toList()))
-        .toJson(QJsonDocument::Compact)
-        .toStdString();
-  }
-  return val.toString().toStdString();
-}
-
-}  // namespace
-#endif  // NV_HAS_QT_WEBENGINE
 
 std::shared_ptr<QtWebViewRegistry> shared_registry() {
   static auto* const kShared = new std::shared_ptr<QtWebViewRegistry>(
@@ -229,11 +284,13 @@ uint32_t QtWebViewHost::createSession(NvSurfaceToken surface, const hy::WebViewC
   s->last_url = initial_url;
 
   auto* view = new QWebEngineView();
-  auto* profile = new QWebEngineProfile(view);
+  auto* profile = new QWebEngineProfile();
   if (config.userAgent.has_value() && !config.userAgent->empty()) {
     profile->setHttpUserAgent(QString::fromStdString(*config.userAgent));
   }
   auto* page = new PolicyWebEnginePage(profile, view);
+  // Guarantee `profile` outlives `page` regardless of how `view`/`page` is torn down.
+  QObject::connect(page, &QObject::destroyed, profile, &QObject::deleteLater);
   view->setPage(page);
   if (QWebEngineSettings* settings = page->settings()) {
     settings->setAttribute(QWebEngineSettings::JavascriptEnabled, config.javascriptEnabled);
@@ -258,6 +315,7 @@ uint32_t QtWebViewHost::createSession(NvSurfaceToken surface, const hy::WebViewC
       channel);
   channel->registerObject(QStringLiteral("nvBridge"), bridge);
   page->setWebChannel(channel);
+  install_bridge_script(page);
 
   QObject::connect(page, &QWebEnginePage::loadStarted, view, [weak_s, view]() {
     auto sess = weak_s.lock();
@@ -302,6 +360,7 @@ uint32_t QtWebViewHost::createSession(NvSurfaceToken surface, const hy::WebViewC
     }
   });
 
+  s->profile = profile;
   s->view = view;
   const uint32_t sid = registry_->sessions_.insert(surface, s);
   view->setUrl(QUrl(QString::fromStdString(initial_url)));
@@ -326,7 +385,12 @@ void QtWebViewHost::navigate(NvSurfaceToken surface, uint32_t sessionId, std::st
   if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "WebView session not found");
 #if defined(NV_HAS_QT_WEBENGINE) && NV_HAS_QT_WEBENGINE
   s->last_url = clean;
-  if (!s->view.isNull()) s->view->setUrl(QUrl(QString::fromStdString(clean)));
+  if (!s->view.isNull()) {
+    if (auto* page = static_cast<PolicyWebEnginePage*>(s->view->page())) {
+      page->clearPendingHtmlLoad();
+    }
+    s->view->setUrl(QUrl(QString::fromStdString(clean)));
+  }
 #endif
 }
 
@@ -339,7 +403,15 @@ void QtWebViewHost::loadHtml(NvSurfaceToken surface, uint32_t sessionId, std::st
   s->last_url = clean_base.value_or("about:blank");
   if (!s->view.isNull()) {
     const QString qhtml = QString::fromUtf8(html.data(), static_cast<qsizetype>(html.size()));
-    const QUrl qbase = clean_base ? QUrl(QString::fromStdString(*clean_base)) : QUrl();
+    const QUrl qbase = clean_base ? QUrl(QString::fromStdString(*clean_base))
+                                  : QUrl(QStringLiteral("about:blank"));
+    if (auto* page = static_cast<PolicyWebEnginePage*>(s->view->page())) {
+      if (!clean_base.has_value()) {
+        page->allowNextHtmlLoad();
+      } else {
+        page->clearPendingHtmlLoad();
+      }
+    }
     s->view->setHtml(qhtml, qbase);
   }
 #else

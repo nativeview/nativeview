@@ -91,6 +91,7 @@ void test_qt_webview_and_video_direct_ffi() {
       }
       NV_CHECK(wrong_surface == NV_MOD_NOT_FOUND);
       host.onSurfaceTeardown(kSurfA);
+      spin(6);
       NV_CHECK(nv::webview_qt::registry_session_count(reg) == 0u);
     }
 
@@ -161,6 +162,7 @@ void test_qt_webview_and_video_direct_ffi() {
       }
       NV_CHECK(wrong_surface == NV_MOD_NOT_FOUND);
       host.onSurfaceTeardown(kSurfA);
+      spin(6);
       NV_CHECK(nv::video_qt::registry_session_count(reg) == 0u);
     }
   }

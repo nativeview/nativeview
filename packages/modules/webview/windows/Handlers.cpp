@@ -5,57 +5,112 @@
 
 #if defined(_WIN32)
 
+#include <climits>
+#include <cwchar>
+
 namespace nv::webview_windows {
 
 namespace hy = nv::hybrid;
 namespace wv = nv::webview_cxx;
 
-LoaderRef* acquire_webview2_loader() noexcept {
-  HMODULE mod = ::LoadLibraryW(L"WebView2Loader.dll");
-  if (mod == nullptr) return nullptr;
-  FARPROC raw = ::GetProcAddress(mod, "CreateCoreWebView2EnvironmentWithOptions");
-  if (raw == nullptr) {
-    ::FreeLibrary(mod);
-    return nullptr;
-  }
-  auto* ref = new LoaderRef{};
-  ref->mod = mod;
-  std::memcpy(&ref->create_env, &raw, sizeof(raw));
-  return ref;
-}
-
-void addref_loader(LoaderRef* ref) noexcept {
-  if (ref != nullptr) ::InterlockedIncrement(&ref->refs);
-}
-
-void release_loader(LoaderRef* ref) noexcept {
-  if (ref == nullptr) return;
-  if (::InterlockedDecrement(&ref->refs) == 0) {
-    if (ref->mod != nullptr) ::FreeLibrary(ref->mod);
-    delete ref;
-  }
+abi::CreateEnvWithOptionsFn get_webview2_create_env() noexcept {
+  static const abi::CreateEnvWithOptionsFn kFn = []() noexcept -> abi::CreateEnvWithOptionsFn {
+    HMODULE mod = ::LoadLibraryW(L"WebView2Loader.dll");
+    if (mod == nullptr) return nullptr;
+    FARPROC raw = ::GetProcAddress(mod, "CreateCoreWebView2EnvironmentWithOptions");
+    if (raw == nullptr) {
+      ::FreeLibrary(mod);
+      return nullptr;
+    }
+    // Pin DLL for process lifetime so COM callbacks never self-unload inside Release().
+    HMODULE pinned = nullptr;
+    (void)::GetModuleHandleExW(
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+        reinterpret_cast<LPCWSTR>(raw), &pinned);
+    abi::CreateEnvWithOptionsFn fn = nullptr;
+    std::memcpy(&fn, &raw, sizeof(raw));
+    return fn;
+  }();
+  return kFn;
 }
 
 std::wstring utf8_to_wide(std::string_view s) {
-  if (s.empty()) return {};
-  const int needed =
-      ::MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+  if (s.empty() || s.size() > static_cast<size_t>(INT_MAX)) return {};
+  const int slen = static_cast<int>(s.size());
+  const int needed = ::MultiByteToWideChar(CP_UTF8, 0, s.data(), slen, nullptr, 0);
   if (needed <= 0) return {};
   std::wstring out(static_cast<size_t>(needed), L'\0');
-  (void)::MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), needed);
+  const int written = ::MultiByteToWideChar(CP_UTF8, 0, s.data(), slen, out.data(), needed);
+  if (written <= 0) return {};
+  out.resize(static_cast<size_t>(written));
   return out;
 }
 
 std::string wide_to_utf8(const wchar_t* ws) {
   if (ws == nullptr || ws[0] == L'\0') return {};
-  const int needed = ::WideCharToMultiByte(CP_UTF8, 0, ws, -1, nullptr, 0, nullptr, nullptr);
-  if (needed <= 1) return {};
-  std::string out(static_cast<size_t>(needed - 1), '\0');
-  (void)::WideCharToMultiByte(CP_UTF8, 0, ws, -1, out.data(), needed - 1, nullptr, nullptr);
+  const size_t wlen_sz = std::wcslen(ws);
+  if (wlen_sz == 0u || wlen_sz > static_cast<size_t>(INT_MAX)) return {};
+  const int wlen = static_cast<int>(wlen_sz);
+  const int needed = ::WideCharToMultiByte(CP_UTF8, 0, ws, wlen, nullptr, 0, nullptr, nullptr);
+  if (needed <= 0) return {};
+  std::string out(static_cast<size_t>(needed), '\0');
+  const int written =
+      ::WideCharToMultiByte(CP_UTF8, 0, ws, wlen, out.data(), needed, nullptr, nullptr);
+  if (written <= 0) return {};
+  out.resize(static_cast<size_t>(written));
   return out;
 }
 
 namespace {
+
+std::wstring default_webview2_user_data_folder() {
+  std::wstring base;
+  const DWORD len = ::GetEnvironmentVariableW(L"LOCALAPPDATA", nullptr, 0);
+  if (len > 1u) {
+    base.resize(static_cast<size_t>(len - 1u));
+    const DWORD got = ::GetEnvironmentVariableW(L"LOCALAPPDATA", base.data(), len);
+    base.resize(static_cast<size_t>(got));
+  }
+  if (base.empty()) {
+    const DWORD tlen = ::GetTempPathW(0, nullptr);
+    if (tlen > 1u) {
+      base.resize(static_cast<size_t>(tlen - 1u));
+      const DWORD got = ::GetTempPathW(tlen, base.data());
+      base.resize(static_cast<size_t>(got));
+    }
+  }
+  while (!base.empty() && (base.back() == L'\\' || base.back() == L'/')) base.pop_back();
+  if (base.empty()) return {};
+  const std::wstring parent = base + L"\\NativeView";
+  const std::wstring leaf = parent + L"\\WebView2";
+  (void)::CreateDirectoryW(parent.c_str(), nullptr);
+  (void)::CreateDirectoryW(leaf.c_str(), nullptr);
+  return leaf;
+}
+
+template <typename Self, const GUID* kIid>
+HRESULT STDMETHODCALLTYPE com_qi(Self* self, REFIID riid, void** ppv) {
+  if (ppv == nullptr) return E_POINTER;
+  if (IsEqualGUID(riid, IID_IUnknown) || IsEqualGUID(riid, *kIid)) {
+    *ppv = self;
+    ::InterlockedIncrement(&self->refs);
+    return S_OK;
+  }
+  *ppv = nullptr;
+  return E_NOINTERFACE;
+}
+
+template <typename Self>
+ULONG STDMETHODCALLTYPE com_addref(Self* self) {
+  return static_cast<ULONG>(::InterlockedIncrement(&self->refs));
+}
+
+template <typename Self>
+ULONG STDMETHODCALLTYPE com_release(Self* self) {
+  const ULONG rc = static_cast<ULONG>(::InterlockedDecrement(&self->refs));
+  if (rc == 0u) delete self;
+  return rc;
+}
 
 struct NavStartingHandler;
 struct NavStartingVtbl {
@@ -71,24 +126,6 @@ struct NavStartingHandler {
   std::weak_ptr<WinWebViewSession> session;
 };
 
-HRESULT STDMETHODCALLTYPE nav_start_qi(NavStartingHandler* self, REFIID riid, void** ppv) {
-  if (ppv == nullptr) return E_POINTER;
-  if (IsEqualGUID(riid, IID_IUnknown) || IsEqualGUID(riid, abi::kIidNavStartingHandler)) {
-    *ppv = self;
-    ::InterlockedIncrement(&self->refs);
-    return S_OK;
-  }
-  *ppv = nullptr;
-  return E_NOINTERFACE;
-}
-ULONG STDMETHODCALLTYPE nav_start_addref(NavStartingHandler* self) {
-  return static_cast<ULONG>(::InterlockedIncrement(&self->refs));
-}
-ULONG STDMETHODCALLTYPE nav_start_release(NavStartingHandler* self) {
-  const ULONG rc = static_cast<ULONG>(::InterlockedDecrement(&self->refs));
-  if (rc == 0u) delete self;
-  return rc;
-}
 HRESULT STDMETHODCALLTYPE nav_start_invoke(NavStartingHandler* self, abi::ICoreWebView2*,
                                            abi::ICoreWebView2NavStartingArgs* args) {
   auto s = self->session.lock();
@@ -103,19 +140,32 @@ HRESULT STDMETHODCALLTYPE nav_start_invoke(NavStartingHandler* self, abi::ICoreW
     (void)args->lpVtbl->put_Cancel(args, TRUE);
     return S_OK;
   }
-  s->is_loading = true;
-  s->progress_bps = 1000u;
-  s->last_url = url;
-  if (auto reg = s->registry.lock()) {
+  NvSurfaceToken owner{};
+  uint32_t sid = 0u;
+  std::shared_ptr<WinWebViewRegistry> reg;
+  {
+    std::lock_guard<std::mutex> lock(s->mu);
+    s->is_loading = true;
+    s->progress_bps = 1000u;
+    s->last_url = url;
+    owner = s->owner;
+    sid = s->session_id;
+    reg = s->registry.lock();
+  }
+  if (reg && owner.surface_id != 0u) {
     const NvDirectEventSink sink = reg->sink();
-    if (sink.emit_fn != nullptr && s->owner.surface_id != 0u) {
-      (void)hy::WebViewHostRegistration::pushLoadStart(sink, s->owner, s->session_id, url);
+    if (sink.emit_fn != nullptr) {
+      (void)hy::WebViewHostRegistration::pushLoadStart(sink, owner, sid, url);
     }
   }
   return S_OK;
 }
-constexpr NavStartingVtbl kNavStartingVtbl = {nav_start_qi, nav_start_addref, nav_start_release,
-                                              nav_start_invoke};
+constexpr NavStartingVtbl kNavStartingVtbl = {
+    com_qi<NavStartingHandler, &abi::kIidNavStartingHandler>,
+    com_addref<NavStartingHandler>,
+    com_release<NavStartingHandler>,
+    nav_start_invoke,
+};
 
 struct NavCompletedHandler;
 struct NavCompletedVtbl {
@@ -131,24 +181,6 @@ struct NavCompletedHandler {
   std::weak_ptr<WinWebViewSession> session;
 };
 
-HRESULT STDMETHODCALLTYPE nav_done_qi(NavCompletedHandler* self, REFIID riid, void** ppv) {
-  if (ppv == nullptr) return E_POINTER;
-  if (IsEqualGUID(riid, IID_IUnknown) || IsEqualGUID(riid, abi::kIidNavCompletedHandler)) {
-    *ppv = self;
-    ::InterlockedIncrement(&self->refs);
-    return S_OK;
-  }
-  *ppv = nullptr;
-  return E_NOINTERFACE;
-}
-ULONG STDMETHODCALLTYPE nav_done_addref(NavCompletedHandler* self) {
-  return static_cast<ULONG>(::InterlockedIncrement(&self->refs));
-}
-ULONG STDMETHODCALLTYPE nav_done_release(NavCompletedHandler* self) {
-  const ULONG rc = static_cast<ULONG>(::InterlockedDecrement(&self->refs));
-  if (rc == 0u) delete self;
-  return rc;
-}
 HRESULT STDMETHODCALLTYPE nav_done_invoke(NavCompletedHandler* self, abi::ICoreWebView2* sender,
                                           abi::ICoreWebView2NavCompletedArgs* args) {
   auto s = self->session.lock();
@@ -157,39 +189,57 @@ HRESULT STDMETHODCALLTYPE nav_done_invoke(NavCompletedHandler* self, abi::ICoreW
   int err_status = 0;
   (void)args->lpVtbl->get_IsSuccess(args, &ok);
   (void)args->lpVtbl->get_WebErrorStatus(args, &err_status);
-  s->is_loading = false;
-  s->progress_bps = ok ? 10000u : 0u;
+  std::string live_url;
+  BOOL back = FALSE;
+  BOOL fwd = FALSE;
   if (sender != nullptr) {
     LPWSTR src = nullptr;
     if (SUCCEEDED(sender->lpVtbl->get_Source(sender, &src)) && src != nullptr) {
-      const std::string live = wide_to_utf8(src);
-      if (!live.empty()) s->last_url = live;
+      live_url = wide_to_utf8(src);
       ::CoTaskMemFree(src);
     }
+    if (ok) {
+      (void)sender->lpVtbl->get_CanGoBack(sender, &back);
+      (void)sender->lpVtbl->get_CanGoForward(sender, &fwd);
+    }
   }
-  if (auto reg = s->registry.lock()) {
+  NvSurfaceToken owner{};
+  uint32_t sid = 0u;
+  bool allows_bf = false;
+  std::string final_url;
+  std::shared_ptr<WinWebViewRegistry> reg;
+  {
+    std::lock_guard<std::mutex> lock(s->mu);
+    s->is_loading = false;
+    s->progress_bps = ok ? 10000u : 0u;
+    if (!live_url.empty()) s->last_url = std::move(live_url);
+    final_url = s->last_url;
+    allows_bf = s->allows_back_forward;
+    owner = s->owner;
+    sid = s->session_id;
+    reg = s->registry.lock();
+  }
+  if (reg && owner.surface_id != 0u) {
     const NvDirectEventSink sink = reg->sink();
-    if (sink.emit_fn != nullptr && s->owner.surface_id != 0u) {
+    if (sink.emit_fn != nullptr) {
       if (ok) {
-        BOOL back = FALSE;
-        BOOL fwd = FALSE;
-        if (sender != nullptr) {
-          (void)sender->lpVtbl->get_CanGoBack(sender, &back);
-          (void)sender->lpVtbl->get_CanGoForward(sender, &fwd);
-        }
-        (void)hy::WebViewHostRegistration::pushLoadEnd(
-            sink, s->owner, s->session_id, s->last_url, s->allows_back_forward && (back != FALSE),
-            s->allows_back_forward && (fwd != FALSE));
+        (void)hy::WebViewHostRegistration::pushLoadEnd(sink, owner, sid, final_url,
+                                                       allows_bf && (back != FALSE),
+                                                       allows_bf && (fwd != FALSE));
       } else {
-        (void)hy::WebViewHostRegistration::pushError(sink, s->owner, s->session_id, err_status,
+        (void)hy::WebViewHostRegistration::pushError(sink, owner, sid, err_status,
                                                      "WebView2 navigation failed");
       }
     }
   }
   return S_OK;
 }
-constexpr NavCompletedVtbl kNavCompletedVtbl = {nav_done_qi, nav_done_addref, nav_done_release,
-                                                nav_done_invoke};
+constexpr NavCompletedVtbl kNavCompletedVtbl = {
+    com_qi<NavCompletedHandler, &abi::kIidNavCompletedHandler>,
+    com_addref<NavCompletedHandler>,
+    com_release<NavCompletedHandler>,
+    nav_done_invoke,
+};
 
 struct WebMessageHandler;
 struct WebMessageVtbl {
@@ -205,24 +255,6 @@ struct WebMessageHandler {
   std::weak_ptr<WinWebViewSession> session;
 };
 
-HRESULT STDMETHODCALLTYPE web_msg_qi(WebMessageHandler* self, REFIID riid, void** ppv) {
-  if (ppv == nullptr) return E_POINTER;
-  if (IsEqualGUID(riid, IID_IUnknown) || IsEqualGUID(riid, abi::kIidWebMessageHandler)) {
-    *ppv = self;
-    ::InterlockedIncrement(&self->refs);
-    return S_OK;
-  }
-  *ppv = nullptr;
-  return E_NOINTERFACE;
-}
-ULONG STDMETHODCALLTYPE web_msg_addref(WebMessageHandler* self) {
-  return static_cast<ULONG>(::InterlockedIncrement(&self->refs));
-}
-ULONG STDMETHODCALLTYPE web_msg_release(WebMessageHandler* self) {
-  const ULONG rc = static_cast<ULONG>(::InterlockedDecrement(&self->refs));
-  if (rc == 0u) delete self;
-  return rc;
-}
 HRESULT STDMETHODCALLTYPE web_msg_invoke(WebMessageHandler* self, abi::ICoreWebView2*,
                                          abi::ICoreWebView2WebMessageArgs* args) {
   auto s = self->session.lock();
@@ -234,17 +266,30 @@ HRESULT STDMETHODCALLTYPE web_msg_invoke(WebMessageHandler* self, abi::ICoreWebV
   if (raw == nullptr) return S_OK;
   const std::string utf8 = wide_to_utf8(raw);
   ::CoTaskMemFree(raw);
-  if (auto reg = s->registry.lock()) {
+  NvSurfaceToken owner{};
+  uint32_t sid = 0u;
+  std::shared_ptr<WinWebViewRegistry> reg;
+  {
+    std::lock_guard<std::mutex> lock(s->mu);
+    owner = s->owner;
+    sid = s->session_id;
+    reg = s->registry.lock();
+  }
+  if (reg && owner.surface_id != 0u) {
     const NvDirectEventSink sink = reg->sink();
-    if (sink.emit_fn != nullptr && s->owner.surface_id != 0u) {
+    if (sink.emit_fn != nullptr) {
       const std::string_view bounded = wv::clamp_message_body(utf8);
-      (void)hy::WebViewHostRegistration::pushMessage(sink, s->owner, s->session_id, bounded);
+      (void)hy::WebViewHostRegistration::pushMessage(sink, owner, sid, bounded);
     }
   }
   return S_OK;
 }
-constexpr WebMessageVtbl kWebMessageVtbl = {web_msg_qi, web_msg_addref, web_msg_release,
-                                            web_msg_invoke};
+constexpr WebMessageVtbl kWebMessageVtbl = {
+    com_qi<WebMessageHandler, &abi::kIidWebMessageHandler>,
+    com_addref<WebMessageHandler>,
+    com_release<WebMessageHandler>,
+    web_msg_invoke,
+};
 
 struct ExecScriptHandler;
 struct ExecScriptVtbl {
@@ -260,24 +305,6 @@ struct ExecScriptHandler {
   uint64_t request_id = 0u;
 };
 
-HRESULT STDMETHODCALLTYPE exec_qi(ExecScriptHandler* self, REFIID riid, void** ppv) {
-  if (ppv == nullptr) return E_POINTER;
-  if (IsEqualGUID(riid, IID_IUnknown) || IsEqualGUID(riid, abi::kIidExecuteScriptHandler)) {
-    *ppv = self;
-    ::InterlockedIncrement(&self->refs);
-    return S_OK;
-  }
-  *ppv = nullptr;
-  return E_NOINTERFACE;
-}
-ULONG STDMETHODCALLTYPE exec_addref(ExecScriptHandler* self) {
-  return static_cast<ULONG>(::InterlockedIncrement(&self->refs));
-}
-ULONG STDMETHODCALLTYPE exec_release(ExecScriptHandler* self) {
-  const ULONG rc = static_cast<ULONG>(::InterlockedDecrement(&self->refs));
-  if (rc == 0u) delete self;
-  return rc;
-}
 HRESULT STDMETHODCALLTYPE exec_invoke(ExecScriptHandler* self, HRESULT hr, LPCWSTR json_res) {
   if (auto reg = self->registry.lock()) {
     const int32_t st = SUCCEEDED(hr) ? NV_MOD_OK : NV_MOD_INTERNAL_ERROR;
@@ -287,7 +314,12 @@ HRESULT STDMETHODCALLTYPE exec_invoke(ExecScriptHandler* self, HRESULT hr, LPCWS
   }
   return S_OK;
 }
-constexpr ExecScriptVtbl kExecScriptVtbl = {exec_qi, exec_addref, exec_release, exec_invoke};
+constexpr ExecScriptVtbl kExecScriptVtbl = {
+    com_qi<ExecScriptHandler, &abi::kIidExecuteScriptHandler>,
+    com_addref<ExecScriptHandler>,
+    com_release<ExecScriptHandler>,
+    exec_invoke,
+};
 
 struct CreateCtrlHandler;
 struct CreateCtrlVtbl {
@@ -300,56 +332,75 @@ struct CreateCtrlHandler {
   const CreateCtrlVtbl* lpVtbl;
   LONG refs;
   std::weak_ptr<WinWebViewSession> session;
-  LoaderRef* loader;
 };
 
-HRESULT STDMETHODCALLTYPE ctrl_qi(CreateCtrlHandler* self, REFIID riid, void** ppv) {
-  if (ppv == nullptr) return E_POINTER;
-  if (IsEqualGUID(riid, IID_IUnknown) || IsEqualGUID(riid, abi::kIidCreateCtrlHandler)) {
-    *ppv = self;
-    ::InterlockedIncrement(&self->refs);
-    return S_OK;
-  }
-  *ppv = nullptr;
-  return E_NOINTERFACE;
-}
-ULONG STDMETHODCALLTYPE ctrl_addref(CreateCtrlHandler* self) {
-  return static_cast<ULONG>(::InterlockedIncrement(&self->refs));
-}
-ULONG STDMETHODCALLTYPE ctrl_release(CreateCtrlHandler* self) {
-  const ULONG rc = static_cast<ULONG>(::InterlockedDecrement(&self->refs));
-  if (rc == 0u) {
-    release_loader(self->loader);
-    delete self;
-  }
-  return rc;
-}
 HRESULT STDMETHODCALLTYPE ctrl_invoke(CreateCtrlHandler* self, HRESULT hr,
                                       abi::ICoreWebView2Controller* ctrl) {
   auto s = self->session.lock();
-  if (!s || s->closed.load(std::memory_order_acquire) || FAILED(hr) || ctrl == nullptr) {
+  if (!s) {
     if (ctrl != nullptr) (void)ctrl->lpVtbl->Close(ctrl);
     return S_OK;
   }
-  ctrl->lpVtbl->AddRef(ctrl);
-  s->controller = ctrl;
-  RECT bounds{0, 0, s->width, s->height};
+  if (FAILED(hr) || ctrl == nullptr) {
+    std::lock_guard<std::mutex> lock(s->mu);
+    s->ctrl_init_started = false;
+    if (ctrl != nullptr) (void)ctrl->lpVtbl->Close(ctrl);
+    return S_OK;
+  }
+
+  bool reject_ctrl = false;
+  int width = 0;
+  int height = 0;
+  bool visible = false;
+  bool js_enabled = true;
+  std::optional<std::string> user_agent;
+  bool has_html = false;
+  std::string pending_html;
+  std::string initial_url;
+  {
+    std::lock_guard<std::mutex> lock(s->mu);
+    s->ctrl_init_started = false;
+    if (s->closed.load(std::memory_order_acquire) || s->controller != nullptr) {
+      reject_ctrl = true;
+    } else {
+      ctrl->lpVtbl->AddRef(ctrl);
+      s->controller = ctrl;
+      width = s->width;
+      height = s->height;
+      visible = s->visible;
+      js_enabled = s->javascript_enabled;
+      user_agent = s->user_agent;
+      has_html = s->has_pending_html;
+      if (has_html) {
+        pending_html = std::move(s->pending_html);
+        s->has_pending_html = false;
+      } else {
+        initial_url = s->last_url;
+      }
+    }
+  }
+  if (reject_ctrl) {
+    (void)ctrl->lpVtbl->Close(ctrl);
+    return S_OK;
+  }
+
+  RECT bounds{0, 0, width, height};
   (void)ctrl->lpVtbl->put_Bounds(ctrl, bounds);
-  (void)ctrl->lpVtbl->put_IsVisible(ctrl, s->visible ? TRUE : FALSE);
+  (void)ctrl->lpVtbl->NotifyParentWindowPositionChanged(ctrl);
+  (void)ctrl->lpVtbl->put_IsVisible(ctrl, visible ? TRUE : FALSE);
 
   abi::ICoreWebView2* wv2 = nullptr;
   if (SUCCEEDED(ctrl->lpVtbl->get_CoreWebView2(ctrl, &wv2)) && wv2 != nullptr) {
-    s->webview = wv2;
     abi::ICoreWebView2Settings* settings = nullptr;
     if (SUCCEEDED(wv2->lpVtbl->get_Settings(wv2, &settings)) && settings != nullptr) {
-      (void)settings->lpVtbl->put_IsScriptEnabled(settings, s->javascript_enabled ? TRUE : FALSE);
+      (void)settings->lpVtbl->put_IsScriptEnabled(settings, js_enabled ? TRUE : FALSE);
       (void)settings->lpVtbl->put_IsWebMessageEnabled(settings, TRUE);
-      if (s->user_agent.has_value() && !s->user_agent->empty()) {
+      if (user_agent.has_value() && !user_agent->empty()) {
         abi::ICoreWebView2Settings2* s2 = nullptr;
         if (SUCCEEDED(settings->lpVtbl->QueryInterface(settings, abi::kIidSettings2,
                                                        reinterpret_cast<void**>(&s2))) &&
             s2 != nullptr) {
-          const std::wstring wua = utf8_to_wide(*s->user_agent);
+          const std::wstring wua = utf8_to_wide(*user_agent);
           (void)s2->lpVtbl->put_UserAgent(s2, wua.c_str());
           s2->lpVtbl->base.Release(reinterpret_cast<abi::ICoreWebView2Settings*>(s2));
         }
@@ -357,37 +408,62 @@ HRESULT STDMETHODCALLTYPE ctrl_invoke(CreateCtrlHandler* self, HRESULT hr,
       settings->lpVtbl->Release(settings);
     }
 
+    abi::EventRegistrationToken tok_start{};
+    abi::EventRegistrationToken tok_done{};
+    abi::EventRegistrationToken tok_msg{};
+    bool has_start = false;
+    bool has_done = false;
+    bool has_msg = false;
+
     auto* nav_start = new NavStartingHandler{&kNavStartingVtbl, 1, s};
-    if (SUCCEEDED(wv2->lpVtbl->add_NavigationStarting(wv2, nav_start, &s->tok_nav_start))) {
-      s->has_tok_nav_start = true;
-    }
-    nav_start_release(nav_start);
+    has_start = SUCCEEDED(wv2->lpVtbl->add_NavigationStarting(wv2, nav_start, &tok_start));
+    com_release(nav_start);
 
     auto* nav_done = new NavCompletedHandler{&kNavCompletedVtbl, 1, s};
-    if (SUCCEEDED(wv2->lpVtbl->add_NavigationCompleted(wv2, nav_done, &s->tok_nav_done))) {
-      s->has_tok_nav_done = true;
-    }
-    nav_done_release(nav_done);
+    has_done = SUCCEEDED(wv2->lpVtbl->add_NavigationCompleted(wv2, nav_done, &tok_done));
+    com_release(nav_done);
 
     auto* web_msg = new WebMessageHandler{&kWebMessageVtbl, 1, s};
-    if (SUCCEEDED(wv2->lpVtbl->add_WebMessageReceived(wv2, web_msg, &s->tok_web_msg))) {
-      s->has_tok_web_msg = true;
-    }
-    web_msg_release(web_msg);
+    has_msg = SUCCEEDED(wv2->lpVtbl->add_WebMessageReceived(wv2, web_msg, &tok_msg));
+    com_release(web_msg);
 
-    if (s->has_pending_html) {
-      const std::wstring whtml = utf8_to_wide(s->pending_html);
+    bool closed_race = false;
+    {
+      std::lock_guard<std::mutex> lock(s->mu);
+      if (s->closed.load(std::memory_order_acquire)) {
+        closed_race = true;
+      } else {
+        wv2->lpVtbl->AddRef(wv2);
+        s->webview = wv2;
+        s->tok_nav_start = tok_start;
+        s->tok_nav_done = tok_done;
+        s->tok_web_msg = tok_msg;
+        s->has_tok_nav_start = has_start;
+        s->has_tok_nav_done = has_done;
+        s->has_tok_web_msg = has_msg;
+      }
+    }
+    if (closed_race) {
+      if (has_start) (void)wv2->lpVtbl->remove_NavigationStarting(wv2, tok_start);
+      if (has_done) (void)wv2->lpVtbl->remove_NavigationCompleted(wv2, tok_done);
+      if (has_msg) (void)wv2->lpVtbl->remove_WebMessageReceived(wv2, tok_msg);
+    } else if (has_html) {
+      const std::wstring whtml = utf8_to_wide(pending_html);
       (void)wv2->lpVtbl->NavigateToString(wv2, whtml.c_str());
-      s->has_pending_html = false;
-      s->pending_html.clear();
-    } else if (!s->last_url.empty()) {
-      const std::wstring wurl = utf8_to_wide(s->last_url);
+    } else if (!initial_url.empty()) {
+      const std::wstring wurl = utf8_to_wide(initial_url);
       (void)wv2->lpVtbl->Navigate(wv2, wurl.c_str());
     }
+    wv2->lpVtbl->Release(wv2);
   }
   return S_OK;
 }
-constexpr CreateCtrlVtbl kCreateCtrlVtbl = {ctrl_qi, ctrl_addref, ctrl_release, ctrl_invoke};
+constexpr CreateCtrlVtbl kCreateCtrlVtbl = {
+    com_qi<CreateCtrlHandler, &abi::kIidCreateCtrlHandler>,
+    com_addref<CreateCtrlHandler>,
+    com_release<CreateCtrlHandler>,
+    ctrl_invoke,
+};
 
 struct CreateEnvHandler;
 struct CreateEnvVtbl {
@@ -400,76 +476,118 @@ struct CreateEnvHandler {
   const CreateEnvVtbl* lpVtbl;
   LONG refs;
   std::weak_ptr<WinWebViewSession> session;
-  LoaderRef* loader;
 };
 
-HRESULT STDMETHODCALLTYPE env_qi(CreateEnvHandler* self, REFIID riid, void** ppv) {
-  if (ppv == nullptr) return E_POINTER;
-  if (IsEqualGUID(riid, IID_IUnknown) || IsEqualGUID(riid, abi::kIidCreateEnvHandler)) {
-    *ppv = self;
-    ::InterlockedIncrement(&self->refs);
-    return S_OK;
-  }
-  *ppv = nullptr;
-  return E_NOINTERFACE;
-}
-ULONG STDMETHODCALLTYPE env_addref(CreateEnvHandler* self) {
-  return static_cast<ULONG>(::InterlockedIncrement(&self->refs));
-}
-ULONG STDMETHODCALLTYPE env_release(CreateEnvHandler* self) {
-  const ULONG rc = static_cast<ULONG>(::InterlockedDecrement(&self->refs));
-  if (rc == 0u) {
-    release_loader(self->loader);
-    delete self;
-  }
-  return rc;
-}
 HRESULT STDMETHODCALLTYPE env_invoke(CreateEnvHandler* self, HRESULT hr,
                                      abi::ICoreWebView2Environment* env) {
   auto s = self->session.lock();
-  if (!s || s->closed.load(std::memory_order_acquire) || FAILED(hr) || env == nullptr) {
+  if (!s) return S_OK;
+  if (FAILED(hr) || env == nullptr) {
+    std::lock_guard<std::mutex> lock(s->mu);
+    s->init_started = false;
     return S_OK;
   }
-  env->lpVtbl->AddRef(env);
-  s->env = env;
-  HWND target = static_cast<HWND>(s->host_hwnd);
-  if (target != nullptr && ::IsWindow(target)) {
-    addref_loader(self->loader);
-    auto* ch = new CreateCtrlHandler{&kCreateCtrlVtbl, 1, s, self->loader};
-    (void)env->lpVtbl->CreateCoreWebView2Controller(env, target, ch);
-    ctrl_release(ch);
+  HWND target = nullptr;
+  abi::ICoreWebView2Environment* start_env = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(s->mu);
+    if (s->closed.load(std::memory_order_acquire)) return S_OK;
+    if (s->env == nullptr) {
+      env->lpVtbl->AddRef(env);
+      s->env = env;
+    }
+    target = static_cast<HWND>(s->host_hwnd);
+    if (target != nullptr && ::IsWindow(target) && s->controller == nullptr &&
+        !s->ctrl_init_started) {
+      s->ctrl_init_started = true;
+      s->env->lpVtbl->AddRef(s->env);
+      start_env = s->env;
+    }
+  }
+  if (start_env != nullptr) {
+    auto* ch = new CreateCtrlHandler{&kCreateCtrlVtbl, 1, s};
+    const HRESULT chr = start_env->lpVtbl->CreateCoreWebView2Controller(start_env, target, ch);
+    com_release(ch);
+    start_env->lpVtbl->Release(start_env);
+    if (FAILED(chr)) {
+      std::lock_guard<std::mutex> lock(s->mu);
+      s->ctrl_init_started = false;
+    }
   }
   return S_OK;
 }
-constexpr CreateEnvVtbl kCreateEnvVtbl = {env_qi, env_addref, env_release, env_invoke};
+constexpr CreateEnvVtbl kCreateEnvVtbl = {
+    com_qi<CreateEnvHandler, &abi::kIidCreateEnvHandler>,
+    com_addref<CreateEnvHandler>,
+    com_release<CreateEnvHandler>,
+    env_invoke,
+};
 
 }  // namespace
 
 void ensure_webview2_init(const std::shared_ptr<WinWebViewSession>& s) noexcept {
-  if (!s || s->closed.load(std::memory_order_acquire) || s->loader == nullptr) return;
-  HWND hwnd = static_cast<HWND>(s->host_hwnd);
-  if (hwnd == nullptr || !::IsWindow(hwnd)) return;
-  if (s->controller != nullptr) {
-    (void)s->controller->lpVtbl->put_ParentWindow(s->controller, hwnd);
-    RECT bounds{0, 0, s->width, s->height};
-    (void)s->controller->lpVtbl->put_Bounds(s->controller, bounds);
-    (void)s->controller->lpVtbl->put_IsVisible(s->controller, s->visible ? TRUE : FALSE);
+  const abi::CreateEnvWithOptionsFn create_env = get_webview2_create_env();
+  if (!s || create_env == nullptr) return;
+
+  HWND hwnd = nullptr;
+  int width = 0;
+  int height = 0;
+  bool visible = false;
+  abi::ICoreWebView2Controller* ctrl = nullptr;
+  abi::ICoreWebView2Environment* env = nullptr;
+  bool start_env_create = false;
+  {
+    std::lock_guard<std::mutex> lock(s->mu);
+    if (s->closed.load(std::memory_order_acquire)) return;
+    hwnd = static_cast<HWND>(s->host_hwnd);
+    if (hwnd == nullptr || !::IsWindow(hwnd)) return;
+    width = s->width;
+    height = s->height;
+    visible = s->visible;
+    if (s->controller != nullptr) {
+      ctrl = addref_controller_locked(*s);
+    } else if (s->env != nullptr) {
+      if (!s->ctrl_init_started) {
+        s->ctrl_init_started = true;
+        s->env->lpVtbl->AddRef(s->env);
+        env = s->env;
+      }
+    } else if (!s->init_started) {
+      s->init_started = true;
+      start_env_create = true;
+    }
+  }
+
+  if (ctrl != nullptr) {
+    (void)ctrl->lpVtbl->put_ParentWindow(ctrl, hwnd);
+    RECT bounds{0, 0, width, height};
+    (void)ctrl->lpVtbl->put_Bounds(ctrl, bounds);
+    (void)ctrl->lpVtbl->NotifyParentWindowPositionChanged(ctrl);
+    (void)ctrl->lpVtbl->put_IsVisible(ctrl, visible ? TRUE : FALSE);
+    ctrl->lpVtbl->Release(ctrl);
     return;
   }
-  if (s->env != nullptr) {
-    addref_loader(s->loader);
-    auto* ch = new CreateCtrlHandler{&kCreateCtrlVtbl, 1, s, s->loader};
-    (void)s->env->lpVtbl->CreateCoreWebView2Controller(s->env, hwnd, ch);
-    ctrl_release(ch);
+  if (env != nullptr) {
+    auto* ch = new CreateCtrlHandler{&kCreateCtrlVtbl, 1, s};
+    const HRESULT hr = env->lpVtbl->CreateCoreWebView2Controller(env, hwnd, ch);
+    com_release(ch);
+    env->lpVtbl->Release(env);
+    if (FAILED(hr)) {
+      std::lock_guard<std::mutex> lock(s->mu);
+      s->ctrl_init_started = false;
+    }
     return;
   }
-  if (!s->init_started) {
-    s->init_started = true;
-    addref_loader(s->loader);
-    auto* eh = new CreateEnvHandler{&kCreateEnvVtbl, 1, s, s->loader};
-    const HRESULT hr = s->loader->create_env(nullptr, nullptr, nullptr, eh);
-    env_release(eh);
-    if (FAILED(hr)) s->init_started = false;
+  if (start_env_create) {
+    const std::wstring user_data = default_webview2_user_data_folder();
+    auto* eh = new CreateEnvHandler{&kCreateEnvVtbl, 1, s};
+    const HRESULT hr =
+        create_env(nullptr, user_data.empty() ? nullptr : user_data.c_str(), nullptr, eh);
+    com_release(eh);
+    if (FAILED(hr)) {
+      std::lock_guard<std::mutex> lock(s->mu);
+      s->init_started = false;
+    }
   }
 }
 
@@ -479,7 +597,7 @@ HRESULT execute_webview2_script(const std::shared_ptr<WinWebViewRegistry>& regis
   const std::wstring wjs = utf8_to_wide(script);
   auto* handler = new ExecScriptHandler{&kExecScriptVtbl, 1, registry, request_id};
   const HRESULT hr = webview->lpVtbl->ExecuteScript(webview, wjs.c_str(), handler);
-  exec_release(handler);
+  com_release(handler);
   return hr;
 }
 

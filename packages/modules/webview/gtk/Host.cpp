@@ -20,6 +20,21 @@ namespace nv::webview_gtk {
 namespace hy = nv::hybrid;
 namespace wv = nv::webview_cxx;
 
+#if defined(NV_HAS_WEBKITGTK) && NV_HAS_WEBKITGTK
+namespace {
+void unparent_from_box(GtkWidget* w) noexcept {
+  if (w == nullptr) return;
+  if (GtkWidget* p = gtk_widget_get_parent(w); p != nullptr) {
+    if (GTK_IS_BOX(p)) {
+      gtk_box_remove(GTK_BOX(p), w);
+    } else {
+      gtk_widget_unparent(w);
+    }
+  }
+}
+}  // namespace
+#endif
+
 struct GtkWebViewSession {
   uint32_t session_id = 0u;
   NvSurfaceToken owner{0u, 0u};
@@ -60,17 +75,21 @@ class GtkWebViewRegistry : public std::enable_shared_from_this<GtkWebViewRegistr
     if (!s) return;
     evals_.cancel_for_session(s->session_id);
 #if defined(NV_HAS_WEBKITGTK) && NV_HAS_WEBKITGTK
+    std::vector<GCancellable*> to_cancel;
     {
       std::lock_guard<std::mutex> lock(cancellable_mu_);
       for (auto it = cancellables_.begin(); it != cancellables_.end();) {
         if (it->second.session_id == s->session_id) {
-          g_cancellable_cancel(it->second.cancellable);
-          g_object_unref(it->second.cancellable);
+          to_cancel.push_back(it->second.cancellable);
           it = cancellables_.erase(it);
         } else {
           ++it;
         }
       }
+    }
+    for (GCancellable* c : to_cancel) {
+      g_cancellable_cancel(c);
+      g_object_unref(c);
     }
     if (s->content_manager != nullptr) {
       if (s->h_script_msg != 0u) {
@@ -89,8 +108,7 @@ class GtkWebViewRegistry : public std::enable_shared_from_this<GtkWebViewRegistr
       if (s->h_progress != 0u) g_signal_handler_disconnect(s->web_view, s->h_progress);
       s->h_decide_policy = s->h_load_changed = s->h_load_failed = s->h_progress = 0u;
       webkit_web_view_stop_loading(s->web_view);
-      GtkWidget* w = GTK_WIDGET(s->web_view);
-      if (gtk_widget_get_parent(w) != nullptr) gtk_widget_unparent(w);
+      unparent_from_box(GTK_WIDGET(s->web_view));
       g_object_unref(s->web_view);
       s->web_view = nullptr;
     }
@@ -141,9 +159,18 @@ gboolean on_decide_policy(WebKitWebView*, WebKitPolicyDecision* decision,
   return FALSE;
 }
 
+void destroy_weak_session(gpointer p, GClosure*) {
+  delete static_cast<std::weak_ptr<GtkWebViewSession>*>(p);
+}
+
+std::shared_ptr<GtkWebViewSession> lock_weak_session(gpointer data) noexcept {
+  auto* weak = static_cast<std::weak_ptr<GtkWebViewSession>*>(data);
+  return weak != nullptr ? weak->lock() : nullptr;
+}
+
 void on_load_changed(WebKitWebView* view, WebKitLoadEvent ev, gpointer data) {
-  auto* s = static_cast<GtkWebViewSession*>(data);
-  if (s == nullptr) return;
+  auto s = lock_weak_session(data);
+  if (!s) return;
   auto reg = s->registry.lock();
   if (!reg) return;
   const char* raw_uri = webkit_web_view_get_uri(view);
@@ -169,8 +196,8 @@ void on_load_changed(WebKitWebView* view, WebKitLoadEvent ev, gpointer data) {
 }
 
 gboolean on_load_failed(WebKitWebView*, WebKitLoadEvent, const gchar*, GError* err, gpointer data) {
-  auto* s = static_cast<GtkWebViewSession*>(data);
-  if (s == nullptr) return FALSE;
+  auto s = lock_weak_session(data);
+  if (!s) return FALSE;
   s->is_loading = false;
   auto reg = s->registry.lock();
   if (!reg) return FALSE;
@@ -185,15 +212,15 @@ gboolean on_load_failed(WebKitWebView*, WebKitLoadEvent, const gchar*, GError* e
 }
 
 void on_progress_notify(GObject* obj, GParamSpec*, gpointer data) {
-  auto* s = static_cast<GtkWebViewSession*>(data);
-  if (s == nullptr) return;
+  auto s = lock_weak_session(data);
+  if (!s) return;
   const double p = webkit_web_view_get_estimated_load_progress(WEBKIT_WEB_VIEW(obj));
   s->progress_bps = wv::progress_fraction_to_bps(p);
 }
 
 void on_script_message(WebKitUserContentManager*, JSCValue* value, gpointer data) {
-  auto* s = static_cast<GtkWebViewSession*>(data);
-  if (s == nullptr || value == nullptr) return;
+  auto s = lock_weak_session(data);
+  if (!s || value == nullptr) return;
   auto reg = s->registry.lock();
   if (!reg) return;
   const NvDirectEventSink sink = reg->sink();
@@ -280,7 +307,7 @@ bool attach_session_widget(const std::shared_ptr<GtkWebViewRegistry>& registry, 
   GtkWidget* w = GTK_WIDGET(s->web_view);
   GtkWidget* parent = gtk_widget_get_parent(w);
   if (parent != container_box) {
-    if (parent != nullptr) gtk_widget_unparent(w);
+    unparent_from_box(w);
     gtk_widget_set_hexpand(w, TRUE);
     gtk_widget_set_vexpand(w, TRUE);
     gtk_box_append(GTK_BOX(container_box), w);
@@ -300,12 +327,7 @@ void detach_session_widget(const std::shared_ptr<GtkWebViewRegistry>& registry, 
   if (!s) return;
 #if defined(NV_HAS_WEBKITGTK) && NV_HAS_WEBKITGTK
   if (s->web_view != nullptr && (container_box == nullptr || s->container == container_box)) {
-    GtkWidget* w = GTK_WIDGET(s->web_view);
-    if (GtkWidget* p = gtk_widget_get_parent(w); p != nullptr && GTK_IS_BOX(p)) {
-      gtk_box_remove(GTK_BOX(p), w);
-    } else if (p != nullptr) {
-      gtk_widget_unparent(w);
-    }
+    unparent_from_box(GTK_WIDGET(s->web_view));
     s->container = nullptr;
     s->attached = false;
   }
@@ -365,13 +387,21 @@ uint32_t GtkWebViewHost::createSession(NvSurfaceToken surface, const hy::WebView
   g_object_ref_sink(view);
   s->web_view = view;
   s->content_manager = ucm;
-  s->h_decide_policy = g_signal_connect(view, "decide-policy", G_CALLBACK(&on_decide_policy), s.get());
-  s->h_load_changed = g_signal_connect(view, "load-changed", G_CALLBACK(&on_load_changed), s.get());
-  s->h_load_failed = g_signal_connect(view, "load-failed", G_CALLBACK(&on_load_failed), s.get());
-  s->h_progress = g_signal_connect(view, "notify::estimated-load-progress",
-                                   G_CALLBACK(&on_progress_notify), s.get());
-  s->h_script_msg = g_signal_connect(ucm, "script-message-received::nativeview",
-                                     G_CALLBACK(&on_script_message), s.get());
+  s->h_decide_policy = g_signal_connect(view, "decide-policy", G_CALLBACK(&on_decide_policy), nullptr);
+  s->h_load_changed = g_signal_connect_data(view, "load-changed", G_CALLBACK(&on_load_changed),
+                                            new std::weak_ptr<GtkWebViewSession>(s),
+                                            &destroy_weak_session, static_cast<GConnectFlags>(0));
+  s->h_load_failed = g_signal_connect_data(view, "load-failed", G_CALLBACK(&on_load_failed),
+                                           new std::weak_ptr<GtkWebViewSession>(s),
+                                           &destroy_weak_session, static_cast<GConnectFlags>(0));
+  s->h_progress = g_signal_connect_data(view, "notify::estimated-load-progress",
+                                        G_CALLBACK(&on_progress_notify),
+                                        new std::weak_ptr<GtkWebViewSession>(s),
+                                        &destroy_weak_session, static_cast<GConnectFlags>(0));
+  s->h_script_msg = g_signal_connect_data(ucm, "script-message-received::nativeview",
+                                          G_CALLBACK(&on_script_message),
+                                          new std::weak_ptr<GtkWebViewSession>(s),
+                                          &destroy_weak_session, static_cast<GConnectFlags>(0));
 
   const uint32_t sid = registry_->sessions_.insert(surface, s);
   webkit_web_view_load_uri(view, initial_url.c_str());
@@ -547,14 +577,18 @@ void GtkWebViewHost::onSurfaceTeardown(NvSurfaceToken surface) noexcept {
 void GtkWebViewHost::cancel(NvSurfaceToken, uint64_t request_id) {
   if (!registry_) return;
 #if defined(NV_HAS_WEBKITGTK) && NV_HAS_WEBKITGTK
+  GCancellable* to_cancel = nullptr;
   {
     std::lock_guard<std::mutex> lock(registry_->cancellable_mu_);
     if (const auto it = registry_->cancellables_.find(request_id);
         it != registry_->cancellables_.end()) {
-      g_cancellable_cancel(it->second.cancellable);
-      g_object_unref(it->second.cancellable);
+      to_cancel = it->second.cancellable;
       registry_->cancellables_.erase(it);
     }
+  }
+  if (to_cancel != nullptr) {
+    g_cancellable_cancel(to_cancel);
+    g_object_unref(to_cancel);
   }
 #endif
   registry_->evals_.cancel(request_id);

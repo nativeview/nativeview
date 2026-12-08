@@ -140,7 +140,9 @@ class WinWebViewComponent final : public WinNativeViewComponent, public WinNativ
  private:
   void teardown_hwnd(Entry& e) noexcept {
     if (e.bound_session != 0u) {
-      detach_session_hwnd(registry_, e.bound_session, e.hwnd);
+      if (e.hwnd != nullptr) {
+        detach_session_hwnd(registry_, e.bound_session, e.hwnd);
+      }
       e.bound_session = 0u;
     }
 #if defined(_WIN32)

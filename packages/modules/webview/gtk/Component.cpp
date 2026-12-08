@@ -90,7 +90,9 @@ class GtkWebViewComponent final : public GtkNativeViewComponent {
   void detach_and_disconnect(Entry* e) noexcept {
     if (e == nullptr) return;
     if (e->bound_session != 0u) {
-      detach_session_widget(registry_, e->bound_session, e->box);
+      if (e->box != nullptr) {
+        detach_session_widget(registry_, e->bound_session, e->box);
+      }
       e->bound_session = 0u;
     }
     if (e->box != nullptr) {

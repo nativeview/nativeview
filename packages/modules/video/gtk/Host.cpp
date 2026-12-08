@@ -11,6 +11,7 @@
 #include <gst/video/video.h>
 #endif
 
+#include <cmath>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -21,6 +22,13 @@ namespace hy = nv::hybrid;
 namespace vid = nv::video_cxx;
 
 struct GtkVideoSession {
+  ~GtkVideoSession() {
+    if (picture != nullptr) {
+      g_object_remove_weak_pointer(G_OBJECT(picture), reinterpret_cast<gpointer*>(&picture));
+      picture = nullptr;
+    }
+  }
+
   uint32_t session_id = 0u;
   NvSurfaceToken owner{0u, 0u};
   std::weak_ptr<GtkVideoRegistry> registry;
@@ -28,14 +36,40 @@ struct GtkVideoSession {
   uint32_t progress_interval_ms = 0u;
   bool autoplay = false;
   bool ready_emitted = false;
+  bool initial_rate_applied = false;
   GtkWidget* picture = nullptr;
 #if defined(NV_HAS_GSTREAMER) && NV_HAS_GSTREAMER
   GstElement* pipeline = nullptr;
+  GstElement* video_sink = nullptr;
   GdkPaintable* paintable = nullptr;
   guint bus_watch_id = 0u;
   guint progress_timer_id = 0u;
 #endif
 };
+
+namespace {
+void clear_session_picture(GtkVideoSession& s, bool clear_paintable) noexcept {
+  if (s.picture != nullptr) {
+    GtkWidget* prev = s.picture;
+    g_object_remove_weak_pointer(G_OBJECT(prev), reinterpret_cast<gpointer*>(&s.picture));
+    s.picture = nullptr;
+    if (clear_paintable && GTK_IS_PICTURE(prev)) {
+      gtk_picture_set_paintable(GTK_PICTURE(prev), nullptr);
+    }
+  }
+}
+
+#if defined(NV_HAS_GSTREAMER) && NV_HAS_GSTREAMER
+void bind_session_picture(GtkVideoSession& s, GtkWidget* picture) noexcept {
+  if (s.picture == picture) return;
+  clear_session_picture(s, true);
+  if (picture != nullptr) {
+    s.picture = picture;
+    g_object_add_weak_pointer(G_OBJECT(picture), reinterpret_cast<gpointer*>(&s.picture));
+  }
+}
+#endif
+}  // namespace
 
 class GtkVideoRegistry : public std::enable_shared_from_this<GtkVideoRegistry> {
  public:
@@ -62,20 +96,23 @@ class GtkVideoRegistry : public std::enable_shared_from_this<GtkVideoRegistry> {
       g_source_remove(s->bus_watch_id);
       s->bus_watch_id = 0u;
     }
-    if (s->picture != nullptr && GTK_IS_PICTURE(s->picture)) {
-      gtk_picture_set_paintable(GTK_PICTURE(s->picture), nullptr);
-    }
+    clear_session_picture(*s, true);
     if (s->pipeline != nullptr) {
       gst_element_set_state(s->pipeline, GST_STATE_NULL);
       gst_object_unref(s->pipeline);
       s->pipeline = nullptr;
     }
+    if (s->video_sink != nullptr) {
+      gst_object_unref(s->video_sink);
+      s->video_sink = nullptr;
+    }
     if (s->paintable != nullptr) {
       g_object_unref(s->paintable);
       s->paintable = nullptr;
     }
+#else
+    clear_session_picture(*s, false);
 #endif
-    s->picture = nullptr;
   }
 
   void teardown_all() noexcept {
@@ -130,9 +167,17 @@ void query_live_metrics(GtkVideoSession& s) noexcept {
 }
 
 void query_video_dimensions(GtkVideoSession& s) noexcept {
-  if (s.pipeline == nullptr) return;
-  GstPad* pad = nullptr;
-  g_signal_emit_by_name(s.pipeline, "get-video-pad", 0, &pad);
+  if (s.paintable != nullptr) {
+    const int w = gdk_paintable_get_intrinsic_width(s.paintable);
+    const int h = gdk_paintable_get_intrinsic_height(s.paintable);
+    if (w > 0 && h > 0) {
+      s.snapshot.videoWidth = static_cast<uint32_t>(w);
+      s.snapshot.videoHeight = static_cast<uint32_t>(h);
+      return;
+    }
+  }
+  if (s.video_sink == nullptr) return;
+  GstPad* pad = gst_element_get_static_pad(s.video_sink, "sink");
   if (pad == nullptr) return;
   GstCaps* caps = gst_pad_get_current_caps(pad);
   if (caps != nullptr) {
@@ -146,10 +191,22 @@ void query_video_dimensions(GtkVideoSession& s) noexcept {
   gst_object_unref(pad);
 }
 
+void seek_with_rate(GstElement* pipeline, float rate, gint64 ns, GstSeekFlags flags) noexcept {
+  if (pipeline == nullptr) return;
+  (void)gst_element_seek(pipeline, static_cast<gdouble>(rate), GST_FORMAT_TIME, flags,
+                         GST_SEEK_TYPE_SET, ns, GST_SEEK_TYPE_NONE, GST_CLOCK_TIME_NONE);
+}
+
+void destroy_weak_session(gpointer p) {
+  delete static_cast<std::weak_ptr<GtkVideoSession>*>(p);
+}
+
 gboolean on_progress_tick(gpointer data) {
-  auto* s = static_cast<GtkVideoSession*>(data);
-  if (s == nullptr || s->progress_interval_ms == 0u || s->pipeline == nullptr) {
-    if (s != nullptr) s->progress_timer_id = 0u;
+  auto* weak = static_cast<std::weak_ptr<GtkVideoSession>*>(data);
+  auto s = weak != nullptr ? weak->lock() : nullptr;
+  if (!s) return G_SOURCE_REMOVE;
+  if (s->progress_interval_ms == 0u || s->pipeline == nullptr) {
+    s->progress_timer_id = 0u;
     return G_SOURCE_REMOVE;
   }
   auto reg = s->registry.lock();
@@ -167,26 +224,43 @@ gboolean on_progress_tick(gpointer data) {
   return G_SOURCE_CONTINUE;
 }
 
-void sync_progress_timer(GtkVideoSession& s) noexcept {
-  if (s.progress_timer_id != 0u) {
-    g_source_remove(s.progress_timer_id);
-    s.progress_timer_id = 0u;
+void sync_progress_timer(const std::shared_ptr<GtkVideoSession>& s) noexcept {
+  if (!s) return;
+  if (s->progress_timer_id != 0u) {
+    g_source_remove(s->progress_timer_id);
+    s->progress_timer_id = 0u;
   }
-  if (s.progress_interval_ms > 0u) {
-    s.progress_timer_id = g_timeout_add(s.progress_interval_ms, &on_progress_tick, &s);
+  if (s->progress_interval_ms > 0u) {
+    s->progress_timer_id = g_timeout_add_full(
+        G_PRIORITY_DEFAULT, s->progress_interval_ms, &on_progress_tick,
+        new std::weak_ptr<GtkVideoSession>(s), &destroy_weak_session);
   }
 }
 
 gboolean on_bus_message(GstBus*, GstMessage* msg, gpointer data) {
-  auto* s = static_cast<GtkVideoSession*>(data);
-  if (s == nullptr || msg == nullptr) return G_SOURCE_CONTINUE;
+  auto* weak = static_cast<std::weak_ptr<GtkVideoSession>*>(data);
+  auto s = weak != nullptr ? weak->lock() : nullptr;
+  if (!s) return G_SOURCE_REMOVE;
+  if (msg == nullptr) return G_SOURCE_CONTINUE;
   auto reg = s->registry.lock();
-  if (!reg) return G_SOURCE_REMOVE;
+  if (!reg) {
+    s->bus_watch_id = 0u;
+    return G_SOURCE_REMOVE;
+  }
 
   switch (GST_MESSAGE_TYPE(msg)) {
     case GST_MESSAGE_ASYNC_DONE: {
       query_live_metrics(*s);
       query_video_dimensions(*s);
+      if (!s->initial_rate_applied) {
+        s->initial_rate_applied = true;
+        if (std::abs(s->snapshot.playbackRate - 1.0f) > 1e-4f && s->pipeline != nullptr) {
+          gint64 pos = 0;
+          (void)gst_element_query_position(s->pipeline, GST_FORMAT_TIME, &pos);
+          seek_with_rate(s->pipeline, s->snapshot.playbackRate, pos,
+                         static_cast<GstSeekFlags>(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE));
+        }
+      }
       if (!s->ready_emitted) {
         s->ready_emitted = true;
         const NvDirectEventSink sink = reg->sink();
@@ -222,9 +296,8 @@ gboolean on_bus_message(GstBus*, GstMessage* msg, gpointer data) {
     }
     case GST_MESSAGE_EOS: {
       if (s->snapshot.looping && s->pipeline != nullptr) {
-        (void)gst_element_seek_simple(
-            s->pipeline, GST_FORMAT_TIME,
-            static_cast<GstSeekFlags>(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_KEY_UNIT), 0);
+        seek_with_rate(s->pipeline, s->snapshot.playbackRate, 0,
+                       static_cast<GstSeekFlags>(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_KEY_UNIT));
         gst_element_set_state(s->pipeline, GST_STATE_PLAYING);
       } else {
         emit_state(reg, *s, hy::VideoPlaybackState::Ended);
@@ -276,10 +349,7 @@ bool attach_session_picture(const std::shared_ptr<GtkVideoRegistry>& registry, u
   auto s = registry->sessions_.find_any(session_id);
   if (!s) return false;
 #if defined(NV_HAS_GSTREAMER) && NV_HAS_GSTREAMER
-  if (s->picture != nullptr && s->picture != picture && GTK_IS_PICTURE(s->picture)) {
-    gtk_picture_set_paintable(GTK_PICTURE(s->picture), nullptr);
-  }
-  s->picture = picture;
+  bind_session_picture(*s, picture);
   gtk_picture_set_paintable(GTK_PICTURE(picture), s->paintable);
   return true;
 #else
@@ -293,10 +363,7 @@ void detach_session_picture(const std::shared_ptr<GtkVideoRegistry>& registry, u
   auto s = registry->sessions_.find_any(session_id);
   if (!s) return;
   if (picture == nullptr || s->picture == picture) {
-    if (s->picture != nullptr && GTK_IS_PICTURE(s->picture)) {
-      gtk_picture_set_paintable(GTK_PICTURE(s->picture), nullptr);
-    }
-    s->picture = nullptr;
+    clear_session_picture(*s, true);
 #if defined(NV_HAS_GSTREAMER) && NV_HAS_GSTREAMER
     if (!s->snapshot.allowBackgroundAudio && s->pipeline != nullptr) {
       gst_element_set_state(s->pipeline, GST_STATE_PAUSED);
@@ -348,7 +415,9 @@ uint32_t GtkVideoHost::createSession(NvSurfaceToken surface, const hy::VideoPlay
     g_object_get(vsink, "paintable", &paintable, nullptr);
     g_object_set(pipeline, "video-sink", vsink, nullptr);
   } else if (GstElement* appsink = gst_element_factory_make("appsink", nullptr)) {
+    g_object_set(appsink, "drop", TRUE, "max-buffers", 1u, nullptr);
     g_object_set(pipeline, "video-sink", appsink, nullptr);
+    vsink = appsink;
   }
 
   auto s = std::make_shared<GtkVideoSession>();
@@ -357,6 +426,7 @@ uint32_t GtkVideoHost::createSession(NvSurfaceToken surface, const hy::VideoPlay
   s->progress_interval_ms = config.progressIntervalMs;
   s->autoplay = config.autoplay;
   s->pipeline = pipeline;
+  if (vsink != nullptr) s->video_sink = GST_ELEMENT(gst_object_ref(vsink));
   s->paintable = paintable;
 
   g_object_set(pipeline, "uri", vc.source_uri.c_str(), "volume", static_cast<gdouble>(vc.volume),
@@ -364,11 +434,13 @@ uint32_t GtkVideoHost::createSession(NvSurfaceToken surface, const hy::VideoPlay
 
   GstBus* bus = gst_element_get_bus(pipeline);
   if (bus != nullptr) {
-    s->bus_watch_id = gst_bus_add_watch(bus, &on_bus_message, s.get());
+    s->bus_watch_id = gst_bus_add_watch_full(
+        bus, G_PRIORITY_DEFAULT, &on_bus_message, new std::weak_ptr<GtkVideoSession>(s),
+        &destroy_weak_session);
     gst_object_unref(bus);
   }
   const uint32_t sid = registry_->sessions_.insert(surface, s);
-  sync_progress_timer(*s);
+  sync_progress_timer(s);
   gst_element_set_state(pipeline, config.autoplay ? GST_STATE_PLAYING : GST_STATE_PAUSED);
   return sid;
 #else
@@ -392,6 +464,7 @@ void GtkVideoHost::setSource(NvSurfaceToken surface, uint32_t sessionId, std::st
 #if defined(NV_HAS_GSTREAMER) && NV_HAS_GSTREAMER
   gst_element_set_state(s->pipeline, GST_STATE_READY);
   s->ready_emitted = false;
+  s->initial_rate_applied = false;
   s->snapshot.positionMs = 0u;
   s->snapshot.durationMs = 0u;
   s->snapshot.bufferedMs = 0u;
@@ -427,9 +500,8 @@ void GtkVideoHost::seekMs(NvSurfaceToken surface, uint32_t sessionId, uint64_t p
   s->snapshot.positionMs = positionMs;
 #if defined(NV_HAS_GSTREAMER) && NV_HAS_GSTREAMER
   const gint64 ns = vid::ms_to_clamped_ns(positionMs);
-  (void)gst_element_seek_simple(
-      s->pipeline, GST_FORMAT_TIME,
-      static_cast<GstSeekFlags>(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_KEY_UNIT), ns);
+  seek_with_rate(s->pipeline, s->snapshot.playbackRate, ns,
+                 static_cast<GstSeekFlags>(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_KEY_UNIT));
 #endif
 }
 
@@ -466,9 +538,8 @@ void GtkVideoHost::setPlaybackRate(NvSurfaceToken surface, uint32_t sessionId, f
 #if defined(NV_HAS_GSTREAMER) && NV_HAS_GSTREAMER
   gint64 pos = 0;
   (void)gst_element_query_position(s->pipeline, GST_FORMAT_TIME, &pos);
-  (void)gst_element_seek(s->pipeline, static_cast<gdouble>(clamped), GST_FORMAT_TIME,
-                         static_cast<GstSeekFlags>(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE),
-                         GST_SEEK_TYPE_SET, pos, GST_SEEK_TYPE_NONE, GST_CLOCK_TIME_NONE);
+  seek_with_rate(s->pipeline, clamped, pos,
+                 static_cast<GstSeekFlags>(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE));
 #endif
 }
 
@@ -484,7 +555,7 @@ void GtkVideoHost::setProgressIntervalMs(NvSurfaceToken surface, uint32_t sessio
   if (!s) throw nv::host::DirectError(NV_MOD_NOT_FOUND, "Video session not found");
   s->progress_interval_ms = intervalMs;
 #if defined(NV_HAS_GSTREAMER) && NV_HAS_GSTREAMER
-  sync_progress_timer(*s);
+  sync_progress_timer(s);
 #endif
 }
 

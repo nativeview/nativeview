@@ -20,20 +20,29 @@
 namespace nv::video_windows {
 
 #if defined(_WIN32)
-struct MfPlayLoaderRef {
-  LONG refs = 1;
-  HMODULE mod = nullptr;
-  abi::MfpCreateMediaPlayerFn create_player = nullptr;
-};
-
-[[nodiscard]] MfPlayLoaderRef* acquire_mfplay_loader() noexcept;
-void addref_loader(MfPlayLoaderRef* ref) noexcept;
-void release_loader(MfPlayLoaderRef* ref) noexcept;
+[[nodiscard]] abi::MfpCreateMediaPlayerFn get_mfplay_create_player() noexcept;
 [[nodiscard]] std::wstring utf8_to_wide(std::string_view s);
 [[nodiscard]] DWORD to_mf_aspect_mode(uint32_t fit) noexcept;
+
+struct PlayerMetrics {
+  bool has_pos = false;
+  uint64_t position_ms = 0u;
+  bool has_dur = false;
+  uint64_t duration_ms = 0u;
+  bool has_size = false;
+  uint32_t width = 0u;
+  uint32_t height = 0u;
+};
 #endif
 
 struct WinVideoSession {
+  ~WinVideoSession() {
+#if defined(_WIN32)
+    delete timer_ctx;
+    timer_ctx = nullptr;
+#endif
+  }
+
   uint32_t session_id = 0u;
   NvSurfaceToken owner{0u, 0u};
   std::weak_ptr<WinVideoRegistry> registry;
@@ -44,15 +53,27 @@ struct WinVideoSession {
   std::string source_uri;
   bool autoplay = false;
   bool ready_emitted = false;
+  bool pending_play = false;
+  bool has_pending_seek = false;
+  uint64_t pending_seek_ms = 0u;
   uint32_t fit = NV_VIDEO_RESIZE_MODE_CONTAIN;
   void* host_hwnd = nullptr;
 #if defined(_WIN32)
-  MfPlayLoaderRef* loader = nullptr;
+  HWND bound_hwnd = nullptr;
+  bool creating_player = false;
   abi::IMFPMediaPlayer* player = nullptr;
   abi::IMFPMediaPlayerCallback* callback = nullptr;
   HANDLE timer_queue_timer = nullptr;
+  std::weak_ptr<WinVideoSession>* timer_ctx = nullptr;
 #endif
 };
+
+#if defined(_WIN32)
+inline abi::IMFPMediaPlayer* addref_player_locked(WinVideoSession& s) noexcept {
+  if (s.player != nullptr) s.player->lpVtbl->AddRef(s.player);
+  return s.player;
+}
+#endif
 
 class WinVideoRegistry : public std::enable_shared_from_this<WinVideoRegistry> {
  public:
@@ -82,9 +103,10 @@ class WinVideoRegistry : public std::enable_shared_from_this<WinVideoRegistry> {
 };
 
 #if defined(_WIN32)
-void query_player_metrics_locked(WinVideoSession& s) noexcept;
-void sync_progress_timer_locked(WinVideoSession& s) noexcept;
-void ensure_mfplay_player_locked(const std::shared_ptr<WinVideoSession>& s, HWND hwnd) noexcept;
+[[nodiscard]] PlayerMetrics query_player_metrics_unlocked(abi::IMFPMediaPlayer* player) noexcept;
+void apply_metrics_locked(WinVideoSession& s, const PlayerMetrics& m) noexcept;
+void sync_progress_timer(const std::shared_ptr<WinVideoSession>& s) noexcept;
+void ensure_mfplay_player(const std::shared_ptr<WinVideoSession>& s, HWND hwnd) noexcept;
 #endif
 
 }  // namespace nv::video_windows

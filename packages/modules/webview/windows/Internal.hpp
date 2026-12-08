@@ -20,15 +20,7 @@
 namespace nv::webview_windows {
 
 #if defined(_WIN32)
-struct LoaderRef {
-  LONG refs = 1;
-  HMODULE mod = nullptr;
-  abi::CreateEnvWithOptionsFn create_env = nullptr;
-};
-
-[[nodiscard]] LoaderRef* acquire_webview2_loader() noexcept;
-void addref_loader(LoaderRef* ref) noexcept;
-void release_loader(LoaderRef* ref) noexcept;
+[[nodiscard]] abi::CreateEnvWithOptionsFn get_webview2_create_env() noexcept;
 [[nodiscard]] std::wstring utf8_to_wide(std::string_view s);
 [[nodiscard]] std::string wide_to_utf8(const wchar_t* ws);
 #endif
@@ -38,6 +30,7 @@ struct WinWebViewSession {
   NvSurfaceToken owner{0u, 0u};
   std::weak_ptr<WinWebViewRegistry> registry;
   std::atomic<bool> closed{false};
+  std::mutex mu;
   bool allows_back_forward = true;
   bool javascript_enabled = true;
   bool is_loading = false;
@@ -52,7 +45,6 @@ struct WinWebViewSession {
   bool visible = false;
   void* host_hwnd = nullptr;
 #if defined(_WIN32)
-  LoaderRef* loader = nullptr;
   abi::ICoreWebView2Environment* env = nullptr;
   abi::ICoreWebView2Controller* controller = nullptr;
   abi::ICoreWebView2* webview = nullptr;
@@ -63,8 +55,21 @@ struct WinWebViewSession {
   bool has_tok_nav_done = false;
   bool has_tok_web_msg = false;
   bool init_started = false;
+  bool ctrl_init_started = false;
 #endif
 };
+
+#if defined(_WIN32)
+inline abi::ICoreWebView2* addref_webview_locked(WinWebViewSession& s) noexcept {
+  if (s.webview != nullptr) s.webview->lpVtbl->AddRef(s.webview);
+  return s.webview;
+}
+
+inline abi::ICoreWebView2Controller* addref_controller_locked(WinWebViewSession& s) noexcept {
+  if (s.controller != nullptr) s.controller->lpVtbl->AddRef(s.controller);
+  return s.controller;
+}
+#endif
 
 class WinWebViewRegistry : public std::enable_shared_from_this<WinWebViewRegistry> {
  public:
