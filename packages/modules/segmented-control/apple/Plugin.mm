@@ -213,6 +213,7 @@ NSString *nsstring_from_sv(std::string_view sv) {
   if (control == nil) return;
   const NSInteger chosen = control.selectedSegment;
   if (self.interactive && chosen >= 0 && static_cast<uint32_t>(chosen) < self.segmentCount &&
+      static_cast<int32_t>(chosen) != self.controlledIndex &&
       (self.disabledMask & (1u << static_cast<uint32_t>(chosen))) == 0u) {
     [self _dispatchSegmentIndex:static_cast<uint32_t>(chosen)];
   }
@@ -240,6 +241,7 @@ NSString *nsstring_from_sv(std::string_view sv) {
   if (self.syncing || sender == nil) return;
   const NSInteger chosen = sender.selectedSegmentIndex;
   if (self.interactive && chosen >= 0 && static_cast<uint32_t>(chosen) < self.segmentCount &&
+      static_cast<int32_t>(chosen) != self.controlledIndex &&
       (self.disabledMask & (1u << static_cast<uint32_t>(chosen))) == 0u) {
     [self _dispatchSegmentIndex:static_cast<uint32_t>(chosen)];
   }
@@ -320,32 +322,46 @@ class SegmentedControlViewComponent final : public nv::apple::NativeViewComponen
 
   bool measure_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) const noexcept override {
     if (nv::host::leaf_has_visual_children(input)) return false;
+    const float policy_h = static_cast<float>(NV_SEGMENTED_CONTROL_DEFAULT_HEIGHT_PX);
+    float native_h = policy_h;
+#if TARGET_OS_OSX
     static std::atomic<bool> probed{false};
     static float cached_h = 0.0f;
-    float native_h = 0.0f;
-    const float policy_h = static_cast<float>(NV_SEGMENTED_CONTROL_DEFAULT_HEIGHT_PX);
     if (probed.load(std::memory_order_acquire)) {
       native_h = cached_h;
     } else if ([NSThread isMainThread]) {
       @autoreleasepool {
-#if TARGET_OS_OSX
         NSSegmentedControl *probe = [[NSSegmentedControl alloc] initWithFrame:NSZeroRect];
         probe.segmentCount = 2;
         [probe setLabel:@"Item" forSegment:0];
         [probe setLabel:@"Item" forSegment:1];
         const CGFloat h = probe.fittingSize.height;
         cached_h = h > 0.0 ? std::max(policy_h, static_cast<float>(std::ceil(h))) : policy_h;
-#else
-        UISegmentedControl *probe = [[UISegmentedControl alloc] initWithItems:@[@"Item", @"Item"]];
-        const CGFloat h = [probe sizeThatFits:CGSizeZero].height;
-        cached_h = h > 0.0 ? std::max(policy_h, static_cast<float>(std::ceil(h))) : policy_h;
-#endif
       }
       probed.store(true, std::memory_order_release);
       native_h = cached_h;
-    } else {
-      native_h = policy_h;
     }
+#else
+    static std::atomic<float> s_last_h{0.0f};
+    if ([NSThread isMainThread]) {
+      @autoreleasepool {
+        static NSString *s_cat = nil;
+        static float s_h = 0.0f;
+        NSString *curCat = UIApplication.sharedApplication.preferredContentSizeCategory;
+        if (s_h <= 0.0f || (curCat != s_cat && ![curCat isEqualToString:s_cat])) {
+          UISegmentedControl *probe = [[UISegmentedControl alloc] initWithItems:@[@"Item", @"Item"]];
+          const CGFloat h = [probe sizeThatFits:CGSizeZero].height;
+          s_h = h > 0.0 ? std::max(policy_h, static_cast<float>(std::ceil(h))) : policy_h;
+          s_cat = [curCat copy];
+          s_last_h.store(s_h, std::memory_order_relaxed);
+        }
+        native_h = s_h;
+      }
+    } else {
+      const float lh = s_last_h.load(std::memory_order_relaxed);
+      if (lh > 0.0f) native_h = lh;
+    }
+#endif
     const float min_seg_w = static_cast<float>(NV_SEGMENTED_CONTROL_MIN_SEGMENT_WIDTH_PX);
     const float inset = static_cast<float>(NV_SEGMENTED_CONTROL_INNER_INSET_PX);
     const float default_w = min_seg_w * 2.0f + inset * 2.0f;

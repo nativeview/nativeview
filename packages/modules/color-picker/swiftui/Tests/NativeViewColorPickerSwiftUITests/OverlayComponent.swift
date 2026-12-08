@@ -146,5 +146,33 @@ final class NvColorPickerOverlayComponentTests: XCTestCase {
         let leftArea = nvCountPixels(cg, in: CGRect(x: 12, y: 62, width: 30, height: 28)) { r, g, b, _ in r > 170 && g < 100 && b < 100 }
         XCTAssertGreaterThan(rightSwatch, 100, "RTL wide color picker must paint swatch on the right")
         XCTAssertEqual(leftArea, 0, "RTL wide color picker must not paint swatch on the left")
+
+        // Dark-mode canvas fallback renders distinct darker surface fill than light mode.
+        let lightCanvas = ImageRenderer(content: Canvas { ctx, _ in
+            NvColorPickerOverlayComponent.draw(
+                mounted[0].model,
+                in: CGRect(x: 0, y: 0, width: 140, height: 32),
+                isRtl: false,
+                isDark: false,
+                into: &ctx
+            )
+        }.frame(width: 140, height: 32))
+        lightCanvas.scale = 1
+        let darkCanvas = ImageRenderer(content: Canvas { ctx, _ in
+            NvColorPickerOverlayComponent.draw(
+                mounted[0].model,
+                in: CGRect(x: 0, y: 0, width: 140, height: 32),
+                isRtl: false,
+                isDark: true,
+                into: &ctx
+            )
+        }.frame(width: 140, height: 32))
+        darkCanvas.scale = 1
+        let lightImg = try XCTUnwrap(lightCanvas.cgImage)
+        let darkImg = try XCTUnwrap(darkCanvas.cgImage)
+        let lightBg = nvCountPixels(lightImg, in: CGRect(x: 60, y: 4, width: 40, height: 24)) { r, g, b, _ in r > 200 && g > 200 && b > 200 }
+        let darkBg = nvCountPixels(darkImg, in: CGRect(x: 60, y: 4, width: 40, height: 24)) { r, g, b, _ in r < 80 && g < 80 && b < 90 }
+        XCTAssertGreaterThan(lightBg, 100)
+        XCTAssertGreaterThan(darkBg, 100)
     }
 }

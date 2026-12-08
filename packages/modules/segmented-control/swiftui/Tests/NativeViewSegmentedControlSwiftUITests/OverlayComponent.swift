@@ -74,9 +74,10 @@ final class NvSegmentedControlOverlayComponentTests: XCTestCase {
         XCTAssertEqual(a11y[seg]?.label, "Range")
         XCTAssertEqual(a11y[seg]?.value, "Day")
 
-        // Dispatch selects valid index, blocks disabled segment, and blocks ancestor-disabled node.
+        // Dispatch selects valid index, blocks already-selected, disabled segment, and ancestor-disabled node.
         d.dispatchedBatches.removeAll()
         let view0 = NvSwiftUISegmentedControlView(descriptor: controls[0], controller: controller)
+        view0.dispatchSelection(0) // already-selected -> suppressed
         view0.dispatchSelection(1) // disabled segment -> blocked
         view0.dispatchSelection(2) // valid segment -> dispatched
         NvSwiftUISegmentedControlView(descriptor: controls[2], controller: controller).dispatchSelection(2)
@@ -170,5 +171,23 @@ final class NvSegmentedControlOverlayComponentTests: XCTestCase {
         let leftRed = nvCountPixels(cg, in: CGRect(x: 16, y: 64, width: 80, height: 24)) { r, g, b, _ in r > 170 && g < 100 && b < 100 }
         XCTAssertGreaterThan(rightRed, 200, "RTL index 0 pill must paint on the right")
         XCTAssertEqual(leftRed, 0, "RTL index 0 pill must not paint on the left")
+
+        // Dark-mode canvas fallback paints dark track color rather than light track.
+        let darkCanvas = Canvas { ctx, _ in
+            NvSegmentedControlOverlayComponent.draw(
+                NvSegmentedControlModel(
+                    options: [NvSegmentOption(value: "a", label: "A"), NvSegmentOption(value: "b", label: "B")],
+                    selectedIndex: -1
+                ),
+                in: CGRect(x: 0, y: 0, width: 160, height: 32),
+                isDark: true,
+                into: &ctx
+            )
+        }.frame(width: 160, height: 32)
+        let darkR = ImageRenderer(content: darkCanvas)
+        darkR.scale = 1
+        let darkImg = try XCTUnwrap(darkR.cgImage)
+        let darkTrackPx = nvPixelAt(darkImg, x: 40, y: 16)
+        XCTAssertLessThan(darkTrackPx.0, 80, "dark mode track should be dark")
     }
 }

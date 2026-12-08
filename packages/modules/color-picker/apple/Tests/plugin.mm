@@ -231,6 +231,8 @@ struct LiveColorPickerApp {
     Initial = 0,
     SyncValue,
     EnableAlpha,
+    DisableAlpha,
+    UpdateInactiveOpaqueWell,
     DisablePicker,
     EnableAndClearLabel,
     ToggleAncestorDisabledOn,
@@ -240,6 +242,8 @@ struct LiveColorPickerApp {
     ShowHiddenChild,
     RehideHiddenChild,
   };
+
+  static constexpr uint32_t kSecondOpaque = 10u;
 
   static inline LiveColorPickerApp *current = nullptr;
   static inline std::vector<RecordedColorEvent> events;
@@ -278,7 +282,7 @@ struct LiveColorPickerApp {
     if (app->step == Step::Initial) {
       declare_tables_with_color_picker(b);
       b.create_nodes({1u, kPicker, kComposite, kCompositeChild, kHiddenChildPicker, kHiddenChild,
-                      kAncestor, kAncestorChild, kSelfDestruct});
+                      kAncestor, kAncestorChild, kSelfDestruct, kSecondOpaque});
 
       std::array<uint32_t, NV_TABLE_COLOR_PICKER_WORDS> row{};
       std::copy(std::begin(NV_TABLE_COLOR_PICKER_DEFAULTS),
@@ -305,9 +309,19 @@ struct LiveColorPickerApp {
 
       b.patch(kColorPickerSlot, kSelfDestruct, m, row);
 
-      b.set_children(1u, {kPicker, kComposite, kHiddenChildPicker, kAncestor, kSelfDestruct});
-    } else if (app->step == Step::SyncValue || app->step == Step::EnableAlpha) {
+      std::array<uint32_t, NV_TABLE_COLOR_PICKER_WORDS> opaque_row{};
+      std::copy(std::begin(NV_TABLE_COLOR_PICKER_DEFAULTS),
+                std::end(NV_TABLE_COLOR_PICKER_DEFAULTS), opaque_row.begin());
+      opaque_row[NV_TABLE_COLOR_PICKER_EVENTS_WORD] = ev_mask;
+      const uint32_t om = (1u << NV_TABLE_COLOR_PICKER_EVENTS_WORD) |
+                          set_field(opaque_row, NV_TABLE_COLOR_PICKER_VALUE, pack_rgba(0xAA, 0x22, 0x44, 0xFF)) |
+                          set_field(opaque_row, NV_TABLE_COLOR_PICKER_SUPPORTS_ALPHA, 0u);
+      b.patch(kColorPickerSlot, kSecondOpaque, om, opaque_row);
+
+      b.set_children(1u, {kPicker, kComposite, kHiddenChildPicker, kAncestor, kSelfDestruct, kSecondOpaque});
+    } else if (app->step == Step::SyncValue || app->step == Step::EnableAlpha || app->step == Step::DisableAlpha) {
       if (app->step == Step::EnableAlpha) app->supports_alpha = true;
+      if (app->step == Step::DisableAlpha) app->supports_alpha = false;
       std::array<uint32_t, NV_TABLE_COLOR_PICKER_WORDS> row{};
       std::copy(std::begin(NV_TABLE_COLOR_PICKER_DEFAULTS),
                 std::end(NV_TABLE_COLOR_PICKER_DEFAULTS), row.begin());
@@ -317,6 +331,15 @@ struct LiveColorPickerApp {
                          set_field(row, NV_TABLE_COLOR_PICKER_SUPPORTS_ALPHA, app->supports_alpha ? 1u : 0u);
       b.patch(kColorPickerSlot, kPicker, m, row);
       b.set_string(kColorPickerSlot, kPicker, NV_TABLE_COLOR_PICKER_LABEL.word, "Fill");
+    } else if (app->step == Step::UpdateInactiveOpaqueWell) {
+      std::array<uint32_t, NV_TABLE_COLOR_PICKER_WORDS> opaque_row{};
+      std::copy(std::begin(NV_TABLE_COLOR_PICKER_DEFAULTS),
+                std::end(NV_TABLE_COLOR_PICKER_DEFAULTS), opaque_row.begin());
+      opaque_row[NV_TABLE_COLOR_PICKER_EVENTS_WORD] = ev_mask;
+      const uint32_t om = (1u << NV_TABLE_COLOR_PICKER_EVENTS_WORD) |
+                          set_field(opaque_row, NV_TABLE_COLOR_PICKER_VALUE, pack_rgba(0x11, 0x99, 0x55, 0xFF)) |
+                          set_field(opaque_row, NV_TABLE_COLOR_PICKER_SUPPORTS_ALPHA, 0u);
+      b.patch(kColorPickerSlot, kSecondOpaque, om, opaque_row);
     } else if (app->step == Step::DisablePicker) {
       std::array<uint32_t, NV_TABLE_COLOR_PICKER_WORDS> row{};
       std::copy(std::begin(NV_TABLE_COLOR_PICKER_DEFAULTS),
@@ -350,7 +373,7 @@ struct LiveColorPickerApp {
       b.patch(slot(NV_TABLE_INTERACTION_KEY), kAncestor,
               set_field(inter, NV_TABLE_INTERACTION_DISABLED, 0u), inter);
     } else if (app->step == Step::RemoveSelfDestruct) {
-      b.set_children(1u, {kPicker, kComposite, kHiddenChildPicker, kAncestor}).remove_nodes({kSelfDestruct});
+      b.set_children(1u, {kPicker, kComposite, kHiddenChildPicker, kAncestor, kSecondOpaque}).remove_nodes({kSelfDestruct});
     } else if (app->step == Step::RemoveCompositeChild) {
       b.set_children(kComposite, {}).remove_nodes({kCompositeChild});
     } else if (app->step == Step::ShowHiddenChild) {
@@ -446,6 +469,79 @@ void test_live_color_picker_events_alpha_p3_snapback_and_child_swaps() {
   EXPECT(LiveColorPickerApp::events[0].rgba == pack_rgba(0xFF, 0x00, 0x00, 0xFF));
   EXPECT(srgb_word(well.color) == expectedP3Srgb);
 
+  // 3b. Live NSColorPanel open: two-well showsAlpha isolation, deactivation Commit flush, and panel-close Commit flush.
+  {
+    NSColorWell *well2 = (NSColorWell *)[v nativeViewForNodeId:LiveColorPickerApp::kSecondOpaque];
+    EXPECT([well2 isKindOfClass:[NSColorWell class]]);
+    NSColorPanel *panel = [NSColorPanel sharedColorPanel];
+    [panel orderFront:nil];
+    [well activate:YES];
+    EXPECT(well.active == YES);
+    EXPECT(panel.showsAlpha == YES);
+
+    // Updating inactive opaque well2 must NOT clobber active well's showsAlpha == YES.
+    step_live_app(v, LiveColorPickerApp::Step::UpdateInactiveOpaqueWell);
+    EXPECT(panel.showsAlpha == YES);
+
+    // While panel is live & visible, action emits ONLY Change (defers Commit until deactivate/close).
+    LiveColorPickerApp::events.clear();
+    LiveColorPickerApp::current->auto_sync = true;
+    well.color = [NSColor colorWithSRGBRed:0.1 green:0.4 blue:0.9 alpha:0.5];
+    EXPECT([well sendAction:well.action to:well.target]);
+    EXPECT(LiveColorPickerApp::events.size() == 1u);
+    if (LiveColorPickerApp::events.size() == 1u) {
+      EXPECT(LiveColorPickerApp::events[0].event_id == NV_COLOR_PICKER_EVENT_CHANGE);
+    }
+    const uint32_t draggedColor = srgb_word(well.color);
+    EXPECT((draggedColor >> 24u) == 128u);
+
+    // Switching to well2 deactivates well -> flushes Commit ONCE and updates panel.showsAlpha to NO.
+    [well2 activate:YES];
+    EXPECT(well.active == NO);
+    EXPECT(well2.active == YES);
+    EXPECT(panel.showsAlpha == NO);
+    EXPECT(LiveColorPickerApp::events.size() == 2u);
+    if (LiveColorPickerApp::events.size() == 2u) {
+      EXPECT(LiveColorPickerApp::events[1].event_id == NV_COLOR_PICKER_EVENT_COMMIT);
+      EXPECT(LiveColorPickerApp::events[1].rgba == draggedColor);
+    }
+
+    // Closing panel afterwards must NOT emit a spurious Commit for inactive `well`.
+    LiveColorPickerApp::events.clear();
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowWillCloseNotification object:panel];
+    EXPECT(LiveColorPickerApp::events.empty());
+
+    // Reactivate `well`, emit a live drag Change, then close panel -> flushes Commit ONCE and detaches observer.
+    [well activate:YES];
+    EXPECT(panel.showsAlpha == YES);
+    well.color = [NSColor colorWithSRGBRed:0.7 green:0.3 blue:0.2 alpha:0.5];
+    EXPECT([well sendAction:well.action to:well.target]);
+    EXPECT(LiveColorPickerApp::events.size() == 1u &&
+           LiveColorPickerApp::events[0].event_id == NV_COLOR_PICKER_EVENT_CHANGE);
+    const uint32_t closedColor = srgb_word(well.color);
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowWillCloseNotification object:panel];
+    EXPECT(LiveColorPickerApp::events.size() == 2u &&
+           LiveColorPickerApp::events[1].event_id == NV_COLOR_PICKER_EVENT_COMMIT &&
+           LiveColorPickerApp::events[1].rgba == closedColor);
+    // Second close notification fires ZERO extra commits.
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowWillCloseNotification object:panel];
+    EXPECT(LiveColorPickerApp::events.size() == 2u);
+    [well deactivate];
+    [well2 deactivate];
+    [panel orderOut:nil];
+
+    // 3c. Transitioning supports_alpha: true -> false visually strips semi-transparent alpha on well.color to 0xFF!
+    EXPECT((srgb_word(well.color) >> 24u) == 128u);
+    step_live_app(v, LiveColorPickerApp::Step::DisableAlpha);
+    EXPECT((srgb_word(well.color) >> 24u) == 0xFFu);
+    if (@available(macOS 13.0, *)) {
+      EXPECT(well.supportsAlpha == NO);
+    }
+    LiveColorPickerApp::current->auto_sync = false;
+  }
+
+  const uint32_t lockedColor = srgb_word(well.color);
+
   // 4. Disabled guard blocks action dispatch; clearing label clears stale accessibilityLabel.
   LiveColorPickerApp::events.clear();
   step_live_app(v, LiveColorPickerApp::Step::DisablePicker);
@@ -453,7 +549,7 @@ void test_live_color_picker_events_alpha_p3_snapback_and_child_swaps() {
   well.color = [NSColor colorWithSRGBRed:0.0 green:1.0 blue:0.0 alpha:1.0];
   (void)[well sendAction:well.action to:well.target];
   EXPECT(LiveColorPickerApp::events.empty());
-  EXPECT(srgb_word(well.color) == expectedP3Srgb);
+  EXPECT(srgb_word(well.color) == lockedColor);
   EXPECT([well.accessibilityLabel isEqualToString:@"Fill"]);
 
   step_live_app(v, LiveColorPickerApp::Step::EnableAndClearLabel);

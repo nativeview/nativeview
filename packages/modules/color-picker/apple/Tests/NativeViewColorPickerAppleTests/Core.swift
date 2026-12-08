@@ -91,7 +91,26 @@ final class NativeViewColorPickerAppleTests: XCTestCase {
         XCTAssertGreaterThan(converted.r, 200)
         let opaqueConverted = try XCTUnwrap(NvColorPickerModel.srgbRgba(from: p3CG, supportsAlpha: false))
         XCTAssertEqual(opaqueConverted.a, 255)
-        XCTAssertEqual(opaqueConverted.r, converted.r)
+        // Out-of-gamut Display-P3 primary red [1.0, 0.0, 0.0, 1.0] clamps cleanly into sRGB [0, 255].
+        let p3RedCG = try XCTUnwrap(CGColor(colorSpace: p3Space, components: [1.0, 0.0, 0.0, 1.0]))
+        let clampedP3Red = try XCTUnwrap(NvColorPickerModel.srgbRgba(from: p3RedCG, supportsAlpha: true))
+        XCTAssertEqual(clampedP3Red.r, 255)
+        XCTAssertEqual(clampedP3Red.g, 0)
+        XCTAssertEqual(clampedP3Red.b, 0)
+        XCTAssertEqual(clampedP3Red.a, 255)
+
+        // Grayscale CGColor converts cleanly with R == G == B and respects supportsAlpha.
+        let graySpace = CGColorSpaceCreateDeviceGray()
+        let grayCG = try XCTUnwrap(CGColor(colorSpace: graySpace, components: [0.5, 0.5]))
+        let grayAlpha = try XCTUnwrap(NvColorPickerModel.srgbRgba(from: grayCG, supportsAlpha: true))
+        XCTAssertEqual(grayAlpha.r, grayAlpha.g)
+        XCTAssertEqual(grayAlpha.g, grayAlpha.b)
+        XCTAssertGreaterThan(grayAlpha.r, 90)
+        XCTAssertLessThan(grayAlpha.r, 170)
+        XCTAssertEqual(grayAlpha.a, 128)
+        let grayOpaque = try XCTUnwrap(NvColorPickerModel.srgbRgba(from: grayCG, supportsAlpha: false))
+        XCTAssertEqual(grayOpaque.r, grayAlpha.r)
+        XCTAssertEqual(grayOpaque.a, 255)
     }
 
     func testDecodeColorPickerTableWordsAndPolicy() throws {

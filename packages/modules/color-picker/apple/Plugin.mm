@@ -1,4 +1,5 @@
 #import <nv/color_picker/apple/plugin.h>
+#import "Internal.h"
 
 #import <nv/apple/component_host.h>
 #import <nv/apple/component_view_base.h>
@@ -17,151 +18,16 @@
 #include <string_view>
 #include <unordered_map>
 
-namespace nv::color_picker::apple {
-
-namespace {
-
-CGColorSpaceRef srgb_color_space() noexcept {
-  static CGColorSpaceRef cs = nullptr;
-  static dispatch_once_t onceToken;
-  dispatch_once(&onceToken, ^{
-    cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-  });
-  return cs;
-}
-
-uint32_t normalize_rgba_alpha(uint32_t packed, bool supports_alpha) noexcept {
-  return supports_alpha ? packed : (packed | 0xFF000000u);
-}
-
-uint8_t clamp_channel_u8(CGFloat c) noexcept {
-  if (!std::isfinite(c) || c <= 0.0) return 0u;
-  if (c >= 1.0) return 255u;
-  return static_cast<uint8_t>(std::lround(c * 255.0));
-}
-
-/// Converts any `CGColorRef` (including Display-P3, Extended sRGB, and Grayscale) into a packed
-/// engine sRGB RGBA8888 word (`r | g<<8 | b<<16 | a<<24`), clamping alpha to `0xFF` when
-/// `!supports_alpha`.
-uint32_t rgba_from_cgcolor(CGColorRef _Nullable cg, bool supports_alpha, uint32_t fallback) noexcept {
-  if (cg == nullptr) return normalize_rgba_alpha(fallback, supports_alpha);
-  CGColorSpaceRef srgb = srgb_color_space();
-  CGColorRef converted = srgb != nullptr
-      ? CGColorCreateCopyByMatchingToColorSpace(srgb, kCGRenderingIntentDefault, cg, nullptr)
-      : nullptr;
-  CGColorRef src = converted != nullptr ? converted : cg;
-  const size_t n = CGColorGetNumberOfComponents(src);
-  const CGFloat *comps = CGColorGetComponents(src);
-  uint32_t out = fallback;
-  if (comps != nullptr && n >= 4u) {
-    const uint8_t r = clamp_channel_u8(comps[0]);
-    const uint8_t g = clamp_channel_u8(comps[1]);
-    const uint8_t b = clamp_channel_u8(comps[2]);
-    const uint8_t a = supports_alpha ? clamp_channel_u8(comps[3]) : 0xFFu;
-    out = static_cast<uint32_t>(r) | (static_cast<uint32_t>(g) << 8u) |
-          (static_cast<uint32_t>(b) << 16u) | (static_cast<uint32_t>(a) << 24u);
-  } else if (comps != nullptr && n == 2u) {
-    const uint8_t v = clamp_channel_u8(comps[0]);
-    const uint8_t a = supports_alpha ? clamp_channel_u8(comps[1]) : 0xFFu;
-    out = static_cast<uint32_t>(v) | (static_cast<uint32_t>(v) << 8u) |
-          (static_cast<uint32_t>(v) << 16u) | (static_cast<uint32_t>(a) << 24u);
-  }
-  if (converted != nullptr) CGColorRelease(converted);
-  return normalize_rgba_alpha(out, supports_alpha);
-}
+@class NvAppleColorPickerTarget;
 
 #if TARGET_OS_OSX
-NSColor *nscolor_from_rgba(uint32_t packed) {
-  const CGFloat r = static_cast<CGFloat>(packed & 0xFFu) / 255.0;
-  const CGFloat g = static_cast<CGFloat>((packed >> 8u) & 0xFFu) / 255.0;
-  const CGFloat b = static_cast<CGFloat>((packed >> 16u) & 0xFFu) / 255.0;
-  const CGFloat a = static_cast<CGFloat>((packed >> 24u) & 0xFFu) / 255.0;
-  return [NSColor colorWithSRGBRed:r green:g blue:b alpha:a];
-}
-
-uint32_t rgba_from_nscolor(NSColor *_Nullable color, bool supports_alpha, uint32_t fallback) {
-  if (color == nil) return normalize_rgba_alpha(fallback, supports_alpha);
-  NSColor *srgb = [color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-  if (srgb != nil) {
-    CGFloat r = 0.0, g = 0.0, b = 0.0, a = 1.0;
-    [srgb getRed:&r green:&g blue:&b alpha:&a];
-    const uint8_t ru = clamp_channel_u8(r);
-    const uint8_t gu = clamp_channel_u8(g);
-    const uint8_t bu = clamp_channel_u8(b);
-    const uint8_t au = supports_alpha ? clamp_channel_u8(a) : 0xFFu;
-    return static_cast<uint32_t>(ru) | (static_cast<uint32_t>(gu) << 8u) |
-           (static_cast<uint32_t>(bu) << 16u) | (static_cast<uint32_t>(au) << 24u);
-  }
-  return rgba_from_cgcolor(color.CGColor, supports_alpha, fallback);
-}
-#else
-UIColor *uicolor_from_rgba(uint32_t packed) {
-  const CGFloat comps[4] = {
-      static_cast<CGFloat>(packed & 0xFFu) / 255.0,
-      static_cast<CGFloat>((packed >> 8u) & 0xFFu) / 255.0,
-      static_cast<CGFloat>((packed >> 16u) & 0xFFu) / 255.0,
-      static_cast<CGFloat>((packed >> 24u) & 0xFFu) / 255.0,
-  };
-  CGColorSpaceRef srgb = srgb_color_space();
-  if (srgb != nullptr) {
-    CGColorRef cg = CGColorCreate(srgb, comps);
-    if (cg != nullptr) {
-      UIColor *out = [UIColor colorWithCGColor:cg];
-      CGColorRelease(cg);
-      return out;
-    }
-  }
-  return [UIColor colorWithRed:comps[0] green:comps[1] blue:comps[2] alpha:comps[3]];
-}
-#endif
-
-NSString *format_hex_nsstring(uint32_t packed, bool supports_alpha) {
-  static constexpr char kHex[] = "0123456789abcdef";
-  const uint8_t r = static_cast<uint8_t>(packed & 0xFFu);
-  const uint8_t g = static_cast<uint8_t>((packed >> 8u) & 0xFFu);
-  const uint8_t b = static_cast<uint8_t>((packed >> 16u) & 0xFFu);
-  const uint8_t a = supports_alpha ? static_cast<uint8_t>((packed >> 24u) & 0xFFu) : 0xFFu;
-  char buf[9];
-  buf[0] = '#';
-  buf[1] = kHex[r >> 4u];
-  buf[2] = kHex[r & 0x0Fu];
-  buf[3] = kHex[g >> 4u];
-  buf[4] = kHex[g & 0x0Fu];
-  buf[5] = kHex[b >> 4u];
-  buf[6] = kHex[b & 0x0Fu];
-  buf[7] = kHex[a >> 4u];
-  buf[8] = kHex[a & 0x0Fu];
-  return [[NSString alloc] initWithBytes:buf
-                                  length:(supports_alpha ? 9u : 7u)
-                                encoding:NSUTF8StringEncoding];
-}
-
-}  // namespace
-
-}  // namespace nv::color_picker::apple
-
-#if TARGET_OS_OSX
-/// Native `NSColorWell` subclass preserving first-click activation and runtime focus forwarding.
+/// Native `NSColorWell` subclass preserving first-click activation, runtime focus forwarding,
+/// per-well `NSColorPanel.showsAlpha` sync on activation, and `Commit` flush on deactivation.
 @interface NvMacColorWell : NSColorWell
 @property (nonatomic, assign) uint32_t nvNodeId;
 @property (nonatomic, weak, nullable) NvAppleComponentHost *nvFocusHost;
-@end
-
-@implementation NvMacColorWell
-
-- (BOOL)acceptsFirstMouse:(NSEvent *)event {
-  (void)event;
-  return YES;
-}
-
-- (BOOL)becomeFirstResponder {
-  return nv::apple::notify_responder_focus([super becomeFirstResponder], self.nvFocusHost, self.nvNodeId, YES);
-}
-
-- (BOOL)resignFirstResponder {
-  return nv::apple::notify_responder_focus([super resignFirstResponder], self.nvFocusHost, self.nvNodeId, NO);
-}
-
+@property (nonatomic, weak, nullable) NvAppleColorPickerTarget *nvActionTarget;
+@property (nonatomic, assign) BOOL nvSupportsAlpha;
 @end
 #else
 /// Wrapper `UIView` anchoring a native `UIColorWell` so stretched flex containers preserve its
@@ -216,10 +82,52 @@ NSString *format_hex_nsstring(uint32_t packed, bool supports_alpha) {
 #if TARGET_OS_OSX
 - (void)handleColorWellAction:(id)sender;
 - (void)handleColorPanelWillClose:(NSNotification *)note;
+- (void)flushPendingCommitAndStopObservingPanel;
 #else
 - (void)handleColorWellAction:(UIColorWell *)sender;
 #endif
 @end
+
+#if TARGET_OS_OSX
+@implementation NvMacColorWell
+
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+  (void)event;
+  return YES;
+}
+
+- (BOOL)becomeFirstResponder {
+  return nv::apple::notify_responder_focus([super becomeFirstResponder], self.nvFocusHost, self.nvNodeId, YES);
+}
+
+- (BOOL)resignFirstResponder {
+  return nv::apple::notify_responder_focus([super resignFirstResponder], self.nvFocusHost, self.nvNodeId, NO);
+}
+
+- (void)activate:(BOOL)exclusive {
+  NvAppleColorPickerTarget *target = self.nvActionTarget;
+  const BOOL prevSyncing = target != nil ? target.syncing : NO;
+  if (target != nil) target.syncing = YES;
+  [super activate:exclusive];
+  if ([NSColorPanel sharedColorPanelExists]) {
+    NSColorPanel *panel = [NSColorPanel sharedColorPanel];
+    if (panel.showsAlpha != self.nvSupportsAlpha) {
+      panel.showsAlpha = self.nvSupportsAlpha;
+    }
+  }
+  if (target != nil) target.syncing = prevSyncing;
+}
+
+- (void)deactivate {
+  const BOOL wasActive = self.active;
+  [super deactivate];
+  if (wasActive && self.nvActionTarget != nil) {
+    [self.nvActionTarget flushPendingCommitAndStopObservingPanel];
+  }
+}
+
+@end
+#endif
 
 @implementation NvAppleColorPickerTarget
 
@@ -244,10 +152,7 @@ NSString *format_hex_nsstring(uint32_t packed, bool supports_alpha) {
 
 - (void)invalidate {
 #if TARGET_OS_OSX
-  if (_observingPanelClose) {
-    [[NSNotificationCenter defaultCenter] removeObserver:self];
-    _observingPanelClose = NO;
-  }
+  [self _stopObservingPanelClose];
   _pendingCommit = NO;
 #endif
   _host = nil;
@@ -277,8 +182,15 @@ NSString *format_hex_nsstring(uint32_t packed, bool supports_alpha) {
   self.observingPanelClose = YES;
 }
 
-- (void)handleColorPanelWillClose:(NSNotification *)note {
-  (void)note;
+- (void)_stopObservingPanelClose {
+  if (self.observingPanelClose) {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    self.observingPanelClose = NO;
+  }
+}
+
+- (void)flushPendingCommitAndStopObservingPanel {
+  [self _stopObservingPanelClose];
   if (!self.pendingCommit || self.nodeId == 0u || !self.interactive) {
     self.pendingCommit = NO;
     return;
@@ -287,6 +199,11 @@ NSString *format_hex_nsstring(uint32_t packed, bool supports_alpha) {
       self.lastEmittedColor, self.supportsAlpha ? true : false);
   self.pendingCommit = NO;
   [self _dispatchColorEvent:NV_COLOR_PICKER_EVENT_COMMIT packed:committed];
+}
+
+- (void)handleColorPanelWillClose:(NSNotification *)note {
+  (void)note;
+  [self flushPendingCommitAndStopObservingPanel];
 }
 
 - (void)handleColorWellAction:(id)sender {
@@ -306,14 +223,15 @@ NSString *format_hex_nsstring(uint32_t packed, bool supports_alpha) {
       self.lastEmittedColor = packed;
       [self _ensurePanelCloseObserver];
     } else {
+      [self _stopObservingPanelClose];
       self.pendingCommit = NO;
       [self _dispatchColorEvent:NV_COLOR_PICKER_EVENT_COMMIT packed:packed];
     }
   }
   if (self.nodeId == 0u) return;
-  // Controlled snapback: restore `controlledColor` if Rust rejected or clamped the color.
+  // Compare with `supports_alpha = true` so visual alpha mismatches strip cleanly when `!supports_alpha`.
   const uint32_t current =
-      nv::color_picker::apple::rgba_from_nscolor(well.color, allow_alpha, self.controlledColor);
+      nv::color_picker::apple::rgba_from_nscolor(well.color, /*supports_alpha=*/true, self.controlledColor);
   if (current != self.controlledColor) {
     self.syncing = YES;
     well.color = nv::color_picker::apple::nscolor_from_rgba(self.controlledColor);
@@ -332,9 +250,9 @@ NSString *format_hex_nsstring(uint32_t packed, bool supports_alpha) {
     [self _dispatchColorEvent:NV_COLOR_PICKER_EVENT_COMMIT packed:packed];
   }
   if (self.nodeId == 0u) return;
-  // Controlled snapback: restore `controlledColor` if Rust rejected or clamped the color.
+  // Compare with `supports_alpha = true` so visual alpha mismatches strip cleanly when `!supports_alpha`.
   const uint32_t current = nv::color_picker::apple::rgba_from_cgcolor(
-      sender.selectedColor.CGColor, allow_alpha, self.controlledColor);
+      sender.selectedColor.CGColor, /*supports_alpha=*/true, self.controlledColor);
   if (current != self.controlledColor) {
     self.syncing = YES;
     sender.selectedColor = nv::color_picker::apple::uicolor_from_rgba(self.controlledColor);
@@ -377,21 +295,33 @@ void apply_color_picker_accessibility(NvPlatformView *view,
     view.accessibilityValue = hexVal;
   }
 #else
-  if (!hidden && !explicit_role && default_role) {
+  view.accessibilityElementsHidden = hidden ? YES : NO;
+  if (hidden) {
+    view.isAccessibilityElement = NO;
+    view.accessibilityLabel = nil;
+    view.accessibilityHint = nil;
+    view.accessibilityValue = nil;
+    return;
+  }
+  if (!explicit_role && default_role) {
     view.isAccessibilityElement = YES;
     view.accessibilityTraits |= UIAccessibilityTraitButton;
   }
-  if (!hidden) {
-    UIAccessibilityTraits traits = view.accessibilityTraits;
-    if (!interactive) traits |= UIAccessibilityTraitNotEnabled;
-    else traits &= ~UIAccessibilityTraitNotEnabled;
-    view.accessibilityTraits = traits;
-  }
-  if (!hidden && !explicit_label) {
+  UIAccessibilityTraits traits = view.accessibilityTraits;
+  if (!interactive) traits |= UIAccessibilityTraitNotEnabled;
+  else traits &= ~UIAccessibilityTraitNotEnabled;
+  view.accessibilityTraits = traits;
+  if (explicit_label) {
+    view.accessibilityLabel = nv::apple::nsstring_or_nil_from_utf8(sem->label);
+  } else {
     view.accessibilityLabel =
         props.label.empty() ? nil : nv::apple::nsstring_or_nil_from_utf8(props.label);
   }
-  if (!hidden && !explicit_value) {
+  view.accessibilityHint =
+      (sem != nullptr && !sem->hint.empty()) ? nv::apple::nsstring_or_nil_from_utf8(sem->hint) : nil;
+  if (explicit_value) {
+    view.accessibilityValue = nv::apple::nsstring_or_nil_from_utf8(sem->value) ?: @"";
+  } else {
     view.accessibilityValue = hexVal;
   }
 #endif
@@ -406,34 +336,53 @@ class ColorPickerViewComponent final : public nv::apple::NativeViewComponent {
 
   bool measure_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) const noexcept override {
     if (nv::host::leaf_has_visual_children(input)) return false;
+    const float policy_w = static_cast<float>(NV_COLOR_PICKER_DEFAULT_WIDTH_PX);
+    const float policy_h = static_cast<float>(NV_COLOR_PICKER_DEFAULT_HEIGHT_PX);
+    float w = policy_w;
+    float h = policy_h;
+#if TARGET_OS_OSX
     static std::atomic<bool> probed{false};
     static CGSize cached = CGSizeZero;
-    const CGFloat policy_w = static_cast<CGFloat>(NV_COLOR_PICKER_DEFAULT_WIDTH_PX);
-    const CGFloat policy_h = static_cast<CGFloat>(NV_COLOR_PICKER_DEFAULT_HEIGHT_PX);
-    CGSize native_size{};
     if (probed.load(std::memory_order_acquire)) {
-      native_size = cached;
+      w = static_cast<float>(cached.width);
+      h = static_cast<float>(cached.height);
     } else if ([NSThread isMainThread]) {
       @autoreleasepool {
-#if TARGET_OS_OSX
         NSColorWell *probe = [[NSColorWell alloc] initWithFrame:NSZeroRect];
         const CGSize sz = probe.fittingSize;
         cached = CGSizeMake(sz.width > 0.0 ? std::ceil(sz.width) : policy_w,
                             sz.height > 0.0 ? std::ceil(sz.height) : policy_h);
-#else
-        UIColorWell *probe = [[UIColorWell alloc] initWithFrame:CGRectZero];
-        const CGSize sz = [probe sizeThatFits:CGSizeZero];
-        cached = CGSizeMake(sz.width > 0.0 ? std::ceil(sz.width) : policy_w,
-                            sz.height > 0.0 ? std::ceil(sz.height) : policy_h);
-#endif
       }
       probed.store(true, std::memory_order_release);
-      native_size = cached;
-    } else {
-      native_size = CGSizeMake(policy_w, policy_h);
+      w = static_cast<float>(cached.width);
+      h = static_cast<float>(cached.height);
     }
-    const float w = static_cast<float>(native_size.width);
-    const float h = static_cast<float>(native_size.height);
+#else
+    static std::atomic<float> s_last_w{0.0f};
+    static std::atomic<float> s_last_h{0.0f};
+    if ([NSThread isMainThread]) {
+      @autoreleasepool {
+        static NSString *s_cat = nil;
+        static CGSize s_size = CGSizeZero;
+        NSString *curCat = UIApplication.sharedApplication.preferredContentSizeCategory;
+        if (s_size.width <= 0.0 || (curCat != s_cat && ![curCat isEqualToString:s_cat])) {
+          UIColorWell *probe = [[UIColorWell alloc] initWithFrame:CGRectZero];
+          const CGSize sz = [probe sizeThatFits:CGSizeZero];
+          s_size = CGSizeMake(sz.width > 0.0 ? std::ceil(sz.width) : policy_w,
+                              sz.height > 0.0 ? std::ceil(sz.height) : policy_h);
+          s_cat = [curCat copy];
+          s_last_w.store(static_cast<float>(s_size.width), std::memory_order_relaxed);
+          s_last_h.store(static_cast<float>(s_size.height), std::memory_order_relaxed);
+        }
+        w = static_cast<float>(s_size.width);
+        h = static_cast<float>(s_size.height);
+      }
+    } else {
+      const float lw = s_last_w.load(std::memory_order_relaxed);
+      const float lh = s_last_h.load(std::memory_order_relaxed);
+      if (lw > 0.0f && lh > 0.0f) { w = lw; h = lh; }
+    }
+#endif
     return nv::host::leaf_measure_clamped_box(input, w, h, w, out_w, out_h);
   }
 
@@ -469,6 +418,7 @@ class ColorPickerViewComponent final : public nv::apple::NativeViewComponent {
     NvMacColorWell *well = [[NvMacColorWell alloc] initWithFrame:NSZeroRect];
     well.nvNodeId = ctx.node_id;
     well.nvFocusHost = ctx.host;
+    well.nvActionTarget = target;
     well.target = target;
     well.action = @selector(handleColorWellAction:);
     well.wantsLayer = YES;
@@ -536,16 +486,25 @@ class ColorPickerViewComponent final : public nv::apple::NativeViewComponent {
       NvMacColorWell *well = (NvMacColorWell *)view;
       well.nvNodeId = ctx.node_id;
       well.nvFocusHost = ctx.host;
+      well.nvActionTarget = target;
+      well.nvSupportsAlpha = props.supports_alpha ? YES : NO;
       if (@available(macOS 13.0, *)) {
         well.supportsAlpha = props.supports_alpha ? YES : NO;
       }
-      if (well.active || [NSColorPanel sharedColorPanelExists]) {
-        [NSColorPanel sharedColorPanel].showsAlpha = props.supports_alpha ? YES : NO;
+      if (well.active && [NSColorPanel sharedColorPanelExists]) {
+        NSColorPanel *panel = [NSColorPanel sharedColorPanel];
+        const BOOL nextShowsAlpha = props.supports_alpha ? YES : NO;
+        if (panel.showsAlpha != nextShowsAlpha) {
+          const BOOL prevSyncing = target != nil ? target.syncing : NO;
+          if (target != nil) target.syncing = YES;
+          panel.showsAlpha = nextShowsAlpha;
+          if (target != nil) target.syncing = prevSyncing;
+        }
       }
       if (!interactive && well.active) {
         [well deactivate];
       }
-      const uint32_t current = rgba_from_nscolor(well.color, props.supports_alpha, 0u);
+      const uint32_t current = rgba_from_nscolor(well.color, /*supports_alpha=*/true, 0u);
       if (current != normalized) {
         if (target != nil) target.syncing = YES;
         well.color = nscolor_from_rgba(normalized);
@@ -561,19 +520,24 @@ class ColorPickerViewComponent final : public nv::apple::NativeViewComponent {
     if ([view isKindOfClass:[NvIosColorPickerContainer class]]) {
       NvIosColorPickerContainer *wrap = (NvIosColorPickerContainer *)view;
       wrap.tag = static_cast<NSInteger>(ctx.node_id);
-      wrap.nvRtl = is_rtl ? YES : NO;
+      const BOOL nextRtl = is_rtl ? YES : NO;
+      const BOOL needsLayout = (wrap.nvRtl != nextRtl);
+      wrap.nvRtl = nextRtl;
       UIColorWell *well = wrap.well;
       well.tag = static_cast<NSInteger>(ctx.node_id);
       well.supportsAlpha = props.supports_alpha ? YES : NO;
       well.title = props.label.empty() ? nil : nv::apple::nsstring_or_nil_from_utf8(props.label);
-      const uint32_t current = rgba_from_cgcolor(well.selectedColor.CGColor, props.supports_alpha, 0u);
+      const uint32_t current = rgba_from_cgcolor(well.selectedColor.CGColor, /*supports_alpha=*/true, 0u);
       if (well.selectedColor == nil || current != normalized) {
         if (target != nil) target.syncing = YES;
         well.selectedColor = uicolor_from_rgba(normalized);
         if (target != nil) target.syncing = NO;
       }
       well.enabled = interactive ? YES : NO;
-      well.alpha = interactive ? 1.0 : (static_cast<CGFloat>(NV_COLOR_PICKER_DISABLED_ALPHA_PCT) / 100.0);
+      const bool has_explicit_opacity = ctx.view_data != nullptr && ctx.view_data->style.opacity < 0.999f;
+      well.alpha = (interactive || has_explicit_opacity)
+                       ? 1.0
+                       : (static_cast<CGFloat>(NV_COLOR_PICKER_DISABLED_ALPHA_PCT) / 100.0);
       well.semanticContentAttribute = is_rtl ? UISemanticContentAttributeForceRightToLeft
                                              : UISemanticContentAttributeForceLeftToRight;
       const BOOL hit =
@@ -583,10 +547,17 @@ class ColorPickerViewComponent final : public nv::apple::NativeViewComponent {
               : NO;
       wrap.userInteractionEnabled = hit;
       well.userInteractionEnabled = (hit && interactive) ? YES : NO;
+      // Keep the wrapper transparent to accessibility and clear stale attributes written onto it.
       wrap.isAccessibilityElement = NO;
+      wrap.accessibilityLabel = nil;
+      wrap.accessibilityHint = nil;
+      wrap.accessibilityValue = nil;
+      wrap.accessibilityTraits = UIAccessibilityTraitNone;
+      wrap.accessibilityContainerType = UIAccessibilityContainerTypeNone;
+      wrap.accessibilityElementsHidden = (sem != nullptr && sem->hidden) ? YES : NO;
       wrap.accessibilityElements = (sem != nullptr && sem->hidden) ? @[] : @[well];
       apply_color_picker_accessibility(well, sem, props, interactive, normalized);
-      [wrap setNeedsLayout];
+      if (needsLayout) [wrap setNeedsLayout];
     }
 #endif
   }
@@ -595,15 +566,20 @@ class ColorPickerViewComponent final : public nv::apple::NativeViewComponent {
     if (const auto it = targets_.find(node_id); it != targets_.end()) {
       NvAppleColorPickerTarget *target = it->second;
 #if TARGET_OS_OSX
+      NvMacColorWell *wellToDeactivate = nil;
       if ([view isKindOfClass:[NvMacColorWell class]]) {
         NvMacColorWell *well = (NvMacColorWell *)view;
-        if (well.active) [well deactivate];
+        well.nvActionTarget = nil;
         well.target = nil;
         well.action = nullptr;
         well.nvFocusHost = nil;
+        if (well.active) wellToDeactivate = well;
       } else if ([view isKindOfClass:[NvAppleContainerView class]]) {
         ((NvAppleContainerView *)view).nvFocusHost = nil;
       }
+      [target invalidate];
+      targets_.erase(it);
+      if (wellToDeactivate != nil) [wellToDeactivate deactivate];
 #else
       if ([view isKindOfClass:[NvIosColorPickerContainer class]]) {
         [((NvIosColorPickerContainer *)view).well removeTarget:target
@@ -612,15 +588,30 @@ class ColorPickerViewComponent final : public nv::apple::NativeViewComponent {
       } else if ([view isKindOfClass:[NvAppleContainerView class]]) {
         ((NvAppleContainerView *)view).nvFocusHost = nil;
       }
-#endif
       [target invalidate];
       targets_.erase(it);
+#endif
     }
   }
 
-  bool focus_view(NvPlatformView *_Nonnull view) override { return nv::apple::focus_platform_view(view); }
-  bool blur_view(NvPlatformView *_Nonnull view) override { return nv::apple::blur_platform_view(view); }
-  bool is_view_focused(NvPlatformView *_Nonnull view) const override { return nv::apple::is_platform_view_focused(view); }
+  bool focus_view(NvPlatformView *_Nonnull view) override {
+#if !TARGET_OS_OSX
+    if ([view isKindOfClass:[NvIosColorPickerContainer class]]) view = ((NvIosColorPickerContainer *)view).well;
+#endif
+    return nv::apple::focus_platform_view(view);
+  }
+  bool blur_view(NvPlatformView *_Nonnull view) override {
+#if !TARGET_OS_OSX
+    if ([view isKindOfClass:[NvIosColorPickerContainer class]]) view = ((NvIosColorPickerContainer *)view).well;
+#endif
+    return nv::apple::blur_platform_view(view);
+  }
+  bool is_view_focused(NvPlatformView *_Nonnull view) const override {
+#if !TARGET_OS_OSX
+    if ([view isKindOfClass:[NvIosColorPickerContainer class]]) view = ((NvIosColorPickerContainer *)view).well;
+#endif
+    return nv::apple::is_platform_view_focused(view);
+  }
 
   void clear() noexcept override {
     for (auto &[_, target] : targets_) [target invalidate];

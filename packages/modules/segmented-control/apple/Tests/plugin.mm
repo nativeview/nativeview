@@ -134,11 +134,21 @@ void test_native_segmented_props_disabled_opacity_focusable_rtl_and_a11y() {
       {"month", "Month", false},
   });
   b.define_resource(11u, Key64{NV_TABLE_SEGMENTED_CONTROL_OPTIONS_RESOURCE_KIND}, opt_bytes);
-  // Malformed resource: unknown flag bit -> cleanly yields 0 segments.
-  const std::vector<uint8_t> bad_bytes = {1, 0, 0, 0, 0b10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
-  b.define_resource(12u, Key64{NV_TABLE_SEGMENTED_CONTROL_OPTIONS_RESOURCE_KIND}, bad_bytes);
+  // Malformed resources: unknown flag, bad padding, invalid UTF-8, truncated, count > 32 -> 0 segments safely.
+  const std::vector<uint8_t> bad_flags = {1, 0, 0, 0, 0b10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+  std::vector<uint8_t> bad_pad = opt_bytes;
+  bad_pad[15] = 0xFFu;  // trailing padding byte of 3-byte "day"
+  std::vector<uint8_t> bad_utf8 = opt_bytes;
+  bad_utf8[12] = 0xFFu;  // invalid UTF-8 start byte in "day"
+  const std::vector<uint8_t> truncated(opt_bytes.begin(), opt_bytes.end() - 4);
+  const std::vector<uint8_t> over_max = {33, 0, 0, 0};
+  b.define_resource(12u, Key64{NV_TABLE_SEGMENTED_CONTROL_OPTIONS_RESOURCE_KIND}, bad_flags);
+  b.define_resource(13u, Key64{NV_TABLE_SEGMENTED_CONTROL_OPTIONS_RESOURCE_KIND}, bad_pad);
+  b.define_resource(14u, Key64{NV_TABLE_SEGMENTED_CONTROL_OPTIONS_RESOURCE_KIND}, bad_utf8);
+  b.define_resource(15u, Key64{NV_TABLE_SEGMENTED_CONTROL_OPTIONS_RESOURCE_KIND}, truncated);
+  b.define_resource(16u, Key64{NV_TABLE_SEGMENTED_CONTROL_OPTIONS_RESOURCE_KIND}, over_max);
 
-  b.create_nodes({1u, 2u, 3u, 4u, 5u, 6u, 7u});
+  b.create_nodes({1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 11u});
 
   // Node 2: selected_index=2 ("Month"), tint, opacity=0.75, focusable=false, label="Range".
   {
@@ -186,12 +196,13 @@ void test_native_segmented_props_disabled_opacity_focusable_rtl_and_a11y() {
     b.set_children(4u, {5u});
   }
 
-  // Node 6: malformed options resource -> 0 segments safely.
-  {
+  // Nodes 6, 8, 9, 10, 11: malformed options resources -> 0 segments safely.
+  for (auto [nid, rid] : std::array<std::pair<uint32_t, uint32_t>, 5>{{
+           {6u, 12u}, {8u, 13u}, {9u, 14u}, {10u, 15u}, {11u, 16u}}}) {
     std::array<uint32_t, NV_TABLE_SEGMENTED_CONTROL_WORDS> row{};
     std::copy(std::begin(NV_TABLE_SEGMENTED_CONTROL_DEFAULTS),
               std::end(NV_TABLE_SEGMENTED_CONTROL_DEFAULTS), row.begin());
-    b.patch(kSegmentedSlot, 6u, set_field(row, NV_TABLE_SEGMENTED_CONTROL_OPTIONS, 12u), row);
+    b.patch(kSegmentedSlot, nid, set_field(row, NV_TABLE_SEGMENTED_CONTROL_OPTIONS, rid), row);
   }
 
   // Node 7: core Interaction.disabled=true + RTL layout direction.
@@ -210,7 +221,7 @@ void test_native_segmented_props_disabled_opacity_focusable_rtl_and_a11y() {
             set_field(lay, NV_TABLE_LAYOUT_DIRECTION, NV_DIRECTION_RTL), lay);
   }
 
-  b.set_children(1u, {2u, 3u, 4u, 6u, 7u});
+  b.set_children(1u, {2u, 3u, 4u, 6u, 7u, 8u, 9u, 10u, 11u});
   const std::vector<uint8_t> raw = b.finish();
 
   RCTNvMacComponentView *v = make_segmented_view();
@@ -247,8 +258,10 @@ void test_native_segmented_props_disabled_opacity_focusable_rtl_and_a11y() {
   NSSegmentedControl *s5 = (NSSegmentedControl *)[v nativeViewForNodeId:5u];
   EXPECT([s5 isKindOfClass:[NSSegmentedControl class]] && s5.enabled == NO && s5.accessibilityEnabled == NO);
 
-  NSSegmentedControl *s6 = (NSSegmentedControl *)[v nativeViewForNodeId:6u];
-  EXPECT([s6 isKindOfClass:[NSSegmentedControl class]] && s6.segmentCount == 0);
+  for (uint32_t nid : {6u, 8u, 9u, 10u, 11u}) {
+    NSSegmentedControl *bad = (NSSegmentedControl *)[v nativeViewForNodeId:nid];
+    EXPECT([bad isKindOfClass:[NSSegmentedControl class]] && bad.segmentCount == 0);
+  }
 
   NSSegmentedControl *s7 = (NSSegmentedControl *)[v nativeViewForNodeId:7u];
   EXPECT([s7 isKindOfClass:[NSSegmentedControl class]] && s7.enabled == NO);
@@ -492,6 +505,13 @@ void test_live_segmented_events_snapback_resource_update_and_child_swaps() {
   seg.selectedSegment = 2;
   EXPECT([seg sendAction:seg.action to:seg.target]);
   EXPECT(LiveSegmentedApp::events.size() == 1u && LiveSegmentedApp::events[0].index == 2u);
+  EXPECT(seg.selectedSegment == 2);
+
+  // 3b. Clicking already-selected segment (index 2) is suppressed (ZERO events).
+  LiveSegmentedApp::events.clear();
+  seg.selectedSegment = 2;
+  EXPECT([seg sendAction:seg.action to:seg.target]);
+  EXPECT(LiveSegmentedApp::events.empty());
   EXPECT(seg.selectedSegment == 2);
 
   // 4. Rejected selection from index 2 -> 0 snaps back to index 2 with zero recursion.

@@ -231,6 +231,7 @@ final class NativeViewSegmentedControlAppleTests: XCTestCase {
             selectedIndex: 0
         )
         let view = NvSegmentedControlDisplayView(model: model, onChange: { emitted.values.append($0) })
+        view.selectSegment(0)  // already-selected no-op blocked
         view.selectSegment(1)  // disabled segment blocked
         view.selectSegment(-1) // out-of-range blocked
         view.selectSegment(99) // out-of-range blocked

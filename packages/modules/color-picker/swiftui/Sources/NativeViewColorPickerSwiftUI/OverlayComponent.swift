@@ -1,3 +1,8 @@
+#if os(macOS)
+import AppKit
+#elseif os(iOS) || os(tvOS) || os(visionOS)
+import UIKit
+#endif
 import CNvAbi
 import CoreGraphics
 import Foundation
@@ -128,7 +133,7 @@ internal struct NvSwiftUIColorPickerView: View {
         #else
         let c = descriptor.model.normalizedValue
         RoundedRectangle(cornerRadius: CGFloat(NvColorPickerPolicy.colorPickerCornerRadiusPx))
-            .fill(NvSceneRenderer.color(NvColor(c)) ?? .black)
+            .fill(NvSceneRenderer.color(NvColor(c)) ?? .clear)
         #endif
     }
 
@@ -291,6 +296,7 @@ public final class NvColorPickerOverlayComponent: NvSwiftUIOverlayComponent, Sen
             in: rect,
             cornerRadius: radius,
             isRtl: isRtl,
+            isDark: Self.currentIsDarkAppearance(),
             hasExplicitBackground: hasExplicitBg,
             hasExplicitBorder: borderWidth > 0,
             textColorOverride: explicitTextColor,
@@ -331,6 +337,16 @@ public final class NvColorPickerOverlayComponent: NvSwiftUIOverlayComponent, Sen
         return AnyView(NvSwiftUIColorPickerView(descriptor: desc, controller: controller).id(desc.id))
     }
 
+    private static func currentIsDarkAppearance() -> Bool {
+        #if os(macOS)
+        return NSAppearance.currentDrawing().bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        #elseif os(iOS) || os(tvOS) || os(visionOS)
+        return UITraitCollection.current.userInterfaceStyle == .dark
+        #else
+        return false
+        #endif
+    }
+
     /// Paints a decoded `NvColorPickerModel` swatch with alpha checkerboard (when `a < 255`),
     /// border, and optional monospace hex label when `rect.width >= 100`.
     public static func draw(
@@ -338,6 +354,7 @@ public final class NvColorPickerOverlayComponent: NvSwiftUIOverlayComponent, Sen
         in rect: CGRect,
         cornerRadius: CGFloat? = nil,
         isRtl: Bool = false,
+        isDark: Bool = false,
         hasExplicitBackground: Bool = false,
         hasExplicitBorder: Bool = false,
         textColorOverride: NvColor? = nil,
@@ -353,7 +370,7 @@ public final class NvColorPickerOverlayComponent: NvSwiftUIOverlayComponent, Sen
         let showHex = w >= hexLabelMinWidthPx
 
         if !hasExplicitBackground {
-            if let bg = NvSceneRenderer.color(NvColor(NvColorPickerModel.defaultSurfaceColor())) {
+            if let bg = NvSceneRenderer.color(NvColor(NvColorPickerModel.defaultSurfaceColor(dark: isDark))) {
                 context.fill(shape, with: .color(bg))
             }
         }
@@ -380,14 +397,14 @@ public final class NvColorPickerOverlayComponent: NvSwiftUIOverlayComponent, Sen
         let norm = model.normalizedValue
 
         if norm.a < 255, swatchRect.width > 0, swatchRect.height > 0 {
-            drawCheckerboard(in: swatchRect, clipPath: swPath, into: &context)
+            drawCheckerboard(in: swatchRect, clipPath: swPath, isDark: isDark, into: &context)
         }
         if let fill = NvSceneRenderer.color(NvColor(norm)) {
             context.fill(swPath, with: .color(fill))
         }
 
         if showHex, textRect.width > 4 {
-            let fg = NvSceneRenderer.color(textColorOverride ?? NvColor(NvColorPickerModel.defaultTextColor())) ?? .primary
+            let fg = NvSceneRenderer.color(textColorOverride ?? NvColor(NvColorPickerModel.defaultTextColor(dark: isDark))) ?? .primary
             let resolved = context.resolve(
                 Text(model.hexString)
                     .font(.system(size: fontSize, design: .monospaced))
@@ -404,7 +421,7 @@ public final class NvColorPickerOverlayComponent: NvSwiftUIOverlayComponent, Sen
             let bw = min(CGFloat(NvColorPickerModel.borderWidthPx), min(w, h) * 0.25)
             let half = bw * 0.5
             let sr = rect.insetBy(dx: half, dy: half)
-            let border = model.tint ?? NvColorPickerModel.defaultBorderColor()
+            let border = model.tint ?? NvColorPickerModel.defaultBorderColor(dark: isDark)
             if let stroke = NvSceneRenderer.color(NvColor(border)) {
                 let sp = radius > 0 ? Path(roundedRect: sr, cornerRadius: max(0, radius - half)) : Path(sr)
                 context.stroke(sp, with: .color(stroke), lineWidth: bw)
@@ -412,10 +429,10 @@ public final class NvColorPickerOverlayComponent: NvSwiftUIOverlayComponent, Sen
         }
     }
 
-    private static func drawCheckerboard(in rect: CGRect, clipPath: Path, into context: inout GraphicsContext) {
+    private static func drawCheckerboard(in rect: CGRect, clipPath: Path, isDark: Bool, into context: inout GraphicsContext) {
         let tile = max(2.0, CGFloat(NvColorPickerModel.checkerSizePx))
-        let light = NvSceneRenderer.color(NvColor(NvColorPickerModel.defaultCheckerLightColor())) ?? .white
-        let dark = NvSceneRenderer.color(NvColor(NvColorPickerModel.defaultCheckerDarkColor())) ?? .gray
+        let light = NvSceneRenderer.color(NvColor(NvColorPickerModel.defaultCheckerLightColor(dark: isDark))) ?? .white
+        let dark = NvSceneRenderer.color(NvColor(NvColorPickerModel.defaultCheckerDarkColor(dark: isDark))) ?? .gray
         var clipped = context
         clipped.clip(to: clipPath)
         clipped.fill(Path(rect), with: .color(light))

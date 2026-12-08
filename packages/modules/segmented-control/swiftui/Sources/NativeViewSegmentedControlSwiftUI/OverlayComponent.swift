@@ -1,3 +1,8 @@
+#if os(macOS)
+import AppKit
+#elseif os(iOS) || os(tvOS) || os(visionOS)
+import UIKit
+#endif
 import CNvAbi
 import CoreGraphics
 import Foundation
@@ -69,13 +74,13 @@ public struct NvSegmentedControlDescriptor: Identifiable, Equatable, Sendable {
 internal struct NvSwiftUISegmentedControlView: View {
     let descriptor: NvSegmentedControlDescriptor
     let controller: NvSurfaceController
-    @State private var snapRev: UInt = 0
 
     @MainActor
     internal func dispatchSelection(_ index: Int) {
         guard !descriptor.isDisabled,
               index >= 0,
               index < descriptor.model.options.count,
+              index != descriptor.model.validSelectedIndex,
               !descriptor.model.options[index].disabled
         else { return }
         controller.dispatchEvent(NvEvent(
@@ -91,50 +96,29 @@ internal struct NvSwiftUISegmentedControlView: View {
         ))
     }
 
-    @MainActor
-    internal func makeSelectionBinding() -> Binding<Int> {
-        Binding<Int>(
-            get: {
-                _ = snapRev
-                return descriptor.model.validSelectedIndex ?? -1
-            },
-            set: { newIdx in
-                dispatchSelection(newIdx)
-                snapRev &+= 1
-            }
-        )
-    }
-
-    private var resolvedTint: Color? {
-        descriptor.model.tint.flatMap { NvSceneRenderer.color(NvColor($0)) }
-    }
-
     @ViewBuilder
     private var nativePicker: some View {
         #if os(macOS) || os(iOS) || os(tvOS) || os(visionOS)
-        Picker(descriptor.accessibilityLabel, selection: makeSelectionBinding()) {
-            ForEach(Array(descriptor.model.options.enumerated()), id: \.offset) { idx, opt in
-                Text(opt.label)
-                    .tag(idx)
-                    .disabled(opt.disabled)
-            }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
+        NvAppleSegmentedRepresentable(
+            options: descriptor.model.options,
+            selectedIndex: descriptor.model.validSelectedIndex,
+            isDisabled: descriptor.isDisabled,
+            isRtl: descriptor.isRtl,
+            tint: descriptor.model.tint,
+            onSelect: { dispatchSelection($0) }
+        )
         #else
         Text(descriptor.model.displayText)
         #endif
     }
 
     var body: some View {
-        let _ = snapRev
         let frame = descriptor.frame
         let outer = descriptor.visibleClip.map { frame.intersection($0) } ?? frame
         let radius = NvOverlayGeometry.clampedCornerRadius(descriptor.borderRadius, in: frame.size)
         let a11yVal = descriptor.accessibilityValue ?? descriptor.model.displayText
 
         let base = nativePicker
-            .tint(resolvedTint)
             .disabled(descriptor.isDisabled)
             .frame(width: frame.width, height: frame.height, alignment: .leading)
             .environment(\.layoutDirection, descriptor.isRtl ? .rightToLeft : .leftToRight)
@@ -288,6 +272,7 @@ public final class NvSegmentedControlOverlayComponent: NvSwiftUIOverlayComponent
             in: rect,
             cornerRadius: radius,
             isRtl: isRtl,
+            isDark: Self.currentIsDarkAppearance(),
             hasExplicitBackground: hasExplicitBg,
             hasExplicitBorder: borderWidth > 0,
             textColorOverride: explicitTextColor,
@@ -329,12 +314,23 @@ public final class NvSegmentedControlOverlayComponent: NvSwiftUIOverlayComponent
         return AnyView(NvSwiftUISegmentedControlView(descriptor: desc, controller: controller).id(desc.id))
     }
 
+    private static func currentIsDarkAppearance() -> Bool {
+        #if os(macOS)
+        return NSAppearance.currentDrawing().bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        #elseif os(iOS) || os(tvOS) || os(visionOS)
+        return UITraitCollection.current.userInterfaceStyle == .dark
+        #else
+        return false
+        #endif
+    }
+
     /// Paints a decoded `NvSegmentedControlModel` track, active selection pill, dividers, and segment labels.
     public static func draw(
         _ model: NvSegmentedControlModel,
         in rect: CGRect,
         cornerRadius: CGFloat? = nil,
         isRtl: Bool = false,
+        isDark: Bool = false,
         hasExplicitBackground: Bool = false,
         hasExplicitBorder: Bool = false,
         textColorOverride: NvColor? = nil,
@@ -349,7 +345,7 @@ public final class NvSegmentedControlOverlayComponent: NvSwiftUIOverlayComponent
         let shape = radius > 0 ? Path(roundedRect: rect, cornerRadius: radius) : Path(rect)
 
         if !hasExplicitBackground {
-            if let fill = NvSceneRenderer.color(NvColor(NvSegmentedControlModel.defaultTrackColor())) {
+            if let fill = NvSceneRenderer.color(NvColor(NvSegmentedControlModel.defaultTrackColor(dark: isDark))) {
                 context.fill(shape, with: .color(fill))
             }
         }
@@ -357,7 +353,7 @@ public final class NvSegmentedControlOverlayComponent: NvSwiftUIOverlayComponent
             let bw = min(1.0, min(w, h) * 0.25)
             let half = bw * 0.5
             let sr = rect.insetBy(dx: half, dy: half)
-            if let stroke = NvSceneRenderer.color(NvColor(NvSegmentedControlModel.defaultBorderColor())) {
+            if let stroke = NvSceneRenderer.color(NvColor(NvSegmentedControlModel.defaultBorderColor(dark: isDark))) {
                 let sp = radius > 0 ? Path(roundedRect: sr, cornerRadius: max(0, radius - half)) : Path(sr)
                 context.stroke(sp, with: .color(stroke), lineWidth: bw)
             }
@@ -374,7 +370,7 @@ public final class NvSegmentedControlOverlayComponent: NvSwiftUIOverlayComponent
         let activeIdx = model.validSelectedIndex
 
         // Dividers between adjacent unselected segments.
-        if count > 1, let divColor = NvSceneRenderer.color(NvColor(NvSegmentedControlModel.defaultBorderColor())) {
+        if count > 1, let divColor = NvSceneRenderer.color(NvColor(NvSegmentedControlModel.defaultBorderColor(dark: isDark))) {
             let divH = inner.height * 0.55
             let divY = inner.minY + (inner.height - divH) * 0.5
             for slot in 1..<count {
@@ -393,7 +389,7 @@ public final class NvSegmentedControlOverlayComponent: NvSwiftUIOverlayComponent
         if let active = activeIdx {
             let slot = isRtl ? (count - 1 - active) : active
             let pillRect = CGRect(x: inner.minX + CGFloat(slot) * segW, y: inner.minY, width: segW, height: inner.height)
-            let pillRgba = model.tint ?? NvSegmentedControlModel.defaultPillColor()
+            let pillRgba = model.tint ?? NvSegmentedControlModel.defaultPillColor(dark: isDark)
             if let pillColor = NvSceneRenderer.color(NvColor(pillRgba)) {
                 let pillPath = pillR > 0 ? Path(roundedRect: pillRect, cornerRadius: pillR) : Path(pillRect)
                 context.fill(pillPath, with: .color(pillColor))
@@ -401,7 +397,7 @@ public final class NvSegmentedControlOverlayComponent: NvSwiftUIOverlayComponent
         }
 
         // Segment labels.
-        let defaultFg = NvSceneRenderer.color(textColorOverride ?? NvColor(NvSegmentedControlModel.defaultTextColor())) ?? .primary
+        let defaultFg = NvSceneRenderer.color(textColorOverride ?? NvColor(NvSegmentedControlModel.defaultTextColor(dark: isDark))) ?? .primary
         for (i, opt) in model.options.enumerated() where !opt.label.isEmpty {
             let slot = isRtl ? (count - 1 - i) : i
             let segRect = CGRect(x: inner.minX + CGFloat(slot) * segW, y: inner.minY, width: segW, height: inner.height)

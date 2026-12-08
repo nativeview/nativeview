@@ -181,11 +181,22 @@ final class NvStandardSegmentedAndColorPickerTests: XCTestCase {
             hosting.layoutSubtreeIfNeeded()
             nvPumpRunLoop(0.1)
 
-            // Verify real AppKit controls mounted inside NSHostingView with non-zero frames.
+            // Verify real AppKit controls mounted inside NSHostingView with non-zero frames,
+            // per-segment disabled state, and LTR/RTL layout direction.
             let segControls = nvFindViews(NSSegmentedControl.self, in: hosting)
             let colorWells = nvFindViews(NSColorWell.self, in: hosting)
             XCTAssertEqual(segControls.count, 2, "\(mode): expected 2 live NSSegmentedControl views")
             XCTAssertEqual(colorWells.count, 3, "\(mode): expected 3 live NSColorWell views")
+            for seg in segControls {
+                XCTAssertEqual(seg.segmentCount, 3, "\(mode): expected 3 segments")
+                XCTAssertTrue(seg.isEnabled(forSegment: 0), "\(mode): segment 0 must be enabled")
+                XCTAssertFalse(seg.isEnabled(forSegment: 1), "\(mode): segment 1 must be disabled")
+                XCTAssertTrue(seg.isEnabled(forSegment: 2), "\(mode): segment 2 must be enabled")
+            }
+            let ltrSeg = try XCTUnwrap(segControls.first { $0.selectedSegment == 0 })
+            let rtlSeg = try XCTUnwrap(segControls.first { $0.selectedSegment == 2 })
+            XCTAssertEqual(ltrSeg.userInterfaceLayoutDirection, .leftToRight, "\(mode): LTR segmented control direction")
+            XCTAssertEqual(rtlSeg.userInterfaceLayoutDirection, .rightToLeft, "\(mode): RTL segmented control direction")
             for v in (segControls as [NSView]) + colorWells {
                 XCTAssertGreaterThan(v.bounds.width, 0, "\(mode): mounted \(type(of: v)) width > 0")
                 XCTAssertGreaterThan(v.bounds.height, 0, "\(mode): mounted \(type(of: v)) height > 0")
