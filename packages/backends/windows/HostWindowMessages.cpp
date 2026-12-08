@@ -137,6 +137,11 @@ LRESULT NvWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPAR
     case WM_MBUTTONUP:
     case WM_MOUSEMOVE:
     case WM_MOUSELEAVE: return on_mouse(msg, wparam, lparam);
+    case WM_PARENTNOTIFY:
+      if (LOWORD(wparam) == WM_LBUTTONDOWN && !host_->visual_tree().top_layer().empty()) {
+        (void)host_->press_top_layer(dip(GET_X_LPARAM(lparam)), dip(GET_Y_LPARAM(lparam)));
+      }
+      break;
     case WM_POINTERDOWN:
     case WM_POINTERUPDATE:
     case WM_POINTERUP:

@@ -42,6 +42,7 @@ add_executable(nv_gtk_shell_test
   tests/checkbox_slider.cpp
   tests/select_date_picker.cpp
   tests/segmented_color_picker.cpp
+  tests/leaf_measure_pointer_parity.cpp
   tests/input_parity.cpp
   tests/text_input_spans.cpp
   tests/top_layer.cpp

@@ -11,6 +11,7 @@
 #include <nv/date_picker/nv_date_picker_tables.generated.h>
 
 #include <nv/host/component_registry.hpp>
+#include <nv/host/leaf_measure.hpp>
 #include <nv/host/scene_nodes.hpp>
 #include <nv/paint_helpers.hpp>
 
@@ -78,6 +79,14 @@ inline constexpr int32_t kMaxYear = 9999;
 }
 [[nodiscard]] constexpr float policy_disabled_alpha() noexcept {
   return static_cast<float>(NV_DATE_PICKER_DISABLED_ALPHA_PCT) / 100.0f;
+}
+
+/// Intrinsic `nv/host/leaf_measure.hpp` helper matching Rust `DatePickerMeasureHook`.
+[[nodiscard]] inline bool measure_date_picker_leaf(const NvLeafMeasureInput& input, float& out_w, float& out_h,
+                                                   float default_w = policy_default_width_px(),
+                                                   float default_h = policy_default_height_px(),
+                                                   float min_w = policy_min_width_px()) noexcept {
+  return host::leaf_measure_clamped_box(input, default_w, default_h, min_w, out_w, out_h);
 }
 
 /// Unpacked Gregorian civil date `(year, month, day)`.

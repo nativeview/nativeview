@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <string>
 
 namespace {
@@ -79,6 +80,17 @@ void test_policy_and_tri_state_geometry() {
   unchk.defer_to_children = false;
   assert(!compute_checkbox_geometry(unchk, 0.0f, 20.0f).has_value());
   assert(!compute_checkbox_geometry(unchk, NAN, 20.0f).has_value());
+
+  NvLeafMeasureInput in{};
+  in.known_width = std::numeric_limits<float>::quiet_NaN();
+  in.known_height = std::numeric_limits<float>::quiet_NaN();
+  in.avail_width_kind = NV_AVAIL_SPACE_MAX_CONTENT;
+  in.avail_height_kind = NV_AVAIL_SPACE_MAX_CONTENT;
+  float mw = 0.0f, mh = 0.0f;
+  assert(measure_checkbox_leaf(in, mw, mh));
+  assert(std::fabs(mw - policy_box_size_px()) < 0.01f && std::fabs(mh - policy_box_size_px()) < 0.01f);
+  in.flags = NV_LEAF_MEASURE_HAS_VISUAL_CHILDREN;
+  assert(!measure_checkbox_leaf(in, mw, mh));
 }
 
 void test_scene_resolution_and_deferral() {

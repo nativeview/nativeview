@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <string>
 
 namespace {
@@ -95,6 +96,19 @@ void test_policy_and_calendar_math() {
   assert(decode_date_payload(20261207u) == 20261207);
   assert(!decode_date_payload(20260230u).has_value());
   assert(!decode_date_payload(UINT32_MAX).has_value());
+
+  NvLeafMeasureInput in{};
+  in.known_width = std::numeric_limits<float>::quiet_NaN();
+  in.known_height = std::numeric_limits<float>::quiet_NaN();
+  in.avail_width_kind = NV_AVAIL_SPACE_MAX_CONTENT;
+  in.avail_height_kind = NV_AVAIL_SPACE_MAX_CONTENT;
+  float mw = 0.0f, mh = 0.0f;
+  assert(measure_date_picker_leaf(in, mw, mh));
+  assert(std::fabs(mw - policy_default_width_px()) < 0.01f && std::fabs(mh - policy_default_height_px()) < 0.01f);
+  in.avail_width_kind = NV_AVAIL_SPACE_MIN_CONTENT;
+  assert(measure_date_picker_leaf(in, mw, mh) && std::fabs(mw - policy_min_width_px()) < 0.01f);
+  in.flags = NV_LEAF_MEASURE_HAS_VISUAL_CHILDREN;
+  assert(!measure_date_picker_leaf(in, mw, mh));
 }
 
 void test_geometry_and_scene_resolution() {

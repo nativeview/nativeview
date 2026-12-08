@@ -91,9 +91,17 @@ class GtkSegmentedControlComponent final : public GtkNativeViewComponent {
   }
 
   [[nodiscard]] uint64_t table_key() const noexcept override { return NV_TABLE_SEGMENTED_CONTROL_KEY; }
+  [[nodiscard]] bool has_leaf_measurer() const noexcept override { return true; }
+  [[nodiscard]] bool measure_leaf(const NvLeafMeasureInput& input, float& out_w, float& out_h) const noexcept override {
+    return nv::segmented_control::measure_segmented_control_leaf(input, options_cache_.find(input.node_id), out_w, out_h);
+  }
   [[nodiscard]] bool owns_press(GtkWidget* const& widget) const noexcept override {
     const Entry* e = entries_.find_by_widget(widget);
     return e != nullptr && !e->has_visual_children && GTK_IS_BOX(widget);
+  }
+  [[nodiscard]] bool owns_native_pointer(uint32_t node_id, GtkWidget* const&) const noexcept override {
+    const Entry* e = entries_.find(node_id);
+    return e != nullptr && !e->has_visual_children && !e->state.effective_disabled();
   }
   [[nodiscard]] bool invalidates_on_children() const noexcept override { return true; }
   [[nodiscard]] bool watches_typography() const noexcept override { return true; }

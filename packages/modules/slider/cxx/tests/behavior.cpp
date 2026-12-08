@@ -81,6 +81,28 @@ void test_policy_codec_and_range_math() {
   assert(slider_int_single_step(10.0f, 10.0f, 5.0f) == kSliderIntRange / 100);
   assert(slider_int_page_step(10.0f, 10.0f, 5.0f) == kSliderIntRange / 10);
   assert(slider_int_single_step(-fmax, fmax, 1.0f) >= 1 && slider_int_single_step(-fmax, fmax, 1.0f) <= kSliderIntRange);
+
+  // `measure_slider_leaf` helper (horizontal, vertical, MIN_CONTENT thumb floor, and visual-child deferral).
+  std::array<uint32_t, NV_TABLE_SLIDER_WORDS> row{};
+  std::memcpy(row.data(), NV_TABLE_SLIDER_DEFAULTS, sizeof(row));
+  NvLeafMeasureInput in{};
+  in.known_width = std::numeric_limits<float>::quiet_NaN();
+  in.known_height = std::numeric_limits<float>::quiet_NaN();
+  in.avail_width_kind = NV_AVAIL_SPACE_MAX_CONTENT;
+  in.avail_height_kind = NV_AVAIL_SPACE_MAX_CONTENT;
+  in.row_words = row.data();
+  in.row_word_count = NV_TABLE_SLIDER_WORDS;
+  float mw = 0.0f, mh = 0.0f;
+  assert(measure_slider_leaf(in, mw, mh));
+  assert(std::fabs(mw - policy_default_length_px()) < 0.01f && std::fabs(mh - policy_thickness_px()) < 0.01f);
+  in.avail_width_kind = NV_AVAIL_SPACE_MIN_CONTENT;
+  assert(measure_slider_leaf(in, mw, mh) && std::fabs(mw - policy_thumb_diameter_px()) < 0.01f);
+  in.avail_width_kind = NV_AVAIL_SPACE_MAX_CONTENT;
+  write_field_bits(row.data(), NV_TABLE_SLIDER_VERTICAL, 1u);
+  assert(measure_slider_leaf(in, mw, mh));
+  assert(std::fabs(mw - policy_thickness_px()) < 0.01f && std::fabs(mh - policy_default_length_px()) < 0.01f);
+  in.flags = NV_LEAF_MEASURE_HAS_VISUAL_CHILDREN;
+  assert(!measure_slider_leaf(in, mw, mh));
 }
 
 void test_geometry_and_scene_resolution() {

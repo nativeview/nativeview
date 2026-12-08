@@ -58,7 +58,9 @@ struct QtBatchAdapterBase : host::ComponentBatchAdapterBase<Derived, ViewT*, Nat
 
 template <class ImplT, class Comp>
 inline bool register_qt_native_component(ImplT& impl, std::unique_ptr<Comp> component) {
-  if (!impl.native_components_.register_native(std::move(component))) return false;
+  if (!impl.native_components_.register_native(std::move(component), &impl.leaf_measurers(), impl.runtime_session())) {
+    return false;
+  }
   impl.tree_.force_resync();
   return true;
 }

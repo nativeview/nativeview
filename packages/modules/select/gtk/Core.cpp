@@ -83,6 +83,10 @@ class GtkSelectComponent final : public GtkNativeViewComponent {
   }
 
   [[nodiscard]] uint64_t table_key() const noexcept override { return NV_TABLE_SELECT_KEY; }
+  [[nodiscard]] bool has_leaf_measurer() const noexcept override { return true; }
+  [[nodiscard]] bool measure_leaf(const NvLeafMeasureInput& input, float& out_w, float& out_h) const noexcept override {
+    return nv::select::measure_select_leaf(input, out_w, out_h);
+  }
   [[nodiscard]] bool owns_press(GtkWidget* const& widget) const noexcept override {
     return widget != nullptr && GTK_IS_DROP_DOWN(widget);
   }

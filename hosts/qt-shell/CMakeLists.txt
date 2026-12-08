@@ -48,6 +48,7 @@ add_executable(nv_qt_shell_test
   tests/checkbox_slider.cpp
   tests/select_date_picker.cpp
   tests/segmented_color_picker.cpp
+  tests/leaf_measure_pointer_parity.cpp
   tests/window_manager.cpp
   tests/direct_modules.cpp
   tests/desktop_menu.cpp
@@ -150,6 +151,7 @@ if(TARGET nv::backend_qt_quick)
     tests/quick_media_canvas.cpp
     tests/quick_svg.cpp
     tests/quick_components.cpp
+    tests/quick_leaf_measure_pointer_parity.cpp
   )
   nv_set_desktop_warnings(nv_qt_quick_test QT_MSVC)
   nv_use_app_module_fixtures(nv_qt_quick_test nv_qt_fixture)
@@ -157,6 +159,7 @@ if(TARGET nv::backend_qt_quick)
     nv::backend_qt_quick
     nv::image_cxx
     nv::text_input_cxx
+    nv::button_cxx
     nv::toggle_cxx
     nv::progress_cxx
     nv::checkbox_cxx

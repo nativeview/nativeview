@@ -2,8 +2,10 @@
 // (GTK4 `GtkSwitch`, Qt Widgets `QCheckBox` / Quick `QQuickPaintedItem`, Windows `BUTTON` / D2D).
 #pragma once
 
+#include <nv/toggle/nv_toggle_policy.generated.h>
 #include <nv/toggle/paint_state.hpp>
 
+#include <nv/host/leaf_measure.hpp>
 #include <nv/host/scene_nodes.hpp>
 #include <nv/host/text_style.hpp>
 
@@ -13,6 +15,20 @@
 #include <string>
 
 namespace nv::toggle {
+
+[[nodiscard]] constexpr float policy_capsule_width_px() noexcept {
+  return static_cast<float>(NV_TOGGLE_CAPSULE_WIDTH_PX);
+}
+[[nodiscard]] constexpr float policy_capsule_height_px() noexcept {
+  return static_cast<float>(NV_TOGGLE_CAPSULE_HEIGHT_PX);
+}
+
+/// Intrinsic `nv/host/leaf_measure.hpp` helper matching Rust `ToggleMeasureHook`.
+[[nodiscard]] inline bool measure_toggle_leaf(const NvLeafMeasureInput& input, float& out_w, float& out_h,
+                                              float box_w = policy_capsule_width_px(),
+                                              float box_h = policy_capsule_height_px()) noexcept {
+  return host::leaf_measure_fixed_box(input, box_w, box_h, out_w, out_h);
+}
 
 /// Fully resolved state and style overrides for one `nv.toggle` node.
 struct ToggleResolvedState {

@@ -11,6 +11,7 @@
 #include <nv/select/nv_select_tables.generated.h>
 
 #include <nv/host/component_registry.hpp>
+#include <nv/host/leaf_measure.hpp>
 #include <nv/host/scene_nodes.hpp>
 #include <nv/host/utf8.h>
 #include <nv/paint_helpers.hpp>
@@ -93,6 +94,14 @@ inline constexpr uint32_t kSelectNone = UINT32_MAX;
 }
 [[nodiscard]] constexpr float policy_disabled_alpha() noexcept {
   return static_cast<float>(NV_SELECT_DISABLED_ALPHA_PCT) / 100.0f;
+}
+
+/// Intrinsic `nv/host/leaf_measure.hpp` helper matching Rust `SelectMeasureHook`.
+[[nodiscard]] inline bool measure_select_leaf(const NvLeafMeasureInput& input, float& out_w, float& out_h,
+                                              float default_w = policy_default_width_px(),
+                                              float default_h = policy_default_height_px(),
+                                              float min_w = policy_min_width_px()) noexcept {
+  return host::leaf_measure_clamped_box(input, default_w, default_h, min_w, out_w, out_h);
 }
 
 /// Encodes an optional zero-based option index into `payload[0]` (`kSelectNone` for `nullopt`).

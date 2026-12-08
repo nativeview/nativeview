@@ -31,6 +31,7 @@ pub const POLICIES: &[&Policy] = &[
     &nativeview_shader::policy::SHADER_POLICY,
     &nativeview_slider::policy::SLIDER_POLICY,
     &nativeview_text_input::spans::TEXT_INPUT_SPANS_POLICY,
+    &nativeview_toggle::policy::TOGGLE_POLICY,
 ];
 
 /// The registered families `nv codegen abi` renders beyond the core ABI files: every family but

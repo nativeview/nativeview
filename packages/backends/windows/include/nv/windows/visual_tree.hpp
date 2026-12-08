@@ -196,8 +196,12 @@ class NvWinVisualTree {
   NvWinVisualTree() = default;
 
   /// Registers a `WinPaintComponent` or `WinNativeViewComponent` plugin (zero-overhead slot-indexed dispatch).
-  bool register_paint_component(std::unique_ptr<WinPaintComponent> component);
-  bool register_native_view_component(std::unique_ptr<WinNativeViewComponent> component);
+  bool register_paint_component(std::unique_ptr<WinPaintComponent> component,
+                                host::LeafMeasurerBinder* binder = nullptr,
+                                host::RuntimeSession* session = nullptr);
+  bool register_native_view_component(std::unique_ptr<WinNativeViewComponent> component,
+                                      host::LeafMeasurerBinder* binder = nullptr,
+                                      host::RuntimeSession* session = nullptr);
   bool register_component(std::unique_ptr<WinPaintComponent> component) {
     return register_paint_component(std::move(component));
   }
@@ -295,6 +299,9 @@ class NvWinVisualTree {
   [[nodiscard]] std::optional<PaintFrame> frame_of(uint32_t id) const;
   /// Topmost painted node containing `(x, y)`.
   [[nodiscard]] const WinNodeVisual* hit_test(float x, float y) const;
+  /// `true` when the topmost painted node at `(x, y)` (or an ancestor in its layer) is a native
+  /// component owning primary pointer handling directly.
+  [[nodiscard]] bool owns_native_pointer_at(float x, float y, uint32_t* out_hit_id = nullptr) const noexcept;
   /// Nearest ancestor-or-self of `node` within its portal layer matching `pred` (`nullptr` when none).
   template <class Pred>
   [[nodiscard]] const WinNodeVisual* nearest(const WinNodeVisual* node, Pred&& pred) const {

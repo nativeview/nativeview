@@ -1,5 +1,6 @@
 // `nv.toggle` Windows `PaintComponent` plugin: portable snapshot preparation + Direct2D capsule
 // track and thumb painting under `#if defined(_WIN32)`.
+#include <nv/toggle/state.hpp>
 #include <nv/toggle/windows/paint_component.hpp>
 
 #include <cmath>
@@ -45,6 +46,10 @@ namespace {
 class WinTogglePaintComponent final : public nv::win::WinPaintComponent {
  public:
   [[nodiscard]] uint64_t table_key() const noexcept override { return NV_TABLE_TOGGLE_DESC.key; }
+  [[nodiscard]] bool has_leaf_measurer() const noexcept override { return true; }
+  [[nodiscard]] bool measure_leaf(const NvLeafMeasureInput& input, float& out_w, float& out_h) const noexcept override {
+    return nv::toggle::measure_toggle_leaf(input, out_w, out_h);
+  }
   [[nodiscard]] bool invalidates_on_children() const noexcept override { return true; }
   [[nodiscard]] bool watches_interaction() const noexcept override { return true; }
 

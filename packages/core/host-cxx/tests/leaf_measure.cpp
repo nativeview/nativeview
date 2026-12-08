@@ -1,13 +1,16 @@
 // Unit tests for `nv/host/leaf_measure.hpp`: row decoding, bounds checks, NaN/negative
 // sanitization, padding/border subtraction, available-space modes, and text measurement helper.
 #include <nv/host/leaf_measure.hpp>
+#include <nv/host/leaf_measurer_binder.hpp>
 
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <memory>
 #include <string_view>
+#include <unordered_map>
 
 namespace {
 
@@ -195,11 +198,220 @@ void test_leaf_measure_text_helper() {
   EXPECT_NEAR(h, 0.0f);
 }
 
+struct BinderMockRuntime {
+  struct Bound {
+    NvRuntimeMeasureLeafFn fn = nullptr;
+    void* ctx = nullptr;
+  };
+  std::unordered_map<uint64_t, Bound> bound;
+  int set_calls = 0;
+  int clear_calls = 0;
+  bool fail_clear = false;
+  bool* destroyed_flag_to_check = nullptr;
+  bool saw_owner_alive_during_swap = true;
+};
+
+static BinderMockRuntime* g_binder_mock = nullptr;
+
+NvRuntimeApi make_binder_mock_api() {
+  auto ok = [](NvRuntimeHandle) -> int32_t { return NV_RUNTIME_OK; };
+  NvRuntimeApi api{};
+  api.abi_version = NV_RUNTIME_ABI_VERSION;
+  api.struct_size = static_cast<uint32_t>(sizeof(NvRuntimeApi));
+  api.schema_hash = NV_RUNTIME_SCHEMA_HASH;
+  api.create = [](const NvRuntimeConfig*) -> NvRuntimeHandle { return g_binder_mock; };
+  api.destroy = [](NvRuntimeHandle) {};
+  api.set_wake_callback = [](NvRuntimeHandle, NvRuntimeWakeFn, void*) -> int32_t { return NV_RUNTIME_OK; };
+  api.set_viewport = [](NvRuntimeHandle, float, float, float) -> int32_t { return NV_RUNTIME_OK; };
+  api.attach_app_interface = [](NvRuntimeHandle, NvGetInterfaceFn) -> int32_t { return NV_RUNTIME_OK; };
+  api.submit_nv02 = [](NvRuntimeHandle, NvBufferSlice) -> int32_t { return NV_RUNTIME_OK; };
+  api.tick = [](NvRuntimeHandle, float, uint32_t*) -> int32_t { return NV_RUNTIME_OK; };
+  api.dispatch_events = [](NvRuntimeHandle, NvEventBatch, uint32_t*) -> int32_t { return NV_RUNTIME_OK; };
+  api.hit_test = [](NvRuntimeHandle, float, float, uint32_t*) -> int32_t { return NV_RUNTIME_OK; };
+  api.scroll_by = [](NvRuntimeHandle, uint32_t, float, float, float*, float*) -> int32_t { return NV_RUNTIME_OK; };
+  api.scene_acquire = [](NvRuntimeHandle, NvSceneView*) -> int32_t { return NV_RUNTIME_UNSUPPORTED; };
+  api.scene_release = ok;
+  api.get_metrics = [](NvRuntimeHandle, NvRuntimeMetrics*) -> int32_t { return NV_RUNTIME_OK; };
+  api.pair_connect = [](NvRuntimeHandle, NvStrSlice, NvStrSlice) -> int32_t { return NV_RUNTIME_OK; };
+  api.pair_disconnect = ok;
+  api.pair_is_connected = [](NvRuntimeHandle) -> uint32_t { return 0u; };
+  api.last_error = [](uint8_t*, size_t) -> size_t { return 0u; };
+  api.set_paragraph_measurer = [](NvRuntimeHandle, NvRuntimeMeasureParagraphFn, NvRuntimeHitTestParagraphFn,
+                                  void*) -> int32_t { return NV_RUNTIME_OK; };
+  api.set_props = [](NvRuntimeHandle, const NvMapEntry*, uint32_t, uint32_t*) -> int32_t { return NV_RUNTIME_OK; };
+  api.drain_emitted_events = [](NvRuntimeHandle, NvEventBatch*) -> int32_t { return NV_RUNTIME_UNSUPPORTED; };
+  api.snapshot_state = [](NvRuntimeHandle, NvBufferSlice*) -> int32_t { return NV_RUNTIME_UNSUPPORTED; };
+  api.restore_state = [](NvRuntimeHandle, NvBufferSlice) -> int32_t { return NV_RUNTIME_UNSUPPORTED; };
+  api.apply_hot_patch = [](NvRuntimeHandle, NvBufferSlice, uint32_t*) -> int32_t { return NV_RUNTIME_UNSUPPORTED; };
+  api.resource_payload = [](NvRuntimeHandle, uint32_t, uint64_t*, NvBufferSlice*) -> int32_t {
+    return NV_RUNTIME_NOT_FOUND;
+  };
+  api.load_app_module = [](NvRuntimeHandle, NvStrSlice, uint32_t) -> int32_t { return NV_RUNTIME_IO; };
+  api.save_state_file = [](NvRuntimeHandle, NvStrSlice, uint32_t) -> int32_t { return NV_RUNTIME_NOT_FOUND; };
+  api.restore_state_file = [](NvRuntimeHandle, NvStrSlice, uint32_t) -> int32_t { return NV_RUNTIME_NOT_FOUND; };
+  api.clear_state_file = [](NvRuntimeHandle, NvStrSlice) -> int32_t { return NV_RUNTIME_OK; };
+  api.measure_surface = [](NvRuntimeHandle, const NvSizeConstraints*, uint32_t, NvSurfaceMeasure*) -> int32_t {
+    return NV_RUNTIME_OK;
+  };
+  api.set_intrinsic_size_invalidated_callback = [](NvRuntimeHandle, NvRuntimeIntrinsicSizeInvalidatedFn,
+                                                   void*) -> int32_t { return NV_RUNTIME_OK; };
+  api.save_frame0_file = [](NvRuntimeHandle, NvStrSlice, uint64_t, uint64_t) -> int32_t { return NV_RUNTIME_OK; };
+  api.boot_frame0_file = [](NvRuntimeHandle, NvStrSlice, uint64_t, uint64_t) -> int32_t {
+    return NV_RUNTIME_NOT_FOUND;
+  };
+  api.boot_frame0_bytes = [](NvRuntimeHandle, NvBufferSlice, uint64_t, uint64_t) -> int32_t {
+    return NV_RUNTIME_NOT_FOUND;
+  };
+  api.set_host_callbacks = [](NvRuntimeHandle, const NvHostCallbacks*) -> int32_t { return NV_RUNTIME_OK; };
+  api.complete_host_request = [](NvRuntimeHandle, uint64_t, int32_t, NvBufferSlice) -> int32_t {
+    return NV_RUNTIME_OK;
+  };
+  api.push_host_event = [](NvRuntimeHandle, uint32_t, uint32_t, NvBufferSlice) -> int32_t { return NV_RUNTIME_OK; };
+  api.publish_host_channel = [](NvRuntimeHandle, uint32_t, uint32_t, NvBufferSlice) -> int32_t {
+    return NV_RUNTIME_OK;
+  };
+  api.register_host_ops = [](NvInterfaceId, uint64_t, const void*, size_t) -> int32_t { return NV_MOD_OK; };
+  api.unregister_host_ops = [](NvInterfaceId, uint64_t, const void*) -> uint32_t { return 1u; };
+  api.get_host_ops = [](NvInterfaceId, uint64_t, size_t) -> const void* { return nullptr; };
+  api.direct_async_done = [](void*, uint64_t, int32_t, const uint8_t*, size_t) {};
+  api.direct_event_emit = [](void*, NvSurfaceToken, NvHostServiceId, uint32_t, uint32_t, const uint8_t*,
+                             size_t) -> int32_t { return NV_MOD_OK; };
+  api.direct_surface_token = [](NvRuntimeHandle, NvSurfaceToken* out) -> int32_t {
+    if (out != nullptr) *out = NvSurfaceToken{1u, 7u};
+    return NV_RUNTIME_OK;
+  };
+  api.hit_test_painted = [](NvRuntimeHandle, float, float, uint32_t* out) -> int32_t {
+    if (out != nullptr) *out = 1u;
+    return NV_RUNTIME_OK;
+  };
+  api.module_load = [](NvStrSlice) -> NvModuleHandle { return nullptr; };
+  api.module_from_interface = [](NvGetInterfaceFn) -> NvModuleHandle { return nullptr; };
+  api.module_destroy = [](NvModuleHandle) {};
+  api.attach_module = [](NvRuntimeHandle, NvModuleHandle, NvStrSlice, NvBufferSlice) -> int32_t {
+    return NV_RUNTIME_OK;
+  };
+  api.module_reload = [](NvModuleHandle, NvStrSlice, uint32_t) -> int32_t { return NV_RUNTIME_OK; };
+  api.load_app_module_symbol = [](NvRuntimeHandle, NvStrSlice, NvStrSlice, uint32_t) -> int32_t {
+    return NV_RUNTIME_IO;
+  };
+  api.focus_traverse = [](NvRuntimeHandle, uint32_t, uint8_t, uint32_t, uint32_t*, uint32_t*) -> int32_t {
+    return NV_RUNTIME_OK;
+  };
+  api.dispatch_events_ex = [](NvRuntimeHandle, NvEventBatch, uint32_t*, uint32_t*) -> int32_t { return NV_RUNTIME_OK; };
+  api.tick_ex = [](NvRuntimeHandle, float, uint64_t, NvTickOutcome*) -> int32_t { return NV_RUNTIME_OK; };
+  api.notify_memory_pressure = [](NvRuntimeHandle, uint8_t, NvMemoryTrimReport*) -> int32_t { return NV_RUNTIME_OK; };
+  api.set_gesture_settings = [](NvRuntimeHandle, const NvGestureSettings*) -> int32_t { return NV_RUNTIME_OK; };
+  api.set_reduced_motion = [](NvRuntimeHandle, uint32_t) -> int32_t { return NV_RUNTIME_OK; };
+  api.add_tick_hook = [](NvRuntimeHandle, const NvTickHookVtable*, void*, uint64_t* out) -> int32_t {
+    if (out != nullptr) *out = 1u;
+    return NV_RUNTIME_OK;
+  };
+  api.remove_tick_hook = [](NvRuntimeHandle, uint64_t) -> int32_t { return NV_RUNTIME_OK; };
+  api.set_leaf_measurer = [](NvRuntimeHandle, uint64_t table_key, NvRuntimeMeasureLeafFn fn, void* ctx) -> int32_t {
+    if (g_binder_mock->destroyed_flag_to_check != nullptr && *g_binder_mock->destroyed_flag_to_check) {
+      g_binder_mock->saw_owner_alive_during_swap = false;
+    }
+    if (fn == nullptr) {
+      ++g_binder_mock->clear_calls;
+      if (g_binder_mock->fail_clear) return NV_RUNTIME_ERROR;
+      g_binder_mock->bound.erase(table_key);
+      return NV_RUNTIME_OK;
+    }
+    ++g_binder_mock->set_calls;
+    g_binder_mock->bound[table_key] = {fn, ctx};
+    return NV_RUNTIME_OK;
+  };
+  return api;
+}
+
+struct FakeComp {
+  bool enabled = true;
+  float w = 0.0f;
+  float h = 0.0f;
+  bool* destroyed = nullptr;
+  FakeComp(bool en, float width, float height, bool* d) : enabled(en), w(width), h(height), destroyed(d) {}
+  FakeComp(const FakeComp&) = delete;
+  FakeComp& operator=(const FakeComp&) = delete;
+  ~FakeComp() {
+    if (destroyed != nullptr) *destroyed = true;
+  }
+  [[nodiscard]] bool has_leaf_measurer() const noexcept { return enabled; }
+  [[nodiscard]] bool measure_leaf(const NvLeafMeasureInput&, float& ow, float& oh) const noexcept {
+    ow = w;
+    oh = h;
+    return true;
+  }
+};
+
+void test_leaf_measurer_binder_lifecycle() {
+  BinderMockRuntime mock{};
+  g_binder_mock = &mock;
+  const NvRuntimeApi api = make_binder_mock_api();
+  auto sess_opt = nv::host::RuntimeSession::create(&api);
+  EXPECT_TRUE(sess_opt.has_value());
+  nv::host::RuntimeSession& sess = *sess_opt;
+
+  constexpr uint64_t kKey = 0x1234'5678ULL;
+  nv::host::LeafMeasurerBinder binder;
+
+  // 1. Register paint measurer -> active and callable.
+  bool paint_dead = false;
+  {
+    auto paint = std::make_shared<FakeComp>(true, 44.0f, 24.0f, &paint_dead);
+    EXPECT_TRUE(binder.sync_source(&sess, kKey, false, nv::host::make_leaf_measurer_source(paint)));
+  }
+  EXPECT_TRUE(!paint_dead && binder.bound_count() == 1u && mock.bound.contains(kKey));
+  NvLeafMeasureInput in = base_input();
+  float mw = 0.0f, mh = 0.0f;
+  EXPECT_TRUE(mock.bound[kKey].fn(mock.bound[kKey].ctx, &in, &mw, &mh) == 1u);
+  EXPECT_NEAR(mw, 44.0f);
+  EXPECT_NEAR(mh, 24.0f);
+
+  // 2. Register native measurer on same key -> takes precedence over paint; paint stays alive for fallback.
+  bool native_dead = false;
+  {
+    auto native = std::make_shared<FakeComp>(true, 100.0f, 32.0f, &native_dead);
+    EXPECT_TRUE(binder.sync_source(&sess, kKey, true, nv::host::make_leaf_measurer_source(native)));
+  }
+  EXPECT_TRUE(!native_dead && !paint_dead && binder.bound_count() == 1u);
+  EXPECT_TRUE(mock.bound[kKey].fn(mock.bound[kKey].ctx, &in, &mw, &mh) == 1u);
+  EXPECT_NEAR(mw, 100.0f);
+  EXPECT_NEAR(mh, 32.0f);
+
+  // 3. Replacing native with non-measuring component swaps back to paint BEFORE destroying old native.
+  mock.destroyed_flag_to_check = &native_dead;
+  mock.saw_owner_alive_during_swap = true;
+  {
+    auto non_meas = std::make_shared<FakeComp>(false, 0.0f, 0.0f, nullptr);
+    EXPECT_TRUE(binder.sync_source(&sess, kKey, true, nv::host::make_leaf_measurer_source(non_meas)));
+  }
+  EXPECT_TRUE(mock.saw_owner_alive_during_swap && native_dead && !paint_dead);
+  EXPECT_TRUE(mock.bound[kKey].fn(mock.bound[kKey].ctx, &in, &mw, &mh) == 1u);
+  EXPECT_NEAR(mw, 44.0f);
+
+  // 4. clear_from_session(keep_sources=true) + bind_all rebinds onto a fresh session.
+  mock.destroyed_flag_to_check = nullptr;
+  binder.clear_from_session(sess, true);
+  EXPECT_TRUE(binder.bound_count() == 0u && !mock.bound.contains(kKey) && !paint_dead);
+  binder.bind_all(sess);
+  EXPECT_TRUE(binder.bound_count() == 1u && mock.bound.contains(kKey));
+
+  // 5. Failed clear pins owner rather than freeing it (RV2 UAF fail-safe).
+  mock.fail_clear = true;
+  binder.clear_from_session(sess, false);
+  EXPECT_TRUE(binder.bound_count() == 0u && !paint_dead);
+  // Runtime callback remains safe to invoke because owner was pinned.
+  EXPECT_TRUE(mock.bound[kKey].fn(mock.bound[kKey].ctx, &in, &mw, &mh) == 1u);
+  EXPECT_NEAR(mw, 44.0f);
+  g_binder_mock = nullptr;
+}
+
 }  // namespace
 
 int main() {
   test_row_bits_and_str_bounds();
   test_fixed_box_and_clamped_box_modes();
   test_leaf_measure_text_helper();
+  test_leaf_measurer_binder_lifecycle();
   return g_failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

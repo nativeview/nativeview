@@ -61,6 +61,7 @@ NvWinHost::~NvWinHost() {
   on_post_sync_ = {};
   syncing_ = true;
   tree_.clear();
+  leaf_measurers_.clear_from_session(session_->runtime());
   (void)session_->runtime().clear_paragraph_measurer();
   session_.reset();
 }
@@ -179,11 +180,13 @@ void NvWinHost::set_event_callback(EventCallback callback) { session_->set_event
 void NvWinHost::set_wake_poster(host::HostSession::WakePoster poster) { session_->set_wake_poster(std::move(poster)); }
 
 bool NvWinHost::register_paint_component(std::unique_ptr<WinPaintComponent> component) {
-  return tree_.register_paint_component(std::move(component));
+  return tree_.register_paint_component(std::move(component), &leaf_measurers_,
+                                        session_ ? &session_->runtime() : nullptr);
 }
 
 bool NvWinHost::register_native_view_component(std::unique_ptr<WinNativeViewComponent> component) {
-  return tree_.register_native_view_component(std::move(component));
+  return tree_.register_native_view_component(std::move(component), &leaf_measurers_,
+                                              session_ ? &session_->runtime() : nullptr);
 }
 
 bool NvWinHost::tick_live_paint() {
@@ -264,6 +267,10 @@ uint32_t NvWinHost::pointer(NvInteractionEvent kind, float x, float y, uint32_t 
                             uint8_t button, uint16_t buttons, const NvPointerExt* ext, uint64_t timestamp_us) {
   if (syncing_) return 0u;
   if (kind == NV_INTERACTION_EVENT_POINTER_DOWN) {
+    uint32_t hit_id = 0u;
+    if (button == 0u && tree_.owns_native_pointer_at(x, y, &hit_id)) {
+      return press_top_layer(x, y, hit_id) ? NV_POINTER_OUTCOME_MODAL_BARRIER : 0u;
+    }
     drag_snap_candidates_.clear();
     drag_snap_node_ = 0u;
     for (const WinNodeVisual* v = tree_.hit_test(x, y); v != nullptr; v = tree_.parent_in_layer(v)) {

@@ -90,9 +90,17 @@ class GtkColorPickerComponent final : public GtkNativeViewComponent {
   }
 
   [[nodiscard]] uint64_t table_key() const noexcept override { return NV_TABLE_COLOR_PICKER_KEY; }
+  [[nodiscard]] bool has_leaf_measurer() const noexcept override { return true; }
+  [[nodiscard]] bool measure_leaf(const NvLeafMeasureInput& input, float& out_w, float& out_h) const noexcept override {
+    return nv::color_picker::measure_color_picker_leaf(input, out_w, out_h);
+  }
   [[nodiscard]] bool owns_press(GtkWidget* const& widget) const noexcept override {
     const Entry* e = entries_.find_by_widget(widget);
     return e != nullptr && !e->has_visual_children;
+  }
+  [[nodiscard]] bool owns_native_pointer(uint32_t node_id, GtkWidget* const&) const noexcept override {
+    const Entry* e = entries_.find(node_id);
+    return e != nullptr && !e->has_visual_children && !e->state.effective_disabled();
   }
   [[nodiscard]] bool invalidates_on_children() const noexcept override { return true; }
   [[nodiscard]] bool watches_typography() const noexcept override { return true; }

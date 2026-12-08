@@ -107,6 +107,23 @@ struct PagingBefore {
 
 uint32_t NvQtQuickItem::Impl::pointer(NvInteractionEvent kind, QPointF pos, uint32_t id, uint8_t type,
                                       uint8_t button, uint16_t buttons, uint64_t timestamp_us) {
+  if (kind == NV_INTERACTION_EVENT_POINTER_DOWN && button == 0u) {
+    QuickNodeView* hit = pick(pos);
+    for (const QuickNodeView* v = hit; v != nullptr && v != &root_; v = v->parent) {
+      if (v->native_item != nullptr && native_components_.owns_native_pointer(v->primary_slot, v->id, v->native_item)) {
+        if (!tree_.top_layer().empty()) {
+          const auto alive = alive_token();
+          const host::PressResult r = session().press_top_layer(static_cast<float>(pos.x()),
+                                                                static_cast<float>(pos.y()), hit != nullptr ? hit->id : 0u);
+          if (!alive->load(std::memory_order_acquire)) return r.modal_barrier ? NV_POINTER_OUTCOME_MODAL_BARRIER : 0u;
+          if (r.outcome == host::PressOutcome::LightDismiss) (void)sync();
+          if (r.modal_barrier) return NV_POINTER_OUTCOME_MODAL_BARRIER;
+        }
+        return 0u;
+      }
+      if (v->top_layer) break;
+    }
+  }
   std::vector<PagingBefore> paging_before;
   if (kind == NV_INTERACTION_EVENT_POINTER_MOVE && (buttons != 0u || type == NV_POINTER_TYPE_TOUCH) &&
       !scrollers_.empty()) {

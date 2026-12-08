@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -98,6 +99,19 @@ void test_policy_codec_and_options_validation() {
   std::vector<uint8_t> bad_utf8 = bytes;
   bad_utf8[12] = 0xFFu;
   assert(!SelectOptions::from_bytes(bad_utf8).has_value());
+
+  NvLeafMeasureInput in{};
+  in.known_width = std::numeric_limits<float>::quiet_NaN();
+  in.known_height = std::numeric_limits<float>::quiet_NaN();
+  in.avail_width_kind = NV_AVAIL_SPACE_MAX_CONTENT;
+  in.avail_height_kind = NV_AVAIL_SPACE_MAX_CONTENT;
+  float mw = 0.0f, mh = 0.0f;
+  assert(measure_select_leaf(in, mw, mh));
+  assert(std::fabs(mw - policy_default_width_px()) < 0.01f && std::fabs(mh - policy_default_height_px()) < 0.01f);
+  in.avail_width_kind = NV_AVAIL_SPACE_MIN_CONTENT;
+  assert(measure_select_leaf(in, mw, mh) && std::fabs(mw - policy_min_width_px()) < 0.01f);
+  in.flags = NV_LEAF_MEASURE_HAS_VISUAL_CHILDREN;
+  assert(!measure_select_leaf(in, mw, mh));
 
   const auto make_raw_one_opt = [](std::span<const uint8_t> val_bytes) {
     std::vector<uint8_t> out;

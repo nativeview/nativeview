@@ -180,6 +180,7 @@ add_executable(nv_windows_shell_test
   tests/checkbox_slider.cpp
   tests/select_date_picker.cpp
   tests/segmented_color_picker.cpp
+  tests/leaf_measure_pointer_parity.cpp
   tests/parity.cpp
   tests/text_input_spans.cpp
   tests/top_layer.cpp
@@ -217,6 +218,9 @@ endif()
 if(NOT TARGET nv::text_input_cxx)
   add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/text-input/cxx" "${CMAKE_BINARY_DIR}/nv_text_input_cxx")
 endif()
+if(NOT TARGET nv::button_cxx)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/button/cxx" "${CMAKE_BINARY_DIR}/nv_button_cxx")
+endif()
 if(NOT TARGET nv::toggle_cxx)
   add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/toggle/cxx" "${CMAKE_BINARY_DIR}/nv_toggle_cxx")
 endif()
@@ -245,6 +249,7 @@ target_link_libraries(nv_windows_shell_test PRIVATE
   nv::backend_windows
   nv::image_cxx
   nv::text_input_cxx
+  nv::button_cxx
   nv::toggle_cxx
   nv::progress_cxx
   nv::checkbox_cxx

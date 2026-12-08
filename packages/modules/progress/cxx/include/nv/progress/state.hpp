@@ -5,6 +5,7 @@
 
 #include <nv/progress/paint_state.hpp>
 
+#include <nv/host/leaf_measure.hpp>
 #include <nv/host/scene_nodes.hpp>
 
 #include <algorithm>
@@ -13,6 +14,13 @@
 #include <optional>
 
 namespace nv::progress {
+
+/// Intrinsic `nv/host/leaf_measure.hpp` helper matching Rust `ProgressMeasureHook`.
+[[nodiscard]] inline bool measure_progress_leaf(const NvLeafMeasureInput& input, float& out_w, float& out_h,
+                                                float default_w = kDefaultWidthPx,
+                                                float default_h = kDefaultHeightPx) noexcept {
+  return host::leaf_measure_clamped_box(input, default_w, default_h, 0.0f, out_w, out_h);
+}
 
 /// Fully resolved state and style overrides for one `nv.progress` node.
 struct ProgressResolvedState {

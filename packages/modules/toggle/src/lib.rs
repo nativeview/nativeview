@@ -52,6 +52,7 @@
 
 #[cfg(feature = "layout")]
 pub mod layout_hooks;
+pub mod policy;
 
 use nativeview_store::{NvTable, Rgba, Str};
 
@@ -59,9 +60,9 @@ use nativeview_store::{NvTable, Rgba, Str};
 pub use layout_hooks::ToggleMeasureHook;
 
 /// Default switch capsule track width in logical points.
-pub const TOGGLE_CAPSULE_WIDTH: f32 = 44.0;
+pub const TOGGLE_CAPSULE_WIDTH: f32 = policy::toggle_capsule_width();
 /// Default switch capsule track height in logical points.
-pub const TOGGLE_CAPSULE_HEIGHT: f32 = 24.0;
+pub const TOGGLE_CAPSULE_HEIGHT: f32 = policy::toggle_capsule_height();
 
 /// Semantic toggle switch node table (`nv.toggle`).
 ///

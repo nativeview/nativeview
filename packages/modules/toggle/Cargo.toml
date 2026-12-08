@@ -20,6 +20,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 layout = ["dep:nativeview-layout", "dep:nativeview-tables"]
 
 [dependencies]
+nativeview-abi = { workspace = true }
 nativeview-layout = { workspace = true, optional = true }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true, optional = true }

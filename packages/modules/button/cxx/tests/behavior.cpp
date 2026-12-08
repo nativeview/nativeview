@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -122,6 +123,31 @@ void test_policy_projection_and_clamping() {
   assert(std::fabs(dots.cx - 60.0f) < 1e-4f);
   assert(std::fabs(dots.cy - 40.0f) < 1e-4f);
   assert(std::fabs(dots.spacing - 3.2f * 3.2f) < 1e-4f);
+
+  // `measure_button_leaf` helper (`nv/host/leaf_measure.hpp`).
+  std::array<uint32_t, NV_TABLE_BUTTON_WORDS> row{};
+  std::memcpy(row.data(), NV_TABLE_BUTTON_DEFAULTS, sizeof(row));
+  const char txt[] = "Submit";
+  set_field_str(row.data(), NV_TABLE_BUTTON_LABEL, 0u, 6u);
+  set_field_bits(row.data(), NV_TABLE_BUTTON_SIZE, NV_BUTTON_SIZE_LG);
+  NvLeafMeasureInput in{};
+  in.known_width = std::numeric_limits<float>::quiet_NaN();
+  in.known_height = std::numeric_limits<float>::quiet_NaN();
+  in.avail_width_kind = NV_AVAIL_SPACE_MAX_CONTENT;
+  in.avail_height_kind = NV_AVAIL_SPACE_MAX_CONTENT;
+  in.row_words = row.data();
+  in.row_word_count = NV_TABLE_BUTTON_WORDS;
+  in.text_slab = NvStrSlice{reinterpret_cast<const uint8_t*>(txt), 6u};
+  in.measure_text = [](void*, NvStrSlice, float, uint16_t, float, float* ow, float* oh) {
+    *ow = 50.0f;
+    *oh = 18.0f;
+  };
+  float mw = 0.0f, mh = 0.0f;
+  assert(measure_button_leaf(in, mw, mh));
+  assert(std::fabs(mw - (50.0f + policy_hpad_px(NV_BUTTON_SIZE_LG) * 2.0f)) < 0.01f);
+  assert(std::fabs(mh - policy_height_px(NV_BUTTON_SIZE_LG)) < 0.01f);
+  in.flags = NV_LEAF_MEASURE_HAS_VISUAL_CHILDREN;
+  assert(!measure_button_leaf(in, mw, mh));
 }
 
 void test_button_resolution_overrides_and_visual_children() {

@@ -5931,6 +5931,7 @@ name = "nativeview-toggle"
 version = "0.1.0-rc.1"
 dependencies = [
  "criterion",
+ "nativeview-abi",
  "nativeview-engine",
  "nativeview-layout",
  "nativeview-store",

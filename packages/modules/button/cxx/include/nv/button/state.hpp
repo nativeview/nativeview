@@ -9,12 +9,14 @@
 #include <nv/button/nv_button_tables.generated.h>
 #include <nv/button/nv_button_values.generated.h>
 
+#include <nv/host/leaf_measure.hpp>
 #include <nv/host/scene_nodes.hpp>
 #include <nv/paint_helpers.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -33,19 +35,19 @@ namespace nv::button {
   return role <= NV_BUTTON_ROLE_RESET ? role : static_cast<uint8_t>(NV_BUTTON_ROLE_BUTTON);
 }
 
-[[nodiscard]] constexpr float policy_height_px(uint8_t size) noexcept {
+[[nodiscard]] inline float policy_height_px(uint8_t size) noexcept {
   return static_cast<float>(NV_BUTTON_HEIGHT_PX[clamp_size(size)]);
 }
 
-[[nodiscard]] constexpr float policy_hpad_px(uint8_t size) noexcept {
+[[nodiscard]] inline float policy_hpad_px(uint8_t size) noexcept {
   return static_cast<float>(NV_BUTTON_HPAD_PX[clamp_size(size)]);
 }
 
-[[nodiscard]] constexpr float policy_vpad_px(uint8_t size) noexcept {
+[[nodiscard]] inline float policy_vpad_px(uint8_t size) noexcept {
   return static_cast<float>(NV_BUTTON_VPAD_PX[clamp_size(size)]);
 }
 
-[[nodiscard]] constexpr float policy_font_size_px(uint8_t size) noexcept {
+[[nodiscard]] inline float policy_font_size_px(uint8_t size) noexcept {
   return static_cast<float>(NV_BUTTON_FONT_SIZE_PX[clamp_size(size)]);
 }
 
@@ -53,16 +55,62 @@ namespace nv::button {
 
 [[nodiscard]] constexpr float policy_border_px() noexcept { return static_cast<float>(NV_BUTTON_BORDER_PX); }
 
-[[nodiscard]] constexpr host::Rgba policy_variant_fill(uint8_t variant) noexcept {
+[[nodiscard]] inline host::Rgba policy_variant_fill(uint8_t variant) noexcept {
   return host::Rgba{static_cast<uint32_t>(NV_BUTTON_VARIANT_FILL_RGBA[clamp_variant(variant)])};
 }
 
-[[nodiscard]] constexpr host::Rgba policy_variant_fg(uint8_t variant) noexcept {
+[[nodiscard]] inline host::Rgba policy_variant_fg(uint8_t variant) noexcept {
   return host::Rgba{static_cast<uint32_t>(NV_BUTTON_VARIANT_FG_RGBA[clamp_variant(variant)])};
 }
 
-[[nodiscard]] constexpr host::Rgba policy_variant_border(uint8_t variant) noexcept {
+[[nodiscard]] inline host::Rgba policy_variant_border(uint8_t variant) noexcept {
   return host::Rgba{static_cast<uint32_t>(NV_BUTTON_VARIANT_BORDER_RGBA[clamp_variant(variant)])};
+}
+
+/// Intrinsic `nv/host/leaf_measure.hpp` helper matching Rust `ButtonMeasureHook` and Apple `ButtonViewComponent`.
+[[nodiscard]] inline bool measure_button_leaf(const NvLeafMeasureInput& input, float& out_w, float& out_h) noexcept {
+  if (host::leaf_has_visual_children(input)) return false;
+  const uint8_t sz = clamp_size(static_cast<uint8_t>(host::leaf_row_bits(input, NV_TABLE_BUTTON_SIZE, 1u)));
+  const float min_h = policy_height_px(sz);
+  const float pad_x = policy_hpad_px(sz);
+  const float pad_y = policy_vpad_px(sz);
+  const float font_size =
+      (input.flags & NV_LEAF_MEASURE_FONT_SIZE_EXPLICIT) != 0u && std::isfinite(input.font_size) && input.font_size > 0.0f
+          ? input.font_size
+          : policy_font_size_px(sz);
+  const uint16_t font_weight =
+      (input.flags & NV_LEAF_MEASURE_FONT_WEIGHT_EXPLICIT) != 0u && input.font_weight > 0u ? input.font_weight : 600u;
+  const float exp_px = host::leaf_clamp_non_neg(input.padding_x);
+  const float exp_py = host::leaf_clamp_non_neg(input.padding_y);
+  const float exp_bw = host::leaf_clamp_non_neg(input.border_width);
+  const float extra_px = std::max(0.0f, pad_x * 2.0f - exp_px);
+  const float extra_py = std::max(0.0f, pad_y * 2.0f - exp_py);
+  const float min_cw = std::max(0.0f, min_h - exp_px - exp_bw * 2.0f);
+  const float min_ch = std::max(0.0f, min_h - exp_py - exp_bw * 2.0f);
+  float max_text_w = std::numeric_limits<float>::infinity();
+  if (host::leaf_has_known(input.known_width)) {
+    max_text_w = std::max(0.0f, host::leaf_clamp_non_neg(input.known_width) - extra_px);
+  } else if (input.avail_width_kind == NV_AVAIL_SPACE_DEFINITE) {
+    max_text_w = std::max(0.0f, host::leaf_clamp_non_neg(input.avail_width) - extra_px);
+  } else if (input.avail_width_kind == NV_AVAIL_SPACE_MIN_CONTENT) {
+    max_text_w = 0.0f;
+  }
+  const std::string_view label = host::leaf_row_str(input, NV_TABLE_BUTTON_LABEL);
+  float text_w = 0.0f;
+  float text_h = font_size * 1.2f;
+  if (!label.empty()) host::leaf_measure_text(input, label, font_size, font_weight, max_text_w, text_w, text_h);
+  if (host::leaf_row_bits(input, NV_TABLE_BUTTON_LOADING) != 0u) {
+    float lw = 0.0f;
+    float lh = 0.0f;
+    host::leaf_measure_text(input, "...", font_size, font_weight, max_text_w, lw, lh);
+    text_w = std::max(text_w, lw);
+    text_h = std::max(text_h, lh);
+  }
+  out_w = host::leaf_has_known(input.known_width) ? host::leaf_clamp_non_neg(input.known_width)
+                                                  : std::max(text_w + extra_px, min_cw);
+  out_h = host::leaf_has_known(input.known_height) ? host::leaf_clamp_non_neg(input.known_height)
+                                                   : std::max(text_h + extra_py, min_ch);
+  return true;
 }
 
 /// Multiplies `c`'s alpha channel by `factor` clamped to `[0, 1]`.

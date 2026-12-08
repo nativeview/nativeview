@@ -11,6 +11,7 @@
 #include <nv/checkbox/nv_checkbox_values.generated.h>
 
 #include <nv/host/component_registry.hpp>
+#include <nv/host/leaf_measure.hpp>
 #include <nv/host/scene_nodes.hpp>
 #include <nv/paint_helpers.hpp>
 
@@ -46,6 +47,12 @@ namespace nv::checkbox {
 }
 [[nodiscard]] constexpr host::Rgba policy_disabled_color() noexcept {
   return host::Rgba{static_cast<uint32_t>(NV_CHECKBOX_DISABLED_RGBA)};
+}
+
+/// Intrinsic `nv/host/leaf_measure.hpp` helper matching Rust `CheckboxMeasureHook`.
+[[nodiscard]] inline bool measure_checkbox_leaf(const NvLeafMeasureInput& input, float& out_w, float& out_h,
+                                                float box_size = policy_box_size_px()) noexcept {
+  return host::leaf_measure_fixed_box(input, box_size, box_size, out_w, out_h);
 }
 
 /// Maps `CheckboxState` to core `NV_ARIA_TRI_STATE_*` (`FALSE`, `TRUE`, `MIXED`).

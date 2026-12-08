@@ -114,7 +114,7 @@ class NvQtWidget::Impl::PressFilter final : public QObject {
         const uint32_t outcome = host_->dispatch_raw_pointer(
             kind, static_cast<float>(p.x()), static_cast<float>(p.y()), 1u, NV_POINTER_TYPE_MOUSE,
             qt_button_code(me->button()), qt_buttons_mask(me->buttons()), nullptr,
-            static_cast<uint64_t>(me->timestamp()) * 1000ULL);
+            static_cast<uint64_t>(me->timestamp()) * 1000ULL, w);
         if ((outcome & kPointerSwallow) != 0u) {
           if (me->button() == Qt::LeftButton) host_->clear_pressed_node();
           event->accept(); return true;
@@ -167,8 +167,10 @@ class NvQtWidget::Impl::PressFilter final : public QObject {
           const NvPointerExt* ext_ptr = nullptr;
           if (pt.pressure() > 0.0) { ext.pressure = std::clamp(static_cast<float>(pt.pressure()), 0.0f, 1.0f); ext_ptr = &ext; }
           const uint64_t ts_us = static_cast<uint64_t>(pt.timestamp() != 0u ? pt.timestamp() : te->timestamp()) * 1000ULL;
+          const QWidget* target_w = host_->owner_->childAt(p.toPoint());
+          if (target_w == nullptr) target_w = w;
           agg |= host_->dispatch_raw_pointer(kind, static_cast<float>(p.x()), static_cast<float>(p.y()),
-                                             static_cast<uint32_t>(pt.id()), ptype, 0u, btns, ext_ptr, ts_us);
+                                             static_cast<uint32_t>(pt.id()), ptype, 0u, btns, ext_ptr, ts_us, target_w);
         }
         if ((agg & kPointerSwallow) != 0u) { event->accept(); return true; }
         return false;
@@ -211,10 +213,46 @@ void NvQtWidget::Impl::teardown_top_layer() {
   prev_overlays_.clear();
 }
 
+bool NvQtWidget::Impl::owns_native_pointer_at(float x, float y, const QWidget* target_widget) const noexcept {
+  const auto check_chain = [&](const QWidget* start) noexcept -> bool {
+    for (const QWidget* cur = start; cur != nullptr && cur != owner_; cur = cur->parentWidget()) {
+      if (const QVariant id = cur->property(kNodeIdProperty); id.isValid()) {
+        const auto nid = static_cast<uint32_t>(id.toULongLong());
+        if (const QtNodeView* v = const_cast<Impl*>(this)->find(nid);
+            v != nullptr && v->kind == NativeKind::NativeComponent &&
+            native_components_.owns_native_pointer(v->primary_slot, v->id, v->widget)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+  if (target_widget != nullptr && target_widget != owner_) return check_chain(target_widget);
+  uint32_t hit_id = 0u;
+  auto* self = const_cast<Impl*>(this);
+  if (self->session().runtime().hit_test_painted(x, y, &hit_id) == NV_RUNTIME_OK && hit_id != 0u) {
+    if (const QtNodeView* v = self->find(hit_id); v != nullptr && check_chain(v->widget)) return true;
+  }
+  return false;
+}
+
 uint32_t NvQtWidget::Impl::dispatch_raw_pointer(NvInteractionEvent kind, float x, float y, uint32_t pointer_id,
                                                 uint8_t pointer_type, uint8_t button, uint16_t buttons,
-                                                const NvPointerExt* ext, uint64_t timestamp_us) {
+                                                const NvPointerExt* ext, uint64_t timestamp_us,
+                                                const QWidget* target_widget) {
   if (tearing_down_ || !is_loaded()) return 0u;
+  if (kind == NV_INTERACTION_EVENT_POINTER_DOWN && button == 0u && owns_native_pointer_at(x, y, target_widget)) {
+    raw_pointer_handled_release_ = false;
+    if (!tree_.top_layer().empty()) {
+      const uint32_t hit_node = target_widget != nullptr ? node_id_at_or_above(target_widget) : 0u;
+      const auto alive = alive_token();
+      const host::PressResult r = session().press_top_layer(x, y, hit_node);
+      if (!alive->load(std::memory_order_acquire)) return r.modal_barrier ? NV_POINTER_OUTCOME_MODAL_BARRIER : 0u;
+      if (r.outcome == host::PressOutcome::LightDismiss) (void)sync();
+      if (r.modal_barrier) return NV_POINTER_OUTCOME_MODAL_BARRIER;
+    }
+    return 0u;
+  }
   const auto alive = alive_token();
   const uint32_t outcome = session().dispatch_pointer_raw(kind, x, y, pointer_id, pointer_type, button, buttons, ext, timestamp_us);
   if (!alive->load(std::memory_order_acquire)) return outcome;

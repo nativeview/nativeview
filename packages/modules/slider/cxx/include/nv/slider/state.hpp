@@ -11,6 +11,7 @@
 #include <nv/slider/nv_slider_tables.generated.h>
 
 #include <nv/host/component_registry.hpp>
+#include <nv/host/leaf_measure.hpp>
 #include <nv/host/scene_nodes.hpp>
 #include <nv/paint_helpers.hpp>
 
@@ -54,6 +55,39 @@ inline constexpr int kSliderIntRange = 10000;
 }
 [[nodiscard]] constexpr host::Rgba policy_disabled_color() noexcept {
   return host::Rgba{static_cast<uint32_t>(NV_SLIDER_DISABLED_RGBA)};
+}
+
+/// Intrinsic `nv/host/leaf_measure.hpp` helper matching Rust `SliderMeasureHook`.
+[[nodiscard]] inline bool measure_slider_leaf(const NvLeafMeasureInput& input, float& out_w, float& out_h,
+                                              float thickness = policy_thickness_px()) noexcept {
+  if (host::leaf_has_visual_children(input)) return false;
+  const bool vertical = host::leaf_row_bits(input, NV_TABLE_SLIDER_VERTICAL) != 0u;
+  const float inset_x = host::leaf_clamp_non_neg(input.padding_x) + host::leaf_clamp_non_neg(input.border_width) * 2.0f;
+  const float inset_y = host::leaf_clamp_non_neg(input.padding_y) + host::leaf_clamp_non_neg(input.border_width) * 2.0f;
+  const float base_w = vertical ? thickness : policy_default_length_px();
+  const float base_h = vertical ? policy_default_length_px() : thickness;
+  const float cw = std::max(0.0f, base_w - inset_x);
+  const float ch = std::max(0.0f, base_h - inset_y);
+  const float thumb_w = std::max(0.0f, policy_thumb_diameter_px() - inset_x);
+  const float thumb_h = std::max(0.0f, policy_thumb_diameter_px() - inset_y);
+  float iw = cw;
+  float ih = ch;
+  if (!vertical) {
+    if (input.avail_width_kind == NV_AVAIL_SPACE_DEFINITE) {
+      iw = std::min(cw, host::leaf_clamp_non_neg(input.avail_width));
+    } else if (input.avail_width_kind == NV_AVAIL_SPACE_MIN_CONTENT) {
+      iw = thumb_w;
+    }
+  } else {
+    if (input.avail_height_kind == NV_AVAIL_SPACE_DEFINITE) {
+      ih = std::min(ch, host::leaf_clamp_non_neg(input.avail_height));
+    } else if (input.avail_height_kind == NV_AVAIL_SPACE_MIN_CONTENT) {
+      ih = thumb_h;
+    }
+  }
+  out_w = host::leaf_has_known(input.known_width) ? host::leaf_clamp_non_neg(input.known_width) : iw;
+  out_h = host::leaf_has_known(input.known_height) ? host::leaf_clamp_non_neg(input.known_height) : ih;
+  return true;
 }
 
 /// Encodes a slider `f32` value into a `u32` inline event payload word (`v.to_bits()`).

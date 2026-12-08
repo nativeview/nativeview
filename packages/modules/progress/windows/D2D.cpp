@@ -1,5 +1,6 @@
 // `nv.progress` Windows `PaintComponent` plugin: portable snapshot preparation + Direct2D rounded
 // track and progress bar painting under `#if defined(_WIN32)`.
+#include <nv/progress/state.hpp>
 #include <nv/progress/windows/paint_component.hpp>
 
 #include <algorithm>
@@ -83,6 +84,10 @@ namespace {
 class WinProgressPaintComponent final : public nv::win::WinPaintComponent {
  public:
   [[nodiscard]] uint64_t table_key() const noexcept override { return NV_TABLE_PROGRESS_DESC.key; }
+  [[nodiscard]] bool has_leaf_measurer() const noexcept override { return true; }
+  [[nodiscard]] bool measure_leaf(const NvLeafMeasureInput& input, float& out_w, float& out_h) const noexcept override {
+    return nv::progress::measure_progress_leaf(input, out_w, out_h);
+  }
   [[nodiscard]] bool invalidates_on_children() const noexcept override { return true; }
   [[nodiscard]] bool watches_typography() const noexcept override { return true; }
   [[nodiscard]] bool has_live_paint() const noexcept override { return state_.has_live_nodes(); }

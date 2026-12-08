@@ -92,6 +92,10 @@ class WinCheckboxPaintComponent final : public nv::win::WinPaintComponent {
   ~WinCheckboxPaintComponent() override { prune_resources(); }
 
   [[nodiscard]] uint64_t table_key() const noexcept override { return NV_TABLE_CHECKBOX_DESC.key; }
+  [[nodiscard]] bool has_leaf_measurer() const noexcept override { return true; }
+  [[nodiscard]] bool measure_leaf(const NvLeafMeasureInput& input, float& out_w, float& out_h) const noexcept override {
+    return nv::checkbox::measure_checkbox_leaf(input, out_w, out_h);
+  }
   [[nodiscard]] bool invalidates_on_children() const noexcept override { return true; }
   [[nodiscard]] bool watches_visual() const noexcept override { return true; }
   [[nodiscard]] bool watches_interaction() const noexcept override { return true; }

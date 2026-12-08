@@ -234,7 +234,9 @@ class NvQtWidget::Impl final : public QtHost {
   /// Dispatches one untargeted OS pointer sample (`RAW_POINTER`) and syncs; returns
   /// `NV_POINTER_OUTCOME_*` bits (`CLAIMED | CONSUMED | MODAL_BARRIER` swallows the Qt event).
   uint32_t dispatch_raw_pointer(NvInteractionEvent kind, float x, float y, uint32_t pointer_id, uint8_t pointer_type,
-                                uint8_t button, uint16_t buttons, const NvPointerExt* ext, uint64_t timestamp_us);
+                                uint8_t button, uint16_t buttons, const NvPointerExt* ext, uint64_t timestamp_us,
+                                const QWidget* target_widget = nullptr);
+  [[nodiscard]] bool owns_native_pointer_at(float x, float y, const QWidget* target_widget = nullptr) const noexcept;
   bool consume_raw_pointer_release() noexcept override;
   void set_pressed_node(NvQtNodeWidget* n) noexcept {
     if (pressed_node_ && pressed_node_ != n) pressed_node_->clear_pressed();

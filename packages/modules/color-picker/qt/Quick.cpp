@@ -67,6 +67,10 @@ class QtQuickColorPickerComponent final : public QtQuickNativeViewComponent {
   ~QtQuickColorPickerComponent() override { clear(); }
 
   [[nodiscard]] uint64_t table_key() const noexcept override { return NV_TABLE_COLOR_PICKER_KEY; }
+  [[nodiscard]] bool has_leaf_measurer() const noexcept override { return true; }
+  [[nodiscard]] bool measure_leaf(const NvLeafMeasureInput& input, float& out_w, float& out_h) const noexcept override {
+    return nv::color_picker::measure_color_picker_leaf(input, out_w, out_h);
+  }
   [[nodiscard]] bool invalidates_on_children() const noexcept override { return true; }
   [[nodiscard]] bool watches_typography() const noexcept override { return true; }
   [[nodiscard]] bool watches_visual() const noexcept override { return true; }

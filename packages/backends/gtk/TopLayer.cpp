@@ -164,8 +164,10 @@ gboolean on_host_legacy_event(GtkEventControllerLegacy* ctrl, GdkEvent* ev, gpoi
   }
   const uint64_t ts_us = static_cast<uint64_t>(gdk_event_get_time(ev)) * 1000ULL;
   if (remove_touch) host->erase_touch_id(gdk_event_get_event_sequence(ev));
+  const bool native_touch_begin = type == GDK_TOUCH_BEGIN && host->owns_native_pointer_at(x, y);
   const uint32_t outcome = host->dispatch_raw_pointer(kind, x, y, pointer_id, pointer_type, button, buttons, ext_ptr, ts_us);
   constexpr uint32_t kClaim = NV_POINTER_OUTCOME_MODAL_BARRIER | NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_CONSUMED;
+  if (native_touch_begin && (outcome & kClaim) == 0u) host->erase_touch_id(gdk_event_get_event_sequence(ev));
   return (outcome & kClaim) != 0u ? TRUE : FALSE;
 }
 
@@ -232,10 +234,39 @@ void NvGtkHost::clear_raw_pointer_release_if(uint64_t gen) noexcept {
   if (raw_release_gen_ == gen) raw_pointer_handled_release_ = false;
 }
 
+bool NvGtkHost::owns_native_pointer_at(float x, float y) const noexcept {
+  const auto check_chain = [&](GtkWidget* start) noexcept -> bool {
+    for (GtkWidget* w = start; w != nullptr; w = gtk_widget_get_parent(w)) {
+      if (const auto* v = static_cast<const GtkNodeView*>(g_object_get_data(G_OBJECT(w), kViewKey))) {
+        if (v->kind == WidgetKind::NativeComponent && components_.owns_native_pointer(v->primary_slot, v->id, v->widget)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+  GtkWidget* picked = overlay_wrapper_ != nullptr ? gtk_widget_pick(overlay_wrapper_, x, y, GTK_PICK_DEFAULT) : nullptr;
+  if (picked != nullptr) {
+    if (check_chain(picked)) return true;
+    if (gtk_internal::view_at_or_above(picked) != nullptr) return false;
+  }
+  uint32_t hit_id = 0u;
+  if (session_ && session_->runtime().hit_test_painted(x, y, &hit_id) == NV_RUNTIME_OK && hit_id != 0u) {
+    GtkNodeView* const* found = const_cast<host::RetainedTree<Adapter>&>(tree_).find(hit_id);
+    if (found != nullptr && *found != nullptr && check_chain((*found)->widget)) return true;
+  }
+  return false;
+}
+
 uint32_t NvGtkHost::dispatch_raw_pointer(NvInteractionEvent kind, float x, float y, uint32_t pointer_id,
                                          uint8_t pointer_type, uint8_t button, uint16_t buttons,
                                          const NvPointerExt* ext, uint64_t timestamp_us) {
   if (syncing_ || !session_ || !session_->has_app()) return 0u;
+  if (kind == NV_INTERACTION_EVENT_POINTER_DOWN && button == 0u && owns_native_pointer_at(x, y)) {
+    raw_pointer_handled_release_ = false;
+    if (!tree_.top_layer().empty() && press_top_layer(x, y)) return NV_POINTER_OUTCOME_MODAL_BARRIER;
+    return 0u;
+  }
   const auto alive = alive_;
   const uint32_t outcome =
       session_->dispatch_pointer_raw(kind, x, y, pointer_id, pointer_type, button, buttons, ext, timestamp_us);

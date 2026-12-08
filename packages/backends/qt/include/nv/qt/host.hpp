@@ -218,6 +218,8 @@ class QtHost {
   [[nodiscard]] uint32_t surface_id() const noexcept { return config_.surface_id; }
   [[nodiscard]] const QtHostConfig& config() const noexcept { return config_; }
   [[nodiscard]] host::HostSession& session() noexcept { return *session_; }
+  [[nodiscard]] host::RuntimeSession* runtime_session() noexcept { return session_ ? &session_->runtime() : nullptr; }
+  [[nodiscard]] host::LeafMeasurerBinder& leaf_measurers() noexcept { return leaf_measurers_; }
   [[nodiscard]] const host::RuntimeSceneGuard* active_scene() const noexcept { return scene_; }
 
  protected:
@@ -300,6 +302,7 @@ class QtHost {
   ResourceUnchangedFn resource_unchanged_fn_ = nullptr;
   host::SceneTables tables_;
   QtPaintRegistry paint_components_;
+  host::LeafMeasurerBinder leaf_measurers_;
   QTimer* live_paint_timer_ = nullptr;
   QTimer* tick_timer_ = nullptr;
   QObject* motion_filter_ = nullptr;

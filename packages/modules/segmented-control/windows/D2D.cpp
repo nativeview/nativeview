@@ -135,6 +135,12 @@ class WinSegmentedControlPaintComponent final : public nv::win::WinPaintComponen
   ~WinSegmentedControlPaintComponent() override { prune_resources(); }
 
   [[nodiscard]] uint64_t table_key() const noexcept override { return NV_TABLE_SEGMENTED_CONTROL_DESC.key; }
+  [[nodiscard]] bool has_leaf_measurer() const noexcept override { return true; }
+  [[nodiscard]] bool measure_leaf(const NvLeafMeasureInput& input, float& out_w, float& out_h) const noexcept override {
+    const auto* entry = state_.find(input.node_id);
+    return nv::segmented_control::measure_segmented_control_leaf(input, entry != nullptr ? &entry->options : nullptr,
+                                                                 out_w, out_h);
+  }
   [[nodiscard]] bool invalidates_on_children() const noexcept override { return true; }
   [[nodiscard]] bool watches_typography() const noexcept override { return true; }
   [[nodiscard]] bool watches_visual() const noexcept override { return true; }

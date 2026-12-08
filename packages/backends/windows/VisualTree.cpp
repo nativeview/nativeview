@@ -81,16 +81,30 @@ PaintFrame PaintFrame::child(float sx, float sy, bool parent_clips, const WinNod
 
 // --- NvWinVisualTree ------------------------------------------------------------------------
 
-bool NvWinVisualTree::register_paint_component(std::unique_ptr<WinPaintComponent> component) {
-  if (!components_.register_paint(std::move(component))) return false;
+bool NvWinVisualTree::register_paint_component(std::unique_ptr<WinPaintComponent> component,
+                                               host::LeafMeasurerBinder* binder, host::RuntimeSession* session) {
+  if (!components_.register_paint(std::move(component), binder, session)) return false;
   tree_.force_resync();
   return true;
 }
 
-bool NvWinVisualTree::register_native_view_component(std::unique_ptr<WinNativeViewComponent> component) {
-  if (!components_.register_native(std::move(component))) return false;
+bool NvWinVisualTree::register_native_view_component(std::unique_ptr<WinNativeViewComponent> component,
+                                                     host::LeafMeasurerBinder* binder, host::RuntimeSession* session) {
+  if (!components_.register_native(std::move(component), binder, session)) return false;
   tree_.force_resync();
   return true;
+}
+
+bool NvWinVisualTree::owns_native_pointer_at(float x, float y, uint32_t* out_hit_id) const noexcept {
+  const WinNodeVisual* hit = hit_test(x, y);
+  if (out_hit_id != nullptr) *out_hit_id = hit != nullptr ? hit->id : 0u;
+  for (const WinNodeVisual* v = hit; v != nullptr; v = parent_in_layer(v)) {
+    if (v->primary_slot != NV_PRIMARY_SLOT_NONE &&
+        components_.owns_native_pointer(v->primary_slot, v->id, v->native_view)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 void NvWinVisualTree::invalidate_node_paint(uint32_t node_id) noexcept {

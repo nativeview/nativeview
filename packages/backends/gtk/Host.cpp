@@ -152,6 +152,7 @@ NvGtkHost::~NvGtkHost() {
   tree_.clear(adapter_);
   components_.clear_plugins();
   components_.reset_binding();
+  leaf_measurers_.clear_from_session(session_->runtime());
   (void)session_->runtime().clear_paragraph_measurer();
   session_.reset();
   if (display_ != nullptr) {
@@ -336,13 +337,19 @@ bool NvGtkHost::submit_frame(std::span<const uint8_t> nv02) {
 }
 
 bool NvGtkHost::register_paint_component(std::unique_ptr<GtkPaintComponent> component) {
-  if (!components_.register_paint(std::move(component))) return false;
+  if (!components_.register_paint(std::move(component), &leaf_measurers_,
+                                  session_ ? &session_->runtime() : nullptr)) {
+    return false;
+  }
   tree_.force_resync();
   return true;
 }
 
 bool NvGtkHost::register_native_view_component(std::unique_ptr<GtkNativeViewComponent> component) {
-  if (!components_.register_native(std::move(component))) return false;
+  if (!components_.register_native(std::move(component), &leaf_measurers_,
+                                   session_ ? &session_->runtime() : nullptr)) {
+    return false;
+  }
   tree_.force_resync();
   return true;
 }

@@ -102,7 +102,10 @@ class NvWinHost {
   bool register_component(std::unique_ptr<WinNativeViewComponent> component) {
     return register_native_view_component(std::move(component));
   }
-  bool register_component(WinComponentBundle bundle) { return tree_.register_component(std::move(bundle)); }
+  bool register_component(WinComponentBundle bundle) {
+    const bool p = bundle.paint && register_paint_component(std::move(bundle.paint));
+    return (bundle.native && register_native_view_component(std::move(bundle.native))) || p;
+  }
   void prune_paint_resources() noexcept { tree_.prune_paint_resources(); }
   /// Broadcasts OS memory pressure (`NV_MEMORY_PRESSURE_*`) to the runtime hub and visual tree.
   void notify_memory_pressure(NvMemoryPressureLevel level) noexcept {
@@ -197,6 +200,9 @@ class NvWinHost {
   [[nodiscard]] std::string last_error() const { return session_->last_error(); }
   [[nodiscard]] uint32_t focused_node() const noexcept { return focused_; }
   [[nodiscard]] bool has_open_modal_overlay() const noexcept;
+  /// Runs top-layer light-dismiss / modal-barrier press at surface `(x, y)`; returns `true` when a
+  /// modal overlay swallows the press.
+  bool press_top_layer(float x, float y, uint32_t hit_id = 0u);
   [[nodiscard]] uint32_t active_drop_node() const noexcept { return active_drop_node_; }
   [[nodiscard]] host::HostSession& session() noexcept { return *session_; }
 #if defined(_WIN32)
@@ -224,6 +230,7 @@ class NvWinHost {
   DirectWriteTextMeasurer measurer_;
 #endif
   std::unique_ptr<host::HostSession> session_;
+  host::LeafMeasurerBinder leaf_measurers_;
   NvWinVisualTree tree_;
   ChangeCallback on_change_;
   SceneSyncCallback on_scene_sync_;

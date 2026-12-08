@@ -202,6 +202,11 @@ class NativeWidgetMap {
     return it != entries_.end() ? it->second.get() : nullptr;
   }
 
+  [[nodiscard]] const Entry* find(uint32_t id) const noexcept {
+    const auto it = entries_.find(id);
+    return it != entries_.end() ? it->second.get() : nullptr;
+  }
+
   [[nodiscard]] Entry* find_by_widget(GtkWidget* widget) const noexcept {
     const auto it = by_widget_.find(widget);
     return it != by_widget_.end() ? it->second : nullptr;

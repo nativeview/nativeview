@@ -113,6 +113,38 @@ namespace nv::segmented_control {
   return host::leaf_measure_clamped_box(input, preferred_w, policy_default_height_px(), min_w, out_w, out_h);
 }
 
+/// Overload consuming decoded `std::vector<SegmentOption>` cache (falls back to 2-segment policy
+/// width before the first `prepare_batch` populates options, matching Apple/Android Frame-0).
+[[nodiscard]] inline bool measure_segmented_control_leaf(const NvLeafMeasureInput& input,
+                                                         const std::vector<SegmentOption>* options, float& out_w,
+                                                         float& out_h,
+                                                         float default_h = policy_default_height_px()) noexcept {
+  if (host::leaf_has_visual_children(input)) return false;
+  const float min_seg_w = policy_min_segment_width_px();
+  const float pad_x = policy_segment_padding_x_px();
+  const float inset = policy_inner_inset_px();
+  if (options == nullptr || options->empty()) {
+    return host::leaf_measure_clamped_box(input, min_seg_w * 2.0f + inset * 2.0f, default_h,
+                                          min_seg_w + inset * 2.0f, out_w, out_h);
+  }
+  const float font_size = (std::isfinite(input.font_size) && input.font_size > 0.0f) ? input.font_size : 13.0f;
+  const uint16_t font_weight = input.font_weight > 0u ? input.font_weight : 500u;
+  const size_t count = std::min(options->size(), kMaxSegments);
+  float widest = min_seg_w;
+  for (size_t i = 0u; i < count; ++i) {
+    const auto& opt = (*options)[i];
+    if (!opt.label.empty()) {
+      float mw = 0.0f;
+      float mh = 0.0f;
+      host::leaf_measure_text(input, opt.label, font_size, font_weight, std::numeric_limits<float>::infinity(), mw, mh);
+      if (std::isfinite(mw)) widest = std::max(widest, std::ceil(mw) + pad_x * 2.0f);
+    }
+  }
+  const float preferred_w = static_cast<float>(count) * widest + inset * 2.0f;
+  const float min_w = static_cast<float>(count) * min_seg_w + inset * 2.0f;
+  return host::leaf_measure_clamped_box(input, preferred_w, default_h, min_w, out_w, out_h);
+}
+
 /// Lightweight per-node paint snapshot for Qt Quick and Windows Direct2D painters.
 struct SegmentedControlEntry {
   std::vector<SegmentOption> options;

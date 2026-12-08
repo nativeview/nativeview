@@ -223,6 +223,9 @@ class NvGtkHost {
   /// tests): light-dismisses per `host::TopLayerPolicy::press_outcome`; `true` when a modal
   /// swallows the press.
   bool press_top_layer(float x, float y);
+  /// `true` when the painted widget/node at host-widget `(x, y)` (or an ancestor) is a native
+  /// component owning primary pointer handling directly.
+  [[nodiscard]] bool owns_native_pointer_at(float x, float y) const noexcept;
   /// Dispatches one untargeted OS pointer sample (`RAW_POINTER`) and syncs views; returns
   /// `NV_POINTER_OUTCOME_*` bits (`CLAIMED | CONSUMED | MODAL_BARRIER` stops GTK propagation).
   uint32_t dispatch_raw_pointer(NvInteractionEvent kind, float x, float y, uint32_t pointer_id, uint8_t pointer_type,
@@ -366,6 +369,7 @@ class NvGtkHost {
   std::unique_ptr<host::HostSession> session_;
   host::SceneTables tables_;
   GtkComponentRegistry components_;
+  host::LeafMeasurerBinder leaf_measurers_;
   const host::RuntimeSceneGuard* scene_ = nullptr;  // set during `sync_views`
   host::RetainedTree<Adapter> tree_;
   Adapter adapter_{this};

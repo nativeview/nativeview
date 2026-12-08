@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 
+#include "leaf_measurer_binder.hpp"
 #include "retained_tree_batch.hpp"
 #include "runtime_session.hpp"
 
@@ -161,6 +162,8 @@ class PaintComponent {
   virtual void on_memory_pressure(NvMemoryPressureLevel level) noexcept {
     if (level >= NV_MEMORY_PRESSURE_BACKGROUND) prune_resources();
   }
+  [[nodiscard]] virtual bool has_leaf_measurer() const noexcept { return false; }
+  [[nodiscard]] virtual bool measure_leaf(const NvLeafMeasureInput&, float&, float&) const noexcept { return false; }
 };
 
 /// Backend-independent contract for table-driven native-widget/view components (`webview`, `video`,
@@ -199,6 +202,11 @@ class NativeViewComponent {
   /// `true` when the native control handles pointer click/press activation itself so the host
   /// skips attaching a duplicate click gesture.
   [[nodiscard]] virtual bool owns_press(const NativeHandle&) const noexcept { return false; }
+  /// `true` when the native control owns primary pointer handling directly so the host yields raw
+  /// `POINTER_DOWN` (preserving open top-layer modal barriers and light-dismiss popovers).
+  [[nodiscard]] virtual bool owns_native_pointer(uint32_t, const NativeHandle&) const noexcept { return false; }
+  [[nodiscard]] virtual bool has_leaf_measurer() const noexcept { return false; }
+  [[nodiscard]] virtual bool measure_leaf(const NvLeafMeasureInput&, float&, float&) const noexcept { return false; }
   /// `true` when synced native state depends on the owner node's visual children.
   [[nodiscard]] virtual bool invalidates_on_children() const noexcept { return false; }
   /// `true` when synced native state reads `nv.typography` (node or ancestor).
@@ -231,8 +239,14 @@ class ComponentRegistry {
   using PaintComp = PaintComponent<PaintContext>;
   using NativeComp = NativeViewComponent<NativeHandle, SyncContext>;
 
-  bool register_paint(std::unique_ptr<PaintComp> comp) { return register_into(paint_plugins_, std::move(comp)); }
-  bool register_native(std::unique_ptr<NativeComp> comp) { return register_into(native_plugins_, std::move(comp)); }
+  bool register_paint(std::unique_ptr<PaintComp> comp, LeafMeasurerBinder* binder = nullptr,
+                      RuntimeSession* session = nullptr) {
+    return register_into(paint_plugins_, std::move(comp), binder, session, false);
+  }
+  bool register_native(std::unique_ptr<NativeComp> comp, LeafMeasurerBinder* binder = nullptr,
+                       RuntimeSession* session = nullptr) {
+    return register_into(native_plugins_, std::move(comp), binder, session, true);
+  }
 
   /// Resolves plugin `table_key()`s into 128-slot O(1) tables once per `(scene_epoch, table_count,
   /// registration)` tuple, and validates a `(slot, key)` layout hash on non-incremental (`full`)
@@ -308,6 +322,9 @@ class ComponentRegistry {
   void blur_native(uint8_t s, SyncContext& ctx, NativeHandle& h) const { if (auto* n = native_for_slot(s)) n->blur(ctx, h); }
   [[nodiscard]] bool captures_text_keys(uint8_t s, const NativeHandle& h) const noexcept { auto* n = native_for_slot(s); return n != nullptr && n->captures_text_keys(h); }
   [[nodiscard]] bool owns_press(uint8_t s, const NativeHandle& h) const noexcept { auto* n = native_for_slot(s); return n != nullptr && n->owns_press(h); }
+  [[nodiscard]] bool owns_native_pointer(uint8_t s, uint32_t node_id, const NativeHandle& h) const noexcept {
+    auto* n = native_for_slot(s); return n != nullptr && n->owns_native_pointer(node_id, h);
+  }
   [[nodiscard]] bool is_composing(uint8_t s, const NativeHandle& h) const noexcept { auto* n = native_for_slot(s); return n != nullptr && n->is_composing(h); }
   void on_before_key(uint8_t s, SyncContext& ctx, NativeHandle& h) const { if (auto* n = native_for_slot(s)) n->on_before_key(ctx, h); }
   [[nodiscard]] bool has_realizing_paint(uint8_t s) const noexcept { return s < kMaxBatchTableSlots && realizing_paint_mask_.test(s); }
@@ -422,19 +439,24 @@ class ComponentRegistry {
   }
 
   template <class T>
-  static T* find_in(const std::vector<std::unique_ptr<T>>& list, uint64_t key) noexcept {
+  static T* find_in(const std::vector<std::shared_ptr<T>>& list, uint64_t key) noexcept {
     for (const auto& p : list) { if (p->table_key() == key) return p.get(); }
     return nullptr;
   }
 
   template <class T>
-  bool register_into(std::vector<std::unique_ptr<T>>& list, std::unique_ptr<T> comp) {
+  bool register_into(std::vector<std::shared_ptr<T>>& list, std::unique_ptr<T> comp,
+                     LeafMeasurerBinder* binder, RuntimeSession* session, bool is_native) {
     if (!comp) return false;
-    const uint64_t key = comp->table_key();
-    for (auto& existing : list) {
-      if (existing->table_key() == key) { existing = std::move(comp); ++reg_gen_; return true; }
+    std::shared_ptr<T> sp(std::move(comp));
+    const uint64_t key = sp->table_key();
+    if (binder != nullptr && !binder->sync_source(session, key, is_native, make_leaf_measurer_source(sp))) {
+      return false;
     }
-    list.push_back(std::move(comp));
+    for (auto& existing : list) {
+      if (existing->table_key() == key) { existing = std::move(sp); ++reg_gen_; return true; }
+    }
+    list.push_back(std::move(sp));
     ++reg_gen_;
     return true;
   }
@@ -447,8 +469,8 @@ class ComponentRegistry {
         native_mask_ = children_watch_mask_ = typo_watch_mask_ = visual_watch_mask_ = interaction_watch_mask_ = {};
   }
 
-  std::vector<std::unique_ptr<PaintComp>> paint_plugins_;
-  std::vector<std::unique_ptr<NativeComp>> native_plugins_;
+  std::vector<std::shared_ptr<PaintComp>> paint_plugins_;
+  std::vector<std::shared_ptr<NativeComp>> native_plugins_;
   std::array<PaintComp*, kMaxBatchTableSlots> paint_by_slot_{};
   std::array<NativeComp*, kMaxBatchTableSlots> native_by_slot_{};
   std::array<uint8_t, kMaxBatchTableSlots> modifier_order_{};

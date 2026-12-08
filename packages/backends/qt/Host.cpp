@@ -101,6 +101,7 @@ QtHost::~QtHost() {
   if (session_) {
     session_->set_wake_poster({});
     session_->set_event_sink({});
+    leaf_measurers_.clear_from_session(session_->runtime());
     (void)session_->runtime().clear_paragraph_measurer();
   }
   session_.reset();
@@ -116,6 +117,7 @@ void QtHost::create_session() {
     std::abort();
   }
   (void)session_->runtime().set_paragraph_measurer(&QtHost::measure_trampoline, &QtHost::hit_test_trampoline, this);
+  leaf_measurers_.bind_all(session_->runtime());
   session_->set_event_sink(sink_);
   std::weak_ptr<std::atomic<bool>> alive = alive_;
   auto report_gestures = [alive, this] {
@@ -174,6 +176,7 @@ void QtHost::shutdown() noexcept {
   clear_views();
   paint_components_.clear_plugins();
   paint_components_.reset_binding();
+  leaf_measurers_.clear_from_session(session_->runtime());
   (void)session_->runtime().clear_paragraph_measurer();
   session_.reset();
 }
@@ -227,7 +230,7 @@ bool QtHost::submit_frame(std::span<const uint8_t> nv02) {
 
 bool QtHost::register_paint_component(std::unique_ptr<QtPaintComponent> component) {
   if (component) component->attach_host(this);
-  if (!paint_components_.register_paint(std::move(component))) return false;
+  if (!paint_components_.register_paint(std::move(component), &leaf_measurers_, runtime_session())) return false;
   force_resync();
   return true;
 }
@@ -313,13 +316,8 @@ size_t QtHost::sync() {
   return touched;
 }
 
-bool QtHost::has_tick_timer() const noexcept {
-  return tick_timer_ != nullptr && tick_timer_->isActive();
-}
-
-int QtHost::tick_timer_interval_ms() const noexcept {
-  return tick_timer_ != nullptr && tick_timer_->isActive() ? tick_timer_->interval() : 0;
-}
+bool QtHost::has_tick_timer() const noexcept { return tick_timer_ != nullptr && tick_timer_->isActive(); }
+int QtHost::tick_timer_interval_ms() const noexcept { return tick_timer_ != nullptr && tick_timer_->isActive() ? tick_timer_->interval() : 0; }
 
 int QtHost::frame_interval_ms() const noexcept {
   double hz = 60.0;
@@ -537,6 +535,7 @@ void QtHost::set_surface_id(uint32_t surface_id) {
   syncing_ = false;
   delete motion_filter_;
   motion_filter_ = nullptr;
+  leaf_measurers_.clear_from_session(session_->runtime(), /*keep_sources=*/true);
   session_.reset();
   config_.surface_id = surface_id;
   create_session();
