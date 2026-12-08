@@ -309,4 +309,32 @@ fn date_picker_skia_full_scene_draws_iso_date_and_replays_zero_alloc_warm() {
     let mut buf2 = PixelBuffer::new(160, 36);
     surface.copy_to_pixel_buffer(&mut buf2).expect("clamped readback");
     assert_ne!(buf.pixels(), buf2.pixels(), "tightening min must re-render clamped date pixels");
+
+    // Flipping ancestor `Visual::color_scheme` to Dark invalidates cache and paints dark chrome + light date glyphs.
+    let mut tx_dark = store.tx();
+    tx_dark
+        .edit::<Visual>(NodeId::ROOT)
+        .color_scheme(nativeview_tables::tables::ColorSchemeHint::Dark);
+    let mut changes_dark = ChangeSet::default();
+    tx_dark.commit_into(&mut changes_dark);
+    backend.commit(&store, &changes_dark).expect("dark commit");
+    let (scene_dark, registry_dark) = backend.scene_paint_parts();
+    surface
+        .render_scene_cached_with_plugins(scene_dark, 1.0, ColorRgba::BLACK, Some((&store, registry_dark)))
+        .expect("dark render");
+    let mut buf_dark = PixelBuffer::new(160, 36);
+    surface.copy_to_pixel_buffer(&mut buf_dark).expect("dark readback");
+    let dark_bg = buf_dark.get_rgb(120, 6).unwrap();
+    assert!(
+        dark_bg.0 < 60 && dark_bg.1 < 60 && dark_bg.2 < 80,
+        "dark mode date picker must paint dark surface, got {dark_bg:?}"
+    );
+    let light_ink = (6..30)
+        .flat_map(|y| (10..120).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let (r, g, b) = buf_dark.get_rgb(x, y).unwrap();
+            r > 180 && g > 180 && b > 180
+        })
+        .count();
+    assert!(light_ink > 15, "dark mode date picker must paint light ISO glyphs, found {light_ink}");
 }

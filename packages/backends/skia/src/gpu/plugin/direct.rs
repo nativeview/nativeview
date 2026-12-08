@@ -521,6 +521,7 @@ pub(crate) fn draw_plugin_op(
     opacity: f32,
     inherited_text_color: Rgba,
     is_rtl: bool,
+    is_dark_color_scheme: bool,
     font_size: f32,
     font_weight: u16,
     context_tag: u32,
@@ -547,6 +548,7 @@ pub(crate) fn draw_plugin_op(
             rect,
             inherited_text_color,
             is_rtl,
+            is_dark_color_scheme,
             plugins,
             Some(&mut tc),
         );

@@ -522,6 +522,7 @@ impl ReplaySink for SkiaReplaySink<'_> {
                 plugin_epoch,
                 phase,
                 is_rtl,
+                is_dark_color_scheme,
             } => {
                 if let Some(plugins) = self.plugins {
                     let (font_size, font_weight) = scene.chunk_for_node(node_id).map_or_else(
@@ -544,6 +545,7 @@ impl ReplaySink for SkiaReplaySink<'_> {
                         opacity,
                         inherited_text_color,
                         is_rtl,
+                        is_dark_color_scheme,
                         font_size,
                         font_weight,
                         self.context_tag,

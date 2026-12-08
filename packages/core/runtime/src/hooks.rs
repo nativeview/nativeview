@@ -142,8 +142,13 @@ impl SurfaceRuntime {
             Box<dyn Fn(TableSlot) -> Arc<dyn LeafMeasureHook> + Send + Sync>,
         >,
     ) -> Result<(), RuntimeError> {
-        self.with_write(|inner| {
+        let changed = self.with_write(|inner| {
             let (store, _, state) = inner.split_store_and_state();
+            if state.scene.is_none() {
+                return Err(RuntimeError::Unsupported(
+                    "headless surface has no layout engine",
+                ));
+            }
             if let Some(pos) = state.keyed_measure_hooks.iter().position(|e| e.key == key) {
                 if let Some(make) = make {
                     state.keyed_measure_hooks[pos].make = make;
@@ -153,17 +158,17 @@ impl SurfaceRuntime {
             } else if let Some(make) = make {
                 state.keyed_measure_hooks.push(KeyedLeafHookEntry { key, make });
             } else {
-                return Ok(());
+                return Ok(false);
             }
             state.keyed_measure_store_id = 0;
             state.sync_keyed_measure_hooks(store);
-            if state.scene.is_some() {
-                state.needs_publish = true;
-            }
-            Ok(())
+            state.needs_publish = true;
+            Ok(true)
         })?;
-        self.core.intrinsic_size.notify();
-        self.core.wake.trigger();
+        if changed {
+            self.core.intrinsic_size.notify();
+            self.core.wake.trigger();
+        }
         Ok(())
     }
 

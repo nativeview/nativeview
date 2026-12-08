@@ -550,8 +550,9 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                     let rt = self.resolved_text.get(id.index()).copied().unwrap_or_default();
                     let plugin_epoch = self.plugin_epochs.get(id.index()).copied().unwrap_or(0).max(self.base_plugin_epoch);
                     let is_rtl = self.layout_tree.scene().style_cascade().is_rtl(self.store, id);
+                    let is_dark_color_scheme = nativeview_compositor::resolve_effective_is_dark_color_scheme(self.store, self.layout_tree.scene(), self.frame_hooks, Some(id));
                     self.ops.push(PaintOp::PluginBeforeBackground {
-                        node_id: id, rect, radius, inherited_text_color: Rgba::from(rt.text_color), plugin_epoch, is_rtl,
+                        node_id: id, rect, radius, inherited_text_color: Rgba::from(rt.text_color), plugin_epoch, is_rtl, is_dark_color_scheme,
                     });
                 }
                 let mut painted_gradient = false;
@@ -578,8 +579,9 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                     let rt = self.resolved_text.get(id.index()).copied().unwrap_or_default();
                     let plugin_epoch = self.plugin_epochs.get(id.index()).copied().unwrap_or(0).max(self.base_plugin_epoch);
                     let is_rtl = self.layout_tree.scene().style_cascade().is_rtl(self.store, id);
+                    let is_dark_color_scheme = nativeview_compositor::resolve_effective_is_dark_color_scheme(self.store, self.layout_tree.scene(), self.frame_hooks, Some(id));
                     self.ops.push(PaintOp::PluginBeforeBorders {
-                        node_id: id, rect, radius, inherited_text_color: Rgba::from(rt.text_color), plugin_epoch, is_rtl,
+                        node_id: id, rect, radius, inherited_text_color: Rgba::from(rt.text_color), plugin_epoch, is_rtl, is_dark_color_scheme,
                     });
                 }
                 if let Some(shadows) = shadow_view {
@@ -644,8 +646,9 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
             if self.table_registry.has_foreground_on(self.store, id) {
                 let plugin_epoch = self.plugin_epochs.get(id.index()).copied().unwrap_or(0).max(self.base_plugin_epoch);
                 let is_rtl = self.layout_tree.scene().style_cascade().is_rtl(self.store, id);
+                let is_dark_color_scheme = nativeview_compositor::resolve_effective_is_dark_color_scheme(self.store, self.layout_tree.scene(), self.frame_hooks, Some(id));
                 self.ops.push(PaintOp::Plugin {
-                    node_id: id, rect, radius, inherited_text_color: Rgba::from(rt.text_color), plugin_epoch, is_rtl,
+                    node_id: id, rect, radius, inherited_text_color: Rgba::from(rt.text_color), plugin_epoch, is_rtl, is_dark_color_scheme,
                 });
             }
             if emit_outline {

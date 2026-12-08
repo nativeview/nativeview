@@ -9,6 +9,7 @@
 #include <nv/paint_helpers.hpp>
 #include <nv/toggle/nv_toggle_tables.generated.h>
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <string_view>
@@ -180,17 +181,32 @@ class ToggleViewComponent final : public nv::apple::NativeViewComponent {
   bool has_leaf_measurer() const noexcept override { return true; }
 
   bool measure_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) const noexcept override {
-    static const CGSize kNativeSize = []() -> CGSize {
+    static std::atomic<bool> probed{false};
+    static CGSize cached = CGSizeZero;
+    CGSize native_size{};
+    if (probed.load(std::memory_order_acquire)) {
+      native_size = cached;
+    } else if ([NSThread isMainThread]) {
+      @autoreleasepool {
 #if TARGET_OS_OSX
-      const CGSize sz = [[[NSSwitch alloc] initWithFrame:NSZeroRect] fittingSize];
-      return CGSizeMake(sz.width > 0.0 ? sz.width : 44.0, sz.height > 0.0 ? sz.height : 24.0);
+        const CGSize sz = [[[NSSwitch alloc] initWithFrame:NSZeroRect] fittingSize];
+        cached = CGSizeMake(sz.width > 0.0 ? sz.width : 44.0, sz.height > 0.0 ? sz.height : 24.0);
 #else
-      const CGSize sz = [[[UISwitch alloc] initWithFrame:CGRectZero] sizeThatFits:CGSizeZero];
-      return CGSizeMake(sz.width > 0.0 ? sz.width : 51.0, sz.height > 0.0 ? sz.height : 31.0);
+        const CGSize sz = [[[UISwitch alloc] initWithFrame:CGRectZero] sizeThatFits:CGSizeZero];
+        cached = CGSizeMake(sz.width > 0.0 ? sz.width : 51.0, sz.height > 0.0 ? sz.height : 31.0);
 #endif
-    }();
-    return nv::host::leaf_measure_fixed_box(input, static_cast<float>(kNativeSize.width),
-                                            static_cast<float>(kNativeSize.height), out_w, out_h);
+      }
+      probed.store(true, std::memory_order_release);
+      native_size = cached;
+    } else {
+#if TARGET_OS_OSX
+      native_size = CGSizeMake(44.0, 24.0);
+#else
+      native_size = CGSizeMake(51.0, 31.0);
+#endif
+    }
+    return nv::host::leaf_measure_fixed_box(input, static_cast<float>(native_size.width),
+                                            static_cast<float>(native_size.height), out_w, out_h);
   }
 
   void bind(const nv::host::SceneReader &scene) noexcept override {

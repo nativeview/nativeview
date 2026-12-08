@@ -125,10 +125,11 @@ impl SkiaTableSystem for SliderSkiaSystem {
         let frac = slider_fraction(row.value(), row.min(), row.max());
         let vertical = row.vertical();
         let is_rtl = !vertical && is_effective_rtl(store, node);
+        let is_dark = target.is_dark_color_scheme();
         let accent = row.tint().unwrap_or_else(slider_fill_color);
-        let track_color = slider_track_color();
+        let track_color = if is_dark { Rgba::rgb(0x33, 0x41, 0x55) } else { slider_track_color() };
         let thumb_color = slider_thumb_color();
-        let thumb_border = slider_thumb_border_color();
+        let thumb_border = if is_dark { Rgba::rgb(0x47, 0x55, 0x69) } else { slider_thumb_border_color() };
 
         let thumb_d = slider_thumb_diameter().min(iw).min(ih);
         let thumb_r = thumb_d * 0.5;

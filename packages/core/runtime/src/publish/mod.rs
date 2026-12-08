@@ -91,6 +91,7 @@ impl SurfaceState {
         if self.keyed_measure_store_id == store_id && self.keyed_measure_seen_slots == present_mask {
             return;
         }
+        let store_changed = self.keyed_measure_store_id != store_id;
         let mut prev_bound = self.keyed_measure_bound_slots;
         let mut new_bound = 0u128;
         for slot in store.table_slots() {
@@ -98,9 +99,11 @@ impl SurfaceState {
                 continue;
             };
             if let Some(entry) = self.keyed_measure_hooks.iter().find(|e| e.key == key) {
-                let hook = (entry.make)(slot);
-                let _ = scene.register_measure_hook(slot, hook);
                 let bit = slot.bit();
+                if store_changed || (self.keyed_measure_bound_slots & bit) == 0 {
+                    let hook = (entry.make)(slot);
+                    let _ = scene.register_measure_hook(slot, hook);
+                }
                 new_bound |= bit;
                 prev_bound &= !bit;
             }

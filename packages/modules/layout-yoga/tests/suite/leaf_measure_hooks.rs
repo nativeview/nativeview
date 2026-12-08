@@ -144,3 +144,59 @@ fn yoga_leaf_measure_hook_initial_incremental_hoisted_overlay_and_container_tran
     let schema = YogaReplaced { w: 1.0, h: 1.0 };
     assert!(schema.w > 0.0 && schema.h > 0.0);
 }
+
+#[test]
+fn yoga_unregister_measure_hook_releases_arc_and_detaches_leaf() {
+    if !require_yoga_or_skip() {
+        return;
+    }
+    register_core_tables();
+
+    let vp = Viewport {
+        width: 400.0,
+        height: 300.0,
+        scale_factor: 1.0,
+    };
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let leaf = {
+        let mut tx = store.tx();
+        let leaf = tx.create();
+        tx.set_children(NodeId::ROOT, &[leaf]);
+        tx.edit::<Layout>(NodeId::ROOT)
+            .flex_direction(FlexDirection::Column)
+            .align_items(AlignItems::FlexStart)
+            .width(Length::points(400.0))
+            .height(Length::points(300.0));
+        tx.edit::<Layout>(leaf).width(Length::points(120.0));
+        tx.edit::<YogaReplaced>(leaf).w(120.0).h(48.0);
+        tx.commit_into(&mut changes);
+        leaf
+    };
+
+    let mut yoga = LaidOutScene::new(YogaLayoutEngine::new().expect("yoga"));
+    yoga.set_viewport(vp);
+    let hook: Arc<dyn LeafMeasureHook> = Arc::new(YogaReplacedHook);
+    let weak = Arc::downgrade(&hook);
+    yoga.register_measure_hook(YogaReplaced::slot(), Arc::clone(&hook));
+    drop(hook);
+    yoga.commit_frame(&store, &changes);
+
+    let r1 = yoga.layout_of(leaf).expect("leaf rect with hook");
+    assert!((r1.height - 48.0).abs() < 0.01, "r1={r1:?}");
+    assert!(yoga.layout_engine().has_measure_hook_allocated(leaf));
+    assert!(weak.upgrade().is_some(), "hook Arc stays alive while registered");
+
+    assert!(yoga.unregister_measure_hook(YogaReplaced::slot()));
+    assert!(!yoga.unregister_measure_hook(YogaReplaced::slot()));
+    assert!(weak.upgrade().is_none(), "unregister must release hook Arc cleanly");
+
+    let out = yoga.commit_frame(&store, &ChangeSet::default());
+    assert!(out.layout_ran, "unregister must dirty and relayout Yoga tree");
+    assert!(
+        !yoga.layout_engine().has_measure_hook_allocated(leaf),
+        "unregister must detach and free YogaNodeEntry::measure_hook"
+    );
+    let r2 = yoga.layout_of(leaf).expect("leaf rect after unregister");
+    assert_eq!(r2.height, 0.0, "unregistered leaf must collapse back to 0 height: {r2:?}");
+}

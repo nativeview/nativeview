@@ -35,6 +35,7 @@ struct PictureInputs {
     height_bits: u32,
     inherited_text_color: u32,
     is_rtl: bool,
+    is_dark_color_scheme: bool,
 }
 
 struct CachedPluginPicture {
@@ -154,6 +155,7 @@ impl PluginPictureCache {
         rect: LayoutRect,
         inherited_text_color: Rgba,
         is_rtl: bool,
+        is_dark_color_scheme: bool,
         (store, registry): super::SkiaPluginContext<'_>,
         text_ctx: Option<&mut PluginTextCtx<'_>>,
     ) {
@@ -173,7 +175,7 @@ impl PluginPictureCache {
         if tv_mask != 0 && registry.any_in_mask(tv_mask, |sys| sys.is_time_varying(store, node)) {
             self.entries.remove(&key);
             self.recordings = self.recordings.saturating_add(1);
-            if let (Some(p), _) = self.record(node, paint_mask, rect, inherited_text_color, is_rtl, store, registry, text_ctx) {
+            if let (Some(p), _) = self.record(node, paint_mask, rect, inherited_text_color, is_rtl, is_dark_color_scheme, store, registry, text_ctx) {
                 draw_at(canvas, &p, rect);
             }
             return;
@@ -186,6 +188,7 @@ impl PluginPictureCache {
             height_bits: canonical_f32(rect.height).to_bits(),
             inherited_text_color: inherited_text_color.0,
             is_rtl,
+            is_dark_color_scheme,
         };
         if let Some(entry) = self.entries.get_mut(&key)
             && entry.inputs == inputs
@@ -197,7 +200,7 @@ impl PluginPictureCache {
             return;
         }
         self.recordings = self.recordings.saturating_add(1);
-        let (picture, path_bytes) = self.record(node, paint_mask, rect, inherited_text_color, is_rtl, store, registry, text_ctx);
+        let (picture, path_bytes) = self.record(node, paint_mask, rect, inherited_text_color, is_rtl, is_dark_color_scheme, store, registry, text_ctx);
         if let Some(picture) = &picture {
             draw_at(canvas, picture, rect);
         }
@@ -216,6 +219,7 @@ impl PluginPictureCache {
         rect: LayoutRect,
         inherited_text_color: Rgba,
         is_rtl: bool,
+        is_dark_color_scheme: bool,
         store: &NodeStore,
         registry: &SkiaTableRegistry,
         mut text_ctx: Option<&mut PluginTextCtx<'_>>,
@@ -233,7 +237,7 @@ impl PluginPictureCache {
             recording.clip_rect(bounds, ClipOp::Intersect, true);
             let cell = text_ctx.as_deref_mut().map(|c| RefCell::new(PluginTextCtx { font_mgr: c.font_mgr, text_engine: c.text_engine, base_typefaces: c.base_typefaces, shaped_scratch: c.shaped_scratch, typeface_hits: c.typeface_hits, typeface_misses: c.typeface_misses }));
             let driver: Option<&dyn PluginTextDriver> = cell.as_ref().map(|c| c as &dyn PluginTextDriver);
-            let target = PluginCanvas::with_text_driver(recording, rect.width, rect.height, inherited_text_color, is_rtl, driver);
+            let target = PluginCanvas::with_text_driver(recording, rect.width, rect.height, inherited_text_color, is_rtl, is_dark_color_scheme, driver);
             if !sys.composites_src_over() {
                 target.isolate();
             }

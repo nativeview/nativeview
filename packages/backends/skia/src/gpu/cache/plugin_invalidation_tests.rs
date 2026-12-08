@@ -232,6 +232,7 @@ fn plugin_cache_re_records_on_resize_reset_dylib_reload_and_late_system_registra
             inherited_text_color: Rgba::WHITE,
             plugin_epoch: 1,
             is_rtl: false,
+            is_dark_color_scheme: false,
         }],
     };
     let mut empty_reg = SkiaTableRegistry::new();

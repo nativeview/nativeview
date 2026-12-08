@@ -261,6 +261,7 @@ impl ReplaySink for DisplayListSink<'_> {
                 plugin_epoch,
                 phase,
                 is_rtl,
+                is_dark_color_scheme,
             } => match phase {
                 PluginPaintPhase::BeforeBackground => self.ops.push(PaintOp::PluginBeforeBackground {
                     node_id,
@@ -269,6 +270,7 @@ impl ReplaySink for DisplayListSink<'_> {
                     inherited_text_color,
                     plugin_epoch,
                     is_rtl,
+                    is_dark_color_scheme,
                 }),
                 PluginPaintPhase::BeforeBorders => self.ops.push(PaintOp::PluginBeforeBorders {
                     node_id,
@@ -277,6 +279,7 @@ impl ReplaySink for DisplayListSink<'_> {
                     inherited_text_color,
                     plugin_epoch,
                     is_rtl,
+                    is_dark_color_scheme,
                 }),
                 PluginPaintPhase::Foreground => self.ops.push(PaintOp::Plugin {
                     node_id,
@@ -285,6 +288,7 @@ impl ReplaySink for DisplayListSink<'_> {
                     inherited_text_color,
                     plugin_epoch,
                     is_rtl,
+                    is_dark_color_scheme,
                 }),
             },
         }

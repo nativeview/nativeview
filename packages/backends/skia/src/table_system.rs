@@ -89,6 +89,7 @@ pub struct PluginCanvas<'a> {
     height: f32,
     inherited_text_color: Rgba,
     is_rtl: bool,
+    is_dark_color_scheme: bool,
     isolated: Cell<bool>,
     path_bytes: Cell<usize>,
     text_driver: Option<&'a (dyn PluginTextDriver + 'a)>,
@@ -111,19 +112,23 @@ impl<'a> PluginCanvas<'a> {
     /// `inherited_text_color`.
     #[inline]
     pub fn new(canvas: &'a Canvas, width: f32, height: f32, inherited_text_color: Rgba) -> Self {
-        Self::with_text_driver(canvas, width, height, inherited_text_color, false, None)
+        Self::with_text_driver(canvas, width, height, inherited_text_color, false, false, None)
     }
 
     /// Configures whether the node's resolved layout direction is right-to-left.
     #[inline]
     pub fn with_rtl(mut self, is_rtl: bool) -> Self { self.is_rtl = is_rtl; self }
 
+    /// Configures whether the node's resolved color scheme is dark (`Visual::color_scheme`).
+    #[inline]
+    pub fn with_dark_color_scheme(mut self, is_dark: bool) -> Self { self.is_dark_color_scheme = is_dark; self }
+
     #[inline]
     pub(crate) fn with_text_driver(
         canvas: &'a Canvas, width: f32, height: f32, inherited_text_color: Rgba, is_rtl: bool,
-        text_driver: Option<&'a (dyn PluginTextDriver + 'a)>,
+        is_dark_color_scheme: bool, text_driver: Option<&'a (dyn PluginTextDriver + 'a)>,
     ) -> Self {
-        Self { canvas, width, height, inherited_text_color, is_rtl, isolated: Cell::new(false), path_bytes: Cell::new(0), text_driver }
+        Self { canvas, width, height, inherited_text_color, is_rtl, is_dark_color_scheme, isolated: Cell::new(false), path_bytes: Cell::new(0), text_driver }
     }
 
     /// Underlying Skia [`Canvas`] in node-local logical coordinates.
@@ -136,6 +141,8 @@ impl<'a> PluginCanvas<'a> {
     #[inline] pub fn inherited_text_color(&self) -> Rgba { self.inherited_text_color }
     /// Resolved inherited layout direction of the node (`true` = RTL, `false` = LTR).
     #[inline] pub fn is_rtl(&self) -> bool { self.is_rtl }
+    /// Resolved inherited color scheme of the node (`true` = dark, `false` = light).
+    #[inline] pub fn is_dark_color_scheme(&self) -> bool { self.is_dark_color_scheme }
 
     /// Composites everything this plugin draws on this node (also what it drew before the call)
     /// through its own transparent layer, so `BlendMode::Clear` / `BlendMode::Src` replace only

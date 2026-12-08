@@ -2,6 +2,7 @@
 // `PaintComponent` adapters (GTK4, Qt Widgets/Quick, Windows D2D) and Adaptive Cards leaves.
 #pragma once
 
+#include "nv_progress_policy.generated.h"
 #include "nv_progress_tables.generated.h"
 
 #include <nv/host/component_registry.hpp>
@@ -17,6 +18,10 @@
 #include <unordered_set>
 
 namespace nv::progress {
+
+/// Single-source default standalone linear progress dimensions in logical px.
+inline constexpr float kDefaultWidthPx = static_cast<float>(NV_PROGRESS_DEFAULT_WIDTH_PX);
+inline constexpr float kDefaultHeightPx = static_cast<float>(NV_PROGRESS_DEFAULT_HEIGHT_PX);
 
 struct ProgressEntry {
   float value = 0.0f;

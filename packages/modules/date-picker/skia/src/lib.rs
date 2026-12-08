@@ -196,6 +196,11 @@ impl SkiaTableSystem for DatePickerSkiaSystem {
         let disabled = row.disabled() || core_disabled;
         let use_disabled_layer = disabled && !has_explicit_opacity;
         let is_rtl = is_effective_rtl(store, node).unwrap_or_else(|| target.is_rtl());
+        let is_dark = target.is_dark_color_scheme();
+        let default_bg = if is_dark { Rgba::rgb(0x1E, 0x24, 0x30) } else { date_picker_bg_color() };
+        let default_border = if is_dark { Rgba::rgb(0x3A, 0x44, 0x58) } else { date_picker_border_color() };
+        let default_text = if is_dark { Rgba::rgb(0xF1, 0xF5, 0xF9) } else { date_picker_text_color() };
+        let default_placeholder = if is_dark { Rgba::rgb(0x94, 0xA3, 0xB8) } else { date_picker_placeholder_color() };
         let tint = row.tint();
 
         let canvas = target.canvas();
@@ -207,7 +212,7 @@ impl SkiaTableSystem for DatePickerSkiaSystem {
         paint.set_anti_alias(true);
 
         if !has_explicit_bg {
-            let bg = date_picker_bg_color();
+            let bg = default_bg;
             if bg.a() > 0 {
                 paint.set_style(PaintStyle::Fill).set_color(to_sk_color(bg));
                 let rrect = RRect::new_rect_xy(Rect::from_xywh(0.0, 0.0, w, h), radius, radius);
@@ -221,7 +226,7 @@ impl SkiaTableSystem for DatePickerSkiaSystem {
             let inner_w = (w - bw).max(0.0);
             let inner_h = (h - bw).max(0.0);
             let inner_r = (radius - half).max(0.0);
-            let border_color = tint.unwrap_or_else(date_picker_border_color);
+            let border_color = tint.unwrap_or(default_border);
             paint
                 .set_style(PaintStyle::Stroke)
                 .set_stroke_width(bw)
@@ -262,7 +267,7 @@ impl SkiaTableSystem for DatePickerSkiaSystem {
         };
 
         if icon_sz >= 6.0 {
-            let icon_color = tint.unwrap_or_else(date_picker_text_color);
+            let icon_color = tint.unwrap_or(default_text);
             draw_calendar_glyph(canvas, icon_cx, icon_cy, icon_sz, icon_color);
         }
 
@@ -276,12 +281,12 @@ impl SkiaTableSystem for DatePickerSkiaSystem {
         let text_w = (text_right - text_left).max(0.0);
         if !display_text.is_empty() && text_w > 0.0 {
             let fg = if is_placeholder {
-                date_picker_placeholder_color()
+                default_placeholder
             } else {
                 typo.as_ref()
                     .filter(|t| t.is_color_explicit())
                     .map(|t| t.color())
-                    .unwrap_or_else(date_picker_text_color)
+                    .unwrap_or(default_text)
             };
             let font_size = typo
                 .as_ref()

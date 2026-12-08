@@ -265,15 +265,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.scroll_bounds_cache.get_mut().invalidate_all();
     }
 
-    /// Registers an intrinsic [`LeafMeasureHook`] for nodes carrying `slot` on the active layout
-    /// engine (and mirrors it so [`Self::swap_layout_engine`] / [`Self::replace_layout_engine`]
-    /// replay it onto replacement engines), returning `true` when an existing hook at `slot` was
-    /// replaced.
-    pub fn register_measure_hook(
-        &mut self,
-        slot: TableSlot,
-        hook: Arc<dyn LeafMeasureHook>,
-    ) -> bool {
+    /// Registers an intrinsic [`LeafMeasureHook`] for `slot` (mirrored across engine swaps).
+    pub fn register_measure_hook(&mut self, slot: TableSlot, hook: Arc<dyn LeafMeasureHook>) -> bool {
         self.measure_hooks.register(slot, Arc::clone(&hook), TableSet::EMPTY);
         self.layout.register_measure_hook(slot, hook)
     }

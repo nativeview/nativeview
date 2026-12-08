@@ -163,6 +163,8 @@ pub enum LocalPaintOp {
         phase: PluginPaintPhase,
         /// `true` when the node's resolved layout direction is RTL.
         is_rtl: bool,
+        /// `true` when the node's resolved color scheme is dark.
+        is_dark_color_scheme: bool,
     },
 }
 

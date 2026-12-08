@@ -227,6 +227,9 @@ impl StoreLayoutEngine for CountingLayoutEngine {
     fn register_measure_hook(&mut self, slot: TableSlot, hook: Arc<dyn LeafMeasureHook>) -> bool {
         self.inner.register_measure_hook(slot, hook)
     }
+    fn unregister_measure_hook(&mut self, slot: TableSlot) -> bool {
+        self.inner.unregister_measure_hook(slot)
+    }
     fn reset(&mut self) { self.inner.reset(); }
     fn set_media_env(&mut self, env: MediaEnv) -> bool { self.inner.set_media_env(env) }
     fn media_env(&self) -> MediaEnv { self.inner.media_env() }

@@ -458,9 +458,51 @@ final class NvStandardComponentsTests: XCTestCase {
             hosting.layoutSubtreeIfNeeded()
             nvPumpRunLoop(0.1)
 
+            // Verify AppKit-backed controls mounted inside NSHostingView with non-zero frames
+            // (SwiftUI renders Button/Checkbox/Slider/Menu directly via platform layers on macOS).
+            let switches = nvFindViews(NSSwitch.self, in: hosting)
+            let progressViews = nvFindViews(NSProgressIndicator.self, in: hosting)
+            let datePickers = nvFindViews(NSDatePicker.self, in: hosting)
+            XCTAssertEqual(switches.count, 2, "\(mode): expected 2 live NSSwitch views")
+            XCTAssertEqual(progressViews.count, 2, "\(mode): expected 2 live NSProgressIndicator views")
+            XCTAssertEqual(datePickers.count, 1, "\(mode): expected 1 live NSDatePicker view")
+            for v in (switches as [NSView]) + progressViews + datePickers {
+                XCTAssertGreaterThan(v.bounds.width, 0, "\(mode): mounted \(type(of: v)) width > 0")
+                XCTAssertGreaterThan(v.bounds.height, 0, "\(mode): mounted \(type(of: v)) height > 0")
+            }
+
+            // Capture live bitmap unconditionally and verify every control paints non-background pixels.
+            let rep = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+            hosting.cacheDisplay(in: hosting.bounds, to: rep)
+            let cg = try XCTUnwrap(rep.cgImage)
+            let sx = CGFloat(cg.width) / hosting.bounds.width
+            let sy = CGFloat(cg.height) / hosting.bounds.height
+            let bgR = Int(bgColor & 0xFF)
+            let bgG = Int((bgColor >> 8) & 0xFF)
+            let bgB = Int((bgColor >> 16) & 0xFF)
+            let controlRects: [(String, CGRect)] = [
+                ("button", CGRect(x: 20, y: 20, width: 180, height: 38)),
+                ("toggleOn", CGRect(x: 20, y: 76, width: 44, height: 24)),
+                ("toggleOff", CGRect(x: 84, y: 76, width: 44, height: 24)),
+                ("cbIndet", CGRect(x: 20, y: 118, width: 20, height: 20)),
+                ("cbChecked", CGRect(x: 56, y: 118, width: 20, height: 20)),
+                ("cbUnchecked", CGRect(x: 92, y: 118, width: 20, height: 20)),
+                ("slider", CGRect(x: 20, y: 156, width: 240, height: 28)),
+                ("progDet", CGRect(x: 20, y: 202, width: 240, height: 10)),
+                ("progIndet", CGRect(x: 20, y: 224, width: 240, height: 10)),
+                ("selPlaceholder", CGRect(x: 20, y: 252, width: 240, height: 36)),
+                ("selSelected", CGRect(x: 20, y: 300, width: 240, height: 36)),
+                ("datePicker", CGRect(x: 20, y: 352, width: 240, height: 36)),
+            ]
+            for (name, r) in controlRects {
+                let scaled = CGRect(x: r.minX * sx, y: r.minY * sy, width: r.width * sx, height: r.height * sy)
+                let painted = nvCountPixels(cg, in: scaled) { pr, pg, pb, _ in
+                    abs(Int(pr) - bgR) + abs(Int(pg) - bgG) + abs(Int(pb) - bgB) > 18
+                }
+                XCTAssertGreaterThan(painted, 10, "\(mode): \(name) must paint visible pixels in live hosting view")
+            }
+
             if let qaDir, !qaDir.isEmpty {
-                let rep = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
-                hosting.cacheDisplay(in: hosting.bounds, to: rep)
                 let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
                 let outUrl = URL(fileURLWithPath: qaDir).appendingPathComponent("swiftui-native-controls-\(mode).png")
                 try png.write(to: outUrl)

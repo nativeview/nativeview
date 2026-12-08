@@ -593,10 +593,9 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
     [self _deferToNextTurn:^(NvAppleComponentHost *host) { [host registerTablePlugin:plugin]; }];
     return;
   }
-  const BOOL hasMeasurer = plugin != nullptr && plugin->has_leaf_measurer();
-  if (hasMeasurer) [self _registerPluginLeafMeasurer:plugin];
+  const BOOL measurerChanged = [self _registerPluginLeafMeasurer:plugin];
   [_reconciler registerTablePlugin:std::move(plugin)];
-  if (_reconciler.mountedViewCount > 0u) { if (hasMeasurer) [self renderFrame]; else [self syncNativeViewsFromHost]; }
+  if (_reconciler.mountedViewCount > 0u) { if (measurerChanged) [self renderFrame]; else [self syncNativeViewsFromHost]; }
 }
 
 - (void)syncNativeViewsFromHost {

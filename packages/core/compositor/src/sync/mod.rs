@@ -15,7 +15,9 @@ mod layout;
 
 use crate::chunks::{CHUNK_HAS_TEXT_SPLIT, CHUNK_IS_REAL_SC, CHUNK_LIVE};
 use crate::emit::helpers::get_or_alloc_chunk;
-use crate::emit::{compute_inherit_hash, resolve_node_is_rtl, SceneSyncEnv};
+use crate::emit::{
+    compute_inherit_hash, resolve_node_is_dark_color_scheme, resolve_node_is_rtl, SceneSyncEnv,
+};
 use crate::hooks::{
     is_node_display_contents_effective, is_node_display_none_effective, resolve_node_text_style,
     CompositorFrameHooks, CompositorPlugins, HookOverrides,
@@ -333,8 +335,9 @@ impl CompositorScene {
             }
         }
 
+        let root_dark = env.layout_scene.media_env().dark_mode;
         self.walk_scratch
-            .push((NodeId::ROOT, ChunkIdx::NONE, false, false, None));
+            .push((NodeId::ROOT, ChunkIdx::NONE, false, false, root_dark, None));
 
         let mut root_chunk = ChunkIdx::NONE;
         let style_src = CompositorStackingStyleSource::new(env.layout_scene, env.frame_hooks);
@@ -344,6 +347,7 @@ impl CompositorScene {
             mut parent_chunk,
             mut inherited_hidden,
             inherited_rtl,
+            inherited_dark,
             mut parent_text,
         )) = self.walk_scratch.pop()
         {
@@ -366,6 +370,7 @@ impl CompositorScene {
                 let effective_hidden =
                     style_src.visibility_hidden(env.store, id, inherited_hidden);
                 let is_rtl = resolve_node_is_rtl(env.store, env.layout_scene, id, inherited_rtl);
+                let is_dark = resolve_node_is_dark_color_scheme(&style, inherited_dark);
                 let resolved_text = resolve_node_text_style(
                     env.store,
                     env.layout_scene,
@@ -380,6 +385,7 @@ impl CompositorScene {
                         parent_chunk,
                         effective_hidden,
                         is_rtl,
+                        is_dark,
                         Some(resolved_text),
                     ));
                 }
@@ -465,8 +471,9 @@ impl CompositorScene {
                 parent_text,
             );
             let is_rtl = resolve_node_is_rtl(env.store, env.layout_scene, id, inherited_rtl);
+            let is_dark = resolve_node_is_dark_color_scheme(&style, inherited_dark);
             let new_inherit_hash =
-                compute_inherit_hash(resolved_text, effect_node.effective_hidden, is_rtl);
+                compute_inherit_hash(resolved_text, effect_node.effective_hidden, is_rtl, is_dark);
             let cur_plugin_epoch = env.plugin_epoch_of(id);
             let was_touched = self
                 .touched_epoch_marks
@@ -487,6 +494,7 @@ impl CompositorScene {
                 || was_touched;
 
             meta.set_is_rtl(is_rtl);
+            meta.set_is_dark_color_scheme(is_dark);
             meta.resolved_text = resolved_text;
             meta.child_inherit_hash = new_inherit_hash;
 
@@ -515,6 +523,7 @@ impl CompositorScene {
                         cidx,
                         effect_node.effective_hidden,
                         is_rtl,
+                        is_dark,
                         Some(resolved_text),
                     ));
                 }

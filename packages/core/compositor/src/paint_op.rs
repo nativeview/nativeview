@@ -172,6 +172,8 @@ pub enum PaintOp {
         plugin_epoch: u64,
         /// `true` when the node's resolved layout direction is RTL.
         is_rtl: bool,
+        /// `true` when the node's resolved color scheme is dark.
+        is_dark_color_scheme: bool,
     },
     /// Invokes table-system paint plugins in the `BeforeBorders` background phase.
     PluginBeforeBorders {
@@ -187,6 +189,8 @@ pub enum PaintOp {
         plugin_epoch: u64,
         /// `true` when the node's resolved layout direction is RTL.
         is_rtl: bool,
+        /// `true` when the node's resolved color scheme is dark.
+        is_dark_color_scheme: bool,
     },
     /// Invokes table-system paint plugins in the `Foreground` (Step 7) content phase.
     Plugin {
@@ -202,6 +206,8 @@ pub enum PaintOp {
         plugin_epoch: u64,
         /// `true` when the node's resolved layout direction is RTL.
         is_rtl: bool,
+        /// `true` when the node's resolved color scheme is dark.
+        is_dark_color_scheme: bool,
     },
 }
 

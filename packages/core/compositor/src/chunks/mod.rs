@@ -22,6 +22,7 @@ const CHUNK_POS_DISP_MASK: u16 = 0x7F;
 pub(crate) const CHUNK_HAS_TEXT_SPLIT: u16 = 1 << 9;
 pub(crate) const CHUNK_HAS_OUTLINE: u16 = 1 << 10;
 pub(crate) const CHUNK_IS_RTL: u16 = 1 << 11;
+pub(crate) const CHUNK_IS_DARK_COLOR_SCHEME: u16 = 1 << 12;
 
 /// Per-node retained chunk header (strictly `Copy` POD, <= 64 B single cache line, zero heap fields).
 ///
@@ -144,6 +145,22 @@ impl NodeChunkMeta {
             self.flags |= CHUNK_IS_RTL;
         } else {
             self.flags &= !CHUNK_IS_RTL;
+        }
+    }
+
+    /// Returns `true` if the node's resolved color scheme is dark (`ColorSchemeHint::Dark` or dark media).
+    #[inline]
+    pub const fn is_dark_color_scheme(&self) -> bool {
+        (self.flags & CHUNK_IS_DARK_COLOR_SCHEME) != 0
+    }
+
+    /// Sets or clears the resolved dark color-scheme flag.
+    #[inline]
+    pub fn set_is_dark_color_scheme(&mut self, v: bool) {
+        if v {
+            self.flags |= CHUNK_IS_DARK_COLOR_SCHEME;
+        } else {
+            self.flags &= !CHUNK_IS_DARK_COLOR_SCHEME;
         }
     }
 

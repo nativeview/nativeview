@@ -150,9 +150,11 @@ impl SkiaTableSystem for ButtonSkiaSystem {
         let mut paint = Paint::default();
         paint.set_anti_alias(true);
 
+        let is_dark = target.is_dark_color_scheme();
         if !has_explicit_bg {
             let default_fill = match (variant, tint) {
                 (ButtonVariant::Primary, Some(t)) => t,
+                (ButtonVariant::Secondary, _) if is_dark => Rgba::rgb(0x27, 0x31, 0x42),
                 _ => button_variant_fill(variant),
             };
             let fill_eff = scale_alpha(default_fill, disabled_alpha);
@@ -166,6 +168,8 @@ impl SkiaTableSystem for ButtonSkiaSystem {
         if !has_explicit_border {
             let default_border = match (variant, tint) {
                 (ButtonVariant::Outline | ButtonVariant::Secondary, Some(t)) => t,
+                (ButtonVariant::Secondary, _) if is_dark => Rgba::rgb(0x3A, 0x44, 0x58),
+                (ButtonVariant::Outline, _) if is_dark => Rgba::rgb(0x47, 0x55, 0x69),
                 _ => button_variant_border(variant),
             };
             let border_eff = scale_alpha(default_border, disabled_alpha);
@@ -184,6 +188,9 @@ impl SkiaTableSystem for ButtonSkiaSystem {
 
         let default_fg = match (variant, tint) {
             (ButtonVariant::Ghost | ButtonVariant::Outline, Some(t)) => t,
+            (ButtonVariant::Secondary | ButtonVariant::Outline | ButtonVariant::Ghost, _) if is_dark => {
+                Rgba::rgb(0xF1, 0xF5, 0xF9)
+            }
             _ => button_variant_fg(variant),
         };
         let fg = typo

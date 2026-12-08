@@ -172,7 +172,7 @@ impl CompositorScene {
             let tf = self.props.transforms[cidx.index()];
             let clip = self.props.clips[cidx.index()];
             let eff = self.props.effects[cidx.index()];
-            let (parent_hidden, _, _) = self.resolve_parent_inheritance(env, id, meta.parent_chunk);
+            let (parent_hidden, _, _, _) = self.resolve_parent_inheritance(env, id, meta.parent_chunk);
             let role =
                 StackingNodeRole::resolve(env.store, &style_src, id, is_top_layer, parent_hidden);
             if role.absent

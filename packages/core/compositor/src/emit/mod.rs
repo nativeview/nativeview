@@ -28,10 +28,16 @@ use crate::property_tree::{
 };
 use crate::sync::CompositorStackingStyleSource;
 
-/// Deterministic `xxh64` digest of inherited text style + visibility + layout direction propagated
-/// to children, used to stop-prune subtree repaints whenever a descendant overrides all changed fields.
+/// Deterministic `xxh64` digest of inherited text style + visibility + layout direction + color
+/// scheme propagated to children, used to stop-prune subtree repaints whenever a descendant
+/// overrides all changed fields.
 #[inline]
-pub fn compute_inherit_hash(text: ResolvedChunkText, effective_hidden: bool, is_rtl: bool) -> u64 {
+pub fn compute_inherit_hash(
+    text: ResolvedChunkText,
+    effective_hidden: bool,
+    is_rtl: bool,
+    is_dark_color_scheme: bool,
+) -> u64 {
     let mut bytes = [0u8; 20];
     bytes[0..2].copy_from_slice(&text.font_weight.to_le_bytes());
     bytes[2] = normalize_text_align(text.text_align) as u8;
@@ -40,6 +46,7 @@ pub fn compute_inherit_hash(text: ResolvedChunkText, effective_hidden: bool, is_
     let font_size_bits = canonical_f32(text.font_size).to_bits();
     bytes[8..12].copy_from_slice(&font_size_bits.to_le_bytes());
     bytes[12] = u8::from(is_rtl);
+    bytes[13] = u8::from(is_dark_color_scheme);
     bytes[16..20].copy_from_slice(&text.font_variations.raw().to_le_bytes());
     xxh64(&bytes, 0)
 }
@@ -57,6 +64,47 @@ pub(crate) fn resolve_node_is_rtl<L: StoreLayoutEngine>(
         nativeview_tables::tables::Direction::Rtl => true,
         nativeview_tables::tables::Direction::Inherit => inherited_rtl,
     }
+}
+
+/// Resolves a node's effective dark color-scheme state from `VisualSnapshot::color_scheme` and
+/// its inherited parent state (`Auto` inherits, `Light`/`Dark` override for the subtree).
+#[inline]
+pub(crate) fn resolve_node_is_dark_color_scheme(
+    style: &VisualSnapshot,
+    inherited_dark: bool,
+) -> bool {
+    match style.color_scheme {
+        nativeview_tables::tables::ColorSchemeHint::Light => false,
+        nativeview_tables::tables::ColorSchemeHint::Dark => true,
+        nativeview_tables::tables::ColorSchemeHint::Auto => inherited_dark,
+    }
+}
+
+/// Walks ancestors from `start` up to root to resolve effective dark color scheme, falling back
+/// to `layout_scene.media_env().color_scheme == ColorScheme::Dark`.
+pub fn resolve_effective_is_dark_color_scheme<L: StoreLayoutEngine, H: CompositorFrameHooks>(
+    store: &NodeStore,
+    layout_scene: &LaidOutScene<L>,
+    frame_hooks: &H,
+    start: Option<NodeId>,
+) -> bool {
+    let mut cur = start;
+    let mut hops = 0usize;
+    while let Some(nid) = cur {
+        if hops >= 256 {
+            break;
+        }
+        hops += 1;
+        let mut style = layout_scene.effective_visual(store, nid);
+        frame_hooks.apply_visual(nid, &mut style);
+        match style.color_scheme {
+            nativeview_tables::tables::ColorSchemeHint::Light => return false,
+            nativeview_tables::tables::ColorSchemeHint::Dark => return true,
+            nativeview_tables::tables::ColorSchemeHint::Auto => {}
+        }
+        cur = store.parent(nid).filter(|&p| p != nid);
+    }
+    layout_scene.media_env().dark_mode
 }
 
 /// Shared read-only inputs threaded into chunk emission and sync passes.
@@ -312,6 +360,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
 
         let active_plugins = self.plugins.active_mask(self.store, id);
         let plugin_rtl = active_plugins != 0 && self.layout_scene.style_cascade().is_rtl(self.store, id);
+        let plugin_dark = meta.is_dark_color_scheme();
         if (active_plugins & self.plugins.before_background_mask()) != 0 {
             arenas.ops.push(LocalPaintOp::Plugin {
                 node_id: id,
@@ -321,6 +370,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
                 plugin_epoch,
                 phase: PluginPaintPhase::BeforeBackground,
                 is_rtl: plugin_rtl,
+                is_dark_color_scheme: plugin_dark,
             });
         }
 
@@ -355,6 +405,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
                 plugin_epoch,
                 phase: PluginPaintPhase::BeforeBorders,
                 is_rtl: plugin_rtl,
+                is_dark_color_scheme: plugin_dark,
             });
         }
 
@@ -467,6 +518,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
                 plugin_epoch,
                 phase: PluginPaintPhase::Foreground,
                 is_rtl: plugin_rtl,
+                is_dark_color_scheme: plugin_dark,
             });
         }
 

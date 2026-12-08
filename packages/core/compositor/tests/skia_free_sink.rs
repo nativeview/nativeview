@@ -301,7 +301,7 @@ fn ancestor_layout_direction_flip_invalidates_cached_descendant_plugin_is_rtl() 
 
     #[derive(Default)]
     struct PluginRtlSink {
-        seen: Vec<(NodeId, PluginPaintPhase, bool)>,
+        seen: Vec<(NodeId, PluginPaintPhase, bool, bool)>,
     }
     impl ReplaySink for PluginRtlSink {
         fn push_opacity(&mut self, _: f32) {}
@@ -319,8 +319,8 @@ fn ancestor_layout_direction_flip_invalidates_cached_descendant_plugin_is_rtl() 
             _: f32,
             _: f32,
         ) {
-            if let LocalPaintOp::Plugin { node_id, phase, is_rtl, .. } = op {
-                self.seen.push((node_id, phase, is_rtl));
+            if let LocalPaintOp::Plugin { node_id, phase, is_rtl, is_dark_color_scheme, .. } = op {
+                self.seen.push((node_id, phase, is_rtl, is_dark_color_scheme));
             }
         }
         fn paint_scrollbar_thumb(&mut self, _: LayoutRect, _: f32, _: ColorRgba) {}
@@ -390,7 +390,7 @@ fn ancestor_layout_direction_flip_invalidates_cached_descendant_plugin_is_rtl() 
 
     assert_eq!(
         sync_and_read(&store, &changes, &mut layout_scene, &mut comp),
-        vec![(icon, PluginPaintPhase::BeforeBorders, false)]
+        vec![(icon, PluginPaintPhase::BeforeBorders, false, false)]
     );
 
     // Flip ONLY ancestor `Layout::direction` to RTL (descendant `icon` is untouched & same size).
@@ -401,19 +401,32 @@ fn ancestor_layout_direction_flip_invalidates_cached_descendant_plugin_is_rtl() 
     }
     assert_eq!(
         sync_and_read(&store, &changes, &mut layout_scene, &mut comp),
-        vec![(icon, PluginPaintPhase::BeforeBorders, true)],
+        vec![(icon, PluginPaintPhase::BeforeBorders, true, false)],
         "flipping ancestor direction to RTL must re-emit cached descendant plugin op with is_rtl = true"
     );
 
-    // Flip back to LTR.
+    // Flip ancestor `Visual::color_scheme` to Dark (descendant `icon` is untouched).
     {
         let mut tx = store.tx();
-        tx.edit::<Layout>(anc).direction(Direction::Ltr);
+        tx.edit::<Visual>(anc).color_scheme(nativeview_tables::tables::ColorSchemeHint::Dark);
         tx.commit_into(&mut changes);
     }
     assert_eq!(
         sync_and_read(&store, &changes, &mut layout_scene, &mut comp),
-        vec![(icon, PluginPaintPhase::BeforeBorders, false)],
-        "flipping ancestor direction back to LTR must re-emit cached descendant plugin op with is_rtl = false"
+        vec![(icon, PluginPaintPhase::BeforeBorders, true, true)],
+        "flipping ancestor color_scheme to Dark must re-emit cached descendant plugin op with is_dark_color_scheme = true"
+    );
+
+    // Flip back to LTR + Light.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(anc).direction(Direction::Ltr);
+        tx.edit::<Visual>(anc).color_scheme(nativeview_tables::tables::ColorSchemeHint::Light);
+        tx.commit_into(&mut changes);
+    }
+    assert_eq!(
+        sync_and_read(&store, &changes, &mut layout_scene, &mut comp),
+        vec![(icon, PluginPaintPhase::BeforeBorders, false, false)],
+        "flipping ancestor direction/color_scheme back to LTR/Light must re-emit cached descendant plugin op"
     );
 }

@@ -147,10 +147,10 @@ internal struct NvSwiftUIDatePickerView: View {
         let base = nativePicker
             .environment(\.calendar, NvDatePickerModel.utcGregorianCalendar)
             .environment(\.timeZone, NvDatePickerModel.utcTimeZone)
-            .environment(\.layoutDirection, descriptor.isRtl ? .rightToLeft : .leftToRight)
             .tint(resolvedTint)
             .disabled(descriptor.isDisabled)
-            .frame(width: frame.width, height: frame.height, alignment: descriptor.isRtl ? .trailing : .leading)
+            .frame(width: frame.width, height: frame.height, alignment: .leading)
+            .environment(\.layoutDirection, descriptor.isRtl ? .rightToLeft : .leftToRight)
             .nvOverlayChrome(
                 backgroundColor: descriptor.resolvedBackground,
                 borderColor: descriptor.borderColor,

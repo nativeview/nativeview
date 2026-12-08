@@ -21,7 +21,7 @@ use nativeview_layout::{
 use nativeview_store::{Length, ResourceId, TableSlot};
 use nativeview_tables::tables::{Layout, Typography, Visual, WhiteSpace, has_visual_children};
 
-use super::{host_bytes, required, with_runtime, write_opt, SendPtr};
+use super::{host_bytes, required, runtime_catch_unwind, with_runtime, write_opt, SendPtr};
 use crate::builder::RuntimeError;
 
 /// [`TextMeasurer`] calling a host `NvRuntimeMeasureParagraphFn` (+ optional
@@ -194,17 +194,14 @@ unsafe extern "C" fn measure_leaf_text_trampoline(
     out_width: *mut f32,
     out_height: *mut f32,
 ) {
-    if text_ctx.is_null() || out_width.is_null() || out_height.is_null() {
-        return;
-    }
-    // SAFETY: `text_ctx` borrows the stack-lived `LeafMeasureContext` for this synchronous call.
-    let ctx = unsafe { &*(text_ctx.cast::<LeafMeasureContext<'_>>()) };
-    let text_str = if text.ptr.is_null() || text.len == 0 {
-        ""
-    } else {
-        // SAFETY: Caller supplies a valid readable UTF-8 slice for `text.len` bytes.
-        let bytes = unsafe { core::slice::from_raw_parts(text.ptr, text.len) };
-        match core::str::from_utf8(bytes) {
+    runtime_catch_unwind("nv_runtime::measure_leaf_text", (), || {
+        if text_ctx.is_null() || out_width.is_null() || out_height.is_null() {
+            return;
+        }
+        // SAFETY: `text_ctx` borrows the stack-lived `LeafMeasureContext` for this synchronous call.
+        let ctx = unsafe { &*(text_ctx.cast::<LeafMeasureContext<'_>>()) };
+        // SAFETY: Caller supplies a readable UTF-8 slice (`as_str` validates null, `len > isize::MAX`, and UTF-8).
+        let text_str = match unsafe { text.as_str() } {
             Ok(s) => s,
             Err(_) => {
                 // SAFETY: Checked non-null above.
@@ -214,22 +211,22 @@ unsafe extern "C" fn measure_leaf_text_trampoline(
                 }
                 return;
             }
+        };
+        let mut style = ctx.resolved_text.in_store(ctx.store);
+        if font_size.is_finite() && font_size > 0.0 {
+            style.font_size = font_size;
         }
-    };
-    let mut style = ctx.resolved_text.in_store(ctx.store);
-    if font_size.is_finite() && font_size > 0.0 {
-        style.font_size = font_size;
-    }
-    if font_weight > 0 {
-        style.font_weight = font_weight.clamp(100, 900);
-    }
-    let max_w = (max_width.is_finite() && max_width >= 0.0).then_some(max_width);
-    let (w, h) = ctx.text_measurer.measure(text_str, &style, max_w);
-    // SAFETY: Checked non-null above.
-    unsafe {
-        *out_width = finite_non_neg_f32(w);
-        *out_height = finite_non_neg_f32(h);
-    }
+        if font_weight > 0 {
+            style.font_weight = font_weight.clamp(100, 900);
+        }
+        let max_w = (max_width.is_finite() && max_width >= 0.0).then_some(max_width);
+        let (w, h) = ctx.text_measurer.measure(text_str, &style, max_w);
+        // SAFETY: Checked non-null above.
+        unsafe {
+            *out_width = finite_non_neg_f32(w);
+            *out_height = finite_non_neg_f32(h);
+        }
+    });
 }
 
 /// [`LeafMeasureHook`] calling a host `NvRuntimeMeasureLeafFn` on the owner thread during layout.

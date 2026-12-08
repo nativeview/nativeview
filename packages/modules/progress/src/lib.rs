@@ -63,6 +63,7 @@
 
 #[cfg(feature = "layout")]
 pub mod layout_hooks;
+pub mod policy;
 mod tick_hook;
 
 #[cfg(feature = "layout")]
@@ -70,9 +71,9 @@ pub use layout_hooks::ProgressMeasureHook;
 pub use tick_hook::ProgressTickHook;
 
 /// Default intrinsic width of a standalone linear progress bar in logical points.
-pub const PROGRESS_DEFAULT_WIDTH: f32 = 120.0;
+pub const PROGRESS_DEFAULT_WIDTH: f32 = policy::progress_default_width();
 /// Default intrinsic height of a standalone linear progress bar in logical points.
-pub const PROGRESS_DEFAULT_HEIGHT: f32 = 8.0;
+pub const PROGRESS_DEFAULT_HEIGHT: f32 = policy::progress_default_height();
 
 use nativeview_store::{NvTable, Rgba};
 

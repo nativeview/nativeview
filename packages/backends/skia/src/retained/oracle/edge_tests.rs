@@ -495,12 +495,14 @@ fn z_index_on_nodes_with_children_and_inplace_composite_reorder() {
         },
         false,
         false,
+        false,
     );
     let h_neg = crate::retained::emit::compute_inherit_hash(
         crate::retained::chunks::ResolvedChunkText {
             font_size: -0.0,
             ..Default::default()
         },
+        false,
         false,
         false,
     );
@@ -512,6 +514,17 @@ fn z_index_on_nodes_with_children_and_inplace_composite_reorder() {
         },
         false,
         true,
+        false,
     );
     assert_ne!(h_pos, h_rtl, "compute_inherit_hash must distinguish LTR vs RTL");
+    let h_dark = crate::retained::emit::compute_inherit_hash(
+        crate::retained::chunks::ResolvedChunkText {
+            font_size: 0.0,
+            ..Default::default()
+        },
+        false,
+        false,
+        true,
+    );
+    assert_ne!(h_pos, h_dark, "compute_inherit_hash must distinguish light vs dark color scheme");
 }

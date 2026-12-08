@@ -400,6 +400,7 @@ fn gpu_to_cpu_context_switch_evicts_direct_plugin_gpu_caches_and_keeps_plugin_pi
                 inherited_text_color: Rgba::WHITE,
                 plugin_epoch: 1,
                 is_rtl: false,
+                is_dark_color_scheme: false,
             },
             PaintOp::Plugin {
                 node_id: plugin_node,
@@ -408,6 +409,7 @@ fn gpu_to_cpu_context_switch_evicts_direct_plugin_gpu_caches_and_keeps_plugin_pi
                 inherited_text_color: Rgba::WHITE,
                 plugin_epoch: 1,
                 is_rtl: false,
+                is_dark_color_scheme: false,
             },
         ],
     };

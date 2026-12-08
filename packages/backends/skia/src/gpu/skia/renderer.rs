@@ -434,6 +434,7 @@ impl SkiaCanvasRenderer {
                     inherited_text_color,
                     plugin_epoch,
                     is_rtl,
+                    is_dark_color_scheme,
                 }
                 | PaintOp::PluginBeforeBorders {
                     node_id,
@@ -442,6 +443,7 @@ impl SkiaCanvasRenderer {
                     inherited_text_color,
                     plugin_epoch,
                     is_rtl,
+                    is_dark_color_scheme,
                 }
                 | PaintOp::Plugin {
                     node_id,
@@ -450,6 +452,7 @@ impl SkiaCanvasRenderer {
                     inherited_text_color,
                     plugin_epoch,
                     is_rtl,
+                    is_dark_color_scheme,
                 } => {
                     if let Some(plugins) = plugins {
                         let phase = match op {
@@ -478,6 +481,7 @@ impl SkiaCanvasRenderer {
                             opacity,
                             *inherited_text_color,
                             *is_rtl,
+                            *is_dark_color_scheme,
                             font_size,
                             font_weight,
                             context_tag,

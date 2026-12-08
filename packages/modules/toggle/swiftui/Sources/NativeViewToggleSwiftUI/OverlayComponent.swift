@@ -1,5 +1,7 @@
 #if os(macOS)
 import AppKit
+#elseif os(iOS) || os(visionOS)
+import UIKit
 #endif
 import CNvAbi
 import CoreGraphics
@@ -129,11 +131,16 @@ internal struct NvSwiftUIToggleView: View {
         descriptor.model.tint.flatMap { NvSceneRenderer.color(NvColor($0)) }
     }
 
-    #if os(macOS)
+    #if os(macOS) || os(iOS) || os(visionOS)
     @MainActor
     private static let nativeSwitchSize: CGSize = {
+        #if os(macOS)
         let sz = NSSwitch(frame: .zero).fittingSize
         return CGSize(width: sz.width > 0 ? sz.width : 44, height: sz.height > 0 ? sz.height : 24)
+        #else
+        let sz = UISwitch(frame: .zero).sizeThatFits(.zero)
+        return CGSize(width: sz.width > 0 ? sz.width : 51, height: sz.height > 0 ? sz.height : 31)
+        #endif
     }()
 
     @MainActor
@@ -172,7 +179,7 @@ internal struct NvSwiftUIToggleView: View {
         .tint(resolvedTint)
         .disabled(descriptor.isDisabled)
         .applySwitchFitScale({
-            #if os(macOS)
+            #if os(macOS) || os(iOS) || os(visionOS)
             switchScale(for: frame.size)
             #else
             1.0

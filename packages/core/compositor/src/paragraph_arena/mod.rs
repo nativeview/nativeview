@@ -19,7 +19,10 @@ use nativeview_tables::tables::{
 };
 
 use crate::chunks::{LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
-use crate::emit::{SceneSyncEnv, compute_inherit_hash, resolve_node_is_rtl};
+use crate::emit::{
+    SceneSyncEnv, compute_inherit_hash, resolve_effective_is_dark_color_scheme,
+    resolve_node_is_dark_color_scheme, resolve_node_is_rtl,
+};
 use crate::hooks::{
     normalize_text_align, resolve_node_text_style, CompositorFrameHooks, CompositorPlugins,
 };
@@ -270,16 +273,22 @@ impl CompositorScene {
                 return false;
             }
             let meta = self.chunks[cidx.index()];
-            let (parent_hidden, parent_rtl, parent_text) = if meta.parent_chunk.is_some() {
+            let (parent_hidden, parent_rtl, parent_dark, parent_text) = if meta.parent_chunk.is_some() {
                 let pmeta = self.chunks[meta.parent_chunk.index()];
                 let peff = self.props.effects[meta.parent_chunk.index()];
-                (peff.effective_hidden, pmeta.is_rtl(), Some(pmeta.resolved_text))
+                (peff.effective_hidden, pmeta.is_rtl(), pmeta.is_dark_color_scheme(), Some(pmeta.resolved_text))
             } else {
                 (
                     false,
                     env.store
                         .parent(id)
                         .is_some_and(|p| env.layout_scene.style_cascade().is_rtl(env.store, p)),
+                    resolve_effective_is_dark_color_scheme(
+                        env.store,
+                        env.layout_scene,
+                        env.frame_hooks,
+                        env.store.parent(id),
+                    ),
                     None,
                 )
             };
@@ -306,7 +315,8 @@ impl CompositorScene {
                 parent_text,
             );
             let is_rtl = resolve_node_is_rtl(env.store, env.layout_scene, id, parent_rtl);
-            if compute_inherit_hash(resolved_text, role.effective_hidden, is_rtl) != meta.child_inherit_hash {
+            let is_dark = resolve_node_is_dark_color_scheme(&style, parent_dark);
+            if compute_inherit_hash(resolved_text, role.effective_hidden, is_rtl, is_dark) != meta.child_inherit_hash {
                 return false;
             }
             let radius = style.border_radius.max(0.0);

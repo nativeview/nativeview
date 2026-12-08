@@ -559,17 +559,29 @@ static uint32_t nv_apple_leaf_measure_trampoline(void *ctx, const NvLeafMeasureI
   return static_cast<const nv::apple::ComponentPlugin *>(ctx)->measure_leaf(*input, *out_w, *out_h) ? 1u : 0u;
 }
 
-- (void)_registerPluginLeafMeasurer:(std::shared_ptr<nv::apple::ComponentPlugin>)plugin {
-  if (plugin == nullptr || !plugin->has_leaf_measurer()) return;
+- (BOOL)_registerPluginLeafMeasurer:(std::shared_ptr<nv::apple::ComponentPlugin>)plugin {
+  if (plugin == nullptr) return NO;
   const uint64_t key = plugin->table_key();
   auto it = std::find_if(_leafMeasurerPlugins.begin(), _leafMeasurerPlugins.end(),
                          [key](const auto &p) { return p->table_key() == key; });
-  if (it != _leafMeasurerPlugins.end()) *it = plugin; else _leafMeasurerPlugins.push_back(plugin);
-  (void)_session.set_leaf_measurer(key, &nv_apple_leaf_measure_trampoline, plugin.get());
+  if (!plugin->has_leaf_measurer()) {
+    if (it == _leafMeasurerPlugins.end()) return NO;
+    if (_session.clear_leaf_measurer(key) != NV_RUNTIME_OK) return NO;
+    _leafMeasurerPlugins.erase(it);
+    return YES;
+  }
+  if (_session.set_leaf_measurer(key, &nv_apple_leaf_measure_trampoline, plugin.get()) != NV_RUNTIME_OK) return NO;
+  if (it != _leafMeasurerPlugins.end()) *it = std::move(plugin); else _leafMeasurerPlugins.push_back(std::move(plugin));
+  return YES;
 }
 
 - (void)_clearPluginLeafMeasurers {
-  for (const auto &p : _leafMeasurerPlugins) (void)_session.clear_leaf_measurer(p->table_key());
+  for (auto &p : _leafMeasurerPlugins) {
+    if (_session.clear_leaf_measurer(p->table_key()) != NV_RUNTIME_OK) {
+      // Failed to clear (e.g. non-owner thread): leak rather than UAF, matching `_wakeCtx`.
+      (void)new std::shared_ptr<nv::apple::ComponentPlugin>(std::move(p));
+    }
+  }
   _leafMeasurerPlugins.clear();
 }
 

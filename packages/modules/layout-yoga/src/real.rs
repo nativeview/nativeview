@@ -178,13 +178,11 @@ impl YogaLayoutEngine {
         self.sync_epoch
     }
 
-    /// Re-attaches and dirties Yoga measure hooks on existing childless leaf nodes after
-    /// [`StoreLayoutEngine::register_measure_hook`] mutates `self.measure_hooks`.
+    /// Re-attaches, dirties, or detaches Yoga measure hooks on existing childless leaf nodes after
+    /// [`StoreLayoutEngine::register_measure_hook`] or [`StoreLayoutEngine::unregister_measure_hook`]
+    /// mutates `self.measure_hooks`.
     pub(crate) fn reconcile_leaf_measure_hooks(&mut self, store: &NodeStore) {
         let mask = self.measure_hooks.registered_mask();
-        if mask == 0 {
-            return;
-        }
         for (&id, entry) in &mut self.nodes {
             if entry.is_paragraph || !store.is_live(id) || store.is_inline(id) {
                 continue;
@@ -199,12 +197,14 @@ impl YogaLayoutEngine {
             ) {
                 continue;
             }
-            if (store.node_tables(id).raw() & mask) != 0 {
+            if mask != 0 && (store.node_tables(id).raw() & mask) != 0 {
                 if !entry.measure_attached {
                     entry.attach_measure_hook(id);
                 }
                 // SAFETY: `entry.yg_node` is a live owned Yoga node.
                 unsafe { nv_yg_node_mark_dirty(entry.yg_node) };
+            } else if entry.measure_attached || entry.measure_hook.is_some() {
+                entry.detach_and_free_measure_state();
             }
         }
     }
@@ -480,6 +480,15 @@ impl StoreLayoutEngine for YogaLayoutEngine {
         self.hooks_dirty = true;
         self.layout_dirty = true;
         replaced
+    }
+
+    fn unregister_measure_hook(&mut self, slot: TableSlot) -> bool {
+        let removed = self.measure_hooks.unregister(slot).is_some();
+        if removed {
+            self.hooks_dirty = true;
+            self.layout_dirty = true;
+        }
+        removed
     }
 
     fn reset(&mut self) {

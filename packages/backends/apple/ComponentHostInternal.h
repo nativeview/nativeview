@@ -115,7 +115,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)_clearVirtualFocus;
 - (BOOL)_focusVirtualNodeId:(uint32_t)targetId;
 - (void)_pruneStaleVirtualFocus;
-- (void)_registerPluginLeafMeasurer:(std::shared_ptr<nv::apple::ComponentPlugin>)plugin;
+- (BOOL)_registerPluginLeafMeasurer:(std::shared_ptr<nv::apple::ComponentPlugin>)plugin;
 - (void)_clearPluginLeafMeasurers;
 @end
 
