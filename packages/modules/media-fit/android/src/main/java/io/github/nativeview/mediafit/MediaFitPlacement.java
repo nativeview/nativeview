@@ -16,6 +16,34 @@ public final class MediaFitPlacement {
         CUBIC,
     }
 
+    public static final class SamplingFlags {
+        public final boolean isExact;
+        public final boolean isMinifying;
+
+        public SamplingFlags(boolean isExact, boolean isMinifying) {
+            this.isExact = isExact;
+            this.isMinifying = isMinifying;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof SamplingFlags)) return false;
+            final SamplingFlags that = (SamplingFlags) o;
+            return isExact == that.isExact && isMinifying == that.isMinifying;
+        }
+
+        @Override
+        public int hashCode() {
+            return 31 * Boolean.hashCode(isExact) + Boolean.hashCode(isMinifying);
+        }
+
+        @Override
+        public String toString() {
+            return "SamplingFlags{isExact=" + isExact + ", isMinifying=" + isMinifying + '}';
+        }
+    }
+
     public static final class Dimensions {
         public final int width;
         public final int height;
@@ -158,6 +186,31 @@ public final class MediaFitPlacement {
 
     private static float clamp(float v, float lo, float hi) {
         return Math.min(Math.max(v, lo), hi);
+    }
+
+    /**
+     * Computes {@code (isExact, isMinifying)} flags for an axis-aligned positive-scale draw,
+     * matching {@code nativeview_media_fit::compute_matrix_sampling_flags} tolerances
+     * ({@code |dstPhys - src| < 0.01} for {@code isExact}, {@code dstPhys + 0.5 < src} for
+     * {@code isMinifying}). The two flags are mutually exclusive.
+     */
+    public static SamplingFlags computeMatrixSamplingFlags(
+            float srcW, float srcH, float dstPhysW, float dstPhysH) {
+        if (!Float.isFinite(srcW)
+                || !Float.isFinite(srcH)
+                || !Float.isFinite(dstPhysW)
+                || !Float.isFinite(dstPhysH)
+                || srcW <= 0f
+                || srcH <= 0f
+                || dstPhysW <= 1e-4f
+                || dstPhysH <= 1e-4f) {
+            return new SamplingFlags(false, false);
+        }
+        final boolean isExact =
+                Math.abs(dstPhysW - srcW) < 0.01f && Math.abs(dstPhysH - srcH) < 0.01f;
+        final boolean isMinifying =
+                dstPhysW + 0.5f < srcW || dstPhysH + 0.5f < srcH;
+        return new SamplingFlags(isExact, isMinifying);
     }
 
     public static ResolvedSampling resolveSamplingMode(int sampling, boolean isExact, boolean isMinifying) {

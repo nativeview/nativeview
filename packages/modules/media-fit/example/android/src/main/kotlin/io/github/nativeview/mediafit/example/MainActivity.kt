@@ -42,14 +42,38 @@ class MainActivity : Activity() {
     val containerButtons = LinkedHashMap<ContainerPreset, Button>()
     val maxEdgeButtons = LinkedHashMap<MaxEdgePreset, Button>()
 
+    private val chipBackgrounds = HashMap<Button, GradientDrawable>()
+
     private fun safeDensity(): Float =
         resources.displayMetrics.density.takeIf { it.isFinite() && it > 0f } ?: 1f
 
     private fun dp(value: Float): Int =
         (value * safeDensity()).roundToInt().coerceAtLeast(1)
 
+    private fun <E : Enum<E>> restoreEnum(
+        bundle: Bundle,
+        key: String,
+        entries: List<E>,
+        fallback: E,
+    ): E {
+        val name = bundle.getString(key) ?: return fallback
+        return entries.firstOrNull { it.name == name } ?: fallback
+    }
+
+    private fun restoreState(savedInstanceState: Bundle?): ShowcaseState {
+        if (savedInstanceState == null) return ShowcaseState()
+        return ShowcaseState(
+            fit = restoreEnum(savedInstanceState, KEY_FIT, FitPreset.entries, FitPreset.Cover),
+            sampling = restoreEnum(savedInstanceState, KEY_SAMPLING, SamplingPreset.entries, SamplingPreset.Auto),
+            source = restoreEnum(savedInstanceState, KEY_SOURCE, SourcePreset.entries, SourcePreset.Landscape16x9),
+            container = restoreEnum(savedInstanceState, KEY_CONTAINER, ContainerPreset.entries, ContainerPreset.Wide),
+            maxEdge = restoreEnum(savedInstanceState, KEY_MAX_EDGE, MaxEdgePreset.entries, MaxEdgePreset.Full),
+        )
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        state = restoreState(savedInstanceState)
 
         val scroll = ScrollView(this).apply {
             setBackgroundColor(Color.rgb(11, 17, 32))
@@ -109,6 +133,8 @@ class MainActivity : Activity() {
             root.addView(row)
         }
 
+        val chipCornerRadius = dp(6f).toFloat()
+
         fun makeChipButton(label: String, onClick: () -> Unit): Button = Button(this).apply {
             text = label
             isAllCaps = false
@@ -118,6 +144,11 @@ class MainActivity : Activity() {
             minimumWidth = 0
             minHeight = dp(32f)
             minimumHeight = dp(32f)
+            val chipBg = GradientDrawable().apply {
+                cornerRadius = chipCornerRadius
+            }
+            background = chipBg
+            chipBackgrounds[this] = chipBg
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -188,8 +219,8 @@ class MainActivity : Activity() {
         stageWell.addView(
             stageView,
             FrameLayout.LayoutParams(
-                dp(state.container.width.toFloat()),
-                dp(state.container.height.toFloat()),
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.CENTER,
             ),
         )
@@ -217,6 +248,15 @@ class MainActivity : Activity() {
         applyState()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(KEY_FIT, state.fit.name)
+        outState.putString(KEY_SAMPLING, state.sampling.name)
+        outState.putString(KEY_SOURCE, state.source.name)
+        outState.putString(KEY_CONTAINER, state.container.name)
+        outState.putString(KEY_MAX_EDGE, state.maxEdge.name)
+    }
+
     fun updateState(next: ShowcaseState) {
         state = next
         applyState()
@@ -226,16 +266,6 @@ class MainActivity : Activity() {
         val eval = state.evaluate()
         evaluation = eval
 
-        val lp = stageView.layoutParams as? FrameLayout.LayoutParams
-        if (lp != null) {
-            val wPx = dp(state.container.width.toFloat())
-            val hPx = dp(state.container.height.toFloat())
-            if (lp.width != wPx || lp.height != hPx) {
-                lp.width = wPx
-                lp.height = hPx
-                stageView.layoutParams = lp
-            }
-        }
         stageView.applyEvaluation(eval)
         summaryText.text = eval.summaryLine()
         telemetryText.text = eval.telemetryText()
@@ -243,16 +273,15 @@ class MainActivity : Activity() {
     }
 
     private fun refreshChipStyles() {
+        val stroke = dp(1f)
         fun <T> styleGroup(buttons: Map<T, Button>, selected: T) {
-            val radius = dp(6f).toFloat()
-            val stroke = dp(1f)
             for ((key, btn) in buttons) {
                 val active = key == selected
                 btn.setTextColor(if (active) Color.rgb(15, 23, 42) else Color.rgb(226, 232, 240))
-                btn.background = GradientDrawable().apply {
-                    setColor(if (active) Color.rgb(56, 189, 248) else Color.rgb(30, 41, 59))
-                    setStroke(stroke, if (active) Color.rgb(125, 211, 252) else Color.rgb(71, 85, 105))
-                    cornerRadius = radius
+                val bg = chipBackgrounds[btn]
+                if (bg != null) {
+                    bg.setColor(if (active) Color.rgb(56, 189, 248) else Color.rgb(30, 41, 59))
+                    bg.setStroke(stroke, if (active) Color.rgb(125, 211, 252) else Color.rgb(71, 85, 105))
                 }
             }
         }
@@ -268,5 +297,13 @@ class MainActivity : Activity() {
             stageView.dispose()
         }
         super.onDestroy()
+    }
+
+    private companion object {
+        const val KEY_FIT = "media_fit.fit"
+        const val KEY_SAMPLING = "media_fit.sampling"
+        const val KEY_SOURCE = "media_fit.source"
+        const val KEY_CONTAINER = "media_fit.container"
+        const val KEY_MAX_EDGE = "media_fit.max_edge"
     }
 }

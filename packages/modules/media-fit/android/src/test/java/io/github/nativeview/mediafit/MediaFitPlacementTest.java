@@ -1,6 +1,7 @@
 package io.github.nativeview.mediafit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -204,7 +205,74 @@ final class MediaFitPlacementTest {
     }
 
     @Test
+    void computeMatrixSamplingFlagsMatchesRustTolerancesAndMutualExclusivity() {
+        // Exact 1:1 draw and within < 0.01px tolerance.
+        assertEquals(
+                new MediaFitPlacement.SamplingFlags(true, false),
+                MediaFitPlacement.computeMatrixSamplingFlags(96f, 96f, 96f, 96f));
+        assertEquals(
+                new MediaFitPlacement.SamplingFlags(true, false),
+                MediaFitPlacement.computeMatrixSamplingFlags(100f, 100f, 99.995f, 100.005f));
+
+        // Sub-pixel shrink (0.01 <= delta <= 0.5): neither exact nor minifying; mutually exclusive.
+        assertEquals(
+                new MediaFitPlacement.SamplingFlags(false, false),
+                MediaFitPlacement.computeMatrixSamplingFlags(100f, 100f, 99.98f, 100f));
+        assertEquals(
+                new MediaFitPlacement.SamplingFlags(false, false),
+                MediaFitPlacement.computeMatrixSamplingFlags(100f, 100f, 99.8f, 99.8f));
+        assertEquals(
+                new MediaFitPlacement.SamplingFlags(false, false),
+                MediaFitPlacement.computeMatrixSamplingFlags(100f, 100f, 99.5f, 100f));
+
+        // Sweep across the sub-pixel shrink boundary to prove isExact and isMinifying never overlap.
+        for (int i = 0; i <= 120; i++) {
+            final float dst = 99.0f + i * 0.01f;
+            final MediaFitPlacement.SamplingFlags flags =
+                    MediaFitPlacement.computeMatrixSamplingFlags(100f, 100f, dst, dst);
+            assertFalse(flags.isExact && flags.isMinifying, "flags must be mutually exclusive at dst=" + dst);
+        }
+
+        // Minifying when dstPhys + 0.5 < src on either axis.
+        assertEquals(
+                new MediaFitPlacement.SamplingFlags(false, true),
+                MediaFitPlacement.computeMatrixSamplingFlags(100f, 100f, 99.4f, 100f));
+        assertEquals(
+                new MediaFitPlacement.SamplingFlags(false, true),
+                MediaFitPlacement.computeMatrixSamplingFlags(100f, 100f, 100f, 99.4f));
+        assertEquals(
+                new MediaFitPlacement.SamplingFlags(false, true),
+                MediaFitPlacement.computeMatrixSamplingFlags(640f, 360f, 340f, 192f));
+
+        // Magnifying: neither exact nor minifying.
+        assertEquals(
+                new MediaFitPlacement.SamplingFlags(false, false),
+                MediaFitPlacement.computeMatrixSamplingFlags(96f, 96f, 340f, 192f));
+
+        // Invalid / zero / negative / degenerate / non-finite dimensions return (false, false).
+        final MediaFitPlacement.SamplingFlags none = new MediaFitPlacement.SamplingFlags(false, false);
+        assertEquals(none, MediaFitPlacement.computeMatrixSamplingFlags(0f, 100f, 100f, 100f));
+        assertEquals(none, MediaFitPlacement.computeMatrixSamplingFlags(100f, -1f, 100f, 100f));
+        assertEquals(none, MediaFitPlacement.computeMatrixSamplingFlags(100f, 100f, 0f, 100f));
+        assertEquals(none, MediaFitPlacement.computeMatrixSamplingFlags(100f, 100f, 1e-5f, 100f));
+        assertEquals(none, MediaFitPlacement.computeMatrixSamplingFlags(100f, 100f, 100f, -10f));
+        assertEquals(none, MediaFitPlacement.computeMatrixSamplingFlags(Float.NaN, 100f, 100f, 100f));
+        assertEquals(none, MediaFitPlacement.computeMatrixSamplingFlags(100f, 100f, Float.POSITIVE_INFINITY, 100f));
+        assertEquals(none, MediaFitPlacement.computeMatrixSamplingFlags(100f, 100f, 100f, Float.NEGATIVE_INFINITY));
+    }
+
+    @Test
     void valueTypesImplementEqualsHashCodeAndToString() {
+        final MediaFitPlacement.SamplingFlags sf1 = new MediaFitPlacement.SamplingFlags(true, false);
+        final MediaFitPlacement.SamplingFlags sf2 = new MediaFitPlacement.SamplingFlags(true, false);
+        final MediaFitPlacement.SamplingFlags sf3 = new MediaFitPlacement.SamplingFlags(false, true);
+        assertEquals(sf1, sf1);
+        assertEquals(sf1, sf2);
+        assertEquals(sf1.hashCode(), sf2.hashCode());
+        assertNotEquals(sf1, sf3);
+        assertNotEquals(sf1, null);
+        assertNotEquals(sf1, "SamplingFlags");
+        assertTrue(sf1.toString().contains("isExact=true") && sf1.toString().contains("isMinifying=false"));
         final MediaFitPlacement.Dimensions d1 = new MediaFitPlacement.Dimensions(144, 256);
         final MediaFitPlacement.Dimensions d2 = new MediaFitPlacement.Dimensions(144, 256);
         final MediaFitPlacement.Dimensions d3 = new MediaFitPlacement.Dimensions(256, 144);

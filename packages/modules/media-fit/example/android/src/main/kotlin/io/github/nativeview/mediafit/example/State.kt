@@ -3,7 +3,6 @@ package io.github.nativeview.mediafit.example
 import io.github.nativeview.mediafit.MediaFitPlacement
 import io.github.nativeview.mediafit.generated.NvMediaFitValues
 import java.util.Locale
-import kotlin.math.abs
 
 enum class FitPreset(val label: String, val value: Int) {
     Cover("Cover", NvMediaFitValues.ImageFit.COVER),
@@ -71,20 +70,20 @@ data class ShowcaseState(
             source.height.toFloat(),
             fit.value,
         )
-        val isExact: Boolean
-        val isMinifying: Boolean
-        if (placement != null) {
-            isExact = abs(placement.srcW - placement.dstW) < 0.5f &&
-                abs(placement.srcH - placement.dstH) < 0.5f
-            isMinifying = placement.dstW < placement.srcW || placement.dstH < placement.srcH
+        val samplingFlags = if (placement != null) {
+            MediaFitPlacement.computeMatrixSamplingFlags(
+                placement.srcW,
+                placement.srcH,
+                placement.dstW,
+                placement.dstH,
+            )
         } else {
-            isExact = false
-            isMinifying = false
+            MediaFitPlacement.SamplingFlags(false, false)
         }
         val resolvedSampling = MediaFitPlacement.resolveSamplingMode(
             sampling.value,
-            isExact,
-            isMinifying,
+            samplingFlags.isExact,
+            samplingFlags.isMinifying,
         )
         return FitEvaluation(
             state = this,
@@ -93,8 +92,8 @@ data class ShowcaseState(
             placement = placement,
             unclipped = unclipped,
             resolvedSampling = resolvedSampling,
-            isExact = isExact,
-            isMinifying = isMinifying,
+            isExact = samplingFlags.isExact,
+            isMinifying = samplingFlags.isMinifying,
         )
     }
 }
@@ -109,8 +108,17 @@ data class FitEvaluation(
     val isExact: Boolean,
     val isMinifying: Boolean,
 ) {
+    /**
+     * Android [android.graphics.Canvas.drawBitmap] supports nearest (`isFilterBitmap = false`),
+     * bilinear (`isFilterBitmap = true`), and trilinear mipmapping (`isFilterBitmap = true` with
+     * `Bitmap.setHasMipMap(true)`). [MediaFitPlacement.ResolvedSampling.CUBIC] maps to bilinear
+     * filtering (`isFilterBitmap = true`, `hasMipMap = false`).
+     */
     val filterBitmap: Boolean
         get() = resolvedSampling != MediaFitPlacement.ResolvedSampling.NEAREST
+
+    val hasMipMap: Boolean
+        get() = resolvedSampling == MediaFitPlacement.ResolvedSampling.TRILINEAR
 
     fun summaryLine(): String =
         "fit=${state.fit.label}(${state.fit.value}) · sampling=${state.sampling.label}(${state.sampling.value}) -> ${resolvedSampling.name} · src=${state.source.label} · box=${state.container.label} · cap=${state.maxEdge.label}"
@@ -155,6 +163,10 @@ data class FitEvaluation(
             append("Sampling: ").append(state.sampling.label)
             append(" -> ").append(resolvedSampling.name)
             append(" | filterBitmap=").append(filterBitmap)
+            append(" | mipMap=").append(hasMipMap)
+            if (resolvedSampling == MediaFitPlacement.ResolvedSampling.CUBIC) {
+                append(" (Canvas.drawBitmap bilinear fallback)")
+            }
             append(" | exact=").append(isExact)
             append(" | minifying=").append(isMinifying)
         }

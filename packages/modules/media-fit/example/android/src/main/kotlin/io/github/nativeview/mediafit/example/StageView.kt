@@ -8,6 +8,7 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.view.View
+import io.github.nativeview.mediafit.MediaFitPlacement
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -59,23 +60,66 @@ class MediaFitStageView(context: Context) : View(context) {
 
     internal fun ownedBitmapForTest(): Bitmap? = patternBitmap
 
+    private fun safeDensity(): Float =
+        resources.displayMetrics.density.takeIf { it.isFinite() && it > 0f } ?: 1f
+
+    private fun dp(value: Float): Int =
+        (value * safeDensity()).roundToInt().coerceAtLeast(1)
+
     fun applyEvaluation(next: FitEvaluation) {
         if (isDisposed) return
+        val prevContainer = evaluation.state.container
+        val nextContainer = next.state.container
+        val containerChanged =
+            prevContainer.width != nextContainer.width || prevContainer.height != nextContainer.height
         evaluation = next
-        bitmapPaint.isFilterBitmap = next.filterBitmap
         ensureCalibrationBitmap(next.decodedWidth, next.decodedHeight)
-        requestLayout()
+        applySamplingToBitmap(next)
+        if (containerChanged) {
+            requestLayout()
+        }
         invalidate()
     }
 
     fun dispose() {
         isDisposed = true
+        releaseCalibrationBitmap()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (!isDisposed) {
+            ensureCalibrationBitmap(evaluation.decodedWidth, evaluation.decodedHeight)
+            applySamplingToBitmap(evaluation)
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        releaseCalibrationBitmap()
+        super.onDetachedFromWindow()
+    }
+
+    private fun releaseCalibrationBitmap() {
         val bmp = patternBitmap
         patternBitmap = null
         patternWidth = 0
         patternHeight = 0
         if (bmp != null && !bmp.isRecycled) {
             bmp.recycle()
+        }
+    }
+
+    /**
+     * Synchronizes Android's [Paint.isFilterBitmap] and [Bitmap.setHasMipMap] flags with the
+     * resolved sampling mode. Android's [Canvas.drawBitmap] does not expose a native bicubic
+     * filter, so [MediaFitPlacement.ResolvedSampling.CUBIC] intentionally maps to bilinear
+     * filtering (`isFilterBitmap = true`, `hasMipMap = false`).
+     */
+    private fun applySamplingToBitmap(eval: FitEvaluation) {
+        bitmapPaint.isFilterBitmap = eval.filterBitmap
+        val bmp = patternBitmap
+        if (bmp != null && !bmp.isRecycled) {
+            bmp.setHasMipMap(eval.resolvedSampling == MediaFitPlacement.ResolvedSampling.TRILINEAR)
         }
     }
 
@@ -96,12 +140,63 @@ class MediaFitStageView(context: Context) : View(context) {
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val desiredW = evaluation.state.container.width.coerceAtLeast(1)
-        val desiredH = evaluation.state.container.height.coerceAtLeast(1)
-        setMeasuredDimension(
-            resolveSize(desiredW, widthMeasureSpec),
-            resolveSize(desiredH, heightMeasureSpec),
-        )
+        val desiredW = dp(evaluation.state.container.width.toFloat())
+        val desiredH = dp(evaluation.state.container.height.toFloat())
+
+        val widthMode = MeasureSpec.getMode(widthMeasureSpec)
+        val widthSize = MeasureSpec.getSize(widthMeasureSpec).coerceAtLeast(0)
+        val heightMode = MeasureSpec.getMode(heightMeasureSpec)
+        val heightSize = MeasureSpec.getSize(heightMeasureSpec).coerceAtLeast(0)
+
+        val measuredW: Int
+        val measuredH: Int
+        when {
+            widthMode == MeasureSpec.EXACTLY && heightMode == MeasureSpec.EXACTLY -> {
+                measuredW = widthSize
+                measuredH = heightSize
+            }
+            widthMode == MeasureSpec.EXACTLY -> {
+                val maxH = if (heightMode == MeasureSpec.UNSPECIFIED) Int.MAX_VALUE else heightSize
+                measuredW = widthSize
+                measuredH = if (widthSize == 0 || maxH == 0) {
+                    0
+                } else {
+                    (widthSize.toFloat() * desiredH.toFloat() / desiredW.toFloat())
+                        .roundToInt()
+                        .coerceIn(1, maxH)
+                }
+            }
+            heightMode == MeasureSpec.EXACTLY -> {
+                val maxW = if (widthMode == MeasureSpec.UNSPECIFIED) Int.MAX_VALUE else widthSize
+                measuredH = heightSize
+                measuredW = if (heightSize == 0 || maxW == 0) {
+                    0
+                } else {
+                    (heightSize.toFloat() * desiredW.toFloat() / desiredH.toFloat())
+                        .roundToInt()
+                        .coerceIn(1, maxW)
+                }
+            }
+            else -> {
+                val maxW = if (widthMode == MeasureSpec.UNSPECIFIED) Int.MAX_VALUE else widthSize
+                val maxH = if (heightMode == MeasureSpec.UNSPECIFIED) Int.MAX_VALUE else heightSize
+                if (maxW == 0 || maxH == 0) {
+                    measuredW = 0
+                    measuredH = 0
+                } else {
+                    var scale = 1f
+                    if (widthMode == MeasureSpec.AT_MOST && desiredW > maxW) {
+                        scale = min(scale, maxW.toFloat() / desiredW.toFloat())
+                    }
+                    if (heightMode == MeasureSpec.AT_MOST && desiredH > maxH) {
+                        scale = min(scale, maxH.toFloat() / desiredH.toFloat())
+                    }
+                    measuredW = (desiredW * scale).roundToInt().coerceIn(1, maxW)
+                    measuredH = (desiredH * scale).roundToInt().coerceIn(1, maxH)
+                }
+            }
+        }
+        setMeasuredDimension(measuredW, measuredH)
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -152,6 +247,10 @@ class MediaFitStageView(context: Context) : View(context) {
             )
 
             bitmapPaint.isFilterBitmap = evaluation.filterBitmap
+            val wantMipMap = evaluation.resolvedSampling == MediaFitPlacement.ResolvedSampling.TRILINEAR
+            if (bmp.hasMipMap() != wantMipMap) {
+                bmp.setHasMipMap(wantMipMap)
+            }
             canvas.drawBitmap(bmp, srcRect, dstRect, bitmapPaint)
         }
 
