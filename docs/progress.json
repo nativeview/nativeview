@@ -538,11 +538,12 @@
           "web": "verified"
         },
         "example_platforms": [
+          "ios",
           "macos",
           "web"
         ],
         "disposition": "keep-and-wire",
-        "summary": "Standalone nv.blur_surface NvTable spec with Skia direct-paint SaveLayerRec::backdrop Gaussian blur leaf (nativeview-blur-skia, circular + CornerCurve::Continuous squircle clipping, 0-alloc warm direct frames), CSS backdrop-filter web leaf (nativeview-blur-web), canonical Apple NSVisualEffectView/UIBlurEffect core (apple/) with zero-bounds/fractional radius clamping, non-sticky masksToBounds/clipsToBounds, cached UIBlurEffect styles, and single-pass updates verified live on AppKit (macos_blur_test with unclipped protruding outlines), UIKit iOS Simulator (hosts/ios-shell/e2e/run.sh via BlurTablePlugin + live rendered pixel checks), and SwiftUI (NvBlurOverlayComponent in NativeViewBlurSwiftUI wired in standard-swift with visibleClip clipping, circular + continuous corner curves, crisp unblurred child rendering above NSVisualEffectView, and ARC detach tests), plus verified Dart (VM + dart2js) / Flutter BackdropFilterLayer leaf (dart/, flutter/) wired in standard-flutter, and standalone interactive packages/modules/blur/example showcase apps (Desktop Skia + HeadlessBackend, BlurWebSystem wasm32 live browser showcase, Apple macOS SwiftUI showcase, and Flutter showcase).",
+        "summary": "Standalone nv.blur_surface NvTable spec with Skia direct-paint SaveLayerRec::backdrop Gaussian blur leaf (nativeview-blur-skia, circular + CornerCurve::Continuous squircle clipping, 0-alloc warm direct frames), CSS backdrop-filter web leaf (nativeview-blur-web), canonical Apple NSVisualEffectView/UIBlurEffect core (apple/) with zero-bounds/fractional radius clamping, non-sticky masksToBounds/clipsToBounds, cached UIBlurEffect styles, and single-pass updates verified live on AppKit (macos_blur_test with unclipped protruding outlines), UIKit iOS Simulator (hosts/ios-shell/e2e/run.sh via BlurTablePlugin + live rendered pixel checks), and SwiftUI (NvBlurOverlayComponent in NativeViewBlurSwiftUI wired in standard-swift with visibleClip clipping, circular + continuous corner curves, crisp unblurred child rendering above NSVisualEffectView, and ARC detach tests), plus verified Dart (VM + dart2js) / Flutter BackdropFilterLayer leaf (dart/, flutter/) wired in standard-flutter, and standalone interactive packages/modules/blur/example showcase apps (Desktop Skia + HeadlessBackend, BlurWebSystem wasm32 live browser showcase, Apple macOS & iOS Simulator SwiftUI showcases, and Flutter showcase).",
         "gaps": [
           "Windows blur leaf (M5 component plugin) remains open off-machine."
         ]

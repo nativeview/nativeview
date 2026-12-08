@@ -1,6 +1,6 @@
 # `nativeview-blur` Standalone Showcase Examples
 
-Interactive showcases exercising `nv.blur_surface` (`BlurSurface`, all 6 `BlurMaterial` presets, variable `intensity`, optional `tint`, `Circular` vs `Continuous` corner curves, and `STACKING_CONTEXT` isolation) over a layered backdrop with foreground card content across Desktop Skia (`BlurSkiaSystem`), Web WASM (`BlurWebSystem`), Apple macOS SwiftUI (`NativeViewBlurSwiftUI`), and Flutter (`nativeview_blur_flutter`).
+Interactive showcases exercising `nv.blur_surface` (`BlurSurface`, all 6 `BlurMaterial` presets, variable `intensity`, optional `tint`, `Circular` vs `Continuous` corner curves, and `STACKING_CONTEXT` isolation) over a layered backdrop with foreground card content across Desktop Skia (`BlurSkiaSystem`), Web WASM (`BlurWebSystem`), Apple macOS and iOS Simulator SwiftUI (`NativeViewBlurSwiftUI`), and Flutter (`nativeview_blur_flutter`).
 
 ## Desktop Skia Window
 
@@ -53,6 +53,19 @@ swift run --package-path packages/modules/blur/example/macos
 
 # Run SwiftUI overlay & material tests
 swift test --package-path packages/modules/blur/example/macos -Xswiftc -warnings-as-errors
+```
+
+## Apple iOS Simulator SwiftUI Showcase (`ios/`)
+
+Standalone zero-Xcode-project iOS Simulator `.app` bundle (`packages/modules/blur/example/ios/build-simulator.sh`) reusing `ShowcaseUI` (`BlurShowcaseView`), `NativeViewBlurSwiftUI` (`NvBlurOverlayComponent`), and `NativeViewBlurApple` (`UIBlurEffect` / `UIVisualEffectView`).
+
+```bash
+# Build and ad-hoc sign packages/modules/blur/example/ios/build/NvBlurShowcase.app
+./packages/modules/blur/example/ios/build-simulator.sh
+
+# Install and launch on a booted iOS Simulator
+xcrun simctl install booted packages/modules/blur/example/ios/build/NvBlurShowcase.app
+xcrun simctl launch booted io.github.nativeview.blur-showcase
 ```
 
 ## Flutter Showcase (`flutter/`)

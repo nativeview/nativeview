@@ -90,8 +90,8 @@ private final class SceneState: @unchecked Sendable {
             rootChildren.append(node)
         }
 
-        let cardW = min(max(260, width * 0.62), 420)
-        let cardH = min(max(132, height * 0.72), 184)
+        let cardW = width < 460 ? min(max(260, width - 24), 340) : min(max(260, width * 0.62), 420)
+        let cardH = min(max(148, height * 0.74), 184)
         let cardRect = CGRect(
             x: (width - cardW) * 0.5,
             y: (height - cardH) * 0.5,
@@ -129,11 +129,17 @@ private final class SceneState: @unchecked Sendable {
         let pct = Int((props.intensity * 100.0).rounded())
         let pxStr = String(format: "%.1f", config.effectiveBlurPx)
         let readoutText = "Blur ~\(pxStr)px  •  Intensity \(pct)%  •  Tint: \(config.tint.label)  •  \(config.cornerCurve.label)"
+        #if canImport(AppKit)
         let noteText = "Foreground typography renders crisp above NSVisualEffectView."
+        #elseif canImport(UIKit)
+        let noteText = "Foreground typography renders crisp above UIVisualEffectView."
+        #else
+        let noteText = "Foreground typography renders crisp above native blur."
+        #endif
 
         let titleNode = addTextNode(
             parent: blurNode,
-            rect: CGRect(x: cardRect.minX + 20, y: cardRect.minY + 22, width: cardW - 40, height: 28),
+            rect: CGRect(x: cardRect.minX + 20, y: cardRect.minY + 18, width: cardW - 40, height: 28),
             text: titleText,
             fontSize: 18,
             weight: 600,
@@ -141,7 +147,7 @@ private final class SceneState: @unchecked Sendable {
         )
         let readoutNode = addTextNode(
             parent: blurNode,
-            rect: CGRect(x: cardRect.minX + 20, y: cardRect.minY + 58, width: cardW - 40, height: 38),
+            rect: CGRect(x: cardRect.minX + 20, y: cardRect.minY + 52, width: cardW - 40, height: 44),
             text: readoutText,
             fontSize: 12.5,
             weight: 500,
@@ -149,7 +155,7 @@ private final class SceneState: @unchecked Sendable {
         )
         let noteNode = addTextNode(
             parent: blurNode,
-            rect: CGRect(x: cardRect.minX + 20, y: cardRect.minY + 104, width: cardW - 40, height: 34),
+            rect: CGRect(x: cardRect.minX + 20, y: cardRect.minY + 102, width: cardW - 40, height: 42),
             text: noteText,
             fontSize: 12,
             weight: 400,
@@ -523,7 +529,8 @@ private final class RuntimeRegistry: @unchecked Sendable {
 }
 
 /// Bridges `BlurShowcaseConfig` updates directly into a live `NvSurfaceController` registered with
-/// `NvBlurOverlayComponent`, so `NvSceneCanvasView` mounts real `NSVisualEffectView` surfaces.
+/// `NvBlurOverlayComponent`, so `NvSceneCanvasView` mounts real `NSVisualEffectView` (macOS) or
+/// `UIVisualEffectView` (iOS) surfaces.
 @MainActor
 public final class BlurShowcaseSceneBridge: ObservableObject {
     public let controller: NvSurfaceController
