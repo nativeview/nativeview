@@ -1,7 +1,7 @@
 import NativeViewSystemEnvApple
 import SwiftUI
 
-/// Interactive macOS SwiftUI showcase backed by `SystemEnvShowcaseController` and `AppleSystemEnvHost`.
+/// Interactive Apple SwiftUI showcase (macOS & iOS) backed by `SystemEnvShowcaseController` and `AppleSystemEnvHost`.
 public struct SystemEnvShowcaseView: View {
     @StateObject private var controller: SystemEnvShowcaseController
 
@@ -17,10 +17,15 @@ public struct SystemEnvShowcaseView: View {
                 simulationSection
                 eventLogSection
             }
+            #if os(iOS)
+            .padding(14)
+            #else
             .padding(20)
+            #endif
             .frame(maxWidth: 920, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
+        .clipped()
         .preferredColorScheme(preferredScheme)
     }
 
@@ -39,40 +44,40 @@ public struct SystemEnvShowcaseView: View {
 
     private var headerSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 10) {
-                Text("NativeView SystemEnv Showcase")
-                    .font(.title2.weight(.semibold))
-                statusPill(
-                    controller.hasAnyOverride ? "Override Active" : "Live OS",
-                    tint: controller.hasAnyOverride ? .orange : .green
-                )
-                statusPill(
-                    controller.isObservingOS ? "OS Observer On" : "Manual Sink",
-                    tint: controller.isObservingOS ? .blue : .secondary
-                )
-                Spacer()
-                Button("Refresh Live OS") {
-                    controller.refreshFromLiveOS(clearOverrides: true)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 10) {
+                    Text("NativeView SystemEnv Showcase")
+                        .font(.title2.weight(.semibold))
+                    headerBadges
+                    Spacer()
+                    headerActions
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(accentColor)
-
-                if controller.hasAnyOverride {
-                    Button("Clear Overrides") {
-                        controller.clearOverrides()
-                    }
-                    .buttonStyle(.bordered)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("NativeView SystemEnv Showcase")
+                        .font(.title3.weight(.semibold))
+                    headerBadges
+                    headerActions
                 }
             }
 
-            HStack(spacing: 12) {
-                Text("Host: \(controller.hostDescription)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text("theme_changed: \(controller.themeEventCount) • locale_changed: \(controller.localeEventCount)")
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    Text("Host: \(controller.hostDescription)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text("theme_changed: \(controller.themeEventCount) • locale_changed: \(controller.localeEventCount)")
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Host: \(controller.hostDescription)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text("theme_changed: \(controller.themeEventCount) • locale_changed: \(controller.localeEventCount)")
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                }
             }
 
             if let error = controller.lastError {
@@ -86,11 +91,48 @@ public struct SystemEnvShowcaseView: View {
         }
     }
 
+    private var headerBadges: some View {
+        HStack(spacing: 8) {
+            statusPill(
+                controller.hasAnyOverride ? "Override Active" : "Live OS",
+                tint: controller.hasAnyOverride ? .orange : .green
+            )
+            statusPill(
+                controller.isObservingOS ? "OS Observer On" : "Manual Sink",
+                tint: controller.isObservingOS ? .blue : .secondary
+            )
+        }
+    }
+
+    private var headerActions: some View {
+        HStack(spacing: 8) {
+            Button("Refresh Live OS") {
+                controller.refreshFromLiveOS(clearOverrides: true)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(accentColor)
+
+            if controller.hasAnyOverride {
+                Button("Clear Overrides") {
+                    controller.clearOverrides()
+                }
+                .buttonStyle(.bordered)
+            }
+        }
+    }
+
     private var snapshotCardsSection: some View {
+        #if os(iOS)
+        VStack(alignment: .leading, spacing: 14) {
+            themeSnapshotCard
+            localeSnapshotCard
+        }
+        #else
         HStack(alignment: .top, spacing: 14) {
             themeSnapshotCard
             localeSnapshotCard
         }
+        #endif
     }
 
     private var themeSnapshotCard: some View {
@@ -209,6 +251,22 @@ public struct SystemEnvShowcaseView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Theme Presets")
                         .font(.subheadline.weight(.semibold))
+                    #if os(iOS)
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                        ForEach(SystemEnvCatalog.themePresets) { preset in
+                            Button {
+                                controller.applyThemePreset(preset)
+                            } label: {
+                                Text(preset.label)
+                                    .font(.caption.weight(.medium))
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.center)
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                    #else
                     HStack(spacing: 8) {
                         ForEach(SystemEnvCatalog.themePresets) { preset in
                             Button(preset.label) {
@@ -217,8 +275,40 @@ public struct SystemEnvShowcaseView: View {
                             .buttonStyle(.bordered)
                         }
                     }
+                    #endif
                 }
 
+                #if os(iOS)
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        Text("Scheme:")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        Button("Light") { controller.setColorScheme(.light) }
+                            .buttonStyle(.bordered)
+                            .tint(theme.colorScheme == .light ? accentColor : nil)
+                        Button("Dark") { controller.setColorScheme(.dark) }
+                            .buttonStyle(.bordered)
+                            .tint(theme.colorScheme == .dark ? accentColor : nil)
+                    }
+                    Toggle("High Contrast", isOn: contrastBinding)
+                    Toggle("Reduced Motion", isOn: reducedMotionBinding)
+                    Toggle("Reduced Transparency", isOn: reducedTransparencyBinding)
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Font Scale: \(SystemEnvCatalog.fontScaleText(theme.fontScaleX1000))")
+                            .font(.caption.monospaced())
+                        Slider(value: fontScaleBinding, in: 0.50...3.50, step: 0.05)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Display Scale (DPR): \(SystemEnvCatalog.scaleFactorText(theme.scaleFactorX100))")
+                            .font(.caption.monospaced())
+                        Slider(value: dprBinding, in: 0.50...4.00, step: 0.25)
+                    }
+                }
+                #else
                 HStack(spacing: 16) {
                     HStack(spacing: 6) {
                         Text("Scheme:")
@@ -248,12 +338,27 @@ public struct SystemEnvShowcaseView: View {
                         Slider(value: dprBinding, in: 0.50...4.00, step: 0.25)
                     }
                 }
+                #endif
 
                 Divider()
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Locale Presets")
                         .font(.subheadline.weight(.semibold))
+                    #if os(iOS)
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                        ForEach(SystemEnvCatalog.localePresets) { preset in
+                            Button {
+                                controller.applyLocalePreset(preset)
+                            } label: {
+                                Text("\(preset.label) (\(SystemEnvCatalog.directionLabel(preset.snapshot.textDirection)))")
+                                    .font(.caption.weight(.medium))
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                    #else
                     HStack(spacing: 8) {
                         ForEach(SystemEnvCatalog.localePresets) { preset in
                             Button("\(preset.label) (\(SystemEnvCatalog.directionLabel(preset.snapshot.textDirection)))") {
@@ -262,6 +367,7 @@ public struct SystemEnvShowcaseView: View {
                             .buttonStyle(.bordered)
                         }
                     }
+                    #endif
                 }
             }
             .padding(4)
@@ -277,8 +383,30 @@ public struct SystemEnvShowcaseView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(6)
             } else {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
                     ForEach(controller.events.prefix(15)) { entry in
+                        #if os(iOS)
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 6) {
+                                statusPill(
+                                    entry.kind.rawValue,
+                                    tint: entry.kind == .themeChanged ? .blue : .purple
+                                )
+                                statusPill(
+                                    entry.source.rawValue,
+                                    tint: entry.source == .liveOS ? .green : .orange
+                                )
+                                Spacer(minLength: 4)
+                                Text("\(entry.wireBytesCount) B\(entry.retained ? " • retained" : "")")
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.secondary)
+                            }
+                            Text(entry.summary)
+                                .font(.caption.monospaced())
+                                .lineLimit(2)
+                        }
+                        .padding(.vertical, 4)
+                        #else
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             statusPill(
                                 entry.kind.rawValue,
@@ -297,6 +425,7 @@ public struct SystemEnvShowcaseView: View {
                                 .foregroundStyle(.secondary)
                         }
                         .padding(.vertical, 3)
+                        #endif
                     }
                 }
                 .padding(4)

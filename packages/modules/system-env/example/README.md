@@ -1,6 +1,6 @@
 # `nativeview-system-env` Standalone Showcase Examples
 
-Cross-platform showcases exercising `nativeview-system-env` across Skia desktop (`MemorySystemEnv` Direct-FFI preview), Web/WASM (`WebSystemEnv` reading `matchMedia`, `devicePixelRatio`, `navigator.language`, and `Intl`), Apple macOS SwiftUI (`NativeViewSystemEnvApple` / `AppleSystemEnvHost`), Android (`nativeview-system-env-android` / `AndroidSystemEnvHost`), Flutter (`nativeview_system_env_dart` / `DartSystemEnvHost` + `SystemEnvSnapshotProvider`), Qt 6 Widgets (`QtSystemEnvHost`), and GTK4 (`GtkSystemEnvHost`):
+Cross-platform showcases exercising `nativeview-system-env` across Skia desktop (`MemorySystemEnv` Direct-FFI preview), Web/WASM (`WebSystemEnv` reading `matchMedia`, `devicePixelRatio`, `navigator.language`, and `Intl`), Apple macOS & iOS SwiftUI (`NativeViewSystemEnvApple` / `AppleSystemEnvHost`), Android (`nativeview-system-env-android` / `AndroidSystemEnvHost`), Flutter (`nativeview_system_env_dart` / `DartSystemEnvHost` + `SystemEnvSnapshotProvider`), Qt 6 Widgets (`QtSystemEnvHost`), and GTK4 (`GtkSystemEnvHost`):
 
 - Live `RawThemeSnapshot` readout: color scheme, contrast level, reduced motion, reduced transparency, packed RGBA accent color, font scale, and display scale factor (DPR),
 - Live `LocaleSnapshot` readout: normalized BCP-47 tag, language, region, LTR/RTL text direction, 12h/24h clock preference, and timezone,
@@ -59,6 +59,19 @@ swift run --package-path packages/modules/system-env/example/macos
 
 # Run host and preset tests
 swift test --package-path packages/modules/system-env/example/macos -Xswiftc -warnings-as-errors
+```
+
+## Apple iOS Simulator Showcase (`ios/`)
+
+Standalone iOS Simulator `.app` bundle (`packages/modules/system-env/example/ios/`) mounting the shared `ShowcaseUI` (`SystemEnvShowcaseView`) over `AppleSystemEnvHost` (`UITraitCollection`, Dynamic Type font scale, reduced motion/transparency, accent color, and `Locale` / `TimeZone` snapshots + retained wire change events).
+
+```bash
+# Build NvSystemEnvShowcase.app for iOS Simulator (Swift 6, warnings as errors)
+./packages/modules/system-env/example/ios/build-simulator.sh
+
+# Install and launch on a booted iOS Simulator
+xcrun simctl install booted packages/modules/system-env/example/ios/build/NvSystemEnvShowcase.app
+xcrun simctl launch booted io.github.nativeview.system-env-showcase
 ```
 
 ## Android Showcase (`android/`)

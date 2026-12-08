@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "SystemEnvShowcaseApple",
-    platforms: [.macOS(.v13)],
+    platforms: [.macOS(.v13), .iOS(.v16)],
     products: [
         .library(name: "ShowcaseUI", targets: ["ShowcaseUI"]),
         .executable(name: "SystemEnvShowcaseApp", targets: ["ShowcaseApp"]),
