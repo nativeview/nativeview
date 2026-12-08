@@ -5,9 +5,7 @@
 
 pub mod core_controls_card;
 pub mod extras;
-pub mod native_controls_card;
-mod native_controls_rows;
-mod native_controls_time_stepper;
+pub mod native_controls;
 
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_reactive::LocalSignal;
@@ -22,7 +20,7 @@ use nativeview_view::{component, view, AriaProps, View};
 
 use self::core_controls_card::CoreControlsCard;
 use self::extras::{MobileAutofillSelectionCard, UndoRedoHistoryCard};
-use self::native_controls_card::NativeControlsCard;
+use self::native_controls::NativeControlsCard;
 use crate::i18n_copy::copy;
 use crate::sections::{responsive_two_col, responsive_two_col_cell, SectionHeader};
 use crate::shell::AppHandle;

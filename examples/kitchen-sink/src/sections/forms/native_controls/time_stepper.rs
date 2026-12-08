@@ -1,5 +1,5 @@
 //! Rows 10–11 (`NativeTimePicker`, `NativeStepper`) for Kitchen Sink's
-//! [`super::native_controls_card::NativeControlsCard`].
+//! [`super::NativeControlsCard`].
 
 use nativeview_abi::FlexAlign;
 use nativeview_i18n::CalendarTime;
@@ -12,7 +12,7 @@ use nativeview_ui::{
 };
 use nativeview_view::{component, view, AnyView, AriaProps, Node, Prop, View};
 
-use super::native_controls_rows::ComparisonRow;
+use super::rows::ComparisonRow;
 use crate::i18n_copy::copy;
 
 pub(super) const INITIAL_TIME: CalendarTime = CalendarTime {

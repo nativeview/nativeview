@@ -1,6 +1,6 @@
 /**
- * Live Chrome CDP behavioral + visual QA suite for all 9 Native OS Controls in
- * Kitchen Sink (`Forms` -> `NativeControlsCard`, `examples/kitchen-sink/src/sections/forms/native_controls_card.rs`).
+ * Live Chrome CDP behavioral + visual QA suite for all 11 Native OS Controls in
+ * Kitchen Sink (`Forms` -> `NativeControlsCard`, `examples/kitchen-sink/src/sections/forms/native_controls/mod.rs`).
  *
  * Verifies:
  * 1. Real native HTML elements (`<button>`, `<input type="checkbox" role="switch">`,

@@ -19,10 +19,13 @@ use nativeview_ui::{
 };
 use nativeview_view::{component, view, AnyView, AriaProps, Prop, View};
 
-use super::native_controls_rows::{
+mod rows;
+mod time_stepper;
+
+use self::rows::{
     format_color_hex, ColorPickerRow, ComparisonRow, SegmentedControlRow, INITIAL_PICKED_COLOR,
 };
-use super::native_controls_time_stepper::{
+use self::time_stepper::{
     format_time_hm, StepperRow, TimePickerRow, INITIAL_STEPPER_VALUE, INITIAL_TIME,
 };
 use crate::i18n_copy::copy;

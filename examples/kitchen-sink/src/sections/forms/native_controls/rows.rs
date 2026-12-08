@@ -1,5 +1,5 @@
 //! Shared comparison row layout and Rows 8–9 (`NativeSegmentedControl`, `NativeColorPicker`)
-//! for Kitchen Sink's [`super::native_controls_card::NativeControlsCard`].
+//! for Kitchen Sink's [`super::NativeControlsCard`].
 
 use std::num::NonZeroU16;
 use std::rc::Rc;
