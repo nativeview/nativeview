@@ -21,6 +21,42 @@ fn base_reset_css_hides_closed_dialog_and_popover_without_hiding_open_states() {
     for forbidden in ["dialog[open]{display:none", ":popover-open{display:none", "dialog{display:none"] {
         assert!(!NV_BASE_RESET_CSS.contains(forbidden), "{forbidden}");
     }
+    // Native non-text `<input>` controls keep their UA border/background/focus outline.
+    assert!(
+        NV_BASE_RESET_CSS.contains("input.nv:not([type=\"checkbox\"],[type=\"radio\"],[type=\"range\"],[type=\"date\"]"),
+        "base reset must not strip native chrome/outline from non-text <input> controls: {NV_BASE_RESET_CSS}"
+    );
+}
+
+#[test]
+fn visual_color_scheme_emits_css_light_and_dark() {
+    use nativeview_backend_web::css::write_store_node_css;
+    use nativeview_store::{ChangeSet, NodeStore};
+    use nativeview_tables::tables::{register_core_tables, ColorSchemeHint, Visual};
+
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (auto_id, light_id, dark_id) = {
+        let mut tx = store.tx();
+        let a = tx.create();
+        let l = tx.create();
+        let d = tx.create();
+        tx.edit::<Visual>(a).color_scheme(ColorSchemeHint::Auto);
+        tx.edit::<Visual>(l).color_scheme(ColorSchemeHint::Light);
+        tx.edit::<Visual>(d).color_scheme(ColorSchemeHint::Dark);
+        tx.commit_into(&mut changes);
+        (a, l, d)
+    };
+    let mut out = String::new();
+    write_store_node_css(&store, auto_id, true, &mut out);
+    assert!(!out.contains("color-scheme:"), "Auto omits color-scheme: {out}");
+    out.clear();
+    write_store_node_css(&store, light_id, true, &mut out);
+    assert!(out.contains("color-scheme:light;"), "{out}");
+    out.clear();
+    write_store_node_css(&store, dark_id, true, &mut out);
+    assert!(out.contains("color-scheme:dark;"), "{out}");
 }
 
 #[test]

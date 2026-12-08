@@ -149,7 +149,7 @@ pub use snapshots::{
 pub use style_ext::StylePatchExt;
 pub use test_id::TestIdExt;
 pub use tables::{
-    Alignment, ContainerType, CornerCurve, Display, FadingEdgeExtents, FlexWrap, Isolation,
+    Alignment, ColorSchemeHint, ContainerType, CornerCurve, Display, FadingEdgeExtents, FlexWrap, Isolation,
     MaintainVisibleContentPosition, OPACITY_OPAQUE_THRESHOLD, Overflow, OverflowAnchor, Overlay,
     OverlayFlags, OverlayLayer, OverlayPlacement, OverscrollBehavior, PointerCaptureMode,
     PointerEvents, Side, TextAlign, TouchAction, UserSelect, compute_fading_edge_extents,

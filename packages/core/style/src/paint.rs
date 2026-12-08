@@ -4,10 +4,10 @@
 use nativeview_tables::clip::ClipShape;
 use nativeview_tables::font_variation::{FontAxisTag, FontVariationAxis, FontVariations};
 use nativeview_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
-use nativeview_tables::tables::{CornerCurve, Overflow};
+use nativeview_tables::tables::{ColorSchemeHint, CornerCurve, Overflow};
 use nativeview_tables::wide_color::WideColor;
 
-use crate::mask::S_CORNER_CURVE;
+use crate::mask::{S_COLOR_SCHEME, S_CORNER_CURVE};
 use crate::TypedStyle;
 
 impl TypedStyle {
@@ -95,6 +95,14 @@ impl TypedStyle {
     pub fn corner_curve(mut self, curve: CornerCurve) -> Self {
         self.style.corner_curve = curve;
         self.style_mask |= S_CORNER_CURVE;
+        self
+    }
+
+    /// Sets per-subtree color-scheme hint for native OS controls and scrollbars (`color-scheme`).
+    #[inline]
+    pub fn color_scheme(mut self, scheme: impl Into<ColorSchemeHint>) -> Self {
+        self.style.color_scheme = scheme.into();
+        self.style_mask |= S_COLOR_SCHEME;
         self
     }
 

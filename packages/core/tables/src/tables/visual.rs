@@ -3,6 +3,7 @@
 use nativeview_store::{word_flags, Length, NvTable, Res, Rgba, Str, WordEnum};
 
 use super::resources::{BackgroundFillRes, BoxShadows};
+use super::ColorSchemeHint;
 use crate::clip::ClipShapeRes;
 use crate::font_variation::FontVariations;
 
@@ -141,6 +142,9 @@ pub struct Visual {
     /// Corner curve geometry (`Circular` arc vs `Continuous` G2 squircle; packs into `visibility`'s paint word).
     #[effect(paint)]
     pub corner_curve: CornerCurve,
+    /// Per-subtree color-scheme hint for native controls & scrollbars (packs into `visibility`'s paint word).
+    #[effect(paint)]
+    pub color_scheme: ColorSchemeHint,
     /// Optional drop/inset shadow stack (`box-shadow`).
     #[effect(paint)]
     pub box_shadows: Res<BoxShadows>,

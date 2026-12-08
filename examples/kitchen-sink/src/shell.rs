@@ -206,6 +206,7 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
                     .height_pct(100.0)
                     .flex_col()
                     .bg(theme.surface.base)
+                    .color_scheme(theme.scheme())
                     .overflow_x(Overflow::Hidden)
                     .overflow_y(if large_text { Overflow::Auto } else { Overflow::Hidden })
                     .at(

@@ -5,7 +5,7 @@ use nativeview_abi::FlexDirection;
 use nativeview_store::{GridLine, Length, NodeId, Rgba, Transaction};
 use nativeview_tables::interaction::CursorKind;
 use nativeview_tables::tables::{
-    AlignItems, AlignSelf, ContainerType, CornerCurve, Direction, Display, FlexWrap, GridItem,
+    AlignItems, AlignSelf, ColorSchemeHint, ContainerType, CornerCurve, Direction, Display, FlexWrap, GridItem,
     GridLayout, Interaction, JustifyContent, Layout, Overflow, OverflowAnchor, OverscrollBehavior,
     PointerCaptureMode, Position, Responsive, Scroll, TouchAction, Transform, Typography, Visual,
 };
@@ -19,7 +19,7 @@ use crate::mask::{
     L_FLEX_GROW, L_FLEX_SHRINK, L_GAP, L_HEIGHT, L_JUSTIFY, L_MAR_BOTTOM, L_MAR_LEFT, L_MAR_RIGHT,
     L_MAR_TOP, L_MAX_HEIGHT, L_MAX_WIDTH, L_MIN_HEIGHT, L_MIN_WIDTH, L_PAD_BOTTOM, L_PAD_LEFT,
     L_PAD_RIGHT, L_PAD_TOP, L_WIDTH, OV_X, OV_Y, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS,
-    S_BORDER_WIDTH, S_CORNER_CURVE, S_FONT_SIZE, S_OPACITY, S_OUTLINE_COLOR, S_OUTLINE_OFFSET,
+    S_BORDER_WIDTH, S_COLOR_SCHEME, S_CORNER_CURVE, S_FONT_SIZE, S_OPACITY, S_OUTLINE_COLOR, S_OUTLINE_OFFSET,
     S_OUTLINE_WIDTH, S_TEXT_COLOR, S_VISUAL_BITS, S_Z_INDEX,
 };
 use crate::override_mask::{
@@ -415,6 +415,7 @@ impl TypedStyle {
         if dropped & S_BORDER_WIDTH != 0 { vis = vis.border_width(0.0); }
         if dropped & S_BORDER_RADIUS != 0 { vis = vis.border_radius(0.0); }
         if dropped & S_CORNER_CURVE != 0 { vis = vis.corner_curve(CornerCurve::Circular); }
+        if dropped & S_COLOR_SCHEME != 0 { vis = vis.color_scheme(ColorSchemeHint::Auto); }
         if dropped & S_OUTLINE_COLOR != 0 { vis = vis.outline_color(Rgba::TRANSPARENT); }
         if dropped & S_OUTLINE_WIDTH != 0 { vis = vis.outline_width(0.0); }
         if dropped & S_OUTLINE_OFFSET != 0 { vis = vis.outline_offset(0.0); }

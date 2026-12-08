@@ -34,7 +34,7 @@ use nativeview_tables::tables::{Accessibility, Interaction, has_visual_children}
 /// Static `@layer nv-base` class name for standalone `<input type="date">`.
 pub const DATE_PICKER_BASE_CLASS: &str = "nv-date-picker";
 /// Static `@layer nv-base` CSS declarations for standalone date pickers (strictly below `@layer nv-s`).
-pub const DATE_PICKER_BASE_CSS: &str = "appearance:auto;display:inline-block;min-width:100px;width:160px;height:36px;padding:0 10px;border-radius:6px;margin:0;cursor:pointer;box-sizing:border-box;";
+pub const DATE_PICKER_BASE_CSS: &str = "appearance:auto;display:inline-block;min-width:100px;width:160px;height:36px;padding:0 10px;border:1px solid color-mix(in srgb,CanvasText 30%,transparent);border-radius:6px;background:Field;color:FieldText;margin:0;font-family:inherit;font-size:14px;line-height:normal;cursor:pointer;box-sizing:border-box;";
 /// Static `@layer nv-base` class name applied when a standalone date picker is disabled.
 pub const DATE_PICKER_DISABLED_CLASS: &str = "nv-date-picker-dis";
 /// Static `@layer nv-base` CSS declarations for disabled standalone date pickers.

@@ -15,7 +15,7 @@
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::ColorRgba;
-use nativeview_abi::hash::HashSet;
+use nativeview_abi::hash::HashMap;
 use nativeview_backend_web::css::WriteCss;
 use nativeview_backend_web::html::write_attr;
 use nativeview_backend_web::{
@@ -29,7 +29,7 @@ use nativeview_toggle::Toggle;
 pub const TOGGLE_BASE_CLASS: &str = "nv-toggle";
 /// Static `@layer nv-base` CSS declarations for standalone switches (strictly below `@layer nv-s`).
 pub const TOGGLE_BASE_CSS: &str =
-    "appearance:auto;display:inline-block;width:44px;height:24px;margin:0;cursor:pointer;";
+    "appearance:auto;display:inline-block;min-width:22px;width:auto;height:22px;margin:0;cursor:pointer;";
 /// Static `@layer nv-base` class name applied when a standalone switch is disabled.
 pub const TOGGLE_DISABLED_CLASS: &str = "nv-toggle-dis";
 /// Static `@layer nv-base` CSS declarations for disabled standalone switches.
@@ -79,7 +79,7 @@ fn sync_input_idl_props(el: &web_sys::Element, checked: bool, disabled: bool) {
 /// [`WebTableSystem`] plugin for [`Toggle`] (`nv.toggle`).
 #[derive(Debug, Default, Clone)]
 pub struct ToggleWebSystem {
-    active_inputs: Arc<Mutex<HashSet<NodeId>>>,
+    committed_checked: Arc<Mutex<HashMap<NodeId, bool>>>,
 }
 
 impl ToggleWebSystem {
@@ -90,10 +90,10 @@ impl ToggleWebSystem {
     }
 
     /// Number of currently mounted standalone `<input type="checkbox">` toggle nodes tracked for
-    /// lazy `wasm32` root click listener attachment.
+    /// lazy `wasm32` root controlled-snapback listener attachment.
     #[inline]
     pub fn active_input_count(&self) -> usize {
-        self.active_inputs
+        self.committed_checked
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .len()
@@ -147,6 +147,7 @@ impl WebTableSystem for ToggleWebSystem {
 
         if is_input {
             write_attr("type", "checkbox", out);
+            out.push_str(" switch");
             if row.checked() {
                 out.push_str(" checked");
             }
@@ -219,11 +220,14 @@ impl WebTableSystem for ToggleWebSystem {
         let disabled = row.disabled();
         let checked_str = if checked { "true" } else { "false" };
         let (is_new_input, was_input) = {
-            let mut active = self.active_inputs.lock().unwrap_or_else(|e| e.into_inner());
+            let mut active = self
+                .committed_checked
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             if is_input {
-                (active.insert(node), false)
+                (active.insert(node, checked).is_none(), false)
             } else {
-                (false, active.remove(&node))
+                (false, active.remove(&node).is_some())
             }
         };
         let watched_only = dirty_words == 0 && !ctx.is_retagged();
@@ -235,8 +239,10 @@ impl WebTableSystem for ToggleWebSystem {
         if sync_all || watched_only {
             if is_input {
                 ctx.set_attr(node, "type", "checkbox");
+                ctx.set_attr(node, "switch", "");
             } else if was_input {
                 ctx.remove_attr(node, "type");
+                ctx.remove_attr(node, "switch");
             }
         }
 
@@ -295,14 +301,14 @@ impl WebTableSystem for ToggleWebSystem {
     }
 
     fn remove_node(&self, _ctx: &mut WebSystemCommitCtx<'_>, node: NodeId) {
-        self.active_inputs
+        self.committed_checked
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&node);
     }
 
     fn reset(&self) {
-        self.active_inputs
+        self.committed_checked
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
@@ -311,7 +317,7 @@ impl WebTableSystem for ToggleWebSystem {
     #[cfg(target_arch = "wasm32")]
     fn sync_root_listeners(&self, ctx: &mut nativeview_backend_web::WebRootEventsCtx<'_>) {
         let has_active = !self
-            .active_inputs
+            .committed_checked
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .is_empty();
@@ -322,31 +328,60 @@ impl WebTableSystem for ToggleWebSystem {
         if ctx.is_attached() {
             return;
         }
-        let r = ctx.root.clone();
-        // Prevent browser default checkbox mutation so Rust commits remain the single writer of
-        // `el.checked` (preventing desync on rejected toggles or read-only `NativeSwitch` nodes),
-        // without stopping propagation so `attach_click` still fires `InteractionEvent::Press`.
-        ctx.on_root("click", false, move |ev| {
-            use wasm_bindgen::JsCast;
-            let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
-                return;
-            };
-            if nativeview_backend_web::collect_ancestors(&el, &r).is_empty() {
-                return;
-            }
-            if el.has_attribute("data-nv-toggle-checked")
-                && el
-                    .dyn_ref::<web_sys::HtmlInputElement>()
-                    .is_some_and(|inp| inp.type_().eq_ignore_ascii_case("checkbox"))
-            {
-                ev.prevent_default();
-            }
-        });
+        // Snap controlled `<input type="checkbox">` `.checked` back to the last Rust-committed
+        // value after `click` / `change` without calling `ev.prevent_default()` (which would
+        // trigger the browser's post-dispatch canceled-activation revert and clobber accepted
+        // synchronous Rust commits).
+        let attach_snap = |ctx: &mut nativeview_backend_web::WebRootEventsCtx<'_>,
+                           dom_event: &'static str| {
+            let r = ctx.root.clone();
+            let committed = Arc::clone(&self.committed_checked);
+            ctx.on_root(dom_event, false, move |ev| {
+                use wasm_bindgen::JsCast;
+                let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
+                    return;
+                };
+                if !el.has_attribute("data-nv-toggle-checked") {
+                    return;
+                }
+                let Some(inp) = el.dyn_ref::<web_sys::HtmlInputElement>() else {
+                    return;
+                };
+                if !inp.type_().eq_ignore_ascii_case("checkbox") {
+                    return;
+                }
+                let chain = nativeview_backend_web::collect_ancestors(&el, &r);
+                let Some(&(target_id, _)) = chain.first() else {
+                    return;
+                };
+                if let Some(&expected) = committed
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(&target_id)
+                    && inp.checked() != expected
+                {
+                    inp.set_checked(expected);
+                }
+            });
+        };
+        attach_snap(ctx, "click");
+        attach_snap(ctx, "change");
     }
 
     #[cfg(target_arch = "wasm32")]
     fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
         if let Some(row) = store.try_row::<Toggle>(node) {
+            if el.tag_name().eq_ignore_ascii_case("input") && !has_visual_children(store, node) {
+                self.committed_checked
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(node, row.checked());
+            } else {
+                self.committed_checked
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&node);
+            }
             let disabled = row.disabled() || CoreToggleAttrs::resolve(store, node).disabled;
             sync_input_idl_props(el, row.checked(), disabled);
         }

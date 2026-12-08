@@ -417,6 +417,7 @@ pub fn Card(
                 .flex_col()
                 .max_width_pct(100.0)
                 .min_width_px(0.0)
+                .color_scheme(theme.scheme())
                 .overflow_wrap(OverflowWrap::BreakWord)
                 .padding(padding.get().unwrap_or(theme.spacing.lg))
                 .gap(gap.get().unwrap_or(theme.spacing.sm))

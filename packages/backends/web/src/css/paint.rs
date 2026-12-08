@@ -6,7 +6,7 @@ use nativeview_abi::ColorRgba;
 use nativeview_tables::clip::ClipShapeRes;
 use nativeview_tables::font_variation::FontVariations;
 use nativeview_tables::tables::{
-    is_translucent_opacity, BackgroundFillRes, BoxShadows, CornerCurve, FontStyle, Interaction,
+    is_translucent_opacity, BackgroundFillRes, BoxShadows, ColorSchemeHint, CornerCurve, FontStyle, Interaction,
     InteractionRef, Isolation, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
     PointerEvents, Scroll, ScrollAxes, Scrollbars, TextAlign, TextContent, TextDecoration,
     Transform, Typography, UserSelect, Visibility, Visual, WhiteSpace, WordBreak,
@@ -146,6 +146,13 @@ pub(super) fn write_patch_corner_and_clip_css(
             CornerCurve::Circular => "corner-shape:round;",
         });
     }
+    if has_v && nativeview_store::prop_written(vm, Visual::COLOR_SCHEME) {
+        out.push_str(match Visual::COLOR_SCHEME.get(vw) {
+            ColorSchemeHint::Auto => "color-scheme:normal;",
+            ColorSchemeHint::Light => "color-scheme:light;",
+            ColorSchemeHint::Dark => "color-scheme:dark;",
+        });
+    }
     if let (Some(store), Some(rid)) = (store, clip_id) {
         if rid.is_none() {
             out.push_str("clip-path:none;");
@@ -189,6 +196,11 @@ pub(super) fn write_visual_and_typography_css(
         }
         if v.corner_curve() == CornerCurve::Continuous {
             out.push_str("corner-shape:squircle;");
+        }
+        match v.color_scheme() {
+            ColorSchemeHint::Auto => {}
+            ColorSchemeHint::Light => out.push_str("color-scheme:light;"),
+            ColorSchemeHint::Dark => out.push_str("color-scheme:dark;"),
         }
         let has_ow = v.outline_width().is_finite() && v.outline_width() > 0.0;
         let has_oc = v.outline_color().a() > 0;

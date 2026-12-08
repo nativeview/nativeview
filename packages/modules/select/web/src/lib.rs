@@ -31,7 +31,7 @@ use nativeview_tables::tables::{Accessibility, Interaction, has_visual_children}
 /// Static `@layer nv-base` class name for standalone `<select>`.
 pub const SELECT_BASE_CLASS: &str = "nv-select";
 /// Static `@layer nv-base` CSS declarations for standalone selects (strictly below `@layer nv-s`).
-pub const SELECT_BASE_CSS: &str = "appearance:auto;display:inline-block;min-width:64px;width:180px;height:36px;padding:0 10px;border-radius:6px;margin:0;cursor:pointer;box-sizing:border-box;";
+pub const SELECT_BASE_CSS: &str = "appearance:auto;display:inline-block;flex-direction:row;align-items:center;min-width:64px;width:180px;height:36px;padding:0 10px;border-radius:6px;margin:0;font-family:inherit;font-size:14px;line-height:normal;cursor:pointer;box-sizing:border-box;";
 /// Static `@layer nv-base` class name applied when a standalone select is disabled.
 pub const SELECT_DISABLED_CLASS: &str = "nv-select-dis";
 /// Static `@layer nv-base` CSS declarations for disabled standalone selects.

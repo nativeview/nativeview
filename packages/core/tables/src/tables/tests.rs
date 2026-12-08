@@ -42,9 +42,16 @@ fn all_core_tables_fit_32_words_and_register_cleanly() {
         .iter()
         .find(|f| f.name == "corner_curve")
         .unwrap();
+    let cs_field = Visual::DESC
+        .fields
+        .iter()
+        .find(|f| f.name == "color_scheme")
+        .unwrap();
     assert_eq!(vis_field.effects, nativeview_abi::table::effect::PAINT);
     assert_eq!(cc_field.effects, nativeview_abi::table::effect::PAINT);
+    assert_eq!(cs_field.effects, nativeview_abi::table::effect::PAINT);
     assert_eq!(cc_field.word, vis_field.word, "corner_curve must share word with visibility");
+    assert_eq!(cs_field.word, vis_field.word, "color_scheme must share word with visibility");
     assert_eq!(
         Visual::DESC.word_effects[vis_field.word as usize],
         nativeview_abi::table::effect::PAINT

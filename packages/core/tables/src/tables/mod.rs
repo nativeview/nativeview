@@ -225,6 +225,36 @@ pub fn is_subtree_display_none(store: &nativeview_store::NodeStore, id: nativevi
     false
 }
 
+/// Per-subtree color-scheme hint for native OS controls and scrollbars (CSS `color-scheme`).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_store::WordEnum)]
+pub enum ColorSchemeHint {
+    /// Inherit color scheme from ancestor or host OS.
+    #[default]
+    Auto = 0,
+    /// Light appearance (`color-scheme: light`).
+    Light = 1,
+    /// Dark appearance (`color-scheme: dark`).
+    Dark = 2,
+}
+
+impl From<nativeview_abi::ColorScheme> for ColorSchemeHint {
+    #[inline(always)]
+    fn from(scheme: nativeview_abi::ColorScheme) -> Self {
+        match scheme {
+            nativeview_abi::ColorScheme::Light => Self::Light,
+            nativeview_abi::ColorScheme::Dark => Self::Dark,
+        }
+    }
+}
+
+impl From<Option<nativeview_abi::ColorScheme>> for ColorSchemeHint {
+    #[inline(always)]
+    fn from(scheme: Option<nativeview_abi::ColorScheme>) -> Self {
+        scheme.map_or(Self::Auto, Self::from)
+    }
+}
+
 /// Default cross-platform core realization priority order (`TextContent`).
 /// Container modifiers (`Scroll`, `Blur`, `Accessibility`, etc.) have `realization_priority = 0`
 /// and never override a node's realizing leaf. Higher-priority module tables (static or dynamic

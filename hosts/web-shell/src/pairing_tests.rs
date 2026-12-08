@@ -186,3 +186,67 @@ fn pair_client_machine_rejects_bad_frames_and_unauthorized_reject() {
     assert!(client.on_binary_message(&reject).is_err());
     assert!(matches!(client.state(), PairClientState::Rejected(_)));
 }
+
+#[test]
+fn paired_dev_web_session_renders_all_7_native_controls() {
+    let token = "nv_web_pair_native_controls_token";
+    let server = NvWireServer::bind_sync(NvWireServerConfig::new(
+        "127.0.0.1:0".parse().unwrap(),
+        "127.0.0.1:0".parse().unwrap(),
+        token,
+    ))
+    .expect("bind NvWireServer");
+
+    let mut ks_state = nativeview_example_kitchen_sink_app::KitchenSinkState::default();
+    ks_state.active_section = nativeview_example_kitchen_sink_app::GallerySection::Forms;
+    let store = std::sync::Arc::new(std::sync::Mutex::new(ks_state));
+    let mut kitchen_sink =
+        nativeview_example_kitchen_sink_app::create_surface_with_store(SurfaceId::ROOT, store);
+    let frame1 = kitchen_sink.render_nv02_slice(FrameId(1)).to_vec();
+    server
+        .broadcast_scene_keyframe(1, &frame1)
+        .expect("seed Forms keyframe");
+
+    let viewport = Viewport {
+        width: 1280.0,
+        height: 840.0,
+        scale_factor: 1.0,
+    };
+    let mut web_session = PairedWebSession::new_with_registrar(
+        SurfaceId::ROOT,
+        WebBackend::new(),
+        viewport,
+        token,
+        crate::register_dev_web_systems,
+        nativeview_web_html::register_web_html_tables,
+    );
+
+    let ws_url = format!("ws://127.0.0.1:{}/nativeview-wire", server.wss_addr().port());
+    let (mut ws, _) = tungstenite::connect(&ws_url).expect("connect WS");
+    ws.send(Message::Binary(web_session.build_hello().into())).unwrap();
+
+    while web_session.frames_received() == 0 {
+        let Message::Binary(msg) = ws.read().expect("read ws binary") else {
+            continue;
+        };
+        let reply = web_session
+            .on_pair_binary_message(&msg)
+            .expect("valid NvWireFrame");
+        if !reply.is_empty() {
+            ws.send(Message::Binary(reply.into())).unwrap();
+        }
+        while let Some(extra) = web_session.take_outbound_message() {
+            ws.send(Message::Binary(extra.into())).unwrap();
+        }
+    }
+
+    let html = web_session.render_html();
+    assert!(html.contains("data-testid=\"ks-native-button\"") && html.contains("<button "), "{html}");
+    assert!(html.contains("data-testid=\"ks-native-switch\"") && html.contains("role=\"switch\""), "{html}");
+    assert!(html.contains("data-testid=\"ks-native-checkbox\"") && html.contains("data-nv-checkbox-state=\"indeterminate\""), "{html}");
+    assert!(html.contains("data-testid=\"ks-native-slider\"") && html.contains("type=\"range\""), "{html}");
+    assert!(html.contains("data-testid=\"ks-native-progress\"") && html.contains("<progress "), "{html}");
+    assert!(html.contains("data-testid=\"ks-native-select\"") && html.contains("<select "), "{html}");
+    assert!(html.contains("data-testid=\"ks-native-date-picker\"") && html.contains("type=\"date\""), "{html}");
+    server.shutdown();
+}

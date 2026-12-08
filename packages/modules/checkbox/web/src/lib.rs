@@ -18,15 +18,13 @@ use std::sync::{Arc, Mutex};
 use nativeview_abi::ColorRgba;
 #[cfg(target_arch = "wasm32")]
 use nativeview_abi::InteractionEvent;
-use nativeview_abi::hash::HashSet;
+use nativeview_abi::hash::HashMap;
 use nativeview_backend_web::css::WriteCss;
 use nativeview_backend_web::html::write_attr;
 use nativeview_backend_web::{
     ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableRegistry, WebTableSystem,
 };
-#[cfg(any(target_arch = "wasm32", test))]
-use nativeview_checkbox::CheckboxState;
-use nativeview_checkbox::Checkbox;
+use nativeview_checkbox::{Checkbox, CheckboxState};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_tables::tables::{Accessibility, Interaction, has_visual_children};
 
@@ -109,7 +107,7 @@ fn sync_checkbox_idl_props(el: &web_sys::Element, state: CheckboxState, disabled
 /// [`WebTableSystem`] plugin for [`Checkbox`] (`nv.checkbox`).
 #[derive(Debug, Default, Clone)]
 pub struct CheckboxWebSystem {
-    active_inputs: Arc<Mutex<HashSet<NodeId>>>,
+    committed_states: Arc<Mutex<HashMap<NodeId, CheckboxState>>>,
 }
 
 impl CheckboxWebSystem {
@@ -120,10 +118,10 @@ impl CheckboxWebSystem {
     }
 
     /// Number of currently mounted standalone `<input type="checkbox">` nodes tracked for lazy
-    /// `wasm32` root click listener attachment.
+    /// `wasm32` root controlled-snapback listener attachment.
     #[inline]
     pub fn active_input_count(&self) -> usize {
-        self.active_inputs
+        self.committed_states
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .len()
@@ -247,9 +245,12 @@ impl WebTableSystem for CheckboxWebSystem {
         let is_input = ctx.resolved_tag(store, node).eq_ignore_ascii_case("input");
         let state = row.state();
         let is_new_input = {
-            let mut active = self.active_inputs.lock().unwrap_or_else(|e| e.into_inner());
+            let mut active = self
+                .committed_states
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             if is_input {
-                active.insert(node)
+                active.insert(node, state).is_none()
             } else {
                 active.remove(&node);
                 false
@@ -319,14 +320,14 @@ impl WebTableSystem for CheckboxWebSystem {
     }
 
     fn remove_node(&self, _ctx: &mut WebSystemCommitCtx<'_>, node: NodeId) {
-        self.active_inputs
+        self.committed_states
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&node);
     }
 
     fn reset(&self) {
-        self.active_inputs
+        self.committed_states
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
@@ -335,7 +336,7 @@ impl WebTableSystem for CheckboxWebSystem {
     #[cfg(target_arch = "wasm32")]
     fn sync_root_listeners(&self, ctx: &mut nativeview_backend_web::WebRootEventsCtx<'_>) {
         let has_active = !self
-            .active_inputs
+            .committed_states
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .is_empty();
@@ -346,25 +347,50 @@ impl WebTableSystem for CheckboxWebSystem {
         if ctx.is_attached() {
             return;
         }
-        let r = ctx.root.clone();
-        // Prevent browser default checkbox mutation so Rust commits remain the single writer of
-        // `el.checked` / `el.indeterminate` while letting `click` bubble to `attach_click`.
-        ctx.on_root("click", false, move |ev| {
-            use wasm_bindgen::JsCast;
-            let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
-                return;
-            };
-            if nativeview_backend_web::collect_ancestors(&el, &r).is_empty() {
-                return;
-            }
-            if el.has_attribute("data-nv-checkbox-state")
-                && el
-                    .dyn_ref::<web_sys::HtmlInputElement>()
-                    .is_some_and(|inp| inp.type_().eq_ignore_ascii_case("checkbox"))
-            {
-                ev.prevent_default();
-            }
-        });
+        // Snap controlled `<input type="checkbox">` `.checked` / `.indeterminate` back to the last
+        // Rust-committed `CheckboxState` after `click` / `change` without calling
+        // `ev.prevent_default()` (which would cause the browser's post-dispatch canceled-activation
+        // revert to clobber accepted synchronous Rust commits).
+        let attach_snap = |ctx: &mut nativeview_backend_web::WebRootEventsCtx<'_>,
+                           dom_event: &'static str| {
+            let r = ctx.root.clone();
+            let committed = Arc::clone(&self.committed_states);
+            ctx.on_root(dom_event, false, move |ev| {
+                use wasm_bindgen::JsCast;
+                let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
+                    return;
+                };
+                if !el.has_attribute("data-nv-checkbox-state") {
+                    return;
+                }
+                let Some(inp) = el.dyn_ref::<web_sys::HtmlInputElement>() else {
+                    return;
+                };
+                if !inp.type_().eq_ignore_ascii_case("checkbox") {
+                    return;
+                }
+                let chain = nativeview_backend_web::collect_ancestors(&el, &r);
+                let Some(&(target_id, _)) = chain.first() else {
+                    return;
+                };
+                if let Some(&expected) = committed
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(&target_id)
+                {
+                    let checked = expected.is_checked();
+                    let indet = expected.is_indeterminate();
+                    if inp.checked() != checked {
+                        inp.set_checked(checked);
+                    }
+                    if inp.indeterminate() != indet {
+                        inp.set_indeterminate(indet);
+                    }
+                }
+            });
+        };
+        attach_snap(ctx, "click");
+        attach_snap(ctx, "change");
         // Prevent browser default Space toggle on raw `<input type="checkbox" data-nv-checkbox-state>`
         // (even without explicit `role="checkbox"`) whenever a Rust `KeyDown` listener handles it.
         let r_key = ctx.root.clone();
@@ -407,6 +433,17 @@ impl WebTableSystem for CheckboxWebSystem {
     #[cfg(target_arch = "wasm32")]
     fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
         if let Some(row) = store.try_row::<Checkbox>(node) {
+            if el.tag_name().eq_ignore_ascii_case("input") && !has_visual_children(store, node) {
+                self.committed_states
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(node, row.state());
+            } else {
+                self.committed_states
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&node);
+            }
             let disabled = CoreCheckboxAttrs::resolve(store, node, row.disabled()).effective_disabled;
             sync_checkbox_idl_props(el, row.state(), disabled);
         }

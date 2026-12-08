@@ -62,6 +62,7 @@ pub fn lerp_style_props(from: &VisualSnapshot, to: &VisualSnapshot, t: f32) -> V
         border_width: lerp_f32(from.border_width, to.border_width, t).max(0.0),
         border_radius: lerp_f32(from.border_radius, to.border_radius, t).max(0.0),
         corner_curve: if t >= 0.5 { to.corner_curve } else { from.corner_curve },
+        color_scheme: if t >= 0.5 { to.color_scheme } else { from.color_scheme },
         outline_color: lerp_color_rgba(from.outline_color, to.outline_color, t),
         outline_width: lerp_f32(from.outline_width, to.outline_width, t).max(0.0),
         outline_offset: lerp_f32(from.outline_offset, to.outline_offset, t),

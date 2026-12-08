@@ -9,6 +9,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { runCoreControlsSuite } from "./core_controls.mjs";
+import { runNativeControlsSuite } from "./native_controls.mjs";
 import { runDynamicTypeBehavioralSuite } from "./dynamic_type_behavioral.mjs";
 import { runForcedColorsBehavioralSuite } from "./forced_colors.mjs";
 import { runContainerQuerySuite } from "./container_query.mjs";
@@ -364,6 +365,7 @@ export async function runKitchenSinkBehavioralSuite({
   );
   await runCoreControlsSuite({ cdp, evalJs, waitForCondition, clickElement, pressKey });
   await capturePng(cdp, qaDir, "desktop-02b-core-controls");
+  await runNativeControlsSuite({ cdp, evalJs, waitForCondition, clickElement, pressKey, setViewport, capturePng, qaDir });
 
   // =========================================================================
   // 3. Selection & Dates: Combobox + DatePicker anchored top-layer popovers & ARIA

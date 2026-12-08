@@ -292,6 +292,12 @@ pub trait StylePatchExt: Sized {
         self.row_patch_mut().set(Visual::CORNER_CURVE, curve);
         self
     }
+    /// Sets `Visual::color_scheme` (`Auto`, `Light`, or `Dark`) for native controls & scrollbars.
+    #[inline]
+    fn color_scheme(mut self, scheme: impl Into<crate::tables::ColorSchemeHint>) -> Self {
+        self.row_patch_mut().set(Visual::COLOR_SCHEME, scheme.into());
+        self
+    }
     /// Alias for [`Self::corner_curve`] (`border-curve: continuous`).
     #[inline]
     fn border_curve(self, curve: crate::tables::CornerCurve) -> Self {

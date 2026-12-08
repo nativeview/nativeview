@@ -16,6 +16,7 @@ import { runForcedColorsBehavioralSuite } from "./forced_colors.mjs";
 import { runKitchenSinkBehavioralSuite, setViewport } from "./kitchen_sink_behavioral.mjs";
 import { runLinkingWebSuite } from "./linking.mjs";
 import { runNativeComponentWebSuite } from "./native_component.mjs";
+import { runNativeControlsSuite } from "./native_controls.mjs";
 import { runStudioStoragePersistenceSuite } from "./studio_views.mjs";
 import { runTvGamepadE2eSuite } from "./tv_gamepad.mjs";
 import { runTvLiveProbesSuite } from "./tv_probes.mjs";
@@ -32,6 +33,14 @@ const navigate = (ctx, testId, label) =>
 
 const ONLY_SUITES = {
   "kitchen-sink": { ...KITCHEN_SINK, run: (ctx) => runKitchenSinkBehavioralSuite(ctx) },
+  "native-controls": {
+    ...KITCHEN_SINK,
+    async run(ctx) {
+      await setViewport(ctx.cdp, 1280, 840, false);
+      await navigate(ctx, "ks-nav-forms", "Navigate to Forms");
+      await runNativeControlsSuite({ ...ctx, setViewport });
+    },
+  },
   "core-controls": {
     ...KITCHEN_SINK,
     async run(ctx) {
