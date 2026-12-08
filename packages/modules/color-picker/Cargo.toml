@@ -36,6 +36,27 @@ header = "<nv/color_picker/apple/plugin.h>"
 objc = true
 factory = "nv::color_picker::apple::make_color_picker_view_component"
 
+[package.metadata.nativeview.component.gtk]
+subdir = "color-picker/gtk"
+target = "nv::color_picker_gtk"
+raw_targets = ["nv_color_picker_gtk"]
+header = "<nv/color_picker/gtk/component.hpp>"
+factory = "nv::color_picker_gtk::make_color_picker_component"
+
+[package.metadata.nativeview.component.qt]
+subdir = "color-picker/qt"
+target = "nv::color_picker_qt"
+raw_targets = ["nv_color_picker_qt"]
+header = "<nv/color_picker/qt/component.hpp>"
+factory = "nv::color_picker_qt::make_color_picker_component"
+
+[package.metadata.nativeview.component.windows]
+subdir = "color-picker/windows"
+target = "nv::color_picker_windows"
+raw_targets = ["nv_color_picker_windows"]
+header = "<nv/color_picker/windows/component.hpp>"
+factory = "nv::color_picker_windows::make_color_picker_component"
+
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-layout = { workspace = true, optional = true }

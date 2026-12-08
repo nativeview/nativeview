@@ -26,6 +26,14 @@
 #if NV_MOD_DATE_PICKER
 #include <nv/date_picker/nv_date_picker_tables.generated.h>
 #endif
+#if NV_MOD_SEGMENTED_CONTROL
+#include <nv/segmented_control/nv_segmented_control_tables.generated.h>
+#include <nv/segmented_control/state.hpp>
+#endif
+#if NV_MOD_COLOR_PICKER
+#include <nv/color_picker/nv_color_picker_tables.generated.h>
+#include <nv/color_picker/state.hpp>
+#endif
 #if NV_MOD_TEXT_INPUT
 #include <nv/text_input/qt/component.hpp>
 #endif
@@ -391,6 +399,86 @@ void test_quick_select_and_date_picker() {
 }
 #endif
 
+#if NV_MOD_SEGMENTED_CONTROL && NV_MOD_COLOR_PICKER
+void test_quick_segmented_control_and_color_picker() {
+  constexpr uint32_t kSeg = 2u, kCp = 3u, kOptsRes = 58u;
+  const std::array<nv::segmented_control::SegmentOptionView, 3> opts{{
+      {"d", "Day", false},
+      {"w", "Week", true},
+      {"m", "Month", false},
+  }};
+
+  ScriptedApp app;
+  h::Nv02Writer& w = app.w;
+  w.create(1u);
+  w.set(1u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(255, 255, 255));
+  w.set(1u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_FLEX_DIRECTION, NV_FLEX_DIRECTION_COLUMN);
+
+  w.create(kSeg);
+  size_node(w, kSeg, 240.0f, 32.0f);
+  w.define_resource(kOptsRes, nv::segmented_control::kSegmentedOptionsKind,
+                    nv::segmented_control::encode_segmented_options_bytes(opts));
+  w.set(kSeg, NV_TABLE_SEGMENTED_CONTROL_DESC, NV_TABLE_SEGMENTED_CONTROL_OPTIONS, kOptsRes);
+  w.set(kSeg, NV_TABLE_SEGMENTED_CONTROL_DESC, NV_TABLE_SEGMENTED_CONTROL_SELECTED_INDEX, 0u);
+  (void)w.set_str(kSeg, NV_TABLE_SEGMENTED_CONTROL_DESC, NV_TABLE_SEGMENTED_CONTROL_LABEL, "Period");
+  w.set(kSeg, NV_TABLE_SEGMENTED_CONTROL_DESC, NV_TABLE_SEGMENTED_CONTROL_TINT, h::rgba(220, 38, 38));
+  w.set(kSeg, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_COLOR_SCHEME, NV_COLOR_SCHEME_HINT_DARK);
+
+  w.create(kCp);
+  size_node(w, kCp, 140.0f, 32.0f);
+  w.set(kCp, NV_TABLE_COLOR_PICKER_DESC, NV_TABLE_COLOR_PICKER_VALUE, h::rgba(16, 185, 129, 128));
+  w.set_bool(kCp, NV_TABLE_COLOR_PICKER_DESC, NV_TABLE_COLOR_PICKER_SUPPORTS_ALPHA, true);
+  (void)w.set_str(kCp, NV_TABLE_COLOR_PICKER_DESC, NV_TABLE_COLOR_PICKER_LABEL, "Accent");
+
+  const uint32_t kids[] = {kSeg, kCp};
+  w.set_children(1u, kids);
+
+  QuickHarness q(QSize(260, 88));
+  ProbeItem& item = *q.item;
+  nv::host_modules::register_component_plugins(item.host());
+  NV_CHECK(item.host().attach_interface(&ScriptedApp::get_interface));
+  const QImage img = q.grab();
+
+  // SegmentedControl red active pill on segment 0 (left third: x in [4..76], y in [4..28]).
+  size_t red_seg_px = 0u;
+  for (int y = 4; y < 28; ++y) {
+    for (int x = 4; x < 76; ++x) {
+      const QColor c = img.pixelColor(x, y);
+      if (c.red() > 170 && c.green() < 80) ++red_seg_px;
+    }
+  }
+  NV_CHECK(red_seg_px > 200u);
+
+  // ColorPicker green semi-transparent swatch over checkerboard in rows [36..60], x in [4..28].
+  size_t green_cp_px = 0u;
+  for (int y = 36; y < 60; ++y) {
+    for (int x = 4; x < 28; ++x) {
+      const QColor c = img.pixelColor(x, y);
+      if (c.green() > c.red() + 30) ++green_cp_px;
+    }
+  }
+  NV_CHECK(green_cp_px > 100u);
+
+  const auto seg_a11y = item.accessibilityInfoForNodeId(kSeg);
+  NV_CHECK(seg_a11y.has_value() && seg_a11y->role == QAccessible::Grouping && seg_a11y->label == "Period" &&
+           seg_a11y->value_text == "Day");
+  const auto cp_a11y = item.accessibilityInfoForNodeId(kCp);
+  NV_CHECK(cp_a11y.has_value() && cp_a11y->role == QAccessible::Button && cp_a11y->label == "Accent" &&
+           cp_a11y->value_text == "#10b98180");
+
+  // In-place resource mutation updates SegmentedControlQuickItem value_text.
+  const std::array<nv::segmented_control::SegmentOptionView, 3> opts2{{
+      {"d", "24h", false},
+      {"w", "7d", false},
+      {"m", "30d", false},
+  }};
+  w.define_resource(kOptsRes, nv::segmented_control::kSegmentedOptionsKind,
+                    nv::segmented_control::encode_segmented_options_bytes(opts2));
+  flush(item.host());
+  NV_CHECK(item.accessibilityInfoForNodeId(kSeg)->value_text == "24h");
+}
+#endif
+
 }  // namespace
 
 void nv_test_qt_quick_components() {
@@ -405,5 +493,8 @@ void nv_test_qt_quick_components() {
 #endif
 #if NV_MOD_SELECT && NV_MOD_DATE_PICKER
   test_quick_select_and_date_picker();
+#endif
+#if NV_MOD_SEGMENTED_CONTROL && NV_MOD_COLOR_PICKER
+  test_quick_segmented_control_and_color_picker();
 #endif
 }

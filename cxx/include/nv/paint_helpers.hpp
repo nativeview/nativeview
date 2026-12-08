@@ -40,6 +40,7 @@ struct ControlStyleOverrides {
   std::optional<float> visual_border_width;
   std::optional<float> visual_border_radius;
   bool has_explicit_opacity = false;
+  bool is_dark = false;
 
   std::optional<Rgba> text_color;
   std::optional<float> font_size;
@@ -59,10 +60,33 @@ struct ControlStyleOverrides {
   friend bool operator==(const ControlStyleOverrides&, const ControlStyleOverrides&) = default;
 };
 
-/// Reads explicit `Visual` and `Typography` overrides (plus inherited font family) for `node_index`.
+/// Resolves effective dark color scheme by walking `Visual::color_scheme` from `start_index` up
+/// its ancestor chain (`Dark` -> true, `Light` -> false, `Auto` -> inherit, fallback `default_dark`).
+[[nodiscard]] inline bool resolve_effective_is_dark(const SceneReader& scene, const BoundTable& visual_table,
+                                                    uint32_t start_index, bool default_dark = false) noexcept {
+  uint32_t cur = start_index;
+  for (uint32_t hops = 0u; hops < 256u; ++hops) {
+    const NvNodeRow* row = scene.row(cur);
+    if (row == nullptr || (row->flags & NV_NODE_ROW_FLAG_LIVE) == 0u) break;
+    if (const RowRef vr = visual_table.at(cur, *row); vr.present()) {
+      const uint32_t cs = vr.bits(NV_TABLE_VISUAL_COLOR_SCHEME);
+      if (cs == NV_COLOR_SCHEME_HINT_DARK) return true;
+      if (cs == NV_COLOR_SCHEME_HINT_LIGHT) return false;
+    }
+    const uint32_t parent_id = row->parent;
+    if (parent_id == 0u) break;
+    const uint32_t parent_idx = nv::host::node_index(parent_id);
+    if (parent_idx == cur) break;
+    cur = parent_idx;
+  }
+  return default_dark;
+}
+
+/// Reads explicit `Visual` and `Typography` overrides (plus inherited font family and color scheme) for `node_index`.
 inline void read_control_style_overrides(const SceneReader& scene, const SceneTables& tables, uint32_t node_index,
-                                         ControlStyleOverrides& out) {
+                                         ControlStyleOverrides& out, bool default_dark = false) {
   out = ControlStyleOverrides{};
+  out.is_dark = resolve_effective_is_dark(scene, tables.visual, node_index, default_dark);
   if (const NvNodeRow* node_row = scene.row(node_index)) {
     if (const RowRef vr = tables.visual.at(node_index, *node_row); vr.present()) {
       const Rgba bg{vr.bits(NV_TABLE_VISUAL_BACKGROUND)};
@@ -87,6 +111,7 @@ inline void read_control_style_overrides(const SceneReader& scene, const SceneTa
                  !vr.opt_bits(NV_TABLE_VISUAL_Z_INDEX).has_value() && vr.bits(NV_TABLE_VISUAL_BOX_SHADOWS) == 0u &&
                  vr.f32(NV_TABLE_VISUAL_OUTLINE_WIDTH) <= 0.0f &&
                  vr.bits(NV_TABLE_VISUAL_VISIBILITY) == NV_VISIBILITY_INHERIT &&
+                 vr.bits(NV_TABLE_VISUAL_COLOR_SCHEME) == NV_COLOR_SCHEME_HINT_AUTO &&
                  vr.bits(NV_TABLE_VISUAL_OVERFLOW_X) == NV_OVERFLOW_VISIBLE &&
                  vr.bits(NV_TABLE_VISUAL_OVERFLOW_Y) == NV_OVERFLOW_VISIBLE) {
         out.visual_border_radius = 0.0f;
