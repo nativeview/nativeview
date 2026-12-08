@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NativeView Web Element Showcase</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      min-height: 100%;
+      background: #0f172a;
+      color: #f8fafc;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    #app {
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      padding: 24px;
+      box-sizing: border-box;
+    }
+  </style>
+</head>
+<body>
+  <div id="app">Loading NativeView Web Element showcase...</div>
+  <script type="module">
+    class NvStatusCard extends HTMLElement {
+      static get observedAttributes() {
+        return ["tone", "label", "count", "data-state"];
+      }
+
+      constructor() {
+        super();
+        this.attachShadow({ mode: "open" });
+      }
+
+      connectedCallback() {
+        this.classList.add("hydrated");
+        this.render();
+      }
+
+      attributeChangedCallback() {
+        this.render();
+      }
+
+      render() {
+        const tone = this.getAttribute("tone") || "info";
+        const label = this.getAttribute("label") || "";
+        const count = this.getAttribute("count") || "0";
+        const state = this.getAttribute("data-state");
+        const accent =
+          tone === "success" ? "#22c55e" : tone === "warning" ? "#f59e0b" : "#38bdf8";
+
+        this.shadowRoot.innerHTML = `
+          <style>
+            :host {
+              display: block;
+              box-sizing: border-box;
+              color: #f8fafc;
+              font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+            }
+            .shell {
+              display: flex;
+              align-items: center;
+              justify-content: space-between;
+              gap: 12px;
+            }
+            .meta {
+              display: flex;
+              flex-direction: column;
+              gap: 4px;
+            }
+            .eyebrow {
+              font-size: 11px;
+              letter-spacing: 0.06em;
+              text-transform: uppercase;
+              color: ${accent};
+              font-weight: 700;
+            }
+            .label {
+              font-size: 16px;
+              font-weight: 600;
+            }
+            .pills {
+              display: flex;
+              gap: 8px;
+              align-items: center;
+            }
+            .pill {
+              padding: 4px 10px;
+              border-radius: 999px;
+              border: 1px solid ${accent};
+              font-size: 12px;
+              font-weight: 600;
+            }
+          </style>
+          <div class="shell">
+            <div class="meta">
+              <span class="eyebrow">Shadow DOM &middot; ${tone}</span>
+              <span class="label">${label}</span>
+            </div>
+            <div class="pills">
+              <span class="pill">count=${count}</span>
+              <span class="pill">data-state=${state ?? "none"}</span>
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    if (!customElements.get("nv-status-card")) {
+      customElements.define("nv-status-card", NvStatusCard);
+    }
+
+    import init, { start_web_element_showcase } from "./pkg/nativeview_web_element_showcase.js";
+
+    async function boot() {
+      await init();
+      window.__nvWebElementShowcase = start_web_element_showcase("app");
+    }
+
+    boot().catch((err) => {
+      document.getElementById("app").textContent = "Failed to load showcase: " + String(err);
+      console.error(err);
+    });
+  </script>
+</body>
+</html>
