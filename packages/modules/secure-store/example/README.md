@@ -1,6 +1,6 @@
 # `nativeview-secure-store` Standalone Showcase Examples
 
-Interactive cross-platform showcases exercising `nativeview-secure-store` across Desktop Skia, macOS SwiftUI (`Security.framework` Keychain), Android (`AndroidKeyStore` AES-256-GCM), Linux GTK4 + GIO (`org.freedesktop.secrets`), and Flutter:
+Interactive cross-platform showcases exercising `nativeview-secure-store` across Desktop Skia, Apple SwiftUI (macOS & iOS Simulator `Security.framework` Keychain), Android (`AndroidKeyStore` AES-256-GCM), Linux GTK4 + GIO (`org.freedesktop.secrets`), and Flutter:
 
 - Storing, reading (masked/revealed), overwriting, and deleting both UTF-8 text and arbitrary binary payloads (including embedded `0x00` bytes),
 - Key validation rejecting empty and embedded-NUL `(service, account)` pairs with `InvalidArg`,
@@ -36,6 +36,19 @@ Standalone SwiftPM showcase in `packages/modules/secure-store/example/macos/` de
 swift build --package-path packages/modules/secure-store/example/macos -Xswiftc -warnings-as-errors
 swift test --package-path packages/modules/secure-store/example/macos -Xswiftc -warnings-as-errors
 swift run --package-path packages/modules/secure-store/example/macos SecureStoreShowcaseApp
+```
+
+## Apple iOS Simulator (`ios/`)
+
+Standalone iOS Simulator `.app` bundle in `packages/modules/secure-store/example/ios/` mounting the shared `ShowcaseKit` (`SecureStoreShowcaseView`) over `AppleSecureStoreHost` (`Security.framework` Keychain) and `In-Memory Preview`. Ad-hoc signs the Simulator bundle with `entitlements.plist` (`application-identifier` and `keychain-access-groups`) so `SecItem*` operations work on iOS Simulator without `-34018` (`errSecMissingEntitlement`), while still surfacing any Keychain errors cleanly and keeping `In-Memory Preview` always available.
+
+```bash
+# Build NvSecureStoreShowcase.app for iOS Simulator (Swift 6, warnings as errors)
+./packages/modules/secure-store/example/ios/build-simulator.sh
+
+# Install and launch on a booted iOS Simulator
+xcrun simctl install booted packages/modules/secure-store/example/ios/build/NvSecureStoreShowcase.app
+xcrun simctl launch booted io.github.nativeview.secure-store-showcase
 ```
 
 ## Android

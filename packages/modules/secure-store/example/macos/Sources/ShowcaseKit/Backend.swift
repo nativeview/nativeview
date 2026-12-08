@@ -4,7 +4,11 @@ import NativeViewHost
 import NativeViewSecureStoreApple
 
 public enum DriverMode: String, CaseIterable, Identifiable, Sendable {
+    #if os(iOS)
+    case appleKeychain = "iOS Keychain"
+    #else
     case appleKeychain = "macOS Keychain"
+    #endif
     case inMemory = "In-Memory Preview"
 
     public var id: String { rawValue }

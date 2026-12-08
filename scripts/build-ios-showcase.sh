@@ -16,6 +16,7 @@ BUNDLE_ID=""
 BUILD_DIR=""
 IOS_MIN="16.0"
 EXTRA_PLIST=""
+ENTITLEMENTS=""
 SKIP_CODEGEN="${NV_SKIP_CODEGEN:-0}"
 SOURCES=()
 INCLUDES=()
@@ -27,7 +28,7 @@ Usage: scripts/build-ios-showcase.sh \
   --package-dir <path> --scheme <name> --source <file.swift> \
   --app-name <ExecName> --display-name <Label> --bundle-id <id> \
   --build-dir <dir> [--include <dir>...] [--framework <Name>...] \
-  [--ios-min <ver>] [--extra-plist <xml>] [--skip-codegen]
+  [--ios-min <ver>] [--extra-plist <xml>] [--entitlements <plist>] [--skip-codegen]
 EOF
   exit 2
 }
@@ -47,6 +48,7 @@ while [[ $# -gt 0 ]]; do
     --framework) need_val "$@"; FRAMEWORKS+=("$2"); shift 2 ;;
     --ios-min) need_val "$@"; IOS_MIN="$2"; shift 2 ;;
     --extra-plist) need_val "$@"; EXTRA_PLIST="$2"; shift 2 ;;
+    --entitlements) need_val "$@"; ENTITLEMENTS="$2"; shift 2 ;;
     --skip-codegen) SKIP_CODEGEN=1; shift ;;
     -h|--help) usage ;;
     *) echo "error: unknown argument: $1" >&2; usage ;;
@@ -188,5 +190,13 @@ ${EXTRA_PLIST}}
 </plist>
 PLIST
 
-codesign --force --sign - "$APP_BUNDLE"
+CODESIGN_FLAGS=(--force --sign -)
+if [[ -n "$ENTITLEMENTS" ]]; then
+  if [[ ! -f "$ENTITLEMENTS" ]]; then
+    echo "error: entitlements file not found: $ENTITLEMENTS" >&2
+    exit 2
+  fi
+  CODESIGN_FLAGS+=(--entitlements "$ENTITLEMENTS")
+fi
+codesign "${CODESIGN_FLAGS[@]}" "$APP_BUNDLE"
 echo "Built iOS Simulator bundle: $APP_BUNDLE"
