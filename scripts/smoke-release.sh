@@ -117,7 +117,7 @@ smoke_npm() {
   echo "=== [channel: npm] Verifying @nativeview/{host,web,cli}@${VERSION} ==="
   local dir="${WORK_DIR}/npm-consumer"
   if [ "$DRY_RUN" = "true" ]; then
-    echo "  [dry-run] npm install @nativeview/host@${VERSION} @nativeview/web@${VERSION} @nativeview/cli@${VERSION} in ${dir}, verify ESM imports + npx nv --version"
+    echo "  [dry-run] npm install @nativeview/host@${VERSION} @nativeview/web@${VERSION} @nativeview/cli@${VERSION} in ${dir}, verify ESM imports + ./node_modules/.bin/nv --version"
     return 0
   fi
 
@@ -136,7 +136,12 @@ EOF
       "@nativeview/web@${VERSION}" \
       "@nativeview/cli@${VERSION}"
     node -e "import('@nativeview/host').then(() => import('@nativeview/web')).then(() => console.log('ESM imports OK'))"
-    npx --no-install nv --version
+    nv_out="$(./node_modules/.bin/nv --version)"
+    echo "CLI version: ${nv_out}"
+    case "$nv_out" in
+      *"${VERSION}"*) ;;
+      *) echo "error: expected nv --version to include ${VERSION}, got: ${nv_out}" >&2; exit 1 ;;
+    esac
   )
   echo "  [pass] npm clean-room install & import succeeded."
 }
