@@ -18,5 +18,5 @@ To also run the live Rust WAL `dart:ffi` round-trip test:
 ```bash
 cargo build --manifest-path packages/modules/storage/example/cxx/ffi/Cargo.toml
 NV_STORAGE_DYLIB="$PWD/packages/modules/storage/example/cxx/ffi/target/debug/libnv_storage_cxx_example.dylib" \
-  dart test packages/modules/storage/dart/test/storage_dart_test.dart
+  dart test packages/modules/storage/dart/test/verification_test.dart
 ```

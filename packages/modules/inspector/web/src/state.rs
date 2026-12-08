@@ -23,11 +23,42 @@ pub use nativeview_layout::{
 use nativeview_backend_web::{DomOverlayCommitCtx, DomOverlayLayer, WebBackend};
 
 #[cfg(target_arch = "wasm32")]
+#[derive(Clone, Default)]
+struct InspectorHooks {
+    on_close: Option<Rc<dyn Fn()>>,
+    on_flags_change: Option<Rc<dyn Fn(InspectorFlags)>>,
+}
+
+#[cfg(target_arch = "wasm32")]
 thread_local! {
-    static ON_CLOSE_HOOK: std::cell::RefCell<Option<Rc<dyn Fn()>>> =
-        const { std::cell::RefCell::new(None) };
-    static ON_FLAGS_CHANGE_HOOK: std::cell::RefCell<Option<Rc<dyn Fn(InspectorFlags)>>> =
-        const { std::cell::RefCell::new(None) };
+    static INSPECTOR_HOOKS: std::cell::RefCell<nativeview_abi::hash::HashMap<usize, InspectorHooks>> =
+        std::cell::RefCell::new(nativeview_abi::hash::HashMap::default());
+}
+
+#[cfg(target_arch = "wasm32")]
+#[inline]
+fn backend_hook_key(backend: &mut WebBackend) -> usize {
+    backend.with_pending_events(|q| std::ptr::from_mut(q) as usize)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn lookup_hooks(key: usize) -> InspectorHooks {
+    if key == 0 {
+        return InspectorHooks::default();
+    }
+    INSPECTOR_HOOKS.with(|map| map.borrow().get(&key).cloned().unwrap_or_default())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn update_hooks(key: usize, f: impl FnOnce(&mut InspectorHooks)) {
+    INSPECTOR_HOOKS.with(|map| {
+        let mut map = map.borrow_mut();
+        let entry = map.entry(key).or_default();
+        f(entry);
+        if entry.on_close.is_none() && entry.on_flags_change.is_none() {
+            map.remove(&key);
+        }
+    });
 }
 
 pub(crate) const MAX_SC_CANDIDATES: usize = 64;
@@ -92,6 +123,8 @@ pub struct WebInspectorState {
     /// Per-node flush counter `(owner, count, last_frame)` indexed by `NodeIndex`.
     pub(crate) node_flushes: IndexVec<NodeIndex, (NodeId, u64, u64)>,
     #[cfg(target_arch = "wasm32")]
+    pub(crate) backend_key: usize,
+    #[cfg(target_arch = "wasm32")]
     pub(crate) dom: Option<crate::dom::WebInspectorOverlay>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) on_close: Option<Rc<dyn Fn()>>,
@@ -110,6 +143,8 @@ impl WebInspectorState {
             sc_candidates: Vec::new(),
             walk_scratch: Vec::new(),
             node_flushes: IndexVec::new(),
+            #[cfg(target_arch = "wasm32")]
+            backend_key: 0,
             #[cfg(target_arch = "wasm32")]
             dom: None,
             #[cfg(target_arch = "wasm32")]
@@ -221,15 +256,10 @@ impl DomOverlayLayer for WebInspectorState {
             if self.dom.as_ref().is_some_and(|d| !d.is_connected()) {
                 self.dom = None;
             }
-            let on_close = self
-                .on_close
-                .clone()
-                .or_else(|| ON_CLOSE_HOOK.with(|slot| slot.borrow().clone()));
+            let hooks = lookup_hooks(self.backend_key);
+            let on_close = self.on_close.clone().or(hooks.on_close);
             self.on_close = on_close.clone();
-            let on_flags_change = self
-                .on_flags_change
-                .clone()
-                .or_else(|| ON_FLAGS_CHANGE_HOOK.with(|slot| slot.borrow().clone()));
+            let on_flags_change = self.on_flags_change.clone().or(hooks.on_flags_change);
             self.on_flags_change = on_flags_change.clone();
             let overlay = self.dom.get_or_insert_with(|| {
                 crate::dom::WebInspectorOverlay::attach(
@@ -295,11 +325,13 @@ impl WebBackendInspectorExt for WebBackend {
 
     #[cfg(target_arch = "wasm32")]
     fn set_inspector_on_close(&mut self, cb: Option<Rc<dyn Fn()>>) {
-        ON_CLOSE_HOOK.with(|slot| *slot.borrow_mut() = cb.clone());
+        let key = backend_hook_key(self);
+        update_hooks(key, |h| h.on_close = cb.clone());
         if let Some(insp) = self
             .overlay_layer_mut()
             .and_then(|l| l.as_any_mut().downcast_mut::<WebInspectorState>())
         {
+            insp.backend_key = key;
             if let Some(dom) = insp.dom.as_ref() {
                 dom.set_on_close(cb.clone());
             }
@@ -309,11 +341,13 @@ impl WebBackendInspectorExt for WebBackend {
 
     #[cfg(target_arch = "wasm32")]
     fn set_inspector_on_flags_change(&mut self, cb: Option<Rc<dyn Fn(InspectorFlags)>>) {
-        ON_FLAGS_CHANGE_HOOK.with(|slot| *slot.borrow_mut() = cb.clone());
+        let key = backend_hook_key(self);
+        update_hooks(key, |h| h.on_flags_change = cb.clone());
         if let Some(insp) = self
             .overlay_layer_mut()
             .and_then(|l| l.as_any_mut().downcast_mut::<WebInspectorState>())
         {
+            insp.backend_key = key;
             if let Some(dom) = insp.dom.as_ref() {
                 dom.set_on_flags_change(cb.clone());
             }
@@ -375,8 +409,16 @@ fn set_inspector_flags_inner(backend: &mut WebBackend, store: Option<&NodeStore>
         };
         insp.flags.get().is_empty() || detached
     });
+    #[cfg(target_arch = "wasm32")]
+    let hook_key = backend_hook_key(backend);
     if stale || backend.inspector_state().is_none() {
-        backend.set_overlay_layer(Some(Box::new(WebInspectorState::new(flags))));
+        #[cfg_attr(not(target_arch = "wasm32"), allow(unused_mut))]
+        let mut next = WebInspectorState::new(flags);
+        #[cfg(target_arch = "wasm32")]
+        {
+            next.backend_key = hook_key;
+        }
+        backend.set_overlay_layer(Some(Box::new(next)));
     }
     #[cfg(target_arch = "wasm32")]
     let mount_root = backend.mount_root().cloned();
@@ -412,16 +454,12 @@ fn set_inspector_flags_inner(backend: &mut WebBackend, store: Option<&NodeStore>
         if store.is_none() && insp.sc_candidates.is_empty() {
             insp.sc_candidates.extend(live_keys);
         }
+        insp.backend_key = hook_key;
         insp.last_node_count = live_count;
-        let on_close = insp
-            .on_close
-            .clone()
-            .or_else(|| ON_CLOSE_HOOK.with(|slot| slot.borrow().clone()));
+        let hooks = lookup_hooks(hook_key);
+        let on_close = insp.on_close.clone().or(hooks.on_close);
         insp.on_close = on_close.clone();
-        let on_flags_change = insp
-            .on_flags_change
-            .clone()
-            .or_else(|| ON_FLAGS_CHANGE_HOOK.with(|slot| slot.borrow().clone()));
+        let on_flags_change = insp.on_flags_change.clone().or(hooks.on_flags_change);
         insp.on_flags_change = on_flags_change.clone();
         let overlay = insp.dom.get_or_insert_with(|| {
             crate::dom::WebInspectorOverlay::attach(

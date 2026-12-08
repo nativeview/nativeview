@@ -5,7 +5,6 @@
 use std::any::Any;
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
-use std::task::Waker;
 
 use nativeview_backend_web::{WebBackend, WebTableRegistry};
 use nativeview_backend_web_runtime::{
@@ -55,6 +54,19 @@ fn parse_px(cs: &web_sys::CssStyleDeclaration, prop: &str) -> f32 {
 
 fn is_clipped_overflow(val: &str) -> bool {
     matches!(val.trim(), "hidden" | "clip")
+}
+
+fn parent_is_flex_or_grid(win: &web_sys::Window, el: &web_sys::Element) -> bool {
+    let Some(parent) = el.parent_element() else {
+        return false;
+    };
+    let Ok(Some(pcs)) = win.get_computed_style(&parent) else {
+        return false;
+    };
+    matches!(
+        pcs.get_property_value("display").unwrap_or_default().as_str(),
+        "flex" | "inline-flex" | "grid" | "inline-grid"
+    )
 }
 
 /// Measures a live DOM + `nativeview-inspector-web` [`InspectorNodeSnapshot`] for `target`.
@@ -114,7 +126,9 @@ fn measure_live_web_snapshot(
 
     let pos = cs.get_property_value("position").unwrap_or_default();
     let z_raw = cs.get_property_value("z-index").unwrap_or_default();
-    let z_parsed = (!z_raw.is_empty() && z_raw != "auto" && pos != "static")
+    let z_parsed = (!z_raw.is_empty()
+        && z_raw != "auto"
+        && (pos != "static" || parent_is_flex_or_grid(&win, &el)))
         .then(|| z_raw.trim().parse::<i32>().ok())
         .flatten();
     let opacity = cs
@@ -183,6 +197,16 @@ fn sync_live_snapshot(session: &WebAppSession, bridge: &InspectorUiBridge, targe
     }
 }
 
+fn teardown_inspector_hooks(session: &Rc<RefCell<WebAppSession>>) {
+    if let Ok(mut guard) = session.try_borrow_mut() {
+        guard.backend_mut().set_inspector_on_close(None);
+        guard.backend_mut().set_inspector_on_flags_change(None);
+        guard
+            .backend_mut()
+            .set_inspector_flags(InspectorFlags::NONE);
+    }
+}
+
 /// Live handle keeping the mounted browser inspector showcase surface alive until dropped.
 #[wasm_bindgen]
 pub struct WebInspectorShowcaseHandle {
@@ -192,13 +216,7 @@ pub struct WebInspectorShowcaseHandle {
 
 impl Drop for WebInspectorShowcaseHandle {
     fn drop(&mut self) {
-        if let Ok(mut guard) = self.controller.session().try_borrow_mut() {
-            guard.backend_mut().set_inspector_on_close(None);
-            guard.backend_mut().set_inspector_on_flags_change(None);
-            guard
-                .backend_mut()
-                .set_inspector_flags(InspectorFlags::NONE);
-        }
+        teardown_inspector_hooks(self.controller.session());
         self.controller.unmount();
     }
 }
@@ -206,16 +224,18 @@ impl Drop for WebInspectorShowcaseHandle {
 #[wasm_bindgen]
 impl WebInspectorShowcaseHandle {
     /// Flushes queued DOM events, synchronizes UI/host `InspectorFlags` and live DOM snapshot, and
-    /// pumps reactive `SharedSignal` updates into the mounted DOM immediately.
+    /// pumps reactive `SharedSignal` updates into the mounted DOM via the live `WebFrameWaker`.
     pub fn flush(&self) {
         let _ = self.controller.pump_events();
         sync_session_flags(self.controller.session(), self.bridge.flags());
-        if let Ok(mut guard) = self.controller.session().try_borrow_mut() {
+        if let Ok(guard) = self.controller.session().try_borrow() {
             sync_live_snapshot(&guard, &self.bridge, self.bridge.target());
-            let _ = guard.pump_async_work_with(Waker::noop(), || {});
-            sync_live_snapshot(&guard, &self.bridge, self.bridge.target());
-            let _ = guard.pump_async_work_with(Waker::noop(), || {});
         }
+        let _ = self.controller.pump_async_work();
+        if let Ok(guard) = self.controller.session().try_borrow() {
+            sync_live_snapshot(&guard, &self.bridge, self.bridge.target());
+        }
+        let _ = self.controller.pump_async_work();
     }
 
     /// Returns the active [`InspectorFlags`] bitmask currently installed on `WebBackend`.
@@ -334,11 +354,16 @@ pub fn start_inspector_showcase(container_id: &str) -> Result<WebInspectorShowca
                     guards.push(Box::new(shortcut_guard));
                 }
 
-                if let Ok(mut g) = session.try_borrow_mut() {
+                if let Ok(g) = session.try_borrow() {
                     sync_live_snapshot(&g, &bridge_for_guards, bridge_for_guards.target());
-                    let _ = g.pump_async_work_with(Waker::noop(), || {});
                 }
-                (guards, None)
+                let weak_teardown = Rc::downgrade(session);
+                let on_teardown: Box<dyn FnOnce()> = Box::new(move || {
+                    if let Some(s) = weak_teardown.upgrade() {
+                        teardown_inspector_hooks(&s);
+                    }
+                });
+                (guards, Some(on_teardown))
             },
         )),
         ..SurfaceRuntimeHooks::default()
@@ -364,5 +389,6 @@ pub fn start_inspector_showcase(container_id: &str) -> Result<WebInspectorShowca
         hooks,
     )?;
 
+    let _ = controller.pump_async_work();
     Ok(WebInspectorShowcaseHandle { controller, bridge })
 }

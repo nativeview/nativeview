@@ -138,6 +138,8 @@ pub struct SceneController {
     picked: Option<PickedInfo>,
     visible_scratch: Vec<PickRef>,
     last_visible: VisibleCounts,
+    frames_rendered: u64,
+    geometry_uploads: u64,
 }
 
 impl SceneController {
@@ -171,6 +173,8 @@ impl SceneController {
             picked: None,
             visible_scratch: Vec::with_capacity(1200),
             last_visible: VisibleCounts::default(),
+            frames_rendered: 0,
+            geometry_uploads: 0,
         };
         ctrl.load_preset(ScenePreset::ClusterNetwork);
         ctrl
@@ -180,6 +184,16 @@ impl SceneController {
     #[must_use]
     pub const fn scene_id(&self) -> u64 {
         self.scene_id
+    }
+
+    /// Records one published desktop frame and returns this controller's `(frames_rendered, geometry_uploads)`.
+    #[inline]
+    pub fn record_published_frame(&mut self, geometry_uploaded: bool) -> (u64, u64) {
+        self.frames_rendered += 1;
+        if geometry_uploaded {
+            self.geometry_uploads += 1;
+        }
+        (self.frames_rendered, self.geometry_uploads)
     }
 
     #[inline]

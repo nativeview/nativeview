@@ -135,6 +135,27 @@ impl AsyncWakeHandle {
         self.waker.wake_by_ref();
     }
 
+    pub(crate) fn run_async_pump(&self, guard: &mut crate::session::WebAppSession) -> bool {
+        match self.inner.run_direct_pump(&self.waker, |waker| {
+            let res = match guard.pump_async_work_with(waker, || self.inner.clear_mid_pump_wake()) {
+                Ok(out) => (PumpNext::from_hit_cap(out.hit_cap), out.timing.is_some()),
+                Err(err) => {
+                    web_sys::console::error_1(&JsValue::from_str(&format!("[NV Web] {err}")));
+                    (PumpNext::KeepPending, false)
+                }
+            };
+            let _ = guard.sync_tick_demand(crate::wake::raf::browser_now_ms());
+            res
+        }) {
+            Ok(rendered) => rendered,
+            Err(DirectPumpBlocked::Shutdown) => false,
+            Err(DirectPumpBlocked::AlreadyPumping) => {
+                self.wake();
+                false
+            }
+        }
+    }
+
     pub(crate) fn run_event_pump(&self, guard: &mut crate::session::WebAppSession) -> bool {
         match self.inner.run_direct_pump(&self.waker, |waker| {
             let ev = match guard.pump_events() {

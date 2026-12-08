@@ -8,13 +8,64 @@
 
 #![cfg(all(target_arch = "wasm32", feature = "web"))]
 
+use std::cell::{Cell, RefCell};
+use std::future::Future;
+use std::pin::Pin;
+use std::rc::Rc;
+use std::task::{Context, Poll, Waker};
+
 use nativeview_inspector::InspectorFlags;
 use nativeview_inspector_showcase::state::DEFAULT_INSPECTOR_FLAGS;
 use nativeview_inspector_showcase::web::start_inspector_showcase;
+use wasm_bindgen::closure::Closure;
+use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
 
 wasm_bindgen_test_configure!(run_in_browser);
+
+#[wasm_bindgen(inline_js = "export function nv_inspector_test_queue_microtask(cb) { queueMicrotask(() => { try { cb(); } catch (_) {} }); }")]
+extern "C" {
+    fn nv_inspector_test_queue_microtask(cb: &JsValue);
+}
+
+async fn flush_microtasks() {
+    struct MicrotaskFuture {
+        done: Rc<Cell<bool>>,
+        waker: Rc<RefCell<Option<Waker>>>,
+        cb: Option<Closure<dyn FnMut()>>,
+    }
+    impl Future for MicrotaskFuture {
+        type Output = ();
+        fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+            if self.done.get() {
+                return Poll::Ready(());
+            }
+            *self.waker.borrow_mut() = Some(cx.waker().clone());
+            if self.cb.is_none() {
+                let done = Rc::clone(&self.done);
+                let waker = Rc::clone(&self.waker);
+                let cb = Closure::<dyn FnMut()>::new(move || {
+                    done.set(true);
+                    if let Some(w) = waker.borrow_mut().take() {
+                        w.wake();
+                    }
+                });
+                nv_inspector_test_queue_microtask(cb.as_ref());
+                self.cb = Some(cb);
+            }
+            Poll::Pending
+        }
+    }
+    for _ in 0..4 {
+        MicrotaskFuture {
+            done: Rc::new(Cell::new(false)),
+            waker: Rc::new(RefCell::new(None)),
+            cb: None,
+        }
+        .await;
+    }
+}
 
 fn click_test_id(container: &web_sys::Element, test_id: &str) {
     let selector = format!("[data-testid='{test_id}']");
@@ -272,6 +323,136 @@ fn web_inspector_showcase_mounts_dom_overlay_toggles_flags_flashes_and_updates_t
 
     let handle2 = start_inspector_showcase(mount_id).expect("second mount");
     assert_eq!(handle2.inspector_flags_bits(), DEFAULT_INSPECTOR_FLAGS.bits());
+    drop(handle2);
+    assert!(inspector_host(&document).is_none());
+    container.remove();
+}
+
+#[wasm_bindgen_test]
+async fn live_waker_updates_reactive_ui_without_flush_and_replacement_scopes_hooks() {
+    let window = web_sys::window().expect("browser window");
+    let document = window.document().expect("browser document");
+    let body = document.body().expect("document body");
+
+    let mount_id = "nv-inspector-showcase-live-waker-test";
+    if let Some(old) = document.get_element_by_id(mount_id) {
+        old.remove();
+    }
+    while let Some(old_host) = inspector_host(&document) {
+        old_host.remove();
+    }
+
+    let container = document.create_element("div").expect("create mount div");
+    container.set_id(mount_id);
+    let _ = container.set_attribute("style", "width:1024px;height:700px;");
+    body.append_child(&container).expect("append mount div");
+
+    let handle1 = start_inspector_showcase(mount_id).expect("start_inspector_showcase 1");
+    assert!(
+        !text_of(&container, "telemetry-bounds").contains('—'),
+        "initial mount must populate live bounds via pump_async_work without clobbering WebFrameWaker"
+    );
+
+    // 1. Trigger HUD `SC` click WITHOUT calling `handle1.flush()` — live WebFrameWaker must
+    //    update `telemetry-flags` automatically across a browser microtask.
+    let shadow1 = inspector_host(&document)
+        .expect("inspector host 1")
+        .shadow_root()
+        .expect("shadow root 1");
+    click_shadow_flag(&shadow1, "sc");
+    flush_microtasks().await;
+    assert!(
+        !text_of(&container, "telemetry-flags").contains("SC"),
+        "HUD SC toggle must update reactive UI via live WebFrameWaker without flush(), got `{}`",
+        text_of(&container, "telemetry-flags")
+    );
+
+    // 2. Trigger HUD `×` close WITHOUT calling `handle1.flush()`.
+    click_shadow_flag(&shadow1, "close");
+    flush_microtasks().await;
+    assert!(inspector_host(&document).is_none());
+    assert!(
+        text_of(&container, "telemetry-flags").contains("NONE"),
+        "HUD close must update telemetry-flags to NONE without flush(), got `{}`",
+        text_of(&container, "telemetry-flags")
+    );
+
+    // 3. Press `F12` then `Escape` WITHOUT calling `handle1.flush()`.
+    dispatch_window_key(&window, "F12", "F12");
+    flush_microtasks().await;
+    assert!(
+        text_of(&container, "telemetry-flags").contains("PICK"),
+        "F12 must update telemetry-flags to include PICK without flush(), got `{}`",
+        text_of(&container, "telemetry-flags")
+    );
+    dispatch_window_key(&window, "Escape", "Escape");
+    flush_microtasks().await;
+    assert!(
+        !text_of(&container, "telemetry-flags").contains("PICK"),
+        "Escape must clear PICK in telemetry-flags without flush(), got `{}`",
+        text_of(&container, "telemetry-flags")
+    );
+
+    // 4. Select Churn Card and trigger churn WITHOUT calling `handle1.flush()` — `trigger_churn`
+    //    must notify `on_sync` so live telemetry edges/padding update from 12px -> 18px.
+    click_test_id(&container, "target-btn-churn");
+    flush_microtasks().await;
+    let edges_before = text_of(&container, "telemetry-edges");
+    assert!(
+        edges_before.contains("p:12"),
+        "expected initial churn card padding p:12, got `{edges_before}`"
+    );
+    click_test_id(&container, "action-churn");
+    flush_microtasks().await;
+    let edges_after = text_of(&container, "telemetry-edges");
+    assert!(
+        edges_after.contains("p:18"),
+        "trigger_churn must refresh Web telemetry edges to p:18 without flush(), got `{edges_after}`"
+    );
+
+    // 5. Mount a second showcase on the same mount_id BEFORE dropping `handle1`.
+    //    `on_teardown` must clean up surface 1's overlay & hooks immediately, and later dropping
+    //    `handle1` must NEVER strip surface 2's hooks or overlay!
+    let handle2 = start_inspector_showcase(mount_id).expect("start_inspector_showcase 2");
+    let hosts_after_replace = document
+        .query_selector_all("[data-nv-inspector-host='1']")
+        .expect("query all inspector hosts");
+    assert_eq!(
+        hosts_after_replace.length(),
+        1,
+        "replacing active shell must tear down surface 1's overlay host via on_teardown"
+    );
+
+    drop(handle1);
+    assert_eq!(
+        document
+            .query_selector_all("[data-nv-inspector-host='1']")
+            .expect("query hosts after stale handle1 drop")
+            .length(),
+        1,
+        "dropping replaced handle1 must leave surface 2's overlay host intact"
+    );
+
+    // Verify surface 2's hooks still work automatically via live WebFrameWaker after handle1 dropped.
+    let shadow2 = inspector_host(&document)
+        .expect("inspector host 2")
+        .shadow_root()
+        .expect("shadow root 2");
+    click_shadow_flag(&shadow2, "close");
+    flush_microtasks().await;
+    assert!(
+        text_of(&container, "telemetry-flags").contains("NONE"),
+        "surface 2 on_close/on_flags_change hooks must remain active after handle1 dropped, got `{}`",
+        text_of(&container, "telemetry-flags")
+    );
+    dispatch_window_key(&window, "F12", "F12");
+    flush_microtasks().await;
+    assert!(
+        text_of(&container, "telemetry-flags").contains("PICK"),
+        "surface 2 F12 must remain active after handle1 dropped, got `{}`",
+        text_of(&container, "telemetry-flags")
+    );
+
     drop(handle2);
     assert!(inspector_host(&document).is_none());
     container.remove();

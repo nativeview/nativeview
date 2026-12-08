@@ -12,7 +12,7 @@ use nativeview_backend_skia_desktop::{
     render_node_interior, render_reactive_headless_screenshot_with_bridge,
     run_reactive_app_with_bridge,
 };
-use nativeview_gpu_canvas_skia::{GpuSurfaceFrameHub, GpuSurfaceSkiaSystem};
+use nativeview_gpu_canvas_skia::{GpuSurface, GpuSurfaceFrameHub, GpuSurfaceSkiaSystem};
 use nativeview_tables::TestIdExt;
 use nativeview_tables::tables::TextContent;
 use nativeview_view::ReactiveSurface;
@@ -103,6 +103,23 @@ fn find_text_by_test_id(surface: &ReactiveSurface, test_id: &str) -> Option<Stri
     None
 }
 
+fn find_surface_id(surface: &ReactiveSurface) -> Result<u32, String> {
+    surface
+        .store()
+        .find_by_test_id("showcase-viewport")
+        .and_then(|n| surface.store().try_row::<GpuSurface>(n))
+        .map(|g| g.surface_id())
+        .ok_or_else(|| "missing GpuSurface row on showcase-viewport".to_owned())
+}
+
+fn surface_metrics(surface_id: u32) -> Result<crate::raster::DesktopRenderMetrics, String> {
+    DesktopSurfaceProducer::shared()
+        .lock()
+        .map_err(|_| "producer mutex poisoned".to_owned())?
+        .metrics_for(surface_id)
+        .ok_or_else(|| format!("missing desktop render metrics for surface_id {surface_id}"))
+}
+
 /// Renders `surface` and crops the RGBA8 output strictly to `showcase-viewport`'s laid-out interior.
 pub fn render_viewport_interior(
     surface: &mut ReactiveSurface,
@@ -146,10 +163,6 @@ pub fn run_headless_smoke(screenshot_path: Option<&Path>) -> Result<SmokeReport,
         )?
     };
 
-    if let Ok(mut guard) = DesktopSurfaceProducer::shared().lock() {
-        guard.reset_counters();
-    }
-
     let hub = GpuSurfaceFrameHub::shared();
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, ShowcaseApp::new);
     let mut backend = SkiaBackend::new();
@@ -165,6 +178,7 @@ pub fn run_headless_smoke(screenshot_path: Option<&Path>) -> Result<SmokeReport,
         WINDOW_WIDTH,
         WINDOW_HEIGHT,
     )?;
+    let surface_id = find_surface_id(&surface)?;
     if !has_non_uniform_pixels(&cluster_frame.rgba) {
         return Err("initial Cluster Network frame rendered uniform pixels".to_owned());
     }
@@ -214,11 +228,7 @@ pub fn run_headless_smoke(screenshot_path: Option<&Path>) -> Result<SmokeReport,
     let geo_gen_before = find_text_by_test_id(&surface, "badge-geo-gen")
         .ok_or_else(|| "missing badge-geo-gen before camera move".to_owned())?;
     let stress_fit = preset_frames[2].clone();
-    let uploads_before_cam = DesktopSurfaceProducer::shared()
-        .lock()
-        .map_err(|_| "producer mutex poisoned".to_owned())?
-        .last_metrics()
-        .geometry_uploads;
+    let uploads_before_cam = surface_metrics(surface_id)?.geometry_uploads;
 
     press_test_id(&mut surface, "zoom-in-btn")?;
     press_test_id(&mut surface, "zoom-in-btn")?;
@@ -230,6 +240,10 @@ pub fn run_headless_smoke(screenshot_path: Option<&Path>) -> Result<SmokeReport,
         WINDOW_WIDTH,
         WINDOW_HEIGHT,
     )?;
+    let zoom_metrics = surface_metrics(surface_id)?;
+    if zoom_metrics.last_geometry_uploaded {
+        return Err("O(1) camera zoom unexpectedly re-uploaded GPU geometry".to_owned());
+    }
     let zoom_diff_pixels = diff_pixel_count(&stress_fit.rgba, &stress_zoomed.rgba);
     if zoom_diff_pixels < 3_000 {
         return Err(format!(
@@ -246,6 +260,10 @@ pub fn run_headless_smoke(screenshot_path: Option<&Path>) -> Result<SmokeReport,
         WINDOW_WIDTH,
         WINDOW_HEIGHT,
     )?;
+    let pan_metrics = surface_metrics(surface_id)?;
+    if pan_metrics.last_geometry_uploaded {
+        return Err("O(1) camera pan unexpectedly re-uploaded GPU geometry".to_owned());
+    }
     let pan_diff_pixels = diff_pixel_count(&stress_zoomed.rgba, &stress_panned.rgba);
     if pan_diff_pixels < 3_000 {
         return Err(format!(
@@ -262,14 +280,10 @@ pub fn run_headless_smoke(screenshot_path: Option<&Path>) -> Result<SmokeReport,
         ));
     }
 
-    let metrics_after_cam = DesktopSurfaceProducer::shared()
-        .lock()
-        .map_err(|_| "producer mutex poisoned".to_owned())?
-        .last_metrics();
-    if metrics_after_cam.geometry_uploads != uploads_before_cam {
+    if pan_metrics.geometry_uploads != uploads_before_cam {
         return Err(format!(
             "expected zero GPU geometry uploads on O(1) camera moves, got {} -> {}",
-            uploads_before_cam, metrics_after_cam.geometry_uploads
+            uploads_before_cam, pan_metrics.geometry_uploads
         ));
     }
 
@@ -304,15 +318,9 @@ pub fn run_headless_smoke(screenshot_path: Option<&Path>) -> Result<SmokeReport,
         return Err(format!("expected picked PrimitiveId badge, got `{pick_badge}`"));
     }
 
-    let final_metrics = DesktopSurfaceProducer::shared()
-        .lock()
-        .map_err(|_| "producer mutex poisoned".to_owned())?
-        .last_metrics();
+    let final_metrics = surface_metrics(surface_id)?;
 
     if let Some(path) = screenshot_path {
-        if let Ok(mut guard) = DesktopSurfaceProducer::shared().lock() {
-            guard.reset_counters();
-        }
         render_reactive_headless_screenshot_with_bridge(
             default_window_options(),
             path.to_path_buf(),
@@ -360,9 +368,15 @@ pub fn run_desktop_window() -> Result<(), DesktopHostError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    static SHARED_PRODUCER_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
     fn headless_skia_smoke_verifies_gpu_surface_presets_o1_camera_and_picking() {
+        let _guard = SHARED_PRODUCER_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let report = run_headless_smoke(None).expect("headless Skia smoke");
         assert_eq!(report.presets_verified, 3);
         assert!(report.bare_vs_gpu_diff_pixels >= 5_000);
@@ -374,8 +388,9 @@ mod tests {
 
     #[test]
     fn showcase_instances_use_distinct_surface_ids_and_unregister_on_drop() {
-        use nativeview_gpu_canvas_skia::GpuSurface;
-
+        let _guard = SHARED_PRODUCER_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let hub = GpuSurfaceFrameHub::shared();
         let mut s1 = ReactiveSurface::new(SurfaceId::ROOT, ShowcaseApp::new);
         let mut s2 = ReactiveSurface::new(SurfaceId::ROOT, ShowcaseApp::new);

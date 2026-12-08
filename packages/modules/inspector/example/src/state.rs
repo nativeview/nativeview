@@ -10,7 +10,9 @@ use nativeview_inspector::{
     CompactEdges, InspectorFlags, InspectorHeatTracker, InspectorNodeSnapshot, LayoutWarningFlags,
     NodeHeat,
 };
-use nativeview_layout::{ResolvedBoxEdges, SceneDirtyKind, StackingReasonFlags, ZOrder};
+#[cfg(test)]
+use nativeview_layout::ZOrder;
+use nativeview_layout::{ResolvedBoxEdges, SceneDirtyKind, StackingReasonFlags};
 use nativeview_reactive::SharedSignal;
 
 /// Default visual overlay flags enabled on startup (picker remains off so toolbar clicks pass through).
@@ -150,6 +152,7 @@ impl SampleTarget {
 
     /// Builds a pure-spec [`InspectorNodeSnapshot`] matching this card's declared layout & style
     /// properties plus live heat counters from `heat`.
+    #[cfg(test)]
     #[must_use]
     pub fn baseline_snapshot(self, churn_count: u32, heat: &ShowcaseHeatModel) -> InspectorNodeSnapshot {
         let node_id = self.heat_node_id();

@@ -40,6 +40,20 @@ impl WebSurfaceController {
         self.session.try_borrow_mut().ok().and_then(|mut g| g.pump_events().ok()).flatten().is_some()
     }
 
+    /// Pumps pending reactive/async work synchronously through this surface's live `WebFrameWaker`
+    /// (never `Waker::noop()`); returns `true` if a frame committed.
+    pub fn pump_async_work(&self) -> bool {
+        let Ok(mut guard) = self.session.try_borrow_mut() else {
+            self.async_wake.wake();
+            return false;
+        };
+        let rendered = self.async_wake.run_async_pump(&mut guard);
+        if rendered && let Some(t) = self.snapshot_trigger.as_ref() {
+            t.schedule_debounced();
+        }
+        rendered
+    }
+
     /// Pumps queued DOM events and drains ready Direct-FFI completions and push events from `direct`.
     pub fn pump_direct_events(&self, direct: &WebDirectState) -> bool {
         const MAX_ROUNDS: usize = 8;

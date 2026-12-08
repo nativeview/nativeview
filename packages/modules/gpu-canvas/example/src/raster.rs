@@ -1,6 +1,7 @@
 //! Desktop `wgpu` offscreen renderer (`GpuCanvasRenderer`) with automatic CPU-SDF fallback and
 //! `GpuSurfaceFrameHub` external-texture publishing for `GpuSurfaceSkiaSystem`.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -27,8 +28,11 @@ pub fn allocate_surface_id() -> u32 {
     }
 }
 
-/// Removes a showcase instance's published frame slot from [`GpuSurfaceFrameHub::shared()`].
+/// Removes a showcase instance's published frame slot and metrics from shared registries.
 pub fn unregister_surface(surface_id: u32) -> bool {
+    if let Ok(mut guard) = DesktopSurfaceProducer::shared().lock() {
+        guard.metrics_by_surface.remove(&surface_id);
+    }
     GpuSurfaceFrameHub::shared().remove_surface(surface_id)
 }
 
@@ -212,36 +216,31 @@ pub struct DesktopSurfaceProducer {
     engine: BackendEngine,
     last_scene_id: Option<u64>,
     frame_seq: u64,
-    frames_rendered: u64,
-    geometry_uploads: u64,
-    last_metrics: DesktopRenderMetrics,
+    metrics_by_surface: HashMap<u32, DesktopRenderMetrics>,
+}
+
+impl Default for DesktopSurfaceProducer {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl DesktopSurfaceProducer {
-    fn new() -> Self {
+    /// Creates an isolated producer instance (dedicated device/fallback and metrics map).
+    #[must_use]
+    pub fn new() -> Self {
         let engine = match WgpuOffscreen::try_new(
             SURFACE_WIDTH * GPU_SUPERSAMPLE,
             SURFACE_HEIGHT * GPU_SUPERSAMPLE,
         ) {
             Some(offscreen) => BackendEngine::Wgpu(Box::new(offscreen)),
-            None => BackendEngine::SoftwareSdf {
-                uploaded_geo_gen: None,
-            },
-        };
-        let kind = match &engine {
-            BackendEngine::Wgpu(_) => "wgpu",
-            BackendEngine::SoftwareSdf { .. } => "cpu-sdf",
+            None => BackendEngine::SoftwareSdf { uploaded_geo_gen: None },
         };
         Self {
             engine,
             last_scene_id: None,
             frame_seq: 0,
-            frames_rendered: 0,
-            geometry_uploads: 0,
-            last_metrics: DesktopRenderMetrics {
-                renderer_kind: kind,
-                ..DesktopRenderMetrics::default()
-            },
+            metrics_by_surface: HashMap::new(),
         }
     }
 
@@ -251,18 +250,10 @@ impl DesktopSurfaceProducer {
         PRODUCER.get_or_init(|| Mutex::new(DesktopSurfaceProducer::new()))
     }
 
-    /// Resets upload/frame counters (useful before deterministic smoke runs).
-    pub fn reset_counters(&mut self) {
-        self.frames_rendered = 0;
-        self.geometry_uploads = 0;
-        self.last_metrics.frames_rendered = 0;
-        self.last_metrics.geometry_uploads = 0;
-    }
-
-    /// Returns the latest recorded render metrics.
+    /// Returns the latest recorded render metrics for a specific `surface_id`.
     #[must_use]
-    pub fn last_metrics(&self) -> DesktopRenderMetrics {
-        self.last_metrics
+    pub fn metrics_for(&self, surface_id: u32) -> Option<DesktopRenderMetrics> {
+        self.metrics_by_surface.get(&surface_id).copied()
     }
 
     /// Renders `ctrl`'s scene with `CosmicGlyphRasterizer` labels, overlays pick reticle, and
@@ -327,25 +318,23 @@ impl DesktopSurfaceProducer {
         }
 
         self.frame_seq = self.frame_seq.wrapping_add(1).max(1);
-        self.frames_rendered += 1;
-        if stats.geometry_uploaded {
-            self.geometry_uploads += 1;
-        }
+        let (frames_rendered, geometry_uploads) = ctrl.record_published_frame(stats.geometry_uploaded);
         let frame_rev = (self.frame_seq as u32).max(1);
 
         if let Ok(lease) = cpu_rgba_lease(surface_id, tex_w, tex_h, self.frame_seq, rgba) {
             let _ = hub.publish_surface(surface_id, lease);
         }
 
-        self.last_metrics = DesktopRenderMetrics {
+        let metrics = DesktopRenderMetrics {
             renderer_kind,
             frame_rev,
-            frames_rendered: self.frames_rendered,
-            geometry_uploads: self.geometry_uploads,
+            frames_rendered,
+            geometry_uploads,
             last_geometry_uploaded: stats.geometry_uploaded,
             last_glyph_count: stats.glyph_count,
         };
-        self.last_metrics
+        self.metrics_by_surface.insert(surface_id, metrics);
+        metrics
     }
 }
 
@@ -561,30 +550,27 @@ mod tests {
         let sid_b = allocate_surface_id();
         assert_ne!(sid_a, sid_b);
 
-        let mut guard = DesktopSurfaceProducer::shared()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let m_a = guard.publish(sid_a, &mut ctrl_a, &hub);
+        let mut producer = DesktopSurfaceProducer::new();
+        let m_a = producer.publish(sid_a, &mut ctrl_a, &hub);
         assert!(m_a.last_geometry_uploaded, "initial publish of ctrl_a must upload geometry");
+        assert_eq!((m_a.frames_rendered, m_a.geometry_uploads), (1, 1));
 
-        let m_b = guard.publish(sid_b, &mut ctrl_b, &hub);
-        assert!(
-            m_b.last_geometry_uploaded,
-            "switching to distinct ctrl_b at identical geo_gen must re-upload geometry"
-        );
+        let m_b = producer.publish(sid_b, &mut ctrl_b, &hub);
+        assert!(m_b.last_geometry_uploaded, "distinct ctrl_b at identical geo_gen must re-upload");
+        assert_eq!((m_b.frames_rendered, m_b.geometry_uploads), (1, 1));
 
         ctrl_b.zoom_center(1.2);
-        let m_b_cam = guard.publish(sid_b, &mut ctrl_b, &hub);
-        assert!(
-            !m_b_cam.last_geometry_uploaded,
-            "O(1) camera move on same controller must not re-upload geometry"
-        );
+        let m_b_cam = producer.publish(sid_b, &mut ctrl_b, &hub);
+        assert!(!m_b_cam.last_geometry_uploaded, "O(1) camera move must not re-upload geometry");
+        assert_eq!((m_b_cam.frames_rendered, m_b_cam.geometry_uploads), (2, 1));
 
         // Switching ctrl_b to a different preset updates sid_b without stomping sid_a.
         ctrl_b.load_preset(ScenePreset::ChipTopology);
-        let m_b_chip = guard.publish(sid_b, &mut ctrl_b, &hub);
+        let m_b_chip = producer.publish(sid_b, &mut ctrl_b, &hub);
         assert!(m_b_chip.last_geometry_uploaded);
-        drop(guard);
+        assert_eq!((m_b_chip.frames_rendered, m_b_chip.geometry_uploads), (3, 2));
+        assert_eq!(producer.metrics_for(sid_a), Some(m_a));
+        assert_eq!(producer.metrics_for(sid_b), Some(m_b_chip));
 
         let lease_a = hub.acquire_latest_surface(sid_a).expect("slot a present");
         let lease_b = hub.acquire_latest_surface(sid_b).expect("slot b present");

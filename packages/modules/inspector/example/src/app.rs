@@ -121,7 +121,7 @@ pub fn showcase_view(bridge: InspectorUiBridge, on_sync: Option<UiSyncCallback>)
         }
     };
     let reset_all = {
-        let (b, f, t, s, n) = (bridge.clone(), flags.clone(), target.clone(), live_snapshot.clone(), notify);
+        let (b, f, t, s, n) = (bridge.clone(), flags.clone(), target.clone(), live_snapshot.clone(), notify.clone());
         move || {
             let mut h = heat.peek();
             h.reset();
@@ -133,10 +133,14 @@ pub fn showcase_view(bridge: InspectorUiBridge, on_sync: Option<UiSyncCallback>)
             n(DEFAULT_INSPECTOR_FLAGS, SampleTarget::BoxCard);
         }
     };
-    let trigger_churn = move || {
-        let mut h = heat.peek();
-        h.record_churn();
-        heat.set(h);
+    let trigger_churn = {
+        let (b, n) = (bridge.clone(), notify);
+        move || {
+            let mut h = heat.peek();
+            h.record_churn();
+            heat.set(h);
+            n(b.flags(), b.target());
+        }
     };
     let set_all_flags = apply_flags;
 

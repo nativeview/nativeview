@@ -22,18 +22,34 @@ class StorageShowcaseApp extends StatefulWidget {
 }
 
 class _StorageShowcaseAppState extends State<StorageShowcaseApp> {
-  late final StorageShowcaseController _controller;
-  late final bool _ownsController;
+  late StorageShowcaseController _controller;
+  late bool _ownsController;
 
-  @override
-  void initState() {
-    super.initState();
+  void _bindController() {
     if (widget.controller != null) {
       _controller = widget.controller!;
       _ownsController = false;
     } else {
       _controller = StorageShowcaseController.open(dylibPath: widget.dylibPath);
       _ownsController = true;
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _bindController();
+  }
+
+  @override
+  void didUpdateWidget(covariant StorageShowcaseApp oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.controller != oldWidget.controller ||
+        (widget.controller == null && widget.dylibPath != oldWidget.dylibPath)) {
+      if (_ownsController) {
+        _controller.dispose();
+      }
+      _bindController();
     }
   }
 

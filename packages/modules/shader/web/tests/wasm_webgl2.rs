@@ -367,66 +367,68 @@ async fn webgl2_context_loss_and_restore_survives_and_rerenders() {
         "custom shader must re-compile and re-render GPU pixels after synthetic restore",
     );
 
-    // 2. Real `WEBGL_lose_context` extension roundtrip when available in headless Chrome.
-    if let Ok(Some(ext)) = gl.get_extension("WEBGL_lose_context") {
-        let lose_fn = js_sys::Reflect::get(&ext, &JsValue::from_str("loseContext"))
-            .expect("loseContext prop")
-            .dyn_into::<js_sys::Function>()
-            .expect("loseContext fn");
-        let restore_fn = js_sys::Reflect::get(&ext, &JsValue::from_str("restoreContext"))
-            .expect("restoreContext prop")
-            .dyn_into::<js_sys::Function>()
-            .expect("restoreContext fn");
+    // 2. Real `WEBGL_lose_context` extension roundtrip (fail loudly if absent in headless Chrome).
+    let ext = gl
+        .get_extension("WEBGL_lose_context")
+        .expect("get_extension(WEBGL_lose_context) must succeed")
+        .expect("headless Chrome WebGL2 must expose WEBGL_lose_context extension");
+    let lose_fn = js_sys::Reflect::get(&ext, &JsValue::from_str("loseContext"))
+        .expect("loseContext prop")
+        .dyn_into::<js_sys::Function>()
+        .expect("loseContext fn");
+    let restore_fn = js_sys::Reflect::get(&ext, &JsValue::from_str("restoreContext"))
+        .expect("restoreContext prop")
+        .dyn_into::<js_sys::Function>()
+        .expect("restoreContext fn");
 
-        let lost_waiter = EventWaiter::listen(&gl_target, "webglcontextlost");
-        lose_fn.call0(&ext).expect("ext.loseContext()");
-        assert!(gl.is_context_lost(), "WEBGL_lose_context must mark WebGL2 context lost");
-        assert!(
-            lost_waiter.wait(3_000).await,
-            "browser must fire webglcontextlost after WEBGL_lose_context.loseContext()"
-        );
-        // Yield a macrotask so Blink finishes `DispatchContextLostEvent` and latches
-        // `restore_allowed_ = event->defaultPrevented()` before `restoreContext()` is invoked.
-        yield_macrotask().await;
-        flush_microtasks().await;
+    let lost_waiter = EventWaiter::listen(&gl_target, "webglcontextlost");
+    lose_fn.call0(&ext).expect("ext.loseContext()");
+    assert!(gl.is_context_lost(), "WEBGL_lose_context must mark WebGL2 context lost");
+    assert!(
+        lost_waiter.wait(3_000).await,
+        "browser must fire webglcontextlost after WEBGL_lose_context.loseContext()"
+    );
+    // Yield a macrotask so Blink finishes `DispatchContextLostEvent` and latches
+    // `restore_allowed_ = event->defaultPrevented()` before `restoreContext()` is invoked.
+    yield_macrotask().await;
+    flush_microtasks().await;
 
-        assert_eq!(
-            read_canvas_pixel(&custom_canvas, 0.5, 0.5),
-            [0, 0, 0, 0],
-            "custom shader must clear cleanly after real WEBGL_lose_context"
-        );
-        assert_rgba_near(
-            read_canvas_pixel(&preset_canvas, 0.5, 0.5),
-            expected_preset,
-            4,
-            "preset shader must render Canvas2D fallback after real WEBGL_lose_context",
-        );
+    assert_eq!(
+        read_canvas_pixel(&custom_canvas, 0.5, 0.5),
+        [0, 0, 0, 0],
+        "custom shader must clear cleanly after real WEBGL_lose_context"
+    );
+    assert_rgba_near(
+        read_canvas_pixel(&preset_canvas, 0.5, 0.5),
+        expected_preset,
+        4,
+        "preset shader must render Canvas2D fallback after real WEBGL_lose_context",
+    );
 
-        // Explicit delta commit while lost must stay safe and never poison the program cache.
-        {
-            let mut tx = store.tx();
-            tx.edit::<Shader>(custom_node).time_s(2.0);
-            tx.commit_into(&mut changes);
-        }
-        backend.commit(&store, &changes).expect("delta commit while context lost");
-        assert_eq!(read_canvas_pixel(&custom_canvas, 0.5, 0.5), [0, 0, 0, 0]);
-
-        let restored_waiter = EventWaiter::listen(&gl_target, "webglcontextrestored");
-        restore_fn.call0(&ext).expect("ext.restoreContext()");
-        assert!(
-            restored_waiter.wait(3_000).await,
-            "browser must fire webglcontextrestored after WEBGL_lose_context.restoreContext()"
-        );
-        flush_microtasks().await;
-
-        assert!(!gl.is_context_lost(), "WebGL2 context must be restored");
-        assert_rgba_near(
-            read_canvas_pixel(&custom_canvas, 0.5, 0.5),
-            [240, 140, 20, 255],
-            2,
-            "custom shader must automatically re-render GPU pixels after real context restore",
-        );
+    // Explicit delta commit while lost must stay safe and never poison the program cache.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Shader>(custom_node).time_s(2.0);
+        tx.commit_into(&mut changes);
     }
+    backend.commit(&store, &changes).expect("delta commit while context lost");
+    assert_eq!(read_canvas_pixel(&custom_canvas, 0.5, 0.5), [0, 0, 0, 0]);
+
+    let restored_waiter = EventWaiter::listen(&gl_target, "webglcontextrestored");
+    restore_fn.call0(&ext).expect("ext.restoreContext()");
+    assert!(
+        restored_waiter.wait(3_000).await,
+        "browser must fire webglcontextrestored after WEBGL_lose_context.restoreContext()"
+    );
+    flush_microtasks().await;
+
+    assert!(!gl.is_context_lost(), "WebGL2 context must be restored");
+    assert_rgba_near(
+        read_canvas_pixel(&custom_canvas, 0.5, 0.5),
+        [240, 140, 20, 255],
+        2,
+        "custom shader must automatically re-render GPU pixels after real context restore",
+    );
 
     backend.reset();
 }

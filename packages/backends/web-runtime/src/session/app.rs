@@ -129,6 +129,7 @@ pub trait WebSessionApp: 'static {
 }
 
 type CanonicalReactiveFactory = Arc<dyn Fn(SurfaceId) -> ReactiveRuntimeApp>;
+type BackendSetupCallback = Arc<dyn Fn(&mut WebBackend)>;
 
 /// Generic [`WebSessionApp`] hosting any [`ReactiveRuntimeApp`] / [`ReactiveSurface`] with its
 /// web plugin registrar. Derefs to [`ReactiveRuntimeApp`] for `surface`, `host_props`,
@@ -136,7 +137,7 @@ type CanonicalReactiveFactory = Arc<dyn Fn(SurfaceId) -> ReactiveRuntimeApp>;
 pub struct ReactiveWebApp {
     app: ReactiveRuntimeApp,
     register: fn(&mut WebTableRegistry),
-    on_register_backend: Option<Arc<dyn Fn(&mut WebBackend)>>,
+    on_register_backend: Option<BackendSetupCallback>,
     pending_initial_viewport: Option<(SurfaceId, Viewport)>,
     app_slug: Option<&'static str>,
     schema_version: u32,
