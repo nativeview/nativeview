@@ -1,4 +1,10 @@
+#if canImport(AppKit)
 import AppKit
+public typealias ClipboardPreviewImage = NSImage
+#elseif canImport(UIKit)
+import UIKit
+public typealias ClipboardPreviewImage = UIImage
+#endif
 import CNvAbi
 import Foundation
 import NativeViewClipboardApple
@@ -27,7 +33,7 @@ public func formatClipboardError(_ error: Error) -> String {
     return error.localizedDescription
 }
 
-/// Testable SwiftUI controller driving the macOS clipboard showcase over `HybridClipboardHost`.
+/// Testable SwiftUI controller driving the Apple clipboard showcase over `HybridClipboardHost`.
 @MainActor
 public final class ClipboardShowcaseController: ObservableObject {
     @Published public var mode: ClipboardBackendMode
@@ -44,11 +50,11 @@ public final class ClipboardShowcaseController: ObservableObject {
     @Published public private(set) var lastPngBytes: [UInt8]? {
         didSet {
             if lastPngBytes != oldValue {
-                lastPngImage = lastPngBytes.flatMap { NSImage(data: Data($0)) }
+                lastPngImage = lastPngBytes.flatMap { ClipboardPreviewImage(data: Data($0)) }
             }
         }
     }
-    @Published public private(set) var lastPngImage: NSImage?
+    @Published public private(set) var lastPngImage: ClipboardPreviewImage?
     @Published public private(set) var lastFiles: [String]?
     @Published public private(set) var lastOperation: String = "Ready"
     @Published public private(set) var lastError: String?

@@ -1,6 +1,6 @@
 # `nativeview-clipboard` Standalone Showcase Examples
 
-Interactive cross-platform showcases exercising `nativeview-clipboard` across Desktop Skia, Web WASM, macOS SwiftUI, Android, Flutter, Qt 6 Widgets, and GTK4:
+Interactive cross-platform showcases exercising `nativeview-clipboard` across Desktop Skia, Web WASM, macOS & iOS Simulator SwiftUI, Android, Flutter, Qt 6 Widgets, and GTK4:
 
 - Writing, reading, and clearing UTF-8 plain text (preset snippets, custom input, and `has_text` / `hasText`),
 - Writing and reading multi-format rich payloads (plain text, HTML, and RTF) and probing format presence (`ClipboardFormat`),
@@ -51,6 +51,19 @@ Standalone SwiftPM showcase in `packages/modules/clipboard/example/macos/` depen
 swift run --package-path packages/modules/clipboard/example/macos ClipboardShowcaseApp
 swift build --package-path packages/modules/clipboard/example/macos -Xswiftc -warnings-as-errors
 swift test --package-path packages/modules/clipboard/example/macos -Xswiftc -warnings-as-errors
+```
+
+## Apple iOS Simulator Showcase (`ios/`)
+
+Standalone iOS Simulator `.app` bundle (`packages/modules/clipboard/example/ios/`) mounting the shared `ShowcaseKit` (`ClipboardShowcaseView`) over `AppleClipboardHost` (`UIPasteboard`) and `InMemoryClipboardHost`. Exercises UTF-8 plain text, multi-format rich payloads (plain, HTML, RTF), PNG image write/read with preview, file URI lists, `hasText` / `hasFormat` probes across all 5 `ClipboardFormat` variants, and `NvClipboardPolicy` contract validation rejection probes.
+
+```bash
+# Build NvClipboardShowcase.app for iOS Simulator (Swift 6, warnings as errors)
+./packages/modules/clipboard/example/ios/build-simulator.sh
+
+# Install and launch on a booted iOS Simulator
+xcrun simctl install booted packages/modules/clipboard/example/ios/build/NvClipboardShowcase.app
+xcrun simctl launch booted io.github.nativeview.clipboard-showcase
 ```
 
 ## Android (`android/`)

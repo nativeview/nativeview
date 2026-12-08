@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "ClipboardShowcaseApple",
-    platforms: [.macOS(.v13)],
+    platforms: [.macOS(.v13), .iOS(.v16)],
     products: [
         .library(name: "ShowcaseKit", targets: ["ShowcaseKit"]),
         .executable(name: "ClipboardShowcaseApp", targets: ["ClipboardShowcaseApp"]),

@@ -693,11 +693,12 @@
         },
         "example_platforms": [
           "android",
+          "ios",
           "macos",
           "web"
         ],
         "disposition": "keep-and-harden",
-        "summary": "Direct-FFI plain-text, multi-format rich (UTF-8 plain text, HTML with Windows CF_HTML framing, RTF), PNG image (`ImagePng`), and file-list (`FileList`) clipboard with single-source `CLIPBOARD_POLICY` (`nv_policy!`) across Apple NSPasteboard/UIPasteboard, Android ClipboardManager, Dart + native Darwin/Android Flutter plugin (`packages/modules/clipboard/flutter`, wired into `FlutterClipboardAdapter` in `standard-flutter`), Win32 CF_UNICODETEXT/HTML Format/RTF/PNG/CF_HDROP, Linux Wayland/X11, GTK4 GdkClipboard, Qt 6 QClipboard, browser navigator.clipboard, and standalone interactive packages/modules/clipboard/example showcase apps (Skia desktop, Web WASM, macOS SwiftUI, Android, Flutter, Qt 6 Widgets, and GTK4).",
+        "summary": "Direct-FFI plain-text, multi-format rich (UTF-8 plain text, HTML with Windows CF_HTML framing, RTF), PNG image (`ImagePng`), and file-list (`FileList`) clipboard with single-source `CLIPBOARD_POLICY` (`nv_policy!`) across Apple NSPasteboard/UIPasteboard, Android ClipboardManager, Dart + native Darwin/Android Flutter plugin (`packages/modules/clipboard/flutter`, wired into `FlutterClipboardAdapter` in `standard-flutter`), Win32 CF_UNICODETEXT/HTML Format/RTF/PNG/CF_HDROP, Linux Wayland/X11, GTK4 GdkClipboard, Qt 6 QClipboard, browser navigator.clipboard, and standalone interactive packages/modules/clipboard/example showcase apps (Skia desktop, Web WASM, macOS & iOS Simulator SwiftUI, Android, Flutter, Qt 6 Widgets, and GTK4).",
         "gaps": [
           "Web writeFiles returns Unsupported per browser Clipboard API limits.",
           "Flutter rich/binary clipboard plugin targets Android, iOS, and macOS; Flutter Web/Windows/Linux fall back to text-only services.Clipboard.",
