@@ -22,8 +22,14 @@ else()
   set(NV_STORAGE_FFI_LIB "${NV_STORAGE_FFI_LIB_DIR}/libnv_storage_cxx_example.so")
 endif()
 
+set(NV_STORAGE_FFI_BYPRODUCTS "")
+if(WIN32)
+  set(NV_STORAGE_FFI_BYPRODUCTS BYPRODUCTS "${NV_STORAGE_FFI_DLL}")
+endif()
+
 add_custom_command(
   OUTPUT "${NV_STORAGE_FFI_LIB}"
+  ${NV_STORAGE_FFI_BYPRODUCTS}
   COMMAND ${CMAKE_COMMAND} -E env
     "CARGO_TARGET_DIR=${NV_STORAGE_FFI_TARGET_DIR}"
     "${CARGO_EXECUTABLE}" build --manifest-path "${NV_STORAGE_FFI_MANIFEST}"
@@ -65,6 +71,15 @@ target_link_libraries(storage_cxx_showcase PRIVATE
   nv_storage_ffi
 )
 
+if(WIN32)
+  add_custom_command(TARGET storage_cxx_showcase POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      "$<TARGET_FILE:nv_storage_ffi>"
+      "$<TARGET_FILE_DIR:storage_cxx_showcase>"
+    COMMENT "Copying Direct-FFI DLL beside storage_cxx_showcase"
+  )
+endif()
+
 if(MSVC)
   target_compile_options(storage_cxx_showcase PRIVATE /W4 /WX /utf-8 /EHsc)
 else()
@@ -77,6 +92,13 @@ enable_testing()
 add_test(
   NAME storage_cxx_self_test_memory
   COMMAND storage_cxx_showcase --self-test
+)
+add_test(
+  NAME storage_cxx_self_test_memory_ignores_env
+  COMMAND storage_cxx_showcase --self-test
+)
+set_tests_properties(storage_cxx_self_test_memory_ignores_env PROPERTIES
+  ENVIRONMENT "NV_STORAGE_DATA_DIR=${CMAKE_CURRENT_BINARY_DIR}/unused-inherited-env-dir"
 )
 add_test(
   NAME storage_cxx_self_test_wal

@@ -29,36 +29,48 @@ std::string to_string(std::span<const uint8_t> bytes) {
   return std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size());
 }
 
-void set_env_var(const char* name, const std::string& value) {
-#if defined(_WIN32)
-  _putenv_s(name, value.c_str());
-#else
-  setenv(name, value.c_str(), 1);
-#endif
-}
-
-void clear_env_var(const char* name) {
-#if defined(_WIN32)
-  _putenv_s(name, "");
-#else
-  unsetenv(name);
-#endif
-}
-
 void require(bool condition, std::string_view message) {
   if (!condition) {
     throw std::runtime_error(std::string("assertion failed: ") + std::string(message));
   }
 }
 
-int run_self_test(const std::optional<std::filesystem::path>& data_dir) {
+void set_env_var(const char* name, const std::string& value) {
+#if defined(_WIN32)
+  require(_putenv_s(name, value.c_str()) == 0, std::string("failed to set env var ") + name);
+#else
+  require(setenv(name, value.c_str(), 1) == 0, std::string("failed to set env var ") + name);
+#endif
+}
+
+void clear_env_var(const char* name) {
+#if defined(_WIN32)
+  require(_putenv_s(name, "") == 0, std::string("failed to clear env var ") + name);
+#else
+  require(unsetenv(name) == 0, std::string("failed to clear env var ") + name);
+#endif
+}
+
+void configure_storage_env(const std::optional<std::filesystem::path>& data_dir, bool clean_existing) {
   if (data_dir.has_value()) {
-    std::error_code ec;
-    std::filesystem::remove_all(*data_dir, ec);
+    if (clean_existing) {
+      std::error_code ec;
+      std::filesystem::remove_all(*data_dir, ec);
+      require(!ec, "failed to clear pre-existing WAL directory: " + ec.message());
+    }
     std::filesystem::create_directories(*data_dir);
     set_env_var("NV_STORAGE_DATA_DIR", data_dir->string());
   } else {
     clear_env_var("NV_STORAGE_DATA_DIR");
+  }
+}
+
+int run_self_test(const std::optional<std::filesystem::path>& data_dir) {
+  configure_storage_env(data_dir, /*clean_existing=*/true);
+  if (!data_dir.has_value()) {
+    const char* env_val = std::getenv("NV_STORAGE_DATA_DIR");
+    require(env_val == nullptr || env_val[0] == '\0',
+            "NV_STORAGE_DATA_DIR must be cleared in in-memory mode");
   }
 
   // 1. Direct single-op CRUD + binary embedded-NUL payload + delete idempotence.
@@ -126,21 +138,24 @@ int run_self_test(const std::optional<std::filesystem::path>& data_dir) {
 
   // 4. When backed by an on-disk WAL directory, reopen a fresh client and verify durability.
   if (data_dir.has_value()) {
-    StorageDirectClient reopened;
-    const auto theme = reopened.get("showcase", to_bytes("theme_pref"));
-    require(theme.has_value() && to_string(*theme) == "dark-high-contrast",
-            "WAL durability across StorageDirectClient reopen (theme_pref)");
+    {
+      StorageDirectClient reopened;
+      const auto theme = reopened.get("showcase", to_bytes("theme_pref"));
+      require(theme.has_value() && to_string(*theme) == "dark-high-contrast",
+              "WAL durability across StorageDirectClient reopen (theme_pref)");
 
-    const auto beta = reopened.get("batch_ns", to_bytes("beta"));
-    require(beta.has_value() && to_string(*beta) == "second-value",
-            "WAL durability across StorageDirectClient reopen (batch_ns/beta)");
+      const auto beta = reopened.get("batch_ns", to_bytes("beta"));
+      require(beta.has_value() && to_string(*beta) == "second-value",
+              "WAL durability across StorageDirectClient reopen (batch_ns/beta)");
 
-    const auto deleted_alpha = reopened.get("batch_ns", to_bytes("alpha"));
-    require(!deleted_alpha.has_value(),
-            "WAL tombstone durability across StorageDirectClient reopen (batch_ns/alpha)");
+      const auto deleted_alpha = reopened.get("batch_ns", to_bytes("alpha"));
+      require(!deleted_alpha.has_value(),
+              "WAL tombstone durability across StorageDirectClient reopen (batch_ns/alpha)");
+    }
 
     std::error_code ec;
     std::filesystem::remove_all(*data_dir, ec);
+    require(!ec, "failed to remove WAL test directory after closing client: " + ec.message());
   }
 
   std::cout << "storage_cxx_showcase self-test passed"
@@ -149,10 +164,7 @@ int run_self_test(const std::optional<std::filesystem::path>& data_dir) {
 }
 
 int run_interactive(const std::optional<std::filesystem::path>& data_dir) {
-  if (data_dir.has_value()) {
-    std::filesystem::create_directories(*data_dir);
-    set_env_var("NV_STORAGE_DATA_DIR", data_dir->string());
-  }
+  configure_storage_env(data_dir, /*clean_existing=*/false);
   StorageDirectClient client;
   std::cout << "NativeView Storage C++20 Host Showcase\n"
             << "Mode: " << (data_dir.has_value() ? data_dir->string() : "in-memory") << "\n"
