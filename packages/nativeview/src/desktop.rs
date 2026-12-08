@@ -41,9 +41,10 @@ use nativeview_view::View;
 
 type BackendConfigureHook = Arc<dyn Fn(&mut ShellSkiaBackend) + Send + Sync>;
 
-/// Registers all standard NativeView module Skia systems (`TextInputSkiaSystem`,
-/// `ImageSkiaSystem` + `ImageMeasureHook`, `CanvasSkiaSystem`, `ProgressSkiaSystem`) on `backend`.
-pub fn register_standard_skia_systems<L: StoreLayoutEngine>(backend: &mut SkiaBackend<L>) {
+fn register_standard_skia_systems_with_canvas<L: StoreLayoutEngine>(
+    backend: &mut SkiaBackend<L>,
+    canvas_sys: CanvasSkiaSystem,
+) {
     backend
         .register_table_system(TextInputSkiaSystem::new())
         .register_table_system(ButtonSkiaSystem)
@@ -53,7 +54,7 @@ pub fn register_standard_skia_systems<L: StoreLayoutEngine>(backend: &mut SkiaBa
         .register_table_system(SliderSkiaSystem)
         .register_table_system(ToggleSkiaSystem)
         .register_table_system(ImageSkiaSystem::new())
-        .register_table_system(CanvasSkiaSystem::new())
+        .register_table_system(canvas_sys)
         .register_table_system(ProgressSkiaSystem::new());
     backend.register_measure_hook(Image::slot(), Arc::new(ImageMeasureHook));
     backend.register_measure_hook(ButtonTable::slot(), Arc::new(ButtonMeasureHook));
@@ -63,6 +64,14 @@ pub fn register_standard_skia_systems<L: StoreLayoutEngine>(backend: &mut SkiaBa
     backend.register_measure_hook(SliderTable::slot(), Arc::new(SliderMeasureHook));
     backend.register_measure_hook(ToggleTable::slot(), Arc::new(ToggleMeasureHook));
     backend.register_measure_hook(ProgressTable::slot(), Arc::new(ProgressMeasureHook));
+}
+
+/// Registers all standard NativeView module Skia systems (`TextInputSkiaSystem`,
+/// `ButtonSkiaSystem`, `CheckboxSkiaSystem`, `DatePickerSkiaSystem`, `SelectSkiaSystem`,
+/// `SliderSkiaSystem`, `ToggleSkiaSystem`, `ImageSkiaSystem`, `CanvasSkiaSystem`,
+/// `ProgressSkiaSystem`) and their layout measure hooks on `backend`.
+pub fn register_standard_skia_systems<L: StoreLayoutEngine>(backend: &mut SkiaBackend<L>) {
+    register_standard_skia_systems_with_canvas(backend, CanvasSkiaSystem::new());
 }
 
 /// Composable builder constructing a [`StandardSkiaDesktopBridge`] with standard NativeView module
@@ -186,21 +195,7 @@ impl DesktopHostBridge for StandardSkiaDesktopBridge {
             Some(reg) => CanvasSkiaSystem::with_direct(reg.clone()),
             None => CanvasSkiaSystem::new(),
         };
-        backend
-            .register_table_system(TextInputSkiaSystem::new())
-            .register_table_system(ButtonSkiaSystem)
-            .register_table_system(CheckboxSkiaSystem)
-            .register_table_system(SliderSkiaSystem)
-            .register_table_system(ToggleSkiaSystem)
-            .register_table_system(ImageSkiaSystem::new())
-            .register_table_system(canvas_sys)
-            .register_table_system(ProgressSkiaSystem::new());
-        backend.register_measure_hook(Image::slot(), Arc::new(ImageMeasureHook));
-        backend.register_measure_hook(ButtonTable::slot(), Arc::new(ButtonMeasureHook));
-        backend.register_measure_hook(CheckboxTable::slot(), Arc::new(CheckboxMeasureHook));
-        backend.register_measure_hook(SliderTable::slot(), Arc::new(SliderMeasureHook));
-        backend.register_measure_hook(ToggleTable::slot(), Arc::new(ToggleMeasureHook));
-        backend.register_measure_hook(ProgressTable::slot(), Arc::new(ProgressMeasureHook));
+        register_standard_skia_systems_with_canvas(backend, canvas_sys);
 
         #[cfg(feature = "gpu-canvas-skia")]
         if let Some(hub) = &self.gpu_surface_hub {

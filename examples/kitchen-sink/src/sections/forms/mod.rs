@@ -3,6 +3,10 @@
 //! live `FormState` validation (sync + cross-field password match + dirty/touched + submit/reset),
 //! and `UndoRedoStack` live editor.
 
+pub mod core_controls_card;
+pub mod extras;
+pub mod native_controls_card;
+
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
@@ -14,10 +18,10 @@ use nativeview_ui::{
 };
 use nativeview_view::{component, view, AriaProps, View};
 
+use self::core_controls_card::CoreControlsCard;
+use self::extras::{MobileAutofillSelectionCard, UndoRedoHistoryCard};
+use self::native_controls_card::NativeControlsCard;
 use crate::i18n_copy::copy;
-use crate::sections::core_controls_card::CoreControlsCard;
-use crate::sections::forms_extras::{MobileAutofillSelectionCard, UndoRedoHistoryCard};
-use crate::sections::native_controls_card::NativeControlsCard;
 use crate::sections::{responsive_two_col, responsive_two_col_cell, SectionHeader};
 use crate::shell::AppHandle;
 

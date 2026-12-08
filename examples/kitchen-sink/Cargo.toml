@@ -80,6 +80,7 @@ nativeview-backend-web = { workspace = true }
 nativeview-button = { workspace = true, features = ["layout"] }
 nativeview-button-skia = { workspace = true }
 nativeview-button-web = { workspace = true }
+nativeview-camera-web = { workspace = true }
 nativeview-canvas-skia = { workspace = true }
 nativeview-canvas-web = { workspace = true }
 nativeview-checkbox = { workspace = true, features = ["layout"] }

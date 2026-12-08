@@ -14,8 +14,6 @@ use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
 use nativeview_example_kitchen_sink_app::create_surface;
 use nativeview_store::{NodeId, Rgba};
 use nativeview_svg::{FillRule, Paint, Svg, SvgPicture};
-use nativeview_svg_skia::SvgSkiaSystem;
-use nativeview_svg_web::SvgWebSystem;
 use nativeview_tables::TestIdExt;
 
 const ICONS: [&str; 10] =
@@ -32,9 +30,9 @@ struct Gallery {
 impl Gallery {
     fn new() -> Self {
         let mut skia = SkiaBackend::new();
-        skia.register_table_system(SvgSkiaSystem);
+        common::register_all_skia_systems(&mut skia);
         let mut web = WebBackend::new();
-        web.register_table_system(SvgWebSystem);
+        common::register_all_web_systems(&mut web);
         let mut g = Self { app: create_surface(SurfaceId::ROOT), headless: HeadlessBackend::new(), skia, web, frame: 0 };
         // Tall enough that the whole section is on screen without scrolling.
         let vp = Viewport { width: 1440.0, height: 2400.0, scale_factor: 1.0 };

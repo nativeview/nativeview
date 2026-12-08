@@ -31,26 +31,29 @@ pub fn register_all_web_systems(web: &mut WebBackend) {
         nativeview_select_web::register(reg);
         nativeview_date_picker_web::register(reg);
         reg.register(nativeview_image_web::ImageWebSystem);
+        reg.register(nativeview_camera_web::CameraWebSystem::new());
         reg.register(nativeview_canvas_web::CanvasWebSystem::new());
         reg.register(nativeview_svg_web::SvgWebSystem);
         reg.register(nativeview_text_input_web::TextInputWebSystem::new());
     }
 }
 
-/// Registers all Kitchen Sink Skia table systems (media, canvas, svg, text input, and all 7
-/// native OS controls) plus the 7 native control measure hooks on `skia`.
-pub fn register_all_skia_systems(skia: &mut SkiaBackend) {
+/// Registers the non-native-control Skia table systems plus all Kitchen Sink measure hooks
+/// (including the 7 native control measure hooks) so layout geometry matches
+/// [`register_all_skia_systems`] identically.
+pub fn register_base_skia_systems_and_measure_hooks(skia: &mut SkiaBackend) {
     skia.register_table_system(nativeview_image_skia::ImageSkiaSystem::new());
     skia.register_table_system(nativeview_canvas_skia::CanvasSkiaSystem::new());
     skia.register_table_system(nativeview_svg_skia::SvgSkiaSystem);
     skia.register_table_system(nativeview_text_input_skia::TextInputSkiaSystem::new());
-    nativeview_button_skia::register(skia.table_registry_mut());
-    nativeview_toggle_skia::register(skia.table_registry_mut());
-    nativeview_checkbox_skia::register(skia.table_registry_mut());
-    nativeview_slider_skia::register(skia.table_registry_mut());
-    nativeview_progress_skia::register(skia.table_registry_mut());
-    nativeview_select_skia::register(skia.table_registry_mut());
-    nativeview_date_picker_skia::register(skia.table_registry_mut());
+    skia.register_measure_hook(
+        nativeview_image_skia::Image::slot(),
+        Arc::new(nativeview_image_skia::ImageMeasureHook),
+    );
+    skia.register_measure_hook(
+        nativeview_svg_skia::SvgTable::slot(),
+        Arc::new(nativeview_svg_skia::SvgMeasureHook),
+    );
     skia.register_measure_hook(
         nativeview_button::Button::slot(),
         Arc::new(nativeview_button::ButtonMeasureHook),
@@ -79,6 +82,19 @@ pub fn register_all_skia_systems(skia: &mut SkiaBackend) {
         nativeview_date_picker::DatePicker::slot(),
         Arc::new(nativeview_date_picker::DatePickerMeasureHook),
     );
+}
+
+/// Registers all Kitchen Sink Skia table systems (media, canvas, svg, text input, and all 7
+/// native OS controls) plus all measure hooks on `skia`.
+pub fn register_all_skia_systems(skia: &mut SkiaBackend) {
+    register_base_skia_systems_and_measure_hooks(skia);
+    nativeview_button_skia::register(skia.table_registry_mut());
+    nativeview_toggle_skia::register(skia.table_registry_mut());
+    nativeview_checkbox_skia::register(skia.table_registry_mut());
+    nativeview_slider_skia::register(skia.table_registry_mut());
+    nativeview_progress_skia::register(skia.table_registry_mut());
+    nativeview_select_skia::register(skia.table_registry_mut());
+    nativeview_date_picker_skia::register(skia.table_registry_mut());
 }
 
 /// Presses the node with `test_id` at its laid-out origin and commits the resulting frame.

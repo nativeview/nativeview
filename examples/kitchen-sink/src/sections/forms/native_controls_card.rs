@@ -1,22 +1,23 @@
 //! Interactive side-by-side showcase comparing the 7 native OS control primitives
 //! (`NativeButton`, `NativeSwitch`, `NativeCheckbox`, `NativeSlider`, `NativeProgress`,
 //! `NativeSelect`, `NativeDatePicker`) against their cross-platform styled `nativeview-ui`
-//! counterparts (`Button`, `Switch`, `Checkbox`, `Slider`, `Progress`, `Select`, `DatePicker`).
-//! Both columns bind to the same reactive signals so interacting with either side updates the
-//! other immediately.
+//! counterparts (`Button`, `Switch`, `Checkbox`, `Slider`, composite styled progress bar,
+//! `Select`, `DatePicker`). Both columns bind to the same reactive signals so interacting with
+//! either side updates the other immediately.
 
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_i18n::CalendarDate;
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
+use nativeview_tables::tables::{AriaRole, Overflow};
 use nativeview_tables::FlexWrap;
 use nativeview_ui::{
     use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Checkbox,
     CheckboxState, DatePicker, ListOption, NativeButton, NativeCheckbox, NativeDatePicker,
-    NativeProgress, NativeSelect, NativeSlider, NativeSwitch, Orientation, Progress, Select,
-    Separator, Slider, Switch,
+    NativeProgress, NativeSelect, NativeSlider, NativeSwitch, Orientation, Select, Separator,
+    Slider, Switch,
 };
-use nativeview_view::{component, view, AnyView, Node, Prop, Text, TextProp, View};
+use nativeview_view::{component, view, AnyView, AriaProps, Node, Prop, Text, TextProp, View};
 
 use crate::i18n_copy::copy;
 use crate::sections::{
@@ -65,9 +66,11 @@ fn next_tri_state(current: CheckboxState) -> CheckboxState {
 fn ComparisonRow(
     title: TextProp,
     detail: TextProp,
+    pseudo: Prop<bool>,
     native_col: AnyView,
     styled_col: AnyView,
 ) -> impl View {
+    let pseudo = pseudo.into_copy();
     let header = view! {
         Node(
             style: TypedStyle::new()
@@ -88,7 +91,7 @@ fn ComparisonRow(
                 .flex_col()
                 .gap(6.0)
         })
-        .child(Text("Native OS Control").style(caption_muted_style))
+        .child(Text(move || copy("Native OS Control", pseudo.get())).style(caption_muted_style))
         .child(native_col);
     let styled_cell = Node::new()
         .style(move || {
@@ -96,7 +99,10 @@ fn ComparisonRow(
                 .flex_col()
                 .gap(6.0)
         })
-        .child(Text("Styled Control (nativeview-ui)").style(caption_muted_style))
+        .child(
+            Text(move || copy("Styled Control (nativeview-ui)", pseudo.get()))
+                .style(caption_muted_style),
+        )
         .child(styled_col);
     let cols = Node::new()
         .style(move || responsive_two_col(use_theme().text_scale))
@@ -164,7 +170,10 @@ pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
                     move || copy("Native OS Controls vs. Styled Controls", pseudo.get()),
                     style: title_text_style,
                 )
-                Badge(label: "7 Native Controls", variant: BadgeVariant::Accent)
+                Badge(
+                    label: move || copy("7 Native Controls", pseudo.get()),
+                    variant: BadgeVariant::Accent,
+                )
             }
             Text(
                 move || {
@@ -180,10 +189,11 @@ pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
             ComparisonRow(
                 title: move || copy("1. Button (NativeButton vs. Button)", pseudo.get()),
                 detail: move || format!("presses={}", presses.get()),
+                pseudo: pseudo,
                 native_col: AnyView::new(view! {
                     NativeButton(
                         test_id: "ks-native-button",
-                        label: move || format!("Native Action ({})", presses.get()),
+                        label: move || format!("{} ({})", copy("Native Action", pseudo.get()), presses.get()),
                         variant: ButtonVariant::Primary,
                         size: ButtonSize::Md,
                         on_press: move |()| presses.set(presses.peek().saturating_add(1)),
@@ -196,7 +206,7 @@ pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
                         size: ButtonSize::Md,
                         on_press: move |()| presses.set(presses.peek().saturating_add(1)),
                     ) {
-                        Text(move || format!("Styled Action ({})", presses.get()))
+                        Text(move || format!("{} ({})", copy("Styled Action", pseudo.get()), presses.get()))
                     }
                 }),
             )
@@ -205,10 +215,14 @@ pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
             ComparisonRow(
                 title: move || copy("2. Switch (NativeSwitch vs. Switch)", pseudo.get()),
                 detail: move || if switch_on.get() { "on" } else { "off" },
+                pseudo: pseudo,
                 native_col: AnyView::new(view! {
                     Node(
                         style: TypedStyle::new()
+                            .width_pct(100.0)
+                            .min_width_px(0.0)
                             .flex_row()
+                            .flex_wrap(FlexWrap::Wrap)
                             .align_items(FlexAlign::Center)
                             .gap(10.0),
                     ) {
@@ -217,6 +231,7 @@ pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
                             checked: switch_on,
                             label: move || Some(copy("Auto-sync", pseudo.get())),
                             on_change: move |v: bool| switch_on.set(v),
+                            nv_style: TypedStyle::new().flex_shrink(0.0),
                         )
                         Text(
                             move || copy("Auto-sync", pseudo.get()),
@@ -238,10 +253,14 @@ pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
             ComparisonRow(
                 title: move || copy("3. Checkbox (NativeCheckbox vs. Checkbox)", pseudo.get()),
                 detail: move || format!("state={}", checkbox_state_label(checkbox_state.get())),
+                pseudo: pseudo,
                 native_col: AnyView::new(view! {
                     Node(
                         style: TypedStyle::new()
+                            .width_pct(100.0)
+                            .min_width_px(0.0)
                             .flex_row()
+                            .flex_wrap(FlexWrap::Wrap)
                             .align_items(FlexAlign::Center)
                             .gap(10.0),
                     ) {
@@ -250,6 +269,7 @@ pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
                             checked: checkbox_state,
                             label: move || Some(copy("Tri-state selection", pseudo.get())),
                             on_change: cycle_checkbox,
+                            nv_style: TypedStyle::new().flex_shrink(0.0),
                         )
                         Text(
                             move || {
@@ -283,6 +303,7 @@ pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
                         slider_commits.get(),
                     )
                 },
+                pseudo: pseudo,
                 native_col: AnyView::new(view! {
                     NativeSlider(
                         test_id: "ks-native-slider",
@@ -314,10 +335,11 @@ pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
                 }),
             )
 
-            // 5. Progress (determinate synced to slider + indeterminate)
+            // 5. Progress (native nv.progress determinate + indeterminate vs. custom composite styled bar)
             ComparisonRow(
-                title: move || copy("5. Progress (NativeProgress vs. Progress)", pseudo.get()),
+                title: move || copy("5. Progress (NativeProgress vs. Styled Bar)", pseudo.get()),
                 detail: move || format!("{}% determinate + indeterminate", slider_val.get().round() as i64),
+                pseudo: pseudo,
                 native_col: AnyView::new(view! {
                     Node(style: TypedStyle::new().width_pct(100.0).flex_col().gap(8.0)) {
                         NativeProgress(
@@ -335,19 +357,67 @@ pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
                 }),
                 styled_col: AnyView::new(view! {
                     Node(style: TypedStyle::new().width_pct(100.0).flex_col().gap(8.0)) {
-                        Progress(
+                        Node(
                             test_id: "ks-styled-progress",
-                            value: move || slider_val.get() as f32,
-                            total: 100.0,
-                            accessibility_label: move || Some(copy("Styled determinate progress", pseudo.get())),
-                            nv_style: TypedStyle::new().height_px(10.0).radius(5.0),
-                        )
-                        Progress(
+                            aria: AriaProps::new()
+                                .role(AriaRole::ProgressBar)
+                                .label(move || Some(copy("Styled determinate progress", pseudo.get())))
+                                .value_min(0.0)
+                                .value_max(100.0)
+                                .value_now(move || Some(slider_val.get() as f32)),
+                            style: move || {
+                                let theme = use_theme();
+                                TypedStyle::new()
+                                    .width_pct(100.0)
+                                    .height_px(10.0)
+                                    .radius(5.0)
+                                    .overflow_mode(Overflow::Hidden)
+                                    .bg(theme.surface.raised)
+                                    .border(1.0, theme.border.default)
+                            },
+                        ) {
+                            Node(
+                                test_id: "ks-styled-progress-fill",
+                                style: move || {
+                                    let theme = use_theme();
+                                    let pct = slider_val.get().clamp(0.0, 100.0) as f32;
+                                    TypedStyle::new()
+                                        .width_pct(pct)
+                                        .height_pct(100.0)
+                                        .radius(4.0)
+                                        .bg(theme.status.accent.solid)
+                                },
+                            )
+                        }
+                        Node(
                             test_id: "ks-styled-progress-indeterminate",
-                            indeterminate: true,
-                            accessibility_label: move || Some(copy("Styled indeterminate progress", pseudo.get())),
-                            nv_style: TypedStyle::new().height_px(10.0).radius(5.0),
-                        )
+                            aria: AriaProps::new()
+                                .role(AriaRole::ProgressBar)
+                                .label(move || Some(copy("Styled indeterminate progress", pseudo.get()))),
+                            style: move || {
+                                let theme = use_theme();
+                                TypedStyle::new()
+                                    .width_pct(100.0)
+                                    .height_px(10.0)
+                                    .radius(5.0)
+                                    .overflow_mode(Overflow::Hidden)
+                                    .flex_row()
+                                    .justify_content(FlexJustify::Center)
+                                    .bg(theme.surface.raised)
+                                    .border(1.0, theme.border.default)
+                            },
+                        ) {
+                            Node(
+                                style: move || {
+                                    let theme = use_theme();
+                                    TypedStyle::new()
+                                        .width_pct(35.0)
+                                        .height_pct(100.0)
+                                        .radius(4.0)
+                                        .bg(theme.status.accent.solid)
+                                },
+                            )
+                        }
                     }
                 }),
             )
@@ -361,6 +431,7 @@ pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
                         selected_target.get().unwrap_or_else(|| "none".to_owned()),
                     )
                 },
+                pseudo: pseudo,
                 native_col: AnyView::new(view! {
                     NativeSelect(
                         test_id: "ks-native-select",
@@ -388,6 +459,7 @@ pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
             ComparisonRow(
                 title: move || copy("7. DatePicker (NativeDatePicker vs. DatePicker)", pseudo.get()),
                 detail: move || format!("2026-01-01..=2026-12-31 · {}", format_date_iso(picked_date.get())),
+                pseudo: pseudo,
                 native_col: AnyView::new(view! {
                     NativeDatePicker(
                         test_id: "ks-native-date-picker",
