@@ -3815,6 +3815,7 @@ dependencies = [
  "nativeview-island",
  "nativeview-linking",
  "nativeview-linking-web",
+ "nativeview-math",
  "nativeview-mdx",
  "nativeview-reactive",
  "nativeview-router",

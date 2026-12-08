@@ -353,7 +353,7 @@ fn validate_blocks(
             Block::Component(comp) => {
                 validate_component(comp, page, routes, registry, out);
             }
-            Block::CodeBlock(_) | Block::ThematicBreak { .. } => {}
+            Block::CodeBlock(_) | Block::Math { .. } | Block::ThematicBreak { .. } => {}
         }
     }
 }
@@ -382,7 +382,7 @@ fn validate_inlines(
                     out.push(unsafe_url_diag(url, *pos, page));
                 }
             }
-            Inline::Text(_) | Inline::Code(_) | Inline::HardBreak => {}
+            Inline::Text(_) | Inline::Code(_) | Inline::Math(_) | Inline::HardBreak => {}
         }
     }
 }

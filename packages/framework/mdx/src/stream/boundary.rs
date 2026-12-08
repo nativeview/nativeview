@@ -5,9 +5,10 @@ use std::borrow::Cow;
 
 use crate::directive::{is_directive_close, parse_directive_open};
 use crate::parser::{
-    is_table_header_and_sep, is_thematic_break, leading_indent_cols, looks_like_table_row,
-    parse_atx_heading, parse_code_fence_open, parse_link_ref_def, parse_list_marker,
-    parse_setext_underline, strip_blockquote_prefix,
+    MathBlockOpen, is_math_block_close, is_table_header_and_sep, is_thematic_break,
+    leading_indent_cols, looks_like_table_row, parse_atx_heading, parse_code_fence_open,
+    parse_link_ref_def, parse_list_marker, parse_math_block_open, parse_setext_underline,
+    strip_blockquote_prefix,
 };
 use crate::tag::starts_with_component_tag;
 
@@ -15,6 +16,7 @@ use crate::tag::starts_with_component_tag;
 enum OpenBlock {
     None,
     FencedCode { ch: u8, len: usize },
+    Math,
     Directive { min_colons: usize, depth: usize },
     Component,
     IndentedCode,
@@ -58,6 +60,13 @@ pub(super) fn find_safe_commit_byte_len(pending: &str) -> usize {
                         safe_end = line_end;
                         state = OpenBlock::None;
                     }
+                }
+                i += 1;
+            }
+            OpenBlock::Math => {
+                if is_math_block_close(line) {
+                    safe_end = line_end;
+                    state = OpenBlock::None;
                 }
                 i += 1;
             }
@@ -118,6 +127,7 @@ pub(super) fn find_safe_commit_byte_len(pending: &str) -> usize {
                 } else if strip_blockquote_prefix(line).is_some() {
                     i += 1;
                 } else if parse_code_fence_open(line).is_some()
+                    || parse_math_block_open(line).is_some()
                     || parse_directive_open(trimmed, 3).is_some()
                     || parse_atx_heading(line).is_some()
                     || is_thematic_break(line)
@@ -147,6 +157,7 @@ pub(super) fn find_safe_commit_byte_len(pending: &str) -> usize {
                     state = OpenBlock::None;
                     i += 1;
                 } else if parse_code_fence_open(line).is_some()
+                    || parse_math_block_open(line).is_some()
                     || parse_directive_open(trimmed, 3).is_some()
                     || parse_atx_heading(line).is_some()
                     || is_thematic_break(line)
@@ -171,6 +182,16 @@ pub(super) fn find_safe_commit_byte_len(pending: &str) -> usize {
                         ch: fence_ch,
                         len: fence_len,
                     };
+                    i += 1;
+                } else if let Some(math_open) = parse_math_block_open(line) {
+                    match math_open {
+                        MathBlockOpen::SingleLine(_) => {
+                            safe_end = line_end;
+                        }
+                        MathBlockOpen::MultiLine { .. } => {
+                            state = OpenBlock::Math;
+                        }
+                    }
                     i += 1;
                 } else if let Some(header) = parse_directive_open(trimmed, 3) {
                     state = OpenBlock::Directive {
@@ -218,14 +239,19 @@ pub(super) fn find_safe_commit_byte_len(pending: &str) -> usize {
     safe_end
 }
 
-/// Speculatively closes unclosed inline code/emphasis/strikethrough delimiters on the trailing
+/// Speculatively closes unclosed inline code/math/emphasis/strikethrough delimiters on the trailing
 /// non-code line of an active streaming tail so UI renders cleanly without raw delimiter flicker.
 /// Returns `Cow::Borrowed(tail)` with zero heap allocation whenever delimiters are already balanced
-/// or the tail is inside an open code fence.
+/// or the tail is inside an open code fence or display math block.
 pub(super) fn close_unclosed_inline_preview(tail: &str) -> Cow<'_, str> {
     let mut in_fence: Option<(u8, usize)> = None;
+    let mut in_math_block = false;
     for line in tail.lines() {
-        if let Some((ch, len)) = in_fence {
+        if in_math_block {
+            if is_math_block_close(line) {
+                in_math_block = false;
+            }
+        } else if let Some((ch, len)) = in_fence {
             if leading_indent_cols(line) < 4 {
                 let t = line.trim();
                 let run = t.bytes().take_while(|&b| b == ch).count();
@@ -235,14 +261,20 @@ pub(super) fn close_unclosed_inline_preview(tail: &str) -> Cow<'_, str> {
             }
         } else if let Some((_, ch, len, _)) = parse_code_fence_open(line) {
             in_fence = Some((ch, len));
+        } else if matches!(
+            parse_math_block_open(line),
+            Some(MathBlockOpen::MultiLine { .. })
+        ) {
+            in_math_block = true;
         }
     }
-    if in_fence.is_some() {
+    if in_fence.is_some() || in_math_block {
         return Cow::Borrowed(tail);
     }
 
     let bytes = tail.as_bytes();
     let mut code_ticks: usize = 0;
+    let mut math_open: Option<(u8, usize)> = None;
     let mut bold_star = false;
     let mut italic_star = false;
     let mut strike_tilde = false;
@@ -266,6 +298,35 @@ pub(super) fn close_unclosed_inline_preview(tail: &str) -> Cow<'_, str> {
             continue;
         }
 
+        if let Some((dollars, body_start)) = math_open {
+            if b == b'\\' {
+                let bs = bytes[i..].iter().take_while(|&&c| c == b'\\').count();
+                if bs % 2 == 1 && bytes.get(i + bs) == Some(&b'$') {
+                    i += bs + 1;
+                } else {
+                    i += bs;
+                }
+                continue;
+            }
+            if dollars == 1 && b == b'$' {
+                let valid_close = i > body_start
+                    && !bytes[i - 1].is_ascii_whitespace()
+                    && !bytes.get(i + 1).is_some_and(u8::is_ascii_digit);
+                math_open = None;
+                if valid_close {
+                    i += 1;
+                }
+                continue;
+            }
+            if dollars == 2 && b == b'$' && bytes.get(i + 1) == Some(&b'$') {
+                math_open = None;
+                i += 2;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+
         if b == b'\\' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_punctuation() {
             i += 2;
             continue;
@@ -277,6 +338,24 @@ pub(super) fn close_unclosed_inline_preview(tail: &str) -> Cow<'_, str> {
                 run += 1;
             }
             code_ticks = run;
+            i += run;
+            continue;
+        }
+
+        if b == b'$' {
+            let run = bytes[i..].iter().take_while(|&&c| c == b'$').count();
+            if run == 1 {
+                if i + 1 < bytes.len() && !bytes[i + 1].is_ascii_whitespace() {
+                    math_open = Some((1, i + 1));
+                }
+                i += 1;
+                continue;
+            }
+            if run == 2 {
+                math_open = Some((2, i + 2));
+                i += 2;
+                continue;
+            }
             i += run;
             continue;
         }
@@ -305,14 +384,50 @@ pub(super) fn close_unclosed_inline_preview(tail: &str) -> Cow<'_, str> {
         i += 1;
     }
 
-    if code_ticks == 0 && !bold_star && !italic_star && !strike_tilde {
+    let close_math_dollars: u8 = match math_open {
+        Some((1, start)) => {
+            let body = tail[start..].trim_end();
+            let trailing_bs = body.bytes().rev().take_while(|&c| c == b'\\').count();
+            let looks_like_currency = body
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_digit)
+                && body
+                    .bytes()
+                    .all(|c| c.is_ascii_digit() || matches!(c, b'.' | b','));
+            if !body.is_empty() && !looks_like_currency && trailing_bs % 2 == 0 {
+                1
+            } else {
+                0
+            }
+        }
+        Some((2, start)) => {
+            let body = tail[start..].trim_end();
+            let trailing_bs = body.bytes().rev().take_while(|&c| c == b'\\').count();
+            if !body.is_empty() && trailing_bs % 2 == 0 {
+                2
+            } else {
+                0
+            }
+        }
+        _ => 0,
+    };
+
+    if code_ticks == 0 && close_math_dollars == 0 && !bold_star && !italic_star && !strike_tilde {
         return Cow::Borrowed(tail);
     }
 
-    let mut out = String::with_capacity(tail.len() + code_ticks + 6);
-    out.push_str(tail);
+    let mut out = String::with_capacity(tail.len() + code_ticks + usize::from(close_math_dollars) + 6);
+    if close_math_dollars > 0 {
+        out.push_str(tail.trim_end());
+    } else {
+        out.push_str(tail);
+    }
     for _ in 0..code_ticks {
         out.push('`');
+    }
+    for _ in 0..close_math_dollars {
+        out.push('$');
     }
     if italic_star {
         out.push('*');

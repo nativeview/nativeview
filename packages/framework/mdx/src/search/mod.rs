@@ -262,6 +262,10 @@ fn extract_block_fields(block: &Block, body: &mut String, code: &mut String) {
             code.push_str(&cb.code);
             code.push(' ');
         }
+        Block::Math { latex, .. } => {
+            body.push_str(latex);
+            body.push(' ');
+        }
         Block::List { items, .. } => {
             for item in items {
                 for b in &item.blocks {

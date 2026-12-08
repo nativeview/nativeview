@@ -189,3 +189,97 @@ fn reset_reuses_parser_cleanly_across_multiple_streams() {
     assert_eq!(body.toc.len(), 1);
     assert_eq!(body.toc[0].id, "second");
 }
+
+#[test]
+fn streaming_math_blocks_and_inline_math_hold_until_closed_and_match_full_parse() {
+    let doc = "\
+# Equations
+
+Inline $x^2 + y^2 = z^2$ and currency $5 and $10 stay distinct.
+
+$$
+\\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}
+$$
+
+Single-line display:
+$$ E = mc^2 $$
+
+> $$
+> e^{i\\pi} + 1 = 0
+> $$
+";
+    let fm = Frontmatter::default();
+    let expected = parse_markdown_body(doc, 1, &fm, "/math");
+
+    for chunk_size in [1usize, 2, 5, 11, 29, doc.len()] {
+        let mut parser = StreamingMarkdownParser::with_frontmatter(
+            fm.clone(),
+            "/math",
+            StreamOptions::default(),
+        );
+        let mut cursor = 0usize;
+        while cursor < doc.len() {
+            let mut next = (cursor + chunk_size).min(doc.len());
+            while !doc.is_char_boundary(next) {
+                next += 1;
+            }
+            let _ = parser.push_chunk(&doc[cursor..next]);
+            cursor = next;
+        }
+        let body = parser.into_parsed_body();
+        assert_eq!(
+            body.blocks, expected.blocks,
+            "math blocks mismatch for chunk_size={chunk_size}"
+        );
+        assert_eq!(
+            body.plain_text, expected.plain_text,
+            "math plain_text mismatch for chunk_size={chunk_size}"
+        );
+    }
+
+    // Verify open `$$` block stays in tail (not prematurely committed) and renders as Block::Math.
+    let mut parser = StreamingMarkdownParser::new();
+    let d1 = parser.push_chunk("$$\nx^2 + y^2\n");
+    assert!(d1.committed_range.is_empty());
+    assert!(parser.committed().is_empty());
+    assert_eq!(
+        parser.tail(),
+        &[Block::Math {
+            latex: "x^2 + y^2".to_string(),
+            line: 1,
+        }]
+    );
+
+    // Closing `$$` commits the math block cleanly.
+    let d2 = parser.push_chunk("$$\n");
+    assert_eq!(d2.committed_range, 0..1);
+    assert!(parser.tail().is_empty());
+    assert_eq!(
+        parser.committed(),
+        &[Block::Math {
+            latex: "x^2 + y^2".to_string(),
+            line: 1,
+        }]
+    );
+
+    // Open inline `$x^2` speculatively closes in tail without turning `$5` into math.
+    let _ = parser.push_chunk("Compute $x^2 + ");
+    match &parser.tail()[0] {
+        Block::Paragraph { content, .. } => {
+            assert!(
+                content.contains(&Inline::Math("x^2 +".to_string())),
+                "expected speculative Inline::Math in tail, got {content:?}"
+            );
+        }
+        other => panic!("expected Paragraph tail, got {other:?}"),
+    }
+
+    let mut currency_parser = StreamingMarkdownParser::new();
+    let _ = currency_parser.push_chunk("Costs $5");
+    match &currency_parser.tail()[0] {
+        Block::Paragraph { content, .. } => {
+            assert_eq!(content, &[Inline::Text("Costs $5".to_string())]);
+        }
+        other => panic!("expected Paragraph tail, got {other:?}"),
+    }
+}

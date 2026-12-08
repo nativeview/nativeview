@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use crate::ast::MdxTableAlign;
-use crate::inline::parse_code_span;
+use crate::inline::{parse_code_span, parse_inline_math};
 
 pub(crate) struct ParsedCodeMeta {
     pub lang: Option<String>,
@@ -420,7 +420,7 @@ pub(crate) fn split_table_cells(line: &str) -> Vec<String> {
                     i += bs_run + 1;
                     continue;
                 }
-                if bytes.get(i + bs_run) == Some(&b'`') {
+                if matches!(bytes.get(i + bs_run), Some(&b'`' | &b'$')) {
                     cur.push_str(&s[i..i + bs_run + 1]);
                     i += bs_run + 1;
                     continue;
@@ -437,6 +437,15 @@ pub(crate) fn split_table_cells(line: &str) -> Vec<String> {
         {
             // Per GFM §4.10, `\|` inside a code span still unescapes to `|` within table cells.
             append_unescaped_table_pipes(&s[i..i + span], &mut cur);
+            i += span;
+            continue;
+        }
+
+        // Preserve pipes inside valid inline LaTeX math spans (e.g. `$|x|$` or `$\|v\|$`).
+        if bytes[i] == b'$'
+            && let Some((_, span)) = parse_inline_math(&s[i..])
+        {
+            cur.push_str(&s[i..i + span]);
             i += span;
             continue;
         }

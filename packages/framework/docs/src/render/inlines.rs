@@ -12,6 +12,7 @@ use nativeview_web_html::SemanticElement;
 use crate::hooks::try_use_docs_state;
 use crate::render::components::InlineComponentView;
 use crate::render::markdown::{dispatch_markdown_link, dispatch_markdown_link_context};
+use crate::render::math::InlineMathView;
 use crate::render::{focusable_mod, html_hard_nav_mod, html_semantic};
 use crate::route::DocsRoute;
 
@@ -20,7 +21,7 @@ pub fn inlines_plain_text(inlines: &[Inline]) -> String {
     let mut out = String::new();
     for inline in inlines {
         match inline {
-            Inline::Text(s) | Inline::Code(s) => out.push_str(s),
+            Inline::Text(s) | Inline::Code(s) | Inline::Math(s) => out.push_str(s),
             Inline::Strong(c) | Inline::Emphasis(c) | Inline::Strikethrough(c) => {
                 out.push_str(&inlines_plain_text(c));
             }
@@ -516,6 +517,12 @@ fn InlineNodeView(
                 .with(html_semantic(SemanticElement::Br))
                 .style(TypedStyle::new().width_pct(100.0).height_px(4.0)),
         ),
+        Inline::Math(latex) => AnyView::new(InlineMathView::new(
+            latex,
+            move || font_size.get(),
+            color_override,
+            use_link_color,
+        )),
         Inline::InlineComponent(comp) => AnyView::new(InlineComponentView::new(comp)),
     }
 }

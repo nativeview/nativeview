@@ -2,6 +2,7 @@
 
 mod entities;
 pub(crate) mod links;
+mod math;
 
 use crate::ast::{Frontmatter, Inline, SourcePos};
 use crate::tag::parse_inline_component;
@@ -13,6 +14,7 @@ pub(crate) use self::links::{LinkDef, LinkDefMap, parse_link_title};
 use self::links::{
     parse_angle_autolink, parse_bare_email_autolink, parse_bare_url_autolink, parse_link_or_image,
 };
+pub(crate) use self::math::{parse_inline_math, parse_inline_math_with_limits};
 
 const MAX_INLINE_DEPTH: usize = 32;
 
@@ -24,6 +26,8 @@ pub(crate) struct ScanLimits {
     pub no_close_paren: bool,
     pub no_close_brace: bool,
     pub no_close_angle: bool,
+    pub no_close_dollar: bool,
+    pub no_close_double_dollar: bool,
     failed_delim_mask: u16,
     failed_backtick_mask: u64,
 }
@@ -91,7 +95,7 @@ pub fn inline_plain_text(inlines: &[Inline]) -> String {
 pub(crate) fn append_inline_plain_text(inlines: &[Inline], out: &mut String) {
     for node in inlines {
         match node {
-            Inline::Text(s) | Inline::Code(s) => out.push_str(s),
+            Inline::Text(s) | Inline::Code(s) | Inline::Math(s) => out.push_str(s),
             Inline::Strong(children)
             | Inline::Emphasis(children)
             | Inline::Strikethrough(children)
@@ -192,6 +196,22 @@ fn parse_inlines_depth(
             text_buf.push_str(&rest[..ticks]);
             i += ticks;
             col += ticks;
+            continue;
+        }
+
+        // Inline LaTeX math span: `$...$` (Pandoc/KaTeX rules) or inline `$$...$$`.
+        if b == b'$' {
+            if let Some((latex, consumed)) = parse_inline_math_with_limits(rest, &mut limits) {
+                flush_text(&mut text_buf, &mut out);
+                out.push(Inline::Math(latex));
+                advance_pos(rest, consumed, &mut line, &mut col);
+                i += consumed;
+                continue;
+            }
+            let dollars = rest.bytes().take_while(|&c| c == b'$').count();
+            text_buf.push_str(&rest[..dollars]);
+            i += dollars;
+            col += dollars;
             continue;
         }
 
@@ -515,6 +535,12 @@ fn find_delimited<'a>(
             i += span;
             continue;
         }
+        if bytes[i] == b'$'
+            && let Some((_, span)) = parse_inline_math_with_limits(&after[i..], limits)
+        {
+            i += span;
+            continue;
+        }
         if bytes[i] == delim_byte {
             let run = bytes[i..].iter().take_while(|&&b| b == delim_byte).count();
             if dlen == 1 && run == 2 {
@@ -574,6 +600,12 @@ fn find_exact_delimited<'a>(
         }
         if bytes[i] == b'`'
             && let Some((_, span)) = parse_code_span_with_limits(&after[i..], limits)
+        {
+            i += span;
+            continue;
+        }
+        if bytes[i] == b'$'
+            && let Some((_, span)) = parse_inline_math_with_limits(&after[i..], limits)
         {
             i += span;
             continue;

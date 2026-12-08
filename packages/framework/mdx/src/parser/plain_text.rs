@@ -24,6 +24,10 @@ fn append_blocks_plain_text(blocks: &[Block], out: &mut String) {
                 out.push_str(&cb.code);
                 out.push(' ');
             }
+            Block::Math { latex, .. } => {
+                out.push_str(latex);
+                out.push(' ');
+            }
             Block::List { items, .. } => {
                 for item in items {
                     append_blocks_plain_text(&item.blocks, out);

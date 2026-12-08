@@ -5,7 +5,9 @@ use std::borrow::Cow;
 use crate::ast::{
     Block, CalloutKind, CardItem, DirectiveBlock, IslandTrigger, StepItem, TabItem,
 };
-use crate::parser::{ParseCtx, dedent_common_indent};
+use crate::parser::{
+    MathBlockOpen, ParseCtx, dedent_common_indent, is_math_block_close, parse_math_block_open,
+};
 use crate::tag::parse_directive_attrs;
 
 /// Header parsed from a `:::name{...}` line.
@@ -73,9 +75,18 @@ pub(crate) fn parse_directive_block(
     let mut idx = body_start;
     let mut nest = 0usize;
     let mut in_code_fence: Option<(u8, usize)> = None;
+    let mut in_math = false;
 
     while idx < lines.len() {
-        let trimmed = lines[idx].trim();
+        let raw = lines[idx];
+        let trimmed = raw.trim();
+        if in_math {
+            if is_math_block_close(raw) {
+                in_math = false;
+            }
+            idx += 1;
+            continue;
+        }
         if let Some((fch, flen)) = in_code_fence {
             let run = trimmed.bytes().take_while(|&b| b == fch).count();
             if run >= flen && trimmed[run..].trim().is_empty() {
@@ -86,6 +97,11 @@ pub(crate) fn parse_directive_block(
         }
         if let Some((fch, flen)) = detect_code_fence(trimmed) {
             in_code_fence = Some((fch, flen));
+            idx += 1;
+            continue;
+        }
+        if matches!(parse_math_block_open(raw), Some(MathBlockOpen::MultiLine { .. })) {
+            in_math = true;
             idx += 1;
             continue;
         }

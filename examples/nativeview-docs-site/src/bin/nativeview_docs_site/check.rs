@@ -184,7 +184,7 @@ fn walk_blocks_for_demos(
                     }
                 }
             }
-            Block::CodeBlock(_) | Block::ThematicBreak { .. } => {}
+            Block::CodeBlock(_) | Block::Math { .. } | Block::ThematicBreak { .. } => {}
         }
     }
 }

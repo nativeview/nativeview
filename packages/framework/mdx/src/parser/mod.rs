@@ -14,6 +14,7 @@ use crate::tag::starts_with_component_tag;
 mod blocks;
 mod containers;
 mod link_defs;
+mod math;
 mod plain_text;
 
 pub(crate) use self::blocks::{
@@ -23,6 +24,7 @@ pub(crate) use self::blocks::{
     strip_indent_cols,
 };
 pub(crate) use self::link_defs::{collect_link_defs, parse_link_ref_def};
+pub(crate) use self::math::{MathBlockOpen, is_math_block_close, parse_math_block_open};
 pub(crate) use self::plain_text::collect_blocks_plain_text;
 
 pub(super) const MAX_BLOCK_DEPTH: usize = 64;
@@ -127,6 +129,13 @@ impl<'a> ParseCtx<'a> {
                     fence_len,
                     info,
                 );
+                blocks.push(block);
+                i = next_i;
+                continue;
+            }
+
+            if let Some(math_open) = parse_math_block_open(line) {
+                let (block, next_i) = self.parse_math_block(lines, i, base_line, math_open);
                 blocks.push(block);
                 i = next_i;
                 continue;
@@ -339,6 +348,50 @@ impl<'a> ParseCtx<'a> {
         )
     }
 
+    fn parse_math_block(
+        &self,
+        lines: &[&str],
+        start: usize,
+        base_line: usize,
+        open: MathBlockOpen<'_>,
+    ) -> (Block, usize) {
+        let line_no = base_line + start;
+        match open {
+            MathBlockOpen::SingleLine(latex) => (
+                Block::Math {
+                    latex: latex.to_string(),
+                    line: line_no,
+                },
+                start + 1,
+            ),
+            MathBlockOpen::MultiLine { indent } => {
+                let mut idx = start + 1;
+                let mut math_lines: Vec<Cow<'_, str>> = Vec::new();
+                while idx < lines.len() {
+                    let raw = lines[idx];
+                    if is_math_block_close(raw) {
+                        idx += 1;
+                        break;
+                    }
+                    math_lines.push(strip_indent_cols(raw, indent));
+                    idx += 1;
+                }
+                let joined = math_lines
+                    .iter()
+                    .map(Cow::as_ref)
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                (
+                    Block::Math {
+                        latex: joined.trim().to_string(),
+                        line: line_no,
+                    },
+                    idx,
+                )
+            }
+        }
+    }
+
     fn parse_table(
         &mut self,
         lines: &[&str],
@@ -455,6 +508,7 @@ pub(super) fn is_paragraph_interrupter(line: &str) -> bool {
         return false;
     }
     parse_code_fence_open(line).is_some()
+        || parse_math_block_open(line).is_some()
         || parse_directive_open(trimmed, 3).is_some()
         || parse_atx_heading(line).is_some()
         || is_thematic_break(line)
@@ -466,6 +520,7 @@ pub(super) fn is_paragraph_interrupter(line: &str) -> bool {
 pub(super) fn is_non_para_quote_line(line: &str) -> bool {
     let trimmed = line.trim();
     parse_code_fence_open(line).is_some()
+        || parse_math_block_open(line).is_some()
         || parse_directive_open(trimmed, 3).is_some()
         || parse_atx_heading(line).is_some()
         || is_thematic_break(line)
@@ -475,6 +530,7 @@ pub(super) fn is_non_para_quote_line(line: &str) -> bool {
 fn is_table_body_interrupter(line: &str) -> bool {
     let trimmed = line.trim();
     parse_code_fence_open(line).is_some()
+        || parse_math_block_open(line).is_some()
         || parse_directive_open(trimmed, 3).is_some()
         || parse_atx_heading(line).is_some()
         || is_thematic_break(line)

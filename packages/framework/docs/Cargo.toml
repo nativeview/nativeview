@@ -14,10 +14,16 @@ categories = ["gui"]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[features]
+default = []
+# Opt-in native LaTeX math rendering via `nativeview-math::MathView` (off by default for zero binary size cost).
+math = ["dep:nativeview-math"]
+
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-interop = { version = "0.1.0-rc.1", path = "../../core/interop", default-features = false, features = ["reactive"] }
 nativeview-island = { workspace = true }
+nativeview-math = { workspace = true, optional = true }
 nativeview-mdx = { workspace = true, features = ["highlight-full"] }
 nativeview-reactive = { workspace = true }
 nativeview-router = { version = "0.1.0-rc.1", path = "../router" }

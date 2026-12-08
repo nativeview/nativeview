@@ -16,6 +16,7 @@ use crate::render::code_block::CodeBlockView;
 use crate::render::components::ComponentBlockView;
 use crate::render::directives::DirectiveBlockView;
 use crate::render::inlines::InlinesView;
+use crate::render::math::MathBlockView;
 use crate::render::{focusable_mod, html_data_attrs};
 use crate::hooks::try_use_docs_state;
 use crate::render::markdown::{
@@ -184,6 +185,7 @@ fn BlockView(block: Block, scope_key: String) -> impl View {
                 ),
         ),
         Block::CodeBlock(cb) => AnyView::new(CodeBlockView::new(cb, scope_key)),
+        Block::Math { latex, .. } => AnyView::new(MathBlockView::new(latex, scope_key)),
         Block::List {
             ordered,
             start,

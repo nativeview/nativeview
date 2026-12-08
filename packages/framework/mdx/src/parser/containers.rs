@@ -11,6 +11,7 @@ use super::blocks::{
     parse_code_fence_open, parse_list_marker, parse_setext_underline, strip_blockquote_prefix,
     strip_indent_cols,
 };
+use super::math::{MathBlockOpen, is_math_block_close, parse_math_block_open};
 use super::{is_non_para_quote_line, is_paragraph_interrupter};
 
 impl<'a> ParseCtx<'a> {
@@ -136,11 +137,20 @@ impl<'a> ParseCtx<'a> {
         let mut idx = open_end_line_idx + 1;
         let mut nest = 0usize;
         let mut in_code: Option<(u8, usize)> = None;
+        let mut in_math = false;
         let open_prefix = format!("<{}", tag.name);
 
         while idx < lines.len() {
             let raw = lines[idx];
             let t = raw.trim();
+            if in_math {
+                if is_math_block_close(raw) {
+                    in_math = false;
+                }
+                body_lines.push(raw);
+                idx += 1;
+                continue;
+            }
             if let Some((fch, flen)) = in_code {
                 let run = t.bytes().take_while(|&b| b == fch).count();
                 if run >= flen && t[run..].trim().is_empty() {
@@ -152,6 +162,12 @@ impl<'a> ParseCtx<'a> {
             }
             if let Some((_, fch, flen, _)) = parse_code_fence_open(raw) {
                 in_code = Some((fch, flen));
+                body_lines.push(raw);
+                idx += 1;
+                continue;
+            }
+            if matches!(parse_math_block_open(raw), Some(MathBlockOpen::MultiLine { .. })) {
+                in_math = true;
                 body_lines.push(raw);
                 idx += 1;
                 continue;
@@ -234,12 +250,26 @@ impl<'a> ParseCtx<'a> {
             let content_indent = marker.content_indent;
             let mut in_fence: Option<(u8, usize)> =
                 parse_code_fence_open(marker.rest.as_ref()).map(|(_, ch, len, _)| (ch, len));
+            let mut in_math = matches!(
+                parse_math_block_open(marker.rest.as_ref()),
+                Some(MathBlockOpen::MultiLine { .. })
+            );
             let mut just_closed_fence = false;
             let mut item_lines: Vec<Cow<'_, str>> = vec![marker.rest];
             idx += 1;
 
             while idx < lines.len() {
                 let raw = lines[idx];
+                if in_math {
+                    let stripped = strip_indent_cols(raw, content_indent);
+                    if is_math_block_close(stripped.as_ref()) {
+                        in_math = false;
+                        just_closed_fence = true;
+                    }
+                    item_lines.push(stripped);
+                    idx += 1;
+                    continue;
+                }
                 if let Some((fch, flen)) = in_fence {
                     let stripped = strip_indent_cols(raw, content_indent);
                     if leading_indent_cols(stripped.as_ref()) < 4 {
@@ -276,6 +306,11 @@ impl<'a> ParseCtx<'a> {
                     let stripped = strip_indent_cols(raw, content_indent);
                     if let Some((_, ch, len, _)) = parse_code_fence_open(stripped.as_ref()) {
                         in_fence = Some((ch, len));
+                    } else if matches!(
+                        parse_math_block_open(stripped.as_ref()),
+                        Some(MathBlockOpen::MultiLine { .. })
+                    ) {
+                        in_math = true;
                     }
                     just_closed_fence = false;
                     item_lines.push(stripped);

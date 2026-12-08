@@ -4,6 +4,19 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 3.58 — Block & Inline LaTeX Math in `nativeview-mdx` and Opt-In `MathView` Rendering in `nativeview-docs` (`packages/framework/{mdx,docs,math}`, `examples/nativeview-docs-site`)
+
+- **First-Class Math AST & Parser (`packages/framework/mdx`, zero dependency on `nativeview-math`)**:
+    - Added unconditional `Block::Math { latex, line }` and `Inline::Math(String)` AST variants to `nativeview-mdx` with full support across plain-text extraction, binary search indexing, compile-time validation, and GFM pipe tables (`$|x|$` / `$\|v\|$` without splitting table cells).
+    - Added display math (`$$\n...\n$$` and single-line `$$ E = mc^2 $$`, `0..=3` leading indentation, paragraph/blockquote/table interruption, container nesting inside blockquotes/lists/directives/components, and graceful EOF recovery) while keeping code fences and 4-space indented code blocks untouched.
+    - Added linear-time Pandoc/KaTeX inline `$...$` and inline `$$...$$` scanning respecting whitespace boundaries, trailing-digit currency guards (`$5 and $10`, `$ 5 + 5 $`, `costs $100`), backslash escapes (`\$` and `\\$`), code span precedence, and emphasis/strikethrough nesting.
+    - Extended `StreamingMarkdownParser` (`boundary.rs`) to hold open multi-line `$$` blocks in `tail()` until the closing `$$` arrives, speculatively close active inline `$...` / `$$...` math spans (skipping currency prefixes and trailing escapes), and preserve bit-exact `finish()` parity with full `parse_markdown_body`.
+- **Opt-In `MathView` Rendering (`packages/framework/docs`, `examples/nativeview-docs-site`)**:
+    - Added opt-in `math = ["dep:nativeview-math"]` Cargo feature (disabled by default for zero binary size cost).
+    - Added `MathBlockView` and `InlineMathView` rendering `nativeview_math::MathView` (`MathDisplayMode::Display` / `Inline`) with theme color and `text_scale` reactivity, `AriaRole::Image` spoken labels, and `aria-hidden` visual subtrees when `math` is enabled, and styled monospace `AriaRole::Code` fallbacks when disabled.
+
+---
+
 ## Physical iPhone Shell, `.xcodeproj` Generator, `cargo nv build/run -t ios`, & Unified `nv dev` (`hosts/ios-shell`, `nativeview-cli`, `docs`)
 
 - **Physical iPhone Shell & Build Pipeline (`hosts/ios-shell`, `cxx/cmake/NvIosLinkManifest.cmake`, `packages/tools/cli`)**:

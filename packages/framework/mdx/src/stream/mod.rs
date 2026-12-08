@@ -25,8 +25,8 @@ use self::boundary::{close_unclosed_inline_preview, find_safe_commit_byte_len};
 /// Configuration controlling live tail preview behavior during active streaming.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StreamOptions {
-    /// When `true` (default), unclosed inline delimiters (`` ` ``, `**`, `*`, `~~`) in the active
-    /// non-code tail are speculatively closed for smooth rendering before `finish()`.
+    /// When `true` (default), unclosed inline delimiters (`` ` ``, `$`, `$$`, `**`, `*`, `~~`) in
+    /// the active non-code tail are speculatively closed for smooth rendering before `finish()`.
     pub close_unclosed_inlines: bool,
     /// When `true` (default), in-progress fenced code blocks in the active tail are syntax
     /// highlighted on every chunk. Set to `false` to defer `limn-hl` highlighting until each fence

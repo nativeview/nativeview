@@ -417,6 +417,13 @@ pub enum Block {
     },
     /// Fenced code block.
     CodeBlock(CodeBlock),
+    /// Display LaTeX math block (`$$...$$`).
+    Math {
+        /// Raw LaTeX source content.
+        latex: String,
+        /// 1-based starting line number.
+        line: usize,
+    },
     /// Ordered or unordered list.
     List {
         /// `true` for numbered lists, `false` for bullet lists.
@@ -470,6 +477,8 @@ pub enum Inline {
     Strikethrough(Vec<Inline>),
     /// Inline code span (`` `...` ``).
     Code(String),
+    /// Inline LaTeX math span (`$...$`).
+    Math(String),
     /// Markdown hyperlink (`[text](url "title")`).
     Link {
         /// Link label inlines.

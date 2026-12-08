@@ -14,6 +14,7 @@ use super::blocks::{
     parse_code_fence_open, parse_list_marker, parse_setext_underline, strip_blockquote_prefix,
     strip_indent_cols,
 };
+use super::math::{MathBlockOpen, is_math_block_close, parse_math_block_open};
 
 /// Try to parse a CommonMark §4.7 link reference definition starting at `lines[start]`.
 ///
@@ -183,10 +184,19 @@ fn scan_defs_into(lines: &[&str], defs: &mut LinkDefMap, depth: usize) {
     let mut i = 0usize;
     let mut in_paragraph = false;
     let mut in_fence: Option<(u8, usize)> = None;
+    let mut in_math = false;
 
     while i < lines.len() {
         let line = lines[i];
         let trimmed = line.trim();
+
+        if in_math {
+            if is_math_block_close(line) {
+                in_math = false;
+            }
+            i += 1;
+            continue;
+        }
 
         if let Some((fch, flen)) = in_fence {
             if leading_indent_cols(line) < 4 {
@@ -212,6 +222,15 @@ fn scan_defs_into(lines: &[&str], defs: &mut LinkDefMap, depth: usize) {
 
         if let Some((_, fch, flen, _)) = parse_code_fence_open(line) {
             in_fence = Some((fch, flen));
+            in_paragraph = false;
+            i += 1;
+            continue;
+        }
+
+        if let Some(math_open) = parse_math_block_open(line) {
+            if matches!(math_open, MathBlockOpen::MultiLine { .. }) {
+                in_math = true;
+            }
             in_paragraph = false;
             i += 1;
             continue;
