@@ -8,7 +8,7 @@ void main() {
     expect(normalizeDirectoryPath('/tmp/nv///'), '/tmp/nv');
     expect(normalizeDirectoryPath('/'), '/');
     expect(normalizeDirectoryPath(r'C:\'), r'C:\');
-    expect(normalizeDirectoryPath(r'C:\Users\demo\\'), r'C:\Users\demo');
+    expect(normalizeDirectoryPath(r'C:\Projects\demo\\'), r'C:\Projects\demo');
 
     const opts = FilePickerOptions(
       title: 'Open',
