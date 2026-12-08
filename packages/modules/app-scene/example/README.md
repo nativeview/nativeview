@@ -15,6 +15,8 @@ Colocated, runnable, multi-platform reference app demonstrating `nativeview-app-
 ```bash
 RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo test --manifest-path packages/modules/app-scene/example/Cargo.toml
 RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo clippy --manifest-path packages/modules/app-scene/example/Cargo.toml --no-deps --all-targets -- -D warnings
+RUSTC_WRAPPER= CARGO_INCREMENTAL=0 CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node scripts/wasm-browser-test-runner.mjs" \
+  cargo test --manifest-path packages/modules/app-scene/example/Cargo.toml --target wasm32-unknown-unknown --features web --test wasm_browser
 ```
 
 ## Platform Builds & Run Commands

@@ -99,6 +99,8 @@ export function launchHeadlessChrome(chromeBin) {
       `--user-data-dir=${userDataDir}`,
       "--no-first-run",
       "--no-default-browser-check",
+      "--password-store=basic",
+      "--use-mock-keychain",
       "--disable-background-networking",
       "--disable-component-update",
       "--disable-default-apps",

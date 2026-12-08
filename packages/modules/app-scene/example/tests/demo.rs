@@ -279,10 +279,12 @@ fn memory_app_scene_and_desktop_menu_full_lifecycle() {
         .into_iter()
         .find_map(|(sid, k, _)| (k == "popover").then_some(sid))
         .expect("popover surface id");
-    let sheet_id = scene
-        .open_surface(sheet_modal_spec(popover_id))
-        .expect("sheet opens");
-    let pip_id = scene.open_surface(pip_window_spec()).expect("pip opens");
+    let sheet_id = SurfaceId::from_raw_or_null(
+        scene
+            .open_surface(sheet_modal_spec(popover_id))
+            .expect("sheet opens"),
+    );
+    let pip_id = SurfaceId::from_raw_or_null(scene.open_surface(pip_window_spec()).expect("pip opens"));
     let mut sheet_app = ReactiveMultiSurfaceNvApp::<AppSceneDemoApp>::create(sheet_id);
     set_surface_key(&mut sheet_app, "sheet");
     assert!(!sheet_app.render(FrameId(1)).is_empty());
@@ -343,10 +345,12 @@ fn close_veto_blocks_settings_while_sibling_windows_remain_closable() {
     ctrl.bind_direct_host(Some(ctrl_binding.env()));
     let _ = ctrl.render(FrameId(1));
 
-    let settings_sid = scene
-        .open_surface(nativeview_app_scene_demo::settings_window_spec())
-        .expect("settings opens");
-    let pip_sid = scene.open_surface(pip_window_spec()).expect("pip opens");
+    let settings_sid = SurfaceId::from_raw_or_null(
+        scene
+            .open_surface(nativeview_app_scene_demo::settings_window_spec())
+            .expect("settings opens"),
+    );
+    let pip_sid = SurfaceId::from_raw_or_null(scene.open_surface(pip_window_spec()).expect("pip opens"));
 
     let (settings_binding, _) = DirectSurfaceBinding::new(
         SurfaceToken::new(settings_sid, next_global_reload_gen()),
@@ -360,7 +364,7 @@ fn close_veto_blocks_settings_while_sibling_windows_remain_closable() {
 
     // Sibling `"pip"` window MUST remain closable while `"settings"` is mounted with veto enabled.
     scene
-        .close_surface(pip_sid, false)
+        .close_surface(pip_sid.raw(), false)
         .expect("pip close queued");
     let _ = emit_app_scene_surface_lifecycle(
         sink,
@@ -380,7 +384,7 @@ fn close_veto_blocks_settings_while_sibling_windows_remain_closable() {
 
     // Settings close request is vetoed while veto_settings_close == true.
     scene
-        .close_surface(settings_sid, false)
+        .close_surface(settings_sid.raw(), false)
         .expect("settings close queued");
     let _ = emit_app_scene_surface_lifecycle(
         sink,
@@ -402,7 +406,7 @@ fn close_veto_blocks_settings_while_sibling_windows_remain_closable() {
     // Disable close-veto -> next settings close request succeeds.
     MONITOR_STATE.with_mut(|s| s.veto_settings_close = false);
     scene
-        .close_surface(settings_sid, false)
+        .close_surface(settings_sid.raw(), false)
         .expect("second settings close queued");
     let _ = emit_app_scene_surface_lifecycle(
         sink,
