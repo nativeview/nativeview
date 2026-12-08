@@ -757,11 +757,14 @@ fn ssr_css_emits_overflow_anchor_auto_for_maintain_visible_content_position() {
 }
 
 #[test]
-fn scroll_snap_listener_tracks_zero_to_one_transitions_and_resolves_dispatch() {
+fn scroll_snap_listener_tracks_zero_to_one_transitions_and_isolates_nested_targets() {
     use nativeview_abi::{EventSet, ScrollEvent};
-    use nativeview_backend_web::events::{resolve_scroll_snap_dispatch, WebEventState};
+    use nativeview_backend_web::events::{
+        resolve_scroll_dispatch, resolve_scroll_snap_dispatch, ProgrammaticScrollGuard,
+        ScrollSnapFallbackTracker, WebEventState,
+    };
     use nativeview_store::NvTable;
-    use nativeview_tables::tables::Scroll;
+    use nativeview_tables::tables::{Scroll, ScrollAxes};
 
     let mut store = NodeStore::new();
     let mut state = WebEventState::new();
@@ -781,7 +784,7 @@ fn scroll_snap_listener_tracks_zero_to_one_transitions_and_resolves_dispatch() {
     assert!(!state.want_scroll_snap_listener());
     assert_eq!(resolve_scroll_snap_dispatch(&state, [scroller].into_iter()), None);
 
-    // 0 -> 1 transition on ScrollEvent::Snap enables lazy scrollsnapchange listener & resolves target.
+    // 0 -> 1 transition on ScrollEvent::Snap enables lazy listener and attributes ONLY to chain.first().
     transitions.clear();
     let inner = {
         let mut tx = store.tx();
@@ -794,8 +797,23 @@ fn scroll_snap_listener_tracks_zero_to_one_transitions_and_resolves_dispatch() {
     state.sync(&store, &changes, |slot, ev, active| transitions.push((slot, ev, active)));
     assert!(state.want_scroll_snap_listener());
     assert!(transitions.contains(&(Scroll::slot(), ScrollEvent::Snap.event_id(), true)));
+    // Non-bubbling DOM events on an inner node must NEVER be misattributed to an outer ancestor!
     assert_eq!(
         resolve_scroll_snap_dispatch(&state, [inner, scroller].into_iter()),
+        None,
+        "nested inner scrollsnapchange must NOT misattribute to outer listening container"
+    );
+    assert_eq!(
+        resolve_scroll_dispatch(&state, [inner, scroller].into_iter(), ScrollEvent::Scroll),
+        None,
+        "nested inner scroll must NOT misattribute to outer listening container"
+    );
+    assert_eq!(
+        resolve_scroll_snap_dispatch(&state, [scroller].into_iter()),
+        Some(scroller)
+    );
+    assert_eq!(
+        resolve_scroll_dispatch(&state, [scroller].into_iter(), ScrollEvent::Scroll),
         Some(scroller)
     );
 
@@ -810,4 +828,51 @@ fn scroll_snap_listener_tracks_zero_to_one_transitions_and_resolves_dispatch() {
     assert!(!state.want_scroll_snap_listener());
     assert!(transitions.contains(&(Scroll::slot(), ScrollEvent::Snap.event_id(), false)));
     assert_eq!(resolve_scroll_snap_dispatch(&state, [scroller].into_iter()), None);
+
+    // ProgrammaticScrollGuard suppresses exact programmatic coordinates once and allows user events.
+    let mut snap_guard = ProgrammaticScrollGuard::default();
+    snap_guard.record(scroller, 300, 0);
+    assert!(snap_guard.consume_if_matches(scroller, 300, 0));
+    assert!(!snap_guard.consume_if_matches(scroller, 300, 0));
+    snap_guard.record(scroller, 600, 0);
+    assert!(!snap_guard.consume_if_matches(scroller, 300, 0));
+    assert!(!snap_guard.consume_if_matches(scroller, 600, 0));
+
+    // ScrollSnapFallbackTracker (Safari/Firefox fallback) suppresses programmatic jumps and dedups.
+    let mut fallback = ScrollSnapFallbackTracker::default();
+    assert!(!fallback.commit_settle(scroller, 0, 0));
+    fallback.sync_programmatic(scroller, 300, 0);
+    assert!(!fallback.commit_settle(scroller, 300, 0));
+    assert!(fallback.commit_settle(scroller, 600, 0));
+    assert!(!fallback.commit_settle(scroller, 600, 0));
+
+    // CSS `scroll-snap-type` emission for `Scroll::paging(true)` across axes.
+    let mut css_store = NodeStore::new();
+    let mut css_changes = ChangeSet::default();
+    let (h_page, v_page, b_page, n_page, plain_h) = {
+        let mut tx = css_store.tx();
+        let h_page = tx.create();
+        let v_page = tx.create();
+        let b_page = tx.create();
+        let n_page = tx.create();
+        let plain_h = tx.create();
+        tx.edit::<Scroll>(h_page).axes(ScrollAxes::Horizontal).paging(true);
+        tx.edit::<Scroll>(v_page).axes(ScrollAxes::Vertical).paging(true);
+        tx.edit::<Scroll>(b_page).axes(ScrollAxes::Both).paging(true);
+        tx.edit::<Scroll>(n_page).axes(ScrollAxes::None).paging(true);
+        tx.edit::<Scroll>(plain_h).axes(ScrollAxes::Horizontal).paging(false);
+        tx.set_children(NodeId::ROOT, &[h_page, v_page, b_page, n_page, plain_h]);
+        tx.commit_into(&mut css_changes);
+        (h_page, v_page, b_page, n_page, plain_h)
+    };
+    let css_of = |id: NodeId| {
+        let mut out = String::new();
+        write_store_node_css(&css_store, id, true, &mut out);
+        out
+    };
+    assert!(css_of(h_page).contains("scroll-snap-type:x mandatory;"));
+    assert!(css_of(v_page).contains("scroll-snap-type:y mandatory;"));
+    assert!(css_of(b_page).contains("scroll-snap-type:both mandatory;"));
+    assert!(!css_of(n_page).contains("scroll-snap-type:"));
+    assert!(!css_of(plain_h).contains("scroll-snap-type:"));
 }

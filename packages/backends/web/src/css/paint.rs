@@ -269,6 +269,14 @@ pub(super) fn write_visual_and_typography_css(
             ScrollAxes::Both => out.push_str("overflow:auto;"),
             ScrollAxes::None => out.push_str("overflow:hidden;"),
         }
+        if sc.paging() {
+            match sc.axes() {
+                ScrollAxes::Horizontal => out.push_str("scroll-snap-type:x mandatory;"),
+                ScrollAxes::Vertical => out.push_str("scroll-snap-type:y mandatory;"),
+                ScrollAxes::Both => out.push_str("scroll-snap-type:both mandatory;"),
+                ScrollAxes::None => {}
+            }
+        }
         if sc.scrollbars() == Scrollbars::Never {
             out.push_str("scrollbar-width:none;");
         }

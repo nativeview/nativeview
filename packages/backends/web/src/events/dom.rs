@@ -16,9 +16,12 @@ use nativeview_tables::tables::{Interaction, Scroll};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
+use crate::events::scroll_snap::{
+    attach_scroll_listener, attach_scroll_snap_listener, ScrollSnapListenerGuard,
+};
 use crate::events::{
     collect_ancestors, notify_event, now_us, resolve_anchor_click, target_to_element,
-    AnchorClickDisposition, DomListenerGuard, WebEventState,
+    AnchorClickDisposition, DomListenerGuard, ProgrammaticScrollGuard, WebEventState,
 };
 use crate::key_events::{parse_dom_node_id, WebKeyDown, WebKeyHooks};
 use crate::pointer_dom::{PointerCaptures, SharedCaptures};
@@ -168,7 +171,8 @@ pub(crate) struct RootEventDelegator {
     control_systems: Rc<RefCell<Vec<Arc<dyn WebTableSystem>>>>,
     synced_registry_rev: u32,
     plugin_listeners: HashMap<TableSlot, Vec<DomListenerGuard>>,
-    programmatic_scroll_guard: Rc<RefCell<nativeview_abi::hash::HashMap<NodeId, (i32, i32)>>>,
+    programmatic_scroll_guard: Rc<RefCell<ProgrammaticScrollGuard>>,
+    programmatic_snap_guard: Rc<RefCell<ProgrammaticScrollGuard>>,
     /// One browser pointer capture per `pointerId`.
     captures: SharedCaptures,
     entered_chain: crate::pointer_dom::SharedHover,
@@ -179,7 +183,7 @@ pub(crate) struct RootEventDelegator {
     focusin: Option<DomListenerGuard>,
     focusout: Option<DomListenerGuard>,
     scroll: Option<DomListenerGuard>,
-    scrollsnapchange: Option<DomListenerGuard>,
+    scrollsnapchange: Option<ScrollSnapListenerGuard>,
     /// Registration with the document's child-first `keydown` dispatcher.
     keydown: Option<crate::document_host::KeySurfaceRegistration>,
     /// Lazy `keyup` listener attached only while a `KeyUp` subscriber exists.
@@ -223,6 +227,7 @@ impl RootEventDelegator {
             synced_registry_rev: u32::MAX,
             plugin_listeners: HashMap::default(),
             programmatic_scroll_guard: Rc::clone(&backend.programmatic_scroll_guard),
+            programmatic_snap_guard: Rc::clone(&backend.programmatic_snap_guard),
             captures: Rc::new(RefCell::new(PointerCaptures::default())),
             entered_chain: crate::pointer_dom::SharedHover::default(),
             click: None,
@@ -355,8 +360,16 @@ impl RootEventDelegator {
         sync_listener_slot!(self.contextmenu, want_contextmenu, crate::pointer_dom::attach_contextmenu(&self.root, &self.sinks));
         sync_listener_slot!(self.focusin, want_focusin, self.attach_focusin());
         sync_listener_slot!(self.focusout, want_focusout, self.attach_focusout());
-        sync_listener_slot!(self.scroll, want_scroll, self.attach_scroll_kind("scroll", ScrollEvent::Scroll));
-        sync_listener_slot!(self.scrollsnapchange, want_scroll_snap, self.attach_scroll_kind("scrollsnapchange", ScrollEvent::Snap));
+        sync_listener_slot!(
+            self.scroll,
+            want_scroll,
+            attach_scroll_listener(&self.root, &self.sinks, &self.programmatic_scroll_guard)
+        );
+        sync_listener_slot!(
+            self.scrollsnapchange,
+            want_scroll_snap,
+            attach_scroll_snap_listener(&self.root, &self.sinks, &self.programmatic_snap_guard)
+        );
         if !want_keydown {
             self.keydown = None;
         } else if self.keydown.is_none() {
@@ -603,34 +616,4 @@ impl RootEventDelegator {
             });
         })
     }
-
-    /// Scroll / `scrollsnapchange` (capture phase: neither bubbles in the DOM), suppressing echo
-    /// feedback loops from programmatic `requested_scroll_seq` writes on `ScrollEvent::Scroll`.
-    fn attach_scroll_kind(&self, dom_event: &'static str, kind: ScrollEvent) -> DomListenerGuard {
-        let r = self.root.clone();
-        let sinks = self.sinks.clone();
-        let prog_scroll = Rc::clone(&self.programmatic_scroll_guard);
-        self.on_root(dom_event, true, move |ev| {
-            let Some(el) = target_to_element(ev.target()) else { return };
-            let chain = collect_ancestors(&el, &r);
-            if let Some((id, t)) = sinks.find(&chain, |st, id| st.listens::<Scroll>(id, kind)) {
-                let (lx, ly) = (t.scroll_left(), t.scroll_top());
-                if kind == ScrollEvent::Scroll
-                    && let Ok(mut guard) = prog_scroll.try_borrow_mut()
-                {
-                    if guard.get(id).copied() == Some((lx, ly)) {
-                        guard.remove(id);
-                        return;
-                    }
-                    guard.remove(id);
-                }
-                let (x, y, w, h) = (lx as f32, ly as f32, t.scroll_width() as f32, t.scroll_height() as f32);
-                sinks.emit(|q, sid, ts| match kind {
-                    ScrollEvent::Scroll => q.push_scroll(sid, *id, ts, x, y, w, h),
-                    ScrollEvent::Snap => q.push_scroll_snap(sid, *id, ts, x, y, w, h),
-                });
-            }
-        })
-    }
-
 }

@@ -260,6 +260,7 @@ mod runtime_dedup {
 
 /// Returns `true` and consumes the marker if a Stage 2 [`HapticPressInterceptor`] already handled
 /// `ev` during the current dispatch pass on this thread (preventing duplicate Stage 3 firing).
+#[cfg(feature = "view")]
 #[inline]
 pub(crate) fn consume_runtime_haptic_handled(ev: &ValidatedEvent<'_>) -> bool {
     #[cfg(feature = "runtime")]
