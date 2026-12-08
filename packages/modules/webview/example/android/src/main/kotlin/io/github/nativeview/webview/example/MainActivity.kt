@@ -10,6 +10,7 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -296,14 +297,27 @@ class MainActivity : Activity() {
         setPadding(0, dp(12), 0, dp(4))
     }
 
-    private fun buttonRow(buttons: List<Button>): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        for (btn in buttons) {
-            addView(btn)
+    private fun buttonRow(buttons: List<Button>): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            for (btn in buttons) {
+                addView(btn)
+            }
+        }
+        return HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(
+                row,
+                ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
         }
     }
 
     private fun renderState() {
+        if (isDestroyed || isFinishing) return
         val state = controller.navState
         val caps = controller.capabilities
         val lines = ArrayList<String>()

@@ -12,7 +12,7 @@ android {
     defaultConfig {
         applicationId = "io.github.nativeview.webview.example"
         minSdk = 24
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
     }
@@ -28,7 +28,6 @@ android {
 
     testOptions {
         unitTests {
-            isReturnDefaultValues = true
             isIncludeAndroidResources = true
             all { test ->
                 test.testLogging {

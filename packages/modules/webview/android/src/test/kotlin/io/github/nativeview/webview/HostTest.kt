@@ -1,6 +1,7 @@
 package io.github.nativeview.webview
 
 import android.net.Uri
+import android.os.Looper
 import android.view.View
 import android.webkit.ValueCallback
 import android.webkit.WebResourceRequest
@@ -31,6 +32,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicReference
 
 /** Robolectric verification of [UrlPolicy], [AndroidWebViewHost], and [NvWebViewAndroidComponent]. */
 @RunWith(RobolectricTestRunner::class)
@@ -373,5 +375,56 @@ class HostTest {
         assertEquals(2, host.sessionCount())
         assertEquals("https://nativeview.org/one", host.currentUrl(1L, sid1))
         assertEquals("https://nativeview.org/two", host.currentUrl(1L, sid2))
+    }
+
+    @Test
+    fun jsBridgePostMessageMarshalsFromBackgroundThreadToMainThreadAndChecksLiveness() {
+        val deliveryThread = AtomicReference<Thread?>()
+        val delivered = ArrayList<String>()
+        host.setEventSink(object : WebViewEventSink {
+            override fun onLoadStart(surfaceToken: Long, sessionId: Int, url: String) {}
+            override fun onLoadEnd(
+                surfaceToken: Long,
+                sessionId: Int,
+                url: String,
+                canGoBack: Boolean,
+                canGoForward: Boolean
+            ) {}
+            override fun onError(surfaceToken: Long, sessionId: Int, code: Int, message: String) {}
+            override fun onMessage(surfaceToken: Long, sessionId: Int, body: String) {
+                deliveryThread.set(Thread.currentThread())
+                delivered.add("$surfaceToken:$sessionId:$body")
+            }
+        })
+
+        val sid = host.createSession(55L, WebViewConfig(javascriptEnabled = true))
+        val invokeBridge = host.captureJsBridgeForTest(sid)!!
+
+        val workerError = AtomicReference<Throwable?>()
+        val worker = Thread({
+            try {
+                invokeBridge("from-java-bridge-thread")
+            } catch (t: Throwable) {
+                workerError.set(t)
+            }
+        }, "JavaBridge-Test")
+        worker.start()
+        worker.join(5_000)
+        assertNull(workerError.get())
+        // Must not deliver synchronously on the background thread.
+        assertTrue(delivered.isEmpty())
+
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf("55:$sid:from-java-bridge-thread"), delivered)
+        assertSame(Looper.getMainLooper().thread, deliveryThread.get())
+
+        // Queued message from a background thread must be dropped if session closes before main looper drains.
+        delivered.clear()
+        val worker2 = Thread({ invokeBridge("after-close") }, "JavaBridge-Close-Test")
+        worker2.start()
+        worker2.join(5_000)
+        host.closeSession(55L, sid)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(delivered.isEmpty())
     }
 }

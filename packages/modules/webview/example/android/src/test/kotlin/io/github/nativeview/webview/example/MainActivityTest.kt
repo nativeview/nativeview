@@ -1,6 +1,7 @@
 package io.github.nativeview.webview.example
 
 import android.os.Build
+import android.os.Looper
 import android.view.View
 import android.webkit.ValueCallback
 import android.webkit.WebView
@@ -25,6 +26,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
@@ -306,6 +308,90 @@ class MainActivityTest {
             assertTrue(logText.contains("INVALID_ARG"))
         } finally {
             activityController.destroy()
+        }
+    }
+
+    @Test
+    fun backgroundThreadOnMessageMarshalsToMainThreadAndUpdatesUiSafely() {
+        val activityController = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = activityController.get()
+        try {
+            val sid = activity.controller.activeSessionId
+            val workerError = AtomicReference<Throwable?>()
+            val worker = Thread({
+                try {
+                    activity.controller.onMessage(
+                        ShowcaseController.DEFAULT_SURFACE_TOKEN,
+                        sid,
+                        "bg-bridge-payload",
+                    )
+                } catch (t: Throwable) {
+                    workerError.set(t)
+                }
+            }, "JavaBridge-Showcase-Test")
+            worker.start()
+            worker.join(5_000)
+            assertNull(workerError.get())
+            // Must not mutate controller or UI on the worker thread.
+            assertNull(activity.controller.lastInboundMessage)
+
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("bg-bridge-payload", activity.controller.lastInboundMessage)
+            val status = activity.findByTag<TextView>(MainActivity.TAG_STATUS_READOUT).text.toString()
+            assertTrue(status.contains("bg-bridge-payload"))
+        } finally {
+            activityController.destroy()
+        }
+    }
+
+    @Test
+    fun createSessionValidatesInitialUrlBeforeClosingExistingAndResetsStateOnFailure() {
+        val ctx = RuntimeEnvironment.getApplication()
+        var failNextCreate = false
+        val pendingCallbacks = ArrayList<Pair<String, ValueCallback<String>?>>()
+        val customHost = AndroidWebViewHost(ctx) { c ->
+            if (failNextCreate) {
+                throw IllegalStateException("simulated WebView factory failure")
+            }
+            object : WebView(c) {
+                override fun evaluateJavascript(script: String, resultCallback: ValueCallback<String>?) {
+                    pendingCallbacks.add(script to resultCallback)
+                }
+            }
+        }
+        val controller = ShowcaseController(customHost)
+        try {
+            controller.createSession(initialUrl = "https://nativeview.org/initial")
+            val firstSid = controller.activeSessionId
+            assertTrue(firstSid > 0)
+            assertEquals("https://nativeview.org/initial", controller.currentUrl)
+
+            // Invalid initialUrl must reject WITHOUT closing or mutating the active session.
+            controller.createSession(initialUrl = "javascript:alert(1)")
+            assertEquals(WireCodec.ModStatus.INVALID_ARG.code, controller.lastErrorStatus)
+            assertEquals(firstSid, controller.activeSessionId)
+            assertEquals(1, customHost.sessionCount())
+            assertEquals("https://nativeview.org/initial", controller.currentUrl)
+
+            // Replacing an active session with a pending eval resets activeSessionId before closeSession cancels it.
+            val observedSidOnCancel = ArrayList<Int>()
+            controller.evaluateScript("pending()")
+            controller.onChanged = {
+                if (controller.lastEvalStatusCode == WireCodec.ModStatus.CANCELLED.code) {
+                    observedSidOnCancel.add(controller.activeSessionId)
+                }
+            }
+            failNextCreate = true
+            controller.createSession(initialUrl = "https://nativeview.org/second")
+            assertTrue(observedSidOnCancel.isNotEmpty())
+            assertTrue("every notification on cancel must observe activeSessionId == 0", observedSidOnCancel.all { it == 0 })
+            assertEquals(0, controller.activeSessionId)
+            assertEquals("", controller.currentUrl)
+            assertEquals("", controller.pageTitle)
+            assertFalse(controller.navState.attached)
+            assertNotNull(controller.lastError)
+        } finally {
+            controller.shutdown()
         }
     }
 }

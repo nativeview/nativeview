@@ -142,7 +142,16 @@ class AndroidWebViewHost(
         fun postMessage(body: String?) {
             if (session.cleanedUp || !session.javascriptEnabled) return
             val clamped = UrlPolicy.clampMessageBody(body ?: "")
-            eventSink?.onMessage(session.ownerSurfaceToken, session.sessionId, clamped)
+            val deliver = Runnable {
+                if (session.cleanedUp || !session.javascriptEnabled) return@Runnable
+                if (sessions[session.sessionId] !== session) return@Runnable
+                eventSink?.onMessage(session.ownerSurfaceToken, session.sessionId, clamped)
+            }
+            if (isMainThread()) {
+                deliver.run()
+            } else {
+                mainHandler.post(deliver)
+            }
         }
     }
 
@@ -453,6 +462,13 @@ class AndroidWebViewHost(
     internal fun dispatchScriptMessageForTest(sessionId: Int, body: String?) {
         val s = runOnMainSync { sessions[sessionId] } ?: return
         JsBridge(s).postMessage(body)
+    }
+
+    /** Captures a [JsBridge] invoker on the main thread so tests can invoke it from a worker thread. */
+    internal fun captureJsBridgeForTest(sessionId: Int): ((String?) -> Unit)? {
+        val s = runOnMainSync { sessions[sessionId] } ?: return null
+        val bridge = JsBridge(s)
+        return { body -> bridge.postMessage(body) }
     }
 
     override fun close() {
