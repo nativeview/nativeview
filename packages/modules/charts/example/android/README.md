@@ -17,8 +17,8 @@ From the repository root (after generating ABI bindings with `cargo xtask codege
 ./scripts/test-android.sh --max-workers=2 --no-daemon :nativeview-charts-example-android:testDebugUnitTest
 ```
 
-Or build the standalone APK from this directory:
+Or build the standalone debug APK from the repository root:
 
 ```bash
-../../../../gradlew -p packages/modules/charts/example/android assembleDebug
+./gradlew -p packages/modules/charts/example/android assembleDebug
 ```
