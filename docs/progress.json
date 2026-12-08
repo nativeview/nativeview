@@ -521,6 +521,9 @@
           "apple": "verified",
           "cxx": "verified"
         },
+        "example_platforms": [
+          "web"
+        ],
         "disposition": "keep-and-harden",
         "summary": "asset://<rel> bundle resolution: BundleAssetSource registered in AssetSourceChain::global() by skia-shell (Apple NSBundle ObjC core: macOS Contents/Resources, iOS <bundle>/assets; <exe dir>/assets on Linux/Windows; symlink-contained, regular-file-only, 32 MiB-capped reads), the header-only C++ resolver (cxx/, nv::assets_cxx) shared by the GTK, Qt and Windows image leaves, and one URI-trim + relative-path policy (ASCII-only trim, no ':'/NTFS streams, no Windows device names) shared by Rust, C/C++, Swift, Java and Dart via common fixtures. Image-leaf asset:// on Apple, GTK, Qt, Windows, Android (AssetManager), Flutter (AssetBundle assets/<rel>) and web (base-relative assets/<rel>, staged by nv build --target web, hosts/web-shell/build.sh, nativeview-docs-site, and served by nv dev).",
         "gaps": [
@@ -1038,6 +1041,9 @@
           "cxx": "verified",
           "dart": "verified"
         },
+        "example_platforms": [
+          "web"
+        ],
         "disposition": "keep",
         "summary": "Zero-platform-dependency shared ImageFit and ImageSampling WordEnums, pure aspect-preserving placement and sampling math, and cross-module generated value-set host mirrors (C/C++, Swift, Java, Dart, TypeScript)."
       },
