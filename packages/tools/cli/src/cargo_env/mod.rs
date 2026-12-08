@@ -66,7 +66,7 @@ pub struct CargoPackageInfo {
     pub features: Vec<String>,
     /// Local filesystem paths of non-dev path dependencies.
     pub path_deps: Vec<PathBuf>,
-    /// Optional `[package.metadata.nativeview].host_module` identifier.
+    /// Optional `[package.metadata.nativeview].host_module` (or optional component-plugin) token.
     pub host_module: Option<String>,
 }
 
@@ -241,12 +241,7 @@ pub fn parse_cargo_metadata(stdout: &[u8]) -> Result<CargoMetadata, String> {
                 .filter(|d| d.get("kind").and_then(serde_json::Value::as_str) != Some("dev"))
                 .filter_map(|d| d.get("path").and_then(serde_json::Value::as_str).map(PathBuf::from))
                 .collect();
-            let host_module = pkg
-                .pointer("/metadata/nativeview/host_module")
-                .and_then(serde_json::Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned);
+            let host_module = extract_host_module(pkg, &manifest_path);
 
             let mut cdylib_name = None;
             let mut bin_names = Vec::new();
@@ -309,6 +304,47 @@ pub fn parse_cargo_metadata(stdout: &[u8]) -> Result<CargoMetadata, String> {
     }
 
     Ok(CargoMetadata { target_directory, workspace_root, workspace_members, packages, resolve_deps })
+}
+
+/// Extracts a package's optional CMake/host module token from Cargo metadata:
+/// 1. Explicit `[package.metadata.nativeview] host_module = "<name>"` (Direct-FFI OS modules),
+/// 2. Optional component plugins (`[package.metadata.nativeview.component] optional = true`),
+///    deriving the canonical module token from the first backend `subdir` segment before `/`
+///    (e.g. `"time-picker/apple"` -> `"time-picker"`) or falling back to the package directory.
+fn extract_host_module(pkg: &serde_json::Value, manifest_path: &Path) -> Option<String> {
+    if let Some(explicit) = pkg
+        .pointer("/metadata/nativeview/host_module")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Some(explicit.to_owned());
+    }
+    let comp = pkg.pointer("/metadata/nativeview/component")?.as_object()?;
+    if comp.get("optional").and_then(serde_json::Value::as_bool) != Some(true) {
+        return None;
+    }
+    for backend in ["apple", "gtk", "qt", "windows"] {
+        if let Some(subdir) = comp
+            .get(backend)
+            .and_then(|v| v.get("subdir"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let head = subdir.split('/').next().unwrap_or("").trim();
+            if !head.is_empty() {
+                return Some(head.to_owned());
+            }
+        }
+    }
+    manifest_path
+        .parent()
+        .and_then(|p| p.file_name())
+        .and_then(|n| n.to_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
 }
 
 /// Extracts `target_directory` from `cargo metadata --format-version 1` JSON output.

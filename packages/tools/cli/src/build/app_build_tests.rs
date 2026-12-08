@@ -23,6 +23,18 @@ use crate::static_http::mime_type_for;
 fn host_cache_dir_and_cmake_args_encode_modules_and_zero_recursive_cargo() {
     assert_eq!(modules_cache_key(&[]), "base");
     assert_eq!(modules_cache_key(&["blur".into(), "camera".into()]), "blur+camera");
+    let many: Vec<String> = [
+        "button", "camera", "canvas", "charts", "checkbox", "color-picker", "date-picker",
+        "date-text", "gauge", "image", "progress", "segmented-control", "select", "slider",
+        "stepper", "svg", "text-input", "time-picker", "toggle",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    let compact = modules_cache_key(&many);
+    assert!(compact.starts_with("19mod-"), "got: {compact}");
+    assert_eq!(compact.len(), "19mod-".len() + 16);
+    assert_eq!(compact, modules_cache_key(&many));
 
     let cache = host_cache_dir(
         Path::new("/opt/nv/target"),
@@ -226,8 +238,10 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
         &root,
     )
     .expect("camera macos dry-run");
-    assert!(cam_macos.contains("modules:  camera"));
-    assert!(cam_macos.contains("-DNV_MODULES=camera"));
+    assert!(cam_macos.contains("camera"));
+    assert!(cam_macos.contains("time-picker"));
+    assert!(cam_macos.contains("stepper"));
+    assert!(cam_macos.contains("-DNV_MODULES="));
     assert!(cam_macos.contains("io.github.nativeview.camera.demo"));
 
     let cam_linux = run_run_command(
@@ -302,11 +316,13 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
         &root,
     )
     .expect("camera ios-sim dry-run");
-    assert!(cam_ios.contains("modules:  camera"));
+    assert!(cam_ios.contains("camera"));
+    assert!(cam_ios.contains("time-picker"));
+    assert!(cam_ios.contains("stepper"));
     assert!(cam_ios.contains("--target aarch64-apple-ios-sim"));
     assert!(cam_ios.contains("-DCMAKE_SYSTEM_NAME=iOS"));
-    assert!(cam_ios.contains("-DNV_MODULES=camera"));
-    assert!(cam_ios.contains("ios-sim-shell-debug-ios17.0-camera"));
+    assert!(cam_ios.contains("-DNV_MODULES="));
+    assert!(cam_ios.contains("ios-sim-shell-debug-ios17.0-"));
     assert!(cam_ios.contains("-DCMAKE_C_COMPILER=/usr/bin/clang"));
     assert!(cam_ios.contains("NvCameraDemo.app/libnv_app.dylib"));
     assert!(cam_ios.contains("device   iPhone 16 Pro (headless=true)"));
@@ -447,8 +463,36 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
         &root,
     )
     .expect("app-scene macos dry-run");
-    assert!(scene_macos.contains("modules:  base"));
     assert!(scene_macos.contains("-DNV_MODULES="));
+    assert!(scene_macos.contains("button"));
+    assert!(scene_macos.contains("time-picker"));
+    assert!(scene_macos.contains("stepper"));
+
+    // Kitchen Sink collects all 11 native controls + camera automatically for ios-sim.
+    let ks_ios = run_build_command(
+        AppBuildOptions {
+            app_path: None,
+            package: Some("nativeview-example-kitchen-sink".into()),
+            target: Some("ios-sim".into()),
+            shell: None,
+            kit: None,
+            platforms: None,
+            release: false,
+            out: None,
+            sdk_root: Some(root.clone()),
+            dry_run: true,
+            ..Default::default()
+        },
+        &root,
+    )
+    .expect("kitchen-sink ios-sim dry-run");
+    for expected_mod in [
+        "button", "camera", "canvas", "checkbox", "color-picker", "date-picker", "image",
+        "progress", "segmented-control", "select", "slider", "stepper", "svg", "text-input",
+        "time-picker", "toggle",
+    ] {
+        assert!(ks_ios.contains(expected_mod), "kitchen-sink ios-sim missing module {expected_mod}: {ks_ios}");
+    }
 
     let scene_web = run_run_command(
         AppRunOptions {

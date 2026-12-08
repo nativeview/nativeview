@@ -66,6 +66,17 @@
 @property (nonatomic, assign) BOOL nvUse24h;
 @end
 
+inline CGSize ios_compact_picker_fit_size(UIDatePicker *_Nonnull picker) {
+  const CGSize compressed = [picker systemLayoutSizeFittingSize:UILayoutFittingCompressedSize];
+  if (std::isfinite(compressed.width) && compressed.width > 0.0 &&
+      std::isfinite(compressed.height) && compressed.height > 0.0) {
+    return compressed;
+  }
+  const CGSize fallback = [picker sizeThatFits:CGSizeZero];
+  return CGSizeMake(std::isfinite(fallback.width) && fallback.width > 0.0 ? fallback.width : 0.0,
+                    std::isfinite(fallback.height) && fallback.height > 0.0 ? fallback.height : 0.0);
+}
+
 @implementation NvIosTimePickerContainer
 
 - (BOOL)nvOwnsNativePointer {
@@ -92,7 +103,7 @@
   [super layoutSubviews];
   const CGRect b = self.bounds;
   if (CGRectIsEmpty(b)) return;
-  const CGSize fit = [_picker sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)];
+  const CGSize fit = ios_compact_picker_fit_size(_picker);
   const CGFloat w = std::min(b.size.width, fit.width > 0.0 ? std::ceil(fit.width) : b.size.width);
   const CGFloat h = std::min(b.size.height, fit.height > 0.0 ? std::ceil(fit.height) : b.size.height);
   const CGFloat x = _nvRtl ? (b.size.width - w) : 0.0;
@@ -342,9 +353,10 @@ class TimePickerViewComponent final : public nv::apple::NativeViewComponent {
           probe.calendar = utc_gregorian_calendar();
           probe.timeZone = probe.calendar.timeZone;
           probe.locale = locale_for_clock(use_24h);
-          const CGSize sz = [probe sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)];
-          s_size[slot] = CGSizeMake(std::max(static_cast<CGFloat>(policy_w), std::ceil(sz.width)),
-                                    std::max(static_cast<CGFloat>(policy_h), std::ceil(sz.height)));
+          probe.date = nsdate_from_seconds(45296);  // 12:34:56 (two-digit hour upper bound)
+          const CGSize sz = ios_compact_picker_fit_size(probe);
+          s_size[slot] = CGSizeMake(sz.width > 0.0 ? std::ceil(sz.width) : static_cast<CGFloat>(policy_w),
+                                    sz.height > 0.0 ? std::ceil(sz.height) : static_cast<CGFloat>(policy_h));
           s_last_w[slot].store(static_cast<float>(s_size[slot].width), std::memory_order_relaxed);
           s_last_h[slot].store(static_cast<float>(s_size[slot].height), std::memory_order_relaxed);
         }
@@ -360,7 +372,8 @@ class TimePickerViewComponent final : public nv::apple::NativeViewComponent {
       }
     }
 #endif
-    return nv::host::leaf_measure_clamped_box(input, w, h, static_cast<float>(NV_TIME_PICKER_MIN_WIDTH_PX), out_w, out_h);
+    const float min_w = std::min(w, static_cast<float>(NV_TIME_PICKER_MIN_WIDTH_PX));
+    return nv::host::leaf_measure_clamped_box(input, w, h, min_w, out_w, out_h);
   }
 
   void bind(const nv::host::SceneReader &scene) noexcept override {

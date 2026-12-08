@@ -6,6 +6,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use nativeview_abi::xxh64;
+
 use crate::cargo_env::{
     build_artifact, build_artifact_with_siblings, ArtifactKind, BuildArtifactSpec, NvSdkRoot,
 };
@@ -89,11 +91,17 @@ pub(crate) struct BuiltHostShell {
 }
 
 /// Deterministic cache key segment for a sorted unique list of host modules.
+/// Short lists stay human-readable (`base`, `camera`, `blur+camera`); long lists compact via
+/// `xxh64` so cache directory names stay well below filesystem path limits.
 pub(crate) fn modules_cache_key(modules: &[String]) -> String {
     if modules.is_empty() {
-        "base".to_owned()
+        return "base".to_owned();
+    }
+    let joined = modules.join("+");
+    if joined.len() <= 64 {
+        joined
     } else {
-        modules.join("+")
+        format!("{}mod-{:016x}", modules.len(), xxh64(joined.as_bytes(), 0))
     }
 }
 

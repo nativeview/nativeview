@@ -203,8 +203,15 @@ public final class NvTimePickerOverlayComponent: NvSwiftUIOverlayComponent, Send
             probe.calendar = NvTimePickerModel.utcGregorianCalendar
             probe.timeZone = NvTimePickerModel.utcTimeZone
             probe.locale = NvTimePickerModel.locale(use24h: use24h)
-            let sz = probe.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
-            return CGSize(width: max(policyW, ceil(sz.width)), height: max(policyH, ceil(sz.height)))
+            probe.date = NvTimePickerModel.date(fromSeconds: 45_296) ?? Date(timeIntervalSinceReferenceDate: 0)
+            let compressed = probe.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+            let sz = (compressed.width.isFinite && compressed.width > 0 && compressed.height.isFinite && compressed.height > 0)
+                ? compressed
+                : probe.sizeThatFits(.zero)
+            return CGSize(
+                width: (sz.width.isFinite && sz.width > 0) ? ceil(sz.width) : policyW,
+                height: (sz.height.isFinite && sz.height > 0) ? ceil(sz.height) : policyH
+            )
         }
         probeLock.lock()
         var map = (cachedIosSizes?.category == category) ? (cachedIosSizes?.sizes ?? [:]) : [:]
@@ -251,10 +258,16 @@ public final class NvTimePickerOverlayComponent: NvSwiftUIOverlayComponent, Send
         let step = input.rowBits(NvTimePickerTables.TimePicker.stepSeconds, fallback: NvTimePickerModel.defaultStepSeconds)
         let use24h = input.rowBits(NvTimePickerTables.TimePicker.use24h, fallback: 0) != 0
         let sz = Self.resolveNativeSize(showsSeconds: NvTimePickerModel.showsSeconds(step), use24h: use24h)
+        let policyMinW = CGFloat(NvTimePickerModel.minWidthPx)
+        #if os(iOS) || os(visionOS)
+        let minW = min(sz.width, policyMinW)
+        #else
+        let minW = policyMinW
+        #endif
         return input.measureClampedBox(
             defaultWidth: sz.width,
             defaultHeight: sz.height,
-            minWidth: CGFloat(NvTimePickerModel.minWidthPx)
+            minWidth: minW
         )
     }
 

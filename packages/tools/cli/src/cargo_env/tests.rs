@@ -235,32 +235,86 @@ fn collects_transitive_host_modules_deduped_and_sorted() {
                 "metadata": { "nativeview": { "host_module": "webview" } },
                 "features": {},
                 "targets": [{ "name": "nativeview_webview", "kind": ["rlib"] }]
+            },
+            {
+                "id": "tp@0.1.0",
+                "name": "nativeview-time-picker",
+                "version": "0.1.0",
+                "manifest_path": "/opt/nv/packages/modules/time-picker/Cargo.toml",
+                "metadata": {
+                    "nativeview": {
+                        "component": {
+                            "optional": true,
+                            "apple": { "subdir": "time-picker/apple" }
+                        }
+                    }
+                },
+                "features": {},
+                "targets": [{ "name": "nativeview_time_picker", "kind": ["rlib"] }]
+            },
+            {
+                "id": "st@0.1.0",
+                "name": "nativeview-stepper",
+                "version": "0.1.0",
+                "manifest_path": "/opt/nv/packages/modules/stepper/Cargo.toml",
+                "metadata": {
+                    "nativeview": {
+                        "component": {
+                            "optional": true,
+                            "apple": { "subdir": "stepper/apple" }
+                        }
+                    }
+                },
+                "features": {},
+                "targets": [{ "name": "nativeview_stepper", "kind": ["rlib"] }]
+            },
+            {
+                "id": "non-opt@0.1.0",
+                "name": "nativeview-internal",
+                "version": "0.1.0",
+                "manifest_path": "/opt/nv/packages/modules/internal/Cargo.toml",
+                "metadata": {
+                    "nativeview": {
+                        "component": {
+                            "optional": false,
+                            "apple": { "subdir": "internal/apple" }
+                        }
+                    }
+                },
+                "features": {},
+                "targets": [{ "name": "nativeview_internal", "kind": ["rlib"] }]
             }
         ],
         "resolve": {
             "nodes": [
                 {
                     "id": "app@0.1.0",
-                    "dependencies": ["mid@0.1.0", "cam@0.1.0", "unused-vid@0.1.0", "dev-webview@0.1.0"],
+                    "dependencies": ["mid@0.1.0", "cam@0.1.0", "unused-vid@0.1.0", "dev-webview@0.1.0", "non-opt@0.1.0"],
                     "deps": [
                         { "pkg": "mid@0.1.0", "dep_kinds": [{ "kind": null, "target": null }] },
                         { "pkg": "cam@0.1.0", "dep_kinds": [{ "kind": null, "target": null }] },
                         { "pkg": "unused-vid@0.1.0", "dep_kinds": [{ "kind": "build", "target": null }] },
-                        { "pkg": "dev-webview@0.1.0", "dep_kinds": [{ "kind": "dev", "target": null }] }
+                        { "pkg": "dev-webview@0.1.0", "dep_kinds": [{ "kind": "dev", "target": null }] },
+                        { "pkg": "non-opt@0.1.0", "dep_kinds": [{ "kind": null, "target": null }] }
                     ]
                 },
                 {
                     "id": "mid@0.1.0",
-                    "dependencies": ["blur@0.1.0", "cam@0.1.0"],
+                    "dependencies": ["blur@0.1.0", "cam@0.1.0", "tp@0.1.0", "st@0.1.0"],
                     "deps": [
                         { "pkg": "blur@0.1.0", "dep_kinds": [{ "kind": null, "target": null }] },
-                        { "pkg": "cam@0.1.0", "dep_kinds": [{ "kind": null, "target": null }] }
+                        { "pkg": "cam@0.1.0", "dep_kinds": [{ "kind": null, "target": null }] },
+                        { "pkg": "tp@0.1.0", "dep_kinds": [{ "kind": null, "target": null }] },
+                        { "pkg": "st@0.1.0", "dep_kinds": [{ "kind": null, "target": null }] }
                     ]
                 },
                 { "id": "cam@0.1.0", "dependencies": [], "deps": [] },
                 { "id": "blur@0.1.0", "dependencies": [], "deps": [] },
                 { "id": "unused-vid@0.1.0", "dependencies": [], "deps": [] },
-                { "id": "dev-webview@0.1.0", "dependencies": [], "deps": [] }
+                { "id": "dev-webview@0.1.0", "dependencies": [], "deps": [] },
+                { "id": "tp@0.1.0", "dependencies": [], "deps": [] },
+                { "id": "st@0.1.0", "dependencies": [], "deps": [] },
+                { "id": "non-opt@0.1.0", "dependencies": [], "deps": [] }
             ]
         }
     }"#;
@@ -268,9 +322,9 @@ fn collects_transitive_host_modules_deduped_and_sorted() {
     let meta = parse_cargo_metadata(raw).expect("parse full graph");
     assert_eq!(meta.packages[0].version, "0.2.0");
     assert_eq!(meta.packages[2].host_module.as_deref(), Some("camera"));
-    // dev-dependencies (`webview`) and build-dependencies (`video`) MUST be excluded.
+    // dev-dependencies (`webview`), build-dependencies (`video`), and non-optional components MUST be excluded.
     let mods = app_context::collect_host_modules(&meta, "app@0.1.0");
-    assert_eq!(mods, vec!["blur", "camera"]);
+    assert_eq!(mods, vec!["blur", "camera", "stepper", "time-picker"]);
 }
 
 #[test]

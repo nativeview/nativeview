@@ -268,9 +268,12 @@ public struct NvAppleTimePickerRepresentable: UIViewRepresentable {
     }
 
     public func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIDatePicker, context: Context) -> CGSize? {
-        let fit = uiView.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
-        let naturalW = fit.width > 0 ? ceil(fit.width) : CGFloat(NvTimePickerModel.defaultWidthPx)
-        let naturalH = fit.height > 0 ? ceil(fit.height) : CGFloat(NvTimePickerModel.defaultHeightPx)
+        let compressed = uiView.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+        let fit = (compressed.width.isFinite && compressed.width > 0 && compressed.height.isFinite && compressed.height > 0)
+            ? compressed
+            : uiView.sizeThatFits(.zero)
+        let naturalW = (fit.width.isFinite && fit.width > 0) ? ceil(fit.width) : CGFloat(NvTimePickerModel.defaultWidthPx)
+        let naturalH = (fit.height.isFinite && fit.height > 0) ? ceil(fit.height) : CGFloat(NvTimePickerModel.defaultHeightPx)
         let w = proposal.width.map { min($0, naturalW) } ?? naturalW
         let h = proposal.height.map { min($0, naturalH) } ?? naturalH
         return CGSize(width: max(0, w), height: max(0, h))
