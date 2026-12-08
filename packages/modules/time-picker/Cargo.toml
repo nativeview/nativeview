@@ -25,6 +25,17 @@ swift_target = "NativeViewTimePickerApple"
 java_package = "io.github.nativeview.modules.time_picker"
 tables = ["TimePicker"]
 
+[package.metadata.nativeview.component]
+optional = true
+
+[package.metadata.nativeview.component.apple]
+subdir = "time-picker/apple"
+target = "nv::time_picker_apple"
+raw_targets = ["nv_time_picker_apple"]
+header = "<nv/time_picker/apple/plugin.h>"
+objc = true
+factory = "nv::time_picker::apple::make_time_picker_view_component"
+
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-layout = { workspace = true, optional = true }

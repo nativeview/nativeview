@@ -25,6 +25,17 @@ swift_target = "NativeViewStepperApple"
 java_package = "io.github.nativeview.modules.stepper"
 tables = ["Stepper"]
 
+[package.metadata.nativeview.component]
+optional = true
+
+[package.metadata.nativeview.component.apple]
+subdir = "stepper/apple"
+target = "nv::stepper_apple"
+raw_targets = ["nv_stepper_apple"]
+header = "<nv/stepper/apple/plugin.h>"
+objc = true
+factory = "nv::stepper::apple::make_stepper_view_component"
+
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-layout = { workspace = true, optional = true }

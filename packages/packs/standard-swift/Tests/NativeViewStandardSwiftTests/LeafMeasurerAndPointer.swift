@@ -20,7 +20,11 @@ import NativeViewSelectSwiftUI
 import NativeViewSliderApple
 import NativeViewSliderSwiftUI
 import NativeViewStandardSwift
+import NativeViewStepperApple
+import NativeViewStepperSwiftUI
 @testable import NativeViewSwiftUI
+import NativeViewTimePickerApple
+import NativeViewTimePickerSwiftUI
 import NativeViewToggleApple
 import NativeViewToggleSwiftUI
 import SwiftUI
@@ -47,7 +51,7 @@ final class NvLeafMeasurerAndPointerTests: XCTestCase {
         return nil
     }
 
-    func testAllNineOverlaysImplementMeasureLeafAndDeferWithVisualChildren() {
+    func testAllElevenOverlaysImplementMeasureLeafAndDeferWithVisualChildren() {
         let overlays: [any NvSwiftUIOverlayComponent] = [
             NvButtonOverlayComponent(),
             NvToggleOverlayComponent(),
@@ -56,6 +60,8 @@ final class NvLeafMeasurerAndPointerTests: XCTestCase {
             NvSliderOverlayComponent(),
             NvSelectOverlayComponent(),
             NvDatePickerOverlayComponent(),
+            NvTimePickerOverlayComponent(),
+            NvStepperOverlayComponent(),
             NvSegmentedControlOverlayComponent(),
             NvColorPickerOverlayComponent(),
         ]
@@ -86,6 +92,8 @@ final class NvLeafMeasurerAndPointerTests: XCTestCase {
         XCTAssertTrue(NvColorPickerOverlayComponent().ownsNativePointer)
         XCTAssertTrue(NvSegmentedControlOverlayComponent().ownsNativePointer)
         XCTAssertTrue(NvSliderOverlayComponent().ownsNativePointer)
+        XCTAssertTrue(NvTimePickerOverlayComponent().ownsNativePointer)
+        XCTAssertTrue(NvStepperOverlayComponent().ownsNativePointer)
         XCTAssertFalse(NvButtonOverlayComponent().ownsNativePointer)
         XCTAssertFalse(NvToggleOverlayComponent().ownsNativePointer)
         XCTAssertFalse(NvProgressOverlayComponent().ownsNativePointer)
