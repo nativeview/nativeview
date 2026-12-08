@@ -265,8 +265,8 @@ fn DocsShellRoot() -> impl View {
 #[component]
 pub fn DocsShell() -> impl View {
     let state = use_docs_state();
-    if !crate::render::code_block::has_ambient_code_highlighter()
-        && let Some(highlighter) = state.with_untracked(|s| s.config.code_highlighter.clone())
+    if let Some(highlighter) = state.with_untracked(|s| s.config.code_highlighter.clone())
+        && !crate::render::code_block::has_matching_ambient_code_highlighter(&highlighter)
     {
         crate::render::code_block::provide_ambient_code_highlighter(highlighter, false);
     }

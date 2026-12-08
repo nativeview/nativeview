@@ -3,13 +3,13 @@
 //! and `StreamingMarkdownView` (including O(1)-per-block call-count verification).
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use nativeview_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs};
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_docs::{
     CodeHighlighter, CustomPageRegistry, DocsAppState, DocsHostServices, DocsNavSection, DocsRoute,
-    DocsSiteConfig, DocsStateHandle, DocsViewport, MarkdownCallbacks, MarkdownView,
+    DocsShell, DocsSiteConfig, DocsStateHandle, DocsViewport, MarkdownCallbacks, MarkdownView,
     PlaygroundMeta, PlaygroundRegistry, StreamingMarkdownHandle, StreamingMarkdownView,
     create_docs_surface_with_pages, create_docs_surface_with_state, syntax_color,
 };
@@ -577,4 +577,249 @@ fn streaming_markdown_view_syncs_set_code_highlighter_after_mount_and_invalidate
     surface.commit_to(FrameId(4), &mut backend).expect("frame 4");
     assert!(!has_colored_text(surface.store(), "SWAP_TOKEN", h1_color));
     assert!(!has_colored_text(surface.store(), "SWAP_TOKEN", h2_color));
+}
+
+#[test]
+fn docs_shell_honors_own_code_highlighter_even_under_outer_ambient() {
+    let h1_calls = Arc::new(AtomicUsize::new(0));
+    let h2_calls = Arc::new(AtomicUsize::new(0));
+    let h1: Arc<dyn CodeHighlighter> = Arc::new(CountingTokenHighlighter {
+        target_lang: "rust",
+        kind: MdxTokenKind::DiffAdd,
+        calls: Arc::clone(&h1_calls),
+    });
+    let h2: Arc<dyn CodeHighlighter> = Arc::new(CountingTokenHighlighter {
+        target_lang: "rust",
+        kind: MdxTokenKind::DiffDel,
+        calls: Arc::clone(&h2_calls),
+    });
+
+    let mut site_src = SiteSource::new();
+    site_src.insert("index.mdx", "---\ntitle: Root\n---\n\n# Root\n");
+    let site = Arc::new(compile_site(&site_src, &CompileOptions::default()));
+
+    // Outer DocsApp provides DocsState with config.code_highlighter = H2.
+    // The custom page mounts a StreamingMarkdownView providing AmbientCodeHighlighter(H1)
+    // and nests a DocsShell inside it; DocsShell must detect H1 != H2 and re-provide H2.
+    let nested_entered = Arc::new(AtomicBool::new(false));
+    let h1_for_outer_ambient = Arc::clone(&h1);
+    let mut custom_pages = CustomPageRegistry::new();
+    custom_pages.register("/nested-shell", move || {
+        if !nested_entered.swap(true, Ordering::Relaxed) {
+            let stream = StreamingMarkdownHandle::new()
+                .with_shared_code_highlighter(Arc::clone(&h1_for_outer_ambient));
+            let _ = stream.push_chunk("Outer ambient wrapper\n\n");
+            let callbacks = MarkdownCallbacks::new()
+                .with_custom_block(|_block| Some(AnyView::new(DocsShell::new())));
+            AnyView::new(
+                StreamingMarkdownView::new(stream)
+                    .callbacks(Some(callbacks))
+                    .scope_prefix("outer-ambient".to_owned()),
+            )
+        } else {
+            AnyView::new(CodeBlockView::new(
+                CodeBlock {
+                    lang: Some("rust".to_owned()),
+                    title: None,
+                    code: "let inner_shell_code = 42;".to_owned(),
+                    highlight_lines: Vec::new(),
+                    show_line_numbers: false,
+                    live: false,
+                    meta: String::new(),
+                    highlighted: Vec::new(),
+                    line: 1,
+                },
+                "inner-shell-cb".to_owned(),
+            ))
+        }
+    });
+
+    let config = DocsSiteConfig::new("Shell Override Test")
+        .with_docs_prefix("/docs")
+        .with_shared_code_highlighter(Arc::clone(&h2));
+
+    let mut surface = create_docs_surface_with_pages(
+        SurfaceId::ROOT,
+        "/nested-shell",
+        DocsViewport::desktop_default(),
+        config,
+        site,
+        Arc::new(PlaygroundRegistry::new()),
+        Arc::new(custom_pages),
+        DocsHostServices::new(),
+    );
+    let mut backend = HeadlessBackend::new();
+    surface.commit_to(FrameId(1), &mut backend).expect("nested shell frame");
+
+    let dark_theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let h1_color = syntax_color(&dark_theme.syntax, MdxTokenKind::DiffAdd);
+    let h2_color = syntax_color(&dark_theme.syntax, MdxTokenKind::DiffDel);
+
+    assert!(
+        has_colored_text(surface.store(), "let inner_shell_code = 42;", h2_color),
+        "DocsShell must honor its own config.code_highlighter (H2) even under a mismatched outer AmbientCodeHighlighter (H1)"
+    );
+    assert!(
+        !has_colored_text(surface.store(), "let inner_shell_code = 42;", h1_color),
+        "outer mismatched AmbientCodeHighlighter (H1) must not shadow DocsShell's own highlighter (H2)"
+    );
+    assert_eq!(h1_calls.load(Ordering::Relaxed), 0);
+    assert_eq!(h2_calls.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn streaming_markdown_view_resets_defer_context_for_committed_branch_and_syncs_tail_demo_ambient() {
+    // Part 1: Nesting StreamingMarkdownView inside an outer deferred tail must NOT leak
+    // DeferCodeHighlighting(true) into the inner StreamingMarkdownView's committed branch.
+    let inner_calls = Arc::new(AtomicUsize::new(0));
+    let inner_hl: Arc<dyn CodeHighlighter> = Arc::new(CountingTokenHighlighter {
+        target_lang: "rust",
+        kind: MdxTokenKind::DiffAdd,
+        calls: Arc::clone(&inner_calls),
+    });
+
+    let outer_stream = StreamingMarkdownHandle::with_options(StreamOptions {
+        close_unclosed_inlines: true,
+        highlight_streaming_code: false,
+    });
+    let _ = outer_stream.push_chunk("Outer streaming tail paragraph");
+    assert_eq!(outer_stream.committed_len(), 0);
+    assert!(outer_stream.tail_len() > 0);
+
+    let inner_stream = StreamingMarkdownHandle::new().with_shared_code_highlighter(Arc::clone(&inner_hl));
+    let _ = inner_stream.push_chunk("Committed marker\n\n");
+    assert!(inner_stream.committed_len() > 0);
+
+    let outer_stream_for_view = outer_stream.clone();
+    let inner_stream_for_view = inner_stream.clone();
+    let mut nested_surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+        let inner_stream_cb = inner_stream_for_view.clone();
+        let outer_callbacks = MarkdownCallbacks::new().with_custom_block(move |_block| {
+            let inner_callbacks = MarkdownCallbacks::new().with_custom_block(|_inner_block| {
+                // Render a CodeBlockView with empty `highlighted` inside the inner committed branch:
+                // if outer DeferCodeHighlighting(true) leaked, CodeBlockView would skip highlighting.
+                Some(AnyView::new(CodeBlockView::new(
+                    CodeBlock {
+                        lang: Some("rust".to_owned()),
+                        title: None,
+                        code: "let committed_nested = 9;".to_owned(),
+                        highlight_lines: Vec::new(),
+                        show_line_numbers: false,
+                        live: false,
+                        meta: String::new(),
+                        highlighted: Vec::new(),
+                        line: 1,
+                    },
+                    "nested-committed-cb".to_owned(),
+                )))
+            });
+            Some(AnyView::new(
+                StreamingMarkdownView::new(inner_stream_cb.clone())
+                    .callbacks(Some(inner_callbacks))
+                    .scope_prefix("inner-stream".to_owned()),
+            ))
+        });
+        ThemeProvider::new().theme(theme).children(
+            StreamingMarkdownView::new(outer_stream_for_view.clone())
+                .callbacks(Some(outer_callbacks))
+                .scope_prefix("outer-stream".to_owned()),
+        )
+    });
+    let mut nested_backend = HeadlessBackend::new();
+    nested_surface
+        .commit_to(FrameId(1), &mut nested_backend)
+        .expect("nested stream frame");
+
+    let dark_theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let diff_add_color = syntax_color(&dark_theme.syntax, MdxTokenKind::DiffAdd);
+    assert!(
+        has_colored_text(nested_surface.store(), "let committed_nested = 9;", diff_add_color),
+        "inner StreamingMarkdownView committed branch must reset DeferCodeHighlighting(false)"
+    );
+    assert_eq!(inner_calls.load(Ordering::Relaxed), 1);
+
+    // Part 2: Calling set_code_highlighter when `committed` is empty and `tail` holds a non-CodeBlock
+    // consumer (`<LiveDemo />`) must immediately sync AmbientCodeHighlighter and re-render the tail.
+    let h1_calls = Arc::new(AtomicUsize::new(0));
+    let h2_calls = Arc::new(AtomicUsize::new(0));
+    let h1: Arc<dyn CodeHighlighter> = Arc::new(CountingTokenHighlighter {
+        target_lang: "rust",
+        kind: MdxTokenKind::DiffAdd,
+        calls: Arc::clone(&h1_calls),
+    });
+    let h2: Arc<dyn CodeHighlighter> = Arc::new(CountingTokenHighlighter {
+        target_lang: "rust",
+        kind: MdxTokenKind::DiffDel,
+        calls: Arc::clone(&h2_calls),
+    });
+
+    let demo_stream = StreamingMarkdownHandle::new().with_shared_code_highlighter(Arc::clone(&h1));
+    let _ = demo_stream.push_chunk("<LiveDemo id=\"tail-demo\" title=\"Tail Demo\" />");
+    assert_eq!(demo_stream.committed_len(), 0);
+    assert!(demo_stream.tail_len() > 0);
+
+    let mut playgrounds = PlaygroundRegistry::new();
+    playgrounds.register(
+        PlaygroundMeta::new("tail-demo", "Tail Demo", "let tail_demo_code = 77;"),
+        || AnyView::new(Text("Demo preview")),
+    );
+    let mut empty_src = SiteSource::new();
+    empty_src.insert("index.mdx", "---\ntitle: Demo\n---\n");
+    let demo_site = Arc::new(compile_site(&empty_src, &CompileOptions::default()));
+    let demo_stream_for_view = demo_stream.clone();
+    let mut demo_pages = CustomPageRegistry::new();
+    demo_pages.register("/tail-demo", move || {
+        AnyView::new(
+            StreamingMarkdownView::new(demo_stream_for_view.clone())
+                .scope_prefix("tail-demo-stream".to_owned()),
+        )
+    });
+    let mut demo_surface = create_docs_surface_with_pages(
+        SurfaceId::ROOT,
+        "/tail-demo",
+        DocsViewport::desktop_default(),
+        DocsSiteConfig::new("Demo").with_docs_prefix("/docs"),
+        demo_site,
+        Arc::new(playgrounds),
+        Arc::new(demo_pages),
+        DocsHostServices::new(),
+    );
+    let mut demo_backend = HeadlessBackend::new();
+    demo_surface
+        .commit_to(FrameId(1), &mut demo_backend)
+        .expect("tail demo initial frame");
+
+    // Open the Code tab while H1 is active -> H1 highlights the demo code.
+    let code_tab = demo_surface
+        .store()
+        .get_by_test_id("docs-demo-tab-code-tail-demo")
+        .expect("tail demo code tab");
+    press_node(&mut demo_surface, code_tab);
+    demo_surface
+        .commit_to(FrameId(2), &mut demo_backend)
+        .expect("tail demo code tab frame");
+    let h1_color = syntax_color(&dark_theme.syntax, MdxTokenKind::DiffAdd);
+    let h2_color = syntax_color(&dark_theme.syntax, MdxTokenKind::DiffDel);
+    assert!(has_colored_text(
+        demo_surface.store(),
+        "let tail_demo_code = 77;",
+        h1_color
+    ));
+
+    // Swap to H2 while `committed` is STILL empty and `tail` holds only `<LiveDemo />`.
+    assert_eq!(demo_stream.committed_len(), 0);
+    demo_stream.set_code_highlighter(Some(Arc::clone(&h2)));
+    demo_surface
+        .commit_to(FrameId(3), &mut demo_backend)
+        .expect("tail demo swap frame");
+    assert!(
+        has_colored_text(demo_surface.store(), "let tail_demo_code = 77;", h2_color),
+        "set_code_highlighter must sync AmbientCodeHighlighter and re-render non-CodeBlock tail consumers even when committed is empty"
+    );
+    assert!(
+        !has_colored_text(demo_surface.store(), "let tail_demo_code = 77;", h1_color),
+        "stale H1 tokens must be invalidated after set_code_highlighter"
+    );
+    assert_eq!(h2_calls.load(Ordering::Relaxed), 1);
 }

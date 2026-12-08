@@ -17,7 +17,7 @@ use nativeview_mdx::{
     parse_markdown_body_with_highlighter, Block, CodeHighlighter, Frontmatter, StreamDelta,
     StreamOptions, StreamingMarkdownParser,
 };
-use nativeview_reactive::{provide_context, try_use_context, LocalSignal, SharedSignal};
+use nativeview_reactive::{create_effect, provide_context, try_use_context, LocalSignal, SharedSignal};
 use nativeview_style::TypedStyle;
 use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_tables::tables::AriaRole;
@@ -264,6 +264,7 @@ pub struct StreamingMarkdownHandle {
     parser: Arc<Mutex<StreamingMarkdownParser>>,
     committed_rev: SharedSignal<u64>,
     tail_rev: SharedSignal<u64>,
+    highlighter_rev: SharedSignal<u64>,
 }
 
 impl Default for StreamingMarkdownHandle {
@@ -286,6 +287,7 @@ impl StreamingMarkdownHandle {
             parser: Arc::new(Mutex::new(StreamingMarkdownParser::with_options(options))),
             committed_rev: SharedSignal::new(0),
             tail_rev: SharedSignal::new(0),
+            highlighter_rev: SharedSignal::new(0),
         }
     }
 
@@ -306,13 +308,24 @@ impl StreamingMarkdownHandle {
     /// Replaces the underlying parser's [`CodeHighlighter`], re-highlighting any already-parsed
     /// blocks once when changed.
     pub fn set_code_highlighter(&self, highlighter: Option<Arc<dyn CodeHighlighter>>) {
-        let updated = self
-            .parser
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .set_code_highlighter(highlighter);
+        let (changed, updated, has_tail) = {
+            let mut guard = self.parser.lock().unwrap_or_else(|e| e.into_inner());
+            let prev = guard.code_highlighter();
+            let changed = match (&prev, &highlighter) {
+                (Some(a), Some(b)) => !Arc::ptr_eq(a, b),
+                (None, None) => false,
+                _ => true,
+            };
+            let updated = guard.set_code_highlighter(highlighter);
+            (changed, updated, !guard.tail().is_empty())
+        };
+        if changed {
+            self.highlighter_rev.with_mut(|r| *r = r.wrapping_add(1));
+        }
         if updated {
             self.committed_rev.with_mut(|r| *r = r.wrapping_add(1));
+            self.tail_rev.with_mut(|r| *r = r.wrapping_add(1));
+        } else if changed && has_tail {
             self.tail_rev.with_mut(|r| *r = r.wrapping_add(1));
         }
     }
@@ -460,7 +473,19 @@ pub fn StreamingMarkdownView(
     if let Some(ref h) = initial_highlighter {
         stream.set_code_highlighter(Some(Arc::clone(h)));
     }
+    provide_defer_code_highlighting(false);
     let ambient = provide_mutable_ambient_code_highlighter(stream.code_highlighter(), true);
+    let hl_sub = stream.highlighter_rev.subscribe();
+    let hl_parser = Arc::clone(&stream.parser);
+    let hl_ambient = ambient.clone();
+    create_effect(move || {
+        let _ = hl_sub.get();
+        let current_hl = hl_parser
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .code_highlighter();
+        hl_ambient.sync_highlighter(current_hl);
+    });
     let committed_ambient = ambient.clone();
     let tail_ambient = ambient;
 

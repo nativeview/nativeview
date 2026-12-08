@@ -156,9 +156,11 @@ fn is_code_highlighting_deferred() -> bool {
     try_use_context::<DeferCodeHighlighting>().is_some_and(|d| d.0)
 }
 
-/// Returns `true` when an enclosing [`AmbientCodeHighlighter`] is already provided in context.
-pub(crate) fn has_ambient_code_highlighter() -> bool {
-    try_use_context::<AmbientCodeHighlighter>().is_some()
+/// Returns `true` when an enclosing [`AmbientCodeHighlighter`] already provides the same
+/// [`CodeHighlighter`] instance (`Arc::ptr_eq`).
+pub(crate) fn has_matching_ambient_code_highlighter(target: &Arc<dyn CodeHighlighter>) -> bool {
+    try_use_context::<AmbientCodeHighlighter>()
+        .is_some_and(|ambient| ambient.matches_highlighter(target))
 }
 
 /// Provides an ambient [`CodeHighlighter`] context for descendant code renderers.
