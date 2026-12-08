@@ -1,6 +1,4 @@
 // Standalone Qt 6 Widgets showcase for `nativeview-gauge` (`nv::gauge_qt`).
-#include <array>
-#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <exception>
@@ -134,198 +132,31 @@ std::vector<uint8_t> rasterize_qt_gauge(const nv::gauge::GaugeEntry& entry, int 
   return image_to_tight_rgba(img);
 }
 
-bool check_fill_track_ocean(const char* prefix, const sc::GaugeParams& base, bool capacity_style) {
-  constexpr int kLinW = static_cast<int>(sc::kLinearWidth);
-  constexpr int kLinH = static_cast<int>(sc::kLinearHeight);
-  constexpr int kCircS = static_cast<int>(sc::kCircularSize);
-  constexpr int kLinY = kLinH / 2;
-  constexpr int kCircMid = kCircS / 2;
-  constexpr int kCircRightX = kCircS - 6;
-  constexpr int kCircLeftX = 6;
-
-  auto render_step = [&](sc::GaugeStep step) {
-    sc::GaugeParams p = base;
-    p.step = step;
-    p.capacity_style = capacity_style;
-    return std::pair{
-        rasterize_qt_gauge(sc::build_entry(p, false), kLinW, kLinH),
-        rasterize_qt_gauge(sc::build_entry(p, true), kCircS, kCircS),
-    };
-  };
-
-  const auto [lin0, circ0] = render_step(sc::GaugeStep::P0);
-  const auto [lin50, circ50] = render_step(sc::GaugeStep::P50);
-  const auto [lin100, circ100] = render_step(sc::GaugeStep::P100);
-
-  if (sc::count_differing_pixels(lin0, lin50) == 0u || sc::count_differing_pixels(lin50, lin100) == 0u ||
-      sc::count_differing_pixels(circ0, circ50) == 0u || sc::count_differing_pixels(circ50, circ100) == 0u) {
-    std::cerr << "FAIL: " << prefix << " 0%/50%/100% frames did not differ\n";
-    return false;
-  }
-
-  const auto l0_l = sc::sample_rgb(lin0, kLinW, kLinH, 40, kLinY);
-  const auto l0_r = sc::sample_rgb(lin0, kLinW, kLinH, 240, kLinY);
-  const auto c0_r = sc::sample_rgb(circ0, kCircS, kCircS, kCircRightX, kCircMid);
-  const auto c0_l = sc::sample_rgb(circ0, kCircS, kCircS, kCircLeftX, kCircMid);
-  if (!(l0_l[2] < 120u && l0_r[2] < 120u && c0_r[2] < 120u && c0_l[2] < 120u)) {
-    std::cerr << "FAIL: " << prefix << " 0% should show dim track on both halves\n";
-    return false;
-  }
-
-  const auto l50_l = sc::sample_rgb(lin50, kLinW, kLinH, 40, kLinY);
-  const auto l50_r = sc::sample_rgb(lin50, kLinW, kLinH, 240, kLinY);
-  const auto c50_r = sc::sample_rgb(circ50, kCircS, kCircS, kCircRightX, kCircMid);
-  const auto c50_l = sc::sample_rgb(circ50, kCircS, kCircS, kCircLeftX, kCircMid);
-  if (!(l50_l[2] > 200u && l50_l[1] > 160u && l50_r[2] < 120u && c50_r[2] > 200u && c50_r[1] > 160u &&
-        c50_l[2] < 120u)) {
-    std::cerr << "FAIL: " << prefix << " 50% fill/track split mismatch\n";
-    return false;
-  }
-
-  const auto l100_l = sc::sample_rgb(lin100, kLinW, kLinH, 40, kLinY);
-  const auto l100_r = sc::sample_rgb(lin100, kLinW, kLinH, 240, kLinY);
-  const auto c100_r = sc::sample_rgb(circ100, kCircS, kCircS, kCircRightX, kCircMid);
-  const auto c100_l = sc::sample_rgb(circ100, kCircS, kCircS, kCircLeftX, kCircMid);
-  if (!(l100_l[2] > 200u && l100_r[2] > 200u && c100_r[2] > 200u && c100_l[2] > 200u)) {
-    std::cerr << "FAIL: " << prefix << " 100% should fill both halves\n";
-    return false;
-  }
-  return true;
-}
-
 int run_self_test_impl(int& argc, char** argv) {
   if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
     qputenv("QT_QPA_PLATFORM", "offscreen");
   }
   QApplication app(argc, argv);
 
-  constexpr int kLinW = static_cast<int>(sc::kLinearWidth);
-  constexpr int kLinH = static_cast<int>(sc::kLinearHeight);
-  constexpr int kCircS = static_cast<int>(sc::kCircularSize);
-  constexpr int kLinY = kLinH / 2;
-  constexpr int kCircMid = kCircS / 2;
-  constexpr int kCircRightX = kCircS - 6;
-  constexpr int kCircLeftX = 6;
+  // 1-5. Shared normalization, 0/50/100% fill+track, tints, thermal range, and NaN/inverted-bounds entry tests.
+  if (!sc::run_shared_pixel_self_test(rasterize_qt_gauge)) return 1;
 
-  // 1. Verify normalization across all 5 steps for both 0..100 and -20..120 ranges.
-  for (const sc::GaugeStep step : sc::kAllSteps) {
-    for (const sc::GaugeRange range : {sc::GaugeRange::Percent, sc::GaugeRange::Thermal}) {
-      const auto [lo, hi] = sc::range_bounds(range);
-      const float got = nv::gauge::normalize_fraction(sc::value_for(range, step), lo, hi);
-      if (std::fabs(got - sc::step_fraction(step)) > 1e-5f) {
-        std::cerr << "FAIL: normalize_fraction mismatch for " << sc::range_label(range) << " " << sc::step_label(step)
-                  << "\n";
-        return 1;
-      }
-    }
-  }
-
-  // 2. Verify 0%/50%/100% fill/track pixel differences for Standard AND Capacity styles.
-  sc::GaugeParams ocean_base{};
-  ocean_base.tint = sc::GaugeTint::Ocean;
-  if (!check_fill_track_ocean("Standard", ocean_base, false)) return 1;
-  if (!check_fill_track_ocean("Capacity", ocean_base, true)) return 1;
-
-  // 3. Verify explicit tints (Emerald, Amber) vs Inherited (tint = nullopt -> warm gold text_color).
+  // 5b. Qt paint_gauge finite coordinate, degenerate dimension, and float-range guards.
   {
-    sc::GaugeParams p_em{};
-    p_em.step = sc::GaugeStep::P100;
-    p_em.tint = sc::GaugeTint::Emerald;
-    const auto lin_em = rasterize_qt_gauge(sc::build_entry(p_em, false), kLinW, kLinH);
-    const auto circ_em = rasterize_qt_gauge(sc::build_entry(p_em, true), kCircS, kCircS);
-    const auto em_l = sc::sample_rgb(lin_em, kLinW, kLinH, 40, kLinY);
-    const auto em_c = sc::sample_rgb(circ_em, kCircS, kCircS, kCircRightX, kCircMid);
-    if (!(em_l[1] > 160u && em_l[0] < 50u && em_l[1] > em_l[2] + 30u && em_c[1] > 160u && em_c[0] < 50u)) {
-      std::cerr << "FAIL: Emerald tint did not render green-dominant fill\n";
-      return 1;
-    }
-
-    sc::GaugeParams p_am = p_em;
-    p_am.tint = sc::GaugeTint::Amber;
-    const auto lin_am = rasterize_qt_gauge(sc::build_entry(p_am, false), kLinW, kLinH);
-    const auto circ_am = rasterize_qt_gauge(sc::build_entry(p_am, true), kCircS, kCircS);
-    const auto am_l = sc::sample_rgb(lin_am, kLinW, kLinH, 40, kLinY);
-    const auto am_c = sc::sample_rgb(circ_am, kCircS, kCircS, kCircRightX, kCircMid);
-    if (!(am_l[0] > 210u && am_l[1] > 90u && am_l[1] < 150u && am_l[2] < 50u && am_c[0] > 210u && am_c[2] < 50u)) {
-      std::cerr << "FAIL: Amber tint did not render orange-dominant fill\n";
-      return 1;
-    }
-
-    sc::GaugeParams p_inh = p_em;
-    p_inh.tint = sc::GaugeTint::Inherited;
-    const nv::gauge::GaugeEntry lin_inh_entry = sc::build_entry(p_inh, false);
-    const nv::gauge::GaugeEntry circ_inh_entry = sc::build_entry(p_inh, true);
-    if (lin_inh_entry.tint.has_value() || circ_inh_entry.tint.has_value()) {
-      std::cerr << "FAIL: Inherited mode must leave GaugeEntry::tint unset\n";
-      return 1;
-    }
-    const auto lin_inh = rasterize_qt_gauge(lin_inh_entry, kLinW, kLinH);
-    const auto circ_inh = rasterize_qt_gauge(circ_inh_entry, kCircS, kCircS);
-    const auto inh_l = sc::sample_rgb(lin_inh, kLinW, kLinH, 40, kLinY);
-    const auto inh_c = sc::sample_rgb(circ_inh, kCircS, kCircS, kCircRightX, kCircMid);
-    if (!(inh_l[0] > 220u && inh_l[1] > 180u && inh_l[2] < 60u && inh_c[0] > 220u && inh_c[1] > 180u &&
-          inh_c[2] < 60u)) {
-      std::cerr << "FAIL: Inherited mode did not render inherited warm gold color\n";
-      return 1;
-    }
-  }
-
-  // 4. Verify custom thermal -20..120 bounds across P0 (-20°C), P50 (50°C vs 50% text delta), and P100 (120°C).
-  {
-    sc::GaugeParams p_pct50{};
-    p_pct50.step = sc::GaugeStep::P50;
-    p_pct50.range = sc::GaugeRange::Percent;
-    p_pct50.tint = sc::GaugeTint::Inherited;
-    sc::GaugeParams p_th50 = p_pct50;
-    p_th50.range = sc::GaugeRange::Thermal;
-
-    const auto circ_pct50 = rasterize_qt_gauge(sc::build_entry(p_pct50, true), kCircS, kCircS);
-    const auto circ_th50 = rasterize_qt_gauge(sc::build_entry(p_th50, true), kCircS, kCircS);
-    if (sc::count_differing_pixels(circ_pct50, circ_th50) == 0u) {
-      std::cerr << "FAIL: switching 50% -> 50C at identical tint did not update centered circular value_text\n";
-      return 1;
-    }
-
-    sc::GaugeParams p_th0 = p_th50;
-    p_th0.step = sc::GaugeStep::P0;
-    const auto lin_th0 = rasterize_qt_gauge(sc::build_entry(p_th0, false), kLinW, kLinH);
-    const auto circ_th0 = rasterize_qt_gauge(sc::build_entry(p_th0, true), kCircS, kCircS);
-    if (!(sc::sample_rgb(lin_th0, kLinW, kLinH, 40, kLinY)[0] < 120u &&
-          sc::sample_rgb(circ_th0, kCircS, kCircS, kCircRightX, kCircMid)[0] < 120u)) {
-      std::cerr << "FAIL: thermal -20C (0%) must remain dim track\n";
-      return 1;
-    }
-
-    sc::GaugeParams p_th100 = p_th50;
-    p_th100.step = sc::GaugeStep::P100;
-    const auto lin_th100 = rasterize_qt_gauge(sc::build_entry(p_th100, false), kLinW, kLinH);
-    const auto circ_th100 = rasterize_qt_gauge(sc::build_entry(p_th100, true), kCircS, kCircS);
-    const auto th100_l = sc::sample_rgb(lin_th100, kLinW, kLinH, 240, kLinY);
-    const auto th100_c = sc::sample_rgb(circ_th100, kCircS, kCircS, kCircLeftX, kCircMid);
-    if (!(th100_l[0] > 220u && th100_l[1] > 180u && th100_l[2] < 60u && th100_c[0] > 220u && th100_c[1] > 180u &&
-          th100_c[2] < 60u)) {
-      std::cerr << "FAIL: thermal 120C (100%) must fill both gauges with inherited gold\n";
-      return 1;
-    }
-  }
-
-  // 5. Finite coordinate / degenerate dimension / invalid-bound guards.
-  {
-    const float nan_f = std::numeric_limits<float>::quiet_NaN();
-    if (nv::gauge::normalize_fraction(nan_f, 0.0f, 100.0f) != 0.0f ||
-        nv::gauge::normalize_fraction(50.0f, 100.0f, 0.0f) != 0.0f) {
-      std::cerr << "FAIL: normalize_fraction failed finite/order guard\n";
-      return 1;
-    }
     const nv::gauge::GaugeEntry entry = sc::build_entry(sc::GaugeParams{}, true);
     QImage guard_img(32, 32, QImage::Format_RGBA8888);
     QPainter guard_painter(&guard_img);
     const double nan_d = std::numeric_limits<double>::quiet_NaN();
     const double inf_d = std::numeric_limits<double>::infinity();
+    const double huge_d = static_cast<double>(std::numeric_limits<float>::max()) * 2.0;
     if (nv::gauge_qt::paint_gauge(guard_painter, QRectF(nan_d, 0.0, 32.0, 32.0), entry) ||
         nv::gauge_qt::paint_gauge(guard_painter, QRectF(0.0, inf_d, 32.0, 32.0), entry) ||
+        nv::gauge_qt::paint_gauge(guard_painter, QRectF(0.0, 0.0, nan_d, 32.0), entry) ||
+        nv::gauge_qt::paint_gauge(guard_painter, QRectF(0.0, 0.0, 32.0, inf_d), entry) ||
         nv::gauge_qt::paint_gauge(guard_painter, QRectF(0.0, 0.0, 0.0, 32.0), entry) ||
-        nv::gauge_qt::paint_gauge(guard_painter, QRectF(0.0, 0.0, 32.0, -4.0), entry)) {
+        nv::gauge_qt::paint_gauge(guard_painter, QRectF(0.0, 0.0, 32.0, -4.0), entry) ||
+        nv::gauge_qt::paint_gauge(guard_painter, QRectF(0.0, 0.0, huge_d, 32.0), entry) ||
+        nv::gauge_qt::paint_gauge(guard_painter, QRectF(0.0, 0.0, 32.0, huge_d), entry)) {
       std::cerr << "FAIL: paint_gauge accepted invalid bounds\n";
       return 1;
     }

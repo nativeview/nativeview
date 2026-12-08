@@ -1,18 +1,18 @@
 // Standalone Qt 6 Widgets showcase for `nativeview-charts` (`nv::charts_qt`).
-#include <array>
-#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <exception>
 #include <functional>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include <QApplication>
 #include <QButtonGroup>
+#include <QFont>
 #include <QHBoxLayout>
 #include <QImage>
 #include <QLabel>
@@ -121,21 +121,6 @@ std::vector<uint8_t> rasterize_qt_chart(const sc::ChartParams& params, int width
   return image_to_tight_rgba(img);
 }
 
-bool verify_distinct(const char* label, const std::vector<uint8_t>& a, const std::vector<uint8_t>& b,
-                     size_t min_diff_pixels = 200u) {
-  if (a.empty() || b.empty()) {
-    std::cerr << "FAIL: empty buffer for " << label << "\n";
-    return false;
-  }
-  const size_t diff = sc::count_differing_pixels(a, b);
-  if (diff < min_diff_pixels) {
-    std::cerr << "FAIL: insufficient pixel diff for " << label << " (diff=" << diff
-              << ", required>=" << min_diff_pixels << ")\n";
-    return false;
-  }
-  return true;
-}
-
 int run_self_test_impl(int& argc, char** argv) {
   if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
     qputenv("QT_QPA_PLATFORM", "offscreen");
@@ -145,117 +130,34 @@ int run_self_test_impl(int& argc, char** argv) {
   constexpr int kW = static_cast<int>(sc::kChartWidth);
   constexpr int kH = static_cast<int>(sc::kChartHeight);
 
-  // 1. Validate and rasterize all 7 ChartKinds and assert pairwise distinct non-blank pixels.
-  std::array<std::vector<uint8_t>, 7u> kind_buffers{};
-  for (size_t i = 0u; i < sc::kAllChartKinds.size(); ++i) {
-    sc::ChartParams p{};
-    p.kind = sc::kAllChartKinds[i];
-    const sc::EncodedChartSpec spec = sc::build_showcase_spec(p);
-    if (!nv::charts::validate_spec(spec.bytes).has_value() || !nv::charts::decode_spec_view(spec.bytes).has_value()) {
-      std::cerr << "FAIL: invalid ChartSpec for kind " << sc::kind_label(p.kind) << "\n";
-      return 1;
-    }
-    kind_buffers[i] = rasterize_qt_chart(p, kW, kH);
-    if (!sc::has_non_uniform_pixels(kind_buffers[i])) {
-      std::cerr << "FAIL: uniform/blank output for kind " << sc::kind_label(p.kind) << "\n";
-      return 1;
-    }
-  }
-  for (size_t i = 0u; i < kind_buffers.size(); ++i) {
-    for (size_t j = i + 1u; j < kind_buffers.size(); ++j) {
-      const std::string label =
-          std::string(sc::kind_label(sc::kAllChartKinds[i])) + " vs " + sc::kind_label(sc::kAllChartKinds[j]);
-      if (!verify_distinct(label.c_str(), kind_buffers[i], kind_buffers[j])) return 1;
-    }
-  }
+  // 1-4. Shared pixel assertions across all 7 kinds, Linear/Log10, 3 palettes, and live updates.
+  if (!sc::run_shared_pixel_self_test(rasterize_qt_chart)) return 1;
 
-  // 2. Verify Linear vs Log10 visibly transforms all 4 Cartesian kinds and round-trips cleanly.
-  constexpr std::array<nv::charts::ChartKind, 4u> kCartesianKinds = {
-      nv::charts::ChartKind::Line,
-      nv::charts::ChartKind::Area,
-      nv::charts::ChartKind::Bar,
-      nv::charts::ChartKind::StackedBar,
-  };
-  for (const nv::charts::ChartKind kind : kCartesianKinds) {
-    sc::ChartParams lin{};
-    lin.kind = kind;
-    lin.y_scale = nv::charts::AxisScale::Linear;
-    sc::ChartParams log = lin;
-    log.y_scale = nv::charts::AxisScale::Log10;
-    const auto px_lin = rasterize_qt_chart(lin, kW, kH);
-    const auto px_log = rasterize_qt_chart(log, kW, kH);
-    const std::string label = std::string(sc::kind_label(kind)) + " Linear vs Log10";
-    if (!verify_distinct(label.c_str(), px_lin, px_log)) return 1;
-    const auto px_restored = rasterize_qt_chart(lin, kW, kH);
-    if (px_restored != px_lin) {
-      std::cerr << "FAIL: Linear round-trip mismatch for " << sc::kind_label(kind) << "\n";
-      return 1;
-    }
-  }
-
-  // 3. Verify Dark, Light, and Ocean palettes produce distinct outputs and expected background RGB channels.
-  sc::ChartParams p_dark{};
-  sc::ChartParams p_light{};
-  p_light.palette = sc::PalettePreset::Light;
-  sc::ChartParams p_ocean{};
-  p_ocean.palette = sc::PalettePreset::Ocean;
-  const auto px_dark = rasterize_qt_chart(p_dark, kW, kH);
-  const auto px_light = rasterize_qt_chart(p_light, kW, kH);
-  const auto px_ocean = rasterize_qt_chart(p_ocean, kW, kH);
-  if (!verify_distinct("Dark vs Light", px_dark, px_light) ||
-      !verify_distinct("Dark vs Ocean", px_dark, px_ocean) ||
-      !verify_distinct("Light vs Ocean", px_light, px_ocean)) {
-    return 1;
-  }
-  const auto dark_bg = sc::sample_rgb(px_dark, kW, kH, kW - 8, 8);
-  const auto light_bg = sc::sample_rgb(px_light, kW, kH, kW - 8, 8);
-  const auto ocean_bg = sc::sample_rgb(px_ocean, kW, kH, kW - 8, 8);
-  if (!(dark_bg[0] < 30u && dark_bg[1] < 30u && dark_bg[2] < 35u)) {
-    std::cerr << "FAIL: Dark palette background out of range\n";
-    return 1;
-  }
-  if (!(light_bg[0] > 235u && light_bg[1] > 235u && light_bg[2] > 235u)) {
-    std::cerr << "FAIL: Light palette background out of range\n";
-    return 1;
-  }
-  if (!(ocean_bg[2] > ocean_bg[0] + 15u)) {
-    std::cerr << "FAIL: Ocean palette background not blue-tinted\n";
-    return 1;
-  }
-
-  // 4. Verify deterministic live data update (rev 0 -> 1) visibly changes Line, Treemap, and Heatmap.
-  constexpr std::array<nv::charts::ChartKind, 3u> kUpdateKinds = {
-      nv::charts::ChartKind::Line,
-      nv::charts::ChartKind::Treemap,
-      nv::charts::ChartKind::Heatmap,
-  };
-  for (const nv::charts::ChartKind kind : kUpdateKinds) {
-    sc::ChartParams rev0{};
-    rev0.kind = kind;
-    sc::ChartParams rev1 = rev0;
-    rev1.revision = 1u;
-    const std::string label = std::string(sc::kind_label(kind)) + " rev0 vs rev1";
-    if (!verify_distinct(label.c_str(), rasterize_qt_chart(rev0, kW, kH), rasterize_qt_chart(rev1, kW, kH))) {
-      return 1;
-    }
-  }
-
-  // 5. Finite coordinate and degenerate dimension guards.
+  // 5. Finite coordinate, degenerate dimension, and float-range guards.
   {
     const sc::EncodedChartSpec spec = sc::build_showcase_spec(sc::ChartParams{});
     QImage guard_img(32, 32, QImage::Format_RGBA8888);
     QPainter guard_painter(&guard_img);
     const double nan = std::numeric_limits<double>::quiet_NaN();
     const double inf = std::numeric_limits<double>::infinity();
+    const double huge = static_cast<double>(std::numeric_limits<float>::max()) * 2.0;
     if (nv::charts_qt::paint_chart(guard_painter, QRectF(nan, 0.0, 32.0, 32.0), spec.bytes,
                                    nv::charts::kDefaultDarkPalette) ||
         nv::charts_qt::paint_chart(guard_painter, QRectF(0.0, inf, 32.0, 32.0), spec.bytes,
                                    nv::charts::kDefaultDarkPalette) ||
+        nv::charts_qt::paint_chart(guard_painter, QRectF(0.0, 0.0, nan, 32.0), spec.bytes,
+                                   nv::charts::kDefaultDarkPalette) ||
+        nv::charts_qt::paint_chart(guard_painter, QRectF(0.0, 0.0, 32.0, inf), spec.bytes,
+                                   nv::charts::kDefaultDarkPalette) ||
         nv::charts_qt::paint_chart(guard_painter, QRectF(0.0, 0.0, 0.0, 32.0), spec.bytes,
                                    nv::charts::kDefaultDarkPalette) ||
         nv::charts_qt::paint_chart(guard_painter, QRectF(0.0, 0.0, 32.0, -5.0), spec.bytes,
+                                   nv::charts::kDefaultDarkPalette) ||
+        nv::charts_qt::paint_chart(guard_painter, QRectF(0.0, 0.0, huge, 32.0), spec.bytes,
+                                   nv::charts::kDefaultDarkPalette) ||
+        nv::charts_qt::paint_chart(guard_painter, QRectF(0.0, 0.0, 32.0, huge), spec.bytes,
                                    nv::charts::kDefaultDarkPalette)) {
-      std::cerr << "FAIL: finite/degenerate coordinate guard accepted invalid bounds\n";
+      std::cerr << "FAIL: finite/degenerate/float-range guard accepted invalid bounds\n";
       return 1;
     }
   }
@@ -284,13 +186,13 @@ int run_self_test_impl(int& argc, char** argv) {
       return 1;
     }
     const auto stage_line_light = render_stage();
-    if (!verify_distinct("ChartStageWidget Dark vs Light", stage_line_dark, stage_line_light)) return 1;
+    if (!sc::verify_distinct("ChartStageWidget Dark vs Light", stage_line_dark, stage_line_light)) return 1;
 
     sc::ChartParams heat_params = stage->params();
     heat_params.kind = nv::charts::ChartKind::Heatmap;
     stage->set_params(heat_params);
     const auto stage_heatmap = render_stage();
-    if (!verify_distinct("ChartStageWidget Line vs Heatmap", stage_line_light, stage_heatmap)) return 1;
+    if (!sc::verify_distinct("ChartStageWidget Line vs Heatmap", stage_line_light, stage_heatmap)) return 1;
   }
   if (!watched_stage.isNull()) {
     std::cerr << "FAIL: ChartStageWidget QPointer did not clear on destruction\n";
@@ -324,19 +226,27 @@ int run_gui(int& argc, char** argv) {
   auto* root = new QVBoxLayout(central);
 
   auto* stage = new ChartStageWidget(central);
+  auto* title_label = new QLabel(sc::kind_title(stage->params().kind), central);
+  QFont title_font = title_label->font();
+  title_font.setBold(true);
+  title_label->setFont(title_font);
   auto* status_label = new QLabel(central);
   window.statusBar()->addPermanentWidget(status_label, 1);
 
   auto* scale_btn = new QPushButton(QString::fromStdString(sc::format_scale_label(stage->params())), central);
   auto* update_btn = new QPushButton("Update Data (#0)", central);
 
+  QPointer<QLabel> safe_title(title_label);
   QPointer<QLabel> safe_status(status_label);
   QPointer<QPushButton> safe_scale(scale_btn);
   QPointer<QPushButton> safe_update(update_btn);
   QPointer<ChartStageWidget> safe_stage(stage);
 
-  auto sync_controls = [safe_status, safe_scale, safe_update](const sc::ChartParams& p,
-                                                              const sc::EncodedChartSpec& spec) {
+  auto sync_controls = [safe_title, safe_status, safe_scale, safe_update](const sc::ChartParams& p,
+                                                                          const sc::EncodedChartSpec& spec) {
+    if (safe_title) {
+      safe_title->setText(sc::kind_title(p.kind));
+    }
     if (safe_status) {
       safe_status->setText(QString::fromStdString(sc::format_status(p, spec)));
     }
@@ -410,6 +320,7 @@ int run_gui(int& argc, char** argv) {
   ctrl_row->addStretch(1);
   root->addLayout(ctrl_row);
 
+  root->addWidget(title_label);
   root->addWidget(stage, 1);
   window.setCentralWidget(central);
   window.show();

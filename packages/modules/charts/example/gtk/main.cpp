@@ -1,6 +1,5 @@
 // Standalone GTK4 showcase for `nativeview-charts` (`nv::charts_gtk`).
-#include <array>
-#include <cmath>
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <exception>
@@ -26,11 +25,22 @@ using CairoContextPtr = std::unique_ptr<cairo_t, decltype(&cairo_destroy)>;
 
 std::vector<uint8_t> extract_surface_rgba(cairo_surface_t* surface, int width, int height) {
   if (surface == nullptr || width <= 0 || height <= 0) return {};
-  std::vector<uint8_t> out(static_cast<size_t>(width) * static_cast<size_t>(height) * 4u);
+  if (cairo_surface_get_type(surface) != CAIRO_SURFACE_TYPE_IMAGE ||
+      cairo_image_surface_get_format(surface) != CAIRO_FORMAT_ARGB32) {
+    return {};
+  }
   const unsigned char* data = cairo_image_surface_get_data(surface);
+  const int surf_w = cairo_image_surface_get_width(surface);
+  const int surf_h = cairo_image_surface_get_height(surface);
   const int stride = cairo_image_surface_get_stride(surface);
+  if (data == nullptr || surf_w < width || surf_h < height || stride < 0 ||
+      static_cast<size_t>(stride) < static_cast<size_t>(width) * 4u) {
+    return {};
+  }
+  std::vector<uint8_t> out(static_cast<size_t>(width) * static_cast<size_t>(height) * 4u);
   for (int y = 0; y < height; ++y) {
-    const auto* row = reinterpret_cast<const uint32_t*>(data + y * stride);
+    const auto* row =
+        reinterpret_cast<const uint32_t*>(data + static_cast<size_t>(y) * static_cast<size_t>(stride));
     for (int x = 0; x < width; ++x) {
       const uint32_t argb = row[x];
       const uint8_t a = static_cast<uint8_t>((argb >> 24u) & 0xFFu);
@@ -73,28 +83,20 @@ std::vector<uint8_t> rasterize_cairo_chart(const sc::ChartParams& params, int wi
   return extract_surface_rgba(surface.get(), width, height);
 }
 
-bool verify_distinct(const char* label, const std::vector<uint8_t>& a, const std::vector<uint8_t>& b,
-                     size_t min_diff_pixels = 200u) {
-  if (a.empty() || b.empty()) {
-    std::cerr << "FAIL: empty buffer for " << label << "\n";
-    return false;
-  }
-  const size_t diff = sc::count_differing_pixels(a, b);
-  if (diff < min_diff_pixels) {
-    std::cerr << "FAIL: insufficient pixel diff for " << label << " (diff=" << diff
-              << ", required>=" << min_diff_pixels << ")\n";
-    return false;
-  }
-  return true;
-}
-
 struct GuiState {
+  GuiState() = default;
+  GuiState(const GuiState&) = delete;
+  GuiState& operator=(const GuiState&) = delete;
+  GuiState(GuiState&&) = delete;
+  GuiState& operator=(GuiState&&) = delete;
+
   sc::ChartParams params{};
   sc::EncodedChartSpec encoded{};
   std::optional<nv::charts::ChartSpecModelView> decoded_spec;
   nv::charts::ChartLayoutCache layout_cache{};
   uint64_t spec_generation = 0u;
   GtkWidget* drawing_area = nullptr;
+  GtkWidget* title_label = nullptr;
   GtkWidget* status_label = nullptr;
   GtkWidget* scale_button = nullptr;
   GtkWidget* update_button = nullptr;
@@ -111,6 +113,9 @@ struct GuiState {
 
   void sync_labels() {
     if (!active) return;
+    if (title_label != nullptr) {
+      gtk_label_set_text(GTK_LABEL(title_label), sc::kind_title(params.kind));
+    }
     if (status_label != nullptr) {
       const std::string status = sc::format_status(params, encoded);
       gtk_label_set_text(GTK_LABEL(status_label), status.c_str());
@@ -142,166 +147,96 @@ struct GuiState {
 
   void teardown() noexcept {
     active = false;
+    if (drawing_area != nullptr) {
+      gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(drawing_area), nullptr, nullptr, nullptr);
+    }
     drawing_area = nullptr;
+    title_label = nullptr;
     status_label = nullptr;
     scale_button = nullptr;
     update_button = nullptr;
+    decoded_spec.reset();
+    layout_cache.invalidate();
   }
 };
 
 void on_draw(GtkDrawingArea*, cairo_t* cr, int width, int height, gpointer user_data) {
   auto* st = static_cast<GuiState*>(user_data);
-  if (st == nullptr || cr == nullptr || width <= 0 || height <= 0 || !st->decoded_spec) return;
+  if (st == nullptr || !st->active || cr == nullptr || width <= 0 || height <= 0 || !st->decoded_spec) return;
   const nv::charts::ChartPalette palette = sc::resolve_palette(st->params.palette);
   (void)nv::charts_gtk::render_chart_to_cairo(cr, static_cast<double>(width), static_cast<double>(height),
                                               *st->decoded_spec, palette, &st->layout_cache, st->spec_generation);
+}
+
+std::vector<uint8_t> render_probe_on_draw(GtkDrawingArea* area, GuiState& probe, int width, int height) {
+  CairoSurfacePtr surface(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height), &cairo_surface_destroy);
+  if (!surface || cairo_surface_status(surface.get()) != CAIRO_STATUS_SUCCESS) return {};
+  CairoContextPtr cr(cairo_create(surface.get()), &cairo_destroy);
+  cairo_set_operator(cr.get(), CAIRO_OPERATOR_CLEAR);
+  cairo_paint(cr.get());
+  cairo_set_operator(cr.get(), CAIRO_OPERATOR_OVER);
+  on_draw(area, cr.get(), width, height, &probe);
+  cr.reset();
+  cairo_surface_flush(surface.get());
+  return extract_surface_rgba(surface.get(), width, height);
 }
 
 int run_self_test_impl() {
   constexpr int kW = static_cast<int>(sc::kChartWidth);
   constexpr int kH = static_cast<int>(sc::kChartHeight);
 
-  // 1. Validate and rasterize all 7 ChartKinds and assert pairwise distinct non-blank pixels.
-  std::array<std::vector<uint8_t>, 7u> kind_buffers{};
-  for (size_t i = 0u; i < sc::kAllChartKinds.size(); ++i) {
-    sc::ChartParams p{};
-    p.kind = sc::kAllChartKinds[i];
-    const sc::EncodedChartSpec spec = sc::build_showcase_spec(p);
-    if (!nv::charts::validate_spec(spec.bytes).has_value() || !nv::charts::decode_spec_view(spec.bytes).has_value()) {
-      std::cerr << "FAIL: invalid ChartSpec for kind " << sc::kind_label(p.kind) << "\n";
-      return 1;
-    }
-    kind_buffers[i] = rasterize_cairo_chart(p, kW, kH);
-    if (!sc::has_non_uniform_pixels(kind_buffers[i])) {
-      std::cerr << "FAIL: uniform/blank Cairo output for kind " << sc::kind_label(p.kind) << "\n";
-      return 1;
-    }
-  }
-  for (size_t i = 0u; i < kind_buffers.size(); ++i) {
-    for (size_t j = i + 1u; j < kind_buffers.size(); ++j) {
-      const std::string label =
-          std::string(sc::kind_label(sc::kAllChartKinds[i])) + " vs " + sc::kind_label(sc::kAllChartKinds[j]);
-      if (!verify_distinct(label.c_str(), kind_buffers[i], kind_buffers[j])) return 1;
-    }
-  }
+  // 1-4. Shared pixel assertions across all 7 kinds, Linear/Log10, 3 palettes, and live updates.
+  if (!sc::run_shared_pixel_self_test(rasterize_cairo_chart)) return 1;
 
-  // 2. Verify Linear vs Log10 visibly transforms all 4 Cartesian kinds and round-trips cleanly.
-  constexpr std::array<nv::charts::ChartKind, 4u> kCartesianKinds = {
-      nv::charts::ChartKind::Line,
-      nv::charts::ChartKind::Area,
-      nv::charts::ChartKind::Bar,
-      nv::charts::ChartKind::StackedBar,
-  };
-  for (const nv::charts::ChartKind kind : kCartesianKinds) {
-    sc::ChartParams lin{};
-    lin.kind = kind;
-    lin.y_scale = nv::charts::AxisScale::Linear;
-    sc::ChartParams log = lin;
-    log.y_scale = nv::charts::AxisScale::Log10;
-    const auto px_lin = rasterize_cairo_chart(lin, kW, kH);
-    const auto px_log = rasterize_cairo_chart(log, kW, kH);
-    const std::string label = std::string(sc::kind_label(kind)) + " Linear vs Log10";
-    if (!verify_distinct(label.c_str(), px_lin, px_log)) return 1;
-    const auto px_restored = rasterize_cairo_chart(lin, kW, kH);
-    if (px_restored != px_lin) {
-      std::cerr << "FAIL: Linear round-trip mismatch for " << sc::kind_label(kind) << "\n";
-      return 1;
-    }
-  }
-
-  // 3. Verify Dark, Light, and Ocean palettes produce distinct outputs and expected background RGB channels.
-  sc::ChartParams p_dark{};
-  sc::ChartParams p_light{};
-  p_light.palette = sc::PalettePreset::Light;
-  sc::ChartParams p_ocean{};
-  p_ocean.palette = sc::PalettePreset::Ocean;
-  const auto px_dark = rasterize_cairo_chart(p_dark, kW, kH);
-  const auto px_light = rasterize_cairo_chart(p_light, kW, kH);
-  const auto px_ocean = rasterize_cairo_chart(p_ocean, kW, kH);
-  if (!verify_distinct("Dark vs Light", px_dark, px_light) ||
-      !verify_distinct("Dark vs Ocean", px_dark, px_ocean) ||
-      !verify_distinct("Light vs Ocean", px_light, px_ocean)) {
-    return 1;
-  }
-  const auto dark_bg = sc::sample_rgb(px_dark, kW, kH, kW - 8, 8);
-  const auto light_bg = sc::sample_rgb(px_light, kW, kH, kW - 8, 8);
-  const auto ocean_bg = sc::sample_rgb(px_ocean, kW, kH, kW - 8, 8);
-  if (!(dark_bg[0] < 30u && dark_bg[1] < 30u && dark_bg[2] < 35u)) {
-    std::cerr << "FAIL: Dark palette background out of range\n";
-    return 1;
-  }
-  if (!(light_bg[0] > 235u && light_bg[1] > 235u && light_bg[2] > 235u)) {
-    std::cerr << "FAIL: Light palette background out of range\n";
-    return 1;
-  }
-  if (!(ocean_bg[2] > ocean_bg[0] + 15u)) {
-    std::cerr << "FAIL: Ocean palette background not blue-tinted\n";
-    return 1;
-  }
-
-  // 4. Verify deterministic live data update (rev 0 -> 1) visibly changes Line, Treemap, and Heatmap.
-  constexpr std::array<nv::charts::ChartKind, 3u> kUpdateKinds = {
-      nv::charts::ChartKind::Line,
-      nv::charts::ChartKind::Treemap,
-      nv::charts::ChartKind::Heatmap,
-  };
-  for (const nv::charts::ChartKind kind : kUpdateKinds) {
-    sc::ChartParams rev0{};
-    rev0.kind = kind;
-    sc::ChartParams rev1 = rev0;
-    rev1.revision = 1u;
-    const std::string label = std::string(sc::kind_label(kind)) + " rev0 vs rev1";
-    if (!verify_distinct(label.c_str(), rasterize_cairo_chart(rev0, kW, kH), rasterize_cairo_chart(rev1, kW, kH))) {
-      return 1;
-    }
-  }
-
-  // 5. Finite coordinate and degenerate dimension guards.
+  // 5. Finite coordinate, degenerate dimension, and float-range guards.
   {
     const sc::EncodedChartSpec spec = sc::build_showcase_spec(sc::ChartParams{});
     CairoSurfacePtr surface(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 32, 32), &cairo_surface_destroy);
     CairoContextPtr cr(cairo_create(surface.get()), &cairo_destroy);
     const double nan = std::numeric_limits<double>::quiet_NaN();
     const double inf = std::numeric_limits<double>::infinity();
+    const double huge = static_cast<double>(std::numeric_limits<float>::max()) * 2.0;
     if (nv::charts_gtk::render_chart_to_cairo(nullptr, 32.0, 32.0, spec.bytes, nv::charts::kDefaultDarkPalette) ||
         nv::charts_gtk::render_chart_to_cairo(cr.get(), nan, 32.0, spec.bytes, nv::charts::kDefaultDarkPalette) ||
         nv::charts_gtk::render_chart_to_cairo(cr.get(), 32.0, inf, spec.bytes, nv::charts::kDefaultDarkPalette) ||
         nv::charts_gtk::render_chart_to_cairo(cr.get(), 0.0, 32.0, spec.bytes, nv::charts::kDefaultDarkPalette) ||
-        nv::charts_gtk::render_chart_to_cairo(cr.get(), 32.0, -4.0, spec.bytes, nv::charts::kDefaultDarkPalette)) {
-      std::cerr << "FAIL: finite/degenerate coordinate guard accepted invalid input\n";
+        nv::charts_gtk::render_chart_to_cairo(cr.get(), 32.0, -4.0, spec.bytes, nv::charts::kDefaultDarkPalette) ||
+        nv::charts_gtk::render_chart_to_cairo(cr.get(), huge, 32.0, spec.bytes, nv::charts::kDefaultDarkPalette) ||
+        nv::charts_gtk::render_chart_to_cairo(cr.get(), 32.0, huge, spec.bytes, nv::charts::kDefaultDarkPalette)) {
+      std::cerr << "FAIL: finite/degenerate/float-range guard accepted invalid input\n";
       return 1;
     }
   }
 
-  // 6. Live on_draw callback offscreen + palette switch without spec rebuild + safe GtkDrawingArea teardown.
+  // 6. Live on_draw callback offscreen + palette switch without spec rebuild + safe teardown.
   {
     GuiState probe{};
+    probe.active = true;
     probe.rebuild_spec();
     const uint64_t gen_before = probe.spec_generation;
-    auto render_on_draw = [&]() -> std::vector<uint8_t> {
-      CairoSurfacePtr surface(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, kW, kH), &cairo_surface_destroy);
-      if (!surface || cairo_surface_status(surface.get()) != CAIRO_STATUS_SUCCESS) return {};
-      CairoContextPtr cr(cairo_create(surface.get()), &cairo_destroy);
-      on_draw(nullptr, cr.get(), kW, kH, &probe);
-      cr.reset();
-      cairo_surface_flush(surface.get());
-      return extract_surface_rgba(surface.get(), kW, kH);
-    };
-    const auto draw_dark = render_on_draw();
+    const auto draw_dark = render_probe_on_draw(nullptr, probe, kW, kH);
     probe.params.palette = sc::PalettePreset::Light;
     probe.apply_palette_change();
     if (probe.spec_generation != gen_before) {
       std::cerr << "FAIL: palette switch unexpectedly rebuilt ChartSpec\n";
       return 1;
     }
-    const auto draw_light = render_on_draw();
-    if (!verify_distinct("on_draw Dark vs Light", draw_dark, draw_light)) return 1;
+    const auto draw_light = render_probe_on_draw(nullptr, probe, kW, kH);
+    if (!sc::verify_distinct("on_draw Dark vs Light", draw_dark, draw_light)) return 1;
 
     probe.params.kind = nv::charts::ChartKind::Treemap;
     probe.apply_spec_change();
-    const auto draw_tree = render_on_draw();
-    if (!verify_distinct("on_draw Line vs Treemap", draw_light, draw_tree)) return 1;
+    const auto draw_tree = render_probe_on_draw(nullptr, probe, kW, kH);
+    if (!sc::verify_distinct("on_draw Line vs Treemap", draw_light, draw_tree)) return 1;
+
     probe.teardown();
+    const auto after_teardown = render_probe_on_draw(nullptr, probe, kW, kH);
+    if (after_teardown.empty() || !std::all_of(after_teardown.begin(), after_teardown.end(), [](uint8_t b) {
+          return b == 0u;
+        })) {
+      std::cerr << "FAIL: on_draw painted after teardown\n";
+      return 1;
+    }
   }
 
   bool widget_checked = false;
@@ -313,8 +248,24 @@ int run_self_test_impl() {
     gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(area), kH);
     gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(area), on_draw, &probe, nullptr);
     g_object_ref_sink(area);
+    probe.active = true;
+    probe.drawing_area = area;
+    const auto active_draw = render_probe_on_draw(GTK_DRAWING_AREA(area), probe, kW, kH);
+    if (!sc::has_non_uniform_pixels(active_draw)) {
+      std::cerr << "FAIL: gtk_init_check on_draw produced blank output while active\n";
+      probe.teardown();
+      g_object_unref(area);
+      return 1;
+    }
     probe.teardown();
+    const auto after_teardown = render_probe_on_draw(GTK_DRAWING_AREA(area), probe, kW, kH);
     g_object_unref(area);
+    if (after_teardown.empty() || !std::all_of(after_teardown.begin(), after_teardown.end(), [](uint8_t b) {
+          return b == 0u;
+        })) {
+      std::cerr << "FAIL: gtk_init_check on_draw was not a no-op after teardown\n";
+      return 1;
+    }
     widget_checked = true;
   }
 
@@ -363,6 +314,13 @@ void on_update_clicked(GtkButton*, gpointer user_data) {
   if (st == nullptr || !st->active) return;
   ++st->params.revision;
   st->apply_spec_change();
+}
+
+void on_drawing_area_destroy(GtkWidget* area, gpointer user_data) {
+  auto* st = static_cast<GuiState*>(user_data);
+  if (st != nullptr && st->drawing_area == area) {
+    st->drawing_area = nullptr;
+  }
 }
 
 void on_window_destroy(GtkWidget*, gpointer user_data) {
@@ -436,12 +394,18 @@ void on_activate(GtkApplication* app, gpointer user_data) {
   gtk_box_append(GTK_BOX(ctrl_row), update_btn);
   gtk_box_append(GTK_BOX(root), ctrl_row);
 
+  GtkWidget* title = gtk_label_new(sc::kind_title(st->params.kind));
+  gtk_label_set_xalign(GTK_LABEL(title), 0.0f);
+  st->title_label = title;
+  gtk_box_append(GTK_BOX(root), title);
+
   GtkWidget* area = gtk_drawing_area_new();
   gtk_drawing_area_set_content_width(GTK_DRAWING_AREA(area), static_cast<int>(sc::kChartWidth));
   gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(area), static_cast<int>(sc::kChartHeight));
   gtk_widget_set_hexpand(area, TRUE);
   gtk_widget_set_vexpand(area, TRUE);
   gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(area), on_draw, st, nullptr);
+  g_signal_connect(area, "destroy", G_CALLBACK(on_drawing_area_destroy), st);
   st->drawing_area = area;
   gtk_box_append(GTK_BOX(root), area);
 

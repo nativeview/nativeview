@@ -7,9 +7,13 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iostream>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace nv::gauge::showcase {
 
@@ -203,6 +207,234 @@ struct GaugeParams {
   const size_t idx = (static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)) * 4u;
   if (idx + 3u >= rgba.size()) return {0u, 0u, 0u};
   return {rgba[idx], rgba[idx + 1u], rgba[idx + 2u]};
+}
+
+template <class RasterizeFn>
+[[nodiscard]] inline bool check_fill_track_ocean(const char* prefix, const GaugeParams& base, bool capacity_style,
+                                                 RasterizeFn&& rasterize) {
+  constexpr int kLinW = static_cast<int>(kLinearWidth);
+  constexpr int kLinH = static_cast<int>(kLinearHeight);
+  constexpr int kCircS = static_cast<int>(kCircularSize);
+  constexpr int kLinY = kLinH / 2;
+  constexpr int kCircMid = kCircS / 2;
+  constexpr int kCircRightX = kCircS - 6;
+  constexpr int kCircLeftX = 6;
+
+  auto render_step = [&](GaugeStep step) {
+    GaugeParams p = base;
+    p.step = step;
+    p.capacity_style = capacity_style;
+    return std::pair{
+        rasterize(build_entry(p, false), kLinW, kLinH),
+        rasterize(build_entry(p, true), kCircS, kCircS),
+    };
+  };
+
+  const auto [lin0, circ0] = render_step(GaugeStep::P0);
+  const auto [lin50, circ50] = render_step(GaugeStep::P50);
+  const auto [lin100, circ100] = render_step(GaugeStep::P100);
+
+  if (lin0.empty() || !has_non_uniform_pixels(lin0) || circ0.empty() || !has_non_uniform_pixels(circ0) ||
+      count_differing_pixels(lin0, lin50) == 0u || count_differing_pixels(lin50, lin100) == 0u ||
+      count_differing_pixels(circ0, circ50) == 0u || count_differing_pixels(circ50, circ100) == 0u) {
+    std::cerr << "FAIL: " << prefix << " 0%/50%/100% frames were blank or did not differ\n";
+    return false;
+  }
+
+  const auto l0_l = sample_rgb(lin0, kLinW, kLinH, 40, kLinY);
+  const auto l0_r = sample_rgb(lin0, kLinW, kLinH, 240, kLinY);
+  const auto c0_r = sample_rgb(circ0, kCircS, kCircS, kCircRightX, kCircMid);
+  const auto c0_l = sample_rgb(circ0, kCircS, kCircS, kCircLeftX, kCircMid);
+  if (!(l0_l[2] < 120u && l0_r[2] < 120u && c0_r[2] < 120u && c0_l[2] < 120u)) {
+    std::cerr << "FAIL: " << prefix << " 0% should show dim track on both halves\n";
+    return false;
+  }
+
+  const auto l50_l = sample_rgb(lin50, kLinW, kLinH, 40, kLinY);
+  const auto l50_r = sample_rgb(lin50, kLinW, kLinH, 240, kLinY);
+  const auto c50_r = sample_rgb(circ50, kCircS, kCircS, kCircRightX, kCircMid);
+  const auto c50_l = sample_rgb(circ50, kCircS, kCircS, kCircLeftX, kCircMid);
+  if (!(l50_l[2] > 200u && l50_l[1] > 160u && l50_r[2] < 120u && c50_r[2] > 200u && c50_r[1] > 160u &&
+        c50_l[2] < 120u)) {
+    std::cerr << "FAIL: " << prefix << " 50% fill/track split mismatch\n";
+    return false;
+  }
+
+  const auto l100_l = sample_rgb(lin100, kLinW, kLinH, 40, kLinY);
+  const auto l100_r = sample_rgb(lin100, kLinW, kLinH, 240, kLinY);
+  const auto c100_r = sample_rgb(circ100, kCircS, kCircS, kCircRightX, kCircMid);
+  const auto c100_l = sample_rgb(circ100, kCircS, kCircS, kCircLeftX, kCircMid);
+  if (!(l100_l[2] > 200u && l100_r[2] > 200u && c100_r[2] > 200u && c100_l[2] > 200u)) {
+    std::cerr << "FAIL: " << prefix << " 100% should fill both halves\n";
+    return false;
+  }
+  return true;
+}
+
+template <class RasterizeFn>
+[[nodiscard]] inline bool run_shared_pixel_self_test(RasterizeFn&& rasterize) {
+  constexpr int kLinW = static_cast<int>(kLinearWidth);
+  constexpr int kLinH = static_cast<int>(kLinearHeight);
+  constexpr int kCircS = static_cast<int>(kCircularSize);
+  constexpr int kLinY = kLinH / 2;
+  constexpr int kCircMid = kCircS / 2;
+  constexpr int kCircRightX = kCircS - 6;
+  constexpr int kCircLeftX = 6;
+
+  // 1. Verify normalization across all 5 steps for 0..100 and -20..120 ranges + NaN/Inf/inverted-bounds guards.
+  for (const GaugeStep step : kAllSteps) {
+    for (const GaugeRange range : {GaugeRange::Percent, GaugeRange::Thermal}) {
+      const auto [lo, hi] = range_bounds(range);
+      const float got = normalize_fraction(value_for(range, step), lo, hi);
+      if (std::fabs(got - step_fraction(step)) > 1e-5f) {
+        std::cerr << "FAIL: normalize_fraction mismatch for " << range_label(range) << " " << step_label(step) << "\n";
+        return false;
+      }
+    }
+  }
+  const float nan_f = std::numeric_limits<float>::quiet_NaN();
+  const float inf_f = std::numeric_limits<float>::infinity();
+  if (normalize_fraction(nan_f, 0.0f, 100.0f) != 0.0f || normalize_fraction(inf_f, 0.0f, 100.0f) != 0.0f ||
+      normalize_fraction(50.0f, 100.0f, 0.0f) != 0.0f || normalize_fraction(50.0f, 50.0f, 50.0f) != 0.0f) {
+    std::cerr << "FAIL: normalize_fraction failed finite/order guard\n";
+    return false;
+  }
+
+  // 2. Verify 0%/50%/100% fill/track pixel differences for Standard AND Capacity styles.
+  GaugeParams ocean_base{};
+  ocean_base.tint = GaugeTint::Ocean;
+  if (!check_fill_track_ocean("Standard", ocean_base, false, rasterize)) return false;
+  if (!check_fill_track_ocean("Capacity", ocean_base, true, rasterize)) return false;
+
+  // 3. Verify explicit tints (Emerald, Amber) vs Inherited (tint = nullopt -> warm gold text_color).
+  {
+    GaugeParams p_em{};
+    p_em.step = GaugeStep::P100;
+    p_em.tint = GaugeTint::Emerald;
+    const auto lin_em = rasterize(build_entry(p_em, false), kLinW, kLinH);
+    const auto circ_em = rasterize(build_entry(p_em, true), kCircS, kCircS);
+    const auto em_l = sample_rgb(lin_em, kLinW, kLinH, 40, kLinY);
+    const auto em_c = sample_rgb(circ_em, kCircS, kCircS, kCircRightX, kCircMid);
+    if (!(em_l[1] > 160u && em_l[0] < 50u && em_l[1] > em_l[2] + 30u && em_c[1] > 160u && em_c[0] < 50u)) {
+      std::cerr << "FAIL: Emerald tint did not render green-dominant fill\n";
+      return false;
+    }
+
+    GaugeParams p_am = p_em;
+    p_am.tint = GaugeTint::Amber;
+    const auto lin_am = rasterize(build_entry(p_am, false), kLinW, kLinH);
+    const auto circ_am = rasterize(build_entry(p_am, true), kCircS, kCircS);
+    const auto am_l = sample_rgb(lin_am, kLinW, kLinH, 40, kLinY);
+    const auto am_c = sample_rgb(circ_am, kCircS, kCircS, kCircRightX, kCircMid);
+    if (!(am_l[0] > 210u && am_l[1] > 90u && am_l[1] < 150u && am_l[2] < 50u && am_c[0] > 210u && am_c[2] < 50u)) {
+      std::cerr << "FAIL: Amber tint did not render orange-dominant fill\n";
+      return false;
+    }
+
+    GaugeParams p_inh = p_em;
+    p_inh.tint = GaugeTint::Inherited;
+    const GaugeEntry lin_inh_entry = build_entry(p_inh, false);
+    const GaugeEntry circ_inh_entry = build_entry(p_inh, true);
+    if (lin_inh_entry.tint.has_value() || circ_inh_entry.tint.has_value()) {
+      std::cerr << "FAIL: Inherited mode must leave GaugeEntry::tint unset\n";
+      return false;
+    }
+    const auto lin_inh = rasterize(lin_inh_entry, kLinW, kLinH);
+    const auto circ_inh = rasterize(circ_inh_entry, kCircS, kCircS);
+    const auto inh_l = sample_rgb(lin_inh, kLinW, kLinH, 40, kLinY);
+    const auto inh_c = sample_rgb(circ_inh, kCircS, kCircS, kCircRightX, kCircMid);
+    if (!(inh_l[0] > 220u && inh_l[1] > 180u && inh_l[2] < 60u && inh_c[0] > 220u && inh_c[1] > 180u &&
+          inh_c[2] < 60u)) {
+      std::cerr << "FAIL: Inherited mode did not render inherited warm gold color\n";
+      return false;
+    }
+  }
+
+  // 4. Verify custom thermal -20..120 bounds across P0 (-20°C), P50 (50°C vs 50% text delta), and P100 (120°C).
+  {
+    GaugeParams p_pct50{};
+    p_pct50.step = GaugeStep::P50;
+    p_pct50.range = GaugeRange::Percent;
+    p_pct50.tint = GaugeTint::Inherited;
+    GaugeParams p_th50 = p_pct50;
+    p_th50.range = GaugeRange::Thermal;
+
+    const auto circ_pct50 = rasterize(build_entry(p_pct50, true), kCircS, kCircS);
+    const auto circ_th50 = rasterize(build_entry(p_th50, true), kCircS, kCircS);
+    if (count_differing_pixels(circ_pct50, circ_th50) == 0u) {
+      std::cerr << "FAIL: switching 50% -> 50C at identical tint did not update centered circular value_text\n";
+      return false;
+    }
+
+    GaugeParams p_th0 = p_th50;
+    p_th0.step = GaugeStep::P0;
+    const auto lin_th0 = rasterize(build_entry(p_th0, false), kLinW, kLinH);
+    const auto circ_th0 = rasterize(build_entry(p_th0, true), kCircS, kCircS);
+    if (lin_th0.empty() || !has_non_uniform_pixels(lin_th0) || circ_th0.empty() || !has_non_uniform_pixels(circ_th0)) {
+      std::cerr << "FAIL: thermal -20C (0%) produced empty or uniform output\n";
+      return false;
+    }
+    if (!(sample_rgb(lin_th0, kLinW, kLinH, 40, kLinY)[0] < 120u &&
+          sample_rgb(circ_th0, kCircS, kCircS, kCircRightX, kCircMid)[0] < 120u)) {
+      std::cerr << "FAIL: thermal -20C (0%) must remain dim track\n";
+      return false;
+    }
+
+    GaugeParams p_th100 = p_th50;
+    p_th100.step = GaugeStep::P100;
+    const auto lin_th100 = rasterize(build_entry(p_th100, false), kLinW, kLinH);
+    const auto circ_th100 = rasterize(build_entry(p_th100, true), kCircS, kCircS);
+    const auto th100_l = sample_rgb(lin_th100, kLinW, kLinH, 240, kLinY);
+    const auto th100_c = sample_rgb(circ_th100, kCircS, kCircS, kCircLeftX, kCircMid);
+    if (!(th100_l[0] > 220u && th100_l[1] > 180u && th100_l[2] < 60u && th100_c[0] > 220u && th100_c[1] > 180u &&
+          th100_c[2] < 60u)) {
+      std::cerr << "FAIL: thermal 120C (100%) must fill both gauges with inherited gold\n";
+      return false;
+    }
+  }
+
+  // 5. Verify NaN value and inverted min_value > max_value entries safely paint a 0% track (no crash/UB).
+  {
+    GaugeParams p0{};
+    p0.step = GaugeStep::P0;
+    p0.tint = GaugeTint::Ocean;
+    const GaugeEntry lin_ref_entry = build_entry(p0, false);
+    const GaugeEntry circ_ref_entry = build_entry(p0, true);
+    const auto lin_ref = rasterize(lin_ref_entry, kLinW, kLinH);
+    const auto circ_ref = rasterize(circ_ref_entry, kCircS, kCircS);
+
+    auto check_zero_track = [&](const char* label, GaugeEntry lin_e, GaugeEntry circ_e) -> bool {
+      const auto lin_px = rasterize(lin_e, kLinW, kLinH);
+      const auto circ_px = rasterize(circ_e, kCircS, kCircS);
+      if (lin_px.empty() || !has_non_uniform_pixels(lin_px) || circ_px.empty() || !has_non_uniform_pixels(circ_px)) {
+        std::cerr << "FAIL: " << label << " produced empty or uniform output\n";
+        return false;
+      }
+      if (count_differing_pixels(lin_px, lin_ref) != 0u || count_differing_pixels(circ_px, circ_ref) != 0u) {
+        std::cerr << "FAIL: " << label << " did not render identical 0% track\n";
+        return false;
+      }
+      return true;
+    };
+
+    GaugeEntry lin_nan = lin_ref_entry;
+    GaugeEntry circ_nan = circ_ref_entry;
+    lin_nan.value = nan_f;
+    circ_nan.value = nan_f;
+    if (!check_zero_track("NaN value", lin_nan, circ_nan)) return false;
+
+    GaugeEntry lin_inv = lin_ref_entry;
+    GaugeEntry circ_inv = circ_ref_entry;
+    lin_inv.value = 50.0f;
+    lin_inv.min_value = 100.0f;
+    lin_inv.max_value = 0.0f;
+    circ_inv.value = 50.0f;
+    circ_inv.min_value = 100.0f;
+    circ_inv.max_value = 0.0f;
+    if (!check_zero_track("inverted bounds", lin_inv, circ_inv)) return false;
+  }
+
+  return true;
 }
 
 }  // namespace nv::gauge::showcase

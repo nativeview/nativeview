@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 namespace nv::charts_qt {
@@ -115,7 +116,10 @@ struct QPainterSaveGuard {
 bool paint_chart_impl(QPainter& p, const QRectF& bounds, const charts::ChartSpecModelView& spec,
                       const charts::ChartPalette& palette, charts::ChartLayoutCache* cache, uint64_t spec_generation,
                       QFontCache* font_cache, std::optional<charts::ChartSelection> selected) {
-  if (!std::isfinite(bounds.x()) || !std::isfinite(bounds.y()) || bounds.width() <= 0.0 || bounds.height() <= 0.0) {
+  constexpr double kMaxFloat = static_cast<double>(std::numeric_limits<float>::max());
+  if (!std::isfinite(bounds.x()) || !std::isfinite(bounds.y()) || !std::isfinite(bounds.width()) ||
+      !std::isfinite(bounds.height()) || bounds.width() <= 0.0 || bounds.height() <= 0.0 ||
+      bounds.width() > kMaxFloat || bounds.height() > kMaxFloat) {
     return false;
   }
   QPainterSaveGuard save(p);

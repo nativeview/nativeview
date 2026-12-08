@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iostream>
 #include <span>
 #include <string>
 #include <string_view>
@@ -250,7 +251,7 @@ inline void add_y_labels(ChartSpecEncoder& enc, std::span<const std::string_view
       return {enc.finish(), points};
     }
     case ChartKind::Heatmap: {
-      ChartSpecEncoder enc(ChartKind::Heatmap, kChartFlagShowAxes);
+      ChartSpecEncoder enc(ChartKind::Heatmap, 0u);
       constexpr std::array<std::string_view, 4u> kRows = {"Line", "Bar", "Tree", "Heat"};
       constexpr std::array<std::string_view, 5u> kCols = {"Skia", "Web", "Apple", "Qt", "GTK"};
       constexpr std::array<std::array<float, 5u>, 4u> kBase = {{
@@ -325,6 +326,124 @@ inline void add_y_labels(ChartSpecEncoder& enc, std::span<const std::string_view
   const size_t idx = (static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)) * 4u;
   if (idx + 3u >= rgba.size()) return {0u, 0u, 0u};
   return {rgba[idx], rgba[idx + 1u], rgba[idx + 2u]};
+}
+
+[[nodiscard]] inline bool verify_distinct(const char* label, const std::vector<uint8_t>& a,
+                                          const std::vector<uint8_t>& b, size_t min_diff_pixels = 200u) {
+  if (a.empty() || b.empty()) {
+    std::cerr << "FAIL: empty buffer for " << label << "\n";
+    return false;
+  }
+  const size_t diff = count_differing_pixels(a, b);
+  if (diff < min_diff_pixels) {
+    std::cerr << "FAIL: insufficient pixel diff for " << label << " (diff=" << diff
+              << ", required>=" << min_diff_pixels << ")\n";
+    return false;
+  }
+  return true;
+}
+
+template <class RasterizeFn>
+[[nodiscard]] inline bool run_shared_pixel_self_test(RasterizeFn&& rasterize) {
+  constexpr int kW = static_cast<int>(kChartWidth);
+  constexpr int kH = static_cast<int>(kChartHeight);
+
+  // 1. Validate and rasterize all 7 ChartKinds and assert pairwise distinct non-blank pixels.
+  std::array<std::vector<uint8_t>, 7u> kind_buffers{};
+  for (size_t i = 0u; i < kAllChartKinds.size(); ++i) {
+    ChartParams p{};
+    p.kind = kAllChartKinds[i];
+    const EncodedChartSpec spec = build_showcase_spec(p);
+    if (!validate_spec(spec.bytes).has_value() || !decode_spec_view(spec.bytes).has_value()) {
+      std::cerr << "FAIL: invalid ChartSpec for kind " << kind_label(p.kind) << "\n";
+      return false;
+    }
+    kind_buffers[i] = rasterize(p, kW, kH);
+    if (!has_non_uniform_pixels(kind_buffers[i])) {
+      std::cerr << "FAIL: uniform/blank output for kind " << kind_label(p.kind) << "\n";
+      return false;
+    }
+  }
+  for (size_t i = 0u; i < kind_buffers.size(); ++i) {
+    for (size_t j = i + 1u; j < kind_buffers.size(); ++j) {
+      const std::string label =
+          std::string(kind_label(kAllChartKinds[i])) + " vs " + kind_label(kAllChartKinds[j]);
+      if (!verify_distinct(label.c_str(), kind_buffers[i], kind_buffers[j])) return false;
+    }
+  }
+
+  // 2. Verify Linear vs Log10 visibly transforms all 4 Cartesian kinds and round-trips cleanly.
+  constexpr std::array<ChartKind, 4u> kCartesianKinds = {
+      ChartKind::Line,
+      ChartKind::Area,
+      ChartKind::Bar,
+      ChartKind::StackedBar,
+  };
+  for (const ChartKind kind : kCartesianKinds) {
+    ChartParams lin{};
+    lin.kind = kind;
+    lin.y_scale = AxisScale::Linear;
+    ChartParams log = lin;
+    log.y_scale = AxisScale::Log10;
+    const auto px_lin = rasterize(lin, kW, kH);
+    const auto px_log = rasterize(log, kW, kH);
+    const std::string label = std::string(kind_label(kind)) + " Linear vs Log10";
+    if (!verify_distinct(label.c_str(), px_lin, px_log)) return false;
+    const auto px_restored = rasterize(lin, kW, kH);
+    if (px_restored != px_lin) {
+      std::cerr << "FAIL: Linear round-trip mismatch for " << kind_label(kind) << "\n";
+      return false;
+    }
+  }
+
+  // 3. Verify Dark, Light, and Ocean palettes produce distinct outputs and expected background RGB channels.
+  ChartParams p_dark{};
+  ChartParams p_light{};
+  p_light.palette = PalettePreset::Light;
+  ChartParams p_ocean{};
+  p_ocean.palette = PalettePreset::Ocean;
+  const auto px_dark = rasterize(p_dark, kW, kH);
+  const auto px_light = rasterize(p_light, kW, kH);
+  const auto px_ocean = rasterize(p_ocean, kW, kH);
+  if (!verify_distinct("Dark vs Light", px_dark, px_light) ||
+      !verify_distinct("Dark vs Ocean", px_dark, px_ocean) ||
+      !verify_distinct("Light vs Ocean", px_light, px_ocean)) {
+    return false;
+  }
+  const auto dark_bg = sample_rgb(px_dark, kW, kH, kW - 8, 8);
+  const auto light_bg = sample_rgb(px_light, kW, kH, kW - 8, 8);
+  const auto ocean_bg = sample_rgb(px_ocean, kW, kH, kW - 8, 8);
+  if (!(dark_bg[0] < 30u && dark_bg[1] < 30u && dark_bg[2] < 35u)) {
+    std::cerr << "FAIL: Dark palette background out of range\n";
+    return false;
+  }
+  if (!(light_bg[0] > 235u && light_bg[1] > 235u && light_bg[2] > 235u)) {
+    std::cerr << "FAIL: Light palette background out of range\n";
+    return false;
+  }
+  if (!(ocean_bg[2] > ocean_bg[0] + 15u)) {
+    std::cerr << "FAIL: Ocean palette background not blue-tinted\n";
+    return false;
+  }
+
+  // 4. Verify deterministic live data update (rev 0 -> 1) visibly changes Line, Treemap, and Heatmap.
+  constexpr std::array<ChartKind, 3u> kUpdateKinds = {
+      ChartKind::Line,
+      ChartKind::Treemap,
+      ChartKind::Heatmap,
+  };
+  for (const ChartKind kind : kUpdateKinds) {
+    ChartParams rev0{};
+    rev0.kind = kind;
+    ChartParams rev1 = rev0;
+    rev1.revision = 1u;
+    const std::string label = std::string(kind_label(kind)) + " rev0 vs rev1";
+    if (!verify_distinct(label.c_str(), rasterize(rev0, kW, kH), rasterize(rev1, kW, kH))) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 }  // namespace nv::charts::showcase

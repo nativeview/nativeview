@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 namespace nv::gauge_qt {
@@ -67,7 +68,12 @@ class QtGaugePaintComponent final : public nv::qt::QtPaintComponent {
 };
 
 bool paint_gauge_impl(QPainter& p, const QRectF& bounds, const gauge::GaugeEntry& entry, QFontCache* fonts) {
-  if (!std::isfinite(bounds.x()) || !std::isfinite(bounds.y())) return false;
+  constexpr double kMaxFloat = static_cast<double>(std::numeric_limits<float>::max());
+  if (!std::isfinite(bounds.x()) || !std::isfinite(bounds.y()) || !std::isfinite(bounds.width()) ||
+      !std::isfinite(bounds.height()) || bounds.width() <= 0.0 || bounds.height() <= 0.0 ||
+      bounds.width() > kMaxFloat || bounds.height() > kMaxFloat) {
+    return false;
+  }
   const float w = static_cast<float>(bounds.width());
   const float h = static_cast<float>(bounds.height());
   const std::optional<gauge::GaugeVisual> vis = gauge::compute_visual(entry, w, h);

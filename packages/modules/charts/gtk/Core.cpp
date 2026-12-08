@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <utility>
 #include <vector>
@@ -169,7 +170,11 @@ struct CairoChartBackend {
 bool render_chart_impl(cairo_t* cr, double width, double height, const charts::ChartSpecModelView& spec,
                        const charts::ChartPalette& palette, charts::ChartLayoutCache* cache, uint64_t spec_generation,
                        PangoFontCache& font_cache, std::optional<charts::ChartSelection> selected) noexcept {
-  if (cr == nullptr || !std::isfinite(width) || !std::isfinite(height) || width <= 0.0 || height <= 0.0) return false;
+  constexpr double kMaxFloat = static_cast<double>(std::numeric_limits<float>::max());
+  if (cr == nullptr || !std::isfinite(width) || !std::isfinite(height) || width <= 0.0 || height <= 0.0 ||
+      width > kMaxFloat || height > kMaxFloat) {
+    return false;
+  }
   try {
     CairoSaveGuard save(cr);
     cairo_set_antialias(cr, CAIRO_ANTIALIAS_DEFAULT);

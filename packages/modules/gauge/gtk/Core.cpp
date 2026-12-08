@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <vector>
 
@@ -106,7 +107,11 @@ class GtkGaugePaintComponent final : public nv::gtk::GtkPaintComponent {
 
 bool render_gauge_impl(cairo_t* cr, double width, double height, const gauge::GaugeEntry& entry,
                        FontCache* cache) noexcept {
-  if (cr == nullptr || !std::isfinite(width) || !std::isfinite(height)) return false;
+  constexpr double kMaxFloat = static_cast<double>(std::numeric_limits<float>::max());
+  if (cr == nullptr || !std::isfinite(width) || !std::isfinite(height) || width <= 0.0 || height <= 0.0 ||
+      width > kMaxFloat || height > kMaxFloat) {
+    return false;
+  }
   const std::optional<gauge::GaugeVisual> vis =
       gauge::compute_visual(entry, static_cast<float>(width), static_cast<float>(height));
   if (!vis) return false;
