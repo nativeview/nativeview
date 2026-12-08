@@ -1092,6 +1092,7 @@
         },
         "example_platforms": [
           "android",
+          "macos",
           "web"
         ],
         "disposition": "keep-and-harden",

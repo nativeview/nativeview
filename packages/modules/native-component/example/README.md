@@ -43,4 +43,9 @@ CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node $(pwd)/scripts/wasm-browser-tes
 ./scripts/test-android.sh --max-workers=2 --no-daemon \
   :nativeview-native-component-example-android:testDebugUnitTest \
   :nativeview-native-component-example-android:assembleDebug
+
+# Run the standalone macOS AppKit, Qt 6 Widgets, and GTK 4 CMake showcases
+(cd packages/modules/native-component/example/macos && cmake -S . -B build && cmake --build build -j4 && ctest --test-dir build --output-on-failure)
+(cd packages/modules/native-component/example/qt && cmake -S . -B build && cmake --build build -j4 && ctest --test-dir build --output-on-failure)
+(cd packages/modules/native-component/example/gtk && cmake -S . -B build && cmake --build build -j4 && ctest --test-dir build --output-on-failure)
 ```
