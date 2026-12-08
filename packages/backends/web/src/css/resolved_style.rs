@@ -30,7 +30,7 @@ pub struct ResolvedNodeStyle {
     /// Compiled interactive pseudo-state rules (`:hover`, `:focus`, etc.) attached to this node.
     pub state_rules: Vec<CompiledStateRule>,
     /// Top-level CSS at-rules (`(dedup_key, full_rule_css)` such as `@keyframes` / `@property`).
-    pub keyframes_rules: Vec<(String, String)>,
+    pub keyframes_rules: Vec<(Cow<'static, str>, Cow<'static, str>)>,
     naming: CssClassNaming,
 }
 
@@ -45,14 +45,18 @@ impl ResolvedNodeStyle {
     pub fn class_naming(&self) -> CssClassNaming { self.naming }
 
     /// Registers a deduplicated top-level CSS at-rule (e.g. `@property`, `@keyframes`).
-    pub fn push_at_rule(&mut self, key: String, css: String) {
-        self.keyframes_rules.push((key, css));
+    pub fn push_at_rule(
+        &mut self,
+        key: impl Into<Cow<'static, str>>,
+        css: impl Into<Cow<'static, str>>,
+    ) {
+        self.keyframes_rules.push((key.into(), css.into()));
     }
 
     /// Registers a content-addressed `@keyframes <name>{<body>}` rule emitted by a plugin.
     pub fn push_keyframes(&mut self, name: String, body: String) {
         let css = format!("@keyframes {name}{{{body}}}");
-        self.keyframes_rules.push((name, css));
+        self.keyframes_rules.push((Cow::Owned(name), Cow::Owned(css)));
     }
 
     /// Applies `class` gated by `@supports <condition>{.<class>{<decls>}}` inside `@layer nv-s`.

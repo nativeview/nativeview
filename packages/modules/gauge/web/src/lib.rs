@@ -20,27 +20,47 @@ const RING_CIRCUMFERENCE: f32 = 2.0 * core::f32::consts::PI * RING_RADIUS;
 
 /// Static `@layer nv-base` class for linear `<meter>` gauges (strictly below `@layer nv-s`).
 const LINEAR_BASE_CLASS: &str = "nv-gauge-lin";
-const LINEAR_BASE_CSS: &str = "display:block;border:0;background:color-mix(in srgb,var(--nv-gauge-tint,currentColor) 20%,transparent);border-radius:9999px;overflow:hidden;";
-const LINEAR_PSEUDO_RULES: [(&str, &str); 5] = [
+const LINEAR_BASE_CSS: &str = "display:block;height:8px;margin:0;vertical-align:middle;border:0;background:color-mix(in srgb,var(--nv-gauge-tint,currentColor) 20%,transparent);border-radius:9999px;overflow:hidden;";
+const LINEAR_PSEUDO_RULES: [(&str, &str); 10] = [
     (
         "nv-gauge-wk-bar",
-        "meter.nv-gauge-lin::-webkit-meter-bar{background:transparent;border:0;border-radius:9999px;}",
+        "meter.nv-gauge-lin::-webkit-meter-bar{height:100%;background:transparent;border:0;border-radius:inherit;}",
     ),
     (
         "nv-gauge-wk-opt",
-        "meter.nv-gauge-lin::-webkit-meter-optimum-value{background:var(--nv-gauge-tint,currentColor);border-radius:9999px;}",
+        "meter.nv-gauge-lin::-webkit-meter-optimum-value{height:100%;background:var(--nv-gauge-tint,currentColor);border-radius:inherit;}",
     ),
     (
         "nv-gauge-wk-sub",
-        "meter.nv-gauge-lin::-webkit-meter-suboptimum-value{background:var(--nv-gauge-tint,currentColor);border-radius:9999px;}",
+        "meter.nv-gauge-lin::-webkit-meter-suboptimum-value{height:100%;background:var(--nv-gauge-tint,currentColor);border-radius:inherit;}",
     ),
     (
         "nv-gauge-wk-low",
-        "meter.nv-gauge-lin::-webkit-meter-even-less-good-value{background:var(--nv-gauge-tint,currentColor);border-radius:9999px;}",
+        "meter.nv-gauge-lin::-webkit-meter-even-less-good-value{height:100%;background:var(--nv-gauge-tint,currentColor);border-radius:inherit;}",
     ),
     (
         "nv-gauge-moz-bar",
-        "meter.nv-gauge-lin::-moz-meter-bar{background:var(--nv-gauge-tint,currentColor);border-radius:9999px;}",
+        "meter.nv-gauge-lin::-moz-meter-bar{height:100%;background:var(--nv-gauge-tint,currentColor);border-radius:inherit;}",
+    ),
+    (
+        "nv-gauge-fc-track",
+        "@media (forced-colors:active){meter.nv-gauge-lin{border:1px solid CanvasText;forced-color-adjust:none;}}",
+    ),
+    (
+        "nv-gauge-fc-wk-opt",
+        "@media (forced-colors:active){meter.nv-gauge-lin::-webkit-meter-optimum-value{background:Highlight;}}",
+    ),
+    (
+        "nv-gauge-fc-wk-sub",
+        "@media (forced-colors:active){meter.nv-gauge-lin::-webkit-meter-suboptimum-value{background:Highlight;}}",
+    ),
+    (
+        "nv-gauge-fc-wk-low",
+        "@media (forced-colors:active){meter.nv-gauge-lin::-webkit-meter-even-less-good-value{background:Highlight;}}",
+    ),
+    (
+        "nv-gauge-fc-moz-bar",
+        "@media (forced-colors:active){meter.nv-gauge-lin::-moz-meter-bar{background:Highlight;}}",
     ),
 ];
 
@@ -231,7 +251,7 @@ impl WebTableSystem for GaugeWebSystem {
         if row.style().is_linear() {
             out.push_base_class_rule(LINEAR_BASE_CLASS, LINEAR_BASE_CSS);
             for (key, css) in LINEAR_PSEUDO_RULES {
-                out.push_at_rule(key.to_owned(), css.to_owned());
+                out.push_at_rule(key, css);
             }
         }
         let mut decls = String::new();
@@ -480,7 +500,12 @@ mod tests {
         assert!(!ssr.html.contains("stroke=\"rgba("), "must not bake literal rgba into SVG: {}", ssr.html);
         assert!(ssr.style_css.contains("--nv-gauge-tint:#38bdf8;"), "{}", ssr.style_css);
         assert!(
-            ssr.style_css.contains("meter.nv-gauge-lin::-webkit-meter-optimum-value{background:var(--nv-gauge-tint,currentColor);"),
+            ssr.style_css.contains("meter.nv-gauge-lin::-webkit-meter-optimum-value{height:100%;background:var(--nv-gauge-tint,currentColor);border-radius:inherit;}"),
+            "{}",
+            ssr.style_css
+        );
+        assert!(
+            ssr.style_css.contains("@media (forced-colors:active){meter.nv-gauge-lin{border:1px solid CanvasText;forced-color-adjust:none;}}"),
             "{}",
             ssr.style_css
         );
@@ -500,6 +525,42 @@ mod tests {
         assert!(
             overrides.iter().any(|r| r.selector.contains(LINEAR_BASE_CLASS) && r.declarations == "--nv-gauge-tint:#0284c7;"),
             "{overrides:?}"
+        );
+    }
+
+    #[test]
+    fn linear_gauge_polarity_override_preserves_track_background_color() {
+        use nativeview_backend_web::ssr_variants::ssr_style_overrides;
+        use nativeview_backend_web::WebTableRegistry;
+        use nativeview_tables::tables::Visual;
+
+        let make = |bg: Option<Rgba>| {
+            let mut s = NodeStore::new();
+            let mut tx = s.tx();
+            let lin = tx.create();
+            tx.set_children(NodeId::ROOT, &[lin]);
+            if let Some(c) = bg {
+                tx.edit::<Visual>(lin).background(c);
+            }
+            tx.edit::<Gauge>(lin)
+                .value(0.5)
+                .style(GaugeStyle::Linear)
+                .tint(Some(Rgba::rgb(16, 185, 129)));
+            tx.commit_into(&mut ChangeSet::default());
+            s
+        };
+        let base = make(Some(Rgba::rgb(15, 23, 42)));
+        let variant = make(None);
+        let mut reg = WebTableRegistry::new();
+        reg.register(GaugeWebSystem);
+        let overrides = ssr_style_overrides(&base, &variant, &reg).expect("same tree");
+        assert!(
+            overrides.iter().any(|r| r.declarations.contains("background:color-mix(")),
+            "clearing Visual::background in variant must restore base track background, not unset: {overrides:?}"
+        );
+        assert!(
+            overrides.iter().all(|r| !r.declarations.contains("background:unset;") && !r.declarations.contains("background-color:unset;")),
+            "must never emit unlayered background:unset that wipes the linear track: {overrides:?}"
         );
     }
 }

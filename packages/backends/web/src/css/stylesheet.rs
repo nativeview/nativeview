@@ -241,10 +241,11 @@ impl StyleSheetCache {
         resolved
     }
 
-    fn register_keyframes(&mut self, key: &str, rule_css: String) {
+    fn register_keyframes(&mut self, key: &str, rule_css: Cow<'static, str>) {
         if self.structural_known.contains(key) { return; }
         let key: Rc<str> = Rc::from(key);
         self.structural_known.insert(Rc::clone(&key));
+        let rule_css = rule_css.into_owned();
         #[cfg(target_arch = "wasm32")]
         self.pending_structural.push(rule_css.clone());
         self.keyframes.push((key, rule_css));
