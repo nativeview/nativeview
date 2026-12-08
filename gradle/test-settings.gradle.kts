@@ -102,6 +102,7 @@ val testProjects = linkedMapOf(
     "nativeview-storage-example-android" to "packages/modules/storage/example/android",
     "nativeview-svg-android" to "packages/modules/svg/android",
     "nativeview-svg-compose" to "packages/modules/svg/compose",
+    "nativeview-svg-example-android" to "packages/modules/svg/example/android",
     "nativeview-system-env-android" to "packages/modules/system-env/android",
     "nativeview-system-env-showcase-android" to "packages/modules/system-env/example/android",
     "nativeview-text-input-android" to "packages/modules/text-input/android",

@@ -71,3 +71,12 @@ Standalone Flutter package (`packages/modules/svg/example/flutter/`) painting li
 # Generate a platform runner (macOS shown; substitute ios/android/linux/windows/web as needed) and launch
 (cd packages/modules/svg/example/flutter && flutter create --platforms=macos . && flutter run -d macos)
 ```
+
+## Android Showcase (`android/`)
+
+Standalone Android Views application (`packages/modules/svg/example/android/`) mounting `NvSvgAndroidComponent` inside `NvSceneRenderer` (`NvAndroidPaintView`) with canonical `nv.res.svg_picture` payloads for all 4 scenes (`Icons & Tint`, `Bezier & FillRules`, `Transforms & Clip`, `RTL Mirroring`), 4 `currentColor` tint presets (`Ocean`, `Sunset`, `Forest`, `Inherited` via ancestor `Typography.color`), `Direction: LTR / RTL` and `Mirror Directional` toggles, `ViewBox Zoom`, and `Container Fit` modes.
+
+```bash
+# Run Robolectric @GraphicsMode(NATIVE) activity & pixel verification tests
+./scripts/test-android.sh :nativeview-svg-example-android:testDebugUnitTest --no-daemon
+```
