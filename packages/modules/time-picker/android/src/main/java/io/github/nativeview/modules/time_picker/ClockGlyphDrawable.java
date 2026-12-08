@@ -11,6 +11,7 @@ import android.graphics.drawable.Drawable;
 final class ClockGlyphDrawable extends Drawable {
     private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private int sizePx = Math.round(TimePickerModel.defaultIconSizeDp());
+    private float density = 1f;
     private int baseColor;
     private int alpha = 255;
 
@@ -21,9 +22,15 @@ final class ClockGlyphDrawable extends Drawable {
 
     void configure(int colorArgb, float density) {
         final float d = Float.isFinite(density) && density > 0f ? density : 1f;
+        this.density = d;
         this.baseColor = colorArgb;
         this.sizePx = Math.max(1, Math.round(TimePickerModel.defaultIconSizeDp() * d));
         invalidateSelf();
+    }
+
+    static float strokeWidthPx(float sz, float density) {
+        final float d = Float.isFinite(density) && density > 0f ? density : 1f;
+        return Math.max(d, Math.min(2f * d, sz * 0.095f));
     }
 
     int colorArgb() {
@@ -51,7 +58,7 @@ final class ClockGlyphDrawable extends Drawable {
         final float cx = b.left + w * 0.5f;
         final float cy = b.top + h * 0.5f;
         final float radius = Math.max(2f, sz * 0.5f);
-        final float strokeW = Math.max(1f, Math.min(2f, sz * 0.095f));
+        final float strokeW = strokeWidthPx(sz, density);
 
         final int effectiveAlpha = ((baseColor >>> 24) * alpha + 127) / 255;
         strokePaint.setColor(baseColor);

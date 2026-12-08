@@ -109,7 +109,7 @@ private fun ClockGlyph(color: Color, modifier: Modifier = Modifier) {
         val cx = size.width * 0.5f
         val cy = size.height * 0.5f
         val radius = maxOf(sz * 0.5f, 2f)
-        val strokeW = (sz * 0.095f).coerceIn(1f, 2f)
+        val strokeW = (sz * 0.095f).coerceIn(1.dp.toPx(), 2.dp.toPx())
         drawCircle(
             color = color,
             radius = maxOf(radius - strokeW * 0.5f, 1f),

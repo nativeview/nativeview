@@ -155,6 +155,13 @@ public final class NvTimePickerAndroidComponentTest {
         final LeafMeasure.Input withKids = new LeafMeasure.Input();
         withKids.flags = NvRuntimeAbi.LEAF_MEASURE_HAS_VISUAL_CHILDREN;
         assertFalse(TimePickerModel.measureLeaf(withKids, out));
+
+        // HiDPI clock glyph stroke scales with density instead of clamping to 2 raw px.
+        assertEquals(1.52f, ClockGlyphDrawable.strokeWidthPx(16f, 1f), 0.01f);
+        assertEquals(3.04f, ClockGlyphDrawable.strokeWidthPx(32f, 2f), 0.01f);
+        assertEquals(4.56f, ClockGlyphDrawable.strokeWidthPx(48f, 3f), 0.01f);
+        assertEquals(3f, ClockGlyphDrawable.strokeWidthPx(12f, 3f), 0.01f);
+        assertEquals(6f, ClockGlyphDrawable.strokeWidthPx(96f, 3f), 0.01f);
     }
 
     @Test
