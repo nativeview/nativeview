@@ -49,11 +49,12 @@ private class ShowcaseFrameHost : FrameHost {
 class StageHost(
     context: Context,
     val stageRoot: FrameLayout,
-    val density: Float,
+    rawDensity: Float,
 ) {
+    val density: Float = if (rawDensity.isFinite() && rawDensity > 0f) rawDensity else 1f
     val component: NvGaugeAndroidComponent = NvGaugeAndroidComponent()
     private val registry: NvAndroidComponentRegistry = NvAndroidComponentRegistry().register(component)
-    private val renderer: NvSceneRenderer = NvSceneRenderer(context, stageRoot, density, registry)
+    private val renderer: NvSceneRenderer = NvSceneRenderer(context, stageRoot, this.density, registry)
     private val frameHost = ShowcaseFrameHost()
 
     private var frameId: Long = 0L
@@ -148,7 +149,12 @@ class StageHost(
             )
             view.layout(0, 0, w, h)
             val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            view.draw(Canvas(bmp))
+            try {
+                view.draw(Canvas(bmp))
+            } catch (t: Throwable) {
+                bmp.recycle()
+                throw t
+            }
             bmp
         } finally {
             view.measure(

@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.TextView
 import io.github.nativeview.android.NvAndroidPaintView
 import io.github.nativeview.host.Rgba
@@ -37,6 +38,13 @@ class MainActivityTest {
         assertNotNull("Expected view with tag '$tag'", found)
         return found
     }
+
+    private inline fun <R> Bitmap.use(block: (Bitmap) -> R): R =
+        try {
+            block(this)
+        } finally {
+            recycle()
+        }
 
     private fun pixelHash(bitmap: Bitmap): Long {
         val pixels = IntArray(bitmap.width * bitmap.height)
@@ -76,19 +84,21 @@ class MainActivityTest {
             val decodedPalette = ChartModel.Palette.decode(activity.stageHost.lastPaletteBytes)
             assertNotNull("encoded chart palette must decode cleanly", decodedPalette)
 
-            val stageBmp = activity.stageHost.renderSnapshot(360, 220)
-            val painterBmp = Bitmap.createBitmap(360, 220, Bitmap.Config.ARGB_8888)
-            val painter = ChartPainter()
-            assertTrue(
-                painter.draw(
-                    Canvas(painterBmp),
-                    ChartModel(decodedSpec, decodedPalette, ShowcaseKind.Line.title, ShowcaseKind.Line.title),
-                    360f,
-                    220f,
-                    1f,
-                ),
-            )
-            assertEquals("NvChartsAndroidComponent render must match ChartPainter", pixelHash(painterBmp), pixelHash(stageBmp))
+            activity.stageHost.renderSnapshot(360, 220).use { stageBmp ->
+                Bitmap.createBitmap(360, 220, Bitmap.Config.ARGB_8888).use { painterBmp ->
+                    val painter = ChartPainter()
+                    assertTrue(
+                        painter.draw(
+                            Canvas(painterBmp),
+                            ChartModel(decodedSpec, decodedPalette, ShowcaseKind.Line.title, ShowcaseKind.Line.title),
+                            360f,
+                            220f,
+                            1f,
+                        ),
+                    )
+                    assertEquals("NvChartsAndroidComponent render must match ChartPainter", pixelHash(painterBmp), pixelHash(stageBmp))
+                }
+            }
         } finally {
             controller.destroy()
         }
@@ -114,11 +124,12 @@ class MainActivityTest {
                 assertTrue("status must report ${kind.label}: $status", status.contains("Kind: ${kind.label}"))
                 assertEquals(kind.title, activity.requireByTag<TextView>(MainActivity.TAG_CHART_TITLE).text.toString())
 
-                val bmp = activity.stageHost.renderSnapshot(360, 220)
-                assertEquals("background pixel must match Dark palette for ${kind.name}", bgArgb, bmp.getPixel(16, 2))
-                val nonBg = countNonBackgroundInPlot(bmp, decoded, bgArgb)
-                assertTrue("kind ${kind.name} must draw plot pixels (got $nonBg)", nonBg > 120)
-                hashes[kind] = pixelHash(bmp)
+                activity.stageHost.renderSnapshot(360, 220).use { bmp ->
+                    assertEquals("background pixel must match Dark palette for ${kind.name}", bgArgb, bmp.getPixel(16, 2))
+                    val nonBg = countNonBackgroundInPlot(bmp, decoded, bgArgb)
+                    assertTrue("kind ${kind.name} must draw plot pixels (got $nonBg)", nonBg > 120)
+                    hashes[kind] = pixelHash(bmp)
+                }
             }
 
             assertEquals("all 7 chart kinds must render distinct bitmaps", 7, hashes.values.toSet().size)
@@ -141,12 +152,12 @@ class MainActivityTest {
                     scaleBtn.performClick()
                 }
                 assertEquals(ShowcaseScale.Linear, activity.config.yScale)
-                val linearHash = pixelHash(activity.stageHost.renderSnapshot(360, 220))
+                val linearHash = activity.stageHost.renderSnapshot(360, 220).use(::pixelHash)
 
                 scaleBtn.performClick()
                 assertEquals(ShowcaseScale.Log10, activity.config.yScale)
                 assertEquals(ChartModel.AxisScale.LOG10, ChartModel.Spec.decode(activity.stageHost.lastSpecBytes)!!.yScale)
-                val logHash = pixelHash(activity.stageHost.renderSnapshot(360, 220))
+                val logHash = activity.stageHost.renderSnapshot(360, 220).use(::pixelHash)
 
                 assertNotEquals("${kind.name}: Log10 must produce different rendered pixels from Linear", linearHash, logHash)
             }
@@ -173,6 +184,13 @@ class MainActivityTest {
         val activity = controller.get()
         try {
             val specBuildsBefore = activity.stageHost.specBuildCount
+            val decoded = ChartModel.Spec.decode(activity.stageHost.lastSpecBytes)
+            assertNotNull("encoded chart spec must decode cleanly", decoded)
+            val expectedPaletteUpdates = mapOf(
+                ShowcasePalette.Dark to 1,
+                ShowcasePalette.Light to 2,
+                ShowcasePalette.Ocean to 3,
+            )
             val paletteHashes = LinkedHashMap<ShowcasePalette, Long>()
 
             for (palette in ShowcasePalette.entries) {
@@ -183,11 +201,19 @@ class MainActivityTest {
                     specBuildsBefore,
                     activity.stageHost.specBuildCount,
                 )
+                assertEquals(
+                    "paletteUpdateCount must match for ${palette.name}",
+                    expectedPaletteUpdates[palette],
+                    activity.stageHost.paletteUpdateCount,
+                )
 
-                val bmp = activity.stageHost.renderSnapshot(360, 220)
-                val expectedBg = Rgba.toArgb(palette.toChartPalette().bg)
-                assertEquals("background pixel must match ${palette.name} palette", expectedBg, bmp.getPixel(16, 2))
-                paletteHashes[palette] = pixelHash(bmp)
+                activity.stageHost.renderSnapshot(360, 220).use { bmp ->
+                    val expectedBg = Rgba.toArgb(palette.toChartPalette().bg)
+                    assertEquals("background pixel must match ${palette.name} palette", expectedBg, bmp.getPixel(16, 2))
+                    val nonBg = countNonBackgroundInPlot(bmp, decoded!!, expectedBg)
+                    assertTrue("palette ${palette.name} must draw plot pixels (got $nonBg)", nonBg > 120)
+                    paletteHashes[palette] = pixelHash(bmp)
+                }
             }
 
             assertEquals("Dark, Light, and Ocean palettes must render distinct bitmaps", 3, paletteHashes.values.toSet().size)
@@ -208,21 +234,21 @@ class MainActivityTest {
                 activity.requireByTag<Button>(kind.tag).performClick()
                 resetBtn.performClick()
                 assertEquals(0, activity.config.revision)
-                val rev0Hash = pixelHash(activity.stageHost.renderSnapshot(360, 220))
+                val rev0Hash = activity.stageHost.renderSnapshot(360, 220).use(::pixelHash)
 
                 updateBtn.performClick()
                 assertEquals(1, activity.config.revision)
-                val rev1Hash = pixelHash(activity.stageHost.renderSnapshot(360, 220))
+                val rev1Hash = activity.stageHost.renderSnapshot(360, 220).use(::pixelHash)
                 assertNotEquals("${kind.name}: Update Data must change rendered pixels", rev0Hash, rev1Hash)
 
                 updateBtn.performClick()
                 assertEquals(2, activity.config.revision)
-                val rev2Hash = pixelHash(activity.stageHost.renderSnapshot(360, 220))
+                val rev2Hash = activity.stageHost.renderSnapshot(360, 220).use(::pixelHash)
                 assertNotEquals("${kind.name}: second Update Data must change rendered pixels", rev1Hash, rev2Hash)
 
                 resetBtn.performClick()
                 assertEquals(0, activity.config.revision)
-                val restoredHash = pixelHash(activity.stageHost.renderSnapshot(360, 220))
+                val restoredHash = activity.stageHost.renderSnapshot(360, 220).use(::pixelHash)
                 assertEquals("${kind.name}: Reset Data must restore revision 0 pixels", rev0Hash, restoredHash)
             }
         } finally {
@@ -255,8 +281,9 @@ class MainActivityTest {
         assertEquals(ShowcaseScale.Log10, second.config.yScale)
         assertEquals(ShowcasePalette.Ocean, second.config.palette)
         assertEquals(1, second.config.revision)
-        val bmp = second.stageHost.renderSnapshot(360, 220)
-        assertEquals(Rgba.toArgb(ShowcasePalette.Ocean.toChartPalette().bg), bmp.getPixel(16, 2))
+        second.stageHost.renderSnapshot(360, 220).use { bmp ->
+            assertEquals(Rgba.toArgb(ShowcasePalette.Ocean.toChartPalette().bg), bmp.getPixel(16, 2))
+        }
 
         recreated.pause().stop().destroy()
         assertTrue(second.stageHost.isDisposed)
@@ -276,20 +303,45 @@ class MainActivityTest {
                 View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY),
             )
             stageRoot.layout(0, 0, w, h)
-            val stageBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            stageRoot.draw(Canvas(stageBmp))
             val decoded = ChartModel.Spec.decode(activity.stageHost.lastSpecBytes)!!
             val bgArgb = Rgba.toArgb(ShowcasePalette.Dark.toChartPalette().bg)
-            assertTrue(
-                "stageRoot draw must render chart pixels",
-                countNonBackgroundInPlot(stageBmp, decoded, bgArgb) > 120,
-            )
+            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).use { stageBmp ->
+                stageRoot.draw(Canvas(stageBmp))
+                assertTrue(
+                    "stageRoot draw must render chart pixels",
+                    countNonBackgroundInPlot(stageBmp, decoded, bgArgb) > 120,
+                )
+            }
 
             val chartView = checkNotNull(activity.stageHost.chartView())
             val beforeBounds = listOf(chartView.left, chartView.top, chartView.right, chartView.bottom)
-            activity.stageHost.renderSnapshot(120, 80)
+            activity.stageHost.renderSnapshot(120, 80).use {}
             val afterBounds = listOf(chartView.left, chartView.top, chartView.right, chartView.bottom)
             assertEquals("renderSnapshot must restore prior view layout bounds", beforeBounds, afterBounds)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun stageHostSanitizesNonPositiveAndNonFiniteDensity() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        try {
+            for (bad in floatArrayOf(0f, -2f, Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY)) {
+                val host = StageHost(activity, FrameLayout(activity), bad)
+                try {
+                    assertEquals("invalid density $bad must default to 1f", 1f, host.density, 0f)
+                } finally {
+                    host.dispose()
+                }
+            }
+            val valid = StageHost(activity, FrameLayout(activity), 2.5f)
+            try {
+                assertEquals(2.5f, valid.density, 0f)
+            } finally {
+                valid.dispose()
+            }
         } finally {
             controller.destroy()
         }

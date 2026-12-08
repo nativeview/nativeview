@@ -96,8 +96,7 @@ class MainActivity : Activity() {
         }
 
         setContentView(buildUi())
-        val density = resources.displayMetrics.density.takeIf { it.isFinite() && it > 0f } ?: 1f
-        stageHost = StageHost(this, stageFrame, density)
+        stageHost = StageHost(this, stageFrame, safeDensity())
         applyConfig()
     }
 
@@ -125,7 +124,7 @@ class MainActivity : Activity() {
     }
 
     private fun applyConfig() {
-        val density = resources.displayMetrics.density.takeIf { it.isFinite() && it > 0f } ?: 1f
+        val density = safeDensity()
         val widthDp = if (stageFrame.width > 0) stageFrame.width / density else StageHost.DEFAULT_STAGE_WIDTH_DP
         val heightDp = if (stageFrame.height > 0) stageFrame.height / density else StageHost.DEFAULT_STAGE_HEIGHT_DP
         stageHost.apply(config, widthDp, heightDp)
@@ -331,7 +330,10 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt().coerceAtLeast(1)
+    private fun safeDensity(): Float =
+        resources.displayMetrics.density.takeIf { it.isFinite() && it > 0f } ?: 1f
+
+    private fun dp(value: Int): Int = (value * safeDensity()).toInt().coerceAtLeast(1)
 
     companion object {
         const val TAG_ROOT = "gauge_showcase_root"
