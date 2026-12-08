@@ -309,6 +309,9 @@ bool nv_yg_node_set_measure_hook(YGNodeRef node, NvYogaMeasureHook* hook) noexce
     return false;
   }
   if (!hook) {
+    if (YGNodeHasMeasureFunc(node)) {
+      YGNodeMarkDirty(node);
+    }
     YGNodeSetMeasureFunc(node, nullptr);
     YGNodeSetContext(node, nullptr);
     YGNodeSetNodeType(node, YGNodeTypeDefault);

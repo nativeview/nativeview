@@ -13,6 +13,7 @@ use nativeview_layout::{
 };
 use nativeview_store::{ChangeSet, NodeId, NodeStore, TableSet, TableSlot};
 
+use crate::anchor::SubtreeRelayoutRequest;
 use crate::YogaUnavailableError;
 use crate::ffi::{
     YGConfigRef, YGNodeRef, nv_yg_config_free, nv_yg_config_new,
@@ -519,7 +520,17 @@ impl StoreLayoutEngine for YogaLayoutEngine {
         _interaction: Option<&InteractionTracker>,
     ) -> Option<(f32, f32)> {
         let cur = self.computed_rects.get(&id).copied()?;
-        self.relayout_subtree_with_size(store, id, cur.x, cur.y, known_w, known_h, viewport)
+        self.relayout_subtree_with_size(
+            store,
+            SubtreeRelayoutRequest {
+                id,
+                origin_x: cur.x,
+                origin_y: cur.y,
+                known_w,
+                known_h,
+                viewport,
+            },
+        )
     }
 
     fn has_in_tree_anchors(&self) -> bool {

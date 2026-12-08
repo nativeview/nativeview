@@ -20,6 +20,17 @@ use crate::real::YogaLayoutEngine;
 
 const MAX_ANCHOR_CHAIN_DEPTH: usize = 8;
 
+/// Target geometry and viewport parameters for localized Yoga subtree relayout.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SubtreeRelayoutRequest {
+    pub(crate) id: NodeId,
+    pub(crate) origin_x: f32,
+    pub(crate) origin_y: f32,
+    pub(crate) known_w: Option<f32>,
+    pub(crate) known_h: Option<f32>,
+    pub(crate) viewport: Viewport,
+}
+
 impl YogaLayoutEngine {
     #[inline]
     pub(crate) fn has_live_in_tree_anchors(&self, store: &NodeStore) -> bool {
@@ -79,18 +90,21 @@ impl YogaLayoutEngine {
         true
     }
 
-    /// Re-lays out a single Yoga subtree `id` with optional matched `(known_w, known_h)` while
+    /// Re-lays out a single Yoga subtree `req.id` with optional matched `(known_w, known_h)` while
     /// preserving its origin `(origin_x, origin_y)`, then restores author Yoga props.
     pub(crate) fn relayout_subtree_with_size(
         &mut self,
         store: &NodeStore,
-        id: NodeId,
-        origin_x: f32,
-        origin_y: f32,
-        known_w: Option<f32>,
-        known_h: Option<f32>,
-        viewport: Viewport,
+        req: SubtreeRelayoutRequest,
     ) -> Option<(f32, f32)> {
+        let SubtreeRelayoutRequest {
+            id,
+            origin_x,
+            origin_y,
+            known_w,
+            known_h,
+            viewport,
+        } = req;
         let yg = self.nodes.get(&id)?.yg_node;
         let layout = store.try_row::<NvLayout>(id);
         let mut props = layout.as_ref().map_or(
@@ -339,7 +353,17 @@ impl YogaLayoutEngine {
         let mut did_relayout = false;
         let (final_w, final_h) = if size_changed
             && (has_children || is_text || (kw.is_some() != kh.is_some()))
-            && let Some(sz) = self.relayout_subtree_with_size(store, id, cur.x, cur.y, kw, kh, viewport)
+            && let Some(sz) = self.relayout_subtree_with_size(
+                store,
+                SubtreeRelayoutRequest {
+                    id,
+                    origin_x: cur.x,
+                    origin_y: cur.y,
+                    known_w: kw,
+                    known_h: kh,
+                    viewport,
+                },
+            )
         {
             did_relayout = true;
             sz
