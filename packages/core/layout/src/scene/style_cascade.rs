@@ -79,10 +79,7 @@ pub struct StyleCascade<'a, R: ResponsivePatches + ?Sized = dyn ResponsivePatche
 }
 
 impl<R: ResponsivePatches + ?Sized> Clone for StyleCascade<'_, R> {
-    #[inline]
-    fn clone(&self) -> Self {
-        *self
-    }
+    #[inline] fn clone(&self) -> Self { *self }
 }
 
 impl<R: ResponsivePatches + ?Sized> Copy for StyleCascade<'_, R> {}
@@ -354,11 +351,14 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
     /// Returns resolved `(left, top, right, bottom)` padding + border insets for paragraph box `id`.
     #[inline]
     pub fn paragraph_content_insets(&self, store: &NodeStore, id: NodeId, box_w: f32) -> (f32, f32, f32, f32) {
-        let (mut bw, mut pl, mut pt, mut pr, mut pb) = if store.is_live(id) {
+        let (mut bw, mut pl, mut pt, mut pr, mut pb, mut logical, mut ex_l, mut ex_r) = if store.is_live(id) {
             let (v, l) = (store.row::<Visual>(id), store.row::<Layout>(id));
-            (v.border_width(), l.padding_left(), l.padding_top(), l.padding_right(), l.padding_bottom())
+            (
+                v.border_width(), l.padding_left(), l.padding_top(), l.padding_right(), l.padding_bottom(),
+                l.padding_inline_logical(), l.padding_phys_left(), l.padding_phys_right(),
+            )
         } else {
-            (0.0, Length::ZERO, Length::ZERO, Length::ZERO, Length::ZERO)
+            (0.0, Length::ZERO, Length::ZERO, Length::ZERO, Length::ZERO, false, 0.0, 0.0)
         };
         self.visit(store, id, |_, pv| {
             if let Some(v) = pv.get_prop(Visual::BORDER_WIDTH) { bw = v; }
@@ -366,11 +366,20 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
             if let Some(v) = pv.get_prop(Layout::PADDING_TOP) { pt = v; }
             if let Some(v) = pv.get_prop(Layout::PADDING_RIGHT) { pr = v; }
             if let Some(v) = pv.get_prop(Layout::PADDING_BOTTOM) { pb = v; }
+            if let Some(v) = pv.get_prop(Layout::PADDING_INLINE_LOGICAL) { logical = v; }
+            if let Some(v) = pv.get_prop(Layout::PADDING_PHYS_LEFT) { ex_l = v; }
+            if let Some(v) = pv.get_prop(Layout::PADDING_PHYS_RIGHT) { ex_r = v; }
         });
+        if logical && self.is_rtl(store, id) { core::mem::swap(&mut pl, &mut pr); }
         let bw = if bw.is_finite() && bw > 0.0 { bw } else { 0.0 };
         let (cq_w, cq_h) = self.responsive.committed_cq_basis(id);
         let res = |len: Length| len.resolve_with_container(box_w, cq_w, cq_h).unwrap_or(0.0).max(0.0);
-        (res(pl) + bw, res(pt) + bw, res(pr) + bw, res(pb) + bw)
+        let add_phys = |len: Length, ex: f32| match (ex.is_finite() && ex > 0.0, len.is_points(), len.is_auto()) {
+            (true, true, _) => Length::points(len.value() + ex),
+            (true, false, true) => Length::points(ex),
+            _ => len,
+        };
+        (res(add_phys(pl, ex_l)) + bw, res(pt) + bw, res(add_phys(pr, ex_r)) + bw, res(pb) + bw)
     }
 
     /// Returns `(allow_x, allow_y)` permitted scroll axes for `id` after applying cascaded patches.
@@ -634,16 +643,7 @@ pub struct NoResponsivePatches;
 
 impl ResponsivePatches for NoResponsivePatches {
     #[inline]
-    fn visit_responsive_patches<'a>(
-        &self,
-        _store: &'a NodeStore,
-        _id: NodeId,
-        _f: &mut dyn FnMut(ConditionalTier, RowPatchView<'a>),
-    ) {
-    }
-
+    fn visit_responsive_patches<'a>(&self, _: &'a NodeStore, _: NodeId, _: &mut dyn FnMut(ConditionalTier, RowPatchView<'a>)) {}
     #[inline]
-    fn is_show_on_hidden(&self, _store: &NodeStore, _id: NodeId) -> bool {
-        false
-    }
+    fn is_show_on_hidden(&self, _: &NodeStore, _: NodeId) -> bool { false }
 }

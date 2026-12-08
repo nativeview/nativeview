@@ -11,6 +11,7 @@ pub use nativeview_inspector::{
 };
 pub use paint::paint_inspector_overlays;
 pub use state::{
-    layout_label_pill, InspectorLabel, InspectorOverlayList, InspectorRect, InspectorState,
-    SkiaInspector,
+    layout_label_pill, measure_bitmap_pill_text, InspectorLabel, InspectorOverlayList,
+    InspectorRect, InspectorState, LabelPillLayout, SkiaInspector, LABEL_PILL_PAD_X,
+    LABEL_PILL_PAD_Y,
 };

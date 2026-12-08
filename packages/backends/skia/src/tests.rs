@@ -368,3 +368,157 @@ fn draw_text_insets_rect_by_padding_and_border_matching_oracle() {
     assert!((zr.width - plain_box.width).abs() < 0.01);
     assert!((zr.height - plain_box.height).abs() < 0.01);
 }
+
+#[test]
+fn skia_rtl_logical_and_phys_padding_insets_match_taffy_and_oracle() {
+    use nativeview_tables::tables::Direction;
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut backend = SkiaBackend::new();
+    backend.layout_engine_mut().set_capture_box_edges(true);
+    backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 320.0,
+            height: 240.0,
+            scale_factor: 1.0,
+        },
+    );
+
+    let (direct_rtl, inherited_rtl, inherited_phys_rtl, ltr_ctrl) = {
+        let mut tx = store.tx();
+        let direct = tx.create();
+        let ancestor = tx.create();
+        let inherited = tx.create();
+        let inherited_phys = tx.create();
+        let ltr = tx.create();
+        tx.set_children(NodeId::ROOT, &[direct, ancestor, ltr]);
+        tx.set_children(ancestor, &[inherited, inherited_phys]);
+
+        // Direct `.rtl()` TextContent with logical inline-start=20, inline-end=4, border=2.
+        tx.edit::<Layout>(direct)
+            .width(Length::points(180.0))
+            .height(Length::points(40.0))
+            .direction(Direction::Rtl)
+            .padding_inline_logical(true)
+            .padding_left(Length::points(20.0))
+            .padding_right(Length::points(4.0));
+        tx.edit::<Visual>(direct)
+            .border_width(2.0)
+            .border_color(Rgba::WHITE);
+        tx.edit::<TextContent>(direct).text("DirectRTL");
+        tx.edit::<Typography>(direct).color(Rgba::WHITE).font_size(14.0);
+
+        // Inherited ancestor `.rtl()` TextContent with logical inline-start=20, inline-end=4, border=2.
+        tx.edit::<Layout>(ancestor)
+            .width(Length::points(220.0))
+            .height(Length::points(120.0))
+            .direction(Direction::Rtl);
+        tx.edit::<Layout>(inherited)
+            .width(Length::points(180.0))
+            .height(Length::points(40.0))
+            .padding_inline_logical(true)
+            .padding_left(Length::points(20.0))
+            .padding_right(Length::points(4.0));
+        tx.edit::<Visual>(inherited)
+            .border_width(2.0)
+            .border_color(Rgba::WHITE);
+        tx.edit::<TextContent>(inherited).text("InheritedRTL");
+        tx.edit::<Typography>(inherited).color(Rgba::WHITE).font_size(14.0);
+
+        // Inherited ancestor `.rtl()` + asymmetric logical (20/4) + asymmetric physical (11/7), border=2.
+        tx.edit::<Layout>(inherited_phys)
+            .width(Length::points(180.0))
+            .height(Length::points(40.0))
+            .padding_inline_logical(true)
+            .padding_left(Length::points(20.0))
+            .padding_right(Length::points(4.0))
+            .padding_phys_left(11.0)
+            .padding_phys_right(7.0);
+        tx.edit::<Visual>(inherited_phys)
+            .border_width(2.0)
+            .border_color(Rgba::WHITE);
+        tx.edit::<TextContent>(inherited_phys).text("InheritedPhysRTL");
+        tx.edit::<Typography>(inherited_phys)
+            .color(Rgba::WHITE)
+            .font_size(14.0);
+
+        // LTR control (exercises `DrawText` path) with logical inline-start=20, inline-end=4, border=2.
+        tx.edit::<Layout>(ltr)
+            .width(Length::points(180.0))
+            .height(Length::points(40.0))
+            .padding_inline_logical(true)
+            .padding_left(Length::points(20.0))
+            .padding_right(Length::points(4.0));
+        tx.edit::<Visual>(ltr)
+            .border_width(2.0)
+            .border_color(Rgba::WHITE);
+        tx.edit::<TextContent>(ltr).text("LtrLogical");
+        tx.edit::<Typography>(ltr).color(Rgba::WHITE).font_size(14.0);
+
+        tx.commit_into(&mut changes);
+        (direct, inherited, inherited_phys, ltr)
+    };
+
+    backend.commit(&store, &changes).unwrap();
+
+    let dl = backend.materialize_display_list().clone();
+    let oracle = backend.rebuild_display_list(&store).clone();
+    assert_eq!(
+        dl.ops, oracle.ops,
+        "retained text/paragraph ops must match oracle DisplayList exactly in RTL & LTR"
+    );
+
+    let find_text_rect = |label: &str| {
+        dl.ops
+            .iter()
+            .find_map(|op| match op {
+                PaintOp::DrawText { rect, text, .. } if text == label => Some(*rect),
+                PaintOp::DrawParagraph { rect, paragraph } if paragraph.text == label => Some(*rect),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing DrawText/DrawParagraph op for `{label}`"))
+    };
+
+    for (id, label, exp_l, exp_r) in [
+        (direct_rtl, "DirectRTL", 6.0f32, 22.0f32),
+        (inherited_rtl, "InheritedRTL", 6.0f32, 22.0f32),
+        (inherited_phys_rtl, "InheritedPhysRTL", 17.0f32, 29.0f32),
+        (ltr_ctrl, "LtrLogical", 22.0f32, 6.0f32),
+    ] {
+        let b = backend.layout_of(id).expect("layout rect");
+        let (cl, ct, cr, cb) = backend
+            .layout_tree()
+            .scene()
+            .paragraph_content_insets(&store, id, b.width);
+        assert!((cl - exp_l).abs() < 0.01, "{label}: cl={cl} != {exp_l}");
+        assert!((cr - exp_r).abs() < 0.01, "{label}: cr={cr} != {exp_r}");
+        assert!((ct - 2.0).abs() < 0.01, "{label}: ct={ct} != 2");
+        assert!((cb - 2.0).abs() < 0.01, "{label}: cb={cb} != 2");
+
+        let edges = backend.layout_engine().box_edges_of(id).expect("taffy box_edges");
+        assert!(
+            ((edges.padding[3] + edges.border[3]) - exp_l).abs() < 0.01,
+            "{label}: Taffy left edge mismatch: {edges:?}"
+        );
+        assert!(
+            ((edges.padding[1] + edges.border[1]) - exp_r).abs() < 0.01,
+            "{label}: Taffy right edge mismatch: {edges:?}"
+        );
+
+        let tr = find_text_rect(label);
+        assert!(
+            (tr.x - (b.x + exp_l)).abs() < 0.01,
+            "{label}: text content_rect x={} != box.x {} + {exp_l}",
+            tr.x,
+            b.x
+        );
+        assert!(
+            (tr.width - (b.width - exp_l - exp_r)).abs() < 0.01,
+            "{label}: text content_rect width={} != box.width {} - ({exp_l} + {exp_r})",
+            tr.width,
+            b.width
+        );
+    }
+}

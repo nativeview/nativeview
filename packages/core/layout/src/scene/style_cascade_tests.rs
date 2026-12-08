@@ -8,8 +8,8 @@ use nativeview_tables::container::{ContainerQuery, ContainerRule, ContainerRules
 use nativeview_tables::interaction::{InteractionState, StateStyleRule};
 use nativeview_tables::media::{MediaQuery, ResponsiveRule};
 use nativeview_tables::tables::{
-    ContainerType, Display, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, Position,
-    Responsive, ResponsiveRules, Scroll, StateRules, core_realization_order,
+    ContainerType, Direction, Display, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer,
+    Position, Responsive, ResponsiveRules, Scroll, StateRules, Visual, core_realization_order,
 };
 
 use super::LaidOutScene;
@@ -182,4 +182,115 @@ fn scroll_anchor_skips_a_box_a_media_rule_takes_out_of_flow() {
     let anchors: Vec<NodeId> = scene.scroll.captured_anchors.iter().map(|c| c.anchor).collect();
     assert!(!anchors.contains(&positioned), "out-of-flow box anchored: {anchors:?}");
     assert_eq!(anchors, vec![in_flow]);
+}
+
+#[test]
+fn paragraph_content_insets_honors_rtl_logical_and_physical_extra_padding() {
+    let (store, mut scene, (direct_rtl, inherited_rtl, with_phys, ltr_ctrl, hover_logical)) =
+        scene_with(400.0, |tx| {
+            // 1. Direct RTL node with logical inline-start=20, inline-end=4, border=2.
+            let direct_rtl = sized(tx, 160.0, 40.0);
+            tx.edit::<Layout>(direct_rtl)
+                .direction(Direction::Rtl)
+                .padding_inline_logical(true)
+                .padding_left(Length::points(20.0))
+                .padding_right(Length::points(4.0))
+                .padding_top(Length::points(6.0))
+                .padding_bottom(Length::points(8.0));
+            tx.edit::<Visual>(direct_rtl).border_width(2.0);
+
+            // 2. Inherited RTL from ancestor + logical inline padding.
+            let rtl_ancestor = sized(tx, 200.0, 120.0);
+            tx.edit::<Layout>(rtl_ancestor).direction(Direction::Rtl);
+            let inherited_rtl = sized(tx, 160.0, 40.0);
+            tx.edit::<Layout>(inherited_rtl)
+                .padding_inline_logical(true)
+                .padding_left(Length::points(20.0))
+                .padding_right(Length::points(4.0));
+            tx.edit::<Visual>(inherited_rtl).border_width(2.0);
+
+            // 3. Inherited RTL + asymmetric logical padding + asymmetric physical extra insets.
+            let with_phys = sized(tx, 160.0, 40.0);
+            tx.edit::<Layout>(with_phys)
+                .padding_inline_logical(true)
+                .padding_left(Length::points(20.0))
+                .padding_right(Length::points(4.0))
+                .padding_phys_left(11.0)
+                .padding_phys_right(7.0);
+            tx.edit::<Visual>(with_phys).border_width(2.0);
+
+            // 4. LTR control: logical inline-start stays on physical left.
+            let ltr_ctrl = sized(tx, 160.0, 40.0);
+            tx.edit::<Layout>(ltr_ctrl)
+                .direction(Direction::Ltr)
+                .padding_inline_logical(true)
+                .padding_left(Length::points(20.0))
+                .padding_right(Length::points(4.0));
+            tx.edit::<Visual>(ltr_ctrl).border_width(2.0);
+
+            // 5. State rule toggling `PADDING_INLINE_LOGICAL` + `PADDING_PHYS_LEFT` on hover in RTL.
+            let hover_logical = sized(tx, 160.0, 40.0);
+            tx.edit::<Layout>(hover_logical)
+                .direction(Direction::Rtl)
+                .padding_left(Length::points(20.0))
+                .padding_right(Length::points(4.0));
+            tx.edit::<Visual>(hover_logical).border_width(1.0);
+            tx.edit::<Interaction>(hover_logical).listen(InteractionEvent::Press);
+            let mut patch = RowPatch::new();
+            patch
+                .set(Layout::PADDING_INLINE_LOGICAL, true)
+                .set(Layout::PADDING_PHYS_LEFT, 5.0);
+            tx.set_resource(
+                hover_logical,
+                Interaction::STATE_RULES,
+                Some(&StateRules::new(vec![StateStyleRule::new(
+                    InteractionState::HOVER,
+                    patch,
+                )])),
+            );
+
+            tx.set_children(rtl_ancestor, &[inherited_rtl, with_phys]);
+            tx.set_children(
+                NodeId::ROOT,
+                &[direct_rtl, rtl_ancestor, ltr_ctrl, hover_logical],
+            );
+            (direct_rtl, inherited_rtl, with_phys, ltr_ctrl, hover_logical)
+        });
+
+    // Enable Taffy box_edges capture and re-layout so we verify exact Taffy parity.
+    scene.layout_engine_mut().set_capture_box_edges(true);
+    relayout(&store, &mut scene, 400.0);
+
+    let assert_matches_taffy = |scene: &LaidOutScene<TaffyStoreLayout>, id: NodeId, expected: (f32, f32, f32, f32)| {
+        let insets = scene.paragraph_content_insets(&store, id, 160.0);
+        assert_eq!(insets, expected, "paragraph_content_insets mismatch for {id:?}");
+        let edges = scene.layout_engine().box_edges_of(id).expect("taffy box_edges");
+        assert_eq!(
+            (
+                edges.padding[3] + edges.border[3],
+                edges.padding[0] + edges.border[0],
+                edges.padding[1] + edges.border[1],
+                edges.padding[2] + edges.border[2],
+            ),
+            expected,
+            "Taffy box_edges mismatch for {id:?}",
+        );
+    };
+
+    assert_matches_taffy(&scene, direct_rtl, (6.0, 8.0, 22.0, 10.0));
+    assert_matches_taffy(&scene, inherited_rtl, (6.0, 2.0, 22.0, 2.0));
+    assert_matches_taffy(&scene, with_phys, (17.0, 2.0, 29.0, 2.0));
+    assert_matches_taffy(&scene, ltr_ctrl, (22.0, 2.0, 6.0, 2.0));
+
+    // Before hover: physical padding (not logical) -> left=20+1, right=4+1.
+    assert_eq!(
+        scene.paragraph_content_insets(&store, hover_logical, 160.0),
+        (21.0, 1.0, 5.0, 1.0)
+    );
+    // On hover: logical swapped in RTL -> left=4+5(phys)+1=10, right=20+1=21.
+    scene.hover_for_test(&store, Some(hover_logical), false);
+    assert_eq!(
+        scene.paragraph_content_insets(&store, hover_logical, 160.0),
+        (10.0, 1.0, 21.0, 1.0)
+    );
 }
