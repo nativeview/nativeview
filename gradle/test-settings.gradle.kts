@@ -93,6 +93,7 @@ val testProjects = linkedMapOf(
     "nativeview-select-compose" to "packages/modules/select/compose",
     "nativeview-shader-android" to "packages/modules/shader/android",
     "nativeview-shader-compose" to "packages/modules/shader/compose",
+    "nativeview-shader-example-android" to "packages/modules/shader/example/android",
     "nativeview-slider-android" to "packages/modules/slider/android",
     "nativeview-slider-compose" to "packages/modules/slider/compose",
     "nativeview-storage-android" to "packages/modules/storage/android",

@@ -69,6 +69,15 @@ Standalone Flutter package (`packages/modules/shader/example/flutter/`) renderin
 (cd packages/modules/shader/example/flutter && flutter create --platforms=macos . && flutter run -d macos)
 ```
 
+## Android Showcase (`android/`)
+
+Standalone Android Views application (`packages/modules/shader/example/android/`) mounting `NvShaderAndroidComponent` inside `NvSceneRenderer` with controls for all 5 built-in presets (`MeshGradient`, `AuroraGlow`, `RippleWave`, `NoiseGrain`, `ChromaticGlass`), palettes (`Oceanic`, `Sunset`, `Emerald`), `iTime` stepping (`+0.25s`, reset), animate/pause toggles, and rounded clipping (`Continuous` / `Circular`). On API 33+ hardware canvases it compiles AGSL via `android.graphics.RuntimeShader` and falls back to the CPU preset bitmap cache otherwise.
+
+```bash
+# Run Robolectric @GraphicsMode(NATIVE) activity & pixel verification tests
+./scripts/test-android.sh :nativeview-shader-example-android:testDebugUnitTest --no-daemon
+```
+
 ## Tests
 
 ```bash
