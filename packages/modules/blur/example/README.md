@@ -63,8 +63,8 @@ Standalone Flutter package (`packages/modules/blur/example/flutter/`) rendering 
 # Fetch dependencies, analyze, and run widget + rasterization tests
 (cd packages/modules/blur/example/flutter && flutter pub get && flutter analyze && flutter test)
 
-# Launch the Flutter showcase app (macOS/desktop/mobile device)
-(cd packages/modules/blur/example/flutter && flutter run)
+# Generate a platform runner (macOS shown; substitute ios/android/linux/windows/web as needed) and launch
+(cd packages/modules/blur/example/flutter && flutter create --platforms=macos . && flutter run -d macos)
 ```
 
 ## Platform-Native Blur Suites (Skia / Apple / SwiftUI / Dart / Flutter)

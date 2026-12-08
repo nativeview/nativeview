@@ -53,6 +53,7 @@ NS_ASSUME_NONNULL_BEGIN
 /// Packed little-endian RGBA (`r | g << 8 | b << 16 | a << 24`).
 @property (nonatomic, readonly) uint32_t nvTintRgba;
 @property (nonatomic, readonly) CGFloat nvBlurCornerRadius;
+@property (nonatomic, readonly) BOOL nvBlurContinuousCorners;
 @property (nonatomic, readonly, nullable) NvBlurPlatformView *nvTintOverlayView;
 
 /// Applies blur material (`NvAppleBlurMaterial`), intensity `[0, 1]`, optional LE RGBA tint,
@@ -73,9 +74,24 @@ NS_ASSUME_NONNULL_BEGIN
                      visible:(BOOL)visible
                 cornerRadius:(CGFloat)cornerRadius;
 
+/// Applies blur material, intensity, tint, base opacity, visibility, corner radius, and corner
+/// curve (`continuousCorners == YES` selects `kCACornerCurveContinuous` squircle corners) in one pass.
+- (void)applyBlurMaterialRaw:(uint32_t)materialRaw
+                   intensity:(float)intensity
+                     hasTint:(BOOL)hasTint
+                    tintRgba:(uint32_t)tintRgba
+                 baseOpacity:(float)baseOpacity
+                     visible:(BOOL)visible
+                cornerRadius:(CGFloat)cornerRadius
+           continuousCorners:(BOOL)continuousCorners;
+
 /// Applies a rounded corner clip radius (clamped to `[0, min(w, h) / 2]` for positive bounds, else `0`)
 /// onto both the visual effect view and its tint overlay so neither bleeds square corners.
 - (void)applyBlurCornerRadius:(CGFloat)cornerRadius;
+
+/// Applies a rounded corner clip radius and corner curve (`continuous` squircle vs circular) onto
+/// both the visual effect view and its tint overlay.
+- (void)applyBlurCornerRadius:(CGFloat)cornerRadius continuousCorners:(BOOL)continuousCorners;
 @end
 
 NS_ASSUME_NONNULL_END

@@ -339,6 +339,48 @@ final class BoxCurveClipper extends CustomClipper<Path> {
       radius != oldClipper.radius || continuous != oldClipper.continuous;
 }
 
+/// Foreground border painter stroking NativeView's [nvBoxPath] so selection borders match the
+/// exact `Circular` vs `Continuous` corner curve of [BoxCurveClipper].
+final class BoxCurveBorderPainter extends CustomPainter {
+  const BoxCurveBorderPainter({
+    required this.radius,
+    required this.continuous,
+    required this.color,
+    required this.strokeWidth,
+  });
+
+  final double radius;
+  final bool continuous;
+  final Color color;
+  final double strokeWidth;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty || strokeWidth <= 0) {
+      return;
+    }
+    final inset = strokeWidth * 0.5;
+    final rect = (Offset.zero & size).deflate(inset);
+    if (rect.isEmpty) {
+      return;
+    }
+    final innerRadius = math.max(0.0, radius - inset);
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..color = color
+      ..strokeWidth = strokeWidth
+      ..isAntiAlias = true;
+    canvas.drawPath(nvBoxPath(rect, innerRadius, continuous), paint);
+  }
+
+  @override
+  bool shouldRepaint(BoxCurveBorderPainter oldDelegate) =>
+      radius != oldDelegate.radius ||
+      continuous != oldDelegate.continuous ||
+      color != oldDelegate.color ||
+      strokeWidth != oldDelegate.strokeWidth;
+}
+
 /// Live composited stage widget painting [NvBlurTableLayerPainter] via [NvScenePainter].
 final class NvBlurSceneStage extends LeafRenderObjectWidget {
   const NvBlurSceneStage({

@@ -146,6 +146,11 @@ void main() {
 
       stage = tester.widget<NvBlurSceneStage>(find.byType(NvBlurSceneStage));
       expect(stage.config.cornerCurve, curve);
+      final tilePaint = tester.widget<CustomPaint>(
+        find.byKey(ValueKey<String>('tile-border-${ShowcaseMaterial.thick.keyName}')),
+      );
+      final borderPainter = tilePaint.foregroundPainter as BoxCurveBorderPainter;
+      expect(borderPainter.continuous, curve.isContinuous);
       expect(
         find.descendant(
           of: find.byKey(const ValueKey<String>('badge-curve')),

@@ -243,69 +243,79 @@ final class _MaterialBackdropTile extends StatelessWidget {
       child: InkWell(
         key: ValueKey<String>(material.keyName),
         onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: ClipPath(
-          clipper: BoxCurveClipper(radius: 12, continuous: continuous),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: <Color>[
-                  Color(0xFF06B6D4),
-                  Color(0xFFEC4899),
-                  Color(0xFFF59E0B),
-                ],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
+        customBorder: continuous
+            ? ContinuousRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              )
+            : RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
               ),
-              border: Border.all(
-                color: selected ? const Color(0xFFFFFFFF) : Colors.white24,
-                width: selected ? 2.0 : 1.0,
+        child: CustomPaint(
+          key: ValueKey<String>('tile-border-${material.keyName}'),
+          foregroundPainter: BoxCurveBorderPainter(
+            radius: 12,
+            continuous: continuous,
+            color: selected ? const Color(0xFFFFFFFF) : Colors.white24,
+            strokeWidth: selected ? 2.0 : 1.0,
+          ),
+          child: ClipPath(
+            clipper: BoxCurveClipper(radius: 12, continuous: continuous),
+            child: DecoratedBox(
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(
+                  colors: <Color>[
+                    Color(0xFF06B6D4),
+                    Color(0xFFEC4899),
+                    Color(0xFFF59E0B),
+                  ],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
               ),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Stack(
-              fit: StackFit.expand,
-              children: <Widget>[
-                Padding(
-                  padding: const EdgeInsets.all(4),
-                  child: ClipPath(
-                    clipper: BoxCurveClipper(radius: 9, continuous: continuous),
-                    child: BackdropFilter(
-                      key: ValueKey<String>('backdrop-${material.keyName}'),
-                      filter: ui.ImageFilter.blur(
-                        sigmaX: sigma,
-                        sigmaY: sigma,
-                        tileMode: ui.TileMode.clamp,
-                      ),
-                      child: ColoredBox(
-                        color: tintColor ?? const Color(0x18FFFFFF),
-                        child: Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              Text(
-                                material.label,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: Colors.white,
+              child: Stack(
+                fit: StackFit.expand,
+                children: <Widget>[
+                  Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: ClipPath(
+                      clipper: BoxCurveClipper(radius: 9, continuous: continuous),
+                      child: BackdropFilter(
+                        key: ValueKey<String>('backdrop-${material.keyName}'),
+                        filter: ui.ImageFilter.blur(
+                          sigmaX: sigma,
+                          sigmaY: sigma,
+                          tileMode: ui.TileMode.clamp,
+                        ),
+                        child: ColoredBox(
+                          color: tintColor ?? const Color(0x18FFFFFF),
+                          child: Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Text(
+                                  material.label,
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: Colors.white,
+                                  ),
                                 ),
-                              ),
-                              Text(
-                                '${sigma.toStringAsFixed(1)}px',
-                                style: const TextStyle(
-                                  fontSize: 10,
-                                  color: Colors.white70,
+                                Text(
+                                  '${sigma.toStringAsFixed(1)}px',
+                                  style: const TextStyle(
+                                    fontSize: 10,
+                                    color: Colors.white70,
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

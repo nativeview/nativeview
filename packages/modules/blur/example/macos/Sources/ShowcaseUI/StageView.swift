@@ -12,13 +12,15 @@ public struct BlurShowcaseView: View {
 
     public init(initialConfig: BlurShowcaseConfig = BlurShowcaseConfig()) {
         _config = State(initialValue: initialConfig)
-        let created: BlurShowcaseSceneBridge
+        _bridge = StateObject(wrappedValue: Self.makeBridge(initialConfig: initialConfig))
+    }
+
+    private static func makeBridge(initialConfig: BlurShowcaseConfig) -> BlurShowcaseSceneBridge {
         do {
-            created = try BlurShowcaseSceneBridge(initialConfig: initialConfig)
+            return try BlurShowcaseSceneBridge(initialConfig: initialConfig)
         } catch {
             fatalError("Failed to initialize BlurShowcaseSceneBridge: \(error)")
         }
-        _bridge = StateObject(wrappedValue: created)
     }
 
     public var body: some View {
@@ -112,6 +114,12 @@ public struct BlurShowcaseView: View {
                                 .fill(mat.swiftUIMaterial)
                                 .opacity(Double(config.sanitizedProps.intensity))
                                 .padding(4)
+                            if let tintOverlay = config.tint.overlayColor {
+                                RoundedRectangle(cornerRadius: 10, style: config.cornerCurve.swiftUIStyle)
+                                    .fill(tintOverlay)
+                                    .opacity(Double(config.sanitizedProps.intensity))
+                                    .padding(4)
+                            }
                             VStack(spacing: 2) {
                                 Text(ShowcaseMaterials.label(for: mat))
                                     .font(.caption.weight(.semibold))

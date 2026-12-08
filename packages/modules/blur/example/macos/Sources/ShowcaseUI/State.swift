@@ -86,6 +86,19 @@ public enum ShowcaseTint: String, CaseIterable, Identifiable, Sendable {
         case .warmAmber: Color(.sRGB, red: 217 / 255, green: 119 / 255, blue: 6 / 255, opacity: 0.85)
         }
     }
+
+    /// True translucent overlay color matching `rgba` for preview tiles and stage parity.
+    public var overlayColor: Color? {
+        guard let rgba else { return nil }
+        let p = rgba.packed
+        return Color(
+            .sRGB,
+            red: Double(p & 0xFF) / 255.0,
+            green: Double((p >> 8) & 0xFF) / 255.0,
+            blue: Double((p >> 16) & 0xFF) / 255.0,
+            opacity: Double((p >> 24) & 0xFF) / 255.0
+        )
+    }
 }
 
 /// Corner curve option matching `Visual.cornerCurve` (`NvCornerCurve`).

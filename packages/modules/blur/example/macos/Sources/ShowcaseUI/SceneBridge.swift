@@ -29,6 +29,8 @@ private final class SceneState: @unchecked Sendable {
     private var textSlab: [UInt8] = []
     private var tables: [TableBuffer] = []
     private var frameId: UInt64 = 0
+    private var publishedFrameId: UInt64 = 0
+    private var cachedSceneView: NvSceneView?
     private var pinned: [UnsafeMutableRawPointer] = []
     private var tableViews: [NvTableView] = []
     private var facts = SceneFactsTable<NvSceneFact>(nodeCapacity: 0) {
@@ -48,12 +50,16 @@ private final class SceneState: @unchecked Sendable {
 
         for ptr in pinned { ptr.deallocate() }
         pinned.removeAll()
+        tableViews.removeAll()
+        cachedSceneView = nil
+        publishedFrameId = 0
         rows = [NvNodeRow()]
         rects = [NvLayoutRect()]
         children = []
         textSlab = []
         tables = []
         frameId &+= 1
+        if frameId == 0 { frameId = 1 }
 
         let width = max(320, stageSize.width)
         let height = max(200, stageSize.height)
@@ -159,6 +165,10 @@ private final class SceneState: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
 
+        if let cached = cachedSceneView, publishedFrameId == frameId {
+            return cached
+        }
+
         for ptr in pinned { ptr.deallocate() }
         pinned.removeAll()
 
@@ -200,7 +210,7 @@ private final class SceneState: @unchecked Sendable {
             NvSceneFact(fact_id: $0, stride: $1, count: $2, data: $3)
         }
 
-        return NvSceneView(
+        let view = NvSceneView(
             schema_hash: NV_RUNTIME_SCHEMA_HASH,
             frame_id: frameId,
             node_capacity: UInt32(rows.count),
@@ -235,6 +245,9 @@ private final class SceneState: @unchecked Sendable {
             facts: UnsafePointer(facts.entries.baseAddress),
             fact_count: facts.count
         )
+        cachedSceneView = view
+        publishedFrameId = frameId
+        return view
     }
 
     private func pin<T>(_ values: [T]) -> UnsafePointer<T>? {
@@ -523,12 +536,17 @@ public final class BlurShowcaseSceneBridge: ObservableObject {
         self.overlayComponent = NvBlurOverlayComponent()
         self.state.rebuild(config: initialConfig, stageSize: ShowcaseBackdrop.stageSize)
         let registry = NvSwiftUIComponentRegistry(overlays: [overlayComponent])
-        self.controller = try NvSurfaceController(
-            surfaceId: allocated.surfaceId,
-            getInterface: showcaseNoAppInterface,
-            runtimeApi: RuntimeRegistry.runtimeApi,
-            components: registry
-        )
+        do {
+            self.controller = try NvSurfaceController(
+                surfaceId: allocated.surfaceId,
+                getInterface: showcaseNoAppInterface,
+                runtimeApi: RuntimeRegistry.runtimeApi,
+                components: registry
+            )
+        } catch {
+            RuntimeRegistry.shared.remove(surfaceId: allocated.surfaceId)
+            throw error
+        }
         self.controller.store.sync()
     }
 

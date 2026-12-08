@@ -195,4 +195,52 @@ final class OverlayMappingTests: XCTestCase {
         XCTAssertGreaterThan(cgImage.width, 0)
         XCTAssertGreaterThan(cgImage.height, 0)
     }
+
+    @MainActor
+    func testCornerCurveToggleUpdatesMountedBlurSurfaceLayerCurve() throws {
+        let _ = NSApplication.shared
+
+        let bridge = try BlurShowcaseSceneBridge(
+            initialConfig: BlurShowcaseConfig(
+                material: .regular,
+                intensity: 1.0,
+                tint: .deepIndigo,
+                cornerCurve: .circular,
+                cornerRadius: 24
+            )
+        )
+        let hosting = NSHostingView(rootView: NvSceneCanvasView(controller: bridge.controller))
+        hosting.frame = CGRect(origin: .zero, size: ShowcaseBackdrop.stageSize)
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: ShowcaseBackdrop.stageSize),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = hosting
+        defer { window.contentView = nil }
+
+        hosting.layoutSubtreeIfNeeded()
+        pumpRunLoop(0.06)
+
+        let blurView = try XCTUnwrap(findViews(NvAppleBlurSurfaceView.self, in: hosting).first)
+        XCTAssertEqual(blurView.layer?.cornerCurve, .circular)
+        XCTAssertEqual(blurView.nvTintOverlayView?.layer?.cornerCurve, .circular)
+
+        bridge.update(
+            config: BlurShowcaseConfig(
+                material: .regular,
+                intensity: 1.0,
+                tint: .deepIndigo,
+                cornerCurve: .continuous,
+                cornerRadius: 24
+            )
+        )
+        hosting.layoutSubtreeIfNeeded()
+        pumpRunLoop(0.05)
+
+        XCTAssertTrue(blurView.nvBlurContinuousCorners)
+        XCTAssertEqual(blurView.layer?.cornerCurve, .continuous)
+        XCTAssertEqual(blurView.nvTintOverlayView?.layer?.cornerCurve, .continuous)
+    }
 }

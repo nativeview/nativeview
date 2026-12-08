@@ -325,5 +325,83 @@ final class BlurSwiftUITests: XCTestCase {
 
         window.contentView = nil
     }
+
+    @MainActor
+    func testContinuousCornerCurvePropagatesToBlurAndTintLayersAtSameRadius() throws {
+        let _ = NSApplication.shared
+
+        let root = d.addNode(rect: CGRect(x: 0, y: 0, width: 320, height: 220))
+        let blurNode = d.addNode(parent: root, rect: CGRect(x: 20, y: 20, width: 280, height: 180))
+        d.setChildren(root, [blurNode])
+
+        d.edit(NvTables.Visual.key, words: NvTables.Visual.words, sparse: false, defaults: NvTables.Visual.defaults, blurNode) {
+            NvSwiftUISceneDouble.put(&$0, NvTables.Visual.borderRadius, Float(32).bitPattern)
+            NvSwiftUISceneDouble.put(&$0, NvTables.Visual.cornerCurve, UInt32(NV_CORNER_CURVE_CIRCULAR))
+        }
+        putBlurRow(
+            d,
+            node: blurNode,
+            material: NvBlurMaterial.regular.rawValue,
+            intensity: 1.0,
+            tint: Rgba.pack(49, 46, 129, 112)
+        )
+
+        let registry = NvSwiftUIComponentRegistry(overlays: [NvBlurOverlayComponent()])
+        let controller = try d.makeController(surfaceId: 93, components: registry)
+        controller.store.sync()
+
+        let hosting = NSHostingView(rootView: NvSceneCanvasView(controller: controller))
+        hosting.frame = CGRect(x: 0, y: 0, width: 320, height: 220)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 220),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = hosting
+        defer { window.contentView = nil }
+        hosting.layoutSubtreeIfNeeded()
+        nvPumpRunLoop(0.08)
+
+        let blurView = try XCTUnwrap(nvFindViews(NvAppleBlurSurfaceView.self, in: hosting).first)
+        XCTAssertFalse(blurView.nvBlurContinuousCorners)
+        XCTAssertEqual(blurView.nvBlurCornerRadius, 32.0, accuracy: 1e-3)
+        XCTAssertEqual(blurView.layer?.cornerCurve, .circular)
+        XCTAssertEqual(blurView.nvTintOverlayView?.layer?.cornerCurve, .circular)
+        let circularMask = try XCTUnwrap(blurView.maskImage)
+
+        // Toggle to continuous at the exact same radius (32 pt).
+        d.edit(NvTables.Visual.key, words: NvTables.Visual.words, sparse: false, defaults: NvTables.Visual.defaults, blurNode) {
+            NvSwiftUISceneDouble.put(&$0, NvTables.Visual.borderRadius, Float(32).bitPattern)
+            NvSwiftUISceneDouble.put(&$0, NvTables.Visual.cornerCurve, UInt32(NV_CORNER_CURVE_CONTINUOUS))
+        }
+        d.frameId += 1
+        controller.store.sync()
+        hosting.layoutSubtreeIfNeeded()
+        nvPumpRunLoop(0.06)
+
+        XCTAssertTrue(blurView.nvBlurContinuousCorners)
+        XCTAssertEqual(blurView.nvBlurCornerRadius, 32.0, accuracy: 1e-3)
+        XCTAssertEqual(blurView.layer?.cornerCurve, .continuous)
+        XCTAssertEqual(blurView.nvTintOverlayView?.layer?.cornerCurve, .continuous)
+        let continuousMask = try XCTUnwrap(blurView.maskImage)
+        XCTAssertFalse(circularMask === continuousMask, "toggling cornerCurve at the same radius must regenerate maskImage")
+        XCTAssertEqual(continuousMask.size.width, 280.0, accuracy: 1.0)
+        XCTAssertEqual(continuousMask.size.height, 180.0, accuracy: 1.0)
+
+        // Toggle back to circular at the exact same radius (32 pt).
+        d.edit(NvTables.Visual.key, words: NvTables.Visual.words, sparse: false, defaults: NvTables.Visual.defaults, blurNode) {
+            NvSwiftUISceneDouble.put(&$0, NvTables.Visual.borderRadius, Float(32).bitPattern)
+            NvSwiftUISceneDouble.put(&$0, NvTables.Visual.cornerCurve, UInt32(NV_CORNER_CURVE_CIRCULAR))
+        }
+        d.frameId += 1
+        controller.store.sync()
+        hosting.layoutSubtreeIfNeeded()
+        nvPumpRunLoop(0.06)
+
+        XCTAssertFalse(blurView.nvBlurContinuousCorners)
+        XCTAssertEqual(blurView.layer?.cornerCurve, .circular)
+        XCTAssertEqual(blurView.nvTintOverlayView?.layer?.cornerCurve, .circular)
+    }
     #endif
 }

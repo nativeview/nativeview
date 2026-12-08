@@ -75,7 +75,8 @@ private func nvApplyBlurSurface(_ descriptor: NvBlurSurfaceDescriptor, to view: 
         tintRgba: descriptor.props.tint?.packed ?? 0,
         baseOpacity: Float(descriptor.baseOpacity),
         visible: true,
-        cornerRadius: descriptor.cornerRadius
+        cornerRadius: descriptor.cornerRadius,
+        continuousCorners: descriptor.continuousCorners
     )
 }
 
@@ -88,7 +89,8 @@ private func nvDismantleBlurSurfaceView(_ view: NvAppleBlurSurfaceView) {
         tintRgba: 0,
         baseOpacity: 0,
         visible: false,
-        cornerRadius: 0
+        cornerRadius: 0,
+        continuousCorners: false
     )
     view.removeFromSuperview()
 }
