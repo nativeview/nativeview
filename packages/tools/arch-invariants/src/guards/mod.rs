@@ -149,6 +149,7 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     idx inline_style_keys::check_no_inline_css_style_attrs,
     idx manifest_boundaries::check_multi_language_module_and_host_boundaries,
     idx manifest_boundaries::packs::check_pack_manifest_sync,
+    idx manifest_boundaries::test_settings::check_android_gradle_test_settings_sync,
     idx native::build::check_core_zero_native_cxx,
     idx native::os_unification::check_os_module_single_source,
     idx guards::persistence::check_banned_legacy_persistence_symbols,

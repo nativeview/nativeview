@@ -184,6 +184,17 @@ fn pack_manifest_sync() {
     );
 }
 
+/// Enforces [INV:android-test-settings-sync].
+#[test]
+fn android_gradle_test_settings_sync() {
+    let idx = repo_index();
+    let violations = manifest_boundaries::test_settings::check_android_gradle_test_settings_sync(idx);
+    assert_no_violations(
+        "Every com.android.library leaf under packages/modules/*/{android,compose}, standalone-tested flutter/android, backends, and packs must be registered in gradle/test-settings.gradle.kts ([INV:android-test-settings-sync])",
+        &violations,
+    );
+}
+
 /// Enforces [INV:zero-overhead-component-dispatch].
 #[test]
 fn zero_overhead_component_dispatch_in_backends() {
