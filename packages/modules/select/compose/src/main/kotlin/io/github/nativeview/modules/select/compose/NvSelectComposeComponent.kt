@@ -2,6 +2,7 @@ package io.github.nativeview.modules.select.compose
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -75,6 +76,7 @@ data class NvSelectSnapshot(
     val hasExplicitFontSize: Boolean = false,
     val hasExplicitFontWeight: Boolean = false,
     val hasVisualChildren: Boolean = false,
+    val colorScheme: Int = NvTables.Values.ColorSchemeHint.AUTO,
 ) : NvComponentSnapshot
 
 private fun Modifier.applyNvVisualBox(box: NvBox): Modifier {
@@ -158,6 +160,8 @@ class NvSelectComposeComponent : NvComposeNativeViewComponent {
                 hasExplicitFontWeight = typo.isExplicit(tr, NvTables.Typography.FONT_WEIGHT)
             }
         }
+        val tables = SceneSemantics.Tables().bind(scene)
+        val colorScheme = SceneSemantics.effectiveColorScheme(scene, tables, nodeIndex)
         return NvSelectSnapshot(
             options = options,
             resourceId = resId,
@@ -173,6 +177,7 @@ class NvSelectComposeComponent : NvComposeNativeViewComponent {
             hasExplicitFontSize = hasExplicitFontSize,
             hasExplicitFontWeight = hasExplicitFontWeight,
             hasVisualChildren = hasVisual,
+            colorScheme = colorScheme,
         )
     }
 
@@ -220,16 +225,22 @@ class NvSelectComposeComponent : NvComposeNativeViewComponent {
 
         val hasSelection = snap.selectedIndex in snap.options.indices
         val displayText = if (hasSelection) snap.options[snap.selectedIndex].label() else snap.placeholder
-        val bgColor = if ((node.box.background ushr 24) != 0) {
+        val isDark = when (snap.colorScheme) {
+            NvTables.Values.ColorSchemeHint.DARK -> true
+            NvTables.Values.ColorSchemeHint.LIGHT -> false
+            else -> isSystemInDarkTheme()
+        }
+        val hasVisBg = (node.box.background ushr 24) != 0
+        val bgColor = if (hasVisBg) {
             Color(Rgba.toArgb(node.box.background))
         } else {
-            Color(Rgba.toArgb(SelectModel.defaultBgRgba()))
+            Color(Rgba.toArgb(SelectModel.defaultBgRgba(isDark)))
         }
         val hasExplicitBorder = node.box.borderWidth > 0f && (node.box.borderColor ushr 24) != 0
         val borderColor = if (hasExplicitBorder) {
             Color(Rgba.toArgb(node.box.borderColor))
         } else {
-            Color(Rgba.toArgb(SelectModel.borderRgba(snap.hasTint, snap.tintRgba)))
+            Color(Rgba.toArgb(SelectModel.borderRgba(snap.hasTint, snap.tintRgba, isDark)))
         }
         val borderWidth = if (hasExplicitBorder) node.box.borderWidth.dp else 1.dp
         val radiusDp = when {
@@ -238,18 +249,22 @@ class NvSelectComposeComponent : NvComposeNativeViewComponent {
             else -> NvSelectPolicy.SELECT_CORNER_RADIUS_PX.toFloat()
         }
         val shape: Shape = if (radiusDp > 0f) RoundedCornerShape(radiusDp.dp) else RectangleShape
-        val hasCustomColor = (snap.hasExplicitTextColor || node.textStyle.color != SceneSemantics.DEFAULT_COLOR) &&
+        val hasInheritedText = hasVisBg &&
+            node.textStyle.color != SceneSemantics.DEFAULT_COLOR &&
             Rgba.a(node.textStyle.color) > 0
-        val resolvedTextColor = if (hasCustomColor) {
-            Color(Rgba.toArgb(node.textStyle.color))
+        val hasCustomColor = (snap.hasExplicitTextColor && Rgba.a(node.textStyle.color) > 0) || hasInheritedText
+        val resolvedTextRgba = if (hasCustomColor) {
+            node.textStyle.color
         } else {
-            Color(Rgba.toArgb(SelectModel.defaultTextRgba()))
+            SelectModel.defaultTextRgba(isDark)
         }
+        val resolvedTextColor = Color(Rgba.toArgb(resolvedTextRgba))
         val textColor = if (hasSelection) {
             resolvedTextColor
         } else {
-            Color(Rgba.toArgb(SelectModel.defaultPlaceholderRgba()))
+            Color(Rgba.toArgb(SelectModel.defaultPlaceholderRgba(isDark)))
         }
+        val popupBgColor = Color(Rgba.toArgb(SelectModel.popupBgRgba(node.box.background, isDark, resolvedTextRgba)))
         val fontSizeSp = if (
             (snap.hasExplicitFontSize || node.textStyle.fontSize != SceneSemantics.DEFAULT_FONT_SIZE) &&
             node.textStyle.fontSize.isFinite() &&
@@ -326,20 +341,27 @@ class NvSelectComposeComponent : NvComposeNativeViewComponent {
                 ExposedDropdownMenu(
                     expanded = expanded && canOpen,
                     onDismissRequest = { expanded = false },
+                    containerColor = popupBgColor,
                 ) {
                     snap.options.forEachIndexed { idx, opt ->
                         val isSelected = idx == snap.selectedIndex
+                        val itemColor = if (opt.disabled()) {
+                            resolvedTextColor.copy(alpha = SelectModel.DISABLED_OPACITY)
+                        } else {
+                            resolvedTextColor
+                        }
                         DropdownMenuItem(
                             text = {
                                 Text(
                                     text = opt.label(),
+                                    color = itemColor,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             },
                             enabled = !opt.disabled(),
                             trailingIcon = if (isSelected) {
-                                { Text(text = "\u2713", fontSize = 14.sp) }
+                                { Text(text = "\u2713", color = itemColor, fontSize = 14.sp) }
                             } else {
                                 null
                             },

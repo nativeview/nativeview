@@ -14,6 +14,8 @@ import android.widget.SeekBar;
 import io.github.nativeview.android.NvAndroidNativeViewComponent;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Key64;
+import io.github.nativeview.host.LeafMeasure;
+import io.github.nativeview.host.NativeRuntime;
 import io.github.nativeview.host.Rgba;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.SceneSemantics;
@@ -81,6 +83,49 @@ public final class NvSliderAndroidComponent implements NvAndroidNativeViewCompon
     @Override
     public boolean ownsVisualStyle(int subtag) {
         return subtag != SUBTAG_CONTAINER;
+    }
+
+    @Override
+    public boolean hasLeafMeasurer() {
+        return true;
+    }
+
+    @Override
+    public boolean measureLeaf(
+            Context context,
+            float density,
+            float fontScale,
+            NativeRuntime.TextMeasurer textMeasurer,
+            LeafMeasure.Input in,
+            float[] outWh) {
+        if (LeafMeasure.hasVisualChildren(in.flags)) return false;
+        final boolean vertical = LeafMeasure.rowBits(in.rowWords, NvSliderTables.Slider.VERTICAL, 0) != 0;
+        final float insetX = LeafMeasure.clampNonNeg(in.paddingX) + LeafMeasure.clampNonNeg(in.borderWidth) * 2f;
+        final float insetY = LeafMeasure.clampNonNeg(in.paddingY) + LeafMeasure.clampNonNeg(in.borderWidth) * 2f;
+        final float baseW = vertical ? NvSliderPolicy.SLIDER_THICKNESS_PX : NvSliderPolicy.SLIDER_DEFAULT_LENGTH_PX;
+        final float baseH = vertical ? NvSliderPolicy.SLIDER_DEFAULT_LENGTH_PX : NvSliderPolicy.SLIDER_THICKNESS_PX;
+        final float cw = Math.max(0f, baseW - insetX);
+        final float ch = Math.max(0f, baseH - insetY);
+        final float thumbW = Math.max(0f, NvSliderPolicy.SLIDER_THUMB_DIAMETER_PX - insetX);
+        final float thumbH = Math.max(0f, NvSliderPolicy.SLIDER_THUMB_DIAMETER_PX - insetY);
+        float iw = cw;
+        float ih = ch;
+        if (!vertical) {
+            if (in.availWidthKind == NvRuntimeAbi.AVAIL_SPACE_DEFINITE) {
+                iw = Math.min(cw, LeafMeasure.clampNonNeg(in.availWidth));
+            } else if (in.availWidthKind == NvRuntimeAbi.AVAIL_SPACE_MIN_CONTENT) {
+                iw = thumbW;
+            }
+        } else {
+            if (in.availHeightKind == NvRuntimeAbi.AVAIL_SPACE_DEFINITE) {
+                ih = Math.min(ch, LeafMeasure.clampNonNeg(in.availHeight));
+            } else if (in.availHeightKind == NvRuntimeAbi.AVAIL_SPACE_MIN_CONTENT) {
+                ih = thumbH;
+            }
+        }
+        outWh[0] = LeafMeasure.hasKnown(in.knownWidth) ? LeafMeasure.clampNonNeg(in.knownWidth) : iw;
+        outWh[1] = LeafMeasure.hasKnown(in.knownHeight) ? LeafMeasure.clampNonNeg(in.knownHeight) : ih;
+        return true;
     }
 
     @Override

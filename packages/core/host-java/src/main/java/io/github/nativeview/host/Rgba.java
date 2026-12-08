@@ -24,4 +24,24 @@ public final class Rgba {
     public static int toArgb(int packed) {
         return (packed & 0xFF00FF00) | (packed & 0xFF) << 16 | (packed >>> 16) & 0xFF;
     }
+
+    /**
+     * Composites a possibly translucent packed {@code RGBA8888} foreground over an opaque packed
+     * {@code RGBA8888} base surface, always returning an opaque ({@code alpha == 255}) color.
+     */
+    public static int compositeOverOpaque(int fgRgba, int opaqueBgRgba) {
+        final int a = a(fgRgba);
+        if (a >= 255) return fgRgba;
+        if (a <= 0) return opaqueBgRgba | 0xFF000000;
+        final int inv = 255 - a;
+        final int r = (r(fgRgba) * a + r(opaqueBgRgba) * inv + 127) / 255;
+        final int g = (g(fgRgba) * a + g(opaqueBgRgba) * inv + 127) / 255;
+        final int b = (b(fgRgba) * a + b(opaqueBgRgba) * inv + 127) / 255;
+        return (0xFF << 24) | (b << 16) | (g << 8) | r;
+    }
+
+    /** Perceived sRGB luminance in {@code [0, 255]} (fast integer Rec.709 approximation). */
+    public static int luma(int packed) {
+        return (r(packed) * 54 + g(packed) * 183 + b(packed) * 19) >>> 8;
+    }
 }

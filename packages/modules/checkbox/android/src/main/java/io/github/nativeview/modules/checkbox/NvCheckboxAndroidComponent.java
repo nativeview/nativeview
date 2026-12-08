@@ -22,6 +22,8 @@ import android.widget.FrameLayout;
 import io.github.nativeview.android.NvAndroidNativeViewComponent;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Key64;
+import io.github.nativeview.host.LeafMeasure;
+import io.github.nativeview.host.NativeRuntime;
 import io.github.nativeview.host.Rgba;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.SceneSemantics;
@@ -90,6 +92,23 @@ public final class NvCheckboxAndroidComponent implements NvAndroidNativeViewComp
     @Override
     public boolean handlesPress() {
         return true;
+    }
+
+    @Override
+    public boolean hasLeafMeasurer() {
+        return true;
+    }
+
+    @Override
+    public boolean measureLeaf(
+            Context context,
+            float density,
+            float fontScale,
+            NativeRuntime.TextMeasurer textMeasurer,
+            LeafMeasure.Input in,
+            float[] outWh) {
+        final float sz = (float) NvCheckboxPolicy.CHECKBOX_BOX_SIZE_PX;
+        return LeafMeasure.fixedBox(in, sz, sz, outWh);
     }
 
     @Override

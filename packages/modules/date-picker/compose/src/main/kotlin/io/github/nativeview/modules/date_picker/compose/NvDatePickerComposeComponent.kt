@@ -3,6 +3,7 @@ package io.github.nativeview.modules.date_picker.compose
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -84,6 +85,7 @@ data class NvDatePickerSnapshot(
     val hasExplicitFontSize: Boolean = false,
     val hasExplicitFontWeight: Boolean = false,
     val hasVisualChildren: Boolean = false,
+    val colorScheme: Int = NvTables.Values.ColorSchemeHint.AUTO,
 ) : NvComponentSnapshot
 
 private fun Modifier.applyNvVisualBox(box: NvBox): Modifier {
@@ -205,6 +207,8 @@ class NvDatePickerComposeComponent : NvComposeNativeViewComponent {
                 hasExplicitFontWeight = typo.isExplicit(tr, NvTables.Typography.FONT_WEIGHT)
             }
         }
+        val tables = SceneSemantics.Tables().bind(scene)
+        val colorScheme = SceneSemantics.effectiveColorScheme(scene, tables, nodeIndex)
         return NvDatePickerSnapshot(
             value = model.value(),
             min = model.min(),
@@ -220,6 +224,7 @@ class NvDatePickerComposeComponent : NvComposeNativeViewComponent {
             hasExplicitFontSize = hasExplicitFontSize,
             hasExplicitFontWeight = hasExplicitFontWeight,
             hasVisualChildren = hasVisual,
+            colorScheme = colorScheme,
         )
     }
 
@@ -266,16 +271,22 @@ class NvDatePickerComposeComponent : NvComposeNativeViewComponent {
 
         val iso = DatePickerModel.formatIsoDate(snap.value)
         val displayText = iso ?: snap.placeholder
-        val bgColor = if ((node.box.background ushr 24) != 0) {
+        val isDark = when (snap.colorScheme) {
+            NvTables.Values.ColorSchemeHint.DARK -> true
+            NvTables.Values.ColorSchemeHint.LIGHT -> false
+            else -> isSystemInDarkTheme()
+        }
+        val hasVisBg = (node.box.background ushr 24) != 0
+        val bgColor = if (hasVisBg) {
             Color(Rgba.toArgb(node.box.background))
         } else {
-            Color(Rgba.toArgb(DatePickerModel.defaultBgRgba()))
+            Color(Rgba.toArgb(DatePickerModel.defaultBgRgba(isDark)))
         }
         val hasExplicitBorder = node.box.borderWidth > 0f && (node.box.borderColor ushr 24) != 0
         val borderColor = if (hasExplicitBorder) {
             Color(Rgba.toArgb(node.box.borderColor))
         } else {
-            Color(Rgba.toArgb(DatePickerModel.borderRgba(snap.hasTint, snap.tintRgba)))
+            Color(Rgba.toArgb(DatePickerModel.borderRgba(snap.hasTint, snap.tintRgba, isDark)))
         }
         val borderWidth = if (hasExplicitBorder) node.box.borderWidth.dp else 1.dp
         val radiusDp = when {
@@ -284,17 +295,19 @@ class NvDatePickerComposeComponent : NvComposeNativeViewComponent {
             else -> NvDatePickerPolicy.DATE_PICKER_CORNER_RADIUS_PX.toFloat()
         }
         val shape: Shape = if (radiusDp > 0f) RoundedCornerShape(radiusDp.dp) else RectangleShape
-        val hasCustomColor = (snap.hasExplicitTextColor || node.textStyle.color != SceneSemantics.DEFAULT_COLOR) &&
+        val hasInheritedText = hasVisBg &&
+            node.textStyle.color != SceneSemantics.DEFAULT_COLOR &&
             Rgba.a(node.textStyle.color) > 0
+        val hasCustomColor = (snap.hasExplicitTextColor && Rgba.a(node.textStyle.color) > 0) || hasInheritedText
         val resolvedTextColor = if (hasCustomColor) {
             Color(Rgba.toArgb(node.textStyle.color))
         } else {
-            Color(Rgba.toArgb(DatePickerModel.defaultTextRgba()))
+            Color(Rgba.toArgb(DatePickerModel.defaultTextRgba(isDark)))
         }
         val textColor = if (iso != null) {
             resolvedTextColor
         } else {
-            Color(Rgba.toArgb(DatePickerModel.defaultPlaceholderRgba()))
+            Color(Rgba.toArgb(DatePickerModel.defaultPlaceholderRgba(isDark)))
         }
         val fontSizeSp = if (
             (snap.hasExplicitFontSize || node.textStyle.fontSize != SceneSemantics.DEFAULT_FONT_SIZE) &&

@@ -100,6 +100,10 @@ final class NvViewA11y {
                     surface.send(r -> r.contextMenu(nodeId, NvSceneRenderer.now(), widthDp * 0.5f, heightDp * 0.5f));
                     return true;
                 }
+                if (action == AccessibilityNodeInfo.ACTION_FOCUS) {
+                    if (!host.isFocusable()) return false;
+                    return host.hasFocus() || host.requestFocus() || host.requestFocusFromTouch();
+                }
                 return super.performAccessibilityAction(host, action, args);
             }
             if (action == AccessibilityNodeInfo.ACTION_CLICK) {
@@ -113,7 +117,7 @@ final class NvViewA11y {
             }
             if (action == AccessibilityNodeInfo.ACTION_FOCUS) {
                 if (!focusable) return false;
-                return host.hasFocus() || host.requestFocus();
+                return host.hasFocus() || host.requestFocus() || host.requestFocusFromTouch();
             }
             if (isSetProgress
                     && args != null

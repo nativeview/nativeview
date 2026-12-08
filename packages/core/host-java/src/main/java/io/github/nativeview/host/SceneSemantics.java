@@ -155,6 +155,30 @@ public final class SceneSemantics {
         return false;
     }
 
+    /**
+     * Resolves inherited {@code Visual.COLOR_SCHEME} by walking from {@code index} up to the root
+     * for the nearest explicit {@code ColorSchemeHint.LIGHT} or {@code ColorSchemeHint.DARK}, or
+     * {@code ColorSchemeHint.AUTO} when unset.
+     */
+    public static int effectiveColorScheme(SceneReader s, Tables t, int index) {
+        if (s == null || t == null || t.visual == null || index <= 0) {
+            return NvTables.Values.ColorSchemeHint.AUTO;
+        }
+        for (int i = index, steps = 0; i > 0 && steps < s.nodeCapacity(); steps++) {
+            final int r = s.rowOf(t.visual, i);
+            if (r >= 0) {
+                final int cs = t.visual.u32(r, NvTables.Visual.COLOR_SCHEME);
+                if (cs == NvTables.Values.ColorSchemeHint.LIGHT
+                        || cs == NvTables.Values.ColorSchemeHint.DARK) {
+                    return cs;
+                }
+            }
+            final int p = s.parent(i);
+            i = p == 0 ? 0 : s.resolve(p);
+        }
+        return NvTables.Values.ColorSchemeHint.AUTO;
+    }
+
     /** True when {@code role="presentation"} applies without WAI-ARIA focusable/global-ARIA conflict. */
     public static boolean isEffectivePresentation(SceneReader s, Tables t, int index, int a11yRow) {
         if (s == null || t == null || t.accessibility == null || a11yRow < 0) return false;

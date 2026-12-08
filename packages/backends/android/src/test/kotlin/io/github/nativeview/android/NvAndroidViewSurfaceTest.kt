@@ -792,32 +792,35 @@ class NvAndroidViewSurfaceTest {
         val activity = Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
         val backend = FakeSurfaceBackend().apply { rawPointerEnabled = true }
         val scene = TestScene(frameId = 1L)
-            .node(2, 1, 0f, 0f, 200f, 100f)
-            .node(3, 2, 0f, 50f, 100f, 40f)
+            .node(2, 1, 0f, 0f, 200f, 120f)
+            .node(3, 2, 0f, 20f, 100f, 40f)
+            .node(4, 2, 0f, 70f, 100f, 40f)
         val interaction = scene.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
         scene.setEvents(interaction, 3, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
+        scene.setEvents(interaction, 4, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
         val text = scene.table(NvTables.Text.KEY, NvTables.Text.WORDS)
         scene.set(text, 3, NvTables.Text.TEXT, "Action")
+        scene.set(text, 4, NvTables.Text.TEXT, "Other")
         backend.nextScene = scene
 
         val surface = NvAndroidViewSurface(activity, 9, backend)
         activity.setContentView(surface)
         surface.attachApp("/libnv_app.so", false)
-        surface.measure(MeasureSpec.makeMeasureSpec(200, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(100, MeasureSpec.EXACTLY))
-        surface.layout(0, 0, 200, 100)
+        surface.measure(MeasureSpec.makeMeasureSpec(200, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(120, MeasureSpec.EXACTLY))
+        surface.layout(0, 0, 200, 120)
         shadowOf(android.os.Looper.getMainLooper()).idle()
         assertTrue(surface.isAttachedToWindow)
 
-        val buttonView = findTextView(surface, "Action")
-        assertNotNull(buttonView)
+        val buttonView = findTextView(surface, "Action")!!
+        val otherView = findTextView(surface, "Other")!!
 
         // 1. Touch DOWN + UP directly on the attached pressable View: AOSP queues View.post(mPerformClick).
         //    Raw pointer UP already targeted core (POINTER_OUTCOME_TARGETED), so running the Looper
         //    must suppress the deferred OnClickListener instead of emitting a duplicate PRESS.
         backend.sentRings.clear()
         backend.rawOutcomeHandler = { NvRuntimeAbi.POINTER_OUTCOME_TARGETED }
-        val d1 = MotionEvent.obtain(100L, 100L, MotionEvent.ACTION_DOWN, 20f, 70f, 0)
-        val u1 = MotionEvent.obtain(100L, 120L, MotionEvent.ACTION_UP, 20f, 70f, 0)
+        val d1 = MotionEvent.obtain(100L, 100L, MotionEvent.ACTION_DOWN, 20f, 40f, 0)
+        val u1 = MotionEvent.obtain(100L, 120L, MotionEvent.ACTION_UP, 20f, 40f, 0)
         surface.dispatchTouchEvent(d1)
         surface.dispatchTouchEvent(u1)
         d1.recycle()
@@ -827,25 +830,155 @@ class NvAndroidViewSurfaceTest {
         assertEquals(NvAbi.INTERACTION_EVENT_POINTER_DOWN, backend.sentRings[0].event(0))
         assertEquals(NvAbi.INTERACTION_EVENT_POINTER_UP, backend.sentRings[1].event(0))
 
-        // 2. Subsequent programmatic / TalkBack performClick() must still emit PRESS.
+        // 2. Rapid double-tap (d1, u1, d2, u2 before Looper.idle()): Tap 2 ACTION_DOWN must NOT wipe
+        //    Tap 1's pending per-target suppression; ZERO duplicate PRESS events may fire.
         backend.sentRings.clear()
-        assertTrue(buttonView!!.performClick())
+        val rd1 = MotionEvent.obtain(150L, 150L, MotionEvent.ACTION_DOWN, 20f, 40f, 0)
+        val ru1 = MotionEvent.obtain(150L, 160L, MotionEvent.ACTION_UP, 20f, 40f, 0)
+        val rd2 = MotionEvent.obtain(170L, 170L, MotionEvent.ACTION_DOWN, 20f, 40f, 0)
+        val ru2 = MotionEvent.obtain(170L, 180L, MotionEvent.ACTION_UP, 20f, 40f, 0)
+        surface.dispatchTouchEvent(rd1)
+        surface.dispatchTouchEvent(ru1)
+        surface.dispatchTouchEvent(rd2)
+        surface.dispatchTouchEvent(ru2)
+        rd1.recycle(); ru1.recycle(); rd2.recycle(); ru2.recycle()
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(4, backend.sentRings.size)
+        assertEquals(NvAbi.INTERACTION_EVENT_POINTER_DOWN, backend.sentRings[0].event(0))
+        assertEquals(NvAbi.INTERACTION_EVENT_POINTER_UP, backend.sentRings[1].event(0))
+        assertEquals(NvAbi.INTERACTION_EVENT_POINTER_DOWN, backend.sentRings[2].event(0))
+        assertEquals(NvAbi.INTERACTION_EVENT_POINTER_UP, backend.sentRings[3].event(0))
+
+        // 3. Cross-view isolation: tapping Action must NOT suppress Other.performClick() before idle(),
+        //    and Action's own deferred mPerformClick is still suppressed when idle() runs.
+        backend.sentRings.clear()
+        val cd = MotionEvent.obtain(200L, 200L, MotionEvent.ACTION_DOWN, 20f, 40f, 0)
+        val cu = MotionEvent.obtain(200L, 210L, MotionEvent.ACTION_UP, 20f, 40f, 0)
+        surface.dispatchTouchEvent(cd)
+        surface.dispatchTouchEvent(cu)
+        cd.recycle(); cu.recycle()
+        backend.sentRings.clear()
+        assertTrue(otherView.performClick())
         assertEquals(1, backend.sentRings.size)
         assertEquals(NvAbi.INTERACTION_EVENT_PRESS, backend.sentRings[0].event(0))
-
-        // 3. Touch UP outside buttonView while attached must NOT block an immediate performClick() on buttonView.
+        assertEquals(scene.id(4), backend.sentRings[0].node(0))
         backend.sentRings.clear()
-        val d2 = MotionEvent.obtain(200L, 200L, MotionEvent.ACTION_DOWN, 10f, 10f, 0)
-        val u2 = MotionEvent.obtain(200L, 220L, MotionEvent.ACTION_UP, 10f, 10f, 0)
-        surface.dispatchTouchEvent(d2)
-        surface.dispatchTouchEvent(u2)
-        d2.recycle()
-        u2.recycle()
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(0, backend.sentRings.size)
+
+        // 4. Subsequent programmatic / TalkBack performClick() on Action must still emit PRESS.
         backend.sentRings.clear()
         assertTrue(buttonView.performClick())
         assertEquals(1, backend.sentRings.size)
         assertEquals(NvAbi.INTERACTION_EVENT_PRESS, backend.sentRings[0].event(0))
+
+        // 5. Detach while a deferred suppression callback is queued must cancel cleanly without leaks.
+        backend.sentRings.clear()
+        val dd = MotionEvent.obtain(300L, 300L, MotionEvent.ACTION_DOWN, 20f, 40f, 0)
+        val du = MotionEvent.obtain(300L, 310L, MotionEvent.ACTION_UP, 20f, 40f, 0)
+        surface.dispatchTouchEvent(dd)
+        surface.dispatchTouchEvent(du)
+        dd.recycle(); du.recycle()
+        val parent = surface.parent as android.view.ViewGroup
+        parent.removeView(surface)
         shadowOf(android.os.Looper.getMainLooper()).idle()
+        backend.sentRings.clear()
+        assertTrue(buttonView.performClick())
+        assertEquals(1, backend.sentRings.size)
+        assertEquals(NvAbi.INTERACTION_EVENT_PRESS, backend.sentRings[0].event(0))
+        surface.destroy()
+    }
+
+    @Test
+    fun nativeControlFocusableWithoutTouchModeReceivesTabFocusNodeAndTalkBackFocusInTouchMode() {
+        val activity = Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
+        val customKey = Key64.of("nv.test.touch_mode_native_btn")
+        val nativeBtnRef = arrayOfNulls<android.widget.Button>(1)
+        val comp = object : NvAndroidNativeViewComponent {
+            override fun tableKey(): Key64 = customKey
+            override fun clear() {}
+            override fun mount(
+                context: android.content.Context,
+                nodeId: Int,
+                subtag: Int,
+                scene: io.github.nativeview.host.SceneReader,
+                table: io.github.nativeview.host.TableReader,
+                host: FrameHost,
+                density: Float,
+            ): android.view.View {
+                val b = android.widget.Button(context)
+                b.text = "NativeBtn"
+                b.isFocusable = true
+                b.isFocusableInTouchMode = false
+                nativeBtnRef[0] = b
+                return b
+            }
+            override fun sync(
+                view: android.view.View,
+                nodeId: Int,
+                scene: io.github.nativeview.host.SceneReader,
+                table: io.github.nativeview.host.TableReader,
+                host: FrameHost,
+                density: Float,
+                full: Boolean,
+            ) {}
+            override fun unmount(view: android.view.View, nodeId: Int) {}
+        }
+        val scene = TestScene(frameId = 1L)
+            .node(2, 1, 0f, 0f, 200f, 100f)
+            .node(3, 2, 10f, 10f, 120f, 40f)
+        val compTable = scene.table(customKey, 1)
+        val tagField = io.github.nativeview.host.FieldSpec(
+            0, 0, 32, io.github.nativeview.host.FieldKind.U32,
+            io.github.nativeview.host.OptEncoding.REQUIRED,
+            io.github.nativeview.host.FieldSpec.NO_WORD,
+            io.github.nativeview.host.FieldSpec.NO_WORD, false,
+        )
+        scene.set(compTable, 3, tagField, 1).primary(3, 0)
+        val node3 = scene.id(3)
+        val backend = FakeSurfaceBackend().apply {
+            nextScene = scene
+            focusTraverseHandler = { _, _, _ -> node3 to 0 }
+        }
+
+        val surface = NvAndroidViewSurface(activity, 11, backend)
+        surface.registerComponent(comp)
+        activity.setContentView(surface)
+        surface.attachApp("/libnv_app.so", false)
+        surface.measure(MeasureSpec.makeMeasureSpec(200, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(100, MeasureSpec.EXACTLY))
+        surface.layout(0, 0, 200, 100)
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        fun enterTouchMode(v: android.view.View) {
+            val attachField = android.view.View::class.java.getDeclaredField("mAttachInfo").apply { isAccessible = true }
+            val attachInfo = attachField.get(v)!!
+            val inTouchField = attachInfo.javaClass.getDeclaredField("mInTouchMode").apply { isAccessible = true }
+            inTouchField.setBoolean(attachInfo, true)
+        }
+
+        val nativeBtn = nativeBtnRef[0]!!
+        assertTrue(nativeBtn.isFocusable)
+        assertFalse(nativeBtn.isFocusableInTouchMode)
+        enterTouchMode(nativeBtn)
+        assertTrue(nativeBtn.isInTouchMode)
+        assertFalse("plain requestFocus() fails in touch mode when focusableInTouchMode=false", nativeBtn.requestFocus())
+
+        // Programmatic focusNode & Tab key navigation must succeed via requestFocusFromTouch() fallback.
+        assertTrue(surface.renderer().focusNode(node3))
+        assertTrue(nativeBtn.hasFocus())
+        enterTouchMode(nativeBtn)
+        nativeBtn.clearFocus()
+        assertFalse(nativeBtn.hasFocus())
+
+        assertTrue(surface.handleKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB)))
+        assertTrue(nativeBtn.hasFocus())
+        enterTouchMode(nativeBtn)
+        nativeBtn.clearFocus()
+        assertFalse(nativeBtn.hasFocus())
+
+        // TalkBack ACTION_FOCUS must also focus the native control in touch mode.
+        assertTrue(nativeBtn.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_FOCUS, null))
+        assertTrue(nativeBtn.hasFocus())
         surface.destroy()
     }
 

@@ -34,6 +34,9 @@ final class NvSelectOverlaySnapshot extends NvOverlayNodeSnapshot {
     required this.pointerEventsNone,
     required this.a11yLabel,
     required this.a11yHint,
+    this.colorScheme = NvColorSchemeHint.auto,
+    this.hasTint = false,
+    this.hasExplicitTextColor = false,
   });
 
   final List<NvSelectOption> options;
@@ -47,6 +50,9 @@ final class NvSelectOverlaySnapshot extends NvOverlayNodeSnapshot {
   final bool pointerEventsNone;
   final String a11yLabel;
   final String a11yHint;
+  final int colorScheme;
+  final bool hasTint;
+  final bool hasExplicitTextColor;
 
   @override
   bool operator ==(Object other) =>
@@ -69,10 +75,13 @@ final class NvSelectOverlaySnapshot extends NvOverlayNodeSnapshot {
       other.fontWeight == fontWeight &&
       other.pointerEventsNone == pointerEventsNone &&
       other.a11yLabel == a11yLabel &&
-      other.a11yHint == a11yHint;
+      other.a11yHint == a11yHint &&
+      other.colorScheme == colorScheme &&
+      other.hasTint == hasTint &&
+      other.hasExplicitTextColor == hasExplicitTextColor;
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll(<Object?>[
         nodeId,
         rect,
         textStyle,
@@ -92,7 +101,10 @@ final class NvSelectOverlaySnapshot extends NvOverlayNodeSnapshot {
         pointerEventsNone,
         a11yLabel,
         a11yHint,
-      );
+        colorScheme,
+        hasTint,
+        hasExplicitTextColor,
+      ]);
 }
 
 /// Interactive Flutter widget overlay for `nv.select`, mounted via [NvCanvasView.overlays].
@@ -151,6 +163,9 @@ final class NvSelectFlutterOverlay extends NvTableOverlay<NvSelectOverlaySnapsho
       pointerEventsNone: decoded.pointerEventsNone,
       a11yLabel: decoded.a11yLabel,
       a11yHint: decoded.a11yHint,
+      colorScheme: decoded.colorScheme,
+      hasTint: decoded.hasTint,
+      hasExplicitTextColor: decoded.hasExplicitTextColor,
     );
   }
 
@@ -170,6 +185,32 @@ final class NvSelectFlutterOverlay extends NvTableOverlay<NvSelectOverlaySnapsho
     NvSelectOverlaySnapshot snapshot,
   ) {
     final st = snapshot.style;
+    final hostDark = Theme.of(context).brightness == Brightness.dark;
+    final isDark = snapshot.colorScheme == NvColorSchemeHint.dark ||
+        (snapshot.colorScheme == NvColorSchemeHint.auto && hostDark);
+    final useHostDarkDefaults = snapshot.colorScheme == NvColorSchemeHint.auto && hostDark;
+    final bgRgba =
+        (!st.hasExplicitBg && useHostDarkDefaults) ? nvSelectDarkBgRgba : st.bgRgba;
+    final borderRgba = (!st.hasExplicitBorder && !snapshot.hasTint && useHostDarkDefaults)
+        ? nvSelectDarkBorderRgba
+        : st.borderRgba;
+    final textRgba = (!snapshot.hasExplicitTextColor && useHostDarkDefaults)
+        ? nvSelectDarkTextRgba
+        : st.textRgba;
+    final placeholderRgba =
+        useHostDarkDefaults ? nvSelectDarkPlaceholderRgba : st.placeholderRgba;
+    final chevronRgba = snapshot.hasTint ? st.tintRgba : textRgba;
+    final Color? dropdownColor;
+    if (st.hasExplicitBg) {
+      dropdownColor = nvColor(
+        resolveSelectPopupBgRgba(st.bgRgba, dark: isDark, resolvedTextRgba: textRgba),
+      );
+    } else if (snapshot.colorScheme != NvColorSchemeHint.auto) {
+      dropdownColor = nvColor(bgRgba);
+    } else {
+      dropdownColor = null;
+    }
+
     final enabled = snapshot.visible && !snapshot.disabled;
     final interactive = enabled && !snapshot.pointerEventsNone;
     final hasNavigator = Navigator.maybeOf(context) != null;
@@ -197,8 +238,8 @@ final class NvSelectFlutterOverlay extends NvTableOverlay<NvSelectOverlaySnapsho
               fontWeight: fontWeight,
               fontFamily: fontFamily,
               color: snapshot.options[i].disabled
-                  ? nvColor(st.textRgba).withValues(alpha: nvSelectDisabledOpacity)
-                  : nvColor(st.textRgba),
+                  ? nvColor(textRgba).withValues(alpha: nvSelectDisabledOpacity)
+                  : nvColor(textRgba),
             ),
           ),
         ),
@@ -212,7 +253,7 @@ final class NvSelectFlutterOverlay extends NvTableOverlay<NvSelectOverlaySnapsho
         fontSize: snapshot.fontSize,
         fontWeight: fontWeight,
         fontFamily: fontFamily,
-        color: nvColor(st.placeholderRgba),
+        color: nvColor(placeholderRgba),
       ),
     );
     final selectedTextWidget = hasSelection
@@ -224,7 +265,7 @@ final class NvSelectFlutterOverlay extends NvTableOverlay<NvSelectOverlaySnapsho
               fontSize: snapshot.fontSize,
               fontWeight: fontWeight,
               fontFamily: fontFamily,
-              color: nvColor(st.textRgba),
+              color: nvColor(textRgba),
             ),
           )
         : hintWidget;
@@ -237,9 +278,9 @@ final class NvSelectFlutterOverlay extends NvTableOverlay<NvSelectOverlaySnapsho
               disabledHint: selectedTextWidget,
               isExpanded: true,
               isDense: true,
-              dropdownColor: ((st.bgRgba >>> 24) & 0xFF) >= 0xF0 ? nvColor(st.bgRgba) : null,
-              iconEnabledColor: nvColor(st.chevronRgba),
-              iconDisabledColor: nvColor(st.chevronRgba),
+              dropdownColor: dropdownColor,
+              iconEnabledColor: nvColor(chevronRgba),
+              iconDisabledColor: nvColor(chevronRgba),
               iconSize: nvSelectChevronSize + 4.0,
               items: items,
               onChanged: (interactive && hasNavigator && snapshot.options.isNotEmpty)
@@ -269,7 +310,7 @@ final class NvSelectFlutterOverlay extends NvTableOverlay<NvSelectOverlaySnapsho
               Icon(
                 Icons.arrow_drop_down,
                 size: nvSelectChevronSize + 4.0,
-                color: nvColor(st.chevronRgba),
+                color: nvColor(chevronRgba),
               ),
             ],
           );
@@ -278,10 +319,10 @@ final class NvSelectFlutterOverlay extends NvTableOverlay<NvSelectOverlaySnapsho
       textDirection: textDir,
       child: Container(
         decoration: BoxDecoration(
-          color: nvColor(st.bgRgba),
+          color: nvColor(bgRgba),
           borderRadius: BorderRadius.circular(st.radius),
           border: Border.all(
-            color: nvColor(st.borderRgba),
+            color: nvColor(borderRgba),
             width: st.borderWidth,
           ),
         ),

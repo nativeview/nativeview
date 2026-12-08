@@ -22,9 +22,11 @@
 #include <cstdint>
 #include <optional>
 #include <atomic>
+#include <memory>
 #include <span>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 namespace nv::android {
@@ -53,6 +55,17 @@ struct JavaHostBridge {
   void release(JNIEnv* env) noexcept;
 };
 
+struct AndroidSurface;
+
+/// A per-table Java `NativeRuntime.LeafMeasurer` held as a `GlobalRef` with resolved method.
+struct JavaLeafMeasurer {
+  AndroidSurface* surface = nullptr;
+  uint64_t table_key = 0u;
+  jobject target = nullptr;
+  jmethodID measure_method = nullptr;
+  void release(JNIEnv* env) noexcept;
+};
+
 struct AndroidSurface {
   nv::host::RuntimeSession session;
   std::optional<nv::host::RuntimeSceneGuard> scene;
@@ -73,6 +86,8 @@ struct AndroidSurface {
   nv::host::NvValueTree props_tree;
   JavaMeasurer measurer;
   jfloatArray measure_out = nullptr;
+  std::unordered_map<uint64_t, std::unique_ptr<JavaLeafMeasurer>> leaf_measurers;
+  jfloatArray leaf_measure_out = nullptr;
   JavaCallback wake;
   JavaCallback intrinsic_size_invalidated;
   JavaHostBridge host_bridge;

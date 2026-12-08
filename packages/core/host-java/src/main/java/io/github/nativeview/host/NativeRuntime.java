@@ -129,6 +129,34 @@ public final class NativeRuntime {
         int publishChannel(int channelId, int flags, byte[] payload);
     }
 
+    /**
+     * Host intrinsic leaf-measurement callback installed per table key with {@link #setLeafMeasurer}.
+     * Called synchronously on the owner thread during runtime Taffy layout; writes content-box
+     * {@code [widthDp, heightDp]} into {@code outWh} and returns {@code true} when this measurer
+     * supplies intrinsic sizing for the leaf.
+     */
+    @FunctionalInterface
+    public interface LeafMeasurer {
+        boolean measure(
+                int nodeId,
+                int flags,
+                float knownWidth,
+                float knownHeight,
+                float availWidth,
+                float availHeight,
+                int availWidthKind,
+                int availHeightKind,
+                float paddingX,
+                float paddingY,
+                float borderWidth,
+                float aspectRatio,
+                float fontSize,
+                int fontWeight,
+                int[] rowWords,
+                ByteBuffer textSlab,
+                float[] outWh);
+    }
+
     /** New surface, or {@code 0} on failure. */
     public static native long create(int surfaceId, float width, float height, float scaleFactor);
 
@@ -244,6 +272,12 @@ public final class NativeRuntime {
 
     /** Installs ({@code null} removes) the host text measurer; the next tick relayouts. */
     public static native int setTextMeasurer(long handle, TextMeasurer measurer);
+
+    /**
+     * Installs ({@code null} removes) an intrinsic leaf measurer for nodes carrying {@code tableKey};
+     * the next tick relayouts.
+     */
+    public static native int setLeafMeasurer(long handle, long tableKey, LeafMeasurer measurer);
 
     /**
      * Installs ({@code null} removes) the wake listener: {@code run()} is called on ANY thread when

@@ -55,8 +55,11 @@ public interface NvAndroidNativeViewComponent extends NvAndroidComponent {
     /** Called after {@link NvSceneRenderer} finishes applying a frame. */
     default void onReconcileEnd() {}
 
-    /** Requests native input focus for {@code view} (default delegates to {@link View#requestFocus()}). */
-    default boolean focus(View view) { return view != null && view.requestFocus(); }
+    /** Requests native input focus for {@code view}, falling back to {@link View#requestFocusFromTouch()} in touch mode. */
+    default boolean focus(View view) {
+        if (view == null || !view.isFocusable()) return false;
+        return view.requestFocus() || view.requestFocusFromTouch();
+    }
 
     /** Clears native input focus from {@code view} (default delegates to {@link View#clearFocus()}). */
     default boolean blur(View view) { if (view == null) return false; view.clearFocus(); return true; }

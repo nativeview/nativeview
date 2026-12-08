@@ -15,6 +15,8 @@ import android.widget.ProgressBar;
 import io.github.nativeview.android.NvAndroidNativeViewComponent;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Key64;
+import io.github.nativeview.host.LeafMeasure;
+import io.github.nativeview.host.NativeRuntime;
 import io.github.nativeview.host.Rgba;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.SceneSemantics;
@@ -97,6 +99,22 @@ public final class NvProgressAndroidComponent implements NvAndroidNativeViewComp
     @Override
     public Key64 tableKey() {
         return NvProgressTables.Progress.KEY;
+    }
+
+    @Override
+    public boolean hasLeafMeasurer() {
+        return true;
+    }
+
+    @Override
+    public boolean measureLeaf(
+            Context context,
+            float density,
+            float fontScale,
+            NativeRuntime.TextMeasurer textMeasurer,
+            LeafMeasure.Input in,
+            float[] outWh) {
+        return LeafMeasure.clampedBox(in, 120f, 8f, 0f, outWh);
     }
 
     @Override

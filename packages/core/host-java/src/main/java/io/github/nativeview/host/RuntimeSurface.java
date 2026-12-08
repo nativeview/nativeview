@@ -235,6 +235,17 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     }
 
     /**
+     * Installs ({@code null} removes; idempotent no-op when closed) a host intrinsic leaf measurer
+     * for {@code tableKey}; the next render relayouts.
+     */
+    public int setLeafMeasurer(Key64 tableKey, NativeRuntime.LeafMeasurer measurer) {
+        if (tableKey == null) return NvRuntimeAbi.STATUS_INVALID_ARG;
+        if (isClosedClearing(measurer)) return NvRuntimeAbi.STATUS_OK;
+        structural("setLeafMeasurer");
+        return afterStructuralChange(NativeRuntime.setLeafMeasurer(handle, tableKey.value(), measurer));
+    }
+
+    /**
      * Forwards embedding-host props encoded as a single {@link BinWriter} {@code NvBinValue} map
      * (direct buffer {@code [0..length)}). When {@code outChanged} is non-null with length {@code >= 1},
      * {@code outChanged[0]} receives whether the app reported a change.

@@ -35,6 +35,8 @@ nativeview_abi::nv_policy! {
     pub const SELECT_MIN_WIDTH_PX: u16 = 64;
     /// Default trigger box corner radius in logical px.
     pub const SELECT_CORNER_RADIUS_PX: u16 = 6;
+    /// Maximum popup menu corner radius in logical px (prevents pill triggers from clipping rows).
+    pub const SELECT_POPUP_MAX_RADIUS_PX: u16 = 12;
     /// Default horizontal content padding in logical px.
     pub const SELECT_PADDING_X_PX: u16 = 10;
     /// Default trailing chevron glyph size in logical px.
@@ -47,6 +49,14 @@ nativeview_abi::nv_policy! {
     pub const SELECT_TEXT_RGBA: u64 = 0xFF2A_170F;
     /// Default placeholder text RGBA word (`#64748B`).
     pub const SELECT_PLACEHOLDER_RGBA: u64 = 0xFF8B_7464;
+    /// Default dark-scheme trigger background RGBA word (`#1E293B`).
+    pub const SELECT_DARK_BG_RGBA: u64 = 0xFF3B_291E;
+    /// Default dark-scheme trigger border stroke RGBA word (`#475569`).
+    pub const SELECT_DARK_BORDER_RGBA: u64 = 0xFF69_5547;
+    /// Default dark-scheme selected option text RGBA word (`#F8FAFC`).
+    pub const SELECT_DARK_TEXT_RGBA: u64 = 0xFFFC_FAF8;
+    /// Default dark-scheme placeholder text RGBA word (`#94A3B8`).
+    pub const SELECT_DARK_PLACEHOLDER_RGBA: u64 = 0xFFB8_A394;
     /// Default accent tint RGBA word (`#2563EB`).
     pub const SELECT_TINT_RGBA: u64 = 0xFFEB_6325;
     /// Disabled opacity percentage (`50` = `0.5`).
@@ -58,6 +68,10 @@ const _: () = {
     assert!(SELECT_BORDER_RGBA == Rgba::rgb(0x94, 0xA3, 0xB8).to_word() as u64);
     assert!(SELECT_TEXT_RGBA == Rgba::rgb(0x0F, 0x17, 0x2A).to_word() as u64);
     assert!(SELECT_PLACEHOLDER_RGBA == Rgba::rgb(0x64, 0x74, 0x8B).to_word() as u64);
+    assert!(SELECT_DARK_BG_RGBA == Rgba::rgb(0x1E, 0x29, 0x3B).to_word() as u64);
+    assert!(SELECT_DARK_BORDER_RGBA == Rgba::rgb(0x47, 0x55, 0x69).to_word() as u64);
+    assert!(SELECT_DARK_TEXT_RGBA == Rgba::rgb(0xF8, 0xFA, 0xFC).to_word() as u64);
+    assert!(SELECT_DARK_PLACEHOLDER_RGBA == Rgba::rgb(0x94, 0xA3, 0xB8).to_word() as u64);
     assert!(SELECT_TINT_RGBA == Rgba::rgb(0x25, 0x63, 0xEB).to_word() as u64);
 };
 

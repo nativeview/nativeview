@@ -63,6 +63,25 @@ bool isDatePickerSubtreeDisabled(NvSceneTree tree, int index) {
   return false;
 }
 
+/// Resolves inherited `Visual.colorScheme` by walking from [index] to the root for the nearest
+/// explicit [NvColorSchemeHint.light] or [NvColorSchemeHint.dark], or [NvColorSchemeHint.auto].
+int resolveDatePickerColorScheme(NvSceneTree tree, int index) {
+  final v = tree.visual;
+  if (v == null || index <= 0) return NvColorSchemeHint.auto;
+  final s = tree.s;
+  final cap = s.nodeCapacity;
+  for (var cur = index, steps = 0; cur > 0 && steps < cap; steps++) {
+    final vr = s.rowOf(v, cur);
+    if (vr >= 0) {
+      final cs = v.enumValue(vr, VisualTable.colorScheme);
+      if (cs == NvColorSchemeHint.dark || cs == NvColorSchemeHint.light) return cs;
+    }
+    final parentId = s.parentId(cur);
+    cur = parentId == 0 ? 0 : s.indexOf(parentId);
+  }
+  return NvColorSchemeHint.auto;
+}
+
 /// Reads optional `Accessibility.label` and `Accessibility.hint` for node [index].
 ({String label, String hint}) readDatePickerAccessibility(NvSceneTree tree, int index) {
   final s = tree.s;
@@ -90,6 +109,9 @@ final class NvDatePickerDecodedNode {
     required this.pointerEventsNone,
     required this.a11yLabel,
     required this.a11yHint,
+    required this.colorScheme,
+    required this.hasTint,
+    required this.hasExplicitTextColor,
   });
 
   final int value;
@@ -104,6 +126,9 @@ final class NvDatePickerDecodedNode {
   final bool pointerEventsNone;
   final String a11yLabel;
   final String a11yHint;
+  final int colorScheme;
+  final bool hasTint;
+  final bool hasExplicitTextColor;
 
   String? get formattedDate => formatIsoDate(value);
 
@@ -167,14 +192,21 @@ NvDatePickerDecodedNode decodeDatePickerNode(
         v.enumValue(vr, VisualTable.overflowY) == NvOverflow.visible;
   }
 
+  final colorScheme = resolveDatePickerColorScheme(tree, index);
+  final hasVisBg = ((visBg >>> 24) & 0xFF) > 0;
   int? explicitTextRgba;
+  var hasExplicitTextColor = false;
   var fontSize = 14.0;
   var fontWeight = 400;
   final typo = s.findTable(TypographyTable.key);
   final tr = s.rowOf(typo, index);
   if (tr >= 0) {
     if (typo!.isExplicit(tr, TypographyTable.color)) {
-      explicitTextRgba = typo.color(tr, TypographyTable.color).packed;
+      final c = typo.color(tr, TypographyTable.color).packed;
+      if (((c >>> 24) & 0xFF) > 0) {
+        explicitTextRgba = c;
+        hasExplicitTextColor = true;
+      }
     }
     if (typo.isExplicit(tr, TypographyTable.fontSize)) {
       final fs = typo.f32(tr, TypographyTable.fontSize);
@@ -183,6 +215,22 @@ NvDatePickerDecodedNode decodeDatePickerNode(
     if (typo.isExplicit(tr, TypographyTable.fontWeight)) {
       final fw = typo.u32(tr, TypographyTable.fontWeight);
       if (fw > 0) fontWeight = fw;
+    }
+  }
+  if (!hasExplicitTextColor && hasVisBg && typo != null) {
+    final cap = s.nodeCapacity;
+    for (var cur = s.indexOf(s.parentId(index)), steps = 0; cur > 0 && steps < cap; steps++) {
+      final pr = s.rowOf(typo, cur);
+      if (pr >= 0 && typo.isExplicit(pr, TypographyTable.color)) {
+        final c = typo.color(pr, TypographyTable.color).packed;
+        if (((c >>> 24) & 0xFF) > 0) {
+          explicitTextRgba = c;
+          hasExplicitTextColor = true;
+        }
+        break;
+      }
+      final pid = s.parentId(cur);
+      cur = pid == 0 ? 0 : s.indexOf(pid);
     }
   }
 
@@ -197,6 +245,7 @@ NvDatePickerDecodedNode decodeDatePickerNode(
     explicitZeroRadius: explicitZeroRadius,
     explicitTextRgba: explicitTextRgba,
     explicitOpacity: explicitOpacity,
+    dark: colorScheme == NvColorSchemeHint.dark,
   );
   final a11y = readDatePickerAccessibility(tree, index);
   return NvDatePickerDecodedNode(
@@ -212,5 +261,8 @@ NvDatePickerDecodedNode decodeDatePickerNode(
     pointerEventsNone: pointerEventsNone,
     a11yLabel: a11y.label,
     a11yHint: a11y.hint,
+    colorScheme: colorScheme,
+    hasTint: tintRgba != null,
+    hasExplicitTextColor: hasExplicitTextColor,
   );
 }

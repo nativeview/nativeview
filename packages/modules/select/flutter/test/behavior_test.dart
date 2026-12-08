@@ -306,24 +306,33 @@ void main() {
     expect(bareDropdown.onChanged, isNull);
   });
 
-  testWidgets('NvSelectFlutterOverlay syncs dropdownColor to opaque Visual.background and chevron to explicit text color',
+  testWidgets('NvSelectFlutterOverlay syncs opaque/translucent dropdownColor, opens menu, and respects dark MaterialApp',
       (tester) async {
     final optBytes = encodeSelectOptions(const <NvSelectOption>[
       NvSelectOption(value: 'a', label: 'Alpha'),
+      NvSelectOption(value: 'b', label: 'Beta'),
     ])!;
     final darkBg = packRgba(30, 41, 59);
+    final translucentDarkBg = packRgba(30, 41, 59, 128);
     final lightFg = packRgba(241, 245, 249);
     final b = SceneBuilder();
-    final root = b.node(const Rect.fromLTWH(0, 0, 240, 80));
-    final sel = b.node(const Rect.fromLTWH(10, 10, 200, 40), parent: root);
+    final root = b.node(const Rect.fromLTWH(0, 0, 240, 140));
+    final selOpaque = b.node(const Rect.fromLTWH(10, 10, 200, 40), parent: root);
+    final selTranslucent = b.node(const Rect.fromLTWH(10, 60, 200, 40), parent: root);
     b
       ..pinSlot(_selectShape, 24)
-      ..bits(_selectShape, sel, SelectTable.options, 10)
-      ..bits(_selectShape, sel, SelectTable.selectedIndex, 0)
-      ..bits(visualShape, sel, VisualTable.background, darkBg)
-      ..bits(typographyShape, sel, TypographyTable.color, lightFg)
-      ..explicit(typographyShape, sel, <FieldSpec>[TypographyTable.color])
-      ..primarySlot(sel, 24);
+      ..bits(_selectShape, selOpaque, SelectTable.options, 10)
+      ..bits(_selectShape, selOpaque, SelectTable.selectedIndex, 0)
+      ..bits(visualShape, selOpaque, VisualTable.background, darkBg)
+      ..bits(typographyShape, selOpaque, TypographyTable.color, lightFg)
+      ..explicit(typographyShape, selOpaque, <FieldSpec>[TypographyTable.color])
+      ..primarySlot(selOpaque, 24)
+      ..bits(_selectShape, selTranslucent, SelectTable.options, 10)
+      ..bits(_selectShape, selTranslucent, SelectTable.selectedIndex, 0)
+      ..bits(visualShape, selTranslucent, VisualTable.background, translucentDarkBg)
+      ..bits(typographyShape, selTranslucent, TypographyTable.color, lightFg)
+      ..explicit(typographyShape, selTranslucent, <FieldSpec>[TypographyTable.color])
+      ..primarySlot(selTranslucent, 24);
     final controller = FakeNvCanvasController(b.build());
     controller.payloads[10] = (SelectTable.optionsResourceKind, optBytes);
     addTearDown(controller.dispose);
@@ -334,7 +343,7 @@ void main() {
         home: Scaffold(
           body: SizedBox(
             width: 240,
-            height: 80,
+            height: 140,
             child: NvCanvasView(
               controller: controller,
               tablePainters: <NvTablePainter>[NvSelectTablePainter()],
@@ -346,9 +355,57 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final dd = tester.widget<DropdownButton<int>>(find.byType(DropdownButton<int>));
-    expect(dd.dropdownColor, nvColor(darkBg));
-    expect(dd.iconEnabledColor, nvColor(lightFg));
-    expect(dd.iconDisabledColor, nvColor(lightFg));
+    final dds = tester.widgetList<DropdownButton<int>>(find.byType(DropdownButton<int>)).toList();
+    expect(dds.length, 2);
+    expect(dds[0].dropdownColor, nvColor(darkBg));
+    expect(dds[0].iconEnabledColor, nvColor(lightFg));
+    expect(dds[0].iconDisabledColor, nvColor(lightFg));
+    // Translucent Visual.background composites to an opaque dark popup background.
+    expect(dds[1].dropdownColor, isNotNull);
+    expect((dds[1].dropdownColor!.a * 255).round(), 255);
+
+    // Actually tap to open the DropdownButton menu and select 'Beta'.
+    await tester.tap(find.byType(DropdownButton<int>).first);
+    await tester.pumpAndSettle();
+    expect(find.text('Beta').last, findsOneWidget);
+    await tester.tap(find.text('Beta').last);
+    await tester.pumpAndSettle();
+    expect(controller.dispatched.length, 1);
+
+    // Unset Visual.background inside a dark MaterialApp must NOT force white dropdownColor,
+    // and must use dark trigger surface + light text & chevron.
+    final darkAppBuilder = SceneBuilder();
+    final darkRoot = darkAppBuilder.node(const Rect.fromLTWH(0, 0, 240, 80));
+    final darkSel = darkAppBuilder.node(const Rect.fromLTWH(10, 10, 200, 40), parent: darkRoot);
+    darkAppBuilder
+      ..pinSlot(_selectShape, 24)
+      ..bits(_selectShape, darkSel, SelectTable.options, 10)
+      ..bits(_selectShape, darkSel, SelectTable.selectedIndex, 0)
+      ..primarySlot(darkSel, 24);
+    final darkController = FakeNvCanvasController(darkAppBuilder.build());
+    darkController.payloads[10] = (SelectTable.optionsResourceKind, optBytes);
+    addTearDown(darkController.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(),
+        home: Scaffold(
+          body: SizedBox(
+            width: 240,
+            height: 80,
+            child: NvCanvasView(
+              controller: darkController,
+              tablePainters: <NvTablePainter>[NvSelectTablePainter()],
+              overlays: const <NvTableOverlay<NvOverlayNodeSnapshot>>[NvSelectFlutterOverlay()],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final darkDd = tester.widget<DropdownButton<int>>(find.byType(DropdownButton<int>));
+    expect(darkDd.dropdownColor, isNull);
+    expect(darkDd.iconEnabledColor, nvColor(nvSelectDarkTextRgba));
   });
 }

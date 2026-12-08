@@ -15,7 +15,9 @@ import io.github.nativeview.host.AndroidKeys;
 import io.github.nativeview.host.BinCodecException;
 import io.github.nativeview.host.EventRingReader;
 import io.github.nativeview.host.FrameHost;
+import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.KeySend;
+import io.github.nativeview.host.LeafMeasure;
 import io.github.nativeview.host.NativeRuntime;
 import io.github.nativeview.host.RuntimeSurface;
 import io.github.nativeview.host.SceneReader;
@@ -72,6 +74,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
         boolean isPaired();
         int setViewport(float widthDp, float heightDp, float density);
         int setTextMeasurer(NativeRuntime.TextMeasurer measurer);
+        default int setLeafMeasurer(Key64 tableKey, NativeRuntime.LeafMeasurer measurer) { return NvRuntimeAbi.STATUS_OK; }
         int setProps(byte[] binMap, boolean[] outChanged);
         byte[] drainEmittedEvents();
         int measureSurface(float minWidthDp, float minHeightDp, float maxWidthDp, float maxHeightDp, int flags, float[] outMeasure);
@@ -98,6 +101,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
     private final SurfaceBackend backend;
     private final NvSceneRenderer renderer;
     private final NvTextMeasurer textMeasurer = new NvTextMeasurer();
+    private final LeafMeasure.Input leafMeasureScratch = new LeafMeasure.Input();
     private final NvBackCloseRequest back;
     private final NvWindowInsetsBridge insetsBridge;
     private final NvReducedMotionObserver reducedMotionObserver;
@@ -165,6 +169,9 @@ public final class NvAndroidViewSurface extends FrameLayout {
             @Override public void afterFrame(FrameHost host) { if (!destroyed) renderer.afterFrame(host); }
         });
         backend.setTextMeasurer(textMeasurer);
+        for (NvAndroidComponent comp : renderer.components().allComponents()) {
+            NvComponentSync.bindLeafMeasurer(comp, backend, getContext(), renderer, textMeasurer, leafMeasureScratch);
+        }
         if (context != null) {
             final ViewConfiguration vc = ViewConfiguration.get(context);
             backend.setGestureSettings(vc.getScaledTouchSlop() / density, 0f,
@@ -179,7 +186,12 @@ public final class NvAndroidViewSurface extends FrameLayout {
     public int getSurfaceId() { return surfaceId; }
     public boolean isDestroyed() { return destroyed; }
     /** Registers a pluggable {@link NvAndroidComponent} on this surface's renderer. */
-    public void registerComponent(NvAndroidComponent component) { renderer.registerComponent(component); }
+    public void registerComponent(NvAndroidComponent component) {
+        renderer.registerComponent(component);
+        if (!destroyed) {
+            NvComponentSync.bindLeafMeasurer(component, backend, getContext(), renderer, textMeasurer, leafMeasureScratch);
+        }
+    }
     /** Returns the underlying {@link RuntimeSurface}, or {@code null} when destroyed or test-backed. */
     public RuntimeSurface runtimeSurface() { return destroyed ? null : backend.runtimeSurface(); }
 
@@ -275,6 +287,9 @@ public final class NvAndroidViewSurface extends FrameLayout {
         renderer.setFontScale(fontScale);
         renderer.prealloc().onConfigChanged(this, getContext());
         backend.setTextMeasurer(textMeasurer);
+        for (NvAndroidComponent comp : renderer.components().allComponents()) {
+            NvComponentSync.bindLeafMeasurer(comp, backend, getContext(), renderer, textMeasurer, leafMeasureScratch);
+        }
         requestLayout();
         backend.render();
     }
@@ -496,6 +511,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
 
     @Override
     protected void onDetachedFromWindow() {
+        renderer.clearRawPointerRelease();
         insetsBridge.detach();
         reducedMotionObserver.unregister();
         renderer.prealloc().onDetach();

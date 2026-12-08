@@ -1,8 +1,12 @@
 package io.github.nativeview.android;
 
+import android.content.Context;
 import android.view.View;
 
 import io.github.nativeview.host.FrameHost;
+import io.github.nativeview.host.Key64;
+import io.github.nativeview.host.LeafMeasure;
+import io.github.nativeview.host.NativeRuntime;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.SceneSemantics;
 import io.github.nativeview.host.SceneSemantics.Kind;
@@ -121,6 +125,34 @@ final class NvComponentSync {
     static void unmountIfNative(NvViewNode n) {
         if (n.component instanceof NvAndroidNativeViewComponent) {
             ((NvAndroidNativeViewComponent) n.component).unmount(n.view, n.id);
+        }
+    }
+
+    /** Binds {@code component}'s intrinsic leaf measurer onto {@code backend} if supported. */
+    static void bindLeafMeasurer(
+            NvAndroidComponent component,
+            NvAndroidViewSurface.SurfaceBackend backend,
+            Context context,
+            NvSceneRenderer renderer,
+            NativeRuntime.TextMeasurer textMeasurer,
+            LeafMeasure.Input scratch) {
+        if (component == null || !component.hasLeafMeasurer()) return;
+        final Key64 key = component.tableKey();
+        if (key == null) return;
+        backend.setLeafMeasurer(key, (nodeId, flags, knownW, knownH, availW, availH, availWKind, availHKind,
+                padX, padY, borderW, aspect, fontSize, fontWeight, rowWords, textSlab, outWh) -> {
+            scratch.set(nodeId, flags, knownW, knownH, availW, availH, availWKind, availHKind,
+                    padX, padY, borderW, aspect, fontSize, fontWeight, rowWords, textSlab);
+            return component.measureLeaf(context, renderer.density(), renderer.fontScale(), textMeasurer, scratch, outWh);
+        });
+    }
+
+    /** Clears every component's intrinsic leaf measurer from {@code backend} during teardown. */
+    static void clearLeafMeasurers(NvAndroidComponentRegistry registry, NvAndroidViewSurface.SurfaceBackend backend) {
+        for (NvAndroidComponent comp : registry.allComponents()) {
+            if (comp.hasLeafMeasurer() && comp.tableKey() != null) {
+                backend.setLeafMeasurer(comp.tableKey(), null);
+            }
         }
     }
 }

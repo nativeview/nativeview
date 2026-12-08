@@ -139,8 +139,20 @@ void runSelectSuite(SelectCheck c) {
   final explicitOp = resolveSelectStyle(disabled: true, explicitOpacity: 0.25);
   c.eq(explicitOp.opacity, 0.25, 'explicit opacity overrides disabled');
   c.ok(explicitOp.hasExplicitOpacity, 'hasExplicitOpacity');
-  final lightOnDark = resolveSelectStyle(explicitTextRgba: 0xFFF9F5F1);
-  c.eq(lightOnDark.chevronRgba, 0xFFF9F5F1, 'chevron inherits explicit text color when untinted');
-  final tintedDark = resolveSelectStyle(explicitTextRgba: 0xFFF9F5F1, tintRgba: 0xFFEB6325);
+  final darkScheme = resolveSelectStyle(dark: true);
+  c.eq(darkScheme.bgRgba, nvSelectDarkBgRgba, 'dark scheme default background');
+  c.eq(darkScheme.borderRgba, nvSelectDarkBorderRgba, 'dark scheme default border');
+  c.eq(darkScheme.textRgba, nvSelectDarkTextRgba, 'dark scheme default text');
+  c.eq(darkScheme.chevronRgba, nvSelectDarkTextRgba, 'dark scheme untinted chevron matches light text');
+  final lightOnDark = resolveSelectStyle(visBackgroundRgba: nvSelectDarkBgRgba, explicitTextRgba: 0xFFF9F5F1);
+  c.eq(lightOnDark.bgRgba, nvSelectDarkBgRgba, 'explicit dark background preserved');
+  c.eq(lightOnDark.chevronRgba, 0xFFF9F5F1, 'chevron inherits explicit light text on dark surface');
+  final tintedDark = resolveSelectStyle(
+    visBackgroundRgba: nvSelectDarkBgRgba,
+    explicitTextRgba: 0xFFF9F5F1,
+    tintRgba: 0xFFEB6325,
+  );
   c.eq(tintedDark.chevronRgba, 0xFFEB6325, 'explicit tint overrides text color for chevron');
+  final translucentPopup = resolveSelectPopupBgRgba(0x802B1E10, dark: true, resolvedTextRgba: 0xFFF9F5F1);
+  c.eq((translucentPopup >>> 24) & 0xFF, 0xFF, 'translucent popup background composites to opaque');
 }

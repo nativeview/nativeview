@@ -372,6 +372,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
 
     Context context() { return context; }
     float density() { return density; }
+    float fontScale() { return fontScale; }
     int pass() { return pass; }
     SceneSemantics.Tables tables() { return tables; }
     NvViewNode node(int nodeId) { return nodes.get(nodeId); }
@@ -644,6 +645,5 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         if (lp == null || (lp.width == rw && lp.height == bh)) return;
         lp.width = rw; lp.height = bh; n.content.setLayoutParams(lp);
     }
-
     static long now() { return System.nanoTime() / 1000L; }
 }

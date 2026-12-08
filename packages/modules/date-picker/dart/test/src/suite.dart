@@ -104,8 +104,21 @@ void runDatePickerSuite(DatePickerCheck c) {
   final zeroRad = resolveDatePickerStyle(explicitZeroRadius: true, disabled: true);
   c.eq(zeroRad.radius, 0.0, 'explicit zero radius');
   c.eq(zeroRad.opacity, nvDatePickerDisabledOpacity, 'disabled opacity');
-  final lightOnDark = resolveDatePickerStyle(explicitTextRgba: 0xFFF9F5F1);
-  c.eq(lightOnDark.iconRgba, 0xFFF9F5F1, 'calendar icon inherits explicit text color when untinted');
-  final tintedDark = resolveDatePickerStyle(explicitTextRgba: 0xFFF9F5F1, tintRgba: 0xFFEB6325);
+  final darkScheme = resolveDatePickerStyle(dark: true);
+  c.eq(darkScheme.bgRgba, nvDatePickerDarkBgRgba, 'dark scheme default background');
+  c.eq(darkScheme.borderRgba, nvDatePickerDarkBorderRgba, 'dark scheme default border');
+  c.eq(darkScheme.textRgba, nvDatePickerDarkTextRgba, 'dark scheme default text');
+  c.eq(darkScheme.iconRgba, nvDatePickerDarkTextRgba, 'dark scheme untinted calendar icon matches light text');
+  final lightOnDark = resolveDatePickerStyle(
+    visBackgroundRgba: nvDatePickerDarkBgRgba,
+    explicitTextRgba: 0xFFF9F5F1,
+  );
+  c.eq(lightOnDark.bgRgba, nvDatePickerDarkBgRgba, 'explicit dark background preserved');
+  c.eq(lightOnDark.iconRgba, 0xFFF9F5F1, 'calendar icon inherits explicit light text on dark surface');
+  final tintedDark = resolveDatePickerStyle(
+    visBackgroundRgba: nvDatePickerDarkBgRgba,
+    explicitTextRgba: 0xFFF9F5F1,
+    tintRgba: 0xFFEB6325,
+  );
   c.eq(tintedDark.iconRgba, 0xFFEB6325, 'explicit tint overrides text color for calendar icon');
 }

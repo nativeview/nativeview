@@ -105,4 +105,9 @@ public final class NvAndroidComponentRegistry {
     public void notifyMemoryPressure(int level) {
         for (NvAndroidComponent comp : slots.values()) comp.onMemoryPressure(level);
     }
+
+    /** Iterates every registered component (used to bind intrinsic leaf measurers on surface init). */
+    Iterable<NvAndroidComponent> allComponents() {
+        return slots.values();
+    }
 }

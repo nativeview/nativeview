@@ -162,14 +162,12 @@ pub fn NativeButton(
                 .tab_index(move || tab_index.get()),
         );
 
-    node = node.style(move || {
-        let h = nativeview_button::policy::button_height(size.get());
-        let base = TypedStyle::new()
-            .min_width_px(h)
-            .min_height_px(h)
-            .merge_opt(nv_style.get().as_ref());
-        apply_tooltip_disabled_pointer_events(base, blocked.get(), tip_ctx)
-    });
+    if nv_style.is_reactive() || nv_style.get().is_some() || tip_ctx.is_some() {
+        node = node.style(move || {
+            let base = nv_style.get().unwrap_or_default();
+            apply_tooltip_disabled_pointer_events(base, blocked.get(), tip_ctx)
+        });
+    }
 
     node = node.with(mods);
 

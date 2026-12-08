@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.DatePickerDialog;
 import android.content.Context;
 import android.content.ContextWrapper;
+import android.content.res.Configuration;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.text.TextUtils;
@@ -18,6 +19,8 @@ import android.widget.FrameLayout;
 import io.github.nativeview.android.NvAndroidNativeViewComponent;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Key64;
+import io.github.nativeview.host.LeafMeasure;
+import io.github.nativeview.host.NativeRuntime;
 import io.github.nativeview.host.Rgba;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.SceneSemantics;
@@ -85,9 +88,10 @@ public final class NvDatePickerAndroidComponent implements NvAndroidNativeViewCo
         return subtag == SUBTAG_BUTTON;
     }
 
-    @Override
-    public boolean ownsClickListener(int subtag) {
-        return subtag == SUBTAG_BUTTON;
+    @Override public boolean ownsClickListener(int subtag) { return subtag == SUBTAG_BUTTON; }
+    @Override public boolean hasLeafMeasurer() { return true; }
+    @Override public boolean measureLeaf(Context ctx, float d, float fs, NativeRuntime.TextMeasurer tm, LeafMeasure.Input in, float[] outWh) {
+        return DatePickerModel.measureLeaf(in, outWh);
     }
 
     @Override
@@ -372,9 +376,10 @@ public final class NvDatePickerAndroidComponent implements NvAndroidNativeViewCo
             btn.setText(displayText);
         }
 
-        final int resolvedTextArgb = resolveTextArgb(scene, nodeIndex);
+        final boolean dark = resolveDarkScheme(scene, nodeIndex, btn.getContext());
+        final int resolvedTextArgb = resolveTextArgb(scene, nodeIndex, Rgba.a(visBg) > 0, dark);
         final int textArgb = isPlaceholder
-                ? Rgba.toArgb(DatePickerModel.defaultPlaceholderRgba())
+                ? Rgba.toArgb(DatePickerModel.defaultPlaceholderRgba(dark))
                 : resolvedTextArgb;
         if (!st.textStyled || st.lastTextArgb != textArgb) {
             btn.setTextColor(textArgb);
@@ -420,11 +425,11 @@ public final class NvDatePickerAndroidComponent implements NvAndroidNativeViewCo
 
         final int fillArgb = Rgba.a(visBg) > 0
                 ? Rgba.toArgb(visBg)
-                : Rgba.toArgb(DatePickerModel.defaultBgRgba());
+                : Rgba.toArgb(DatePickerModel.defaultBgRgba(dark));
         final boolean hasExplicitBorder = visBorderWidth > 0f && Rgba.a(visBorderColor) > 0;
         final int borderArgb = hasExplicitBorder
                 ? Rgba.toArgb(visBorderColor)
-                : Rgba.toArgb(DatePickerModel.borderRgba(model.hasTint(), model.tintRgba()));
+                : Rgba.toArgb(DatePickerModel.borderRgba(model.hasTint(), model.tintRgba(), dark));
         final float strokeDp = hasExplicitBorder ? visBorderWidth : 1f;
         final int strokePx = Math.max(1, Math.round(strokeDp * density));
         final float radiusDp = visRadius > 0f
@@ -450,15 +455,27 @@ public final class NvDatePickerAndroidComponent implements NvAndroidNativeViewCo
         applyGeometryClamp(st);
     }
 
-    private int resolveTextArgb(SceneReader scene, int nodeIndex) {
+    private boolean resolveDarkScheme(SceneReader scene, int nodeIndex, Context ctx) {
+        final int cs = SceneSemantics.effectiveColorScheme(scene, tables, nodeIndex);
+        if (cs == NvTables.Values.ColorSchemeHint.DARK) return true;
+        if (cs == NvTables.Values.ColorSchemeHint.LIGHT) return false;
+        return ctx != null && ctx.getResources() != null && ctx.getResources().getConfiguration() != null
+                && (ctx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    private int resolveTextArgb(SceneReader scene, int nodeIndex, boolean hasExplicitBg, boolean dark) {
         if (tables.typography != null) {
             final int tr = scene.rowOf(tables.typography, nodeIndex);
             if (tr >= 0 && tables.typography.isExplicit(tr, NvTables.Typography.COLOR)) {
                 final int c = tables.typography.color(tr, NvTables.Typography.COLOR);
                 if (Rgba.a(c) > 0) return Rgba.toArgb(c);
             }
+            if (hasExplicitBg) {
+                final int inherited = SceneSemantics.resolveInheritedColor(scene, tables.typography, nodeIndex);
+                if (inherited != SceneSemantics.DEFAULT_COLOR && Rgba.a(inherited) > 0) return Rgba.toArgb(inherited);
+            }
         }
-        return Rgba.toArgb(DatePickerModel.defaultTextRgba());
+        return Rgba.toArgb(DatePickerModel.defaultTextRgba(dark));
     }
 
     private float resolveFontSizeSp(SceneReader scene, int nodeIndex) {
@@ -501,32 +518,17 @@ public final class NvDatePickerAndroidComponent implements NvAndroidNativeViewCo
     private static void dispatchDateChange(NodeState state, int nodeId, int packed) {
         if (state.host == null) return;
         final int encoded = DatePickerModel.encodeDatePayload(packed);
-        state.host.send(r -> r.tableEvent(
-                NvDatePickerTables.DatePicker.KEY,
-                NvDatePickerTables.DatePicker.Event.CHANGE,
-                nodeId,
-                nowUs(),
-                0,
-                encoded,
-                0,
-                0,
-                0,
-                0,
-                0,
-                null));
+        state.host.send(r -> r.tableEvent(NvDatePickerTables.DatePicker.KEY,
+                NvDatePickerTables.DatePicker.Event.CHANGE, nodeId, nowUs(), 0, encoded, 0, 0, 0, 0, 0, null));
     }
 
     private static void applyGeometryClamp(NodeState st) {
         if (st.button == null || !st.bgStyled) return;
         final float maxRadiusDp = (st.widthDp > 0f && st.heightDp > 0f)
-                ? Math.min(st.widthDp, st.heightDp) * 0.5f
-                : st.resolvedRadiusDp;
+                ? Math.min(st.widthDp, st.heightDp) * 0.5f : st.resolvedRadiusDp;
         final float radiusPx = Math.min(st.resolvedRadiusDp, maxRadiusDp) * st.density;
         final int radiusBits = Float.floatToRawIntBits(radiusPx);
-        if (st.lastRadiusBits != radiusBits) {
-            st.background.setCornerRadius(radiusPx);
-            st.lastRadiusBits = radiusBits;
-        }
+        if (st.lastRadiusBits != radiusBits) { st.background.setCornerRadius(radiusPx); st.lastRadiusBits = radiusBits; }
     }
 
     private static void applyFocusable(View view, boolean focusable) {
@@ -536,9 +538,7 @@ public final class NvDatePickerAndroidComponent implements NvAndroidNativeViewCo
         } else if (view.isFocusable() != focusable) {
             view.setFocusable(focusable);
         }
-        if (view.isFocusableInTouchMode()) {
-            view.setFocusableInTouchMode(false);
-        }
+        if (view.isFocusableInTouchMode()) view.setFocusableInTouchMode(false);
     }
 
     private static boolean isSubtreeDisabled(View view) {
@@ -550,13 +550,8 @@ public final class NvDatePickerAndroidComponent implements NvAndroidNativeViewCo
         return false;
     }
 
-    private static float sanitizeDensity(float density) {
-        return Float.isFinite(density) && density > 0f ? density : 1f;
-    }
-
-    private static long nowUs() {
-        return System.nanoTime() / 1000L;
-    }
+    private static float sanitizeDensity(float density) { return Float.isFinite(density) && density > 0f ? density : 1f; }
+    private static long nowUs() { return System.nanoTime() / 1000L; }
 
     private static final class NodeState {
         final Context context;

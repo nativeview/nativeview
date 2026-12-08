@@ -148,12 +148,20 @@ JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_destroy(JNIE
   (void)s->session.clear_wake_callback();
   (void)s->session.clear_intrinsic_size_invalidated_callback();
   (void)s->session.clear_host_callbacks();
+  for (const auto& kv : s->leaf_measurers) {
+    (void)s->session.clear_leaf_measurer(kv.first);
+  }
   s->session.reset();
   s->wake.release(env);
   s->intrinsic_size_invalidated.release(env);
   s->host_bridge.release(env);
   s->measurer.release(env);  // the runtime (and its measurer hook) is gone: no call can race this
+  for (auto& kv : s->leaf_measurers) {
+    kv.second->release(env);
+  }
+  s->leaf_measurers.clear();
   if (s->measure_out != nullptr && env != nullptr) env->DeleteGlobalRef(s->measure_out);
+  if (s->leaf_measure_out != nullptr && env != nullptr) env->DeleteGlobalRef(s->leaf_measure_out);
   delete s;
   return NV_RUNTIME_OK;
 }

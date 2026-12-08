@@ -55,6 +55,9 @@ inline constexpr uint32_t kSelectNone = UINT32_MAX;
 [[nodiscard]] constexpr float policy_corner_radius_px() noexcept {
   return static_cast<float>(NV_SELECT_CORNER_RADIUS_PX);
 }
+[[nodiscard]] constexpr float policy_popup_max_radius_px() noexcept {
+  return static_cast<float>(NV_SELECT_POPUP_MAX_RADIUS_PX);
+}
 [[nodiscard]] constexpr float policy_padding_x_px() noexcept {
   return static_cast<float>(NV_SELECT_PADDING_X_PX);
 }
@@ -72,6 +75,18 @@ inline constexpr uint32_t kSelectNone = UINT32_MAX;
 }
 [[nodiscard]] constexpr host::Rgba policy_placeholder_color() noexcept {
   return host::Rgba{static_cast<uint32_t>(NV_SELECT_PLACEHOLDER_RGBA)};
+}
+[[nodiscard]] constexpr host::Rgba policy_dark_bg_color() noexcept {
+  return host::Rgba{static_cast<uint32_t>(NV_SELECT_DARK_BG_RGBA)};
+}
+[[nodiscard]] constexpr host::Rgba policy_dark_border_color() noexcept {
+  return host::Rgba{static_cast<uint32_t>(NV_SELECT_DARK_BORDER_RGBA)};
+}
+[[nodiscard]] constexpr host::Rgba policy_dark_text_color() noexcept {
+  return host::Rgba{static_cast<uint32_t>(NV_SELECT_DARK_TEXT_RGBA)};
+}
+[[nodiscard]] constexpr host::Rgba policy_dark_placeholder_color() noexcept {
+  return host::Rgba{static_cast<uint32_t>(NV_SELECT_DARK_PLACEHOLDER_RGBA)};
 }
 [[nodiscard]] constexpr host::Rgba policy_tint_color() noexcept {
   return host::Rgba{static_cast<uint32_t>(NV_SELECT_TINT_RGBA)};

@@ -90,6 +90,7 @@ add_library(nv_android_shell SHARED
   RuntimeJni.cpp
   SceneJni.cpp
   EventsJni.cpp
+  LeafMeasurerJni.cpp
   DirectHostJni.cpp
   "${NV_REPO_ROOT}/packages/modules/image/android/jni/Cache.cpp"
   ${_nv_direct_jni_sources}

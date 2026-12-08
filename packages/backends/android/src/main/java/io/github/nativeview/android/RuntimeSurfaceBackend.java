@@ -80,6 +80,7 @@ final class RuntimeSurfaceBackend implements NvAndroidViewSurface.SurfaceBackend
     @Override public boolean isPaired() { return surface.isPaired(); }
     @Override public int setViewport(float w, float h, float d) { return surface.setViewport(w, h, d); }
     @Override public int setTextMeasurer(NativeRuntime.TextMeasurer m) { return surface.setTextMeasurer(m); }
+    @Override public int setLeafMeasurer(io.github.nativeview.host.Key64 k, NativeRuntime.LeafMeasurer m) { return surface.setLeafMeasurer(k, m); }
     @Override public int setProps(byte[] map, boolean[] changed) { return surface.setProps(map, changed); }
     @Override public byte[] drainEmittedEvents() { return surface.drainEmittedEvents(); }
     @Override public int measureSurface(float minW, float minH, float maxW, float maxH, int f, float[] out) { return surface.measureSurface(minW, minH, maxW, maxH, f, out); }

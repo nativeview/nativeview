@@ -15,6 +15,8 @@ import android.widget.Switch;
 import io.github.nativeview.android.NvAndroidNativeViewComponent;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Key64;
+import io.github.nativeview.host.LeafMeasure;
+import io.github.nativeview.host.NativeRuntime;
 import io.github.nativeview.host.Rgba;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.SceneSemantics;
@@ -81,9 +83,52 @@ public final class NvToggleAndroidComponent implements NvAndroidNativeViewCompon
         return subtag == SUBTAG_SWITCH;
     }
 
+    private float cachedSwitchW = -1f;
+    private float cachedSwitchH = -1f;
+    private float cachedSwitchDensity = -1f;
+    private float cachedSwitchFontScale = -1f;
+
     @Override
     public boolean handlesPress() {
         return true;
+    }
+
+    @Override
+    public boolean hasLeafMeasurer() {
+        return true;
+    }
+
+    @Override
+    public boolean measureLeaf(
+            Context context,
+            float density,
+            float fontScale,
+            NativeRuntime.TextMeasurer textMeasurer,
+            LeafMeasure.Input in,
+            float[] outWh) {
+        final float d = sanitizeDensity(density);
+        final float fs = Float.isFinite(fontScale) && fontScale > 0f ? fontScale : 1f;
+        if (cachedSwitchW <= 0f || cachedSwitchDensity != d || cachedSwitchFontScale != fs) {
+            float w = 44f;
+            float h = 24f;
+            if (context != null) {
+                final Switch probe = new Switch(context);
+                probe.setText("");
+                probe.setShowText(false);
+                probe.setPadding(0, 0, 0, 0);
+                final int spec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
+                probe.measure(spec, spec);
+                final int mw = probe.getMeasuredWidth();
+                final int mh = probe.getMeasuredHeight();
+                if (mw > 0) w = Math.max(w, mw / d);
+                if (mh > 0) h = Math.max(h, mh / d);
+            }
+            cachedSwitchW = w;
+            cachedSwitchH = h;
+            cachedSwitchDensity = d;
+            cachedSwitchFontScale = fs;
+        }
+        return LeafMeasure.fixedBox(in, cachedSwitchW, cachedSwitchH, outWh);
     }
 
     @Override

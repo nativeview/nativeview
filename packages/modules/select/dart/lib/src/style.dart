@@ -34,8 +34,54 @@ int get nvSelectDefaultTextRgba => NvSelectPolicy.selectTextRgba;
 /// Default placeholder text RGBA word from [NvSelectPolicy].
 int get nvSelectDefaultPlaceholderRgba => NvSelectPolicy.selectPlaceholderRgba;
 
+/// Default dark-scheme trigger background RGBA word from [NvSelectPolicy].
+int get nvSelectDarkBgRgba => NvSelectPolicy.selectDarkBgRgba;
+
+/// Default dark-scheme trigger border stroke RGBA word from [NvSelectPolicy].
+int get nvSelectDarkBorderRgba => NvSelectPolicy.selectDarkBorderRgba;
+
+/// Default dark-scheme selected label text RGBA word from [NvSelectPolicy].
+int get nvSelectDarkTextRgba => NvSelectPolicy.selectDarkTextRgba;
+
+/// Default dark-scheme placeholder text RGBA word from [NvSelectPolicy].
+int get nvSelectDarkPlaceholderRgba => NvSelectPolicy.selectDarkPlaceholderRgba;
+
+/// Maximum popup corner radius in logical px from [NvSelectPolicy].
+double get nvSelectPopupMaxRadius => NvSelectPolicy.selectPopupMaxRadiusPx.toDouble();
+
 /// Default accent tint RGBA word from [NvSelectPolicy].
 int get nvSelectDefaultTintRgba => NvSelectPolicy.selectTintRgba;
+
+/// Composites a possibly translucent packed `RGBA8888` color over an opaque base color.
+int compositeSelectOverOpaque(int fgRgba, int opaqueBgRgba) {
+  final a = (fgRgba >>> 24) & 0xFF;
+  if (a >= 255) return fgRgba;
+  if (a <= 0) return opaqueBgRgba | 0xFF000000;
+  final inv = 255 - a;
+  final r = (((fgRgba & 0xFF) * a) + ((opaqueBgRgba & 0xFF) * inv) + 127) ~/ 255;
+  final g = ((((fgRgba >>> 8) & 0xFF) * a) + (((opaqueBgRgba >>> 8) & 0xFF) * inv) + 127) ~/ 255;
+  final b = ((((fgRgba >>> 16) & 0xFF) * a) + (((opaqueBgRgba >>> 16) & 0xFF) * inv) + 127) ~/ 255;
+  return (0xFF << 24) | (b << 16) | (g << 8) | r;
+}
+
+int _rgbaLuma(int packed) =>
+    ((packed & 0xFF) * 54 + ((packed >>> 8) & 0xFF) * 183 + ((packed >>> 16) & 0xFF) * 19) >>> 8;
+
+/// Resolves an always-opaque popup menu background color for `nv.select`.
+int resolveSelectPopupBgRgba(
+  int visBackgroundRgba, {
+  bool dark = false,
+  int? resolvedTextRgba,
+}) {
+  final a = (visBackgroundRgba >>> 24) & 0xFF;
+  if (a >= 255) return visBackgroundRgba;
+  if (a <= 0) return dark ? NvSelectPolicy.selectDarkBgRgba : NvSelectPolicy.selectBgRgba;
+  final darkBase = dark || (resolvedTextRgba != null && _rgbaLuma(resolvedTextRgba) > 128);
+  return compositeSelectOverOpaque(
+    visBackgroundRgba,
+    darkBase ? NvSelectPolicy.selectDarkBgRgba : NvSelectPolicy.selectBgRgba,
+  );
+}
 
 /// Disabled opacity multiplier in `[0.0, 1.0]` from [NvSelectPolicy].
 double get nvSelectDisabledOpacity => NvSelectPolicy.selectDisabledAlphaPct / 100.0;
@@ -108,7 +154,7 @@ final class NvResolvedSelectStyle {
 }
 
 /// Resolves `nv.select` chrome, colors, and opacity from [NvSelectPolicy] merged with optional
-/// `tint`, `Visual`, and `Typography` overrides.
+/// `tint`, `Visual`, `Visual.color_scheme`, and `Typography` overrides.
 NvResolvedSelectStyle resolveSelectStyle({
   bool disabled = false,
   bool coreDisabled = false,
@@ -120,20 +166,24 @@ NvResolvedSelectStyle resolveSelectStyle({
   bool explicitZeroRadius = false,
   int? explicitTextRgba,
   double? explicitOpacity,
+  bool dark = false,
 }) {
   final effectiveDisabled = disabled || coreDisabled;
   final hasVisBg = ((visBackgroundRgba >>> 24) & 0xFF) > 0;
   final hasVisBorder = (visBorderWidth.isFinite && visBorderWidth > 0.0) &&
       ((visBorderColorRgba >>> 24) & 0xFF) > 0;
-  final bgRgba = hasVisBg ? visBackgroundRgba : NvSelectPolicy.selectBgRgba;
+  final defaultBg = dark ? NvSelectPolicy.selectDarkBgRgba : NvSelectPolicy.selectBgRgba;
+  final defaultBorder = dark ? NvSelectPolicy.selectDarkBorderRgba : NvSelectPolicy.selectBorderRgba;
+  final defaultText = dark ? NvSelectPolicy.selectDarkTextRgba : NvSelectPolicy.selectTextRgba;
+  final defaultPlaceholder =
+      dark ? NvSelectPolicy.selectDarkPlaceholderRgba : NvSelectPolicy.selectPlaceholderRgba;
+  final bgRgba = hasVisBg ? visBackgroundRgba : defaultBg;
   final resolvedTint = tintRgba ?? NvSelectPolicy.selectTintRgba;
-  final borderRgba = hasVisBorder
-      ? visBorderColorRgba
-      : (tintRgba ?? NvSelectPolicy.selectBorderRgba);
+  final borderRgba = hasVisBorder ? visBorderColorRgba : (tintRgba ?? defaultBorder);
   final borderWidth = hasVisBorder ? visBorderWidth : 1.0;
   final textRgba = (explicitTextRgba != null && ((explicitTextRgba >>> 24) & 0xFF) > 0)
       ? explicitTextRgba
-      : NvSelectPolicy.selectTextRgba;
+      : defaultText;
   final chevronRgba = tintRgba ?? textRgba;
 
   final double radius;
@@ -155,7 +205,7 @@ NvResolvedSelectStyle resolveSelectStyle({
     bgRgba: bgRgba,
     borderRgba: borderRgba,
     textRgba: textRgba,
-    placeholderRgba: NvSelectPolicy.selectPlaceholderRgba,
+    placeholderRgba: defaultPlaceholder,
     chevronRgba: chevronRgba,
     tintRgba: resolvedTint,
     borderWidth: borderWidth,

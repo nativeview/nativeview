@@ -16,6 +16,7 @@ import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.generated.NvAbi;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -86,9 +87,9 @@ final class NvOverlayLayer {
         return overlayRoot.consumeRawPointerRelease(target);
     }
 
-    /** Clears or defers clearing raw touch release suppression once `dispatchTouchEvent` unwinds. */
+    /** Clears or queues per-target raw touch release suppression once `dispatchTouchEvent` unwinds. */
     void finishRawTouchDispatch(boolean attachedToWindow) {
-        overlayRoot.finishRawTouchDispatch(attachedToWindow);
+        overlayRoot.finishRawTouchDispatch(attachedToWindow, root);
     }
 
     /** Immediately clears any pending raw touch release suppression. */
@@ -355,16 +356,23 @@ final class NvOverlayLayer {
         private final CloseBatch closes = new CloseBatch();
         private final int[] dispOut = new int[2];
         private final float[] extScratch = new float[7];
+        private static final int MAX_PENDING_RELEASES = 16;
+
+        private static final class PendingRawRelease {
+            final WeakReference<View> target;
+            final Runnable expire;
+            PendingRawRelease(View v, Runnable expire) {
+                this.target = new WeakReference<>(v);
+                this.expire = expire;
+            }
+        }
+
+        private final ArrayList<PendingRawRelease> pendingReleases = new ArrayList<>(4);
         private boolean rawHandledRelease;
         private boolean inRawTouchUp;
-        private boolean rawClearPosted;
         private boolean rawClaimed;
         private boolean rawForwardedToChildren;
         private int prevButtons;
-        private final Runnable clearRawReleaseTask = () -> {
-            rawClearPosted = false;
-            rawHandledRelease = false;
-        };
 
         PressLayer(Context context) {
             super(context);
@@ -377,42 +385,79 @@ final class NvOverlayLayer {
         }
 
         boolean consumeRawPointerRelease(View target) {
-            if (!rawHandledRelease) return false;
-            // Inside synchronous dispatchTouchEvent(ACTION_UP) (e.g. unattached views in tests),
-            // consume directly. In the deferred post(mPerformClick) window on attached Views,
-            // AOSP keeps the tapped View pressed until mUnsetPressedState runs after mPerformClick,
-            // whereas a programmatic/TalkBack performClick() on another View has isPressed() == false.
-            if (!inRawTouchUp && target != null && !target.isPressed()) return false;
-            rawHandledRelease = false;
-            if (rawClearPosted) {
-                removeCallbacks(clearRawReleaseTask);
-                rawClearPosted = false;
+            if (inRawTouchUp && rawHandledRelease) {
+                rawHandledRelease = false;
+                return true;
             }
-            return true;
+            if (target == null || pendingReleases.isEmpty()) return false;
+            for (int i = 0; i < pendingReleases.size(); ) {
+                final PendingRawRelease entry = pendingReleases.get(i);
+                final View v = entry.target.get();
+                if (v == null) {
+                    removeCallbacks(entry.expire);
+                    pendingReleases.remove(i);
+                    continue;
+                }
+                if (v == target) {
+                    removeCallbacks(entry.expire);
+                    pendingReleases.remove(i);
+                    return true;
+                }
+                i++;
+            }
+            return false;
         }
 
-        void finishRawTouchDispatch(boolean attachedToWindow) {
+        void finishRawTouchDispatch(boolean attachedToWindow, View surfaceRoot) {
+            final boolean hadRelease = rawHandledRelease;
+            rawHandledRelease = false;
             inRawTouchUp = false;
-            if (!rawHandledRelease) return;
             if (!attachedToWindow) {
-                rawHandledRelease = false;
+                clearPendingReleases();
                 return;
             }
-            // Attached Views defer OnClickListener via View.post(mPerformClick) on the main Looper.
-            // Queue cleanup behind it so mPerformClick suppresses the duplicate Press.
-            if (!rawClearPosted) {
-                rawClearPosted = post(clearRawReleaseTask);
-                if (!rawClearPosted) rawHandledRelease = false;
+            if (!hadRelease) return;
+            final View pressed = findPressedClickable(surfaceRoot);
+            if (pressed == null) return;
+            if (pendingReleases.size() >= MAX_PENDING_RELEASES) {
+                final PendingRawRelease oldest = pendingReleases.remove(0);
+                removeCallbacks(oldest.expire);
             }
+            final PendingRawRelease[] holder = new PendingRawRelease[1];
+            final Runnable expire = () -> pendingReleases.remove(holder[0]);
+            holder[0] = new PendingRawRelease(pressed, expire);
+            if (post(expire)) pendingReleases.add(holder[0]);
         }
 
         void clearRawPointerRelease() {
             inRawTouchUp = false;
             rawHandledRelease = false;
-            if (rawClearPosted) {
-                removeCallbacks(clearRawReleaseTask);
-                rawClearPosted = false;
+            clearPendingReleases();
+        }
+
+        private void clearPendingReleases() {
+            for (int i = 0; i < pendingReleases.size(); i++) {
+                removeCallbacks(pendingReleases.get(i).expire);
             }
+            pendingReleases.clear();
+        }
+
+        private static View findPressedClickable(View v) {
+            if (v == null || v.getVisibility() != View.VISIBLE) return null;
+            if (v instanceof ViewGroup) {
+                final ViewGroup vg = (ViewGroup) v;
+                for (int i = vg.getChildCount() - 1; i >= 0; i--) {
+                    final View hit = findPressedClickable(vg.getChildAt(i));
+                    if (hit != null) return hit;
+                }
+            }
+            return v.isPressed() && v.isClickable() ? v : null;
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            clearRawPointerRelease();
+            super.onDetachedFromWindow();
         }
 
         private static int pointerTypeOf(MotionEvent ev, int idx) {
@@ -480,7 +525,7 @@ final class NvOverlayLayer {
             final int action = ev.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN) {
                 rawClaimed = rawForwardedToChildren = false;
-                clearRawPointerRelease();
+                rawHandledRelease = inRawTouchUp = false;
             }
             int outcome = 0;
             if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
@@ -516,7 +561,7 @@ final class NvOverlayLayer {
             if ((outcome & NvRuntimeAbi.POINTER_OUTCOME_MODAL_BARRIER) != 0) {
                 final boolean cancelChildren = !rawClaimed && rawForwardedToChildren;
                 rawClaimed = !terminal;
-                clearRawPointerRelease();
+                rawHandledRelease = inRawTouchUp = false;
                 return cancelChildren ? RAW_CANCEL_CHILDREN : RAW_SWALLOW;
             }
             if ((outcome & (NvRuntimeAbi.POINTER_OUTCOME_CLAIMED | NvRuntimeAbi.POINTER_OUTCOME_CONSUMED)) != 0) {
@@ -524,12 +569,12 @@ final class NvOverlayLayer {
                 if (parent != null) parent.requestDisallowInterceptTouchEvent(true);
                 final boolean cancelChildren = !rawClaimed && rawForwardedToChildren;
                 rawClaimed = !terminal;
-                clearRawPointerRelease();
+                rawHandledRelease = inRawTouchUp = false;
                 return cancelChildren ? RAW_CANCEL_CHILDREN : RAW_SWALLOW;
             }
             if (rawClaimed) {
                 if (terminal) rawClaimed = false;
-                clearRawPointerRelease();
+                rawHandledRelease = inRawTouchUp = false;
                 return RAW_SWALLOW;
             }
             rawForwardedToChildren = !terminal;

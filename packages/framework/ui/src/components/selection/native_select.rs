@@ -149,13 +149,12 @@ pub fn NativeSelect(
                 .tab_index(move || tab_index_copy.get()),
         );
 
-    node = node.style(move || {
-        let base = TypedStyle::new()
-            .min_width_px(nativeview_select::policy::select_min_width())
-            .min_height_px(nativeview_select::policy::select_default_height())
-            .merge_opt(nv_style_copy.get().as_ref());
-        apply_tooltip_disabled_pointer_events(base, disabled_copy.get(), tip_ctx)
-    });
+    if nv_style_copy.is_reactive() || nv_style_copy.get().is_some() || tip_ctx.is_some() {
+        node = node.style(move || {
+            let base = nv_style_copy.get().unwrap_or_default();
+            apply_tooltip_disabled_pointer_events(base, disabled_copy.get(), tip_ctx)
+        });
+    }
 
     node = node.with(mods);
 

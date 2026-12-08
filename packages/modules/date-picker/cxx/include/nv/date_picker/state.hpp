@@ -61,6 +61,18 @@ inline constexpr int32_t kMaxYear = 9999;
 [[nodiscard]] constexpr host::Rgba policy_placeholder_color() noexcept {
   return host::Rgba{static_cast<uint32_t>(NV_DATE_PICKER_PLACEHOLDER_RGBA)};
 }
+[[nodiscard]] constexpr host::Rgba policy_dark_bg_color() noexcept {
+  return host::Rgba{static_cast<uint32_t>(NV_DATE_PICKER_DARK_BG_RGBA)};
+}
+[[nodiscard]] constexpr host::Rgba policy_dark_border_color() noexcept {
+  return host::Rgba{static_cast<uint32_t>(NV_DATE_PICKER_DARK_BORDER_RGBA)};
+}
+[[nodiscard]] constexpr host::Rgba policy_dark_text_color() noexcept {
+  return host::Rgba{static_cast<uint32_t>(NV_DATE_PICKER_DARK_TEXT_RGBA)};
+}
+[[nodiscard]] constexpr host::Rgba policy_dark_placeholder_color() noexcept {
+  return host::Rgba{static_cast<uint32_t>(NV_DATE_PICKER_DARK_PLACEHOLDER_RGBA)};
+}
 [[nodiscard]] constexpr host::Rgba policy_tint_color() noexcept {
   return host::Rgba{static_cast<uint32_t>(NV_DATE_PICKER_TINT_RGBA)};
 }

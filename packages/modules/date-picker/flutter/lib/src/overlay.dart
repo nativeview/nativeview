@@ -36,6 +36,9 @@ final class NvDatePickerOverlaySnapshot extends NvOverlayNodeSnapshot {
     required this.pointerEventsNone,
     required this.a11yLabel,
     required this.a11yHint,
+    this.colorScheme = NvColorSchemeHint.auto,
+    this.hasTint = false,
+    this.hasExplicitTextColor = false,
   });
 
   final int value;
@@ -50,6 +53,9 @@ final class NvDatePickerOverlaySnapshot extends NvOverlayNodeSnapshot {
   final bool pointerEventsNone;
   final String a11yLabel;
   final String a11yHint;
+  final int colorScheme;
+  final bool hasTint;
+  final bool hasExplicitTextColor;
 
   @override
   bool operator ==(Object other) =>
@@ -73,10 +79,13 @@ final class NvDatePickerOverlaySnapshot extends NvOverlayNodeSnapshot {
       other.fontWeight == fontWeight &&
       other.pointerEventsNone == pointerEventsNone &&
       other.a11yLabel == a11yLabel &&
-      other.a11yHint == a11yHint;
+      other.a11yHint == a11yHint &&
+      other.colorScheme == colorScheme &&
+      other.hasTint == hasTint &&
+      other.hasExplicitTextColor == hasExplicitTextColor;
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll(<Object?>[
         nodeId,
         rect,
         textStyle,
@@ -97,7 +106,10 @@ final class NvDatePickerOverlaySnapshot extends NvOverlayNodeSnapshot {
         pointerEventsNone,
         a11yLabel,
         a11yHint,
-      );
+        colorScheme,
+        hasTint,
+        hasExplicitTextColor,
+      ]);
 }
 
 /// Interactive Flutter widget overlay for `nv.date_picker`, mounted via [NvCanvasView.overlays].
@@ -150,6 +162,9 @@ final class NvDatePickerFlutterOverlay extends NvTableOverlay<NvDatePickerOverla
       pointerEventsNone: decoded.pointerEventsNone,
       a11yLabel: decoded.a11yLabel,
       a11yHint: decoded.a11yHint,
+      colorScheme: decoded.colorScheme,
+      hasTint: decoded.hasTint,
+      hasExplicitTextColor: decoded.hasExplicitTextColor,
     );
   }
 
@@ -249,6 +264,20 @@ final class _NvDatePickerTriggerState extends State<_NvDatePickerTrigger> {
   Widget build(BuildContext context) {
     final snapshot = widget.snapshot;
     final st = snapshot.style;
+    final hostDark = Theme.of(context).brightness == Brightness.dark;
+    final useHostDarkDefaults = snapshot.colorScheme == NvColorSchemeHint.auto && hostDark;
+    final bgRgba =
+        (!st.hasExplicitBg && useHostDarkDefaults) ? nvDatePickerDarkBgRgba : st.bgRgba;
+    final borderRgba = (!st.hasExplicitBorder && !snapshot.hasTint && useHostDarkDefaults)
+        ? nvDatePickerDarkBorderRgba
+        : st.borderRgba;
+    final textRgba = (!snapshot.hasExplicitTextColor && useHostDarkDefaults)
+        ? nvDatePickerDarkTextRgba
+        : st.textRgba;
+    final placeholderRgba =
+        useHostDarkDefaults ? nvDatePickerDarkPlaceholderRgba : st.placeholderRgba;
+    final iconRgba = snapshot.hasTint ? st.tintRgba : textRgba;
+
     final enabled = snapshot.visible && !snapshot.disabled;
     final canOpenDialog = Navigator.maybeOf(context) != null &&
         Localizations.of<MaterialLocalizations>(context, MaterialLocalizations) != null;
@@ -263,11 +292,11 @@ final class _NvDatePickerTriggerState extends State<_NvDatePickerTrigger> {
     final trigger = Directionality(
       textDirection: textDir,
       child: Material(
-        color: nvColor(st.bgRgba),
+        color: nvColor(bgRgba),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(st.radius),
           side: BorderSide(
-            color: nvColor(st.borderRgba),
+            color: nvColor(borderRgba),
             width: st.borderWidth,
           ),
         ),
@@ -287,7 +316,7 @@ final class _NvDatePickerTriggerState extends State<_NvDatePickerTrigger> {
                       fontSize: snapshot.fontSize,
                       fontWeight: fontWeight,
                       fontFamily: fontFamily,
-                      color: nvColor(iso != null ? st.textRgba : st.placeholderRgba),
+                      color: nvColor(iso != null ? textRgba : placeholderRgba),
                     ),
                   ),
                 ),
@@ -295,7 +324,7 @@ final class _NvDatePickerTriggerState extends State<_NvDatePickerTrigger> {
                 Icon(
                   Icons.calendar_today,
                   size: nvDatePickerIconSize,
-                  color: nvColor(st.iconRgba),
+                  color: nvColor(iconRgba),
                 ),
               ],
             ),

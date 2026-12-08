@@ -1,5 +1,6 @@
 package io.github.nativeview.modules.date_picker;
 
+import io.github.nativeview.host.LeafMeasure;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.SceneSemantics;
 import io.github.nativeview.host.TableReader;
@@ -327,9 +328,19 @@ public final class DatePickerModel {
         return (int) NvDatePickerPolicy.DATE_PICKER_BG_RGBA;
     }
 
+    /** Scheme-aware default trigger background RGBA word from generated {@link NvDatePickerPolicy}. */
+    public static int defaultBgRgba(boolean dark) {
+        return (int) (dark ? NvDatePickerPolicy.DATE_PICKER_DARK_BG_RGBA : NvDatePickerPolicy.DATE_PICKER_BG_RGBA);
+    }
+
     /** Default trigger border stroke RGBA word from generated {@link NvDatePickerPolicy}. */
     public static int defaultBorderRgba() {
         return (int) NvDatePickerPolicy.DATE_PICKER_BORDER_RGBA;
+    }
+
+    /** Scheme-aware default trigger border stroke RGBA word from generated {@link NvDatePickerPolicy}. */
+    public static int defaultBorderRgba(boolean dark) {
+        return (int) (dark ? NvDatePickerPolicy.DATE_PICKER_DARK_BORDER_RGBA : NvDatePickerPolicy.DATE_PICKER_BORDER_RGBA);
     }
 
     /** Default date text RGBA word from generated {@link NvDatePickerPolicy}. */
@@ -337,9 +348,19 @@ public final class DatePickerModel {
         return (int) NvDatePickerPolicy.DATE_PICKER_TEXT_RGBA;
     }
 
+    /** Scheme-aware default date text RGBA word from generated {@link NvDatePickerPolicy}. */
+    public static int defaultTextRgba(boolean dark) {
+        return (int) (dark ? NvDatePickerPolicy.DATE_PICKER_DARK_TEXT_RGBA : NvDatePickerPolicy.DATE_PICKER_TEXT_RGBA);
+    }
+
     /** Default placeholder text RGBA word from generated {@link NvDatePickerPolicy}. */
     public static int defaultPlaceholderRgba() {
         return (int) NvDatePickerPolicy.DATE_PICKER_PLACEHOLDER_RGBA;
+    }
+
+    /** Scheme-aware default placeholder text RGBA word from generated {@link NvDatePickerPolicy}. */
+    public static int defaultPlaceholderRgba(boolean dark) {
+        return (int) (dark ? NvDatePickerPolicy.DATE_PICKER_DARK_PLACEHOLDER_RGBA : NvDatePickerPolicy.DATE_PICKER_PLACEHOLDER_RGBA);
     }
 
     /** Default accent tint RGBA word from generated {@link NvDatePickerPolicy}. */
@@ -350,6 +371,16 @@ public final class DatePickerModel {
     /** Resolved border RGBA word preferring explicit {@code tint} over {@link NvDatePickerPolicy}. */
     public static int borderRgba(boolean hasTint, int tintRgba) {
         return hasTint ? tintRgba : defaultBorderRgba();
+    }
+
+    /** Scheme-aware border RGBA word preferring explicit {@code tint} over {@link NvDatePickerPolicy}. */
+    public static int borderRgba(boolean hasTint, int tintRgba, boolean dark) {
+        return hasTint ? tintRgba : defaultBorderRgba(dark);
+    }
+
+    /** Resolves intrinsic leaf content-box size for standalone {@code nv.date_picker}. */
+    public static boolean measureLeaf(LeafMeasure.Input in, float[] outWh) {
+        return LeafMeasure.clampedBox(in, defaultWidthDp(), defaultHeightDp(), minWidthDp(), outWh);
     }
 
     /** Decodes the {@code nv.date_picker} row for {@code nodeIndex}, or {@code null} if absent. */

@@ -34,6 +34,18 @@ int get nvDatePickerDefaultTextRgba => NvDatePickerPolicy.datePickerTextRgba;
 /// Default placeholder text RGBA word from [NvDatePickerPolicy].
 int get nvDatePickerDefaultPlaceholderRgba => NvDatePickerPolicy.datePickerPlaceholderRgba;
 
+/// Default dark-scheme trigger background RGBA word from [NvDatePickerPolicy].
+int get nvDatePickerDarkBgRgba => NvDatePickerPolicy.datePickerDarkBgRgba;
+
+/// Default dark-scheme trigger border stroke RGBA word from [NvDatePickerPolicy].
+int get nvDatePickerDarkBorderRgba => NvDatePickerPolicy.datePickerDarkBorderRgba;
+
+/// Default dark-scheme date text RGBA word from [NvDatePickerPolicy].
+int get nvDatePickerDarkTextRgba => NvDatePickerPolicy.datePickerDarkTextRgba;
+
+/// Default dark-scheme placeholder text RGBA word from [NvDatePickerPolicy].
+int get nvDatePickerDarkPlaceholderRgba => NvDatePickerPolicy.datePickerDarkPlaceholderRgba;
+
 /// Default accent tint RGBA word from [NvDatePickerPolicy].
 int get nvDatePickerDefaultTintRgba => NvDatePickerPolicy.datePickerTintRgba;
 
@@ -108,7 +120,7 @@ final class NvResolvedDatePickerStyle {
 }
 
 /// Resolves `nv.date_picker` chrome, colors, and opacity from [NvDatePickerPolicy] merged with
-/// optional `tint`, `Visual`, and `Typography` overrides.
+/// optional `tint`, `Visual`, `Visual.color_scheme`, and `Typography` overrides.
 NvResolvedDatePickerStyle resolveDatePickerStyle({
   bool disabled = false,
   bool coreDisabled = false,
@@ -120,20 +132,27 @@ NvResolvedDatePickerStyle resolveDatePickerStyle({
   bool explicitZeroRadius = false,
   int? explicitTextRgba,
   double? explicitOpacity,
+  bool dark = false,
 }) {
   final effectiveDisabled = disabled || coreDisabled;
   final hasVisBg = ((visBackgroundRgba >>> 24) & 0xFF) > 0;
   final hasVisBorder = (visBorderWidth.isFinite && visBorderWidth > 0.0) &&
       ((visBorderColorRgba >>> 24) & 0xFF) > 0;
-  final bgRgba = hasVisBg ? visBackgroundRgba : NvDatePickerPolicy.datePickerBgRgba;
+  final defaultBg = dark ? NvDatePickerPolicy.datePickerDarkBgRgba : NvDatePickerPolicy.datePickerBgRgba;
+  final defaultBorder =
+      dark ? NvDatePickerPolicy.datePickerDarkBorderRgba : NvDatePickerPolicy.datePickerBorderRgba;
+  final defaultText =
+      dark ? NvDatePickerPolicy.datePickerDarkTextRgba : NvDatePickerPolicy.datePickerTextRgba;
+  final defaultPlaceholder = dark
+      ? NvDatePickerPolicy.datePickerDarkPlaceholderRgba
+      : NvDatePickerPolicy.datePickerPlaceholderRgba;
+  final bgRgba = hasVisBg ? visBackgroundRgba : defaultBg;
   final resolvedTint = tintRgba ?? NvDatePickerPolicy.datePickerTintRgba;
-  final borderRgba = hasVisBorder
-      ? visBorderColorRgba
-      : (tintRgba ?? NvDatePickerPolicy.datePickerBorderRgba);
+  final borderRgba = hasVisBorder ? visBorderColorRgba : (tintRgba ?? defaultBorder);
   final borderWidth = hasVisBorder ? visBorderWidth : 1.0;
   final textRgba = (explicitTextRgba != null && ((explicitTextRgba >>> 24) & 0xFF) > 0)
       ? explicitTextRgba
-      : NvDatePickerPolicy.datePickerTextRgba;
+      : defaultText;
   final iconRgba = tintRgba ?? textRgba;
 
   final double radius;
@@ -155,7 +174,7 @@ NvResolvedDatePickerStyle resolveDatePickerStyle({
     bgRgba: bgRgba,
     borderRgba: borderRgba,
     textRgba: textRgba,
-    placeholderRgba: NvDatePickerPolicy.datePickerPlaceholderRgba,
+    placeholderRgba: defaultPlaceholder,
     iconRgba: iconRgba,
     tintRgba: resolvedTint,
     borderWidth: borderWidth,

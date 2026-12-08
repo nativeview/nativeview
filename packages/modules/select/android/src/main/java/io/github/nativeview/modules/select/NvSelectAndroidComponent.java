@@ -1,6 +1,7 @@
 package io.github.nativeview.modules.select;
 
 import android.content.Context;
+import android.content.res.Configuration;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
@@ -15,6 +16,8 @@ import android.widget.Spinner;
 import io.github.nativeview.android.NvAndroidNativeViewComponent;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Key64;
+import io.github.nativeview.host.LeafMeasure;
+import io.github.nativeview.host.NativeRuntime;
 import io.github.nativeview.host.Rgba;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.SceneSemantics;
@@ -86,6 +89,22 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
     @Override
     public boolean ownsClickListener(int subtag) {
         return subtag == SUBTAG_SPINNER;
+    }
+
+    @Override
+    public boolean hasLeafMeasurer() {
+        return true;
+    }
+
+    @Override
+    public boolean measureLeaf(
+            Context context,
+            float density,
+            float fontScale,
+            NativeRuntime.TextMeasurer textMeasurer,
+            LeafMeasure.Input in,
+            float[] outWh) {
+        return SelectModel.measureLeaf(in, outWh);
     }
 
     @Override
@@ -319,9 +338,11 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
             st.options = decoded;
         }
 
-        final int textArgb = resolveTextArgb(scene, nodeIndex);
+        final boolean dark = resolveDarkScheme(scene, nodeIndex, sp.getContext());
+        final int textRgba = resolveTextRgba(scene, nodeIndex, Rgba.a(visBg) > 0, dark);
+        final int textArgb = Rgba.toArgb(textRgba);
         final float fontSizeSp = resolveFontSizeSp(scene, nodeIndex);
-        final int placeholderArgb = Rgba.toArgb(SelectModel.defaultPlaceholderRgba());
+        final int placeholderArgb = Rgba.toArgb(SelectModel.defaultPlaceholderRgba(dark));
         final int padXPx = Math.max(0, Math.round(SelectModel.defaultPaddingXDp() * density));
 
         final int selIdx = model.selectedIndex();
@@ -361,11 +382,12 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
 
         final int fillArgb = Rgba.a(visBg) > 0
                 ? Rgba.toArgb(visBg)
-                : Rgba.toArgb(SelectModel.defaultBgRgba());
+                : Rgba.toArgb(SelectModel.defaultBgRgba(dark));
+        final int popupFillArgb = Rgba.toArgb(SelectModel.popupBgRgba(visBg, dark, textRgba));
         final boolean hasExplicitBorder = visBorderWidth > 0f && Rgba.a(visBorderColor) > 0;
         final int borderArgb = hasExplicitBorder
                 ? Rgba.toArgb(visBorderColor)
-                : Rgba.toArgb(SelectModel.borderRgba(model.hasTint(), model.tintRgba()));
+                : Rgba.toArgb(SelectModel.borderRgba(model.hasTint(), model.tintRgba(), dark));
         final float strokeDp = hasExplicitBorder ? visBorderWidth : 1f;
         final int strokePx = Math.max(1, Math.round(strokeDp * density));
         final float radiusDp = visRadius > 0f
@@ -379,13 +401,15 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
         final GradientDrawable bg = st.background;
         if (!st.bgStyled
                 || st.lastFillArgb != fillArgb
+                || st.lastPopupFillArgb != popupFillArgb
                 || st.lastBorderArgb != borderArgb
                 || st.lastStrokePx != strokePx) {
             bg.setColor(fillArgb);
             bg.setStroke(strokePx, borderArgb);
-            st.popupBackground.setColor(fillArgb);
+            st.popupBackground.setColor(popupFillArgb);
             st.popupBackground.setStroke(strokePx, borderArgb);
             st.lastFillArgb = fillArgb;
+            st.lastPopupFillArgb = popupFillArgb;
             st.lastBorderArgb = borderArgb;
             st.lastStrokePx = strokePx;
             st.bgStyled = true;
@@ -408,15 +432,30 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
         applyGeometryClamp(st);
     }
 
-    private int resolveTextArgb(SceneReader scene, int nodeIndex) {
+    private boolean resolveDarkScheme(SceneReader scene, int nodeIndex, Context ctx) {
+        final int cs = SceneSemantics.effectiveColorScheme(scene, tables, nodeIndex);
+        if (cs == NvTables.Values.ColorSchemeHint.DARK) return true;
+        if (cs == NvTables.Values.ColorSchemeHint.LIGHT) return false;
+        if (ctx != null && ctx.getResources() != null && ctx.getResources().getConfiguration() != null) {
+            return (ctx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                    == Configuration.UI_MODE_NIGHT_YES;
+        }
+        return false;
+    }
+
+    private int resolveTextRgba(SceneReader scene, int nodeIndex, boolean hasExplicitBg, boolean dark) {
         if (tables.typography != null) {
             final int tr = scene.rowOf(tables.typography, nodeIndex);
             if (tr >= 0 && tables.typography.isExplicit(tr, NvTables.Typography.COLOR)) {
                 final int c = tables.typography.color(tr, NvTables.Typography.COLOR);
-                if (Rgba.a(c) > 0) return Rgba.toArgb(c);
+                if (Rgba.a(c) > 0) return c;
+            }
+            if (hasExplicitBg) {
+                final int inherited = SceneSemantics.resolveInheritedColor(scene, tables.typography, nodeIndex);
+                if (inherited != SceneSemantics.DEFAULT_COLOR && Rgba.a(inherited) > 0) return inherited;
             }
         }
-        return Rgba.toArgb(SelectModel.defaultTextRgba());
+        return SelectModel.defaultTextRgba(dark);
     }
 
     private float resolveFontSizeSp(SceneReader scene, int nodeIndex) {
@@ -497,10 +536,11 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
                 ? Math.min(st.widthDp, st.heightDp) * 0.5f
                 : st.resolvedRadiusDp;
         final float radiusPx = Math.min(st.resolvedRadiusDp, maxRadiusDp) * st.density;
+        final float popupRadiusPx = Math.min(Math.min(st.resolvedRadiusDp, maxRadiusDp), SelectModel.popupMaxRadiusDp()) * st.density;
         final int radiusBits = Float.floatToRawIntBits(radiusPx);
         if (st.lastRadiusBits != radiusBits) {
             st.background.setCornerRadius(radiusPx);
-            st.popupBackground.setCornerRadius(radiusPx);
+            st.popupBackground.setCornerRadius(popupRadiusPx);
             st.lastRadiusBits = radiusBits;
         }
     }
@@ -562,6 +602,7 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
         boolean bgStyled;
         boolean popupBgAttached;
         int lastFillArgb;
+        int lastPopupFillArgb;
         int lastBorderArgb;
         int lastStrokePx;
         int lastRadiusBits = -1;

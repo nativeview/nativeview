@@ -1,5 +1,7 @@
 package io.github.nativeview.modules.select;
 
+import io.github.nativeview.host.LeafMeasure;
+import io.github.nativeview.host.Rgba;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.SceneSemantics;
 import io.github.nativeview.host.TableReader;
@@ -140,9 +142,19 @@ public final class SelectModel {
         return (int) NvSelectPolicy.SELECT_BG_RGBA;
     }
 
+    /** Scheme-aware default trigger background RGBA word from generated {@link NvSelectPolicy}. */
+    public static int defaultBgRgba(boolean dark) {
+        return (int) (dark ? NvSelectPolicy.SELECT_DARK_BG_RGBA : NvSelectPolicy.SELECT_BG_RGBA);
+    }
+
     /** Default trigger border stroke RGBA word from generated {@link NvSelectPolicy}. */
     public static int defaultBorderRgba() {
         return (int) NvSelectPolicy.SELECT_BORDER_RGBA;
+    }
+
+    /** Scheme-aware default trigger border stroke RGBA word from generated {@link NvSelectPolicy}. */
+    public static int defaultBorderRgba(boolean dark) {
+        return (int) (dark ? NvSelectPolicy.SELECT_DARK_BORDER_RGBA : NvSelectPolicy.SELECT_BORDER_RGBA);
     }
 
     /** Default selected text RGBA word from generated {@link NvSelectPolicy}. */
@@ -150,9 +162,24 @@ public final class SelectModel {
         return (int) NvSelectPolicy.SELECT_TEXT_RGBA;
     }
 
+    /** Scheme-aware default selected text RGBA word from generated {@link NvSelectPolicy}. */
+    public static int defaultTextRgba(boolean dark) {
+        return (int) (dark ? NvSelectPolicy.SELECT_DARK_TEXT_RGBA : NvSelectPolicy.SELECT_TEXT_RGBA);
+    }
+
     /** Default placeholder text RGBA word from generated {@link NvSelectPolicy}. */
     public static int defaultPlaceholderRgba() {
         return (int) NvSelectPolicy.SELECT_PLACEHOLDER_RGBA;
+    }
+
+    /** Scheme-aware default placeholder text RGBA word from generated {@link NvSelectPolicy}. */
+    public static int defaultPlaceholderRgba(boolean dark) {
+        return (int) (dark ? NvSelectPolicy.SELECT_DARK_PLACEHOLDER_RGBA : NvSelectPolicy.SELECT_PLACEHOLDER_RGBA);
+    }
+
+    /** Maximum popup corner radius in logical dp from generated {@link NvSelectPolicy}. */
+    public static float popupMaxRadiusDp() {
+        return (float) NvSelectPolicy.SELECT_POPUP_MAX_RADIUS_PX;
     }
 
     /** Default accent tint RGBA word from generated {@link NvSelectPolicy}. */
@@ -163,6 +190,29 @@ public final class SelectModel {
     /** Resolved border RGBA word preferring explicit {@code tint} over {@link NvSelectPolicy}. */
     public static int borderRgba(boolean hasTint, int tintRgba) {
         return hasTint ? tintRgba : defaultBorderRgba();
+    }
+
+    /** Scheme-aware border RGBA word preferring explicit {@code tint} over {@link NvSelectPolicy}. */
+    public static int borderRgba(boolean hasTint, int tintRgba, boolean dark) {
+        return hasTint ? tintRgba : defaultBorderRgba(dark);
+    }
+
+    /**
+     * Resolves an always-opaque popup surface RGBA word: composites translucent {@code visBg}
+     * over a dark/light surface chosen from {@code dark} (or light text luminance when {@code visBg}
+     * is translucent), and returns the scheme-aware default surface when {@code visBg} is unset.
+     */
+    public static int popupBgRgba(int visBg, boolean dark, int resolvedTextRgba) {
+        final int a = Rgba.a(visBg);
+        if (a >= 255) return visBg;
+        if (a <= 0) return defaultBgRgba(dark);
+        final boolean darkBase = dark || Rgba.luma(resolvedTextRgba) > 128;
+        return Rgba.compositeOverOpaque(visBg, defaultBgRgba(darkBase));
+    }
+
+    /** Resolves intrinsic leaf content-box size for standalone {@code nv.select}. */
+    public static boolean measureLeaf(LeafMeasure.Input in, float[] outWh) {
+        return LeafMeasure.clampedBox(in, defaultWidthDp(), defaultHeightDp(), minWidthDp(), outWh);
     }
 
     /**
