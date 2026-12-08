@@ -148,7 +148,7 @@ pub(super) fn write_patch_corner_and_clip_css(
     }
     if has_v && nativeview_store::prop_written(vm, Visual::COLOR_SCHEME) {
         out.push_str(match Visual::COLOR_SCHEME.get(vw) {
-            ColorSchemeHint::Auto => "color-scheme:normal;",
+            ColorSchemeHint::Auto => "color-scheme:inherit;",
             ColorSchemeHint::Light => "color-scheme:light;",
             ColorSchemeHint::Dark => "color-scheme:dark;",
         });

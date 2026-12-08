@@ -240,13 +240,59 @@ fn paired_dev_web_session_renders_all_7_native_controls() {
         }
     }
 
+    fn opening_tag<'a>(html: &'a str, test_id: &str) -> &'a str {
+        let needle = format!("data-testid=\"{test_id}\"");
+        let pos = html
+            .find(&needle)
+            .unwrap_or_else(|| panic!("missing {needle} in HTML: {html}"));
+        let start = html[..pos]
+            .rfind('<')
+            .unwrap_or_else(|| panic!("missing opening '<' before {needle}"));
+        let end_rel = html[pos..]
+            .find('>')
+            .unwrap_or_else(|| panic!("missing closing '>' after {needle}"));
+        &html[start..=pos + end_rel]
+    }
+
     let html = web_session.render_html();
-    assert!(html.contains("data-testid=\"ks-native-button\"") && html.contains("<button "), "{html}");
-    assert!(html.contains("data-testid=\"ks-native-switch\"") && html.contains("role=\"switch\""), "{html}");
-    assert!(html.contains("data-testid=\"ks-native-checkbox\"") && html.contains("data-nv-checkbox-state=\"indeterminate\""), "{html}");
-    assert!(html.contains("data-testid=\"ks-native-slider\"") && html.contains("type=\"range\""), "{html}");
-    assert!(html.contains("data-testid=\"ks-native-progress\"") && html.contains("<progress "), "{html}");
-    assert!(html.contains("data-testid=\"ks-native-select\"") && html.contains("<select "), "{html}");
-    assert!(html.contains("data-testid=\"ks-native-date-picker\"") && html.contains("type=\"date\""), "{html}");
+    let btn = opening_tag(&html, "ks-native-button");
+    assert!(btn.starts_with("<button "), "ks-native-button tag: {btn}");
+
+    let sw = opening_tag(&html, "ks-native-switch");
+    assert!(
+        sw.starts_with("<input ")
+            && sw.contains("type=\"checkbox\"")
+            && sw.contains(" switch")
+            && sw.contains("role=\"switch\""),
+        "ks-native-switch tag: {sw}"
+    );
+
+    let cb = opening_tag(&html, "ks-native-checkbox");
+    assert!(
+        cb.starts_with("<input ")
+            && cb.contains("type=\"checkbox\"")
+            && cb.contains("data-nv-checkbox-state=\"indeterminate\""),
+        "ks-native-checkbox tag: {cb}"
+    );
+
+    let sl = opening_tag(&html, "ks-native-slider");
+    assert!(
+        sl.starts_with("<input ") && sl.contains("type=\"range\""),
+        "ks-native-slider tag: {sl}"
+    );
+
+    let pr = opening_tag(&html, "ks-native-progress");
+    assert!(pr.starts_with("<progress "), "ks-native-progress tag: {pr}");
+
+    let sel = opening_tag(&html, "ks-native-select");
+    assert!(sel.starts_with("<select "), "ks-native-select tag: {sel}");
+
+    let dp = opening_tag(&html, "ks-native-date-picker");
+    assert!(
+        dp.starts_with("<input ")
+            && dp.contains("type=\"date\"")
+            && dp.contains("data-nv-date-picker=\"\""),
+        "ks-native-date-picker tag: {dp}"
+    );
     server.shutdown();
 }

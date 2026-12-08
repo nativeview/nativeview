@@ -130,6 +130,8 @@ fn core_tables_roundtrip_through_nv02_wire() {
         .background(Rgba::rgb(20, 30, 40))
         .opacity(0.75)
         .visibility(Visibility::Hidden)
+        .corner_curve(CornerCurve::Continuous)
+        .color_scheme(ColorSchemeHint::Dark)
         .box_shadows(Some(&BoxShadows::new(vec![BoxShadow::new(
             0.0,
             4.0,
@@ -215,6 +217,8 @@ fn core_tables_roundtrip_through_nv02_wire() {
     assert_eq!(v.background(), Rgba::rgb(20, 30, 40));
     assert_eq!(v.opacity(), 0.75);
     assert_eq!(v.visibility(), Visibility::Hidden);
+    assert_eq!(v.corner_curve(), CornerCurve::Continuous);
+    assert_eq!(v.color_scheme(), ColorSchemeHint::Dark);
     // 1. BoxShadows exact field equality
     let shadows = dst.resource::<BoxShadows>(v.box_shadows()).unwrap();
     assert_eq!(shadows.len(), 1);

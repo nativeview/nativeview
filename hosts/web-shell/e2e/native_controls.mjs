@@ -45,7 +45,11 @@ async function setThemeMode(cdp, evalJs, waitForCondition, clickElement, targetL
     const cur = await evalJs(cdp, `(${sel}?.textContent || '').trim()`);
     if (cur.includes(targetLabel)) return;
     await clickElement(cdp, sel, `Cycle theme toggle toward ${targetLabel}`);
-    await new Promise((r) => setTimeout(r, 80));
+    await waitForCondition(
+      cdp,
+      `Theme toggle updated past ${cur}`,
+      `() => (${sel}?.textContent || '').trim() !== ${JSON.stringify(cur)}`
+    );
   }
   await waitForCondition(
     cdp,
@@ -92,6 +96,7 @@ export async function runNativeControlsSuite({
   await evalJs(cdp, `${q("ks-native-controls-card")}.scrollIntoView({ block: 'start' })`);
   await new Promise((r) => setTimeout(r, 120));
 
+  try {
   // -------------------------------------------------------------------------
   // 1. Native DOM elements + initial properties + geometry/overlap check
   // -------------------------------------------------------------------------
@@ -509,61 +514,83 @@ export async function runNativeControlsSuite({
   console.log("    PASS Reverse sync: all 6 interactive Styled controls updated Native DOM IDL properties + NativeProgress");
 
   // -------------------------------------------------------------------------
-  // 5. Keyboard Tab focus-visible verification across native controls
+  // 5. Real CDP Tab traversal + non-vacuous :focus-visible outline check
   // -------------------------------------------------------------------------
+  const INTERACTIVE_NATIVE_IDS = [
+    "ks-native-button",
+    "ks-native-switch",
+    "ks-native-checkbox",
+    "ks-native-slider",
+    "ks-native-select",
+    "ks-native-date-picker",
+  ];
   await evalJs(cdp, `${q("ks-native-button")}.scrollIntoView({ block: 'center' }); ${q("ks-native-button")}.focus()`);
-  await key("Tab");
-  await new Promise((r) => setTimeout(r, 60));
-  const focusRingCheck = await evalJs(
-    cdp,
-    `(() => {
-      const results = [];
-      for (const id of ["ks-native-button", "ks-native-switch", "ks-native-checkbox", "ks-native-slider", "ks-native-select", "ks-native-date-picker"]) {
-        const el = document.querySelector('#app [data-testid="' + id + '"]');
-        el.focus({ focusVisible: true });
+  await pressKey(cdp, { key: "Tab", ...KEYS.Tab, modifiers: 8 });
+  const visitedFocus = new Map();
+  for (let step = 0; step < 36 && visitedFocus.size < INTERACTIVE_NATIVE_IDS.length; step++) {
+    await key("Tab");
+    const info = await evalJs(
+      cdp,
+      `(() => {
+        const el = document.activeElement;
+        if (!el) return null;
+        const id = el.getAttribute("data-testid") || "";
         const cs = getComputedStyle(el);
-        results.push({
+        return {
           id,
           focused: document.activeElement === el,
-          focusVisible: el.matches(':focus-visible'),
+          focusVisible: el.matches(":focus-visible"),
           outlineStyle: cs.outlineStyle,
           outlineWidth: cs.outlineWidth,
-          colorScheme: cs.colorScheme,
-        });
-      }
-      return results;
-    })()`
-  );
-  const badFocus = focusRingCheck.filter((r) => !r.focused || (r.focusVisible && r.outlineStyle === "none"));
-  if (badFocus.length > 0) {
-    throw new Error(`Native control focus/outline defect: ${JSON.stringify(badFocus)}`);
+        };
+      })()`
+    );
+    if (info && INTERACTIVE_NATIVE_IDS.includes(info.id) && !visitedFocus.has(info.id)) {
+      visitedFocus.set(info.id, info);
+    }
   }
-  console.log("    PASS Keyboard focus & :focus-visible outlines verified across all 6 interactive native controls");
+  const missingFocus = INTERACTIVE_NATIVE_IDS.filter((id) => !visitedFocus.has(id));
+  if (missingFocus.length > 0) {
+    throw new Error(`CDP Tab traversal did not reach native controls: ${JSON.stringify(missingFocus)}`);
+  }
+  const badFocus = [...visitedFocus.values()].filter(
+    (r) => !r.focused || !r.focusVisible || r.outlineStyle === "none" || !(parseFloat(r.outlineWidth) > 0)
+  );
+  if (badFocus.length > 0) {
+    throw new Error(`Native control :focus-visible outline defect: ${JSON.stringify(badFocus)}`);
+  }
+  console.log("    PASS Real CDP Tab traversal & :focus-visible outlines verified across all 6 interactive native controls");
 
   // -------------------------------------------------------------------------
   // 6. Dark/Light color-scheme parity + Mobile (390x844) overflow check & screenshots
   // -------------------------------------------------------------------------
-  if (setViewport) {
-    await setThemeMode(cdp, evalJs, waitForCondition, clickElement, "Theme: Light");
-    const lightSchemes = await evalJs(
-      cdp,
-      `["ks-native-switch","ks-native-checkbox","ks-native-slider","ks-native-progress","ks-native-select","ks-native-date-picker"]
-        .map((id) => ({ id, cs: getComputedStyle(document.querySelector('#app [data-testid="' + id + '"]')).colorScheme }))`
-    );
-    if (lightSchemes.some((x) => x.cs !== "light")) {
-      throw new Error(`Expected color-scheme=light on all native controls in Light Mode: ${JSON.stringify(lightSchemes)}`);
-    }
-    await setThemeMode(cdp, evalJs, waitForCondition, clickElement, "Theme: Dark");
-    const darkSchemes = await evalJs(
-      cdp,
-      `["ks-native-switch","ks-native-checkbox","ks-native-slider","ks-native-progress","ks-native-select","ks-native-date-picker"]
-        .map((id) => ({ id, cs: getComputedStyle(document.querySelector('#app [data-testid="' + id + '"]')).colorScheme }))`
-    );
-    if (darkSchemes.some((x) => x.cs !== "dark")) {
-      throw new Error(`Expected color-scheme=dark on all native controls in Dark Mode: ${JSON.stringify(darkSchemes)}`);
-    }
-    console.log("    PASS Native controls computed color-scheme switches cleanly between light and dark");
+  const SCHEME_IDS = [
+    "ks-native-switch",
+    "ks-native-checkbox",
+    "ks-native-slider",
+    "ks-native-progress",
+    "ks-native-select",
+    "ks-native-date-picker",
+  ];
+  await setThemeMode(cdp, evalJs, waitForCondition, clickElement, "Theme: Light");
+  const lightSchemes = await evalJs(
+    cdp,
+    `${JSON.stringify(SCHEME_IDS)}.map((id) => ({ id, cs: getComputedStyle(document.querySelector('#app [data-testid="' + id + '"]')).colorScheme }))`
+  );
+  if (lightSchemes.some((x) => x.cs !== "light")) {
+    throw new Error(`Expected color-scheme=light on all native controls in Light Mode: ${JSON.stringify(lightSchemes)}`);
+  }
+  await setThemeMode(cdp, evalJs, waitForCondition, clickElement, "Theme: Dark");
+  const darkSchemes = await evalJs(
+    cdp,
+    `${JSON.stringify(SCHEME_IDS)}.map((id) => ({ id, cs: getComputedStyle(document.querySelector('#app [data-testid="' + id + '"]')).colorScheme }))`
+  );
+  if (darkSchemes.some((x) => x.cs !== "dark")) {
+    throw new Error(`Expected color-scheme=dark on all native controls in Dark Mode: ${JSON.stringify(darkSchemes)}`);
+  }
+  console.log("    PASS Native controls computed color-scheme switches cleanly between light and dark");
 
+  if (setViewport) {
     await setViewport(cdp, 390, 844, true);
     await new Promise((r) => setTimeout(r, 150));
     await captureCardShots(cdp, evalJs, capturePng, qaDir, "native-controls-mobile-dark");
@@ -593,8 +620,15 @@ export async function runNativeControlsSuite({
       throw new Error(`Mobile (390x844) NativeControlsCard overflow detected: ${JSON.stringify(mobileGeom)}`);
     }
     console.log("    PASS Mobile (390x844) NativeControlsCard zero overflow, zero overlap");
-
-    await setThemeMode(cdp, evalJs, waitForCondition, clickElement, "Theme: Auto");
-    await setViewport(cdp, 1280, 840, false);
+  }
+  } finally {
+    try {
+      await setThemeMode(cdp, evalJs, waitForCondition, clickElement, "Theme: Auto");
+    } catch {}
+    if (setViewport) {
+      try {
+        await setViewport(cdp, 1280, 840, false);
+      } catch {}
+    }
   }
 }

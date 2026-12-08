@@ -3,8 +3,9 @@
 //! - For standalone `nv.checkbox` nodes (`!has_visual_children`), renders a native
 //!   `<input type="checkbox">` with `checked` (only when `Checked`), `disabled`,
 //!   `aria-checked="true|false|mixed"`, fallback `aria-label`, `data-nv-checkbox-state`, live DOM
-//!   `.checked`/`.indeterminate`/`.disabled` IDL sync plus controlled click `preventDefault()` on
-//!   `wasm32`, and `@layer nv-base` styles (static base classes + hashed `--nv-checkbox-tint` /
+//!   `.checked`/`.indeterminate`/`.disabled` IDL sync plus order-independent controlled snapback
+//!   (post-dispatch microtask on `click` + synchronous `change`) on `wasm32`, and `@layer nv-base`
+//!   styles (static base classes + hashed `--nv-checkbox-tint` /
 //!   `accent-color` rules that diff across dark/light SSR polarities) strictly below user
 //!   `TypedStyle` (`@layer nv-s`).
 //! - For composite checkboxes that own visual children, leaves the element tag and children
@@ -125,6 +126,12 @@ impl CheckboxWebSystem {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .len()
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    #[inline]
+    fn microtask_owner_key(&self) -> usize {
+        Arc::as_ptr(&self.committed_states) as usize
     }
 }
 
@@ -331,6 +338,8 @@ impl WebTableSystem for CheckboxWebSystem {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
+        #[cfg(target_arch = "wasm32")]
+        nativeview_backend_web::microtask::cancel_owner_microtasks(self.microtask_owner_key());
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -341,6 +350,7 @@ impl WebTableSystem for CheckboxWebSystem {
             .unwrap_or_else(|e| e.into_inner())
             .is_empty();
         if !has_active {
+            nativeview_backend_web::microtask::cancel_owner_microtasks(self.microtask_owner_key());
             ctx.detach();
             return;
         }
@@ -348,13 +358,35 @@ impl WebTableSystem for CheckboxWebSystem {
             return;
         }
         // Snap controlled `<input type="checkbox">` `.checked` / `.indeterminate` back to the last
-        // Rust-committed `CheckboxState` after `click` / `change` without calling
-        // `ev.prevent_default()` (which would cause the browser's post-dispatch canceled-activation
-        // revert to clobber accepted synchronous Rust commits).
+        // Rust-committed `CheckboxState` without calling `ev.prevent_default()` (which would cause
+        // the browser's post-dispatch canceled-activation revert to clobber accepted synchronous
+        // Rust commits). On `click`, defer snapback to a microtask so every click listener on
+        // `root` (including `attach_click`, regardless of registration order) runs first; on
+        // `change` (which fires strictly after `click`), snap synchronously before paint.
+        let snap_now = |committed: &Arc<Mutex<HashMap<NodeId, CheckboxState>>>,
+                        target_id: NodeId,
+                        inp: &web_sys::HtmlInputElement| {
+            if let Some(&expected) = committed
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&target_id)
+            {
+                let checked = expected.is_checked();
+                let indet = expected.is_indeterminate();
+                if inp.checked() != checked {
+                    inp.set_checked(checked);
+                }
+                if inp.indeterminate() != indet {
+                    inp.set_indeterminate(indet);
+                }
+            }
+        };
         let attach_snap = |ctx: &mut nativeview_backend_web::WebRootEventsCtx<'_>,
-                           dom_event: &'static str| {
+                           dom_event: &'static str,
+                           defer_microtask: bool| {
             let r = ctx.root.clone();
             let committed = Arc::clone(&self.committed_states);
+            let owner_key = self.microtask_owner_key();
             ctx.on_root(dom_event, false, move |ev| {
                 use wasm_bindgen::JsCast;
                 let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
@@ -373,24 +405,21 @@ impl WebTableSystem for CheckboxWebSystem {
                 let Some(&(target_id, _)) = chain.first() else {
                     return;
                 };
-                if let Some(&expected) = committed
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .get(&target_id)
-                {
-                    let checked = expected.is_checked();
-                    let indet = expected.is_indeterminate();
-                    if inp.checked() != checked {
-                        inp.set_checked(checked);
-                    }
-                    if inp.indeterminate() != indet {
-                        inp.set_indeterminate(indet);
-                    }
+                if defer_microtask {
+                    let committed = Arc::clone(&committed);
+                    let inp = inp.clone();
+                    nativeview_backend_web::microtask::enqueue_microtask(owner_key, move || {
+                        if inp.is_connected() {
+                            snap_now(&committed, target_id, &inp);
+                        }
+                    });
+                } else {
+                    snap_now(&committed, target_id, inp);
                 }
             });
         };
-        attach_snap(ctx, "click");
-        attach_snap(ctx, "change");
+        attach_snap(ctx, "click", true);
+        attach_snap(ctx, "change", false);
         // Prevent browser default Space toggle on raw `<input type="checkbox" data-nv-checkbox-state>`
         // (even without explicit `role="checkbox"`) whenever a Rust `KeyDown` listener handles it.
         let r_key = ctx.root.clone();

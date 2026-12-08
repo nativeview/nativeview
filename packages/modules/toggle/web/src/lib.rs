@@ -3,7 +3,8 @@
 //! - For standalone `nv.toggle` nodes (`!has_visual_children`), renders a native
 //!   `<input type="checkbox" role="switch">` with `checked`, `disabled`, `aria-checked`,
 //!   `aria-label`, `data-nv-toggle-checked`, live DOM `.checked`/`.disabled` IDL sync plus
-//!   controlled click `preventDefault()` on `wasm32`, and `@layer nv-base` styles (static base
+//!   order-independent controlled snapback (post-dispatch microtask on `click` + synchronous
+//!   `change`) on `wasm32`, and `@layer nv-base` styles (static base
 //!   classes + hashed `--nv-toggle-tint` / `accent-color` rules that diff across dark/light SSR
 //!   polarities) strictly below user `TypedStyle` (`@layer nv-s`).
 //! - For composite switches that own visual children (such as `nativeview-ui::Switch`), leaves
@@ -29,7 +30,7 @@ use nativeview_toggle::Toggle;
 pub const TOGGLE_BASE_CLASS: &str = "nv-toggle";
 /// Static `@layer nv-base` CSS declarations for standalone switches (strictly below `@layer nv-s`).
 pub const TOGGLE_BASE_CSS: &str =
-    "appearance:auto;display:inline-block;min-width:22px;width:auto;height:22px;margin:0;cursor:pointer;";
+    "appearance:auto;display:inline-block;min-width:22px;width:auto;min-height:22px;height:auto;margin:0;cursor:pointer;";
 /// Static `@layer nv-base` class name applied when a standalone switch is disabled.
 pub const TOGGLE_DISABLED_CLASS: &str = "nv-toggle-dis";
 /// Static `@layer nv-base` CSS declarations for disabled standalone switches.
@@ -97,6 +98,12 @@ impl ToggleWebSystem {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .len()
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    #[inline]
+    fn microtask_owner_key(&self) -> usize {
+        Arc::as_ptr(&self.committed_checked) as usize
     }
 }
 
@@ -312,6 +319,8 @@ impl WebTableSystem for ToggleWebSystem {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
+        #[cfg(target_arch = "wasm32")]
+        nativeview_backend_web::microtask::cancel_owner_microtasks(self.microtask_owner_key());
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -322,6 +331,7 @@ impl WebTableSystem for ToggleWebSystem {
             .unwrap_or_else(|e| e.into_inner())
             .is_empty();
         if !has_active {
+            nativeview_backend_web::microtask::cancel_owner_microtasks(self.microtask_owner_key());
             ctx.detach();
             return;
         }
@@ -329,13 +339,29 @@ impl WebTableSystem for ToggleWebSystem {
             return;
         }
         // Snap controlled `<input type="checkbox">` `.checked` back to the last Rust-committed
-        // value after `click` / `change` without calling `ev.prevent_default()` (which would
-        // trigger the browser's post-dispatch canceled-activation revert and clobber accepted
-        // synchronous Rust commits).
+        // value without calling `ev.prevent_default()` (which would trigger the browser's
+        // post-dispatch canceled-activation revert and clobber accepted synchronous Rust commits).
+        // On `click`, defer snapback to a microtask so every click listener on `root` (including
+        // `attach_click`, regardless of registration order) runs first; on `change` (which fires
+        // strictly after `click`), snap synchronously before paint.
+        let snap_now = |committed: &Arc<Mutex<HashMap<NodeId, bool>>>,
+                        target_id: NodeId,
+                        inp: &web_sys::HtmlInputElement| {
+            if let Some(&expected) = committed
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&target_id)
+                && inp.checked() != expected
+            {
+                inp.set_checked(expected);
+            }
+        };
         let attach_snap = |ctx: &mut nativeview_backend_web::WebRootEventsCtx<'_>,
-                           dom_event: &'static str| {
+                           dom_event: &'static str,
+                           defer_microtask: bool| {
             let r = ctx.root.clone();
             let committed = Arc::clone(&self.committed_checked);
+            let owner_key = self.microtask_owner_key();
             ctx.on_root(dom_event, false, move |ev| {
                 use wasm_bindgen::JsCast;
                 let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
@@ -354,18 +380,21 @@ impl WebTableSystem for ToggleWebSystem {
                 let Some(&(target_id, _)) = chain.first() else {
                     return;
                 };
-                if let Some(&expected) = committed
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .get(&target_id)
-                    && inp.checked() != expected
-                {
-                    inp.set_checked(expected);
+                if defer_microtask {
+                    let committed = Arc::clone(&committed);
+                    let inp = inp.clone();
+                    nativeview_backend_web::microtask::enqueue_microtask(owner_key, move || {
+                        if inp.is_connected() {
+                            snap_now(&committed, target_id, &inp);
+                        }
+                    });
+                } else {
+                    snap_now(&committed, target_id, inp);
                 }
             });
         };
-        attach_snap(ctx, "click");
-        attach_snap(ctx, "change");
+        attach_snap(ctx, "click", true);
+        attach_snap(ctx, "change", false);
     }
 
     #[cfg(target_arch = "wasm32")]

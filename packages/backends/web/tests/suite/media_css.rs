@@ -21,17 +21,31 @@ fn base_reset_css_hides_closed_dialog_and_popover_without_hiding_open_states() {
     for forbidden in ["dialog[open]{display:none", ":popover-open{display:none", "dialog{display:none"] {
         assert!(!NV_BASE_RESET_CSS.contains(forbidden), "{forbidden}");
     }
-    // Native non-text `<input>` controls keep their UA border/background/focus outline.
+    // All inputs/textareas inherit font-family, while native non-text `<input>` controls (and
+    // `NativeDatePicker` marked with `data-nv-date-picker`, without excluding generic
+    // `TextInput(InputKind::Date|Time)`) keep their UA border/background/focus outline.
     assert!(
-        NV_BASE_RESET_CSS.contains("input.nv:not([type=\"checkbox\"],[type=\"radio\"],[type=\"range\"],[type=\"date\"]"),
-        "base reset must not strip native chrome/outline from non-text <input> controls: {NV_BASE_RESET_CSS}"
+        NV_BASE_RESET_CSS.contains(":where(input.nv,textarea.nv){font-family:inherit}"),
+        "all inputs/textareas must inherit font-family: {NV_BASE_RESET_CSS}"
+    );
+    assert!(
+        NV_BASE_RESET_CSS.contains(
+            ":where(input.nv:not([type=\"checkbox\"],[type=\"radio\"],[type=\"range\"],[type=\"color\"],[data-nv-date-picker]),textarea.nv){color:inherit;background:transparent;border:none;outline:none}"
+        ),
+        "base reset must exclude native non-text controls & [data-nv-date-picker] without breaking TextInput(Date|Time): {NV_BASE_RESET_CSS}"
+    );
+    assert!(
+        !NV_BASE_RESET_CSS.contains("[type=\"date\"]")
+            && !NV_BASE_RESET_CSS.contains("[type=\"time\"]"),
+        "base reset must not exclude generic [type=date]/[type=time] TextInput controls: {NV_BASE_RESET_CSS}"
     );
 }
 
 #[test]
 fn visual_color_scheme_emits_css_light_and_dark() {
     use nativeview_backend_web::css::write_store_node_css;
-    use nativeview_store::{ChangeSet, NodeStore};
+    use nativeview_backend_web::patch_css::write_row_patch_view_decls;
+    use nativeview_store::{ChangeSet, FlatResource, NodeStore, RowPatch, RowPatchView};
     use nativeview_tables::tables::{register_core_tables, ColorSchemeHint, Visual};
 
     register_core_tables();
@@ -57,6 +71,21 @@ fn visual_color_scheme_emits_css_light_and_dark() {
     out.clear();
     write_store_node_css(&store, dark_id, true, &mut out);
     assert!(out.contains("color-scheme:dark;"), "{out}");
+
+    // RowPatch overrides must emit `inherit` for Auto so parent color-scheme is preserved.
+    for (hint, expected) in [
+        (ColorSchemeHint::Auto, "color-scheme:inherit;"),
+        (ColorSchemeHint::Light, "color-scheme:light;"),
+        (ColorSchemeHint::Dark, "color-scheme:dark;"),
+    ] {
+        let patch = RowPatch::new().with(Visual::COLOR_SCHEME, hint);
+        let mut words = Vec::new();
+        assert!(patch.write_words(&mut words));
+        let view = RowPatchView::from_words(&words).expect("valid RowPatchView");
+        out.clear();
+        write_row_patch_view_decls(view, None, &mut out);
+        assert_eq!(out, expected, "RowPatch color_scheme({hint:?})");
+    }
 }
 
 #[test]
