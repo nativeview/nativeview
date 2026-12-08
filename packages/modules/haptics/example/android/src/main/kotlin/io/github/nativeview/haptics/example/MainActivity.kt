@@ -35,8 +35,16 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        host = AndroidHapticsHost(this, activity = this)
+        host = AndroidHapticsHost(applicationContext, activity = this)
         controller = ShowcaseController(host, surfaceToken = ShowcaseController.DEFAULT_SURFACE_TOKEN)
+        if (savedInstanceState != null) {
+            controller.restoreToggleState(
+                isMuted = savedInstanceState.getBoolean(STATE_MUTED, false),
+                autoPrepare = savedInstanceState.getBoolean(STATE_AUTO_PREPARE, false),
+                switchOn = savedInstanceState.getBoolean(STATE_SWITCH_ON, false),
+                selectedDetent = savedInstanceState.getInt(STATE_SELECTED_DETENT, 2),
+            )
+        }
 
         val root = buildUi()
         hapticView = root
@@ -47,7 +55,16 @@ class MainActivity : Activity() {
         renderState()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_MUTED, controller.isMuted)
+        outState.putBoolean(STATE_AUTO_PREPARE, controller.autoPrepare)
+        outState.putBoolean(STATE_SWITCH_ON, controller.switchOn)
+        outState.putInt(STATE_SELECTED_DETENT, controller.selectedDetent)
+    }
+
     override fun onDestroy() {
+        controller.onChanged = null
         host.detachView(ShowcaseController.DEFAULT_SURFACE_TOKEN)
         host.attachActivity(null)
         super.onDestroy()
@@ -182,7 +199,9 @@ class MainActivity : Activity() {
             tag = TAG_PREPARE_SELECTED
             text = "Prepare Selected"
             setOnClickListener {
-                val style = HapticStyle.entries[prepareSpinner.selectedItemPosition]
+                val style = HapticStyle.entries.getOrElse(prepareSpinner.selectedItemPosition) {
+                    HapticStyle.Selection
+                }
                 controller.prepare(style)
             }
         })
@@ -265,6 +284,11 @@ class MainActivity : Activity() {
         (value * resources.displayMetrics.density).toInt()
 
     companion object {
+        private const val STATE_MUTED = "state_muted"
+        private const val STATE_AUTO_PREPARE = "state_auto_prepare"
+        private const val STATE_SWITCH_ON = "state_switch_on"
+        private const val STATE_SELECTED_DETENT = "state_selected_detent"
+
         const val TAG_STATUS_SUMMARY = "status_summary"
         const val TAG_MUTE_TOGGLE = "mute_toggle"
         const val TAG_AUTO_PREPARE_TOGGLE = "auto_prepare_toggle"

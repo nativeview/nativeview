@@ -2,20 +2,24 @@ package io.github.nativeview.haptics.example
 
 import android.content.Context
 import android.os.Build
+import android.os.Bundle
 import android.os.Vibrator
 import android.view.HapticFeedbackConstants
 import android.view.View
+import android.widget.AdapterView
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TextView
 import io.github.nativeview.haptics.AndroidHapticsHost
+import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.HapticStyle
 import io.github.nativeview.hybrid.ImpactStyle
 import io.github.nativeview.hybrid.NotificationHaptic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -84,6 +88,7 @@ class MainActivityTest {
         assertEquals(expectedConstants, recorder.constants)
         assertEquals(5 + 3 + 1 + 6, activity.controller.totalFiredCount)
         assertNull(activity.controller.lastError)
+        assertNull(activity.controller.lastErrorStatus)
 
         val logText = activity.findByTag<TextView>(MainActivity.TAG_TRIGGER_LOG).text.toString()
         assertTrue(logText.contains("Impact Rigid"))
@@ -97,7 +102,7 @@ class MainActivityTest {
     }
 
     @Test
-    fun switchDetentsPrepareMuteAndClearLogUpdateUiAndRespectMute() {
+    fun switchDetentsPrepareMuteAutoPrepareBatchingAndSpinnerFallbackWork() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         val recorder = RecordingHapticView(activity)
         activity.host.attachView(ShowcaseController.DEFAULT_SURFACE_TOKEN, recorder)
@@ -117,14 +122,42 @@ class MainActivityTest {
         assertEquals("[Snap 5]", activity.findByTag<Button>("detent_4").text.toString())
         assertEquals(AndroidHapticsHost.HAPTIC_SEGMENT_TICK, recorder.constants.last())
 
-        // Prepare single selected style and all 12 styles.
+        // Prepare single selected style and all 12 styles in a single batched render notification.
         val spinner = activity.findByTag<Spinner>(MainActivity.TAG_PREPARE_SPINNER)
         spinner.setSelection(HapticStyle.entries.indexOf(HapticStyle.LongPress))
         activity.findByTag<Button>(MainActivity.TAG_PREPARE_SELECTED).performClick()
         assertEquals(1, activity.controller.preparedCount)
 
+        var changeNotifications = 0
+        val originalOnChanged = activity.controller.onChanged
+        activity.controller.onChanged = {
+            changeNotifications += 1
+            originalOnChanged?.invoke()
+        }
+
         activity.findByTag<Button>(MainActivity.TAG_PREPARE_ALL).performClick()
         assertEquals(1 + HapticStyle.entries.size, activity.controller.preparedCount)
+        assertEquals("prepareAllStyles must emit a single UI notification", 1, changeNotifications)
+
+        // Auto-prepare prepares + triggers in a single UI notification per user action.
+        activity.findByTag<CheckBox>(MainActivity.TAG_AUTO_PREPARE_TOGGLE).isChecked = true
+        changeNotifications = 0
+        val preparedBefore = activity.controller.preparedCount
+        val firedBefore = activity.controller.totalFiredCount
+        activity.findByTag<Button>("impact_Medium").performClick()
+        assertEquals(preparedBefore + 1, activity.controller.preparedCount)
+        assertEquals(firedBefore + 1, activity.controller.totalFiredCount)
+        assertEquals("autoPrepare trigger must emit a single UI notification", 1, changeNotifications)
+        assertEquals(HapticCategory.Impact, activity.controller.entries[0].category)
+        assertEquals(HapticCategory.Prepare, activity.controller.entries[1].category)
+
+        // Spinner INVALID_POSITION fallback never throws IndexOutOfBoundsException.
+        spinner.adapter = null
+        assertEquals(AdapterView.INVALID_POSITION, spinner.selectedItemPosition)
+        val preparedBeforeFallback = activity.controller.preparedCount
+        activity.findByTag<Button>(MainActivity.TAG_PREPARE_SELECTED).performClick()
+        assertEquals(preparedBeforeFallback + 1, activity.controller.preparedCount)
+        assertEquals("Prepare Selection", activity.controller.entries.first().label)
 
         // Enable Mute: tapping triggers logs Muted and does NOT invoke View.performHapticFeedback.
         val beforeMutedCount = recorder.constants.size
@@ -149,7 +182,7 @@ class MainActivityTest {
 
     @Test
     @Config(sdk = [Build.VERSION_CODES.Q])
-    fun api29NotificationFallsBackToRealVibratorService() {
+    fun api29NotificationFallsBackToRealVibratorAndReportsUnsupportedWhenAbsent() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         @Suppress("DEPRECATION")
         val vibrator = activity.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
@@ -161,6 +194,7 @@ class MainActivityTest {
         activity.findByTag<Button>("notification_Success").performClick()
         assertEquals(1, activity.controller.totalFiredCount)
         assertNull(activity.controller.lastError)
+        assertNull(activity.controller.lastErrorStatus)
         assertTrue(shadowVibrator.isVibrating)
 
         // ImpactLight on API 29 still maps to KEYBOARD_TAP via View.performHapticFeedback.
@@ -168,5 +202,47 @@ class MainActivityTest {
             HapticFeedbackConstants.KEYBOARD_TAP,
             AndroidHapticsHost.viewFeedbackConstant(HapticStyle.ImpactLight, Build.VERSION_CODES.Q),
         )
+
+        // Without vibrator hardware on API 29, notification records HapticOutcome.Failed with typed UNSUPPORTED status.
+        shadowVibrator.setHasVibrator(false)
+        activity.findByTag<Button>("notification_Error").performClick()
+        assertEquals(1, activity.controller.totalFiredCount)
+        assertEquals(
+            WireCodec.ModStatus.UNSUPPORTED.code,
+            activity.controller.lastErrorStatus,
+        )
+        assertNotNull(activity.controller.lastError)
+        assertTrue(activity.controller.lastError!!.contains("UNSUPPORTED"))
+        val latestOutcome = activity.controller.entries.first().outcome
+        assertTrue("expected HapticOutcome.Failed, got $latestOutcome", latestOutcome is HapticOutcome.Failed)
+    }
+
+    @Test
+    fun onDestroyDetachesCallbackAndConfigChangeRestoresToggleStateWithoutSpuriousTrigger() {
+        val controller1 = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity1 = controller1.get()
+        val recorder = RecordingHapticView(activity1)
+        activity1.host.attachView(ShowcaseController.DEFAULT_SURFACE_TOKEN, recorder)
+
+        activity1.findByTag<Switch>(MainActivity.TAG_DECLARATIVE_SWITCH).isChecked = true
+        activity1.findByTag<Button>("detent_4").performClick()
+        activity1.findByTag<CheckBox>(MainActivity.TAG_AUTO_PREPARE_TOGGLE).isChecked = true
+        activity1.findByTag<CheckBox>(MainActivity.TAG_MUTE_TOGGLE).isChecked = true
+
+        val savedState = Bundle()
+        controller1.saveInstanceState(savedState)
+        controller1.destroy()
+        assertNull("onDestroy must detach controller.onChanged", activity1.controller.onChanged)
+
+        val activity2 = Robolectric.buildActivity(MainActivity::class.java).setup(savedState).get()
+        assertTrue(activity2.controller.isMuted)
+        assertTrue(activity2.controller.autoPrepare)
+        assertTrue(activity2.controller.switchOn)
+        assertEquals(4, activity2.controller.selectedDetent)
+        assertTrue(activity2.findByTag<CheckBox>(MainActivity.TAG_MUTE_TOGGLE).isChecked)
+        assertTrue(activity2.findByTag<CheckBox>(MainActivity.TAG_AUTO_PREPARE_TOGGLE).isChecked)
+        assertTrue(activity2.findByTag<Switch>(MainActivity.TAG_DECLARATIVE_SWITCH).isChecked)
+        assertEquals("[Snap 5]", activity2.findByTag<Button>("detent_4").text.toString())
+        assertEquals("restoring toggle state must not fire spurious haptics", 0, activity2.controller.totalFiredCount)
     }
 }

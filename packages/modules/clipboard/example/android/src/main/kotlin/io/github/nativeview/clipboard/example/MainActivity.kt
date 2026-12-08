@@ -27,16 +27,62 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        val appCtx = applicationContext
         host = AndroidClipboardHost(
-            this,
-            fileUriProvider = { file -> ShowcaseFileProvider.uriForFile(this, file) },
+            appCtx,
+            fileUriProvider = { file -> ShowcaseFileProvider.uriForFile(appCtx, file) },
+            stagingDir = ShowcaseFileProvider.stagingDir(appCtx),
         )
         controller = ShowcaseController(host, surfaceToken = ShowcaseController.DEFAULT_SURFACE_TOKEN)
 
         setContentView(buildUi())
         controller.onChanged = { renderState() }
-        controller.probeFormats()
+        if (savedInstanceState != null) {
+            restoreInstanceState(savedInstanceState)
+        } else {
+            controller.probeFormats()
+        }
         renderState()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_PLAIN_INPUT, plainInput.text.toString())
+        outState.putString(STATE_RICH_PLAIN_INPUT, richPlainInput.text.toString())
+        outState.putString(STATE_RICH_HTML_INPUT, richHtmlInput.text.toString())
+        outState.putString(STATE_FILES_INPUT, filesInput.text.toString())
+        outState.putInt(STATE_OP_COUNT, controller.operationCount)
+        outState.putString(STATE_LAST_OP, controller.lastOperation)
+        outState.putString(STATE_LAST_ERROR, controller.lastError)
+        val status = controller.lastErrorStatus
+        if (status != null) {
+            outState.putInt(STATE_LAST_ERROR_STATUS, status)
+        }
+        outState.putStringArrayList(STATE_LOGS, ArrayList(controller.logEntries))
+    }
+
+    override fun onDestroy() {
+        controller.onChanged = null
+        super.onDestroy()
+    }
+
+    private fun restoreInstanceState(saved: Bundle) {
+        saved.getString(STATE_PLAIN_INPUT)?.let { plainInput.setText(it) }
+        saved.getString(STATE_RICH_PLAIN_INPUT)?.let { richPlainInput.setText(it) }
+        saved.getString(STATE_RICH_HTML_INPUT)?.let { richHtmlInput.setText(it) }
+        saved.getString(STATE_FILES_INPUT)?.let { filesInput.setText(it) }
+        val status = if (saved.containsKey(STATE_LAST_ERROR_STATUS)) {
+            saved.getInt(STATE_LAST_ERROR_STATUS)
+        } else {
+            null
+        }
+        controller.restoreUiState(
+            operationCount = saved.getInt(STATE_OP_COUNT, 0),
+            lastOperation = saved.getString(STATE_LAST_OP, "Ready"),
+            lastError = saved.getString(STATE_LAST_ERROR),
+            lastErrorStatus = status,
+            savedLogs = saved.getStringArrayList(STATE_LOGS) ?: emptyList(),
+        )
     }
 
     private fun buildUi(): View {
@@ -157,7 +203,8 @@ class MainActivity : Activity() {
         )))
 
         container.addView(sectionHeader("File URI List (one URI per line)"))
-        val defaultUriPrefix = "content://${ShowcaseFileProvider.authority(this)}/docs"
+        val defaultUriPrefix =
+            "content://${ShowcaseFileProvider.authority(applicationContext)}/${ShowcaseFileProvider.CACHE_SEGMENT}"
         filesInput = EditText(this).apply {
             tag = TAG_INPUT_FILES
             setText("$defaultUriPrefix/notes.txt\n$defaultUriPrefix/report.pdf")
@@ -267,6 +314,16 @@ class MainActivity : Activity() {
         (value * resources.displayMetrics.density).toInt()
 
     companion object {
+        private const val STATE_PLAIN_INPUT = "state_plain_input"
+        private const val STATE_RICH_PLAIN_INPUT = "state_rich_plain_input"
+        private const val STATE_RICH_HTML_INPUT = "state_rich_html_input"
+        private const val STATE_FILES_INPUT = "state_files_input"
+        private const val STATE_OP_COUNT = "state_op_count"
+        private const val STATE_LAST_OP = "state_last_op"
+        private const val STATE_LAST_ERROR = "state_last_error"
+        private const val STATE_LAST_ERROR_STATUS = "state_last_error_status"
+        private const val STATE_LOGS = "state_logs"
+
         const val TAG_POLICY_SUMMARY = "policy_summary"
         const val TAG_FORMAT_PROBE = "format_probe"
         const val TAG_BTN_PROBE_FORMATS = "btn_probe_formats"

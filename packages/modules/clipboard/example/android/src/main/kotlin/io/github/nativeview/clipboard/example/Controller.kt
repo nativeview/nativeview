@@ -1,5 +1,6 @@
 package io.github.nativeview.clipboard.example
 
+import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.ClipboardFormat
 import io.github.nativeview.hybrid.HybridClipboardHost
 import io.github.nativeview.hybrid.NvClipboardPolicy
@@ -34,6 +35,9 @@ class ShowcaseController(
     var lastError: String? = null
         private set
 
+    var lastErrorStatus: Int? = null
+        private set
+
     var operationCount: Int = 0
         private set
 
@@ -48,7 +52,7 @@ class ShowcaseController(
     fun writePlainText(text: String) {
         try {
             host.writeText(surfaceToken, text)
-            lastError = null
+            clearError()
             lastPlainText = text
             lastRich = null
             lastPngBytes = null
@@ -56,7 +60,9 @@ class ShowcaseController(
             operationCount += 1
             record("Wrote plain text (${text.toByteArray(Charsets.UTF_8).size} B)")
             probeFormatsInternal()
-        } catch (e: Throwable) {
+        } catch (e: WireCodec.DirectException) {
+            recordFailure("Write Plain Text Rejected", e)
+        } catch (e: Exception) {
             recordFailure("Write Plain Text Rejected", e)
         }
         notifyChanged()
@@ -66,7 +72,7 @@ class ShowcaseController(
         try {
             val text = host.readText(surfaceToken)
             lastPlainText = text
-            lastError = null
+            clearError()
             operationCount += 1
             val msg = if (text == null) {
                 "Read plain text (empty)"
@@ -75,7 +81,9 @@ class ShowcaseController(
             }
             record(msg)
             probeFormatsInternal()
-        } catch (e: Throwable) {
+        } catch (e: WireCodec.DirectException) {
+            recordFailure("Read Plain Text Failed", e)
+        } catch (e: Exception) {
             recordFailure("Read Plain Text Failed", e)
         }
         notifyChanged()
@@ -93,7 +101,7 @@ class ShowcaseController(
     fun writeRichPayload(payload: RichClipboardPayload) {
         try {
             host.writeRich(surfaceToken, payload)
-            lastError = null
+            clearError()
             lastRich = payload
             lastPlainText = payload.plainText
             lastPngBytes = null
@@ -101,7 +109,9 @@ class ShowcaseController(
             operationCount += 1
             record("Wrote rich payload (plain=${payload.plainText != null}, html=${payload.html != null}, rtf=${payload.rtf != null})")
             probeFormatsInternal()
-        } catch (e: Throwable) {
+        } catch (e: WireCodec.DirectException) {
+            recordFailure("Write Rich Payload Rejected", e)
+        } catch (e: Exception) {
             recordFailure("Write Rich Payload Rejected", e)
         }
         notifyChanged()
@@ -112,7 +122,7 @@ class ShowcaseController(
             val rich = host.readRich(surfaceToken)
             lastRich = rich
             lastPlainText = rich?.plainText
-            lastError = null
+            clearError()
             operationCount += 1
             val msg = if (rich == null) {
                 "Read rich payload (empty)"
@@ -121,7 +131,9 @@ class ShowcaseController(
             }
             record(msg)
             probeFormatsInternal()
-        } catch (e: Throwable) {
+        } catch (e: WireCodec.DirectException) {
+            recordFailure("Read Rich Payload Failed", e)
+        } catch (e: Exception) {
             recordFailure("Read Rich Payload Failed", e)
         }
         notifyChanged()
@@ -134,7 +146,7 @@ class ShowcaseController(
     fun writePng(bytes: ByteArray) {
         try {
             host.writeImagePng(surfaceToken, bytes)
-            lastError = null
+            clearError()
             lastPngBytes = bytes.copyOf()
             lastPlainText = null
             lastRich = null
@@ -142,7 +154,9 @@ class ShowcaseController(
             operationCount += 1
             record("Wrote PNG (${bytes.size} B)")
             probeFormatsInternal()
-        } catch (e: Throwable) {
+        } catch (e: WireCodec.DirectException) {
+            recordFailure("Write PNG Rejected", e)
+        } catch (e: Exception) {
             recordFailure("Write PNG Rejected", e)
         }
         notifyChanged()
@@ -152,12 +166,14 @@ class ShowcaseController(
         try {
             val bytes = host.readImagePng(surfaceToken)
             lastPngBytes = bytes
-            lastError = null
+            clearError()
             operationCount += 1
             val msg = if (bytes == null) "Read PNG (empty)" else "Read PNG (${bytes.size} B)"
             record(msg)
             probeFormatsInternal()
-        } catch (e: Throwable) {
+        } catch (e: WireCodec.DirectException) {
+            recordFailure("Read PNG Failed", e)
+        } catch (e: Exception) {
             recordFailure("Read PNG Failed", e)
         }
         notifyChanged()
@@ -166,7 +182,7 @@ class ShowcaseController(
     fun writeFiles(entries: List<String>) {
         try {
             host.writeFiles(surfaceToken, entries)
-            lastError = null
+            clearError()
             lastFiles = entries.toList()
             lastPlainText = null
             lastRich = null
@@ -174,7 +190,9 @@ class ShowcaseController(
             operationCount += 1
             record("Wrote ${entries.size} file URI(s)")
             probeFormatsInternal()
-        } catch (e: Throwable) {
+        } catch (e: WireCodec.DirectException) {
+            recordFailure("Write Files Rejected", e)
+        } catch (e: Exception) {
             recordFailure("Write Files Rejected", e)
         }
         notifyChanged()
@@ -184,12 +202,14 @@ class ShowcaseController(
         try {
             val files = host.readFiles(surfaceToken)
             lastFiles = files
-            lastError = null
+            clearError()
             operationCount += 1
             val msg = if (files == null) "Read files (empty)" else "Read ${files.size} file URI(s)"
             record(msg)
             probeFormatsInternal()
-        } catch (e: Throwable) {
+        } catch (e: WireCodec.DirectException) {
+            recordFailure("Read Files Failed", e)
+        } catch (e: Exception) {
             recordFailure("Read Files Failed", e)
         }
         notifyChanged()
@@ -202,11 +222,13 @@ class ShowcaseController(
             lastRich = null
             lastPngBytes = null
             lastFiles = null
-            lastError = null
+            clearError()
             operationCount += 1
             record("Cleared clipboard")
             probeFormatsInternal()
-        } catch (e: Throwable) {
+        } catch (e: WireCodec.DirectException) {
+            recordFailure("Clear Failed", e)
+        } catch (e: Exception) {
             recordFailure("Clear Failed", e)
         }
         notifyChanged()
@@ -215,14 +237,16 @@ class ShowcaseController(
     fun probeFormats() {
         try {
             probeFormatsInternal()
-            lastError = null
+            clearError()
             operationCount += 1
             val present = formatPresence.entries
                 .filter { it.value }
                 .joinToString(",") { it.key.name }
                 .ifEmpty { "none" }
             record("Probed formats: hasText=$hasText formats=[$present]")
-        } catch (e: Throwable) {
+        } catch (e: WireCodec.DirectException) {
+            recordFailure("Format Probe Failed", e)
+        } catch (e: Exception) {
             recordFailure("Format Probe Failed", e)
         }
         notifyChanged()
@@ -246,8 +270,36 @@ class ShowcaseController(
 
     fun clearLog() {
         history.clear()
-        lastError = null
+        clearError()
         notifyChanged()
+    }
+
+    internal fun restoreUiState(
+        operationCount: Int,
+        lastOperation: String,
+        lastError: String?,
+        lastErrorStatus: Int?,
+        savedLogs: List<String>,
+    ) {
+        this.operationCount = operationCount
+        this.lastOperation = lastOperation
+        this.lastError = lastError
+        this.lastErrorStatus = lastErrorStatus
+        history.clear()
+        for (line in savedLogs.take(MAX_HISTORY)) {
+            history.addLast(line)
+        }
+        nextLogId = maxOf(1, operationCount + savedLogs.size + 1)
+        try {
+            probeFormatsInternal()
+        } catch (_: Exception) {
+            // Leave defaults if clipboard service is unavailable during restore.
+        }
+    }
+
+    private fun clearError() {
+        lastError = null
+        lastErrorStatus = null
     }
 
     private fun probeFormatsInternal() {
@@ -262,10 +314,19 @@ class ShowcaseController(
         appendLog("#${nextLogId++} OK: $message")
     }
 
-    private fun recordFailure(operation: String, error: Throwable) {
+    private fun recordFailure(operation: String, error: WireCodec.DirectException) {
         val formatted = Payloads.formatDirectError(error)
         lastOperation = operation
         lastError = formatted
+        lastErrorStatus = error.statusCode()
+        appendLog("#${nextLogId++} ERR: $operation -> $formatted")
+    }
+
+    private fun recordFailure(operation: String, error: Exception) {
+        val formatted = Payloads.formatDirectError(error)
+        lastOperation = operation
+        lastError = formatted
+        lastErrorStatus = null
         appendLog("#${nextLogId++} ERR: $operation -> $formatted")
     }
 

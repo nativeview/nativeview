@@ -88,6 +88,9 @@ class ShowcaseController(
     var lastError: String? = null
         private set
 
+    var lastErrorStatus: Int? = null
+        private set
+
     private val history = ArrayDeque<HapticLogEntry>(MAX_HISTORY)
     val entries: List<HapticLogEntry>
         get() = history.toList()
@@ -98,7 +101,7 @@ class ShowcaseController(
 
     fun triggerImpact(style: ImpactStyle) {
         if (autoPrepare && !isMuted) {
-            prepare(prepareStyleFor(style))
+            prepareInternal(prepareStyleFor(style))
         }
         dispatchTrigger(
             category = HapticCategory.Impact,
@@ -111,7 +114,7 @@ class ShowcaseController(
 
     fun triggerNotification(kind: NotificationHaptic) {
         if (autoPrepare && !isMuted) {
-            prepare(prepareStyleFor(kind))
+            prepareInternal(prepareStyleFor(kind))
         }
         dispatchTrigger(
             category = HapticCategory.Notification,
@@ -124,7 +127,7 @@ class ShowcaseController(
 
     fun triggerSelection() {
         if (autoPrepare && !isMuted) {
-            prepare(HapticStyle.Selection)
+            prepareInternal(HapticStyle.Selection)
         }
         dispatchTrigger(
             category = HapticCategory.Selection,
@@ -137,7 +140,7 @@ class ShowcaseController(
 
     fun triggerDeclarative(interaction: DeclarativeInteraction) {
         if (autoPrepare && !isMuted) {
-            prepare(interaction.prepareStyle)
+            prepareInternal(interaction.prepareStyle)
         }
         dispatchTrigger(
             category = HapticCategory.Interaction,
@@ -169,7 +172,7 @@ class ShowcaseController(
         val clamped = detent.coerceIn(0, SNAP_DETENT_COUNT - 1)
         selectedDetent = clamped
         if (autoPrepare && !isMuted) {
-            prepare(HapticStyle.Selection)
+            prepareInternal(HapticStyle.Selection)
         }
         dispatchTrigger(
             category = HapticCategory.Interaction,
@@ -181,36 +184,52 @@ class ShowcaseController(
     }
 
     fun prepare(style: HapticStyle) {
-        val label = "Prepare ${style.name}"
-        val detail = "prepare(${style.name})"
-        if (isMuted) {
-            record(HapticCategory.Prepare, label, detail, HapticOutcome.Muted)
-            notifyChanged()
-            return
-        }
-        try {
-            host.prepare(surfaceToken, style)
-            preparedCount += 1
-            lastError = null
-            record(HapticCategory.Prepare, label, detail, HapticOutcome.Dispatched)
-        } catch (e: Throwable) {
-            val message = formatError(e)
-            lastError = message
-            record(HapticCategory.Prepare, label, detail, HapticOutcome.Failed(message))
-        }
+        prepareInternal(style)
         notifyChanged()
     }
 
     fun prepareAllStyles() {
         for (style in HapticStyle.entries) {
-            prepare(style)
+            prepareInternal(style)
         }
+        notifyChanged()
     }
 
     fun clearLog() {
         history.clear()
-        lastError = null
+        clearError()
         notifyChanged()
+    }
+
+    internal fun restoreToggleState(
+        isMuted: Boolean,
+        autoPrepare: Boolean,
+        switchOn: Boolean,
+        selectedDetent: Int,
+    ) {
+        this.isMuted = isMuted
+        this.autoPrepare = autoPrepare
+        this.switchOn = switchOn
+        this.selectedDetent = selectedDetent.coerceIn(0, SNAP_DETENT_COUNT - 1)
+    }
+
+    private fun prepareInternal(style: HapticStyle) {
+        val label = "Prepare ${style.name}"
+        val detail = "prepare(${style.name})"
+        if (isMuted) {
+            record(HapticCategory.Prepare, label, detail, HapticOutcome.Muted)
+            return
+        }
+        try {
+            host.prepare(surfaceToken, style)
+            preparedCount += 1
+            clearError()
+            record(HapticCategory.Prepare, label, detail, HapticOutcome.Dispatched)
+        } catch (e: WireCodec.DirectException) {
+            recordFailure(HapticCategory.Prepare, label, detail, e)
+        } catch (e: Exception) {
+            recordFailure(HapticCategory.Prepare, label, detail, e)
+        }
     }
 
     private fun dispatchTrigger(
@@ -227,14 +246,43 @@ class ShowcaseController(
         try {
             action()
             totalFiredCount += 1
-            lastError = null
+            clearError()
             record(category, label, detail, HapticOutcome.Dispatched)
-        } catch (e: Throwable) {
-            val message = formatError(e)
-            lastError = message
-            record(category, label, detail, HapticOutcome.Failed(message))
+        } catch (e: WireCodec.DirectException) {
+            recordFailure(category, label, detail, e)
+        } catch (e: Exception) {
+            recordFailure(category, label, detail, e)
         }
         notifyChanged()
+    }
+
+    private fun clearError() {
+        lastError = null
+        lastErrorStatus = null
+    }
+
+    private fun recordFailure(
+        category: HapticCategory,
+        label: String,
+        detail: String,
+        error: WireCodec.DirectException,
+    ) {
+        val message = formatError(error)
+        lastError = message
+        lastErrorStatus = error.statusCode()
+        record(category, label, detail, HapticOutcome.Failed(message))
+    }
+
+    private fun recordFailure(
+        category: HapticCategory,
+        label: String,
+        detail: String,
+        error: Exception,
+    ) {
+        val message = formatError(error)
+        lastError = message
+        lastErrorStatus = null
+        record(category, label, detail, HapticOutcome.Failed(message))
     }
 
     private fun record(

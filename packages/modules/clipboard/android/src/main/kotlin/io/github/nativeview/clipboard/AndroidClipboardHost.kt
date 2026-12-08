@@ -31,6 +31,7 @@ class AndroidClipboardHost(
     context: Context,
     private val mainExecutor: Executor = defaultMainExecutor(),
     private val fileUriProvider: ((File) -> Uri)? = null,
+    private val stagingDir: File? = null,
 ) : HybridClipboardHost {
     private val appContext: Context = context.applicationContext ?: context
     private val lock = Any()
@@ -98,8 +99,13 @@ class AndroidClipboardHost(
         }
     }
 
+    private fun stagedPngFile(): File {
+        val dir = stagingDir ?: appContext.cacheDir
+        return File(dir, STAGED_PNG_NAME)
+    }
+
     private fun deleteStagedPng() {
-        val staged = File(appContext.cacheDir, STAGED_PNG_NAME)
+        val staged = stagedPngFile()
         if (staged.exists()) staged.delete()
     }
 
@@ -371,7 +377,15 @@ class AndroidClipboardHost(
             WireCodec.ModStatus.UNSUPPORTED.code,
             "clipboard image write requires a content:// FileProvider URI provider",
         )
-        val outFile = File(appContext.cacheDir, STAGED_PNG_NAME)
+        val outFile = stagedPngFile()
+        outFile.parentFile?.let { parent ->
+            if (!parent.exists() && !parent.mkdirs() && !parent.exists()) {
+                throw WireCodec.DirectException(
+                    WireCodec.ModStatus.IO_ERROR.code,
+                    "failed to create PNG staging directory: ${parent.name}",
+                )
+            }
+        }
         try {
             outFile.writeBytes(png)
         } catch (e: IOException) {

@@ -4,15 +4,18 @@ import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
+import android.database.MatrixCursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.provider.OpenableColumns
 import java.io.File
 import java.io.FileNotFoundException
 
 /**
- * Lightweight zero-AndroidX [ContentProvider] serving staged clipboard files from `cacheDir`
- * over `content://` URIs so [io.github.nativeview.clipboard.AndroidClipboardHost.writeImagePng]
- * and local file staging work on Android API 24+ without exposing `file://` URIs.
+ * Lightweight zero-AndroidX [ContentProvider] serving staged clipboard files strictly from
+ * `cacheDir/nv_clipboard` over `content://` URIs so
+ * [io.github.nativeview.clipboard.AndroidClipboardHost.writeImagePng] and local file staging
+ * work on Android API 24+ without exposing `file://` URIs or sibling cache directories.
  */
 class ShowcaseFileProvider : ContentProvider() {
     override fun onCreate(): Boolean = true
@@ -45,7 +48,24 @@ class ShowcaseFileProvider : ContentProvider() {
         selection: String?,
         selectionArgs: Array<out String>?,
         sortOrder: String?,
-    ): Cursor? = null
+    ): Cursor {
+        val ctx = context ?: throw IllegalStateException("provider context unavailable")
+        val target = resolveContainedFile(ctx, uri)
+        val columns = projection?.takeIf { it.isNotEmpty() }
+            ?: arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
+        val cursor = MatrixCursor(columns, 1)
+        if (target.isFile) {
+            val values = Array<Any?>(columns.size) { idx ->
+                when (columns[idx]) {
+                    OpenableColumns.DISPLAY_NAME -> target.name
+                    OpenableColumns.SIZE -> target.length()
+                    else -> null
+                }
+            }
+            cursor.addRow(values)
+        }
+        return cursor
+    }
 
     override fun insert(uri: Uri, values: ContentValues?): Uri? = null
 
@@ -60,26 +80,39 @@ class ShowcaseFileProvider : ContentProvider() {
 
     companion object {
         const val CACHE_SEGMENT = "cache"
+        const val STAGING_SUBDIR = "nv_clipboard"
 
         fun authority(context: Context): String = "${context.packageName}.provider"
 
+        fun stagingDir(context: Context): File = File(context.cacheDir, STAGING_SUBDIR)
+
         fun uriForFile(context: Context, file: File): Uri {
-            val cacheRoot = context.cacheDir.canonicalFile
+            val stagingRoot = stagingDir(context).canonicalFile
             val target = file.canonicalFile
-            val relPath = if (target.path.startsWith(cacheRoot.path + File.separator)) {
-                target.path.substring(cacheRoot.path.length + 1)
-            } else {
-                file.name
+            val prefix = stagingRoot.path + File.separator
+            if (!target.path.startsWith(prefix)) {
+                throw SecurityException("file escapes clipboard staging directory: ${file.path}")
+            }
+            val rel = target.path.substring(prefix.length)
+            if (rel.isEmpty() || rel.contains('/') || rel.contains('\\') || rel == "." || rel == "..") {
+                throw SecurityException("nested or invalid clipboard staging path: $rel")
             }
             return Uri.Builder()
                 .scheme("content")
                 .authority(authority(context))
                 .appendPath(CACHE_SEGMENT)
-                .appendPath(relPath)
+                .appendPath(rel)
                 .build()
         }
 
         internal fun resolveContainedFile(context: Context, uri: Uri): File {
+            if (uri.scheme != "content") {
+                throw SecurityException("unsupported URI scheme: ${uri.scheme}")
+            }
+            val expectedAuthority = authority(context)
+            if (uri.authority != expectedAuthority) {
+                throw SecurityException("unsupported provider authority: ${uri.authority}")
+            }
             val segments = uri.pathSegments
             if (segments.size != 2 || segments[0] != CACHE_SEGMENT) {
                 throw SecurityException("unsupported provider path: ${uri.path}")
@@ -88,10 +121,11 @@ class ShowcaseFileProvider : ContentProvider() {
             if (rel.isEmpty() || rel.contains('/') || rel.contains('\\') || rel == "." || rel == "..") {
                 throw SecurityException("invalid provider file segment: $rel")
             }
-            val cacheRoot = context.cacheDir.canonicalFile
-            val candidate = File(cacheRoot, rel).canonicalFile
-            if (!candidate.path.startsWith(cacheRoot.path + File.separator)) {
-                throw SecurityException("path escapes cache directory: $rel")
+            val stagingRoot = stagingDir(context).canonicalFile
+            val candidate = File(stagingRoot, rel).canonicalFile
+            val prefix = stagingRoot.path + File.separator
+            if (!candidate.path.startsWith(prefix) || candidate.parentFile != stagingRoot) {
+                throw SecurityException("path escapes clipboard staging directory: $rel")
             }
             return candidate
         }
