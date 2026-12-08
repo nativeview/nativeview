@@ -792,10 +792,11 @@
         },
         "example_platforms": [
           "android",
+          "ios",
           "macos"
         ],
         "disposition": "keep-and-harden",
-        "summary": "Canonical per-OS Direct-FFI cores for standard directories and cancellable native open/save dialogs: Apple ARC ObjC (NSFileManager, NSOpenPanel/NSSavePanel/UIDocumentPickerViewController), C11 Win32 (SHGetKnownFolderPath, COM STA IFileOpenDialog/IFileSaveDialog), C11 Linux XDG + pure-GIO org.freedesktop.portal.FileChooser, GTK4/Qt6 transient dialogs, Android Context + SAF, Dart/Flutter dart:ffi, and standalone showcase apps (Skia desktop, macOS SwiftUI, Android, Flutter, Qt 6 Widgets, and GTK4).",
+        "summary": "Canonical per-OS Direct-FFI cores for standard directories and cancellable native open/save dialogs: Apple ARC ObjC (NSFileManager, NSOpenPanel/NSSavePanel/UIDocumentPickerViewController), C11 Win32 (SHGetKnownFolderPath, COM STA IFileOpenDialog/IFileSaveDialog), C11 Linux XDG + pure-GIO org.freedesktop.portal.FileChooser, GTK4/Qt6 transient dialogs, Android Context + SAF, Dart/Flutter dart:ffi, and standalone showcase apps (Skia desktop, macOS & iOS Simulator SwiftUI, Android, Flutter, Qt 6 Widgets, and GTK4).",
         "gaps": [
           "Live Win32 COM dialog and Linux XDG FileChooser portal runs pending off-machine."
         ]

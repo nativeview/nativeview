@@ -28,6 +28,7 @@ public final class FilesystemShowcaseController: ObservableObject {
     @Published public var draftSaveName: String = "export.txt"
 
     @Published public private(set) var standardPaths: [StandardPathKind: String] = [:]
+    @Published public private(set) var standardPathNotes: [StandardPathKind: String] = [:]
     @Published public private(set) var lastResolvedPath: String?
     @Published public private(set) var pickedPaths: [String] = []
     @Published public private(set) var savedPath: String?
@@ -123,12 +124,16 @@ public final class FilesystemShowcaseController: ObservableObject {
         do {
             let path = try activeHost.standardPath(surface: surface, kind: kind)
             standardPaths[kind] = path
+            standardPathNotes[kind] = nil
             lastResolvedPath = path
             lastError = nil
             recordSuccess("standardPath(\(standardPathKindLabel(kind))) -> \(path)")
             return path
         } catch {
             let message = formatFilesystemError(error)
+            if case DirectError.status(ModStatus.unsupported.rawValue) = error {
+                standardPathNotes[kind] = message
+            }
             lastError = message
             recordFailure("standardPath(\(standardPathKindLabel(kind))) failed: \(message)")
             return nil
@@ -139,15 +144,23 @@ public final class FilesystemShowcaseController: ObservableObject {
     public func queryAllStandardPaths() {
         validationErrors = []
         var resolvedCount = 0
+        var unsupportedCount = 0
         var firstError: String?
         for kind in allStandardPathKinds {
             do {
                 let path = try activeHost.standardPath(surface: surface, kind: kind)
                 standardPaths[kind] = path
+                standardPathNotes[kind] = nil
                 if kind == selectedPathKind {
                     lastResolvedPath = path
                 }
                 resolvedCount += 1
+            } catch DirectError.status(ModStatus.unsupported.rawValue) {
+                standardPaths.removeValue(forKey: kind)
+                standardPathNotes[kind] = formatFilesystemError(
+                    DirectError.status(ModStatus.unsupported.rawValue)
+                )
+                unsupportedCount += 1
             } catch {
                 if firstError == nil {
                     firstError = "\(standardPathKindLabel(kind)): \(formatFilesystemError(error))"
@@ -162,7 +175,13 @@ public final class FilesystemShowcaseController: ObservableObject {
             if lastResolvedPath == nil {
                 lastResolvedPath = standardPaths[selectedPathKind]
             }
-            recordSuccess("Resolved all \(resolvedCount) standard paths")
+            if unsupportedCount > 0 {
+                recordSuccess(
+                    "Resolved \(resolvedCount)/\(allStandardPathKinds.count) standard paths (\(unsupportedCount) unsupported on platform)"
+                )
+            } else {
+                recordSuccess("Resolved all \(resolvedCount) standard paths")
+            }
         }
     }
 

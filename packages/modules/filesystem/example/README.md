@@ -1,6 +1,6 @@
 # `nativeview-filesystem` Standalone Showcase Examples
 
-Interactive showcases exercising `nativeview-filesystem` across Desktop Skia, Apple SwiftUI (macOS), Android, Flutter, Qt 6 Widgets, and GTK4:
+Interactive showcases exercising `nativeview-filesystem` across Desktop Skia, Apple SwiftUI (macOS & iOS Simulator), Android, Flutter, Qt 6 Widgets, and GTK4:
 
 - Resolving all six `StandardPathKind` directories (`Data`, `Cache`, `Config`, `Temp`, `Documents`, `Downloads`),
 - Opening file, directory, and save pickers (`pick_files` / `pickFiles`, `save_file` / `saveFile`) with extension filter presets and request cancellation,
@@ -37,6 +37,19 @@ Standalone SwiftPM showcase in `packages/modules/filesystem/example/macos/` depe
 swift run --package-path packages/modules/filesystem/example/macos FilesystemShowcaseApp
 swift build --package-path packages/modules/filesystem/example/macos -Xswiftc -warnings-as-errors
 swift test --package-path packages/modules/filesystem/example/macos -Xswiftc -warnings-as-errors
+```
+
+## Apple iOS Simulator (`ios/`)
+
+Standalone iOS Simulator `.app` bundle in `packages/modules/filesystem/example/ios/` mounting the shared `ShowcaseKit` (`FilesystemShowcaseView`) over `AppleFilesystemHost` (`NSFileManager` / `UIDocumentPickerViewController`). `StandardPathKind.downloads` reports `Unsupported` on iOS; switch between `Apple Host` and `Simulated Picker` in the header to test picker flows and cancellation without presenting a system picker sheet.
+
+```bash
+# Build NvFilesystemShowcase.app for iOS Simulator (Swift 6, warnings as errors)
+./packages/modules/filesystem/example/ios/build-simulator.sh
+
+# Install and launch on a booted iOS Simulator
+xcrun simctl install booted packages/modules/filesystem/example/ios/build/NvFilesystemShowcase.app
+xcrun simctl launch booted io.github.nativeview.filesystem-showcase
 ```
 
 ## Android

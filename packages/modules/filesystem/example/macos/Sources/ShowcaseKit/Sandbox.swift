@@ -72,9 +72,14 @@ public final class SandboxWorkspace: @unchecked Sendable {
 
     /// Creates initial sample files inside the sandbox for immediate exploration.
     public func seedSamples() throws {
+        #if os(iOS)
+        let banner = "NativeView Filesystem iOS Showcase\nIsolated sandbox workspace.\n"
+        #else
+        let banner = "NativeView Filesystem macOS Showcase\nIsolated sandbox workspace.\n"
+        #endif
         _ = try writeFile(
             relativePath: "welcome.txt",
-            content: "NativeView Filesystem macOS Showcase\nIsolated sandbox workspace.\n"
+            content: banner
         )
         _ = try writeFile(
             relativePath: "notes/checklist.md",
