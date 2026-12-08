@@ -70,7 +70,7 @@ final class AssetsShowcaseTests: XCTestCase {
 
         // Embedded NUL byte must reach C-ABI intact (not truncated by strlen) and be rejected.
         let nulRes = bridge.read(uri: "asset://ocean.png\u{0}ignored")
-        XCTAssertFalse(nulRes.isOk)
+        XCTAssertEqual(nulRes.statusRaw, NV_ASSET_PATH_TRAVERSAL.rawValue)
         XCTAssertNil(nulRes.bytes)
     }
 

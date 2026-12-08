@@ -64,18 +64,16 @@ public final class BundleBridge: Sendable {
     public func read(uri: String, maxBytes: UInt64 = UInt64(NV_ASSET_DEFAULT_MAX_BYTES)) -> AssetReadOutcome {
         let sink = BytesSink()
         var observedSize: UInt64 = 0
-        let rootUtf8 = Array(rootURL.path.utf8)
-        let uriUtf8 = Array(uri.utf8)
-        let rc = rootUtf8.withUnsafeBufferPointer { rootBuf in
-            uriUtf8.withUnsafeBufferPointer { uriBuf in
-                let rootPtr = rootBuf.baseAddress?.withMemoryRebound(to: CChar.self, capacity: rootBuf.count) { $0 }
-                let uriPtr = uriBuf.baseAddress?.withMemoryRebound(to: CChar.self, capacity: uriBuf.count) { $0 }
-                let empty: CChar = 0
-                return withUnsafePointer(to: empty) { emptyPtr in
+        let rootChars = rootURL.path.utf8.map(CChar.init(bitPattern:))
+        let uriChars = uri.utf8.map(CChar.init(bitPattern:))
+        let empty: CChar = 0
+        let rc = withUnsafePointer(to: empty) { emptyPtr in
+            rootChars.withUnsafeBufferPointer { rootBuf in
+                uriChars.withUnsafeBufferPointer { uriBuf in
                     nv_assets_apple_read(
-                        rootPtr ?? emptyPtr,
+                        rootBuf.baseAddress ?? emptyPtr,
                         rootBuf.count,
-                        uriPtr ?? emptyPtr,
+                        uriBuf.baseAddress ?? emptyPtr,
                         uriBuf.count,
                         maxBytes,
                         &observedSize,

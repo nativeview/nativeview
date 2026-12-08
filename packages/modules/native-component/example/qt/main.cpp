@@ -16,6 +16,7 @@
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QPointer>
 #include <QPushButton>
 #include <QString>
 #include <QVBoxLayout>
@@ -68,23 +69,35 @@ class RatingCardWidget final : public QFrame {
     for (int i = 1; i <= 5; ++i) {
       auto* btn = new QPushButton(QStringLiteral("*%1").arg(i), this);
       btn->setObjectName(QStringLiteral("star-%1").arg(i));
-      QObject::connect(btn, &QPushButton::clicked, this, [this, i]() {
+      connections_.push_back(QObject::connect(btn, &QPushButton::clicked, this, [this, i]() {
         if (!props_.interactive || !emit_) return;
         const auto payload = nct::encode_rate_event(i, props_.rating, "qt-star-" + std::to_string(i));
         (void)emit_("onRate", payload);
-      });
+      }));
       star_buttons_.push_back(btn);
       row->addWidget(btn);
     }
 
     reset_button_ = new QPushButton(QStringLiteral("Reset"), this);
     reset_button_->setObjectName(QStringLiteral("rating-reset"));
-    QObject::connect(reset_button_, &QPushButton::clicked, this, [this]() {
+    connections_.push_back(QObject::connect(reset_button_, &QPushButton::clicked, this, [this]() {
       if (!props_.interactive || !emit_) return;
       (void)emit_("onReset", {});
-    });
+    }));
     row->addWidget(reset_button_);
     root->addLayout(row);
+  }
+
+  void clear_emit() noexcept {
+    emit_ = {};
+    for (const auto& conn : connections_) {
+      QObject::disconnect(conn);
+    }
+    connections_.clear();
+    for (auto* btn : star_buttons_) {
+      if (btn != nullptr) btn->setEnabled(false);
+    }
+    if (reset_button_ != nullptr) reset_button_->setEnabled(false);
   }
 
   void apply_props(std::span<const uint8_t> raw_bytes) {
@@ -116,6 +129,7 @@ class RatingCardWidget final : public QFrame {
   QLabel* title_label_ = nullptr;
   QLabel* summary_label_ = nullptr;
   std::vector<QPushButton*> star_buttons_;
+  std::vector<QMetaObject::Connection> connections_;
   QPushButton* reset_button_ = nullptr;
 };
 
@@ -135,7 +149,12 @@ class RatingCardFactory final : public nv::native_component_qt::WidgetFactory {
     }
   }
 
-  void release(QWidget*) noexcept override { ++release_count; }
+  void release(QWidget* view) noexcept override {
+    if (auto* card = dynamic_cast<RatingCardWidget*>(view)) {
+      card->clear_emit();
+    }
+    ++release_count;
+  }
 
   int create_count = 0;
   int update_count = 0;
@@ -281,12 +300,52 @@ int run_self_test() {
       std::fprintf(stderr, "interactive=false did not disable buttons in-place\n");
       return 8;
     }
+
+    // Re-enable interactive, then unmount RatingCard while host stays alive so Qt schedules
+    // deleteLater(). Verify release() cleared emit_ and disconnected buttons before DeferredDelete.
+    state.props.interactive = true;
+    push_rating_props(app.w, state);
+    flush();
+    QPointer<RatingCardWidget> pending_delete_card(card);
+    const uint32_t remaining_kids[] = {kPlaceholderNodeId};
+    app.w.set_children(1u, remaining_kids);
+    app.w.remove(kRatingNodeId);
+    (void)widget.host().session().dispatch(nv::host::testing::ScriptedApp::flush_event(widget.host().surface_id()));
+    (void)widget.host().pump();
+
+    if (factory->release_count != 1) {
+      std::fprintf(stderr, "expected release_count == 1 on unmount, got %d\n", factory->release_count);
+      return 9;
+    }
+    if (pending_delete_card.isNull()) {
+      std::fprintf(stderr, "expected RatingCardWidget alive pending deleteLater()\n");
+      return 10;
+    }
+    if (pending_delete_card->star_button(5)->isEnabled() || pending_delete_card->reset_button()->isEnabled()) {
+      std::fprintf(stderr, "release() did not disable buttons pending deleteLater()\n");
+      return 11;
+    }
+    const int rate_before = state.rate_events;
+    const int reset_before = state.reset_events;
+    pending_delete_card->star_button(5)->setEnabled(true);
+    pending_delete_card->star_button(5)->click();
+    pending_delete_card->reset_button()->setEnabled(true);
+    pending_delete_card->reset_button()->click();
+    if (state.rate_events != rate_before || state.reset_events != reset_before) {
+      std::fprintf(stderr, "post-release button click fired stale emit before deleteLater()\n");
+      return 12;
+    }
+    spin_qt();
+    if (!pending_delete_card.isNull()) {
+      std::fprintf(stderr, "expected RatingCardWidget deleted after DeferredDelete flush\n");
+      return 13;
+    }
   }
   spin_qt();
 
   if (factory->release_count != 1) {
-    std::fprintf(stderr, "expected release_count == 1 after unmount, got %d\n", factory->release_count);
-    return 9;
+    std::fprintf(stderr, "expected release_count == 1 after teardown, got %d\n", factory->release_count);
+    return 14;
   }
 
   std::printf("native_component_qt_showcase --self-test: PASS (create=%d update=%d release=%d rate=%d reset=%d)\n",
@@ -321,8 +380,14 @@ int main(int argc, char** argv) {
   nv::qt::NvQtWidget widget;
   widget.setWindowTitle(QStringLiteral("NativeView Native Component — Qt 6 Showcase"));
   widget.resize(640, 340);
-  (void)widget.host().register_component(nv::native_component_qt::make_widget_native_component());
-  (void)widget.host().attach_interface(&nv::host::testing::ScriptedApp::get_interface);
+  if (!widget.host().register_component(nv::native_component_qt::make_widget_native_component())) {
+    std::fprintf(stderr, "register_component failed\n");
+    return 1;
+  }
+  if (!widget.host().attach_interface(&nv::host::testing::ScriptedApp::get_interface)) {
+    std::fprintf(stderr, "attach_interface failed\n");
+    return 1;
+  }
   widget.show();
   (void)widget.host().session().dispatch(nv::host::testing::ScriptedApp::flush_event(widget.host().surface_id()));
   (void)widget.host().pump();

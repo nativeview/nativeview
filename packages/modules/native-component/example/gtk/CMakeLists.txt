@@ -35,3 +35,6 @@ add_test(
   NAME native_component_gtk_self_test
   COMMAND native_component_gtk_showcase --self-test
 )
+set_tests_properties(native_component_gtk_self_test PROPERTIES
+  SKIP_RETURN_CODE 77
+)

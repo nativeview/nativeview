@@ -166,6 +166,40 @@ void pump_main_loop(int rounds = 5) {
 
 @end
 
+@interface NvShowcaseWindowDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate>
+@end
+
+@implementation NvShowcaseWindowDelegate
+
+- (void)stopRunLoop {
+  [NSApp stop:nil];
+  NSEvent *wakeup = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
+                                       location:NSZeroPoint
+                                  modifierFlags:0
+                                      timestamp:0
+                                   windowNumber:0
+                                        context:nil
+                                        subtype:0
+                                          data1:0
+                                          data2:0];
+  if (wakeup != nil) {
+    [NSApp postEvent:wakeup atStart:YES];
+  }
+}
+
+- (void)windowWillClose:(NSNotification *)notification {
+  (void)notification;
+  [self stopRunLoop];
+}
+
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
+  (void)sender;
+  [self stopRunLoop];
+  return NSTerminateCancel;
+}
+
+@end
+
 namespace {
 
 struct ShowcaseState {
@@ -343,22 +377,36 @@ int main(int argc, char **argv) {
     init_scene(scripted.w, state);
     wire_events(scripted, state);
 
+    NvShowcaseWindowDelegate *delegate = [NvShowcaseWindowDelegate new];
+    app.delegate = delegate;
+
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 640, 340)
                                                    styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
                                                               NSWindowStyleMaskResizable)
                                                      backing:NSBackingStoreBuffered
                                                        defer:NO];
+    window.releasedWhenClosed = NO;
+    window.delegate = delegate;
     window.title = @"NativeView Native Component — macOS AppKit Showcase";
 
     NvAppKitSurfaceView *surface = [[NvAppKitSurfaceView alloc] initWithFrame:window.contentView.bounds];
     surface.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     [surface.nvHost registerTablePlugin:nv::native_component::apple::make_native_component_view_component()];
-    (void)[surface attachNvInterface:&nv::host::testing::ScriptedApp::get_interface surfaceId:1u];
+    if (![surface attachNvInterface:&nv::host::testing::ScriptedApp::get_interface surfaceId:1u]) {
+      std::fprintf(stderr, "attachNvInterface failed\n");
+      return 1;
+    }
+    [surface.nvHost dispatchCustomEvent:@"flush"
+                           payloadBytes:nil
+                               onNodeId:nv::host::testing::ScriptedApp::kFlushNode
+                                  flags:NV_EVENT_FLAG_NO_BUBBLE];
     window.contentView = surface;
     [window center];
     [window makeKeyAndOrderFront:nil];
     [app activateIgnoringOtherApps:YES];
     [app run];
+    window.delegate = nil;
+    app.delegate = nil;
     [surface.nvHost teardownSession];
     return 0;
   }
