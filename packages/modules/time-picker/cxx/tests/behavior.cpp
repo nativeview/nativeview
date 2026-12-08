@@ -66,6 +66,8 @@ void test_policy_and_time_math() {
   assert(!shows_seconds(60u));
   assert(shows_seconds(30u));
   assert(shows_seconds(1u));
+  assert(shows_seconds(90u));
+  assert(!shows_seconds(120u));
 
   // Bounds normalization & clamping.
   assert((normalize_time_bounds(61200, 32400) == std::pair<int32_t, int32_t>{32400, 61200}));

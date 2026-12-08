@@ -1,5 +1,5 @@
-// Win32 native `DATETIMEPICK_CLASSW` (`SysDateTimePick32`) with `DTS_TIMEFORMAT | DTS_UPDOWN`
-// (and `DTS_SHOWNONE` when `value == kTimeNone`), `DTM_SETSYSTEMTIME` / `DTM_SETRANGE`,
+// Win32 native `DATETIMEPICK_CLASSW` (`SysDateTimePick32`) with
+// `DTS_TIMEFORMAT | DTS_UPDOWN | DTS_SHOWNONE`, `DTM_SETSYSTEMTIME` / `DTM_SETRANGE`,
 // `WM_NOTIFY` (`DTN_DATETIMECHANGE`) -> `NV_TIME_PICKER_EVENT_CHANGE` with controlled snapback,
 // `WS_EX_LAYOUTRTL`, `WM_SETFONT`, `EnableWindow`, and clipped placement.
 #include "Internal.hpp"
@@ -70,15 +70,6 @@ HWND WinTimePickerComponent::hwnd_for(uint32_t node_id) const noexcept {
 }
 
 void WinTimePickerComponent::sync_native_children(WinNativeSyncContext& ctx, NvWinVisualTree& tree) {
-  {
-    const BusyGuard busy(busy_);
-    for (auto& [id, e] : entries_) {
-      const bool want_shownone = (e.state.clamped_value() == nv::time_picker::kTimeNone);
-      if (!e.state.defer_to_children() && e.hwnd != nullptr && e.shownone_sent != want_shownone) {
-        destroy_hwnd(e);
-      }
-    }
-  }
   nv::win_child::sync_rtl_child_controls<WinNativeViewHandle>(ctx, tree, *this);
 }
 
@@ -113,9 +104,7 @@ void WinTimePickerComponent::destroy_hwnd(Entry& e) noexcept {
 
 void WinTimePickerComponent::create_hwnd(uint32_t node_id, Entry& e, bool rtl) {
   ensure_time_picker_common_controls();
-  const bool want_shownone = (e.state.clamped_value() == nv::time_picker::kTimeNone);
-  const DWORD style = WS_CHILD | WS_TABSTOP | WS_CLIPSIBLINGS | DTS_TIMEFORMAT | DTS_UPDOWN |
-                      (want_shownone ? DTS_SHOWNONE : 0u);
+  const DWORD style = WS_CHILD | WS_TABSTOP | WS_CLIPSIBLINGS | DTS_TIMEFORMAT | DTS_UPDOWN | DTS_SHOWNONE;
   const DWORD ex_style = rtl ? WS_EX_LAYOUTRTL : 0u;
   const uint16_t ctrl_id = next_control_id_;
   next_control_id_ = (next_control_id_ >= 0x7FFFu) ? 9000u : static_cast<uint16_t>(next_control_id_ + 1u);
@@ -127,7 +116,6 @@ void WinTimePickerComponent::create_hwnd(uint32_t node_id, Entry& e, bool rtl) {
   ::SendMessageW(e.hwnd, DTM_SETFORMATW, 0,
                  reinterpret_cast<LPARAM>(win32_time_format(e.state.use_24h, inc_secs)));
   e.rtl_sent = rtl;
-  e.shownone_sent = want_shownone;
   e.use_24h_sent = e.state.use_24h;
   e.show_secs_sent = inc_secs;
   e.value_sent = -2;
@@ -232,6 +220,11 @@ bool WinTimePickerComponent::on_notify(LPARAM lparam) {
     }
     const auto [lo, hi] = it->second.state.normalized_bounds();
     next_secs = nv::time_picker::clamp_time(*packed, lo, hi);
+  }
+
+  if (next_secs == it->second.state.clamped_value()) {
+    reconcile_time(it->second, true);
+    return true;
   }
 
   const std::array<uint32_t, 6> words{nv::time_picker::encode_time_payload(next_secs), 0u, 0u, 0u, 0u, 0u};

@@ -111,10 +111,10 @@ class WinStepperPaintComponent final : public nv::win::WinPaintComponent {
     if (ctx.native_overlay_active) return false;
     const stepper::StepperEntry* e = state_.find(node_id);
     if (e == nullptr) return false;
-    res_.ensure(ctx.factory);
+    ensure_round_stroke(ctx.factory);
     const D2D1_RECT_F bounds = D2D1::RectF(content_rect.x, content_rect.y, content_rect.x + content_rect.width,
                                            content_rect.y + content_rect.height);
-    return paint_stepper_d2d_impl(ctx.rt, ctx.brush, bounds, *e, res_.round_stroke);
+    return paint_stepper_d2d_impl(ctx.rt, ctx.brush, bounds, *e, round_stroke_);
 #else
     (void)ctx;
     (void)node_id;
@@ -127,14 +127,32 @@ class WinStepperPaintComponent final : public nv::win::WinPaintComponent {
 
   void prune_resources() noexcept override {
 #if defined(_WIN32)
-    res_.reset();
+    if (round_stroke_ != nullptr) {
+      round_stroke_->Release();
+      round_stroke_ = nullptr;
+    }
+    cached_factory_ = nullptr;
 #endif
   }
 
  private:
+#if defined(_WIN32)
+  void ensure_round_stroke(ID2D1Factory* factory) noexcept {
+    if (factory == cached_factory_) return;
+    prune_resources();
+    cached_factory_ = factory;
+    if (cached_factory_ != nullptr) {
+      const D2D1_STROKE_STYLE_PROPERTIES props = D2D1::StrokeStyleProperties(
+          D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND);
+      (void)cached_factory_->CreateStrokeStyle(&props, nullptr, 0u, &round_stroke_);
+    }
+  }
+#endif
+
   stepper::StepperPaintState state_;
 #if defined(_WIN32)
-  nv::win_d2d::D2DControlResources res_;
+  ID2D1Factory* cached_factory_ = nullptr;
+  ID2D1StrokeStyle* round_stroke_ = nullptr;
 #endif
 };
 

@@ -34,6 +34,14 @@
 #include <nv/color_picker/nv_color_picker_tables.generated.h>
 #include <nv/color_picker/state.hpp>
 #endif
+#if NV_MOD_TIME_PICKER
+#include <nv/time_picker/nv_time_picker_tables.generated.h>
+#include <nv/time_picker/state.hpp>
+#endif
+#if NV_MOD_STEPPER
+#include <nv/stepper/nv_stepper_tables.generated.h>
+#include <nv/stepper/state.hpp>
+#endif
 #if NV_MOD_TEXT_INPUT
 #include <nv/text_input/qt/component.hpp>
 #endif
@@ -479,6 +487,82 @@ void test_quick_segmented_control_and_color_picker() {
 }
 #endif
 
+#if NV_MOD_TIME_PICKER && NV_MOD_STEPPER
+void test_quick_time_picker_and_stepper() {
+  constexpr uint32_t kTp = 2u, kStp = 3u;
+
+  ScriptedApp app;
+  h::Nv02Writer& w = app.w;
+  w.create(1u);
+  w.set(1u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(255, 255, 255));
+  w.set(1u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_FLEX_DIRECTION, NV_FLEX_DIRECTION_COLUMN);
+
+  w.create(kTp);
+  size_node(w, kTp, 160.0f, 36.0f);
+  w.set(kTp, NV_TABLE_TIME_PICKER_DESC, NV_TABLE_TIME_PICKER_VALUE, 52200u);  // 14:30
+  w.set(kTp, NV_TABLE_TIME_PICKER_DESC, NV_TABLE_TIME_PICKER_STEP_SECONDS, 60u);
+  w.set_bool(kTp, NV_TABLE_TIME_PICKER_DESC, NV_TABLE_TIME_PICKER_USE_24H, true);
+  (void)w.set_str(kTp, NV_TABLE_TIME_PICKER_DESC, NV_TABLE_TIME_PICKER_LABEL, "Alarm");
+  w.set(kTp, NV_TABLE_TIME_PICKER_DESC, NV_TABLE_TIME_PICKER_TINT, h::rgba(220, 38, 38));
+
+  w.create(kStp);
+  size_node(w, kStp, 94.0f, 32.0f);
+  w.set_f32(kStp, NV_TABLE_STEPPER_DESC, NV_TABLE_STEPPER_VALUE, 2.0f);
+  w.set_f32(kStp, NV_TABLE_STEPPER_DESC, NV_TABLE_STEPPER_MIN, 0.0f);
+  w.set_f32(kStp, NV_TABLE_STEPPER_DESC, NV_TABLE_STEPPER_MAX, 10.0f);
+  w.set_f32(kStp, NV_TABLE_STEPPER_DESC, NV_TABLE_STEPPER_STEP, 2.0f);
+  (void)w.set_str(kStp, NV_TABLE_STEPPER_DESC, NV_TABLE_STEPPER_LABEL, "Copies");
+  w.set(kStp, NV_TABLE_STEPPER_DESC, NV_TABLE_STEPPER_TINT, h::rgba(22, 163, 74));
+  w.set(kStp, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_COLOR_SCHEME, NV_COLOR_SCHEME_HINT_DARK);
+
+  const uint32_t kids[] = {kTp, kStp};
+  w.set_children(1u, kids);
+
+  QuickHarness q(QSize(200, 96));
+  ProbeItem& item = *q.item;
+  nv::host_modules::register_component_plugins(item.host());
+  NV_CHECK(item.host().attach_interface(&ScriptedApp::get_interface));
+  const QImage img = q.grab();
+
+  // TimePicker red clock icon on trailing edge (x in [120..158], y in [4..32]).
+  size_t red_clock_px = 0u;
+  for (int y = 4; y < 32; ++y) {
+    for (int x = 120; x < 158; ++x) {
+      const QColor c = img.pixelColor(x, y);
+      if (c.red() > 160 && c.green() < 100) ++red_clock_px;
+    }
+  }
+  NV_CHECK(red_clock_px > 12u);
+
+  // Stepper green minus/plus glyphs over dark pill (rows [38..66], x in [4..90]).
+  size_t green_glyph_px = 0u;
+  for (int y = 38; y < 66; ++y) {
+    for (int x = 4; x < 90; ++x) {
+      const QColor c = img.pixelColor(x, y);
+      if (c.green() > 120 && c.green() > c.red() + 40) ++green_glyph_px;
+    }
+  }
+  NV_CHECK(green_glyph_px > 15u);
+
+  const auto tp_a11y = item.accessibilityInfoForNodeId(kTp);
+  NV_CHECK(tp_a11y.has_value() && tp_a11y->role == QAccessible::EditableText && tp_a11y->label == "Alarm" &&
+           tp_a11y->value_text == "14:30");
+  const auto stp_a11y = item.accessibilityInfoForNodeId(kStp);
+  NV_CHECK(stp_a11y.has_value() && stp_a11y->role == QAccessible::SpinBox && stp_a11y->label == "Copies" &&
+           stp_a11y->value_text == "2" && stp_a11y->value_min == 0.0 && stp_a11y->value_max == 10.0 &&
+           stp_a11y->value_now == 2.0);
+
+  // Mutating `step_seconds = 90` + value `52245` updates seconds visibility and `value_text`.
+  w.set(kTp, NV_TABLE_TIME_PICKER_DESC, NV_TABLE_TIME_PICKER_STEP_SECONDS, 90u);
+  w.set(kTp, NV_TABLE_TIME_PICKER_DESC, NV_TABLE_TIME_PICKER_VALUE, 52245u);
+  w.set_f32(kStp, NV_TABLE_STEPPER_DESC, NV_TABLE_STEPPER_VALUE, 6.0f);
+  flush(item.host());
+  NV_CHECK(item.accessibilityInfoForNodeId(kTp)->value_text == "14:30:45");
+  NV_CHECK(item.accessibilityInfoForNodeId(kStp)->value_text == "6" &&
+           item.accessibilityInfoForNodeId(kStp)->value_now == 6.0);
+}
+#endif
+
 }  // namespace
 
 void nv_test_qt_quick_components() {
@@ -496,5 +580,8 @@ void nv_test_qt_quick_components() {
 #endif
 #if NV_MOD_SEGMENTED_CONTROL && NV_MOD_COLOR_PICKER
   test_quick_segmented_control_and_color_picker();
+#endif
+#if NV_MOD_TIME_PICKER && NV_MOD_STEPPER
+  test_quick_time_picker_and_stepper();
 #endif
 }

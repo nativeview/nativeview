@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <numeric>
 #include <string>
 
 namespace nv::time_picker_gtk {
@@ -314,7 +315,12 @@ class GtkTimePickerComponent final : public GtkNativeViewComponent {
     const bool show_secs = e.state.include_seconds();
     const bool use_24h = e.state.use_24h;
     const int32_t val = e.state.clamped_value();
-    const auto wt = nv::time_picker::unpack_time(val).value_or(nv::time_picker::WallTime{0u, 0u, 0u});
+    const auto [lo, hi] = e.state.normalized_bounds();
+    const int32_t fallback_secs = (lo != nv::time_picker::kTimeNone)
+                                      ? lo
+                                      : ((hi != nv::time_picker::kTimeNone) ? hi : 0);
+    const int32_t display_secs = (val != nv::time_picker::kTimeNone) ? val : fallback_secs;
+    const auto wt = nv::time_picker::unpack_time(display_secs).value_or(nv::time_picker::WallTime{0u, 0u, 0u});
     e.last_reconciled_seconds =
         nv::time_picker::pack_time(wt.hour, wt.minute, show_secs ? wt.second : 0u).value_or(0);
 
@@ -359,7 +365,9 @@ class GtkTimePickerComponent final : public GtkNativeViewComponent {
     if (e.second_spin != nullptr && GTK_IS_SPIN_BUTTON(e.second_spin)) {
       GtkSpinButton* sp = GTK_SPIN_BUTTON(e.second_spin);
       GtkAdjustment* adj = gtk_spin_button_get_adjustment(sp);
-      const double sec_step = show_secs ? static_cast<double>(e.state.normalized_step_seconds()) : 1.0;
+      const uint32_t step_s = e.state.normalized_step_seconds();
+      const double sec_step =
+          show_secs ? static_cast<double>(step_s < 60u ? step_s : std::gcd(step_s, 60u)) : 1.0;
       const double sec_page = std::max(sec_step, 10.0);
       if (adj == nullptr || gtk_adjustment_get_step_increment(adj) != sec_step ||
           gtk_adjustment_get_page_increment(adj) != sec_page) {

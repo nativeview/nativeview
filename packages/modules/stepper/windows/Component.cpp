@@ -3,7 +3,9 @@
 
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <memory>
+#include <string>
 
 namespace nv::stepper_windows {
 
@@ -53,11 +55,13 @@ const StepperResolvedState* WinStepperComponent::state_for(uint32_t node_id) con
 void WinStepperComponent::dispatch_stepper_value(uint32_t node_id, float next_val) {
   if (host_ == nullptr) return;
   const auto comp_alive = alive_;
+  const auto host_alive = host_->alive_token();
   nv::win::NvWinHost* const host = host_;
   const std::array<uint32_t, 6> words{nv::stepper::encode_stepper_value(next_val), 0u, 0u, 0u, 0u, 0u};
   (void)host->dispatch_table_event(NV_TABLE_STEPPER_KEY, node_id, NV_STEPPER_EVENT_CHANGE, words);
-  if (comp_alive->load(std::memory_order_acquire) && entries_.find(node_id) != entries_.end()) {
-    (void)host->dispatch_table_event(NV_TABLE_STEPPER_KEY, node_id, NV_STEPPER_EVENT_COMMIT, words);
+  if (comp_alive->load(std::memory_order_acquire) && host_alive->load(std::memory_order_acquire) &&
+      host_ != nullptr && entries_.find(node_id) != entries_.end()) {
+    (void)host_->dispatch_table_event(NV_TABLE_STEPPER_KEY, node_id, NV_STEPPER_EVENT_COMMIT, words);
   }
 }
 
@@ -70,11 +74,30 @@ bool WinStepperComponent::handle_a11y_action(WinNativeSyncContext& ctx, uint32_t
 
   std::optional<float> next_val;
   if (action.kind == WinA11yActionKind::Increment || action.kind == WinA11yActionKind::Decrement) {
-    if (host_ == nullptr || st.effective_disabled()) return true;
+    if (host_ == nullptr || st.effective_disabled() || st.has_degenerate_range()) return true;
     next_val = st.step_by(action.kind == WinA11yActionKind::Increment ? 1 : -1);
-  } else if (action.kind == WinA11yActionKind::SetValue) {
-    if (host_ == nullptr || st.effective_disabled() || !std::isfinite(action.numeric_value)) return true;
+  } else if (action.kind == WinA11yActionKind::SetNumericValue) {
+    if (host_ == nullptr || st.effective_disabled() || st.has_degenerate_range() ||
+        !std::isfinite(action.numeric_value)) {
+      return true;
+    }
     const float clamped = nv::stepper::clamp_stepper_value(static_cast<float>(action.numeric_value), st.min, st.max);
+    if (clamped != st.clamped_value()) next_val = clamped;
+  } else if (action.kind == WinA11yActionKind::SetValue) {
+    if (host_ == nullptr || st.effective_disabled() || st.has_degenerate_range()) return true;
+    std::string_view sv = action.text;
+    while (!sv.empty() && (sv.front() == ' ' || sv.front() == '\t' || sv.front() == '\r' || sv.front() == '\n')) {
+      sv.remove_prefix(1u);
+    }
+    while (!sv.empty() && (sv.back() == ' ' || sv.back() == '\t' || sv.back() == '\r' || sv.back() == '\n')) {
+      sv.remove_suffix(1u);
+    }
+    if (sv.empty()) return true;
+    const std::string buf(sv);
+    char* end = nullptr;
+    const double parsed = std::strtod(buf.c_str(), &end);
+    if (end != buf.c_str() + buf.size() || !std::isfinite(parsed)) return true;
+    const float clamped = nv::stepper::clamp_stepper_value(static_cast<float>(parsed), st.min, st.max);
     if (clamped != st.clamped_value()) next_val = clamped;
   } else {
     return false;

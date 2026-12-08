@@ -107,9 +107,9 @@ struct WallTime {
   return step_seconds == 0u ? kDefaultStepSeconds : step_seconds;
 }
 
-/// Returns `true` when `step_seconds` implies seconds-level granularity (`normalized < 60`).
+/// Returns `true` when `step_seconds` implies seconds-level granularity (`normalized % 60 != 0`).
 [[nodiscard]] constexpr bool shows_seconds(uint32_t step_seconds) noexcept {
-  return normalize_step_seconds(step_seconds) < 60u;
+  return (normalize_step_seconds(step_seconds) % 60u) != 0u;
 }
 
 /// Packs `(hour, minute, second)` into seconds since midnight (`0..=86_399`).

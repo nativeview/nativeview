@@ -109,6 +109,8 @@ namespace nv::stepper {
 }
 
 /// Steps `current` by `delta_steps * normalize_stepper_step(step)` within `[min, max]`.
+/// Uses grid-aligned `double` arithmetic relative to `min` with a small boundary tolerance so
+/// decimal steps like `0.1` reach exact `min`/`max` without drift or premature wrapping.
 /// Matches Rust `step_stepper_value` exactly.
 [[nodiscard]] inline std::optional<float> step_stepper_value(float current, float min, float max, float step,
                                                              bool wraps, int32_t delta_steps) noexcept {
@@ -120,13 +122,39 @@ namespace nv::stepper {
   const double lo64 = static_cast<double>(lo);
   const double hi64 = static_cast<double>(hi);
   const double cur64 = static_cast<double>(cur);
-  const double raw = cur64 + static_cast<double>(delta_steps) * static_cast<double>(st);
+  const double st64 = static_cast<double>(st);
+  const double span64 = hi64 - lo64;
+  const double eps = (std::min)(1e-5 * (std::max)(st64, 1e-6), span64 * 0.25);
+
+  double target = cur64 + static_cast<double>(delta_steps) * st64;
+  if (std::isfinite(span64) && st64 >= span64 * 1e-7) {
+    const double k_cur = (cur64 - lo64) / st64;
+    const double k_round = std::round(k_cur);
+    if (std::abs(k_cur - k_round) <= 1e-4) {
+      target = lo64 + (k_round + static_cast<double>(delta_steps)) * st64;
+    }
+  }
+
+  const bool at_hi = (hi64 - cur64) <= eps;
+  const bool at_lo = (cur64 - lo64) <= eps;
+
   double next64 = cur64;
   if (delta_steps > 0) {
-    next64 = (raw > hi64) ? (wraps ? lo64 : hi64) : std::clamp(raw, lo64, hi64);
+    if (at_hi) {
+      next64 = wraps ? lo64 : hi64;
+    } else if (target >= hi64 - eps) {
+      next64 = hi64;
+    } else {
+      next64 = std::clamp(target, lo64, hi64);
+    }
+  } else if (at_lo) {
+    next64 = wraps ? hi64 : lo64;
+  } else if (target <= lo64 + eps) {
+    next64 = lo64;
   } else {
-    next64 = (raw < lo64) ? (wraps ? hi64 : lo64) : std::clamp(raw, lo64, hi64);
+    next64 = std::clamp(target, lo64, hi64);
   }
+
   const float next = static_cast<float>(next64);
   const float canonical = (next == 0.0f) ? 0.0f : next;
   return canonical == cur ? std::nullopt : std::optional<float>(canonical);

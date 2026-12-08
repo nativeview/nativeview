@@ -163,14 +163,25 @@ void WinStepperComponent::update_hwnd(Entry& e, const WinNodeVisual& v, const Pa
   e.props_synced = true;
 
   const float font_dip = e.state.style.font_size.value_or(14.0f);
+  const float safe_size = (std::isfinite(font_dip) && font_dip > 0.0f) ? font_dip : 14.0f;
+  const LONG font_height = -std::clamp<LONG>(nv::win_child::dip_to_px(safe_size, scale), 1, 4096);
   const uint16_t weight = e.state.style.font_weight.value_or(600u);
   const std::string& family_u8 = !e.state.style.font_family.empty() ? e.state.style.font_family
                                                                     : v.text_style.font_family;
-  nv::win_child::apply_child_font(e.hwnd, font_dip, weight, family_u8, scale, e.font, e.font_key,
-                                  [&](const std::string& fam) { return host_->text_measurer().resolve_family(fam); });
-  if (e.font != nullptr) {
-    if (e.dec_hwnd != nullptr) ::SendMessageW(e.dec_hwnd, WM_SETFONT, reinterpret_cast<WPARAM>(e.font), TRUE);
-    if (e.inc_hwnd != nullptr) ::SendMessageW(e.inc_hwnd, WM_SETFONT, reinterpret_cast<WPARAM>(e.font), TRUE);
+  if (!e.font_key.valid || e.font_key.height != font_height || e.font_key.weight != weight ||
+      e.font_key.family != family_u8) {
+    const std::wstring family = host_->text_measurer().resolve_family(family_u8);
+    HFONT next = ::CreateFontW(font_height, 0, 0, 0, std::clamp<int>(weight, 1, 1000), FALSE, FALSE, FALSE,
+                               DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                               DEFAULT_PITCH | FF_DONTCARE, family.c_str());
+    if (next != nullptr) {
+      ::SendMessageW(e.hwnd, WM_SETFONT, reinterpret_cast<WPARAM>(next), TRUE);
+      if (e.dec_hwnd != nullptr) ::SendMessageW(e.dec_hwnd, WM_SETFONT, reinterpret_cast<WPARAM>(next), TRUE);
+      if (e.inc_hwnd != nullptr) ::SendMessageW(e.inc_hwnd, WM_SETFONT, reinterpret_cast<WPARAM>(next), TRUE);
+      if (e.font != nullptr) ::DeleteObject(e.font);
+      e.font = next;
+      e.font_key = nv::win_child::FontKey{family_u8, font_height, weight, true};
+    }
   }
 
   const Rect& r = frame.rect;

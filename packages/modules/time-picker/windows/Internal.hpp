@@ -26,7 +26,6 @@ class WinTimePickerComponent final : public nv::win::WinNativeViewComponent, pub
     HBRUSH bg_brush = nullptr;
     uint32_t bg_brush_rgba = 0u;
     bool rtl_sent = false;
-    bool shownone_sent = false;
     bool use_24h_sent = false;
     bool show_secs_sent = false;
     bool enabled_sent = true;

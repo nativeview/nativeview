@@ -1,4 +1,4 @@
-// Qt 6 Quick Item 1 Slice 1A parity tests: `set_leaf_measurer` intrinsic sizing for all 9 native
+// Qt 6 Quick Item 1 Slice 1A parity tests: `set_leaf_measurer` intrinsic sizing for all 11 native
 // controls + `QtHost::set_surface_id` rebinding, generic `owns_native_pointer` hook + top-layer
 // preservation, and live Kitchen Sink Forms cdylib verification.
 #include "nv_host_modules.generated.h"
@@ -201,7 +201,7 @@ void test_quick_all_eleven_controls_intrinsic_sizing_and_surface_rebind() {
   flush(host);
   NV_CHECK(approx(scene_rect(host, kCp).width, 12.0f) && approx(scene_rect(host, kCp).height, 12.0f));
 
-  // Surface recreation (`set_surface_id`) clears old session & rebinds all 9 leaf measurers.
+  // Surface recreation (`set_surface_id`) clears old session & rebinds all 11 leaf measurers.
   ScriptedApp app2;
   build_scene(app2.w);
   host.set_surface_id(7u);

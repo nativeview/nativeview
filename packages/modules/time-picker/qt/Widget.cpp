@@ -7,6 +7,7 @@
 #include <nv/time_picker/state.hpp>
 
 #include <QFont>
+#include <QKeyEvent>
 #include <QPalette>
 #include <QPointer>
 #include <QSignalBlocker>
@@ -151,9 +152,66 @@ class NvTimePickerWidget final : public nv::qt_util::NvForwardingWidget<QTimeEdi
     entry_->syncing = false;
   }
 
- private:
-  void on_user_time_changed(const QTime& t) {
+  void stepBy(int steps) override {
+    if (entry_ == nullptr || entry_->syncing || entry_->host == nullptr || entry_->state.effective_disabled() ||
+        steps == 0) {
+      return;
+    }
+    const auto next = nv::time_picker::step_time_seconds(entry_->state.clamped_value(), entry_->state.min,
+                                                         entry_->state.max, entry_->state.normalized_step_seconds(),
+                                                         steps);
+    if (next.has_value()) {
+      dispatch_time_change(*next);
+    }
+  }
+
+ protected:
+  StepEnabled stepEnabled() const override {
+    if (entry_ == nullptr || entry_->state.effective_disabled()) return StepNone;
+    StepEnabled flags = StepNone;
+    const int32_t cur = entry_->state.clamped_value();
+    const uint32_t step_s = entry_->state.normalized_step_seconds();
+    if (nv::time_picker::step_time_seconds(cur, entry_->state.min, entry_->state.max, step_s, 1).has_value()) {
+      flags |= StepUpEnabled;
+    }
+    if (nv::time_picker::step_time_seconds(cur, entry_->state.min, entry_->state.max, step_s, -1).has_value()) {
+      flags |= StepDownEnabled;
+    }
+    return flags;
+  }
+
+  void keyPressEvent(QKeyEvent* event) override {
     const QPointer<NvTimePickerWidget> self(this);
+    bool handled = false;
+    if (entry_ != nullptr && entry_->host != nullptr) {
+      handled = entry_->host->forward_native_key(entry_->id, NV_INTERACTION_EVENT_KEY_DOWN, *event, false);
+    }
+    if (self.isNull()) return;
+    if (handled) {
+      event->accept();
+      return;
+    }
+    if (entry_ != nullptr && !entry_->state.effective_disabled() && has_none_sentinel_ && !sentinel_below_min_ &&
+        time() == none_sentinel_ && (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)) {
+      event->accept();
+      dispatch_time_change(0);
+      return;
+    }
+    QTimeEdit::keyPressEvent(event);
+  }
+
+ private:
+  void dispatch_time_change(int32_t clamped) {
+    const QPointer<NvTimePickerWidget> self(this);
+    if (entry_ == nullptr || entry_->host == nullptr) return;
+    QtHost* const host = entry_->host;
+    const uint32_t id = entry_->id;
+    const std::array<uint32_t, 6> words{nv::time_picker::encode_time_payload(clamped), 0u, 0u, 0u, 0u, 0u};
+    (void)host->dispatch_table_event(NV_TABLE_TIME_PICKER_KEY, id, NV_TIME_PICKER_EVENT_CHANGE, words);
+    if (!self.isNull() && entry_ != nullptr) reconcile_time();
+  }
+
+  void on_user_time_changed(const QTime& t) {
     if (entry_ == nullptr || entry_->syncing || entry_->host == nullptr) return;
     if (entry_->state.effective_disabled() || !t.isValid()) {
       reconcile_time();
@@ -172,11 +230,7 @@ class NvTimePickerWidget final : public nv::qt_util::NvForwardingWidget<QTimeEdi
     }
     const auto [lo, hi] = entry_->state.normalized_bounds();
     const int32_t clamped = nv::time_picker::clamp_time(*packed, lo, hi);
-    QtHost* const host = entry_->host;
-    const uint32_t id = entry_->id;
-    const std::array<uint32_t, 6> words{nv::time_picker::encode_time_payload(clamped), 0u, 0u, 0u, 0u, 0u};
-    (void)host->dispatch_table_event(NV_TABLE_TIME_PICKER_KEY, id, NV_TIME_PICKER_EVENT_CHANGE, words);
-    if (!self.isNull() && entry_ != nullptr) reconcile_time();
+    dispatch_time_change(clamped);
   }
 
   bool has_none_sentinel_ = false;

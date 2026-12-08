@@ -1,7 +1,7 @@
 // GTK4 `nv.time_picker` (linked `GtkSpinButton`s + AM/PM `GtkToggleButton`) and `nv.stepper`
 // (`.linked` `GtkBox` of `−` / `+` `GtkButton`s) native-view runtime tests:
 //   - real `GtkBox` + `GtkSpinButton` hour/min/sec + AM/PM `GtkToggleButton`, 12h/24h switch,
-//     optional seconds when `step_seconds < 60`, bounds clamping + controlled snapback ->
+//     optional seconds when `step_seconds % 60 != 0`, bounds clamping + controlled snapback ->
 //     `NV_TIME_PICKER_EVENT_CHANGE`, zero spurious events on sync, dark styling, RTL, disabled +
 //     ancestor disabled, and `GtkFixed` child deferral
 //   - real `.linked` `GtkBox` of `−` / `+` `GtkButton`s, per-button boundary sensitivity, `wraps`,
@@ -92,6 +92,23 @@ void test_gtk_time_picker_native_controls() {
   NV_CHECK(gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(spins[2])) == 45);
   NV_CHECK(gtk_widget_get_visible(spins[2]) && !gtk_widget_get_visible(meridiem));
   NV_CHECK(host.accessibility_info_for_node_id(kTp)->value_text == "14:30:45");
+
+  // `step_seconds = 90` shows seconds with `sec_step = gcd(90, 60) = 30` (never overflowing [0, 59]).
+  w.set(kTp, NV_TABLE_TIME_PICKER_DESC, NV_TABLE_TIME_PICKER_STEP_SECONDS, 90u);
+  flush(host);
+  NV_CHECK(gtk_widget_get_visible(spins[2]));
+  NV_CHECK(std::fabs(gtk_adjustment_get_step_increment(gtk_spin_button_get_adjustment(GTK_SPIN_BUTTON(spins[2]))) -
+                     30.0) < 1e-6);
+  w.set(kTp, NV_TABLE_TIME_PICKER_DESC, NV_TABLE_TIME_PICKER_STEP_SECONDS, 15u);
+  flush(host);
+
+  // `TIME_NONE` seeds displayed spin values from `min` (`09:00:00`).
+  w.set(kTp, NV_TABLE_TIME_PICKER_DESC, NV_TABLE_TIME_PICKER_VALUE, static_cast<uint32_t>(-1));
+  flush(host);
+  NV_CHECK(gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(spins[0])) == 9);
+  NV_CHECK(gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(spins[1])) == 0);
+  w.set(kTp, NV_TABLE_TIME_PICKER_DESC, NV_TABLE_TIME_PICKER_VALUE, 52245u);
+  flush(host);
 
   // User spin above max (`20:30:45` > `17:00:00`) clamps to `61200`, emits Change, and snaps back to `14`.
   const size_t before_ch = app.events.size();
@@ -206,6 +223,54 @@ void test_gtk_stepper_native_buttons() {
     }
   }
   NV_CHECK(wrap_changes == 1u && wrap_commits == 1u);
+
+  // Keyboard navigation via attached `GtkEventControllerKey` (`ArrowUp`, `ArrowRight` LTR/RTL, `Home`, `End`).
+  {
+    GtkEventControllerKey* key_ctrl = nullptr;
+    GListModel* ctrls = gtk_widget_observe_controllers(widget);
+    NV_CHECK(ctrls != nullptr);
+    const guint n_ctrls = g_list_model_get_n_items(ctrls);
+    for (guint i = 0u; i < n_ctrls; ++i) {
+      GObject* obj = G_OBJECT(g_list_model_get_item(ctrls, i));
+      if (GTK_IS_EVENT_CONTROLLER_KEY(obj)) key_ctrl = GTK_EVENT_CONTROLLER_KEY(obj);
+      g_object_unref(obj);
+    }
+    g_object_unref(ctrls);
+    NV_CHECK(key_ctrl != nullptr);
+
+    const auto emit_nav = [&](guint keyval, float expected) {
+      const size_t before = app.events.size();
+      gboolean handled = FALSE;
+      g_signal_emit_by_name(key_ctrl, "key-pressed", keyval, 0u, static_cast<GdkModifierType>(0), &handled);
+      NV_CHECK(handled == TRUE);
+      size_t kch = 0u, kcm = 0u;
+      for (size_t i = before; i < app.events.size(); ++i) {
+        if (app.events[i].ev.node == kStp && app.events[i].ev.table == NV_TABLE_STEPPER_KEY) {
+          const auto v = nv::stepper::decode_stepper_value(app.events[i].ev.payload[0]);
+          NV_CHECK(v.has_value() && std::fabs(*v - expected) < 1e-5f);
+          if (app.events[i].ev.event == NV_STEPPER_EVENT_CHANGE) ++kch;
+          if (app.events[i].ev.event == NV_STEPPER_EVENT_COMMIT) ++kcm;
+        }
+      }
+      NV_CHECK(kch == 1u && kcm == 1u);
+    };
+
+    w.set_f32(kStp, NV_TABLE_STEPPER_DESC, NV_TABLE_STEPPER_VALUE, 4.0f);
+    w.set_bool(kStp, NV_TABLE_STEPPER_DESC, NV_TABLE_STEPPER_WRAPS, false);
+    flush(host);
+    emit_nav(GDK_KEY_Up, 6.0f);
+    emit_nav(GDK_KEY_Right, 6.0f);
+    emit_nav(GDK_KEY_Home, 0.0f);
+    emit_nav(GDK_KEY_End, 10.0f);
+
+    w.set(kStp, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_DIRECTION, NV_DIRECTION_RTL);
+    flush(host);
+    emit_nav(GDK_KEY_Right, 2.0f);
+    emit_nav(GDK_KEY_Left, 6.0f);
+    w.set(kStp, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_DIRECTION, NV_DIRECTION_LTR);
+    w.set_f32(kStp, NV_TABLE_STEPPER_DESC, NV_TABLE_STEPPER_VALUE, 0.0f);
+    flush(host);
+  }
 
   // Child deferral remounts to `GtkFixed`; `display: none` restores `GtkBox`.
   text_node(w, kChild, "Custom");

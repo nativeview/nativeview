@@ -67,8 +67,10 @@ class GtkStepperComponent final : public GtkNativeViewComponent {
     GtkWidget* widget = nullptr;
     GtkWidget* dec_btn = nullptr;
     GtkWidget* inc_btn = nullptr;
+    GtkEventController* key_controller = nullptr;
     gulong dec_handler = 0u;
     gulong inc_handler = 0u;
+    gulong key_handler = 0u;
     bool has_visual_children = false;
     bool synced = false;
     std::string css_class;
@@ -93,7 +95,8 @@ class GtkStepperComponent final : public GtkNativeViewComponent {
   }
   [[nodiscard]] bool owns_native_pointer(uint32_t node_id, GtkWidget* const&) const noexcept override {
     const Entry* e = entries_.find(node_id);
-    return e != nullptr && e->widget != nullptr && !e->has_visual_children && !e->state.effective_disabled();
+    return e != nullptr && e->widget != nullptr && !e->has_visual_children && !e->state.effective_disabled() &&
+           !e->state.has_degenerate_range();
   }
   [[nodiscard]] bool invalidates_on_children() const noexcept override { return true; }
   [[nodiscard]] bool watches_typography() const noexcept override { return true; }
@@ -155,6 +158,13 @@ class GtkStepperComponent final : public GtkNativeViewComponent {
             g_signal_connect(entry->dec_btn, "clicked", host::to_gcallback(&on_dec_clicked), entry.get());
         entry->inc_handler =
             g_signal_connect(entry->inc_btn, "clicked", host::to_gcallback(&on_inc_clicked), entry.get());
+
+        entry->key_controller = gtk_event_controller_key_new();
+        entry->key_handler =
+            g_signal_connect(entry->key_controller, "key-pressed", host::to_gcallback(&on_key_pressed), entry.get());
+        g_object_add_weak_pointer(G_OBJECT(entry->key_controller),
+                                  reinterpret_cast<gpointer*>(&entry->key_controller));
+        gtk_widget_add_controller(widget, entry->key_controller);
       }
 
       entries_.insert(it.id, widget, std::move(entry));
@@ -261,27 +271,65 @@ class GtkStepperComponent final : public GtkNativeViewComponent {
       e.inc_btn = nullptr;
     }
     e.inc_handler = 0u;
+    if (e.key_controller != nullptr) {
+      if (e.key_handler != 0u) g_signal_handler_disconnect(e.key_controller, e.key_handler);
+      g_object_remove_weak_pointer(G_OBJECT(e.key_controller), reinterpret_cast<gpointer*>(&e.key_controller));
+      e.key_controller = nullptr;
+    }
+    e.key_handler = 0u;
     if (e.widget != nullptr) {
       g_object_remove_weak_pointer(G_OBJECT(e.widget), reinterpret_cast<gpointer*>(&e.widget));
       e.widget = nullptr;
     }
   }
 
-  static void dispatch_step(Entry* e, int32_t delta) {
+  static void dispatch_value(Entry* e, float next) {
     if (e == nullptr) return;
     const auto comp_alive = e->alive;
     GtkStepperComponent* const owner = e->owner;
     NvGtkHost* const host = e->host;
     const uint32_t id = e->id;
-    const auto next = e->state.step_by(delta);
-    if (!next.has_value() || host == nullptr) return;
+    if (host == nullptr) return;
 
-    const std::array<uint32_t, 6> words{nv::stepper::encode_stepper_value(*next), 0u, 0u, 0u, 0u, 0u};
+    const std::array<uint32_t, 6> words{nv::stepper::encode_stepper_value(next), 0u, 0u, 0u, 0u, 0u};
     (void)host->dispatch_table_event(NV_TABLE_STEPPER_KEY, id, NV_STEPPER_EVENT_CHANGE, words);
     if (comp_alive && comp_alive->load(std::memory_order_acquire) && owner != nullptr &&
         owner->entries_.find(id) != nullptr) {
       (void)host->dispatch_table_event(NV_TABLE_STEPPER_KEY, id, NV_STEPPER_EVENT_COMMIT, words);
     }
+  }
+
+  static void dispatch_step(Entry* e, int32_t delta) {
+    if (e == nullptr) return;
+    const auto next = e->state.step_by(delta);
+    if (!next.has_value()) return;
+    dispatch_value(e, *next);
+  }
+
+  static gboolean on_key_pressed(GtkEventControllerKey*, guint keyval, guint, GdkModifierType, gpointer data) {
+    auto* e = static_cast<Entry*>(data);
+    if (e == nullptr || e->state.effective_disabled() || e->state.has_degenerate_range()) return FALSE;
+    std::optional<nv::stepper::StepperNavKey> nav;
+    switch (keyval) {
+      case GDK_KEY_Up:
+      case GDK_KEY_KP_Up: nav = nv::stepper::StepperNavKey::ArrowUp; break;
+      case GDK_KEY_Down:
+      case GDK_KEY_KP_Down: nav = nv::stepper::StepperNavKey::ArrowDown; break;
+      case GDK_KEY_Left:
+      case GDK_KEY_KP_Left: nav = nv::stepper::StepperNavKey::ArrowLeft; break;
+      case GDK_KEY_Right:
+      case GDK_KEY_KP_Right: nav = nv::stepper::StepperNavKey::ArrowRight; break;
+      case GDK_KEY_Home:
+      case GDK_KEY_KP_Home: nav = nv::stepper::StepperNavKey::Home; break;
+      case GDK_KEY_End:
+      case GDK_KEY_KP_End: nav = nv::stepper::StepperNavKey::End; break;
+      default: return FALSE;
+    }
+    const auto next = nv::stepper::resolve_stepper_nav(*nav, e->state.value, e->state.min, e->state.max,
+                                                       e->state.step, e->state.wraps, e->state.rtl);
+    if (!next.has_value()) return FALSE;
+    dispatch_value(e, *next);
+    return TRUE;
   }
 
   static void on_dec_clicked(GtkButton*, gpointer data) { dispatch_step(static_cast<Entry*>(data), -1); }

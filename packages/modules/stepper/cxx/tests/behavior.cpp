@@ -69,6 +69,31 @@ void test_policy_and_stepper_math() {
   assert(step_stepper_value(10.0f, 0.0f, 10.0f, 1.0f, true, 1) == 0.0f);
   assert(step_stepper_value(0.0f, 0.0f, 10.0f, 1.0f, true, -1) == 10.0f);
 
+  // Decimal grid-aligned stepping & reach-boundary-before-wrap regressions (Rust parity).
+  {
+    float v = 0.0f;
+    for (int i = 0; i < 10; ++i) {
+      const auto n = step_stepper_value(v, 0.0f, 1.0f, 0.1f, true, 1);
+      assert(n.has_value());
+      v = *n;
+    }
+    assert(v == 1.0f);
+    assert(step_stepper_value(v, 0.0f, 1.0f, 0.1f, true, 1) == 0.0f);
+
+    for (int i = 0; i < 10; ++i) {
+      const auto n = step_stepper_value(v, 0.0f, 1.0f, 0.1f, true, -1);
+      assert(n.has_value());
+      v = *n;
+    }
+    assert(v == 0.0f);
+    assert(step_stepper_value(v, 0.0f, 1.0f, 0.1f, true, -1) == 1.0f);
+  }
+  assert(step_stepper_value(0.6f, 0.1f, 0.7f, 0.1f, true, 1) == 0.7f);
+  assert(step_stepper_value(0.7f, 0.1f, 0.7f, 0.1f, true, 1) == 0.1f);
+  assert(can_increment(0.0f, 0.0f, 10.0f, true, false));
+  assert(step_stepper_value(0.0f, 0.0f, 10.0f, 20.0f, true, 1) == 10.0f);
+  assert(step_stepper_value(10.0f, 0.0f, 10.0f, 20.0f, true, 1) == 0.0f);
+
   // Boundary flags.
   assert(!can_decrement(0.0f, 0.0f, 10.0f, false, false));
   assert(can_increment(0.0f, 0.0f, 10.0f, false, false));

@@ -95,6 +95,25 @@ void test_qt_widget_time_picker_behavior() {
   }
   NV_CHECK(tp_evs == 1u && te->time() == QTime(14, 30, 0));
 
+  // `stepBy(1)` honors `step_seconds = 900` (15m: 14:30 -> 14:45 -> snaps back to 14:30).
+  w.set(kTp, NV_TABLE_TIME_PICKER_DESC, NV_TABLE_TIME_PICKER_STEP_SECONDS, 900u);
+  flush(host);
+  {
+    const size_t before_step = app.events.size();
+    te->stepBy(1);
+    size_t step_evs = 0u;
+    for (size_t i = before_step; i < app.events.size(); ++i) {
+      if (app.events[i].ev.node == kTp && app.events[i].ev.table == NV_TABLE_TIME_PICKER_KEY &&
+          app.events[i].ev.event == NV_TIME_PICKER_EVENT_CHANGE) {
+        NV_CHECK(nv::time_picker::decode_time_payload(app.events[i].ev.payload[0]) == 53100);
+        ++step_evs;
+      }
+    }
+    NV_CHECK(step_evs == 1u && te->time() == QTime(14, 30, 0));
+  }
+  w.set(kTp, NV_TABLE_TIME_PICKER_DESC, NV_TABLE_TIME_PICKER_STEP_SECONDS, 15u);
+  flush(host);
+
   // Unset (`kTimeNone`) uses `specialValueText` placeholder and suppresses sentinel emission.
   w.set(kTp, NV_TABLE_TIME_PICKER_DESC, NV_TABLE_TIME_PICKER_VALUE, static_cast<uint32_t>(-1));
   flush(host);
@@ -103,6 +122,40 @@ void test_qt_widget_time_picker_behavior() {
   const size_t before_sent = app.events.size();
   emit te->userTimeChanged(QTime(8, 59, 59));
   NV_CHECK(app.events.size() == before_sent);
+
+  // Unbounded `kTimeNone` (`min == kTimeNone`): `stepBy(1)` and Enter select `00:00` cleanly.
+  w.set(kTp, NV_TABLE_TIME_PICKER_DESC, NV_TABLE_TIME_PICKER_MIN, static_cast<uint32_t>(-1));
+  w.set(kTp, NV_TABLE_TIME_PICKER_DESC, NV_TABLE_TIME_PICKER_MAX, static_cast<uint32_t>(-1));
+  flush(host);
+  NV_CHECK(te->minimumTime() == QTime(0, 0, 0) && te->time() == QTime(0, 0, 0));
+  {
+    const size_t before_zero_step = app.events.size();
+    te->stepBy(1);
+    size_t z_evs = 0u;
+    for (size_t i = before_zero_step; i < app.events.size(); ++i) {
+      if (app.events[i].ev.node == kTp && app.events[i].ev.table == NV_TABLE_TIME_PICKER_KEY &&
+          app.events[i].ev.event == NV_TIME_PICKER_EVENT_CHANGE) {
+        NV_CHECK(nv::time_picker::decode_time_payload(app.events[i].ev.payload[0]) == 0);
+        ++z_evs;
+      }
+    }
+    NV_CHECK(z_evs == 1u);
+
+    const size_t before_enter = app.events.size();
+    QKeyEvent ret_ev(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+    QCoreApplication::sendEvent(te, &ret_ev);
+    size_t e_evs = 0u;
+    for (size_t i = before_enter; i < app.events.size(); ++i) {
+      if (app.events[i].ev.node == kTp && app.events[i].ev.table == NV_TABLE_TIME_PICKER_KEY &&
+          app.events[i].ev.event == NV_TIME_PICKER_EVENT_CHANGE) {
+        NV_CHECK(nv::time_picker::decode_time_payload(app.events[i].ev.payload[0]) == 0);
+        ++e_evs;
+      }
+    }
+    NV_CHECK(e_evs == 1u);
+  }
+  w.set(kTp, NV_TABLE_TIME_PICKER_DESC, NV_TABLE_TIME_PICKER_MIN, 32400u);
+  w.set(kTp, NV_TABLE_TIME_PICKER_DESC, NV_TABLE_TIME_PICKER_MAX, 61200u);
 
   // Restore value + Rust `KeyDown` ownership.
   w.set(kTp, NV_TABLE_TIME_PICKER_DESC, NV_TABLE_TIME_PICKER_VALUE, 52200u);

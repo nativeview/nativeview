@@ -4,9 +4,9 @@
 //     clamped times, 12h/24h + step_seconds, UIA `SetValue` + `Increment`/`Decrement` ->
 //     `NV_TIME_PICKER_EVENT_CHANGE`, RTL, direct + ancestor disabled, child deferral, and detach
 //   - verifies `stepper_count` / `stepper_state` across normalized bounds, `wraps`, UIA
-//     `Increment`/`Decrement`/`SetValue` -> `NV_STEPPER_EVENT_CHANGE` + `COMMIT`, synchronous
-//     unmount inside `CHANGE` suppressing stale `COMMIT`, RTL, ancestor disabled, child deferral,
-//     and detach
+//     `Increment`/`Decrement`/`SetNumericValue`/`SetValue` -> `NV_STEPPER_EVENT_CHANGE` + `COMMIT`,
+//     synchronous unmount inside `CHANGE` suppressing stale `COMMIT`, RTL, ancestor disabled,
+//     child deferral, and detach
 #include "helpers.hpp"
 #include "nv_host_modules.generated.h"
 
@@ -193,6 +193,52 @@ void test_win_stepper_native_state() {
     }
   }
   NV_CHECK(wch == 1u && wcm == 1u);
+
+  // UIA `SetNumericValue` clamps & emits Change + Commit; NaN is ignored.
+  {
+    const size_t before_num = app.events.size();
+    NV_CHECK(host.visual_tree().handle_native_a11y_action(
+        kStp, WinNativeA11yAction{WinA11yActionKind::SetNumericValue, 6.5, 0u, 0u, {}}));
+    size_t nch = 0u, ncm = 0u;
+    for (size_t i = before_num; i < app.events.size(); ++i) {
+      if (app.events[i].ev.node == kStp && app.events[i].ev.table == NV_TABLE_STEPPER_KEY) {
+        const auto v = nv::stepper::decode_stepper_value(app.events[i].ev.payload[0]);
+        NV_CHECK(v.has_value() && std::fabs(*v - 6.5f) < 1e-5f);
+        if (app.events[i].ev.event == NV_STEPPER_EVENT_CHANGE) ++nch;
+        if (app.events[i].ev.event == NV_STEPPER_EVENT_COMMIT) ++ncm;
+      }
+    }
+    NV_CHECK(nch == 1u && ncm == 1u);
+
+    const size_t before_nan = app.events.size();
+    NV_CHECK(host.visual_tree().handle_native_a11y_action(
+        kStp, WinNativeA11yAction{WinA11yActionKind::SetNumericValue, std::nan(""), 0u, 0u, {}}));
+    NV_CHECK(app.events.size() == before_nan);
+  }
+
+  // UIA text `SetValue` parses trimmed finite floats & rejects invalid text.
+  {
+    const size_t before_txt = app.events.size();
+    NV_CHECK(host.visual_tree().handle_native_a11y_action(
+        kStp, WinNativeA11yAction{WinA11yActionKind::SetValue, 99.0, 0u, 0u, "  4.5  "}));
+    size_t tch = 0u, tcm = 0u;
+    for (size_t i = before_txt; i < app.events.size(); ++i) {
+      if (app.events[i].ev.node == kStp && app.events[i].ev.table == NV_TABLE_STEPPER_KEY) {
+        const auto v = nv::stepper::decode_stepper_value(app.events[i].ev.payload[0]);
+        NV_CHECK(v.has_value() && std::fabs(*v - 4.5f) < 1e-5f);
+        if (app.events[i].ev.event == NV_STEPPER_EVENT_CHANGE) ++tch;
+        if (app.events[i].ev.event == NV_STEPPER_EVENT_COMMIT) ++tcm;
+      }
+    }
+    NV_CHECK(tch == 1u && tcm == 1u);
+
+    const size_t before_bad = app.events.size();
+    NV_CHECK(host.visual_tree().handle_native_a11y_action(
+        kStp, WinNativeA11yAction{WinA11yActionKind::SetValue, 5.0, 0u, 0u, "4abc"}));
+    NV_CHECK(host.visual_tree().handle_native_a11y_action(
+        kStp, WinNativeA11yAction{WinA11yActionKind::SetValue, 5.0, 0u, 0u, ""}));
+    NV_CHECK(app.events.size() == before_bad);
+  }
 
   // Child deferral + restore.
   w.create(kChild);
