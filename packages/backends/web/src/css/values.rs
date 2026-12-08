@@ -78,6 +78,14 @@ pub fn write_px(v: f32, out: &mut String) {
     }
 }
 
+/// `<v>px`, always keeping the `px` unit even when `v` formats as `0` (required inside CSS
+/// `calc()` and typed `<length>` / `<length-percentage>` custom properties).
+#[inline]
+pub fn write_calc_px(v: f32, out: &mut String) {
+    write_f32(out, super::canonical_f32(v));
+    out.push_str("px");
+}
+
 /// `<v>%`, never unitless: `0%` of an indefinite size resolves like `auto`/`content`, unlike the
 /// length `0` (non-finite and `-0` canonicalize to `0%`).
 pub(crate) fn write_pct(v: f32, out: &mut String) {

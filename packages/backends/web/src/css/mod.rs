@@ -4,7 +4,7 @@
 use core::fmt::Write as _;
 
 use nativeview_abi::num::{write_f32, write_i64, write_u64};
-use nativeview_abi::{Dimension, EdgeInsets};
+use nativeview_abi::EdgeInsets;
 use nativeview_tables::tables::{
     AlignContent, AlignItems, AlignSelf, BoxSizing, ContainerType, Direction, Display,
     FlexDirection, FlexWrap, GridItem, GridLayout, GridLine, GridTracks, JustifyContent, Layout,
@@ -29,8 +29,8 @@ pub use paint::{
 };
 use values::write_pct;
 pub use values::{
-    write_background_decl, write_box_shadows, write_grid_tracks, write_px, write_transform_decls,
-    BackgroundValue, Keyword, WriteCss,
+    write_background_decl, write_box_shadows, write_calc_px, write_grid_tracks, write_px,
+    write_transform_decls, BackgroundValue, Keyword, WriteCss,
 };
 
 /// Compact CSS reset injected once into `<style data-nv-base>`.
@@ -45,12 +45,18 @@ pub const NV_BASE_RESET_CSS: &str = concat!(
     "@property --nv-fb{syntax:\"<number>\";inherits:false;initial-value:1}",
     "@property --nv-fl{syntax:\"<number>\";inherits:false;initial-value:1}",
     "@property --nv-fr{syntax:\"<number>\";inherits:false;initial-value:1}",
-    "@property --nv-rtl{syntax:\"<number>\";inherits:false;initial-value:0}",
+    "@property --nv-rtl{syntax:\"<number>\";inherits:true;initial-value:0}",
+    "@property --nv-pl{syntax:\"<length-percentage>\";inherits:false;initial-value:0px}",
+    "@property --nv-pr{syntax:\"<length-percentage>\";inherits:false;initial-value:0px}",
+    "@property --nv-pil{syntax:\"<number>\";inherits:false;initial-value:0}",
+    "@property --nv-pxl{syntax:\"<length>\";inherits:false;initial-value:0px}",
+    "@property --nv-pxr{syntax:\"<length>\";inherits:false;initial-value:0px}",
     "@keyframes nv-fy{0%{--nv-ft:1;--nv-fb:0}2%,98%{--nv-ft:0;--nv-fb:0}100%{--nv-ft:0;--nv-fb:1}}",
     "@keyframes nv-fx{0%{--nv-fl:1;--nv-fr:0}2%,98%{--nv-fl:0;--nv-fr:0}100%{--nv-fl:0;--nv-fr:1}}",
     "@layer nv-base{",
     "*,*::before,*::after{box-sizing:border-box}",
-    ":where(.nv:dir(rtl)){--nv-rtl:1}",
+    ":where(:root:dir(rtl),[dir=\"rtl\" i],[dir=\"auto\" i]:dir(rtl)){--nv-rtl:1}",
+    ":where([dir=\"ltr\" i],[dir=\"auto\" i]:dir(ltr)){--nv-rtl:0}",
     ":where(html,body){margin:0;padding:0;min-height:100%}",
     ":where(body){display:flex;flex-direction:column;min-height:100vh}",
     ":where(#app){display:flex;flex-direction:column;flex:1 1 auto;width:100%}",
@@ -304,24 +310,6 @@ pub(crate) fn write_compact_num(v: f32, out: &mut String) {
     write_f32(out, canonical_f32(v));
 }
 
-
-#[inline]
-pub(crate) fn write_compact_dim(d: Dimension, out: &mut String) {
-    let mut cq = |v, u| {
-        write_f32(out, canonical_f32(v));
-        out.push_str(u);
-    };
-    match d {
-        Dimension::Auto => out.push_str("auto"),
-        Dimension::Points(v) => write_px(v, out),
-        Dimension::Percent(v) => write_pct(v, out),
-        Dimension::Cqw(v) => cq(v, "cqw"),
-        Dimension::Cqh(v) => cq(v, "cqh"),
-        Dimension::Cqi(v) => cq(v, "cqi"),
-        Dimension::Cqb(v) => cq(v, "cqb"),
-    }
-}
-
 #[inline]
 pub(crate) fn write_compact_length(l: Length, out: &mut String) {
     if l.is_points() {
@@ -397,6 +385,18 @@ pub fn write_store_node_css_scoped(
     id_scope: Option<&str>,
     out: &mut String,
 ) {
+    let composed_hpad = layout_ext::node_needs_composed_hpad(store, id);
+    write_store_node_css_scoped_opts(store, id, include_compositor, id_scope, composed_hpad, out);
+}
+
+pub(crate) fn write_store_node_css_scoped_opts(
+    store: &NodeStore,
+    id: NodeId,
+    include_compositor: bool,
+    id_scope: Option<&str>,
+    composed_hpad: bool,
+    out: &mut String,
+) {
     let size_ct = store
         .try_row::<Layout>(id)
         .map_or(ContainerType::Normal, |l| l.container_type());
@@ -438,8 +438,8 @@ pub fn write_store_node_css_scoped(
         }
         match l.direction() {
             Direction::Inherit => {}
-            Direction::Ltr => out.push_str("direction:ltr;"),
-            Direction::Rtl => out.push_str("direction:rtl;"),
+            Direction::Ltr => out.push_str("direction:ltr;--nv-rtl:0;"),
+            Direction::Rtl => out.push_str("direction:rtl;--nv-rtl:1;"),
         }
         match l.flex_direction() {
             FlexDirection::Column => {}
@@ -545,9 +545,13 @@ pub fn write_store_node_css_scoped(
         };
         let px = |len: Length| if len.is_points() { len.value() } else { 0.0 };
         let pad_lens = [l.padding_top(), l.padding_right(), l.padding_bottom(), l.padding_left()];
-        let ex_l = if l.padding_phys_left().is_finite() { l.padding_phys_left().max(0.0) } else { 0.0 };
-        let ex_r = if l.padding_phys_right().is_finite() { l.padding_phys_right().max(0.0) } else { 0.0 };
-        if ex_l > 0.0 || ex_r > 0.0 {
+        let ex_l = layout_ext::snap_non_neg_px(l.padding_phys_left());
+        let ex_r = layout_ext::snap_non_neg_px(l.padding_phys_right());
+        if composed_hpad {
+            emit_edge("padding-top:", pad_lens[0], false, out);
+            emit_edge("padding-bottom:", pad_lens[2], false, out);
+            layout_ext::write_composed_base_hpad(Some(l), out);
+        } else if ex_l > 0.0 || ex_r > 0.0 {
             emit_edge("padding-top:", pad_lens[0], false, out);
             emit_edge("padding-bottom:", pad_lens[2], false, out);
             layout_ext::write_directional_padding_css(
@@ -580,6 +584,8 @@ pub fn write_store_node_css_scoped(
                 out.push(';');
             }
         }
+    } else if composed_hpad {
+        layout_ext::write_composed_base_hpad(None, out);
     }
 
     if let Some(gl) = store.try_row::<GridLayout>(id) {

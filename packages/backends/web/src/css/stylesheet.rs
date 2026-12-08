@@ -11,14 +11,15 @@ use nativeview_tables::tables::{
     Interaction, Responsive, ResponsiveRules, ResponsiveRulesView, Scroll, ScrollAxes, StateRules,
 };
 
-use crate::css::{CssClassNaming, format_content_class_with, write_store_node_css_scoped};
+use crate::css::layout_ext::node_needs_composed_hpad;
+use crate::css::{CssClassNaming, format_content_class_with, write_store_node_css_scoped_opts};
 pub use super::resolved_style::ResolvedNodeStyle;
 use crate::media_css::{
     CompiledConditionalRule, ConditionalTier, ConditionalTierCss,
-    compile_node_container_rules_view_with, compile_node_media_rules_view_with,
+    compile_node_container_rules_view_opts, compile_node_media_rules_view_opts,
 };
 use crate::state_css::{
-    CompiledStateRule, compile_node_state_rules_view_with, format_cursor_rule_with,
+    CompiledStateRule, compile_node_state_rules_view_opts, format_cursor_rule_with,
 };
 use crate::table_system::WebTableRegistry;
 use nativeview_tables::container::ContainerRules;
@@ -455,8 +456,9 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
         }
     }
 
+    let composed_hpad = node_needs_composed_hpad(store, id);
     let mut decls = String::new();
-    write_store_node_css_scoped(store, id, false, id_scope, &mut decls);
+    write_store_node_css_scoped_opts(store, id, false, id_scope, composed_hpad, &mut decls);
     let struct_mask = active & systems.structural_css_mask();
     if struct_mask != 0 {
         systems.for_each_in_mask(struct_mask, |sys| {
@@ -485,11 +487,12 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
             && let Some(rules) = store.resource::<StateRules>(sr_res)
         {
             let start = out.state_rules.len();
-            compile_node_state_rules_view_with(
+            compile_node_state_rules_view_opts(
                 rules,
                 Some(store),
                 true,
                 naming,
+                composed_hpad,
                 &mut out.state_rules,
             );
             for compiled in &out.state_rules[start..] {
@@ -509,19 +512,21 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
             ResponsiveRulesView::EMPTY
         };
         let start = out.media_rules.len();
-        compile_node_media_rules_view_with(
+        compile_node_media_rules_view_opts(
             resp.show_on(),
             rules_view,
             Some(store),
             naming,
+            composed_hpad,
             &mut out.media_rules,
         );
         if let Some(container_rules) = store.resource::<ContainerRules>(resp.container_rules()) {
-            compile_node_container_rules_view_with(
+            compile_node_container_rules_view_opts(
                 container_rules,
                 Some(store),
                 !container_display_allowed(store, id),
                 naming,
+                composed_hpad,
                 &mut out.media_rules,
             );
         }

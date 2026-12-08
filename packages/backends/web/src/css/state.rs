@@ -10,7 +10,7 @@ use nativeview_tables::tables::StateRulesView;
 use nativeview_store::NodeStore;
 
 use crate::css::{format_content_class_with, CssClassNaming};
-use crate::media_css::write_row_patch_view_decls;
+use crate::patch_css::write_patch_decls_opts;
 
 /// One compiled, content-addressed CSS interactive pseudo-state rule
 /// (`nv-s-<8hex>`).
@@ -179,6 +179,17 @@ pub fn compile_node_state_rules_view_with(
     naming: CssClassNaming,
     out: &mut Vec<CompiledStateRule>,
 ) {
+    compile_node_state_rules_view_opts(rules, store, guard_hover_media, naming, false, out);
+}
+
+pub(crate) fn compile_node_state_rules_view_opts(
+    rules: StateRulesView<'_>,
+    store: Option<&NodeStore>,
+    guard_hover_media: bool,
+    naming: CssClassNaming,
+    composed_hpad: bool,
+    out: &mut Vec<CompiledStateRule>,
+) {
     if rules.is_empty() {
         return;
     }
@@ -190,7 +201,7 @@ pub fn compile_node_state_rules_view_with(
 
     for (state, patch) in ordered {
         let mut decls = String::new();
-        write_row_patch_view_decls(patch, store, &mut decls);
+        write_patch_decls_opts(patch, store, false, composed_hpad, &mut decls);
         if decls.is_empty() {
             continue;
         }

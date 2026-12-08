@@ -69,7 +69,6 @@ pub const SPANS_STYLESHEET_RULES: &str = concat!(
     "[data-nv-spans-backdrop=\"1\"][data-nv-spans-multiline=\"1\"]{",
     "white-space:pre-wrap;overflow-wrap:break-word}",
     "[data-nv-spans-backdrop=\"1\"][data-nv-spans-composing=\"1\"]{visibility:hidden}",
-    ":where([data-nv-spans-backdrop=\"1\"]:dir(rtl)){--nv-rtl:1}",
     "@supports (anchor-name:--nv-a){",
     "[data-nv-spans-backdrop=\"1\"]{",
     "inset:auto;top:anchor(top);left:anchor(left);width:anchor-size(width);height:anchor-size(height)}}",
@@ -331,8 +330,8 @@ pub fn write_backdrop_node_css(
     if let Some(l) = store.try_row::<Layout>(node) {
         match l.direction() {
             Direction::Inherit => {}
-            Direction::Ltr => out.push_str("direction:ltr;"),
-            Direction::Rtl => out.push_str("direction:rtl;"),
+            Direction::Ltr => out.push_str("direction:ltr;--nv-rtl:0;"),
+            Direction::Rtl => out.push_str("direction:rtl;--nv-rtl:1;"),
         }
         let emit_pad = |prop: &str, len: Length, dst: &mut String| {
             if !len.is_auto() && len.value() != 0.0 {

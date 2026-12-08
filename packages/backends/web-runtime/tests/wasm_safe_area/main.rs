@@ -1,4 +1,5 @@
-//! Live headless-Chrome `wasm32` integration tests for `SafeAreaInsetGuard`:
+//! Live headless-Chrome `wasm32` integration tests for `SafeAreaInsetGuard`, `--nv-rtl`
+//! inheritance, sub-millipixel/negative `calc()` padding, and composed conditional padding:
 //! - installs before `run_boot_pump` so Frame 1 renders with live browser safe-area insets
 //!   (no Frame-1 `ZERO` -> Frame-2 reflow, and `frame_id == FrameId(1)`)
 //! - propagates inset updates on `orientationchange` and `resize`
@@ -8,6 +9,8 @@
 //! `CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node scripts/wasm-browser-test-runner.mjs" cargo test -p nativeview-backend-web-runtime --target wasm32-unknown-unknown --test wasm_safe_area`
 
 #![cfg(target_arch = "wasm32")]
+
+mod rtl_padding;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -556,81 +559,4 @@ async fn safe_area_guard_defers_updates_under_borrow_contention_and_flushes_on_m
 
     style.remove();
     root.remove();
-}
-
-#[wasm_bindgen_test]
-fn directional_padding_percent_calc_and_patch_nv_rtl_compute_in_live_chrome() {
-    use nativeview_backend_web::css::patch::write_row_patch_view_decls;
-    use nativeview_backend_web::{write_store_node_css, NV_BASE_RESET_CSS};
-    use nativeview_store::{ChangeSet, FlatResource, Length, NodeId, NodeStore, RowPatch, RowPatchView};
-    use nativeview_tables::tables::{Direction, Layout};
-
-    register_core_tables();
-    let window = web_sys::window().expect("window");
-    let doc = window.document().expect("document");
-    let body = doc.body().expect("body");
-
-    let mut store = NodeStore::new();
-    let (phys_pct, inh_pct) = {
-        let mut tx = store.tx();
-        let a = tx.create();
-        tx.edit::<Layout>(a)
-            .padding_left(Length::percent(10.0))
-            .padding_phys_left(59.0);
-        let b = tx.create();
-        tx.edit::<Layout>(b)
-            .padding_left(Length::percent(10.0))
-            .padding_right(Length::points(4.0))
-            .padding_inline_logical(true)
-            .padding_phys_left(59.0);
-        tx.set_children(NodeId::ROOT, &[a, b]);
-        tx.commit_into(&mut ChangeSet::default());
-        (a, b)
-    };
-
-    let (mut css_a, mut css_b) = (String::new(), String::new());
-    write_store_node_css(&store, phys_pct, false, &mut css_a);
-    write_store_node_css(&store, inh_pct, false, &mut css_b);
-
-    let mut words = Vec::new();
-    RowPatch::new().set(Layout::DIRECTION, Direction::Rtl).write_words(&mut words);
-    let mut patch_rtl = String::new();
-    write_row_patch_view_decls(RowPatchView::from_words(&words).expect("patch"), None, &mut patch_rtl);
-
-    let style = doc.create_element("style").expect("style");
-    style.set_text_content(Some(&format!(
-        "{NV_BASE_RESET_CSS}\
-         @layer nv-s {{ .t-a{{{css_a}}} .t-b{{{css_b}}} }}\
-         @layer nv-m {{ .t-rtl{{{patch_rtl}}} }}"
-    )));
-    body.append_child(&style).expect("append style");
-
-    let host = doc.create_element("div").expect("host");
-    host.set_attribute("style", "width:200px;").expect("width");
-    let el_a = doc.create_element("div").expect("a");
-    el_a.set_class_name("nv t-a");
-    let el_b = doc.create_element("div").expect("b");
-    el_b.set_class_name("nv t-b");
-    host.append_child(&el_a).expect("append a");
-    host.append_child(&el_b).expect("append b");
-    body.append_child(&host).expect("append host");
-
-    // 10% of 200px = 20px; 20px + 59px = 79px.
-    let ca = window.get_computed_style(&el_a).expect("cs").expect("decl");
-    assert_eq!(ca.get_property_value("padding-left").as_deref(), Ok("79px"));
-
-    // Inherited LTR: left = 10%(20) + 59 = 79px, right = 4px.
-    let cb_ltr = window.get_computed_style(&el_b).expect("cs").expect("decl");
-    assert_eq!(cb_ltr.get_property_value("padding-left").as_deref(), Ok("79px"));
-    assert_eq!(cb_ltr.get_property_value("padding-right").as_deref(), Ok("4px"));
-
-    // CSS-only patch (`direction:rtl;--nv-rtl:1;`) without HTML `dir` attr flips calc to RTL:
-    // left = 4px + 59px = 63px, right = 10%(20px) = 20px.
-    el_b.set_class_name("nv t-b t-rtl");
-    let cb_rtl = window.get_computed_style(&el_b).expect("cs").expect("decl");
-    assert_eq!(cb_rtl.get_property_value("padding-left").as_deref(), Ok("63px"));
-    assert_eq!(cb_rtl.get_property_value("padding-right").as_deref(), Ok("20px"));
-
-    host.remove();
-    style.remove();
 }

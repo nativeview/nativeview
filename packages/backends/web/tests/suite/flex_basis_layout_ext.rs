@@ -71,12 +71,16 @@ fn directional_padding_insets_emit_dir_calc_for_inherited_and_physical_for_expli
     use nativeview_tables::tables::Direction;
 
     assert!(
-        NV_BASE_RESET_CSS.contains("@property --nv-rtl{syntax:\"<number>\";inherits:false;initial-value:0}"),
-        "base reset must register non-inheriting --nv-rtl custom property"
+        NV_BASE_RESET_CSS.contains("@property --nv-rtl{syntax:\"<number>\";inherits:true;initial-value:0}"),
+        "base reset must register inheriting --nv-rtl custom property"
     );
     assert!(
-        NV_BASE_RESET_CSS.contains(":where(.nv:dir(rtl)){--nv-rtl:1}"),
-        "base reset must flip --nv-rtl to 1 inside :dir(rtl) subtrees"
+        NV_BASE_RESET_CSS.contains(":where(:root:dir(rtl),[dir=\"rtl\" i],[dir=\"auto\" i]:dir(rtl)){--nv-rtl:1}"),
+        "base reset must set --nv-rtl:1 on explicit RTL HTML dir boundaries"
+    );
+    assert!(
+        NV_BASE_RESET_CSS.contains(":where([dir=\"ltr\" i],[dir=\"auto\" i]:dir(ltr)){--nv-rtl:0}"),
+        "base reset must reset --nv-rtl:0 on explicit LTR HTML dir boundaries"
     );
 
     let mut store = NodeStore::new();
@@ -123,9 +127,10 @@ fn directional_padding_insets_emit_dir_calc_for_inherited_and_physical_for_expli
     assert!(css.contains("padding-left:calc(75px - 12px * var(--nv-rtl,0));"), "got: {css}");
     assert!(css.contains("padding-right:calc(4px + 12px * var(--nv-rtl,0));"), "got: {css}");
 
-    // Explicit RTL resolves directly to physical padding-left:59px;padding-right:16px;.
+    // Explicit RTL resolves directly to physical padding-left:59px;padding-right:16px; and sets --nv-rtl:1.
     css.clear();
     write_store_node_css(&store, explicit_rtl, false, &mut css);
+    assert!(css.contains("direction:rtl;--nv-rtl:1;"), "got: {css}");
     assert!(css.contains("padding-left:59px;"), "got: {css}");
     assert!(css.contains("padding-right:16px;"), "got: {css}");
 }
@@ -214,13 +219,15 @@ fn patch_decls_emit_padding_phys_and_nv_rtl_direction_overrides() {
         out
     };
 
-    // 1. Direction-only patches emit `--nv-rtl:1;` / `--nv-rtl:0;` alongside `direction:*`.
+    // 1. Direction-only patches emit `--nv-rtl:1;` / `--nv-rtl:0;` / `--nv-rtl:inherit;` alongside `direction:*`.
     let rtl_dir = render_patch(RowPatch::new().set(Layout::DIRECTION, Direction::Rtl));
     assert_eq!(rtl_dir, "direction:rtl;--nv-rtl:1;");
     let ltr_dir = render_patch(RowPatch::new().set(Layout::DIRECTION, Direction::Ltr));
     assert_eq!(ltr_dir, "direction:ltr;--nv-rtl:0;");
+    let inh_dir = render_patch(RowPatch::new().set(Layout::DIRECTION, Direction::Inherit));
+    assert_eq!(inh_dir, "direction:inherit;--nv-rtl:inherit;");
 
-    // 2. Logical padding + padding_phys_left in a conditional patch (inherited direction).
+    // 2. Standalone patch with logical padding + padding_phys_left emits composed --nv-* vars + calc().
     let mut logical_patch = RowPatch::new();
     logical_patch
         .set(Layout::PADDING_LEFT, Length::points(16.0))
@@ -228,16 +235,11 @@ fn patch_decls_emit_padding_phys_and_nv_rtl_direction_overrides() {
         .set(Layout::PADDING_INLINE_LOGICAL, true)
         .set(Layout::PADDING_PHYS_LEFT, 59.0);
     let logical_css = render_patch(&logical_patch);
-    assert!(
-        logical_css.contains("padding-left:calc(75px - 12px * var(--nv-rtl,0));"),
-        "got: {logical_css}"
-    );
-    assert!(
-        logical_css.contains("padding-right:calc(4px + 12px * var(--nv-rtl,0));"),
-        "got: {logical_css}"
-    );
+    assert!(logical_css.contains("--nv-pl:16px;--nv-pr:4px;--nv-pil:1;--nv-pxl:59px;"), "got: {logical_css}");
+    assert!(logical_css.contains("padding-left:calc("), "got: {logical_css}");
+    assert!(logical_css.contains("padding-right:calc("), "got: {logical_css}");
 
-    // 3. Explicit RTL direction + logical padding + padding_phys_left resolves physically & emits `--nv-rtl:1;`.
+    // 3. Explicit RTL direction + logical padding + padding_phys_left emits vars + direction:rtl;--nv-rtl:1;.
     let mut rtl_logical = RowPatch::new();
     rtl_logical
         .set(Layout::DIRECTION, Direction::Rtl)
@@ -246,20 +248,214 @@ fn patch_decls_emit_padding_phys_and_nv_rtl_direction_overrides() {
         .set(Layout::PADDING_INLINE_LOGICAL, true)
         .set(Layout::PADDING_PHYS_LEFT, 59.0);
     let rtl_logical_css = render_patch(&rtl_logical);
-    assert!(rtl_logical_css.contains("padding-left:59px;"), "got: {rtl_logical_css}");
-    assert!(rtl_logical_css.contains("padding-right:16px;"), "got: {rtl_logical_css}");
+    assert!(rtl_logical_css.contains("--nv-pl:16px;--nv-pr:0px;--nv-pil:1;--nv-pxl:59px;"), "got: {rtl_logical_css}");
     assert!(rtl_logical_css.contains("direction:rtl;--nv-rtl:1;"), "got: {rtl_logical_css}");
 
-    // 4. Physical percent + padding_phys_left in a patch preserves `calc(10% + 59px)`.
+    // 4. Physical percent + padding_phys_left in a patch preserves 10% + 59px without dropping base vars.
     let mut pct_patch = RowPatch::new();
     pct_patch
         .set(Layout::PADDING_LEFT, Length::percent(10.0))
         .set(Layout::PADDING_PHYS_LEFT, 59.0);
     let pct_css = render_patch(&pct_patch);
-    assert_eq!(pct_css, "padding-left:calc(10% + 59px);");
+    assert!(pct_css.contains("--nv-pl:10%;--nv-pxl:59px;"), "got: {pct_css}");
+    assert!(pct_css.contains("padding-left:calc("), "got: {pct_css}");
+    assert!(!pct_css.contains("padding-right:"), "unrelated side must not be touched: {pct_css}");
 
-    // 5. Clearing padding_phys_left to 0 emits explicit `padding-left:0;` so overrides take effect.
+    // 5. Clearing padding_phys_left to 0 only sets `--nv-pxl:0px;` and never clobbers `--nv-pl` with `padding-left:0;`.
     let mut clear_patch = RowPatch::new();
     clear_patch.set(Layout::PADDING_PHYS_LEFT, 0.0);
-    assert_eq!(render_patch(&clear_patch), "padding-left:0;");
+    let clear_css = render_patch(&clear_patch);
+    assert!(clear_css.contains("--nv-pxl:0px;"), "got: {clear_css}");
+    assert!(!clear_css.contains("--nv-pl:"), "must preserve base --nv-pl: {clear_css}");
+    assert!(!clear_css.contains("padding-left:0;"), "must never wipe base padding-left: {clear_css}");
+}
+
+#[test]
+fn directional_padding_sub_millipixel_and_negative_non_point_lengths_emit_valid_css() {
+    use nativeview_backend_web::css::layout_ext::write_directional_padding_css;
+    use nativeview_tables::tables::Direction;
+
+    // Sub-millipixel inset (0.0004) + percent must snap inset to 0 instead of `calc(10% + 0)`.
+    let mut css = String::new();
+    write_directional_padding_css(
+        Direction::Inherit,
+        false,
+        Length::percent(10.0),
+        Length::points(0.0),
+        0.0004,
+        0.0,
+        &mut css,
+    );
+    assert_eq!(css, "padding-left:10%;");
+    assert!(!css.contains("calc("), "got: {css}");
+
+    // Sub-millipixel logical delta (10.0 vs 10.0004) must fold to `10px` instead of `calc(10px + 0 * ...)`.
+    css.clear();
+    write_directional_padding_css(
+        Direction::Inherit,
+        true,
+        Length::points(10.0),
+        Length::points(10.0004),
+        0.0,
+        0.0,
+        &mut css,
+    );
+    assert_eq!(css, "padding-left:10px;padding-right:10px;");
+
+    // Sub-millipixel start (0.0004) + percent end in Inherit logical mode must not emit `0 * (1 - ...)`.
+    css.clear();
+    write_directional_padding_css(
+        Direction::Inherit,
+        true,
+        Length::points(0.0004),
+        Length::percent(10.0),
+        59.0,
+        0.0,
+        &mut css,
+    );
+    assert_eq!(
+        css,
+        "padding-left:calc(10% * var(--nv-rtl,0) + 59px);padding-right:calc(10% * (1 - var(--nv-rtl,0)));"
+    );
+
+    // Sub-millipixel start (0.0004) + 10px end must emit `calc(10px * var(--nv-rtl,0))` (never `calc(0 + ...)`).
+    css.clear();
+    write_directional_padding_css(
+        Direction::Inherit,
+        true,
+        Length::points(0.0004),
+        Length::points(10.0),
+        0.0,
+        0.0,
+        &mut css,
+    );
+    assert_eq!(
+        css,
+        "padding-left:calc(10px * var(--nv-rtl,0));padding-right:calc(10px - 10px * var(--nv-rtl,0));"
+    );
+
+    // Negative non-point Length::percent(-10.0) + 59.0 safe-area inset must clamp negative padding to 0.
+    css.clear();
+    write_directional_padding_css(
+        Direction::Inherit,
+        false,
+        Length::percent(-10.0),
+        Length::cqi(-5.0),
+        59.0,
+        12.0,
+        &mut css,
+    );
+    assert_eq!(css, "padding-left:59px;padding-right:12px;");
+
+    // Negative percent in logical Inherit mode must fold to 0, leaving only positive side + inset.
+    css.clear();
+    write_directional_padding_css(
+        Direction::Inherit,
+        true,
+        Length::percent(-10.0),
+        Length::points(8.0),
+        59.0,
+        0.0,
+        &mut css,
+    );
+    assert_eq!(
+        css,
+        "padding-left:calc(59px + 8px * var(--nv-rtl,0));padding-right:calc(8px - 8px * var(--nv-rtl,0));"
+    );
+}
+
+#[test]
+fn stylesheet_composed_hpad_preserves_base_and_patches_while_keeping_simple_nodes_lean() {
+    use nativeview_store::RowPatch;
+    use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+    use nativeview_tables::media::{MediaQuery, ResponsiveRule};
+    use nativeview_tables::tables::{Interaction, Responsive, ResponsiveRules, StateRules};
+
+    let mut web = web();
+    let mut store = NodeStore::new();
+    commit(&mut web, &mut store, |tx| {
+        // Simple node: physical padding + hover padding override (no phys inset, no logical).
+        let simple = node(tx, 2);
+        tx.edit::<Layout>(simple).padding_left(Length::points(12.0));
+        let mut hover_pad = RowPatch::new();
+        hover_pad.set(Layout::PADDING_LEFT, Length::points(20.0));
+        tx.edit::<Interaction>(simple).state_rules(Some(&StateRules::new(vec![
+            StateStyleRule::new(InteractionState::HOVER, hover_pad),
+        ])));
+
+        // Case (a): base logical padding + @media patch setting PADDING_PHYS_LEFT only.
+        let case_a = node(tx, 3);
+        tx.edit::<Layout>(case_a)
+            .padding_left(Length::points(16.0))
+            .padding_right(Length::points(4.0))
+            .padding_inline_logical(true);
+        let mut patch_a = RowPatch::new();
+        patch_a.set(Layout::PADDING_PHYS_LEFT, 59.0);
+        tx.edit::<Responsive>(case_a).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule::new(
+            MediaQuery::min_width(600),
+            patch_a,
+        )])));
+
+        // Case (b): base padding + base padding_phys_left + @media clearing PADDING_PHYS_LEFT = 0.0.
+        let case_b = node(tx, 4);
+        tx.edit::<Layout>(case_b)
+            .padding_left(Length::points(16.0))
+            .padding_phys_left(59.0);
+        let mut patch_b = RowPatch::new();
+        patch_b.set(Layout::PADDING_PHYS_LEFT, 0.0);
+        tx.edit::<Responsive>(case_b).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule::new(
+            MediaQuery::min_width(600),
+            patch_b,
+        )])));
+
+        // Case (c): base padding + base padding_phys_left + @media overriding PADDING_LEFT only.
+        let case_c = node(tx, 5);
+        tx.edit::<Layout>(case_c)
+            .padding_left(Length::points(16.0))
+            .padding_phys_left(59.0);
+        let mut patch_c = RowPatch::new();
+        patch_c.set(Layout::PADDING_LEFT, Length::points(24.0));
+        tx.edit::<Responsive>(case_c).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule::new(
+            MediaQuery::min_width(600),
+            patch_c,
+        )])));
+
+        // Case (d): base physical padding + @media toggling PADDING_INLINE_LOGICAL + PADDING_LEFT.
+        let case_d = node(tx, 6);
+        tx.edit::<Layout>(case_d)
+            .padding_left(Length::points(16.0))
+            .padding_right(Length::points(4.0));
+        let mut patch_d = RowPatch::new();
+        patch_d
+            .set(Layout::PADDING_INLINE_LOGICAL, true)
+            .set(Layout::PADDING_LEFT, Length::points(20.0));
+        tx.edit::<Responsive>(case_d).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule::new(
+            MediaQuery::min_width(600),
+            patch_d,
+        )])));
+
+        tx.set_children(NodeId::ROOT, &[simple, case_a, case_b, case_c, case_d]);
+    });
+
+    let ssr = web.render_ssr(&store);
+    let css = &ssr.style_css;
+
+    // Simple node stays lean: direct `padding:0 0 0 12px;` + `:hover{padding-left:20px;}` (no --nv-pl).
+    assert!(css.contains("padding:0 0 0 12px;"), "simple base must stay lean: {css}");
+    assert!(css.contains("{padding-left:20px;}"), "simple hover must stay lean: {css}");
+
+    // Case (a): base emits --nv-pl:16px;--nv-pr:4px;--nv-pil:1;, patch emits ONLY --nv-pxl:59px;.
+    assert!(css.contains("--nv-pl:16px;--nv-pr:4px;--nv-pil:1;padding-left:calc("), "{css}");
+    assert!(css.contains("{--nv-pxl:59px;}"), "{css}");
+
+    // Case (b): base emits --nv-pl:16px;--nv-pxl:59px;, patch emits ONLY --nv-pxl:0px;.
+    assert!(css.contains("--nv-pl:16px;--nv-pxl:59px;padding-left:calc("), "{css}");
+    assert!(css.contains("{--nv-pxl:0px;}"), "{css}");
+
+    // Case (c): patch emits ONLY --nv-pl:24px; (preserves base --nv-pxl:59px;).
+    assert!(css.contains("{--nv-pl:24px;}"), "{css}");
+
+    // Case (d): base emits --nv-pl:16px;--nv-pr:4px;, patch emits --nv-pl:20px;--nv-pil:1;.
+    assert!(css.contains("--nv-pl:16px;--nv-pr:4px;padding-left:calc("), "{css}");
+    assert!(css.contains("{--nv-pl:20px;--nv-pil:1;}"), "{css}");
 }

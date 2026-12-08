@@ -196,9 +196,11 @@ fn spans_backdrop_mirrors_padding_phys_with_rtl_and_percent_lengths() {
     use nativeview_tables::tables::Direction;
     use nativeview_text_input_web::SPANS_STYLESHEET_RULES;
 
+    // `--nv-rtl` now inherits (`inherits:true`) from HTML `dir` boundaries and CSS-only `direction`
+    // ancestors; the backdrop must NOT override inherited `--nv-rtl` with `:dir(rtl)`.
     assert!(
-        SPANS_STYLESHEET_RULES.contains(":where([data-nv-spans-backdrop=\"1\"]:dir(rtl)){--nv-rtl:1}"),
-        "backdrop stylesheet must flip --nv-rtl inside :dir(rtl) subtrees"
+        !SPANS_STYLESHEET_RULES.contains(":dir(rtl)"),
+        "backdrop stylesheet must inherit --nv-rtl instead of overriding with :dir(rtl)"
     );
 
     let mut store = NodeStore::new();
@@ -258,7 +260,7 @@ fn spans_backdrop_mirrors_padding_phys_with_rtl_and_percent_lengths() {
 
     css.clear();
     write_backdrop_node_css(&store, exp_rtl, view, &mut css);
-    assert!(css.contains("direction:rtl;"), "{css}");
+    assert!(css.contains("direction:rtl;--nv-rtl:1;"), "{css}");
     assert!(css.contains("padding-left:59px;"), "{css}");
     assert!(css.contains("padding-right:16px;"), "{css}");
 
