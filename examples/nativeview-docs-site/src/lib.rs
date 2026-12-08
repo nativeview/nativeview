@@ -33,11 +33,21 @@ pub fn register_web_systems_with_island(
     nativeview_web_html_web::register_web_html_systems(registry);
     nativeview_accessibility_web::register_accessibility_web_tables(registry);
     nativeview_linking_web::register_linking_web_tables(registry);
+    nativeview_button_web::register(registry);
+    nativeview_toggle_web::register(registry);
+    nativeview_checkbox_web::register(registry);
+    nativeview_slider_web::register(registry);
+    nativeview_progress_web::register(registry);
+    nativeview_select_web::register(registry);
+    nativeview_date_picker_web::register(registry);
+    nativeview_time_picker_web::register(registry);
+    nativeview_stepper_web::register(registry);
+    nativeview_segmented_control_web::register(registry);
+    nativeview_color_picker_web::register(registry);
     registry
         .register(nativeview_image_web::ImageWebSystem)
         .register(nativeview_canvas_web::CanvasWebSystem::new())
         .register(nativeview_charts_web::ChartWebSystem)
-        .register(nativeview_progress_web::ProgressWebSystem::new())
         .register(nativeview_gauge_web::GaugeWebSystem)
         .register(nativeview_svg_web::SvgWebSystem)
         .register(nativeview_text_input_web::TextInputWebSystem::new());

@@ -1,7 +1,8 @@
-//! Registry of all 5 interactive `nativeview-view` playgrounds embedded in `docs/content/`.
+//! Registry of all 6 interactive `nativeview-view` playgrounds embedded in `docs/content/`.
 
 pub mod canvas_draw1;
 pub mod crdt_simulator;
+pub mod native_controls;
 pub mod router_sandbox;
 pub mod ui;
 pub mod virtual_list;
@@ -12,11 +13,12 @@ use nativeview_docs::{PlaygroundMeta, PlaygroundRegistry};
 
 use canvas_draw1::{CANVAS_DRAW1_SOURCE, CanvasDraw1Demo};
 use crdt_simulator::{CRDT_SIMULATOR_SOURCE, CrdtSimulatorDemo};
+use native_controls::{NATIVE_CONTROLS_SOURCE, NativeControlsDemo};
 use router_sandbox::{ROUTER_SANDBOX_SOURCE, RouterSandboxDemo};
 use ui::{UI_PLAYGROUND_SOURCE, UiPlaygroundDemo};
 use virtual_list::{VIRTUAL_LIST_SOURCE, VirtualList100kDemo};
 
-/// Build a fresh [`PlaygroundRegistry`] containing all 5 interactive docs demos.
+/// Build a fresh [`PlaygroundRegistry`] containing all 6 interactive docs demos.
 pub fn build_playground_registry() -> PlaygroundRegistry {
     let mut reg = PlaygroundRegistry::new();
 
@@ -31,6 +33,19 @@ pub fn build_playground_registry() -> PlaygroundRegistry {
         )
         .with_default_height(280),
         UiPlaygroundDemo::new,
+    );
+
+    reg.register(
+        PlaygroundMeta::new(
+            "native-controls",
+            "Native OS Controls (All 11 Primitives)",
+            NATIVE_CONTROLS_SOURCE,
+        )
+        .with_description(
+            "Live NativeButton, NativeSwitch, NativeCheckbox, NativeSlider, NativeProgress, NativeStepper, NativeSelect, NativeSegmentedControl, NativeDatePicker, NativeTimePicker, and NativeColorPicker.",
+        )
+        .with_default_height(560),
+        NativeControlsDemo::new,
     );
 
     reg.register(
@@ -88,7 +103,7 @@ pub fn build_playground_registry() -> PlaygroundRegistry {
     reg
 }
 
-/// Returns the shared cached `Arc<PlaygroundRegistry>` for all 5 official playgrounds.
+/// Returns the shared cached `Arc<PlaygroundRegistry>` for all 6 official playgrounds.
 pub fn nv_docs_playground_registry() -> Arc<PlaygroundRegistry> {
     static REGISTRY: OnceLock<Arc<PlaygroundRegistry>> = OnceLock::new();
     Arc::clone(REGISTRY.get_or_init(|| Arc::new(build_playground_registry())))

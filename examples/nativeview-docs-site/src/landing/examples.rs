@@ -1,5 +1,5 @@
 //! Examples Gallery Page (`/examples/`) showcasing standalone lazy-loaded WASM apps
-//! (`/examples/studio/`, `/examples/kitchen-sink/`) and all 5 live interactive docs playgrounds.
+//! (`/examples/studio/`, `/examples/kitchen-sink/`) and all 6 live interactive docs playgrounds.
 
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_docs::{DocsRoute, navigate_to, use_docs_state};
@@ -24,7 +24,7 @@ struct PlaygroundCardSpec {
     badges: &'static [&'static str],
 }
 
-const PLAYGROUND_SPECS: [PlaygroundCardSpec; 5] = [
+const PLAYGROUND_SPECS: [PlaygroundCardSpec; 6] = [
     PlaygroundCardSpec {
         id: "ui-playground",
         tab_label: "UI Kitchen Sink",
@@ -32,6 +32,14 @@ const PLAYGROUND_SPECS: [PlaygroundCardSpec; 5] = [
         guide_route: "/docs/guides/ui-components",
         summary: "Interactive Button variants, Switch, Checkbox, Input, Tabs, Badge, and Toast notifications driven by nativeview_ui::Theme tokens.",
         badges: &["nativeview-ui", "WAI-ARIA", "Zero CSS"],
+    },
+    PlaygroundCardSpec {
+        id: "native-controls",
+        tab_label: "Native Controls",
+        title: "All 11 Native OS Controls",
+        guide_route: "/docs/guides/native-controls",
+        summary: "Live NativeButton, NativeSwitch, NativeCheckbox, NativeSlider, NativeProgress, NativeStepper, NativeSelect, NativeSegmentedControl, NativeDatePicker, NativeTimePicker, and NativeColorPicker.",
+        badges: &["11 Controls", "Semantic HTML", "Controlled"],
     },
     PlaygroundCardSpec {
         id: "virtual-list-100k",

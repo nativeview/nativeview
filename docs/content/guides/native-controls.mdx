@@ -1,0 +1,317 @@
+---
+title: "Native OS Controls"
+description: "Use all 11 platform-native OS controls in view! — buttons, switches, checkboxes, sliders, progress bars, steppers, selects, segmented controls, and date, time, and color pickers."
+badge: "11"
+order: 3
+---
+
+# Native OS Controls
+
+`nativeview-ui` ships 11 `Native*` leaf controls that mount each platform's real OS or browser widget rather than drawing custom chrome. You author them in `view!` with the same reactive `LocalSignal` props and callbacks as the rest of your app, and each host renders the control using its native toolkit.
+
+## Choosing Between `nativeview-ui` and `Native*` Controls
+
+Both families bind to the same reactive signals and can be mixed freely inside the same screen:
+
+- **Use styled `nativeview-ui` components** (`Button`, `Switch`, `Checkbox`, `Slider`, `Select`, `DatePicker`) when you need identical custom visual styling across every platform, design-system tokens on every state layer, or arbitrary child trees inside a button or option.
+- **Use `Native*` controls** (`NativeButton`, `NativeSwitch`, `NativeCheckbox`, `NativeProgress`, `NativeSlider`, `NativeStepper`, `NativeSelect`, `NativeSegmentedControl`, `NativeDatePicker`, `NativeTimePicker`, `NativeColorPicker`) when you want OS-native appearance, platform popovers and dialogs (system select menus, date and time pickers, color wells), and built-in platform accessibility and input behavior.
+
+All 11 `Native*` components are leaf views: they accept props and callbacks directly and take no child elements. Every type shown below is re-exported from `nativeview_ui::prelude::*` (with `CalendarDate` and `CalendarTime` from `nativeview_i18n`, and `ColorRgba` from `nativeview_abi`).
+
+## Interactive 11-Control Playground
+
+Try all 11 native controls live in your browser below. Each control renders its real semantic HTML element and updates shared reactive state readouts immediately:
+
+<LiveDemo id="native-controls" hydrate="load" height={560} />
+
+## Actions & Booleans
+
+Use native buttons, switches, and tri-state checkboxes (`NativeButton`, `NativeSwitch`, and `NativeCheckbox`) for primary actions, binary on/off toggles, and mixed-state selections (`CheckboxState::Unchecked`, `CheckboxState::Checked`, and `CheckboxState::Indeterminate`).
+
+```rust title="NativeButton, NativeSwitch, and NativeCheckbox"
+use nativeview_reactive::LocalSignal;
+use nativeview_style::TypedStyle;
+use nativeview_ui::prelude::*;
+use nativeview_view::{component, view, Text, View};
+
+#[component]
+pub fn ActionsAndBooleans() -> impl View {
+    let presses = LocalSignal::new(0u32);
+    let auto_sync = LocalSignal::new(true);
+    let selection = LocalSignal::new(CheckboxState::Indeterminate);
+
+    view! {
+        Col(gap: 12.0) {
+            NativeButton(
+                label: move || format!("Save ({})", presses.get()),
+                variant: ButtonVariant::Primary,
+                size: ButtonSize::Md,
+                on_press: move |()| presses.set(presses.peek().saturating_add(1)),
+            )
+            Row(gap: 10.0) {
+                NativeSwitch(
+                    checked: auto_sync,
+                    label: "Auto-sync workspace",
+                    on_change: move |next: bool| auto_sync.set(next),
+                    nv_style: TypedStyle::new().flex_shrink(0.0),
+                )
+                Text("Auto-sync workspace")
+            }
+            Row(gap: 10.0) {
+                NativeCheckbox(
+                    checked: selection,
+                    label: "Select all items",
+                    on_change: move |_: bool| {
+                        let next = match selection.peek() {
+                            CheckboxState::Indeterminate => CheckboxState::Checked,
+                            CheckboxState::Checked => CheckboxState::Unchecked,
+                            CheckboxState::Unchecked => CheckboxState::Indeterminate,
+                        };
+                        selection.set(next);
+                    },
+                    nv_style: TypedStyle::new().flex_shrink(0.0),
+                )
+                Text("Select all items")
+            }
+        }
+    }
+}
+```
+
+- `NativeButton` supports `variant` (`ButtonVariant::Primary`, `Secondary`, `Outline`, `Ghost`, `Destructive`), `size` (`ButtonSize::Sm`, `Md`, `Lg`), `role` (`ButtonRole`), `disabled`, `loading`, `tint`, and optional `haptic` (`PressHaptic`).
+- `NativeCheckbox` emits the toggled boolean in `on_change: Callback<bool>`. For standard two-state checkboxes, map `true` / `false` to `CheckboxState::Checked` / `CheckboxState::Unchecked`; for tri-state checkboxes, compute the next `CheckboxState` from your signal as shown above.
+
+## Numeric & Progress
+
+Use native sliders, progress bars, and steppers (`NativeSlider`, `NativeProgress` / `Progress`, and `NativeStepper`) for continuous or stepped ranges, determinate or indeterminate progress, and discrete increment/decrement controls.
+
+```rust title="NativeSlider, NativeProgress, and NativeStepper"
+use nativeview_reactive::LocalSignal;
+use nativeview_style::TypedStyle;
+use nativeview_ui::prelude::*;
+use nativeview_view::{component, view, View};
+
+#[component]
+pub fn NumericAndProgress() -> impl View {
+    let level = LocalSignal::new(60.0_f64);
+    let commits = LocalSignal::new(0u32);
+    let retries = LocalSignal::new(3.0_f64);
+    let wraps = LocalSignal::new(false);
+
+    view! {
+        Col(gap: 12.0) {
+            NativeSlider(
+                value: level,
+                min: 0.0,
+                max: 100.0,
+                step: 5.0,
+                orientation: Orientation::Horizontal,
+                label: "Output level",
+                on_change: move |v: f64| level.set(v),
+                on_commit: move |v: f64| {
+                    level.set(v);
+                    commits.set(commits.peek().saturating_add(1));
+                },
+                nv_style: TypedStyle::new().width_pct(100.0),
+            )
+            NativeProgress(
+                value: move || level.get() as f32,
+                total: 100.0,
+                accessibility_label: "Upload progress",
+            )
+            NativeProgress(
+                indeterminate: true,
+                accessibility_label: "Syncing in background",
+            )
+            NativeStepper(
+                value: retries,
+                min: 0.0,
+                max: 10.0,
+                step: 1.0,
+                wraps: wraps,
+                label: "Retry limit",
+                on_change: move |v: f64| retries.set(v),
+                on_commit: move |v: f64| retries.set(v),
+                nv_style: TypedStyle::new().flex_shrink(0.0),
+            )
+        }
+    }
+}
+```
+
+- `NativeProgress` defaults `total` to `1.0` and also supports timer intervals via `counts_down`, `timer_start_s`, and `timer_end_s`.
+- `NativeStepper` clamps values to `min..=max` when `wraps` is `false` and wraps around at boundaries when `wraps` is `true`.
+
+## Selection & Pickers
+
+Use native select menus and segmented controls (`NativeSelect` and `NativeSegmentedControl`) with `Vec<ListOption>` (`ListOption::new(value, label)`, with optional `.disabled(true)`), and native date, time, and color pickers (`NativeDatePicker`, `NativeTimePicker`, and `NativeColorPicker`) with typed `CalendarDate`, `CalendarTime`, and `ColorRgba` values.
+
+```rust title="NativeSelect and NativeSegmentedControl"
+use nativeview_reactive::LocalSignal;
+use nativeview_style::TypedStyle;
+use nativeview_ui::prelude::*;
+use nativeview_view::{component, view, View};
+
+#[component]
+pub fn SelectionControls() -> impl View {
+    let target = LocalSignal::new(Some("web".to_owned()));
+    let range = LocalSignal::new("week".to_owned());
+
+    let targets = vec![
+        ListOption::new("macos", "macOS"),
+        ListOption::new("linux", "Linux"),
+        ListOption::new("legacy", "Legacy X11 (disabled)").disabled(true),
+        ListOption::new("windows", "Windows"),
+        ListOption::new("web", "Web"),
+    ];
+    let ranges = vec![
+        ListOption::new("day", "Day"),
+        ListOption::new("week", "Week"),
+        ListOption::new("month", "Month"),
+        ListOption::new("year", "Year").disabled(true),
+    ];
+
+    view! {
+        Col(gap: 12.0) {
+            NativeSelect(
+                options: targets,
+                value: move || target.get(),
+                placeholder: "Choose target platform",
+                accessibility_label: "Target platform",
+                on_change: move |v: String| target.set(Some(v)),
+                nv_style: TypedStyle::new().width_pct(100.0),
+            )
+            NativeSegmentedControl(
+                options: ranges,
+                value: move || Some(range.get()),
+                accessibility_label: "Reporting window",
+                on_change: move |v: String| range.set(v),
+                nv_style: TypedStyle::new().width_pct(100.0),
+            )
+        }
+    }
+}
+```
+
+```rust title="NativeDatePicker, NativeTimePicker, and NativeColorPicker"
+use nativeview_abi::ColorRgba;
+use nativeview_i18n::{CalendarDate, CalendarTime};
+use nativeview_reactive::LocalSignal;
+use nativeview_style::TypedStyle;
+use nativeview_ui::prelude::*;
+use nativeview_view::{component, view, View};
+
+#[component]
+pub fn NativePickers() -> impl View {
+    let release_date = LocalSignal::new(Some(CalendarDate { year: 2026, month: 6, day: 15 }));
+    let standup_time = LocalSignal::new(Some(CalendarTime { hour: 9, minute: 30, second: 0 }));
+    let use_24h = LocalSignal::new(false);
+    let accent = LocalSignal::new(ColorRgba::rgb(0x25, 0x63, 0xEB));
+
+    view! {
+        Col(gap: 12.0) {
+            NativeDatePicker(
+                value: move || release_date.get(),
+                min_date: CalendarDate { year: 2026, month: 1, day: 1 },
+                max_date: CalendarDate { year: 2026, month: 12, day: 31 },
+                placeholder: "YYYY-MM-DD",
+                accessibility_label: "Release date",
+                on_change: move |next: Option<CalendarDate>| release_date.set(next),
+                nv_style: TypedStyle::new().width_pct(100.0),
+            )
+            NativeTimePicker(
+                value: move || standup_time.get(),
+                min_time: CalendarTime { hour: 8, minute: 0, second: 0 },
+                max_time: CalendarTime { hour: 18, minute: 0, second: 0 },
+                step_seconds: 60,
+                use_24h: use_24h,
+                placeholder: "HH:MM",
+                accessibility_label: "Daily standup time",
+                on_change: move |next: Option<CalendarTime>| standup_time.set(next),
+                nv_style: TypedStyle::new().flex_shrink(0.0),
+            )
+            NativeColorPicker(
+                value: accent,
+                supports_alpha: false,
+                accessibility_label: "Accent color",
+                on_change: move |c: ColorRgba| accent.set(c),
+                on_commit: move |c: ColorRgba| accent.set(c),
+                nv_style: TypedStyle::new().flex_shrink(0.0),
+            )
+        }
+    }
+}
+```
+
+## Platform Widget Mapping
+
+Each `Native*` control lowers directly to the target host's native widget implementation.
+
+### Web, Apple & Android
+
+| Control | Web | Apple (macOS / iOS) | Android |
+| :--- | :--- | :--- | :--- |
+| `NativeButton` | `<button>` | `NSButton` / `UIButton` | `Button` |
+| `NativeSwitch` | `<input type="checkbox" role="switch">` | `NSSwitch` / `UISwitch` | `Switch` |
+| `NativeCheckbox` | `<input type="checkbox">` | `NSButton` / `UIButton` | `CheckBox` |
+| `NativeProgress` | `<progress>` | `NSProgressIndicator` / `UIProgressView` | `ProgressBar` |
+| `NativeSlider` | `<input type="range">` | `NSSlider` / `UISlider` | `SeekBar` |
+| `NativeStepper` | `<div role="group">` (`−` / `+`) | `NSStepper` / `UIStepper` | Stepper `LinearLayout` |
+| `NativeSelect` | `<select>` + `<option>` | `NSPopUpButton` / `UIButton` | `Spinner` |
+| `NativeSegmentedControl` | `<div role="radiogroup">` | `NSSegmentedControl` / `UISegmentedControl` | Segmented `LinearLayout` |
+| `NativeDatePicker` | `<input type="date">` | `NSDatePicker` / `UIDatePicker` | `Button` + `DatePickerDialog` |
+| `NativeTimePicker` | `<input type="time">` | `NSDatePicker` / `UIDatePicker` | `Button` + `TimePickerDialog` |
+| `NativeColorPicker` | `<input type="color">` | `NSColorWell` / `UIColorWell` | `Button` + `AlertDialog` |
+
+### GTK4, Qt 6 & Windows (Win32)
+
+| Control | GTK4 | Qt 6 | Windows (Win32) |
+| :--- | :--- | :--- | :--- |
+| `NativeButton` | `GtkButton` | `QPushButton` | `BUTTON` (`BS_PUSHBUTTON`) |
+| `NativeSwitch` | `GtkSwitch` | `QCheckBox` | `BUTTON` (`BS_CHECKBOX`) |
+| `NativeCheckbox` | `GtkCheckButton` | `QCheckBox` | `BUTTON` (`BS_3STATE`) |
+| `NativeProgress` | `GtkProgressBar` | `QProgressBar` | `PROGRESS_CLASS` |
+| `NativeSlider` | `GtkScale` | `QSlider` | `TRACKBAR_CLASS` |
+| `NativeStepper` | `GtkBox` (`GtkButton` pair) | `QToolButton` pair | `NvStepperWin32` |
+| `NativeSelect` | `GtkDropDown` | `QComboBox` | `WC_COMBOBOX` |
+| `NativeSegmentedControl` | `GtkBox` (`GtkToggleButton`s) | `QButtonGroup` | `NvSegmentedControlWin32` |
+| `NativeDatePicker` | `GtkMenuButton` + `GtkCalendar` | `QDateEdit` | `DATETIMEPICK_CLASS` |
+| `NativeTimePicker` | `GtkBox` (`GtkSpinButton`s) | `QTimeEdit` | `DATETIMEPICK_CLASS` (`DTS_TIMEFORMAT`) |
+| `NativeColorPicker` | `GtkColorDialogButton` | `QPushButton` + `QColorDialog` | `BUTTON` + `ChooseColor` |
+
+### Flutter & Skia
+
+| Control | Flutter | Skia |
+| :--- | :--- | :--- |
+| `NativeButton` | `FilledButton` / `OutlinedButton` / `TextButton` | `ButtonSkiaSystem` |
+| `NativeSwitch` | `Switch` | `ToggleSkiaSystem` |
+| `NativeCheckbox` | `Checkbox` | `CheckboxSkiaSystem` |
+| `NativeProgress` | `LinearProgressIndicator` | `ProgressSkiaSystem` |
+| `NativeSlider` | `Slider` | `SliderSkiaSystem` |
+| `NativeStepper` | Custom `InkWell` pair | `StepperSkiaSystem` |
+| `NativeSelect` | `DropdownButton` | `SelectSkiaSystem` |
+| `NativeSegmentedControl` | `SegmentedButton` | `SegmentedControlSkiaSystem` |
+| `NativeDatePicker` | `InkWell` + `showDatePicker` | `DatePickerSkiaSystem` |
+| `NativeTimePicker` | `InkWell` + `showTimePicker` | `TimePickerSkiaSystem` |
+| `NativeColorPicker` | `InkWell` + color dialog | `ColorPickerSkiaSystem` |
+
+## Controlled State: `on_change` vs. `on_commit`
+
+Every `Native*` control is controlled by the value you pass in. If you omit `on_change` or reject an update, the host snaps the widget back to your controlled value.
+
+- **`on_change`** fires on every live edit (for example, continuously while dragging a `NativeSlider`, scrubbing a `NativeColorPicker`, or picking a value in `NativeSelect`, `NativeDatePicker`, or `NativeTimePicker`). Update your reactive `Signal` here so the UI stays responsive.
+- **`on_commit`** is available on `NativeSlider`, `NativeColorPicker`, and `NativeStepper`. It fires when an interaction finishes (releasing a drag thumb, confirming a color dialog, or completing a step or keyboard adjustment). Use `on_commit` for persistence, undo history snapshots, or network writes so you do not run side effects on every drag frame.
+
+## Intrinsic Sizing, `nv_style`, and `tint`
+
+Each native control measures itself using its host platform's intrinsic metrics, so you do not need to hardcode `min_width_px` or `min_height_px` floors around controls.
+
+- Pass `nv_style: TypedStyle::new().width_pct(100.0)` when a control should fill its container width (common for `NativeSlider`, `NativeProgress`, `NativeSelect`, `NativeSegmentedControl`, and `NativeDatePicker`).
+- Pass `nv_style: TypedStyle::new().flex_shrink(0.0)` when placing compact controls (`NativeSwitch`, `NativeCheckbox`, `NativeColorPicker`, `NativeTimePicker`, `NativeStepper`) inside a horizontal `Row` next to wrapping text.
+- Pass `tint: ColorRgba` to apply a custom accent color while preserving native widget geometry and interaction feedback.
+
+## Theme Inheritance, Forms, and Accessibility
+
+- **Light and dark `color_scheme`**: Native controls inherit the active light or dark appearance from `ThemeProvider` and the OS environment automatically, including browser `color-scheme` styling on Web and system palettes on desktop and mobile hosts.
+- **Form participation**: `NativeSwitch`, `NativeCheckbox`, `NativeSlider`, `NativeStepper`, `NativeSelect`, `NativeSegmentedControl`, `NativeDatePicker`, `NativeTimePicker`, and `NativeColorPicker` accept an optional `name` prop so they integrate with `Form` submission and draft restoration.
+- **Keyboard and screen-reader support**: Every control supports `focusable`, `tab_index`, `disabled`, `accessibility_label` (falling back to `label` where provided), and `aria_describedby`. Keyboard interactions follow platform and WAI-ARIA conventions (`Space`/`Enter` for buttons, switches, and checkboxes; arrow keys, `Home`, `End`, and `PageUp`/`PageDown` for sliders, steppers, selects, segmented controls, and date/time pickers), and horizontal controls respect explicit `direction: LayoutDirection` or ambient RTL locale settings.

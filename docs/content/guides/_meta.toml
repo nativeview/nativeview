@@ -1,5 +1,6 @@
 view-signals = "view! & Signals"
 ui-components = { title = "UI Components (nativeview-ui)", badge = "15" }
+native-controls = { title = "Native OS Controls", badge = "11" }
 routing = "Routing (nativeview-router)"
 native-sdk = "Host Capabilities (packages/modules)"
 multi-window = "Multi-Window Lifecycle"

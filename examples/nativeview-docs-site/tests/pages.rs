@@ -1,6 +1,6 @@
 //! Integration tests for `examples/nativeview-docs-site`:
-//! - Verifies all 30 embedded routes render cleanly via `WebBackend::render_ssr`
-//! - Verifies all 5 interactive playgrounds mount and respond to real press/input events
+//! - Verifies all 32 embedded routes render cleanly via `WebBackend::render_ssr`
+//! - Verifies all 6 interactive playgrounds mount and respond to real press/input events
 //! - Verifies lossless zero-mismatch `WebBackend::hydrate_from_ssr` DOM identity preservation
 
 use nativeview_tables::TestIdExt;
@@ -189,7 +189,7 @@ impl InteractiveHarness {
 }
 
 #[test]
-fn all_30_embedded_routes_validate_and_render_semantic_ssr() {
+fn all_32_embedded_routes_validate_and_render_semantic_ssr() {
     let site = embedded_compiled_site();
     let core_pages = site
         .pages
@@ -199,8 +199,8 @@ fn all_30_embedded_routes_validate_and_render_semantic_ssr() {
     let module_pages = site.pages.len() - core_pages;
     assert_eq!(
         core_pages,
-        30,
-        "expected 30 core docs/content pages, got {core_pages}"
+        32,
+        "expected 32 core docs/content pages, got {core_pages}"
     );
     assert!(
         module_pages >= 9,
@@ -221,6 +221,7 @@ fn all_30_embedded_routes_validate_and_render_semantic_ssr() {
     let registry = playground_registry();
     for id in [
         "ui-playground",
+        "native-controls",
         "virtual-list-100k",
         "router-sandbox",
         "canvas-draw1",
@@ -289,6 +290,7 @@ fn zero_mismatch_hydrate_from_ssr_preserves_dom_identity() {
         "/docs",
         "/docs/reference/benchmarks",
         "/docs/guides/ui-components",
+        "/docs/guides/native-controls",
         "/docs/guides/local-first-crdt",
     ] {
         let ssr = render_nv_docs_ssr(route, "", DocsViewport::desktop_default()).expect("docs SSR");
@@ -626,6 +628,76 @@ fn playground_5_crdt_simulator_diverges_offline_and_converges_via_crdt_delta() {
         "expected non-zero CRDT delta byte telemetry, got '{}'",
         h.text_of("pg-crdt-bytes")
     );
+}
+
+#[test]
+fn playground_6_native_controls_renders_all_11_semantic_elements_and_updates() {
+    let ssr = render_nv_docs_ssr(
+        "/docs/guides/native-controls",
+        "",
+        DocsViewport::desktop_default(),
+    )
+    .expect("native-controls SSR");
+
+    for (label, needle) in [
+        ("NativeButton", "data-testid=\"pg-nc-button\""),
+        ("NativeSwitch", "role=\"switch\""),
+        ("NativeCheckbox", "data-testid=\"pg-nc-checkbox\""),
+        ("NativeSlider", "type=\"range\""),
+        ("NativeProgress", "<progress"),
+        ("NativeStepper", "data-testid=\"pg-nc-stepper\""),
+        ("NativeSelect", "<select"),
+        ("NativeSegmentedControl", "role=\"radiogroup\""),
+        ("NativeDatePicker", "type=\"date\""),
+        ("NativeTimePicker", "type=\"time\""),
+        ("NativeColorPicker", "type=\"color\""),
+    ] {
+        assert!(
+            ssr.html.contains(needle),
+            "expected SSR HTML for /docs/guides/native-controls to contain {label} marker `{needle}`"
+        );
+    }
+
+    let mut h = InteractiveHarness::mount("/docs/guides/native-controls");
+    assert!(h.maybe_find("pg-native-controls-root").is_some());
+    assert!(h.text_of("pg-nc-button-readout").contains("Presses: 0"));
+    assert!(h.text_of("pg-nc-switch-readout").contains("On"));
+    assert!(h.text_of("pg-nc-checkbox-readout").contains("Indeterminate"));
+    assert!(h.text_of("pg-nc-slider-readout").contains("60%"));
+    assert!(h.text_of("pg-nc-progress-readout").contains("60%"));
+    assert!(h.text_of("pg-nc-stepper-readout").contains("3 / 10"));
+    assert!(h.text_of("pg-nc-select-readout").contains("web"));
+    assert!(h.text_of("pg-nc-segmented-readout").contains("week"));
+    assert!(h.text_of("pg-nc-date-readout").contains("2026-06-15"));
+    assert!(h.text_of("pg-nc-time-readout").contains("09:30 (12h)"));
+    assert!(h.text_of("pg-nc-color-readout").contains("#2563eb"));
+
+    h.press("pg-nc-button");
+    assert!(h.text_of("pg-nc-button-readout").contains("Presses: 1"));
+
+    h.press("pg-nc-switch");
+    assert!(h.text_of("pg-nc-switch-readout").contains("Off"));
+
+    h.press("pg-nc-checkbox");
+    assert!(h.text_of("pg-nc-checkbox-readout").contains("Checked"));
+    h.press("pg-nc-checkbox");
+    assert!(h.text_of("pg-nc-checkbox-readout").contains("Unchecked"));
+
+    h.press("pg-nc-toggle-24h");
+    assert!(h.text_of("pg-nc-time-readout").contains("09:30 (24h)"));
+
+    h.press("pg-nc-toggle-wraps");
+    assert!(h.text_of("pg-nc-stepper-readout").contains("wraps=on"));
+
+    h.press("pg-nc-toggle-disabled");
+    assert!(h.text_of("pg-nc-mode-badge").contains("Disabled"));
+
+    h.press("pg-nc-reset");
+    assert!(h.text_of("pg-nc-button-readout").contains("Presses: 0"));
+    assert!(h.text_of("pg-nc-switch-readout").contains("On"));
+    assert!(h.text_of("pg-nc-checkbox-readout").contains("Indeterminate"));
+    assert!(h.text_of("pg-nc-time-readout").contains("09:30 (12h)"));
+    assert!(h.text_of("pg-nc-mode-badge").contains("Interactive"));
 }
 
 #[test]

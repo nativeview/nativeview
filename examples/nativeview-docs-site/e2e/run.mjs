@@ -22,6 +22,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { runThemeScenarios } from "./theme.mjs";
 import { runPass2Scenarios, realKey } from "./pass2.mjs";
 import { runIslandScenarios } from "./islands.mjs";
+import { runNativeControlsScenarios } from "./native_controls.mjs";
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -341,7 +342,7 @@ async function run() {
 
     // 1a. Landing Page (/) & Examples Gallery (/examples/)
     for (const [route, expectedH1] of [
-      ["/", "Native-speed UI in Rust"],
+      ["/", "Cross-platform UI in Rust"],
       ["/examples/", "Interactive Examples"],
     ]) {
       const resp = await fetch(`${origin}${route}`);
@@ -375,8 +376,8 @@ async function run() {
       console.log(`    ✓ SSR (JS off) ${route}: h1="${info.h1Text}", bg=${info.bg}, overflowX=${info.scrollOverflowX}px`);
     }
 
-    // 1b. Docs Suite (/docs/ & /docs/guides/ui-components/)
-    for (const route of ["/docs/", "/docs/guides/ui-components/"]) {
+    // 1b. Docs Suite (/docs/, /docs/guides/ui-components/, /docs/guides/native-controls/)
+    for (const route of ["/docs/", "/docs/guides/ui-components/", "/docs/guides/native-controls/"]) {
       const resp = await fetch(`${origin}${route}`);
       assert(resp.status === 200, `Expected HTTP 200 for ${route}, got ${resp.status}`);
       await ssrCdp.navigate(`${origin}${route}`);
@@ -1096,6 +1097,7 @@ async function run() {
     await runPass2Scenarios({ createPageCdp, debugPort: chrome.debugPort, origin, shotsDir, path, assert });
     await runThemeScenarios({ createPageCdp, debugPort: chrome.debugPort, origin, shotsDir, path, assert });
     await runIslandScenarios({ createPageCdp, debugPort: chrome.debugPort, origin, assert });
+    await runNativeControlsScenarios({ createPageCdp, debugPort: chrome.debugPort, origin, shotsDir, path, assert });
 
     console.log("==> [4/5] Verifying coordinated NV Islands (/examples/studio/ & /examples/kitchen-sink/)...");
 
@@ -1402,7 +1404,10 @@ async function run() {
       console.log("    ✓ /examples/{studio,kitchen-sink}/ keep every flex item at its content height (1440 + 390px)");
     }
 
-    assert(exCdp.consoleErrors.length === 0, `Examples console errors: ${exCdp.consoleErrors.join(" | ")}`);
+    const exErrors = examplesLive
+      ? exCdp.consoleErrors
+      : exCdp.consoleErrors.filter((e) => !e.includes("island-studio failed to load") && !e.includes("island-kitchen-sink failed to load"));
+    assert(exErrors.length === 0, `Examples console errors: ${exErrors.join(" | ")}`);
     assert(exCdp.pageErrors.length === 0, `Examples page errors: ${exCdp.pageErrors.join(" | ")}`);
     exCdp.close();
 

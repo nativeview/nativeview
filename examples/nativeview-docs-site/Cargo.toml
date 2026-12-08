@@ -21,8 +21,13 @@ nativeview-accessibility = { workspace = true }
 nativeview-accessibility-web = { workspace = true }
 nativeview-app = { workspace = true }
 nativeview-backend-web = { version = "0.1.0-rc.1", path = "../../packages/backends/web", default-features = false, features = ["ssr", "hydrate"] }
+nativeview-button-web = { workspace = true }
 nativeview-canvas = { workspace = true }
 nativeview-charts = { workspace = true }
+nativeview-checkbox-web = { workspace = true }
+nativeview-color-picker-web = { workspace = true }
+nativeview-date-picker-web = { workspace = true }
+nativeview-i18n = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-docs = { workspace = true }
 nativeview-engine = { workspace = true }
@@ -33,9 +38,15 @@ nativeview-image-web = { workspace = true }
 nativeview-linking = { workspace = true }
 nativeview-linking-web = { workspace = true }
 nativeview-progress-web = { workspace = true }
+nativeview-segmented-control-web = { workspace = true }
+nativeview-select-web = { workspace = true }
 nativeview-shortcuts-web = { workspace = true }
+nativeview-slider-web = { workspace = true }
+nativeview-stepper-web = { workspace = true }
 nativeview-svg-web = { workspace = true }
 nativeview-text-input-web = { workspace = true }
+nativeview-time-picker-web = { workspace = true }
+nativeview-toggle-web = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-reactive = { workspace = true }
 nativeview-style = { workspace = true }
