@@ -1,12 +1,12 @@
 # `nativeview-webview` Standalone Showcase Examples
 
-Interactive cross-platform showcases exercising [`nativeview-webview`](../README.md) across Desktop Skia, Web WASM, macOS SwiftUI, Android, and Flutter:
+Interactive cross-platform showcases exercising [`nativeview-webview`](../README.md) across Desktop Skia, Web WASM, macOS & iOS Simulator SwiftUI, Android, and Flutter:
 
 - **Control plane (`DirectWebViewClient` / `AppleWebViewHost` / `AndroidWebViewHost` / `NvWebViewHost`)**:
   - `capabilities`, `create_session` / `createSession`, `navigate` (`https://` and `about:blank`, plus blocked `javascript:alert(1)`, `file:///etc/passwd`, `data:text/html,...`, embedded NUL, CRLF, missing authority, and oversized URL rejections surfacing exact `InvalidArg` / `ModStatus.INVALID_ARG`),
   - `load_html` / `loadHtml` (offline interactive HTML document with zero network dependency), `go_back` / `goBack`, `go_forward` / `goForward`, `reload`, `stop_loading` / `stopLoading`, `set_allows_back_forward` / `setAllowsBackForward`, `navigation_state` / `navigationState`, `current_url` / `currentUrl`, `post_message` / `postMessage`, async `evaluate_script` / `evaluateScript` (with cancellation), and `close_session` / `closeSession`.
 - **Declarative `nv.web_view` (`WebView`) surface**:
-  - Live `session_id`, `scrollable`, and `initial_url` binding rendered as a sandboxed `<iframe>` on Web (`install_webview_web`), a mounted `WKWebView` via `NvWebViewHostView` on macOS SwiftUI, a mounted `android.webkit.WebView` via `AndroidWebViewHost` on Android SDK Views, and native platform views (`AppKitView` / `UiKitView` / `AndroidView` / `HtmlElementView`) over `FlutterWebViewChannelBackend` on Flutter.
+  - Live `session_id`, `scrollable`, and `initial_url` binding rendered as a sandboxed `<iframe>` on Web (`install_webview_web`), a mounted `WKWebView` via `NvWebViewHostView` on macOS and iOS SwiftUI, a mounted `android.webkit.WebView` via `AndroidWebViewHost` on Android SDK Views, and native platform views (`AppKitView` / `UiKitView` / `AndroidView` / `HtmlElementView`) over `FlutterWebViewChannelBackend` on Flutter.
 - **Push events**:
   - Live `load_start` / `loadStart`, `load_end` / `loadEnd`, `error`, and `message` event decoding and logging.
 
@@ -54,6 +54,19 @@ Standalone SwiftPM showcase in `packages/modules/webview/example/macos/` dependi
 swift run --package-path packages/modules/webview/example/macos WebViewShowcaseApp
 swift build --package-path packages/modules/webview/example/macos -Xswiftc -warnings-as-errors
 swift test --package-path packages/modules/webview/example/macos -Xswiftc -warnings-as-errors
+```
+
+## Apple iOS Simulator Showcase (`ios/`)
+
+Standalone iOS Simulator `.app` bundle (`packages/modules/webview/example/ios/`) mounting the shared `ShowcaseKit` (`WebViewShowcaseView`) over `AppleWebViewHost` (`WKWebView`) and `NvWebViewHostView`. Launches directly into the offline interactive HTML document with JS-to-native `postMessage`, script evaluation, navigation controls, URL-policy rejection probes, and a live wire-decoded event log.
+
+```bash
+# Build NvWebViewShowcase.app for iOS Simulator (Swift 6, warnings as errors)
+./packages/modules/webview/example/ios/build-simulator.sh
+
+# Install and launch on a booted iOS Simulator
+xcrun simctl install booted packages/modules/webview/example/ios/build/NvWebViewShowcase.app
+xcrun simctl launch booted io.github.nativeview.webview-showcase
 ```
 
 ## Android

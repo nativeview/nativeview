@@ -87,6 +87,13 @@ public final class NvWebViewHostView: NvWebViewPlatformBaseView {
         retryAttachIfNeeded()
     }
     #else
+    public override func layoutSubviews() {
+        super.layoutSubviews()
+        for sub in subviews {
+            sub.frame = bounds
+        }
+    }
+
     public override func didMoveToWindow() {
         super.didMoveToWindow()
         retryAttachIfNeeded()

@@ -1,8 +1,13 @@
+#if canImport(AppKit)
+import AppKit
+#elseif canImport(UIKit)
+import UIKit
+#endif
 import NativeViewWebViewApple
 import SwiftUI
 
-/// Interactive macOS SwiftUI showcase driving a live `WKWebView` session through
-/// `AppleWebViewHost` and `NativeViewWebViewSwiftUI`'s `NvWebViewHostView`.
+/// Interactive Apple SwiftUI showcase driving a live `WKWebView` session through
+/// `AppleWebViewHost` and `NativeViewWebViewSwiftUI`'s `NvWebViewHostView` on macOS and iOS.
 public struct WebViewShowcaseView: View {
     @ObservedObject private var controller: WebViewShowcaseController
 
@@ -10,7 +15,26 @@ public struct WebViewShowcaseView: View {
         self.controller = controller
     }
 
+    private var platformSubtitle: String {
+        #if os(iOS)
+        "iOS SwiftUI over AppleWebViewHost (WKWebView) and NvWebViewHostView"
+        #else
+        "macOS SwiftUI over AppleWebViewHost (WKWebView) and NvWebViewHostView"
+        #endif
+    }
+
+    private var stageBackgroundColor: Color {
+        #if canImport(AppKit)
+        Color(nsColor: .windowBackgroundColor)
+        #elseif canImport(UIKit)
+        Color(uiColor: .secondarySystemBackground)
+        #else
+        Color.secondary.opacity(0.12)
+        #endif
+    }
+
     public var body: some View {
+        #if os(macOS)
         HSplitView {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
@@ -33,21 +57,45 @@ public struct WebViewShowcaseView: View {
             .frame(minWidth: 520)
         }
         .frame(minWidth: 920, minHeight: 680)
+        #else
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                headerSection
+                liveStageSection
+                sessionSection
+                navigationSection
+                bridgeSection
+                capabilitiesSection
+                securityProbesSection
+                eventLogSection
+            }
+            .padding(16)
+        }
+        #endif
     }
 
     private var headerSection: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("NativeView WebView Showcase")
                 .font(.title2.bold())
-            Text("macOS SwiftUI over AppleWebViewHost (WKWebView) and NvWebViewHostView")
+            Text(platformSubtitle)
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            HStack(spacing: 8) {
-                statusBadge(
-                    title: controller.sessionId == 0 ? "No Session" : "Session #\(controller.sessionId)",
-                    tint: controller.sessionId == 0 ? .secondary : .green
-                )
-                statusBadge(title: controller.lastOperation, tint: .blue)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    statusBadge(
+                        title: controller.sessionId == 0 ? "No Session" : "Session #\(controller.sessionId)",
+                        tint: controller.sessionId == 0 ? .secondary : .green
+                    )
+                    statusBadge(title: controller.lastOperation, tint: .blue)
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    statusBadge(
+                        title: controller.sessionId == 0 ? "No Session" : "Session #\(controller.sessionId)",
+                        tint: controller.sessionId == 0 ? .secondary : .green
+                    )
+                    statusBadge(title: controller.lastOperation, tint: .blue)
+                }
             }
             if let error = controller.lastError {
                 Text(error)
@@ -85,21 +133,25 @@ public struct WebViewShowcaseView: View {
     private var sessionSection: some View {
         GroupBox("Session & Local HTML") {
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Button("Create Session") { controller.createSession(initialUrl: "") }
-                        .buttonStyle(.borderedProminent)
-                    Button("Close Session") { controller.closeSession() }
-                        .buttonStyle(.bordered)
-                        .disabled(controller.sessionId == 0)
-                    Button("Refresh State") { controller.refreshNavigationState() }
-                        .buttonStyle(.bordered)
-                        .disabled(controller.sessionId == 0)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        sessionControlButtons
+                    }
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 112), spacing: 6)],
+                        alignment: .leading,
+                        spacing: 6
+                    ) {
+                        sessionControlButtons
+                    }
                 }
-                HStack(spacing: 8) {
-                    Button("Load Interactive HTML") { controller.loadDemoHtml(secondary: false) }
-                        .buttonStyle(.bordered)
-                    Button("Load Page 2 (Local)") { controller.loadDemoHtml(secondary: true) }
-                        .buttonStyle(.bordered)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        localHtmlButtons
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        localHtmlButtons
+                    }
                 }
                 Toggle("Allow Back/Forward", isOn: Binding(
                     get: { controller.allowsBackForward },
@@ -110,15 +162,52 @@ public struct WebViewShowcaseView: View {
                     Text(verbatim: "progress=\(nav.progressBps)bps | back=\(nav.canGoBack) | fwd=\(nav.canGoForward) | loading=\(nav.isLoading) | attached=\(nav.attached)")
                         .font(.caption.monospaced())
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if !controller.currentUrl.isEmpty {
                     Text("URL: \(controller.currentUrl)")
                         .font(.caption.monospaced())
                         .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .padding(4)
         }
+    }
+
+    @ViewBuilder
+    private var sessionControlButtons: some View {
+        Button("Create Session") { controller.createSession(initialUrl: "") }
+            .buttonStyle(.borderedProminent)
+            #if os(iOS)
+            .controlSize(.small)
+            #endif
+        Button("Close Session") { controller.closeSession() }
+            .buttonStyle(.bordered)
+            .disabled(controller.sessionId == 0)
+            #if os(iOS)
+            .controlSize(.small)
+            #endif
+        Button("Refresh State") { controller.refreshNavigationState() }
+            .buttonStyle(.bordered)
+            .disabled(controller.sessionId == 0)
+            #if os(iOS)
+            .controlSize(.small)
+            #endif
+    }
+
+    @ViewBuilder
+    private var localHtmlButtons: some View {
+        Button("Load Interactive HTML") { controller.loadDemoHtml(secondary: false) }
+            .buttonStyle(.bordered)
+            #if os(iOS)
+            .controlSize(.small)
+            #endif
+        Button("Load Page 2 (Local)") { controller.loadDemoHtml(secondary: true) }
+            .buttonStyle(.bordered)
+            #if os(iOS)
+            .controlSize(.small)
+            #endif
     }
 
     private var navigationSection: some View {
@@ -127,17 +216,26 @@ public struct WebViewShowcaseView: View {
                 HStack(spacing: 6) {
                     TextField("https:// or about:blank", text: $controller.urlInput)
                         .textFieldStyle(.roundedBorder)
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        #endif
                     Button("Navigate") { controller.navigate() }
                         .buttonStyle(.borderedProminent)
-                }
-                HStack(spacing: 6) {
-                    ForEach(NavigationPreset.all) { preset in
-                        Button(preset.label) {
-                            controller.urlInput = preset.url
-                            controller.navigate(preset.url)
-                        }
-                        .buttonStyle(.bordered)
+                        #if os(iOS)
                         .controlSize(.small)
+                        #endif
+                }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(NavigationPreset.all) { preset in
+                            Button(preset.label) {
+                                controller.urlInput = preset.url
+                                controller.navigate(preset.url)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
                     }
                 }
                 HStack(spacing: 6) {
@@ -159,17 +257,31 @@ public struct WebViewShowcaseView: View {
                 HStack(spacing: 6) {
                     TextField("Message payload", text: $controller.messageInput)
                         .textFieldStyle(.roundedBorder)
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        #endif
                     Button("Post Message") { controller.postMessage() }
                         .buttonStyle(.bordered)
+                        #if os(iOS)
+                        .controlSize(.small)
+                        #endif
                 }
                 HStack(spacing: 6) {
                     TextField("JavaScript expression", text: $controller.scriptInput)
                         .textFieldStyle(.roundedBorder)
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        #endif
                     Button(controller.isEvaluating ? "Running..." : "Evaluate") {
                         controller.evaluateScript()
                     }
                     .buttonStyle(.bordered)
                     .disabled(controller.isEvaluating)
+                    #if os(iOS)
+                    .controlSize(.small)
+                    #endif
                 }
                 HStack(spacing: 12) {
                     Text("Posted: \(controller.postedMessageCount)")
@@ -181,12 +293,14 @@ public struct WebViewShowcaseView: View {
                     Text("Eval result: \(result)")
                         .font(.caption.monospaced())
                         .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if let msg = controller.lastPageMessage {
                     Text("Last JS message: \(msg)")
                         .font(.caption.monospaced())
                         .foregroundStyle(.teal)
                         .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .padding(4)
@@ -199,6 +313,22 @@ public struct WebViewShowcaseView: View {
                 Text("Blocked schemes and malformed URLs fail with InvalidArg without disturbing the active page.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                #if os(iOS)
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 150), spacing: 6)],
+                    alignment: .leading,
+                    spacing: 6
+                ) {
+                    ForEach(SecurityProbe.allCases) { probe in
+                        Button(probe.label) {
+                            controller.runSecurityProbe(probe)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+                #else
                 ForEach(SecurityProbe.allCases) { probe in
                     Button(probe.label) {
                         controller.runSecurityProbe(probe)
@@ -206,6 +336,7 @@ public struct WebViewShowcaseView: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                 }
+                #endif
             }
             .padding(4)
         }
@@ -217,13 +348,13 @@ public struct WebViewShowcaseView: View {
                 Text("Embedded WKWebView Surface")
                     .font(.headline)
                 Spacer()
-                Text(controller.sessionId == 0 ? "Detached" : "Mounted session #\(controller.sessionId)")
+                Text(controller.sessionId == 0 ? "Detached" : "Mounted #\(controller.sessionId)")
                     .font(.caption.monospaced())
                     .foregroundStyle(.secondary)
             }
             ZStack {
                 RoundedRectangle(cornerRadius: 10)
-                    .fill(Color(nsColor: .windowBackgroundColor))
+                    .fill(stageBackgroundColor)
                     .overlay(
                         RoundedRectangle(cornerRadius: 10)
                             .strokeBorder(Color.secondary.opacity(0.25), lineWidth: 1)
@@ -244,49 +375,86 @@ public struct WebViewShowcaseView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
+                    .padding(16)
                 }
             }
+            #if os(macOS)
             .frame(minHeight: 340, maxHeight: .infinity)
+            #else
+            .frame(height: 300)
+            #endif
         }
+        #if os(macOS)
         .padding(14)
+        #endif
     }
 
     private var eventLogSection: some View {
+        #if os(macOS)
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("Live Wire-Decoded Event Log (\(controller.events.count))")
-                    .font(.headline)
-                Spacer()
-                Button("Clear") { controller.clearEvents() }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-            }
+            eventLogHeader
             List(controller.events) { entry in
-                HStack(alignment: .top, spacing: 8) {
-                    Text(entry.kind.rawValue)
-                        .font(.caption2.monospaced().bold())
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(badgeColor(for: entry.kind).opacity(0.18), in: Capsule())
-                        .foregroundStyle(badgeColor(for: entry.kind))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(entry.summary).font(.caption.bold())
-                        Text(entry.detail)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                    }
-                }
+                eventRow(entry)
             }
             .listStyle(.inset)
         }
         .padding(14)
         .frame(minHeight: 190, maxHeight: 240)
+        #else
+        GroupBox {
+            VStack(alignment: .leading, spacing: 8) {
+                eventLogHeader
+                if controller.events.isEmpty {
+                    Text("No events recorded yet.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(controller.events.prefix(12)) { entry in
+                        eventRow(entry)
+                        if entry.id != controller.events.prefix(12).last?.id {
+                            Divider()
+                        }
+                    }
+                }
+            }
+            .padding(4)
+        }
+        #endif
+    }
+
+    private var eventLogHeader: some View {
+        HStack {
+            Text("Wire-Decoded Event Log (\(controller.events.count))")
+                .font(.headline)
+            Spacer()
+            Button("Clear") { controller.clearEvents() }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+        }
+    }
+
+    private func eventRow(_ entry: LogEventEntry) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text(entry.kind.rawValue)
+                .font(.caption2.monospaced().bold())
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(badgeColor(for: entry.kind).opacity(0.18), in: Capsule())
+                .foregroundStyle(badgeColor(for: entry.kind))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.summary).font(.caption.bold())
+                Text(entry.detail)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+        }
     }
 
     private func statusBadge(title: String, tint: Color) -> some View {
         Text(title)
             .font(.caption.monospaced())
+            .lineLimit(1)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .background(tint.opacity(0.15), in: Capsule())

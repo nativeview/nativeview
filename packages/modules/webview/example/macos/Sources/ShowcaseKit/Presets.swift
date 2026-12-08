@@ -71,7 +71,11 @@ public enum SecurityProbe: String, CaseIterable, Identifiable, Sendable {
 /// Offline inline HTML documents and default bridge payloads requiring zero network access.
 public enum DemoDocuments {
     public static let defaultBaseUrl = "https://nativeview.org/sandbox"
+    #if os(iOS)
+    public static let defaultMessage = "ping:ios-swiftui"
+    #else
     public static let defaultMessage = "ping:macos-swiftui"
+    #endif
     public static let defaultScript = "document.title"
 
     /// Interactive local HTML page with a JS -> native `postMessage` bridge button and
@@ -81,23 +85,24 @@ public enum DemoDocuments {
     <html lang="en">
     <head>
       <meta charset="utf-8" />
+      <meta name="viewport" content="width=device-width, initial-scale=1" />
       <title>NativeView WebView Showcase</title>
       <style>
         :root { color-scheme: dark; }
         body {
-          margin: 0; padding: 20px; font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+          margin: 0; padding: 16px; font-family: -apple-system, BlinkMacSystemFont, sans-serif;
           background: #0f172a; color: #e2e8f0; line-height: 1.5;
         }
         .card {
           background: #1e293b; border: 1px solid #334155; border-radius: 10px;
-          padding: 16px; margin-bottom: 14px;
+          padding: 14px; margin-bottom: 12px;
         }
-        h1 { font-size: 18px; margin: 0 0 6px; color: #f8fafc; }
-        p { margin: 0 0 12px; color: #94a3b8; font-size: 13px; }
+        .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+        h1 { font-size: 17px; margin: 0 0 6px; color: #f8fafc; }
+        p { margin: 0 0 10px; color: #94a3b8; font-size: 13px; }
         button {
           background: #2563eb; color: #ffffff; border: 0; border-radius: 7px;
-          padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: pointer;
-          margin-right: 8px;
+          padding: 8px 12px; font-size: 13px; font-weight: 600; cursor: pointer;
         }
         button:hover { background: #1d4ed8; }
         button.secondary { background: #334155; }
@@ -111,8 +116,10 @@ public enum DemoDocuments {
       <div class="card">
         <h1>NativeView Local WKWebView Demo</h1>
         <p>Loaded offline via <code>loadHtml</code>. Zero external network requests required.</p>
-        <button id="send-btn" onclick="sendNativePing()">Send JS &rarr; Native Message</button>
-        <button class="secondary" onclick="pushLocalState()">Push History Step</button>
+        <div class="actions">
+          <button id="send-btn" onclick="sendNativePing()">Send JS &rarr; Native Message</button>
+          <button class="secondary" onclick="pushLocalState()">Push History Step</button>
+        </div>
       </div>
       <div class="card">
         <strong>Last Native &rarr; JS Message</strong>
@@ -150,6 +157,7 @@ public enum DemoDocuments {
     <html lang="en">
     <head>
       <meta charset="utf-8" />
+      <meta name="viewport" content="width=device-width, initial-scale=1" />
       <title>NativeView Secondary Page</title>
       <style>
         body {

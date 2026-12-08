@@ -1401,11 +1401,12 @@
         },
         "example_platforms": [
           "android",
+          "ios",
           "macos",
           "web"
         ],
         "disposition": "keep-and-wire",
-        "summary": "Direct-FFI synchronous-handle WebView control plane (0x001B, surface_scoped, safe URL/message-size policy, MemoryWebView) + slim WebView table with Apple WKWebView ObjC/Swift core, Android android.webkit.WebView host + NvWebViewAndroidComponent (Robolectric verified), Dart control-plane leaf + Flutter NvWebViewTableOverlay with native Darwin Swift (WKWebView, macOS + iOS Simulator verified) and Android Kotlin (android.webkit.WebView/UrlPolicy, Robolectric verified) FlutterPlugin + PlatformViewFactory bridges, Web <iframe> leaf, and standalone Desktop Skia, Web/WASM, macOS SwiftUI, Android SDK Views, and Flutter showcase apps (packages/modules/webview/example).",
+        "summary": "Direct-FFI synchronous-handle WebView control plane (0x001B, surface_scoped, safe URL/message-size policy, MemoryWebView) + slim WebView table with Apple WKWebView ObjC/Swift core, Android android.webkit.WebView host + NvWebViewAndroidComponent (Robolectric verified), Dart control-plane leaf + Flutter NvWebViewTableOverlay with native Darwin Swift (WKWebView, macOS + iOS Simulator verified) and Android Kotlin (android.webkit.WebView/UrlPolicy, Robolectric verified) FlutterPlugin + PlatformViewFactory bridges, Web <iframe> leaf, and standalone Desktop Skia, Web/WASM, macOS & iOS Simulator SwiftUI, Android SDK Views, and Flutter showcase apps (packages/modules/webview/example).",
         "gaps": [
           "Windows WebView2 and Linux WebKitGTK leaves are not yet implemented."
         ]
