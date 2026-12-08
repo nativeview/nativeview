@@ -12,6 +12,17 @@ import XCTest
 final class ShowcaseAsyncAndLifecycleTests: XCTestCase {
     private let testSurface = NvSurfaceToken(surface_id: 11, reload_gen: 1)
 
+    private func waitUntilPendingRequestsEmpty(
+        _ controller: CameraShowcaseController,
+        maxAttempts: Int = 200
+    ) async {
+        for _ in 0..<maxAttempts where !controller.pendingRequestIds.isEmpty {
+            await Task.yield()
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertTrue(controller.pendingRequestIds.isEmpty)
+    }
+
     func testPreviewContainerWindowDetachAndReattach() {
         let host = AppleCameraHost()
         let sid = nv_camera_apple_core_insert_headless_session(host.rawCore, testSurface)
@@ -231,13 +242,14 @@ final class ShowcaseAsyncAndLifecycleTests: XCTestCase {
         // Start recording without an active session sets `isStartingRecording` and clears it on NOT_FOUND.
         controller.startRecording()
         XCTAssertTrue(controller.isStartingRecording)
-        // Second call while in flight must be ignored by the guard.
+        XCTAssertEqual(controller.pendingRequestIds.count, 1)
+        // Second startRecording AND overlapping stopRecording while start is in flight must be ignored.
         controller.startRecording()
+        controller.stopRecording()
+        XCTAssertFalse(controller.isStoppingRecording)
+        XCTAssertEqual(controller.pendingRequestIds.count, 1)
 
-        for _ in 0..<50 where controller.isStartingRecording {
-            await Task.yield()
-            try? await Task.sleep(nanoseconds: 5_000_000)
-        }
+        await waitUntilPendingRequestsEmpty(controller)
         XCTAssertFalse(controller.isStartingRecording)
         XCTAssertFalse(controller.isRecording)
         XCTAssertEqual(controller.lastStatusCode, ModStatus.notFound.rawValue)
@@ -375,10 +387,7 @@ final class ShowcaseAsyncAndLifecycleTests: XCTestCase {
         controller.stopRecording()
         XCTAssertEqual(controller.pendingRequestIds.count, 1)
 
-        for _ in 0..<50 where controller.isStoppingRecording {
-            await Task.yield()
-            try? await Task.sleep(nanoseconds: 5_000_000)
-        }
+        await waitUntilPendingRequestsEmpty(controller)
         XCTAssertFalse(controller.isStoppingRecording)
         XCTAssertEqual(controller.lastStatusCode, ModStatus.notFound.rawValue)
 
@@ -393,10 +402,7 @@ final class ShowcaseAsyncAndLifecycleTests: XCTestCase {
         XCTAssertNil(controller.lastError)
         XCTAssertEqual(controller.lastStatusCode, ModStatus.ok.rawValue)
 
-        for _ in 0..<20 {
-            await Task.yield()
-            try? await Task.sleep(nanoseconds: 5_000_000)
-        }
+        await waitUntilPendingRequestsEmpty(controller)
         XCTAssertFalse(controller.isStartingRecording)
         XCTAssertFalse(controller.isRecording)
         XCTAssertNil(controller.lastError)
@@ -413,10 +419,7 @@ final class ShowcaseAsyncAndLifecycleTests: XCTestCase {
         XCTAssertNil(controller.lastError)
         XCTAssertEqual(controller.lastStatusCode, ModStatus.ok.rawValue)
 
-        for _ in 0..<20 {
-            await Task.yield()
-            try? await Task.sleep(nanoseconds: 5_000_000)
-        }
+        await waitUntilPendingRequestsEmpty(controller)
         XCTAssertFalse(controller.isStoppingRecording)
         XCTAssertNil(controller.lastError)
         XCTAssertEqual(controller.lastStatusCode, ModStatus.ok.rawValue)
@@ -494,10 +497,7 @@ final class ShowcaseAsyncAndLifecycleTests: XCTestCase {
         controller.switchDevice()
         XCTAssertEqual(controller.pendingRequestIds.count, 1)
 
-        for _ in 0..<50 where controller.isSwitchingDevice {
-            await Task.yield()
-            try? await Task.sleep(nanoseconds: 5_000_000)
-        }
+        await waitUntilPendingRequestsEmpty(controller)
         XCTAssertFalse(controller.isSwitchingDevice)
         XCTAssertEqual(controller.selectedDeviceIndex, 0)
         XCTAssertEqual(controller.lastStatusCode, ModStatus.notFound.rawValue)
@@ -513,10 +513,7 @@ final class ShowcaseAsyncAndLifecycleTests: XCTestCase {
         XCTAssertNil(controller.lastError)
         XCTAssertEqual(controller.lastStatusCode, ModStatus.ok.rawValue)
 
-        for _ in 0..<20 {
-            await Task.yield()
-            try? await Task.sleep(nanoseconds: 5_000_000)
-        }
+        await waitUntilPendingRequestsEmpty(controller)
         XCTAssertFalse(controller.isSwitchingDevice)
         XCTAssertNil(controller.lastError)
         XCTAssertEqual(controller.lastStatusCode, ModStatus.ok.rawValue)

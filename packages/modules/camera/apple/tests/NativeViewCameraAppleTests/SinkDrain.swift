@@ -5,121 +5,6 @@ import NativeViewCameraAppleCore
 import NativeViewHost
 import XCTest
 
-private final class BlockingSinkState: @unchecked Sendable {
-    let entered = DispatchSemaphore(value: 0)
-    let release = DispatchSemaphore(value: 0)
-    private let lock = NSLock()
-    private var _enteredOnce = false
-    private var _finished = false
-    private var _callsAfterClear = 0
-    private var _cleared = false
-
-    func onEmit() {
-        lock.lock()
-        let first = !_enteredOnce
-        _enteredOnce = true
-        let wasCleared = _cleared
-        if wasCleared {
-            _callsAfterClear += 1
-        }
-        lock.unlock()
-
-        if first {
-            entered.signal()
-            release.wait()
-            lock.lock()
-            _finished = true
-            lock.unlock()
-        }
-    }
-
-    var isFinished: Bool {
-        lock.lock()
-        let v = _finished
-        lock.unlock()
-        return v
-    }
-
-    func markCleared() {
-        lock.lock()
-        _cleared = true
-        lock.unlock()
-    }
-
-    var callsAfterClear: Int {
-        lock.lock()
-        let v = _callsAfterClear
-        lock.unlock()
-        return v
-    }
-}
-
-private func blockingSinkTrampoline(
-    ctx: UnsafeMutableRawPointer?,
-    target _: NvSurfaceToken,
-    serviceId _: UInt32,
-    eventId _: UInt32,
-    flags _: UInt32,
-    ptr _: UnsafePointer<UInt8>?,
-    len _: Int
-) -> Int32 {
-    guard let ctx else { return ModStatus.nullHandle.rawValue }
-    let state = Unmanaged<BlockingSinkState>.fromOpaque(ctx).takeUnretainedValue()
-    state.onEmit()
-    return ModStatus.ok.rawValue
-}
-
-private final class AtomicCounterBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var _count = 0
-    private var _forbidden = false
-    private var _violations = 0
-
-    func increment() {
-        lock.lock()
-        _count += 1
-        if _forbidden {
-            _violations += 1
-        }
-        lock.unlock()
-    }
-
-    func setForbidden(_ value: Bool) {
-        lock.lock()
-        _forbidden = value
-        lock.unlock()
-    }
-
-    var count: Int {
-        lock.lock()
-        let v = _count
-        lock.unlock()
-        return v
-    }
-
-    var violations: Int {
-        lock.lock()
-        let v = _violations
-        lock.unlock()
-        return v
-    }
-}
-
-private func countingSinkTrampoline(
-    ctx: UnsafeMutableRawPointer?,
-    target _: NvSurfaceToken,
-    serviceId _: UInt32,
-    eventId _: UInt32,
-    flags _: UInt32,
-    ptr _: UnsafePointer<UInt8>?,
-    len _: Int
-) -> Int32 {
-    guard let ctx else { return ModStatus.nullHandle.rawValue }
-    let box = Unmanaged<AtomicCounterBox>.fromOpaque(ctx).takeUnretainedValue()
-    box.increment()
-    return ModStatus.ok.rawValue
-}
-
 final class EventSinkDrainBarrierTests: XCTestCase {
     func testSetEventSinkDrainsInFlightSessionStateCallback() {
         let host = AppleCameraHost()
@@ -356,9 +241,13 @@ final class EventSinkDrainBarrierTests: XCTestCase {
             swapDone.signal()
         }
 
-        // Wait for the swap to enter its drain wait, then fire concurrent events.
+        // Deterministically wait for the swap to enter its drain wait, then fire concurrent events.
         // Neither `sinkA` nor `sinkB` may be entered while draining!
-        XCTAssertEqual(swapDone.wait(timeout: .now() + 0.05), .timedOut)
+        XCTAssertTrue(waitUntilSinkCondition {
+            nv_camera_apple_core_sink_is_draining(host.rawCore)
+                && nv_camera_apple_core_sink_waiter_count(host.rawCore) >= 1
+        })
+        XCTAssertEqual(swapDone.wait(timeout: .now()), .timedOut)
         for _ in 0..<5 {
             _ = nv_camera_apple_core_insert_headless_session(host.rawCore, surface)
         }
@@ -454,7 +343,12 @@ final class EventSinkDrainBarrierTests: XCTestCase {
             host.setEventSink(sinkB)
             externalSwapDone.signal()
         }
-        XCTAssertEqual(externalSwapDone.wait(timeout: .now() + 0.05), .timedOut)
+        // Deterministically wait until the external thread owns the drain barrier and is waiting.
+        XCTAssertTrue(waitUntilSinkCondition {
+            nv_camera_apple_core_sink_is_draining(host.rawCore)
+                && nv_camera_apple_core_sink_waiter_count(host.rawCore) >= 1
+        })
+        XCTAssertEqual(externalSwapDone.wait(timeout: .now()), .timedOut)
 
         // In-flight callback re-entrantly swaps to `sinkC` while external drain is active.
         ctx.allowReentrantSwap.signal()

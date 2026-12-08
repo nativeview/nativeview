@@ -267,7 +267,7 @@ public struct CameraShowcaseView: View {
                         controller.togglePauseRecording()
                     }
                     Button("Stop Rec") { controller.stopRecording() }
-                        .disabled(controller.isStoppingRecording)
+                        .disabled(controller.isStartingRecording || controller.isStoppingRecording)
                 }
                 if let cap = controller.lastCaptureSummary {
                     Text(cap).font(.caption.monospaced()).foregroundStyle(.secondary)

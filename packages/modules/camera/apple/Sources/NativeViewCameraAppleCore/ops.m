@@ -605,3 +605,21 @@ uint32_t nv_camera_apple_core_insert_headless_session(
     return sid;
   }
 }
+
+bool nv_camera_apple_core_sink_is_draining(const NativeViewCameraAppleCore* core) {
+  NvCameraAppleCoreObj* obj = nv_cam_apple_core_obj(core);
+  if (obj == nil) return false;
+  return nv_cam_apple_sink_is_draining(&obj->_sinkState);
+}
+
+uint32_t nv_camera_apple_core_sink_waiter_count(const NativeViewCameraAppleCore* core) {
+  NvCameraAppleCoreObj* obj = nv_cam_apple_core_obj(core);
+  if (obj == nil) return 0u;
+  return nv_cam_apple_sink_waiter_count(&obj->_sinkState);
+}
+
+void nv_camera_apple_core_sink_mark_destroyed_and_drain(NativeViewCameraAppleCore* core) {
+  NvCameraAppleCoreObj* obj = nv_cam_apple_core_obj(core);
+  if (obj == nil) return;
+  nv_cam_apple_sink_destroy_and_drain(&obj->_sinkState, (__bridge const void*)obj);
+}

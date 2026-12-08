@@ -46,6 +46,9 @@ extern "C" {
 #define nv_camera_apple_core_objc_update_preview_layout nv_camera_apple_rs_core_objc_update_preview_layout
 #define nv_camera_apple_core_emit_pixel_buffer nv_camera_apple_rs_core_emit_pixel_buffer
 #define nv_camera_apple_core_insert_headless_session nv_camera_apple_rs_core_insert_headless_session
+#define nv_camera_apple_core_sink_is_draining nv_camera_apple_rs_core_sink_is_draining
+#define nv_camera_apple_core_sink_waiter_count nv_camera_apple_rs_core_sink_waiter_count
+#define nv_camera_apple_core_sink_mark_destroyed_and_drain nv_camera_apple_rs_core_sink_mark_destroyed_and_drain
 #define nv_camera_apple_recorder_start nv_camera_apple_rs_recorder_start
 #define nv_camera_apple_recorder_start_ex nv_camera_apple_rs_recorder_start_ex
 #define nv_camera_apple_recorder_set_min_disk_bytes nv_camera_apple_rs_recorder_set_min_disk_bytes
@@ -169,6 +172,11 @@ int32_t nv_camera_apple_core_emit_pixel_buffer(
 uint32_t nv_camera_apple_core_insert_headless_session(
     NativeViewCameraAppleCore* core,
     NvSurfaceToken surface);
+
+/* Diagnostic / test-synchronization helpers for deterministic event-sink drain barrier tests. */
+bool nv_camera_apple_core_sink_is_draining(const NativeViewCameraAppleCore* core);
+uint32_t nv_camera_apple_core_sink_waiter_count(const NativeViewCameraAppleCore* core);
+void nv_camera_apple_core_sink_mark_destroyed_and_drain(NativeViewCameraAppleCore* core);
 
 /* Production `AVAssetWriter` pause-offset PTS recorder entry points (shared by live sessions and
  * deterministic synthetic `CVPixelBuffer` pause/resume MP4 tests). */

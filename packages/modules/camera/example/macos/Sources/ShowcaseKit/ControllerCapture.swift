@@ -233,7 +233,7 @@ extension CameraShowcaseController {
     }
 
     public func stopRecording() {
-        guard !isShutDown, !isStoppingRecording else { return }
+        guard !isShutDown, !isStartingRecording, !isStoppingRecording else { return }
         let reqId = beginPendingRequest()
         let sid = sessionId
         activeStopRecordingRequestId = reqId
