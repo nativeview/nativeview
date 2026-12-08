@@ -1,6 +1,6 @@
 # `nativeview-filesystem` Standalone Showcase Examples
 
-Interactive showcases exercising `nativeview-filesystem` across Desktop Skia, Apple SwiftUI (macOS), Android, and Flutter:
+Interactive showcases exercising `nativeview-filesystem` across Desktop Skia, Apple SwiftUI (macOS), Android, Flutter, Qt 6 Widgets, and GTK4:
 
 - Resolving all six `StandardPathKind` directories (`Data`, `Cache`, `Config`, `Temp`, `Documents`, `Downloads`),
 - Opening file, directory, and save pickers (`pick_files` / `pickFiles`, `save_file` / `saveFile`) with extension filter presets and request cancellation,
@@ -49,6 +49,30 @@ Run Robolectric unit tests and assemble the debug APK (requires JDK 17+ and Andr
 JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home" \
 ANDROID_HOME="$HOME/Library/Android/sdk" \
 ./gradlew -p packages/modules/filesystem/example/android testDebugUnitTest assembleDebug --no-daemon --console=plain
+```
+
+## Qt 6 Widgets (`qt/`)
+
+Standalone CMake C++20 Qt 6 Widgets showcase (`packages/modules/filesystem/example/qt/`) wired directly to `nv::filesystem_qt::QtFilesystemHost` (`QStandardPaths` and non-blocking `QFileDialog::open()` with `cancel()`), sharing standard-path descriptors, filter sanitization probes, generated C-ABI/wire checks, and an RAII temporary sandbox round-trip with `gtk/` via `presets.hpp`:
+
+```bash
+cmake -S packages/modules/filesystem/example/qt -B packages/modules/filesystem/example/qt/build
+cmake --build packages/modules/filesystem/example/qt/build
+QT_QPA_PLATFORM=offscreen ctest --test-dir packages/modules/filesystem/example/qt/build --output-on-failure
+packages/modules/filesystem/example/qt/build/filesystem_qt_showcase
+```
+
+On macOS with Homebrew Qt 6, pass `-DCMAKE_PREFIX_PATH=/opt/homebrew/opt/qt` (or `/opt/homebrew/opt/qtbase`) if Qt 6 is not already on `CMAKE_PREFIX_PATH`.
+
+## GTK4 (`gtk/`)
+
+Standalone CMake C++20 GTK4 showcase (`packages/modules/filesystem/example/gtk/`) wired directly to `nv::filesystem_gtk::GtkFilesystemHost` (GLib XDG standard paths and async `GtkFileDialog` with `GCancellable` cancellation):
+
+```bash
+cmake -S packages/modules/filesystem/example/gtk -B packages/modules/filesystem/example/gtk/build
+cmake --build packages/modules/filesystem/example/gtk/build
+ctest --test-dir packages/modules/filesystem/example/gtk/build --output-on-failure
+packages/modules/filesystem/example/gtk/build/filesystem_gtk_showcase
 ```
 
 ## Flutter
