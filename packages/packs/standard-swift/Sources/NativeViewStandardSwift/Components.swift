@@ -2,11 +2,13 @@ import NativeViewBlurSwiftUI
 import NativeViewButtonSwiftUI
 import NativeViewChartsSwiftUI
 import NativeViewCheckboxSwiftUI
+import NativeViewColorPickerSwiftUI
 import NativeViewDatePickerSwiftUI
 import NativeViewDateTextSwiftUI
 import NativeViewGaugeSwiftUI
 import NativeViewImageSwiftUI
 import NativeViewProgressSwiftUI
+import NativeViewSegmentedControlSwiftUI
 import NativeViewSelectSwiftUI
 import NativeViewSliderSwiftUI
 import NativeViewSvgSwiftUI
@@ -18,10 +20,10 @@ import NativeViewWebViewSwiftUI
 
 /// Registers the standard SwiftUI paint & interactive overlay module leaves (`nv.svg`,
 /// `nv.image`, `nv.toggle`, `nv.gauge`, `nv.progress`, `nv.checkbox`, `nv.slider`, `nv.select`,
-/// `nv.date_picker`, `nv.date_text`, `nv.chart`, `nv.text_input`, `nv.button`, `nv.blur_surface`,
-/// `nv.web_view`, and `nv.video_player`).
+/// `nv.date_picker`, `nv.segmented_control`, `nv.color_picker`, `nv.date_text`, `nv.chart`,
+/// `nv.text_input`, `nv.button`, `nv.blur_surface`, `nv.web_view`, and `nv.video_player`).
 public enum NvStandardComponents {
-    /// Registers all 5 standard visual `PaintComponent` modules and the 11 overlay components onto `registry`.
+    /// Registers all 5 standard visual `PaintComponent` modules and the 13 overlay components onto `registry`.
     public static func register(on registry: NvSwiftUIComponentRegistry) {
         registry.register([
             NvSvgPaintComponent(), NvImagePaintComponent(), NvGaugePaintComponent(),
@@ -31,11 +33,12 @@ public enum NvStandardComponents {
             NvTextInputOverlayComponent(), NvButtonOverlayComponent(), NvToggleOverlayComponent(),
             NvProgressOverlayComponent(), NvCheckboxOverlayComponent(), NvSliderOverlayComponent(),
             NvSelectOverlayComponent(), NvDatePickerOverlayComponent(),
+            NvSegmentedControlOverlayComponent(), NvColorPickerOverlayComponent(),
             NvBlurOverlayComponent(), NvWebViewOverlayComponent(), NvVideoOverlayComponent(),
         ])
     }
 
-    /// Creates a new `NvSwiftUIComponentRegistry` pre-populated with all 16 standard components.
+    /// Creates a new `NvSwiftUIComponentRegistry` pre-populated with all 18 standard components.
     public static func makeRegistry() -> NvSwiftUIComponentRegistry {
         let registry = NvSwiftUIComponentRegistry()
         register(on: registry)

@@ -25,6 +25,17 @@ swift_target = "NativeViewSegmentedControlApple"
 java_package = "io.github.nativeview.modules.segmented_control"
 tables = ["SegmentedControl"]
 
+[package.metadata.nativeview.component]
+optional = true
+
+[package.metadata.nativeview.component.apple]
+subdir = "segmented-control/apple"
+target = "nv::segmented_control_apple"
+raw_targets = ["nv_segmented_control_apple"]
+header = "<nv/segmented_control/apple/plugin.h>"
+objc = true
+factory = "nv::segmented_control::apple::make_segmented_control_view_component"
+
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-layout = { workspace = true, optional = true }

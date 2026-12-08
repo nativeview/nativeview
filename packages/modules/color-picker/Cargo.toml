@@ -25,6 +25,17 @@ swift_target = "NativeViewColorPickerApple"
 java_package = "io.github.nativeview.modules.color_picker"
 tables = ["ColorPicker"]
 
+[package.metadata.nativeview.component]
+optional = true
+
+[package.metadata.nativeview.component.apple]
+subdir = "color-picker/apple"
+target = "nv::color_picker_apple"
+raw_targets = ["nv_color_picker_apple"]
+header = "<nv/color_picker/apple/plugin.h>"
+objc = true
+factory = "nv::color_picker::apple::make_color_picker_view_component"
+
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-layout = { workspace = true, optional = true }

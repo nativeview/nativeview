@@ -9,7 +9,7 @@ set(CMAKE_OBJCXX_STANDARD 20)
 set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-set(NV_MODULES "svg;canvas;image;text-input;button;toggle;progress;checkbox;slider;select;date-picker;notifications" CACHE STRING "Semicolon-separated optional NV modules to link into host shells (e.g. svg;canvas;image;text-input;button;toggle;progress;checkbox;slider;select;date-picker;notifications;camera;blur;video;webview)")
+set(NV_MODULES "svg;canvas;image;text-input;button;toggle;progress;checkbox;slider;select;date-picker;segmented-control;color-picker;notifications" CACHE STRING "Semicolon-separated optional NV modules to link into host shells (e.g. svg;canvas;image;text-input;button;toggle;progress;checkbox;slider;select;date-picker;segmented-control;color-picker;notifications;camera;blur;video;webview)")
 
 # `nv::host_cxx` + `nv::runtime`.
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NvHostStack.cmake")
@@ -129,6 +129,8 @@ target_link_libraries(nv_macos_native_controls_test PRIVATE
   nv::slider_apple
   nv::select_apple
   nv::date_picker_apple
+  nv::segmented_control_apple
+  nv::color_picker_apple
 )
 add_test(NAME macos_native_controls_test COMMAND nv_macos_native_controls_test)
 
@@ -248,6 +250,20 @@ target_compile_options(nv_apple_date_picker_plugin_test PRIVATE -fobjc-arc -Wall
 target_link_libraries(nv_apple_date_picker_plugin_test PRIVATE nv::date_picker_apple nv_test_macos_shell)
 add_test(NAME apple_date_picker_plugin_test COMMAND nv_apple_date_picker_plugin_test)
 
+add_executable(nv_apple_segmented_control_plugin_test
+  "${NV_MODULES_DIR}/segmented-control/apple/Tests/plugin.mm"
+)
+target_compile_options(nv_apple_segmented_control_plugin_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
+target_link_libraries(nv_apple_segmented_control_plugin_test PRIVATE nv::segmented_control_apple nv_test_macos_shell)
+add_test(NAME apple_segmented_control_plugin_test COMMAND nv_apple_segmented_control_plugin_test)
+
+add_executable(nv_apple_color_picker_plugin_test
+  "${NV_MODULES_DIR}/color-picker/apple/Tests/plugin.mm"
+)
+target_compile_options(nv_apple_color_picker_plugin_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
+target_link_libraries(nv_apple_color_picker_plugin_test PRIVATE nv::color_picker_apple nv_test_macos_shell)
+add_test(NAME apple_color_picker_plugin_test COMMAND nv_apple_color_picker_plugin_test)
+
 add_executable(nv_apple_native_component_test
   "${NV_MODULES_DIR}/native-component/apple/Tests/behavior.mm")
 target_compile_options(nv_apple_native_component_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
@@ -275,6 +291,8 @@ nv_host_sanitize(
   nv_slider_apple
   nv_select_apple
   nv_date_picker_apple
+  nv_segmented_control_apple
+  nv_color_picker_apple
   nv_date_text_apple
   nv_charts_apple
   nv_blur_apple
@@ -307,6 +325,8 @@ nv_host_sanitize(
   nv_apple_slider_plugin_test
   nv_apple_select_plugin_test
   nv_apple_date_picker_plugin_test
+  nv_apple_segmented_control_plugin_test
+  nv_apple_color_picker_plugin_test
   nv_native_component_apple
   nv_apple_native_component_test
 )

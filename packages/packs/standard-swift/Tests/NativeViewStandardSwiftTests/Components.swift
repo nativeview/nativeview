@@ -54,15 +54,15 @@ final class NvStandardComponentsTests: XCTestCase {
         NvSwiftUISceneDouble.shared.reset()
     }
 
-    func testStandardComponentsRegistersAllSixteenComponents() {
+    func testStandardComponentsRegistersAllEighteenComponents() {
         let registry = NvStandardComponents.makeRegistry()
         XCTAssertEqual(registry.paintCount, 5)
-        XCTAssertEqual(registry.overlayCount, 11)
-        XCTAssertEqual(registry.count, 16)
+        XCTAssertEqual(registry.overlayCount, 13)
+        XCTAssertEqual(registry.count, 18)
         NvStandardComponents.register(on: registry)
         XCTAssertEqual(registry.paintCount, 5)
-        XCTAssertEqual(registry.overlayCount, 11)
-        XCTAssertEqual(registry.count, 16)
+        XCTAssertEqual(registry.overlayCount, 13)
+        XCTAssertEqual(registry.count, 18)
     }
 
     @MainActor
