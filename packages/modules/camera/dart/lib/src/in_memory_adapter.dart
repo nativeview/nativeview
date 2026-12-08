@@ -5,8 +5,9 @@ library;
 import 'package:nativeview_host/nativeview_host.dart';
 import 'package:nativeview_host/ffi.dart';
 
-import 'camera_hybrid.generated.dart';
+import 'camera_hybrid_types.generated.dart';
 import 'platform_adapter.dart';
+import 'policy.dart';
 
 /// Read-only snapshot of an open [InMemoryCameraAdapter] session.
 final class InMemoryCameraSession implements SurfaceOwnedSession {

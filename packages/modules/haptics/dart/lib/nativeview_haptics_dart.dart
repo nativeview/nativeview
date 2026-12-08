@@ -1,5 +1,7 @@
-/// Direct-First Hybrid FFI Haptics host leaf for Dart and Flutter (`serviceId = 0x0016`).
+/// Direct-First Hybrid FFI Haptics host leaf for Dart and Flutter.
+///
+/// For web / `dart2js` / Flutter Web builds without `dart:ffi` or `dart:io`, import
+/// `package:nativeview_haptics_dart/web.dart`.
 library;
 
-export 'src/host.dart';
-export 'src/haptics_hybrid.generated.dart';
+export 'ffi.dart';

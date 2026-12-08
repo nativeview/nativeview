@@ -11,6 +11,7 @@ import 'package:nativeview_host/nativeview_host.dart';
 
 import 'platform_backend.dart';
 import 'session.dart';
+import 'surface.dart';
 import 'uri_policy.dart';
 import 'video_hybrid.generated.dart';
 

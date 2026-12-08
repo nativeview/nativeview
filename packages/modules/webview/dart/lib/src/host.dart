@@ -11,6 +11,7 @@ import 'package:nativeview_host/ffi.dart';
 import 'package:nativeview_host/nativeview_host.dart';
 
 import 'platform_backend.dart';
+import 'surface.dart';
 import 'url_policy.dart';
 import 'webview_hybrid.generated.dart';
 

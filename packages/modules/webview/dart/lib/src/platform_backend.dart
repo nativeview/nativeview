@@ -1,36 +1,11 @@
-/// Platform backend seam, event sink, and surface-ownership helpers for [NvWebViewHost].
+/// Web-safe (zero `dart:ffi`) platform backend seam and callbacks for WebView.
 library;
 
-import 'package:nativeview_host/ffi.dart';
 import 'package:nativeview_host/nativeview_host.dart';
 
-import 'webview_hybrid.generated.dart';
+import 'webview_hybrid_types.generated.dart';
 
-/// Canonicalizes a raw `NvSurfaceToken` slot id (`low 24 bits == 0` => null surface `(0, 0)`),
-/// matching Rust `SurfaceId::is_null()` and Android/Apple host cores.
-({int surfaceId, int reloadGen}) nvCanonicalWebViewSurface(NvSurfaceToken token) {
-  if ((token.surfaceId & 0x00FFFFFF) == 0) {
-    return (surfaceId: 0, reloadGen: 0);
-  }
-  return (surfaceId: token.surfaceId, reloadGen: token.reloadGen);
-}
-
-/// Returns `true` when [caller] is authorized to access a session owned by `(ownerSurfaceId, ownerReloadGen)`.
-bool nvWebViewSurfaceMatches(int ownerSurfaceId, int ownerReloadGen, NvSurfaceToken caller) {
-  final c = nvCanonicalWebViewSurface(caller);
-  if (ownerSurfaceId == 0 || c.surfaceId == 0) return true;
-  return ownerSurfaceId == c.surfaceId && ownerReloadGen == c.reloadGen;
-}
-
-/// Sink receiving host-originated WebView lifecycle and script-message push events.
-abstract interface class NvWebViewEventSink {
-  void onLoadStart(NvSurfaceToken surface, int sessionId, String url);
-  void onLoadEnd(NvSurfaceToken surface, int sessionId, String url, bool canGoBack, bool canGoForward);
-  void onError(NvSurfaceToken surface, int sessionId, int code, String message);
-  void onMessage(NvSurfaceToken surface, int sessionId, String body);
-}
-
-/// Callbacks delivered by a [NvWebViewPlatformBackend] into [NvWebViewHost].
+/// Callbacks delivered by a [NvWebViewPlatformBackend] into a WebView controller or host.
 abstract interface class NvWebViewPlatformCallbacks {
   bool shouldAllowNavigation(int sessionId, String url);
   void onNavigationStarted(int sessionId, String url);

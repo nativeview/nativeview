@@ -3,7 +3,7 @@ library;
 
 import 'nv_video_tables.generated.dart';
 import 'platform_backend.dart';
-import 'video_hybrid.generated.dart';
+import 'video_hybrid_types.generated.dart';
 
 /// Per-session inspection record inside [InMemoryVideoBackend].
 final class InMemoryVideoPlayer {

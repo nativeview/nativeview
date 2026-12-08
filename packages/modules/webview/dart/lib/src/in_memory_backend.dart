@@ -4,7 +4,7 @@ library;
 import 'dart:async';
 
 import 'platform_backend.dart';
-import 'webview_hybrid.generated.dart';
+import 'webview_hybrid_types.generated.dart';
 
 /// Optional deterministic script evaluator hook for [InMemoryWebViewBackend].
 typedef InMemoryWebViewScriptEvaluator = FutureOr<String> Function(

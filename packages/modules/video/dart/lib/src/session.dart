@@ -8,8 +8,9 @@ import 'package:nativeview_host/ffi.dart';
 
 import 'nv_video_tables.generated.dart';
 import 'platform_backend.dart';
+import 'surface.dart';
 import 'uri_policy.dart';
-import 'video_hybrid.generated.dart';
+import 'video_hybrid_types.generated.dart';
 
 final class VideoViewAttachment {
   VideoViewAttachment(this.key, this.sizeObserver);
@@ -394,12 +395,3 @@ int clampVideoSeekMs(int rawPositionMs, int durationMs) {
   final saturated = rawPositionMs < 0 ? _maxSignedInt : rawPositionMs;
   return (durationMs > 0 && saturated > durationMs) ? durationMs : saturated;
 }
-
-/// Normalizes a raw `NvVideoResizeMode` integer into a valid enum constant (defaulting to `contain`).
-int normalizeVideoResizeMode(int fitMode) => switch (fitMode) {
-      NvVideoResizeMode.contain ||
-      NvVideoResizeMode.cover ||
-      NvVideoResizeMode.fill =>
-        fitMode,
-      _ => NvVideoResizeMode.contain,
-    };
