@@ -8,7 +8,7 @@ pub mod app;
 pub mod desktop;
 pub mod state;
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
-pub mod web_mount;
+pub mod mount;
 
 use nativeview_abi::SurfaceId;
 use nativeview_app::{ReactiveAppSpec, ReactiveSurfaceApp};

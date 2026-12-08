@@ -617,6 +617,15 @@ final class NvViewStyle {
         if (p instanceof ViewGroup) ((ViewGroup) p).removeView(v);
     }
 
+    /** Marks {@code view} and its descendants for re-measure after mid-layout {@code setLayoutParams}. */
+    static void forceLayoutSubtree(View view) {
+        view.forceLayout();
+        if (view instanceof ViewGroup) {
+            final ViewGroup vg = (ViewGroup) view;
+            for (int i = 0; i < vg.getChildCount(); i++) forceLayoutSubtree(vg.getChildAt(i));
+        }
+    }
+
     /** Unwraps {@link ContextWrapper} chains to find the hosting {@link Activity}, or {@code null}. */
     static Activity findActivity(Context context) {
         Context c = context;

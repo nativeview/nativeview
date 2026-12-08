@@ -453,7 +453,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
-        updateViewport(w, h);
+        updateViewport(w, h, true);
     }
 
     @Override
@@ -506,7 +506,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
         reducedMotionObserver.register();
         renderer.prealloc().onAttach(this, getContext());
         back.update(renderer.closeTarget(), renderer.hasBackHandler());
-        if (getWidth() > 0 && getHeight() > 0) updateViewport(getWidth(), getHeight());
+        if (getWidth() > 0 && getHeight() > 0) updateViewport(getWidth(), getHeight(), false);
     }
 
     @Override
@@ -547,7 +547,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
         }
     }
 
-    private void updateViewport(int widthPx, int heightPx) {
+    private void updateViewport(int widthPx, int heightPx, boolean fromSizeChanged) {
         if (destroyed || widthPx <= 0 || heightPx <= 0
                 || (widthPx == lastWidthPx && heightPx == lastHeightPx && density == lastDensity)) {
             return;
@@ -557,6 +557,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
         lastDensity = density;
         backend.setViewport(widthPx / density, heightPx / density, density);
         backend.render();
+        if (fromSizeChanged || isInLayout()) post(() -> { if (!destroyed) { NvViewStyle.forceLayoutSubtree(this); requestLayout(); } });
     }
 
     private void dispatchEmittedBatch(byte[] nv0vBatch) {

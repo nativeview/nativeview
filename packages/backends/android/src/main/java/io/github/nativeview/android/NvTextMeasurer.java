@@ -276,7 +276,7 @@ final class NvTextMeasurer implements NativeRuntime.TextMeasurer {
                 .build();
         float widestPx = 0f;
         for (int i = 0; i < layout.getLineCount(); i++) widestPx = Math.max(widestPx, layout.getLineWidth(i));
-        out[0] = (float) Math.ceil(widestPx / d);
+        out[0] = ceilWidthDp(widestPx, d);
         out[1] = (float) Math.ceil(layout.getHeight() / d);
         if (key != null) {
             final MeasureEntry entry = new MeasureEntry(out[0], out[1], isMin ? null : layout, null);
@@ -423,7 +423,7 @@ final class NvTextMeasurer implements NativeRuntime.TextMeasurer {
         final StaticLayout layout = b.build();
         float widestPx = 0f;
         for (int i = 0; i < layout.getLineCount(); i++) widestPx = Math.max(widestPx, layout.getLineWidth(i));
-        out[0] = (float) Math.ceil(widestPx / d);
+        out[0] = ceilWidthDp(widestPx, d);
         out[1] = (float) Math.ceil(layout.getHeight() / d);
         if (pKey != null) {
             final MeasureEntry entry = new MeasureEntry(out[0], out[1], null, layout);
@@ -506,7 +506,7 @@ final class NvTextMeasurer implements NativeRuntime.TextMeasurer {
                 float widestPx = 0f;
                 for (int i = 0; i < layout.getLineCount(); i++) widestPx = Math.max(widestPx, layout.getLineWidth(i));
                 final MeasureEntry entry = new MeasureEntry(
-                        (float) Math.ceil(widestPx / d), (float) Math.ceil(layout.getHeight() / d), null, layout);
+                        ceilWidthDp(widestPx, d), (float) Math.ceil(layout.getHeight() / d), null, layout);
                 synchronized (cacheLock) {
                     if (cacheEpoch.get() == epochBefore) {
                         paragraphCache.put(pKey, entry);
@@ -532,6 +532,12 @@ final class NvTextMeasurer implements NativeRuntime.TextMeasurer {
             }
         }
         return 0;
+    }
+
+    private static float ceilWidthDp(float widestPx, float d) {
+        if (widestPx <= 0f) return 0f;
+        final float slackPx = d != (float) Math.floor(d) ? 1f : 0f;
+        return (float) Math.ceil((widestPx + slackPx) / d);
     }
 
     /** CSS weight ({@code 100..900}) and italic as an Android typeface. */

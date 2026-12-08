@@ -74,6 +74,9 @@ final class NvTextView extends TextView implements NvBoxViews.PointerEventsTarge
         super(context);
         setIncludeFontPadding(false);
         setPadding(0, 0, 0, 0);
+        setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE);
+        setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE);
+        if (Build.VERSION.SDK_INT >= 35) setUseBoundsForWidth(false);
     }
 
     @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }

@@ -89,19 +89,20 @@ public final class NativeShareHost {
     }
 
     /**
-     * Called from {@code NvMainActivity.onCreate}: binds the host {@link Activity} and, when the
-     * Kotlin Direct-FFI {@code AndroidShareHost} + {@code ShareHostBridge} classes are present on
-     * the runtime classpath, registers the Direct-FFI share host automatically.
+     * Called from {@code NvMainActivity.onCreate}: binds the host {@link Activity} and registers
+     * the Direct-FFI share host automatically — preferring the Kotlin {@code AndroidShareHost} +
+     * {@code ShareHostBridge} when present on the classpath and falling back to pure-Java
+     * {@link ShareNative} in zero-Kotlin {@code android-view} builds.
      */
     public static void onHostCreate(Activity activity) {
         if (activity == null) return;
         ActivityResultDelegate delegate;
         synchronized (HOST_LOCK) {
             hostActivityRef = new WeakReference<>(activity);
-            delegate = activeDelegateRef != null ? activeDelegateRef.get() : null;
-            if (activeKotlinHost == null) {
+            if (activeKotlinHost == null && activeRegistration == null) {
                 tryRegisterDirectHostLocked(activity);
             }
+            delegate = activeDelegateRef != null ? activeDelegateRef.get() : null;
         }
         if (delegate != null) {
             delegate.onHostActivityAttached(activity);
@@ -155,26 +156,30 @@ public final class NativeShareHost {
             Class<?> hostCls = Class.forName("io.github.nativeview.share.AndroidShareHost");
             Class<?> bridgeCls = Class.forName("io.github.nativeview.hybrid.ShareHostBridge");
             Class<?> ifaceCls = Class.forName("io.github.nativeview.hybrid.HybridShareHost");
-            Class<?> directCls = Class.forName("io.github.nativeview.host.DirectHost");
+            Class<?> runtimeCls = Class.forName("io.github.nativeview.host.NativeRuntime");
 
-            Object host = hostCls.getConstructor(Context.class, Activity.class, java.util.concurrent.Executor.class)
-                    .newInstance(activity.getApplicationContext(), activity, null);
-            activeKotlinHost = host;
-
-            long regFn = (Long) directCls.getMethod("registerHostFnPtr").invoke(null);
-            long unregFn = (Long) directCls.getMethod("unregisterHostFnPtr").invoke(null);
-            long wireFn = (Long) directCls.getMethod("registerWireBridgeFnPtr").invoke(null);
+            long regFn = (Long) runtimeCls.getMethod("registerHostOpsPtr").invoke(null);
+            long unregFn = (Long) runtimeCls.getMethod("unregisterHostOpsPtr").invoke(null);
+            long wireFn = (Long) runtimeCls.getMethod("registerWireBridgePtr").invoke(null);
             if (regFn != 0L) {
+                Object host = hostCls.getConstructor(Context.class, Activity.class, java.util.concurrent.Executor.class)
+                        .newInstance(activity.getApplicationContext(), activity, null);
                 Object bridgeInstance = bridgeCls.getField("INSTANCE").get(null);
                 Method register = bridgeCls.getMethod(
                         "register", long.class, ifaceCls, long.class, long.class);
                 Object reg = register.invoke(bridgeInstance, regFn, host, unregFn, wireFn);
                 if (reg instanceof AutoCloseable) {
+                    activeKotlinHost = host;
                     activeRegistration = (AutoCloseable) reg;
+                    return;
                 }
             }
         } catch (Throwable ignored) {
-            // Pure-Java zero-Kotlin build or native library not yet loaded; Java host remains usable.
+            // Kotlin bridge absent (pure-Java android-view build) or native runtime unavailable.
+        }
+        final AutoCloseable javaReg = ShareNative.registerForActivity(activity);
+        if (javaReg != null) {
+            activeRegistration = javaReg;
         }
     }
 

@@ -47,6 +47,13 @@ public final class NvMainActivity extends Activity {
         super.onCreate(savedInstanceState);
         configureEdgeToEdge();
 
+        // Load native JNI shell before Direct-FFI module hosts register (Linking, Share, WebAuth).
+        try {
+            System.loadLibrary("nv_android_shell");
+        } catch (UnsatisfiedLinkError ignored) {
+            // Unit/Robolectric environments without `libnv_android_shell.so` stay runnable.
+        }
+
         // Registers Linking and replays this Activity's deep link (not a pairing intent) into the
         // fresh runtime, targeted at its own surface id.
         final Intent launchIntent = getIntent();

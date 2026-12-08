@@ -45,12 +45,15 @@ public final class ActivityWebAuth {
             final Method register = hostClass.getMethod(
                     "registerForActivity", NativeWebAuthHost.class, Activity.class);
             final Object result = register.invoke(null, nativeHost, activity);
-            return result instanceof AutoCloseable ? (AutoCloseable) result : null;
+            if (result instanceof AutoCloseable) {
+                return (AutoCloseable) result;
+            }
         } catch (ClassNotFoundException | NoSuchMethodException | UnsatisfiedLinkError e) {
-            return null;
+            // Fall through to pure-Java Direct-FFI registration below.
         } catch (ReflectiveOperationException e) {
-            return null;
+            // Fall through to pure-Java Direct-FFI registration below.
         }
+        return WebAuthNative.registerForActivity(nativeHost, activity);
     }
 
     /** Delivers an incoming callback URI to this Activity's host or any other active host. */

@@ -102,6 +102,9 @@ add_library(nv_android_shell SHARED
   ${_nv_direct_jni_sources}
   # The Android Linking leaf (`io.github.nativeview.linking.LinkingNative`), shared with `packages/packs/standard-android`.
   "${NV_REPO_ROOT}/packages/modules/linking/android/jni/Core.cpp"
+  # Pure-Java Android Share & WebAuth Direct-FFI leaves (`ShareNative`, `WebAuthNative`) for zero-Kotlin `android-view`.
+  "${NV_REPO_ROOT}/packages/modules/share/android/jni/Core.cpp"
+  "${NV_REPO_ROOT}/packages/modules/web-auth/android/jni/Core.cpp"
 )
 target_include_directories(nv_android_shell PRIVATE
   "${NV_JAVA_CONTRACT_DIR}"

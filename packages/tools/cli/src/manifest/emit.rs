@@ -289,6 +289,17 @@ pub(super) fn emit_android_manifest_xml(
          \x20           <category android:name=\"android.intent.category.BROWSABLE\" />\n\
          \x20           <data android:scheme=\"http\" />\n\
          \x20       </intent>\n\
+         \x20       <intent>\n\
+         \x20           <action android:name=\"android.support.customtabs.action.CustomTabsService\" />\n\
+         \x20       </intent>\n\
+         \x20       <intent>\n\
+         \x20           <action android:name=\"android.intent.action.SEND\" />\n\
+         \x20           <data android:mimeType=\"*/*\" />\n\
+         \x20       </intent>\n\
+         \x20       <intent>\n\
+         \x20           <action android:name=\"android.intent.action.SEND_MULTIPLE\" />\n\
+         \x20           <data android:mimeType=\"*/*\" />\n\
+         \x20       </intent>\n\
          \x20   </queries>\n",
     );
     let activity_name = match shell {

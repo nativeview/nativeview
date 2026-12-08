@@ -274,6 +274,11 @@ public final class NativeWebAuthHost {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         }
 
+        synchronized (lock) {
+            if (activeSession == session) {
+                session.launched = true;
+            }
+        }
         try {
             launchCtx.startActivity(intent);
         } catch (ActivityNotFoundException e) {
@@ -285,12 +290,6 @@ public final class NativeWebAuthHost {
         } catch (RuntimeException e) {
             clearIfSame(session);
             return STATUS_IO_ERROR;
-        }
-
-        synchronized (lock) {
-            if (activeSession == session) {
-                session.launched = true;
-            }
         }
         return STATUS_OK;
     }

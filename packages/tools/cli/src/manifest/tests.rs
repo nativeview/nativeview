@@ -157,6 +157,9 @@ assets = ["popup.js"]
     assert!(android_view.contains("android:targetSdkVersion=\"35\""));
     assert!(android_view.contains("android:name=\"io.github.nativeview.android.NvMainActivity\""));
     assert!(android_view.contains("android.permission.CAMERA"));
+    assert!(android_view.contains("android.support.customtabs.action.CustomTabsService"));
+    assert!(android_view.contains("android.intent.action.SEND"));
+    assert!(android_view.contains("android.intent.action.SEND_MULTIPLE"));
 
     let mv3 = manifest.emit_web_mv3_manifest_json(&info).expect("mv3 json");
     let parsed: Value = serde_json::from_str(&mv3).expect("valid json");
