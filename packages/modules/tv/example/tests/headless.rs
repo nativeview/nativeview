@@ -1,4 +1,5 @@
 //! Headless reactive spatial-focus verification for `packages/modules/tv/example`.
+#![cfg(not(target_arch = "wasm32"))]
 
 use nativeview_abi::{FrameId, SurfaceId};
 use nativeview_app::ReactiveRuntimeApp;

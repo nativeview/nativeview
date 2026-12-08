@@ -1,11 +1,14 @@
 //! Native Desktop Skia entry point for `packages/modules/tv/example`.
 
-use std::path::PathBuf;
-use std::process::ExitCode;
+#[cfg(target_arch = "wasm32")]
+fn main() {}
 
-use nativeview_tv_showcase::desktop::{run_tv_desktop, run_tv_smoke};
+#[cfg(not(target_arch = "wasm32"))]
+fn main() -> std::process::ExitCode {
+    use std::path::PathBuf;
+    use std::process::ExitCode;
 
-fn main() -> ExitCode {
+    use nativeview_tv_showcase::desktop::{run_tv_desktop, run_tv_smoke};
     let mut args = std::env::args().skip(1);
     let mut headless_smoke = false;
     let mut screenshot: Option<PathBuf> = None;

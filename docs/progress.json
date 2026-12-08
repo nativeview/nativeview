@@ -1311,6 +1311,9 @@
           "android": "verified",
           "web": "verified"
         },
+        "example_platforms": [
+          "web"
+        ],
         "disposition": "keep-and-harden",
         "summary": "Dense NodeId-keyed spatial focus engine (overrides, group memory, modal traps, wrap, repeat throttle), 6-vendor zero-alloc web key normalizer, gamepad repeater, nativeview-tv-web InputInterceptor/DefaultAction leaf, Android TV NvTvInputBridge Kotlin leaf + disposition-aware Activity Back/Gamepad-B forwarding (Robolectric verified), Apple TV tvOS Siri Remote/Menu/spatial focus tests + AppleTVSimulator SDK compile verification, CountingAlloc + Criterion guards, and live Kitchen Sink Chrome CDP E2E (Standard Gamepad + Tizen/webOS UA).",
         "gaps": [

@@ -1,4 +1,5 @@
 //! CPU-Skia rendering verification for `packages/modules/tv/example`.
+#![cfg(not(target_arch = "wasm32"))]
 
 use nativeview_tv_showcase::desktop::run_tv_smoke;
 
