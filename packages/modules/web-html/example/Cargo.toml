@@ -1,0 +1,36 @@
+[workspace]
+
+[package]
+name = "nativeview-example-web-html-showcase"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "nativeview_web_html_showcase"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+web = ["dep:wasm-bindgen"]
+
+[dependencies]
+nativeview-abi = { path = "../../../core/abi" }
+nativeview-app = { path = "../../../core/app" }
+nativeview-backend-web = { path = "../../../backends/web", features = ["ssr"] }
+nativeview-engine = { path = "../../../core/engine" }
+nativeview-reactive = { path = "../../../core/reactive" }
+nativeview-store = { path = "../../../core/store" }
+nativeview-style = { path = "../../../core/style" }
+nativeview-tables = { path = "../../../core/tables" }
+nativeview-view = { path = "../../../core/view" }
+nativeview-web-html = { path = "..", features = ["view"] }
+nativeview-web-html-web = { path = "../web" }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+nativeview-backend-web-runtime = { path = "../../../backends/web-runtime" }
+wasm-bindgen = { version = "0.2.130", optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "0.3"
+web-sys = { version = "0.3", features = ["Document", "Element", "HtmlButtonElement", "HtmlDialogElement", "HtmlDetailsElement", "HtmlElement", "HtmlFormElement", "Window"] }

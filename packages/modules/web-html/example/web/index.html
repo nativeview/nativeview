@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NativeView Web-HTML Showcase</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 24px;
+      background: #020617;
+      color: #f8fafc;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    #app {
+      display: flex;
+      justify-content: center;
+    }
+    dialog[open] {
+      position: static;
+      margin: 0;
+      color: inherit;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+    th, td {
+      text-align: left;
+      padding: 6px 10px;
+      border-bottom: 1px solid #334155;
+    }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+  <script type="module">
+    import init, { start_web_html_showcase } from "./pkg/nativeview_web_html_showcase.js";
+    await init();
+    window.__nvWebHtmlShowcase = start_web_html_showcase("app");
+  </script>
+</body>
+</html>
