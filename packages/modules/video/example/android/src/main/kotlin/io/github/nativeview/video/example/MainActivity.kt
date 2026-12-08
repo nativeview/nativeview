@@ -10,6 +10,7 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -48,7 +49,7 @@ class MainActivity : Activity() {
         if (savedInstanceState != null) {
             controller.restoreControls(
                 driver = restoredDriver,
-                uri = savedInstanceState.getString(STATE_SOURCE_URI, Presets.safeSources.first().uri),
+                uri = savedInstanceState.getString(STATE_ACTIVE_SOURCE_URI, Presets.safeSources.first().uri),
                 fitMode = savedInstanceState.getInt(STATE_RESIZE_MODE, VideoResizeMode.CONTAIN),
                 controls = savedInstanceState.getBoolean(STATE_CONTROLS_ENABLED, true),
                 vol = savedInstanceState.getFloat(STATE_VOLUME, Presets.DEFAULT_VOLUME),
@@ -63,12 +64,12 @@ class MainActivity : Activity() {
         controller.onChanged = { renderState() }
         controller.attachStage(stageContainer)
         controller.queryCapabilities()
-        val initialUri = if (controller.driverMode == DriverMode.MediaPlayer && savedInstanceState == null) {
-            ""
-        } else {
-            controller.sourceUri
+        if (savedInstanceState == null) {
+            val initialUri = if (controller.driverMode == DriverMode.MediaPlayer) "" else controller.sourceUri
+            controller.createSession(uri = initialUri, autoplay = false)
+        } else if (savedInstanceState.getBoolean(STATE_HAS_ACTIVE_SESSION, true)) {
+            controller.createSession(uri = controller.sourceUri, autoplay = false)
         }
-        controller.createSession(uri = initialUri, autoplay = false)
         renderState()
     }
 
@@ -76,7 +77,9 @@ class MainActivity : Activity() {
         super.onSaveInstanceState(outState)
         if (!::controller.isInitialized) return
         outState.putString(STATE_DRIVER_MODE, controller.driverMode.name)
-        outState.putString(STATE_SOURCE_URI, sourceInput.text.toString())
+        outState.putString(STATE_ACTIVE_SOURCE_URI, controller.sourceUri)
+        outState.putString(STATE_DRAFT_SOURCE_URI, sourceInput.text.toString())
+        outState.putBoolean(STATE_HAS_ACTIVE_SESSION, controller.activeSessionId > 0)
         outState.putString(STATE_SEEK_INPUT, seekInput.text.toString())
         outState.putInt(STATE_RESIZE_MODE, controller.resizeMode)
         outState.putBoolean(STATE_CONTROLS_ENABLED, controller.controlsEnabled)
@@ -163,7 +166,7 @@ class MainActivity : Activity() {
         container.addView(sectionHeader("Media Source & Presets"))
         sourceInput = EditText(this).apply {
             tag = TAG_INPUT_SOURCE
-            setText(savedInstanceState?.getString(STATE_SOURCE_URI) ?: controller.sourceUri)
+            setText(savedInstanceState?.getString(STATE_DRAFT_SOURCE_URI) ?: controller.sourceUri)
         }
         container.addView(sourceInput)
         container.addView(buttonRow(listOf(
@@ -224,8 +227,13 @@ class MainActivity : Activity() {
                 tag = TAG_BTN_SEEK_CUSTOM
                 text = "Seek ms"
                 setOnClickListener {
-                    val target = seekInput.text.toString().trim().toLongOrNull() ?: 0L
-                    controller.seekTo(target)
+                    val raw = seekInput.text.toString().trim()
+                    val target = raw.toLongOrNull()
+                    if (target == null || target < 0L) {
+                        controller.reportInvalidSeekInput(raw)
+                    } else {
+                        controller.seekTo(target)
+                    }
                 }
             },
         )))
@@ -354,10 +362,37 @@ class MainActivity : Activity() {
         setPadding(0, dp(12), 0, dp(4))
     }
 
-    private fun buttonRow(buttons: List<Button>): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        for (btn in buttons) {
-            addView(btn)
+    private fun buttonRow(buttons: List<Button>): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        val padH = dp(10)
+        val padV = dp(6)
+        val gap = dp(6)
+        for ((idx, btn) in buttons.withIndex()) {
+            btn.isAllCaps = false
+            btn.minWidth = 0
+            btn.minimumWidth = 0
+            btn.setPadding(padH, padV, padH, padV)
+            btn.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                if (idx < buttons.lastIndex) {
+                    marginEnd = gap
+                }
+            }
+            row.addView(btn)
+        }
+        return HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(
+                row,
+                ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
         }
     }
 
@@ -475,7 +510,9 @@ class MainActivity : Activity() {
         const val TAG_EVENT_LOG = "event_log"
 
         private const val STATE_DRIVER_MODE = "nv.video.driver_mode"
-        private const val STATE_SOURCE_URI = "nv.video.source_uri"
+        private const val STATE_ACTIVE_SOURCE_URI = "nv.video.active_source_uri"
+        private const val STATE_DRAFT_SOURCE_URI = "nv.video.draft_source_uri"
+        private const val STATE_HAS_ACTIVE_SESSION = "nv.video.has_active_session"
         private const val STATE_SEEK_INPUT = "nv.video.seek_input"
         private const val STATE_RESIZE_MODE = "nv.video.resize_mode"
         private const val STATE_CONTROLS_ENABLED = "nv.video.controls_enabled"

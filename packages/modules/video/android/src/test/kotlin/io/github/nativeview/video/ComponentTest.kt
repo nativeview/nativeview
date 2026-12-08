@@ -250,4 +250,57 @@ class ComponentTest {
         assertEquals(0, videoHost.sessionCount())
         assertEquals(1, backends.single().releaseCount)
     }
+
+    @Test
+    fun detachAndCleanupCancelsPendingSizeCallbacksZeroesDimensionsAndAllowsRebind() {
+        val surfaceToken = 11L or (1L shl 32)
+        val sid1 = videoHost.createSession(
+            surfaceToken,
+            VideoPlayerConfig(sourceUri = "https://example.com/first.mp4", volume = 1.0f),
+        )
+        val sid2 = videoHost.createSession(
+            surfaceToken,
+            VideoPlayerConfig(sourceUri = "https://example.com/second.mp4", volume = 1.0f),
+        )
+        backends[0].triggerPrepared(15_000L, 1280, 720)
+        backends[1].triggerPrepared(25_000L, 640, 480)
+
+        val container = VideoPlayerContainerView(RuntimeEnvironment.getApplication(), videoHost)
+        container.layout(0, 0, 400, 400)
+        container.bind(sid1)
+        assertEquals(1280, container.videoWidth)
+        assertEquals(720, container.videoHeight)
+
+        // Post a background-thread video size callback without flushing the main looper yet.
+        val latch = CountDownLatch(1)
+        Thread {
+            backends[0].triggerVideoSizeChanged(1920, 1080)
+            latch.countDown()
+        }.start()
+        latch.await(2, TimeUnit.SECONDS)
+
+        // detachAndCleanup cancels pending mainHandler callbacks, zeroes dimensions, and removes holder callback.
+        container.detachAndCleanup()
+        assertEquals(0, container.boundSessionId)
+        assertEquals(0, container.videoWidth)
+        assertEquals(0, container.videoHeight)
+        val shadowHolder = shadowOf(container.surfaceView).fakeSurfaceHolder
+        assertEquals(0, shadowHolder.callbacks.size)
+
+        // Flushing the main looper must NOT resurrect stale dimensions from the cancelled callback.
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0, container.videoWidth)
+        assertEquals(0, container.videoHeight)
+
+        // Subsequent bind(sid2) re-registers the SurfaceHolder.Callback so surfaceCreated attaches display cleanly.
+        container.bind(sid2)
+        assertEquals(sid2, container.boundSessionId)
+        assertEquals(640, container.videoWidth)
+        assertEquals(480, container.videoHeight)
+        assertEquals(1, shadowHolder.callbacks.size)
+
+        val holder = container.surfaceView.holder
+        for (cb in shadowHolder.callbacks) cb.surfaceCreated(holder)
+        assertSame(holder, backends[1].displayHolder)
+    }
 }

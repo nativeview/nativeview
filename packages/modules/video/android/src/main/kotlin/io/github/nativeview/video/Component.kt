@@ -52,11 +52,12 @@ class VideoPlayerContainerView(
 
     private var activeHolder: SurfaceHolder? = null
     private var attachedToHost: Boolean = false
+    private var holderCallbackRegistered: Boolean = false
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val sizeObserver = VideoSizeObserver { width, height ->
         val applySize = {
-            if (videoWidth != width || videoHeight != height) {
+            if (attachedToHost && boundSessionId != 0 && (videoWidth != width || videoHeight != height)) {
                 videoWidth = width
                 videoHeight = height
                 relayoutSurfaceIfSized()
@@ -100,7 +101,14 @@ class VideoPlayerContainerView(
             surfaceView,
             LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, Gravity.CENTER),
         )
-        surfaceView.holder.addCallback(holderCallback)
+        ensureHolderCallbackRegistered()
+    }
+
+    private fun ensureHolderCallbackRegistered() {
+        if (!holderCallbackRegistered) {
+            surfaceView.holder.addCallback(holderCallback)
+            holderCallbackRegistered = true
+        }
     }
 
     fun bind(
@@ -109,6 +117,7 @@ class VideoPlayerContainerView(
         controls: Boolean = true,
         poster: String = "",
     ) {
+        ensureHolderCallbackRegistered()
         val normalizedFit = when (fit) {
             VideoResizeMode.CONTAIN, VideoResizeMode.COVER, VideoResizeMode.FILL -> fit
             else -> VideoResizeMode.CONTAIN
@@ -158,13 +167,19 @@ class VideoPlayerContainerView(
     }
 
     fun detachAndCleanup() {
+        mainHandler.removeCallbacksAndMessages(null)
         val sid = boundSessionId
         if (sid != 0 && attachedToHost) {
             host.detachSessionSurface(sid, this)
         }
         attachedToHost = false
         boundSessionId = 0
-        surfaceView.holder.removeCallback(holderCallback)
+        videoWidth = 0
+        videoHeight = 0
+        if (holderCallbackRegistered) {
+            surfaceView.holder.removeCallback(holderCallback)
+            holderCallbackRegistered = false
+        }
         activeHolder = null
     }
 
@@ -179,6 +194,7 @@ class VideoPlayerContainerView(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        ensureHolderCallbackRegistered()
         val sid = boundSessionId
         if (sid != 0 && !attachedToHost) {
             attachedToHost = host.attachSessionSurface(

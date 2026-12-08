@@ -16,18 +16,32 @@ import io.github.nativeview.video.VideoEventSink
  */
 class DetachableVideoEventSink(
     @Volatile var delegate: VideoEventSink? = null,
+    private val mainHandler: Handler? = null,
 ) : VideoEventSink {
 
     fun detach() {
         delegate = null
     }
 
+    private inline fun deliver(crossinline action: (VideoEventSink) -> Unit) {
+        val target = delegate ?: return
+        val handler = mainHandler
+        if (handler == null || Looper.myLooper() == handler.looper) {
+            action(target)
+        } else {
+            handler.post {
+                val active = delegate ?: return@post
+                action(active)
+            }
+        }
+    }
+
     override fun emitReady(surfaceToken: Long, sessionId: Int, durationMs: Long, width: Int, height: Int) {
-        delegate?.emitReady(surfaceToken, sessionId, durationMs, width, height)
+        deliver { it.emitReady(surfaceToken, sessionId, durationMs, width, height) }
     }
 
     override fun emitStateChanged(surfaceToken: Long, sessionId: Int, state: VideoPlaybackState) {
-        delegate?.emitStateChanged(surfaceToken, sessionId, state)
+        deliver { it.emitStateChanged(surfaceToken, sessionId, state) }
     }
 
     override fun emitProgress(
@@ -37,15 +51,15 @@ class DetachableVideoEventSink(
         durationMs: Long,
         bufferedMs: Long,
     ) {
-        delegate?.emitProgress(surfaceToken, sessionId, positionMs, durationMs, bufferedMs)
+        deliver { it.emitProgress(surfaceToken, sessionId, positionMs, durationMs, bufferedMs) }
     }
 
     override fun emitEnded(surfaceToken: Long, sessionId: Int) {
-        delegate?.emitEnded(surfaceToken, sessionId)
+        deliver { it.emitEnded(surfaceToken, sessionId) }
     }
 
     override fun emitError(surfaceToken: Long, sessionId: Int, code: Int, message: String) {
-        delegate?.emitError(surfaceToken, sessionId, code, message)
+        deliver { it.emitError(surfaceToken, sessionId, code, message) }
     }
 }
 

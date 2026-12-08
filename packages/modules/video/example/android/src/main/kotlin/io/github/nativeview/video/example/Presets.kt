@@ -55,10 +55,10 @@ enum class PolicyProbe(val tagKey: String, val label: String) {
 }
 
 enum class ClampProbe(val tagKey: String, val label: String) {
-    LowVolume("clamp_vol_low", "Clamp: Vol -0.1 -> 0.0"),
-    HighVolume("clamp_vol_high", "Clamp: Vol 1.5 -> 1.0"),
-    LowRate("clamp_rate_low", "Clamp: Rate 0.01x -> min"),
-    HighRate("clamp_rate_high", "Clamp: Rate 32.0x -> max"),
+    LowVolume("vol_low", "Clamp: Vol -0.1 -> 0.0"),
+    HighVolume("vol_high", "Clamp: Vol 1.5 -> 1.0"),
+    LowRate("rate_low", "Clamp: Rate 0.01x -> min"),
+    HighRate("rate_high", "Clamp: Rate 32.0x -> max"),
 }
 
 object Presets {

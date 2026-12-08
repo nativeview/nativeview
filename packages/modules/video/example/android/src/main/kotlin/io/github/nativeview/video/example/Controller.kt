@@ -30,7 +30,9 @@ class ShowcaseController(
     private val appContext: Context = context.applicationContext ?: context
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    val eventSink: DetachableVideoEventSink = DetachableVideoEventSink(this)
+    @Volatile
+    var eventSink: DetachableVideoEventSink = DetachableVideoEventSink(null)
+        private set
 
     var driverMode: DriverMode = initialDriverMode
         private set
@@ -74,6 +76,8 @@ class ShowcaseController(
         private set
     var operationCount: Int = 0
         private set
+
+    @Volatile
     var isShutdown: Boolean = false
         private set
     var activePlayerView: VideoPlayerContainerView? = null
@@ -90,6 +94,8 @@ class ShowcaseController(
 
     private fun buildHost(mode: DriverMode): AndroidVideoHost {
         latestOfflineBackend = null
+        val hostSink = DetachableVideoEventSink(delegate = this, mainHandler = mainHandler)
+        eventSink = hostSink
         val factory = mediaFactoryOverride ?: when (mode) {
             DriverMode.Offline -> MediaBackendFactory {
                 OfflineMediaBackend(mainHandler).also { latestOfflineBackend = it }
@@ -99,7 +105,7 @@ class ShowcaseController(
         return AndroidVideoHost(
             context = appContext,
             mediaFactory = factory,
-            eventSink = eventSink,
+            eventSink = hostSink,
             progressHandler = mainHandler,
         )
     }
@@ -122,14 +128,10 @@ class ShowcaseController(
         sourceUri = uri
         resizeMode = normalizeResizeMode(fitMode)
         controlsEnabled = controls
-        volume = if (vol.isFinite()) vol.coerceIn(0.0f, 1.0f) else Presets.DEFAULT_VOLUME
+        volume = runCatching { UriPolicy.validateVolume(vol) }.getOrDefault(Presets.DEFAULT_VOLUME)
         muted = isMuted
         looping = isLooping
-        playbackRate = if (rate.isFinite() && rate > 0.0f) {
-            rate.coerceIn(UriPolicy.minPlaybackRate, UriPolicy.maxPlaybackRate)
-        } else {
-            Presets.DEFAULT_RATE
-        }
+        playbackRate = runCatching { UriPolicy.validatePlaybackRate(rate) }.getOrDefault(Presets.DEFAULT_RATE)
         allowBackgroundAudio = backgroundAudio
     }
 
@@ -150,6 +152,11 @@ class ShowcaseController(
     }
 
     private fun recreateHost(mode: DriverMode) {
+        // Detach old host's event sink and cancel pending callbacks BEFORE tearing down view/sessions/host
+        // so stale Paused events or sessionId == 1 callbacks cannot leak across host switches.
+        eventSink.detach()
+        host.detachEventSink()
+        mainHandler.removeCallbacksAndMessages(null)
         activePlayerView?.detachAndCleanup()
         activePlayerView = null
         val prevSid = activeSessionId
@@ -280,6 +287,16 @@ class ShowcaseController(
         "Seek #$sid -> ${positionMs}ms"
     }
 
+    fun reportInvalidSeekInput(raw: String) {
+        if (isShutdown) return
+        val error = WireCodec.DirectException(
+            WireCodec.ModStatus.INVALID_ARG.code,
+            "seek position must be a non-negative integer in ms (got '$raw')",
+        )
+        recordFailure("Seek Rejected", error)
+        notifyChanged()
+    }
+
     fun setVolume(vol: Float) {
         if (isShutdown) return
         val sid = activeSessionId
@@ -401,22 +418,9 @@ class ShowcaseController(
 
     fun runPolicyProbe(probe: PolicyProbe) {
         if (isShutdown) return
-        when (probe) {
-            PolicyProbe.JavascriptScheme -> probeInvalidUri("javascript:alert(1)", probe.label)
-            PolicyProbe.BareFileScheme -> probeInvalidUri("file:", probe.label)
-            PolicyProbe.DataScheme -> probeInvalidUri("data:video/mp4;base64,AAAA", probe.label)
-            PolicyProbe.BlobScheme -> probeInvalidUri("blob:https://example.com/123", probe.label)
-            PolicyProbe.MissingAuthority -> probeInvalidUri("https:///missing-host.mp4", probe.label)
-            PolicyProbe.EmbeddedNul -> probeInvalidUri("https://example.com/a\u0000b.mp4", probe.label)
-            PolicyProbe.ControlChars -> probeInvalidUri("https://example.com/v.mp4\r\n", probe.label)
-            PolicyProbe.OversizedUri -> probeInvalidUri(Presets.oversizedUri('u'), probe.label)
-            PolicyProbe.ZeroRate -> probeInvalidRate(0.0f, probe.label)
-            PolicyProbe.NegativeRate -> probeInvalidRate(-1.0f, probe.label)
-            PolicyProbe.NanRate -> probeInvalidRate(Float.NaN, probe.label)
-            PolicyProbe.InfiniteRate -> probeInvalidRate(Float.POSITIVE_INFINITY, probe.label)
-            PolicyProbe.NanVolume -> probeInvalidVolume(Float.NaN, probe.label)
-            PolicyProbe.PositiveInfinityVolume -> probeInvalidVolume(Float.POSITIVE_INFINITY, probe.label)
-            PolicyProbe.NegativeInfinityVolume -> probeInvalidVolume(Float.NEGATIVE_INFINITY, probe.label)
+        runGuarded("${probe.label} Rejected") {
+            ShowcaseProbes.executePolicyProbe(probe, host, surfaceToken, activeSessionId)
+            record("Unexpectedly accepted ${probe.label}")
         }
     }
 
@@ -445,6 +449,10 @@ class ShowcaseController(
     fun shutdown() {
         if (isShutdown) return
         isShutdown = true
+        onChanged = null
+        eventSink.detach()
+        host.detachEventSink()
+        mainHandler.removeCallbacksAndMessages(null)
         val sid = activeSessionId
         activePlayerView?.detachAndCleanup()
         activePlayerView = null
@@ -459,18 +467,15 @@ class ShowcaseController(
         snapshot = null
         stageContainer?.removeAllViews()
         stageContainer = null
-        eventSink.detach()
-        host.detachEventSink()
-        onChanged = null
         host.close()
     }
 
     override fun emitReady(surfaceToken: Long, sessionId: Int, durationMs: Long, width: Int, height: Int) {
-        recordEvent(sessionId, "ready(#$sessionId, dur=${durationMs}ms, ${width}x${height})")
+        dispatchToMain { recordEvent(sessionId, "ready(#$sessionId, dur=${durationMs}ms, ${width}x${height})") }
     }
 
     override fun emitStateChanged(surfaceToken: Long, sessionId: Int, state: VideoPlaybackState) {
-        recordEvent(sessionId, "stateChanged(#$sessionId -> $state)")
+        dispatchToMain { recordEvent(sessionId, "stateChanged(#$sessionId -> $state)") }
     }
 
     override fun emitProgress(
@@ -480,18 +485,35 @@ class ShowcaseController(
         durationMs: Long,
         bufferedMs: Long,
     ) {
-        recordEvent(sessionId, "progress(#$sessionId, pos=${positionMs}/${durationMs}ms, buf=${bufferedMs}ms)")
+        dispatchToMain {
+            recordEvent(sessionId, "progress(#$sessionId, pos=${positionMs}/${durationMs}ms, buf=${bufferedMs}ms)")
+        }
     }
 
     override fun emitEnded(surfaceToken: Long, sessionId: Int) {
-        recordEvent(sessionId, "ended(#$sessionId)")
+        dispatchToMain { recordEvent(sessionId, "ended(#$sessionId)") }
     }
 
     override fun emitError(surfaceToken: Long, sessionId: Int, code: Int, message: String) {
-        if (isShutdown) return
-        lastErrorStatus = code
-        lastError = "EVENT($code): $message"
-        recordEvent(sessionId, "error(#$sessionId, code=$code, $message)")
+        dispatchToMain {
+            lastErrorStatus = code
+            lastError = "EVENT($code): $message"
+            recordEvent(sessionId, "error(#$sessionId, code=$code, $message)")
+        }
+    }
+
+    private inline fun dispatchToMain(crossinline block: () -> Unit) {
+        val activeSink = eventSink
+        if (isShutdown || activeSink.delegate == null) return
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            mainHandler.post {
+                if (!isShutdown && activeSink.delegate != null && activeSink === eventSink) {
+                    block()
+                }
+            }
+        }
     }
 
     private fun recordEvent(sessionId: Int, summary: String) {
@@ -503,46 +525,6 @@ class ShowcaseController(
         }
         appendLog("#${nextLogId++} EVT: $summary")
         notifyChanged()
-    }
-
-    private fun probeInvalidUri(uri: String, label: String) = runGuarded("$label Rejected") {
-        val sid = activeSessionId
-        if (sid > 0) {
-            host.setSource(surfaceToken, sid, uri)
-        } else if (uri.isEmpty()) {
-            UriPolicy.validateMediaUri(uri)
-        } else {
-            val leaked = host.createSession(
-                surfaceToken,
-                VideoPlayerConfig(sourceUri = uri, volume = 1.0f, playbackRate = 1.0f),
-            )
-            host.closeSession(surfaceToken, leaked)
-        }
-        record("Unexpectedly accepted $label")
-    }
-
-    private fun probeInvalidRate(rate: Float, label: String) = runGuarded("$label Rejected") {
-        val sid = activeSessionId
-        if (sid > 0) {
-            host.setPlaybackRate(surfaceToken, sid, rate)
-        } else {
-            UriPolicy.validatePlaybackRate(rate)
-        }
-        record("Unexpectedly accepted $label")
-    }
-
-    private fun probeInvalidVolume(vol: Float, label: String) = runGuarded("$label Rejected") {
-        val sid = activeSessionId
-        if (sid > 0) {
-            host.setVolume(surfaceToken, sid, vol)
-        } else {
-            val leaked = host.createSession(
-                surfaceToken,
-                VideoPlayerConfig(sourceUri = "", volume = vol, playbackRate = 1.0f),
-            )
-            host.closeSession(surfaceToken, leaked)
-        }
-        record("Unexpectedly accepted $label")
     }
 
     private inline fun runGuarded(failureOp: String, block: () -> Unit) {

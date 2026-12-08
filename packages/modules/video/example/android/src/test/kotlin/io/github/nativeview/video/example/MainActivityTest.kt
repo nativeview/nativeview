@@ -21,6 +21,7 @@ import io.github.nativeview.video.generated.NvVideoTables.Values.VideoResizeMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -34,6 +35,9 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowMediaPlayer
 import org.robolectric.shadows.util.DataSource
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
@@ -202,21 +206,35 @@ class MainActivityTest {
             assertEquals(VideoPlaybackState.Ready, activity.controller.snapshot!!.state)
 
             // Bounds clamping probes match single-source UriPolicy clamping.
-            activity.findByTag<Button>("clamp_clamp_vol_low").performClick()
+            activity.findByTag<Button>("clamp_vol_low").performClick()
             assertEquals(0.0f, activity.controller.snapshot!!.volume, 1e-6f)
             assertNull(activity.controller.lastError)
 
-            activity.findByTag<Button>("clamp_clamp_vol_high").performClick()
+            activity.findByTag<Button>("clamp_vol_high").performClick()
             assertEquals(1.0f, activity.controller.snapshot!!.volume, 1e-6f)
             assertNull(activity.controller.lastError)
 
-            activity.findByTag<Button>("clamp_clamp_rate_low").performClick()
+            activity.findByTag<Button>("clamp_rate_low").performClick()
             assertEquals(UriPolicy.minPlaybackRate, activity.controller.snapshot!!.playbackRate, 1e-6f)
             assertNull(activity.controller.lastError)
 
-            activity.findByTag<Button>("clamp_clamp_rate_high").performClick()
+            activity.findByTag<Button>("clamp_rate_high").performClick()
             assertEquals(UriPolicy.maxPlaybackRate, activity.controller.snapshot!!.playbackRate, 1e-6f)
             assertNull(activity.controller.lastError)
+
+            // Invalid seek inputs (non-numeric and negative) fail explicitly with INVALID_ARG.
+            val posBeforeInvalidSeek = activity.controller.snapshot!!.positionMs
+            activity.findByTag<EditText>(MainActivity.TAG_INPUT_SEEK_MS).setText("not-a-number")
+            activity.findByTag<Button>(MainActivity.TAG_BTN_SEEK_CUSTOM).performClick()
+            assertEquals(WireCodec.ModStatus.INVALID_ARG.code, activity.controller.lastErrorStatus)
+            assertTrue(activity.controller.lastError!!.contains("INVALID_ARG"))
+            assertEquals(posBeforeInvalidSeek, activity.controller.snapshot!!.positionMs)
+
+            activity.findByTag<EditText>(MainActivity.TAG_INPUT_SEEK_MS).setText("-500")
+            activity.findByTag<Button>(MainActivity.TAG_BTN_SEEK_CUSTOM).performClick()
+            assertEquals(WireCodec.ModStatus.INVALID_ARG.code, activity.controller.lastErrorStatus)
+            assertTrue(activity.controller.lastError!!.contains("INVALID_ARG"))
+            assertEquals(posBeforeInvalidSeek, activity.controller.snapshot!!.positionMs)
 
             // Empty source preset creates an Idle session.
             activity.findByTag<Button>("preset_empty_idle").performClick()
@@ -373,6 +391,8 @@ class MainActivityTest {
         shadowOf(Looper.getMainLooper()).idle()
 
         first.findByTag<EditText>(MainActivity.TAG_INPUT_SOURCE).setText("https://cdn.nativeview.org/demo/saved.mp4")
+        first.findByTag<Button>(MainActivity.TAG_BTN_SET_SOURCE).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
         first.findByTag<EditText>(MainActivity.TAG_INPUT_SEEK_MS).setText("30000")
         first.findByTag<Button>("resize_cover").performClick()
         first.findByTag<Button>("rate_1_5").performClick()
@@ -423,5 +443,140 @@ class MainActivityTest {
             secondController.destroy()
         }
         assertEquals(0, second.controller.host.sessionCount())
+    }
+
+    @Test
+    fun backgroundThreadEventSinkCallbacksMarshalOntoMainLooperSafely() {
+        val activityController = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = activityController.get()
+        try {
+            shadowOf(Looper.getMainLooper()).idle()
+            val sid = activity.controller.activeSessionId
+            val sink = activity.controller.eventSink
+            val backend = activity.controller.latestOfflineBackend!!
+            val eventsBefore = activity.controller.eventCount
+            val workerFailure = AtomicReference<Throwable?>(null)
+            val latch = CountDownLatch(1)
+
+            Thread {
+                try {
+                    sink.emitProgress(ShowcaseController.DEFAULT_SURFACE_TOKEN, sid, 4_321L, 90_000L, 45_000L)
+                    backend.simulateError(MediaPlayer.MEDIA_ERROR_TIMED_OUT, -110)
+                } catch (t: Throwable) {
+                    workerFailure.set(t)
+                } finally {
+                    latch.countDown()
+                }
+            }.start()
+
+            assertTrue(latch.await(2, TimeUnit.SECONDS))
+            assertNull("Background callback must not throw", workerFailure.get())
+
+            // Flush main looper so marshaled callbacks update controller state and UI views cleanly.
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(activity.controller.eventCount >= eventsBefore + 2)
+            assertEquals(MediaPlayer.MEDIA_ERROR_TIMED_OUT, activity.controller.lastErrorStatus)
+            val statusText = activity.findByTag<TextView>(MainActivity.TAG_STATUS_READOUT).text.toString()
+            assertTrue(statusText.contains("EVENT(${MediaPlayer.MEDIA_ERROR_TIMED_OUT})"))
+            val logText = activity.findByTag<TextView>(MainActivity.TAG_EVENT_LOG).text.toString()
+            assertTrue(logText.contains("EVT: progress(#$sid, pos=4321/90000ms"))
+            assertTrue(logText.contains("EVT: error(#$sid, code=${MediaPlayer.MEDIA_ERROR_TIMED_OUT}"))
+        } finally {
+            activityController.destroy()
+        }
+    }
+
+    @Test
+    fun driverSwitchAllocatesFreshEventSinkAndDetachesPreviousHostCleanly() {
+        val activityController = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = activityController.get()
+        try {
+            shadowOf(Looper.getMainLooper()).idle()
+            activity.findByTag<Button>(MainActivity.TAG_BTN_PLAY).performClick()
+            val oldSink = activity.controller.eventSink
+            val oldSessionId = activity.controller.activeSessionId
+
+            activity.findByTag<Button>("driver_mediaplayer").performClick()
+            val newSink = activity.controller.eventSink
+            assertNotSame(oldSink, newSink)
+            assertNull(oldSink.delegate)
+            assertNotNull(newSink.delegate)
+
+            // Late event delivered through the detached old sink must be completely ignored.
+            val countAfterSwitch = activity.controller.eventCount
+            oldSink.emitStateChanged(
+                ShowcaseController.DEFAULT_SURFACE_TOKEN,
+                oldSessionId,
+                VideoPlaybackState.Paused,
+            )
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(countAfterSwitch, activity.controller.eventCount)
+            assertEquals(VideoPlaybackState.Idle, activity.controller.snapshot!!.state)
+        } finally {
+            activityController.destroy()
+        }
+    }
+
+    @Test
+    fun recreatePreservesMediaPlayerIdleUnappliedInvalidDraftAndClosedSession() {
+        // 1. MediaPlayer idle mode (empty active URI) stays idle on recreate.
+        val mpController = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val mpFirst = mpController.get()
+        shadowOf(Looper.getMainLooper()).idle()
+        mpFirst.findByTag<Button>("driver_mediaplayer").performClick()
+        assertEquals(DriverMode.MediaPlayer, mpFirst.controller.driverMode)
+        assertEquals("", mpFirst.controller.sourceUri)
+        assertEquals(VideoPlaybackState.Idle, mpFirst.controller.snapshot!!.state)
+
+        val mpRecreated = mpController.recreate()
+        try {
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(DriverMode.MediaPlayer, mpRecreated.get().controller.driverMode)
+            assertEquals("", mpRecreated.get().controller.sourceUri)
+            assertTrue(mpRecreated.get().controller.activeSessionId > 0)
+            assertEquals(VideoPlaybackState.Idle, mpRecreated.get().controller.snapshot!!.state)
+            assertNull(mpRecreated.get().controller.lastError)
+        } finally {
+            mpRecreated.destroy()
+        }
+
+        // 2. Unapplied invalid draft in sourceInput does not break active session recreation.
+        val draftController = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val draftFirst = draftController.get()
+        shadowOf(Looper.getMainLooper()).idle()
+        val validActiveUri = draftFirst.controller.sourceUri
+        draftFirst.findByTag<EditText>(MainActivity.TAG_INPUT_SOURCE).setText("javascript:alert(1)")
+
+        val draftRecreated = draftController.recreate()
+        try {
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(validActiveUri, draftRecreated.get().controller.sourceUri)
+            assertEquals(
+                "javascript:alert(1)",
+                draftRecreated.get().findByTag<EditText>(MainActivity.TAG_INPUT_SOURCE).text.toString(),
+            )
+            assertTrue(draftRecreated.get().controller.activeSessionId > 0)
+            assertNull(draftRecreated.get().controller.lastError)
+            assertEquals(VideoPlaybackState.Ready, draftRecreated.get().controller.snapshot!!.state)
+        } finally {
+            draftRecreated.destroy()
+        }
+
+        // 3. Closed session stays closed across recreate.
+        val closedController = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val closedFirst = closedController.get()
+        shadowOf(Looper.getMainLooper()).idle()
+        closedFirst.findByTag<Button>(MainActivity.TAG_BTN_CLOSE_SESSION).performClick()
+        assertEquals(0, closedFirst.controller.activeSessionId)
+
+        val closedRecreated = closedController.recreate()
+        try {
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(0, closedRecreated.get().controller.activeSessionId)
+            assertEquals(0, closedRecreated.get().controller.host.sessionCount())
+            assertNull(closedRecreated.get().controller.snapshot)
+        } finally {
+            closedRecreated.destroy()
+        }
     }
 }
