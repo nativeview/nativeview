@@ -1,6 +1,6 @@
 # `nativeview-secure-store` Standalone Showcase Examples
 
-Interactive cross-platform showcases exercising `nativeview-secure-store` across Desktop Skia, macOS SwiftUI (`Security.framework` Keychain), Android (`AndroidKeyStore` AES-256-GCM), and Flutter:
+Interactive cross-platform showcases exercising `nativeview-secure-store` across Desktop Skia, macOS SwiftUI (`Security.framework` Keychain), Android (`AndroidKeyStore` AES-256-GCM), Linux GTK4 + GIO (`org.freedesktop.secrets`), and Flutter:
 
 - Storing, reading (masked/revealed), overwriting, and deleting both UTF-8 text and arbitrary binary payloads (including embedded `0x00` bytes),
 - Key validation rejecting empty and embedded-NUL `(service, account)` pairs with `InvalidArg`,
@@ -48,6 +48,17 @@ Run Robolectric unit tests and assemble the debug APK (requires JDK 17+ and Andr
 JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home" \
 ANDROID_HOME="$HOME/Library/Android/sdk" \
 ./gradlew -p packages/modules/secure-store/example/android testDebugUnitTest assembleDebug --no-daemon --console=plain
+```
+
+## Linux GTK4 + GIO (`linux/`)
+
+Standalone CMake C++20/C11 GTK4 showcase (`packages/modules/secure-store/example/linux/`) wired directly to `nv::secure_store_linux::LinuxSecureStoreHost` (`org.freedesktop.secrets` over GIO GDBus, with zero plaintext fallback).
+
+```bash
+cmake -S packages/modules/secure-store/example/linux -B packages/modules/secure-store/example/linux/build
+cmake --build packages/modules/secure-store/example/linux/build
+ctest --test-dir packages/modules/secure-store/example/linux/build --output-on-failure
+packages/modules/secure-store/example/linux/build/secure_store_linux_showcase
 ```
 
 ## Flutter

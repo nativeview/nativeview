@@ -1103,10 +1103,11 @@
         },
         "example_platforms": [
           "android",
+          "linux",
           "macos"
         ],
         "disposition": "keep-and-harden",
-        "summary": "Canonical per-OS Direct-FFI secret storage cores with zero plaintext fallback: Apple SecItem* Keychain, Win32 CredMan (2,560 B limit + SecureZeroMemory), Linux pure-GIO org.freedesktop.secrets, Android AndroidKeyStore AES-256-GCM + AAD, Dart/Flutter (native dart:ffi + web-safe contract), and standalone interactive packages/modules/secure-store/example showcase apps (Skia desktop, macOS SwiftUI, Android, and Flutter).",
+        "summary": "Canonical per-OS Direct-FFI secret storage cores with zero plaintext fallback: Apple SecItem* Keychain, Win32 CredMan (2,560 B limit + SecureZeroMemory), Linux pure-GIO org.freedesktop.secrets, Android AndroidKeyStore AES-256-GCM + AAD, Dart/Flutter (native dart:ffi + web-safe contract), and standalone interactive packages/modules/secure-store/example showcase apps (Skia desktop, macOS SwiftUI, Android, Linux GTK4+GIO, and Flutter).",
         "gaps": [
           "Live Win32 CredMan and Linux Secret Service daemon runs pending off-machine."
         ]
