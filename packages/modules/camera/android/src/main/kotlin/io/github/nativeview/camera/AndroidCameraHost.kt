@@ -259,9 +259,11 @@ class AndroidCameraHost(
                     created.pipeline.release()
                     onDone(status, null)
                 } else {
-                    val stillRegistered = synchronized(lock) { sessions[created.sessionId] === created }
-                    if (stillRegistered) {
-                        events.emitSessionStateChanged(surfaceToken, created.sessionId, created.state)
+                    val emitState = synchronized(lock) {
+                        if (sessions[created.sessionId] === created) created.state else null
+                    }
+                    if (emitState != null) {
+                        events.emitSessionStateChanged(surfaceToken, created.sessionId, emitState)
                         onDone(WireCodec.ModStatus.OK.code, created.sessionId)
                     } else {
                         onDone(WireCodec.ModStatus.CANCELLED.code, null)

@@ -595,6 +595,8 @@ final class EventSinkRetiredAndDestroyDrainTests: XCTestCase {
             sink_ctx: Unmanaged.passUnretained(sinkCBox).toOpaque(),
             emit_fn: countingSinkTrampoline
         )
-        runReplacementSinkClearRetiredTest(secondSwapSink: sinkC)
+        withExtendedLifetime(sinkCBox) {
+            runReplacementSinkClearRetiredTest(secondSwapSink: sinkC)
+        }
     }
 }

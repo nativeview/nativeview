@@ -252,6 +252,8 @@ fn web_gauge_showcase_renders_meter_and_svg_ring_with_dynamic_updates_and_aria()
     handle.flush();
     let amber_circ_tint = get_prop(&circular, "--nv-gauge-tint");
     let amber_lin_tint = get_prop(&linear, "--nv-gauge-tint");
+    assert!(!amber_circ_tint.is_empty(), "Amber tint must set circular --nv-gauge-tint");
+    assert!(!amber_lin_tint.is_empty(), "Amber tint must set linear --nv-gauge-tint");
     assert_ne!(amber_circ_tint, ocean_circ_tint, "Amber tint must update circular --nv-gauge-tint");
     assert_ne!(amber_circ_tint, emerald_circ_tint, "Amber tint must differ from Emerald");
     assert_ne!(amber_lin_tint, ocean_lin_tint, "Amber tint must update linear --nv-gauge-tint");
