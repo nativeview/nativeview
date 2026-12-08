@@ -5,8 +5,10 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import io.github.nativeview.host.NativeRuntime
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.HybridWebAuthHost
+import io.github.nativeview.hybrid.WebAuthHostBridge
 import io.github.nativeview.hybrid.WebAuthOutcome
 import io.github.nativeview.hybrid.WebAuthRequest
 import io.github.nativeview.hybrid.WebAuthResult
@@ -59,6 +61,11 @@ class AndroidWebAuthHost(
 
     /** Delivers an incoming callback URI from `Activity.onNewIntent` / `onCreate`. */
     fun deliverCallbackUri(uri: Uri?): Boolean = nativeHost.deliverCallbackUri(uri)
+
+    /** Forwards `Activity.onPause` to gate Custom Tabs cancellation on subsequent resume. */
+    fun onHostPause() {
+        nativeHost.onHostPause()
+    }
 
     /** Forwards `Activity.onResume` so returning without callback resolves `Cancelled`. */
     fun onHostResume() {
@@ -190,5 +197,27 @@ class AndroidWebAuthHost(
     companion object {
         private const val SUPPRESSED = 1
         private const val MAX_CANCEL_TOMBSTONES = 256
+
+        /**
+         * Creates an [AndroidWebAuthHost] bound to [nativeHost] and [activity] and registers it
+         * into the native Direct-FFI host ops table via [WebAuthHostBridge].
+         */
+        @JvmStatic
+        fun registerForActivity(nativeHost: NativeWebAuthHost, activity: Activity): AutoCloseable {
+            val host = AndroidWebAuthHost(nativeHost, activity = activity)
+            val reg = WebAuthHostBridge.register(
+                NativeRuntime.registerHostOpsPtr(),
+                host,
+                NativeRuntime.unregisterHostOpsPtr(),
+                NativeRuntime.registerWireBridgePtr(),
+            )
+            return AutoCloseable {
+                try {
+                    reg.close()
+                } finally {
+                    host.dispose()
+                }
+            }
+        }
     }
 }

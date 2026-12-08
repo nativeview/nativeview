@@ -1,5 +1,6 @@
 #include "core.h"
 
+#include <nv/web_auth/loopback_http.h>
 #include <nv/web_auth/validation.h>
 
 #include <stdio.h>
@@ -14,13 +15,11 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <objbase.h>
 #include <shellapi.h>
+#include "loopback_io.h"
 
-static const char kWinSuccessHtml[] =
-    "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
-    "<title>Authentication Complete</title></head>"
-    "<body><h1>Authentication complete</h1>"
-    "<p>You may close this window.</p></body></html>";
+#define NV_WIN_MAX_CALLBACK_THREADS 16u
 
 typedef struct NvWebAuthWinSession {
   NvWebAuthWinHost* host;
@@ -35,8 +34,13 @@ typedef struct NvWebAuthWinSession {
 
 struct NvWebAuthWinHost {
   CRITICAL_SECTION cs;
+  CONDITION_VARIABLE cv;
   int wsa_started;
   int destroyed;
+  int free_on_cb_exit;
+  size_t in_flight_callbacks;
+  DWORD callback_threads[NV_WIN_MAX_CALLBACK_THREADS];
+  size_t callback_thread_count;
   NvWebAuthWinSession* active;
   nv_web_auth_win_launcher_cb launcher;
   void* launcher_ctx;
@@ -56,73 +60,41 @@ static void close_wsa_event_safe(WSAEVENT* ev) {
   }
 }
 
-static void win_send_all(SOCKET s, const char* data, size_t len) {
-  size_t sent = 0u;
-  while (sent < len) {
-    int chunk = (len - sent) > 32768u ? 32768 : (int)(len - sent);
-    int n = send(s, data + sent, chunk, 0);
-    if (n <= 0) break;
-    sent += (size_t)n;
+static void win_register_callback_thread_locked(NvWebAuthWinHost* host, DWORD tid) {
+  host->in_flight_callbacks += 1u;
+  if (host->callback_thread_count < NV_WIN_MAX_CALLBACK_THREADS) {
+    host->callback_threads[host->callback_thread_count++] = tid;
   }
 }
 
-static void win_send_http_response(SOCKET s, int status_code, const char* reason,
-                                   const char* body) {
-  char header[256];
-  size_t body_len = strlen(body);
-  int hdr_len = snprintf(
-      header,
-      sizeof(header),
-      "HTTP/1.1 %d %s\r\n"
-      "Content-Type: text/html; charset=utf-8\r\n"
-      "Content-Length: %zu\r\n"
-      "Cache-Control: no-store\r\n"
-      "Connection: close\r\n\r\n",
-      status_code,
-      reason,
-      body_len);
-  if (hdr_len > 0 && (size_t)hdr_len < sizeof(header)) {
-    win_send_all(s, header, (size_t)hdr_len);
-    win_send_all(s, body, body_len);
+static void win_unregister_callback_thread_locked(NvWebAuthWinHost* host, DWORD tid) {
+  if (host->in_flight_callbacks > 0u) {
+    host->in_flight_callbacks -= 1u;
   }
+  for (size_t i = 0u; i < host->callback_thread_count; ++i) {
+    if (host->callback_threads[i] == tid) {
+      host->callback_threads[i] = host->callback_threads[host->callback_thread_count - 1u];
+      host->callback_thread_count -= 1u;
+      break;
+    }
+  }
+  WakeAllConditionVariable(&host->cv);
 }
 
-static char* win_build_launch_url(const uint8_t* url, size_t url_len, uint16_t port) {
-  char port_buf[16];
-  int port_len = snprintf(port_buf, sizeof(port_buf), "%u", (unsigned)port);
-  if (port_len <= 0) return NULL;
-
-  size_t cap = url_len + (url_len / 2u + 1u) * 5u + 16u;
-  char* out = (char*)malloc(cap);
-  if (out == NULL) return NULL;
-
-  size_t i = 0u;
-  size_t w = 0u;
-  while (i < url_len) {
-    if (i + 11u <= url_len && memcmp(url + i, "127.0.0.1:0", 11u) == 0 &&
-        (i + 11u == url_len || url[i + 11u] < (uint8_t)'0' || url[i + 11u] > (uint8_t)'9')) {
-      memcpy(out + w, "127.0.0.1:", 10u);
-      w += 10u;
-      memcpy(out + w, port_buf, (size_t)port_len);
-      w += (size_t)port_len;
-      i += 11u;
-      continue;
+static size_t win_count_other_callbacks_locked(const NvWebAuthWinHost* host, DWORD self) {
+  size_t self_matches = 0u;
+  for (size_t i = 0u; i < host->callback_thread_count; ++i) {
+    if (host->callback_threads[i] == self) {
+      self_matches += 1u;
     }
-    if (i + 13u <= url_len && memcmp(url + i, "127.0.0.1%3", 11u) == 0 &&
-        (url[i + 11u] == (uint8_t)'A' || url[i + 11u] == (uint8_t)'a') &&
-        url[i + 12u] == (uint8_t)'0' &&
-        (i + 13u == url_len || url[i + 13u] < (uint8_t)'0' || url[i + 13u] > (uint8_t)'9')) {
-      memcpy(out + w, url + i, 12u);
-      w += 12u;
-      memcpy(out + w, port_buf, (size_t)port_len);
-      w += (size_t)port_len;
-      i += 13u;
-      continue;
-    }
-    out[w++] = (char)url[i++];
   }
-  out[w] = '\0';
-  return out;
+  return host->in_flight_callbacks > self_matches ? (host->in_flight_callbacks - self_matches) : 0u;
+}
+
+static void win_cleanup_session(NvWebAuthWinSession* sess) {
+  close_socket_safe(&sess->listen_sock);
+  close_wsa_event_safe(&sess->accept_event);
+  close_wsa_event_safe(&sess->cancel_event);
 }
 
 static int32_t win_default_launch_uri(const char* utf8_url) {
@@ -134,36 +106,13 @@ static int32_t win_default_launch_uri(const char* utf8_url) {
     free(wide);
     return NV_WEB_AUTH_WIN_INVALID_ARG;
   }
+  HRESULT com_hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
   HINSTANCE res = ShellExecuteW(NULL, L"open", wide, NULL, NULL, SW_SHOWNORMAL);
+  if (SUCCEEDED(com_hr)) {
+    CoUninitialize();
+  }
   free(wide);
   return ((INT_PTR)res > 32) ? NV_WEB_AUTH_WIN_OK : NV_WEB_AUTH_WIN_IO_ERROR;
-}
-
-static int win_parse_http_get_target(const char* buf, size_t len, const char** out_target,
-                                     size_t* out_target_len) {
-  const char* line_end = NULL;
-  for (size_t i = 0u; i + 1u < len; ++i) {
-    if (buf[i] == '\r' && buf[i + 1u] == '\n') {
-      line_end = buf + i;
-      break;
-    }
-  }
-  if (line_end == NULL) return 0;
-  size_t line_len = (size_t)(line_end - buf);
-  if (line_len < 14u || memcmp(buf, "GET ", 4u) != 0) return 0;
-
-  const char* target = buf + 4u;
-  const char* sp = (const char*)memchr(target, ' ', line_len - 4u);
-  if (sp == NULL || sp == target) return 0;
-  size_t target_len = (size_t)(sp - target);
-  if (target[0] != '/') return 0;
-  for (size_t i = 0u; i < target_len; ++i) {
-    uint8_t b = (uint8_t)target[i];
-    if (b <= 0x20u || b == 0x7Fu) return 0;
-  }
-  *out_target = target;
-  *out_target_len = target_len;
-  return 1;
 }
 
 static DWORD WINAPI win_loopback_worker(LPVOID arg) {
@@ -174,6 +123,7 @@ static DWORD WINAPI win_loopback_worker(LPVOID arg) {
   uint8_t final_outcome = NV_WEB_AUTH_WIN_OUTCOME_CANCELLED;
   char* callback_url = NULL;
   size_t callback_url_len = 0u;
+  unsigned rejected_count = 0u;
 
   char* req_buf = (char*)malloc((size_t)NV_MAX_WEB_AUTH_LOOPBACK_HTTP_BYTES + 1u);
   if (req_buf == NULL) {
@@ -186,6 +136,10 @@ static DWORD WINAPI win_loopback_worker(LPVOID arg) {
   events[1] = sess->accept_event;
 
   for (;;) {
+    if (rejected_count >= NV_WEB_AUTH_LOOPBACK_MAX_REJECTED_REQUESTS) {
+      final_status = NV_WEB_AUTH_WIN_IO_ERROR;
+      break;
+    }
     DWORD wait_rc = WSAWaitForMultipleEvents(2u, events, FALSE, WSA_INFINITE, FALSE);
     if (wait_rc == WSA_WAIT_EVENT_0) {
       final_status = NV_WEB_AUTH_WIN_OK;
@@ -201,105 +155,129 @@ static DWORD WINAPI win_loopback_worker(LPVOID arg) {
     memset(&net_events, 0, sizeof(net_events));
     (void)WSAEnumNetworkEvents(sess->listen_sock, sess->accept_event, &net_events);
 
-    SOCKET client = accept(sess->listen_sock, NULL, NULL);
-    if (client == INVALID_SOCKET) {
-      int err = WSAGetLastError();
-      if (err == WSAEWOULDBLOCK) continue;
-      final_status = NV_WEB_AUTH_WIN_IO_ERROR;
-      break;
-    }
+    /* Drain all queued connections so speculative browser preconnects cannot strand the redirect. */
+    int done_outer = 0;
+    for (;;) {
+      if (rejected_count >= NV_WEB_AUTH_LOOPBACK_MAX_REJECTED_REQUESTS) {
+        final_status = NV_WEB_AUTH_WIN_IO_ERROR;
+        done_outer = 1;
+        break;
+      }
+      SOCKET client = accept(sess->listen_sock, NULL, NULL);
+      if (client == INVALID_SOCKET) {
+        int err = WSAGetLastError();
+        if (err == WSAEWOULDBLOCK) break;
+        final_status = NV_WEB_AUTH_WIN_IO_ERROR;
+        done_outer = 1;
+        break;
+      }
 
-    u_long blocking = 0u;
-    (void)ioctlsocket(client, FIONBIO, &blocking);
-    DWORD timeout_ms = 5000u;
-    (void)setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, (const char*)&timeout_ms, sizeof(timeout_ms));
-    (void)setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, (const char*)&timeout_ms, sizeof(timeout_ms));
+      ULONGLONG deadline_ms = GetTickCount64() + (ULONGLONG)NV_WEB_AUTH_LOOPBACK_CLIENT_TIMEOUT_MS;
+      size_t total = 0u;
+      int read_rc = nv_win_read_client_headers(client, sess->cancel_event, req_buf, &total,
+                                               deadline_ms);
+      if (read_rc < 0) {
+        closesocket(client);
+        final_status = NV_WEB_AUTH_WIN_OK;
+        final_outcome = NV_WEB_AUTH_WIN_OUTCOME_CANCELLED;
+        done_outer = 1;
+        break;
+      }
 
-    size_t total = 0u;
-    int got_headers = 0;
-    while (total < (size_t)NV_MAX_WEB_AUTH_LOOPBACK_HTTP_BYTES) {
-      int rem = (int)((size_t)NV_MAX_WEB_AUTH_LOOPBACK_HTTP_BYTES - total);
-      int n = recv(client, req_buf + total, rem, 0);
-      if (n > 0) {
-        total += (size_t)n;
-        req_buf[total] = '\0';
-        if (strstr(req_buf, "\r\n\r\n") != NULL) {
-          got_headers = 1;
-          break;
-        }
+      const char* target = NULL;
+      size_t target_len = 0u;
+      if (read_rc == 0 ||
+          !nv_web_auth_parse_http_get_target(req_buf, total, &target, &target_len)) {
+        nv_win_send_http_response(client, sess->cancel_event, 400, "Bad Request", "Bad Request",
+                                  deadline_ms);
+        closesocket(client);
+        rejected_count += 1u;
         continue;
       }
+      if (target_len == 12u && memcmp(target, "/favicon.ico", 12u) == 0) {
+        nv_win_send_http_response(client, sess->cancel_event, 404, "Not Found", "Not Found",
+                                  deadline_ms);
+        closesocket(client);
+        rejected_count += 1u;
+        continue;
+      }
+
+      int build_http = nv_web_auth_build_callback_url(
+          sess->port, target, target_len, &callback_url, &callback_url_len);
+      if (build_http == 500) {
+        nv_win_send_http_response(client, sess->cancel_event, 500, "Internal Server Error",
+                                  "Internal Server Error", deadline_ms);
+        closesocket(client);
+        final_status = NV_WEB_AUTH_WIN_INTERNAL_ERROR;
+        done_outer = 1;
+        break;
+      }
+      if (build_http != 200) {
+        const char* reason = build_http == 414 ? "URI Too Long" : "Bad Request";
+        nv_win_send_http_response(client, sess->cancel_event, build_http, reason, reason,
+                                  deadline_ms);
+        closesocket(client);
+        rejected_count += 1u;
+        continue;
+      }
+
+      nv_win_send_http_response(client, sess->cancel_event, 200, "OK",
+                                kNvWebAuthLoopbackSuccessHtml, deadline_ms);
+      closesocket(client);
+      final_status = NV_WEB_AUTH_WIN_OK;
+      final_outcome = NV_WEB_AUTH_WIN_OUTCOME_COMPLETED;
+      done_outer = 1;
       break;
     }
-
-    const char* target = NULL;
-    size_t target_len = 0u;
-    if (!got_headers || !win_parse_http_get_target(req_buf, total, &target, &target_len)) {
-      win_send_http_response(client, 400, "Bad Request", "Bad Request");
-      closesocket(client);
-      continue;
-    }
-    if (target_len == 12u && memcmp(target, "/favicon.ico", 12u) == 0) {
-      win_send_http_response(client, 404, "Not Found", "Not Found");
-      closesocket(client);
-      continue;
-    }
-
-    size_t cb_cap = 32u + target_len;
-    if (cb_cap > (size_t)NV_MAX_WEB_AUTH_CALLBACK_URL_BYTES + 1u) {
-      win_send_http_response(client, 414, "URI Too Long", "URI Too Long");
-      closesocket(client);
-      continue;
-    }
-    callback_url = (char*)malloc(cb_cap);
-    if (callback_url == NULL) {
-      win_send_http_response(client, 500, "Internal Server Error", "Internal Server Error");
-      closesocket(client);
-      final_status = NV_WEB_AUTH_WIN_INTERNAL_ERROR;
-      break;
-    }
-    int prefix_len = snprintf(callback_url, cb_cap, "http://127.0.0.1:%u", (unsigned)sess->port);
-    if (prefix_len <= 0 ||
-        (size_t)prefix_len + target_len > (size_t)NV_MAX_WEB_AUTH_CALLBACK_URL_BYTES) {
-      free(callback_url);
-      callback_url = NULL;
-      win_send_http_response(client, 414, "URI Too Long", "URI Too Long");
-      closesocket(client);
-      continue;
-    }
-    memcpy(callback_url + prefix_len, target, target_len);
-    callback_url_len = (size_t)prefix_len + target_len;
-    callback_url[callback_url_len] = '\0';
-
-    win_send_http_response(client, 200, "OK", kWinSuccessHtml);
-    closesocket(client);
-    final_status = NV_WEB_AUTH_WIN_OK;
-    final_outcome = NV_WEB_AUTH_WIN_OUTCOME_COMPLETED;
-    break;
+    if (done_outer) break;
   }
 
 finish:
   free(req_buf);
   close_socket_safe(&sess->listen_sock);
   close_wsa_event_safe(&sess->accept_event);
-  close_wsa_event_safe(&sess->cancel_event);
 
   nv_web_auth_win_done_cb cb = NULL;
   void* cb_ctx = NULL;
   int should_self_free = 0;
+  DWORD self = GetCurrentThreadId();
 
   EnterCriticalSection(&host->cs);
-  if (!host->destroyed && host->active == sess) {
+  if (host->active == sess) {
+    /* Clear `host->active` BEFORE closing `cancel_event` so concurrent `_cancel()`/`_destroy()`
+     * can never signal a closed/recycled WSAEVENT handle. */
+    host->active = NULL;
+    close_wsa_event_safe(&sess->cancel_event);
     cb = sess->on_done;
     cb_ctx = sess->ctx;
-    host->active = NULL;
+    sess->on_done = NULL;
+    sess->ctx = NULL;
     should_self_free = 1;
+    if (cb != NULL) {
+      win_register_callback_thread_locked(host, self);
+    }
   }
   LeaveCriticalSection(&host->cs);
 
   if (cb != NULL) {
     cb(cb_ctx, final_status, final_outcome,
        (const uint8_t*)callback_url, callback_url_len);
+
+    int free_host_now = 0;
+    EnterCriticalSection(&host->cs);
+    win_unregister_callback_thread_locked(host, self);
+    if (host->free_on_cb_exit && host->in_flight_callbacks == 0u) {
+      free_host_now = 1;
+    }
+    LeaveCriticalSection(&host->cs);
+    if (free_host_now) {
+      if (host->wsa_started) {
+        (void)WSACleanup();
+        host->wsa_started = 0;
+      }
+      DeleteCriticalSection(&host->cs);
+      free(host);
+    }
   }
   free(callback_url);
 
@@ -316,6 +294,7 @@ NvWebAuthWinHost* nv_web_auth_win_create(void) {
   NvWebAuthWinHost* host = (NvWebAuthWinHost*)calloc(1u, sizeof(NvWebAuthWinHost));
   if (host == NULL) return NULL;
   InitializeCriticalSection(&host->cs);
+  InitializeConditionVariable(&host->cv);
   WSADATA wsa_data;
   if (WSAStartup(MAKEWORD(2, 2), &wsa_data) == 0) {
     host->wsa_started = 1;
@@ -326,6 +305,7 @@ NvWebAuthWinHost* nv_web_auth_win_create(void) {
 void nv_web_auth_win_destroy(NvWebAuthWinHost* host) {
   if (host == NULL) return;
   NvWebAuthWinSession* active = NULL;
+  DWORD self = GetCurrentThreadId();
 
   EnterCriticalSection(&host->cs);
   host->destroyed = 1;
@@ -336,24 +316,47 @@ void nv_web_auth_win_destroy(NvWebAuthWinHost* host) {
   }
   LeaveCriticalSection(&host->cs);
 
+  nv_web_auth_win_done_cb destroy_cb = NULL;
+  void* destroy_ctx = NULL;
   if (active != NULL) {
     if (active->thread != NULL) {
       (void)WaitForSingleObject(active->thread, INFINITE);
       CloseHandle(active->thread);
       active->thread = NULL;
     }
+    destroy_cb = active->on_done;
+    destroy_ctx = active->ctx;
+    active->on_done = NULL;
+    active->ctx = NULL;
     close_socket_safe(&active->listen_sock);
     close_wsa_event_safe(&active->accept_event);
     close_wsa_event_safe(&active->cancel_event);
     free(active);
   }
 
-  if (host->wsa_started) {
-    (void)WSACleanup();
-    host->wsa_started = 0;
+  int defer_free = 0;
+  EnterCriticalSection(&host->cs);
+  while (win_count_other_callbacks_locked(host, self) > 0u) {
+    (void)SleepConditionVariableCS(&host->cv, &host->cs, INFINITE);
   }
-  DeleteCriticalSection(&host->cs);
-  free(host);
+  if (host->in_flight_callbacks > 0u) {
+    host->free_on_cb_exit = 1;
+    defer_free = 1;
+  }
+  LeaveCriticalSection(&host->cs);
+
+  if (destroy_cb != NULL) {
+    destroy_cb(destroy_ctx, NV_WEB_AUTH_WIN_CANCELLED, NV_WEB_AUTH_WIN_OUTCOME_CANCELLED, NULL, 0u);
+  }
+
+  if (!defer_free) {
+    if (host->wsa_started) {
+      (void)WSACleanup();
+      host->wsa_started = 0;
+    }
+    DeleteCriticalSection(&host->cs);
+    free(host);
+  }
 }
 
 uint8_t nv_web_auth_win_can_authenticate(NvWebAuthWinHost* host) {
@@ -399,6 +402,9 @@ int32_t nv_web_auth_win_authenticate(
   if (!nv_web_auth_validate_request(url, url_len, callback_scheme, callback_scheme_len)) {
     return NV_WEB_AUTH_WIN_INVALID_ARG;
   }
+  if (!nv_web_auth_is_http_scheme(callback_scheme, callback_scheme_len)) {
+    return NV_WEB_AUTH_WIN_UNSUPPORTED;
+  }
   if (!host->wsa_started) {
     return NV_WEB_AUTH_WIN_UNSUPPORTED;
   }
@@ -415,16 +421,14 @@ int32_t nv_web_auth_win_authenticate(
   sess->accept_event = WSACreateEvent();
   sess->cancel_event = WSACreateEvent();
   if (sess->accept_event == WSA_INVALID_EVENT || sess->cancel_event == WSA_INVALID_EVENT) {
-    close_wsa_event_safe(&sess->accept_event);
-    close_wsa_event_safe(&sess->cancel_event);
+    win_cleanup_session(sess);
     free(sess);
     return NV_WEB_AUTH_WIN_IO_ERROR;
   }
 
   sess->listen_sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if (sess->listen_sock == INVALID_SOCKET) {
-    close_wsa_event_safe(&sess->accept_event);
-    close_wsa_event_safe(&sess->cancel_event);
+    win_cleanup_session(sess);
     free(sess);
     return NV_WEB_AUTH_WIN_IO_ERROR;
   }
@@ -435,31 +439,20 @@ int32_t nv_web_auth_win_authenticate(
   addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
   addr.sin_port = 0u;
 
+  int addr_len = (int)sizeof(addr);
   if (bind(sess->listen_sock, (struct sockaddr*)&addr, (int)sizeof(addr)) == SOCKET_ERROR ||
       listen(sess->listen_sock, 4) == SOCKET_ERROR ||
-      WSAEventSelect(sess->listen_sock, sess->accept_event, FD_ACCEPT) == SOCKET_ERROR) {
-    close_socket_safe(&sess->listen_sock);
-    close_wsa_event_safe(&sess->accept_event);
-    close_wsa_event_safe(&sess->cancel_event);
-    free(sess);
-    return NV_WEB_AUTH_WIN_IO_ERROR;
-  }
-
-  int addr_len = (int)sizeof(addr);
-  if (getsockname(sess->listen_sock, (struct sockaddr*)&addr, &addr_len) == SOCKET_ERROR) {
-    close_socket_safe(&sess->listen_sock);
-    close_wsa_event_safe(&sess->accept_event);
-    close_wsa_event_safe(&sess->cancel_event);
+      WSAEventSelect(sess->listen_sock, sess->accept_event, FD_ACCEPT) == SOCKET_ERROR ||
+      getsockname(sess->listen_sock, (struct sockaddr*)&addr, &addr_len) == SOCKET_ERROR) {
+    win_cleanup_session(sess);
     free(sess);
     return NV_WEB_AUTH_WIN_IO_ERROR;
   }
   sess->port = ntohs(addr.sin_port);
 
-  char* launch_url = win_build_launch_url(url, url_len, sess->port);
+  char* launch_url = nv_web_auth_build_launch_url(url, url_len, sess->port);
   if (launch_url == NULL) {
-    close_socket_safe(&sess->listen_sock);
-    close_wsa_event_safe(&sess->accept_event);
-    close_wsa_event_safe(&sess->cancel_event);
+    win_cleanup_session(sess);
     free(sess);
     return NV_WEB_AUTH_WIN_INTERNAL_ERROR;
   }
@@ -468,23 +461,13 @@ int32_t nv_web_auth_win_authenticate(
   void* launcher_ctx = NULL;
 
   EnterCriticalSection(&host->cs);
-  if (host->destroyed) {
+  if (host->destroyed || host->active != NULL) {
+    int32_t err_rc = host->destroyed ? NV_WEB_AUTH_WIN_CANCELLED : NV_WEB_AUTH_WIN_INVALID_ARG;
     LeaveCriticalSection(&host->cs);
     free(launch_url);
-    close_socket_safe(&sess->listen_sock);
-    close_wsa_event_safe(&sess->accept_event);
-    close_wsa_event_safe(&sess->cancel_event);
+    win_cleanup_session(sess);
     free(sess);
-    return NV_WEB_AUTH_WIN_CANCELLED;
-  }
-  if (host->active != NULL) {
-    LeaveCriticalSection(&host->cs);
-    free(launch_url);
-    close_socket_safe(&sess->listen_sock);
-    close_wsa_event_safe(&sess->accept_event);
-    close_wsa_event_safe(&sess->cancel_event);
-    free(sess);
-    return NV_WEB_AUTH_WIN_INVALID_ARG;
+    return err_rc;
   }
   launcher = host->launcher;
   launcher_ctx = host->launcher_ctx;
@@ -494,9 +477,7 @@ int32_t nv_web_auth_win_authenticate(
     host->active = NULL;
     LeaveCriticalSection(&host->cs);
     free(launch_url);
-    close_socket_safe(&sess->listen_sock);
-    close_wsa_event_safe(&sess->accept_event);
-    close_wsa_event_safe(&sess->cancel_event);
+    win_cleanup_session(sess);
     free(sess);
     return NV_WEB_AUTH_WIN_INTERNAL_ERROR;
   }
@@ -521,9 +502,7 @@ int32_t nv_web_auth_win_authenticate(
     if (claimed) {
       (void)WaitForSingleObject(sess->thread, INFINITE);
       CloseHandle(sess->thread);
-      close_socket_safe(&sess->listen_sock);
-      close_wsa_event_safe(&sess->accept_event);
-      close_wsa_event_safe(&sess->cancel_event);
+      win_cleanup_session(sess);
       free(sess);
       return launch_rc;
     }
@@ -543,7 +522,6 @@ int32_t nv_web_auth_win_cancel(NvWebAuthWinHost* host) {
 
 #else
 
-/* Non-Windows portable fallback so `windows/core.c` still builds on POSIX CMake dry-runs. */
 struct NvWebAuthWinHost {
   int unused;
 };

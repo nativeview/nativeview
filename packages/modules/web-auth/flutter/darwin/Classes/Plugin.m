@@ -49,11 +49,13 @@ static void nvWebAuthRunOnMain(void (^work)(void)) {
 
 @interface NvWebAuthFlutterPlugin () {
     pthread_mutex_t _lock;
+    pthread_cond_t _cond;
     NvWebAuthAppleHost *_core;
     BOOL _detached;
+    size_t _activeCalls;
     NvWebAuthResultBox *_pendingBox;
+    __weak FlutterMethodChannel *_channel;
 }
-@property(nonatomic, weak) FlutterMethodChannel *channel;
 - (void)completeBox:(NvWebAuthResultBox *)box
              status:(int32_t)status
             outcome:(uint8_t)outcome
@@ -110,8 +112,10 @@ static void nvFlutterWebAuthDone(
     self = [super init];
     if (self != nil) {
         pthread_mutex_init(&_lock, NULL);
+        pthread_cond_init(&_cond, NULL);
         _channel = channel;
         _detached = NO;
+        _activeCalls = 0u;
         _core = nv_web_auth_apple_create();
     }
     return self;
@@ -119,6 +123,7 @@ static void nvFlutterWebAuthDone(
 
 - (void)dealloc {
     [self detach];
+    pthread_cond_destroy(&_cond);
     pthread_mutex_destroy(&_lock);
 }
 
@@ -130,10 +135,17 @@ static void nvFlutterWebAuthDone(
 - (void)detach {
     NvWebAuthAppleHost *coreToDestroy = NULL;
     FlutterResult pendingResult = nil;
+    FlutterMethodChannel *ch = nil;
+
     pthread_mutex_lock(&_lock);
     _detached = YES;
+    while (_activeCalls > 0u) {
+        pthread_cond_wait(&_cond, &_lock);
+    }
     coreToDestroy = _core;
     _core = NULL;
+    ch = _channel;
+    _channel = nil;
     if (_pendingBox != nil && !_pendingBox.replied) {
         _pendingBox.replied = YES;
         pendingResult = _pendingBox.result;
@@ -150,8 +162,6 @@ static void nvFlutterWebAuthDone(
             pendingResult(nvWebAuthMakeError(kNvStatusNullHandle, @"WebAuth plugin detached"));
         });
     }
-    FlutterMethodChannel *ch = _channel;
-    _channel = nil;
     if (ch != nil) {
         nvWebAuthRunOnMain(^{
             [ch setMethodCallHandler:nil];
@@ -190,78 +200,91 @@ static void nvFlutterWebAuthDone(
 
 - (void)handleMethodCall:(FlutterMethodCall *)call result:(FlutterResult)result {
     pthread_mutex_lock(&_lock);
-    NvWebAuthAppleHost *core = _detached ? NULL : _core;
-    pthread_mutex_unlock(&_lock);
-    if (core == NULL) {
+    if (_detached || _core == NULL) {
+        pthread_mutex_unlock(&_lock);
         result(nvWebAuthMakeError(kNvStatusNullHandle, @"WebAuth plugin detached"));
         return;
     }
+    _activeCalls += 1u;
+    NvWebAuthAppleHost *core = _core;
+    pthread_mutex_unlock(&_lock);
 
-    NSString *method = call.method;
-    if ([method isEqualToString:@"canAuthenticate"]) {
-        result(@(nv_web_auth_apple_can_authenticate(core) != 0u));
-        return;
-    }
-    if ([method isEqualToString:@"cancelSession"]) {
-        int32_t rc = nv_web_auth_apple_cancel(core);
-        if (rc != NV_WEB_AUTH_APPLE_OK) {
-            result(nvWebAuthMakeError(rc, @"Apple web_auth cancelSession failed"));
-        } else {
-            result(nil);
-        }
-        return;
-    }
-    if ([method isEqualToString:@"authenticate"]) {
-        NSDictionary *args = [call.arguments isKindOfClass:[NSDictionary class]]
-                                 ? (NSDictionary *)call.arguments
-                                 : @{};
-        id rawUrl = args[@"url"];
-        id rawScheme = args[@"callbackScheme"];
-        id rawEphemeral = args[@"ephemeralSession"];
-        if (![rawUrl isKindOfClass:[NSString class]] ||
-            ![rawScheme isKindOfClass:[NSString class]]) {
-            result(nvWebAuthMakeError(NV_WEB_AUTH_APPLE_INVALID_ARG, @"invalid web_auth args"));
+    @try {
+        NSString *method = call.method;
+        if ([method isEqualToString:@"canAuthenticate"]) {
+            result(@(nv_web_auth_apple_can_authenticate(core) != 0u));
             return;
         }
-        NSData *urlData = [(NSString *)rawUrl dataUsingEncoding:NSUTF8StringEncoding
-                                           allowLossyConversion:NO];
-        NSData *schemeData = [(NSString *)rawScheme dataUsingEncoding:NSUTF8StringEncoding
-                                                 allowLossyConversion:NO];
-        if (urlData == nil || schemeData == nil) {
-            result(nvWebAuthMakeError(NV_WEB_AUTH_APPLE_INVALID_ARG, @"invalid UTF-8 args"));
+        if ([method isEqualToString:@"cancelSession"]) {
+            int32_t rc = nv_web_auth_apple_cancel(core);
+            if (rc != NV_WEB_AUTH_APPLE_OK) {
+                result(nvWebAuthMakeError(rc, @"Apple web_auth cancelSession failed"));
+            } else {
+                result(nil);
+            }
             return;
         }
-        uint8_t ephemeral = [rawEphemeral isKindOfClass:[NSNumber class]] &&
-                                    [(NSNumber *)rawEphemeral boolValue]
-                                ? 1u
-                                : 0u;
-        NvWebAuthResultBox *box = [[NvWebAuthResultBox alloc] initWithPlugin:self result:result];
-        pthread_mutex_lock(&_lock);
-        if (_detached || _pendingBox != nil) {
+        if ([method isEqualToString:@"authenticate"]) {
+            NSDictionary *args = [call.arguments isKindOfClass:[NSDictionary class]]
+                                     ? (NSDictionary *)call.arguments
+                                     : @{};
+            id rawUrl = args[@"url"];
+            id rawScheme = args[@"callbackScheme"];
+            id rawEphemeral = args[@"ephemeralSession"];
+            if (![rawUrl isKindOfClass:[NSString class]] ||
+                ![rawScheme isKindOfClass:[NSString class]]) {
+                result(nvWebAuthMakeError(NV_WEB_AUTH_APPLE_INVALID_ARG, @"invalid web_auth args"));
+                return;
+            }
+            NSData *urlData = [(NSString *)rawUrl dataUsingEncoding:NSUTF8StringEncoding
+                                               allowLossyConversion:NO];
+            NSData *schemeData = [(NSString *)rawScheme dataUsingEncoding:NSUTF8StringEncoding
+                                                     allowLossyConversion:NO];
+            if (urlData == nil || schemeData == nil) {
+                result(nvWebAuthMakeError(NV_WEB_AUTH_APPLE_INVALID_ARG, @"invalid UTF-8 args"));
+                return;
+            }
+            uint8_t ephemeral = [rawEphemeral isKindOfClass:[NSNumber class]] &&
+                                        [(NSNumber *)rawEphemeral boolValue]
+                                    ? 1u
+                                    : 0u;
+            NvWebAuthResultBox *box = [[NvWebAuthResultBox alloc] initWithPlugin:self result:result];
+            pthread_mutex_lock(&_lock);
+            if (_detached || _pendingBox != nil) {
+                pthread_mutex_unlock(&_lock);
+                result(nvWebAuthMakeError(NV_WEB_AUTH_APPLE_INVALID_ARG, @"session already active"));
+                return;
+            }
+            _pendingBox = box;
             pthread_mutex_unlock(&_lock);
-            result(nvWebAuthMakeError(NV_WEB_AUTH_APPLE_INVALID_ARG, @"session already active"));
+
+            void *ctx = (void *)CFBridgingRetain(box);
+            int32_t rc = nv_web_auth_apple_authenticate(
+                core,
+                (const uint8_t *)urlData.bytes,
+                (size_t)urlData.length,
+                (const uint8_t *)schemeData.bytes,
+                (size_t)schemeData.length,
+                ephemeral,
+                nvFlutterWebAuthDone,
+                ctx);
+            if (rc != NV_WEB_AUTH_APPLE_OK) {
+                NvWebAuthResultBox *released = (NvWebAuthResultBox *)CFBridgingRelease(ctx);
+                [self completeBox:released status:rc outcome:0u callbackUrl:nil];
+            }
             return;
         }
-        _pendingBox = box;
-        pthread_mutex_unlock(&_lock);
-
-        void *ctx = (void *)CFBridgingRetain(box);
-        int32_t rc = nv_web_auth_apple_authenticate(
-            core,
-            (const uint8_t *)urlData.bytes,
-            (size_t)urlData.length,
-            (const uint8_t *)schemeData.bytes,
-            (size_t)schemeData.length,
-            ephemeral,
-            nvFlutterWebAuthDone,
-            ctx);
-        if (rc != NV_WEB_AUTH_APPLE_OK) {
-            NvWebAuthResultBox *released = (NvWebAuthResultBox *)CFBridgingRelease(ctx);
-            [self completeBox:released status:rc outcome:0u callbackUrl:nil];
+        result(FlutterMethodNotImplemented);
+    } @finally {
+        pthread_mutex_lock(&_lock);
+        if (_activeCalls > 0u) {
+            _activeCalls -= 1u;
         }
-        return;
+        if (_activeCalls == 0u) {
+            pthread_cond_broadcast(&_cond);
+        }
+        pthread_mutex_unlock(&_lock);
     }
-    result(FlutterMethodNotImplemented);
 }
 
 @end

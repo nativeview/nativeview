@@ -263,19 +263,10 @@ impl WebAuthAsyncBackend for MemoryWebAuth {
     }
 
     fn cancel(&self, request_id: u64) {
-        let pending = {
-            let mut st = self.lock();
-            if st.pending.as_ref().is_some_and(|p| p.request_id == request_id) {
-                st.pending.take()
-            } else {
-                None
-            }
-        };
-        if let Some(session) = pending {
-            (session.on_done)(Ok(WebAuthResult {
-                outcome: WebAuthOutcome::Cancelled,
-                callback_url: None,
-            }));
+        let mut st = self.lock();
+        if st.pending.as_ref().is_some_and(|p| p.request_id == request_id) {
+            // Direct-FFI async request cancellation drops the pending callback without firing it.
+            let _ = st.pending.take();
         }
     }
 }

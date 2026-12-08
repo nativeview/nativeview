@@ -19,6 +19,7 @@ import android.widget.TextView;
 import io.github.nativeview.host.generated.NvAbi;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
 import io.github.nativeview.linking.ActivityLinking;
+import io.github.nativeview.webauth.ActivityWebAuth;
 import io.github.nativeview.webauth.NativeWebAuthHost;
 import io.github.nativeview.modules.canvas.NvCanvasAndroidComponent;
 import io.github.nativeview.modules.image.NvImageAndroidComponent;
@@ -38,6 +39,7 @@ public final class NvMainActivity extends Activity {
 
     private NvAndroidViewSurface surfaceView;
     private ActivityLinking linking;
+    private ActivityWebAuth webAuth;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -47,6 +49,10 @@ public final class NvMainActivity extends Activity {
         // Registers Linking and replays this Activity's deep link (not a pairing intent) into the
         // fresh runtime, targeted at its own surface id.
         final Intent launchIntent = getIntent();
+        if (launchIntent != null && launchIntent.getData() != null) {
+            NativeWebAuthHost.deliverCallbackUriIfActive(launchIntent.getData());
+        }
+        webAuth = ActivityWebAuth.onCreate(this, launchIntent);
         final String[] pair = pairTarget(launchIntent);
         linking = ActivityLinking.onCreate(this, savedInstanceState, pair == null ? launchIntent : null);
 
@@ -127,18 +133,36 @@ public final class NvMainActivity extends Activity {
     }
 
     @Override
+    protected void onPause() {
+        if (webAuth != null) {
+            webAuth.onPause();
+        } else {
+            NativeWebAuthHost.onHostPauseIfActive();
+        }
+        super.onPause();
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
-        NativeWebAuthHost.onHostResumeIfActive();
+        if (webAuth != null) {
+            webAuth.onResume();
+        } else {
+            NativeWebAuthHost.onHostResumeIfActive();
+        }
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (intent != null && intent.getData() != null
-                && NativeWebAuthHost.deliverCallbackUriIfActive(intent.getData())) {
-            return;
+        if (intent != null && intent.getData() != null) {
+            final boolean handled = webAuth != null
+                    ? webAuth.deliverCallbackUri(intent.getData())
+                    : NativeWebAuthHost.deliverCallbackUriIfActive(intent.getData());
+            if (handled) {
+                return;
+            }
         }
         if (surfaceView == null || intent == null) return;
         final String[] pair = pairTarget(intent);
@@ -172,6 +196,10 @@ public final class NvMainActivity extends Activity {
         if (surfaceView != null) {
             surfaceView.destroy();
             surfaceView = null;
+        }
+        if (webAuth != null) {
+            webAuth.onDestroy();
+            webAuth = null;
         }
         if (linking != null) {
             // A configuration change keeps undrained deep links for the recreated runtime.

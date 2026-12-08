@@ -1,7 +1,9 @@
 package io.github.nativeview.webauth.flutter
 
 import android.app.Activity
+import android.app.Application
 import android.content.Intent
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import io.flutter.embedding.engine.plugins.FlutterPlugin
@@ -26,6 +28,8 @@ class WebAuthFlutterPlugin :
     private var host: NativeWebAuthHost? = null
     private var activity: Activity? = null
     private var activityBinding: ActivityPluginBinding? = null
+    private var lifecycleApplication: Application? = null
+    private var lifecycleCallbacks: Application.ActivityLifecycleCallbacks? = null
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         host = NativeWebAuthHost(binding.applicationContext)
@@ -35,6 +39,7 @@ class WebAuthFlutterPlugin :
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        unregisterActivityLifecycle()
         channel?.setMethodCallHandler(null)
         channel = null
         host?.dispose()
@@ -42,12 +47,47 @@ class WebAuthFlutterPlugin :
     }
 
     override fun onAttachedToActivity(binding: ActivityPluginBinding) {
-        activity = binding.activity
+        unregisterActivityLifecycle()
+        val act = binding.activity
+        activity = act
         activityBinding = binding
         binding.addOnNewIntentListener(this)
+
+        val app = act.application
+        val cb = object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityCreated(a: Activity, savedInstanceState: Bundle?) {}
+            override fun onActivityStarted(a: Activity) {}
+            override fun onActivityResumed(a: Activity) {
+                if (a === activity) {
+                    host?.onHostResume()
+                }
+            }
+            override fun onActivityPaused(a: Activity) {
+                if (a === activity) {
+                    host?.onHostPause()
+                }
+            }
+            override fun onActivityStopped(a: Activity) {}
+            override fun onActivitySaveInstanceState(a: Activity, outState: Bundle) {}
+            override fun onActivityDestroyed(a: Activity) {}
+        }
+        app.registerActivityLifecycleCallbacks(cb)
+        lifecycleApplication = app
+        lifecycleCallbacks = cb
+    }
+
+    private fun unregisterActivityLifecycle() {
+        val app = lifecycleApplication
+        val cb = lifecycleCallbacks
+        if (app != null && cb != null) {
+            app.unregisterActivityLifecycleCallbacks(cb)
+        }
+        lifecycleApplication = null
+        lifecycleCallbacks = null
     }
 
     override fun onDetachedFromActivityForConfigChanges() {
+        unregisterActivityLifecycle()
         activityBinding?.removeOnNewIntentListener(this)
         activityBinding = null
         activity = null
@@ -58,6 +98,7 @@ class WebAuthFlutterPlugin :
     }
 
     override fun onDetachedFromActivity() {
+        unregisterActivityLifecycle()
         activityBinding?.removeOnNewIntentListener(this)
         activityBinding = null
         activity = null
@@ -84,10 +125,18 @@ class WebAuthFlutterPlugin :
                 }
             }
             "authenticate" -> {
-                val url = call.argument<String>("url") ?: ""
-                val scheme = call.argument<String>("callbackScheme") ?: ""
-                val ephemeral = call.argument<Boolean>("ephemeralSession") ?: false
-                val rc = currentHost.authenticate(activity, url, scheme, ephemeral) { st, outcome, cb ->
+                val rawUrl = call.argument<Any>("url")
+                val rawScheme = call.argument<Any>("callbackScheme")
+                val rawEphemeral = call.argument<Any>("ephemeralSession")
+                if (rawUrl !is String ||
+                    rawScheme !is String ||
+                    (rawEphemeral != null && rawEphemeral !is Boolean)
+                ) {
+                    result.error("NV_-4", "invalid web_auth arguments", null)
+                    return
+                }
+                val ephemeral = (rawEphemeral as? Boolean) ?: false
+                val rc = currentHost.authenticate(activity, rawUrl, rawScheme, ephemeral) { st, outcome, cb ->
                     mainHandler.post {
                         if (st == NativeWebAuthHost.STATUS_OK) {
                             result.success(mapOf("outcome" to outcome, "callbackUrl" to cb))

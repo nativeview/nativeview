@@ -35,6 +35,12 @@ bool _isNativePluginPlatform(TargetPlatform platform) =>
         platform == TargetPlatform.macOS);
 
 /// Flutter [WebAuthPlatformAdapter] over `MethodChannel('io.github.nativeview.webauth/host')`.
+///
+/// Cold-start note: [canAuthenticateSync] cannot synchronously await a Flutter [MethodChannel].
+/// Before [primeCache] or [canAuthenticateAsync] completes, [canAuthenticateSync] returns the
+/// last cached value (`false` initially) while triggering a background refresh so subsequent
+/// sync reads reflect live OS availability. Call [primeCache] (or await [canAuthenticateAsync])
+/// during startup when deterministic cold-start availability is required.
 final class FlutterWebAuthAdapter implements WebAuthPlatformAdapter {
   FlutterWebAuthAdapter({
     MethodChannel channel = const MethodChannel(nvWebAuthFlutterChannelName),
@@ -106,6 +112,9 @@ final class FlutterWebAuthAdapter implements WebAuthPlatformAdapter {
       callbackUrl: outcome == WebAuthOutcome.completed ? rawUrl as String? : null,
     );
   }
+
+  /// Primes the synchronous availability cache from the native platform channel.
+  Future<bool> primeCache() => canAuthenticateAsync();
 
   /// Queries OS browser authentication availability asynchronously and updates the sync cache.
   Future<bool> canAuthenticateAsync() async {

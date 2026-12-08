@@ -85,6 +85,11 @@ static inline int nv_web_auth_eq_ascii_ci(const uint8_t* ptr, size_t len, const 
 
 static inline int nv_web_auth_is_unicode_disallowed(uint32_t cp) {
   if (cp <= 0x0020u || (cp >= 0x007Fu && cp <= 0x009Fu)) return 1;
+  if (cp == (uint32_t)'"' || cp == (uint32_t)'<' || cp == (uint32_t)'>' ||
+      cp == (uint32_t)'\\' || cp == (uint32_t)'`' || cp == (uint32_t)'{' ||
+      cp == (uint32_t)'}' || cp == (uint32_t)'|' || cp == (uint32_t)'^') {
+    return 1;
+  }
   if (cp == 0x0085u || cp == 0x00A0u || cp == 0x061Cu || cp == 0x1680u) return 1;
   if (cp >= 0x2000u && cp <= 0x200Fu) return 1;
   if (cp >= 0x2028u && cp <= 0x202Fu) return 1;
@@ -226,9 +231,30 @@ static inline int nv_web_auth_validate_callback_scheme(const uint8_t* ptr, size_
 #define NV_MAX_WEB_AUTH_LOOPBACK_HTTP_BYTES 16384u
 #endif
 
-static inline int nv_web_auth_validate_callback_url(const uint8_t* ptr, size_t len) {
+static inline int nv_web_auth_validate_callback_url(
+    const uint8_t* ptr,
+    size_t len,
+    const uint8_t* expected_scheme,
+    size_t expected_scheme_len) {
+  if (!nv_web_auth_validate_callback_scheme(expected_scheme, expected_scheme_len)) return 0;
   if (ptr == NULL || len == 0u || len > (size_t)NV_MAX_WEB_AUTH_CALLBACK_URL_BYTES) return 0;
-  return nv_web_auth_has_valid_url_chars(ptr, len);
+  if (!nv_web_auth_has_valid_url_chars(ptr, len)) return 0;
+  size_t colon = 0u;
+  int found = 0;
+  for (size_t i = 0u; i < len; ++i) {
+    if (ptr[i] == (uint8_t)':') {
+      colon = i;
+      found = 1;
+      break;
+    }
+  }
+  if (!found || colon != expected_scheme_len) return 0;
+  for (size_t i = 0u; i < colon; ++i) {
+    if (nv_web_auth_ascii_lower(ptr[i]) != nv_web_auth_ascii_lower(expected_scheme[i])) {
+      return 0;
+    }
+  }
+  return 1;
 }
 
 static inline int nv_web_auth_validate_request(

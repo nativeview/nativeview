@@ -16,7 +16,10 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     const POLICY_H: &str = "cxx/include/nv/web_auth/nv_web_auth_policy.generated.h";
     const VALIDATION_H: &str = "cxx/include/nv/web_auth/validation.h";
-    rerun_if_changed(&[POLICY_H, VALIDATION_H]);
+    const LOOPBACK_H: &str = "cxx/include/nv/web_auth/loopback_http.h";
+    const LINUX_IO_H: &str = "linux/loopback_io.h";
+    const WIN_IO_H: &str = "windows/loopback_io.h";
+    rerun_if_changed(&[POLICY_H, VALIDATION_H, LOOPBACK_H, LINUX_IO_H, WIN_IO_H]);
 
     // On a fresh clone/worktree before `nv codegen abi` has run, provide a bootstrap policy header
     // in `OUT_DIR` so `nativeview-web-auth --features native` still compiles cleanly.
@@ -65,7 +68,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         extra_includes: &extra_inc,
         defines: &[("NV_WEB_AUTH_WIN_RUST_BUILD", "1")],
         lib_name: "nv_web_auth_win_core",
-        link_libs: &["ws2_32", "shell32", "kernel32"],
+        link_libs: &["ws2_32", "shell32", "ole32", "kernel32"],
     });
 
     let compiled_gio = compile_linux_pkg_core(&LinuxPkgCoreConfig {

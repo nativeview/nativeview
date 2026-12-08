@@ -24,6 +24,12 @@ void main() {
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
     );
 
+    expect(
+      () => mem.completePending('javascript:alert(1)'),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
+    );
+    expect(host.hasActiveSession, isTrue);
+
     mem.completePending('nvauth://callback?code=abc&state=1');
     final res = await first;
     expect(res.outcome, WebAuthOutcome.completed);

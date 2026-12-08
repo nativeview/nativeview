@@ -115,12 +115,8 @@ pub fn trigger_cancel_session(
     };
     match client.cancel_session() {
         Ok(()) => snap.with_mut(|cur| {
-            if cur.phase == SessionPhase::Pending {
-                cur.phase = SessionPhase::Cancelled;
-                cur.last_outcome = Some(WebAuthOutcome::Cancelled);
-                cur.callback_url = None;
-            }
-            cur.last_op = "Cancelled Session".to_owned();
+            // Let the active session's completion callback transition `phase` to `Cancelled`.
+            cur.last_op = "Cancel Requested".to_owned();
             cur.last_error = None;
         }),
         Err(status) => record_status_error(snap, "Cancel", status),

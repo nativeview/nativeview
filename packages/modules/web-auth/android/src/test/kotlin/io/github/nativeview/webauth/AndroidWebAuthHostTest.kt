@@ -4,9 +4,9 @@ import android.app.Activity
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
-import android.content.pm.ResolveInfo
 import android.content.pm.ServiceInfo
 import android.net.Uri
+import android.os.Looper
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.WebAuthDirectConstants
 import io.github.nativeview.hybrid.WebAuthOutcome
@@ -54,22 +54,30 @@ class AndroidWebAuthHostTest {
         }
         shadowPm.addIntentFilterForActivity(actComp, viewFilter)
         if (customTabs) {
-            val svcComp = android.content.ComponentName(pkg, "$pkg.CustomTabsService")
-            val svcInfo = ServiceInfo().apply {
-                packageName = pkg
-                name = "$pkg.CustomTabsService"
-            }
-            shadowPm.addOrUpdateService(svcInfo)
-            shadowPm.addIntentFilterForService(
-                svcComp,
-                IntentFilter(NativeWebAuthHost.ACTION_CUSTOM_TABS_SERVICE),
-            )
+            registerCustomTabsServiceOnly(pkg)
         }
+    }
+
+    private fun registerCustomTabsServiceOnly(pkg: String) {
+        val shadowPm = shadowOf(activity.packageManager)
+        val svcComp = android.content.ComponentName(pkg, "$pkg.CustomTabsService")
+        val svcInfo = ServiceInfo().apply {
+            packageName = pkg
+            name = "$pkg.CustomTabsService"
+        }
+        shadowPm.addOrUpdateService(svcInfo)
+        shadowPm.addIntentFilterForService(
+            svcComp,
+            IntentFilter(NativeWebAuthHost.ACTION_CUSTOM_TABS_SERVICE),
+        )
     }
 
     @Test
     fun serviceIdAndCustomTabsIntentExtras() {
         assertEquals(0x001F, WebAuthDirectConstants.SERVICE_ID)
+        // Non-browser package advertising CustomTabsService must NOT be selected over a real browser.
+        registerCustomTabsServiceOnly("com.fake.nonbrowser")
+
         val host = AndroidWebAuthHost(activity, activity = activity, mainExecutor = directExecutor)
         assertTrue(host.canAuthenticate(1L))
 
@@ -77,6 +85,7 @@ class AndroidWebAuthHostTest {
         assertEquals(Intent.ACTION_VIEW, intent.action)
         assertEquals("https://idp.example.com/authorize", intent.dataString)
         assertTrue(intent.extras?.containsKey(NativeWebAuthHost.EXTRA_CUSTOM_TABS_SESSION) == true)
+        assertTrue(intent.getBooleanExtra(NativeWebAuthHost.EXTRA_ENABLE_EPHEMERAL_BROWSING, false))
         assertEquals("com.android.chrome", intent.`package`)
         assertNotNull(intent.getParcelableExtra<Uri>(Intent.EXTRA_REFERRER))
         assertTrue((intent.flags and Intent.FLAG_ACTIVITY_NO_HISTORY) != 0)
@@ -119,8 +128,11 @@ class AndroidWebAuthHostTest {
         assertFalse(host.deliverCallbackUri(Uri.parse("other://callback?code=nope")))
         assertEquals(-999, status)
 
-        // Matching scheme completes session.
+        // Pause -> onResume -> deliverCallbackUri in same main-loop turn: redirect wins over cancel.
+        host.onHostPause()
+        host.onHostResume()
         assertTrue(host.deliverCallbackUri(Uri.parse("nvauth://callback?code=ok&state=xyz")))
+        shadowOf(Looper.getMainLooper()).idle()
         assertEquals(WireCodec.ModStatus.OK.code, status)
         assertEquals(WebAuthOutcome.Completed, result?.outcome)
         assertEquals("nvauth://callback?code=ok&state=xyz", result?.callbackUrl)
@@ -128,7 +140,7 @@ class AndroidWebAuthHostTest {
     }
 
     @Test
-    fun onHostResumeAndCancelSessionResolveCancelled() {
+    fun pauseGatedResumeAndCancelSessionResolveCancelled() {
         val host = AndroidWebAuthHost(activity, activity = activity, mainExecutor = directExecutor)
 
         var res1: WebAuthResult? = null
@@ -137,7 +149,16 @@ class AndroidWebAuthHostTest {
             20L,
             WebAuthRequest(url = "https://idp.example.com/authorize", callbackScheme = "nvauth"),
         ) { _, res -> res1 = res }
+
+        // onHostResume before onHostPause must NOT prematurely cancel the session.
         host.onHostResume()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull(res1)
+
+        // After Activity pauses (Custom Tabs enters foreground) and resumes without callback -> Cancelled.
+        host.onHostPause()
+        host.onHostResume()
+        shadowOf(Looper.getMainLooper()).idle()
         assertEquals(WebAuthOutcome.Cancelled, res1?.outcome)
         assertNull(res1?.callbackUrl)
 
@@ -154,12 +175,19 @@ class AndroidWebAuthHostTest {
     }
 
     @Test
-    fun rejectsUnsafeUrlsAndDangerousSchemes() {
+    fun rejectsUnsafeUrlsInjectionCharsAndDangerousSchemes() {
         val host = AndroidWebAuthHost(activity, activity = activity, mainExecutor = directExecutor)
         val cases = listOf(
             "javascript:alert(1)" to "nvauth",
             "file:///etc/passwd" to "nvauth",
             "http://evil.example.com/oauth" to "nvauth",
+            "https://idp.example.com/\"quote" to "nvauth",
+            "https://idp.example.com/<tag>" to "nvauth",
+            "https://idp.example.com/a\\b" to "nvauth",
+            "https://idp.example.com/`cmd`" to "nvauth",
+            "https://idp.example.com/{brace}" to "nvauth",
+            "https://idp.example.com/a|b" to "nvauth",
+            "https://idp.example.com/a^b" to "nvauth",
             "https://idp.example.com/oauth" to "javascript",
             "https://idp.example.com/oauth" to "1bad",
         )

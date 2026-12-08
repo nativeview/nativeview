@@ -37,7 +37,8 @@ void main() {
     });
 
     final adapter = FlutterWebAuthAdapter(platformOverride: TargetPlatform.iOS);
-    expect(await adapter.canAuthenticateAsync(), isTrue);
+    expect(await adapter.primeCache(), isTrue);
+    expect(adapter.canAuthenticateSync(), isTrue);
 
     final result = await adapter.authenticateAsync(
       WebAuthRequest(

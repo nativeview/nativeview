@@ -18,9 +18,12 @@ include = [
     "benches/**",
     "apple/Sources/NativeViewWebAuthAppleCore/**",
     "linux/core.c",
+    "linux/loopback_io.h",
     "linux/include/**",
     "windows/core.c",
     "windows/core.h",
+    "windows/loopback_io.h",
+    "cxx/include/nv/web_auth/loopback_http.h",
     "cxx/include/nv/web_auth/validation.h",
 ]
 

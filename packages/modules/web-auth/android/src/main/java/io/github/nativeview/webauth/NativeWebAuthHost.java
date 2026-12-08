@@ -8,21 +8,29 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Pure Android SDK Custom Tabs web-auth host (zero AndroidX).
  *
  * <p>Launches {@link Intent#ACTION_VIEW} with the standard Custom Tabs session extra
- * ({@code android.support.customtabs.extra.SESSION} null Binder) and {@link Intent#EXTRA_REFERRER},
- * preferring an installed browser package advertising {@code CustomTabsService} and falling back
- * cleanly to the system default browser if none is installed.
+ * ({@code android.support.customtabs.extra.SESSION} null Binder), {@link Intent#EXTRA_REFERRER},
+ * and {@code androidx.browser.customtabs.extra.ENABLE_EPHEMERAL_BROWSING} when ephemeral sessions
+ * are requested, preferring an installed browser package that handles browsable {@code https://}
+ * intents AND advertises {@code CustomTabsService}, falling back cleanly to the default browser.
  *
  * <p>Host Activities forward callback intents to {@link #deliverCallbackUri(Uri)} (from
- * {@code onNewIntent}/{@code onCreate}) and resume lifecycle transitions to {@link #onHostResume()}
- * so returning from Custom Tabs without a redirect resolves {@link #OUTCOME_CANCELLED}.
+ * {@code onNewIntent}/{@code onCreate}) and pause/resume lifecycle transitions to
+ * {@link #onHostPause()} / {@link #onHostResume()} so returning from Custom Tabs without a redirect
+ * resolves {@link #OUTCOME_CANCELLED} without racing {@code onNewIntent}.
  */
 public final class NativeWebAuthHost {
     /** Matches {@code NvModStatus::Ok}. */
@@ -46,6 +54,9 @@ public final class NativeWebAuthHost {
     /** Standard Custom Tabs binder extra key (zero AndroidX dependency). */
     public static final String EXTRA_CUSTOM_TABS_SESSION =
             "android.support.customtabs.extra.SESSION";
+    /** Standard Custom Tabs ephemeral browsing extra key (zero AndroidX dependency). */
+    public static final String EXTRA_ENABLE_EPHEMERAL_BROWSING =
+            "androidx.browser.customtabs.extra.ENABLE_EPHEMERAL_BROWSING";
     /** Standard Custom Tabs service action used to discover Custom Tabs browsers. */
     public static final String ACTION_CUSTOM_TABS_SERVICE =
             "android.support.customtabs.action.CustomTabsService";
@@ -59,6 +70,7 @@ public final class NativeWebAuthHost {
         final String expectedScheme;
         final AuthCallback callback;
         boolean launched;
+        boolean pausedAfterLaunch;
 
         ActiveSession(String expectedScheme, AuthCallback callback) {
             this.expectedScheme = expectedScheme;
@@ -66,8 +78,8 @@ public final class NativeWebAuthHost {
         }
     }
 
-    private static final Object ACTIVE_HOST_LOCK = new Object();
-    private static volatile NativeWebAuthHost activeGlobalHost;
+    private static final Object ACTIVE_HOSTS_LOCK = new Object();
+    private static final List<WeakReference<NativeWebAuthHost>> ACTIVE_HOSTS = new ArrayList<>();
 
     private final Context appContext;
     private final Object lock = new Object();
@@ -81,21 +93,59 @@ public final class NativeWebAuthHost {
         this.appContext = context.getApplicationContext() != null
                 ? context.getApplicationContext()
                 : context;
-        synchronized (ACTIVE_HOST_LOCK) {
-            activeGlobalHost = this;
+        synchronized (ACTIVE_HOSTS_LOCK) {
+            pruneDeadHostsLocked();
+            ACTIVE_HOSTS.add(new WeakReference<>(this));
         }
     }
 
-    /** Delivers an incoming callback URI to the active host, if any. */
-    public static boolean deliverCallbackUriIfActive(Uri uri) {
-        final NativeWebAuthHost host = activeGlobalHost;
-        return host != null && host.deliverCallbackUri(uri);
+    private static void pruneDeadHostsLocked() {
+        final Iterator<WeakReference<NativeWebAuthHost>> it = ACTIVE_HOSTS.iterator();
+        while (it.hasNext()) {
+            if (it.next().get() == null) {
+                it.remove();
+            }
+        }
     }
 
-    /** Notifies the active host that the hosting Activity resumed. */
+    private static List<NativeWebAuthHost> snapshotLiveHosts() {
+        final List<NativeWebAuthHost> out = new ArrayList<>();
+        synchronized (ACTIVE_HOSTS_LOCK) {
+            final Iterator<WeakReference<NativeWebAuthHost>> it = ACTIVE_HOSTS.iterator();
+            while (it.hasNext()) {
+                final NativeWebAuthHost h = it.next().get();
+                if (h == null) {
+                    it.remove();
+                } else {
+                    out.add(h);
+                }
+            }
+        }
+        return out;
+    }
+
+    /** Delivers an incoming callback URI to any live host with a matching active session. */
+    public static boolean deliverCallbackUriIfActive(Uri uri) {
+        if (uri == null) return false;
+        final List<NativeWebAuthHost> hosts = snapshotLiveHosts();
+        for (int i = hosts.size() - 1; i >= 0; i--) {
+            if (hosts.get(i).deliverCallbackUri(uri)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Notifies live hosts that the hosting Activity paused. */
+    public static void onHostPauseIfActive() {
+        for (NativeWebAuthHost host : snapshotLiveHosts()) {
+            host.onHostPause();
+        }
+    }
+
+    /** Notifies live hosts that the hosting Activity resumed. */
     public static void onHostResumeIfActive() {
-        final NativeWebAuthHost host = activeGlobalHost;
-        if (host != null) {
+        for (NativeWebAuthHost host : snapshotLiveHosts()) {
             host.onHostResume();
         }
     }
@@ -115,13 +165,28 @@ public final class NativeWebAuthHost {
     }
 
     /**
-     * Resolves an installed Custom Tabs browser package, preferring the user's default browser
-     * if it advertises {@link #ACTION_CUSTOM_TABS_SERVICE}. Returns {@code null} when none exist.
+     * Resolves an installed Custom Tabs browser package by intersecting packages that handle
+     * browsable {@code https://} intents with packages advertising
+     * {@link #ACTION_CUSTOM_TABS_SERVICE}, preferring the user's default browser.
      */
     @SuppressWarnings("deprecation")
     public static String resolveCustomTabsPackage(Context context) {
         final PackageManager pm = context.getPackageManager();
         if (pm == null) return null;
+
+        final Intent viewIntent = new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com"));
+        viewIntent.addCategory(Intent.CATEGORY_BROWSABLE);
+        final List<ResolveInfo> browsers = pm.queryIntentActivities(viewIntent, 0);
+        if (browsers == null || browsers.isEmpty()) {
+            return null;
+        }
+        final Set<String> browserPackages = new HashSet<>(browsers.size());
+        for (ResolveInfo info : browsers) {
+            if (info != null && info.activityInfo != null && info.activityInfo.packageName != null) {
+                browserPackages.add(info.activityInfo.packageName);
+            }
+        }
+        if (browserPackages.isEmpty()) return null;
 
         final Intent serviceIntent = new Intent(ACTION_CUSTOM_TABS_SERVICE);
         final List<ResolveInfo> services = pm.queryIntentServices(serviceIntent, 0);
@@ -132,13 +197,14 @@ public final class NativeWebAuthHost {
         final List<String> packages = new ArrayList<>(services.size());
         for (ResolveInfo info : services) {
             if (info != null && info.serviceInfo != null && info.serviceInfo.packageName != null) {
-                packages.add(info.serviceInfo.packageName);
+                final String pkg = info.serviceInfo.packageName;
+                if (browserPackages.contains(pkg) && !packages.contains(pkg)) {
+                    packages.add(pkg);
+                }
             }
         }
         if (packages.isEmpty()) return null;
 
-        final Intent viewIntent = new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com"));
-        viewIntent.addCategory(Intent.CATEGORY_BROWSABLE);
         final ResolveInfo defaultHandler =
                 pm.resolveActivity(viewIntent, PackageManager.MATCH_DEFAULT_ONLY);
         if (defaultHandler != null && defaultHandler.activityInfo != null) {
@@ -163,6 +229,7 @@ public final class NativeWebAuthHost {
                 Uri.parse("android-app://" + appContext.getPackageName()));
 
         if (ephemeralSession) {
+            intent.putExtra(EXTRA_ENABLE_EPHEMERAL_BROWSING, true);
             intent.addFlags(Intent.FLAG_ACTIVITY_NO_HISTORY);
         }
 
@@ -229,7 +296,8 @@ public final class NativeWebAuthHost {
     }
 
     /**
-     * Delivers an incoming redirect callback URI (e.g. from {@code Activity.onNewIntent}).
+     * Delivers an incoming redirect callback URI (e.g. from {@code Activity.onNewIntent} or
+     * {@code Activity.onCreate}).
      *
      * @return {@code true} if the URI matched and completed the active auth session.
      */
@@ -250,17 +318,48 @@ public final class NativeWebAuthHost {
     }
 
     /**
-     * Called when the hosting Activity resumes. If a Custom Tabs session was launched and no
-     * callback URI arrived first, resolves the pending session as {@link #OUTCOME_CANCELLED}.
+     * Called when the hosting Activity pauses (e.g. as Custom Tabs enters foreground).
+     * Gates {@link #onHostResume()} so an {@code onResume} firing before the browser actually took
+     * focus never prematurely cancels the session.
+     */
+    public void onHostPause() {
+        synchronized (lock) {
+            if (!disposed && activeSession != null && activeSession.launched) {
+                activeSession.pausedAfterLaunch = true;
+            }
+        }
+    }
+
+    /**
+     * Called when the hosting Activity resumes. Posts the cancel check to the main looper so an
+     * {@code onNewIntent} redirect delivered in the same Activity resume turn completes the session
+     * first; if no callback arrived, resolves the pending session as {@link #OUTCOME_CANCELLED}.
      */
     public void onHostResume() {
-        final ActiveSession cancelled;
+        final ActiveSession candidate;
         synchronized (lock) {
-            if (disposed || activeSession == null || !activeSession.launched) return;
-            cancelled = activeSession;
-            activeSession = null;
+            if (disposed || activeSession == null
+                    || !activeSession.launched
+                    || !activeSession.pausedAfterLaunch) {
+                return;
+            }
+            candidate = activeSession;
         }
-        cancelled.callback.onResult(STATUS_OK, OUTCOME_CANCELLED, null);
+        final Runnable checkCancel = () -> {
+            final ActiveSession cancelled;
+            synchronized (lock) {
+                if (disposed || activeSession != candidate) return;
+                cancelled = activeSession;
+                activeSession = null;
+            }
+            cancelled.callback.onResult(STATUS_OK, OUTCOME_CANCELLED, null);
+        };
+        final Looper mainLooper = Looper.getMainLooper();
+        if (mainLooper != null) {
+            new Handler(mainLooper).post(checkCancel);
+        } else {
+            checkCancel.run();
+        }
     }
 
     /** Cancels the currently active session, resolving it as {@link #OUTCOME_CANCELLED}. */
@@ -291,9 +390,13 @@ public final class NativeWebAuthHost {
             pending = activeSession;
             activeSession = null;
         }
-        synchronized (ACTIVE_HOST_LOCK) {
-            if (activeGlobalHost == this) {
-                activeGlobalHost = null;
+        synchronized (ACTIVE_HOSTS_LOCK) {
+            final Iterator<WeakReference<NativeWebAuthHost>> it = ACTIVE_HOSTS.iterator();
+            while (it.hasNext()) {
+                final NativeWebAuthHost h = it.next().get();
+                if (h == null || h == this) {
+                    it.remove();
+                }
             }
         }
         if (pending != null) {

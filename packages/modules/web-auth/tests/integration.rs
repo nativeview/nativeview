@@ -136,12 +136,9 @@ fn deferred_session_enforces_single_active_session_and_supports_cancel() {
         .expect("pending id");
     svc.cancel(fourth_id);
     assert!(!mem.has_active_session());
-    assert_eq!(
-        fourth_out.lock().expect("lock").take(),
-        Some(Ok(WebAuthResult {
-            outcome: WebAuthOutcome::Cancelled,
-            callback_url: None,
-        }))
+    assert!(
+        fourth_out.lock().expect("lock").is_none(),
+        "Direct-FFI cancel(request_id) must suppress on_done"
     );
 }
 

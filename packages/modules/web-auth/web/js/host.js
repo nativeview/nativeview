@@ -4,10 +4,11 @@
  * `nativeview_web_auth::export_web_auth_web_host!` and type-checked against the generated
  * `HybridWebAuthHost` (`web_host_js_typecheck`, [INV:web-host-generated-bindings]).
  *
- * Opens a real OAuth popup window (`window.open`), accepts callbacks ONLY from same-origin
- * `window.postMessage` or `BroadcastChannel` payloads bearing the `nv_web_auth_callback` marker
- * and a valid callback URL matching `callbackScheme`, polls `popup.closed` for user cancellation,
- * and enforces the single-active-session contract (`InvalidArg` on concurrent authenticate).
+ * Opens a real OAuth popup window (`window.open`), accepts callbacks ONLY from non-opaque
+ * same-origin `window.postMessage` (verified against `event.source === popup`) or same-origin
+ * `BroadcastChannel` payloads bearing the `nv_web_auth_callback` marker and a valid callback URL
+ * matching `callbackScheme`, polls `popup.closed` for user cancellation, and enforces the
+ * single-active-session contract (`InvalidArg` on concurrent authenticate).
  */
 
 import { NvWebAuthPolicy } from './nv_web_auth_policy.generated.js';
@@ -37,6 +38,8 @@ const DISALLOWED_SCHEMES = new Set([
   'filesystem',
 ]);
 
+const DISALLOWED_ASCII_URI_CHARS = new Set([0x22, 0x3c, 0x3e, 0x5c, 0x60, 0x7b, 0x7c, 0x7d, 0x5e]);
+
 const UTF8_ENCODER = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
 
 /**
@@ -59,6 +62,9 @@ function utf8ByteLength(str) {
 }
 
 /**
+ * Mirrors `nativeview_web_auth::contract` and `nv/web_auth/validation.h`: rejects ASCII controls,
+ * spaces, RFC 3986 / `ShellExecuteW` disallowed chars (`" < > \ ` { } | ^`), C1 controls,
+ * Unicode spaces, zero-width chars, and Bidi overrides.
  * @param {string} s
  * @returns {boolean}
  */
@@ -67,16 +73,36 @@ function hasDisallowedUrlChars(s) {
     const c = s.charCodeAt(i);
     if (
       c <= 0x20 ||
+      DISALLOWED_ASCII_URI_CHARS.has(c) ||
       (c >= 0x7f && c <= 0x9f) ||
+      c === 0x00a0 ||
       c === 0x061c ||
-      (c >= 0x200e && c <= 0x200f) ||
-      (c >= 0x2028 && c <= 0x202e) ||
-      (c >= 0x2066 && c <= 0x2069)
+      c === 0x1680 ||
+      (c >= 0x2000 && c <= 0x200f) ||
+      (c >= 0x2028 && c <= 0x202f) ||
+      c === 0x205f ||
+      (c >= 0x2066 && c <= 0x2069) ||
+      c === 0x3000
     ) {
       return true;
     }
   }
   return false;
+}
+
+/**
+ * @param {string} port
+ * @returns {boolean}
+ */
+function isValidPort(port) {
+  if (port.length === 0 || port.length > 5) return false;
+  let val = 0;
+  for (let i = 0; i < port.length; i += 1) {
+    const c = port.charCodeAt(i);
+    if (c < 0x30 || c > 0x39) return false;
+    val = val * 10 + (c - 0x30);
+  }
+  return val <= 65535;
 }
 
 /**
@@ -96,6 +122,8 @@ function isValidCallbackScheme(scheme) {
 }
 
 /**
+ * Strict Rust/C authority parser: rejects missing `://`, empty/non-empty userinfo (`@`),
+ * non-canonical loopback IPs (`127.1`, `0x7f000001`), backslash authorities, and invalid ports.
  * @param {string} url
  * @returns {boolean}
  */
@@ -108,20 +136,60 @@ function isValidAuthUrl(url) {
   ) {
     return false;
   }
-  try {
-    const parsed = new URL(url);
-    if (parsed.username || parsed.password) return false;
-    if (parsed.protocol === 'https:') {
-      return parsed.hostname.length > 0 && !/^\.+$/.test(parsed.hostname);
+  const sep = url.indexOf('://');
+  if (sep <= 0) return false;
+  const scheme = url.slice(0, sep).toLowerCase();
+  const isHttps = scheme === 'https';
+  const isHttp = scheme === 'http';
+  if (!isHttps && !isHttp) return false;
+
+  const rest = url.slice(sep + 3);
+  let authEnd = rest.length;
+  for (let i = 0; i < rest.length; i += 1) {
+    const c = rest.charCodeAt(i);
+    if (c === 0x2f || c === 0x3f || c === 0x23) {
+      authEnd = i;
+      break;
     }
-    if (parsed.protocol === 'http:') {
-      const h = parsed.hostname.toLowerCase();
-      return h === '127.0.0.1' || h === '[::1]' || h === '::1' || h === 'localhost';
-    }
-    return false;
-  } catch {
-    return false;
   }
+  if (authEnd === 0) return false;
+  const authority = rest.slice(0, authEnd);
+  if (authority.includes('@')) return false;
+
+  let host = '';
+  if (authority.startsWith('[')) {
+    const close = authority.indexOf(']');
+    if (close < 0) return false;
+    host = authority.slice(0, close + 1);
+    if (close + 1 < authority.length) {
+      if (authority.charCodeAt(close + 1) !== 0x3a || !isValidPort(authority.slice(close + 2))) {
+        return false;
+      }
+    }
+  } else {
+    const colon = authority.indexOf(':');
+    if (colon >= 0) {
+      host = authority.slice(0, colon);
+      if (!isValidPort(authority.slice(colon + 1))) return false;
+    } else {
+      host = authority;
+    }
+  }
+  if (host.length === 0) return false;
+
+  if (isHttps) {
+    return !/^\.+$/.test(host);
+  }
+  return host === '127.0.0.1' || host === '[::1]' || host.toLowerCase() === 'localhost';
+}
+
+/**
+ * Returns true when `origin` is a non-empty, non-opaque (`!== 'null'`) origin string.
+ * @param {string} origin
+ * @returns {boolean}
+ */
+function isNonOpaqueOrigin(origin) {
+  return typeof origin === 'string' && origin.length > 0 && origin !== 'null';
 }
 
 /**
@@ -149,12 +217,11 @@ function validateCallbackPayloadUrl(candidate, expectedScheme, pageOrigin) {
   if (scheme === expected) {
     return candidate;
   }
-  // Allow same-origin http(s) callback pages (e.g. popup redirect to `/callback.html?code=...`)
-  // when the caller passed a custom scheme on native or http/https on web.
-  if ((scheme === 'http' || scheme === 'https') && pageOrigin) {
+  // Allow same-origin http(s) callback pages only when `pageOrigin` is non-opaque.
+  if ((scheme === 'http' || scheme === 'https') && isNonOpaqueOrigin(pageOrigin)) {
     try {
       const parsed = new URL(candidate);
-      if (parsed.origin === pageOrigin) {
+      if (isNonOpaqueOrigin(parsed.origin) && parsed.origin === pageOrigin) {
         return candidate;
       }
     } catch {
@@ -192,6 +259,7 @@ function getWindow() {
  *   popup: Window,
  *   cleanup: () => void,
  *   resolve: (res: WebAuthResult) => void,
+ *   reject: (err: unknown) => void,
  *   settled: boolean,
  * }} ActiveSession
  */
@@ -233,6 +301,13 @@ class WebWebAuthHost {
       );
     }
 
+    const expectedOrigin = win.location ? win.location.origin : '';
+    if (!isNonOpaqueOrigin(expectedOrigin)) {
+      return Promise.reject(
+        this.rt.fail(this.rt.PermissionDenied, 'Cannot authenticate from an opaque origin'),
+      );
+    }
+
     const popup = win.open(request.url, POPUP_NAME, POPUP_FEATURES);
     if (!popup) {
       return Promise.reject(
@@ -240,10 +315,9 @@ class WebWebAuthHost {
       );
     }
 
-    const expectedOrigin = win.location ? win.location.origin : '';
     const expectedScheme = request.callbackScheme;
 
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       /** @type {BroadcastChannel | null} */
       let channel = null;
       /** @type {ReturnType<typeof setInterval> | null} */
@@ -251,15 +325,18 @@ class WebWebAuthHost {
 
       /** @param {MessageEvent} event */
       const onMessage = (event) => {
-        // Strictly reject cross-origin spoofed messages.
-        if (!expectedOrigin || event.origin !== expectedOrigin) {
+        // Strictly reject opaque/cross-origin messages and spoofed same-origin windows.
+        if (!isNonOpaqueOrigin(event.origin) || event.origin !== expectedOrigin) {
+          return;
+        }
+        if (event.source && event.source !== popup) {
           return;
         }
         const callbackUrl = extractCallbackUrl(event.data, expectedScheme, expectedOrigin);
         if (callbackUrl === null) {
           return;
         }
-        settle({ outcome: OUTCOME_COMPLETED, callbackUrl });
+        settleResolve({ outcome: OUTCOME_COMPLETED, callbackUrl });
       };
 
       const cleanup = () => {
@@ -281,13 +358,7 @@ class WebWebAuthHost {
         }
       };
 
-      /** @param {WebAuthResult} result */
-      const settle = (result) => {
-        if (session.settled) return;
-        session.settled = true;
-        if (this.active === session) {
-          this.active = null;
-        }
+      const teardownPopup = () => {
         cleanup();
         try {
           if (!popup.closed && typeof popup.close === 'function') {
@@ -296,7 +367,28 @@ class WebWebAuthHost {
         } catch {
           // Ignore cross-origin close restrictions.
         }
+      };
+
+      /** @param {WebAuthResult} result */
+      const settleResolve = (result) => {
+        if (session.settled) return;
+        session.settled = true;
+        if (this.active === session) {
+          this.active = null;
+        }
+        teardownPopup();
         resolve(result);
+      };
+
+      /** @param {unknown} err */
+      const settleReject = (err) => {
+        if (session.settled) return;
+        session.settled = true;
+        if (this.active === session) {
+          this.active = null;
+        }
+        teardownPopup();
+        reject(err);
       };
 
       /** @type {ActiveSession} */
@@ -304,7 +396,8 @@ class WebWebAuthHost {
         requestId,
         popup,
         cleanup,
-        resolve: settle,
+        resolve: settleResolve,
+        reject: settleReject,
         settled: false,
       };
       this.active = session;
@@ -321,7 +414,7 @@ class WebWebAuthHost {
           channel.onmessage = (event) => {
             const callbackUrl = extractCallbackUrl(event.data, expectedScheme, expectedOrigin);
             if (callbackUrl !== null) {
-              settle({ outcome: OUTCOME_COMPLETED, callbackUrl });
+              settleResolve({ outcome: OUTCOME_COMPLETED, callbackUrl });
             }
           };
         } catch {
@@ -332,7 +425,7 @@ class WebWebAuthHost {
       pollTimer = setInterval(() => {
         try {
           if (popup.closed) {
-            settle({ outcome: OUTCOME_CANCELLED, callbackUrl: null });
+            settleResolve({ outcome: OUTCOME_CANCELLED, callbackUrl: null });
           }
         } catch {
           // Ignore transient cross-origin closed probe errors.
@@ -352,7 +445,7 @@ class WebWebAuthHost {
     const active = this.active;
     if (!active) return;
     if (requestId === 0 || active.requestId === requestId) {
-      active.resolve({ outcome: OUTCOME_CANCELLED, callbackUrl: null });
+      active.reject(this.rt.fail(this.rt.Cancelled, 'WebAuth request cancelled'));
     }
   }
 

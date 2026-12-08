@@ -20,7 +20,10 @@ public final class WebAuthValidator {
         for (int i = 0; i < len; ) {
             final int cp = value.codePointAt(i);
             i += Character.charCount(cp);
-            if (cp <= 0x20 || (cp >= 0x7F && cp <= 0x9F) || cp == 0x061C
+            if (cp <= 0x20 || (cp >= 0x7F && cp <= 0x9F)
+                    || cp == '"' || cp == '<' || cp == '>' || cp == '\\' || cp == '`'
+                    || cp == '{' || cp == '}' || cp == '|' || cp == '^'
+                    || cp == 0x061C
                     || cp == 0x00A0 || cp == 0x1680
                     || (cp >= 0x2000 && cp <= 0x200F)
                     || (cp >= 0x2028 && cp <= 0x202F)

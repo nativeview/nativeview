@@ -35,6 +35,15 @@ const Set<String> _disallowedSchemes = <String>{
 bool _hasDisallowedUrlChars(String value) {
   for (final cp in value.runes) {
     if (cp <= 0x20 ||
+        cp == 0x22 ||
+        cp == 0x3C ||
+        cp == 0x3E ||
+        cp == 0x5C ||
+        cp == 0x60 ||
+        cp == 0x7B ||
+        cp == 0x7C ||
+        cp == 0x7D ||
+        cp == 0x5E ||
         (cp >= 0x7F && cp <= 0x9F) ||
         cp == 0x061C ||
         cp == 0x00A0 ||
@@ -147,13 +156,27 @@ void validateWebAuthCallbackScheme(String scheme) {
   }
 }
 
-/// Validates a returned callback URL against [NvWebAuthPolicy.maxWebAuthCallbackUrlBytes].
-void validateWebAuthCallbackUrl(String callbackUrl) {
+/// Validates a returned callback URL against [expectedScheme] and
+/// [NvWebAuthPolicy.maxWebAuthCallbackUrlBytes].
+void validateWebAuthCallbackUrl(String callbackUrl, String expectedScheme) {
+  validateWebAuthCallbackScheme(expectedScheme);
   const maxBytes = NvWebAuthPolicy.maxWebAuthCallbackUrlBytes;
   if (callbackUrl.isEmpty ||
       utf8.encode(callbackUrl).length > maxBytes ||
       _hasDisallowedUrlChars(callbackUrl)) {
     throw DirectException(ModStatus.invalidArg.code, 'invalid web-auth callback URL');
+  }
+  final colon = callbackUrl.indexOf(':');
+  if (colon <= 0) {
+    throw DirectException(ModStatus.invalidArg.code, 'web-auth callback URL missing scheme');
+  }
+  final actualScheme = callbackUrl.substring(0, colon).toLowerCase();
+  if (_disallowedSchemes.contains(actualScheme) ||
+      actualScheme != expectedScheme.toLowerCase()) {
+    throw DirectException(
+      ModStatus.invalidArg.code,
+      'web-auth callback URL scheme mismatch: $actualScheme',
+    );
   }
 }
 
@@ -205,12 +228,12 @@ final class InMemoryWebAuthAdapter implements WebAuthPlatformAdapter {
 
   /// Completes a deferred in-flight session with [callbackUrl].
   void completePending(String callbackUrl) {
-    validateWebAuthCallbackUrl(callbackUrl);
     final pending = _pending;
     final req = _activeRequest;
     if (pending == null || req == null) {
       throw DirectException(ModStatus.notFound.code, 'no active web-auth session');
     }
+    validateWebAuthCallbackUrl(callbackUrl, req.callbackScheme);
     _pending = null;
     _activeRequest = null;
     if (!pending.isCompleted) {

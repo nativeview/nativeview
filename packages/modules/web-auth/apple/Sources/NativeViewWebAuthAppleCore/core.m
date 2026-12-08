@@ -15,6 +15,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define NV_APPLE_MAX_CALLBACK_THREADS 16u
+
 @interface NvWebAuthPresentationProvider
     : NSObject <ASWebAuthenticationPresentationContextProviding>
 - (nullable ASPresentationAnchor)resolveAnchor;
@@ -69,6 +71,7 @@
 @property(nonatomic, assign) nv_web_auth_apple_done_cb onDone;
 @property(nonatomic, assign) void* ctx;
 @property(nonatomic, assign) BOOL settled;
+@property(nonatomic, copy, nullable) NSString* expectedScheme;
 @property(nonatomic, strong, nullable) ASWebAuthenticationSession* session;
 @property(nonatomic, strong, nullable) NvWebAuthPresentationProvider* provider;
 @end
@@ -82,8 +85,8 @@
   pthread_cond_t cv;
   BOOL destroyed;
   size_t inFlightCallbacks;
-  pthread_t callbackThread;
-  BOOL hasCallbackThread;
+  pthread_t callbackThreads[NV_APPLE_MAX_CALLBACK_THREADS];
+  size_t callbackThreadCount;
 }
 @property(nonatomic, strong, nullable) NvWebAuthSessionState* active;
 @end
@@ -97,7 +100,7 @@
     pthread_cond_init(&cv, NULL);
     destroyed = NO;
     inFlightCallbacks = 0u;
-    hasCallbackThread = NO;
+    callbackThreadCount = 0u;
   }
   return self;
 }
@@ -113,6 +116,37 @@ struct NvWebAuthAppleHost {
   void* state_ref; /* retained NvWebAuthAppleState* */
 };
 
+static void nv_apple_register_cb_thread_locked(NvWebAuthAppleState* state, pthread_t tid) {
+  state->inFlightCallbacks += 1u;
+  if (state->callbackThreadCount < NV_APPLE_MAX_CALLBACK_THREADS) {
+    state->callbackThreads[state->callbackThreadCount++] = tid;
+  }
+}
+
+static void nv_apple_unregister_cb_thread_locked(NvWebAuthAppleState* state, pthread_t tid) {
+  if (state->inFlightCallbacks > 0u) {
+    state->inFlightCallbacks -= 1u;
+  }
+  for (size_t i = 0u; i < state->callbackThreadCount; ++i) {
+    if (pthread_equal(state->callbackThreads[i], tid)) {
+      state->callbackThreads[i] = state->callbackThreads[state->callbackThreadCount - 1u];
+      state->callbackThreadCount -= 1u;
+      break;
+    }
+  }
+  pthread_cond_broadcast(&state->cv);
+}
+
+static size_t nv_apple_count_other_cbs_locked(NvWebAuthAppleState* state, pthread_t self) {
+  size_t selfMatches = 0u;
+  for (size_t i = 0u; i < state->callbackThreadCount; ++i) {
+    if (pthread_equal(state->callbackThreads[i], self)) {
+      selfMatches += 1u;
+    }
+  }
+  return state->inFlightCallbacks > selfMatches ? (state->inFlightCallbacks - selfMatches) : 0u;
+}
+
 static void nv_web_auth_apple_finish(
     NvWebAuthAppleState* hostState,
     NvWebAuthSessionState* sessState,
@@ -121,26 +155,31 @@ static void nv_web_auth_apple_finish(
     NSString* _Nullable callbackUrlStr) {
   nv_web_auth_apple_done_cb cb = NULL;
   void* cbCtx = NULL;
+  pthread_t self = pthread_self();
 
   pthread_mutex_lock(&hostState->mu);
-  if (!sessState.settled && !hostState->destroyed) {
+  if (!sessState.settled) {
     sessState.settled = YES;
     cb = sessState.onDone;
     cbCtx = sessState.ctx;
     sessState.onDone = NULL;
     sessState.ctx = NULL;
+    sessState.session = nil;
+    sessState.provider = nil;
     if (hostState.active == sessState) {
       hostState.active = nil;
     }
+    if (hostState->destroyed) {
+      status = NV_WEB_AUTH_APPLE_CANCELLED;
+      outcome = NV_WEB_AUTH_OUTCOME_CANCELLED;
+      callbackUrlStr = nil;
+    }
     if (cb != NULL) {
-      hostState->inFlightCallbacks += 1u;
-      hostState->callbackThread = pthread_self();
-      hostState->hasCallbackThread = YES;
+      nv_apple_register_cb_thread_locked(hostState, self);
     }
   } else {
-    sessState.settled = YES;
-    sessState.onDone = NULL;
-    sessState.ctx = NULL;
+    sessState.session = nil;
+    sessState.provider = nil;
     if (hostState.active == sessState) {
       hostState.active = nil;
     }
@@ -153,11 +192,7 @@ static void nv_web_auth_apple_finish(
     cb(cbCtx, status, outcome, (const uint8_t*)utf8, utf8Len);
 
     pthread_mutex_lock(&hostState->mu);
-    hostState->inFlightCallbacks -= 1u;
-    if (hostState->inFlightCallbacks == 0u) {
-      hostState->hasCallbackThread = NO;
-      pthread_cond_broadcast(&hostState->cv);
-    }
+    nv_apple_unregister_cb_thread_locked(hostState, self);
     pthread_mutex_unlock(&hostState->mu);
   }
 }
@@ -191,17 +226,27 @@ void nv_web_auth_apple_destroy(NvWebAuthAppleHost* host) {
     host->state_ref = NULL;
     if (state != nil) {
       ASWebAuthenticationSession* sessionToCancel = nil;
+      nv_web_auth_apple_done_cb destroyCb = NULL;
+      void* destroyCtx = NULL;
+      pthread_t self = pthread_self();
+
       pthread_mutex_lock(&state->mu);
       state->destroyed = YES;
-      if (state.active != nil) {
-        state.active.settled = YES;
-        state.active.onDone = NULL;
-        state.active.ctx = NULL;
-        sessionToCancel = state.active.session;
+      NvWebAuthSessionState* active = state.active;
+      if (active != nil) {
+        if (!active.settled) {
+          active.settled = YES;
+          destroyCb = active.onDone;
+          destroyCtx = active.ctx;
+          active.onDone = NULL;
+          active.ctx = NULL;
+        }
+        sessionToCancel = active.session;
+        active.session = nil;
+        active.provider = nil;
         state.active = nil;
       }
-      while (state->inFlightCallbacks > 0u &&
-             !(state->hasCallbackThread && pthread_equal(state->callbackThread, pthread_self()))) {
+      while (nv_apple_count_other_cbs_locked(state, self) > 0u) {
         pthread_cond_wait(&state->cv, &state->mu);
       }
       pthread_mutex_unlock(&state->mu);
@@ -210,6 +255,10 @@ void nv_web_auth_apple_destroy(NvWebAuthAppleHost* host) {
         nv_web_auth_apple_run_on_main(^{
           [sessionToCancel cancel];
         });
+      }
+      /* Exact-once `on_done` invariant: deliver STATUS_CANCELLED so caller frees boxed `ctx`. */
+      if (destroyCb != NULL) {
+        destroyCb(destroyCtx, NV_WEB_AUTH_APPLE_CANCELLED, NV_WEB_AUTH_OUTCOME_CANCELLED, NULL, 0u);
       }
     }
   }
@@ -262,6 +311,7 @@ int32_t nv_web_auth_apple_authenticate(
     sessState.onDone = on_done;
     sessState.ctx = ctx;
     sessState.settled = NO;
+    sessState.expectedScheme = schemeStr;
 
     pthread_mutex_lock(&hostState->mu);
     if (hostState->destroyed) {
@@ -269,7 +319,6 @@ int32_t nv_web_auth_apple_authenticate(
       return NV_WEB_AUTH_APPLE_CANCELLED;
     }
     if (hostState.active != nil) {
-      /* Single active session rule: reject concurrent authenticate with INVALID_ARG. */
       pthread_mutex_unlock(&hostState->mu);
       return NV_WEB_AUTH_APPLE_INVALID_ARG;
     }
@@ -287,31 +336,49 @@ int32_t nv_web_auth_apple_authenticate(
 
       NvWebAuthPresentationProvider* provider = [[NvWebAuthPresentationProvider alloc] init];
       if ([provider resolveAnchor] == nil) {
-        /* Headless process with no presentation window: fail cleanly without aborting. */
         nv_web_auth_apple_finish(
             hostState, sessState, NV_WEB_AUTH_APPLE_UNSUPPORTED, 0u, nil);
         return;
       }
 
+      __weak NvWebAuthAppleState* weakHost = hostState;
+      __weak NvWebAuthSessionState* weakSess = sessState;
       ASWebAuthenticationSession* session = [[ASWebAuthenticationSession alloc]
                 initWithURL:nsUrl
           callbackURLScheme:schemeStr
           completionHandler:^(NSURL* _Nullable callbackURL, NSError* _Nullable error) {
+            NvWebAuthAppleState* strongHost = weakHost;
+            NvWebAuthSessionState* strongSess = weakSess;
+            if (strongHost == nil || strongSess == nil) {
+              return;
+            }
             if (callbackURL != nil) {
+              NSString* absUrl = callbackURL.absoluteString;
+              const char* cbUtf8 = absUrl != nil ? [absUrl UTF8String] : NULL;
+              const char* expUtf8 =
+                  strongSess.expectedScheme != nil ? [strongSess.expectedScheme UTF8String] : NULL;
+              if (cbUtf8 == NULL || expUtf8 == NULL ||
+                  !nv_web_auth_validate_callback_url(
+                      (const uint8_t*)cbUtf8, strlen(cbUtf8),
+                      (const uint8_t*)expUtf8, strlen(expUtf8))) {
+                nv_web_auth_apple_finish(
+                    strongHost, strongSess, NV_WEB_AUTH_APPLE_IO_ERROR, 0u, nil);
+                return;
+              }
               nv_web_auth_apple_finish(
-                  hostState,
-                  sessState,
+                  strongHost,
+                  strongSess,
                   NV_WEB_AUTH_APPLE_OK,
                   NV_WEB_AUTH_OUTCOME_COMPLETED,
-                  callbackURL.absoluteString);
+                  absUrl);
               return;
             }
             if (error != nil &&
                 [error.domain isEqualToString:ASWebAuthenticationSessionErrorDomain] &&
                 error.code == ASWebAuthenticationSessionErrorCodeCanceledLogin) {
               nv_web_auth_apple_finish(
-                  hostState,
-                  sessState,
+                  strongHost,
+                  strongSess,
                   NV_WEB_AUTH_APPLE_OK,
                   NV_WEB_AUTH_OUTCOME_CANCELLED,
                   nil);
@@ -324,7 +391,7 @@ int32_t nv_web_auth_apple_authenticate(
                  error.code == ASWebAuthenticationSessionErrorCodePresentationContextInvalid)) {
               errCode = NV_WEB_AUTH_APPLE_PERMISSION_DENIED;
             }
-            nv_web_auth_apple_finish(hostState, sessState, errCode, 0u, nil);
+            nv_web_auth_apple_finish(strongHost, strongSess, errCode, 0u, nil);
           }];
 
       session.presentationContextProvider = provider;

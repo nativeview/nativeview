@@ -53,8 +53,13 @@ const DISALLOWED_CALLBACK_SCHEMES: &[&str] = &[
 ];
 
 #[inline]
-const fn is_ascii_control_or_space(b: u8) -> bool {
-    b <= 0x20 || b == 0x7F
+const fn is_ascii_disallowed_uri_char(b: u8) -> bool {
+    b <= 0x20
+        || b == 0x7F
+        || matches!(
+            b,
+            b'"' | b'<' | b'>' | b'\\' | b'`' | b'{' | b'}' | b'|' | b'^'
+        )
 }
 
 #[inline]
@@ -62,20 +67,24 @@ const fn is_unicode_disallowed_control_or_bidi(ch: char) -> bool {
     matches!(
         ch,
         '\u{0080}'..='\u{009F}'
+            | '\u{00A0}'
             | '\u{061C}'
-            | '\u{200E}'..='\u{200F}'
-            | '\u{2028}'..='\u{202E}'
+            | '\u{1680}'
+            | '\u{2000}'..='\u{200F}'
+            | '\u{2028}'..='\u{202F}'
+            | '\u{205F}'
             | '\u{2066}'..='\u{2069}'
+            | '\u{3000}'
     )
 }
 
 #[inline]
 fn has_disallowed_url_chars(s: &str) -> bool {
     if s.is_ascii() {
-        return s.bytes().any(is_ascii_control_or_space);
+        return s.bytes().any(is_ascii_disallowed_uri_char);
     }
     s.chars().any(|ch| {
-        (ch.is_ascii() && is_ascii_control_or_space(ch as u8))
+        (ch.is_ascii() && is_ascii_disallowed_uri_char(ch as u8))
             || ch.is_control()
             || ch.is_whitespace()
             || is_unicode_disallowed_control_or_bidi(ch)
@@ -339,6 +348,16 @@ mod tests {
             "https://example.com/a\nb",
             "https://example.com/a\0b",
             "https://example.com/\u{202E}spoof",
+            "https://example.com/\u{200B}zwsp",
+            "https://example.com/\u{200C}zwnj",
+            "https://example.com/\u{200D}zwj",
+            "https://example.com/\"quote",
+            "https://example.com/<tag>",
+            "https://example.com/a\\b",
+            "https://example.com/`cmd`",
+            "https://example.com/{brace}",
+            "https://example.com/a|b",
+            "https://example.com/a^b",
             "http://127.0.0.1:99999/bad-port",
         ] {
             assert_eq!(

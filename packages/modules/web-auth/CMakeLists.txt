@@ -6,7 +6,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../../../cxx/cmake/NvModuleCxx.cmake")
 nv_define_os_module(
   NAME web_auth
   WIN_SOURCES   windows/core.c windows/Core.cpp
-  WIN_LIBS      ws2_32 shell32 kernel32
+  WIN_LIBS      ws2_32 shell32 ole32 kernel32
   LINUX_SOURCES linux/core.c linux/Core.cpp
   LINUX_GIO_DEFINE NV_WEB_AUTH_LINUX_HAS_GIO
   APPLE_SOURCES apple/Sources/NativeViewWebAuthAppleCore/core.m apple/Core.mm
