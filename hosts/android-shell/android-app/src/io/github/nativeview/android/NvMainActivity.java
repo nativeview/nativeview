@@ -101,6 +101,7 @@ public final class NvMainActivity extends Activity {
     private void showError(String message) {
         final TextView tv = new TextView(this);
         tv.setText(message);
+        tv.setTextIsSelectable(true);
         tv.setTextColor(Color.WHITE);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15f);
         final float d = getResources().getDisplayMetrics().density;

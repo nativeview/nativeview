@@ -2960,6 +2960,7 @@ dependencies = [
  "nativeview-video",
  "nativeview-webview",
  "nativeview-widgets",
+ "nativeview-workspace-hack",
  "toml",
 ]
 

@@ -54,43 +54,21 @@ struct NvIosPairConfig {
   NSString * _Nullable transport;
 };
 
+NvIosPairConfig NvPairConfigFromCpp(const nv::apple::PairUrlConfig &src) {
+  return {nv::apple::nsstring_or_nil_from_utf8(src.endpoint),
+          nv::apple::nsstring_or_nil_from_utf8(src.token),
+          nv::apple::nsstring_or_nil_from_utf8(src.transport)};
+}
+
 NvIosPairConfig NvParsePairURL(NSURL * _Nullable url) {
-  NvIosPairConfig cfg{};
-  if (url == nil) return cfg;
+  if (url == nil) return {};
   const auto parsed = nv::apple::parse_pair_url(url.absoluteString.UTF8String ?: "");
-  if (!parsed) return cfg;
-  cfg.endpoint = nv::apple::nsstring_or_nil_from_utf8(parsed->endpoint);
-  cfg.token = nv::apple::nsstring_or_nil_from_utf8(parsed->token);
-  cfg.transport = nv::apple::nsstring_or_nil_from_utf8(parsed->transport);
-  return cfg;
+  return parsed ? NvPairConfigFromCpp(*parsed) : NvIosPairConfig{};
 }
 
 NvIosPairConfig NvResolveLaunchPairConfig(void) {
-  NvIosPairConfig cfg{};
-  NSDictionary<NSString *, NSString *> *env = NSProcessInfo.processInfo.environment;
-  if (env[@"NV_PAIR_CONNECT"].length > 0) {
-    cfg.endpoint = env[@"NV_PAIR_CONNECT"];
-  }
-  if (env[@"NV_PAIR_TOKEN"].length > 0) {
-    cfg.token = env[@"NV_PAIR_TOKEN"];
-  }
-  if (env[@"NV_PAIR_TRANSPORT"].length > 0) {
-    cfg.transport = env[@"NV_PAIR_TRANSPORT"];
-  }
-  NSArray<NSString *> *args = NSProcessInfo.processInfo.arguments;
-  for (NSUInteger i = 1; i < args.count; ++i) {
-    NSString *flag = args[i];
-    if ([flag isEqualToString:@"--pair-connect"] && i + 1 < args.count) {
-      cfg.endpoint = args[++i];
-    } else if ([flag isEqualToString:@"--pair-token"] && i + 1 < args.count) {
-      cfg.token = args[++i];
-    } else if ([flag isEqualToString:@"--pair-transport"] && i + 1 < args.count) {
-      cfg.transport = args[++i];
-    } else if ([flag hasPrefix:@"--pair-transport="]) {
-      cfg.transport = [flag substringFromIndex:17];
-    }
-  }
-  return cfg;
+  const bool thinClient = (NvResolveAppDylibPath().length == 0);
+  return NvPairConfigFromCpp(nv::apple::resolve_launch_pair_config(thinClient));
 }
 
 }  // namespace
@@ -98,7 +76,8 @@ NvIosPairConfig NvResolveLaunchPairConfig(void) {
 @interface NvIosRootViewController : UIViewController
 @property (nonatomic, assign) uint32_t surfaceId;
 @property (nonatomic, strong) RCTNvComponentView *componentView;
-@property (nonatomic, strong, nullable) UILabel *errorLabel;
+@property (nonatomic, strong, nullable) UIStackView *errorStack;
+@property (nonatomic, strong, nullable) UITextView *errorTextView;
 @property (nonatomic, copy, nullable) NSString *pairEndpoint;
 @property (nonatomic, copy, nullable) NSString *pairToken;
 @property (nonatomic, copy, nullable) NSString *pairTransport;
@@ -177,6 +156,7 @@ NvIosPairConfig NvResolveLaunchPairConfig(void) {
   self.pairToken = parsed.token;
   // Always replace (including nil) so a previous deep link's transport is never sticky.
   self.pairTransport = parsed.transport;
+  nv::apple::remember_pair_uri(url.absoluteString.UTF8String ?: "");
   if (self.didAttemptLoad && self.componentView != nil) {
     [self _connectPairedHost];
   }
@@ -219,7 +199,8 @@ NvIosPairConfig NvResolveLaunchPairConfig(void) {
     [self _showErrorMessage:msg];
     return;
   }
-  self.errorLabel.hidden = YES;
+  self.errorStack.hidden = YES;
+  nv::apple::remember_pair_uri(resolvedEndpoint.UTF8String ?: "");
   NSLog(@"NvIosShell: Connected paired host %@ (nodes=%u)",
         resolvedEndpoint,
         self.componentView.nvNodeCount);
@@ -245,7 +226,7 @@ NvIosPairConfig NvResolveLaunchPairConfig(void) {
   NSString *dylibPath = NvResolveAppDylibPath();
   if (dylibPath.length == 0) {
     NSString *msg =
-        @"NvIosShell: No app dylib found. Pass --pair-connect / NV_PAIR_CONNECT or bundle libnv_app.dylib.";
+        @"NvIosShell: No app framework/dylib found. Pass --pair-connect / NV_PAIR_CONNECT, scan the `nv dev` QR code, or bundle NvApp.framework.";
     NSLog(@"%@", msg);
     [self _showErrorMessage:msg];
     return;
@@ -263,31 +244,58 @@ NvIosPairConfig NvResolveLaunchPairConfig(void) {
     return;
   }
 
-  self.errorLabel.hidden = YES;
+  self.errorStack.hidden = YES;
   NSLog(@"NvIosShell: Loaded NV app dylib %@ (nodes=%u)",
         dylibPath,
         self.componentView.nvNodeCount);
 }
 
 - (void)_showErrorMessage:(NSString *)message {
-  if (self.errorLabel == nil) {
-    UILabel *label = [[UILabel alloc] initWithFrame:CGRectZero];
-    label.translatesAutoresizingMaskIntoConstraints = NO;
-    label.numberOfLines = 0;
-    label.textAlignment = NSTextAlignmentCenter;
-    label.textColor = [UIColor colorWithRed:0.97 green:0.44 blue:0.44 alpha:1.0];
-    label.font = [UIFont monospacedSystemFontOfSize:13.0 weight:UIFontWeightMedium];
-    [self.view addSubview:label];
+  if (self.errorStack == nil) {
+    UITextView *tv = [[UITextView alloc] initWithFrame:CGRectZero];
+    tv.editable = NO;
+    tv.selectable = YES;
+    tv.scrollEnabled = NO;
+    tv.backgroundColor = UIColor.clearColor;
+    tv.textAlignment = NSTextAlignmentCenter;
+    tv.textColor = [UIColor colorWithRed:0.97 green:0.44 blue:0.44 alpha:1.0];
+    tv.font = [UIFont monospacedSystemFontOfSize:13.0 weight:UIFontWeightMedium];
+    UIButtonConfiguration *cfg = [UIButtonConfiguration tintedButtonConfiguration];
+    cfg.title = @"Copy Error";
+    cfg.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+    cfg.buttonSize = UIButtonConfigurationSizeSmall;
+    __weak typeof(self) weakSelf = self;
+    UIButton *copyBtn = [UIButton buttonWithConfiguration:cfg primaryAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
+      UIPasteboard.generalPasteboard.string = weakSelf.errorTextView.text ?: @"";
+      UIButton *btn = (UIButton *)action.sender;
+      __weak UIButton *weakBtn = btn;
+      UIButtonConfiguration *copied = [btn.configuration copy];
+      copied.title = @"Copied";
+      btn.configuration = copied;
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        UIButtonConfiguration *reset = [weakBtn.configuration copy];
+        reset.title = @"Copy Error";
+        weakBtn.configuration = reset;
+      });
+    }]];
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[tv, copyBtn]];
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.alignment = UIStackViewAlignmentCenter;
+    stack.spacing = 12.0;
+    [self.view addSubview:stack];
     UILayoutGuide *safeArea = self.view.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
-      [label.centerYAnchor constraintEqualToAnchor:safeArea.centerYAnchor],
-      [label.leadingAnchor constraintEqualToAnchor:safeArea.leadingAnchor constant:24.0],
-      [label.trailingAnchor constraintEqualToAnchor:safeArea.trailingAnchor constant:-24.0],
+      [stack.centerYAnchor constraintEqualToAnchor:safeArea.centerYAnchor],
+      [stack.leadingAnchor constraintEqualToAnchor:safeArea.leadingAnchor constant:24.0],
+      [stack.trailingAnchor constraintEqualToAnchor:safeArea.trailingAnchor constant:-24.0],
+      [tv.widthAnchor constraintEqualToAnchor:stack.widthAnchor],
     ]];
-    self.errorLabel = label;
+    self.errorTextView = tv;
+    self.errorStack = stack;
   }
-  self.errorLabel.hidden = NO;
-  self.errorLabel.text = message;
+  self.errorStack.hidden = NO;
+  self.errorTextView.text = message;
 }
 
 @end

@@ -476,12 +476,19 @@ pub(crate) fn launch_ios_device_app(
         &device.identifier,
     ]);
     if let Some(uri) = pair_uri {
+        if uri.starts_with("nv://") {
+            launch.args(["--payload-url", uri]);
+        }
         let env_json = serde_json::json!({ "NV_PAIR_CONNECT": uri }).to_string();
         launch.args(["--environment-variables", &env_json]);
     }
     launch.arg(bundle_id);
-    if !shell_args.is_empty() {
-        launch.arg("--").args(shell_args);
+    if pair_uri.is_some() || !shell_args.is_empty() {
+        launch.arg("--");
+        if let Some(uri) = pair_uri {
+            launch.args(["--pair-connect", uri]);
+        }
+        launch.args(shell_args);
     }
     let status = launch
         .status()
@@ -603,29 +610,10 @@ mod tests {
 
         // Xcode 27 CoreDevice reports wired/Wi-Fi `available (paired)` devices with an idle
         // on-demand tunnel as `connection.state = "disconnected"` + `transportType = "wired"`.
-        let on_demand_tunnel_json = r#"{
-          "result": {
-            "devices": [
-              {
-                "identifier": "UUID-OFFLINE",
-                "properties": {
-                  "connection": { "pairingState": "paired", "state": "unavailable" },
-                  "hardware": { "platform": "iOS", "reality": "physical", "marketingName": "iPhone 12 mini", "udid": "UDID-12" },
-                  "state": { "name": "Old iPhone", "developerModeStatus": { "disabled": {} } }
-                }
-              },
-              {
-                "identifier": "UUID-WIRED-IDLE",
-                "properties": {
-                  "connection": { "pairingState": "paired", "state": "disconnected", "transportType": "wired" },
-                  "hardware": { "platform": "iOS", "reality": "physical", "marketingName": "iPhone 15 Pro Max", "udid": "UDID-15PM" },
-                  "software": { "osVersionNumber": { "stringValue": "27.2.1" } },
-                  "state": { "name": "Dev iPhone", "bootState": "booted", "developerModeStatus": { "enabled": { "mode": 1 } } }
-                }
-              }
-            ]
-          }
-        }"#;
+        let on_demand_tunnel_json = r#"{"result":{"devices":[
+          {"identifier":"UUID-OFFLINE","properties":{"connection":{"pairingState":"paired","state":"unavailable"},"hardware":{"platform":"iOS","reality":"physical","marketingName":"iPhone 12 mini","udid":"UDID-12"},"state":{"name":"Old iPhone","developerModeStatus":{"disabled":{}}}}},
+          {"identifier":"UUID-WIRED-IDLE","properties":{"connection":{"pairingState":"paired","state":"disconnected","transportType":"wired"},"hardware":{"platform":"iOS","reality":"physical","marketingName":"iPhone 15 Pro Max","udid":"UDID-15PM"},"software":{"osVersionNumber":{"stringValue":"27.2.1"}},"state":{"name":"Dev iPhone","bootState":"booted","developerModeStatus":{"enabled":{"mode":1}}}}}
+        ]}}"#;
         let wired = select_physical_ios_device(on_demand_tunnel_json, None)
             .expect("paired wired device with idle CoreDevice tunnel is reachable");
         assert_eq!(wired.identifier, "UUID-WIRED-IDLE");

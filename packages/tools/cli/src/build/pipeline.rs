@@ -280,6 +280,7 @@ pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<Str
 
     let ios_opts = IosDeviceBuildOptions {
         pair_only: opts.pair_only,
+        pair_uri: None,
         team_id: opts.team.clone(),
         xcode_only: opts.xcode_only,
         open_xcode: opts.open,
@@ -420,6 +421,7 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
 
     let ios_opts = IosDeviceBuildOptions {
         pair_only,
+        pair_uri: resolved_pair_uri.clone(),
         team_id: opts.team.clone(),
         xcode_only: false,
         open_xcode: false,

@@ -119,6 +119,7 @@ pub(crate) fn launch_paired_ios_target(
             );
             let ios_opts = IosDeviceBuildOptions {
                 pair_only: true,
+                pair_uri: Some(pair_uri.to_owned()),
                 team_id: team.map(str::to_owned),
                 xcode_only: false,
                 open_xcode: false,

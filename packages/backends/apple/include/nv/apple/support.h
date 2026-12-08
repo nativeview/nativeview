@@ -236,6 +236,14 @@ struct PairUrlConfig {
 /// `quic`, `wss`, `path`, and `cert_hash` reach `nativeview-wire`'s `parse_wire_uri`.
 std::optional<PairUrlConfig> parse_pair_url(std::string_view url);
 
+/// Resolves launch pairing config from process env (`NV_PAIR_CONNECT`/`TOKEN`/`TRANSPORT`),
+/// argv (`--pair-connect`/`--pair-token`/`--pair-transport`), bundled `Info.plist` (`NvPairURI`),
+/// and (when `allow_saved_fallback` is true) `NSUserDefaults` (`NvLastPairURI`).
+PairUrlConfig resolve_launch_pair_config(bool allow_saved_fallback);
+
+/// Persists the most recent pairing URI in `NSUserDefaults` (`NvLastPairURI`).
+void remember_pair_uri(std::string_view uri);
+
 /// Canonicalizes `--pair-transport` values (`auto`, `quic`/`udp`, `wt`/`webtransport`/`h3`,
 /// `wss`/`tls`, `ws`/`tcp`/`websocket`) matching `nativeview-wire-core`'s `NvWireTransportKind::parse`.
 std::optional<std::string_view> canonical_pair_transport(std::string_view raw) noexcept;

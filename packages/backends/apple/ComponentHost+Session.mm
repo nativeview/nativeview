@@ -74,6 +74,60 @@ std::optional<PairUrlConfig> parse_pair_url(std::string_view url) {
   return cfg;
 }
 
+PairUrlConfig resolve_launch_pair_config(bool allow_saved_fallback) {
+  PairUrlConfig cfg{};
+  auto assign_if = [](std::string &dst, NSString *val) {
+    if (val.length > 0 && val.UTF8String != nullptr) dst = val.UTF8String;
+  };
+  NSDictionary<NSString *, NSString *> *env = NSProcessInfo.processInfo.environment;
+  assign_if(cfg.endpoint, env[@"NV_PAIR_CONNECT"]);
+  assign_if(cfg.token, env[@"NV_PAIR_TOKEN"]);
+  assign_if(cfg.transport, env[@"NV_PAIR_TRANSPORT"]);
+  NSArray<NSString *> *args = NSProcessInfo.processInfo.arguments;
+  for (NSUInteger i = 1; i < args.count; ++i) {
+    NSString *flag = args[i];
+    if ([flag isEqualToString:@"--pair-connect"] && i + 1 < args.count) {
+      assign_if(cfg.endpoint, args[++i]);
+    } else if ([flag isEqualToString:@"--pair-token"] && i + 1 < args.count) {
+      assign_if(cfg.token, args[++i]);
+    } else if ([flag isEqualToString:@"--pair-transport"] && i + 1 < args.count) {
+      assign_if(cfg.transport, args[++i]);
+    } else if ([flag hasPrefix:@"--pair-transport="]) {
+      assign_if(cfg.transport, [flag substringFromIndex:17]);
+    }
+  }
+  if (cfg.endpoint.empty()) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    id plistVal = NSBundle.mainBundle.infoDictionary[@"NvPairURI"];
+    NSString *bundled = [plistVal isKindOfClass:[NSString class]] ? (NSString *)plistVal : nil;
+    NSString *saved = allow_saved_fallback ? [defaults stringForKey:@"NvLastPairURI"] : nil;
+    NSString *lastBundled = [defaults stringForKey:@"NvLastBundledPairURI"];
+    if (bundled.length > 0 && ![bundled isEqualToString:lastBundled]) {
+      [defaults setObject:bundled forKey:@"NvLastBundledPairURI"];
+      assign_if(cfg.endpoint, bundled);
+    } else if (saved.length > 0) {
+      assign_if(cfg.endpoint, saved);
+    } else if (bundled.length > 0) {
+      assign_if(cfg.endpoint, bundled);
+    }
+  }
+  if (ascii_starts_with_ci(cfg.endpoint, kPairScheme)) {
+    if (const auto parsed = parse_pair_url(cfg.endpoint)) {
+      cfg.endpoint = parsed->endpoint;
+      if (cfg.token.empty()) cfg.token = parsed->token;
+      if (cfg.transport.empty()) cfg.transport = parsed->transport;
+    }
+  }
+  return cfg;
+}
+
+void remember_pair_uri(std::string_view uri) {
+  const std::string_view trimmed = ascii_trim_ws(uri);
+  if (trimmed.empty()) return;
+  [NSUserDefaults.standardUserDefaults setObject:nsstring_from_utf8_or_empty(trimmed)
+                                          forKey:@"NvLastPairURI"];
+}
+
 std::optional<std::string_view> canonical_pair_transport(std::string_view raw) noexcept {
   const std::string_view s = ascii_trim_ws(raw);
   if (s.empty() || host::ascii_iequals(s, "auto") || host::ascii_iequals(s, "happy-eyeballs")) return "auto";

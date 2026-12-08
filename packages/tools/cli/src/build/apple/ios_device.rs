@@ -36,6 +36,7 @@ const MERGED_HOST_STAMP_SEED: u64 = 0x4E56_494F_5348_4F53;
 #[derive(Debug, Clone, Default)]
 pub(crate) struct IosDeviceBuildOptions {
     pub pair_only: bool,
+    pub pair_uri: Option<String>,
     pub team_id: Option<String>,
     pub xcode_only: bool,
     pub open_xcode: bool,
@@ -413,11 +414,20 @@ pub(crate) fn build_ios_device_app(
         true,
     )?;
 
-    let info_plist_xml = if !release || opts.pair_only {
+    let mut info_plist_xml = if !release || opts.pair_only {
         manifest.emit_ios_sim_info_plist(&info)
     } else {
         manifest.emit_ios_info_plist(&info)
     };
+    if let Some(uri) = opts.pair_uri.as_deref().map(str::trim).filter(|s| !s.is_empty())
+        && let Some(pos) = info_plist_xml.rfind("</dict>")
+    {
+        let escaped = nativeview_codegen::xml_escape(uri);
+        info_plist_xml.insert_str(
+            pos,
+            &format!("  <key>NvPairURI</key>\n  <string>{escaped}</string>\n"),
+        );
+    }
     let entitlements_xml = manifest.emit_ios_entitlements_plist();
 
     println!("==> Generating {executable}.xcodeproj...");
