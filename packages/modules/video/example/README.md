@@ -1,33 +1,77 @@
-# `nativeview-example-video-showcase`
+# `nativeview-video` Standalone Showcase Examples
 
-Standalone pure-spec Desktop Skia and Web/WASM interactive showcase for [`nativeview-video`](../README.md).
+Interactive cross-platform showcases exercising [`nativeview-video`](../README.md) across Desktop Skia, Web WASM, Apple macOS SwiftUI, and Flutter:
 
-## What It Exercises
+- **Control plane (`DirectVideoClient`, `AppleVideoHost`, `NvVideoPlatformBackend`)**:
+  - `capabilities`, `create_session` / `createSession`, `set_source` / `setSource`, `play`, `pause`, `seek_ms` / `seekMs`, `set_volume` / `setVolume`, `set_muted` / `setMuted`, `set_looping` / `setLooping`, `set_playback_rate` / `setPlaybackRate` (`0.5x`, `1.0x`, `1.5x`, `2.0x`), `playback_state` / `playbackState` snapshot readout, and `close_session` / `closeSession`.
+- **Single-source validation & rejection probes**:
+  - Safe `https://`, `http://`, and `file://` media URIs alongside blocked schemes (`javascript:`, `data:`), missing authority, embedded NUL, invalid playback rates (`0.0`, `-1.0`), and non-finite volume (`NaN`), surfacing structured `InvalidArg` errors without disturbing the active session.
+- **Declarative `nv.video_player` (`VideoPlayer`) presentation & push events**:
+  - Resize mode (`contain`, `cover`, `fill`) and `controls` presentation switching, plus live wire-decoded `ready`, `stateChanged`, `progress`, `ended`, and `error` events.
 
-- **Direct-FFI control plane (`DirectVideoClient`, `0x001C`)**:
-  - `capabilities`, `create_session`, `set_source` (safe `https://` + blocked `javascript:` / `data:` surfacing exact `InvalidArg`),
-  - `play`, `pause`, `seek_ms`, `set_volume`, `set_muted`, `set_looping`, `set_playback_rate` (including invalid `0.0` / `-1.0` -> `InvalidArg`), `playback_state` 48-byte POD snapshot readout, and `close_session`.
-- **Declarative `nv.video_player` (`VideoPlayer`) table**:
-  - Live `table_effect` mutations of `session_id`, `fit` (`VideoResizeMode`), `controls`, and SSR-bootstrap `initial_src`, rendered as `<video playsinline>` on Web via `install_video_web` (`VideoWebSystem`).
-- **Push events (`use_direct_event`)**:
-  - Live `ready`, `state_changed`, `progress`, `ended`, and `error` decoding through `VideoEvent::read_direct`.
-
-## Running Locally
+Run `cargo xtask codegen abi` once on a fresh checkout so generated ABI, table, and policy files exist for all targets:
 
 ```bash
-# Desktop Skia interactive window (pure-spec MemoryVideo over Direct-FFI)
-CARGO_TARGET_DIR=$PWD/target cargo run --manifest-path packages/modules/video/example/Cargo.toml
+cargo xtask codegen abi
+```
 
-# Headless CPU-Skia smoke check / PNG screenshot
+## Desktop Skia (Rust)
+
+Run the interactive Skia window (pure-spec `MemoryVideo` over Direct-FFI):
+
+```bash
+CARGO_TARGET_DIR=$PWD/target cargo run --manifest-path packages/modules/video/example/Cargo.toml
+```
+
+Run headless CPU-Skia smoke, PNG screenshot capture, and native unit/SSR/Skia tests:
+
+```bash
 CARGO_TARGET_DIR=$PWD/target cargo run --manifest-path packages/modules/video/example/Cargo.toml -- --headless-smoke
 CARGO_TARGET_DIR=$PWD/target cargo run --manifest-path packages/modules/video/example/Cargo.toml -- --screenshot /tmp/video-showcase.png
-
-# Native unit, headless SSR, and CPU-Skia tests
 CARGO_TARGET_DIR=$PWD/target cargo test --manifest-path packages/modules/video/example/Cargo.toml
+```
 
-# Browser Web/WASM build & live headless-Chrome E2E tests
+## Web WASM (Rust)
+
+Run live browser verification and build the Web bundle backed by `VideoWebSystem` (`<video playsinline>`):
+
+```bash
 CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node $(pwd)/scripts/wasm-browser-test-runner.mjs" \
   CARGO_TARGET_DIR=$PWD/target cargo test --manifest-path packages/modules/video/example/Cargo.toml \
   --target wasm32-unknown-unknown --features web --test wasm_browser
+
 wasm-pack build packages/modules/video/example --target web --out-dir web/pkg -- --features web
+```
+
+Then serve `packages/modules/video/example/web/` with any static HTTP server and open `index.html`.
+
+## Apple SwiftUI (macOS)
+
+Standalone SwiftPM showcase in `packages/modules/video/example/macos/` depending on `NativeViewVideoApple` and `NativeViewVideoAppleCore`. Switch between `Apple AVPlayer` (`AppleVideoHost` + `NvAppleVideoPlayerView` `AVPlayerLayer`) and `In-Memory Driver` (`InMemoryVideoHost`) in the header segmented control; `swift test` runs offline and verifies both drivers and wire-decoded events.
+
+```bash
+swift run --package-path packages/modules/video/example/macos VideoShowcaseApp
+swift build --package-path packages/modules/video/example/macos -Xswiftc -warnings-as-errors
+swift test --package-path packages/modules/video/example/macos -Xswiftc -warnings-as-errors
+```
+
+## Flutter
+
+Standalone Flutter showcase in `packages/modules/video/example/flutter/` depending on `nativeview_video_dart` (`package:nativeview_video_dart/web.dart` — zero `dart:ffi` so it stays Flutter Web compatible). Switch between `In-Memory Driver` (`InMemoryVideoBackend`) and `Flutter Channel` (`MethodChannel`) in the header toggle.
+
+Generated Flutter platform runner directories (`macos/`, `ios/`, `android/`, `linux/`, `windows/`, `web/`) are omitted from git. To analyze and run widget tests:
+
+```bash
+cd packages/modules/video/example/flutter
+flutter pub get
+flutter analyze
+flutter test
+```
+
+To launch the interactive Flutter app on a platform (for example macOS), generate the local platform runner scaffolding once inside `packages/modules/video/example/flutter/` before running `flutter run`:
+
+```bash
+cd packages/modules/video/example/flutter
+flutter create --platforms=macos .
+flutter run -d macos
 ```

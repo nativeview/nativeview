@@ -1,0 +1,31 @@
+name: video_showcase_flutter
+description: Standalone Flutter showcase exercising nativeview_video_dart (web-safe control plane and policy).
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.6.0
+  flutter: ">=3.27.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  nativeview_host:
+    path: ../../../../core/host-dart
+  nativeview_video_dart:
+    path: ../../dart
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+dependency_overrides:
+  nativeview_host:
+    path: ../../../../core/host-dart
+  nativeview_media_fit_dart:
+    path: ../../../media-fit/dart
+  nativeview_video_dart:
+    path: ../../dart
+
+flutter:
+  uses-material-design: true
