@@ -1,4 +1,5 @@
 //! CPU-Skia rendering & live AccessKit projection tests for `packages/modules/accessibility/example`.
+#![cfg(not(target_arch = "wasm32"))]
 
 use nativeview_accessibility_showcase::desktop::run_accessibility_smoke;
 

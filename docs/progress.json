@@ -463,6 +463,9 @@
           "web": "verified",
           "windows": "cross-verified"
         },
+        "example_platforms": [
+          "web"
+        ],
         "disposition": "keep-and-harden",
         "summary": "Platform-agnostic AccessKit tree projection (AccessKitTreeBridge, exhaustive 48-role mapping shared with nativeview-tables, O(1) incremental diff, scroll transform, password masking, epoch-guarded ActionRequest translation, 0-alloc guards, wasm32-clean) wired live in skia-shell, bidirectional Apple VoiceOver (AppKit/UIKit Press/ShowMenu/Increment/Decrement/Slider setAccessibilityValue + Switch/CheckBox/Radio checked state) and Android TalkBack (NvViewA11y RangeInfo/SeekBar + ACTION_CLICK/LONG_CLICK/FOCUS/SET_PROGRESS/SCROLL_FORWARD/BACKWARD with disabled/native-widget guards), standalone sparse nv.table_semantics (TableSemantics + AriaSortDirection) locked out of core/backends by [INV:no-table-semantics-in-core-or-backends], nativeview-accessibility-web (TableSemanticsWebSystem SSR + live DOM dirty-word sync), and standalone nativeview-accessibility-windows UIA C-ABI bridge.",
         "gaps": [
