@@ -90,15 +90,13 @@ impl AmbientCodeHighlighter {
         self.inner.borrow().highlighter.as_ref().is_some_and(|h| Arc::ptr_eq(h, target))
     }
 
-    fn matches_reusable(
-        &self,
-        target: &Arc<dyn CodeHighlighter>,
-        prehighlighted_at_parse: bool,
-    ) -> bool {
+    fn matches_reusable(&self, target: Option<&Arc<dyn CodeHighlighter>>, pre: bool) -> bool {
         let inner = self.inner.borrow();
-        !inner.mutable
-            && inner.prehighlighted_at_parse == prehighlighted_at_parse
-            && inner.highlighter.as_ref().is_some_and(|h| Arc::ptr_eq(h, target))
+        !inner.mutable && inner.prehighlighted_at_parse == pre && match (inner.highlighter.as_ref(), target) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        }
     }
 
     fn prehighlighted_at_parse(&self) -> bool {
@@ -163,22 +161,30 @@ fn is_code_highlighting_deferred() -> bool {
     try_use_context::<DeferCodeHighlighting>().is_some_and(|d| d.0)
 }
 
-/// Returns `true` when an enclosing immutable [`AmbientCodeHighlighter`] already provides the
-/// same [`CodeHighlighter`] (`Arc::ptr_eq`) and `prehighlighted_at_parse` mode.
+pub(crate) fn has_ambient_code_highlighter() -> bool {
+    try_use_context::<AmbientCodeHighlighter>().is_some()
+}
+
+pub(crate) fn has_mutable_ambient_code_highlighter() -> bool {
+    try_use_context::<AmbientCodeHighlighter>().is_some_and(|a| a.inner.borrow().mutable)
+}
+
+/// Returns `true` when an enclosing immutable [`AmbientCodeHighlighter`] matches `target` and
+/// `prehighlighted_at_parse`.
 pub(crate) fn has_matching_ambient_code_highlighter(
-    target: &Arc<dyn CodeHighlighter>,
+    target: Option<&Arc<dyn CodeHighlighter>>,
     prehighlighted_at_parse: bool,
 ) -> bool {
     try_use_context::<AmbientCodeHighlighter>()
         .is_some_and(|ambient| ambient.matches_reusable(target, prehighlighted_at_parse))
 }
 
-/// Provides an immutable ambient [`CodeHighlighter`] context for descendant code renderers.
+/// Provides an immutable ambient [`CodeHighlighter`] (`Some` or `None`) for descendants.
 pub(crate) fn provide_ambient_code_highlighter(
-    highlighter: Arc<dyn CodeHighlighter>,
+    highlighter: Option<Arc<dyn CodeHighlighter>>,
     prehighlighted_at_parse: bool,
 ) -> AmbientCodeHighlighter {
-    let ambient = AmbientCodeHighlighter::new(Some(highlighter), prehighlighted_at_parse, false);
+    let ambient = AmbientCodeHighlighter::new(highlighter, prehighlighted_at_parse, false);
     provide_context(ambient.clone());
     ambient
 }

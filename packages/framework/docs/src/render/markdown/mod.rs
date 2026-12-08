@@ -26,8 +26,9 @@ use nativeview_view::{component, AnyView, AriaProps, Match, Node, OptProp, Prop,
 
 use crate::render::blocks::BlocksView;
 use crate::render::code_block::{
-    provide_ambient_code_highlighter, provide_defer_code_highlighting,
-    provide_mutable_ambient_code_highlighter, try_use_ambient_code_highlighter,
+    has_mutable_ambient_code_highlighter, provide_ambient_code_highlighter,
+    provide_defer_code_highlighting, provide_mutable_ambient_code_highlighter,
+    try_use_ambient_code_highlighter,
 };
 use crate::route::DocsRoute;
 use crate::state::{navigate_to_target, DocsState};
@@ -229,7 +230,9 @@ pub fn MarkdownView(
     }
     provide_defer_code_highlighting(false);
     if let Some(ref h) = active_highlighter {
-        provide_ambient_code_highlighter(Arc::clone(h), true);
+        provide_ambient_code_highlighter(Some(Arc::clone(h)), true);
+    } else if has_mutable_ambient_code_highlighter() {
+        provide_ambient_code_highlighter(None, true);
     }
     let scope = Rc::new(scope_prefix);
     let direction = direction.into_copy();

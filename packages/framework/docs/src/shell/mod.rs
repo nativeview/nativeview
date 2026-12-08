@@ -265,10 +265,26 @@ fn DocsShellRoot() -> impl View {
 #[component]
 pub fn DocsShell() -> impl View {
     let state = use_docs_state();
-    if let Some(highlighter) = state.with_untracked(|s| s.config.code_highlighter.clone())
-        && !crate::render::code_block::has_matching_ambient_code_highlighter(&highlighter, false)
-    {
-        crate::render::code_block::provide_ambient_code_highlighter(highlighter, false);
+    crate::render::code_block::provide_defer_code_highlighting(false);
+    match state.with_untracked(|s| s.config.code_highlighter.clone()) {
+        Some(highlighter) => {
+            if !crate::render::code_block::has_matching_ambient_code_highlighter(
+                Some(&highlighter),
+                false,
+            ) {
+                crate::render::code_block::provide_ambient_code_highlighter(
+                    Some(highlighter),
+                    false,
+                );
+            }
+        }
+        None => {
+            if crate::render::code_block::has_ambient_code_highlighter()
+                && !crate::render::code_block::has_matching_ambient_code_highlighter(None, false)
+            {
+                crate::render::code_block::provide_ambient_code_highlighter(None, false);
+            }
+        }
     }
 
     ThemeProvider::new()
@@ -489,6 +505,78 @@ mod tests {
             h2_calls.load(Ordering::Relaxed),
             0,
             "mutating outer mutable ambient to H2 must not affect nested DocsShell"
+        );
+    }
+
+    #[test]
+    fn markdown_view_none_highlighter_isolated_from_outer_mutable_ambient_swap() {
+        let h2_calls = Arc::new(AtomicUsize::new(0));
+        let h2: Arc<dyn CodeHighlighter> = Arc::new(TestCounterHighlighter(Arc::clone(&h2_calls)));
+
+        let outer_ambient_slot: std::rc::Rc<
+            std::cell::RefCell<Option<crate::render::code_block::AmbientCodeHighlighter>>,
+        > = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let slot_for_mount = std::rc::Rc::clone(&outer_ambient_slot);
+        let source_sig = nativeview_reactive::SharedSignal::new("Initial\n".to_owned());
+        let source_for_view = source_sig.clone();
+
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            let outer = crate::render::code_block::provide_mutable_ambient_code_highlighter(None, true);
+            *slot_for_mount.borrow_mut() = Some(outer);
+            let theme = nativeview_ui::ThemeConfig::new(nativeview_ui::AppBrand::Default)
+                .resolve(nativeview_ui::Appearance::DARK);
+            let src_sub = source_for_view.subscribe();
+            let callbacks = crate::MarkdownCallbacks::new().with_custom_block(|block| {
+                if matches!(
+                    block,
+                    nativeview_mdx::Block::Paragraph { content, .. }
+                        if matches!(content.as_slice(), [nativeview_mdx::Inline::Text(t)] if t == "PROBE_CODE")
+                ) {
+                    Some(nativeview_view::AnyView::new(
+                        crate::render::code_block::CodeBlockView::new(
+                            nativeview_mdx::CodeBlock {
+                                lang: Some("rust".to_owned()),
+                                title: None,
+                                code: "let isolated_md = 1;".to_owned(),
+                                highlight_lines: Vec::new(),
+                                show_line_numbers: false,
+                                live: false,
+                                meta: String::new(),
+                                highlighted: Vec::new(),
+                                line: 1,
+                            },
+                            "md-none-iso-cb".to_owned(),
+                        ),
+                    ))
+                } else {
+                    None
+                }
+            });
+            nativeview_ui::ThemeProvider::new().theme(theme).children(
+                crate::MarkdownView::new(move || src_sub.get())
+                    .callbacks(Some(callbacks))
+                    .scope_prefix("md-none-iso".to_owned()),
+            )
+        });
+        let mut backend = HeadlessBackend::new();
+        surface.commit_to(FrameId(1), &mut backend).expect("frame 1");
+        assert_eq!(h2_calls.load(Ordering::Relaxed), 0);
+
+        // Mutate the outer mutable ambient from None -> Some(H2) while MarkdownView stays mounted.
+        outer_ambient_slot
+            .borrow()
+            .as_ref()
+            .expect("outer ambient")
+            .sync_highlighter(Some(Arc::clone(&h2)));
+
+        // Re-render a descendant CodeBlockView inside the still-mounted MarkdownView.
+        source_sig.set("PROBE_CODE\n".to_owned());
+        surface.commit_to(FrameId(2), &mut backend).expect("frame 2");
+
+        assert_eq!(
+            h2_calls.load(Ordering::Relaxed),
+            0,
+            "mutating outer mutable ambient to H2 must not leak into mounted MarkdownView with active_highlighter=None"
         );
     }
 }

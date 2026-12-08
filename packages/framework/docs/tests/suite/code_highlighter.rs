@@ -1023,3 +1023,227 @@ fn docs_shell_nested_in_streaming_markdown_view_with_same_highlighter_isolated_f
     assert_eq!(h1_calls.load(Ordering::Relaxed), 3);
     assert_eq!(h2_calls.load(Ordering::Relaxed), 0);
 }
+
+#[test]
+fn docs_shell_none_highlighter_shadows_outer_markdown_view_and_streaming_swap() {
+    let h1_calls = Arc::new(AtomicUsize::new(0));
+    let h2_calls = Arc::new(AtomicUsize::new(0));
+    let h1: Arc<dyn CodeHighlighter> = Arc::new(CountingTokenHighlighter {
+        target_lang: "rust",
+        kind: MdxTokenKind::DiffAdd,
+        calls: Arc::clone(&h1_calls),
+    });
+    let h2: Arc<dyn CodeHighlighter> = Arc::new(CountingTokenHighlighter {
+        target_lang: "rust",
+        kind: MdxTokenKind::DiffDel,
+        calls: Arc::clone(&h2_calls),
+    });
+
+    let mut site_src = SiteSource::new();
+    site_src.insert("index.mdx", "---\ntitle: Root\n---\n\n# Root\n");
+    let site = Arc::new(compile_site(&site_src, &CompileOptions::default()));
+
+    // Part 1: DocsShell(config.code_highlighter=None) nested inside MarkdownView(H1) must shadow H1.
+    let md_entered = Arc::new(AtomicBool::new(false));
+    let h1_for_md = Arc::clone(&h1);
+    let mut md_pages = CustomPageRegistry::new();
+    md_pages.register("/shell-under-md", move || {
+        if !md_entered.swap(true, Ordering::Relaxed) {
+            let callbacks = MarkdownCallbacks::new()
+                .with_shared_code_highlighter(Arc::clone(&h1_for_md))
+                .with_custom_block(|_block| Some(AnyView::new(DocsShell::new())));
+            AnyView::new(
+                MarkdownView::new("OUTER_MD_HOST\n\n".to_owned())
+                    .callbacks(Some(callbacks))
+                    .scope_prefix("outer-md-h1".to_owned()),
+            )
+        } else {
+            AnyView::new(CodeBlockView::new(
+                CodeBlock {
+                    lang: Some("rust".to_owned()),
+                    title: None,
+                    code: "let under_md_shell = 1;".to_owned(),
+                    highlight_lines: Vec::new(),
+                    show_line_numbers: false,
+                    live: false,
+                    meta: String::new(),
+                    highlighted: Vec::new(),
+                    line: 1,
+                },
+                "under-md-cb".to_owned(),
+            ))
+        }
+    });
+
+    let mut md_surface = create_docs_surface_with_pages(
+        SurfaceId::ROOT,
+        "/shell-under-md",
+        DocsViewport::desktop_default(),
+        DocsSiteConfig::new("MD Shadow").with_docs_prefix("/docs"),
+        Arc::clone(&site),
+        Arc::new(PlaygroundRegistry::new()),
+        Arc::new(md_pages),
+        DocsHostServices::new(),
+    );
+    let mut backend = HeadlessBackend::new();
+    md_surface
+        .commit_to(FrameId(1), &mut backend)
+        .expect("md shadow frame");
+
+    let dark_theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let h1_color = syntax_color(&dark_theme.syntax, MdxTokenKind::DiffAdd);
+    let h2_color = syntax_color(&dark_theme.syntax, MdxTokenKind::DiffDel);
+    assert_eq!(h1_calls.load(Ordering::Relaxed), 0);
+    assert!(!has_colored_text(md_surface.store(), "under_md_shell", h1_color));
+
+    // Part 2: DocsShell(None) nested inside StreamingMarkdownView(None -> H2) stays isolated after swap.
+    let stream = StreamingMarkdownHandle::new();
+    let _ = stream.push_chunk("OUTER_STREAM_HOST\n\n");
+    let _ = stream.finish();
+    let stream_entered = Arc::new(AtomicBool::new(false));
+    let stream_for_page = stream.clone();
+    let mut stream_pages = CustomPageRegistry::new();
+    stream_pages.register("/shell-under-stream", move || {
+        if !stream_entered.swap(true, Ordering::Relaxed) {
+            let callbacks = MarkdownCallbacks::new()
+                .with_custom_block(|_block| Some(AnyView::new(DocsShell::new())));
+            AnyView::new(
+                StreamingMarkdownView::new(stream_for_page.clone())
+                    .callbacks(Some(callbacks))
+                    .scope_prefix("outer-stream-none".to_owned()),
+            )
+        } else {
+            AnyView::new(CodeBlockView::new(
+                CodeBlock {
+                    lang: Some("rust".to_owned()),
+                    title: None,
+                    code: "let under_stream_shell = 2;".to_owned(),
+                    highlight_lines: Vec::new(),
+                    show_line_numbers: false,
+                    live: false,
+                    meta: String::new(),
+                    highlighted: Vec::new(),
+                    line: 1,
+                },
+                "under-stream-cb".to_owned(),
+            ))
+        }
+    });
+
+    let mut stream_surface = create_docs_surface_with_pages(
+        SurfaceId::ROOT,
+        "/shell-under-stream",
+        DocsViewport::desktop_default(),
+        DocsSiteConfig::new("Stream Shadow").with_docs_prefix("/docs"),
+        site,
+        Arc::new(PlaygroundRegistry::new()),
+        Arc::new(stream_pages),
+        DocsHostServices::new(),
+    );
+    stream_surface
+        .commit_to(FrameId(1), &mut backend)
+        .expect("stream shadow frame 1");
+    stream.set_code_highlighter(Some(Arc::clone(&h2)));
+    stream_surface
+        .commit_to(FrameId(2), &mut backend)
+        .expect("stream shadow frame 2");
+
+    assert_eq!(
+        h2_calls.load(Ordering::Relaxed),
+        0,
+        "DocsShell(None) must shadow outer StreamingMarkdownView highlighter even after swap to H2"
+    );
+    assert!(!has_colored_text(
+        stream_surface.store(),
+        "under_stream_shell",
+        h2_color
+    ));
+}
+
+#[test]
+fn docs_shell_none_highlighter_shadows_outer_ambient_and_resets_deferred_tail() {
+    let outer_calls = Arc::new(AtomicUsize::new(0));
+    let outer_hl: Arc<dyn CodeHighlighter> = Arc::new(CountingTokenHighlighter {
+        target_lang: "rust",
+        kind: MdxTokenKind::DiffAdd,
+        calls: Arc::clone(&outer_calls),
+    });
+
+    let mut site_src = SiteSource::new();
+    site_src.insert("index.mdx", "---\ntitle: Root\n---\n\n# Root\n");
+    let site = Arc::new(compile_site(&site_src, &CompileOptions::default()));
+
+    // Outer StreamingMarkdownView has highlight_streaming_code=false + an unclosed tail paragraph
+    // (providing BOTH DeferCodeHighlighting(true) AND AmbientCodeHighlighter(Some(outer_hl))).
+    // Inside that deferred tail, mount DocsShell whose config.code_highlighter == None.
+    let outer_stream = StreamingMarkdownHandle::with_options(StreamOptions {
+        close_unclosed_inlines: true,
+        highlight_streaming_code: false,
+    })
+    .with_shared_code_highlighter(Arc::clone(&outer_hl));
+    let _ = outer_stream.push_chunk("DEFERRED_TAIL_HOST");
+    assert_eq!(outer_stream.committed_len(), 0);
+    assert!(outer_stream.tail_len() > 0);
+
+    let nested_entered = Arc::new(AtomicBool::new(false));
+    let stream_for_page = outer_stream.clone();
+    let mut custom_pages = CustomPageRegistry::new();
+    custom_pages.register("/shell-none-tail", move || {
+        if !nested_entered.swap(true, Ordering::Relaxed) {
+            let callbacks = MarkdownCallbacks::new()
+                .with_custom_block(|_block| Some(AnyView::new(DocsShell::new())));
+            AnyView::new(
+                StreamingMarkdownView::new(stream_for_page.clone())
+                    .callbacks(Some(callbacks))
+                    .scope_prefix("outer-deferred-hl".to_owned()),
+            )
+        } else {
+            AnyView::new(CodeBlockView::new(
+                CodeBlock {
+                    lang: Some("rust".to_owned()),
+                    title: None,
+                    code: "let docs_shell_none_tail = 42;".to_owned(),
+                    highlight_lines: Vec::new(),
+                    show_line_numbers: false,
+                    live: false,
+                    meta: String::new(),
+                    highlighted: Vec::new(),
+                    line: 1,
+                },
+                "shell-none-tail-cb".to_owned(),
+            ))
+        }
+    });
+
+    let config = DocsSiteConfig::new("None Shell").with_docs_prefix("/docs");
+    let mut surface = create_docs_surface_with_pages(
+        SurfaceId::ROOT,
+        "/shell-none-tail",
+        DocsViewport::desktop_default(),
+        config,
+        site,
+        Arc::new(PlaygroundRegistry::new()),
+        Arc::new(custom_pages),
+        DocsHostServices::new(),
+    );
+    let mut backend = HeadlessBackend::new();
+    surface.commit_to(FrameId(1), &mut backend).expect("frame 1");
+
+    let dark_theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let outer_color = syntax_color(&dark_theme.syntax, MdxTokenKind::DiffAdd);
+    let kw_color = syntax_color(&dark_theme.syntax, MdxTokenKind::Keyword);
+
+    assert_eq!(
+        outer_calls.load(Ordering::Relaxed),
+        0,
+        "DocsShell with config.code_highlighter=None must shadow outer AmbientCodeHighlighter"
+    );
+    assert!(
+        !has_colored_text(surface.store(), "docs_shell_none_tail", outer_color),
+        "outer StreamingMarkdownView highlighter must not leak into DocsShell(None)"
+    );
+    assert!(
+        has_colored_text(surface.store(), "let", kw_color),
+        "DocsShell must reset DeferCodeHighlighting(false) so limn-hl highlights code blocks instead of leaving them plain"
+    );
+}
