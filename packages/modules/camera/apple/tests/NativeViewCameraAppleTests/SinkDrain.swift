@@ -235,4 +235,151 @@ final class EventSinkDrainBarrierTests: XCTestCase {
         XCTAssertGreaterThan(counter.count, 0)
         XCTAssertEqual(counter.violations, 0)
     }
+
+    func testSetEventSinkDrainsOtherCoreWhenCalledFromDifferentCoreCallback() {
+        final class CrossCoreContext: @unchecked Sendable {
+            let coreB: AppleCameraHost
+            let sinkBState: BlockingSinkState
+            let enteredCoreA = DispatchSemaphore(value: 0)
+            let clearedCoreB = DispatchSemaphore(value: 0)
+            private let lock = NSLock()
+            private var _sinkBFinishedWhenClearReturned = false
+
+            init(coreB: AppleCameraHost, sinkBState: BlockingSinkState) {
+                self.coreB = coreB
+                self.sinkBState = sinkBState
+            }
+
+            func onCoreAEmit() {
+                enteredCoreA.signal()
+                coreB.setEventSink(NvDirectEventSink(sink_ctx: nil, emit_fn: nil))
+                let finished = sinkBState.isFinished
+                sinkBState.markCleared()
+                lock.lock()
+                _sinkBFinishedWhenClearReturned = finished
+                lock.unlock()
+                clearedCoreB.signal()
+            }
+
+            var sinkBFinishedWhenClearReturned: Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                return _sinkBFinishedWhenClearReturned
+            }
+        }
+
+        let crossCoreTrampoline: NvDirectEventSinkFn = { ctx, _, _, _, _, _, _ in
+            guard let ctx else { return ModStatus.nullHandle.rawValue }
+            let box = Unmanaged<CrossCoreContext>.fromOpaque(ctx).takeUnretainedValue()
+            box.onCoreAEmit()
+            return ModStatus.ok.rawValue
+        }
+
+        let coreA = AppleCameraHost()
+        let coreB = AppleCameraHost()
+        let sinkBState = BlockingSinkState()
+        let crossCtx = CrossCoreContext(coreB: coreB, sinkBState: sinkBState)
+
+        coreB.setEventSink(NvDirectEventSink(
+            sink_ctx: Unmanaged.passUnretained(sinkBState).toOpaque(),
+            emit_fn: blockingSinkTrampoline
+        ))
+        coreA.setEventSink(NvDirectEventSink(
+            sink_ctx: Unmanaged.passUnretained(crossCtx).toOpaque(),
+            emit_fn: crossCoreTrampoline
+        ))
+
+        let surfaceA = NvSurfaceToken(surface_id: 101, reload_gen: 1)
+        let surfaceB = NvSurfaceToken(surface_id: 102, reload_gen: 1)
+
+        // Thread U enters a sink callback on `coreB` and blocks.
+        let emitBDone = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = nv_camera_apple_core_insert_headless_session(coreB.rawCore, surfaceB)
+            emitBDone.signal()
+        }
+        XCTAssertEqual(sinkBState.entered.wait(timeout: .now() + 2.0), .success)
+
+        // Thread T enters a sink callback on `coreA` and calls `coreB.setEventSink(nil)`.
+        // Because Thread T's TLS stack holds `coreA` (not `coreB`), `coreB` MUST still drain Thread U!
+        let emitADone = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = nv_camera_apple_core_insert_headless_session(coreA.rawCore, surfaceA)
+            emitADone.signal()
+        }
+        XCTAssertEqual(crossCtx.enteredCoreA.wait(timeout: .now() + 2.0), .success)
+        XCTAssertEqual(crossCtx.clearedCoreB.wait(timeout: .now() + 0.08), .timedOut)
+        XCTAssertFalse(sinkBState.isFinished)
+
+        sinkBState.release.signal()
+        XCTAssertEqual(crossCtx.clearedCoreB.wait(timeout: .now() + 2.0), .success)
+        XCTAssertEqual(emitADone.wait(timeout: .now() + 2.0), .success)
+        XCTAssertEqual(emitBDone.wait(timeout: .now() + 2.0), .success)
+        XCTAssertTrue(crossCtx.sinkBFinishedWhenClearReturned)
+        XCTAssertEqual(sinkBState.callsAfterClear, 0)
+
+        coreA.setEventSink(NvDirectEventSink(sink_ctx: nil, emit_fn: nil))
+        coreA.opsPointer.pointee.on_surface_teardown?(coreA.opsPointer.pointee.host_ctx, surfaceA)
+        coreB.opsPointer.pointee.on_surface_teardown?(coreB.opsPointer.pointee.host_ctx, surfaceB)
+    }
+
+    func testSetEventSinkSwapDrainsOldSinkBeforeNewSinkCanRun() {
+        let host = AppleCameraHost()
+        let sinkAState = BlockingSinkState()
+        let sinkBBox = AtomicCounterBox()
+        // Forbid `sinkB` until `sinkA` has finished draining.
+        sinkBBox.setForbidden(true)
+
+        let sinkA = NvDirectEventSink(
+            sink_ctx: Unmanaged.passUnretained(sinkAState).toOpaque(),
+            emit_fn: blockingSinkTrampoline
+        )
+        host.setEventSink(sinkA)
+
+        let surface = NvSurfaceToken(surface_id: 103, reload_gen: 1)
+        let emitADone = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = nv_camera_apple_core_insert_headless_session(host.rawCore, surface)
+            emitADone.signal()
+        }
+        XCTAssertEqual(sinkAState.entered.wait(timeout: .now() + 2.0), .success)
+
+        // Start swapping `sinkA -> sinkB` while `sinkA` is still in-flight.
+        let swapDone = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let sinkB = NvDirectEventSink(
+                sink_ctx: Unmanaged.passUnretained(sinkBBox).toOpaque(),
+                emit_fn: countingSinkTrampoline
+            )
+            host.setEventSink(sinkB)
+            sinkAState.markCleared()
+            swapDone.signal()
+        }
+
+        // Wait for the swap to enter its drain wait, then fire concurrent events.
+        // Neither `sinkA` nor `sinkB` may be entered while draining!
+        XCTAssertEqual(swapDone.wait(timeout: .now() + 0.05), .timedOut)
+        for _ in 0..<5 {
+            _ = nv_camera_apple_core_insert_headless_session(host.rawCore, surface)
+        }
+        XCTAssertEqual(sinkBBox.count, 0)
+        XCTAssertEqual(sinkBBox.violations, 0)
+        XCTAssertFalse(sinkAState.isFinished)
+
+        // Allow `sinkB` only right before releasing `sinkA` (after confirming zero early calls).
+        sinkBBox.setForbidden(false)
+        sinkAState.release.signal()
+
+        XCTAssertEqual(swapDone.wait(timeout: .now() + 2.0), .success)
+        XCTAssertEqual(emitADone.wait(timeout: .now() + 2.0), .success)
+        XCTAssertTrue(sinkAState.isFinished)
+        XCTAssertEqual(sinkAState.callsAfterClear, 0)
+
+        // After the swap completes, new events MUST invoke `sinkB`.
+        _ = nv_camera_apple_core_insert_headless_session(host.rawCore, surface)
+        XCTAssertGreaterThan(sinkBBox.count, 0)
+
+        host.setEventSink(NvDirectEventSink(sink_ctx: nil, emit_fn: nil))
+        host.opsPointer.pointee.on_surface_teardown?(host.opsPointer.pointee.host_ctx, surface)
+    }
 }

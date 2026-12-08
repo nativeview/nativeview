@@ -52,6 +52,7 @@ public final class CameraShowcaseController: ObservableObject {
     private var nextEventId: Int = 1
     internal var pendingRequestIds: Set<UInt64> = []
     private var activeSwitchRequestId: UInt64 = 0
+    internal var activeStartRecordingRequestId: UInt64 = 0
 
     public init(host: AppleCameraHost = AppleCameraHost(), surfaceId: UInt32 = activeSurfaceId) {
         self.host = host
@@ -78,9 +79,10 @@ public final class CameraShowcaseController: ObservableObject {
     }
 
     deinit {
-        sinkBridge.invalidate()
-        host.setEventSink(NvDirectEventSink(sink_ctx: nil, emit_fn: nil))
-        opsClient.onSurfaceTeardown(surface: surface)
+        if sinkBridge.invalidate() {
+            host.setEventSink(NvDirectEventSink(sink_ctx: nil, emit_fn: nil))
+            opsClient.onSurfaceTeardown(surface: surface)
+        }
     }
 
     public var selectedDevice: CameraDeviceInfo? {
@@ -91,6 +93,10 @@ public final class CameraShowcaseController: ObservableObject {
 
     public var isSinkInvalidated: Bool {
         sinkBridge.isInvalidated
+    }
+
+    public var isSwitchingDevice: Bool {
+        activeSwitchRequestId != 0
     }
 
     /// Refreshes live `capabilities()`, `checkPermission(includeAudio:)`, `listDevices()`, and `listFormats(deviceId:)`.
@@ -229,6 +235,7 @@ public final class CameraShowcaseController: ObservableObject {
             isRecording = false
             isRecordingPaused = false
             activeSwitchRequestId = 0
+            activeStartRecordingRequestId = 0
             lastError = nil
             lastStatusCode = ModStatus.ok.rawValue
             lastOperation = "Closed session #\(closing)"
@@ -240,6 +247,7 @@ public final class CameraShowcaseController: ObservableObject {
     /// Cycles to the next discovered camera device and reconfigures an active session if running.
     public func switchDevice() {
         guard !isShutDown else { return }
+        guard activeSwitchRequestId == 0 else { return }
         guard !devices.isEmpty else {
             lastStatusCode = ModStatus.notFound.rawValue
             lastError = "No camera devices discovered."
@@ -314,11 +322,13 @@ public final class CameraShowcaseController: ObservableObject {
     public func shutdown() {
         guard !isShutDown else { return }
         isShutDown = true
-        sinkBridge.invalidate()
-        host.setEventSink(NvDirectEventSink(sink_ctx: nil, emit_fn: nil))
+        if sinkBridge.invalidate() {
+            host.setEventSink(NvDirectEventSink(sink_ctx: nil, emit_fn: nil))
+        }
         let toCancel = pendingRequestIds
         pendingRequestIds.removeAll()
         activeSwitchRequestId = 0
+        activeStartRecordingRequestId = 0
         for reqId in toCancel {
             opsClient.cancel(surface: surface, requestId: reqId)
         }
@@ -405,6 +415,7 @@ public final class CameraShowcaseController: ObservableObject {
                 isRecording = false
                 isRecordingPaused = false
                 activeSwitchRequestId = 0
+                activeStartRecordingRequestId = 0
             }
         case let .error(ev) where ev.sessionId == sessionId || ev.sessionId == 0:
             lastError = "Event \(formatErrorCode(ev.code)): \(ev.message)"

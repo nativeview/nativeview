@@ -11,6 +11,7 @@ public final class CameraPreviewContainerView: NSView {
     private var desiredSessionId: UInt32 = 0
     private weak var attachedHost: AppleCameraHost?
     private var attachedSessionId: UInt32 = 0
+    private var detachedFromWindow: Bool = false
     private var currentResizeMode: UInt8 = UInt8(NvCameraTables.Values.CameraResizeMode.cover.rawValue)
     private var currentMirrorMode: UInt8 = UInt8(NvCameraTables.Values.CameraMirrorMode.auto.rawValue)
     private var currentOrientationLock: UInt8 = UInt8(NvCameraTables.Values.CameraOrientationLock.auto.rawValue)
@@ -57,9 +58,16 @@ public final class CameraPreviewContainerView: NSView {
             return ModStatus.ok.rawValue
         }
 
+        desiredHost = host
+        desiredSessionId = sessionId
+
+        if detachedFromWindow {
+            detachLiveLayer()
+            lastAttachStatus = ModStatus.ok.rawValue
+            return ModStatus.ok.rawValue
+        }
+
         if attachedHost === host && attachedSessionId == sessionId {
-            desiredHost = host
-            desiredSessionId = sessionId
             let selfPtr = Unmanaged.passUnretained(self).toOpaque()
             host.updatePreviewLayout(
                 targetViewOrLayer: selfPtr,
@@ -73,15 +81,7 @@ public final class CameraPreviewContainerView: NSView {
         }
 
         detachLiveLayer()
-        let rc = attachLiveLayer(host: host, sessionId: sessionId)
-        if rc == ModStatus.ok.rawValue {
-            desiredHost = host
-            desiredSessionId = sessionId
-        } else {
-            desiredHost = nil
-            desiredSessionId = 0
-        }
-        return rc
+        return attachLiveLayer(host: host, sessionId: sessionId)
     }
 
     public func detach() {
@@ -136,6 +136,7 @@ public final class CameraPreviewContainerView: NSView {
 
     public override func viewWillMove(toWindow newWindow: NSWindow?) {
         if newWindow == nil {
+            detachedFromWindow = true
             detachLiveLayer()
         }
         super.viewWillMove(toWindow: newWindow)
@@ -143,7 +144,9 @@ public final class CameraPreviewContainerView: NSView {
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        guard window != nil, !isAttached, let host = desiredHost, desiredSessionId != 0 else {
+        guard window != nil else { return }
+        detachedFromWindow = false
+        guard !isAttached, let host = desiredHost, desiredSessionId != 0 else {
             return
         }
         _ = attachLiveLayer(host: host, sessionId: desiredSessionId)

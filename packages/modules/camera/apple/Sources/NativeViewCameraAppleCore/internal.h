@@ -8,6 +8,7 @@
 #error "NativeViewCameraAppleCore requires Objective-C ARC (-fobjc-arc)"
 #endif
 
+#include <pthread.h>
 #include <stdatomic.h>
 
 #define NV_CAM_APPLE_WIRE_USE_MODULES 0
@@ -64,6 +65,12 @@
 #define nv_cam_apple_core_is_destroyed nv_cam_apple_rs_core_is_destroyed
 #define nv_cam_apple_begin_sink_cb nv_cam_apple_rs_begin_sink_cb
 #define nv_cam_apple_end_sink_cb nv_cam_apple_rs_end_sink_cb
+#define nv_cam_apple_sink_init nv_cam_apple_rs_sink_init
+#define nv_cam_apple_sink_deinit nv_cam_apple_rs_sink_deinit
+#define nv_cam_apple_sink_begin nv_cam_apple_rs_sink_begin
+#define nv_cam_apple_sink_end nv_cam_apple_rs_sink_end
+#define nv_cam_apple_sink_swap nv_cam_apple_rs_sink_swap
+#define nv_cam_apple_sink_destroy_and_drain nv_cam_apple_rs_sink_destroy_and_drain
 #define nv_cam_apple_get_frame_cb nv_cam_apple_rs_get_frame_cb
 #define nv_cam_apple_notify_session_closed nv_cam_apple_rs_notify_session_closed
 #define nv_cam_apple_emit_pb_internal nv_cam_apple_rs_emit_pb_internal
@@ -172,6 +179,17 @@ struct NativeViewCameraAppleCore {
 struct NvCameraAppleRecorder {
   void* retained_obj;
 };
+
+typedef struct NvCamAppleSinkState {
+  pthread_mutex_t lock;
+  pthread_cond_t cv;
+  uint32_t inflight;
+  uint32_t waiters;
+  bool draining;
+  bool destroyed;
+  NvDirectEventSink sink;
+  NvDirectEventSink pendingSink;
+} NvCamAppleSinkState;
 
 @interface NvCameraApplePreviewBinding : NSObject
 @property(nonatomic, weak) CALayer* hostLayer;
@@ -361,6 +379,14 @@ NvCameraAppleCoreObj* nv_cam_apple_core_obj(const NativeViewCameraAppleCore* cor
 bool nv_cam_apple_core_is_destroyed(NvCameraAppleCoreObj* coreObj);
 bool nv_cam_apple_begin_sink_cb(NvCameraAppleCoreObj* coreObj, NvDirectEventSink* out_sink);
 void nv_cam_apple_end_sink_cb(NvCameraAppleCoreObj* coreObj);
+void nv_cam_apple_sink_init(NvCamAppleSinkState* state);
+void nv_cam_apple_sink_deinit(NvCamAppleSinkState* state);
+bool nv_cam_apple_sink_begin(
+    NvCamAppleSinkState* state, const void* owner_key, NvDirectEventSink* out_sink);
+void nv_cam_apple_sink_end(NvCamAppleSinkState* state, const void* owner_key);
+void nv_cam_apple_sink_swap(
+    NvCamAppleSinkState* state, const void* owner_key, NvDirectEventSink new_sink);
+void nv_cam_apple_sink_destroy_and_drain(NvCamAppleSinkState* state, const void* owner_key);
 void nv_cam_apple_get_frame_cb(
     NvCameraAppleCoreObj* coreObj, NvCameraAppleFrameFn* out_cb, void** out_ctx);
 void nv_cam_apple_notify_session_closed(NvCameraAppleCoreObj* coreObj, uint32_t session_id);

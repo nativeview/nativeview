@@ -185,6 +185,7 @@ extension CameraShowcaseController {
             videoBitrateBps: 4_000_000
         )
         let sid = sessionId
+        activeStartRecordingRequestId = reqId
         isStartingRecording = true
         lastOperation = "Starting recording..."
         opsClient.startRecording(surface: surface, requestId: reqId, sessionId: sid, opts: opts) {
@@ -192,8 +193,12 @@ extension CameraShowcaseController {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.endPendingRequest(reqId)
+                guard !self.isShutDown,
+                      self.sessionId == sid,
+                      self.activeStartRecordingRequestId == reqId
+                else { return }
+                self.activeStartRecordingRequestId = 0
                 self.isStartingRecording = false
-                guard !self.isShutDown, self.sessionId == sid else { return }
                 switch result {
                 case .success:
                     self.isRecording = true

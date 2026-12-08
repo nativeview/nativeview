@@ -82,6 +82,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
         let sources = [
             "apple/Sources/NativeViewCameraAppleCore/ops.m",
+            "apple/Sources/NativeViewCameraAppleCore/sink.m",
             "apple/Sources/NativeViewCameraAppleCore/continuity.m",
             "apple/Sources/NativeViewCameraAppleCore/effects.m",
             "apple/Sources/NativeViewCameraAppleCore/discovery.m",

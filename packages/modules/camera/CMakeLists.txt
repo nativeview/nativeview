@@ -9,6 +9,7 @@ get_property(_nv_cam_langs GLOBAL PROPERTY ENABLED_LANGUAGES)
 if(APPLE AND "OBJC" IN_LIST _nv_cam_langs AND NOT TARGET nv_camera_apple_core)
   add_library(nv_camera_apple_core STATIC EXCLUDE_FROM_ALL
     apple/Sources/NativeViewCameraAppleCore/ops.m
+    apple/Sources/NativeViewCameraAppleCore/sink.m
     apple/Sources/NativeViewCameraAppleCore/continuity.m
     apple/Sources/NativeViewCameraAppleCore/effects.m
     apple/Sources/NativeViewCameraAppleCore/discovery.m

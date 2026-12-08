@@ -284,4 +284,82 @@ final class ShowcaseAsyncAndLifecycleTests: XCTestCase {
         worker.wait()
         stressHost.opsPointer.pointee.on_surface_teardown?(stressHost.opsPointer.pointee.host_ctx, stressSurface)
     }
+
+    func testPreviewContainerOffWindowSyncDefersAttachAndPreservesBindingOnFailure() {
+        let host = AppleCameraHost()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 240),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: true
+        )
+        let view = CameraPreviewContainerView(frame: NSRect(x: 0, y: 0, width: 320, height: 240))
+        window.contentView?.addSubview(view)
+
+        // Transient attach failure for sessionId 1 (not yet created) MUST preserve desired binding.
+        let failRc = view.syncPreview(
+            host: host,
+            sessionId: 1,
+            fit: .cover,
+            mirror: .auto,
+            orientationLock: .auto
+        )
+        XCTAssertEqual(failRc, ModStatus.notFound.rawValue)
+        XCTAssertFalse(view.isAttached)
+
+        // Detach from window, create session #1, and re-attach to window -> retries preserved binding.
+        view.removeFromSuperview()
+        let sid1 = nv_camera_apple_core_insert_headless_session(host.rawCore, testSurface)
+        XCTAssertEqual(sid1, 1)
+        window.contentView?.addSubview(view)
+        XCTAssertTrue(view.isAttached)
+        XCTAssertEqual(view.lastAttachStatus, ModStatus.ok.rawValue)
+
+        // While detached from window, `syncPreview` with a new session MUST NOT re-attach live layer
+        // until the view moves back into a window.
+        let sid2 = nv_camera_apple_core_insert_headless_session(host.rawCore, testSurface)
+        XCTAssertNotEqual(sid2, 0)
+        view.removeFromSuperview()
+        XCTAssertFalse(view.isAttached)
+
+        let deferredRc = view.syncPreview(
+            host: host,
+            sessionId: sid2,
+            fit: .contain,
+            mirror: .always,
+            orientationLock: .portrait
+        )
+        XCTAssertEqual(deferredRc, ModStatus.ok.rawValue)
+        XCTAssertFalse(view.isAttached)
+
+        window.contentView?.addSubview(view)
+        XCTAssertTrue(view.isAttached)
+        XCTAssertEqual(view.lastAttachStatus, ModStatus.ok.rawValue)
+
+        view.detach()
+        let client = AppleCameraOpsClient(host: host)
+        client.onSurfaceTeardown(surface: testSurface)
+    }
+
+    func testControllerDeinitAfterShutdownDoesNotClobberSharedHost() {
+        let bridge = CameraEventSinkBridge()
+        XCTAssertTrue(bridge.invalidate())
+        XCTAssertFalse(bridge.invalidate())
+
+        let sharedHost = AppleCameraHost()
+        var firstController: CameraShowcaseController? = CameraShowcaseController(host: sharedHost, surfaceId: 61)
+        firstController?.shutdown()
+
+        let secondController = CameraShowcaseController(host: sharedHost, surfaceId: 62)
+        // Release `firstController` so its `deinit` runs AFTER `secondController` registered its sink.
+        firstController = nil
+
+        let sid = nv_camera_apple_core_insert_headless_session(sharedHost.rawCore, secondController.surface)
+        XCTAssertNotEqual(sid, 0)
+        XCTAssertTrue(secondController.eventLog.contains { entry in
+            entry.event == .sessionStateChanged(CameraSessionStateChangedEvent(sessionId: sid, state: .ready))
+        })
+
+        secondController.shutdown()
+    }
 }

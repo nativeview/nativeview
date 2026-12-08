@@ -102,11 +102,14 @@ public final class CameraEventSinkBridge: @unchecked Sendable {
         lock.unlock()
     }
 
-    public func invalidate() {
+    @discardableResult
+    public func invalidate() -> Bool {
         lock.lock()
+        let first = !invalidated
         invalidated = true
         handler = nil
         lock.unlock()
+        return first
     }
 
     public var isInvalidated: Bool {
