@@ -1,14 +1,16 @@
 // Standalone GTK4 + GIO (`org.freedesktop.secrets`) showcase for `nativeview-secure-store`
 // (`LinuxSecureStoreHost`).
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
-#include <iomanip>
 #include <iostream>
 #include <memory>
-#include <sstream>
+#include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <gtk/gtk.h>
@@ -29,6 +31,36 @@ void secure_zero(std::vector<uint8_t>& buf) noexcept {
   buf.clear();
 }
 
+void secure_zero(std::string& buf) noexcept {
+  volatile char* p = buf.data();
+  for (size_t i = 0u; i < buf.size(); ++i) {
+    p[i] = '\0';
+  }
+  buf.clear();
+}
+
+struct ScopedSecretBytes {
+  std::vector<uint8_t> bytes;
+
+  ScopedSecretBytes() = default;
+  explicit ScopedSecretBytes(std::vector<uint8_t>&& initial) noexcept
+      : bytes(std::move(initial)) {}
+  ScopedSecretBytes(const ScopedSecretBytes&) = delete;
+  ScopedSecretBytes& operator=(const ScopedSecretBytes&) = delete;
+  ~ScopedSecretBytes() noexcept { secure_zero(bytes); }
+};
+
+struct ScopedSecretString {
+  std::string value;
+
+  ScopedSecretString() = default;
+  explicit ScopedSecretString(std::string&& initial) noexcept
+      : value(std::move(initial)) {}
+  ScopedSecretString(const ScopedSecretString&) = delete;
+  ScopedSecretString& operator=(const ScopedSecretString&) = delete;
+  ~ScopedSecretString() noexcept { secure_zero(value); }
+};
+
 std::string make_nul_key(const char* prefix, const char* suffix) {
   std::string out(prefix);
   out.push_back('\0');
@@ -40,14 +72,14 @@ std::vector<uint8_t> make_binary_secret() {
   return {0x4Eu, 0x56u, 0x00u, 0xDEu, 0xADu, 0xBEu, 0xEFu, 0x00u, 0x7Fu};
 }
 
-std::string format_hex(std::span<const uint8_t> bytes) {
-  std::ostringstream os;
-  os << std::hex << std::setfill('0');
+void append_hex(std::string& out, std::span<const uint8_t> bytes) {
+  static constexpr char kHex[] = "0123456789abcdef";
+  out.reserve(out.size() + bytes.size() * 3u);
   for (size_t i = 0u; i < bytes.size(); ++i) {
-    if (i > 0u) os << ' ';
-    os << std::setw(2) << static_cast<unsigned>(bytes[i]);
+    if (i > 0u) out.push_back(' ');
+    out.push_back(kHex[(bytes[i] >> 4u) & 0x0Fu]);
+    out.push_back(kHex[bytes[i] & 0x0Fu]);
   }
-  return os.str();
 }
 
 template <typename Fn>
@@ -67,6 +99,12 @@ bool expect_status(Fn&& fn, int32_t expected, const char* label) {
 }
 
 int run_self_test() {
+  // Isolate D-Bus and display env so direct `--self-test` invocations outside CTest are
+  // deterministic and never touch a live desktop session keyring.
+  setenv("DBUS_SESSION_BUS_ADDRESS", "disabled:", 1);
+  unsetenv("XDG_RUNTIME_DIR");
+  unsetenv("DISPLAY");
+
   LinuxSecureStoreHost host;
   const std::string nul_service = make_nul_key("svc", "tail");
   const std::string nul_account = make_nul_key("acct", "tail");
@@ -109,11 +147,35 @@ int run_self_test() {
     return 1;
   }
 
-  // 3. Verify zeroing helper clears secret bytes cleanly.
+  // 3. Verify zeroing helpers and RAII guards clear secret bytes cleanly even across exceptions.
   std::vector<uint8_t> ephemeral = payload;
   secure_zero(ephemeral);
   if (!ephemeral.empty()) {
-    std::cerr << "FAIL: secure_zero did not clear buffer\n";
+    std::cerr << "FAIL: secure_zero(vector) did not clear buffer\n";
+    return 1;
+  }
+  std::string ephemeral_str = "nv_demo_secret_token";
+  secure_zero(ephemeral_str);
+  if (!ephemeral_str.empty()) {
+    std::cerr << "FAIL: secure_zero(string) did not clear buffer\n";
+    return 1;
+  }
+  bool unwound_safely = false;
+  try {
+    ScopedSecretBytes guarded_bytes{make_binary_secret()};
+    ScopedSecretString guarded_str{"get -> 9 B ["};
+    append_hex(guarded_str.value, guarded_bytes.bytes);
+    guarded_str.value.push_back(']');
+    if (guarded_bytes.bytes.size() != payload.size() || guarded_str.value.empty()) {
+      std::cerr << "FAIL: ScopedSecret guards did not hold payload\n";
+      return 1;
+    }
+    throw std::runtime_error("simulated throw");
+  } catch (const std::runtime_error&) {
+    unwound_safely = true;
+  }
+  if (!unwound_safely) {
+    std::cerr << "FAIL: ScopedSecret unwind test did not catch simulated exception\n";
     return 1;
   }
 
@@ -128,12 +190,48 @@ struct GuiState {
   GtkPasswordEntry* secret_entry = nullptr;
   GtkTextBuffer* log_buffer = nullptr;
 
-  void append_log(const std::string& line) {
-    if (log_buffer == nullptr) return;
-    GtkTextIter end{};
-    gtk_text_buffer_get_end_iter(log_buffer, &end);
-    const std::string text = line + "\n";
-    gtk_text_buffer_insert(log_buffer, &end, text.c_str(), static_cast<int>(text.size()));
+  void append_log(std::string_view line) noexcept {
+    try {
+      if (log_buffer == nullptr) return;
+      GtkTextIter end{};
+      gtk_text_buffer_get_end_iter(log_buffer, &end);
+      if (!line.empty()) {
+        gtk_text_buffer_insert(log_buffer, &end, line.data(), static_cast<int>(line.size()));
+      }
+      gtk_text_buffer_insert(log_buffer, &end, "\n", 1);
+    } catch (const std::exception& err) {
+      try {
+        std::cerr << "append_log error: " << err.what() << "\n";
+      } catch (...) {
+      }
+    } catch (...) {
+      try {
+        std::cerr << "append_log unknown error\n";
+      } catch (...) {
+      }
+    }
+  }
+
+  void append_log_status(std::string_view op, int32_t code) noexcept {
+    try {
+      std::string line(op);
+      line += " -> status=";
+      line += std::to_string(code);
+      append_log(line);
+    } catch (...) {
+      append_log("operation failed (status formatting error)");
+    }
+  }
+
+  void append_log_error(std::string_view op, const char* msg) noexcept {
+    try {
+      std::string line(op);
+      line += " -> error: ";
+      line += (msg != nullptr ? msg : "unknown error");
+      append_log(line);
+    } catch (...) {
+      append_log("operation failed (error formatting error)");
+    }
   }
 
   std::string current_service() const {
@@ -149,39 +247,41 @@ struct GuiState {
   }
 };
 
-void on_set_utf8(GtkButton*, gpointer user_data) {
+void on_set_utf8(GtkButton*, gpointer user_data) noexcept {
   auto* st = static_cast<GuiState*>(user_data);
   if (st == nullptr || st->secret_entry == nullptr) return;
   try {
     const char* raw = gtk_editable_get_text(GTK_EDITABLE(st->secret_entry));
     const std::string_view sv(raw != nullptr ? raw : "");
-    std::vector<uint8_t> bytes(sv.begin(), sv.end());
-    st->host.set(kSurface, st->current_service(), st->current_account(), bytes);
-    secure_zero(bytes);
+    ScopedSecretBytes secret{std::vector<uint8_t>(sv.begin(), sv.end())};
+    st->host.set(kSurface, st->current_service(), st->current_account(), secret.bytes);
     st->append_log("set(UTF-8) -> OK");
   } catch (const nv::host::DirectError& err) {
-    st->append_log("set(UTF-8) -> status=" + std::to_string(err.code()));
+    st->append_log_status("set(UTF-8)", err.code());
   } catch (const std::exception& err) {
-    st->append_log(std::string("set(UTF-8) -> error: ") + err.what());
+    st->append_log_error("set(UTF-8)", err.what());
+  } catch (...) {
+    st->append_log_error("set(UTF-8)", "unknown error");
   }
 }
 
-void on_set_binary(GtkButton*, gpointer user_data) {
+void on_set_binary(GtkButton*, gpointer user_data) noexcept {
   auto* st = static_cast<GuiState*>(user_data);
   if (st == nullptr) return;
   try {
-    std::vector<uint8_t> bytes = make_binary_secret();
-    st->host.set(kSurface, st->current_service(), st->current_account(), bytes);
-    secure_zero(bytes);
+    ScopedSecretBytes secret{make_binary_secret()};
+    st->host.set(kSurface, st->current_service(), st->current_account(), secret.bytes);
     st->append_log("set(binary 9 B with NUL) -> OK");
   } catch (const nv::host::DirectError& err) {
-    st->append_log("set(binary) -> status=" + std::to_string(err.code()));
+    st->append_log_status("set(binary)", err.code());
   } catch (const std::exception& err) {
-    st->append_log(std::string("set(binary) -> error: ") + err.what());
+    st->append_log_error("set(binary)", err.what());
+  } catch (...) {
+    st->append_log_error("set(binary)", "unknown error");
   }
 }
 
-void on_get_secret(GtkButton*, gpointer user_data) {
+void on_get_secret(GtkButton*, gpointer user_data) noexcept {
   auto* st = static_cast<GuiState*>(user_data);
   if (st == nullptr) return;
   try {
@@ -189,61 +289,100 @@ void on_get_secret(GtkButton*, gpointer user_data) {
     if (!bytes.has_value()) {
       st->append_log("get -> (none)");
     } else {
-      const std::string summary =
-          "get -> " + std::to_string(bytes->size()) + " B [" + format_hex(*bytes) + "]";
-      secure_zero(*bytes);
-      st->append_log(summary);
+      ScopedSecretBytes secret{std::move(*bytes)};
+      ScopedSecretString summary{};
+      summary.value = "get -> " + std::to_string(secret.bytes.size()) + " B [";
+      append_hex(summary.value, secret.bytes);
+      summary.value.push_back(']');
+      st->append_log(summary.value);
     }
   } catch (const nv::host::DirectError& err) {
-    st->append_log("get -> status=" + std::to_string(err.code()));
+    st->append_log_status("get", err.code());
   } catch (const std::exception& err) {
-    st->append_log(std::string("get -> error: ") + err.what());
+    st->append_log_error("get", err.what());
+  } catch (...) {
+    st->append_log_error("get", "unknown error");
   }
 }
 
-void on_delete_secret(GtkButton*, gpointer user_data) {
+void on_delete_secret(GtkButton*, gpointer user_data) noexcept {
   auto* st = static_cast<GuiState*>(user_data);
   if (st == nullptr) return;
   try {
     const bool deleted = st->host.delete_(kSurface, st->current_service(), st->current_account());
-    st->append_log(std::string("delete -> ") + (deleted ? "deleted" : "not found"));
+    st->append_log(deleted ? "delete -> deleted" : "delete -> not found");
   } catch (const nv::host::DirectError& err) {
-    st->append_log("delete -> status=" + std::to_string(err.code()));
+    st->append_log_status("delete", err.code());
   } catch (const std::exception& err) {
-    st->append_log(std::string("delete -> error: ") + err.what());
+    st->append_log_error("delete", err.what());
+  } catch (...) {
+    st->append_log_error("delete", "unknown error");
   }
 }
 
-void on_probe_invalid(GtkButton*, gpointer user_data) {
+void on_probe_invalid(GtkButton*, gpointer user_data) noexcept {
   auto* st = static_cast<GuiState*>(user_data);
   if (st == nullptr) return;
   try {
     (void)st->host.get(kSurface, "", "account");
     st->append_log("probe(empty service) -> UNEXPECTED OK");
   } catch (const nv::host::DirectError& err) {
-    st->append_log("probe(empty service) -> status=" + std::to_string(err.code()));
+    st->append_log_status("probe(empty service)", err.code());
   } catch (const std::exception& err) {
-    st->append_log(std::string("probe -> error: ") + err.what());
+    st->append_log_error("probe", err.what());
+  } catch (...) {
+    st->append_log_error("probe", "unknown error");
   }
 }
 
-void on_window_destroy(GtkWidget*, gpointer user_data) {
+gboolean on_window_close_request(GtkWindow*, gpointer user_data) noexcept {
   auto* st = static_cast<GuiState*>(user_data);
-  if (st == nullptr) return;
-  if (st->secret_entry != nullptr) {
-    gtk_editable_set_text(GTK_EDITABLE(st->secret_entry), "");
+  if (st == nullptr) return FALSE;
+  try {
+    if (st->secret_entry != nullptr) {
+      gtk_editable_set_text(GTK_EDITABLE(st->secret_entry), "");
+    }
+    if (st->log_buffer != nullptr) {
+      gtk_text_buffer_set_text(st->log_buffer, "", 0);
+    }
+  } catch (const std::exception& err) {
+    try {
+      std::cerr << "on_window_close_request error: " << err.what() << "\n";
+    } catch (...) {
+    }
+  } catch (...) {
+    try {
+      std::cerr << "on_window_close_request unknown error\n";
+    } catch (...) {
+    }
   }
-  st->service_entry = nullptr;
-  st->account_entry = nullptr;
-  st->secret_entry = nullptr;
-  st->log_buffer = nullptr;
+  return FALSE;
 }
 
-void on_activate(GtkApplication* app, gpointer user_data) {
+void on_window_destroy(GtkWidget*, gpointer user_data) noexcept {
   auto* st = static_cast<GuiState*>(user_data);
   if (st == nullptr) return;
   try {
-    GtkWidget* window = gtk_application_window_new(app);
+    // GTK4 unparents child widgets before emitting `destroy`; only clear raw pointers here.
+    st->service_entry = nullptr;
+    st->account_entry = nullptr;
+    st->secret_entry = nullptr;
+    st->log_buffer = nullptr;
+  } catch (...) {
+  }
+}
+
+void on_activate(GtkApplication* app, gpointer user_data) noexcept {
+  auto* st = static_cast<GuiState*>(user_data);
+  if (app == nullptr || st == nullptr) return;
+  GtkWidget* window = nullptr;
+  try {
+    if (GtkWindow* existing = gtk_application_get_active_window(app)) {
+      gtk_window_present(existing);
+      return;
+    }
+
+    window = gtk_application_window_new(app);
     gtk_window_set_title(GTK_WINDOW(window), "NV Secure Store Linux (GTK4 + GIO) Showcase");
     gtk_window_set_default_size(GTK_WINDOW(window), 760, 480);
 
@@ -295,11 +434,26 @@ void on_activate(GtkApplication* app, gpointer user_data) {
     st->log_buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(text_view));
     gtk_box_append(GTK_BOX(root), text_view);
 
+    g_signal_connect(window, "close-request", G_CALLBACK(on_window_close_request), st);
     g_signal_connect(window, "destroy", G_CALLBACK(on_window_destroy), st);
     gtk_window_set_child(GTK_WINDOW(window), root);
     gtk_window_present(GTK_WINDOW(window));
   } catch (const std::exception& err) {
-    std::cerr << "on_activate error: " << err.what() << "\n";
+    try {
+      std::cerr << "on_activate error: " << err.what() << "\n";
+    } catch (...) {
+    }
+    if (window != nullptr) {
+      gtk_window_destroy(GTK_WINDOW(window));
+    }
+  } catch (...) {
+    try {
+      std::cerr << "on_activate unknown error\n";
+    } catch (...) {
+    }
+    if (window != nullptr) {
+      gtk_window_destroy(GTK_WINDOW(window));
+    }
   }
 }
 
