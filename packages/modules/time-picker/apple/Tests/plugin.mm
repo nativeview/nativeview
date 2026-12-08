@@ -96,7 +96,41 @@ void test_measure_leaf_and_props() {
   in.avail_height_kind = NV_AVAIL_SPACE_MAX_CONTENT;
   float w = 0.0f, h = 0.0f;
   EXPECT(comp->measure_leaf(in, w, h));
-  EXPECT(w >= 100.0f && h >= 20.0f);
+  EXPECT(w >= 100.0f && h >= 20.0f && h < 36.0f);
+  EXPECT((NV_TABLE_TIME_PICKER_WORD_EFFECTS[NV_TABLE_TIME_PICKER_STEP_SECONDS.word] & 0x02u) != 0u);
+  EXPECT((NV_TABLE_TIME_PICKER_WORD_EFFECTS[NV_TABLE_TIME_PICKER_USE_24H.word] & 0x02u) != 0u);
+
+  // `step_seconds = 1` (`shows_seconds`) expands width for the seconds field while keeping native height.
+  std::array<uint32_t, NV_TABLE_TIME_PICKER_WORDS> secRow{};
+  std::copy(std::begin(NV_TABLE_TIME_PICKER_DEFAULTS), std::end(NV_TABLE_TIME_PICKER_DEFAULTS), secRow.begin());
+  (void)set_field(secRow, NV_TABLE_TIME_PICKER_STEP_SECONDS, 1u);
+  NvLeafMeasureInput secIn = in;
+  secIn.row_words = secRow.data();
+  secIn.row_word_count = static_cast<uint32_t>(secRow.size());
+  float wSec = 0.0f, hSec = 0.0f;
+  EXPECT(comp->measure_leaf(secIn, wSec, hSec));
+  EXPECT(wSec > w && hSec >= 20.0f && hSec < 36.0f);
+
+  // Constraint modes: `NV_AVAIL_SPACE_MIN_CONTENT` uses min width; `NV_AVAIL_SPACE_DEFINITE` clamps width.
+  NvLeafMeasureInput minIn = secIn;
+  minIn.avail_width_kind = NV_AVAIL_SPACE_MIN_CONTENT;
+  float wMin = 0.0f, hMin = 0.0f;
+  EXPECT(comp->measure_leaf(minIn, wMin, hMin));
+  EXPECT(std::fabs(wMin - 100.0f) < 0.5f && hMin >= 20.0f && hMin < 36.0f);
+
+  NvLeafMeasureInput defTight = secIn;
+  defTight.avail_width_kind = NV_AVAIL_SPACE_DEFINITE;
+  defTight.avail_width = 72.0f;
+  float wDefTight = 0.0f, hDefTight = 0.0f;
+  EXPECT(comp->measure_leaf(defTight, wDefTight, hDefTight));
+  EXPECT(std::fabs(wDefTight - 72.0f) < 0.5f && hDefTight >= 20.0f && hDefTight < 36.0f);
+
+  NvLeafMeasureInput defWide = secIn;
+  defWide.avail_width_kind = NV_AVAIL_SPACE_DEFINITE;
+  defWide.avail_width = 300.0f;
+  float wDefWide = 0.0f, hDefWide = 0.0f;
+  EXPECT(comp->measure_leaf(defWide, wDefWide, hDefWide));
+  EXPECT(std::fabs(wDefWide - wSec) < 0.5f && std::fabs(hDefWide - hSec) < 0.5f);
 
   in.flags = NV_LEAF_MEASURE_HAS_VISUAL_CHILDREN;
   EXPECT(!comp->measure_leaf(in, w, h));
@@ -256,7 +290,7 @@ struct LiveTimePickerApp {
   static constexpr uint32_t kSelfDestruct = 5u;
   static constexpr uint32_t kUnsetPicker = 6u;
 
-  enum class Step : uint8_t { Initial = 0, SyncValue, ClearBounds, DisablePicker, RemoveSelfDestruct, RemoveChild };
+  enum class Step : uint8_t { Initial = 0, SyncValue, ShowSeconds, ClearBounds, DisablePicker, RemoveSelfDestruct, RemoveChild };
 
   static inline LiveTimePickerApp *current = nullptr;
   static inline std::vector<RecordedTimeEvent> events;
@@ -292,6 +326,10 @@ struct LiveTimePickerApp {
     if (app->step == Step::Initial) {
       declare_tables_with_time_picker(b);
       b.create_nodes({1u, kPicker, kComposite, kCompositeChild, kSelfDestruct, kUnsetPicker});
+      std::array<uint32_t, NV_TABLE_LAYOUT_WORDS> rootLay{};
+      std::copy(std::begin(NV_TABLE_LAYOUT_DEFAULTS), std::end(NV_TABLE_LAYOUT_DEFAULTS), rootLay.begin());
+      b.patch(Nv02FrameBuilder::core_slot(Key64{NV_TABLE_LAYOUT_KEY}), 1u,
+              set_field(rootLay, NV_TABLE_LAYOUT_ALIGN_ITEMS, NV_ALIGN_ITEMS_FLEX_START), rootLay);
       std::array<uint32_t, NV_TABLE_TIME_PICKER_WORDS> row{};
       std::copy(std::begin(NV_TABLE_TIME_PICKER_DEFAULTS), std::end(NV_TABLE_TIME_PICKER_DEFAULTS), row.begin());
       row[NV_TABLE_TIME_PICKER_EVENTS_WORD] = NV_TIME_PICKER_EVENT_SET_CHANGE;
@@ -316,6 +354,16 @@ struct LiveTimePickerApp {
                          set_field(row, NV_TABLE_TIME_PICKER_VALUE, static_cast<uint32_t>(app->value)) |
                          set_field(row, NV_TABLE_TIME_PICKER_MIN, static_cast<uint32_t>(app->min_val)) |
                          set_field(row, NV_TABLE_TIME_PICKER_MAX, static_cast<uint32_t>(app->max_val));
+      b.patch(kTimePickerSlot, kPicker, m, row);
+    } else if (app->step == Step::ShowSeconds) {
+      std::array<uint32_t, NV_TABLE_TIME_PICKER_WORDS> row{};
+      std::copy(std::begin(NV_TABLE_TIME_PICKER_DEFAULTS), std::end(NV_TABLE_TIME_PICKER_DEFAULTS), row.begin());
+      row[NV_TABLE_TIME_PICKER_EVENTS_WORD] = NV_TIME_PICKER_EVENT_SET_CHANGE;
+      const uint32_t m = (1u << NV_TABLE_TIME_PICKER_EVENTS_WORD) |
+                         set_field(row, NV_TABLE_TIME_PICKER_VALUE, static_cast<uint32_t>(app->value)) |
+                         set_field(row, NV_TABLE_TIME_PICKER_MIN, static_cast<uint32_t>(app->min_val)) |
+                         set_field(row, NV_TABLE_TIME_PICKER_MAX, static_cast<uint32_t>(app->max_val)) |
+                         set_field(row, NV_TABLE_TIME_PICKER_STEP_SECONDS, 1u);
       b.patch(kTimePickerSlot, kPicker, m, row);
     } else if (app->step == Step::ClearBounds) {
       app->min_val = -1;
@@ -387,6 +435,16 @@ void test_live_events_clamp_snapback_and_teardown() {
   EXPECT([picker isKindOfClass:[NSDatePicker class]]);
   EXPECT(utc_seconds(picker.dateValue) == 36000);
   EXPECT(LiveTimePickerApp::events.empty());
+  const CGFloat initialWidth = picker.frame.size.width;
+  const CGFloat initialHeight = picker.frame.size.height;
+  EXPECT(initialWidth >= 100.0 && initialHeight >= 20.0 && initialHeight < 36.0);
+
+  // Runtime `step_seconds` 60 -> 1 (`shows_seconds`) triggers `#[effect(measure)]` re-layout
+  // and widens the live `NSDatePicker` frame to fit the seconds field.
+  step_live_app(v, LiveTimePickerApp::Step::ShowSeconds);
+  EXPECT(picker.datePickerElements == NSDatePickerElementFlagHourMinuteSecond);
+  EXPECT(picker.frame.size.width > initialWidth);
+  EXPECT(picker.frame.size.height >= 20.0 && picker.frame.size.height < 36.0);
 
   // Accepted time edit inside [09:00, 17:00] -> 14:15 (51300).
   picker.dateValue = make_utc_time(14, 15, 0);

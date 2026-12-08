@@ -6,8 +6,9 @@
  * 1. Real native HTML elements (`<button>`, `<input type="checkbox" role="switch">`,
  *    `<input type="checkbox">` tri-state, `<input type="range">`, `<progress>` determinate &
  *    indeterminate, `<select>` with `<option>`s, `<input type="date">`,
- *    `<div role="radiogroup">` + `<button role="radio">`s, `<input type="color">`), non-zero
- *    bounding rects, and zero clipping/overlap.
+ *    `<div role="radiogroup">` + `<button role="radio">`s, `<input type="color">`,
+ *    `<input type="time" data-nv-time-picker="true">`, and `<div class="nv nv-stepper" role="group">`
+ *    + `<button data-nv-stepper-op="dec|inc">`s), non-zero bounding rects, and zero clipping/overlap.
  * 2. Real browser user interaction on EVERY native control updates reactive state, paired styled
  *    control, and `NativeProgress`.
  * 3. Reverse sync: interacting with paired styled controls updates native DOM live IDL properties

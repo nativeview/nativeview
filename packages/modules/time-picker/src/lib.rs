@@ -55,11 +55,11 @@ pub struct TimePicker {
     pub max: i32,
     /// Step interval in seconds (`60` = 1-minute steps; `0` normalized to `60`; non-minute steps
     /// where `normalized % 60 != 0` show seconds).
-    #[effect(paint, semantics)]
+    #[effect(measure, paint, semantics)]
     #[default(60)]
     pub step_seconds: u32,
     /// Whether to display time using a 24-hour clock (`true`) or 12-hour clock (`false`).
-    #[effect(paint, semantics)]
+    #[effect(measure, paint, semantics)]
     pub use_24h: bool,
     /// Whether user interaction is disabled.
     #[effect(paint, semantics)]

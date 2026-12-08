@@ -60,8 +60,14 @@ final class NvTimePickerOverlayComponentTests: XCTestCase {
         bare.avail_height_kind = UInt8(nvAvailSpaceMaxContent)
         let tm = NvLeafTextMeasurer { _, _, _, _ in .zero }
         let measured = try XCTUnwrap(comp.measureLeaf(bare, textMeasurer: tm))
+        #if os(macOS)
+        XCTAssertGreaterThanOrEqual(measured.width, 100)
+        XCTAssertGreaterThanOrEqual(measured.height, 20)
+        XCTAssertLessThan(measured.height, 36)
+        #else
         XCTAssertGreaterThanOrEqual(measured.width, 156)
         XCTAssertGreaterThanOrEqual(measured.height, 36)
+        #endif
         bare.flags = nvLeafMeasureHasVisualChildren
         XCTAssertNil(comp.measureLeaf(bare, textMeasurer: tm))
 

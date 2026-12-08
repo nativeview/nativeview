@@ -128,8 +128,8 @@ final class NativeViewTimePickerAppleTests: XCTestCase {
         customRow[Int(NvTimePickerTables.TimePicker.min.word)] = UInt32(bitPattern: 32_400)
         customRow[Int(NvTimePickerTables.TimePicker.max.word)] = UInt32(bitPattern: 61_200)
         customRow[Int(NvTimePickerTables.TimePicker.stepSeconds.word)] = 15
-        customRow[Int(NvTimePickerTables.TimePicker.use24h.word)] = (1 << NvTimePickerTables.TimePicker.use24h.shift)
-            | (1 << NvTimePickerTables.TimePicker.disabled.shift)
+        customRow[Int(NvTimePickerTables.TimePicker.use24h.word)] |= (1 << NvTimePickerTables.TimePicker.use24h.shift)
+        customRow[Int(NvTimePickerTables.TimePicker.disabled.word)] |= (1 << NvTimePickerTables.TimePicker.disabled.shift)
         customRow[Int(NvTimePickerTables.TimePicker.placeholder.word)] = 0
         customRow[Int(NvTimePickerTables.TimePicker.placeholder.word) + 1] = 9
         customRow[Int(NvTimePickerTables.TimePicker.label.word)] = 9

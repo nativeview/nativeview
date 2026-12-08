@@ -121,6 +121,7 @@ void log_native_fitting_sizes() {
   leafIn.avail_height_kind = NV_AVAIL_SPACE_MAX_CONTENT;
   float lw = 0.0f, lh = 0.0f;
   CHECK(tpComp->measure_leaf(leafIn, lw, lh) && lw > 0.0f && lh > 0.0f);
+  CHECK(std::fabs(lh - static_cast<float>(std::ceil(tp.fittingSize.height))) < 0.5f);
   CHECK(stComp->measure_leaf(leafIn, lw, lh) && lw > 0.0f && lh > 0.0f);
   leafIn.flags = NV_LEAF_MEASURE_HAS_VISUAL_CHILDREN;
   CHECK(!tpComp->measure_leaf(leafIn, lw, lh));
@@ -286,6 +287,12 @@ void run_live_kitchen_sink_native_controls_qa(const char *dylib_path) {
   check_non_zero("NativeSegmentedControl", segmented);
   check_non_zero("NativeColorPicker", colorWell);
   check_non_zero("NativeTimePicker", timePicker);
+  {
+    NSDatePicker *tpRef = [[NSDatePicker alloc] initWithFrame:NSZeroRect];
+    tpRef.datePickerStyle = NSDatePickerStyleTextFieldAndStepper;
+    tpRef.datePickerElements = NSDatePickerElementFlagHourMinute;
+    CHECK(std::fabs(timePicker.frame.size.height - std::ceil(tpRef.fittingSize.height)) < 0.5f);
+  }
   check_non_zero("NativeStepper", stepper);
 
   // Capture Dark Aqua PNG of the card + full view if NV_KS_QA_DIR is set.

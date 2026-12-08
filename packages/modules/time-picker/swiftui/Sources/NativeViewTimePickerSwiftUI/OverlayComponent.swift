@@ -230,7 +230,11 @@ public final class NvTimePickerOverlayComponent: NvSwiftUIOverlayComponent, Send
             probe.locale = NvTimePickerModel.locale(use24h: use24h)
             probe.dateValue = NvTimePickerModel.date(fromSeconds: 45_296) ?? Date(timeIntervalSinceReferenceDate: 0)
             let sz = probe.fittingSize
-            return CGSize(width: max(policyW, ceil(sz.width)), height: max(policyH, ceil(sz.height)))
+            let minW = CGFloat(NvTimePickerModel.minWidthPx)
+            return CGSize(
+                width: sz.width > 0 ? max(minW, ceil(sz.width)) : policyW,
+                height: sz.height > 0 ? ceil(sz.height) : policyH
+            )
         }
         probeLock.lock()
         cachedMacSizes[slot] = measured

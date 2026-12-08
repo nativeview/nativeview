@@ -1,10 +1,11 @@
 //! Integration tests for Kitchen Sink's **Native OS Controls vs. Styled Controls** showcase card
-//! (`NativeControlsCard`) covering headless bidirectional reactive sync across all 9 native
+//! (`NativeControlsCard`) covering headless bidirectional reactive sync across all 11 native
 //! controls (`NativeButton`, `NativeSwitch`, `NativeCheckbox` tri-state Indeterminate cycle,
 //! `NativeSlider` horizontal stepped change + commit, `NativeProgress` determinate +
 //! indeterminate, `NativeSelect` placeholder + disabled option rejection, `NativeDatePicker`
 //! min/max bounds clamping + clear, `NativeSegmentedControl` 4 segments + disabled segment
-//! rejection, `NativeColorPicker` Change + Commit + swatch sync) and their styled `nativeview-ui`
+//! rejection, `NativeColorPicker` Change + Commit + swatch sync, plus `NativeTimePicker` and
+//! `NativeStepper` in `native_controls_time_stepper.rs`) and their styled `nativeview-ui`
 //! counterparts.
 //!
 //! Web SSR semantic HTML and Skia per-control rasterization tests live in
@@ -76,7 +77,7 @@ pub(crate) fn open_forms_headless(
 }
 
 #[test]
-fn native_controls_headless_reactive_sync_across_all_nine_controls() {
+fn native_controls_headless_reactive_sync_across_all_eleven_controls() {
     let (mut app, mut headless) = open_forms_headless(Viewport {
         width: 1280.0,
         height: 900.0,

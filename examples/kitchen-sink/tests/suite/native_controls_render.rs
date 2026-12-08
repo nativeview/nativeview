@@ -230,7 +230,7 @@ fn native_controls_skia_measure_hooks_and_per_control_rasterization() {
         stack.extend_from_slice(store.children(id));
     }
 
-    // Full Skia backend (all 9 native control Skia painters + all measure hooks).
+    // Full Skia backend (all 11 native control Skia painters + all measure hooks).
     let mut skia_with = SkiaBackend::new();
     register_all_skia_systems(&mut skia_with);
     skia_with.set_viewport(SurfaceId::ROOT, vp);

@@ -196,14 +196,42 @@ export async function verifyTimeAndStepperForwardAndReverse({
       && document.activeElement !== document.body`
   );
 
-  // Reverse sync + wraps toggle: styled dec/inc + enabling wraps re-enables inc and wraps 10 -> 0.
+  // Symmetric Home jump (10 -> 0 while dec is focused and inc is disabled):
+  // re-enabling inc before focus transfer must move focus onto inc instead of document.body.
+  await key("Home");
+  await waitStatus("stepper=0 ");
+  await waitForCondition(
+    cdp,
+    "NativeStepper symmetric Home jump (10 -> 0) preserved focus onto inc button",
+    `() => ${decSel}?.disabled === true
+      && ${incSel}?.disabled === false
+      && document.activeElement === ${incSel}
+      && document.activeElement !== document.body`
+  );
+
+  // Return to upper bound (0 -> 10) for reverse-sync styled dec/inc checks.
+  await key("End");
+  await waitStatus("stepper=10 ");
+  await waitForCondition(
+    cdp,
+    "NativeStepper returned to max=10 with focus on dec",
+    `() => ${incSel}?.disabled === true && document.activeElement === ${decSel}`
+  );
+
+  // Reverse sync + wraps toggle: styled dec/inc must not steal focus into ks-native-stepper,
+  // and enabling wraps re-enables inc and wraps 10 -> 0.
   await clickElement(cdp, q("ks-styled-stepper-dec"), "Click Styled stepper - (reverse sync)");
   await waitStatus("stepper=9 ");
   await waitForCondition(cdp, "NativeStepper inc re-enabled at 9", `() => ${incSel}?.disabled === false`);
 
   await clickElement(cdp, q("ks-styled-stepper-inc"), "Click Styled stepper + (reverse sync)");
   await waitStatus("stepper=10 ");
-  await waitForCondition(cdp, "NativeStepper inc disabled at 10", `() => ${incSel}?.disabled === true`);
+  await waitForCondition(
+    cdp,
+    "NativeStepper inc disabled at 10 without stealing focus into ks-native-stepper",
+    `() => ${incSel}?.disabled === true
+      && !${q("ks-native-stepper")}?.contains(document.activeElement)`
+  );
 
   await clickElement(cdp, q("ks-styled-stepper-wraps-toggle"), "Enable stepper wrapping");
   await waitForCondition(
