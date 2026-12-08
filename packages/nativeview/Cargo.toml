@@ -75,6 +75,7 @@ ui = [
     "dep:nativeview-text-input",
     "dep:nativeview-time-picker",
     "dep:nativeview-toggle",
+    "dep:nativeview-web-auth",
     "dep:nativeview-web-html",
     "dep:nativeview-i18n",
     "dep:nativeview-timer",
@@ -393,6 +394,7 @@ nativeview-toggle = { workspace = true, optional = true }
 nativeview-toggle-skia = { workspace = true, optional = true }
 nativeview-toggle-web = { workspace = true, optional = true }
 nativeview-tv = { workspace = true, optional = true }
+nativeview-web-auth = { workspace = true, optional = true }
 nativeview-web-html = { workspace = true, optional = true }
 nativeview-web-html-web = { workspace = true, optional = true }
 

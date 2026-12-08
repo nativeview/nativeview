@@ -250,6 +250,7 @@ pub(crate) fn build_android_view_apk(
         sdk.join("packages/modules/text-input/android/src/main/java"),
         sdk.join("packages/modules/time-picker/android/src/main/java"),
         sdk.join("packages/modules/toggle/android/src/main/java"),
+        sdk.join("packages/modules/web-auth/android/src/main/java"),
         sdk.join("hosts/android-shell/android-app/src"),
     ];
     let mut java_sources = collect_files_with_ext(&java_roots, "java")?;

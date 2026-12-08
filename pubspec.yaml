@@ -75,5 +75,7 @@ workspace:
   - packages/modules/storage/dart
   - packages/modules/video/dart
   - packages/modules/video/flutter
+  - packages/modules/web-auth/dart
+  - packages/modules/web-auth/flutter
   - packages/modules/webview/dart
   - packages/modules/webview/flutter

@@ -1,0 +1,2 @@
+-keep class io.github.nativeview.webauth.** { *; }
+-keep class io.github.nativeview.hybrid.WebAuth** { *; }

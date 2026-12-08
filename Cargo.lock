@@ -2897,6 +2897,7 @@ dependencies = [
  "nativeview-tv",
  "nativeview-ui",
  "nativeview-view",
+ "nativeview-web-auth",
  "nativeview-web-html",
  "nativeview-web-html-web",
  "nativeview-wire",
@@ -2966,6 +2967,7 @@ dependencies = [
  "nativeview-time-picker",
  "nativeview-toggle",
  "nativeview-video",
+ "nativeview-web-auth",
  "nativeview-webview",
  "nativeview-widgets",
  "nativeview-workspace-hack",
@@ -5469,6 +5471,7 @@ dependencies = [
  "nativeview-toggle",
  "nativeview-toggle-skia",
  "nativeview-view",
+ "nativeview-web-auth",
  "nativeview-wire",
  "nativeview-workspace-hack",
  "tungstenite",
@@ -6297,6 +6300,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-web-auth"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-host-services",
+ "nativeview-hybrid-macros",
+ "nativeview-module-build",
+ "nativeview-test-support",
+ "nativeview-web-auth",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-web-auth-web"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-host-services",
+ "nativeview-hybrid-web",
+ "nativeview-web-auth",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
 name = "nativeview-web-dom-bench"
 version = "0.1.0-rc.1"
 dependencies = [
@@ -6450,6 +6479,8 @@ dependencies = [
  "nativeview-video",
  "nativeview-video-web",
  "nativeview-view",
+ "nativeview-web-auth",
+ "nativeview-web-auth-web",
  "nativeview-web-html",
  "nativeview-web-html-web",
  "nativeview-webview",

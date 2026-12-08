@@ -34,6 +34,7 @@ pub const POLICIES: &[&Policy] = &[
     &nativeview_text_input::spans::TEXT_INPUT_SPANS_POLICY,
     &nativeview_time_picker::policy::TIME_PICKER_POLICY,
     &nativeview_toggle::policy::TOGGLE_POLICY,
+    &nativeview_web_auth::contract::WEB_AUTH_POLICY,
 ];
 
 /// The registered families `nv codegen abi` renders beyond the core ABI files: every family but

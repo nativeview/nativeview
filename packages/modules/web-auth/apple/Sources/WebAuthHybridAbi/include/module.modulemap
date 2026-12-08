@@ -1,0 +1,2 @@
+extern module WebAuthPolicy "../../../../cxx/include/module.modulemap"
+extern module WebAuthHybridAbi "../../../../cxx/include/module.modulemap"

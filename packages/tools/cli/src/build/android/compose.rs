@@ -117,6 +117,7 @@ pub(crate) fn render_compose_settings_gradle(
         ("packages/modules/time-picker/compose", "nativeview-time-picker-compose"),
         ("packages/modules/toggle/android", "nativeview-toggle-android"),
         ("packages/modules/toggle/compose", "nativeview-toggle-compose"),
+        ("packages/modules/web-auth/android", "nativeview-web-auth-android"),
         ("packages/packs/standard-android", "nativeview-standard-android"),
     ];
     let mut out = format!(

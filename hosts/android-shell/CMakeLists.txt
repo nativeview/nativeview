@@ -65,6 +65,7 @@ set(_nv_direct_jni_sources
   "${NV_REPO_ROOT}/packages/modules/linking/android/jni/LinkingHybridJni.generated.cpp"
   "${NV_REPO_ROOT}/packages/modules/system-env/android/jni/SystemEnvHybridJni.generated.cpp"
   "${NV_REPO_ROOT}/packages/modules/haptics/android/jni/HapticsHybridJni.generated.cpp"
+  "${NV_REPO_ROOT}/packages/modules/web-auth/android/jni/WebAuthHybridJni.generated.cpp"
 )
 set(_nv_direct_module_includes
   "${NV_REPO_ROOT}/packages/modules/app-scene/cxx/include"
@@ -83,6 +84,8 @@ set(_nv_direct_module_includes
   "${NV_REPO_ROOT}/packages/modules/system-env/cxx/include/nv/system_env"
   "${NV_REPO_ROOT}/packages/modules/haptics/cxx/include"
   "${NV_REPO_ROOT}/packages/modules/haptics/cxx/include/nv/haptics"
+  "${NV_REPO_ROOT}/packages/modules/web-auth/cxx/include"
+  "${NV_REPO_ROOT}/packages/modules/web-auth/cxx/include/nv/web_auth"
   "${NV_REPO_ROOT}/packages/modules/image/cxx/include"
 )
 
@@ -229,6 +232,7 @@ if(NOT ANDROID)
           "${NV_REPO_ROOT}/packages/modules/linking/android/src/main/kotlin/io/github/nativeview/hybrid/LinkingHybridSpec.generated.kt"
           "${NV_REPO_ROOT}/packages/modules/system-env/android/src/main/kotlin/io/github/nativeview/hybrid/SystemEnvHybridSpec.generated.kt"
           "${NV_REPO_ROOT}/packages/modules/haptics/android/src/main/kotlin/io/github/nativeview/hybrid/HapticsHybridSpec.generated.kt"
+          "${NV_REPO_ROOT}/packages/modules/web-auth/android/src/main/kotlin/io/github/nativeview/hybrid/WebAuthHybridSpec.generated.kt"
           "${CMAKE_CURRENT_SOURCE_DIR}/tests/jvm/io/github/nativeview/android/jni/DirectFfiJniTest.kt"
         )
         set(NV_KOTLIN_JAR "${CMAKE_CURRENT_BINARY_DIR}/nv-direct-ffi-jni-test.jar")

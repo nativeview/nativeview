@@ -1,0 +1,11 @@
+module WebAuthPolicy [system] {
+  header "nv/web_auth/nv_web_auth_policy.generated.h"
+  header "nv/web_auth/validation.h"
+  export *
+}
+
+module WebAuthHybridAbi [system] {
+  header "nv/web_auth/WebAuthHybridAbi.generated.h"
+  header "nv/web_auth/WebAuthHybridWire.generated.h"
+  export *
+}

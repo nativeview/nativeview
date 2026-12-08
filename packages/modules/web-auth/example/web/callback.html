@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>NativeView OAuth Callback</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 24px;
+        background: #0f172a;
+        color: #f8fafc;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      }
+      button {
+        padding: 10px 16px;
+        margin-right: 8px;
+        border: 0;
+        border-radius: 8px;
+        cursor: pointer;
+        font-size: 14px;
+      }
+      .approve {
+        background: #2563eb;
+        color: #fff;
+      }
+      .cancel {
+        background: #334155;
+        color: #e2e8f0;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>NativeView Demo Identity Provider</h1>
+    <p id="status">Choose an action to complete or cancel the OAuth popup flow.</p>
+    <button id="btn-approve" class="approve" type="button">Approve Sign-In</button>
+    <button id="btn-cancel" class="cancel" type="button">Cancel</button>
+    <script>
+      const params = new URLSearchParams(window.location.search);
+      const state = params.get("state") || "nv-demo-state";
+      const autoMode = params.get("auto");
+
+      function deliverApproval() {
+        const callbackUrl = `${window.location.origin}/callback.html?code=cdp-live-code&state=${encodeURIComponent(state)}`;
+        const payload = { type: "nv_web_auth_callback", callbackUrl };
+        if (window.opener && !window.opener.closed) {
+          window.opener.postMessage(payload, window.location.origin);
+        }
+        if (typeof BroadcastChannel === "function") {
+          const ch = new BroadcastChannel("nv_web_auth_callback");
+          ch.postMessage(payload);
+          ch.close();
+        }
+        document.getElementById("status").textContent = "Authentication complete. Closing...";
+        window.close();
+      }
+
+      function deliverCancel() {
+        document.getElementById("status").textContent = "Cancelled. Closing...";
+        window.close();
+      }
+
+      document.getElementById("btn-approve").addEventListener("click", deliverApproval);
+      document.getElementById("btn-cancel").addEventListener("click", deliverCancel);
+
+      if (autoMode === "approve") {
+        setTimeout(deliverApproval, 80);
+      } else if (autoMode === "cancel") {
+        setTimeout(deliverCancel, 80);
+      }
+    </script>
+  </body>
+</html>

@@ -1,0 +1,100 @@
+[package]
+name = "nativeview-web-auth"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Standalone opt-in NV browser OAuth/SSO web authentication capability module (NV_MOD_WEB_AUTH_SERVICE_ID = 0x001F)"
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "oauth", "auth", "cross-platform"]
+categories = ["gui", "authentication"]
+include = [
+    "Cargo.toml",
+    "README.md",
+    "build.rs",
+    "src/**",
+    "tests/**",
+    "benches/**",
+    "apple/Sources/NativeViewWebAuthAppleCore/**",
+    "linux/core.c",
+    "linux/include/**",
+    "windows/core.c",
+    "windows/core.h",
+    "cxx/include/nv/web_auth/validation.h",
+]
+
+[package.metadata.docs.rs]
+features = ["spec"]
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+default = ["spec"]
+spec = []
+# Opt-in native OS web-auth cores (Apple ASWebAuthenticationSession, Linux RFC 8252 loopback
+# listener + GIO/xdg-open, Windows RFC 8252 Winsock2 loopback listener + ShellExecuteW) and Rust
+# FFI wrapper (`NativeWebAuth`). Leave disabled on pure-spec clients and dynamically loaded app
+# dylibs so only the host process links the OS core.
+native = []
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-host-services = { workspace = true }
+nativeview-hybrid-macros = { workspace = true }
+
+[build-dependencies]
+nativeview-module-build = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "bench"
+harness = false
+
+[dev-dependencies]
+nativeview-test-support = { workspace = true }
+nativeview-web-auth = { path = ".", features = ["native"] }
+
+[lints]
+workspace = true
+
+# `nv codegen abi` writes the Swift bindings of `src/spec.rs` into `apple/Sources/<swift_target>`.
+[package.metadata.nativeview]
+swift_target = "NativeViewWebAuthApple"
+host_module = "web_auth"
+java_package = "io.github.nativeview.webauth"
+
+[package.metadata.nativeview.direct_host]
+optional = true
+
+[package.metadata.nativeview.direct_host.apple]
+subdir = "web-auth"
+guard_target = "nv_web_auth_cxx"
+target = "nv::web_auth_apple"
+raw_targets = ["nv_web_auth_apple"]
+include = "<nv/web_auth/apple/host.h>"
+members = "  nv::web_auth::apple::AppleWebAuthHost web_auth_;\n  nv::hybrid::WebAuthHostRegistration web_auth_reg_{web_auth_};\n"
+register = "    rc = web_auth_reg_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    web_auth_reg_.unregister();\n"
+
+[package.metadata.nativeview.direct_host.linux]
+subdir = "web-auth"
+guard_target = "nv_web_auth_cxx"
+target = "nv::web_auth_linux"
+raw_targets = ["nv_web_auth_linux"]
+include = "<nv/web_auth/linux/host.h>"
+members = "  nv::web_auth::linux_host::LinuxWebAuthHost web_auth_;\n  nv::hybrid::WebAuthHostRegistration web_auth_reg_{web_auth_};\n"
+register = "    rc = web_auth_reg_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    web_auth_reg_.unregister();\n"
+
+[package.metadata.nativeview.direct_host.windows]
+subdir = "web-auth"
+guard_target = "nv_web_auth_cxx"
+target = "nv::web_auth_win"
+raw_targets = ["nv_web_auth_win"]
+include = "<nv/web_auth/windows/host.h>"
+members = "  nv::web_auth::windows::WindowsWebAuthHost web_auth_;\n  nv::hybrid::WebAuthHostRegistration web_auth_reg_{web_auth_};\n"
+register = "    rc = web_auth_reg_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    web_auth_reg_.unregister();\n"

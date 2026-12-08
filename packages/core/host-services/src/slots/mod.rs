@@ -147,6 +147,8 @@ pub const SLOT_APP_SCENE: ServiceSlotId = ServiceSlotId::from_const::<9>();
 pub const SLOT_WEBVIEW: ServiceSlotId = ServiceSlotId::from_const::<10>();
 /// Built-in dense slot ID for the video playback capability (`11`).
 pub const SLOT_VIDEO: ServiceSlotId = ServiceSlotId::from_const::<11>();
+/// Built-in dense slot ID for the browser web-auth capability (`12`).
+pub const SLOT_WEB_AUTH: ServiceSlotId = ServiceSlotId::from_const::<12>();
 
 /// Associates a typed service interface (`dyn SomeBackend` or concrete `T`) with its compile-time
 /// dense [`ServiceSlotId`], enabling zero-argument `slots.get::<dyn SomeBackend>()` calls.

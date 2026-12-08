@@ -29,6 +29,8 @@ use nativeview_video::VideoService;
 use nativeview_video_web::{
     VideoWebSystem, WebVideo, WebVideoEvents, subscribe_web_video, web_video, web_video_host_ops,
 };
+use nativeview_web_auth::WebAuthService;
+use nativeview_web_auth_web::{web_web_auth, web_web_auth_host_ops};
 use nativeview_webview::WebViewService;
 use nativeview_webview_web::{
     WebViewWebSystem, WebWebView, WebWebViewEvents, subscribe_web_web_view, web_web_view,
@@ -75,6 +77,7 @@ impl WebHostServices {
         let camera = web_camera();
         let webview = web_web_view();
         let video = web_video();
+        let web_auth = web_web_auth();
         let (linking, haptics, desktop_menu) = (
             Arc::new(WebLinking::default()), Arc::new(WebHaptics::default()), Arc::new(WebDesktopMenu::new()),
         );
@@ -88,6 +91,7 @@ impl WebHostServices {
             Box::new(box_desktop_menu_host_ops(Arc::clone(&desktop_menu))),
             Box::new(web_web_view_host_ops(Arc::clone(&webview))),
             Box::new(web_video_host_ops(Arc::clone(&video))),
+            Box::new(web_web_auth_host_ops(Arc::clone(&web_auth))),
         ];
         let direct = WebDirectState::new(surface, ops);
         let sink = Some(direct.event_sink());
@@ -106,6 +110,7 @@ impl WebHostServices {
             .set::<DesktopMenuService>(Arc::new(DesktopMenuService::new(desktop_menu)))
             .set::<WebViewService>(Arc::new(WebViewService::new(Arc::clone(&webview))))
             .set::<VideoService>(Arc::new(VideoService::new(Arc::clone(&video))))
+            .set::<WebAuthService>(Arc::new(WebAuthService::new(web_auth)))
             .build();
         // Eager: the host's media-query / DPR / font / language watchers run from now on.
         #[cfg(target_arch = "wasm32")]

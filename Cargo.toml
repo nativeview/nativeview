@@ -187,6 +187,8 @@ members = [
     "packages/modules/video",
     "packages/modules/video/skia",
     "packages/modules/video/web",
+    "packages/modules/web-auth",
+    "packages/modules/web-auth/web",
     "packages/modules/web-element",
     "packages/modules/web-element/web",
     "packages/modules/web-html",
@@ -407,6 +409,8 @@ nativeview-tv-web = { path = "packages/modules/tv/web" }
 nativeview-video = { path = "packages/modules/video" }
 nativeview-video-skia = { path = "packages/modules/video/skia" }
 nativeview-video-web = { path = "packages/modules/video/web" }
+nativeview-web-auth = { version = "0.1.0-rc.1", path = "packages/modules/web-auth" }
+nativeview-web-auth-web = { path = "packages/modules/web-auth/web" }
 nativeview-web-element = { path = "packages/modules/web-element" }
 nativeview-web-element-web = { path = "packages/modules/web-element/web" }
 nativeview-web-html = { version = "0.1.0-rc.1", path = "packages/modules/web-html" }

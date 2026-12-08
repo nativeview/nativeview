@@ -431,6 +431,9 @@ pub mod modules {
     /// 2D geometric spatial focus navigation for TV remotes and gamepads.
     #[cfg(feature = "tv")]
     pub use nativeview_tv as tv;
+    /// Cross-platform browser OAuth / SSO authentication capability module.
+    #[cfg(feature = "ui")]
+    pub use nativeview_web_auth as web_auth;
     /// Semantic HTML5 tag & attribute table module for web/SSR targets.
     #[cfg(any(feature = "ui", feature = "web"))]
     pub use nativeview_web_html as web_html;

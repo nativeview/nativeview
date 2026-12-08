@@ -31,6 +31,8 @@ web-host-services = [
     "dep:nativeview-linking-web",
     "dep:nativeview-video",
     "dep:nativeview-video-web",
+    "dep:nativeview-web-auth",
+    "dep:nativeview-web-auth-web",
     "dep:nativeview-webview",
     "dep:nativeview-webview-web",
 ]
@@ -171,6 +173,8 @@ nativeview-native-component-web = { workspace = true, optional = true }
 nativeview-system-env-web = { workspace = true }
 nativeview-video = { workspace = true, optional = true }
 nativeview-video-web = { workspace = true, optional = true }
+nativeview-web-auth = { workspace = true, optional = true }
+nativeview-web-auth-web = { workspace = true, optional = true }
 nativeview-webview = { workspace = true, optional = true }
 nativeview-webview-web = { workspace = true, optional = true }
 nativeview-example-kitchen-sink-app = { workspace = true, optional = true }

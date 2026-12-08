@@ -1508,6 +1508,29 @@
         ]
       },
       {
+        "id": "web-auth",
+        "category": "os-service",
+        "level": "L2",
+        "direct_spec": true,
+        "interface_id": "0x001F",
+        "leaves": {
+          "android": "verified",
+          "apple": "verified",
+          "cxx": "verified",
+          "dart": "verified",
+          "flutter": "verified",
+          "linux": "verified",
+          "web": "verified",
+          "windows": "verified"
+        },
+        "example_platforms": [
+          "skia",
+          "web"
+        ],
+        "disposition": "keep",
+        "summary": "Browser OAuth / SSO authentication capability across Apple ASWebAuthenticationSession, Android pure-SDK Custom Tabs, Web popup/postMessage/BroadcastChannel, Linux/Windows RFC 8252 loopback listeners, Dart, and Flutter."
+      },
+      {
         "id": "web-element",
         "category": "web-interop",
         "level": "L3",

@@ -99,6 +99,18 @@ int main() {
         CHECK(ev_reader.read_u32() == 0u && ev_reader.require_end());
         CHECK(notif_ops->cancel_all(notif_ops->host_ctx, root_tok) == NV_MOD_UNSUPPORTED);
       }
+      static_assert(NV_MOD_WEB_AUTH == 1,
+                    "macos_os_modules_test expects web-auth enabled");
+      const auto *web_auth_ops = static_cast<const NvModWebAuthHostOps *>(
+          api->get_host_ops(NV_MOD_WEB_AUTH_SERVICE_ID, NV_MOD_WEB_AUTH_SCHEMA_HASH,
+                            sizeof(NvModWebAuthHostOps)));
+      CHECK(web_auth_ops != nullptr);
+      if (web_auth_ops != nullptr) {
+        uint8_t can_auth = 0u;
+        CHECK(web_auth_ops->can_authenticate(web_auth_ops->host_ctx, root_tok, &can_auth) == NV_MOD_OK);
+        CHECK(can_auth == 1u);
+        CHECK(web_auth_ops->cancel_session(web_auth_ops->host_ctx, root_tok) == NV_MOD_OK);
+      }
       modules.clipboard().clear(root_tok);
       CHECK(!modules.clipboard().hasText(root_tok));
       CHECK(!modules.clipboard().readText(root_tok).has_value());
