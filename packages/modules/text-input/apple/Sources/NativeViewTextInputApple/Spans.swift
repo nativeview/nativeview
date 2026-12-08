@@ -123,7 +123,7 @@ public struct NvTextInputSpans: Equatable, Hashable, Sendable {
 
     /// Decodes from a raw byte buffer without copying the input.
     public static func decode(_ bytes: UnsafeBufferPointer<UInt8>) -> NvTextInputSpans? {
-        guard bytes.count >= headerWords * 4, (bytes.count & 3) == 0 else { return nil }
+        guard bytes.count >= headerWords * 4, (bytes.count % 4) == 0 else { return nil }
         guard let base = bytes.baseAddress else { return nil }
 
         func readU32(_ wordIndex: Int) -> UInt32 {

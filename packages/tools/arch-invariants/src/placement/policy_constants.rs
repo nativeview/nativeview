@@ -27,7 +27,7 @@
 
 use std::collections::BTreeSet;
 
-use nativeview_abi::policy::{Policy, PolicyConstant, PolicyValue};
+use nativeview_abi::policy::{Policy, PolicyConstant, PolicyHome, PolicyValue};
 
 use super::host_policy::{scan_stripped_sources, POLICY_SCAN_ROOTS};
 use super::{count_violation, identifier_words, why_violations, Slice};
@@ -65,15 +65,7 @@ pub struct PolicyConstantException {
 }
 
 
-pub const POLICY_CONSTANT_EXCEPTIONS: &[PolicyConstantException] = &[
-    PolicyConstantException {
-        path: "packages/backends/windows/HostWindowPointer.cpp",
-        name: "MOUSE_DRAG_SLOP_PX",
-        count: 1,
-        retired_by: None,
-        why: "reports the OS value through NvGestureSettings: half the Win32 SM_CXDRAG rectangle (centered on the press), not a copy of the policy default",
-    },
-];
+pub const POLICY_CONSTANT_EXCEPTIONS: &[PolicyConstantException] = &[];
 
 fn stem(word: &str) -> String {
     match word.strip_suffix('s') {
@@ -91,9 +83,16 @@ fn distinctive(stems: &BTreeSet<String>) -> BTreeSet<String> {
     stems.iter().filter(|s| !GENERIC_STEMS.contains(&s.as_str())).cloned().collect()
 }
 
-/// Whether `ident_stems` cover every distinctive stem of a name, or at least 2 of them.
-fn covers_distinctive(ident_stems: &BTreeSet<String>, dist: &BTreeSet<String>) -> bool {
-    ident_stems.intersection(dist).count() >= dist.len().clamp(1, 2)
+/// Whether `ident_stems` cover every distinctive stem of a name, or at least 2 of them, and
+/// include at least one property stem outside the policy's own family name (so `nv::date_picker`
+/// plus an unrelated `6` never matches `DATE_PICKER_CORNER_RADIUS_PX`).
+fn covers_distinctive(
+    ident_stems: &BTreeSet<String>,
+    dist: &BTreeSet<String>,
+    prop_dist: &BTreeSet<String>,
+) -> bool {
+    let prop_ok = prop_dist.is_empty() || !ident_stems.is_disjoint(prop_dist);
+    prop_ok && ident_stems.intersection(dist).count() >= dist.len().clamp(1, 2)
 }
 
 /// Identifiers and integer literals of a stripped code line.
@@ -112,9 +111,14 @@ fn lex_line(line: &str) -> (Vec<&str>, Vec<u64>) {
                 idents.push(&line[start..i]);
             }
         } else if c.is_ascii_digit() {
+            let preceded_by_dot = i > 0 && b[i - 1] == b'.';
             let start = i;
             while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
                 i += 1;
+            }
+            if preceded_by_dot {
+                // Fractional digits of a float literal (e.g. `0.6f`) are not integer literals.
+                continue;
             }
             let lit: String = line[start..i].chars().filter(|&ch| ch != '_').collect();
             let digits: String = lit.chars().take_while(char::is_ascii_digit).collect();
@@ -148,8 +152,24 @@ fn definition(line: &str) -> Option<(&str, &str)> {
 }
 
 /// How strongly `ident` names the constant: shared stems, when it covers every distinctive stem
-/// of the name or at least 2 of them.
-fn name_match(ident_stems: &BTreeSet<String>, all: &BTreeSet<String>, dist: &BTreeSet<String>) -> usize {
+/// of the name or at least 2 of them (and matches `max`/`min` for `MAX_*`/`MIN_*` bound constants,
+/// so a plain field default like `font_weight = 400` does not match `MAX_*_FONT_WEIGHT`).
+fn name_match(
+    const_name: &str,
+    ident_stems: &BTreeSet<String>,
+    all: &BTreeSet<String>,
+    dist: &BTreeSet<String>,
+    prop_dist: &BTreeSet<String>,
+) -> usize {
+    if const_name.starts_with("MAX_") && !ident_stems.contains("max") {
+        return 0;
+    }
+    if const_name.starts_with("MIN_") && !ident_stems.contains("min") {
+        return 0;
+    }
+    if !prop_dist.is_empty() && ident_stems.is_disjoint(prop_dist) {
+        return 0;
+    }
     let shared = ident_stems.intersection(all).count();
     let shared_dist = ident_stems.intersection(dist).count();
     if shared >= 2 && shared_dist >= dist.len().min(2) { shared } else { 0 }
@@ -214,15 +234,49 @@ struct DeclClause {
     decl: Option<(BTreeSet<String>, BTreeSet<String>, bool)>,
 }
 
+/// Whether `rel` is architecturally allowed to depend on `policy` (and therefore could hand-copy
+/// its constants instead of importing the generated header).
+///
+/// `PolicyHome::Core` policies apply everywhere under [`POLICY_SCAN_ROOTS`]. `PolicyHome::Module(m)`
+/// policies apply inside `packages/modules/<m>/`, any declared consumer prefix, `packages/packs/`,
+/// and `hosts/` — never inside `packages/core/`, `packages/backends/`, or unrelated sibling modules
+/// (which are forbidden from importing `packages/modules/<m>`).
+fn policy_applies_to_path(policy: &Policy, rel: &str) -> bool {
+    match policy.home {
+        PolicyHome::Core => true,
+        PolicyHome::Module(module) => {
+            rel.starts_with(&format!("packages/modules/{module}/"))
+                || rel.starts_with("packages/packs/")
+                || rel.starts_with("hosts/")
+                || policy.consumers.iter().any(|c| rel.starts_with(c.path))
+        }
+    }
+}
+
 /// `(manifest name, line)` of every suspected copy in one stripped file, best match per line.
 pub fn constant_hits(policies: &[&Policy], stripped: &str) -> Vec<(&'static str, usize)> {
-    let named: Vec<(&PolicyConstant, BTreeSet<String>, BTreeSet<String>)> = policies
+    constant_hits_impl(policies, None, stripped)
+}
+
+struct NamedConstant<'a> {
+    constant: &'a PolicyConstant,
+    all: BTreeSet<String>,
+    dist: BTreeSet<String>,
+    prop_dist: BTreeSet<String>,
+}
+
+fn constant_hits_impl(policies: &[&Policy], rel: Option<&str>, stripped: &str) -> Vec<(&'static str, usize)> {
+    let named: Vec<NamedConstant<'_>> = policies
         .iter()
-        .flat_map(|p| p.constants)
-        .map(|c| {
-            let all = stems(c.name);
-            let dist = distinctive(&all);
-            (c, all, dist)
+        .filter(|p| rel.is_none_or(|path| policy_applies_to_path(p, path)))
+        .flat_map(|p| {
+            let fam = stems(p.family);
+            p.constants.iter().map(move |constant| {
+                let all = stems(constant.name);
+                let dist = distinctive(&all);
+                let prop_dist: BTreeSet<String> = dist.difference(&fam).cloned().collect();
+                NamedConstant { constant, all, dist, prop_dist }
+            })
         })
         .collect();
     let mut hits = Vec::new();
@@ -241,30 +295,39 @@ pub fn constant_hits(policies: &[&Policy], stripped: &str) -> Vec<(&'static str,
                     let (rhs_idents, rhs_ints) = lex_line(rhs);
                     let has_policy_literal = rhs_ints.iter().any(|&v| v > 1);
                     let rhs_is_table = rhs_ints.len() >= 2 || rhs.contains('[') || rhs.contains('{');
+                    // A bitwise/runtime expression reading a local variable (`styleWord & 0xFFFF`,
+                    // `w10 & 0xFFFF`) is unpacking data, not defining a hand-copied constant.
+                    let rhs_is_runtime_bitmask = !rhs_idents.is_empty() && (rhs.contains('&') || rhs.contains(">>") || rhs.contains("<<"));
                     let rhs_stems: BTreeSet<String> =
                         rhs_idents.iter().flat_map(|id| stems(id)).collect();
                     rhs_ints_out = Some(rhs_ints);
-                    has_policy_literal.then(|| (stems(name), rhs_stems, rhs_is_table))
+                    (has_policy_literal && !rhs_is_runtime_bitmask)
+                        .then(|| (stems(name), rhs_stems, rhs_is_table))
                 });
                 let rhs_ints = rhs_ints_out.unwrap_or_else(|| ints.clone());
                 DeclClause { stems: seg_stems, ints, rhs_ints, decl }
             })
             .collect();
         let mut best: Option<(&'static str, usize)> = None;
-        for (c, all, dist) in &named {
+        for nc in &named {
+            let c = nc.constant;
+            let (all, dist, prop_dist) = (&nc.all, &nc.dist, &nc.prop_dist);
             let score = match c.value {
                 PolicyValue::Int { value: v, .. } => clauses
                     .iter()
                     .map(|cl| {
                         let value_score = usize::from(
                             !COMMON_VALUES.contains(&v)
-                                && (cl.ints.contains(&v) || v.checked_mul(v).is_some_and(|sq| cl.ints.contains(&sq)))
-                                && covers_distinctive(&cl.stems, dist),
+                                && (cl.ints.contains(&v)
+                                    || v.checked_mul(v).is_some_and(|sq| {
+                                        !COMMON_VALUES.contains(&sq) && cl.ints.contains(&sq)
+                                    }))
+                                && covers_distinctive(&cl.stems, dist, prop_dist),
                         );
                         let definition_score =
                             cl.decl.as_ref().map_or(0, |(name_stems, rhs_stems, _)| {
                                 if rhs_stems.is_disjoint(dist) {
-                                    name_match(name_stems, all, dist)
+                                    name_match(c.name, name_stems, all, dist, prop_dist)
                                 } else {
                                     0
                                 }
@@ -282,7 +345,7 @@ pub fn constant_hits(policies: &[&Policy], stripped: &str) -> Vec<(&'static str,
                         .filter_map(|cl| cl.decl.as_ref())
                         .map(|(name_stems, rhs_stems, rhs_is_table)| {
                             if *rhs_is_table && rhs_stems.is_disjoint(dist) {
-                                name_match(name_stems, all, dist)
+                                name_match(c.name, name_stems, all, dist, prop_dist)
                             } else {
                                 0
                             }
@@ -318,7 +381,7 @@ pub fn check_policy_constants(
     for (rel, text) in sources {
         let reason = |name: &str| format!("hand-copied policy constant resembling `{name}`: read the generated constant instead");
         let mut counts: Vec<(usize, usize)> = Vec::new();
-        for (name, line) in constant_hits(policies, text) {
+        for (name, line) in constant_hits_impl(policies, Some(rel), text) {
             if let Some(i) = exceptions.iter().position(|e| e.path == rel && e.name == name) {
                 match counts.iter_mut().find(|(j, _)| *j == i) {
                     Some((_, n)) => *n += 1,

@@ -21,15 +21,7 @@ nativeview_abi::nv_policy! {
     pub policy NOTIFICATIONS_POLICY = "notifications" in PolicyHome::Module("notifications"), consumers [
         PolicyConsumer {
             lang: PolicyLang::C,
-            path: "packages/modules/notifications/apple/Sources/NativeViewNotificationsAppleCore/",
-        },
-        PolicyConsumer {
-            lang: PolicyLang::C,
-            path: "packages/modules/notifications/linux/",
-        },
-        PolicyConsumer {
-            lang: PolicyLang::C,
-            path: "packages/modules/notifications/windows/",
+            path: "packages/modules/notifications/cxx/include/",
         },
         PolicyConsumer {
             lang: PolicyLang::JavaScript,

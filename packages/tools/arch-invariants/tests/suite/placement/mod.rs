@@ -375,6 +375,40 @@ fn host_policy_rejects_copies() {
         [("FLYOUT_ANCHOR_GAP_PX", 1)],
         "later declarators on a comma-separated line are still checked"
     );
+    assert!(
+        hits("final double alpha = policyCornerRadiusPx + 0.6f;\n").is_empty(),
+        "fractional float digits (0.6f) are not integer literals"
+    );
+    assert!(
+        hits("final int fontWeight = styleWord & 0xFFFF;\n").is_empty(),
+        "runtime bitmask extraction is not a hand-copied constant definition"
+    );
+    assert!(
+        hits("final double opacity = NvDatePickerPolicy.datePickerDisabledAlphaPct / 100f;\n").is_empty(),
+        "a squared policy value that lands in COMMON_VALUES (10^2 = 100) must not false-positive"
+    );
+    let unrelated_backend = stripped(
+        "packages/backends/android/src/main/java/io/github/nativeview/android/NvTextView.java",
+        "private int resolvedFontWeight = 400;\n",
+    );
+    assert!(
+        check_policy_constants(POLICIES, POLICY_CONSTANT_EXCEPTIONS, &unrelated_backend).is_empty(),
+        "module-owned policies must not false-positive on backends forbidden from importing modules"
+    );
+    assert!(
+        hits("const std::array<uint32_t, 6> words{nv::date_picker::encode_date_payload(clamped), 0u};\n")
+            .is_empty(),
+        "module-family namespace stems alone without property stems must not match policy constants"
+    );
+    assert!(
+        hits("uint16_t font_weight = 400u;\n").is_empty(),
+        "plain field defaults without max/min must not match MAX_* bound constants"
+    );
+    assert_eq!(
+        hits("uint16_t max_span_font_weight = 900u;\n"),
+        [("MAX_TEXT_INPUT_SPAN_FONT_WEIGHT", 1)],
+        "drifted MAX_* bound copies are still caught"
+    );
 
     let copied = stripped("packages/packs/standard-flutter/lib/src/a.dart", "const int maxLinkingUrlBytes = 8 * 1024;\n");
     let v = check_policy_constants(POLICIES, POLICY_CONSTANT_EXCEPTIONS, &copied);

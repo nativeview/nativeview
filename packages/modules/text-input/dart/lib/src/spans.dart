@@ -197,7 +197,7 @@ final class NvTextInputSpans {
 NvTextInputSpans? decodeTextInputSpans(Uint8List? bytes) {
   if (bytes == null) return null;
   final byteLen = bytes.length;
-  if (byteLen < NvTextInputSpans.headerWords * 4 || (byteLen & 3) != 0) {
+  if (byteLen < NvTextInputSpans.headerWords * 4 || (byteLen % 4) != 0) {
     return null;
   }
   final wordCount = byteLen >>> 2;

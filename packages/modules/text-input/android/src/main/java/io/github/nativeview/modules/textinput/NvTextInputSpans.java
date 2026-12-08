@@ -204,7 +204,7 @@ public final class NvTextInputSpans {
     public static NvTextInputSpans decode(ByteBuffer buf) {
         if (buf == null) return null;
         final int len = buf.remaining();
-        if (len < HEADER_WORDS * 4 || (len & 3) != 0 || len > MAX_BYTES) {
+        if (len < HEADER_WORDS * 4 || (len % 4) != 0 || len > MAX_BYTES) {
             return null;
         }
         if (buf.hasArray()) {
@@ -218,7 +218,7 @@ public final class NvTextInputSpans {
     /** Decodes and validates {@code bytes[offset .. offset + length)}, returning {@code null} if malformed. */
     public static NvTextInputSpans decode(byte[] bytes, int offset, int length) {
         if (bytes == null || offset < 0 || length < HEADER_WORDS * 4 || length > MAX_BYTES
-                || offset > bytes.length - length || (length & 3) != 0) {
+                || offset > bytes.length - length || (length % 4) != 0) {
             return null;
         }
         final int wordCount = length >>> 2;
