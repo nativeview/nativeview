@@ -358,7 +358,7 @@ internal val LocalNodeCompositions = staticCompositionLocalOf<((Int) -> Unit)?> 
  * slot, so a frame that rebuilt other nodes skips it. [parentVisible]: every ancestor is visible.
  */
 @Composable
-private fun NvNodeContent(
+internal fun NvNodeContent(
     scene: NvSceneState,
     id: Int,
     controller: NvSurfaceController,
@@ -420,102 +420,6 @@ private fun NvNodeContent(
             }
         }
     }
-}
-
-@Composable
-private fun NvScrollContainer(scene: NvSceneState, node: NvNode, base: Modifier, controller: NvSurfaceController, visible: Boolean) {
-    val across = rememberScrollState()
-    val down = rememberScrollState()
-    val contentW = node.scrollContentWidth
-    val contentH = node.scrollContentHeight
-    val densityObj = LocalDensity.current
-    val density = densityObj.density
-    // The collector outlives recompositions: it must read the latest content size, not the first.
-    val content by rememberUpdatedState(floatArrayOf(contentW, contentH))
-    // The position (dp, both axes) the runtime is known to be at: user deltas are measured
-    // against it, so a missed emission never lets the runtime drift from the native position.
-    val reported = remember { FloatArray(2) }
-    LaunchedEffect(node.id, node.scrollAxes, density) {
-        trackScroll(across, down, node, controller, density, reported) { content }
-    }
-    // Runtime scroll-to & anchor compensation: explicit seeks / idle use `scrollTo`; active
-    // drag/fling applies Rust deltas via `dispatchRawDelta` without cancelling momentum or echoing.
-    val target = node.scrollOffset
-    val lastSeq = remember(node.id) { intArrayOf(node.requestedScrollSeq) }
-    LaunchedEffect(node.id, node.scrollAxes, target, node.requestedScrollSeq, density, across.maxValue, down.maxValue) {
-        val seek = node.requestedScrollSeq != 0 && node.requestedScrollSeq != lastSeq[0]
-        lastSeq[0] = node.requestedScrollSeq
-        suspend fun sync(s: ScrollState, i: Int, dest: Float) {
-            if (seek || !s.isScrollInProgress) {
-                reported[i] = dest; val px = (dest * density).roundToInt(); if (s.value != px) s.scrollTo(px)
-            } else if (kotlin.math.abs(dest - reported[i]) > 0.5f) {
-                reported[i] += s.dispatchRawDelta((dest - reported[i]) * density) / density
-            }
-        }
-        if (node.scrollsHorizontally) sync(across, 0, target.x)
-        if (node.scrollsVertically) sync(down, 1, target.y)
-    }
-    val containX = node.scrollsHorizontally && node.overscrollBehaviorX != NvTables.Values.OverscrollBehavior.AUTO
-    val containY = node.scrollsVertically && node.overscrollBehaviorY != NvTables.Values.OverscrollBehavior.AUTO
-    var scroller = if (containX || containY) {
-        base.nestedScroll(remember(containX, containY) {
-            object : NestedScrollConnection {
-                override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource) =
-                    Offset(if (containX) available.x else 0f, if (containY) available.y else 0f)
-                override suspend fun onPostFling(consumed: Velocity, available: Velocity) =
-                    Velocity(if (containX) available.x else 0f, if (containY) available.y else 0f)
-            }
-        })
-    } else base
-    val vOverscroll = if (node.overscrollBehaviorY == NvTables.Values.OverscrollBehavior.NONE) null else rememberOverscrollEffect()
-    val hOverscroll = if (node.overscrollBehaviorX == NvTables.Values.OverscrollBehavior.NONE) null else rememberOverscrollEffect()
-    if (node.fadingEdgeLength > 0f) scroller = scroller.nvFadingEdges(node, across, down, density)
-    if (node.scrollsVertically) scroller = scroller.verticalScroll(down, enabled = visible && !node.pointerEventsNone, overscrollEffect = vOverscroll)
-    if (node.scrollsHorizontally) scroller = scroller.horizontalScroll(across, enabled = visible && !node.pointerEventsNone, overscrollEffect = hOverscroll)
-    // `ScrollAxes.NONE` (`overflow: hidden`): no user scrolling, but it clips its content and the
-    // runtime still scrolls it programmatically (a web scroll-to), so the content shifts by it.
-    val clipped = node.scrollAxes == NvTables.Values.ScrollAxes.NONE
-    if (clipped) scroller = scroller.clipToBounds()
-    val box = Modifier.size(contentW.dp, contentH.dp)
-    Box(scroller) {
-        Box(if (clipped) box.offset((-target.x).dp, (-target.y).dp) else box) {
-            NvOwnText(node, visible, densityObj, controller.fontScale)
-            for (child in node.children) NvNodeContent(scene, child, controller, visible)
-        }
-    }
-}
-
-/**
- * Reports user scrolls of [node] with both axes read together (a `BOTH` container never sends
- * a stale `0` for the other axis), as deltas from [reported]. The emission right after a
- * gesture / fling ends still counts; any other change (runtime scroll-to, a clamp from a content
- * resize, which the runtime applies on its own) is adopted without an event.
- */
-private suspend fun trackScroll(
-    across: ScrollState,
-    down: ScrollState,
-    node: NvNode,
-    controller: NvSurfaceController,
-    density: Float,
-    reported: FloatArray,
-    content: () -> FloatArray,
-) {
-    if (!node.scrollsHorizontally && !node.scrollsVertically) return
-    var wasScrolling = false
-    snapshotFlow { Triple(across.value, down.value, across.isScrollInProgress || down.isScrollInProgress) }
-        .collect { (ax, ay, scrolling) ->
-            val x = if (node.scrollsHorizontally) ax / density else reported[0]
-            val y = if (node.scrollsVertically) ay / density else reported[1]
-            val user = scrolling || wasScrolling
-            wasScrolling = scrolling
-            val dx = x - reported[0]
-            val dy = y - reported[1]
-            reported[0] = x
-            reported[1] = y
-            if (!user || (dx == 0f && dy == 0f)) return@collect
-            val (w, h) = content()
-            controller.scrolled(node.id, dx, dy, x, y, w, h)
-        }
 }
 
 internal fun argb(rgba: Int): Color = Color(Rgba.toArgb(rgba))

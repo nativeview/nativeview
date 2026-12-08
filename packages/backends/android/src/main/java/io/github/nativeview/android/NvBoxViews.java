@@ -16,6 +16,8 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.TypedValue;
 import android.view.MotionEvent;
 import android.view.View;
@@ -50,6 +52,64 @@ final class NvBoxViews {
 
     interface ClipShapeTarget {
         void setClipShape(ClipGeometry.ClipShape shape);
+    }
+
+    interface ScrollSettleTarget {
+        void setOnUserScrollSettled(Runnable onSettled);
+        void cancelUserScrollSettle();
+        void notifyUserScrollChanged();
+    }
+
+    private static final class ScrollSettleHelper {
+        private static final long SETTLE_DELAY_MS = 60L;
+        private static final Handler MAIN = new Handler(Looper.getMainLooper());
+        private final View host;
+        private Runnable onSettled;
+        private boolean dragging;
+        private boolean pending;
+        private int lastX;
+        private int lastY;
+        private final Runnable check = new Runnable() {
+            @Override public void run() {
+                if (dragging || !pending) return;
+                final int sx = host.getScrollX(), sy = host.getScrollY();
+                if (sx != lastX || sy != lastY) {
+                    lastX = sx; lastY = sy;
+                    MAIN.postDelayed(this, SETTLE_DELAY_MS);
+                    return;
+                }
+                pending = false;
+                if (onSettled != null) onSettled.run();
+            }
+        };
+
+        ScrollSettleHelper(View host) { this.host = host; }
+        void setListener(Runnable listener) { onSettled = listener; }
+        void onTouchEvent(MotionEvent ev) {
+            final int action = ev.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE) {
+                dragging = true; pending = false; MAIN.removeCallbacks(check);
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                dragging = false; pending = true;
+                lastX = host.getScrollX(); lastY = host.getScrollY();
+                MAIN.removeCallbacks(check); MAIN.postDelayed(check, SETTLE_DELAY_MS);
+            }
+        }
+        void onUserScrollChanged() {
+            if (!dragging && pending) {
+                lastX = host.getScrollX(); lastY = host.getScrollY();
+                MAIN.removeCallbacks(check); MAIN.postDelayed(check, SETTLE_DELAY_MS);
+            }
+        }
+        void cancel() { dragging = false; pending = false; MAIN.removeCallbacks(check); }
+    }
+
+    static void cancelScrollSettle(View view) {
+        if (view instanceof ScrollSettleTarget) ((ScrollSettleTarget) view).cancelUserScrollSettle();
+        if (view instanceof ViewGroup && ((ViewGroup) view).getChildCount() > 0) {
+            final View child = ((ViewGroup) view).getChildAt(0);
+            if (child instanceof ScrollSettleTarget) ((ScrollSettleTarget) child).cancelUserScrollSettle();
+        }
     }
 
     static final class ClipShapeHelper {
@@ -436,15 +496,21 @@ final class NvBoxViews {
 
     static BoxFrameLayout newBoxView(Context context) { return new BoxFrameLayout(context); }
 
-    private static final class NvScrollView extends ScrollView implements PointerEventsTarget, ClipShapeTarget {
+    private static final class NvScrollView extends ScrollView implements PointerEventsTarget, ClipShapeTarget, ScrollSettleTarget {
         private final Consumer<Canvas> superDraw = super::draw;
         private final Consumer<Canvas> superDispatch = super::dispatchDraw;
         private final ClipShapeHelper clipHelper = new ClipShapeHelper();
+        private final ScrollSettleHelper settle = new ScrollSettleHelper(this);
         private boolean pointerEventsNone;
         NvScrollView(Context c) { super(c); }
         @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
         @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
         @Override public void setClipShape(ClipGeometry.ClipShape shape) { clipHelper.set(this, shape); }
+        @Override public void setOnUserScrollSettled(Runnable onSettled) { settle.setListener(onSettled); }
+        @Override public void cancelUserScrollSettle() { settle.cancel(); }
+        @Override public void notifyUserScrollChanged() { settle.onUserScrollChanged(); }
+        @Override protected void onDetachedFromWindow() { settle.cancel(); super.onDetachedFromWindow(); }
+        @Override public boolean onTouchEvent(MotionEvent ev) { settle.onTouchEvent(ev); return super.onTouchEvent(ev); }
         @Override public boolean dispatchTouchEvent(MotionEvent ev) {
             if (!clipHelper.containsTouch(this, ev)) return false;
             return pointerEventsNone ? dispatchPointerNoneGroup(this, ev) : super.dispatchTouchEvent(ev);
@@ -453,15 +519,21 @@ final class NvBoxViews {
         @Override protected void dispatchDraw(Canvas c) { drawViewportClipped(this, c, superDispatch); }
     }
 
-    private static final class NvHorizontalScrollView extends HorizontalScrollView implements PointerEventsTarget, ClipShapeTarget {
+    private static final class NvHorizontalScrollView extends HorizontalScrollView implements PointerEventsTarget, ClipShapeTarget, ScrollSettleTarget {
         private final Consumer<Canvas> superDraw = super::draw;
         private final Consumer<Canvas> superDispatch = super::dispatchDraw;
         private final ClipShapeHelper clipHelper = new ClipShapeHelper();
+        private final ScrollSettleHelper settle = new ScrollSettleHelper(this);
         private boolean pointerEventsNone;
         NvHorizontalScrollView(Context c) { super(c); }
         @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
         @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
         @Override public void setClipShape(ClipGeometry.ClipShape shape) { clipHelper.set(this, shape); }
+        @Override public void setOnUserScrollSettled(Runnable onSettled) { settle.setListener(onSettled); }
+        @Override public void cancelUserScrollSettle() { settle.cancel(); }
+        @Override public void notifyUserScrollChanged() { settle.onUserScrollChanged(); }
+        @Override protected void onDetachedFromWindow() { settle.cancel(); super.onDetachedFromWindow(); }
+        @Override public boolean onTouchEvent(MotionEvent ev) { settle.onTouchEvent(ev); return super.onTouchEvent(ev); }
         @Override public boolean dispatchTouchEvent(MotionEvent ev) {
             if (!clipHelper.containsTouch(this, ev)) return false;
             return pointerEventsNone ? dispatchPointerNoneGroup(this, ev) : super.dispatchTouchEvent(ev);

@@ -6,6 +6,7 @@ import io.github.nativeview.host.ClipGeometry
 import io.github.nativeview.host.FontVariations
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SceneSemantics
+import io.github.nativeview.host.generated.NvAbi
 import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvTables
 
@@ -304,6 +305,8 @@ object NvSceneCapture {
         var scrollContentWidth = g[2]
         var scrollContentHeight = g[3]
         var fadingEdgeLength = 0f
+        var scrollPaging = false
+        var wantsScrollSnap = false
         if (compSlot >= 0) {
             val comp = components.componentAtSlot(compSlot)
             val tr = s.tableAtSlot(compSlot)
@@ -365,6 +368,8 @@ object NvSceneCapture {
                 scrollContentWidth = extent[0]
                 scrollContentHeight = extent[1]
                 fadingEdgeLength = maxOf(0f, SceneSemantics.finite(t.scroll.f32(r, NvTables.Scroll.FADING_EDGE_LENGTH), 0f))
+                scrollPaging = t.scroll.bool(r, NvTables.Scroll.PAGING)
+                wantsScrollSnap = (t.scroll.events(r, NvTables.Scroll.EVENTS_WORD) and (1 shl NvAbi.SCROLL_EVENT_SNAP)) != 0
             }
             else -> Unit
         }
@@ -386,6 +391,8 @@ object NvSceneCapture {
             requestedScrollSeq = requestedScrollSeq, scrollOffset = scrollOffset,
             scrollContentWidth = scrollContentWidth, scrollContentHeight = scrollContentHeight,
             fadingEdgeLength = fadingEdgeLength,
+            scrollPaging = scrollPaging,
+            wantsScrollSnap = wantsScrollSnap,
             layoutDirection = s.facts().layoutDirectionAt(i),
         )
     }
