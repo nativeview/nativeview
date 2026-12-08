@@ -380,3 +380,259 @@ fn switch_web_live_commit_preserves_button_type_and_disabled_across_toggle_and_p
         "Switch Interaction::disabled must be true"
     );
 }
+
+#[test]
+fn dropdown_trigger_uncontrolled_context_menu_shift_space_switch_haptic_and_disabled_keydown_hygiene() {
+    use nativeview_abi::InteractionEvent;
+    use nativeview_haptics::{node_haptic_for, HapticTrigger, PressHaptic};
+
+    let press_hits = Rc::new(Cell::new(0u32));
+    let tab_hits = Rc::new(Cell::new(0u32));
+    let dd_open_count = Rc::new(Cell::new(0u32));
+    let dd_sel_count = Rc::new(Cell::new(0u32));
+    let cm_sel_count = Rc::new(Cell::new(0u32));
+
+    let p_in = Rc::clone(&press_hits);
+    let t_in = Rc::clone(&tab_hits);
+    let do_in = Rc::clone(&dd_open_count);
+    let ds_in = Rc::clone(&dd_sel_count);
+    let cs_in = Rc::clone(&cm_sel_count);
+
+    let mut h = UiHarness::new(move || {
+        let sw_checked = LocalSignal::new(false);
+        let tab_val = LocalSignal::new(String::from("a"));
+        let dd_open = LocalSignal::new(false);
+
+        let p_c = Rc::clone(&p_in);
+        let t_c = Rc::clone(&t_in);
+        let do_c = Rc::clone(&do_in);
+        let ds_c = Rc::clone(&ds_in);
+        let cs_c = Rc::clone(&cs_in);
+
+        let custom_sw = Switch::builder()
+            .test_id("haptic-sw")
+            .checked(sw_checked)
+            .haptic(PressHaptic::Selection)
+            .label("Custom haptic")
+            .on_change(move |v: bool| sw_checked.set(v))
+            .build();
+
+        let std_press = Pressable::builder()
+            .test_id("shift-press")
+            .on_press(move |()| p_c.set(p_c.get() + 1))
+            .children(AnyView::new(Text("Standard")))
+            .build();
+
+        let rg = RadioGroup::builder()
+            .test_id("dis-rg")
+            .options(vec![
+                ListOption::new("on", "On"),
+                ListOption::new("off", "Off").disabled(true),
+            ])
+            .build();
+
+        let tabs = TabsRoot::builder()
+            .id_prefix("shift-tabs")
+            .value(move || Some(tab_val.get()))
+            .on_change(move |v: String| {
+                t_c.set(t_c.get() + 1);
+                tab_val.set(v);
+            })
+            .children(AnyView::new(
+                TabList::builder()
+                    .children(AnyView::new((
+                        TabTrigger::builder()
+                            .value("a")
+                            .children(AnyView::new(Text("A")))
+                            .build(),
+                        TabTrigger::builder()
+                            .value("b")
+                            .children(AnyView::new(Text("B")))
+                            .build(),
+                        TabTrigger::builder()
+                            .value("c")
+                            .disabled(true)
+                            .children(AnyView::new(Text("C")))
+                            .build(),
+                    )))
+                    .build(),
+            ))
+            .build();
+
+        #[cfg(feature = "overlays")]
+        let overlays = {
+            let dd_ctrl = DropdownMenu::builder()
+                .test_id("ctrl-dd")
+                .open(dd_open)
+                .keep_mounted(true)
+                .trigger_label("Controlled")
+                .items(vec![
+                    MenuItem::new("run", "Run"),
+                    MenuItem::new("locked", "Locked").disabled(true),
+                ])
+                .on_open_change(move |v: bool| {
+                    if v {
+                        do_c.set(do_c.get() + 1);
+                    }
+                    dd_open.set(v);
+                })
+                .on_select(move |_: String| ds_c.set(ds_c.get() + 1))
+                .build();
+            let dd_unctrl = DropdownMenu::builder()
+                .test_id("unctrl-dd")
+                .open(false)
+                .keep_mounted(true)
+                .trigger_label("Uncontrolled")
+                .items(vec![MenuItem::new("x", "X")])
+                .build();
+            let cm = ContextMenu::builder()
+                .test_id("open-cm")
+                .items(vec![MenuItem::new("inspect", "Inspect")])
+                .on_select(move |_: String| cs_c.set(cs_c.get() + 1))
+                .children(AnyView::new(Text("Target")))
+                .build();
+            AnyView::new((dd_ctrl, dd_unctrl, cm))
+        };
+        #[cfg(not(feature = "overlays"))]
+        let overlays = {
+            let _ = (dd_open, do_c, ds_c, cs_c);
+            AnyView::new(Node::new())
+        };
+
+        ThemeProvider::builder()
+            .theme(Theme::LIGHT)
+            .children(AnyView::new((custom_sw, std_press, rg, tabs, overlays)))
+            .build()
+    });
+
+    // 1. Switch explicit `haptic` stays sticky across toggles (does not revert to ToggleOn/ToggleOff).
+    let sw_id = h.find("haptic-sw");
+    let read_haptic_kind =
+        |h: &UiHarness| node_haptic_for(h.surface.store(), sw_id, HapticTrigger::PressActivate);
+    assert_eq!(read_haptic_kind(&h), Some(PressHaptic::Selection));
+    h.press("haptic-sw");
+    assert_eq!(read_haptic_kind(&h), Some(PressHaptic::Selection));
+    h.press("haptic-sw");
+    assert_eq!(read_haptic_kind(&h), Some(PressHaptic::Selection));
+
+    // 2. Shift+Space never activates Pressable(EnterAndSpace) or TabTrigger.
+    let mut shift_batch = EventBatchBuf::new();
+    for tid in ["shift-press", "shift-tabs-tab-b"] {
+        shift_batch.push_key_down(
+            SurfaceId::ROOT,
+            h.find(tid),
+            TimestampUs(h.next_ts()),
+            " ",
+            "Space",
+            EventFlags::MOD_SHIFT,
+            0,
+        );
+    }
+    let _ = h.dispatch_events(shift_batch.as_validated());
+    h.render();
+    assert_eq!(press_hits.get(), 0, "Shift+Space must not activate Pressable");
+    assert_eq!(tab_hits.get(), 0, "Shift+Space must not activate TabTrigger");
+
+    // 3. Disabled RadioOption and TabTrigger detach BOTH Press and KeyDown listeners.
+    for tid in ["dis-rg-off", "shift-tabs-tab-c"] {
+        let inter = h
+            .surface
+            .store()
+            .try_row::<Interaction>(h.find(tid))
+            .expect("Interaction row");
+        assert!(!inter.listeners().contains(InteractionEvent::Press), "{tid} must not listen to Press");
+        assert!(!inter.listeners().contains(InteractionEvent::KeyDown), "{tid} must not listen to KeyDown");
+    }
+
+    #[cfg(feature = "overlays")]
+    {
+        // Disabled MenuItem detaches both Press and KeyDown.
+        let locked_inter = h
+            .surface
+            .store()
+            .try_row::<Interaction>(h.find("ctrl-dd-item-locked"))
+            .expect("locked menu item Interaction");
+        assert!(!locked_inter.listeners().contains(InteractionEvent::Press));
+        assert!(!locked_inter.listeners().contains(InteractionEvent::KeyDown));
+
+        // Shift+Space on closed controlled DropdownMenu trigger does not open it.
+        let mut dd_shift = EventBatchBuf::new();
+        dd_shift.push_key_down(
+            SurfaceId::ROOT,
+            h.find("ctrl-dd-trigger"),
+            TimestampUs(h.next_ts()),
+            " ",
+            "Space",
+            EventFlags::MOD_SHIFT,
+            0,
+        );
+        let _ = h.dispatch_events(dd_shift.as_validated());
+        h.render();
+        assert_eq!(dd_open_count.get(), 0, "Shift+Space must not open DropdownMenu");
+
+        // Controlled DropdownMenu trigger Enter opens once, Shift+Space on open item ignored,
+        // and Space on open trigger selects + closes once.
+        h.keydown("ctrl-dd-trigger", "Enter", false);
+        assert_eq!(dd_open_count.get(), 1);
+        let mut item_shift = EventBatchBuf::new();
+        item_shift.push_key_down(
+            SurfaceId::ROOT,
+            h.find("ctrl-dd-item-run"),
+            TimestampUs(h.next_ts()),
+            " ",
+            "Space",
+            EventFlags::MOD_SHIFT,
+            0,
+        );
+        let _ = h.dispatch_events(item_shift.as_validated());
+        h.render();
+        assert_eq!(dd_sel_count.get(), 0, "Shift+Space must not select MenuItem");
+        h.keydown("ctrl-dd-trigger", " ", false);
+        assert_eq!(dd_sel_count.get(), 1, "Space on open trigger selects active item once");
+
+        // Uncontrolled DropdownMenu trigger (`on_open_change: None`) leaves Enter/Space unconsumed
+        // so browser native `popovertarget`/`command="toggle-popover"` invokers still fire.
+        for key in ["Enter", " "] {
+            let mut unctrl_batch = EventBatchBuf::new();
+            unctrl_batch.push_key_down(
+                SurfaceId::ROOT,
+                h.find("unctrl-dd-trigger"),
+                TimestampUs(h.next_ts()),
+                key,
+                "",
+                EventFlags::EMPTY,
+                0,
+            );
+            let _ = h.surface.dispatch_events(unctrl_batch.as_validated());
+            assert!(
+                h.surface.take_unconsumed_key(),
+                "uncontrolled DropdownMenu trigger must leave {key:?} unconsumed for native popover invoker"
+            );
+        }
+
+        // ContextMenu fallback items mount on `ContextMenu` event as `nv.pressable` (`AriaRole::MenuItem`).
+        let mut cm_open = EventBatchBuf::new();
+        cm_open.push_context_menu(
+            SurfaceId::ROOT,
+            h.find("open-cm-trigger"),
+            TimestampUs(h.next_ts()),
+            40.0,
+            40.0,
+        );
+        h.dispatch(&cm_open);
+        let cm_item = h.find("open-cm-item-inspect");
+        assert!(
+            h.surface.store().has::<PressableTable>(cm_item),
+            "mounted ContextMenu item must emit nv.pressable"
+        );
+        assert_eq!(
+            h.surface
+                .store()
+                .try_row::<Accessibility>(cm_item)
+                .and_then(|a| a.role()),
+            Some(AriaRole::MenuItem)
+        );
+        h.keydown("open-cm-item-inspect", "Enter", false);
+        assert_eq!(cm_sel_count.get(), 1, "ContextMenu item Enter selects once");
+    }
+}

@@ -286,12 +286,18 @@ final class NvPressableOverlaySnapshot extends NvOverlayNodeSnapshot {
     super.transform,
     required this.role,
     required this.loading,
+    required this.pointerEventsNone,
+    required this.listensPress,
+    required this.a11yRole,
     required this.a11yLabel,
     required this.a11yHint,
   });
 
   final int role;
   final bool loading;
+  final bool pointerEventsNone;
+  final bool listensPress;
+  final int? a11yRole;
   final String a11yLabel;
   final String a11yHint;
 
@@ -308,6 +314,9 @@ final class NvPressableOverlaySnapshot extends NvOverlayNodeSnapshot {
       other.transform == transform &&
       other.role == role &&
       other.loading == loading &&
+      other.pointerEventsNone == pointerEventsNone &&
+      other.listensPress == listensPress &&
+      other.a11yRole == a11yRole &&
       other.a11yLabel == a11yLabel &&
       other.a11yHint == a11yHint;
 
@@ -323,6 +332,9 @@ final class NvPressableOverlaySnapshot extends NvOverlayNodeSnapshot {
         transform,
         role,
         loading,
+        pointerEventsNone,
+        listensPress,
+        a11yRole,
         a11yLabel,
         a11yHint,
       );
@@ -330,7 +342,9 @@ final class NvPressableOverlaySnapshot extends NvOverlayNodeSnapshot {
 
 /// Interactive Flutter overlay for `nv.pressable` (`PressableTable`): preserves arbitrary
 /// canvas-painted children while enforcing `Pressable.disabled || loading || Interaction.disabled`,
-/// exposing button/loading semantics, absorbing blocked taps, and dispatching [RuntimeEvent.press].
+/// `Interaction.pointerEvents == None` pass-through, active `Press` listener gating, and
+/// deferring non-button ARIA roles (`checkbox`, `switch`, `radio`, `tab`, `menuitem`) to
+/// [NvCanvasSemanticsAssembler] so `checked`/`toggled`/`selected` semantics are never shadowed.
 final class NvPressableFlutterOverlay extends NvTableOverlay<NvPressableOverlaySnapshot> {
   const NvPressableFlutterOverlay();
 
@@ -359,6 +373,12 @@ final class NvPressableFlutterOverlay extends NvTableOverlay<NvPressableOverlayS
     NvSceneResources? resources,
   }) {
     final decoded = decodePressableNode(tree, table, row, index, coreDisabledOverride: disabled);
+    // Let `NvCanvasSemanticsAssembler` and `RenderNvCanvas` remain the single source of semantics
+    // and hit-testing for non-button ARIA triggers (`checkbox`, `switch`, `radio`, `tab`,
+    // `menuitem`) unless `loading` needs a dedicated overlay state description.
+    if (decoded.a11yRole != null && decoded.a11yRole != NvAriaRole.button && !decoded.loading) {
+      return null;
+    }
     return NvPressableOverlaySnapshot(
       nodeId: tree.s.nodeId(index),
       rect: visualRect,
@@ -370,6 +390,9 @@ final class NvPressableFlutterOverlay extends NvTableOverlay<NvPressableOverlayS
       transform: transform,
       role: decoded.role,
       loading: decoded.loading,
+      pointerEventsNone: decoded.pointerEventsNone,
+      listensPress: decoded.listensPress,
+      a11yRole: decoded.a11yRole,
       a11yLabel: decoded.a11yLabel,
       a11yHint: decoded.a11yHint,
     );
@@ -382,6 +405,7 @@ final class NvPressableFlutterOverlay extends NvTableOverlay<NvPressableOverlayS
     NvPressableOverlaySnapshot snapshot,
   ) {
     final enabled = snapshot.visible && !snapshot.disabled;
+    final interactive = enabled && !snapshot.pointerEventsNone && snapshot.listensPress;
     void dispatchPress() {
       final center = snapshot.rect.center;
       controller.dispatch(<RuntimeEvent>[
@@ -394,22 +418,26 @@ final class NvPressableFlutterOverlay extends NvTableOverlay<NvPressableOverlayS
       ]);
     }
 
-    return Semantics(
+    Widget wrapped = Semantics(
       container: true,
-      button: true,
+      button: snapshot.a11yRole == null || snapshot.a11yRole == NvAriaRole.button,
       enabled: enabled,
       label: snapshot.a11yLabel.isNotEmpty ? snapshot.a11yLabel : null,
       hint: snapshot.a11yHint.isNotEmpty ? snapshot.a11yHint : null,
       value: snapshot.loading ? 'Loading' : null,
-      onTap: enabled ? dispatchPress : null,
+      onTap: interactive ? dispatchPress : null,
       child: AbsorbPointer(
-        absorbing: !enabled,
+        absorbing: !enabled && !snapshot.pointerEventsNone,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: enabled ? dispatchPress : null,
+          onTap: interactive ? dispatchPress : null,
           child: const SizedBox.expand(),
         ),
       ),
     );
+    if (snapshot.pointerEventsNone) {
+      wrapped = IgnorePointer(ignoring: true, child: wrapped);
+    }
+    return wrapped;
   }
 }

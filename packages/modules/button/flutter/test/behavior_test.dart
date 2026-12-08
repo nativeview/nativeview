@@ -240,6 +240,7 @@ void main() {
     b
       ..pinSlot(_pressableShape, 21)
       ..bits(_pressableShape, enabledPress, PressableTable.role, NvButtonRole.button)
+      ..events(interactionShape, enabledPress, InteractionTable.eventsWord, NvInteractionEventSet.press)
       ..str(a11yShape, enabledPress, AccessibilityTable.label, 'Card Action')
       ..primarySlot(enabledPress, 21)
       ..bits(_pressableShape, loadingPress, PressableTable.loading, 1)
@@ -273,6 +274,85 @@ void main() {
     expect(presses.length, 1);
     expect(presses[0].nodeId, enabledPress);
     expect(controller.rawPointerEvents, isEmpty);
+  });
+
+  testWidgets(
+      'NvPressableFlutterOverlay honors pointerEventsNone, read-only onTap == null, and skips non-button ARIA roles',
+      (tester) async {
+    final b = SceneBuilder();
+    final root = b.node(const Rect.fromLTWH(0, 0, 220, 180));
+    final readOnlyBtn = b.node(const Rect.fromLTWH(10, 10, 160, 40), parent: root);
+    final pointerNoneBtn = b.node(const Rect.fromLTWH(10, 60, 160, 40), parent: root);
+    final checkboxTrigger = b.node(const Rect.fromLTWH(10, 110, 160, 40), parent: root);
+
+    b
+      ..pinSlot(_pressableShape, 21)
+      // Read-only Pressable: no InteractionEvent.Press listener bit -> GestureDetector.onTap == null.
+      ..bits(_pressableShape, readOnlyBtn, PressableTable.role, NvButtonRole.button)
+      ..str(a11yShape, readOnlyBtn, AccessibilityTable.label, 'Read Only Action')
+      ..primarySlot(readOnlyBtn, 21)
+      // Disabled tooltip child with pointerEvents = None: must wrap in IgnorePointer so canvas receives hover/tap.
+      ..bits(_pressableShape, pointerNoneBtn, PressableTable.disabled, 1)
+      ..optBits(interactionShape, pointerNoneBtn, InteractionTable.pointerEvents, NvPointerEvents.none)
+      ..str(a11yShape, pointerNoneBtn, AccessibilityTable.label, 'Tooltip Disabled Action')
+      ..primarySlot(pointerNoneBtn, 21)
+      // Non-button ARIA role (Checkbox): overlay must return null so NvCanvasSemanticsAssembler owns checked semantics.
+      ..bits(_pressableShape, checkboxTrigger, PressableTable.role, NvButtonRole.button)
+      ..optBits(a11yShape, checkboxTrigger, AccessibilityTable.role, NvAriaRole.checkbox)
+      ..optBits(a11yShape, checkboxTrigger, AccessibilityTable.checked, NvAriaTriState.trueValue)
+      ..str(a11yShape, checkboxTrigger, AccessibilityTable.label, 'Accept Terms')
+      ..events(interactionShape, checkboxTrigger, InteractionTable.eventsWord, NvInteractionEventSet.press)
+      ..primarySlot(checkboxTrigger, 21);
+
+    final controller = _FakeCanvasController(b.build());
+    addTearDown(controller.dispose);
+
+    final semHandle = tester.ensureSemantics();
+    try {
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: SizedBox(
+            width: 220,
+            height: 180,
+            child: NvCanvasView(
+              controller: controller,
+              overlays: const <NvTableOverlay<NvOverlayNodeSnapshot>>[NvPressableFlutterOverlay()],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      // Only the 2 button-role pressables mount GestureDetector overlays; the Checkbox defers to canvas semantics.
+      final detectors = tester.widgetList<GestureDetector>(find.byType(GestureDetector)).toList();
+      expect(detectors.length, 2);
+      expect(detectors.every((d) => d.onTap == null), isTrue);
+
+      // pointerEventsNone wraps in IgnorePointer(ignoring: true) and lets pointer events pass through to RenderNvCanvas.
+      expect(
+        find.byWidgetPredicate((w) => w is IgnorePointer && w.ignoring),
+        findsAtLeastNWidgets(1),
+      );
+
+      // Checkbox semantics come from NvCanvasSemanticsAssembler (checked == true, NOT shadowed by plain button: true).
+      final cbSem = find.semantics.byLabel('Accept Terms').evaluate().single;
+      expect(cbSem.getSemanticsData().flagsCollection.isChecked, ui.CheckedState.isTrue);
+      expect(cbSem.getSemanticsData().flagsCollection.isButton, isFalse);
+
+      await tester.tapAt(const Offset(90, 30)); // read-only button -> no Press dispatched
+      await tester.tapAt(const Offset(90, 80)); // pointerEventsNone -> passes through to RenderNvCanvas
+      await tester.pump();
+    } finally {
+      semHandle.dispose();
+    }
+
+    expect(controller.dispatched, isEmpty);
+    expect(
+      controller.rawPointerEvents,
+      isNotEmpty,
+      reason: 'pointerEventsNone overlay must let pointer events pass through to RenderNvCanvas',
+    );
   });
 
   testWidgets('NvButtonFlutterOverlay defers when visual children exist', (tester) async {

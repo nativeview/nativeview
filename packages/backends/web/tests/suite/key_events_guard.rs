@@ -4,8 +4,8 @@ use nativeview_backend_web::events::{
     should_intercept_anchor_click, AnchorClickDisposition,
 };
 use nativeview_backend_web::key_events::{
-    should_prevent_default_close_key, should_prevent_default_widget_key, ArrowAxes, ArrowOwner,
-    ArrowOwnerFacts, ArrowOwnership,
+    should_prevent_default_close_key, should_prevent_default_consumed_button_key,
+    should_prevent_default_widget_key, ArrowAxes, ArrowOwner, ArrowOwnerFacts, ArrowOwnership,
 };
 
 #[test]
@@ -289,7 +289,19 @@ fn widget_prevent_default_guards_scroll_and_never_breaks_native_button_or_browse
     // the same rule, so a consumed one never also navigates browser history.
     assert!(should_prevent_default_close_key("XF86Back", true, none, consumed));
     assert!(!should_prevent_default_close_key("XF86Back", true, none, unconsumed));
-    assert!(!should_prevent_default_close_key("Unidentified", true, cmd, consumed));
+    // 7b. App-consumed Enter / unmodified Space on a native <button> suppresses browser click
+    // synthesis (`DropdownMenu` trigger, `Pressable(SpaceOnly)`), while unconsumed keys, Shift+Space,
+    // and non-button elements keep their native behavior.
+    assert!(should_prevent_default_consumed_button_key("Enter", none, true, consumed));
+    assert!(should_prevent_default_consumed_button_key(" ", none, true, consumed));
+    assert!(!should_prevent_default_consumed_button_key("Enter", none, true, unconsumed));
+    assert!(!should_prevent_default_consumed_button_key(" ", none, true, unconsumed));
+    assert!(!should_prevent_default_consumed_button_key("Enter", none, true, undispatched));
+    assert!(!should_prevent_default_consumed_button_key(" ", EventFlags::MOD_SHIFT, true, consumed));
+    assert!(!should_prevent_default_consumed_button_key("Enter", cmd, true, consumed));
+    assert!(!should_prevent_default_consumed_button_key("Enter", EventFlags::COMPOSING, true, consumed));
+    assert!(!should_prevent_default_consumed_button_key("Enter", none, false, consumed));
+    assert!(!should_prevent_default_consumed_button_key("a", none, true, consumed));
 }
 
 #[test]

@@ -98,10 +98,26 @@ pub fn should_prevent_default_close_key(
         && app_key_unconsumed == Some(false)
 }
 
+/// Returns `true` when an app-consumed `KeyDown` on `<button>` must prevent browser `click` synthesis.
+#[inline]
+pub fn should_prevent_default_consumed_button_key(
+    key: &str,
+    modifiers: EventFlags,
+    is_native_button: bool,
+    app_key_unconsumed: Option<bool>,
+) -> bool {
+    is_native_button
+        && app_key_unconsumed == Some(false)
+        && !(modifiers.meta() || modifiers.ctrl() || modifiers.alt() || modifiers.is_composing())
+        && (key == "Enter" || (key == " " && !modifiers.shift()))
+}
+
 /// Host facts about one surface-scoped DOM `keydown` that its `ValidatedEvent` (key, code,
 /// modifiers, repeat, composing, `in_text_input`, target node, timestamp) does not carry.
 #[derive(Debug, Clone, Default)]
 pub struct WebKeyContext {
+    /// Target is a native HTML `<button>` element.
+    pub is_native_button: bool,
     /// Target is a multi-line text control (`<textarea>`, contenteditable).
     pub is_multiline_input: bool,
     /// Arrow axes TV spatial navigation must leave alone (`ArrowOwnership::tv`: custom ARIA
@@ -261,6 +277,7 @@ impl WebKeyHooks {
             Disposition::PassThrough
         } else if cx.prevent_default
             || should_prevent_default_close_key(key.key, cx.close_request, key.flags(), unconsumed)
+            || should_prevent_default_consumed_button_key(key.key, key.flags(), cx.is_native_button, unconsumed)
         {
             Disposition::ConsumedPreventDefault
         } else {
@@ -461,6 +478,7 @@ mod wasm {
             target_node: chain.first().map(|&(id, _)| id),
             timestamp_us: now_us().0,
             cx: WebKeyContext {
+                is_native_button: el.as_ref().is_some_and(|e| e.tag_name().eq_ignore_ascii_case("BUTTON")),
                 is_multiline_input,
                 owned_arrows: ownership.tv,
                 widget_arrows: ownership.widget,

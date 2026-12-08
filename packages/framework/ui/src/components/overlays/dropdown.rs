@@ -15,7 +15,7 @@ use nativeview_tables::tables::{
 };
 use nativeview_view::{
     component, AriaProps, EventCx, For, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
-    TextProp, TypedEventModifier, View,
+    TextProp, TypedEventModifier, View, WhenModifier,
 };
 
 use crate::components::actions::{PressActivationKeys, Pressable};
@@ -80,7 +80,9 @@ fn dispatch_menu_key(
         return;
     }
     match ev.key() {
-        "Enter" | " " | "Space" if !ev.repeat() && latch.is_open() => {
+        k @ ("Enter" | " " | "Space")
+            if !ev.repeat() && latch.is_open() && (k == "Enter" || !ev.shift()) =>
+        {
             cx.stop_propagation();
             let selected = roving.with_untracked(|r| r.active_id().map(str::to_owned));
             if let Some(id) = selected {
@@ -226,12 +228,15 @@ pub(crate) fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
                     };
 
                     let mut key_mods = ModifierList::new();
-                    key_mods.push(TypedEventModifier::<Interaction> {
-                        event: InteractionEvent::KeyDown,
-                        listener: Rc::new(move |cx| {
-                            dispatch_menu_key(cx, roving, latch, on_select, on_open_change);
-                        }),
-                    });
+                    key_mods.push(WhenModifier::new(
+                        move || !is_disabled(),
+                        move || TypedEventModifier::<Interaction> {
+                            event: InteractionEvent::KeyDown,
+                            listener: Rc::new(move |cx| {
+                                dispatch_menu_key(cx, roving, latch, on_select, on_open_change);
+                            }),
+                        },
+                    ));
 
                     let label_text =
                         Text(move || row.with(|(_, it)| it.label.clone())).style(move || {
@@ -449,11 +454,13 @@ pub fn DropdownMenu(
                 return;
             }
             if !latch.is_open() {
-                if !ev.repeat() && matches!(ev.key(), "ArrowDown" | "Enter" | " " | "Space") {
+                if !ev.repeat()
+                    && (matches!(ev.key(), "ArrowDown" | "Enter")
+                        || (!ev.shift() && matches!(ev.key(), " " | "Space")))
+                    && let Some(handler) = on_open_change
+                {
                     cx.stop_propagation();
-                    if let Some(handler) = on_open_change {
-                        let _ = handler.try_call(true);
-                    }
+                    let _ = handler.try_call(true);
                 }
             } else {
                 dispatch_menu_key(cx, roving, latch, on_select, on_open_change);

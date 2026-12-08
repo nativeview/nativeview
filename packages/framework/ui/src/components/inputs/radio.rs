@@ -15,7 +15,7 @@ use nativeview_tables::tables::{
 use nativeview_tables::LayoutDirection;
 use nativeview_view::{
     component, AriaProps, For, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
-    TextProp, TypedEventModifier, View,
+    TextProp, TypedEventModifier, View, WhenModifier,
 };
 
 use crate::components::actions::{PressActivationKeys, Pressable};
@@ -406,38 +406,44 @@ fn RadioOption(
     };
 
     let mut key_mods = ModifierList::new();
-    key_mods.push(TypedEventModifier::<Interaction> {
-        event: InteractionEvent::KeyDown,
-        listener: Rc::new(move |cx| {
-            let ev = cx.event();
-            if untrack(|| disabled.get())
-                || ev.is_composing()
-                || ev.meta()
-                || ev.ctrl()
-                || ev.alt()
-            {
-                return;
-            }
-            let nav_key = match ev.key() {
-                " " | "Space" => {
-                    if !ev.repeat() && !ev.shift() {
-                        cx.stop_propagation();
-                        let _ = on_select.try_call(key_val.clone());
+    key_mods.push(WhenModifier::new(
+        move || !disabled.get(),
+        move || {
+            let key_val = key_val.clone();
+            TypedEventModifier::<Interaction> {
+                event: InteractionEvent::KeyDown,
+                listener: Rc::new(move |cx| {
+                    let ev = cx.event();
+                    if untrack(|| disabled.get())
+                        || ev.is_composing()
+                        || ev.meta()
+                        || ev.ctrl()
+                        || ev.alt()
+                    {
+                        return;
                     }
-                    return;
-                }
-                "ArrowUp" => "ArrowUp",
-                "ArrowDown" => "ArrowDown",
-                "ArrowLeft" => "ArrowLeft",
-                "ArrowRight" => "ArrowRight",
-                "Home" => "Home",
-                "End" => "End",
-                _ => return,
-            };
-            cx.stop_propagation();
-            let _ = on_nav.try_call((untrack(|| index.get()), nav_key));
-        }),
-    });
+                    let nav_key = match ev.key() {
+                        " " | "Space" => {
+                            if !ev.repeat() && !ev.shift() {
+                                cx.stop_propagation();
+                                let _ = on_select.try_call(key_val.clone());
+                            }
+                            return;
+                        }
+                        "ArrowUp" => "ArrowUp",
+                        "ArrowDown" => "ArrowDown",
+                        "ArrowLeft" => "ArrowLeft",
+                        "ArrowRight" => "ArrowRight",
+                        "Home" => "Home",
+                        "End" => "End",
+                        _ => return,
+                    };
+                    cx.stop_propagation();
+                    let _ = on_nav.try_call((untrack(|| index.get()), nav_key));
+                }),
+            }
+        },
+    ));
 
     let label_text = Text(move || label.get()).style(move || {
         let theme = use_theme();

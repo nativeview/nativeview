@@ -41,15 +41,53 @@ bool isSubtreeInteractionDisabled(NvSceneTree tree, int index) {
   return false;
 }
 
-/// Reads optional `Accessibility.label` and `Accessibility.hint` for node [index].
-({String label, String hint}) readButtonAccessibility(NvSceneTree tree, int index) {
+/// Resolves ancestor-inherited `Interaction.disabled` and nearest explicit
+/// `Interaction.pointerEvents == None` in a single bounded ancestor walk.
+({bool disabled, bool pointerEventsNone}) resolvePressableInteraction(
+  NvSceneTree tree,
+  int index, {
+  bool? coreDisabledOverride,
+}) {
+  final inter = tree.interaction;
+  if (inter == null || index <= 0) {
+    return (disabled: coreDisabledOverride ?? false, pointerEventsNone: false);
+  }
+  final s = tree.s;
+  final cap = s.nodeCapacity;
+  var disabled = coreDisabledOverride ?? false;
+  var checkDisabled = coreDisabledOverride == null;
+  bool? pointerEventsNone;
+  for (var cur = index, steps = 0; cur > 0 && steps < cap; steps++) {
+    final ir = s.rowOf(inter, cur);
+    if (ir >= 0) {
+      if (checkDisabled && inter.boolean(ir, InteractionTable.disabled)) {
+        disabled = true;
+        checkDisabled = false;
+      }
+      if (pointerEventsNone == null) {
+        final pe = inter.optEnumValue(ir, InteractionTable.pointerEvents);
+        if (pe != null) {
+          pointerEventsNone = pe == NvPointerEvents.none;
+        }
+      }
+      if (!checkDisabled && pointerEventsNone != null) break;
+    }
+    final parentId = s.parentId(cur);
+    cur = parentId == 0 ? 0 : s.indexOf(parentId);
+  }
+  return (disabled: disabled, pointerEventsNone: pointerEventsNone ?? false);
+}
+
+/// Reads optional `Accessibility.label`, `Accessibility.hint`, and `Accessibility.role` for [index].
+({String label, String hint, int? role}) readButtonAccessibility(NvSceneTree tree, int index) {
   final s = tree.s;
   final a11y = s.findTable(AccessibilityTable.key);
   final ar = s.rowOf(a11y, index);
-  if (ar < 0) return (label: '', hint: '');
+  if (ar < 0) return (label: '', hint: '', role: null);
   return (
     label: s.str(a11y!, ar, AccessibilityTable.label),
     hint: s.str(a11y, ar, AccessibilityTable.hint),
+    role: a11y.optEnumValue(ar, AccessibilityTable.role),
   );
 }
 
@@ -172,13 +210,17 @@ NvButtonDecodedNode decodeButtonNode(
   );
 }
 
-/// Decoded `nv.pressable` row with inherited disabled state and accessibility metadata.
+/// Decoded `nv.pressable` row with inherited disabled/pointerEvents state, press listener bit,
+/// and accessibility metadata.
 final class NvPressableDecodedNode {
   const NvPressableDecodedNode({
     required this.role,
     required this.disabled,
     required this.loading,
     required this.effectiveDisabled,
+    required this.pointerEventsNone,
+    required this.listensPress,
+    required this.a11yRole,
     required this.a11yLabel,
     required this.a11yHint,
   });
@@ -187,11 +229,15 @@ final class NvPressableDecodedNode {
   final bool disabled;
   final bool loading;
   final bool effectiveDisabled;
+  final bool pointerEventsNone;
+  final bool listensPress;
+  final int? a11yRole;
   final String a11yLabel;
   final String a11yHint;
 }
 
-/// Reads `nv.pressable` together with ancestor-inherited `nv.interaction.disabled` and a11y.
+/// Reads `nv.pressable` together with ancestor-inherited `nv.interaction.{disabled,pointerEvents}`,
+/// `InteractionEvent.Press` listener mask, and `nv.accessibility`.
 NvPressableDecodedNode decodePressableNode(
   NvSceneTree tree,
   TableReader table,
@@ -202,7 +248,7 @@ NvPressableDecodedNode decodePressableNode(
   final role = table.enumValue(row, PressableTable.role);
   final disabled = table.boolean(row, PressableTable.disabled);
   final loading = table.boolean(row, PressableTable.loading);
-  final coreDisabled = coreDisabledOverride ?? isSubtreeInteractionDisabled(tree, index);
+  final inter = resolvePressableInteraction(tree, index, coreDisabledOverride: coreDisabledOverride);
   final a11y = readButtonAccessibility(tree, index);
   return NvPressableDecodedNode(
     role: role,
@@ -211,8 +257,11 @@ NvPressableDecodedNode decodePressableNode(
     effectiveDisabled: isButtonEffectivelyDisabled(
       disabled: disabled,
       loading: loading,
-      coreDisabled: coreDisabled,
+      coreDisabled: inter.disabled,
     ),
+    pointerEventsNone: inter.pointerEventsNone,
+    listensPress: (tree.eventMask(index) & NvInteractionEventSet.press) != 0,
+    a11yRole: a11y.role,
     a11yLabel: a11y.label,
     a11yHint: a11y.hint,
   );

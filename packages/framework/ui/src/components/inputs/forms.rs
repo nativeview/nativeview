@@ -216,6 +216,7 @@ pub fn Switch(
     #[prop(optional, strip_option, into)] name: Option<String>,
     #[prop(optional, strip_option, into)] on_change: Option<Callback<bool>>,
     #[prop(optional, strip_option)] action: Option<ToggleAction>,
+    #[prop(default)] haptic: OptProp<PressHaptic>,
     #[prop(default)] tint: OptProp<ColorRgba>,
     #[prop(default)] id: OptTextProp,
     #[prop(default)] aria_describedby: OptTextProp,
@@ -227,6 +228,7 @@ pub fn Switch(
     let checked = checked.into_copy();
     let disabled = disabled.into_copy();
     let label_copy = label.into_copy();
+    let haptic_copy = haptic.into_copy();
     let tint = tint.into_copy();
     let a11y_copy = accessibility_label.into_copy();
     let nv_style = nv_style.into_copy();
@@ -393,14 +395,16 @@ pub fn Switch(
         .children((track_view, label_view, hidden_field));
 
     if has_toggle_handler {
-        // C1 declarative toggle haptics (`ToggleOn` / `ToggleOff` by next state); caller `with`
-        // modifiers run after built-in haptics inside `Pressable` so callers can override.
+        // C1 declarative toggle haptics (`ToggleOn` / `ToggleOff` by next state) unless the caller
+        // passes an explicit `haptic` prop (which stays sticky across toggles).
         pressable = pressable
             .haptic(OptProp::Derived(Box::new(move || {
-                Some(if checked.get() {
-                    PressHaptic::ToggleOff
-                } else {
-                    PressHaptic::ToggleOn
+                haptic_copy.get().or_else(|| {
+                    Some(if checked.get() {
+                        PressHaptic::ToggleOff
+                    } else {
+                        PressHaptic::ToggleOn
+                    })
                 })
             })))
             .on_press(move |()| {
@@ -415,6 +419,8 @@ pub fn Switch(
                     let _ = act.try_call(next);
                 }
             });
+    } else if haptic_copy.is_reactive() || haptic_copy.get().is_some() {
+        pressable = pressable.haptic(OptProp::Derived(Box::new(move || haptic_copy.get())));
     }
 
     pressable.build()

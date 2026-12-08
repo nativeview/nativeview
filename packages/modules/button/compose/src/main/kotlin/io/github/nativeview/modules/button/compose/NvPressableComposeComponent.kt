@@ -1,6 +1,5 @@
 package io.github.nativeview.modules.button.compose
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -31,15 +30,17 @@ data class NvPressableSnapshot(
 ) : NvComponentSnapshot
 
 /**
- * Pluggable Jetpack Compose [NvComposeNativeViewComponent] for `nv.pressable`: renders an unstyled
- * Taffy-exact [Box] honoring `node.box`, `Pressable.disabled || loading || Interaction.disabled`,
- * button + loading semantics, and single-fire [NvSurfaceController.clickFromNative] press dispatch.
+ * Pluggable Jetpack Compose [NvComposeNativeViewComponent] for `nv.pressable`: delegates full
+ * `nvBox` chrome (`backgroundFill`, `clipPath`, `continuousCorners`, `clipsOverflow`), ARIA
+ * semantics, and `nvClickable` (`visible && !pointerEventsNone && pressable`) to `NvSurface`
+ * (`ownsBoxAndClick = false`), layering default `Role.Button` only when `node.semantics.role` is
+ * unset plus `Pressable.disabled || loading` semantics.
  */
 @Stable
 class NvPressableComposeComponent : NvComposeNativeViewComponent {
     override val tableKey: Key64 = NvButtonTables.Pressable.KEY
 
-    override val ownsBoxAndClick: Boolean = true
+    override val ownsBoxAndClick: Boolean = false
 
     override fun capture(
         scene: SceneReader,
@@ -69,21 +70,16 @@ class NvPressableComposeComponent : NvComposeNativeViewComponent {
     ) {
         val snap = snapshot as? NvPressableSnapshot ?: return
         val blocked = snap.disabled || snap.loading || node.semantics.disabled
-        val enabled = visible && !blocked
-        val boxMod = modifier
-            .applyNvVisualBox(node.box)
-            .semantics {
-                role = Role.Button
+        val needsDefaultRole = node.semantics.role == null
+        val pressMod = if (needsDefaultRole || blocked || snap.loading) {
+            modifier.semantics {
+                if (needsDefaultRole) role = Role.Button
                 if (blocked) disabled()
                 if (snap.loading) stateDescription = "Loading"
             }
-            .then(
-                if (enabled) {
-                    Modifier.clickable { controller.clickFromNative(node.id, node.width * 0.5f, node.height * 0.5f) }
-                } else {
-                    Modifier
-                },
-            )
-        Box(boxMod) { children() }
+        } else {
+            modifier
+        }
+        Box(pressMod) { children() }
     }
 }

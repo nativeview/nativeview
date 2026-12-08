@@ -60,7 +60,7 @@ pub(crate) fn is_activation_key(ev: &ValidatedEvent<'_>) -> bool {
         && !ev.meta()
         && !ev.ctrl()
         && !ev.alt()
-        && matches!(ev.key(), "Enter" | " " | "Space")
+        && (ev.key() == "Enter" || (!ev.shift() && matches!(ev.key(), " " | "Space")))
 }
 
 #[inline]
@@ -338,13 +338,26 @@ pub fn Pressable(
                     list.push(TypedEventModifier::<Interaction> {
                         event: InteractionEvent::KeyDown,
                         listener: Rc::new(move |cx| {
+                            let role = untrack(|| aria_role.get());
                             let mode = untrack(|| activation_keys.get());
-                            if needs_wasm_key_handler(untrack(|| aria_role.get()), mode)
-                                && !untrack(|| blocked.get())
-                                && matches_activation_keys(cx.event(), mode)
-                            {
+                            if !needs_wasm_key_handler(role, mode) || untrack(|| blocked.get()) {
+                                return;
+                            }
+                            let ev = cx.event();
+                            if matches_activation_keys(ev, mode) {
                                 cx.stop_propagation();
                                 fire_press(on_press, action_invoke);
+                            } else if mode == PressActivationKeys::SpaceOnly
+                                && matches!(role, AriaRole::Button | AriaRole::Switch)
+                                && !ev.is_composing()
+                                && !ev.meta()
+                                && !ev.ctrl()
+                                && !ev.alt()
+                                && ev.key() == "Enter"
+                            {
+                                // Suppress browser `<button>` click synthesis on `Enter` without
+                                // firing `on_press` (`should_prevent_default_consumed_button_key`).
+                                cx.stop_propagation();
                             }
                         }),
                     });

@@ -134,3 +134,41 @@ fn enter_on_native_input_switch_prevents_default_implicit_form_submit() {
     ));
 }
 
+#[test]
+fn app_consumed_native_button_enter_and_space_prevent_default_without_breaking_unconsumed_buttons() {
+    use nativeview_abi::{EventFlags, SurfaceId};
+
+    let hooks = WebKeyHooks::default();
+    let button_cx = WebKeyContext { is_native_button: true, ..WebKeyContext::default() };
+
+    for key in ["Enter", " "] {
+        let down = WebKeyDown { cx: button_cx.clone(), ..WebKeyDown::new(key, "", 0) };
+        assert_eq!(
+            hooks.run(SurfaceId::ROOT, &down, || Some(false)),
+            Disposition::ConsumedPreventDefault,
+            "consumed {key:?} on <button> must preventDefault to stop duplicate click synthesis"
+        );
+        assert_eq!(
+            hooks.run(SurfaceId::ROOT, &down, || Some(true)),
+            Disposition::PassThrough,
+            "unconsumed {key:?} on <button> must stay PassThrough so native button click still fires"
+        );
+    }
+
+    // Shift+Space on <button> and Enter on non-button stay plain Consumed (never break scroll/non-buttons).
+    let shift_space = WebKeyDown {
+        modifiers: EventFlags::MOD_SHIFT,
+        cx: button_cx,
+        ..WebKeyDown::new(" ", "Space", 32)
+    };
+    assert_eq!(
+        hooks.run(SurfaceId::ROOT, &shift_space, || Some(false)),
+        Disposition::Consumed
+    );
+    let non_button = WebKeyDown::new("Enter", "Enter", 13);
+    assert_eq!(
+        hooks.run(SurfaceId::ROOT, &non_button, || Some(false)),
+        Disposition::Consumed
+    );
+}
+

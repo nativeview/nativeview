@@ -23,7 +23,7 @@ use nativeview_tables::tables::{
 use nativeview_view::{
     component, table_fn, use_controlled_signal, use_node_ref, AnyView, AriaProps, ChildrenFn,
     ControlledSignal, ModifierList, Node, NodeRef, OptProp, OptTextProp, Prop, Show,
-    TypedEventModifier, View,
+    TypedEventModifier, View, WhenModifier,
 };
 
 use crate::components::actions::{PressActivationKeys, Pressable};
@@ -337,29 +337,40 @@ pub fn TabTrigger(
     if let Some(reg) = register_mod {
         mods.push(reg);
     }
-    mods.push(TypedEventModifier::<Interaction> {
-        event: InteractionEvent::KeyDown,
-        listener: Rc::new(move |cx| {
-            let ev = cx.event();
-            if ev.is_composing() || ev.meta() || ev.ctrl() || ev.alt() {
-                return;
-            }
-            let key = ev.key().to_owned();
-            if let Some(ref c) = ctx_key {
-                match key.as_str() {
-                    "Enter" | " " | "Space" if !ev.repeat() && !untrack(|| disabled.get()) => {
-                        cx.stop_propagation();
-                        c.select(val_key.clone());
+    mods.push(WhenModifier::new(
+        move || !disabled.get(),
+        move || {
+            let ctx_key = ctx_key.clone();
+            let val_key = val_key.clone();
+            TypedEventModifier::<Interaction> {
+                event: InteractionEvent::KeyDown,
+                listener: Rc::new(move |cx| {
+                    let ev = cx.event();
+                    if ev.is_composing() || ev.meta() || ev.ctrl() || ev.alt() {
+                        return;
                     }
-                    _ => {
-                        if c.navigate_key(cx.store(), cx.current_target(), &key) {
-                            cx.stop_propagation();
+                    let key = ev.key().to_owned();
+                    if let Some(ref c) = ctx_key {
+                        match key.as_str() {
+                            k @ ("Enter" | " " | "Space")
+                                if !ev.repeat()
+                                    && (k == "Enter" || !ev.shift())
+                                    && !untrack(|| disabled.get()) =>
+                            {
+                                cx.stop_propagation();
+                                c.select(val_key.clone());
+                            }
+                            _ => {
+                                if c.navigate_key(cx.store(), cx.current_target(), &key) {
+                                    cx.stop_propagation();
+                                }
+                            }
                         }
                     }
-                }
+                }),
             }
-        }),
-    });
+        },
+    ));
     mods.extend_list(with);
 
     let tab_style = move || {

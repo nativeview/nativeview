@@ -2,8 +2,11 @@ package io.github.nativeview.modules.button.compose
 
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import org.junit.Assert.assertNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -264,6 +267,8 @@ class NvButtonComposeComponentTest {
         scene.table(NvButtonTables.Pressable.KEY, NvButtonTables.Pressable.WORDS)
             .set(4, NvButtonTables.Pressable.ROLE, ButtonRole.BUTTON)
             .set(6, NvButtonTables.Pressable.LOADING, true)
+        val inter = scene.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
+        scene.setEvents(inter, 4, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
         scene.table(NvTables.DebugId.KEY, NvTables.DebugId.WORDS)
             .set(2, NvTables.DebugId.TEST_ID, "btn-composite")
             .set(4, NvTables.DebugId.TEST_ID, "press-enabled")
@@ -294,5 +299,90 @@ class NvButtonComposeComponentTest {
         compose.waitForIdle()
 
         assertEquals(listOf(scene.id(2), scene.id(4)), host.presses.map { it.first })
+    }
+
+    @Test
+    fun pressablePreservesNonButtonRolesHonorsPointerEventsNoneAndGuardsReadOnlyPress() {
+        val scene = TestScene(capacity = 16, frameId = 1L)
+            .node(2, 1, 0f, 0f, 160f, 36f) // checkbox (interactive)
+            .node(3, 1, 0f, 40f, 160f, 36f) // radio (interactive)
+            .node(4, 1, 0f, 80f, 160f, 36f) // tab (interactive)
+            .node(5, 1, 0f, 120f, 160f, 36f) // read-only checkbox (no Press listener)
+            .node(6, 1, 0f, 160f, 160f, 36f) // pointerEvents = None (even with Press listener)
+            .node(7, 1, 0f, 200f, 160f, 36f) // default pressable (no explicit ARIA role)
+
+        val press = scene.table(NvButtonTables.Pressable.KEY, NvButtonTables.Pressable.WORDS)
+        for (idx in 2..7) {
+            press.set(idx, NvButtonTables.Pressable.ROLE, ButtonRole.BUTTON)
+        }
+        val a11y = scene.table(NvTables.Accessibility.KEY, NvTables.Accessibility.WORDS)
+            .set(2, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.CHECKBOX)
+            .set(3, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.RADIO)
+            .set(4, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.TAB)
+            .set(5, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.CHECKBOX)
+            .set(6, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.CHECKBOX)
+
+        val inter = scene.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
+            .set(6, NvTables.Interaction.POINTER_EVENTS, NvTables.Values.PointerEvents.NONE)
+        val pressBit = NvTables.Values.InteractionEventSet.PRESS
+        scene.setEvents(inter, 2, NvTables.Interaction.EVENTS_WORD, pressBit)
+            .setEvents(inter, 3, NvTables.Interaction.EVENTS_WORD, pressBit)
+            .setEvents(inter, 4, NvTables.Interaction.EVENTS_WORD, pressBit)
+            .setEvents(inter, 6, NvTables.Interaction.EVENTS_WORD, pressBit)
+            .setEvents(inter, 7, NvTables.Interaction.EVENTS_WORD, pressBit)
+
+        scene.table(NvTables.DebugId.KEY, NvTables.DebugId.WORDS)
+            .set(2, NvTables.DebugId.TEST_ID, "p-checkbox")
+            .set(3, NvTables.DebugId.TEST_ID, "p-radio")
+            .set(4, NvTables.DebugId.TEST_ID, "p-tab")
+            .set(5, NvTables.DebugId.TEST_ID, "p-readonly")
+            .set(6, NvTables.DebugId.TEST_ID, "p-pe-none")
+            .set(7, NvTables.DebugId.TEST_ID, "p-default")
+
+        val host = FakeRuntimeHost(scene)
+        val controller = NvSurfaceController(host, registry())
+        controller.start(NvSource.App("/libnv_app.so"))
+
+        compose.setContent {
+            NvSurface(controller, Modifier.size(220.dp, 260.dp))
+        }
+        compose.waitForIdle()
+
+        // Non-button ARIA roles must be preserved (never overwritten with Role.Button).
+        assertEquals(
+            Role.Checkbox,
+            compose.onNodeWithTag("p-checkbox").fetchSemanticsNode().config.getOrNull(SemanticsProperties.Role),
+        )
+        assertEquals(
+            Role.RadioButton,
+            compose.onNodeWithTag("p-radio").fetchSemanticsNode().config.getOrNull(SemanticsProperties.Role),
+        )
+        assertEquals(
+            Role.Tab,
+            compose.onNodeWithTag("p-tab").fetchSemanticsNode().config.getOrNull(SemanticsProperties.Role),
+        )
+        assertEquals(
+            Role.Button,
+            compose.onNodeWithTag("p-default").fetchSemanticsNode().config.getOrNull(SemanticsProperties.Role),
+        )
+
+        // Read-only (pressable == false) and pointerEvents == None must NOT attach OnClick.
+        assertNull(
+            compose.onNodeWithTag("p-readonly").fetchSemanticsNode().config.getOrNull(SemanticsActions.OnClick),
+        )
+        assertNull(
+            compose.onNodeWithTag("p-pe-none").fetchSemanticsNode().config.getOrNull(SemanticsActions.OnClick),
+        )
+
+        compose.onNodeWithTag("p-checkbox").performClick()
+        compose.onNodeWithTag("p-radio").performClick()
+        compose.onNodeWithTag("p-tab").performClick()
+        compose.onNodeWithTag("p-default").performClick()
+        compose.waitForIdle()
+
+        assertEquals(
+            listOf(scene.id(2), scene.id(3), scene.id(4), scene.id(7)),
+            host.presses.map { it.first },
+        )
     }
 }
