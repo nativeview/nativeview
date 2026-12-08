@@ -69,7 +69,22 @@ GdkTexture* decode_url(std::string_view uri) {
   return tex;
 }
 
+#if GTK_CHECK_VERSION(4, 8, 0)
+GtkContentFit content_fit(uint8_t fit) noexcept {
+  switch (fit) {
+    case NV_IMAGE_FIT_CONTAIN: return GTK_CONTENT_FIT_CONTAIN;
+    case NV_IMAGE_FIT_FILL: return GTK_CONTENT_FIT_FILL;
+    case NV_IMAGE_FIT_NONE:
+    case NV_IMAGE_FIT_SCALE_DOWN: return GTK_CONTENT_FIT_SCALE_DOWN;
+    default: return GTK_CONTENT_FIT_COVER;
+  }
+}
+#endif
+
+}  // namespace
+
 GdkTexture* tint_texture(GdkTexture* src, uint32_t rgba) {
+  if (src == nullptr) return nullptr;
   const int w = gdk_texture_get_width(src);
   const int h = gdk_texture_get_height(src);
   if (w <= 0 || h <= 0) return nullptr;
@@ -97,20 +112,6 @@ GdkTexture* tint_texture(GdkTexture* src, uint32_t rgba) {
   g_bytes_unref(bytes);
   return out;
 }
-
-#if GTK_CHECK_VERSION(4, 8, 0)
-GtkContentFit content_fit(uint8_t fit) noexcept {
-  switch (fit) {
-    case NV_IMAGE_FIT_CONTAIN: return GTK_CONTENT_FIT_CONTAIN;
-    case NV_IMAGE_FIT_FILL: return GTK_CONTENT_FIT_FILL;
-    case NV_IMAGE_FIT_NONE:
-    case NV_IMAGE_FIT_SCALE_DOWN: return GTK_CONTENT_FIT_SCALE_DOWN;
-    default: return GTK_CONTENT_FIT_COVER;
-  }
-}
-#endif
-
-}  // namespace
 
 // -----------------------------------------------------------------------------
 // GtkTextureLruCache (backed by `nv_image_cache_*` C ABI)

@@ -66,9 +66,13 @@ QImage decode_image(const nv::image::ImageSource& src) {
 bool image_fit_rects(uint8_t fit, const QRectF& box, const QSizeF& image, QRectF& out_dst,
                      QRectF& out_src) noexcept {
   constexpr double kMaxDim = static_cast<double>(std::numeric_limits<uint32_t>::max());
+  constexpr double kMaxFloat = static_cast<double>(std::numeric_limits<float>::max());
   if (!std::isfinite(box.x()) || !std::isfinite(box.y()) || !std::isfinite(box.width()) ||
       !std::isfinite(box.height()) || !std::isfinite(image.width()) ||
-      !std::isfinite(image.height()) || image.width() <= 0.0 || image.height() <= 0.0 ||
+      !std::isfinite(image.height()) || box.width() <= 0.0 || box.height() <= 0.0 ||
+      std::abs(box.x()) > kMaxFloat || std::abs(box.y()) > kMaxFloat ||
+      box.width() > kMaxFloat || box.height() > kMaxFloat ||
+      image.width() <= 0.0 || image.height() <= 0.0 ||
       image.width() > kMaxDim || image.height() > kMaxDim) {
     return false;
   }
@@ -83,8 +87,10 @@ bool image_fit_rects(uint8_t fit, const QRectF& box, const QSizeF& image, QRectF
 }
 
 QImage tinted_image(const QImage& image, const QColor& tint) {
+  if (image.isNull() || image.width() <= 0 || image.height() <= 0) return {};
   QImage out = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
   QPainter p(&out);
+  if (!p.isActive()) return {};
   p.setCompositionMode(QPainter::CompositionMode_SourceIn);
   p.fillRect(out.rect(), tint);
   return out;
@@ -92,26 +98,45 @@ QImage tinted_image(const QImage& image, const QColor& tint) {
 
 bool paint_image(QPainter& p, const QRectF& box, const QImage& image, uint8_t fit,
                  uint8_t sampling) {
-  if (image.isNull() || image.width() <= 0 || image.height() <= 0) return false;
+  if (!p.isActive() || image.isNull() || image.width() <= 0 || image.height() <= 0) return false;
+  if (!std::isfinite(box.x()) || !std::isfinite(box.y()) || !std::isfinite(box.width()) ||
+      !std::isfinite(box.height()) || box.width() <= 0.0 || box.height() <= 0.0) {
+    return false;
+  }
   const qreal raw_dpr = image.devicePixelRatio();
   const qreal dpr = (std::isfinite(raw_dpr) && raw_dpr > 0.0) ? raw_dpr : 1.0;
+  const double bx = box.x() * dpr;
+  const double by = box.y() * dpr;
+  const double bw = box.width() * dpr;
+  const double bh = box.height() * dpr;
+  constexpr double kMaxFloat = static_cast<double>(std::numeric_limits<float>::max());
+  if (!std::isfinite(bx) || !std::isfinite(by) || !std::isfinite(bw) || !std::isfinite(bh) ||
+      bw <= 0.0 || bh <= 0.0 || std::abs(bx) > kMaxFloat || std::abs(by) > kMaxFloat ||
+      bw > kMaxFloat || bh > kMaxFloat) {
+    return false;
+  }
   // Compute placement directly in pixel space so odd sizes at dpr > 1 (e.g. 3x3 @ 2x) never round
   // logical dimensions or overshoot `[0, image.width()] x [0, image.height()]`.
   const auto placed = nv::media_fit::compute_placement(
-      static_cast<float>(box.x() * dpr), static_cast<float>(box.y() * dpr),
-      static_cast<float>(box.width() * dpr), static_cast<float>(box.height() * dpr),
-      static_cast<uint32_t>(image.width()), static_cast<uint32_t>(image.height()), fit);
+      static_cast<float>(bx), static_cast<float>(by), static_cast<float>(bw),
+      static_cast<float>(bh), static_cast<uint32_t>(image.width()),
+      static_cast<uint32_t>(image.height()), fit);
   if (!placed) return false;
   const QRectF dst(static_cast<qreal>(placed->dst_x) / dpr,
                    static_cast<qreal>(placed->dst_y) / dpr,
                    static_cast<qreal>(placed->dst_w) / dpr,
                    static_cast<qreal>(placed->dst_h) / dpr);
   const QRectF src(placed->src_x, placed->src_y, placed->src_w, placed->src_h);
-  p.save();
+  struct PainterSaveGuard {
+    QPainter& painter;
+    explicit PainterSaveGuard(QPainter& pt) : painter(pt) { painter.save(); }
+    ~PainterSaveGuard() { painter.restore(); }
+    PainterSaveGuard(const PainterSaveGuard&) = delete;
+    PainterSaveGuard& operator=(const PainterSaveGuard&) = delete;
+  } guard(p);
   p.setRenderHint(QPainter::Antialiasing, true);
   p.setRenderHint(QPainter::SmoothPixmapTransform, sampling != NV_IMAGE_SAMPLING_NEAREST);
   p.drawImage(dst, image, src);
-  p.restore();
   return true;
 }
 

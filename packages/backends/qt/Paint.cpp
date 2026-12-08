@@ -9,11 +9,6 @@
 
 namespace nv::qt {
 
-QColor qcolor(uint32_t rgba) noexcept {
-  return QColor(static_cast<int>(rgba & 0xFFu), static_cast<int>((rgba >> 8u) & 0xFFu),
-                static_cast<int>((rgba >> 16u) & 0xFFu), static_cast<int>((rgba >> 24u) & 0xFFu));
-}
-
 QColor qcolor_from_wide(const host::WideColor& c) noexcept {
   if (!c.is_visible()) return QColor(Qt::transparent);
   const auto srgb = host::wide_color_to_srgb_gamut_mapped(c);

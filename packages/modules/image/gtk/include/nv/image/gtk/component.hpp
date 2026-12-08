@@ -15,6 +15,11 @@
 
 namespace nv::image_gtk {
 
+/// Returns a newly owned `GdkTexture*` (caller unrefs via `g_object_unref`) tinted with `rgba`
+/// (`R | G<<8 | B<<16 | A<<24`), preserving source alpha (`SrcIn`). Returns `nullptr` on null or
+/// degenerate textures.
+[[nodiscard]] GdkTexture* tint_texture(GdkTexture* src, uint32_t rgba);
+
 /// Bounded-LRU `GdkTexture` cache for `nv.res.image_src` resources: `data:image/...;base64,`,
 /// `file://` / absolute-path URLs, and inline encoded image bytes (keyed by content hash).
 class GtkTextureLruCache {

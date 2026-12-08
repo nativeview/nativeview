@@ -42,3 +42,20 @@ CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node $(pwd)/scripts/wasm-browser-tes
   RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo test --manifest-path packages/modules/image/example/Cargo.toml \
   --target wasm32-unknown-unknown --features web --test wasm_browser
 ```
+
+## Standalone Qt 6 Widgets & GTK4 Showcases (`qt/`, `gtk/`)
+
+Both C++20 showcases share [`scenes.hpp`](./scenes.hpp) (procedural PNG generation for all 4 presets, 5 `ImageFit` modes, 4 `ImageSampling` modes, 4 tints, 4 stage shapes, rounded clipping, and shared pixel verification) and exercise `nv::image_qt` (`NvQtImageCache`, `paint_image`, `tinted_image`, `make_image_paint_component`) and `nv::image_gtk` (`GtkTextureLruCache`, `tint_texture`, `make_image_component`, `GtkPicture`).
+
+```bash
+# Qt 6 Widgets configure, build, and headless pixel self-test
+cmake -S packages/modules/image/example/qt -B /tmp/nv-image-qt-build -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/nv-image-qt-build --parallel
+ctest --test-dir /tmp/nv-image-qt-build --output-on-failure
+
+# GTK4 configure, build, and headless pixel self-test (normal and display-less)
+cmake -S packages/modules/image/example/gtk -B /tmp/nv-image-gtk-build -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/nv-image-gtk-build --parallel
+ctest --test-dir /tmp/nv-image-gtk-build --output-on-failure
+GDK_BACKEND=none /tmp/nv-image-gtk-build/image_gtk_showcase --self-test
+```
