@@ -7,7 +7,7 @@ use crate::ast::{
     TocHeading,
 };
 use crate::directive::{parse_directive_block, parse_directive_open};
-use crate::highlight::highlight_code;
+use crate::highlight::{CodeHighlighter, highlight_code_with};
 use crate::inline::{LinkDefMap, inline_plain_text, parse_inlines_with_defs};
 use crate::tag::starts_with_component_tag;
 
@@ -51,6 +51,7 @@ pub(crate) struct ParseCtx<'a> {
     pub live_blocks: Vec<LiveBlock>,
     pub route_prefix: String,
     pub highlight_code_blocks: bool,
+    pub highlighter: Option<&'a dyn CodeHighlighter>,
 }
 
 /// Parse a Markdown/MDX document body starting at `body_start_line` (1-based).
@@ -59,6 +60,19 @@ pub fn parse_markdown_body(
     body_start_line: usize,
     fm: &Frontmatter,
     route_prefix: &str,
+) -> ParsedBody {
+    parse_markdown_body_with_highlighter(body, body_start_line, fm, route_prefix, None)
+}
+
+/// Parse a Markdown/MDX document body starting at `body_start_line` (1-based), highlighting fenced
+/// and indented code blocks with `highlighter` when provided (falling back to `limn-hl` only when
+/// `highlighter` is `None` or returns `None`).
+pub fn parse_markdown_body_with_highlighter(
+    body: &str,
+    body_start_line: usize,
+    fm: &Frontmatter,
+    route_prefix: &str,
+    highlighter: Option<&dyn CodeHighlighter>,
 ) -> ParsedBody {
     let lines: Vec<&str> = body.lines().collect();
     let link_defs = collect_link_defs(&lines);
@@ -70,6 +84,7 @@ pub fn parse_markdown_body(
         live_blocks: Vec::new(),
         route_prefix: route_prefix.to_string(),
         highlight_code_blocks: true,
+        highlighter,
     };
     let blocks = ctx.parse_lines(&lines, body_start_line, 0);
     let plain_text = collect_blocks_plain_text(&blocks);
@@ -78,6 +93,57 @@ pub fn parse_markdown_body(
         toc: ctx.toc,
         live_blocks: ctx.live_blocks,
         plain_text,
+    }
+}
+
+/// Recursively re-highlights every [`CodeBlock`] inside `blocks` using `highlighter` (falling back
+/// to `limn-hl` when `highlighter` is `None` or returns `None`).
+pub(crate) fn rehighlight_blocks(blocks: &mut [Block], highlighter: Option<&dyn CodeHighlighter>) {
+    for block in blocks {
+        match block {
+            Block::CodeBlock(cb) => {
+                cb.highlighted = highlight_code_with(
+                    highlighter,
+                    cb.lang.as_deref(),
+                    &cb.code,
+                    &cb.highlight_lines,
+                );
+            }
+            Block::Blockquote { blocks, .. } => rehighlight_blocks(blocks, highlighter),
+            Block::List { items, .. } => {
+                for item in items {
+                    rehighlight_blocks(&mut item.blocks, highlighter);
+                }
+            }
+            Block::Directive(dir) => match dir {
+                crate::ast::DirectiveBlock::Callout { blocks, .. }
+                | crate::ast::DirectiveBlock::Demo { blocks, .. }
+                | crate::ast::DirectiveBlock::Custom { blocks, .. } => {
+                    rehighlight_blocks(blocks, highlighter);
+                }
+                crate::ast::DirectiveBlock::Tabs { items, .. } => {
+                    for item in items {
+                        rehighlight_blocks(&mut item.blocks, highlighter);
+                    }
+                }
+                crate::ast::DirectiveBlock::Steps { items, .. } => {
+                    for item in items {
+                        rehighlight_blocks(&mut item.blocks, highlighter);
+                    }
+                }
+                crate::ast::DirectiveBlock::Cards { items, .. } => {
+                    for item in items {
+                        rehighlight_blocks(&mut item.blocks, highlighter);
+                    }
+                }
+            },
+            Block::Component(comp) => rehighlight_blocks(&mut comp.children, highlighter),
+            Block::Heading { .. }
+            | Block::Paragraph { .. }
+            | Block::Math { .. }
+            | Block::Table { .. }
+            | Block::ThematicBreak { .. } => {}
+        }
     }
 }
 
@@ -261,7 +327,7 @@ impl<'a> ParseCtx<'a> {
             .collect::<Vec<_>>()
             .join("\n");
         let highlighted = if self.highlight_code_blocks {
-            highlight_code(None, &code, &[])
+            highlight_code_with(self.highlighter, None, &code, &[])
         } else {
             Vec::new()
         };
@@ -315,7 +381,12 @@ impl<'a> ParseCtx<'a> {
             .join("\n");
         let meta = parse_code_meta(info);
         let highlighted = if self.highlight_code_blocks {
-            highlight_code(meta.lang.as_deref(), &code, &meta.highlight_lines)
+            highlight_code_with(
+                self.highlighter,
+                meta.lang.as_deref(),
+                &code,
+                &meta.highlight_lines,
+            )
         } else {
             Vec::new()
         };

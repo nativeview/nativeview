@@ -5,6 +5,7 @@ nativeview_test_support::install_counting_allocator!();
 mod common;
 
 mod api_reference;
+mod code_highlighter;
 mod external_links;
 #[cfg(not(target_arch = "wasm32"))]
 mod scroll_spy_and_copy_reset;

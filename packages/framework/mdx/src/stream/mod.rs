@@ -15,11 +15,16 @@ mod tests;
 
 use std::borrow::Cow;
 use std::collections::hash_map::Entry;
+use std::fmt;
 use std::ops::Range;
+use std::sync::Arc;
 
 use crate::ast::{Block, Frontmatter, LiveBlock, SlugGenerator, TocHeading};
+use crate::highlight::CodeHighlighter;
 use crate::inline::LinkDefMap;
-use crate::parser::{collect_blocks_plain_text, collect_link_defs, ParseCtx, ParsedBody};
+use crate::parser::{
+    collect_blocks_plain_text, collect_link_defs, rehighlight_blocks, ParseCtx, ParsedBody,
+};
 
 use self::boundary::find_safe_commit_byte_len;
 use self::preview::close_unclosed_inline_preview;
@@ -60,9 +65,10 @@ pub struct StreamDelta {
 }
 
 /// Incremental CommonMark + GFM + MDX streaming parser with `O(tail)` per-chunk updates.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct StreamingMarkdownParser {
     options: StreamOptions,
+    highlighter: Option<Arc<dyn CodeHighlighter>>,
     fm: Frontmatter,
     route_prefix: String,
     raw: String,
@@ -78,6 +84,21 @@ pub struct StreamingMarkdownParser {
     tail_toc: Vec<TocHeading>,
     tail_live_blocks: Vec<LiveBlock>,
     finished: bool,
+}
+
+impl fmt::Debug for StreamingMarkdownParser {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StreamingMarkdownParser")
+            .field("options", &self.options)
+            .field(
+                "highlighter",
+                &self.highlighter.as_ref().map(|_| "<CodeHighlighter>"),
+            )
+            .field("committed_len", &self.committed.len())
+            .field("tail_len", &self.tail.len())
+            .field("finished", &self.finished)
+            .finish()
+    }
 }
 
 impl Default for StreamingMarkdownParser {
@@ -109,6 +130,7 @@ impl StreamingMarkdownParser {
     ) -> Self {
         Self {
             options,
+            highlighter: None,
             fm,
             route_prefix: route_prefix.into(),
             raw: String::new(),
@@ -125,6 +147,49 @@ impl StreamingMarkdownParser {
             tail_live_blocks: Vec::new(),
             finished: false,
         }
+    }
+
+    /// Attaches a pluggable [`CodeHighlighter`] used while committing and previewing code blocks.
+    #[must_use]
+    pub fn with_code_highlighter(mut self, highlighter: impl CodeHighlighter + 'static) -> Self {
+        self.highlighter = Some(Arc::new(highlighter));
+        self
+    }
+
+    /// Attaches a shared [`CodeHighlighter`] used while committing and previewing code blocks.
+    #[must_use]
+    pub fn with_shared_code_highlighter(mut self, highlighter: Arc<dyn CodeHighlighter>) -> Self {
+        self.highlighter = Some(highlighter);
+        self
+    }
+
+    /// Replaces the parser's [`CodeHighlighter`], re-highlighting any already-parsed committed and
+    /// tail code blocks once in place when the highlighter changes. Returns `true` if existing
+    /// blocks were updated.
+    pub fn set_code_highlighter(&mut self, highlighter: Option<Arc<dyn CodeHighlighter>>) -> bool {
+        let same = match (&self.highlighter, &highlighter) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            return false;
+        }
+        self.highlighter = highlighter;
+        let updated = !self.committed.is_empty() || !self.tail.is_empty();
+        if !self.committed.is_empty() {
+            rehighlight_blocks(&mut self.committed, self.highlighter.as_deref());
+        }
+        if !self.tail.is_empty() && self.options.highlight_streaming_code {
+            rehighlight_blocks(&mut self.tail, self.highlighter.as_deref());
+        }
+        updated
+    }
+
+    /// Returns the configured [`CodeHighlighter`], if any.
+    #[must_use]
+    pub fn code_highlighter(&self) -> Option<Arc<dyn CodeHighlighter>> {
+        self.highlighter.clone()
     }
 
     /// Clears document state while retaining allocated buffers for reuse across streamed messages.
@@ -307,6 +372,7 @@ impl StreamingMarkdownParser {
             live_blocks: std::mem::take(&mut self.committed_live_blocks),
             route_prefix: self.route_prefix.clone(),
             highlight_code_blocks: true,
+            highlighter: self.highlighter.as_deref(),
         };
         let new_blocks = ctx.parse_lines(&lines, self.committed_line_base, 0);
         self.slugs = ctx.slugs;
@@ -335,6 +401,7 @@ impl StreamingMarkdownParser {
             live_blocks: Vec::new(),
             route_prefix: self.route_prefix.clone(),
             highlight_code_blocks: true,
+            highlighter: self.highlighter.as_deref(),
         };
         self.committed = ctx.parse_lines(&lines, 1, 0);
         self.slugs = ctx.slugs;
@@ -371,6 +438,7 @@ impl StreamingMarkdownParser {
             live_blocks: Vec::new(),
             route_prefix: self.route_prefix.clone(),
             highlight_code_blocks: self.options.highlight_streaming_code,
+            highlighter: self.highlighter.as_deref(),
         };
         let next_tail = ctx.parse_lines(&lines, self.committed_line_base, 0);
         let changed = self.tail != next_tail;

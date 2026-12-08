@@ -4,7 +4,7 @@
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nativeview_island::{IslandRegionValue, IslandTrigger};
-use nativeview_mdx::{highlight_code, Block};
+use nativeview_mdx::Block;
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, FlexWrap, Overflow};
@@ -12,7 +12,7 @@ use nativeview_ui::{use_theme, Separator, TabList, TabPanel, TabTrigger, TabsRoo
 use nativeview_view::{component, table_value, AnyView, AriaProps, Node, Text, View};
 
 use crate::hooks::try_use_docs_state;
-use crate::render::code_block::HighlightedCodeView;
+use crate::render::code_block::{highlight_with_ambient_highlighter, HighlightedCodeView};
 
 /// Interactive playground frame rendered for `:::demo{id="..."}` and `<LiveDemo id="..." />`.
 #[component]
@@ -165,7 +165,8 @@ pub fn LiveDemoView(
             )
         })
         .children(move || {
-            let highlighted = highlight_code(Some(&source_lang), &source_code, &[]);
+            let highlighted =
+                highlight_with_ambient_highlighter(Some(&source_lang), &source_code, &[]);
             HighlightedCodeView::new(
                 source_code.clone(),
                 highlighted,

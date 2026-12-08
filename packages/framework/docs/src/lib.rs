@@ -146,6 +146,9 @@ pub fn DocsApp(initial: DocsAppState) -> impl View {
     let initial_route = initial.active_route.clone();
     let initial_scale = initial.text_scale;
     let state_handle = initial.config.state_handle.clone();
+    if let Some(highlighter) = initial.config.code_highlighter.clone() {
+        render::code_block::provide_ambient_code_highlighter(highlighter, false);
+    }
     if let Some(linking) = initial
         .host_services
         .slots()

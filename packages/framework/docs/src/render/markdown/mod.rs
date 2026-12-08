@@ -14,8 +14,8 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use nativeview_mdx::{
-    parse_markdown_body, Block, CodeHighlighter, Frontmatter, StreamDelta, StreamOptions,
-    StreamingMarkdownParser,
+    parse_markdown_body_with_highlighter, Block, CodeHighlighter, Frontmatter, StreamDelta,
+    StreamOptions, StreamingMarkdownParser,
 };
 use nativeview_reactive::{provide_context, try_use_context, LocalSignal, SharedSignal};
 use nativeview_style::TypedStyle;
@@ -25,6 +25,9 @@ use nativeview_ui::use_theme;
 use nativeview_view::{component, AnyView, AriaProps, Match, Node, OptProp, Prop, View};
 
 use crate::render::blocks::BlocksView;
+use crate::render::code_block::{
+    provide_ambient_code_highlighter, try_use_ambient_code_highlighter,
+};
 use crate::route::DocsRoute;
 use crate::state::{navigate_to_target, DocsState};
 
@@ -117,6 +120,13 @@ impl MarkdownCallbacks {
         self
     }
 
+    /// Attaches a shared [`CodeHighlighter`] overriding `limn-hl` on matching fenced code blocks.
+    #[must_use]
+    pub fn with_shared_code_highlighter(mut self, highlighter: Arc<dyn CodeHighlighter>) -> Self {
+        self.code_highlighter = Some(highlighter);
+        self
+    }
+
     #[inline]
     pub(crate) fn render_custom_block(&self, block: &Block) -> Option<AnyView> {
         self.custom_block.as_ref().and_then(|f| f(block))
@@ -203,8 +213,15 @@ pub fn MarkdownView(
     #[prop(default)]
     direction: OptProp<LayoutDirection>,
 ) -> impl View {
+    let active_highlighter = callbacks
+        .as_ref()
+        .and_then(|c| c.code_highlighter.clone())
+        .or_else(try_use_ambient_code_highlighter);
     if let Some(cb) = callbacks {
         provide_context(cb);
+    }
+    if let Some(ref h) = active_highlighter {
+        provide_ambient_code_highlighter(Arc::clone(h), true);
     }
     let scope = Rc::new(scope_prefix);
     let direction = direction.into_copy();
@@ -221,7 +238,13 @@ pub fn MarkdownView(
         .child(Match::new(
             move || source.get(),
             move |text: &String| {
-                let parsed = parse_markdown_body(text, 1, &Frontmatter::default(), "");
+                let parsed = parse_markdown_body_with_highlighter(
+                    text,
+                    1,
+                    &Frontmatter::default(),
+                    "",
+                    active_highlighter.as_deref(),
+                );
                 BlocksView::new(parsed.blocks, (*scope).clone())
             },
         ))
@@ -262,6 +285,43 @@ impl StreamingMarkdownHandle {
             committed_rev: SharedSignal::new(0),
             tail_rev: SharedSignal::new(0),
         }
+    }
+
+    /// Attaches a pluggable [`CodeHighlighter`] used during incremental parsing and commit.
+    #[must_use]
+    pub fn with_code_highlighter(self, highlighter: impl CodeHighlighter + 'static) -> Self {
+        self.set_code_highlighter(Some(Arc::new(highlighter)));
+        self
+    }
+
+    /// Attaches a shared [`CodeHighlighter`] used during incremental parsing and commit.
+    #[must_use]
+    pub fn with_shared_code_highlighter(self, highlighter: Arc<dyn CodeHighlighter>) -> Self {
+        self.set_code_highlighter(Some(highlighter));
+        self
+    }
+
+    /// Replaces the underlying parser's [`CodeHighlighter`], re-highlighting any already-parsed
+    /// blocks once when changed.
+    pub fn set_code_highlighter(&self, highlighter: Option<Arc<dyn CodeHighlighter>>) {
+        let updated = self
+            .parser
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .set_code_highlighter(highlighter);
+        if updated {
+            self.committed_rev.with_mut(|r| *r = r.wrapping_add(1));
+            self.tail_rev.with_mut(|r| *r = r.wrapping_add(1));
+        }
+    }
+
+    /// Returns the currently attached [`CodeHighlighter`], if any.
+    #[must_use]
+    pub fn code_highlighter(&self) -> Option<Arc<dyn CodeHighlighter>> {
+        self.parser
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .code_highlighter()
     }
 
     /// Appends one streamed UTF-8 chunk from any thread, updating committed and/or tail signals
@@ -362,8 +422,17 @@ pub fn StreamingMarkdownView(
     #[prop(default)]
     direction: OptProp<LayoutDirection>,
 ) -> impl View {
+    let active_highlighter = callbacks
+        .as_ref()
+        .and_then(|c| c.code_highlighter.clone())
+        .or_else(|| stream.code_highlighter())
+        .or_else(try_use_ambient_code_highlighter);
     if let Some(cb) = callbacks {
         provide_context(cb);
+    }
+    if let Some(ref h) = active_highlighter {
+        stream.set_code_highlighter(Some(Arc::clone(h)));
+        provide_ambient_code_highlighter(Arc::clone(h), true);
     }
 
     let committed_sub = stream.committed_rev.subscribe();

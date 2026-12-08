@@ -1,9 +1,14 @@
 //! Syntax-highlighted code blocks using `nativeview_mdx::highlight_code`, line numbers,
 //! highlighted-line accent, theme code font stack, live-region copy feedback, and clipboard copy.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use nativeview_abi::hash::HashMap;
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nativeview_mdx::{highlight_code, CodeBlock, HighlightLine};
-use nativeview_reactive::LocalSignal;
+use nativeview_mdx::{highlight_code, highlight_code_with, CodeBlock, CodeHighlighter, HighlightLine};
+use nativeview_reactive::{provide_context, try_use_context, LocalSignal};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaLive, AriaRole, Display, Overflow, TextAlign, WhiteSpace};
 use nativeview_ui::{accent_indicator, use_theme, with_pressable_states, Separator};
@@ -14,20 +19,127 @@ use crate::render::markdown::{dispatch_standalone_copy, try_use_markdown_callbac
 use crate::render::{focusable_mod, html_data_attrs, scroll_y};
 use crate::theme::syntax_color;
 
+type HighlightCacheKey = (Option<String>, String, Vec<usize>);
+
+/// Ambient syntax highlighter context shared across [`crate::DocsApp`], [`crate::MarkdownView`],
+/// [`crate::StreamingMarkdownView`], [`CodeBlockView`], [`crate::render::live_demo::LiveDemoView`],
+/// and [`crate::api_view::signature::ApiSignatureView`].
+#[derive(Clone)]
+pub(crate) struct AmbientCodeHighlighter {
+    highlighter: Arc<dyn CodeHighlighter>,
+    prehighlighted_at_parse: bool,
+    cache: Rc<RefCell<HashMap<HighlightCacheKey, Option<Vec<HighlightLine>>>>>,
+}
+
+impl AmbientCodeHighlighter {
+    fn new(highlighter: Arc<dyn CodeHighlighter>, prehighlighted_at_parse: bool) -> Self {
+        Self {
+            highlighter,
+            prehighlighted_at_parse,
+            cache: Rc::new(RefCell::new(HashMap::default())),
+        }
+    }
+
+    fn highlight_cached(
+        &self,
+        lang: Option<&str>,
+        code: &str,
+        highlight_lines: &[usize],
+    ) -> Option<Vec<HighlightLine>> {
+        let key = (
+            lang.map(str::to_owned),
+            code.to_owned(),
+            highlight_lines.to_vec(),
+        );
+        if let Some(cached) = self.cache.borrow().get(&key) {
+            return cached.clone();
+        }
+        let computed = self.highlighter.highlight(lang, code, highlight_lines);
+        self.cache.borrow_mut().insert(key, computed.clone());
+        computed
+    }
+}
+
+/// Provides an ambient [`CodeHighlighter`] context for descendant code renderers.
+pub(crate) fn provide_ambient_code_highlighter(
+    highlighter: Arc<dyn CodeHighlighter>,
+    prehighlighted_at_parse: bool,
+) {
+    provide_context(AmbientCodeHighlighter::new(
+        highlighter,
+        prehighlighted_at_parse,
+    ));
+}
+
+/// Resolves the active ambient [`CodeHighlighter`] from enclosing [`MarkdownCallbacks`],
+/// ambient [`AmbientCodeHighlighter`], or [`crate::DocsSiteConfig`].
+pub(crate) fn try_use_ambient_code_highlighter() -> Option<Arc<dyn CodeHighlighter>> {
+    if let Some(cb) = try_use_markdown_callbacks()
+        && let Some(h) = cb.code_highlighter
+    {
+        return Some(h);
+    }
+    if let Some(ambient) = try_use_context::<AmbientCodeHighlighter>() {
+        return Some(ambient.highlighter);
+    }
+    try_use_docs_state().and_then(|s| s.with_untracked(|st| st.config.code_highlighter.clone()))
+}
+
+/// Highlights `code` using the ambient [`CodeHighlighter`] when present (cached per surface),
+/// falling back to `limn-hl` ([`highlight_code`]). Skips highlighting on empty input.
+pub(crate) fn highlight_with_ambient_highlighter(
+    lang: Option<&str>,
+    code: &str,
+    highlight_lines: &[usize],
+) -> Vec<HighlightLine> {
+    if code.is_empty() {
+        return Vec::new();
+    }
+    if let Some(ambient) = try_use_context::<AmbientCodeHighlighter>() {
+        if let Some(custom) = ambient.highlight_cached(lang, code, highlight_lines) {
+            return custom;
+        }
+        return highlight_code(lang, code, highlight_lines);
+    }
+    if let Some(h) = try_use_ambient_code_highlighter() {
+        return highlight_code_with(Some(h.as_ref()), lang, code, highlight_lines);
+    }
+    highlight_code(lang, code, highlight_lines)
+}
+
 /// Renders a compiled [`nativeview_mdx::CodeBlock`] with syntax tokens, optional title bar, line
 /// highlights, and Copy button.
 #[component]
 pub fn CodeBlockView(block: CodeBlock, block_key: String) -> impl View {
-    let custom_lines = try_use_markdown_callbacks()
-        .and_then(|c| c.code_highlighter)
-        .and_then(|h| h.highlight(block.lang.as_deref(), &block.code, &block.highlight_lines));
-
-    let lines = if let Some(custom) = custom_lines {
-        custom
-    } else if block.highlighted.is_empty() && !block.code.is_empty() {
-        highlight_code(block.lang.as_deref(), &block.code, &block.highlight_lines)
-    } else {
+    let lines = if block.code.is_empty() {
+        Vec::new()
+    } else if let Some(ambient) = try_use_context::<AmbientCodeHighlighter>() {
+        if ambient.prehighlighted_at_parse && !block.highlighted.is_empty() {
+            block.highlighted.clone()
+        } else if let Some(custom) = ambient.highlight_cached(
+            block.lang.as_deref(),
+            &block.code,
+            &block.highlight_lines,
+        ) {
+            custom
+        } else if !block.highlighted.is_empty() {
+            block.highlighted.clone()
+        } else {
+            highlight_code(block.lang.as_deref(), &block.code, &block.highlight_lines)
+        }
+    } else if let Some(h) = try_use_ambient_code_highlighter() {
+        if let Some(custom) = h.highlight(block.lang.as_deref(), &block.code, &block.highlight_lines)
+        {
+            custom
+        } else if !block.highlighted.is_empty() {
+            block.highlighted.clone()
+        } else {
+            highlight_code(block.lang.as_deref(), &block.code, &block.highlight_lines)
+        }
+    } else if !block.highlighted.is_empty() {
         block.highlighted.clone()
+    } else {
+        highlight_code(block.lang.as_deref(), &block.code, &block.highlight_lines)
     };
 
     HighlightedCodeView::new(block.code, lines, block_key)

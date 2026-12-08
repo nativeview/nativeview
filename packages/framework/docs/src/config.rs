@@ -1,8 +1,10 @@
 //! Site configuration and top-bar navigation sections for `nativeview-docs`.
 
 use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::Arc;
 
-use nativeview_mdx::{NavNode, normalize_route};
+use nativeview_mdx::{CodeHighlighter, NavNode, normalize_route};
 
 use crate::route::DocsRoute;
 use crate::scroll_spy::DEFAULT_COPY_RESET_MS;
@@ -73,7 +75,7 @@ impl DocsNavSection {
 }
 
 /// Top-level configuration for a documentation site rendered by `nativeview-docs`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct DocsSiteConfig {
     /// Display title rendered in the navbar and HTML `<title>`.
     pub site_title: String,
@@ -102,7 +104,58 @@ pub struct DocsSiteConfig {
     pub state_handle: DocsStateHandle,
     /// Top-bar section switcher tabs (e.g. `Docs`, `Examples`, `Benchmarks`).
     pub sections: Vec<DocsNavSection>,
+    /// Optional pluggable syntax highlighter overriding `limn-hl` across fenced code blocks,
+    /// `LiveDemo` code tabs, and API signature boxes.
+    pub code_highlighter: Option<Arc<dyn CodeHighlighter>>,
 }
+
+impl fmt::Debug for DocsSiteConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DocsSiteConfig")
+            .field("site_title", &self.site_title)
+            .field("site_tagline", &self.site_tagline)
+            .field("brand_mark", &self.brand_mark)
+            .field("github_repo_url", &self.github_repo_url)
+            .field("edit_base_url", &self.edit_base_url)
+            .field("edit_url_overrides", &self.edit_url_overrides)
+            .field("base_path", &self.base_path)
+            .field("docs_prefix", &self.docs_prefix)
+            .field("default_dark", &self.default_dark)
+            .field("copy_reset_ms", &self.copy_reset_ms)
+            .field("state_handle", &self.state_handle)
+            .field("sections", &self.sections)
+            .field(
+                "code_highlighter",
+                &self.code_highlighter.as_ref().map(|_| "<CodeHighlighter>"),
+            )
+            .finish()
+    }
+}
+
+impl PartialEq for DocsSiteConfig {
+    fn eq(&self, other: &Self) -> bool {
+        let same_hl = match (&self.code_highlighter, &other.code_highlighter) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        self.site_title == other.site_title
+            && self.site_tagline == other.site_tagline
+            && self.brand_mark == other.brand_mark
+            && self.github_repo_url == other.github_repo_url
+            && self.edit_base_url == other.edit_base_url
+            && self.edit_url_overrides == other.edit_url_overrides
+            && self.base_path == other.base_path
+            && self.docs_prefix == other.docs_prefix
+            && self.default_dark == other.default_dark
+            && self.copy_reset_ms == other.copy_reset_ms
+            && self.state_handle == other.state_handle
+            && self.sections == other.sections
+            && same_hl
+    }
+}
+
+impl Eq for DocsSiteConfig {}
 
 impl Default for DocsSiteConfig {
     fn default() -> Self {
@@ -119,6 +172,7 @@ impl Default for DocsSiteConfig {
             copy_reset_ms: DEFAULT_COPY_RESET_MS,
             state_handle: DocsStateHandle::default(),
             sections: Vec::new(),
+            code_highlighter: None,
         }
     }
 }
@@ -221,6 +275,19 @@ impl DocsSiteConfig {
     /// Appends a single top-bar navigation section.
     pub fn add_section(mut self, section: DocsNavSection) -> Self {
         self.sections.push(section);
+        self
+    }
+
+    /// Attaches a pluggable [`CodeHighlighter`] overriding `limn-hl` across fenced code blocks,
+    /// `LiveDemo` code tabs, and API signatures rendered inside [`crate::DocsShell`].
+    pub fn with_code_highlighter(mut self, highlighter: impl CodeHighlighter + 'static) -> Self {
+        self.code_highlighter = Some(Arc::new(highlighter));
+        self
+    }
+
+    /// Attaches a shared [`CodeHighlighter`] overriding `limn-hl` across [`crate::DocsShell`].
+    pub fn with_shared_code_highlighter(mut self, highlighter: Arc<dyn CodeHighlighter>) -> Self {
+        self.code_highlighter = Some(highlighter);
         self
     }
 

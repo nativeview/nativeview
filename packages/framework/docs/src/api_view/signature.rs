@@ -1,13 +1,14 @@
 //! Syntax-highlighted Rust signature renderer with clickable workspace API type cross-references
 //! and Rust standard library links (`Option`, `Result`, primitives, etc.).
 
-use nativeview_mdx::{MdxTokenKind, highlight_code};
+use nativeview_mdx::MdxTokenKind;
 use nativeview_style::TypedStyle;
 use nativeview_tables::StylePatchExt;
 use nativeview_tables::tables::{AriaRole, Display, OverflowWrap, TextDecoration, WhiteSpace};
 use nativeview_ui::{link_href_modifier, use_theme, with_subtle_nav_states};
 use nativeview_view::{AnyView, AriaProps, Match, Node, Text, View, component};
 
+use crate::render::code_block::highlight_with_ambient_highlighter;
 use crate::render::{focusable_mod, html_data_attrs, html_hard_nav_mod};
 use crate::state::{navigate_to_target, use_docs_state};
 use crate::theme::syntax_color;
@@ -31,7 +32,7 @@ pub(crate) fn ApiSignatureView(
             (rev, active_cr)
         },
         move |(_, active_cr): &(u64, String)| {
-            let lines = highlight_code(Some("rust"), &signature, &[]);
+            let lines = highlight_with_ambient_highlighter(Some("rust"), &signature, &[]);
             let preferred_crate: Option<String> = state.with_untracked(|s| {
                 s.api_index
                     .preferred_crate_for_route(active_cr)

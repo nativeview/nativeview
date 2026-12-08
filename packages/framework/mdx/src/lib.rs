@@ -70,6 +70,9 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+use std::fmt;
+use std::sync::Arc;
+
 pub mod api;
 pub mod ast;
 pub mod codegen;
@@ -108,7 +111,7 @@ pub use nav::{
     MetaEntry, NavLink, NavNode, NavTree, PrevNext, SiteSource, build_navigation, parse_meta_toml,
     route_from_source_path,
 };
-pub use parser::{ParsedBody, parse_markdown_body};
+pub use parser::{ParsedBody, parse_markdown_body, parse_markdown_body_with_highlighter};
 pub use search::{
     Posting, SEARCH_INDEX_FILE_NAME, SEARCH_INDEX_MAGIC, SEARCH_INDEX_VERSION, SearchDoc,
     SearchHit, SearchHitRef, SearchIndex, SearchIndexError, SearchQueryScratch,
@@ -119,11 +122,49 @@ pub use validate::{
     DocsDiagnostic, PropSchema, MdxPropType, validate_meta_manifests, validate_site,
 };
 
-/// Compilation options for [`compile_site`].
-#[derive(Debug, Clone, Copy, Default)]
+/// Compilation options for [`compile_document_with_options`] and [`compile_site`].
+#[derive(Clone, Default)]
 pub struct CompileOptions {
     /// Whether pages with `draft: true` in frontmatter are included in the compiled site.
     pub include_drafts: bool,
+    /// Optional pluggable syntax highlighter invoked during compilation for fenced and indented
+    /// code blocks (falls back to `limn-hl` when `None` or returning `None`).
+    pub code_highlighter: Option<Arc<dyn CodeHighlighter>>,
+}
+
+impl fmt::Debug for CompileOptions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CompileOptions")
+            .field("include_drafts", &self.include_drafts)
+            .field(
+                "code_highlighter",
+                &self.code_highlighter.as_ref().map(|_| "<CodeHighlighter>"),
+            )
+            .finish()
+    }
+}
+
+impl CompileOptions {
+    /// Sets whether draft pages are included in the compiled site.
+    #[must_use]
+    pub fn with_include_drafts(mut self, include_drafts: bool) -> Self {
+        self.include_drafts = include_drafts;
+        self
+    }
+
+    /// Attaches a pluggable [`CodeHighlighter`] used while compiling code blocks.
+    #[must_use]
+    pub fn with_code_highlighter(mut self, highlighter: impl CodeHighlighter + 'static) -> Self {
+        self.code_highlighter = Some(Arc::new(highlighter));
+        self
+    }
+
+    /// Attaches a shared [`CodeHighlighter`] used while compiling code blocks.
+    #[must_use]
+    pub fn with_shared_code_highlighter(mut self, highlighter: Arc<dyn CodeHighlighter>) -> Self {
+        self.code_highlighter = Some(highlighter);
+        self
+    }
 }
 
 /// Compile a single `.md` or `.mdx` document into a [`CompiledPage`].
@@ -138,9 +179,25 @@ pub struct CompileOptions {
 /// assert_eq!(page.title, "Guide");
 /// ```
 pub fn compile_document(route: &str, source_path: &str, source: &str) -> CompiledPage {
+    compile_document_with_options(route, source_path, source, &CompileOptions::default())
+}
+
+/// Compile a single `.md` or `.mdx` document into a [`CompiledPage`] using explicit [`CompileOptions`].
+pub fn compile_document_with_options(
+    route: &str,
+    source_path: &str,
+    source: &str,
+    options: &CompileOptions,
+) -> CompiledPage {
     let (frontmatter, body, body_start_line) = parse_frontmatter(source);
     let norm_route = normalize_route(route);
-    let parsed = parse_markdown_body(body, body_start_line, &frontmatter, &norm_route);
+    let parsed = parse_markdown_body_with_highlighter(
+        body,
+        body_start_line,
+        &frontmatter,
+        &norm_route,
+        options.code_highlighter.as_deref(),
+    );
 
     let title = frontmatter
         .title
@@ -187,7 +244,7 @@ pub fn compile_site(source: &SiteSource, options: &CompileOptions) -> CompiledSi
     let mut pages = Vec::new();
     for (rel_path, content) in source.doc_files() {
         let route = route_from_source_path(rel_path);
-        let page = compile_document(&route, rel_path, content);
+        let page = compile_document_with_options(&route, rel_path, content, options);
         if page.frontmatter.draft && !options.include_drafts {
             continue;
         }
