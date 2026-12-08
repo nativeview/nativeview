@@ -223,6 +223,9 @@ impl SurfaceRuntime {
                     changed = true;
                 }
             }
+            if reduced_changed && inner.dispatch_pending_scroll_snaps(self.core.surface_id, now_ms) {
+                changed = true;
+            }
             if reduced_changed {
                 inner.state.tick_hooks.set_reduced_motion(env.reduced_motion, now_ms);
                 if inner.state.tick_hooks.take_publish_dirty() {
@@ -268,6 +271,9 @@ impl SurfaceRuntime {
                 if scene.set_scroll_reduced_motion(reduced) {
                     changed = true;
                 }
+            }
+            if inner.dispatch_pending_scroll_snaps(self.core.surface_id, now_ms) {
+                changed = true;
             }
             inner.state.tick_hooks.set_reduced_motion(reduced, now_ms);
             if inner.state.tick_hooks.take_publish_dirty() {

@@ -1,7 +1,7 @@
 //! Typed drag-and-drop ([`DragProps`]) and scroll-container ([`ScrollProps`]) modifiers
 //! writing directly into `DragDrop` and `Scroll` word tables.
 
-use nativeview_store::NodeId;
+use nativeview_store::{NodeId, NvTable};
 use nativeview_style::{
     OVERRIDE_FADING_EDGE_LENGTH, OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERSCROLL_X,
     OVERRIDE_OVERSCROLL_Y,
@@ -217,8 +217,11 @@ impl Modifier for ScrollProps {
             });
         }
         // A `ScrollProps` modifier declares a scroll container: materialise the `Scroll` row even
-        // when every field keeps its default.
+        // when every field keeps its default, then re-sync any passive `Scroll` subscriptions
+        // registered earlier on this node (e.g. `.haptic_snap(...)` before `.scroll(...)`).
         cx.tx.edit::<Scroll>(node);
+        cx.events
+            .resync_table_listeners(&mut cx.tx, node, Scroll::DESC.key);
         bind_prop(cx, node, self.axes, |tx, n, v| {
             tx.edit::<Scroll>(n).axes(v);
         });

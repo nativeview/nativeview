@@ -13,17 +13,19 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use nativeview_abi::{xxh64, InteractionEvent, NvDirectHostEnv, ScrollEvent, ValidatedEvent};
+use nativeview_abi::{xxh64, InteractionEvent, NvDirectHostEnv, ValidatedEvent};
 use nativeview_app::{try_use_direct_host, DirectHostHandle};
 use nativeview_engine::ext::input::{Disposition, InputInterceptor, InputPriority};
 use nativeview_store::{NodeId, Transaction};
-use nativeview_tables::tables::{Interaction, Scroll};
+use nativeview_tables::tables::Interaction;
 use nativeview_view::{
-    table_cleanup, table_effect, IntoProp, LeafNode, Modifier, MountCx, Node, Prop,
-    TypedEventModifier, ViewInputCtx,
+    table_cleanup, table_effect, IntoProp, LeafNode, Modifier, MountCx, Node, Prop, ViewInputCtx,
 };
 
-use crate::press::{dispatch_haptic_event, HAPTICS_INPUT_KINDS, HAPTICS_SCROLL_KINDS};
+use crate::press::{
+    consume_runtime_haptic_handled, dispatch_haptic_event, HAPTICS_INPUT_KINDS,
+    HAPTICS_SCROLL_KINDS,
+};
 use crate::table::{
     node_haptic_packed, pack_haptic_trigger, Haptic, HapticTrigger, PressHaptic, PressPhase,
 };
@@ -76,6 +78,9 @@ impl ViewHapticInterceptor {
 impl<'a> InputInterceptor<ViewInputCtx<'a>> for ViewHapticInterceptor {
     #[inline]
     fn intercept(&mut self, ev: &ValidatedEvent<'_>, cx: &mut ViewInputCtx<'a>) -> Disposition {
+        if consume_runtime_haptic_handled(ev) {
+            return Disposition::PassThrough;
+        }
         let Some(client) = self.refresh_client() else {
             return Disposition::PassThrough;
         };
@@ -145,21 +150,13 @@ impl Modifier for HapticModifier {
             fixed_trigger != Some(HapticTrigger::Snap)
         };
         if needs_pointer_down {
-            TypedEventModifier::<Interaction> {
-                event: InteractionEvent::PointerDown,
-                listener: Rc::new(|_| {}),
-            }
-            .apply(cx, node);
+            cx.subscribe_event_passive::<Interaction>(node, InteractionEvent::PointerDown, false);
         }
-        // `HapticTrigger::Snap` needs `ScrollEvent::Snap` subscription so lazy hosts (Web
-        // `scrollsnapchange`, Skia desktop) emit snap settle events even without an explicit app
-        // `on_scroll_snap` handler.
+        // `HapticTrigger::Snap` passively subscribes to `ScrollEvent::Snap` ONLY when `Scroll` is
+        // attached (never mutating non-scroll nodes into vertical scrollers and never installing a
+        // dummy callback that forces full app re-renders).
         if fixed_trigger == Some(HapticTrigger::Snap) {
-            TypedEventModifier::<Scroll> {
-                event: ScrollEvent::Snap,
-                listener: Rc::new(|_| {}),
-            }
-            .apply(cx, node);
+            cx.subscribe_scroll_snap_passive(node);
         }
 
         let active_trig = Rc::new(Cell::new(None::<HapticTrigger>));

@@ -1,9 +1,10 @@
 //! Zero-allocation 4-stage input dispatch funnel on [`RuntimeInner`].
 
-use nativeview_abi::{EventBatchBuf, InteractionEvent, NodeId, SurfaceId, ValidatedEvents};
+use nativeview_abi::{EventBatchBuf, InteractionEvent, NodeId, ScrollEvent, SurfaceId, ValidatedEvents};
 use nativeview_engine::ext::input::{DefaultAction, Disposition};
 use nativeview_layout::{CloseRequestAction, DynLayoutEngine, LaidOutScene};
 use nativeview_store::NodeStore;
+use nativeview_tables::tables::Scroll;
 
 use super::{
     merge_disposition, sync_incoming_focus_event, InputDispatchOutcome, RuntimeInputCtx,
@@ -135,6 +136,23 @@ impl RuntimeInner {
                             }
                             continue;
                         }
+                    }
+                    // Suppress interceptor-only `ScrollEvent::Snap` events before Stage 3 app
+                    // dispatch when the target node does not subscribe to `ScrollEvent::Snap`.
+                    if ev.scroll_event() == Some(ScrollEvent::Snap)
+                        && !cx
+                            .store()
+                            .try_row::<Scroll>(ev.node())
+                            .is_some_and(|s| s.listeners().contains(ScrollEvent::Snap))
+                    {
+                        if !filtered {
+                            filter_scratch.clear();
+                            for prev in events.iter().take(idx) {
+                                filter_scratch.push_validated(prev);
+                            }
+                            filtered = true;
+                        }
+                        continue;
                     }
                     cx.sync_incoming_focus(&ev);
                     if filtered {

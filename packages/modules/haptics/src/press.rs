@@ -134,29 +134,183 @@ pub fn dispatch_haptic_event<B: HapticsBackend + ?Sized>(
 }
 
 #[cfg(feature = "runtime")]
+mod runtime_dedup {
+    use std::cell::RefCell;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use nativeview_abi::{EventId, NodeId, SurfaceId, TimestampUs, ValidatedEvent};
+    use nativeview_store::TableKey;
+
+    const RING_CAP: usize = 32;
+
+    static NEXT_INSTANCE_ID: AtomicU64 = AtomicU64::new(1);
+
+    #[derive(Clone, Copy, Default)]
+    struct HandledStamp {
+        instance_id: u64,
+        surface: SurfaceId,
+        node: NodeId,
+        table: TableKey,
+        event: EventId,
+        timestamp: TimestampUs,
+    }
+
+    impl HandledStamp {
+        #[inline]
+        fn from_event(instance_id: u64, ev: &ValidatedEvent<'_>) -> Self {
+            Self {
+                instance_id,
+                surface: ev.surface(),
+                node: ev.node(),
+                table: ev.table(),
+                event: ev.event(),
+                timestamp: ev.timestamp(),
+            }
+        }
+
+        #[inline]
+        fn matches(&self, ev: &ValidatedEvent<'_>) -> bool {
+            self.instance_id != 0
+                && self.surface == ev.surface()
+                && self.node == ev.node()
+                && self.table == ev.table()
+                && self.event == ev.event()
+                && self.timestamp == ev.timestamp()
+        }
+    }
+
+    struct RuntimeHandledRing {
+        slots: [HandledStamp; RING_CAP],
+        len: usize,
+    }
+
+    impl Default for RuntimeHandledRing {
+        fn default() -> Self {
+            Self {
+                slots: [HandledStamp::default(); RING_CAP],
+                len: 0,
+            }
+        }
+    }
+
+    thread_local! {
+        static RING: RefCell<RuntimeHandledRing> = RefCell::new(RuntimeHandledRing::default());
+    }
+
+    #[inline]
+    pub(super) fn alloc_instance_id() -> u64 {
+        NEXT_INSTANCE_ID.fetch_add(1, Ordering::Relaxed)
+    }
+
+    #[inline]
+    pub(super) fn record_handled(instance_id: u64, ev: &ValidatedEvent<'_>) {
+        RING.with(|cell| {
+            let mut r = cell.borrow_mut();
+            let stamp = HandledStamp::from_event(instance_id, ev);
+            if r.len < RING_CAP {
+                let idx = r.len;
+                r.slots[idx] = stamp;
+                r.len += 1;
+            } else {
+                r.slots.copy_within(1.., 0);
+                r.slots[RING_CAP - 1] = stamp;
+            }
+        });
+    }
+
+    #[inline]
+    pub(crate) fn consume_handled(ev: &ValidatedEvent<'_>) -> bool {
+        RING.with(|cell| {
+            let mut r = cell.borrow_mut();
+            for i in 0..r.len {
+                if r.slots[i].matches(ev) {
+                    r.len -= 1;
+                    let last = r.len;
+                    if i < last {
+                        r.slots[i] = r.slots[last];
+                    }
+                    r.slots[last] = HandledStamp::default();
+                    return true;
+                }
+            }
+            false
+        })
+    }
+
+    #[inline]
+    pub(super) fn clear_instance(instance_id: u64) {
+        RING.with(|cell| {
+            let mut r = cell.borrow_mut();
+            let mut i = 0;
+            while i < r.len {
+                if r.slots[i].instance_id == instance_id {
+                    r.len -= 1;
+                    let last = r.len;
+                    if i < last {
+                        r.slots[i] = r.slots[last];
+                    }
+                    r.slots[last] = HandledStamp::default();
+                } else {
+                    i += 1;
+                }
+            }
+        });
+    }
+}
+
+/// Returns `true` and consumes the marker if a Stage 2 [`HapticPressInterceptor`] already handled
+/// `ev` during the current dispatch pass on this thread (preventing duplicate Stage 3 firing).
+#[inline]
+pub(crate) fn consume_runtime_haptic_handled(ev: &ValidatedEvent<'_>) -> bool {
+    #[cfg(feature = "runtime")]
+    {
+        runtime_dedup::consume_handled(ev)
+    }
+    #[cfg(not(feature = "runtime"))]
+    {
+        let _ = ev;
+        false
+    }
+}
+
+#[cfg(feature = "runtime")]
 mod runtime_adapter {
     use std::sync::Arc;
 
-    use nativeview_abi::ValidatedEvent;
+    use nativeview_abi::{ScrollEvent, ValidatedEvent};
     use nativeview_engine::ext::input::{
         Disposition, InputHookId, InputInterceptor, InputPriority,
     };
+    use nativeview_tables::tables::Scroll;
     use nv_runtime::{RuntimeError, RuntimeInputCtx, SurfaceRuntime};
 
-    use super::{dispatch_haptic_event, HAPTICS_INPUT_KINDS, HAPTICS_SCROLL_KINDS};
+    use super::{
+        dispatch_haptic_event, runtime_dedup, HAPTICS_INPUT_KINDS, HAPTICS_SCROLL_KINDS,
+    };
     use crate::HapticsBackend;
 
     /// Pass-through [`InputInterceptor`] (X1) for [`SurfaceRuntime`] firing declarative `nv.haptic`
     /// triggers pre-dispatch with **0 heap allocations**.
     pub struct HapticPressInterceptor<B: HapticsBackend + ?Sized = dyn HapticsBackend> {
         backend: Arc<B>,
+        instance_id: u64,
+    }
+
+    impl<B: HapticsBackend + ?Sized> Drop for HapticPressInterceptor<B> {
+        #[inline]
+        fn drop(&mut self) {
+            runtime_dedup::clear_instance(self.instance_id);
+        }
     }
 
     impl<B: HapticsBackend + ?Sized> HapticPressInterceptor<B> {
         /// Creates a new interceptor backed by `backend`.
         #[inline]
         pub fn new(backend: Arc<B>) -> Self {
-            Self { backend }
+            Self {
+                backend,
+                instance_id: runtime_dedup::alloc_instance_id(),
+            }
         }
 
         /// Borrows the underlying [`HapticsBackend`].
@@ -176,6 +330,16 @@ mod runtime_adapter {
             cx: &mut RuntimeInputCtx<'a>,
         ) -> Disposition {
             let _ = dispatch_haptic_event(cx.store(), ev, &*self.backend);
+            // Record Stage 2 handling whenever the event will be forwarded to Stage 3 so
+            // `ViewHapticInterceptor` never double-fires on the same event.
+            let reaches_stage3 = ev.scroll_event() != Some(ScrollEvent::Snap)
+                || cx
+                    .store()
+                    .try_row::<Scroll>(ev.node())
+                    .is_some_and(|s| s.listeners().contains(ScrollEvent::Snap));
+            if reaches_stage3 {
+                runtime_dedup::record_handled(self.instance_id, ev);
+            }
             Disposition::PassThrough
         }
     }
