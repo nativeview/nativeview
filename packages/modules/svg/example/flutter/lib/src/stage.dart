@@ -76,8 +76,8 @@ SvgSceneFrame buildSvgSceneFrame(
     (pictureBytes, metrics) = encodeShowcasePicture(config);
   }
 
-  final width = math.max(96.0, stageSize.width.isFinite ? stageSize.width : SvgShowcaseConfig.defaultStageSize.width);
-  final height = math.max(96.0, stageSize.height.isFinite ? stageSize.height : SvgShowcaseConfig.defaultStageSize.height);
+  final width = math.max(1.0, stageSize.width.isFinite ? stageSize.width : SvgShowcaseConfig.defaultStageSize.width);
+  final height = math.max(1.0, stageSize.height.isFinite ? stageSize.height : SvgShowcaseConfig.defaultStageSize.height);
   final svgRect = config.fitMode.svgRect(Size(width, height));
 
   // Nodes: 0 = null sentinel, 1 = root, 2 = svg node.

@@ -197,8 +197,14 @@ NvSceneTree buildShowcaseSceneTree(
   int frameId = 1,
   List<int> dirtyResources = const <int>[],
 }) {
-  final width = math.max(120.0, stageSize.width);
-  final height = math.max(100.0, stageSize.height);
+  final width = math.max(
+    1.0,
+    stageSize.width.isFinite ? stageSize.width : ShaderShowcaseConfig.referenceWidth,
+  );
+  final height = math.max(
+    1.0,
+    stageSize.height.isFinite ? stageSize.height : ShaderShowcaseConfig.referenceHeight,
+  );
 
   final b = _MiniSceneBuilder();
   final root = b.addNode(Rect.fromLTWH(0, 0, width, height));

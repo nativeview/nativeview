@@ -8,126 +8,46 @@ import NativeViewSwiftUI
 
 private func showcaseNoAppInterface(_ id: UInt32) -> UnsafeRawPointer? { nil }
 
-/// Per-instance in-memory scene state backing `NvSceneCanvasView` + `NvCanvasPaintComponent`
-/// with real `NvCanvasTables.Canvas` rows and `nv.res.draw_list` flat resources.
-private final class CanvasSceneState: @unchecked Sendable {
-    private static let pageLen = Int(nvRowIndexPageLen)
-    private static let drawListResourceId: UInt32 = 1
+/// Immutable published frame snapshot owning all raw scene slabs, `SceneFactsTable`,
+/// and pinned draw-list payload buffers until every overlapping `scene_acquire` borrow releases.
+private final class PublishedCanvasSnapshot {
+    let frameId: UInt64
+    let view: NvSceneView
+    private let facts: SceneFactsTable<NvSceneFact>
+    private let buffers: [UnsafeMutableRawPointer]
+    private let resources: [UInt32: (kind: UInt64, ptr: UnsafePointer<UInt8>?, len: Int)]
 
-    struct TableBuffer {
-        let key: Key64
-        let slot: UInt32
-        let words: Int
-        let sparse: Bool
-        var rows: [UInt32] = []
-        var owners: [UInt32] = []
-    }
-
-    private let lock = NSLock()
-    private var rows: [NvNodeRow] = [NvNodeRow()]
-    private var rects: [NvLayoutRect] = [NvLayoutRect()]
-    private var children: [UInt32] = []
-    private var tables: [TableBuffer] = []
-    private var dirtyResources: [UInt32] = []
-    private var drawListBytes: [UInt8] = []
-    private var frameId: UInt64 = 0
-    private var generation: UInt32 = 0
-    private var publishedFrameId: UInt64 = 0
-    private var cachedSceneView: NvSceneView?
-    private var pinned: [UnsafeMutableRawPointer] = []
-    private var tableViews: [NvTableView] = []
-    private var facts = SceneFactsTable<NvSceneFact>(nodeCapacity: 0) {
-        NvSceneFact(fact_id: $0, stride: $1, count: $2, data: $3)
-    }
-
-    deinit {
-        lock.lock()
-        for ptr in pinned { ptr.deallocate() }
-        pinned.removeAll()
-        lock.unlock()
-    }
-
-    func rebuild(drawListBytes: [UInt8], stageSize: CGSize, cornerRadius: Float = 12.0) -> UInt32 {
-        lock.lock()
-        defer { lock.unlock() }
-
-        for ptr in pinned { ptr.deallocate() }
-        pinned.removeAll()
-        tableViews.removeAll()
-        cachedSceneView = nil
-        publishedFrameId = 0
-        rows = [NvNodeRow()]
-        rects = [NvLayoutRect()]
-        children = []
-        tables = []
-        self.drawListBytes = drawListBytes
-        dirtyResources = [Self.drawListResourceId]
-        generation &+= 1
-        frameId &+= 1
-        if frameId == 0 { frameId = 1 }
-
-        let width = max(96.0, stageSize.width.isFinite ? stageSize.width : CanvasShowcaseConfig.defaultStageSize.width)
-        let height = max(96.0, stageSize.height.isFinite ? stageSize.height : CanvasShowcaseConfig.defaultStageSize.height)
-        let bounds = CGRect(x: 0, y: 0, width: width, height: height)
-
-        let root = addNode(parent: .null, rect: bounds)
-        let canvasNode = addNode(parent: root, rect: bounds)
-        setChildren(root, [canvasNode])
-
-        editTable(
-            NvTables.Visual.key,
-            words: NvTables.Visual.words,
-            sparse: !NvTables.Visual.dense,
-            defaults: NvTables.Visual.defaults,
-            canvasNode
-        ) { w in
-            Self.put(&w, NvTables.Visual.borderRadius, cornerRadius.bitPattern)
-        }
-        editTable(
-            NvCanvasTables.Canvas.key,
-            words: NvCanvasTables.Canvas.words,
-            sparse: true,
-            defaults: NvCanvasTables.Canvas.defaults,
-            canvasNode,
-            primary: true
-        ) { w in
-            Self.put(&w, NvCanvasTables.Canvas.drawList, Self.drawListResourceId)
-            Self.put(&w, NvCanvasTables.Canvas.generation, generation)
+    init(
+        frameId: UInt64,
+        rows: [NvNodeRow],
+        rects: [NvLayoutRect],
+        children: [UInt32],
+        tables: [CanvasSceneState.TableBuffer],
+        dirtyResources: [UInt32],
+        resourceEntries: [UInt32: (kind: UInt64, bytes: [UInt8])]
+    ) {
+        var pinned: [UnsafeMutableRawPointer] = []
+        func pin<T>(_ values: [T]) -> UnsafePointer<T>? {
+            guard !values.isEmpty else { return nil }
+            let p = UnsafeMutablePointer<T>.allocate(capacity: values.count)
+            p.initialize(from: values, count: values.count)
+            pinned.append(UnsafeMutableRawPointer(p))
+            return UnsafePointer(p)
         }
 
-        return generation
-    }
-
-    func resourcePayload(id: UInt32) -> (kind: UInt64, bytes: UnsafePointer<UInt8>?, len: Int)? {
-        lock.lock()
-        defer { lock.unlock() }
-        guard id == Self.drawListResourceId, !drawListBytes.isEmpty else { return nil }
-        return (NvDrawList.kind.value, pin(drawListBytes), drawListBytes.count)
-    }
-
-    func publish() -> NvSceneView {
-        lock.lock()
-        defer { lock.unlock() }
-
-        if let cached = cachedSceneView, publishedFrameId == frameId {
-            return cached
-        }
-
-        for ptr in pinned { ptr.deallocate() }
-        pinned.removeAll()
-
-        tableViews = tables.map { t in
+        let pageLen = Int(nvRowIndexPageLen)
+        let tableViews: [NvTableView] = tables.map { t in
             var dir: [UInt32] = []
             var pages: [UInt32] = []
             if t.sparse {
-                dir = [UInt32](repeating: .max, count: (rows.count + Self.pageLen - 1) / Self.pageLen)
+                dir = [UInt32](repeating: .max, count: (rows.count + pageLen - 1) / pageLen)
                 for (r, owner) in t.owners.enumerated() {
                     let idx = NodeId(raw: owner).index
-                    if dir[idx / Self.pageLen] == .max {
-                        dir[idx / Self.pageLen] = UInt32(pages.count / Self.pageLen)
-                        pages.append(contentsOf: repeatElement(0, count: Self.pageLen))
+                    if dir[idx / pageLen] == .max {
+                        dir[idx / pageLen] = UInt32(pages.count / pageLen)
+                        pages.append(contentsOf: repeatElement(0, count: pageLen))
                     }
-                    pages[Int(dir[idx / Self.pageLen]) * Self.pageLen + idx % Self.pageLen] = UInt32(r + 1)
+                    pages[Int(dir[idx / pageLen]) * pageLen + idx % pageLen] = UInt32(r + 1)
                 }
             }
             return NvTableView(
@@ -139,7 +59,7 @@ private final class CanvasSceneState: @unchecked Sendable {
                 dirty_count: 0,
                 detached_count: 0,
                 row_index_dir_len: UInt32(dir.count),
-                row_index_page_count: UInt32(pages.count / Self.pageLen),
+                row_index_page_count: UInt32(pages.count / pageLen),
                 _pad0: 0,
                 rows: pin(t.rows),
                 owners: pin(t.owners),
@@ -150,11 +70,20 @@ private final class CanvasSceneState: @unchecked Sendable {
             )
         }
 
-        facts = SceneFactsTable(nodeCapacity: rows.count) {
+        let facts = SceneFactsTable<NvSceneFact>(nodeCapacity: rows.count) {
             NvSceneFact(fact_id: $0, stride: $1, count: $2, data: $3)
         }
 
-        let view = NvSceneView(
+        var pinnedResources: [UInt32: (kind: UInt64, ptr: UnsafePointer<UInt8>?, len: Int)] = [:]
+        pinnedResources.reserveCapacity(resourceEntries.count)
+        for (id, entry) in resourceEntries {
+            pinnedResources[id] = (entry.kind, pin(entry.bytes), entry.bytes.count)
+        }
+
+        self.frameId = frameId
+        self.facts = facts
+        self.resources = pinnedResources
+        self.view = NvSceneView(
             schema_hash: NV_RUNTIME_SCHEMA_HASH,
             frame_id: frameId,
             node_capacity: UInt32(rows.count),
@@ -189,17 +118,167 @@ private final class CanvasSceneState: @unchecked Sendable {
             facts: UnsafePointer(facts.entries.baseAddress),
             fact_count: facts.count
         )
-        cachedSceneView = view
-        publishedFrameId = frameId
-        return view
+        self.buffers = pinned
     }
 
-    private func pin<T>(_ values: [T]) -> UnsafePointer<T>? {
-        guard !values.isEmpty else { return nil }
-        let p = UnsafeMutablePointer<T>.allocate(capacity: values.count)
-        p.initialize(from: values, count: values.count)
-        pinned.append(UnsafeMutableRawPointer(p))
-        return UnsafePointer(p)
+    deinit {
+        for ptr in buffers {
+            ptr.deallocate()
+        }
+    }
+
+    func resourcePayload(id: UInt32) -> (kind: UInt64, bytes: UnsafePointer<UInt8>?, len: Int)? {
+        guard let res = resources[id] else { return nil }
+        return (res.kind, res.ptr, res.len)
+    }
+}
+
+/// Per-instance in-memory scene state backing `NvSceneCanvasView` + `NvCanvasPaintComponent`
+/// with real `NvCanvasTables.Canvas` rows and `nv.res.draw_list` flat resources.
+internal final class CanvasSceneState: @unchecked Sendable {
+    internal static let drawListResourceId: UInt32 = 1
+
+    struct TableBuffer {
+        let key: Key64
+        let slot: UInt32
+        let words: Int
+        let sparse: Bool
+        var rows: [UInt32] = []
+        var owners: [UInt32] = []
+    }
+
+    private let lock = NSLock()
+    private var rows: [NvNodeRow] = [NvNodeRow()]
+    private var rects: [NvLayoutRect] = [NvLayoutRect()]
+    private var children: [UInt32] = []
+    private var tables: [TableBuffer] = []
+    private var dirtyResources: [UInt32] = []
+    private var resourceEntries: [UInt32: (kind: UInt64, bytes: [UInt8])] = [:]
+    private var frameId: UInt64 = 0
+    private var generation: UInt32 = 0
+    private var publishedSnapshot: PublishedCanvasSnapshot?
+    private var retiredSnapshots: [PublishedCanvasSnapshot] = []
+    private var activeBorrows: Int = 0
+
+    internal var activeBorrowCountForTesting: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return activeBorrows
+    }
+
+    internal var retiredSnapshotCountForTesting: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return retiredSnapshots.count
+    }
+
+    func rebuild(drawListBytes: [UInt8], stageSize: CGSize, cornerRadius: Float = 12.0) -> UInt32 {
+        lock.lock()
+        defer { lock.unlock() }
+
+        rows = [NvNodeRow()]
+        rects = [NvLayoutRect()]
+        children = []
+        tables = []
+        if drawListBytes.isEmpty {
+            resourceEntries.removeValue(forKey: Self.drawListResourceId)
+        } else {
+            resourceEntries[Self.drawListResourceId] = (NvDrawList.kind.value, drawListBytes)
+        }
+        dirtyResources = [Self.drawListResourceId]
+        generation &+= 1
+        frameId &+= 1
+        if frameId == 0 { frameId = 1 }
+
+        let width = max(1.0, stageSize.width.isFinite ? stageSize.width : CanvasShowcaseConfig.defaultStageSize.width)
+        let height = max(1.0, stageSize.height.isFinite ? stageSize.height : CanvasShowcaseConfig.defaultStageSize.height)
+        let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+
+        let root = addNode(parent: .null, rect: bounds)
+        let canvasNode = addNode(parent: root, rect: bounds)
+        setChildren(root, [canvasNode])
+
+        editTable(
+            NvTables.Visual.key,
+            words: NvTables.Visual.words,
+            sparse: !NvTables.Visual.dense,
+            defaults: NvTables.Visual.defaults,
+            canvasNode
+        ) { w in
+            Self.put(&w, NvTables.Visual.borderRadius, cornerRadius.bitPattern)
+        }
+        editTable(
+            NvCanvasTables.Canvas.key,
+            words: NvCanvasTables.Canvas.words,
+            sparse: true,
+            defaults: NvCanvasTables.Canvas.defaults,
+            canvasNode,
+            primary: true
+        ) { w in
+            Self.put(&w, NvCanvasTables.Canvas.drawList, Self.drawListResourceId)
+            Self.put(&w, NvCanvasTables.Canvas.generation, generation)
+        }
+
+        return generation
+    }
+
+    func acquireScene() -> NvSceneView {
+        lock.lock()
+        defer { lock.unlock() }
+        let snapshot = ensurePublishedLocked()
+        activeBorrows += 1
+        return snapshot.view
+    }
+
+    func releaseScene() -> Int32 {
+        let retiredToDrop: [PublishedCanvasSnapshot]
+        lock.lock()
+        guard activeBorrows > 0 else {
+            lock.unlock()
+            return Int32(NV_RUNTIME_INVALID_ARG.rawValue)
+        }
+        activeBorrows -= 1
+        if activeBorrows == 0, !retiredSnapshots.isEmpty {
+            retiredToDrop = retiredSnapshots
+            retiredSnapshots.removeAll(keepingCapacity: true)
+        } else {
+            retiredToDrop = []
+        }
+        lock.unlock()
+        _ = retiredToDrop
+        return 0
+    }
+
+    func resourcePayload(id: UInt32) -> (kind: UInt64, bytes: UnsafePointer<UInt8>?, len: Int)? {
+        lock.lock()
+        defer { lock.unlock() }
+        let snapshot: PublishedCanvasSnapshot
+        if activeBorrows > 0, let current = publishedSnapshot {
+            snapshot = current
+        } else {
+            snapshot = ensurePublishedLocked()
+        }
+        return snapshot.resourcePayload(id: id)
+    }
+
+    private func ensurePublishedLocked() -> PublishedCanvasSnapshot {
+        if let current = publishedSnapshot, current.frameId == frameId {
+            return current
+        }
+        if let old = publishedSnapshot, activeBorrows > 0 {
+            retiredSnapshots.append(old)
+        }
+        let next = PublishedCanvasSnapshot(
+            frameId: frameId,
+            rows: rows,
+            rects: rects,
+            children: children,
+            tables: tables,
+            dirtyResources: dirtyResources,
+            resourceEntries: resourceEntries
+        )
+        publishedSnapshot = next
+        return next
     }
 
     private func addNode(parent: NodeId, rect: CGRect) -> NodeId {
@@ -337,10 +416,18 @@ private final class CanvasRuntimeRegistry: @unchecked Sendable {
             else {
                 return Int32(NV_RUNTIME_NOT_FOUND.rawValue)
             }
-            out?.pointee = state.publish()
+            guard let out else { return Int32(NV_RUNTIME_INVALID_ARG.rawValue) }
+            out.pointee = state.acquireScene()
             return 0
         }
-        a.scene_release = { _ in 0 }
+        a.scene_release = { handle in
+            guard let handle,
+                  let state = CanvasRuntimeRegistry.shared.state(forSurface: UInt32(UInt(bitPattern: handle)))
+            else {
+                return Int32(NV_RUNTIME_NOT_FOUND.rawValue)
+            }
+            return state.releaseScene()
+        }
         a.get_metrics = { _, _ in 0 }
         a.pair_connect = { _, _, _ in 0 }
         a.pair_disconnect = { _ in 0 }
@@ -431,7 +518,7 @@ public final class CanvasShowcaseSceneBridge: ObservableObject {
     public let paintComponent: NvCanvasPaintComponent
     @Published public private(set) var metrics: DrawListMetrics
     @Published public private(set) var generation: UInt32 = 0
-    private let state: CanvasSceneState
+    internal let state: CanvasSceneState
     private var lastSize: CGSize = CanvasShowcaseConfig.defaultStageSize
 
     public init(

@@ -95,9 +95,9 @@ enum ShowcaseFitMode {
   final String keyName;
 
   Rect svgRect(Size stageSize) {
-    const pad = 12.0;
-    final availW = math.max(64.0, stageSize.width - pad * 2.0);
-    final availH = math.max(64.0, stageSize.height - pad * 2.0);
+    final pad = math.min(12.0, math.min(stageSize.width, stageSize.height) * 0.25);
+    final availW = math.max(1.0, stageSize.width - pad * 2.0);
+    final availH = math.max(1.0, stageSize.height - pad * 2.0);
     switch (this) {
       case ShowcaseFitMode.wide:
         return Rect.fromLTWH(pad, pad, availW, availH);

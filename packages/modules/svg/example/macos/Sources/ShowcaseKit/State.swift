@@ -122,9 +122,9 @@ public enum ShowcaseFitMode: String, CaseIterable, Identifiable, Sendable {
     }
 
     public func svgRect(in stageSize: CGSize) -> CGRect {
-        let pad: CGFloat = 12
-        let availW = max(64, stageSize.width - pad * 2)
-        let availH = max(64, stageSize.height - pad * 2)
+        let pad: CGFloat = min(12, min(stageSize.width, stageSize.height) * 0.25)
+        let availW = max(1, stageSize.width - pad * 2)
+        let availH = max(1, stageSize.height - pad * 2)
         switch self {
         case .wide:
             return CGRect(x: pad, y: pad, width: availW, height: availH)

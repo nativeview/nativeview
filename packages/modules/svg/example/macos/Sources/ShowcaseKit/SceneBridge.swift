@@ -8,12 +8,141 @@ import NativeViewSwiftUI
 
 private func showcaseNoAppInterface(_ id: UInt32) -> UnsafeRawPointer? { nil }
 
+/// Immutable published frame snapshot owning all raw scene slabs, `SceneFactsTable`,
+/// and pinned SVG picture buffers until every overlapping `scene_acquire` borrow releases.
+private final class PublishedSvgSnapshot {
+    let frameId: UInt64
+    let view: NvSceneView
+    private let facts: SceneFactsTable<NvSceneFact>
+    private let buffers: [UnsafeMutableRawPointer]
+    private let resources: [UInt32: (kind: UInt64, ptr: UnsafePointer<UInt8>?, len: Int)]
+
+    init(
+        frameId: UInt64,
+        rows: [NvNodeRow],
+        rects: [NvLayoutRect],
+        children: [UInt32],
+        tables: [SvgSceneState.TableBuffer],
+        dirtyResources: [UInt32],
+        isRtl: Bool,
+        resourceEntries: [UInt32: (kind: UInt64, bytes: [UInt8])]
+    ) {
+        var pinned: [UnsafeMutableRawPointer] = []
+        func pin<T>(_ values: [T]) -> UnsafePointer<T>? {
+            guard !values.isEmpty else { return nil }
+            let p = UnsafeMutablePointer<T>.allocate(capacity: values.count)
+            p.initialize(from: values, count: values.count)
+            pinned.append(UnsafeMutableRawPointer(p))
+            return UnsafePointer(p)
+        }
+
+        let pageLen = Int(nvRowIndexPageLen)
+        let tableViews: [NvTableView] = tables.map { t in
+            var dir: [UInt32] = []
+            var pages: [UInt32] = []
+            if t.sparse {
+                dir = [UInt32](repeating: .max, count: (rows.count + pageLen - 1) / pageLen)
+                for (r, owner) in t.owners.enumerated() {
+                    let idx = NodeId(raw: owner).index
+                    if dir[idx / pageLen] == .max {
+                        dir[idx / pageLen] = UInt32(pages.count / pageLen)
+                        pages.append(contentsOf: repeatElement(0, count: pageLen))
+                    }
+                    pages[Int(dir[idx / pageLen]) * pageLen + idx % pageLen] = UInt32(r + 1)
+                }
+            }
+            return NvTableView(
+                key_lo: t.key.lo,
+                key_hi: t.key.hi,
+                slot: t.slot,
+                words: UInt32(t.words),
+                row_count: UInt32(t.rows.count / t.words),
+                dirty_count: 0,
+                detached_count: 0,
+                row_index_dir_len: UInt32(dir.count),
+                row_index_page_count: UInt32(pages.count / pageLen),
+                _pad0: 0,
+                rows: pin(t.rows),
+                owners: pin(t.owners),
+                dirty_owners: nil,
+                detached_owners: nil,
+                row_index_dir: pin(dir),
+                row_index_pages: pin(pages)
+            )
+        }
+
+        let facts = SceneFactsTable<NvSceneFact>(nodeCapacity: rows.count) {
+            NvSceneFact(fact_id: $0, stride: $1, count: $2, data: $3)
+        }
+        let dirByte: UInt8 = isRtl ? UInt8(nvLayoutDirRtl) : 0
+        for i in 0 ..< rows.count {
+            facts.layoutDirection[i] = dirByte
+        }
+
+        var pinnedResources: [UInt32: (kind: UInt64, ptr: UnsafePointer<UInt8>?, len: Int)] = [:]
+        pinnedResources.reserveCapacity(resourceEntries.count)
+        for (id, entry) in resourceEntries {
+            pinnedResources[id] = (entry.kind, pin(entry.bytes), entry.bytes.count)
+        }
+
+        self.frameId = frameId
+        self.facts = facts
+        self.resources = pinnedResources
+        self.view = NvSceneView(
+            schema_hash: NV_RUNTIME_SCHEMA_HASH,
+            frame_id: frameId,
+            node_capacity: UInt32(rows.count),
+            dirty_count: 0,
+            removed_count: 0,
+            text_slab_len: 0,
+            children_slab_len: UInt32(children.count),
+            table_count: UInt32(tableViews.count),
+            scroll_count: 0,
+            scene_epoch: 1,
+            dirty_resource_count: UInt32(dirtyResources.count),
+            moved_count: 0,
+            paragraph_count: 0,
+            paragraph_run_count: 0,
+            paragraph_text_len: 0,
+            overlay_count: 0,
+            rows: pin(rows),
+            rects: pin(rects),
+            text_slab: nil,
+            children_slab: pin(children),
+            dirty_indices: nil,
+            removed_ids: nil,
+            tables: pin(tableViews),
+            scroll_offsets: nil,
+            dirty_resources: pin(dirtyResources),
+            moved_indices: nil,
+            node_to_paragraph: nil,
+            paragraphs: nil,
+            paragraph_runs: nil,
+            paragraph_text: nil,
+            overlays: nil,
+            facts: UnsafePointer(facts.entries.baseAddress),
+            fact_count: facts.count
+        )
+        self.buffers = pinned
+    }
+
+    deinit {
+        for ptr in buffers {
+            ptr.deallocate()
+        }
+    }
+
+    func resourcePayload(id: UInt32) -> (kind: UInt64, bytes: UnsafePointer<UInt8>?, len: Int)? {
+        guard let res = resources[id] else { return nil }
+        return (res.kind, res.ptr, res.len)
+    }
+}
+
 /// Per-instance in-memory scene state backing `NvSceneCanvasView` + `NvSvgPaintComponent`
 /// with real `NvSvgTables.Svg` rows, inherited `NvTables.Typography.color`, RTL `SceneFacts`,
 /// and `nv.res.svg_picture` flat resources.
-private final class SvgSceneState: @unchecked Sendable {
-    private static let pageLen = Int(nvRowIndexPageLen)
-    private static let pictureResourceId: UInt32 = 1
+internal final class SvgSceneState: @unchecked Sendable {
+    internal static let pictureResourceId: UInt32 = 1
 
     struct TableBuffer {
         let key: Key64
@@ -30,22 +159,23 @@ private final class SvgSceneState: @unchecked Sendable {
     private var children: [UInt32] = []
     private var tables: [TableBuffer] = []
     private var dirtyResources: [UInt32] = []
-    private var pictureBytes: [UInt8] = []
+    private var resourceEntries: [UInt32: (kind: UInt64, bytes: [UInt8])] = [:]
     private var isRtl: Bool = false
     private var frameId: UInt64 = 0
-    private var publishedFrameId: UInt64 = 0
-    private var cachedSceneView: NvSceneView?
-    private var pinned: [UnsafeMutableRawPointer] = []
-    private var tableViews: [NvTableView] = []
-    private var facts = SceneFactsTable<NvSceneFact>(nodeCapacity: 0) {
-        NvSceneFact(fact_id: $0, stride: $1, count: $2, data: $3)
+    private var publishedSnapshot: PublishedSvgSnapshot?
+    private var retiredSnapshots: [PublishedSvgSnapshot] = []
+    private var activeBorrows: Int = 0
+
+    internal var activeBorrowCountForTesting: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return activeBorrows
     }
 
-    deinit {
+    internal var retiredSnapshotCountForTesting: Int {
         lock.lock()
-        for ptr in pinned { ptr.deallocate() }
-        pinned.removeAll()
-        lock.unlock()
+        defer { lock.unlock() }
+        return retiredSnapshots.count
     }
 
     func rebuild(
@@ -57,23 +187,22 @@ private final class SvgSceneState: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
 
-        for ptr in pinned { ptr.deallocate() }
-        pinned.removeAll()
-        tableViews.removeAll()
-        cachedSceneView = nil
-        publishedFrameId = 0
         rows = [NvNodeRow()]
         rects = [NvLayoutRect()]
         children = []
         tables = []
-        self.pictureBytes = pictureBytes
+        if pictureBytes.isEmpty {
+            resourceEntries.removeValue(forKey: Self.pictureResourceId)
+        } else {
+            resourceEntries[Self.pictureResourceId] = (NvSvgPicture.kind.value, pictureBytes)
+        }
         self.isRtl = config.isRtl
         dirtyResources = [Self.pictureResourceId]
         frameId &+= 1
         if frameId == 0 { frameId = 1 }
 
-        let width = max(96.0, stageSize.width.isFinite ? stageSize.width : SvgShowcaseConfig.defaultStageSize.width)
-        let height = max(96.0, stageSize.height.isFinite ? stageSize.height : SvgShowcaseConfig.defaultStageSize.height)
+        let width = max(1.0, stageSize.width.isFinite ? stageSize.width : SvgShowcaseConfig.defaultStageSize.width)
+        let height = max(1.0, stageSize.height.isFinite ? stageSize.height : SvgShowcaseConfig.defaultStageSize.height)
         let stageRect = CGRect(x: 0, y: 0, width: width, height: height)
         let svgRect = config.fitMode.svgRect(in: CGSize(width: width, height: height))
 
@@ -134,112 +263,64 @@ private final class SvgSceneState: @unchecked Sendable {
         }
     }
 
+    func acquireScene() -> NvSceneView {
+        lock.lock()
+        defer { lock.unlock() }
+        let snapshot = ensurePublishedLocked()
+        activeBorrows += 1
+        return snapshot.view
+    }
+
+    func releaseScene() -> Int32 {
+        let retiredToDrop: [PublishedSvgSnapshot]
+        lock.lock()
+        guard activeBorrows > 0 else {
+            lock.unlock()
+            return Int32(NV_RUNTIME_INVALID_ARG.rawValue)
+        }
+        activeBorrows -= 1
+        if activeBorrows == 0, !retiredSnapshots.isEmpty {
+            retiredToDrop = retiredSnapshots
+            retiredSnapshots.removeAll(keepingCapacity: true)
+        } else {
+            retiredToDrop = []
+        }
+        lock.unlock()
+        _ = retiredToDrop
+        return 0
+    }
+
     func resourcePayload(id: UInt32) -> (kind: UInt64, bytes: UnsafePointer<UInt8>?, len: Int)? {
         lock.lock()
         defer { lock.unlock() }
-        guard id == Self.pictureResourceId, !pictureBytes.isEmpty else { return nil }
-        return (NvSvgPicture.kind.value, pin(pictureBytes), pictureBytes.count)
+        let snapshot: PublishedSvgSnapshot
+        if activeBorrows > 0, let current = publishedSnapshot {
+            snapshot = current
+        } else {
+            snapshot = ensurePublishedLocked()
+        }
+        return snapshot.resourcePayload(id: id)
     }
 
-    func publish() -> NvSceneView {
-        lock.lock()
-        defer { lock.unlock() }
-
-        if let cached = cachedSceneView, publishedFrameId == frameId {
-            return cached
+    private func ensurePublishedLocked() -> PublishedSvgSnapshot {
+        if let current = publishedSnapshot, current.frameId == frameId {
+            return current
         }
-
-        for ptr in pinned { ptr.deallocate() }
-        pinned.removeAll()
-
-        tableViews = tables.map { t in
-            var dir: [UInt32] = []
-            var pages: [UInt32] = []
-            if t.sparse {
-                dir = [UInt32](repeating: .max, count: (rows.count + Self.pageLen - 1) / Self.pageLen)
-                for (r, owner) in t.owners.enumerated() {
-                    let idx = NodeId(raw: owner).index
-                    if dir[idx / Self.pageLen] == .max {
-                        dir[idx / Self.pageLen] = UInt32(pages.count / Self.pageLen)
-                        pages.append(contentsOf: repeatElement(0, count: Self.pageLen))
-                    }
-                    pages[Int(dir[idx / Self.pageLen]) * Self.pageLen + idx % Self.pageLen] = UInt32(r + 1)
-                }
-            }
-            return NvTableView(
-                key_lo: t.key.lo,
-                key_hi: t.key.hi,
-                slot: t.slot,
-                words: UInt32(t.words),
-                row_count: UInt32(t.rows.count / t.words),
-                dirty_count: 0,
-                detached_count: 0,
-                row_index_dir_len: UInt32(dir.count),
-                row_index_page_count: UInt32(pages.count / Self.pageLen),
-                _pad0: 0,
-                rows: pin(t.rows),
-                owners: pin(t.owners),
-                dirty_owners: nil,
-                detached_owners: nil,
-                row_index_dir: pin(dir),
-                row_index_pages: pin(pages)
-            )
+        if let old = publishedSnapshot, activeBorrows > 0 {
+            retiredSnapshots.append(old)
         }
-
-        facts = SceneFactsTable(nodeCapacity: rows.count) {
-            NvSceneFact(fact_id: $0, stride: $1, count: $2, data: $3)
-        }
-        let dirByte: UInt8 = isRtl ? UInt8(nvLayoutDirRtl) : 0
-        for i in 0 ..< rows.count {
-            facts.layoutDirection[i] = dirByte
-        }
-
-        let view = NvSceneView(
-            schema_hash: NV_RUNTIME_SCHEMA_HASH,
-            frame_id: frameId,
-            node_capacity: UInt32(rows.count),
-            dirty_count: 0,
-            removed_count: 0,
-            text_slab_len: 0,
-            children_slab_len: UInt32(children.count),
-            table_count: UInt32(tableViews.count),
-            scroll_count: 0,
-            scene_epoch: 1,
-            dirty_resource_count: UInt32(dirtyResources.count),
-            moved_count: 0,
-            paragraph_count: 0,
-            paragraph_run_count: 0,
-            paragraph_text_len: 0,
-            overlay_count: 0,
-            rows: pin(rows),
-            rects: pin(rects),
-            text_slab: nil,
-            children_slab: pin(children),
-            dirty_indices: nil,
-            removed_ids: nil,
-            tables: pin(tableViews),
-            scroll_offsets: nil,
-            dirty_resources: pin(dirtyResources),
-            moved_indices: nil,
-            node_to_paragraph: nil,
-            paragraphs: nil,
-            paragraph_runs: nil,
-            paragraph_text: nil,
-            overlays: nil,
-            facts: UnsafePointer(facts.entries.baseAddress),
-            fact_count: facts.count
+        let next = PublishedSvgSnapshot(
+            frameId: frameId,
+            rows: rows,
+            rects: rects,
+            children: children,
+            tables: tables,
+            dirtyResources: dirtyResources,
+            isRtl: isRtl,
+            resourceEntries: resourceEntries
         )
-        cachedSceneView = view
-        publishedFrameId = frameId
-        return view
-    }
-
-    private func pin<T>(_ values: [T]) -> UnsafePointer<T>? {
-        guard !values.isEmpty else { return nil }
-        let p = UnsafeMutablePointer<T>.allocate(capacity: values.count)
-        p.initialize(from: values, count: values.count)
-        pinned.append(UnsafeMutableRawPointer(p))
-        return UnsafePointer(p)
+        publishedSnapshot = next
+        return next
     }
 
     private func addNode(parent: NodeId, rect: CGRect) -> NodeId {
@@ -377,10 +458,18 @@ private final class SvgRuntimeRegistry: @unchecked Sendable {
             else {
                 return Int32(NV_RUNTIME_NOT_FOUND.rawValue)
             }
-            out?.pointee = state.publish()
+            guard let out else { return Int32(NV_RUNTIME_INVALID_ARG.rawValue) }
+            out.pointee = state.acquireScene()
             return 0
         }
-        a.scene_release = { _ in 0 }
+        a.scene_release = { handle in
+            guard let handle,
+                  let state = SvgRuntimeRegistry.shared.state(forSurface: UInt32(UInt(bitPattern: handle)))
+            else {
+                return Int32(NV_RUNTIME_NOT_FOUND.rawValue)
+            }
+            return state.releaseScene()
+        }
         a.get_metrics = { _, _ in 0 }
         a.pair_connect = { _, _, _ in 0 }
         a.pair_disconnect = { _ in 0 }
@@ -470,7 +559,7 @@ public final class SvgShowcaseSceneBridge: ObservableObject {
     public let controller: NvSurfaceController
     public let paintComponent: NvSvgPaintComponent
     @Published public private(set) var metrics: PictureMetrics
-    private let state: SvgSceneState
+    internal let state: SvgSceneState
     private var lastSize: CGSize = SvgShowcaseConfig.defaultStageSize
 
     public init(

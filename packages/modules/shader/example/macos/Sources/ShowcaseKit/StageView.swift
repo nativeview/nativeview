@@ -293,7 +293,7 @@ public struct ShaderShowcaseView: View {
     }
 
     private var diagnosticsPanel: some View {
-        let stats = bridge.stats
+        let diag = bridge.diagnostics
         let items = config.uniformReadout
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -307,10 +307,10 @@ public struct ShaderShowcaseView: View {
 
             HStack(spacing: 16) {
                 metricCell(title: "Backend", value: bridge.isMetalAvailable ? "Metal GPU" : "CPU Ref")
-                metricCell(title: "GPU Renders", value: "\(stats.gpuRenders)")
-                metricCell(title: "Pipelines", value: "\(stats.cachedPipelines)")
-                metricCell(title: "Pooled Tex", value: "\(stats.pooledTextures)")
-                metricCell(title: "Frame Cache", value: "\(bridge.cachedFrameCount)")
+                metricCell(title: "GPU Renders", value: "\(diag.gpuRenders)")
+                metricCell(title: "Pipelines", value: "\(diag.cachedPipelines)")
+                metricCell(title: "Pooled Tex", value: "\(diag.pooledTextures)")
+                metricCell(title: "Frame Cache", value: "\(diag.cachedFrameCount)")
             }
 
             Divider()

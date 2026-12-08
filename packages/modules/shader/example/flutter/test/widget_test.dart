@@ -302,4 +302,11 @@ void main() {
       scenePainter.dispose();
     }
   });
+
+  test('buildShowcaseSceneTree honors small viewports without 120x100 clamping', () {
+    const smallSize = Size(96, 64);
+    final tree = buildShowcaseSceneTree(const ShaderShowcaseConfig(), smallSize);
+    expect(tree.rectOf(1), const Rect.fromLTWH(0, 0, 96, 64));
+    expect(tree.rectOf(2), const Rect.fromLTWH(0, 0, 96, 64));
+  });
 }

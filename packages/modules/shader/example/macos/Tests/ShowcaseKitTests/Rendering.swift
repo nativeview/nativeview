@@ -5,7 +5,7 @@ import NativeViewShaderApple
 import NativeViewShaderSwiftUI
 import NativeViewSwiftUI
 import NativeViewSwiftUITestSupport
-import ShowcaseKit
+@testable import ShowcaseKit
 import SwiftUI
 import XCTest
 
@@ -219,5 +219,85 @@ final class ShowcaseRenderingTests: XCTestCase {
         let snapshot = try XCTUnwrap(viewRenderer.cgImage)
         XCTAssertGreaterThan(snapshot.width, 0)
         XCTAssertGreaterThan(snapshot.height, 0)
+    }
+
+    @MainActor
+    func testOverlappingSceneAcquireAndUpdateKeepsBorrowedSceneAndResourcesValidUntilRelease() throws {
+        let bridge = try ShaderShowcaseSceneBridge()
+        let initialConfig = ShaderShowcaseConfig(mode: .customPlasma, palette: .oceanic, timeS: 0.25)
+        let initialSize = CGSize(width: 96, height: 64)
+        bridge.update(config: initialConfig, stageSize: initialSize)
+        XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 0)
+        XCTAssertEqual(bridge.state.retiredSnapshotCountForTesting, 0)
+
+        let expectedUniforms = initialConfig.encodedUniformBytes()
+        let expectedSource = CustomShaderSources.encodedPlasmaSource()
+
+        try bridge.controller.session.withScene { borrowedScene in
+            XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 1)
+            let initialFrameId = borrowedScene.frameId
+            let initialRect = try XCTUnwrap(borrowedScene.rect(2))
+            XCTAssertEqual(initialRect.width, 96, accuracy: 0.01)
+            XCTAssertEqual(initialRect.height, 64, accuracy: 0.01)
+
+            // Borrow raw resource pointers before concurrent rebuild/sync cycles run.
+            let borrowedUniforms = try XCTUnwrap(bridge.state.resourcePayload(id: SceneState.uniformsResourceId))
+            let borrowedSource = try XCTUnwrap(bridge.state.resourcePayload(id: SceneState.sourceResourceId))
+            let uniformPtr = try XCTUnwrap(borrowedUniforms.slice.ptr)
+            let sourcePtr = try XCTUnwrap(borrowedSource.slice.ptr)
+
+            // Rebuild & publish several frames with different sizes/palettes/sources while borrowed.
+            for step in 0 ..< 6 {
+                let nextConfig = ShaderShowcaseConfig(
+                    mode: step % 2 == 0 ? .meshGradient : .customPlasma,
+                    palette: step % 2 == 0 ? .sunset : .emerald,
+                    timeS: Float(step) * 0.5
+                )
+                bridge.update(
+                    config: nextConfig,
+                    stageSize: CGSize(width: 140 + step * 10, height: 80 + step * 5),
+                    customSourceBytes: Array("step-\(step)".utf8)
+                )
+            }
+
+            XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 1)
+            XCTAssertGreaterThanOrEqual(bridge.state.retiredSnapshotCountForTesting, 1)
+
+            // Previously borrowed scene view, rects, facts, and raw resource slices must remain intact.
+            XCTAssertEqual(borrowedScene.frameId, initialFrameId)
+            XCTAssertEqual(borrowedScene.nodeCapacity, 3)
+            let postUpdateRect = try XCTUnwrap(borrowedScene.rect(2))
+            XCTAssertEqual(postUpdateRect.width, 96, accuracy: 0.01)
+            XCTAssertEqual(postUpdateRect.height, 64, accuracy: 0.01)
+            XCTAssertEqual(Array(UnsafeBufferPointer(start: uniformPtr, count: borrowedUniforms.slice.len)), expectedUniforms)
+            XCTAssertEqual(Array(UnsafeBufferPointer(start: sourcePtr, count: borrowedSource.slice.len)), expectedSource)
+        }
+
+        // Releasing the final borrow drains every retired snapshot.
+        XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 0)
+        XCTAssertEqual(bridge.state.retiredSnapshotCountForTesting, 0)
+    }
+
+    @MainActor
+    func testPublishedDiagnosticsUpdateLiveAfterRenderingAndSmallViewportIsNotClamped() throws {
+        let renderer = NvShaderMetalRenderer(maxCachedPipelines: 16, maxPooledTextures: 4)
+        let bridge = try ShaderShowcaseSceneBridge(renderer: renderer)
+        XCTAssertEqual(bridge.diagnostics.gpuRenders, 0)
+        XCTAssertEqual(bridge.diagnostics.cachedPipelines, 0)
+        XCTAssertEqual(bridge.diagnostics.cachedFrameCount, 0)
+
+        let smallSize = CGSize(width: 64, height: 48)
+        bridge.update(config: ShaderShowcaseConfig(mode: .meshGradient, palette: .oceanic), stageSize: smallSize)
+        try bridge.controller.session.withScene { scene in
+            let rect = try XCTUnwrap(scene.rect(2))
+            XCTAssertEqual(rect.width, 64, accuracy: 0.01)
+            XCTAssertEqual(rect.height, 48, accuracy: 0.01)
+        }
+
+        _ = try XCTUnwrap(nvRenderScene(bridge.controller.store, width: smallSize.width, height: smallSize.height))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(bridge.diagnostics.gpuRenders, 1)
+        XCTAssertEqual(bridge.diagnostics.cachedPipelines, 1)
+        XCTAssertEqual(bridge.diagnostics.cachedFrameCount, 1)
     }
 }

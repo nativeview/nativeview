@@ -4,7 +4,7 @@ import NativeViewHost
 import NativeViewSvgApple
 import NativeViewSvgSwiftUI
 import NativeViewSwiftUI
-import ShowcaseKit
+@testable import ShowcaseKit
 import SwiftUI
 import XCTest
 
@@ -200,5 +200,47 @@ final class RenderVerificationTests: XCTestCase {
         let cg = try XCTUnwrap(renderer.cgImage)
         XCTAssertGreaterThan(cg.width, 0)
         XCTAssertGreaterThan(cg.height, 0)
+    }
+
+    @MainActor
+    func testOverlappingSceneAcquireAndUpdateKeepsBorrowedSceneAndResourcesValidUntilRelease() throws {
+        let initialSize = CGSize(width: 64, height: 48)
+        let initialConfig = SvgShowcaseConfig(scene: .iconsTint, tint: .ocean, isRtl: true, mirrorDirectional: true)
+        let expectedBytes = SvgSceneBuilder.encode(config: initialConfig).bytes
+        let bridge = try SvgShowcaseSceneBridge(initialConfig: initialConfig, stageSize: initialSize, cornerRadius: 0)
+        XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 0)
+        XCTAssertEqual(bridge.state.retiredSnapshotCountForTesting, 0)
+
+        try bridge.controller.session.withScene { borrowedScene in
+            XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 1)
+            let initialFrameId = borrowedScene.frameId
+            let initialRootRect = try XCTUnwrap(borrowedScene.rect(1))
+            XCTAssertEqual(initialRootRect.width, 64, accuracy: 0.01)
+            XCTAssertEqual(initialRootRect.height, 48, accuracy: 0.01)
+
+            let borrowedPayload = try XCTUnwrap(bridge.state.resourcePayload(id: SvgSceneState.pictureResourceId))
+            let payloadPtr = try XCTUnwrap(borrowedPayload.bytes)
+
+            for scene in ShowcaseScene.allCases {
+                bridge.update(
+                    config: SvgShowcaseConfig(scene: scene, tint: .sunset, isRtl: false),
+                    stageSize: CGSize(width: 320, height: 160),
+                    cornerRadius: 10
+                )
+            }
+
+            XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 1)
+            XCTAssertGreaterThanOrEqual(bridge.state.retiredSnapshotCountForTesting, 1)
+
+            XCTAssertEqual(borrowedScene.frameId, initialFrameId)
+            let postUpdateRootRect = try XCTUnwrap(borrowedScene.rect(1))
+            XCTAssertEqual(postUpdateRootRect.width, 64, accuracy: 0.01)
+            XCTAssertEqual(postUpdateRootRect.height, 48, accuracy: 0.01)
+            XCTAssertEqual(borrowedScene.facts.layoutDirection[1], UInt8(nvLayoutDirRtl))
+            XCTAssertEqual(Array(UnsafeBufferPointer(start: payloadPtr, count: borrowedPayload.len)), expectedBytes)
+        }
+
+        XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 0)
+        XCTAssertEqual(bridge.state.retiredSnapshotCountForTesting, 0)
     }
 }
