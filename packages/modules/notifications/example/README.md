@@ -1,6 +1,6 @@
 # `nativeview-notifications` Standalone Showcase Examples
 
-Interactive cross-platform showcases exercising `nativeview-notifications` across Desktop Skia, Web WASM, Apple SwiftUI (macOS), Android, and Flutter:
+Interactive cross-platform showcases exercising `nativeview-notifications` across Desktop Skia, Web WASM, Apple SwiftUI (macOS), Linux GTK4 + GIO D-Bus, Android, and Flutter:
 
 - Checking and requesting notification permission (`check_permission` / `request_permission`),
 - Posting instant and delayed notifications with title, body, subtitle, tag, urgency, silent delivery, and action buttons,
@@ -48,6 +48,17 @@ Standalone SwiftPM showcase in `packages/modules/notifications/example/macos/` d
 swift run --package-path packages/modules/notifications/example/macos NotificationsShowcaseApp
 swift build --package-path packages/modules/notifications/example/macos -Xswiftc -warnings-as-errors
 swift test --package-path packages/modules/notifications/example/macos -Xswiftc -warnings-as-errors
+```
+
+## Linux GTK4 + GIO D-Bus (`linux/`)
+
+Standalone CMake C++20/C11 GTK4 showcase in `packages/modules/notifications/example/linux/` wired directly to `nv::notifications::linux_host::LinuxNotificationsHost` and the pure-C11 GIO `org.freedesktop.Notifications` core (`../../linux/core.c`). Exercises permission checks, posting notifications with ID/title/body/urgency/silent controls, single and bulk cancellation, event polling, and generated `NvNotificationsPolicy` validation probes.
+
+```bash
+cmake -S packages/modules/notifications/example/linux -B packages/modules/notifications/example/linux/build
+cmake --build packages/modules/notifications/example/linux/build
+ctest --test-dir packages/modules/notifications/example/linux/build --output-on-failure
+./packages/modules/notifications/example/linux/build/notifications_linux_showcase
 ```
 
 ## Android (`android/`)
