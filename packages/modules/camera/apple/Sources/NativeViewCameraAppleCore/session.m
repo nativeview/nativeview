@@ -46,9 +46,10 @@
 - (void)emitSessionState:(NvHybridCameraSessionState)state {
   NvCameraAppleCoreObj* coreObj = self.coreObj;
   if (coreObj == nil || self.sessionId == 0u) return;
-  const NvDirectEventSink sink = nv_cam_apple_get_sink(coreObj);
-  if (sink.emit_fn != NULL) {
+  NvDirectEventSink sink;
+  if (nv_cam_apple_begin_sink_cb(coreObj, &sink)) {
     (void)nv_mod_camera_push_session_state_changed(sink, self.surface, self.sessionId, state);
+    nv_cam_apple_end_sink_cb(coreObj);
   }
 }
 
@@ -69,10 +70,10 @@
     NSError* err = note.userInfo[AVCaptureSessionErrorKey];
     const uint32_t code = err != nil ? (uint32_t)err.code : 1u;
     const char* msg = err.localizedDescription.UTF8String ?: "AVCaptureSession runtime error";
-    const NvDirectEventSink sink = nv_cam_apple_get_sink(coreObj);
-    if (sink.emit_fn != NULL) {
-      (void)nv_mod_camera_push_error(
-          sink, strong.surface, strong.sessionId, code, nv_c11_str_view(msg));
+    NvDirectEventSink sink;
+    if (nv_cam_apple_begin_sink_cb(coreObj, &sink)) {
+      (void)nv_mod_camera_push_error(sink, strong.surface, strong.sessionId, code, nv_c11_str_view(msg));
+      nv_cam_apple_end_sink_cb(coreObj);
     }
   }]];
 
@@ -128,9 +129,10 @@
           break;
       }
     }
-    const NvDirectEventSink sink = nv_cam_apple_get_sink(coreObj);
-    if (sink.emit_fn != NULL) {
+    NvDirectEventSink sink;
+    if (nv_cam_apple_begin_sink_cb(coreObj, &sink)) {
       (void)nv_mod_camera_push_interrupted(sink, strong.surface, strong.sessionId, reason);
+      nv_cam_apple_end_sink_cb(coreObj);
     }
     [strong emitSessionState:NV_HYBRID_CAMERA_SESSION_STATE_INTERRUPTED];
   }]];

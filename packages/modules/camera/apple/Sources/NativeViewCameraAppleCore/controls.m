@@ -482,11 +482,12 @@ int32_t nv_cam_apple_start_recording_impl(
           localOpts.enable_audio && session.audioOutput != nil, hdr, pixFmt, &st, &diskFull);
       if (rec == nil) {
         if (diskFull) {
-          const NvDirectEventSink sink = nv_cam_apple_get_sink(strongCore);
-          if (sink.emit_fn != NULL) {
+          NvDirectEventSink sink;
+          if (nv_cam_apple_begin_sink_cb(strongCore, &sink)) {
             (void)nv_mod_camera_push_error(
                 sink, session.surface, session_id, NV_HYBRID_CAMERA_ERROR_CODE_DISK_FULL,
                 nv_c11_str_view("disk full: insufficient free space to start recording"));
+            nv_cam_apple_end_sink_cb(strongCore);
           }
         }
         nv_mod_camera_start_recording_complete_err(on_done, done_ctx, request_id, st);

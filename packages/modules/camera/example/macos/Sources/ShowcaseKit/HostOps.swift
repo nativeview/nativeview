@@ -18,9 +18,14 @@ private let syncBytesTrampoline: NvBytesSink = { ctx, ptr, len in
     }
 }
 
+/// Single-shot ownership box for C-ABI async completion callbacks (`NvAsyncBytesDone`).
+///
+/// Ownership contract: `invokeAsync` transfers a `+1` retained pointer (`Unmanaged.passRetained`)
+/// to the C-ABI op. When the op returns `ModStatus.ok`, it owns that reference and must invoke
+/// `asyncBytesTrampoline` exactly once, which consumes the `+1` reference via `takeRetainedValue()`.
+/// When the op synchronously returns a non-OK status, `invokeAsync` releases the `+1` reference
+/// immediately and the trampoline must not be invoked.
 private final class AsyncCompletionBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var completed = false
     private let callback: @Sendable (Int32, [UInt8]) -> Void
 
     init(_ callback: @escaping @Sendable (Int32, [UInt8]) -> Void) {
@@ -28,13 +33,6 @@ private final class AsyncCompletionBox: @unchecked Sendable {
     }
 
     func finish(status: Int32, bytes: [UInt8]) {
-        lock.lock()
-        guard !completed else {
-            lock.unlock()
-            return
-        }
-        completed = true
-        lock.unlock()
         callback(status, bytes)
     }
 }
@@ -456,6 +454,10 @@ public final class AppleCameraOpsClient: @unchecked Sendable {
         let state = try CameraVideoEffectsState.decodeWire(from: &reader)
         try reader.requireEnd()
         return state
+    }
+
+    public func cancel(surface: NvSurfaceToken, requestId: UInt64) {
+        ops.cancel?(ops.host_ctx, surface, requestId)
     }
 
     public func onSurfaceTeardown(surface: NvSurfaceToken) {

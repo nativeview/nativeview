@@ -62,7 +62,6 @@
 #define nv_cam_apple_thermal_state_now nv_cam_apple_rs_thermal_state_now
 #define nv_cam_apple_core_obj nv_cam_apple_rs_core_obj
 #define nv_cam_apple_core_is_destroyed nv_cam_apple_rs_core_is_destroyed
-#define nv_cam_apple_get_sink nv_cam_apple_rs_get_sink
 #define nv_cam_apple_begin_sink_cb nv_cam_apple_rs_begin_sink_cb
 #define nv_cam_apple_end_sink_cb nv_cam_apple_rs_end_sink_cb
 #define nv_cam_apple_get_frame_cb nv_cam_apple_rs_get_frame_cb
@@ -360,7 +359,6 @@ NvHybridCameraThermalState nv_cam_apple_thermal_state_now(void);
 
 NvCameraAppleCoreObj* nv_cam_apple_core_obj(const NativeViewCameraAppleCore* core);
 bool nv_cam_apple_core_is_destroyed(NvCameraAppleCoreObj* coreObj);
-NvDirectEventSink nv_cam_apple_get_sink(NvCameraAppleCoreObj* coreObj);
 bool nv_cam_apple_begin_sink_cb(NvCameraAppleCoreObj* coreObj, NvDirectEventSink* out_sink);
 void nv_cam_apple_end_sink_cb(NvCameraAppleCoreObj* coreObj);
 void nv_cam_apple_get_frame_cb(

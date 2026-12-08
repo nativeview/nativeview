@@ -66,13 +66,14 @@ static void nv_recorder_emit_coded_error_once_locked(
   obj.errorEmitted = true;
   NvCameraAppleCoreObj* coreObj = obj.progressCoreObj;
   if (coreObj == nil || obj.progressSessionId == 0u) return;
-  const NvDirectEventSink sink = nv_cam_apple_get_sink(coreObj);
-  if (sink.emit_fn == NULL) return;
+  NvDirectEventSink sink;
+  if (!nv_cam_apple_begin_sink_cb(coreObj, &sink)) return;
   NSError* err = obj.writer.error;
   const uint32_t code = explicit_code != 0u ? explicit_code : (err != nil ? (uint32_t)err.code : 1u);
   const char* msg = (explicit_code != 0u ? fallback : (err.localizedDescription.UTF8String ?: fallback));
   (void)nv_mod_camera_push_error(
       sink, obj.progressSurface, obj.progressSessionId, code, nv_c11_str_view(msg));
+  nv_cam_apple_end_sink_cb(coreObj);
 }
 
 static uint64_t nv_recorder_duration_ms_locked(NvCameraAppleRecorderObj* obj) {
@@ -211,12 +212,13 @@ static int32_t nv_recorder_append_video_locked(
   NvCameraAppleCoreObj* coreObj = obj.progressCoreObj;
   if (coreObj != nil && (adj_pts_ns - obj.lastProgressAdjNs) >= kNvProgressThrottleNs) {
     obj.lastProgressAdjNs = adj_pts_ns;
-    const NvDirectEventSink sink = nv_cam_apple_get_sink(coreObj);
-    if (sink.emit_fn != NULL) {
+    NvDirectEventSink sink;
+    if (nv_cam_apple_begin_sink_cb(coreObj, &sink)) {
       const uint64_t dur_ms = nv_recorder_duration_ms_locked(obj);
       const uint64_t bytes = nv_cam_apple_recorder_file_size_at_path(obj.outputPath);
       (void)nv_mod_camera_push_recording_progress(
           sink, obj.progressSurface, obj.progressSessionId, dur_ms, bytes);
+      nv_cam_apple_end_sink_cb(coreObj);
     }
   }
   return NV_MOD_OK;

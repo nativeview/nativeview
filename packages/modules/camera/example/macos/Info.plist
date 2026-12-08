@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>io.github.nativeview.camera.showcase.macos</string>
+    <key>CFBundleName</key>
+    <string>CameraShowcaseApp</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0</string>
+    <key>NSCameraUsageDescription</key>
+    <string>CameraShowcaseApp accesses the camera for live preview, still photo capture, and video recording.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>CameraShowcaseApp accesses the microphone when recording video with audio enabled.</string>
+</dict>
+</plist>

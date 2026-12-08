@@ -18,6 +18,7 @@ enum { kNvCamMaxCancelTombstones = 256u };
   pthread_mutex_t _sinkLock;
   pthread_cond_t _sinkCv;
   uint32_t _sinkInflight;
+  uint32_t _sinkWaiters;
   NvDirectEventSink _sink;
   NvCameraAppleFrameFn _frameCb;
   void* _frameCtx;
@@ -45,6 +46,7 @@ enum { kNvCamMaxCancelTombstones = 256u };
     pthread_mutex_init(&_sinkLock, NULL);
     pthread_cond_init(&_sinkCv, NULL);
     _sinkInflight = 0u;
+    _sinkWaiters = 0u;
     _sink.sink_ctx = NULL;
     _sink.emit_fn = NULL;
     _frameCb = NULL;
@@ -75,20 +77,22 @@ enum { kNvCamMaxCancelTombstones = 256u };
     (void)note;
     NvCameraAppleCoreObj* strong = weakSelf;
     if (strong == nil) return;
-    const NvDirectEventSink sink = nv_cam_apple_get_sink(strong);
-    if (sink.emit_fn != NULL) {
+    NvDirectEventSink sink;
+    if (nv_cam_apple_begin_sink_cb(strong, &sink)) {
       const NvSurfaceToken tok = {0u, 0u};
       (void)nv_mod_camera_push_device_list_changed(sink, tok);
+      nv_cam_apple_end_sink_cb(strong);
     }
   };
   void (^emitThermal)(NSNotification*) = ^(NSNotification* note) {
     (void)note;
     NvCameraAppleCoreObj* strong = weakSelf;
     if (strong == nil) return;
-    const NvDirectEventSink sink = nv_cam_apple_get_sink(strong);
-    if (sink.emit_fn != NULL) {
+    NvDirectEventSink sink;
+    if (nv_cam_apple_begin_sink_cb(strong, &sink)) {
       const NvSurfaceToken tok = {0u, 0u};
       (void)nv_mod_camera_push_thermal_state_changed(sink, tok, nv_cam_apple_thermal_state_now());
+      nv_cam_apple_end_sink_cb(strong);
     }
   };
 
@@ -136,15 +140,6 @@ bool nv_cam_apple_core_is_destroyed(NvCameraAppleCoreObj* obj) {
 
 static _Thread_local uint32_t tl_nv_cam_apple_sink_depth = 0u;
 
-NvDirectEventSink nv_cam_apple_get_sink(NvCameraAppleCoreObj* obj) {
-  NvDirectEventSink out = {NULL, NULL};
-  if (obj == nil) return out;
-  pthread_mutex_lock(&obj->_sinkLock);
-  if (!obj->_destroyed) out = obj->_sink;
-  pthread_mutex_unlock(&obj->_sinkLock);
-  return out;
-}
-
 bool nv_cam_apple_begin_sink_cb(NvCameraAppleCoreObj* obj, NvDirectEventSink* out_sink) {
   if (obj == nil || out_sink == NULL) return false;
   pthread_mutex_lock(&obj->_sinkLock);
@@ -164,7 +159,7 @@ void nv_cam_apple_end_sink_cb(NvCameraAppleCoreObj* obj) {
   if (obj == nil) return;
   pthread_mutex_lock(&obj->_sinkLock);
   if (obj->_sinkInflight > 0u) obj->_sinkInflight -= 1u;
-  if (obj->_sinkInflight == 0u) pthread_cond_broadcast(&obj->_sinkCv);
+  if (obj->_sinkWaiters > 0u) pthread_cond_broadcast(&obj->_sinkCv);
   pthread_mutex_unlock(&obj->_sinkLock);
 }
 
@@ -563,9 +558,11 @@ void nv_camera_apple_core_destroy(NativeViewCameraAppleCore* core) {
         atomic_store_explicit(&pending->_closed, true, memory_order_release);
       }
       os_unfair_lock_unlock(&obj->_lock);
+      obj->_sinkWaiters += 1u;
       while (obj->_sinkInflight > tl_nv_cam_apple_sink_depth) {
         pthread_cond_wait(&obj->_sinkCv, &obj->_sinkLock);
       }
+      obj->_sinkWaiters -= 1u;
       pthread_mutex_unlock(&obj->_sinkLock);
 
       nv_cam_apple_uninstall_effects_observer(obj.effectsObserver);
@@ -597,9 +594,11 @@ void nv_camera_apple_core_set_event_sink(NativeViewCameraAppleCore* core, NvDire
   pthread_mutex_lock(&obj->_sinkLock);
   if (!obj->_destroyed) {
     obj->_sink = sink;
+    obj->_sinkWaiters += 1u;
     while (obj->_sinkInflight > tl_nv_cam_apple_sink_depth) {
       pthread_cond_wait(&obj->_sinkCv, &obj->_sinkLock);
     }
+    obj->_sinkWaiters -= 1u;
   }
   pthread_mutex_unlock(&obj->_sinkLock);
 }

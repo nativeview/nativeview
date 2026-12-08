@@ -7,7 +7,9 @@ import SwiftUI
 /// Layer-backed `NSView` that mounts and synchronizes `AppleCameraHost`'s `AVCaptureVideoPreviewLayer`.
 @MainActor
 public final class CameraPreviewContainerView: NSView {
-    private weak var boundHost: AppleCameraHost?
+    private weak var desiredHost: AppleCameraHost?
+    private var desiredSessionId: UInt32 = 0
+    private weak var attachedHost: AppleCameraHost?
     private var attachedSessionId: UInt32 = 0
     private var currentResizeMode: UInt8 = UInt8(NvCameraTables.Values.CameraResizeMode.cover.rawValue)
     private var currentMirrorMode: UInt8 = UInt8(NvCameraTables.Values.CameraMirrorMode.auto.rawValue)
@@ -30,7 +32,7 @@ public final class CameraPreviewContainerView: NSView {
     }
 
     public var isAttached: Bool {
-        boundHost != nil && attachedSessionId != 0
+        attachedHost != nil && attachedSessionId != 0
     }
 
     @discardableResult
@@ -44,21 +46,21 @@ public final class CameraPreviewContainerView: NSView {
         let resizeRaw = UInt8(fit.rawValue)
         let mirrorRaw = UInt8(mirror.rawValue)
         let orientRaw = UInt8(orientationLock.rawValue)
-        let selfPtr = Unmanaged.passUnretained(self).toOpaque()
+
+        currentResizeMode = resizeRaw
+        currentMirrorMode = mirrorRaw
+        currentOrientationLock = orientRaw
 
         if sessionId == 0 {
             detach()
-            currentResizeMode = resizeRaw
-            currentMirrorMode = mirrorRaw
-            currentOrientationLock = orientRaw
             lastAttachStatus = ModStatus.ok.rawValue
             return ModStatus.ok.rawValue
         }
 
-        if boundHost === host && attachedSessionId == sessionId {
-            currentResizeMode = resizeRaw
-            currentMirrorMode = mirrorRaw
-            currentOrientationLock = orientRaw
+        if attachedHost === host && attachedSessionId == sessionId {
+            desiredHost = host
+            desiredSessionId = sessionId
+            let selfPtr = Unmanaged.passUnretained(self).toOpaque()
             host.updatePreviewLayout(
                 targetViewOrLayer: selfPtr,
                 isLayer: false,
@@ -70,41 +72,57 @@ public final class CameraPreviewContainerView: NSView {
             return lastAttachStatus
         }
 
-        detach()
-        currentResizeMode = resizeRaw
-        currentMirrorMode = mirrorRaw
-        currentOrientationLock = orientRaw
-
-        let rc = host.attachPreview(
-            sessionId: sessionId,
-            targetViewOrLayer: selfPtr,
-            isLayer: false,
-            resizeMode: resizeRaw,
-            mirrorMode: mirrorRaw,
-            orientationLock: orientRaw
-        )
-        lastAttachStatus = rc
+        detachLiveLayer()
+        let rc = attachLiveLayer(host: host, sessionId: sessionId)
         if rc == ModStatus.ok.rawValue {
-            boundHost = host
-            attachedSessionId = sessionId
+            desiredHost = host
+            desiredSessionId = sessionId
+        } else {
+            desiredHost = nil
+            desiredSessionId = 0
         }
         return rc
     }
 
     public func detach() {
-        guard let host = boundHost else {
+        desiredHost = nil
+        desiredSessionId = 0
+        detachLiveLayer()
+    }
+
+    private func detachLiveLayer() {
+        guard let host = attachedHost else {
             attachedSessionId = 0
             return
         }
         let selfPtr = Unmanaged.passUnretained(self).toOpaque()
         host.detachPreview(targetViewOrLayer: selfPtr, isLayer: false)
-        boundHost = nil
+        attachedHost = nil
         attachedSessionId = 0
+    }
+
+    @discardableResult
+    private func attachLiveLayer(host: AppleCameraHost, sessionId: UInt32) -> Int32 {
+        let selfPtr = Unmanaged.passUnretained(self).toOpaque()
+        let rc = host.attachPreview(
+            sessionId: sessionId,
+            targetViewOrLayer: selfPtr,
+            isLayer: false,
+            resizeMode: currentResizeMode,
+            mirrorMode: currentMirrorMode,
+            orientationLock: currentOrientationLock
+        )
+        lastAttachStatus = rc
+        if rc == ModStatus.ok.rawValue {
+            attachedHost = host
+            attachedSessionId = sessionId
+        }
+        return rc
     }
 
     public override func layout() {
         super.layout()
-        guard let host = boundHost, attachedSessionId != 0 else { return }
+        guard let host = attachedHost, attachedSessionId != 0 else { return }
         let selfPtr = Unmanaged.passUnretained(self).toOpaque()
         host.updatePreviewLayout(
             targetViewOrLayer: selfPtr,
@@ -118,9 +136,17 @@ public final class CameraPreviewContainerView: NSView {
 
     public override func viewWillMove(toWindow newWindow: NSWindow?) {
         if newWindow == nil {
-            detach()
+            detachLiveLayer()
         }
         super.viewWillMove(toWindow: newWindow)
+    }
+
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil, !isAttached, let host = desiredHost, desiredSessionId != 0 else {
+            return
+        }
+        _ = attachLiveLayer(host: host, sessionId: desiredSessionId)
     }
 }
 

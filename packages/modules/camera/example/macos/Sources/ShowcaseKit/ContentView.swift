@@ -261,7 +261,7 @@ public struct CameraShowcaseView: View {
                 }
                 HStack {
                     Button("Start Rec") { controller.startRecording() }
-                        .disabled(controller.isRecording)
+                        .disabled(controller.isRecording || controller.isStartingRecording)
                     Button(controller.isRecordingPaused ? "Resume" : "Pause") {
                         controller.togglePauseRecording()
                     }
