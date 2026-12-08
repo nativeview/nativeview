@@ -292,6 +292,38 @@ fn cli_parses_codegen_docs_build_run_sdk_and_errors() {
         _ => panic!("expected Run"),
     }
 
+    match Cli::try_parse_from([
+        "nv",
+        "dev",
+        "-p",
+        "nativeview-docs-site",
+        "-t",
+        "ios",
+        "--device",
+        "My iPhone",
+        "--team",
+        "A1B2C3D4E5",
+    ])
+    .unwrap()
+    .command
+    {
+        Commands::Dev {
+            package,
+            target,
+            device,
+            team,
+            no_pair,
+            ..
+        } => {
+            assert_eq!(package.as_deref(), Some("nativeview-docs-site"));
+            assert_eq!(target.as_deref(), Some("ios"));
+            assert_eq!(device.as_deref(), Some("My iPhone"));
+            assert_eq!(team.as_deref(), Some("A1B2C3D4E5"));
+            assert!(!no_pair);
+        }
+        _ => panic!("expected Dev"),
+    }
+
     // Invalid invocations must be rejected cleanly.
     assert!(Cli::try_parse_from(["nv"]).is_err());
     assert!(Cli::try_parse_from(["nv", "unknown"]).is_err());

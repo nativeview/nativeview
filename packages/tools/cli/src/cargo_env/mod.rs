@@ -431,7 +431,26 @@ pub fn find_package<'a>(meta: &'a CargoMetadata, package_name: &str) -> Option<&
     meta.packages.iter().find(|p| p.name == package_name)
 }
 
+fn find_child_cdylib_package<'a>(
+    meta: &'a CargoMetadata,
+    parent: &CargoPackageInfo,
+) -> Option<&'a CargoPackageInfo> {
+    let child_manifest = parent.manifest_dir()?.join("cdylib").join("Cargo.toml");
+    let canon_child = std::fs::canonicalize(&child_manifest).ok();
+    meta.packages.iter().find(|p| {
+        p.cdylib_name.is_some()
+            && (p.manifest_path == child_manifest
+                || canon_child.as_ref().is_some_and(|c| {
+                    std::fs::canonicalize(&p.manifest_path).ok().as_ref() == Some(c)
+                }))
+    })
+}
+
 /// Selects the target `cdylib` package from `meta` given optional `--package` and `--manifest-path`.
+///
+/// For split leaf-export apps (`[INV:app-export-leaf-only]`, where `<app>/Cargo.toml` is an rlib/bin
+/// and `<app>/cdylib/Cargo.toml` exports `nv_get_interface`), automatically resolves to the child
+/// `cdylib/` package.
 pub fn select_cdylib_package<'a>(
     meta: &'a CargoMetadata,
     package: Option<&str>,
@@ -455,6 +474,9 @@ pub fn select_cdylib_package<'a>(
             });
         };
         if pkg.cdylib_name.is_none() {
+            if let Some(child) = find_child_cdylib_package(meta, pkg) {
+                return Ok(child);
+            }
             return Err(format!(
                 "package '{}' has no `cdylib` library target (add `crate-type = [\"cdylib\"]` under `[lib]` in {})",
                 pkg.name,
@@ -473,6 +495,9 @@ pub fn select_cdylib_package<'a>(
                     .is_some_and(|c| std::fs::canonicalize(&p.manifest_path).ok().as_ref() == Some(c))
         }) {
             if exact.cdylib_name.is_none() {
+                if let Some(child) = find_child_cdylib_package(meta, exact) {
+                    return Ok(child);
+                }
                 return Err(format!(
                     "package '{}' at {} has no `cdylib` library target (add `crate-type = [\"cdylib\"]` under `[lib]`)",
                     exact.name,

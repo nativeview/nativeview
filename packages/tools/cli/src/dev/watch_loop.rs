@@ -94,6 +94,7 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
     loop {
         let mut changed_paths: Vec<PathBuf> = Vec::new();
         let mut force_scan_epoch: Option<u64> = None;
+        let mut manual_rebuild = false;
 
         select! {
             recv(notify_rx) -> ev => {
@@ -107,21 +108,56 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
                 }
             }
             recv(trigger_rx) -> trig => {
-                if let Ok(WatchTrigger::ForceScan { paths, target_scan_epoch }) = trig {
-                    force_scan_epoch = Some(target_scan_epoch);
-                    drain_notify_events(&notify_rx, &watch_roots, &excluded_dirs, &mut changed_paths);
-                    for p in watch_cache.disk_changed_paths_with_assets(
-                        &watch_roots,
-                        &web_asset_paths,
-                        &excluded_dirs,
-                        &paths,
-                    ) {
-                        if !changed_paths.contains(&p) {
-                            changed_paths.push(p);
+                match trig {
+                    Ok(WatchTrigger::ForceScan { paths, target_scan_epoch }) => {
+                        force_scan_epoch = Some(target_scan_epoch);
+                        drain_notify_events(&notify_rx, &watch_roots, &excluded_dirs, &mut changed_paths);
+                        for p in watch_cache.disk_changed_paths_with_assets(
+                            &watch_roots,
+                            &web_asset_paths,
+                            &excluded_dirs,
+                            &paths,
+                        ) {
+                            if !changed_paths.contains(&p) {
+                                changed_paths.push(p);
+                            }
                         }
                     }
+                    Ok(WatchTrigger::ForceRebuild) => {
+                        manual_rebuild = true;
+                    }
+                    Ok(WatchTrigger::Shutdown) => {
+                        if let Some(tx) = pair_tx_slot
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .as_ref()
+                        {
+                            let _ = tx.send(PairControlMsg::Shutdown);
+                        }
+                        break;
+                    }
+                    Err(_) => break,
                 }
             }
+        }
+
+        if manual_rebuild {
+            let pre_build_snap = hot_diff::WatchCache::snapshot_roots_with_assets(
+                &watch_roots,
+                &web_asset_paths,
+                &excluded_dirs,
+            );
+            generation += 1;
+            if build_once(generation, &[], "tier2", Some("manual rebuild shortcut")) {
+                let first_success = !has_built_once;
+                has_built_once = true;
+                watch_cache.adopt_snapshot(pre_build_snap);
+                if first_success {
+                    start_pair_server();
+                    let _ = skia_ready_tx.try_send(());
+                }
+            }
+            continue;
         }
 
         if !changed_paths.is_empty() {

@@ -340,10 +340,15 @@ pub(crate) fn validate_dev_subcommand_flags(
     no_web: bool,
     skia: bool,
     pair: bool,
+    no_pair: bool,
     pair_udp_port: u16,
     pair_ws_port: u16,
     pair_token: Option<&str>,
     auto_ports: bool,
+    target: Option<&str>,
+    device: Option<&str>,
+    team: Option<&str>,
+    headless: bool,
 ) -> Result<(), String> {
     let sub = match action {
         crate::DevAction::Wait { .. } => "nv dev wait",
@@ -359,10 +364,15 @@ pub(crate) fn validate_dev_subcommand_flags(
         ("--no-web", no_web),
         ("--skia", skia),
         ("--pair", pair),
+        ("--no-pair", no_pair),
         ("--pair-udp-port", pair_udp_port != 8091),
         ("--pair-ws-port", pair_ws_port != 8092),
         ("--pair-token", pair_token.is_some()),
         ("--auto-ports", auto_ports),
+        ("--target", target.is_some()),
+        ("--device", device.is_some()),
+        ("--team", team.is_some()),
+        ("--headless", headless),
     ];
     let bad: Vec<&str> = rejected
         .iter()

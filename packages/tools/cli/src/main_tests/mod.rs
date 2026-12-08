@@ -81,6 +81,7 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
             pair_ws_port,
             pair_token,
             auto_ports,
+            ..
         } => {
             assert!(action.is_none());
             assert!(app_path.is_none());

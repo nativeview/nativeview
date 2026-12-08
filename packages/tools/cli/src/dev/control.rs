@@ -15,13 +15,15 @@ use super::settle::{
 use super::ws::WsHubEvent;
 use crate::pair::PairDaemonEvent;
 
-/// Wake trigger sent from the control server into the `nv dev` watch loop.
+/// Wake trigger sent from the control server or TTY shortcut reader into the `nv dev` watch loop.
 #[derive(Debug)]
 pub(crate) enum WatchTrigger {
     ForceScan {
         paths: Vec<PathBuf>,
         target_scan_epoch: u64,
     },
+    ForceRebuild,
+    Shutdown,
 }
 
 #[derive(Debug, Clone)]

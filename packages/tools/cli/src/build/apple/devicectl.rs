@@ -35,9 +35,10 @@ impl IosPhysicalDevice {
     }
 }
 
-/// Extracts unique 10-character Apple Team IDs from `security find-identity -v -p codesigning` output.
-pub(crate) fn parse_codesigning_team_ids(stdout: &str) -> Vec<String> {
-    let mut teams = Vec::new();
+/// Extracts unique valid codesigning certificate SHA-1 fingerprints (40 uppercase hex chars)
+/// for Apple/iPhone Development & Distribution identities from `security find-identity -v -p codesigning`.
+pub(crate) fn parse_valid_codesigning_hashes(stdout: &str) -> Vec<String> {
+    let mut hashes = Vec::new();
     for line in stdout.lines() {
         let Some(q1) = line.find('"') else { continue };
         let Some(q2) = line[q1 + 1..].find('"') else { continue };
@@ -49,14 +50,123 @@ pub(crate) fn parse_codesigning_team_ids(stdout: &str) -> Vec<String> {
         {
             continue;
         }
-        if let (Some(lp), Some(rp)) = (label.rfind('('), label.rfind(')'))
-            && rp > lp + 1
+        let prefix = line[..q1].trim();
+        if let Some(sha1) = prefix.split_whitespace().last()
+            && sha1.len() == 40
+            && sha1.bytes().all(|b| b.is_ascii_hexdigit())
         {
-            let cand = label[lp + 1..rp].trim();
-            if cand.len() == 10 && cand.bytes().all(|b| b.is_ascii_alphanumeric()) {
-                let upper = cand.to_ascii_uppercase();
-                if !teams.contains(&upper) {
-                    teams.push(upper);
+            let upper = sha1.to_ascii_uppercase();
+            if !hashes.contains(&upper) {
+                hashes.push(upper);
+            }
+        }
+    }
+    hashes
+}
+
+/// Extracts the 10-character Apple Team ID from an `openssl x509 -noout -subject` line's `OU=` field.
+///
+/// In Apple Development certificates, the 10-char parenthetical in `CN=Apple Development: Name (XXXX)`
+/// is the member/certificate ID — the actual `DEVELOPMENT_TEAM` is the X.509 `OU=` attribute.
+pub(crate) fn parse_x509_ou_team_id(subject: &str) -> Option<String> {
+    let line = subject
+        .lines()
+        .find(|l| l.trim_start().starts_with("subject="))
+        .unwrap_or(subject);
+    let body = line.trim().strip_prefix("subject=").unwrap_or(line.trim());
+    for part in body.split([',', '/']) {
+        let trimmed = part.trim();
+        let Some(val) = trimmed
+            .strip_prefix("OU=")
+            .or_else(|| trimmed.strip_prefix("OU ="))
+        else {
+            continue;
+        };
+        let cand = val.trim();
+        if cand.len() == 10 && cand.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            return Some(cand.to_ascii_uppercase());
+        }
+    }
+    None
+}
+
+fn parse_openssl_sha1_fingerprint(out: &str) -> Option<String> {
+    for line in out.lines() {
+        let trimmed = line.trim();
+        if let Some((_, rhs)) = trimmed.split_once("Fingerprint=") {
+            let hex: String = rhs.chars().filter(|c| c.is_ascii_hexdigit()).collect();
+            if hex.len() == 40 {
+                return Some(hex.to_ascii_uppercase());
+            }
+        }
+    }
+    None
+}
+
+fn discover_keychain_team_ids() -> Vec<String> {
+    let Ok(ident_out) = Command::new("security")
+        .args(["find-identity", "-v", "-p", "codesigning"])
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !ident_out.status.success() {
+        return Vec::new();
+    }
+    let valid_hashes = parse_valid_codesigning_hashes(&String::from_utf8_lossy(&ident_out.stdout));
+    if valid_hashes.is_empty() {
+        return Vec::new();
+    }
+
+    let mut teams = Vec::new();
+    for query in ["Apple Development", "iPhone Developer", "Apple Distribution"] {
+        let Ok(cert_out) = Command::new("security")
+            .args(["find-certificate", "-a", "-c", query, "-p"])
+            .output()
+        else {
+            continue;
+        };
+        if !cert_out.status.success() {
+            continue;
+        }
+        let pem_stream = String::from_utf8_lossy(&cert_out.stdout);
+        let mut current = String::new();
+        let mut in_cert = false;
+        for line in pem_stream.lines() {
+            if line.contains("BEGIN CERTIFICATE") {
+                current.clear();
+                in_cert = true;
+            }
+            if in_cert {
+                current.push_str(line);
+                current.push('\n');
+            }
+            if line.contains("END CERTIFICATE") && in_cert {
+                in_cert = false;
+                if let Ok(mut child) = Command::new("openssl")
+                    .args(["x509", "-noout", "-subject", "-fingerprint", "-sha1"])
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+                {
+                    if let Some(mut stdin) = child.stdin.take() {
+                        use std::io::Write as _;
+                        let _ = stdin.write_all(current.as_bytes());
+                    }
+                    if let Ok(x509) = child.wait_with_output()
+                        && x509.status.success()
+                    {
+                        let text = String::from_utf8_lossy(&x509.stdout);
+                        let hash_ok = parse_openssl_sha1_fingerprint(&text)
+                            .is_some_and(|h| valid_hashes.contains(&h));
+                        if hash_ok
+                            && let Some(team) = parse_x509_ou_team_id(&text)
+                            && !teams.contains(&team)
+                        {
+                            teams.push(team);
+                        }
+                    }
                 }
             }
         }
@@ -94,16 +204,7 @@ pub(crate) fn resolve_apple_team_id(
     if !probe_keychain || !cfg!(target_os = "macos") {
         return Ok((None, Vec::new()));
     }
-    let Ok(out) = Command::new("security")
-        .args(["find-identity", "-v", "-p", "codesigning"])
-        .output()
-    else {
-        return Ok((None, Vec::new()));
-    };
-    if !out.status.success() {
-        return Ok((None, Vec::new()));
-    }
-    let found = parse_codesigning_team_ids(&String::from_utf8_lossy(&out.stdout));
+    let found = discover_keychain_team_ids();
     if found.len() == 1 {
         Ok((Some(found[0].clone()), found))
     } else {
@@ -354,15 +455,52 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_codesigning_team_ids_from_security_output() {
+    fn parses_valid_codesigning_hashes_and_x509_ou_team_ids() {
         let sample = r#"
-  1) 0123456789ABCDEF0123456789ABCDEF01234567 "Apple Development: Jane Doe (A1B2C3D4E5)"
-  2) FEDCBA9876543210FEDCBA9876543210FEDCBA98 "Apple Distribution: Acme Inc. (A1B2C3D4E5)"
+  1) 0123456789ABCDEF0123456789ABCDEF01234567 "Apple Development: Jane Doe (MEMBERID01)"
+  2) FEDCBA9876543210FEDCBA9876543210FEDCBA98 "Apple Distribution: Acme Inc. (MEMBERID01)"
   3) 1111111111111111111111111111111111111111 "Developer ID Application: Ignored (ZZZZZZZZZZ)"
-  4) 2222222222222222222222222222222222222222 "iPhone Developer: Second Team (9X8Y7Z6W5V)"
+  4) 2222222222222222222222222222222222222222 "iPhone Developer: Second Team (MEMBERID02)"
      4 valid identities found
 "#;
-        assert_eq!(parse_codesigning_team_ids(sample), vec!["A1B2C3D4E5", "9X8Y7Z6W5V"]);
+        assert_eq!(
+            parse_valid_codesigning_hashes(sample),
+            vec![
+                "0123456789ABCDEF0123456789ABCDEF01234567",
+                "FEDCBA9876543210FEDCBA9876543210FEDCBA98",
+                "2222222222222222222222222222222222222222",
+            ]
+        );
+        // OpenSSL 3 comma-separated subject (`OU=` is real team ID, not `CN=... (MEMBERID01)`)
+        assert_eq!(
+            parse_x509_ou_team_id(
+                "subject=UID=XQ26H287D4, CN=Apple Development: Jane Doe (MEMBERID01), OU=A1B2C3D4E5, O=Jane Doe, C=US"
+            )
+            .as_deref(),
+            Some("A1B2C3D4E5")
+        );
+        // LibreSSL slash-separated subject
+        assert_eq!(
+            parse_x509_ou_team_id(
+                "subject=/UID=XQ26H287D4/CN=Apple Development: Jane Doe (MEMBERID01)/OU=9x8y7z6w5v/O=Jane Doe/C=US"
+            )
+            .as_deref(),
+            Some("9X8Y7Z6W5V")
+        );
+        assert_eq!(
+            parse_x509_ou_team_id(
+                "subject=CN=Apple Development: Jane Doe (MEMBERID01), OU=A1B2C3D4E5\nsha1 Fingerprint=01:23:45:67:89:ab:cd:ef:01:23:45:67:89:ab:cd:ef:01:23:45:67\n"
+            )
+            .as_deref(),
+            Some("A1B2C3D4E5")
+        );
+        assert_eq!(
+            parse_openssl_sha1_fingerprint(
+                "subject=OU=A1B2C3D4E5\nsha1 Fingerprint=01:23:45:67:89:ab:cd:ef:01:23:45:67:89:ab:cd:ef:01:23:45:67\n"
+            )
+            .as_deref(),
+            Some("0123456789ABCDEF0123456789ABCDEF01234567")
+        );
     }
 
     #[test]

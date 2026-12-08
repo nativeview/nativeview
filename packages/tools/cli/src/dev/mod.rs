@@ -12,9 +12,11 @@ use nativeview_cli::manifest::NvManifest;
 
 pub(crate) mod control;
 mod diag;
+pub(crate) mod launch;
 pub(crate) mod session;
 pub(crate) mod settle;
 mod skia;
+mod tty;
 pub(crate) mod wait;
 mod watch;
 mod watch_loop;
@@ -67,14 +69,39 @@ pub(crate) struct DevOptions {
     pub no_web: bool,
     pub skia: bool,
     pub pair: bool,
+    pub no_pair: bool,
     pub pair_udp_port: u16,
     pub pair_ws_port: u16,
     pub pair_token: Option<String>,
     pub auto_ports: bool,
+    pub target: Option<String>,
+    pub device: Option<String>,
+    pub team: Option<String>,
+    pub headless: bool,
 }
 
 pub(crate) fn cmd_dev(opts: DevOptions) {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let parsed_target = match opts.target.as_deref() {
+        Some(raw) => match launch::DevLaunchTarget::parse(raw) {
+            Ok(t) => Some(t),
+            Err(e) => {
+                eprintln!("error: {e}");
+                std::process::exit(1);
+            }
+        },
+        None => None,
+    };
+    let skia_enabled = opts.skia || parsed_target == Some(launch::DevLaunchTarget::Skia);
+    let web_requested = opts.web || parsed_target == Some(launch::DevLaunchTarget::Web);
+    if opts.no_pair && parsed_target.is_some_and(launch::DevLaunchTarget::uses_pairing) {
+        eprintln!("error: `--no-pair` cannot be combined with `--target ios` or `--target ios-sim`");
+        std::process::exit(1);
+    }
+    let pair_enabled = !opts.no_pair;
+    let suppress_auto_web =
+        skia_enabled || opts.pair || parsed_target.is_some_and(|t| t != launch::DevLaunchTarget::Web);
+
     let selector = AppSelector {
         app_path: opts.app_path.clone(),
         package: opts.package.clone(),
@@ -89,7 +116,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         eprintln!("error: {e}");
         std::process::exit(1);
     });
-    if opts.skia && sdk_root.is_none() {
+    if skia_enabled && sdk_root.is_none() {
         eprintln!(
             "error: `nv dev --skia` requires an NV SDK root (run `nv sdk install`, pass --sdk-root <DIR>, or set NV_SDK_ROOT)"
         );
@@ -99,14 +126,37 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         eprintln!("error: {e}");
         std::process::exit(1);
     });
+    let session_root = app.dev_session_root(sdk_root.as_ref());
+
+    // Expo-style reuse: when invoked with `-t ios` / `-t ios-sim` and a live paired daemon for
+    // this package is already running, reuse it instead of spawning a duplicate server.
+    if let Some(target) = parsed_target
+        && let Some(res) = launch::try_reuse_running_session_for_target(
+            target,
+            &app,
+            sdk_root.as_ref(),
+            &manifest,
+            &session_root,
+            opts.device.as_deref(),
+            opts.team.as_deref(),
+            opts.headless,
+        )
+    {
+        if let Err(err) = res {
+            eprintln!("error: {err}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
     let web_topology = web::resolve_dev_web_topology(
         &app,
         sdk_root.as_ref(),
         &manifest,
-        opts.web,
+        web_requested,
         opts.no_web,
-        opts.skia,
-        opts.pair,
+        skia_enabled,
+        suppress_auto_web,
     )
     .unwrap_or_else(|e| {
         eprintln!("error: {e}");
@@ -124,7 +174,6 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
             excluded_dirs.push(canon);
         }
     }
-    let session_root = app.dev_session_root(sdk_root.as_ref());
 
     let ws_port_req = if opts.auto_ports { 0 } else { opts.port };
     let web_port_req = if opts.auto_ports { 0 } else { opts.web_port };
@@ -144,7 +193,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         app.package_name.clone(),
         watch_roots.clone(),
         Arc::clone(&session_files),
-        trigger_tx,
+        trigger_tx.clone(),
     );
     let control_server = DevControlServer::bind(Arc::clone(&coord)).unwrap_or_else(|e| {
         eprintln!("error: {e}");
@@ -194,11 +243,14 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
     if let Some(ref w) = started_web {
         println!("  web:     {} ({})", w.url, w.banner_detail);
     }
-    if opts.skia {
+    if skia_enabled {
         println!("  preview: live desktop window enabled (--skia)");
     }
-    if opts.pair {
-        println!("  pair:    enabled (udp:{pair_udp_req}, tcp/ws:{pair_ws_req})");
+    if pair_enabled {
+        println!("  pair:    enabled (udp:{pair_udp_req}, tcp/ws:{pair_ws_req}; pass --no-pair to disable)");
+    }
+    if let Some(t) = parsed_target {
+        println!("  target:  {} (will launch automatically after initial build)", t.label());
     }
     println!();
 
@@ -242,8 +294,6 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         let pair_tx_slot = Arc::clone(&pair_tx_slot);
         let web_lock = Arc::clone(&web_lock);
         let coord = Arc::clone(&coord);
-        let skia_enabled = opts.skia;
-        let pair_enabled = opts.pair;
         move |generation: u64, files: &[PathBuf], tier: &str, reason: Option<&str>| -> bool {
             let seq = coord.begin_cycle(generation, tier, files, reason);
             let t0 = Instant::now();
@@ -332,7 +382,6 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
     };
 
     let start_pair_server = {
-        let pair_enabled = opts.pair;
         let pair_host = opts.host.clone();
         let pair_token = opts.pair_token.clone();
         let dylib_for_pair = Arc::clone(&dylib_path);
@@ -412,7 +461,8 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         });
     }
 
-    let force_tier2_for_web = web::should_force_tier2_for_web(&web_topology, opts.skia, opts.pair);
+    let force_tier2_for_web =
+        web::should_force_tier2_for_web(&web_topology, skia_enabled, suppress_auto_web);
     let sync_standalone_web_on_tier1 = web_topology.is_standalone() && !force_tier2_for_web;
     let sync_standalone_web = {
         let app_for_sync = app.clone();
@@ -451,7 +501,31 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         skia_ready_tx,
     };
 
-    if opts.skia {
+    let launch_ctx = launch::DevLaunchContext {
+        app: app.clone(),
+        sdk_root: sdk_root.clone(),
+        manifest: manifest.clone(),
+        device: opts.device.clone(),
+        team: opts.team.clone(),
+        headless: opts.headless,
+        client_ws_url: client_ws_url.clone(),
+        web_url: started_web.as_ref().map(|w| w.url.clone()),
+        dylib_path: Arc::clone(&dylib_path),
+        session_info: Arc::clone(&session_info),
+    };
+
+    // Launch requested `-t ios` / `-t ios-sim` / `-t web` sequentially after the initial build
+    // so there is zero Cargo `target/` lock contention between server build and thin-client build.
+    if initial_ok
+        && let Some(target) = parsed_target
+        && target != launch::DevLaunchTarget::Skia
+        && let Err(err) = launch::launch_target_for_session(target, &launch_ctx)
+    {
+        eprintln!("[dev] failed to launch {}: {err}", target.label());
+        eprintln!("[dev] daemon remains running — press the shortcut key to retry or scan the QR code.");
+    }
+
+    if skia_enabled {
         std::thread::spawn(move || {
             run_watch_loop(watch_state, build_once, start_pair_server, sync_standalone_web)
         });
@@ -484,7 +558,11 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
             std::process::exit(1);
         }
     } else {
+        let _tty_guard = tty::spawn_tty_shortcuts(launch_ctx, trigger_tx);
         run_watch_loop(watch_state, build_once, start_pair_server, sync_standalone_web);
+        drop(_tty_guard);
+        drop(control_server);
+        drop(session_files);
     }
 }
 

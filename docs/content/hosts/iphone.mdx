@@ -20,26 +20,26 @@ order: 5
 3. **Apple Signing Team**: Sign in under **Xcode → Settings → Accounts** with either a free Apple Personal Team or a paid Apple Developer Program account.
 4. **iPhone Developer Mode**: On your iPhone, enable **Settings → Privacy & Security → Developer Mode** and reboot if prompted. Connect your iPhone to your Mac over USB once and tap **Trust**.
 
-## Fast Dev & Hot Reload on iPhone (`--pair-dev`)
+## Fast Dev & Hot Reload on iPhone (Single Command)
 
 On physical iPhones, iOS prevents `dlopen` of newly compiled unsigned `.dylib` files, so Tier-2 Rust logic hot-swaps cannot reload binaries directly on device. Instead, **Live Pairing** runs your Rust app on your Mac — keeping `< 50 ms` Tier-1 `view!` patches and `150–400 ms` Tier-2 Rust hot-swaps — and streams 60 fps `NV02` scene deltas over Wi-Fi while touches, scrolls, and text input stream back from the phone.
 
-:::steps
-::step{title="Start the hot-reload daemon with live pairing"}
-```bash title="Mac terminal: watch your crate and stream over LAN"
-cargo nv dev -p nativeview-studio-workspace --host 0.0.0.0 --pair --pair-token dev-secret
+Start the dev server and launch on your iPhone in one command:
+
+```bash title="Single-command Expo-style dev server + iPhone launch"
+cargo nv dev -p nativeview-studio-workspace -t ios
 ```
 
-When bound to `0.0.0.0`, `nv dev --pair` detects your Mac's LAN IPv4 address, adds it to the 13-day ECDSA P-256 certificate SANs, prints `lan_uri` (`nv://pair?host=<mac-lan-ip>&...`), writes `pair_lan_uri` to `session.json`, and prints a scannable terminal QR code.
-::step{title="Install and launch the thin client on your iPhone (once)"}
-```bash title="Build, sign, install, and auto-connect to your live nv dev session"
-cargo nv run -p nativeview-studio-workspace -t ios --pair-dev
-```
+What this does automatically:
 
-`--pair-dev` skips compiling your app crate for iOS (building only the cached `hosts/ios-shell` thin client), discovers `pair_lan_uri` from `session.json`, installs the signed `.app` via `xcrun devicectl`, and launches it with `NV_PAIR_CONNECT` pre-populated.
-::step{title="Reconnect anytime by scanning the QR code"}
-Once the thin client is installed on your iPhone, you do not need to reinstall it when restarting `nv dev --pair`. Point your iPhone Camera at the QR code printed by `cargo nv dev --pair` (or `cargo nv pair`) and tap the `nv://pair` banner to reconnect immediately.
-:::
+1. Builds your app on your Mac and starts the hot-reload + LAN `NvWireFrame` pairing server (pairing is enabled by default in `nv dev`; pass `--no-pair` to disable).
+2. Detects your Mac's LAN IPv4 address, adds it to the 13-day ECDSA P-256 certificate SANs, writes `pair_lan_uri` to `session.json`, and prints a scannable terminal QR code.
+3. Builds the cached `hosts/ios-shell` thin client, signs it with your Apple Team, installs it on your iPhone via `xcrun devicectl`, and launches it pre-connected to your Mac.
+4. Stays attached in the foreground watching for edits, with interactive terminal shortcuts (`[p]` iPhone, `[i]` iOS Simulator, `[s]` Skia desktop, `[w]` Web, `[r]` rebuild, `[q]` quit).
+
+If a live `nv dev` session is already running for the package, running `cargo nv dev -p <app> -t ios` or `cargo nv run -p <app> -t ios --pair-dev` reuses it instead of starting a duplicate server. Conversely, running `cargo nv run -p <app> -t ios --pair-dev` when no `nv dev` session is running starts the unified dev+pair server automatically.
+
+Once the thin client is installed on your iPhone, you can also just run `cargo nv dev -p <app>` and scan the printed QR code with your iPhone Camera to reconnect without reinstalling.
 
 ## Opening and Building in Xcode
 

@@ -135,21 +135,36 @@ pub(crate) enum Commands {
         /// Launch the live cross-platform desktop preview window (`nv-skia-shell`) connected to this daemon.
         #[arg(long, default_value_t = false)]
         skia: bool,
-        /// Enable live `NvWireFrame` device pairing (UDP + TCP/WebSocket delta streaming + remote input backchannel).
+        /// Enable live `NvWireFrame` device pairing (now on by default; kept for explicitness, use `--no-pair` to disable).
         #[arg(long, default_value_t = false)]
         pair: bool,
-        /// UDP port for live `NvWireFrame` delta pairing when `--pair` is enabled.
+        /// Disable the live `NvWireFrame` device pairing server.
+        #[arg(long, default_value_t = false)]
+        no_pair: bool,
+        /// UDP port for live `NvWireFrame` delta pairing.
         #[arg(long, default_value_t = 8091)]
         pair_udp_port: u16,
-        /// TCP/WebSocket port for live `NvWireFrame` delta pairing when `--pair` is enabled.
+        /// TCP/WebSocket port for live `NvWireFrame` delta pairing.
         #[arg(long, default_value_t = 8092)]
         pair_ws_port: u16,
-        /// Optional pairing token secret for `--pair` (auto-generated when omitted).
+        /// Optional pairing token secret (auto-generated when omitted).
         #[arg(long)]
         pair_token: Option<String>,
         /// Bind ephemeral OS-assigned ports (`:0`) for WS, HTTP, and Pair so parallel worktrees never collide.
         #[arg(long, default_value_t = false)]
         auto_ports: bool,
+        /// Automatically launch a connected preview target once the dev server is ready (`ios`, `ios-sim`, `skia`, `web`).
+        #[arg(long, short = 't', value_name = "TARGET")]
+        target: Option<String>,
+        /// Target iPhone / iOS Simulator name or UDID when launching `--target ios` or `--target ios-sim`.
+        #[arg(long, value_name = "DEVICE")]
+        device: Option<String>,
+        /// Apple Development Team ID (10-char `DEVELOPMENT_TEAM`) when launching `--target ios`.
+        #[arg(long, value_name = "TEAM_ID")]
+        team: Option<String>,
+        /// Do not open the Simulator GUI app when launching `--target ios-sim`.
+        #[arg(long, default_value_t = false)]
+        headless: bool,
     },
     /// Stream live `NvWireFrame` binary deltas over UDP + TCP/WebSocket and ingest remote `InputEvents`.
     Pair {
@@ -401,10 +416,15 @@ fn main() {
             no_web,
             skia,
             pair,
+            no_pair,
             pair_udp_port,
             pair_ws_port,
             pair_token,
             auto_ports,
+            target,
+            device,
+            team,
+            headless,
         } => {
             if let Some(ref act) = action
                 && let Err(err) = dev::wait::validate_dev_subcommand_flags(
@@ -418,10 +438,15 @@ fn main() {
                     no_web,
                     skia,
                     pair,
+                    no_pair,
                     pair_udp_port,
                     pair_ws_port,
                     pair_token.as_deref(),
                     auto_ports,
+                    target.as_deref(),
+                    device.as_deref(),
+                    team.as_deref(),
+                    headless,
                 )
             {
                 eprintln!("error: {err}");
@@ -477,10 +502,15 @@ fn main() {
                     no_web,
                     skia,
                     pair,
+                    no_pair,
                     pair_udp_port,
                     pair_ws_port,
                     pair_token,
                     auto_ports,
+                    target,
+                    device,
+                    team,
+                    headless,
                 }),
             }
         }

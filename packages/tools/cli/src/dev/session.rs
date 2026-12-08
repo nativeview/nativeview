@@ -325,6 +325,19 @@ pub(crate) fn is_session_reachable(info: &DevSessionInfo) -> bool {
     val.get("status").is_some() && pid_ok && pkg_ok
 }
 
+fn candidate_session_packages(pkg: &str) -> Vec<String> {
+    let mut out = vec![pkg.to_owned()];
+    if !pkg.ends_with("-cdylib") {
+        out.push(format!("{pkg}-cdylib"));
+    }
+    if let Some(stripped) = pkg.strip_suffix("-app")
+        && !stripped.is_empty()
+    {
+        out.push(stripped.to_owned());
+    }
+    out
+}
+
 /// Discovers a live `nv dev` session for the current worktree (optionally filtered by `package`),
 /// pruning verified-dead `session.json` files along the way.
 pub(crate) fn discover_live_session(
@@ -333,19 +346,23 @@ pub(crate) fn discover_live_session(
     package: Option<&str>,
 ) -> Result<DevSessionInfo, String> {
     if let Some(pkg) = package {
-        let path = session_dir_for(target_dir, repo_root, pkg).join("session.json");
-        let raw = fs::read(&path).map_err(|_| {
-            format!(
+        let candidates = candidate_session_packages(pkg);
+        let primary_path = session_dir_for(target_dir, repo_root, pkg).join("session.json");
+        let Some((matched_pkg, path, raw)) = candidates.iter().find_map(|cand| {
+            let p = session_dir_for(target_dir, repo_root, cand).join("session.json");
+            fs::read(&p).ok().map(|bytes| (cand.as_str(), p, bytes))
+        }) else {
+            return Err(format!(
                 "no `nv dev` session found for package '{pkg}' in this worktree (expected {}). Start one with `cargo nv dev --package {pkg}`.",
-                path.display()
-            )
-        })?;
+                primary_path.display()
+            ));
+        };
         let info: DevSessionInfo = serde_json::from_slice(&raw)
             .map_err(|e| format!("corrupt dev session file {}: {e}", path.display()))?;
         if !is_session_reachable(&info) {
             let _ = fs::remove_file(&path);
             return Err(format!(
-                "stale `nv dev` session for '{pkg}' (pid {} not listening on {}). Restart `cargo nv dev --package {pkg}`.",
+                "stale `nv dev` session for '{matched_pkg}' (pid {} not listening on {}). Restart `cargo nv dev --package {pkg}`.",
                 info.pid, info.control_addr
             ));
         }
@@ -386,4 +403,29 @@ pub(crate) fn discover_live_session(
     }
     live.sort_by_key(|a| std::cmp::Reverse(a.started_ts_ms));
     Ok(live.remove(0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn candidate_session_packages_covers_split_cdylib_and_app_suffixes() {
+        assert_eq!(
+            candidate_session_packages("nativeview-docs-site"),
+            vec!["nativeview-docs-site", "nativeview-docs-site-cdylib"]
+        );
+        assert_eq!(
+            candidate_session_packages("nativeview-studio-workspace-app"),
+            vec![
+                "nativeview-studio-workspace-app",
+                "nativeview-studio-workspace-app-cdylib",
+                "nativeview-studio-workspace",
+            ]
+        );
+        assert_eq!(
+            candidate_session_packages("nativeview-docs-site-cdylib"),
+            vec!["nativeview-docs-site-cdylib"]
+        );
+    }
 }

@@ -4,6 +4,18 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Physical iPhone Shell, `.xcodeproj` Generator, `cargo nv build/run -t ios`, & Unified `nv dev` (`hosts/ios-shell`, `nativeview-cli`, `docs`)
+
+- **Physical iPhone Shell & Build Pipeline (`hosts/ios-shell`, `cxx/cmake/NvIosLinkManifest.cmake`, `packages/tools/cli`)**:
+  - Added static host target `nv_ios_shell_core` (`-DNV_IOS_BUILD_STATIC_HOST=ON`) with transitive link manifest emission (`nv_ios_link_manifest.txt`), `Frameworks/NvApp.framework/NvApp` lookup in `hosts/ios-shell/main.mm`, and `nv build/run -t ios` (`--pair-only`, `--xcode-only`, `--open`, `--team`, `--device`, `[apple].team_id` in `nativeview.toml`).
+  - Emits self-contained `<Executable>.xcodeproj` projects with an automatic `[NV] Build Rust App` Run Script phase (`Scripts/build-rust-app.sh`, `ENABLE_USER_SCRIPT_SANDBOXING = NO`), `NvApp.framework` embedding (`CodeSignOnCopy`), `xcodebuild -allowProvisioningUpdates` signing, and `xcrun devicectl` install/launch.
+  - Auto-detects Apple `DEVELOPMENT_TEAM` from valid codesigning certificate X.509 `OU=` attributes (avoiding `CN=` member IDs), resolves split leaf `cdylib/` crates (`select_cdylib_package`, `NvManifest::load_for_dir`, `discover_live_session`), and adds LAN IPv4 detection, TLS cert SANs, `pair_lan_uri`, and a pure-Rust terminal QR code encoder (`pair/lan_qr.rs`).
+- **Unified `nv dev` Workflow & Docs (`packages/tools/cli`, `docs/content/hosts/iphone.mdx`, `docs/content/reference/cli.mdx`)**:
+  - Enabled live `NvWireFrame` pairing by default in `nv dev` (`--no-pair` to disable), added `-t ios|ios-sim|skia|web` single-command launching with live-session reuse, auto-started unified `nv dev` from `nv run --pair-dev` when no daemon is running, and added interactive TTY shortcuts (`[p]` iPhone, `[i]` iOS Simulator, `[s]` Skia desktop, `[w]` Web, `[r]` rebuild, `[q]` quit) with clean `stty` restoration on `Ctrl-C`/`SIGTERM`.
+  - Added the iPhone development and deployment guide (`docs/content/hosts/iphone.mdx`) and updated `docs/content/reference/cli.mdx`.
+
+---
+
 ## Wave 3.52 Slice 1 — Zero-Allocation `TextInputSpans` (`nv.res.text_input_spans`), Skia/Web Rich Spans & Live `<MarkdownInput>` Highlighting (`packages/modules/text-input`, `nativeview-ui`, `nativeview-docs`)
 
 - **Core FlatResource & C++20 Decoder (`packages/modules/text-input`, `packages/tools/xtask`)**:

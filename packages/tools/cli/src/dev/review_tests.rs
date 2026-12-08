@@ -272,8 +272,8 @@ fn dev_subcommand_flag_validation_and_external_workspace_resolution() {
     let status_act = crate::DevAction::Status { package: None, json: true };
 
     assert!(super::wait::validate_dev_subcommand_flags(
-        &wait_act, None, &[], "0.0.0.0", 8089, false, 8088, false, false, false, 8091, 8092, None,
-        false,
+        &wait_act, None, &[], "0.0.0.0", 8089, false, 8088, false, false, false, false, 8091, 8092,
+        None, false, None, None, None, false,
     )
     .is_ok());
 
@@ -288,16 +288,22 @@ fn dev_subcommand_flag_validation_and_external_workspace_resolution() {
         false,
         true,
         false,
+        false,
         8091,
         8092,
         None,
         true,
+        Some("ios"),
+        None,
+        None,
+        false,
     )
     .expect_err("daemon-only flags must be rejected on `nv dev status`");
     assert!(err.contains("--sdk-root"), "got: {err}");
     assert!(err.contains("--port"), "got: {err}");
     assert!(err.contains("--skia"), "got: {err}");
     assert!(err.contains("--auto-ports"), "got: {err}");
+    assert!(err.contains("--target"), "got: {err}");
     assert!(err.contains("nv dev status"), "got: {err}");
 
     let tmp = make_temp("dev-client-ws");

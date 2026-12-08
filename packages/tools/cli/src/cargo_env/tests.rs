@@ -490,3 +490,48 @@ fn packaged_sdk_manifest_is_recognized_and_kept_strictly_read_only() {
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn select_cdylib_package_auto_resolves_split_leaf_cdylib_child_crate() {
+    let raw = br#"{
+        "target_directory": "/repo/target",
+        "workspace_root": "/repo",
+        "workspace_members": ["docs@0.1.0", "docs-cdylib@0.1.0"],
+        "packages": [
+            {
+                "id": "docs@0.1.0",
+                "name": "nativeview-docs-site",
+                "version": "0.1.0",
+                "manifest_path": "/repo/examples/nativeview-docs-site/Cargo.toml",
+                "features": {},
+                "targets": [
+                    { "name": "nativeview_docs_site", "kind": ["lib"] },
+                    { "name": "nativeview-docs-site", "kind": ["bin"] }
+                ]
+            },
+            {
+                "id": "docs-cdylib@0.1.0",
+                "name": "nativeview-docs-site-cdylib",
+                "version": "0.1.0",
+                "manifest_path": "/repo/examples/nativeview-docs-site/cdylib/Cargo.toml",
+                "features": {},
+                "targets": [
+                    { "name": "nativeview_docs_site_cdylib", "kind": ["cdylib"] }
+                ]
+            }
+        ]
+    }"#;
+    let meta = parse_cargo_metadata(raw).expect("parse metadata");
+    let by_pkg = select_cdylib_package(&meta, Some("nativeview-docs-site"), None)
+        .expect("resolves parent package name to child cdylib crate");
+    assert_eq!(by_pkg.name, "nativeview-docs-site-cdylib");
+    assert_eq!(by_pkg.cdylib_name.as_deref(), Some("nativeview_docs_site_cdylib"));
+
+    let by_manifest = select_cdylib_package(
+        &meta,
+        None,
+        Some(Path::new("/repo/examples/nativeview-docs-site/Cargo.toml")),
+    )
+    .expect("resolves parent manifest path to child cdylib crate");
+    assert_eq!(by_manifest.name, "nativeview-docs-site-cdylib");
+}

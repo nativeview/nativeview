@@ -352,23 +352,57 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
         let (ws_root, target_dir) =
             crate::dev::session::fast_workspace_and_target_dir_from(&start_dir)
                 .ok_or_else(|| "could not locate workspace root for --pair-dev".to_owned())?;
-        let session = crate::dev::session::discover_live_session(
+        match crate::dev::session::discover_live_session(
             &target_dir,
             &ws_root,
             opts.package.as_deref(),
-        )?;
-        let uri = if target_pre == BuildTarget::Ios {
-            session.pair_lan_uri.or(session.pair_uri).ok_or_else(|| {
-                "live `nv dev` session has no pair_lan_uri/pair_uri; start it with `--pair --host 0.0.0.0`".to_owned()
-            })?
-        } else {
-            session.pair_uri.ok_or_else(|| {
-                "live `nv dev` session has no pair_uri; start it with `--pair`".to_owned()
-            })?
-        };
-        resolved_pair_uri = Some(uri);
-        if opts.app_path.is_none() && opts.package.is_none() {
-            opts.package = Some(session.package);
+        ) {
+            Ok(session) => {
+                let uri = if target_pre == BuildTarget::Ios {
+                    session.pair_lan_uri.or(session.pair_uri).ok_or_else(|| {
+                        "live `nv dev` session has no pairing server (started with `--no-pair` or still finishing initial build)"
+                            .to_owned()
+                    })?
+                } else {
+                    session.pair_uri.ok_or_else(|| {
+                        "live `nv dev` session has no pairing server (started with `--no-pair` or still finishing initial build)"
+                            .to_owned()
+                    })?
+                };
+                resolved_pair_uri = Some(uri);
+                if opts.app_path.is_none() && opts.package.is_none() {
+                    opts.package = Some(session.package);
+                }
+            }
+            Err(_) => {
+                println!(
+                    "==> No live `nv dev` session found; starting unified `nv dev` + {}...",
+                    target_pre.as_str()
+                );
+                crate::dev::cmd_dev(crate::dev::DevOptions {
+                    app_path: opts.app_path,
+                    package: opts.package,
+                    sdk_root: opts.sdk_root,
+                    watch: Vec::new(),
+                    host: "0.0.0.0".to_owned(),
+                    port: 8089,
+                    web: false,
+                    web_port: 8088,
+                    no_web: false,
+                    skia: false,
+                    pair: true,
+                    no_pair: false,
+                    pair_udp_port: 8091,
+                    pair_ws_port: 8092,
+                    pair_token: None,
+                    auto_ports: false,
+                    target: Some(target_pre.as_str().to_owned()),
+                    device: opts.device,
+                    team: opts.team,
+                    headless: opts.headless,
+                });
+                return Ok(String::new());
+            }
         }
     }
     let pair_only = opts.pair_only || opts.pair_dev || resolved_pair_uri.is_some();

@@ -272,10 +272,22 @@ impl NvManifest {
         Self::parse_toml(&raw)
     }
 
-    /// Strictly loads `<manifest_dir>/nativeview.toml` if present, else returns [`Self::default`].
+    /// Strictly loads `<manifest_dir>/nativeview.toml` if present (or `../nativeview.toml` when
+    /// `manifest_dir` is a leaf `cdylib/` crate), else returns [`Self::default`].
     pub fn load_for_dir(manifest_dir: &Path) -> Result<Self, ManifestError> {
         let path = manifest_dir.join("nativeview.toml");
-        if path.is_file() { Self::load_file(&path) } else { Ok(Self::default()) }
+        if path.is_file() {
+            return Self::load_file(&path);
+        }
+        if manifest_dir.file_name().and_then(|n| n.to_str()) == Some("cdylib")
+            && let Some(parent) = manifest_dir.parent()
+        {
+            let parent_path = parent.join("nativeview.toml");
+            if parent_path.is_file() {
+                return Self::load_file(&parent_path);
+            }
+        }
+        Ok(Self::default())
     }
 
     /// Resolved human-readable app display name (defaults to `info.package_name`).
