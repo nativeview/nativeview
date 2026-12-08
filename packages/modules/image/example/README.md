@@ -1,0 +1,44 @@
+# `nativeview-example-image-showcase`
+
+Standalone interactive image showcase colocated inside `packages/modules/image/example/`, built on `nativeview-view` (`view!`), `nativeview-ui` (`Image`), and `nativeview-image` (`ImageFit`, `ImageSampling`, `ImageSrc`, `encode_rgba_png`).
+
+## What It Exercises
+
+- **4 deterministic offline PNG presets** (generated via `nativeview_image::encode_rgba_png` as `data:image/png;base64,...` URIs under `SYNC_INLINE_DECODE_MAX_BYTES`):
+  - `Landscape 2:1` (`64x32`) — four-quadrant color bands with outer coral/violet edge stripes and center crosshair.
+  - `Portrait 1:2` (`32x64`) — tall jewel-tone vertical bars with top/bottom accent caps.
+  - `8x8 Sprite` (`8x8`) — high-contrast pixel-art gem highlighting `ImageSampling::Nearest` vs `Linear` / `High`.
+  - `Alpha Badge` (`32x32`) — RGBA diamond with transparent corners exercising alpha compositing and `Image::tint`.
+- **All 5 `ImageFit` modes** (`Cover`, `Contain`, `Fill`, `None`, `ScaleDown`) on both the primary viewport and a 5-card live comparison strip.
+- **All 4 `ImageSampling` modes** (`Auto`, `Nearest`, `Linear`, `High`), emitting `image-rendering: pixelated` strictly for `Nearest` on Web and resolving Skia filter/mipmap/cubic options on Desktop.
+- **Tint presets** (`Original`, `Cyan`, `Amber`, `Rose`), **stage shapes** (`240x150`, `180x180`, `130x190`, `48x48` where `ScaleDown` diverges from `None`), dynamic `alt` text, and a rounded-corner clip toggle (`0px` vs `18px`).
+- **Desktop Skia and Web `<img>` targets**:
+  - Desktop Skia binary (`image-showcase`): opens an interactive desktop window with `ImageSkiaSystem`, or runs deterministic CPU-Skia pixel verification via `--headless-smoke` (with optional `--screenshot <path>`).
+  - Web WASM (`--features web`): mounts `WebBackend` + `ImageWebSystem` into [`web/index.html`](./web/index.html) via `start_image_showcase("app")`.
+
+## Build, Run & Verify
+
+```bash
+# Rust tests (PNG round-trip, placement math, and cropped Skia pixel verification across presets, fits, sampling, tints, and rounded clipping)
+RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo test --manifest-path packages/modules/image/example/Cargo.toml
+
+# Clippy (-D warnings)
+RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo clippy --manifest-path packages/modules/image/example/Cargo.toml --no-deps --all-targets -- -D warnings
+
+# Headless Skia smoke test (with optional --screenshot <path>)
+RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo run --manifest-path packages/modules/image/example/Cargo.toml -- --headless-smoke
+
+# Interactive Skia desktop window
+RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo run --manifest-path packages/modules/image/example/Cargo.toml
+
+# Web / wasm32-unknown-unknown clippy check (WebBackend + ImageWebSystem)
+RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo clippy --manifest-path packages/modules/image/example/Cargo.toml --target wasm32-unknown-unknown --features web --no-deps --all-targets -- -D warnings
+
+# Build browser WASM bundle for web/index.html
+(cd packages/modules/image/example && wasm-pack build --target web --out-dir web/pkg -- --features web)
+
+# Live headless-Chrome wasm-bindgen-test verification (<img src/alt>, object-fit, image-rendering: pixelated, border-radius)
+CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node $(pwd)/scripts/wasm-browser-test-runner.mjs" \
+  RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo test --manifest-path packages/modules/image/example/Cargo.toml \
+  --target wasm32-unknown-unknown --features web --test wasm_browser
+```

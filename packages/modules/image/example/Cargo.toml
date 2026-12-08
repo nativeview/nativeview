@@ -1,0 +1,75 @@
+[workspace]
+
+[package]
+name = "nativeview-example-image-showcase"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Standalone interactive Image showcase built on nativeview-view and nativeview-image across Skia desktop/headless and Web <img>."
+publish = false
+
+[lib]
+name = "nativeview_image_showcase"
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "image-showcase"
+path = "src/main.rs"
+
+[features]
+web = [
+    "dep:nativeview-backend-web",
+    "dep:nativeview-backend-web-runtime",
+    "dep:nativeview-image-web",
+    "dep:wasm-bindgen",
+]
+
+[dependencies]
+base64 = "0.23"
+nativeview-abi = { path = "../../../core/abi" }
+nativeview-engine = { path = "../../../core/engine" }
+nativeview-image = { path = ".." }
+nativeview-reactive = { path = "../../../core/reactive" }
+nativeview-style = { path = "../../../core/style" }
+nativeview-tables = { path = "../../../core/tables" }
+nativeview-ui = { path = "../../../framework/ui" }
+nativeview-view = { path = "../../../core/view", features = ["macros"] }
+
+nativeview-backend-web = { path = "../../../backends/web", optional = true }
+nativeview-backend-web-runtime = { path = "../../../backends/web-runtime", optional = true }
+nativeview-image-web = { path = "../web", optional = true }
+wasm-bindgen = { version = "0.2.130", optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+nativeview-app = { path = "../../../core/app" }
+nativeview-backend-skia = { path = "../../../backends/skia" }
+nativeview-backend-skia-desktop = { path = "../../../backends/skia-desktop" }
+nativeview-image-skia = { path = "../skia" }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "0.3.80"
+web-sys = { version = "0.3.107", features = ["CssStyleDeclaration", "Document", "Element", "HtmlElement", "HtmlImageElement", "Node", "Window"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+unwrap_used = "deny"
+panic = "deny"
+
+[profile.dev]
+opt-level = 0
+debug = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = 0
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "unwind"
