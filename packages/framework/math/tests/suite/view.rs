@@ -7,10 +7,13 @@ use nativeview_abi::{ColorRgba, FrameId, SurfaceId};
 use nativeview_math::{math_view, MathDisplayMode, MathRenderMode, MathView, MathViewProps};
 use nativeview_reactive::Signal;
 use nativeview_store::Rgba;
+use nativeview_style::TypedStyle;
+use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_tables::tables::{
-    register_core_tables, Accessibility, AlignSelf, AriaRole, Layout, TextContent, Typography,
+    register_core_tables, Accessibility, AlignSelf, AriaRole, Direction, Layout, TextContent,
+    Typography,
 };
-use nativeview_view::{view, ReactiveSurface};
+use nativeview_view::{view, Node, ReactiveSurface};
 
 #[test]
 fn math_view_mounts_and_sets_accessible_spoken_label() {
@@ -283,4 +286,37 @@ fn math_view_compact_mode_script_alignment_currentcolor_and_matrix_columns() {
     let w_100 = cell_min_width_for("100");
     let w_1 = cell_min_width_for("1");
     assert!(w_100.is_some() && w_100 == w_1, "matrix col 0 min_widths must match: {w_100:?} vs {w_1:?}");
+}
+
+#[test]
+fn math_view_forces_ltr_direction_inside_rtl_container() {
+    register_core_tables();
+    let mut surface = ReactiveSurface::new(SurfaceId::from_raw_or_null(9), || {
+        Node::new()
+            .style(TypedStyle::col().direction(LayoutDirection::Rtl))
+            .child(
+                MathView::builder()
+                    .tex(r"\frac{a}{b} + x^2 = y")
+                    .display(MathDisplayMode::Display)
+                    .test_id(Some("rtl-guarded-math".to_owned()))
+                    .build(),
+            )
+    });
+    surface.reconcile(FrameId(1));
+
+    let store = surface.store();
+    let math_id = store
+        .live_nodes()
+        .find(|&id| {
+            store
+                .try_row::<Accessibility>(id)
+                .is_some_and(|a| a.role() == Some(AriaRole::Image))
+        })
+        .expect("MathView root node");
+    let layout = store.try_row::<Layout>(math_id).expect("MathView layout");
+    assert_eq!(
+        layout.direction(),
+        Direction::Ltr,
+        "MathView must force Direction::Ltr even inside an RTL parent"
+    );
 }

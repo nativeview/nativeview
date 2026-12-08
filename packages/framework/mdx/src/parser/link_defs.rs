@@ -248,8 +248,16 @@ fn scan_defs_into(lines: &[&str], defs: &mut LinkDefMap, depth: usize) {
             let mut j = body_start;
             let mut nest = 0usize;
             let mut dir_fence: Option<(u8, usize)> = None;
+            let mut dir_math = false;
             while j < lines.len() {
                 let t = lines[j].trim();
+                if dir_math {
+                    if is_math_block_close(lines[j]) {
+                        dir_math = false;
+                    }
+                    j += 1;
+                    continue;
+                }
                 if let Some((fc, fl)) = dir_fence {
                     if leading_indent_cols(lines[j]) < 4 {
                         let run = t.bytes().take_while(|&b| b == fc).count();
@@ -262,6 +270,14 @@ fn scan_defs_into(lines: &[&str], defs: &mut LinkDefMap, depth: usize) {
                 }
                 if let Some((_, fc, fl, _)) = parse_code_fence_open(lines[j]) {
                     dir_fence = Some((fc, fl));
+                    j += 1;
+                    continue;
+                }
+                if matches!(
+                    parse_math_block_open(lines[j]),
+                    Some(MathBlockOpen::MultiLine { .. })
+                ) {
+                    dir_math = true;
                     j += 1;
                     continue;
                 }
@@ -317,10 +333,39 @@ fn scan_defs_into(lines: &[&str], defs: &mut LinkDefMap, depth: usize) {
             && (!in_paragraph || m.can_interrupt_paragraph)
         {
             let content_indent = m.content_indent;
+            let mut item_fence =
+                parse_code_fence_open(m.rest.as_ref()).map(|(_, ch, len, _)| (ch, len));
+            let mut item_math = item_fence.is_none()
+                && matches!(
+                    parse_math_block_open(m.rest.as_ref()),
+                    Some(MathBlockOpen::MultiLine { .. })
+                );
             let mut item_lines: Vec<Cow<'_, str>> = vec![m.rest];
             i += 1;
             while i < lines.len() {
                 let raw = lines[i];
+                if item_math {
+                    let stripped = strip_indent_cols(raw, content_indent);
+                    if is_math_block_close(stripped.as_ref()) {
+                        item_math = false;
+                    }
+                    item_lines.push(stripped);
+                    i += 1;
+                    continue;
+                }
+                if let Some((fch, flen)) = item_fence {
+                    let stripped = strip_indent_cols(raw, content_indent);
+                    if leading_indent_cols(stripped.as_ref()) < 4 {
+                        let t = stripped.trim();
+                        let run = t.bytes().take_while(|&b| b == fch).count();
+                        if run >= flen && t[run..].trim().is_empty() {
+                            item_fence = None;
+                        }
+                    }
+                    item_lines.push(stripped);
+                    i += 1;
+                    continue;
+                }
                 if raw.trim().is_empty() {
                     if let Some(next_nb) =
                         lines[i + 1..].iter().position(|l| !l.trim().is_empty())
@@ -335,7 +380,16 @@ fn scan_defs_into(lines: &[&str], defs: &mut LinkDefMap, depth: usize) {
                     break;
                 }
                 if leading_indent_cols(raw) >= content_indent {
-                    item_lines.push(strip_indent_cols(raw, content_indent));
+                    let stripped = strip_indent_cols(raw, content_indent);
+                    if let Some((_, ch, len, _)) = parse_code_fence_open(stripped.as_ref()) {
+                        item_fence = Some((ch, len));
+                    } else if matches!(
+                        parse_math_block_open(stripped.as_ref()),
+                        Some(MathBlockOpen::MultiLine { .. })
+                    ) {
+                        item_math = true;
+                    }
+                    item_lines.push(stripped);
                     i += 1;
                 } else {
                     break;

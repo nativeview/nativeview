@@ -12,6 +12,7 @@ use std::rc::Rc;
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nativeview_style::TypedStyle;
+use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_tables::tables::{AriaRole, WhiteSpace};
 use nativeview_view::{component, AnyView, AriaProps, Match, Node, TextProp, View};
 
@@ -185,6 +186,7 @@ pub fn MathView(
     let compact = mode == MathRenderMode::Compact;
 
     let mut root_style = TypedStyle::row()
+        .direction(LayoutDirection::Ltr)
         .align_items(FlexAlign::Center)
         .font_size(base_size)
         .white_space(WhiteSpace::NoWrap);

@@ -1,5 +1,4 @@
-//! Safe commit-boundary scanner and zero-alloc speculative inline delimiter closer for
-//! [`super::StreamingMarkdownParser`].
+//! Safe commit-boundary scanner for [`super::StreamingMarkdownParser`].
 
 use std::borrow::Cow;
 
@@ -8,7 +7,7 @@ use crate::parser::{
     MathBlockOpen, is_math_block_close, is_table_header_and_sep, is_thematic_break,
     leading_indent_cols, looks_like_table_row, parse_atx_heading, parse_code_fence_open,
     parse_link_ref_def, parse_list_marker, parse_math_block_open, parse_setext_underline,
-    strip_blockquote_prefix,
+    strip_blockquote_prefix, strip_indent_cols,
 };
 use crate::tag::starts_with_component_tag;
 
@@ -17,10 +16,21 @@ enum OpenBlock {
     None,
     FencedCode { ch: u8, len: usize },
     Math,
-    Directive { min_colons: usize, depth: usize },
+    Directive {
+        min_colons: usize,
+        depth: usize,
+        in_fence: Option<(u8, usize)>,
+        in_math: bool,
+    },
     Component,
     IndentedCode,
-    List { saw_blank: bool },
+    List {
+        saw_blank: bool,
+        content_indent: usize,
+        fence_indent: usize,
+        in_fence: Option<(u8, usize)>,
+        in_math: bool,
+    },
     Blockquote,
     Table,
     Paragraph,
@@ -70,11 +80,56 @@ pub(super) fn find_safe_commit_byte_len(pending: &str) -> usize {
                 }
                 i += 1;
             }
-            OpenBlock::Directive { min_colons, depth } => {
-                if parse_directive_open(trimmed, min_colons).is_some() {
+            OpenBlock::Directive {
+                min_colons,
+                depth,
+                mut in_fence,
+                mut in_math,
+            } => {
+                if in_math {
+                    if is_math_block_close(line) {
+                        in_math = false;
+                    }
+                    state = OpenBlock::Directive {
+                        min_colons,
+                        depth,
+                        in_fence,
+                        in_math,
+                    };
+                } else if let Some((fch, flen)) = in_fence {
+                    let run = trimmed.bytes().take_while(|&b| b == fch).count();
+                    if run >= flen && trimmed[run..].trim().is_empty() {
+                        in_fence = None;
+                    }
+                    state = OpenBlock::Directive {
+                        min_colons,
+                        depth,
+                        in_fence,
+                        in_math,
+                    };
+                } else if let Some((_, fch, flen, _)) = parse_code_fence_open(trimmed) {
+                    state = OpenBlock::Directive {
+                        min_colons,
+                        depth,
+                        in_fence: Some((fch, flen)),
+                        in_math: false,
+                    };
+                } else if matches!(
+                    parse_math_block_open(line),
+                    Some(MathBlockOpen::MultiLine { .. })
+                ) {
+                    state = OpenBlock::Directive {
+                        min_colons,
+                        depth,
+                        in_fence: None,
+                        in_math: true,
+                    };
+                } else if parse_directive_open(trimmed, 3).is_some() {
                     state = OpenBlock::Directive {
                         min_colons,
                         depth: depth + 1,
+                        in_fence: None,
+                        in_math: false,
                     };
                 } else if is_directive_close(trimmed, min_colons) {
                     if depth <= 1 {
@@ -84,6 +139,8 @@ pub(super) fn find_safe_commit_byte_len(pending: &str) -> usize {
                         state = OpenBlock::Directive {
                             min_colons,
                             depth: depth - 1,
+                            in_fence: None,
+                            in_math: false,
                         };
                     }
                 }
@@ -104,9 +161,51 @@ pub(super) fn find_safe_commit_byte_len(pending: &str) -> usize {
                     state = OpenBlock::None;
                 }
             }
-            OpenBlock::List { saw_blank } => {
-                if trimmed.is_empty() {
-                    state = OpenBlock::List { saw_blank: true };
+            OpenBlock::List {
+                saw_blank,
+                content_indent,
+                fence_indent,
+                mut in_fence,
+                mut in_math,
+            } => {
+                if in_math {
+                    let stripped = strip_indent_cols(line, fence_indent);
+                    if is_math_block_close(stripped.as_ref()) {
+                        in_math = false;
+                    }
+                    state = OpenBlock::List {
+                        saw_blank: false,
+                        content_indent,
+                        fence_indent,
+                        in_fence,
+                        in_math,
+                    };
+                    i += 1;
+                } else if let Some((fch, flen)) = in_fence {
+                    let stripped = strip_indent_cols(line, fence_indent);
+                    if leading_indent_cols(stripped.as_ref()) < 4 {
+                        let t = stripped.trim();
+                        let run = t.bytes().take_while(|&b| b == fch).count();
+                        if run >= flen && t[run..].trim().is_empty() {
+                            in_fence = None;
+                        }
+                    }
+                    state = OpenBlock::List {
+                        saw_blank: false,
+                        content_indent,
+                        fence_indent,
+                        in_fence,
+                        in_math,
+                    };
+                    i += 1;
+                } else if trimmed.is_empty() {
+                    state = OpenBlock::List {
+                        saw_blank: true,
+                        content_indent,
+                        fence_indent,
+                        in_fence: None,
+                        in_math: false,
+                    };
                     i += 1;
                 } else if saw_blank
                     && leading_indent_cols(line) < 2
@@ -114,8 +213,53 @@ pub(super) fn find_safe_commit_byte_len(pending: &str) -> usize {
                 {
                     safe_end = line_start;
                     state = OpenBlock::None;
+                } else if leading_indent_cols(line) >= content_indent {
+                    let stripped = strip_indent_cols(line, content_indent);
+                    let mut next_fence_indent = content_indent;
+                    let mut rem = stripped;
+                    while let Some(nested) = parse_list_marker(rem.as_ref()) {
+                        next_fence_indent += nested.content_indent;
+                        rem = Cow::Owned(nested.rest.into_owned());
+                    }
+                    let next_fence =
+                        parse_code_fence_open(rem.as_ref()).map(|(_, ch, len, _)| (ch, len));
+                    let next_math = next_fence.is_none()
+                        && matches!(
+                            parse_math_block_open(rem.as_ref()),
+                            Some(MathBlockOpen::MultiLine { .. })
+                        );
+                    state = OpenBlock::List {
+                        saw_blank: false,
+                        content_indent,
+                        fence_indent: next_fence_indent,
+                        in_fence: next_fence,
+                        in_math: next_math,
+                    };
+                    i += 1;
+                } else if let Some(marker) = parse_list_marker(line) {
+                    let next_fence = parse_code_fence_open(marker.rest.as_ref())
+                        .map(|(_, ch, len, _)| (ch, len));
+                    let next_math = next_fence.is_none()
+                        && matches!(
+                            parse_math_block_open(marker.rest.as_ref()),
+                            Some(MathBlockOpen::MultiLine { .. })
+                        );
+                    state = OpenBlock::List {
+                        saw_blank: false,
+                        content_indent: marker.content_indent,
+                        fence_indent: marker.content_indent,
+                        in_fence: next_fence,
+                        in_math: next_math,
+                    };
+                    i += 1;
                 } else {
-                    state = OpenBlock::List { saw_blank: false };
+                    state = OpenBlock::List {
+                        saw_blank: false,
+                        content_indent,
+                        fence_indent,
+                        in_fence: None,
+                        in_math: false,
+                    };
                     i += 1;
                 }
             }
@@ -197,6 +341,8 @@ pub(super) fn find_safe_commit_byte_len(pending: &str) -> usize {
                     state = OpenBlock::Directive {
                         min_colons: header.colons,
                         depth: 1,
+                        in_fence: None,
+                        in_math: false,
                     };
                     i += 1;
                 } else if parse_atx_heading(line).is_some() || is_thematic_break(line) {
@@ -212,8 +358,21 @@ pub(super) fn find_safe_commit_byte_len(pending: &str) -> usize {
                         state = OpenBlock::Component;
                     }
                     i += 1;
-                } else if parse_list_marker(line).is_some() {
-                    state = OpenBlock::List { saw_blank: false };
+                } else if let Some(marker) = parse_list_marker(line) {
+                    let in_fence = parse_code_fence_open(marker.rest.as_ref())
+                        .map(|(_, ch, len, _)| (ch, len));
+                    let in_math = in_fence.is_none()
+                        && matches!(
+                            parse_math_block_open(marker.rest.as_ref()),
+                            Some(MathBlockOpen::MultiLine { .. })
+                        );
+                    state = OpenBlock::List {
+                        saw_blank: false,
+                        content_indent: marker.content_indent,
+                        fence_indent: marker.content_indent,
+                        in_fence,
+                        in_math,
+                    };
                     i += 1;
                 } else if line_spans
                     .get(i + 1)
@@ -237,206 +396,4 @@ pub(super) fn find_safe_commit_byte_len(pending: &str) -> usize {
     }
 
     safe_end
-}
-
-/// Speculatively closes unclosed inline code/math/emphasis/strikethrough delimiters on the trailing
-/// non-code line of an active streaming tail so UI renders cleanly without raw delimiter flicker.
-/// Returns `Cow::Borrowed(tail)` with zero heap allocation whenever delimiters are already balanced
-/// or the tail is inside an open code fence or display math block.
-pub(super) fn close_unclosed_inline_preview(tail: &str) -> Cow<'_, str> {
-    let mut in_fence: Option<(u8, usize)> = None;
-    let mut in_math_block = false;
-    for line in tail.lines() {
-        if in_math_block {
-            if is_math_block_close(line) {
-                in_math_block = false;
-            }
-        } else if let Some((ch, len)) = in_fence {
-            if leading_indent_cols(line) < 4 {
-                let t = line.trim();
-                let run = t.bytes().take_while(|&b| b == ch).count();
-                if run >= len && t[run..].trim().is_empty() {
-                    in_fence = None;
-                }
-            }
-        } else if let Some((_, ch, len, _)) = parse_code_fence_open(line) {
-            in_fence = Some((ch, len));
-        } else if matches!(
-            parse_math_block_open(line),
-            Some(MathBlockOpen::MultiLine { .. })
-        ) {
-            in_math_block = true;
-        }
-    }
-    if in_fence.is_some() || in_math_block {
-        return Cow::Borrowed(tail);
-    }
-
-    let bytes = tail.as_bytes();
-    let mut code_ticks: usize = 0;
-    let mut math_open: Option<(u8, usize)> = None;
-    let mut bold_star = false;
-    let mut italic_star = false;
-    let mut strike_tilde = false;
-    let mut i = 0usize;
-
-    while i < bytes.len() {
-        let b = bytes[i];
-        if code_ticks > 0 {
-            if b == b'`' {
-                let mut run = 0usize;
-                while i + run < bytes.len() && bytes[i + run] == b'`' {
-                    run += 1;
-                }
-                if run == code_ticks {
-                    code_ticks = 0;
-                }
-                i += run;
-                continue;
-            }
-            i += 1;
-            continue;
-        }
-
-        if let Some((dollars, body_start)) = math_open {
-            if b == b'\\' {
-                let bs = bytes[i..].iter().take_while(|&&c| c == b'\\').count();
-                if bs % 2 == 1 && bytes.get(i + bs) == Some(&b'$') {
-                    i += bs + 1;
-                } else {
-                    i += bs;
-                }
-                continue;
-            }
-            if dollars == 1 && b == b'$' {
-                let valid_close = i > body_start
-                    && !bytes[i - 1].is_ascii_whitespace()
-                    && !bytes.get(i + 1).is_some_and(u8::is_ascii_digit);
-                math_open = None;
-                if valid_close {
-                    i += 1;
-                }
-                continue;
-            }
-            if dollars == 2 && b == b'$' && bytes.get(i + 1) == Some(&b'$') {
-                math_open = None;
-                i += 2;
-                continue;
-            }
-            i += 1;
-            continue;
-        }
-
-        if b == b'\\' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_punctuation() {
-            i += 2;
-            continue;
-        }
-
-        if b == b'`' {
-            let mut run = 0usize;
-            while i + run < bytes.len() && bytes[i + run] == b'`' {
-                run += 1;
-            }
-            code_ticks = run;
-            i += run;
-            continue;
-        }
-
-        if b == b'$' {
-            let run = bytes[i..].iter().take_while(|&&c| c == b'$').count();
-            if run == 1 {
-                if i + 1 < bytes.len() && !bytes[i + 1].is_ascii_whitespace() {
-                    math_open = Some((1, i + 1));
-                }
-                i += 1;
-                continue;
-            }
-            if run == 2 {
-                math_open = Some((2, i + 2));
-                i += 2;
-                continue;
-            }
-            i += run;
-            continue;
-        }
-
-        if b == b'*' {
-            if i + 1 < bytes.len() && bytes[i + 1] == b'*' {
-                bold_star = !bold_star;
-                i += 2;
-                continue;
-            }
-            let at_line_start = i == 0 || bytes[i - 1] == b'\n';
-            let followed_by_space = i + 1 < bytes.len() && bytes[i + 1] == b' ';
-            if !(at_line_start && followed_by_space) {
-                italic_star = !italic_star;
-            }
-            i += 1;
-            continue;
-        }
-
-        if b == b'~' && i + 1 < bytes.len() && bytes[i + 1] == b'~' {
-            strike_tilde = !strike_tilde;
-            i += 2;
-            continue;
-        }
-
-        i += 1;
-    }
-
-    let close_math_dollars: u8 = match math_open {
-        Some((1, start)) => {
-            let body = tail[start..].trim_end();
-            let trailing_bs = body.bytes().rev().take_while(|&c| c == b'\\').count();
-            let looks_like_currency = body
-                .as_bytes()
-                .first()
-                .is_some_and(u8::is_ascii_digit)
-                && body
-                    .bytes()
-                    .all(|c| c.is_ascii_digit() || matches!(c, b'.' | b','));
-            if !body.is_empty() && !looks_like_currency && trailing_bs % 2 == 0 {
-                1
-            } else {
-                0
-            }
-        }
-        Some((2, start)) => {
-            let body = tail[start..].trim_end();
-            let trailing_bs = body.bytes().rev().take_while(|&c| c == b'\\').count();
-            if !body.is_empty() && trailing_bs % 2 == 0 {
-                2
-            } else {
-                0
-            }
-        }
-        _ => 0,
-    };
-
-    if code_ticks == 0 && close_math_dollars == 0 && !bold_star && !italic_star && !strike_tilde {
-        return Cow::Borrowed(tail);
-    }
-
-    let mut out = String::with_capacity(tail.len() + code_ticks + usize::from(close_math_dollars) + 6);
-    if close_math_dollars > 0 {
-        out.push_str(tail.trim_end());
-    } else {
-        out.push_str(tail);
-    }
-    for _ in 0..code_ticks {
-        out.push('`');
-    }
-    for _ in 0..close_math_dollars {
-        out.push('$');
-    }
-    if italic_star {
-        out.push('*');
-    }
-    if bold_star {
-        out.push_str("**");
-    }
-    if strike_tilde {
-        out.push_str("~~");
-    }
-    Cow::Owned(out)
 }

@@ -9,6 +9,7 @@
 //! guarantees output identical to [`crate::parser::parse_markdown_body`] on the full source.
 
 mod boundary;
+mod preview;
 #[cfg(test)]
 mod tests;
 
@@ -20,7 +21,8 @@ use crate::ast::{Block, Frontmatter, LiveBlock, SlugGenerator, TocHeading};
 use crate::inline::LinkDefMap;
 use crate::parser::{collect_blocks_plain_text, collect_link_defs, ParseCtx, ParsedBody};
 
-use self::boundary::{close_unclosed_inline_preview, find_safe_commit_byte_len};
+use self::boundary::find_safe_commit_byte_len;
+use self::preview::close_unclosed_inline_preview;
 
 /// Configuration controlling live tail preview behavior during active streaming.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

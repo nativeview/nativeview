@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use super::entities::{normalize_link_label, unescape_and_decode};
-use super::{ScanLimits, parse_code_span_with_limits};
+use super::{ScanLimits, parse_code_span_with_limits, parse_inline_math_with_limits};
 
 /// Resolved target of a CommonMark link reference definition (`[ref]: url "title"`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,10 +103,20 @@ pub(crate) fn parse_bracket_span<'a>(
             i += 2;
             continue;
         }
-        if bytes[i] == b'`'
-            && let Some((_, span)) = parse_code_span_with_limits(&rest[i..], limits)
-        {
-            i += span;
+        if bytes[i] == b'`' {
+            if let Some((_, span)) = parse_code_span_with_limits(&rest[i..], limits) {
+                i += span;
+            } else {
+                i += bytes[i..].iter().take_while(|&&b| b == b'`').count();
+            }
+            continue;
+        }
+        if bytes[i] == b'$' {
+            if let Some((_, span)) = parse_inline_math_with_limits(&rest[i..], limits) {
+                i += span;
+            } else {
+                i += bytes[i..].iter().take_while(|&&b| b == b'$').count();
+            }
             continue;
         }
         match bytes[i] {

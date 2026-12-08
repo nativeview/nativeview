@@ -4,9 +4,12 @@ use std::rc::Rc;
 use nativeview_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs};
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_mdx::Block;
-use nativeview_store::NodeStore;
+use nativeview_store::{Length, NodeStore};
 use nativeview_tables::layout_ext::LayoutDirection;
-use nativeview_tables::tables::{Accessibility, AriaRole, Direction, Layout, TextContent, Typography};
+use nativeview_tables::tables::{
+    Accessibility, AriaRole, Direction, JustifyContent, Layout, Overflow, TextContent, Typography,
+    Visual,
+};
 use nativeview_tables::TestIdExt;
 use nativeview_ui::{AppBrand, Appearance, ThemeConfig, ThemeProvider};
 use nativeview_view::{AnyView, Node, ReactiveSurface, Text};
@@ -482,5 +485,97 @@ $$
         let text = collect_all_text(stream_surface.store());
         assert!(text.contains("E = mc^2"));
         assert!(text.contains("a^2 + b^2 = c^2"));
+    }
+}
+
+#[test]
+fn markdown_math_views_enforce_ltr_under_rtl_and_safe_horizontal_scroll() {
+    let src = "\
+Inline $a + b = c$.
+
+$$
+\\sum_{k=1}^{n} a_k + b_k + c_k + d_k = \\int_0^\\infty f(x) \\, dx
+$$
+";
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::LIGHT);
+        ThemeProvider::new().theme(theme).children(
+            MarkdownView::new(src.to_owned())
+                .scope_prefix("rtlmath".to_owned())
+                .direction(Some(LayoutDirection::Rtl))
+                .test_id(Some("rtl-math-article".to_owned())),
+        )
+    });
+
+    let mut backend = HeadlessBackend::new();
+    surface
+        .commit_to(FrameId(1), &mut backend)
+        .expect("commit RTL math MarkdownView");
+
+    let store = surface.store();
+    let root_id = store
+        .get_by_test_id("rtl-math-article")
+        .expect("rtl math article");
+    assert_eq!(
+        store.try_row::<Layout>(root_id).expect("root layout").direction(),
+        Direction::Rtl
+    );
+
+    // Block math container forces LTR + Overflow::Auto and avoids unsafe FlexJustify::Center on scrollport.
+    let block_id = store
+        .get_by_test_id("docs-math-block-rtlmath-1")
+        .expect("math block container");
+    let block_layout = store.try_row::<Layout>(block_id).expect("math block layout");
+    assert_eq!(block_layout.direction(), Direction::Ltr);
+    assert_ne!(
+        block_layout.justify_content(),
+        JustifyContent::Center,
+        "scrollport must not use unsafe JustifyContent::Center directly"
+    );
+    let block_visual = store.try_row::<Visual>(block_id).expect("math block visual");
+    assert_eq!(block_visual.overflow_x(), Overflow::Auto);
+
+    // Inner centering wrapper uses auto horizontal margins so narrow equations center while wide ones scroll from left.
+    let inner_wrapper = store.children(block_id)[0];
+    let inner_layout = store
+        .try_row::<Layout>(inner_wrapper)
+        .expect("inner wrapper layout");
+    assert_eq!(inner_layout.direction(), Direction::Ltr);
+    assert_eq!(inner_layout.margin_left(), Length::AUTO);
+    assert_eq!(inner_layout.margin_right(), Length::AUTO);
+
+    // Inline math forces LTR even inside an RTL MarkdownView.
+    let inline_id = store
+        .get_by_test_id("docs-inline-math")
+        .expect("inline math node");
+    assert_eq!(
+        store
+            .try_row::<Layout>(inline_id)
+            .expect("inline math layout")
+            .direction(),
+        Direction::Ltr
+    );
+
+    #[cfg(feature = "math")]
+    {
+        let math_view_id = store
+            .get_by_test_id("docs-math-view-rtlmath-1")
+            .expect("display MathView node");
+        assert_eq!(
+            store
+                .try_row::<Layout>(math_view_id)
+                .expect("MathView layout")
+                .direction(),
+            Direction::Ltr
+        );
+        // InlineMathView's outer wrapper also forces LTR.
+        let inline_wrapper = store.parent(inline_id).expect("inline math wrapper");
+        assert_eq!(
+            store
+                .try_row::<Layout>(inline_wrapper)
+                .expect("inline wrapper layout")
+                .direction(),
+            Direction::Ltr
+        );
     }
 }

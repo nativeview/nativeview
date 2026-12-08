@@ -5,18 +5,31 @@
 //! synchronization. When disabled, renders styled monospace fallback views with zero
 //! `nativeview-math` dependency.
 
-use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nativeview_abi::{ColorRgba, FlexAlign};
 #[cfg(feature = "math")]
 use nativeview_math::{MathDisplayMode, MathView};
+use nativeview_store::Length;
 use nativeview_style::TypedStyle;
+use nativeview_tables::layout_ext::LayoutDirection;
 #[cfg(not(feature = "math"))]
-use nativeview_tables::tables::AriaRole;
-use nativeview_tables::tables::Display;
+use nativeview_tables::tables::{AriaRole, WhiteSpace};
+use nativeview_tables::tables::{Display, Layout, Overflow, ScrollAxes};
 use nativeview_ui::use_theme;
 #[cfg(feature = "math")]
-use nativeview_view::{component, Match, Node, Prop, View};
+use nativeview_view::{component, table_fn, AnyModifier, Match, Node, Prop, ScrollProps, View};
 #[cfg(not(feature = "math"))]
-use nativeview_view::{component, AriaProps, Node, Prop, Text, View};
+use nativeview_view::{
+    component, table_fn, AnyModifier, AriaProps, Node, Prop, ScrollProps, Text, View,
+};
+
+#[inline]
+fn margin_x_auto() -> AnyModifier {
+    AnyModifier::new(table_fn(|tx, node| {
+        tx.edit::<Layout>(node)
+            .margin_left(Length::AUTO)
+            .margin_right(Length::AUTO);
+    }))
+}
 
 /// Renders a block-level display LaTeX equation (`Block::Math`).
 #[component]
@@ -26,13 +39,15 @@ pub fn MathBlockView(latex: String, scope_key: String) -> impl View {
         let view_tid = format!("docs-math-view-{scope_key}");
         Node::new()
             .test_id(format!("docs-math-block-{scope_key}"))
+            .with(ScrollProps::new().axes(ScrollAxes::Horizontal))
             .style(move || {
                 let theme = use_theme();
                 TypedStyle::new()
                     .width_pct(100.0)
                     .min_width_px(0.0)
+                    .direction(LayoutDirection::Ltr)
+                    .overflow_x(Overflow::Auto)
                     .flex_row()
-                    .justify_content(FlexJustify::Center)
                     .align_items(FlexAlign::Center)
                     .padding_xy(
                         theme.scaled_control_px(14.0),
@@ -42,37 +57,49 @@ pub fn MathBlockView(latex: String, scope_key: String) -> impl View {
                     .bg(theme.surface.base)
                     .border(1.0, theme.border.default)
             })
-            .child(Match::new(
-                move || {
-                    let theme = use_theme();
-                    let size_bits = (theme.typography.docs_body.size * 1.15).round().to_bits();
-                    (theme.text.primary, size_bits)
-                },
-                move |&(color, size_bits): &(ColorRgba, u32)| {
-                    MathView::builder()
-                        .tex(latex.clone())
-                        .display(MathDisplayMode::Display)
-                        .font_size(f32::from_bits(size_bits))
-                        .color(Some(color))
-                        .test_id(Some(view_tid.clone()))
-                        .build()
-                },
-            ))
+            .child(
+                Node::new()
+                    .with(margin_x_auto())
+                    .style(
+                        TypedStyle::new()
+                            .direction(LayoutDirection::Ltr)
+                            .flex_row()
+                            .flex_shrink(0.0)
+                            .align_items(FlexAlign::Center),
+                    )
+                    .child(Match::new(
+                        move || {
+                            let theme = use_theme();
+                            let size_bits = (theme.typography.docs_body.size * 1.15).round().to_bits();
+                            (theme.text.primary, size_bits)
+                        },
+                        move |&(color, size_bits): &(ColorRgba, u32)| {
+                            MathView::builder()
+                                .tex(latex.clone())
+                                .display(MathDisplayMode::Display)
+                                .font_size(f32::from_bits(size_bits))
+                                .color(Some(color))
+                                .test_id(Some(view_tid.clone()))
+                                .build()
+                        },
+                    )),
+            )
     }
 
     #[cfg(not(feature = "math"))]
     {
-        let _ = &scope_key;
         Node::new()
             .test_id(format!("docs-math-block-{scope_key}"))
             .aria(AriaProps::new().role(AriaRole::Code).label(latex.clone()))
+            .with(ScrollProps::new().axes(ScrollAxes::Horizontal))
             .style(move || {
                 let theme = use_theme();
                 TypedStyle::new()
                     .width_pct(100.0)
                     .min_width_px(0.0)
+                    .direction(LayoutDirection::Ltr)
+                    .overflow_x(Overflow::Auto)
                     .flex_row()
-                    .justify_content(FlexJustify::Center)
                     .align_items(FlexAlign::Center)
                     .padding_xy(
                         theme.scaled_control_px(14.0),
@@ -82,14 +109,27 @@ pub fn MathBlockView(latex: String, scope_key: String) -> impl View {
                     .bg(theme.surface.subtle)
                     .border(1.0, theme.border.default)
             })
-            .child(Text(latex).style(move || {
-                let theme = use_theme();
-                TypedStyle::new()
-                    .font_size(theme.typography.code.size)
-                    .font_family(theme.typography.code.family.css())
-                    .line_height_ratio(theme.typography.code.line_height)
-                    .color(theme.text.primary)
-            }))
+            .child(
+                Node::new()
+                    .with(margin_x_auto())
+                    .style(
+                        TypedStyle::new()
+                            .direction(LayoutDirection::Ltr)
+                            .flex_row()
+                            .flex_shrink(0.0)
+                            .align_items(FlexAlign::Center),
+                    )
+                    .child(Text(latex).style(move || {
+                        let theme = use_theme();
+                        TypedStyle::new()
+                            .direction(LayoutDirection::Ltr)
+                            .white_space(WhiteSpace::Pre)
+                            .font_size(theme.typography.code.size)
+                            .font_family(theme.typography.code.family.css())
+                            .line_height_ratio(theme.typography.code.line_height)
+                            .color(theme.text.primary)
+                    })),
+            )
     }
 }
 
@@ -117,6 +157,7 @@ pub fn InlineMathView(
         Node::new()
             .style(
                 TypedStyle::new()
+                    .direction(LayoutDirection::Ltr)
                     .display(Display::InlineFlex)
                     .align_items(FlexAlign::Center),
             )
@@ -144,6 +185,7 @@ pub fn InlineMathView(
                 let code_size = font_size.get().saturating_sub(1).max(11) as f32;
                 let code_font = theme.typography.code.family.css();
                 TypedStyle::new()
+                    .direction(LayoutDirection::Ltr)
                     .display(Display::Inline)
                     .font_size(code_size)
                     .font_family(code_font)

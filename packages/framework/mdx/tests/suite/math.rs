@@ -322,3 +322,122 @@ fn linear_time_guard_handles_many_unclosed_math_delimiters() {
         t0.elapsed()
     );
 }
+
+#[test]
+fn linear_time_guard_handles_long_dollar_runs_in_delimiters_and_tables() {
+    let dollars_50k = "$".repeat(50_000);
+    let emph = format!("*{dollars_50k}");
+    let strike = format!("~{dollars_50k}");
+    let table_doc = format!("| col |\n| --- |\n| {dollars_50k} |\n");
+
+    let t0 = std::time::Instant::now();
+    let e_inlines = parse_inline(&emph);
+    let s_inlines = parse_inline(&strike);
+    let t_blocks = parse_body(&table_doc);
+    assert_eq!(e_inlines, vec![Inline::Text(emph)]);
+    assert_eq!(s_inlines, vec![Inline::Text(strike)]);
+    assert!(matches!(t_blocks.first(), Some(Block::Table { .. })));
+    assert!(
+        t0.elapsed().as_millis() < 250,
+        "50k `$` run scanning in delimiters/tables took {:?}",
+        t0.elapsed()
+    );
+}
+
+#[test]
+fn triple_dollar_runs_never_split_in_tables_or_delimiters() {
+    let table_src = "| A | B | C |\n| - | - | - |\n| $$$a | b$$$ | c |\n";
+    let blocks = parse_body(table_src);
+    match &blocks[0] {
+        Block::Table { rows, .. } => {
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].len(), 3);
+            assert_eq!(inline_plain_text(&rows[0][0]), "$$$a");
+            assert_eq!(inline_plain_text(&rows[0][1]), "b$$$");
+            assert_eq!(inline_plain_text(&rows[0][2]), "c");
+        }
+        other => panic!("expected Table, got {other:?}"),
+    }
+
+    assert_eq!(
+        parse_inline("*$$$ a * b $$$*"),
+        vec![Inline::Emphasis(vec![Inline::Text("$$$ a * b $$$".to_string())])]
+    );
+    assert_eq!(
+        parse_inline("*$$$a* b $$$*"),
+        vec![
+            Inline::Emphasis(vec![Inline::Text("$$$a".to_string())]),
+            Inline::Text(" b $$$*".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn unbalanced_brackets_inside_inline_math_do_not_break_links_or_images() {
+    let link_a = parse_inline("[interval $[a, b)$](https://example.com)");
+    match &link_a[..] {
+        [Inline::Link { text, url, .. }] => {
+            assert_eq!(url, "https://example.com");
+            assert_eq!(
+                text,
+                &vec![
+                    Inline::Text("interval ".to_string()),
+                    Inline::Math("[a, b)".to_string()),
+                ]
+            );
+        }
+        other => panic!("expected Link with `[a, b)` math, got {other:?}"),
+    }
+
+    let link_b = parse_inline("[$(0, 1]$](https://example.com)");
+    match &link_b[..] {
+        [Inline::Link { text, url, .. }] => {
+            assert_eq!(url, "https://example.com");
+            assert_eq!(text, &vec![Inline::Math("(0, 1]".to_string())]);
+        }
+        other => panic!("expected Link with `(0, 1]` math, got {other:?}"),
+    }
+
+    let img = parse_inline("![plot $[0, 1)$](https://example.com/plot.png)");
+    match &img[..] {
+        [Inline::Image { alt, url, .. }] => {
+            assert_eq!(url, "https://example.com/plot.png");
+            assert_eq!(alt, "plot [0, 1)");
+        }
+        other => panic!("expected Image with `[0, 1)` math alt, got {other:?}"),
+    }
+}
+
+#[test]
+fn single_line_block_math_rejects_unescaped_trailing_dollar_and_aligns_close_whitespace() {
+    // `$$a$$$` must NOT be misparsed as `Block::Math { latex: "a$" }`.
+    let blocks = parse_body("$$a$$$\n");
+    assert_eq!(blocks.len(), 1);
+    assert!(
+        !matches!(blocks[0], Block::Math { .. }),
+        "expected Paragraph for `$$a$$$`, got {:?}",
+        blocks[0]
+    );
+
+    // Escaped `\$` immediately before closing `$$` remains valid display math.
+    let escaped = parse_body("$$a\\$$$\n");
+    assert_eq!(
+        escaped,
+        vec![Block::Math {
+            latex: r"a\$".to_string(),
+            line: 1,
+        }]
+    );
+
+    // Non-ASCII whitespace (NBSP) after `$$` must NOT close a multi-line math block, matching
+    // `parse_math_block_open`'s ASCII space/tab rule.
+    let nbsp_close = "$$\nx = 1\n$$\u{00A0}\ny = 2\n$$\n";
+    let parsed = parse_body(nbsp_close);
+    assert_eq!(
+        parsed,
+        vec![Block::Math {
+            latex: "x = 1\n$$\u{00A0}\ny = 2".to_string(),
+            line: 1,
+        }]
+    );
+}

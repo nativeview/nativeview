@@ -43,6 +43,12 @@ pub(crate) fn parse_math_block_open(line: &str) -> Option<MathBlockOpen<'_>> {
     if !trailing_backslashes(inner).is_multiple_of(2) {
         return None;
     }
+    // Reject unescaped trailing `$` so `$$a$$$` is not misparsed as `Block::Math { latex: "a$" }`.
+    if let Some(before_dollar) = inner.strip_suffix('$')
+        && trailing_backslashes(before_dollar).is_multiple_of(2)
+    {
+        return None;
+    }
     // Reject multiple `$$...$$` spans on the same line (e.g. `$$a$$ and $$b$$`), which belong to
     // inline paragraph parsing instead of a single display block.
     if contains_unescaped_double_dollar(inner) {
@@ -61,7 +67,7 @@ pub(crate) fn is_math_block_close(line: &str) -> bool {
     if leading_indent_cols(line) >= 4 {
         return false;
     }
-    line.trim() == "$$"
+    line.trim_matches([' ', '\t']) == "$$"
 }
 
 fn trailing_backslashes(s: &str) -> usize {

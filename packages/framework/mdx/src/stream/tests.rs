@@ -283,3 +283,118 @@ $$ E = mc^2 $$
         other => panic!("expected Paragraph tail, got {other:?}"),
     }
 }
+
+#[test]
+fn streaming_preview_keeps_currency_prose_literal_and_preserves_container_math_blocks() {
+    // Currency followed by prose stays literal text (not `Inline::Math`).
+    let mut p1 = StreamingMarkdownParser::new();
+    let _ = p1.push_chunk("Costs $5 today");
+    assert_eq!(
+        p1.tail(),
+        &[Block::Paragraph {
+            content: vec![Inline::Text("Costs $5 today".to_string())],
+            line: 1,
+        }]
+    );
+
+    // Currency with unit suffix does not swallow following unclosed `**fast` bold span.
+    let mut p2 = StreamingMarkdownParser::new();
+    let _ = p2.push_chunk("Plan is $20/mo and **fast");
+    assert_eq!(
+        p2.tail(),
+        &[Block::Paragraph {
+            content: vec![
+                Inline::Text("Plan is $20/mo and ".to_string()),
+                Inline::Strong(vec![Inline::Text("fast".to_string())]),
+            ],
+            line: 1,
+        }]
+    );
+
+    // Blockquote-nested open `$$` block must not get stray `$$` appended onto equation line.
+    let mut p3 = StreamingMarkdownParser::new();
+    let _ = p3.push_chunk("> $$\n> \\frac{1}{2}");
+    assert_eq!(
+        p3.tail(),
+        &[Block::Blockquote {
+            blocks: vec![Block::Math {
+                latex: r"\frac{1}{2}".to_string(),
+                line: 1,
+            }],
+            line: 1,
+        }]
+    );
+
+    // List-nested open `$$` block must not get stray `$$` appended onto equation line.
+    let mut p4 = StreamingMarkdownParser::new();
+    let _ = p4.push_chunk("- $$\n  a + b");
+    match &p4.tail()[0] {
+        Block::List { items, .. } => {
+            assert_eq!(
+                items[0].blocks,
+                vec![Block::Math {
+                    latex: "a + b".to_string(),
+                    line: 1,
+                }]
+            );
+        }
+        other => panic!("expected List tail, got {other:?}"),
+    }
+
+    // Nested indented list open `$$` block also avoids stray `$$`.
+    let mut p5 = StreamingMarkdownParser::new();
+    let _ = p5.push_chunk("- outer\n  - inner\n    $$\n    a + b");
+    match &p5.tail()[0] {
+        Block::List { items, .. } => match &items[0].blocks[1] {
+            Block::List { items: inner, .. } => {
+                assert_eq!(
+                    inner[0].blocks.last(),
+                    Some(&Block::Math {
+                        latex: "a + b".to_string(),
+                        line: 3,
+                    })
+                );
+            }
+            other => panic!("expected nested List, got {other:?}"),
+        },
+        other => panic!("expected outer List tail, got {other:?}"),
+    }
+}
+
+#[test]
+fn streaming_finish_matches_full_parse_for_math_blocks_in_lists_and_directives() {
+    let cases = [
+        "- item\n  $$\n  a = 1\n\nb = 2\n  $$\n",
+        ":::callout{kind=\"info\"}\n$$\n:::\n$$\n\nSee [docs][d].\n:::\n\n[d]: https://example.com\n",
+    ];
+    let fm = Frontmatter::default();
+
+    for doc in cases {
+        let expected = parse_markdown_body(doc, 1, &fm, "/parity");
+        for chunk_size in [1usize, 2, 4, 9, 23, doc.len()] {
+            let mut parser = StreamingMarkdownParser::with_frontmatter(
+                fm.clone(),
+                "/parity",
+                StreamOptions::default(),
+            );
+            let mut cursor = 0usize;
+            while cursor < doc.len() {
+                let mut next = (cursor + chunk_size).min(doc.len());
+                while !doc.is_char_boundary(next) {
+                    next += 1;
+                }
+                let _ = parser.push_chunk(&doc[cursor..next]);
+                cursor = next;
+            }
+            let body = parser.into_parsed_body();
+            assert_eq!(
+                body.blocks, expected.blocks,
+                "blocks mismatch for chunk_size={chunk_size} on doc:\n{doc}"
+            );
+            assert_eq!(
+                body.plain_text, expected.plain_text,
+                "plain_text mismatch for chunk_size={chunk_size} on doc:\n{doc}"
+            );
+        }
+    }
+}

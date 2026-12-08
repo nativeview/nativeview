@@ -14,7 +14,7 @@ pub(crate) use self::links::{LinkDef, LinkDefMap, parse_link_title};
 use self::links::{
     parse_angle_autolink, parse_bare_email_autolink, parse_bare_url_autolink, parse_link_or_image,
 };
-pub(crate) use self::math::{parse_inline_math, parse_inline_math_with_limits};
+pub(crate) use self::math::parse_inline_math_with_limits;
 
 const MAX_INLINE_DEPTH: usize = 32;
 
@@ -437,14 +437,10 @@ fn advance_pos(slice: &str, consumed: usize, line: &mut usize, col: &mut usize) 
     }
 }
 
-/// Parse an inline code span (`` `...` ``, `` ``...`` ``, ...) starting at byte 0 of `rest`.
+/// Parse an inline code span (`` `...` ``, `` ``...`` ``, ...) starting at byte 0 of `rest`,
+/// updating `limits` on EOF misses to guarantee linear-time scanning.
 ///
 /// Returns `(normalized_code_content, consumed_bytes)` on a matching closing backtick run.
-pub(crate) fn parse_code_span(rest: &str) -> Option<(String, usize)> {
-    let mut limits = ScanLimits::default();
-    parse_code_span_with_limits(rest, &mut limits)
-}
-
 pub(crate) fn parse_code_span_with_limits(
     rest: &str,
     limits: &mut ScanLimits,
@@ -514,65 +510,7 @@ fn find_delimited<'a>(
     forbid_intraword: bool,
     limits: &mut ScanLimits,
 ) -> Option<(&'a str, usize)> {
-    if limits.is_delim_failed(delim_byte, dlen) {
-        return None;
-    }
-    let after = &rest[dlen..];
-    if after.starts_with(char::is_whitespace) || after.is_empty() {
-        return None;
-    }
-    let bytes = after.as_bytes();
-    let mut i = 0usize;
-    let mut saw_closer_candidate = false;
-    while i < bytes.len() {
-        if bytes[i] == b'\\' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_punctuation() {
-            i += 2;
-            continue;
-        }
-        if bytes[i] == b'`'
-            && let Some((_, span)) = parse_code_span_with_limits(&after[i..], limits)
-        {
-            i += span;
-            continue;
-        }
-        if bytes[i] == b'$'
-            && let Some((_, span)) = parse_inline_math_with_limits(&after[i..], limits)
-        {
-            i += span;
-            continue;
-        }
-        if bytes[i] == delim_byte {
-            let run = bytes[i..].iter().take_while(|&&b| b == delim_byte).count();
-            if dlen == 1 && run == 2 {
-                i += run;
-                continue;
-            }
-            if run >= dlen {
-                let close_offset = i + (run - dlen);
-                let inner = &after[..close_offset];
-                let valid_close = !inner.is_empty() && !inner.ends_with(char::is_whitespace);
-                let after_close = &after[close_offset + dlen..];
-                let intraword_ok = !forbid_intraword
-                    || !after_close
-                        .chars()
-                        .next()
-                        .is_some_and(char::is_alphanumeric);
-                if valid_close {
-                    saw_closer_candidate = true;
-                    if intraword_ok {
-                        return Some((inner, dlen + close_offset + dlen));
-                    }
-                }
-            }
-            i += run;
-            continue;
-        }
-        i += after[i..].chars().next().map_or(1, char::len_utf8);
-    }
-    if !saw_closer_candidate {
-        limits.mark_delim_failed(delim_byte, dlen);
-    }
-    None
+    find_delimited_impl(rest, delim_byte, dlen, forbid_intraword, false, limits)
 }
 
 /// Find a matching closing delimiter run of EXACT length `dlen` (used for GFM `~` / `~~`).
@@ -581,6 +519,17 @@ fn find_exact_delimited<'a>(
     delim_byte: u8,
     dlen: usize,
     forbid_intraword: bool,
+    limits: &mut ScanLimits,
+) -> Option<(&'a str, usize)> {
+    find_delimited_impl(rest, delim_byte, dlen, forbid_intraword, true, limits)
+}
+
+fn find_delimited_impl<'a>(
+    rest: &'a str,
+    delim_byte: u8,
+    dlen: usize,
+    forbid_intraword: bool,
+    exact: bool,
     limits: &mut ScanLimits,
 ) -> Option<(&'a str, usize)> {
     if limits.is_delim_failed(delim_byte, dlen) {
@@ -598,24 +547,37 @@ fn find_exact_delimited<'a>(
             i += 2;
             continue;
         }
-        if bytes[i] == b'`'
-            && let Some((_, span)) = parse_code_span_with_limits(&after[i..], limits)
-        {
-            i += span;
+        if bytes[i] == b'`' {
+            if let Some((_, span)) = parse_code_span_with_limits(&after[i..], limits) {
+                i += span;
+            } else {
+                i += bytes[i..].iter().take_while(|&&b| b == b'`').count();
+            }
             continue;
         }
-        if bytes[i] == b'$'
-            && let Some((_, span)) = parse_inline_math_with_limits(&after[i..], limits)
-        {
-            i += span;
+        if bytes[i] == b'$' {
+            if let Some((_, span)) = parse_inline_math_with_limits(&after[i..], limits) {
+                i += span;
+            } else {
+                i += bytes[i..].iter().take_while(|&&b| b == b'$').count();
+            }
             continue;
         }
         if bytes[i] == delim_byte {
             let run = bytes[i..].iter().take_while(|&&b| b == delim_byte).count();
-            if run == dlen {
-                let inner = &after[..i];
+            if !exact && dlen == 1 && run == 2 {
+                i += run;
+                continue;
+            }
+            let close_offset = if exact {
+                (run == dlen).then_some(i)
+            } else {
+                (run >= dlen).then(|| i + (run - dlen))
+            };
+            if let Some(close_offset) = close_offset {
+                let inner = &after[..close_offset];
                 let valid_close = !inner.is_empty() && !inner.ends_with(char::is_whitespace);
-                let after_close = &after[i + dlen..];
+                let after_close = &after[close_offset + dlen..];
                 let intraword_ok = !forbid_intraword
                     || !after_close
                         .chars()
@@ -624,7 +586,7 @@ fn find_exact_delimited<'a>(
                 if valid_close {
                     saw_closer_candidate = true;
                     if intraword_ok {
-                        return Some((inner, dlen + i + dlen));
+                        return Some((inner, dlen + close_offset + dlen));
                     }
                 }
             }

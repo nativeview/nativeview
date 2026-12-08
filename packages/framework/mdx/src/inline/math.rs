@@ -2,12 +2,6 @@
 
 use super::ScanLimits;
 
-/// Parse an inline math span starting at byte `0` of `rest` without cross-call failure limits.
-pub(crate) fn parse_inline_math(rest: &str) -> Option<(String, usize)> {
-    let mut limits = ScanLimits::default();
-    parse_inline_math_with_limits(rest, &mut limits)
-}
-
 /// Parse an inline math span starting at byte `0` of `rest`, updating `limits` on EOF misses so
 /// unclosed `$` / `$$` characters never trigger quadratic backtracking.
 ///

@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use crate::ast::MdxTableAlign;
-use crate::inline::{parse_code_span, parse_inline_math};
+use crate::inline::{ScanLimits, parse_code_span_with_limits, parse_inline_math_with_limits};
 
 pub(crate) struct ParsedCodeMeta {
     pub lang: Option<String>,
@@ -403,6 +403,7 @@ pub(crate) fn split_table_cells(line: &str) -> Vec<String> {
     let bytes = s.as_bytes();
     let mut cells = Vec::new();
     let mut cur = String::new();
+    let mut limits = ScanLimits::default();
     let mut i = 0usize;
 
     while i < bytes.len() {
@@ -432,21 +433,29 @@ pub(crate) fn split_table_cells(line: &str) -> Vec<String> {
         }
 
         // Preserve any valid balanced code span (`...`, ``...``, ...) without splitting on `|`.
-        if bytes[i] == b'`'
-            && let Some((_, span)) = parse_code_span(&s[i..])
-        {
-            // Per GFM §4.10, `\|` inside a code span still unescapes to `|` within table cells.
-            append_unescaped_table_pipes(&s[i..i + span], &mut cur);
-            i += span;
+        if bytes[i] == b'`' {
+            if let Some((_, span)) = parse_code_span_with_limits(&s[i..], &mut limits) {
+                // Per GFM §4.10, `\|` inside a code span still unescapes to `|` within table cells.
+                append_unescaped_table_pipes(&s[i..i + span], &mut cur);
+                i += span;
+            } else {
+                let ticks = bytes[i..].iter().take_while(|&&b| b == b'`').count();
+                cur.push_str(&s[i..i + ticks]);
+                i += ticks;
+            }
             continue;
         }
 
         // Preserve pipes inside valid inline LaTeX math spans (e.g. `$|x|$` or `$\|v\|$`).
-        if bytes[i] == b'$'
-            && let Some((_, span)) = parse_inline_math(&s[i..])
-        {
-            cur.push_str(&s[i..i + span]);
-            i += span;
+        if bytes[i] == b'$' {
+            if let Some((_, span)) = parse_inline_math_with_limits(&s[i..], &mut limits) {
+                cur.push_str(&s[i..i + span]);
+                i += span;
+            } else {
+                let dollars = bytes[i..].iter().take_while(|&&b| b == b'$').count();
+                cur.push_str(&s[i..i + dollars]);
+                i += dollars;
+            }
             continue;
         }
 

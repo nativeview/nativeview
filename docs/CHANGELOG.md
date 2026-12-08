@@ -29,7 +29,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
     - Extended `StreamingMarkdownParser` (`boundary.rs`) to hold open multi-line `$$` blocks in `tail()` until the closing `$$` arrives, speculatively close active inline `$...` / `$$...` math spans (skipping currency prefixes and trailing escapes), and preserve bit-exact `finish()` parity with full `parse_markdown_body`.
 - **Opt-In `MathView` Rendering (`packages/framework/docs`, `examples/nativeview-docs-site`)**:
     - Added opt-in `math = ["dep:nativeview-math"]` Cargo feature (disabled by default for zero binary size cost).
-    - Added `MathBlockView` and `InlineMathView` rendering `nativeview_math::MathView` (`MathDisplayMode::Display` / `Inline`) with theme color and `text_scale` reactivity, `AriaRole::Image` spoken labels, and `aria-hidden` visual subtrees when `math` is enabled, and styled monospace `AriaRole::Code` fallbacks when disabled.
+    - Added `MathBlockView` and `InlineMathView` rendering `nativeview_math::MathView` (`MathDisplayMode::Display` / `Inline`) with theme color and `text_scale` reactivity, explicit `LayoutDirection::Ltr` isolation inside RTL documents (including `MathView`), horizontal auto-scroll with centered auto margins for wide display equations, `AriaRole::Image` spoken labels, and `aria-hidden` visual subtrees when `math` is enabled, and styled monospace `AriaRole::Code` fallbacks when disabled.
 
 ---
 
