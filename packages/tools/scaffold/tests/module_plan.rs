@@ -4,7 +4,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use nativeview_scaffold::{plan_module, workspace_version, CapName, Leaf, ModulePlan, ModuleRequest};
+use nativeview_scaffold::{
+    edit_gradle_test_settings, plan_module, workspace_version, CapName, Leaf, ModulePlan,
+    ModuleRequest,
+};
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
@@ -233,4 +236,72 @@ fn a_failing_write_rolls_everything_back() {
     let before = snapshot(&dir);
     p.write(&dir).expect_err("creating under a file fails");
     assert_eq!(snapshot(&dir), before, "a failed create removes the files and directories created before it");
+}
+
+#[test]
+fn gradle_test_settings_edit_is_sorted_idempotent_comment_safe_and_scoped() {
+    let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join("scaffold-gradle-test-settings");
+    let _ = fs::remove_dir_all(&base);
+    fs::create_dir_all(base.join("gradle")).expect("mkdir gradle");
+    let settings_path = base.join("gradle/test-settings.gradle.kts");
+
+    // 1. Sorted insertion with comments, blank lines, trailing line comments, and an unrelated map.
+    let initial = r#"
+val unrelatedMap = linkedMapOf(
+    "nativeview-zzz-android" to "packages/modules/zzz/android",
+)
+
+val testProjects = linkedMapOf(
+    "nativeview-host-java" to "packages/core/host-java",
+    // Modules
+    "nativeview-alpha-android" to "packages/modules/alpha/android", // keep inline comment
+
+    // commented-out entry must be ignored:
+    // "nativeview-gamma-android" to "packages/modules/gamma/android",
+    "nativeview-omega-android" to "packages/modules/omega/android",
+)
+"#;
+    fs::write(&settings_path, initial).expect("write initial");
+
+    let beta = CapName::parse("beta").expect("beta");
+    let edited = edit_gradle_test_settings(&base, &beta).expect("insert beta");
+    assert!(
+        edited.content.contains(
+            "\"nativeview-alpha-android\" to \"packages/modules/alpha/android\", // keep inline comment"
+        ),
+        "inline comments must be preserved:\n{}",
+        edited.content
+    );
+    assert!(
+        edited.content.contains("// commented-out entry must be ignored:"),
+        "block comments inside module section must be preserved:\n{}",
+        edited.content
+    );
+    let alpha_pos = edited.content.find("packages/modules/alpha/android").expect("alpha");
+    let beta_pos = edited.content.find("packages/modules/beta/android").expect("beta");
+    let omega_pos = edited.content.find("packages/modules/omega/android").expect("omega");
+    assert!(alpha_pos < beta_pos && beta_pos < omega_pos, "must stay sorted:\n{}", edited.content);
+
+    // 2. Idempotency: re-running with the same entry (even with a trailing inline comment) is a no-op.
+    fs::write(&settings_path, &edited.content).expect("write edited");
+    let again = edit_gradle_test_settings(&base, &beta).expect("idempotent re-run");
+    assert_eq!(again.content, edited.content, "re-inserting existing entry must be idempotent");
+
+    let alpha = CapName::parse("alpha").expect("alpha");
+    let alpha_again = edit_gradle_test_settings(&base, &alpha).expect("idempotent with trailing comment");
+    assert_eq!(alpha_again.content, edited.content, "existing entry with trailing comment must stay intact");
+
+    // 3. Conflicting artifact key for the same module path returns an error.
+    let conflicting = edited.content.replace(
+        "\"nativeview-beta-android\" to \"packages/modules/beta/android\"",
+        "\"nativeview-wrong-beta\" to \"packages/modules/beta/android\"",
+    );
+    fs::write(&settings_path, conflicting).expect("write conflicting");
+    let conflict_err = edit_gradle_test_settings(&base, &beta).expect_err("conflicting key must error");
+    assert!(conflict_err.0.contains("conflicting entry"), "got: {conflict_err}");
+
+    // 4. Missing testProjects anchor returns a clear error.
+    fs::write(&settings_path, "rootProject.name = \"empty\"\n").expect("write missing anchor");
+    let missing_err = edit_gradle_test_settings(&base, &beta).expect_err("missing anchor must error");
+    assert!(missing_err.0.contains("testProjects"), "got: {missing_err}");
 }

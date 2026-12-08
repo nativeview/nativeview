@@ -190,7 +190,7 @@ fn android_gradle_test_settings_sync() {
     let idx = repo_index();
     let violations = manifest_boundaries::test_settings::check_android_gradle_test_settings_sync(idx);
     assert_no_violations(
-        "Every com.android.library leaf under packages/modules/*/{android,compose}, standalone-tested flutter/android, backends, and packs must be registered in gradle/test-settings.gradle.kts ([INV:android-test-settings-sync])",
+        "Every Android library leaf under packages/modules/*/{android,compose}, standalone-tested flutter/android, framework/*/{android,compose}, backends, and packs must be registered in gradle/test-settings.gradle.kts ([INV:android-test-settings-sync])",
         &violations,
     );
 }

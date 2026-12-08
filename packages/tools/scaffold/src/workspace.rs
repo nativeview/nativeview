@@ -50,8 +50,58 @@ pub fn next_interface_id(repo_root: &Path) -> Result<u16, ScaffoldError> {
         .ok_or_else(|| ScaffoldError("Direct-FFI interface ids are exhausted".into()))
 }
 
-/// Inserts `line` among the lines of `lines` that `key` maps to `Some`, keeping them sorted by key.
-/// The keyed lines must already be sorted and contiguous, so the module block stays one block.
+/// Inserts `line` among the lines of `lines[scope]` that `key` maps to `Some`, keeping them sorted
+/// by key. Non-keyed lines between the first and last keyed line must satisfy `allow_between` (for
+/// example blank lines or comments). When `new_key` already exists, an equivalent line (as judged
+/// by `same_entry`) is treated idempotently and a conflicting line returns an error.
+#[allow(clippy::too_many_arguments)]
+fn insert_sorted_in(
+    lines: &mut Vec<String>,
+    scope: std::ops::Range<usize>,
+    line: String,
+    key: impl Fn(&str) -> Option<String>,
+    allow_between: impl Fn(&str) -> bool,
+    same_entry: impl Fn(&str, &str) -> bool,
+    file: &str,
+    what: &str,
+) -> Result<(), ScaffoldError> {
+    let keyed: Vec<(usize, String)> = lines[scope.clone()]
+        .iter()
+        .enumerate()
+        .filter_map(|(offset, l)| key(l).map(|k| (scope.start + offset, k)))
+        .collect();
+    let (Some(&(first, _)), Some(&(last, _))) = (keyed.first(), keyed.last()) else {
+        return Err(ScaffoldError(format!(
+            "{file} has no {what} under {MODULES_PREFIX}"
+        )));
+    };
+    let keyed_indices: std::collections::BTreeSet<usize> = keyed.iter().map(|&(i, _)| i).collect();
+    let has_invalid_between = (first..=last)
+        .filter(|i| !keyed_indices.contains(i))
+        .any(|i| !allow_between(&lines[i]));
+    if has_invalid_between || keyed.windows(2).any(|w| w[0].1 >= w[1].1) {
+        return Err(ScaffoldError(format!(
+            "{file} {what} under {MODULES_PREFIX} must be one sorted block"
+        )));
+    }
+    let new_key = key(&line).ok_or_else(|| ScaffoldError(format!("{line:?} is not a {what} line")))?;
+    if let Some(&(existing_idx, _)) = keyed.iter().find(|(_, k)| *k == new_key) {
+        if same_entry(&lines[existing_idx], &line) {
+            return Ok(());
+        }
+        return Err(ScaffoldError(format!(
+            "{file} {what} already contains a conflicting entry for `{new_key}`: `{}`",
+            lines[existing_idx].trim()
+        )));
+    }
+    let at = keyed
+        .iter()
+        .find(|(_, k)| *k > new_key)
+        .map_or(last + 1, |&(i, _)| i);
+    lines.insert(at, line);
+    Ok(())
+}
+
 fn insert_sorted(
     lines: &mut Vec<String>,
     line: String,
@@ -59,28 +109,17 @@ fn insert_sorted(
     file: &str,
     what: &str,
 ) -> Result<(), ScaffoldError> {
-    let keyed: Vec<(usize, String)> = lines
-        .iter()
-        .enumerate()
-        .filter_map(|(i, l)| key(l).map(|k| (i, k)))
-        .collect();
-    let (Some(&(first, _)), Some(&(last, _))) = (keyed.first(), keyed.last()) else {
-        return Err(ScaffoldError(format!(
-            "{file} has no {what} under {MODULES_PREFIX}"
-        )));
-    };
-    if last - first + 1 != keyed.len() || keyed.windows(2).any(|w| w[0].1 >= w[1].1) {
-        return Err(ScaffoldError(format!(
-            "{file} {what} under {MODULES_PREFIX} must be one sorted block"
-        )));
-    }
-    let new_key = key(&line).ok_or_else(|| ScaffoldError(format!("{line:?} is not a {what} line")))?;
-    let at = keyed
-        .iter()
-        .find(|(_, k)| *k > new_key)
-        .map_or(last + 1, |&(i, _)| i);
-    lines.insert(at, line);
-    Ok(())
+    let len = lines.len();
+    insert_sorted_in(
+        lines,
+        0..len,
+        line,
+        key,
+        |_| false,
+        |existing, wanted| existing.trim() == wanted.trim(),
+        file,
+        what,
+    )
 }
 
 fn member_key(line: &str) -> Option<String> {
@@ -138,23 +177,214 @@ pub fn edit_root_manifest(
 
 const GRADLE_TEST_SETTINGS_REL: &str = "gradle/test-settings.gradle.kts";
 
+fn strip_kotlin_line_comment(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    let mut in_str = false;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if in_str {
+            if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                i += 2;
+                continue;
+            }
+            if bytes[i] == b'"' {
+                in_str = false;
+            }
+            i += 1;
+        } else if bytes[i] == b'"' {
+            in_str = true;
+            i += 1;
+        } else if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+            return &line[..i];
+        } else {
+            i += 1;
+        }
+    }
+    line
+}
+
+fn is_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+fn find_word_bounded(haystack: &str, needle: &str) -> Option<usize> {
+    let bytes = haystack.as_bytes();
+    for (idx, _) in haystack.match_indices(needle) {
+        let before_ok = idx == 0 || !is_ident_byte(bytes[idx - 1]);
+        let end = idx + needle.len();
+        let after_ok = end == bytes.len() || !is_ident_byte(bytes[end]);
+        if before_ok && after_ok {
+            return Some(idx);
+        }
+    }
+    None
+}
+
+/// Finds the line range (exclusive) inside `val testProjects = linkedMapOf(...)` / `mapOf(...)`.
+fn find_test_projects_line_range(lines: &[String]) -> Option<std::ops::Range<usize>> {
+    let mut in_block_comment = false;
+    let mut start_line: Option<usize> = None;
+    let mut paren_depth: usize = 0;
+
+    for (line_idx, raw_line) in lines.iter().enumerate() {
+        let bytes = raw_line.as_bytes();
+        let mut i = 0usize;
+        let mut in_str = false;
+        let mut code = String::with_capacity(raw_line.len());
+
+        while i < bytes.len() {
+            if in_block_comment {
+                if bytes[i] == b'*' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+                    in_block_comment = false;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+                continue;
+            }
+            if in_str {
+                if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                    code.push(bytes[i] as char);
+                    code.push(bytes[i + 1] as char);
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == b'"' {
+                    in_str = false;
+                }
+                code.push(bytes[i] as char);
+                i += 1;
+                continue;
+            }
+            if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+                break;
+            }
+            if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+                in_block_comment = true;
+                i += 2;
+                continue;
+            }
+            if bytes[i] == b'"' {
+                in_str = true;
+            }
+            if let Some(start) = start_line {
+                if bytes[i] == b'(' {
+                    paren_depth += 1;
+                } else if bytes[i] == b')' {
+                    paren_depth = paren_depth.saturating_sub(1);
+                    if paren_depth == 0 {
+                        return Some(start..line_idx + 1);
+                    }
+                }
+            }
+            code.push(bytes[i] as char);
+            i += 1;
+        }
+
+        if start_line.is_none()
+            && let Some(pos) = find_word_bounded(&code, "testProjects")
+        {
+            let after_name = code[pos + "testProjects".len()..].trim_start();
+            if let Some(after_eq) = after_name.strip_prefix('=')
+                && !after_eq.starts_with('=')
+            {
+                let rhs = after_eq.trim_start();
+                let map_tail = rhs
+                    .strip_prefix("linkedMapOf")
+                    .or_else(|| rhs.strip_prefix("mapOf"))
+                    .map(str::trim_start);
+                if let Some(after_call) = map_tail
+                    && let Some(rest_paren) = after_call.strip_prefix('(')
+                {
+                    let mut depth = 1usize;
+                    let mut s_in = false;
+                    let rb = rest_paren.as_bytes();
+                    let mut j = 0usize;
+                    while j < rb.len() {
+                        if s_in {
+                            if rb[j] == b'\\' && j + 1 < rb.len() {
+                                j += 2;
+                                continue;
+                            }
+                            if rb[j] == b'"' {
+                                s_in = false;
+                            }
+                        } else if rb[j] == b'"' {
+                            s_in = true;
+                        } else if rb[j] == b'(' {
+                            depth += 1;
+                        } else if rb[j] == b')' {
+                            depth -= 1;
+                            if depth == 0 {
+                                return Some(line_idx..line_idx + 1);
+                            }
+                        }
+                        j += 1;
+                    }
+                    start_line = Some(line_idx);
+                    paren_depth = depth;
+                }
+            }
+        }
+    }
+    None
+}
+
+fn parse_gradle_test_settings_entry(line: &str) -> Option<(&str, &str)> {
+    let code = strip_kotlin_line_comment(line).trim();
+    let rest = code.strip_prefix('"')?;
+    let (artifact, after_key) = rest.split_once('"')?;
+    let after_to = after_key.trim_start().strip_prefix("to")?;
+    if !after_to.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let rest_val = after_to.trim_start().strip_prefix('"')?;
+    let (path, tail) = rest_val.split_once('"')?;
+    if !matches!(tail.trim(), "" | ",") {
+        return None;
+    }
+    Some((artifact, path))
+}
+
 fn gradle_test_settings_key(line: &str) -> Option<String> {
-    let (_, rhs) = line.trim().split_once("\" to \"")?;
-    let path = rhs.strip_suffix("\",")?;
+    let (_, path) = parse_gradle_test_settings_entry(line)?;
     path.starts_with(MODULES_PREFIX).then(|| path.to_string())
+}
+
+fn is_kotlin_comment_or_blank(line: &str) -> bool {
+    let trimmed = line.trim();
+    trimmed.is_empty()
+        || trimmed.starts_with("//")
+        || trimmed.starts_with("/*")
+        || trimmed.starts_with('*')
+        || trimmed.starts_with("*/")
 }
 
 /// Registers a scaffolded Android library leaf in `gradle/test-settings.gradle.kts` (`testProjects`)
 /// in sorted order so `./scripts/test-android.sh` sweeps it automatically.
+///
+/// Idempotent when the exact `(artifact, path)` entry is already present; returns an error if the
+/// `testProjects` map anchor is missing or a conflicting artifact key already maps to the same
+/// path.
 pub fn edit_gradle_test_settings(repo_root: &Path, name: &CapName) -> Result<PlannedFile, ScaffoldError> {
     let text = read(repo_root, GRADLE_TEST_SETTINGS_REL)?;
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let Some(scope) = find_test_projects_line_range(&lines) else {
+        return Err(ScaffoldError(format!(
+            "{GRADLE_TEST_SETTINGS_REL} is missing `testProjects = linkedMapOf(...)` anchor"
+        )));
+    };
     let artifact = format!("nativeview-{}-android", name.kebab);
     let rel_path = format!("{MODULES_PREFIX}{}/android", name.kebab);
-    insert_sorted(
+    insert_sorted_in(
         &mut lines,
+        scope,
         format!("    \"{artifact}\" to \"{rel_path}\","),
         gradle_test_settings_key,
+        is_kotlin_comment_or_blank,
+        |existing, wanted| {
+            parse_gradle_test_settings_entry(existing) == parse_gradle_test_settings_entry(wanted)
+        },
         GRADLE_TEST_SETTINGS_REL,
         "testProjects entries",
     )?;

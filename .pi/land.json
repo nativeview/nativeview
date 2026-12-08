@@ -12,7 +12,7 @@
       "run": ["scripts/cargo-affected.sh --files {files} -- check --locked --all-targets", "scripts/cargo-affected.sh --files {files} -- clippy --locked --all-targets -- -D warnings"]
     },
     {
-      "match": ["packages/**", "hosts/**", "examples/**", "cxx/**", "lints/**", "scripts/**", "benchmarks/**", "docs/architecture.md", "docs/BACKLOG.md", "docs/progress.json", "README.md", "AGENTS.md"],
+      "match": ["packages/**", "hosts/**", "examples/**", "cxx/**", "lints/**", "scripts/**", "benchmarks/**", "gradle/**", "docs/architecture.md", "docs/BACKLOG.md", "docs/progress.json", "README.md", "AGENTS.md"],
       "run": ["cargo nextest run --locked -p nativeview-arch-invariants --no-fail-fast -E 'not binary(module_scaffold_roundtrip)'"]
     },
     {
@@ -21,7 +21,7 @@
     },
     { "match": ["packages/core/abi/**"], "run": ["scripts/check-all.sh --only abi"] },
     {
-      "match": ["packages/tools/scaffold/**", "packages/tools/arch-invariants/**", "packages/tools/xtask/src/new/**", "packages/tools/xtask/src/new.rs", "packages/core/codegen/**"],
+      "match": ["packages/tools/scaffold/**", "packages/tools/arch-invariants/**", "packages/tools/xtask/src/new/**", "packages/tools/xtask/src/new.rs", "packages/core/codegen/**", "gradle/test-settings.gradle.kts"],
       "run": ["scripts/check-all.sh --only scaffold"]
     },
     { "match": ["lints/ast-grep/**", "sgconfig.yml"], "run": ["ast-grep test", "ast-grep scan"] },
@@ -66,7 +66,7 @@
     { "match": ["hosts/ios-shell/**", "packages/backends/apple/**", "packages/modules/*/apple/**", "packages/modules/*/cxx/**", "cxx/**"], "run": ["scripts/check-all.sh --only ios"] },
     { "match": ["hosts/android-shell/**", "packages/modules/*/android/jni/**", "packages/modules/*/cxx/**", "cxx/**"], "run": ["scripts/check-all.sh --only android-jni"] },
     {
-      "match": ["packages/backends/{android,compose}/**", "packages/modules/*/{android,compose}/**", "packages/packs/standard-android/**", "packages/core/host-java/**", "packages/core/codegen/templates/{java,kotlin}/**", "build-logic/**", "gradle/**"],
+      "match": ["packages/backends/{android,compose}/**", "packages/modules/*/{android,compose}/**", "packages/modules/*/flutter/android/**", "packages/framework/*/android/**", "packages/packs/standard-android/**", "packages/core/host-java/**", "packages/core/codegen/templates/{java,kotlin}/**", "build-logic/**", "gradle/**"],
       "run": ["scripts/check-all.sh --only android"]
     },
     {

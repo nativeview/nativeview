@@ -16,7 +16,7 @@ use std::path::Path;
 use std::str::FromStr;
 
 pub use names::CapName;
-pub use workspace::workspace_version;
+pub use workspace::{edit_gradle_test_settings, workspace_version};
 pub use scene_fact::{plan_scene_fact, FactShape, SceneFactPlan, SceneFactRequest};
 
 /// One leaf of a capability module.
