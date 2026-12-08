@@ -22,12 +22,12 @@ use nativeview_engine::{RuntimeApp, StoreBackend, Viewport};
 use nativeview_example_kitchen_sink_app::create_surface;
 use nativeview_progress::Progress as ProgressTable;
 use nativeview_segmented_control::{
-    SegmentedControl as SegmentedControlTable, SegmentedControlEventBufExt,
+    read_segmented_options, SegmentedControl as SegmentedControlTable, SegmentedControlEventBufExt,
 };
 use nativeview_select::{Select as SelectTable, SelectEventBufExt};
 use nativeview_slider::{Slider as SliderTable, SliderEventBufExt};
 use nativeview_store::{Length, Rgba};
-use nativeview_tables::tables::{Accessibility, AriaTriState, Layout, TextContent};
+use nativeview_tables::tables::{Accessibility, AriaRole, AriaTriState, Interaction, Layout, TextContent};
 use nativeview_tables::TestIdExt;
 use nativeview_toggle::Toggle as ToggleTable;
 
@@ -485,7 +485,7 @@ fn native_controls_headless_reactive_sync_across_all_nine_controls() {
         );
         assert!(status_text(&app).contains("segment=week "));
     }
-    // Styled segment ("month") -> NativeSegmentedControl index 2.
+    // Styled segment ("month") -> NativeSegmentedControl index 2, with roving tab_index + Arrow nav.
     press_test_id(&mut app, &mut headless, "ks-styled-segmented-month", 27);
     {
         let store = app.surface().store();
@@ -498,7 +498,55 @@ fn native_controls_headless_reactive_sync_across_all_nine_controls() {
             "pressing styled Month segment must update NativeSegmentedControl to index 2"
         );
         assert!(status_text(&app).contains("segment=month "));
+        let styled_day = store.get_by_test_id("ks-styled-segmented-day").unwrap();
+        let styled_month = store.get_by_test_id("ks-styled-segmented-month").unwrap();
+        let styled_group = store.get_by_test_id("ks-styled-segmented").unwrap();
+        assert!(store.try_row::<Interaction>(styled_group).unwrap().roving_focus_group());
+        assert_eq!(store.try_row::<Interaction>(styled_month).unwrap().tab_index(), Some(0));
+        assert_eq!(store.try_row::<Interaction>(styled_day).unwrap().tab_index(), Some(-1));
     }
+    // Styled segment ArrowRight from Month skips disabled Year and wraps to Day.
+    {
+        let styled_month = app
+            .surface()
+            .store()
+            .get_by_test_id("ks-styled-segmented-month")
+            .unwrap();
+        let mut batch = EventBatchBuf::new();
+        batch.push_key_down(
+            SurfaceId::ROOT,
+            styled_month,
+            TimestampUs(275_000),
+            "ArrowRight",
+            "",
+            EventFlags::EMPTY,
+            0,
+        );
+        assert!(app.dispatch_events(batch.as_validated()));
+        app.commit_to(FrameId(275), &mut headless).unwrap();
+        let store = app.surface().store();
+        assert_eq!(store.try_row::<SegmentedControlTable>(seg_id).unwrap().selected_index(), 0);
+        let styled_day = store.get_by_test_id("ks-styled-segmented-day").unwrap();
+        assert_eq!(store.try_row::<Interaction>(styled_day).unwrap().tab_index(), Some(0));
+    }
+    // Styled Row 9 has AriaRole::Group; toggling PseudoLocalizer updates NativeSegmentedControl options too.
+    {
+        let store = app.surface().store();
+        let cp_group = store.get_by_test_id("ks-styled-color-picker").unwrap();
+        assert_eq!(
+            store.try_row::<Accessibility>(cp_group).and_then(|a| a.role()),
+            Some(AriaRole::Group)
+        );
+    }
+    press_test_id(&mut app, &mut headless, "ks-pseudo-toggle", 276);
+    {
+        let store = app.surface().store();
+        let row = store.try_row::<SegmentedControlTable>(seg_id).unwrap();
+        let opts = read_segmented_options(store, row.options()).expect("pseudo options");
+        assert_ne!(opts.get(0).unwrap().label, "Day", "PseudoLocalizer must localize NativeSegmentedControl options");
+        assert_eq!(opts.get(0).unwrap().label, subtree_text(&app, "ks-styled-segmented-day"));
+    }
+    press_test_id(&mut app, &mut headless, "ks-pseudo-toggle", 277);
 
     // 9. ColorPicker: initial #2563eb, Change + Commit -> styled hex readout, and styled swatch -> NativeColorPicker.
     let cp_id = app

@@ -25,6 +25,7 @@ use self::native_controls_card::NativeControlsCard;
 use crate::i18n_copy::copy;
 use crate::sections::{responsive_two_col, responsive_two_col_cell, SectionHeader};
 use crate::shell::AppHandle;
+use crate::state::GallerySection;
 
 fn build_demo_form() -> FormState {
     let mut form = FormState::new();
@@ -129,7 +130,7 @@ pub fn FormsSection(handle: AppHandle) -> impl View {
                     "Typed AutofillHint + InputMode text fields, tri-state Checkbox/Switch toggles, RadioGroup, Slider/RangeSlider, typeahead Select, Tooltip, side-by-side Native OS Controls vs. styled controls, live FormState validation, and UndoRedoStack history.",
                     pseudo(),
                 ),
-                tag: "17 Controls",
+                tag: format!("{} Controls", GallerySection::Forms.badge_count()),
             )
 
             Node(style: move || responsive_two_col(use_theme().text_scale)) {

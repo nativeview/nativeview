@@ -26,7 +26,7 @@ use super::native_controls_rows::{
 use crate::i18n_copy::copy;
 use crate::sections::{title_text_style, ui_secondary_style, ui_text_style};
 use crate::shell::AppHandle;
-use crate::state::SHOWCASE_DATE;
+use crate::state::{LocalePreset, SHOWCASE_DATE};
 
 const MIN_DATE: CalendarDate = CalendarDate {
     year: 2026,
@@ -428,7 +428,11 @@ pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
             )
 
             // 8. SegmentedControl (4 segments, 4th disabled)
-            SegmentedControlRow(selected: selected_range, pseudo: pseudo)
+            SegmentedControlRow(
+                selected: selected_range,
+                is_rtl: move || handle.read_state().locale == LocalePreset::ArEg,
+                pseudo: pseudo,
+            )
 
             // 9. ColorPicker (native swatch + styled preset swatches & hex readout)
             ColorPickerRow(color: picked_color, commits: color_commits, pseudo: pseudo)

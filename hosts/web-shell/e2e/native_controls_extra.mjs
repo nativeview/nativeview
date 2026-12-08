@@ -129,7 +129,30 @@ export async function verifySegmentedAndColorForwardAndReverse({
     `() => document.activeElement?.getAttribute("data-nv-seg-idx") === "2"
       && ${q("ks-native-segmented")}?.querySelector('button[data-nv-seg-idx="2"]')?.getAttribute("aria-checked") === "true"`
   );
-  console.log("    PASS NativeSegmentedControl click + ArrowRight/ArrowLeft skipped disabled segment & synced Styled");
+
+  // Clicking disabled 4th segment ("Year (disabled)") must be rejected without changing selection.
+  await clickElement(
+    cdp,
+    `${q("ks-native-segmented")}.querySelector('button[data-nv-seg-idx="3"]')`,
+    "Click disabled NativeSegmentedControl Year segment"
+  );
+  await evalJs(cdp, `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+  const segAfterDisabled = await evalJs(
+    cdp,
+    `({
+      status: ${q("ks-native-controls-status")}?.textContent || "",
+      monthChecked: ${q("ks-native-segmented")}?.querySelector('button[data-nv-seg-idx="2"]')?.getAttribute("aria-checked"),
+      yearChecked: ${q("ks-native-segmented")}?.querySelector('button[data-nv-seg-idx="3"]')?.getAttribute("aria-checked"),
+    })`
+  );
+  if (
+    !segAfterDisabled.status.includes("segment=month ") ||
+    segAfterDisabled.monthChecked !== "true" ||
+    segAfterDisabled.yearChecked !== "false"
+  ) {
+    throw new Error(`NativeSegmentedControl disabled segment click mutated state: ${JSON.stringify(segAfterDisabled)}`);
+  }
+  console.log("    PASS NativeSegmentedControl click + ArrowRight/ArrowLeft + disabled rejection synced Styled");
 
   // 3h. NativeColorPicker: live input + change events sync styled swatch & hex readout
   await evalJs(
@@ -142,7 +165,7 @@ export async function verifySegmentedAndColorForwardAndReverse({
       cp.dispatchEvent(new Event("input", { bubbles: true }));
     })()`
   );
-  await waitStatus("color=#7c3aed ");
+  await waitStatus("color=#7c3aed color_commits=0");
   await waitForCondition(
     cdp,
     "NativeColorPicker input synced styled hex readout to #7c3aed",
@@ -279,30 +302,50 @@ export async function verifyTabFocusSchemeAndMobile({
     "ks-native-segmented",
     "ks-native-color-picker",
   ];
+  const readContrastJs = `(() => {
+    const schemes = ${JSON.stringify(SCHEME_IDS)}.map((id) => ({
+      id,
+      cs: getComputedStyle(document.querySelector('#app [data-testid="' + id + '"]')).colorScheme,
+    }));
+    const seg = ${q("ks-native-segmented")};
+    const pill = seg?.querySelector('button[aria-checked="true"]');
+    const toLuma = (css) => {
+      const c = document.createElement("canvas");
+      c.width = 1;
+      c.height = 1;
+      const ctx = c.getContext("2d");
+      ctx.fillStyle = css || "transparent";
+      ctx.fillRect(0, 0, 1, 1);
+      const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+      return a === 0 ? -1 : (0.299 * r + 0.587 * g + 0.114 * b);
+    };
+    const trackBg = getComputedStyle(seg).backgroundColor;
+    const pillBg = getComputedStyle(pill).backgroundColor;
+    return { schemes, trackBg, pillBg, trackLuma: toLuma(trackBg), pillLuma: toLuma(pillBg) };
+  })()`;
+
   await setThemeMode(cdp, evalJs, waitForCondition, clickElement, "Theme: Light");
-  const lightSchemes = await evalJs(
+  await waitForCondition(
     cdp,
-    `${JSON.stringify(SCHEME_IDS)}.map((id) => ({ id, cs: getComputedStyle(document.querySelector('#app [data-testid="' + id + '"]')).colorScheme }))`
+    "Light Mode color-scheme & active segment pill brighter than track",
+    `() => { const r = ${readContrastJs}; return r.schemes.every((x) => x.cs === "light") && r.trackLuma >= 0 && r.pillLuma > r.trackLuma + 5; }`
   );
-  if (lightSchemes.some((x) => x.cs !== "light")) {
-    throw new Error(`Expected color-scheme=light on all native controls in Light Mode: ${JSON.stringify(lightSchemes)}`);
-  }
   await setThemeMode(cdp, evalJs, waitForCondition, clickElement, "Theme: Dark");
-  const darkSchemes = await evalJs(
+  await waitForCondition(
     cdp,
-    `${JSON.stringify(SCHEME_IDS)}.map((id) => ({ id, cs: getComputedStyle(document.querySelector('#app [data-testid="' + id + '"]')).colorScheme }))`
+    "Dark Mode color-scheme & active segment pill brighter than track",
+    `() => { const r = ${readContrastJs}; return r.schemes.every((x) => x.cs === "dark") && r.trackLuma >= 0 && r.pillLuma > r.trackLuma + 5; }`
   );
-  if (darkSchemes.some((x) => x.cs !== "dark")) {
-    throw new Error(`Expected color-scheme=dark on all native controls in Dark Mode: ${JSON.stringify(darkSchemes)}`);
-  }
-  console.log("    PASS Native controls computed color-scheme switches cleanly between light and dark");
+  console.log("    PASS Native controls color-scheme & active-pill vs track contrast verified in Light and Dark modes");
 
   if (setViewport) {
     await setViewport(cdp, 390, 844, true);
-    await new Promise((r) => setTimeout(r, 150));
+    await waitForCondition(cdp, "Mobile viewport width settled to 390", `() => window.innerWidth === 390`);
+    await evalJs(cdp, `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
     await captureCardShots(cdp, evalJs, capturePng, qaDir, "native-controls-mobile-dark");
 
     await setThemeMode(cdp, evalJs, waitForCondition, clickElement, "Theme: Light");
+    await evalJs(cdp, `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
     await captureCardShots(cdp, evalJs, capturePng, qaDir, "native-controls-mobile-light");
 
     const mobileGeom = await evalJs(
@@ -314,18 +357,24 @@ export async function verifyTabFocusSchemeAndMobile({
           const r = el.getBoundingClientRect();
           return { id, left: r.left, top: r.top, right: r.right, bottom: r.bottom, w: r.width, h: r.height };
         });
+        const styledRects = ["ks-styled-segmented", "ks-styled-color-picker"].map((id) => {
+          const el = document.querySelector('#app [data-testid="' + id + '"]');
+          const r = el.getBoundingClientRect();
+          return { id, left: r.left, top: r.top, right: r.right, bottom: r.bottom, w: r.width, h: r.height };
+        });
         return {
           iw: window.innerWidth,
           rootOverflow: root.scrollWidth > root.clientWidth + 2,
-          overflowing: rects.filter((r) => r.left < -1 || r.right > window.innerWidth + 1),
+          overflowing: [...rects, ...styledRects].filter((r) => r.left < -1 || r.right > window.innerWidth + 1),
+          styledSegHeight: styledRects[0]?.h || 0,
           rects,
         };
       })()`
     );
     assertNonCollapsedAndNonOverlapping(mobileGeom.rects, 16, 6, "NativeControlsCard mobile 390x844");
-    if (mobileGeom.rootOverflow || mobileGeom.overflowing.length > 0) {
-      throw new Error(`Mobile (390x844) NativeControlsCard overflow detected: ${JSON.stringify(mobileGeom)}`);
+    if (mobileGeom.rootOverflow || mobileGeom.overflowing.length > 0 || mobileGeom.styledSegHeight > 44) {
+      throw new Error(`Mobile (390x844) NativeControlsCard overflow or wrapping defect: ${JSON.stringify(mobileGeom)}`);
     }
-    console.log("    PASS Mobile (390x844) NativeControlsCard zero overflow, zero overlap");
+    console.log("    PASS Mobile (390x844) NativeControlsCard zero overflow, zero overlap, compact styled segments");
   }
 }

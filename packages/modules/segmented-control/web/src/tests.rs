@@ -138,15 +138,26 @@ fn segmented_control_web_renders_single_tab_stop_roving_buttons_and_preserves_co
     assert!(!nf_block.contains("tabindex=\"0\""), "{nf_block}");
     assert!(nf_block.contains("tabindex=\"-1\""), "{nf_block}");
 
-    // CSS assertions: block display so text-overflow:ellipsis works, light-dark active pill contrast,
+    // CSS assertions: block display so text-overflow:ellipsis works, min-height:0 so shorter caller
+    // heights do not overflow, non-light-dark base fallback + @supports light-dark elevation,
     // positive outline-offset, min-width:0, scoped disabled opacity, translucent tint omits active fg.
-    assert!(ssr.style_css.contains("min-width:0;"), "{}", ssr.style_css);
+    assert!(ssr.style_css.contains("min-width:0;min-height:0;"), "{}", ssr.style_css);
     assert!(
         ssr.style_css.contains("display:block;align-content:center;text-align:center;"),
         "radio segment must use block container so text-overflow:ellipsis works: {}",
         ssr.style_css
     );
     assert!(ssr.style_css.contains("text-overflow:ellipsis;"), "{}", ssr.style_css);
+    assert!(
+        ssr.style_css.contains("background:var(--nv-seg-tint,Canvas);"),
+        "base active pill must keep pre-Baseline-2024 Canvas fallback: {}",
+        ssr.style_css
+    );
+    assert!(
+        ssr.style_css.contains("@supports (color:light-dark(white,black)){"),
+        "light-dark elevation must be gated behind @supports: {}",
+        ssr.style_css
+    );
     assert!(
         ssr.style_css.contains("light-dark(Canvas,color-mix(in srgb,CanvasText 18%,Canvas))"),
         "active segment pill must elevate cleanly in dark color-scheme: {}",

@@ -385,12 +385,22 @@ fn kitchen_sink_skia_native_controls_live_interaction_and_qa_screenshots() {
         "ArrowRight from month must skip disabled Year and wrap to day: {}",
         status(&session)
     );
-    // Reverse sync: click styled Month segment -> updates NativeSegmentedControl.
+    // Reverse sync: click styled Month segment -> updates NativeSegmentedControl row & status.
     click_test_id(&mut session, "ks-styled-segmented-month");
     assert!(
         status(&session).contains("segment=month "),
         "clicking styled Month segment must sync NativeSegmentedControl: {}",
         status(&session)
+    );
+    let seg_id = session.store().find_by_test_id("ks-native-segmented").unwrap();
+    assert_eq!(
+        session
+            .store()
+            .try_row::<nativeview_segmented_control::SegmentedControl>(seg_id)
+            .unwrap()
+            .selected_index(),
+        2,
+        "reverse sync must update NativeSegmentedControl store row selected_index to 2"
     );
 
     // 9. Live pointer click + ArrowRight hue nudge + styled preset swatch on NativeColorPicker
@@ -409,12 +419,22 @@ fn kitchen_sink_skia_native_controls_live_interaction_and_qa_screenshots() {
         st_after_cp_key != st_after_cp_click && st_after_cp_key.contains("color_commits=2"),
         "ArrowRight on NativeColorPicker must nudge hue & increment commits: {st_after_cp_key}"
     );
-    // Reverse sync: click styled Emerald preset swatch -> sets #10b981.
+    // Reverse sync: click styled Emerald preset swatch -> sets #10b981 on NativeColorPicker row & status.
     click_test_id(&mut session, "ks-styled-color-preset-emerald");
     assert!(
         status(&session).contains("color=#10b981 "),
         "clicking styled Emerald swatch must sync NativeColorPicker: {}",
         status(&session)
+    );
+    let cp_id = session.store().find_by_test_id("ks-native-color-picker").unwrap();
+    assert_eq!(
+        session
+            .store()
+            .try_row::<nativeview_color_picker::ColorPicker>(cp_id)
+            .unwrap()
+            .value(),
+        nativeview_store::Rgba::rgb(0x10, 0xB9, 0x81),
+        "reverse sync must update NativeColorPicker store row value to #10b981"
     );
 
     // Save interacted state PNG in light & dark mode too!

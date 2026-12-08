@@ -1,15 +1,21 @@
 //! Shared comparison row layout and Rows 8–9 (`NativeSegmentedControl`, `NativeColorPicker`)
 //! for Kitchen Sink's [`super::native_controls_card::NativeControlsCard`].
 
-use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nativeview_reactive::LocalSignal;
+use std::num::NonZeroU16;
+use std::rc::Rc;
+
+use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify, InteractionEvent};
+use nativeview_reactive::{untrack, LocalSignal};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, AriaTriState, Overflow, TextAlign, WhiteSpace};
+use nativeview_tables::tables::{AriaRole, AriaTriState, Interaction, Overflow, TextAlign, Typography};
 use nativeview_tables::FlexWrap;
 use nativeview_ui::{
     use_theme, ListOption, NativeColorPicker, NativeSegmentedControl, Pressable,
 };
-use nativeview_view::{component, view, AnyView, AriaProps, Node, Prop, Text, TextProp, View};
+use nativeview_view::{
+    component, table_fn, view, AnyView, AriaProps, ModifierList, Node, Prop, Text, TextProp,
+    TypedEventModifier, View,
+};
 
 use crate::i18n_copy::copy;
 use crate::sections::{
@@ -17,6 +23,13 @@ use crate::sections::{
 };
 
 pub(super) const INITIAL_PICKED_COLOR: ColorRgba = ColorRgba::rgb(0x25, 0x63, 0xEB);
+
+const RANGE_SEGMENTS: &[(&str, &str, bool)] = &[
+    ("day", "Day", false),
+    ("week", "Week", false),
+    ("month", "Month", false),
+    ("year", "Year (disabled)", true),
+];
 
 pub(super) const COLOR_PRESETS: &[(&str, &str, ColorRgba)] = &[
     ("blue", "Royal Blue (#2563eb)", ColorRgba::rgb(0x25, 0x63, 0xEB)),
@@ -27,6 +40,24 @@ pub(super) const COLOR_PRESETS: &[(&str, &str, ColorRgba)] = &[
 
 pub(super) fn format_color_hex(c: ColorRgba) -> String {
     format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b)
+}
+
+fn next_enabled_segment(cur: usize, key: &str, is_rtl: bool) -> Option<usize> {
+    let len = RANGE_SEGMENTS.len();
+    let step: isize = match key {
+        "ArrowRight" => if is_rtl { -1 } else { 1 },
+        "ArrowLeft" => if is_rtl { 1 } else { -1 },
+        "Home" => return RANGE_SEGMENTS.iter().position(|s| !s.2),
+        "End" => return RANGE_SEGMENTS.iter().rposition(|s| !s.2),
+        _ => return None,
+    };
+    for offset in 1..=len {
+        let candidate = (cur as isize + step * (offset as isize)).rem_euclid(len as isize) as usize;
+        if !RANGE_SEGMENTS[candidate].2 {
+            return Some(candidate);
+        }
+    }
+    None
 }
 
 #[component]
@@ -95,19 +126,11 @@ pub(super) fn ComparisonRow(
 #[component]
 pub(super) fn SegmentedControlRow(
     selected: LocalSignal<String>,
+    is_rtl: Prop<bool>,
     pseudo: Prop<bool>,
 ) -> impl View {
     let pseudo = pseudo.into_copy();
-    let segments: &[(&'static str, &'static str, bool)] = &[
-        ("day", "Day", false),
-        ("week", "Week", false),
-        ("month", "Month", false),
-        ("year", "Year (disabled)", true),
-    ];
-    let native_options: Vec<ListOption> = segments
-        .iter()
-        .map(|&(val, label, disabled)| ListOption::new(val, label).disabled(disabled))
-        .collect();
+    let is_rtl = is_rtl.into_copy();
 
     let mut styled_group = Node::new()
         .test_id("ks-styled-segmented")
@@ -116,6 +139,9 @@ pub(super) fn SegmentedControlRow(
                 .role(AriaRole::RadioGroup)
                 .label(move || Some(copy("Reporting range", pseudo.get()))),
         )
+        .with(table_fn(|tx, n| {
+            tx.edit::<Interaction>(n).roving_focus_group(true);
+        }))
         .style(move || {
             let theme = use_theme();
             TypedStyle::new()
@@ -130,8 +156,25 @@ pub(super) fn SegmentedControlRow(
                 .border(1.0, theme.border.default)
         });
 
-    for &(val, label, disabled) in segments {
+    for (seg_idx, &(val, label, disabled)) in RANGE_SEGMENTS.iter().enumerate() {
         let tid = format!("ks-styled-segmented-{val}");
+        let mut key_mods = ModifierList::new();
+        if !disabled {
+            key_mods.push(TypedEventModifier::<Interaction> {
+                event: InteractionEvent::KeyDown,
+                listener: Rc::new(move |cx| {
+                    let ev = cx.event();
+                    if ev.is_composing() || ev.meta() || ev.ctrl() || ev.alt() {
+                        return;
+                    }
+                    let rtl = untrack(|| is_rtl.get());
+                    if let Some(next_i) = next_enabled_segment(seg_idx, ev.key(), rtl) {
+                        cx.stop_propagation();
+                        selected.set(RANGE_SEGMENTS[next_i].0.to_owned());
+                    }
+                }),
+            });
+        }
         styled_group = styled_group.child(view! {
             Pressable(
                 test_id: tid,
@@ -143,8 +186,16 @@ pub(super) fn SegmentedControlRow(
                         AriaTriState::False
                     })
                 },
+                tab_index: move || {
+                    Some(if !disabled && selected.get() == val {
+                        0i16
+                    } else {
+                        -1i16
+                    })
+                },
                 disabled: disabled,
                 on_press: move |()| selected.set(val.to_owned()),
+                with: key_mods,
                 nv_style: move || {
                     let theme = use_theme();
                     let active = selected.get() == val;
@@ -170,15 +221,17 @@ pub(super) fn SegmentedControlRow(
             ) {
                 Text(
                     move || copy(label, pseudo.get()),
+                    with: table_fn(|tx, n| {
+                        tx.edit::<Typography>(n).max_lines(NonZeroU16::new(1));
+                    }),
                     style: move || {
                         let theme = use_theme();
                         let active = selected.get() == val;
                         TypedStyle::new()
+                            .width_pct(100.0)
                             .font_size(13.0)
                             .font_weight(if active { 600 } else { 500 })
-                            .white_space(WhiteSpace::NoWrap)
                             .overflow_mode(Overflow::Hidden)
-                            .max_width_pct(100.0)
                             .text_align(TextAlign::Center)
                             .color(if active {
                                 theme.status.accent.on_solid
@@ -199,7 +252,13 @@ pub(super) fn SegmentedControlRow(
             native_col: AnyView::new(view! {
                 NativeSegmentedControl(
                     test_id: "ks-native-segmented",
-                    options: native_options,
+                    options: move || {
+                        let p = pseudo.get();
+                        RANGE_SEGMENTS
+                            .iter()
+                            .map(|&(val, label, disabled)| ListOption::new(val, copy(label, p)).disabled(disabled))
+                            .collect::<Vec<_>>()
+                    },
                     value: move || Some(selected.get()),
                     accessibility_label: move || Some(copy("Reporting range", pseudo.get())),
                     on_change: move |v: String| selected.set(v),
@@ -221,6 +280,11 @@ pub(super) fn ColorPickerRow(
 
     let mut styled_row = Node::new()
         .test_id("ks-styled-color-picker")
+        .aria(
+            AriaProps::new()
+                .role(AriaRole::Group)
+                .label(move || Some(copy("Accent color presets", pseudo.get()))),
+        )
         .style(
             TypedStyle::new()
                 .width_pct(100.0)
