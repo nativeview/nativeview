@@ -237,6 +237,7 @@ public final class NvSurfaceController: ObservableObject {
 
     public func unpair() throws {
         try session.pairDisconnect()
+        scrollPaging.reset()
         isPaired = false
     }
 

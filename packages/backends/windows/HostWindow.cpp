@@ -294,7 +294,10 @@ bool NvWinHostWindow::create(HINSTANCE instance, std::string* error) {
   });
   host_->set_on_change([this] { on_change(); });
   host_->set_on_scene_sync([this](const host::RuntimeSceneGuard& g) { sync_a11y_with_guard(g); });
-  host_->set_on_post_sync([this] { sync_tick_timer(); });
+  host_->set_on_post_sync([this] {
+    sync_tick_timer();
+    if (host_->pending_scroll_snap_node() == 0u) kill_scroll_snap_timer();
+  });
   host_->visual_tree().set_native_context(WinNativeSyncContext{
       hwnd_, host_.get(), effective_dpi_scale(), &NvWinHostWindow::on_native_tab, &NvWinHostWindow::on_native_focus, this});
   const HRESULT ole_hr = ::OleInitialize(nullptr);

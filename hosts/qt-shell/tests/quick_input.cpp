@@ -642,6 +642,140 @@ void test_quick_scroll_paging_and_snap() {
   q.wheel(QPointF(150.0, 50.0), QPoint(-60, 0));
   drain_settle();
   NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 0u);
+
+  // 6. Programmatic `requested_scroll_seq` inside wheel / pointer handler must NOT arm snap,
+  //    and mouse hover move (`buttons == 0`) must NOT arm `drag_snap_node_`.
+  w.set_bool(kScroll, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, false);
+  w.set_events(kScroll, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_EVENTS_WORD,
+               NV_INTERACTION_EVENT_SET_POINTER_DOWN | NV_INTERACTION_EVENT_SET_POINTER_MOVE |
+                   NV_INTERACTION_EVENT_SET_POINTER_UP);
+  w.set_f32(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_X, 0.0f);
+  w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 2u);
+  flush(item.host());
+  NV_CHECK(approx(item.scrollOffsetForNode(kScroll).x(), 0.0, 1.0));
+
+  uint32_t next_seq = 3u;
+  app.on_event = [&](ScriptedApp& a, const RecordedEvent& e) {
+    if (e.ev.node == kScroll && h::is_scroll_event(e.ev, NV_SCROLL_EVENT_SCROLL)) {
+      a.w.set_f32(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_X, 180.0f);
+      a.w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, next_seq++);
+    }
+  };
+  app.events.clear();
+  q.wheel(QPointF(150.0, 50.0), QPoint(-10, 0));
+  drain_settle();
+  NV_CHECK(approx(item.scrollOffsetForNode(kScroll).x(), 180.0, 2.0));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 0u);
+
+  app.on_event = [&](ScriptedApp& a, const RecordedEvent& e) {
+    if (e.ev.node == kScroll && h::is_interaction_event(e.ev, NV_INTERACTION_EVENT_POINTER_MOVE)) {
+      a.w.set_f32(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_X, 140.0f);
+      a.w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, next_seq++);
+    }
+  };
+  app.events.clear();
+  q.move(QPointF(120.0, 50.0));  // hover (`buttons == 0`) triggers programmatic scroll to 140
+  q.release(QPointF(120.0, 50.0));
+  drain_settle();
+  NV_CHECK(approx(item.scrollOffsetForNode(kScroll).x(), 140.0, 2.0));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 0u);
+
+  // Dragging (`buttons != 0`) whose handler triggers programmatic scroll also must NOT arm drag snap.
+  app.on_event = [&](ScriptedApp& a, const RecordedEvent& e) {
+    if (e.ev.node == kScroll && h::is_interaction_event(e.ev, NV_INTERACTION_EVENT_POINTER_MOVE)) {
+      a.w.set_f32(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_X, 160.0f);
+      a.w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, next_seq++);
+    }
+  };
+  app.events.clear();
+  q.press(QPointF(120.0, 50.0));
+  q.mouse(QEvent::MouseMove, QPointF(130.0, 50.0), Qt::NoButton, Qt::LeftButton);
+  q.release(QPointF(130.0, 50.0));
+  drain_settle();
+  NV_CHECK(approx(item.scrollOffsetForNode(kScroll).x(), 160.0, 2.0));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 0u);
+  app.on_event = nullptr;
+}
+
+struct DestroyOnScrollApp {
+  static constexpr uint32_t kScroll = 2u, kContent = 3u;
+  h::Nv02Writer w;
+  h::OwnedEvents emitted;
+  h::OwnedEvents drained;
+  bool mounted = false;
+  static inline bool emit_on_scroll = false;
+
+  static const void* get_interface(uint32_t id) {
+    static const NvSurfaceApi kSurface{&create, &destroy, &render, &dispatch_events, nullptr, nullptr};
+    static const NvComponentApi kComp{&set_props, &drain_events};
+    if (id == NV_IFACE_SURFACE) return &kSurface;
+    if (id == NV_IFACE_COMPONENT) return &kComp;
+    return nullptr;
+  }
+  static NvAppHandle create(uint32_t) { return new DestroyOnScrollApp(); }
+  static void destroy(NvAppHandle h) { delete static_cast<DestroyOnScrollApp*>(h); }
+  static NvBufferSlice render(NvAppHandle h, uint64_t frame_id) {
+    auto* self = static_cast<DestroyOnScrollApp*>(h);
+    if (!self->mounted) {
+      self->mounted = true;
+      self->w.create(1u);
+      self->w.create(kScroll);
+      size_node(self->w, kScroll, 300.0f, 100.0f);
+      self->w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_AXES, NV_SCROLL_AXES_HORIZONTAL);
+      self->w.set_bool(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_PAGING, true);
+      self->w.set_events(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_EVENTS_WORD,
+                         NV_SCROLL_EVENT_SET_SCROLL | NV_SCROLL_EVENT_SET_SNAP);
+      self->w.create(kContent);
+      size_node(self->w, kContent, 900.0f, 100.0f);
+      const uint32_t sc_kids[] = {kContent};
+      self->w.set_children(kScroll, sc_kids);
+      const uint32_t root_kids[] = {kScroll};
+      self->w.set_children(1u, root_kids);
+    }
+    if (!self->w.pending()) return NvBufferSlice{nullptr, 0u};
+    const auto f = self->w.finish(frame_id);
+    return NvBufferSlice{f.data(), f.size()};
+  }
+  static uint32_t dispatch_events(NvAppHandle h, NvEventBatch batch) {
+    auto* self = static_cast<DestroyOnScrollApp*>(h);
+    for (const NvEvent& ev : h::batch_events(batch)) {
+      if (emit_on_scroll && h::is_scroll_event(ev, NV_SCROLL_EVENT_SCROLL) && ev.node == kScroll) {
+        (void)self->emitted.push_custom(1u, kScroll, 0u, "destroy-item", {});
+      }
+    }
+    return 0u;
+  }
+  static uint32_t set_props(NvAppHandle, const NvMapEntry*, uint32_t) { return 0u; }
+  static NvEventBatch drain_events(NvAppHandle h) {
+    auto* self = static_cast<DestroyOnScrollApp*>(h);
+    self->drained.swap(self->emitted);
+    self->emitted.clear();
+    return self->drained.batch();
+  }
+};
+
+void test_quick_wheel_scroll_end_reentrant_destroy() {
+  DestroyOnScrollApp::emit_on_scroll = false;
+  QuickHarness q(QSize(300, 100));
+  bool destroyed = false;
+  q.item->host().set_event_callback([&](NvEventBatch) {
+    if (q.item != nullptr) {
+      delete q.item;
+      q.item = nullptr;
+      destroyed = true;
+    }
+  });
+  NV_CHECK(q.item->host().attach_interface(&DestroyOnScrollApp::get_interface));
+  // First wheel arms `pending_snap_node_`.
+  q.wheel(QPointF(150.0, 50.0), QPoint(-100, 0));
+  NV_CHECK(!destroyed && q.item != nullptr);
+  // `Qt::ScrollEnd` triggers outbound event whose callback deletes `NvQtQuickItem` synchronously
+  // inside `impl_->wheel(...)`; `wheelEvent` must bail via `alive_token()` without touching `impl_`.
+  DestroyOnScrollApp::emit_on_scroll = true;
+  QWheelEvent end_ev(QPointF(150.0, 50.0), q.window.mapToGlobal(QPointF(150.0, 50.0)), QPoint(-20, 0), QPoint(),
+                     Qt::NoButton, Qt::NoModifier, Qt::ScrollEnd, false);
+  QCoreApplication::sendEvent(&q.window, &end_ev);
+  NV_CHECK(destroyed && q.item == nullptr);
 }
 
 }  // namespace
@@ -650,6 +784,7 @@ void nv_test_qt_quick_input() {
   test_pointer_hover_links_and_picking();
   test_wheel_and_programmatic_scroll();
   test_quick_scroll_paging_and_snap();
+  test_quick_wheel_scroll_end_reentrant_destroy();
   test_text_inputs_keys_ime_and_focus();
   test_quick_tab_index_modal_trap_root_keys_and_links();
 }

@@ -28,6 +28,7 @@ using nv::apple::NodeView;
 @property (nonatomic, assign) float nvFadingEdgeLength;
 @property (nonatomic, assign) BOOL nvScrollPaging;
 @property (nonatomic, assign) BOOL nvWantsScrollSnap;
+@property (nonatomic, assign) BOOL nvSuppressLiveScrollEnd;
 @property (nonatomic, assign) uint32_t nvBackgroundRgba;
 - (void)nvSetBackgroundRgba:(uint32_t)rgba wideColor:(const std::optional<nv::host::WideColor> &)wideColor;
 - (void)nvSyncFadingEdgeMask;
@@ -176,6 +177,10 @@ using nv::apple::NodeView;
              selector:@selector(_handleScrollViewBoundsChanged:)
                  name:NSViewBoundsDidChangeNotification
                object:scroll.contentView];
+      [nc addObserver:self
+             selector:@selector(_handleScrollViewWillStartLiveScroll:)
+                 name:NSScrollViewWillStartLiveScrollNotification
+               object:scroll];
       [nc addObserver:self
              selector:@selector(_handleScrollViewDidEndLiveScroll:)
                  name:NSScrollViewDidEndLiveScrollNotification
@@ -328,6 +333,9 @@ using nv::apple::NodeView;
                   name:NSViewBoundsDidChangeNotification
                 object:((NSScrollView *)view).contentView];
     [nc removeObserver:self
+                  name:NSScrollViewWillStartLiveScrollNotification
+                object:view];
+    [nc removeObserver:self
                   name:NSScrollViewDidEndLiveScrollNotification
                 object:view];
   }
@@ -358,6 +366,9 @@ using nv::apple::NodeView;
   if (![scrollView isKindOfClass:[NSScrollView class]]) return YES;
   NSScrollView *scroll = (NSScrollView *)scrollView;
   if (scroll.documentView == nil) return YES;
+  if (explicitSeek && [scroll isKindOfClass:[NvMacScrollView class]]) {
+    ((NvMacScrollView *)scroll).nvSuppressLiveScrollEnd = YES;
+  }
   const NSSize docSize = scroll.documentView.frame.size;
   const NSSize clipSize = scroll.contentView.bounds.size;
   const CGFloat maxX = std::max<CGFloat>(0.0, docSize.width - clipSize.width);
@@ -396,12 +407,22 @@ using nv::apple::NodeView;
                          contentHeight:static_cast<float>(doc.height)];
 }
 
+- (void)_handleScrollViewWillStartLiveScroll:(NSNotification *)note {
+  if ([note.object isKindOfClass:[NvMacScrollView class]]) {
+    ((NvMacScrollView *)note.object).nvSuppressLiveScrollEnd = NO;
+  }
+}
+
 - (void)_handleScrollViewDidEndLiveScroll:(NSNotification *)note {
   if (_updatingScrollFrame || ![note.object isKindOfClass:[NvMacScrollView class]]) return;
   NvMacScrollView *scroll = (NvMacScrollView *)note.object;
+  if (scroll.nvSuppressLiveScrollEnd) {
+    scroll.nvSuppressLiveScrollEnd = NO;
+    return;
+  }
   if (!scroll.nvScrollPaging) return;
   const uint32_t nodeId = scroll.nvNodeId != 0u ? scroll.nvNodeId : [self.nvHost nodeIdForNativeView:scroll];
-  if (nodeId == 0u || _disabledNodes.contains(nodeId)) return;
+  if (nodeId == 0u || _disabledNodes.contains(nodeId) || [self.nvHost isSubtreeDisabledForNodeId:nodeId]) return;
   const NSSize doc = scroll.documentView != nil ? scroll.documentView.frame.size : NSZeroSize;
   const NSRect clip = scroll.contentView.bounds;
   const nv::host::PagingSnapTarget snap = nv::host::paging_snap_target(
@@ -419,7 +440,8 @@ using nv::apple::NodeView;
                            contentWidth:static_cast<float>(doc.width)
                           contentHeight:static_cast<float>(doc.height)];
   }
-  if (scroll.nvWantsScrollSnap && !_disabledNodes.contains(nodeId) && [self.nvHost nodeIdForNativeView:scroll] == nodeId) {
+  if (scroll.nvScrollPaging && scroll.nvWantsScrollSnap && !_disabledNodes.contains(nodeId) &&
+      ![self.nvHost isSubtreeDisabledForNodeId:nodeId] && [self.nvHost nodeIdForNativeView:scroll] == nodeId) {
     [self.nvHost dispatchScrollSnapOnNodeId:nodeId x:snap.x y:snap.y
                                contentWidth:static_cast<float>(doc.width)
                               contentHeight:static_cast<float>(doc.height)];

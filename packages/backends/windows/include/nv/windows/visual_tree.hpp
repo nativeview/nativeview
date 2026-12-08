@@ -310,6 +310,8 @@ class NvWinVisualTree {
   [[nodiscard]] host::ScrollbarThumbs scrollbar_thumbs(const WinNodeVisual& node, const Rect& rect) const;
   /// Shows a new scroll offset at once (the runtime republishes the same clamped value).
   void set_scroll_offset(uint32_t id, float x, float y);
+  /// Node ids whose declarative `Scroll::requested_scroll_seq` changed during the last `sync`.
+  [[nodiscard]] std::span<const uint32_t> scroll_seq_changed() const noexcept { return scroll_seq_changed_; }
 
   struct Adapter : host::ComponentBatchAdapterBase<Adapter, std::unique_ptr<WinNodeVisual>, WinNativeViewHandle,
                                                    WinNativeSyncContext> {
@@ -388,6 +390,7 @@ class NvWinVisualTree {
   std::vector<uint32_t> open_top_layers_;  // overlay roots flagged `is_top_layer` by the last handoff
   WinNativeSyncContext native_ctx_{};
   std::vector<uint32_t> scrolled_;       // nodes with a non-zero published offset
+  std::vector<uint32_t> scroll_seq_changed_;  // nodes whose `requested_scroll_seq` changed in the last `sync`
   std::vector<uint8_t> focusable_facts_;  // live `SceneFact::Focusable` per slot
   std::vector<uint32_t> touched_;   // views whose bounds must be recomputed (damage), unique per pass
   uint64_t touch_pass_ = 1u;        // current damage pass (`settle_damage` ends it)

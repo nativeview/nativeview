@@ -151,6 +151,8 @@ void snapshot_masked_child(GtkWidget* parent, GtkWidget* child, GtkSnapshot* sna
 void remove_controller(GtkNodeView& v, GtkEventController* controller);
 void on_focus_enter(GtkEventControllerFocus*, gpointer data);
 void on_focus_leave(GtkEventControllerFocus*, gpointer data);
+/// Cancels any pending scroll-paging settle timer on `v`.
+void cancel_scroll_settle(GtkNodeView& v) noexcept;
 /// The `GtkNodeView` behind `widget` or its nearest ancestor (`nullptr` above every view).
 [[nodiscard]] GtkNodeView* view_at_or_above(GtkWidget* widget) noexcept;
 [[nodiscard]] int px(float v) noexcept;

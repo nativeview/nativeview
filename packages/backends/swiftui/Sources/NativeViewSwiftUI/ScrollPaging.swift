@@ -80,41 +80,56 @@ extension NvSurfaceController {
         }
     }
 
-    /// Snapshots current offsets of live enabled paging scroll containers before user scroll input.
-    func capturePagingOffsets() -> [(NodeId, CGPoint)] {
-        store.withTables { t -> [(NodeId, CGPoint)] in
+    /// Snapshot of a paging scroll container's offset and `requested_scroll_seq` before user input.
+    struct PagingSnapshot {
+        let id: NodeId
+        let offset: CGPoint
+        let requestedSeq: UInt32
+    }
+
+    /// Snapshots current offsets and `requested_scroll_seq` of live enabled paging scroll containers before user scroll input.
+    func capturePagingOffsets() -> [PagingSnapshot] {
+        store.withTables { t -> [PagingSnapshot] in
             guard let scroll = t.scroll, scroll.rowCount > 0 else { return [] }
-            var out: [(NodeId, CGPoint)] = []
+            var out: [PagingSnapshot] = []
             for r in 0 ..< scroll.rowCount {
                 guard let raw = scroll.owner(r) else { continue }
                 let id = NodeId(raw: raw)
                 guard let i = t.scene.index(of: id),
                       !t.isDisplayNone(i), t.scrollPaging(i), !t.isSubtreeDisabled(i)
                 else { continue }
-                out.append((id, store.scrollOffset(for: id)))
+                out.append(PagingSnapshot(id: id, offset: store.scrollOffset(for: id), requestedSeq: t.scrollRequestedSeq(i)))
             }
             return out
         } ?? []
     }
 
-    func noteUserScrollMovement(before: [(NodeId, CGPoint)], forDrag: Bool, settleImmediately: Bool = false) {
+    func noteUserScrollMovement(before: [PagingSnapshot], forDrag: Bool, settleImmediately: Bool = false) {
         guard !before.isEmpty else { return }
-        for (id, prev) in before {
-            let cur = store.scrollOffset(for: id)
-            if abs(cur.x - prev.x) > 0.5 || abs(cur.y - prev.y) > 0.5 {
-                if forDrag {
-                    if scrollPaging.pendingWheelNode == id {
-                        scrollPaging.pendingWheelNode = nil
-                        scrollPaging.cancelTimer()
-                    }
-                    scrollPaging.dragSnapNode = id
-                } else if settleImmediately {
-                    _ = settleScrollSnap(id)
-                } else {
-                    scheduleScrollSnap(id)
+        let moved: NodeId? = store.withTables { t -> NodeId? in
+            for snap in before {
+                guard let i = t.scene.index(of: snap.id),
+                      !t.isDisplayNone(i), t.scrollPaging(i), !t.isSubtreeDisabled(i),
+                      t.scrollRequestedSeq(i) == snap.requestedSeq
+                else { continue }
+                let cur = store.scrollOffset(for: snap.id)
+                if abs(cur.x - snap.offset.x) > 0.5 || abs(cur.y - snap.offset.y) > 0.5 {
+                    return snap.id
                 }
-                break
             }
+            return nil
+        } ?? nil
+        guard let id = moved else { return }
+        if forDrag {
+            if scrollPaging.pendingWheelNode == id {
+                scrollPaging.pendingWheelNode = nil
+                scrollPaging.cancelTimer()
+            }
+            scrollPaging.dragSnapNode = id
+        } else if settleImmediately {
+            _ = settleScrollSnap(id)
+        } else {
+            scheduleScrollSnap(id)
         }
     }
 

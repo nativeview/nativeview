@@ -51,23 +51,6 @@ gboolean on_scroll_contain(GtkEventControllerScroll*, gdouble dx, gdouble dy, gp
 }
 
 
-void cancel_scroll_settle(GtkNodeView& v) noexcept {
-  if (v.scroll_settle_source != 0u) {
-    g_source_remove(v.scroll_settle_source);
-    v.scroll_settle_source = 0u;
-  }
-}
-
-bool is_subtree_disabled(const GtkNodeView* v) noexcept {
-  for (GtkWidget* w = v != nullptr ? v->widget : nullptr; w != nullptr; w = gtk_widget_get_parent(w)) {
-    if (const auto* nv = static_cast<const GtkNodeView*>(g_object_get_data(G_OBJECT(w), kViewKey));
-        nv != nullptr && nv->sem.disabled) {
-      return true;
-    }
-  }
-  return false;
-}
-
 gboolean on_scroll_settle_timeout(gpointer data) {
   auto* v = static_cast<GtkNodeView*>(data);
   if (v == nullptr) return G_SOURCE_REMOVE;
@@ -79,11 +62,10 @@ gboolean on_scroll_settle_timeout(gpointer data) {
 void on_scroll_value_changed(GtkAdjustment*, gpointer data) {
   auto* v = static_cast<GtkNodeView*>(data);
   if (v->fading_edge_length > 0.0f && v->fade_bin != nullptr) gtk_widget_queue_draw(v->fade_bin);
-  if (v->scrolling_programmatically) {
-    cancel_scroll_settle(*v);
+  if (v->scrolling_programmatically || v->host == nullptr || v->host->is_syncing()) {
+    gtk_internal::cancel_scroll_settle(*v);
     return;
   }
-  if (v->host == nullptr || v->host->is_syncing()) return;
   GtkScrolledWindow* sw = GTK_SCROLLED_WINDOW(v->widget);
   const auto x = static_cast<float>(gtk_adjustment_get_value(gtk_scrolled_window_get_hadjustment(sw)));
   const auto y = static_cast<float>(gtk_adjustment_get_value(gtk_scrolled_window_get_vadjustment(sw)));
@@ -95,8 +77,8 @@ void on_scroll_value_changed(GtkAdjustment*, gpointer data) {
   if (!alive->load(std::memory_order_acquire) || !paging) return;
   GtkWidget* w = host->widget_for_node_id(id);
   auto* cur = w != nullptr ? static_cast<GtkNodeView*>(g_object_get_data(G_OBJECT(w), kViewKey)) : nullptr;
-  if (cur != nullptr && cur->kind == WidgetKind::Scrolled && cur->scroll_paging && !is_subtree_disabled(cur)) {
-    cancel_scroll_settle(*cur);
+  if (cur != nullptr && cur->kind == WidgetKind::Scrolled && cur->scroll_paging && !host->is_subtree_disabled(cur)) {
+    gtk_internal::cancel_scroll_settle(*cur);
     cur->scroll_settle_source = g_timeout_add(60u, &on_scroll_settle_timeout, cur);
   }
 }
@@ -246,6 +228,13 @@ GtkWidget* new_widget(WidgetKind kind, GtkAccessibleRole role) {
 }  // namespace
 
 namespace gtk_internal {
+
+void cancel_scroll_settle(GtkNodeView& v) noexcept {
+  if (v.scroll_settle_source != 0u) {
+    g_source_remove(v.scroll_settle_source);
+    v.scroll_settle_source = 0u;
+  }
+}
 
 bool is_paint_fixed(GtkWidget* widget) noexcept {
   return widget != nullptr && G_TYPE_CHECK_INSTANCE_TYPE(widget, nv_gtk_paint_fixed_get_type());
@@ -501,6 +490,8 @@ void NvGtkHost::Adapter::update_root(const host::NodeData& node) {
     gtk_widget_add_css_class(host->viewport_widget_, host->scoped_class(node.id).c_str());
   }
   host->set_css_rule(node.id, rule);
+  host->root_disabled_ = node.interaction.disabled;
+  gtk_widget_set_sensitive(host->root_widget_, !host->root_disabled_ ? TRUE : FALSE);
   gtk_internal::apply_accessibility(host->root_widget_, gtk_internal::node_semantics(node));
 }
 
@@ -513,7 +504,7 @@ void NvGtkHost::Adapter::destroy(uint32_t id, GtkNodeView*& v) {
   if (v->request_pending) std::erase(host->pending_scroll_requests_, v);
   host->mark_scroll_extents(gtk_widget_get_parent(v->widget));
   if (v->kind == WidgetKind::Scrolled) {
-    cancel_scroll_settle(*v);
+    gtk_internal::cancel_scroll_settle(*v);
     GtkScrolledWindow* sw = GTK_SCROLLED_WINDOW(v->widget);
     g_signal_handler_disconnect(gtk_scrolled_window_get_hadjustment(sw), v->h_handler);
     g_signal_handler_disconnect(gtk_scrolled_window_get_vadjustment(sw), v->v_handler);

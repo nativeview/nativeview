@@ -99,21 +99,32 @@ QuickNodeView* NvQtQuickItem::Impl::pick(QPointF item_pos) {
 // `:active`, `Press`, and the gesture arena (tap vs touch scroll drag vs long press). The item
 // keeps only press focus and the cursor.
 
+struct PagingBefore {
+  uint32_t id = 0u;
+  QPointF offset;
+  uint32_t requested_seq = 0u;
+};
+
 uint32_t NvQtQuickItem::Impl::pointer(NvInteractionEvent kind, QPointF pos, uint32_t id, uint8_t type,
                                       uint8_t button, uint16_t buttons, uint64_t timestamp_us) {
-  std::vector<std::pair<uint32_t, QPointF>> paging_before;
-  if (kind == NV_INTERACTION_EVENT_POINTER_MOVE && !scrollers_.empty()) {
+  std::vector<PagingBefore> paging_before;
+  if (kind == NV_INTERACTION_EVENT_POINTER_MOVE && (buttons != 0u || type == NV_POINTER_TYPE_TOUCH) &&
+      !scrollers_.empty()) {
     for (const QuickNodeView* sc : scrollers_) {
-      if (sc->scroll_paging && !is_subtree_disabled(*sc)) paging_before.emplace_back(sc->id, sc->scroll);
+      if (sc->scroll_paging && !is_subtree_disabled(*sc)) {
+        paging_before.push_back(PagingBefore{sc->id, sc->scroll, sc->last_requested_seq});
+      }
     }
   }
   const auto alive = alive_token();
   const uint32_t outcome = dispatch_pointer_raw(kind, static_cast<float>(pos.x()), static_cast<float>(pos.y()), id,
                                                 type, button, buttons, timestamp_us);
   if (!alive->load(std::memory_order_acquire)) return outcome;
-  for (const auto& [sid, before] : paging_before) {
-    if (const QuickNodeView* cur = find(sid); cur != nullptr && (cur->scroll - before).manhattanLength() > 0.5) {
-      drag_snap_node_ = sid;
+  for (const PagingBefore& pb : paging_before) {
+    if (const QuickNodeView* cur = find(pb.id);
+        cur != nullptr && cur->scroll_paging && !is_subtree_disabled(*cur) &&
+        cur->last_requested_seq == pb.requested_seq && (cur->scroll - pb.offset).manhattanLength() > 0.5) {
+      drag_snap_node_ = pb.id;
       break;
     }
   }
@@ -218,10 +229,10 @@ void NvQtQuickItem::Impl::settle_scroll_snap(uint32_t node_id) {
 bool NvQtQuickItem::Impl::wheel(QPointF pos, QPointF delta, uint64_t timestamp_us) {
   QuickNodeView* hit = pick(pos);
   if (hit == nullptr || hit == &root_) return false;
-  std::vector<std::pair<uint32_t, QPointF>> paging_before;
+  std::vector<PagingBefore> paging_before;
   for (const QuickNodeView* cur = hit; cur != nullptr && cur != &root_; cur = cur->parent) {
     if (cur->scrollable && cur->scroll_paging && !is_subtree_disabled(*cur)) {
-      paging_before.emplace_back(cur->id, cur->scroll);
+      paging_before.push_back(PagingBefore{cur->id, cur->scroll, cur->last_requested_seq});
     }
     if (cur->top_layer) break;
   }
@@ -230,9 +241,11 @@ bool NvQtQuickItem::Impl::wheel(QPointF pos, QPointF delta, uint64_t timestamp_u
       dispatch_wheel(hit->id, static_cast<float>(-delta.x()), static_cast<float>(-delta.y()), 0u, timestamp_us);
   if (!alive->load(std::memory_order_acquire)) return consumed;
   if (consumed) {
-    for (const auto& [sid, before] : paging_before) {
-      if (const QuickNodeView* cur = find(sid); cur != nullptr && (cur->scroll - before).manhattanLength() > 0.5) {
-        schedule_scroll_snap(sid);
+    for (const PagingBefore& pb : paging_before) {
+      if (const QuickNodeView* cur = find(pb.id);
+          cur != nullptr && cur->scroll_paging && !is_subtree_disabled(*cur) &&
+          cur->last_requested_seq == pb.requested_seq && (cur->scroll - pb.offset).manhattanLength() > 0.5) {
+        schedule_scroll_snap(pb.id);
         break;
       }
     }
@@ -473,8 +486,11 @@ void NvQtQuickItem::wheelEvent(QWheelEvent* event) {
       std::abs(delta.x()) < 1e-4 && std::abs(delta.y()) >= 1e-4) {
     delta = QPointF(delta.y(), 0.0);
   }
+  const auto alive = impl_->alive_token();
+  const bool scroll_end = event->phase() == Qt::ScrollEnd;
   event->setAccepted(impl_->wheel(event->position(), delta, qt_timestamp_us(event)));
-  if (event->phase() == Qt::ScrollEnd && impl_->pending_snap_node_ != 0u) {
+  if (!alive->load(std::memory_order_acquire)) return;
+  if (scroll_end && impl_->pending_snap_node_ != 0u) {
     impl_->settle_scroll_snap(impl_->pending_snap_node_);
   }
 }

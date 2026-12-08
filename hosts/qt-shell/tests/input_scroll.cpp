@@ -729,6 +729,50 @@ void test_scroll_paging_and_snap() {
   hbar->setValue(180);
   drain_settle();
   NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 0u);
+
+  // 6. `sliderReleased` uses immediate `0ms` settle without clobbering the 60ms debounce for later scrolls.
+  w.set_bool(kScroll, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, false);
+  w.set_f32(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_X, 0.0f);
+  w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 2u);
+  flush(host);
+  app.events.clear();
+  hbar->setValue(180);
+  QMetaObject::invokeMethod(hbar, "sliderReleased");
+  QCoreApplication::processEvents();
+  NV_CHECK(approx(hbar->value(), 300.0, 2.0));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 1u);
+
+  app.events.clear();
+  hbar->setValue(180);
+  QCoreApplication::processEvents();  // must NOT settle immediately at 0ms
+  NV_CHECK(approx(hbar->value(), 180.0, 2.0));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 0u);
+  drain_settle();
+  NV_CHECK(approx(hbar->value(), 300.0, 2.0));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 1u);
+
+  // 7. Programmatic `requested_scroll_seq` targeting the CURRENT offset cancels an armed settle timer.
+  app.events.clear();
+  hbar->setValue(180);
+  w.set_f32(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_X, 180.0f);
+  w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 3u);
+  flush(host);
+  drain_settle();
+  NV_CHECK(approx(hbar->value(), 180.0, 2.0));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 0u);
+
+  // 8. Root node `Interaction::disabled = true` disables `content_root_` and suppresses snap.
+  w.set_bool(1u, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, true);
+  flush(host);
+  NV_CHECK(!widget.contentRootWidget()->isEnabled());
+  app.events.clear();
+  hbar->setValue(180);
+  drain_settle();
+  NV_CHECK(approx(hbar->value(), 180.0, 2.0));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 0u);
+  w.set_bool(1u, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, false);
+  flush(host);
+  NV_CHECK(widget.contentRootWidget()->isEnabled());
   widget.hide();
 }
 

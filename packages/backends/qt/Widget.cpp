@@ -7,6 +7,7 @@
 #include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QTimer>
 #include <QWindow>
 #include <QtGlobal>
 
@@ -92,6 +93,8 @@ void NvQtWidget::Impl::clear_views() {
   restack_.clear();
   scroll_dirty_.clear();
   root_synced_ = false;
+  root_sem_ = {};
+  if (content_root_ != nullptr) content_root_->setEnabled(true);
 }
 
 void NvQtWidget::Impl::invalidate_node_paint(uint32_t node_id) noexcept {
@@ -108,6 +111,8 @@ void NvQtWidget::Impl::on_frame0_booted() {
     fw->clearFocus();
   }
   root_synced_ = false;
+  root_sem_ = {};
+  if (content_root_ != nullptr) content_root_->setEnabled(true);
 }
 
 size_t NvQtWidget::Impl::sync_views(const host::RuntimeSceneGuard& scene) {
@@ -143,6 +148,7 @@ void NvQtWidget::Impl::after_sync() {
   for (QtNodeView* v : dirty) {
     if (!v->request_pending) continue;
     v->request_pending = false;
+    if (v->scroll_settle_timer != nullptr) v->scroll_settle_timer->stop();
     QScrollBar* h = v->scroll->horizontalScrollBar();
     QScrollBar* vert = v->scroll->verticalScrollBar();
     v->scrolling_programmatically = true;
@@ -160,6 +166,7 @@ void NvQtWidget::Impl::after_sync() {
     const bool diff_x = std::abs(static_cast<float>(h->value()) - off.x) > 0.5f;
     const bool diff_y = std::abs(static_cast<float>(vert->value()) - off.y) > 0.5f;
     if (!diff_x && !diff_y) continue;
+    if (v->scroll_settle_timer != nullptr) v->scroll_settle_timer->stop();
     v->scrolling_programmatically = true;
     if (diff_x) apply(h, off.x);
     if (diff_y) apply(vert, off.y);

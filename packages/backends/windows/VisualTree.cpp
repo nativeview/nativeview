@@ -111,6 +111,7 @@ bool NvWinVisualTree::tick_live_paint() noexcept {
 }
 
 size_t NvWinVisualTree::sync(const host::RuntimeSceneGuard& scene) {
+  scroll_seq_changed_.clear();
   scene_ = &scene;
   const size_t n = tree_.sync(scene.reader(), tables_, adapter_);
   if (const uint32_t nc = scene.reader().node_capacity(); n > 0u || focusable_facts_.size() != nc) {
@@ -139,6 +140,7 @@ void NvWinVisualTree::clear() {
   root_paint_order_.clear();
   open_top_layers_.clear();
   scrolled_.clear();
+  scroll_seq_changed_.clear();
   focusable_facts_.clear();
   touched_.clear();
   ++touch_pass_;
@@ -534,8 +536,12 @@ void NvWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& node
     v.primary_slot = NV_PRIMARY_SLOT_NONE;
     v.active_paint = {};
   }
+  const uint32_t prev_req_seq = v.scroll.requested_seq;
   v.has_scroll = node.has_scroll;
   v.scroll = node.scroll;
+  if (v.synced && node.scroll.requested_seq != prev_req_seq) {
+    tree->scroll_seq_changed_.push_back(v.id);
+  }
   v.interaction = node.interaction;
   v.drag_events = node.drag_drop.events;
   v.draggable = node.drag_drop.draggable;

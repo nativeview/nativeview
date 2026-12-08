@@ -203,4 +203,83 @@ final class NvScrollPagingTests: XCTestCase {
         wait(for: [exp], timeout: 1.0)
         XCTAssertTrue(snapEvents().isEmpty)
     }
+
+    @MainActor
+    func testUnpairCancelsPendingSettleTimer() throws {
+        let (_, scroller) = buildScene(paging: true, listenSnap: true)
+        let controller = try NvSurfaceController(getInterface: noApp, runtimeApi: MockRuntime.api)
+        MockRuntime.shared.scroll[scroller.raw] = (0, 140)
+        controller.pump()
+        controller.scheduleScrollSnap(scroller, delayMs: 40)
+        XCTAssertEqual(controller.pendingScrollSnapNode, scroller)
+        try controller.unpair()
+        XCTAssertNil(controller.pendingScrollSnapNode)
+
+        let exp = expectation(description: "unpaired timer stays silent")
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(80)) { exp.fulfill() }
+        wait(for: [exp], timeout: 1.0)
+        XCTAssertTrue(snapEvents().isEmpty)
+    }
+
+    @MainActor
+    func testProgrammaticSeekDuringWheelOrPointerAndMouseHoverDoNotArmSnap() throws {
+        let (_, scroller) = buildScene(paging: true, listenSnap: true, requestedSeq: 1)
+        let controller = try NvSurfaceController(getInterface: noApp, runtimeApi: MockRuntime.api)
+        MockRuntime.shared.dispatchExDisposition = UInt32(NV_POINTER_OUTCOME_CONSUMED)
+
+        // 1. Wheel handler that bumps `requested_scroll_seq` must NOT schedule snap.
+        MockRuntime.shared.onDispatchEvents = { [self] events in
+            for ev in events where ev.kind == .wheel {
+                MockRuntime.shared.scroll[scroller.raw] = (0, 140)
+                _ = self.buildScene(paging: true, listenSnap: true, requestedSeq: 2)
+                MockRuntime.shared.frameId += 1
+            }
+        }
+        _ = controller.dispatchWheel(scroller, delta: CGVector(dx: 0, dy: 10))
+        XCTAssertNil(controller.pendingScrollSnapNode)
+        XCTAssertEqual(MockRuntime.shared.scroll[scroller.raw]?.1 ?? -1, 140, accuracy: 0.5)
+        XCTAssertTrue(snapEvents().isEmpty)
+
+        // 2. Touch drag handler that bumps `requested_scroll_seq` must NOT arm drag snap.
+        MockRuntime.shared.onDispatchEvents = { [self] events in
+            for ev in events where ev.kind == .pointerMove {
+                MockRuntime.shared.scroll[scroller.raw] = (0, 150)
+                _ = self.buildScene(paging: true, listenSnap: true, requestedSeq: 3)
+                MockRuntime.shared.frameId += 1
+            }
+        }
+        let p = controller.scenePointers
+        p.sample("t", kind: .touch, at: CGPoint(x: 50, y: 180))
+        p.sample("t", kind: .touch, at: CGPoint(x: 50, y: 40))
+        p.sample("t", kind: .touch, at: CGPoint(x: 50, y: 40), ended: true)
+        XCTAssertEqual(MockRuntime.shared.scroll[scroller.raw]?.1 ?? -1, 150, accuracy: 0.5)
+        XCTAssertTrue(snapEvents().isEmpty)
+
+        // 3. Mouse hover (`buttons: 0`) must NOT arm drag snap even if runtime offset shifts.
+        MockRuntime.shared.onDispatchEvents = { events in
+            for ev in events where ev.kind == .pointerMove {
+                MockRuntime.shared.scroll[scroller.raw] = (0, 130)
+            }
+        }
+        controller.dispatchPointerRaw(
+            .pointerMove,
+            x: 50,
+            y: 60,
+            pointerId: 1,
+            button: 0,
+            buttons: 0,
+            pointerType: UInt8(nvPointerTypeMouse)
+        )
+        controller.dispatchPointerRaw(
+            .pointerUp,
+            x: 50,
+            y: 60,
+            pointerId: 1,
+            button: 0,
+            buttons: 0,
+            pointerType: UInt8(nvPointerTypeMouse)
+        )
+        XCTAssertEqual(MockRuntime.shared.scroll[scroller.raw]?.1 ?? -1, 130, accuracy: 0.5)
+        XCTAssertTrue(snapEvents().isEmpty)
+    }
 }

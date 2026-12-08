@@ -100,10 +100,12 @@ NS_ASSUME_NONNULL_BEGIN
 /// block never retains it). For calls made during reconcile, which must not re-enter the runtime.
 - (void)_deferToNextTurn:(void (^)(NvAppleComponentHost *host))block;
 - (uint32_t)_dispatchBatch:(NvEventBatch)batch;
+- (BOOL)isSubtreeDisabledForNodeId:(uint32_t)nodeId;
 
 @end
 
 @interface NvAppleComponentHost (SessionInternal)
+- (BOOL)_canDispatchScrollKind:(NvScrollEvent)kind nodeId:(uint32_t)nodeId;
 - (void)_syncIntrinsicSizeCallback;
 - (void)_cancelTickPacing;
 - (void)_syncTickPacing:(NvTickOutcome)outcome;

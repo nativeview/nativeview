@@ -577,6 +577,37 @@ void test_scroll_paging_and_snap() {
   gtk_adjustment_set_value(hadj, 180.0);
   drain_settle();
   NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 0u);
+
+  // 6. Programmatic `requested_scroll_seq` targeting CURRENT offset cancels an armed settle timer.
+  w.set_bool(kScroll, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, false);
+  flush(host);
+  app.events.clear();
+  gtk_adjustment_set_value(hadj, 180.0);
+  w.set_f32(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_X, 180.0f);
+  w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 2u);
+  flush(host);
+  drain_settle();
+  NV_CHECK(approx(gtk_adjustment_get_value(hadj), 180.0, 1.0));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 0u);
+
+  // 7. Root node `Interaction::disabled = true` suppresses snap on descendants.
+  w.set_bool(1u, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, true);
+  flush(host);
+  app.events.clear();
+  gtk_adjustment_set_value(hadj, 180.0);
+  drain_settle();
+  NV_CHECK(approx(gtk_adjustment_get_value(hadj), 180.0, 1.0));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 0u);
+  w.set_bool(1u, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, false);
+  flush(host);
+
+  // 8. `hibernate()` cancels any armed scroll settle timer cleanly.
+  app.events.clear();
+  gtk_adjustment_set_value(hadj, 180.0);
+  host.hibernate();
+  drain_settle();
+  NV_CHECK(approx(gtk_adjustment_get_value(hadj), 180.0, 1.0));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 0u);
 }
 
 }  // namespace

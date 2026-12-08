@@ -173,6 +173,8 @@ class NvGtkHost {
   /// Lets a `GtkNativeViewComponent` enrich a mounted node's `GtkNodeSemantics` and re-apply a11y.
   void update_native_semantics(uint32_t node_id, const std::function<void(GtkNodeSemantics&)>& fn);
   [[nodiscard]] bool is_syncing() const noexcept { return syncing_; }
+  [[nodiscard]] bool is_root_disabled() const noexcept { return root_disabled_; }
+  [[nodiscard]] bool is_subtree_disabled(const GtkNodeView* view) const noexcept;
   [[nodiscard]] std::shared_ptr<std::atomic<bool>> alive_token() const noexcept { return alive_; }
   bool dispatch_scroll(uint32_t node_id, float offset_x, float offset_y, float content_width, float content_height);
   bool dispatch_scroll_snap(uint32_t node_id, float offset_x, float offset_y, float content_width, float content_height);
@@ -373,6 +375,7 @@ class NvGtkHost {
   std::string active_css_;
   bool css_dirty_ = false;
   bool syncing_ = false;
+  bool root_disabled_ = false;
   uint64_t reconcile_update_count_ = 0u;
   uint64_t reconcile_move_count_ = 0u;
 

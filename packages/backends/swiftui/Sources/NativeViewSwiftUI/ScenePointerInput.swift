@@ -87,7 +87,9 @@ extension NvSurfaceController {
         _ event: InteractionEventId, x: Float, y: Float, pointerId: UInt32, button: Int = 0, buttons: UInt16 = 0,
         pointerType: UInt8, ext: PointerExt? = nil, timestampUs: UInt64? = nil
     ) -> UInt32 {
-        let before = (event == .pointerDown || event == .pointerMove) ? capturePagingOffsets() : []
+        let canDragScroll = (event == .pointerDown || event == .pointerMove)
+            && (buttons != 0 || pointerType == UInt8(nvPointerTypeTouch))
+        let before = canDragScroll ? capturePagingOffsets() : []
         var batch = EventBatchBuilder(); swap(&batch, &inboundBatch); batch.clear()
         batch.pushPointerRaw(surface: surfaceId, timestamp: timestampUs ?? NvEvent.nowUs(), event: event, x: x, y: y, pointerId: pointerId, flags: EventFlags().withPointerButton(UInt8(button & 7)), buttons: buttons, pointerType: pointerType, ext: ext)
         let outcome = (try? batch.withRawBatch { try session.dispatchEx($0) })?.pointerOutcome ?? 0

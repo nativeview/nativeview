@@ -21,6 +21,8 @@ namespace nv::qt {
 
 namespace {
 
+constexpr int kScrollSettleMs = 60;
+
 class NvQtFadingEdgeEffect final : public QGraphicsEffect {
  public:
   explicit NvQtFadingEdgeEffect(QtNodeView* view, QObject* parent = nullptr) : QGraphicsEffect(parent), view_(view) {}
@@ -203,7 +205,7 @@ void NvQtWidget::Impl::on_native_scroll(QtNodeView& v) {
   if (!alive->load(std::memory_order_acquire) || !paging) return;
   if (QtNodeView* cur = find(id); cur != nullptr && cur->scroll != nullptr && cur->scroll_paging &&
       !cur->sem.disabled && cur->widget->isEnabled() && cur->scroll_settle_timer != nullptr) {
-    cur->scroll_settle_timer->start();
+    cur->scroll_settle_timer->start(kScrollSettleMs);
   }
 }
 
@@ -214,7 +216,7 @@ void NvQtWidget::Impl::on_scroll_settled(uint32_t node_id) {
   QScrollBar* hbar = v->scroll->horizontalScrollBar();
   QScrollBar* vbar = v->scroll->verticalScrollBar();
   if (hbar->isSliderDown() || vbar->isSliderDown()) {
-    if (v->scroll_settle_timer != nullptr) v->scroll_settle_timer->start();
+    if (v->scroll_settle_timer != nullptr) v->scroll_settle_timer->start(kScrollSettleMs);
     return;
   }
   const QWidget* vp = v->scroll->viewport();
@@ -270,7 +272,7 @@ QtNodeView* NvQtWidget::Impl::Adapter::create(const host::NodeData& node) {
       v->scroll->setWidget(v->content);
       v->scroll_settle_timer = new QTimer(v->scroll);
       v->scroll_settle_timer->setSingleShot(true);
-      v->scroll_settle_timer->setInterval(60);
+      v->scroll_settle_timer->setInterval(kScrollSettleMs);
       QObject::connect(v->scroll_settle_timer, &QTimer::timeout, v->scroll,
                        [h = host, id = v->id]() { h->on_scroll_settled(id); });
       for (QScrollBar* bar : {v->scroll->horizontalScrollBar(), v->scroll->verticalScrollBar()}) {
@@ -328,6 +330,9 @@ void NvQtWidget::Impl::Adapter::update_root(const host::NodeData& node) {
     host->root_sem_ = std::move(sem);
     host->root_synced_ = true;
     if (was_synced) notify_semantics_change(host->owner_, before, host->root_sem_);
+  }
+  if (host->content_root_ != nullptr) {
+    host->content_root_->setEnabled(!host->root_sem_.disabled);
   }
 }
 
@@ -522,6 +527,7 @@ void NvQtWidget::Impl::update_scroll(QtNodeView& v, const host::NodeData& node) 
     v.requested_x = node.scroll.requested_x;
     v.requested_y = node.scroll.requested_y;
     v.request_pending = true;
+    if (v.scroll_settle_timer != nullptr) v.scroll_settle_timer->stop();
   }
 }
 

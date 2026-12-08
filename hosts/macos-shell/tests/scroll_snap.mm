@@ -23,6 +23,9 @@ constexpr uint32_t kNoPagingSnap = 6u;
 constexpr uint32_t kNoPagingSnapChild = 7u;
 constexpr uint32_t kDisabledPagingSnap = 8u;
 constexpr uint32_t kDisabledPagingSnapChild = 9u;
+constexpr uint32_t kDisabledAncestor = 10u;
+constexpr uint32_t kAncDisabledScroll = 11u;
+constexpr uint32_t kAncDisabledScrollChild = 12u;
 
 struct RecordedScroll {
   uint32_t event;
@@ -71,7 +74,8 @@ struct ScrollSnapTestApp {
     Nv02FrameBuilder b(1u);
     b.declare_core_tables().create_nodes({1u, kPagingSnap, kPagingSnapChild, kPagingNoListener, kPagingNoListenerChild,
                                           kNoPagingSnap, kNoPagingSnapChild, kDisabledPagingSnap,
-                                          kDisabledPagingSnapChild});
+                                          kDisabledPagingSnapChild, kDisabledAncestor, kAncDisabledScroll,
+                                          kAncDisabledScrollChild});
     auto root_lay = defaults_lay();
     b.patch(slot(NV_TABLE_LAYOUT_KEY), 1u,
             set_field(root_lay, NV_TABLE_LAYOUT_FLEX_DIRECTION, NV_FLEX_DIRECTION_COLUMN), root_lay);
@@ -105,7 +109,18 @@ struct ScrollSnapTestApp {
     add_scroller(kPagingNoListener, kPagingNoListenerChild, true, NV_SCROLL_EVENT_SET_SCROLL, false);
     add_scroller(kNoPagingSnap, kNoPagingSnapChild, false, NV_SCROLL_EVENT_SET_SNAP, false);
     add_scroller(kDisabledPagingSnap, kDisabledPagingSnapChild, true, NV_SCROLL_EVENT_SET_SNAP, true);
-    b.set_children(1u, {kPagingSnap, kPagingNoListener, kNoPagingSnap, kDisabledPagingSnap});
+    {
+      auto al = defaults_lay();
+      b.patch(slot(NV_TABLE_LAYOUT_KEY), kDisabledAncestor,
+              set_field(al, NV_TABLE_LAYOUT_WIDTH, fbits(300.0f)) |
+                  set_field(al, NV_TABLE_LAYOUT_HEIGHT, fbits(100.0f)),
+              al);
+      auto ai = defaults_inter();
+      b.patch(slot(NV_TABLE_INTERACTION_KEY), kDisabledAncestor, set_field(ai, NV_TABLE_INTERACTION_DISABLED, 1u), ai);
+      add_scroller(kAncDisabledScroll, kAncDisabledScrollChild, true, NV_SCROLL_EVENT_SET_SNAP, false);
+      b.set_children(kDisabledAncestor, {kAncDisabledScroll});
+    }
+    b.set_children(1u, {kPagingSnap, kPagingNoListener, kNoPagingSnap, kDisabledPagingSnap, kDisabledAncestor});
 
     app->frame_ = b.finish();
     return NvBufferSlice{app->frame_.data(), app->frame_.size()};
@@ -208,6 +223,52 @@ int main() {
     simulate_user_scroll_and_end(sv4, 180.0);
     CHECK(std::abs(sv4.contentView.bounds.origin.x - 180.0) <= 0.5);
     CHECK(snap_events_for(kDisabledPagingSnap).empty());
+
+    // 6. Scroll view inside a disabled ancestor neither snaps visually nor emits snap events.
+    NSScrollView *sv5 = (NSScrollView *)[view nativeViewForNodeId:kAncDisabledScroll];
+    CHECK([sv5 isKindOfClass:[NSScrollView class]]);
+    ScrollSnapTestApp::g_events.clear();
+    simulate_user_scroll_and_end(sv5, 180.0);
+    CHECK(std::abs(sv5.contentView.bounds.origin.x - 180.0) <= 0.5);
+    CHECK(snap_events_for(kAncDisabledScroll).empty());
+
+    // 7. Explicit programmatic seek mid-live-scroll suppresses subsequent DidEndLiveScroll snap
+    //    (even when seeking to the current offset), and a fresh live scroll restores snapping.
+    ScrollSnapTestApp::g_events.clear();
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSScrollViewWillStartLiveScrollNotification object:sv1];
+    [sv1.contentView scrollToPoint:NSMakePoint(180.0, 0.0)];
+    [sv1 reflectScrolledClipView:sv1.contentView];
+    CHECK([view nvUpdateScrollView:sv1 contentOffset:CGPointMake(180.0, 0.0) explicitSeek:YES]);
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSScrollViewDidEndLiveScrollNotification object:sv1];
+    spin();
+    CHECK(std::abs(sv1.contentView.bounds.origin.x - 180.0) <= 0.5);
+    CHECK(snap_events_for(kPagingSnap).empty());
+
+    // Seek to a distinct offset mid-live-scroll also suppresses snap.
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSScrollViewWillStartLiveScrollNotification object:sv1];
+    [sv1.contentView scrollToPoint:NSMakePoint(180.0, 0.0)];
+    [sv1 reflectScrolledClipView:sv1.contentView];
+    CHECK([view nvUpdateScrollView:sv1 contentOffset:CGPointMake(450.0, 0.0) explicitSeek:YES]);
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSScrollViewDidEndLiveScrollNotification object:sv1];
+    spin();
+    CHECK(std::abs(sv1.contentView.bounds.origin.x - 450.0) <= 0.5);
+    CHECK(snap_events_for(kPagingSnap).empty());
+
+    // Fresh live scroll clears suppression and snaps normally.
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSScrollViewWillStartLiveScrollNotification object:sv1];
+    simulate_user_scroll_and_end(sv1, 180.0);
+    CHECK(std::abs(sv1.contentView.bounds.origin.x - 300.0) <= 0.5);
+    CHECK(snap_events_for(kPagingSnap).size() == 1u);
+
+    // 8. `dispatchScrollSnapOnNodeId:` re-verifies live scene state (paging, listener, enabled, liveness).
+    ScrollSnapTestApp::g_events.clear();
+    [view.nvHost dispatchScrollSnapOnNodeId:kNoPagingSnap x:300.0f y:0.0f contentWidth:900.0f contentHeight:100.0f];
+    [view.nvHost dispatchScrollSnapOnNodeId:kPagingNoListener x:300.0f y:0.0f contentWidth:900.0f contentHeight:100.0f];
+    [view.nvHost dispatchScrollSnapOnNodeId:kDisabledPagingSnap x:300.0f y:0.0f contentWidth:900.0f contentHeight:100.0f];
+    [view.nvHost dispatchScrollSnapOnNodeId:kAncDisabledScroll x:300.0f y:0.0f contentWidth:900.0f contentHeight:100.0f];
+    [view.nvHost dispatchScrollSnapOnNodeId:999u x:300.0f y:0.0f contentWidth:900.0f contentHeight:100.0f];
+    spin();
+    CHECK(ScrollSnapTestApp::g_events.empty());
 
     [view.nvHost teardownSession];
     std::printf("macos_scroll_snap_test: %s (%d failure(s))\n", g_failures == 0 ? "ok" : "FAILED", g_failures);

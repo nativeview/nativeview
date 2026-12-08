@@ -711,6 +711,71 @@ void test_scroll_paging_and_snap() {
   NV_CHECK(host.pending_scroll_snap_node() == 0u);
   NV_CHECK(!host.settle_scroll_snap(kScroll));
   NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 0u);
+
+  // 6. Declarative `requested_scroll_seq` cancels `pending_scroll_snap_node()` (even targeting same offset)
+  //    and cancels any armed drag snap candidate.
+  w.set_bool(kScroll, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, false);
+  w.set_f32(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_X, 0.0f);
+  w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 2u);
+  flush(host);
+  app.events.clear();
+  NV_CHECK(host.wheel_at(150.0f, 50.0f, 180.0f, 0.0f));
+  NV_CHECK(host.pending_scroll_snap_node() == kScroll);
+  w.set_f32(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_X, 180.0f);
+  w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 3u);
+  flush(host);
+  NV_CHECK(host.pending_scroll_snap_node() == 0u);
+  NV_CHECK(!host.settle_pending_scroll_snap());
+  NV_CHECK(approx(node(host, kScroll).scroll_x, 180.0, 0.5));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 0u);
+
+  // 7. Programmatic `requested_scroll_seq` triggered inside `wheel_at` / `pointer` handler does NOT arm snap.
+  w.set_f32(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_X, 0.0f);
+  w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 4u);
+  events(w, kScroll, {NV_INTERACTION_EVENT_POINTER_DOWN, NV_INTERACTION_EVENT_POINTER_MOVE, NV_INTERACTION_EVENT_POINTER_UP});
+  flush(host);
+  uint32_t next_seq = 5u;
+  app.on_event = [&](ScriptedApp& a, const h::testing::RecordedEvent& e) {
+    if (e.ev.node == kScroll && h::is_scroll_event(e.ev, NV_SCROLL_EVENT_SCROLL)) {
+      a.w.set_f32(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_X, 180.0f);
+      a.w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, next_seq++);
+    }
+  };
+  app.events.clear();
+  NV_CHECK(host.wheel_at(150.0f, 50.0f, 10.0f, 0.0f));
+  NV_CHECK(approx(node(host, kScroll).scroll_x, 180.0, 0.5));
+  NV_CHECK(host.pending_scroll_snap_node() == 0u);
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 0u);
+
+  app.on_event = [&](ScriptedApp& a, const h::testing::RecordedEvent& e) {
+    if (e.ev.node == kScroll && h::is_interaction_event(e.ev, NV_INTERACTION_EVENT_POINTER_MOVE)) {
+      a.w.set_f32(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_X, 140.0f);
+      a.w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, next_seq++);
+    }
+  };
+  app.events.clear();
+  (void)host.pointer(NV_INTERACTION_EVENT_POINTER_DOWN, 120.0f, 50.0f, 1u, NV_POINTER_TYPE_MOUSE, 0u, 1u);
+  (void)host.pointer(NV_INTERACTION_EVENT_POINTER_MOVE, 130.0f, 50.0f, 1u, NV_POINTER_TYPE_MOUSE, 0u, 1u);
+  (void)host.pointer(NV_INTERACTION_EVENT_POINTER_UP, 130.0f, 50.0f, 1u, NV_POINTER_TYPE_MOUSE, 0u, 0u);
+  NV_CHECK(approx(node(host, kScroll).scroll_x, 140.0, 0.5));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 0u);
+  app.on_event = nullptr;
+
+  // Touch drag arms `drag_snap_node_`, and an intervening declarative `requested_scroll_seq` clears it.
+  w.set_f32(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_X, 0.0f);
+  w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, next_seq++);
+  flush(host);
+  app.events.clear();
+  (void)host.pointer(NV_INTERACTION_EVENT_POINTER_DOWN, 250.0f, 50.0f, 7u, NV_POINTER_TYPE_TOUCH, 0u, 1u);
+  (void)host.pointer(NV_INTERACTION_EVENT_POINTER_MOVE, 70.0f, 50.0f, 7u, NV_POINTER_TYPE_TOUCH, 0u, 1u);
+  const float dragged_x = node(host, kScroll).scroll_x;
+  NV_CHECK(dragged_x > 100.0f && dragged_x < 250.0f);
+  w.set_f32(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_X, dragged_x);
+  w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, next_seq++);
+  flush(host);
+  (void)host.pointer(NV_INTERACTION_EVENT_POINTER_UP, 70.0f, 50.0f, 7u, NV_POINTER_TYPE_TOUCH, 0u, 0u);
+  NV_CHECK(approx(node(host, kScroll).scroll_x, dragged_x, 0.5));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 0u);
 }
 
 }  // namespace

@@ -477,27 +477,26 @@ bool NvGtkHost::dispatch_scroll_snap(uint32_t node_id, float offset_x, float off
   return dispatch(session_->events().scroll_snap(node_id, offset_x, offset_y, content_width, content_height));
 }
 
+bool NvGtkHost::is_subtree_disabled(const GtkNodeView* view) const noexcept {
+  if (root_disabled_) return true;
+  for (GtkWidget* w = view != nullptr ? view->widget : nullptr; w != nullptr; w = gtk_widget_get_parent(w)) {
+    if (const auto* nv = static_cast<const GtkNodeView*>(g_object_get_data(G_OBJECT(w), kViewKey));
+        nv != nullptr && nv->sem.disabled) {
+      return true;
+    }
+  }
+  return false;
+}
+
 void NvGtkHost::settle_scroll_snap(uint32_t node_id) {
   if (syncing_) return;
   const auto find_view = [&](uint32_t id) -> GtkNodeView* {
     GtkNodeView* const* f = tree_.find(id);
     return f != nullptr ? *f : nullptr;
   };
-  const auto disabled_subtree = [](const GtkNodeView* view) noexcept {
-    for (GtkWidget* w = view != nullptr ? view->widget : nullptr; w != nullptr; w = gtk_widget_get_parent(w)) {
-      if (const auto* nv = static_cast<const GtkNodeView*>(g_object_get_data(G_OBJECT(w), kViewKey));
-          nv != nullptr && nv->sem.disabled) {
-        return true;
-      }
-    }
-    return false;
-  };
   GtkNodeView* v = find_view(node_id);
-  if (v == nullptr || v->kind != WidgetKind::Scrolled || !v->scroll_paging || disabled_subtree(v)) return;
-  if (v->scroll_settle_source != 0u) {
-    g_source_remove(v->scroll_settle_source);
-    v->scroll_settle_source = 0u;
-  }
+  if (v == nullptr || v->kind != WidgetKind::Scrolled || !v->scroll_paging || is_subtree_disabled(v)) return;
+  gtk_internal::cancel_scroll_settle(*v);
   GtkScrolledWindow* sw = GTK_SCROLLED_WINDOW(v->widget);
   GtkAdjustment* hadj = gtk_scrolled_window_get_hadjustment(sw);
   GtkAdjustment* vadj = gtk_scrolled_window_get_vadjustment(sw);
@@ -528,7 +527,7 @@ void NvGtkHost::settle_scroll_snap(uint32_t node_id) {
     v = find_view(node_id);
   }
   if (v != nullptr && v->kind == WidgetKind::Scrolled && v->scroll_paging && v->wants_scroll_snap &&
-      !disabled_subtree(v)) {
+      !is_subtree_disabled(v)) {
     (void)dispatch_scroll_snap(node_id, snap.x, snap.y, cw, ch);
   }
 }

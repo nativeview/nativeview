@@ -537,4 +537,20 @@ std::optional<std::string> apply_pair_transport(std::string_view uri, std::strin
   return YES;
 }
 
+- (BOOL)_canDispatchScrollKind:(NvScrollEvent)kind nodeId:(uint32_t)nodeId {
+  auto guard = _session.acquire_scene();
+  if (!guard) return NO;
+  const nv::host::SceneReader &sr = guard->reader();
+  const uint32_t idx = nv::host::node_index(nodeId);
+  const NvNodeRow *row = sr.is_live(idx) ? sr.row(idx) : nullptr;
+  if (row == nullptr || row->generation != nv::host::node_generation(nodeId)) return NO;
+  if (kind != NV_SCROLL_EVENT_SNAP) return YES;
+  if (nv::host::is_subtree_disabled(sr, idx)) return NO;
+  nv::host::BoundTable scroll;
+  scroll.bind(sr, NV_TABLE_SCROLL_DESC);
+  const nv::host::RowRef r = scroll.at(idx, *row);
+  return r.present() && r.boolean(NV_TABLE_SCROLL_PAGING) &&
+         (r.events(NV_TABLE_SCROLL_EVENTS_WORD) & NV_SCROLL_EVENT_SET_SNAP) != 0u;
+}
+
 @end

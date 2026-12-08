@@ -163,10 +163,7 @@ void NvGtkHost::update_scroll(GtkNodeView& v, const host::NodeData& node) {
   v.overscroll_behavior_y = node.scroll.overscroll_behavior_y;
   v.scroll_paging = node.scroll.paging;
   v.wants_scroll_snap = node.wants(NV_SCROLL_EVENT_SNAP);
-  if (!v.scroll_paging && v.scroll_settle_source != 0u) {
-    g_source_remove(v.scroll_settle_source);
-    v.scroll_settle_source = 0u;
-  }
+  if (!v.scroll_paging) gtk_internal::cancel_scroll_settle(v);
   if (v.fading_edge_length != node.scroll.fading_edge_length) {
     v.fading_edge_length = node.scroll.fading_edge_length;
     if (v.fade_bin != nullptr) gtk_widget_queue_draw(v.fade_bin);
@@ -178,6 +175,7 @@ void NvGtkHost::update_scroll(GtkNodeView& v, const host::NodeData& node) {
     v.last_requested_seq = node.scroll.requested_seq;
     v.pending_requested_x = node.scroll.requested_x;
     v.pending_requested_y = node.scroll.requested_y;
+    gtk_internal::cancel_scroll_settle(v);
     if (!v.request_pending) {
       v.request_pending = true;
       pending_scroll_requests_.push_back(&v);

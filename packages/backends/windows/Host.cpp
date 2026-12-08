@@ -212,6 +212,18 @@ void NvWinHost::sync_views() {
     auto guard = session_->runtime().acquire_scene();
     if (guard) {
       (void)tree_.sync(*guard);
+      for (const uint32_t id : tree_.scroll_seq_changed()) {
+        if (pending_snap_node_ == id) pending_snap_node_ = 0u;
+        if (drag_snap_node_ == id) drag_snap_node_ = 0u;
+      }
+      if (pending_snap_node_ != 0u) {
+        const WinNodeVisual* pv = tree_.find(pending_snap_node_);
+        if (pv == nullptr || !pv->scrollable() || !pv->scroll.paging) pending_snap_node_ = 0u;
+      }
+      if (drag_snap_node_ != 0u) {
+        const WinNodeVisual* dv = tree_.find(drag_snap_node_);
+        if (dv == nullptr || !dv->scrollable() || !dv->scroll.paging) drag_snap_node_ = 0u;
+      }
       if (focused_ != 0u && tree_.find(focused_) == nullptr) focused_ = 0u;
       modal_focus_.update(tree_.top_layer(), focused_);
       synced = true;
@@ -260,13 +272,19 @@ uint32_t NvWinHost::pointer(NvInteractionEvent kind, float x, float y, uint32_t 
       }
     }
   }
-  std::vector<std::pair<uint32_t, std::pair<float, float>>> before_offsets;
+  struct PagingBefore {
+    uint32_t id;
+    float x;
+    float y;
+    uint32_t requested_seq;
+  };
+  std::vector<PagingBefore> before_offsets;
   if ((kind == NV_INTERACTION_EVENT_POINTER_DOWN || kind == NV_INTERACTION_EVENT_POINTER_MOVE) &&
       !drag_snap_candidates_.empty()) {
     before_offsets.reserve(drag_snap_candidates_.size());
     for (const uint32_t cid : drag_snap_candidates_) {
       if (const WinNodeVisual* v = tree_.find(cid); v != nullptr && v->scrollable() && v->scroll.paging) {
-        before_offsets.push_back({cid, {v->scroll_x, v->scroll_y}});
+        before_offsets.push_back(PagingBefore{cid, v->scroll_x, v->scroll_y, v->scroll.requested_seq});
       }
     }
   }
@@ -276,10 +294,12 @@ uint32_t NvWinHost::pointer(NvInteractionEvent kind, float x, float y, uint32_t 
   if (!alive->load(std::memory_order_acquire)) return outcome;
   sync_views();
   if (!alive->load(std::memory_order_acquire)) return outcome;
-  for (const auto& [cid, pos] : before_offsets) {
-    if (const WinNodeVisual* v = tree_.find(cid);
-        v != nullptr && (std::abs(v->scroll_x - pos.first) > 0.5f || std::abs(v->scroll_y - pos.second) > 0.5f)) {
-      drag_snap_node_ = cid;
+  for (const PagingBefore& pb : before_offsets) {
+    if (const WinNodeVisual* v = tree_.find(pb.id);
+        v != nullptr && v->scrollable() && v->scroll.paging && !is_node_disabled(pb.id) &&
+        v->scroll.requested_seq == pb.requested_seq &&
+        (std::abs(v->scroll_x - pb.x) > 0.5f || std::abs(v->scroll_y - pb.y) > 0.5f)) {
+      drag_snap_node_ = pb.id;
       break;
     }
   }
@@ -368,10 +388,16 @@ bool NvWinHost::wheel_at(float x, float y, float dx, float dy, uint64_t timestam
   if (syncing_ || !std::isfinite(dx) || !std::isfinite(dy)) return false;
   const WinNodeVisual* hit = tree_.hit_test(x, y);
   if (hit == nullptr) return false;
-  std::vector<std::pair<uint32_t, std::pair<float, float>>> paging_before;
+  struct WheelPagingBefore {
+    uint32_t id;
+    float x;
+    float y;
+    uint32_t requested_seq;
+  };
+  std::vector<WheelPagingBefore> paging_before;
   for (const WinNodeVisual* v = hit; v != nullptr; v = tree_.parent_in_layer(v)) {
     if (v->scrollable() && v->scroll.paging && !is_node_disabled(v->id)) {
-      paging_before.push_back({v->id, {v->scroll_x, v->scroll_y}});
+      paging_before.push_back(WheelPagingBefore{v->id, v->scroll_x, v->scroll_y, v->scroll.requested_seq});
     }
   }
   const auto alive = alive_;
@@ -379,10 +405,12 @@ bool NvWinHost::wheel_at(float x, float y, float dx, float dy, uint64_t timestam
   if (!alive->load(std::memory_order_acquire)) return (outcome & NV_POINTER_OUTCOME_CONSUMED) != 0u;
   sync_views();
   if (alive->load(std::memory_order_acquire) && (outcome & NV_POINTER_OUTCOME_CONSUMED) != 0u) {
-    for (const auto& [cid, pos] : paging_before) {
-      if (const WinNodeVisual* v = tree_.find(cid);
-          v != nullptr && (std::abs(v->scroll_x - pos.first) > 0.5f || std::abs(v->scroll_y - pos.second) > 0.5f)) {
-        pending_snap_node_ = cid;
+    for (const WheelPagingBefore& pb : paging_before) {
+      if (const WinNodeVisual* v = tree_.find(pb.id);
+          v != nullptr && v->scrollable() && v->scroll.paging && !is_node_disabled(pb.id) &&
+          v->scroll.requested_seq == pb.requested_seq &&
+          (std::abs(v->scroll_x - pb.x) > 0.5f || std::abs(v->scroll_y - pb.y) > 0.5f)) {
+        pending_snap_node_ = pb.id;
         break;
       }
     }
@@ -397,6 +425,7 @@ bool NvWinHost::settle_pending_scroll_snap() {
 
 bool NvWinHost::settle_scroll_snap(uint32_t node_id) {
   if (pending_snap_node_ == node_id) pending_snap_node_ = 0u;
+  if (drag_snap_node_ == node_id) drag_snap_node_ = 0u;
   if (syncing_ || node_id == 0u) return false;
   const WinNodeVisual* node = tree_.find(node_id);
   if (node == nullptr || !node->scrollable() || !node->scroll.paging || is_node_disabled(node_id)) return false;
@@ -424,6 +453,7 @@ bool NvWinHost::dispatch_scroll(uint32_t node_id, float offset_x, float offset_y
   const WinNodeVisual* node = tree_.find(node_id);
   if (node == nullptr || syncing_) return false;
   if (pending_snap_node_ == node_id) pending_snap_node_ = 0u;
+  if (drag_snap_node_ == node_id) drag_snap_node_ = 0u;
   float x = 0.0f, y = 0.0f;
   if (session_->runtime().scroll_to(node_id, offset_x, offset_y, &x, &y) != NV_RUNTIME_OK) return false;
   return scrolled(*node, x, y);

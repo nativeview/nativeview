@@ -239,6 +239,7 @@ void NvGtkHost::hibernate() noexcept {
   hibernated_ = true;
   cancel_tick_pacing();
   update_live_paint_timer();
+  tree_.for_each_view([](GtkNodeView* v) { if (v != nullptr) gtk_internal::cancel_scroll_settle(*v); });
   notify_memory_pressure(NV_MEMORY_PRESSURE_BACKGROUND);
   components_.prune_resources();
 }
@@ -263,30 +264,19 @@ void NvGtkHost::cancel_tick_pacing() noexcept {
 }
 
 void NvGtkHost::sync_tick_pacing() noexcept {
-  if (hibernated_ || !alive_->load(std::memory_order_acquire) || !session_) {
-    cancel_tick_pacing();
-    return;
-  }
+  if (hibernated_ || !alive_->load(std::memory_order_acquire) || !session_) { cancel_tick_pacing(); return; }
   const NvTickOutcome& out = session_->last_tick_outcome();
   if (out.demand == NV_TICK_DEMAND_NEXT_FRAME) {
-    if (tick_timer_id_ != 0u) {
-      g_source_remove(tick_timer_id_);
-      tick_timer_id_ = 0u;
-    }
+    if (tick_timer_id_ != 0u) { g_source_remove(tick_timer_id_); tick_timer_id_ = 0u; }
     if (tick_id_ == 0u && overlay_wrapper_ != nullptr) {
       tick_id_ = gtk_widget_add_tick_callback(overlay_wrapper_, &NvGtkHost::on_tick, this, nullptr);
     }
   } else if (out.demand == NV_TICK_DEMAND_AFTER_MS) {
     if (tick_id_ != 0u && !in_frame_tick_) {
-      if (overlay_wrapper_ != nullptr) {
-        gtk_widget_remove_tick_callback(overlay_wrapper_, tick_id_);
-      }
+      if (overlay_wrapper_ != nullptr) gtk_widget_remove_tick_callback(overlay_wrapper_, tick_id_);
       tick_id_ = 0u;
     }
-    if (tick_timer_id_ != 0u) {
-      g_source_remove(tick_timer_id_);
-      tick_timer_id_ = 0u;
-    }
+    if (tick_timer_id_ != 0u) { g_source_remove(tick_timer_id_); tick_timer_id_ = 0u; }
     tick_timer_id_ = g_timeout_add(std::max(1u, out.next_tick_ms), &NvGtkHost::on_tick_timeout, this);
   } else {
     cancel_tick_pacing();
@@ -454,6 +444,7 @@ void NvGtkHost::sync_views() {
   for (GtkNodeView* v : pending_scroll_requests_) {
     if (v == nullptr || !v->request_pending || v->kind != WidgetKind::Scrolled) continue;
     v->request_pending = false;
+    gtk_internal::cancel_scroll_settle(*v);
     GtkScrolledWindow* sw = GTK_SCROLLED_WINDOW(v->widget);
     apply_adj(*v, gtk_scrolled_window_get_hadjustment(sw), v->pending_requested_x);
     apply_adj(*v, gtk_scrolled_window_get_vadjustment(sw), v->pending_requested_y);
@@ -466,11 +457,12 @@ void NvGtkHost::sync_views() {
     GtkScrolledWindow* sw = GTK_SCROLLED_WINDOW(v->widget);
     GtkAdjustment* hadj = gtk_scrolled_window_get_hadjustment(sw);
     GtkAdjustment* vadj = gtk_scrolled_window_get_vadjustment(sw);
-    if (hadj != nullptr && std::abs(gtk_adjustment_get_value(hadj) - static_cast<double>(off.x)) > 0.5) {
-      apply_adj(*v, hadj, off.x);
-    }
-    if (vadj != nullptr && std::abs(gtk_adjustment_get_value(vadj) - static_cast<double>(off.y)) > 0.5) {
-      apply_adj(*v, vadj, off.y);
+    const bool dx = hadj != nullptr && std::abs(gtk_adjustment_get_value(hadj) - static_cast<double>(off.x)) > 0.5;
+    const bool dy = vadj != nullptr && std::abs(gtk_adjustment_get_value(vadj) - static_cast<double>(off.y)) > 0.5;
+    if (dx || dy) {
+      gtk_internal::cancel_scroll_settle(*v);
+      if (dx) apply_adj(*v, hadj, off.x);
+      if (dy) apply_adj(*v, vadj, off.y);
     }
   }
   sync_aria_relations();
