@@ -13,9 +13,11 @@ Standalone interactive charts showcase colocated inside `packages/modules/charts
   - `Treemap` — two-level nested squarified treemap with grouped tiles, detail captions, and diagonal hatching.
   - `Heatmap` — 2D intensity matrix with row/column labels and per-cell annotations.
 - **Interactive controls**: chart kind switcher, `Scale: Linear / Log10` Y-axis scale toggle, 3 palette presets (`Dark`, `Light`, `Ocean`) that update `Chart::palette` without rebuilding `Chart::spec`, and deterministic live dataset updates (`Update Data`) with header telemetry badges showing active chart kind, axis scale, datum count, and palette.
-- **Desktop Skia, Web SVG, Qt 6 Widgets, and GTK4 targets**:
+- **Desktop Skia, Web SVG, macOS SwiftUI, Flutter, Qt 6 Widgets, and GTK4 targets**:
   - Desktop Skia binary (`charts-showcase`): launches an interactive Skia desktop window via `nativeview-backend-skia-desktop` + `ChartSkiaSystem`, or verifies cropped `<Chart>` interior pixels headlessly via `--headless-smoke` (with optional `--screenshot <path>`).
   - Web WASM (`--features web`): mounts `WebBackend` + `ChartWebSystem` into [`web/index.html`](./web/index.html).
+  - macOS SwiftUI (`macos/`): standalone SwiftPM package rendering live `nv.chart` scenes via `NvChartPaintComponent` (`NativeViewChartsSwiftUI`) inside `NvSceneCanvasView` and `NvChartView` (`NativeViewChartsApple`).
+  - Flutter (`flutter/`): standalone web-safe Flutter package rendering live `nv.chart` scenes via `NvChartTablePainter` (`nativeview_charts_flutter`) inside `NvScenePainter`.
   - Qt 6 Widgets (`qt/`): standalone CMake C++20 app painting flat `nv.res.chart_spec` payloads via `nv::charts_qt::paint_chart` (`QPainter`) and shared [`scenes.hpp`](./scenes.hpp).
   - GTK4 (`gtk/`): standalone CMake C++20 app painting flat `nv.res.chart_spec` payloads via `nv::charts_gtk::render_chart_to_cairo` (Cairo + Pango) and shared [`scenes.hpp`](./scenes.hpp).
 
@@ -44,6 +46,35 @@ RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo clippy --manifest-path packages/modules
 CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node $(pwd)/scripts/wasm-browser-test-runner.mjs" \
   RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo test --manifest-path packages/modules/charts/example/Cargo.toml \
   --target wasm32-unknown-unknown --features web --test wasm_browser
+```
+
+## Apple macOS SwiftUI Showcase (`macos/`)
+
+Standalone SwiftPM package (`packages/modules/charts/example/macos/`) mounting `NvChartPaintComponent` (`NativeViewChartsSwiftUI`) inside `NvSceneCanvasView` alongside a `Swift Charts` (`NvChartView`, `NativeViewChartsApple`) renderer toggle, with controls for all 7 chart kinds (`Line`, `Area`, `Bar`, `StackedBar`, `Sparkline`, `Treemap`, `Heatmap`), 3 palettes (`Dark`, `Light`, `Ocean`), `Linear` / `Log10` Y-axis scaling, and deterministic `Update Data` / `Reset`.
+
+Run `cargo xtask codegen abi` once in a fresh checkout before building Swift or Dart packages so the gitignored `*.generated.*` ABI headers and table mirrors exist.
+
+```bash
+# Build (Swift 6, warnings as errors)
+swift build --package-path packages/modules/charts/example/macos -Xswiftc -warnings-as-errors
+
+# Run macOS SwiftUI showcase window
+swift run --package-path packages/modules/charts/example/macos
+
+# Run encoding, offscreen pixel verification, and state tests
+swift test --package-path packages/modules/charts/example/macos -Xswiftc -warnings-as-errors
+```
+
+## Flutter Showcase (`flutter/`)
+
+Standalone web-safe Flutter package (`packages/modules/charts/example/flutter/`, zero `dart:ffi` / `dart:io` imports) painting live `nv.chart` scenes through `NvChartTablePainter` (`nativeview_charts_flutter`) and `NvScenePainter` (`package:nativeview_flutter/web.dart`), with controls for all 7 chart kinds, 3 palettes (`Dark`, `Light`, `Ocean`), `Linear` / `Log10` Y-axis scaling, and deterministic `Update Data` / `Reset`.
+
+```bash
+# Fetch dependencies, analyze, and run widget + rasterization tests
+(cd packages/modules/charts/example/flutter && flutter pub get && flutter analyze && flutter test)
+
+# Generate a platform runner (macOS shown; substitute web/ios/android/linux/windows as needed) and launch
+(cd packages/modules/charts/example/flutter && flutter create --platforms=macos . && flutter run -d macos)
 ```
 
 ## Qt 6 Widgets Showcase (`qt/`)

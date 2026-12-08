@@ -1,0 +1,33 @@
+name: nativeview_charts_showcase
+description: Standalone interactive web-safe Flutter charts showcase using nativeview_charts_flutter.
+version: 0.1.0-rc.1
+publish_to: none
+
+environment:
+  sdk: ^3.6.0
+  flutter: ">=3.27.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  nativeview_charts_flutter:
+    path: ../../flutter
+  nativeview_flutter:
+    path: ../../../../backends/flutter
+  nativeview_host:
+    path: ../../../../core/host-dart
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+dependency_overrides:
+  nativeview_charts_dart:
+    path: ../../dart
+  nativeview_flutter:
+    path: ../../../../backends/flutter
+  nativeview_host:
+    path: ../../../../core/host-dart
+
+flutter:
+  uses-material-design: true
