@@ -1,6 +1,6 @@
 # `nativeview-notifications` Standalone Showcase Examples
 
-Interactive cross-platform showcases exercising `nativeview-notifications` across Desktop Skia, Web WASM, Apple SwiftUI (macOS), and Flutter:
+Interactive cross-platform showcases exercising `nativeview-notifications` across Desktop Skia, Web WASM, Apple SwiftUI (macOS), Android, and Flutter:
 
 - Checking and requesting notification permission (`check_permission` / `request_permission`),
 - Posting instant and delayed notifications with title, body, subtitle, tag, urgency, silent delivery, and action buttons,
@@ -48,6 +48,18 @@ Standalone SwiftPM showcase in `packages/modules/notifications/example/macos/` d
 swift run --package-path packages/modules/notifications/example/macos NotificationsShowcaseApp
 swift build --package-path packages/modules/notifications/example/macos -Xswiftc -warnings-as-errors
 swift test --package-path packages/modules/notifications/example/macos -Xswiftc -warnings-as-errors
+```
+
+## Android (`android/`)
+
+Standalone zero-AndroidX Android application in `packages/modules/notifications/example/android/` depending on `nativeview-notifications-android` (`AndroidNotificationsHost`, `NotificationActionReceiver`, generated `NvNotificationsPolicy`) and `nativeview-host-java`. Exercises permission checks/prompts, posting notifications across urgency levels and silent mode, cancelling by ID or all, click/action/dismiss event polling, and single-source policy validation probes.
+
+```bash
+# Run Robolectric unit tests and assemble the debug APK
+./gradlew -p packages/modules/notifications/example/android testDebugUnitTest assembleDebug --no-daemon
+
+# Install on an Android emulator or connected device
+adb install -r packages/modules/notifications/example/android/build/outputs/apk/debug/nativeview-notifications-example-android-debug.apk
 ```
 
 ## Flutter
