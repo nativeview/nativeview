@@ -256,7 +256,7 @@ final class NvSegmentedControlFlutterOverlay
               ? nvColor(selectedTextRgba)
               : nvColor(textRgba);
           if (states.contains(WidgetState.disabled) && !snapshot.disabled) {
-            return base.withValues(alpha: base.a * 0.45);
+            return base.withValues(alpha: base.a * nvSegmentedControlDisabledOpacity);
           }
           return base;
         }),
@@ -281,8 +281,9 @@ final class NvSegmentedControlFlutterOverlay
         multiSelectionEnabled: false,
         showSelectedIcon: false,
         style: buttonStyle,
-        onSelectionChanged: interactive
+        onSelectionChanged: enabled
             ? (Set<int> next) {
+                if (!interactive) return;
                 if (next.isEmpty) return;
                 final idx = next.first;
                 if (idx < 0 || idx >= count || snapshot.options[idx].disabled) return;

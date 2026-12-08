@@ -9,6 +9,9 @@ import static org.junit.Assert.assertTrue;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
+import android.content.pm.ApplicationInfo;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.os.Looper;
 import android.view.View;
 import android.widget.Button;
@@ -24,6 +27,7 @@ import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.LeafMeasure;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
+import io.github.nativeview.host.generated.NvTables;
 import io.github.nativeview.modules.color_picker.generated.NvColorPickerTables;
 
 import java.nio.ByteBuffer;
@@ -129,15 +133,17 @@ public final class NvColorPickerAndroidComponentTest {
     @Test
     public void mountsSwatchOpensDialogTogglesAlphaSliderEmitsChangeAndCommit() {
         final Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+        activity.getApplicationInfo().flags |= ApplicationInfo.FLAG_SUPPORTS_RTL;
         final RecordingHost host = new RecordingHost();
         final NvSceneRenderer r = renderer(activity);
 
         final int translucentBlue = ColorPickerModel.packRgba(0x25, 0x63, 0xEB, 0x80);
-        final TestScene s = new TestScene(10, 1L, 1)
-                .node(2, 1, 0f, 0f, 44f, 32f)
+        final TestScene s = new TestScene(12, 1L, 1)
+                .node(2, 1, 0f, 0f, 140f, 32f)
                 .node(3, 1, 0f, 40f, 44f, 32f)
                 .node(4, 1, 0f, 80f, 44f, 32f)
-                .node(5, 4, 2f, 2f, 20f, 20f);
+                .node(5, 4, 2f, 2f, 20f, 20f)
+                .layoutDirection(2, NvRuntimeAbi.LAYOUT_DIR_RTL);
         s.table(NvColorPickerTables.ColorPicker.KEY, NvColorPickerTables.ColorPicker.WORDS, false)
                 .set(2, NvColorPickerTables.ColorPicker.VALUE, translucentBlue)
                 .set(2, NvColorPickerTables.ColorPicker.SUPPORTS_ALPHA, false)
@@ -145,27 +151,38 @@ public final class NvColorPickerAndroidComponentTest {
                 .set(3, NvColorPickerTables.ColorPicker.VALUE, translucentBlue)
                 .set(3, NvColorPickerTables.ColorPicker.SUPPORTS_ALPHA, true)
                 .set(4, NvColorPickerTables.ColorPicker.VALUE, translucentBlue);
+        s.table(NvTables.Visual.KEY, NvTables.Visual.WORDS, false)
+                .set(2, NvTables.Visual.COLOR_SCHEME, NvTables.Values.ColorSchemeHint.DARK);
         s.primary(2, 0).primary(3, 0).primary(4, 0);
 
         r.apply(s.reader(), host);
 
+        // Wide node (>= 100dp) renders inline hex readout + RTL; compact node (< 100dp) leaves text empty.
         final Button btnOpaque = (Button) r.viewOf(s.id(2));
         assertNotNull(btnOpaque);
         assertFalse(btnOpaque.isFocusableInTouchMode());
         assertEquals("Fill #2563eb", btnOpaque.getContentDescription());
+        assertEquals("#2563eb", btnOpaque.getText().toString());
+        assertEquals(View.LAYOUT_DIRECTION_RTL, btnOpaque.getLayoutDirection());
 
-        // Open opaque picker -> Alpha SeekBar must be absent.
+        final Button btnAlpha = (Button) r.viewOf(s.id(3));
+        assertEquals("", btnAlpha.getText().toString());
+
+        // Open opaque dark+RTL picker -> Alpha SeekBar absent, RTL propagated to dialog content.
         btnOpaque.performClick();
         final AlertDialog dlgOpaque = (AlertDialog) ShadowDialog.getLatestDialog();
         assertNotNull(dlgOpaque);
         assertTrue(dlgOpaque.isShowing());
         final View rootOpaque = dlgOpaque.getWindow().getDecorView();
-        assertNotNull(rootOpaque.findViewWithTag("nv_channel_R"));
+        final View chR = rootOpaque.findViewWithTag("nv_channel_R");
+        assertNotNull(chR);
         assertNull(rootOpaque.findViewWithTag("nv_channel_A"));
+        assertEquals(View.LAYOUT_DIRECTION_RTL, ((View) chR.getParent()).getLayoutDirection());
 
-        // Click first preset swatch (red) -> emits CHANGE with alpha clamped to 0xFF.
+        // Click first preset swatch twice -> deduplicates second identical CHANGE.
         final View preset0 = rootOpaque.findViewWithTag("nv_preset_0");
         assertNotNull(preset0);
+        preset0.performClick();
         preset0.performClick();
         assertEquals(1, host.events.size());
         assertEquals(NvColorPickerTables.ColorPicker.Event.CHANGE, host.events.get(0).eventId);
@@ -178,9 +195,16 @@ public final class NvColorPickerAndroidComponentTest {
         assertEquals(NvColorPickerTables.ColorPicker.Event.COMMIT, host.events.get(1).eventId);
         assertEquals(ColorPickerModel.PRESET_SWATCHES[0], host.events.get(1).colorWord);
 
+        // Reopen opaque picker and tap Cancel -> zero COMMIT dispatched.
+        host.events.clear();
+        btnOpaque.performClick();
+        final AlertDialog dlgCancel = (AlertDialog) ShadowDialog.getLatestDialog();
+        dlgCancel.getButton(DialogInterface.BUTTON_NEGATIVE).performClick();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertTrue(host.events.isEmpty());
+
         // Open alpha-enabled picker -> Alpha SeekBar present and emits preserved alpha.
         host.events.clear();
-        final Button btnAlpha = (Button) r.viewOf(s.id(3));
         btnAlpha.performClick();
         final AlertDialog dlgAlpha = (AlertDialog) ShadowDialog.getLatestDialog();
         assertNotNull(dlgAlpha);
@@ -198,7 +222,15 @@ public final class NvColorPickerAndroidComponentTest {
         assertEquals(NvColorPickerTables.ColorPicker.Event.COMMIT, host.events.get(1).eventId);
         assertEquals(ColorPickerModel.packRgba(0x25, 0x63, 0xEB, 0x40), host.events.get(1).colorWord);
 
-        // Node 4 with visual child defers to FrameLayout.
-        assertTrue(r.viewOf(s.id(4)) instanceof FrameLayout);
+        // Node 4 with visual child defers to non-clickable FrameLayout.
+        final View deferred = r.viewOf(s.id(4));
+        assertTrue(deferred instanceof FrameLayout);
+        assertFalse(deferred.isClickable());
+
+        // Extreme aspect-ratio translucent swatch bounds checkerboard tile count cleanly.
+        final ColorSwatchDrawable wideSw = new ColorSwatchDrawable();
+        wideSw.configure(0, 0xFFCBD5E1, translucentBlue, 0xFFFFFFFF, 0xFFCBD5E1, 1f, 0f, 4f, 0f, false);
+        wideSw.setBounds(0, 0, 10000, 2);
+        wideSw.draw(new Canvas(Bitmap.createBitmap(16, 4, Bitmap.Config.ARGB_8888)));
     }
 }

@@ -35,20 +35,27 @@ final class ColorPickerDialogBuilder {
             int initialRgba,
             boolean supportsAlpha,
             boolean dark,
+            boolean rtl,
             float density,
             Listener listener) {
         final int pad = Math.max(8, Math.round(16f * density));
+        final int surfaceArgb = Rgba.toArgb(ColorPickerModel.surfaceRgba(dark));
+        final int textArgb = Rgba.toArgb(ColorPickerModel.textRgba(dark));
         final int borderArgb = Rgba.toArgb(ColorPickerModel.borderRgba(dark));
         final int checkerLightArgb = Rgba.toArgb(ColorPickerModel.checkerLightRgba(dark));
         final int checkerDarkArgb = Rgba.toArgb(ColorPickerModel.checkerDarkRgba(dark));
+        final int layoutDir = rtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR;
         final int[] current = {ColorPickerModel.normalizeAlpha(initialRgba, supportsAlpha)};
 
         final LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(pad, pad, pad, pad);
+        root.setLayoutDirection(layoutDir);
+        root.setBackgroundColor(surfaceArgb);
+        root.setPaddingRelative(pad, pad, pad, pad);
 
         final LinearLayout previewRow = new LinearLayout(activity);
         previewRow.setOrientation(LinearLayout.HORIZONTAL);
+        previewRow.setLayoutDirection(layoutDir);
         previewRow.setGravity(Gravity.CENTER_VERTICAL);
         final View previewView = new View(activity);
         final ColorSwatchDrawable previewDrawable = new ColorSwatchDrawable();
@@ -59,7 +66,8 @@ final class ColorPickerDialogBuilder {
         final TextView hexText = new TextView(activity);
         hexText.setTypeface(Typeface.MONOSPACE);
         hexText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
-        hexText.setPadding(Math.round(12f * density), 0, 0, 0);
+        hexText.setTextColor(textArgb);
+        hexText.setPaddingRelative(Math.round(12f * density), 0, 0, 0);
         previewRow.addView(hexText);
         root.addView(previewRow);
 
@@ -77,6 +85,7 @@ final class ColorPickerDialogBuilder {
 
         final LinearLayout swatchGrid = new LinearLayout(activity);
         swatchGrid.setOrientation(LinearLayout.VERTICAL);
+        swatchGrid.setLayoutDirection(layoutDir);
         swatchGrid.setPadding(0, Math.round(12f * density), 0, Math.round(12f * density));
         final int cols = 6;
         final int swatchSz = Math.round(30f * density);
@@ -85,6 +94,7 @@ final class ColorPickerDialogBuilder {
         for (int rowStart = 0; rowStart < total; rowStart += cols) {
             final LinearLayout swatchRow = new LinearLayout(activity);
             swatchRow.setOrientation(LinearLayout.HORIZONTAL);
+            swatchRow.setLayoutDirection(layoutDir);
             for (int c = rowStart; c < Math.min(rowStart + cols, total); c++) {
                 final int preset = ColorPickerModel.PRESET_SWATCHES[c];
                 final Button sw = new Button(activity);
@@ -103,9 +113,11 @@ final class ColorPickerDialogBuilder {
                 sw.setBackground(sd);
                 sw.setOnClickListener(v -> {
                     final int a = supportsAlpha ? Rgba.a(current[0]) : 255;
-                    current[0] = ColorPickerModel.normalizeAlpha(
+                    final int next = ColorPickerModel.normalizeAlpha(
                             ColorPickerModel.packRgba(Rgba.r(preset), Rgba.g(preset), Rgba.b(preset), a),
                             supportsAlpha);
+                    if (next == current[0]) return;
+                    current[0] = next;
                     updatingBars[0] = true;
                     try {
                         bars[0].setProgress(Rgba.r(current[0]));
@@ -125,7 +137,8 @@ final class ColorPickerDialogBuilder {
                     listener.onChange(current[0]);
                 });
                 final LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(swatchSz, swatchSz);
-                slp.setMargins(0, 0, swatchGap, swatchGap);
+                slp.setMarginEnd(swatchGap);
+                slp.bottomMargin = swatchGap;
                 swatchRow.addView(sw, slp);
             }
             swatchGrid.addView(swatchRow);
@@ -140,9 +153,11 @@ final class ColorPickerDialogBuilder {
             final int channelIdx = ch;
             final LinearLayout chRow = new LinearLayout(activity);
             chRow.setOrientation(LinearLayout.HORIZONTAL);
+            chRow.setLayoutDirection(layoutDir);
             chRow.setGravity(Gravity.CENTER_VERTICAL);
             final TextView lbl = new TextView(activity);
             lbl.setText(names[ch]);
+            lbl.setTextColor(textArgb);
             lbl.setMinWidth(Math.round(22f * density));
             chRow.addView(lbl);
 
@@ -156,6 +171,7 @@ final class ColorPickerDialogBuilder {
 
             final TextView val = new TextView(activity);
             val.setText(String.valueOf(initVals[ch]));
+            val.setTextColor(textArgb);
             val.setMinWidth(Math.round(32f * density));
             val.setGravity(Gravity.END);
             valViews[ch] = val;
@@ -187,8 +203,13 @@ final class ColorPickerDialogBuilder {
         refreshPreview.run();
 
         final ScrollView scroll = new ScrollView(activity);
+        scroll.setLayoutDirection(layoutDir);
+        scroll.setBackgroundColor(surfaceArgb);
         scroll.addView(root);
-        final AlertDialog dialog = new AlertDialog.Builder(activity)
+        final int themeRes = dark
+                ? android.R.style.Theme_DeviceDefault_Dialog_Alert
+                : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert;
+        final AlertDialog dialog = new AlertDialog.Builder(activity, themeRes)
                 .setTitle(title == null || title.isEmpty() ? "Color" : title)
                 .setView(scroll)
                 .setNegativeButton(android.R.string.cancel, (dInterface, which) -> {})

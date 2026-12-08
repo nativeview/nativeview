@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -24,6 +25,7 @@ import io.github.nativeview.host.FrameHost
 import io.github.nativeview.host.NativeRuntime
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SurfaceMeasure
+import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvTables
 import io.github.nativeview.modules.color_picker.ColorPickerModel
 import io.github.nativeview.modules.color_picker.generated.NvColorPickerTables
@@ -116,10 +118,13 @@ class NvColorPickerComposeComponentTest {
     @Test
     fun opensDialogTogglesAlphaSliderEmitsChangeAndCommitAndHonorsDisabled() {
         val translucentBlue = ColorPickerModel.packRgba(0x25, 0x63, 0xEB, 0x80)
-        val scene = TestScene(capacity = 10, frameId = 1L)
+        val scene = TestScene(capacity = 12, frameId = 1L)
             .node(2, 1, 0f, 0f, 140f, 36f)
             .node(3, 1, 0f, 44f, 140f, 36f)
             .node(4, 1, 0f, 88f, 140f, 36f)
+            .node(5, 1, 0f, 132f, 140f, 36f)
+            .node(6, 5, 4f, 4f, 100f, 24f)
+            .layoutDirection(2, NvRuntimeAbi.LAYOUT_DIR_RTL)
         val tbl = scene.table(NvColorPickerTables.ColorPicker.KEY, NvColorPickerTables.ColorPicker.WORDS)
         tbl.set(2, NvColorPickerTables.ColorPicker.VALUE, translucentBlue)
             .set(2, NvColorPickerTables.ColorPicker.SUPPORTS_ALPHA, false)
@@ -129,11 +134,16 @@ class NvColorPickerComposeComponentTest {
             .set(3, NvColorPickerTables.ColorPicker.LABEL, "Alpha Fill")
         tbl.set(4, NvColorPickerTables.ColorPicker.VALUE, translucentBlue)
             .set(4, NvColorPickerTables.ColorPicker.DISABLED, true)
+        tbl.set(5, NvColorPickerTables.ColorPicker.VALUE, translucentBlue)
+        scene.table(NvTables.Visual.KEY, NvTables.Visual.WORDS)
+            .set(2, NvTables.Visual.COLOR_SCHEME, NvTables.Values.ColorSchemeHint.DARK)
+        scene.table(NvTables.Text.KEY, NvTables.Text.WORDS)
+            .set(6, NvTables.Text.TEXT, "DeferredCpChild")
         scene.table(NvTables.DebugId.KEY, NvTables.DebugId.WORDS)
             .set(2, NvTables.DebugId.TEST_ID, "cp-opaque")
             .set(3, NvTables.DebugId.TEST_ID, "cp-alpha")
             .set(4, NvTables.DebugId.TEST_ID, "cp-disabled")
-        scene.primary(2, 0).primary(3, 0).primary(4, 0)
+        scene.primary(2, 0).primary(3, 0).primary(4, 0).primary(5, 0)
 
         val host = FakeRuntimeHost(scene)
         val controller = NvSurfaceController(
@@ -150,22 +160,41 @@ class NvColorPickerComposeComponentTest {
         compose.onNodeWithTag("cp-opaque").assertIsDisplayed().assertIsEnabled()
         compose.onNodeWithTag("cp-disabled").assertIsDisplayed().assertIsNotEnabled()
 
-        // Open opaque picker -> Alpha slider absent; preset emits CHANGE; OK emits COMMIT.
+        // Visual child deferred cleanly.
+        compose.onNodeWithText("DeferredCpChild").assertIsDisplayed()
+
+        // Open opaque dark+RTL picker -> Alpha slider absent; preset has hex contentDescription and deduplicates taps.
         compose.onNodeWithTag("cp-opaque").performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("cp-slider-R").assertIsDisplayed()
         compose.onNodeWithTag("cp-slider-A").assertDoesNotExist()
+        compose.onNodeWithContentDescription(ColorPickerModel.formatHexRgb(ColorPickerModel.PRESET_SWATCHES[0]))
+            .assertIsDisplayed()
+        compose.onNodeWithTag("cp-preset-0").performClick()
         compose.onNodeWithTag("cp-preset-0").performClick()
         compose.waitForIdle()
         assertEquals(1, host.events.size)
         assertEquals(NvColorPickerTables.ColorPicker.Event.CHANGE, host.events[0].eventId)
         assertEquals(ColorPickerModel.PRESET_SWATCHES[0], host.events[0].colorWord)
 
+        // External controlled color update while dialog is open syncs draft before OK commit.
+        val externalGreen = ColorPickerModel.packRgba(0x10, 0xB9, 0x81, 0xFF)
+        tbl.set(2, NvColorPickerTables.ColorPicker.VALUE, externalGreen)
+        host.render()
+        compose.waitForIdle()
         compose.onNodeWithText("OK").performClick()
         compose.waitForIdle()
         assertEquals(2, host.events.size)
         assertEquals(NvColorPickerTables.ColorPicker.Event.COMMIT, host.events[1].eventId)
-        assertEquals(ColorPickerModel.PRESET_SWATCHES[0], host.events[1].colorWord)
+        assertEquals(externalGreen, host.events[1].colorWord)
+
+        // Reopen and tap Cancel -> emits zero COMMIT.
+        host.events.clear()
+        compose.onNodeWithTag("cp-opaque").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.waitForIdle()
+        assertEquals(0, host.events.size)
 
         // Open alpha-enabled picker -> Alpha slider displayed and alpha 0x80 preserved.
         host.events.clear()

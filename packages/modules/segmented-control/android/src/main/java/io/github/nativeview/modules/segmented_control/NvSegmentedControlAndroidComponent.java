@@ -74,29 +74,23 @@ public final class NvSegmentedControlAndroidComponent implements NvAndroidNative
 
     @Override
     public boolean measureLeaf(
-            Context context,
-            float density,
-            float fontScale,
-            NativeRuntime.TextMeasurer textMeasurer,
-            LeafMeasure.Input in,
-            float[] outWh) {
+            Context context, float density, float fontScale,
+            NativeRuntime.TextMeasurer textMeasurer, LeafMeasure.Input in, float[] outWh) {
+        if (LeafMeasure.hasVisualChildren(in.flags)) return false;
         final NodeState st = states.get(in.nodeId);
-        int count = 2;
+        if (st == null) return SegmentedControlModel.measureLeafDefault(in, outWh);
+        if (st.options.isEmpty()) return SegmentedControlModel.measureLeaf(in, 1, 0f, outWh);
+        final int count = Math.min(st.options.size(), SegmentedControlModel.MAX_SEGMENTS);
         float widestLabelDp = 0f;
-        if (st != null && !st.options.isEmpty()) {
-            count = Math.min(st.options.size(), SegmentedControlModel.MAX_SEGMENTS);
-            if (textMeasurer != null) {
-                final float fontSize = Float.isFinite(in.fontSize) && in.fontSize > 0f ? in.fontSize : 13f;
-                final int fontWeight = in.fontWeight > 0 ? in.fontWeight : 500;
-                final float[] meas = new float[2];
-                for (int i = 0; i < count; i++) {
-                    final String lbl = st.options.get(i).label();
-                    if (!lbl.isEmpty()) {
-                        textMeasurer.measure(lbl, fontSize, fontWeight, Float.POSITIVE_INFINITY, meas);
-                        if (Float.isFinite(meas[0]) && meas[0] > widestLabelDp) {
-                            widestLabelDp = meas[0];
-                        }
-                    }
+        if (textMeasurer != null) {
+            final float fontSize = Float.isFinite(in.fontSize) && in.fontSize > 0f ? in.fontSize : 13f;
+            final int fontWeight = in.fontWeight > 0 ? in.fontWeight : 500;
+            final float[] meas = new float[2];
+            for (int i = 0; i < count; i++) {
+                final String lbl = st.options.get(i).label();
+                if (!lbl.isEmpty()) {
+                    textMeasurer.measure(lbl, fontSize, fontWeight, Float.POSITIVE_INFINITY, meas);
+                    if (Float.isFinite(meas[0]) && meas[0] > widestLabelDp) widestLabelDp = meas[0];
                 }
             }
         }
@@ -157,14 +151,7 @@ public final class NvSegmentedControlAndroidComponent implements NvAndroidNative
             row.addOnLayoutChangeListener(state.layoutListener);
         }
 
-        view.setOnFocusChangeListener((v, hasFocus) -> {
-            if (reconcileDepth != 0 || state.host == null) return;
-            if (hasFocus && v.isEnabled() && !state.effectiveDisabled && !isSubtreeDisabled(v)) {
-                state.host.send(r -> r.focus(nodeId, nowUs()));
-            } else if (!hasFocus) {
-                state.host.send(r -> r.blur(nodeId, nowUs()));
-            }
-        });
+        view.setOnFocusChangeListener((v, hasFocus) -> onChildOrRowFocusChanged(state, nodeId, hasFocus));
 
         applyRow(state, nodeId, scene, table, host, d);
         return view;
@@ -295,7 +282,10 @@ public final class NvSegmentedControlAndroidComponent implements NvAndroidNative
                     if (parsed != null) decoded = parsed;
                 }
             }
-            st.options = decoded;
+            if (!decoded.equals(st.options)) {
+                st.options = decoded;
+                row.requestLayout();
+            }
         }
 
         final int count = Math.min(st.options.size(), SegmentedControlModel.MAX_SEGMENTS);
@@ -382,6 +372,7 @@ public final class NvSegmentedControlAndroidComponent implements NvAndroidNative
             final Button removed = st.buttons.remove(last);
             st.pillDrawables.remove(last);
             removed.setOnClickListener(null);
+            removed.setOnFocusChangeListener(null);
             row.removeView(removed);
         }
         while (st.buttons.size() < count) {
@@ -413,17 +404,12 @@ public final class NvSegmentedControlAndroidComponent implements NvAndroidNative
                 }
             });
             btn.setOnClickListener(v -> {
-                if (reconcileDepth != 0
-                        || st.effectiveDisabled
-                        || isSubtreeDisabled(v)
-                        || segIdx < 0
-                        || segIdx >= st.options.size()
-                        || st.options.get(segIdx).disabled()
-                        || segIdx == st.selectedIndex) {
-                    return;
-                }
+                if (reconcileDepth != 0 || st.effectiveDisabled || isSubtreeDisabled(v)
+                        || segIdx < 0 || segIdx >= st.options.size()
+                        || st.options.get(segIdx).disabled() || segIdx == st.selectedIndex) return;
                 dispatchChange(st, nodeId, segIdx);
             });
+            btn.setOnFocusChangeListener((v, hasFocus) -> onChildOrRowFocusChanged(st, nodeId, hasFocus));
             final LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
             row.addView(btn, lp);
@@ -453,7 +439,7 @@ public final class NvSegmentedControlAndroidComponent implements NvAndroidNative
 
             int fgArgb = selected ? selectedTextArgb : unselectedTextArgb;
             if (opt.disabled() && controlEnabled) {
-                final int a = (Color.alpha(fgArgb) * 45) / 100;
+                final int a = Math.round(Color.alpha(fgArgb) * SegmentedControlModel.DISABLED_OPACITY);
                 fgArgb = (fgArgb & 0x00FFFFFF) | (a << 24);
             }
             btn.setTextColor(fgArgb);
@@ -528,6 +514,26 @@ public final class NvSegmentedControlAndroidComponent implements NvAndroidNative
         }
     }
 
+    private void onChildOrRowFocusChanged(NodeState st, int nodeId, boolean gained) {
+        if (reconcileDepth != 0 || st.host == null) return;
+        if (gained) {
+            st.cancelPendingBlurCheck();
+            if (!st.hasFocus && st.view.isEnabled() && !st.effectiveDisabled && !isSubtreeDisabled(st.view)) {
+                st.hasFocus = true;
+                st.host.send(r -> r.focus(nodeId, nowUs()));
+            }
+        } else if (st.hasFocus) {
+            st.scheduleBlurCheck(() -> {
+                if (reconcileDepth != 0 || st.host == null || !st.hasFocus) return;
+                final boolean stillFocused = st.row != null ? st.row.hasFocus() : st.view.hasFocus();
+                if (!stillFocused) {
+                    st.hasFocus = false;
+                    st.host.send(r -> r.blur(nodeId, nowUs()));
+                }
+            });
+        }
+    }
+
     private static void dispatchChange(NodeState state, int nodeId, int segIndex) {
         if (state.host == null) return;
         final int encoded = SegmentedControlModel.encodeSegmentIndex(segIndex);
@@ -594,6 +600,8 @@ public final class NvSegmentedControlAndroidComponent implements NvAndroidNative
         boolean optionsLoaded;
         int selectedIndex = -1;
         boolean effectiveDisabled;
+        boolean hasFocus;
+        Runnable pendingBlurCheck;
         boolean appliedFallbackLabel;
         boolean trackStyled;
         int lastLayoutDirection = -1;
@@ -607,13 +615,31 @@ public final class NvSegmentedControlAndroidComponent implements NvAndroidNative
             this.density = density;
         }
 
+        void scheduleBlurCheck(Runnable check) {
+            cancelPendingBlurCheck();
+            pendingBlurCheck = () -> {
+                pendingBlurCheck = null;
+                check.run();
+            };
+            view.post(pendingBlurCheck);
+        }
+
+        void cancelPendingBlurCheck() {
+            if (pendingBlurCheck != null) {
+                view.removeCallbacks(pendingBlurCheck);
+                pendingBlurCheck = null;
+            }
+        }
+
         void detach() {
+            cancelPendingBlurCheck();
             if (row != null && layoutListener != null) {
                 row.removeOnLayoutChangeListener(layoutListener);
                 layoutListener = null;
             }
             for (int i = 0; i < buttons.size(); i++) {
                 buttons.get(i).setOnClickListener(null);
+                buttons.get(i).setOnFocusChangeListener(null);
             }
             buttons.clear();
             pillDrawables.clear();

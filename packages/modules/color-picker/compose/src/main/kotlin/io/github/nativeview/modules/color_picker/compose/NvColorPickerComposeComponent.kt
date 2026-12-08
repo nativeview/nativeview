@@ -26,6 +26,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -125,7 +126,8 @@ private fun ColorSwatchCanvas(
         if (alpha < 255) {
             drawRect(color = checkerLight)
             val areaTile = sqrt((w * h) / 1024f)
-            val tile = maxOf(checkerSizeDp.dp.toPx(), 2f, areaTile)
+            val spanTile = maxOf(w, h) / 1024f
+            val tile = maxOf(checkerSizeDp.dp.toPx(), 2f, areaTile, spanTile)
             val cols = ceil(w / tile).toInt()
             val rows = ceil(h / tile).toInt()
             for (row in 0 until rows) {
@@ -383,118 +385,138 @@ class NvColorPickerComposeComponent : NvComposeNativeViewComponent {
                     )
                 }
             }
-        }
+            if (dialogOpen && interactive) {
+                var draft by remember(node.id, dialogOpen) { mutableIntStateOf(effectiveColor) }
+                LaunchedEffect(effectiveColor, snap.supportsAlpha) {
+                    draft = effectiveColor
+                }
 
-        if (dialogOpen && interactive) {
-            var draft by remember(node.id, dialogOpen) { mutableIntStateOf(effectiveColor) }
+                fun updateDraft(next: Int) {
+                    val normalized = ColorPickerModel.normalizeAlpha(next, snap.supportsAlpha)
+                    if (normalized == draft) return
+                    draft = normalized
+                    controller.sendTableEvent(
+                        tableKey = NvColorPickerTables.ColorPicker.KEY,
+                        eventId = NvColorPickerTables.ColorPicker.Event.CHANGE,
+                        nodeId = node.id,
+                        p0 = ColorPickerModel.encodeColorPayload(normalized, snap.supportsAlpha),
+                    )
+                }
 
-            fun updateDraft(next: Int) {
-                val normalized = ColorPickerModel.normalizeAlpha(next, snap.supportsAlpha)
-                draft = normalized
-                controller.sendTableEvent(
-                    tableKey = NvColorPickerTables.ColorPicker.KEY,
-                    eventId = NvColorPickerTables.ColorPicker.Event.CHANGE,
-                    nodeId = node.id,
-                    p0 = ColorPickerModel.encodeColorPayload(normalized, snap.supportsAlpha),
+                val dialogBg = Color(Rgba.toArgb(ColorPickerModel.surfaceRgba(isDark)))
+                val dialogText = Color(Rgba.toArgb(ColorPickerModel.textRgba(isDark)))
+                val r = Rgba.r(draft)
+                val g = Rgba.g(draft)
+                val b = Rgba.b(draft)
+                val a = Rgba.a(draft)
+                val draftHex = ColorPickerModel.formatPickerHex(draft, snap.supportsAlpha)
+
+                AlertDialog(
+                    onDismissRequest = { dialogOpen = false },
+                    containerColor = dialogBg,
+                    titleContentColor = dialogText,
+                    textContentColor = dialogText,
+                    title = {
+                        CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {
+                            Text(if (snap.label.isNotEmpty()) snap.label else "Color", color = dialogText)
+                        }
+                    },
+                    text = {
+                        CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    ColorSwatchCanvas(
+                                        colorRgba = draft,
+                                        radiusDp = 6f,
+                                        checkerSizeDp = checkerSizeDp,
+                                        checkerLight = checkerLight,
+                                        checkerDark = checkerDark,
+                                        innerBorder = borderColor,
+                                        modifier = Modifier.size(48.dp, 36.dp),
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(
+                                        text = draftHex,
+                                        color = dialogText,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 14.sp,
+                                    )
+                                }
+                                Spacer(Modifier.height(12.dp))
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    ColorPickerModel.PRESET_SWATCHES.forEachIndexed { i, swatch ->
+                                        val swatchHex = ColorPickerModel.formatHexRgb(swatch)
+                                        ColorSwatchCanvas(
+                                            colorRgba = swatch,
+                                            radiusDp = 4f,
+                                            checkerSizeDp = checkerSizeDp,
+                                            checkerLight = checkerLight,
+                                            checkerDark = checkerDark,
+                                            innerBorder = borderColor,
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .testTag("cp-preset-$i")
+                                                .semantics {
+                                                    contentDescription = swatchHex
+                                                    role = Role.Button
+                                                }
+                                                .clickable(role = Role.Button) {
+                                                    updateDraft(
+                                                        ColorPickerModel.packRgba(
+                                                            Rgba.r(swatch),
+                                                            Rgba.g(swatch),
+                                                            Rgba.b(swatch),
+                                                            if (snap.supportsAlpha) a else 255,
+                                                        ),
+                                                    )
+                                                },
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(12.dp))
+                                ChannelSliderRow("R", r, "cp-slider-R", dialogText) { v ->
+                                    updateDraft(ColorPickerModel.packRgba(v, g, b, a))
+                                }
+                                ChannelSliderRow("G", g, "cp-slider-G", dialogText) { v ->
+                                    updateDraft(ColorPickerModel.packRgba(r, v, b, a))
+                                }
+                                ChannelSliderRow("B", b, "cp-slider-B", dialogText) { v ->
+                                    updateDraft(ColorPickerModel.packRgba(r, g, v, a))
+                                }
+                                if (snap.supportsAlpha) {
+                                    ChannelSliderRow("A", a, "cp-slider-A", dialogText) { v ->
+                                        updateDraft(ColorPickerModel.packRgba(r, g, b, v))
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                dialogOpen = false
+                                controller.sendTableEvent(
+                                    tableKey = NvColorPickerTables.ColorPicker.KEY,
+                                    eventId = NvColorPickerTables.ColorPicker.Event.COMMIT,
+                                    nodeId = node.id,
+                                    p0 = ColorPickerModel.encodeColorPayload(draft, snap.supportsAlpha),
+                                )
+                            },
+                        ) {
+                            Text("OK")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { dialogOpen = false }) {
+                            Text("Cancel")
+                        }
+                    },
                 )
             }
-
-            val r = Rgba.r(draft)
-            val g = Rgba.g(draft)
-            val b = Rgba.b(draft)
-            val a = Rgba.a(draft)
-            val draftHex = ColorPickerModel.formatPickerHex(draft, snap.supportsAlpha)
-
-            AlertDialog(
-                onDismissRequest = { dialogOpen = false },
-                title = { Text(if (snap.label.isNotEmpty()) snap.label else "Color") },
-                text = {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            ColorSwatchCanvas(
-                                colorRgba = draft,
-                                radiusDp = 6f,
-                                checkerSizeDp = checkerSizeDp,
-                                checkerLight = checkerLight,
-                                checkerDark = checkerDark,
-                                innerBorder = borderColor,
-                                modifier = Modifier.size(48.dp, 36.dp),
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Text(
-                                text = draftHex,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 14.sp,
-                            )
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            ColorPickerModel.PRESET_SWATCHES.forEachIndexed { i, swatch ->
-                                ColorSwatchCanvas(
-                                    colorRgba = swatch,
-                                    radiusDp = 4f,
-                                    checkerSizeDp = checkerSizeDp,
-                                    checkerLight = checkerLight,
-                                    checkerDark = checkerDark,
-                                    innerBorder = borderColor,
-                                    modifier = Modifier
-                                        .size(28.dp)
-                                        .testTag("cp-preset-$i")
-                                        .clickable {
-                                            updateDraft(
-                                                ColorPickerModel.packRgba(
-                                                    Rgba.r(swatch),
-                                                    Rgba.g(swatch),
-                                                    Rgba.b(swatch),
-                                                    if (snap.supportsAlpha) a else 255,
-                                                ),
-                                            )
-                                        },
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        ChannelSliderRow("R", r, "cp-slider-R") { v ->
-                            updateDraft(ColorPickerModel.packRgba(v, g, b, a))
-                        }
-                        ChannelSliderRow("G", g, "cp-slider-G") { v ->
-                            updateDraft(ColorPickerModel.packRgba(r, v, b, a))
-                        }
-                        ChannelSliderRow("B", b, "cp-slider-B") { v ->
-                            updateDraft(ColorPickerModel.packRgba(r, g, v, a))
-                        }
-                        if (snap.supportsAlpha) {
-                            ChannelSliderRow("A", a, "cp-slider-A") { v ->
-                                updateDraft(ColorPickerModel.packRgba(r, g, b, v))
-                            }
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            dialogOpen = false
-                            controller.sendTableEvent(
-                                tableKey = NvColorPickerTables.ColorPicker.KEY,
-                                eventId = NvColorPickerTables.ColorPicker.Event.COMMIT,
-                                nodeId = node.id,
-                                p0 = ColorPickerModel.encodeColorPayload(draft, snap.supportsAlpha),
-                            )
-                        },
-                    ) {
-                        Text("OK")
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { dialogOpen = false }) {
-                        Text("Cancel")
-                    }
-                },
-            )
         }
     }
 }
@@ -504,13 +526,14 @@ private fun ChannelSliderRow(
     channel: String,
     value: Int,
     tag: String,
+    textColor: Color,
     onValueChange: (Int) -> Unit,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text = channel, modifier = Modifier.width(20.dp))
+        Text(text = channel, color = textColor, modifier = Modifier.width(20.dp))
         Slider(
             value = value.toFloat(),
             onValueChange = { v -> onValueChange(v.roundToInt().coerceIn(0, 255)) },
@@ -519,6 +542,6 @@ private fun ChannelSliderRow(
                 .weight(1f)
                 .testTag(tag),
         )
-        Text(text = value.toString(), modifier = Modifier.width(32.dp))
+        Text(text = value.toString(), color = textColor, modifier = Modifier.width(32.dp))
     }
 }

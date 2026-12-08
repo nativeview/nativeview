@@ -172,6 +172,7 @@ public final class SegmentedControlModel {
     /** Resolves intrinsic leaf content-box size for standalone {@code nv.segmented_control}. */
     public static boolean measureLeaf(
             LeafMeasure.Input in, int segmentCount, float widestLabelDp, float[] outWh) {
+        if (LeafMeasure.hasVisualChildren(in.flags)) return false;
         final int count = Math.max(1, Math.min(segmentCount > 0 ? segmentCount : 1, MAX_SEGMENTS));
         final float minSegW = minSegmentWidthDp();
         final float padX = segmentPaddingXDp();
@@ -182,6 +183,17 @@ public final class SegmentedControlModel {
         final float preferredW = count * maxSegW + inset * 2f;
         final float minW = count * minSegW + inset * 2f;
         return LeafMeasure.clampedBox(in, preferredW, defaultHeightDp(), minW, outWh);
+    }
+
+    /**
+     * Stateless Frame-0 fallback intrinsic size when options have not been decoded yet: defaults to
+     * 2 segments preferred width with a 1-segment min-content floor (matching Apple/Select pattern).
+     */
+    public static boolean measureLeafDefault(LeafMeasure.Input in, float[] outWh) {
+        if (LeafMeasure.hasVisualChildren(in.flags)) return false;
+        final float minSegW = minSegmentWidthDp();
+        final float inset = innerInsetDp();
+        return LeafMeasure.clampedBox(in, 2f * minSegW + inset * 2f, defaultHeightDp(), minSegW + inset * 2f, outWh);
     }
 
     /** Strictly validates and decodes an {@code nv.res.segmented_options} LE word buffer. */

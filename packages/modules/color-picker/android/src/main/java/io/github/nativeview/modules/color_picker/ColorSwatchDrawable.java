@@ -34,6 +34,8 @@ final class ColorSwatchDrawable extends Drawable {
     private float checkerSizePx = 4f;
     private float padPx = 3f;
     private boolean showOuterFrame = true;
+    private boolean compactHexMode;
+    private boolean rtl;
 
     ColorSwatchDrawable() {
         fillPaint.setStyle(Paint.Style.FILL);
@@ -53,6 +55,23 @@ final class ColorSwatchDrawable extends Drawable {
             float checkerSizePx,
             float padPx,
             boolean showOuterFrame) {
+        configure(surfaceArgb, borderArgb, swatchRgba, checkerLightArgb, checkerDarkArgb,
+                strokePx, radiusPx, checkerSizePx, padPx, showOuterFrame, false, false);
+    }
+
+    void configure(
+            int surfaceArgb,
+            int borderArgb,
+            int swatchRgba,
+            int checkerLightArgb,
+            int checkerDarkArgb,
+            float strokePx,
+            float radiusPx,
+            float checkerSizePx,
+            float padPx,
+            boolean showOuterFrame,
+            boolean compactHexMode,
+            boolean rtl) {
         this.surfaceArgb = surfaceArgb;
         this.borderArgb = borderArgb;
         this.swatchRgba = swatchRgba;
@@ -63,6 +82,8 @@ final class ColorSwatchDrawable extends Drawable {
         this.checkerSizePx = Math.max(2f, checkerSizePx);
         this.padPx = Math.max(0f, padPx);
         this.showOuterFrame = showOuterFrame;
+        this.compactHexMode = compactHexMode;
+        this.rtl = rtl;
         invalidateSelf();
     }
 
@@ -93,7 +114,16 @@ final class ColorSwatchDrawable extends Drawable {
         }
 
         final float inset = showOuterFrame ? Math.min(padPx + strokePx, Math.min(w, h) * 0.25f) : 0f;
-        swatchRect.set(b.left + inset, b.top + inset, b.right - inset, b.bottom - inset);
+        if (showOuterFrame && compactHexMode) {
+            final float innerH = Math.max(0f, h - inset * 2f);
+            final float maxSw = Math.max(0f, w - inset * 2f);
+            final float sw = Math.min(maxSw, Math.max(Math.min(innerH, 16f), Math.min(innerH, 32f)));
+            final float sy = b.top + (h - sw) * 0.5f;
+            final float sx = rtl ? (b.right - inset - sw) : (b.left + inset);
+            swatchRect.set(sx, sy, sx + sw, sy + sw);
+        } else {
+            swatchRect.set(b.left + inset, b.top + inset, b.right - inset, b.bottom - inset);
+        }
         if (swatchRect.width() <= 0f || swatchRect.height() <= 0f) return;
 
         final float swR = radiusPx == 0f
@@ -134,7 +164,8 @@ final class ColorSwatchDrawable extends Drawable {
         canvas.drawRect(rect, checkerPaint);
         checkerPaint.setColor(checkerDarkArgb);
         final float areaTile = (float) Math.sqrt((rect.width() * rect.height()) / 1024.0);
-        final float tile = Math.max(checkerSizePx, areaTile);
+        final float spanTile = Math.max(rect.width(), rect.height()) / 1024f;
+        final float tile = Math.max(checkerSizePx, Math.max(areaTile, spanTile));
         final int cols = (int) Math.ceil(rect.width() / tile);
         final int rows = (int) Math.ceil(rect.height() / tile);
         for (int r = 0; r < rows; r++) {

@@ -8,6 +8,7 @@ import static org.junit.Assert.assertTrue;
 
 import android.app.Activity;
 import android.content.pm.ApplicationInfo;
+import android.os.Looper;
 import android.view.View;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
@@ -23,11 +24,13 @@ import io.github.nativeview.host.EventRingWriter;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.LeafMeasure;
+import io.github.nativeview.host.generated.NvAbi;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
 import io.github.nativeview.host.generated.NvTables;
 import io.github.nativeview.modules.segmented_control.generated.NvSegmentedControlTables;
 
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -39,6 +42,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class)
@@ -133,6 +137,22 @@ public final class NvSegmentedControlAndroidComponentTest {
         assertNull(SegmentedControlModel.decodeOptions(new byte[3]));
         assertNull(SegmentedControlModel.decodeOptions(new byte[8]));
 
+        // Malformed option buffers: count > 32, unknown flags, non-zero padding, invalid UTF-8, truncated.
+        final byte[] tooMany = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(33).array();
+        assertNull(SegmentedControlModel.decodeOptions(tooMany));
+        final byte[] badFlags = encoded.clone();
+        badFlags[4] = 0x02;
+        assertNull(SegmentedControlModel.decodeOptions(badFlags));
+        final byte[] badPad = SegmentedControlModel.encodeOptions(
+                Collections.singletonList(new SegmentedControlModel.Option("a", "A", false)));
+        badPad[13] = 0x7F; // non-zero trailing pad byte after 1-byte value "a"
+        assertNull(SegmentedControlModel.decodeOptions(badPad));
+        final byte[] badUtf8 = SegmentedControlModel.encodeOptions(
+                Collections.singletonList(new SegmentedControlModel.Option("a", "A", false)));
+        badUtf8[12] = (byte) 0xFF; // invalid UTF-8 lead byte
+        assertNull(SegmentedControlModel.decodeOptions(badUtf8));
+        assertNull(SegmentedControlModel.decodeOptions(Arrays.copyOf(encoded, encoded.length - 4)));
+
         final LeafMeasure.Input in = new LeafMeasure.Input();
         in.set(2, 0, Float.NaN, Float.NaN, Float.NaN, Float.NaN,
                 NvRuntimeAbi.AVAIL_SPACE_MAX_CONTENT, NvRuntimeAbi.AVAIL_SPACE_MAX_CONTENT,
@@ -141,6 +161,11 @@ public final class NvSegmentedControlAndroidComponentTest {
         assertTrue(SegmentedControlModel.measureLeaf(in, 3, 40f, wh));
         assertEquals(3f * 64f + 4f, wh[0], 0.01f);
         assertEquals(32f, wh[1], 0.01f);
+
+        // Visual children must defer cleanly in both model and component measureLeaf.
+        in.flags = NvRuntimeAbi.LEAF_MEASURE_HAS_VISUAL_CHILDREN;
+        assertFalse(SegmentedControlModel.measureLeaf(in, 3, 40f, wh));
+        assertFalse(SegmentedControlModel.measureLeafDefault(in, wh));
     }
 
     @SuppressWarnings("deprecation")
@@ -158,10 +183,11 @@ public final class NvSegmentedControlAndroidComponentTest {
         final NvSegmentedControlAndroidComponent comp = new NvSegmentedControlAndroidComponent();
         final NvSceneRenderer r = renderer(activity, comp);
 
-        final TestScene s = new TestScene(12, 1L, 1)
+        final TestScene s = new TestScene(14, 1L, 1)
                 .node(2, 1, 0f, 0f, 240f, 36f)
                 .node(3, 1, 0f, 44f, 240f, 36f)
                 .node(4, 3, 4f, 4f, 60f, 24f)
+                .node(5, 1, 0f, 88f, 240f, 36f)
                 .layoutDirection(2, NvRuntimeAbi.LAYOUT_DIR_RTL);
         s.table(NvSegmentedControlTables.SegmentedControl.KEY, NvSegmentedControlTables.SegmentedControl.WORDS, false)
                 .set(2, NvSegmentedControlTables.SegmentedControl.OPTIONS, 10)
@@ -169,10 +195,12 @@ public final class NvSegmentedControlAndroidComponentTest {
                 .set(2, NvSegmentedControlTables.SegmentedControl.LABEL, "Time range")
                 .set(2, NvSegmentedControlTables.SegmentedControl.TINT, 0xFFEB6325)
                 .set(3, NvSegmentedControlTables.SegmentedControl.OPTIONS, 10)
-                .set(3, NvSegmentedControlTables.SegmentedControl.SELECTED_INDEX, 0);
+                .set(3, NvSegmentedControlTables.SegmentedControl.SELECTED_INDEX, 0)
+                .set(5, NvSegmentedControlTables.SegmentedControl.OPTIONS, 10)
+                .set(5, NvSegmentedControlTables.SegmentedControl.SELECTED_INDEX, -1);
         s.table(NvTables.Visual.KEY, NvTables.Visual.WORDS, false)
                 .set(2, NvTables.Visual.COLOR_SCHEME, NvTables.Values.ColorSchemeHint.DARK);
-        s.primary(2, 0).primary(3, 0);
+        s.primary(2, 0).primary(3, 0).primary(5, 0);
 
         r.apply(s.reader(), host);
 
@@ -222,10 +250,34 @@ public final class NvSegmentedControlAndroidComponentTest {
         assertEquals(s.id(2), host.events.get(0).nodeId);
         assertEquals(2, SegmentedControlModel.decodeSegmentIndex(host.events.get(0).index));
 
+        // Node 5 with selectedIndex == -1 renders non-empty options with none selected.
+        final LinearLayout unselRow = (LinearLayout) r.viewOf(s.id(5));
+        assertEquals(3, unselRow.getChildCount());
+        assertFalse(unselRow.getChildAt(0).isSelected());
+        assertFalse(unselRow.getChildAt(2).isSelected());
+
+        // Focus transitions across child segment buttons emit focus once, zero sibling churn, and blur once.
+        host.events.clear();
+        assertTrue(b0.requestFocus());
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(1, host.events.size());
+        assertEquals(NvAbi.INTERACTION_EVENT_FOCUS, host.events.get(0).eventId);
+        assertEquals(s.id(2), host.events.get(0).nodeId);
+        assertTrue(b2.requestFocus());
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertEquals("sibling segment focus must not emit redundant blur/focus", 1, host.events.size());
+        assertTrue(unselRow.getChildAt(0).requestFocus());
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(3, host.events.size());
+        assertEquals(NvAbi.INTERACTION_EVENT_FOCUS, host.events.get(1).eventId);
+        assertEquals(s.id(5), host.events.get(1).nodeId);
+        assertEquals(NvAbi.INTERACTION_EVENT_BLUR, host.events.get(2).eventId);
+        assertEquals(s.id(2), host.events.get(2).nodeId);
+
         // Node 3 with visual child defers to FrameLayout.
         assertTrue(r.viewOf(s.id(3)) instanceof FrameLayout);
 
-        // Mounted measureLeaf uses decoded 3-segment count.
+        // Mounted measureLeaf uses decoded 3-segment count; Frame-0 unmounted uses 2-segment default; visual children defer.
         final LeafMeasure.Input in = new LeafMeasure.Input();
         in.set(s.id(2), 0, Float.NaN, Float.NaN, Float.NaN, Float.NaN,
                 NvRuntimeAbi.AVAIL_SPACE_MAX_CONTENT, NvRuntimeAbi.AVAIL_SPACE_MAX_CONTENT,
@@ -234,5 +286,10 @@ public final class NvSegmentedControlAndroidComponentTest {
         assertTrue(comp.measureLeaf(activity, 1f, 1f, null, in, outWh));
         assertEquals(3f * 64f + 4f, outWh[0], 0.01f);
         assertEquals(32f, outWh[1], 0.01f);
+        in.nodeId = 9999;
+        assertTrue(comp.measureLeaf(activity, 1f, 1f, null, in, outWh));
+        assertEquals(2f * 64f + 4f, outWh[0], 0.01f);
+        in.flags = NvRuntimeAbi.LEAF_MEASURE_HAS_VISUAL_CHILDREN;
+        assertFalse(comp.measureLeaf(activity, 1f, 1f, null, in, outWh));
     }
 }

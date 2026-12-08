@@ -5,6 +5,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -135,19 +136,50 @@ class NvSegmentedControlComposeComponentTest {
             ),
         )
 
-        val scene = TestScene(capacity = 8, frameId = 1L)
+        val peOptBytes = SegmentedControlModel.encodeOptions(
+            listOf(
+                SegmentedControlModel.Option("p1", "PeOne", false),
+                SegmentedControlModel.Option("p2", "PeTwo", false),
+            ),
+        )!!
+        val unselOptBytes = SegmentedControlModel.encodeOptions(
+            listOf(
+                SegmentedControlModel.Option("u1", "UnselA", false),
+                SegmentedControlModel.Option("u2", "UnselB", false),
+            ),
+        )!!
+        val fullRes = resMap + mapOf(
+            11 to NvResource(NvSegmentedControlTables.SegmentedControl.OPTIONS_RESOURCE_KIND, ByteBuffer.wrap(peOptBytes)),
+            12 to NvResource(NvSegmentedControlTables.SegmentedControl.OPTIONS_RESOURCE_KIND, ByteBuffer.wrap(unselOptBytes)),
+        )
+
+        val scene = TestScene(capacity = 14, frameId = 1L)
             .node(2, 1, 0f, 0f, 240f, 36f)
+            .node(3, 1, 0f, 44f, 240f, 36f)
+            .node(4, 1, 0f, 88f, 240f, 36f)
+            .node(5, 1, 0f, 132f, 240f, 36f)
+            .node(6, 5, 4f, 4f, 120f, 24f)
             .layoutDirection(2, NvRuntimeAbi.LAYOUT_DIR_RTL)
         scene.table(NvSegmentedControlTables.SegmentedControl.KEY, NvSegmentedControlTables.SegmentedControl.WORDS)
             .set(2, NvSegmentedControlTables.SegmentedControl.OPTIONS, 10)
             .set(2, NvSegmentedControlTables.SegmentedControl.SELECTED_INDEX, 0)
             .set(2, NvSegmentedControlTables.SegmentedControl.LABEL, "Range")
             .set(2, NvSegmentedControlTables.SegmentedControl.TINT, 0xFFEB6325.toInt())
+            .set(3, NvSegmentedControlTables.SegmentedControl.OPTIONS, 11)
+            .set(3, NvSegmentedControlTables.SegmentedControl.SELECTED_INDEX, 0)
+            .set(4, NvSegmentedControlTables.SegmentedControl.OPTIONS, 12)
+            .set(4, NvSegmentedControlTables.SegmentedControl.SELECTED_INDEX, -1)
+            .set(5, NvSegmentedControlTables.SegmentedControl.OPTIONS, 10)
+            .set(5, NvSegmentedControlTables.SegmentedControl.SELECTED_INDEX, 0)
+        scene.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
+            .set(3, NvTables.Interaction.POINTER_EVENTS, NvTables.Values.PointerEvents.NONE)
         scene.table(NvTables.Visual.KEY, NvTables.Visual.WORDS)
             .set(2, NvTables.Visual.COLOR_SCHEME, NvTables.Values.ColorSchemeHint.DARK)
-        scene.primary(2, 0)
+        scene.table(NvTables.Text.KEY, NvTables.Text.WORDS)
+            .set(6, NvTables.Text.TEXT, "DeferredSegChild")
+        scene.primary(2, 0).primary(3, 0).primary(4, 0).primary(5, 0)
 
-        val host = FakeRuntimeHost(scene, resMap)
+        val host = FakeRuntimeHost(scene, fullRes)
         val controller = NvSurfaceController(
             host,
             NvComposeComponentRegistry().register(NvSegmentedControlComposeComponent()),
@@ -155,13 +187,28 @@ class NvSegmentedControlComposeComponentTest {
         controller.start(NvSource.App("/libnv_app.so"))
 
         compose.setContent {
-            NvSurface(controller, Modifier.size(300.dp, 80.dp))
+            NvSurface(controller, Modifier.size(300.dp, 220.dp))
         }
         compose.waitForIdle()
 
         compose.onNodeWithText("Day").assertIsDisplayed().assertIsSelected().assertIsEnabled()
         compose.onNodeWithText("Week").assertIsDisplayed().assertIsNotEnabled()
         compose.onNodeWithText("Month").assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithText("DeferredSegChild").assertIsDisplayed()
+
+        // pointerEventsNone keeps segments visually/semantically enabled while suppressing CHANGE.
+        compose.onNodeWithText("PeTwo").assertIsDisplayed().assertIsEnabled().performClick()
+        compose.waitForIdle()
+        assertTrue(host.events.isEmpty())
+
+        // selectedIndex == -1 with non-empty options has no selected segment; clicking emits CHANGE.
+        compose.onNodeWithText("UnselA").assertIsDisplayed().assertIsNotSelected()
+        compose.onNodeWithText("UnselB").assertIsDisplayed().assertIsNotSelected().performClick()
+        compose.waitForIdle()
+        assertEquals(1, host.events.size)
+        assertEquals(scene.id(4), host.events[0].nodeId)
+        assertEquals(1, SegmentedControlModel.decodeSegmentIndex(host.events[0].index))
+        host.events.clear()
 
         // No-op click on already-selected Day.
         compose.onNodeWithText("Day").performClick()

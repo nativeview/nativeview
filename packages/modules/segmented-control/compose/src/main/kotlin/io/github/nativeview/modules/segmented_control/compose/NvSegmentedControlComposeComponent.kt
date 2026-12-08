@@ -282,8 +282,9 @@ class NvSegmentedControlComposeComponent : NvComposeNativeViewComponent {
             } else {
                 SingleChoiceSegmentedButtonRow(
                     modifier = rowMod,
-                    space = 0.dp,
+                    space = borderWidth,
                 ) {
+                    val segDisabledAlpha = SegmentedControlModel.DISABLED_OPACITY
                     val colors = SegmentedButtonDefaults.colors(
                         activeContainerColor = pillColor,
                         activeContentColor = activeTextColor,
@@ -292,16 +293,24 @@ class NvSegmentedControlComposeComponent : NvComposeNativeViewComponent {
                         inactiveContentColor = baseTextColor,
                         inactiveBorderColor = borderColor,
                         disabledActiveContainerColor = pillColor,
-                        disabledActiveContentColor = activeTextColor.copy(alpha = 0.45f),
+                        disabledActiveContentColor = if (effectiveDisabled) {
+                            activeTextColor
+                        } else {
+                            activeTextColor.copy(alpha = segDisabledAlpha)
+                        },
                         disabledActiveBorderColor = borderColor,
                         disabledInactiveContainerColor = trackColor,
-                        disabledInactiveContentColor = baseTextColor.copy(alpha = 0.45f),
+                        disabledInactiveContentColor = if (effectiveDisabled) {
+                            baseTextColor
+                        } else {
+                            baseTextColor.copy(alpha = segDisabledAlpha)
+                        },
                         disabledInactiveBorderColor = borderColor,
                     )
                     for (idx in 0 until count) {
                         val opt = snap.options[idx]
                         val selected = idx == snap.selectedIndex
-                        val segEnabled = interactive && !opt.disabled()
+                        val segEnabled = enabled && !opt.disabled()
                         val segShape = if (radiusDp > 0f) {
                             SegmentedButtonDefaults.itemShape(
                                 index = idx,

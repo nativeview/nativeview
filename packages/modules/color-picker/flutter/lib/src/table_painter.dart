@@ -21,7 +21,8 @@ void paintColorCheckerboard(
   int darkRgba,
 ) {
   final areaTile = math.sqrt((rect.width * rect.height) / 1024.0);
-  final tile = math.max(math.max(tileSize, 2.0), areaTile);
+  final spanTile = math.max(rect.width, rect.height) / 1024.0;
+  final tile = math.max(math.max(tileSize, 2.0), math.max(areaTile, spanTile));
   final p = Paint()
     ..style = PaintingStyle.fill
     ..isAntiAlias = false;

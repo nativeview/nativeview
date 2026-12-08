@@ -5,7 +5,11 @@ import android.app.AlertDialog;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.res.Configuration;
+import android.graphics.Typeface;
 import android.os.Build;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
@@ -86,6 +90,10 @@ public final class NvColorPickerAndroidComponent implements NvAndroidNativeViewC
             button.setAllCaps(false);
             button.setIncludeFontPadding(false);
             button.setStateListAnimator(null);
+            button.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+            button.setMaxLines(1);
+            button.setEllipsize(TextUtils.TruncateAt.END);
+            button.setTypeface(Typeface.MONOSPACE);
             button.setMinWidth(0);
             button.setMinimumWidth(0);
             button.setMinHeight(0);
@@ -159,6 +167,7 @@ public final class NvColorPickerAndroidComponent implements NvAndroidNativeViewC
                 st.valueRgba,
                 st.supportsAlpha,
                 st.dark,
+                st.rtl,
                 st.density,
                 new ColorPickerDialogBuilder.Listener() {
                     @Override
@@ -229,7 +238,6 @@ public final class NvColorPickerAndroidComponent implements NvAndroidNativeViewC
         final View view = st.view;
         final boolean enabled = !effectiveDisabled;
         if (view.isEnabled() != enabled) view.setEnabled(enabled);
-        if (view.isClickable() != enabled) view.setClickable(enabled);
         applyFocusable(view, enabled && scene.facts().focusableAt(nodeIndex) != 0);
 
         if (st.subtag == SUBTAG_CONTAINER || st.button == null) {
@@ -241,6 +249,7 @@ public final class NvColorPickerAndroidComponent implements NvAndroidNativeViewC
         }
 
         final Button btn = st.button;
+        if (btn.isClickable() != enabled) btn.setClickable(enabled);
         final int targetDir = isRtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR;
         if (st.lastLayoutDirection != targetDir) {
             btn.setLayoutDirection(targetDir);
@@ -249,6 +258,10 @@ public final class NvColorPickerAndroidComponent implements NvAndroidNativeViewC
 
         final boolean dark = resolveDarkScheme(scene, nodeIndex, btn.getContext());
         st.dark = dark;
+        st.rtl = isRtl;
+        final float widthDp = Math.max(0f, SceneSemantics.finite(scene.width(nodeIndex), 0f));
+        final float heightDp = Math.max(0f, SceneSemantics.finite(scene.height(nodeIndex), 0f));
+        final boolean showHex = widthDp >= ColorPickerModel.HEX_LABEL_MIN_WIDTH_DP;
 
         final int surfaceArgb = Rgba.a(visBg) > 0
                 ? Rgba.toArgb(visBg)
@@ -272,15 +285,53 @@ public final class NvColorPickerAndroidComponent implements NvAndroidNativeViewC
                 radiusDp * density,
                 ColorPickerModel.checkerSizeDp() * density,
                 3f * density,
-                true);
+                true,
+                showHex,
+                isRtl);
         if (btn.getBackground() != st.swatchDrawable) btn.setBackground(st.swatchDrawable);
 
         final String hex = ColorPickerModel.formatPickerHex(st.valueRgba, st.supportsAlpha);
+        if (showHex) {
+            final float insetDp = Math.min(3f + strokeDp, Math.min(widthDp, heightDp > 0f ? heightDp : ColorPickerModel.defaultHeightDp()) * 0.25f);
+            final float innerH = Math.max(0f, (heightDp > 0f ? heightDp : ColorPickerModel.defaultHeightDp()) - insetDp * 2f);
+            final float swDp = Math.max(Math.min(innerH, 16f), Math.min(innerH, 32f));
+            final int startPadPx = Math.round((insetDp + swDp + 8f) * density);
+            final int endPadPx = Math.round((insetDp + 4f) * density);
+            btn.setPaddingRelative(startPadPx, 0, endPadPx, 0);
+            btn.setTextColor(Rgba.toArgb(resolveTextRgba(scene, nodeIndex, dark)));
+            btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, resolveFontSizeSp(scene, nodeIndex));
+            if (!hex.contentEquals(btn.getText())) btn.setText(hex);
+        } else {
+            btn.setPaddingRelative(0, 0, 0, 0);
+            if (btn.getText().length() != 0) btn.setText("");
+        }
         final String fallbackDesc = model.label().isEmpty() ? hex : (model.label() + " " + hex);
         applyFallbackContentDescription(st, btn, scene, nodeIndex, fallbackDesc);
 
         final float alpha = hasExplicitOpacity ? visOpacity : (enabled ? 1f : ColorPickerModel.DISABLED_OPACITY);
         if (btn.getAlpha() != alpha) btn.setAlpha(alpha);
+    }
+
+    private int resolveTextRgba(SceneReader scene, int nodeIndex, boolean dark) {
+        if (tables.typography != null) {
+            final int tr = scene.rowOf(tables.typography, nodeIndex);
+            if (tr >= 0 && tables.typography.isExplicit(tr, NvTables.Typography.COLOR)) {
+                final int c = tables.typography.color(tr, NvTables.Typography.COLOR);
+                if (Rgba.a(c) > 0) return c;
+            }
+        }
+        return ColorPickerModel.textRgba(dark);
+    }
+
+    private float resolveFontSizeSp(SceneReader scene, int nodeIndex) {
+        if (tables.typography != null) {
+            final int tr = scene.rowOf(tables.typography, nodeIndex);
+            if (tr >= 0 && tables.typography.isExplicit(tr, NvTables.Typography.FONT_SIZE)) {
+                final float sz = SceneSemantics.finite(tables.typography.f32(tr, NvTables.Typography.FONT_SIZE), 12f);
+                if (sz > 0f) return sz;
+            }
+        }
+        return 12f;
     }
 
     private boolean resolveDarkScheme(SceneReader scene, int nodeIndex, Context ctx) {
@@ -365,6 +416,7 @@ public final class NvColorPickerAndroidComponent implements NvAndroidNativeViewC
         boolean supportsAlpha;
         String label = "";
         boolean dark;
+        boolean rtl;
         boolean effectiveDisabled;
         boolean appliedFallbackLabel;
         int lastLayoutDirection = -1;

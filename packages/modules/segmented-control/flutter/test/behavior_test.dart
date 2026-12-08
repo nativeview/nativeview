@@ -50,9 +50,10 @@ void main() {
     final segMain = b.node(const Rect.fromLTWH(10, 10, 260, 36), parent: root);
     final segDisabled = b.node(const Rect.fromLTWH(10, 56, 260, 36), parent: root);
     final segPeNone = b.node(const Rect.fromLTWH(10, 102, 260, 36), parent: root);
-    final segEmpty = b.node(const Rect.fromLTWH(10, 148, 260, 36), parent: root);
-    final segDeferred = b.node(const Rect.fromLTWH(10, 194, 260, 36), parent: root);
-    final child = b.node(const Rect.fromLTWH(14, 198, 120, 24), parent: segDeferred);
+    final segUnselected = b.node(const Rect.fromLTWH(10, 148, 260, 36), parent: root);
+    final segEmpty = b.node(const Rect.fromLTWH(10, 190, 260, 24), parent: root);
+    final segDeferred = b.node(const Rect.fromLTWH(10, 220, 260, 36), parent: root);
+    final child = b.node(const Rect.fromLTWH(14, 224, 120, 24), parent: segDeferred);
 
     b
       ..pinSlot(_segShape, 24)
@@ -70,6 +71,9 @@ void main() {
       ..bits(_segShape, segPeNone, SegmentedControlTable.selectedIndex, 0)
       ..optBits(interactionShape, segPeNone, InteractionTable.pointerEvents, NvPointerEvents.none)
       ..primarySlot(segPeNone, 24)
+      ..bits(_segShape, segUnselected, SegmentedControlTable.options, 10)
+      ..bits(_segShape, segUnselected, SegmentedControlTable.selectedIndex, 0xFFFFFFFF)
+      ..primarySlot(segUnselected, 24)
       ..bits(_segShape, segEmpty, SegmentedControlTable.options, 11)
       ..bits(_segShape, segEmpty, SegmentedControlTable.selectedIndex, 0xFFFFFFFF)
       ..primarySlot(segEmpty, 24)
@@ -102,13 +106,31 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Deferred and empty nodes mount no SegmentedButton -> 3 SegmentedButtons total.
+    // Deferred and empty nodes mount no SegmentedButton -> 4 SegmentedButtons total.
     final buttons = tester.widgetList<SegmentedButton<int>>(find.byType(SegmentedButton<int>)).toList();
-    expect(buttons.length, 3);
+    expect(buttons.length, 4);
     expect(buttons[0].selected, <int>{0});
     expect(buttons[0].segments[1].enabled, isFalse);
     expect(buttons[1].onSelectionChanged, isNull);
-    expect(buttons[2].onSelectionChanged, isNull);
+    // pointerEventsNone keeps SegmentedButton visually/semantically enabled while IgnorePointer blocks taps.
+    expect(buttons[2].onSelectionChanged, isNotNull);
+    expect(buttons[2].segments[0].enabled, isTrue);
+    // selectedIndex == -1 with non-empty options mounts an empty selection set.
+    expect(buttons[3].selected, isEmpty);
+
+    // Tapping pointerEventsNone control emits zero events.
+    await tester.tap(find.text('Month').at(2), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(controller.dispatched.where((e) => e.table == SegmentedControlTable.key), isEmpty);
+
+    // Tapping unselected control (selectedIndex == -1) emits CHANGE(0).
+    await tester.tap(find.text('Day').at(3));
+    await tester.pumpAndSettle();
+    final unselEvents = controller.dispatched.where((e) => e.table == SegmentedControlTable.key).toList();
+    expect(unselEvents.length, 1);
+    expect(unselEvents[0].nodeId, segUnselected);
+    expect(decodeSegmentIndex(unselEvents[0].rawPayload![0]), 0);
+    controller.dispatched.clear();
 
     // Tap already-selected 'Day' -> no-op (0 events).
     await tester.tap(find.text('Day').first);

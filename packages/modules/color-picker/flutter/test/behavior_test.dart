@@ -37,18 +37,29 @@ void main() {
   testWidgets(
       'NvColorPickerFlutterOverlay opens AlertDialog, hides/shows Alpha slider, emits CHANGE & COMMIT, guards disabled/unmounted/no-Navigator, and defers visual children',
       (tester) async {
-    SceneReader buildScene({required bool mainDisabled, required bool supportsAlpha, required bool includeMain}) {
+    SceneReader buildScene({
+      required bool mainDisabled,
+      required bool supportsAlpha,
+      required bool includeMain,
+      bool mainDarkRtl = false,
+      double mainHeight = 36,
+    }) {
       final b = SceneBuilder();
       final root = b.node(const Rect.fromLTWH(0, 0, 300, 260));
       b.pinSlot(_cpShape, 24);
       if (includeMain) {
-        final cpMain = b.node(const Rect.fromLTWH(10, 10, 140, 36), parent: root);
+        final cpMain = b.node(Rect.fromLTWH(10, 10, 140, mainHeight), parent: root);
         b
           ..bits(_cpShape, cpMain, ColorPickerTable.value, packColorRgba(0x25, 0x63, 0xEB, 0x80))
           ..bits(_cpShape, cpMain, ColorPickerTable.supportsAlpha, supportsAlpha ? 1 : 0)
           ..bits(_cpShape, cpMain, ColorPickerTable.disabled, mainDisabled ? 1 : 0)
           ..str(_cpShape, cpMain, ColorPickerTable.label, 'Fill color')
           ..primarySlot(cpMain, 24);
+        if (mainDarkRtl) {
+          b
+            ..layoutDirection(cpMain, nvLayoutDirRtl)
+            ..bits(visualShape, cpMain, VisualTable.colorScheme, NvColorSchemeHint.dark);
+        }
       }
       final cpDisabled = b.node(const Rect.fromLTWH(10, 60, 140, 36), parent: root);
       final cpPeNone = b.node(const Rect.fromLTWH(10, 110, 140, 36), parent: root);
@@ -102,8 +113,17 @@ void main() {
     expect(find.byType(AlertDialog), findsOneWidget);
     expect(find.byType(Slider), findsNWidgets(3));
 
-    // Tap red preset swatch -> emits CHANGE with opaque red.
+    // Preset swatch exposes hex semantic label and deduplicates repeated taps.
     final redPreset = nvColorPickerPresetSwatches.first;
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.bySemanticsLabel(formatHexRgb(redPreset)),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(ValueKey<int>(redPreset)));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(ValueKey<int>(redPreset)));
     await tester.pumpAndSettle();
     expect(controller.dispatched.length, 1);
@@ -117,26 +137,51 @@ void main() {
     expect(controller.dispatched.last.event, ColorPickerTable.eventCommit);
     expect(decodeColorPayload(controller.dispatched.last.rawPayload![0]), redPreset);
 
-    // 2. supportsAlpha = true: shows 4 sliders (R, G, B, A) and preserves alpha 0x80.
+    // 2. supportsAlpha = true + dark + RTL + short height (< 28px must not overflow).
     controller.dispatched.clear();
-    controller.publish(buildScene(mainDisabled: false, supportsAlpha: true, includeMain: true));
+    controller.publish(
+      buildScene(mainDisabled: false, supportsAlpha: true, includeMain: true, mainDarkRtl: true, mainHeight: 20),
+    );
     await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
     expect(find.text('#2563eb80'), findsOneWidget);
     await tester.tap(find.text('#2563eb80'));
     await tester.pumpAndSettle();
     expect(find.byType(Slider), findsNWidgets(4));
+    final dlgWidget = tester.widget<AlertDialog>(find.byType(AlertDialog));
+    expect(dlgWidget.backgroundColor, nvColor(nvColorPickerSurfaceRgba(dark: true)));
+    expect(Directionality.of(tester.element(find.byType(AlertDialog))), TextDirection.rtl);
+
+    // Cancel closes dialog without dispatching COMMIT.
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(controller.dispatched.where((e) => e.event == ColorPickerTable.eventCommit), isEmpty);
+
+    // Reopen and verify disabling node dismisses the open dialog route.
+    await tester.tap(find.text('#2563eb80'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
     await tester.tap(find.byKey(ValueKey<int>(redPreset)));
     await tester.pumpAndSettle();
     final expectedAlphaRed = packColorRgba(colorRed(redPreset), colorGreen(redPreset), colorBlue(redPreset), 0x80);
     expect(decodeColorPayload(controller.dispatched.last.rawPayload![0]), expectedAlphaRed);
 
-    // Disabling node while dialog is open prevents COMMIT dispatch on OK.
     controller.dispatched.clear();
     controller.publish(buildScene(mainDisabled: true, supportsAlpha: true, includeMain: true));
-    await tester.pump();
-    await tester.tap(find.text('OK'));
     await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
     expect(controller.dispatched.where((e) => e.table == ColorPickerTable.key), isEmpty);
+
+    // Re-enable, reopen, then unmount main node (includeMain: false) -> dialog route dismissed cleanly.
+    controller.publish(buildScene(mainDisabled: false, supportsAlpha: false, includeMain: true));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('#2563eb'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    controller.publish(buildScene(mainDisabled: false, supportsAlpha: false, includeMain: false));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
 
     // Bare tree without Navigator / MaterialLocalizations renders without crashing.
     final bareController = FakeNvCanvasController(

@@ -235,6 +235,41 @@ final class _NvColorPickerTrigger extends StatefulWidget {
 
 final class _NvColorPickerTriggerState extends State<_NvColorPickerTrigger> {
   bool _dialogOpen = false;
+  NavigatorState? _dialogNavigator;
+  DialogRoute<int>? _dialogRoute;
+  void Function(int valueRgba, bool supportsAlpha)? _syncDialogValue;
+
+  void _dismissDialogIfOpen() {
+    final nav = _dialogNavigator;
+    final route = _dialogRoute;
+    _dialogNavigator = null;
+    _dialogRoute = null;
+    _syncDialogValue = null;
+    _dialogOpen = false;
+    if (nav != null && route != null && route.isActive && nav.mounted) {
+      nav.removeRoute(route);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _NvColorPickerTrigger oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final next = widget.snapshot;
+    final stillInteractive = next.visible && !next.disabled && !next.pointerEventsNone;
+    if (_dialogOpen && !stillInteractive) {
+      _dismissDialogIfOpen();
+    } else if (_dialogOpen &&
+        (oldWidget.snapshot.effectiveValueRgba != next.effectiveValueRgba ||
+            oldWidget.snapshot.supportsAlpha != next.supportsAlpha)) {
+      _syncDialogValue?.call(next.effectiveValueRgba, next.supportsAlpha);
+    }
+  }
+
+  @override
+  void dispose() {
+    _dismissDialogIfOpen();
+    super.dispose();
+  }
 
   void _emitEvent(int eventId, int colorRgba) {
     if (!mounted || widget.controller.isDisposed) return;
@@ -254,13 +289,12 @@ final class _NvColorPickerTriggerState extends State<_NvColorPickerTrigger> {
 
   Future<void> _openDialog() async {
     if (_dialogOpen) return;
-    if (Navigator.maybeOf(context) == null ||
+    final nav = Navigator.maybeOf(context);
+    if (nav == null ||
         Localizations.of<MaterialLocalizations>(context, MaterialLocalizations) == null) {
       return;
     }
     final snap = widget.snapshot;
-    final initial = snap.effectiveValueRgba;
-    final supportsAlpha = snap.supportsAlpha;
     final st = snap.style;
     final hostDark = Theme.of(context).brightness == Brightness.dark;
     final isDark = snap.colorScheme == NvColorSchemeHint.dark ||
@@ -268,131 +302,177 @@ final class _NvColorPickerTriggerState extends State<_NvColorPickerTrigger> {
     final checkerLight = nvColorPickerCheckerLightRgba(dark: isDark);
     final checkerDark = nvColorPickerCheckerDarkRgba(dark: isDark);
     final borderRgba = nvColorPickerBorderRgba(dark: isDark);
+    final dialogSurface = nvColor(nvColorPickerSurfaceRgba(dark: isDark));
+    final dialogText = nvColor(nvColorPickerTextRgba(dark: isDark));
+    final dialogDir = snap.isRtl ? TextDirection.rtl : TextDirection.ltr;
 
-    _dialogOpen = true;
-    int? committed;
-    try {
-      committed = await showDialog<int>(
-        context: context,
-        builder: (dialogCtx) {
-          var current = initial;
-          return StatefulBuilder(
-            builder: (ctx, setDialogState) {
-              void updateColor(int next) {
-                final normalized = normalizeColorAlpha(next, supportsAlpha: supportsAlpha);
-                setDialogState(() => current = normalized);
-                _emitEvent(ColorPickerTable.eventChange, normalized);
-              }
+    var current = snap.effectiveValueRgba;
+    var supportsAlpha = snap.supportsAlpha;
 
-              final r = colorRed(current);
-              final g = colorGreen(current);
-              final b = colorBlue(current);
-              final a = colorAlpha(current);
-              final hex = formatPickerHex(current, supportsAlpha: supportsAlpha);
+    final route = DialogRoute<int>(
+      context: context,
+      builder: (dialogCtx) {
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            _syncDialogValue = (int nextVal, bool nextAlpha) {
+              if (!ctx.mounted) return;
+              setDialogState(() {
+                supportsAlpha = nextAlpha;
+                current = normalizeColorAlpha(nextVal, supportsAlpha: nextAlpha);
+              });
+            };
+            void updateColor(int next) {
+              final normalized = normalizeColorAlpha(next, supportsAlpha: supportsAlpha);
+              if (normalized == current) return;
+              setDialogState(() => current = normalized);
+              _emitEvent(ColorPickerTable.eventChange, normalized);
+            }
 
-              return AlertDialog(
-                title: Text(snap.label.isNotEmpty ? snap.label : 'Color'),
-                content: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      Row(
-                        children: <Widget>[
-                          SizedBox(
-                            width: 48.0,
-                            height: 36.0,
-                            child: CustomPaint(
-                              painter: _SwatchBoxPainter(
-                                colorRgba: current,
-                                radius: 6.0,
-                                checkerSize: st.checkerSize,
-                                checkerLightRgba: checkerLight,
-                                checkerDarkRgba: checkerDark,
-                                borderRgba: borderRgba,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 12.0),
-                          Text(
-                            hex,
-                            style: const TextStyle(
-                              fontFamily: 'monospace',
-                              fontSize: 14.0,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12.0),
-                      Wrap(
-                        spacing: 8.0,
-                        runSpacing: 8.0,
-                        children: <Widget>[
-                          for (final swatch in nvColorPickerPresetSwatches)
-                            InkWell(
-                              key: ValueKey<int>(swatch),
-                              borderRadius: BorderRadius.circular(4.0),
-                              onTap: () => updateColor(
-                                packColorRgba(
-                                  colorRed(swatch),
-                                  colorGreen(swatch),
-                                  colorBlue(swatch),
-                                  supportsAlpha ? a : 0xFF,
+            final r = colorRed(current);
+            final g = colorGreen(current);
+            final b = colorBlue(current);
+            final a = colorAlpha(current);
+            final hex = formatPickerHex(current, supportsAlpha: supportsAlpha);
+            final baseTheme = Theme.of(ctx);
+            final dialogTheme = baseTheme.copyWith(
+              brightness: isDark ? Brightness.dark : Brightness.light,
+              colorScheme: isDark ? const ColorScheme.dark() : const ColorScheme.light(),
+            );
+
+            return Theme(
+              data: dialogTheme,
+              child: Directionality(
+                textDirection: dialogDir,
+                child: AlertDialog(
+                  backgroundColor: dialogSurface,
+                  titleTextStyle: TextStyle(
+                    fontSize: 18.0,
+                    fontWeight: FontWeight.w600,
+                    color: dialogText,
+                  ),
+                  contentTextStyle: TextStyle(fontSize: 14.0, color: dialogText),
+                  title: Text(snap.label.isNotEmpty ? snap.label : 'Color'),
+                  content: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        Row(
+                          children: <Widget>[
+                            SizedBox(
+                              width: 48.0,
+                              height: 36.0,
+                              child: CustomPaint(
+                                painter: _SwatchBoxPainter(
+                                  colorRgba: current,
+                                  radius: 6.0,
+                                  checkerSize: st.checkerSize,
+                                  checkerLightRgba: checkerLight,
+                                  checkerDarkRgba: checkerDark,
+                                  borderRgba: borderRgba,
                                 ),
                               ),
-                              child: SizedBox(
-                                width: 28.0,
-                                height: 28.0,
-                                child: CustomPaint(
-                                  painter: _SwatchBoxPainter(
-                                    colorRgba: swatch,
-                                    radius: 4.0,
-                                    checkerSize: st.checkerSize,
-                                    checkerLightRgba: checkerLight,
-                                    checkerDarkRgba: checkerDark,
-                                    borderRgba: borderRgba,
+                            ),
+                            const SizedBox(width: 12.0),
+                            Text(
+                              hex,
+                              style: TextStyle(
+                                fontFamily: 'monospace',
+                                fontSize: 14.0,
+                                fontWeight: FontWeight.w600,
+                                color: dialogText,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12.0),
+                        Wrap(
+                          spacing: 8.0,
+                          runSpacing: 8.0,
+                          children: <Widget>[
+                            for (final swatch in nvColorPickerPresetSwatches)
+                              Semantics(
+                                label: formatHexRgb(swatch),
+                                button: true,
+                                child: InkWell(
+                                  key: ValueKey<int>(swatch),
+                                  borderRadius: BorderRadius.circular(4.0),
+                                  onTap: () => updateColor(
+                                    packColorRgba(
+                                      colorRed(swatch),
+                                      colorGreen(swatch),
+                                      colorBlue(swatch),
+                                      supportsAlpha ? a : 0xFF,
+                                    ),
+                                  ),
+                                  child: SizedBox(
+                                    width: 28.0,
+                                    height: 28.0,
+                                    child: CustomPaint(
+                                      painter: _SwatchBoxPainter(
+                                        colorRgba: swatch,
+                                        radius: 4.0,
+                                        checkerSize: st.checkerSize,
+                                        checkerLightRgba: checkerLight,
+                                        checkerDarkRgba: checkerDark,
+                                        borderRgba: borderRgba,
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 12.0),
-                      _channelSlider('R', r, (v) => updateColor(packColorRgba(v, g, b, a))),
-                      _channelSlider('G', g, (v) => updateColor(packColorRgba(r, v, b, a))),
-                      _channelSlider('B', b, (v) => updateColor(packColorRgba(r, g, v, a))),
-                      if (supportsAlpha)
-                        _channelSlider('A', a, (v) => updateColor(packColorRgba(r, g, b, v))),
-                    ],
+                          ],
+                        ),
+                        const SizedBox(height: 12.0),
+                        _channelSlider('R', r, dialogText, (v) => updateColor(packColorRgba(v, g, b, a))),
+                        _channelSlider('G', g, dialogText, (v) => updateColor(packColorRgba(r, v, b, a))),
+                        _channelSlider('B', b, dialogText, (v) => updateColor(packColorRgba(r, g, v, a))),
+                        if (supportsAlpha)
+                          _channelSlider('A', a, dialogText, (v) => updateColor(packColorRgba(r, g, b, v))),
+                      ],
+                    ),
                   ),
+                  actions: <Widget>[
+                    TextButton(
+                      onPressed: () => Navigator.of(dialogCtx).pop(),
+                      child: const Text('Cancel'),
+                    ),
+                    TextButton(
+                      onPressed: () => Navigator.of(dialogCtx).pop(current),
+                      child: const Text('OK'),
+                    ),
+                  ],
                 ),
-                actions: <Widget>[
-                  TextButton(
-                    onPressed: () => Navigator.of(dialogCtx).pop(),
-                    child: const Text('Cancel'),
-                  ),
-                  TextButton(
-                    onPressed: () => Navigator.of(dialogCtx).pop(current),
-                    child: const Text('OK'),
-                  ),
-                ],
-              );
-            },
-          );
-        },
-      );
+              ),
+            );
+          },
+        );
+      },
+    );
+
+    _dialogOpen = true;
+    _dialogNavigator = nav;
+    _dialogRoute = route;
+    int? committed;
+    try {
+      committed = await nav.push<int>(route);
     } finally {
-      _dialogOpen = false;
+      if (_dialogRoute == route) {
+        _dialogOpen = false;
+        _dialogNavigator = null;
+        _dialogRoute = null;
+        _syncDialogValue = null;
+      }
     }
     if (!mounted || committed == null || widget.controller.isDisposed) return;
     _emitEvent(ColorPickerTable.eventCommit, committed);
   }
 
-  Widget _channelSlider(String channel, int value, ValueChanged<int> onChanged) {
+  Widget _channelSlider(String channel, int value, Color textColor, ValueChanged<int> onChanged) {
+    final style = TextStyle(color: textColor);
     return Row(
       children: <Widget>[
-        SizedBox(width: 20.0, child: Text(channel)),
+        SizedBox(width: 20.0, child: Text(channel, style: style)),
         Expanded(
           child: Slider(
             value: value.toDouble(),
@@ -403,7 +483,7 @@ final class _NvColorPickerTriggerState extends State<_NvColorPickerTrigger> {
             onChanged: (v) => onChanged(v.round().clamp(0, 255)),
           ),
         ),
-        SizedBox(width: 32.0, child: Text('$value', textAlign: TextAlign.end)),
+        SizedBox(width: 32.0, child: Text('$value', textAlign: TextAlign.end, style: style)),
       ],
     );
   }
@@ -450,23 +530,30 @@ final class _NvColorPickerTriggerState extends State<_NvColorPickerTrigger> {
 
     final Widget inner;
     if (showHex) {
-      inner = Row(
-        children: <Widget>[
-          SizedBox(width: 22.0, height: 22.0, child: swatchPaint),
-          const SizedBox(width: 8.0),
-          Expanded(
-            child: Text(
-              snapshot.hexLabel,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontFamily: 'monospace',
-                fontSize: snapshot.fontSize,
-                color: nvColor(textRgba),
+      inner = LayoutBuilder(
+        builder: (context, constraints) {
+          final sw = constraints.maxHeight.isFinite
+              ? math.max(0.0, math.min(22.0, constraints.maxHeight))
+              : 22.0;
+          return Row(
+            children: <Widget>[
+              SizedBox(width: sw, height: sw, child: swatchPaint),
+              const SizedBox(width: 8.0),
+              Expanded(
+                child: Text(
+                  snapshot.hexLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: snapshot.fontSize,
+                    color: nvColor(textRgba),
+                  ),
+                ),
               ),
-            ),
-          ),
-        ],
+            ],
+          );
+        },
       );
     } else {
       inner = SizedBox.expand(child: swatchPaint);
