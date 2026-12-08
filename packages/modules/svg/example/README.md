@@ -10,11 +10,14 @@ Standalone interactive vector SVG showcase colocated inside `packages/modules/sv
   - `Transforms & Clip` — 2D-rotated geometric compass diamonds, vector lattice, and an `EvenOdd` aperture lens mask scaling smoothly across `viewBox` zoom presets.
   - `RTL Mirroring` — left-weighted asymmetric directional chevron & progress bars with `Svg::mirror_directional = true` verifying live horizontal mirroring when toggling `Direction::Ltr` ↔ `Direction::Rtl`.
 - **Interactive controls**: scene switcher, 4 tint modes (`Ocean`, `Sunset`, `Forest`, `Inherited`), `Direction: LTR / RTL` toggle, and `Zoom` (`75%` / `100%` / `125%`).
-- **Desktop Skia, Web Inline SVG, macOS SwiftUI, and Flutter targets**:
+- **Desktop Skia, Web Inline SVG, macOS SwiftUI, Flutter, Android, Qt 6 Widgets, and GTK4 targets**:
   - Desktop Skia binary (`svg-showcase`): runs an interactive Skia desktop window via `nativeview-backend-skia-desktop` + `SvgSkiaSystem`, or verifies cropped `<Svg>` interior pixels headlessly via `--headless-smoke` (with optional `--screenshot <path>`).
   - Web WASM (`--features web`): mounts `WebBackend` + `SvgWebSystem` into [`web/index.html`](./web/index.html).
   - macOS SwiftUI (`macos/`): standalone SwiftPM package rendering live `nv.svg` scenes via `NvSvgPaintComponent` (`NativeViewSvgSwiftUI`) and CoreGraphics (`NativeViewSvgAppleCore`) inside `NvSceneCanvasView`.
   - Flutter (`flutter/`): standalone Flutter package rendering live `nv.svg` scenes via `NvSvgTablePainter` (`nativeview_svg_flutter`) inside `NvScenePainter`.
+  - Android (`android/`): standalone Android Views app mounting `NvSvgAndroidComponent` inside `NvSceneRenderer`.
+  - Qt 6 Widgets (`qt/`): standalone CMake C++20 app painting flat `nv.res.svg_picture` payloads directly via `nv::svg_qt::paint_svg` (`QPainter`) and shared [`scenes.hpp`](./scenes.hpp).
+  - GTK4 (`gtk/`): standalone CMake C++20 app painting flat `nv.res.svg_picture` payloads directly via `nv::svg_gtk::render_svg_to_cairo` (Cairo) and shared [`scenes.hpp`](./scenes.hpp).
 
 ## Build, Run & Verify
 
@@ -79,4 +82,34 @@ Standalone Android Views application (`packages/modules/svg/example/android/`) m
 ```bash
 # Run Robolectric @GraphicsMode(NATIVE) activity & pixel verification tests
 ./scripts/test-android.sh :nativeview-svg-example-android:testDebugUnitTest --no-daemon
+```
+
+## Qt 6 Widgets Showcase (`qt/`)
+
+Standalone CMake C++20 showcase (`packages/modules/svg/example/qt/`) painting flat `nv.res.svg_picture` payloads encoded by [`scenes.hpp`](./scenes.hpp) via `nv::svg_qt::paint_svg` inside a custom `QWidget::paintEvent`. Supports all 4 scenes (`Icons & Tint`, `Bezier & FillRules`, `Transforms & Clip`, `RTL Mirroring`), 4 tints (`Ocean`, `Sunset`, `Forest`, `Inherited`), `RTL Mirror`, `ViewBox Zoom` (`75%` / `100%` / `125%`), and `Fit` (`Wide` / `Square` / `Letterbox`).
+
+Run `cargo xtask codegen abi` once in a fresh checkout before configuring CMake so the gitignored `*.generated.*` headers exist.
+
+```bash
+# Configure, build (-Wall -Wextra -Werror), and run offscreen self-test
+cmake -S packages/modules/svg/example/qt -B /tmp/nv-qt-svg-build -G Ninja
+cmake --build /tmp/nv-qt-svg-build
+ctest --test-dir /tmp/nv-qt-svg-build --output-on-failure
+
+# Launch interactive Qt 6 Widgets window
+/tmp/nv-qt-svg-build/svg_qt_showcase
+```
+
+## GTK4 Showcase (`gtk/`)
+
+Standalone CMake C++20 showcase (`packages/modules/svg/example/gtk/`) painting flat `nv.res.svg_picture` payloads encoded by [`scenes.hpp`](./scenes.hpp) via `nv::svg_gtk::render_svg_to_cairo` inside a `GtkDrawingArea`. Supports all 4 scenes, 4 tints, `RTL Mirror`, `ViewBox Zoom`, and `Fit` modes.
+
+```bash
+# Configure, build (-Wall -Wextra -Werror), and run Cairo offscreen self-test
+cmake -S packages/modules/svg/example/gtk -B /tmp/nv-gtk-svg-build -G Ninja
+cmake --build /tmp/nv-gtk-svg-build
+ctest --test-dir /tmp/nv-gtk-svg-build --output-on-failure
+
+# Launch interactive GTK4 window
+/tmp/nv-gtk-svg-build/svg_gtk_showcase
 ```
