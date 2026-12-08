@@ -122,8 +122,8 @@ struct SurfaceWindowPool {
             return;
           }
           if (ev != nullptr) ev->accept();
-          erase_window_deferred(sid);
           host.notify_surface_closed_external(sid);
+          erase_window_deferred(sid);
         } catch (...) {
           if (ev != nullptr) ev->accept();
           erase_window_deferred(sid);
@@ -215,9 +215,7 @@ struct SurfaceWindowPool {
 int run_self_test(int& argc, char** argv) {
   // Isolate Qt QPA and Linux D-Bus/X11 in-process so direct `--self-test` invocations run
   // headlessly without CTest env vars and never touch a live desktop session bus.
-  if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
-    qputenv("QT_QPA_PLATFORM", "offscreen");
-  }
+  qputenv("QT_QPA_PLATFORM", "offscreen");
   qunsetenv("DBUS_SESSION_BUS_ADDRESS");
   qunsetenv("XDG_RUNTIME_DIR");
   qunsetenv("DISPLAY");
@@ -320,13 +318,20 @@ int run_self_test(int& argc, char** argv) {
   }
 
   // External OS close when no event sink vetoes (`handle_os_close_request` returns false) must
-  // erase the widget and notify `AppSceneHostBase` so singleton reopen works cleanly.
+  // notify `AppSceneHostBase` before `on_window_removed` fires and erase the widget so singleton
+  // reopen and status refresh both observe the updated surface count.
   const auto ext_spec = sc::make_secondary_spec("ext-close", "External Close Probe", true);
   const uint32_t ext_id = host.openSurface(sc::kSurface, ext_spec);
+  const size_t open_before_ext_close = host.open_surface_count();
+  size_t open_at_removed = open_before_ext_close;
+  pool.on_window_removed = [&](uint32_t removed_sid) {
+    if (removed_sid == ext_id) open_at_removed = host.open_surface_count();
+  };
   host.set_event_sink(NvDirectEventSink{nullptr, nullptr});
   pool.windows[ext_id]->close();
-  if (pool.windows.contains(ext_id)) {
-    std::cerr << "FAIL: unvetoed OS close did not remove realized window from pool\n";
+  pool.on_window_removed = nullptr;
+  if (pool.windows.contains(ext_id) || open_at_removed + 1u != open_before_ext_close) {
+    std::cerr << "FAIL: unvetoed OS close did not update host before on_window_removed\n";
     return 1;
   }
   host.set_event_sink(sink);

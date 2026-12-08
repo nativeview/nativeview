@@ -44,5 +44,5 @@ add_test(
   COMMAND $<TARGET_FILE:secure_store_linux_showcase> --self-test
 )
 set_tests_properties(secure_store_linux_self_test PROPERTIES
-  ENVIRONMENT "DBUS_SESSION_BUS_ADDRESS=;XDG_RUNTIME_DIR="
+  ENVIRONMENT "DBUS_SESSION_BUS_ADDRESS=disabled:;XDG_RUNTIME_DIR=;DISPLAY="
 )

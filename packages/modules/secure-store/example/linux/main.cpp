@@ -383,6 +383,7 @@ void on_activate(GtkApplication* app, gpointer user_data) noexcept {
     }
 
     window = gtk_application_window_new(app);
+    g_signal_connect(window, "destroy", G_CALLBACK(on_window_destroy), st);
     gtk_window_set_title(GTK_WINDOW(window), "NV Secure Store Linux (GTK4 + GIO) Showcase");
     gtk_window_set_default_size(GTK_WINDOW(window), 760, 480);
 
@@ -435,7 +436,6 @@ void on_activate(GtkApplication* app, gpointer user_data) noexcept {
     gtk_box_append(GTK_BOX(root), text_view);
 
     g_signal_connect(window, "close-request", G_CALLBACK(on_window_close_request), st);
-    g_signal_connect(window, "destroy", G_CALLBACK(on_window_destroy), st);
     gtk_window_set_child(GTK_WINDOW(window), root);
     gtk_window_present(GTK_WINDOW(window));
   } catch (const std::exception& err) {

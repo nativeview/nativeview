@@ -496,11 +496,12 @@ void on_activate(GtkApplication* app, gpointer data) noexcept {
     gtk_window_present(st->root_window);
     return;
   }
+  GtkWidget* window = nullptr;
   try {
-    GtkWidget* window = gtk_application_window_new(app);
+    window = gtk_application_window_new(app);
+    g_signal_connect(window, "destroy", G_CALLBACK(on_window_destroy), st);
     gtk_window_set_title(GTK_WINDOW(window), "NV Notifications Linux Showcase");
     gtk_window_set_default_size(GTK_WINDOW(window), 760, 520);
-    g_signal_connect(window, "destroy", G_CALLBACK(on_window_destroy), st);
     st->root_window = GTK_WINDOW(window);
 
     if (st->host == nullptr) st->host = std::make_unique<LinuxNotificationsHost>();
@@ -585,9 +586,17 @@ void on_activate(GtkApplication* app, gpointer data) noexcept {
     gtk_window_set_child(GTK_WINDOW(window), root);
     gtk_window_present(GTK_WINDOW(window));
   } catch (const std::exception& err) {
-    std::cerr << "on_activate error: " << err.what() << "\n";
+    try {
+      std::cerr << "on_activate error: " << err.what() << "\n";
+    } catch (...) {
+    }
+    if (window != nullptr) gtk_window_destroy(GTK_WINDOW(window));
   } catch (...) {
-    std::cerr << "on_activate unknown error\n";
+    try {
+      std::cerr << "on_activate unknown error\n";
+    } catch (...) {
+    }
+    if (window != nullptr) gtk_window_destroy(GTK_WINDOW(window));
   }
 }
 
