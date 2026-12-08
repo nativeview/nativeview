@@ -167,6 +167,21 @@ static uint32_t nv_cam_apple_tls_self_depth(const void* owner_key) {
   return count;
 }
 
+static uint32_t nv_cam_apple_tls_retired_depth(const void* owner_key, uint64_t current_gen) {
+  const uint32_t depth = tl_nv_cam_apple_sink_stack.depth;
+  if (depth == 0u) return 0u;
+  NvCamAppleSinkTlsOverflow* ov =
+      depth > kNvCamAppleSinkTlsCap ? nv_cam_apple_tls_get_overflow() : NULL;
+  uint32_t count = 0u;
+  for (uint32_t i = 0u; i < depth; ++i) {
+    NvCamAppleSinkTlsEntry* slot = nv_cam_apple_tls_slot(i, ov);
+    if (slot != NULL && slot->owner_key == owner_key && slot->gen != current_gen) {
+      count += 1u;
+    }
+  }
+  return count;
+}
+
 static inline uint32_t nv_cam_apple_sink_total_inflight(const NvCamAppleSinkState* state) {
   return state->active_inflight + state->retired_inflight;
 }
@@ -208,6 +223,7 @@ void nv_cam_apple_sink_init(NvCamAppleSinkState* state) {
   state->retired_inflight = 0u;
   state->waiters = 0u;
   state->inflight_waiter_depth = 0u;
+  state->retired_waiter_depth = 0u;
   state->draining = false;
   state->destroyed = false;
   state->sink.sink_ctx = NULL;
@@ -359,11 +375,35 @@ bool nv_cam_apple_sink_clear_if_ctx(
 
   if (state->sink.emit_fn == NULL || state->sink.sink_ctx != expected_ctx) {
     /* A re-entrant swap/clear may have already retired `expected_ctx` while its callback is still
-     * executing on another thread. Drain retired callbacks without starving on replacement-sink traffic. */
-    if (self_depth == 0u && state->retired_inflight > 0u) {
+     * executing on another thread. Drain retired callbacks regardless of whether this caller is
+     * itself inside an active or retired callback, without starving on replacement-sink traffic. */
+    if (state->retired_inflight > 0u) {
       state->waiters += 1u;
-      while (state->retired_inflight > 0u) {
+      uint32_t my_retired = 0u;
+      if (self_depth > 0u) {
+        state->inflight_waiter_depth += self_depth;
+        my_retired = nv_cam_apple_tls_retired_depth(owner_key, state->sink_gen);
+        state->retired_waiter_depth += my_retired;
+        if (state->waiters > 1u) {
+          pthread_cond_broadcast(&state->cv);
+        }
+      }
+      while (state->retired_inflight > (my_retired > 0u ? state->retired_waiter_depth : 0u)) {
         pthread_cond_wait(&state->cv, &state->lock);
+        if (self_depth > 0u) {
+          const uint32_t now_retired = nv_cam_apple_tls_retired_depth(owner_key, state->sink_gen);
+          if (now_retired != my_retired) {
+            state->retired_waiter_depth = state->retired_waiter_depth - my_retired + now_retired;
+            my_retired = now_retired;
+            if (state->waiters > 1u) {
+              pthread_cond_broadcast(&state->cv);
+            }
+          }
+        }
+      }
+      if (self_depth > 0u) {
+        state->retired_waiter_depth -= my_retired;
+        state->inflight_waiter_depth -= self_depth;
       }
       state->waiters -= 1u;
     }

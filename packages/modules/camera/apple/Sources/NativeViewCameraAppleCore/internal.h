@@ -191,6 +191,7 @@ typedef struct NvCamAppleSinkState {
   uint32_t retired_inflight;
   uint32_t waiters;
   uint32_t inflight_waiter_depth;
+  uint32_t retired_waiter_depth;
   bool draining;
   bool destroyed;
   NvDirectEventSink sink;

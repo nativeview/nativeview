@@ -445,4 +445,156 @@ final class EventSinkRetiredAndDestroyDrainTests: XCTestCase {
 
         host.opsPointer.pointee.on_surface_teardown?(host.opsPointer.pointee.host_ctx, surface)
     }
+
+    private func runReplacementSinkClearRetiredTest(secondSwapSink: NvDirectEventSink?) {
+        final class RetiringCtxA: @unchecked Sendable {
+            let host: AppleCameraHost
+            var sinkB = NvDirectEventSink(sink_ctx: nil, emit_fn: nil)
+            let sinkC: NvDirectEventSink?
+            let swappedB = DispatchSemaphore(value: 0)
+            let allowSwapC = DispatchSemaphore(value: 0)
+            let swappedC = DispatchSemaphore(value: 0)
+            let allowReturn = DispatchSemaphore(value: 0)
+            private let lock = NSLock()
+            private var _finished = false
+
+            init(host: AppleCameraHost, sinkC: NvDirectEventSink?) {
+                self.host = host
+                self.sinkC = sinkC
+            }
+
+            func onEmit() {
+                host.setEventSink(sinkB)
+                swappedB.signal()
+                if let sinkC {
+                    allowSwapC.wait()
+                    host.setEventSink(sinkC)
+                    swappedC.signal()
+                }
+                allowReturn.wait()
+                lock.lock()
+                _finished = true
+                lock.unlock()
+            }
+
+            var isFinished: Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                return _finished
+            }
+        }
+
+        final class ClearingCtxB: @unchecked Sendable {
+            let host: AppleCameraHost
+            let ptrA: UnsafeRawPointer
+            let ctxA: RetiringCtxA
+            let entered = DispatchSemaphore(value: 0)
+            let clearReturned = DispatchSemaphore(value: 0)
+            private let lock = NSLock()
+            private var _clearMatched = true
+            private var _sawAFinished = false
+
+            init(host: AppleCameraHost, ptrA: UnsafeRawPointer, ctxA: RetiringCtxA) {
+                self.host = host
+                self.ptrA = ptrA
+                self.ctxA = ctxA
+            }
+
+            func onEmit() {
+                entered.signal()
+                let matched = host.clearEventSink(ifContextMatches: ptrA)
+                let finished = ctxA.isFinished
+                lock.lock()
+                _clearMatched = matched
+                _sawAFinished = finished
+                lock.unlock()
+                clearReturned.signal()
+            }
+
+            var clearMatched: Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                return _clearMatched
+            }
+
+            var sawAFinished: Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                return _sawAFinished
+            }
+        }
+
+        let trampolineA: NvDirectEventSinkFn = { ctx, _, _, _, _, _, _ in
+            guard let ctx else { return ModStatus.nullHandle.rawValue }
+            Unmanaged<RetiringCtxA>.fromOpaque(ctx).takeUnretainedValue().onEmit()
+            return ModStatus.ok.rawValue
+        }
+        let trampolineB: NvDirectEventSinkFn = { ctx, _, _, _, _, _, _ in
+            guard let ctx else { return ModStatus.nullHandle.rawValue }
+            Unmanaged<ClearingCtxB>.fromOpaque(ctx).takeUnretainedValue().onEmit()
+            return ModStatus.ok.rawValue
+        }
+
+        let host = AppleCameraHost()
+        let surface = NvSurfaceToken(surface_id: secondSwapSink == nil ? 205 : 206, reload_gen: 1)
+        let ctxA = RetiringCtxA(host: host, sinkC: secondSwapSink)
+        let ptrA = Unmanaged.passUnretained(ctxA).toOpaque()
+        let ctxB = ClearingCtxB(host: host, ptrA: UnsafeRawPointer(ptrA), ctxA: ctxA)
+        let ptrB = Unmanaged.passUnretained(ctxB).toOpaque()
+        ctxA.sinkB = NvDirectEventSink(sink_ctx: ptrB, emit_fn: trampolineB)
+        host.setEventSink(NvDirectEventSink(sink_ctx: ptrA, emit_fn: trampolineA))
+
+        // T1 enters `emit_fn(ptrA)`, re-entrantly swaps `sinkA -> sinkB`, and stays inside `emit_fn(ptrA)`.
+        let t1Done = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = nv_camera_apple_core_insert_headless_session(host.rawCore, surface)
+            t1Done.signal()
+        }
+        XCTAssertEqual(ctxA.swappedB.wait(timeout: .now() + 2.0), .success)
+
+        // T2 enters replacement `emit_fn(sinkB)` and calls `clear_if_ctx(ptrA)` while T1 is still active.
+        let t2Done = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = nv_camera_apple_core_insert_headless_session(host.rawCore, surface)
+            t2Done.signal()
+        }
+        XCTAssertEqual(ctxB.entered.wait(timeout: .now() + 2.0), .success)
+        XCTAssertTrue(waitUntilSinkCondition {
+            nv_camera_apple_core_sink_waiter_count(host.rawCore) >= 1
+        })
+
+        if secondSwapSink != nil {
+            // T1 swaps to `sinkC` while T2 is waiting: must NOT deadlock T1 or T2, and T2 must still wait for T1.
+            ctxA.allowSwapC.signal()
+            XCTAssertEqual(ctxA.swappedC.wait(timeout: .now() + 2.0), .success)
+        }
+
+        XCTAssertEqual(ctxB.clearReturned.wait(timeout: .now() + 0.05), .timedOut)
+        XCTAssertFalse(ctxA.isFinished)
+
+        // Releasing T1 must unblock T2 only after T1 finishes `emit_fn(ptrA)`.
+        ctxA.allowReturn.signal()
+        XCTAssertEqual(ctxB.clearReturned.wait(timeout: .now() + 2.0), .success)
+        XCTAssertEqual(t2Done.wait(timeout: .now() + 2.0), .success)
+        XCTAssertEqual(t1Done.wait(timeout: .now() + 2.0), .success)
+        XCTAssertTrue(ctxA.isFinished)
+        XCTAssertTrue(ctxB.sawAFinished)
+        XCTAssertFalse(ctxB.clearMatched)
+
+        host.setEventSink(NvDirectEventSink(sink_ctx: nil, emit_fn: nil))
+        host.opsPointer.pointee.on_surface_teardown?(host.opsPointer.pointee.host_ctx, surface)
+    }
+
+    func testReentrantClearIfCtxFromReplacementSinkDrainsRetiredCallback() {
+        runReplacementSinkClearRetiredTest(secondSwapSink: nil)
+    }
+
+    func testReentrantClearIfCtxFromReplacementSinkSurvivesConcurrentSwapByRetiredCallback() {
+        let sinkCBox = AtomicCounterBox()
+        let sinkC = NvDirectEventSink(
+            sink_ctx: Unmanaged.passUnretained(sinkCBox).toOpaque(),
+            emit_fn: countingSinkTrampoline
+        )
+        runReplacementSinkClearRetiredTest(secondSwapSink: sinkC)
+    }
 }
