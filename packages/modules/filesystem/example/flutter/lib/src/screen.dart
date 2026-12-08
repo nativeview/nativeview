@@ -214,7 +214,7 @@ class _FilesystemShowcaseScreenState extends State<FilesystemShowcaseScreen> {
                 for (final preset in kFilesystemPickerPresets)
                   FilledButton(
                     key: Key(preset.keyName),
-                    onPressed: () => ctrl.pickFiles(preset),
+                    onPressed: ctrl.pendingRequestId != null ? null : () => ctrl.pickFiles(preset),
                     child: Text(preset.label),
                   ),
                 OutlinedButton(
@@ -241,7 +241,9 @@ class _FilesystemShowcaseScreenState extends State<FilesystemShowcaseScreen> {
                 const SizedBox(width: 8),
                 FilledButton.tonal(
                   key: const Key('btn-save-file'),
-                  onPressed: () => ctrl.saveFile(defaultName: _saveNameController.text),
+                  onPressed: ctrl.pendingRequestId != null
+                      ? null
+                      : () => ctrl.saveFile(defaultName: _saveNameController.text),
                   child: const Text('Save File'),
                 ),
               ],
@@ -430,6 +432,8 @@ class _FilesystemShowcaseScreenState extends State<FilesystemShowcaseScreen> {
 
   Widget _buildLogCard(BuildContext context, FilesystemShowcaseController ctrl) {
     final scheme = Theme.of(context).colorScheme;
+    final total = ctrl.operationLog.length;
+    final logHeader = total > 10 ? 'Operation Log (Latest 10 of $total)' : 'Operation Log ($total)';
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -440,7 +444,8 @@ class _FilesystemShowcaseScreenState extends State<FilesystemShowcaseScreen> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: <Widget>[
                 Text(
-                  'Operation Log (${ctrl.operationLog.length})',
+                  logHeader,
+                  key: const Key('log-header'),
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
                 TextButton(

@@ -1,10 +1,13 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:filesystem_showcase_flutter/main.dart';
+import 'package:filesystem_showcase_flutter/src/driver_stub.dart' as web_stub;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nativeview_filesystem_dart/nativeview_filesystem_dart.dart';
+import 'package:nativeview_filesystem_dart/web.dart';
+import 'package:nativeview_host/nativeview_host.dart';
 
 void main() {
   testWidgets('standard paths, pickers, sandbox file CRUD, and validation probes work in widget UI',
@@ -142,5 +145,142 @@ void main() {
     // Disposal cleans up the temporary sandbox directory cleanly.
     driver.dispose();
     expect(Directory(rootPath).existsSync(), isFalse);
+  });
+
+  test('disposes lazily created NativeFilesystemDriver when switching from caller-owned InMemory driver',
+      () {
+    final callerMemory = InMemoryFilesystemDriver();
+    final controller = FilesystemShowcaseController(
+      driver: callerMemory,
+      initialMode: FilesystemDriverMode.inMemory,
+    );
+    controller.switchMode(FilesystemDriverMode.nativeDart);
+    final nativeRoot = controller.workspaceRoot;
+    expect(Directory(nativeRoot).existsSync(), isTrue);
+
+    controller.dispose();
+    expect(Directory(nativeRoot).existsSync(), isFalse);
+  });
+
+  testWidgets('disables picker buttons while pending, cancels prior request on concurrent call, and shows honest log count',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1200, 2000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final firstGate = Completer<List<String>?>();
+    final secondGate = Completer<List<String>?>();
+    var callCount = 0;
+    final driver = InMemoryFilesystemDriver(
+      onPick: (_, __) => ++callCount == 1 ? firstGate.future : secondGate.future,
+    );
+    final controller = FilesystemShowcaseController(
+      driver: driver,
+      initialMode: FilesystemDriverMode.inMemory,
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(FilesystemShowcaseApp(controller: controller));
+    await tester.pumpAndSettle();
+
+    // Start first pick -> UI picker and save triggers disable while dialog is active.
+    final pick1 = controller.pickFiles(kFilesystemPickerPresets.first);
+    await tester.pump();
+    final req1 = controller.pendingRequestId;
+    expect(req1, isNotNull);
+
+    final singleBtn = tester.widget<FilledButton>(find.byKey(const Key('preset-single-doc')));
+    expect(singleBtn.onPressed, isNull);
+    final saveBtn = tester.widget<FilledButton>(find.byKey(const Key('btn-save-file')));
+    expect(saveBtn.onPressed, isNull);
+
+    // Programmatic second pick cancels the first pending request instead of overwriting silently.
+    final pick2 = controller.pickFiles(kFilesystemPickerPresets[1]);
+    await tester.pump();
+    expect(driver.cancelledRequestIds, contains(req1));
+    expect(controller.pendingRequestId, isNot(req1));
+
+    secondGate.complete(<String>['/mem/sandbox/welcome.txt']);
+    await Future.wait<void>(<Future<void>>[pick1, pick2]);
+    await tester.pump();
+    expect(controller.pendingRequestId, isNull);
+    expect(controller.pickedPaths, <String>['/mem/sandbox/welcome.txt']);
+
+    // Drive > 10 log entries and verify log header accurately labels "Latest 10 of N".
+    for (var i = 0; i < 12; i++) {
+      controller.queryStandardPath(StandardPathKind.data);
+    }
+    await tester.pump();
+    final total = controller.operationLog.length;
+    expect(total, greaterThan(10));
+    expect(find.text('Operation Log (Latest 10 of $total)'), findsOneWidget);
+  });
+
+  test('rejects leading/trailing whitespace paths and reports ModStatus.unsupported on web stub',
+      () async {
+    for (final badPath in <String>[' welcome.txt', 'welcome.txt ', '\nwelcome.txt', 'notes/demo.txt\t']) {
+      expect(validateWorkspaceRelativePath(badPath), isNotNull, reason: 'Expected rejection for "$badPath"');
+    }
+
+    final driver = InMemoryFilesystemDriver();
+    expect(
+      () => driver.writeFileBytes(' padded.txt', Uint8List(0)),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'code', ModStatus.invalidArg.code)),
+    );
+
+    // Verify web stub reports ModStatus.unsupported cleanly across all operations.
+    final stub = web_stub.NativeFilesystemDriver();
+    expect(stub.workspaceRoot, '<unsupported on web>');
+    expect(
+      () => stub.standardPath(StandardPathKind.data),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'code', ModStatus.unsupported.code)),
+    );
+    expect(
+      () => stub.listWorkspace(),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'code', ModStatus.unsupported.code)),
+    );
+    await expectLater(
+      stub.pickFiles(const FilePickerOptions(
+        title: 'Open',
+        initialDir: null,
+        filters: <FileFilter>[],
+        allowMultiple: false,
+        pickDirectories: false,
+      )),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'code', ModStatus.unsupported.code)),
+    );
+    await expectLater(
+      stub.saveFile(const SaveFileOptions(
+        title: 'Save',
+        defaultName: 'out.txt',
+        initialDir: null,
+        filters: <FileFilter>[],
+      )),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'code', ModStatus.unsupported.code)),
+    );
+    stub.cancelPicker(1);
+    stub.dispose();
+
+    // Audit web-reachable showcase files for zero unconditional dart:io / dart:ffi imports.
+    for (final rel in <String>[
+      'lib/main.dart',
+      'lib/src/controller.dart',
+      'lib/src/driver.dart',
+      'lib/src/driver_stub.dart',
+      'lib/src/presets.dart',
+      'lib/src/screen.dart',
+      'lib/src/validation.dart',
+    ]) {
+      final source = File(rel).readAsStringSync();
+      expect(source, isNot(contains("import 'dart:io'")), reason: '$rel must stay web-safe');
+      expect(source, isNot(contains("import 'dart:ffi'")), reason: '$rel must stay web-safe');
+      expect(
+        source,
+        isNot(contains('nativeview_filesystem_dart/nativeview_filesystem_dart.dart')),
+        reason: '$rel must import web.dart only',
+      );
+      expect(source, isNot(contains('nativeview_host/ffi.dart')), reason: '$rel must not import ffi.dart');
+    }
   });
 }

@@ -35,11 +35,11 @@ final class LoggedFilesystemOp {
 final class FilesystemShowcaseController extends ChangeNotifier {
   FilesystemShowcaseController({
     FilesystemShowcaseDriver? driver,
-    FilesystemDriverMode initialMode = FilesystemDriverMode.nativeDart,
-  }) : _mode = initialMode {
+    FilesystemDriverMode? initialMode,
+  }) : _mode = initialMode ??
+            (kIsWeb ? FilesystemDriverMode.inMemory : FilesystemDriverMode.nativeDart) {
     if (driver != null) {
       _activeDriver = driver;
-      _ownsActiveDriver = false;
       if (driver is InMemoryFilesystemDriver) {
         _inMemoryDriver = driver;
         _mode = FilesystemDriverMode.inMemory;
@@ -48,12 +48,13 @@ final class FilesystemShowcaseController extends ChangeNotifier {
         _mode = FilesystemDriverMode.nativeDart;
       }
     } else {
-      _ownsActiveDriver = true;
       if (_mode == FilesystemDriverMode.nativeDart) {
         _nativeDriver = NativeFilesystemDriver();
+        _ownsNativeDriver = true;
         _activeDriver = _nativeDriver!;
       } else {
         _inMemoryDriver = InMemoryFilesystemDriver();
+        _ownsInMemoryDriver = true;
         _activeDriver = _inMemoryDriver!;
       }
     }
@@ -65,7 +66,8 @@ final class FilesystemShowcaseController extends ChangeNotifier {
   NativeFilesystemDriver? _nativeDriver;
   InMemoryFilesystemDriver? _inMemoryDriver;
   late FilesystemShowcaseDriver _activeDriver;
-  late final bool _ownsActiveDriver;
+  bool _ownsNativeDriver = false;
+  bool _ownsInMemoryDriver = false;
 
   final Map<StandardPathKind, String> _standardPaths = <StandardPathKind, String>{};
   List<String> _pickedPaths = const <String>[];
@@ -115,10 +117,16 @@ final class FilesystemShowcaseController extends ChangeNotifier {
     cancelPendingPicker();
     _mode = nextMode;
     if (nextMode == FilesystemDriverMode.nativeDart) {
-      _nativeDriver ??= NativeFilesystemDriver();
+      if (_nativeDriver == null) {
+        _nativeDriver = NativeFilesystemDriver();
+        _ownsNativeDriver = true;
+      }
       _activeDriver = _nativeDriver!;
     } else {
-      _inMemoryDriver ??= InMemoryFilesystemDriver();
+      if (_inMemoryDriver == null) {
+        _inMemoryDriver = InMemoryFilesystemDriver();
+        _ownsInMemoryDriver = true;
+      }
       _activeDriver = _inMemoryDriver!;
     }
     _selectedFilePath = null;
@@ -208,6 +216,7 @@ final class FilesystemShowcaseController extends ChangeNotifier {
       return;
     }
 
+    cancelPendingPicker();
     _validationErrors = const <String>[];
     _lastError = null;
     final reqId = _nextRequestId++;
@@ -218,6 +227,7 @@ final class FilesystemShowcaseController extends ChangeNotifier {
     try {
       final paths = await _activeDriver.pickFiles(options, requestId: reqId);
       if (_disposed) return;
+      if (_pendingRequestId != null && _pendingRequestId != reqId) return;
       if (_pendingRequestId == reqId) {
         _pendingRequestId = null;
       }
@@ -228,6 +238,7 @@ final class FilesystemShowcaseController extends ChangeNotifier {
       );
     } on Object catch (err) {
       if (_disposed) return;
+      if (_pendingRequestId != null && _pendingRequestId != reqId) return;
       if (_pendingRequestId == reqId) {
         _pendingRequestId = null;
       }
@@ -269,6 +280,7 @@ final class FilesystemShowcaseController extends ChangeNotifier {
       return;
     }
 
+    cancelPendingPicker();
     _validationErrors = const <String>[];
     _lastError = null;
     final reqId = _nextRequestId++;
@@ -279,6 +291,7 @@ final class FilesystemShowcaseController extends ChangeNotifier {
     try {
       final path = await _activeDriver.saveFile(opts, requestId: reqId);
       if (_disposed) return;
+      if (_pendingRequestId != null && _pendingRequestId != reqId) return;
       if (_pendingRequestId == reqId) {
         _pendingRequestId = null;
       }
@@ -287,6 +300,7 @@ final class FilesystemShowcaseController extends ChangeNotifier {
       _recordSuccess(path == null ? 'Save File dismissed (no path)' : 'Save File -> $path');
     } on Object catch (err) {
       if (_disposed) return;
+      if (_pendingRequestId != null && _pendingRequestId != reqId) return;
       if (_pendingRequestId == reqId) {
         _pendingRequestId = null;
       }
@@ -313,6 +327,7 @@ final class FilesystemShowcaseController extends ChangeNotifier {
       _workspaceEntries = _activeDriver.listWorkspace();
       _lastError = null;
     } on Object catch (err) {
+      _workspaceEntries = const <WorkspaceFileEntry>[];
       final msg = formatFilesystemError(err);
       _lastError = msg;
       _recordFailure('List workspace failed: $msg');
@@ -549,8 +564,10 @@ final class FilesystemShowcaseController extends ChangeNotifier {
       _pendingRequestId = null;
       _activeDriver.cancelPicker(reqId);
     }
-    if (_ownsActiveDriver) {
+    if (_ownsNativeDriver) {
       _nativeDriver?.dispose();
+    }
+    if (_ownsInMemoryDriver) {
       _inMemoryDriver?.dispose();
     }
     super.dispose();

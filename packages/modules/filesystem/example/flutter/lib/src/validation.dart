@@ -36,13 +36,16 @@ String? validateWorkspaceRelativePath(String rawPath) {
   if (trimmed.isEmpty) {
     return 'Path must contain visible characters.';
   }
-  if (trimmed.startsWith('/') || trimmed.startsWith(r'\')) {
+  if (trimmed != rawPath) {
+    return 'Sandbox path must not have leading or trailing whitespace.';
+  }
+  if (rawPath.startsWith('/') || rawPath.startsWith(r'\')) {
     return 'Sandbox path must be relative, not absolute.';
   }
-  if (trimmed.contains(r'\')) {
+  if (rawPath.contains(r'\')) {
     return "Sandbox path must use '/' separators.";
   }
-  for (final segment in trimmed.split('/')) {
+  for (final segment in rawPath.split('/')) {
     if (segment.isEmpty || segment == '.' || segment == '..') {
       return "Sandbox path must not contain empty, '.', or '..' traversal segments.";
     }
@@ -62,34 +65,8 @@ String? validateWorkspacePayload(String content) {
   return null;
 }
 
-/// Normalizes a file extension (`*.png`, `.md`, `txt`) matching `nv_fs_c_sanitize_extension`.
-String? sanitizeFilterExtension(String raw) {
-  var s = raw.trim();
-  if (s.isEmpty) return null;
-  if (s.startsWith('*.')) {
-    s = s.substring(2);
-  }
-  while (s.startsWith('.')) {
-    s = s.substring(1);
-  }
-  if (s.isEmpty) return null;
-  for (var i = 0; i < s.length; i++) {
-    final code = s.codeUnitAt(i);
-    if (code <= 0x20 ||
-        code == 0x7F ||
-        code == 0x2F || // '/'
-        code == 0x5C || // '\'
-        code == 0x3B || // ';'
-        code == 0x3A || // ':'
-        code == 0x2A || // '*'
-        code == 0x3F) {
-      return null;
-    }
-  }
-  return s;
-}
-
-/// Validates a [FileFilter] against naming and extension rules.
+/// Validates a [FileFilter] against naming and extension rules using shared
+/// `nativeview_filesystem_dart/web.dart` helpers.
 List<String> validateFileFilter(FileFilter filter) {
   final errors = <String>[];
   if (filter.name.trim().isEmpty) {
@@ -107,8 +84,7 @@ List<String> validateFileFilter(FileFilter filter) {
       errors.add('Extension filter must not contain embedded NUL bytes.');
       continue;
     }
-    final trimmed = rawExt.trim();
-    if (trimmed == '*' || trimmed == '*.*') {
+    if (isWildcardExtension(rawExt)) {
       continue;
     }
     if (sanitizeFilterExtension(rawExt) == null) {

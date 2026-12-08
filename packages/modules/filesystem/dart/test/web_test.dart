@@ -22,4 +22,50 @@ void main() {
     expect(opts.allowMultiple, isTrue);
     expect(opts.filters.single.extensions, const <String>['md', 'mdx']);
   });
+
+  test('sanitizeFilterExtension and isWildcardExtension match helpers_c.h exactly', () {
+    expect(isWildcardExtension('*'), isTrue);
+    expect(isWildcardExtension('*.*'), isTrue);
+    expect(isWildcardExtension(' \t*\t '), isTrue);
+    expect(isWildcardExtension('\t*.* '), isTrue);
+    expect(isWildcardExtension(''), isFalse);
+    expect(isWildcardExtension('*.png'), isFalse);
+    // Only ASCII space/tab are trimmed; CR/LF must not be trimmed into a wildcard.
+    expect(isWildcardExtension('\n*'), isFalse);
+    expect(isWildcardExtension('*\r'), isFalse);
+
+    expect(sanitizeFilterExtension('png'), 'png');
+    expect(sanitizeFilterExtension('.md'), 'md');
+    expect(sanitizeFilterExtension('..txt'), 'txt');
+    expect(sanitizeFilterExtension('*.webp'), 'webp');
+    expect(sanitizeFilterExtension(' \t*.tar.gz\t '), 'tar.gz');
+
+    for (final invalid in <String>[
+      '',
+      '   \t ',
+      '.',
+      '*.',
+      '*',
+      '*.*',
+      '\npng',
+      'png\n',
+      'png\r',
+      'a b',
+      'bad\u0000ext',
+      'bad\u001fext',
+      'bad\u007fext',
+      'bad/ext',
+      r'bad\ext',
+      'a;b',
+      'a:b',
+      'a*b',
+      'a?b',
+    ]) {
+      expect(
+        sanitizeFilterExtension(invalid),
+        isNull,
+        reason: 'expected null for ${invalid.codeUnits}',
+      );
+    }
+  });
 }
