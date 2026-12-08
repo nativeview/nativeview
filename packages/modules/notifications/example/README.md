@@ -1,6 +1,6 @@
 # `nativeview-notifications` Standalone Showcase Examples
 
-Interactive cross-platform showcases exercising `nativeview-notifications` across Desktop Skia, Web WASM, Apple SwiftUI (macOS), Linux GTK4 + GIO D-Bus, Android, and Flutter:
+Interactive cross-platform showcases exercising `nativeview-notifications` across Desktop Skia, Web WASM, Apple SwiftUI (macOS & iOS Simulator), Linux GTK4 + GIO D-Bus, Android, and Flutter:
 
 - Checking and requesting notification permission (`check_permission` / `request_permission`),
 - Posting instant and delayed notifications with title, body, subtitle, tag, urgency, silent delivery, and action buttons,
@@ -48,6 +48,19 @@ Standalone SwiftPM showcase in `packages/modules/notifications/example/macos/` d
 swift run --package-path packages/modules/notifications/example/macos NotificationsShowcaseApp
 swift build --package-path packages/modules/notifications/example/macos -Xswiftc -warnings-as-errors
 swift test --package-path packages/modules/notifications/example/macos -Xswiftc -warnings-as-errors
+```
+
+## Apple iOS Simulator Showcase (`ios/`)
+
+Standalone bundled iOS Simulator `.app` (`packages/modules/notifications/example/ios/`) mounting the shared `ShowcaseKit` (`NotificationsShowcaseView`) over `AppleNotificationsHost` (`UNUserNotificationCenter`) and the simulated driver.
+
+```bash
+# Build NvNotificationsShowcase.app for iOS Simulator (Swift 6, warnings as errors)
+./packages/modules/notifications/example/ios/build-simulator.sh
+
+# Install and launch on a booted iOS Simulator
+xcrun simctl install booted packages/modules/notifications/example/ios/build/NvNotificationsShowcase.app
+xcrun simctl launch booted io.github.nativeview.notifications-showcase
 ```
 
 ## Linux GTK4 + GIO D-Bus (`linux/`)

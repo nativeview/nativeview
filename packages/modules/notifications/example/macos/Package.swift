@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "NotificationsShowcaseApple",
-    platforms: [.macOS(.v13)],
+    platforms: [.macOS(.v13), .iOS(.v16)],
     products: [
         .library(name: "ShowcaseKit", targets: ["ShowcaseKit"]),
         .executable(name: "NotificationsShowcaseApp", targets: ["NotificationsShowcaseApp"]),
