@@ -146,8 +146,13 @@ pub fn generate_hybrid_dart(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>,
         if import_host_ffi {
             writeln!(out, "import 'package:nativeview_host/ffi.dart';");
         }
+        let ffi_uses_types = !spec.enums.is_empty()
+            || !spec.structs.is_empty()
+            || spec.modules.iter().any(|m| !m.events.is_empty());
         writeln!(out);
-        writeln!(out, "import '{types_file}';");
+        if ffi_uses_types {
+            writeln!(out, "import '{types_file}';");
+        }
         writeln!(out, "export '{types_file}';");
         writeln!(out);
         out.push_str(&ffi_str);
