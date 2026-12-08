@@ -34,6 +34,8 @@ class VaultShowcaseController extends ChangeNotifier {
         _unsupportedBackend =
             unsupportedBackend ?? const UnsupportedSecureStoreBackend();
 
+  static const String _probeService = 'io.github.nativeview.secure-store.probe';
+
   final InMemorySecureStoreBackend _memoryBackend;
   final SecureStoreBackend _unsupportedBackend;
 
@@ -91,6 +93,7 @@ class VaultShowcaseController extends ChangeNotifier {
       return;
     }
     _mode = next;
+    _lastReadBytes = null;
     _lastError = null;
     _statusMessage = 'Switched backend to ${next.label}';
     notifyListeners();
@@ -194,7 +197,7 @@ class VaultShowcaseController extends ChangeNotifier {
   }
 
   void probeEmptyAccount() {
-    _runValidationProbe('empty account', _service, '');
+    _runValidationProbe('empty account', _probeService, '');
   }
 
   void probeEmbeddedNulService() {
@@ -202,7 +205,7 @@ class VaultShowcaseController extends ChangeNotifier {
   }
 
   void probeEmbeddedNulAccount() {
-    _runValidationProbe('embedded NUL account', _service, 'bad\u0000acct');
+    _runValidationProbe('embedded NUL account', _probeService, 'bad\u0000acct');
   }
 
   void clearLogs() {
@@ -216,9 +219,13 @@ class VaultShowcaseController extends ChangeNotifier {
       _recordError('Validation probe ($label) unexpectedly succeeded');
     } on DirectException catch (err) {
       final detail = _describeDirect(err);
-      _lastError = 'Rejected $label as expected: $detail';
-      _statusMessage = 'Validation probe passed ($label)';
-      _appendLog('PROBE [${_mode.label}] $label -> $detail', isError: false);
+      if (err.statusCode != ModStatus.invalidArg.code) {
+        _recordError('Validation probe ($label) returned unexpected status: $detail');
+      } else {
+        _lastError = 'Rejected $label as expected: $detail';
+        _statusMessage = 'Validation probe passed ($label)';
+        _appendLog('PROBE [${_mode.label}] $label -> $detail', isError: false);
+      }
     }
     notifyListeners();
   }

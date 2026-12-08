@@ -47,30 +47,23 @@ public final class MemoryVaultDriver: VaultDriver, @unchecked Sendable {
     public init() {}
 
     public func get(service: String, account: String) throws -> [UInt8]? {
-        try validate(service: service, account: account)
+        try AppleSecureStoreHost.validateKey(service: service, account: account)
         lock.lock()
         defer { lock.unlock() }
         return entries[Key(service: service, account: account)]
     }
 
     public func set(service: String, account: String, secret: [UInt8]) throws {
-        try validate(service: service, account: account)
+        try AppleSecureStoreHost.validateKey(service: service, account: account)
         lock.lock()
         defer { lock.unlock() }
         entries[Key(service: service, account: account)] = secret
     }
 
     public func delete(service: String, account: String) throws -> Bool {
-        try validate(service: service, account: account)
+        try AppleSecureStoreHost.validateKey(service: service, account: account)
         lock.lock()
         defer { lock.unlock() }
         return entries.removeValue(forKey: Key(service: service, account: account)) != nil
-    }
-
-    private func validate(service: String, account: String) throws {
-        if service.isEmpty || account.isEmpty
-            || service.utf8.contains(0) || account.utf8.contains(0) {
-            throw DirectError.status(ModStatus.invalidArg.rawValue)
-        }
     }
 }

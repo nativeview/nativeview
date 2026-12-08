@@ -10,7 +10,17 @@ public struct AuditLogEntry: Identifiable, Equatable, Sendable {
 
 @MainActor
 public final class SecureStoreShowcaseController: ObservableObject {
-    @Published public var mode: DriverMode
+    private static let probeService = "io.github.nativeview.secure-store.probe"
+
+    @Published public var mode: DriverMode {
+        didSet {
+            if oldValue != mode {
+                lastReadBytes = nil
+                lastError = nil
+                statusMessage = "Switched driver to \(mode.rawValue)"
+            }
+        }
+    }
     @Published public var service: String = "io.github.nativeview.secure-store.showcase"
     @Published public var account: String = "api-token"
     @Published public var secretText: String = "nv_demo_token_2026"
@@ -115,7 +125,7 @@ public final class SecureStoreShowcaseController: ObservableObject {
     }
 
     public func probeEmptyAccount() {
-        runValidationProbe(label: "empty account", service: service, account: "")
+        runValidationProbe(label: "empty account", service: Self.probeService, account: "")
     }
 
     public func probeEmbeddedNulService() {
@@ -123,7 +133,7 @@ public final class SecureStoreShowcaseController: ObservableObject {
     }
 
     public func probeEmbeddedNulAccount() {
-        runValidationProbe(label: "embedded NUL account", service: service, account: "bad\0acct")
+        runValidationProbe(label: "embedded NUL account", service: Self.probeService, account: "bad\0acct")
     }
 
     public func clearLogs() {
@@ -134,11 +144,13 @@ public final class SecureStoreShowcaseController: ObservableObject {
         do {
             _ = try activeDriver.get(service: service, account: account)
             recordError("Validation probe (\(label)) unexpectedly succeeded")
-        } catch {
-            let detail = describeError(error)
+        } catch DirectError.status(ModStatus.invalidArg.rawValue) {
+            let detail = describeError(DirectError.status(ModStatus.invalidArg.rawValue))
             lastError = "Rejected \(label) as expected: \(detail)"
             statusMessage = "Validation probe passed (\(label))"
             appendLog("PROBE [\(mode.rawValue)] \(label) -> \(detail)", isError: false)
+        } catch {
+            recordError("Validation probe (\(label)) returned unexpected error: \(describeError(error))")
         }
     }
 

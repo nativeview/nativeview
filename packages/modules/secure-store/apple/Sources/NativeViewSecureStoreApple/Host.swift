@@ -26,6 +26,15 @@ private func appleSecureStoreReadCallback(
 public final class AppleSecureStoreHost: HybridSecureStoreHost, @unchecked Sendable {
     public init() {}
 
+    /// Validates service and account identifiers against the canonical SecureStore key policy
+    /// (non-empty and free of embedded NUL bytes), throwing `DirectError.status(ModStatus.invalidArg.rawValue)`.
+    public static func validateKey(service: String, account: String) throws {
+        if service.isEmpty || account.isEmpty
+            || service.utf8.contains(0) || account.utf8.contains(0) {
+            throw DirectError.status(ModStatus.invalidArg.rawValue)
+        }
+    }
+
     public func get(surface: NvSurfaceToken, service: String, account: String) throws -> [UInt8]? {
         _ = surface
         let box = AppleSecretBox()

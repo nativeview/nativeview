@@ -42,18 +42,53 @@ final class SecureStoreShowcaseTests: XCTestCase {
     func testValidationProbesOnInMemoryAndAppleKeychainHost() {
         for mode in [DriverMode.inMemory, DriverMode.appleKeychain] {
             let controller = SecureStoreShowcaseController(initialMode: mode)
+            // Mutate editable service to an invalid value to verify account probes stay decoupled.
+            controller.service = ""
 
             controller.probeEmptyService()
             XCTAssertTrue(controller.lastError?.contains("invalidArg") == true, "mode=\(mode)")
+            XCTAssertTrue(controller.statusMessage.contains("Validation probe passed"), "mode=\(mode)")
 
             controller.probeEmptyAccount()
             XCTAssertTrue(controller.lastError?.contains("invalidArg") == true, "mode=\(mode)")
+            XCTAssertTrue(controller.statusMessage.contains("Validation probe passed"), "mode=\(mode)")
 
             controller.probeEmbeddedNulService()
             XCTAssertTrue(controller.lastError?.contains("invalidArg") == true, "mode=\(mode)")
+            XCTAssertTrue(controller.statusMessage.contains("Validation probe passed"), "mode=\(mode)")
 
             controller.probeEmbeddedNulAccount()
             XCTAssertTrue(controller.lastError?.contains("invalidArg") == true, "mode=\(mode)")
+            XCTAssertTrue(controller.statusMessage.contains("Validation probe passed"), "mode=\(mode)")
         }
+    }
+
+    func testValidationProbeRejectsNonInvalidArgStatusAndModeSwitchClearsReadout() {
+        final class FailingDriver: VaultDriver, @unchecked Sendable {
+            func get(service: String, account: String) throws -> [UInt8]? {
+                throw DirectError.status(ModStatus.permissionDenied.rawValue)
+            }
+            func set(service: String, account: String, secret: [UInt8]) throws {}
+            func delete(service: String, account: String) throws -> Bool { false }
+        }
+
+        let controller = SecureStoreShowcaseController(
+            initialMode: .inMemory,
+            keychainDriver: FailingDriver(),
+            memoryDriver: MemoryVaultDriver()
+        )
+        controller.storeUtf8Secret()
+        controller.readSecret()
+        XCTAssertNotNil(controller.lastReadBytes)
+
+        // Switching mode clears stale lastReadBytes immediately.
+        controller.mode = .appleKeychain
+        XCTAssertNil(controller.lastReadBytes)
+        XCTAssertEqual(controller.formattedReadValue, "<not found>")
+
+        // A driver returning permissionDenied instead of invalidArg must fail the validation probe.
+        controller.probeEmptyService()
+        XCTAssertEqual(controller.statusMessage, "Operation failed")
+        XCTAssertTrue(controller.lastError?.contains("unexpected error") == true)
     }
 }

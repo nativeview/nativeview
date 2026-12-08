@@ -31,8 +31,8 @@ class SecureStoreShowcaseScreen extends StatefulWidget {
 }
 
 class _SecureStoreShowcaseScreenState extends State<SecureStoreShowcaseScreen> {
-  late final VaultShowcaseController _controller;
-  late final bool _ownsController;
+  late VaultShowcaseController _controller;
+  late bool _ownsController;
   late final TextEditingController _serviceInput;
   late final TextEditingController _accountInput;
   late final TextEditingController _secretInput;
@@ -45,6 +45,19 @@ class _SecureStoreShowcaseScreenState extends State<SecureStoreShowcaseScreen> {
     _serviceInput = TextEditingController(text: _controller.service);
     _accountInput = TextEditingController(text: _controller.account);
     _secretInput = TextEditingController(text: _controller.secretText);
+  }
+
+  @override
+  void didUpdateWidget(covariant SecureStoreShowcaseScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.controller, widget.controller)) {
+      if (_ownsController) {
+        _controller.dispose();
+      }
+      _ownsController = widget.controller == null;
+      _controller = widget.controller ?? VaultShowcaseController();
+      _syncInputsFromController();
+    }
   }
 
   @override
@@ -73,12 +86,14 @@ class _SecureStoreShowcaseScreenState extends State<SecureStoreShowcaseScreen> {
           appBar: AppBar(
             title: const Text('NativeView Secure Store — Flutter Showcase'),
             actions: <Widget>[
-              Padding(
-                padding: const EdgeInsets.only(right: 12),
-                child: Chip(
-                  label: Text('Entries: ${_controller.memoryEntryCount}'),
+              if (_controller.mode == ShowcaseBackendMode.inMemory)
+                Padding(
+                  padding: const EdgeInsets.only(right: 12),
+                  child: Chip(
+                    key: const Key('entries-count-chip'),
+                    label: Text('Entries: ${_controller.memoryEntryCount}'),
+                  ),
                 ),
-              ),
             ],
           ),
           body: SingleChildScrollView(

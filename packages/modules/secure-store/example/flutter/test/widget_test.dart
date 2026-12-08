@@ -41,26 +41,33 @@ void main() {
     expect(find.text('<not found>'), findsOneWidget);
   });
 
-  testWidgets('reports ModStatus.unsupported honestly with no plaintext fallback',
+  testWidgets('reports ModStatus.unsupported honestly, clears stale readout, and hides Entries chip',
       (tester) async {
     final controller = VaultShowcaseController();
     addTearDown(controller.dispose);
 
     await tester.pumpWidget(SecureStoreShowcaseApp(controller: controller));
+    expect(find.byKey(const Key('entries-count-chip')), findsOneWidget);
 
-    await tester.tap(find.text('Unbound (Unsupported)'));
-    await tester.pump();
+    await tapVisible(tester, find.text('Set UTF-8 Secret'));
+    await tapVisible(tester, find.text('Get Secret'));
+    expect(controller.lastReadBytes, isNotNull);
 
-    await tester.tap(find.text('Set UTF-8 Secret'));
-    await tester.pump();
+    await tapVisible(tester, find.text('Unbound (Unsupported)'));
+    expect(controller.lastReadBytes, isNull);
+    expect(find.text('<not found>'), findsOneWidget);
+    expect(find.byKey(const Key('entries-count-chip')), findsNothing);
+
+    await tapVisible(tester, find.text('Set UTF-8 Secret'));
     expect(controller.lastError, contains('${ModStatus.unsupported.code}'));
   });
 
-  testWidgets('rejects empty and NUL-containing service/account probes', (
+  testWidgets('rejects empty and NUL-containing service/account probes independently of editable service', (
     tester,
   ) async {
     final controller = VaultShowcaseController();
     addTearDown(controller.dispose);
+    controller.setService('');
 
     await tester.pumpWidget(SecureStoreShowcaseApp(controller: controller));
 
@@ -78,6 +85,65 @@ void main() {
         contains('${ModStatus.invalidArg.code}'),
         reason: 'probe $label must report ModStatus.invalidArg',
       );
+      expect(controller.statusMessage, contains('Validation probe passed'));
     }
+  });
+
+  testWidgets('swapping controller via didUpdateWidget rebinds state, resyncs inputs, and disposes owned controllers',
+      (tester) async {
+    final first = VaultShowcaseController()
+      ..setService('svc.alpha')
+      ..setAccount('acct.alpha')
+      ..setSecretText('secret-alpha');
+    final second = VaultShowcaseController()
+      ..setService('svc.beta')
+      ..setAccount('acct.beta')
+      ..setSecretText('secret-beta');
+    addTearDown(first.dispose);
+    addTearDown(second.dispose);
+
+    // Start with internally owned controller (`controller: null`).
+    await tester.pumpWidget(const SecureStoreShowcaseApp());
+    expect(
+      tester.widget<TextField>(find.byKey(const Key('account-field'))).controller?.text,
+      'api-token',
+    );
+
+    // Swap from owned -> external `first`: inputs resync to `first`.
+    await tester.pumpWidget(SecureStoreShowcaseApp(controller: first));
+    await tester.pump();
+    expect(
+      tester.widget<TextField>(find.byKey(const Key('service-field'))).controller?.text,
+      'svc.alpha',
+    );
+    expect(
+      tester.widget<TextField>(find.byKey(const Key('account-field'))).controller?.text,
+      'acct.alpha',
+    );
+    expect(
+      tester.widget<TextField>(find.byKey(const Key('secret-field'))).controller?.text,
+      'secret-alpha',
+    );
+
+    // Swap from external `first` -> external `second`: inputs resync to `second`, and `first` stays usable.
+    await tester.pumpWidget(SecureStoreShowcaseApp(controller: second));
+    await tester.pump();
+    expect(
+      tester.widget<TextField>(find.byKey(const Key('service-field'))).controller?.text,
+      'svc.beta',
+    );
+    expect(
+      tester.widget<TextField>(find.byKey(const Key('account-field'))).controller?.text,
+      'acct.beta',
+    );
+    expect(
+      tester.widget<TextField>(find.byKey(const Key('secret-field'))).controller?.text,
+      'secret-beta',
+    );
+
+    // Mutations on `second` through the UI work against `second`, not `first`.
+    await tapVisible(tester, find.text('Set UTF-8 Secret'));
+    expect(second.memoryEntryCount, 1);
+    expect(first.memoryEntryCount, 0);
   });
 }

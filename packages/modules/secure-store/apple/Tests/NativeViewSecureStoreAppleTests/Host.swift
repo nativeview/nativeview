@@ -9,7 +9,15 @@ final class AppleSecureStoreHostTests: XCTestCase {
 
     func testRejectsEmptyAndNulKeys() {
         let host = AppleSecureStoreHost()
+        XCTAssertNoThrow(try AppleSecureStoreHost.validateKey(service: "svc", account: "acct"))
         for (svc, acct) in [("", "acct"), ("svc", ""), ("s\0vc", "acct"), ("svc", "a\0ct")] {
+            XCTAssertThrowsError(try AppleSecureStoreHost.validateKey(service: svc, account: acct)) { err in
+                guard case DirectError.status(let code) = err else {
+                    XCTFail("unexpected error: \(err)")
+                    return
+                }
+                XCTAssertEqual(code, ModStatus.invalidArg.rawValue)
+            }
             XCTAssertThrowsError(try host.get(surface: surface, service: svc, account: acct)) { err in
                 guard case DirectError.status(let code) = err else {
                     XCTFail("unexpected error: \(err)")
