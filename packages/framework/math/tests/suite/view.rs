@@ -6,7 +6,10 @@ use std::rc::Rc;
 use nativeview_abi::{ColorRgba, FrameId, SurfaceId};
 use nativeview_math::{math_view, MathDisplayMode, MathRenderMode, MathView, MathViewProps};
 use nativeview_reactive::Signal;
-use nativeview_tables::tables::{register_core_tables, Accessibility, AriaRole, TextContent};
+use nativeview_store::Rgba;
+use nativeview_tables::tables::{
+    register_core_tables, Accessibility, AlignSelf, AriaRole, Layout, TextContent, Typography,
+};
 use nativeview_view::{view, ReactiveSurface};
 
 #[test]
@@ -26,13 +29,49 @@ fn math_view_mounts_and_sets_accessible_spoken_label() {
     surface.reconcile(FrameId(1));
 
     let store = surface.store();
-    let has_img_aria = store.live_nodes().any(|id| {
+    let img_node = store.live_nodes().find(|&id| {
         store.try_row::<Accessibility>(id).is_some_and(|a| {
             a.role() == Some(AriaRole::Image)
+                && !a.hidden()
                 && a.label().contains("square root of b squared minus 4 a c")
         })
     });
-    assert!(has_img_aria, "expected AriaRole::Image with spoken math label");
+    assert!(img_node.is_some(), "expected visible AriaRole::Image root with spoken math label");
+
+    let hidden_wrapper = store.live_nodes().find(|&id| {
+        store
+            .try_row::<Accessibility>(id)
+            .is_some_and(|a| a.hidden())
+    });
+    assert!(
+        hidden_wrapper.is_some(),
+        "expected aria-hidden visual subtree wrapper so screen readers do not double-read symbols"
+    );
+
+    // Every decorative TextContent leaf must be nested beneath an aria-hidden ancestor.
+    let mut text_count = 0usize;
+    for id in store.live_nodes() {
+        if store.try_row::<TextContent>(id).is_some() {
+            text_count += 1;
+            let mut cur = Some(id);
+            let mut has_hidden_ancestor = false;
+            while let Some(node_id) = cur {
+                if store
+                    .try_row::<Accessibility>(node_id)
+                    .is_some_and(|a| a.hidden())
+                {
+                    has_hidden_ancestor = true;
+                    break;
+                }
+                cur = store.parent(node_id);
+            }
+            assert!(
+                has_hidden_ancestor,
+                "decorative text node {id:?} must have an aria-hidden ancestor"
+            );
+        }
+    }
+    assert!(text_count > 0, "expected decorative native text nodes");
 
     let has_radical_text = store.live_nodes().any(|id| {
         store
@@ -133,4 +172,115 @@ fn math_view_renders_big_ops_accents_styles_colors_and_cases() {
     assert!(store.live_nodes().any(|id| {
         store.try_row::<TextContent>(id).is_some_and(|t| t.text().contains('ℝ'))
     }));
+}
+
+#[test]
+fn math_view_compact_mode_script_alignment_currentcolor_and_matrix_columns() {
+    register_core_tables();
+
+    // Compact mode tightens inline script/fraction font size compared to Native mode.
+    let mut native_inline = ReactiveSurface::new(SurfaceId::from_raw_or_null(5), || {
+        MathView::builder()
+            .tex(r"\frac{a}{b} + x^2")
+            .display(MathDisplayMode::Inline)
+            .font_size(20.0)
+            .mode(MathRenderMode::Native)
+            .build()
+    });
+    native_inline.reconcile(FrameId(1));
+
+    let mut compact_inline = ReactiveSurface::new(SurfaceId::from_raw_or_null(6), || {
+        MathView::builder()
+            .tex(r"\frac{a}{b} + x^2")
+            .display(MathDisplayMode::Inline)
+            .font_size(20.0)
+            .mode(MathRenderMode::Compact)
+            .build()
+    });
+    compact_inline.reconcile(FrameId(1));
+
+    let find_text_font_size = |surface: &ReactiveSurface, target: &str| -> f32 {
+        let store = surface.store();
+        store
+            .live_nodes()
+            .find_map(|id| {
+                store
+                    .try_row::<TextContent>(id)
+                    .filter(|t| t.text() == target)
+                    .and_then(|_| store.try_row::<Typography>(id))
+                    .map(|t| t.font_size())
+            })
+            .unwrap_or(0.0)
+    };
+    assert!(
+        find_text_font_size(&compact_inline, "a") < find_text_font_size(&native_inline, "a"),
+        "Compact inline fraction must use tighter font size than Native"
+    );
+    assert!(
+        find_text_font_size(&compact_inline, "2") < find_text_font_size(&native_inline, "2"),
+        "Compact inline script must use tighter font size than Native"
+    );
+
+    // Single sup aligns FlexStart, single sub aligns FlexEnd, and currentcolor resets color.
+    let mut scripts_and_color = ReactiveSurface::new(SurfaceId::from_raw_or_null(7), || {
+        MathView::builder()
+            .tex(r"x^2 + y_i + \textcolor{red}{a + \textcolor{currentcolor}{b}}")
+            .display(MathDisplayMode::Display)
+            .build()
+    });
+    scripts_and_color.reconcile(FrameId(1));
+    let store = scripts_and_color.store();
+    let has_flex_start = store.live_nodes().any(|id| {
+        store
+            .try_row::<Layout>(id)
+            .is_some_and(|l| l.align_self() == AlignSelf::FlexStart)
+    });
+    let has_flex_end = store.live_nodes().any(|id| {
+        store
+            .try_row::<Layout>(id)
+            .is_some_and(|l| l.align_self() == AlignSelf::FlexEnd)
+    });
+    assert!(has_flex_start, "single superscript must align FlexStart");
+    assert!(has_flex_end, "single subscript must align FlexEnd");
+
+    let a_color = store.live_nodes().find_map(|id| {
+        store
+            .try_row::<TextContent>(id)
+            .filter(|t| t.text() == "a")
+            .and_then(|_| store.try_row::<Typography>(id))
+            .map(|t| t.color())
+    });
+    let b_color = store.live_nodes().find_map(|id| {
+        store
+            .try_row::<TextContent>(id)
+            .filter(|t| t.text() == "b")
+            .and_then(|_| store.try_row::<Typography>(id))
+            .map(|t| t.color())
+    });
+    assert_eq!(a_color, Some(Rgba::new(255, 0, 0, 255)));
+    assert_ne!(
+        b_color,
+        Some(Rgba::new(255, 0, 0, 255)),
+        "\\textcolor{{currentcolor}} must reset color inside outer \\textcolor{{red}}"
+    );
+
+    // Equalized matrix column widths: column 0 cells in row 0 (`100`) and row 1 (`1`) share min_width.
+    let mut matrix_surface = ReactiveSurface::new(SurfaceId::from_raw_or_null(8), || {
+        MathView::builder()
+            .tex(r"\begin{pmatrix} 100 & a \\ 1 & b \end{pmatrix}")
+            .display(MathDisplayMode::Display)
+            .build()
+    });
+    matrix_surface.reconcile(FrameId(1));
+    let mstore = matrix_surface.store();
+    let cell_min_width_for = |target: &str| {
+        let text_id = mstore
+            .live_nodes()
+            .find(|&id| mstore.try_row::<TextContent>(id).is_some_and(|t| t.text() == target))?;
+        let cell_id = mstore.parent(text_id)?;
+        mstore.try_row::<Layout>(cell_id).map(|l| l.min_width())
+    };
+    let w_100 = cell_min_width_for("100");
+    let w_1 = cell_min_width_for("1");
+    assert!(w_100.is_some() && w_100 == w_1, "matrix col 0 min_widths must match: {w_100:?} vs {w_1:?}");
 }

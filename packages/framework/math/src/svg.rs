@@ -65,9 +65,9 @@ pub fn render_math_svg(node: &MathNode, config: &MathSvgConfig) -> RenderedMathS
         },
     );
     let pad = sanitize_padding(config.padding);
-    let width = (layout.width + 2.0 * pad).max(1.0);
-    let height = (layout.height() + 2.0 * pad).max(1.0);
-    let baseline = layout.baseline() + pad;
+    let width = (sanitize_non_neg(layout.width) + 2.0 * pad).max(1.0);
+    let height = (sanitize_non_neg(layout.height()) + 2.0 * pad).max(1.0);
+    let baseline = sanitize_non_neg(layout.baseline()) + pad;
 
     let mut svg = String::with_capacity(256 + layout.items.len() * 96);
     render_math_box_svg_into(&layout, &spoken, config, &mut svg);
@@ -113,8 +113,8 @@ pub fn render_math_box_svg_into(
 ) {
     out.clear();
     let pad = sanitize_padding(config.padding);
-    let width = (layout.width + 2.0 * pad).max(1.0);
-    let height = (layout.height() + 2.0 * pad).max(1.0);
+    let width = (sanitize_non_neg(layout.width) + 2.0 * pad).max(1.0);
+    let height = (sanitize_non_neg(layout.height()) + 2.0 * pad).max(1.0);
     let default_color = safe_color(&config.color);
 
     let _ = write!(
@@ -124,7 +124,7 @@ pub fn render_math_box_svg_into(
     write_xml_escaped(out, spoken);
     out.push_str(r#""><title>"#);
     write_xml_escaped(out, spoken);
-    out.push_str("</title>");
+    out.push_str(r#"</title><g aria-hidden="true">"#);
 
     for item in &layout.items {
         match item {
@@ -137,11 +137,12 @@ pub fn render_math_box_svg_into(
                 color,
             } => {
                 let fill = color.as_deref().map_or(default_color, safe_color);
-                let gx = x + pad;
-                let gy = y + pad;
+                let gx = sanitize_coord(*x) + pad;
+                let gy = sanitize_coord(*y) + pad;
+                let fs = sanitize_non_neg(*font_size);
                 let _ = write!(
                     out,
-                    r#"<text x="{gx:.2}" y="{gy:.2}" font-size="{font_size:.2}" font-family=""#
+                    r#"<text x="{gx:.2}" y="{gy:.2}" font-size="{fs:.2}" font-family=""#
                 );
                 out.push_str(font_family_for(*style));
                 out.push('"');
@@ -165,11 +166,13 @@ pub fn render_math_box_svg_into(
                 color,
             } => {
                 let fill = color.as_deref().map_or(default_color, safe_color);
-                let rx = x + pad;
-                let ry = y + pad;
+                let rx = sanitize_coord(*x) + pad;
+                let ry = sanitize_coord(*y) + pad;
+                let rw_clean = sanitize_non_neg(*rw);
+                let rh_clean = sanitize_non_neg(*rh);
                 let _ = write!(
                     out,
-                    r#"<rect x="{rx:.2}" y="{ry:.2}" width="{rw:.2}" height="{rh:.2}" fill=""#
+                    r#"<rect x="{rx:.2}" y="{ry:.2}" width="{rw_clean:.2}" height="{rh_clean:.2}" fill=""#
                 );
                 write_xml_escaped(out, fill);
                 out.push_str(r#""/>"#);
@@ -181,6 +184,7 @@ pub fn render_math_box_svg_into(
                 color,
             } => {
                 let paint = color.as_deref().map_or(default_color, safe_color);
+                let sw = sanitize_non_neg(*stroke_width);
                 out.push_str(r#"<path d=""#);
                 write_shifted_path(out, d, pad, pad);
                 if *fill {
@@ -192,14 +196,24 @@ pub fn render_math_box_svg_into(
                     write_xml_escaped(out, paint);
                     let _ = write!(
                         out,
-                        r#"" stroke-width="{stroke_width:.2}" stroke-linecap="round" stroke-linejoin="round"/>"#
+                        r#"" stroke-width="{sw:.2}" stroke-linecap="round" stroke-linejoin="round"/>"#
                     );
                 }
             }
         }
     }
 
-    out.push_str("</svg>");
+    out.push_str("</g></svg>");
+}
+
+#[inline]
+fn sanitize_coord(v: f32) -> f32 {
+    if v.is_finite() { v } else { 0.0 }
+}
+
+#[inline]
+fn sanitize_non_neg(v: f32) -> f32 {
+    if v.is_finite() { v.max(0.0) } else { 0.0 }
 }
 
 fn sanitize_padding(v: f32) -> f32 {
@@ -212,7 +226,9 @@ fn sanitize_padding(v: f32) -> f32 {
 
 fn safe_color(raw: &str) -> &str {
     let trimmed = raw.trim();
-    if validate_color(trimmed) {
+    if trimmed.eq_ignore_ascii_case("currentcolor") {
+        "currentColor"
+    } else if validate_color(trimmed) {
         trimmed
     } else {
         "currentColor"
@@ -229,7 +245,8 @@ const fn font_family_for(style: GlyphStyle) -> &'static str {
     }
 }
 
-/// Strictly escapes `&`, `<`, `>`, `"`, and `'` for safe XML text and double-quoted attributes.
+/// Strictly escapes `&`, `<`, `>`, `"`, and `'` for safe XML text and double-quoted attributes,
+/// stripping characters forbidden by the XML 1.0 `Char` production.
 fn write_xml_escaped(out: &mut String, input: &str) {
     for ch in input.chars() {
         match ch {
@@ -238,6 +255,12 @@ fn write_xml_escaped(out: &mut String, input: &str) {
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&#x27;"),
+            '\u{0000}'..='\u{0008}'
+            | '\u{000B}'
+            | '\u{000C}'
+            | '\u{000E}'..='\u{001F}'
+            | '\u{FFFE}'
+            | '\u{FFFF}' => {}
             _ => out.push(ch),
         }
     }
@@ -245,16 +268,23 @@ fn write_xml_escaped(out: &mut String, input: &str) {
 
 fn write_shifted_path(out: &mut String, d: &str, dx: f32, dy: f32) {
     let mut expect_y = false;
-    for (idx, token) in d.split_whitespace().enumerate() {
-        if idx > 0 {
-            out.push(' ');
-        }
+    let mut wrote_any = false;
+    for token in d.split_whitespace() {
         if matches!(token, "M" | "L" | "Q" | "C" | "Z") {
+            if wrote_any {
+                out.push(' ');
+            }
             out.push_str(token);
+            wrote_any = true;
             expect_y = false;
         } else if let Ok(val) = token.parse::<f32>() {
-            let shifted = if expect_y { val + dy } else { val + dx };
+            if wrote_any {
+                out.push(' ');
+            }
+            let clean = sanitize_coord(val);
+            let shifted = if expect_y { clean + dy } else { clean + dx };
             let _ = write!(out, "{shifted:.2}");
+            wrote_any = true;
             expect_y = !expect_y;
         }
     }

@@ -29,11 +29,11 @@ pub(super) fn append_delimiter(
     stroke: f32,
     ctx: &LayoutCtx,
 ) {
-    let x0 = x + stroke * 0.6;
-    let x1 = x + w - stroke * 0.6;
+    let x0 = (x + stroke * 0.6).min(x + w * 0.5);
+    let x1 = (x + w - stroke * 0.6).max(x + w * 0.5);
     let xm = x + w * 0.5;
-    let y0 = y + stroke * 0.6;
-    let y1 = y + h - stroke * 0.6;
+    let y0 = (y + stroke * 0.6).min(y + h * 0.5);
+    let y1 = (y + h - stroke * 0.6).max(y + h * 0.5);
     let ym = y + h * 0.5;
     let d = match delim {
         "(" => format!("M {x1:.2} {y0:.2} Q {x0:.2} {ym:.2} {x1:.2} {y1:.2}"),
@@ -42,8 +42,8 @@ pub(super) fn append_delimiter(
         "]" => format!("M {x0:.2} {y0:.2} L {x1:.2} {y0:.2} L {x1:.2} {y1:.2} L {x0:.2} {y1:.2}"),
         "|" => format!("M {xm:.2} {y0:.2} L {xm:.2} {y1:.2}"),
         "‖" => {
-            let a = xm - stroke * 1.1;
-            let b = xm + stroke * 1.1;
+            let a = (xm - stroke * 1.1).max(x0);
+            let b = (xm + stroke * 1.1).min(x1);
             format!("M {a:.2} {y0:.2} L {a:.2} {y1:.2} M {b:.2} {y0:.2} L {b:.2} {y1:.2}")
         }
         "⌊" => format!("M {x0:.2} {y0:.2} L {x0:.2} {y1:.2} L {x1:.2} {y1:.2}"),
@@ -160,7 +160,7 @@ fn translate_svg_path(d: &str, dx: f32, dy: f32) -> String {
 
 pub(super) fn operator_side_padding(op: &str) -> f32 {
     match op {
-        "," | ";" | ":" | "." | "!" | "′" | "(" | ")" | "[" | "]" | "{" | "}" => 0.04,
+        "," | ";" | ":" | "∶" | "." | "!" | "′" | "(" | ")" | "[" | "]" | "{" | "}" => 0.04,
         "=" | "≠" | "<" | ">" | "≤" | "≥" | "≈" | "≡" | "∼" | "≃" | "≅" | "∝" | "→" | "←"
         | "⇒" | "⇐" | "↔" | "⇔" | "↦" | "⟹" | "⟺" | "∈" | "∉" | "⊂" | "⊃" | "⊆" | "⊇" => 0.24,
         "+" | "−" | "-" | "±" | "∓" | "×" | "÷" | "·" | "∘" | "∪" | "∩" | "∧" | "∨" | "⊕"
@@ -177,7 +177,9 @@ pub(super) fn estimate_text_width(text: &str, font_size: f32, style: GlyphStyle)
             0.60
         } else {
             match ch {
-                'i' | 'l' | 'j' | 'I' | '1' | '!' | '|' | '.' | ',' | ':' | ';' | '′' => 0.34,
+                'i' | 'l' | 'j' | 'I' | '1' | '!' | '|' | '.' | ',' | ':' | '∶' | ';' | '′' => {
+                    0.34
+                }
                 'f' | 'r' | 't' | '(' | ')' | '[' | ']' => 0.40,
                 'm' | 'w' | 'M' | 'W' | '∞' | '∑' | '∏' | '⟹' | '⟺' => 0.84,
                 'A'..='Z' | 'Γ'..='Ω' | 'ℝ' | 'ℕ' | 'ℤ' | 'ℚ' | 'ℂ' => 0.68,

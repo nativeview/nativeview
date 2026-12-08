@@ -3,9 +3,11 @@
 mod commands;
 
 use crate::ast::{
-    DiagnosticSeverity, LimitsMode, MathDiagnostic, MathNode, ParseResult, MAX_MATH_DEPTH,
+    DiagnosticSeverity, LimitsMode, MathDiagnostic, MathNode, MathSpace, ParseResult,
+    MAX_INPUT_BYTES, MAX_MATH_DEPTH,
 };
 use crate::lexer::{tokenize, Token, TokenKind};
+use crate::symbols::lookup_named_function;
 
 /// Parses a LaTeX mathematical expression into a structured [`MathNode`] AST.
 ///
@@ -15,11 +17,13 @@ use crate::lexer::{tokenize, Token, TokenKind};
 pub fn parse_math(input: &str) -> ParseResult {
     let mut diagnostics = Vec::new();
     let trimmed = strip_math_delimiters(input);
-    let tokens = tokenize(trimmed, &mut diagnostics);
+    let bounded = truncate_input(trimmed, &mut diagnostics);
+    let tokens = tokenize(bounded, &mut diagnostics);
     let mut parser = Parser {
-        input: trimmed,
+        input: bounded,
         tokens: &tokens,
         pos: 0,
+        num_offset: 0,
         depth: 0,
         diagnostics,
     };
@@ -30,13 +34,37 @@ pub fn parse_math(input: &str) -> ParseResult {
     }
 }
 
+/// Truncates `input` on a valid UTF-8 boundary to `MAX_INPUT_BYTES`, recording an error if needed.
+fn truncate_input<'a>(input: &'a str, diagnostics: &mut Vec<MathDiagnostic>) -> &'a str {
+    if input.len() <= MAX_INPUT_BYTES {
+        return input;
+    }
+    diagnostics.push(MathDiagnostic {
+        offset: MAX_INPUT_BYTES,
+        severity: DiagnosticSeverity::Error,
+        message: format!(
+            "input exceeded maximum length of {MAX_INPUT_BYTES} bytes and was truncated"
+        ),
+    });
+    let mut end = MAX_INPUT_BYTES;
+    while end > 0 && !input.is_char_boundary(end) {
+        end -= 1;
+    }
+    &input[..end]
+}
+
 /// Strips optional outer `$ ... $`, `$$ ... $$`, `\[ ... \]`, or `\( ... \)` wrappers.
 fn strip_math_delimiters(input: &str) -> &str {
     let s = input.trim();
     if let Some(inner) = s.strip_prefix("$$").and_then(|v| v.strip_suffix("$$")) {
         return inner.trim();
     }
-    if s.len() >= 2 && s.starts_with('$') && s.ends_with('$') && !s[1..s.len() - 1].contains('$') {
+    if s.len() >= 2
+        && s.starts_with('$')
+        && s.ends_with('$')
+        && !is_escaped_at(s.as_bytes(), s.len() - 1)
+        && !has_unescaped_dollar(&s[1..s.len() - 1])
+    {
         return s[1..s.len() - 1].trim();
     }
     if let Some(inner) = s.strip_prefix("\\[").and_then(|v| v.strip_suffix("\\]")) {
@@ -48,10 +76,31 @@ fn strip_math_delimiters(input: &str) -> &str {
     s
 }
 
+fn is_escaped_at(bytes: &[u8], idx: usize) -> bool {
+    let mut backslashes = 0usize;
+    let mut j = idx;
+    while j > 0 && bytes[j - 1] == b'\\' {
+        backslashes += 1;
+        j -= 1;
+    }
+    backslashes % 2 == 1
+}
+
+fn has_unescaped_dollar(inner: &str) -> bool {
+    let bytes = inner.as_bytes();
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == b'$' && !is_escaped_at(bytes, i) {
+            return true;
+        }
+    }
+    false
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum StopAt {
     Eof,
     RBrace,
+    RBracket,
     RightCmd,
     MatrixCell,
 }
@@ -60,6 +109,7 @@ pub(super) struct Parser<'a> {
     pub(super) input: &'a str,
     pub(super) tokens: &'a [Token<'a>],
     pub(super) pos: usize,
+    pub(super) num_offset: usize,
     pub(super) depth: usize,
     pub(super) diagnostics: Vec<MathDiagnostic>,
 }
@@ -70,12 +120,14 @@ impl<'a> Parser<'a> {
     }
 
     pub(super) fn peek_offset(&self) -> usize {
-        self.peek().map_or(self.input.len(), |t| t.offset)
+        self.peek()
+            .map_or(self.input.len(), |t| t.offset.saturating_add(self.num_offset))
     }
 
     pub(super) fn bump(&mut self) -> Option<&Token<'a>> {
         let tok = self.tokens.get(self.pos)?;
         self.pos += 1;
+        self.num_offset = 0;
         Some(tok)
     }
 
@@ -119,6 +171,7 @@ impl<'a> Parser<'a> {
         match stop {
             StopAt::Eof => false,
             StopAt::RBrace => matches!(tok.kind, TokenKind::RBrace),
+            StopAt::RBracket => matches!(tok.kind, TokenKind::RBracket | TokenKind::RBrace),
             StopAt::RightCmd => matches!(tok.kind, TokenKind::Command("right")),
             StopAt::MatrixCell => matches!(
                 tok.kind,
@@ -169,10 +222,10 @@ impl<'a> Parser<'a> {
                     _ => {}
                 }
             }
-            let prev_pos = self.pos;
+            let prev_pos = (self.pos, self.num_offset);
             let node = self.parse_scripted_atom();
             items.push(node);
-            if self.pos == prev_pos {
+            if (self.pos, self.num_offset) == prev_pos {
                 self.bump();
             }
         }
@@ -199,23 +252,33 @@ impl<'a> Parser<'a> {
     pub(super) fn parse_scripted_atom(&mut self) -> MathNode {
         let mut base = self.parse_atom();
 
-        if let MathNode::BigOp { limits, .. } = &mut base {
-            while let Some(tok) = self.peek() {
-                match tok.kind {
-                    TokenKind::Command("limits") => {
-                        *limits = LimitsMode::Limits;
-                        self.bump();
-                    }
-                    TokenKind::Command("nolimits") => {
-                        *limits = LimitsMode::NoLimits;
-                        self.bump();
-                    }
-                    TokenKind::Command("displaylimits") => {
-                        *limits = LimitsMode::DisplayLimits;
-                        self.bump();
-                    }
-                    _ => break,
+        while let Some(tok) = self.peek() {
+            let new_mode = match tok.kind {
+                TokenKind::Command("limits") => Some(LimitsMode::Limits),
+                TokenKind::Command("nolimits") => Some(LimitsMode::NoLimits),
+                TokenKind::Command("displaylimits") => Some(LimitsMode::DisplayLimits),
+                _ => None,
+            };
+            let Some(mode) = new_mode else {
+                break;
+            };
+            self.bump();
+            match &mut base {
+                MathNode::BigOp { limits, .. } => {
+                    *limits = mode;
                 }
+                MathNode::Text(sym) => {
+                    let symbol = std::mem::take(sym);
+                    let name = lookup_named_function(&symbol).unwrap_or("");
+                    base = MathNode::BigOp {
+                        symbol,
+                        name,
+                        lower: None,
+                        upper: None,
+                        limits: mode,
+                    };
+                }
+                _ => {}
             }
         }
 
@@ -232,7 +295,7 @@ impl<'a> Parser<'a> {
                 Some(TokenKind::Caret) => {
                     let off = self.peek_offset();
                     self.bump();
-                    let arg = self.parse_atom();
+                    let arg = self.parse_single_arg();
                     if sup.is_some() {
                         self.warn(off, "duplicate superscript `^` on same base");
                         if let Some(existing) = sup.take() {
@@ -245,7 +308,7 @@ impl<'a> Parser<'a> {
                 Some(TokenKind::Underscore) => {
                     let off = self.peek_offset();
                     self.bump();
-                    let arg = self.parse_atom();
+                    let arg = self.parse_single_arg();
                     if sub.is_some() {
                         self.warn(off, "duplicate subscript `_` on same base");
                         if let Some(existing) = sub.take() {
@@ -295,6 +358,33 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Parses a single TeX macro or script argument (`\frac12`, `\binom52`, `x^10`, `x_12`).
+    ///
+    /// When the next token is an unbraced multi-digit numeric literal, consumes only its next
+    /// single ASCII digit/character, matching TeX's single-token argument rule.
+    pub(super) fn parse_single_arg(&mut self) -> MathNode {
+        if let Some(Token {
+            kind: TokenKind::Number(n),
+            ..
+        }) = self.peek().cloned()
+        {
+            let start = self.num_offset;
+            if start < n.len() {
+                let single = &n[start..start + 1];
+                self.num_offset = start + 1;
+                if self.num_offset >= n.len() {
+                    self.bump();
+                }
+                return if single == "." {
+                    MathNode::Operator(".".to_owned())
+                } else {
+                    MathNode::Number(single.to_owned())
+                };
+            }
+        }
+        self.parse_atom()
+    }
+
     pub(super) fn parse_atom(&mut self) -> MathNode {
         let Some(tok) = self.peek().cloned() else {
             return MathNode::Row(Vec::new());
@@ -303,8 +393,9 @@ impl<'a> Parser<'a> {
         match tok.kind {
             TokenKind::LBrace => self.parse_braced_group(),
             TokenKind::Number(n) => {
+                let rem = n.get(self.num_offset..).unwrap_or(n);
                 self.bump();
-                MathNode::Number(n.to_owned())
+                MathNode::Number(rem.to_owned())
             }
             TokenKind::Letter(ch) => {
                 self.bump();
@@ -315,6 +406,10 @@ impl<'a> Parser<'a> {
             TokenKind::Char('-') => {
                 self.bump();
                 MathNode::Operator("−".to_owned())
+            }
+            TokenKind::Char('~') => {
+                self.bump();
+                MathNode::Space(MathSpace::Normal)
             }
             TokenKind::Char(ch) => {
                 self.bump();
@@ -394,7 +489,8 @@ impl<'a> Parser<'a> {
         if depth > 0 {
             self.warn(open.offset, "unclosed `{` in text argument");
         }
-        let raw = self.input.get(content_start..content_end).unwrap_or("");
+        let clamped_end = content_end.min(self.input.len());
+        let raw = self.input.get(content_start..clamped_end).unwrap_or("");
         Some(unescape_text_arg(raw))
     }
 }

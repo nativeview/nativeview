@@ -1,8 +1,8 @@
 //! TeX command, delimiter, accent, style, color, and matrix environment parsers.
 
 use crate::ast::{
-    AccentKind, MathDisplayMode, MathFontStyle, MathNode, MathSpace, MatrixEnv, MAX_MATRIX_COLS,
-    MAX_MATRIX_ROWS,
+    AccentKind, LimitsMode, MathDisplayMode, MathFontStyle, MathNode, MathSpace, MatrixEnv,
+    MAX_MATRIX_COLS, MAX_MATRIX_ROWS,
 };
 use crate::lexer::TokenKind;
 use crate::symbols::{
@@ -10,7 +10,7 @@ use crate::symbols::{
     SymbolKind,
 };
 
-use super::{simplify_row, Parser, StopAt};
+use super::{Parser, StopAt};
 
 impl<'a> Parser<'a> {
     pub(super) fn parse_command(&mut self, cmd: &'a str, offset: usize) -> MathNode {
@@ -34,13 +34,8 @@ impl<'a> Parser<'a> {
                 self.warn(offset, format!("unmatched `\\end{{{env_name}}}`"));
                 MathNode::Row(Vec::new())
             }
-            "text" | "textrm" | "mbox" | "operatorname" => {
-                let text = self.read_raw_brace_arg().unwrap_or_else(|| match self.parse_atom() {
-                    MathNode::Ident(s) | MathNode::Number(s) | MathNode::Text(s) => s,
-                    _ => String::new(),
-                });
-                MathNode::Text(text)
-            }
+            "text" | "textrm" | "mbox" => self.parse_text_arg(),
+            "operatorname" => self.parse_operatorname(),
             "mathbf" | "bf" => self.parse_styled(MathFontStyle::Bold),
             "mathrm" | "rm" => self.parse_styled(MathFontStyle::Roman),
             "mathit" | "it" => self.parse_styled(MathFontStyle::Italic),
@@ -49,11 +44,7 @@ impl<'a> Parser<'a> {
             "mathsf" | "sf" => self.parse_styled(MathFontStyle::SansSerif),
             "mathtt" | "tt" => self.parse_styled(MathFontStyle::Monospace),
             "boldsymbol" | "bm" => self.parse_styled(MathFontStyle::BoldItalic),
-            "textcolor" => {
-                let raw_color = self.read_raw_brace_arg().unwrap_or_default();
-                let body = self.parse_atom();
-                self.wrap_color(offset, raw_color, body)
-            }
+            "textcolor" | "color" => self.parse_textcolor(offset),
             "hat" => self.parse_accent(AccentKind::Hat),
             "widehat" => self.parse_accent(AccentKind::WideHat),
             "bar" => self.parse_accent(AccentKind::Bar),
@@ -75,9 +66,8 @@ impl<'a> Parser<'a> {
             "}" => MathNode::Operator("}".to_owned()),
             "|" => MathNode::Operator("‖".to_owned()),
             "%" | "&" | "_" | "$" | "#" => MathNode::Text(cmd.to_owned()),
-            "displaystyle" | "textstyle" | "scriptstyle" | "scriptscriptstyle" => {
-                MathNode::Row(Vec::new())
-            }
+            "displaystyle" | "textstyle" | "scriptstyle" | "scriptscriptstyle" | "limits"
+            | "nolimits" | "displaylimits" => MathNode::Row(Vec::new()),
             _ => {
                 if let Some(big) = lookup_big_op(cmd) {
                     return MathNode::BigOp {
@@ -104,12 +94,63 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn parse_text_arg(&mut self) -> MathNode {
+        if let Some(text) = self.read_raw_brace_arg() {
+            return MathNode::Text(text);
+        }
+        if !self.enter_depth() {
+            return MathNode::Row(Vec::new());
+        }
+        let atom = self.parse_single_arg();
+        self.leave_depth();
+        let text = match atom {
+            MathNode::Ident(s) | MathNode::Number(s) | MathNode::Text(s) => s,
+            _ => String::new(),
+        };
+        MathNode::Text(text)
+    }
+
+    fn parse_operatorname(&mut self) -> MathNode {
+        let starred = matches!(self.peek().map(|t| &t.kind), Some(TokenKind::Char('*')));
+        if starred {
+            self.bump();
+        }
+        let node = self.parse_text_arg();
+        if !starred {
+            return node;
+        }
+        let MathNode::Text(symbol) = node else {
+            return node;
+        };
+        let name = lookup_big_op(&symbol)
+            .map(|b| b.spoken)
+            .or_else(|| lookup_named_function(&symbol))
+            .unwrap_or("");
+        MathNode::BigOp {
+            symbol,
+            name,
+            lower: None,
+            upper: None,
+            limits: LimitsMode::DisplayLimits,
+        }
+    }
+
+    fn parse_textcolor(&mut self, offset: usize) -> MathNode {
+        let raw_color = self.read_raw_brace_arg().unwrap_or_default();
+        if !self.enter_depth() {
+            return MathNode::Row(Vec::new());
+        }
+        let body = self.parse_single_arg();
+        self.leave_depth();
+        self.wrap_color(offset, raw_color, body)
+    }
+
     fn parse_frac(&mut self, display_override: Option<MathDisplayMode>, has_rule: bool) -> MathNode {
         if !self.enter_depth() {
             return MathNode::Row(Vec::new());
         }
-        let num = self.parse_atom();
-        let den = self.parse_atom();
+        let num = self.parse_single_arg();
+        let den = self.parse_single_arg();
         self.leave_depth();
         MathNode::Frac {
             num: Box::new(num),
@@ -135,27 +176,17 @@ impl<'a> Parser<'a> {
         let index = if matches!(self.peek().map(|t| &t.kind), Some(TokenKind::LBracket)) {
             let open_off = self.peek_offset();
             self.bump();
-            let mut idx_items = Vec::new();
-            while let Some(tok) = self.peek() {
-                if matches!(tok.kind, TokenKind::RBracket | TokenKind::RBrace) {
-                    break;
-                }
-                let prev = self.pos;
-                idx_items.push(self.parse_scripted_atom());
-                if self.pos == prev {
-                    self.bump();
-                }
-            }
+            let idx_node = self.parse_sequence(StopAt::RBracket);
             if matches!(self.peek().map(|t| &t.kind), Some(TokenKind::RBracket)) {
                 self.bump();
             } else {
                 self.warn(open_off, "unclosed `[` in `\\sqrt` index");
             }
-            Some(Box::new(simplify_row(idx_items)))
+            Some(Box::new(idx_node))
         } else {
             None
         };
-        let radicand = self.parse_atom();
+        let radicand = self.parse_single_arg();
         self.leave_depth();
         MathNode::Sqrt {
             index,
@@ -219,7 +250,7 @@ impl<'a> Parser<'a> {
         if !self.enter_depth() {
             return MathNode::Row(Vec::new());
         }
-        let body = self.parse_atom();
+        let body = self.parse_single_arg();
         self.leave_depth();
         MathNode::Styled {
             style,
@@ -231,7 +262,7 @@ impl<'a> Parser<'a> {
         if !self.enter_depth() {
             return MathNode::Row(Vec::new());
         }
-        let body = self.parse_atom();
+        let body = self.parse_single_arg();
         self.leave_depth();
         MathNode::Accent {
             kind,

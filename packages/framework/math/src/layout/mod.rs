@@ -277,7 +277,11 @@ pub(super) fn layout_node(node: &MathNode, ctx: &LayoutCtx) -> MathBox {
         }
         MathNode::Colored { color, body } => {
             let mut next = ctx.clone();
-            next.color = Some(color.clone());
+            if color.eq_ignore_ascii_case("currentcolor") {
+                next.color = None;
+            } else {
+                next.color = Some(color.clone());
+            }
             layout_node(body, &next)
         }
     }
@@ -348,13 +352,15 @@ fn layout_row(items: &[MathNode], ctx: &LayoutCtx) -> MathBox {
         items: Vec::new(),
     };
     let mut cursor_x = 0.0f32;
+    let mut max_x = 0.0f32;
     for b in boxes {
         let dy = max_ascent - b.ascent;
         let advance = b.width;
         out.shift_and_append(b, cursor_x, dy);
+        max_x = max_x.max(cursor_x + advance);
         cursor_x = (cursor_x + advance).max(0.0);
     }
-    out.width = cursor_x;
+    out.width = max_x.max(cursor_x);
     out
 }
 
@@ -422,19 +428,27 @@ fn layout_sqrt(index: Option<&MathNode>, radicand: &MathNode, ctx: &LayoutCtx) -
     });
     let idx_extra_x = idx_box
         .as_ref()
-        .map_or(0.0, |b| (b.width - hook_w * 0.45).max(0.0));
+        .map_or(0.0, |b| (b.width - hook_w * 0.36).max(0.0));
 
-    let ascent = rad_box.ascent + top_pad;
+    let base_ascent = rad_box.ascent + top_pad;
     let descent = rad_box.descent + stroke * 0.5;
+    let base_h = base_ascent + descent;
+    let base_knee_y = base_h * 0.58;
+    let hook_peak_lift = ctx.font_size * 0.08;
+    let extra_top = idx_box.as_ref().map_or(0.0, |ib| {
+        (ib.height() + stroke + hook_peak_lift - base_knee_y).max(0.0)
+    });
+
+    let ascent = base_ascent + extra_top;
     let total_h = ascent + descent;
     let rad_x = idx_extra_x + hook_w;
     let width = rad_x + rad_box.width + right_pad;
 
     let hook_start_x = idx_extra_x + stroke * 0.5;
-    let knee_y = total_h * 0.58;
+    let knee_y = extra_top + base_knee_y;
     let dip_x = idx_extra_x + hook_w * 0.42;
     let dip_y = total_h - stroke;
-    let top_y = stroke * 0.7;
+    let top_y = extra_top + stroke * 0.7;
     let mut d = String::with_capacity(96);
     let _ = write!(
         d,
@@ -442,7 +456,7 @@ fn layout_sqrt(index: Option<&MathNode>, radicand: &MathNode, ctx: &LayoutCtx) -
         x0 = hook_start_x,
         y0 = knee_y,
         x1 = hook_start_x + hook_w * 0.16,
-        y1 = knee_y - ctx.font_size * 0.08,
+        y1 = knee_y - hook_peak_lift,
         x2 = dip_x,
         y2 = dip_y,
         x3 = rad_x - stroke * 0.4,
@@ -463,10 +477,10 @@ fn layout_sqrt(index: Option<&MathNode>, radicand: &MathNode, ctx: &LayoutCtx) -
     };
     if let Some(ib) = idx_box {
         let ix = (idx_extra_x + hook_w * 0.36 - ib.width).max(0.0);
-        let iy = (knee_y - ib.height() - stroke).max(0.0);
+        let iy = (knee_y - hook_peak_lift - ib.height() - stroke).max(0.0);
         out.shift_and_append(ib, ix, iy);
     }
-    out.shift_and_append(rad_box, rad_x, top_pad);
+    out.shift_and_append(rad_box, rad_x, extra_top + top_pad);
     out
 }
 
@@ -484,19 +498,58 @@ fn layout_script(
     let sup_raise = (base_box.ascent * 0.55).max(ctx.font_size * 0.42);
     let sub_drop = (base_box.descent + ctx.font_size * 0.20).max(ctx.font_size * 0.28);
 
-    let sup_ascent = sup_box.as_ref().map_or(0.0, |b| sup_raise + b.ascent);
-    let sub_descent = sub_box.as_ref().map_or(0.0, |b| sub_drop + b.descent);
+    layout_side_scripts(
+        base_box,
+        sup_box,
+        sub_box,
+        sup_raise,
+        sub_drop,
+        ctx.font_size * 0.04,
+        0.0,
+        ctx.font_size * 0.14,
+    )
+}
 
-    let ascent = base_box.ascent.max(sup_ascent);
-    let descent = base_box.descent.max(sub_descent);
-    let script_x = base_box.width + ctx.font_size * 0.04;
+#[allow(clippy::too_many_arguments)]
+pub(super) fn layout_side_scripts(
+    base_box: MathBox,
+    sup_box: Option<MathBox>,
+    sub_box: Option<MathBox>,
+    mut sup_raise: f32,
+    mut sub_drop: f32,
+    script_gap_x: f32,
+    trailing_pad: f32,
+    min_vgap: f32,
+) -> MathBox {
+    if let (Some(sup), Some(sub)) = (&sup_box, &sub_box) {
+        let needed = sup.descent + sub.ascent + min_vgap;
+        let current = sup_raise + sub_drop;
+        if current < needed {
+            let extra = (needed - current) * 0.5;
+            sup_raise += extra;
+            sub_drop += extra;
+        }
+    }
+
+    let mut ascent = base_box.ascent;
+    let mut descent = base_box.descent;
+    if let Some(sb) = &sup_box {
+        ascent = ascent.max(sup_raise + sb.ascent);
+        descent = descent.max(sb.descent - sup_raise);
+    }
+    if let Some(sb) = &sub_box {
+        ascent = ascent.max(sb.ascent - sub_drop);
+        descent = descent.max(sub_drop + sb.descent);
+    }
+
+    let script_x = base_box.width + script_gap_x;
     let script_w = sup_box
         .as_ref()
         .map_or(0.0, |b| b.width)
         .max(sub_box.as_ref().map_or(0.0, |b| b.width));
 
     let mut out = MathBox {
-        width: script_x + script_w,
+        width: script_x + script_w + trailing_pad,
         ascent,
         descent,
         items: Vec::new(),

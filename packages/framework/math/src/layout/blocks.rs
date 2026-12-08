@@ -3,7 +3,7 @@
 use crate::ast::{AccentKind, LimitsMode, MathDisplayMode, MathFontStyle, MathNode, MatrixEnv};
 
 use super::geometry::{append_delimiter, delimiter_width};
-use super::{layout_node, layout_text, LayoutCtx, MathBox, MathDrawItem};
+use super::{layout_node, layout_side_scripts, layout_text, LayoutCtx, MathBox, MathDrawItem};
 
 pub(super) fn layout_big_op(
     symbol: &str,
@@ -38,34 +38,16 @@ pub(super) fn layout_big_op(
     if !stacked {
         let sup_raise = op_box.ascent * 0.45;
         let sub_drop = op_box.descent + ctx.font_size * 0.22;
-        let ascent = op_box
-            .ascent
-            .max(up_box.as_ref().map_or(0.0, |b| sup_raise + b.ascent));
-        let descent = op_box
-            .descent
-            .max(lo_box.as_ref().map_or(0.0, |b| sub_drop + b.descent));
-        let sx = op_box.width + ctx.font_size * 0.08;
-        let sw = up_box
-            .as_ref()
-            .map_or(0.0, |b| b.width)
-            .max(lo_box.as_ref().map_or(0.0, |b| b.width));
-        let mut out = MathBox {
-            width: sx + sw + ctx.font_size * 0.14,
-            ascent,
-            descent,
-            items: Vec::new(),
-        };
-        let op_dy = ascent - op_box.ascent;
-        out.shift_and_append(op_box, 0.0, op_dy);
-        if let Some(ub) = up_box {
-            let dy = ascent - sup_raise - ub.ascent;
-            out.shift_and_append(ub, sx, dy);
-        }
-        if let Some(lb) = lo_box {
-            let dy = ascent + sub_drop - lb.ascent;
-            out.shift_and_append(lb, sx, dy);
-        }
-        return out;
+        return layout_side_scripts(
+            op_box,
+            up_box,
+            lo_box,
+            sup_raise,
+            sub_drop,
+            ctx.font_size * 0.08,
+            ctx.font_size * 0.14,
+            ctx.font_size * 0.14,
+        );
     }
 
     let vgap = ctx.font_size * 0.12;
@@ -103,26 +85,39 @@ pub(super) fn layout_big_op(
 
 pub(super) fn layout_delimited(left: &str, right: &str, body: &MathNode, ctx: &LayoutCtx) -> MathBox {
     let body_box = layout_node(body, ctx);
-    let total_h = body_box.height().max(ctx.font_size);
-    let delim_pad = ctx.font_size * 0.08;
+    wrap_with_delimiters(body_box, left, right, ctx.font_size * 0.08, ctx)
+}
+
+fn wrap_with_delimiters(
+    inner_box: MathBox,
+    left: &str,
+    right: &str,
+    delim_pad: f32,
+    ctx: &LayoutCtx,
+) -> MathBox {
+    let inner_h = inner_box.height();
+    let total_h = inner_h.max(ctx.font_size);
+    let extra_h = (total_h - inner_h).max(0.0);
+    let extra_top = extra_h * 0.5;
+    let extra_bot = extra_h - extra_top;
     let stroke = ctx.rule_thickness();
 
     let left_w = delimiter_width(left, total_h, ctx.font_size);
     let right_w = delimiter_width(right, total_h, ctx.font_size);
-    let body_x = if left_w > 0.0 { left_w + delim_pad } else { 0.0 };
-    let right_x = body_x + body_box.width + if right_w > 0.0 { delim_pad } else { 0.0 };
+    let inner_x = if left_w > 0.0 { left_w + delim_pad } else { 0.0 };
+    let right_x = inner_x + inner_box.width + if right_w > 0.0 { delim_pad } else { 0.0 };
     let width = right_x + right_w;
 
     let mut out = MathBox {
         width,
-        ascent: body_box.ascent,
-        descent: body_box.descent,
+        ascent: inner_box.ascent + extra_top,
+        descent: inner_box.descent + extra_bot,
         items: Vec::new(),
     };
     if !left.is_empty() {
         append_delimiter(&mut out.items, left, 0.0, 0.0, left_w, total_h, stroke, ctx);
     }
-    out.shift_and_append(body_box, body_x, 0.0);
+    out.shift_and_append(inner_box, inner_x, extra_top);
     if !right.is_empty() {
         append_delimiter(&mut out.items, right, right_x, 0.0, right_w, total_h, stroke, ctx);
     }
@@ -132,7 +127,13 @@ pub(super) fn layout_delimited(left: &str, right: &str, body: &MathNode, ctx: &L
 pub(super) fn layout_accent(kind: AccentKind, body: &MathNode, ctx: &LayoutCtx) -> MathBox {
     let body_box = layout_node(body, ctx);
     let stroke = ctx.rule_thickness();
-    let w = body_box.width.max(ctx.font_size * 0.45);
+    let dot_r = (stroke * 0.9).max(1.2);
+    let mut w = body_box.width.max(ctx.font_size * 0.45);
+    if kind == AccentKind::Dot {
+        w = w.max(2.4 * dot_r);
+    } else if kind == AccentKind::Ddot {
+        w = w.max(6.0 * dot_r);
+    }
     let gap = ctx.font_size * 0.10;
 
     if kind == AccentKind::Underline {
@@ -143,7 +144,8 @@ pub(super) fn layout_accent(kind: AccentKind, body: &MathNode, ctx: &LayoutCtx) 
             descent: body_box.descent + gap + stroke,
             items: Vec::new(),
         };
-        out.shift_and_append(body_box, 0.0, 0.0);
+        let body_dx = (w - body_box.width).max(0.0) * 0.5;
+        out.shift_and_append(body_box, body_dx, 0.0);
         out.items.push(MathDrawItem::Rule {
             x: 0.0,
             y: line_y,
@@ -154,7 +156,11 @@ pub(super) fn layout_accent(kind: AccentKind, body: &MathNode, ctx: &LayoutCtx) 
         return out;
     }
 
-    let accent_h = ctx.font_size * 0.24;
+    let min_accent_h = match kind {
+        AccentKind::Dot | AccentKind::Ddot => 2.2 * dot_r,
+        _ => stroke * 1.8,
+    };
+    let accent_h = (ctx.font_size * 0.24).max(min_accent_h);
     let body_dy = accent_h + gap;
     let mut out = MathBox {
         width: w,
@@ -174,7 +180,7 @@ pub(super) fn layout_accent(kind: AccentKind, body: &MathNode, ctx: &LayoutCtx) 
         AccentKind::Bar | AccentKind::Overline => {
             out.items.push(MathDrawItem::Rule {
                 x: x0,
-                y: accent_h * 0.5,
+                y: (accent_h - stroke) * 0.5,
                 width: span.max(1.0),
                 height: stroke,
                 color: ctx.color.clone(),
@@ -184,7 +190,7 @@ pub(super) fn layout_accent(kind: AccentKind, body: &MathNode, ctx: &LayoutCtx) 
             let d = format!(
                 "M {x0:.2} {yb:.2} L {cx:.2} {yt:.2} L {x1:.2} {yb:.2}",
                 yb = accent_h,
-                yt = stroke
+                yt = stroke * 0.6
             );
             out.items.push(MathDrawItem::Path {
                 d,
@@ -200,7 +206,7 @@ pub(super) fn layout_accent(kind: AccentKind, body: &MathNode, ctx: &LayoutCtx) 
                 "M {x0:.2} {ym:.2} L {x1:.2} {ym:.2} M {xa:.2} {yt:.2} L {x1:.2} {ym:.2} L {xa:.2} {yb:.2}",
                 xa = (x1 - ah).max(x0),
                 yt = (ym - ah * 0.7).max(0.0),
-                yb = ym + ah * 0.7
+                yb = (ym + ah * 0.7).min(accent_h)
             );
             out.items.push(MathDrawItem::Path {
                 d,
@@ -210,14 +216,14 @@ pub(super) fn layout_accent(kind: AccentKind, body: &MathNode, ctx: &LayoutCtx) 
             });
         }
         AccentKind::Tilde | AccentKind::WideTilde => {
-            let ym = accent_h * 0.6;
-            let amp = accent_h * 0.45;
+            let ym = accent_h * 0.5;
+            let amp = accent_h * 0.42;
             let q1 = x0 + span * 0.25;
             let q3 = x0 + span * 0.75;
             let d = format!(
                 "M {x0:.2} {ym:.2} Q {q1:.2} {y_up:.2} {cx:.2} {ym:.2} Q {q3:.2} {y_dn:.2} {x1:.2} {ym:.2}",
                 y_up = (ym - amp).max(0.0),
-                y_dn = ym + amp
+                y_dn = (ym + amp).min(accent_h)
             );
             out.items.push(MathDrawItem::Path {
                 d,
@@ -227,8 +233,8 @@ pub(super) fn layout_accent(kind: AccentKind, body: &MathNode, ctx: &LayoutCtx) 
             });
         }
         AccentKind::Dot | AccentKind::Ddot => {
-            let r = (stroke * 0.9).max(1.2);
-            let cy = accent_h * 0.55;
+            let r = dot_r;
+            let cy = accent_h * 0.5;
             let offsets: &[f32] = if kind == AccentKind::Dot {
                 &[0.0]
             } else {
@@ -236,8 +242,8 @@ pub(super) fn layout_accent(kind: AccentKind, body: &MathNode, ctx: &LayoutCtx) 
             };
             for dx in offsets {
                 out.items.push(MathDrawItem::Rule {
-                    x: cx + dx - r,
-                    y: cy - r,
+                    x: (cx + dx - r).max(0.0),
+                    y: (cy - r).max(0.0),
                     width: r * 2.0,
                     height: r * 2.0,
                     color: ctx.color.clone(),
@@ -250,6 +256,19 @@ pub(super) fn layout_accent(kind: AccentKind, body: &MathNode, ctx: &LayoutCtx) 
     let body_dx = (w - body_box.width).max(0.0) * 0.5;
     out.shift_and_append(body_box, body_dx, body_dy);
     out
+}
+
+fn matrix_col_gap(env: MatrixEnv, col_idx: usize, font_size: f32) -> f32 {
+    match env {
+        MatrixEnv::Aligned => {
+            if col_idx.is_multiple_of(2) {
+                0.0
+            } else {
+                font_size * 1.2
+            }
+        }
+        _ => font_size * 0.75,
+    }
 }
 
 pub(super) fn layout_matrix(env: MatrixEnv, rows: &[Vec<MathNode>], ctx: &LayoutCtx) -> MathBox {
@@ -276,10 +295,11 @@ pub(super) fn layout_matrix(env: MatrixEnv, rows: &[Vec<MathNode>], ctx: &Layout
         cell_boxes.push(laid_row);
     }
 
-    let col_gap = ctx.font_size * 0.75;
     let row_gap = ctx.font_size * 0.32;
-    let grid_w: f32 = col_widths.iter().sum::<f32>()
-        + if ncols > 1 { col_gap * (ncols - 1) as f32 } else { 0.0 };
+    let total_col_gaps: f32 = (0..ncols.saturating_sub(1))
+        .map(|c| matrix_col_gap(env, c, ctx.font_size))
+        .sum();
+    let grid_w: f32 = col_widths.iter().sum::<f32>() + total_col_gaps;
     let grid_h: f32 = (0..rows.len())
         .map(|r| row_ascents[r] + row_descents[r])
         .sum::<f32>()
@@ -307,39 +327,19 @@ pub(super) fn layout_matrix(env: MatrixEnv, rows: &[Vec<MathNode>], ctx: &Layout
             let cw = col_widths.get(c).copied().unwrap_or(cb.width);
             let dx = match env {
                 MatrixEnv::Cases => x,
-                MatrixEnv::Aligned if c % 2 == 0 => x + (cw - cb.width),
+                MatrixEnv::Aligned if c.is_multiple_of(2) => x + (cw - cb.width),
                 MatrixEnv::Aligned => x,
                 _ => x + (cw - cb.width) * 0.5,
             };
             let dy = y + (row_ascents[r] - cb.ascent);
             grid.shift_and_append(cb, dx, dy);
-            x += cw + col_gap;
+            x += cw + matrix_col_gap(env, c, ctx.font_size);
         }
         y += row_ascents[r] + row_descents[r] + row_gap;
     }
 
     if let Some((left, right)) = env.delimiters() {
-        let total_h = grid.height().max(ctx.font_size);
-        let pad = ctx.font_size * 0.14;
-        let stroke = ctx.rule_thickness();
-        let lw = delimiter_width(left, total_h, ctx.font_size);
-        let rw = delimiter_width(right, total_h, ctx.font_size);
-        let gx = if lw > 0.0 { lw + pad } else { 0.0 };
-        let rx = gx + grid.width + if rw > 0.0 { pad } else { 0.0 };
-        let mut wrapped = MathBox {
-            width: rx + rw,
-            ascent: grid.ascent,
-            descent: grid.descent,
-            items: Vec::new(),
-        };
-        if !left.is_empty() {
-            append_delimiter(&mut wrapped.items, left, 0.0, 0.0, lw, total_h, stroke, ctx);
-        }
-        wrapped.shift_and_append(grid, gx, 0.0);
-        if !right.is_empty() {
-            append_delimiter(&mut wrapped.items, right, rx, 0.0, rw, total_h, stroke, ctx);
-        }
-        return wrapped;
+        return wrap_with_delimiters(grid, left, right, ctx.font_size * 0.14, ctx);
     }
     grid
 }

@@ -50,7 +50,7 @@ macro_rules! sym {
     };
 }
 
-/// Sorted-free static table of TeX commands to Unicode glyphs and spoken names.
+/// Allocation-free static table of TeX commands to Unicode glyphs and spoken names.
 const SYMBOLS: &[SymbolInfo] = &[
     // Lowercase Greek
     sym!("alpha", "α", "alpha", Ident),
@@ -162,7 +162,7 @@ const SYMBOLS: &[SymbolInfo] = &[
     sym!("succeq", "⪰", "succeeds or equals", Operator),
     sym!("mid", "∣", "divides", Operator),
     sym!("nmid", "∤", "does not divide", Operator),
-    sym!("colon", ":", "such that", Operator),
+    sym!("colon", "∶", "such that", Operator),
     // Set & logic
     sym!("in", "∈", "in", Operator),
     sym!("notin", "∉", "not in", Operator),
@@ -299,12 +299,38 @@ const NAMED_FUNCTIONS: &[(&str, &str)] = &[
     ("bmod", "mod"),
 ];
 
-/// Safe CSS named color allowlist accepted by `\color` and `\textcolor`.
-const NAMED_COLORS: &[&str] = &[
-    "black", "white", "red", "green", "blue", "yellow", "cyan", "magenta", "orange", "purple",
-    "pink", "brown", "gray", "grey", "silver", "gold", "navy", "teal", "olive", "maroon",
-    "indigo", "violet", "crimson", "coral", "amber", "emerald", "lime", "aqua", "fuchsia",
-    "currentcolor",
+/// Standard CSS Color Module Level 4 named colors accepted by `\color` and `\textcolor`.
+///
+/// Single source of truth shared by [`validate_color`] and [`parse_color_rgba`] so SVG output and
+/// `MathView` colors match identically.
+const NAMED_COLOR_RGBA: &[(&str, [u8; 4])] = &[
+    ("black", [0, 0, 0, 255]),
+    ("white", [255, 255, 255, 255]),
+    ("red", [255, 0, 0, 255]),
+    ("green", [0, 128, 0, 255]),
+    ("blue", [0, 0, 255, 255]),
+    ("yellow", [255, 255, 0, 255]),
+    ("cyan", [0, 255, 255, 255]),
+    ("aqua", [0, 255, 255, 255]),
+    ("magenta", [255, 0, 255, 255]),
+    ("fuchsia", [255, 0, 255, 255]),
+    ("orange", [255, 165, 0, 255]),
+    ("purple", [128, 0, 128, 255]),
+    ("pink", [255, 192, 203, 255]),
+    ("brown", [165, 42, 42, 255]),
+    ("gray", [128, 128, 128, 255]),
+    ("grey", [128, 128, 128, 255]),
+    ("silver", [192, 192, 192, 255]),
+    ("gold", [255, 215, 0, 255]),
+    ("navy", [0, 0, 128, 255]),
+    ("teal", [0, 128, 128, 255]),
+    ("olive", [128, 128, 0, 255]),
+    ("maroon", [128, 0, 0, 255]),
+    ("indigo", [75, 0, 130, 255]),
+    ("violet", [238, 130, 238, 255]),
+    ("crimson", [220, 20, 60, 255]),
+    ("coral", [255, 127, 80, 255]),
+    ("lime", [0, 255, 0, 255]),
 ];
 
 /// Looks up a TeX command symbol without allocating.
@@ -341,6 +367,10 @@ pub fn spoken_for_glyph(glyph: &str) -> Option<&'static str> {
         "," => Some("comma"),
         ";" => Some("semicolon"),
         ":" => Some("colon"),
+        "(" => Some("open paren"),
+        ")" => Some("close paren"),
+        "[" => Some("open bracket"),
+        "]" => Some("close bracket"),
         "/" => Some("slash"),
         "*" => Some("times"),
         _ => SYMBOLS
@@ -443,9 +473,12 @@ pub fn validate_color(raw: &str) -> bool {
     if let Some(hex) = trimmed.strip_prefix('#') {
         return matches!(hex.len(), 3 | 4 | 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit());
     }
-    NAMED_COLORS
+    if trimmed.eq_ignore_ascii_case("currentcolor") {
+        return true;
+    }
+    NAMED_COLOR_RGBA
         .iter()
-        .any(|named| named.eq_ignore_ascii_case(trimmed))
+        .any(|(named, _)| named.eq_ignore_ascii_case(trimmed))
 }
 
 /// Parses a validated CSS color token into `(r, g, b, a)` bytes when it is a hex color or known name.
@@ -482,38 +515,7 @@ pub fn parse_color_rgba(raw: &str) -> Option<(u8, u8, u8, u8)> {
             _ => None,
         };
     }
-    const NAMED_RGBA: &[(&str, [u8; 4])] = &[
-        ("black", [0, 0, 0, 255]),
-        ("white", [255, 255, 255, 255]),
-        ("red", [220, 38, 38, 255]),
-        ("green", [22, 163, 74, 255]),
-        ("blue", [37, 99, 235, 255]),
-        ("yellow", [202, 138, 4, 255]),
-        ("cyan", [8, 145, 178, 255]),
-        ("aqua", [8, 145, 178, 255]),
-        ("magenta", [192, 38, 211, 255]),
-        ("fuchsia", [192, 38, 211, 255]),
-        ("orange", [234, 88, 12, 255]),
-        ("purple", [147, 51, 234, 255]),
-        ("pink", [219, 39, 119, 255]),
-        ("brown", [146, 64, 14, 255]),
-        ("gray", [107, 114, 128, 255]),
-        ("grey", [107, 114, 128, 255]),
-        ("silver", [156, 163, 175, 255]),
-        ("gold", [217, 119, 6, 255]),
-        ("navy", [30, 58, 138, 255]),
-        ("teal", [13, 148, 136, 255]),
-        ("olive", [101, 163, 13, 255]),
-        ("maroon", [153, 27, 27, 255]),
-        ("indigo", [79, 70, 229, 255]),
-        ("violet", [124, 58, 237, 255]),
-        ("crimson", [220, 20, 60, 255]),
-        ("coral", [255, 127, 80, 255]),
-        ("amber", [245, 158, 11, 255]),
-        ("emerald", [16, 185, 129, 255]),
-        ("lime", [132, 204, 22, 255]),
-    ];
-    NAMED_RGBA
+    NAMED_COLOR_RGBA
         .iter()
         .find(|(name, _)| name.eq_ignore_ascii_case(trimmed))
         .map(|(_, [r, g, b, a])| (*r, *g, *b, *a))

@@ -1,9 +1,9 @@
 //! Parser AST, symbol coverage, error recovery, and adversarial DoS boundary tests.
 
 use nativeview_math::{
-    apply_unicode_math_alphabet, parse_math, validate_color, AccentKind, DiagnosticSeverity,
-    LimitsMode, MathDisplayMode, MathFontStyle, MathNode, MathSpace, MatrixEnv, MAX_INPUT_BYTES,
-    MAX_MATH_DEPTH,
+    apply_unicode_math_alphabet, parse_color_rgba, parse_math, validate_color, AccentKind,
+    DiagnosticSeverity, LimitsMode, MathDisplayMode, MathFontStyle, MathNode, MathSpace,
+    MatrixEnv, MAX_INPUT_BYTES, MAX_MATH_DEPTH,
 };
 
 #[test]
@@ -275,4 +275,209 @@ fn gracefully_recovers_from_malformed_and_adversarial_inputs() {
             .any(|d| d.severity == DiagnosticSeverity::Error),
         "expected size/token limit error diagnostic"
     );
+}
+
+#[test]
+fn depth_limit_guards_text_textcolor_color_frac_sqrt_and_braces() {
+    let cases = [
+        r"\text".repeat(MAX_MATH_DEPTH + 100),
+        r"\textrm".repeat(MAX_MATH_DEPTH + 100),
+        r"\mbox".repeat(MAX_MATH_DEPTH + 100),
+        r"\operatorname".repeat(MAX_MATH_DEPTH + 100),
+        r"\textcolor{red}".repeat(MAX_MATH_DEPTH + 100),
+        r"\color{red}".repeat(MAX_MATH_DEPTH + 100),
+        r"\frac".repeat(MAX_MATH_DEPTH + 100),
+        r"\sqrt".repeat(MAX_MATH_DEPTH + 100),
+        format!(
+            "{}x{}",
+            "{".repeat(MAX_MATH_DEPTH + 100),
+            "}".repeat(MAX_MATH_DEPTH + 100)
+        ),
+    ];
+    for (idx, src) in cases.iter().enumerate() {
+        let res = parse_math(src);
+        assert!(
+            res.diagnostics
+                .iter()
+                .any(|d| d.severity == DiagnosticSeverity::Error && d.message.contains("depth")),
+            "case {idx} must emit depth error diagnostic, got: {:?}",
+            res.diagnostics
+        );
+    }
+}
+
+#[test]
+fn raw_brace_arg_cannot_bypass_max_input_bytes() {
+    let payload = format!(r"\text{{{}", "a".repeat(MAX_INPUT_BYTES * 4));
+    let res = parse_math(&payload);
+    assert!(
+        res.diagnostics
+            .iter()
+            .any(|d| d.severity == DiagnosticSeverity::Error),
+        "expected truncation error diagnostic"
+    );
+    match res.ast {
+        MathNode::Text(s) => {
+            assert!(
+                s.len() <= MAX_INPUT_BYTES,
+                "parsed text length {} exceeded MAX_INPUT_BYTES ({MAX_INPUT_BYTES})",
+                s.len()
+            );
+        }
+        other => unreachable!("expected MathNode::Text, got {other:?}"),
+    }
+}
+
+#[test]
+fn parses_unbraced_single_digit_tex_arguments() {
+    let frac = parse_math(r"\frac12 + x");
+    assert!(frac.diagnostics.is_empty());
+    assert_eq!(
+        frac.ast,
+        MathNode::Row(vec![
+            MathNode::Frac {
+                num: Box::new(MathNode::Number("1".to_owned())),
+                den: Box::new(MathNode::Number("2".to_owned())),
+                display_override: None,
+                has_rule: true,
+            },
+            MathNode::Operator("+".to_owned()),
+            MathNode::Ident("x".to_owned()),
+        ])
+    );
+
+    let binom = parse_math(r"\binom52");
+    assert!(binom.diagnostics.is_empty());
+    assert_eq!(
+        binom.ast,
+        MathNode::Delimited {
+            left: "(".to_owned(),
+            right: ")".to_owned(),
+            body: Box::new(MathNode::Frac {
+                num: Box::new(MathNode::Number("5".to_owned())),
+                den: Box::new(MathNode::Number("2".to_owned())),
+                display_override: None,
+                has_rule: false,
+            }),
+        }
+    );
+
+    let sup = parse_math("x^10");
+    assert!(sup.diagnostics.is_empty());
+    assert_eq!(
+        sup.ast,
+        MathNode::Row(vec![
+            MathNode::Script {
+                base: Box::new(MathNode::Ident("x".to_owned())),
+                sup: Some(Box::new(MathNode::Number("1".to_owned()))),
+                sub: None,
+            },
+            MathNode::Number("0".to_owned()),
+        ])
+    );
+
+    let sub = parse_math("x_12");
+    assert!(sub.diagnostics.is_empty());
+    assert_eq!(
+        sub.ast,
+        MathNode::Row(vec![
+            MathNode::Script {
+                base: Box::new(MathNode::Ident("x".to_owned())),
+                sup: None,
+                sub: Some(Box::new(MathNode::Number("1".to_owned()))),
+            },
+            MathNode::Number("2".to_owned()),
+        ])
+    );
+
+    let braced_sup = parse_math("a^{10}");
+    assert!(braced_sup.diagnostics.is_empty());
+    assert_eq!(
+        braced_sup.ast,
+        MathNode::Script {
+            base: Box::new(MathNode::Ident("a".to_owned())),
+            sup: Some(Box::new(MathNode::Number("10".to_owned()))),
+            sub: None,
+        }
+    );
+
+    let braced_frac = parse_math(r"\frac{12}{34}");
+    assert!(braced_frac.diagnostics.is_empty());
+    assert_eq!(
+        braced_frac.ast,
+        MathNode::Frac {
+            num: Box::new(MathNode::Number("12".to_owned())),
+            den: Box::new(MathNode::Number("34".to_owned())),
+            display_override: None,
+            has_rule: true,
+        }
+    );
+}
+
+#[test]
+fn parses_operatorname_star_limits_color_in_sqrt_tie_and_escaped_dollar() {
+    let op_star = parse_math(r"\operatorname*{argmax}_{x}");
+    assert!(op_star.diagnostics.is_empty(), "{:?}", op_star.diagnostics);
+    assert!(matches!(
+        op_star.ast,
+        MathNode::BigOp {
+            ref symbol,
+            lower: Some(_),
+            upper: None,
+            limits: LimitsMode::DisplayLimits,
+            ..
+        } if symbol == "argmax"
+    ));
+
+    let op_limits = parse_math(r"\operatorname{argmax}\limits_x + \sin\limits_y + \limits");
+    assert!(op_limits.diagnostics.is_empty(), "{:?}", op_limits.diagnostics);
+
+    let colored_sqrt = parse_math(r"\sqrt[\color{red} 3]{x}");
+    assert!(colored_sqrt.diagnostics.is_empty(), "{:?}", colored_sqrt.diagnostics);
+    assert_eq!(
+        colored_sqrt.ast,
+        MathNode::Sqrt {
+            index: Some(Box::new(MathNode::Colored {
+                color: "red".to_owned(),
+                body: Box::new(MathNode::Number("3".to_owned())),
+            })),
+            radicand: Box::new(MathNode::Ident("x".to_owned())),
+        }
+    );
+
+    let tie = parse_math("a~b");
+    assert!(tie.diagnostics.is_empty());
+    assert_eq!(
+        tie.ast,
+        MathNode::Row(vec![
+            MathNode::Ident("a".to_owned()),
+            MathNode::Space(MathSpace::Normal),
+            MathNode::Ident("b".to_owned()),
+        ])
+    );
+
+    let dollar = parse_math(r"$x + \$5$");
+    assert!(dollar.diagnostics.is_empty(), "{:?}", dollar.diagnostics);
+    assert_eq!(
+        dollar.ast,
+        MathNode::Row(vec![
+            MathNode::Ident("x".to_owned()),
+            MathNode::Operator("+".to_owned()),
+            MathNode::Text("$".to_owned()),
+            MathNode::Number("5".to_owned()),
+        ])
+    );
+}
+
+#[test]
+fn css4_named_colors_match_svg_and_reject_non_css_names() {
+    assert!(!validate_color("amber"));
+    assert!(!validate_color("emerald"));
+    assert!(validate_color("currentcolor"));
+    assert!(validate_color("currentColor"));
+    assert_eq!(parse_color_rgba("red"), Some((255, 0, 0, 255)));
+    assert_eq!(parse_color_rgba("green"), Some((0, 128, 0, 255)));
+    assert_eq!(parse_color_rgba("blue"), Some((0, 0, 255, 255)));
+    assert_eq!(parse_color_rgba("indigo"), Some((75, 0, 130, 255)));
+    assert_eq!(parse_color_rgba("crimson"), Some((220, 20, 60, 255)));
 }

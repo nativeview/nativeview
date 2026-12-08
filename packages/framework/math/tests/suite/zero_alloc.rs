@@ -26,14 +26,14 @@ fn symbol_lookups_and_warm_buffer_speech_svg_perform_zero_allocations() {
     );
 
     let parsed = parse_math(
-        r"\sum_{i=1}^{n} \frac{-b \pm \sqrt{b^2 - 4ac}}{2a} + \int_0^\infty f(x)\,dx",
+        r"\sum_{i=1}^{n} \frac{-b \pm \sqrt{b^2 - 4ac}}{2a} + \int_0^\infty f''''(x)^2\,dx + \left[0, 1\right) + \begin{cases} a & b & c \end{cases}",
     );
     let laid = layout_math(&parsed.ast, &MathLayoutConfig::default());
     let svg_cfg = MathSvgConfig::default();
 
-    let mut speech_buf = String::with_capacity(512);
+    let mut speech_buf = String::with_capacity(1024);
     math_to_spoken_text_into(&parsed.ast, &mut speech_buf);
-    let mut svg_buf = String::with_capacity(16 * 1024);
+    let mut svg_buf = String::with_capacity(32 * 1024);
     render_math_box_svg_into(&laid, &speech_buf, &svg_cfg, &mut svg_buf);
 
     let (_, lookup_allocs) = count_allocs(|| {

@@ -1,5 +1,5 @@
 //! Standalone pure-Rust LaTeX math parser, spoken-text screen-reader generator, TeX box/SVG
-//! renderer, and declarative NativeView [`MathView`] component.
+//! renderer, and declarative NativeView `MathView` component.
 //!
 //! `nativeview-math` is opt-in so applications that do not render equations pay zero binary size.
 //! It requires zero WebViews, zero unsafe code, and compiles cleanly to `wasm32-unknown-unknown`.

@@ -11,7 +11,7 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 [Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-math) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/math)
 
 Standalone pure-Rust LaTeX math parser, spoken-text screen-reader generator, TeX box/SVG
-renderer, and declarative NativeView [`MathView`](https://docs.rs/nativeview-math/latest/nativeview_math/?search=MathView) component.
+renderer, and declarative NativeView `MathView` component.
 
 `nativeview-math` is opt-in so applications that do not render equations pay zero binary size.
 It requires zero WebViews, zero unsafe code, and compiles cleanly to `wasm32-unknown-unknown`.
