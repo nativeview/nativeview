@@ -17,6 +17,7 @@
 #include <vector>
 
 class QScrollArea;
+class QTimer;
 
 namespace nv::qt {
 
@@ -176,6 +177,9 @@ struct QtNodeView {
   uint8_t overscroll_behavior_y = NV_OVERSCROLL_BEHAVIOR_AUTO;
   float fading_edge_length = 0.0f;
   bool scrolling_programmatically = false;
+  bool scroll_paging = false;
+  bool wants_scroll_snap = false;
+  QTimer* scroll_settle_timer = nullptr;
 
   bool synced = false;  // updated at least once
 
@@ -215,6 +219,7 @@ class NvQtWidget::Impl final : public QtHost {
       const QtNodeView& view, QAccessible::Relation match) const;
   [[nodiscard]] QAccessibleInterface* active_descendant_for(const QtNodeView& view) const;
   void on_native_scroll(QtNodeView& view);
+  void on_scroll_settled(uint32_t node_id);
   bool register_widget_native_component(std::unique_ptr<QtWidgetNativeViewComponent> component) override {
     return register_qt_native_component(*this, std::move(component));
   }

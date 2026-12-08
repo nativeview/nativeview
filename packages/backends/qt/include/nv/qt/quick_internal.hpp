@@ -16,6 +16,7 @@
 #include <vector>
 
 class QQuickWindow;
+class QTimer;
 
 namespace nv::qt {
 
@@ -53,6 +54,8 @@ struct QuickNodeView {
   bool clips = false;  // `overflow` != visible, or a scroll container
 
   bool scrollable = false;
+  bool scroll_paging = false;
+  bool wants_scroll_snap = false;
   uint8_t scroll_axes = NV_SCROLL_AXES_VERTICAL;
   uint8_t overscroll_behavior_x = NV_OVERSCROLL_BEHAVIOR_AUTO;
   uint8_t overscroll_behavior_y = NV_OVERSCROLL_BEHAVIOR_AUTO;
@@ -161,6 +164,11 @@ class NvQtQuickItem::Impl final : public QtHost {
   void cancel_touches();
   void update_cursor(QPointF pos, bool inside);
   bool wheel(QPointF pos, QPointF delta, uint64_t timestamp_us = 0u);
+  [[nodiscard]] bool is_subtree_disabled(const QuickNodeView& v) const noexcept;
+  [[nodiscard]] QSizeF scroll_content_size(const QuickNodeView& v) const noexcept;
+  void schedule_scroll_snap(uint32_t node_id);
+  void settle_scroll_snap(uint32_t node_id);
+  void cancel_scroll_snap(uint32_t node_id = 0u) noexcept;
   bool key(QKeyEvent& event);
   bool key_release(QKeyEvent& event);
   void ime(QInputMethodEvent& event);
@@ -233,6 +241,9 @@ class NvQtQuickItem::Impl final : public QtHost {
   std::vector<std::pair<uint32_t, uint8_t>> touches_;  // active (id, pointer_type) contacts (cancelled on ungrab)
   bool mouse_pressed_ = false;           // a mouse button is down (an ungrab then cancels it)
   std::vector<uint8_t> focusable_facts_;  // live `SceneFact::Focusable` per slot
+  QTimer* scroll_settle_timer_ = nullptr;
+  uint32_t pending_snap_node_ = 0u;
+  uint32_t drag_snap_node_ = 0u;
 
   [[nodiscard]] bool is_node_focusable(const QuickNodeView& v) const noexcept {
     if (v.disabled) return false;

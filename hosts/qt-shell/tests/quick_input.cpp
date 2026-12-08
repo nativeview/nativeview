@@ -13,6 +13,8 @@
 #include <QInputMethodEvent>
 
 #include <cctype>
+#include <chrono>
+#include <thread>
 
 namespace {
 
@@ -563,11 +565,91 @@ void test_quick_tab_index_modal_trap_root_keys_and_links() {
   NV_CHECK(item.focusedNodeId() == kModalBtn);
 }
 
+void test_quick_scroll_paging_and_snap() {
+  constexpr uint32_t kScroll = 2u, kContent = 3u;
+  ScriptedApp app;
+  h::Nv02Writer& w = app.w;
+  w.create(1u);
+  w.create(kScroll);
+  size_node(w, kScroll, 300.0f, 100.0f);
+  w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_AXES, NV_SCROLL_AXES_HORIZONTAL);
+  w.set_bool(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_PAGING, true);
+  w.set_events(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_EVENTS_WORD,
+               NV_SCROLL_EVENT_SET_SCROLL | NV_SCROLL_EVENT_SET_SNAP);
+  w.create(kContent);
+  size_node(w, kContent, 900.0f, 100.0f);
+  const uint32_t sc_kids[] = {kContent};
+  w.set_children(kScroll, sc_kids);
+  const uint32_t root_kids[] = {kScroll};
+  w.set_children(1u, root_kids);
+
+  QuickHarness q(QSize(300, 100));
+  ProbeItem& item = *q.item;
+  NV_CHECK(item.host().attach_interface(&ScriptedApp::get_interface));
+
+  const auto drain_settle = []() {
+    for (int i = 0; i < 12; ++i) {
+      QCoreApplication::processEvents();
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    QCoreApplication::processEvents();
+  };
+
+  // 1. Paging + Snap listener: wheel delta -180 px scrolls to +180 -> settles & snaps to 300.
+  app.events.clear();
+  q.wheel(QPointF(150.0, 50.0), QPoint(-180, 0));
+  drain_settle();
+  NV_CHECK(approx(item.scrollOffsetForNode(kScroll).x(), 300.0, 2.0));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 1u);
+  const auto* snap_ev = app.last(NV_SCROLL_EVENT_SNAP);
+  NV_CHECK(snap_ev != nullptr && approx(h::event_payload_f32(snap_ev->ev, 0u), 300.0, 2.0) &&
+           approx(h::event_payload_f32(snap_ev->ev, 2u), 900.0, 2.0));
+
+  // 2. Programmatic scroll (`requested_scroll_seq`) emits zero snap events.
+  app.events.clear();
+  w.set_f32(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_X, 600.0f);
+  w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 1u);
+  flush(item.host());
+  drain_settle();
+  NV_CHECK(approx(item.scrollOffsetForNode(kScroll).x(), 600.0, 2.0));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 0u);
+
+  // 3. Paging without SNAP listener still snaps visually, emits zero snap events.
+  w.set_events(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_EVENTS_WORD, NV_SCROLL_EVENT_SET_SCROLL);
+  flush(item.host());
+  app.events.clear();
+  q.wheel(QPointF(150.0, 50.0), QPoint(180, 0));  // 600 -> 420 -> snaps to 300
+  drain_settle();
+  NV_CHECK(approx(item.scrollOffsetForNode(kScroll).x(), 300.0, 2.0));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 0u);
+
+  // 4. Non-paging with SNAP listener neither snaps nor emits snap events.
+  w.set_bool(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_PAGING, false);
+  w.set_events(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_EVENTS_WORD,
+               NV_SCROLL_EVENT_SET_SCROLL | NV_SCROLL_EVENT_SET_SNAP);
+  flush(item.host());
+  app.events.clear();
+  q.wheel(QPointF(150.0, 50.0), QPoint(-120, 0));  // 300 -> 420 (stays 420)
+  drain_settle();
+  NV_CHECK(approx(item.scrollOffsetForNode(kScroll).x(), 420.0, 2.0));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 0u);
+
+  // 5. Disabled paging container with SNAP listener emits zero snap events.
+  w.set_bool(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_PAGING, true);
+  w.set_bool(kScroll, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, true);
+  flush(item.host());
+  app.events.clear();
+  q.wheel(QPointF(150.0, 50.0), QPoint(-60, 0));
+  drain_settle();
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 0u);
+}
+
 }  // namespace
 
 void nv_test_qt_quick_input() {
   test_pointer_hover_links_and_picking();
   test_wheel_and_programmatic_scroll();
+  test_quick_scroll_paging_and_snap();
   test_text_inputs_keys_ime_and_focus();
   test_quick_tab_index_modal_trap_root_keys_and_links();
 }

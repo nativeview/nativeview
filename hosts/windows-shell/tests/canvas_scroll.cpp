@@ -640,11 +640,85 @@ void test_window_manager() {
   mods.unregister_all();
 }
 
+void test_scroll_paging_and_snap() {
+  constexpr uint32_t kScroll = 2u, kContent = 3u;
+  ScriptedApp app;
+  h::Nv02Writer& w = app.w;
+  w.create(1u);
+  w.create(kScroll);
+  sized(w, kScroll, 300.0f, 100.0f);
+  w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_AXES, NV_SCROLL_AXES_HORIZONTAL);
+  w.set_bool(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_PAGING, true);
+  events(w, kScroll, {NV_SCROLL_EVENT_SCROLL, NV_SCROLL_EVENT_SNAP});
+  w.create(kContent);
+  sized(w, kContent, 900.0f, 100.0f);
+  const uint32_t sc_kids[] = {kContent};
+  w.set_children(kScroll, sc_kids);
+  const uint32_t kids[] = {kScroll};
+  w.set_children(1u, kids);
+
+  const auto host_owner = make_host(WinHostConfig{.width = 300.0f, .height = 100.0f});
+  NvWinHost& host = *host_owner;
+  NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+
+  // 1. Paging + Snap listener: wheel scroll to 180 queues pending snap; settling snaps to 300 and emits SNAP.
+  app.events.clear();
+  NV_CHECK(host.wheel_at(150.0f, 50.0f, 180.0f, 0.0f));
+  NV_CHECK(host.pending_scroll_snap_node() == kScroll);
+  NV_CHECK(host.settle_pending_scroll_snap());
+  NV_CHECK(host.pending_scroll_snap_node() == 0u);
+  NV_CHECK(approx(node(host, kScroll).scroll_x, 300.0, 0.5));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 1u);
+  const auto* snap_ev = app.last(NV_SCROLL_EVENT_SNAP);
+  NV_CHECK(snap_ev != nullptr && approx(h::event_payload_f32(snap_ev->ev, 0u), 300.0, 0.5) &&
+           approx(h::event_payload_f32(snap_ev->ev, 2u), 900.0, 0.5));
+
+  // 2. Programmatic scroll (`dispatch_scroll` / `requested_scroll_seq`) emits zero snap events.
+  app.events.clear();
+  w.set_f32(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_X, 600.0f);
+  w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 1u);
+  flush(host);
+  NV_CHECK(approx(node(host, kScroll).scroll_x, 600.0, 0.5));
+  NV_CHECK(host.pending_scroll_snap_node() == 0u);
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 0u);
+
+  // 3. Paging without SNAP listener still snaps visually, emits zero snap events.
+  events(w, kScroll, {NV_SCROLL_EVENT_SCROLL});
+  flush(host);
+  app.events.clear();
+  NV_CHECK(host.wheel_at(150.0f, 50.0f, -180.0f, 0.0f));  // 600 -> 420 -> settles to 300
+  NV_CHECK(host.settle_pending_scroll_snap());
+  NV_CHECK(approx(node(host, kScroll).scroll_x, 300.0, 0.5));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 0u);
+
+  // 4. Non-paging with SNAP listener neither queues snap nor emits snap events.
+  w.set_bool(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_PAGING, false);
+  events(w, kScroll, {NV_SCROLL_EVENT_SCROLL, NV_SCROLL_EVENT_SNAP});
+  flush(host);
+  app.events.clear();
+  NV_CHECK(host.wheel_at(150.0f, 50.0f, 120.0f, 0.0f));  // 300 -> 420
+  NV_CHECK(host.pending_scroll_snap_node() == 0u);
+  NV_CHECK(!host.settle_scroll_snap(kScroll));
+  NV_CHECK(approx(node(host, kScroll).scroll_x, 420.0, 0.5));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 0u);
+
+  // 5. Disabled paging container with SNAP listener emits zero snap events.
+  w.set_bool(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_PAGING, true);
+  w.set_bool(kScroll, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, true);
+  flush(host);
+  app.events.clear();
+  (void)host.wheel_at(150.0f, 50.0f, 60.0f, 0.0f);
+  NV_CHECK(host.pending_scroll_snap_node() == 0u);
+  NV_CHECK(!host.settle_scroll_snap(kScroll));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 0u);
+}
+
 }  // namespace
 
 void nv_test_win_canvas_scroll_and_windows() {
   test_canvas_nodes();
   test_scroll_containers();
+  test_scroll_paging_and_snap();
   test_scrollbar_thumbs();
   test_paired_lifecycle();
 #if defined(NV_RUNTIME_TEST_HAS_WIRE)

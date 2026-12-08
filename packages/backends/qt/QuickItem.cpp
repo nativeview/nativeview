@@ -3,6 +3,7 @@
 #include <nv/qt/quick_internal.hpp>
 
 #include <QQuickWindow>
+#include <QTimer>
 #include <QtQml/qqml.h>
 
 #include <algorithm>
@@ -20,10 +21,17 @@ QRectF qrect(const NvLayoutRect& r) { return QRectF(r.x, r.y, r.width, r.height)
 NvQtQuickItem::Impl::Impl(NvQtQuickItem* owner, QtHostConfig config) : QtHost(owner, config), owner_(owner) {
   root_.id = host::kRootIndex;
   root_.paint.visual.background = Qt::transparent;
+  scroll_settle_timer_ = new QTimer(owner_);
+  scroll_settle_timer_->setSingleShot(true);
+  scroll_settle_timer_->setInterval(60);
+  QObject::connect(scroll_settle_timer_, &QTimer::timeout, owner_, [this]() {
+    if (pending_snap_node_ != 0u) settle_scroll_snap(pending_snap_node_);
+  });
 }
 
 NvQtQuickItem::Impl::~Impl() {
   tearing_down_ = true;
+  cancel_scroll_snap();
   shutdown();
 }
 
@@ -136,6 +144,7 @@ QPointF NvQtQuickItem::Impl::origin_of(const QuickNodeView& v) const {
 }
 
 void NvQtQuickItem::Impl::clear_views() {
+  cancel_scroll_snap();
   tree_.clear(adapter_);
   native_components_.clear_plugins();
   native_components_.reset_binding();
@@ -193,6 +202,7 @@ void NvQtQuickItem::Impl::after_sync() {
                                          std::isnan(v->requested_y) ? v->scroll.y() : v->requested_y));
   }
   for (const auto& [id, target] : requests) {
+    cancel_scroll_snap(id);
     if (const auto now = set_scroll_offset(id, static_cast<float>(target.x()), static_cast<float>(target.y()))) {
       if (QuickNodeView* v = find(id); v != nullptr && *now != v->scroll) {
         v->scroll = *now;
@@ -263,6 +273,7 @@ void NvQtQuickItem::Impl::Adapter::destroy(uint32_t id, QuickNodeView*& v) {
     host->top_layers_dirty_ = true;
   }
   host->a11y_node_destroyed(id);
+  host->cancel_scroll_snap(id);
   host->scrollers_.erase(v);
   if (v->sg_dirty_slot >= 0) host->sg_dirty_[static_cast<size_t>(v->sg_dirty_slot)] = nullptr;
   if (v->sg != nullptr) host->sg_dead_.push_back(v->sg);
@@ -358,6 +369,9 @@ void NvQtQuickItem::Impl::update_record(QuickNodeView& v, const host::NodeData& 
                                                                            : NV_SCROLL_AXES_VERTICAL;
     v.overscroll_behavior_x = node.scroll.overscroll_behavior_x;
     v.overscroll_behavior_y = node.scroll.overscroll_behavior_y;
+    v.scroll_paging = node.scroll.paging;
+    v.wants_scroll_snap = node.wants(NV_SCROLL_EVENT_SNAP);
+    if (!v.scroll_paging) cancel_scroll_snap(v.id);
     if (v.fading_edge_length != node.scroll.fading_edge_length) {
       v.fading_edge_length = node.scroll.fading_edge_length;
       repaint = true;
@@ -371,7 +385,10 @@ void NvQtQuickItem::Impl::update_record(QuickNodeView& v, const host::NodeData& 
       v.request_pending = true;
     }
   } else {
+    cancel_scroll_snap(v.id);
     scrollers_.erase(&v);
+    v.scroll_paging = false;
+    v.wants_scroll_snap = false;
     if (v.fading_edge_length != 0.0f) { v.fading_edge_length = 0.0f; repaint = true; }
     v.scroll = QPointF();
     v.last_requested_seq = 0u;
@@ -415,6 +432,7 @@ void NvQtQuickItem::Impl::update_native_semantics(uint32_t node_id, const std::f
 }
 
 void NvQtQuickItem::Impl::on_frame0_booted() {
+  cancel_scroll_snap();
   focused_ = 0u;
   top_layers_.clear();
   top_layers_dirty_ = true;

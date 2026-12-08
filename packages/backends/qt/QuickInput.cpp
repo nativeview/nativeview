@@ -11,9 +11,11 @@
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPointingDevice>
+#include <QTimer>
 #include <QTouchEvent>
 #include <QWheelEvent>
 
+#include <nv/host/scrollbar.hpp>
 #include <nv/host/top_layer_scene.hpp>
 
 #include <algorithm>
@@ -99,8 +101,27 @@ QuickNodeView* NvQtQuickItem::Impl::pick(QPointF item_pos) {
 
 uint32_t NvQtQuickItem::Impl::pointer(NvInteractionEvent kind, QPointF pos, uint32_t id, uint8_t type,
                                       uint8_t button, uint16_t buttons, uint64_t timestamp_us) {
-  return dispatch_pointer_raw(kind, static_cast<float>(pos.x()), static_cast<float>(pos.y()), id, type, button,
-                              buttons, timestamp_us);
+  std::vector<std::pair<uint32_t, QPointF>> paging_before;
+  if (kind == NV_INTERACTION_EVENT_POINTER_MOVE && !scrollers_.empty()) {
+    for (const QuickNodeView* sc : scrollers_) {
+      if (sc->scroll_paging && !is_subtree_disabled(*sc)) paging_before.emplace_back(sc->id, sc->scroll);
+    }
+  }
+  const auto alive = alive_token();
+  const uint32_t outcome = dispatch_pointer_raw(kind, static_cast<float>(pos.x()), static_cast<float>(pos.y()), id,
+                                                type, button, buttons, timestamp_us);
+  if (!alive->load(std::memory_order_acquire)) return outcome;
+  for (const auto& [sid, before] : paging_before) {
+    if (const QuickNodeView* cur = find(sid); cur != nullptr && (cur->scroll - before).manhattanLength() > 0.5) {
+      drag_snap_node_ = sid;
+      break;
+    }
+  }
+  if ((kind == NV_INTERACTION_EVENT_POINTER_UP || kind == NV_INTERACTION_EVENT_POINTER_CANCEL) &&
+      drag_snap_node_ != 0u) {
+    settle_scroll_snap(std::exchange(drag_snap_node_, 0u));
+  }
+  return outcome;
 }
 
 void NvQtQuickItem::Impl::press_focus(QPointF pos) {
@@ -136,10 +157,87 @@ void NvQtQuickItem::Impl::update_cursor(QPointF pos, bool inside) {
   if (owner_->cursor().shape() != shape) owner_->setCursor(shape);
 }
 
+bool NvQtQuickItem::Impl::is_subtree_disabled(const QuickNodeView& v) const noexcept {
+  for (const QuickNodeView* cur = &v; cur != nullptr; cur = cur->parent) {
+    if (cur->disabled) return true;
+  }
+  return false;
+}
+
+QSizeF NvQtQuickItem::Impl::scroll_content_size(const QuickNodeView& v) const noexcept {
+  qreal cw = v.local.width();
+  qreal ch = v.local.height();
+  for (const QuickNodeView* c : v.children) {
+    cw = std::max(cw, c->local.right());
+    ch = std::max(ch, c->local.bottom());
+  }
+  return QSizeF(cw, ch);
+}
+
+void NvQtQuickItem::Impl::cancel_scroll_snap(uint32_t node_id) noexcept {
+  if (node_id == 0u || pending_snap_node_ == node_id) {
+    pending_snap_node_ = 0u;
+    if (scroll_settle_timer_ != nullptr) scroll_settle_timer_->stop();
+  }
+  if (node_id == 0u || drag_snap_node_ == node_id) drag_snap_node_ = 0u;
+}
+
+void NvQtQuickItem::Impl::schedule_scroll_snap(uint32_t node_id) {
+  pending_snap_node_ = node_id;
+  if (scroll_settle_timer_ != nullptr) scroll_settle_timer_->start();
+}
+
+void NvQtQuickItem::Impl::settle_scroll_snap(uint32_t node_id) {
+  cancel_scroll_snap(node_id);
+  if (syncing() || node_id == 0u) return;
+  QuickNodeView* v = find(node_id);
+  if (v == nullptr || !v->scrollable || !v->scroll_paging || is_subtree_disabled(*v)) return;
+  const QSizeF content = scroll_content_size(*v);
+  const float cw = static_cast<float>(content.width());
+  const float ch = static_cast<float>(content.height());
+  const float cur_x = static_cast<float>(v->scroll.x());
+  const float cur_y = static_cast<float>(v->scroll.y());
+  const host::PagingSnapTarget snap = host::paging_snap_target(
+      v->scroll_axes, cur_x, cur_y, static_cast<float>(v->local.width()), static_cast<float>(v->local.height()), cw, ch);
+  const auto alive = alive_token();
+  if (std::abs(snap.x - cur_x) > 0.5f || std::abs(snap.y - cur_y) > 0.5f) {
+    if (const auto now = set_scroll_offset(node_id, snap.x, snap.y)) {
+      v->scroll = *now;
+      if (v->fading_edge_length > 0.0f) bump_paint(*v);
+      else mark_dirty(*v);
+    }
+    (void)dispatch_scroll(node_id, snap.x, snap.y, cw, ch);
+    if (!alive->load(std::memory_order_acquire)) return;
+    v = find(node_id);
+  }
+  if (v != nullptr && v->scrollable && v->scroll_paging && v->wants_scroll_snap && !is_subtree_disabled(*v)) {
+    (void)dispatch_scroll_snap(node_id, snap.x, snap.y, cw, ch);
+  }
+}
+
 bool NvQtQuickItem::Impl::wheel(QPointF pos, QPointF delta, uint64_t timestamp_us) {
   QuickNodeView* hit = pick(pos);
   if (hit == nullptr || hit == &root_) return false;
-  return dispatch_wheel(hit->id, static_cast<float>(-delta.x()), static_cast<float>(-delta.y()), 0u, timestamp_us);
+  std::vector<std::pair<uint32_t, QPointF>> paging_before;
+  for (const QuickNodeView* cur = hit; cur != nullptr && cur != &root_; cur = cur->parent) {
+    if (cur->scrollable && cur->scroll_paging && !is_subtree_disabled(*cur)) {
+      paging_before.emplace_back(cur->id, cur->scroll);
+    }
+    if (cur->top_layer) break;
+  }
+  const auto alive = alive_token();
+  const bool consumed =
+      dispatch_wheel(hit->id, static_cast<float>(-delta.x()), static_cast<float>(-delta.y()), 0u, timestamp_us);
+  if (!alive->load(std::memory_order_acquire)) return consumed;
+  if (consumed) {
+    for (const auto& [sid, before] : paging_before) {
+      if (const QuickNodeView* cur = find(sid); cur != nullptr && (cur->scroll - before).manhattanLength() > 0.5) {
+        schedule_scroll_snap(sid);
+        break;
+      }
+    }
+  }
+  return consumed;
 }
 
 // --- Focus & keyboard --------------------------------------------------------------------------
@@ -376,6 +474,9 @@ void NvQtQuickItem::wheelEvent(QWheelEvent* event) {
     delta = QPointF(delta.y(), 0.0);
   }
   event->setAccepted(impl_->wheel(event->position(), delta, qt_timestamp_us(event)));
+  if (event->phase() == Qt::ScrollEnd && impl_->pending_snap_node_ != 0u) {
+    impl_->settle_scroll_snap(impl_->pending_snap_node_);
+  }
 }
 
 void NvQtQuickItem::keyPressEvent(QKeyEvent* event) {

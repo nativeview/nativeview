@@ -88,6 +88,11 @@ LRESULT NvWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPAR
         sync_live_paint_timer();
         return 0;
       }
+      if (wparam == kScrollSnapTimerId) {
+        kill_scroll_snap_timer();
+        (void)host_->settle_pending_scroll_snap();
+        return 0;
+      }
       break;
     case WM_APP_SYNC_NATIVE_VIEWS:
       native_sync_posted_ = false;
@@ -232,6 +237,10 @@ LRESULT NvWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPAR
       if (tick_timer_active_) {
         ::KillTimer(hwnd, kTickTimerId);
         tick_timer_active_ = false;
+      }
+      if (scroll_snap_timer_active_) {
+        ::KillTimer(hwnd, kScrollSnapTimerId);
+        scroll_snap_timer_active_ = false;
       }
       host_->visual_tree().detach_native_children();
       discard_render_target();

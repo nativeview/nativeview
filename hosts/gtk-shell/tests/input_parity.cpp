@@ -10,9 +10,11 @@
 #include <nv/host/core_resources.hpp>
 #include <nv/host/drag_events.hpp>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -493,6 +495,90 @@ void test_text_input_chrome_only_updates_and_preedit_end_key_flush() {
 }
 #endif
 
+void test_scroll_paging_and_snap() {
+  constexpr uint32_t kScroll = 2u, kContent = 3u;
+  ScriptedApp app;
+  auto& w = app.w;
+  w.create(1u);
+  w.create(kScroll);
+  w.set(kScroll, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, h::length_points(300.0f));
+  w.set(kScroll, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, h::length_points(100.0f));
+  w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_AXES, NV_SCROLL_AXES_HORIZONTAL);
+  w.set_bool(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_PAGING, true);
+  w.set_events(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_EVENTS_WORD,
+               NV_SCROLL_EVENT_SET_SCROLL | NV_SCROLL_EVENT_SET_SNAP);
+  w.create(kContent);
+  w.set(kContent, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, h::length_points(900.0f));
+  w.set(kContent, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, h::length_points(100.0f));
+  const uint32_t sc_kids[] = {kContent};
+  w.set_children(kScroll, sc_kids);
+  const uint32_t root_kids[] = {kScroll};
+  w.set_children(1u, root_kids);
+
+  NvGtkHost host(GtkHostConfig{.surface_id = 1u, .width = 300.0f, .height = 100.0f});
+  NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  GtkWidget* sw_w = host.widget_for_node_id(kScroll);
+  NV_CHECK(sw_w != nullptr && GTK_IS_SCROLLED_WINDOW(sw_w));
+  GtkAdjustment* hadj = gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(sw_w));
+  gtk_adjustment_configure(hadj, 0.0, 0.0, 900.0, 10.0, 100.0, 300.0);
+
+  const auto drain_settle = []() {
+    for (int i = 0; i < 12; ++i) {
+      while (g_main_context_iteration(nullptr, FALSE)) {}
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    while (g_main_context_iteration(nullptr, FALSE)) {}
+  };
+
+  // 1. Paging + Snap listener: user scroll to 180 snaps to 300 and emits SCROLL_EVENT_SNAP.
+  app.events.clear();
+  gtk_adjustment_set_value(hadj, 180.0);
+  drain_settle();
+  NV_CHECK(approx(gtk_adjustment_get_value(hadj), 300.0, 1.0));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 1u);
+  const auto* snap_ev = app.last(NV_SCROLL_EVENT_SNAP);
+  NV_CHECK(snap_ev != nullptr && approx(h::event_payload_f32(snap_ev->ev, 0u), 300.0, 1.0) &&
+           approx(h::event_payload_f32(snap_ev->ev, 2u), 900.0, 1.0));
+
+  // 2. Programmatic scroll (`requested_scroll_seq`) emits zero snap events.
+  app.events.clear();
+  w.set_f32(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_X, 600.0f);
+  w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 1u);
+  flush(host);
+  drain_settle();
+  NV_CHECK(approx(gtk_adjustment_get_value(hadj), 600.0, 1.0));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 0u);
+
+  // 3. Paging without SNAP listener snaps visually, emits zero snap events.
+  w.set_events(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_EVENTS_WORD, NV_SCROLL_EVENT_SET_SCROLL);
+  flush(host);
+  app.events.clear();
+  gtk_adjustment_set_value(hadj, 180.0);
+  drain_settle();
+  NV_CHECK(approx(gtk_adjustment_get_value(hadj), 300.0, 1.0));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 0u);
+
+  // 4. Non-paging with SNAP listener neither snaps nor emits snap events.
+  w.set_bool(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_PAGING, false);
+  w.set_events(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_EVENTS_WORD,
+               NV_SCROLL_EVENT_SET_SCROLL | NV_SCROLL_EVENT_SET_SNAP);
+  flush(host);
+  app.events.clear();
+  gtk_adjustment_set_value(hadj, 180.0);
+  drain_settle();
+  NV_CHECK(approx(gtk_adjustment_get_value(hadj), 180.0, 1.0));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 0u);
+
+  // 5. Disabled paging container with SNAP listener emits zero snap events.
+  w.set_bool(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_PAGING, true);
+  w.set_bool(kScroll, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, true);
+  flush(host);
+  app.events.clear();
+  gtk_adjustment_set_value(hadj, 180.0);
+  drain_settle();
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 0u);
+}
+
 }  // namespace
 
 void nv_test_gtk_input_parity() {
@@ -504,4 +590,5 @@ void nv_test_gtk_input_parity() {
   test_tab_index_order_and_modal_trap();
   test_a11y_relations_live_modal_and_frame0();
   test_external_drag_and_drop();
+  test_scroll_paging_and_snap();
 }

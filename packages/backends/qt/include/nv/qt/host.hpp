@@ -190,6 +190,11 @@ class QtHost {
   [[nodiscard]] std::shared_ptr<std::atomic<bool>> alive_token() const noexcept { return alive_; }
   /// Moves the runtime's scroll offset of `node_id` to the native one, then dispatches Scroll.
   bool dispatch_scroll(uint32_t node_id, float offset_x, float offset_y, float content_width, float content_height);
+  /// Dispatches `NV_SCROLL_EVENT_SNAP` for `node_id` after a paging scroll settles.
+  bool dispatch_scroll_snap(uint32_t node_id, float offset_x, float offset_y, float content_width,
+                            float content_height) {
+    return dispatch(session_->events().scroll_snap(node_id, offset_x, offset_y, content_width, content_height));
+  }
   /// `NV_INTERACTION_EVENT_POINTER_*` at a node-local point.
   bool dispatch_pointer(uint32_t node_id, NvInteractionEvent kind, float x, float y);
   /// External OS drag-and-drop event (`DragEnter`, `DragOver`, `DragLeave`, `Drop`).

@@ -175,6 +175,8 @@ class NvGtkHost {
   [[nodiscard]] bool is_syncing() const noexcept { return syncing_; }
   [[nodiscard]] std::shared_ptr<std::atomic<bool>> alive_token() const noexcept { return alive_; }
   bool dispatch_scroll(uint32_t node_id, float offset_x, float offset_y, float content_width, float content_height);
+  bool dispatch_scroll_snap(uint32_t node_id, float offset_x, float offset_y, float content_width, float content_height);
+  void settle_scroll_snap(uint32_t node_id);
   bool dispatch_external_drag(uint32_t node_id, NvDragDropEvent kind, float x, float y, uint32_t session_id,
                               uint8_t drop_effect, std::span<const std::string> file_paths, std::string_view text = {});
   bool simulate_external_file_drop(uint32_t node_id, std::span<const std::string> file_paths, float x = 0.0f,

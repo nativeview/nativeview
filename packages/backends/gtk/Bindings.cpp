@@ -161,6 +161,12 @@ void NvGtkHost::update_scroll(GtkNodeView& v, const host::NodeData& node) {
   v.scroll_axes = axes;
   v.overscroll_behavior_x = node.scroll.overscroll_behavior_x;
   v.overscroll_behavior_y = node.scroll.overscroll_behavior_y;
+  v.scroll_paging = node.scroll.paging;
+  v.wants_scroll_snap = node.wants(NV_SCROLL_EVENT_SNAP);
+  if (!v.scroll_paging && v.scroll_settle_source != 0u) {
+    g_source_remove(v.scroll_settle_source);
+    v.scroll_settle_source = 0u;
+  }
   if (v.fading_edge_length != node.scroll.fading_edge_length) {
     v.fading_edge_length = node.scroll.fading_edge_length;
     if (v.fade_bin != nullptr) gtk_widget_queue_draw(v.fade_bin);

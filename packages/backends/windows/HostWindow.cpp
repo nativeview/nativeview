@@ -206,6 +206,7 @@ NvWinHostWindow::~NvWinHostWindow() {
   if (live_paint_timer_active_ && hwnd_ != nullptr && ::IsWindow(hwnd_)) ::KillTimer(hwnd_, kLivePaintTimerId);
   live_paint_timer_active_ = false;
   kill_tick_timer();
+  kill_scroll_snap_timer();
   discard_render_target();
   if (hwnd_ != nullptr && ::IsWindow(hwnd_)) ::DestroyWindow(hwnd_);
   if (d2d_factory_ != nullptr) d2d_factory_->Release();
@@ -400,6 +401,7 @@ void NvWinHostWindow::hibernate() noexcept {
   if (live_paint_timer_active_ && hwnd_ != nullptr && ::IsWindow(hwnd_)) ::KillTimer(hwnd_, kLivePaintTimerId);
   live_paint_timer_active_ = false;
   kill_tick_timer();
+  kill_scroll_snap_timer();
   if (hwnd_ != nullptr && ::IsWindow(hwnd_)) ::ShowWindow(hwnd_, SW_HIDE);
   notify_memory_pressure(NV_MEMORY_PRESSURE_BACKGROUND);
   discard_render_target();
@@ -410,6 +412,13 @@ void NvWinHostWindow::kill_tick_timer() noexcept {
     ::KillTimer(hwnd_, kTickTimerId);
   }
   tick_timer_active_ = false;
+}
+
+void NvWinHostWindow::kill_scroll_snap_timer() noexcept {
+  if (scroll_snap_timer_active_ && hwnd_ != nullptr && ::IsWindow(hwnd_)) {
+    ::KillTimer(hwnd_, kScrollSnapTimerId);
+  }
+  scroll_snap_timer_active_ = false;
 }
 
 void NvWinHostWindow::sync_tick_timer() noexcept {
@@ -544,7 +553,12 @@ void NvWinHostWindow::on_wheel(WPARAM wparam, LPARAM lparam, bool horizontal) {
   const float dx = horizontal ? step : (shift_horizontal ? -step : 0.0f);
   const float dy = (horizontal || shift_horizontal) ? 0.0f : -step;
   const uint64_t ts_us = static_cast<uint64_t>(static_cast<uint32_t>(::GetMessageTime())) * 1000ULL;
+  const auto alive = alive_;
   (void)host_->wheel_at(dip(pt.x), dip(pt.y), dx, dy, ts_us);
+  if (alive->load(std::memory_order_acquire) && hwnd_ != nullptr && ::IsWindow(hwnd_) &&
+      host_->pending_scroll_snap_node() != 0u) {
+    scroll_snap_timer_active_ = ::SetTimer(hwnd_, kScrollSnapTimerId, 60u, nullptr) != 0u;
+  }
 }
 
 void NvWinHostWindow::on_native_tab(void* user, bool reverse) {

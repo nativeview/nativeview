@@ -1,6 +1,7 @@
 #include <nv/gtk/internal.hpp>
 
 #include <nv/host/drag_events.hpp>
+#include <nv/host/scrollbar.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -50,14 +51,54 @@ gboolean on_scroll_contain(GtkEventControllerScroll*, gdouble dx, gdouble dy, gp
 }
 
 
+void cancel_scroll_settle(GtkNodeView& v) noexcept {
+  if (v.scroll_settle_source != 0u) {
+    g_source_remove(v.scroll_settle_source);
+    v.scroll_settle_source = 0u;
+  }
+}
+
+bool is_subtree_disabled(const GtkNodeView* v) noexcept {
+  for (GtkWidget* w = v != nullptr ? v->widget : nullptr; w != nullptr; w = gtk_widget_get_parent(w)) {
+    if (const auto* nv = static_cast<const GtkNodeView*>(g_object_get_data(G_OBJECT(w), kViewKey));
+        nv != nullptr && nv->sem.disabled) {
+      return true;
+    }
+  }
+  return false;
+}
+
+gboolean on_scroll_settle_timeout(gpointer data) {
+  auto* v = static_cast<GtkNodeView*>(data);
+  if (v == nullptr) return G_SOURCE_REMOVE;
+  v->scroll_settle_source = 0u;
+  if (v->host != nullptr) v->host->settle_scroll_snap(v->id);
+  return G_SOURCE_REMOVE;
+}
+
 void on_scroll_value_changed(GtkAdjustment*, gpointer data) {
   auto* v = static_cast<GtkNodeView*>(data);
   if (v->fading_edge_length > 0.0f && v->fade_bin != nullptr) gtk_widget_queue_draw(v->fade_bin);
-  if (v->scrolling_programmatically) return;
+  if (v->scrolling_programmatically) {
+    cancel_scroll_settle(*v);
+    return;
+  }
+  if (v->host == nullptr || v->host->is_syncing()) return;
   GtkScrolledWindow* sw = GTK_SCROLLED_WINDOW(v->widget);
   const auto x = static_cast<float>(gtk_adjustment_get_value(gtk_scrolled_window_get_hadjustment(sw)));
   const auto y = static_cast<float>(gtk_adjustment_get_value(gtk_scrolled_window_get_vadjustment(sw)));
-  (void)v->host->dispatch_scroll(v->id, x, y, v->content_width(), v->content_height());
+  const uint32_t id = v->id;
+  const bool paging = v->scroll_paging;
+  const auto alive = v->host->alive_token();
+  NvGtkHost* host = v->host;
+  (void)host->dispatch_scroll(id, x, y, v->content_width(), v->content_height());
+  if (!alive->load(std::memory_order_acquire) || !paging) return;
+  GtkWidget* w = host->widget_for_node_id(id);
+  auto* cur = w != nullptr ? static_cast<GtkNodeView*>(g_object_get_data(G_OBJECT(w), kViewKey)) : nullptr;
+  if (cur != nullptr && cur->kind == WidgetKind::Scrolled && cur->scroll_paging && !is_subtree_disabled(cur)) {
+    cancel_scroll_settle(*cur);
+    cur->scroll_settle_source = g_timeout_add(60u, &on_scroll_settle_timeout, cur);
+  }
 }
 
 // Lightweight `GtkWidget` container subclass that renders registered `GtkPaintComponent` plugins
@@ -472,6 +513,7 @@ void NvGtkHost::Adapter::destroy(uint32_t id, GtkNodeView*& v) {
   if (v->request_pending) std::erase(host->pending_scroll_requests_, v);
   host->mark_scroll_extents(gtk_widget_get_parent(v->widget));
   if (v->kind == WidgetKind::Scrolled) {
+    cancel_scroll_settle(*v);
     GtkScrolledWindow* sw = GTK_SCROLLED_WINDOW(v->widget);
     g_signal_handler_disconnect(gtk_scrolled_window_get_hadjustment(sw), v->h_handler);
     g_signal_handler_disconnect(gtk_scrolled_window_get_vadjustment(sw), v->v_handler);

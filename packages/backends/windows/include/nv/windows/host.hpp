@@ -164,6 +164,12 @@ class NvWinHost {
                        uint32_t key_code = 0u);
   /// Scrolls `node_id` to the absolute offset (runtime-clamped) and reports it to the app.
   bool dispatch_scroll(uint32_t node_id, float offset_x, float offset_y);
+  /// Snaps paging container `node_id` to its nearest page and dispatches `NV_SCROLL_EVENT_SNAP` when subscribed.
+  bool settle_scroll_snap(uint32_t node_id);
+  /// Settles any pending wheel-triggered paging snap container; returns `true` when one snapped or emitted.
+  bool settle_pending_scroll_snap();
+  /// Node id awaiting a debounced wheel paging snap (`0` when none).
+  [[nodiscard]] uint32_t pending_scroll_snap_node() const noexcept { return pending_snap_node_; }
   /// Nearest non-disabled drop target at surface `(x, y)` accepting the advertised OS payload.
   [[nodiscard]] uint32_t drop_target(float x, float y, bool has_files, bool has_text, bool has_uris,
                                      uint8_t* out_effect = nullptr) const;
@@ -228,6 +234,9 @@ class NvWinHost {
   uint32_t active_drop_node_ = 0u;
   uint32_t drag_session_seq_ = 0u;
   uint32_t active_drag_session_ = 0u;
+  uint32_t pending_snap_node_ = 0u;
+  uint32_t drag_snap_node_ = 0u;
+  std::vector<uint32_t> drag_snap_candidates_;
   std::vector<std::string> active_drag_files_;
   std::string active_drag_text_;
   bool syncing_ = false;

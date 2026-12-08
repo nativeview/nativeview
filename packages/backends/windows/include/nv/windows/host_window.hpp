@@ -259,6 +259,7 @@ class NvWinHostWindow {
   void sync_live_paint_timer() noexcept;
   void sync_tick_timer() noexcept;
   void kill_tick_timer() noexcept;
+  void kill_scroll_snap_timer() noexcept;
   void schedule_native_sync();
   void sync_a11y_with_guard(const host::RuntimeSceneGuard& guard);
   void sync_a11y_now();
@@ -298,8 +299,10 @@ class NvWinHostWindow {
   bool syncing_native_inline_ = false;
   bool live_paint_timer_active_ = false;
   bool tick_timer_active_ = false;
+  bool scroll_snap_timer_active_ = false;
   static constexpr UINT_PTR kLivePaintTimerId = 1u;
   static constexpr UINT_PTR kTickTimerId = 2u;
+  static constexpr UINT_PTR kScrollSnapTimerId = 3u;
   std::function<bool(uint32_t)> on_close_request_;
   std::function<void(uint32_t)> on_destroy_;
   std::function<void(uint32_t)> on_deactivate_;

@@ -3,6 +3,7 @@
 #include <nv/gtk/internal.hpp>
 
 #include <nv/host/drag_events.hpp>
+#include <nv/host/scrollbar.hpp>
 
 #include <gdk/gdkkeysyms.h>
 
@@ -468,6 +469,68 @@ bool NvGtkHost::dispatch_scroll(uint32_t node_id, float offset_x, float offset_y
   // Keep the runtime's scroll offset (hit testing, programmatic scroll clamping) in step with GTK.
   (void)session_->runtime().scroll_to(node_id, offset_x, offset_y);
   return dispatch(session_->events().scroll(node_id, offset_x, offset_y, content_width, content_height));
+}
+
+bool NvGtkHost::dispatch_scroll_snap(uint32_t node_id, float offset_x, float offset_y, float content_width,
+                                      float content_height) {
+  if (syncing_) return false;
+  return dispatch(session_->events().scroll_snap(node_id, offset_x, offset_y, content_width, content_height));
+}
+
+void NvGtkHost::settle_scroll_snap(uint32_t node_id) {
+  if (syncing_) return;
+  const auto find_view = [&](uint32_t id) -> GtkNodeView* {
+    GtkNodeView* const* f = tree_.find(id);
+    return f != nullptr ? *f : nullptr;
+  };
+  const auto disabled_subtree = [](const GtkNodeView* view) noexcept {
+    for (GtkWidget* w = view != nullptr ? view->widget : nullptr; w != nullptr; w = gtk_widget_get_parent(w)) {
+      if (const auto* nv = static_cast<const GtkNodeView*>(g_object_get_data(G_OBJECT(w), kViewKey));
+          nv != nullptr && nv->sem.disabled) {
+        return true;
+      }
+    }
+    return false;
+  };
+  GtkNodeView* v = find_view(node_id);
+  if (v == nullptr || v->kind != WidgetKind::Scrolled || !v->scroll_paging || disabled_subtree(v)) return;
+  if (v->scroll_settle_source != 0u) {
+    g_source_remove(v->scroll_settle_source);
+    v->scroll_settle_source = 0u;
+  }
+  GtkScrolledWindow* sw = GTK_SCROLLED_WINDOW(v->widget);
+  GtkAdjustment* hadj = gtk_scrolled_window_get_hadjustment(sw);
+  GtkAdjustment* vadj = gtk_scrolled_window_get_vadjustment(sw);
+  const float cur_x = hadj != nullptr ? static_cast<float>(gtk_adjustment_get_value(hadj)) : 0.0f;
+  const float cur_y = vadj != nullptr ? static_cast<float>(gtk_adjustment_get_value(vadj)) : 0.0f;
+  const float vp_w = hadj != nullptr && gtk_adjustment_get_page_size(hadj) > 0.0
+                         ? static_cast<float>(gtk_adjustment_get_page_size(hadj))
+                         : v->local.width;
+  const float vp_h = vadj != nullptr && gtk_adjustment_get_page_size(vadj) > 0.0
+                         ? static_cast<float>(gtk_adjustment_get_page_size(vadj))
+                         : v->local.height;
+  const float cw = std::max(vp_w, hadj != nullptr && gtk_adjustment_get_upper(hadj) > 0.0
+                                      ? static_cast<float>(gtk_adjustment_get_upper(hadj))
+                                      : v->content_width());
+  const float ch = std::max(vp_h, vadj != nullptr && gtk_adjustment_get_upper(vadj) > 0.0
+                                      ? static_cast<float>(gtk_adjustment_get_upper(vadj))
+                                      : v->content_height());
+  const host::PagingSnapTarget snap =
+      host::paging_snap_target(v->scroll_axes, cur_x, cur_y, vp_w, vp_h, cw, ch);
+  const auto alive = alive_;
+  if (std::abs(snap.x - cur_x) > 0.5f || std::abs(snap.y - cur_y) > 0.5f) {
+    const bool prev = std::exchange(v->scrolling_programmatically, true);
+    if (hadj != nullptr) gtk_adjustment_set_value(hadj, static_cast<double>(snap.x));
+    if (vadj != nullptr) gtk_adjustment_set_value(vadj, static_cast<double>(snap.y));
+    v->scrolling_programmatically = prev;
+    (void)dispatch_scroll(node_id, snap.x, snap.y, cw, ch);
+    if (!alive->load(std::memory_order_acquire)) return;
+    v = find_view(node_id);
+  }
+  if (v != nullptr && v->kind == WidgetKind::Scrolled && v->scroll_paging && v->wants_scroll_snap &&
+      !disabled_subtree(v)) {
+    (void)dispatch_scroll_snap(node_id, snap.x, snap.y, cw, ch);
+  }
 }
 
 bool NvGtkHost::dispatch_external_drag(uint32_t node_id, NvDragDropEvent kind, float x, float y, uint32_t session_id,

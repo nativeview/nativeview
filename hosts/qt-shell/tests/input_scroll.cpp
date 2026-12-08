@@ -29,7 +29,9 @@
 #include <QUrl>
 
 #include <cctype>
+#include <chrono>
 #include <fstream>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -639,6 +641,97 @@ void test_press_filter_dedup_and_swallowed_release() {
   widget.hide();
 }
 
+void test_scroll_paging_and_snap() {
+  constexpr uint32_t kScroll = 2u, kContent = 3u;
+  ScriptedApp app;
+  h::Nv02Writer& w = app.w;
+  w.create(1u);
+  w.create(kScroll);
+  w.set(kScroll, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, h::length_points(300.0f));
+  w.set(kScroll, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, h::length_points(100.0f));
+  w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_AXES, NV_SCROLL_AXES_HORIZONTAL);
+  w.set_bool(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_PAGING, true);
+  w.set_events(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_EVENTS_WORD,
+               NV_SCROLL_EVENT_SET_SCROLL | NV_SCROLL_EVENT_SET_SNAP);
+  w.create(kContent);
+  w.set(kContent, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, h::length_points(900.0f));
+  w.set(kContent, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, h::length_points(100.0f));
+  const uint32_t sc_kids[] = {kContent};
+  w.set_children(kScroll, sc_kids);
+  const uint32_t root_kids[] = {kScroll};
+  w.set_children(1u, root_kids);
+
+  NvQtWidget widget(QtHostConfig{.width = 300.0f, .height = 100.0f});
+  QtHost& host = widget.host();
+  NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  widget.show();
+  spin();
+
+  QWidget* frame = widget.nativeWidgetForNodeId(kScroll);
+  NV_CHECK(frame != nullptr);
+  auto* area = frame->findChild<QScrollArea*>();
+  NV_CHECK(area != nullptr);
+  QScrollBar* hbar = area->horizontalScrollBar();
+  NV_CHECK(hbar != nullptr && hbar->maximum() >= 590);
+
+  const auto drain_settle = []() {
+    for (int i = 0; i < 12; ++i) {
+      QCoreApplication::processEvents();
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    QCoreApplication::processEvents();
+  };
+
+  // 1. Paging + Snap listener: user scroll to 180 snaps to 300 and emits SCROLL_EVENT_SNAP.
+  app.events.clear();
+  hbar->setValue(180);
+  drain_settle();
+  NV_CHECK(approx(hbar->value(), 300.0, 2.0));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 1u);
+  const auto* snap_ev = app.last(NV_SCROLL_EVENT_SNAP);
+  NV_CHECK(snap_ev != nullptr && approx(h::event_payload_f32(snap_ev->ev, 0u), 300.0, 2.0) &&
+           approx(h::event_payload_f32(snap_ev->ev, 2u), 900.0, 2.0));
+
+  // 2. Programmatic scroll (`requested_scroll_seq`) emits zero snap events.
+  app.events.clear();
+  w.set_f32(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_X, 600.0f);
+  w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 1u);
+  flush(host);
+  drain_settle();
+  NV_CHECK(approx(hbar->value(), 600.0, 2.0));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 0u);
+
+  // 3. Paging without SNAP listener snaps visually, emits zero snap events.
+  w.set_events(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_EVENTS_WORD, NV_SCROLL_EVENT_SET_SCROLL);
+  flush(host);
+  app.events.clear();
+  hbar->setValue(180);
+  drain_settle();
+  NV_CHECK(approx(hbar->value(), 300.0, 2.0));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 0u);
+
+  // 4. Non-paging with SNAP listener neither snaps nor emits snap events.
+  w.set_bool(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_PAGING, false);
+  w.set_events(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_EVENTS_WORD,
+               NV_SCROLL_EVENT_SET_SCROLL | NV_SCROLL_EVENT_SET_SNAP);
+  flush(host);
+  app.events.clear();
+  hbar->setValue(180);
+  drain_settle();
+  NV_CHECK(approx(hbar->value(), 180.0, 2.0));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 0u);
+
+  // 5. Disabled paging container with SNAP listener emits zero snap events.
+  w.set_bool(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_PAGING, true);
+  w.set_bool(kScroll, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, true);
+  flush(host);
+  app.events.clear();
+  hbar->setValue(180);
+  drain_settle();
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SNAP, kScroll) == 0u);
+  widget.hide();
+}
+
 }  // namespace
 
 void nv_test_qt_input_and_scroll() {
@@ -647,6 +740,7 @@ void nv_test_qt_input_and_scroll() {
   test_text_input_chrome_only_updates();
 #endif
   test_scroll_views();
+  test_scroll_paging_and_snap();
   test_pointer_cursor_links_and_removal();
   test_press_filter_dedup_and_swallowed_release();
   test_external_drag_and_drop();
