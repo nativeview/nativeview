@@ -214,4 +214,49 @@ void main() {
     await pendingStart;
     expect(releasedSessions, <int>[1]);
   });
+
+  test('switchDevice while startSession is awaiting acquireTexture syncs geometry to new activeDevice', () async {
+    const channel = MethodChannel('io.github.nativeview.camera/test_showcase_switch_race');
+    final acquireCompleter = Completer<Map<String, Object?>>();
+
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      channel,
+      (call) async {
+        if (call.method == 'acquireTexture') {
+          return acquireCompleter.future;
+        }
+        return null;
+      },
+    );
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+    });
+
+    final controller = CameraShowcaseController(channel: channel);
+    addTearDown(controller.dispose);
+    expect(controller.activeDevice.id, 'back-wide');
+
+    final startFuture = controller.startSession();
+    // Switch to front-truedepth (orientationDeg=270, front/mirrored) while acquireTexture is still awaiting.
+    controller.switchDevice();
+    expect(controller.activeDevice.id, 'front-truedepth');
+
+    acquireCompleter.complete(<String, Object?>{
+      'textureId': 303,
+      'width': 1920,
+      'height': 1080,
+      'orientationDeg': 90,
+      'isMirrored': false,
+    });
+    await startFuture;
+
+    expect(controller.isSessionActive, isTrue);
+    expect(controller.activeTexture?.textureId, 303);
+    expect(controller.activeTexture?.width, 1920);
+    expect(controller.activeTexture?.height, 1080);
+    expect(controller.activeTexture?.orientationDeg, 270);
+    expect(controller.activeTexture?.isMirrored, isTrue);
+    expect(controller.effectiveRotationDeg, 270);
+    expect(controller.effectiveMirrored, isTrue);
+  });
 }

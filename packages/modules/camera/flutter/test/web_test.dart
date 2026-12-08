@@ -78,4 +78,65 @@ void main() {
     registry.unregister(8);
     expect(registry.length, 0);
   });
+
+  test('FlutterCameraTextureRegistry cancels mid-acquire on releaseTexture and releases active entries on dispose', () async {
+    const channel = MethodChannel('io.github.nativeview.camera/web_live_release_test');
+    final acquireCompleters = <Completer<Map<String, Object?>>>[];
+    final releasedSessions = <int>[];
+
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      channel,
+      (call) async {
+        if (call.method == 'acquireTexture') {
+          final c = Completer<Map<String, Object?>>();
+          acquireCompleters.add(c);
+          return c.future;
+        }
+        if (call.method == 'releaseTexture') {
+          final args = call.arguments as Map<Object?, Object?>;
+          releasedSessions.add(args['sessionId'] as int);
+          return null;
+        }
+        return null;
+      },
+    );
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+    });
+
+    final registry = FlutterCameraTextureRegistry(channel: channel);
+    var notifications = 0;
+    registry.addListener(() => notifications++);
+
+    // 1. Mid-acquire releaseTexture(sid) on a live registry invalidates the in-flight acquire.
+    final pendingStale = registry.acquireTexture(11, width: 1280, height: 720);
+    await registry.releaseTexture(11);
+    expect(releasedSessions, <int>[11]);
+
+    acquireCompleters[0].complete(<String, Object?>{'textureId': 71, 'width': 1280, 'height': 720});
+    final staleResult = await pendingStale;
+    expect(staleResult, isNull);
+    expect(registry.entryFor(11), isNull);
+    expect(releasedSessions, <int>[11, 11]);
+    expect(notifications, 0);
+
+    // 2. Subsequent acquireTexture calls on the live registry still succeed, and dispose() releases all active entries.
+    releasedSessions.clear();
+    final pendingA = registry.acquireTexture(11, width: 1280, height: 720);
+    final pendingB = registry.acquireTexture(12, width: 1920, height: 1080);
+    acquireCompleters[1].complete(<String, Object?>{'textureId': 72, 'width': 1280, 'height': 720});
+    acquireCompleters[2].complete(<String, Object?>{'textureId': 73, 'width': 1920, 'height': 1080});
+    final entryA = await pendingA;
+    final entryB = await pendingB;
+    expect(entryA?.textureId, 72);
+    expect(entryB?.textureId, 73);
+    expect(registry.length, 2);
+
+    final notifyCountBeforeDispose = notifications;
+    registry.dispose();
+    await Future<void>.delayed(Duration.zero);
+    expect(registry.length, 0);
+    expect(releasedSessions, unorderedEquals(<int>[11, 12]));
+    expect(notifications, notifyCountBeforeDispose);
+  });
 }

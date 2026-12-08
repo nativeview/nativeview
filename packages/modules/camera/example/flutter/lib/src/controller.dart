@@ -178,14 +178,15 @@ class CameraShowcaseController extends ChangeNotifier {
       if (_disposed || _sessionOpGen != gen) return;
     }
     final sid = _nextSessionId++;
-    final isFront = activeDevice.position == CameraPosition.front;
+    final initialDeviceIndex = _deviceIndex;
+    final initialIsFront = activeDevice.position == CameraPosition.front;
     CameraTextureEntry? entry;
     try {
       entry = await _registry.acquireTexture(
         sid,
         width: 1280,
         height: 720,
-        isMirrored: isFront,
+        isMirrored: initialIsFront,
       );
       if (_disposed || _sessionOpGen != gen) {
         if (entry != null) {
@@ -209,20 +210,32 @@ class CameraShowcaseController extends ChangeNotifier {
       return;
     }
     _sessionId = sid;
+    final currentDevice = activeDevice;
+    final currentIsFront = currentDevice.position == CameraPosition.front;
     if (entry != null) {
-      _statusLine = 'Live native texture #${entry.textureId} (session #$sid · ${entry.width}x${entry.height})';
-      _log('Acquired native texture #${entry.textureId} for session #$sid');
+      if (_deviceIndex != initialDeviceIndex) {
+        _registry.updateGeometry(
+          sid,
+          width: entry.width,
+          height: entry.height,
+          orientationDeg: currentDevice.sensorOrientationDeg,
+          isMirrored: currentIsFront,
+        );
+      }
+      final synced = _registry.entryFor(sid) ?? entry;
+      _statusLine = 'Live native texture #${synced.textureId} (session #$sid · ${synced.width}x${synced.height})';
+      _log('Acquired native texture #${synced.textureId} for session #$sid');
     } else {
       _registry.register(CameraTextureEntry(
         sessionId: sid,
         textureId: -1,
         width: 1280,
         height: 720,
-        orientationDeg: activeDevice.sensorOrientationDeg,
-        isMirrored: isFront,
+        orientationDeg: currentDevice.sensorOrientationDeg,
+        isMirrored: currentIsFront,
       ));
       _statusLine = 'Session #$sid active (geometry preview; native plugin channel not attached)';
-      _log('Started local geometry session #$sid on ${activeDevice.name}');
+      _log('Started local geometry session #$sid on ${currentDevice.name}');
     }
     notifyListeners();
   }

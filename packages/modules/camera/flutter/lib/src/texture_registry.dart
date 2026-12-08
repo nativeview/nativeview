@@ -1,6 +1,8 @@
 /// Registry mapping active camera `sessionId`s to Flutter GPU `textureId`s.
 library;
 
+import 'dart:async' show unawaited;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
@@ -66,6 +68,7 @@ final class FlutterCameraTextureRegistry extends ChangeNotifier {
 
   final MethodChannel _channel;
   final Map<int, CameraTextureEntry> _entries = <int, CameraTextureEntry>{};
+  final Map<int, int> _acquireGen = <int, int>{};
   bool _disposed = false;
 
   bool get isDisposed => _disposed;
@@ -100,6 +103,8 @@ final class FlutterCameraTextureRegistry extends ChangeNotifier {
     bool isMirrored = false,
   }) async {
     if (_disposed) return null;
+    final token = (_acquireGen[sessionId] ?? 0) + 1;
+    _acquireGen[sessionId] = token;
     final result = await _channel.invokeMapMethod<String, Object?>('acquireTexture', <String, Object?>{
       'sessionId': sessionId,
       'width': width,
@@ -107,7 +112,7 @@ final class FlutterCameraTextureRegistry extends ChangeNotifier {
     });
     final texId = result?['textureId'];
     if (texId is! int) return null;
-    if (_disposed) {
+    if (_disposed || _acquireGen[sessionId] != token) {
       await _releaseChannelBestEffort(sessionId);
       return null;
     }
@@ -125,6 +130,7 @@ final class FlutterCameraTextureRegistry extends ChangeNotifier {
 
   /// Releases the native texture binding for [sessionId] and removes it from the registry.
   Future<void> releaseTexture(int sessionId) async {
+    _acquireGen[sessionId] = (_acquireGen[sessionId] ?? 0) + 1;
     unregister(sessionId);
     try {
       await _channel.invokeMethod<void>('releaseTexture', <String, Object?>{'sessionId': sessionId});
@@ -160,7 +166,12 @@ final class FlutterCameraTextureRegistry extends ChangeNotifier {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    final activeIds = _entries.keys.toList();
     _entries.clear();
+    _acquireGen.clear();
+    for (final sid in activeIds) {
+      unawaited(_releaseChannelBestEffort(sid));
+    }
     super.dispose();
   }
 }
