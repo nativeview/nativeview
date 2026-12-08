@@ -240,6 +240,19 @@ final class _NvTimePickerTrigger extends StatefulWidget {
 
 final class _NvTimePickerTriggerState extends State<_NvTimePickerTrigger> {
   bool _dialogOpen = false;
+  int _openEpoch = 0;
+
+  @override
+  void didUpdateWidget(covariant _NvTimePickerTrigger oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final next = widget.snapshot;
+    if (oldWidget.snapshot.nodeId != next.nodeId ||
+        !next.visible ||
+        next.disabled ||
+        next.pointerEventsNone) {
+      _openEpoch++;
+    }
+  }
 
   static FontWeight _fontWeight(int w) {
     if (w >= 800) return FontWeight.w800;
@@ -257,6 +270,8 @@ final class _NvTimePickerTriggerState extends State<_NvTimePickerTrigger> {
       return;
     }
     final snap = widget.snapshot;
+    final epoch = _openEpoch;
+    final openNodeId = snap.nodeId;
     final int initSecs;
     if (unpackTime(snap.value) != null) {
       initSecs = clampTime(snap.value, snap.min, snap.max);
@@ -294,13 +309,15 @@ final class _NvTimePickerTriggerState extends State<_NvTimePickerTrigger> {
     } finally {
       _dialogOpen = false;
     }
-    if (!mounted || picked == null || widget.controller.isDisposed) return;
+    if (!mounted || picked == null || widget.controller.isDisposed || epoch != _openEpoch) return;
     final latest = widget.snapshot;
-    if (!latest.visible || latest.disabled || latest.pointerEventsNone) return;
+    if (latest.nodeId != openNodeId || !latest.visible || latest.disabled || latest.pointerEventsNone) {
+      return;
+    }
     final raw = packTime(picked.hour, picked.minute, 0);
     if (raw == null) return;
     final clamped = clampTime(raw, latest.min, latest.max);
-    if (clamped == nvTimeNone) return;
+    if (clamped == nvTimeNone || clamped == latest.value) return;
     widget.controller.dispatch(<RuntimeEvent>[
       RuntimeEvent.table(
         TimePickerTable.key,

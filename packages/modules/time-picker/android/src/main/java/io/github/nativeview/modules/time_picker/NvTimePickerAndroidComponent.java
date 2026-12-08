@@ -31,6 +31,7 @@ import io.github.nativeview.host.generated.NvTables;
 import io.github.nativeview.modules.time_picker.generated.NvTimePickerTables;
 
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.Map;
 
 /**
@@ -46,6 +47,7 @@ public final class NvTimePickerAndroidComponent implements NvAndroidNativeViewCo
     static final int SUBTAG_CONTAINER = 1;
 
     private final Map<Integer, NodeState> states = new HashMap<>();
+    private final IdentityHashMap<View, NodeState> stateByView = new IdentityHashMap<>();
     private final SceneSemantics.Tables tables = new SceneSemantics.Tables();
     private int reconcileDepth;
 
@@ -73,7 +75,13 @@ public final class NvTimePickerAndroidComponent implements NvAndroidNativeViewCo
     @Override public boolean ownsVisualStyle(int subtag) { return subtag == SUBTAG_BUTTON; }
     @Override public boolean ownsClickListener(int subtag) { return subtag == SUBTAG_BUTTON; }
     @Override public boolean ownsNativePointer(View view, int subtag) {
-        return subtag == SUBTAG_BUTTON && view != null && view.isEnabled();
+        if (subtag != SUBTAG_BUTTON || view == null || !view.isAttachedToWindow()
+                || view.getVisibility() != View.VISIBLE || !view.isEnabled()
+                || isSubtreeDisabled(view)) {
+            return false;
+        }
+        final NodeState st = stateByView.get(view);
+        return st != null && !st.detached && !st.effectiveDisabled;
     }
     @Override public boolean hasLeafMeasurer() { return true; }
 
@@ -116,6 +124,7 @@ public final class NvTimePickerAndroidComponent implements NvAndroidNativeViewCo
 
         final NodeState state = new NodeState(context, view, button, subtag, host, d);
         states.put(nodeId, state);
+        stateByView.put(view, state);
 
         view.setOnFocusChangeListener((v, hasFocus) -> {
             if (reconcileDepth != 0 || state.host == null) return;
@@ -166,8 +175,10 @@ public final class NvTimePickerAndroidComponent implements NvAndroidNativeViewCo
     public void unmount(View view, int nodeId) {
         final NodeState state = states.remove(nodeId);
         if (state != null) {
+            stateByView.remove(state.view);
             state.detach();
         } else if (view != null) {
+            stateByView.remove(view);
             view.setOnClickListener(null);
             view.setOnFocusChangeListener(null);
         }
@@ -177,13 +188,14 @@ public final class NvTimePickerAndroidComponent implements NvAndroidNativeViewCo
     public void clear() {
         for (NodeState state : states.values()) state.detach();
         states.clear();
+        stateByView.clear();
     }
 
     private void openDialog(NodeState st, int nodeId) {
-        if (st.button == null || !st.button.isAttachedToWindow()) return;
+        if (st.detached || st.button == null || !st.button.isAttachedToWindow()) return;
+        if (st.activeDialog != null && st.activeDialog.isShowing()) return;
         final Activity activity = findActivity(st.context);
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
-        st.dismissDialog();
 
         final int initial = TimePickerModel.initialDialogTime(st.value, st.min, st.max);
         final int[] hms = TimePickerModel.unpackTime(initial);
@@ -197,14 +209,15 @@ public final class NvTimePickerAndroidComponent implements NvAndroidNativeViewCo
         final TimePickerDialog dialog = new TimePickerDialog(
                 themed,
                 (pickerView, hourOfDay, minute) -> {
-                    if (st.effectiveDisabled
+                    if (st.detached
+                            || st.effectiveDisabled
                             || st.host == null
                             || (st.button != null && isSubtreeDisabled(st.button))) {
                         return;
                     }
                     final int raw = TimePickerModel.packTime(hourOfDay, minute, 0);
                     final int clamped = TimePickerModel.clampTime(raw, st.min, st.max);
-                    if (TimePickerModel.isValidTime(clamped)) {
+                    if (TimePickerModel.isValidTime(clamped) && clamped != st.value) {
                         dispatchTimeChange(st, nodeId, clamped);
                     }
                 },
@@ -508,6 +521,7 @@ public final class NvTimePickerAndroidComponent implements NvAndroidNativeViewCo
         int min = TimePickerModel.TIME_NONE;
         int max = TimePickerModel.TIME_NONE;
         boolean use24h;
+        boolean detached;
         boolean effectiveDisabled;
         boolean effectiveDark;
         boolean appliedFallbackLabel;
@@ -547,6 +561,8 @@ public final class NvTimePickerAndroidComponent implements NvAndroidNativeViewCo
         }
 
         void detach() {
+            detached = true;
+            host = null;
             dismissDialog();
             if (button != null) {
                 if (layoutListener != null) {

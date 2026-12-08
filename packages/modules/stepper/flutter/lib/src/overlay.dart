@@ -122,8 +122,10 @@ final class NvStepperFlutterOverlay extends NvTableOverlay<NvStepperOverlaySnaps
   bool get hasLeafMeasurer => true;
 
   @override
-  bool ownsNativePointer(NvStepperOverlaySnapshot snapshot) =>
-      snapshot.visible && !snapshot.disabled && !snapshot.pointerEventsNone;
+  bool ownsNativePointer(NvStepperOverlaySnapshot snapshot) {
+    final b = normalizeStepperBounds(snapshot.min, snapshot.max);
+    return snapshot.visible && !snapshot.disabled && !snapshot.pointerEventsNone && b.max > b.min;
+  }
 
   @override
   Size? measureLeaf(NvLeafMeasureInput input, NvLeafTextMeasurer textMeasurer) {

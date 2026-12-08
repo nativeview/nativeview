@@ -256,18 +256,18 @@ class NvStepperComposeComponent : NvComposeNativeViewComponent {
             if (!interactive) return
             val next = StepperModel.stepValue(snap.value, snap.min, snap.max, snap.step, snap.wraps, delta) ?: return
             val bits = StepperModel.encodeStepperValue(next)
-            controller.sendTableEvent(
-                tableKey = NvStepperTables.Stepper.KEY,
-                eventId = NvStepperTables.Stepper.Event.CHANGE,
-                nodeId = node.id,
-                p0 = bits,
-            )
-            controller.sendTableEvent(
-                tableKey = NvStepperTables.Stepper.KEY,
-                eventId = NvStepperTables.Stepper.Event.COMMIT,
-                nodeId = node.id,
-                p0 = bits,
-            )
+            controller.sendTableEventBatch { w, ts ->
+                w.tableEvent(
+                    NvStepperTables.Stepper.KEY,
+                    NvStepperTables.Stepper.Event.CHANGE,
+                    node.id, ts, 0, bits, 0, 0, 0, 0, 0, null,
+                )
+                w.tableEvent(
+                    NvStepperTables.Stepper.KEY,
+                    NvStepperTables.Stepper.Event.COMMIT,
+                    node.id, ts, 0, bits, 0, 0, 0, 0, 0, null,
+                )
+            }
         }
 
         val isRtl = node.layoutDirection == NvRuntimeAbi.LAYOUT_DIR_RTL

@@ -13,9 +13,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -241,8 +244,8 @@ class NvTimePickerComposeComponent : NvComposeNativeViewComponent {
             return
         }
 
-        var dialogOpen by remember(node.id) { mutableStateOf(false) }
-        if (!interactive && dialogOpen) dialogOpen = false
+        var dialogInitialTime by remember(node.id) { mutableStateOf<Pair<Int, Int>?>(null) }
+        if (!interactive && dialogInitialTime != null) dialogInitialTime = null
 
         val isRtl = node.layoutDirection == NvRuntimeAbi.LAYOUT_DIR_RTL
         val layoutDir = if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
@@ -329,7 +332,11 @@ class NvTimePickerComposeComponent : NvComposeNativeViewComponent {
             }
             .then(
                 if (interactive) {
-                    Modifier.clickable(role = Role.Button) { dialogOpen = true }
+                    Modifier.clickable(role = Role.Button) {
+                        val initial = TimePickerModel.initialDialogTime(snap.value, snap.min, snap.max)
+                        val hms = TimePickerModel.unpackTime(initial)
+                        dialogInitialTime = Pair(hms?.get(0) ?: 0, hms?.get(1) ?: 0)
+                    }
                 } else {
                     Modifier
                 },
@@ -355,41 +362,46 @@ class NvTimePickerComposeComponent : NvComposeNativeViewComponent {
             }
         }
 
-        if (dialogOpen && interactive) {
-            val initial = TimePickerModel.initialDialogTime(snap.value, snap.min, snap.max)
-            val hms = TimePickerModel.unpackTime(initial)
-            val initH = hms?.get(0) ?: 0
-            val initM = hms?.get(1) ?: 0
-            key(initH, initM, snap.use24h) {
+        val initHm = dialogInitialTime
+        if (initHm != null && interactive) {
+            val baseScheme = if (isDark) darkColorScheme() else lightColorScheme()
+            val dialogScheme = if (snap.hasTint) {
+                baseScheme.copy(primary = Color(Rgba.toArgb(snap.tintRgba)))
+            } else {
+                baseScheme
+            }
+            key(initHm.first, initHm.second, snap.use24h) {
                 val state = rememberTimePickerState(
-                    initialHour = initH,
-                    initialMinute = initM,
+                    initialHour = initHm.first,
+                    initialMinute = initHm.second,
                     is24Hour = snap.use24h,
                 )
-                AlertDialog(
-                    onDismissRequest = { dialogOpen = false },
-                    confirmButton = {
-                        TextButton(
-                            onClick = {
-                                dialogOpen = false
-                                val raw = TimePickerModel.packTime(state.hour, state.minute, 0)
-                                val clamped = TimePickerModel.clampTime(raw, snap.min, snap.max)
-                                if (TimePickerModel.isValidTime(clamped)) {
-                                    controller.sendTableEvent(
-                                        tableKey = NvTimePickerTables.TimePicker.KEY,
-                                        eventId = NvTimePickerTables.TimePicker.Event.CHANGE,
-                                        nodeId = node.id,
-                                        p0 = TimePickerModel.encodeTimePayload(clamped),
-                                    )
-                                }
-                            },
-                        ) { Text("OK") }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { dialogOpen = false }) { Text("Cancel") }
-                    },
-                    text = { TimePicker(state = state) },
-                )
+                MaterialTheme(colorScheme = dialogScheme) {
+                    AlertDialog(
+                        onDismissRequest = { dialogInitialTime = null },
+                        confirmButton = {
+                            TextButton(
+                                onClick = {
+                                    dialogInitialTime = null
+                                    val raw = TimePickerModel.packTime(state.hour, state.minute, 0)
+                                    val clamped = TimePickerModel.clampTime(raw, snap.min, snap.max)
+                                    if (TimePickerModel.isValidTime(clamped) && clamped != snap.value) {
+                                        controller.sendTableEvent(
+                                            tableKey = NvTimePickerTables.TimePicker.KEY,
+                                            eventId = NvTimePickerTables.TimePicker.Event.CHANGE,
+                                            nodeId = node.id,
+                                            p0 = TimePickerModel.encodeTimePayload(clamped),
+                                        )
+                                    }
+                                },
+                            ) { Text("OK") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { dialogInitialTime = null }) { Text("Cancel") }
+                        },
+                        text = { TimePicker(state = state) },
+                    )
+                }
             }
         }
     }

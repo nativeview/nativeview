@@ -245,8 +245,10 @@ pub(crate) fn build_android_view_apk(
         sdk.join("packages/modules/segmented-control/android/src/main/java"),
         sdk.join("packages/modules/select/android/src/main/java"),
         sdk.join("packages/modules/slider/android/src/main/java"),
+        sdk.join("packages/modules/stepper/android/src/main/java"),
         sdk.join("packages/modules/svg/android/src/main/java"),
         sdk.join("packages/modules/text-input/android/src/main/java"),
+        sdk.join("packages/modules/time-picker/android/src/main/java"),
         sdk.join("packages/modules/toggle/android/src/main/java"),
         sdk.join("hosts/android-shell/android-app/src"),
     ];

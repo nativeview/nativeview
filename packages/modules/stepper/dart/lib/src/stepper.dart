@@ -35,24 +35,26 @@ double? decodeStepperValue(int word) {
   return v == 0.0 ? 0.0 : v;
 }
 
-/// Normalizes `(min, max)` into a finite ordered pair `(min, max)`.
+/// Normalizes `(min, max)` into a finite ordered pair `(min, max)` after narrowing to `f32`.
 ({double min, double max}) normalizeStepperBounds(double min, double max) {
-  if (!min.isFinite || !max.isFinite) return (min: 0.0, max: 0.0);
-  final lo = _toF32(math.min(min, max));
-  final hi = _toF32(math.max(min, max));
-  return (min: lo, max: hi);
+  final lo32 = _toF32(min);
+  final hi32 = _toF32(max);
+  if (!lo32.isFinite || !hi32.isFinite) return (min: 0.0, max: 0.0);
+  return (min: math.min(lo32, hi32), max: math.max(lo32, hi32));
 }
 
-/// Normalizes [step], falling back to `1.0` for non-finite or non-positive values.
-double normalizeStepperStep(double step) =>
-    (step.isFinite && step > 0.0) ? _toF32(step) : 1.0;
+/// Normalizes [step] after narrowing to `f32`, falling back to `1.0` for non-finite or non-positive values.
+double normalizeStepperStep(double step) {
+  final st32 = _toF32(step);
+  return (st32.isFinite && st32 > 0.0) ? st32 : 1.0;
+}
 
-/// Clamps [value] into normalized `[min, max]`, mapping non-finite values to `lo`.
+/// Clamps [value] into normalized `[min, max]` after narrowing to `f32`, mapping non-finite values to `lo`.
 double clampStepperValue(double value, double min, double max) {
   final bounds = normalizeStepperBounds(min, max);
-  if (!value.isFinite || bounds.max <= bounds.min) return bounds.min;
-  final v = _toF32(value);
-  final clamped = v < bounds.min ? bounds.min : (v > bounds.max ? bounds.max : v);
+  final v32 = _toF32(value);
+  if (!v32.isFinite || bounds.max <= bounds.min) return bounds.min;
+  final clamped = v32 < bounds.min ? bounds.min : (v32 > bounds.max ? bounds.max : v32);
   return clamped == 0.0 ? 0.0 : clamped;
 }
 

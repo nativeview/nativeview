@@ -105,6 +105,22 @@ public final class NvStepperAndroidComponentTest {
         assertEquals(Float.valueOf(0.7f), StepperModel.stepValue(0.6f, 0.1f, 0.7f, 0.1f, true, 1));
         assertEquals(Float.valueOf(0.1f), StepperModel.stepValue(0.7f, 0.1f, 0.7f, 0.1f, true, 1));
 
+        // step > max - min (0..=10, step=20, wraps=true): boundary stepping & wrapping agree.
+        assertTrue(StepperModel.canIncrement(0.0f, 0.0f, 10.0f, true, false));
+        assertTrue(StepperModel.canDecrement(0.0f, 0.0f, 10.0f, true, false));
+        assertEquals(Float.valueOf(10.0f), StepperModel.stepValue(0.0f, 0.0f, 10.0f, 20.0f, true, 1));
+        assertEquals(Float.valueOf(0.0f), StepperModel.stepValue(10.0f, 0.0f, 10.0f, 20.0f, true, 1));
+        assertEquals(Float.valueOf(10.0f), StepperModel.stepValue(0.0f, 0.0f, 10.0f, 20.0f, true, -1));
+        assertEquals(Float.valueOf(0.0f), StepperModel.stepValue(10.0f, 0.0f, 10.0f, 20.0f, true, -1));
+
+        // NaN / +-inf bounds & steps fall back cleanly.
+        assertEquals(0.0f, StepperModel.normalizeMin(Float.NaN, 10.0f), 0.0f);
+        assertEquals(0.0f, StepperModel.normalizeMax(Float.NEGATIVE_INFINITY, Float.POSITIVE_INFINITY), 0.0f);
+        assertEquals(1.0f, StepperModel.normalizeStep(Float.NaN), 0.0f);
+        assertEquals(1.0f, StepperModel.normalizeStep(Float.POSITIVE_INFINITY), 0.0f);
+        assertEquals(1.0f, StepperModel.normalizeStep(0.0f), 0.0f);
+        assertNull(StepperModel.stepValue(5.0f, Float.NaN, 10.0f, 1.0f, true, 1));
+
         // Non-wrapping boundaries return null.
         assertNull(StepperModel.stepValue(0.0f, 0.0f, 10.0f, 1.0f, false, -1));
         assertNull(StepperModel.stepValue(10.0f, 0.0f, 10.0f, 1.0f, false, 1));
@@ -198,5 +214,27 @@ public final class NvStepperAndroidComponentTest {
 
         // Visual children defer to FrameLayout.
         assertTrue(r.viewOf(s.id(4)) instanceof FrameLayout);
+
+        // Hidden / subtree-disabled / degenerate (min == max) stepper does NOT own native pointer.
+        pill.setVisibility(View.INVISIBLE);
+        assertFalse(comp.ownsNativePointer(pill, NvStepperAndroidComponent.SUBTAG_CONTROL));
+        pill.setVisibility(View.VISIBLE);
+        assertTrue(comp.ownsNativePointer(pill, NvStepperAndroidComponent.SUBTAG_CONTROL));
+        ((View) pill.getParent()).setEnabled(false);
+        assertFalse(comp.ownsNativePointer(pill, NvStepperAndroidComponent.SUBTAG_CONTROL));
+        ((View) pill.getParent()).setEnabled(true);
+
+        final TestScene deg = new TestScene(6, 2L, 1).node(2, 1, 0f, 0f, 94f, 32f);
+        deg.table(NvStepperTables.Stepper.KEY, NvStepperTables.Stepper.WORDS, false)
+                .set(2, NvStepperTables.Stepper.VALUE, 5.0f)
+                .set(2, NvStepperTables.Stepper.MIN, 5.0f)
+                .set(2, NvStepperTables.Stepper.MAX, 5.0f)
+                .set(2, NvStepperTables.Stepper.STEP, 1.0f)
+                .set(2, NvStepperTables.Stepper.WRAPS, true);
+        deg.primary(2, 0);
+        r.apply(deg.reader(), host);
+        final LinearLayout degPill = (LinearLayout) r.viewOf(deg.id(2));
+        assertNotNull(degPill);
+        assertFalse(comp.ownsNativePointer(degPill, NvStepperAndroidComponent.SUBTAG_CONTROL));
     }
 }

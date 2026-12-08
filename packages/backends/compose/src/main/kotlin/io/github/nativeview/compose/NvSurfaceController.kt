@@ -24,6 +24,7 @@ import io.github.nativeview.host.BinWriter
 import io.github.nativeview.host.CloseBatch
 import io.github.nativeview.host.CloseKeyPress
 import io.github.nativeview.host.EventRingReader
+import io.github.nativeview.host.EventRingWriter
 import io.github.nativeview.host.Key64
 import io.github.nativeview.host.KeySend
 import io.github.nativeview.host.NativeRuntime
@@ -296,6 +297,9 @@ class NvSurfaceController(
         tableKey: Key64, eventId: Int, nodeId: Int, flags: Int = 0,
         p0: Int = 0, p1: Int = 0, p2: Int = 0, p3: Int = 0, p4: Int = 0, p5: Int = 0, data: ByteArray? = null,
     ): Int = host.send { it.tableEvent(tableKey, eventId, nodeId, now(), flags, p0, p1, p2, p3, p4, p5, data) }
+
+    /** Dispatches multiple table events atomically in a single event-ring batch. */
+    fun sendTableEventBatch(write: (EventRingWriter, Long) -> Unit): Int = host.send { write(it, now()) }
 
     /** Dispatches a module-defined table event carrying a validated UTF-8 text payload. */
     fun sendTableEventText(

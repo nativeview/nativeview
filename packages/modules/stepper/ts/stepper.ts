@@ -25,19 +25,22 @@ export function decodeStepperValue(word: number): number | null {
 }
 
 export function normalizeStepperBounds(min: number, max: number): readonly [number, number] {
-  if (!Number.isFinite(min) || !Number.isFinite(max)) return [0, 0];
-  return [toF32(Math.min(min, max)), toF32(Math.max(min, max))];
+  const lo32 = toF32(min);
+  const hi32 = toF32(max);
+  if (!Number.isFinite(lo32) || !Number.isFinite(hi32)) return [0, 0];
+  return [Math.min(lo32, hi32), Math.max(lo32, hi32)];
 }
 
 export function normalizeStepperStep(step: number): number {
-  return Number.isFinite(step) && step > 0 ? toF32(step) : 1;
+  const st32 = toF32(step);
+  return Number.isFinite(st32) && st32 > 0 ? st32 : 1;
 }
 
 export function clampStepperValue(value: number, min: number, max: number): number {
   const [lo, hi] = normalizeStepperBounds(min, max);
-  if (!Number.isFinite(value) || hi <= lo) return lo;
-  const v = toF32(value);
-  const clamped = v < lo ? lo : v > hi ? hi : v;
+  const v32 = toF32(value);
+  if (!Number.isFinite(v32) || hi <= lo) return lo;
+  const clamped = v32 < lo ? lo : v32 > hi ? hi : v32;
   return clamped === 0 ? 0 : clamped;
 }
 
@@ -49,7 +52,9 @@ export function stepStepperValue(
   wraps: boolean,
   deltaSteps: number,
 ): number | null {
-  if (deltaSteps === 0) return null;
+  if (!Number.isFinite(deltaSteps)) return null;
+  const delta = Math.trunc(deltaSteps);
+  if (delta === 0) return null;
   const [lo, hi] = normalizeStepperBounds(min, max);
   if (hi <= lo) return null;
   const cur = clampStepperValue(current, lo, hi);
@@ -61,15 +66,15 @@ export function stepStepperValue(
   if (Number.isFinite(span) && st >= span * 1e-7) {
     const kCur = (cur - lo) / st;
     const kRound = roundHalfAwayFromZero(kCur);
-    target = Math.abs(kCur - kRound) <= 1e-4 ? lo + (kRound + deltaSteps) * st : cur + deltaSteps * st;
+    target = Math.abs(kCur - kRound) <= 1e-4 ? lo + (kRound + delta) * st : cur + delta * st;
   } else {
-    target = cur + deltaSteps * st;
+    target = cur + delta * st;
   }
 
   const atHi = hi - cur <= eps;
   const atLo = cur - lo <= eps;
   let next64: number;
-  if (deltaSteps > 0) {
+  if (delta > 0) {
     next64 = atHi ? (wraps ? lo : hi) : target >= hi - eps ? hi : Math.min(hi, Math.max(lo, target));
   } else {
     next64 = atLo ? (wraps ? hi : lo) : target <= lo + eps ? lo : Math.min(hi, Math.max(lo, target));

@@ -45,6 +45,7 @@ class NvStepperComposeComponentTest {
     private class FakeRuntimeHost(var scene: TestScene) : NvRuntimeHost {
         private var listener: ((SceneReader, NvResourceLookup) -> Unit)? = null
         val stepEvents = ArrayList<RecordedStepEvent>()
+        var sendBatchCount = 0
         var nextFrame = 1L
 
         override fun setFrameListener(listener: (SceneReader, NvResourceLookup) -> Unit) { this.listener = listener }
@@ -59,6 +60,7 @@ class NvStepperComposeComponentTest {
         }
         override fun send(write: FrameHost.EventWriter): Int = sendEx(write, null)
         override fun sendEx(write: FrameHost.EventWriter, outDisposition: IntArray?): Int {
+            sendBatchCount++
             val w = EventRingWriter(ByteBuffer.allocate(1024), 1)
             write.write(w)
             val reader = EventRingReader().attach(w.buffer().array().copyOf(w.length()))
@@ -117,6 +119,7 @@ class NvStepperComposeComponentTest {
         compose.onNodeWithContentDescription("Increment").assertIsEnabled().performClick()
         compose.waitForIdle()
 
+        assertEquals(1, host.sendBatchCount)
         assertEquals(2, host.stepEvents.size)
         assertEquals(NvStepperTables.Stepper.Event.CHANGE, host.stepEvents[0].eventId)
         assertEquals(NvStepperTables.Stepper.Event.COMMIT, host.stepEvents[1].eventId)

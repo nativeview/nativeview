@@ -73,8 +73,15 @@ int? stepTimeSeconds(int current, int min, int max, int stepSeconds, int deltaSt
   }
   final step = normalizeStepSeconds(stepSeconds);
   final base = clampTime(current, bounds.min, bounds.max);
-  final raw = base + deltaSteps * step;
-  final clamped = raw < effLo ? effLo : (raw > effHi ? effHi : raw);
+  final int clamped;
+  if (deltaSteps > 0) {
+    final room = effHi - base;
+    clamped = (step > room || deltaSteps > room ~/ step) ? effHi : base + deltaSteps * step;
+  } else {
+    final room = base - effLo;
+    final mag = -deltaSteps;
+    clamped = (step > room || mag > room ~/ step) ? effLo : base - mag * step;
+  }
   return clamped == current ? null : clamped;
 }
 

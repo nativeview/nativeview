@@ -60,6 +60,25 @@ void runStepperSuite(StepperCheck c) {
   final wrap01 = stepStepperValue(hit07!, 0.1, 0.7, 0.1, wraps: true, deltaSteps: 1);
   c.ok(wrap01 != null && (wrap01 - 0.1).abs() < 1e-6, '0.7 -> 0.1');
 
+  // step > max - min (0..=10, step=20, wraps=true): boundary stepping & wrapping agree.
+  c.eq(canIncrementStepper(0.0, 0.0, 10.0, wraps: true), true, 'step>span canInc');
+  c.eq(canDecrementStepper(0.0, 0.0, 10.0, wraps: true), true, 'step>span canDec');
+  c.eq(stepStepperValue(0.0, 0.0, 10.0, 20.0, wraps: true, deltaSteps: 1), 10.0, 'step>span 0 -> 10');
+  c.eq(stepStepperValue(10.0, 0.0, 10.0, 20.0, wraps: true, deltaSteps: 1), 0.0, 'step>span 10 -> 0');
+  c.eq(stepStepperValue(0.0, 0.0, 10.0, 20.0, wraps: true, deltaSteps: -1), 10.0, 'step>span 0 -> 10 dec');
+  c.eq(stepStepperValue(10.0, 0.0, 10.0, 20.0, wraps: true, deltaSteps: -1), 0.0, 'step>span 10 -> 0 dec');
+
+  // NaN / +-inf and f32-overflowing/underflowing f64 inputs (1e39, 1e-46) match Rust f32 semantics.
+  c.eq(normalizeStepperBounds(double.infinity, 10.0), (min: 0.0, max: 0.0), 'inf bounds');
+  c.eq(normalizeStepperBounds(0.0, 1e39), (min: 0.0, max: 0.0), 'f32 overflow max -> (0,0)');
+  c.eq(normalizeStepperStep(double.nan), 1.0, 'nan step');
+  c.eq(normalizeStepperStep(double.infinity), 1.0, 'inf step');
+  c.eq(normalizeStepperStep(1e39), 1.0, 'f32 overflow step -> 1.0');
+  c.eq(normalizeStepperStep(1e-46), 1.0, 'f32 underflow step -> 1.0');
+  c.eq(clampStepperValue(1e39, 2.0, 10.0), 2.0, 'f32 overflow value -> lo');
+  c.eq(stepStepperValue(5.0, 0.0, 10.0, 1e-46, wraps: false, deltaSteps: 1), 6.0, 'subnormal step falls back to 1');
+  c.eq(stepStepperValue(5.0, 0.0, 1e39, 1.0, wraps: true, deltaSteps: 1), null, 'overflow range returns null');
+
   // Non-wrapping boundaries return null.
   c.eq(stepStepperValue(0.0, 0.0, 10.0, 1.0, wraps: false, deltaSteps: -1), null, 'non-wrap min');
   c.eq(stepStepperValue(10.0, 0.0, 10.0, 1.0, wraps: false, deltaSteps: 1), null, 'non-wrap max');

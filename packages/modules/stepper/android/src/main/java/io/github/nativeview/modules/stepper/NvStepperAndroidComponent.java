@@ -31,6 +31,7 @@ import io.github.nativeview.host.generated.NvTables;
 import io.github.nativeview.modules.stepper.generated.NvStepperTables;
 
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.Map;
 
 /**
@@ -49,6 +50,7 @@ public final class NvStepperAndroidComponent implements NvAndroidNativeViewCompo
     private static final String PLUS_GLYPH = "+";
 
     private final Map<Integer, NodeState> states = new HashMap<>();
+    private final IdentityHashMap<View, NodeState> stateByView = new IdentityHashMap<>();
     private final SceneSemantics.Tables tables = new SceneSemantics.Tables();
     private int reconcileDepth;
 
@@ -68,7 +70,17 @@ public final class NvStepperAndroidComponent implements NvAndroidNativeViewCompo
     @Override public boolean ownsVisualStyle(int subtag) { return subtag == SUBTAG_CONTROL; }
     @Override public boolean ownsClickListener(int subtag) { return subtag == SUBTAG_CONTROL; }
     @Override public boolean ownsNativePointer(View view, int subtag) {
-        return subtag == SUBTAG_CONTROL && view != null && view.isEnabled();
+        if (subtag != SUBTAG_CONTROL || view == null || !view.isAttachedToWindow()
+                || view.getVisibility() != View.VISIBLE || !view.isEnabled()
+                || isSubtreeDisabled(view)) {
+            return false;
+        }
+        final NodeState st = stateByView.get(view);
+        if (st == null || st.detached || st.effectiveDisabled) return false;
+        final boolean hasRange = StepperModel.normalizeMax(st.min, st.max)
+                > StepperModel.normalizeMin(st.min, st.max);
+        return hasRange && ((st.decButton != null && st.decButton.isEnabled())
+                || (st.incButton != null && st.incButton.isEnabled()));
     }
     @Override public boolean hasLeafMeasurer() { return true; }
 
@@ -123,6 +135,7 @@ public final class NvStepperAndroidComponent implements NvAndroidNativeViewCompo
 
         final NodeState state = new NodeState(context, view, row, decBtn, incBtn, divider, subtag, host, d);
         states.put(nodeId, state);
+        stateByView.put(view, state);
 
         if (row != null && decBtn != null && incBtn != null) {
             decBtn.setOnClickListener(v -> handleStep(state, nodeId, v, -1));
@@ -198,8 +211,10 @@ public final class NvStepperAndroidComponent implements NvAndroidNativeViewCompo
     public void unmount(View view, int nodeId) {
         final NodeState state = states.remove(nodeId);
         if (state != null) {
+            stateByView.remove(state.view);
             state.detach();
         } else if (view != null) {
+            stateByView.remove(view);
             view.setOnFocusChangeListener(null);
         }
     }
@@ -208,6 +223,7 @@ public final class NvStepperAndroidComponent implements NvAndroidNativeViewCompo
     public void clear() {
         for (NodeState state : states.values()) state.detach();
         states.clear();
+        stateByView.clear();
     }
 
     private void applyRow(
@@ -514,6 +530,7 @@ public final class NvStepperAndroidComponent implements NvAndroidNativeViewCompo
         float max = 100f;
         float step = 1f;
         boolean wraps;
+        boolean detached;
         boolean effectiveDisabled;
         boolean isRtl;
         boolean hasFocus;
@@ -560,6 +577,8 @@ public final class NvStepperAndroidComponent implements NvAndroidNativeViewCompo
         }
 
         void detach() {
+            detached = true;
+            host = null;
             cancelPendingBlurCheck();
             if (row != null && layoutListener != null) {
                 row.removeOnLayoutChangeListener(layoutListener);

@@ -10,6 +10,7 @@ import 'package:nativeview_checkbox_dart/nativeview_checkbox_dart.dart';
 import 'package:nativeview_color_picker_dart/nativeview_color_picker_dart.dart';
 import 'package:nativeview_date_picker_dart/nativeview_date_picker_dart.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_flutter_test_support/nativeview_flutter_test_support.dart';
 import 'package:nativeview_progress_dart/nativeview_progress_dart.dart';
 import 'package:nativeview_segmented_control_dart/nativeview_segmented_control_dart.dart';
 import 'package:nativeview_select_dart/nativeview_select_dart.dart';
@@ -168,6 +169,67 @@ void main() {
     );
     expect(stOverlay.ownsNativePointer(stEnabled), isTrue);
     expect(stOverlay.ownsNativePointer(stDisabled), isFalse);
+
+    // Row-level SceneBuilder / captureTableOverlays checks for degenerate stepper (min == max),
+    // visible: false, pointerEventsNone: true, and visualChildren deferral (capture == null).
+    final tpShape = TableShape(
+      TimePickerTable.key, TimePickerTable.words, !TimePickerTable.dense, TimePickerTable.defaults);
+    final stShape = TableShape(
+      StepperTable.key, StepperTable.words, !StepperTable.dense, StepperTable.defaults);
+    final b = SceneBuilder();
+    final root = b.node(const Rect.fromLTWH(0, 0, 400, 300));
+    final stDeg = b.node(const Rect.fromLTWH(10, 10, 94, 32), parent: root);
+    final stHidden = b.node(const Rect.fromLTWH(10, 50, 94, 32), parent: root);
+    final stPeNone = b.node(const Rect.fromLTWH(10, 90, 94, 32), parent: root);
+    final stWithKids = b.node(const Rect.fromLTWH(10, 130, 94, 32), parent: root);
+    final stKid = b.node(const Rect.fromLTWH(14, 134, 40, 20), parent: stWithKids);
+    final tpHidden = b.node(const Rect.fromLTWH(120, 10, 156, 36), parent: root);
+    final tpPeNone = b.node(const Rect.fromLTWH(120, 56, 156, 36), parent: root);
+    final tpWithKids = b.node(const Rect.fromLTWH(120, 102, 156, 36), parent: root);
+    final tpKid = b.node(const Rect.fromLTWH(124, 106, 40, 20), parent: tpWithKids);
+
+    b
+      ..pinSlot(tpShape, 24)
+      ..pinSlot(stShape, 25)
+      ..bits(stShape, stDeg, StepperTable.value, encodeStepperValue(5.0))
+      ..bits(stShape, stDeg, StepperTable.min, encodeStepperValue(5.0))
+      ..bits(stShape, stDeg, StepperTable.max, encodeStepperValue(5.0))
+      ..bits(stShape, stDeg, StepperTable.wraps, 1)
+      ..primarySlot(stDeg, 25)
+      ..bits(stShape, stHidden, StepperTable.value, encodeStepperValue(5.0))
+      ..bits(visualShape, stHidden, VisualTable.visibility, NvVisibility.hidden)
+      ..primarySlot(stHidden, 25)
+      ..bits(stShape, stPeNone, StepperTable.value, encodeStepperValue(5.0))
+      ..optBits(interactionShape, stPeNone, InteractionTable.pointerEvents, NvPointerEvents.none)
+      ..primarySlot(stPeNone, 25)
+      ..bits(stShape, stWithKids, StepperTable.value, encodeStepperValue(5.0))
+      ..str(textShape, stKid, TextTable.text, 'Kid')
+      ..primarySlot(stWithKids, 25)
+      ..bits(tpShape, tpHidden, TimePickerTable.value, 52200)
+      ..bits(visualShape, tpHidden, VisualTable.visibility, NvVisibility.hidden)
+      ..primarySlot(tpHidden, 24)
+      ..bits(tpShape, tpPeNone, TimePickerTable.value, 52200)
+      ..optBits(interactionShape, tpPeNone, InteractionTable.pointerEvents, NvPointerEvents.none)
+      ..primarySlot(tpPeNone, 24)
+      ..bits(tpShape, tpWithKids, TimePickerTable.value, 52200)
+      ..str(textShape, tpKid, TextTable.text, 'Kid')
+      ..primarySlot(tpWithKids, 24);
+
+    final captured = captureTableOverlays(b.tree(), overlays);
+    expect(captured.nativePointerNodeIds.contains(stDeg), isFalse,
+        reason: 'degenerate stepper (min == max) must not own native pointer');
+    expect(captured.nativePointerNodeIds.contains(stHidden), isFalse,
+        reason: 'hidden stepper must not own native pointer');
+    expect(captured.nativePointerNodeIds.contains(stPeNone), isFalse,
+        reason: 'pointerEvents:none stepper must not own native pointer');
+    expect(captured.nativePointerNodeIds.contains(tpHidden), isFalse,
+        reason: 'hidden time-picker must not own native pointer');
+    expect(captured.nativePointerNodeIds.contains(tpPeNone), isFalse,
+        reason: 'pointerEvents:none time-picker must not own native pointer');
+    expect(captured.entries.any((e) => e.snapshot.nodeId == stWithKids), isFalse,
+        reason: 'stepper with visual children must defer (capture == null)');
+    expect(captured.entries.any((e) => e.snapshot.nodeId == tpWithKids), isFalse,
+        reason: 'time-picker with visual children must defer (capture == null)');
   });
 
   testWidgets('live Kitchen Sink Forms: all 9 native controls receive non-zero frames via set_leaf_measurer', (tester) async {

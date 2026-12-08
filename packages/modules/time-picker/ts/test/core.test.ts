@@ -19,6 +19,7 @@ import {
   parseIsoTime,
   resolveTimePickerPolicyStyle,
   showsSeconds,
+  stepTimeSeconds,
   unpackTime,
 } from '../index.ts';
 
@@ -49,4 +50,16 @@ test('TimePicker table, policy, wall-clock helpers, and formatting', () => {
   assert.equal(encodeTimePayload(NV_TIME_NONE), NV_TIME_PAYLOAD_NONE);
   assert.equal(decodeTimePayload(NV_TIME_PAYLOAD_NONE), NV_TIME_NONE);
   assert.equal(decodeTimePayload(90_000), null);
+
+  // stepTimeSeconds: seeding from TIME_NONE, bounds, clamping, non-finite/zero delta, and saturation.
+  assert.equal(stepTimeSeconds(NV_TIME_NONE, 32_400, 61_200, 60, 1), 32_400);
+  assert.equal(stepTimeSeconds(NV_TIME_NONE, NV_TIME_NONE, NV_TIME_NONE, 60, 1), 0);
+  assert.equal(stepTimeSeconds(32_400, 32_400, 61_200, 0, 1), 32_460);
+  assert.equal(stepTimeSeconds(32_400, 32_400, 61_200, 60, -1), null);
+  assert.equal(stepTimeSeconds(61_200, 32_400, 61_200, 60, 1), null);
+  assert.equal(stepTimeSeconds(61_170, 32_400, 61_200, 60, 1), 61_200);
+  assert.equal(stepTimeSeconds(52_200, NV_TIME_NONE, NV_TIME_NONE, 60, Number.NaN), null);
+  assert.equal(stepTimeSeconds(52_200, NV_TIME_NONE, NV_TIME_NONE, 60, Number.POSITIVE_INFINITY), null);
+  assert.equal(stepTimeSeconds(0, NV_TIME_NONE, NV_TIME_NONE, 0xffff_ffff, 0x7fff_ffff), NV_MAX_TIME_SECONDS);
+  assert.equal(stepTimeSeconds(NV_MAX_TIME_SECONDS, NV_TIME_NONE, NV_TIME_NONE, 0xffff_ffff, -0x7fff_ffff), 0);
 });

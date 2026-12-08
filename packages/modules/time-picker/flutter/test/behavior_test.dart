@@ -37,6 +37,7 @@ void main() {
     final tpLight24 = b.node(const Rect.fromLTWH(16, 16, 156, 36), parent: root);
     final tpLight12 = b.node(const Rect.fromLTWH(192, 16, 168, 36), parent: root);
     final tpLightDis = b.node(const Rect.fromLTWH(16, 68, 156, 36), parent: root);
+    final tpUnsetMidnight = b.node(const Rect.fromLTWH(192, 68, 168, 36), parent: root);
     final tpDark24 = b.node(const Rect.fromLTWH(16, 136, 156, 36), parent: root);
     final tpDark12 = b.node(const Rect.fromLTWH(192, 136, 168, 36), parent: root);
     final tpDarkDis = b.node(const Rect.fromLTWH(16, 188, 156, 36), parent: root);
@@ -64,6 +65,14 @@ void main() {
       ..bits(_timePickerShape, tpLightDis, TimePickerTable.disabled, 1)
       ..bits(visualShape, tpLightDis, VisualTable.colorScheme, NvColorSchemeHint.light)
       ..primarySlot(tpLightDis, 24)
+      ..bits(_timePickerShape, tpUnsetMidnight, TimePickerTable.value, nvTimeNone)
+      ..bits(_timePickerShape, tpUnsetMidnight, TimePickerTable.min, 0)
+      ..bits(_timePickerShape, tpUnsetMidnight, TimePickerTable.max, 0)
+      ..bits(_timePickerShape, tpUnsetMidnight, TimePickerTable.stepSeconds, 60)
+      ..bits(_timePickerShape, tpUnsetMidnight, TimePickerTable.use24h, 1)
+      ..str(_timePickerShape, tpUnsetMidnight, TimePickerTable.placeholder, 'Unset 00:00')
+      ..bits(visualShape, tpUnsetMidnight, VisualTable.colorScheme, NvColorSchemeHint.light)
+      ..primarySlot(tpUnsetMidnight, 24)
       ..bits(_timePickerShape, tpDark24, TimePickerTable.value, 30600)
       ..bits(_timePickerShape, tpDark24, TimePickerTable.stepSeconds, 60)
       ..bits(_timePickerShape, tpDark24, TimePickerTable.use24h, 1)
@@ -162,8 +171,19 @@ void main() {
       });
     }
 
-    // Tap enabled 24h trigger -> opens Flutter TimePickerDialog -> tap OK -> emits CHANGE(52200).
+    // Tap enabled 24h trigger (already at 14:30 == 52200) -> tap OK -> unchanged suppresses CHANGE.
     await tester.tap(find.text('14:30'));
+    await tester.pumpAndSettle();
+    expect(find.text('OK'), findsOneWidget);
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(
+      controller.dispatched.where((e) => e.table == TimePickerTable.key && e.event == TimePickerTable.eventChange),
+      isEmpty,
+    );
+
+    // Tap unset trigger bounded to [0, 0] -> tap OK -> emits CHANGE(0) from TIME_NONE (-1).
+    await tester.tap(find.text('Unset 00:00'));
     await tester.pumpAndSettle();
     expect(find.text('OK'), findsOneWidget);
     await tester.tap(find.text('OK'));
@@ -173,6 +193,31 @@ void main() {
         .where((e) => e.table == TimePickerTable.key && e.event == TimePickerTable.eventChange)
         .toList();
     expect(changeEvents, hasLength(1));
-    expect(changeEvents.first.rawPayload![0], 52200);
+    expect(changeEvents.first.nodeId, tpUnsetMidnight);
+    expect(changeEvents.first.rawPayload![0], 0);
+
+    // Epoch invalidation: disabling while dialog is open discards the awaited dialog result.
+    controller.dispatched.clear();
+    await tester.tap(find.text('Unset 00:00'));
+    await tester.pumpAndSettle();
+    expect(find.text('OK'), findsOneWidget);
+    final bDisabled = SceneBuilder();
+    final rootD = bDisabled.node(const Rect.fromLTWH(0, 0, 380, 260));
+    final tpD = bDisabled.node(const Rect.fromLTWH(192, 68, 168, 36), parent: rootD);
+    bDisabled
+      ..pinSlot(_timePickerShape, 24)
+      ..bits(_timePickerShape, tpD, TimePickerTable.value, nvTimeNone)
+      ..bits(_timePickerShape, tpD, TimePickerTable.min, 0)
+      ..bits(_timePickerShape, tpD, TimePickerTable.max, 0)
+      ..bits(_timePickerShape, tpD, TimePickerTable.disabled, 1)
+      ..primarySlot(tpD, 24);
+    controller.publish(bDisabled.build());
+    await tester.pump();
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(
+      controller.dispatched.where((e) => e.table == TimePickerTable.key && e.event == TimePickerTable.eventChange),
+      isEmpty,
+    );
   });
 }

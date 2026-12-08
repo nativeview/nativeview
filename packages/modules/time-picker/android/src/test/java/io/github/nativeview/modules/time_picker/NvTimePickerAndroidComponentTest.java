@@ -123,6 +123,16 @@ public final class NvTimePickerAndroidComponentTest {
         assertEquals(Integer.valueOf(52_200), TimePickerModel.decodeTimePayload(52_200));
         assertNull(TimePickerModel.decodeTimePayload(90_000));
 
+        // Saturating stepTimeSeconds parity (overflow-proof for extreme deltaSteps and unsigned step).
+        assertEquals(Integer.valueOf(TimePickerModel.MAX_TIME_SECONDS),
+                TimePickerModel.stepTimeSeconds(0, TimePickerModel.TIME_NONE, TimePickerModel.TIME_NONE, -1, Integer.MAX_VALUE));
+        assertEquals(Integer.valueOf(0),
+                TimePickerModel.stepTimeSeconds(TimePickerModel.MAX_TIME_SECONDS, TimePickerModel.TIME_NONE, TimePickerModel.TIME_NONE, -1, Integer.MIN_VALUE));
+        assertEquals(Integer.valueOf(61_200),
+                TimePickerModel.stepTimeSeconds(32_400, 32_400, 61_200, 60, Integer.MAX_VALUE));
+        assertEquals(Integer.valueOf(32_400),
+                TimePickerModel.stepTimeSeconds(61_200, 32_400, 61_200, 60, Integer.MIN_VALUE));
+
         // Leaf measurement & visual-children deferral.
         final float[] out = new float[2];
         final LeafMeasure.Input bare = new LeafMeasure.Input();
@@ -196,18 +206,71 @@ public final class NvTimePickerAndroidComponentTest {
 
         assertTrue(r.viewOf(s.id(4)) instanceof FrameLayout);
 
-        // Open native TimePickerDialog and pick 20:00 (72_000) -> clamped to max 17:00 (61_200).
+        // Open native TimePickerDialog: rapid double-tap keeps same dialog instance (no teardown/recreate).
         btn.performClick();
         final TimePickerDialog dlg = (TimePickerDialog) ShadowDialog.getLatestDialog();
         assertNotNull(dlg);
         assertTrue(dlg.isShowing());
-        dlg.updateTime(20, 0);
+        btn.performClick();
+        assertTrue(ShadowDialog.getLatestDialog() == dlg);
+
+        // Selecting unchanged current time (14:30 == 52_200) suppresses redundant CHANGE.
+        dlg.updateTime(14, 30);
         dlg.onClick(dlg, TimePickerDialog.BUTTON_POSITIVE);
+        assertEquals(0, host.events.size());
+
+        // Pick 20:00 (72_000) -> clamped to max 17:00 (61_200) -> emits CHANGE(61_200).
+        btn.performClick();
+        final TimePickerDialog dlg2 = (TimePickerDialog) ShadowDialog.getLatestDialog();
+        assertNotNull(dlg2);
+        dlg2.updateTime(20, 0);
+        dlg2.onClick(dlg2, TimePickerDialog.BUTTON_POSITIVE);
 
         assertEquals(1, host.events.size());
         assertEquals(NvTimePickerTables.TimePicker.KEY, host.events.get(0).tableKey);
         assertEquals(NvTimePickerTables.TimePicker.Event.CHANGE, host.events.get(0).eventId);
         assertEquals(s.id(2), host.events.get(0).nodeId);
         assertEquals(61_200, host.events.get(0).payload);
+
+        // Selecting 00:00 (0) from TIME_NONE (-1) still emits CHANGE(0).
+        final TestScene unsetScene = new TestScene(6, 2L, 1)
+                .node(2, 1, 0f, 0f, 156f, 36f);
+        unsetScene.table(NvTimePickerTables.TimePicker.KEY, NvTimePickerTables.TimePicker.WORDS, false)
+                .set(2, NvTimePickerTables.TimePicker.VALUE, TimePickerModel.TIME_NONE)
+                .set(2, NvTimePickerTables.TimePicker.MIN, TimePickerModel.TIME_NONE)
+                .set(2, NvTimePickerTables.TimePicker.MAX, TimePickerModel.TIME_NONE)
+                .set(2, NvTimePickerTables.TimePicker.STEP_SECONDS, 60)
+                .set(2, NvTimePickerTables.TimePicker.USE_24H, true);
+        unsetScene.primary(2, 0);
+        host.events.clear();
+        r.apply(unsetScene.reader(), host);
+        final Button unsetBtn = (Button) r.viewOf(unsetScene.id(2));
+        unsetBtn.performClick();
+        final TimePickerDialog unsetDlg = (TimePickerDialog) ShadowDialog.getLatestDialog();
+        assertNotNull(unsetDlg);
+        unsetDlg.updateTime(0, 0);
+        unsetDlg.onClick(unsetDlg, TimePickerDialog.BUTTON_POSITIVE);
+        assertEquals(1, host.events.size());
+        assertEquals(0, host.events.get(0).payload);
+
+        // Hidden / detached / subtree-disabled views must NOT own native pointer.
+        unsetBtn.setVisibility(View.INVISIBLE);
+        assertFalse(comp.ownsNativePointer(unsetBtn, NvTimePickerAndroidComponent.SUBTAG_BUTTON));
+        unsetBtn.setVisibility(View.VISIBLE);
+        assertTrue(comp.ownsNativePointer(unsetBtn, NvTimePickerAndroidComponent.SUBTAG_BUTTON));
+        ((View) unsetBtn.getParent()).setEnabled(false);
+        assertFalse(comp.ownsNativePointer(unsetBtn, NvTimePickerAndroidComponent.SUBTAG_BUTTON));
+        ((View) unsetBtn.getParent()).setEnabled(true);
+
+        // Stale dialog callback fired after unmount/detach emits zero events.
+        host.events.clear();
+        unsetBtn.performClick();
+        final TimePickerDialog staleDlg = (TimePickerDialog) ShadowDialog.getLatestDialog();
+        assertNotNull(staleDlg);
+        comp.unmount(unsetBtn, unsetScene.id(2));
+        assertFalse(comp.ownsNativePointer(unsetBtn, NvTimePickerAndroidComponent.SUBTAG_BUTTON));
+        staleDlg.updateTime(10, 15);
+        staleDlg.onClick(staleDlg, TimePickerDialog.BUTTON_POSITIVE);
+        assertEquals(0, host.events.size());
     }
 }

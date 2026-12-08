@@ -42,6 +42,37 @@ export function clampTime(secs: number, min: number, max: number): number {
   return out;
 }
 
+export function stepTimeSeconds(
+  current: number,
+  min: number,
+  max: number,
+  stepSeconds: number,
+  deltaSteps: number,
+): number | null {
+  if (!Number.isFinite(deltaSteps)) return null;
+  const delta = Math.trunc(deltaSteps);
+  if (delta === 0) return null;
+  const [lo, hi] = normalizeTimeBounds(min, max);
+  const effLo = lo !== NV_TIME_NONE ? lo : 0;
+  const effHi = hi !== NV_TIME_NONE ? hi : NV_MAX_TIME_SECONDS;
+  if (unpackTime(current) === null) {
+    const seed = lo !== NV_TIME_NONE ? lo : hi !== NV_TIME_NONE ? hi : 0;
+    return clampTime(seed, lo, hi);
+  }
+  const step = normalizeStepSeconds(stepSeconds);
+  const base = clampTime(current, lo, hi);
+  let clamped: number;
+  if (delta > 0) {
+    const room = effHi - base;
+    clamped = step > room || delta > Math.floor(room / step) ? effHi : base + delta * step;
+  } else {
+    const room = base - effLo;
+    const mag = -delta;
+    clamped = step > room || mag > Math.floor(room / step) ? effLo : base - mag * step;
+  }
+  return clamped === current ? null : clamped;
+}
+
 export function formatIsoTime(secs: number, includeSeconds = false): string | null {
   const hms = unpackTime(secs);
   if (hms === null) return null;

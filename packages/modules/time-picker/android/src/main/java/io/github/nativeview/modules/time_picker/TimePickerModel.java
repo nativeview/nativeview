@@ -121,8 +121,19 @@ public final class TimePickerModel {
         }
         final long step = normalizeStepSeconds(stepSeconds);
         final long base = clampTime(current, lo, hi);
-        final long raw = base + ((long) deltaSteps) * step;
-        final int clamped = raw < effLo ? effLo : (raw > effHi ? effHi : (int) raw);
+        final int clamped;
+        if (deltaSteps > 0) {
+            final long room = (long) effHi - base;
+            clamped = (step > room || (long) deltaSteps > room / step)
+                    ? effHi
+                    : (int) (base + (long) deltaSteps * step);
+        } else {
+            final long room = base - (long) effLo;
+            final long mag = -(long) deltaSteps;
+            clamped = (step > room || mag > room / step)
+                    ? effLo
+                    : (int) (base - mag * step);
+        }
         return clamped == current ? null : clamped;
     }
 

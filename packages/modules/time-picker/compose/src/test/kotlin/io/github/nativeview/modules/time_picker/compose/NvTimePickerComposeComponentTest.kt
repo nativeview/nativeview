@@ -98,24 +98,38 @@ class NvTimePickerComposeComponentTest {
     }
 
     @Test
-    fun rendersFormattedTimeOpensMaterial3DialogAndDispatchesChange() {
+    fun suppressesUnchangedEmitsFromUnsetAndHonorsDarkLightDialogTheme() {
         val scene = TestScene(capacity = 12, frameId = 1L)
             .node(2, 1, 0f, 0f, 160f, 36f)
             .node(3, 1, 0f, 44f, 160f, 36f)
+            .node(4, 1, 0f, 88f, 160f, 36f)
         val tbl = scene.table(NvTimePickerTables.TimePicker.KEY, NvTimePickerTables.TimePicker.WORDS)
+        // Node 2: dark scheme, set to 14:30 (52_200) -> confirming unchanged suppresses CHANGE.
         tbl.set(2, NvTimePickerTables.TimePicker.VALUE, 52_200)
             .set(2, NvTimePickerTables.TimePicker.MIN, 32_400)
             .set(2, NvTimePickerTables.TimePicker.MAX, 61_200)
             .set(2, NvTimePickerTables.TimePicker.STEP_SECONDS, 60)
             .set(2, NvTimePickerTables.TimePicker.USE_24H, true)
             .set(2, NvTimePickerTables.TimePicker.LABEL, "Alarm")
+        // Node 3: disabled.
         tbl.set(3, NvTimePickerTables.TimePicker.VALUE, TimePickerModel.TIME_NONE)
             .set(3, NvTimePickerTables.TimePicker.STEP_SECONDS, 60)
             .set(3, NvTimePickerTables.TimePicker.PLACEHOLDER, "Disabled time")
             .set(3, NvTimePickerTables.TimePicker.DISABLED, true)
+        // Node 4: light scheme, unset (TIME_NONE), bounded to [0, 0] -> confirming emits CHANGE(0).
+        tbl.set(4, NvTimePickerTables.TimePicker.VALUE, TimePickerModel.TIME_NONE)
+            .set(4, NvTimePickerTables.TimePicker.MIN, 0)
+            .set(4, NvTimePickerTables.TimePicker.MAX, 0)
+            .set(4, NvTimePickerTables.TimePicker.STEP_SECONDS, 60)
+            .set(4, NvTimePickerTables.TimePicker.USE_24H, true)
+            .set(4, NvTimePickerTables.TimePicker.PLACEHOLDER, "Unset midnight")
+        scene.table(NvTables.Visual.KEY, NvTables.Visual.WORDS)
+            .set(2, NvTables.Visual.COLOR_SCHEME, NvTables.Values.ColorSchemeHint.DARK)
+            .set(4, NvTables.Visual.COLOR_SCHEME, NvTables.Values.ColorSchemeHint.LIGHT)
         scene.table(NvTables.DebugId.KEY, NvTables.DebugId.WORDS)
             .set(2, NvTables.DebugId.TEST_ID, "tp-main")
             .set(3, NvTables.DebugId.TEST_ID, "tp-disabled")
+            .set(4, NvTables.DebugId.TEST_ID, "tp-unset")
 
         val host = FakeRuntimeHost(scene)
         val reg = NvComposeComponentRegistry().register(NvTimePickerComposeComponent())
@@ -130,13 +144,21 @@ class NvTimePickerComposeComponentTest {
         compose.onNodeWithContentDescription("Alarm").assertIsDisplayed()
         compose.onNodeWithTag("tp-disabled").assertIsNotEnabled()
 
+        // Confirming unchanged value (52_200 == 52_200) under dark theme suppresses redundant CHANGE.
         compose.onNodeWithTag("tp-main").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("OK").performClick()
+        compose.waitForIdle()
+        assertEquals(0, host.timeEvents.size)
+
+        // Confirming 00:00 (0) from TIME_NONE (-1) under light theme emits CHANGE(0).
+        compose.onNodeWithTag("tp-unset").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("OK").performClick()
         compose.waitForIdle()
 
         assertEquals(1, host.timeEvents.size)
         assertEquals(NvTimePickerTables.TimePicker.Event.CHANGE, host.timeEvents[0].eventId)
-        assertEquals(52_200, host.timeEvents[0].payload)
+        assertEquals(0, host.timeEvents[0].payload)
     }
 }
