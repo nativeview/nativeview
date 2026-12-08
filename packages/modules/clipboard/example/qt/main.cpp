@@ -1,10 +1,14 @@
 // Standalone Qt 6 Widgets showcase for `nativeview-clipboard` (`QtClipboardHost`).
+#include <cstdint>
 #include <cstring>
+#include <exception>
 #include <iostream>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include <QApplication>
+#include <QCoreApplication>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -13,6 +17,7 @@
 #include <QPushButton>
 #include <QVBoxLayout>
 #include <QWidget>
+#include <QtGlobal>
 
 #include <nv/clipboard/qt/host.hpp>
 #include "../presets.hpp"
@@ -22,7 +27,12 @@ namespace {
 using nv::clipboard_qt::QtClipboardHost;
 namespace sc = nv::clipboard::showcase;
 
-int run_self_test(int& argc, char** argv) {
+int run_self_test_impl(int& argc, char** argv) {
+  // Isolate `--self-test` from the user's live desktop pasteboard when launched directly.
+  if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
+    qputenv("QT_QPA_PLATFORM", "offscreen");
+  }
+
   QApplication app(argc, argv);
   QtClipboardHost host;
 
@@ -88,7 +98,7 @@ int run_self_test(int& argc, char** argv) {
     return 1;
   }
 
-  // 5. File list round-trip + clear.
+  // 5. File list round-trip.
   const auto files = sc::make_sample_files();
   host.writeFiles(sc::kSurface, files);
   const auto read_files = host.readFiles(sc::kSurface);
@@ -96,6 +106,73 @@ int run_self_test(int& argc, char** argv) {
     std::cerr << "FAIL: readFiles mismatch\n";
     return 1;
   }
+
+  // 6. Async write/read round-trip and cancellation (pre-cancel tombstone + in-flight cancel).
+  int32_t async_write_status = NV_MOD_INTERNAL_ERROR;
+  bool async_write_done = false;
+  host.writeTextAsync(sc::kSurface, 101u, "NativeView Qt6 Async", [&](int32_t status) {
+    async_write_status = status;
+    async_write_done = true;
+  });
+  QCoreApplication::processEvents();
+  if (!async_write_done || async_write_status != NV_MOD_OK) {
+    std::cerr << "FAIL: writeTextAsync done=" << async_write_done
+              << " status=" << async_write_status << "\n";
+    return 1;
+  }
+
+  int32_t async_read_status = NV_MOD_INTERNAL_ERROR;
+  bool async_read_done = false;
+  std::optional<std::string> async_read_value;
+  host.readTextAsync(sc::kSurface, 102u,
+                     [&](int32_t status, std::optional<std::string> value) {
+                       async_read_status = status;
+                       async_read_value = std::move(value);
+                       async_read_done = true;
+                     });
+  QCoreApplication::processEvents();
+  if (!async_read_done || async_read_status != NV_MOD_OK || !async_read_value.has_value() ||
+      *async_read_value != "NativeView Qt6 Async") {
+    std::cerr << "FAIL: readTextAsync done=" << async_read_done
+              << " status=" << async_read_status << "\n";
+    return 1;
+  }
+
+  int32_t async_nul_status = NV_MOD_OK;
+  host.writeTextAsync(sc::kSurface, 105u, sc::make_nul_text(),
+                      [&](int32_t status) { async_nul_status = status; });
+  QCoreApplication::processEvents();
+  if (async_nul_status != NV_MOD_INVALID_ARG) {
+    std::cerr << "FAIL: writeTextAsync(NUL) returned status=" << async_nul_status << "\n";
+    return 1;
+  }
+
+  int32_t pre_cancel_write_status = NV_MOD_OK;
+  host.cancel(sc::kSurface, 103u);
+  host.writeTextAsync(sc::kSurface, 103u, "pre-cancelled",
+                      [&](int32_t status) { pre_cancel_write_status = status; });
+  QCoreApplication::processEvents();
+  if (pre_cancel_write_status != NV_MOD_CANCELLED) {
+    std::cerr << "FAIL: pre-cancelled writeTextAsync returned status=" << pre_cancel_write_status
+              << "\n";
+    return 1;
+  }
+
+  int32_t pre_cancel_read_status = NV_MOD_OK;
+  bool pre_cancel_read_done = false;
+  host.cancel(sc::kSurface, 104u);
+  host.readTextAsync(sc::kSurface, 104u, [&](int32_t status, std::optional<std::string>) {
+    pre_cancel_read_status = status;
+    pre_cancel_read_done = true;
+  });
+  QCoreApplication::processEvents();
+  if (!pre_cancel_read_done || pre_cancel_read_status != NV_MOD_CANCELLED) {
+    std::cerr << "FAIL: pre-cancelled readTextAsync done=" << pre_cancel_read_done
+              << " status=" << pre_cancel_read_status << "\n";
+    return 1;
+  }
+
+  // 7. Clear clipboard.
   host.clear(sc::kSurface);
   if (host.hasText(sc::kSurface)) {
     std::cerr << "FAIL: clipboard still reports text after clear\n";
@@ -106,13 +183,30 @@ int run_self_test(int& argc, char** argv) {
   return 0;
 }
 
+int run_self_test(int& argc, char** argv) noexcept {
+  try {
+    return run_self_test_impl(argc, argv);
+  } catch (const nv::host::DirectError& err) {
+    std::cerr << "FAIL: unexpected DirectError status=" << err.code() << " (" << err.what()
+              << ")\n";
+    return 1;
+  } catch (const std::exception& err) {
+    std::cerr << "FAIL: unexpected exception: " << err.what() << "\n";
+    return 1;
+  } catch (...) {
+    std::cerr << "FAIL: unexpected unknown exception\n";
+    return 1;
+  }
+}
+
 int run_gui(int& argc, char** argv) {
   QApplication app(argc, argv);
+  // Declare `host` before `window` so `window` tears down its signal lambdas before `host` destructs.
+  QtClipboardHost host;
   QMainWindow window;
   window.setWindowTitle("NV Clipboard Qt 6 Showcase");
   window.resize(720, 480);
 
-  QtClipboardHost host;
   auto* central = new QWidget(&window);
   auto* layout = new QVBoxLayout(central);
 
@@ -145,13 +239,36 @@ int run_gui(int& argc, char** argv) {
   layout->addWidget(log_view);
   window.setCentralWidget(central);
 
-  auto run_action = [&](const char* label, auto&& fn) {
+  auto safe_append = [log_view](const std::string& line) noexcept {
+    try {
+      log_view->appendPlainText(QString::fromStdString(line));
+    } catch (...) {
+      std::cerr << line << "\n";
+    }
+  };
+
+  auto run_action = [safe_append](const char* label, auto&& fn) noexcept {
     try {
       const std::string detail = fn();
-      log_view->appendPlainText(QString::fromStdString(std::string(label) + " -> " + detail));
+      safe_append(std::string(label) + " -> " + detail);
     } catch (const nv::host::DirectError& err) {
-      log_view->appendPlainText(QString::fromStdString(
-          std::string(label) + " -> status=" + std::to_string(err.code())));
+      try {
+        safe_append(std::string(label) + " -> status=" + std::to_string(err.code()));
+      } catch (...) {
+        std::cerr << label << " -> status=" << err.code() << "\n";
+      }
+    } catch (const std::exception& err) {
+      try {
+        safe_append(std::string(label) + " -> error: " + err.what());
+      } catch (...) {
+        std::cerr << label << " -> error: " << err.what() << "\n";
+      }
+    } catch (...) {
+      try {
+        safe_append(std::string(label) + " -> unknown error");
+      } catch (...) {
+        std::cerr << label << " -> unknown error\n";
+      }
     }
   };
 

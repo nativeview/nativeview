@@ -410,8 +410,8 @@ void QtClipboardHost::writeTextAsync(
   std::string owned(text);
   post_qt_void_async(
       state_, gate_, request_id,
-      [&owned]() {
-        if (owned.find('\0') != std::string::npos) {
+      [text]() {
+        if (text.find('\0') != std::string_view::npos) {
           throw nv::host::DirectError(NV_MOD_INVALID_ARG, "Qt clipboard text must not contain NUL bytes");
         }
       },
@@ -503,7 +503,7 @@ void QtClipboardHost::writeRichAsync(
   nv::hybrid::RichClipboardPayload owned = payload;
   post_qt_void_async(
       state_, gate_, request_id,
-      [&owned]() { validate_qt_rich(owned); },
+      [&payload]() { validate_qt_rich(payload); },
       [owned = std::move(owned)]() { write_mime_rich(require_clipboard(), owned); },
       std::move(on_done));
 }
@@ -536,7 +536,7 @@ void QtClipboardHost::writeImagePngAsync(
   std::vector<uint8_t> owned(png.begin(), png.end());
   post_qt_void_async(
       state_, gate_, request_id,
-      [&owned]() { nv::clipboard_detail::validate_png_bytes(owned); },
+      [png]() { nv::clipboard_detail::validate_png_bytes(png); },
       [owned = std::move(owned)]() { write_mime_png(require_clipboard(), owned); },
       std::move(on_done));
 }
@@ -569,7 +569,7 @@ void QtClipboardHost::writeFilesAsync(
   std::vector<std::string> owned = paths;
   post_qt_void_async(
       state_, gate_, request_id,
-      [&owned]() { nv::clipboard_detail::validate_file_list(owned); },
+      [&paths]() { nv::clipboard_detail::validate_file_list(paths); },
       [owned = std::move(owned)]() { write_mime_files(require_clipboard(), owned); },
       std::move(on_done));
 }
