@@ -1,6 +1,6 @@
 # `nativeview-haptics` Standalone Showcase Examples
 
-Interactive cross-platform showcases exercising `nativeview-haptics` across Skia desktop (`MemoryHaptics` Direct-FFI preview; OS `NativeHaptics` is supplied by host shells such as `hosts/skia-shell`), Web (`WebHaptics` PWM `navigator.vibrate` + `HapticWebSystem` iOS Safari switch overlay), Apple macOS SwiftUI (`NativeViewHapticsApple` / `AppleHapticsHost`), Android (`nativeview-haptics-android` / `AndroidHapticsHost`), and Flutter (`nativeview_haptics_dart` / `DartHapticsHost` + Flutter `HapticFeedback`).
+Interactive cross-platform showcases exercising `nativeview-haptics` across Skia desktop (`MemoryHaptics` Direct-FFI preview; OS `NativeHaptics` is supplied by host shells such as `hosts/skia-shell`), Web (`WebHaptics` PWM `navigator.vibrate` + `HapticWebSystem` iOS Safari switch overlay), Apple macOS & iOS SwiftUI (`NativeViewHapticsApple` / `AppleHapticsHost`), Android (`nativeview-haptics-android` / `AndroidHapticsHost`), and Flutter (`nativeview_haptics_dart` / `DartHapticsHost` + Flutter `HapticFeedback`).
 
 ## Desktop Skia Window (Pure-Spec Direct-FFI Preview)
 
@@ -60,6 +60,19 @@ swift run --package-path packages/modules/haptics/example/macos
 
 # Run dispatch & host tests
 swift test --package-path packages/modules/haptics/example/macos -Xswiftc -warnings-as-errors
+```
+
+## Apple iOS Simulator Showcase (`ios/`)
+
+Standalone iOS Simulator `.app` bundle (`packages/modules/haptics/example/ios/`) mounting the shared `ShowcaseUI` (`HapticsShowcaseView`) over `AppleHapticsHost` (`UIFeedbackGenerator` — `UIImpactFeedbackGenerator`, `UINotificationFeedbackGenerator`, `UISelectionFeedbackGenerator`).
+
+```bash
+# Build NvHapticsShowcase.app for iOS Simulator (Swift 6, warnings as errors)
+./packages/modules/haptics/example/ios/build-simulator.sh
+
+# Install and launch on a booted iOS Simulator
+xcrun simctl install booted packages/modules/haptics/example/ios/build/NvHapticsShowcase.app
+xcrun simctl launch booted io.github.nativeview.haptics-showcase
 ```
 
 ## Android Showcase (`android/`)

@@ -1,4 +1,8 @@
+#if canImport(AppKit)
 import AppKit
+#elseif canImport(UIKit)
+import UIKit
+#endif
 import Foundation
 import NativeViewHapticsApple
 
@@ -124,6 +128,7 @@ public struct HapticsCapability: Equatable, Sendable {
 
     @MainActor
     public static func currentPlatform() -> HapticsCapability {
+        #if os(macOS)
         // NSHapticFeedbackManager.defaultPerformer always returns an object on macOS,
         // and actuates on Force Touch trackpads while remaining a safe no-op otherwise.
         _ = NSHapticFeedbackManager.defaultPerformer
@@ -133,24 +138,61 @@ public struct HapticsCapability: Equatable, Sendable {
             performerAvailable: true,
             note: "Actuates on Force Touch trackpads; safe no-op on non-Force-Touch hardware."
         )
+        #elseif os(iOS)
+        return HapticsCapability(
+            backendName: "AppleHapticsHost",
+            apiSummary: "UIKit UIFeedbackGenerator (Taptic Engine)",
+            performerAvailable: true,
+            note: "Dispatches UIImpactFeedbackGenerator, UINotificationFeedbackGenerator, and UISelectionFeedbackGenerator on iOS."
+        )
+        #else
+        return HapticsCapability(
+            backendName: "AppleHapticsHost",
+            apiSummary: "Apple Haptics Host",
+            performerAvailable: true,
+            note: "Exercises NativeViewHapticsApple Direct-FFI triggers."
+        )
+        #endif
     }
 }
 
 /// Ordered preset catalogs matching `packages/modules/haptics/src/spec.rs`.
 public enum HapticsCatalog {
-    public static let impacts: [ImpactPreset] = [
-        ImpactPreset(style: .light, label: "Light", patternSummary: "Alignment", prepareStyle: .impactLight),
-        ImpactPreset(style: .medium, label: "Medium", patternSummary: "Generic", prepareStyle: .impactMedium),
-        ImpactPreset(style: .heavy, label: "Heavy", patternSummary: "Level Change", prepareStyle: .impactHeavy),
-        ImpactPreset(style: .soft, label: "Soft", patternSummary: "Alignment", prepareStyle: .impactSoft),
-        ImpactPreset(style: .rigid, label: "Rigid", patternSummary: "Level Change", prepareStyle: .impactRigid),
-    ]
+    public static let impacts: [ImpactPreset] = {
+        #if os(iOS)
+        return [
+            ImpactPreset(style: .light, label: "Light", patternSummary: "Impact .light", prepareStyle: .impactLight),
+            ImpactPreset(style: .medium, label: "Medium", patternSummary: "Impact .medium", prepareStyle: .impactMedium),
+            ImpactPreset(style: .heavy, label: "Heavy", patternSummary: "Impact .heavy", prepareStyle: .impactHeavy),
+            ImpactPreset(style: .soft, label: "Soft", patternSummary: "Impact .soft", prepareStyle: .impactSoft),
+            ImpactPreset(style: .rigid, label: "Rigid", patternSummary: "Impact .rigid", prepareStyle: .impactRigid),
+        ]
+        #else
+        return [
+            ImpactPreset(style: .light, label: "Light", patternSummary: "Alignment", prepareStyle: .impactLight),
+            ImpactPreset(style: .medium, label: "Medium", patternSummary: "Generic", prepareStyle: .impactMedium),
+            ImpactPreset(style: .heavy, label: "Heavy", patternSummary: "Level Change", prepareStyle: .impactHeavy),
+            ImpactPreset(style: .soft, label: "Soft", patternSummary: "Alignment", prepareStyle: .impactSoft),
+            ImpactPreset(style: .rigid, label: "Rigid", patternSummary: "Level Change", prepareStyle: .impactRigid),
+        ]
+        #endif
+    }()
 
-    public static let notifications: [NotificationPreset] = [
-        NotificationPreset(kind: .success, label: "Success", patternSummary: "Generic", prepareStyle: .notificationSuccess),
-        NotificationPreset(kind: .warning, label: "Warning", patternSummary: "Generic", prepareStyle: .notificationWarning),
-        NotificationPreset(kind: .error, label: "Error", patternSummary: "Level Change", prepareStyle: .notificationError),
-    ]
+    public static let notifications: [NotificationPreset] = {
+        #if os(iOS)
+        return [
+            NotificationPreset(kind: .success, label: "Success", patternSummary: "Notify .success", prepareStyle: .notificationSuccess),
+            NotificationPreset(kind: .warning, label: "Warning", patternSummary: "Notify .warning", prepareStyle: .notificationWarning),
+            NotificationPreset(kind: .error, label: "Error", patternSummary: "Notify .error", prepareStyle: .notificationError),
+        ]
+        #else
+        return [
+            NotificationPreset(kind: .success, label: "Success", patternSummary: "Generic", prepareStyle: .notificationSuccess),
+            NotificationPreset(kind: .warning, label: "Warning", patternSummary: "Generic", prepareStyle: .notificationWarning),
+            NotificationPreset(kind: .error, label: "Error", patternSummary: "Level Change", prepareStyle: .notificationError),
+        ]
+        #endif
+    }()
 
     public static let prepareStyles: [PreparePreset] = [
         PreparePreset(style: .selection, label: "Selection"),
