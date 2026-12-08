@@ -96,6 +96,7 @@ fn skia_renders_distinct_non_blank_pixels_across_all_modes_presets_epochs_and_nu
     assert_eq!(report.modes_verified, ALL_MODES.len());
     assert_eq!(report.distinct_mode_frames, ALL_MODES.len());
     assert_eq!(report.presets_verified, TimestampPreset::ALL.len());
+    assert!(report.nudge_verified);
     assert!(report.epoch_switched);
 
     // 3. Detailed cropped pixel assertions across all 6 modes, presets, nudges, and pre-1970 epoch.
@@ -193,9 +194,10 @@ fn skia_renders_distinct_non_blank_pixels_across_all_modes_presets_epochs_and_nu
         preset_frames.push(rendered.rgba);
     }
 
-    // Switching to Date mode and cycling all 3 UTC epochs (including pre-1970 negative epoch)
-    // must produce 3 distinct non-blank calendar date frames.
-    press_test_id(&mut surface, TimestampPreset::SoonFuture.test_id()).expect("SoonFuture");
+    // Switching to Date mode on RecentPast (-45m) and cycling all 3 UTC epochs (including
+    // pre-1970 negative epoch: `-1 - 2700 = -2701` -> `1969-12-31`) must produce 3 distinct
+    // non-blank calendar date frames.
+    press_test_id(&mut surface, TimestampPreset::RecentPast.test_id()).expect("RecentPast");
     press_test_id(&mut surface, mode_test_id(DateTextMode::Date)).expect("Date mode");
     let mut epoch_frames = Vec::new();
     for epoch in EpochPreset::ALL {
@@ -209,6 +211,18 @@ fn skia_renders_distinct_non_blank_pixels_across_all_modes_presets_epochs_and_nu
             WINDOW_HEIGHT,
         )
         .expect("render epoch");
+        if epoch == EpochPreset::Pre1970 {
+            let row = surface
+                .store()
+                .try_row::<DateText>(primary_node)
+                .expect("DateText row");
+            assert!(
+                row.target_epoch_s() < 0,
+                "EpochPreset::Pre1970 with RecentPast must yield negative target_epoch_s, got {}",
+                row.target_epoch_s()
+            );
+            assert_eq!(row.target_epoch_s(), EPOCH_PRE_1970 - 2_700);
+        }
         assert!(has_non_uniform_pixels(&rendered.rgba));
         assert!(
             !epoch_frames.contains(&rendered.rgba),

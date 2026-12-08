@@ -34,10 +34,11 @@ mod native {
         if headless_smoke {
             let report = run_headless_smoke(screenshot.as_deref())?;
             println!(
-                "date-text-showcase headless smoke OK: modes={} distinct={} presets={} epoch_switched={}",
+                "date-text-showcase headless smoke OK: modes={} distinct={} presets={} nudge_verified={} epoch_switched={}",
                 report.modes_verified,
                 report.distinct_mode_frames,
                 report.presets_verified,
+                report.nudge_verified,
                 report.epoch_switched,
             );
             return Ok(());

@@ -82,6 +82,7 @@ pub struct SmokeReport {
     pub modes_verified: usize,
     pub distinct_mode_frames: usize,
     pub presets_verified: usize,
+    pub nudge_verified: bool,
     pub epoch_switched: bool,
 }
 
@@ -140,6 +141,35 @@ pub fn run_headless_smoke(screenshot_path: Option<&Path>) -> Result<SmokeReport,
     )?;
     if !has_non_uniform_pixels(&initial.rgba) {
         return Err("initial DateText interior rendered blank pixels".to_owned());
+    }
+
+    // Verify target nudge (`+60s`: `2:30` -> `3:30`) updates glyph pixels and `Reset` restores them.
+    press_test_id(&mut surface, "nudge-plus-btn")?;
+    frame_id = frame_id.next();
+    let nudged = render_date_text_interior(
+        &mut surface,
+        &mut backend,
+        frame_id,
+        WINDOW_WIDTH,
+        WINDOW_HEIGHT,
+    )?;
+    if !has_non_uniform_pixels(&nudged.rgba) {
+        return Err("nudged DateText interior rendered blank pixels".to_owned());
+    }
+    if nudged.rgba == initial.rgba {
+        return Err("pressing nudge-plus-btn did not change DateText pixels".to_owned());
+    }
+    press_test_id(&mut surface, "reset-nudge-btn")?;
+    frame_id = frame_id.next();
+    let reset = render_date_text_interior(
+        &mut surface,
+        &mut backend,
+        frame_id,
+        WINDOW_WIDTH,
+        WINDOW_HEIGHT,
+    )?;
+    if reset.rgba != initial.rgba {
+        return Err("pressing reset-nudge-btn did not restore initial DateText pixels".to_owned());
     }
 
     // Switch to `RecentPast` (-45m) where every one of the 6 `DateTextMode` variants produces a
@@ -238,6 +268,7 @@ pub fn run_headless_smoke(screenshot_path: Option<&Path>) -> Result<SmokeReport,
         modes_verified: ALL_MODES.len(),
         distinct_mode_frames,
         presets_verified,
+        nudge_verified: true,
         epoch_switched: true,
     })
 }

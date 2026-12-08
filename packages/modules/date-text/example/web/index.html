@@ -50,14 +50,13 @@
     </header>
     <main id="app">Loading NV DateText Showcase…</main>
     <script type="module">
-      import init from "./pkg/nativeview_date_text_showcase.js";
+      import init, { start_date_text_showcase } from "./pkg/nativeview_date_text_showcase.js";
       async function boot() {
         const status = document.getElementById("status");
         try {
           await init();
-          if (status.textContent !== "Mounted") {
-            status.textContent = "Mounted";
-          }
+          window.__nvDateTextShowcase = start_date_text_showcase("app");
+          status.textContent = "Mounted";
         } catch (err) {
           status.textContent = "Boot error";
           document.getElementById("app").textContent = `Boot failed: ${err}`;

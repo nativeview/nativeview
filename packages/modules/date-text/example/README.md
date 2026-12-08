@@ -17,7 +17,7 @@ Standalone interactive showcase colocated inside `packages/modules/date-text/exa
   - Live comparison strip mounting all 6 `DateTextMode` nodes side by side alongside the primary display and ISO-8601 UTC metadata badges.
 - **Desktop Skia & Web `<time>` targets**:
   - Desktop Skia binary (`date-text-showcase`): opens an interactive desktop window with `DateTextSkiaSystem` + `DateTextTickHook` at `TickPriority::TIMER`, or runs deterministic CPU-Skia verification via `--headless-smoke` (with optional `--screenshot <path>`).
-  - Web WASM (`--features web`): mounts `WebBackend` + `DateTextWebSystem` + `DateTextTickHook` into [`web/index.html`](./web/index.html) via `#[wasm_bindgen(start)]` (targeting `#app`) and exposes explicit mount helpers for browser tests.
+  - Web WASM (`--features web`): mounts `WebBackend` + `DateTextWebSystem` + `DateTextTickHook` into [`web/index.html`](./web/index.html) via `start_date_text_showcase("app")` and exposes `start_date_text_showcase_pinned` for deterministic browser tests.
 
 ## Build, Run & Verify
 

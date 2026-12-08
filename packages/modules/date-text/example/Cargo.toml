@@ -31,7 +31,6 @@ nativeview-abi = { path = "../../../core/abi" }
 nativeview-date-text = { path = ".." }
 nativeview-engine = { path = "../../../core/engine" }
 nativeview-reactive = { path = "../../../core/reactive" }
-nativeview-store = { path = "../../../core/store" }
 nativeview-style = { path = "../../../core/style" }
 nativeview-tables = { path = "../../../core/tables" }
 nativeview-ui = { path = "../../../framework/ui" }

@@ -1,8 +1,6 @@
-//! Browser `wasm32` mount entrypoint wiring `WebBackend`, [`DateTextWebSystem`], and
-//! [`DateTextTickHook`] into `#app` (auto-mounted via `#[wasm_bindgen(start)]` when `#app` is
-//! present in the document) plus explicit mount helpers for headless Chrome tests.
-
-use std::cell::RefCell;
+//! Browser `wasm32` mount entrypoints wiring `WebBackend`, [`DateTextWebSystem`], and
+//! [`DateTextTickHook`] for explicit mounting from `web/index.html` and deterministic headless
+//! Chrome tests.
 
 use nativeview_backend_web::WebTableRegistry;
 use nativeview_backend_web_runtime::{WebSurfaceController, mount_reactive_app_with};
@@ -13,10 +11,6 @@ use wasm_bindgen::prelude::*;
 
 use crate::app::ShowcaseApp;
 use crate::state::REFERENCE_EPOCH_S;
-
-thread_local! {
-    static AUTO_MOUNTED: RefCell<Option<WebDateTextShowcaseHandle>> = const { RefCell::new(None) };
-}
 
 fn browser_now_epoch_ms(_monotonic_ms: u64) -> i64 {
     js_sys::Date::now() as i64
@@ -84,25 +78,4 @@ pub fn start_date_text_showcase_pinned(
         register_pinned_date_text_web,
     )?;
     Ok(WebDateTextShowcaseHandle { controller })
-}
-
-/// Automatically mounts the live showcase into `#app` when `web/index.html` loads the WASM bundle.
-///
-/// Leaves the DOM untouched when `#app` is absent (such as inside `wasm-bindgen-test` harnesses).
-#[wasm_bindgen(start)]
-pub fn wasm_start() -> Result<(), JsValue> {
-    let Some(document) = web_sys::window().and_then(|w| w.document()) else {
-        return Ok(());
-    };
-    if document.get_element_by_id("app").is_none() {
-        return Ok(());
-    }
-    let handle = start_date_text_showcase("app")?;
-    AUTO_MOUNTED.with(|slot| {
-        *slot.borrow_mut() = Some(handle);
-    });
-    if let Some(status) = document.get_element_by_id("status") {
-        status.set_text_content(Some("Mounted"));
-    }
-    Ok(())
 }
