@@ -55,7 +55,6 @@ const INITIAL_STEPPER: f64 = 3.0;
 pub const NATIVE_CONTROLS_SOURCE: &str = r#"use nativeview_abi::ColorRgba;
 use nativeview_i18n::{CalendarDate, CalendarTime};
 use nativeview_reactive::LocalSignal;
-use nativeview_style::TypedStyle;
 use nativeview_ui::prelude::*;
 use nativeview_view::{component, view, View};
 

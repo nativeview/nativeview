@@ -132,7 +132,7 @@ export async function runPass2Scenarios({ createPageCdp, debugPort, origin, shot
   );
   const idxResp = netDesktop.find((r) => r.url.includes("search.nv-idx"));
   assert(idxResp && idxResp.status === 200, `Expected GET /search.nv-idx HTTP 200, got ${JSON.stringify(idxResp)}`);
-  const badHttpDesktop = netDesktop.filter((r) => r.status >= 400 && !r.url.endsWith("/api.nv-api"));
+  const badHttpDesktop = netDesktop.filter((r) => r.status >= 400 && !(r.status === 404 && r.url.endsWith("/api.nv-api")));
   assert(badHttpDesktop.length === 0, `Desktop HTTP >= 400 responses: ${JSON.stringify(badHttpDesktop)}`);
 
   const desktopBoot = await cdp.eval(`({
@@ -421,6 +421,7 @@ export async function runPass2Scenarios({ createPageCdp, debugPort, origin, shot
   // Cmd+click and Ctrl+click on an internal docs link must NOT prevent default AND must NOT
   // also trigger client-side SPA navigation in the current tab.
   const beforeNext = await cdp.eval(`location.pathname`);
+  // On macOS Chrome, Ctrl+click dispatches `contextmenu` rather than `click`, so only test Cmd+click on Darwin.
   const modClicks = process.platform === "darwin" ? [["Cmd+click", 4]] : [["Cmd+click", 4], ["Ctrl+click", 2]];
   for (const [label, mod] of modClicks) {
     await cdp.eval(`(() => {
@@ -624,7 +625,7 @@ export async function runPass2Scenarios({ createPageCdp, debugPort, origin, shot
     "mobile search Escape closes modal and restores focus to trigger"
   );
 
-  const badHttpMob = netMob.filter((r) => r.status >= 400 && !r.url.endsWith("/api.nv-api"));
+  const badHttpMob = netMob.filter((r) => r.status >= 400 && !(r.status === 404 && r.url.endsWith("/api.nv-api")));
   assert(badHttpMob.length === 0, `Mobile HTTP >= 400 responses: ${JSON.stringify(badHttpMob)}`);
   assert(mob.consoleErrors.length === 0, `Pass-2 mobile console errors: ${mob.consoleErrors.join(" | ")}`);
   assert(mob.pageErrors.length === 0, `Pass-2 mobile page errors: ${mob.pageErrors.join(" | ")}`);

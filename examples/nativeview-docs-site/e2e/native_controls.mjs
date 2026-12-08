@@ -193,10 +193,26 @@ export async function runNativeControlsScenarios({
   })()`);
   await cdp.waitFor(`${textOf("pg-nc-color-readout")}.includes("#10b981 · 1 commits")`, 3000, "NativeColorPicker readout -> #10b981 · 1 commits");
 
+  // Wraps toggle updates NativeStepper wraps mode.
+  await realClick(cdp, '[data-testid="pg-nc-toggle-wraps"]');
+  await cdp.waitFor(`${textOf("pg-nc-stepper-readout")}.includes("wraps=on")`, 3000, "Wraps toggle -> wraps=on");
+
+  // Disabled toggle disables controls so clicks are ignored.
+  await realClick(cdp, '[data-testid="pg-nc-toggle-disabled"]');
+  await cdp.waitFor(
+    `${textOf("pg-nc-mode-badge")} === "State: Disabled" && document.querySelector('[data-testid="pg-nc-button"]')?.disabled === true`,
+    3000,
+    "Disabled toggle -> State: Disabled"
+  );
+  await realClick(cdp, '[data-testid="pg-nc-button"]');
+  await new Promise((r) => setTimeout(r, 150));
+  const pressesWhileDisabled = await cdp.eval(textOf("pg-nc-button-readout"));
+  assert(pressesWhileDisabled === "Presses: 1", `Disabled NativeButton must ignore clicks, got ${JSON.stringify(pressesWhileDisabled)}`);
+
   // Reset restores defaults cleanly.
   await realClick(cdp, '[data-testid="pg-nc-reset"]');
   await cdp.waitFor(
-    `${textOf("pg-nc-button-readout")}.includes("Presses: 0") && ${textOf("pg-nc-color-readout")}.includes("#2563eb · 0 commits")`,
+    `${textOf("pg-nc-button-readout")}.includes("Presses: 0") && ${textOf("pg-nc-color-readout")}.includes("#2563eb · 0 commits") && ${textOf("pg-nc-mode-badge")} === "State: Interactive" && ${textOf("pg-nc-stepper-readout")}.includes("wraps=off")`,
     3000,
     "Reset button restores defaults"
   );

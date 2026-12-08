@@ -768,6 +768,77 @@ fn native_docs_site_module_renders_on_skia_backend_and_preserves_route_snapshot(
 }
 
 #[test]
+fn native_controls_guide_renders_on_skia_backend_with_all_11_control_systems() {
+    use nativeview_abi::ColorRgba;
+    use nativeview_backend_skia::{PixelBuffer, SkiaBackend};
+    use nativeview_engine::Viewport;
+
+    let mut surface = create_nv_docs_surface(
+        "/docs/guides/native-controls",
+        "",
+        DocsViewport::desktop_default(),
+    );
+    let mut skia = SkiaBackend::new();
+    skia.register_table_system(nativeview_canvas_skia::CanvasSkiaSystem::new());
+    skia.register_table_system(nativeview_image_skia::ImageSkiaSystem::new());
+    skia.register_table_system(nativeview_text_input_skia::TextInputSkiaSystem::new());
+    nativeview_button_skia::register(skia.table_registry_mut());
+    nativeview_toggle_skia::register(skia.table_registry_mut());
+    nativeview_checkbox_skia::register(skia.table_registry_mut());
+    nativeview_slider_skia::register(skia.table_registry_mut());
+    nativeview_progress_skia::register(skia.table_registry_mut());
+    nativeview_select_skia::register(skia.table_registry_mut());
+    nativeview_date_picker_skia::register(skia.table_registry_mut());
+    nativeview_time_picker_skia::register(skia.table_registry_mut());
+    nativeview_stepper_skia::register(skia.table_registry_mut());
+    nativeview_segmented_control_skia::register(skia.table_registry_mut());
+    nativeview_color_picker_skia::register(skia.table_registry_mut());
+    skia.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 1280.0,
+            height: 800.0,
+            scale_factor: 1.0,
+        },
+    );
+
+    surface
+        .commit_to(FrameId(1), &mut skia)
+        .expect("SkiaBackend commit_to for /docs/guides/native-controls");
+
+    for tid in [
+        "pg-nc-button",
+        "pg-nc-switch",
+        "pg-nc-checkbox",
+        "pg-nc-slider",
+        "pg-nc-progress",
+        "pg-nc-stepper",
+        "pg-nc-select",
+        "pg-nc-segmented",
+        "pg-nc-date",
+        "pg-nc-time",
+        "pg-nc-color",
+    ] {
+        assert!(
+            surface.store().find_by_test_id(tid).is_some(),
+            "expected Skia native-controls surface to mount `{tid}`"
+        );
+    }
+
+    let mut pixels = PixelBuffer::new(1280, 800);
+    skia.rasterize(&mut pixels, ColorRgba::rgb(0x09, 0x09, 0x0b));
+    let non_bg_pixels = pixels
+        .pixels()
+        .iter()
+        .filter(|&&px| (px & 0x00ff_ffff) != 0x0009_090b)
+        .count();
+    assert!(
+        non_bg_pixels > 10_000,
+        "expected Skia rasterized /docs/guides/native-controls to draw visible content, got {non_bg_pixels} non-bg pixels"
+    );
+}
+
+#[test]
 fn docs_host_preserves_binary_fetched_search_index_across_remounts_and_marks_external_links() {
     use std::sync::Arc;
     use nativeview_backend_headless::HeadlessBackend;

@@ -323,8 +323,11 @@ pub fn ExamplesGalleryPage() -> impl View {
                                 )
                                 .child(PillBadge::new("Lazy-Loaded WASM Apps".to_string()).accent(true))
                                 .child(
-                                    PillBadge::new("5 Live Embedded Playgrounds".to_string())
-                                        .secondary(true),
+                                    PillBadge::new(format!(
+                                        "{} Live Embedded Playgrounds",
+                                        PLAYGROUND_SPECS.len()
+                                    ))
+                                    .secondary(true),
                                 ),
                         )
                         .child(

@@ -2,7 +2,7 @@
 title: "Native OS Controls"
 description: "Use all 11 platform-native OS controls in view! — buttons, switches, checkboxes, sliders, progress bars, steppers, selects, segmented controls, and date, time, and color pickers."
 badge: "11"
-order: 3
+order: 8
 ---
 
 # Native OS Controls
@@ -16,7 +16,7 @@ Both families bind to the same reactive signals and can be mixed freely inside t
 - **Use styled `nativeview-ui` components** (`Button`, `Switch`, `Checkbox`, `Slider`, `Select`, `DatePicker`) when you need identical custom visual styling across every platform, design-system tokens on every state layer, or arbitrary child trees inside a button or option.
 - **Use `Native*` controls** (`NativeButton`, `NativeSwitch`, `NativeCheckbox`, `NativeProgress`, `NativeSlider`, `NativeStepper`, `NativeSelect`, `NativeSegmentedControl`, `NativeDatePicker`, `NativeTimePicker`, `NativeColorPicker`) when you want OS-native appearance, platform popovers and dialogs (system select menus, date and time pickers, color wells), and built-in platform accessibility and input behavior.
 
-All 11 `Native*` components are leaf views: they accept props and callbacks directly and take no child elements. Every type shown below is re-exported from `nativeview_ui::prelude::*` (with `CalendarDate` and `CalendarTime` from `nativeview_i18n`, and `ColorRgba` from `nativeview_abi`).
+All 11 `Native*` components are leaf views: they accept props and callbacks directly and take no child elements. Every type shown below is re-exported from `nativeview_ui::prelude::*`, with `CalendarDate` and `CalendarTime` from `nativeview_i18n`, `ColorRgba` from `nativeview_abi`, `PressHaptic` from `nativeview_haptics`, and `LayoutDirection` from `nativeview_tables`.
 
 ## Interactive 11-Control Playground
 
@@ -78,7 +78,7 @@ pub fn ActionsAndBooleans() -> impl View {
 }
 ```
 
-- `NativeButton` supports `variant` (`ButtonVariant::Primary`, `Secondary`, `Outline`, `Ghost`, `Destructive`), `size` (`ButtonSize::Sm`, `Md`, `Lg`), `role` (`ButtonRole`), `disabled`, `loading`, `tint`, and optional `haptic` (`PressHaptic`).
+- `NativeButton` supports `variant` (`ButtonVariant::Primary`, `Secondary`, `Outline`, `Ghost`, `Destructive`), `size` (`ButtonSize::Sm`, `Md`, `Lg`), `role` (`ButtonRole`), `disabled`, `loading`, `tint`, and optional `haptic` (`nativeview_haptics::PressHaptic`).
 - `NativeCheckbox` emits the toggled boolean in `on_change: Callback<bool>`. For standard two-state checkboxes, map `true` / `false` to `CheckboxState::Checked` / `CheckboxState::Unchecked`; for tri-state checkboxes, compute the next `CheckboxState` from your signal as shown above.
 
 ## Numeric & Progress
@@ -254,7 +254,7 @@ Each `Native*` control lowers directly to the target host's native widget implem
 | `NativeButton` | `<button>` | `NSButton` / `UIButton` | `Button` |
 | `NativeSwitch` | `<input type="checkbox" role="switch">` | `NSSwitch` / `UISwitch` | `Switch` |
 | `NativeCheckbox` | `<input type="checkbox">` | `NSButton` / `UIButton` | `CheckBox` |
-| `NativeProgress` | `<progress>` | `NSProgressIndicator` / `UIProgressView` | `ProgressBar` |
+| `NativeProgress` | `<progress>` | `NSProgressIndicator` / `UIProgressView` (`UIActivityIndicatorView` indeterminate) | `ProgressBar` |
 | `NativeSlider` | `<input type="range">` | `NSSlider` / `UISlider` | `SeekBar` |
 | `NativeStepper` | `<div role="group">` (`−` / `+`) | `NSStepper` / `UIStepper` | Stepper `LinearLayout` |
 | `NativeSelect` | `<select>` + `<option>` | `NSPopUpButton` / `UIButton` | `Spinner` |
@@ -272,9 +272,9 @@ Each `Native*` control lowers directly to the target host's native widget implem
 | `NativeCheckbox` | `GtkCheckButton` | `QCheckBox` | `BUTTON` (`BS_3STATE`) |
 | `NativeProgress` | `GtkProgressBar` | `QProgressBar` | `PROGRESS_CLASS` |
 | `NativeSlider` | `GtkScale` | `QSlider` | `TRACKBAR_CLASS` |
-| `NativeStepper` | `GtkBox` (`GtkButton` pair) | `QToolButton` pair | `NvStepperWin32` |
+| `NativeStepper` | `GtkBox` (`GtkButton` pair) | `QToolButton` pair | Win32 `BUTTON` pair (custom `HWND`) |
 | `NativeSelect` | `GtkDropDown` | `QComboBox` | `WC_COMBOBOX` |
-| `NativeSegmentedControl` | `GtkBox` (`GtkToggleButton`s) | `QButtonGroup` | `NvSegmentedControlWin32` |
+| `NativeSegmentedControl` | `GtkBox` (`GtkToggleButton`s) | `QButtonGroup` | Custom Win32 `HWND` button group |
 | `NativeDatePicker` | `GtkMenuButton` + `GtkCalendar` | `QDateEdit` | `DATETIMEPICK_CLASS` |
 | `NativeTimePicker` | `GtkBox` (`GtkSpinButton`s) | `QTimeEdit` | `DATETIMEPICK_CLASS` (`DTS_TIMEFORMAT`) |
 | `NativeColorPicker` | `GtkColorDialogButton` | `QPushButton` + `QColorDialog` | `BUTTON` + `ChooseColor` |
@@ -288,7 +288,7 @@ Each `Native*` control lowers directly to the target host's native widget implem
 | `NativeCheckbox` | `Checkbox` | `CheckboxSkiaSystem` |
 | `NativeProgress` | `LinearProgressIndicator` | `ProgressSkiaSystem` |
 | `NativeSlider` | `Slider` | `SliderSkiaSystem` |
-| `NativeStepper` | Custom `InkWell` pair | `StepperSkiaSystem` |
+| `NativeStepper` | `InkResponse` inside `Material` | `StepperSkiaSystem` |
 | `NativeSelect` | `DropdownButton` | `SelectSkiaSystem` |
 | `NativeSegmentedControl` | `SegmentedButton` | `SegmentedControlSkiaSystem` |
 | `NativeDatePicker` | `InkWell` + `showDatePicker` | `DatePickerSkiaSystem` |
@@ -299,7 +299,7 @@ Each `Native*` control lowers directly to the target host's native widget implem
 
 Every `Native*` control is controlled by the value you pass in. If you omit `on_change` or reject an update, the host snaps the widget back to your controlled value.
 
-- **`on_change`** fires on every live edit (for example, continuously while dragging a `NativeSlider`, scrubbing a `NativeColorPicker`, or picking a value in `NativeSelect`, `NativeDatePicker`, or `NativeTimePicker`). Update your reactive `Signal` here so the UI stays responsive.
+- **`on_change`** fires on every live edit (for example, continuously while dragging a `NativeSlider`, scrubbing a `NativeColorPicker`, or picking a value in `NativeSelect`, `NativeDatePicker`, or `NativeTimePicker`). Update your reactive `LocalSignal` here so the UI stays responsive.
 - **`on_commit`** is available on `NativeSlider`, `NativeColorPicker`, and `NativeStepper`. It fires when an interaction finishes (releasing a drag thumb, confirming a color dialog, or completing a step or keyboard adjustment). Use `on_commit` for persistence, undo history snapshots, or network writes so you do not run side effects on every drag frame.
 
 ## Intrinsic Sizing, `nv_style`, and `tint`
@@ -314,4 +314,4 @@ Each native control measures itself using its host platform's intrinsic metrics,
 
 - **Light and dark `color_scheme`**: Native controls inherit the active light or dark appearance from `ThemeProvider` and the OS environment automatically, including browser `color-scheme` styling on Web and system palettes on desktop and mobile hosts.
 - **Form participation**: `NativeSwitch`, `NativeCheckbox`, `NativeSlider`, `NativeStepper`, `NativeSelect`, `NativeSegmentedControl`, `NativeDatePicker`, `NativeTimePicker`, and `NativeColorPicker` accept an optional `name` prop so they integrate with `Form` submission and draft restoration.
-- **Keyboard and screen-reader support**: Every control supports `focusable`, `tab_index`, `disabled`, `accessibility_label` (falling back to `label` where provided), and `aria_describedby`. Keyboard interactions follow platform and WAI-ARIA conventions (`Space`/`Enter` for buttons, switches, and checkboxes; arrow keys, `Home`, `End`, and `PageUp`/`PageDown` for sliders, steppers, selects, segmented controls, and date/time pickers), and horizontal controls respect explicit `direction: LayoutDirection` or ambient RTL locale settings.
+- **Keyboard and screen-reader support**: Every interactive control supports `focusable`, `tab_index`, `disabled`, `accessibility_label` (falling back to `label` where provided), and `aria_describedby`; `NativeProgress` is a read-only indicator supporting `accessibility_label`. Keyboard interactions follow platform and WAI-ARIA conventions (`Space`/`Enter` for buttons, switches, and checkboxes; arrow keys, `Home`, `End`, and `PageUp`/`PageDown` for sliders, steppers, selects, segmented controls, and date/time pickers), and horizontal controls respect explicit `direction: nativeview_tables::LayoutDirection` or ambient RTL locale settings.
