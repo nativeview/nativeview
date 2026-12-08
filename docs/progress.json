@@ -482,6 +482,9 @@
           "apple": "verified",
           "cxx": "verified"
         },
+        "example_platforms": [
+          "web"
+        ],
         "disposition": "keep",
         "summary": "Standalone nv.adaptive_paint sparse 4-word NvTable, SystemColor / SemanticTone OS roles, AdaptiveColor / AdaptivePaintSpec, TypedStyle integration (style/view feature), and generated C/C++, Swift, and Java table mirrors consumed by packages/modules/widgets."
       },
