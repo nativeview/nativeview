@@ -40,6 +40,35 @@ cargo check --target wasm32-unknown-unknown --lib --features web
 
 Serve `web/index.html` after building the `wasm-bindgen` package into `web/pkg/`.
 
+## Apple macOS SwiftUI Showcase (`macos/`)
+
+Standalone SwiftPM package (`packages/modules/shader/example/macos/`) driving `NvShaderSwiftUIPaintComponent` (`NativeViewShaderSwiftUI`) and `NvShaderMetalRenderer` (`NativeViewShaderApple`) inside `NvSceneCanvasView` with controls for all 5 built-in presets (`MeshGradient`, `AuroraGlow`, `RippleWave`, `NoiseGrain`, `ChromaticGlass`), a custom Metal Shading Language fragment shader (`CustomPlasma`), color palettes (`Oceanic`, `Sunset`, `Emerald`), `iTime` stepping and reset, animate/pause controls, rounded clipping, and a live Metal capability and uniform readout.
+
+Run `cargo xtask codegen abi` once in a fresh checkout before building Swift or Dart packages so the gitignored `*.generated.*` ABI headers and table mirrors exist.
+
+```bash
+# Build (Swift 6, warnings as errors)
+swift build --package-path packages/modules/shader/example/macos -Xswiftc -warnings-as-errors
+
+# Run macOS SwiftUI showcase window
+swift run --package-path packages/modules/shader/example/macos
+
+# Run Metal GPU & SwiftUI showcase tests
+swift test --package-path packages/modules/shader/example/macos -Xswiftc -warnings-as-errors
+```
+
+## Flutter Showcase (`flutter/`)
+
+Standalone Flutter package (`packages/modules/shader/example/flutter/`) rendering `NvShaderTablePainter` via `NvScenePainter` across all 5 built-in presets, curated palettes (`Oceanic`, `Sunset`, `Emerald`), `iTime` stepping and reset, animate/pause controls, rounded corner clipping, and a live `NvShaderUniformsView` readout.
+
+```bash
+# Fetch dependencies, analyze, and run widget + rasterization tests
+(cd packages/modules/shader/example/flutter && flutter pub get && flutter analyze && flutter test)
+
+# Generate a platform runner (macOS shown; substitute ios/android/linux/windows/web as needed) and launch
+(cd packages/modules/shader/example/flutter && flutter create --platforms=macos . && flutter run -d macos)
+```
+
 ## Tests
 
 ```bash
