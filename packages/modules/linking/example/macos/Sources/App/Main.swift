@@ -14,6 +14,9 @@ struct LinkingShowcaseApp: App {
     var body: some Scene {
         WindowGroup("NativeView Linking Showcase") {
             LinkingShowcaseView(controller: controller)
+                .onOpenURL { url in
+                    controller.receiveSystemOpenUrl(url)
+                }
         }
     }
 }

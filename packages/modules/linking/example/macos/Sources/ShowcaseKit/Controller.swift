@@ -65,8 +65,8 @@ private let appleSinkTrampoline: NvDirectEventSinkFn = { ctx, target, _, _, _, _
     return ModStatus.ok.rawValue
 }
 
-/// Testable SwiftUI controller driving the macOS linking showcase over `AppleLinkingHost`
-/// or `InMemoryLinkingHost`.
+/// Testable SwiftUI controller driving the Apple linking showcase (macOS & iOS) over
+/// `AppleLinkingHost` or `InMemoryLinkingHost`.
 @MainActor
 public final class LinkingShowcaseController: ObservableObject {
     public static let activeSurfaceId: UInt32 = 1
@@ -138,7 +138,7 @@ public final class LinkingShowcaseController: ObservableObject {
         mode == .appleHost ? appleHost : memoryHost
     }
 
-    /// Switches between `AppleLinkingHost` (`NSWorkspace`) and `InMemoryLinkingHost`.
+    /// Switches between `AppleLinkingHost` (`NSWorkspace` / `UIApplication`) and `InMemoryLinkingHost`.
     public func switchMode(_ newMode: LinkingBackendMode) {
         mode = newMode
         validationError = nil
@@ -198,7 +198,7 @@ public final class LinkingShowcaseController: ObservableObject {
         if case let .failure(err) = validateOutgoingUrl(raw, denyBlockedSchemes: true) {
             validationError = err
             if err.isBlockedSchemeOrBackslash && mode == .appleHost {
-                // Never pass dangerous schemes (such as file://) through to NSWorkspace.openURL.
+                // Never pass dangerous schemes (such as file://) through to NSWorkspace / UIApplication.
                 let formatted = formatLinkingError(DirectError.status(ModStatus.invalidArg.rawValue))
                 lastError = formatted
                 lastOperation = "openUrl blocked by policy"
@@ -298,7 +298,7 @@ public final class LinkingShowcaseController: ObservableObject {
         }
     }
 
-    /// Receives a real macOS SwiftUI `.onOpenURL` event and forwards it to the active host.
+    /// Receives a real Apple SwiftUI `.onOpenURL` event and forwards it to the active host.
     public func receiveSystemOpenUrl(_ url: URL) {
         simulateIncomingDeepLink(url.absoluteString, targetSurface: 0)
     }

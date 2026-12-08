@@ -953,11 +953,12 @@
         },
         "example_platforms": [
           "android",
+          "ios",
           "macos",
           "web"
         ],
         "disposition": "keep-and-harden",
-        "summary": "Canonical per-OS Direct-FFI URL launching and inbound deep-link cores sharing one URL validation contract: Apple ARC ObjC (kAEGetURL), C11 Win32 ShellExecuteW/AssocQueryStringW + WM_COPYDATA HWND_MESSAGE IPC, C11 Linux GIO GAppInfo/xdg-open + POSIX AF_UNIX single-instance IPC, unified CLI URI capture + OsDeepLinkHookGuard for skia-shell, thin Qt QFileOpenEvent adapter, Android JNI, Dart/Flutter dart:ffi, web leaf, and standalone interactive packages/modules/linking/example showcase apps (Skia desktop preview, Web/WASM Direct-FFI & LinkWebSystem, macOS SwiftUI, Android `ActivityLinking`/`NativeLinkingHost`, Qt 6 Widgets / POSIX IPC, and Flutter).",
+        "summary": "Canonical per-OS Direct-FFI URL launching and inbound deep-link cores sharing one URL validation contract: Apple ARC ObjC (kAEGetURL), C11 Win32 ShellExecuteW/AssocQueryStringW + WM_COPYDATA HWND_MESSAGE IPC, C11 Linux GIO GAppInfo/xdg-open + POSIX AF_UNIX single-instance IPC, unified CLI URI capture + OsDeepLinkHookGuard for skia-shell, thin Qt QFileOpenEvent adapter, Android JNI, Dart/Flutter dart:ffi, web leaf, and standalone interactive packages/modules/linking/example showcase apps (Skia desktop preview, Web/WASM Direct-FFI & LinkWebSystem, macOS & iOS Simulator SwiftUI, Android `ActivityLinking`/`NativeLinkingHost`, Qt 6 Widgets / POSIX IPC, and Flutter).",
         "gaps": [
           "Live off-machine Win32 WM_COPYDATA, Linux GIO/desktop, and Android APK runs pending."
         ]

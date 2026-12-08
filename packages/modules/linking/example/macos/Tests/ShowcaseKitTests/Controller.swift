@@ -99,7 +99,7 @@ final class LinkingShowcaseControllerTests: XCTestCase {
         XCTAssertEqual(controller.wakeCount, wakesBefore)
     }
 
-    func testLiveAppleHostSafeProbesPolicyGuardAndInboundEventSink() {
+    func testLiveAppleHostSafeProbesPolicyGuardAndInboundEventSink() throws {
         let apple = AppleLinkingHost()
         let controller = LinkingShowcaseController(mode: .appleHost, appleHost: apple)
 
@@ -144,6 +144,14 @@ final class LinkingShowcaseControllerTests: XCTestCase {
         controller.discardSurface(2)
         XCTAssertEqual(controller.pollDeepLinks(), ["nvdemo://apple-live/42"])
         XCTAssertTrue(controller.pollDeepLinks().isEmpty)
+
+        // System `.onOpenURL` delivery enqueues broadcast on real AppleLinkingHost and wakes once.
+        let wakesBeforeSystemOpen = controller.wakeCount
+        let simUrl = try XCTUnwrap(URL(string: "nvdemo://item/42?src=sim"))
+        controller.receiveSystemOpenUrl(simUrl)
+        XCTAssertEqual(controller.wakeCount, wakesBeforeSystemOpen + 1)
+        XCTAssertEqual(controller.takeNextDeepLink(), "nvdemo://item/42?src=sim")
+        XCTAssertNil(controller.takeNextDeepLink())
 
         // Switching drivers preserves clean controller state.
         controller.switchMode(.inMemory)

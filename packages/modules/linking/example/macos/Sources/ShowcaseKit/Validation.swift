@@ -31,7 +31,7 @@ public struct UrlPreset: Identifiable, Sendable {
             id: "preset-custom",
             label: "Custom (nvdemo://)",
             url: "nvdemo://workspace/item/42?tab=details",
-            summary: "Custom application scheme routed through LaunchServices or the in-memory driver."
+            summary: "Custom application scheme routed through the OS handler or the in-memory driver."
         ),
         UrlPreset(
             id: "preset-app-link",

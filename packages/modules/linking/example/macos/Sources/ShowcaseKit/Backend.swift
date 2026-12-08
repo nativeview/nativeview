@@ -3,9 +3,13 @@ import Foundation
 import NativeViewHost
 import NativeViewLinkingApple
 
-/// Active host driver selected in the macOS linking showcase.
+/// Active host driver selected in the Apple linking showcase (macOS & iOS).
 public enum LinkingBackendMode: String, CaseIterable, Identifiable, Sendable {
+    #if os(iOS)
+    case appleHost = "Apple UIApplication"
+    #else
     case appleHost = "Apple NSWorkspace"
+    #endif
     case inMemory = "In-Memory Driver"
 
     public var id: String { rawValue }

@@ -1,6 +1,6 @@
 # `nativeview-linking` Standalone Showcase Examples
 
-Interactive cross-platform showcases exercising `nativeview-linking` across Desktop Skia, Web WASM, Apple SwiftUI (macOS), Android, Qt 6 Widgets / POSIX IPC, and Flutter:
+Interactive cross-platform showcases exercising `nativeview-linking` across Desktop Skia, Web WASM, Apple SwiftUI (macOS & iOS Simulator), Android, Qt 6 Widgets / POSIX IPC, and Flutter:
 
 - Probing handler availability (`can_open_url` / `canOpenUrl`) and opening preset or custom URLs (`https://`, `mailto:`, `nvdemo://`, `nv://`),
 - Enforcing single-source URL validation and `NvDeepLinkPolicy` limits (8 KiB max URL length, 16-entry bounded deep-link queue, RFC 3986 scheme rules, control/NUL byte rejection, and blocked dangerous schemes such as `javascript:`, `file:`, and `data:`),
@@ -43,14 +43,25 @@ wasm-pack build packages/modules/linking/example --target web --out-dir web/pkg 
 
 Then serve `packages/modules/linking/example/web/` with any static HTTP server and open `index.html`.
 
-## Apple SwiftUI (macOS)
+## Apple SwiftUI (macOS & iOS Simulator)
 
-Standalone SwiftPM showcase in `packages/modules/linking/example/macos/` depending on `NativeViewLinkingApple`. Switch between `Apple NSWorkspace` (`AppleLinkingHost`) and `In-Memory Driver` (`InMemoryLinkingHost`) in the header segmented control; `swift test` verifies both drivers without launching external browsers or triggering modal LaunchServices alerts.
+Standalone SwiftPM showcase in `packages/modules/linking/example/macos/` depending on `NativeViewLinkingApple`. Switch between the native Apple host (`Apple NSWorkspace` on macOS / `Apple UIApplication` on iOS, backed by `AppleLinkingHost`) and `In-Memory Driver` (`InMemoryLinkingHost`) in the header segmented control; `swift test` verifies both drivers without launching external browsers or triggering modal LaunchServices alerts.
 
 ```bash
 swift run --package-path packages/modules/linking/example/macos LinkingShowcaseApp
 swift build --package-path packages/modules/linking/example/macos -Xswiftc -warnings-as-errors
 swift test --package-path packages/modules/linking/example/macos -Xswiftc -warnings-as-errors
+```
+
+### iOS Simulator (`ios/`)
+
+Build the standalone `NvLinkingShowcase.app` iOS Simulator bundle (reusing `ShowcaseKit`, wiring SwiftUI `.onOpenURL` into `AppleLinkingHost`, and registering the `nvdemo` custom URL scheme + `LSApplicationQueriesSchemes` for `https`, `http`, `mailto`, and `nvdemo`):
+
+```bash
+./packages/modules/linking/example/ios/build-simulator.sh
+xcrun simctl install booted packages/modules/linking/example/ios/build/NvLinkingShowcase.app
+xcrun simctl launch booted io.github.nativeview.linking-showcase
+xcrun simctl openurl booted "nvdemo://item/42?src=sim"
 ```
 
 ## Android (`android/`)
