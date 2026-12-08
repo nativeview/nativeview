@@ -1,5 +1,6 @@
 // Standalone GTK4 showcase for `nativeview-system-env` (`GtkSystemEnvHost`).
 #include <cstring>
+#include <exception>
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -330,6 +331,7 @@ void on_window_destroy(GtkWidget*, gpointer user_data) {
 
 void on_activate(GtkApplication* app, gpointer user_data) {
   if (app == nullptr || user_data == nullptr) return;
+  GtkWidget* window = nullptr;
   try {
     if (GtkWindow* existing = gtk_application_get_active_window(app)) {
       gtk_window_present(existing);
@@ -340,7 +342,7 @@ void on_activate(GtkApplication* app, gpointer user_data) {
     st->host = std::make_unique<GtkSystemEnvHost>();
     st->collector.host = st->host.get();
 
-    GtkWidget* window = gtk_application_window_new(app);
+    window = gtk_application_window_new(app);
     gtk_window_set_title(GTK_WINDOW(window), "NV SystemEnv GTK4 Showcase");
     gtk_window_set_default_size(GTK_WINDOW(window), 740, 520);
     g_signal_connect(window, "destroy", G_CALLBACK(on_window_destroy), st);
@@ -381,13 +383,53 @@ void on_activate(GtkApplication* app, gpointer user_data) {
 
     gtk_window_set_child(GTK_WINDOW(window), root);
 
-    NvDirectEventSink sink{&st->collector, &EventCollector::on_direct_event};
-    st->host->start_watching(sink, sc::kSurface, true);
-    st->subscribed = true;
-    st->collector.refresh_snapshot_label();
+    try {
+      NvDirectEventSink sink{&st->collector, &EventCollector::on_direct_event};
+      st->host->start_watching(sink, sc::kSurface, true);
+      st->subscribed = true;
+    } catch (const std::exception& err) {
+      st->subscribed = false;
+      if (st->toggle_btn != nullptr) {
+        gtk_button_set_label(st->toggle_btn, "Start Subscription");
+      }
+      std::cerr << "initial start_watching error: " << err.what() << "\n";
+      st->collector.safe_append_log("initial start_watching -> ", err.what());
+    } catch (...) {
+      st->subscribed = false;
+      if (st->toggle_btn != nullptr) {
+        gtk_button_set_label(st->toggle_btn, "Start Subscription");
+      }
+      std::cerr << "initial start_watching unknown error\n";
+      st->collector.safe_append_log("initial start_watching -> unknown error");
+    }
+
+    try {
+      st->collector.refresh_snapshot_label();
+    } catch (const std::exception& err) {
+      std::cerr << "initial refresh_snapshot_label error: " << err.what() << "\n";
+      st->collector.safe_append_log("initial refresh_snapshot_label -> ", err.what());
+    } catch (...) {
+      std::cerr << "initial refresh_snapshot_label unknown error\n";
+      st->collector.safe_append_log("initial refresh_snapshot_label -> unknown error");
+    }
 
     gtk_window_present(GTK_WINDOW(window));
+  } catch (const std::exception& err) {
+    try {
+      std::cerr << "on_activate error: " << err.what() << "\n";
+    } catch (...) {
+    }
+    if (window != nullptr) {
+      gtk_window_destroy(GTK_WINDOW(window));
+    }
   } catch (...) {
+    try {
+      std::cerr << "on_activate unknown error\n";
+    } catch (...) {
+    }
+    if (window != nullptr) {
+      gtk_window_destroy(GTK_WINDOW(window));
+    }
   }
 }
 

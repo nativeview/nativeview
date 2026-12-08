@@ -1,6 +1,7 @@
 // Standalone GTK4 showcase for `nativeview-filesystem` (`GtkFilesystemHost`).
 #include <atomic>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <iostream>
 #include <memory>
@@ -304,6 +305,7 @@ void on_window_destroy(GtkWidget*, gpointer user_data) {
 
 void on_activate(GtkApplication* app, gpointer user_data) {
   if (app == nullptr || user_data == nullptr) return;
+  GtkWidget* window = nullptr;
   try {
     if (GtkWindow* existing = gtk_application_get_active_window(app)) {
       gtk_window_present(existing);
@@ -312,7 +314,7 @@ void on_activate(GtkApplication* app, gpointer user_data) {
 
     auto* st = static_cast<GuiState*>(user_data);
 
-    GtkWidget* window = gtk_application_window_new(app);
+    window = gtk_application_window_new(app);
     gtk_window_set_title(GTK_WINDOW(window), "NV Filesystem GTK4 Showcase");
     gtk_window_set_default_size(GTK_WINDOW(window), 780, 520);
     g_signal_connect(window, "destroy", G_CALLBACK(on_window_destroy), st);
@@ -359,9 +361,32 @@ void on_activate(GtkApplication* app, gpointer user_data) {
     gtk_box_append(GTK_BOX(root), text_view);
 
     gtk_window_set_child(GTK_WINDOW(window), root);
-    st->refresh_paths();
+    try {
+      st->refresh_paths();
+    } catch (const std::exception& err) {
+      std::cerr << "initial refresh_paths error: " << err.what() << "\n";
+      st->safe_append_log("initial refresh_paths -> ", err.what());
+    } catch (...) {
+      std::cerr << "initial refresh_paths unknown error\n";
+      st->safe_append_log("initial refresh_paths -> unknown error");
+    }
     gtk_window_present(GTK_WINDOW(window));
+  } catch (const std::exception& err) {
+    try {
+      std::cerr << "on_activate error: " << err.what() << "\n";
+    } catch (...) {
+    }
+    if (window != nullptr) {
+      gtk_window_destroy(GTK_WINDOW(window));
+    }
   } catch (...) {
+    try {
+      std::cerr << "on_activate unknown error\n";
+    } catch (...) {
+    }
+    if (window != nullptr) {
+      gtk_window_destroy(GTK_WINDOW(window));
+    }
   }
 }
 
