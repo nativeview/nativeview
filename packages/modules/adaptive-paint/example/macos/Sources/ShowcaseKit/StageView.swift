@@ -52,7 +52,9 @@ public struct StageView: View {
                 }
             }
             .pickerStyle(.segmented)
-            .frame(width: 260)
+            .labelsHidden()
+            .accessibilityLabel("Appearance")
+            .frame(width: 300)
         }
     }
 

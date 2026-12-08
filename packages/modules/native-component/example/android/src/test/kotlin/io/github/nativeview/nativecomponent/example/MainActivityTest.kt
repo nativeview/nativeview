@@ -149,6 +149,7 @@ class MainActivityTest {
 
         // 4. Prop updates (variant, accentColor, title, interactive) mutate the existing view in place.
         val updatesBeforeProps = card.updateCount
+        val initialResetBg = card.resetButton.background
 
         // Cycle variant: detailed -> compact.
         activity.variantButton.performClick()
@@ -203,6 +204,7 @@ class MainActivityTest {
         assertEquals(4, activity.state.rating)
         assertEquals(2, activity.state.rateEventCount)
         assertSame("all prop updates must preserve single RatingCardView instance", card, activity.stageHost.ratingCardView())
+        assertSame("render() must reuse stored resetButton background drawable", initialResetBg, card.resetButton.background)
         assertEquals(1, activity.stageHost.factory.createdCount)
 
         // 5. Stage resize updates node layout rects and view width cleanly without redundant prop updates.
@@ -252,15 +254,17 @@ class MainActivityTest {
         // Empty bytes yield spec defaults.
         assertEquals(RatingCardProps(), ShowcaseCodec.decodeRatingCardProps(ByteArray(0)))
 
-        // Unknown keys are skipped cleanly and out-of-range values are clamped.
+        // Unknown keys are skipped cleanly, optional accentColor=null keeps default, and out-of-range values are clamped.
         val w = BinWriter(128)
-        val m = w.beginMap(4)
+        val m = w.beginMap(5)
         w.writeMapKey("unknownExtra")
         w.writeStr("ignored")
         w.writeMapKey("rating")
         w.writeI64(99L)
         w.writeMapKey("maxRating")
         w.writeI64(5L)
+        w.writeMapKey("accentColor")
+        w.writeNull()
         w.writeMapKey("highlightOpacity")
         w.writeF64(Double.NaN)
         w.end(m)
@@ -268,6 +272,7 @@ class MainActivityTest {
         assertNotNull(decoded)
         assertEquals(5, decoded.rating)
         assertEquals(5, decoded.maxRating)
+        assertEquals(AccentPreset.Amber.rgba, decoded.accentColor)
         assertEquals(1.0, decoded.highlightOpacity, 1e-9)
     }
 }

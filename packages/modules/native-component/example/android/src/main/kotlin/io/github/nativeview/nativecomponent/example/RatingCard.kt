@@ -57,6 +57,7 @@ class RatingCardView(
         get() = mutableStarButtons
 
     private val cardBackground = GradientDrawable()
+    private val resetButtonBackground = GradientDrawable()
 
     init {
         orientation = VERTICAL
@@ -114,6 +115,8 @@ class RatingCardView(
         val spacer = View(context).apply {
             layoutParams = LayoutParams(0, 1, 1f)
         }
+        resetButtonBackground.cornerRadius = dp(6f).toFloat()
+        resetButtonBackground.setColor(Color.rgb(30, 41, 59))
         resetButton = Button(context).apply {
             text = "Reset"
             isAllCaps = false
@@ -125,6 +128,7 @@ class RatingCardView(
             val hp = dp(10f)
             val vp = dp(6f)
             setPadding(hp, vp, hp, vp)
+            background = resetButtonBackground
             setOnClickListener { emitReset() }
         }
         actionRow.addView(starsContainer)
@@ -229,11 +233,7 @@ class RatingCardView(
 
         resetButton.isEnabled = props.interactive
         resetButton.setTextColor(if (props.interactive) Color.rgb(248, 250, 252) else Color.rgb(100, 116, 139))
-        resetButton.background = GradientDrawable().apply {
-            cornerRadius = dp(6f).toFloat()
-            setColor(Color.rgb(30, 41, 59))
-            setStroke(dp(1f), if (props.interactive) accent else Color.rgb(71, 85, 105))
-        }
+        resetButtonBackground.setStroke(dp(1f), if (props.interactive) accent else Color.rgb(71, 85, 105))
     }
 
     private fun ensureStarButtons(count: Int) {

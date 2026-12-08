@@ -246,9 +246,33 @@ public enum AdaptivePaintResolver {
                     b: clampByte(b),
                     a: clampByte(a)
                 )
+            } else if let converted = resolveCGColor(color.cgColor) {
+                resolved = converted
             }
         }
         return resolved
+    }
+
+    internal static func resolveCGColor(_ cgColor: CGColor) -> Rgba? {
+        guard
+            let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB),
+            let converted = cgColor.converted(
+                to: srgbSpace,
+                intent: .defaultIntent,
+                options: nil
+            ),
+            let components = converted.components,
+            components.count >= 3
+        else {
+            return nil
+        }
+        let alpha = components.count >= 4 ? components[3] : converted.alpha
+        return Rgba(
+            r: clampByte(components[0]),
+            g: clampByte(components[1]),
+            b: clampByte(components[2]),
+            a: clampByte(alpha)
+        )
     }
 
     /// Resolves a `SystemColor` role to concrete sRGB `Rgba` under the given appearance (`nil` for `.none_`).

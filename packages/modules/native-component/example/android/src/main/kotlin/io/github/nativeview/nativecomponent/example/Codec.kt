@@ -80,7 +80,11 @@ object ShowcaseCodec {
                     "maxRating" -> maxRating = r.readI64().coerceIn(1L, 20L).toInt()
                     "interactive" -> interactive = r.readBool()
                     "variant" -> variant = r.readStr()
-                    "accentColor" -> accentColor = r.readI64() and 0xFFFFFFFFL
+                    "accentColor" -> {
+                        if (!r.readNull()) {
+                            accentColor = r.readI64() and 0xFFFFFFFFL
+                        }
+                    }
                     "highlightOpacity" -> {
                         val v = r.readF64()
                         if (v.isFinite()) {

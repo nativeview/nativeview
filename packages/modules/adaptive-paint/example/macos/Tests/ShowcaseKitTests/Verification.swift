@@ -1,7 +1,7 @@
 import AppKit
 import NativeViewAdaptivePaintApple
 import NativeViewHost
-import ShowcaseKit
+@testable import ShowcaseKit
 import SwiftUI
 import XCTest
 
@@ -103,6 +103,25 @@ final class AdaptivePaintShowcaseTests: XCTestCase {
         )
     }
 
+    func testResolveCGColorFallbackConvertsWideGamutAndGrayscaleToSRGB() throws {
+        let p3 = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
+        let p3Color = try XCTUnwrap(CGColor(colorSpace: p3, components: [0.2, 0.6, 0.8, 0.5]))
+        let resolvedP3 = try XCTUnwrap(AdaptivePaintResolver.resolveCGColor(p3Color))
+        XCTAssertGreaterThan(resolvedP3.a, 120)
+        XCTAssertLessThan(resolvedP3.a, 136)
+        XCTAssertGreaterThan(resolvedP3.b, resolvedP3.r)
+        XCTAssertGreaterThan(resolvedP3.g, resolvedP3.r)
+
+        let gray = try XCTUnwrap(CGColorSpace(name: CGColorSpace.genericGrayGamma2_2))
+        let grayColor = try XCTUnwrap(CGColor(colorSpace: gray, components: [0.5, 0.75]))
+        let resolvedGray = try XCTUnwrap(AdaptivePaintResolver.resolveCGColor(grayColor))
+        XCTAssertEqual(resolvedGray.r, resolvedGray.g)
+        XCTAssertEqual(resolvedGray.g, resolvedGray.b)
+        XCTAssertGreaterThan(resolvedGray.r, 100)
+        XCTAssertGreaterThan(resolvedGray.a, 185)
+        XCTAssertLessThan(resolvedGray.a, 198)
+    }
+
     @MainActor
     func testThreeTierPrecedenceAndModelTransitions() throws {
         let lightFallback = Rgba(r: 250, g: 240, b: 230, a: 255)
@@ -198,20 +217,117 @@ final class AdaptivePaintShowcaseTests: XCTestCase {
     }
 
     @MainActor
-    func testLiveAppKitHostingViewRendersStage() {
+    func testLiveAppKitHostingViewRendersStage() throws {
+        _ = NSApplication.shared
+
+        let size = NSSize(width: 860, height: 620)
         let model = ShowcaseModel()
         let host = NSHostingView(rootView: StageView(model: model))
-        host.appearance = ShowcaseAppearance.light.nsAppearance
-        host.frame = NSRect(x: 0, y: 0, width: 860, height: 620)
-        host.layoutSubtreeIfNeeded()
-        XCTAssertGreaterThanOrEqual(host.fittingSize.width, 820)
-        XCTAssertGreaterThanOrEqual(host.fittingSize.height, 580)
+        host.frame = NSRect(origin: .zero, size: size)
 
-        model.appearance = .dark
-        host.appearance = ShowcaseAppearance.dark.nsAppearance
-        host.rootView = StageView(model: model)
-        host.layoutSubtreeIfNeeded()
-        XCTAssertGreaterThanOrEqual(host.fittingSize.width, 820)
-        XCTAssertGreaterThanOrEqual(host.fittingSize.height, 580)
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = host
+        defer { window.contentView = nil }
+
+        func rasterize(_ appearance: ShowcaseAppearance) throws -> [UInt8] {
+            model.appearance = appearance
+            window.appearance = appearance.nsAppearance
+            host.appearance = appearance.nsAppearance
+            host.rootView = StageView(model: model)
+            host.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+
+            XCTAssertGreaterThanOrEqual(host.fittingSize.width, 820)
+            XCTAssertGreaterThanOrEqual(host.fittingSize.height, 580)
+
+            let rep = try XCTUnwrap(
+                host.bitmapImageRepForCachingDisplay(in: host.bounds),
+                "bitmapImageRepForCachingDisplay must return a bitmap for \(appearance)"
+            )
+            host.cacheDisplay(in: host.bounds, to: rep)
+
+            let cgImage = try XCTUnwrap(rep.cgImage, "cached bitmap must produce a CGImage for \(appearance)")
+            let width = cgImage.width
+            let height = cgImage.height
+            XCTAssertGreaterThan(width, 0)
+            XCTAssertGreaterThan(height, 0)
+
+            let srgb = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+            var rgba = [UInt8](repeating: 0, count: width * height * 4)
+            let context = try XCTUnwrap(
+                CGContext(
+                    data: &rgba,
+                    width: width,
+                    height: height,
+                    bitsPerComponent: 8,
+                    bytesPerRow: width * 4,
+                    space: srgb,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                )
+            )
+            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return rgba
+        }
+
+        let lightPixels = try rasterize(.light)
+        let darkPixels = try rasterize(.dark)
+        XCTAssertEqual(lightPixels.count, darkPixels.count)
+
+        func distinctPixelCount(_ pixels: [UInt8]) -> Int {
+            var unique = Set<UInt32>()
+            for i in stride(from: 0, to: pixels.count, by: 4) {
+                let packed =
+                    UInt32(pixels[i])
+                    | (UInt32(pixels[i + 1]) << 8)
+                    | (UInt32(pixels[i + 2]) << 16)
+                    | (UInt32(pixels[i + 3]) << 24)
+                unique.insert(packed)
+            }
+            return unique.count
+        }
+
+        let lightDistinct = distinctPixelCount(lightPixels)
+        let darkDistinct = distinctPixelCount(darkPixels)
+        XCTAssertGreaterThan(
+            lightDistinct,
+            20,
+            "Light StageView render must be non-uniform (found \(lightDistinct) distinct colors)"
+        )
+        XCTAssertGreaterThan(
+            darkDistinct,
+            20,
+            "Dark StageView render must be non-uniform (found \(darkDistinct) distinct colors)"
+        )
+
+        var differingPixels = 0
+        var totalChannelDelta = 0
+        let pixelCount = lightPixels.count / 4
+        for i in stride(from: 0, to: lightPixels.count, by: 4) {
+            let dr = abs(Int(lightPixels[i]) - Int(darkPixels[i]))
+            let dg = abs(Int(lightPixels[i + 1]) - Int(darkPixels[i + 1]))
+            let db = abs(Int(lightPixels[i + 2]) - Int(darkPixels[i + 2]))
+            let delta = dr + dg + db
+            totalChannelDelta += delta
+            if delta > 15 {
+                differingPixels += 1
+            }
+        }
+        let differingRatio = Double(differingPixels) / Double(max(1, pixelCount))
+        let meanChannelDelta = Double(totalChannelDelta) / Double(max(1, pixelCount))
+        XCTAssertGreaterThan(
+            differingRatio,
+            0.15,
+            "Light and Dark StageView renders must diverge across a meaningful fraction of pixels (ratio=\(differingRatio))"
+        )
+        XCTAssertGreaterThan(
+            meanChannelDelta,
+            20.0,
+            "Light and Dark StageView renders must exhibit measurable RGB divergence (meanDelta=\(meanChannelDelta))"
+        )
     }
 }
