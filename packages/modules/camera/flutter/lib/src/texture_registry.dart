@@ -71,6 +71,7 @@ final class FlutterCameraTextureRegistry extends ChangeNotifier {
   final Map<int, int> _acquireGen = <int, int>{};
   final Map<int, int> _inFlightAcquires = <int, int>{};
   final Set<int> _activeSessions = <int>{};
+  final Set<int> _untrackedNativeSessions = <int>{};
   bool _disposed = false;
 
   bool get isDisposed => _disposed;
@@ -87,6 +88,9 @@ final class FlutterCameraTextureRegistry extends ChangeNotifier {
   @visibleForTesting
   int get debugActiveSessionCount => _activeSessions.length;
 
+  @visibleForTesting
+  int get debugUntrackedNativeSessionCount => _untrackedNativeSessions.length;
+
   /// Registers or updates a local [CameraTextureEntry] directly and notifies listeners.
   void register(CameraTextureEntry entry) {
     if (_disposed) return;
@@ -95,11 +99,18 @@ final class FlutterCameraTextureRegistry extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Removes a local entry for [sessionId] and notifies listeners.
+  /// Removes a local entry for [sessionId], invalidates any in-flight acquire, and notifies listeners.
   void unregister(int sessionId) {
+    _activeSessions.remove(sessionId);
+    _untrackedNativeSessions.remove(sessionId);
     if (_disposed) {
       _entries.remove(sessionId);
       return;
+    }
+    if (_inFlightAcquires.containsKey(sessionId)) {
+      _acquireGen[sessionId] = (_acquireGen[sessionId] ?? 0) + 1;
+    } else {
+      _acquireGen.remove(sessionId);
     }
     if (_entries.remove(sessionId) != null) {
       notifyListeners();
@@ -134,6 +145,9 @@ final class FlutterCameraTextureRegistry extends ChangeNotifier {
       }
       if (_disposed || _acquireGen[sessionId] != token) {
         shouldReleaseStale = _disposed || !_activeSessions.contains(sessionId);
+        if (!shouldReleaseStale) {
+          _untrackedNativeSessions.add(sessionId);
+        }
         return null;
       }
       final entry = CameraTextureEntry(
@@ -144,6 +158,7 @@ final class FlutterCameraTextureRegistry extends ChangeNotifier {
         orientationDeg: (result?['orientationDeg'] as int?) ?? 0,
         isMirrored: (result?['isMirrored'] as bool?) ?? isMirrored,
       );
+      _untrackedNativeSessions.remove(sessionId);
       register(entry);
       return entry;
     } catch (_) {
@@ -156,6 +171,11 @@ final class FlutterCameraTextureRegistry extends ChangeNotifier {
       if (remaining <= 0) {
         _inFlightAcquires.remove(sessionId);
         _acquireGen.remove(sessionId);
+        if (!_activeSessions.contains(sessionId) &&
+            !_entries.containsKey(sessionId) &&
+            _untrackedNativeSessions.remove(sessionId)) {
+          shouldReleaseStale = true;
+        }
       } else {
         _inFlightAcquires[sessionId] = remaining;
       }
@@ -167,12 +187,6 @@ final class FlutterCameraTextureRegistry extends ChangeNotifier {
 
   /// Releases the native texture binding for [sessionId] and removes it from the registry.
   Future<void> releaseTexture(int sessionId) async {
-    _activeSessions.remove(sessionId);
-    if (_inFlightAcquires.containsKey(sessionId)) {
-      _acquireGen[sessionId] = (_acquireGen[sessionId] ?? 0) + 1;
-    } else {
-      _acquireGen.remove(sessionId);
-    }
     unregister(sessionId);
     try {
       await _channel.invokeMethod<void>('releaseTexture', <String, Object?>{'sessionId': sessionId});
@@ -208,8 +222,9 @@ final class FlutterCameraTextureRegistry extends ChangeNotifier {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
-    final activeIds = _entries.keys.toList();
+    final activeIds = <int>{..._entries.keys, ..._untrackedNativeSessions};
     _entries.clear();
+    _untrackedNativeSessions.clear();
     _acquireGen.clear();
     _inFlightAcquires.clear();
     _activeSessions.clear();

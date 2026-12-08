@@ -247,5 +247,103 @@ void main() {
     expect(registry.debugAcquireGenCount, 0);
     expect(registry.debugInFlightAcquireCount, 0);
     expect(registry.debugActiveSessionCount, 0);
+    expect(registry.debugUntrackedNativeSessionCount, 0);
+  });
+
+  test('FIFO overlapping acquire failure, dispose, and unregister leave zero leaked textures or map entries', () async {
+    const channel = MethodChannel('io.github.nativeview.camera/web_fifo_and_unregister_test');
+    final acquireCompleters = <Completer<Map<String, Object?>?>>[];
+    final releasedSessions = <int>[];
+
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      channel,
+      (call) async {
+        if (call.method == 'acquireTexture') {
+          final c = Completer<Map<String, Object?>?>();
+          acquireCompleters.add(c);
+          return c.future;
+        }
+        if (call.method == 'releaseTexture') {
+          final args = call.arguments as Map<Object?, Object?>;
+          releasedSessions.add(args['sessionId'] as int);
+          return null;
+        }
+        return null;
+      },
+    );
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+    });
+
+    final registry = FlutterCameraTextureRegistry(channel: channel);
+
+    // 1. FIFO: earlier acquire resolves first (texture registered natively), then newer acquire returns null.
+    final f1 = registry.acquireTexture(21, width: 640, height: 480);
+    final f2 = registry.acquireTexture(21, width: 1280, height: 720);
+    acquireCompleters[0].complete(<String, Object?>{'textureId': 201, 'width': 640, 'height': 480});
+    expect(await f1, isNull);
+    expect(releasedSessions, isEmpty);
+    expect(registry.debugUntrackedNativeSessionCount, 1);
+
+    acquireCompleters[1].complete(null);
+    expect(await f2, isNull);
+    expect(releasedSessions, <int>[21]);
+    expect(registry.debugUntrackedNativeSessionCount, 0);
+    expect(registry.debugActiveSessionCount, 0);
+    expect(registry.debugAcquireGenCount, 0);
+    expect(registry.debugInFlightAcquireCount, 0);
+
+    // 2. FIFO: earlier acquire resolves first, then newer acquire throws PlatformException.
+    releasedSessions.clear();
+    final e1 = registry.acquireTexture(22, width: 640, height: 480);
+    final e2 = registry.acquireTexture(22, width: 1280, height: 720);
+    acquireCompleters[2].complete(<String, Object?>{'textureId': 202, 'width': 640, 'height': 480});
+    expect(await e1, isNull);
+    expect(releasedSessions, isEmpty);
+
+    acquireCompleters[3].completeError(PlatformException(code: 'cam_err', message: 'boom'));
+    await expectLater(e2, throwsA(isA<PlatformException>()));
+    expect(releasedSessions, <int>[22]);
+    expect(registry.debugUntrackedNativeSessionCount, 0);
+    expect(registry.debugActiveSessionCount, 0);
+    expect(registry.debugAcquireGenCount, 0);
+    expect(registry.debugInFlightAcquireCount, 0);
+
+    // 3. unregister() clears _activeSessions after a settled acquire and invalidates mid-acquire responses.
+    releasedSessions.clear();
+    final settled = registry.acquireTexture(23, width: 640, height: 480);
+    acquireCompleters[4].complete(<String, Object?>{'textureId': 203, 'width': 640, 'height': 480});
+    expect((await settled)?.textureId, 203);
+    registry.unregister(23);
+    expect(registry.entryFor(23), isNull);
+    expect(registry.debugActiveSessionCount, 0);
+    expect(registry.debugAcquireGenCount, 0);
+
+    final midUnreg = registry.acquireTexture(24, width: 640, height: 480);
+    registry.unregister(24);
+    acquireCompleters[5].complete(<String, Object?>{'textureId': 204, 'width': 640, 'height': 480});
+    expect(await midUnreg, isNull);
+    expect(registry.entryFor(24), isNull);
+    expect(releasedSessions, <int>[24]);
+    expect(registry.debugActiveSessionCount, 0);
+    expect(registry.debugAcquireGenCount, 0);
+    expect(registry.debugInFlightAcquireCount, 0);
+
+    // 4. FIFO: earlier acquire resolves first, then dispose() runs before newer acquire fails.
+    releasedSessions.clear();
+    final d1 = registry.acquireTexture(25, width: 640, height: 480);
+    final d2 = registry.acquireTexture(25, width: 1280, height: 720);
+    acquireCompleters[6].complete(<String, Object?>{'textureId': 205, 'width': 640, 'height': 480});
+    expect(await d1, isNull);
+    expect(releasedSessions, isEmpty);
+
+    registry.dispose();
+    await Future<void>.delayed(Duration.zero);
+    expect(releasedSessions, <int>[25]);
+    expect(registry.debugUntrackedNativeSessionCount, 0);
+
+    acquireCompleters[7].complete(null);
+    expect(await d2, isNull);
+    expect(releasedSessions, <int>[25]);
   });
 }
