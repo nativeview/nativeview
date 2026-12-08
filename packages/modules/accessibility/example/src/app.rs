@@ -1,24 +1,29 @@
 //! Interactive `view!` UI exercising ARIA semantics (`AriaRole`, `AriaLive`, `AriaTriState`),
 //! `TableSemantics` (`AriaSortDirection`), `SetSemantics`, and live `AccessKitTreeBridge` auditing.
 
+#[cfg(target_arch = "wasm32")]
 use std::rc::Rc;
 
-use nativeview_abi::{FlexAlign, FlexJustify, InteractionEvent};
+#[cfg(target_arch = "wasm32")]
+use nativeview_abi::InteractionEvent;
+use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_accessibility::{AriaSortDirection, SetSemantics, TableSemantics};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaLive, AriaRole, AriaTriState, FlexWrap, Interaction};
+#[cfg(target_arch = "wasm32")]
+use nativeview_tables::tables::Interaction;
+use nativeview_tables::tables::{AriaLive, AriaRole, AriaTriState, FlexWrap};
 use nativeview_ui::{
     use_theme, AppBrand, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant,
     ThemeConfig, ThemeProvider,
 };
-use nativeview_view::{
-    component, table_effect, table_fn, view, AnyView, AriaProps, ModifierList, TypedEventModifier,
-    View,
-};
+#[cfg(target_arch = "wasm32")]
+use nativeview_view::TypedEventModifier;
+use nativeview_view::{component, table_effect, table_fn, view, AnyView, AriaProps, ModifierList, View};
 
 use crate::state::{run_live_accesskit_audit, A11yShowcaseState};
 
+#[cfg(target_arch = "wasm32")]
 fn is_activation_keydown(ev: &nativeview_store::ValidatedEvent<'_>) -> bool {
     !ev.is_composing()
         && !ev.meta()
@@ -157,30 +162,14 @@ pub fn AccessibilityShowcaseApp() -> impl View {
     let status_col_meta = table_fn(|tx, node| {
         tx.edit::<TableSemantics>(node).row_index(1).col_index(2);
     });
-    let latency_col_meta = (
-        table_fn(|tx, node| {
-            tx.edit::<Interaction>(node)
-                .focusable(true)
-                .tab_index(Some(0));
-        }),
-        TypedEventModifier::<Interaction> {
-            event: InteractionEvent::KeyDown,
-            listener: Rc::new(move |cx| {
-                if is_activation_keydown(cx.event()) {
-                    cx.stop_propagation();
-                    toggle_sort_state(state);
-                }
-            }),
+    let latency_col_meta = table_effect(
+        move || state.get().sort,
+        |tx, node, &sort| {
+            tx.edit::<TableSemantics>(node)
+                .row_index(1)
+                .col_index(3)
+                .sort(Some(sort));
         },
-        table_effect(
-            move || state.get().sort,
-            |tx, node, &sort| {
-                tx.edit::<TableSemantics>(node)
-                    .row_index(1)
-                    .col_index(3)
-                    .sort(Some(sort));
-            },
-        ),
     );
     let active_rank_set = table_effect(
         move || state.get().sort,
@@ -194,6 +183,11 @@ pub fn AccessibilityShowcaseApp() -> impl View {
     );
 
     let data_rows: Vec<AnyView> = (0..3).map(|i| data_row_view(i, state)).collect();
+
+    #[cfg(target_arch = "wasm32")]
+    let col_sort_btn_with = wasm_button_keydown(move || toggle_sort_state(state));
+    #[cfg(not(target_arch = "wasm32"))]
+    let col_sort_btn_with = ModifierList::new();
 
     #[cfg(target_arch = "wasm32")]
     let sort_btn_with = wasm_button_keydown(move || toggle_sort_state(state));
@@ -449,19 +443,36 @@ pub fn AccessibilityShowcaseApp() -> impl View {
                                 TypedStyle::new().font_size(12.0).color(t.text.secondary)
                             },
                         )
-                        Text(
-                            move || format!("Latency ({})", state.get().sort.as_aria_str()),
+                        Node(
                             test_id: "a11y-col-latency",
                             aria: AriaProps::new()
                                 .role(AriaRole::ColumnHeader)
                                 .label("Latency (ms)"),
                             with: latency_col_meta,
-                            on_press: move |_| toggle_sort_state(state),
-                            style: move || {
-                                let t = use_theme();
-                                TypedStyle::new().font_size(12.0).color(t.text.primary)
-                            },
-                        )
+                            style: TypedStyle::row().align(FlexAlign::Center),
+                        ) {
+                            Button(
+                                test_id: "a11y-col-latency-sort",
+                                size: ButtonSize::Sm,
+                                variant: ButtonVariant::Ghost,
+                                accessibility_label: move || {
+                                    format!(
+                                        "Sort by Latency (ms), currently {}",
+                                        state.get().sort.as_aria_str()
+                                    )
+                                },
+                                with: col_sort_btn_with,
+                                on_press: move |()| toggle_sort_state(state),
+                            ) {
+                                Text(
+                                    move || format!("Latency ({})", state.get().sort.as_aria_str()),
+                                    style: move || {
+                                        let t = use_theme();
+                                        TypedStyle::new().font_size(12.0).color(t.text.primary)
+                                    },
+                                )
+                            }
+                        }
                     }
                     {data_rows}
                 }

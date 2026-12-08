@@ -94,6 +94,14 @@ fn interactive_sort_disclosure_live_priority_and_accesskit_audit_work_end_to_end
             );
         }
     }
+    let col_sort_btn_id = store
+        .get_by_test_id("a11y-col-latency-sort")
+        .expect("a11y-col-latency-sort");
+    assert_eq!(
+        store.parent(col_sort_btn_id),
+        Some(col_id),
+        "sortable columnheader button must live inside role=columnheader"
+    );
     let summary_id = store.get_by_test_id("a11y-table-summary").expect("a11y-table-summary");
     let rank_list_id = store.get_by_test_id("a11y-rank-list").expect("a11y-rank-list");
     let disclosure_id = store.get_by_test_id("a11y-disclosure-body").expect("a11y-disclosure-body");
@@ -131,6 +139,25 @@ fn interactive_sort_disclosure_live_priority_and_accesskit_audit_work_end_to_end
             .try_row::<SetSemantics>(rank_id)
             .map(|r| (r.pos_in_set(), r.set_size())),
         Some((3, 3))
+    );
+
+    press_test_id(app.surface_mut(), "a11y-col-latency-sort").expect("columnheader sort button");
+    flush(&mut app);
+    assert_eq!(
+        app.surface()
+            .store()
+            .try_row::<TableSemantics>(col_id)
+            .and_then(|r| r.sort()),
+        Some(AriaSortDirection::Ascending)
+    );
+    press_test_id(app.surface_mut(), "a11y-col-latency-sort").expect("columnheader sort button #2");
+    flush(&mut app);
+    assert_eq!(
+        app.surface()
+            .store()
+            .try_row::<TableSemantics>(col_id)
+            .and_then(|r| r.sort()),
+        Some(AriaSortDirection::Descending)
     );
 
     press_test_id(app.surface_mut(), "action-toggle-details").expect("toggle details");

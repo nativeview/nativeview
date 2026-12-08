@@ -1,7 +1,7 @@
 //! Interactive 10-foot `view!` UI exercising `nativeview-tv` (`SpatialFocusEngine`, group LRU
 //! memory, modal focus trap, `TvOverscanInsets`, `map_web_tv_key`, and `GamepadRepeater`).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use nativeview_abi::{FlexAlign, FlexJustify};
@@ -26,6 +26,7 @@ type RemoteActionCallback = Box<dyn FnMut(RemoteAction, WebTvPlatform) -> bool>;
 #[derive(Default)]
 pub struct TvRemoteBridge {
     handler: RefCell<Option<RemoteActionCallback>>,
+    generation: Cell<u64>,
 }
 
 impl TvRemoteBridge {
@@ -37,23 +38,27 @@ impl TvRemoteBridge {
 
     /// Installs the active reactive showcase handler; cleared automatically on unmount.
     pub fn bind(&self, handler: impl FnMut(RemoteAction, WebTvPlatform) -> bool + 'static) {
+        self.generation.set(self.generation.get().wrapping_add(1));
         *self.handler.borrow_mut() = Some(Box::new(handler));
     }
 
     /// Detaches any active handler so dropped surfaces are never invoked.
     pub fn clear(&self) {
+        self.generation.set(self.generation.get().wrapping_add(1));
         let prev = self.handler.borrow_mut().take();
         drop(prev);
     }
 
     /// Delivers `action` from `platform` to the live showcase; returns `true` if handled.
     pub fn dispatch(&self, action: RemoteAction, platform: WebTvPlatform) -> bool {
+        let gen_before = self.generation.get();
         let taken = self.handler.try_borrow_mut().ok().and_then(|mut slot| slot.take());
         let Some(mut handler) = taken else {
             return false;
         };
         let handled = handler(action, platform);
-        if let Ok(mut slot) = self.handler.try_borrow_mut()
+        if self.generation.get() == gen_before
+            && let Ok(mut slot) = self.handler.try_borrow_mut()
             && slot.is_none()
         {
             *slot = Some(handler);
@@ -418,5 +423,55 @@ pub fn TvShowcaseApp(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reentrant_clear_inside_dispatch_stays_cleared() {
+        let bridge = Rc::new(TvRemoteBridge::new());
+        let calls = Rc::new(Cell::new(0u32));
+
+        let bridge_in_cb = Rc::clone(&bridge);
+        let calls_in_cb = Rc::clone(&calls);
+        bridge.bind(move |_action, _platform| {
+            calls_in_cb.set(calls_in_cb.get() + 1);
+            bridge_in_cb.clear();
+            true
+        });
+
+        assert!(bridge.dispatch(RemoteAction::Back, WebTvPlatform::WebOs));
+        assert_eq!(calls.get(), 1);
+        assert!(
+            !bridge.dispatch(RemoteAction::Back, WebTvPlatform::WebOs),
+            "re-entrant clear() must prevent dispatch() from resurrecting the cleared handler"
+        );
+        assert_eq!(calls.get(), 1);
+    }
+
+    #[test]
+    fn reentrant_rebind_inside_dispatch_keeps_new_handler() {
+        let bridge = Rc::new(TvRemoteBridge::new());
+        let log = Rc::new(RefCell::new(Vec::<&'static str>::new()));
+
+        let bridge_in_cb = Rc::clone(&bridge);
+        let log_first = Rc::clone(&log);
+        let log_second = Rc::clone(&log);
+        bridge.bind(move |_action, _platform| {
+            log_first.borrow_mut().push("first");
+            let log_inner = Rc::clone(&log_second);
+            bridge_in_cb.bind(move |_action, _platform| {
+                log_inner.borrow_mut().push("second");
+                true
+            });
+            true
+        });
+
+        assert!(bridge.dispatch(RemoteAction::Back, WebTvPlatform::Tizen));
+        assert!(bridge.dispatch(RemoteAction::Back, WebTvPlatform::Tizen));
+        assert_eq!(&*log.borrow(), &["first", "second"]);
     }
 }

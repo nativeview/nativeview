@@ -232,14 +232,33 @@ fn accessibility_web_showcase_drives_live_aria_table_set_semantics_focus_and_cle
                 .contains("Top row: Web Chrome (9 ms)")
         );
 
-        // Also exercise keyboard Space activation directly on the focused sortable columnheader,
-        // flipping descending -> ascending, then Enter back to descending.
-        col_latency.focus().expect("focus latency columnheader");
-        let _ = dispatch_keydown(col_latency.as_ref(), " ", "Space");
+        // Exercise keyboard Space & Enter activation on the WAI-ARIA APG sortable columnheader's
+        // nested native `<button>`, asserting Space prevents page scroll and flips descending ->
+        // ascending, then Enter prevents duplicate click and flips back to descending.
+        let col_latency_btn = query_el(&mount.el, "a11y-col-latency-sort");
+        assert!(
+            col_latency.contains(Some(&col_latency_btn)),
+            "sort trigger button must be nested inside role=columnheader"
+        );
+        assert!(
+            col_latency_btn.tag_name().eq_ignore_ascii_case("BUTTON"),
+            "sortable columnheader trigger must render as a native <button>, got {}",
+            col_latency_btn.tag_name()
+        );
+        col_latency_btn.focus().expect("focus latency sort button");
+        let prevented = dispatch_keydown(col_latency_btn.as_ref(), " ", "Space");
         handle.flush();
+        assert!(
+            prevented,
+            "Space on focused sortable columnheader <button> must prevent page scroll"
+        );
         assert_eq!(attr(&col_latency, "aria-sort").as_deref(), Some("ascending"));
-        let _ = dispatch_keydown(col_latency.as_ref(), "Enter", "Enter");
+        let prevented = dispatch_keydown(col_latency_btn.as_ref(), "Enter", "Enter");
         handle.flush();
+        assert!(
+            prevented,
+            "Enter on focused sortable columnheader <button> must prevent duplicate click"
+        );
         assert_eq!(attr(&col_latency, "aria-sort").as_deref(), Some("descending"));
 
         // 3. Focus disclosure button and activate via real keyboard Space KeyboardEvent.
