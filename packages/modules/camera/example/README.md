@@ -1,6 +1,6 @@
 # `nativeview-example-camera-demo`
 
-Colocated, standalone, multi-platform Camera reference app demonstrating `nativeview-camera` (`NV_MOD_CAMERA_SERVICE_ID = 0x0019` Direct-FFI control plane + `CameraPreviewTable` `"nv.camera.preview"` render plane) across macOS AppKit, macOS Skia Metal, iOS Simulator, Physical iOS devices, Web (`getUserMedia`), Windows, and Linux.
+Colocated multi-platform Camera reference app demonstrating `nativeview-camera` (Direct-FFI camera control plane + `CameraPreviewTable` `"nv.camera.preview"` render plane) across macOS AppKit, macOS SwiftUI, macOS Skia Metal, iOS Simulator, physical iOS devices, Android (Jetpack Compose & standalone Android Views), Flutter, Web (`getUserMedia`), Windows, and Linux.
 
 ## What It Exercises
 
@@ -8,7 +8,7 @@ Colocated, standalone, multi-platform Camera reference app demonstrating `native
 - **Live OS Telemetry**: subscribes to `EVENT_SESSION_STATE_CHANGED`, `EVENT_INTERRUPTED`, `EVENT_THERMAL_STATE_CHANGED`, `EVENT_ERROR` (decoding `CameraErrorCode::DiskFull = 1001`, etc.), and `EVENT_DEVICE_LIST_CHANGED`, with clean `use_drop` cancellation & session release.
 - **Capabilities, Permissions & Device Switching**: live `capabilities()`, `check_permission(true)`, `request_permission(true)`, `list_devices()`, hardware/lens/zoom/ISO/RAW/3A/WB readout, and **Switch Camera** cycling.
 - **Still Photo & Video Recording**: cycles `JPEG` / `HEIF` / `RAW DNG` / `ProRAW` / `RAW+JPEG`, flash (`Auto`/`On`/`Off`), `Preserve EXIF`, saves to OS temp dir on native (`None` on Web), and records `.mp4` / `.webm` clips with `Record` / `Pause` / `Resume` / `Stop` + `HDR` & `Audio` toggles.
-- **L4 Pro Optics & Preview Presentation**: zoom presets (`1.0x`–`3.0x`), smooth zoom ramp (`ramp_zoom` / `cancel_zoom_ramp`), torch, EV bias, manual exposure presets (`ISO 200 · 1/120s`, `ISO 800 · 1/60s`), white balance (`Auto` / `Daylight 5600K` / `Tungsten 3200K` / `Locked`), `3A Lock`, `Focus Center (0.5, 0.5)`, and preview `Fit` / `Mirror` / `Orientation Lock`.
+- **Optics & Preview Presentation**: zoom presets (`1.0x`–`3.0x`), smooth zoom ramp (`ramp_zoom` / `cancel_zoom_ramp`), torch, EV bias, manual exposure presets (`ISO 200 · 1/120s`, `ISO 800 · 1/60s`), white balance (`Auto` / `Daylight 5600K` / `Tungsten 3200K` / `Locked`), `3A Lock`, `Focus Center (0.5, 0.5)`, and preview `Fit` / `Mirror` / `Orientation Lock`.
 
 ## Unit Tests & Lint Verification
 
@@ -115,4 +115,28 @@ cd packages/modules/camera/example/flutter
 flutter pub get
 flutter analyze
 flutter test
+```
+
+### 10. Standalone macOS SwiftUI Showcase (`macos/`)
+
+Standalone Swift 6 SwiftPM app (`packages/modules/camera/example/macos/`) wired directly to `NativeViewCameraApple` (`AppleCameraHost`, `NativeViewCameraAppleCore`, `CameraHybridAbi`) and the generated Swift wire/table bindings (`CameraHybridSpec.generated.swift`, `NvCameraTables.generated.swift`). It mounts an `NSViewRepresentable` `AVCaptureVideoPreviewLayer` container and exercises live hardware/permission queries, session controls, preview fit/mirror/orientation modes, optics/3A presets, capture/recording triggers, and wire-decoded Direct-FFI events:
+
+```bash
+# Ensure generated ABI & table bindings exist locally:
+RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo run --locked -q -p nativeview-abi-codegen --
+
+# Run unit tests and build with warnings treated as errors:
+swift test --package-path packages/modules/camera/example/macos -Xswiftc -warnings-as-errors
+swift build --package-path packages/modules/camera/example/macos -Xswiftc -warnings-as-errors
+
+# Launch the interactive macOS window:
+swift run --package-path packages/modules/camera/example/macos CameraShowcaseApp
+```
+
+### 11. Standalone Android Views Showcase (`android/`)
+
+Standalone Android SDK Views app (`packages/modules/camera/example/android/`) registered as `:nativeview-camera-example-android` in `gradle/test-settings.gradle.kts` and wired directly to `:nativeview-camera-android` (`AndroidCameraHost`, `CameraPreviewSpec`, `CameraPolicySupport`, and generated `NvCameraPolicy` / `NvCameraTables` / `NvMediaFitValues`). It exercises live capabilities, permission checks, device/format discovery, session open/close lifecycle, preview fit/mirror/orientation/sampling controls, zoom/EV/WB/3A policy controls, policy validation probes, and a bounded event log:
+
+```bash
+./scripts/test-android.sh :nativeview-camera-example-android:testDebugUnitTest --no-daemon
 ```
