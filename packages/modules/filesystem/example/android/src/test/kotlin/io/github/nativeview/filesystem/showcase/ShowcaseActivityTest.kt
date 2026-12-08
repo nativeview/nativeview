@@ -94,13 +94,33 @@ class ShowcaseActivityTest {
         click(activity, ShowcaseActivity.TAG_BTN_DELETE)
         assertEquals(false, activity.model.lastExistsResult)
         click(activity, ShowcaseActivity.TAG_BTN_READ)
-        assertTrue(activity.model.lastError.orEmpty().contains("NOT_FOUND"))
+        assertEquals(WireCodec.ModStatus.NOT_FOUND.code, activity.model.lastErrorStatus)
         assertTrue(activity.errorView.text.toString().contains("NOT_FOUND"))
 
-        // Delete text file as well.
+        // Deleting a non-empty directory must report IO_ERROR (directory not empty), not "Nothing to delete".
+        activity.pathInput.setText("docs")
+        click(activity, ShowcaseActivity.TAG_BTN_DELETE)
+        assertEquals(WireCodec.ModStatus.IO_ERROR.code, activity.model.lastErrorStatus)
+        assertTrue(activity.model.lastError.orEmpty().contains("directory not empty"))
+        assertEquals(true, activity.model.lastExistsResult)
+
+        // Delete text file, then empty directory deletes cleanly.
         activity.pathInput.setText("docs/greeting.txt")
         click(activity, ShowcaseActivity.TAG_BTN_DELETE)
         assertEquals(false, activity.model.lastExistsResult)
+        assertNull(activity.model.lastErrorStatus)
+
+        activity.pathInput.setText("docs")
+        click(activity, ShowcaseActivity.TAG_BTN_DELETE)
+        assertEquals(false, activity.model.lastExistsResult)
+        assertNull(activity.model.lastErrorStatus)
+
+        // Strict UTF-8 and control-byte preview formatting (0x0B..0x1F, 0x7F, invalid UTF-8 -> hex).
+        assertEquals("hello\tline\nnext", ShowcaseModel.formatBytesPreview("hello\tline\nnext".toByteArray()))
+        assertTrue(ShowcaseModel.formatBytesPreview(byteArrayOf(0x41, 0x0B, 0x42)).startsWith("hex(3 B):"))
+        assertTrue(ShowcaseModel.formatBytesPreview(byteArrayOf(0x41, 0x1B, 0x42)).startsWith("hex(3 B):"))
+        assertTrue(ShowcaseModel.formatBytesPreview(byteArrayOf(0x41, 0x7F, 0x42)).startsWith("hex(3 B):"))
+        assertTrue(ShowcaseModel.formatBytesPreview(byteArrayOf(0xFF.toByte(), 0xFE.toByte())).startsWith("hex(2 B):"))
 
         controller.destroy()
     }
@@ -177,8 +197,10 @@ class ShowcaseActivityTest {
         assertNotNull(activity.model.pendingRequestId)
         click(activity, ShowcaseActivity.TAG_BTN_CANCEL_PICKER)
         assertNull(activity.model.pendingRequestId)
+        assertEquals(WireCodec.ModStatus.CANCELLED.code, activity.model.lastErrorStatus)
         assertTrue(activity.pickerResultView.text.toString().contains("CANCELLED"))
         shadow.receiveResult(inFlight.intent, Activity.RESULT_OK, Intent().setData(Uri.parse("content://docs/late.txt")))
+        assertEquals(WireCodec.ModStatus.CANCELLED.code, activity.model.lastErrorStatus)
         assertTrue("late result after cancel must not overwrite canceled state", activity.pickerResultView.text.toString().contains("CANCELLED"))
 
         controller.destroy()
@@ -238,13 +260,35 @@ class ShowcaseActivityTest {
         controller.destroy()
 
         assertNull(activity.model.pendingRequestId)
-        assertTrue(activity.pickerResultView.text.toString().contains("CANCELLED"))
+        assertEquals(WireCodec.ModStatus.CANCELLED.code, activity.model.lastErrorStatus)
+        assertTrue(activity.model.lastPickerSummary.contains("CANCELLED"))
 
         var detachedStatus = 0
         activity.host.pickFiles(ShowcaseModel.SURFACE_TOKEN, 999L, FilePickerOptions()) { st, _ ->
             detachedStatus = st
         }
         assertEquals(WireCodec.ModStatus.UNSUPPORTED.code, detachedStatus)
+    }
+
+    @Test
+    fun activityPickerDelegateClearsPendingCallbackWhenStartActivityThrows() {
+        val throwingActivity = object : Activity() {
+            @Deprecated("Deprecated in Java")
+            override fun startActivityForResult(intent: Intent?, requestCode: Int) {
+                throw android.content.ActivityNotFoundException("no SAF handler")
+            }
+        }
+        val delegate = ActivityPickerDelegate(throwingActivity)
+        var callbackInvoked = false
+        try {
+            delegate.launchOpenSingle(arrayOf("*/*")) { callbackInvoked = true }
+            fail("expected ActivityNotFoundException")
+        } catch (_: android.content.ActivityNotFoundException) {
+            // expected
+        }
+        // Stale onActivityResult after failed launch must NOT invoke cleared callback.
+        assertTrue(delegate.onActivityResult(ActivityPickerDelegate.REQ_OPEN_SINGLE, Activity.RESULT_OK, Intent().setData(Uri.parse("content://stale"))))
+        assertFalse("failed launch must clear pending callback", callbackInvoked)
     }
 
     @Test

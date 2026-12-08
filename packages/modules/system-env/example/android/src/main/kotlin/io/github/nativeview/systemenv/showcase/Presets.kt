@@ -176,7 +176,10 @@ class ShowcaseModel(context: Context) {
     }
 
     fun adjustFontScale(deltaX1000: Int) {
-        val clamped = (currentTheme.fontScaleX1000 + deltaX1000).coerceIn(500, 3500)
+        val clamped = (currentTheme.fontScaleX1000 + deltaX1000).coerceIn(
+            AndroidSystemEnvHost.MIN_FONT_SCALE_X1000,
+            AndroidSystemEnvHost.MAX_FONT_SCALE_X1000,
+        )
         val updated = currentTheme.copy(fontScaleX1000 = clamped)
         themeOverride = updated
         currentTheme = updated
@@ -185,7 +188,10 @@ class ShowcaseModel(context: Context) {
     }
 
     fun adjustDensityScale(deltaX100: Int) {
-        val clamped = (currentTheme.scaleFactorX100 + deltaX100).coerceIn(50, 1000)
+        val clamped = (currentTheme.scaleFactorX100 + deltaX100).coerceIn(
+            AndroidSystemEnvHost.MIN_SCALE_FACTOR_X100,
+            AndroidSystemEnvHost.MAX_SCALE_FACTOR_X100,
+        )
         val updated = currentTheme.copy(scaleFactorX100 = clamped)
         themeOverride = updated
         currentTheme = updated

@@ -1,6 +1,7 @@
 package io.github.nativeview.systemenv.showcase
 
 import android.content.res.Configuration
+import android.graphics.Color
 import android.os.LocaleList
 import android.provider.Settings
 import android.view.View
@@ -73,6 +74,12 @@ class ShowcaseActivityTest {
         val preview = findByDesc(activity, ShowcaseActivity.TAG_DIRECTION_PREVIEW) as TextView
         assertEquals(View.LAYOUT_DIRECTION_RTL, preview.layoutDirection)
         assertTrue(preview.text.contains("ar-EG"))
+
+        // Dark mode must style all readable surfaces and text, including event log text.
+        val logText = findByDesc(activity, ShowcaseActivity.TAG_EVENT_LOG) as TextView
+        val themeText = findByDesc(activity, ShowcaseActivity.TAG_THEME_DETAILS) as TextView
+        assertEquals(Color.parseColor("#F2F5FA"), logText.currentTextColor)
+        assertEquals(Color.parseColor("#F2F5FA"), themeText.currentTextColor)
     }
 
     @Test

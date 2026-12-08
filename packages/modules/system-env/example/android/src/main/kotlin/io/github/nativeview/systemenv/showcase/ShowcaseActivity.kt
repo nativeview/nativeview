@@ -27,6 +27,8 @@ class ShowcaseActivity : Activity() {
 
     private lateinit var rootScroll: ScrollView
     private lateinit var rootColumn: LinearLayout
+    private lateinit var titleView: TextView
+    private lateinit var subtitleView: TextView
     private lateinit var modeBadge: TextView
     private lateinit var themeCard: LinearLayout
     private lateinit var themeDetails: TextView
@@ -34,7 +36,10 @@ class ShowcaseActivity : Activity() {
     private lateinit var localeCard: LinearLayout
     private lateinit var localeDetails: TextView
     private lateinit var directionPreview: TextView
+    private lateinit var controlsCard: LinearLayout
+    private lateinit var logCard: LinearLayout
     private lateinit var eventLogText: TextView
+    private val cardTitles = ArrayList<TextView>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -65,7 +70,7 @@ class ShowcaseActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val title = TextView(this).apply {
+        titleView = TextView(this).apply {
             text = "NV SystemEnv Showcase"
             textSize = 20f
             setTypeface(null, Typeface.BOLD)
@@ -76,16 +81,16 @@ class ShowcaseActivity : Activity() {
             textSize = 12f
             setPadding(dp(10), dp(4), dp(10), dp(4))
         }
-        headerRow.addView(title)
+        headerRow.addView(titleView)
         headerRow.addView(modeBadge)
         rootColumn.addView(headerRow)
 
-        val subtitle = TextView(this).apply {
+        subtitleView = TextView(this).apply {
             text = "AndroidSystemEnvHost live Configuration / DisplayMetrics / Locale telemetry"
             textSize = 13f
             setPadding(0, dp(4), 0, dp(12))
         }
-        rootColumn.addView(subtitle)
+        rootColumn.addView(subtitleView)
 
         themeCard = makeCard("Theme Snapshot (RawThemeSnapshot)")
         val swatchRow = LinearLayout(this).apply {
@@ -124,7 +129,7 @@ class ShowcaseActivity : Activity() {
         localeCard.addView(directionPreview)
         rootColumn.addView(localeCard)
 
-        val controlsCard = makeCard("Interactive Presets & Live OS Refresh")
+        controlsCard = makeCard("Interactive Presets & Live OS Refresh")
         controlsCard.addView(
             makeButtonRow(
                 listOf(
@@ -193,7 +198,7 @@ class ShowcaseActivity : Activity() {
         )
         rootColumn.addView(controlsCard)
 
-        val logCard = makeCard("Retained Event Stream (theme_changed / locale_changed)")
+        logCard = makeCard("Retained Event Stream (theme_changed / locale_changed)")
         val clearButton = Button(this).apply {
             text = "Clear Log"
             setOnClickListener {
@@ -232,6 +237,7 @@ class ShowcaseActivity : Activity() {
             setTypeface(null, Typeface.BOLD)
             setPadding(0, 0, 0, dp(6))
         }
+        cardTitles.add(title)
         card.addView(title)
         return card
     }
@@ -266,10 +272,18 @@ class ShowcaseActivity : Activity() {
         val cardBg = if (isDark) Color.parseColor("#1B1F2A") else Color.WHITE
         val border = if (isDark) Color.parseColor("#2E3548") else Color.parseColor("#D6DCE8")
         val fg = if (isDark) Color.parseColor("#F2F5FA") else Color.parseColor("#141923")
+        val secondaryFg = if (isDark) Color.parseColor("#A5B1C6") else Color.parseColor("#4B5568")
 
         rootScroll.setBackgroundColor(bg)
+        titleView.setTextColor(fg)
+        subtitleView.setTextColor(secondaryFg)
         applyCardStyle(themeCard, cardBg, border)
         applyCardStyle(localeCard, cardBg, border)
+        applyCardStyle(controlsCard, cardBg, border)
+        applyCardStyle(logCard, cardBg, border)
+        for (cardTitle in cardTitles) {
+            cardTitle.setTextColor(fg)
+        }
 
         val accentArgb = ShowcaseModel.rgbaToAndroidArgb(theme.accentRgba)
         accentSwatch.background = GradientDrawable().apply {
@@ -319,6 +333,7 @@ class ShowcaseActivity : Activity() {
         val logLines = model.events.joinToString("\n") { ev ->
             "#${ev.sequence} [${ev.kind}] (${ev.source}, ${ev.wireBytes}B): ${ev.summary}"
         }
+        eventLogText.setTextColor(fg)
         eventLogText.text = logLines.ifEmpty { "(no events recorded)" }
     }
 

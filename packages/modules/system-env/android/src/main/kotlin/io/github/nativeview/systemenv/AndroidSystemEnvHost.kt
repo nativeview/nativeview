@@ -73,8 +73,8 @@ class AndroidSystemEnvHost(
             reducedMotion = reducedMotion,
             reducedTransparency = false,
             accentRgba = accentRgba,
-            fontScaleX1000 = (fontScale * 1000f).roundToInt().coerceIn(500, 3500),
-            scaleFactorX100 = (density * 100f).roundToInt().coerceIn(50, 1000),
+            fontScaleX1000 = (fontScale * 1000f).roundToInt().coerceIn(MIN_FONT_SCALE_X1000, MAX_FONT_SCALE_X1000),
+            scaleFactorX100 = (density * 100f).roundToInt().coerceIn(MIN_SCALE_FACTOR_X100, MAX_SCALE_FACTOR_X100),
         )
     }
 
@@ -150,6 +150,11 @@ class AndroidSystemEnvHost(
     }
 
     companion object {
+        const val MIN_FONT_SCALE_X1000: Int = 500
+        const val MAX_FONT_SCALE_X1000: Int = 3500
+        const val MIN_SCALE_FACTOR_X100: Int = 50
+        const val MAX_SCALE_FACTOR_X100: Int = 1000
+
         private const val DEFAULT_ACCENT_RGBA = 0x007A_FFFF
 
         internal fun argbToRgba(argb: Int): Int =

@@ -4,6 +4,7 @@ import android.app.Activity
 import android.graphics.Typeface
 import android.os.Bundle
 import android.text.Editable
+import android.text.InputType
 import android.text.TextWatcher
 import android.view.ViewGroup
 import android.widget.Button
@@ -39,6 +40,8 @@ class ShowcaseActivity : Activity() {
         private set
     internal lateinit var readbackView: TextView
         private set
+    internal lateinit var revealButton: Button
+        private set
     internal lateinit var logView: TextView
         private set
 
@@ -51,6 +54,17 @@ class ShowcaseActivity : Activity() {
         setContentView(buildUi())
         applyPreset(SecretPreset.API_TOKEN)
         render()
+    }
+
+    override fun onDestroy() {
+        if (::model.isInitialized) {
+            if (!isChangingConfigurations) {
+                model.clearEphemeralStore()
+            } else {
+                model.clearSensitiveBuffers()
+            }
+        }
+        super.onDestroy()
     }
 
     private fun buildUi(): ScrollView {
@@ -158,11 +172,21 @@ class ShowcaseActivity : Activity() {
             render()
         })
 
+        revealButton = Button(this).apply {
+            tag = TAG_BTN_TOGGLE_REVEAL
+            text = "Reveal Secret"
+            setOnClickListener {
+                model.toggleSecretVisibility()
+                render()
+            }
+        }
+        root.addView(revealButton)
+
         readbackView = monospaceBlock(TAG_READBACK)
         root.addView(readbackView)
 
         // 3. Validation Probes
-        root.addView(sectionTitle("3. Validation Probes (Expect INVALID_ARG)", 16f))
+        root.addView(sectionTitle("3. Validation Probes (Host Key Rules & Showcase UI Bounds)", 16f))
         root.addView(buttonRow(
             ValidationProbe.entries.map { it.label to "btn_probe_${it.name.lowercase()}" },
         ) { tag ->
@@ -212,6 +236,20 @@ class ShowcaseActivity : Activity() {
 
         val existsLabel = model.lastExistsResult?.toString() ?: "n/a"
         val sizeLabel = model.lastReadBytes?.size?.let { "$it B" } ?: "0 B"
+        revealButton.text = if (model.isSecretRevealed) "Mask Secret" else "Reveal Secret"
+        val desiredInputType = if (model.isSecretRevealed) {
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+        } else {
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        if (secretInput.inputType != desiredInputType) {
+            updatingSecretInput = true
+            try {
+                secretInput.inputType = desiredInputType
+            } finally {
+                updatingSecretInput = false
+            }
+        }
         readbackView.text = buildString {
             append("Exists: ").append(existsLabel).append(" (").append(sizeLabel).append(")\n")
             append("UTF-8:  ").append(model.formattedUtf8Readback()).append('\n')
@@ -287,6 +325,7 @@ class ShowcaseActivity : Activity() {
         const val TAG_BTN_GET = "btn_get"
         const val TAG_BTN_EXISTS = "btn_exists"
         const val TAG_BTN_DELETE = "btn_delete"
+        const val TAG_BTN_TOGGLE_REVEAL = "btn_toggle_reveal"
         const val TAG_BTN_CLEAR_LOG = "btn_clear_log"
     }
 }

@@ -1,4 +1,8 @@
 pluginManagement {
+    plugins {
+        id("com.android.application") version "8.8.2"
+        id("org.jetbrains.kotlin.android") version "2.1.10"
+    }
     repositories {
         google()
         mavenCentral()
@@ -14,9 +18,11 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "nativeview-secure-store-showcase-android"
+rootProject.name = "nativeview-secure-store-example-android"
 
-includeBuild("../../../../core/host-java")
-includeBuild("../../android") {
-    name = "nativeview-secure-store-android"
+if (gradle.parent == null) {
+    includeBuild("../../../../core/host-java")
+    includeBuild("../../android") {
+        name = "nativeview-secure-store-android"
+    }
 }

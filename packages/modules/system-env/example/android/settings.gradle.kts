@@ -20,7 +20,9 @@ dependencyResolutionManagement {
 
 rootProject.name = "nativeview-system-env-showcase-android"
 
-includeBuild("../../../../core/host-java")
-includeBuild("../../android") {
-    name = "nativeview-system-env-android"
+if (gradle.parent == null) {
+    includeBuild("../../../../core/host-java")
+    includeBuild("../../android") {
+        name = "nativeview-system-env-android"
+    }
 }

@@ -70,7 +70,7 @@ Standalone Android application (`packages/modules/system-env/example/android/`) 
 ./gradlew -p packages/modules/system-env/example/android testDebugUnitTest assembleDebug --no-daemon
 
 # Install on a running Android emulator or connected device
-adb install -r packages/modules/system-env/example/android/build/outputs/apk/debug/android-debug.apk
+adb install -r packages/modules/system-env/example/android/build/outputs/apk/debug/nativeview-system-env-showcase-android-debug.apk
 ```
 
 ## Flutter Showcase (`flutter/`)

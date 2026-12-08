@@ -25,6 +25,17 @@ class ShowcaseActivityTest {
         view.performClick()
     }
 
+    private fun containsSubsequence(haystack: ByteArray, needle: ByteArray): Boolean {
+        if (needle.isEmpty() || needle.size > haystack.size) return false
+        outer@ for (i in 0..(haystack.size - needle.size)) {
+            for (j in needle.indices) {
+                if (haystack[i + j] != needle[j]) continue@outer
+            }
+            return true
+        }
+        return false
+    }
+
     @Test
     fun setGetExistsDeleteLifecycleAndEncryptedOnDiskStorage() {
         val controller = Robolectric.buildActivity(ShowcaseActivity::class.java).setup()
@@ -63,8 +74,8 @@ class ShowcaseActivityTest {
         assertEquals('S'.code.toByte(), rawBlob[2])
         assertEquals('S'.code.toByte(), rawBlob[3])
         assertFalse(
-            "on-disk encrypted blob must not equal plaintext",
-            rawBlob.contentEquals("nv_secret_value_123".toByteArray()),
+            "on-disk encrypted blob must not contain plaintext anywhere",
+            containsSubsequence(rawBlob, "nv_secret_value_123".toByteArray()),
         )
 
         click(activity, ShowcaseActivity.TAG_BTN_EXISTS)
@@ -72,21 +83,34 @@ class ShowcaseActivityTest {
 
         click(activity, ShowcaseActivity.TAG_BTN_GET)
         assertArrayEquals("nv_secret_value_123".toByteArray(), activity.model.lastReadBytes)
-        val readback = activity.readbackView.text.toString()
-        assertTrue(readback.contains("nv_secret_value_123"))
-        assertTrue(readback.contains("6E 76 5F"))
+        // Secrets start masked by default until Reveal is toggled.
+        val maskedReadback = activity.readbackView.text.toString()
+        assertFalse(maskedReadback.contains("nv_secret_value_123"))
+        assertFalse(maskedReadback.contains("6E 76 5F"))
+        assertTrue(maskedReadback.contains("<masked"))
+
+        click(activity, ShowcaseActivity.TAG_BTN_TOGGLE_REVEAL)
+        val revealedReadback = activity.readbackView.text.toString()
+        assertTrue(revealedReadback.contains("nv_secret_value_123"))
+        assertTrue(revealedReadback.contains("6E 76 5F"))
+
+        // Toggle back to masked.
+        click(activity, ShowcaseActivity.TAG_BTN_TOGGLE_REVEAL)
+        assertFalse(activity.readbackView.text.toString().contains("nv_secret_value_123"))
 
         // Overwrite existing key preserves entry count == 1.
         activity.secretInput.setText("nv_rotated_456")
         click(activity, ShowcaseActivity.TAG_BTN_SET)
         assertEquals(1, activity.model.entryCount())
         click(activity, ShowcaseActivity.TAG_BTN_GET)
-        assertArrayEquals("nv_rotated_456".toByteArray(), activity.model.lastReadBytes)
+        val readRef = activity.model.lastReadBytes!!
+        assertArrayEquals("nv_rotated_456".toByteArray(), readRef)
 
-        // Delete & double-delete semantics.
+        // Delete zeroes the in-memory secret buffer and verifies double-delete semantics.
         click(activity, ShowcaseActivity.TAG_BTN_DELETE)
         assertEquals(0, activity.model.entryCount())
         assertNull(activity.model.lastReadBytes)
+        assertTrue("deleted secret buffer must be zeroed", readRef.all { it == 0.toByte() })
         assertNull(activity.model.lastError)
 
         click(activity, ShowcaseActivity.TAG_BTN_DELETE)
@@ -121,6 +145,7 @@ class ShowcaseActivityTest {
         click(activity, ShowcaseActivity.TAG_BTN_SET)
         click(activity, ShowcaseActivity.TAG_BTN_GET)
         assertArrayEquals(SecretPreset.BINARY_KEY.payloadBytes(), activity.model.lastReadBytes)
+        click(activity, ShowcaseActivity.TAG_BTN_TOGGLE_REVEAL)
         val readback = activity.readbackView.text.toString()
         assertTrue(readback.contains("<binary payload, 8 B>"))
         assertTrue(readback.contains("DE AD 00 EF 01 7F 80 FF"))
@@ -177,9 +202,10 @@ class ShowcaseActivityTest {
         click(activity, ShowcaseActivity.TAG_BTN_SET)
 
         if (!ShowcaseModel.isAndroidKeyStoreAvailable()) {
-            assertTrue(
+            assertEquals(
                 "expected honest UNSUPPORTED without AndroidKeyStore, got: ${activity.model.lastError}",
-                activity.model.lastError.orEmpty().contains("UNSUPPORTED"),
+                WireCodec.ModStatus.UNSUPPORTED.code,
+                activity.model.lastErrorStatus,
             )
             assertEquals(0, activity.model.entryCount())
         }
@@ -214,5 +240,44 @@ class ShowcaseActivityTest {
         assertEquals(3, SecureStoreDirectConstants.METHOD_DELETE)
 
         controller.destroy()
+    }
+
+    @Test
+    fun activityRecreationResetsEphemeralStoreWithoutGcmCorruption() {
+        val controller = Robolectric.buildActivity(ShowcaseActivity::class.java).setup()
+        val activity = controller.get()
+
+        activity.serviceInput.setText("auth.nativeview.dev")
+        activity.accountInput.setText("recreate-key")
+        activity.secretInput.setText("ephemeral_secret_before_recreate")
+        click(activity, ShowcaseActivity.TAG_BTN_SET)
+        assertEquals(1, activity.model.entryCount())
+        click(activity, ShowcaseActivity.TAG_BTN_GET)
+        val oldBuf = activity.model.lastReadBytes!!
+        assertArrayEquals("ephemeral_secret_before_recreate".toByteArray(), oldBuf)
+
+        // Recreate Activity: fresh EphemeralAesKeyProvider must start with a clean store directory
+        // (no stale ciphertexts causing AEADBadTagException / IO_ERROR), and old buffers are zeroed.
+        val recreated = controller.recreate().get()
+        assertTrue("onDestroy must zero previous secret buffer", oldBuf.all { it == 0.toByte() })
+        assertEquals(0, recreated.model.entryCount())
+
+        recreated.serviceInput.setText("auth.nativeview.dev")
+        recreated.accountInput.setText("recreate-key")
+        click(recreated, ShowcaseActivity.TAG_BTN_GET)
+        assertNull(recreated.model.lastReadBytes)
+        assertNull("recreated ephemeral store must not fail with IO_ERROR", recreated.model.lastError)
+        assertNull(recreated.model.lastErrorStatus)
+
+        recreated.secretInput.setText("fresh_secret_after_recreate")
+        click(recreated, ShowcaseActivity.TAG_BTN_SET)
+        assertEquals(1, recreated.model.entryCount())
+        click(recreated, ShowcaseActivity.TAG_BTN_GET)
+        assertArrayEquals("fresh_secret_after_recreate".toByteArray(), recreated.model.lastReadBytes)
+        assertNull(recreated.model.lastError)
+
+        controller.destroy()
+        // Non-config destroy must clean up ephemeral ciphertext files on disk.
+        assertEquals(0, recreated.model.entryCount())
     }
 }

@@ -19,6 +19,7 @@ import io.github.nativeview.hybrid.HybridFilesystemHost
 import io.github.nativeview.hybrid.SaveFileOptions
 import io.github.nativeview.hybrid.StandardPathKind
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.Executor
 
 /**
@@ -202,7 +203,7 @@ class AndroidFilesystemHost(
             }
             try {
                 launch(activePicker, finish)
-            } catch (_: Throwable) {
+            } catch (_: Exception) {
                 finish(WireCodec.ModStatus.IO_ERROR.code, null)
             }
         }
@@ -275,7 +276,7 @@ class AndroidFilesystemHost(
         fun sanitizeExtension(raw: String): String? {
             var ext = raw.trim()
             if (ext.startsWith("*.")) ext = ext.substring(2)
-            ext = ext.trimStart('.').lowercase()
+            ext = ext.trimStart('.').lowercase(Locale.ROOT)
             if (ext.isEmpty()) return null
             for (ch in ext) {
                 if (ch.code <= 0x20 || ch.code == 0x7F || ch == '/' || ch == '\\' ||

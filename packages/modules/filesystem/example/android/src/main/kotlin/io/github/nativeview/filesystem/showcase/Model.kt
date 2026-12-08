@@ -7,6 +7,10 @@ import io.github.nativeview.hybrid.FilePickerOptions
 import io.github.nativeview.hybrid.SaveFileOptions
 import io.github.nativeview.hybrid.StandardPathKind
 import java.io.File
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 
 data class LogEntry(
@@ -45,6 +49,8 @@ class ShowcaseModel(
     var statusText: String = "Ready"
         private set
     var lastError: String? = null
+        private set
+    var lastErrorStatus: Int? = null
         private set
     var lastReadback: String = "(no file read yet)"
         private set
@@ -85,7 +91,7 @@ class ShowcaseModel(
         return try {
             val path = host.standardPath(SURFACE_TOKEN, kind)
             resolvedDirectories[kind] = path
-            lastError = null
+            clearError()
             statusText = "${kind.name} -> $path"
             appendLog("DIR ${kind.name}: $path", isError = false)
             path
@@ -106,7 +112,7 @@ class ShowcaseModel(
                 return directories
             }
         }
-        lastError = null
+        clearError()
         statusText = "Resolved $count/${StandardPathKind.entries.size} standard directories"
         appendLog("DIRS resolved $count standard paths", isError = false)
         return directories
@@ -118,7 +124,7 @@ class ShowcaseModel(
             writeBytesChecked(relativePath, bytes)
             lastReadback = content
             lastExistsResult = true
-            lastError = null
+            clearError()
             statusText = "Wrote text $relativePath (${bytes.size} B)"
             appendLog("WRITE text $relativePath (${bytes.size} B)", isError = false)
             refreshSandboxListing()
@@ -134,7 +140,7 @@ class ShowcaseModel(
             writeBytesChecked(relativePath, payload)
             lastReadback = formatBytesPreview(payload)
             lastExistsResult = true
-            lastError = null
+            clearError()
             statusText = "Wrote binary $relativePath (${payload.size} B)"
             appendLog("WRITE bytes $relativePath (${payload.size} B)", isError = false)
             refreshSandboxListing()
@@ -154,10 +160,17 @@ class ShowcaseModel(
                     "sandbox file not found: $relativePath",
                 )
             }
-            val bytes = target.readBytes()
+            val bytes = try {
+                target.readBytes()
+            } catch (e: IOException) {
+                throw WireCodec.DirectException(
+                    WireCodec.ModStatus.IO_ERROR.code,
+                    "failed to read $relativePath: ${e.message}",
+                )
+            }
             lastReadback = formatBytesPreview(bytes)
             lastExistsResult = true
-            lastError = null
+            clearError()
             statusText = "Read $relativePath (${bytes.size} B)"
             appendLog("READ $relativePath (${bytes.size} B)", isError = false)
             bytes
@@ -172,7 +185,7 @@ class ShowcaseModel(
             val target = resolveSandboxFile(relativePath)
             val exists = target.exists()
             lastExistsResult = exists
-            lastError = null
+            clearError()
             statusText = "Exists($relativePath) = $exists"
             appendLog("EXISTS $relativePath -> $exists", isError = false)
             exists
@@ -185,13 +198,35 @@ class ShowcaseModel(
     fun deleteFile(relativePath: String): Boolean {
         return try {
             val target = resolveSandboxFile(relativePath)
-            val deleted = target.exists() && target.delete()
-            lastExistsResult = target.exists()
-            lastError = null
-            statusText = if (deleted) "Deleted $relativePath" else "Nothing to delete: $relativePath"
-            appendLog("DELETE $relativePath -> deleted=$deleted", isError = false)
+            if (!target.exists()) {
+                lastExistsResult = false
+                clearError()
+                statusText = "Nothing to delete: $relativePath"
+                appendLog("DELETE $relativePath -> deleted=false", isError = false)
+                refreshSandboxListing()
+                return false
+            }
+            if (target.isDirectory && !target.list().isNullOrEmpty()) {
+                lastExistsResult = true
+                throw WireCodec.DirectException(
+                    WireCodec.ModStatus.IO_ERROR.code,
+                    "directory not empty: $relativePath",
+                )
+            }
+            val deleted = target.delete()
+            if (!deleted) {
+                lastExistsResult = target.exists()
+                throw WireCodec.DirectException(
+                    WireCodec.ModStatus.IO_ERROR.code,
+                    "failed to delete: $relativePath",
+                )
+            }
+            lastExistsResult = false
+            clearError()
+            statusText = "Deleted $relativePath"
+            appendLog("DELETE $relativePath -> deleted=true", isError = false)
             refreshSandboxListing()
-            deleted
+            true
         } catch (e: WireCodec.DirectException) {
             recordDirectError("delete($relativePath)", e)
             false
@@ -260,11 +295,12 @@ class ShowcaseModel(
             val status = WireCodec.ModStatus.fromCode(code)
             if (status == WireCodec.ModStatus.OK) {
                 lastSavedUri = uri
-                lastError = null
+                clearError()
                 lastPickerSummary = if (uri != null) "Saved: $uri" else "Save dismissed (no URI)"
                 statusText = lastPickerSummary
                 appendLog("SAF save #$reqId -> ${uri ?: "dismissed"}", isError = false)
             } else {
+                lastErrorStatus = code
                 lastError = "${status.name} ($code)"
                 lastPickerSummary = "Save failed: ${status.name} ($code)"
                 statusText = lastPickerSummary
@@ -300,11 +336,12 @@ class ShowcaseModel(
         val status = WireCodec.ModStatus.fromCode(caught.statusCode())
         lastProbeStatus = status
         if (status != WireCodec.ModStatus.INVALID_ARG) {
+            lastErrorStatus = caught.statusCode()
             lastError = "Probe ${probe.label} returned unexpected ${status.name} (${caught.statusCode()})"
             statusText = lastError!!
             appendLog("PROBE ${probe.label} FAIL: ${status.name}", isError = true)
         } else {
-            lastError = null
+            clearError()
             statusText = "Probe ${probe.label}: rejected with ${status.name} (${caught.statusCode()})"
             appendLog("PROBE ${probe.label} -> ${status.name}: ${caught.message}", isError = false)
         }
@@ -330,7 +367,7 @@ class ShowcaseModel(
             if (status == WireCodec.ModStatus.OK) {
                 val safePaths = paths.orEmpty()
                 lastPickedPaths = safePaths
-                lastError = null
+                clearError()
                 lastPickerSummary = if (safePaths.isEmpty()) {
                     "$label dismissed (0 selected)"
                 } else {
@@ -339,6 +376,7 @@ class ShowcaseModel(
                 statusText = lastPickerSummary
                 appendLog("SAF $label #$reqId -> ${safePaths.size} URI(s)", isError = false)
             } else {
+                lastErrorStatus = code
                 lastError = "${status.name} ($code)"
                 lastPickerSummary = "$label failed: ${status.name} ($code)"
                 statusText = lastPickerSummary
@@ -364,13 +402,29 @@ class ShowcaseModel(
                 "failed to create parent directory for $relativePath",
             )
         }
-        target.writeBytes(bytes)
+        try {
+            target.writeBytes(bytes)
+        } catch (e: IOException) {
+            throw WireCodec.DirectException(
+                WireCodec.ModStatus.IO_ERROR.code,
+                "failed to write $relativePath: ${e.message}",
+            )
+        }
     }
 
     private fun resolveSandboxFile(relativePath: String): File {
         validateRelativePath(relativePath)
-        val root = sandboxRoot().canonicalFile
-        val resolved = File(root, relativePath).canonicalFile
+        val root: File
+        val resolved: File
+        try {
+            root = sandboxRoot().canonicalFile
+            resolved = File(root, relativePath).canonicalFile
+        } catch (e: IOException) {
+            throw WireCodec.DirectException(
+                WireCodec.ModStatus.IO_ERROR.code,
+                "failed to canonicalize path $relativePath: ${e.message}",
+            )
+        }
         val rootPrefix = root.path + File.separator
         if (resolved.path != root.path && !resolved.path.startsWith(rootPrefix)) {
             throw WireCodec.DirectException(
@@ -398,8 +452,14 @@ class ShowcaseModel(
         return id
     }
 
+    private fun clearError() {
+        lastError = null
+        lastErrorStatus = null
+    }
+
     private fun recordDirectError(action: String, error: WireCodec.DirectException) {
         val status = WireCodec.ModStatus.fromCode(error.statusCode())
+        lastErrorStatus = error.statusCode()
         lastError = "${status.name} (${error.statusCode()}): ${error.message}"
         statusText = "$action failed: ${status.name}"
         appendLog("ERR $action -> ${status.name} (${error.statusCode()})", isError = true)
@@ -495,9 +555,19 @@ class ShowcaseModel(
         }
 
         fun formatBytesPreview(bytes: ByteArray): String {
-            val isPrintableUtf8 = bytes.none { it == 0.toByte() || (it.toInt() and 0xFF) < 0x09 }
-            if (isPrintableUtf8) {
-                return String(bytes, StandardCharsets.UTF_8)
+            val hasControl = bytes.any { raw ->
+                val b = raw.toInt() and 0xFF
+                b < 0x09 || (b in 0x0B..0x1F) || b == 0x7F
+            }
+            if (!hasControl) {
+                try {
+                    val decoder = StandardCharsets.UTF_8.newDecoder()
+                        .onMalformedInput(CodingErrorAction.REPORT)
+                        .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    return decoder.decode(ByteBuffer.wrap(bytes)).toString()
+                } catch (_: CharacterCodingException) {
+                    // Fall through to hex preview for invalid UTF-8 sequences.
+                }
             }
             val hex = bytes.joinToString(" ") { b -> String.format("%02X", b.toInt() and 0xFF) }
             return "hex(${bytes.size} B): $hex"

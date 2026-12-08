@@ -1,6 +1,6 @@
 plugins {
-    id("com.android.application") version "8.8.2"
-    id("org.jetbrains.kotlin.android") version "2.1.10"
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
 }
 
 android {
@@ -32,7 +32,6 @@ android {
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
-            isReturnDefaultValues = true
             all { test ->
                 test.testLogging {
                     events("passed", "skipped", "failed")

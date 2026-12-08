@@ -60,10 +60,10 @@ enum class SecretPreset(
  * Validation probe cases asserting exact [io.github.nativeview.host.WireCodec.ModStatus.INVALID_ARG].
  */
 enum class ValidationProbe(val label: String) {
-    EMPTY_SERVICE("Empty Service"),
-    EMPTY_ACCOUNT("Empty Account"),
-    NUL_SERVICE("NUL Service"),
-    NUL_ACCOUNT("NUL Account"),
-    CONTROL_CHAR_KEY("Control Char Key"),
-    OVERSIZED_SECRET("Oversized Secret"),
+    EMPTY_SERVICE("Host: Empty Service"),
+    EMPTY_ACCOUNT("Host: Empty Account"),
+    NUL_SERVICE("Host: NUL Service"),
+    NUL_ACCOUNT("Host: NUL Account"),
+    CONTROL_CHAR_KEY("UI Bound: Control Char"),
+    OVERSIZED_SECRET("UI Bound: >64 KiB Secret"),
 }

@@ -218,6 +218,7 @@ class ShowcaseActivity : Activity() {
     }
 
     internal fun render() {
+        if (isDestroyed || isFinishing) return
         statusView.text = "Status: ${model.statusText}"
         errorView.text = model.lastError?.let { "Error: $it" } ?: "Error: none"
 

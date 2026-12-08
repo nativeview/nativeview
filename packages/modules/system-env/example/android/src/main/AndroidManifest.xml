@@ -7,7 +7,7 @@
         android:theme="@android:style/Theme.DeviceDefault.DayNight">
         <activity
             android:name=".ShowcaseActivity"
-            android:configChanges="uiMode|locale|layoutDirection|fontScale|density|screenSize|orientation"
+            android:configChanges="uiMode|locale|layoutDirection|fontScale|density|screenSize|screenLayout|smallestScreenSize|orientation"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

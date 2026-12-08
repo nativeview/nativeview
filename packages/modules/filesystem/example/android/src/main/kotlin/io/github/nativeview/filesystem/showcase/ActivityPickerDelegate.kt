@@ -22,21 +22,36 @@ class ActivityPickerDelegate(
     override fun launchOpenSingle(mimeTypes: Array<String>, onResult: (Uri?) -> Unit) {
         singleCb = onResult
         val intent = buildOpenDocumentIntent(mimeTypes, allowMultiple = false)
-        activity.startActivityForResult(intent, REQ_OPEN_SINGLE)
+        try {
+            activity.startActivityForResult(intent, REQ_OPEN_SINGLE)
+        } catch (e: RuntimeException) {
+            singleCb = null
+            throw e
+        }
     }
 
     @Suppress("DEPRECATION")
     override fun launchOpenMultiple(mimeTypes: Array<String>, onResult: (List<Uri>) -> Unit) {
         multiCb = onResult
         val intent = buildOpenDocumentIntent(mimeTypes, allowMultiple = true)
-        activity.startActivityForResult(intent, REQ_OPEN_MULTIPLE)
+        try {
+            activity.startActivityForResult(intent, REQ_OPEN_MULTIPLE)
+        } catch (e: RuntimeException) {
+            multiCb = null
+            throw e
+        }
     }
 
     @Suppress("DEPRECATION")
     override fun launchOpenTree(onResult: (Uri?) -> Unit) {
         treeCb = onResult
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-        activity.startActivityForResult(intent, REQ_OPEN_TREE)
+        try {
+            activity.startActivityForResult(intent, REQ_OPEN_TREE)
+        } catch (e: RuntimeException) {
+            treeCb = null
+            throw e
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -50,7 +65,12 @@ class ActivityPickerDelegate(
             .addCategory(Intent.CATEGORY_OPENABLE)
             .setType(mimeType.ifEmpty { "*/*" })
             .putExtra(Intent.EXTRA_TITLE, suggestedName)
-        activity.startActivityForResult(intent, REQ_CREATE_DOCUMENT)
+        try {
+            activity.startActivityForResult(intent, REQ_CREATE_DOCUMENT)
+        } catch (e: RuntimeException) {
+            createCb = null
+            throw e
+        }
     }
 
     /**

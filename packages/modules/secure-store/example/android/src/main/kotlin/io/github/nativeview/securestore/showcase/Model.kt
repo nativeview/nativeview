@@ -6,10 +6,12 @@ import io.github.nativeview.securestore.AndroidKeyStoreProvider
 import io.github.nativeview.securestore.AndroidSecureStoreHost
 import io.github.nativeview.securestore.SecureStoreKeyProvider
 import java.io.File
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
+import java.security.GeneralSecurityException
 import java.security.KeyStore
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -50,6 +52,12 @@ class ShowcaseModel(
     private val keystoreDir: File = keystoreStoreDir
     private val ephemeralDir: File = ephemeralStoreDir
 
+    init {
+        // Fresh EphemeralAesKeyProvider generates a new random AES-256 key; wipe any stale
+        // ciphertexts left from an earlier Activity/process instance so GCM auth never fails.
+        clearDirectoryFiles(ephemeralDir)
+    }
+
     val keystoreHost: AndroidSecureStoreHost = AndroidSecureStoreHost(
         context = context,
         keyProvider = AndroidKeyStoreProvider(),
@@ -79,6 +87,10 @@ class ShowcaseModel(
         private set
     var lastError: String? = null
         private set
+    var lastErrorStatus: Int? = null
+        private set
+    var isSecretRevealed: Boolean = false
+        private set
 
     val activeHost: AndroidSecureStoreHost
         get() = when (driverMode) {
@@ -103,27 +115,47 @@ class ShowcaseModel(
     fun switchDriver(mode: DriverMode) {
         if (driverMode == mode) return
         driverMode = mode
-        lastReadBytes = null
+        clearSensitiveBuffers()
         lastExistsResult = null
-        lastError = null
+        clearError()
         statusText = "Switched driver to ${mode.label}"
         appendLog("DRIVER -> ${mode.label}", isError = false)
     }
 
     fun selectPreset(preset: SecretPreset) {
+        clearPendingBinaryPayload()
         pendingBinaryPayload = if (preset.isBinary) preset.payloadBytes() else null
-        lastError = null
+        clearError()
         statusText = "Loaded preset '${preset.label}'"
         appendLog("PRESET ${preset.label} (${preset.account})", isError = false)
     }
 
     fun clearBinaryOverride() {
-        pendingBinaryPayload = null
+        clearPendingBinaryPayload()
+    }
+
+    fun toggleSecretVisibility(): Boolean {
+        isSecretRevealed = !isSecretRevealed
+        return isSecretRevealed
+    }
+
+    fun clearSensitiveBuffers() {
+        clearLastReadBytes()
+        clearPendingBinaryPayload()
+    }
+
+    fun clearEphemeralStore() {
+        clearSensitiveBuffers()
+        clearDirectoryFiles(ephemeralDir)
     }
 
     fun setSecret(service: String, account: String, textSecret: String): Boolean {
         val bytes = pendingBinaryPayload?.copyOf() ?: textSecret.toByteArray(StandardCharsets.UTF_8)
-        return setSecretBytes(service, account, bytes)
+        return try {
+            setSecretBytes(service, account, bytes)
+        } finally {
+            bytes.fill(0)
+        }
     }
 
     fun setSecretBytes(service: String, account: String, secret: ByteArray): Boolean {
@@ -131,7 +163,7 @@ class ShowcaseModel(
             validateShowcaseLimits(service, account, secret)
             activeHost.set(SURFACE_TOKEN, service, account, secret)
             lastExistsResult = true
-            lastError = null
+            clearError()
             statusText = "Stored ${secret.size} B for ($service, $account)"
             appendLog("SET [${driverMode.label}] $service/$account (${secret.size} B)", isError = false)
             true
@@ -145,9 +177,10 @@ class ShowcaseModel(
         return try {
             validateControlChars(service, account)
             val result = activeHost.get(SURFACE_TOKEN, service, account)
+            clearLastReadBytes()
             lastReadBytes = result?.copyOf()
             lastExistsResult = result != null
-            lastError = null
+            clearError()
             if (result != null) {
                 statusText = "Read ${result.size} B for ($service, $account)"
                 appendLog("GET [${driverMode.label}] $service/$account -> ${result.size} B", isError = false)
@@ -167,7 +200,7 @@ class ShowcaseModel(
             validateControlChars(service, account)
             val exists = activeHost.get(SURFACE_TOKEN, service, account) != null
             lastExistsResult = exists
-            lastError = null
+            clearError()
             statusText = "Exists($service, $account) = $exists"
             appendLog("EXISTS [${driverMode.label}] $service/$account -> $exists", isError = false)
             exists
@@ -182,10 +215,10 @@ class ShowcaseModel(
             validateControlChars(service, account)
             val deleted = activeHost.delete(SURFACE_TOKEN, service, account)
             if (deleted) {
-                lastReadBytes = null
+                clearSensitiveBuffers()
             }
             lastExistsResult = false
-            lastError = null
+            clearError()
             statusText = if (deleted) {
                 "Deleted ($service, $account)"
             } else {
@@ -201,8 +234,12 @@ class ShowcaseModel(
 
     /**
      * Executes a strict validation probe and asserts [WireCodec.DirectException] with exact
-     * [WireCodec.ModStatus.INVALID_ARG]. Empty and embedded-NUL probes invoke [activeHost] directly
-     * so `AndroidSecureStoreHost.validateKey` itself is verified.
+     * [WireCodec.ModStatus.INVALID_ARG].
+     *
+     * - Host key probes (`EMPTY_SERVICE`, `EMPTY_ACCOUNT`, `NUL_SERVICE`, `NUL_ACCOUNT`) invoke
+     *   [activeHost] directly so `AndroidSecureStoreHost.validateKey` itself is verified.
+     * - Showcase UI input-bound probes (`CONTROL_CHAR_KEY`, `OVERSIZED_SECRET`) verify the
+     *   showcase's stricter UI input guards (`validateControlChars`, `validateShowcaseLimits`).
      */
     fun runValidationProbe(probe: ValidationProbe): WireCodec.ModStatus {
         val caught = try {
@@ -233,11 +270,12 @@ class ShowcaseModel(
         val status = WireCodec.ModStatus.fromCode(caught.statusCode())
         lastProbeStatus = status
         if (status != WireCodec.ModStatus.INVALID_ARG) {
+            lastErrorStatus = caught.statusCode()
             lastError = "Probe ${probe.label} returned unexpected ${status.name} (${caught.statusCode()})"
             statusText = lastError!!
             appendLog("PROBE ${probe.label} FAIL: ${status.name}", isError = true)
         } else {
-            lastError = null
+            clearError()
             statusText = "Probe ${probe.label}: rejected with ${status.name} (${caught.statusCode()})"
             appendLog("PROBE ${probe.label} -> ${status.name}: ${caught.message}", isError = false)
         }
@@ -251,16 +289,34 @@ class ShowcaseModel(
 
     fun formattedUtf8Readback(): String {
         val bytes = lastReadBytes ?: return "<not found>"
+        if (!isSecretRevealed) return "<masked, ${bytes.size} B>"
         return formatUtf8(bytes)
     }
 
     fun formattedHexReadback(): String {
         val bytes = lastReadBytes ?: return "<not found>"
+        if (!isSecretRevealed) return "<masked>"
         return formatHex(bytes)
+    }
+
+    private fun clearLastReadBytes() {
+        lastReadBytes?.fill(0)
+        lastReadBytes = null
+    }
+
+    private fun clearPendingBinaryPayload() {
+        pendingBinaryPayload?.fill(0)
+        pendingBinaryPayload = null
+    }
+
+    private fun clearError() {
+        lastError = null
+        lastErrorStatus = null
     }
 
     private fun recordDirectError(action: String, error: WireCodec.DirectException) {
         val status = WireCodec.ModStatus.fromCode(error.statusCode())
+        lastErrorStatus = error.statusCode()
         lastError = "${status.name} (${error.statusCode()}): ${error.message}"
         statusText = "$action failed: ${status.name}"
         appendLog("ERR [${driverMode.label}] $action -> ${status.name} (${error.statusCode()})", isError = true)
@@ -282,8 +338,21 @@ class ShowcaseModel(
         fun isAndroidKeyStoreAvailable(): Boolean = try {
             KeyStore.getInstance(AndroidKeyStoreProvider.ANDROID_KEYSTORE).load(null)
             true
-        } catch (_: Throwable) {
+        } catch (_: GeneralSecurityException) {
             false
+        } catch (_: IOException) {
+            false
+        } catch (_: Exception) {
+            false
+        }
+
+        private fun clearDirectoryFiles(dir: File) {
+            if (!dir.isDirectory) return
+            dir.listFiles()?.forEach { file ->
+                if (file.isFile) {
+                    file.delete()
+                }
+            }
         }
 
         fun defaultDriverMode(): DriverMode =
