@@ -535,7 +535,7 @@
       {
         "id": "blur",
         "category": "graphics",
-        "level": "L2",
+        "level": "L3",
         "direct_spec": false,
         "leaves": {
           "android": "verified",
@@ -548,18 +548,15 @@
           "qt": "verified",
           "skia": "verified",
           "web": "verified",
-          "windows": "cross-verified"
+          "windows": "verified"
         },
         "example_platforms": [
           "ios",
           "macos",
           "web"
         ],
-        "disposition": "keep-and-wire",
-        "summary": "Standalone nv.blur_surface NvTable spec with Skia direct-paint SaveLayerRec::backdrop Gaussian blur leaf (nativeview-blur-skia, circular + CornerCurve::Continuous squircle clipping, 0-alloc warm direct frames), CSS backdrop-filter web leaf (nativeview-blur-web), canonical Apple NSVisualEffectView/UIBlurEffect core (apple/) verified live on AppKit, UIKit iOS Simulator, and SwiftUI (NativeViewBlurSwiftUI wired in standard-swift), verified Dart (VM + dart2js) / Flutter BackdropFilterLayer leaf (dart/, flutter/) wired in standard-flutter, shared C++20 spec decoder and state leaf (cxx/, ASan/UBSan verified), GTK4 GSK gtk_snapshot_push_blur NativeViewComponent leaf (gtk/, circular + continuous squircle clipping + unblurred child container, CTest verified), Qt 6 Widgets ClippedBlurEffect/QGraphicsBlurEffect + Qt Quick QQuickPaintedItem leaf (qt/, CTest verified), Windows Direct2D CLSID_D2D1GaussianBlur PaintComponent leaf (windows/, portable CTest + MinGW-w64 -Werror cross-verified), and Android Views (android/, API 31+ RenderEffect.createBlurEffect with API < 31 translucent tint fallback and clean detach) + Jetpack Compose (compose/, Modifier.blur with rounded/continuous clip behind crisp children) leaves wired in standard-android and verified via Robolectric.",
-        "gaps": [
-          "Windows Direct2D blur leaf is cross-verified via MinGW-w64 and awaits live Win32 execution on Windows."
-        ]
+        "disposition": "keep",
+        "summary": "Standalone nv.blur_surface NvTable spec with Skia direct-paint SaveLayerRec::backdrop Gaussian blur leaf (nativeview-blur-skia, circular + CornerCurve::Continuous squircle clipping, 0-alloc warm direct frames), CSS backdrop-filter web leaf (nativeview-blur-web), canonical Apple NSVisualEffectView/UIBlurEffect core (apple/) verified live on AppKit, UIKit iOS Simulator, and SwiftUI (NativeViewBlurSwiftUI wired in standard-swift), verified Dart (VM + dart2js) / Flutter BackdropFilterLayer leaf (dart/, flutter/) wired in standard-flutter, shared C++20 spec decoder and state leaf (cxx/, ASan/UBSan + live MSVC /W4 /WX CTest verified), GTK4 GSK gtk_snapshot_push_blur NativeViewComponent leaf (gtk/, circular + continuous squircle clipping + unblurred child container, CTest verified), Qt 6 Widgets ClippedBlurEffect/QGraphicsBlurEffect + Qt Quick QQuickPaintedItem leaf (qt/, CTest verified), Windows Direct2D CLSID_D2D1GaussianBlur PaintComponent leaf (windows/, live MSVC /W4 /WX Direct2D CTest + windows-shell verified), and Android Views (android/, API 31+ RenderEffect.createBlurEffect with API < 31 translucent tint fallback and clean detach) + Jetpack Compose (compose/, Modifier.blur with rounded/continuous clip behind crisp children) leaves wired in standard-android and verified via Robolectric."
       },
       {
         "id": "button",
@@ -580,7 +577,7 @@
           "windows": "verified"
         },
         "disposition": "keep-and-harden",
-        "summary": "Native button (`nv.button`) and unstyled pressable (`nv.pressable`) schemas, `BUTTON_POLICY`, `ButtonMeasureHook`, Web (`ButtonWebSystem`, `PressableWebSystem`), Skia (`ButtonSkiaSystem`), Apple AppKit/UIKit (`nv::button_apple` real `NSButton`/`UIButton` + `PressableViewComponent`) & SwiftUI (`NativeViewButtonApple`/`NativeViewButtonSwiftUI` `NvButtonOverlayComponent` in `standard-swift`), Android Views (`NvButtonAndroidComponent`, `NvPressableAndroidComponent`), Jetpack Compose (`NvButtonComposeComponent`, `NvPressableComposeComponent`), pure-Dart (`nativeview_button_dart`), Flutter (`NvButtonFlutterOverlay`, `NvPressableFlutterOverlay`, `NvButtonTablePainter`), shared C++20 core (`nv::button_cxx`), GTK4 (`GtkButton` + `GtkPressableComponent`), Qt 6 (`QPushButton` + `NvPressableWidget` + Qt Quick button/pressable), Windows (`BUTTON` HWND + Direct2D fallback + `WinPressableComponent`, portable + MinGW-w64 `-Wall -Wextra -Werror` verified), and `nativeview-ui` `Pressable` / `NativeButton`."
+        "summary": "Native button (`nv.button`) and unstyled pressable (`nv.pressable`) schemas, `BUTTON_POLICY`, `ButtonMeasureHook`, Web (`ButtonWebSystem`, `PressableWebSystem`), Skia (`ButtonSkiaSystem`), Apple AppKit/UIKit (`nv::button_apple` real `NSButton`/`UIButton` + `PressableViewComponent`) & SwiftUI (`NativeViewButtonApple`/`NativeViewButtonSwiftUI` `NvButtonOverlayComponent` in `standard-swift`), Android Views (`NvButtonAndroidComponent`, `NvPressableAndroidComponent`), Jetpack Compose (`NvButtonComposeComponent`, `NvPressableComposeComponent`), pure-Dart (`nativeview_button_dart`), Flutter (`NvButtonFlutterOverlay`, `NvPressableFlutterOverlay`, `NvButtonTablePainter`), shared C++20 core (`nv::button_cxx`), GTK4 (`GtkButton` + `GtkPressableComponent`), Qt 6 (`QPushButton` + `NvPressableWidget` + Qt Quick button/pressable), Windows (`BUTTON` HWND + Direct2D fallback + `WinPressableComponent`, live MSVC `/W4 /WX` `button/windows` + `windows-shell` verified), and `nativeview-ui` `Pressable` / `NativeButton`."
       },
       {
         "id": "camera",
