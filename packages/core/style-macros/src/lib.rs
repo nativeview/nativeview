@@ -26,7 +26,6 @@
 extern crate proc_macro;
 
 mod color_math;
-mod css_calc;
 mod css_theme;
 mod palette;
 mod recipe;

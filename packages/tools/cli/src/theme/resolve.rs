@@ -1,7 +1,7 @@
-//! CSS theme scope collection and compile-time token resolution.
+//! CSS theme scope collection and compile-time token resolution for `nv theme import`.
 //!
-//! Reuses [`nativeview_style_syntax::parse_css_theme`] for CSS parsing and delegates color and
-//! `calc(...)` evaluation to [`super::color_eval`] and [`super::calc_eval`].
+//! Delegates CSS parsing, scope bucket collection, color evaluation, and `calc(...)` evaluation
+//! to [`nativeview_style_syntax::eval`].
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -11,13 +11,11 @@ use nativeview_style::{
     SemanticColor, SemanticRadius, SemanticTextSize, ThemeOverride, ThemeValues, TokenId,
     TokenValue,
 };
-use nativeview_style_syntax::{
-    line_col_at, parse_css_theme, ByteSpan, ColorExpr, CssLength, CssThemeSheet, CssValue,
-    LengthUnit, ThemeDecl, ThemeRule, ThemeScope,
+use nativeview_style_syntax::eval::{
+    collect_scope_buckets, explicit_color_scheme_dark, is_variant_dark, merge_decl_maps,
+    resolve_value, value_uses_light_dark, DeclMap, EvalError, ResolvedVal,
 };
-
-use super::calc_eval::eval_calc_expr;
-use super::color_eval::eval_color_expr;
+use nativeview_style_syntax::{line_col_at, parse_css_theme, Rgba8};
 
 /// Resolved custom CSS token value preserved for `create_theme! { custom { ... } }`.
 #[derive(Debug, Clone, PartialEq)]
@@ -141,8 +139,8 @@ pub fn resolve_css_theme(src: &str, source_label: &str) -> Result<ImportedTheme,
     })?;
 
     let buckets = collect_scope_buckets(&sheet);
-    let light_env = merge_maps(&[&buckets.theme, &buckets.root, &buckets.light_variant]);
-    let dark_env = merge_maps(&[&buckets.theme, &buckets.root, &buckets.dark]);
+    let light_env = merge_decl_maps(&[&buckets.theme, &buckets.root, &buckets.light_variant]);
+    let dark_env = merge_decl_maps(&[&buckets.theme, &buckets.root, &buckets.dark]);
 
     let has_light_dark = light_env.values().any(|(v, _)| value_uses_light_dark(v));
     let has_dark_rules = !buckets.dark.is_empty() || has_light_dark;
@@ -162,9 +160,9 @@ pub fn resolve_css_theme(src: &str, source_label: &str) -> Result<ImportedTheme,
     for (vname, vmap) in &buckets.named_variants {
         let is_dark = is_variant_dark(vname, vmap);
         let merged = if is_dark {
-            merge_maps(&[&buckets.theme, &buckets.root, &buckets.dark, vmap])
+            merge_decl_maps(&[&buckets.theme, &buckets.root, &buckets.dark, vmap])
         } else {
-            merge_maps(&[&buckets.theme, &buckets.root, vmap])
+            merge_decl_maps(&[&buckets.theme, &buckets.root, vmap])
         };
         let layer = resolve_layer(vname, &merged, is_dark, is_dark, src, source_label)?;
         variants.insert(vname.clone(), layer);
@@ -179,153 +177,14 @@ pub fn resolve_css_theme(src: &str, source_label: &str) -> Result<ImportedTheme,
     })
 }
 
-pub(crate) type DeclMap = BTreeMap<String, (CssValue, ByteSpan)>;
-
-#[derive(Debug, Clone)]
-pub(crate) enum ResolvedVal {
-    Color(ColorRgba),
-    LengthPx(f32),
-    Font(String),
+fn format_eval_err(source_label: &str, src: &str, err: EvalError) -> String {
+    let loc = line_col_at(src, err.span.start);
+    format!("{source_label}:{}:{}: {}", loc.line, loc.col, err.message)
 }
 
-pub(crate) fn format_span_err(
-    source_label: &str,
-    src: &str,
-    span: ByteSpan,
-    msg: impl AsRef<str>,
-) -> String {
-    let loc = line_col_at(src, span.start);
-    format!("{source_label}:{}:{}: {}", loc.line, loc.col, msg.as_ref())
-}
-
-#[derive(Default)]
-struct ScopeBuckets {
-    theme: DeclMap,
-    root: DeclMap,
-    light_variant: DeclMap,
-    dark: DeclMap,
-    named_variants: BTreeMap<String, DeclMap>,
-}
-
-#[derive(Clone)]
-enum ScopeTarget {
-    Theme,
-    Root,
-    LightVariant,
-    Dark,
-    Named(String),
-}
-
-fn collect_scope_buckets(sheet: &CssThemeSheet) -> ScopeBuckets {
-    let mut b = ScopeBuckets::default();
-    for rule in &sheet.rules {
-        collect_rule(rule, None, &mut b);
-    }
-    b
-}
-
-fn collect_rule(rule: &ThemeRule, inherited: Option<&ScopeTarget>, out: &mut ScopeBuckets) {
-    let targets = resolve_scope_targets(&rule.scope, inherited);
-    for target in &targets {
-        insert_decls(target, &rule.declarations, out);
-    }
-    let next_inherited = if targets.len() == 1 {
-        targets.first()
-    } else {
-        inherited
-    };
-    for child in &rule.nested {
-        collect_rule(child, next_inherited, out);
-    }
-}
-
-fn resolve_scope_targets(scope: &ThemeScope, inherited: Option<&ScopeTarget>) -> Vec<ScopeTarget> {
-    match scope {
-        ThemeScope::Theme { .. } => vec![ScopeTarget::Theme],
-        ThemeScope::Root => vec![inherited.cloned().unwrap_or(ScopeTarget::Root)],
-        ThemeScope::LightClass => vec![ScopeTarget::LightVariant],
-        ThemeScope::DarkClass => vec![ScopeTarget::Dark],
-        ThemeScope::LayerTheme => vec![inherited.cloned().unwrap_or(ScopeTarget::Root)],
-        ThemeScope::DataTheme(name) | ThemeScope::Variant(name) => {
-            if name.eq_ignore_ascii_case("dark") {
-                vec![ScopeTarget::Dark]
-            } else if name.eq_ignore_ascii_case("light") {
-                vec![ScopeTarget::LightVariant]
-            } else {
-                vec![ScopeTarget::Named(name.clone())]
-            }
-        }
-        ThemeScope::SelectorList(list) => list
-            .iter()
-            .flat_map(|s| resolve_scope_targets(s, inherited))
-            .collect(),
-    }
-}
-
-fn insert_decls(target: &ScopeTarget, decls: &[ThemeDecl], out: &mut ScopeBuckets) {
-    let map = match target {
-        ScopeTarget::Theme => &mut out.theme,
-        ScopeTarget::Root => &mut out.root,
-        ScopeTarget::LightVariant => &mut out.light_variant,
-        ScopeTarget::Dark => &mut out.dark,
-        ScopeTarget::Named(name) => out.named_variants.entry(name.clone()).or_default(),
-    };
-    for d in decls {
-        map.insert(d.name.clone(), (d.value.clone(), d.span));
-    }
-}
-
-fn merge_maps(layers: &[&DeclMap]) -> DeclMap {
-    let mut merged = BTreeMap::new();
-    for layer in layers {
-        for (k, v) in *layer {
-            merged.insert(k.clone(), v.clone());
-        }
-    }
-    merged
-}
-
-fn explicit_color_scheme_dark(env: &DeclMap) -> Option<bool> {
-    if let Some((CssValue::Raw(raw), _)) = env.get("color-scheme") {
-        let trimmed = raw.trim();
-        if trimmed.eq_ignore_ascii_case("dark") {
-            return Some(true);
-        }
-        if trimmed.eq_ignore_ascii_case("light") {
-            return Some(false);
-        }
-    }
-    None
-}
-
-fn is_variant_dark(name: &str, decls: &DeclMap) -> bool {
-    if let Some(explicit) = explicit_color_scheme_dark(decls) {
-        return explicit;
-    }
-    name.eq_ignore_ascii_case("dark")
-}
-
-fn value_uses_light_dark(val: &CssValue) -> bool {
-    match val {
-        CssValue::Color(expr) => color_expr_uses_light_dark(expr),
-        CssValue::Var {
-            fallback: Some(fb), ..
-        } => value_uses_light_dark(fb),
-        _ => false,
-    }
-}
-
-fn color_expr_uses_light_dark(expr: &ColorExpr) -> bool {
-    match expr {
-        ColorExpr::LightDark { .. } => true,
-        ColorExpr::ColorMix { first, second, .. } => {
-            color_expr_uses_light_dark(&first.color) || color_expr_uses_light_dark(&second.color)
-        }
-        ColorExpr::Var {
-            fallback: Some(fb), ..
-        } => value_uses_light_dark(fb),
-        _ => false,
-    }
+#[inline]
+fn rgba8_to_color(c: Rgba8) -> ColorRgba {
+    ColorRgba::rgba(c.r, c.g, c.b, c.a)
 }
 
 fn resolve_layer(
@@ -351,17 +210,26 @@ fn resolve_layer(
         custom: BTreeMap::new(),
     };
 
-    if let Some((val, span)) = env.get("--spacing")
-        && let Some(ResolvedVal::LengthPx(px)) =
-            resolve_value(val, *span, env, is_dark, 0, src, source_label)?
-    {
-        layer.spacing_unit = Some(px);
+    let mut visiting = Vec::new();
+    if let Some((val, span)) = env.get("--spacing") {
+        visiting.clear();
+        visiting.push("--spacing".to_owned());
+        if let Some(ResolvedVal::LengthPx(px)) =
+            resolve_value(val, *span, env, is_dark, 0, &mut visiting)
+                .map_err(|err| format_eval_err(source_label, src, err))?
+        {
+            layer.spacing_unit = Some(px);
+        }
     }
-    if let Some((val, span)) = env.get("--radius")
-        && let Some(ResolvedVal::LengthPx(px)) =
-            resolve_value(val, *span, env, is_dark, 0, src, source_label)?
-    {
-        layer.base_radius = Some(px);
+    if let Some((val, span)) = env.get("--radius") {
+        visiting.clear();
+        visiting.push("--radius".to_owned());
+        if let Some(ResolvedVal::LengthPx(px)) =
+            resolve_value(val, *span, env, is_dark, 0, &mut visiting)
+                .map_err(|err| format_eval_err(source_label, src, err))?
+        {
+            layer.base_radius = Some(px);
+        }
     }
 
     // Track whether each semantic color came from `--color-<role>` (takes precedence over `--<role>`).
@@ -371,7 +239,11 @@ fn resolve_layer(
         if !name.starts_with("--") || name == "--radius" || name == "--spacing" {
             continue;
         }
-        let Some(resolved) = resolve_value(val, *span, env, is_dark, 0, src, source_label)? else {
+        visiting.clear();
+        visiting.push(name.clone());
+        let Some(resolved) = resolve_value(val, *span, env, is_dark, 0, &mut visiting)
+            .map_err(|err| format_eval_err(source_label, src, err))?
+        else {
             continue;
         };
 
@@ -409,7 +281,8 @@ fn resolve_layer(
             continue;
         }
 
-        if let ResolvedVal::Color(rgba) = resolved {
+        if let ResolvedVal::Color(raw) = resolved {
+            let rgba = rgba8_to_color(raw);
             let (stripped, is_prefixed) = if let Some(s) = name.strip_prefix("--color-") {
                 (s, true)
             } else {
@@ -433,10 +306,11 @@ fn resolve_layer(
         }
 
         match resolved {
-            ResolvedVal::Color(rgba) => {
-                layer
-                    .custom
-                    .insert(name.clone(), ResolvedCustomToken::Color(rgba));
+            ResolvedVal::Color(raw) => {
+                layer.custom.insert(
+                    name.clone(),
+                    ResolvedCustomToken::Color(rgba8_to_color(raw)),
+                );
             }
             ResolvedVal::LengthPx(px) => {
                 layer
@@ -456,61 +330,6 @@ fn resolve_layer(
     }
 
     Ok(layer)
-}
-
-pub(crate) fn resolve_value(
-    val: &CssValue,
-    span: ByteSpan,
-    env: &DeclMap,
-    is_dark: bool,
-    depth: usize,
-    src: &str,
-    source_label: &str,
-) -> Result<Option<ResolvedVal>, String> {
-    if depth > 16 {
-        return Err(format_span_err(
-            source_label,
-            src,
-            span,
-            "cyclic CSS `var()` reference detected in theme stylesheet",
-        ));
-    }
-    match val {
-        CssValue::Color(expr) => {
-            let rgba = eval_color_expr(expr, span, env, is_dark, depth, src, source_label)?;
-            Ok(Some(ResolvedVal::Color(rgba)))
-        }
-        CssValue::Var { name, fallback } => {
-            if let Some((target, target_span)) = env.get(name) {
-                resolve_value(target, *target_span, env, is_dark, depth + 1, src, source_label)
-            } else if let Some(fb) = fallback {
-                resolve_value(fb, span, env, is_dark, depth + 1, src, source_label)
-            } else {
-                Err(format_span_err(
-                    source_label,
-                    src,
-                    span,
-                    format!("unresolved CSS variable `{name}`"),
-                ))
-            }
-        }
-        CssValue::Length(len) => Ok(Some(ResolvedVal::LengthPx(css_length_to_px(*len)))),
-        CssValue::Calc(expr) => {
-            let px = eval_calc_expr(expr, span, env, is_dark, depth, src, source_label)?;
-            Ok(Some(ResolvedVal::LengthPx(px)))
-        }
-        CssValue::FontStack(families) => Ok(Some(ResolvedVal::Font(families.join(", ")))),
-        CssValue::Raw(_) => Ok(None),
-    }
-}
-
-fn css_length_to_px(len: CssLength) -> f32 {
-    match len.unit {
-        LengthUnit::Px | LengthUnit::Unitless => len.value,
-        LengthUnit::Rem | LengthUnit::Em => len.value * 16.0,
-        LengthUnit::Ch => len.value * 8.0,
-        _ => len.value,
-    }
 }
 
 fn semantic_text_size_default(name: &str) -> Option<(SemanticTextSize, f32)> {

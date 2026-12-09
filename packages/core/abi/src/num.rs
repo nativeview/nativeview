@@ -71,6 +71,39 @@ pub const fn canonical_f32_bits(v: f32) -> u32 {
     }
 }
 
+/// Converts OKLab `(l, a, b)` coordinates to linear sRGB `[r, g, b]`.
+#[inline]
+pub const fn oklab_to_linear(l: f64, a: f64, b: f64) -> [f64; 3] {
+    let l_ = l + 0.396_337_777_4 * a + 0.215_803_757_3 * b;
+    let m_ = l - 0.105_561_345_8 * a - 0.063_854_172_8 * b;
+    let s_ = l - 0.089_484_177_5 * a - 1.291_485_548_0 * b;
+    let (l3, m3, s3) = (l_ * l_ * l_, m_ * m_ * m_, s_ * s_ * s_);
+    [
+        4.076_741_662_1 * l3 - 3.307_711_591_3 * m3 + 0.230_969_929_2 * s3,
+        -1.268_438_004_6 * l3 + 2.609_757_401_1 * m3 - 0.341_319_396_5 * s3,
+        -0.004_196_086_3 * l3 - 0.703_418_614_7 * m3 + 1.707_614_701_0 * s3,
+    ]
+}
+
+/// Returns `true` when linear sRGB `[r, g, b]` lies within the `[0, 1]` sRGB gamut (with `1e-4` epsilon).
+#[inline]
+pub const fn srgb_in_gamut(rgb: [f64; 3]) -> bool {
+    const EPS: f64 = 1e-4;
+    rgb[0] >= -EPS
+        && rgb[0] <= 1.0 + EPS
+        && rgb[1] >= -EPS
+        && rgb[1] <= 1.0 + EPS
+        && rgb[2] >= -EPS
+        && rgb[2] <= 1.0 + EPS
+}
+
+/// Quantizes a normalized `0.0..=1.0` float to an 8-bit integer (`0..=255`).
+#[inline]
+pub const fn quantize_u8(v: f64) -> u8 {
+    let clamped = if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) };
+    (clamped * 255.0 + 0.5) as u8
+}
+
 /// Stack-formats a decimal `u32` into `buf` without heap allocation.
 #[must_use]
 #[inline]

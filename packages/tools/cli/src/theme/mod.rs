@@ -1,7 +1,5 @@
 //! `nv theme` — Tailwind v4 / shadcn / Uniwind CSS theme importer and WCAG contrast auditor.
 
-mod calc_eval;
-mod color_eval;
 pub mod contrast;
 pub mod emit;
 pub mod resolve;

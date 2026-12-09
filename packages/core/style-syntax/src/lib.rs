@@ -72,6 +72,7 @@
 pub mod classes;
 pub mod css;
 pub mod error;
+pub mod eval;
 pub mod span;
 
 pub use classes::color::{
