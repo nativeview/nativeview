@@ -6,7 +6,7 @@ use nativeview_backend_web_runtime::{WebAppSession, WebSessionApp};
 use nativeview_engine::{NvApp, Viewport};
 use nativeview_example_kitchen_sink_app::{KitchenSinkModule, KITCHEN_SINK_STATE_VERSION};
 
-use crate::apps::{dispatch_viewport_layout, impl_module_web_app};
+use crate::apps::impl_module_web_app;
 use crate::registry::WebAppDescriptor;
 
 pub(crate) struct KitchenSinkWebApp(pub(crate) KitchenSinkModule);
@@ -14,7 +14,6 @@ pub(crate) struct KitchenSinkWebApp(pub(crate) KitchenSinkModule);
 impl_module_web_app!(
     KitchenSinkWebApp, "kitchen-sink", KITCHEN_SINK_STATE_VERSION, nativeview_example_kitchen_sink_app::register_web_systems,
     bind_host = |this, cbs| { this.0.bind_host(cbs); false },
-    viewport = |this, sid, vp| dispatch_viewport_layout(sid, &mut this.0, vp),
     canonical = |sid, _vp, bytes| {
         let mut m = KitchenSinkModule::create(sid);
         if !m.try_restore_state(bytes) { return None; }

@@ -12,9 +12,12 @@ publish = false
 web = ["dep:nativeview-accessibility-web", "dep:nativeview-backend-web", "dep:nativeview-image-web", "dep:nativeview-linking-web", "dep:nativeview-text-input-web", "dep:nativeview-web-html-web"]
 # Browser wasm32 streaming query hydration & `BrowserIssuesRoot` entrypoint.
 browser = ["web", "dep:base64", "dep:nativeview-http-web", "dep:wasm-bindgen", "dep:web-sys"]
+# Opt-in browser E2E probes for `FetchTransport` and cross-origin CORS (`wasm_probe`).
+browser-probes = ["browser", "dep:bytes", "dep:nativeview-timer"]
 
 [dependencies]
 base64 = { workspace = true, optional = true }
+bytes = { workspace = true, optional = true }
 nativeview-abi = { workspace = true }
 nativeview-accessibility-web = { workspace = true, optional = true }
 nativeview-backend-web = { workspace = true, optional = true }
@@ -22,6 +25,7 @@ nativeview-http-web = { workspace = true, optional = true }
 nativeview-image-web = { workspace = true, optional = true }
 nativeview-linking-web = { workspace = true, optional = true }
 nativeview-text-input-web = { workspace = true, optional = true }
+nativeview-timer = { workspace = true, optional = true }
 nativeview-web-html-web = { workspace = true, optional = true }
 nativeview-example-issues-api = { workspace = true }
 nativeview-reactive = { workspace = true }

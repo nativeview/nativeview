@@ -26,6 +26,8 @@ pub mod query_stream_state;
 pub mod wasm_query_stream;
 #[cfg(all(target_arch = "wasm32", feature = "browser"))]
 pub mod browser;
+#[cfg(all(target_arch = "wasm32", feature = "browser-probes"))]
+pub mod wasm_probe;
 
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_example_issues_api::{

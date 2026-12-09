@@ -12,9 +12,6 @@ use wasm_bindgen::prelude::*;
 
 use crate::wasm_shell::{WebAppController, start_shell_surface};
 
-#[cfg(feature = "issues-probes")]
-pub mod probe;
-
 /// Mounts the cross-platform `examples/fullstack-issues` reactive app onto `#<mount_id>`.
 #[wasm_bindgen]
 pub fn start_issues_app(mount_id: &str, api_base: Option<String>) -> Result<WebAppController, JsValue> {
@@ -42,6 +39,6 @@ pub fn start_issues_app(mount_id: &str, api_base: Option<String>) -> Result<WebA
             });
             WebAppSession::new_reactive(sid, app, crate::register_issues_web_systems, backend, vp)
         },
-        mount_hook,
+        mount_hook, None,
     )
 }

@@ -1,13 +1,29 @@
 //! Dev/E2E-only (`dev-probes`) host-services and canvas DPR watcher probe exports.
 
+use std::cell::Cell;
+
 use wasm_bindgen::prelude::*;
 
-fn with_active_host_guard<R>(
-    surface_id: u32,
-    f: impl FnOnce(&crate::host_services::wasm_drain::WebHostRuntimeGuard) -> R,
-) -> Option<R> {
-    nativeview_abi::SurfaceId::from_raw(surface_id)
-        .and_then(|sid| crate::host_services::wasm_drain::with_active_host_guard(sid, f))
+/// Host-shell callbacks wired by `hosts/web-shell` at WASM startup so `dev-probes` can inspect
+/// active surface host guards without `packages/tools/web-probes` depending on `hosts/web-shell`.
+#[derive(Clone, Copy)]
+pub struct HostServicesProbeHooks {
+    pub delivered_theme: fn(nativeview_abi::SurfaceId) -> Option<(u32, Option<nativeview_system_env::ThemeSnapshot>)>,
+    pub direct_env: fn(nativeview_abi::SurfaceId) -> Option<nativeview_abi::NvDirectHostEnv>,
+    pub with_service_slots: fn(nativeview_abi::SurfaceId, &mut dyn FnMut(&nativeview_host_services::ServiceSlots)),
+}
+
+thread_local! {
+    static HOST_HOOKS: Cell<Option<HostServicesProbeHooks>> = const { Cell::new(None) };
+}
+
+/// Registers the active web shell's host-guard inspection hooks for `host_services_*` probes.
+pub fn register_host_services_probe_hooks(hooks: HostServicesProbeHooks) {
+    HOST_HOOKS.with(|slot| slot.set(Some(hooks)));
+}
+
+fn hooks() -> Option<HostServicesProbeHooks> {
+    HOST_HOOKS.with(Cell::get)
 }
 
 /// Returns live host-service Rust & JS closure/listener slab counts for E2E leak verification:
@@ -25,12 +41,22 @@ pub fn host_services_slab_counts() -> Vec<u32> {
 /// last one, `0` before any), or `[]` without a mounted host on that surface.
 #[wasm_bindgen]
 pub fn host_services_delivered_theme(surface_id: u32) -> Vec<u32> {
-    with_active_host_guard(surface_id, |g| {
-        let (n, last) = g.backend().delivered_theme();
-        let (scale, high) = last.map_or((0, 0), |t| (u32::from(t.scale_factor_x100), u32::from(t.contrast == nativeview_abi::ContrastLevel::High)));
-        vec![n, scale, high]
-    })
-    .unwrap_or_default()
+    let Some(sid) = nativeview_abi::SurfaceId::from_raw(surface_id) else {
+        return Vec::new();
+    };
+    let Some(hooks) = hooks() else {
+        return Vec::new();
+    };
+    let Some((n, last)) = (hooks.delivered_theme)(sid) else {
+        return Vec::new();
+    };
+    let (scale, high) = last.map_or((0, 0), |t| {
+        (
+            u32::from(t.scale_factor_x100),
+            u32::from(t.contrast == nativeview_abi::ContrastLevel::High),
+        )
+    });
+    vec![n, scale, high]
 }
 
 /// Calls the active host's `ServiceSlots` linking backend (the generated web host behind the
@@ -41,21 +67,27 @@ pub fn host_services_delivered_theme(surface_id: u32) -> Vec<u32> {
 pub fn host_services_linking(surface_id: u32, op: &str, url: &str) -> JsValue {
     use nativeview_linking::LinkingService;
     let status = |s: nativeview_abi::NvModStatus| JsValue::from(s.as_i32());
-    with_active_host_guard(surface_id, |g| {
-        let services = g.backend().services();
-        let Some(linking) = services.service_slots().get::<LinkingService>() else {
-            return JsValue::UNDEFINED;
+    let Some(sid) = nativeview_abi::SurfaceId::from_raw(surface_id) else {
+        return JsValue::UNDEFINED;
+    };
+    let Some(hooks) = hooks() else {
+        return JsValue::UNDEFINED;
+    };
+    let mut out = JsValue::UNDEFINED;
+    (hooks.with_service_slots)(sid, &mut |slots| {
+        let Some(linking) = slots.get::<LinkingService>() else {
+            return;
         };
-        match op {
+        out = match op {
             "open" => linking.open_url(url).map_or_else(status, |()| JsValue::TRUE),
             "can" => linking.can_open_url(url).map_or_else(status, JsValue::from),
             "take" => linking.take_pending_url().map_or_else(status, |u| u.map_or(JsValue::NULL, JsValue::from)),
             "reinstall" => nativeview_linking_web::WebLinking::install()
                 .map_or_else(|s| JsValue::from(s.as_i32()), |_| JsValue::TRUE),
             _ => JsValue::UNDEFINED,
-        }
-    })
-    .unwrap_or(JsValue::UNDEFINED)
+        };
+    });
+    out
 }
 
 /// Returns `[tracked_canvases, armed_systems, js_watchers, mql_fires]` from `CanvasWebSystem`.
@@ -90,8 +122,13 @@ pub fn host_services_clipboard(surface_id: u32, op: &str) -> JsValue {
 
     match op {
         "take_log" => JsValue::from(LOG.with(|l| l.borrow_mut().drain(..).collect::<Vec<_>>().join("|"))),
-        "read_async" => with_active_host_guard(surface_id, |g| {
-            let env = g.backend().services().direct_env();
+        "read_async" => {
+            let Some(sid) = nativeview_abi::SurfaceId::from_raw(surface_id) else {
+                return JsValue::UNDEFINED;
+            };
+            let Some(env) = hooks().and_then(|h| (h.direct_env)(sid)) else {
+                return JsValue::UNDEFINED;
+            };
             let table = ASYNC_TABLE.with(Arc::clone);
             // SAFETY: `env` belongs to the mounted `WebHostServices` kept alive by the guard;
             // pending async slots are cancelled by `WebHostServices::cancel_pending()` on unmount.
@@ -102,8 +139,7 @@ pub fn host_services_clipboard(surface_id: u32, op: &str) -> JsValue {
                 LOG.with(|l| l.borrow_mut().push(format!("{res:?}")));
             }));
             req_id.map_or(JsValue::NULL, |id| JsValue::from(id as f64))
-        })
-        .unwrap_or(JsValue::UNDEFINED),
+        }
         _ => JsValue::UNDEFINED,
     }
 }

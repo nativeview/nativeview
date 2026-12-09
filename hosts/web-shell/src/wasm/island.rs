@@ -11,7 +11,7 @@ use nativeview_island_web::IslandMountHandle;
 use wasm_bindgen::prelude::*;
 
 use crate::registry::{find_app, schema_version_for_slug};
-use crate::wasm_shell::start_shell_surface_with_tv;
+use crate::wasm_shell::start_shell_surface;
 
 thread_local! {
     static NEXT_ISLAND_SURFACE_ID: Cell<u32> = const { Cell::new(100) };
@@ -43,16 +43,9 @@ fn mount_for_slug(
         snapshot_key: Some(island_storage_key(app.slug, Some(mount_id))),
         reset: force_reset || cfg.reset,
     };
-    let ctrl = start_shell_surface_with_tv(
-        app.app_name,
-        sid,
-        mount_id,
-        ws_url,
-        hydrate,
-        mode,
-        move |s, b, v| app.build_session(s, b, v),
-        None,
-        app.attach_tv,
+    let ctrl = start_shell_surface(
+        app.app_name, sid, mount_id, ws_url, hydrate, mode,
+        move |s, b, v| app.build_session(s, b, v), None, app.attach_tv,
     )?;
     Ok(Box::new(ctrl))
 }

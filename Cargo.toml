@@ -70,6 +70,7 @@ members = [
     "packages/tools/bench",
     "packages/tools/bench-schema",
     "packages/tools/web-dom-bench",
+    "packages/tools/web-probes",
     "packages/tools/golden",
     "packages/tools/import-rn-tests",
     "packages/tools/progress-schema",
@@ -247,6 +248,7 @@ nativeview-golden = { path = "packages/tools/golden" }
 nativeview-host-conformance = { path = "packages/tools/host-conformance" }
 nativeview-progress-schema = { path = "packages/tools/progress-schema" }
 nativeview-test-support = { path = "packages/tools/test-support" }
+nativeview-web-probes = { path = "packages/tools/web-probes" }
 nativeview-scaffold = { path = "packages/tools/scaffold" }
 nativeview-workspace-hack = { path = "packages/tools/workspace-hack" }
 nativeview-hash = { version = "0.1.0-rc.1", path = "packages/core/hash" }

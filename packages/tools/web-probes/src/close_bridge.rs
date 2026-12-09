@@ -32,8 +32,8 @@ use nativeview_web_html::{HtmlSemantics, PopoverMode, SemanticElement};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 
-use crate::session::WebAppSession;
-use crate::wasm_dom_probe::{
+use nativeview_backend_web_runtime::WebAppSession;
+use crate::dom::{
     ProbeResult, body, check, commit, document, matches, new_store, query, report,
 };
 
@@ -115,7 +115,7 @@ fn arm() -> ProbeResult {
     let host = doc.create_element("div").map_err(|_| "create host")?;
     body_el.append_child(&host).map_err(|_| "append host")?;
     let mut web = WebBackend::mount_into(host.clone());
-    nativeview_example_issues_client::register_web_systems(web.table_registry_mut());
+    crate::register_ui_web_systems(web.table_registry_mut());
     let mut store = new_store();
     commit(&mut web, &mut store, |tx| {
         let _ = tx.create_at(NodeId::ROOT);
@@ -169,7 +169,7 @@ fn arm() -> ProbeResult {
     let mut nested_session = WebAppSession::new_reactive(
         SurfaceId::ROOT,
         ReactiveRuntimeApp::from_view(SurfaceId::ROOT, bare_nested_popover_dialog_app),
-        crate::register_issues_web_systems,
+        crate::register_ui_web_systems,
         nested_backend,
         viewport,
     );

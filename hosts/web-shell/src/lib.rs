@@ -23,20 +23,10 @@ pub mod wasm;
 pub use host as host_services;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use wasm::appearance as wasm_appearance;
-#[cfg(all(target_arch = "wasm32", feature = "issues-probes"))]
-pub use wasm::issues::probe as wasm_issues_probe;
 #[cfg(target_arch = "wasm32")]
 pub use wasm::island as wasm_island;
 #[cfg(all(target_arch = "wasm32", feature = "app-issues"))]
 pub use wasm::issues as wasm_issues;
-#[cfg(all(target_arch = "wasm32", feature = "issues-probes"))]
-pub use wasm::probes::{
-    close_bridge as wasm_close_bridge_probe, dom as wasm_dom_probe, overlay as wasm_overlay_probe,
-};
-#[cfg(all(target_arch = "wasm32", any(feature = "issues-probes", feature = "dev-probes")))]
-pub use wasm::probes::tv as wasm_tv_probe;
-#[cfg(all(target_arch = "wasm32", feature = "dev-probes"))]
-pub use wasm::probes::semantic_style as wasm_probe;
 #[cfg(target_arch = "wasm32")]
 pub use wasm::shell as wasm_shell;
 
@@ -67,6 +57,8 @@ pub fn register_dev_web_systems(backend: &mut nativeview_backend_web::WebBackend
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn install_panic_hook() {
     std::panic::set_hook(Box::new(|info| web_sys::console::error_1(&format!("[NV Web Panic] {info}").into())));
+    #[cfg(feature = "dev-probes")]
+    host::probe_hooks::register_host_services_probe_hooks();
 }
 
 pub use app_sessions::WebAppSessionExt;
@@ -88,14 +80,14 @@ pub use wasm_shell::NvWebHost;
 pub use nativeview_backend_web_runtime::SsrRenderResult;
 #[cfg(all(target_arch = "wasm32", feature = "multi-window"))]
 pub use nativeview_backend_web_runtime::{broadcast_window_commands, close_popup_window, open_popup_window, WebPopupController};
-#[cfg(all(target_arch = "wasm32", feature = "issues-probes"))]
-pub use wasm_dom_probe::{nv_probe_container_root_hydration, nv_probe_native_overlays};
 #[cfg(all(target_arch = "wasm32", feature = "app-issues"))]
 pub use wasm_issues::start_issues_app;
 #[cfg(all(target_arch = "wasm32", feature = "issues-probes"))]
-pub use wasm_issues_probe::{nv_probe_cross_origin_cors, nv_probe_fetch_transport};
-#[cfg(all(target_arch = "wasm32", feature = "dev-probes"))]
-pub use wasm_probe::run_semantic_style_hydration_probe;
+pub use nativeview_example_issues_client::wasm_probe::{
+    nv_probe_cross_origin_cors, nv_probe_fetch_transport,
+};
+#[cfg(all(target_arch = "wasm32", any(feature = "issues-probes", feature = "dev-probes")))]
+pub use nativeview_web_probes::*;
 #[cfg(target_arch = "wasm32")]
 pub use wasm_shell::{
     active_shell_count, active_surface_ids, hydrate_web_app, hydrate_web_app_on_surface,

@@ -56,30 +56,15 @@ app-issues = [
 # production `app-issues`).
 issues-probes = [
     "app-issues",
-    "dep:bytes",
-    "dep:nativeview-http-web",
-    "dep:nativeview-rpc",
-    "dep:nativeview-test-support",
-    "dep:nativeview-timer",
-    "dep:nativeview-tv-web",
-    "dep:nativeview-ui",
+    "nativeview-example-issues-client/browser-probes",
+    "dep:nativeview-web-probes",
+    "nativeview-web-probes/issues-probes",
 ]
-# E2E-only dev probes (`wasm_probe.rs`), enabled by `dev`.
+# E2E-only dev probes (`packages/tools/web-probes`), enabled by `dev`.
 dev-probes = [
     "web-host-services",
-    "dep:nativeview-canvas",
-    "dep:nativeview-canvas-web",
-    "dep:nativeview-charts",
-    "dep:nativeview-charts-web",
-    "dep:nativeview-gauge",
-    "dep:nativeview-gauge-web",
-    "dep:nativeview-native-component",
-    "dep:nativeview-native-component-web",
-    "dep:nativeview-shader",
-    "dep:nativeview-shader-web",
-    "dep:nativeview-svg",
-    "dep:nativeview-svg-web",
-    "dep:nativeview-tv-web",
+    "dep:nativeview-web-probes",
+    "nativeview-web-probes/dev-probes",
 ]
 # `nv dev` Tier-1/2 hot-reload WebSocket (binary NV_HOT_PATCH), the `NvWebHost` NvWireFrame
 # pairing client, and the dev E2E probes.
@@ -122,23 +107,16 @@ nativeview-blur-web = { workspace = true, optional = true }
 nativeview-button-web = { workspace = true, optional = true }
 nativeview-canvas = { workspace = true, optional = true }
 nativeview-canvas-web = { workspace = true, optional = true }
-nativeview-charts = { workspace = true, optional = true }
-nativeview-charts-web = { workspace = true, optional = true }
 nativeview-checkbox-web = { workspace = true, optional = true }
 nativeview-color-picker-web = { workspace = true, optional = true }
 nativeview-date-picker-web = { workspace = true, optional = true }
 nativeview-date-text-web = { workspace = true, optional = true }
-nativeview-gauge = { workspace = true, optional = true }
-nativeview-gauge-web = { workspace = true, optional = true }
 nativeview-image-web = { workspace = true, optional = true }
 nativeview-progress-web = { workspace = true, optional = true }
 nativeview-segmented-control-web = { workspace = true, optional = true }
 nativeview-select-web = { workspace = true, optional = true }
-nativeview-shader = { workspace = true, optional = true }
-nativeview-shader-web = { workspace = true, optional = true }
 nativeview-slider-web = { workspace = true, optional = true }
 nativeview-stepper-web = { workspace = true, optional = true }
-nativeview-svg = { workspace = true, optional = true }
 nativeview-svg-web = { workspace = true, optional = true }
 nativeview-text-input-web = { workspace = true, optional = true }
 nativeview-time-picker-web = { workspace = true, optional = true }
@@ -172,24 +150,16 @@ nativeview-linking = { workspace = true, optional = true }
 nativeview-linking-web = { workspace = true, optional = true }
 nativeview-share = { workspace = true, optional = true }
 nativeview-share-web = { workspace = true, optional = true }
-nativeview-native-component = { workspace = true, optional = true }
-nativeview-native-component-web = { workspace = true, optional = true }
 nativeview-system-env-web = { workspace = true }
 nativeview-video = { workspace = true, optional = true }
 nativeview-video-web = { workspace = true, optional = true }
 nativeview-web-auth = { workspace = true, optional = true }
 nativeview-web-auth-web = { workspace = true, optional = true }
+nativeview-web-probes = { workspace = true, optional = true }
 nativeview-webview = { workspace = true, optional = true }
 nativeview-webview-web = { workspace = true, optional = true }
 nativeview-example-kitchen-sink-app = { workspace = true, optional = true }
 nativeview-studio-workspace-app = { workspace = true, optional = true }
-bytes = { workspace = true, optional = true }
-nativeview-ui = { workspace = true, optional = true }
-nativeview-tv-web = { workspace = true, optional = true }
-nativeview-test-support = { workspace = true, optional = true }
-nativeview-rpc = { workspace = true, optional = true }
-nativeview-http-web = { workspace = true, optional = true }
-nativeview-timer = { workspace = true, optional = true }
 nativeview-example-issues-api = { workspace = true, optional = true }
 nativeview-example-issues-client = { workspace = true, optional = true }
 

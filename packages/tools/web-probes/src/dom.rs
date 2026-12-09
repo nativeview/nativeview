@@ -139,7 +139,7 @@ fn run_native_overlays() -> ProbeResult {
 
 fn drive_native_overlays(host: &web_sys::Element) -> ProbeResult {
     let mut web = WebBackend::mount_into(host.clone());
-    nativeview_example_issues_client::register_web_systems(web.table_registry_mut());
+    crate::register_ui_web_systems(web.table_registry_mut());
     let mut store = new_store();
     let (dialog_n, popover_n) = (NodeId::new(2, 0), NodeId::new(3, 0));
     commit(&mut web, &mut store, |tx| {

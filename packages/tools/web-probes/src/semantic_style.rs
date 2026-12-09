@@ -35,7 +35,12 @@ thread_local! {
 }
 
 fn new_probe_web(mut web: WebBackend) -> WebBackend {
-    crate::register_dev_web_systems(&mut web);
+    let reg = web.table_registry_mut();
+    nativeview_web_html_web::register_web_html_systems(reg);
+    nativeview_accessibility_web::register_accessibility_web_tables(reg);
+    nativeview_linking_web::register_linking_web_tables(reg);
+    web.register_table_system(nativeview_canvas_web::CanvasWebSystem::new())
+        .register_table_system(nativeview_text_input_web::TextInputWebSystem::new());
     web
 }
 

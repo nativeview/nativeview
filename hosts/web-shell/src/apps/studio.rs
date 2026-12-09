@@ -8,7 +8,7 @@ use nativeview_backend_web_runtime::{WebAppSession, WebSessionApp};
 use nativeview_engine::{NvApp, Viewport};
 use nativeview_studio_workspace_app::{StudioHostServices, StudioWorkspaceModule, STUDIO_SNAPSHOT_SCHEMA_VERSION};
 
-use crate::apps::{dispatch_viewport_layout, impl_module_web_app};
+use crate::apps::impl_module_web_app;
 use crate::registry::WebAppDescriptor;
 
 struct StudioWebApp(StudioWorkspaceModule);
@@ -16,7 +16,6 @@ struct StudioWebApp(StudioWorkspaceModule);
 impl_module_web_app!(
     StudioWebApp, "studio", STUDIO_SNAPSHOT_SCHEMA_VERSION, nativeview_studio_workspace_app::register_web_systems,
     bind_host = |this, cbs| this.0.bind_host_sync(cbs),
-    viewport = |this, sid, vp| dispatch_viewport_layout(sid, &mut this.0, vp),
     canonical = |sid, _vp, bytes| {
         let mut m = StudioWorkspaceModule::with_services(sid, Arc::new(StudioHostServices::new()));
         if !m.try_restore_state(bytes) { return None; }

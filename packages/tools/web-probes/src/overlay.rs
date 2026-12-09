@@ -17,8 +17,8 @@ use nativeview_ui::prelude::*;
 use nativeview_view::{Text, View, view};
 use wasm_bindgen::prelude::*;
 
-use crate::session::WebAppSession;
-use crate::wasm_dom_probe::{check, query, report};
+use nativeview_backend_web_runtime::WebAppSession;
+use crate::dom::{check, query, report};
 
 #[wasm_bindgen(inline_js = "
 export function nv_probe_overlay_click(el, x, y) {
@@ -108,7 +108,7 @@ fn mount() -> Result<String, String> {
     let mut session = WebAppSession::new_reactive(
         SurfaceId::ROOT,
         ReactiveRuntimeApp::from_view(SurfaceId::ROOT, probe_dialog_app),
-        crate::register_issues_web_systems,
+        crate::register_ui_web_systems,
         backend,
         viewport,
     );

@@ -19,6 +19,8 @@ use nativeview_haptics::{HapticsService, box_haptics_host_ops};
 use nativeview_haptics_web::WebHaptics;
 use nativeview_host_services::{CompletionSink, HostCallbackBridge, HostEvent, HostServiceProvider, HostServiceRegistry, InvokeResult, ServiceError, ServiceSlots, TypedEventBus};
 
+#[cfg(all(target_arch = "wasm32", feature = "dev-probes"))]
+pub(crate) mod probe_hooks;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
 use nativeview_linking::LinkingService;
@@ -221,21 +223,14 @@ pub(crate) mod wasm_drain {
     pub(crate) struct WebShellDrainBackend {
         services: Arc<WebHostServices>,
         theme_override: HostThemeOverride,
-        /// `(theme_changed events delivered, the last one)` to this surface's session.
         #[cfg(feature = "dev-probes")]
-        delivered_theme: std::cell::Cell<(u32, Option<nativeview_system_env::ThemeSnapshot>)>,
+        delivered_theme: super::probe_hooks::DeliveredThemeTracker,
     }
 
     #[cfg(feature = "dev-probes")]
     impl WebShellDrainBackend {
         pub(crate) fn services(&self) -> &Arc<WebHostServices> { &self.services }
         pub(crate) fn delivered_theme(&self) -> (u32, Option<nativeview_system_env::ThemeSnapshot>) { self.delivered_theme.get() }
-        fn record_delivered_theme(&self, evs: &[WebDirectEvent]) {
-            for ev in evs.iter().filter(|ev| ev.service_id == nativeview_system_env::NV_MOD_SYSTEM_ENV_SERVICE_ID && ev.event_id == nativeview_system_env::EVENT_THEME_CHANGED) {
-                let (n, _) = self.delivered_theme.get();
-                self.delivered_theme.set((n + 1, nativeview_system_env::ThemeSnapshot::from_repr_c_bytes(&ev.payload).ok()));
-            }
-        }
     }
 
     impl WebHostDrainBackend for WebShellDrainBackend {
@@ -253,7 +248,7 @@ pub(crate) mod wasm_drain {
             if self.services.drain_direct_into(completions, events) > 0 {
                 apply_host_theme_override_to_events(&self.theme_override, events);
                 #[cfg(feature = "dev-probes")]
-                self.record_delivered_theme(events);
+                self.delivered_theme.record(events);
                 let _ = session.dispatch_direct_items(completions, events);
             }
             self.services.completion_sink().queued_count() > 0 || self.services.direct_state().has_queued()
@@ -300,7 +295,7 @@ pub(crate) mod wasm_drain {
                 services,
                 theme_override,
                 #[cfg(feature = "dev-probes")]
-                delivered_theme: std::cell::Cell::new((0, None)),
+                delivered_theme: Default::default(),
             }),
             session,
         ));

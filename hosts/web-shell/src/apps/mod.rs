@@ -27,14 +27,15 @@ macro_rules! impl_module_web_app {
     (
         $ty:ident, $slug:literal, $ver:expr, $reg:path,
         bind_host = |$s_bh:ident, $cbs:ident| $bh:expr,
-        viewport = |$s_vp:ident, $sid_vp:ident, $vp:ident| $vp_body:expr,
         canonical = |$sid_c:ident, $vp_c:ident, $bytes:ident| $canon:expr
     ) => {
         impl nativeview_backend_web_runtime::WebSessionApp for $ty {
             fn register_web_systems(&self, b: &mut nativeview_backend_web::WebBackend) { $reg(b.table_registry_mut()); let _ = nativeview_shortcuts_web::install_shortcuts_web(b); }
             fn app_slug(&self) -> Option<&'static str> { Some($slug) }
             fn schema_version(&self) -> u32 { $ver }
-            fn apply_initial_viewport(&mut self, $sid_vp: nativeview_abi::SurfaceId, $vp: nativeview_engine::Viewport) { let $s_vp = self; $vp_body }
+            fn apply_initial_viewport(&mut self, sid: nativeview_abi::SurfaceId, vp: nativeview_engine::Viewport) {
+                crate::apps::dispatch_viewport_layout(sid, &mut self.0, vp);
+            }
             fn commit_to_timed(&mut self, f: nativeview_abi::FrameId, b: &mut nativeview_backend_web::WebBackend) -> Result<(u64, nativeview_engine::BackendApplyStats), nativeview_engine::BackendError> { self.0.commit_to_timed(f, b) }
             fn store(&self) -> &nativeview_store::NodeStore { self.0.surface().store() }
             #[cfg(feature = "dev")]

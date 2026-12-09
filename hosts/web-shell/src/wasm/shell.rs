@@ -99,40 +99,51 @@ impl IslandMountHandle for WebAppController {
     fn hydration_mismatch_count(&self) -> usize { self.inner.hydration_mismatch_count() }
 }
 
+macro_rules! delegate_wasm {
+    ($ty:ty, $field:tt, {
+        $($(#[$m:meta])* $name:ident($($arg:ident: $aty:ty),*) -> $ret:ty;)*
+    }) => {
+        #[wasm_bindgen]
+        impl $ty {
+            $($(#[$m])* pub fn $name(&self, $($arg: $aty),*) -> $ret { self.$field.$name($($arg),*) })*
+        }
+    };
+}
+
+delegate_wasm!(WebAppController, inner, {
+    #[wasm_bindgen(getter)] app_name() -> String;
+    #[wasm_bindgen(getter)] mount_id() -> String;
+    #[wasm_bindgen(getter)] surface_id() -> u32;
+    node_count() -> usize;
+    render_html() -> String;
+    render_ssr_bundle() -> SsrRenderResult;
+    is_hydrated() -> bool;
+    hydration_mismatch_count() -> usize;
+    hydration_mismatch_details() -> String;
+    hydration_adopted_count() -> usize;
+    hydration_replaced_count() -> usize;
+    hydration_seeded_rules() -> usize;
+    stylesheet_rule_count() -> usize;
+    hydration_replayed_events() -> usize;
+    hydration_reconciled_dirty_controls() -> usize;
+    restored_from_snapshot() -> bool;
+    save_snapshot_now() -> bool;
+    clear_snapshot() -> ();
+    keyboard_inset_height() -> f32;
+    keyboard_visible() -> bool;
+    dispatch_viewport_resize(w: f32, h: f32) -> Result<bool, JsValue>;
+    dispatch_keydown(key: &str, meta: bool, ctrl: bool) -> Result<bool, JsValue>;
+    set_suspended(paused: bool) -> ();
+    unmount() -> ();
+    read_dropped_file(handle_id: u64) -> Result<js_sys::Promise, JsValue>;
+    dropped_file_count() -> usize;
+    has_drag_source_listeners() -> bool;
+    has_drop_target_listeners() -> bool;
+    has_any_drag_listeners() -> bool;
+});
+
 #[wasm_bindgen]
 impl WebAppController {
-    #[wasm_bindgen(getter)]
-    pub fn app_name(&self) -> String { self.inner.app_name() }
-    #[wasm_bindgen(getter)]
-    pub fn mount_id(&self) -> String { self.inner.mount_id() }
-    #[wasm_bindgen(getter)]
-    pub fn surface_id(&self) -> u32 { self.inner.surface_id() }
-    pub fn node_count(&self) -> usize { self.inner.node_count() }
-    pub fn render_html(&self) -> String { self.inner.render_html() }
-    pub fn render_ssr_bundle(&self) -> SsrRenderResult { self.inner.render_ssr_bundle() }
-    pub fn is_hydrated(&self) -> bool { self.inner.is_hydrated() }
-    pub fn hydration_mismatch_count(&self) -> usize { self.inner.hydration_mismatch_count() }
-    pub fn hydration_mismatch_details(&self) -> String { self.inner.hydration_mismatch_details() }
-    pub fn hydration_adopted_count(&self) -> usize { self.inner.hydration_adopted_count() }
-    pub fn hydration_replaced_count(&self) -> usize { self.inner.hydration_replaced_count() }
-    pub fn hydration_seeded_rules(&self) -> usize { self.inner.hydration_seeded_rules() }
-    pub fn stylesheet_rule_count(&self) -> usize { self.inner.stylesheet_rule_count() }
-    pub fn hydration_replayed_events(&self) -> usize { self.inner.hydration_replayed_events() }
-    pub fn hydration_reconciled_dirty_controls(&self) -> usize { self.inner.hydration_reconciled_dirty_controls() }
-    pub fn restored_from_snapshot(&self) -> bool { self.inner.restored_from_snapshot() }
-    pub fn save_snapshot_now(&self) -> bool { self.inner.save_snapshot_now() }
-    pub fn clear_snapshot(&self) { self.inner.clear_snapshot(); }
-    pub fn keyboard_inset_height(&self) -> f32 { self.inner.keyboard_inset_height() }
-    pub fn keyboard_visible(&self) -> bool { self.inner.keyboard_visible() }
-    pub fn dispatch_viewport_resize(&self, w: f32, h: f32) -> Result<bool, JsValue> { self.inner.dispatch_viewport_resize(w, h) }
-    pub fn dispatch_keydown(&self, key: &str, meta: bool, ctrl: bool) -> Result<bool, JsValue> { self.inner.dispatch_keydown(key, meta, ctrl) }
-    pub fn set_suspended(&self, paused: bool) { self.inner.set_suspended(paused); }
-    pub fn unmount(&self) { self.inner.unmount(); }
-    pub fn read_dropped_file(&self, handle_id: u64) -> Result<js_sys::Promise, JsValue> { self.inner.read_dropped_file(handle_id) }
-    pub fn dropped_file_count(&self) -> usize { self.inner.dropped_file_count() }
-    pub fn has_drag_source_listeners(&self) -> bool { self.inner.has_drag_source_listeners() }
-    pub fn has_drop_target_listeners(&self) -> bool { self.inner.has_drop_target_listeners() }
-    pub fn has_any_drag_listeners(&self) -> bool { self.inner.has_any_drag_listeners() }
     pub fn inspector_flags(&self) -> u8 { self.inner.session().borrow().backend().inspector_flags().bits() }
     pub fn set_inspector_flags(&self, flags: u8) -> u8 {
         set_inspector_flags_synced(&mut self.inner.session().borrow_mut(), InspectorFlags::from_bits_truncate(flags)).bits()
@@ -154,24 +165,7 @@ impl WebAppController {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn start_shell_surface<F>(
-    app_name: &'static str,
-    surface_id: SurfaceId,
-    mount_id: &str,
-    ws_url: Option<String>,
-    hydrate: bool,
-    mode: MountMode,
-    build_session: F,
-    mount_hook: Option<MountHook>,
-) -> Result<WebAppController, JsValue>
-where
-    F: FnOnce(SurfaceId, WebBackend, Viewport) -> WebAppSession,
-{
-    start_shell_surface_with_tv(app_name, surface_id, mount_id, ws_url, hydrate, mode, build_session, mount_hook, None)
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn start_shell_surface_with_tv<F>(
+pub(crate) fn start_shell_surface<F: FnOnce(SurfaceId, WebBackend, Viewport) -> WebAppSession>(
     app_name: &'static str,
     surface_id: SurfaceId,
     mount_id: &str,
@@ -181,10 +175,7 @@ pub(crate) fn start_shell_surface_with_tv<F>(
     build_session: F,
     mount_hook: Option<MountHook>,
     attach_tv: Option<AttachTvExtensionFn>,
-) -> Result<WebAppController, JsValue>
-where
-    F: FnOnce(SurfaceId, WebBackend, Viewport) -> WebAppSession,
-{
+) -> Result<WebAppController, JsValue> {
     let host_theme_override: HostThemeOverride = Rc::new(Cell::new(None));
     #[cfg(feature = "web-host-services")]
     let web_host = WebHostServices::new_for_surface(nativeview_abi::SurfaceToken::new(
@@ -201,14 +192,10 @@ where
 
     #[cfg(feature = "web-host-services")]
     let web_host_pre = std::sync::Arc::clone(&web_host);
-    let on_pre_boot_session = Box::new(move |session: &mut WebAppSession, should_hydrate: bool| {
+    let on_pre_boot_session = Box::new(move |session: &mut WebAppSession, _should_hydrate: bool| {
         session.set_on_unbind(Some(Box::new(|b: &mut WebBackend| b.set_inspector_flags(InspectorFlags::NONE))));
         #[cfg(feature = "web-host-services")]
-        if !should_hydrate {
-            session.bind_web_host_services(std::sync::Arc::clone(&web_host_pre));
-        }
-        #[cfg(not(feature = "web-host-services"))]
-        let _ = should_hydrate;
+        if !_should_hydrate { session.bind_web_host_services(std::sync::Arc::clone(&web_host_pre)); }
     });
 
     #[cfg(feature = "web-host-services")]
@@ -217,27 +204,20 @@ where
         #[cfg(feature = "web-host-services")]
         {
             *g_m.borrow_mut() = Some(install_web_host_drain(
-                surface_id,
-                std::sync::Arc::clone(&wh_m),
-                Rc::downgrade(mounted.session()),
-                Rc::clone(&th_m),
+                surface_id, std::sync::Arc::clone(&wh_m), Rc::downgrade(mounted.session()), Rc::clone(&th_m),
             ));
         }
-        if let Some(hook) = mount_hook {
-            hook(mounted);
-        }
+        if let Some(hook) = mount_hook { hook(mounted); }
     });
 
     #[cfg(feature = "web-host-services")]
     let wh_b = std::sync::Arc::clone(&web_host);
     let env_boot = std::sync::Arc::clone(&system_env);
-    let on_boot_ready = Box::new(move |guard: &mut WebAppSession, _window: &web_sys::Window, should_hydrate: bool| {
+    let on_boot_ready = Box::new(move |guard: &mut WebAppSession, _window: &web_sys::Window, _should_hydrate: bool| {
         #[cfg(feature = "web-host-services")]
-        if should_hydrate && guard.bind_web_host_services(std::sync::Arc::clone(&wh_b)) {
+        if _should_hydrate && guard.bind_web_host_services(std::sync::Arc::clone(&wh_b)) {
             guard.render_initial().map_err(|e| JsValue::from_str(&format!("post-hydration host render failed: {e}")))?;
         }
-        #[cfg(not(feature = "web-host-services"))]
-        let _ = should_hydrate;
         dispatch_appearance(guard, live_theme(&env_boot));
         Ok(())
     });
@@ -284,37 +264,41 @@ fn resolve_app(slug: &str) -> Result<crate::registry::WebAppDescriptor, JsValue>
     })
 }
 
+fn boot_web_app(slug: &str, sid: u32, mount_id: &str, ws_url: Option<String>, hydrate: bool) -> Result<WebAppController, JsValue> {
+    let app = resolve_app(slug)?;
+    start_shell_surface(app.app_name, parse_surface_id(sid)?, mount_id, ws_url, hydrate, MountMode::Standalone, move |s, b, v| app.build_session(s, b, v), None, app.attach_tv)
+}
+
+fn render_ssr_session(slug: &str, kind: &str) -> Result<WebAppSession, JsValue> {
+    let app = resolve_app(slug)?;
+    let mut s = app.build_session(DEFAULT_SURFACE_ID, WebBackend::new(), Viewport { width: 1280.0, height: 800.0, scale_factor: 1.0 });
+    s.render_initial().map_err(|e| JsValue::from_str(&format!("{} {kind} render failed: {e}", app.slug)))?;
+    Ok(s)
+}
+
 #[wasm_bindgen]
 pub fn start_web_app(slug: &str, mount_id: &str, ws_url: Option<String>) -> Result<WebAppController, JsValue> {
-    start_web_app_on_surface(slug, DEFAULT_SURFACE_ID.raw(), mount_id, ws_url)
+    boot_web_app(slug, DEFAULT_SURFACE_ID.raw(), mount_id, ws_url, false)
 }
 #[wasm_bindgen]
 pub fn start_web_app_on_surface(slug: &str, sid: u32, mount_id: &str, ws_url: Option<String>) -> Result<WebAppController, JsValue> {
-    let app = resolve_app(slug)?;
-    start_shell_surface_with_tv(app.app_name, parse_surface_id(sid)?, mount_id, ws_url, false, MountMode::Standalone, move |s, b, v| app.build_session(s, b, v), None, app.attach_tv)
+    boot_web_app(slug, sid, mount_id, ws_url, false)
 }
 #[wasm_bindgen]
 pub fn hydrate_web_app(slug: &str, mount_id: &str, ws_url: Option<String>) -> Result<WebAppController, JsValue> {
-    hydrate_web_app_on_surface(slug, DEFAULT_SURFACE_ID.raw(), mount_id, ws_url)
+    boot_web_app(slug, DEFAULT_SURFACE_ID.raw(), mount_id, ws_url, true)
 }
 #[wasm_bindgen]
 pub fn hydrate_web_app_on_surface(slug: &str, sid: u32, mount_id: &str, ws_url: Option<String>) -> Result<WebAppController, JsValue> {
-    let app = resolve_app(slug)?;
-    start_shell_surface_with_tv(app.app_name, parse_surface_id(sid)?, mount_id, ws_url, true, MountMode::Standalone, move |s, b, v| app.build_session(s, b, v), None, app.attach_tv)
+    boot_web_app(slug, sid, mount_id, ws_url, true)
 }
 #[wasm_bindgen]
 pub fn render_web_app_ssr_bundle(slug: &str) -> Result<SsrRenderResult, JsValue> {
-    let app = resolve_app(slug)?;
-    let mut s = app.build_session(DEFAULT_SURFACE_ID, WebBackend::new(), Viewport { width: 1280.0, height: 800.0, scale_factor: 1.0 });
-    s.render_initial().map_err(|e| JsValue::from_str(&format!("{} SSR render failed: {e}", app.slug)))?;
-    Ok(SsrRenderResult::from_output(s.render_ssr()))
+    Ok(SsrRenderResult::from_output(render_ssr_session(slug, "SSR")?.render_ssr()))
 }
 #[wasm_bindgen]
 pub fn render_web_app_ssr_document(slug: &str, title: &str) -> Result<String, JsValue> {
-    let app = resolve_app(slug)?;
-    let mut s = app.build_session(DEFAULT_SURFACE_ID, WebBackend::new(), Viewport { width: 1280.0, height: 800.0, scale_factor: 1.0 });
-    s.render_initial().map_err(|e| JsValue::from_str(&format!("{} SSR document render failed: {e}", app.slug)))?;
-    Ok(s.render_ssr_document(&nativeview_backend_web::SsrDocumentOptions { title: title.to_owned(), ..Default::default() }))
+    Ok(render_ssr_session(slug, "SSR document")?.render_ssr_document(&nativeview_backend_web::SsrDocumentOptions { title: title.to_owned(), ..Default::default() }))
 }
 
 /// Live `NvWireFrame` binary WebSocket thin-client host with explicit shell table/system registrars.
@@ -331,17 +315,21 @@ impl NvWebHost {
     pub fn connect_pair_ws(mount_id: &str, url: &str, token: &str) -> Result<NvWebHost, JsValue> {
         nativeview_backend_web_runtime::PairedWebHost::connect_pair_ws(mount_id, url, token, crate::register_dev_web_systems, nativeview_web_html::register_web_html_tables).map(Self)
     }
-    pub fn attach_pair_socket(&self, socket: web_sys::WebSocket) { self.0.attach_pair_socket(socket); }
-    pub fn build_pair_hello(&self) -> Vec<u8> { self.0.build_pair_hello() }
-    pub fn on_pair_binary_message(&self, raw: &[u8]) -> Result<Vec<u8>, JsValue> { self.0.on_pair_binary_message(raw) }
-    pub fn take_outbound_message(&self) -> Option<Vec<u8>> { self.0.take_outbound_message() }
-    pub fn flush_dom_events(&self) -> Result<Option<Vec<u8>>, JsValue> { self.0.flush_dom_events() }
-    pub fn dispatch_viewport_resize(&self, width: f32, height: f32) -> Result<Option<Vec<u8>>, JsValue> { self.0.dispatch_viewport_resize(width, height) }
-    pub fn dispatch_keydown(&self, key: &str, meta: bool, ctrl: bool) -> Result<Option<Vec<u8>>, JsValue> { self.0.dispatch_keydown(key, meta, ctrl) }
-    pub fn is_connected(&self) -> bool { self.0.is_connected() }
-    pub fn session_id(&self) -> u32 { self.0.session_id() }
-    pub fn frames_received(&self) -> u64 { self.0.frames_received() }
-    pub fn node_count(&self) -> usize { self.0.node_count() }
-    pub fn render_html(&self) -> String { self.0.render_html() }
-    pub fn disconnect(&self) { self.0.disconnect(); }
 }
+
+#[cfg(feature = "dev")]
+delegate_wasm!(NvWebHost, 0, {
+    attach_pair_socket(socket: web_sys::WebSocket) -> ();
+    build_pair_hello() -> Vec<u8>;
+    on_pair_binary_message(raw: &[u8]) -> Result<Vec<u8>, JsValue>;
+    take_outbound_message() -> Option<Vec<u8>>;
+    flush_dom_events() -> Result<Option<Vec<u8>>, JsValue>;
+    dispatch_viewport_resize(width: f32, height: f32) -> Result<Option<Vec<u8>>, JsValue>;
+    dispatch_keydown(key: &str, meta: bool, ctrl: bool) -> Result<Option<Vec<u8>>, JsValue>;
+    is_connected() -> bool;
+    session_id() -> u32;
+    frames_received() -> u64;
+    node_count() -> usize;
+    render_html() -> String;
+    disconnect() -> ();
+});

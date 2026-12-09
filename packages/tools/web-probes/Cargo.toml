@@ -1,0 +1,107 @@
+[package]
+name = "nativeview-web-probes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Browser E2E probe harnesses for NativeView web shells (driven by Chrome CDP E2E suites)."
+
+[lib]
+crate-type = ["rlib"]
+bench = false
+
+[features]
+# Live DOM overlay, close-bridge, hydration, and TV D-Pad probes.
+issues-probes = [
+    "dep:nativeview-accessibility-web",
+    "dep:nativeview-app",
+    "dep:nativeview-backend-web-runtime",
+    "dep:nativeview-image-web",
+    "dep:nativeview-linking-web",
+    "dep:nativeview-reactive",
+    "dep:nativeview-test-support",
+    "dep:nativeview-text-input",
+    "dep:nativeview-text-input-web",
+    "dep:nativeview-tv-web",
+    "dep:nativeview-ui",
+    "dep:nativeview-view",
+    "dep:nativeview-web-html",
+    "dep:nativeview-web-html-web",
+]
+# Live conformance, semantic-style, hostile-frame, parity, native-component, and host-service probes.
+dev-probes = [
+    "dep:nativeview-accessibility-web",
+    "dep:nativeview-backend-web-runtime",
+    "dep:nativeview-canvas",
+    "dep:nativeview-canvas-web",
+    "dep:nativeview-charts",
+    "dep:nativeview-charts-web",
+    "dep:nativeview-clipboard",
+    "dep:nativeview-gauge",
+    "dep:nativeview-gauge-web",
+    "dep:nativeview-host-services",
+    "dep:nativeview-hybrid-web",
+    "dep:nativeview-linking",
+    "dep:nativeview-linking-web",
+    "dep:nativeview-native-component",
+    "dep:nativeview-native-component-web",
+    "dep:nativeview-shader",
+    "dep:nativeview-shader-web",
+    "dep:nativeview-svg",
+    "dep:nativeview-svg-web",
+    "dep:nativeview-system-env",
+    "dep:nativeview-text-input",
+    "dep:nativeview-text-input-web",
+    "dep:nativeview-tv-web",
+    "dep:nativeview-web-html",
+    "dep:nativeview-web-html-web",
+]
+
+[dependencies]
+nativeview-accessibility-web = { workspace = true, optional = true }
+nativeview-app = { workspace = true, optional = true }
+nativeview-backend-web-runtime = { workspace = true, optional = true }
+nativeview-canvas = { workspace = true, optional = true }
+nativeview-canvas-web = { workspace = true, optional = true }
+nativeview-charts = { workspace = true, optional = true }
+nativeview-charts-web = { workspace = true, optional = true }
+nativeview-clipboard = { workspace = true, optional = true }
+nativeview-gauge = { workspace = true, optional = true }
+nativeview-gauge-web = { workspace = true, optional = true }
+nativeview-host-services = { workspace = true, optional = true }
+nativeview-hybrid-web = { workspace = true, optional = true }
+nativeview-image-web = { workspace = true, optional = true }
+nativeview-linking = { workspace = true, optional = true }
+nativeview-linking-web = { workspace = true, optional = true }
+nativeview-native-component = { workspace = true, optional = true }
+nativeview-native-component-web = { workspace = true, optional = true }
+nativeview-reactive = { workspace = true, optional = true }
+nativeview-shader = { workspace = true, optional = true }
+nativeview-shader-web = { workspace = true, optional = true }
+nativeview-svg = { workspace = true, optional = true }
+nativeview-svg-web = { workspace = true, optional = true }
+nativeview-system-env = { workspace = true, optional = true }
+nativeview-test-support = { workspace = true, optional = true }
+nativeview-text-input = { workspace = true, optional = true }
+nativeview-text-input-web = { workspace = true, optional = true }
+nativeview-tv-web = { workspace = true, optional = true }
+nativeview-ui = { workspace = true, optional = true }
+nativeview-view = { workspace = true, optional = true }
+nativeview-web-html = { workspace = true, optional = true }
+nativeview-web-html-web = { workspace = true, optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+nativeview-abi = { workspace = true }
+nativeview-backend-web = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
+js-sys = { workspace = true }
+wasm-bindgen = { workspace = true }
+web-sys = { workspace = true, features = ["Document", "DomRect", "Element", "Event", "HtmlDialogElement", "HtmlElement", "Node", "Window"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-workspace-hack = { workspace = true }
+
+[lints]
+workspace = true

@@ -12,7 +12,7 @@ import { runClipboardWebSuite } from "./clipboard.mjs";
 import { runHostConformanceWebSuite, runPackConformanceWebSuite } from "./conformance.mjs";
 import { runLinkingWebSuite } from "./linking.mjs";
 import { runTvLiveProbesSuite } from "./tv_probes.mjs";
-import { WEB_SHELL_DIR, clickElement, lineOf, pressKey, waitForCondition } from "./helpers.mjs";
+import { REPO_ROOT, WEB_SHELL_DIR, clickElement, lineOf, pressKey, waitForCondition } from "./helpers.mjs";
 
 export async function runHostServicesSuite({ cdp, baseUrl }) {
   // 8g. Host Services (`NV_IFACE_HOST = 5`) Browser E2E:
@@ -360,14 +360,14 @@ export async function runInspectorAndPanicProbe({ cdp, baseUrl, consoleLogs, dev
     throw new Error(`No-store set_inspector_flags SC badge probe (P1-A) failed: ${JSON.stringify(noStoreSc)}`);
   }
   console.log(`    PASS No-store WebBackend::set_inspector_flags emitted ${noStoreSc.activeSc} SC badge(s) without breaking on NodeId::ROOT`);
-  const panicLine = lineOf(path.join(WEB_SHELL_DIR, "src/wasm/probes/semantic_style.rs"), 'panic!("{message}")');
+  const panicLine = lineOf(path.join(REPO_ROOT, "packages/tools/web-probes/src/semantic_style.rs"), 'panic!("{message}")');
   const logsBefore = consoleLogs.length;
   const panicOutcome = await evalJs(
     cdp,
     `(() => { try { window.__nvWasmMod.panic_probe('nv-e2e-panic-probe'); return 'returned'; } catch (e) { return String(e); } })()`
   );
   const panicLogs = consoleLogs.slice(logsBefore).filter((l) => l.includes("[NV Web Panic]"));
-  const location = `hosts/web-shell/src/wasm/probes/semantic_style.rs:${panicLine}:`;
+  const location = `packages/tools/web-probes/src/semantic_style.rs:${panicLine}:`;
   if (
     panicLogs.length !== 1 ||
     !panicLogs[0].includes("nv-e2e-panic-probe") ||
