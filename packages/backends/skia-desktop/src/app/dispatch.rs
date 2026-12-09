@@ -63,15 +63,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         let mut batch = std::mem::take(&mut self.event_batch_scratch);
         batch.clear();
         let ts = TimestampUs(now_us());
-        batch.push_layout(
-            self.surface_id,
-            ROOT_NODE_ID,
-            ts,
-            0.0,
-            0.0,
-            self.viewport.width,
-            self.viewport.height,
-        );
+        batch.push_layout(nativeview_abi::LayoutEventInput { surface: self.surface_id, node: ROOT_NODE_ID, timestamp: ts, x: 0.0, y: 0.0, width: self.viewport.width, height: self.viewport.height });
         let handled = self.dispatch_app_events(batch.as_validated());
         self.event_batch_scratch = batch;
         handled

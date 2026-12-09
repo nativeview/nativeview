@@ -71,7 +71,7 @@ impl RuntimeApp for TrackApp {
 }
 
 fn pointer(buf: &mut EventBatchBuf, node: NodeId, kind: InteractionEvent, x: f32, y: f32, flags: EventFlags) {
-    buf.push_pointer_ex(SurfaceId::ROOT, node, TimestampUs(1), kind, x, y, 1, 1, NV_POINTER_TYPE_MOUSE, flags);
+    buf.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 1, buttons: 1, pointer_type: NV_POINTER_TYPE_MOUSE, flags, ..nativeview_abi::PointerEventInput::at(SurfaceId::ROOT, node, TimestampUs(1), kind, x, y) });
 }
 
 #[test]
@@ -93,10 +93,7 @@ fn runtime_dispatch_attaches_capture_owner_norms_from_the_laid_out_scene() {
     // Non-capturing target: relative to itself (PLAIN at 0,60 50x10).
     pointer(&mut buf, PLAIN, InteractionEvent::PointerDown, 25.0, 65.0, EventFlags::EMPTY);
     // A host-provided norm (Web DOM rect) is never overwritten.
-    buf.push_pointer_ex_norm(
-        SurfaceId::ROOT, TRACK, TimestampUs(1), InteractionEvent::PointerMove, 0.0, 0.0, 1, 1,
-        NV_POINTER_TYPE_MOUSE, true, EventFlags::CAPTURE, Some((0.75, 0.25)),
-    );
+    buf.push_pointer(nativeview_abi::PointerEventInput { surface: SurfaceId::ROOT, node: TRACK, timestamp: TimestampUs(1), event: InteractionEvent::PointerMove, x: 0.0, y: 0.0, pointer_id: 1, buttons: 1, pointer_type: NV_POINTER_TYPE_MOUSE, primary: true, flags: EventFlags::CAPTURE, norm: Some((0.75, 0.25)) });
     // Non-positioned events are copied verbatim.
     pointer(&mut buf, TRACK, InteractionEvent::PointerEnter, 5.0, 25.0, EventFlags::NO_BUBBLE);
     let _ = rt.dispatch_events(buf.as_validated()).expect("dispatch");

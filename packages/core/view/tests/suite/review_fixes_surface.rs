@@ -256,15 +256,7 @@ fn event_registry_faulted_listener_does_not_suppress_global_key_target() {
         .run_in_runtime(|| tref_h.borrow().expect("tref").get())
         .expect("mounted");
     let mut batch = EventBatchBuf::new();
-    batch.push_key_down(
-        SurfaceId::from_raw_or_null(2),
-        target,
-        TimestampUs(1),
-        "x",
-        "KeyX",
-        EventFlags::EMPTY,
-        0,
-    );
+    batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::from_raw_or_null(2), node: target, timestamp: TimestampUs(1), key: "x", code: "KeyX", flags: EventFlags::EMPTY, key_code: 0 });
 
     // First dispatch runs target listener -> faults its scope.
     assert!(s2.dispatch_events(batch.as_validated()));
@@ -345,23 +337,14 @@ fn use_node_rect_coordinates_layout_listeners_lifo_cleanup_and_connected_gate() 
     let guard = surface.run_in_runtime(|| susp_ctx_h.borrow().as_ref().expect("sc").suspend());
     surface.reconcile(FrameId(3));
     let mut batch = EventBatchBuf::new();
-    batch.push_table_event(
-        NV_TABLE_LAYOUT,
-        SurfaceId::ROOT,
-        node,
-        TimestampUs(1),
-        LayoutEvent::Layout.event_id(),
-        EventFlags::EMPTY,
-        [
-            10f32.to_bits(),
-            20f32.to_bits(),
-            30f32.to_bits(),
-            40f32.to_bits(),
-            0,
-            0,
-        ],
-        &[],
-    );
+    batch.push_table_event(nativeview_abi::TableEventInput { table: NV_TABLE_LAYOUT, surface: SurfaceId::ROOT, node, timestamp: TimestampUs(1), flags: EventFlags::EMPTY, payload: [
+        10f32.to_bits(),
+        20f32.to_bits(),
+        30f32.to_bits(),
+        40f32.to_bits(),
+        0,
+        0,
+    ] }, LayoutEvent::Layout.event_id(), &[]);
     assert!(!surface.dispatch_events(batch.as_validated()));
     surface.run_in_runtime(|| {
         assert_eq!(rect_h.borrow().expect("rect").get(), None);

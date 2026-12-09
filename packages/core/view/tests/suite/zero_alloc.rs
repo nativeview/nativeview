@@ -125,27 +125,10 @@ fn bubbling_pointer_and_key_dispatch_4_deep_is_zero_alloc() {
         .expect("mounted");
 
     let mut ptr_batch = EventBatchBuf::with_capacity(1, 0);
-    ptr_batch.push_table_event(
-        NV_TABLE_INTERACTION,
-        SurfaceId::ROOT,
-        leaf,
-        TimestampUs(1),
-        InteractionEvent::PointerDown.event_id(),
-        EventFlags::EMPTY,
-        [1.0f32.to_bits(), 2.0f32.to_bits(), 0, 0, 0, 0],
-        &[],
-    );
+    ptr_batch.push_table_event(nativeview_abi::TableEventInput { table: NV_TABLE_INTERACTION, surface: SurfaceId::ROOT, node: leaf, timestamp: TimestampUs(1), flags: EventFlags::EMPTY, payload: [1.0f32.to_bits(), 2.0f32.to_bits(), 0, 0, 0, 0] }, InteractionEvent::PointerDown.event_id(), &[]);
 
     let mut key_batch = EventBatchBuf::with_capacity(1, 16);
-    key_batch.push_key_down(
-        SurfaceId::ROOT,
-        leaf,
-        TimestampUs(2),
-        "a",
-        "KeyA",
-        EventFlags::EMPTY,
-        0,
-    );
+    key_batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: leaf, timestamp: TimestampUs(2), key: "a", code: "KeyA", flags: EventFlags::EMPTY, key_code: 0 });
 
     // Warm up one call.
     assert!(surface.dispatch_events(ptr_batch.as_validated()));

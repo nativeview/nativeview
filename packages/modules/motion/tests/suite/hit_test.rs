@@ -19,28 +19,8 @@ use nv_runtime::{AppFrame, RuntimeApp, SurfaceRuntime, TickDemand, TickPriority}
 
 fn push_raw_click(rt: &mut SurfaceRuntime, x: f32, y: f32, ts: u64) {
     let mut batch = EventBatchBuf::new();
-    batch.push_pointer_raw(
-        SurfaceId::ROOT,
-        TimestampUs(ts),
-        InteractionEvent::PointerDown,
-        x,
-        y,
-        1,
-        1,
-        NV_POINTER_TYPE_MOUSE,
-        EventFlags::EMPTY,
-    );
-    batch.push_pointer_raw(
-        SurfaceId::ROOT,
-        TimestampUs(ts + 1_000),
-        InteractionEvent::PointerUp,
-        x,
-        y,
-        1,
-        0,
-        NV_POINTER_TYPE_MOUSE,
-        EventFlags::EMPTY,
-    );
+    batch.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(ts), event: InteractionEvent::PointerDown, x, y, pointer_id: 1, buttons: 1, pointer_type: NV_POINTER_TYPE_MOUSE, flags: EventFlags::EMPTY });
+    batch.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(ts + 1_000), event: InteractionEvent::PointerUp, x, y, pointer_id: 1, buttons: 0, pointer_type: NV_POINTER_TYPE_MOUSE, flags: EventFlags::EMPTY });
     let _ = rt.dispatch_events(batch.as_validated()).expect("dispatch click");
 }
 
@@ -415,14 +395,14 @@ fn hover_pointer_move_and_capture_during_motion() {
     // Start translate_x 0 -> 200 via initial hover at base (35, 30), then step to midpoint (110..160, 10..50).
     start_motion.store(true, std::sync::atomic::Ordering::Release);
     let mut b0 = EventBatchBuf::new();
-    b0.push_pointer_raw(SurfaceId::ROOT, TimestampUs(1_000), InteractionEvent::PointerMove, 35.0, 30.0, 1, 0, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY);
+    b0.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(1_000), event: InteractionEvent::PointerMove, x: 35.0, y: 30.0, pointer_id: 1, buttons: 0, pointer_type: NV_POINTER_TYPE_MOUSE, flags: EventFlags::EMPTY });
     let _ = rt.dispatch_events(b0.as_validated()).expect("trigger motion");
     let _ = rt.tick_ex(1.0 / 60.0, 16).expect("commit translate target");
     let _ = rt.tick_ex(0.1, 116).expect("mid");
 
     // Move at stale base (35, 30): node moved away -> must emit PointerLeave!
     let mut b_leave = EventBatchBuf::new();
-    b_leave.push_pointer_raw(SurfaceId::ROOT, TimestampUs(5_000), InteractionEvent::PointerMove, 35.0, 30.0, 1, 0, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY);
+    b_leave.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(5_000), event: InteractionEvent::PointerMove, x: 35.0, y: 30.0, pointer_id: 1, buttons: 0, pointer_type: NV_POINTER_TYPE_MOUSE, flags: EventFlags::EMPTY });
     let _ = rt.dispatch_events(b_leave.as_validated()).expect("leave stale base");
     assert!(
         events.lock().expect("lock").contains(&(InteractionEvent::PointerLeave, btn)),
@@ -433,13 +413,13 @@ fn hover_pointer_move_and_capture_during_motion() {
     // PointerMove at midpoint enters + moves on `btn`; PointerDown requests capture;
     // subsequent PointerMove far outside box still routes to `btn` while captured.
     let mut b1 = EventBatchBuf::new();
-    b1.push_pointer_raw(SurfaceId::ROOT, TimestampUs(10_000), InteractionEvent::PointerMove, 135.0, 30.0, 1, 0, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY);
-    b1.push_pointer_raw(SurfaceId::ROOT, TimestampUs(11_000), InteractionEvent::PointerDown, 135.0, 30.0, 1, 1, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY);
+    b1.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(10_000), event: InteractionEvent::PointerMove, x: 135.0, y: 30.0, pointer_id: 1, buttons: 0, pointer_type: NV_POINTER_TYPE_MOUSE, flags: EventFlags::EMPTY });
+    b1.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(11_000), event: InteractionEvent::PointerDown, x: 135.0, y: 30.0, pointer_id: 1, buttons: 1, pointer_type: NV_POINTER_TYPE_MOUSE, flags: EventFlags::EMPTY });
     let _ = rt.dispatch_events(b1.as_validated()).expect("move+down");
 
     let mut b2 = EventBatchBuf::new();
-    b2.push_pointer_raw(SurfaceId::ROOT, TimestampUs(12_000), InteractionEvent::PointerMove, 350.0, 250.0, 1, 1, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY);
-    b2.push_pointer_raw(SurfaceId::ROOT, TimestampUs(13_000), InteractionEvent::PointerUp, 350.0, 250.0, 1, 0, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY);
+    b2.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(12_000), event: InteractionEvent::PointerMove, x: 350.0, y: 250.0, pointer_id: 1, buttons: 1, pointer_type: NV_POINTER_TYPE_MOUSE, flags: EventFlags::EMPTY });
+    b2.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(13_000), event: InteractionEvent::PointerUp, x: 350.0, y: 250.0, pointer_id: 1, buttons: 0, pointer_type: NV_POINTER_TYPE_MOUSE, flags: EventFlags::EMPTY });
     let _ = rt.dispatch_events(b2.as_validated()).expect("captured move+up");
 
     let log = events.lock().expect("lock");
@@ -528,9 +508,9 @@ fn overlay_scrollbar_thumb_drag_follows_transformed_scroller() {
     // Drag thumb down by 60px in surface space = 40px in local space (thumb travel=80px, max_scroll=400 -> +200px).
     // With stale base transform (scale_y=1.0), 60px surface drag would overshoot to ~300px!
     let mut drag = EventBatchBuf::new();
-    drag.push_pointer_raw(SurfaceId::ROOT, TimestampUs(1_000), InteractionEvent::PointerDown, 196.0, 15.0, 1, 1, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY);
-    drag.push_pointer_raw(SurfaceId::ROOT, TimestampUs(2_000), InteractionEvent::PointerMove, 196.0, 75.0, 1, 1, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY);
-    drag.push_pointer_raw(SurfaceId::ROOT, TimestampUs(3_000), InteractionEvent::PointerUp, 196.0, 75.0, 1, 0, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY);
+    drag.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(1_000), event: InteractionEvent::PointerDown, x: 196.0, y: 15.0, pointer_id: 1, buttons: 1, pointer_type: NV_POINTER_TYPE_MOUSE, flags: EventFlags::EMPTY });
+    drag.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(2_000), event: InteractionEvent::PointerMove, x: 196.0, y: 75.0, pointer_id: 1, buttons: 1, pointer_type: NV_POINTER_TYPE_MOUSE, flags: EventFlags::EMPTY });
+    drag.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(3_000), event: InteractionEvent::PointerUp, x: 196.0, y: 75.0, pointer_id: 1, buttons: 0, pointer_type: NV_POINTER_TYPE_MOUSE, flags: EventFlags::EMPTY });
     let _ = rt.dispatch_events(drag.as_validated()).expect("dispatch scrollbar drag");
 
     // Verify scroll_by(0, 0) reports the exact transformed-space scroll offset (~200px, NOT stale ~300px).

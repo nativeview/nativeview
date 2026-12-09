@@ -108,7 +108,7 @@ impl Fx {
         self.raw.clear();
         self.out.clear();
         let flags = EventFlags::EMPTY.with_pointer_button(button);
-        self.raw.push_pointer_raw(S, TimestampUs(7), kind, x, y, id, 0, ty, flags);
+        self.raw.push_pointer_raw(nativeview_abi::RawPointerInput { surface: S, timestamp: TimestampUs(7), event: kind, x, y, pointer_id: id, buttons: 0, pointer_type: ty, flags });
         let ev = self.raw.as_validated().get(0).expect("one raw sample");
         self.scene.resolve_pointer(&self.store, &ev, &mut self.out).expect("raw pointer sample")
     }
@@ -453,8 +453,7 @@ fn only_a_resolved_move_keeps_its_coalesced_samples() {
     let send = |f: &mut Fx, kind, x| {
         f.raw.clear();
         f.out.clear();
-        f.raw
-            .try_push_pointer_raw_ext(S, TimestampUs(7), kind, x, 10.0, 4, 0, NV_POINTER_TYPE_PEN, EventFlags::EMPTY, Some(ext), &samples)
+        f.raw.try_push_pointer_raw_ext(nativeview_abi::RawPointerInput { surface: S, timestamp: TimestampUs(7), event: kind, x, y: 10.0, pointer_id: 4, buttons: 0, pointer_type: NV_POINTER_TYPE_PEN, flags: EventFlags::EMPTY }, Some(ext), &samples)
             .expect("pen sample");
         let ev = f.raw.as_validated().get(0).expect("one sample");
         let _ = f.scene.resolve_pointer(&f.store, &ev, &mut f.out);
@@ -526,7 +525,7 @@ fn targeted_events_pass_through_untouched_and_steady_state_allocates_nothing() {
         (Leave, NV_POINTER_TYPE_MOUSE, 1, 900.0, 0.0),
     ];
     for (k, ty, id, x, y) in plan {
-        raws.push_pointer_raw(S, TimestampUs(1), k, x, y, id, 0, ty, EventFlags::EMPTY);
+        raws.push_pointer_raw(nativeview_abi::RawPointerInput { surface: S, timestamp: TimestampUs(1), event: k, x, y, pointer_id: id, buttons: 0, pointer_type: ty, flags: EventFlags::EMPTY });
     }
     let run = |f: &mut Fx| {
         for ev in raws.as_validated().iter() {
@@ -557,11 +556,11 @@ fn click_count_tracks_double_and_triple_clicks_with_os_timeout_and_slop() {
     });
     let click_at = |f: &mut Fx, ts_ms: u64, x: f32, y: f32| -> (u32, u32) {
         f.raw.clear();
-        f.raw.push_pointer_raw(S, TimestampUs(ts_ms * 1_000), Down, x, y, 1, 1, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY);
+        f.raw.push_pointer_raw(nativeview_abi::RawPointerInput { surface: S, timestamp: TimestampUs(ts_ms * 1_000), event: Down, x, y, pointer_id: 1, buttons: 1, pointer_type: NV_POINTER_TYPE_MOUSE, flags: EventFlags::EMPTY });
         f.out.clear();
         let down = f.scene.resolve_pointer(&f.store, &f.raw.as_validated().get(0).unwrap(), &mut f.out).unwrap();
         f.raw.clear();
-        f.raw.push_pointer_raw(S, TimestampUs((ts_ms + 10) * 1_000), Up, x, y, 1, 0, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY);
+        f.raw.push_pointer_raw(nativeview_abi::RawPointerInput { surface: S, timestamp: TimestampUs((ts_ms + 10) * 1_000), event: Up, x, y, pointer_id: 1, buttons: 0, pointer_type: NV_POINTER_TYPE_MOUSE, flags: EventFlags::EMPTY });
         f.out.clear();
         let _ = f.scene.resolve_pointer(&f.store, &f.raw.as_validated().get(0).unwrap(), &mut f.out).unwrap();
         let press_detail = f.out.as_validated().iter().find(|e| e.interaction() == Some(Press)).unwrap().click_count();
@@ -589,17 +588,7 @@ fn right_click_and_context_menu_keys_synthesize_context_menu_and_respect_modal()
     }
     let send_btn2 = |f: &mut Fx, phase: InteractionEvent, x: f32, y: f32, buttons: u16| -> PointerResolution {
         f.raw.clear();
-        f.raw.push_pointer_raw(
-            S,
-            TimestampUs(10_000),
-            phase,
-            x,
-            y,
-            1,
-            buttons,
-            NV_POINTER_TYPE_MOUSE,
-            EventFlags::EMPTY.with_pointer_button(2),
-        );
+        f.raw.push_pointer_raw(nativeview_abi::RawPointerInput { surface: S, timestamp: TimestampUs(10_000), event: phase, x, y, pointer_id: 1, buttons, pointer_type: NV_POINTER_TYPE_MOUSE, flags: EventFlags::EMPTY.with_pointer_button(2) });
         f.out.clear();
         f.scene.resolve_pointer(&f.store, &f.raw.as_validated().get(0).unwrap(), &mut f.out).unwrap()
     };
@@ -613,17 +602,7 @@ fn right_click_and_context_menu_keys_synthesize_context_menu_and_respect_modal()
     // Chorded Left+Right click (both orders) must NOT synthesize ContextMenu.
     let send_btn = |f: &mut Fx, phase: InteractionEvent, button: u8, buttons: u16| {
         f.raw.clear();
-        f.raw.push_pointer_raw(
-            S,
-            TimestampUs(15_000),
-            phase,
-            20.0,
-            25.0,
-            1,
-            buttons,
-            NV_POINTER_TYPE_MOUSE,
-            EventFlags::EMPTY.with_pointer_button(button),
-        );
+        f.raw.push_pointer_raw(nativeview_abi::RawPointerInput { surface: S, timestamp: TimestampUs(15_000), event: phase, x: 20.0, y: 25.0, pointer_id: 1, buttons, pointer_type: NV_POINTER_TYPE_MOUSE, flags: EventFlags::EMPTY.with_pointer_button(button) });
         f.out.clear();
         f.scene.resolve_pointer(&f.store, &f.raw.as_validated().get(0).unwrap(), &mut f.out).unwrap()
     };
@@ -664,8 +643,8 @@ fn right_click_and_context_menu_keys_synthesize_context_menu_and_respect_modal()
     // Keyboard ContextMenu / Shift+F10 targets focused node at its layout box center.
     let _ = f.scene.set_focus_in_store(&f.store, Some(f.a), nativeview_tables::interaction::FocusModality::Keyboard);
     let mut key_buf = EventBatchBuf::with_capacity(2, 16);
-    key_buf.push_key_down(S, NodeId::ROOT, TimestampUs(20_000), "ContextMenu", "ContextMenu", EventFlags::EMPTY, 0);
-    key_buf.push_key_down(S, NodeId::ROOT, TimestampUs(21_000), "F10", "F10", EventFlags::MOD_SHIFT, 0);
+    key_buf.push_key_down(nativeview_abi::KeyEventInput { surface: S, node: NodeId::ROOT, timestamp: TimestampUs(20_000), key: "ContextMenu", code: "ContextMenu", flags: EventFlags::EMPTY, key_code: 0 });
+    key_buf.push_key_down(nativeview_abi::KeyEventInput { surface: S, node: NodeId::ROOT, timestamp: TimestampUs(21_000), key: "F10", code: "F10", flags: EventFlags::MOD_SHIFT, key_code: 0 });
     for key in key_buf.as_validated().iter() {
         assert!(f.scene.synthesize_context_menu_key(&f.store, &key, &mut f.out));
         let ev = f.out.as_validated().get(0).unwrap();

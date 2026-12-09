@@ -191,7 +191,7 @@ pub fn drain_valid_pre_hydration_events(
             ..
         } => {
             let flags = EventFlags::from_modifiers(*meta, *ctrl, *shift, *alt, false);
-            out.push_key_down(surface_id, target_node_id, timestamp, key, "", flags, 0);
+            out.push_key_down(nativeview_abi::KeyEventInput { surface: surface_id, node: target_node_id, timestamp, key, code: "", flags, key_code: 0 });
         }
         CapturedPreHydrationEvent::Submit { value, .. } => {
             let _ = registry.push_submit_replay(store, state, surface_id, target_node_id, timestamp, value, out);

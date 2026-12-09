@@ -292,7 +292,7 @@ fn tooltip_describes_the_focusable_control_and_handles_disabled_triggers() {
     for flags in guarded_flags {
         let ts = nativeview_abi::TimestampUs(h.next_ts());
         let mut batch = nativeview_abi::EventBatchBuf::new();
-        batch.push_key_down(nativeview_abi::SurfaceId::ROOT, copy_id, ts, "Escape", "", flags, 0);
+        batch.push_key_down(nativeview_abi::KeyEventInput { surface: nativeview_abi::SurfaceId::ROOT, node: copy_id, timestamp: ts, key: "Escape", code: "", flags, key_code: 0 });
         let _ = h.surface.dispatch_events(batch.as_validated());
         let _ = h.surface.take_close_request();
         assert!(

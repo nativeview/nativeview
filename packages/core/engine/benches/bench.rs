@@ -100,7 +100,7 @@ mod native {
         }
 
         let mut buf = EventBatchBuf::new();
-        buf.push_key_down(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(1), "ArrowDown", "ArrowDown", EventFlags::EMPTY, 40);
+        buf.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(1), key: "ArrowDown", code: "ArrowDown", flags: EventFlags::EMPTY, key_code: 40 });
         let ev = buf.as_validated().get(0).expect("key down");
         let mut empty = InterceptorChain::<()>::new();
         c.bench_function("input_chain_empty", |b| b.iter(|| black_box(empty.intercept(black_box(&ev), &mut ()))));

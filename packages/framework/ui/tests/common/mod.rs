@@ -374,15 +374,7 @@ impl UiHarness {
     pub fn push_keydown(&mut self, batch: &mut EventBatchBuf, tid: &str, key: &str, shift: bool) {
         let id = self.find(tid);
         let ts = TimestampUs(self.next_ts());
-        batch.push_key_down(
-            SurfaceId::ROOT,
-            id,
-            ts,
-            key,
-            "",
-            EventFlags::from_modifiers(false, false, shift, false, false),
-            0,
-        );
+        batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: id, timestamp: ts, key, code: "", flags: EventFlags::from_modifiers(false, false, shift, false, false), key_code: 0 });
     }
 
     /// Dispatches a host `Custom { name }` event; bridged native `<dialog>` `close` /
@@ -485,7 +477,7 @@ impl UiHarness {
         let id = self.find(tid);
         let ts = TimestampUs(self.next_ts());
         let mut batch = EventBatchBuf::new();
-        batch.push_scroll(SurfaceId::ROOT, id, ts, 0.0, y, 800.0, y + 600.0);
+        batch.push_scroll(nativeview_abi::ScrollEventInput { surface: SurfaceId::ROOT, node: id, timestamp: ts, x: 0.0, y, content_width: 800.0, content_height: y + 600.0 });
         assert!(self.dispatch_events(batch.as_validated()));
         self.render();
     }
@@ -571,18 +563,7 @@ impl UiHarness {
             flags = flags.union(EventFlags::NO_BUBBLE);
         }
         let mut batch = EventBatchBuf::new();
-        batch.push_pointer_ex(
-            SurfaceId::ROOT,
-            id,
-            ts,
-            kind,
-            x,
-            y,
-            1,
-            buttons,
-            NV_POINTER_TYPE_MOUSE,
-            flags,
-        );
+        batch.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 1, buttons, pointer_type: NV_POINTER_TYPE_MOUSE, flags, ..nativeview_abi::PointerEventInput::at(SurfaceId::ROOT, id, ts, kind, x, y) });
         assert!(self.dispatch_events(batch.as_validated()));
         self.render();
     }
@@ -610,20 +591,7 @@ impl UiHarness {
             }
         }
         let mut batch = EventBatchBuf::new();
-        batch.push_pointer_ex_norm(
-            SurfaceId::ROOT,
-            id,
-            ts,
-            kind,
-            x,
-            y,
-            1,
-            buttons,
-            NV_POINTER_TYPE_MOUSE,
-            true,
-            flags,
-            Some((norm_x, norm_y)),
-        );
+        batch.push_pointer(nativeview_abi::PointerEventInput { surface: SurfaceId::ROOT, node: id, timestamp: ts, event: kind, x, y, pointer_id: 1, buttons, pointer_type: NV_POINTER_TYPE_MOUSE, primary: true, flags, norm: Some((norm_x, norm_y)) });
         assert!(self.dispatch_events(batch.as_validated()));
         self.render();
     }

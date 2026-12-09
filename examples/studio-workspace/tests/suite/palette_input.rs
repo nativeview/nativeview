@@ -95,15 +95,7 @@ fn responsive_mobile_portrait_layout_at_393pt_collapses_drawers_without_crushing
     assert!(!app.state_snapshot().is_mobile_portrait());
 
     let mut resize_mobile = EventBatchBuf::new();
-    resize_mobile.push_layout(
-        SurfaceId::ROOT,
-        ROOT_NODE_ID,
-        TimestampUs(1000),
-        0.0,
-        0.0,
-        393.0,
-        852.0,
-    );
+    resize_mobile.push_layout(nativeview_abi::LayoutEventInput { surface: SurfaceId::ROOT, node: ROOT_NODE_ID, timestamp: TimestampUs(1000), x: 0.0, y: 0.0, width: 393.0, height: 852.0 });
     assert!(app.dispatch_events(resize_mobile.as_validated()));
     assert!(app.state_snapshot().is_mobile_portrait());
     let mobile_frame = app.render(FrameId(2)).to_vec();
@@ -297,15 +289,7 @@ fn cmd_k_command_palette_fuzzy_filtering_keyboard_navigation_and_execution() {
                         ctrl: bool,
                         fid: u64| {
         let mut ev = EventBatchBuf::new();
-        ev.push_key_down(
-            SurfaceId::ROOT,
-            ROOT_NODE_ID,
-            TimestampUs(fid * 16_000),
-            key,
-            "",
-            EventFlags::from_modifiers(meta, ctrl, false, false, false),
-            0,
-        );
+        ev.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: ROOT_NODE_ID, timestamp: TimestampUs(fid * 16_000), key, code: "", flags: EventFlags::from_modifiers(meta, ctrl, false, false, false), key_code: 0 });
         let mut close_batch = EventBatchBuf::new();
         let handled = host.backend().scene().dispatch_routing_close_request(
             ev.as_validated(),
@@ -399,15 +383,7 @@ fn cmd_k_command_palette_fuzzy_filtering_keyboard_navigation_and_execution() {
     let close_nid = host.store().find_by_test_id("palette-close")
         .expect("missing testID='palette-close'");
     let mut close_enter = EventBatchBuf::new();
-    close_enter.push_key_down(
-        SurfaceId::ROOT,
-        close_nid,
-        TimestampUs(18 * 16_000),
-        "Enter",
-        "Enter",
-        EventFlags::EMPTY,
-        13,
-    );
+    close_enter.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: close_nid, timestamp: TimestampUs(18 * 16_000), key: "Enter", code: "Enter", flags: EventFlags::EMPTY, key_code: 13 });
     assert!(app.dispatch_events(close_enter.as_validated()));
     let frame = app.render(FrameId(18)).to_vec();
     host.submit_nv02_frame(&frame).unwrap();

@@ -242,8 +242,8 @@ impl StoreLayoutEngine for CountingLayoutEngine {
     fn sync_overlay_anchor_fallbacks(&mut self, store: &NodeStore, overlays: &[(NodeId, ResolvedAnchorFallback)], interaction: Option<&InteractionTracker>) -> bool {
         self.inner.sync_overlay_anchor_fallbacks(store, overlays, interaction)
     }
-    fn relayout_overlay_with_size(&mut self, store: &NodeStore, root: NodeId, id: NodeId, kw: Option<f32>, kh: Option<f32>, vp: Viewport, interaction: Option<&InteractionTracker>) -> Option<(f32, f32)> {
-        self.inner.relayout_overlay_with_size(store, root, id, kw, kh, vp, interaction)
+    fn relayout_overlay_with_size(&mut self, store: &NodeStore, root: NodeId, id: NodeId, known_size: (Option<f32>, Option<f32>), vp: Viewport, interaction: Option<&InteractionTracker>) -> Option<(f32, f32)> {
+        self.inner.relayout_overlay_with_size(store, root, id, known_size, vp, interaction)
     }
     fn has_in_tree_anchors(&self) -> bool { self.inner.has_in_tree_anchors() }
     fn reconcile_in_tree_anchors_with_scene(&mut self, store: &NodeStore, root: NodeId, vp: Viewport, interaction: Option<&InteractionTracker>, scroll_offset: &dyn Fn(NodeId) -> (f32, f32), fixed: &[(NodeId, LayoutRect)]) -> bool {

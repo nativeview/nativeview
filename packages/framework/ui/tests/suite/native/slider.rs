@@ -142,18 +142,9 @@ fn native_slider_handles_slider_events_pan_keys_setnumericvalue_tooltip_web_and_
 
     // 2. Skia/Headless pointer drag via TARGET_LOCAL_NORM (`pan_modifier` on `LeafNode`).
     let mut drag = EventBatchBuf::new();
-    drag.push_pointer_ex_norm(
-        SurfaceId::ROOT, sl_id, TimestampUs(30), InteractionEvent::PointerDown,
-        90.0, 14.0, 1, 1, 0, true, EventFlags::EMPTY, Some((0.5, 0.5)),
-    );
-    drag.push_pointer_ex_norm(
-        SurfaceId::ROOT, sl_id, TimestampUs(40), InteractionEvent::PointerMove,
-        135.0, 14.0, 1, 1, 0, true, EventFlags::EMPTY, Some((0.75, 0.5)),
-    );
-    drag.push_pointer_ex_norm(
-        SurfaceId::ROOT, sl_id, TimestampUs(50), InteractionEvent::PointerUp,
-        135.0, 14.0, 1, 0, 0, true, EventFlags::EMPTY, Some((0.75, 0.5)),
-    );
+    drag.push_pointer(nativeview_abi::PointerEventInput { surface: SurfaceId::ROOT, node: sl_id, timestamp: TimestampUs(30), event: InteractionEvent::PointerDown, x: 90.0, y: 14.0, pointer_id: 1, buttons: 1, pointer_type: 0, primary: true, flags: EventFlags::EMPTY, norm: Some((0.5, 0.5)) });
+    drag.push_pointer(nativeview_abi::PointerEventInput { surface: SurfaceId::ROOT, node: sl_id, timestamp: TimestampUs(40), event: InteractionEvent::PointerMove, x: 135.0, y: 14.0, pointer_id: 1, buttons: 1, pointer_type: 0, primary: true, flags: EventFlags::EMPTY, norm: Some((0.75, 0.5)) });
+    drag.push_pointer(nativeview_abi::PointerEventInput { surface: SurfaceId::ROOT, node: sl_id, timestamp: TimestampUs(50), event: InteractionEvent::PointerUp, x: 135.0, y: 14.0, pointer_id: 1, buttons: 0, pointer_type: 0, primary: true, flags: EventFlags::EMPTY, norm: Some((0.75, 0.5)) });
     let _ = h.dispatch_events(drag.as_validated());
     h.render();
     assert_eq!(*change_log.borrow(), vec![35.0, 50.0, 75.0]);
@@ -321,10 +312,7 @@ fn native_slider_rtl_readonly_gating_and_f32_clamping() {
 
     // RTL pointer drag: norm_x = 0.25 from left maps to 75% (inverted axis).
     let mut drag = EventBatchBuf::new();
-    drag.push_pointer_ex_norm(
-        SurfaceId::ROOT, rtl_id, TimestampUs(10), InteractionEvent::PointerDown,
-        40.0, 14.0, 1, 1, 0, true, EventFlags::EMPTY, Some((0.25, 0.5)),
-    );
+    drag.push_pointer(nativeview_abi::PointerEventInput { surface: SurfaceId::ROOT, node: rtl_id, timestamp: TimestampUs(10), event: InteractionEvent::PointerDown, x: 40.0, y: 14.0, pointer_id: 1, buttons: 1, pointer_type: 0, primary: true, flags: EventFlags::EMPTY, norm: Some((0.25, 0.5)) });
     let _ = h.dispatch_events(drag.as_validated());
     h.render();
     assert_eq!(h.surface.store().try_row::<SliderTable>(rtl_id).unwrap().value(), 75.0);

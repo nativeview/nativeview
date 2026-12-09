@@ -418,15 +418,7 @@ fn table_sort_and_row_dispatch_press_and_keyboard_and_clear_aria_sort() {
 
     let btn = sort_btn_id(&h);
     let mut batch = nativeview_abi::EventBatchBuf::new();
-    batch.push_key_down(
-        SurfaceId::ROOT,
-        btn,
-        nativeview_abi::TimestampUs(h.next_ts()),
-        "Enter",
-        "",
-        nativeview_abi::EventFlags::EMPTY,
-        0,
-    );
+    batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: btn, timestamp: nativeview_abi::TimestampUs(h.next_ts()), key: "Enter", code: "", flags: nativeview_abi::EventFlags::EMPTY, key_code: 0 });
     h.dispatch(&batch);
     assert_eq!(h.text_of("state"), "2,0");
     assert_eq!(
@@ -448,15 +440,7 @@ fn table_sort_and_row_dispatch_press_and_keyboard_and_clear_aria_sort() {
 
     let btn = sort_btn_id(&h);
     let mut batch = nativeview_abi::EventBatchBuf::new();
-    batch.push_key_down(
-        SurfaceId::ROOT,
-        btn,
-        nativeview_abi::TimestampUs(h.next_ts()),
-        " ",
-        "",
-        nativeview_abi::EventFlags::EMPTY,
-        0,
-    );
+    batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: btn, timestamp: nativeview_abi::TimestampUs(h.next_ts()), key: " ", code: "", flags: nativeview_abi::EventFlags::EMPTY, key_code: 0 });
     h.dispatch(&batch);
     assert_eq!(h.text_of("state"), "3,0");
     assert_eq!(

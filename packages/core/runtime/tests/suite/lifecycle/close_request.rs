@@ -125,7 +125,7 @@ fn mount(
 
 fn key_batch(key: &str, flags: EventFlags) -> EventBatchBuf {
     let mut b = EventBatchBuf::with_capacity(2, 32);
-    b.push_key_down(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(7), key, key, flags, 0);
+    b.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(7), key, code: key, flags, key_code: 0 });
     b
 }
 
@@ -148,7 +148,7 @@ fn escape_closes_the_topmost_escapable_overlay_once_per_dispatch() {
 
     // Popover paints above the modal dialog: it closes first, then the dialog, then nothing.
     let mut esc = key_batch("Escape", EventFlags::EMPTY);
-    esc.push_key_down(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(8), "GoBack", "", EventFlags::EMPTY, 0);
+    esc.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(8), key: "GoBack", code: "", flags: EventFlags::EMPTY, key_code: 0 });
     assert!(dispatch(&mut rt, &esc));
     let first = closes(&log);
     assert_eq!(first.len(), 1, "two close keys in one batch coalesce into one close: {first:?}");
@@ -218,9 +218,9 @@ fn the_close_follows_the_unconsumed_close_key_of_a_batch() {
         log.consume_at.store(consumed, Ordering::Relaxed);
         let mut batch = EventBatchBuf::with_capacity(3, 32);
         for ts in [7, 8] {
-            batch.push_key_down(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(ts), "Escape", "Escape", EventFlags::EMPTY, 0);
+            batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(ts), key: "Escape", code: "Escape", flags: EventFlags::EMPTY, key_code: 0 });
         }
-        batch.push_key_down(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(9), "a", "KeyA", EventFlags::EMPTY, 0);
+        batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(9), key: "a", code: "KeyA", flags: EventFlags::EMPTY, key_code: 0 });
         assert!(dispatch(&mut rt, &batch));
         assert_eq!(*log.close_times.lock().expect("close log"), [unconsumed], "consumed key at {consumed}");
         assert_eq!(closes(&log).iter().map(|c| c.0).collect::<Vec<_>>(), [popover], "one close per batch");

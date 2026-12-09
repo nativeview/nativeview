@@ -337,15 +337,7 @@ fn virtual_list_zero_allocation_guards() {
     let mut harness_100 = UiHarness::new(|| Live100RowVirtualListApp::builder().build());
     let vlist_100_id = harness_100.find("live-vlist-100");
     let mut scroll_100_buf = EventBatchBuf::with_capacity(1, 0);
-    scroll_100_buf.push_scroll(
-        SurfaceId::ROOT,
-        vlist_100_id,
-        TimestampUs(16_000),
-        0.0,
-        1_800.0,
-        800.0,
-        4_400.0,
-    );
+    scroll_100_buf.push_scroll(nativeview_abi::ScrollEventInput { surface: SurfaceId::ROOT, node: vlist_100_id, timestamp: TimestampUs(16_000), x: 0.0, y: 1_800.0, content_width: 800.0, content_height: 4_400.0 });
     let (_, scroll_100_stats) = measure_process_allocs(|| {
         assert!(harness_100
             .surface
@@ -358,15 +350,7 @@ fn virtual_list_zero_allocation_guards() {
 
     let vlist_100k_id = harness.find("live-vlist");
     let mut scroll_100k_buf = EventBatchBuf::with_capacity(1, 0);
-    scroll_100k_buf.push_scroll(
-        SurfaceId::ROOT,
-        vlist_100k_id,
-        TimestampUs(32_000),
-        0.0,
-        2_200_000.0,
-        800.0,
-        5_000_000.0,
-    );
+    scroll_100k_buf.push_scroll(nativeview_abi::ScrollEventInput { surface: SurfaceId::ROOT, node: vlist_100k_id, timestamp: TimestampUs(32_000), x: 0.0, y: 2_200_000.0, content_width: 800.0, content_height: 5_000_000.0 });
     let (_, scroll_100k_stats) = measure_process_allocs(|| {
         assert!(harness
             .surface

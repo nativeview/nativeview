@@ -371,16 +371,7 @@ fn error_boundary_handles_mount_flush_and_event_errors_with_on_error_before_disp
     );
 
     let mut batch = EventBatchBuf::new();
-    batch.push_table_event(
-        nativeview_abi::NV_TABLE_INTERACTION,
-        SurfaceId::ROOT,
-        btn,
-        TimestampUs(1),
-        nativeview_abi::EventEnum::event_id(InteractionEvent::Press),
-        EventFlags::EMPTY,
-        [0; 6],
-        &[],
-    );
+    batch.push_table_event(nativeview_abi::TableEventInput { table: nativeview_abi::NV_TABLE_INTERACTION, surface: SurfaceId::ROOT, node: btn, timestamp: TimestampUs(1), flags: EventFlags::EMPTY, payload: [0; 6] }, nativeview_abi::EventEnum::event_id(InteractionEvent::Press), &[]);
     assert!(surface.dispatch_events(batch.as_validated()));
     surface.reconcile(FrameId(3));
     let kids = surface.store().children(NodeId::ROOT);
@@ -402,16 +393,7 @@ fn error_boundary_handles_mount_flush_and_event_errors_with_on_error_before_disp
         .expect("btn2 mounted");
 
     batch.clear();
-    batch.push_table_event(
-        nativeview_abi::NV_TABLE_INTERACTION,
-        SurfaceId::ROOT,
-        btn2,
-        TimestampUs(2),
-        nativeview_abi::EventEnum::event_id(InteractionEvent::Press),
-        EventFlags::EMPTY,
-        [0; 6],
-        &[],
-    );
+    batch.push_table_event(nativeview_abi::TableEventInput { table: nativeview_abi::NV_TABLE_INTERACTION, surface: SurfaceId::ROOT, node: btn2, timestamp: TimestampUs(2), flags: EventFlags::EMPTY, payload: [0; 6] }, nativeview_abi::EventEnum::event_id(InteractionEvent::Press), &[]);
     assert!(surface.dispatch_events(batch.as_validated()));
     surface.reconcile(FrameId(5));
     let kids = surface.store().children(NodeId::ROOT);

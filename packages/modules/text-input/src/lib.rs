@@ -229,16 +229,7 @@ impl TextInputEventBufExt for EventBatchBuf {
         timestamp: TimestampUs,
         text: &str,
     ) {
-        self.push_event_text(
-            TextInput::KEY,
-            surface,
-            node,
-            timestamp,
-            TextInputEvent::Change,
-            EventFlags::EMPTY,
-            [0; 6],
-            text,
-        );
+        self.push_event_text(nativeview_abi::TableEventInput { table: TextInput::KEY, surface, node, timestamp, flags: EventFlags::EMPTY, payload: [0; 6] }, TextInputEvent::Change, text);
     }
 
     #[inline]
@@ -249,16 +240,7 @@ impl TextInputEventBufExt for EventBatchBuf {
         timestamp: TimestampUs,
         text: &str,
     ) {
-        self.push_event_text(
-            TextInput::KEY,
-            surface,
-            node,
-            timestamp,
-            TextInputEvent::Submit,
-            EventFlags::EMPTY,
-            [0; 6],
-            text,
-        );
+        self.push_event_text(nativeview_abi::TableEventInput { table: TextInput::KEY, surface, node, timestamp, flags: EventFlags::EMPTY, payload: [0; 6] }, TextInputEvent::Submit, text);
     }
 
     #[inline]
@@ -270,16 +252,7 @@ impl TextInputEventBufExt for EventBatchBuf {
         event: TextInputEvent,
         text: &str,
     ) {
-        self.push_event_text(
-            TextInput::KEY,
-            surface,
-            node,
-            timestamp,
-            event,
-            EventFlags::EMPTY,
-            [0; 6],
-            text,
-        );
+        self.push_event_text(nativeview_abi::TableEventInput { table: TextInput::KEY, surface, node, timestamp, flags: EventFlags::EMPTY, payload: [0; 6] }, event, text);
     }
 }
 

@@ -388,7 +388,7 @@ fn command_palette_renders_2000_items_in_o_viewport_and_executes_via_keyboard() 
     // User wheel-scrolls far down (y=4400 = row 100); pressing ArrowDown (row 8 -> row 9)
     // must scroll back up using the LIVE scroll offset from `on_scroll`!
     let mut scroll_batch = EventBatchBuf::new();
-    scroll_batch.push_scroll(SurfaceId::ROOT, list_id, TimestampUs(50), 0.0, 4400.0, 0.0, 0.0);
+    scroll_batch.push_scroll(nativeview_abi::ScrollEventInput { surface: SurfaceId::ROOT, node: list_id, timestamp: TimestampUs(50), x: 0.0, y: 4400.0, content_width: 0.0, content_height: 0.0 });
     let _ = h.dispatch_events(scroll_batch.as_validated());
     h.render();
     let seq_before_back = h

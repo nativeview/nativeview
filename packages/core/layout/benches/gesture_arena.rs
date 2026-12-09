@@ -72,7 +72,7 @@ mod native {
         fn touch(&mut self, kind: InteractionEvent, ms: u64, y: f32) {
             self.raw.clear();
             self.out.clear();
-            self.raw.push_pointer_raw(S, TimestampUs(ms * 1_000), kind, 100.0, y, 1, 0, NV_POINTER_TYPE_TOUCH, EventFlags::EMPTY);
+            self.raw.push_pointer_raw(nativeview_abi::RawPointerInput { surface: S, timestamp: TimestampUs(ms * 1_000), event: kind, x: 100.0, y, pointer_id: 1, buttons: 0, pointer_type: NV_POINTER_TYPE_TOUCH, flags: EventFlags::EMPTY });
             let ev = self.raw.as_validated().get(0).expect("sample");
             black_box(self.scene.resolve_pointer(&self.store, &ev, &mut self.out));
         }

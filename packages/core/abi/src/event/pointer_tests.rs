@@ -4,9 +4,9 @@ use crate::id::{EventFlags, NodeId, SurfaceId, TimestampUs};
 
 use super::{
     pointer_word3, EventBatchBuf, EventValidationError, InteractionEvent, NvEvent, NvPointerExt,
-    NvPointerSample, ValidatedEvents, NV_POINTER_EXT_SIZE, NV_POINTER_MAX_COALESCED,
-    NV_POINTER_PRIMARY_BIT, NV_POINTER_SAMPLE_SIZE, NV_POINTER_TYPE_PEN, NV_POINTER_TYPE_TOUCH,
-    NV_TABLE_INTERACTION,
+    NvPointerSample, PointerEventInput, ValidatedEvents, NV_POINTER_EXT_SIZE,
+    NV_POINTER_MAX_COALESCED, NV_POINTER_PRIMARY_BIT, NV_POINTER_SAMPLE_SIZE, NV_POINTER_TYPE_PEN,
+    NV_POINTER_TYPE_TOUCH, NV_TABLE_INTERACTION,
 };
 
 const S: SurfaceId = SurfaceId::ROOT;
@@ -73,18 +73,32 @@ fn pointer_ext_round_trips_with_coalesced_samples() {
         NvPointerSample { timestamp: TimestampUs(600), x: 3.0, y: 4.0, pressure: 0.4, _pad: 0 },
     ];
     let mut buf = EventBatchBuf::new();
-    buf.try_push_pointer_raw_ext(S, TimestampUs(600), InteractionEvent::PointerMove, 5.0, 6.0, 11, 1, NV_POINTER_TYPE_PEN, EventFlags::MOD_SHIFT, Some(ext()), &samples)
+    buf.try_push_pointer_raw_ext(nativeview_abi::RawPointerInput { surface: S, timestamp: TimestampUs(600), event: InteractionEvent::PointerMove, x: 5.0, y: 6.0, pointer_id: 11, buttons: 1, pointer_type: NV_POINTER_TYPE_PEN, flags: EventFlags::MOD_SHIFT }, Some(ext()), &samples)
         .expect("valid ext");
     let reversed = [samples[1], samples[0]];
     let mut bad = EventBatchBuf::new();
     for (ts, s) in [(600, &reversed[..]), (599, &samples[..])] {
         assert!(
-            bad.try_push_pointer_raw_ext(S, TimestampUs(ts), InteractionEvent::PointerMove, 5.0, 6.0, 11, 1, NV_POINTER_TYPE_PEN, EventFlags::EMPTY, Some(ext()), s)
-                .is_err(),
+            bad.try_push_pointer_raw_ext(
+                nativeview_abi::RawPointerInput {
+                    surface: S,
+                    timestamp: TimestampUs(ts),
+                    event: InteractionEvent::PointerMove,
+                    x: 5.0,
+                    y: 6.0,
+                    pointer_id: 11,
+                    buttons: 1,
+                    pointer_type: NV_POINTER_TYPE_PEN,
+                    flags: EventFlags::EMPTY,
+                },
+                Some(ext()),
+                s,
+            )
+            .is_err(),
             "coalesced samples are oldest first and never newer than the event (ts {ts})"
         );
     }
-    buf.push_pointer_raw(S, TimestampUs(10), InteractionEvent::PointerUp, 5.0, 6.0, 11, 0, NV_POINTER_TYPE_PEN, EventFlags::POINTER_EXT);
+    buf.push_pointer_raw(nativeview_abi::RawPointerInput { surface: S, timestamp: TimestampUs(10), event: InteractionEvent::PointerUp, x: 5.0, y: 6.0, pointer_id: 11, buttons: 0, pointer_type: NV_POINTER_TYPE_PEN, flags: EventFlags::POINTER_EXT });
     let wire = buf.to_wire_bytes();
     let decoded = EventBatchBuf::decode_wire(&wire).expect("wire decode");
     let v = decoded.as_validated();
@@ -127,21 +141,61 @@ fn pointer_ext_rejects_bad_length_range_and_framing() {
     assert_eq!(validate_one(pointer_event(InteractionEvent::PointerDown, 4, w3, clash), &good), err);
     let mut too_many = EventBatchBuf::new();
     let samples = [NvPointerSample::default(); NV_POINTER_MAX_COALESCED as usize + 1];
-    assert!(too_many.try_push_pointer_raw_ext(S, TimestampUs(1), InteractionEvent::PointerMove, 0.0, 0.0, 1, 0, 0, EventFlags::EMPTY, Some(ext()), &samples).is_err());
+    assert!(too_many
+        .try_push_pointer_raw_ext(
+            nativeview_abi::RawPointerInput {
+                pointer_id: 1,
+                ..nativeview_abi::RawPointerInput::at(
+                    S,
+                    TimestampUs(1),
+                    InteractionEvent::PointerMove,
+                    0.0,
+                    0.0,
+                )
+            },
+            Some(ext()),
+            &samples,
+        )
+        .is_err());
     assert!(too_many.is_empty());
 }
 
 #[test]
 fn targeted_pointer_record_carries_primary_norm_and_ext() {
     let node = NodeId::from_raw_or_null(4);
-    let w3 = pointer_word3(1, NV_POINTER_TYPE_TOUCH, true);
     let flags = EventFlags::CAPTURE.union(EventFlags::RAW_POINTER).union(EventFlags::POINTER_EXT);
-    let ev = NvEvent::pointer(S, node, TimestampUs(3), InteractionEvent::PointerDown, 1.0, 2.0, 5, w3, flags, Some((0.25, f32::NAN)));
+    let ev = NvEvent::pointer(PointerEventInput {
+        surface: S,
+        node,
+        timestamp: TimestampUs(3),
+        event: InteractionEvent::PointerDown,
+        x: 1.0,
+        y: 2.0,
+        pointer_id: 5,
+        buttons: 1,
+        pointer_type: NV_POINTER_TYPE_TOUCH,
+        primary: true,
+        flags,
+        norm: Some((0.25, f32::NAN)),
+    });
     assert!(!ev.flags.contains(EventFlags::RAW_POINTER) && !ev.flags.contains(EventFlags::POINTER_EXT));
     assert!(!ev.flags.contains(EventFlags::TARGET_LOCAL_NORM), "a non-finite norm is omitted");
     let mut buf = EventBatchBuf::new();
     buf.try_push_pointer(ev, Some(ext()), &[]).expect("targeted ext");
-    let normed = NvEvent::pointer(S, node, TimestampUs(4), InteractionEvent::PointerMove, 1.0, 2.0, 5, w3, EventFlags::EMPTY, Some((0.5, 0.75)));
+    let normed = NvEvent::pointer(PointerEventInput {
+        surface: S,
+        node,
+        timestamp: TimestampUs(4),
+        event: InteractionEvent::PointerMove,
+        x: 1.0,
+        y: 2.0,
+        pointer_id: 5,
+        buttons: 1,
+        pointer_type: NV_POINTER_TYPE_TOUCH,
+        primary: true,
+        flags: EventFlags::EMPTY,
+        norm: Some((0.5, 0.75)),
+    });
     buf.try_push_pointer(normed, None, &[]).expect("plain");
     let v = buf.as_validated();
     let down = v.get(0).unwrap();

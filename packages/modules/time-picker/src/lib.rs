@@ -108,16 +108,7 @@ impl TimePickerEventBufExt for EventBatchBuf {
         timestamp: TimestampUs,
         secs: i32,
     ) {
-        self.push_event(
-            TimePicker::KEY,
-            surface,
-            node,
-            timestamp,
-            TimePickerEvent::Change,
-            EventFlags::EMPTY,
-            [encode_time_payload(secs), 0, 0, 0, 0, 0],
-            &[],
-        );
+        self.push_event(nativeview_abi::TableEventInput { table: TimePicker::KEY, surface, node, timestamp, flags: EventFlags::EMPTY, payload: [encode_time_payload(secs), 0, 0, 0, 0, 0] }, TimePickerEvent::Change, &[]);
     }
 }
 
@@ -178,16 +169,7 @@ mod tests {
         batch.push_time_picker_change(SurfaceId::ROOT, n, TimestampUs(10), 0);
         batch.push_time_picker_change(SurfaceId::ROOT, n, TimestampUs(15), 52_200);
         batch.push_time_picker_change(SurfaceId::ROOT, n, TimestampUs(20), TIME_NONE);
-        batch.push_event(
-            TimePicker::KEY,
-            SurfaceId::ROOT,
-            n,
-            TimestampUs(30),
-            TimePickerEvent::Change,
-            EventFlags::EMPTY,
-            [90_000, 0, 0, 0, 0, 0],
-            &[],
-        );
+        batch.push_event(nativeview_abi::TableEventInput { table: TimePicker::KEY, surface: SurfaceId::ROOT, node: n, timestamp: TimestampUs(30), flags: EventFlags::EMPTY, payload: [90_000, 0, 0, 0, 0, 0] }, TimePickerEvent::Change, &[]);
         let validated = batch.as_validated();
         assert_eq!(time_picker_event_value(&validated.get(0).unwrap()), Some(Some(0)));
         assert_eq!(time_picker_event_value(&validated.get(1).unwrap()), Some(Some(52_200)));

@@ -101,16 +101,7 @@ fn third_party_skia_table_system_paints_emits_events_and_roundtrips_nv02() {
     assert_eq!(buf.get_rgb(0, 0), Some((0, 0, 0)));
 
     let mut events = EventBatchBuf::new();
-    events.push_event(
-        MockSkiaMapTable::KEY,
-        SurfaceId::ROOT,
-        node,
-        TimestampUs(42),
-        MockMapEvent::PinTapped,
-        EventFlags::EMPTY,
-        [99, 0, 0, 0, 0, 0],
-        &[],
-    );
+    events.push_event(nativeview_abi::TableEventInput { table: MockSkiaMapTable::KEY, surface: SurfaceId::ROOT, node, timestamp: TimestampUs(42), flags: EventFlags::EMPTY, payload: [99, 0, 0, 0, 0, 0] }, MockMapEvent::PinTapped, &[]);
     let view = events.as_validated();
     assert_eq!(view.len(), 1);
     let ev = view.get(0).unwrap();

@@ -99,16 +99,7 @@ impl SelectEventBufExt for EventBatchBuf {
         timestamp: TimestampUs,
         index: Option<usize>,
     ) {
-        self.push_event(
-            Select::KEY,
-            surface,
-            node,
-            timestamp,
-            SelectEvent::Change,
-            EventFlags::EMPTY,
-            [encode_select_index(index), 0, 0, 0, 0, 0],
-            &[],
-        );
+        self.push_event(nativeview_abi::TableEventInput { table: Select::KEY, surface, node, timestamp, flags: EventFlags::EMPTY, payload: [encode_select_index(index), 0, 0, 0, 0, 0] }, SelectEvent::Change, &[]);
     }
 }
 

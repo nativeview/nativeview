@@ -37,16 +37,7 @@ fn count_live_role(store: &NodeStore, role: AriaRole) -> usize {
 
 fn send_key(surface: &mut ReactiveSurface, target: NodeId, ts: u64, key: &str, flags: EventFlags) {
     let mut batch = EventBatchBuf::new();
-    batch.push_key(
-        SurfaceId::new(1, 0),
-        target,
-        TimestampUs(ts),
-        InteractionEvent::KeyDown,
-        key,
-        key,
-        flags,
-        0,
-    );
+    batch.push_key(InteractionEvent::KeyDown, nativeview_abi::KeyEventInput { surface: SurfaceId::new(1, 0), node: target, timestamp: TimestampUs(ts), key, code: key, flags, key_code: 0 });
     surface.dispatch_events(batch.as_validated());
 }
 
@@ -300,10 +291,10 @@ fn data_grid_view_virtualization_aria_scroll_resize_and_sort_isolation() {
     let resize1 = surface.store().find_by_test_id("sheet-resize-1").expect("resize 1");
     let sort_before_pan = surface.runtime().run(|| grid.sort());
     let mut pan_ev = EventBatchBuf::new();
-    pan_ev.push_pointer_ex(SurfaceId::new(1, 0), resize1, TimestampUs(15), InteractionEvent::PointerDown, 100.0, 10.0, 1, 1, 0, EventFlags::EMPTY);
-    pan_ev.push_pointer_ex(SurfaceId::new(1, 0), resize1, TimestampUs(16), InteractionEvent::PointerMove, 145.0, 10.0, 1, 1, 0, EventFlags::EMPTY);
-    pan_ev.push_pointer_ex(SurfaceId::new(1, 0), resize1, TimestampUs(17), InteractionEvent::PointerMove, f32::NAN, 10.0, 1, 1, 0, EventFlags::EMPTY);
-    pan_ev.push_pointer_ex(SurfaceId::new(1, 0), resize1, TimestampUs(18), InteractionEvent::PointerUp, 145.0, 10.0, 1, 0, 0, EventFlags::EMPTY);
+    pan_ev.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 1, buttons: 1, pointer_type: 0, flags: EventFlags::EMPTY, ..nativeview_abi::PointerEventInput::at(SurfaceId::new(1, 0), resize1, TimestampUs(15), InteractionEvent::PointerDown, 100.0, 10.0) });
+    pan_ev.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 1, buttons: 1, pointer_type: 0, flags: EventFlags::EMPTY, ..nativeview_abi::PointerEventInput::at(SurfaceId::new(1, 0), resize1, TimestampUs(16), InteractionEvent::PointerMove, 145.0, 10.0) });
+    pan_ev.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 1, buttons: 1, pointer_type: 0, flags: EventFlags::EMPTY, ..nativeview_abi::PointerEventInput::at(SurfaceId::new(1, 0), resize1, TimestampUs(17), InteractionEvent::PointerMove, f32::NAN, 10.0) });
+    pan_ev.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 1, buttons: 0, pointer_type: 0, flags: EventFlags::EMPTY, ..nativeview_abi::PointerEventInput::at(SurfaceId::new(1, 0), resize1, TimestampUs(18), InteractionEvent::PointerUp, 145.0, 10.0) });
     pan_ev.push_press(SurfaceId::new(1, 0), resize1, TimestampUs(19), 0.0, 0.0);
     surface.dispatch_events(pan_ev.as_validated());
     let _ = surface.reconcile(FrameId(4));
@@ -321,7 +312,7 @@ fn data_grid_view_virtualization_aria_scroll_resize_and_sort_isolation() {
     // Live on_scroll virtualization updates visible rows & mounted cells cleanly.
     let body = surface.store().find_by_test_id("sheet-body").expect("grid body");
     let mut scroll_ev = EventBatchBuf::new();
-    scroll_ev.push_scroll(SurfaceId::new(1, 0), body, TimestampUs(25), 500.0, 3_200.0, 20_000.0, 320_000.0);
+    scroll_ev.push_scroll(nativeview_abi::ScrollEventInput { surface: SurfaceId::new(1, 0), node: body, timestamp: TimestampUs(25), x: 500.0, y: 3_200.0, content_width: 20_000.0, content_height: 320_000.0 });
     surface.dispatch_events(scroll_ev.as_validated());
     let _ = surface.reconcile(FrameId(6));
     let scrolled_slice = surface.runtime().run(|| grid.visible_slice());

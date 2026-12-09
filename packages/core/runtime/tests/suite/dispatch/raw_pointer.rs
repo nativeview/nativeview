@@ -141,7 +141,7 @@ fn raw(
 ) -> PointerOutcomeFlags {
     let mut buf = EventBatchBuf::new();
     let buttons = u16::from(matches!(kind, InteractionEvent::PointerDown | InteractionEvent::PointerMove));
-    buf.push_pointer_raw(SurfaceId::ROOT, TimestampUs(1), kind, x, y, id, buttons, ty, EventFlags::EMPTY);
+    buf.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(1), event: kind, x, y, pointer_id: id, buttons, pointer_type: ty, flags: EventFlags::EMPTY });
     rt.dispatch_events_with_outcome(buf.as_validated()).expect("dispatch").pointer
 }
 
@@ -194,8 +194,8 @@ fn app_capture_request_is_applied_before_the_next_sample() {
 fn a_capture_requested_in_a_down_listener_routes_the_same_batchs_next_move() {
     let (mut rt, log) = runtime(true);
     let mut buf = EventBatchBuf::new();
-    buf.push_pointer_raw(SurfaceId::ROOT, TimestampUs(1), Down, 50.0, 60.0, 1, 1, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY);
-    buf.push_pointer_raw(SurfaceId::ROOT, TimestampUs(2), Move, 50.0, 10.0, 1, 1, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY);
+    buf.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(1), event: Down, x: 50.0, y: 60.0, pointer_id: 1, buttons: 1, pointer_type: NV_POINTER_TYPE_MOUSE, flags: EventFlags::EMPTY });
+    buf.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(2), event: Move, x: 50.0, y: 10.0, pointer_id: 1, buttons: 1, pointer_type: NV_POINTER_TYPE_MOUSE, flags: EventFlags::EMPTY });
     let o = rt.dispatch_events_with_outcome(buf.as_validated()).expect("dispatch").pointer;
     assert!(o.contains(PointerOutcomeFlags::CAPTURED | PointerOutcomeFlags::CLAIMED), "{o:?}");
     // W3C: the pending capture is processed before the pointer's next event, also within one
@@ -231,16 +231,13 @@ fn extension_record_reaches_the_app_and_raw_moves_allocate_nothing() {
     let (mut rt, log) = runtime(false);
     let mut buf = EventBatchBuf::with_capacity(1, 64);
     let ext = NvPointerExt { pressure: 0.5, ..NvPointerExt::default() };
-    buf.try_push_pointer_raw_ext(
-        SurfaceId::ROOT, TimestampUs(1), Down, 50.0, 60.0, 3, 1, NV_POINTER_TYPE_MOUSE,
-        EventFlags::EMPTY, Some(ext), &[],
-    )
+    buf.try_push_pointer_raw_ext(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(1), event: Down, x: 50.0, y: 60.0, pointer_id: 3, buttons: 1, pointer_type: NV_POINTER_TYPE_MOUSE, flags: EventFlags::EMPTY }, Some(ext), &[])
     .expect("ext sample");
     let _ = rt.dispatch_events_with_outcome(buf.as_validated()).expect("dispatch");
     assert_eq!(log.lock().expect("log").first().map(|r| r.5), Some(Some(0.5)));
 
     let mut moves = EventBatchBuf::with_capacity(1, 0);
-    moves.push_pointer_raw(SurfaceId::ROOT, TimestampUs(2), Move, 55.0, 61.0, 3, 1, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY);
+    moves.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(2), event: Move, x: 55.0, y: 61.0, pointer_id: 3, buttons: 1, pointer_type: NV_POINTER_TYPE_MOUSE, flags: EventFlags::EMPTY });
     for _ in 0..4 {
         let _ = rt.dispatch_events_with_outcome(moves.as_validated()).expect("warm");
     }
@@ -259,7 +256,7 @@ fn ten_pointer_cycle() -> EventBatchBuf {
     let mut buf = EventBatchBuf::with_capacity(64, 0);
     let y = |id: u32| if id < 5 { 10.0 } else { 60.0 };
     let mut push = |kind, id: u32, x: f32, y: f32, buttons| {
-        buf.push_pointer_raw(SurfaceId::ROOT, TimestampUs(1), kind, x, y, id, buttons, NV_POINTER_TYPE_TOUCH, EventFlags::EMPTY);
+        buf.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(1), event: kind, x, y, pointer_id: id, buttons, pointer_type: NV_POINTER_TYPE_TOUCH, flags: EventFlags::EMPTY });
     };
     for id in 0..10 {
         push(Down, id, 10.0 + id as f32, y(id), 1);
@@ -319,14 +316,14 @@ fn runtime_synthesizes_context_menu_for_unconsumed_menu_and_shift_f10_keys() {
     let _ = take(&log);
 
     let mut keys = EventBatchBuf::with_capacity(2, 32);
-    keys.push_key_down(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(20), "F10", "F10", EventFlags::MOD_SHIFT, 0);
+    keys.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(20), key: "F10", code: "F10", flags: EventFlags::MOD_SHIFT, key_code: 0 });
     let out = rt.dispatch_events_with_outcome(keys.as_validated()).expect("shift+f10");
     assert!(out.disposition.is_consumed());
     let rows = take(&log);
     assert!(rows.iter().any(|r| r.0 == InteractionEvent::ContextMenu && r.1 == PLAIN), "expected ContextMenu on PLAIN: {rows:?}");
 
     keys.clear();
-    keys.push_key_down(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(30), "ContextMenu", "ContextMenu", EventFlags::EMPTY, 0);
+    keys.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(30), key: "ContextMenu", code: "ContextMenu", flags: EventFlags::EMPTY, key_code: 0 });
     let out2 = rt.dispatch_events_with_outcome(keys.as_validated()).expect("menu key");
     assert!(out2.disposition.is_consumed());
     let rows2 = take(&log);
@@ -340,7 +337,7 @@ fn runtime_synthesizes_context_menu_for_unconsumed_menu_and_shift_f10_keys() {
     let _ = take(&log_consumed);
     for (k, fl) in [("ContextMenu", EventFlags::EMPTY), ("F10", EventFlags::MOD_SHIFT)] {
         keys.clear();
-        keys.push_key_down(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(40), k, k, fl, 0);
+        keys.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(40), key: k, code: k, flags: fl, key_code: 0 });
         let out_c = rt_consumed.dispatch_events_with_outcome(keys.as_validated()).expect("consumed key");
         assert!(out_c.disposition.is_consumed());
         let rows_c = take(&log_consumed);

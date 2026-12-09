@@ -327,26 +327,8 @@ fn code_editor_component_virtualizes_100k_lines_renders_syntax_aria_and_web_ssr(
 
     // Keyboard input: press ArrowDown, type "!" -> modifies line 1 in PieceTable & DOM!
     let mut key_ev = EventBatchBuf::new();
-    key_ev.push_key(
-        SurfaceId::new(1, 0),
-        editor_node,
-        TimestampUs(100_000),
-        InteractionEvent::KeyDown,
-        "ArrowDown",
-        "ArrowDown",
-        EventFlags::EMPTY,
-        0,
-    );
-    key_ev.push_key(
-        SurfaceId::new(1, 0),
-        editor_node,
-        TimestampUs(200_000),
-        InteractionEvent::KeyDown,
-        "!",
-        "Digit1",
-        EventFlags::EMPTY,
-        0,
-    );
+    key_ev.push_key(InteractionEvent::KeyDown, nativeview_abi::KeyEventInput { surface: SurfaceId::new(1, 0), node: editor_node, timestamp: TimestampUs(100_000), key: "ArrowDown", code: "ArrowDown", flags: EventFlags::EMPTY, key_code: 0 });
+    key_ev.push_key(InteractionEvent::KeyDown, nativeview_abi::KeyEventInput { surface: SurfaceId::new(1, 0), node: editor_node, timestamp: TimestampUs(200_000), key: "!", code: "Digit1", flags: EventFlags::EMPTY, key_code: 0 });
     surface.dispatch_events(key_ev.as_validated());
     let _ = surface.reconcile(FrameId(2));
 
@@ -369,15 +351,7 @@ fn code_editor_component_virtualizes_100k_lines_renders_syntax_aria_and_web_ssr(
 
     // on_scroll virtualization: scroll down to line ~5000 -> mounts line 5000, unmounts line 0!
     let mut scroll_ev = EventBatchBuf::new();
-    scroll_ev.push_scroll(
-        SurfaceId::new(1, 0),
-        editor_node,
-        TimestampUs(300_000),
-        0.0,
-        5_000.0 * 22.0,
-        800.0,
-        100_000.0 * 22.0,
-    );
+    scroll_ev.push_scroll(nativeview_abi::ScrollEventInput { surface: SurfaceId::new(1, 0), node: editor_node, timestamp: TimestampUs(300_000), x: 0.0, y: 5_000.0 * 22.0, content_width: 800.0, content_height: 100_000.0 * 22.0 });
     surface.dispatch_events(scroll_ev.as_validated());
     let _ = surface.reconcile(FrameId(3));
     assert!(surface.store().find_by_test_id("editor-line-0").is_none());
@@ -386,16 +360,7 @@ fn code_editor_component_virtualizes_100k_lines_renders_syntax_aria_and_web_ssr(
 
     // PageDown scrolls & moves cursor cleanly without overflow.
     let mut pg_ev = EventBatchBuf::new();
-    pg_ev.push_key(
-        SurfaceId::new(1, 0),
-        editor_node,
-        TimestampUs(400_000),
-        InteractionEvent::KeyDown,
-        "PageDown",
-        "PageDown",
-        EventFlags::EMPTY,
-        0,
-    );
+    pg_ev.push_key(InteractionEvent::KeyDown, nativeview_abi::KeyEventInput { surface: SurfaceId::new(1, 0), node: editor_node, timestamp: TimestampUs(400_000), key: "PageDown", code: "PageDown", flags: EventFlags::EMPTY, key_code: 0 });
     surface.dispatch_events(pg_ev.as_validated());
     let _ = surface.reconcile(FrameId(4));
     let (pg_line, _) = surface.runtime().run(|| ctrl.cursor_line_col());

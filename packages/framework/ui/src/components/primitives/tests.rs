@@ -196,25 +196,12 @@ fn chart_view_selects_via_table_event_and_native_pointer_hit_test() {
     let (nx, ny) = ((tx + tw * 0.5) / w, (ty + th * 0.5) / h);
 
     let mut layout_batch = EventBatchBuf::new();
-    layout_batch.push_layout(SurfaceId::ROOT, interactive, TimestampUs(20), 0.0, 0.0, w, h);
+    layout_batch.push_layout(nativeview_abi::LayoutEventInput { surface: SurfaceId::ROOT, node: interactive, timestamp: TimestampUs(20), x: 0.0, y: 0.0, width: w, height: h });
     assert!(surface.dispatch_events(layout_batch.as_validated()));
     surface.commit_to(FrameId(3), &mut backend).expect("commit");
 
     let mut ptr_batch = EventBatchBuf::new();
-    ptr_batch.push_pointer_ex_norm(
-        SurfaceId::ROOT,
-        interactive,
-        TimestampUs(30),
-        InteractionEvent::PointerDown,
-        tx + tw * 0.5,
-        ty + th * 0.5,
-        1,
-        1,
-        NV_POINTER_TYPE_MOUSE,
-        true,
-        EventFlags::EMPTY,
-        Some((nx, ny)),
-    );
+    ptr_batch.push_pointer(nativeview_abi::PointerEventInput { surface: SurfaceId::ROOT, node: interactive, timestamp: TimestampUs(30), event: InteractionEvent::PointerDown, x: tx + tw * 0.5, y: ty + th * 0.5, pointer_id: 1, buttons: 1, pointer_type: NV_POINTER_TYPE_MOUSE, primary: true, flags: EventFlags::EMPTY, norm: Some((nx, ny)) });
     assert!(surface.dispatch_events(ptr_batch.as_validated()));
     surface.commit_to(FrameId(4), &mut backend).expect("commit");
     let after_ptr = surface

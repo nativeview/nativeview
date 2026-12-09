@@ -196,7 +196,7 @@ impl<'a> WebKeyDown<'a> {
     pub fn write(&self, surface: SurfaceId, out: &mut EventBatchBuf) {
         let (target, ts) = (self.target_node.unwrap_or(NodeId::NULL), TimestampUs(self.timestamp_us));
         out.clear();
-        out.push_key_down(surface, target, ts, self.key, self.code, self.flags(), self.key_code);
+        out.push_key_down(nativeview_abi::KeyEventInput { surface, node: target, timestamp: ts, key: self.key, code: self.code, flags: self.flags(), key_code: self.key_code });
     }
 }
 

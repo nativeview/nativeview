@@ -30,7 +30,7 @@ impl DefaultAction<u64> for Count {
 #[test]
 fn warm_input_chain_dispatch_allocates_nothing() {
     let mut buf = EventBatchBuf::new();
-    buf.push_key_down(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(1), "Escape", "Escape", EventFlags::EMPTY, 27);
+    buf.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(1), key: "Escape", code: "Escape", flags: EventFlags::EMPTY, key_code: 27 });
     let ev = buf.as_validated().get(0).expect("event");
     let keys = nativeview_engine::ext::input::KEY_DOWN;
     let pointer = InputKinds::from_raw(1 << InteractionEvent::PointerDown as u32);
@@ -57,7 +57,7 @@ fn warm_input_chain_dispatch_allocates_nothing() {
 #[test]
 fn warm_priority_chain_mask_fast_exit_and_mixed_shared_allocate_nothing() {
     let mut key_buf = EventBatchBuf::new();
-    key_buf.push_key_down(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(1), "a", "KeyA", EventFlags::EMPTY, 65);
+    key_buf.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(1), key: "a", code: "KeyA", flags: EventFlags::EMPTY, key_code: 65 });
     let key_ev = key_buf.as_validated().get(0).expect("key");
 
     let mut press_buf = EventBatchBuf::new();

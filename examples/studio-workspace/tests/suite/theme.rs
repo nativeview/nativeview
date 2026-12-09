@@ -408,15 +408,7 @@ fn studio_option_groups_are_labeled_and_activate_with_enter_and_space() {
     // Keyboard Enter on `accent-violet` switches accent and updates `aria-pressed`.
     let violet = store.find_by_test_id("accent-violet").expect("accent-violet");
     let mut batch = EventBatchBuf::new();
-    batch.push_key_down(
-        SurfaceId::ROOT,
-        violet,
-        TimestampUs(1_000),
-        "Enter",
-        "Enter",
-        EventFlags::default(),
-        13,
-    );
+    batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: violet, timestamp: TimestampUs(1_000), key: "Enter", code: "Enter", flags: EventFlags::default(), key_code: 13 });
     assert!(app.dispatch_events(batch.as_validated()));
     app.reconcile(FrameId(2));
     assert_eq!(state.lock().unwrap().current.studio.accent, AccentTheme::Violet);
@@ -435,15 +427,7 @@ fn studio_option_groups_are_labeled_and_activate_with_enter_and_space() {
         .find_by_test_id("accent-green")
         .expect("accent-green");
     let mut batch = EventBatchBuf::new();
-    batch.push_key_down(
-        SurfaceId::ROOT,
-        green,
-        TimestampUs(2_000),
-        " ",
-        "Space",
-        EventFlags::default(),
-        32,
-    );
+    batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: green, timestamp: TimestampUs(2_000), key: " ", code: "Space", flags: EventFlags::default(), key_code: 32 });
     assert!(app.dispatch_events(batch.as_validated()));
     app.reconcile(FrameId(3));
     assert_eq!(state.lock().unwrap().current.studio.accent, AccentTheme::Green);

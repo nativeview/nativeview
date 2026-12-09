@@ -70,15 +70,7 @@ fn ModalBarrierApp() -> impl View {
 fn push_ctrl_k(h: &mut UiHarness, batch: &mut EventBatchBuf) {
     let id = h.find("reopen");
     let ts = TimestampUs(h.next_ts());
-    batch.push_key_down(
-        SurfaceId::ROOT,
-        id,
-        ts,
-        "k",
-        "KeyK",
-        EventFlags::MOD_CTRL,
-        75,
-    );
+    batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: id, timestamp: ts, key: "k", code: "KeyK", flags: EventFlags::MOD_CTRL, key_code: 75 });
 }
 
 fn ctrl_k(h: &mut UiHarness) {

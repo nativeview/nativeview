@@ -27,17 +27,7 @@ fn send_raw(
     out: &mut EventBatchBuf,
 ) -> nativeview_layout::PointerResolution {
     let mut in_batch = EventBatchBuf::with_capacity(1, 0);
-    in_batch.push_pointer_raw(
-        SurfaceId::ROOT,
-        TimestampUs(10_000),
-        kind,
-        x,
-        y,
-        pointer_id,
-        buttons,
-        pointer_type,
-        EventFlags::EMPTY,
-    );
+    in_batch.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(10_000), event: kind, x, y, pointer_id, buttons, pointer_type, flags: EventFlags::EMPTY });
     let v = in_batch.as_validated();
     let ev = v.get(0).expect("one raw pointer sample");
     scene.resolve_pointer(store, &ev, out).expect("resolved")
@@ -242,19 +232,19 @@ fn steady_state_scrollbar_drag_allocates_zero_bytes() {
 
     // Pre-build validated raw pointer events on stack for strict 0-alloc measurement.
     let make = |kind: InteractionEvent, y: f32, buttons: u16| {
-        let word3 = nativeview_abi::pointer_word3(buttons, NV_POINTER_TYPE_MOUSE, false);
-        let ev = NvEvent::pointer(
-            SurfaceId::ROOT,
-            NodeId::NULL,
-            TimestampUs(20_000),
-            kind,
-            194.0,
-            y,
-            1,
-            word3,
-            EventFlags::EMPTY,
-            None,
-        )
+        let ev = NvEvent::pointer(nativeview_abi::PointerEventInput {
+            pointer_id: 1,
+            buttons,
+            pointer_type: NV_POINTER_TYPE_MOUSE,
+            ..nativeview_abi::PointerEventInput::at(
+                SurfaceId::ROOT,
+                NodeId::NULL,
+                TimestampUs(20_000),
+                kind,
+                194.0,
+                y,
+            )
+        })
         .with_flags(EventFlags::RAW_POINTER);
         [ev]
     };

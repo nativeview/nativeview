@@ -66,16 +66,7 @@ fn steady_state_host_props_lookup_and_frame_event_dispatch_are_zero_alloc() {
     assert!(matches!(app.frame(FrameId(3)), AppFrame::Clean));
 
     let mut ptr_batch = EventBatchBuf::with_capacity(1, 0);
-    ptr_batch.push_table_event(
-        NV_TABLE_INTERACTION,
-        SurfaceId::ROOT,
-        leaf,
-        TimestampUs(1),
-        InteractionEvent::PointerDown.event_id(),
-        EventFlags::EMPTY,
-        [10.0f32.to_bits(), 20.0f32.to_bits(), 0, 0, 0, 0],
-        &[],
-    );
+    ptr_batch.push_table_event(nativeview_abi::TableEventInput { table: NV_TABLE_INTERACTION, surface: SurfaceId::ROOT, node: leaf, timestamp: TimestampUs(1), flags: EventFlags::EMPTY, payload: [10.0f32.to_bits(), 20.0f32.to_bits(), 0, 0, 0, 0] }, InteractionEvent::PointerDown.event_id(), &[]);
     assert!(app.dispatch_events(ptr_batch.as_validated()));
     *hits.borrow_mut() = 0;
 
@@ -276,7 +267,7 @@ fn steady_state_root_viewport_layout_dispatch_is_zero_alloc() {
 
     let layout_batch = |w: f32, h: f32| {
         let mut b = EventBatchBuf::with_capacity(1, 0);
-        b.push_layout(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(1), 0.0, 0.0, w, h);
+        b.push_layout(nativeview_abi::LayoutEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(1), x: 0.0, y: 0.0, width: w, height: h });
         b
     };
 

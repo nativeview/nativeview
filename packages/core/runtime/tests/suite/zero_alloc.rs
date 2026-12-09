@@ -804,17 +804,7 @@ fn touch_scroll_and_long_press_tick_ex_are_zero_alloc() {
     let mut scratch = EventBatchBuf::with_capacity(8, 0);
     let mut send_touch = |rt: &mut SurfaceRuntime, kind: InteractionEvent, ms: u64, y: f32| {
         scratch.clear();
-        scratch.push_pointer_raw(
-            SurfaceId::ROOT,
-            TimestampUs(ms * 1_000),
-            kind,
-            100.0,
-            y,
-            1,
-            u16::from(kind != InteractionEvent::PointerUp),
-            NV_POINTER_TYPE_TOUCH,
-            EventFlags::EMPTY,
-        );
+        scratch.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(ms * 1_000), event: kind, x: 100.0, y, pointer_id: 1, buttons: u16::from(kind != InteractionEvent::PointerUp), pointer_type: NV_POINTER_TYPE_TOUCH, flags: EventFlags::EMPTY });
         rt.dispatch_events_with_outcome(scratch.as_validated()).expect("dispatch")
     };
 

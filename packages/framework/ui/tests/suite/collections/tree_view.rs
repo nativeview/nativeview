@@ -396,7 +396,7 @@ fn tree_view_100k_nodes_renders_o_viewport_emits_aria_and_web_ssr_posinset() {
     h.keydown("fs-tree", "ArrowLeft", false);
     // Scroll far down before collapsing folder 100 to verify Collapsed scrolls focused row 0 back into view!
     let mut scroll_batch = EventBatchBuf::new();
-    scroll_batch.push_scroll(SurfaceId::ROOT, tree_id, TimestampUs(10), 0.0, 2000.0, 0.0, 0.0);
+    scroll_batch.push_scroll(nativeview_abi::ScrollEventInput { surface: SurfaceId::ROOT, node: tree_id, timestamp: TimestampUs(10), x: 0.0, y: 2000.0, content_width: 0.0, content_height: 0.0 });
     let _ = h.dispatch_events(scroll_batch.as_validated());
     h.render();
     let seq_before_collapse = h
@@ -405,7 +405,7 @@ fn tree_view_100k_nodes_renders_o_viewport_emits_aria_and_web_ssr_posinset() {
         .try_row::<Scroll>(tree_id)
         .map_or(0, |s| s.requested_scroll_seq());
     let mut key_batch = EventBatchBuf::new();
-    key_batch.push_key_down(SurfaceId::ROOT, tree_id, TimestampUs(20), "ArrowLeft", "", EventFlags::EMPTY, 0);
+    key_batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: tree_id, timestamp: TimestampUs(20), key: "ArrowLeft", code: "", flags: EventFlags::EMPTY, key_code: 0 });
     let _ = h.dispatch_events(key_batch.as_validated());
     h.render();
     assert_ne!(

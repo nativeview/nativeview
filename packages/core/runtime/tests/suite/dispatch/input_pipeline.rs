@@ -274,7 +274,7 @@ fn priority_ordering_partial_filter_prevent_default_and_non_recursive_synthetic(
 
     // Pass-through with prevent_default = true delivers key to app AND reports ConsumedPreventDefault!
     let mut pass_batch = EventBatchBuf::new();
-    pass_batch.push_key_down(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(1), "a", "KeyA", EventFlags::EMPTY, 65);
+    pass_batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(1), key: "a", code: "KeyA", flags: EventFlags::EMPTY, key_code: 65 });
     let out = rt
         .dispatch_events_with_outcome(pass_batch.as_validated())
         .expect("dispatch pass");
@@ -301,8 +301,8 @@ fn priority_ordering_partial_filter_prevent_default_and_non_recursive_synthetic(
 
     let mut mixed = EventBatchBuf::new();
     mixed.push_press(SurfaceId::ROOT, btn, TimestampUs(2), 5.0, 5.0);
-    mixed.push_key_down(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(3), "c", "KeyC", EventFlags::EMPTY, 67);
-    mixed.push_key_down(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(4), "b", "KeyB", EventFlags::EMPTY, 66);
+    mixed.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(3), key: "c", code: "KeyC", flags: EventFlags::EMPTY, key_code: 67 });
+    mixed.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(4), key: "b", code: "KeyB", flags: EventFlags::EMPTY, key_code: 66 });
     let out = rt
         .dispatch_events_with_outcome(mixed.as_validated())
         .expect("dispatch mixed");
@@ -344,15 +344,7 @@ fn static_close_request_zero_always_runs_before_high_priority_default_actions() 
     .expect("add default action");
 
     let mut esc = EventBatchBuf::new();
-    esc.push_key_down(
-        SurfaceId::ROOT,
-        NodeId::ROOT,
-        TimestampUs(10),
-        "Escape",
-        "Escape",
-        EventFlags::EMPTY,
-        27,
-    );
+    esc.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(10), key: "Escape", code: "Escape", flags: EventFlags::EMPTY, key_code: 27 });
 
     // 1. Modal is open: static #0 CloseRequestAction closes it; dynamic HIGH DefaultAction MUST NOT fire!
     let out1 = rt
@@ -414,15 +406,7 @@ fn double_escape_batch_closes_modal_once_and_never_runs_dynamic_fallback_mid_bat
 
     let mut double_esc = EventBatchBuf::new();
     for ts in [10u64, 11] {
-        double_esc.push_key_down(
-            SurfaceId::ROOT,
-            NodeId::ROOT,
-            TimestampUs(ts),
-            "Escape",
-            "Escape",
-            EventFlags::EMPTY,
-            27,
-        );
+        double_esc.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(ts), key: "Escape", code: "Escape", flags: EventFlags::EMPTY, key_code: 27 });
     }
     let out = rt
         .dispatch_events_with_outcome(double_esc.as_validated())
@@ -464,15 +448,7 @@ fn focus_move_without_app_listener_sets_scene_dirty_and_c_abi_out_changed() {
     let handle = (&mut rt as *mut SurfaceRuntime).cast::<c_void>();
 
     let mut arrow = EventBatchBuf::new();
-    arrow.push_key_down(
-        SurfaceId::ROOT,
-        NodeId::ROOT,
-        TimestampUs(1),
-        "ArrowRight",
-        "ArrowRight",
-        EventFlags::EMPTY,
-        39,
-    );
+    arrow.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(1), key: "ArrowRight", code: "ArrowRight", flags: EventFlags::EMPTY, key_code: 39 });
     let mut changed = 0u32;
     let mut disp = 0u32;
     // SAFETY: `handle` points to live owner-thread `SurfaceRuntime`; `arrow` outlives the call.
@@ -544,16 +520,7 @@ fn non_keydown_default_action_gates_on_app_dirty_and_c_abi_rejects_bad_batch_and
     rt.add_default_action(ptr_move_mask, Box::new(MoveDefault(Arc::clone(&move_da_hits))))
         .expect("add MoveDefault");
     let mut mv = EventBatchBuf::new();
-    mv.push_pointer(
-        SurfaceId::ROOT,
-        btn,
-        TimestampUs(2),
-        InteractionEvent::PointerMove,
-        1.0,
-        2.0,
-        0,
-        EventFlags::EMPTY,
-    );
+    mv.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 0, flags: EventFlags::EMPTY, ..nativeview_abi::PointerEventInput::at(SurfaceId::ROOT, btn, TimestampUs(2), InteractionEvent::PointerMove, 1.0, 2.0) });
     let out_mv = rt
         .dispatch_events_with_outcome(mv.as_validated())
         .expect("dispatch move");
@@ -629,7 +596,7 @@ fn c_abi_dispatch_events_ex_validates_and_reports_disposition() {
 
     // Plain key -> PASS_THROUGH
     let mut a = EventBatchBuf::new();
-    a.push_key_down(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(1), "a", "KeyA", EventFlags::EMPTY, 65);
+    a.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(1), key: "a", code: "KeyA", flags: EventFlags::EMPTY, key_code: 65 });
     // SAFETY: `handle` points to live owner-thread `SurfaceRuntime` and `a` outlives the call.
     let rc = unsafe {
         (api.dispatch_events_ex)(handle, a.as_validated().as_raw_batch(), &mut changed, &mut disp)
@@ -640,7 +607,7 @@ fn c_abi_dispatch_events_ex_validates_and_reports_disposition() {
 
     // Key with prevent_default -> CONSUMED_PREVENT_DEFAULT
     let mut k = EventBatchBuf::new();
-    k.push_key_down(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(2), "k", "KeyK", EventFlags::EMPTY, 75);
+    k.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(2), key: "k", code: "KeyK", flags: EventFlags::EMPTY, key_code: 75 });
     // SAFETY: `handle` points to live owner-thread `SurfaceRuntime` and `k` outlives the call.
     let rc = unsafe {
         (api.dispatch_events_ex)(handle, k.as_validated().as_raw_batch(), &mut changed, &mut disp)
@@ -662,7 +629,7 @@ fn c_abi_dispatch_events_ex_validates_and_reports_disposition() {
 
     // Consumed by app -> CONSUMED
     let mut press_key = EventBatchBuf::new();
-    press_key.push_key_down(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(3), "z", "KeyZ", EventFlags::EMPTY, 90);
+    press_key.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(3), key: "z", code: "KeyZ", flags: EventFlags::EMPTY, key_code: 90 });
     _log.leave_keys_unconsumed.store(false, Ordering::Relaxed);
     _log.dirty_on_key.store(true, Ordering::Relaxed);
     // SAFETY: `handle` points to live owner-thread `SurfaceRuntime` and `press_key` outlives the call.
@@ -756,11 +723,11 @@ fn warm_runtime_input_pipeline_allocates_zero_bytes() {
     let _ = rt.tick(0.0).expect("initial tick");
 
     let mut pass_key = EventBatchBuf::new();
-    pass_key.push_key_down(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(1), "k", "KeyK", EventFlags::EMPTY, 75);
+    pass_key.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(1), key: "k", code: "KeyK", flags: EventFlags::EMPTY, key_code: 75 });
     let mut synth_key = EventBatchBuf::new();
-    synth_key.push_key_down(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(2), "Enter", "Enter", EventFlags::EMPTY, 13);
+    synth_key.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(2), key: "Enter", code: "Enter", flags: EventFlags::EMPTY, key_code: 13 });
     let mut back_key = EventBatchBuf::new();
-    back_key.push_key_down(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(3), "GoBack", "BrowserBack", EventFlags::EMPTY, 0);
+    back_key.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(3), key: "GoBack", code: "BrowserBack", flags: EventFlags::EMPTY, key_code: 0 });
     let mut press_ev = EventBatchBuf::new();
     press_ev.push_press(SurfaceId::ROOT, btn, TimestampUs(4), 10.0, 10.0);
 

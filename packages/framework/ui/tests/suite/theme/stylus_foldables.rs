@@ -251,54 +251,21 @@ fn two_pane_foldable_switches_postures_without_remounting_panes_and_renders_web_
 fn stylus_tracker_handles_hover_coalesced_timestamps_touch_lifecycle_and_zero_allocs() {
     let mut batch = EventBatchBuf::new();
     // 0: Finger touch down BEFORE pen arrives -> TouchAccepted.
-    batch.push_pointer_raw(
-        SurfaceId::new(1, 0),
-        TimestampUs(1_000),
-        InteractionEvent::PointerDown,
-        600.0,
-        400.0,
-        10,
-        1,
-        NV_POINTER_TYPE_TOUCH,
-        EventFlags::EMPTY,
-    );
+    batch.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::new(1, 0), timestamp: TimestampUs(1_000), event: InteractionEvent::PointerDown, x: 600.0, y: 400.0, pointer_id: 10, buttons: 1, pointer_type: NV_POINTER_TYPE_TOUCH, flags: EventFlags::EMPTY });
     // 1: Hovering stylus move (buttons=0, pressure=0.0) -> PenHover (NOT PenStroke!).
-    batch
-        .try_push_pointer_raw_ext(
-            SurfaceId::new(1, 0),
-            TimestampUs(2_000),
-            InteractionEvent::PointerMove,
-            100.0,
-            50.0,
-            1,
-            0,
-            NV_POINTER_TYPE_PEN,
-            EventFlags::EMPTY,
-            Some(NvPointerExt {
-                pressure: 0.0,
-                tangential_pressure: 0.0,
-                tilt_x: 10.0,
-                tilt_y: 0.0,
-                twist: 0.0,
-                width: 1.0,
-                height: 1.0,
-                coalesced_count: 0,
-            }),
-            &[],
-        )
+    batch.try_push_pointer_raw_ext(nativeview_abi::RawPointerInput { surface: SurfaceId::new(1, 0), timestamp: TimestampUs(2_000), event: InteractionEvent::PointerMove, x: 100.0, y: 50.0, pointer_id: 1, buttons: 0, pointer_type: NV_POINTER_TYPE_PEN, flags: EventFlags::EMPTY }, Some(NvPointerExt {
+        pressure: 0.0,
+        tangential_pressure: 0.0,
+        tilt_x: 10.0,
+        tilt_y: 0.0,
+        twist: 0.0,
+        width: 1.0,
+        height: 1.0,
+        coalesced_count: 0,
+    }), &[])
         .unwrap();
     // 2: Already-accepted finger touch (pointer_id=10) lifts while pen hovers -> MUST still be TouchAccepted!
-    batch.push_pointer_raw(
-        SurfaceId::new(1, 0),
-        TimestampUs(3_000),
-        InteractionEvent::PointerUp,
-        600.0,
-        400.0,
-        10,
-        0,
-        NV_POINTER_TYPE_TOUCH,
-        EventFlags::EMPTY,
-    );
+    batch.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::new(1, 0), timestamp: TimestampUs(3_000), event: InteractionEvent::PointerUp, x: 600.0, y: 400.0, pointer_id: 10, buttons: 0, pointer_type: NV_POINTER_TYPE_TOUCH, flags: EventFlags::EMPTY });
     // 3: In-contact stylus stroke where final coalesced sample has `cs.timestamp == ev.timestamp` (W3C).
     let ext = NvPointerExt {
         pressure: 0.72,
@@ -316,69 +283,16 @@ fn stylus_tracker_handles_hover_coalesced_timestamps_touch_lifecycle_and_zero_al
         NvPointerSample { timestamp: TimestampUs(12_000), x: 104.0, y: 50.0, pressure: 0.65, _pad: 0 },
         NvPointerSample { timestamp: TimestampUs(16_000), x: 106.0, y: 50.0, pressure: 0.72, _pad: 0 },
     ];
-    batch
-        .try_push_pointer_raw_ext(
-            SurfaceId::new(1, 0),
-            TimestampUs(16_000),
-            InteractionEvent::PointerMove,
-            106.0,
-            50.0,
-            1,
-            1,
-            NV_POINTER_TYPE_PEN,
-            EventFlags::EMPTY,
-            Some(ext),
-            &coalesced,
-        )
+    batch.try_push_pointer_raw_ext(nativeview_abi::RawPointerInput { surface: SurfaceId::new(1, 0), timestamp: TimestampUs(16_000), event: InteractionEvent::PointerMove, x: 106.0, y: 50.0, pointer_id: 1, buttons: 1, pointer_type: NV_POINTER_TYPE_PEN, flags: EventFlags::EMPTY }, Some(ext), &coalesced)
         .unwrap();
     // 4: New finger touch while pen is active -> PalmRejected.
-    batch.push_pointer_raw(
-        SurfaceId::new(1, 0),
-        TimestampUs(17_000),
-        InteractionEvent::PointerDown,
-        140.0,
-        70.0,
-        2,
-        1,
-        NV_POINTER_TYPE_TOUCH,
-        EventFlags::EMPTY,
-    );
+    batch.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::new(1, 0), timestamp: TimestampUs(17_000), event: InteractionEvent::PointerDown, x: 140.0, y: 70.0, pointer_id: 2, buttons: 1, pointer_type: NV_POINTER_TYPE_TOUCH, flags: EventFlags::EMPTY });
     // 5: Pen up -> PenEnded.
-    batch.push_pointer_raw(
-        SurfaceId::new(1, 0),
-        TimestampUs(20_000),
-        InteractionEvent::PointerUp,
-        106.0,
-        50.0,
-        1,
-        0,
-        NV_POINTER_TYPE_PEN,
-        EventFlags::EMPTY,
-    );
+    batch.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::new(1, 0), timestamp: TimestampUs(20_000), event: InteractionEvent::PointerUp, x: 106.0, y: 50.0, pointer_id: 1, buttons: 0, pointer_type: NV_POINTER_TYPE_PEN, flags: EventFlags::EMPTY });
     // 6: Post-grace small finger touch -> TouchAccepted.
-    batch.push_pointer_raw(
-        SurfaceId::new(1, 0),
-        TimestampUs(400_000),
-        InteractionEvent::PointerDown,
-        110.0,
-        55.0,
-        3,
-        1,
-        NV_POINTER_TYPE_TOUCH,
-        EventFlags::EMPTY,
-    );
+    batch.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::new(1, 0), timestamp: TimestampUs(400_000), event: InteractionEvent::PointerDown, x: 110.0, y: 55.0, pointer_id: 3, buttons: 1, pointer_type: NV_POINTER_TYPE_TOUCH, flags: EventFlags::EMPTY });
     // 7: Mouse event -> NonStylus.
-    batch.push_pointer_raw(
-        SurfaceId::new(1, 0),
-        TimestampUs(410_000),
-        InteractionEvent::PointerMove,
-        120.0,
-        60.0,
-        4,
-        0,
-        NV_POINTER_TYPE_MOUSE,
-        EventFlags::EMPTY,
-    );
+    batch.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::new(1, 0), timestamp: TimestampUs(410_000), event: InteractionEvent::PointerMove, x: 120.0, y: 60.0, pointer_id: 4, buttons: 0, pointer_type: NV_POINTER_TYPE_MOUSE, flags: EventFlags::EMPTY });
 
     let validated = batch.as_validated();
     let mut tracker = StylusTracker::default();

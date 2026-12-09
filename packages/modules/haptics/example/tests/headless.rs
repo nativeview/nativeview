@@ -122,20 +122,7 @@ impl HapticsHarness {
     fn dispatch_pointer_down(&mut self, test_id: &str) {
         let node = self.node(test_id);
         let mut batch = EventBatchBuf::new();
-        batch.push_pointer_ex_norm(
-            SurfaceId::ROOT,
-            node,
-            TimestampUs(self.frame.0 * 16_000),
-            InteractionEvent::PointerDown,
-            12.0,
-            12.0,
-            1,
-            1,
-            NV_POINTER_TYPE_TOUCH,
-            true,
-            EventFlags(0),
-            None,
-        );
+        batch.push_pointer(nativeview_abi::PointerEventInput { surface: SurfaceId::ROOT, node, timestamp: TimestampUs(self.frame.0 * 16_000), event: InteractionEvent::PointerDown, x: 12.0, y: 12.0, pointer_id: 1, buttons: 1, pointer_type: NV_POINTER_TYPE_TOUCH, primary: true, flags: EventFlags(0), norm: None });
         self.app.dispatch_events(batch.as_validated());
         self.commit();
     }

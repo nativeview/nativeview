@@ -171,15 +171,7 @@ fn tv_runtime_input_spatial_dpad_select_back_after_close_request_and_zero_alloc(
     // 1. Open modal: GoBack closes modal via static #0 CloseRequestAction FIRST; TvRuntimeInput's
     // Back DefaultAction MUST NOT fire!
     let mut back = EventBatchBuf::new();
-    back.push_key_down(
-        SurfaceId::ROOT,
-        NodeId::ROOT,
-        TimestampUs(1),
-        "GoBack",
-        "BrowserBack",
-        EventFlags::EMPTY,
-        0,
-    );
+    back.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(1), key: "GoBack", code: "BrowserBack", flags: EventFlags::EMPTY, key_code: 0 });
     let out = rt
         .dispatch_events_with_outcome(back.as_validated())
         .expect("dispatch back modal open");
@@ -206,15 +198,7 @@ fn tv_runtime_input_spatial_dpad_select_back_after_close_request_and_zero_alloc(
 
     log.events.lock().expect("events lock").clear();
     let mut right = EventBatchBuf::new();
-    right.push_key_down(
-        SurfaceId::ROOT,
-        a,
-        TimestampUs(3),
-        "ArrowRight",
-        "ArrowRight",
-        EventFlags::EMPTY,
-        39,
-    );
+    right.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: a, timestamp: TimestampUs(3), key: "ArrowRight", code: "ArrowRight", flags: EventFlags::EMPTY, key_code: 39 });
     let out = rt
         .dispatch_events_with_outcome(right.as_validated())
         .expect("dispatch right");
@@ -231,15 +215,7 @@ fn tv_runtime_input_spatial_dpad_select_back_after_close_request_and_zero_alloc(
     // 4. Select/Enter emits synthetic Press on `b`.
     log.events.lock().expect("events lock").clear();
     let mut select = EventBatchBuf::new();
-    select.push_key_down(
-        SurfaceId::ROOT,
-        b,
-        TimestampUs(4),
-        "Enter",
-        "Enter",
-        EventFlags::EMPTY,
-        13,
-    );
+    select.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: b, timestamp: TimestampUs(4), key: "Enter", code: "Enter", flags: EventFlags::EMPTY, key_code: 13 });
     let out = rt
         .dispatch_events_with_outcome(select.as_validated())
         .expect("dispatch select");
@@ -253,15 +229,7 @@ fn tv_runtime_input_spatial_dpad_select_back_after_close_request_and_zero_alloc(
     // 5. Inside text input: ArrowLeft passes through to app untouched!
     log.events.lock().expect("events lock").clear();
     let mut left_in_text = EventBatchBuf::new();
-    left_in_text.push_key_down(
-        SurfaceId::ROOT,
-        b,
-        TimestampUs(5),
-        "ArrowLeft",
-        "ArrowLeft",
-        EventFlags::IN_TEXT_INPUT,
-        37,
-    );
+    left_in_text.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: b, timestamp: TimestampUs(5), key: "ArrowLeft", code: "ArrowLeft", flags: EventFlags::IN_TEXT_INPUT, key_code: 37 });
     let out = rt
         .dispatch_events_with_outcome(left_in_text.as_validated())
         .expect("dispatch left_in_text");
@@ -276,15 +244,7 @@ fn tv_runtime_input_spatial_dpad_select_back_after_close_request_and_zero_alloc(
     let _ = modal;
     log.record.store(false, Ordering::Relaxed);
     let mut left = EventBatchBuf::new();
-    left.push_key_down(
-        SurfaceId::ROOT,
-        b,
-        TimestampUs(6),
-        "ArrowLeft",
-        "ArrowLeft",
-        EventFlags::EMPTY,
-        37,
-    );
+    left.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: b, timestamp: TimestampUs(6), key: "ArrowLeft", code: "ArrowLeft", flags: EventFlags::EMPTY, key_code: 37 });
     // Warm up left/right/select/back once.
     for batch in [&left, &right, &select, &back] {
         let _ = rt
@@ -391,15 +351,7 @@ fn tv_runtime_input_install_with_throttle_shift_pass_through_and_back_blurs_text
 
     // 1. Shift+ArrowRight passes through without moving focus.
     let mut shift_right = EventBatchBuf::new();
-    shift_right.push_key_down(
-        SurfaceId::ROOT,
-        a,
-        TimestampUs(2),
-        "ArrowRight",
-        "ArrowRight",
-        EventFlags::MOD_SHIFT,
-        39,
-    );
+    shift_right.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: a, timestamp: TimestampUs(2), key: "ArrowRight", code: "ArrowRight", flags: EventFlags::MOD_SHIFT, key_code: 39 });
     let out = rt
         .dispatch_events_with_outcome(shift_right.as_validated())
         .expect("shift right");
@@ -408,41 +360,17 @@ fn tv_runtime_input_install_with_throttle_shift_pass_through_and_back_blurs_text
 
     // 2. Rapid repeated ArrowRight within 100ms throttle window is consumed without moving focus.
     let mut right_initial = EventBatchBuf::new();
-    right_initial.push_key_down(
-        SurfaceId::ROOT,
-        a,
-        TimestampUs(10_000),
-        "ArrowRight",
-        "ArrowRight",
-        EventFlags::EMPTY,
-        39,
-    );
+    right_initial.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: a, timestamp: TimestampUs(10_000), key: "ArrowRight", code: "ArrowRight", flags: EventFlags::EMPTY, key_code: 39 });
     let _ = rt.dispatch_events_with_outcome(right_initial.as_validated()).expect("right");
     assert_eq!(rt.focused_node().expect("focused"), Some(b));
 
     let mut left_initial = EventBatchBuf::new();
-    left_initial.push_key_down(
-        SurfaceId::ROOT,
-        b,
-        TimestampUs(20_000),
-        "ArrowLeft",
-        "ArrowLeft",
-        EventFlags::EMPTY,
-        37,
-    );
+    left_initial.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: b, timestamp: TimestampUs(20_000), key: "ArrowLeft", code: "ArrowLeft", flags: EventFlags::EMPTY, key_code: 37 });
     let _ = rt.dispatch_events_with_outcome(left_initial.as_validated()).expect("left");
     assert_eq!(rt.focused_node().expect("focused"), Some(a));
 
     let mut right_fast_repeat = EventBatchBuf::new();
-    right_fast_repeat.push_key_down(
-        SurfaceId::ROOT,
-        a,
-        TimestampUs(50_000),
-        "ArrowRight",
-        "ArrowRight",
-        EventFlags::MOD_REPEAT,
-        39,
-    );
+    right_fast_repeat.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: a, timestamp: TimestampUs(50_000), key: "ArrowRight", code: "ArrowRight", flags: EventFlags::MOD_REPEAT, key_code: 39 });
     let out_rep = rt
         .dispatch_events_with_outcome(right_fast_repeat.as_validated())
         .expect("fast repeat");
@@ -455,15 +383,7 @@ fn tv_runtime_input_install_with_throttle_shift_pass_through_and_back_blurs_text
 
     // 3. Back inside text input blurs focused text control first, then second Back calls on_back!
     let mut back_in_text = EventBatchBuf::new();
-    back_in_text.push_key_down(
-        SurfaceId::ROOT,
-        a,
-        TimestampUs(200_000),
-        "GoBack",
-        "BrowserBack",
-        EventFlags::IN_TEXT_INPUT,
-        0,
-    );
+    back_in_text.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: a, timestamp: TimestampUs(200_000), key: "GoBack", code: "BrowserBack", flags: EventFlags::IN_TEXT_INPUT, key_code: 0 });
     let out_blur = rt
         .dispatch_events_with_outcome(back_in_text.as_validated())
         .expect("back in text");
@@ -473,15 +393,7 @@ fn tv_runtime_input_install_with_throttle_shift_pass_through_and_back_blurs_text
     assert_eq!(back_hits.load(Ordering::Relaxed), 0);
 
     let mut back_out_text = EventBatchBuf::new();
-    back_out_text.push_key_down(
-        SurfaceId::ROOT,
-        NodeId::ROOT,
-        TimestampUs(300_000),
-        "GoBack",
-        "BrowserBack",
-        EventFlags::EMPTY,
-        0,
-    );
+    back_out_text.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(300_000), key: "GoBack", code: "BrowserBack", flags: EventFlags::EMPTY, key_code: 0 });
     let out_nav = rt
         .dispatch_events_with_outcome(back_out_text.as_validated())
         .expect("back after blur");

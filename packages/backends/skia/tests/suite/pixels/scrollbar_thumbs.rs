@@ -133,17 +133,7 @@ fn skia_thumb_drag_scrolls_and_updates_compositor_pixels_without_child_press() {
                       buttons: u16,
                       out: &mut EventBatchBuf| {
         let mut inp = EventBatchBuf::with_capacity(1, 0);
-        inp.push_pointer_raw(
-            SurfaceId::ROOT,
-            TimestampUs(1_000),
-            kind,
-            x,
-            y,
-            1,
-            buttons,
-            NV_POINTER_TYPE_MOUSE,
-            EventFlags::EMPTY,
-        );
+        inp.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(1_000), event: kind, x, y, pointer_id: 1, buttons, pointer_type: NV_POINTER_TYPE_MOUSE, flags: EventFlags::EMPTY });
         let v = inp.as_validated();
         let ev = v.get(0).expect("mouse sample");
         backend.resolve_pointer(&store, &ev, out).expect("resolved")

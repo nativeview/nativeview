@@ -156,7 +156,7 @@ fn native_checkbox_emits_zero_child_leaf_handles_tri_state_space_only_haptics_to
         (" ", EventFlags::from_modifiers(false, false, false, false, true)),
         (" ", EventFlags::from_modifiers(true, false, false, false, false)),
     ] {
-        ignored.push_key_down(SurfaceId::ROOT, cb_id, TimestampUs(999), key, "", flags, 0);
+        ignored.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: cb_id, timestamp: TimestampUs(999), key, code: "", flags, key_code: 0 });
     }
     let _ = h.dispatch_events(ignored.as_validated());
     assert_eq!((changes.get(), action_hits.get()), (3, 3));

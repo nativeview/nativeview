@@ -17,7 +17,7 @@ fn key(h: &mut UiHarness, tid: &str, key: &str, flags: EventFlags) -> bool {
     let id = h.find(tid);
     let ts = TimestampUs(h.next_ts());
     let mut batch = EventBatchBuf::new();
-    batch.push_key_down(SurfaceId::ROOT, id, ts, key, "", flags, 0);
+    batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: id, timestamp: ts, key, code: "", flags, key_code: 0 });
     let handled = h.dispatch_events(batch.as_validated());
     h.render();
     handled

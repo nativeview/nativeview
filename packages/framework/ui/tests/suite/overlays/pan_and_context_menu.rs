@@ -33,108 +33,17 @@ fn on_pan_tracks_deltas_excursion_event_clock_velocity_and_pointer_isolation() {
 
     let mut batch = EventBatchBuf::with_capacity(8, 0);
     // Secondary button (button 2) must be ignored.
-    batch.push_pointer_ex_norm(
-        SurfaceId::ROOT,
-        pad,
-        TimestampUs(10_000),
-        InteractionEvent::PointerDown,
-        10.0,
-        20.0,
-        1,
-        4,
-        0,
-        true,
-        EventFlags::EMPTY.with_pointer_button(2),
-        None,
-    );
+    batch.push_pointer(nativeview_abi::PointerEventInput { surface: SurfaceId::ROOT, node: pad, timestamp: TimestampUs(10_000), event: InteractionEvent::PointerDown, x: 10.0, y: 20.0, pointer_id: 1, buttons: 4, pointer_type: 0, primary: true, flags: EventFlags::EMPTY.with_pointer_button(2), norm: None });
     // Primary button down (pointer 1) at t = 100ms, (10, 20), norm (0.1, 0.2).
-    batch.push_pointer_ex_norm(
-        SurfaceId::ROOT,
-        pad,
-        TimestampUs(100_000),
-        InteractionEvent::PointerDown,
-        10.0,
-        20.0,
-        1,
-        1,
-        0,
-        true,
-        EventFlags::CAPTURE,
-        Some((0.1, 0.2)),
-    );
+    batch.push_pointer(nativeview_abi::PointerEventInput { surface: SurfaceId::ROOT, node: pad, timestamp: TimestampUs(100_000), event: InteractionEvent::PointerDown, x: 10.0, y: 20.0, pointer_id: 1, buttons: 1, pointer_type: 0, primary: true, flags: EventFlags::CAPTURE, norm: Some((0.1, 0.2)) });
     // Secondary pointer (id 2) primary PointerDown AND Move must be ignored while pointer 1 owns the pan.
-    batch.push_pointer_ex_norm(
-        SurfaceId::ROOT,
-        pad,
-        TimestampUs(103_000),
-        InteractionEvent::PointerDown,
-        777.0,
-        777.0,
-        2,
-        1,
-        0,
-        false,
-        EventFlags::CAPTURE,
-        None,
-    );
-    batch.push_pointer_ex_norm(
-        SurfaceId::ROOT,
-        pad,
-        TimestampUs(105_000),
-        InteractionEvent::PointerMove,
-        999.0,
-        999.0,
-        2,
-        1,
-        0,
-        false,
-        EventFlags::CAPTURE,
-        None,
-    );
+    batch.push_pointer(nativeview_abi::PointerEventInput { surface: SurfaceId::ROOT, node: pad, timestamp: TimestampUs(103_000), event: InteractionEvent::PointerDown, x: 777.0, y: 777.0, pointer_id: 2, buttons: 1, pointer_type: 0, primary: false, flags: EventFlags::CAPTURE, norm: None });
+    batch.push_pointer(nativeview_abi::PointerEventInput { surface: SurfaceId::ROOT, node: pad, timestamp: TimestampUs(105_000), event: InteractionEvent::PointerMove, x: 999.0, y: 999.0, pointer_id: 2, buttons: 1, pointer_type: 0, primary: false, flags: EventFlags::CAPTURE, norm: None });
     // Pointer 1 moves +40px X, +80px Y over 40ms -> ~1000 px/s X, ~2000 px/s Y.
-    batch.push_pointer_ex_norm(
-        SurfaceId::ROOT,
-        pad,
-        TimestampUs(120_000),
-        InteractionEvent::PointerMove,
-        30.0,
-        60.0,
-        1,
-        1,
-        0,
-        true,
-        EventFlags::CAPTURE,
-        Some((0.3, 0.6)),
-    );
-    batch.push_pointer_ex_norm(
-        SurfaceId::ROOT,
-        pad,
-        TimestampUs(140_000),
-        InteractionEvent::PointerMove,
-        50.0,
-        100.0,
-        1,
-        1,
-        0,
-        true,
-        EventFlags::CAPTURE,
-        Some((0.5, 1.0)),
-    );
+    batch.push_pointer(nativeview_abi::PointerEventInput { surface: SurfaceId::ROOT, node: pad, timestamp: TimestampUs(120_000), event: InteractionEvent::PointerMove, x: 30.0, y: 60.0, pointer_id: 1, buttons: 1, pointer_type: 0, primary: true, flags: EventFlags::CAPTURE, norm: Some((0.3, 0.6)) });
+    batch.push_pointer(nativeview_abi::PointerEventInput { surface: SurfaceId::ROOT, node: pad, timestamp: TimestampUs(140_000), event: InteractionEvent::PointerMove, x: 50.0, y: 100.0, pointer_id: 1, buttons: 1, pointer_type: 0, primary: true, flags: EventFlags::CAPTURE, norm: Some((0.5, 1.0)) });
     // Pointer 1 up at t = 140ms.
-    batch.push_pointer_ex_norm(
-        SurfaceId::ROOT,
-        pad,
-        TimestampUs(140_000),
-        InteractionEvent::PointerUp,
-        50.0,
-        100.0,
-        1,
-        0,
-        0,
-        true,
-        EventFlags::CAPTURE,
-        Some((0.5, 1.0)),
-    );
+    batch.push_pointer(nativeview_abi::PointerEventInput { surface: SurfaceId::ROOT, node: pad, timestamp: TimestampUs(140_000), event: InteractionEvent::PointerUp, x: 50.0, y: 100.0, pointer_id: 1, buttons: 0, pointer_type: 0, primary: true, flags: EventFlags::CAPTURE, norm: Some((0.5, 1.0)) });
     h.dispatch(&batch);
 
     let events = log.borrow();
@@ -154,34 +63,8 @@ fn on_pan_tracks_deltas_excursion_event_clock_velocity_and_pointer_isolation() {
     // LostPointerCapture cancels an active pan cleanly with zero velocity.
     log.borrow_mut().clear();
     batch.clear();
-    batch.push_pointer_ex_norm(
-        SurfaceId::ROOT,
-        pad,
-        TimestampUs(200_000),
-        InteractionEvent::PointerDown,
-        10.0,
-        10.0,
-        3,
-        1,
-        0,
-        true,
-        EventFlags::CAPTURE,
-        None,
-    );
-    batch.push_pointer_ex_norm(
-        SurfaceId::ROOT,
-        pad,
-        TimestampUs(210_000),
-        InteractionEvent::LostPointerCapture,
-        10.0,
-        10.0,
-        3,
-        0,
-        0,
-        true,
-        EventFlags::EMPTY,
-        None,
-    );
+    batch.push_pointer(nativeview_abi::PointerEventInput { surface: SurfaceId::ROOT, node: pad, timestamp: TimestampUs(200_000), event: InteractionEvent::PointerDown, x: 10.0, y: 10.0, pointer_id: 3, buttons: 1, pointer_type: 0, primary: true, flags: EventFlags::CAPTURE, norm: None });
+    batch.push_pointer(nativeview_abi::PointerEventInput { surface: SurfaceId::ROOT, node: pad, timestamp: TimestampUs(210_000), event: InteractionEvent::LostPointerCapture, x: 10.0, y: 10.0, pointer_id: 3, buttons: 0, pointer_type: 0, primary: true, flags: EventFlags::EMPTY, norm: None });
     h.dispatch(&batch);
     let events = log.borrow();
     assert_eq!(events.len(), 2);

@@ -222,8 +222,8 @@ fn mid_flight_hit_test_pointer_norms_and_focus_traversal_follow_gliding_rect() {
 
     // Dispatch raw click at (115, 10) -> local norm inside [100..160, 0..40] = (0.25, 0.25)!
     let mut batch = EventBatchBuf::new();
-    batch.push_pointer_raw(SurfaceId::ROOT, TimestampUs(1000), InteractionEvent::PointerDown, 115.0, 10.0, 1, 1, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY);
-    batch.push_pointer_raw(SurfaceId::ROOT, TimestampUs(2000), InteractionEvent::PointerUp, 115.0, 10.0, 1, 0, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY);
+    batch.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(1000), event: InteractionEvent::PointerDown, x: 115.0, y: 10.0, pointer_id: 1, buttons: 1, pointer_type: NV_POINTER_TYPE_MOUSE, flags: EventFlags::EMPTY });
+    batch.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(2000), event: InteractionEvent::PointerUp, x: 115.0, y: 10.0, pointer_id: 1, buttons: 0, pointer_type: NV_POINTER_TYPE_MOUSE, flags: EventFlags::EMPTY });
     let _ = rt.dispatch_events(batch.as_validated()).expect("dispatch");
     let recorded = hits.lock().unwrap().clone();
     assert_eq!(recorded.len(), 2, "mid-flight click on gliding pill must deliver PointerDown + Press");

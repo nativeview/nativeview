@@ -283,7 +283,7 @@ fn component_workbench_and_time_travel_inspector_drive_live_ui_without_story_rem
     let list_node = surface.store().find_by_test_id("tt-list").expect("tt-list");
     let dispatch_key = |surface: &mut ReactiveSurface, key: &str, flags: EventFlags, ts: u64| {
         let mut ev = EventBatchBuf::new();
-        ev.push_key(SurfaceId::new(1, 0), list_node, TimestampUs(ts), InteractionEvent::KeyDown, key, key, flags, 0);
+        ev.push_key(InteractionEvent::KeyDown, nativeview_abi::KeyEventInput { surface: SurfaceId::new(1, 0), node: list_node, timestamp: TimestampUs(ts), key, code: key, flags, key_code: 0 });
         surface.dispatch_events(ev.as_validated());
     };
 

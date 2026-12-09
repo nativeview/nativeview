@@ -97,16 +97,7 @@ impl ColorPickerEventBufExt for EventBatchBuf {
         timestamp: TimestampUs,
         color: Rgba,
     ) {
-        self.push_event(
-            ColorPicker::KEY,
-            surface,
-            node,
-            timestamp,
-            ColorPickerEvent::Change,
-            EventFlags::EMPTY,
-            [color.to_word(), 0, 0, 0, 0, 0],
-            &[],
-        );
+        self.push_event(nativeview_abi::TableEventInput { table: ColorPicker::KEY, surface, node, timestamp, flags: EventFlags::EMPTY, payload: [color.to_word(), 0, 0, 0, 0, 0] }, ColorPickerEvent::Change, &[]);
     }
 
     #[inline]
@@ -117,16 +108,7 @@ impl ColorPickerEventBufExt for EventBatchBuf {
         timestamp: TimestampUs,
         color: Rgba,
     ) {
-        self.push_event(
-            ColorPicker::KEY,
-            surface,
-            node,
-            timestamp,
-            ColorPickerEvent::Commit,
-            EventFlags::EMPTY,
-            [color.to_word(), 0, 0, 0, 0, 0],
-            &[],
-        );
+        self.push_event(nativeview_abi::TableEventInput { table: ColorPicker::KEY, surface, node, timestamp, flags: EventFlags::EMPTY, payload: [color.to_word(), 0, 0, 0, 0, 0] }, ColorPickerEvent::Commit, &[]);
     }
 }
 

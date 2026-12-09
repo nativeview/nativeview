@@ -34,7 +34,7 @@ pub const DEFAULT_SURFACE_ID: SurfaceId = SurfaceId::ROOT;
 pub(crate) fn viewport_layout_batch(sid: SurfaceId, vp: Viewport) -> Option<EventBatchBuf> {
     if !(vp.width.is_finite() && vp.height.is_finite() && vp.width > 0.0 && vp.height > 0.0) { return None; }
     let mut batch = EventBatchBuf::with_capacity(1, 0);
-    batch.push_layout(sid, ROOT_NODE_ID, TimestampUs::ZERO, 0.0, 0.0, vp.width, vp.height);
+    batch.push_layout(nativeview_abi::LayoutEventInput { surface: sid, node: ROOT_NODE_ID, timestamp: TimestampUs::ZERO, x: 0.0, y: 0.0, width: vp.width, height: vp.height });
     Some(batch)
 }
 
@@ -291,15 +291,7 @@ impl WebAppSession {
     ) -> Result<Option<FrameTiming>, BackendError> {
         let surface_id = self.surface_id;
         let mut batch = EventBatchBuf::with_capacity(1, 0);
-        batch.push_key_down(
-            surface_id,
-            ROOT_NODE_ID,
-            TimestampUs::ZERO,
-            key,
-            "",
-            EventFlags::from_modifiers(meta, ctrl, false, false, false),
-            0,
-        );
+        batch.push_key_down(nativeview_abi::KeyEventInput { surface: surface_id, node: ROOT_NODE_ID, timestamp: TimestampUs::ZERO, key, code: "", flags: EventFlags::from_modifiers(meta, ctrl, false, false, false), key_code: 0 });
         if !self.dispatch_app_events(batch.as_validated()) {
             return Ok(None);
         }

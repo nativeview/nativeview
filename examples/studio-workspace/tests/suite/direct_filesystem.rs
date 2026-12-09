@@ -421,15 +421,7 @@ fn mobile_docs_header_preserves_compact_budget_while_palette_keeps_fs_actions() 
     // `doc-import-md` / `doc-save-md` controls.
     let mut rep = make_replica(390.0, 844.0);
     let mut batch = EventBatchBuf::new();
-    batch.push_layout(
-        SurfaceId::ROOT,
-        nativeview_abi::ROOT_NODE_ID,
-        TimestampUs(1_000),
-        0.0,
-        0.0,
-        390.0,
-        844.0,
-    );
+    batch.push_layout(nativeview_abi::LayoutEventInput { surface: SurfaceId::ROOT, node: nativeview_abi::ROOT_NODE_ID, timestamp: TimestampUs(1_000), x: 0.0, y: 0.0, width: 390.0, height: 844.0 });
     let _ = module.dispatch_events(batch.as_validated());
     let mut frame_no = 1u64;
     render_module_frame(&mut module, &mut rep, frame_no);

@@ -266,18 +266,7 @@ mod native {
         press_batch.push_press(SurfaceId::ROOT, btn, TimestampUs(1), 1.0, 1.0);
         let press_ev = press_batch.as_validated().iter().next().expect("press");
         let mut down_batch = EventBatchBuf::with_capacity(1, 0);
-        down_batch.push_pointer_ex(
-            SurfaceId::ROOT,
-            btn,
-            TimestampUs(1),
-            InteractionEvent::PointerDown,
-            1.0,
-            1.0,
-            1,
-            1,
-            NV_POINTER_TYPE_TOUCH,
-            EventFlags::EMPTY,
-        );
+        down_batch.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 1, buttons: 1, pointer_type: NV_POINTER_TYPE_TOUCH, flags: EventFlags::EMPTY, ..nativeview_abi::PointerEventInput::at(SurfaceId::ROOT, btn, TimestampUs(1), InteractionEvent::PointerDown, 1.0, 1.0) });
         let down_ev = down_batch.as_validated().iter().next().expect("down");
 
         let mut gp = c.benchmark_group("haptics_press_interceptor");

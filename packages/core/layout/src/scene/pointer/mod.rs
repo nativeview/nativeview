@@ -33,8 +33,9 @@ pub(crate) use scrollbar::ScrollbarDrag;
 use scrollbar::ScrollbarHit;
 
 use nativeview_abi::{
-    is_raw_pointer_kind, pointer_word3, EventBatchBuf, EventFlags, InteractionEvent, NodeId, NvEvent, SurfaceId,
-    TimestampUs, ValidatedEvent, ValidatedEvents, NV_POINTER_TYPE_MOUSE,
+    is_raw_pointer_kind, EventBatchBuf, EventFlags, InteractionEvent, NodeId, NvEvent,
+    PointerEventInput, SurfaceId, TimestampUs, ValidatedEvent, ValidatedEvents,
+    NV_POINTER_TYPE_MOUSE,
 };
 use nativeview_engine::tracker::{PointerKey, PointerType};
 use nativeview_engine::LayoutRect;
@@ -424,8 +425,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
 /// test drivers, benches and headless tools resolve it through the same stage as every host.
 pub fn with_mouse_sample<R>(kind: InteractionEvent, x: f32, y: f32, f: impl FnOnce(&ValidatedEvent<'_>) -> R) -> R {
     let buttons = u16::from(kind == InteractionEvent::PointerDown);
-    let word3 = pointer_word3(buttons, NV_POINTER_TYPE_MOUSE, false);
-    let ev = NvEvent::pointer(SurfaceId::ROOT, NodeId::NULL, TimestampUs::ZERO, kind, x, y, 1, word3, EventFlags::EMPTY, None);
+    let ev = NvEvent::pointer(PointerEventInput {
+        pointer_id: 1,
+        buttons,
+        pointer_type: NV_POINTER_TYPE_MOUSE,
+        ..PointerEventInput::at(SurfaceId::ROOT, NodeId::NULL, TimestampUs::ZERO, kind, x, y)
+    });
     let rec = [ev.with_flags(ev.flags.union(EventFlags::RAW_POINTER))];
     #[expect(clippy::expect_used, reason = "a finite mouse sample of a raw pointer kind always validates")]
     let batch = ValidatedEvents::validate(&rec, &[]).expect("valid raw mouse sample");

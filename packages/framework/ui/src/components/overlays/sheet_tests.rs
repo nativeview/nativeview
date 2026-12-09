@@ -97,15 +97,7 @@ fn sheet_emits_fixed_side_anchored_modal_dialog_and_closes_on_escape() {
     assert_eq!(close_a11y.label(), "Close");
 
     let mut batch = EventBatchBuf::new();
-    batch.push_key_down(
-        SurfaceId::ROOT,
-        sheet_id,
-        TimestampUs(1000),
-        "Escape",
-        "Escape",
-        EventFlags::EMPTY,
-        27,
-    );
+    batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: sheet_id, timestamp: TimestampUs(1000), key: "Escape", code: "Escape", flags: EventFlags::EMPTY, key_code: 27 });
     let mut close = EventBatchBuf::new();
     let mut results = Vec::new();
     assert!(headless.scene().dispatch_routing_close_request(
@@ -162,15 +154,7 @@ fn sheet_close_button_supports_custom_a11y_label_and_enter_keydown() {
     assert_eq!(close_a11y.label(), "Dismiss navigation drawer");
 
     let mut batch = EventBatchBuf::new();
-    batch.push_key_down(
-        SurfaceId::ROOT,
-        close_btn,
-        TimestampUs(2000),
-        "Enter",
-        "Enter",
-        EventFlags::EMPTY,
-        13,
-    );
+    batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: close_btn, timestamp: TimestampUs(2000), key: "Enter", code: "Enter", flags: EventFlags::EMPTY, key_code: 13 });
     assert!(surface.dispatch_events(batch.as_validated()));
     surface.commit_to(FrameId(2), &mut headless).unwrap();
     assert!(surface.store().find_by_test_id("right-sheet").is_none());

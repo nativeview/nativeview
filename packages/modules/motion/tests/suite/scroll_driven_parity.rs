@@ -365,17 +365,7 @@ fn hover_scale_cascade_is_preserved_alongside_scroll_translate_y() {
 
     // Hover over card + scroll to midpoint (400 / 800 = 0.5 -> translate_y = -40).
     let mut ev = EventBatchBuf::new();
-    ev.push_pointer_raw(
-        SurfaceId::ROOT,
-        TimestampUs(1_000),
-        InteractionEvent::PointerMove,
-        50.0,
-        50.0,
-        1,
-        0,
-        NV_POINTER_TYPE_MOUSE,
-        EventFlags::EMPTY,
-    );
+    ev.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(1_000), event: InteractionEvent::PointerMove, x: 50.0, y: 50.0, pointer_id: 1, buttons: 0, pointer_type: NV_POINTER_TYPE_MOUSE, flags: EventFlags::EMPTY });
     rt.dispatch_events(ev.as_validated()).unwrap();
     rt.scroll_by(scroller, 0.0, 400.0).unwrap();
     rt.tick_ex(1.0 / 60.0, 16).unwrap();

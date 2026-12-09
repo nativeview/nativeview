@@ -107,15 +107,7 @@ fn pressable_emits_table_handles_press_keys_loading_disabled_and_haptic() {
     assert_eq!((presses.get(), action_hits.get()), (3, 3));
     let mut rep_batch = EventBatchBuf::new();
     for key in ["Enter", " "] {
-        rep_batch.push_key_down(
-            nativeview_abi::SurfaceId::ROOT,
-            id,
-            nativeview_abi::TimestampUs(999_999),
-            key,
-            "",
-            nativeview_abi::EventFlags::from_modifiers(false, false, false, false, true),
-            0,
-        );
+        rep_batch.push_key_down(nativeview_abi::KeyEventInput { surface: nativeview_abi::SurfaceId::ROOT, node: id, timestamp: nativeview_abi::TimestampUs(999_999), key, code: "", flags: nativeview_abi::EventFlags::from_modifiers(false, false, false, false, true), key_code: 0 });
     }
     let _ = h.dispatch_events(rep_batch.as_validated());
     assert_eq!((presses.get(), action_hits.get()), (3, 3), "repeat keydown must not fire on_press");

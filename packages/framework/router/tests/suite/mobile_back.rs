@@ -228,15 +228,7 @@ fn system_back_bridge_drives_scene_fact_and_yields_to_top_layer_overlays() {
 
     let send_go_back = |rt: &mut SurfaceRuntime, ts: u64| {
         let mut ev = EventBatchBuf::new();
-        ev.push_key_down(
-            SurfaceId::ROOT,
-            AbiNodeId::ROOT,
-            TimestampUs(ts),
-            CLOSE_KEY_GO_BACK,
-            "BrowserBack",
-            EventFlags::EMPTY,
-            0,
-        );
+        ev.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: AbiNodeId::ROOT, timestamp: TimestampUs(ts), key: CLOSE_KEY_GO_BACK, code: "BrowserBack", flags: EventFlags::EMPTY, key_code: 0 });
         let _ = rt.dispatch_events(ev.as_validated()).expect("dispatch GoBack");
         let _ = rt.tick(0.0).expect("post-back tick");
     };
@@ -489,39 +481,13 @@ fn outlet_edge_swipe_renders_underlay_with_offset_origin_and_commits_pop() {
 
     // Deliver LayoutEvent with shifted origin_x = 100, width = 400 (e.g. beside a sidebar).
     let mut layout_ev = EventBatchBuf::new();
-    layout_ev.push_layout(
-        SurfaceId::new(1, 0),
-        outlet_node,
-        TimestampUs(1),
-        100.0,
-        0.0,
-        400.0,
-        800.0,
-    );
+    layout_ev.push_layout(nativeview_abi::LayoutEventInput { surface: SurfaceId::new(1, 0), node: outlet_node, timestamp: TimestampUs(1), x: 100.0, y: 0.0, width: 400.0, height: 800.0 });
     surface.dispatch_events(layout_ev.as_validated());
 
     // Swipe starting at x = 110 (local_x = 10 <= 28dp edge) to x = 280 (local_x = 180, progress = 0.425).
     let mut down_move = EventBatchBuf::new();
-    down_move.push_pointer(
-        SurfaceId::new(1, 0),
-        outlet_node,
-        TimestampUs(10_000),
-        InteractionEvent::PointerDown,
-        110.0,
-        300.0,
-        0,
-        EventFlags::EMPTY,
-    );
-    down_move.push_pointer(
-        SurfaceId::new(1, 0),
-        outlet_node,
-        TimestampUs(40_000),
-        InteractionEvent::PointerMove,
-        280.0,
-        302.0,
-        0,
-        EventFlags::EMPTY,
-    );
+    down_move.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 0, flags: EventFlags::EMPTY, ..nativeview_abi::PointerEventInput::at(SurfaceId::new(1, 0), outlet_node, TimestampUs(10_000), InteractionEvent::PointerDown, 110.0, 300.0) });
+    down_move.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 0, flags: EventFlags::EMPTY, ..nativeview_abi::PointerEventInput::at(SurfaceId::new(1, 0), outlet_node, TimestampUs(40_000), InteractionEvent::PointerMove, 280.0, 302.0) });
     surface.dispatch_events(down_move.as_validated());
     let _ = surface.reconcile(FrameId(3));
 
@@ -538,16 +504,7 @@ fn outlet_edge_swipe_renders_underlay_with_offset_origin_and_commits_pop() {
 
     // Release -> commits pop, unmounts underlay, clears active state.
     let mut up = EventBatchBuf::new();
-    up.push_pointer(
-        SurfaceId::new(1, 0),
-        outlet_node,
-        TimestampUs(80_000),
-        InteractionEvent::PointerUp,
-        280.0,
-        302.0,
-        0,
-        EventFlags::EMPTY,
-    );
+    up.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 0, flags: EventFlags::EMPTY, ..nativeview_abi::PointerEventInput::at(SurfaceId::new(1, 0), outlet_node, TimestampUs(80_000), InteractionEvent::PointerUp, 280.0, 302.0) });
     surface.dispatch_events(up.as_validated());
     let _ = surface.reconcile(FrameId(4));
 

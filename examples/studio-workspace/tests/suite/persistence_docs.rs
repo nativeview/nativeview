@@ -487,15 +487,7 @@ fn docs_view_interactive_blocks_textinput_markdown_export_and_time_travel() {
     let mut app = common::headless_module(SurfaceId::ROOT);
     let _ = app.render(FrameId(1));
     let mut cmd_k = EventBatchBuf::new();
-    cmd_k.push_key_down(
-        SurfaceId::ROOT,
-        ROOT_NODE_ID,
-        TimestampUs(1000),
-        "k",
-        "",
-        EventFlags::from_modifiers(true, false, false, false, false),
-        0,
-    );
+    cmd_k.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: ROOT_NODE_ID, timestamp: TimestampUs(1000), key: "k", code: "", flags: EventFlags::from_modifiers(true, false, false, false, false), key_code: 0 });
     assert!(app.dispatch_events(cmd_k.as_validated()));
     assert!(app.state_snapshot().palette.open);
 

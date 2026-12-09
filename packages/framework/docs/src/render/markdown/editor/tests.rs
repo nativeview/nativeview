@@ -208,15 +208,7 @@ fn markdown_input_drives_toolbar_shortcuts_mentions_undo_and_live_preview() {
 
     // 4. Cmd+B keyboard shortcut inserts `**bold text**`.
     let mut kb = EventBatchBuf::with_capacity(1, 8);
-    kb.push_key_down(
-        SurfaceId::ROOT,
-        ta_id,
-        TimestampUs(20),
-        "b",
-        "KeyB",
-        EventFlags::MOD_META,
-        0,
-    );
+    kb.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: ta_id, timestamp: TimestampUs(20), key: "b", code: "KeyB", flags: EventFlags::MOD_META, key_code: 0 });
     surface.dispatch_events(kb.as_validated());
     surface.commit_to(FrameId(7), &mut backend).expect("frame 7");
     assert_eq!(

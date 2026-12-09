@@ -144,15 +144,7 @@ fn native_switch_emits_zero_child_leaf_handles_keys_repeat_haptics_tooltip_and_r
         (" ", nativeview_abi::EventFlags::from_modifiers(true, false, false, false, false)),
         ("Enter", nativeview_abi::EventFlags::from_modifiers(true, false, false, false, false)),
     ] {
-        ignored_batch.push_key_down(
-            nativeview_abi::SurfaceId::ROOT,
-            sw_id,
-            nativeview_abi::TimestampUs(999_999),
-            key,
-            "",
-            flags,
-            0,
-        );
+        ignored_batch.push_key_down(nativeview_abi::KeyEventInput { surface: nativeview_abi::SurfaceId::ROOT, node: sw_id, timestamp: nativeview_abi::TimestampUs(999_999), key, code: "", flags, key_code: 0 });
     }
     let _ = h.dispatch_events(ignored_batch.as_validated());
     assert_eq!(

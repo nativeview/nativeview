@@ -227,94 +227,66 @@ impl EventBatchBuf {
     }
 
     /// Pushes a generic table-scoped event with arbitrary raw payload words and binary data.
-    #[allow(clippy::too_many_arguments)]
-    pub fn push_table_event(
-        &mut self,
-        table: TableKey,
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
-        event: EventId,
-        flags: EventFlags,
-        payload: [Word; 6],
-        data: &[u8],
-    ) {
+    #[inline]
+    pub fn push_table_event(&mut self, input: TableEventInput, event: EventId, data: &[u8]) {
         let _ = self.try_push_sealed(
-            NvEvent::new(table, surface, node, timestamp, event)
-                .with_flags(flags.without_internal_framing())
-                .with_payload(payload),
+            NvEvent::new(input.table, input.surface, input.node, input.timestamp, event)
+                .with_flags(input.flags.without_internal_framing())
+                .with_payload(input.payload),
             data,
         );
     }
 
     /// Pushes a typed [`EventEnum`] event with raw payload words and binary data.
-    #[allow(clippy::too_many_arguments)]
-    pub fn push_event<E: EventEnum>(
-        &mut self,
-        table: TableKey,
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
-        event: E,
-        flags: EventFlags,
-        payload: [Word; 6],
-        data: &[u8],
-    ) {
-        self.push_table_event(
-            table,
-            surface,
-            node,
-            timestamp,
-            event.event_id(),
-            flags,
-            payload,
-            data,
-        );
+    #[inline]
+    pub fn push_event<E: EventEnum>(&mut self, input: TableEventInput, event: E, data: &[u8]) {
+        self.push_table_event(input, event.event_id(), data);
     }
 
     /// Pushes a generic table-scoped event carrying a UTF-8 text payload ([`EventFlags::UTF8_BYTES`]).
-    #[allow(clippy::too_many_arguments)]
-    pub fn push_table_event_text(
-        &mut self,
-        table: TableKey,
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
-        event: EventId,
-        flags: EventFlags,
-        payload: [Word; 6],
-        text: &str,
-    ) {
+    #[inline]
+    pub fn push_table_event_text(&mut self, input: TableEventInput, event: EventId, text: &str) {
         let _ = self.try_push_sealed(
-            NvEvent::new(table, surface, node, timestamp, event)
-                .with_flags(flags.without_internal_framing().union(EventFlags::UTF8_BYTES))
-                .with_payload(payload),
+            NvEvent::new(input.table, input.surface, input.node, input.timestamp, event)
+                .with_flags(input.flags.without_internal_framing().union(EventFlags::UTF8_BYTES))
+                .with_payload(input.payload),
             text.as_bytes(),
         );
     }
 
     /// Pushes a typed [`EventEnum`] event carrying a UTF-8 text payload ([`EventFlags::UTF8_BYTES`]).
-    #[allow(clippy::too_many_arguments)]
-    pub fn push_event_text<E: EventEnum>(
-        &mut self,
+    #[inline]
+    pub fn push_event_text<E: EventEnum>(&mut self, input: TableEventInput, event: E, text: &str) {
+        self.push_table_event_text(input, event.event_id(), text);
+    }
+}
+
+/// Common header, flags, and 6-word inline payload for generic [`EventBatchBuf`] pushes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TableEventInput {
+    /// Owning table key (`NV_TABLE_*` or module table key).
+    pub table: TableKey,
+    /// Target surface identifier.
+    pub surface: SurfaceId,
+    /// Target node identifier.
+    pub node: NodeId,
+    /// Monotonic event timestamp in microseconds.
+    pub timestamp: TimestampUs,
+    /// Event modifier and framing flags.
+    pub flags: EventFlags,
+    /// Six inline 32-bit payload words.
+    pub payload: [Word; 6],
+}
+
+impl TableEventInput {
+    /// Creates a [`TableEventInput`] with empty flags and zeroed payload words.
+    #[inline]
+    pub const fn new(
         table: TableKey,
         surface: SurfaceId,
         node: NodeId,
         timestamp: TimestampUs,
-        event: E,
-        flags: EventFlags,
-        payload: [Word; 6],
-        text: &str,
-    ) {
-        self.push_table_event_text(
-            table,
-            surface,
-            node,
-            timestamp,
-            event.event_id(),
-            flags,
-            payload,
-            text,
-        );
+    ) -> Self {
+        Self { table, surface, node, timestamp, flags: EventFlags::EMPTY, payload: [0; 6] }
     }
 }

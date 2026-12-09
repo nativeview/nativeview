@@ -92,16 +92,7 @@ fn send_key(
     flags: EventFlags,
 ) {
     let mut batch = EventBatchBuf::new();
-    batch.push_key(
-        SurfaceId::new(1, 0),
-        target,
-        TimestampUs(ts),
-        InteractionEvent::KeyDown,
-        key,
-        key,
-        flags,
-        0,
-    );
+    batch.push_key(InteractionEvent::KeyDown, nativeview_abi::KeyEventInput { surface: SurfaceId::new(1, 0), node: target, timestamp: TimestampUs(ts), key, code: key, flags, key_code: 0 });
     surface.dispatch_events(batch.as_validated());
 }
 
@@ -467,19 +458,19 @@ fn dock_layout_aria_keyboard_pan_drag_maximize_restore_and_close() {
     let split_node = surface.store().find_by_test_id("ide-split-1").expect("split");
     let divider = surface.store().find_by_test_id("ide-divider-1").expect("divider");
     let mut lay = EventBatchBuf::new();
-    lay.push_layout(SurfaceId::new(1, 0), split_node, TimestampUs(15), 0.0, 0.0, 210.0, 400.0);
+    lay.push_layout(nativeview_abi::LayoutEventInput { surface: SurfaceId::new(1, 0), node: split_node, timestamp: TimestampUs(15), x: 0.0, y: 0.0, width: 210.0, height: 400.0 });
     surface.dispatch_events(lay.as_validated());
 
     let mut pan_ev = EventBatchBuf::new();
-    pan_ev.push_pointer_ex(SurfaceId::new(1, 0), divider, TimestampUs(20), InteractionEvent::PointerDown, 100.0, 50.0, 1, 1, 0, EventFlags::EMPTY);
-    pan_ev.push_pointer_ex(SurfaceId::new(1, 0), divider, TimestampUs(21), InteractionEvent::PointerMove, 140.0, 50.0, 1, 1, 0, EventFlags::EMPTY);
+    pan_ev.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 1, buttons: 1, pointer_type: 0, flags: EventFlags::EMPTY, ..nativeview_abi::PointerEventInput::at(SurfaceId::new(1, 0), divider, TimestampUs(20), InteractionEvent::PointerDown, 100.0, 50.0) });
+    pan_ev.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 1, buttons: 1, pointer_type: 0, flags: EventFlags::EMPTY, ..nativeview_abi::PointerEventInput::at(SurfaceId::new(1, 0), divider, TimestampUs(21), InteractionEvent::PointerMove, 140.0, 50.0) });
     surface.dispatch_events(pan_ev.as_validated());
     let _ = surface.reconcile(FrameId(7));
     let dragged_ratio = surface.runtime().run(|| dock.split_ratio(DockSplitId(1)).unwrap());
     assert!((dragged_ratio - 0.70).abs() < 1e-3, "expected 0.70 after +40/(210-10), got {dragged_ratio}");
 
     let mut cancel_ev = EventBatchBuf::new();
-    cancel_ev.push_pointer_ex(SurfaceId::new(1, 0), divider, TimestampUs(22), InteractionEvent::PointerCancel, 140.0, 50.0, 1, 0, 0, EventFlags::EMPTY);
+    cancel_ev.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 1, buttons: 0, pointer_type: 0, flags: EventFlags::EMPTY, ..nativeview_abi::PointerEventInput::at(SurfaceId::new(1, 0), divider, TimestampUs(22), InteractionEvent::PointerCancel, 140.0, 50.0) });
     surface.dispatch_events(cancel_ev.as_validated());
     let _ = surface.reconcile(FrameId(8));
     let reverted = surface.runtime().run(|| dock.split_ratio(DockSplitId(1)).unwrap());

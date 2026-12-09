@@ -218,42 +218,9 @@ fn infinite_canvas_component_culls_items_applies_compositor_transform_and_handle
     // Pointer-captured drag pan updates world layer Transform2D and camera pan.
     let board_node = surface.store().find_by_test_id("board").expect("board node");
     let mut pan_ev = EventBatchBuf::new();
-    pan_ev.push_pointer_ex(
-        SurfaceId::new(1, 0),
-        board_node,
-        TimestampUs(1_000),
-        InteractionEvent::PointerDown,
-        100.0,
-        100.0,
-        1,
-        1,
-        NV_POINTER_TYPE_MOUSE,
-        EventFlags::EMPTY,
-    );
-    pan_ev.push_pointer_ex(
-        SurfaceId::new(1, 0),
-        board_node,
-        TimestampUs(16_000),
-        InteractionEvent::PointerMove,
-        220.0,
-        150.0,
-        1,
-        1,
-        NV_POINTER_TYPE_MOUSE,
-        EventFlags::CAPTURE,
-    );
-    pan_ev.push_pointer_ex(
-        SurfaceId::new(1, 0),
-        board_node,
-        TimestampUs(32_000),
-        InteractionEvent::PointerUp,
-        220.0,
-        150.0,
-        1,
-        0,
-        NV_POINTER_TYPE_MOUSE,
-        EventFlags::EMPTY,
-    );
+    pan_ev.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 1, buttons: 1, pointer_type: NV_POINTER_TYPE_MOUSE, flags: EventFlags::EMPTY, ..nativeview_abi::PointerEventInput::at(SurfaceId::new(1, 0), board_node, TimestampUs(1_000), InteractionEvent::PointerDown, 100.0, 100.0) });
+    pan_ev.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 1, buttons: 1, pointer_type: NV_POINTER_TYPE_MOUSE, flags: EventFlags::CAPTURE, ..nativeview_abi::PointerEventInput::at(SurfaceId::new(1, 0), board_node, TimestampUs(16_000), InteractionEvent::PointerMove, 220.0, 150.0) });
+    pan_ev.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 1, buttons: 0, pointer_type: NV_POINTER_TYPE_MOUSE, flags: EventFlags::EMPTY, ..nativeview_abi::PointerEventInput::at(SurfaceId::new(1, 0), board_node, TimestampUs(32_000), InteractionEvent::PointerUp, 220.0, 150.0) });
     surface.dispatch_events(pan_ev.as_validated());
     let _ = surface.reconcile(FrameId(2));
 
@@ -272,18 +239,7 @@ fn infinite_canvas_component_culls_items_applies_compositor_transform_and_handle
     // Hover at (300, 200) then Wheel zoom in -> world point at (300, 200) stays pinned!
     let pinned_before = cam_after_pan.screen_to_world(CanvasPoint::new(300.0, 200.0));
     let mut wheel_ev = EventBatchBuf::new();
-    wheel_ev.push_pointer_ex(
-        SurfaceId::new(1, 0),
-        board_node,
-        TimestampUs(40_000),
-        InteractionEvent::PointerMove,
-        300.0,
-        200.0,
-        1,
-        0,
-        NV_POINTER_TYPE_MOUSE,
-        EventFlags::EMPTY,
-    );
+    wheel_ev.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 1, buttons: 0, pointer_type: NV_POINTER_TYPE_MOUSE, flags: EventFlags::EMPTY, ..nativeview_abi::PointerEventInput::at(SurfaceId::new(1, 0), board_node, TimestampUs(40_000), InteractionEvent::PointerMove, 300.0, 200.0) });
     wheel_ev.push_wheel(
         SurfaceId::new(1, 0),
         board_node,
@@ -305,16 +261,7 @@ fn infinite_canvas_component_culls_items_applies_compositor_transform_and_handle
 
     // Keyboard '0' resets camera back to (0, 0) @ 1.0x, and '+' zooms in.
     let mut key_ev = EventBatchBuf::new();
-    key_ev.push_key(
-        SurfaceId::new(1, 0),
-        board_node,
-        TimestampUs(50_000),
-        InteractionEvent::KeyDown,
-        "0",
-        "Digit0",
-        EventFlags::EMPTY,
-        0,
-    );
+    key_ev.push_key(InteractionEvent::KeyDown, nativeview_abi::KeyEventInput { surface: SurfaceId::new(1, 0), node: board_node, timestamp: TimestampUs(50_000), key: "0", code: "Digit0", flags: EventFlags::EMPTY, key_code: 0 });
     surface.dispatch_events(key_ev.as_validated());
     let _ = surface.reconcile(FrameId(4));
 
@@ -452,7 +399,7 @@ fn infinite_canvas_handles_offset_focal_point_pan_end_cancel_pinch_and_controlle
 
     // Offset canvas origin to (120, 80) with size (600, 400) via Layout event.
     let mut layout_ev = EventBatchBuf::new();
-    layout_ev.push_layout(SurfaceId::new(1, 0), board, TimestampUs(100), 120.0, 80.0, 600.0, 400.0);
+    layout_ev.push_layout(nativeview_abi::LayoutEventInput { surface: SurfaceId::new(1, 0), node: board, timestamp: TimestampUs(100), x: 120.0, y: 80.0, width: 600.0, height: 400.0 });
     surface.dispatch_events(layout_ev.as_validated());
     let _ = surface.reconcile(FrameId(2));
 
@@ -472,10 +419,7 @@ fn infinite_canvas_handles_offset_focal_point_pan_end_cancel_pinch_and_controlle
     let expected_focal = CanvasPoint::new(300.0, 200.0);
     let pinned_world = cam_after_wpan.screen_to_world(expected_focal);
     let mut pinch_ev = EventBatchBuf::new();
-    pinch_ev.push_pointer_ex(
-        SurfaceId::new(1, 0), board, TimestampUs(300),
-        InteractionEvent::PointerMove, 420.0, 280.0, 1, 0, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY,
-    );
+    pinch_ev.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 1, buttons: 0, pointer_type: NV_POINTER_TYPE_MOUSE, flags: EventFlags::EMPTY, ..nativeview_abi::PointerEventInput::at(SurfaceId::new(1, 0), board, TimestampUs(300), InteractionEvent::PointerMove, 420.0, 280.0) });
     pinch_ev.push_wheel(
         SurfaceId::new(1, 0), board, TimestampUs(310),
         0.0, -160.0, EventFlags::MOD_CTRL,
@@ -496,14 +440,8 @@ fn infinite_canvas_handles_offset_focal_point_pan_end_cancel_pinch_and_controlle
     // PanPhase::End applies final (dx, dy) delta on PointerUp directly (without an intermediate PointerMove).
     let before_end = cam_after_pinch;
     let mut end_pan = EventBatchBuf::new();
-    end_pan.push_pointer_ex(
-        SurfaceId::new(1, 0), board, TimestampUs(400),
-        InteractionEvent::PointerDown, 200.0, 200.0, 1, 1, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY,
-    );
-    end_pan.push_pointer_ex(
-        SurfaceId::new(1, 0), board, TimestampUs(420),
-        InteractionEvent::PointerUp, 245.0, 230.0, 1, 0, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY,
-    );
+    end_pan.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 1, buttons: 1, pointer_type: NV_POINTER_TYPE_MOUSE, flags: EventFlags::EMPTY, ..nativeview_abi::PointerEventInput::at(SurfaceId::new(1, 0), board, TimestampUs(400), InteractionEvent::PointerDown, 200.0, 200.0) });
+    end_pan.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 1, buttons: 0, pointer_type: NV_POINTER_TYPE_MOUSE, flags: EventFlags::EMPTY, ..nativeview_abi::PointerEventInput::at(SurfaceId::new(1, 0), board, TimestampUs(420), InteractionEvent::PointerUp, 245.0, 230.0) });
     surface.dispatch_events(end_pan.as_validated());
     let _ = surface.reconcile(FrameId(5));
 
@@ -514,18 +452,12 @@ fn infinite_canvas_handles_offset_focal_point_pan_end_cancel_pinch_and_controlle
 
     // PanPhase::Cancel clears is_panning cleanly without moving camera.
     let mut cancel_pan = EventBatchBuf::new();
-    cancel_pan.push_pointer_ex(
-        SurfaceId::new(1, 0), board, TimestampUs(500),
-        InteractionEvent::PointerDown, 200.0, 200.0, 2, 1, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY,
-    );
+    cancel_pan.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 2, buttons: 1, pointer_type: NV_POINTER_TYPE_MOUSE, flags: EventFlags::EMPTY, ..nativeview_abi::PointerEventInput::at(SurfaceId::new(1, 0), board, TimestampUs(500), InteractionEvent::PointerDown, 200.0, 200.0) });
     surface.dispatch_events(cancel_pan.as_validated());
     assert!(surface.runtime().run(|| ctrl.is_panning()));
 
     let mut cancel_ev = EventBatchBuf::new();
-    cancel_ev.push_pointer_ex(
-        SurfaceId::new(1, 0), board, TimestampUs(510),
-        InteractionEvent::PointerCancel, 250.0, 250.0, 2, 0, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY,
-    );
+    cancel_ev.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 2, buttons: 0, pointer_type: NV_POINTER_TYPE_MOUSE, flags: EventFlags::EMPTY, ..nativeview_abi::PointerEventInput::at(SurfaceId::new(1, 0), board, TimestampUs(510), InteractionEvent::PointerCancel, 250.0, 250.0) });
     surface.dispatch_events(cancel_ev.as_validated());
     assert!(!surface.runtime().run(|| ctrl.is_panning()));
     let after_cancel = surface.runtime().run(|| ctrl.camera_untracked());
@@ -534,10 +466,7 @@ fn infinite_canvas_handles_offset_focal_point_pan_end_cancel_pinch_and_controlle
     // Alt+ArrowLeft is ignored by InfiniteCanvas (does not pan or emit camera change).
     let events_before_alt = camera_events.borrow().len();
     let mut alt_ev = EventBatchBuf::new();
-    alt_ev.push_key(
-        SurfaceId::new(1, 0), board, TimestampUs(600),
-        InteractionEvent::KeyDown, "ArrowLeft", "ArrowLeft", EventFlags::MOD_ALT, 0,
-    );
+    alt_ev.push_key(InteractionEvent::KeyDown, nativeview_abi::KeyEventInput { surface: SurfaceId::new(1, 0), node: board, timestamp: TimestampUs(600), key: "ArrowLeft", code: "ArrowLeft", flags: EventFlags::MOD_ALT, key_code: 0 });
     surface.dispatch_events(alt_ev.as_validated());
     assert_eq!(camera_events.borrow().len(), events_before_alt);
     assert_eq!(surface.runtime().run(|| ctrl.camera_untracked()), after_cancel);

@@ -305,15 +305,7 @@ fn shortcut_registry_and_surface_dispatch_satisfy_alloc_and_table_invariants() {
     let _ = surface.reconcile(FrameId(1));
 
     let mut batch = EventBatchBuf::with_capacity(1, 32);
-    batch.push_key_down(
-        SurfaceId::ROOT,
-        NodeId::ROOT,
-        TimestampUs(1),
-        "л",
-        "KeyK",
-        EventFlags::MOD_META,
-        75,
-    );
+    batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(1), key: "л", code: "KeyK", flags: EventFlags::MOD_META, key_code: 75 });
     // Warm once so internal caches settle.
     assert!(surface.dispatch_events(batch.as_validated()));
     assert_eq!(INV_SHORTCUT_HITS.load(Ordering::Relaxed), 1);

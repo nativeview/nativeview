@@ -56,16 +56,7 @@ fn event_bubbling_stop_propagation_reentrant_and_drag_payload() {
                                 if cx.event().y() > 50.0 {
                                     // Emit a re-entrant PointerUp onto `mid`!
                                     let target = cx.target();
-                                    cx.reentrant_buf().push_table_event(
-                                        NV_TABLE_INTERACTION,
-                                        SurfaceId::ROOT,
-                                        target,
-                                        TimestampUs(99),
-                                        InteractionEvent::PointerUp.event_id(),
-                                        EventFlags::EMPTY,
-                                        [0; 6],
-                                        &[],
-                                    );
+                                    cx.reentrant_buf().push_table_event(nativeview_abi::TableEventInput { table: NV_TABLE_INTERACTION, surface: SurfaceId::ROOT, node: target, timestamp: TimestampUs(99), flags: EventFlags::EMPTY, payload: [0; 6] }, InteractionEvent::PointerUp.event_id(), &[]);
                                 }
                             })
                             .on_drag(DragDropEvent::Drop, move |cx| {
@@ -85,32 +76,14 @@ fn event_bubbling_stop_propagation_reentrant_and_drag_payload() {
 
     // 1. Full bubble leaf -> mid -> root.
     let mut batch = EventBatchBuf::new();
-    batch.push_table_event(
-        NV_TABLE_INTERACTION,
-        SurfaceId::ROOT,
-        leaf,
-        TimestampUs(1),
-        InteractionEvent::PointerDown.event_id(),
-        EventFlags::EMPTY,
-        [10.0f32.to_bits(), 10.0f32.to_bits(), 0, 0, 0, 0],
-        &[],
-    );
+    batch.push_table_event(nativeview_abi::TableEventInput { table: NV_TABLE_INTERACTION, surface: SurfaceId::ROOT, node: leaf, timestamp: TimestampUs(1), flags: EventFlags::EMPTY, payload: [10.0f32.to_bits(), 10.0f32.to_bits(), 0, 0, 0, 0] }, InteractionEvent::PointerDown.event_id(), &[]);
     assert!(surface.dispatch_events(batch.as_validated()));
     assert_eq!(*log.borrow(), vec!["leaf", "mid", "root"]);
 
     // 2. Stop propagation at mid + re-entrant PointerUp drained cleanly right after!
     log.borrow_mut().clear();
     batch.clear();
-    batch.push_table_event(
-        NV_TABLE_INTERACTION,
-        SurfaceId::ROOT,
-        leaf,
-        TimestampUs(2),
-        InteractionEvent::PointerDown.event_id(),
-        EventFlags::EMPTY,
-        [100.0f32.to_bits(), 100.0f32.to_bits(), 0, 0, 0, 0],
-        &[],
-    );
+    batch.push_table_event(nativeview_abi::TableEventInput { table: NV_TABLE_INTERACTION, surface: SurfaceId::ROOT, node: leaf, timestamp: TimestampUs(2), flags: EventFlags::EMPTY, payload: [100.0f32.to_bits(), 100.0f32.to_bits(), 0, 0, 0, 0] }, InteractionEvent::PointerDown.event_id(), &[]);
     assert!(surface.dispatch_events(batch.as_validated()));
     assert_eq!(*log.borrow(), vec!["leaf", "mid", "mid-reentrant-up"]);
 
@@ -170,15 +143,7 @@ fn global_key_targets_skip_disconnected_nodes_and_track_close_request() {
     // Send unhandled Escape key down targeting NULL -> reaches connected global_key_target,
     // which does NOT prevent_default -> `close_request == true` and `unconsumed_key == true`!
     let mut batch = EventBatchBuf::new();
-    batch.push_key_down(
-        SurfaceId::ROOT,
-        NodeId::NULL,
-        TimestampUs(1),
-        "Escape",
-        "Escape",
-        EventFlags::EMPTY,
-        0,
-    );
+    batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::NULL, timestamp: TimestampUs(1), key: "Escape", code: "Escape", flags: EventFlags::EMPTY, key_code: 0 });
     assert!(surface.dispatch_events(batch.as_validated()));
     assert_eq!(*hits.borrow(), 1);
     assert!(surface.take_close_request());
@@ -186,15 +151,7 @@ fn global_key_targets_skip_disconnected_nodes_and_track_close_request() {
 
     // Send "k" key down -> handler calls `prevent_default()` -> consumed (`unconsumed_key == false`).
     batch.clear();
-    batch.push_key_down(
-        SurfaceId::ROOT,
-        NodeId::NULL,
-        TimestampUs(2),
-        "k",
-        "KeyK",
-        EventFlags::EMPTY,
-        0,
-    );
+    batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::NULL, timestamp: TimestampUs(2), key: "k", code: "KeyK", flags: EventFlags::EMPTY, key_code: 0 });
     assert!(surface.dispatch_events(batch.as_validated()));
     assert_eq!(*hits.borrow(), 2);
     assert!(!surface.take_close_request());
@@ -208,15 +165,7 @@ fn global_key_targets_skip_disconnected_nodes_and_track_close_request() {
     surface.reconcile(FrameId(2));
 
     batch.clear();
-    batch.push_key_down(
-        SurfaceId::ROOT,
-        NodeId::NULL,
-        TimestampUs(3),
-        "Escape",
-        "Escape",
-        EventFlags::EMPTY,
-        0,
-    );
+    batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::NULL, timestamp: TimestampUs(3), key: "Escape", code: "Escape", flags: EventFlags::EMPTY, key_code: 0 });
     assert!(!surface.dispatch_events(batch.as_validated()));
     assert_eq!(*hits.borrow(), 2); // skipped because disconnected!
     assert!(surface.take_close_request());
@@ -288,7 +237,7 @@ fn surface_poll_work_wait_for_work_state_snapshot_and_drop_cleanup_safety() {
 /// of a node that does not hold the capture keeps an earlier set), and nothing after the release.
 #[test]
 fn has_pointer_capture_follows_implicit_capture_got_events_and_sequential_requests() {
-    use nativeview_abi::{pointer_word3, NvEvent, ValidatedEvent, NV_POINTER_TYPE_TOUCH};
+    use nativeview_abi::{NvEvent, ValidatedEvent, NV_POINTER_TYPE_TOUCH};
     use nativeview_engine::tracker::{PointerCaptureRequest, PointerKey, PointerType};
 
     type CaptureLog = Rc<RefCell<Vec<(InteractionEvent, bool, bool)>>>;
@@ -319,8 +268,14 @@ fn has_pointer_capture_follows_implicit_capture_got_events_and_sequential_reques
     let (leaf_ref, other_ref) = (*refs.borrow()).expect("refs");
     let (leaf, other) = surface.run_in_runtime(|| (leaf_ref.get().expect("leaf"), other_ref.get().expect("other")));
     let push = |batch: &mut EventBatchBuf, kind, flags| {
-        let word3 = pointer_word3(1, NV_POINTER_TYPE_TOUCH, true);
-        let ev = NvEvent::pointer(SurfaceId::ROOT, leaf, TimestampUs(1), kind, 1.0, 1.0, 4, word3, flags, None);
+        let ev = NvEvent::pointer(nativeview_abi::PointerEventInput {
+            pointer_id: 4,
+            buttons: 1,
+            pointer_type: NV_POINTER_TYPE_TOUCH,
+            primary: true,
+            flags,
+            ..nativeview_abi::PointerEventInput::at(SurfaceId::ROOT, leaf, TimestampUs(1), kind, 1.0, 1.0)
+        });
         batch.try_push_pointer(ev, None, &[]).expect("pointer event");
     };
     let captured = EventFlags::CAPTURE.union(EventFlags::NO_BUBBLE);

@@ -232,24 +232,8 @@ fn migrated_triggers_emit_pressable_enforce_wai_aria_keys_and_render_button_web_
     h.keydown("mig-cb", " ", false);
     assert_eq!(cb_hits.get(), 1, "Checkbox must toggle on Space");
     let mut ignored = EventBatchBuf::new();
-    ignored.push_key_down(
-        SurfaceId::ROOT,
-        cb_id,
-        TimestampUs(10_000),
-        " ",
-        "",
-        EventFlags::MOD_REPEAT,
-        0,
-    );
-    ignored.push_key_down(
-        SurfaceId::ROOT,
-        cb_id,
-        TimestampUs(10_001),
-        " ",
-        "",
-        EventFlags::MOD_SHIFT,
-        0,
-    );
+    ignored.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: cb_id, timestamp: TimestampUs(10_000), key: " ", code: "", flags: EventFlags::MOD_REPEAT, key_code: 0 });
+    ignored.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: cb_id, timestamp: TimestampUs(10_001), key: " ", code: "", flags: EventFlags::MOD_SHIFT, key_code: 0 });
     let _ = h.dispatch_events(ignored.as_validated());
     assert_eq!(cb_hits.get(), 1, "repeat and Shift+Space must not toggle Checkbox");
 
@@ -258,15 +242,7 @@ fn migrated_triggers_emit_pressable_enforce_wai_aria_keys_and_render_button_web_
     h.keydown("mig-sw", "Enter", false);
     assert_eq!(sw_hits.get(), 2, "Switch must toggle on both Space and Enter");
     let mut sw_rep = EventBatchBuf::new();
-    sw_rep.push_key_down(
-        SurfaceId::ROOT,
-        sw_id,
-        TimestampUs(10_002),
-        "Enter",
-        "",
-        EventFlags::MOD_REPEAT,
-        0,
-    );
+    sw_rep.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: sw_id, timestamp: TimestampUs(10_002), key: "Enter", code: "", flags: EventFlags::MOD_REPEAT, key_code: 0 });
     let _ = h.dispatch_events(sw_rep.as_validated());
     assert_eq!(sw_hits.get(), 2, "repeat Enter must not toggle Switch");
 
@@ -518,15 +494,7 @@ fn dropdown_trigger_uncontrolled_context_menu_shift_space_switch_haptic_and_disa
     // 2. Shift+Space never activates Pressable(EnterAndSpace) or TabTrigger.
     let mut shift_batch = EventBatchBuf::new();
     for tid in ["shift-press", "shift-tabs-tab-b"] {
-        shift_batch.push_key_down(
-            SurfaceId::ROOT,
-            h.find(tid),
-            TimestampUs(h.next_ts()),
-            " ",
-            "Space",
-            EventFlags::MOD_SHIFT,
-            0,
-        );
+        shift_batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: h.find(tid), timestamp: TimestampUs(h.next_ts()), key: " ", code: "Space", flags: EventFlags::MOD_SHIFT, key_code: 0 });
     }
     let _ = h.dispatch_events(shift_batch.as_validated());
     h.render();
@@ -557,15 +525,7 @@ fn dropdown_trigger_uncontrolled_context_menu_shift_space_switch_haptic_and_disa
 
         // Shift+Space on closed controlled DropdownMenu trigger does not open it.
         let mut dd_shift = EventBatchBuf::new();
-        dd_shift.push_key_down(
-            SurfaceId::ROOT,
-            h.find("ctrl-dd-trigger"),
-            TimestampUs(h.next_ts()),
-            " ",
-            "Space",
-            EventFlags::MOD_SHIFT,
-            0,
-        );
+        dd_shift.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: h.find("ctrl-dd-trigger"), timestamp: TimestampUs(h.next_ts()), key: " ", code: "Space", flags: EventFlags::MOD_SHIFT, key_code: 0 });
         let _ = h.dispatch_events(dd_shift.as_validated());
         h.render();
         assert_eq!(dd_open_count.get(), 0, "Shift+Space must not open DropdownMenu");
@@ -575,15 +535,7 @@ fn dropdown_trigger_uncontrolled_context_menu_shift_space_switch_haptic_and_disa
         h.keydown("ctrl-dd-trigger", "Enter", false);
         assert_eq!(dd_open_count.get(), 1);
         let mut item_shift = EventBatchBuf::new();
-        item_shift.push_key_down(
-            SurfaceId::ROOT,
-            h.find("ctrl-dd-item-run"),
-            TimestampUs(h.next_ts()),
-            " ",
-            "Space",
-            EventFlags::MOD_SHIFT,
-            0,
-        );
+        item_shift.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: h.find("ctrl-dd-item-run"), timestamp: TimestampUs(h.next_ts()), key: " ", code: "Space", flags: EventFlags::MOD_SHIFT, key_code: 0 });
         let _ = h.dispatch_events(item_shift.as_validated());
         h.render();
         assert_eq!(dd_sel_count.get(), 0, "Shift+Space must not select MenuItem");
@@ -594,15 +546,7 @@ fn dropdown_trigger_uncontrolled_context_menu_shift_space_switch_haptic_and_disa
         // so browser native `popovertarget`/`command="toggle-popover"` invokers still fire.
         for key in ["Enter", " "] {
             let mut unctrl_batch = EventBatchBuf::new();
-            unctrl_batch.push_key_down(
-                SurfaceId::ROOT,
-                h.find("unctrl-dd-trigger"),
-                TimestampUs(h.next_ts()),
-                key,
-                "",
-                EventFlags::EMPTY,
-                0,
-            );
+            unctrl_batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: h.find("unctrl-dd-trigger"), timestamp: TimestampUs(h.next_ts()), key, code: "", flags: EventFlags::EMPTY, key_code: 0 });
             let _ = h.surface.dispatch_events(unctrl_batch.as_validated());
             assert!(
                 h.surface.take_unconsumed_key(),

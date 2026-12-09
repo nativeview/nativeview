@@ -4,8 +4,8 @@
 use core::cell::Cell;
 
 use nativeview_abi::{
-    pointer_word3, EventBatchBuf, EventFlags, EventSet, InteractionEvent, NodeId, NvEvent,
-    SurfaceId, TimestampUs, ValidatedEvent, NV_POINTER_ID_ALL, ROOT_NODE_ID,
+    EventBatchBuf, EventFlags, EventSet, InteractionEvent, NodeId, NvEvent, PointerEventInput,
+    ResolvedPointerTarget, SurfaceId, TimestampUs, ValidatedEvent, NV_POINTER_ID_ALL, ROOT_NODE_ID,
 };
 use nativeview_engine::ext::input::{has_ancestor_listener, has_direct_listener};
 use nativeview_engine::tracker::{button_bit, CaptureError, PointerCaptureRequest, PointerKey, PointerSlot, PointerType};
@@ -71,10 +71,14 @@ impl<'s, 'e> Emit<'s, 'e> {
         }
         let (id, kind_code) = (self.key.id, self.key.kind.as_u8());
         let pushed = match self.ev {
-            Some(ev) => out.try_push_resolved_pointer(ev, kind, target, id, kind_code, self.primary, extra),
+            Some(ev) => out.try_push_resolved_pointer(ev, ResolvedPointerTarget {
+                kind, target, pointer_id: id, pointer_type: kind_code, primary: self.primary, extra,
+            }),
             None => {
-                let word3 = pointer_word3(0, kind_code, self.primary);
-                let ev = NvEvent::pointer(self.surface, target, self.timestamp, kind, self.at[0], self.at[1], id, word3, extra, None);
+                let base = PointerEventInput::at(self.surface, target, self.timestamp, kind, self.at[0], self.at[1]);
+                let ev = NvEvent::pointer(PointerEventInput {
+                    pointer_id: id, pointer_type: kind_code, primary: self.primary, flags: extra, ..base
+                });
                 out.try_push_raw(ev, &[])
             }
         };

@@ -34,18 +34,7 @@ fn push_mouse_down(
     button: u8,
 ) {
     let flags = EventFlags::EMPTY.with_pointer_button(button);
-    ev.push_pointer_ex(
-        surface_id,
-        node,
-        TimestampUs(ts_us),
-        InteractionEvent::PointerDown,
-        pos.0,
-        pos.1,
-        pointer_id,
-        1 << button,
-        NV_POINTER_TYPE_MOUSE,
-        flags,
-    );
+    ev.push_pointer(nativeview_abi::PointerEventInput { pointer_id, buttons: 1 << button, pointer_type: NV_POINTER_TYPE_MOUSE, flags, ..nativeview_abi::PointerEventInput::at(surface_id, node, TimestampUs(ts_us), InteractionEvent::PointerDown, pos.0, pos.1) });
 }
 
 #[test]

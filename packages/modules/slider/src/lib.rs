@@ -107,16 +107,7 @@ impl SliderEventBufExt for EventBatchBuf {
         timestamp: TimestampUs,
         value: f32,
     ) {
-        self.push_event(
-            Slider::KEY,
-            surface,
-            node,
-            timestamp,
-            SliderEvent::Change,
-            EventFlags::EMPTY,
-            [encode_slider_value(value), 0, 0, 0, 0, 0],
-            &[],
-        );
+        self.push_event(nativeview_abi::TableEventInput { table: Slider::KEY, surface, node, timestamp, flags: EventFlags::EMPTY, payload: [encode_slider_value(value), 0, 0, 0, 0, 0] }, SliderEvent::Change, &[]);
     }
 
     #[inline]
@@ -127,16 +118,7 @@ impl SliderEventBufExt for EventBatchBuf {
         timestamp: TimestampUs,
         value: f32,
     ) {
-        self.push_event(
-            Slider::KEY,
-            surface,
-            node,
-            timestamp,
-            SliderEvent::Commit,
-            EventFlags::EMPTY,
-            [encode_slider_value(value), 0, 0, 0, 0, 0],
-            &[],
-        );
+        self.push_event(nativeview_abi::TableEventInput { table: Slider::KEY, surface, node, timestamp, flags: EventFlags::EMPTY, payload: [encode_slider_value(value), 0, 0, 0, 0, 0] }, SliderEvent::Commit, &[]);
     }
 }
 

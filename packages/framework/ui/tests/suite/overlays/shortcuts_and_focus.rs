@@ -103,56 +103,24 @@ fn shortcut_provider_publishes_store_table_handles_cyrillic_and_respects_keep_mo
 
     // 2. Dispatch Cyrillic Cmd+K targeting NodeId::ROOT (unfocused!) -> falls back to Shortcuts owner!
     let mut batch = EventBatchBuf::new();
-    batch.push_key_down(
-        SurfaceId::ROOT,
-        NodeId::ROOT,
-        TimestampUs(1),
-        "л",
-        "KeyK",
-        EventFlags::MOD_META,
-        75,
-    );
+    batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(1), key: "л", code: "KeyK", flags: EventFlags::MOD_META, key_code: 75 });
     assert!(surface.dispatch_events(batch.as_validated()));
     assert_eq!(CMD_K_HITS.load(Ordering::Relaxed), 1);
 
     // 3. Bare `/` inside text input is suppressed; outside text input fires!
     batch.clear();
-    batch.push_key_down(
-        SurfaceId::ROOT,
-        NodeId::ROOT,
-        TimestampUs(2),
-        "/",
-        "Slash",
-        EventFlags::IN_TEXT_INPUT,
-        191,
-    );
+    batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(2), key: "/", code: "Slash", flags: EventFlags::IN_TEXT_INPUT, key_code: 191 });
     let _ = surface.dispatch_events(batch.as_validated());
     assert_eq!(SLASH_HITS.load(Ordering::Relaxed), 0);
 
     batch.clear();
-    batch.push_key_down(
-        SurfaceId::ROOT,
-        NodeId::ROOT,
-        TimestampUs(3),
-        "/",
-        "Slash",
-        EventFlags::EMPTY,
-        191,
-    );
+    batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(3), key: "/", code: "Slash", flags: EventFlags::EMPTY, key_code: 191 });
     assert!(surface.dispatch_events(batch.as_validated()));
     assert_eq!(SLASH_HITS.load(Ordering::Relaxed), 1);
 
     // 4. Open keep_mounted Dialog via Cmd+O -> its modal shortcut barrier blocks background Cmd+K!
     batch.clear();
-    batch.push_key_down(
-        SurfaceId::ROOT,
-        NodeId::ROOT,
-        TimestampUs(4),
-        "o",
-        "KeyO",
-        EventFlags::MOD_META,
-        79,
-    );
+    batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(4), key: "o", code: "KeyO", flags: EventFlags::MOD_META, key_code: 79 });
     assert!(surface.dispatch_events(batch.as_validated()));
     let _ = surface.reconcile(FrameId(2));
     active_shortcuts.sync(surface.store(), surface.last_changes());
@@ -162,15 +130,7 @@ fn shortcut_provider_publishes_store_table_handles_cyrillic_and_respects_keep_mo
     );
 
     batch.clear();
-    batch.push_key_down(
-        SurfaceId::ROOT,
-        NodeId::ROOT,
-        TimestampUs(5),
-        "л",
-        "KeyK",
-        EventFlags::MOD_META,
-        75,
-    );
+    batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(5), key: "л", code: "KeyK", flags: EventFlags::MOD_META, key_code: 75 });
     let _ = surface.dispatch_events(batch.as_validated());
     assert_eq!(
         CMD_K_HITS.load(Ordering::Relaxed),
@@ -181,15 +141,7 @@ fn shortcut_provider_publishes_store_table_handles_cyrillic_and_respects_keep_mo
     // 5. The modal scope binds no Escape: an unbound Escape is a close request, which the runtime
     // delivers as the dialog's target-only `close` -> background Cmd+K works again!
     batch.clear();
-    batch.push_key_down(
-        SurfaceId::ROOT,
-        NodeId::ROOT,
-        TimestampUs(6),
-        "Escape",
-        "Escape",
-        EventFlags::EMPTY,
-        27,
-    );
+    batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(6), key: "Escape", code: "Escape", flags: EventFlags::EMPTY, key_code: 27 });
     assert!(surface.dispatch_events(batch.as_validated()));
     assert!(
         surface.take_close_request(),
@@ -218,15 +170,7 @@ fn shortcut_provider_publishes_store_table_handles_cyrillic_and_respects_keep_mo
     let _ = surface.reconcile(FrameId(3));
 
     batch.clear();
-    batch.push_key_down(
-        SurfaceId::ROOT,
-        NodeId::ROOT,
-        TimestampUs(7),
-        "л",
-        "KeyK",
-        EventFlags::MOD_META,
-        75,
-    );
+    batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(7), key: "л", code: "KeyK", flags: EventFlags::MOD_META, key_code: 75 });
     assert!(surface.dispatch_events(batch.as_validated()));
     assert_eq!(CMD_K_HITS.load(Ordering::Relaxed), 2);
 }
@@ -360,15 +304,7 @@ fn native_button_enter_and_space_stop_propagation_to_enclosing_shortcuts() {
         .enumerate()
     {
         let mut batch = EventBatchBuf::with_capacity(1, 32);
-        batch.push_key_down(
-            SurfaceId::ROOT,
-            btn_id,
-            TimestampUs((i + 1) as u64),
-            key,
-            code,
-            EventFlags::EMPTY,
-            kc,
-        );
+        batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: btn_id, timestamp: TimestampUs((i + 1) as u64), key, code, flags: EventFlags::EMPTY, key_code: kc });
         assert!(surface.dispatch_events(batch.as_validated()));
     }
 

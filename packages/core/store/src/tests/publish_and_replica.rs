@@ -147,16 +147,7 @@ fn publish_table_views_and_surface_event_tracker_roundtrip() {
 
     // Uniform 64 B NvEvent batch + wire roundtrip.
     let mut batch = crate::EventBatchBuf::new();
-    batch.push_event(
-        WidgetEvents::KEY,
-        nativeview_abi::SurfaceId::new(7, 0),
-        n2,
-        crate::TimestampUs(1234),
-        WidgetEvent::Press,
-        crate::EventFlags::EMPTY,
-        [10.0f32.to_bits(), 20.0f32.to_bits(), 0, 0, 0, 0],
-        b"ok",
-    );
+    batch.push_event(nativeview_abi::TableEventInput { table: WidgetEvents::KEY, surface: nativeview_abi::SurfaceId::new(7, 0), node: n2, timestamp: crate::TimestampUs(1234), flags: crate::EventFlags::EMPTY, payload: [10.0f32.to_bits(), 20.0f32.to_bits(), 0, 0, 0, 0] }, WidgetEvent::Press, b"ok");
     let validated = batch.as_validated();
     assert_eq!(validated.len(), 1);
     let ev = validated.get(0).unwrap();

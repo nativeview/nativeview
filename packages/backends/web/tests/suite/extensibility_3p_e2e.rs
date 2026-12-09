@@ -126,16 +126,7 @@ impl WebTableSystem for MockMapWebSystem {
                     lng: row.lng(),
                     zoom: row.zoom(),
                 };
-                ctx.events.push_event(
-                    MockMapTable::KEY,
-                    SurfaceId::ROOT,
-                    node,
-                    TimestampUs(1234),
-                    MapEvent::RegionChanged,
-                    EventFlags::EMPTY,
-                    [ev.lat.to_bits(), ev.lng.to_bits(), ev.zoom.to_bits(), 0, 0, 0],
-                    &ev.encode(),
-                );
+                ctx.events.push_event(nativeview_abi::TableEventInput { table: MockMapTable::KEY, surface: SurfaceId::ROOT, node, timestamp: TimestampUs(1234), flags: EventFlags::EMPTY, payload: [ev.lat.to_bits(), ev.lng.to_bits(), ev.zoom.to_bits(), 0, 0, 0] }, MapEvent::RegionChanged, &ev.encode());
             }
         }
     }

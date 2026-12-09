@@ -450,15 +450,7 @@ fn studio_workspace_full_parity_canvas_img_cmdk_stream_islands_and_mobile_resize
     assert!(session.render_html().contains("STR-99999"));
     let stream_vp = session.store().find_by_test_id("stream-viewport").unwrap();
     session.backend_mut().with_pending_events(|evs| {
-        evs.push_scroll(
-            SurfaceId::ROOT,
-            stream_vp,
-            TimestampUs(4300),
-            0.0,
-            0.0,
-            800.0,
-            4_000_000.0,
-        );
+        evs.push_scroll(nativeview_abi::ScrollEventInput { surface: SurfaceId::ROOT, node: stream_vp, timestamp: TimestampUs(4300), x: 0.0, y: 0.0, content_width: 800.0, content_height: 4_000_000.0 });
     });
     session.pump_events().unwrap().expect("scroll frame");
     let html_top = session.render_html();

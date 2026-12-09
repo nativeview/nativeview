@@ -99,7 +99,7 @@ fn runtime() -> (SurfaceRuntime, Log) {
 
 fn touch(rt: &mut SurfaceRuntime, kind: InteractionEvent, ms: u64, y: f32) -> InputDispatchOutcome {
     let mut buf = EventBatchBuf::new();
-    buf.push_pointer_raw(SurfaceId::ROOT, TimestampUs(ms * 1_000), kind, 100.0, y, 1, 1, NV_POINTER_TYPE_TOUCH, EventFlags::EMPTY);
+    buf.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(ms * 1_000), event: kind, x: 100.0, y, pointer_id: 1, buttons: 1, pointer_type: NV_POINTER_TYPE_TOUCH, flags: EventFlags::EMPTY });
     rt.dispatch_events_with_outcome(buf.as_validated()).expect("dispatch")
 }
 

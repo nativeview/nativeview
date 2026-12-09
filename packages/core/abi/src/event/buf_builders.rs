@@ -3,9 +3,75 @@
 use crate::id::{EventFlags, EventId, NodeId, SurfaceId, TimestampUs};
 
 use super::{
-    pointer_word3, EventBatchBuf, EventValidationError, InteractionEvent, LayoutEvent, NvEvent, ScrollEvent,
-    NV_TABLE_CUSTOM, NV_TABLE_INTERACTION, NV_TABLE_LAYOUT, NV_TABLE_SCROLL,
+    EventBatchBuf, EventValidationError, InteractionEvent, LayoutEvent, NvEvent, PointerEventInput,
+    ScrollEvent, TableEventInput, NV_TABLE_CUSTOM, NV_TABLE_INTERACTION, NV_TABLE_LAYOUT,
+    NV_TABLE_SCROLL,
 };
+
+/// Input fields for pushing a keyboard [`InteractionEvent`] (`KeyDown` or `KeyUp`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyEventInput<'a> {
+    /// Target surface identifier.
+    pub surface: SurfaceId,
+    /// Target node identifier.
+    pub node: NodeId,
+    /// Monotonic event timestamp in microseconds.
+    pub timestamp: TimestampUs,
+    /// Logical W3C key value (e.g. `"Enter"`, `"a"`, `"ArrowDown"`).
+    pub key: &'a str,
+    /// Physical W3C key code (e.g. `"Enter"`, `"KeyA"`), or `""` when omitted.
+    pub code: &'a str,
+    /// Modifier and framing flags.
+    pub flags: EventFlags,
+    /// Legacy numeric key code (`0` when unused).
+    pub key_code: u32,
+}
+
+impl<'a> KeyEventInput<'a> {
+    /// Creates a key event input with empty `code`, empty `flags`, and `key_code = 0`.
+    #[inline]
+    pub const fn new(surface: SurfaceId, node: NodeId, timestamp: TimestampUs, key: &'a str) -> Self {
+        Self { surface, node, timestamp, key, code: "", flags: EventFlags::EMPTY, key_code: 0 }
+    }
+}
+
+/// Input fields for pushing a [`ScrollEvent`] (`Scroll` or `Snap`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScrollEventInput {
+    /// Target surface identifier.
+    pub surface: SurfaceId,
+    /// Target node identifier.
+    pub node: NodeId,
+    /// Monotonic event timestamp in microseconds.
+    pub timestamp: TimestampUs,
+    /// Horizontal scroll offset in logical pixels.
+    pub x: f32,
+    /// Vertical scroll offset in logical pixels.
+    pub y: f32,
+    /// Scrollable content width in logical pixels.
+    pub content_width: f32,
+    /// Scrollable content height in logical pixels.
+    pub content_height: f32,
+}
+
+/// Input fields for pushing a [`LayoutEvent::Layout`] geometry event.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LayoutEventInput {
+    /// Target surface identifier.
+    pub surface: SurfaceId,
+    /// Target node identifier.
+    pub node: NodeId,
+    /// Monotonic event timestamp in microseconds.
+    pub timestamp: TimestampUs,
+    /// Resolved X coordinate in logical pixels.
+    pub x: f32,
+    /// Resolved Y coordinate in logical pixels.
+    pub y: f32,
+    /// Resolved box width in logical pixels.
+    pub width: f32,
+    /// Resolved box height in logical pixels.
+    pub height: f32,
+}
 
 /// Capture-owner normalized `(norm_x, norm_y)` of point `(x, y)` inside the box
 /// `(left, top, width, height)` (same coordinate space). `None` for non-finite or non-positive
@@ -72,13 +138,15 @@ impl EventBatchBuf {
         detail: u32,
     ) {
         self.push_event(
-            NV_TABLE_INTERACTION,
-            surface,
-            node,
-            timestamp,
+            TableEventInput {
+                table: NV_TABLE_INTERACTION,
+                surface,
+                node,
+                timestamp,
+                flags: EventFlags::EMPTY,
+                payload: [x.to_bits(), y.to_bits(), detail, 0, 0, 0],
+            },
             InteractionEvent::Press,
-            EventFlags::EMPTY,
-            [x.to_bits(), y.to_bits(), detail, 0, 0, 0],
             &[],
         );
     }
@@ -94,13 +162,15 @@ impl EventBatchBuf {
         y: f32,
     ) {
         self.push_event(
-            NV_TABLE_INTERACTION,
-            surface,
-            node,
-            timestamp,
+            TableEventInput {
+                table: NV_TABLE_INTERACTION,
+                surface,
+                node,
+                timestamp,
+                flags: EventFlags::EMPTY,
+                payload: [x.to_bits(), y.to_bits(), 0, 0, 0, 0],
+            },
             InteractionEvent::ContextMenu,
-            EventFlags::EMPTY,
-            [x.to_bits(), y.to_bits(), 0, 0, 0, 0],
             &[],
         );
     }
@@ -121,13 +191,15 @@ impl EventBatchBuf {
         flags: EventFlags,
     ) {
         self.push_event(
-            NV_TABLE_INTERACTION,
-            surface,
-            node,
-            timestamp,
+            TableEventInput {
+                table: NV_TABLE_INTERACTION,
+                surface,
+                node,
+                timestamp,
+                flags,
+                payload: [0; 6],
+            },
             InteractionEvent::Focus,
-            flags,
-            [0; 6],
             &[],
         );
     }
@@ -136,57 +208,41 @@ impl EventBatchBuf {
     #[inline]
     pub fn push_blur(&mut self, surface: SurfaceId, node: NodeId, timestamp: TimestampUs) {
         self.push_event(
-            NV_TABLE_INTERACTION,
-            surface,
-            node,
-            timestamp,
+            TableEventInput::new(NV_TABLE_INTERACTION, surface, node, timestamp),
             InteractionEvent::Blur,
-            EventFlags::EMPTY,
-            [0; 6],
             &[],
         );
     }
 
     /// Pushes a keyboard event (`KeyDown` or `KeyUp`), packing short keys inline (`<= 16` B) or split in the arena.
-    #[allow(clippy::too_many_arguments)]
-    pub fn push_key(
-        &mut self,
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
-        event: InteractionEvent,
-        key: &str,
-        code: &str,
-        flags: EventFlags,
-        key_code: u32,
-    ) {
+    pub fn push_key(&mut self, event: InteractionEvent, input: KeyEventInput<'_>) {
         let mut payload = [0u32; 6];
-        payload[0] = key_code;
-        let base_flags = flags.without_internal_framing();
-        if NvEvent::pack_inline_key(&mut payload, key) {
+        payload[0] = input.key_code;
+        let base_flags = input.flags.without_internal_framing();
+        if NvEvent::pack_inline_key(&mut payload, input.key) {
             let mut f = base_flags.union(EventFlags::INLINE_KEY_UTF8);
-            if !code.is_empty() {
+            if !input.code.is_empty() {
                 f |= EventFlags::UTF8_BYTES;
             }
             let _ = self.try_push_sealed(
-                NvEvent::new(NV_TABLE_INTERACTION, surface, node, timestamp, event.event_id())
+                NvEvent::new(NV_TABLE_INTERACTION, input.surface, input.node, input.timestamp, event.event_id())
                     .with_flags(f)
                     .with_payload(payload),
-                code.as_bytes(),
+                input.code.as_bytes(),
             );
         } else {
-            let Ok(klen) = u32::try_from(key.len()) else {
+            let Ok(klen) = u32::try_from(input.key.len()) else {
                 return;
             };
             if self.check_event_room().is_err() {
                 return;
             }
-            let Ok(bytes) = self.try_append_pair(key.as_bytes(), code.as_bytes()) else {
+            let Ok(bytes) = self.try_append_pair(input.key.as_bytes(), input.code.as_bytes()) else {
                 return;
             };
             payload[1] = klen;
             self.events.push(
-                NvEvent::new(NV_TABLE_INTERACTION, surface, node, timestamp, event.event_id())
+                NvEvent::new(NV_TABLE_INTERACTION, input.surface, input.node, input.timestamp, event.event_id())
                     .with_flags(
                         base_flags
                             .union(EventFlags::KEY_SPLIT_BYTES)
@@ -199,149 +255,26 @@ impl EventBatchBuf {
     }
 
     /// Pushes an [`InteractionEvent::KeyDown`] event.
-    #[allow(clippy::too_many_arguments)]
     #[inline]
-    pub fn push_key_down(
-        &mut self,
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
-        key: &str,
-        code: &str,
-        flags: EventFlags,
-        key_code: u32,
-    ) {
-        self.push_key(
-            surface,
-            node,
-            timestamp,
-            InteractionEvent::KeyDown,
-            key,
-            code,
-            flags,
-            key_code,
-        );
+    pub fn push_key_down(&mut self, input: KeyEventInput<'_>) {
+        self.push_key(InteractionEvent::KeyDown, input);
     }
 
     /// Pushes an [`InteractionEvent::KeyUp`] event.
-    #[allow(clippy::too_many_arguments)]
     #[inline]
-    pub fn push_key_up(
-        &mut self,
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
-        key: &str,
-        code: &str,
-        flags: EventFlags,
-        key_code: u32,
-    ) {
-        self.push_key(
-            surface,
-            node,
-            timestamp,
-            InteractionEvent::KeyUp,
-            key,
-            code,
-            flags,
-            key_code,
-        );
+    pub fn push_key_up(&mut self, input: KeyEventInput<'_>) {
+        self.push_key(InteractionEvent::KeyUp, input);
     }
 
-    /// Pushes a pointer event with zeroed buttons/type metadata.
-    #[allow(clippy::too_many_arguments)]
+    /// Pushes a targeted pointer event carrying buttons, device type, W3C `isPrimary`, and
+    /// optional target-local normalized `(norm_x, norm_y)` coordinates in `payload[4..6]`.
     #[inline]
-    pub fn push_pointer(
-        &mut self,
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
-        event: InteractionEvent,
-        x: f32,
-        y: f32,
-        pointer_id: u32,
-        flags: EventFlags,
-    ) {
-        self.push_pointer_ex(surface, node, timestamp, event, x, y, pointer_id, 0, 0, flags);
-    }
-
-    /// Pushes a pointer event with the standardized 6-word payload
-    /// `[x.to_bits(), y.to_bits(), pointer_id, pointer_word3(buttons, pointer_type, false), 0, 0]`.
-    #[allow(clippy::too_many_arguments)]
-    #[inline]
-    pub fn push_pointer_ex(
-        &mut self,
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
-        event: InteractionEvent,
-        x: f32,
-        y: f32,
-        pointer_id: u32,
-        buttons: u16,
-        pointer_type: u8,
-        flags: EventFlags,
-    ) {
-        self.push_pointer_ex_norm(
-            surface, node, timestamp, event, x, y, pointer_id, buttons, pointer_type, false, flags, None,
-        );
-    }
-
-    /// Pushes a pointer event carrying W3C `isPrimary` (`primary`) and target-local normalized
-    /// `norm = Some((norm_x, norm_y))` in `payload[4..6]` (guarded by
-    /// [`EventFlags::TARGET_LOCAL_NORM`]); `None` or non-finite coordinates omit the norm so
-    /// `InvalidTargetLocalNorm` never fires.
-    #[allow(clippy::too_many_arguments)]
-    #[inline]
-    pub fn push_pointer_ex_norm(
-        &mut self,
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
-        event: InteractionEvent,
-        x: f32,
-        y: f32,
-        pointer_id: u32,
-        buttons: u16,
-        pointer_type: u8,
-        primary: bool,
-        flags: EventFlags,
-        norm: Option<(f32, f32)>,
-    ) {
-        let word3 = pointer_word3(buttons, pointer_type, primary);
-        let ev = NvEvent::pointer(surface, node, timestamp, event, x, y, pointer_id, word3, flags, norm);
+    pub fn push_pointer(&mut self, input: PointerEventInput) {
+        let ev = NvEvent::pointer(input);
         let _ = self.try_push_raw(ev, &[]);
     }
 
-    /// Pushes an [`InteractionEvent::PointerCancel`] event for `pointer_id`.
-    #[allow(clippy::too_many_arguments)]
-    #[inline]
-    pub fn push_pointer_cancel(
-        &mut self,
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
-        x: f32,
-        y: f32,
-        pointer_id: u32,
-        flags: EventFlags,
-    ) {
-        self.push_pointer_ex(
-            surface,
-            node,
-            timestamp,
-            InteractionEvent::PointerCancel,
-            x,
-            y,
-            pointer_id,
-            0,
-            0,
-            flags,
-        );
-    }
-
     /// Pushes an [`InteractionEvent::Wheel`] event with scroll deltas `(delta_x, delta_y)`.
-    #[allow(clippy::too_many_arguments)]
     #[inline]
     pub fn push_wheel(
         &mut self,
@@ -353,116 +286,84 @@ impl EventBatchBuf {
         flags: EventFlags,
     ) {
         self.push_event(
-            NV_TABLE_INTERACTION,
-            surface,
-            node,
-            timestamp,
+            TableEventInput {
+                table: NV_TABLE_INTERACTION,
+                surface,
+                node,
+                timestamp,
+                flags,
+                payload: [delta_x.to_bits(), delta_y.to_bits(), 0, 0, 0, 0],
+            },
             InteractionEvent::Wheel,
-            flags,
-            [delta_x.to_bits(), delta_y.to_bits(), 0, 0, 0, 0],
             &[],
         );
     }
 
     /// Pushes a [`ScrollEvent::Scroll`] event carrying scroll offset and content dimensions.
-    #[allow(clippy::too_many_arguments)]
     #[inline]
-    pub fn push_scroll(
-        &mut self,
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
-        x: f32,
-        y: f32,
-        content_width: f32,
-        content_height: f32,
-    ) {
-        self.push_scroll_event(surface, node, timestamp, ScrollEvent::Scroll, x, y, content_width, content_height);
+    pub fn push_scroll(&mut self, input: ScrollEventInput) {
+        self.push_scroll_event(ScrollEvent::Scroll, input);
     }
 
     /// Pushes a [`ScrollEvent::Snap`] event carrying the settled scroll offset and content dimensions.
-    #[allow(clippy::too_many_arguments)]
     #[inline]
-    pub fn push_scroll_snap(
-        &mut self,
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
-        x: f32,
-        y: f32,
-        content_width: f32,
-        content_height: f32,
-    ) {
-        self.push_scroll_event(surface, node, timestamp, ScrollEvent::Snap, x, y, content_width, content_height);
+    pub fn push_scroll_snap(&mut self, input: ScrollEventInput) {
+        self.push_scroll_event(ScrollEvent::Snap, input);
     }
 
-    #[allow(clippy::too_many_arguments)]
     #[inline]
-    fn push_scroll_event(
-        &mut self,
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
-        event: ScrollEvent,
-        x: f32,
-        y: f32,
-        content_width: f32,
-        content_height: f32,
-    ) {
+    fn push_scroll_event(&mut self, event: ScrollEvent, input: ScrollEventInput) {
         self.push_event(
-            NV_TABLE_SCROLL,
-            surface,
-            node,
-            timestamp,
+            TableEventInput {
+                table: NV_TABLE_SCROLL,
+                surface: input.surface,
+                node: input.node,
+                timestamp: input.timestamp,
+                flags: EventFlags::EMPTY,
+                payload: [
+                    input.x.to_bits(),
+                    input.y.to_bits(),
+                    input.content_width.to_bits(),
+                    input.content_height.to_bits(),
+                    0,
+                    0,
+                ],
+            },
             event,
-            EventFlags::EMPTY,
-            [x.to_bits(), y.to_bits(), content_width.to_bits(), content_height.to_bits(), 0, 0],
             &[],
         );
     }
 
     /// Pushes a [`LayoutEvent::Layout`] event carrying resolved `(x, y, width, height)`.
-    #[allow(clippy::too_many_arguments)]
     #[inline]
-    pub fn push_layout(
-        &mut self,
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
-    ) {
+    pub fn push_layout(&mut self, input: LayoutEventInput) {
         self.push_event(
-            NV_TABLE_LAYOUT,
-            surface,
-            node,
-            timestamp,
+            TableEventInput {
+                table: NV_TABLE_LAYOUT,
+                surface: input.surface,
+                node: input.node,
+                timestamp: input.timestamp,
+                flags: EventFlags::EMPTY,
+                payload: [
+                    input.x.to_bits(),
+                    input.y.to_bits(),
+                    input.width.to_bits(),
+                    input.height.to_bits(),
+                    0,
+                    0,
+                ],
+            },
             LayoutEvent::Layout,
-            EventFlags::EMPTY,
-            [x.to_bits(), y.to_bits(), width.to_bits(), height.to_bits(), 0, 0],
             &[],
         );
     }
 
     /// Inserts a zero-byte [`LayoutEvent::Layout`] record immediately before `index` (clamped to
     /// `self.len()`). Preserves every existing record's byte-slab offset.
-    #[allow(clippy::too_many_arguments)]
     #[inline]
-    pub fn insert_layout_before(
-        &mut self,
-        index: usize,
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
-    ) {
+    pub fn insert_layout_before(&mut self, index: usize, input: LayoutEventInput) {
         let pos = index.min(self.events.len());
-        self.push_layout(surface, node, timestamp, x, y, width, height);
+        self.push_layout(input);
         if pos + 1 < self.events.len() {
             let ev = self.events.pop().expect("just pushed");
             self.events.insert(pos, ev);

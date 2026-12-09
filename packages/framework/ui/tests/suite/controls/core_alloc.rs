@@ -168,40 +168,16 @@ fn select_and_radio_component_keydown_handlers_are_allocation_free() {
 
     // Open Select once (`opt0` highlighted) and warm dispatch buffers.
     let mut open_batch = EventBatchBuf::new();
-    open_batch.push_key_down(
-        SurfaceId::ROOT,
-        sel_trigger,
-        TimestampUs(1_000),
-        "ArrowDown",
-        "",
-        EventFlags::EMPTY,
-        0,
-    );
+    open_batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: sel_trigger, timestamp: TimestampUs(1_000), key: "ArrowDown", code: "", flags: EventFlags::EMPTY, key_code: 0 });
     assert!(surface.dispatch_events(open_batch.as_validated()));
     fid = fid.next();
     surface.commit_to(fid, &mut backend).expect("open commit");
     assert_eq!(active_desc(&surface).as_deref(), Some("sel-opt0"));
 
     let mut sel_down = EventBatchBuf::new();
-    sel_down.push_key_down(
-        SurfaceId::ROOT,
-        sel_trigger,
-        TimestampUs(2_000),
-        "ArrowDown",
-        "",
-        EventFlags::EMPTY,
-        0,
-    );
+    sel_down.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: sel_trigger, timestamp: TimestampUs(2_000), key: "ArrowDown", code: "", flags: EventFlags::EMPTY, key_code: 0 });
     let mut rg_down = EventBatchBuf::new();
-    rg_down.push_key_down(
-        SurfaceId::ROOT,
-        rg_a,
-        TimestampUs(3_000),
-        "ArrowDown",
-        "",
-        EventFlags::EMPTY,
-        0,
-    );
+    rg_down.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: rg_a, timestamp: TimestampUs(3_000), key: "ArrowDown", code: "", flags: EventFlags::EMPTY, key_code: 0 });
 
     // Warm one dispatch on each (`Select` highlight moves `opt0` -> `opt1`).
     assert!(surface.dispatch_events(sel_down.as_validated()));

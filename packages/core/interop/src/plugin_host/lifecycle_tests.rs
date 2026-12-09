@@ -497,7 +497,7 @@ fn plugin_dispatch_keeps_the_close_request() {
         .unwrap();
     let mut slot = runtime.plugin_mut(pid).unwrap();
     let mut escape = EventBatchBuf::new();
-    escape.push_key_down(slot.surface_id(), NodeId::new(2, 0), TimestampUs(1), "Escape", "Escape", nativeview_abi::EventFlags::EMPTY, 27);
+    escape.push_key_down(nativeview_abi::KeyEventInput { surface: slot.surface_id(), node: NodeId::new(2, 0), timestamp: TimestampUs(1), key: "Escape", code: "Escape", flags: nativeview_abi::EventFlags::EMPTY, key_code: 27 });
     let result = slot.dispatch_events(escape.as_validated()).unwrap();
     assert!(result.is_dirty());
     assert!(result.is_close_request());

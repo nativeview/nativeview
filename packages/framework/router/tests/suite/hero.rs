@@ -35,7 +35,7 @@ fn find_by_test_id(store: &NodeStore, target: &str) -> Option<NodeId> {
 
 fn send_layout(surface: &mut ReactiveSurface, node: NodeId, x: f32, y: f32, w: f32, h: f32) {
     let mut batch = EventBatchBuf::new();
-    batch.push_layout(SurfaceId::new(1, 0), node, TimestampUs(1), x, y, w, h);
+    batch.push_layout(nativeview_abi::LayoutEventInput { surface: SurfaceId::new(1, 0), node, timestamp: TimestampUs(1), x, y, width: w, height: h });
     surface.dispatch_events(batch.as_validated());
 }
 

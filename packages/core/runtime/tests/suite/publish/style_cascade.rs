@@ -481,9 +481,7 @@ fn state_rules_hover_active_focus_precedence_with_motion_and_settle_to_state() {
     // 1. Hover via raw mouse move -> visual-only state change triggers `scene_dirty` + publish.
     let mut evs = EventBatchBuf::new();
     let push_mouse = |buf: &mut EventBatchBuf, ts: u64, kind: InteractionEvent, x: f32, y: f32, btn: u16| {
-        buf.push_pointer_raw(
-            SurfaceId::ROOT, TimestampUs(ts), kind, x, y, 1, btn, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY,
-        );
+        buf.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(ts), event: kind, x, y, pointer_id: 1, buttons: btn, pointer_type: NV_POINTER_TYPE_MOUSE, flags: EventFlags::EMPTY });
     };
     push_mouse(&mut evs, 10, InteractionEvent::PointerMove, 40.0, 20.0, 0);
     assert!(rt.dispatch_events_with_outcome(evs.as_validated()).expect("hover").scene_dirty);

@@ -143,15 +143,7 @@ impl<A: PairedApp> PairSession<A> {
 
         if width > 0.0 && height > 0.0 {
             let mut layout_ev = EventBatchBuf::with_capacity(1, 0);
-            layout_ev.push_layout(
-                SurfaceId::ROOT,
-                ROOT_NODE_ID,
-                TimestampUs::ZERO,
-                0.0,
-                0.0,
-                width,
-                height,
-            );
+            layout_ev.push_layout(nativeview_abi::LayoutEventInput { surface: SurfaceId::ROOT, node: ROOT_NODE_ID, timestamp: TimestampUs::ZERO, x: 0.0, y: 0.0, width, height });
             let _ = app.dispatch_events(layout_ev.as_validated());
         }
 

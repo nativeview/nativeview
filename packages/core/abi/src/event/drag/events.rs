@@ -9,7 +9,7 @@ use super::{
     DragSourceKind, MAX_DRAG_PAYLOAD_BYTES,
 };
 use crate::event::{
-    DragDropEvent, EventBatchBuf, EventValidationError, NvEvent, ValidatedEvent,
+    DragDropEvent, EventBatchBuf, EventValidationError, NvEvent, TableEventInput, ValidatedEvent,
     NV_TABLE_DRAG_DROP,
 };
 
@@ -69,34 +69,32 @@ impl EventBatchBuf {
         let _ = self.try_push_drag_event(DragDropEvent::DragStart, input, payload_bytes);
     }
 
+    #[inline]
+    fn push_drag_zero_bytes(&mut self, event: DragDropEvent, input: DragEventInput) {
+        self.push_event(
+            TableEventInput {
+                table: NV_TABLE_DRAG_DROP,
+                surface: input.surface,
+                node: input.node,
+                timestamp: input.timestamp,
+                flags: input.flags,
+                payload: input.meta.pack_payload(input.x, input.y),
+            },
+            event,
+            &[],
+        );
+    }
+
     /// Pushes a zero-arena-byte `DragMove` event (0 heap allocations in steady state).
     #[inline]
     pub fn push_drag_move(&mut self, input: DragEventInput) {
-        self.push_event(
-            NV_TABLE_DRAG_DROP,
-            input.surface,
-            input.node,
-            input.timestamp,
-            DragDropEvent::DragMove,
-            input.flags,
-            input.meta.pack_payload(input.x, input.y),
-            &[],
-        );
+        self.push_drag_zero_bytes(DragDropEvent::DragMove, input);
     }
 
     /// Pushes a [`DragDropEvent::DragEnd`] event carrying terminal outcome flags in `meta`.
     #[inline]
     pub fn push_drag_end(&mut self, input: DragEventInput) {
-        self.push_event(
-            NV_TABLE_DRAG_DROP,
-            input.surface,
-            input.node,
-            input.timestamp,
-            DragDropEvent::DragEnd,
-            input.flags,
-            input.meta.pack_payload(input.x, input.y),
-            &[],
-        );
+        self.push_drag_zero_bytes(DragDropEvent::DragEnd, input);
     }
 
     /// Pushes a [`DragDropEvent::DragEnter`] event with optional encoded [`DragPayload`] bytes.
@@ -108,31 +106,13 @@ impl EventBatchBuf {
     /// Pushes a zero-arena-byte `DragOver` event (0 heap allocations in steady state).
     #[inline]
     pub fn push_drag_over(&mut self, input: DragEventInput) {
-        self.push_event(
-            NV_TABLE_DRAG_DROP,
-            input.surface,
-            input.node,
-            input.timestamp,
-            DragDropEvent::DragOver,
-            input.flags,
-            input.meta.pack_payload(input.x, input.y),
-            &[],
-        );
+        self.push_drag_zero_bytes(DragDropEvent::DragOver, input);
     }
 
     /// Pushes a zero-arena-byte `DragLeave` event (0 heap allocations in steady state).
     #[inline]
     pub fn push_drag_leave(&mut self, input: DragEventInput) {
-        self.push_event(
-            NV_TABLE_DRAG_DROP,
-            input.surface,
-            input.node,
-            input.timestamp,
-            DragDropEvent::DragLeave,
-            input.flags,
-            input.meta.pack_payload(input.x, input.y),
-            &[],
-        );
+        self.push_drag_zero_bytes(DragDropEvent::DragLeave, input);
     }
 
     /// Pushes a [`DragDropEvent::Drop`] event with encoded [`DragPayload`] bytes.

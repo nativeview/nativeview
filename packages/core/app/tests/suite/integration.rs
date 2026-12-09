@@ -733,16 +733,7 @@ fn state_file_roundtrip_and_corrupt_rejection() {
     let _ = app4.render_frame(FrameId(1));
     let node = app4.surface().store().children(NodeId::ROOT)[0];
     let mut batch = EventBatchBuf::with_capacity(1, 0);
-    batch.push_table_event(
-        NV_TABLE_INTERACTION,
-        SurfaceId::ROOT,
-        node,
-        TimestampUs(1),
-        InteractionEvent::PointerDown.event_id(),
-        EventFlags::EMPTY,
-        [0; 6],
-        &[],
-    );
+    batch.push_table_event(nativeview_abi::TableEventInput { table: NV_TABLE_INTERACTION, surface: SurfaceId::ROOT, node, timestamp: TimestampUs(1), flags: EventFlags::EMPTY, payload: [0; 6] }, InteractionEvent::PointerDown.event_id(), &[]);
     let _ = app4.dispatch_events(batch.as_validated());
     assert!((app4.direct_store().expect("store").row::<Visual>(node).opacity() - 1.0).abs() < 1e-6);
 
@@ -762,15 +753,7 @@ fn take_unconsumed_key_round_trips_through_reactive_runtime_and_surface_app() {
     let _ = rt_app.render_frame(FrameId(1));
 
     let mut key_batch = EventBatchBuf::new();
-    key_batch.push_key_down(
-        SurfaceId::ROOT,
-        NodeId::ROOT,
-        TimestampUs(1),
-        "x",
-        "KeyX",
-        EventFlags::EMPTY,
-        88,
-    );
+    key_batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(1), key: "x", code: "KeyX", flags: EventFlags::EMPTY, key_code: 88 });
     assert!(!rt_app.dispatch_events(key_batch.as_validated()));
     assert!(
         rt_app.take_unconsumed_key(),

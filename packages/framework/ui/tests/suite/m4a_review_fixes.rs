@@ -876,15 +876,7 @@ fn describedby_keyboard_parity_table_cell_data_attrs_and_theme_provider() {
     let mut ctrl_enter = EventBatchBuf::new();
     let disc_sum = h.find("kb-disc-summary");
     let ts = TimestampUs(h.next_ts());
-    ctrl_enter.push_key_down(
-        SurfaceId::ROOT,
-        disc_sum,
-        ts,
-        "Enter",
-        "Enter",
-        EventFlags::from_modifiers(false, true, false, false, false),
-        13,
-    );
+    ctrl_enter.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: disc_sum, timestamp: ts, key: "Enter", code: "Enter", flags: EventFlags::from_modifiers(false, true, false, false, false), key_code: 13 });
     h.dispatch(&ctrl_enter);
     assert_eq!(h.raw_bool(h.find("kb-disc"), "open"), Some(true));
     assert_eq!(h.text_of("parent-keys"), "Enter");

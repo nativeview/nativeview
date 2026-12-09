@@ -357,8 +357,8 @@ fn print_preview_navigates_pages_keyboard_zoom_alignment_and_empty_doc_ssr() {
     // Keyboard PageDown switches to Page 2 and `+` zooms to 125%!
     let pv_root = surface.store().find_by_test_id("pv").expect("pv root");
     let mut key_ev = EventBatchBuf::new();
-    key_ev.push_key(SurfaceId::new(1, 0), pv_root, TimestampUs(20), InteractionEvent::KeyDown, "PageDown", "PageDown", EventFlags::EMPTY, 0);
-    key_ev.push_key(SurfaceId::new(1, 0), pv_root, TimestampUs(25), InteractionEvent::KeyDown, "+", "Equal", EventFlags::EMPTY, 0);
+    key_ev.push_key(InteractionEvent::KeyDown, nativeview_abi::KeyEventInput { surface: SurfaceId::new(1, 0), node: pv_root, timestamp: TimestampUs(20), key: "PageDown", code: "PageDown", flags: EventFlags::EMPTY, key_code: 0 });
+    key_ev.push_key(InteractionEvent::KeyDown, nativeview_abi::KeyEventInput { surface: SurfaceId::new(1, 0), node: pv_root, timestamp: TimestampUs(25), key: "+", code: "Equal", flags: EventFlags::EMPTY, key_code: 0 });
     surface.dispatch_events(key_ev.as_validated());
     let _ = surface.reconcile(FrameId(2));
 
