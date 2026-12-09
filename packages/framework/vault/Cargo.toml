@@ -31,5 +31,8 @@ getrandom = { version = "0.4", features = ["wasm_js"] }
 [dev-dependencies]
 tempfile = { workspace = true }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-workspace-hack = { workspace = true }
+
 [lints]
 workspace = true

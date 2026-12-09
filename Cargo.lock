@@ -6417,6 +6417,7 @@ dependencies = [
  "getrandom 0.4.3",
  "hkdf",
  "nativeview-secure-store",
+ "nativeview-workspace-hack",
  "sha2",
  "subtle",
  "tempfile",
