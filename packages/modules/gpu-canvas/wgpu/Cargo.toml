@@ -17,12 +17,25 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []
-# Zero-copy macOS Metal `IOSurface` render target bridging `wgpu` -> Skia Metal (`ExternalFrameLease`).
+# Zero-copy Apple (macOS/iOS) Metal `IOSurface` render target and 3-slot pool (`ExternalFrameLease`).
 iosurface = [
     "dep:nativeview-abi",
     "dep:nativeview-resources",
     "dep:objc2-io-surface",
     "dep:objc2-metal",
+]
+# Zero-copy Windows D3D12/DXGI shared NT handle render target and 3-slot pool (`ExternalFrameLease`).
+dxgi-shared = [
+    "dep:nativeview-abi",
+    "dep:nativeview-resources",
+    "dep:windows",
+]
+# Zero-copy Linux Vulkan DMA-BUF render target and 3-slot pool (`ExternalFrameLease`).
+dmabuf = [
+    "dep:nativeview-abi",
+    "dep:nativeview-resources",
+    "dep:ash",
+    "dep:libc",
 ]
 
 [dependencies]
@@ -32,7 +45,7 @@ nativeview-gpu-canvas = { workspace = true }
 nativeview-resources = { workspace = true, optional = true }
 wgpu = { workspace = true }
 
-[target.'cfg(target_os = "macos")'.dependencies]
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 objc2-io-surface = { version = "0.3.2", default-features = false, optional = true }
 objc2-metal = { version = "0.3.2", default-features = false, optional = true, features = [
     "MTLDevice",
@@ -40,6 +53,19 @@ objc2-metal = { version = "0.3.2", default-features = false, optional = true, fe
     "MTLTexture",
     "objc2-io-surface",
 ] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62", default-features = false, optional = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D12",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Security",
+    "Win32_System_Threading",
+] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ash = { version = "0.38", default-features = false, optional = true }
+libc = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

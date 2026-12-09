@@ -2946,6 +2946,7 @@ dependencies = [
  "nativeview-engine",
  "nativeview-filesystem",
  "nativeview-gauge",
+ "nativeview-gpu-canvas",
  "nativeview-haptics",
  "nativeview-host-conformance",
  "nativeview-image",
@@ -4298,9 +4299,18 @@ name = "nativeview-gpu-canvas"
 version = "0.1.0-rc.1"
 dependencies = [
  "bytemuck",
+ "cosmic-text",
  "criterion",
+ "nativeview-abi",
  "nativeview-graph-layout",
  "nativeview-hash",
+ "nativeview-host-services",
+ "nativeview-hybrid-macros",
+ "nativeview-resources",
+ "nativeview-store",
+ "nativeview-style",
+ "nativeview-test-support",
+ "nativeview-view",
  "nativeview-workspace-hack",
 ]
 
@@ -4310,16 +4320,13 @@ version = "0.1.0-rc.1"
 dependencies = [
  "cosmic-text",
  "criterion",
- "nativeview-abi",
  "nativeview-backend-skia",
  "nativeview-engine",
  "nativeview-gpu-canvas",
  "nativeview-media-fit",
  "nativeview-resources",
  "nativeview-store",
- "nativeview-style",
  "nativeview-tables",
- "nativeview-view",
  "nativeview-workspace-hack",
 ]
 
@@ -4327,9 +4334,11 @@ dependencies = [
 name = "nativeview-gpu-canvas-wgpu"
 version = "0.1.0-rc.1"
 dependencies = [
+ "ash",
  "bytemuck",
  "criterion",
  "futures-lite",
+ "libc",
  "nativeview-abi",
  "nativeview-gpu-canvas",
  "nativeview-resources",
@@ -4337,6 +4346,7 @@ dependencies = [
  "objc2-io-surface",
  "objc2-metal 0.3.2",
  "wgpu",
+ "windows",
 ]
 
 [[package]]

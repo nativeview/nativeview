@@ -16,15 +16,12 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 cosmic-text = { workspace = true }
-nativeview-abi = { workspace = true }
 nativeview-backend-skia = { workspace = true }
 nativeview-engine = { workspace = true }
 nativeview-gpu-canvas = { workspace = true }
 nativeview-media-fit = { workspace = true }
 nativeview-resources = { workspace = true }
 nativeview-store = { workspace = true }
-nativeview-style = { workspace = true }
-nativeview-view = { workspace = true }
 
 [dev-dependencies]
 nativeview-tables = { workspace = true }
