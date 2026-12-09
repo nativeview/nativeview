@@ -33,6 +33,10 @@ void detach_session_hwnd(const std::shared_ptr<WinVideoRegistry>& registry, uint
 [[nodiscard]] size_t registry_session_count(
     const std::shared_ptr<WinVideoRegistry>& registry) noexcept;
 
+/// Returns true iff `session_id` has an instantiated live COM `IMFPMediaPlayer` instance.
+[[nodiscard]] bool session_has_live_player(const std::shared_ptr<WinVideoRegistry>& registry,
+                                           uint32_t session_id) noexcept;
+
 /// Windows Direct-FFI Video host (`interface_id = 0x001C`, `surface_scoped = true`).
 class WinVideoHost final : public nv::hybrid::HybridVideoHost {
  public:

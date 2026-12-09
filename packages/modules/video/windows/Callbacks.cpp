@@ -429,10 +429,10 @@ void ensure_mfplay_player(const std::shared_ptr<WinVideoSession>& s, HWND hwnd) 
 
   auto* cb_impl = new MfpCallbackImpl{&kCallbackVtbl, 1, s};
   abi::IMFPMediaPlayer* player = nullptr;
-  const std::wstring wuri = utf8_to_wide(uri);
-  // Pass fStartPlayback = FALSE so kMfpEventMediaItemSet applies volume/mute/rate/seek before Play.
-  const HRESULT hr = create_player(wuri.empty() ? nullptr : wuri.c_str(), FALSE,
-                                   abi::kMfpOptionFreeThreadedCallback,
+  // Pass `pwszURL = nullptr` so `MFPCreateMediaPlayer` never blocks the UI thread on synchronous
+  // media I/O and never fails player creation when the initial URL is unreachable; load the source
+  // asynchronously via `CreateMediaItemFromURL(..., FALSE, ...)` below.
+  const HRESULT hr = create_player(nullptr, FALSE, abi::kMfpOptionFreeThreadedCallback,
                                    reinterpret_cast<abi::IMFPMediaPlayerCallback*>(cb_impl), hwnd,
                                    &player);
   if (FAILED(hr) || player == nullptr) {
@@ -453,6 +453,10 @@ void ensure_mfplay_player(const std::shared_ptr<WinVideoSession>& s, HWND hwnd) 
       s->player = player;
       s->callback = reinterpret_cast<abi::IMFPMediaPlayerCallback*>(cb_impl);
       s->bound_hwnd = hwnd;
+      uri = s->source_uri;
+      vol = s->snapshot.volume;
+      muted = s->snapshot.muted;
+      fit = s->fit;
       local_ref = addref_player_locked(*s);
     }
   }
@@ -466,6 +470,12 @@ void ensure_mfplay_player(const std::shared_ptr<WinVideoSession>& s, HWND hwnd) 
   (void)local_ref->lpVtbl->SetMute(local_ref, muted ? TRUE : FALSE);
   (void)local_ref->lpVtbl->SetAspectRatioMode(local_ref, to_mf_aspect_mode(fit));
   (void)local_ref->lpVtbl->UpdateVideo(local_ref);
+  if (!uri.empty()) {
+    const std::wstring wuri = utf8_to_wide(uri);
+    if (!wuri.empty()) {
+      (void)local_ref->lpVtbl->CreateMediaItemFromURL(local_ref, wuri.c_str(), FALSE, 0u, nullptr);
+    }
+  }
   local_ref->lpVtbl->Release(local_ref);
   sync_progress_timer(s);
 }

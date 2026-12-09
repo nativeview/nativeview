@@ -141,6 +141,19 @@ size_t registry_session_count(const std::shared_ptr<WinVideoRegistry>& registry)
   return registry ? registry->sessions_.count() : 0u;
 }
 
+bool session_has_live_player(const std::shared_ptr<WinVideoRegistry>& registry,
+                             uint32_t session_id) noexcept {
+  if (!registry || session_id == 0u) return false;
+  auto s = registry->sessions_.find_any(session_id);
+  if (!s) return false;
+#if defined(_WIN32)
+  std::lock_guard<std::mutex> lock(s->mu);
+  return s->player != nullptr;
+#else
+  return false;
+#endif
+}
+
 WinVideoHost::WinVideoHost() : WinVideoHost(shared_registry()) {}
 
 WinVideoHost::WinVideoHost(std::shared_ptr<WinVideoRegistry> registry)
