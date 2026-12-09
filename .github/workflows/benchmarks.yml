@@ -1,10 +1,8 @@
 name: Benchmarks
 
 on:
-  push:
-    branches: [main]
   schedule:
-    # Run nightly at 04:00 UTC to track continuous performance trends on main.
+    # Run nightly at 04:00 UTC to track continuous performance trends and deterministic metrics on main.
     - cron: "0 4 * * *"
   pull_request:
   workflow_dispatch:
@@ -24,7 +22,6 @@ env:
 jobs:
   benchmark-regression:
     name: Rust Criterion + C++20 Host Read-Path Benchmarks
-    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     concurrency:
       group: ${{ github.workflow }}-regression-${{ github.ref }}
@@ -97,7 +94,7 @@ jobs:
 
   deterministic-history:
     name: Record Deterministic Metrics to bench-data Branch
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -110,21 +107,42 @@ jobs:
         with:
           fetch-depth: 1
 
+      - name: Skip if HEAD is already recorded on bench-data
+        id: check_recorded
+        if: github.event_name == 'schedule'
+        run: |
+          set -euo pipefail
+          SHORT_SHA="$(git rev-parse --short=8 HEAD)"
+          if git ls-remote --exit-code --heads origin bench-data >/dev/null 2>&1; then
+            git fetch --no-tags --depth=1 origin bench-data
+            if git show FETCH_HEAD:history.jsonl 2>/dev/null \
+              | jq -e -s --arg sha "$SHORT_SHA" 'any(.[]; .kind == "deterministic" and .commit == $sha)' >/dev/null 2>&1; then
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              echo "HEAD ${SHORT_SHA} already has a deterministic snapshot in bench-data; skipping."
+              exit 0
+            fi
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+
       - name: Setup Rust toolchain (wasm32-unknown-unknown)
+        if: steps.check_recorded.outputs.skip != 'true'
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
 
       - name: Cache Rust build artifacts
+        if: steps.check_recorded.outputs.skip != 'true'
         uses: Swatinem/rust-cache@v2
 
       - name: Resolve locked wasm-bindgen version
+        if: steps.check_recorded.outputs.skip != 'true'
         id: wbg
         run: |
           VER=$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/"/, "", $3); print $3; exit}' Cargo.lock)
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
 
       - name: Cache wasm-bindgen-cli & wasm-tools binaries
+        if: steps.check_recorded.outputs.skip != 'true'
         uses: actions/cache@v4
         with:
           path: |
@@ -133,6 +151,7 @@ jobs:
           key: wasm-cli-${{ runner.os }}-wbg-${{ steps.wbg.outputs.version }}-v1
 
       - name: Install WASM build tools and Skia link dependencies
+        if: steps.check_recorded.outputs.skip != 'true'
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends \
             binaryen \
@@ -147,17 +166,21 @@ jobs:
           fi
 
       - name: Setup Node.js (terser JS glue minification)
+        if: steps.check_recorded.outputs.skip != 'true'
         uses: actions/setup-node@v4
         with:
           node-version: "22"
 
       - name: Generate NV ABI bindings
+        if: steps.check_recorded.outputs.skip != 'true'
         run: cargo run --locked -p nativeview-xtask -- codegen abi
 
       - name: Build release web-shell WASM bundles (Studio & Kitchen Sink)
+        if: steps.check_recorded.outputs.skip != 'true'
         run: ./hosts/web-shell/build.sh studio kitchen-sink
 
       - name: Capture zero-noise deterministic metrics (WASM + NV02 wire)
+        if: steps.check_recorded.outputs.skip != 'true'
         run: |
           cargo run --locked -p nativeview-xtask -- bench capture \
             --kind deterministic \
@@ -165,6 +188,7 @@ jobs:
             --out build/deterministic-snapshot.json
 
       - name: Append snapshot to orphan bench-data branch (zero commits on main)
+        if: steps.check_recorded.outputs.skip != 'true'
         run: |
           set -euo pipefail
           DATA_DIR="$RUNNER_TEMP/bench-data"

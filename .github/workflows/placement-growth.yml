@@ -1,11 +1,20 @@
 name: Placement growth
 
-# Every change lands directly on `main`, where `merge-base HEAD origin/main == HEAD` leaves the
-# placement growth guard nothing to compare. This job compares each push with the commit before it
-# (arch-invariants `placement::growth`); `ci.yml` covers pull requests.
+# Changes land directly on `main`, where `merge-base HEAD origin/main == HEAD` leaves a plain
+# local run nothing to compare. This job checks the nightly commit window on `main`
+# (arch-invariants `placement::growth`), skipping Rust setup when `packages/tools/arch-invariants`
+# did not change; `ci.yml` covers pull requests.
 on:
-  push:
-    branches: [main]
+  schedule:
+    # Run nightly at 04:00 UTC across the last 25h of commits (1h overlap for cron jitter).
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "Optional base git ref/SHA to compare HEAD against (defaults to last 25h)"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -15,7 +24,7 @@ env:
 
 jobs:
   placement-growth:
-    name: Placement tables only shrink (push range)
+    name: Placement tables only shrink (nightly window)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -23,32 +32,44 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Resolve comparison range
+        id: range
+        env:
+          INPUT_BASE: ${{ inputs.base }}
+        run: |
+          set -euo pipefail
+          if [ -n "$INPUT_BASE" ]; then
+            BEFORE="$(git rev-parse --verify "${INPUT_BASE}^{commit}")"
+            echo "before=${BEFORE}" >> "$GITHUB_OUTPUT"
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          BEFORE="$(git rev-list -1 --before="25 hours ago" HEAD || true)"
+          if [ -z "$BEFORE" ]; then
+            BEFORE="$(git rev-list --max-parents=0 HEAD | tail -n 1)"
+          fi
+          echo "before=${BEFORE}" >> "$GITHUB_OUTPUT"
+
+          if [ "$BEFORE" = "$GITHUB_SHA" ] || git diff --quiet "$BEFORE" "$GITHUB_SHA" -- packages/tools/arch-invariants; then
+            echo "No changes in packages/tools/arch-invariants for ${BEFORE}..${GITHUB_SHA}; skipping."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Setup Rust toolchain
+        if: steps.range.outputs.run == 'true'
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache Rust build artifacts
+        if: steps.range.outputs.run == 'true'
         uses: Swatinem/rust-cache@v2
 
-      - name: Compare the pushed range
+      - name: Compare the commit range
+        if: steps.range.outputs.run == 'true'
         env:
-          BEFORE: ${{ github.event.before }}
+          BEFORE: ${{ steps.range.outputs.before }}
         run: |
-          # A new branch has no `before` (all zeros): compare with the parent commit. After a force
-          # push `before` may be unreachable from the new tip: fetch it, else fall back to the
-          # merge-base with it, else the parent commit (with a warning: the range is then narrower).
-          if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
-            BEFORE="$(git rev-parse HEAD~1)"
-          elif ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            git fetch --no-tags origin "$BEFORE" || true
-            if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-              echo "::warning::push base $BEFORE is gone (force push); comparing with HEAD~1 only"
-              BEFORE="$(git rev-parse HEAD~1)"
-            fi
-          fi
-          if ! git merge-base --is-ancestor "$BEFORE" HEAD; then
-            BASE="$(git merge-base "$BEFORE" HEAD || git rev-parse HEAD~1)"
-            echo "::warning::push base $BEFORE is not an ancestor of $GITHUB_SHA (force push); comparing with $BASE"
-            BEFORE="$BASE"
-          fi
           NV_PLACEMENT_BASE="$BEFORE" NV_PLACEMENT_HEAD="$GITHUB_SHA" \
             cargo run --locked -p nativeview-arch-invariants --bin placement-growth

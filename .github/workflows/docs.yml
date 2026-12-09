@@ -1,39 +1,12 @@
 name: Docs Site & GitHub Pages
 
 on:
+  schedule:
+    # Rebuild & deploy docs/examples from main once nightly (after benchmarks at 04:00 UTC).
+    - cron: "0 5 * * *"
   push:
-    branches: [main]
-    paths:
-      - "docs/content/**"
-      - "docs/progress.json"
-      - "docs/progress-history.jsonl"
-      - "benchmarks/**"
-      - "packages/core/abi/src/**"
-      - "packages/core/app/src/**"
-      - "packages/core/reactive/src/**"
-      - "packages/core/store/src/**"
-      - "packages/core/style/src/**"
-      - "packages/core/view/src/**"
-      - "packages/core/view-macros/src/**"
-      - "packages/framework/mdx/**"
-      - "packages/framework/docs/**"
-      - "packages/framework/ui/src/**"
-      - "packages/backends/web/**"
-      - "packages/framework/router/**"
-      - "packages/modules/*/docs/**"
-      - "packages/modules/camera/src/**"
-      - "packages/modules/charts/**"
-      - "packages/modules/progress/**"
-      - "packages/modules/gauge/**"
-      - "packages/modules/svg/**"
-      - "packages/tools/progress-schema/**"
-      - "packages/tools/bench-schema/**"
-      - "packages/tools/cli/src/docs/**"
-      - "examples/nativeview-docs-site/**"
-      - "examples/studio-workspace/**"
-      - "examples/kitchen-sink/**"
-      - "hosts/web-shell/**"
-      - ".github/workflows/docs.yml"
+    tags:
+      - "v*"
   workflow_dispatch:
 
 permissions:

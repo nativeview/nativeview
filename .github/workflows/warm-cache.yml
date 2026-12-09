@@ -1,15 +1,6 @@
 name: Warm Cargo CDN Cache
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - Cargo.toml
-      - Cargo.lock
-      - rust-toolchain.toml
-      - .cargo/**
-      - packages/**
   schedule:
     - cron: "0 3 * * *"
   workflow_dispatch:
