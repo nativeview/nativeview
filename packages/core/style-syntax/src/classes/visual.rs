@@ -1,10 +1,11 @@
 //! Colors, borders, radius, outline, ring, and typography utility parsers.
 
-use crate::classes::color::{looks_like_arbitrary_color, try_parse_color_spec};
+use crate::classes::color::{looks_like_arbitrary_color, split_color_alpha, try_parse_color_spec};
+use crate::classes::parse_util::parse_strict_non_neg_f32;
 use crate::classes::utility::{
     CornerCurveKind, FontFamilyKind, FontSizeValue, LineHeightValue, RadiusValue, StrokeWidth,
-    TextAlignKind, TextDecorationKind, TrackingValue, UserSelectKind, UtilityDecl, WhiteSpaceKind,
-    WordBreakKind,
+    TextAlignKind, TextDecorationKind, TextTransformKind, TrackingValue, UserSelectKind,
+    UtilityDecl, WhiteSpaceKind, WordBreakKind,
 };
 use crate::css::value::parse_css_length;
 use crate::css::{CssLength, LengthUnit};
@@ -28,9 +29,9 @@ pub(crate) fn try_parse_visual(
         return Ok(None);
     }
 
-    // Text (`text-*`: alignment, size, or color)
+    // Text (`text-*`: alignment, size[/line-height], or color[/alpha])
     if let Some(rest) = raw.strip_prefix("text-") {
-        return try_parse_text(rest, span);
+        return try_parse_text(rest, raw, span);
     }
 
     // Border (`border-*`: width or color)
@@ -58,7 +59,7 @@ pub(crate) fn try_parse_visual(
 
     // Ring (`ring-*`, `ring-offset-*`)
     if let Some(rest) = raw.strip_prefix("ring-offset-") {
-        if let Some(len) = try_parse_offset_length(rest) {
+        if let Some(len) = try_parse_offset_length(rest, false) {
             return Ok(Some(UtilityDecl::RingOffsetWidth(len)));
         }
         if let Some(spec) = try_parse_color_spec(rest, span)? {
@@ -136,6 +137,11 @@ fn match_static_visual_keyword(raw: &str) -> Option<UtilityDecl> {
         "line-through" => UtilityDecl::TextDecoration(TextDecorationKind::LineThrough),
         "no-underline" => UtilityDecl::TextDecoration(TextDecorationKind::None),
         "overline" => UtilityDecl::TextDecoration(TextDecorationKind::Overline),
+        // Text transform
+        "uppercase" => UtilityDecl::TextTransform(TextTransformKind::Uppercase),
+        "lowercase" => UtilityDecl::TextTransform(TextTransformKind::Lowercase),
+        "capitalize" => UtilityDecl::TextTransform(TextTransformKind::Capitalize),
+        "normal-case" => UtilityDecl::TextTransform(TextTransformKind::None),
         // Whitespace
         "whitespace-normal" => UtilityDecl::WhiteSpace(WhiteSpaceKind::Normal),
         "whitespace-nowrap" => UtilityDecl::WhiteSpace(WhiteSpaceKind::NoWrap),
@@ -160,21 +166,29 @@ fn match_static_visual_keyword(raw: &str) -> Option<UtilityDecl> {
     Some(d)
 }
 
-fn try_parse_text(rest: &str, span: ByteSpan) -> Result<Option<UtilityDecl>, StyleSyntaxError> {
-    let align = match rest {
-        "left" => Some(TextAlignKind::Left),
-        "center" => Some(TextAlignKind::Center),
-        "right" => Some(TextAlignKind::Right),
-        "justify" => Some(TextAlignKind::Justify),
-        "start" => Some(TextAlignKind::Start),
-        "end" => Some(TextAlignKind::End),
-        _ => None,
-    };
-    if let Some(a) = align {
-        return Ok(Some(UtilityDecl::TextAlign(a)));
+fn try_parse_text(
+    rest: &str,
+    full: &str,
+    span: ByteSpan,
+) -> Result<Option<UtilityDecl>, StyleSyntaxError> {
+    let (base, modifier) = split_color_alpha(rest);
+
+    if modifier.is_none() {
+        let align = match base {
+            "left" => Some(TextAlignKind::Left),
+            "center" => Some(TextAlignKind::Center),
+            "right" => Some(TextAlignKind::Right),
+            "justify" => Some(TextAlignKind::Justify),
+            "start" => Some(TextAlignKind::Start),
+            "end" => Some(TextAlignKind::End),
+            _ => None,
+        };
+        if let Some(a) = align {
+            return Ok(Some(UtilityDecl::TextAlign(a)));
+        }
     }
 
-    let size = match rest {
+    let named_size = match base {
         "xs" => Some(FontSizeValue::Xs),
         "sm" => Some(FontSizeValue::Sm),
         "base" => Some(FontSizeValue::Base),
@@ -190,15 +204,26 @@ fn try_parse_text(rest: &str, span: ByteSpan) -> Result<Option<UtilityDecl>, Sty
         "9xl" => Some(FontSizeValue::NineXl),
         _ => None,
     };
-    if let Some(sz) = size {
-        return Ok(Some(UtilityDecl::FontSize(sz)));
+    if let Some(size) = named_size {
+        let line_height = match modifier {
+            Some(lh) => Some(parse_leading(lh, full, span)?),
+            None => None,
+        };
+        return Ok(Some(UtilityDecl::FontSize { size, line_height }));
     }
 
-    if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']'))
+    if let Some(inner) = base.strip_prefix('[').and_then(|s| s.strip_suffix(']'))
         && !looks_like_arbitrary_color(inner)
-        && let Some(len) = parse_css_length(inner.strip_prefix("length:").unwrap_or(inner))
+        && let Some(len) = try_parse_arbitrary_non_neg_length(inner, full, span)?
     {
-        return Ok(Some(UtilityDecl::FontSize(FontSizeValue::Length(len))));
+        let line_height = match modifier {
+            Some(lh) => Some(parse_leading(lh, full, span)?),
+            None => None,
+        };
+        return Ok(Some(UtilityDecl::FontSize {
+            size: FontSizeValue::Length(len),
+            line_height,
+        }));
     }
 
     if let Some(spec) = try_parse_color_spec(rest, span)? {
@@ -216,7 +241,7 @@ fn try_parse_border(rest: &str, span: ByteSpan) -> Result<Option<UtilityDecl>, S
     }
     if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']'))
         && !looks_like_arbitrary_color(inner)
-        && let Some(len) = parse_css_length(inner.strip_prefix("length:").unwrap_or(inner))
+        && let Some(len) = try_parse_arbitrary_non_neg_length(inner, rest, span)?
     {
         return Ok(Some(UtilityDecl::BorderWidth(StrokeWidth::Length(len))));
     }
@@ -239,7 +264,7 @@ fn try_parse_rounded(rest: &str, span: ByteSpan) -> Result<Option<UtilityDecl>, 
         "full" => RadiusValue::Full,
         _ => {
             if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-                let len = parse_css_length(inner).ok_or_else(|| {
+                let len = parse_css_length(inner).filter(|l| l.value >= 0.0).ok_or_else(|| {
                     StyleSyntaxError::new(
                         span,
                         format!("invalid border radius `rounded-[{inner}]`"),
@@ -260,7 +285,7 @@ fn try_parse_outline(rest: &str, span: ByteSpan) -> Result<Option<UtilityDecl>, 
     }
     if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']'))
         && !looks_like_arbitrary_color(inner)
-        && let Some(len) = parse_css_length(inner.strip_prefix("length:").unwrap_or(inner))
+        && let Some(len) = try_parse_arbitrary_non_neg_length(inner, rest, span)?
     {
         return Ok(Some(UtilityDecl::OutlineWidth(StrokeWidth::Length(len))));
     }
@@ -276,12 +301,45 @@ fn try_parse_ring(rest: &str, span: ByteSpan) -> Result<Option<UtilityDecl>, Sty
     }
     if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']'))
         && !looks_like_arbitrary_color(inner)
-        && let Some(len) = parse_css_length(inner.strip_prefix("length:").unwrap_or(inner))
+        && let Some(len) = try_parse_arbitrary_non_neg_length(inner, rest, span)?
     {
         return Ok(Some(UtilityDecl::RingWidth(StrokeWidth::Length(len))));
     }
     if let Some(spec) = try_parse_color_spec(rest, span)? {
         return Ok(Some(UtilityDecl::RingColor(spec)));
+    }
+    Ok(None)
+}
+
+fn try_parse_arbitrary_non_neg_length(
+    inner: &str,
+    context: &str,
+    span: ByteSpan,
+) -> Result<Option<CssLength>, StyleSyntaxError> {
+    let t = inner.trim();
+    if let Some(raw_len) = t.strip_prefix("length:") {
+        let len = parse_css_length(raw_len).ok_or_else(|| {
+            StyleSyntaxError::new(
+                span,
+                format!("invalid arbitrary length `[{inner}]` in `{context}`"),
+            )
+        })?;
+        if len.value < 0.0 {
+            return Err(StyleSyntaxError::new(
+                span,
+                format!("length `[{inner}]` cannot be negative in `{context}`"),
+            ));
+        }
+        return Ok(Some(len));
+    }
+    if let Some(len) = parse_css_length(t) {
+        if len.value < 0.0 {
+            return Err(StyleSyntaxError::new(
+                span,
+                format!("length `[{inner}]` cannot be negative in `{context}`"),
+            ));
+        }
+        return Ok(Some(len));
     }
     Ok(None)
 }
@@ -294,9 +352,10 @@ fn parse_stroke_width_keyword(s: &str) -> Option<f32> {
     }
 }
 
-fn try_parse_offset_length(rest: &str) -> Option<CssLength> {
+fn try_parse_offset_length(rest: &str, allow_negative: bool) -> Option<CssLength> {
     if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-        return parse_css_length(inner);
+        let len = parse_css_length(inner)?;
+        return (allow_negative || len.value >= 0.0).then_some(len);
     }
     if rest.bytes().all(|b| b.is_ascii_digit()) && !rest.is_empty() {
         let px: f32 = rest.parse().ok()?;
@@ -310,7 +369,7 @@ fn parse_offset_length(
     full: &str,
     span: ByteSpan,
 ) -> Result<CssLength, StyleSyntaxError> {
-    try_parse_offset_length(rest)
+    try_parse_offset_length(rest, true)
         .ok_or_else(|| StyleSyntaxError::new(span, format!("invalid offset `{rest}` in `{full}`")))
 }
 
@@ -331,12 +390,15 @@ fn parse_leading(
     if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
         let t = inner.trim();
         if let Some(len) = parse_css_length(t) {
+            if len.value < 0.0 {
+                return Err(StyleSyntaxError::new(
+                    span,
+                    format!("line height `[{inner}]` cannot be negative in `{full}`"),
+                ));
+            }
             return Ok(LineHeightValue::Length(len));
         }
-        if let Ok(r) = t.parse::<f32>()
-            && r.is_finite()
-            && r >= 0.0
-        {
+        if let Some(r) = parse_strict_non_neg_f32(t) {
             return Ok(LineHeightValue::Ratio(r));
         }
         return Err(StyleSyntaxError::new(
@@ -344,10 +406,7 @@ fn parse_leading(
             format!("invalid arbitrary line height `[{inner}]` in `{full}`"),
         ));
     }
-    if let Ok(n) = rest.parse::<f32>()
-        && n.is_finite()
-        && n >= 0.0
-    {
+    if let Some(n) = parse_strict_non_neg_f32(rest) {
         return Ok(LineHeightValue::Scale(n));
     }
     Err(StyleSyntaxError::new(

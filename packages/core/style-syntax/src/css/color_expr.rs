@@ -2,9 +2,12 @@
 //! `light-dark()`, `color-mix()`, `var()`, named colors).
 
 use crate::css::value::{
-    make_err, parse_var_inner, split_top_level_commas, split_top_level_whitespace, strip_call_ci,
+    has_balanced_outer_parens, make_err, parse_var_inner, split_top_level_commas,
+    split_top_level_whitespace, strip_call_ci,
 };
-use crate::css::{ColorExpr, ColorMixStop, ColorSpace, HueInterpolation, Rgba8};
+use crate::css::{
+    ColorExpr, ColorMixStop, ColorSpace, HueInterpolation, MAX_CSS_NESTING_DEPTH, Rgba8,
+};
 use crate::error::CssParseError;
 use crate::span::ByteSpan;
 
@@ -12,10 +15,10 @@ use crate::span::ByteSpan;
 /// `oklch()`, `oklab()`, `light-dark()`, `color-mix()`, `var()`, or named color).
 pub fn parse_color_expr(raw: &str) -> Result<ColorExpr, CssParseError> {
     let span = ByteSpan::new(0, raw.len());
-    parse_color_expr_in(raw, raw.trim(), span)
+    parse_color_expr_in(raw, raw.trim(), span, 0)
 }
 
-/// Returns `true` when a trimmed CSS value begins with a color literal or color function.
+/// Returns `true` when a trimmed CSS value is a single color literal or balanced color function.
 pub(crate) fn is_color_start(s: &str) -> bool {
     if s.starts_with('#') {
         return true;
@@ -23,25 +26,34 @@ pub(crate) fn is_color_start(s: &str) -> bool {
     let Some(paren) = s.find('(') else {
         return false;
     };
-    if !s.ends_with(')') {
+    let Some(inner) = s.get(paren + 1..).and_then(|r| r.strip_suffix(')')) else {
         return false;
-    }
+    };
     let fn_name = &s[..paren];
-    fn_name.eq_ignore_ascii_case("rgb")
+    let is_color_fn = fn_name.eq_ignore_ascii_case("rgb")
         || fn_name.eq_ignore_ascii_case("rgba")
         || fn_name.eq_ignore_ascii_case("hsl")
         || fn_name.eq_ignore_ascii_case("hsla")
         || fn_name.eq_ignore_ascii_case("oklch")
         || fn_name.eq_ignore_ascii_case("oklab")
         || fn_name.eq_ignore_ascii_case("light-dark")
-        || fn_name.eq_ignore_ascii_case("color-mix")
+        || fn_name.eq_ignore_ascii_case("color-mix");
+    is_color_fn && has_balanced_outer_parens(inner)
 }
 
 pub(crate) fn parse_color_expr_in(
     full_src: &str,
     trimmed: &str,
     span: ByteSpan,
+    depth: usize,
 ) -> Result<ColorExpr, CssParseError> {
+    if depth >= MAX_CSS_NESTING_DEPTH {
+        return Err(make_err(
+            full_src,
+            span,
+            format!("CSS color nesting depth exceeds maximum ({MAX_CSS_NESTING_DEPTH})"),
+        ));
+    }
     if trimmed.is_empty() {
         return Err(make_err(full_src, span, "expected CSS color expression"));
     }
@@ -63,13 +75,13 @@ pub(crate) fn parse_color_expr_in(
         return parse_oklab(full_src, inner, span);
     }
     if let Some(inner) = strip_call_ci(trimmed, "light-dark") {
-        return parse_light_dark(full_src, inner, span);
+        return parse_light_dark(full_src, inner, span, depth + 1);
     }
     if let Some(inner) = strip_call_ci(trimmed, "color-mix") {
-        return parse_color_mix(full_src, inner, span);
+        return parse_color_mix(full_src, inner, span, depth + 1);
     }
     if let Some(inner) = strip_call_ci(trimmed, "var") {
-        let (name, fallback) = parse_var_inner(full_src, inner, span)?;
+        let (name, fallback) = parse_var_inner(full_src, inner, span, depth + 1)?;
         return Ok(ColorExpr::Var { name, fallback });
     }
     if let Some(canonical) = canonical_named_color(trimmed) {
@@ -244,7 +256,12 @@ fn parse_oklab(full_src: &str, inner: &str, span: ByteSpan) -> Result<ColorExpr,
     Ok(ColorExpr::Oklab { l, a, b, alpha })
 }
 
-fn parse_light_dark(full_src: &str, inner: &str, span: ByteSpan) -> Result<ColorExpr, CssParseError> {
+fn parse_light_dark(
+    full_src: &str,
+    inner: &str,
+    span: ByteSpan,
+    depth: usize,
+) -> Result<ColorExpr, CssParseError> {
     let args = split_top_level_commas(inner);
     if args.len() != 2 {
         return Err(make_err(
@@ -253,15 +270,20 @@ fn parse_light_dark(full_src: &str, inner: &str, span: ByteSpan) -> Result<Color
             format!("`light-dark()` expects exactly 2 color arguments, found {}", args.len()),
         ));
     }
-    let light = parse_color_expr_in(full_src, args[0].trim(), span)?;
-    let dark = parse_color_expr_in(full_src, args[1].trim(), span)?;
+    let light = parse_color_expr_in(full_src, args[0].trim(), span, depth)?;
+    let dark = parse_color_expr_in(full_src, args[1].trim(), span, depth)?;
     Ok(ColorExpr::LightDark {
         light: Box::new(light),
         dark: Box::new(dark),
     })
 }
 
-fn parse_color_mix(full_src: &str, inner: &str, span: ByteSpan) -> Result<ColorExpr, CssParseError> {
+fn parse_color_mix(
+    full_src: &str,
+    inner: &str,
+    span: ByteSpan,
+    depth: usize,
+) -> Result<ColorExpr, CssParseError> {
     let args = split_top_level_commas(inner);
     if args.len() != 3 {
         return Err(make_err(
@@ -274,8 +296,8 @@ fn parse_color_mix(full_src: &str, inner: &str, span: ByteSpan) -> Result<ColorE
         ));
     }
     let (space, hue) = parse_color_mix_space(full_src, args[0].trim(), span)?;
-    let first = parse_color_mix_stop(full_src, args[1].trim(), span)?;
-    let second = parse_color_mix_stop(full_src, args[2].trim(), span)?;
+    let first = parse_color_mix_stop(full_src, args[1].trim(), span, depth)?;
+    let second = parse_color_mix_stop(full_src, args[2].trim(), span, depth)?;
     Ok(ColorExpr::ColorMix {
         space,
         hue,
@@ -350,12 +372,13 @@ fn parse_color_mix_stop(
     full_src: &str,
     raw: &str,
     span: ByteSpan,
+    depth: usize,
 ) -> Result<ColorMixStop, CssParseError> {
     let tokens = split_top_level_whitespace(raw);
     match tokens.len() {
         0 => Err(make_err(full_src, span, "empty `color-mix()` color stop")),
         1 => {
-            let color = parse_color_expr_in(full_src, tokens[0], span)?;
+            let color = parse_color_expr_in(full_src, tokens[0], span, depth)?;
             Ok(ColorMixStop {
                 color: Box::new(color),
                 percent: None,
@@ -363,13 +386,13 @@ fn parse_color_mix_stop(
         }
         2 => {
             if let Some(pct) = parse_percent_strict(tokens[1]) {
-                let color = parse_color_expr_in(full_src, tokens[0], span)?;
+                let color = parse_color_expr_in(full_src, tokens[0], span, depth)?;
                 Ok(ColorMixStop {
                     color: Box::new(color),
                     percent: Some(pct),
                 })
             } else if let Some(pct) = parse_percent_strict(tokens[0]) {
-                let color = parse_color_expr_in(full_src, tokens[1], span)?;
+                let color = parse_color_expr_in(full_src, tokens[1], span, depth)?;
                 Ok(ColorMixStop {
                     color: Box::new(color),
                     percent: Some(pct),
@@ -396,7 +419,14 @@ fn split_channels_and_alpha<'a>(
     span: ByteSpan,
 ) -> Result<(Vec<&'a str>, Option<&'a str>), CssParseError> {
     if inner.contains(',') {
-        let parts: Vec<&str> = inner.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+        let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
+        if parts.iter().any(|s| s.is_empty()) {
+            return Err(make_err(
+                full_src,
+                span,
+                format!("empty comma-separated channel in `{inner}`"),
+            ));
+        }
         if parts.len() == 4 {
             return Ok((parts[..3].to_vec(), Some(parts[3])));
         }
@@ -501,13 +531,13 @@ fn parse_angle_deg(tok: &str) -> Option<f32> {
         let v: f32 = raw.parse().ok()?;
         return v.is_finite().then_some(v * 360.0);
     }
-    if let Some(raw) = tok.strip_suffix("rad") {
-        let v: f32 = raw.parse().ok()?;
-        return v.is_finite().then_some(v.to_degrees());
-    }
     if let Some(raw) = tok.strip_suffix("grad") {
         let v: f32 = raw.parse().ok()?;
         return v.is_finite().then_some(v * 0.9);
+    }
+    if let Some(raw) = tok.strip_suffix("rad") {
+        let v: f32 = raw.parse().ok()?;
+        return v.is_finite().then_some(v.to_degrees());
     }
     let v: f32 = tok.parse().ok()?;
     v.is_finite().then_some(v)
@@ -525,7 +555,7 @@ fn parse_alpha(tok: &str) -> Option<f32> {
     (v.is_finite() && (0.0..=1.0).contains(&v)).then_some(v)
 }
 
-fn canonical_named_color(s: &str) -> Option<&'static str> {
+pub(crate) fn canonical_named_color(s: &str) -> Option<&'static str> {
     const NAMED: &[&str] = &[
         "transparent",
         "currentcolor",

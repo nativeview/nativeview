@@ -11,6 +11,9 @@ use crate::span::ByteSpan;
 pub use color_expr::parse_color_expr;
 pub use parser::parse_css_theme;
 
+/// Maximum nesting depth for CSS rule blocks, `var()`, `light-dark()`, and `color-mix()`.
+pub(crate) const MAX_CSS_NESTING_DEPTH: usize = 64;
+
 /// Parsed CSS theme stylesheet produced by [`parse_css_theme`].
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct CssThemeSheet {
@@ -57,7 +60,9 @@ pub enum ThemeScope {
     },
     /// `:root { ... }`.
     Root,
-    /// `.dark { ... }`.
+    /// `.light { ... }` (or `:root.light { ... }`).
+    LightClass,
+    /// `.dark { ... }` (or `:root.dark { ... }`).
     DarkClass,
     /// `[data-theme="<name>"] { ... }` (or `:root[data-theme="<name>"]`).
     DataTheme(String),
@@ -318,12 +323,22 @@ pub enum LengthUnit {
     Rem,
     /// `em` local ems.
     Em,
+    /// `ch` character width (`0` advance measure).
+    Ch,
     /// `%` percentage.
     Percent,
     /// `vw` viewport width percentage.
     Vw,
     /// `vh` viewport height percentage.
     Vh,
+    /// `svw` small viewport width percentage.
+    Svw,
+    /// `svh` small viewport height percentage.
+    Svh,
+    /// `lvw` large viewport width percentage.
+    Lvw,
+    /// `lvh` large viewport height percentage.
+    Lvh,
     /// `dvw` dynamic viewport width percentage.
     Dvw,
     /// `dvh` dynamic viewport height percentage.
@@ -342,5 +357,5 @@ pub enum LengthUnit {
 
 /// Parses a single standalone CSS value string (primarily for testing and reuse).
 pub fn parse_css_value(raw: &str, prop_kind: ThemePropKind) -> Result<CssValue, CssParseError> {
-    value::parse_value(raw, raw, ByteSpan::new(0, raw.len()), prop_kind)
+    value::parse_value(raw, raw, ByteSpan::new(0, raw.len()), prop_kind, 0)
 }

@@ -373,6 +373,11 @@ pub enum SpacingValue {
     Keyboard,
     /// Arbitrary CSS length (`[13px]`, `[1.5rem]`, `[5%]`).
     Length(CssLength),
-    /// Arbitrary custom variable (`[--gutter]`).
-    CustomVar(String),
+    /// Arbitrary custom variable (`[--gutter]`, `-m-[--gutter]`).
+    CustomVar {
+        /// Custom property name including leading `--`.
+        name: String,
+        /// `true` for negated margin custom variables such as `-m-[--gutter]`.
+        negative: bool,
+    },
 }

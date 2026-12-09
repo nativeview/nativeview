@@ -1,5 +1,6 @@
 //! Variant prefix AST and parser for Tailwind CSS v4 + Uniwind composable variant stacks.
 
+use crate::classes::parse_util::parse_strict_non_neg_f32;
 use crate::classes::suggest::suggest_variant;
 use crate::error::StyleSyntaxError;
 use crate::span::ByteSpan;
@@ -33,6 +34,8 @@ pub enum Variant {
     Platform(PlatformVariant),
     /// Direction, motion, or pointer precision environment query (`rtl`, `motion-reduce`, ...).
     Environment(EnvironmentVariant),
+    /// Entry-transition `@starting-style` variant (`starting:opacity-0`, `starting:scale-95`).
+    Starting,
 }
 
 /// Live interactive pseudo-state variant.
@@ -327,21 +330,35 @@ pub fn classify_static_variant(raw: &str) -> Option<Variant> {
         "disabled" => Variant::Interactive(InteractiveVariant::Disabled),
         "drag-over" => Variant::Interactive(InteractiveVariant::DragOver),
         // Semantic UI states
-        "open" | "data-[state=open]" => Variant::SemanticState(SemanticStateVariant::Open),
-        "checked" | "aria-checked" => Variant::SemanticState(SemanticStateVariant::Checked),
-        "indeterminate" => Variant::SemanticState(SemanticStateVariant::Indeterminate),
-        "selected" | "aria-selected" => Variant::SemanticState(SemanticStateVariant::Selected),
+        "open"
+        | "data-[state=open]"
+        | "data-[state=\"open\"]"
+        | "data-[state='open']"
+        | "aria-expanded" => Variant::SemanticState(SemanticStateVariant::Open),
+        "checked"
+        | "aria-checked"
+        | "data-[state=checked]"
+        | "data-[state=\"checked\"]"
+        | "data-[state='checked']" => Variant::SemanticState(SemanticStateVariant::Checked),
+        "indeterminate" | "data-[state=indeterminate]" => {
+            Variant::SemanticState(SemanticStateVariant::Indeterminate)
+        }
+        "selected" | "aria-selected" | "data-[state=selected]" => {
+            Variant::SemanticState(SemanticStateVariant::Selected)
+        }
         "invalid" | "aria-invalid" => Variant::SemanticState(SemanticStateVariant::Invalid),
-        "read-only" => Variant::SemanticState(SemanticStateVariant::ReadOnly),
+        "read-only" | "aria-readonly" => Variant::SemanticState(SemanticStateVariant::ReadOnly),
         // Ancestor group states (unnamed)
         "group-hover" => Variant::Group(GroupVariant::unnamed(GroupState::Hover)),
         "group-focus" => Variant::Group(GroupVariant::unnamed(GroupState::Focus)),
         "group-focus-visible" => Variant::Group(GroupVariant::unnamed(GroupState::FocusVisible)),
         "group-focus-within" => Variant::Group(GroupVariant::unnamed(GroupState::FocusWithin)),
         "group-active" => Variant::Group(GroupVariant::unnamed(GroupState::Active)),
-        "group-open" | "group-data-[state=open]" => {
-            Variant::Group(GroupVariant::unnamed(GroupState::Open))
-        }
+        "group-open"
+        | "group-data-[state=open]"
+        | "group-data-[state=\"open\"]"
+        | "group-data-[state='open']"
+        | "group-aria-expanded" => Variant::Group(GroupVariant::unnamed(GroupState::Open)),
         "group-disabled" => Variant::Group(GroupVariant::unnamed(GroupState::Disabled)),
         // Color scheme & contrast
         "dark" => Variant::ColorScheme(ColorSchemeVariant::Dark),
@@ -387,6 +404,8 @@ pub fn classify_static_variant(raw: &str) -> Option<Variant> {
         "motion-safe" => Variant::Environment(EnvironmentVariant::MotionSafe),
         "pointer-coarse" => Variant::Environment(EnvironmentVariant::PointerCoarse),
         "pointer-fine" => Variant::Environment(EnvironmentVariant::PointerFine),
+        // Entry transition (@starting-style)
+        "starting" => Variant::Starting,
         _ => return None,
     };
     Some(v)
@@ -497,7 +516,11 @@ fn parse_container_variant(
         "max-2xl" => ContainerSizeQuery::MaxTwoXl,
         "max-3xl" => ContainerSizeQuery::MaxThreeXl,
         _ => {
-            if let Some(inner) = query_raw.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            if let Some(inner) = query_raw
+                .strip_prefix('[')
+                .and_then(|s| s.strip_suffix(']'))
+                .or_else(|| strip_bracket_prefix(query_raw, "min-"))
+            {
                 let px = parse_px_or_rem(inner).ok_or_else(|| {
                     StyleSyntaxError::new(
                         span,
@@ -553,12 +576,10 @@ pub(crate) fn is_valid_scope_name(name: &str) -> bool {
 fn parse_px_or_rem(raw: &str) -> Option<f32> {
     let s = raw.trim();
     if let Some(num) = s.strip_suffix("px") {
-        let v: f32 = num.parse().ok()?;
-        return (v.is_finite() && v >= 0.0).then_some(v);
+        return parse_strict_non_neg_f32(num);
     }
     if let Some(num) = s.strip_suffix("rem") {
-        let v: f32 = num.parse().ok()?;
-        return (v.is_finite() && v >= 0.0).then_some(v * 16.0);
+        return parse_strict_non_neg_f32(num).map(|v| v * 16.0);
     }
     None
 }

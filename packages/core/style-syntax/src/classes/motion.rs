@@ -1,9 +1,10 @@
 //! Effects, overflow, overscroll, interaction, 2D transform, visibility, and transition parsers.
 
 use crate::classes::layout::parse_size_value;
+use crate::classes::parse_util::{decode_tailwind_underscores, parse_strict_non_neg_f32};
 use crate::classes::utility::{
-    Axis2D, CursorValue, EasingKind, OverflowKind, OverscrollKind, ShadowKind, TouchActionKind,
-    TransformOrigin, TransitionProperty, UtilityDecl, VisibilityKind,
+    Axis2D, CursorValue, EasingKind, OverflowKind, OverscrollKind, ShadowKind, SizeValue,
+    TouchActionKind, TransformOrigin, TransitionProperty, UtilityDecl, VisibilityKind,
 };
 use crate::error::StyleSyntaxError;
 use crate::span::ByteSpan;
@@ -45,7 +46,9 @@ pub(crate) fn try_parse_motion(
         if t.is_empty() {
             return Err(StyleSyntaxError::new(span, "empty easing function `ease-[]`"));
         }
-        return Ok(Some(UtilityDecl::Ease(EasingKind::Arbitrary(t.replace('_', " ")))));
+        return Ok(Some(UtilityDecl::Ease(EasingKind::Arbitrary(
+            decode_tailwind_underscores(t),
+        ))));
     }
 
     Ok(None)
@@ -110,14 +113,12 @@ fn parse_opacity(rest: &str, full: &str, span: ByteSpan) -> Result<f32, StyleSyn
     if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
         let t = inner.trim();
         if let Some(pct) = t.strip_suffix('%') {
-            if let Ok(v) = pct.parse::<f32>()
-                && v.is_finite()
+            if let Some(v) = parse_strict_non_neg_f32(pct)
                 && (0.0..=100.0).contains(&v)
             {
                 return Ok(v / 100.0);
             }
-        } else if let Ok(v) = t.parse::<f32>()
-            && v.is_finite()
+        } else if let Some(v) = parse_strict_non_neg_f32(t)
             && (0.0..=1.0).contains(&v)
         {
             return Ok(v);
@@ -127,8 +128,7 @@ fn parse_opacity(rest: &str, full: &str, span: ByteSpan) -> Result<f32, StyleSyn
             format!("invalid arbitrary opacity `[{inner}]` in `{full}` (expected `0..=1` or `0%..=100%`)"),
         ));
     }
-    if let Ok(v) = rest.parse::<f32>()
-        && v.is_finite()
+    if let Some(v) = parse_strict_non_neg_f32(rest)
         && (0.0..=100.0).contains(&v)
     {
         return Ok(v / 100.0);
@@ -245,7 +245,7 @@ fn try_parse_transform(
     }
 
     if let Some(rest) = unsigned.strip_prefix("translate-x-") {
-        let value = parse_size_value(rest, false, span)?;
+        let value = parse_translate_value(rest, raw, span)?;
         return Ok(Some(UtilityDecl::Translate {
             axis: Axis2D::X,
             value,
@@ -253,7 +253,7 @@ fn try_parse_transform(
         }));
     }
     if let Some(rest) = unsigned.strip_prefix("translate-y-") {
-        let value = parse_size_value(rest, false, span)?;
+        let value = parse_translate_value(rest, raw, span)?;
         return Ok(Some(UtilityDecl::Translate {
             axis: Axis2D::Y,
             value,
@@ -262,6 +262,31 @@ fn try_parse_transform(
     }
 
     Ok(None)
+}
+
+fn parse_translate_value(
+    rest: &str,
+    full: &str,
+    span: ByteSpan,
+) -> Result<SizeValue, StyleSyntaxError> {
+    let val = parse_size_value(rest, false, true, span)?;
+    if matches!(
+        val,
+        SizeValue::Auto
+            | SizeValue::Fit
+            | SizeValue::Min
+            | SizeValue::Max
+            | SizeValue::Screen
+            | SizeValue::Safe
+            | SizeValue::None
+            | SizeValue::Named(_)
+    ) {
+        return Err(StyleSyntaxError::new(
+            span,
+            format!("invalid translate value `{rest}` in `{full}`"),
+        ));
+    }
+    Ok(val)
 }
 
 fn parse_scale_factor(
@@ -287,10 +312,7 @@ fn parse_scale_factor(
             format!("invalid arbitrary scale `[{inner}]` in `{full}`"),
         ));
     }
-    if let Ok(v) = rest.parse::<f32>()
-        && v.is_finite()
-        && v >= 0.0
-    {
+    if let Some(v) = parse_strict_non_neg_f32(rest) {
         let factor = v / 100.0;
         return Ok(if negative { -factor } else { factor });
     }
@@ -312,6 +334,8 @@ fn parse_rotate_deg(
             n.parse::<f32>().ok()
         } else if let Some(n) = t.strip_suffix("turn") {
             n.parse::<f32>().ok().map(|v| v * 360.0)
+        } else if let Some(n) = t.strip_suffix("grad") {
+            n.parse::<f32>().ok().map(|v| v * 0.9)
         } else if let Some(n) = t.strip_suffix("rad") {
             n.parse::<f32>().ok().map(f32::to_degrees)
         } else {
@@ -327,10 +351,7 @@ fn parse_rotate_deg(
             format!("invalid arbitrary rotation `[{inner}]` in `{full}`"),
         ));
     }
-    if let Ok(d) = rest.parse::<f32>()
-        && d.is_finite()
-        && d >= 0.0
-    {
+    if let Some(d) = parse_strict_non_neg_f32(rest) {
         return Ok(if negative { -d } else { d });
     }
     Err(StyleSyntaxError::new(
@@ -343,16 +364,11 @@ fn parse_duration_ms(rest: &str, full: &str, span: ByteSpan) -> Result<f32, Styl
     if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
         let t = inner.trim();
         if let Some(ms_raw) = t.strip_suffix("ms") {
-            if let Ok(v) = ms_raw.parse::<f32>()
-                && v.is_finite()
-                && v >= 0.0
-            {
+            if let Some(v) = parse_strict_non_neg_f32(ms_raw) {
                 return Ok(v);
             }
         } else if let Some(s_raw) = t.strip_suffix('s')
-            && let Ok(v) = s_raw.parse::<f32>()
-            && v.is_finite()
-            && v >= 0.0
+            && let Some(v) = parse_strict_non_neg_f32(s_raw)
         {
             return Ok(v * 1000.0);
         }
@@ -361,10 +377,7 @@ fn parse_duration_ms(rest: &str, full: &str, span: ByteSpan) -> Result<f32, Styl
             format!("invalid arbitrary duration `[{inner}]` in `{full}` (expected e.g. `[250ms]` or `[0.25s]`)"),
         ));
     }
-    if let Ok(ms) = rest.parse::<f32>()
-        && ms.is_finite()
-        && ms >= 0.0
-    {
+    if let Some(ms) = parse_strict_non_neg_f32(rest) {
         return Ok(ms);
     }
     Err(StyleSyntaxError::new(

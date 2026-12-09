@@ -84,9 +84,9 @@ pub use classes::utility::{
     DisplayKind, EasingKind, FlexDir, FlexShorthand, FlexWrapKind, FontFamilyKind, FontSizeValue,
     GridLine, GridSpan, GridTemplate, InsetEdge, JustifyContent, LineHeightValue, NamedSizeToken,
     OverflowKind, OverscrollKind, PositionKind, RadiusValue, ShadowKind, SizeProperty, SizeValue,
-    SpacingEdge, SpacingValue, StrokeWidth, TextAlignKind, TextDecorationKind, TouchActionKind,
-    TrackingValue, TransformOrigin, TransitionProperty, UserSelectKind, UtilityDecl,
-    VisibilityKind, WhiteSpaceKind, WordBreakKind, ZIndexValue,
+    SpacingEdge, SpacingValue, StrokeWidth, TextAlignKind, TextDecorationKind, TextTransformKind,
+    TouchActionKind, TrackingValue, TransformOrigin, TransitionProperty, UserSelectKind,
+    UtilityDecl, VisibilityKind, WhiteSpaceKind, WordBreakKind, ZIndexValue,
 };
 pub use classes::variant::{
     classify_static_variant, AnchoredFallback, BreakpointVariant, ColorSchemeVariant,

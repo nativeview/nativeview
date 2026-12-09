@@ -5,12 +5,14 @@ pub mod color;
 mod effects;
 mod layout;
 mod motion;
+pub(crate) mod parse_util;
 pub mod suggest;
 mod types;
 pub mod utility;
 pub mod variant;
 mod visual;
 
+use crate::classes::parse_util::MAX_DELIM_DEPTH;
 use crate::classes::utility::{UtilityDecl, parse_utility};
 use crate::classes::variant::{ParsedVariant, parse_variant};
 use crate::error::StyleSyntaxError;
@@ -63,65 +65,121 @@ pub fn parse_classes(input: &str) -> Result<ParsedClassList, StyleSyntaxError> {
 
 /// Parses a single non-whitespace class token located at byte offset `base_offset`.
 pub fn parse_class_token(token: &str, base_offset: usize) -> Result<ParsedClass, StyleSyntaxError> {
-    let token_span = ByteSpan::new(base_offset, base_offset + token.len());
+    let token_span = ByteSpan::new(base_offset, base_offset.saturating_add(token.len()));
     if token.is_empty() {
         return Err(StyleSyntaxError::new(token_span, "empty utility class token"));
     }
 
-    // Split on top-level `:` outside `[...]` and `(...)`, validating delimiter balance in one pass.
+    // Split on top-level `:` outside `[...]` and `(...)`, enforcing strict LIFO delimiter balance,
+    // quoted-string awareness inside brackets/parens, and a bounded nesting depth in one pass.
     let mut variants = Vec::new();
     let mut seg_start = 0usize;
-    let mut bracket_depth = 0usize;
-    let mut paren_depth = 0usize;
+    let mut stack = [0u8; MAX_DELIM_DEPTH];
+    let mut depth = 0usize;
+    let mut quote: Option<u8> = None;
     let bytes = token.as_bytes();
+    let mut i = 0usize;
 
-    for (i, &b) in bytes.iter().enumerate() {
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == b'\\' {
+                if i + 1 >= bytes.len() {
+                    return Err(StyleSyntaxError::new(
+                        token_span,
+                        format!("unterminated escape in utility token `{token}`"),
+                    ));
+                }
+                // Advance past the escaped UTF-8 character safely.
+                let next_len = token[i + 1..].chars().next().map_or(1, char::len_utf8);
+                i += 1 + next_len;
+                continue;
+            }
+            if b == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+
         match b {
-            b'[' => bracket_depth += 1,
-            b']' => {
-                if bracket_depth == 0 {
+            b'"' | b'\'' if depth > 0 => {
+                quote = Some(b);
+            }
+            b'[' | b'(' => {
+                if depth >= MAX_DELIM_DEPTH {
                     return Err(StyleSyntaxError::new(
-                        ByteSpan::new(base_offset + i, base_offset + i + 1),
-                        "unmatched `]` in utility class token",
+                        ByteSpan::new(
+                            base_offset.saturating_add(i),
+                            base_offset.saturating_add(i + 1),
+                        ),
+                        format!(
+                            "delimiter nesting depth exceeds maximum ({MAX_DELIM_DEPTH}) in `{token}`"
+                        ),
                     ));
                 }
-                bracket_depth -= 1;
+                stack[depth] = b;
+                depth += 1;
             }
-            b'(' => paren_depth += 1,
-            b')' => {
-                if paren_depth == 0 {
+            b']' | b')' => {
+                let expected_open = if b == b']' { b'[' } else { b'(' };
+                if depth == 0 {
                     return Err(StyleSyntaxError::new(
-                        ByteSpan::new(base_offset + i, base_offset + i + 1),
-                        "unmatched `)` in utility class token",
+                        ByteSpan::new(
+                            base_offset.saturating_add(i),
+                            base_offset.saturating_add(i + 1),
+                        ),
+                        format!("unmatched `{}` in utility class token", b as char),
                     ));
                 }
-                paren_depth -= 1;
+                if stack[depth - 1] != expected_open {
+                    let expected_close = if stack[depth - 1] == b'[' { ']' } else { ')' };
+                    return Err(StyleSyntaxError::new(
+                        ByteSpan::new(
+                            base_offset.saturating_add(i),
+                            base_offset.saturating_add(i + 1),
+                        ),
+                        format!(
+                            "mismatched `{}` (expected `{expected_close}`) in utility class token",
+                            b as char
+                        ),
+                    ));
+                }
+                depth -= 1;
             }
-            b':' if bracket_depth == 0 && paren_depth == 0 => {
+            b':' if depth == 0 => {
                 let raw_variant = &token[seg_start..i];
-                let var_span = ByteSpan::new(base_offset + seg_start, base_offset + i);
+                let var_span = ByteSpan::new(
+                    base_offset.saturating_add(seg_start),
+                    base_offset.saturating_add(i),
+                );
                 variants.push(parse_variant(raw_variant, var_span)?);
                 seg_start = i + 1;
             }
             _ => {}
         }
+        i += 1;
     }
 
-    if bracket_depth > 0 {
+    if let Some(q) = quote {
         return Err(StyleSyntaxError::new(
             token_span,
-            format!("unclosed `[` in utility token `{token}`"),
+            format!("unclosed `{}` in utility token `{token}`", q as char),
         ));
     }
-    if paren_depth > 0 {
+    if depth > 0 {
+        let opener = stack[depth - 1] as char;
         return Err(StyleSyntaxError::new(
             token_span,
-            format!("unclosed `(` in utility token `{token}`"),
+            format!("unclosed `{opener}` in utility token `{token}`"),
         ));
     }
 
     let raw_utility = &token[seg_start..];
-    let utility_span = ByteSpan::new(base_offset + seg_start, base_offset + token.len());
+    let utility_span = ByteSpan::new(
+        base_offset.saturating_add(seg_start),
+        base_offset.saturating_add(token.len()),
+    );
     if raw_utility.is_empty() {
         return Err(StyleSyntaxError::new(
             token_span,

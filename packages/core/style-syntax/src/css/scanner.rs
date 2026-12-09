@@ -1,5 +1,7 @@
 //! Zero-allocation CSS byte scanner with `/* ... */` comment skipping and exact `line:col` tracking.
 
+use crate::classes::parse_util::char_len_at;
+use crate::css::MAX_CSS_NESTING_DEPTH;
 use crate::error::CssParseError;
 use crate::span::{ByteSpan, LineCol, line_col_at};
 
@@ -14,11 +16,13 @@ pub(crate) struct CssScanner<'a> {
 
 impl<'a> CssScanner<'a> {
     #[inline]
-    pub(crate) const fn new(src: &'a str) -> Self {
+    pub(crate) fn new(src: &'a str) -> Self {
+        // Skip optional leading UTF-8 BOM while preserving byte offsets into `src`.
+        let pos = if src.starts_with('\u{FEFF}') { 3 } else { 0 };
         Self {
             src,
             bytes: src.as_bytes(),
-            pos: 0,
+            pos,
         }
     }
 
@@ -82,7 +86,8 @@ impl<'a> CssScanner<'a> {
 
     #[inline]
     pub(crate) fn err_here(&self, message: impl Into<String>) -> CssParseError {
-        let end = (self.pos + 1).min(self.bytes.len());
+        let len = char_len_at(self.src, self.pos);
+        let end = self.pos.saturating_add(len).min(self.bytes.len());
         self.err_at(self.pos, end, message)
     }
 
@@ -122,12 +127,20 @@ impl<'a> CssScanner<'a> {
         Ok(())
     }
 
-    /// Consumes a CSS identifier (ASCII letters, digits, `-`, `_`, or non-ASCII UTF-8).
+    /// Consumes a CSS identifier (ASCII letters, digits, `-`, `_`, or non-ASCII non-whitespace UTF-8).
     pub(crate) fn read_ident(&mut self) -> &'a str {
         let start = self.pos;
         while let Some(b) = self.peek() {
-            if is_ident_byte(b) {
-                self.pos += 1;
+            if b < 0x80 {
+                if is_ascii_ident_byte(b) {
+                    self.pos += 1;
+                } else {
+                    break;
+                }
+            } else if let Some(ch) = self.rest().chars().next()
+                && !ch.is_whitespace()
+            {
+                self.pos += ch.len_utf8();
             } else {
                 break;
             }
@@ -171,13 +184,13 @@ impl<'a> CssScanner<'a> {
     }
 
     /// Reads raw text until `;` or `}` at paren/bracket depth 0, stripping inline comments and
-    /// validating strings, parens, and brackets.
+    /// validating strings, LIFO parens/brackets, and optional trailing `!important`.
     pub(crate) fn read_decl_value(&mut self) -> Result<(String, ByteSpan), CssParseError> {
         self.skip_ws_and_comments()?;
         let start = self.pos;
         let mut out = String::new();
-        let mut paren_depth = 0usize;
-        let mut bracket_depth = 0usize;
+        let mut stack = [0u8; MAX_CSS_NESTING_DEPTH];
+        let mut depth = 0usize;
         let mut last_non_ws_end = start;
 
         while !self.is_eof() {
@@ -191,46 +204,46 @@ impl<'a> CssScanner<'a> {
             let Some(b) = self.peek() else {
                 break;
             };
-            if paren_depth == 0 && bracket_depth == 0 && (b == b';' || b == b'}') {
+            if depth == 0 && (b == b';' || b == b'}') {
                 break;
             }
             match b {
                 b'"' | b'\'' => {
-                    let q = b as char;
-                    let inner = self.read_quoted_string()?;
-                    out.push(q);
-                    out.push_str(&inner);
-                    out.push(q);
+                    let q_start = self.pos;
+                    let _ = self.read_quoted_string()?;
+                    out.push_str(self.src.get(q_start..self.pos).unwrap_or(""));
                     last_non_ws_end = self.pos;
                 }
-                b'(' => {
-                    paren_depth += 1;
-                    self.pos += 1;
-                    out.push('(');
-                    last_non_ws_end = self.pos;
-                }
-                b')' => {
-                    if paren_depth == 0 {
-                        return Err(self.err_here("unmatched `)` in CSS declaration value"));
+                b'(' | b'[' => {
+                    if depth >= MAX_CSS_NESTING_DEPTH {
+                        return Err(self.err_here(format!(
+                            "CSS value nesting depth exceeds maximum ({MAX_CSS_NESTING_DEPTH})"
+                        )));
                     }
-                    paren_depth -= 1;
+                    stack[depth] = b;
+                    depth += 1;
                     self.pos += 1;
-                    out.push(')');
+                    out.push(b as char);
                     last_non_ws_end = self.pos;
                 }
-                b'[' => {
-                    bracket_depth += 1;
-                    self.pos += 1;
-                    out.push('[');
-                    last_non_ws_end = self.pos;
-                }
-                b']' => {
-                    if bracket_depth == 0 {
-                        return Err(self.err_here("unmatched `]` in CSS declaration value"));
+                b')' | b']' => {
+                    let expected_open = if b == b')' { b'(' } else { b'[' };
+                    if depth == 0 {
+                        return Err(self.err_here(format!(
+                            "unmatched `{}` in CSS declaration value",
+                            b as char
+                        )));
                     }
-                    bracket_depth -= 1;
+                    if stack[depth - 1] != expected_open {
+                        let expected_close = if stack[depth - 1] == b'(' { ')' } else { ']' };
+                        return Err(self.err_here(format!(
+                            "mismatched `{}` (expected `{expected_close}`) in CSS declaration value",
+                            b as char
+                        )));
+                    }
+                    depth -= 1;
                     self.pos += 1;
-                    out.push(']');
+                    out.push(b as char);
                     last_non_ws_end = self.pos;
                 }
                 b'{' => {
@@ -249,18 +262,40 @@ impl<'a> CssScanner<'a> {
             }
         }
 
-        if paren_depth > 0 {
-            return Err(self.err_at(start, self.pos, "unclosed `(` in CSS declaration value"));
+        if depth > 0 {
+            let opener = stack[depth - 1] as char;
+            return Err(self.err_at(
+                start,
+                self.pos,
+                format!("unclosed `{opener}` in CSS declaration value"),
+            ));
         }
-        if bracket_depth > 0 {
-            return Err(self.err_at(start, self.pos, "unclosed `[` in CSS declaration value"));
-        }
-        let trimmed = out.trim().to_owned();
+        let trimmed = strip_important_suffix(out.trim()).to_owned();
         Ok((trimmed, ByteSpan::new(start, last_non_ws_end)))
     }
 }
 
+fn strip_important_suffix(s: &str) -> &str {
+    // CSS Syntax Level 3: optional trailing `! <ws>* important` (ASCII case-insensitive).
+    let Some(imp_len) = (s.len() >= 9).then_some(9) else {
+        return s;
+    };
+    let tail_start = s.len() - imp_len;
+    if !s.is_char_boundary(tail_start) {
+        return s;
+    }
+    let tail = &s[tail_start..];
+    if !tail.eq_ignore_ascii_case("important") {
+        return s;
+    }
+    let before_word = s[..tail_start].trim_end();
+    let Some(before_bang) = before_word.strip_suffix('!') else {
+        return s;
+    };
+    before_bang.trim_end()
+}
+
 #[inline]
-pub(crate) const fn is_ident_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b >= 0x80
+const fn is_ascii_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'-' || b == b'_'
 }

@@ -1,7 +1,9 @@
 //! CSS declaration value parser (`var()`, `calc()`, lengths, font stacks, and shared helpers).
 
-use crate::css::color_expr::{is_color_start, parse_color_expr_in};
-use crate::css::{CssLength, CssValue, LengthUnit, ThemePropKind};
+use crate::css::color_expr::{canonical_named_color, is_color_start, parse_color_expr_in};
+use crate::css::{
+    ColorExpr, CssLength, CssValue, LengthUnit, MAX_CSS_NESTING_DEPTH, ThemePropKind,
+};
 use crate::error::CssParseError;
 use crate::span::{ByteSpan, line_col_at};
 
@@ -11,23 +13,34 @@ pub(crate) fn parse_value(
     raw: &str,
     span: ByteSpan,
     prop_kind: ThemePropKind,
+    depth: usize,
 ) -> Result<CssValue, CssParseError> {
+    if depth >= MAX_CSS_NESTING_DEPTH {
+        return Err(make_err(
+            full_src,
+            span,
+            format!("CSS value nesting depth exceeds maximum ({MAX_CSS_NESTING_DEPTH})"),
+        ));
+    }
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(make_err(full_src, span, "empty CSS property value"));
     }
 
-    if is_color_start(trimmed) {
-        let expr = parse_color_expr_in(full_src, trimmed, span)?;
+    if prop_kind != ThemePropKind::Shadow && is_color_start(trimmed) {
+        let expr = parse_color_expr_in(full_src, trimmed, span, depth)?;
         return Ok(CssValue::Color(expr));
     }
 
-    if let Some(inner) = strip_call(trimmed, "var") {
-        let (name, fallback) = parse_var_inner(full_src, inner, span)?;
+    if let Some(inner) = strip_call_ci(trimmed, "var") {
+        let (name, fallback) = parse_var_inner(full_src, inner, span, depth + 1)?;
         return Ok(CssValue::Var { name, fallback });
     }
 
-    if strip_call(trimmed, "calc").is_some() {
+    if let Some(inner) = strip_call_ci(trimmed, "calc") {
+        if inner.trim().is_empty() {
+            return Err(make_err(full_src, span, "empty `calc()` expression"));
+        }
         return Ok(CssValue::Calc(trimmed.to_owned()));
     }
 
@@ -35,7 +48,16 @@ pub(crate) fn parse_value(
         return Ok(CssValue::Length(len));
     }
 
-    if prop_kind == ThemePropKind::Font || looks_like_font_stack(trimmed) {
+    if matches!(prop_kind, ThemePropKind::Color | ThemePropKind::Custom)
+        && let Some(named) = canonical_named_color(trimmed)
+        && (prop_kind == ThemePropKind::Color || named != "inherit")
+    {
+        return Ok(CssValue::Color(ColorExpr::Named(named.to_owned())));
+    }
+
+    if prop_kind == ThemePropKind::Font
+        || (prop_kind != ThemePropKind::Shadow && looks_like_font_stack(trimmed))
+    {
         let families = parse_font_stack(full_src, trimmed, span)?;
         if !families.is_empty() {
             return Ok(CssValue::FontStack(families));
@@ -49,7 +71,15 @@ pub(crate) fn parse_var_inner(
     full_src: &str,
     inner: &str,
     span: ByteSpan,
+    depth: usize,
 ) -> Result<(String, Option<Box<CssValue>>), CssParseError> {
+    if depth >= MAX_CSS_NESTING_DEPTH {
+        return Err(make_err(
+            full_src,
+            span,
+            format!("CSS `var()` nesting depth exceeds maximum ({MAX_CSS_NESTING_DEPTH})"),
+        ));
+    }
     let trimmed = inner.trim();
     if trimmed.is_empty() {
         return Err(make_err(full_src, span, "empty `var()` reference"));
@@ -65,7 +95,7 @@ pub(crate) fn parse_var_inner(
     }
     let fallback = match fallback_raw {
         Some(fb) => {
-            let parsed = parse_value(full_src, fb, span, ThemePropKind::Custom)?;
+            let parsed = parse_value(full_src, fb, span, ThemePropKind::Custom, depth + 1)?;
             Some(Box::new(parsed))
         }
         None => None,
@@ -90,9 +120,14 @@ pub(crate) fn parse_css_length(raw: &str) -> Option<CssLength> {
         "px" => LengthUnit::Px,
         "rem" => LengthUnit::Rem,
         "em" => LengthUnit::Em,
+        "ch" => LengthUnit::Ch,
         "%" => LengthUnit::Percent,
         "vw" => LengthUnit::Vw,
         "vh" => LengthUnit::Vh,
+        "svw" => LengthUnit::Svw,
+        "svh" => LengthUnit::Svh,
+        "lvw" => LengthUnit::Lvw,
+        "lvh" => LengthUnit::Lvh,
         "dvw" => LengthUnit::Dvw,
         "dvh" => LengthUnit::Dvh,
         "cqw" => LengthUnit::Cqw,
@@ -105,7 +140,7 @@ pub(crate) fn parse_css_length(raw: &str) -> Option<CssLength> {
 }
 
 fn looks_like_font_stack(s: &str) -> bool {
-    if !s.contains(',') {
+    if !s.contains(',') || s.contains('(') {
         return false;
     }
     let first = s.trim_start();
@@ -147,13 +182,6 @@ fn is_valid_custom_ident(s: &str) -> bool {
         .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-pub(crate) fn strip_call<'a>(s: &'a str, name: &str) -> Option<&'a str> {
-    let rest = s.strip_prefix(name)?;
-    let rest = rest.strip_prefix('(')?;
-    let inner = rest.strip_suffix(')')?;
-    has_balanced_outer_parens(inner).then_some(inner)
-}
-
 pub(crate) fn strip_call_ci<'a>(s: &'a str, name: &str) -> Option<&'a str> {
     if s.len() < name.len() + 2 {
         return None;
@@ -167,21 +195,41 @@ pub(crate) fn strip_call_ci<'a>(s: &'a str, name: &str) -> Option<&'a str> {
     has_balanced_outer_parens(inner).then_some(inner)
 }
 
-fn has_balanced_outer_parens(inner: &str) -> bool {
+pub(crate) fn has_balanced_outer_parens(inner: &str) -> bool {
     let mut depth = 0isize;
-    for b in inner.bytes() {
-        match b {
-            b'(' => depth += 1,
-            b')' => {
-                depth -= 1;
-                if depth < 0 {
-                    return false;
-                }
+    let mut quote: Option<u8> = None;
+    let bytes = inner.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == b'\\' {
+                let next_len = inner
+                    .get(i + 1..)
+                    .and_then(|r| r.chars().next())
+                    .map_or(0, char::len_utf8);
+                i += 1 + next_len;
+                continue;
             }
-            _ => {}
+            if b == q {
+                quote = None;
+            }
+        } else {
+            match b {
+                b'"' | b'\'' => quote = Some(b),
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth < 0 {
+                        return false;
+                    }
+                }
+                _ => {}
+            }
         }
+        i += 1;
     }
-    depth == 0
+    depth == 0 && quote.is_none()
 }
 
 pub(crate) fn split_top_level_commas(s: &str) -> Vec<&str> {
@@ -195,7 +243,11 @@ pub(crate) fn split_top_level_commas(s: &str) -> Vec<&str> {
         let b = bytes[i];
         if let Some(q) = quote {
             if b == b'\\' {
-                i += 2;
+                let next_len = s
+                    .get(i + 1..)
+                    .and_then(|r| r.chars().next())
+                    .map_or(0, char::len_utf8);
+                i += 1 + next_len;
                 continue;
             }
             if b == q {
@@ -221,13 +273,33 @@ pub(crate) fn split_top_level_commas(s: &str) -> Vec<&str> {
 
 fn split_first_top_level_comma(s: &str) -> (&str, Option<&str>) {
     let mut depth = 0usize;
-    for (i, b) in s.bytes().enumerate() {
-        match b {
-            b'(' | b'[' => depth += 1,
-            b')' | b']' => depth = depth.saturating_sub(1),
-            b',' if depth == 0 => return (&s[..i], Some(&s[i + 1..])),
-            _ => {}
+    let mut quote: Option<u8> = None;
+    let bytes = s.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == b'\\' {
+                let next_len = s
+                    .get(i + 1..)
+                    .and_then(|r| r.chars().next())
+                    .map_or(0, char::len_utf8);
+                i += 1 + next_len;
+                continue;
+            }
+            if b == q {
+                quote = None;
+            }
+        } else {
+            match b {
+                b'"' | b'\'' => quote = Some(b),
+                b'(' | b'[' => depth += 1,
+                b')' | b']' => depth = depth.saturating_sub(1),
+                b',' if depth == 0 => return (&s[..i], Some(&s[i + 1..])),
+                _ => {}
+            }
         }
+        i += 1;
     }
     (s, None)
 }
@@ -235,29 +307,54 @@ fn split_first_top_level_comma(s: &str) -> (&str, Option<&str>) {
 pub(crate) fn split_top_level_whitespace(s: &str) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut depth = 0usize;
+    let mut quote: Option<u8> = None;
     let mut start: Option<usize> = None;
-    for (i, b) in s.bytes().enumerate() {
-        match b {
-            b'(' | b'[' => {
-                if start.is_none() {
-                    start = Some(i);
+    let bytes = s.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == b'\\' {
+                let next_len = s
+                    .get(i + 1..)
+                    .and_then(|r| r.chars().next())
+                    .map_or(0, char::len_utf8);
+                i += 1 + next_len;
+                continue;
+            }
+            if b == q {
+                quote = None;
+            }
+        } else {
+            match b {
+                b'"' | b'\'' => {
+                    if start.is_none() {
+                        start = Some(i);
+                    }
+                    quote = Some(b);
                 }
-                depth += 1;
-            }
-            b')' | b']' => {
-                depth = depth.saturating_sub(1);
-            }
-            c if c.is_ascii_whitespace() && depth == 0 => {
-                if let Some(st) = start.take() {
-                    parts.push(&s[st..i]);
+                b'(' | b'[' => {
+                    if start.is_none() {
+                        start = Some(i);
+                    }
+                    depth += 1;
                 }
-            }
-            _ => {
-                if start.is_none() {
-                    start = Some(i);
+                b')' | b']' => {
+                    depth = depth.saturating_sub(1);
+                }
+                c if c.is_ascii_whitespace() && depth == 0 => {
+                    if let Some(st) = start.take() {
+                        parts.push(&s[st..i]);
+                    }
+                }
+                _ => {
+                    if start.is_none() {
+                        start = Some(i);
+                    }
                 }
             }
         }
+        i += 1;
     }
     if let Some(st) = start {
         parts.push(&s[st..]);

@@ -1,5 +1,8 @@
 //! Semantic tokens, Tailwind palette ramps, arbitrary colors, custom var refs, and `/opacity` alpha.
 
+use crate::classes::parse_util::{
+    decode_tailwind_underscores, parse_strict_non_neg_f32, try_parse_custom_var_ref,
+};
 use crate::css::ColorExpr;
 use crate::css::color_expr::parse_color_expr;
 use crate::error::StyleSyntaxError;
@@ -309,16 +312,36 @@ impl PaletteShade {
 }
 
 /// Splits a color utility suffix into `(color_part, optional_alpha_part)` at the first top-level
-/// `/` outside brackets and parentheses.
+/// `/` outside brackets, parentheses, and quoted strings.
 pub(crate) fn split_color_alpha(raw: &str) -> (&str, Option<&str>) {
     let mut depth = 0usize;
-    for (i, b) in raw.bytes().enumerate() {
-        match b {
-            b'[' | b'(' => depth += 1,
-            b']' | b')' => depth = depth.saturating_sub(1),
-            b'/' if depth == 0 => return (&raw[..i], Some(&raw[i + 1..])),
-            _ => {}
+    let mut quote: Option<u8> = None;
+    let bytes = raw.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == b'\\' {
+                let next_len = raw
+                    .get(i + 1..)
+                    .and_then(|r| r.chars().next())
+                    .map_or(0, char::len_utf8);
+                i += 1 + next_len;
+                continue;
+            }
+            if b == q {
+                quote = None;
+            }
+        } else {
+            match b {
+                b'"' | b'\'' if depth > 0 => quote = Some(b),
+                b'[' | b'(' => depth += 1,
+                b']' | b')' => depth = depth.saturating_sub(1),
+                b'/' if depth == 0 => return (&raw[..i], Some(&raw[i + 1..])),
+                _ => {}
+            }
         }
+        i += 1;
     }
     (raw, None)
 }
@@ -331,14 +354,12 @@ pub(crate) fn parse_color_alpha(raw: &str, span: ByteSpan) -> Result<ColorAlpha,
     if let Some(inner) = raw.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
         let t = inner.trim();
         if let Some(pct_raw) = t.strip_suffix('%') {
-            if let Ok(v) = pct_raw.parse::<f32>()
-                && v.is_finite()
+            if let Some(v) = parse_strict_non_neg_f32(pct_raw)
                 && (0.0..=100.0).contains(&v)
             {
                 return Ok(ColorAlpha::Percent(v));
             }
-        } else if let Ok(v) = t.parse::<f32>()
-            && v.is_finite()
+        } else if let Some(v) = parse_strict_non_neg_f32(t)
             && (0.0..=1.0).contains(&v)
         {
             return Ok(ColorAlpha::Fraction(v));
@@ -348,8 +369,7 @@ pub(crate) fn parse_color_alpha(raw: &str, span: ByteSpan) -> Result<ColorAlpha,
             format!("invalid arbitrary alpha modifier `/{raw}` (expected `[0..=1]` or `[0%..=100%]`)"),
         ));
     }
-    if let Ok(v) = raw.parse::<f32>()
-        && v.is_finite()
+    if let Some(v) = parse_strict_non_neg_f32(raw)
         && (0.0..=100.0).contains(&v)
     {
         return Ok(ColorAlpha::Percent(v));
@@ -418,47 +438,20 @@ fn try_parse_color_value(
         return Ok(Some(static_color));
     }
 
-    // Tailwind v4 shorthand custom property ref: `bg-(--sidebar)`
-    if let Some(inner) = base.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
-        let name = inner.trim();
-        if !name.starts_with("--") || name.len() <= 2 || !is_custom_var_ident(name) {
-            return Err(StyleSyntaxError::new(
-                span,
-                format!("invalid custom color variable `({inner})` (expected `(--name)`)"),
-            ));
-        }
-        return Ok(Some(ColorValue::CustomVar(name.to_owned())));
+    // Custom property reference: `bg-(--sidebar)`, `bg-[--sidebar]`, `bg-[var(--sidebar)]`
+    match try_parse_custom_var_ref(base) {
+        Ok(Some(name)) => return Ok(Some(ColorValue::CustomVar(name))),
+        Err(msg) => return Err(StyleSyntaxError::new(span, msg)),
+        Ok(None) => {}
     }
 
-    // Arbitrary color or custom var: `bg-[#1e293b]`, `bg-[oklch(0.65_0.22_260)]`, `bg-[--sidebar]`
+    // Arbitrary color literal: `bg-[#1e293b]`, `bg-[oklch(0.65_0.22_260)]`
     if let Some(inner) = base.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
         let inner = inner.trim();
         if inner.is_empty() {
             return Err(StyleSyntaxError::new(span, "empty arbitrary color `[]`"));
         }
-        if inner.starts_with("--") {
-            if inner.len() <= 2 || !is_custom_var_ident(inner) {
-                return Err(StyleSyntaxError::new(
-                    span,
-                    format!("invalid custom color variable `[{inner}]`"),
-                ));
-            }
-            return Ok(Some(ColorValue::CustomVar(inner.to_owned())));
-        }
-        if let Some(var_inner) = inner.strip_prefix("var(").and_then(|s| s.strip_suffix(')')) {
-            let name = var_inner.trim();
-            if !name.starts_with("--") || name.len() <= 2 || !is_custom_var_ident(name) {
-                return Err(StyleSyntaxError::new(
-                    span,
-                    format!("invalid `var(...)` color reference `[{inner}]`"),
-                ));
-            }
-            return Ok(Some(ColorValue::CustomVar(name.to_owned())));
-        }
-        let css_raw = inner
-            .strip_prefix("color:")
-            .unwrap_or(inner)
-            .replace('_', " ");
+        let css_raw = decode_tailwind_underscores(inner.strip_prefix("color:").unwrap_or(inner));
         let expr = parse_color_expr(&css_raw).map_err(|e| {
             StyleSyntaxError::new(span, format!("invalid arbitrary color `[{inner}]`: {}", e.message))
         })?;
@@ -466,11 +459,6 @@ fn try_parse_color_value(
     }
 
     Ok(None)
-}
-
-fn is_custom_var_ident(s: &str) -> bool {
-    s.bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 /// Returns `true` when an arbitrary bracket payload `[...]` looks like a CSS color rather than a

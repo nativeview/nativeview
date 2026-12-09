@@ -1,5 +1,7 @@
 //! Canonical variant and utility vocabulary tables for bounded edit-distance error suggestions.
 
+use crate::classes::color::split_color_alpha;
+use crate::classes::variant::is_valid_scope_name;
 use crate::error::closest_match;
 
 /// Known variant prefix names used for typo suggestions (for example `hovre` -> `hover`).
@@ -15,6 +17,7 @@ pub const KNOWN_VARIANTS: &[&str] = &[
     // Semantic UI states
     "open",
     "data-[state=open]",
+    "aria-expanded",
     "checked",
     "aria-checked",
     "indeterminate",
@@ -23,6 +26,7 @@ pub const KNOWN_VARIANTS: &[&str] = &[
     "invalid",
     "aria-invalid",
     "read-only",
+    "aria-readonly",
     // Ancestor group states
     "group-hover",
     "group-focus",
@@ -85,6 +89,8 @@ pub const KNOWN_VARIANTS: &[&str] = &[
     "motion-safe",
     "pointer-coarse",
     "pointer-fine",
+    // Entry transition
+    "starting",
 ];
 
 /// Canonical static utility keywords used for typo suggestions (for example `item-center` ->
@@ -223,6 +229,10 @@ pub const KNOWN_UTILITIES: &[&str] = &[
     "underline",
     "line-through",
     "no-underline",
+    "uppercase",
+    "lowercase",
+    "capitalize",
+    "normal-case",
     "whitespace-normal",
     "whitespace-nowrap",
     "whitespace-pre",
@@ -329,7 +339,9 @@ const KNOWN_COLOR_TOKENS: &[&str] = &[
 /// Suggests the closest known variant prefix for `raw`.
 pub(crate) fn suggest_variant(raw: &str) -> Option<String> {
     if let Some((head, suffix)) = raw.split_once('/')
+        && is_valid_scope_name(suffix)
         && let Some(cand) = closest_match(head, KNOWN_VARIANTS)
+        && (cand.starts_with("group-") || (cand.starts_with('@') && !cand.starts_with("@anchored-")))
     {
         return Some(format!("{cand}/{suffix}"));
     }
@@ -346,12 +358,16 @@ pub(crate) fn suggest_utility(raw: &str) -> Option<String> {
     }
 
     // Prefix-aware color token suggestion (`bg-primry/80` -> `bg-primary/80`).
-    for prefix in ["bg-", "text-", "border-", "outline-", "ring-"] {
+    for prefix in [
+        "bg-",
+        "text-",
+        "border-",
+        "outline-",
+        "ring-offset-",
+        "ring-",
+    ] {
         if let Some(rest) = raw.strip_prefix(prefix) {
-            let (base, alpha) = match rest.split_once('/') {
-                Some((b, a)) => (b, Some(a)),
-                None => (rest, None),
-            };
+            let (base, alpha) = split_color_alpha(rest);
             if let Some(cand) = closest_match(base, KNOWN_COLOR_TOKENS) {
                 return Some(match alpha {
                     Some(a) => format!("{prefix}{cand}/{a}"),

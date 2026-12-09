@@ -225,10 +225,19 @@ fn borders_radius_outline_ring_and_typography() {
             alpha: None,
         })
     );
-    assert_eq!(u[33], &UtilityDecl::FontSize(FontSizeValue::Xs));
+    assert_eq!(
+        u[33],
+        &UtilityDecl::FontSize {
+            size: FontSizeValue::Xs,
+            line_height: None,
+        }
+    );
     assert_eq!(
         u[41],
-        &UtilityDecl::FontSize(FontSizeValue::Length(CssLength::new(15.0, LengthUnit::Px)))
+        &UtilityDecl::FontSize {
+            size: FontSizeValue::Length(CssLength::new(15.0, LengthUnit::Px)),
+            line_height: None,
+        }
     );
     assert_eq!(u[42], &UtilityDecl::FontWeight(100));
     assert_eq!(u[45], &UtilityDecl::FontWeight(900));

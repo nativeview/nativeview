@@ -165,6 +165,19 @@ pub enum TextDecorationKind {
     Overline,
 }
 
+/// Text case transformation (`uppercase`, `lowercase`, `capitalize`, `normal-case`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TextTransformKind {
+    /// `uppercase`
+    Uppercase,
+    /// `lowercase`
+    Lowercase,
+    /// `capitalize`
+    Capitalize,
+    /// `normal-case` (`text-transform: none`)
+    None,
+}
+
 /// Whitespace handling policy (`whitespace-*`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WhiteSpaceKind {

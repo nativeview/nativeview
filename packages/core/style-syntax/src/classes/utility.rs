@@ -12,8 +12,8 @@ use crate::span::ByteSpan;
 pub use crate::classes::effects::{
     CornerCurveKind, CursorValue, EasingKind, FontFamilyKind, FontSizeValue, LineHeightValue,
     OverflowKind, OverscrollKind, RadiusValue, ShadowKind, StrokeWidth, TextAlignKind,
-    TextDecorationKind, TouchActionKind, TrackingValue, TransformOrigin, TransitionProperty,
-    UserSelectKind, VisibilityKind, WhiteSpaceKind, WordBreakKind,
+    TextDecorationKind, TextTransformKind, TouchActionKind, TrackingValue, TransformOrigin,
+    TransitionProperty, UserSelectKind, VisibilityKind, WhiteSpaceKind, WordBreakKind,
 };
 pub use crate::classes::types::{
     AlignItems, AlignSelf, AspectValue, Axis2D, ContainerKind, DisplayKind, FlexDir,
@@ -136,8 +136,14 @@ pub enum UtilityDecl {
     RingWidth(StrokeWidth),
     /// Ring offset width (`ring-offset-0`, `ring-offset-2`, `ring-offset-[3px]`).
     RingOffsetWidth(CssLength),
-    /// Font size (`text-xs`..`text-9xl`, `text-[Npx]`).
-    FontSize(FontSizeValue),
+    /// Font size (`text-xs`..`text-9xl`, `text-[Npx]`) with optional `/<line-height>` shorthand
+    /// (for example `text-sm/6`, `text-base/relaxed`, `text-[15px]/[22px]`).
+    FontSize {
+        /// Font size token or arbitrary length.
+        size: FontSizeValue,
+        /// Optional inline line-height modifier after `/`.
+        line_height: Option<LineHeightValue>,
+    },
     /// Numeric font weight (`font-thin`..`font-black`, `font-[450]`).
     FontWeight(u16),
     /// Font family (`font-sans`, `font-serif`, `font-mono`).
@@ -152,6 +158,8 @@ pub enum UtilityDecl {
     TextAlign(TextAlignKind),
     /// Text decoration (`underline`, `line-through`, `no-underline`).
     TextDecoration(TextDecorationKind),
+    /// Text case transformation (`uppercase`, `lowercase`, `capitalize`, `normal-case`).
+    TextTransform(TextTransformKind),
     /// Whitespace handling (`whitespace-*`).
     WhiteSpace(WhiteSpaceKind),
     /// Word break (`break-normal`, `break-words`, `break-all`).

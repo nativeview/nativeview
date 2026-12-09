@@ -1,5 +1,9 @@
 //! Layout, positioning, flex, grid, sizing, aspect-ratio, and spacing utility parsers.
 
+use crate::classes::parse_util::{
+    decode_tailwind_underscores, parse_strict_non_neg_f32, parse_strict_non_neg_i32,
+    parse_strict_pos_i16, parse_strict_u16, try_parse_custom_var_ref,
+};
 use crate::classes::suggest::suggest_utility;
 use crate::classes::utility::{
     AlignItems, AlignSelf, AspectValue, Axis2D, ContainerKind, DisplayKind, FlexDir,
@@ -106,7 +110,23 @@ pub(crate) fn try_parse_layout(
 
     // 6. Inset (`inset-*`, `inset-x-*`, `inset-y-*`, `top-*`, `right-*`, `bottom-*`, `left-*`, `start-*`, `end-*`)
     if let Some((edge, rest)) = split_inset_prefix(unsigned) {
-        let val = parse_size_value(rest, false, span)?;
+        let val = parse_size_value(rest, false, true, span)?;
+        if negative
+            && matches!(
+                val,
+                SizeValue::Auto
+                    | SizeValue::Fit
+                    | SizeValue::Min
+                    | SizeValue::Max
+                    | SizeValue::Safe
+                    | SizeValue::None
+            )
+        {
+            return Err(StyleSyntaxError::new(
+                span,
+                format!("inset keyword `{rest}` cannot be negated (`{raw}`)"),
+            ));
+        }
         return Ok(Some(UtilityDecl::Inset {
             edge,
             value: val,
@@ -128,7 +148,7 @@ pub(crate) fn try_parse_layout(
     // 9. Sizing & Flex Basis (`w-*`, `h-*`, `size-*`, `min-w-*`, `max-w-*`, `min-h-*`, `max-h-*`, `basis-*`)
     if !negative && let Some((property, rest)) = split_size_prefix(raw) {
         let allow_none = matches!(property, SizeProperty::MaxWidth | SizeProperty::MaxHeight);
-        let val = parse_size_value(rest, allow_none, span)?;
+        let val = parse_size_value(rest, allow_none, false, span)?;
         return Ok(Some(UtilityDecl::Size {
             property,
             value: val,
@@ -268,9 +288,9 @@ fn parse_grid_template(
         if trimmed.is_empty() {
             return Err(StyleSyntaxError::new(span, format!("empty grid template in `{full}`")));
         }
-        return Ok(GridTemplate::Arbitrary(trimmed.replace('_', " ")));
+        return Ok(GridTemplate::Arbitrary(decode_tailwind_underscores(trimmed)));
     }
-    if let Ok(n) = rest.parse::<u16>()
+    if let Some(n) = parse_strict_u16(rest)
         && n >= 1
     {
         return Ok(GridTemplate::Count(n));
@@ -288,11 +308,12 @@ fn parse_grid_span(rest: &str, full: &str, span: ByteSpan) -> Result<GridSpan, S
     if rest == "auto" {
         return Ok(GridSpan::Auto);
     }
-    let raw_num = rest
-        .strip_prefix('[')
-        .and_then(|s| s.strip_suffix(']'))
-        .unwrap_or(rest);
-    if let Ok(n) = raw_num.parse::<u16>()
+    let parsed = if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        parse_strict_u16(inner.trim())
+    } else {
+        parse_strict_u16(rest)
+    };
+    if let Some(n) = parsed
         && n >= 1
     {
         return Ok(GridSpan::Count(n));
@@ -312,14 +333,21 @@ fn parse_grid_line(
     if rest == "auto" && !negative {
         return Ok(GridLine::Auto);
     }
-    let raw_num = rest
-        .strip_prefix('[')
-        .and_then(|s| s.strip_suffix(']'))
-        .unwrap_or(rest);
-    if let Ok(n) = raw_num.parse::<i16>()
+    let parsed = if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        inner.trim().parse::<i16>().ok()
+    } else {
+        parse_strict_pos_i16(rest)
+    };
+    if let Some(n) = parsed
         && n != 0
     {
-        let signed = if negative { -n } else { n };
+        let signed = if negative {
+            n.checked_neg().ok_or_else(|| {
+                StyleSyntaxError::new(span, format!("grid line integer overflow in `{full}`"))
+            })?
+        } else {
+            n
+        };
         return Ok(GridLine::Line(signed));
     }
     Err(StyleSyntaxError::new(
@@ -337,12 +365,19 @@ fn parse_z_index(
     if rest == "auto" && !negative {
         return Ok(ZIndexValue::Auto);
     }
-    let raw_num = rest
-        .strip_prefix('[')
-        .and_then(|s| s.strip_suffix(']'))
-        .unwrap_or(rest);
-    if let Ok(n) = raw_num.parse::<i32>() {
-        let signed = if negative { -n } else { n };
+    let parsed = if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        inner.trim().parse::<i32>().ok()
+    } else {
+        parse_strict_non_neg_i32(rest)
+    };
+    if let Some(n) = parsed {
+        let signed = if negative {
+            n.checked_neg().ok_or_else(|| {
+                StyleSyntaxError::new(span, format!("z-index integer overflow in `{full}`"))
+            })?
+        } else {
+            n
+        };
         return Ok(ZIndexValue::Int(signed));
     }
     Err(StyleSyntaxError::new(
@@ -443,6 +478,7 @@ fn split_spacing_prefix(s: &str) -> Option<(bool, SpacingEdge, &str)> {
 pub(crate) fn parse_size_value(
     raw: &str,
     allow_none: bool,
+    allow_negative_len: bool,
     span: ByteSpan,
 ) -> Result<SizeValue, StyleSyntaxError> {
     match raw {
@@ -473,36 +509,38 @@ pub(crate) fn parse_size_value(
     }
 
     if let Some((num_s, den_s)) = raw.split_once('/')
-        && let (Ok(num), Ok(den)) = (num_s.parse::<u16>(), den_s.parse::<u16>())
+        && let (Some(num), Some(den)) = (parse_strict_u16(num_s), parse_strict_u16(den_s))
         && num >= 1
         && den >= 1
     {
         return Ok(SizeValue::Fraction(num, den));
     }
 
-    if let Some(n) = parse_non_neg_scale(raw) {
+    if let Some(n) = parse_strict_non_neg_f32(raw) {
         return Ok(SizeValue::Scale(n));
+    }
+
+    match try_parse_custom_var_ref(raw) {
+        Ok(Some(name)) => return Ok(SizeValue::CustomVar(name)),
+        Err(msg) => return Err(StyleSyntaxError::new(span, msg)),
+        Ok(None) => {}
     }
 
     if let Some(inner) = raw.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
         let t = inner.trim();
-        if t.starts_with("--") && t.len() > 2 {
-            return Ok(SizeValue::CustomVar(t.to_owned()));
-        }
         if let Some(len) = parse_css_length(t) {
+            if !allow_negative_len && len.value < 0.0 {
+                return Err(StyleSyntaxError::new(
+                    span,
+                    format!("dimension `[{inner}]` cannot be negative"),
+                ));
+            }
             return Ok(SizeValue::Length(len));
         }
         return Err(StyleSyntaxError::new(
             span,
             format!("invalid arbitrary dimension `[{inner}]` (expected e.g. `[280px]`, `[50%]`, `[10rem]`)"),
         ));
-    }
-
-    if let Some(inner) = raw.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
-        let t = inner.trim();
-        if t.starts_with("--") && t.len() > 2 {
-            return Ok(SizeValue::CustomVar(t.to_owned()));
-        }
     }
 
     Err(StyleSyntaxError::new(
@@ -536,15 +574,23 @@ fn parse_spacing_value(
     if raw == "px" {
         return Ok(SpacingValue::OnePx { negative });
     }
-    if let Some(n) = parse_non_neg_scale(raw) {
+    if let Some(n) = parse_strict_non_neg_f32(raw) {
         return Ok(SpacingValue::Scale(if negative { -n } else { n }));
+    }
+    match try_parse_custom_var_ref(raw) {
+        Ok(Some(name)) => return Ok(SpacingValue::CustomVar { name, negative }),
+        Err(msg) => return Err(StyleSyntaxError::new(span, msg)),
+        Ok(None) => {}
     }
     if let Some(inner) = raw.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
         let t = inner.trim();
-        if t.starts_with("--") && t.len() > 2 {
-            return Ok(SpacingValue::CustomVar(t.to_owned()));
-        }
         if let Some(mut len) = parse_css_length(t) {
+            if !allow_auto && len.value < 0.0 {
+                return Err(StyleSyntaxError::new(
+                    span,
+                    format!("spacing cannot be negative (`{full}`)"),
+                ));
+            }
             if negative {
                 len.value = -len.value;
             }
@@ -554,12 +600,6 @@ fn parse_spacing_value(
             span,
             format!("invalid arbitrary spacing `[{inner}]` in `{full}`"),
         ));
-    }
-    if let Some(inner) = raw.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
-        let t = inner.trim();
-        if t.starts_with("--") && t.len() > 2 {
-            return Ok(SpacingValue::CustomVar(t.to_owned()));
-        }
     }
     Err(StyleSyntaxError::with_candidate(
         span,
@@ -580,17 +620,9 @@ fn parse_aspect_ratio(inner: &str) -> Option<AspectValue> {
     (ratio.is_finite() && ratio > 0.0).then_some(AspectValue::Ratio(ratio, 1.0))
 }
 
-fn parse_non_neg_scale(s: &str) -> Option<f32> {
-    if s.is_empty() || s.starts_with('+') || s.starts_with('-') {
-        return None;
-    }
-    let v: f32 = s.parse().ok()?;
-    (v.is_finite() && v >= 0.0).then_some(v)
-}
-
 fn parse_non_neg_factor(s: &str) -> Option<f32> {
     let raw = s.strip_prefix('[').and_then(|x| x.strip_suffix(']')).unwrap_or(s);
-    parse_non_neg_scale(raw)
+    parse_strict_non_neg_f32(raw.trim())
 }
 
 fn strip_bracket_prefix<'a>(raw: &'a str, prefix: &str) -> Option<&'a str> {
