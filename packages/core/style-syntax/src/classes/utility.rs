@@ -220,6 +220,8 @@ pub enum UtilityDecl {
     Transition(TransitionPreset),
     /// Transition duration in milliseconds (`duration-150` -> `150.0`, `duration-[0.25s]` -> `250.0`).
     DurationMs(f32),
+    /// Transition start delay in milliseconds (`delay-150` -> `150.0`, `delay-[0.25s]` -> `250.0`).
+    DelayMs(f32),
     /// Transition timing function (`ease-linear`, `ease-in`, `ease-out`, `ease-in-out`, `ease-[...]`).
     Ease(EasingKind),
 }

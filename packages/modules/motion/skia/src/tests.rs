@@ -640,9 +640,9 @@ fn in_place_redefine_state_rules_and_transitions_triggers_live_transition() {
 
 #[test]
 fn typed_style_motion_ext_drives_skia_hover_transition_and_clears_cleanly() {
-    use nativeview_motion::TypedStyleMotionExt;
     use nativeview_style::TypedStyle;
 
+    nativeview_motion::register_motion_style_hook();
     let style = TypedStyle::new()
         .width_px(120.0)
         .height_px(44.0)

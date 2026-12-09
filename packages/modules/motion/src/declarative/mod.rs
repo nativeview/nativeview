@@ -77,6 +77,8 @@ impl DeclarativeMotionTickHook {
     /// Creates a declarative motion driver initialized with `preference`.
     pub fn with_preference(preference: MotionPreference) -> Self {
         let _ = Motion::slot();
+        #[cfg(feature = "style")]
+        crate::register_motion_style_hook();
         Self {
             shared: Arc::new(SharedMotionControl::new(preference)),
             slots: Vec::new(),

@@ -317,6 +317,7 @@ pub struct MotionWebSystem {
 
 impl MotionWebSystem {
     pub fn new() -> Self {
+        nativeview_motion::register_motion_style_hook();
         Self::default()
     }
 }

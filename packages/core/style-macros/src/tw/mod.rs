@@ -3,6 +3,7 @@
 mod analyze;
 mod color_lower;
 mod lower;
+mod motion_lower;
 mod values;
 
 use nativeview_style_syntax::{hash_style_key, iter_whitespace_tokens, parse_classes, ParsedClass};
@@ -11,6 +12,7 @@ use quote::quote;
 
 use analyze::{is_static_classes, ClassifiedVariants};
 use lower::{lower_utility, LowerTarget};
+use motion_lower::lower_starting_utility;
 
 /// Entrypoint for the `tw!("...")` proc-macro.
 pub(crate) fn expand_tw(input: TokenStream) -> TokenStream {
@@ -192,8 +194,13 @@ fn emit_group_stmt(
     span: Span,
 ) -> syn::Result<TokenStream> {
     if cv.is_starting {
-        // Entry-transition `@starting-style` frames do not alter the resting style snapshot.
-        return Ok(TokenStream::new());
+        let mut style_expr = quote! { __nv_style };
+        for cls in items {
+            style_expr = lower_starting_utility(style_expr, &cls.utility, themed, span)?;
+        }
+        return Ok(quote! {
+            __nv_style = #style_expr;
+        });
     }
 
     if cv.has_state() {

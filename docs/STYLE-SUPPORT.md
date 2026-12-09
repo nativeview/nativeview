@@ -98,16 +98,17 @@ All examples in this file are verified mechanically by `packages/core/style-synt
 | Transform origin | `origin-center` `origin-top` `origin-top-right` `origin-right` `origin-bottom-right` `origin-bottom` `origin-bottom-left` `origin-left` `origin-top-left` |
 | Visibility & isolation | `visible` `invisible` `collapse` `isolate` `isolation-auto` |
 
-### Declarative Transitions (`nativeview-motion` opt-in `style` feature)
+### Declarative Transitions (`tw!` & `TypedStyle` + `nativeview-motion`)
 
 | Feature | Examples |
 | :--- | :--- |
 | Transition target | `transition` `transition-colors` `transition-opacity` `transition-transform` `transition-shadow` `transition-all` `transition-none` |
 | Duration | `duration-75` `duration-150` `duration-300` `duration-[250ms]` `duration-[0.25s]` |
+| Delay | `delay-0` `delay-75` `delay-150` `delay-300` `delay-[250ms]` `delay-[0.25s]` |
 | Easing | `ease-linear` `ease-in` `ease-out` `ease-in-out` `ease-[cubic-bezier(0.4,0,0.2,1)]` |
-| Entry starting state | `starting:opacity-0` `starting:scale-95` |
+| Entry starting state | `starting:opacity-0` `starting:scale-95` `starting:translate-x-4` `starting:-translate-y-2` |
 
-In Rust `TypedStyle` authoring, enable `nativeview-motion` with `features = ["style"]` and import `TypedStyleMotionExt` for `.transition_colors()`, `.transition_transform()`, `.transition_opacity()`, `.transition_layout()`, `.transition_all()`, `.transition_none()`, `.duration_ms(u32)`, `.delay_ms(u32)`, `.ease_*()`, `.spring_snappy()`, `.spring_gentle()`, `.spring_bouncy()`, `.starting_opacity(f32)`, and `.starting_scale(f32)`.
+`tw!` and `TypedStyle` directly support `.transition_colors()`, `.transition_transform()`, `.transition_opacity()`, `.transition_layout()`, `.transition_all()`, `.transition_none()`, `.duration_ms(u32)`, `.delay_ms(u32)`, `.ease_*()`, `.spring_snappy()`, `.spring_gentle()`, `.spring_bouncy()`, `.starting_opacity(f32)`, `.starting_scale(f32)`, `.starting_translate_x(f32)`, and `.starting_translate_y(f32)`. Installing `DeclarativeMotionTickHook`, `MotionWebSystem`, or `MotionDriver` (or calling `nativeview_motion::register_motion_style_hook()`) wires `nv.motion` writes automatically; `TypedStyleMotionExt::starting_pose()` extracts the entry `MotionPose`.
 
 ---
 

@@ -10,7 +10,7 @@ nativeview-abi = { workspace = true }
 nativeview-backend-skia = { workspace = true }
 nativeview-engine = { workspace = true }
 nativeview-tables = { workspace = true }
-nativeview-motion = { workspace = true }
+nativeview-motion = { workspace = true, features = ["style"] }
 nativeview-store = { workspace = true }
 
 [dev-dependencies]

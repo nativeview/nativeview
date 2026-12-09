@@ -214,7 +214,7 @@ impl ClassifiedVariants {
 
     /// Returns `true` if any variant requires evaluating `__nv_theme` or `__nv_env`.
     pub(crate) fn needs_theme_or_env(&self) -> bool {
-        if self.impossible || self.is_starting {
+        if self.impossible {
             return false;
         }
         if !self.platforms.is_empty() || !self.color_schemes.is_empty() || self.rtl.is_some() {
@@ -415,7 +415,7 @@ pub(crate) fn is_static_classes(
         .iter()
         .zip(classified.iter())
         .all(|(cls, cv)| {
-            if cv.impossible || cv.is_starting {
+            if cv.impossible {
                 return true;
             }
             !cv.needs_theme_or_env() && utility_is_static(&cls.utility)
@@ -469,6 +469,7 @@ fn utility_is_static(u: &UtilityDecl) -> bool {
         | UtilityDecl::Visibility(_)
         | UtilityDecl::Transition(_)
         | UtilityDecl::DurationMs(_)
+        | UtilityDecl::DelayMs(_)
         | UtilityDecl::Ease(_)
         | UtilityDecl::RingOffsetColor(_) => true,
 

@@ -195,6 +195,7 @@ pub struct MotionDriver {
 
 impl MotionDriver {
     pub fn new() -> Self {
+        nativeview_motion::register_motion_style_hook();
         Self::default()
     }
 

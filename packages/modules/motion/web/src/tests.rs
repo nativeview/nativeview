@@ -597,9 +597,9 @@ fn scroll_driven_css_preserves_cross_timeline_authored_transform_easings_step_ju
 
 #[test]
 fn typed_style_motion_ext_emits_web_ssr_transition_and_spring_css() {
-    use nativeview_motion::TypedStyleMotionExt;
     use nativeview_style::TypedStyle;
 
+    nativeview_motion::register_motion_style_hook();
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
     {

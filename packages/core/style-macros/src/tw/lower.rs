@@ -8,6 +8,7 @@ use proc_macro2::{Span, TokenStream};
 use quote::quote;
 
 use super::color_lower::lower_color;
+use super::motion_lower::{lower_duration_or_delay_ms, lower_easing, lower_transition_preset};
 use super::values::{
     align_items_tokens, align_self_tokens, cursor_tokens, display_tokens, flex_wrap_tokens,
     grid_line_tokens, justify_tokens, lower_css_length_px, lower_font_size, lower_grid_span,
@@ -408,7 +409,24 @@ pub(crate) fn lower_utility(
             let vis = visibility_tokens(*v);
             quote! { #target.visibility(#vis) }
         }
-        UtilityDecl::Transition(_) | UtilityDecl::DurationMs(_) | UtilityDecl::Ease(_) => target,
+        UtilityDecl::Transition(_)
+        | UtilityDecl::DurationMs(_)
+        | UtilityDecl::DelayMs(_)
+        | UtilityDecl::Ease(_)
+            if is_patch =>
+        {
+            target
+        }
+        UtilityDecl::Transition(preset) => lower_transition_preset(target, *preset),
+        UtilityDecl::DurationMs(ms) => {
+            let ms_u32 = lower_duration_or_delay_ms(*ms);
+            quote! { #target.duration_ms(#ms_u32) }
+        }
+        UtilityDecl::DelayMs(ms) => {
+            let ms_u32 = lower_duration_or_delay_ms(*ms);
+            quote! { #target.delay_ms(#ms_u32) }
+        }
+        UtilityDecl::Ease(kind) => lower_easing(target, kind, span)?,
     };
     Ok(out)
 }

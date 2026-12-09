@@ -102,8 +102,8 @@ pub use spring::{
 };
 #[cfg(feature = "style")]
 pub use style_ext::{
-    MotionStyleSpec, TransitionTarget, TypedStyleMotionExt, DEFAULT_TRANSITION_DURATION_MS,
-    MAX_STYLE_TRANSITIONS,
+    register_motion_style_hook, starting_pose_of, write_motion_specs, MotionStyleSpec,
+    TransitionTarget, TypedStyleMotionExt, DEFAULT_TRANSITION_DURATION_MS, MAX_STYLE_TRANSITIONS,
 };
 pub use table::{
     resolve_transition_for, resolve_transition_from_bytes, write_transitions, Motion, MotionMut,

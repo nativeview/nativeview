@@ -39,6 +39,9 @@ pub(crate) fn try_parse_transform_or_effect(
     if let Some(rest) = raw.strip_prefix("duration-") {
         return Ok(Some(UtilityDecl::DurationMs(parse_duration_ms(rest, raw, span)?)));
     }
+    if let Some(rest) = raw.strip_prefix("delay-") {
+        return Ok(Some(UtilityDecl::DelayMs(parse_duration_ms(rest, raw, span)?)));
+    }
     if let Some(rest) = raw.strip_prefix("ease-")
         && let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']'))
     {

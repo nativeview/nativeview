@@ -4,9 +4,10 @@
 use nativeview_abi::{ColorRgba, NodeId};
 use nativeview_engine::{FrameTickHook, ScenePublishOverrides, TickDemand};
 use nativeview_motion::{
-    write_scroll_animations, DeclarativeMotionTickHook, EasingCurve, Motion, MotionStyleSpec,
-    ScrollAnimationSpec, ScrollAnimations, ScrollDrivenProperty, ScrollTimelineSource, SpringSpec,
-    TransitionProperty, TransitionSpec, TransitionTarget, Transitions, TypedStyleMotionExt,
+    register_motion_style_hook, write_motion_specs, write_scroll_animations,
+    DeclarativeMotionTickHook, EasingCurve, Motion, MotionStyleSpec, ScrollAnimationSpec,
+    ScrollAnimations, ScrollDrivenProperty, ScrollTimelineSource, SpringSpec, TransitionProperty,
+    TransitionSpec, TransitionTarget, Transitions, TypedStyleMotionExt,
     DEFAULT_TRANSITION_DURATION_MS, MAX_STYLE_TRANSITIONS,
 };
 use nativeview_store::{ChangeSet, NodeStore, Rgba};
@@ -28,6 +29,7 @@ fn collect_node_transitions(store: &NodeStore, node: NodeId) -> Vec<TransitionSp
 #[test]
 fn target_builders_and_timing_curves_lower_to_expected_motion_specs() {
     register_core_tables();
+    register_motion_style_hook();
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
 
@@ -167,6 +169,7 @@ fn target_builders_and_timing_curves_lower_to_expected_motion_specs() {
 #[test]
 fn merge_override_color_preservation_and_clear_semantics() {
     register_core_tables();
+    register_motion_style_hook();
     let base = TypedStyle::new()
         .bg(ColorRgba::rgb(24, 24, 27))
         .transition_colors()
@@ -198,7 +201,7 @@ fn merge_override_color_preservation_and_clear_semantics() {
     let suppressed = tweaked.clone().merged(&TypedStyle::new().transition_none());
     assert_eq!(suppressed.motion_style().and_then(|m| m.target), Some(TransitionTarget::None));
     let mut buf = [TransitionSpec::all(0); MAX_STYLE_TRANSITIONS];
-    assert_eq!(suppressed.motion_style().unwrap().write_specs(&mut buf), 0);
+    assert_eq!(write_motion_specs(suppressed.motion_style().unwrap(), &mut buf), 0);
 
     // Apply -> suppress -> clear_diff_from with and without coexisting scroll animations.
     let mut store = NodeStore::new();
@@ -253,6 +256,7 @@ fn merge_override_color_preservation_and_clear_semantics() {
 #[test]
 fn starting_opacity_and_scale_drive_declarative_enter_transition() {
     register_core_tables();
+    register_motion_style_hook();
     let style = TypedStyle::new()
         .opacity(1.0)
         .scale(1.0)
@@ -362,6 +366,7 @@ fn starting_opacity_and_scale_drive_declarative_enter_transition() {
 #[test]
 fn motion_style_extension_clone_merge_noop_apply_and_clear_are_zero_alloc() {
     register_core_tables();
+    register_motion_style_hook();
     let (_, probe) = count_allocs(|| std::hint::black_box(Vec::<u8>::with_capacity(8)));
     assert!(probe >= 1, "CountingAlloc must observe allocations");
 

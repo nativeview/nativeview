@@ -8,7 +8,7 @@ publish = false
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-backend-web = { workspace = true }
-nativeview-motion = { workspace = true }
+nativeview-motion = { workspace = true, features = ["style"] }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
 

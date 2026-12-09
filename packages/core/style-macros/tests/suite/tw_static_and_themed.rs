@@ -368,3 +368,42 @@ fn text_transform_lowers_base_state_cn_and_nodestore() {
         Some(TextTransform::Uppercase)
     );
 }
+
+#[test]
+fn transition_and_starting_utilities_lower_and_compose_via_cn() {
+    use nativeview_style::TransitionTarget;
+
+    let theme = ThemeValues::light();
+    let env = StyleEnv::default();
+
+    let s = tw!(
+        "transition-colors duration-200 delay-50 ease-out \
+         starting:opacity-0 starting:scale-95 starting:translate-x-2 starting:-translate-y-4"
+    )
+    .resolve(&theme, &env);
+    let m = s.motion_style().expect("motion spec attached");
+    assert_eq!(m.target, Some(TransitionTarget::Colors));
+    assert_eq!(m.duration_ms, Some(200));
+    assert_eq!(m.delay_ms, Some(50));
+    assert_eq!(m.starting_opacity, Some(0.0));
+    assert_eq!(m.starting_scale, Some(0.95));
+    assert_eq!(m.starting_translate_x, Some(8.0));
+    assert_eq!(m.starting_translate_y, Some(-16.0));
+
+    // Cubic bezier arbitrary easing + `transition-none` override through `cn(...)`.
+    let bez = tw!("transition-opacity duration-[0.25s] delay-[100ms] ease-[cubic-bezier(0.2,0.8,0.2,1)]")
+        .resolve(&theme, &env);
+    let bm = bez.motion_style().expect("bezier motion spec");
+    assert_eq!(bm.target, Some(TransitionTarget::Opacity));
+    assert_eq!(bm.duration_ms, Some(250));
+    assert_eq!(bm.delay_ms, Some(100));
+
+    let overridden = cn((
+        tw!("transition-all duration-300 ease-in-out"),
+        tw!("transition-none"),
+    ))
+    .resolve(&theme, &env);
+    let om = overridden.motion_style().expect("overridden motion spec");
+    assert_eq!(om.target, Some(TransitionTarget::None));
+    assert_eq!(om.duration_ms, Some(300));
+}
