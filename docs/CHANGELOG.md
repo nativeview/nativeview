@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Dead `nitro-bridge` Removal, Dynamic SDK Exclusions, `docs/progress.json` Sync & Mechanical Freshness Invariants (`packages/modules/nitro-bridge`, `packages/tools/{repo-tools,progress-schema,arch-invariants,xtask}`)
+
+- **Deleted dead `packages/modules/nitro-bridge`**: removed the unused custom C++20/JNI shim (`hosts/nitro-ui-kit` already uses `margelo/nitro-core` v1 + `nitro-ui`) and cleaned up remaining references across tests, Gradle/release docs, `docs/architecture.md`, and `README.md`.
+- **Dynamic SDK staging exclusions (`packages/tools/repo-tools/src/release/sdk.rs`)**: replaced the hardcoded `EXCLUDED_L1_MODULES` array by reading `docs/progress.json` via `nativeview-progress-schema`, excluding only `L0`/`L1`/`defer` modules and `deferred_modules` entries, with unit tests covering shipped L2/L3 staging and missing/corrupt `docs/progress.json` failure.
+- **`docs/progress.json` sync & continuous mechanical freshness (`[INV:progress-ssot-synced]`)**: synced `docs/progress.json` and `docs/progress-history.jsonl` with live `main` (promoting `core/interop` and all 9 multi-OS verified native controls, updating `gtk`/`qt` backends and `video`/`webview`/`stepper`/`time-picker`/`share`/`web-auth`), and added mechanical checks in `progress-schema`, `arch-invariants`, and `cargo xtask progress` enforcing level/disposition/leaf consistency, canonical `interface_id` formatting, and cross-file `updated` vs `progress-history.jsonl` date parity.
+
+---
+
 ## Layout DPR Pixel-Grid Parity, Web CSS Padding/RTL Fixes, Dart Hybrid Codegen, Pure-Java Module Helpers, & Multi-Platform Showcases (`packages/core/{layout,style,codegen}`, `packages/backends/web`, `packages/modules/{adaptive-paint,assets,inspector,island,layout-yoga,media-fit,native-component,text-input}`)
 
 - **Layout Engine DPR Rounding & Taffy-vs-Yoga Parity (`0d04788c9`, `01d724b9c`, `eddcbd3c68`, `641f93ada`)**:

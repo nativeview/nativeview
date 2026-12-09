@@ -33,8 +33,8 @@ rootProject.name = "nativeview-maven-publish"
 rootProject.projectDir = repoRoot
 rootProject.buildFileName = "gradle/publish-build.gradle.kts"
 
-// Exact 33 Wave 1 Maven Central artifacts (excludes L1 blur, canvas, video, webview, storage,
-// web-element, nitro-bridge, camera/flutter/android, and widgets/example/android).
+// Exact 33 Wave 1 Maven Central artifacts (excludes blur, canvas, video, webview, storage,
+// web-element, camera/flutter/android, and widgets/example/android).
 val wave1Artifacts = linkedMapOf(
     // Core & Runtime (4)
     "nativeview-host-java" to "packages/core/host-java",

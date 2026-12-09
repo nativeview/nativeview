@@ -255,7 +255,7 @@ fn flat_include_headers_move_into_the_namespace() {
         ("packages/modules/camera/linux/include/nv_camera_linux_core.h", "nv/camera/linux/core.h"),
         ("packages/modules/camera/windows/include/nv_camera_win_core.h", "nv/camera/windows/core.h"),
         ("packages/modules/widgets/include/nv_widgets_scene.h", "nv/widgets/scene.h"),
-        ("packages/modules/nitro-bridge/include/nv_nitro_promise.hpp", "nv/nitro_bridge/promise.hpp"),
+        ("packages/modules/desktop-menu/include/nv_desktop_menu_core.hpp", "nv/desktop_menu/core.hpp"),
         ("packages/backends/apple/Sources/NativeViewAppleCore/include/nv_apple_text_core.h", "nv/apple/text_core.h"),
         ("packages/modules/accessibility/windows/include/nv_a11y_win.h", "nv/accessibility/windows/a11y.h"),
         // Flat without any repeated word still moves.

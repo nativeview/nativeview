@@ -5096,6 +5096,7 @@ dependencies = [
  "clap",
  "flate2",
  "libc",
+ "nativeview-progress-schema",
  "nativeview-workspace-hack",
  "regex",
  "serde_json",

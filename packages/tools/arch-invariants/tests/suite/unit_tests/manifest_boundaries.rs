@@ -283,8 +283,8 @@ fn bans_host_sdk_library_targets_outside_approved_thin_shells() {
 fn catches_gradle_real_module_names_project_named_args_groovy_and_plugins() {
     let entries = [
         (
-            "packages/modules/nitro-bridge/android/settings.gradle.kts",
-            "rootProject.name = \"nativeview-nitro-android\"\n",
+            "packages/modules/app-scene/android/settings.gradle.kts",
+            "rootProject.name = \"nativeview-app-scene-android\"\n",
         ),
         (
             "packages/modules/svg/android/settings.gradle.kts",
@@ -300,7 +300,7 @@ fn catches_gradle_real_module_names_project_named_args_groovy_and_plugins() {
                 "dependencies {\n",
                 "    implementation(\"io.github.nativeview:nativeview-host-java\")\n",
                 "    debugImplementation(\"io.github.nativeview:nativeview-svg-android\")\n",
-                "    releaseApi(\"io.github.nativeview:nativeview-nitro-android:0.1.0\")\n",
+                "    releaseApi(\"io.github.nativeview:nativeview-app-scene-android:0.1.0\")\n",
                 "    testRuntimeOnly(group = \"io.github.nativeview\", name = \"nativeview-module-camera-android\")\n",
                 "    api(project(\":nativeview-svg-android\"))\n",
                 "}\n",
@@ -350,8 +350,8 @@ fn catches_gradle_real_module_names_project_named_args_groovy_and_plugins() {
 fn catches_cmake_unaliased_genex_bracket_comments_interface_helpers_and_dot_cmake() {
     let entries = [
         (
-            "packages/modules/nitro-bridge/CMakeLists.txt",
-            "add_library(nv_nitro_bridge STATIC bridge.cpp)\n",
+            "packages/modules/share/CMakeLists.txt",
+            "add_library(nv_share_core STATIC core.cpp)\n",
         ),
         (
             "packages/backends/apple/CMakeLists.txt",
@@ -365,7 +365,7 @@ fn catches_cmake_unaliased_genex_bracket_comments_interface_helpers_and_dot_cmak
                 "  INTERFACE nv::svg_cxx\n",
                 "  PRIVATE $<$<BOOL:ON>:nv::camera_apple>\n",
                 "  PRIVATE nv_svg_cxx\n",
-                "  PRIVATE nv_nitro_bridge\n",
+                "  PRIVATE nv_share_core\n",
                 "  PRIVATE \"../../modules/camera/libcam.a\"\n",
                 "  PRIVATE \"${CMAKE_CURRENT_LIST_DIR}/../../modules/blur/libblur.a\"\n",
                 "  PRIVATE nv::host_cxx nv_runtime\n",
@@ -399,7 +399,7 @@ fn catches_cmake_unaliased_genex_bracket_comments_interface_helpers_and_dot_cmak
     // - INTERFACE nv::svg_cxx -> 1 (non-PRIVATE even though allowlisted!)
     // - PRIVATE $<$<BOOL:ON>:nv::camera_apple> -> 1
     // - PRIVATE nv_svg_cxx (un-aliased) -> 1
-    // - PRIVATE nv_nitro_bridge (un-aliased) -> 1
+    // - PRIVATE nv_share_core (un-aliased) -> 1
     // - "../../modules/camera/libcam.a" -> 1
     // - "${CMAKE_CURRENT_LIST_DIR}/../../modules/blur/libblur.a" -> 1
     // - 4 NvOsModules helpers in AppleHelpers.cmake -> 4
@@ -408,7 +408,7 @@ fn catches_cmake_unaliased_genex_bracket_comments_interface_helpers_and_dot_cmak
     // Total = 14
     assert_eq!(v.len(), 14, "exact CMake violations expected: {v:#?}");
     assert!(v.iter().any(|x| x.reason.contains("`nv_svg_cxx`")), "{v:?}");
-    assert!(v.iter().any(|x| x.reason.contains("`nv_nitro_bridge`")), "{v:?}");
+    assert!(v.iter().any(|x| x.reason.contains("`nv_share_core`")), "{v:?}");
     assert!(v.iter().any(|x| x.reason.contains("`nv::camera_apple`")), "{v:?}");
     assert!(v.iter().any(|x| x.reason.contains("`packages/modules/camera`")), "{v:?}");
     assert!(v.iter().any(|x| x.reason.contains("`packages/modules/blur`")), "{v:?}");

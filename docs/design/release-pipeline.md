@@ -524,7 +524,7 @@ All artifacts publish under `groupId = "io.github.nativeview"`, `version = "0.1.
 | 32 | `io.github.nativeview:nativeview-widgets-android` | AAR (bundles 4-ABI `libnv_widgets_jni.so`) | `packages/modules/widgets/android` | `nativeview-host-java`, `adaptive-paint`, `media-fit`, `image`, `svg`, `gauge`, `progress`, `date-text`, `toggle` |
 | 33 | `io.github.nativeview:nativeview-standard-android` | AAR | `packages/packs/standard-android` | `host-java`, `backend-{android,compose}`, `app-scene`, `clipboard`, `filesystem`, `haptics`, `linking`, `secure-store`, `system-env`, `media-fit`, and Wave 1 `{charts,date-text,gauge,image,progress,svg,text-input,toggle}-{android,compose}` |
 
-**Unpublished Gradle projects (5):** `packages/modules/canvas/{android,compose}` (L1), `packages/modules/nitro-bridge/android` (L1 `defer`), `packages/modules/camera/flutter/android` (embedded inside `nativeview_camera_flutter` pub.dev plugin), and `packages/modules/widgets/example/android` (example app).
+**Unpublished Gradle projects (4):** `packages/modules/canvas/{android,compose}`, `packages/modules/camera/flutter/android` (embedded inside `nativeview_camera_flutter` pub.dev plugin), and `packages/modules/widgets/example/android` (example app).
 
 ---
 

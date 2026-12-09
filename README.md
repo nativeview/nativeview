@@ -172,9 +172,9 @@ Most applications start with [`nativeview`](https://docs.rs/nativeview) and enab
 ---
 
 <details>
-<summary><strong>Capability Modules &amp; Platform Matrix (30 Highlighted of 41 Modules in <code>docs/progress.json</code>)</strong></summary>
+<summary><strong>Capability Modules &amp; Platform Matrix (29 Highlighted of 53 Modules in <code>docs/progress.json</code>)</strong></summary>
 
-Every capability lives as an opt-in standalone crate under `packages/modules/<cap>/` with zero core/backend coupling (full 41-module breakdown in [`docs/progress.json`](docs/progress.json)).
+Every capability lives as an opt-in standalone crate under `packages/modules/<cap>/` with zero core/backend coupling (full 53-module breakdown in [`docs/progress.json`](docs/progress.json)).
 Legend: **✓** Verified live · **◐** Cross-compiled / off-target verified · **—** Not applicable or planned.
 
 ### OS & Native Host Capabilities (13 Modules)
@@ -192,8 +192,8 @@ Legend: **✓** Verified live · **◐** Cross-compiled / off-target verified ·
 | [`storage`](packages/modules/storage) | L3 | Direct `0x0018` | ✓ | — | ✓ | ✓ | ◐ | ◐ | — | — | — |
 | [`system-env`](packages/modules/system-env) | L2 | Direct `0x0014` | ✓ | — | ✓ | ✓ | ◐ | ◐ | ✓ | ✓ | ✓ |
 | [`tv`](packages/modules/tv) | L2 | Table / Input | ✓ | — | — | ✓ | — | — | — | — | — |
-| [`video`](packages/modules/video) | L1 | Direct `0x001C` | ✓ | ✓ | ✓ | — | — | — | — | — | — |
-| [`webview`](packages/modules/webview) | L1 | Direct `0x001B` | ✓ | — | ✓ | — | — | — | — | — | — |
+| [`video`](packages/modules/video) | L2 | Direct `0x001C` | ✓ | ✓ | ✓ | ✓ | ◐ | — | ◐ | ◐ | ✓ |
+| [`webview`](packages/modules/webview) | L2 | Direct `0x001B` | ✓ | — | ✓ | ✓ | ◐ | — | ◐ | ◐ | ✓ |
 
 ### Rendering, UI & DevTools Primitives (13 Modules)
 
@@ -213,12 +213,11 @@ Legend: **✓** Verified live · **◐** Cross-compiled / off-target verified ·
 | [`toggle`](packages/modules/toggle) | L3 | `NvTable` | ✓ | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
 | [`widgets`](packages/modules/widgets) | L2 | Direct `0x001D` | ✓ | — | ✓ | ✓ | ✓ | — | — | — | — |
 
-### Web & Interop Extensions (4 Modules)
+### Web & Interop Extensions (3 Modules)
 
 | Module | Lvl | ABI / FFI | Web | Skia | Apple | Android | Win | Linux | GTK | Qt | Dart/Flut |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | [`island`](packages/modules/island) | L3 | `NvTable` | ✓ | — | — | — | — | — | — | — | — |
-| [`nitro-bridge`](packages/modules/nitro-bridge) | L1 | C++ / JNI | — | — | — | ◐ | — | — | — | — | — |
 | [`web-element`](packages/modules/web-element) | L3 | `NvTable` | ✓ | — | — | — | — | — | — | — | — |
 | [`web-html`](packages/modules/web-html) | L3 | `NvTable` | ✓ | — | — | — | — | — | — | — | — |
 
@@ -227,10 +226,9 @@ Legend: **✓** Verified live · **◐** Cross-compiled / off-target verified ·
 <details>
 <summary><strong>What's Missing / Honest Gaps</strong> (from <code>docs/progress.json</code> &amp; <code>docs/BACKLOG.md</code>)</summary>
 
-- **6 remaining L1 prototypes**: `backends/windows`, `hosts/windows-shell`, `core/interop`, `modules/nitro-bridge`, `modules/video`, and `modules/webview` — live Windows MSVC `/W4 /WX` + D3D12/UIA runs, native Linux Wayland/Vulkan/PipeWire QA, and physical iOS/Android camera instrumentation remain open.
-- **Native `WebView` & `VideoPlayer` leaves**: Apple (AppKit/UIKit/SwiftUI) + Web are live; Windows (WebView2/MF), Linux (WebKitGTK/GStreamer), Android (WebView/ExoPlayer), and Flutter adapters remain open.
-- **Runnable example apps per module**: `widgets/example/`, `app-scene/example/`, `camera/example/`, `canvas/example/`, and `svg/example/` ship today; remaining modules still need colocated multi-platform example apps.
-- **7 deferred pure-L0 stubs**: `audio`, `fonts`, `location`, `notifications`, `sensors`, `share`, and `web-auth` were deleted until backed by real OS APIs.
+- **2 remaining L1 prototypes**: `backends/windows` and `hosts/windows-shell` — live Windows MSVC `/W4 /WX` + D3D12/UIA runs, native Linux Wayland/Vulkan/PipeWire QA, and physical iOS/Android camera instrumentation remain open.
+- **Native `WebView` & `VideoPlayer` leaves**: Apple (AppKit/UIKit/SwiftUI), Android, Flutter, Skia (`video`), and Web are live; GTK4 (WebKitGTK 6.0 / GStreamer 1.0), Qt 6 (WebEngine / Multimedia), and Windows (WebView2 / MFPlay) desktop adapters are implemented with live Linux/Windows runtime QA pending.
+- **4 deferred pure-L0 stubs**: `audio`, `fonts`, `location`, and `sensors` were deleted until backed by real OS APIs.
 
 </details>
 

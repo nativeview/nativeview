@@ -1,17 +1,16 @@
 //! `release sdk-stage`: stages the unified SDK tree for `scripts/package-sdk.sh`, writes
 //! `generated-files.sha256` and `sdk-manifest.json` (artifact URLs + digests).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::LazyLock;
 
+use nativeview_progress_schema::{Level, PROGRESS_JSON_PATH, ProgressDisposition, parse_progress_json};
 use regex::Regex;
 use serde_json::{json, Value};
 
 use crate::util::{copy_tree, fail, parse_checksums, read, rel_posix, sha256_file, sorted_dir, walk_files, write, Res};
 
-const EXCLUDED_L1_MODULES: &[&str] =
-    &["canvas", "video", "webview", "blur", "storage", "web-element", "layout-yoga", "nitro-bridge"];
 const EXCLUDED_NAMES: &[&str] = &[
     "e2e", "target", "build", "node_modules", ".git", ".dart_tool", ".gradle", ".build", ".swiftpm", ".nv-cache", "dist",
     ".DS_Store",
@@ -55,7 +54,32 @@ fn copy_rel(repo: &Path, stage: &Path, rel: &str, required: bool) -> Res<()> {
     copy_tree(&src, &stage.join(rel), &|_, name, _| EXCLUDED_NAMES.contains(&name))
 }
 
+/// Module ids excluded from SDK staging, derived from `docs/progress.json`:
+/// any tracked module at `L0`/`L1` or `disposition == defer`, plus any `deferred_modules` entry.
+fn excluded_modules(repo: &Path) -> Res<BTreeSet<String>> {
+    let path = repo.join(PROGRESS_JSON_PATH);
+    let raw = read(&path).map_err(|_| crate::util::Fail {
+        code: 1,
+        msg: format!("missing or unreadable {PROGRESS_JSON_PATH} (expected at {})", path.display()),
+    })?;
+    let doc = parse_progress_json(&raw).map_err(|e| crate::util::Fail {
+        code: 1,
+        msg: format!("failed to parse {PROGRESS_JSON_PATH}: {e}"),
+    })?;
+    let mut excluded = BTreeSet::new();
+    for m in &doc.areas.modules {
+        if matches!(m.level, Level::L0 | Level::L1) || m.disposition == ProgressDisposition::Defer {
+            excluded.insert(m.id.clone());
+        }
+    }
+    for d in &doc.deferred_modules {
+        excluded.insert(d.id.clone());
+    }
+    Ok(excluded)
+}
+
 fn stage_tree(repo: &Path, stage: &Path) -> Res<()> {
+    let excluded = excluded_modules(repo)?;
     for f in ["CMakeLists.txt", "LICENSE", "LICENSE.md", "README.md"] {
         copy_rel(repo, stage, f, false)?;
     }
@@ -71,7 +95,7 @@ fn stage_tree(repo: &Path, stage: &Path) -> Res<()> {
     if modules.is_dir() {
         for entry in sorted_dir(&modules)? {
             let name = entry.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            if entry.is_dir() && !name.starts_with('.') && !EXCLUDED_L1_MODULES.contains(&name.as_str()) {
+            if entry.is_dir() && !name.starts_with('.') && !excluded.contains(&name) {
                 copy_rel(repo, stage, &format!("packages/modules/{name}"), false)?;
             }
         }
