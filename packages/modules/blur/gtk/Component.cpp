@@ -6,8 +6,10 @@
 #include <nv/host/core_resources.hpp>
 #include <nv/paint_helpers.hpp>
 
+#include <bit>
 #include <cmath>
 #include <memory>
+#include <type_traits>
 #include <unordered_map>
 
 namespace nv::blur_gtk {
@@ -38,10 +40,50 @@ namespace {
 }
 #endif
 
+struct PodBlurState {
+  uint8_t material;
+  float intensity;
+  uint8_t has_tint;
+  uint32_t tint_packed;
+  float border_radius;
+  uint8_t corner_curve;
+  float opacity;
+  uint8_t visible;
+};
+static_assert(std::is_trivially_copyable_v<PodBlurState>);
+static_assert(std::is_trivially_destructible_v<PodBlurState>);
+
+[[nodiscard]] PodBlurState to_pod(const blur_cxx::BlurSurfaceState& s) noexcept {
+  return PodBlurState{
+      .material = static_cast<uint8_t>(s.row.material),
+      .intensity = s.row.intensity,
+      .has_tint = s.row.tint.has_value() ? uint8_t{1u} : uint8_t{0u},
+      .tint_packed = s.row.tint.has_value() ? s.row.tint->packed : 0u,
+      .border_radius = s.border_radius,
+      .corner_curve = s.corner_curve,
+      .opacity = s.opacity,
+      .visible = s.visible ? uint8_t{1u} : uint8_t{0u},
+  };
+}
+
+[[nodiscard]] blur_cxx::BlurSurfaceState from_pod(const PodBlurState& p) noexcept {
+  blur_cxx::BlurSurfaceState s{};
+  s.row.material = blur_cxx::decode_material(p.material);
+  s.row.intensity = p.intensity;
+  if (p.has_tint != 0u) {
+    s.row.tint = host::Rgba{p.tint_packed};
+  }
+  s.border_radius = p.border_radius;
+  s.corner_curve = p.corner_curve;
+  s.opacity = p.opacity;
+  s.visible = p.visible != 0u;
+  return s;
+}
+
 struct NvGtkBlurWidget {
   GtkWidget parent_instance;
   GtkWidget* child_fixed;
-  blur_cxx::BlurSurfaceState state;
+  PodBlurState state;
 };
 
 struct NvGtkBlurWidgetClass {
@@ -76,7 +118,7 @@ void nv_gtk_blur_widget_snapshot(GtkWidget* widget, GtkSnapshot* snapshot) {
   const int w = gtk_widget_get_width(widget);
   const int h = gtk_widget_get_height(widget);
   if (w > 0 && h > 0) {
-    snapshot_blur_surface(snapshot, self->state, static_cast<float>(w), static_cast<float>(h));
+    snapshot_blur_surface(snapshot, from_pod(self->state), static_cast<float>(w), static_cast<float>(h));
   }
   if (self->child_fixed != nullptr) {
     gtk_widget_snapshot_child(widget, self->child_fixed, snapshot);
@@ -91,7 +133,7 @@ void nv_gtk_blur_widget_class_init(NvGtkBlurWidgetClass* klass) {
 }
 
 void nv_gtk_blur_widget_init(NvGtkBlurWidget* self) {
-  self->state = blur_cxx::BlurSurfaceState{};
+  self->state = to_pod(blur_cxx::BlurSurfaceState{});
   self->child_fixed = gtk_fixed_new();
   gtk_widget_set_parent(self->child_fixed, GTK_WIDGET(self));
 }
@@ -117,11 +159,12 @@ class GtkBlurComponent final : public nv::gtk::GtkNativeViewComponent {
   void mount_batch(nv::gtk::GtkNativeSyncContext&, const host::SceneReader&, const host::SceneTables&,
                    std::span<host::MountItem<GtkWidget*>> items, host::ResourceLookup) override {
     for (auto& it : items) {
+      // Detach any prior weak pointer for `it.id` before overwriting to prevent write-after-free.
+      remove_entry(it.id);
       GtkWidget* w = nv_gtk_blur_widget_new();
       auto entry = std::make_unique<Entry>();
       entry->id = it.id;
-      entry->widget = w;
-      g_object_add_weak_pointer(G_OBJECT(w), reinterpret_cast<gpointer*>(&entry->widget));
+      entry->attach_weak(w);
       entries_.insert_or_assign(it.id, std::move(entry));
       *it.handle = w;
     }
@@ -139,8 +182,10 @@ class GtkBlurComponent final : public nv::gtk::GtkNativeViewComponent {
       const auto next = blur_cxx::BlurSurfaceState::read_node(scene, tables, table, it.index, *row_idx);
       if (!next) continue;
       auto* blur_w = reinterpret_cast<NvGtkBlurWidget*>(w);
-      if (!(blur_w->state == *next)) {
-        blur_w->state = *next;
+      if (!(from_pod(blur_w->state) == *next)) {
+        blur_w->state = to_pod(*next);
+        // Apply node opacity once at the GtkWidget level (idempotent with `NvGtkHost::apply_node`).
+        gtk_widget_set_opacity(w, static_cast<double>(next->opacity));
         gtk_widget_queue_draw(w);
       }
     }
@@ -151,12 +196,6 @@ class GtkBlurComponent final : public nv::gtk::GtkNativeViewComponent {
   }
 
   void clear() noexcept override {
-    for (auto& [_, entry] : entries_) {
-      if (entry != nullptr && entry->widget != nullptr) {
-        g_object_remove_weak_pointer(G_OBJECT(entry->widget), reinterpret_cast<gpointer*>(&entry->widget));
-        entry->widget = nullptr;
-      }
-    }
     entries_.clear();
   }
 
@@ -164,16 +203,30 @@ class GtkBlurComponent final : public nv::gtk::GtkNativeViewComponent {
   struct Entry {
     uint32_t id = 0u;
     GtkWidget* widget = nullptr;
+
+    Entry() = default;
+    Entry(const Entry&) = delete;
+    Entry& operator=(const Entry&) = delete;
+    ~Entry() noexcept { detach_weak(); }
+
+    void attach_weak(GtkWidget* w) noexcept {
+      detach_weak();
+      widget = w;
+      if (widget != nullptr) {
+        g_object_add_weak_pointer(G_OBJECT(widget), reinterpret_cast<gpointer*>(&widget));
+      }
+    }
+
+    void detach_weak() noexcept {
+      if (widget != nullptr) {
+        g_object_remove_weak_pointer(G_OBJECT(widget), reinterpret_cast<gpointer*>(&widget));
+        widget = nullptr;
+      }
+    }
   };
 
   void remove_entry(uint32_t id) noexcept {
-    const auto it = entries_.find(id);
-    if (it == entries_.end()) return;
-    if (it->second != nullptr && it->second->widget != nullptr) {
-      g_object_remove_weak_pointer(G_OBJECT(it->second->widget), reinterpret_cast<gpointer*>(&it->second->widget));
-      it->second->widget = nullptr;
-    }
-    entries_.erase(it);
+    entries_.erase(id);
   }
 
   std::unordered_map<uint32_t, std::unique_ptr<Entry>> entries_;
@@ -219,9 +272,10 @@ void snapshot_blur_surface(GtkSnapshot* snapshot, const blur_cxx::BlurSurfaceSta
 
   if (blur_radius > 0.0f) {
     // Emit a genuine GSK blur node (`GskBlurNode`) with the frosted material plate inside.
+    // Node opacity is applied once on the `GtkWidget` via `gtk_widget_set_opacity`, so do not
+    // multiply color alpha by `state.opacity` here.
     gtk_snapshot_push_blur(snapshot, static_cast<double>(blur_radius));
-    const host::Rgba frost =
-        blur_cxx::scale_alpha(blur_cxx::material_frost_tint(state.row.material, state.row.intensity), state.opacity);
+    const host::Rgba frost = blur_cxx::material_frost_tint(state.row.material, state.row.intensity);
     if (frost.a() > 0u) {
       const GdkRGBA gdk_frost = to_gdk_rgba(frost);
       gtk_snapshot_append_color(snapshot, &gdk_frost, &bounds);
@@ -230,11 +284,8 @@ void snapshot_blur_surface(GtkSnapshot* snapshot, const blur_cxx::BlurSurfaceSta
   }
 
   if (tint.has_value()) {
-    const host::Rgba scaled = blur_cxx::scale_alpha(*tint, state.opacity);
-    if (scaled.a() > 0u) {
-      const GdkRGBA gdk_tint = to_gdk_rgba(scaled);
-      gtk_snapshot_append_color(snapshot, &gdk_tint, &bounds);
-    }
+    const GdkRGBA gdk_tint = to_gdk_rgba(*tint);
+    gtk_snapshot_append_color(snapshot, &gdk_tint, &bounds);
   }
 
   gtk_snapshot_pop(snapshot);

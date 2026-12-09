@@ -1,12 +1,13 @@
 // `nv.blur_surface` Windows Direct2D `PaintComponent`: `CLSID_D2D1GaussianBlur` `ID2D1Effect`
-// over backdrop capture (or `CLSID_D2D1Flood` frosted plate when the target surface cannot be read),
-// rounded / G2 continuous squircle clip, explicit tint overlay, and tint fallback on D2D 1.0 targets.
+// over a `ceil(3 * sigma)`-padded device-space backdrop capture (drawn with identity transform at
+// the exact unshifted DIP origin) or `CLSID_D2D1Flood` frosted plate fallback, plus explicit tint
+// overlay and tint fallback on D2D 1.0 targets.
 #include <nv/blur/windows/paint_component.hpp>
 
 #include <nv/host/core_resources.hpp>
-#include <nv/paint_helpers.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 #if defined(_WIN32)
@@ -15,46 +16,83 @@
 
 namespace nv::blur_windows {
 
+BackdropCaptureRect compute_backdrop_capture_rect(const NvLayoutRect& dst, const Matrix2D& xform, float dpi_x,
+                                                  float dpi_y, uint32_t bmp_w, uint32_t bmp_h,
+                                                  float sigma_dip) noexcept {
+  BackdropCaptureRect out{};
+  if (bmp_w == 0u || bmp_h == 0u) return out;
+  if (!std::isfinite(dst.x) || !std::isfinite(dst.y) || !std::isfinite(dst.width) || !std::isfinite(dst.height) ||
+      dst.width <= 0.0f || dst.height <= 0.0f) {
+    return out;
+  }
+
+  const float sx = (std::isfinite(dpi_x) && dpi_x > 0.0f) ? (dpi_x / 96.0f) : 1.0f;
+  const float sy = (std::isfinite(dpi_y) && dpi_y > 0.0f) ? (dpi_y / 96.0f) : 1.0f;
+
+  const float left = dst.x;
+  const float top = dst.y;
+  const float right = dst.x + dst.width;
+  const float bottom = dst.y + dst.height;
+  const std::array<std::pair<float, float>, 4> corners = {{
+      {left, top},
+      {right, top},
+      {right, bottom},
+      {left, bottom},
+  }};
+
+  float min_px_x = 0.0f;
+  float min_px_y = 0.0f;
+  float max_px_x = 0.0f;
+  float max_px_y = 0.0f;
+  for (size_t i = 0; i < corners.size(); ++i) {
+    const float cx = corners[i].first;
+    const float cy = corners[i].second;
+    const float px = (cx * xform.m11 + cy * xform.m21 + xform.dx) * sx;
+    const float py = (cx * xform.m12 + cy * xform.m22 + xform.dy) * sy;
+    if (!std::isfinite(px) || !std::isfinite(py)) return out;
+    if (i == 0u) {
+      min_px_x = max_px_x = px;
+      min_px_y = max_px_y = py;
+    } else {
+      min_px_x = std::min(min_px_x, px);
+      max_px_x = std::max(max_px_x, px);
+      min_px_y = std::min(min_px_y, py);
+      max_px_y = std::max(max_px_y, py);
+    }
+  }
+
+  const float scale_x = std::hypot(xform.m11, xform.m21);
+  const float scale_y = std::hypot(xform.m12, xform.m22);
+  const float scale_avg = 0.5f * (scale_x + scale_y);
+  const float safe_sigma = (std::isfinite(sigma_dip) && sigma_dip > 0.0f) ? sigma_dip : 0.0f;
+  const float effective_sigma =
+      std::clamp(safe_sigma * (std::isfinite(scale_avg) && scale_avg > 0.0f ? scale_avg : 1.0f), 0.0f, kMaxD2DBlurSigma);
+  const float pad_px_x = std::ceil(3.0f * effective_sigma * sx);
+  const float pad_px_y = std::ceil(3.0f * effective_sigma * sy);
+
+  const int64_t bw = static_cast<int64_t>(bmp_w);
+  const int64_t bh = static_cast<int64_t>(bmp_h);
+  const int64_t x0 = std::clamp<int64_t>(static_cast<int64_t>(std::floor(min_px_x - pad_px_x)), 0, bw);
+  const int64_t y0 = std::clamp<int64_t>(static_cast<int64_t>(std::floor(min_px_y - pad_px_y)), 0, bh);
+  const int64_t x1 = std::clamp<int64_t>(static_cast<int64_t>(std::ceil(max_px_x + pad_px_x)), x0, bw);
+  const int64_t y1 = std::clamp<int64_t>(static_cast<int64_t>(std::ceil(max_px_y + pad_px_y)), y0, bh);
+
+  out.x0 = static_cast<uint32_t>(x0);
+  out.y0 = static_cast<uint32_t>(y0);
+  out.x1 = static_cast<uint32_t>(x1);
+  out.y1 = static_cast<uint32_t>(y1);
+  out.dip_x = static_cast<float>(x0) / sx;
+  out.dip_y = static_cast<float>(y0) / sy;
+  out.blur_sigma_dip = effective_sigma;
+  return out;
+}
+
 #if defined(_WIN32)
 namespace {
-
-constexpr float kMaxD2DBlurSigma = 250.0f;
 
 [[nodiscard]] D2D1_COLOR_F to_d2d_color(host::Rgba c) noexcept {
   return D2D1::ColorF(static_cast<float>(c.r()) / 255.0f, static_cast<float>(c.g()) / 255.0f,
                       static_cast<float>(c.b()) / 255.0f, static_cast<float>(c.a()) / 255.0f);
-}
-
-[[nodiscard]] ID2D1Geometry* build_clip_geometry(ID2D1Factory* factory, const D2D1_RECT_F& bounds, float radius,
-                                                 uint8_t corner_curve) noexcept {
-  if (factory == nullptr || radius <= 0.0f) return nullptr;
-  if (corner_curve == NV_CORNER_CURVE_CONTINUOUS) {
-    ID2D1PathGeometry* path = nullptr;
-    ID2D1GeometrySink* sink = nullptr;
-    if (SUCCEEDED(factory->CreatePathGeometry(&path)) && path != nullptr && SUCCEEDED(path->Open(&sink)) &&
-        sink != nullptr) {
-      host::emit_continuous_rrect(
-          bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top, radius,
-          [sink](float x, float y) { sink->BeginFigure(D2D1::Point2F(x, y), D2D1_FIGURE_BEGIN_FILLED); },
-          [sink](float x, float y) { sink->AddLine(D2D1::Point2F(x, y)); },
-          [sink](float c1x, float c1y, float c2x, float c2y, float x, float y) {
-            sink->AddBezier(D2D1::BezierSegment(D2D1::Point2F(c1x, c1y), D2D1::Point2F(c2x, c2y),
-                                                D2D1::Point2F(x, y)));
-          },
-          [sink]() { sink->EndFigure(D2D1_FIGURE_END_CLOSED); });
-      const HRESULT hr = sink->Close();
-      sink->Release();
-      if (SUCCEEDED(hr)) return path;
-      path->Release();
-    } else {
-      if (sink != nullptr) sink->Release();
-      if (path != nullptr) path->Release();
-    }
-  }
-  ID2D1RoundedRectangleGeometry* rrect = nullptr;
-  const D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(bounds, radius, radius);
-  if (FAILED(factory->CreateRoundedRectangleGeometry(&rr, &rrect))) return nullptr;
-  return rrect;
 }
 
 void fill_rect_with_color(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* shared_brush, const D2D1_RECT_F& dst,
@@ -135,12 +173,13 @@ bool WinBlurPaintComponent::ensure_effects(ID2D1DeviceContext* dc) noexcept {
   return true;
 }
 
-ID2D1Image* WinBlurPaintComponent::capture_or_flood_backdrop(ID2D1DeviceContext* dc,
-                                                             const blur_cxx::BlurSurfaceState& entry,
-                                                             const D2D1_RECT_F& dst) noexcept {
-  if (dc == nullptr) return nullptr;
+WinBlurPaintComponent::BackdropInput WinBlurPaintComponent::capture_or_flood_backdrop(
+    ID2D1DeviceContext* dc, const blur_cxx::BlurSurfaceState& entry, const D2D1_RECT_F& dst, float sigma) noexcept {
+  BackdropInput result{};
+  if (dc == nullptr) return result;
 
-  // 1) Try copying live backdrop pixels when the current D2D target is a readable ID2D1Bitmap.
+  // 1) Try copying live backdrop pixels (padded by `ceil(3 * sigma)` in device pixels) when the
+  //    current D2D target is a readable `ID2D1Bitmap`.
   ID2D1Image* target_img = nullptr;
   dc->GetTarget(&target_img);
   if (target_img != nullptr) {
@@ -152,24 +191,14 @@ ID2D1Image* WinBlurPaintComponent::capture_or_flood_backdrop(ID2D1DeviceContext*
       FLOAT dpi_x = 96.0f;
       FLOAT dpi_y = 96.0f;
       dc->GetDpi(&dpi_x, &dpi_y);
-      const float sx = dpi_x / 96.0f;
-      const float sy = dpi_y / 96.0f;
       const D2D1_SIZE_U bmp_px = target_bmp->GetPixelSize();
-      const float p_left = (dst.left * xform._11 + dst.top * xform._21 + xform._31) * sx;
-      const float p_top = (dst.left * xform._12 + dst.top * xform._22 + xform._32) * sy;
-      const float p_right = (dst.right * xform._11 + dst.bottom * xform._21 + xform._31) * sx;
-      const float p_bottom = (dst.right * xform._12 + dst.bottom * xform._22 + xform._32) * sy;
-      const LONG x0 = std::clamp<LONG>(static_cast<LONG>(std::floor(std::min(p_left, p_right))), 0,
-                                       static_cast<LONG>(bmp_px.width));
-      const LONG y0 = std::clamp<LONG>(static_cast<LONG>(std::floor(std::min(p_top, p_bottom))), 0,
-                                       static_cast<LONG>(bmp_px.height));
-      const LONG x1 = std::clamp<LONG>(static_cast<LONG>(std::ceil(std::max(p_left, p_right))), x0,
-                                       static_cast<LONG>(bmp_px.width));
-      const LONG y1 = std::clamp<LONG>(static_cast<LONG>(std::ceil(std::max(p_top, p_bottom))), y0,
-                                       static_cast<LONG>(bmp_px.height));
-      const UINT32 cw = static_cast<UINT32>(x1 - x0);
-      const UINT32 ch = static_cast<UINT32>(y1 - y0);
-      if (cw > 0u && ch > 0u) {
+      const NvLayoutRect local_rect{dst.left, dst.top, dst.right - dst.left, dst.bottom - dst.top};
+      const Matrix2D mat{xform._11, xform._12, xform._21, xform._22, xform._31, xform._32};
+      const BackdropCaptureRect cap =
+          compute_backdrop_capture_rect(local_rect, mat, dpi_x, dpi_y, bmp_px.width, bmp_px.height, sigma);
+      if (!cap.empty()) {
+        const UINT32 cw = cap.width();
+        const UINT32 ch = cap.height();
         if (backdrop_copy_ == nullptr || backdrop_copy_w_ != cw || backdrop_copy_h_ != ch) {
           if (backdrop_copy_ != nullptr) {
             backdrop_copy_->Release();
@@ -188,13 +217,17 @@ ID2D1Image* WinBlurPaintComponent::capture_or_flood_backdrop(ID2D1DeviceContext*
         }
         if (backdrop_copy_ != nullptr) {
           const D2D1_POINT_2U dest_pt = D2D1::Point2U(0u, 0u);
-          const D2D1_RECT_U src_rc = D2D1::RectU(static_cast<UINT32>(x0), static_cast<UINT32>(y0),
-                                                 static_cast<UINT32>(x1), static_cast<UINT32>(y1));
+          const D2D1_RECT_U src_rc = D2D1::RectU(cap.x0, cap.y0, cap.x1, cap.y1);
           if (SUCCEEDED(backdrop_copy_->CopyFromBitmap(&dest_pt, target_bmp, &src_rc))) {
             target_bmp->Release();
             target_img->Release();
             backdrop_copy_->AddRef();
-            return backdrop_copy_;
+            result.image = backdrop_copy_;
+            result.is_device_space = true;
+            result.dip_x = cap.dip_x;
+            result.dip_y = cap.dip_y;
+            result.blur_sigma_dip = cap.blur_sigma_dip;
+            return result;
           }
         }
       }
@@ -205,24 +238,30 @@ ID2D1Image* WinBlurPaintComponent::capture_or_flood_backdrop(ID2D1DeviceContext*
 
   // 2) Fallback input: `CLSID_D2D1Flood` filled with premultiplied material frost color so
   //    `CLSID_D2D1GaussianBlur` always runs cleanly even on non-readable swapchain backbuffers.
+  //    `D2DRenderer` already wraps nodes with `opacity < 1` in an opacity layer, so do not
+  //    multiply by `entry.opacity` here.
   if (flood_effect_ == nullptr) {
     if (FAILED(dc->CreateEffect(CLSID_D2D1Flood, &flood_effect_)) || flood_effect_ == nullptr) {
       if (flood_effect_ != nullptr) {
         flood_effect_->Release();
         flood_effect_ = nullptr;
       }
-      return nullptr;
+      return result;
     }
   }
-  const host::Rgba frost =
-      blur_cxx::scale_alpha(blur_cxx::material_frost_tint(entry.row.material, entry.row.intensity), entry.opacity);
+  const host::Rgba frost = blur_cxx::material_frost_tint(entry.row.material, entry.row.intensity);
   const D2D1_COLOR_F c = to_d2d_color(frost);
   if (FAILED(flood_effect_->SetValue(D2D1_FLOOD_PROP_COLOR, D2D1::Vector4F(c.r * c.a, c.g * c.a, c.b * c.a, c.a)))) {
-    return nullptr;
+    return result;
   }
   ID2D1Image* out = nullptr;
   flood_effect_->GetOutput(&out);
-  return out;
+  result.image = out;
+  result.is_device_space = false;
+  result.dip_x = dst.left;
+  result.dip_y = dst.top;
+  result.blur_sigma_dip = sigma;
+  return result;
 }
 #endif
 
@@ -240,81 +279,68 @@ bool WinBlurPaintComponent::paint(nv::win::WinPaintContext& ctx, uint32_t node_i
 
   const D2D1_RECT_F dst = D2D1::RectF(content_rect.x, content_rect.y, content_rect.x + content_rect.width,
                                       content_rect.y + content_rect.height);
-  const float radius = entry->clamped_radius(content_rect.width, content_rect.height);
   const float sigma = std::clamp(entry->blur_radius_px(), 0.0f, kMaxD2DBlurSigma);
   const auto tint = entry->effective_tint();
 
-  auto draw_body = [&]() -> bool {
-    bool drew = false;
-    if (ctx.dc != nullptr && sigma > 0.0f && ensure_effects(ctx.dc)) {
-      ID2D1Image* input = capture_or_flood_backdrop(ctx.dc, *entry, dst);
-      if (input != nullptr) {
-        blur_effect_->SetInput(0, input);
-        const HRESULT hr_sd = blur_effect_->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, sigma);
-        const HRESULT hr_bm = blur_effect_->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_HARD);
-        // `D2D1_GAUSSIANBLUR_OPTIMIZATION_BALANCED` is `1u` (omitted from some MinGW-w64 headers).
-        constexpr UINT32 kBlurOptimizationBalanced = 1u;
-        const HRESULT hr_op =
-            blur_effect_->SetValue(D2D1_GAUSSIANBLUR_PROP_OPTIMIZATION, kBlurOptimizationBalanced);
-        if (SUCCEEDED(hr_sd) && SUCCEEDED(hr_bm) && SUCCEEDED(hr_op)) {
-          ID2D1Image* blurred = nullptr;
-          blur_effect_->GetOutput(&blurred);
-          if (blurred != nullptr) {
-            const D2D1_POINT_2F origin = D2D1::Point2F(dst.left, dst.top);
+  // `D2DRenderer::paint_before_components` already enforces the rounded/continuous clip layer and
+  // `D2DRenderer::enter` already applies node opacity. Use a cheap axis-aligned clip to bound the
+  // `ceil(3 * sigma)`-padded blur image and infinite flood output to `dst` without allocating a
+  // duplicate per-frame `ID2D1Layer`.
+  ctx.rt->PushAxisAlignedClip(&dst, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+
+  bool drew = false;
+  if (ctx.dc != nullptr && sigma > 0.0f && ensure_effects(ctx.dc)) {
+    const BackdropInput input = capture_or_flood_backdrop(ctx.dc, *entry, dst, sigma);
+    if (input.image != nullptr) {
+      blur_effect_->SetInput(0, input.image);
+      const HRESULT hr_sd =
+          blur_effect_->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, input.blur_sigma_dip);
+      const HRESULT hr_bm = blur_effect_->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_HARD);
+      // `D2D1_GAUSSIANBLUR_OPTIMIZATION_BALANCED` is `1u` (omitted from some MinGW-w64 headers).
+      constexpr UINT32 kBlurOptimizationBalanced = 1u;
+      const HRESULT hr_op =
+          blur_effect_->SetValue(D2D1_GAUSSIANBLUR_PROP_OPTIMIZATION, kBlurOptimizationBalanced);
+      if (SUCCEEDED(hr_sd) && SUCCEEDED(hr_bm) && SUCCEEDED(hr_op)) {
+        ID2D1Image* blurred = nullptr;
+        blur_effect_->GetOutput(&blurred);
+        if (blurred != nullptr) {
+          const D2D1_POINT_2F origin = D2D1::Point2F(input.dip_x, input.dip_y);
+          if (input.is_device_space) {
+            D2D1_MATRIX_3X2_F prev_xform = D2D1::Matrix3x2F::Identity();
+            ctx.dc->GetTransform(&prev_xform);
+            ctx.dc->SetTransform(D2D1::Matrix3x2F::Identity());
             ctx.dc->DrawImage(blurred, &origin, nullptr, D2D1_INTERPOLATION_MODE_LINEAR,
                               D2D1_COMPOSITE_MODE_SOURCE_OVER);
-            blurred->Release();
-            drew = true;
+            ctx.dc->SetTransform(prev_xform);
+          } else {
+            ctx.dc->DrawImage(blurred, &origin, nullptr, D2D1_INTERPOLATION_MODE_LINEAR,
+                              D2D1_COMPOSITE_MODE_SOURCE_OVER);
           }
+          blurred->Release();
+          drew = true;
         }
-        blur_effect_->SetInput(0, nullptr);
-        input->Release();
       }
+      blur_effect_->SetInput(0, nullptr);
+      input.image->Release();
     }
-
-    if (!drew && sigma > 0.0f) {
-      // D2D 1.0 / effect-unavailable fallback: fill translucent frosted plate.
-      const host::Rgba frost =
-          blur_cxx::scale_alpha(blur_cxx::material_frost_tint(entry->row.material, entry->row.intensity),
-                                entry->opacity);
-      if (frost.a() > 0u) {
-        fill_rect_with_color(ctx.rt, ctx.brush, dst, frost);
-        drew = true;
-      }
-    }
-
-    if (tint.has_value()) {
-      const host::Rgba scaled = blur_cxx::scale_alpha(*tint, entry->opacity);
-      if (scaled.a() > 0u) {
-        fill_rect_with_color(ctx.rt, ctx.brush, dst, scaled);
-        drew = true;
-      }
-    }
-    return drew;
-  };
-
-  bool painted = false;
-  if (radius > 0.0f && ctx.factory != nullptr) {
-    ID2D1Geometry* mask = build_clip_geometry(ctx.factory, dst, radius, entry->corner_curve);
-    ID2D1Layer* layer = nullptr;
-    if (mask != nullptr && SUCCEEDED(ctx.rt->CreateLayer(&layer)) && layer != nullptr) {
-      const D2D1_LAYER_PARAMETERS params = D2D1::LayerParameters(
-          dst, mask, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), 1.0f, nullptr, D2D1_LAYER_OPTIONS_NONE);
-      ctx.rt->PushLayer(&params, layer);
-      painted = draw_body();
-      ctx.rt->PopLayer();
-      layer->Release();
-      mask->Release();
-      return painted;
-    }
-    if (layer != nullptr) layer->Release();
-    if (mask != nullptr) mask->Release();
   }
 
-  ctx.rt->PushAxisAlignedClip(&dst, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-  painted = draw_body();
+  if (!drew && sigma > 0.0f) {
+    // D2D 1.0 / effect-unavailable fallback: fill translucent frosted plate.
+    const host::Rgba frost = blur_cxx::material_frost_tint(entry->row.material, entry->row.intensity);
+    if (frost.a() > 0u) {
+      fill_rect_with_color(ctx.rt, ctx.brush, dst, frost);
+      drew = true;
+    }
+  }
+
+  if (tint.has_value()) {
+    fill_rect_with_color(ctx.rt, ctx.brush, dst, *tint);
+    drew = true;
+  }
+
   ctx.rt->PopAxisAlignedClip();
-  return painted;
+  return drew;
 #else
   (void)ctx;
   (void)node_id;

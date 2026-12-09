@@ -5,6 +5,7 @@
 
 #include <QApplication>
 #include <QGraphicsBlurEffect>
+#include <QGraphicsOpacityEffect>
 #include <QImage>
 #include <QPainter>
 #include <QWidget>
@@ -95,17 +96,20 @@ void test_qt_widgets_blur_component() {
     QImage rendered(64, 64, QImage::Format_RGBA8888_Premultiplied);
     rendered.fill(Qt::transparent);
     handle->render(&rendered);
-    CHECK(rendered.pixelColor(32, 32).alpha() > 80);
+    const int full_alpha = rendered.pixelColor(32, 32).alpha();
+    CHECK(full_alpha > 80);
     CHECK(rendered.pixelColor(0, 0).alpha() == 0);
+    CHECK(qobject_cast<QGraphicsOpacityEffect*>(handle->graphicsEffect()) == nullptr);
   }
 
-  // Update to Thick @ 0.5 -> 12px blur.
+  // Update to Thick @ 0.5 -> 12px blur with opacity 0.5 applied consistently via widget opacity.
   fx.set_blur_node(nid, {
       .material_raw = NV_BLUR_MATERIAL_THICK,
       .intensity = 0.5f,
       .tint_rgba = tint,
       .border_radius = 12.0f,
       .corner_curve = NV_CORNER_CURVE_CIRCULAR,
+      .opacity = 0.5f,
   });
   {
     const auto reader = fx.open_scene(2u);
@@ -116,14 +120,17 @@ void test_qt_widgets_blur_component() {
     bundle.widget->sync_batch(ctx, reader, tables, *tbl, sync_items, {});
     QGraphicsBlurEffect* blur_fx = find_blur_effect(handle);
     CHECK(blur_fx != nullptr && blur_fx->isEnabled() && approx(blur_fx->blurRadius(), 12.0));
+    auto* opacity_fx = qobject_cast<QGraphicsOpacityEffect*>(handle->graphicsEffect());
+    CHECK(opacity_fx != nullptr && approx(opacity_fx->opacity(), 0.5));
   }
 
-  // Intensity 0 disables QGraphicsBlurEffect cleanly.
+  // Opacity 0 disables blur effect and emits zero pixels.
   fx.set_blur_node(nid, {
-      .material_raw = NV_BLUR_MATERIAL_REGULAR,
-      .intensity = 0.0f,
+      .material_raw = NV_BLUR_MATERIAL_THICK,
+      .intensity = 1.0f,
       .tint_rgba = tint,
-      .border_radius = 0.0f,
+      .border_radius = 12.0f,
+      .opacity = 0.0f,
   });
   {
     const auto reader = fx.open_scene(3u);
@@ -133,7 +140,31 @@ void test_qt_widgets_blur_component() {
     const std::array<nv::host::SyncItem<QWidget*>, 1> sync_items = {{{nid, nv::host::node_index(nid), 0u, &handle}}};
     bundle.widget->sync_batch(ctx, reader, tables, *tbl, sync_items, {});
     QGraphicsBlurEffect* blur_fx = find_blur_effect(handle);
+    CHECK(blur_fx != nullptr && !blur_fx->isEnabled());
+    QImage zero_img(64, 64, QImage::Format_RGBA8888_Premultiplied);
+    zero_img.fill(Qt::transparent);
+    handle->render(&zero_img);
+    CHECK(zero_img.pixelColor(32, 32).alpha() == 0);
+  }
+
+  // Intensity 0 + opacity 1 disables QGraphicsBlurEffect and clears QGraphicsOpacityEffect cleanly.
+  fx.set_blur_node(nid, {
+      .material_raw = NV_BLUR_MATERIAL_REGULAR,
+      .intensity = 0.0f,
+      .tint_rgba = tint,
+      .border_radius = 0.0f,
+      .opacity = 1.0f,
+  });
+  {
+    const auto reader = fx.open_scene(4u);
+    nv::host::SceneTables tables;
+    tables.bind(reader);
+    const auto tbl = reader.find_table(nv::host::Key64{NV_TABLE_BLUR_SURFACE_KEY});
+    const std::array<nv::host::SyncItem<QWidget*>, 1> sync_items = {{{nid, nv::host::node_index(nid), 0u, &handle}}};
+    bundle.widget->sync_batch(ctx, reader, tables, *tbl, sync_items, {});
+    QGraphicsBlurEffect* blur_fx = find_blur_effect(handle);
     CHECK(blur_fx != nullptr && !blur_fx->isEnabled() && approx(blur_fx->blurRadius(), 0.0));
+    CHECK(qobject_cast<QGraphicsOpacityEffect*>(handle->graphicsEffect()) == nullptr);
   }
 
   std::array<nv::host::UnmountItem<QWidget*>, 1> unmount_items = {{{nid, nv::host::node_index(nid), 0u, handle}}};
@@ -191,6 +222,51 @@ void test_qt_quick_blur_component() {
     }
     CHECK(out.pixelColor(32, 32).alpha() > 100);
     CHECK(out.pixelColor(0, 0).alpha() == 0);
+    CHECK(approx(handle->opacity(), 1.0));
+
+    // Sync opacity = 0.5 -> applied on QQuickItem without double-scaling paint().
+    fx.set_blur_node(nid, {
+        .material_raw = NV_BLUR_MATERIAL_CHROME,
+        .intensity = 1.0f,
+        .tint_rgba = tint,
+        .border_radius = 14.0f,
+        .corner_curve = NV_CORNER_CURVE_CONTINUOUS,
+        .opacity = 0.5f,
+    });
+    const auto reader2 = fx.open_scene(2u);
+    nv::host::SceneTables tables2;
+    tables2.bind(reader2);
+    const auto tbl2 = reader2.find_table(nv::host::Key64{NV_TABLE_BLUR_SURFACE_KEY});
+    CHECK(tbl2.has_value());
+    if (tbl2) {
+      quick->sync_batch(ctx, reader2, tables2, *tbl2, sync_items, {});
+      CHECK(approx(handle->opacity(), 0.5));
+    }
+
+    // Sync opacity = 0 -> skips paint cleanly.
+    fx.set_blur_node(nid, {
+        .material_raw = NV_BLUR_MATERIAL_CHROME,
+        .intensity = 1.0f,
+        .tint_rgba = tint,
+        .border_radius = 14.0f,
+        .opacity = 0.0f,
+    });
+    const auto reader3 = fx.open_scene(3u);
+    nv::host::SceneTables tables3;
+    tables3.bind(reader3);
+    const auto tbl3 = reader3.find_table(nv::host::Key64{NV_TABLE_BLUR_SURFACE_KEY});
+    CHECK(tbl3.has_value());
+    if (tbl3) {
+      quick->sync_batch(ctx, reader3, tables3, *tbl3, sync_items, {});
+      CHECK(approx(handle->opacity(), 0.0));
+      QImage zero_out(64, 64, QImage::Format_RGBA8888_Premultiplied);
+      zero_out.fill(Qt::transparent);
+      {
+        QPainter p(&zero_out);
+        painted->paint(&p);
+      }
+      CHECK(zero_out.pixelColor(32, 32).alpha() == 0);
+    }
   }
 
   std::array<nv::host::UnmountItem<QQuickItem*>, 1> unmount_items = {{{nid, nv::host::node_index(nid), 0u, handle}}};

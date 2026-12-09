@@ -8,6 +8,7 @@
 
 #include <QColor>
 #include <QGraphicsBlurEffect>
+#include <QGraphicsOpacityEffect>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPointer>
@@ -102,14 +103,14 @@ class NvQtBlurBackdrop final : public QWidget {
     if (blur_effect_ != nullptr) {
       blur_effect_->set_clip_spec(state_.border_radius, state_.corner_curve);
       blur_effect_->setBlurRadius(static_cast<qreal>(radius_px));
-      blur_effect_->setEnabled(state_.visible && radius_px > 0.0f);
+      blur_effect_->setEnabled(state_.has_effect() && radius_px > 0.0f);
     }
     update();
   }
 
  protected:
   void paintEvent(QPaintEvent*) override {
-    if (!state_.visible) return;
+    if (!state_.has_effect()) return;
     const float blur_px = state_.blur_radius_px();
     if (blur_px <= 0.0f) return;
     const QRectF box(rect());
@@ -144,7 +145,7 @@ class NvQtBlurTintLayer final : public QWidget {
 
  protected:
   void paintEvent(QPaintEvent*) override {
-    if (!state_.visible) return;
+    if (!state_.has_effect()) return;
     const auto tint = state_.effective_tint();
     if (!tint.has_value()) return;
     const QRectF box(rect());
@@ -190,6 +191,18 @@ class NvQtBlurWidget final : public QWidget {
     setProperty("nvBlurMaterial", QVariant::fromValue<int>(static_cast<int>(state_.row.material)));
     setProperty("nvBlurIntensity", QVariant::fromValue<double>(static_cast<double>(state_.row.intensity)));
     setProperty("nvBlurHasTint", QVariant::fromValue<bool>(state_.effective_tint().has_value()));
+    // Apply node opacity once at the widget level (idempotent with `NvQtWidget::update_geometry`
+    // so both hosted and standalone renders apply `state_.opacity` consistently without `opacity^2`).
+    auto* opacity_fx = qobject_cast<QGraphicsOpacityEffect*>(graphicsEffect());
+    if (state_.opacity >= 0.999f) {
+      if (opacity_fx != nullptr) setGraphicsEffect(nullptr);
+    } else {
+      if (opacity_fx == nullptr) {
+        opacity_fx = new QGraphicsOpacityEffect(this);
+        setGraphicsEffect(opacity_fx);
+      }
+      opacity_fx->setOpacity(static_cast<qreal>(state_.opacity));
+    }
     backdrop_->sync_state(state_);
     tint_->sync_state(state_);
     update();

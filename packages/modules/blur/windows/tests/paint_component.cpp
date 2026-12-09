@@ -5,6 +5,7 @@
 #include "../../cxx/tests/scene_helper.hpp"
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -21,6 +22,59 @@ void check_impl(bool cond, const char* expr, int line) {
 }
 
 #define CHECK(expr) check_impl(static_cast<bool>(expr), #expr, __LINE__)
+
+bool approx(float a, float b, float eps = 1e-3f) { return std::fabs(a - b) <= eps; }
+
+void test_backdrop_capture_geometry() {
+  using namespace nv::blur_windows;
+
+  // 1) Identity transform at 96 DPI: expands by ceil(3 * sigma) on all sides.
+  {
+    const auto cap =
+        compute_backdrop_capture_rect(NvLayoutRect{100.0f, 120.0f, 80.0f, 60.0f}, Matrix2D{}, 96.0f, 96.0f, 500u, 500u,
+                                      10.0f);
+    CHECK(!cap.empty());
+    CHECK(cap.x0 == 70u && cap.y0 == 90u && cap.x1 == 210u && cap.y1 == 210u);
+    CHECK(approx(cap.dip_x, 70.0f) && approx(cap.dip_y, 90.0f));
+    CHECK(approx(cap.blur_sigma_dip, 10.0f));
+  }
+
+  // 2) Off-screen left/top edge: clamps cleanly to (0, 0) and preserves unshifted DIP origin (0, 0).
+  {
+    const Matrix2D shift{1.0f, 0.0f, 0.0f, 1.0f, -40.0f, -20.0f};
+    const auto cap =
+        compute_backdrop_capture_rect(NvLayoutRect{0.0f, 0.0f, 100.0f, 100.0f}, shift, 96.0f, 96.0f, 500u, 500u, 10.0f);
+    CHECK(!cap.empty());
+    CHECK(cap.x0 == 0u && cap.y0 == 0u && cap.x1 == 90u && cap.y1 == 110u);
+    CHECK(approx(cap.dip_x, 0.0f) && approx(cap.dip_y, 0.0f));
+  }
+
+  // 3) Ancestor 2x scale + 192 DPI (2x): scales sigma by 2x, pads in device pixels, returns exact x0/sx.
+  {
+    const Matrix2D scaled{2.0f, 0.0f, 0.0f, 2.0f, 50.0f, 30.0f};
+    const auto cap =
+        compute_backdrop_capture_rect(NvLayoutRect{0.0f, 0.0f, 40.0f, 20.0f}, scaled, 192.0f, 192.0f, 1000u, 1000u,
+                                      5.0f);
+    // Transformed DIP box: [50..130, 30..70] -> device px at 2x DPI: [100..260, 60..140].
+    // effective_sigma = 5 * 2 = 10 DIP -> pad_px = ceil(3 * 10 * 2) = 60 px.
+    CHECK(!cap.empty());
+    CHECK(approx(cap.blur_sigma_dip, 10.0f));
+    CHECK(cap.x0 == 40u && cap.y0 == 0u && cap.x1 == 320u && cap.y1 == 200u);
+    CHECK(approx(cap.dip_x, 20.0f) && approx(cap.dip_y, 0.0f));
+  }
+
+  // 4) 90-degree rotation encloses all four rotated corners without collapsing to a degenerate box.
+  {
+    const Matrix2D rot90{0.0f, 1.0f, -1.0f, 0.0f, 200.0f, 100.0f};
+    const auto cap =
+        compute_backdrop_capture_rect(NvLayoutRect{0.0f, 0.0f, 40.0f, 20.0f}, rot90, 96.0f, 96.0f, 500u, 500u, 4.0f);
+    // Corners map to (200,100), (200,140), (180,140), (180,100) + pad 12 -> [168..212, 88..152].
+    CHECK(!cap.empty());
+    CHECK(cap.x0 == 168u && cap.y0 == 88u && cap.x1 == 212u && cap.y1 == 152u);
+    CHECK(approx(cap.dip_x, 168.0f) && approx(cap.dip_y, 88.0f));
+    CHECK(approx(cap.blur_sigma_dip, 4.0f));
+  }
+}
 
 void sync_component(nv::blur_windows::WinBlurPaintComponent& comp, nv::blur_test::BlurSceneFixture& fx,
                     std::span<const uint32_t> dirty, std::span<const uint32_t> detached, bool full) {
@@ -214,6 +268,7 @@ void test_windows_d2d_fallback_and_refcount() {
       .tint_rgba = nv::blur_cxx::pack_rgba(20u, 40u, 80u, 128u).packed,
       .border_radius = 10.0f,
       .corner_curve = NV_CORNER_CURVE_CONTINUOUS,
+      .opacity = 0.5f,
   });
 
   FakeRenderTarget rt1;
@@ -234,6 +289,9 @@ void test_windows_d2d_fallback_and_refcount() {
     CHECK(rt1.clip_push_calls == 1 && rt1.clip_pop_calls == 1);
     CHECK(rt1.fill_rect_calls == 2);  // frosted fallback + explicit tint
     CHECK(brush.set_color_calls == 2);
+    // Tint alpha must NOT be scaled by node opacity (0.5): `D2DRenderer` already wraps the node in
+    // an opacity layer.
+    CHECK(approx(brush.color.a, 128.0f / 255.0f, 1e-2f));
 
     nv::win::WinPaintContext ctx2{};
     ctx2.rt = &rt2;
@@ -290,6 +348,7 @@ void test_windows_portable_lifecycle() {
 }  // namespace
 
 int main() {
+  test_backdrop_capture_geometry();
 #if defined(_WIN32)
   test_windows_d2d_fallback_and_refcount();
 #else

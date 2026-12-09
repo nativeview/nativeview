@@ -28,6 +28,7 @@ struct NodeScan {
   bool found_clip = false;
   bool found_mask = false;
   int color_nodes = 0;
+  float last_color_alpha = 0.0f;
 };
 
 void scan_render_node(GskRenderNode* node, NodeScan& out) {
@@ -61,6 +62,9 @@ void scan_render_node(GskRenderNode* node, NodeScan& out) {
     }
     case GSK_COLOR_NODE:
       ++out.color_nodes;
+      if (const GdkRGBA* c = gsk_color_node_get_color(node)) {
+        out.last_color_alpha = c->alpha;
+      }
       break;
     default:
       break;
@@ -141,7 +145,26 @@ void test_gsk_snapshot_blur_and_clips() {
     if (root != nullptr) gsk_render_node_unref(root);
   }
 
-  // 4) Hidden or zero-effect surface emits nothing.
+  // 4) Opacity < 1.0 does NOT double-scale GskColorNode alpha (GtkWidget applies opacity once).
+  {
+    BlurSurfaceState st;
+    st.row.material = BlurMaterial::Regular;
+    st.row.intensity = 0.0f;
+    st.row.tint = pack_rgba(10u, 20u, 30u, 200u);
+    st.opacity = 0.5f;
+
+    GtkSnapshot* snap = gtk_snapshot_new();
+    nv::blur_gtk::snapshot_blur_surface(snap, st, 64.0f, 64.0f);
+    GskRenderNode* root = gtk_snapshot_free_to_node(snap);
+    CHECK(root != nullptr);
+    NodeScan scan;
+    scan_render_node(root, scan);
+    CHECK(scan.color_nodes == 1);
+    CHECK(std::fabs(scan.last_color_alpha - (200.0f / 255.0f)) <= 1e-2f);
+    if (root != nullptr) gsk_render_node_unref(root);
+  }
+
+  // 5) Hidden or zero-effect surface emits nothing.
   {
     BlurSurfaceState st;
     st.row.material = BlurMaterial::Regular;
@@ -194,9 +217,39 @@ void test_component_lifecycle() {
   const std::array<nv::host::SyncItem<GtkWidget*>, 1> sync_items = {{{nid, nv::host::node_index(nid), 0u, &handle}}};
   comp->sync_batch(ctx, reader, tables, *tbl, sync_items, {});
 
-  std::array<nv::host::UnmountItem<GtkWidget*>, 1> unmount_items = {{{nid, nv::host::node_index(nid), 0u, handle}}};
+  // Remounting the same node_id must remove the weak pointer from `handle` before replacing the
+  // entry so finalizing `handle` never writes through a freed `Entry::widget` slot.
+  GtkWidget* handle2 = nullptr;
+  std::array<nv::host::MountItem<GtkWidget*>, 1> remount_items = {{{nid, nv::host::node_index(nid), 0u, &handle2}}};
+  comp->mount_batch(ctx, reader, tables, remount_items, {});
+  CHECK(handle2 != nullptr && handle2 != handle);
+  if (handle2 != nullptr) g_object_ref_sink(handle2);
+  g_object_unref(handle);  // Finalizes old widget while `comp` is still live.
+  handle = nullptr;
+
+  fx.set_blur_node(nid, {
+      .material_raw = NV_BLUR_MATERIAL_REGULAR,
+      .intensity = 1.0f,
+      .tint_rgba = nv::blur_cxx::pack_rgba(20u, 30u, 40u, 110u).packed,
+      .border_radius = 10.0f,
+      .corner_curve = NV_CORNER_CURVE_CIRCULAR,
+      .opacity = 0.5f,
+  });
+  const auto reader2 = fx.open_scene(2u);
+  nv::host::SceneTables tables2;
+  tables2.bind(reader2);
+  const auto tbl2 = reader2.find_table(nv::host::Key64{NV_TABLE_BLUR_SURFACE_KEY});
+  CHECK(tbl2.has_value());
+  if (tbl2 && handle2 != nullptr) {
+    const std::array<nv::host::SyncItem<GtkWidget*>, 1> sync2 = {{{nid, nv::host::node_index(nid), 0u, &handle2}}};
+    comp->sync_batch(ctx, reader2, tables2, *tbl2, sync2, {});
+    // GTK4 quantizes widget opacity to 8-bit (128/255 ≈ 0.50196).
+    CHECK(std::fabs(gtk_widget_get_opacity(handle2) - 0.5) <= 0.01);
+  }
+
+  std::array<nv::host::UnmountItem<GtkWidget*>, 1> unmount_items = {{{nid, nv::host::node_index(nid), 0u, handle2}}};
   comp->unmount_batch(ctx, unmount_items);
-  g_object_unref(handle);
+  if (handle2 != nullptr) g_object_unref(handle2);
   comp->clear();
 }
 

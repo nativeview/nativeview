@@ -1,12 +1,14 @@
 // `nv.blur_surface` Qt Quick `NativeViewComponent` (`QQuickPaintedItem`) rendering a clipped
-// rounded / G2 continuous-squircle frosted blur backdrop + optional tint overlay.
+// rounded / G2 continuous-squircle translucent frosted-surface fallback + optional tint overlay.
+// `QQuickPaintedItem` cannot sample arbitrary behind-scene framebuffer pixels without a scene-graph
+// shader effect source, so this leaf paints the resolved material frost and tint directly via
+// `QPainter` with zero per-frame offscreen image allocations.
 #include <nv/blur/qt/component.hpp>
 #include <nv/blur/spec.hpp>
 #include <nv/host/core_resources.hpp>
 #include <nv/paint_helpers.hpp>
 
 #include <QColor>
-#include <QImage>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPointer>
@@ -14,12 +16,10 @@
 #include <QRectF>
 #include <QVariant>
 
-#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <memory>
 #include <unordered_map>
-#include <vector>
 
 namespace nv::blur_qt {
 
@@ -54,53 +54,6 @@ namespace {
   return path;
 }
 
-/// Fast separable box blur (3 passes approximating Gaussian sigma) over premultiplied RGBA8888.
-void box_blur_rgba_inplace(QImage& img, int radius) {
-  if (radius <= 0 || img.isNull() || img.width() <= 1 || img.height() <= 1) return;
-  const int w = img.width();
-  const int h = img.height();
-  const int r = std::clamp(radius, 1, 32);
-  const int diam = 2 * r + 1;
-  std::vector<uint8_t> tmp(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u, 0u);
-
-  for (int pass = 0; pass < 3; ++pass) {
-    // Horizontal pass: img -> tmp
-    for (int y = 0; y < h; ++y) {
-      const uint8_t* src = img.constScanLine(y);
-      uint8_t* dst = tmp.data() + static_cast<size_t>(y) * static_cast<size_t>(w) * 4u;
-      int sum[4] = {0, 0, 0, 0};
-      for (int dx = -r; dx <= r; ++dx) {
-        const int sx = std::clamp(dx, 0, w - 1);
-        for (int c = 0; c < 4; ++c) sum[c] += src[sx * 4 + c];
-      }
-      for (int x = 0; x < w; ++x) {
-        for (int c = 0; c < 4; ++c) dst[x * 4 + c] = static_cast<uint8_t>(sum[c] / diam);
-        const int rem_x = std::clamp(x - r, 0, w - 1);
-        const int add_x = std::clamp(x + r + 1, 0, w - 1);
-        for (int c = 0; c < 4; ++c) sum[c] += static_cast<int>(src[add_x * 4 + c]) - static_cast<int>(src[rem_x * 4 + c]);
-      }
-    }
-    // Vertical pass: tmp -> img
-    for (int x = 0; x < w; ++x) {
-      int sum[4] = {0, 0, 0, 0};
-      for (int dy = -r; dy <= r; ++dy) {
-        const int sy = std::clamp(dy, 0, h - 1);
-        const uint8_t* row = tmp.data() + static_cast<size_t>(sy) * static_cast<size_t>(w) * 4u;
-        for (int c = 0; c < 4; ++c) sum[c] += row[x * 4 + c];
-      }
-      for (int y = 0; y < h; ++y) {
-        uint8_t* out = img.scanLine(y) + x * 4;
-        for (int c = 0; c < 4; ++c) out[c] = static_cast<uint8_t>(sum[c] / diam);
-        const int rem_y = std::clamp(y - r, 0, h - 1);
-        const int add_y = std::clamp(y + r + 1, 0, h - 1);
-        const uint8_t* rem_row = tmp.data() + static_cast<size_t>(rem_y) * static_cast<size_t>(w) * 4u;
-        const uint8_t* add_row = tmp.data() + static_cast<size_t>(add_y) * static_cast<size_t>(w) * 4u;
-        for (int c = 0; c < 4; ++c) sum[c] += static_cast<int>(add_row[x * 4 + c]) - static_cast<int>(rem_row[x * 4 + c]);
-      }
-    }
-  }
-}
-
 class NvQtQuickBlurItem final : public QQuickPaintedItem {
  public:
   explicit NvQtQuickBlurItem(uint32_t id, QQuickItem* parent = nullptr) : QQuickPaintedItem(parent) {
@@ -117,11 +70,13 @@ class NvQtQuickBlurItem final : public QQuickPaintedItem {
     setProperty("nvBlurMaterial", QVariant::fromValue<int>(static_cast<int>(state_.row.material)));
     setProperty("nvBlurIntensity", QVariant::fromValue<double>(static_cast<double>(state_.row.intensity)));
     setProperty("nvBlurHasTint", QVariant::fromValue<bool>(state_.effective_tint().has_value()));
+    // Apply node opacity once on the `QQuickItem` (idempotent with `NvQtQuickItem::sync_node_chrome`).
+    setOpacity(static_cast<qreal>(state_.opacity));
     update();
   }
 
   void paint(QPainter* p) override {
-    if (p == nullptr || !synced_ || !state_.visible) return;
+    if (p == nullptr || !synced_ || !state_.has_effect()) return;
     const QRectF box = boundingRect();
     const qreal w = box.width();
     const qreal h = box.height();
@@ -134,36 +89,19 @@ class NvQtQuickBlurItem final : public QQuickPaintedItem {
     const QPainterPath clip = build_clip_path(box, state_.border_radius, state_.corner_curve);
     p->save();
     p->setRenderHint(QPainter::Antialiasing, true);
-    p->setRenderHint(QPainter::SmoothPixmapTransform, true);
-    p->setClipPath(clip, Qt::IntersectClip);
+    p->setPen(Qt::NoPen);
 
+    // Direct clipped frosted-surface fallback: paint the resolved material frost plate without
+    // allocating a per-frame offscreen `QImage` or CPU blur buffer.
     if (blur_px > 0.0f) {
       const host::Rgba frost = blur_cxx::material_frost_tint(state_.row.material, state_.row.intensity);
       if (frost.a() > 0u) {
-        const int rw = std::clamp(static_cast<int>(std::ceil(w)), 1, 512);
-        const int rh = std::clamp(static_cast<int>(std::ceil(h)), 1, 512);
-        QImage plate(rw, rh, QImage::Format_RGBA8888_Premultiplied);
-        plate.fill(Qt::transparent);
-        {
-          QPainter pp(&plate);
-          pp.setRenderHint(QPainter::Antialiasing, true);
-          pp.setPen(Qt::NoPen);
-          pp.setBrush(to_qcolor(frost));
-          const float sx = static_cast<float>(rw) / static_cast<float>(w);
-          const float sy = static_cast<float>(rh) / static_cast<float>(h);
-          pp.drawPath(build_clip_path(QRectF(0.0, 0.0, rw, rh), state_.border_radius * std::min(sx, sy),
-                                      state_.corner_curve));
-        }
-        const int box_r = std::max(1, static_cast<int>(std::lround(blur_px * 0.5f)));
-        box_blur_rgba_inplace(plate, box_r);
-        p->drawImage(box, plate);
+        p->fillPath(clip, to_qcolor(frost));
       }
     }
 
     if (tint.has_value()) {
-      p->setPen(Qt::NoPen);
-      p->setBrush(to_qcolor(*tint));
-      p->drawRect(box);
+      p->fillPath(clip, to_qcolor(*tint));
     }
 
     p->restore();
