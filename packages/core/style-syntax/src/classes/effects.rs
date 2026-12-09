@@ -1,0 +1,418 @@
+//! Visual, border, typography, shadow, overflow, interaction, transform, and motion value types.
+
+use crate::css::CssLength;
+
+/// Border, outline, or ring stroke width value.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum StrokeWidth {
+    /// Explicit width in logical pixels (`0.0`, `1.0`, `2.0`, `4.0`, ...).
+    Px(f32),
+    /// `border-hairline` (1 physical device pixel).
+    Hairline,
+    /// `outline-none`.
+    None,
+    /// Arbitrary CSS length (`border-[3px]`, `ring-[0.25rem]`).
+    Length(CssLength),
+}
+
+/// Border radius scale or arbitrary length (`rounded-*`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum RadiusValue {
+    /// `rounded-none` (`0px`)
+    None,
+    /// `rounded-xs` (`2px`)
+    Xs,
+    /// `rounded-sm` (`4px`)
+    Sm,
+    /// `rounded` / `rounded-md` (`6px`)
+    Md,
+    /// `rounded-lg` (`8px`)
+    Lg,
+    /// `rounded-xl` (`12px`)
+    Xl,
+    /// `rounded-2xl` (`16px`)
+    TwoXl,
+    /// `rounded-3xl` (`24px`)
+    ThreeXl,
+    /// `rounded-full` (`9999px`)
+    Full,
+    /// Arbitrary CSS length (`rounded-[10px]`).
+    Length(CssLength),
+}
+
+/// Corner curve geometry (`corner-squircle`, `corner-round`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CornerCurveKind {
+    /// `corner-squircle` (continuous superellipse corner).
+    Squircle,
+    /// `corner-round` (standard circular arc corner).
+    Round,
+}
+
+/// Font size scale or arbitrary length (`text-xs`..`text-9xl`, `text-[14px]`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FontSizeValue {
+    /// `text-xs` (12px)
+    Xs,
+    /// `text-sm` (14px)
+    Sm,
+    /// `text-base` (16px)
+    Base,
+    /// `text-lg` (18px)
+    Lg,
+    /// `text-xl` (20px)
+    Xl,
+    /// `text-2xl` (24px)
+    TwoXl,
+    /// `text-3xl` (30px)
+    ThreeXl,
+    /// `text-4xl` (36px)
+    FourXl,
+    /// `text-5xl` (48px)
+    FiveXl,
+    /// `text-6xl` (60px)
+    SixXl,
+    /// `text-7xl` (72px)
+    SevenXl,
+    /// `text-8xl` (96px)
+    EightXl,
+    /// `text-9xl` (128px)
+    NineXl,
+    /// Arbitrary length (`text-[15px]`, `text-[1.125rem]`).
+    Length(CssLength),
+}
+
+/// Generic font family token (`font-sans`, `font-serif`, `font-mono`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FontFamilyKind {
+    /// `font-sans`
+    Sans,
+    /// `font-serif`
+    Serif,
+    /// `font-mono`
+    Mono,
+}
+
+/// Line height value (`leading-*`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LineHeightValue {
+    /// `leading-none` (1.0)
+    None,
+    /// `leading-tight` (1.25)
+    Tight,
+    /// `leading-snug` (1.375)
+    Snug,
+    /// `leading-normal` (1.5)
+    Normal,
+    /// `leading-relaxed` (1.625)
+    Relaxed,
+    /// `leading-loose` (2.0)
+    Loose,
+    /// Fixed spacing scale step (`leading-6` -> `24px`).
+    Scale(f32),
+    /// Arbitrary unitless ratio (`leading-[1.4]`).
+    Ratio(f32),
+    /// Arbitrary length (`leading-[22px]`).
+    Length(CssLength),
+}
+
+/// Letter spacing value (`tracking-*`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TrackingValue {
+    /// `tracking-tighter` (`-0.05em`)
+    Tighter,
+    /// `tracking-tight` (`-0.025em`)
+    Tight,
+    /// `tracking-normal` (`0em`)
+    Normal,
+    /// `tracking-wide` (`0.025em`)
+    Wide,
+    /// `tracking-wider` (`0.05em`)
+    Wider,
+    /// `tracking-widest` (`0.1em`)
+    Widest,
+    /// Arbitrary length (`tracking-[0.04em]`, `tracking-[1px]`).
+    Length(CssLength),
+}
+
+/// Horizontal text alignment (`text-left`, `text-center`, `text-right`, ...).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TextAlignKind {
+    /// `text-left`
+    Left,
+    /// `text-center`
+    Center,
+    /// `text-right`
+    Right,
+    /// `text-justify`
+    Justify,
+    /// `text-start`
+    Start,
+    /// `text-end`
+    End,
+}
+
+/// Text decoration line (`underline`, `line-through`, `no-underline`, `overline`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TextDecorationKind {
+    /// `underline`
+    Underline,
+    /// `line-through`
+    LineThrough,
+    /// `no-underline`
+    None,
+    /// `overline`
+    Overline,
+}
+
+/// Whitespace handling policy (`whitespace-*`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WhiteSpaceKind {
+    /// `whitespace-normal`
+    Normal,
+    /// `whitespace-nowrap`
+    NoWrap,
+    /// `whitespace-pre`
+    Pre,
+    /// `whitespace-pre-line`
+    PreLine,
+    /// `whitespace-pre-wrap`
+    PreWrap,
+    /// `whitespace-break-spaces`
+    BreakSpaces,
+}
+
+/// Word-breaking / overflow-wrap policy (`break-*`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WordBreakKind {
+    /// `break-normal`
+    Normal,
+    /// `break-words`
+    Words,
+    /// `break-all`
+    All,
+    /// `break-keep`
+    Keep,
+}
+
+/// Text selection policy (`select-*`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum UserSelectKind {
+    /// `select-none`
+    None,
+    /// `select-text`
+    Text,
+    /// `select-all`
+    All,
+    /// `select-auto`
+    Auto,
+}
+
+/// Box shadow scale token (`shadow-*`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ShadowKind {
+    /// `shadow-none`
+    None,
+    /// `shadow-2xs`
+    TwoXs,
+    /// `shadow-xs`
+    Xs,
+    /// `shadow-sm`
+    Sm,
+    /// `shadow` / `shadow-md`
+    Md,
+    /// `shadow-lg`
+    Lg,
+    /// `shadow-xl`
+    Xl,
+    /// `shadow-2xl`
+    TwoXl,
+}
+
+/// Overflow mode (`overflow-*`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OverflowKind {
+    /// `auto`
+    Auto,
+    /// `hidden`
+    Hidden,
+    /// `clip`
+    Clip,
+    /// `visible`
+    Visible,
+    /// `scroll`
+    Scroll,
+}
+
+/// Overscroll behavior (`overscroll-*`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OverscrollKind {
+    /// `auto`
+    Auto,
+    /// `contain`
+    Contain,
+    /// `none`
+    None,
+}
+
+/// Pointer cursor keyword (`cursor-*`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CursorValue {
+    /// `cursor-auto`
+    Auto,
+    /// `cursor-default`
+    Default,
+    /// `cursor-pointer`
+    Pointer,
+    /// `cursor-wait`
+    Wait,
+    /// `cursor-text`
+    Text,
+    /// `cursor-move`
+    Move,
+    /// `cursor-help`
+    Help,
+    /// `cursor-not-allowed`
+    NotAllowed,
+    /// `cursor-none`
+    None,
+    /// `cursor-context-menu`
+    ContextMenu,
+    /// `cursor-progress`
+    Progress,
+    /// `cursor-cell`
+    Cell,
+    /// `cursor-crosshair`
+    Crosshair,
+    /// `cursor-vertical-text`
+    VerticalText,
+    /// `cursor-alias`
+    Alias,
+    /// `cursor-copy`
+    Copy,
+    /// `cursor-no-drop`
+    NoDrop,
+    /// `cursor-grab`
+    Grab,
+    /// `cursor-grabbing`
+    Grabbing,
+    /// `cursor-all-scroll`
+    AllScroll,
+    /// `cursor-col-resize`
+    ColResize,
+    /// `cursor-row-resize`
+    RowResize,
+    /// `cursor-n-resize`
+    NResize,
+    /// `cursor-e-resize`
+    EResize,
+    /// `cursor-s-resize`
+    SResize,
+    /// `cursor-w-resize`
+    WResize,
+    /// `cursor-ne-resize`
+    NeResize,
+    /// `cursor-nw-resize`
+    NwResize,
+    /// `cursor-se-resize`
+    SeResize,
+    /// `cursor-sw-resize`
+    SwResize,
+    /// `cursor-ew-resize`
+    EwResize,
+    /// `cursor-ns-resize`
+    NsResize,
+    /// `cursor-nesw-resize`
+    NeswResize,
+    /// `cursor-nwse-resize`
+    NwseResize,
+    /// `cursor-zoom-in`
+    ZoomIn,
+    /// `cursor-zoom-out`
+    ZoomOut,
+}
+
+/// Touch action policy (`touch-*`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TouchActionKind {
+    /// `touch-auto`
+    Auto,
+    /// `touch-none`
+    None,
+    /// `touch-pan-x`
+    PanX,
+    /// `touch-pan-y`
+    PanY,
+    /// `touch-manipulation`
+    Manipulation,
+    /// `touch-pinch-zoom`
+    PinchZoom,
+}
+
+/// Transform origin keyword (`origin-*`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TransformOrigin {
+    /// `origin-center`
+    Center,
+    /// `origin-top`
+    Top,
+    /// `origin-top-right`
+    TopRight,
+    /// `origin-right`
+    Right,
+    /// `origin-bottom-right`
+    BottomRight,
+    /// `origin-bottom`
+    Bottom,
+    /// `origin-bottom-left`
+    BottomLeft,
+    /// `origin-left`
+    Left,
+    /// `origin-top-left`
+    TopLeft,
+}
+
+/// Element visibility (`visible`, `invisible`, `collapse`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum VisibilityKind {
+    /// `visible`
+    Visible,
+    /// `invisible`
+    Invisible,
+    /// `collapse`
+    Collapse,
+}
+
+/// Transition property group (`transition-*`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TransitionProperty {
+    /// `transition` (default color/bg/border/opacity/shadow/transform)
+    Default,
+    /// `transition-colors`
+    Colors,
+    /// `transition-opacity`
+    Opacity,
+    /// `transition-transform`
+    Transform,
+    /// `transition-shadow`
+    Shadow,
+    /// `transition-all`
+    All,
+    /// `transition-none`
+    None,
+}
+
+/// Transition easing curve (`ease-*`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EasingKind {
+    /// `ease-linear`
+    Linear,
+    /// `ease-in`
+    In,
+    /// `ease-out`
+    Out,
+    /// `ease-in-out`
+    InOut,
+    /// Arbitrary timing function (`ease-[cubic-bezier(0.4,0,0.2,1)]`).
+    Arbitrary(String),
+}

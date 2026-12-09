@@ -1,0 +1,32 @@
+[package]
+name = "nativeview-style-syntax"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Zero-proc-macro Tailwind CSS v4 and Uniwind utility class and @theme/@variant CSS parser with byte spans and edit-distance diagnostics."
+readme = "README.md"
+keywords = ["nativeview", "gui", "style", "tailwind", "css"]
+categories = ["gui", "parsing"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+nativeview-hash = { workspace = true }
+
+[dev-dependencies]
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "bench"
+harness = false
+
+[lints]
+workspace = true

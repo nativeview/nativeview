@@ -1,0 +1,374 @@
+//! Effects, overflow, overscroll, interaction, 2D transform, visibility, and transition parsers.
+
+use crate::classes::layout::parse_size_value;
+use crate::classes::utility::{
+    Axis2D, CursorValue, EasingKind, OverflowKind, OverscrollKind, ShadowKind, TouchActionKind,
+    TransformOrigin, TransitionProperty, UtilityDecl, VisibilityKind,
+};
+use crate::error::StyleSyntaxError;
+use crate::span::ByteSpan;
+
+/// Attempts to parse `raw` as an effect, overflow, interaction, transform, or transition utility.
+pub(crate) fn try_parse_motion(
+    raw: &str,
+    span: ByteSpan,
+) -> Result<Option<UtilityDecl>, StyleSyntaxError> {
+    if let Some(decl) = match_static_motion_keyword(raw) {
+        return Ok(Some(decl));
+    }
+
+    if let Some(rest) = raw.strip_prefix("opacity-") {
+        return Ok(Some(UtilityDecl::Opacity(parse_opacity(rest, raw, span)?)));
+    }
+
+    if let Some(decl) = try_parse_overflow(raw) {
+        return Ok(Some(decl));
+    }
+
+    if let Some(rest) = raw.strip_prefix("cursor-")
+        && let Some(c) = parse_cursor(rest)
+    {
+        return Ok(Some(UtilityDecl::Cursor(c)));
+    }
+
+    if let Some(decl) = try_parse_transform(raw, span)? {
+        return Ok(Some(decl));
+    }
+
+    if let Some(rest) = raw.strip_prefix("duration-") {
+        return Ok(Some(UtilityDecl::DurationMs(parse_duration_ms(rest, raw, span)?)));
+    }
+    if let Some(rest) = raw.strip_prefix("ease-")
+        && let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']'))
+    {
+        let t = inner.trim();
+        if t.is_empty() {
+            return Err(StyleSyntaxError::new(span, "empty easing function `ease-[]`"));
+        }
+        return Ok(Some(UtilityDecl::Ease(EasingKind::Arbitrary(t.replace('_', " ")))));
+    }
+
+    Ok(None)
+}
+
+fn match_static_motion_keyword(raw: &str) -> Option<UtilityDecl> {
+    let d = match raw {
+        // Shadow
+        "shadow" => UtilityDecl::Shadow(ShadowKind::Md),
+        "shadow-none" => UtilityDecl::Shadow(ShadowKind::None),
+        "shadow-2xs" => UtilityDecl::Shadow(ShadowKind::TwoXs),
+        "shadow-xs" => UtilityDecl::Shadow(ShadowKind::Xs),
+        "shadow-sm" => UtilityDecl::Shadow(ShadowKind::Sm),
+        "shadow-md" => UtilityDecl::Shadow(ShadowKind::Md),
+        "shadow-lg" => UtilityDecl::Shadow(ShadowKind::Lg),
+        "shadow-xl" => UtilityDecl::Shadow(ShadowKind::Xl),
+        "shadow-2xl" => UtilityDecl::Shadow(ShadowKind::TwoXl),
+        // Pointer events
+        "pointer-events-none" => UtilityDecl::PointerEvents(false),
+        "pointer-events-auto" => UtilityDecl::PointerEvents(true),
+        // Touch action
+        "touch-auto" => UtilityDecl::TouchAction(TouchActionKind::Auto),
+        "touch-none" => UtilityDecl::TouchAction(TouchActionKind::None),
+        "touch-pan-x" => UtilityDecl::TouchAction(TouchActionKind::PanX),
+        "touch-pan-y" => UtilityDecl::TouchAction(TouchActionKind::PanY),
+        "touch-manipulation" => UtilityDecl::TouchAction(TouchActionKind::Manipulation),
+        "touch-pinch-zoom" => UtilityDecl::TouchAction(TouchActionKind::PinchZoom),
+        // Transform origin
+        "origin-center" => UtilityDecl::TransformOrigin(TransformOrigin::Center),
+        "origin-top" => UtilityDecl::TransformOrigin(TransformOrigin::Top),
+        "origin-top-right" => UtilityDecl::TransformOrigin(TransformOrigin::TopRight),
+        "origin-right" => UtilityDecl::TransformOrigin(TransformOrigin::Right),
+        "origin-bottom-right" => UtilityDecl::TransformOrigin(TransformOrigin::BottomRight),
+        "origin-bottom" => UtilityDecl::TransformOrigin(TransformOrigin::Bottom),
+        "origin-bottom-left" => UtilityDecl::TransformOrigin(TransformOrigin::BottomLeft),
+        "origin-left" => UtilityDecl::TransformOrigin(TransformOrigin::Left),
+        "origin-top-left" => UtilityDecl::TransformOrigin(TransformOrigin::TopLeft),
+        // Isolation & visibility
+        "isolate" => UtilityDecl::Isolate(true),
+        "isolation-auto" => UtilityDecl::Isolate(false),
+        "visible" => UtilityDecl::Visibility(VisibilityKind::Visible),
+        "invisible" => UtilityDecl::Visibility(VisibilityKind::Invisible),
+        "collapse" => UtilityDecl::Visibility(VisibilityKind::Collapse),
+        // Transition & easing
+        "transition" => UtilityDecl::Transition(TransitionProperty::Default),
+        "transition-colors" => UtilityDecl::Transition(TransitionProperty::Colors),
+        "transition-opacity" => UtilityDecl::Transition(TransitionProperty::Opacity),
+        "transition-transform" => UtilityDecl::Transition(TransitionProperty::Transform),
+        "transition-shadow" => UtilityDecl::Transition(TransitionProperty::Shadow),
+        "transition-all" => UtilityDecl::Transition(TransitionProperty::All),
+        "transition-none" => UtilityDecl::Transition(TransitionProperty::None),
+        "ease-linear" => UtilityDecl::Ease(EasingKind::Linear),
+        "ease-in" => UtilityDecl::Ease(EasingKind::In),
+        "ease-out" => UtilityDecl::Ease(EasingKind::Out),
+        "ease-in-out" => UtilityDecl::Ease(EasingKind::InOut),
+        _ => return None,
+    };
+    Some(d)
+}
+
+fn parse_opacity(rest: &str, full: &str, span: ByteSpan) -> Result<f32, StyleSyntaxError> {
+    if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        let t = inner.trim();
+        if let Some(pct) = t.strip_suffix('%') {
+            if let Ok(v) = pct.parse::<f32>()
+                && v.is_finite()
+                && (0.0..=100.0).contains(&v)
+            {
+                return Ok(v / 100.0);
+            }
+        } else if let Ok(v) = t.parse::<f32>()
+            && v.is_finite()
+            && (0.0..=1.0).contains(&v)
+        {
+            return Ok(v);
+        }
+        return Err(StyleSyntaxError::new(
+            span,
+            format!("invalid arbitrary opacity `[{inner}]` in `{full}` (expected `0..=1` or `0%..=100%`)"),
+        ));
+    }
+    if let Ok(v) = rest.parse::<f32>()
+        && v.is_finite()
+        && (0.0..=100.0).contains(&v)
+    {
+        return Ok(v / 100.0);
+    }
+    Err(StyleSyntaxError::new(
+        span,
+        format!("invalid opacity `{rest}` in `{full}` (expected `0..=100`)"),
+    ))
+}
+
+fn try_parse_overflow(raw: &str) -> Option<UtilityDecl> {
+    let parse_ov = |s: &str| match s {
+        "auto" => Some(OverflowKind::Auto),
+        "hidden" => Some(OverflowKind::Hidden),
+        "clip" => Some(OverflowKind::Clip),
+        "visible" => Some(OverflowKind::Visible),
+        "scroll" => Some(OverflowKind::Scroll),
+        _ => None,
+    };
+    if let Some(r) = raw.strip_prefix("overflow-x-") {
+        return parse_ov(r).map(|kind| UtilityDecl::Overflow { axis: Axis2D::X, kind });
+    }
+    if let Some(r) = raw.strip_prefix("overflow-y-") {
+        return parse_ov(r).map(|kind| UtilityDecl::Overflow { axis: Axis2D::Y, kind });
+    }
+    if let Some(r) = raw.strip_prefix("overflow-") {
+        return parse_ov(r).map(|kind| UtilityDecl::Overflow { axis: Axis2D::Both, kind });
+    }
+    let parse_os = |s: &str| match s {
+        "auto" => Some(OverscrollKind::Auto),
+        "contain" => Some(OverscrollKind::Contain),
+        "none" => Some(OverscrollKind::None),
+        _ => None,
+    };
+    if let Some(r) = raw.strip_prefix("overscroll-x-") {
+        return parse_os(r).map(|kind| UtilityDecl::Overscroll { axis: Axis2D::X, kind });
+    }
+    if let Some(r) = raw.strip_prefix("overscroll-y-") {
+        return parse_os(r).map(|kind| UtilityDecl::Overscroll { axis: Axis2D::Y, kind });
+    }
+    if let Some(r) = raw.strip_prefix("overscroll-") {
+        return parse_os(r).map(|kind| UtilityDecl::Overscroll { axis: Axis2D::Both, kind });
+    }
+    None
+}
+
+fn parse_cursor(rest: &str) -> Option<CursorValue> {
+    let c = match rest {
+        "auto" => CursorValue::Auto,
+        "default" => CursorValue::Default,
+        "pointer" => CursorValue::Pointer,
+        "wait" => CursorValue::Wait,
+        "text" => CursorValue::Text,
+        "move" => CursorValue::Move,
+        "help" => CursorValue::Help,
+        "not-allowed" => CursorValue::NotAllowed,
+        "none" => CursorValue::None,
+        "context-menu" => CursorValue::ContextMenu,
+        "progress" => CursorValue::Progress,
+        "cell" => CursorValue::Cell,
+        "crosshair" => CursorValue::Crosshair,
+        "vertical-text" => CursorValue::VerticalText,
+        "alias" => CursorValue::Alias,
+        "copy" => CursorValue::Copy,
+        "no-drop" => CursorValue::NoDrop,
+        "grab" => CursorValue::Grab,
+        "grabbing" => CursorValue::Grabbing,
+        "all-scroll" => CursorValue::AllScroll,
+        "col-resize" => CursorValue::ColResize,
+        "row-resize" => CursorValue::RowResize,
+        "n-resize" => CursorValue::NResize,
+        "e-resize" => CursorValue::EResize,
+        "s-resize" => CursorValue::SResize,
+        "w-resize" => CursorValue::WResize,
+        "ne-resize" => CursorValue::NeResize,
+        "nw-resize" => CursorValue::NwResize,
+        "se-resize" => CursorValue::SeResize,
+        "sw-resize" => CursorValue::SwResize,
+        "ew-resize" => CursorValue::EwResize,
+        "ns-resize" => CursorValue::NsResize,
+        "nesw-resize" => CursorValue::NeswResize,
+        "nwse-resize" => CursorValue::NwseResize,
+        "zoom-in" => CursorValue::ZoomIn,
+        "zoom-out" => CursorValue::ZoomOut,
+        _ => return None,
+    };
+    Some(c)
+}
+
+fn try_parse_transform(
+    raw: &str,
+    span: ByteSpan,
+) -> Result<Option<UtilityDecl>, StyleSyntaxError> {
+    let (negative, unsigned) = match raw.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, raw),
+    };
+
+    let scale_axis = if let Some(r) = unsigned.strip_prefix("scale-x-") {
+        Some((Axis2D::X, r))
+    } else if let Some(r) = unsigned.strip_prefix("scale-y-") {
+        Some((Axis2D::Y, r))
+    } else {
+        unsigned.strip_prefix("scale-").map(|r| (Axis2D::Both, r))
+    };
+    if let Some((axis, rest)) = scale_axis {
+        let factor = parse_scale_factor(rest, negative, raw, span)?;
+        return Ok(Some(UtilityDecl::Scale { axis, factor }));
+    }
+
+    if let Some(rest) = unsigned.strip_prefix("rotate-") {
+        let deg = parse_rotate_deg(rest, negative, raw, span)?;
+        return Ok(Some(UtilityDecl::Rotate(deg)));
+    }
+
+    if let Some(rest) = unsigned.strip_prefix("translate-x-") {
+        let value = parse_size_value(rest, false, span)?;
+        return Ok(Some(UtilityDecl::Translate {
+            axis: Axis2D::X,
+            value,
+            negative,
+        }));
+    }
+    if let Some(rest) = unsigned.strip_prefix("translate-y-") {
+        let value = parse_size_value(rest, false, span)?;
+        return Ok(Some(UtilityDecl::Translate {
+            axis: Axis2D::Y,
+            value,
+            negative,
+        }));
+    }
+
+    Ok(None)
+}
+
+fn parse_scale_factor(
+    rest: &str,
+    negative: bool,
+    full: &str,
+    span: ByteSpan,
+) -> Result<f32, StyleSyntaxError> {
+    if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        let t = inner.trim();
+        let val = if let Some(pct) = t.strip_suffix('%') {
+            pct.parse::<f32>().ok().map(|v| v / 100.0)
+        } else {
+            t.parse::<f32>().ok()
+        };
+        if let Some(v) = val
+            && v.is_finite()
+        {
+            return Ok(if negative { -v } else { v });
+        }
+        return Err(StyleSyntaxError::new(
+            span,
+            format!("invalid arbitrary scale `[{inner}]` in `{full}`"),
+        ));
+    }
+    if let Ok(v) = rest.parse::<f32>()
+        && v.is_finite()
+        && v >= 0.0
+    {
+        let factor = v / 100.0;
+        return Ok(if negative { -factor } else { factor });
+    }
+    Err(StyleSyntaxError::new(
+        span,
+        format!("invalid scale value `{rest}` in `{full}`"),
+    ))
+}
+
+fn parse_rotate_deg(
+    rest: &str,
+    negative: bool,
+    full: &str,
+    span: ByteSpan,
+) -> Result<f32, StyleSyntaxError> {
+    if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        let t = inner.trim();
+        let deg = if let Some(n) = t.strip_suffix("deg") {
+            n.parse::<f32>().ok()
+        } else if let Some(n) = t.strip_suffix("turn") {
+            n.parse::<f32>().ok().map(|v| v * 360.0)
+        } else if let Some(n) = t.strip_suffix("rad") {
+            n.parse::<f32>().ok().map(f32::to_degrees)
+        } else {
+            t.parse::<f32>().ok()
+        };
+        if let Some(d) = deg
+            && d.is_finite()
+        {
+            return Ok(if negative { -d } else { d });
+        }
+        return Err(StyleSyntaxError::new(
+            span,
+            format!("invalid arbitrary rotation `[{inner}]` in `{full}`"),
+        ));
+    }
+    if let Ok(d) = rest.parse::<f32>()
+        && d.is_finite()
+        && d >= 0.0
+    {
+        return Ok(if negative { -d } else { d });
+    }
+    Err(StyleSyntaxError::new(
+        span,
+        format!("invalid rotation `{rest}` in `{full}`"),
+    ))
+}
+
+fn parse_duration_ms(rest: &str, full: &str, span: ByteSpan) -> Result<f32, StyleSyntaxError> {
+    if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        let t = inner.trim();
+        if let Some(ms_raw) = t.strip_suffix("ms") {
+            if let Ok(v) = ms_raw.parse::<f32>()
+                && v.is_finite()
+                && v >= 0.0
+            {
+                return Ok(v);
+            }
+        } else if let Some(s_raw) = t.strip_suffix('s')
+            && let Ok(v) = s_raw.parse::<f32>()
+            && v.is_finite()
+            && v >= 0.0
+        {
+            return Ok(v * 1000.0);
+        }
+        return Err(StyleSyntaxError::new(
+            span,
+            format!("invalid arbitrary duration `[{inner}]` in `{full}` (expected e.g. `[250ms]` or `[0.25s]`)"),
+        ));
+    }
+    if let Ok(ms) = rest.parse::<f32>()
+        && ms.is_finite()
+        && ms >= 0.0
+    {
+        return Ok(ms);
+    }
+    Err(StyleSyntaxError::new(
+        span,
+        format!("invalid duration `{rest}` in `{full}` (expected milliseconds)"),
+    ))
+}

@@ -5942,6 +5942,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-style-syntax"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "nativeview-hash",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
 name = "nativeview-svg"
 version = "0.1.0-rc.1"
 dependencies = [

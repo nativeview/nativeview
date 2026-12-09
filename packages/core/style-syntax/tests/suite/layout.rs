@@ -1,0 +1,316 @@
+use nativeview_style_syntax::{
+    parse_classes, AlignItems, AlignSelf, AspectValue, Axis2D, ContainerKind, CssLength,
+    DisplayKind, FlexDir, FlexShorthand, FlexWrapKind, GridLine, GridSpan, GridTemplate, InsetEdge,
+    JustifyContent, LengthUnit, NamedSizeToken, PositionKind, SizeProperty, SizeValue, SpacingEdge,
+    SpacingValue, UtilityDecl, ZIndexValue,
+};
+
+#[test]
+fn group_container_display_position_inset_zindex() {
+    let src = "group group/card @container @container/sidebar @container-size @container-size/main \
+        flex inline-flex grid block contents hidden \
+        relative absolute fixed sticky static \
+        inset-0 inset-x-4 -inset-y-2 top-1/2 -top-2 right-auto bottom-[12px] left-px start-2 -end-3 \
+        z-0 z-50 -z-10 z-auto z-[999]";
+    let parsed = parse_classes(src).unwrap();
+    let utils: Vec<&UtilityDecl> = parsed.classes.iter().map(|c| &c.utility).collect();
+
+    assert_eq!(utils[0], &UtilityDecl::Group(None));
+    assert_eq!(utils[1], &UtilityDecl::Group(Some("card".into())));
+    assert_eq!(
+        utils[2],
+        &UtilityDecl::Container {
+            kind: ContainerKind::InlineSize,
+            name: None
+        }
+    );
+    assert_eq!(
+        utils[3],
+        &UtilityDecl::Container {
+            kind: ContainerKind::InlineSize,
+            name: Some("sidebar".into())
+        }
+    );
+    assert_eq!(
+        utils[4],
+        &UtilityDecl::Container {
+            kind: ContainerKind::Size,
+            name: None
+        }
+    );
+    assert_eq!(
+        utils[5],
+        &UtilityDecl::Container {
+            kind: ContainerKind::Size,
+            name: Some("main".into())
+        }
+    );
+    assert_eq!(utils[6], &UtilityDecl::Display(DisplayKind::Flex));
+    assert_eq!(utils[7], &UtilityDecl::Display(DisplayKind::InlineFlex));
+    assert_eq!(utils[8], &UtilityDecl::Display(DisplayKind::Grid));
+    assert_eq!(utils[9], &UtilityDecl::Display(DisplayKind::Block));
+    assert_eq!(utils[10], &UtilityDecl::Display(DisplayKind::Contents));
+    assert_eq!(utils[11], &UtilityDecl::Display(DisplayKind::Hidden));
+    assert_eq!(utils[12], &UtilityDecl::Position(PositionKind::Relative));
+    assert_eq!(utils[16], &UtilityDecl::Position(PositionKind::Static));
+
+    assert_eq!(
+        utils[17],
+        &UtilityDecl::Inset {
+            edge: InsetEdge::All,
+            value: SizeValue::Scale(0.0),
+            negative: false,
+        }
+    );
+    assert_eq!(
+        utils[19],
+        &UtilityDecl::Inset {
+            edge: InsetEdge::Y,
+            value: SizeValue::Scale(2.0),
+            negative: true,
+        }
+    );
+    assert_eq!(
+        utils[20],
+        &UtilityDecl::Inset {
+            edge: InsetEdge::Top,
+            value: SizeValue::Fraction(1, 2),
+            negative: false,
+        }
+    );
+    assert_eq!(
+        utils[21],
+        &UtilityDecl::Inset {
+            edge: InsetEdge::Top,
+            value: SizeValue::Scale(2.0),
+            negative: true,
+        }
+    );
+    assert_eq!(
+        utils[23],
+        &UtilityDecl::Inset {
+            edge: InsetEdge::Bottom,
+            value: SizeValue::Length(CssLength::new(12.0, LengthUnit::Px)),
+            negative: false,
+        }
+    );
+    assert_eq!(
+        utils[26],
+        &UtilityDecl::Inset {
+            edge: InsetEdge::End,
+            value: SizeValue::Scale(3.0),
+            negative: true,
+        }
+    );
+    assert_eq!(utils[27], &UtilityDecl::ZIndex(ZIndexValue::Int(0)));
+    assert_eq!(utils[28], &UtilityDecl::ZIndex(ZIndexValue::Int(50)));
+    assert_eq!(utils[29], &UtilityDecl::ZIndex(ZIndexValue::Int(-10)));
+    assert_eq!(utils[30], &UtilityDecl::ZIndex(ZIndexValue::Auto));
+    assert_eq!(utils[31], &UtilityDecl::ZIndex(ZIndexValue::Int(999)));
+}
+
+#[test]
+fn flex_grid_sizing_aspect_and_spacing() {
+    let src = "flex-row flex-col flex-row-reverse flex-col-reverse \
+        flex-wrap flex-nowrap flex-wrap-reverse \
+        flex-1 flex-auto flex-initial flex-none \
+        grow grow-0 grow-2 shrink shrink-0 basis-1/3 \
+        items-center self-stretch justify-between \
+        gap-4 gap-x-2.5 gap-y-[10px] \
+        grid-cols-3 grid-cols-none grid-cols-subgrid grid-cols-[200px_1fr] grid-rows-2 \
+        col-span-2 col-span-full row-span-3 col-start-1 col-end-4 -col-end-1 row-start-auto row-end-2";
+    let parsed = parse_classes(src).unwrap();
+    let u: Vec<&UtilityDecl> = parsed.classes.iter().map(|c| &c.utility).collect();
+
+    assert_eq!(u[0], &UtilityDecl::FlexDirection(FlexDir::Row));
+    assert_eq!(u[3], &UtilityDecl::FlexDirection(FlexDir::ColReverse));
+    assert_eq!(u[4], &UtilityDecl::FlexWrap(FlexWrapKind::Wrap));
+    assert_eq!(u[6], &UtilityDecl::FlexWrap(FlexWrapKind::WrapReverse));
+    assert_eq!(u[7], &UtilityDecl::FlexShorthand(FlexShorthand::One));
+    assert_eq!(u[10], &UtilityDecl::FlexShorthand(FlexShorthand::None));
+    assert_eq!(u[11], &UtilityDecl::FlexGrow(1.0));
+    assert_eq!(u[12], &UtilityDecl::FlexGrow(0.0));
+    assert_eq!(u[13], &UtilityDecl::FlexGrow(2.0));
+    assert_eq!(u[14], &UtilityDecl::FlexShrink(1.0));
+    assert_eq!(u[15], &UtilityDecl::FlexShrink(0.0));
+    assert_eq!(
+        u[16],
+        &UtilityDecl::Size {
+            property: SizeProperty::FlexBasis,
+            value: SizeValue::Fraction(1, 3),
+        }
+    );
+    assert_eq!(u[17], &UtilityDecl::AlignItems(AlignItems::Center));
+    assert_eq!(u[18], &UtilityDecl::AlignSelf(AlignSelf::Stretch));
+    assert_eq!(u[19], &UtilityDecl::JustifyContent(JustifyContent::Between));
+    assert_eq!(
+        u[20],
+        &UtilityDecl::Gap {
+            axis: Axis2D::Both,
+            value: SpacingValue::Scale(4.0),
+        }
+    );
+    assert_eq!(
+        u[21],
+        &UtilityDecl::Gap {
+            axis: Axis2D::X,
+            value: SpacingValue::Scale(2.5),
+        }
+    );
+    assert_eq!(
+        u[22],
+        &UtilityDecl::Gap {
+            axis: Axis2D::Y,
+            value: SpacingValue::Length(CssLength::new(10.0, LengthUnit::Px)),
+        }
+    );
+    assert_eq!(u[23], &UtilityDecl::GridCols(GridTemplate::Count(3)));
+    assert_eq!(u[24], &UtilityDecl::GridCols(GridTemplate::None));
+    assert_eq!(u[25], &UtilityDecl::GridCols(GridTemplate::Subgrid));
+    assert_eq!(
+        u[26],
+        &UtilityDecl::GridCols(GridTemplate::Arbitrary("200px 1fr".into()))
+    );
+    assert_eq!(u[27], &UtilityDecl::GridRows(GridTemplate::Count(2)));
+    assert_eq!(u[28], &UtilityDecl::ColSpan(GridSpan::Count(2)));
+    assert_eq!(u[29], &UtilityDecl::ColSpan(GridSpan::Full));
+    assert_eq!(u[30], &UtilityDecl::RowSpan(GridSpan::Count(3)));
+    assert_eq!(u[31], &UtilityDecl::ColStart(GridLine::Line(1)));
+    assert_eq!(u[32], &UtilityDecl::ColEnd(GridLine::Line(4)));
+    assert_eq!(u[33], &UtilityDecl::ColEnd(GridLine::Line(-1)));
+    assert_eq!(u[34], &UtilityDecl::RowStart(GridLine::Auto));
+    assert_eq!(u[35], &UtilityDecl::RowEnd(GridLine::Line(2)));
+}
+
+#[test]
+fn sizing_aspect_spacing_and_uniwind_safe_area_tokens() {
+    let src = "w-full h-screen size-10 min-w-0 max-w-2xl max-w-none min-h-fit max-h-[80vh] \
+        w-2/3 h-[280px] w-[50%] h-safe \
+        aspect-square aspect-video aspect-auto aspect-[4/3] \
+        p-4 px-6 py-2 pt-safe pb-safe pl-safe pr-safe px-safe py-safe p-safe pb-kb \
+        ps-3 pe-3 p-[13px] m-auto mx-auto -mt-4 -mx-2 ms-1 me-1 -m-px";
+    let parsed = parse_classes(src).unwrap();
+    let u: Vec<&UtilityDecl> = parsed.classes.iter().map(|c| &c.utility).collect();
+
+    assert_eq!(
+        u[0],
+        &UtilityDecl::Size {
+            property: SizeProperty::Width,
+            value: SizeValue::Full,
+        }
+    );
+    assert_eq!(
+        u[1],
+        &UtilityDecl::Size {
+            property: SizeProperty::Height,
+            value: SizeValue::Screen,
+        }
+    );
+    assert_eq!(
+        u[2],
+        &UtilityDecl::Size {
+            property: SizeProperty::Size,
+            value: SizeValue::Scale(10.0),
+        }
+    );
+    assert_eq!(
+        u[4],
+        &UtilityDecl::Size {
+            property: SizeProperty::MaxWidth,
+            value: SizeValue::Named(NamedSizeToken::TwoXl),
+        }
+    );
+    assert_eq!(
+        u[5],
+        &UtilityDecl::Size {
+            property: SizeProperty::MaxWidth,
+            value: SizeValue::None,
+        }
+    );
+    assert_eq!(
+        u[6],
+        &UtilityDecl::Size {
+            property: SizeProperty::MinHeight,
+            value: SizeValue::Fit,
+        }
+    );
+    assert_eq!(
+        u[8],
+        &UtilityDecl::Size {
+            property: SizeProperty::Width,
+            value: SizeValue::Fraction(2, 3),
+        }
+    );
+    assert_eq!(
+        u[9],
+        &UtilityDecl::Size {
+            property: SizeProperty::Height,
+            value: SizeValue::Length(CssLength::new(280.0, LengthUnit::Px)),
+        }
+    );
+    assert_eq!(
+        u[10],
+        &UtilityDecl::Size {
+            property: SizeProperty::Width,
+            value: SizeValue::Length(CssLength::new(50.0, LengthUnit::Percent)),
+        }
+    );
+    assert_eq!(
+        u[11],
+        &UtilityDecl::Size {
+            property: SizeProperty::Height,
+            value: SizeValue::Safe,
+        }
+    );
+    assert_eq!(u[12], &UtilityDecl::AspectRatio(AspectValue::Square));
+    assert_eq!(u[13], &UtilityDecl::AspectRatio(AspectValue::Video));
+    assert_eq!(u[14], &UtilityDecl::AspectRatio(AspectValue::Auto));
+    assert_eq!(u[15], &UtilityDecl::AspectRatio(AspectValue::Ratio(4.0, 3.0)));
+
+    assert_eq!(
+        u[19],
+        &UtilityDecl::Padding {
+            edge: SpacingEdge::Top,
+            value: SpacingValue::SafeArea,
+        }
+    );
+    assert_eq!(
+        u[26],
+        &UtilityDecl::Padding {
+            edge: SpacingEdge::Bottom,
+            value: SpacingValue::Keyboard,
+        }
+    );
+    assert_eq!(
+        u[29],
+        &UtilityDecl::Padding {
+            edge: SpacingEdge::All,
+            value: SpacingValue::Length(CssLength::new(13.0, LengthUnit::Px)),
+        }
+    );
+    assert_eq!(
+        u[30],
+        &UtilityDecl::Margin {
+            edge: SpacingEdge::All,
+            value: SpacingValue::Auto,
+        }
+    );
+    assert_eq!(
+        u[32],
+        &UtilityDecl::Margin {
+            edge: SpacingEdge::Top,
+            value: SpacingValue::Scale(-4.0),
+        }
+    );
+    assert_eq!(
+        u[36],
+        &UtilityDecl::Margin {
+            edge: SpacingEdge::All,
+            value: SpacingValue::OnePx { negative: true },
+        }
+    );
+
+    // Invalid spacing constraints
+    assert!(parse_classes("-p-4").is_err());
+    assert!(parse_classes("p-auto").is_err());
+}

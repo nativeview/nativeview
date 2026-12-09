@@ -1,0 +1,549 @@
+//! CSS color expression parser (`#hex`, `rgb()`, `rgba()`, `hsl()`, `oklch()`, `oklab()`,
+//! `light-dark()`, `color-mix()`, `var()`, named colors).
+
+use crate::css::value::{
+    make_err, parse_var_inner, split_top_level_commas, split_top_level_whitespace, strip_call_ci,
+};
+use crate::css::{ColorExpr, ColorMixStop, ColorSpace, HueInterpolation, Rgba8};
+use crate::error::CssParseError;
+use crate::span::ByteSpan;
+
+/// Parses a standalone CSS color expression (`#hex`, `rgb()`, `rgba()`, `hsl()`, `hsla()`,
+/// `oklch()`, `oklab()`, `light-dark()`, `color-mix()`, `var()`, or named color).
+pub fn parse_color_expr(raw: &str) -> Result<ColorExpr, CssParseError> {
+    let span = ByteSpan::new(0, raw.len());
+    parse_color_expr_in(raw, raw.trim(), span)
+}
+
+/// Returns `true` when a trimmed CSS value begins with a color literal or color function.
+pub(crate) fn is_color_start(s: &str) -> bool {
+    if s.starts_with('#') {
+        return true;
+    }
+    let Some(paren) = s.find('(') else {
+        return false;
+    };
+    if !s.ends_with(')') {
+        return false;
+    }
+    let fn_name = &s[..paren];
+    fn_name.eq_ignore_ascii_case("rgb")
+        || fn_name.eq_ignore_ascii_case("rgba")
+        || fn_name.eq_ignore_ascii_case("hsl")
+        || fn_name.eq_ignore_ascii_case("hsla")
+        || fn_name.eq_ignore_ascii_case("oklch")
+        || fn_name.eq_ignore_ascii_case("oklab")
+        || fn_name.eq_ignore_ascii_case("light-dark")
+        || fn_name.eq_ignore_ascii_case("color-mix")
+}
+
+pub(crate) fn parse_color_expr_in(
+    full_src: &str,
+    trimmed: &str,
+    span: ByteSpan,
+) -> Result<ColorExpr, CssParseError> {
+    if trimmed.is_empty() {
+        return Err(make_err(full_src, span, "expected CSS color expression"));
+    }
+    if let Some(hex_digits) = trimmed.strip_prefix('#') {
+        return parse_hex(hex_digits)
+            .map(ColorExpr::Hex)
+            .ok_or_else(|| make_err(full_src, span, format!("invalid hex color `{trimmed}`")));
+    }
+    if let Some(inner) = strip_call_ci(trimmed, "rgb").or_else(|| strip_call_ci(trimmed, "rgba")) {
+        return parse_rgb(full_src, inner, span);
+    }
+    if let Some(inner) = strip_call_ci(trimmed, "hsl").or_else(|| strip_call_ci(trimmed, "hsla")) {
+        return parse_hsl(full_src, inner, span);
+    }
+    if let Some(inner) = strip_call_ci(trimmed, "oklch") {
+        return parse_oklch(full_src, inner, span);
+    }
+    if let Some(inner) = strip_call_ci(trimmed, "oklab") {
+        return parse_oklab(full_src, inner, span);
+    }
+    if let Some(inner) = strip_call_ci(trimmed, "light-dark") {
+        return parse_light_dark(full_src, inner, span);
+    }
+    if let Some(inner) = strip_call_ci(trimmed, "color-mix") {
+        return parse_color_mix(full_src, inner, span);
+    }
+    if let Some(inner) = strip_call_ci(trimmed, "var") {
+        let (name, fallback) = parse_var_inner(full_src, inner, span)?;
+        return Ok(ColorExpr::Var { name, fallback });
+    }
+    if let Some(canonical) = canonical_named_color(trimmed) {
+        return Ok(ColorExpr::Named(canonical.to_owned()));
+    }
+    Err(make_err(
+        full_src,
+        span,
+        format!("unsupported or malformed CSS color `{trimmed}`"),
+    ))
+}
+
+/// Decodes a `#rgb`, `#rgba`, `#rrggbb`, or `#rrggbbaa` hex string (without the leading `#`).
+pub(crate) fn parse_hex(digits: &str) -> Option<Rgba8> {
+    let b = digits.as_bytes();
+    match b.len() {
+        3 => {
+            let r = hex_nibble(b[0])?;
+            let g = hex_nibble(b[1])?;
+            let bl = hex_nibble(b[2])?;
+            Some(Rgba8::new(r * 17, g * 17, bl * 17, 255))
+        }
+        4 => {
+            let r = hex_nibble(b[0])?;
+            let g = hex_nibble(b[1])?;
+            let bl = hex_nibble(b[2])?;
+            let a = hex_nibble(b[3])?;
+            Some(Rgba8::new(r * 17, g * 17, bl * 17, a * 17))
+        }
+        6 => {
+            let r = hex_byte(b[0], b[1])?;
+            let g = hex_byte(b[2], b[3])?;
+            let bl = hex_byte(b[4], b[5])?;
+            Some(Rgba8::new(r, g, bl, 255))
+        }
+        8 => {
+            let r = hex_byte(b[0], b[1])?;
+            let g = hex_byte(b[2], b[3])?;
+            let bl = hex_byte(b[4], b[5])?;
+            let a = hex_byte(b[6], b[7])?;
+            Some(Rgba8::new(r, g, bl, a))
+        }
+        _ => None,
+    }
+}
+
+#[inline]
+const fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+#[inline]
+const fn hex_byte(hi: u8, lo: u8) -> Option<u8> {
+    match (hex_nibble(hi), hex_nibble(lo)) {
+        (Some(h), Some(l)) => Some((h << 4) | l),
+        _ => None,
+    }
+}
+
+fn parse_rgb(full_src: &str, inner: &str, span: ByteSpan) -> Result<ColorExpr, CssParseError> {
+    let (channels, alpha_raw) = split_channels_and_alpha(inner, full_src, span)?;
+    if channels.len() != 3 {
+        return Err(make_err(
+            full_src,
+            span,
+            format!("`rgb()` expects 3 color channels, found {}", channels.len()),
+        ));
+    }
+    let r = parse_rgb_channel(channels[0]).ok_or_else(|| {
+        make_err(full_src, span, format!("invalid rgb red channel `{}`", channels[0]))
+    })?;
+    let g = parse_rgb_channel(channels[1]).ok_or_else(|| {
+        make_err(full_src, span, format!("invalid rgb green channel `{}`", channels[1]))
+    })?;
+    let b = parse_rgb_channel(channels[2]).ok_or_else(|| {
+        make_err(full_src, span, format!("invalid rgb blue channel `{}`", channels[2]))
+    })?;
+    let alpha = match alpha_raw {
+        Some(a) => Some(
+            parse_alpha(a)
+                .ok_or_else(|| make_err(full_src, span, format!("invalid rgb alpha `{a}`")))?,
+        ),
+        None => None,
+    };
+    Ok(ColorExpr::Rgb { r, g, b, alpha })
+}
+
+fn parse_hsl(full_src: &str, inner: &str, span: ByteSpan) -> Result<ColorExpr, CssParseError> {
+    let (channels, alpha_raw) = split_channels_and_alpha(inner, full_src, span)?;
+    if channels.len() != 3 {
+        return Err(make_err(
+            full_src,
+            span,
+            format!("`hsl()` expects 3 channels, found {}", channels.len()),
+        ));
+    }
+    let h = parse_angle_deg(channels[0])
+        .ok_or_else(|| make_err(full_src, span, format!("invalid hsl hue `{}`", channels[0])))?;
+    let s = parse_percent_or_number(channels[1]).ok_or_else(|| {
+        make_err(full_src, span, format!("invalid hsl saturation `{}`", channels[1]))
+    })?;
+    let l = parse_percent_or_number(channels[2]).ok_or_else(|| {
+        make_err(full_src, span, format!("invalid hsl lightness `{}`", channels[2]))
+    })?;
+    let alpha = match alpha_raw {
+        Some(a) => Some(
+            parse_alpha(a)
+                .ok_or_else(|| make_err(full_src, span, format!("invalid hsl alpha `{a}`")))?,
+        ),
+        None => None,
+    };
+    Ok(ColorExpr::Hsl { h, s, l, alpha })
+}
+
+fn parse_oklch(full_src: &str, inner: &str, span: ByteSpan) -> Result<ColorExpr, CssParseError> {
+    let (channels, alpha_raw) = split_space_channels_and_alpha(inner, full_src, span)?;
+    if channels.len() != 3 {
+        return Err(make_err(
+            full_src,
+            span,
+            format!("`oklch()` expects 3 channels (L C H), found {}", channels.len()),
+        ));
+    }
+    let l = parse_unit_interval(channels[0]).ok_or_else(|| {
+        make_err(full_src, span, format!("invalid oklch lightness `{}`", channels[0]))
+    })?;
+    let c = parse_oklch_chroma(channels[1]).ok_or_else(|| {
+        make_err(full_src, span, format!("invalid oklch chroma `{}`", channels[1]))
+    })?;
+    let h = parse_angle_deg(channels[2])
+        .ok_or_else(|| make_err(full_src, span, format!("invalid oklch hue `{}`", channels[2])))?;
+    let alpha = match alpha_raw {
+        Some(a) => Some(
+            parse_alpha(a)
+                .ok_or_else(|| make_err(full_src, span, format!("invalid oklch alpha `{a}`")))?,
+        ),
+        None => None,
+    };
+    Ok(ColorExpr::Oklch { l, c, h, alpha })
+}
+
+fn parse_oklab(full_src: &str, inner: &str, span: ByteSpan) -> Result<ColorExpr, CssParseError> {
+    let (channels, alpha_raw) = split_space_channels_and_alpha(inner, full_src, span)?;
+    if channels.len() != 3 {
+        return Err(make_err(
+            full_src,
+            span,
+            format!("`oklab()` expects 3 channels (L a b), found {}", channels.len()),
+        ));
+    }
+    let l = parse_unit_interval(channels[0]).ok_or_else(|| {
+        make_err(full_src, span, format!("invalid oklab lightness `{}`", channels[0]))
+    })?;
+    let a = parse_oklab_axis(channels[1]).ok_or_else(|| {
+        make_err(full_src, span, format!("invalid oklab `a` axis `{}`", channels[1]))
+    })?;
+    let b = parse_oklab_axis(channels[2]).ok_or_else(|| {
+        make_err(full_src, span, format!("invalid oklab `b` axis `{}`", channels[2]))
+    })?;
+    let alpha = match alpha_raw {
+        Some(a_tok) => Some(
+            parse_alpha(a_tok)
+                .ok_or_else(|| make_err(full_src, span, format!("invalid oklab alpha `{a_tok}`")))?,
+        ),
+        None => None,
+    };
+    Ok(ColorExpr::Oklab { l, a, b, alpha })
+}
+
+fn parse_light_dark(full_src: &str, inner: &str, span: ByteSpan) -> Result<ColorExpr, CssParseError> {
+    let args = split_top_level_commas(inner);
+    if args.len() != 2 {
+        return Err(make_err(
+            full_src,
+            span,
+            format!("`light-dark()` expects exactly 2 color arguments, found {}", args.len()),
+        ));
+    }
+    let light = parse_color_expr_in(full_src, args[0].trim(), span)?;
+    let dark = parse_color_expr_in(full_src, args[1].trim(), span)?;
+    Ok(ColorExpr::LightDark {
+        light: Box::new(light),
+        dark: Box::new(dark),
+    })
+}
+
+fn parse_color_mix(full_src: &str, inner: &str, span: ByteSpan) -> Result<ColorExpr, CssParseError> {
+    let args = split_top_level_commas(inner);
+    if args.len() != 3 {
+        return Err(make_err(
+            full_src,
+            span,
+            format!(
+                "`color-mix()` expects 3 comma-separated arguments (in <space>, color1, color2), found {}",
+                args.len()
+            ),
+        ));
+    }
+    let (space, hue) = parse_color_mix_space(full_src, args[0].trim(), span)?;
+    let first = parse_color_mix_stop(full_src, args[1].trim(), span)?;
+    let second = parse_color_mix_stop(full_src, args[2].trim(), span)?;
+    Ok(ColorExpr::ColorMix {
+        space,
+        hue,
+        first,
+        second,
+    })
+}
+
+fn parse_color_mix_space(
+    full_src: &str,
+    raw: &str,
+    span: ByteSpan,
+) -> Result<(ColorSpace, Option<HueInterpolation>), CssParseError> {
+    let parts: Vec<&str> = raw.split_whitespace().collect();
+    if parts.len() < 2 || !parts[0].eq_ignore_ascii_case("in") {
+        return Err(make_err(
+            full_src,
+            span,
+            format!("`color-mix()` first argument must begin with `in <colorspace>`, got `{raw}`"),
+        ));
+    }
+    let space = if parts[1].eq_ignore_ascii_case("oklch") {
+        ColorSpace::Oklch
+    } else if parts[1].eq_ignore_ascii_case("oklab") {
+        ColorSpace::Oklab
+    } else if parts[1].eq_ignore_ascii_case("srgb") {
+        ColorSpace::Srgb
+    } else if parts[1].eq_ignore_ascii_case("srgb-linear") {
+        ColorSpace::SrgbLinear
+    } else if parts[1].eq_ignore_ascii_case("display-p3") {
+        ColorSpace::DisplayP3
+    } else if parts[1].eq_ignore_ascii_case("hsl") {
+        ColorSpace::Hsl
+    } else {
+        return Err(make_err(
+            full_src,
+            span,
+            format!("unsupported `color-mix()` color space `{}`", parts[1]),
+        ));
+    };
+    let hue = match parts.len() {
+        2 => None,
+        4 if parts[3].eq_ignore_ascii_case("hue") => {
+            if parts[2].eq_ignore_ascii_case("shorter") {
+                Some(HueInterpolation::Shorter)
+            } else if parts[2].eq_ignore_ascii_case("longer") {
+                Some(HueInterpolation::Longer)
+            } else if parts[2].eq_ignore_ascii_case("increasing") {
+                Some(HueInterpolation::Increasing)
+            } else if parts[2].eq_ignore_ascii_case("decreasing") {
+                Some(HueInterpolation::Decreasing)
+            } else {
+                return Err(make_err(
+                    full_src,
+                    span,
+                    format!("invalid hue interpolation method `{}`", parts[2]),
+                ));
+            }
+        }
+        _ => {
+            return Err(make_err(
+                full_src,
+                span,
+                format!("malformed `color-mix()` color space clause `{raw}`"),
+            ));
+        }
+    };
+    Ok((space, hue))
+}
+
+fn parse_color_mix_stop(
+    full_src: &str,
+    raw: &str,
+    span: ByteSpan,
+) -> Result<ColorMixStop, CssParseError> {
+    let tokens = split_top_level_whitespace(raw);
+    match tokens.len() {
+        0 => Err(make_err(full_src, span, "empty `color-mix()` color stop")),
+        1 => {
+            let color = parse_color_expr_in(full_src, tokens[0], span)?;
+            Ok(ColorMixStop {
+                color: Box::new(color),
+                percent: None,
+            })
+        }
+        2 => {
+            if let Some(pct) = parse_percent_strict(tokens[1]) {
+                let color = parse_color_expr_in(full_src, tokens[0], span)?;
+                Ok(ColorMixStop {
+                    color: Box::new(color),
+                    percent: Some(pct),
+                })
+            } else if let Some(pct) = parse_percent_strict(tokens[0]) {
+                let color = parse_color_expr_in(full_src, tokens[1], span)?;
+                Ok(ColorMixStop {
+                    color: Box::new(color),
+                    percent: Some(pct),
+                })
+            } else {
+                Err(make_err(
+                    full_src,
+                    span,
+                    format!("invalid `color-mix()` stop `{raw}` (expected `<color> [percent%]`)"),
+                ))
+            }
+        }
+        _ => Err(make_err(
+            full_src,
+            span,
+            format!("unexpected extra tokens in `color-mix()` stop `{raw}`"),
+        )),
+    }
+}
+
+fn split_channels_and_alpha<'a>(
+    inner: &'a str,
+    full_src: &str,
+    span: ByteSpan,
+) -> Result<(Vec<&'a str>, Option<&'a str>), CssParseError> {
+    if inner.contains(',') {
+        let parts: Vec<&str> = inner.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+        if parts.len() == 4 {
+            return Ok((parts[..3].to_vec(), Some(parts[3])));
+        }
+        return Ok((parts, None));
+    }
+    split_space_channels_and_alpha(inner, full_src, span)
+}
+
+fn split_space_channels_and_alpha<'a>(
+    inner: &'a str,
+    full_src: &str,
+    span: ByteSpan,
+) -> Result<(Vec<&'a str>, Option<&'a str>), CssParseError> {
+    if let Some((left, right)) = inner.split_once('/') {
+        let channels: Vec<&str> = left.split_whitespace().collect();
+        let alpha = right.trim();
+        if alpha.is_empty() || alpha.contains('/') {
+            return Err(make_err(
+                full_src,
+                span,
+                format!("malformed alpha separator in `{inner}`"),
+            ));
+        }
+        Ok((channels, Some(alpha)))
+    } else {
+        Ok((inner.split_whitespace().collect(), None))
+    }
+}
+
+fn parse_rgb_channel(tok: &str) -> Option<f32> {
+    if tok.eq_ignore_ascii_case("none") {
+        return Some(0.0);
+    }
+    if let Some(pct) = tok.strip_suffix('%') {
+        let v: f32 = pct.parse().ok()?;
+        return v.is_finite().then_some((v / 100.0) * 255.0);
+    }
+    let v: f32 = tok.parse().ok()?;
+    v.is_finite().then_some(v)
+}
+
+fn parse_percent_or_number(tok: &str) -> Option<f32> {
+    if tok.eq_ignore_ascii_case("none") {
+        return Some(0.0);
+    }
+    let raw = tok.strip_suffix('%').unwrap_or(tok);
+    let v: f32 = raw.parse().ok()?;
+    v.is_finite().then_some(v)
+}
+
+fn parse_percent_strict(tok: &str) -> Option<f32> {
+    let raw = tok.strip_suffix('%')?;
+    let v: f32 = raw.parse().ok()?;
+    (v.is_finite() && (0.0..=100.0).contains(&v)).then_some(v)
+}
+
+fn parse_unit_interval(tok: &str) -> Option<f32> {
+    if tok.eq_ignore_ascii_case("none") {
+        return Some(0.0);
+    }
+    if let Some(pct) = tok.strip_suffix('%') {
+        let v: f32 = pct.parse().ok()?;
+        return v.is_finite().then_some(v / 100.0);
+    }
+    let v: f32 = tok.parse().ok()?;
+    v.is_finite().then_some(v)
+}
+
+fn parse_oklch_chroma(tok: &str) -> Option<f32> {
+    if tok.eq_ignore_ascii_case("none") {
+        return Some(0.0);
+    }
+    if let Some(pct) = tok.strip_suffix('%') {
+        let v: f32 = pct.parse().ok()?;
+        return (v.is_finite() && v >= 0.0).then_some((v / 100.0) * 0.4);
+    }
+    let v: f32 = tok.parse().ok()?;
+    (v.is_finite() && v >= 0.0).then_some(v)
+}
+
+fn parse_oklab_axis(tok: &str) -> Option<f32> {
+    if tok.eq_ignore_ascii_case("none") {
+        return Some(0.0);
+    }
+    if let Some(pct) = tok.strip_suffix('%') {
+        let v: f32 = pct.parse().ok()?;
+        return v.is_finite().then_some((v / 100.0) * 0.4);
+    }
+    let v: f32 = tok.parse().ok()?;
+    v.is_finite().then_some(v)
+}
+
+fn parse_angle_deg(tok: &str) -> Option<f32> {
+    if tok.eq_ignore_ascii_case("none") {
+        return Some(0.0);
+    }
+    if let Some(raw) = tok.strip_suffix("deg") {
+        let v: f32 = raw.parse().ok()?;
+        return v.is_finite().then_some(v);
+    }
+    if let Some(raw) = tok.strip_suffix("turn") {
+        let v: f32 = raw.parse().ok()?;
+        return v.is_finite().then_some(v * 360.0);
+    }
+    if let Some(raw) = tok.strip_suffix("rad") {
+        let v: f32 = raw.parse().ok()?;
+        return v.is_finite().then_some(v.to_degrees());
+    }
+    if let Some(raw) = tok.strip_suffix("grad") {
+        let v: f32 = raw.parse().ok()?;
+        return v.is_finite().then_some(v * 0.9);
+    }
+    let v: f32 = tok.parse().ok()?;
+    v.is_finite().then_some(v)
+}
+
+fn parse_alpha(tok: &str) -> Option<f32> {
+    if tok.eq_ignore_ascii_case("none") {
+        return Some(0.0);
+    }
+    if let Some(pct) = tok.strip_suffix('%') {
+        let v: f32 = pct.parse().ok()?;
+        return (v.is_finite() && (0.0..=100.0).contains(&v)).then_some(v / 100.0);
+    }
+    let v: f32 = tok.parse().ok()?;
+    (v.is_finite() && (0.0..=1.0).contains(&v)).then_some(v)
+}
+
+fn canonical_named_color(s: &str) -> Option<&'static str> {
+    const NAMED: &[&str] = &[
+        "transparent",
+        "currentcolor",
+        "white",
+        "black",
+        "red",
+        "green",
+        "blue",
+        "yellow",
+        "cyan",
+        "magenta",
+        "gray",
+        "grey",
+        "orange",
+        "purple",
+        "pink",
+        "rebeccapurple",
+        "inherit",
+    ];
+    NAMED.iter().copied().find(|c| s.eq_ignore_ascii_case(c))
+}

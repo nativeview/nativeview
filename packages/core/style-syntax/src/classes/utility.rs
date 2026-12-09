@@ -1,0 +1,238 @@
+//! Canonical utility declaration AST (`UtilityDecl`) and parser dispatcher.
+
+use crate::classes::color::ColorSpec;
+use crate::classes::layout::try_parse_layout;
+use crate::classes::motion::try_parse_motion;
+use crate::classes::suggest::suggest_utility;
+use crate::classes::visual::try_parse_visual;
+use crate::css::CssLength;
+use crate::error::StyleSyntaxError;
+use crate::span::ByteSpan;
+
+pub use crate::classes::effects::{
+    CornerCurveKind, CursorValue, EasingKind, FontFamilyKind, FontSizeValue, LineHeightValue,
+    OverflowKind, OverscrollKind, RadiusValue, ShadowKind, StrokeWidth, TextAlignKind,
+    TextDecorationKind, TouchActionKind, TrackingValue, TransformOrigin, TransitionProperty,
+    UserSelectKind, VisibilityKind, WhiteSpaceKind, WordBreakKind,
+};
+pub use crate::classes::types::{
+    AlignItems, AlignSelf, AspectValue, Axis2D, ContainerKind, DisplayKind, FlexDir,
+    FlexShorthand, FlexWrapKind, GridLine, GridSpan, GridTemplate, InsetEdge, JustifyContent,
+    NamedSizeToken, PositionKind, SizeProperty, SizeValue, SpacingEdge, SpacingValue, ZIndexValue,
+};
+
+/// Canonical AST node for a single parsed Tailwind CSS v4 / Uniwind utility class.
+#[derive(Debug, Clone, PartialEq)]
+pub enum UtilityDecl {
+    /// Group ancestor marker (`group` or `group/<name>`).
+    Group(Option<String>),
+    /// Container query host (`@container`, `@container/<name>`, `@container-size`, `@container-size/<name>`).
+    Container {
+        /// Container query mode.
+        kind: ContainerKind,
+        /// Optional container name after `/`.
+        name: Option<String>,
+    },
+    /// Display mode (`flex`, `inline-flex`, `grid`, `block`, `contents`, `hidden`).
+    Display(DisplayKind),
+    /// Positioning mode (`relative`, `absolute`, `fixed`, `sticky`, `static`).
+    Position(PositionKind),
+    /// Edge inset (`inset-*`, `top-*`, `right-*`, `bottom-*`, `left-*`, `start-*`, `end-*`).
+    Inset {
+        /// Target edge or axis.
+        edge: InsetEdge,
+        /// Inset offset value.
+        value: SizeValue,
+        /// `true` for negated utilities such as `-top-2`.
+        negative: bool,
+    },
+    /// Z-index (`z-*`, `-z-*`).
+    ZIndex(ZIndexValue),
+    /// Flex direction (`flex-row`, `flex-col`, `flex-row-reverse`, `flex-col-reverse`).
+    FlexDirection(FlexDir),
+    /// Flex wrap (`flex-wrap`, `flex-nowrap`, `flex-wrap-reverse`).
+    FlexWrap(FlexWrapKind),
+    /// Flex shorthand (`flex-1`, `flex-auto`, `flex-initial`, `flex-none`).
+    FlexShorthand(FlexShorthand),
+    /// Flex grow factor (`grow`, `grow-0`, `grow-[2]`).
+    FlexGrow(f32),
+    /// Flex shrink factor (`shrink`, `shrink-0`, `shrink-[2]`).
+    FlexShrink(f32),
+    /// Cross-axis alignment (`items-*`).
+    AlignItems(AlignItems),
+    /// Self cross-axis alignment (`self-*`).
+    AlignSelf(AlignSelf),
+    /// Main-axis distribution (`justify-*`).
+    JustifyContent(JustifyContent),
+    /// Flex/grid gap (`gap-*`, `gap-x-*`, `gap-y-*`).
+    Gap {
+        /// Target axis (`Both`, `X`, or `Y`).
+        axis: Axis2D,
+        /// Gap length value.
+        value: SpacingValue,
+    },
+    /// Grid column template (`grid-cols-*`).
+    GridCols(GridTemplate),
+    /// Grid row template (`grid-rows-*`).
+    GridRows(GridTemplate),
+    /// Grid column span (`col-span-*`).
+    ColSpan(GridSpan),
+    /// Grid row span (`row-span-*`).
+    RowSpan(GridSpan),
+    /// Grid column start line (`col-start-*`).
+    ColStart(GridLine),
+    /// Grid column end line (`col-end-*`).
+    ColEnd(GridLine),
+    /// Grid row start line (`row-start-*`).
+    RowStart(GridLine),
+    /// Grid row end line (`row-end-*`).
+    RowEnd(GridLine),
+    /// Sizing or flex-basis (`w-*`, `h-*`, `size-*`, `min-w-*`, `max-w-*`, `min-h-*`, `max-h-*`, `basis-*`).
+    Size {
+        /// Target dimension property.
+        property: SizeProperty,
+        /// Dimension value.
+        value: SizeValue,
+    },
+    /// Aspect ratio (`aspect-square`, `aspect-video`, `aspect-auto`, `aspect-[w/h]`).
+    AspectRatio(AspectValue),
+    /// Padding (`p-*`, `px-*`, `pt-safe`, `pb-kb`, ...).
+    Padding {
+        /// Target side or axis.
+        edge: SpacingEdge,
+        /// Padding value.
+        value: SpacingValue,
+    },
+    /// Margin (`m-*`, `mx-auto`, `-mt-4`, ...).
+    Margin {
+        /// Target side or axis.
+        edge: SpacingEdge,
+        /// Margin value.
+        value: SpacingValue,
+    },
+    /// Background color (`bg-*`).
+    BgColor(ColorSpec),
+    /// Text foreground color (`text-*`).
+    TextColor(ColorSpec),
+    /// Border color (`border-*`).
+    BorderColor(ColorSpec),
+    /// Outline color (`outline-*`).
+    OutlineColor(ColorSpec),
+    /// Ring color (`ring-*`).
+    RingColor(ColorSpec),
+    /// Ring offset color (`ring-offset-<color>`).
+    RingOffsetColor(ColorSpec),
+    /// Border width (`border`, `border-0`, `border-2`, `border-4`, `border-hairline`, `border-[Npx]`).
+    BorderWidth(StrokeWidth),
+    /// Corner radius (`rounded`, `rounded-none`, `rounded-xs`..`rounded-full`, `rounded-[Npx]`).
+    BorderRadius(RadiusValue),
+    /// Corner curve geometry (`corner-squircle`, `corner-round`).
+    CornerCurve(CornerCurveKind),
+    /// Outline width (`outline`, `outline-none`, `outline-0`, `outline-1`, `outline-2`, `outline-[Npx]`).
+    OutlineWidth(StrokeWidth),
+    /// Outline offset (`outline-offset-*`, `-outline-offset-*`).
+    OutlineOffset(CssLength),
+    /// Ring width (`ring`, `ring-0`, `ring-1`, `ring-2`, `ring-4`, `ring-[Npx]`).
+    RingWidth(StrokeWidth),
+    /// Ring offset width (`ring-offset-0`, `ring-offset-2`, `ring-offset-[3px]`).
+    RingOffsetWidth(CssLength),
+    /// Font size (`text-xs`..`text-9xl`, `text-[Npx]`).
+    FontSize(FontSizeValue),
+    /// Numeric font weight (`font-thin`..`font-black`, `font-[450]`).
+    FontWeight(u16),
+    /// Font family (`font-sans`, `font-serif`, `font-mono`).
+    FontFamily(FontFamilyKind),
+    /// Font style italic flag (`italic` = `true`, `not-italic` = `false`).
+    Italic(bool),
+    /// Line height (`leading-*`).
+    LineHeight(LineHeightValue),
+    /// Letter spacing (`tracking-*`).
+    LetterSpacing(TrackingValue),
+    /// Horizontal text alignment (`text-left`, `text-center`, `text-right`, ...).
+    TextAlign(TextAlignKind),
+    /// Text decoration (`underline`, `line-through`, `no-underline`).
+    TextDecoration(TextDecorationKind),
+    /// Whitespace handling (`whitespace-*`).
+    WhiteSpace(WhiteSpaceKind),
+    /// Word break (`break-normal`, `break-words`, `break-all`).
+    WordBreak(WordBreakKind),
+    /// Single-line ellipsis truncation (`truncate`).
+    Truncate,
+    /// User text selection policy (`select-*`).
+    UserSelect(UserSelectKind),
+    /// Element opacity normalized to `0.0..=1.0` (`opacity-80` -> `0.8`, `opacity-[0.45]` -> `0.45`).
+    Opacity(f32),
+    /// Box shadow (`shadow`, `shadow-none`, `shadow-xs`..`shadow-2xl`).
+    Shadow(ShadowKind),
+    /// Overflow clipping/scrolling (`overflow-*`, `overflow-x-*`, `overflow-y-*`).
+    Overflow {
+        /// Target axis (`Both`, `X`, or `Y`).
+        axis: Axis2D,
+        /// Overflow mode.
+        kind: OverflowKind,
+    },
+    /// Overscroll behavior (`overscroll-*`, `overscroll-x-*`, `overscroll-y-*`).
+    Overscroll {
+        /// Target axis (`Both`, `X`, or `Y`).
+        axis: Axis2D,
+        /// Overscroll mode.
+        kind: OverscrollKind,
+    },
+    /// Pointer cursor (`cursor-*`).
+    Cursor(CursorValue),
+    /// Pointer hit-testing (`pointer-events-auto` = `true`, `pointer-events-none` = `false`).
+    PointerEvents(bool),
+    /// Touch gesture action (`touch-*`).
+    TouchAction(TouchActionKind),
+    /// 2D scale transform (`scale-*`, `scale-x-*`, `scale-y-*`, `-scale-*`).
+    Scale {
+        /// Target axis (`Both`, `X`, or `Y`).
+        axis: Axis2D,
+        /// Scale multiplier (`scale-95` -> `0.95`, `scale-110` -> `1.1`).
+        factor: f32,
+    },
+    /// 2D rotation in degrees (`rotate-*`, `-rotate-*`).
+    Rotate(f32),
+    /// 2D translation (`translate-x-*`, `translate-y-*`, `-translate-x-*`, `-translate-y-*`).
+    Translate {
+        /// Axis (`Axis2D::X` or `Axis2D::Y`).
+        axis: Axis2D,
+        /// Translation magnitude.
+        value: SizeValue,
+        /// `true` for `-translate-x-*` / `-translate-y-*`.
+        negative: bool,
+    },
+    /// Transform origin (`origin-*`).
+    TransformOrigin(TransformOrigin),
+    /// Stacking context isolation (`isolate` = `true`, `isolation-auto` = `false`).
+    Isolate(bool),
+    /// Visibility (`visible`, `invisible`, `collapse`).
+    Visibility(VisibilityKind),
+    /// Transition property set (`transition`, `transition-colors`, `transition-none`, ...).
+    Transition(TransitionProperty),
+    /// Transition duration in milliseconds (`duration-150` -> `150.0`, `duration-[0.25s]` -> `250.0`).
+    DurationMs(f32),
+    /// Transition timing function (`ease-linear`, `ease-in`, `ease-out`, `ease-in-out`, `ease-[...]`).
+    Ease(EasingKind),
+}
+
+/// Parses a single utility segment (with variant prefixes already stripped).
+pub(crate) fn parse_utility(raw: &str, span: ByteSpan) -> Result<UtilityDecl, StyleSyntaxError> {
+    if raw.is_empty() {
+        return Err(StyleSyntaxError::new(span, "missing utility class name"));
+    }
+    if let Some(decl) = try_parse_layout(raw, span)? {
+        return Ok(decl);
+    }
+    if let Some(decl) = try_parse_visual(raw, span)? {
+        return Ok(decl);
+    }
+    if let Some(decl) = try_parse_motion(raw, span)? {
+        return Ok(decl);
+    }
+    Err(StyleSyntaxError::with_candidate(
+        span,
+        format!("unknown utility `{raw}`"),
+        suggest_utility(raw),
+    ))
+}

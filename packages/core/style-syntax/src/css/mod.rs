@@ -1,0 +1,346 @@
+//! Compile-time CSS `@theme` / `@variant` / `:root` / `.dark` / `[data-theme="..."]` parser.
+
+pub(crate) mod color_expr;
+mod parser;
+mod scanner;
+pub(crate) mod value;
+
+use crate::error::CssParseError;
+use crate::span::ByteSpan;
+
+pub use color_expr::parse_color_expr;
+pub use parser::parse_css_theme;
+
+/// Parsed CSS theme stylesheet produced by [`parse_css_theme`].
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct CssThemeSheet {
+    /// `@import "..."` paths encountered in the stylesheet.
+    pub imports: Vec<String>,
+    /// `@custom-variant <name> (...);` declarations encountered in the stylesheet.
+    pub custom_variants: Vec<CustomVariantDecl>,
+    /// Top-level theme rules (`@theme`, `:root`, `.dark`, `[data-theme="..."]`, `@layer theme`,
+    /// `@variant ...`).
+    pub rules: Vec<ThemeRule>,
+}
+
+/// A `@custom-variant <name> <selector>;` directive (common in Tailwind CSS v4 / shadcn themes).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CustomVariantDecl {
+    /// Variant name (for example `"dark"`).
+    pub name: String,
+    /// Raw selector or condition body (for example `"(&:is(.dark *))"`).
+    pub condition: String,
+    /// Byte span of the directive.
+    pub span: ByteSpan,
+}
+
+/// One scoped CSS block containing custom property declarations and/or nested theme rules.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ThemeRule {
+    /// Scope introducing this rule block.
+    pub scope: ThemeScope,
+    /// Declarations directly inside this block.
+    pub declarations: Vec<ThemeDecl>,
+    /// Nested scoped blocks (for example `@variant dark { ... }` inside `@layer theme` or `:root`).
+    pub nested: Vec<ThemeRule>,
+    /// Byte span covering the entire rule block.
+    pub span: ByteSpan,
+}
+
+/// Selector or at-rule scope for a [`ThemeRule`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ThemeScope {
+    /// `@theme { ... }` or `@theme inline { ... }`.
+    Theme {
+        /// `true` for `@theme inline { ... }`.
+        inline: bool,
+    },
+    /// `:root { ... }`.
+    Root,
+    /// `.dark { ... }`.
+    DarkClass,
+    /// `[data-theme="<name>"] { ... }` (or `:root[data-theme="<name>"]`).
+    DataTheme(String),
+    /// `@layer theme { ... }`.
+    LayerTheme,
+    /// `@variant <name> { ... }` (for example `light`, `dark`, or a custom theme name).
+    Variant(String),
+    /// Comma-separated selector list combining multiple supported scopes (for example
+    /// `.dark, [data-theme="dark"]`).
+    SelectorList(Vec<ThemeScope>),
+}
+
+/// Custom property category inferred from its `--*` prefix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ThemePropKind {
+    /// `--color-*` color token.
+    Color,
+    /// `--radius` or `--radius-*` corner radius token.
+    Radius,
+    /// `--spacing` or `--spacing-*` spacing scale token.
+    Spacing,
+    /// `--font-*` font family or typography token.
+    Font,
+    /// `--text-*` text scale token.
+    Text,
+    /// `--shadow` or `--shadow-*` shadow token.
+    Shadow,
+    /// Any other `--*` custom property (for example shadcn `--background`, `--primary`).
+    Custom,
+    /// Standard non-custom CSS property (for example `color-scheme`).
+    Standard,
+}
+
+impl ThemePropKind {
+    /// Classifies a CSS property name into a [`ThemePropKind`].
+    pub fn classify(name: &str) -> Self {
+        if !name.starts_with("--") {
+            return Self::Standard;
+        }
+        if name.starts_with("--color-") {
+            Self::Color
+        } else if name == "--radius" || name.starts_with("--radius-") {
+            Self::Radius
+        } else if name == "--spacing" || name.starts_with("--spacing-") {
+            Self::Spacing
+        } else if name.starts_with("--font-") {
+            Self::Font
+        } else if name.starts_with("--text-") {
+            Self::Text
+        } else if name == "--shadow" || name.starts_with("--shadow-") {
+            Self::Shadow
+        } else {
+            Self::Custom
+        }
+    }
+}
+
+/// One CSS property declaration inside a [`ThemeRule`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct ThemeDecl {
+    /// Full CSS property name (for example `"--color-primary"` or `"--radius"`).
+    pub name: String,
+    /// Inferred property category.
+    pub kind: ThemePropKind,
+    /// Parsed structured CSS value.
+    pub value: CssValue,
+    /// Byte span covering the declaration from property name through value.
+    pub span: ByteSpan,
+}
+
+/// Parsed CSS property value inside a theme declaration.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CssValue {
+    /// Color expression (`#hex`, `rgb()`, `rgba()`, `hsl()`, `oklch()`, `oklab()`, `light-dark()`,
+    /// `color-mix()`).
+    Color(ColorExpr),
+    /// CSS custom property reference `var(--name[, fallback])`.
+    Var {
+        /// Custom property name including the leading `--`.
+        name: String,
+        /// Optional parsed fallback value.
+        fallback: Option<Box<CssValue>>,
+    },
+    /// Numeric length with unit (`px`, `rem`, `em`, `%`, etc.).
+    Length(CssLength),
+    /// `calc(...)` expression preserved as trimmed inner/full expression.
+    Calc(String),
+    /// Comma-separated font family stack (`"Inter", system-ui, sans-serif`).
+    FontStack(Vec<String>),
+    /// Unstructured value (for example multi-layer `--shadow-md` lists or keywords like `dark`).
+    Raw(String),
+}
+
+/// 8-bit sRGBA color decoded from a CSS hex literal (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Rgba8 {
+    /// Red channel `0..=255`.
+    pub r: u8,
+    /// Green channel `0..=255`.
+    pub g: u8,
+    /// Blue channel `0..=255`.
+    pub b: u8,
+    /// Alpha channel `0..=255`.
+    pub a: u8,
+}
+
+impl Rgba8 {
+    /// Creates a new [`Rgba8`].
+    #[inline]
+    pub const fn new(r: u8, g: u8, b: u8, a: u8) -> Self {
+        Self { r, g, b, a }
+    }
+}
+
+/// Interpolation color space inside CSS `color-mix(in <space>, ...)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ColorSpace {
+    /// `oklch` perceptual polar color space.
+    Oklch,
+    /// `oklab` perceptual Cartesian color space.
+    Oklab,
+    /// `srgb` gamma-encoded RGB.
+    Srgb,
+    /// `srgb-linear` linear-light RGB.
+    SrgbLinear,
+    /// `display-p3` wide-gamut RGB.
+    DisplayP3,
+    /// `hsl` cylindrical RGB.
+    Hsl,
+}
+
+/// Hue interpolation method for polar `color-mix` color spaces (`oklch`, `hsl`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HueInterpolation {
+    /// `shorter hue` (CSS default).
+    Shorter,
+    /// `longer hue`.
+    Longer,
+    /// `increasing hue`.
+    Increasing,
+    /// `decreasing hue`.
+    Decreasing,
+}
+
+/// One color stop inside a CSS `color-mix(...)` expression.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ColorMixStop {
+    /// Color expression for this stop.
+    pub color: Box<ColorExpr>,
+    /// Optional mixing percentage (`0.0..=100.0`).
+    pub percent: Option<f32>,
+}
+
+/// Structured CSS color expression.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ColorExpr {
+    /// Hex color literal (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`).
+    Hex(Rgba8),
+    /// `rgb(...)` or `rgba(...)` with channels normalized to `0.0..=255.0` and optional alpha in
+    /// `0.0..=1.0`.
+    Rgb {
+        /// Red channel (`0.0..=255.0`).
+        r: f32,
+        /// Green channel (`0.0..=255.0`).
+        g: f32,
+        /// Blue channel (`0.0..=255.0`).
+        b: f32,
+        /// Optional alpha (`0.0..=1.0`).
+        alpha: Option<f32>,
+    },
+    /// `hsl(...)` or `hsla(...)` with hue in degrees, `s` and `l` as percentages (`0.0..=100.0`),
+    /// and optional alpha in `0.0..=1.0`.
+    Hsl {
+        /// Hue angle in degrees.
+        h: f32,
+        /// Saturation percentage (`0.0..=100.0`).
+        s: f32,
+        /// Lightness percentage (`0.0..=100.0`).
+        l: f32,
+        /// Optional alpha (`0.0..=1.0`).
+        alpha: Option<f32>,
+    },
+    /// `oklch(L C H [/ alpha])` with `L` normalized to `0.0..=1.0`, chroma `C`, hue in degrees,
+    /// and optional alpha in `0.0..=1.0`.
+    Oklch {
+        /// Lightness (`0.0..=1.0`).
+        l: f32,
+        /// Chroma (`>= 0.0`).
+        c: f32,
+        /// Hue angle in degrees (0.0 when `none`).
+        h: f32,
+        /// Optional alpha (`0.0..=1.0`).
+        alpha: Option<f32>,
+    },
+    /// `oklab(L a b [/ alpha])` with `L` normalized to `0.0..=1.0` and optional alpha in `0.0..=1.0`.
+    Oklab {
+        /// Lightness (`0.0..=1.0`).
+        l: f32,
+        /// Green-red axis `a`.
+        a: f32,
+        /// Blue-yellow axis `b`.
+        b: f32,
+        /// Optional alpha (`0.0..=1.0`).
+        alpha: Option<f32>,
+    },
+    /// `light-dark(<light>, <dark>)`.
+    LightDark {
+        /// Color used in light color scheme.
+        light: Box<ColorExpr>,
+        /// Color used in dark color scheme.
+        dark: Box<ColorExpr>,
+    },
+    /// `color-mix(in <space> [<hue>], <first>, <second>)`.
+    ColorMix {
+        /// Interpolation color space.
+        space: ColorSpace,
+        /// Optional explicit hue interpolation method.
+        hue: Option<HueInterpolation>,
+        /// First color stop.
+        first: ColorMixStop,
+        /// Second color stop.
+        second: ColorMixStop,
+    },
+    /// `var(--name[, fallback])` used inside a color context (such as `light-dark` or `color-mix`).
+    Var {
+        /// Custom property name including leading `--`.
+        name: String,
+        /// Optional fallback value.
+        fallback: Option<Box<CssValue>>,
+    },
+    /// CSS named color keyword (for example `transparent`, `white`, `black`, `currentcolor`).
+    Named(String),
+}
+
+/// Numeric CSS length value with unit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CssLength {
+    /// Numeric magnitude.
+    pub value: f32,
+    /// Unit suffix.
+    pub unit: LengthUnit,
+}
+
+impl CssLength {
+    /// Creates a new [`CssLength`].
+    #[inline]
+    pub const fn new(value: f32, unit: LengthUnit) -> Self {
+        Self { value, unit }
+    }
+}
+
+/// Supported CSS length units.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LengthUnit {
+    /// `px` logical pixels.
+    Px,
+    /// `rem` root ems.
+    Rem,
+    /// `em` local ems.
+    Em,
+    /// `%` percentage.
+    Percent,
+    /// `vw` viewport width percentage.
+    Vw,
+    /// `vh` viewport height percentage.
+    Vh,
+    /// `dvw` dynamic viewport width percentage.
+    Dvw,
+    /// `dvh` dynamic viewport height percentage.
+    Dvh,
+    /// `cqw` container query width percentage.
+    Cqw,
+    /// `cqh` container query height percentage.
+    Cqh,
+    /// `cqi` container query inline-size percentage.
+    Cqi,
+    /// `cqb` container query block-size percentage.
+    Cqb,
+    /// Unitless zero (`0`) or scalar ratio.
+    Unitless,
+}
+
+/// Parses a single standalone CSS value string (primarily for testing and reuse).
+pub fn parse_css_value(raw: &str, prop_kind: ThemePropKind) -> Result<CssValue, CssParseError> {
+    value::parse_value(raw, raw, ByteSpan::new(0, raw.len()), prop_kind)
+}

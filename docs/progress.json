@@ -188,6 +188,12 @@
         "summary": "Framework-agnostic TypedStyle builder, merge/override bitmasks, and NodeStore table emitter shared by nativeview-view syntax with CountingAlloc guards and Criterion benches."
       },
       {
+        "id": "style-syntax",
+        "level": "L3",
+        "disposition": "keep",
+        "summary": "Zero-proc-macro Tailwind CSS v4 and Uniwind utility class parser (composable variant stacks, semantic/palette/arbitrary colors, full layout/visual AST, exact ByteSpan, bounded Damerau-Levenshtein suggestions) and compile-time @theme/@variant CSS theme parser with CountingAlloc 0-alloc guards and Criterion benches."
+      },
+      {
         "id": "tables",
         "level": "L3",
         "disposition": "keep",

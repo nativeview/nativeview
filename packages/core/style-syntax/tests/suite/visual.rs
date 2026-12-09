@@ -1,0 +1,361 @@
+use nativeview_style_syntax::{
+    parse_classes, Axis2D, ColorAlpha, ColorExpr, ColorSpec, ColorValue, CornerCurveKind,
+    CssLength, CursorValue, EasingKind, FontFamilyKind, FontSizeValue, LengthUnit, LineHeightValue,
+    OverflowKind, OverscrollKind, PaletteFamily, PaletteShade, RadiusValue, Rgba8, SemanticColor,
+    ShadowKind, SizeValue, StrokeWidth, TextAlignKind, TextDecorationKind, TouchActionKind,
+    TrackingValue, TransformOrigin, TransitionProperty, UserSelectKind, UtilityDecl,
+    VisibilityKind, WhiteSpaceKind, WordBreakKind,
+};
+
+#[test]
+fn all_semantic_colors_and_alpha_modifiers() {
+    let semantic_names = [
+        ("background", SemanticColor::Background),
+        ("foreground", SemanticColor::Foreground),
+        ("surface", SemanticColor::Surface),
+        ("surface-foreground", SemanticColor::SurfaceForeground),
+        ("card", SemanticColor::Card),
+        ("card-foreground", SemanticColor::CardForeground),
+        ("popover", SemanticColor::Popover),
+        ("popover-foreground", SemanticColor::PopoverForeground),
+        ("sunken", SemanticColor::Sunken),
+        ("muted", SemanticColor::Muted),
+        ("muted-foreground", SemanticColor::MutedForeground),
+        ("subtle", SemanticColor::Subtle),
+        ("subtle-foreground", SemanticColor::SubtleForeground),
+        ("primary", SemanticColor::Primary),
+        ("primary-foreground", SemanticColor::PrimaryForeground),
+        ("secondary", SemanticColor::Secondary),
+        ("secondary-foreground", SemanticColor::SecondaryForeground),
+        ("accent", SemanticColor::Accent),
+        ("accent-foreground", SemanticColor::AccentForeground),
+        ("destructive", SemanticColor::Destructive),
+        ("destructive-foreground", SemanticColor::DestructiveForeground),
+        ("success", SemanticColor::Success),
+        ("warning", SemanticColor::Warning),
+        ("info", SemanticColor::Info),
+        ("border", SemanticColor::Border),
+        ("border-subtle", SemanticColor::BorderSubtle),
+        ("border-strong", SemanticColor::BorderStrong),
+        ("input", SemanticColor::Input),
+        ("ring", SemanticColor::Ring),
+    ];
+
+    for (name, expected) in semantic_names {
+        let cls = format!("bg-{name} text-{name}/80 border-{name}/[0.45] outline-{name} ring-{name}");
+        let parsed = parse_classes(&cls).unwrap_or_else(|e| panic!("failed on {cls}: {e}"));
+        assert_eq!(parsed.len(), 5);
+        assert_eq!(
+            parsed.classes[0].utility,
+            UtilityDecl::BgColor(ColorSpec {
+                color: ColorValue::Semantic(expected),
+                alpha: None,
+            })
+        );
+        assert_eq!(
+            parsed.classes[1].utility,
+            UtilityDecl::TextColor(ColorSpec {
+                color: ColorValue::Semantic(expected),
+                alpha: Some(ColorAlpha::Percent(80.0)),
+            })
+        );
+        assert_eq!(
+            parsed.classes[2].utility,
+            UtilityDecl::BorderColor(ColorSpec {
+                color: ColorValue::Semantic(expected),
+                alpha: Some(ColorAlpha::Fraction(0.45)),
+            })
+        );
+        assert_eq!(
+            parsed.classes[3].utility,
+            UtilityDecl::OutlineColor(ColorSpec {
+                color: ColorValue::Semantic(expected),
+                alpha: None,
+            })
+        );
+        assert_eq!(
+            parsed.classes[4].utility,
+            UtilityDecl::RingColor(ColorSpec {
+                color: ColorValue::Semantic(expected),
+                alpha: None,
+            })
+        );
+    }
+}
+
+#[test]
+fn palette_arbitrary_and_custom_var_colors() {
+    let src = "bg-transparent bg-white bg-black \
+        bg-slate-500 text-zinc-900 border-blue-600 bg-red-500 bg-emerald-500 bg-amber-500 \
+        bg-neutral-200 bg-gray-700 bg-indigo-400 bg-violet-600 bg-cyan-300 bg-rose-950 \
+        bg-[#1e293b] bg-[oklch(0.65_0.22_260)] bg-[oklch(0.65_0.22_260/0.8)] \
+        bg-[--sidebar] bg-(--sidebar)/50 text-[var(--fg)]";
+    let parsed = parse_classes(src).unwrap();
+    let u: Vec<&UtilityDecl> = parsed.classes.iter().map(|c| &c.utility).collect();
+
+    assert_eq!(
+        u[0],
+        &UtilityDecl::BgColor(ColorSpec {
+            color: ColorValue::Transparent,
+            alpha: None
+        })
+    );
+    assert_eq!(
+        u[3],
+        &UtilityDecl::BgColor(ColorSpec {
+            color: ColorValue::Palette {
+                family: PaletteFamily::Slate,
+                shade: PaletteShade::S500
+            },
+            alpha: None
+        })
+    );
+    assert_eq!(
+        u[14],
+        &UtilityDecl::BgColor(ColorSpec {
+            color: ColorValue::Palette {
+                family: PaletteFamily::Rose,
+                shade: PaletteShade::S950
+            },
+            alpha: None
+        })
+    );
+    assert_eq!(
+        u[15],
+        &UtilityDecl::BgColor(ColorSpec {
+            color: ColorValue::Arbitrary(ColorExpr::Hex(Rgba8::new(0x1e, 0x29, 0x3b, 0xff))),
+            alpha: None
+        })
+    );
+    assert_eq!(
+        u[16],
+        &UtilityDecl::BgColor(ColorSpec {
+            color: ColorValue::Arbitrary(ColorExpr::Oklch {
+                l: 0.65,
+                c: 0.22,
+                h: 260.0,
+                alpha: None
+            }),
+            alpha: None
+        })
+    );
+    assert_eq!(
+        u[17],
+        &UtilityDecl::BgColor(ColorSpec {
+            color: ColorValue::Arbitrary(ColorExpr::Oklch {
+                l: 0.65,
+                c: 0.22,
+                h: 260.0,
+                alpha: Some(0.8)
+            }),
+            alpha: None
+        })
+    );
+    assert_eq!(
+        u[18],
+        &UtilityDecl::BgColor(ColorSpec {
+            color: ColorValue::CustomVar("--sidebar".into()),
+            alpha: None
+        })
+    );
+    assert_eq!(
+        u[19],
+        &UtilityDecl::BgColor(ColorSpec {
+            color: ColorValue::CustomVar("--sidebar".into()),
+            alpha: Some(ColorAlpha::Percent(50.0))
+        })
+    );
+    assert_eq!(
+        u[20],
+        &UtilityDecl::TextColor(ColorSpec {
+            color: ColorValue::CustomVar("--fg".into()),
+            alpha: None
+        })
+    );
+}
+
+#[test]
+fn borders_radius_outline_ring_and_typography() {
+    let src = "border border-0 border-2 border-4 border-hairline border-[3px] \
+        rounded rounded-none rounded-xs rounded-sm rounded-md rounded-lg rounded-xl rounded-2xl rounded-3xl rounded-full rounded-[10px] \
+        corner-squircle corner-round \
+        outline outline-none outline-0 outline-1 outline-2 outline-offset-2 -outline-offset-1 \
+        ring ring-0 ring-1 ring-2 ring-4 ring-offset-2 ring-offset-background \
+        text-xs text-sm text-base text-lg text-xl text-2xl text-3xl text-4xl text-[15px] \
+        font-thin font-normal font-semibold font-black font-[450] font-sans font-serif font-mono \
+        italic not-italic leading-tight leading-6 leading-[1.4] tracking-wide tracking-[0.04em] \
+        text-left text-center text-right underline line-through no-underline \
+        whitespace-normal whitespace-nowrap whitespace-pre whitespace-pre-wrap \
+        break-normal break-words break-all truncate select-none select-text select-all select-auto";
+    let parsed = parse_classes(src).unwrap();
+    let u: Vec<&UtilityDecl> = parsed.classes.iter().map(|c| &c.utility).collect();
+
+    assert_eq!(u[0], &UtilityDecl::BorderWidth(StrokeWidth::Px(1.0)));
+    assert_eq!(u[4], &UtilityDecl::BorderWidth(StrokeWidth::Hairline));
+    assert_eq!(
+        u[5],
+        &UtilityDecl::BorderWidth(StrokeWidth::Length(CssLength::new(3.0, LengthUnit::Px)))
+    );
+    assert_eq!(u[6], &UtilityDecl::BorderRadius(RadiusValue::Md));
+    assert_eq!(u[15], &UtilityDecl::BorderRadius(RadiusValue::Full));
+    assert_eq!(
+        u[16],
+        &UtilityDecl::BorderRadius(RadiusValue::Length(CssLength::new(10.0, LengthUnit::Px)))
+    );
+    assert_eq!(u[17], &UtilityDecl::CornerCurve(CornerCurveKind::Squircle));
+    assert_eq!(u[18], &UtilityDecl::CornerCurve(CornerCurveKind::Round));
+    assert_eq!(u[20], &UtilityDecl::OutlineWidth(StrokeWidth::None));
+    assert_eq!(
+        u[24],
+        &UtilityDecl::OutlineOffset(CssLength::new(2.0, LengthUnit::Px))
+    );
+    assert_eq!(
+        u[25],
+        &UtilityDecl::OutlineOffset(CssLength::new(-1.0, LengthUnit::Px))
+    );
+    assert_eq!(u[29], &UtilityDecl::RingWidth(StrokeWidth::Px(2.0)));
+    assert_eq!(
+        u[31],
+        &UtilityDecl::RingOffsetWidth(CssLength::new(2.0, LengthUnit::Px))
+    );
+    assert_eq!(
+        u[32],
+        &UtilityDecl::RingOffsetColor(ColorSpec {
+            color: ColorValue::Semantic(SemanticColor::Background),
+            alpha: None,
+        })
+    );
+    assert_eq!(u[33], &UtilityDecl::FontSize(FontSizeValue::Xs));
+    assert_eq!(
+        u[41],
+        &UtilityDecl::FontSize(FontSizeValue::Length(CssLength::new(15.0, LengthUnit::Px)))
+    );
+    assert_eq!(u[42], &UtilityDecl::FontWeight(100));
+    assert_eq!(u[45], &UtilityDecl::FontWeight(900));
+    assert_eq!(u[46], &UtilityDecl::FontWeight(450));
+    assert_eq!(u[49], &UtilityDecl::FontFamily(FontFamilyKind::Mono));
+    assert_eq!(u[50], &UtilityDecl::Italic(true));
+    assert_eq!(u[51], &UtilityDecl::Italic(false));
+    assert_eq!(u[52], &UtilityDecl::LineHeight(LineHeightValue::Tight));
+    assert_eq!(u[53], &UtilityDecl::LineHeight(LineHeightValue::Scale(6.0)));
+    assert_eq!(u[54], &UtilityDecl::LineHeight(LineHeightValue::Ratio(1.4)));
+    assert_eq!(u[55], &UtilityDecl::LetterSpacing(TrackingValue::Wide));
+    assert_eq!(
+        u[56],
+        &UtilityDecl::LetterSpacing(TrackingValue::Length(CssLength::new(0.04, LengthUnit::Em)))
+    );
+    assert_eq!(u[58], &UtilityDecl::TextAlign(TextAlignKind::Center));
+    assert_eq!(u[60], &UtilityDecl::TextDecoration(TextDecorationKind::Underline));
+    assert_eq!(u[61], &UtilityDecl::TextDecoration(TextDecorationKind::LineThrough));
+    assert_eq!(u[62], &UtilityDecl::TextDecoration(TextDecorationKind::None));
+    assert_eq!(u[64], &UtilityDecl::WhiteSpace(WhiteSpaceKind::NoWrap));
+    assert_eq!(u[68], &UtilityDecl::WordBreak(WordBreakKind::Words));
+    assert_eq!(u[70], &UtilityDecl::Truncate);
+    assert_eq!(u[71], &UtilityDecl::UserSelect(UserSelectKind::None));
+    assert_eq!(u[74], &UtilityDecl::UserSelect(UserSelectKind::Auto));
+}
+
+#[test]
+fn effects_overflow_transform_interaction_and_transitions() {
+    let src = "opacity-0 opacity-80 opacity-[0.45] \
+        shadow shadow-none shadow-xs shadow-sm shadow-md shadow-lg shadow-xl \
+        overflow-auto overflow-hidden overflow-clip overflow-visible overflow-scroll \
+        overflow-x-auto overflow-y-hidden overscroll-contain overscroll-y-none \
+        cursor-pointer cursor-not-allowed pointer-events-none pointer-events-auto \
+        touch-auto touch-none touch-pan-x touch-pan-y touch-manipulation \
+        scale-95 scale-x-110 -scale-100 scale-[1.25] rotate-45 -rotate-90 rotate-[17deg] \
+        translate-x-4 -translate-y-1/2 origin-center origin-top-left \
+        isolate isolation-auto visible invisible \
+        transition transition-colors transition-opacity transition-transform transition-all transition-none \
+        duration-150 duration-[0.25s] ease-linear ease-in ease-out ease-in-out ease-[cubic-bezier(0.4,0,0.2,1)]";
+    let parsed = parse_classes(src).unwrap();
+    let u: Vec<&UtilityDecl> = parsed.classes.iter().map(|c| &c.utility).collect();
+
+    assert_eq!(u[0], &UtilityDecl::Opacity(0.0));
+    assert_eq!(u[1], &UtilityDecl::Opacity(0.8));
+    assert_eq!(u[2], &UtilityDecl::Opacity(0.45));
+    assert_eq!(u[3], &UtilityDecl::Shadow(ShadowKind::Md));
+    assert_eq!(u[4], &UtilityDecl::Shadow(ShadowKind::None));
+    assert_eq!(u[9], &UtilityDecl::Shadow(ShadowKind::Xl));
+    assert_eq!(
+        u[10],
+        &UtilityDecl::Overflow {
+            axis: Axis2D::Both,
+            kind: OverflowKind::Auto,
+        }
+    );
+    assert_eq!(
+        u[16],
+        &UtilityDecl::Overflow {
+            axis: Axis2D::Y,
+            kind: OverflowKind::Hidden,
+        }
+    );
+    assert_eq!(
+        u[17],
+        &UtilityDecl::Overscroll {
+            axis: Axis2D::Both,
+            kind: OverscrollKind::Contain,
+        }
+    );
+    assert_eq!(
+        u[18],
+        &UtilityDecl::Overscroll {
+            axis: Axis2D::Y,
+            kind: OverscrollKind::None,
+        }
+    );
+    assert_eq!(u[19], &UtilityDecl::Cursor(CursorValue::Pointer));
+    assert_eq!(u[21], &UtilityDecl::PointerEvents(false));
+    assert_eq!(u[22], &UtilityDecl::PointerEvents(true));
+    assert_eq!(u[27], &UtilityDecl::TouchAction(TouchActionKind::Manipulation));
+    assert_eq!(
+        u[28],
+        &UtilityDecl::Scale {
+            axis: Axis2D::Both,
+            factor: 0.95,
+        }
+    );
+    assert_eq!(
+        u[30],
+        &UtilityDecl::Scale {
+            axis: Axis2D::Both,
+            factor: -1.0,
+        }
+    );
+    assert_eq!(u[32], &UtilityDecl::Rotate(45.0));
+    assert_eq!(u[33], &UtilityDecl::Rotate(-90.0));
+    assert_eq!(u[34], &UtilityDecl::Rotate(17.0));
+    assert_eq!(
+        u[35],
+        &UtilityDecl::Translate {
+            axis: Axis2D::X,
+            value: SizeValue::Scale(4.0),
+            negative: false,
+        }
+    );
+    assert_eq!(
+        u[36],
+        &UtilityDecl::Translate {
+            axis: Axis2D::Y,
+            value: SizeValue::Fraction(1, 2),
+            negative: true,
+        }
+    );
+    assert_eq!(u[37], &UtilityDecl::TransformOrigin(TransformOrigin::Center));
+    assert_eq!(u[38], &UtilityDecl::TransformOrigin(TransformOrigin::TopLeft));
+    assert_eq!(u[39], &UtilityDecl::Isolate(true));
+    assert_eq!(u[40], &UtilityDecl::Isolate(false));
+    assert_eq!(u[41], &UtilityDecl::Visibility(VisibilityKind::Visible));
+    assert_eq!(u[42], &UtilityDecl::Visibility(VisibilityKind::Invisible));
+    assert_eq!(u[43], &UtilityDecl::Transition(TransitionProperty::Default));
+    assert_eq!(u[44], &UtilityDecl::Transition(TransitionProperty::Colors));
+    assert_eq!(u[48], &UtilityDecl::Transition(TransitionProperty::None));
+    assert_eq!(u[49], &UtilityDecl::DurationMs(150.0));
+    assert_eq!(u[50], &UtilityDecl::DurationMs(250.0));
+    assert_eq!(u[54], &UtilityDecl::Ease(EasingKind::InOut));
+    assert_eq!(
+        u[55],
+        &UtilityDecl::Ease(EasingKind::Arbitrary("cubic-bezier(0.4,0,0.2,1)".into()))
+    );
+}

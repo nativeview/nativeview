@@ -1,0 +1,342 @@
+use nativeview_style_syntax::{
+    parse_css_theme, ColorExpr, ColorSpace, CssLength, CssValue, HueInterpolation, LengthUnit,
+    LineCol, Rgba8, ThemePropKind, ThemeScope,
+};
+
+#[test]
+fn parses_realistic_shadcn_tailwind_v4_theme_sheet() {
+    let css = r#"
+/* shadcn + Tailwind CSS v4 theme sheet */
+@import "tailwindcss";
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+    --color-background: var(--background);
+    --color-foreground: var(--foreground, #0f172a);
+    --color-primary: var(--primary);
+    --color-accent: light-dark(#2563eb, oklch(0.75 0.19 260));
+    --color-hover: color-mix(in oklch, var(--primary) 85%, white);
+    --color-tint: color-mix(in srgb, #ff0000 30%, #0000ff 70%);
+    --color-lab-mix: color-mix(in oklab, oklab(0.65 0.1 -0.1) 60%, transparent);
+    --color-hue-mix: color-mix(in oklch longer hue, oklch(0.6 0.2 30) 50%, oklch(0.6 0.2 210));
+    --radius-sm: calc(var(--radius) - 4px);
+    --radius-md: 0.5rem;
+    --spacing-card: 16px;
+    --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --text-body: 0.9375rem;
+    --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+}
+
+:root {
+    --background: oklch(1 0 0);
+    --foreground: #09090b;
+    --primary: oklch(0.205 0 0);
+    --radius: 0.625rem;
+    --hex3: #f0a;
+    --hex4: #f0a8;
+    --hex8: #1e293bcc;
+    --rgb-legacy: rgba(30, 41, 59, 0.5);
+    --rgb-modern: rgb(30 41 59 / 80%);
+    --hsl-modern: hsl(210deg 40% 98% / 0.9);
+    --oklab-val: oklab(0.65 0.12 -0.08 / 75%);
+    --oklch-none: oklch(0.98 0 none / 50%);
+}
+
+.dark {
+    --background: oklch(0.145 0 0);
+    --foreground: oklch(0.985 0 0);
+    --primary: oklch(0.922 0 0);
+}
+
+[data-theme="ocean"] {
+    --primary: oklch(0.62 0.18 235);
+    --accent: #0ea5e9;
+}
+
+@layer theme {
+    :root {
+        @variant light {
+            --surface: #ffffff;
+        }
+        @variant dark {
+            --surface: #0b1120;
+        }
+        @variant midnight {
+            --surface: #020617;
+        }
+    }
+}
+"#;
+
+    let sheet = parse_css_theme(css).expect("valid shadcn/Tailwind v4 theme CSS");
+    assert_eq!(sheet.imports, vec!["tailwindcss"]);
+    assert_eq!(sheet.custom_variants.len(), 1);
+    assert_eq!(sheet.custom_variants[0].name, "dark");
+
+    assert_eq!(sheet.rules.len(), 5);
+    assert_eq!(sheet.rules[0].scope, ThemeScope::Theme { inline: true });
+    assert_eq!(sheet.rules[1].scope, ThemeScope::Root);
+    assert_eq!(sheet.rules[2].scope, ThemeScope::DarkClass);
+    assert_eq!(sheet.rules[3].scope, ThemeScope::DataTheme("ocean".into()));
+    assert_eq!(sheet.rules[4].scope, ThemeScope::LayerTheme);
+
+    // Check @theme inline declarations
+    let t = &sheet.rules[0].declarations;
+    assert_eq!(t[0].kind, ThemePropKind::Color);
+    assert_eq!(
+        t[0].value,
+        CssValue::Var {
+            name: "--background".into(),
+            fallback: None,
+        }
+    );
+    assert_eq!(
+        t[1].value,
+        CssValue::Var {
+            name: "--foreground".into(),
+            fallback: Some(Box::new(CssValue::Color(ColorExpr::Hex(Rgba8::new(
+                0x0f, 0x17, 0x2a, 0xff
+            ))))),
+        }
+    );
+    assert!(matches!(
+        t[3].value,
+        CssValue::Color(ColorExpr::LightDark { .. })
+    ));
+    assert!(matches!(
+        t[4].value,
+        CssValue::Color(ColorExpr::ColorMix {
+            space: ColorSpace::Oklch,
+            hue: None,
+            ..
+        })
+    ));
+    assert!(matches!(
+        t[5].value,
+        CssValue::Color(ColorExpr::ColorMix {
+            space: ColorSpace::Srgb,
+            ..
+        })
+    ));
+    assert!(matches!(
+        t[6].value,
+        CssValue::Color(ColorExpr::ColorMix {
+            space: ColorSpace::Oklab,
+            ..
+        })
+    ));
+    assert!(matches!(
+        t[7].value,
+        CssValue::Color(ColorExpr::ColorMix {
+            space: ColorSpace::Oklch,
+            hue: Some(HueInterpolation::Longer),
+            ..
+        })
+    ));
+    assert_eq!(t[8].kind, ThemePropKind::Radius);
+    assert!(matches!(t[8].value, CssValue::Calc(ref s) if s == "calc(var(--radius) - 4px)"));
+    assert_eq!(
+        t[9].value,
+        CssValue::Length(CssLength::new(0.5, LengthUnit::Rem))
+    );
+    assert_eq!(t[10].kind, ThemePropKind::Spacing);
+    assert_eq!(
+        t[10].value,
+        CssValue::Length(CssLength::new(16.0, LengthUnit::Px))
+    );
+    assert_eq!(t[11].kind, ThemePropKind::Font);
+    assert_eq!(
+        t[11].value,
+        CssValue::FontStack(vec![
+            "Inter".into(),
+            "-apple-system".into(),
+            "BlinkMacSystemFont".into(),
+            "Segoe UI".into(),
+            "sans-serif".into(),
+        ])
+    );
+    assert_eq!(t[12].kind, ThemePropKind::Text);
+    assert_eq!(t[13].kind, ThemePropKind::Shadow);
+
+    // Check :root color formats
+    let r = &sheet.rules[1].declarations;
+    assert_eq!(
+        r[4].value,
+        CssValue::Color(ColorExpr::Hex(Rgba8::new(0xff, 0x00, 0xaa, 0xff)))
+    );
+    assert_eq!(
+        r[5].value,
+        CssValue::Color(ColorExpr::Hex(Rgba8::new(0xff, 0x00, 0xaa, 0x88)))
+    );
+    assert_eq!(
+        r[6].value,
+        CssValue::Color(ColorExpr::Hex(Rgba8::new(0x1e, 0x29, 0x3b, 0xcc)))
+    );
+    assert_eq!(
+        r[7].value,
+        CssValue::Color(ColorExpr::Rgb {
+            r: 30.0,
+            g: 41.0,
+            b: 59.0,
+            alpha: Some(0.5),
+        })
+    );
+    assert_eq!(
+        r[8].value,
+        CssValue::Color(ColorExpr::Rgb {
+            r: 30.0,
+            g: 41.0,
+            b: 59.0,
+            alpha: Some(0.8),
+        })
+    );
+    assert_eq!(
+        r[9].value,
+        CssValue::Color(ColorExpr::Hsl {
+            h: 210.0,
+            s: 40.0,
+            l: 98.0,
+            alpha: Some(0.9),
+        })
+    );
+    assert_eq!(
+        r[10].value,
+        CssValue::Color(ColorExpr::Oklab {
+            l: 0.65,
+            a: 0.12,
+            b: -0.08,
+            alpha: Some(0.75),
+        })
+    );
+    assert_eq!(
+        r[11].value,
+        CssValue::Color(ColorExpr::Oklch {
+            l: 0.98,
+            c: 0.0,
+            h: 0.0,
+            alpha: Some(0.5),
+        })
+    );
+
+    // Check nested @layer theme -> :root -> @variant light/dark/midnight
+    let layer_root = &sheet.rules[4].nested[0];
+    assert_eq!(layer_root.scope, ThemeScope::Root);
+    assert_eq!(layer_root.nested.len(), 3);
+    assert_eq!(layer_root.nested[0].scope, ThemeScope::Variant("light".into()));
+    assert_eq!(layer_root.nested[1].scope, ThemeScope::Variant("dark".into()));
+    assert_eq!(
+        layer_root.nested[2].scope,
+        ThemeScope::Variant("midnight".into())
+    );
+}
+
+#[test]
+fn css_errors_report_exact_line_and_column() {
+    // Line 3, col 15: invalid 5-digit hex
+    let bad_hex = "@theme {\n  --a: #fff;\n  --color-bad: #12345;\n}\n";
+    let err = parse_css_theme(bad_hex).unwrap_err();
+    assert_eq!(err.location, LineCol::new(3, 16));
+    assert!(err.message.contains("invalid hex"), "got: {err}");
+
+    // Unterminated block comment on line 2 col 1
+    let bad_comment = "@theme {}\n/* unclosed comment";
+    let err = parse_css_theme(bad_comment).unwrap_err();
+    assert_eq!(err.location, LineCol::new(2, 1));
+    assert!(err.message.contains("comment"), "got: {err}");
+
+    // Missing colon on line 2
+    let bad_decl = ":root {\n  --primary #fff;\n}";
+    let err = parse_css_theme(bad_decl).unwrap_err();
+    assert_eq!(err.location.line, 2);
+    assert!(err.message.contains("expected `:`"), "got: {err}");
+
+    // Unclosed brace
+    let unclosed = ":root {\n  --a: 10px;\n";
+    let err = parse_css_theme(unclosed).unwrap_err();
+    assert_eq!(err.location, LineCol::new(1, 7));
+    assert!(err.message.contains("unclosed `{`"), "got: {err}");
+
+    // Bad oklch channel count
+    let bad_oklch = "@theme {\n  --color-x: oklch(0.5 0.2);\n}";
+    let err = parse_css_theme(bad_oklch).unwrap_err();
+    assert_eq!(err.location.line, 2);
+    assert!(err.message.contains("expects 3 channels"), "got: {err}");
+
+    // Bad color-mix arguments
+    let bad_mix = "@theme {\n  --color-x: color-mix(in oklch, red);\n}";
+    let err = parse_css_theme(bad_mix).unwrap_err();
+    assert_eq!(err.location.line, 2);
+    assert!(err.message.contains("expects 3"), "got: {err}");
+
+    // Unsupported selector
+    let bad_sel = "div.card { --a: 1px; }";
+    let err = parse_css_theme(bad_sel).unwrap_err();
+    assert_eq!(err.location, LineCol::new(1, 1));
+    assert!(err.message.contains("unsupported theme selector"), "got: {err}");
+}
+
+#[test]
+fn css_selector_lists_inline_comments_and_color_units() {
+    let css = r#"
+.dark, [data-theme="dark"] {
+    --a: rgb(100% /* red */ 0% 50% / 50%);
+    --b: hsl(0.5turn 50% 25%);
+    --c: oklch(65% 50% 0.5turn / 50%);
+    --d: color-mix(in oklch, 70% #ff0000, #0000ff);
+}
+:root.dark {
+    --e: 0;
+}
+"#;
+    let sheet = parse_css_theme(css).expect("valid advanced CSS theme");
+    assert_eq!(sheet.rules.len(), 2);
+    assert_eq!(
+        sheet.rules[0].scope,
+        ThemeScope::SelectorList(vec![
+            ThemeScope::DarkClass,
+            ThemeScope::DataTheme("dark".into()),
+        ])
+    );
+    assert_eq!(sheet.rules[1].scope, ThemeScope::DarkClass);
+
+    let d = &sheet.rules[0].declarations;
+    assert_eq!(
+        d[0].value,
+        CssValue::Color(ColorExpr::Rgb {
+            r: 255.0,
+            g: 0.0,
+            b: 127.5,
+            alpha: Some(0.5),
+        })
+    );
+    assert_eq!(
+        d[1].value,
+        CssValue::Color(ColorExpr::Hsl {
+            h: 180.0,
+            s: 50.0,
+            l: 25.0,
+            alpha: None,
+        })
+    );
+    assert_eq!(
+        d[2].value,
+        CssValue::Color(ColorExpr::Oklch {
+            l: 0.65,
+            c: 0.2,
+            h: 180.0,
+            alpha: Some(0.5),
+        })
+    );
+    assert!(matches!(
+        d[3].value,
+        CssValue::Color(ColorExpr::ColorMix {
+            space: ColorSpace::Oklch,
+            ref first,
+            ..
+        }) if first.percent == Some(70.0)
+    ));
+    assert_eq!(
+        sheet.rules[1].declarations[0].value,
+        CssValue::Length(CssLength::new(0.0, LengthUnit::Unitless))
+    );
+}
