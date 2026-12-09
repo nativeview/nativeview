@@ -32,10 +32,13 @@ struct EmittedEvent {
 struct NvRnwComponentUserData : winrt::implements<NvRnwComponentUserData, winrt::Windows::Foundation::IInspectable> {
   std::shared_ptr<NvWinHost> host;
   rnw::EventEmitter event_emitter{nullptr};
+  uint32_t active_pointer_id{1u};
+  uint8_t active_pointer_type{NV_POINTER_TYPE_MOUSE};
+  bool has_active_pointer{false};
   rnw::ComponentView::PointerPressed_revoker pointer_pressed_revoker{};
   rnw::ComponentView::PointerMoved_revoker pointer_moved_revoker{};
   rnw::ComponentView::PointerReleased_revoker pointer_released_revoker{};
-  rnw::ComponentView::PointerCanceled_revoker pointer_canceled_revoker{};
+  rnw::ComponentView::PointerCaptureLost_revoker pointer_capture_lost_revoker{};
   rnw::ComponentView::PointerExited_revoker pointer_exited_revoker{};
   rnw::ComponentView::Destroying_revoker destroying_revoker{};
 };
@@ -143,7 +146,12 @@ winrt::com_ptr<NvRnwComponentUserData> initialize_view_host(rnw_comp::ViewCompon
   if (user_data->host == nullptr) return user_data;  // no runtime / DirectWrite: an empty view
 
   // Runtime wakes (timers, paired frames) arrive on any thread: pump on this view's UI thread.
-  const auto queue = winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread();
+  winrt::Microsoft::UI::Dispatching::DispatcherQueue queue{nullptr};
+  try {
+    queue = winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread();
+  } catch (winrt::hresult_error const&) {
+    queue = nullptr;
+  }
   if (queue) {
     user_data->host->set_wake_poster([queue, host = std::weak_ptr<NvWinHost>(user_data->host)] {
       (void)queue.TryEnqueue([host] {
@@ -210,6 +218,13 @@ winrt::com_ptr<NvRnwComponentUserData> initialize_view_host(rnw_comp::ViewCompon
           break;
       }
       const auto pos = point.Position();
+      if (kind == NV_INTERACTION_EVENT_POINTER_DOWN) {
+        strong->active_pointer_id = id;
+        strong->active_pointer_type = type;
+        strong->has_active_pointer = true;
+      } else if (kind == NV_INTERACTION_EVENT_POINTER_UP || kind == NV_INTERACTION_EVENT_POINTER_CANCEL) {
+        if (strong->active_pointer_id == id) strong->has_active_pointer = false;
+      }
       const uint32_t outcome = host->pointer(kind, pos.X, pos.Y, id, type, button, buttons);
       if ((outcome & (NV_POINTER_OUTCOME_TARGETED | NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_CONSUMED)) != 0u) {
         args.Handled(true);
@@ -219,8 +234,16 @@ winrt::com_ptr<NvRnwComponentUserData> initialize_view_host(rnw_comp::ViewCompon
   user_data->pointer_pressed_revoker = view.PointerPressed(winrt::auto_revoke, forward(NV_INTERACTION_EVENT_POINTER_DOWN));
   user_data->pointer_moved_revoker = view.PointerMoved(winrt::auto_revoke, forward(NV_INTERACTION_EVENT_POINTER_MOVE));
   user_data->pointer_released_revoker = view.PointerReleased(winrt::auto_revoke, forward(NV_INTERACTION_EVENT_POINTER_UP));
-  user_data->pointer_canceled_revoker =
-      view.PointerCanceled(winrt::auto_revoke, forward(NV_INTERACTION_EVENT_POINTER_CANCEL));
+  user_data->pointer_capture_lost_revoker = view.PointerCaptureLost(
+      winrt::auto_revoke, [weak](winrt::Windows::Foundation::IInspectable const&, rnw::ComponentView const&) {
+        auto strong = weak.get();
+        const std::shared_ptr<NvWinHost> host = strong ? strong->host : nullptr;
+        if (!host) return;
+        const uint32_t id = strong->has_active_pointer ? strong->active_pointer_id : 1u;
+        const uint8_t type = strong->has_active_pointer ? strong->active_pointer_type : NV_POINTER_TYPE_MOUSE;
+        strong->has_active_pointer = false;
+        (void)host->pointer(NV_INTERACTION_EVENT_POINTER_CANCEL, 0.0f, 0.0f, id, type);
+      });
   user_data->pointer_exited_revoker = view.PointerExited(winrt::auto_revoke, forward(NV_INTERACTION_EVENT_POINTER_LEAVE));
   user_data->destroying_revoker = view.Destroying(
       winrt::auto_revoke, [weak](winrt::Windows::Foundation::IInspectable const&, rnw::ComponentView const&) {
@@ -245,7 +268,8 @@ bool register_nv_rnw_component(rnw::IReactPackageBuilder const& package_builder,
   auto fabric_builder = package_builder.try_as<rnw::IReactPackageBuilderFabric>();
   if (!fabric_builder) return false;
 
-  fabric_builder.AddViewComponent(config.component_name, [config = std::move(config)](
+  const winrt::hstring component_name{config.component_name};
+  fabric_builder.AddViewComponent(component_name, [config = std::move(config)](
                                                              rnw::IReactViewComponentBuilder const& builder) {
     auto comp_builder = builder.as<rnw_comp::IReactCompositionViewComponentBuilder>();
     if (config.use_content_island) {

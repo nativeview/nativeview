@@ -518,6 +518,141 @@ void test_native_component_hwnd_lifecycle() {
 }
 #endif
 
+/// Live Win32 HWND interactive scrollbar QA:
+/// 1) Drag a scrollbar thumb via real `WM_LBUTTONDOWN` / `WM_MOUSEMOVE` / `WM_LBUTTONUP` + D2D
+///    rendered pixel verification of the moved thumb;
+/// 2) Click the scrollbar track (below and above the thumb) and confirm page jump + D2D pixels;
+/// 3) Drag thumb, move outside the client rect, release outside (`WM_LBUTTONUP` while captured),
+///    and confirm `::GetCapture() == nullptr` and subsequent moves do not scroll;
+/// 4) Focus switch / Alt+Tab capture loss (`WM_CANCELMODE` + second window stealing capture ->
+///    `WM_CAPTURECHANGED`) mid-drag ends the drag cleanly and allows a follow-up drag.
+void test_live_window_scrollbar_drag_track_outside_release_and_capture_loss() {
+  constexpr uint32_t kScroll = 2u, kTall = 3u;
+  ScriptedApp app;
+  h::Nv02Writer& w = app.w;
+  w.create(1u);
+  w.set(1u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(255, 255, 255));
+  w.create(kScroll);
+  w.attach(kScroll, NV_TABLE_SCROLL_DESC);
+  sized(w, kScroll, 200.0f, 100.0f);
+  w.set(kScroll, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(255, 255, 255));
+  w.set(kScroll, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_OVERFLOW_Y, NV_OVERFLOW_SCROLL);
+  w.create(kTall);
+  sized(w, kTall, 200.0f, 400.0f);
+  w.set(kTall, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(255, 255, 255));
+  const uint32_t tall[] = {kTall};
+  w.set_children(kScroll, tall);
+  const uint32_t top[] = {kScroll};
+  w.set_children(1u, top);
+
+  NvWinHostWindow window(
+      WinHostWindowOptions{.title = "scrollbar-qa", .width = 240, .height = 160, .quit_on_destroy = false});
+  std::string error;
+  NV_CHECK(window.create(::GetModuleHandleW(nullptr), &error));
+  NV_CHECK(window.host().attach_interface(&ScriptedApp::get_interface));
+  ::ShowWindow(window.hwnd(), SW_SHOWNOACTIVATE);
+  pump_messages();
+
+  const float scale = window.host().config().scale_factor;
+  const auto lparam_dip = [scale](float x, float y) -> LPARAM {
+    const auto px = static_cast<int16_t>(std::lround(x * scale));
+    const auto py = static_cast<int16_t>(std::lround(y * scale));
+    return MAKELPARAM(static_cast<uint16_t>(px), static_cast<uint16_t>(py));
+  };
+  const auto scroll_y = [&window]() -> float { return node(window.host(), kScroll).scroll_y; };
+  const auto is_thumb_pixel = [](uint32_t argb) -> bool {
+    const int r = static_cast<int>((argb >> 16u) & 0xFFu);
+    const int g = static_cast<int>((argb >> 8u) & 0xFFu);
+    const int b = static_cast<int>(argb & 0xFFu);
+    return b > r && r < 235 && g < 245;  // slate thumb blended over white
+  };
+  const auto render_offscreen = [&window](Offscreen& s) {
+    NV_CHECK(SUCCEEDED(paint_visual_tree_d2d(s.rt, s.factory, window.host().visual_tree(),
+                                             window.host().text_measurer(), s.cache)));
+  };
+
+  Offscreen off(240u, 160u);
+  render_offscreen(off);
+  NV_CHECK(is_thumb_pixel(off.pixel(194u, 15u)) && off.pixel(194u, 50u) == 0xFFFFFFFFu);
+
+  // 1) Drag scrollbar thumb smoothly down halfway (travel 70.5 -> +35.25 DIPs => scroll_y ~150).
+  ::SendMessageW(window.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, lparam_dip(194.0f, 15.0f));
+  NV_CHECK(::GetCapture() == window.hwnd());
+  ::SendMessageW(window.hwnd(), WM_MOUSEMOVE, MK_LBUTTON, lparam_dip(194.0f, 15.0f + 35.25f));
+  NV_CHECK(approx(scroll_y(), 150.0, 1.5));
+  render_offscreen(off);
+  NV_CHECK(is_thumb_pixel(off.pixel(194u, 50u)) && off.pixel(194u, 15u) == 0xFFFFFFFFu);
+  ::SendMessageW(window.hwnd(), WM_LBUTTONUP, 0, lparam_dip(194.0f, 50.25f));
+  NV_CHECK(::GetCapture() == nullptr);
+
+  // 2) Click scrollbar track below the thumb, then above the thumb (page jump + visual update).
+  ::SendMessageW(window.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, lparam_dip(194.0f, 88.0f));
+  ::SendMessageW(window.hwnd(), WM_LBUTTONUP, 0, lparam_dip(194.0f, 88.0f));
+  NV_CHECK(::GetCapture() == nullptr && scroll_y() > 200.0f);
+  const float after_track_down = scroll_y();
+  render_offscreen(off);
+  const auto thumb_after_down =
+      window.host().visual_tree().scrollbar_thumbs(node(window.host(), kScroll), abs_rect(window.host(), kScroll));
+  NV_CHECK(thumb_after_down.has_vertical());
+  NV_CHECK(is_thumb_pixel(
+      off.pixel(194u, static_cast<UINT>(std::lround(thumb_after_down.vertical.y + thumb_after_down.vertical.height * 0.5f)))));
+
+  ::SendMessageW(window.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, lparam_dip(194.0f, 10.0f));
+  ::SendMessageW(window.hwnd(), WM_LBUTTONUP, 0, lparam_dip(194.0f, 10.0f));
+  NV_CHECK(::GetCapture() == nullptr && scroll_y() < after_track_down - 40.0f);
+
+  // 3) Drag thumb, move cursor outside the window client rect, and release outside.
+  NV_CHECK(window.host().dispatch_scroll(kScroll, 0.0f, -scroll_y()));
+  NV_CHECK(approx(scroll_y(), 0.0, 0.5));
+  ::SendMessageW(window.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, lparam_dip(194.0f, 15.0f));
+  NV_CHECK(::GetCapture() == window.hwnd());
+  ::SendMessageW(window.hwnd(), WM_MOUSEMOVE, MK_LBUTTON, lparam_dip(-40.0f, 220.0f));
+  NV_CHECK(approx(scroll_y(), 300.0, 1.0));
+  ::SendMessageW(window.hwnd(), WM_LBUTTONUP, 0, lparam_dip(-40.0f, 220.0f));
+  NV_CHECK(::GetCapture() == nullptr);
+  ::SendMessageW(window.hwnd(), WM_MOUSEMOVE, 0, lparam_dip(194.0f, 10.0f));
+  NV_CHECK(approx(scroll_y(), 300.0, 1.0));  // release outside ended the drag cleanly
+
+  // 4a) Alt+Tab / focus-switch capture loss via `WM_CANCELMODE` mid-drag.
+  ::SendMessageW(window.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, lparam_dip(194.0f, 85.0f));
+  NV_CHECK(::GetCapture() == window.hwnd());
+  ::SendMessageW(window.hwnd(), WM_MOUSEMOVE, MK_LBUTTON, lparam_dip(194.0f, 50.0f));
+  const float mid_cancel = scroll_y();
+  NV_CHECK(mid_cancel > 50.0f && mid_cancel < 250.0f);
+  ::SendMessageW(window.hwnd(), WM_CANCELMODE, 0, 0);  // DefWindowProc releases capture -> WM_CAPTURECHANGED
+  NV_CHECK(::GetCapture() == nullptr);
+  ::SendMessageW(window.hwnd(), WM_MOUSEMOVE, MK_LBUTTON, lparam_dip(194.0f, 5.0f));
+  NV_CHECK(approx(scroll_y(), mid_cancel, 0.5));  // drag terminated by capture loss
+
+  // 4b) Second top-level window stealing capture mid-drag (`WM_CAPTURECHANGED` directly).
+  NvWinHostWindow other(
+      WinHostWindowOptions{.title = "scrollbar-steal", .width = 160, .height = 120, .surface_id = 55u, .quit_on_destroy = false});
+  NV_CHECK(other.create(::GetModuleHandleW(nullptr), &error));
+  ::ShowWindow(other.hwnd(), SW_SHOWNOACTIVATE);
+  const auto thumb_mid =
+      window.host().visual_tree().scrollbar_thumbs(node(window.host(), kScroll), abs_rect(window.host(), kScroll));
+  const float mid_ty = thumb_mid.vertical.y + thumb_mid.vertical.height * 0.5f;
+  ::SendMessageW(window.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, lparam_dip(194.0f, mid_ty));
+  NV_CHECK(::GetCapture() == window.hwnd());
+  ::SetCapture(other.hwnd());  // Windows delivers WM_CAPTURECHANGED to `window.hwnd()`
+  NV_CHECK(::GetCapture() == other.hwnd());
+  ::ReleaseCapture();
+  ::SendMessageW(window.hwnd(), WM_MOUSEMOVE, MK_LBUTTON, lparam_dip(194.0f, 5.0f));
+  NV_CHECK(approx(scroll_y(), mid_cancel, 0.5));  // still terminated, no stuck drag
+
+  // Follow-up drag after capture loss works normally.
+  ::SendMessageW(window.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, lparam_dip(194.0f, mid_ty));
+  NV_CHECK(::GetCapture() == window.hwnd());
+  ::SendMessageW(window.hwnd(), WM_MOUSEMOVE, MK_LBUTTON, lparam_dip(194.0f, 5.0f));
+  NV_CHECK(scroll_y() < mid_cancel - 50.0f);
+  ::SendMessageW(window.hwnd(), WM_LBUTTONUP, 0, lparam_dip(194.0f, 5.0f));
+  NV_CHECK(::GetCapture() == nullptr);
+
+  other.close();
+  window.close();
+  pump_messages();
+}
+
 }  // namespace
 
 void nv_test_win_window_hooks() {
@@ -527,6 +662,7 @@ void nv_test_win_window_hooks() {
   test_wm_dpichanged_syncs_once_at_the_new_scale();
   test_window_manager_windows();
   test_desktop_menu_hooks_and_translator();
+  test_live_window_scrollbar_drag_track_outside_release_and_capture_loss();
 #if NV_MOD_NATIVE_COMPONENT
   test_native_component_hwnd_lifecycle();
 #endif
