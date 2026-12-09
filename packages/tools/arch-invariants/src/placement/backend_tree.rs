@@ -74,20 +74,6 @@ impl BackendTree {
             .iter()
             .filter_map(|(name, &kind)| (kind == BackendKind::Native).then_some(name.as_str()))
     }
-
-    /// Production LOC of the Rust files at or below `prefix` (a file, or a directory ending in `/`).
-    pub fn production_loc_under(&self, prefix: &str) -> usize {
-        self.files
-            .iter()
-            .filter(|(rel, f)| f.kind == RustFileKind::Production && under(rel, prefix))
-            .map(|(_, f)| f.loc)
-            .sum()
-    }
-}
-
-/// `rel` is the file `prefix`, or inside the directory `prefix/`.
-pub fn under(rel: &str, prefix: &str) -> bool {
-    rel == prefix || (prefix.ends_with('/') && rel.starts_with(prefix))
 }
 
 /// Classifies `packages/backends/<dir>` as [`BackendKind::Rust`] when `<dir>/Cargo.toml` exists,

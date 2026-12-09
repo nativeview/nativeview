@@ -6,7 +6,7 @@ use std::ffi::{CString, c_char};
 use std::ptr;
 
 use crate::format::Weekday;
-use crate::locale::LocaleId;
+use crate::locale::{LocaleId, UnicodeHourCycle};
 use crate::plural::PluralKind;
 
 use super::super::icu_common::{
@@ -14,11 +14,12 @@ use super::super::icu_common::{
     is_proleptic_gregorian,
 };
 use super::ffi::{
-    IcuApi, IcuHandle, U_ZERO_ERROR, UCAL_FIRST_DAY_OF_WEEK, UCAL_GREGORIAN, UChar, UDAT_NONE,
-    UDISPCTX_CAPITALIZATION_NONE, UDateFormat, UNumberFormat, UPLURAL_TYPE_CARDINAL,
-    UPLURAL_TYPE_ORDINAL, UPluralRules, URelativeDateTimeFormatter, UNUM_CURRENCY,
-    UNUM_CURRENCY_CODE, UNUM_GROUPING_USED, UNUM_MAX_FRACTION_DIGITS, UNUM_MIN_FRACTION_DIGITS,
-    UNUM_PERCENT, UNUM_ROUNDING_MODE, UDAT_STYLE_LONG, api, u_success,
+    IcuApi, IcuHandle, U_ZERO_ERROR, UCAL_FIRST_DAY_OF_WEEK, UCAL_GREGORIAN, UChar, UDAT_MEDIUM,
+    UDAT_NONE, UDAT_PATTERN, UDAT_SHORT, UDAT_STYLE_LONG, UDISPCTX_CAPITALIZATION_NONE,
+    UDateFormat, UNumberFormat, UPLURAL_TYPE_CARDINAL, UPLURAL_TYPE_ORDINAL, UPluralRules,
+    URelativeDateTimeFormatter, UNUM_CURRENCY, UNUM_CURRENCY_CODE, UNUM_GROUPING_USED,
+    UNUM_MAX_FRACTION_DIGITS, UNUM_MIN_FRACTION_DIGITS, UNUM_PERCENT, UNUM_ROUNDING_MODE, api,
+    u_success,
 };
 
 /// UTC timezone identifier in UTF-16 (`"UTC"`).
@@ -139,26 +140,99 @@ fn create_number_formatter(
     Some(nf)
 }
 
+fn resolve_hour_cycle_time_pattern(
+    icu: &'static IcuApi,
+    locale_cstr: *const c_char,
+    time_style: i32,
+    hour_cycle: UnicodeHourCycle,
+    out: &mut [UChar; 64],
+) -> Option<i32> {
+    let (pg_open, pg_close, pg_best) =
+        (icu.udatpg_open?, icu.udatpg_close?, icu.udatpg_get_best_pattern?);
+    let hour_ch = match hour_cycle {
+        UnicodeHourCycle::H11 => b'K' as u16,
+        UnicodeHourCycle::H12 => b'h' as u16,
+        UnicodeHourCycle::H23 => b'H' as u16,
+        UnicodeHourCycle::H24 => b'k' as u16,
+    };
+    let (skel_buf, skel_len): ([UChar; 3], i32) = match time_style {
+        UDAT_SHORT => ([hour_ch, b'm' as u16, 0], 2),
+        UDAT_MEDIUM => ([hour_ch, b'm' as u16, b's' as u16], 3),
+        _ => return None,
+    };
+    let mut status = U_ZERO_ERROR;
+    // SAFETY: `locale_cstr` is a valid NUL-terminated ICU locale identifier.
+    let raw_pg = unsafe { pg_open(locale_cstr, &mut status) };
+    if !u_success(status) {
+        if !raw_pg.is_null() {
+            // SAFETY: Close partially-initialized generator handle.
+            unsafe { pg_close(raw_pg) };
+        }
+        return None;
+    }
+    let pg = IcuHandle::new(raw_pg, pg_close)?;
+    status = U_ZERO_ERROR;
+    // SAFETY: `pg` is valid, `skel_buf[..skel_len]` and `out` are valid UTF-16 buffers.
+    let pat_len = unsafe {
+        pg_best(
+            pg.as_ptr(),
+            skel_buf.as_ptr(),
+            skel_len,
+            out.as_mut_ptr(),
+            out.len() as i32,
+            &mut status,
+        )
+    };
+    if !u_success(status) || pat_len <= 0 || (pat_len as usize) > out.len() {
+        return None;
+    }
+    Some(pat_len)
+}
+
 fn create_date_formatter(
     icu: &'static IcuApi,
     locale_cstr: *const c_char,
     date_style: i32,
     time_style: i32,
     proleptic_gregorian: bool,
+    hour_cycle: Option<UnicodeHourCycle>,
 ) -> Option<IcuHandle<UDateFormat>> {
+    let mut pat_buf = [0u16; 64];
+    let explicit_pat_len = if date_style == UDAT_NONE && time_style != UDAT_NONE {
+        hour_cycle.and_then(|hc| {
+            resolve_hour_cycle_time_pattern(icu, locale_cstr, time_style, hc, &mut pat_buf)
+        })
+    } else {
+        None
+    };
+
     let mut status = U_ZERO_ERROR;
-    // SAFETY: `locale_cstr` is a valid NUL-terminated C string; `UTC_TZ_U16` has 3 UTF-16 units.
+    // SAFETY: `locale_cstr` is a valid NUL-terminated C string; `UTC_TZ_U16` has 3 UTF-16 units;
+    // when `explicit_pat_len` is `Some(n)`, `pat_buf[..n]` is a valid UTF-16 pattern.
     let raw = unsafe {
-        (icu.udat_open)(
-            time_style,
-            date_style,
-            locale_cstr,
-            UTC_TZ_U16.as_ptr(),
-            UTC_TZ_U16.len() as i32,
-            ptr::null(),
-            0,
-            &mut status,
-        )
+        if let Some(pat_len) = explicit_pat_len {
+            (icu.udat_open)(
+                UDAT_PATTERN,
+                UDAT_PATTERN,
+                locale_cstr,
+                UTC_TZ_U16.as_ptr(),
+                UTC_TZ_U16.len() as i32,
+                pat_buf.as_ptr(),
+                pat_len,
+                &mut status,
+            )
+        } else {
+            (icu.udat_open)(
+                time_style,
+                date_style,
+                locale_cstr,
+                UTC_TZ_U16.as_ptr(),
+                UTC_TZ_U16.len() as i32,
+                ptr::null(),
+                0,
+                &mut status,
+            )
+        }
     };
     if !u_success(status) {
         if !raw.is_null() {
@@ -329,6 +403,7 @@ fn with_date_time_formatter(
                     date_style,
                     time_style,
                     proleptic_gregorian,
+                    locale.hour_cycle(),
                 ) else {
                     return false;
                 };
@@ -342,9 +417,14 @@ fn with_date_time_formatter(
     let Some(cstr) = uncached_locale_cstring(locale) else {
         return false;
     };
-    let Some(df) =
-        create_date_formatter(icu, cstr.as_ptr(), date_style, time_style, proleptic_gregorian)
-    else {
+    let Some(df) = create_date_formatter(
+        icu,
+        cstr.as_ptr(),
+        date_style,
+        time_style,
+        proleptic_gregorian,
+        locale.hour_cycle(),
+    ) else {
         return false;
     };
     f.take().is_some_and(|cb| cb(icu, df.as_const_ptr()))

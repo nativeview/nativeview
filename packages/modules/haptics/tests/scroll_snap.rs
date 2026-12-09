@@ -215,10 +215,10 @@ fn dispatch_haptic_event_scroll_snap_is_zero_alloc_and_respects_disabled_and_tri
 
     let mem = MemoryHaptics::new();
     let mut batch = EventBatchBuf::with_capacity(4, 0);
-    batch.push_scroll(SurfaceId::ROOT, snap_node, TimestampUs(1), 150.0, 0.0, 1200.0, 200.0);
-    batch.push_scroll_snap(SurfaceId::ROOT, snap_node, TimestampUs(2), 300.0, 0.0, 1200.0, 200.0);
-    batch.push_scroll_snap(SurfaceId::ROOT, disabled_child, TimestampUs(3), 300.0, 0.0, 1200.0, 200.0);
-    batch.push_scroll_snap(SurfaceId::ROOT, press_only, TimestampUs(4), 300.0, 0.0, 1200.0, 200.0);
+    batch.push_scroll(nativeview_abi::ScrollEventInput { surface: SurfaceId::ROOT, node: snap_node, timestamp: TimestampUs(1), x: 150.0, y: 0.0, content_width: 1200.0, content_height: 200.0 });
+    batch.push_scroll_snap(nativeview_abi::ScrollEventInput { surface: SurfaceId::ROOT, node: snap_node, timestamp: TimestampUs(2), x: 300.0, y: 0.0, content_width: 1200.0, content_height: 200.0 });
+    batch.push_scroll_snap(nativeview_abi::ScrollEventInput { surface: SurfaceId::ROOT, node: disabled_child, timestamp: TimestampUs(3), x: 300.0, y: 0.0, content_width: 1200.0, content_height: 200.0 });
+    batch.push_scroll_snap(nativeview_abi::ScrollEventInput { surface: SurfaceId::ROOT, node: press_only, timestamp: TimestampUs(4), x: 300.0, y: 0.0, content_width: 1200.0, content_height: 200.0 });
     let view = batch.as_validated();
 
     // ScrollEvent::Scroll never fires Snap haptic.
@@ -280,50 +280,10 @@ fn runtime_paging_carousel_fling_fires_scroll_snap_and_haptic_with_and_without_a
 
         // Gentle swipe left by 180px (past slop + half a 300px page) -> snaps cleanly to page 1 (x = 300).
         let mut drag = EventBatchBuf::with_capacity(4, 0);
-        drag.push_pointer_raw(
-            SurfaceId::ROOT,
-            TimestampUs(100_000),
-            InteractionEvent::PointerDown,
-            250.0,
-            100.0,
-            1,
-            1,
-            NV_POINTER_TYPE_TOUCH,
-            EventFlags::EMPTY,
-        );
-        drag.push_pointer_raw(
-            SurfaceId::ROOT,
-            TimestampUs(200_000),
-            InteractionEvent::PointerMove,
-            150.0,
-            100.0,
-            1,
-            1,
-            NV_POINTER_TYPE_TOUCH,
-            EventFlags::EMPTY,
-        );
-        drag.push_pointer_raw(
-            SurfaceId::ROOT,
-            TimestampUs(350_000),
-            InteractionEvent::PointerMove,
-            70.0,
-            100.0,
-            1,
-            1,
-            NV_POINTER_TYPE_TOUCH,
-            EventFlags::EMPTY,
-        );
-        drag.push_pointer_raw(
-            SurfaceId::ROOT,
-            TimestampUs(500_000),
-            InteractionEvent::PointerUp,
-            70.0,
-            100.0,
-            1,
-            0,
-            NV_POINTER_TYPE_TOUCH,
-            EventFlags::EMPTY,
-        );
+        drag.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(100_000), event: InteractionEvent::PointerDown, x: 250.0, y: 100.0, pointer_id: 1, buttons: 1, pointer_type: NV_POINTER_TYPE_TOUCH, flags: EventFlags::EMPTY });
+        drag.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(200_000), event: InteractionEvent::PointerMove, x: 150.0, y: 100.0, pointer_id: 1, buttons: 1, pointer_type: NV_POINTER_TYPE_TOUCH, flags: EventFlags::EMPTY });
+        drag.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(350_000), event: InteractionEvent::PointerMove, x: 70.0, y: 100.0, pointer_id: 1, buttons: 1, pointer_type: NV_POINTER_TYPE_TOUCH, flags: EventFlags::EMPTY });
+        drag.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(500_000), event: InteractionEvent::PointerUp, x: 70.0, y: 100.0, pointer_id: 1, buttons: 0, pointer_type: NV_POINTER_TYPE_TOUCH, flags: EventFlags::EMPTY });
         rt.dispatch_events(drag.as_validated()).expect("dispatch drag");
 
         let mut now_ms = 160u64;
@@ -432,24 +392,8 @@ fn view_macro_haptic_snap_subscribes_passively_without_mutating_non_scroll_nodes
     // Dispatching snap to a passive haptic-only scroller MUST return `false` (no redundant app
     // re-render!) while still firing `ViewHapticInterceptor`.
     let mut passive_batch = EventBatchBuf::with_capacity(2, 0);
-    passive_batch.push_scroll_snap(
-        SurfaceId::ROOT,
-        scroll_then_haptic,
-        TimestampUs(1),
-        300.0,
-        0.0,
-        1200.0,
-        200.0,
-    );
-    passive_batch.push_scroll_snap(
-        SurfaceId::ROOT,
-        haptic_then_scroll,
-        TimestampUs(2),
-        600.0,
-        0.0,
-        1200.0,
-        200.0,
-    );
+    passive_batch.push_scroll_snap(nativeview_abi::ScrollEventInput { surface: SurfaceId::ROOT, node: scroll_then_haptic, timestamp: TimestampUs(1), x: 300.0, y: 0.0, content_width: 1200.0, content_height: 200.0 });
+    passive_batch.push_scroll_snap(nativeview_abi::ScrollEventInput { surface: SurfaceId::ROOT, node: haptic_then_scroll, timestamp: TimestampUs(2), x: 600.0, y: 0.0, content_width: 1200.0, content_height: 200.0 });
     let any_handled = app.dispatch_events(passive_batch.as_validated());
     assert!(
         !any_handled,
@@ -459,16 +403,8 @@ fn view_macro_haptic_snap_subscribes_passively_without_mutating_non_scroll_nodes
     // Dispatching snap to explicit callback node returns `true` and invokes handler; disabled
     // subtree suppresses BOTH `on_scroll_snap` callback AND haptic.
     let mut cb_batch = EventBatchBuf::with_capacity(2, 0);
-    cb_batch.push_scroll_snap(SurfaceId::ROOT, with_cb, TimestampUs(3), 300.0, 0.0, 1200.0, 200.0);
-    cb_batch.push_scroll_snap(
-        SurfaceId::ROOT,
-        disabled_scroller,
-        TimestampUs(4),
-        300.0,
-        0.0,
-        1200.0,
-        200.0,
-    );
+    cb_batch.push_scroll_snap(nativeview_abi::ScrollEventInput { surface: SurfaceId::ROOT, node: with_cb, timestamp: TimestampUs(3), x: 300.0, y: 0.0, content_width: 1200.0, content_height: 200.0 });
+    cb_batch.push_scroll_snap(nativeview_abi::ScrollEventInput { surface: SurfaceId::ROOT, node: disabled_scroller, timestamp: TimestampUs(4), x: 300.0, y: 0.0, content_width: 1200.0, content_height: 200.0 });
     assert!(app.dispatch_events(cb_batch.as_validated()));
     assert_eq!(snapped_x.get(), 300.0);
     assert!(
@@ -498,7 +434,7 @@ fn view_macro_haptic_snap_subscribes_passively_without_mutating_non_scroll_nodes
     let _ = app2.render_frame(FrameId(1));
     let n2 = app2.surface().store().children(NodeId::ROOT)[0];
     let mut b2 = EventBatchBuf::with_capacity(1, 0);
-    b2.push_scroll_snap(SurfaceId::ROOT, n2, TimestampUs(10), 300.0, 0.0, 1200.0, 200.0);
+    b2.push_scroll_snap(nativeview_abi::ScrollEventInput { surface: SurfaceId::ROOT, node: n2, timestamp: TimestampUs(10), x: 300.0, y: 0.0, content_width: 1200.0, content_height: 200.0 });
     assert!(!app2.dispatch_events(b2.as_validated()));
 
     let (_, allocs) = count_allocs(|| {
@@ -545,7 +481,7 @@ fn runtime_and_view_haptic_interceptors_never_double_fire() {
 
     let mut batch = EventBatchBuf::with_capacity(2, 0);
     batch.push_press(SurfaceId::ROOT, btn, TimestampUs(100), 10.0, 10.0);
-    batch.push_scroll_snap(SurfaceId::ROOT, scroller, TimestampUs(200), 300.0, 0.0, 1200.0, 200.0);
+    batch.push_scroll_snap(nativeview_abi::ScrollEventInput { surface: SurfaceId::ROOT, node: scroller, timestamp: TimestampUs(200), x: 300.0, y: 0.0, content_width: 1200.0, content_height: 200.0 });
     rt.dispatch_events(batch.as_validated()).expect("dispatch");
 
     assert_eq!(
@@ -680,17 +616,17 @@ fn set_reduced_motion_immediately_dispatches_snap_alongside_second_animating_con
 
     // 1. Start a mid-flight snap animation on `snap_sc` (top half: y=100).
     let mut drag_a = EventBatchBuf::with_capacity(4, 0);
-    drag_a.push_pointer_raw(SurfaceId::ROOT, TimestampUs(100_000), InteractionEvent::PointerDown, 250.0, 100.0, 1, 1, NV_POINTER_TYPE_TOUCH, EventFlags::EMPTY);
-    drag_a.push_pointer_raw(SurfaceId::ROOT, TimestampUs(200_000), InteractionEvent::PointerMove, 70.0, 100.0, 1, 1, NV_POINTER_TYPE_TOUCH, EventFlags::EMPTY);
-    drag_a.push_pointer_raw(SurfaceId::ROOT, TimestampUs(350_000), InteractionEvent::PointerUp, 70.0, 100.0, 1, 0, NV_POINTER_TYPE_TOUCH, EventFlags::EMPTY);
+    drag_a.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(100_000), event: InteractionEvent::PointerDown, x: 250.0, y: 100.0, pointer_id: 1, buttons: 1, pointer_type: NV_POINTER_TYPE_TOUCH, flags: EventFlags::EMPTY });
+    drag_a.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(200_000), event: InteractionEvent::PointerMove, x: 70.0, y: 100.0, pointer_id: 1, buttons: 1, pointer_type: NV_POINTER_TYPE_TOUCH, flags: EventFlags::EMPTY });
+    drag_a.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(350_000), event: InteractionEvent::PointerUp, x: 70.0, y: 100.0, pointer_id: 1, buttons: 0, pointer_type: NV_POINTER_TYPE_TOUCH, flags: EventFlags::EMPTY });
     rt.dispatch_events(drag_a.as_validated()).expect("drag A");
 
     // 2. Start a fast fling (momentum) on `mom_sc` (bottom half: y=300) so physics stays active.
     let mut drag_b = EventBatchBuf::with_capacity(4, 0);
-    drag_b.push_pointer_raw(SurfaceId::ROOT, TimestampUs(400_000), InteractionEvent::PointerDown, 280.0, 300.0, 2, 1, NV_POINTER_TYPE_TOUCH, EventFlags::EMPTY);
-    drag_b.push_pointer_raw(SurfaceId::ROOT, TimestampUs(416_000), InteractionEvent::PointerMove, 180.0, 300.0, 2, 1, NV_POINTER_TYPE_TOUCH, EventFlags::EMPTY);
-    drag_b.push_pointer_raw(SurfaceId::ROOT, TimestampUs(432_000), InteractionEvent::PointerMove, 40.0, 300.0, 2, 1, NV_POINTER_TYPE_TOUCH, EventFlags::EMPTY);
-    drag_b.push_pointer_raw(SurfaceId::ROOT, TimestampUs(440_000), InteractionEvent::PointerUp, 40.0, 300.0, 2, 0, NV_POINTER_TYPE_TOUCH, EventFlags::EMPTY);
+    drag_b.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(400_000), event: InteractionEvent::PointerDown, x: 280.0, y: 300.0, pointer_id: 2, buttons: 1, pointer_type: NV_POINTER_TYPE_TOUCH, flags: EventFlags::EMPTY });
+    drag_b.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(416_000), event: InteractionEvent::PointerMove, x: 180.0, y: 300.0, pointer_id: 2, buttons: 1, pointer_type: NV_POINTER_TYPE_TOUCH, flags: EventFlags::EMPTY });
+    drag_b.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(432_000), event: InteractionEvent::PointerMove, x: 40.0, y: 300.0, pointer_id: 2, buttons: 1, pointer_type: NV_POINTER_TYPE_TOUCH, flags: EventFlags::EMPTY });
+    drag_b.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(440_000), event: InteractionEvent::PointerUp, x: 40.0, y: 300.0, pointer_id: 2, buttons: 0, pointer_type: NV_POINTER_TYPE_TOUCH, flags: EventFlags::EMPTY });
     rt.dispatch_events(drag_b.as_validated()).expect("drag B");
 
     // Step once (neither has settled yet).

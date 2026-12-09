@@ -461,19 +461,11 @@ void test_scene_table_decode_roundtrip_and_missing_defaults() {
   tbl.row_index_pages = page.data();
   tbl.row_index_page_count = 1u;
 
-  std::array<uint8_t, 2> box_kinds{NV_BOX_KIND_BOX, NV_BOX_KIND_BOX};
-  std::array<uint8_t, 2> top_layer_states{NV_TOP_LAYER_STATE_NONE, NV_TOP_LAYER_STATE_NONE};
-  std::array<uint8_t, 2> focusable{0u, 0u};
-  std::array<uint8_t, 2> layout_direction{NV_LAYOUT_DIR_LTR, NV_LAYOUT_DIR_LTR};
-  std::array<uint8_t, 4> zero_scalar{};
-  std::array<NvSceneFact, 6> facts{{
-      {nv::host::SCENE_FACT_TOP_LAYER_STATES_ID, 1u, 2u, top_layer_states.data()},
-      {nv::host::SCENE_FACT_CLOSE_TARGET_ID, 4u, 1u, zero_scalar.data()},
-      {nv::host::SCENE_FACT_TOPMOST_MODAL_ID, 4u, 1u, zero_scalar.data()},
-      {nv::host::SCENE_FACT_BOX_KINDS_ID, 1u, 2u, box_kinds.data()},
-      {nv::host::SCENE_FACT_FOCUSABLE_ID, 1u, 2u, focusable.data()},
-      {nv::host::SCENE_FACT_LAYOUT_DIRECTION_ID, 1u, 2u, layout_direction.data()},
-  }};
+  nv::host::SceneFactsTable facts;
+  facts.box_kinds = {NV_BOX_KIND_BOX, NV_BOX_KIND_BOX};
+  facts.top_layer_states = {NV_TOP_LAYER_STATE_NONE, NV_TOP_LAYER_STATE_NONE};
+  facts.focusable = {0u, 0u};
+  facts.layout_direction = {NV_LAYOUT_DIR_LTR, NV_LAYOUT_DIR_LTR};
 
   NvSceneView view{};
   view.schema_hash = NV_RUNTIME_SCHEMA_HASH;
@@ -486,8 +478,7 @@ void test_scene_table_decode_roundtrip_and_missing_defaults() {
   view.text_slab_len = static_cast<uint32_t>(text_slab.size());
   view.table_count = 1u;
   view.tables = &tbl;
-  view.fact_count = static_cast<uint32_t>(facts.size());
-  view.facts = facts.data();
+  facts.bind(view);
 
   const std::optional<nv::host::SceneReader> scene = nv::host::SceneReader::open(&view);
   CHECK(scene.has_value());

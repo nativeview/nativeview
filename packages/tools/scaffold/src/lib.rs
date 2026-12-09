@@ -171,6 +171,11 @@ pub fn plan_module(repo_root: &Path, request: &ModuleRequest) -> Result<ModulePl
     if request.leaves.contains(&Leaf::Android) {
         files.push(workspace::edit_gradle_test_settings(repo_root, &name)?);
     }
-    files.push(workspace::edit_progress_json(repo_root, &name, request, interface_id)?);
+    let (progress_file, updated_doc) =
+        workspace::edit_progress_json(repo_root, &name, request, interface_id)?;
+    files.push(progress_file);
+    if let Some(history_file) = workspace::edit_progress_history_jsonl(repo_root, &updated_doc)? {
+        files.push(history_file);
+    }
     Ok(ModulePlan { name, request: request.clone(), files })
 }

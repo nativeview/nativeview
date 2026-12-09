@@ -206,16 +206,7 @@ impl ChartEventBufExt for EventBatchBuf {
         timestamp: TimestampUs,
         selection: ChartSelection,
     ) {
-        self.push_event(
-            Chart::KEY,
-            surface,
-            node,
-            timestamp,
-            ChartEvent::Select,
-            EventFlags::EMPTY,
-            [u32::from(selection.group_idx), u32::from(selection.item_idx), 0, 0, 0, 0],
-            &[],
-        );
+        self.push_event(nativeview_abi::TableEventInput { table: Chart::KEY, surface, node, timestamp, flags: EventFlags::EMPTY, payload: [u32::from(selection.group_idx), u32::from(selection.item_idx), 0, 0, 0, 0] }, ChartEvent::Select, &[]);
     }
 }
 

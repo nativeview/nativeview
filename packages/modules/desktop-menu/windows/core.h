@@ -7,6 +7,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <nv/desktop_menu/nv_desktop_menu_core_abi.generated.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -59,44 +61,6 @@ extern "C" {
 #define nv_dm_win_inspect_tray nv_dm_win_rs_inspect_tray
 #endif
 
-typedef struct NvDmWinCapabilities {
-  uint8_t has_app_menu_bar;
-  uint8_t has_window_menu_bar;
-  uint8_t has_native_context_menu;
-  uint8_t has_system_tray;
-  uint8_t has_tray_title;
-  uint8_t has_tray_anchor_rect;
-  uint8_t has_tray_split_clicks;
-  uint8_t reserved;
-} NvDmWinCapabilities;
-
-typedef struct NvDmWinTrayAnchorRect {
-  float x;
-  float y;
-  float width;
-  float height;
-  float scale_factor;
-  uint32_t display_id;
-  uint8_t bar_edge;
-  uint8_t is_exact;
-  uint8_t reserved0;
-  uint8_t reserved1;
-} NvDmWinTrayAnchorRect;
-
-typedef struct NvDmWinItem {
-  uint32_t id;
-  uint32_t parent_id;
-  uint8_t kind;
-  uint8_t role;
-  uint8_t enabled;
-  uint8_t checked;
-  uint16_t radio_group;
-  const uint8_t* label;
-  size_t label_len;
-  const uint8_t* accelerator;
-  size_t accelerator_len;
-} NvDmWinItem;
-
 typedef struct NvDmWinPatch {
   uint32_t item_id;
   uint8_t has_label;
@@ -115,17 +79,9 @@ typedef struct NvDmWinContextMenuReq {
   uint32_t reload_gen;
   float x;
   float y;
-  const NvDmWinItem* items;
+  const NvDmCItemView* items;
   size_t item_count;
 } NvDmWinContextMenuReq;
-
-typedef struct NvDmWinTrayFrame {
-  uint32_t width;
-  uint32_t height;
-  uint16_t scale_x100;
-  const uint8_t* rgba;
-  size_t rgba_len;
-} NvDmWinTrayFrame;
 
 typedef struct NvDmWinTraySpec {
   uint32_t tray_id;
@@ -135,26 +91,14 @@ typedef struct NvDmWinTraySpec {
   size_t tooltip_len;
   const uint8_t* accessible_label;
   size_t accessible_label_len;
-  const NvDmWinTrayFrame* frames;
+  const NvDmCTrayFrameView* frames;
   size_t frame_count;
   uint8_t is_template;
   uint8_t visible;
   uint8_t menu_on_left_click;
-  const NvDmWinItem* menu_items;
+  const NvDmCItemView* menu_items;
   size_t menu_item_count;
 } NvDmWinTraySpec;
-
-typedef struct NvDmWinTrayPatch {
-  uint32_t tray_id;
-  uint8_t has_title;
-  uint8_t has_tooltip;
-  uint8_t has_visible;
-  uint8_t visible;
-  const uint8_t* title;
-  size_t title_len;
-  const uint8_t* tooltip;
-  size_t tooltip_len;
-} NvDmWinTrayPatch;
 
 typedef struct NvDmWinAccel {
   uint8_t virt_flags;
@@ -182,11 +126,11 @@ typedef void (*nv_dm_win_tray_activated_cb)(
     uint32_t reload_gen,
     uint32_t tray_id,
     uint8_t trigger,
-    const NvDmWinTrayAnchorRect* anchor);
+    const NvDmCTrayAnchorRect* anchor);
 
 typedef void (*nv_dm_win_tray_availability_cb)(void* ctx, uint8_t available);
 
-typedef void (*nv_dm_win_item_cb)(void* ctx, const NvDmWinItem* item);
+typedef void (*nv_dm_win_item_cb)(void* ctx, const NvDmCItemView* item);
 typedef void (*nv_dm_win_pending_ctx_cb)(void* ctx, const NvDmWinContextMenuReq* req);
 typedef void (*nv_dm_win_accels_cb)(void* ctx, const NvDmWinAccel* entries, size_t count);
 typedef void (*nv_dm_win_str_cb)(void* ctx, const uint8_t* ptr, size_t len);
@@ -209,7 +153,7 @@ void nv_dm_win_host_set_callbacks(NvDmWinHost* host, NvDmWinCallbacks callbacks)
 void nv_dm_win_host_shutdown(NvDmWinHost* host);
 void nv_dm_win_host_destroy(NvDmWinHost* host);
 
-void nv_dm_win_capabilities(const NvDmWinHost* host, NvDmWinCapabilities* out);
+void nv_dm_win_capabilities(const NvDmWinHost* host, NvDmCCapabilities* out);
 
 /* Returns the registered `TaskbarCreated` message ID on Win32 (0 on non-Win32). */
 uint32_t nv_dm_win_taskbar_created_msg(void);
@@ -230,13 +174,13 @@ void* nv_dm_win_accelerator_table_for_hwnd(const NvDmWinHost* host, void* hwnd);
 
 int32_t nv_dm_win_set_app_menu(
     NvDmWinHost* host,
-    const NvDmWinItem* items,
+    const NvDmCItemView* items,
     size_t item_count);
 
 int32_t nv_dm_win_set_window_menu(
     NvDmWinHost* host,
     uint32_t surface_id,
-    const NvDmWinItem* items,
+    const NvDmCItemView* items,
     size_t item_count);
 
 int32_t nv_dm_win_update_item(NvDmWinHost* host, const NvDmWinPatch* patch);
@@ -247,14 +191,14 @@ int32_t nv_dm_win_show_context_menu(
 
 int32_t nv_dm_win_set_tray_icon(NvDmWinHost* host, const NvDmWinTraySpec* spec);
 
-int32_t nv_dm_win_update_tray_icon(NvDmWinHost* host, const NvDmWinTrayPatch* patch);
+int32_t nv_dm_win_update_tray_icon(NvDmWinHost* host, const NvDmCTrayPatchView* patch);
 
 int32_t nv_dm_win_remove_tray_icon(NvDmWinHost* host, uint32_t tray_id);
 
 int32_t nv_dm_win_get_tray_anchor_rect(
     const NvDmWinHost* host,
     uint32_t tray_id,
-    NvDmWinTrayAnchorRect* out_rect);
+    NvDmCTrayAnchorRect* out_rect);
 
 /* Portable dispatch & inspection helpers. */
 uint8_t nv_dm_win_dispatch_command(
@@ -281,7 +225,7 @@ uint8_t nv_dm_win_dispatch_tray_event(
     NvDmWinHost* host,
     uint32_t tray_id,
     uint8_t trigger,
-    const NvDmWinTrayAnchorRect* anchor);
+    const NvDmCTrayAnchorRect* anchor);
 
 void nv_dm_win_notify_context_menu_closed(
     NvDmWinHost* host,

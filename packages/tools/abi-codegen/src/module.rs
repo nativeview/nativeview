@@ -139,13 +139,20 @@ fn module_table_files(
 fn module_c_abi_files() -> Result<Vec<GeneratedFile>, CodegenError> {
     let mut out = Vec::with_capacity(REGISTERED_MODULE_C_ABI.len() * 2);
     for entry in REGISTERED_MODULE_C_ABI {
-        out.push(nativeview_codegen::generate_module_c_abi_header(
-            entry.desc,
-            entry.header_stem,
-            format!(
+        let header_path = match entry.c_abi_include_dir {
+            Some(dir) => format!(
+                "packages/modules/{}/{}/nv_{}_abi.generated.h",
+                entry.cap_dir, dir, entry.header_stem
+            ),
+            None => format!(
                 "packages/modules/{}/cxx/include/nv/{}/nv_{}_abi.generated.h",
                 entry.cap_dir, entry.mod_stem, entry.header_stem
             ),
+        };
+        out.push(nativeview_codegen::generate_module_c_abi_header(
+            entry.desc,
+            entry.header_stem,
+            header_path,
         )?);
         if let Some(java_pkg) = entry.java_package {
             let pkg_path = java_pkg.replace('.', "/");

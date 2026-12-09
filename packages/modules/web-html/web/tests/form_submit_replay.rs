@@ -136,16 +136,7 @@ fn submit_replay_dispatches_to_matching_submit_target_system_only() {
             value: &str,
             events: &mut EventBatchBuf,
         ) -> bool {
-            events.push_event_text(
-                CONTROL_KEY,
-                surface_id,
-                node,
-                timestamp,
-                DummyControlEvent::Submit,
-                EventFlags::EMPTY,
-                [0; 6],
-                value,
-            );
+            events.push_event_text(nativeview_abi::TableEventInput { table: CONTROL_KEY, surface: surface_id, node, timestamp, flags: EventFlags::EMPTY, payload: [0; 6] }, DummyControlEvent::Submit, value);
             true
         }
     }

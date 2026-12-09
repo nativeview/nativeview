@@ -1,23 +1,5 @@
 #import "internal.h"
 
-_Static_assert(sizeof(NvDmAppleCapabilities) == sizeof(NvDmCCapabilities),
-               "NvDmAppleCapabilities must match NvDmCCapabilities");
-_Static_assert(sizeof(NvDmAppleTrayAnchorRect) == sizeof(NvDmCTrayAnchorRect),
-               "NvDmAppleTrayAnchorRect must match NvDmCTrayAnchorRect");
-_Static_assert(sizeof(NvDmAppleTrayFrame) == sizeof(NvDmCTrayFrameView),
-               "NvDmAppleTrayFrame must match NvDmCTrayFrameView");
-_Static_assert(sizeof(NvDmAppleTrayPatch) == sizeof(NvDmCTrayPatchView),
-               "NvDmAppleTrayPatch must match NvDmCTrayPatchView");
-_Static_assert(sizeof(NvDmAppleItem) == sizeof(NvDmCItemView),
-               "NvDmAppleItem must match NvDmCItemView");
-_Static_assert(offsetof(NvDmAppleItem, id) == offsetof(NvDmCItemView, id), "id offset");
-_Static_assert(offsetof(NvDmAppleItem, parent_id) == offsetof(NvDmCItemView, parent_id),
-               "parent_id offset");
-_Static_assert(offsetof(NvDmAppleItem, label) == offsetof(NvDmCItemView, label), "label offset");
-_Static_assert(offsetof(NvDmAppleItem, accelerator_len) ==
-                   offsetof(NvDmCItemView, accelerator_len),
-               "accelerator_len offset");
-
 void nv_dm_apple_flip_screen_rect(
     double origin_x,
     double origin_y,
@@ -34,7 +16,7 @@ void nv_dm_apple_flip_screen_rect(
   if (out_h != NULL) *out_h = (float)height;
 }
 
-void nv_dm_apple_capabilities(NvDmAppleCapabilities* out) {
+void nv_dm_apple_capabilities(NvDmCCapabilities* out) {
   if (out == NULL) return;
   memset(out, 0, sizeof(*out));
 #if TARGET_OS_OSX
@@ -175,7 +157,7 @@ static uint64_t nv_dm_apple_current_tid(void) {
                          reloadGen:(uint32_t)gen
                             trayId:(uint32_t)tid
                            trigger:(uint8_t)trigger
-                            anchor:(NvDmAppleTrayAnchorRect)anchor {
+                            anchor:(NvDmCTrayAnchorRect)anchor {
   uint64_t selfTid = nv_dm_apple_current_tid();
   pthread_mutex_lock(&mu);
   if (!alive || callbacks.on_tray_activated == NULL) {

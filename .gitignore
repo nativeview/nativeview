@@ -11,6 +11,8 @@ gradle/android-runtime/build/
 gradle/build/
 packages/modules/camera/flutter/darwin/nv_camera_vendor/
 packages/core/host-cxx/build/
+packages/core/host-java/build/
+packages/core/host-java/jni/build/
 hosts/*/build/
 packages/backends/*/.build/
 packages/packs/*/.build/

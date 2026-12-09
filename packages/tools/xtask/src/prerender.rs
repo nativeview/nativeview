@@ -91,15 +91,7 @@ pub fn prerender_dylib_bytes(
         .map_err(|e| format!("failed to load cdylib '{}': {e}", dylib_path.display()))?;
 
     let mut layout_ev = EventBatchBuf::with_capacity(1, 0);
-    layout_ev.push_layout(
-        SurfaceId::ROOT,
-        ROOT_NODE_ID,
-        TimestampUs::ZERO,
-        0.0,
-        0.0,
-        viewport.width,
-        viewport.height,
-    );
+    layout_ev.push_layout(nativeview_abi::LayoutEventInput { surface: SurfaceId::ROOT, node: ROOT_NODE_ID, timestamp: TimestampUs::ZERO, x: 0.0, y: 0.0, width: viewport.width, height: viewport.height });
     let _ = app.dispatch_events(layout_ev.as_validated());
 
     let mut backend = HeadlessBackend::new();

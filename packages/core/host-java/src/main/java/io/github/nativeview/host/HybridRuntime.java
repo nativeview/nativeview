@@ -4,6 +4,10 @@ import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
+import java.util.Objects;
+import java.util.concurrent.Executor;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 /** Hybrid FFI prelude shared by every generated Java / Kotlin hybrid client. */
 public final class HybridRuntime {
@@ -79,6 +83,22 @@ public final class HybridRuntime {
 
     public static ByteBuffer directBuffer(byte[] bytes) {
         return directBuffer(bytes, 0, bytes.length);
+    }
+
+    /**
+     * Returns an {@link Executor} that runs tasks inline when {@code isCurrentThread} holds,
+     * otherwise delegates them to {@code post}.
+     */
+    public static Executor sameThreadOrPost(BooleanSupplier isCurrentThread, Consumer<Runnable> post) {
+        Objects.requireNonNull(isCurrentThread, "isCurrentThread");
+        Objects.requireNonNull(post, "post");
+        return runnable -> {
+            if (isCurrentThread.getAsBoolean()) {
+                runnable.run();
+            } else {
+                post.accept(runnable);
+            }
+        };
     }
 
     /** Throws {@code SCHEMA_MISMATCH} unless a peer's schema hash equals the generated one. */

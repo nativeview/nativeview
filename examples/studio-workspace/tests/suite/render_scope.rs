@@ -213,15 +213,7 @@ fn host_scroll_and_theme_events_update_the_mounted_surface_in_place() {
 
     // 1. Host scroll updates the 100k recycled viewport in place (0 remounted panes, sidebar untouched).
     let mut scroll = EventBatchBuf::new();
-    scroll.push_scroll(
-        SurfaceId::ROOT,
-        ROOT_NODE_ID,
-        TimestampUs(1_000),
-        0.0,
-        4_000.0,
-        960.0,
-        2_000_000.0,
-    );
+    scroll.push_scroll(nativeview_abi::ScrollEventInput { surface: SurfaceId::ROOT, node: ROOT_NODE_ID, timestamp: TimestampUs(1_000), x: 0.0, y: 4_000.0, content_width: 960.0, content_height: 2_000_000.0 });
     assert!(module.dispatch_events(scroll.as_validated()));
     let _ = module.render(FrameId(2));
     assert_eq!(
@@ -255,15 +247,7 @@ fn host_scroll_and_theme_events_update_the_mounted_surface_in_place() {
 
     // Steady-state scroll (both top & bottom overscan active) recycles every slot with 0 churn!
     let mut scroll2 = EventBatchBuf::new();
-    scroll2.push_scroll(
-        SurfaceId::ROOT,
-        ROOT_NODE_ID,
-        TimestampUs(2_000),
-        0.0,
-        400_000.0,
-        960.0,
-        2_000_000.0,
-    );
+    scroll2.push_scroll(nativeview_abi::ScrollEventInput { surface: SurfaceId::ROOT, node: ROOT_NODE_ID, timestamp: TimestampUs(2_000), x: 0.0, y: 400_000.0, content_width: 960.0, content_height: 2_000_000.0 });
     assert!(module.dispatch_events(scroll2.as_validated()));
     let _ = module.render(FrameId(3));
     assert_eq!(

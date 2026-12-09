@@ -364,15 +364,7 @@ impl PairedWebSession {
         }
 
         let mut batch = EventBatchBuf::with_capacity(1, 0);
-        batch.push_layout(
-            surface_id,
-            ROOT_NODE_ID,
-            TimestampUs::ZERO,
-            0.0,
-            0.0,
-            viewport.width,
-            viewport.height,
-        );
+        batch.push_layout(nativeview_abi::LayoutEventInput { surface: surface_id, node: ROOT_NODE_ID, timestamp: TimestampUs::ZERO, x: 0.0, y: 0.0, width: viewport.width, height: viewport.height });
         let pkt = self.client.encode_input_events(&batch)?;
         Ok((!pkt.is_empty()).then_some(pkt))
     }
@@ -389,15 +381,7 @@ impl PairedWebSession {
         }
         let surface_id = self.surface_id;
         let mut batch = EventBatchBuf::with_capacity(1, 0);
-        batch.push_key_down(
-            surface_id,
-            ROOT_NODE_ID,
-            TimestampUs::ZERO,
-            key,
-            "",
-            EventFlags::from_modifiers(meta, ctrl, false, false, false),
-            0,
-        );
+        batch.push_key_down(nativeview_abi::KeyEventInput { surface: surface_id, node: ROOT_NODE_ID, timestamp: TimestampUs::ZERO, key, code: "", flags: EventFlags::from_modifiers(meta, ctrl, false, false, false), key_code: 0 });
         let pkt = self.client.encode_input_events(&batch)?;
         Ok((!pkt.is_empty()).then_some(pkt))
     }

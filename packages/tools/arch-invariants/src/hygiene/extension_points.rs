@@ -1,4 +1,4 @@
-//! `[INV:extension-point-has-consumers]` (`docs/design/backend-slimming.md` §3): every named
+//! `[INV:extension-point-has-consumers]` (`docs/design/archive/backend-slimming.md` §3): every named
 //! extension point ships with at least two real consumers, or it does not land (no speculative
 //! "god hooks").
 //!

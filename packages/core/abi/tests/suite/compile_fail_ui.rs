@@ -5,5 +5,5 @@
 #[test]
 fn macro_compile_fail_diagnostics() {
     let t = trybuild::TestCases::new();
-    t.compile_fail("tests/ui/*.rs");
+    t.compile_fail("tests/ui/**/*.rs");
 }

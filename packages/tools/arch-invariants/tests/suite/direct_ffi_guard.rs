@@ -77,6 +77,7 @@ fn discovered_direct_specs_must_match_disk() {
         stem: "clipboard".into(),
         swift_target: "NativeViewClipboardApple".into(),
         java_package: None,
+        android_host_jni: true,
     };
     let ok = "packages/modules/clipboard/src/spec.rs";
     let stray = "packages/modules/clipboard/src/other_spec.rs";

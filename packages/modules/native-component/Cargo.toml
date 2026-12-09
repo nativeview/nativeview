@@ -22,6 +22,7 @@ view = ["dep:nativeview-view", "dep:nativeview-reactive", "dep:nativeview-style"
 
 # `nv codegen abi` and `packages/tools/cli/build.rs` discover specs, tables, and catalog metadata.
 [package.metadata.nativeview]
+swift_target = "NativeViewNativeComponentApple"
 java_package = "io.github.nativeview.modules.nativecomponent"
 tables = ["NativeComponent"]
 

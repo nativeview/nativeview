@@ -9,6 +9,10 @@
 #include <nv/windows/window_manager.hpp>
 
 #include <nv/host/demo_counter_app.hpp>
+#if NV_MOD_NATIVE_COMPONENT
+#include <nv/host/bin_codec.hpp>
+#include <nv/native_component/windows/core.hpp>
+#endif
 
 #include <cmath>
 #include <memory>
@@ -383,6 +387,272 @@ void test_desktop_menu_hooks_and_translator() {
   menu_b.shutdown();
 }
 
+#if NV_MOD_NATIVE_COMPONENT
+/// Exercises `packages/modules/native-component/windows` live on Win32: registered factory child
+/// HWND creation/update/emit, `WinNativeChildHook` frame placement, `STATIC` placeholder for an
+/// unregistered component name, and `::DestroyWindow` on unmount.
+void test_native_component_hwnd_lifecycle() {
+  struct TestFactory final : nv::native_component_windows::Factory {
+    HWND created = nullptr;
+    int updates = 0;
+    int releases = 0;
+    std::string last_title;
+    nv::native_component::Emit emit;
+
+    static std::string decode_title(std::span<const uint8_t> props) {
+      h::BinReader r(props);
+      const auto mark = r.begin_map();
+      if (!r.ok()) return {};
+      std::string result;
+      for (uint32_t i = 0u; i < mark.count && r.ok(); ++i) {
+        const std::string_view k = r.read_map_key();
+        if (k == "title") {
+          result = std::string(r.read_str());
+        } else {
+          r.skip_value();
+        }
+      }
+      r.end(mark);
+      return result;
+    }
+
+    WinNativeViewHandle create(void* parent, std::span<const uint8_t> props, nv::native_component::Emit emit_fn) override {
+      last_title = decode_title(props);
+      emit = std::move(emit_fn);
+      created = ::CreateWindowExW(0, L"STATIC", L"card", WS_CHILD | WS_VISIBLE, 0, 0, 10, 10,
+                                  static_cast<HWND>(parent), nullptr, ::GetModuleHandleW(nullptr), nullptr);
+      return {created};
+    }
+    void update(WinNativeViewHandle, std::span<const uint8_t> props) override {
+      ++updates;
+      last_title = decode_title(props);
+    }
+    void release(WinNativeViewHandle) noexcept override { ++releases; }
+  };
+
+  auto factory = std::make_shared<TestFactory>();
+  nv::native_component_windows::registry().add("WinTestCard", factory);
+
+  constexpr uint32_t kKnown = 2u, kUnknown = 3u, kProps1 = 10u, kProps2 = 11u;
+  auto make_props = [](std::string_view title) {
+    h::BinWriter bw;
+    const auto mark = bw.begin_map(1u);
+    bw.write_map_key("title");
+    bw.write_str(title);
+    bw.end(mark);
+    return nv::native_component::encode_props_words(bw.bytes());
+  };
+
+  ScriptedApp app;
+  app.w.create(1u);
+  app.w.set(1u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_FLEX_DIRECTION, NV_FLEX_DIRECTION_COLUMN);
+  app.w.create(kKnown);
+  sized(app.w, kKnown, 120.0f, 40.0f);
+  (void)app.w.set_str(kKnown, NV_TABLE_NATIVE_COMPONENT_DESC, NV_TABLE_NATIVE_COMPONENT_COMPONENT, "WinTestCard");
+  app.w.define_resource(kProps1, nv::native_component::kPropsKind, make_props("hello"));
+  app.w.set(kKnown, NV_TABLE_NATIVE_COMPONENT_DESC, NV_TABLE_NATIVE_COMPONENT_PROPS, kProps1);
+
+  app.w.create(kUnknown);
+  sized(app.w, kUnknown, 140.0f, 30.0f);
+  (void)app.w.set_str(kUnknown, NV_TABLE_NATIVE_COMPONENT_DESC, NV_TABLE_NATIVE_COMPONENT_COMPONENT, "WinUnknownWidget");
+
+  const uint32_t kids[] = {kKnown, kUnknown};
+  app.w.set_children(1u, kids);
+
+  NvWinHostWindow window(WinHostWindowOptions{.title = "native-comp", .width = 320, .height = 200, .quit_on_destroy = false});
+  std::string error;
+  NV_CHECK(window.create(::GetModuleHandleW(nullptr), &error));
+  nv::host_modules::register_component_plugins(window.host());
+  NV_CHECK(window.host().attach_interface(&ScriptedApp::get_interface));
+  pump_messages();
+
+  NV_CHECK(factory->created != nullptr && ::IsWindow(factory->created));
+  NV_CHECK(::GetParent(factory->created) == window.hwnd());
+  NV_CHECK(factory->last_title == "hello");
+
+  // `WinNativeChildHook` placed the child HWND at the node's laid-out DIP rect × scale.
+  const float scale = window.host().config().scale_factor;
+  RECT wr{};
+  NV_CHECK(::GetWindowRect(factory->created, &wr));
+  ::MapWindowPoints(nullptr, window.hwnd(), reinterpret_cast<LPPOINT>(&wr), 2);
+  NV_CHECK(std::abs((wr.right - wr.left) - static_cast<int>(std::lround(120.0f * scale))) <= 2);
+  NV_CHECK(std::abs((wr.bottom - wr.top) - static_cast<int>(std::lround(40.0f * scale))) <= 2);
+
+  // Unregistered component mounted a `STATIC` placeholder child window with the canonical label.
+  HWND placeholder = nullptr;
+  for (HWND child = ::GetWindow(window.hwnd(), GW_CHILD); child != nullptr; child = ::GetWindow(child, GW_HWNDNEXT)) {
+    if (child == factory->created) continue;
+    wchar_t buf[128]{};
+    ::GetWindowTextW(child, buf, 128);
+    if (std::wstring_view(buf) == L"Unregistered native component: WinUnknownWidget") {
+      placeholder = child;
+      break;
+    }
+  }
+  NV_CHECK(placeholder != nullptr && ::IsWindow(placeholder));
+
+  // Props update flows to `Factory::update`, and `Emit` dispatches a custom event into the app.
+  app.w.define_resource(kProps2, nv::native_component::kPropsKind, make_props("updated"));
+  app.w.set(kKnown, NV_TABLE_NATIVE_COMPONENT_DESC, NV_TABLE_NATIVE_COMPONENT_PROPS, kProps2);
+  flush(window.host());
+  pump_messages();
+  NV_CHECK(factory->updates >= 1 && factory->last_title == "updated");
+
+  const uint8_t payload[] = {1u, 2u, 3u};
+  NV_CHECK(static_cast<bool>(factory->emit));
+  (void)factory->emit("onPress", payload);
+  NV_CHECK(!app.events.empty() && app.events.back().ev.node == kKnown && app.events.back().custom_name() == "onPress");
+
+  // Unmounting destroys both the registered child HWND and the `STATIC` placeholder HWND.
+  const HWND known_hwnd = factory->created;
+  app.w.set_children(1u, std::span<const uint32_t>());
+  app.w.remove(kKnown);
+  app.w.remove(kUnknown);
+  flush(window.host());
+  pump_messages();
+  NV_CHECK(factory->releases == 1);
+  NV_CHECK(!::IsWindow(known_hwnd) && !::IsWindow(placeholder));
+
+  window.close();
+  pump_messages();
+}
+#endif
+
+/// Live Win32 HWND interactive scrollbar QA:
+/// 1) Drag a scrollbar thumb via real `WM_LBUTTONDOWN` / `WM_MOUSEMOVE` / `WM_LBUTTONUP` + D2D
+///    rendered pixel verification of the moved thumb;
+/// 2) Click the scrollbar track (below and above the thumb) and confirm page jump + D2D pixels;
+/// 3) Drag thumb, move outside the client rect, release outside (`WM_LBUTTONUP` while captured),
+///    and confirm `::GetCapture() == nullptr` and subsequent moves do not scroll;
+/// 4) Focus switch / Alt+Tab capture loss (`WM_CANCELMODE` + second window stealing capture ->
+///    `WM_CAPTURECHANGED`) mid-drag ends the drag cleanly and allows a follow-up drag.
+void test_live_window_scrollbar_drag_track_outside_release_and_capture_loss() {
+  constexpr uint32_t kScroll = 2u, kTall = 3u;
+  ScriptedApp app;
+  h::Nv02Writer& w = app.w;
+  w.create(1u);
+  w.set(1u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(255, 255, 255));
+  w.create(kScroll);
+  w.attach(kScroll, NV_TABLE_SCROLL_DESC);
+  sized(w, kScroll, 200.0f, 100.0f);
+  w.set(kScroll, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(255, 255, 255));
+  w.set(kScroll, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_OVERFLOW_Y, NV_OVERFLOW_SCROLL);
+  w.create(kTall);
+  sized(w, kTall, 200.0f, 400.0f);
+  w.set(kTall, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(255, 255, 255));
+  const uint32_t tall[] = {kTall};
+  w.set_children(kScroll, tall);
+  const uint32_t top[] = {kScroll};
+  w.set_children(1u, top);
+
+  NvWinHostWindow window(
+      WinHostWindowOptions{.title = "scrollbar-qa", .width = 240, .height = 160, .quit_on_destroy = false});
+  std::string error;
+  NV_CHECK(window.create(::GetModuleHandleW(nullptr), &error));
+  NV_CHECK(window.host().attach_interface(&ScriptedApp::get_interface));
+  ::ShowWindow(window.hwnd(), SW_SHOWNOACTIVATE);
+  pump_messages();
+
+  const float scale = window.host().config().scale_factor;
+  const auto lparam_dip = [scale](float x, float y) -> LPARAM {
+    const auto px = static_cast<int16_t>(std::lround(x * scale));
+    const auto py = static_cast<int16_t>(std::lround(y * scale));
+    return MAKELPARAM(static_cast<uint16_t>(px), static_cast<uint16_t>(py));
+  };
+  const auto scroll_y = [&window]() -> float { return node(window.host(), kScroll).scroll_y; };
+  const auto is_thumb_pixel = [](uint32_t argb) -> bool {
+    const int r = static_cast<int>((argb >> 16u) & 0xFFu);
+    const int g = static_cast<int>((argb >> 8u) & 0xFFu);
+    const int b = static_cast<int>(argb & 0xFFu);
+    return b > r && r < 235 && g < 245;  // slate thumb blended over white
+  };
+  const auto render_offscreen = [&window](Offscreen& s) {
+    NV_CHECK(SUCCEEDED(paint_visual_tree_d2d(s.rt, s.factory, window.host().visual_tree(),
+                                             window.host().text_measurer(), s.cache)));
+  };
+
+  Offscreen off(240u, 160u);
+  render_offscreen(off);
+  NV_CHECK(is_thumb_pixel(off.pixel(194u, 15u)) && off.pixel(194u, 50u) == 0xFFFFFFFFu);
+
+  // 1) Drag scrollbar thumb smoothly down halfway (travel 70.5 -> +35.25 DIPs => scroll_y ~150).
+  ::SendMessageW(window.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, lparam_dip(194.0f, 15.0f));
+  NV_CHECK(::GetCapture() == window.hwnd());
+  ::SendMessageW(window.hwnd(), WM_MOUSEMOVE, MK_LBUTTON, lparam_dip(194.0f, 15.0f + 35.25f));
+  NV_CHECK(approx(scroll_y(), 150.0, 1.5));
+  render_offscreen(off);
+  NV_CHECK(is_thumb_pixel(off.pixel(194u, 50u)) && off.pixel(194u, 15u) == 0xFFFFFFFFu);
+  ::SendMessageW(window.hwnd(), WM_LBUTTONUP, 0, lparam_dip(194.0f, 50.25f));
+  NV_CHECK(::GetCapture() == nullptr);
+
+  // 2) Click scrollbar track below the thumb, then above the thumb (page jump + visual update).
+  ::SendMessageW(window.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, lparam_dip(194.0f, 88.0f));
+  ::SendMessageW(window.hwnd(), WM_LBUTTONUP, 0, lparam_dip(194.0f, 88.0f));
+  NV_CHECK(::GetCapture() == nullptr && scroll_y() > 200.0f);
+  const float after_track_down = scroll_y();
+  render_offscreen(off);
+  const auto thumb_after_down =
+      window.host().visual_tree().scrollbar_thumbs(node(window.host(), kScroll), abs_rect(window.host(), kScroll));
+  NV_CHECK(thumb_after_down.has_vertical());
+  NV_CHECK(is_thumb_pixel(
+      off.pixel(194u, static_cast<UINT>(std::lround(thumb_after_down.vertical.y + thumb_after_down.vertical.height * 0.5f)))));
+
+  ::SendMessageW(window.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, lparam_dip(194.0f, 10.0f));
+  ::SendMessageW(window.hwnd(), WM_LBUTTONUP, 0, lparam_dip(194.0f, 10.0f));
+  NV_CHECK(::GetCapture() == nullptr && scroll_y() < after_track_down - 40.0f);
+
+  // 3) Drag thumb, move cursor outside the window client rect, and release outside.
+  NV_CHECK(window.host().dispatch_scroll(kScroll, 0.0f, -scroll_y()));
+  NV_CHECK(approx(scroll_y(), 0.0, 0.5));
+  ::SendMessageW(window.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, lparam_dip(194.0f, 15.0f));
+  NV_CHECK(::GetCapture() == window.hwnd());
+  ::SendMessageW(window.hwnd(), WM_MOUSEMOVE, MK_LBUTTON, lparam_dip(-40.0f, 220.0f));
+  NV_CHECK(approx(scroll_y(), 300.0, 1.0));
+  ::SendMessageW(window.hwnd(), WM_LBUTTONUP, 0, lparam_dip(-40.0f, 220.0f));
+  NV_CHECK(::GetCapture() == nullptr);
+  ::SendMessageW(window.hwnd(), WM_MOUSEMOVE, 0, lparam_dip(194.0f, 10.0f));
+  NV_CHECK(approx(scroll_y(), 300.0, 1.0));  // release outside ended the drag cleanly
+
+  // 4a) Alt+Tab / focus-switch capture loss via `WM_CANCELMODE` mid-drag.
+  ::SendMessageW(window.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, lparam_dip(194.0f, 85.0f));
+  NV_CHECK(::GetCapture() == window.hwnd());
+  ::SendMessageW(window.hwnd(), WM_MOUSEMOVE, MK_LBUTTON, lparam_dip(194.0f, 50.0f));
+  const float mid_cancel = scroll_y();
+  NV_CHECK(mid_cancel > 50.0f && mid_cancel < 250.0f);
+  ::SendMessageW(window.hwnd(), WM_CANCELMODE, 0, 0);  // DefWindowProc releases capture -> WM_CAPTURECHANGED
+  NV_CHECK(::GetCapture() == nullptr);
+  ::SendMessageW(window.hwnd(), WM_MOUSEMOVE, MK_LBUTTON, lparam_dip(194.0f, 5.0f));
+  NV_CHECK(approx(scroll_y(), mid_cancel, 0.5));  // drag terminated by capture loss
+
+  // 4b) Second top-level window stealing capture mid-drag (`WM_CAPTURECHANGED` directly).
+  NvWinHostWindow other(
+      WinHostWindowOptions{.title = "scrollbar-steal", .width = 160, .height = 120, .surface_id = 55u, .quit_on_destroy = false});
+  NV_CHECK(other.create(::GetModuleHandleW(nullptr), &error));
+  ::ShowWindow(other.hwnd(), SW_SHOWNOACTIVATE);
+  const auto thumb_mid =
+      window.host().visual_tree().scrollbar_thumbs(node(window.host(), kScroll), abs_rect(window.host(), kScroll));
+  const float mid_ty = thumb_mid.vertical.y + thumb_mid.vertical.height * 0.5f;
+  ::SendMessageW(window.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, lparam_dip(194.0f, mid_ty));
+  NV_CHECK(::GetCapture() == window.hwnd());
+  ::SetCapture(other.hwnd());  // Windows delivers WM_CAPTURECHANGED to `window.hwnd()`
+  NV_CHECK(::GetCapture() == other.hwnd());
+  ::ReleaseCapture();
+  ::SendMessageW(window.hwnd(), WM_MOUSEMOVE, MK_LBUTTON, lparam_dip(194.0f, 5.0f));
+  NV_CHECK(approx(scroll_y(), mid_cancel, 0.5));  // still terminated, no stuck drag
+
+  // Follow-up drag after capture loss works normally.
+  ::SendMessageW(window.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, lparam_dip(194.0f, mid_ty));
+  NV_CHECK(::GetCapture() == window.hwnd());
+  ::SendMessageW(window.hwnd(), WM_MOUSEMOVE, MK_LBUTTON, lparam_dip(194.0f, 5.0f));
+  NV_CHECK(scroll_y() < mid_cancel - 50.0f);
+  ::SendMessageW(window.hwnd(), WM_LBUTTONUP, 0, lparam_dip(194.0f, 5.0f));
+  NV_CHECK(::GetCapture() == nullptr);
+
+  other.close();
+  window.close();
+  pump_messages();
+}
+
 }  // namespace
 
 void nv_test_win_window_hooks() {
@@ -392,4 +662,8 @@ void nv_test_win_window_hooks() {
   test_wm_dpichanged_syncs_once_at_the_new_scale();
   test_window_manager_windows();
   test_desktop_menu_hooks_and_translator();
+  test_live_window_scrollbar_drag_track_outside_release_and_capture_loss();
+#if NV_MOD_NATIVE_COMPONENT
+  test_native_component_hwnd_lifecycle();
+#endif
 }

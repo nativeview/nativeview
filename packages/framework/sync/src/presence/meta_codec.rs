@@ -2,7 +2,7 @@
 //! `nativeview_codec::ByteReader` and `SliceWriter` (zero direct `from_le_bytes` calls).
 
 use nativeview_codec::{ByteReader, ByteSink, SliceWriter};
-use nativeview_interop::crdt::CrdtValue;
+use nativeview_crdt::CrdtValue;
 
 use crate::error::SyncError;
 use crate::value::SyncValue;

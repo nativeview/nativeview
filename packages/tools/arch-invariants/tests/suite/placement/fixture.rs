@@ -9,7 +9,6 @@ use nativeview_arch_invariants::placement::backend_allowlist::{check_backend_sub
 use nativeview_arch_invariants::placement::backend_tree::{scan_backend_tree, BackendKind};
 use nativeview_arch_invariants::placement::capability_names::{capability_tokens, check_capability_names, scan_backend_name_hits};
 use nativeview_arch_invariants::placement::loc_ratchet::{check_loc_ceilings, measure_units_in, units_in_files};
-use nativeview_arch_invariants::placement::Slice;
 use nativeview_arch_invariants::rust_modules::{conventional_roots, declared_files, DeclaredFile, RustFileKind, RustFileKinds};
 use nativeview_arch_invariants::{DiskTree, SourceTree};
 
@@ -52,15 +51,15 @@ fn entry(path: &'static str, kind: SubmoduleKind) -> BackendSubmodule {
 }
 
 /// [INV:backend-submodule-allowlist] [INV:backend-no-capability-names] mutation through
-/// `scan_backend_tree`: a nested `pool_tests.rs` behind a plain `mod`, a `#[path]` module, an
-/// undeclared `mod x_tests;` file and a growing Pending directory are all seen.
+/// `scan_backend_tree`: a nested `pool_tests.rs` behind a plain `mod`, a `#[path]` module, and an
+/// undeclared `mod x_tests;` file are all seen.
 #[test]
 fn fixture_tree_classifies_by_module_tree() {
     let fx = Fixture::new(
         "tree",
         &[
             ("packages/backends/fake/Cargo.toml", "[package]\nname = \"fake\"\n"),
-            ("packages/backends/fake/src/lib.rs", "mod gpu;\nmod plain_tests;\n#[cfg(test)]\nmod lib_tests;\nmod pending;\n"),
+            ("packages/backends/fake/src/lib.rs", "mod gpu;\nmod plain_tests;\n#[cfg(test)]\nmod lib_tests;\n"),
             ("packages/backends/fake/src/plain_tests.rs", "fn a() {}\n"),
             ("packages/backends/fake/src/lib_tests.rs", "fn golden_check() {}\n"),
             ("packages/backends/fake/src/x_tests.rs", "fn orphan() {}\n"),
@@ -70,8 +69,6 @@ fn fixture_tree_classifies_by_module_tree() {
             ("packages/backends/fake/src/gpu/inner.rs", "fn x() {}\n"),
             ("packages/backends/fake/src/gpu/t/check.rs", "fn tv_check() {}\n"),
             ("packages/backends/fake/src/gpu/hidden.rs", "fn hidden() {}\n"),
-            ("packages/backends/fake/src/pending/mod.rs", "mod a;\n"),
-            ("packages/backends/fake/src/pending/a.rs", "fn a() {}\nfn b() {}\n"),
         ],
     );
     let files = ["packages/backends/fake/src/lib.rs"];
@@ -91,7 +88,6 @@ fn fixture_tree_classifies_by_module_tree() {
     let table = [
         entry("gpu/", SubmoduleKind::Rendering),
         entry("lib.rs", SubmoduleKind::ExtensionInfra),
-        entry("pending/", SubmoduleKind::Pending { slice: Slice::S1, target: "nowhere", loc: 1 }),
     ];
     let v = check_backend_submodules(&table, &tree, &[]);
     let at = |f: &str, needle: &str| v.iter().any(|v| v.path == format!("{SRC}{f}") && v.reason.contains(needle));
@@ -99,14 +95,13 @@ fn fixture_tree_classifies_by_module_tree() {
     assert!(!v.iter().any(|v| v.path.ends_with("lib_tests.rs")), "a cfg(test) file is exempt: {:?}", reasons(&v));
     assert!(at("x_tests.rs", "no `mod` declaration reaches"), "{:?}", reasons(&v));
     assert!(at("gpu/hidden.rs", "no `mod` declaration reaches"), "{:?}", reasons(&v));
-    assert!(at("pending/", "grew past its ceiling"), "a Pending directory cannot grow: {:?}", reasons(&v));
 
     let tokens = capability_tokens(&["tv".to_string()]);
     let hits = scan_backend_name_hits(&fx.tree(), &tree, &tokens);
     let names: Vec<&str> = hits.iter().map(|h| h.name.as_str()).collect();
     assert!(names.contains(&"image_cache_evict"), "production test-named files are name-checked: {names:?}");
     assert!(!names.contains(&"tv_check") && !names.contains(&"golden_check"), "test files are not: {names:?}");
-    assert!(!check_capability_names(&hits, &table, &[]).is_empty());
+    assert!(!check_capability_names(&hits, &[]).is_empty());
 }
 
 #[test]

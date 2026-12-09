@@ -11,7 +11,7 @@
 //! `status_of` / `message_of`; async results settle through the one `nativeview_hybrid_web` token
 //! table. A shape the binding cannot carry expands to a `compile_error!` naming it.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use crate::naming::{rust_ident, to_camel_case, to_pascal_case, to_snake_case};
 use crate::schema::{HybridFileSpec, HybridMethodSpec, HybridModuleSpec, HybridType};
@@ -44,19 +44,43 @@ fn unsupported(ty: &HybridType, spec: &HybridFileSpec) -> Option<String> {
     }
 }
 
-/// Every struct reachable from `ty`, inner structs first.
-fn collect_structs(ty: &HybridType, spec: &HybridFileSpec, out: &mut Vec<String>, seen: &mut BTreeSet<String>) {
+/// Directions a spec struct crosses the Rust/JS boundary.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct StructDir {
+    pub(super) to_js: bool,
+    pub(super) from_js: bool,
+}
+
+/// Every struct reachable from `ty`, inner structs first, accumulating crossover directions.
+fn collect_structs(
+    ty: &HybridType,
+    spec: &HybridFileSpec,
+    dir: StructDir,
+    order: &mut Vec<String>,
+    dirs: &mut BTreeMap<String, StructDir>,
+) {
     match ty {
-        HybridType::Optional(inner) | HybridType::Vec(inner) => collect_structs(inner, spec, out, seen),
-        HybridType::FixedArray { elem, .. } => collect_structs(elem, spec, out, seen),
-        HybridType::Result { ok, .. } => collect_structs(ok, spec, out, seen),
-        HybridType::Struct(name) if seen.insert(name.clone()) => {
-            if let Some(s) = spec.find_struct(name) {
-                for f in &s.fields {
-                    collect_structs(&f.ty, spec, out, seen);
+        HybridType::Optional(inner) | HybridType::Vec(inner) => collect_structs(inner, spec, dir, order, dirs),
+        HybridType::FixedArray { elem, .. } => collect_structs(elem, spec, dir, order, dirs),
+        HybridType::Result { ok, .. } => collect_structs(ok, spec, dir, order, dirs),
+        HybridType::Struct(name) => {
+            let entry = dirs.entry(name.clone()).or_default();
+            let added_to = dir.to_js && !entry.to_js;
+            let added_from = dir.from_js && !entry.from_js;
+            let is_new = !entry.to_js && !entry.from_js;
+            entry.to_js |= dir.to_js;
+            entry.from_js |= dir.from_js;
+            if added_to || added_from {
+                let delta = StructDir { to_js: added_to, from_js: added_from };
+                if let Some(s) = spec.find_struct(name) {
+                    for f in &s.fields {
+                        collect_structs(&f.ty, spec, delta, order, dirs);
+                    }
                 }
             }
-            out.push(name.clone());
+            if is_new {
+                order.push(name.clone());
+            }
         }
         _ => {}
     }
@@ -270,23 +294,28 @@ pub(super) fn event_parts(m: &HybridModuleSpec, spec: &HybridFileSpec) -> Vec<Ev
         .collect()
 }
 
-/// Every struct the module's methods and events carry, inner structs first.
-pub(super) fn module_structs(m: &HybridModuleSpec, spec: &HybridFileSpec) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut seen = BTreeSet::new();
+/// Every struct the module's methods and events carry, inner structs first, with directions.
+pub(super) fn module_structs(m: &HybridModuleSpec, spec: &HybridFileSpec) -> Vec<(String, StructDir)> {
+    let mut order = Vec::new();
+    let mut dirs = BTreeMap::new();
+    let to_js = StructDir { to_js: true, from_js: false };
+    let from_js = StructDir { to_js: false, from_js: true };
     for method in &m.methods {
         for p in &method.params {
-            collect_structs(&p.ty, spec, &mut out, &mut seen);
+            collect_structs(&p.ty, spec, to_js, &mut order, &mut dirs);
         }
-        collect_structs(&method.return_type, spec, &mut out, &mut seen);
+        collect_structs(&method.return_type, spec, from_js, &mut order, &mut dirs);
     }
     for ev in &m.events {
         for p in &ev.params {
-            collect_structs(&p.ty, spec, &mut out, &mut seen);
+            collect_structs(&p.ty, spec, from_js, &mut order, &mut dirs);
         }
     }
     if let Some(cfg) = &m.web_config {
-        collect_structs(&HybridType::Struct(cfg.clone()), spec, &mut out, &mut seen);
+        collect_structs(&HybridType::Struct(cfg.clone()), spec, to_js, &mut order, &mut dirs);
     }
-    out
+    order.into_iter().map(|name| {
+        let dir = dirs[&name];
+        (name, dir)
+    }).collect()
 }

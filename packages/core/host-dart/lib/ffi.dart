@@ -2,11 +2,11 @@
 /// for the NV C ABI. Import [nativeview_host.dart] for everything that also runs on Dart-web.
 library;
 
-export 'src/event_batch.dart';
+export 'src/runtime/event_batch.dart';
 export 'src/generated/nv_abi_ffi.generated.dart';
 export 'src/generated/nv_runtime_abi.generated.dart' hide NvLeafMeasureInput;
-export 'src/hybrid_ffi.dart' hide checkedNativeBytes;
-export 'src/native_heap.dart';
-export 'src/runtime_api.dart';
-export 'src/runtime_session.dart';
-export 'src/value_tree.dart';
+export 'src/ffi/hybrid.dart' hide checkedNativeBytes;
+export 'src/ffi/native_heap.dart';
+export 'src/runtime/api.dart';
+export 'src/runtime/session.dart';
+export 'src/ffi/value_tree.dart';

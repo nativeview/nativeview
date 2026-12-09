@@ -286,7 +286,7 @@ fn reactive_use_undo_redo_and_keyboard_shortcuts_respect_composing() {
     let host_id = h.find("undo-host");
     let dispatch_key = |h: &mut UiHarness, key: &str, flags: EventFlags| {
         let mut batch = EventBatchBuf::new();
-        batch.push_key_down(SurfaceId::ROOT, host_id, TimestampUs(1), key, "", flags, 0);
+        batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: host_id, timestamp: TimestampUs(1), key, code: "", flags, key_code: 0 });
         assert!(h.dispatch_events(batch.as_validated()));
         h.render();
     };

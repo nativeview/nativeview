@@ -738,18 +738,7 @@ fn round2_header_escape_collapsed_jitter_chorded_up_tooltip_batch_and_empty_id()
         let tip_id = h.find(tip_tid);
         let mut batch = nativeview_abi::EventBatchBuf::new();
         let ts1 = nativeview_abi::TimestampUs(h.next_ts());
-        batch.push_pointer_ex(
-            nativeview_abi::SurfaceId::ROOT,
-            tip_id,
-            ts1,
-            InteractionEvent::PointerEnter,
-            10.0,
-            10.0,
-            1,
-            0,
-            nativeview_abi::NV_POINTER_TYPE_MOUSE,
-            nativeview_abi::EventFlags::NO_BUBBLE,
-        );
+        batch.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 1, buttons: 0, pointer_type: nativeview_abi::NV_POINTER_TYPE_MOUSE, flags: nativeview_abi::EventFlags::NO_BUBBLE, ..nativeview_abi::PointerEventInput::at(nativeview_abi::SurfaceId::ROOT, tip_id, ts1, InteractionEvent::PointerEnter, 10.0, 10.0) });
         h.push_keydown(&mut batch, tip_tid, "Escape", false);
         h.dispatch(&batch);
     }

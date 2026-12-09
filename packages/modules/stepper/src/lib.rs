@@ -109,16 +109,7 @@ impl StepperEventBufExt for EventBatchBuf {
         timestamp: TimestampUs,
         value: f32,
     ) {
-        self.push_event(
-            Stepper::KEY,
-            surface,
-            node,
-            timestamp,
-            StepperEvent::Change,
-            EventFlags::EMPTY,
-            [encode_stepper_value(value), 0, 0, 0, 0, 0],
-            &[],
-        );
+        self.push_event(nativeview_abi::TableEventInput { table: Stepper::KEY, surface, node, timestamp, flags: EventFlags::EMPTY, payload: [encode_stepper_value(value), 0, 0, 0, 0, 0] }, StepperEvent::Change, &[]);
     }
 
     #[inline]
@@ -129,16 +120,7 @@ impl StepperEventBufExt for EventBatchBuf {
         timestamp: TimestampUs,
         value: f32,
     ) {
-        self.push_event(
-            Stepper::KEY,
-            surface,
-            node,
-            timestamp,
-            StepperEvent::Commit,
-            EventFlags::EMPTY,
-            [encode_stepper_value(value), 0, 0, 0, 0, 0],
-            &[],
-        );
+        self.push_event(nativeview_abi::TableEventInput { table: Stepper::KEY, surface, node, timestamp, flags: EventFlags::EMPTY, payload: [encode_stepper_value(value), 0, 0, 0, 0, 0] }, StepperEvent::Commit, &[]);
     }
 }
 
@@ -195,16 +177,7 @@ mod tests {
         let mut batch = EventBatchBuf::new();
         batch.push_stepper_change(SurfaceId::ROOT, n, TimestampUs(10), 5.5);
         batch.push_stepper_commit(SurfaceId::ROOT, n, TimestampUs(20), 6.0);
-        batch.push_event(
-            Stepper::KEY,
-            SurfaceId::ROOT,
-            n,
-            TimestampUs(30),
-            StepperEvent::Change,
-            EventFlags::EMPTY,
-            [f32::NAN.to_bits(), 0, 0, 0, 0, 0],
-            &[],
-        );
+        batch.push_event(nativeview_abi::TableEventInput { table: Stepper::KEY, surface: SurfaceId::ROOT, node: n, timestamp: TimestampUs(30), flags: EventFlags::EMPTY, payload: [f32::NAN.to_bits(), 0, 0, 0, 0, 0] }, StepperEvent::Change, &[]);
         let validated = batch.as_validated();
         assert_eq!(
             stepper_event_value(&validated.get(0).unwrap()),

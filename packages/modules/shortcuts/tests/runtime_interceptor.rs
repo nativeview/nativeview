@@ -99,15 +99,7 @@ fn shortcuts_runtime_interceptor_syncs_and_allocates_zero_bytes_when_warm() {
 
     // 1. Cmd+K (allow_in_text_input, prevent_default = true) -> ConsumedPreventDefault AND app gets KeyDown!
     let mut cmd_k = EventBatchBuf::new();
-    cmd_k.push_key_down(
-        SurfaceId::ROOT,
-        NodeId::ROOT,
-        TimestampUs(1),
-        "k",
-        "KeyK",
-        EventFlags::MOD_META | EventFlags::IN_TEXT_INPUT,
-        75,
-    );
+    cmd_k.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(1), key: "k", code: "KeyK", flags: EventFlags::MOD_META | EventFlags::IN_TEXT_INPUT, key_code: 75 });
     let out = rt
         .dispatch_events_with_outcome(cmd_k.as_validated())
         .expect("dispatch cmd_k");
@@ -116,15 +108,7 @@ fn shortcuts_runtime_interceptor_syncs_and_allocates_zero_bytes_when_warm() {
 
     // 2. '/' outside text input -> ConsumedPreventDefault; inside text input -> PassThrough.
     let mut slash_outside = EventBatchBuf::new();
-    slash_outside.push_key_down(
-        SurfaceId::ROOT,
-        NodeId::ROOT,
-        TimestampUs(2),
-        "/",
-        "Slash",
-        EventFlags::EMPTY,
-        191,
-    );
+    slash_outside.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(2), key: "/", code: "Slash", flags: EventFlags::EMPTY, key_code: 191 });
     assert_eq!(
         rt.dispatch_events_with_outcome(slash_outside.as_validated())
             .expect("dispatch slash_outside")
@@ -133,15 +117,7 @@ fn shortcuts_runtime_interceptor_syncs_and_allocates_zero_bytes_when_warm() {
     );
 
     let mut slash_in_input = EventBatchBuf::new();
-    slash_in_input.push_key_down(
-        SurfaceId::ROOT,
-        NodeId::ROOT,
-        TimestampUs(3),
-        "/",
-        "Slash",
-        EventFlags::IN_TEXT_INPUT,
-        191,
-    );
+    slash_in_input.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(3), key: "/", code: "Slash", flags: EventFlags::IN_TEXT_INPUT, key_code: 191 });
     assert_eq!(
         rt.dispatch_events_with_outcome(slash_in_input.as_validated())
             .expect("dispatch slash_in_input")
@@ -151,15 +127,7 @@ fn shortcuts_runtime_interceptor_syncs_and_allocates_zero_bytes_when_warm() {
 
     // 3. IME composing suppresses matching shortcut.
     let mut cmd_k_ime = EventBatchBuf::new();
-    cmd_k_ime.push_key_down(
-        SurfaceId::ROOT,
-        NodeId::ROOT,
-        TimestampUs(4),
-        "k",
-        "KeyK",
-        EventFlags::MOD_META | EventFlags::COMPOSING,
-        75,
-    );
+    cmd_k_ime.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(4), key: "k", code: "KeyK", flags: EventFlags::MOD_META | EventFlags::COMPOSING, key_code: 75 });
     assert_eq!(
         rt.dispatch_events_with_outcome(cmd_k_ime.as_validated())
             .expect("dispatch cmd_k_ime")
@@ -169,15 +137,7 @@ fn shortcuts_runtime_interceptor_syncs_and_allocates_zero_bytes_when_warm() {
 
     // 4. Cmd+P has prevent_default(false) -> PassThrough.
     let mut cmd_p = EventBatchBuf::new();
-    cmd_p.push_key_down(
-        SurfaceId::ROOT,
-        NodeId::ROOT,
-        TimestampUs(5),
-        "p",
-        "KeyP",
-        EventFlags::MOD_META,
-        80,
-    );
+    cmd_p.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(5), key: "p", code: "KeyP", flags: EventFlags::MOD_META, key_code: 80 });
     assert_eq!(
         rt.dispatch_events_with_outcome(cmd_p.as_validated())
             .expect("dispatch cmd_p")
@@ -285,25 +245,9 @@ fn shortcuts_runtime_interceptor_handles_dynamic_store_mutations_and_repeat_supp
     let _ = rt.tick(0.0).expect("tick 0");
 
     let mut cmd_k = EventBatchBuf::new();
-    cmd_k.push_key_down(
-        SurfaceId::ROOT,
-        NodeId::ROOT,
-        TimestampUs(1),
-        "k",
-        "KeyK",
-        EventFlags::MOD_META,
-        75,
-    );
+    cmd_k.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(1), key: "k", code: "KeyK", flags: EventFlags::MOD_META, key_code: 75 });
     let mut cmd_k_repeat = EventBatchBuf::new();
-    cmd_k_repeat.push_key_down(
-        SurfaceId::ROOT,
-        NodeId::ROOT,
-        TimestampUs(2),
-        "k",
-        "KeyK",
-        EventFlags::MOD_META | EventFlags::MOD_REPEAT,
-        75,
-    );
+    cmd_k_repeat.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(2), key: "k", code: "KeyK", flags: EventFlags::MOD_META | EventFlags::MOD_REPEAT, key_code: 75 });
 
     // Phase 0 (empty): PassThrough.
     assert_eq!(

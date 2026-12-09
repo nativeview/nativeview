@@ -75,38 +75,12 @@ fn event_batch_wire_and_validated_ffi_seeded_roundtrip() {
         let ts = TimestampUs(i * 16_667);
         match i % 7 {
             0 => buf.push_press(surface, node, ts, rng.next_f32(), rng.next_f32()),
-            1 => buf.push_scroll(surface, node, ts, rng.next_f32(), rng.next_f32(), 1000.0, 4000.0),
-            2 => buf.push_table_event_text(
-                Key64::of("test.prop_text"),
-                surface,
-                node,
-                ts,
-                nativeview_abi::EventId(0),
-                EventFlags::EMPTY,
-                [0; 6],
-                &rng.next_string(24),
-            ),
-            3 => buf.push_layout(surface, node, ts, rng.next_f32(), rng.next_f32(), 200.0, 80.0),
+            1 => buf.push_scroll(nativeview_abi::ScrollEventInput { surface, node, timestamp: ts, x: rng.next_f32(), y: rng.next_f32(), content_width: 1000.0, content_height: 4000.0 }),
+            2 => buf.push_table_event_text(nativeview_abi::TableEventInput { table: Key64::of("test.prop_text"), surface, node, timestamp: ts, flags: EventFlags::EMPTY, payload: [0; 6] }, nativeview_abi::EventId(0), &rng.next_string(24)),
+            3 => buf.push_layout(nativeview_abi::LayoutEventInput { surface, node, timestamp: ts, x: rng.next_f32(), y: rng.next_f32(), width: 200.0, height: 80.0 }),
             4 => buf.push_custom(surface, node, ts, &rng.next_string(12), &rng.next_bytes(32)),
-            5 => buf.push_key_down(
-                surface,
-                node,
-                ts,
-                &rng.next_string(24),
-                &rng.next_string(12),
-                EventFlags::from_modifiers(i % 2 == 0, i % 3 == 0, false, true, false),
-                rng.next_u32(),
-            ),
-            _ => buf.push_table_event(
-                Key64(rng.next_u64()),
-                surface,
-                node,
-                ts,
-                EventId(rng.next_u32() % 32),
-                EventFlags::EMPTY,
-                [rng.next_u32(), rng.next_u32(), 0, 0, 0, 0],
-                &rng.next_bytes(48),
-            ),
+            5 => buf.push_key_down(nativeview_abi::KeyEventInput { surface, node, timestamp: ts, key: &rng.next_string(24), code: &rng.next_string(12), flags: EventFlags::from_modifiers(i % 2 == 0, i % 3 == 0, false, true, false), key_code: rng.next_u32() }),
+            _ => buf.push_table_event(nativeview_abi::TableEventInput { table: Key64(rng.next_u64()), surface, node, timestamp: ts, flags: EventFlags::EMPTY, payload: [rng.next_u32(), rng.next_u32(), 0, 0, 0, 0] }, EventId(rng.next_u32() % 32), &rng.next_bytes(48)),
         }
     }
 

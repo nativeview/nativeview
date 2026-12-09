@@ -277,16 +277,7 @@ fn bench_counter_surface(c: &mut Criterion) {
         .expect("mounted leaf");
 
     let mut bubble_batch = EventBatchBuf::with_capacity(1, 0);
-    bubble_batch.push_table_event(
-        NV_TABLE_INTERACTION,
-        SurfaceId::ROOT,
-        leaf,
-        TimestampUs(1),
-        InteractionEvent::PointerDown.event_id(),
-        EventFlags::EMPTY,
-        [10.0f32.to_bits(), 20.0f32.to_bits(), 0, 0, 0, 0],
-        &[],
-    );
+    bubble_batch.push_table_event(nativeview_abi::TableEventInput { table: NV_TABLE_INTERACTION, surface: SurfaceId::ROOT, node: leaf, timestamp: TimestampUs(1), flags: EventFlags::EMPTY, payload: [10.0f32.to_bits(), 20.0f32.to_bits(), 0, 0, 0, 0] }, InteractionEvent::PointerDown.event_id(), &[]);
 
     group.bench_function("event_bubble_4_deep", |b| {
         b.iter(|| {

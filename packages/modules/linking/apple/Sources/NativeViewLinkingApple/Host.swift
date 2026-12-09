@@ -162,50 +162,72 @@ public func validateOutgoingLinkingUrl(
     }
 }
 
-/// Thread-safe bounded FIFO of validated deep links backed by `NativeViewLinkingAppleCore`
-/// (`nv_linking_apple_queue_*`, single source of truth shared across Apple hosts).
-final class PendingUrlQueue: @unchecked Sendable {
-    private let raw: OpaquePointer
+/// Thread-safe bounded FIFO of validated deep links backed directly by `libnv_runtime`'s Rust
+/// `nv_linking_queue_*` C ABI through `NativeViewLinkingAppleCore` (zero duplicated C queue).
+/// Lazily acquires the native queue handle on first use so hosts constructed before `dlopen` /
+/// `AppleLinkingHost.bindRuntime(...)` activate cleanly once `libnv_runtime` is bound.
+final class LinkingQueue: @unchecked Sendable {
+    static let capacity: Int = NvDeepLinkPolicy.maxPendingUrls
+
+    private let mu: UnsafeMutablePointer<pthread_mutex_t>
+    private var raw: OpaquePointer?
 
     init() {
-        guard let q = nv_linking_apple_queue_create(
-            NvDeepLinkPolicy.maxPendingUrls,
-            NvDeepLinkPolicy.maxUrlBytes
-        ) else {
-            preconditionFailure("nv_linking_apple_queue_create allocation failed")
-        }
-        self.raw = q
+        self.mu = .allocate(capacity: 1)
+        pthread_mutex_init(self.mu, nil)
+        self.raw = nv_linking_apple_queue_create()
     }
 
     deinit {
-        nv_linking_apple_queue_destroy(raw)
+        if let q = raw {
+            nv_linking_apple_queue_destroy(q)
+        }
+        pthread_mutex_destroy(mu)
+        mu.deallocate()
+    }
+
+    private func ensureRaw() -> OpaquePointer? {
+        pthread_mutex_lock(mu)
+        defer { pthread_mutex_unlock(mu) }
+        if raw == nil {
+            raw = nv_linking_apple_queue_create()
+        }
+        return raw
+    }
+
+    var isAvailable: Bool {
+        ensureRaw() != nil
     }
 
     var count: Int {
-        nv_linking_apple_queue_len(raw)
+        guard let q = ensureRaw() else { return 0 }
+        return nv_linking_apple_queue_len(q)
     }
 
     @discardableResult
     func enqueue(_ url: String, target: UInt32) -> Bool {
+        guard let q = ensureRaw() else { return false }
         let bytes = Array(url.utf8)
         return bytes.withUnsafeBufferPointer { buf in
-            nv_linking_apple_queue_enqueue(raw, target, buf.baseAddress, buf.count, 0) != 0
+            nv_linking_apple_queue_enqueue(q, target, buf.baseAddress, buf.count, 0) != 0
         }
     }
 
     @discardableResult
     func enqueueLaunch(_ url: String, target: UInt32) -> Bool {
+        guard let q = ensureRaw() else { return false }
         let bytes = Array(url.utf8)
         return bytes.withUnsafeBufferPointer { buf in
-            nv_linking_apple_queue_enqueue(raw, target, buf.baseAddress, buf.count, 1) != 0
+            nv_linking_apple_queue_enqueue(q, target, buf.baseAddress, buf.count, 1) != 0
         }
     }
 
     func take(surface: UInt32) -> String? {
+        guard let q = ensureRaw() else { return nil }
         final class Box { var value: String? }
         let box = Box()
         let ctx = Unmanaged.passUnretained(box).toOpaque()
-        let got = nv_linking_apple_queue_take(raw, surface, { ctx, ptr, len in
+        let got = nv_linking_apple_queue_take(q, surface, { ctx, ptr, len in
             guard let ctx, let ptr else { return }
             let out = Unmanaged<Box>.fromOpaque(ctx).takeUnretainedValue()
             out.value = String(decoding: UnsafeBufferPointer(start: ptr, count: len), as: UTF8.self)
@@ -214,7 +236,8 @@ final class PendingUrlQueue: @unchecked Sendable {
     }
 
     func discard(surface: UInt32) {
-        nv_linking_apple_queue_discard_surface(raw, surface)
+        guard let q = ensureRaw() else { return }
+        nv_linking_apple_queue_discard_surface(q, surface)
     }
 }
 
@@ -222,9 +245,46 @@ final class PendingUrlQueue: @unchecked Sendable {
 /// `NativeViewLinkingAppleCore`. The host forwards every inbound deep link (SwiftUI `.onOpenURL`,
 /// `AppDelegate` / `SceneDelegate` callbacks) to `handleIncomingUrl`.
 public final class AppleLinkingHost: HybridLinkingHost, @unchecked Sendable {
+    /// Bounded incoming deep-link FIFO capacity enforced by `libnv_runtime`.
+    public static let maxPendingUrls: Int = LinkingQueue.capacity
+
+    /// Binds `NativeViewLinkingAppleCore` to an already-opened `libnv_runtime` `dlopen` handle
+    /// (supports `RTLD_LOCAL` loads invisible to `dlsym(RTLD_DEFAULT, ...)`).
+    @discardableResult
+    public static func bindRuntime(handle: UnsafeMutableRawPointer?) -> Bool {
+        nv_linking_apple_bind_runtime_handle(handle) != 0
+    }
+
+    /// Binds `NativeViewLinkingAppleCore` from any symbol address inside `libnv_runtime`
+    /// (resolves the owning image via `dladdr` + `RTLD_NOLOAD`, supporting `RTLD_LOCAL` loads).
+    @discardableResult
+    public static func bindRuntime(symbol: UnsafeRawPointer) -> Bool {
+        nv_linking_apple_bind_runtime_symbol(symbol) != 0
+    }
+
+    /// Opens `libraryPath` (`RTLD_NOW | RTLD_LOCAL`) and binds `NativeViewLinkingAppleCore` to it.
+    @discardableResult
+    public static func bindRuntime(libraryPath: String) -> Bool {
+        guard let h = dlopen(libraryPath, RTLD_NOW | RTLD_LOCAL) else { return false }
+        if nv_linking_apple_bind_runtime_handle(h) != 0 {
+            return true
+        }
+        dlclose(h)
+        return false
+    }
+
+    /// `true` when `libnv_runtime`'s single-source Rust `nv_linking_queue_*` symbols are bound.
+    public static var isRuntimeBound: Bool {
+        nv_linking_apple_has_runtime() != 0
+    }
+
+    internal static func unbindRuntimeForTesting() {
+        nv_linking_apple_bind_runtime_fns(nil)
+    }
+
     private let mutex: UnsafeMutablePointer<pthread_mutex_t>
     private let cond: UnsafeMutablePointer<pthread_cond_t>
-    private let pending = PendingUrlQueue()
+    private let pending = LinkingQueue()
     private var eventSink = NvDirectEventSink(sink_ctx: nil, emit_fn: nil)
     private var inFlightEmits: Int = 0
 
@@ -303,6 +363,9 @@ public final class AppleLinkingHost: HybridLinkingHost, @unchecked Sendable {
         _ url: String,
         target: NvSurfaceToken = NvSurfaceToken(surface_id: 0, reload_gen: 0)
     ) -> Int32 {
+        guard pending.isAvailable else {
+            return ModStatus.unsupported.rawValue
+        }
         guard pending.enqueue(url, target: target.surface_id) else {
             return ModStatus.invalidArg.rawValue
         }
@@ -316,6 +379,9 @@ public final class AppleLinkingHost: HybridLinkingHost, @unchecked Sendable {
         _ url: String,
         target: NvSurfaceToken = NvSurfaceToken(surface_id: 0, reload_gen: 0)
     ) -> Int32 {
+        guard pending.isAvailable else {
+            return ModStatus.unsupported.rawValue
+        }
         guard pending.enqueueLaunch(url, target: target.surface_id) else {
             return ModStatus.invalidArg.rawValue
         }

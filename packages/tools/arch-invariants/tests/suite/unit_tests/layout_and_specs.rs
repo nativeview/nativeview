@@ -367,19 +367,15 @@ fn unit_single_source_generated_abi_rules_a_b_c_positive_and_negative() {
         .collect();
     assert_eq!(c_hits, vec!["RogueFfi", "OtherFfi"]);
 
-    // End-to-end evaluator: allowlist suppression, new violations across packages/ + hosts/,
-    // and stale-baseline detection for all 3 allowlists.
+    // End-to-end evaluator: zero-tolerance Rules A & B, allowlist suppression & stale detection for Rule C.
     let c_inputs = vec![
-        ("packages/core/host-cxx/include/nv/host/legacy.h".to_owned(),
-         "typedef struct NvLegacy { uint32_t x; } NvLegacy;\nNV_STATIC_ASSERT(offsetof(NvLegacy, x) == 0, \"x\");\n".to_owned(),
-         true),
         ("hosts/apple-common/bad.h".to_owned(),
          "struct NvRogue { uint32_t x; };\nstatic_assert(__builtin_offsetof(NvRogue, x) == 0, \"x\");\n".to_owned(),
          true),
     ];
     let rust_inputs = vec![
         ("packages/core/abi/src/abi.rs".to_owned(),
-         "#[repr(C)] pub struct NvLegacy { pub x: u32 }\nconst _: () = { assert!(offset_of!(NvLegacy, x) == 0); };\n".to_owned()),
+         "#[repr(C)] pub struct NvOk { pub x: u32 }\nconst _: () = { assert!(offset_of!(NvOk, x) == 0); };\n".to_owned()),
         ("hosts/skia-shell/src/rogue.rs".to_owned(),
          "#[repr(C)] pub struct NvRogue { pub x: u32 }\nconst _: () = { assert!(offset_of !(NvRogue, x) == 0); };\n".to_owned()),
         ("packages/core/resources/src/allowed.rs".to_owned(),
@@ -388,19 +384,14 @@ fn unit_single_source_generated_abi_rules_a_b_c_positive_and_negative() {
     let v = guard::evaluate_single_source_abi(
         &c_inputs,
         &rust_inputs,
-        &["packages/core/host-cxx/include/nv/host/legacy.h", "packages/stale/gone.h"],
-        &[("packages/core/host-cxx/include/nv/host/legacy.h", "NvLegacy"), ("packages/stale/gone.h", "NvGone")],
         &[("packages/core/resources/src/allowed.rs", "AllowedFfi"), ("packages/stale/gone.rs", "StaleFfi")],
     );
-    // Allowed legacy entries produce 0 violations; rogue entries + 3 stale entries produce exact 6 violations.
-    assert!(!v.iter().any(|x| x.path.ends_with("legacy.h")), "allowlisted Rule A/B must pass: {v:?}");
+    // Allowed Rule C + packages/core/abi pass; rogue Rule A/B/C + stale Rule C produce exact 4 violations.
     assert!(!v.iter().any(|x| x.path.ends_with("allowed.rs")), "allowlisted Rule C must pass: {v:?}");
     assert!(!v.iter().any(|x| x.path.ends_with("abi.rs")), "packages/core/abi Rule C must pass: {v:?}");
     assert!(v.iter().any(|x| x.path == "hosts/apple-common/bad.h" && x.reason.contains("offsetof")));
     assert!(v.iter().any(|x| x.path == "hosts/apple-common/bad.h" && x.reason.contains("NvRogue")));
     assert!(v.iter().any(|x| x.path == "hosts/skia-shell/src/rogue.rs" && x.reason.contains("NvRogue")));
-    assert!(v.iter().any(|x| x.reason.contains("Stale `RULE_A_LEGACY_FILES`")));
-    assert!(v.iter().any(|x| x.reason.contains("Stale `RULE_B_LEGACY_MIRRORS`")));
     assert!(v.iter().any(|x| x.reason.contains("Stale `RULE_C_ALLOWED_OFFSET_OF`")));
-    assert_eq!(v.len(), 6, "expected exactly 3 rogue + 3 stale violations: {v:?}");
+    assert_eq!(v.len(), 4, "expected exactly 3 rogue + 1 stale Rule C violations: {v:?}");
 }

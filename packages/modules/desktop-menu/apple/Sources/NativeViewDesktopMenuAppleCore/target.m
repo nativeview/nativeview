@@ -131,7 +131,7 @@
     return YES;
   }
 
-  NvDmAppleTrayAnchorRect anchor = nv_dm_compute_tray_anchor_on_main(sender);
+  NvDmCTrayAnchorRect anchor = nv_dm_compute_tray_anchor_on_main(sender);
   [state emitTrayActivatedSurfaceId:_surfaceId
                           reloadGen:_reloadGen
                              trayId:tray_id

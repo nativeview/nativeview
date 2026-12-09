@@ -1,3 +1,5 @@
+include: ../../../../backends/flutter/analysis_options.yaml
+
 analyzer:
   exclude:
     - build/**
@@ -15,7 +17,6 @@ analyzer:
 linter:
   rules:
     - always_declare_return_types
-    - avoid_empty_else
     - avoid_print
     - cancel_subscriptions
     - close_sinks
@@ -25,6 +26,4 @@ linter:
     - prefer_final_locals
     - prefer_single_quotes
     - unawaited_futures
-    - unnecessary_const
-    - unnecessary_new
     - use_key_in_widget_constructors

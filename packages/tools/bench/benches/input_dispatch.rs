@@ -142,23 +142,20 @@ mod native {
         let ts = TimestampUs(1);
         let mut keys = EventBatchBuf::new();
         for _ in 0..64 {
-            keys.push_key_down(SurfaceId::ROOT, NodeId::ROOT, ts, "a", "KeyA", EventFlags::EMPTY, 65);
+            keys.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: ts, key: "a", code: "KeyA", flags: EventFlags::EMPTY, key_code: 65 });
         }
         case(c, &mut rt, "keys_64", &keys);
 
         let mut moves = EventBatchBuf::new();
         for i in 0..64 {
-            moves.push_pointer_ex(
-                SurfaceId::ROOT, THUMB, ts, InteractionEvent::PointerMove, i as f32 * 3.0, 20.0, 1, 1,
-                NV_POINTER_TYPE_MOUSE, EventFlags::CAPTURE,
-            );
+            moves.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 1, buttons: 1, pointer_type: NV_POINTER_TYPE_MOUSE, flags: EventFlags::CAPTURE, ..nativeview_abi::PointerEventInput::at(SurfaceId::ROOT, THUMB, ts, InteractionEvent::PointerMove, i as f32 * 3.0, 20.0) });
         }
         case(c, &mut rt, "pointer_moves_64", &moves);
 
         // Rank 5 P5a: untargeted raw samples resolved by the core (no modal: the scene is live).
         let mut rt_raw = runtime_with(false);
         let raw = |buf: &mut EventBatchBuf, kind, ty, id, x: f32, y: f32, buttons| {
-            buf.push_pointer_raw(SurfaceId::ROOT, ts, kind, x, y, id, buttons, ty, EventFlags::EMPTY);
+            buf.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: ts, event: kind, x, y, pointer_id: id, buttons, pointer_type: ty, flags: EventFlags::EMPTY });
         };
         // TRACK spans y 0..40, DIALOG y 40..240: the hover path crosses between them.
         let mut hover = EventBatchBuf::new();
@@ -200,7 +197,7 @@ mod native {
         case(c, &mut rt_raw, "raw_pointer_10_touch_cycle", &touches);
 
         let mut escape = EventBatchBuf::new();
-        escape.push_key_down(SurfaceId::ROOT, NodeId::ROOT, ts, "Escape", "Escape", EventFlags::EMPTY, 27);
+        escape.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: ts, key: "Escape", code: "Escape", flags: EventFlags::EMPTY, key_code: 27 });
         case(c, &mut rt, "escape_close_request", &escape);
 
         // O(1) non-matching mask fast-path: PointerDown interceptor skipped on 64 KeyDown events.
@@ -272,7 +269,7 @@ mod native {
             .expect("install shortcuts");
         let _ = rt_sc.tick(0.0).expect("shortcuts tick");
         let mut cmd_k = EventBatchBuf::new();
-        cmd_k.push_key_down(SurfaceId::ROOT, NodeId::ROOT, ts, "k", "KeyK", EventFlags::MOD_META, 75);
+        cmd_k.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: ts, key: "k", code: "KeyK", flags: EventFlags::MOD_META, key_code: 75 });
         assert_eq!(
             rt_sc
                 .dispatch_events_with_outcome(cmd_k.as_validated())
@@ -342,9 +339,9 @@ mod native {
             .dispatch_events_with_outcome(focus_init.as_validated())
             .expect("focus init");
         let mut dpad_right = EventBatchBuf::new();
-        dpad_right.push_key_down(SurfaceId::ROOT, first_tv, ts, "ArrowRight", "ArrowRight", EventFlags::EMPTY, 39);
+        dpad_right.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: first_tv, timestamp: ts, key: "ArrowRight", code: "ArrowRight", flags: EventFlags::EMPTY, key_code: 39 });
         let mut dpad_left = EventBatchBuf::new();
-        dpad_left.push_key_down(SurfaceId::ROOT, first_tv, ts, "ArrowLeft", "ArrowLeft", EventFlags::EMPTY, 37);
+        dpad_left.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: first_tv, timestamp: ts, key: "ArrowLeft", code: "ArrowLeft", flags: EventFlags::EMPTY, key_code: 37 });
         let out_r = rt_tv
             .dispatch_events_with_outcome(dpad_right.as_validated())
             .expect("tv right pre-check");
@@ -356,8 +353,8 @@ mod native {
             .expect("tv left pre-check");
         assert_eq!(rt_tv.focused_node().expect("focused after left"), Some(first_tv));
         let mut dpad_pair = EventBatchBuf::new();
-        dpad_pair.push_key_down(SurfaceId::ROOT, first_tv, ts, "ArrowRight", "ArrowRight", EventFlags::EMPTY, 39);
-        dpad_pair.push_key_down(SurfaceId::ROOT, first_tv, ts, "ArrowLeft", "ArrowLeft", EventFlags::EMPTY, 37);
+        dpad_pair.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: first_tv, timestamp: ts, key: "ArrowRight", code: "ArrowRight", flags: EventFlags::EMPTY, key_code: 39 });
+        dpad_pair.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: first_tv, timestamp: ts, key: "ArrowLeft", code: "ArrowLeft", flags: EventFlags::EMPTY, key_code: 37 });
         case(c, &mut rt_tv, "tv_dpad_consume", &dpad_pair);
 
         let (mut rt_tab, first_tab) = build_grid(false);

@@ -168,15 +168,7 @@ impl<L: StoreLayoutEngine> StoreBackend for HeadlessBackend<L> {
                     if idx < self.pending_layout_slots.len() {
                         self.pending_layout_slots[idx] = 0;
                     }
-                    out.push_layout(
-                        self.surface_id,
-                        id,
-                        TimestampUs::ZERO,
-                        r.x,
-                        r.y,
-                        r.width,
-                        r.height,
-                    );
+                    out.push_layout(nativeview_abi::LayoutEventInput { surface: self.surface_id, node: id, timestamp: TimestampUs::ZERO, x: r.x, y: r.y, width: r.width, height: r.height });
                 }
             }
         }

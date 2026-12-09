@@ -5,7 +5,7 @@
 //! - `<a href="...">` links (with non-empty href != `#`) are NEVER intercepted: browser navigates
 //!   natively at 0ms.
 //! - `<input>` / `<textarea>` / `<select>` typing is NEVER `preventDefault()`'d: browser updates
-//!   `.value` at 0ms and 3-way `StateReconciler` preserves dirty controls on hydration.
+//!   `.value` at 0ms and 3-way `PreferLocal` control reconciliation preserves dirty controls on hydration.
 //! - Interactive non-link clicks, form submits, and keyboard shortcuts (`Meta`/`Ctrl`/`Escape`/
 //!   `Enter`) are captured in a bounded queue (`MAX_REPLAY_QUEUE_LEN = 64`).
 //! - `document.__nvHost.replay[mountId]()` ([`crate::document_host`]) atomically detaches every
@@ -191,7 +191,7 @@ pub fn drain_valid_pre_hydration_events(
             ..
         } => {
             let flags = EventFlags::from_modifiers(*meta, *ctrl, *shift, *alt, false);
-            out.push_key_down(surface_id, target_node_id, timestamp, key, "", flags, 0);
+            out.push_key_down(nativeview_abi::KeyEventInput { surface: surface_id, node: target_node_id, timestamp, key, code: "", flags, key_code: 0 });
         }
         CapturedPreHydrationEvent::Submit { value, .. } => {
             let _ = registry.push_submit_replay(store, state, surface_id, target_node_id, timestamp, value, out);

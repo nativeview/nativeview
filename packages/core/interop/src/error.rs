@@ -7,8 +7,8 @@ use crate::surface::LifecycleState;
 /// Monotonic subscription identifier for `NvChannelBus` listeners.
 pub type SubscriptionId = u64;
 
-/// Unified error type for cross-framework surface orchestration, layout, gesture,
-/// channel bus, and island operations.
+/// Unified error type for cross-framework surface orchestration, channel bus, and window
+/// management operations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InteropError {
     /// Referenced surface ID does not exist or has already been destroyed.
@@ -33,8 +33,6 @@ pub enum InteropError {
         /// Rejected target lifecycle state.
         to: LifecycleState,
     },
-    /// Supplied layout constraints failed validation (NaN, negative, or `min > max`).
-    InvalidConstraints(String),
     /// Supplied surface environment or override contained non-finite floats.
     InvalidEnvironment(String),
     /// Channel topic name was empty or invalid.
@@ -43,14 +41,6 @@ pub enum InteropError {
     ChannelNotFound(u32),
     /// Subscription ID does not match any active subscription.
     SubscriptionNotFound(SubscriptionId),
-    /// Serialization or deserialization error.
-    Serialization(String),
-    /// State synchronization delta validation or apply failure.
-    SyncDelta(String),
-    /// State synchronization transport failure.
-    SyncTransport(String),
-    /// Plugin host operation failure.
-    Plugin(String),
     /// Window manager operation failure.
     Window(String),
 }
@@ -81,15 +71,10 @@ impl fmt::Display for InteropError {
                 f,
                 "invalid lifecycle transition for surface {surface}: {from:?} -> {to:?}"
             ),
-            Self::InvalidConstraints(msg) => write!(f, "invalid size constraints: {msg}"),
             Self::InvalidEnvironment(msg) => write!(f, "invalid environment: {msg}"),
             Self::InvalidTopic(msg) => write!(f, "invalid channel topic: {msg}"),
             Self::ChannelNotFound(id) => write!(f, "channel id {id} not found"),
             Self::SubscriptionNotFound(id) => write!(f, "subscription id {id} not found"),
-            Self::Serialization(msg) => write!(f, "serialization error: {msg}"),
-            Self::SyncDelta(msg) => write!(f, "sync delta protocol error: {msg}"),
-            Self::SyncTransport(msg) => write!(f, "sync transport error: {msg}"),
-            Self::Plugin(msg) => write!(f, "plugin host error: {msg}"),
             Self::Window(msg) => write!(f, "window lifecycle error: {msg}"),
         }
     }

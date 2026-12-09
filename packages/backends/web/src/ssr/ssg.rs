@@ -70,15 +70,7 @@ pub fn prerender_nv_app_frame0<A: NvApp>(
         && viewport.height > 0.0
     {
         let mut layout = EventBatchBuf::with_capacity(1, 0);
-        layout.push_layout(
-            SurfaceId::ROOT,
-            ROOT_NODE_ID,
-            TimestampUs(0),
-            0.0,
-            0.0,
-            viewport.width,
-            viewport.height,
-        );
+        layout.push_layout(nativeview_abi::LayoutEventInput { surface: SurfaceId::ROOT, node: ROOT_NODE_ID, timestamp: TimestampUs(0), x: 0.0, y: 0.0, width: viewport.width, height: viewport.height });
         let _ = app.dispatch_events(layout.as_validated());
     }
     backend.set_viewport(SurfaceId::ROOT, viewport);

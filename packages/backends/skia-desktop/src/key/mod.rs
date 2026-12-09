@@ -53,15 +53,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         }
         let mut batch = std::mem::take(&mut self.event_batch_scratch);
         batch.clear();
-        batch.push_key_down(
-            self.surface_id,
-            node_id,
-            TimestampUs(now_us()),
-            key,
-            "",
-            EventFlags::from_modifiers(meta, ctrl, shift, alt, false),
-            0,
-        );
+        batch.push_key_down(nativeview_abi::KeyEventInput { surface: self.surface_id, node: node_id, timestamp: TimestampUs(now_us()), key, code: "", flags: EventFlags::from_modifiers(meta, ctrl, shift, alt, false), key_code: 0 });
         let handled = self.dispatch_app_events(batch.as_validated());
         self.event_batch_scratch = batch;
         if handled {
@@ -135,9 +127,9 @@ impl<A: DesktopApp> DesktopSession<A> {
         batch.clear();
         let ts = TimestampUs(now_us());
         if up {
-            batch.push_key_up(self.surface_id, node_id, ts, key, code, flags, 0);
+            batch.push_key_up(nativeview_abi::KeyEventInput { surface: self.surface_id, node: node_id, timestamp: ts, key, code, flags, key_code: 0 });
         } else {
-            batch.push_key_down(self.surface_id, node_id, ts, key, code, flags, 0);
+            batch.push_key_down(nativeview_abi::KeyEventInput { surface: self.surface_id, node: node_id, timestamp: ts, key, code, flags, key_code: 0 });
         }
     }
 

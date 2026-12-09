@@ -6,9 +6,6 @@ use serde::{Deserialize, Serialize};
 
 pub use super::safe_area::SafeAreaInsets;
 
-#[cfg(feature = "layout")]
-use crate::layout::IntrinsicSize;
-
 /// UI framework hosting or rendered within an orchestrated surface.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, nativeview_abi::ReprEnum)]
@@ -416,9 +413,6 @@ pub struct SurfaceDescriptor {
     pub environment: Option<SurfaceEnvironment>,
     /// Local environment field overrides pinned on this surface.
     pub overrides: EnvironmentOverrides,
-    /// Initial negotiated viewport size.
-    #[cfg(feature = "layout")]
-    pub initial_size: IntrinsicSize,
 }
 
 impl SurfaceDescriptor {
@@ -430,8 +424,6 @@ impl SurfaceDescriptor {
             component_name: component_name.into(),
             environment: None,
             overrides: EnvironmentOverrides::default(),
-            #[cfg(feature = "layout")]
-            initial_size: IntrinsicSize::ZERO,
         }
     }
 
@@ -450,13 +442,6 @@ impl SurfaceDescriptor {
     /// Attaches pinned [`EnvironmentOverrides`].
     pub fn with_overrides(mut self, overrides: EnvironmentOverrides) -> Self {
         self.overrides = overrides;
-        self
-    }
-
-    /// Sets the initial [`IntrinsicSize`] for layout tracking.
-    #[cfg(feature = "layout")]
-    pub fn with_initial_size(mut self, size: IntrinsicSize) -> Self {
-        self.initial_size = size;
         self
     }
 }
@@ -480,9 +465,6 @@ pub struct SurfaceRecord {
     pub environment: SurfaceEnvironment,
     /// Local [`EnvironmentOverrides`] blocking ancestor updates.
     pub overrides: EnvironmentOverrides,
-    /// Latest negotiated viewport size.
-    #[cfg(feature = "layout")]
-    pub viewport_size: IntrinsicSize,
 }
 
 /// Record describing one surface torn down during cascading destruction (bottom-up order).

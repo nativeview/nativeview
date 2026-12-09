@@ -7,7 +7,7 @@
 
 use std::hint::black_box;
 
-use nativeview_interop::crdt::RgaList;
+use nativeview_crdt::RgaList;
 use nativeview_sync::{
     encode_presence_frame_into, encode_single_presence_into, impl_sync_value_cbor, CrdtRecord,
     CrdtValue, HlcTimestamp, OpId, PeerId, PresenceEntryHeader, PresenceEntryRef,

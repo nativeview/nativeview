@@ -502,17 +502,7 @@ fn text_span_hover_underline_has_zero_layout_jitter_and_web_css_parity() {
 
     let mut raw = nativeview_abi::EventBatchBuf::with_capacity(1, 0);
     let mut out = nativeview_abi::EventBatchBuf::with_capacity(8, 32);
-    raw.push_pointer_raw(
-        nativeview_abi::SurfaceId::ROOT,
-        nativeview_abi::TimestampUs(7),
-        InteractionEvent::PointerMove,
-        subtle_rect.x + 4.0,
-        subtle_rect.y + 4.0,
-        1,
-        0,
-        nativeview_abi::NV_POINTER_TYPE_MOUSE,
-        nativeview_abi::EventFlags::EMPTY,
-    );
+    raw.push_pointer_raw(nativeview_abi::RawPointerInput { surface: nativeview_abi::SurfaceId::ROOT, timestamp: nativeview_abi::TimestampUs(7), event: InteractionEvent::PointerMove, x: subtle_rect.x + 4.0, y: subtle_rect.y + 4.0, pointer_id: 1, buttons: 0, pointer_type: nativeview_abi::NV_POINTER_TYPE_MOUSE, flags: nativeview_abi::EventFlags::EMPTY });
     let ev = raw.as_validated().get(0).expect("raw pointer sample");
     let store = h.surface.store();
     let _ = h

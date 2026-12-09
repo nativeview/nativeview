@@ -23,6 +23,7 @@ workspace = true
 [package.metadata.nativeview]
 host_module = "blur"
 swift_target = "NativeViewBlurApple"
+java_package = "io.github.nativeview.modules.blur"
 tables = ["BlurSurface"]
 
 [package.metadata.nativeview.component]
@@ -35,3 +36,24 @@ raw_targets = ["nv_blur_apple"]
 header = "<nv/blur/apple/surface_view.h>"
 objc = true
 factory = "nv::blur::apple::make_blur_table_plugin"
+
+[package.metadata.nativeview.component.gtk]
+subdir = "blur/gtk"
+target = "nv::blur_gtk"
+raw_targets = ["nv_blur_gtk"]
+header = "<nv/blur/gtk/component.hpp>"
+factory = "nv::blur_gtk::make_blur_component"
+
+[package.metadata.nativeview.component.qt]
+subdir = "blur/qt"
+target = "nv::blur_qt"
+raw_targets = ["nv_blur_qt"]
+header = "<nv/blur/qt/component.hpp>"
+factory = "nv::blur_qt::make_blur_component"
+
+[package.metadata.nativeview.component.windows]
+subdir = "blur/windows"
+target = "nv::blur_windows"
+raw_targets = ["nv_blur_windows"]
+header = "<nv/blur/windows/paint_component.hpp>"
+factory = "nv::blur_windows::make_blur_paint_component"

@@ -4,42 +4,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <nv/accessibility/windows/nv_a11y_win_action_abi.generated.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 struct NvSceneView;
 typedef struct NvA11yWinHandle NvA11yWinHandle;
-
-typedef enum NvA11yWinActionKind {
-  NV_A11Y_WIN_ACTION_CLICK = 1,
-  NV_A11Y_WIN_ACTION_FOCUS = 2,
-  NV_A11Y_WIN_ACTION_BLUR = 3,
-  NV_A11Y_WIN_ACTION_SET_VALUE = 4,
-  NV_A11Y_WIN_ACTION_SET_NUMERIC_VALUE = 5,
-  NV_A11Y_WIN_ACTION_REPLACE_SELECTED_TEXT = 6,
-  NV_A11Y_WIN_ACTION_SET_TEXT_SELECTION = 7,
-  NV_A11Y_WIN_ACTION_SCROLL_INTO_VIEW = 8,
-  NV_A11Y_WIN_ACTION_SCROLL_BY = 9,
-  NV_A11Y_WIN_ACTION_SET_SCROLL_OFFSET = 10,
-  NV_A11Y_WIN_ACTION_INCREMENT = 11,
-  NV_A11Y_WIN_ACTION_DECREMENT = 12,
-  NV_A11Y_WIN_ACTION_EXPAND = 13,
-  NV_A11Y_WIN_ACTION_COLLAPSE = 14,
-  NV_A11Y_WIN_ACTION_SHOW_CONTEXT_MENU = 15,
-} NvA11yWinActionKind;
-
-typedef struct NvA11yWinAction {
-  uint32_t node_id;
-  uint32_t kind;
-  float x;
-  float y;
-  double numeric_value;
-  size_t anchor_char;
-  size_t focus_char;
-  const uint8_t* text_ptr;
-  size_t text_len;
-} NvA11yWinAction;
 
 /* Invoked while the internal callback-teardown lock is held (and potentially from a COM MTA worker
  * thread on Windows). Implementations MUST copy `text_ptr[0..text_len]` and enqueue/post to the UI
@@ -53,6 +25,21 @@ typedef int (*NvA11yResourceLookupFn)(void* ctx,
                                        uint64_t expected_kind,
                                        const uint8_t** out_ptr,
                                        size_t* out_len);
+
+/* Borrows optional plugin-supplied native semantics (`WinNativeSemantics`) for `node_id` during
+ * `sync_scene`. Returns 1 when `node_id` carries native semantics and populates:
+ *   - `out_disabled`: 1 if effectively disabled by the native component, else 0.
+ *   - `out_busy`: 1 if busy/loading, else 0.
+ *   - `out_default_role`: fallback `NV_ARIA_ROLE_*` (>= 0) when `nv.accessibility` omits a role,
+ *     or -1 when no fallback role applies.
+ *   - `out_focusable`: 1 if focusable, 0 if explicitly non-focusable, -1 if unspecified.
+ * Returns 0 when the node has no native semantics override. */
+typedef int (*NvA11yWinNativeSemanticsLookupFn)(void* ctx,
+                                                 uint32_t node_id,
+                                                 uint8_t* out_disabled,
+                                                 uint8_t* out_busy,
+                                                 int16_t* out_default_role,
+                                                 int8_t* out_focusable);
 
 /* Must be called right after `CreateWindowExW` (never inside `WM_GETOBJECT`). */
 NvA11yWinHandle* nv_a11y_win_create(void* hwnd,
@@ -79,6 +66,8 @@ int nv_a11y_win_sync_scene(NvA11yWinHandle* handle,
                             const struct NvSceneView* scene,
                             NvA11yResourceLookupFn res_lookup,
                             void* res_ctx,
+                            NvA11yWinNativeSemanticsLookupFn sem_lookup,
+                            void* sem_ctx,
                             uint32_t focused_node_id,
                             float scale_factor,
                             const char* window_title_utf8);

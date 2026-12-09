@@ -281,15 +281,7 @@ fn native_controls_headless_reactive_sync_across_all_eleven_controls() {
             .get_by_test_id("ks-styled-slider-track")
             .unwrap();
         let mut batch = EventBatchBuf::new();
-        batch.push_key_down(
-            SurfaceId::ROOT,
-            ssl_track,
-            TimestampUs(130_000),
-            "ArrowRight",
-            "",
-            EventFlags::EMPTY,
-            0,
-        );
+        batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: ssl_track, timestamp: TimestampUs(130_000), key: "ArrowRight", code: "", flags: EventFlags::EMPTY, key_code: 0 });
         assert!(app.dispatch_events(batch.as_validated()));
         app.commit_to(FrameId(13), &mut headless).unwrap();
         let store = app.surface().store();
@@ -516,15 +508,7 @@ fn native_controls_headless_reactive_sync_across_all_eleven_controls() {
             .get_by_test_id("ks-styled-segmented-month")
             .unwrap();
         let mut batch = EventBatchBuf::new();
-        batch.push_key_down(
-            SurfaceId::ROOT,
-            styled_month,
-            TimestampUs(275_000),
-            "ArrowRight",
-            "",
-            EventFlags::EMPTY,
-            0,
-        );
+        batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: styled_month, timestamp: TimestampUs(275_000), key: "ArrowRight", code: "", flags: EventFlags::EMPTY, key_code: 0 });
         assert!(app.dispatch_events(batch.as_validated()));
         app.commit_to(FrameId(275), &mut headless).unwrap();
         let store = app.surface().store();

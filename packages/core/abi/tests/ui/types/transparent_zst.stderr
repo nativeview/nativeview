@@ -1,0 +1,5 @@
+error[E0080]: evaluation panicked: assertion failed: ::core::mem::size_of::<EmptyTransparent>() > 0usize
+ --> tests/ui/types/transparent_zst.rs:4:10
+  |
+4 | #[derive(NvAbi)]
+  |          ^^^^^ evaluation of `_` failed here

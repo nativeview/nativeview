@@ -19,10 +19,10 @@ use nativeview_hash::Key64;
 use crate::id::{ArenaOffset, ByteLen, EventFlags, EventId, NodeId, SurfaceId, TimestampUs};
 use crate::table::{TableKey, Word};
 
-pub use buf::EventBatchBuf;
-pub use buf_builders::target_local_norm;
+pub use buf::{EventBatchBuf, TableEventInput};
+pub use buf_builders::{target_local_norm, KeyEventInput, LayoutEventInput, ScrollEventInput};
 pub use drag::{
-    drag_event_forbids_payload_bytes, DragEventMeta, DragFileEntry, DragFileHandle,
+    drag_event_forbids_payload_bytes, DragEventInput, DragEventMeta, DragFileEntry, DragFileHandle,
     DragOutcomeFlags, DragPayload, DragSessionId, DragSourceKind, MAX_DRAG_FILES,
     MAX_DRAG_PAYLOAD_BYTES, NV_DRAG_MAX_FILES, NV_DRAG_MAX_PAYLOAD_BYTES,
     NV_DRAG_OUTCOME_CANCELLED, NV_DRAG_OUTCOME_DROPPED, NV_DRAG_SOURCE_EXTERNAL_OS,
@@ -33,9 +33,10 @@ pub(crate) use drag::DRAG_ABI_CONSTS;
 pub(crate) use pointer::POINTER_ABI_CONSTS;
 pub use pointer::{
     is_pointer_kind, is_raw_pointer_kind, pointer_word3, NvPointerExt, NvPointerSample,
-    NV_POINTER_BUTTONS_MASK, NV_POINTER_EXT_SIZE, NV_POINTER_ID_ALL, NV_POINTER_MAX_COALESCED,
-    NV_POINTER_PRIMARY_BIT, NV_POINTER_RESERVED_MASK, NV_POINTER_SAMPLE_SIZE,
-    NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_PEN, NV_POINTER_TYPE_SHIFT, NV_POINTER_TYPE_TOUCH,
+    PointerEventInput, RawPointerInput, ResolvedPointerTarget, NV_POINTER_BUTTONS_MASK,
+    NV_POINTER_EXT_SIZE, NV_POINTER_ID_ALL, NV_POINTER_MAX_COALESCED, NV_POINTER_PRIMARY_BIT,
+    NV_POINTER_RESERVED_MASK, NV_POINTER_SAMPLE_SIZE, NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_PEN,
+    NV_POINTER_TYPE_SHIFT, NV_POINTER_TYPE_TOUCH,
 };
 pub use wire::{NV_EVENT_WIRE_HEADER_SIZE, NV_EVENT_WIRE_MAGIC, NV_EVENT_WIRE_VERSION};
 pub use set::{EventEnum, EventSet, EventSetIter};

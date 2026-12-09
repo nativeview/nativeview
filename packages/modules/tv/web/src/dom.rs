@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 
 use js_sys::{Function, Reflect};
 use nativeview_backend_web::parse_dom_node_id;
+use nativeview_backend_web::wasm::document;
 use nativeview_tv::{
     FocusDirection, NodeId, SpatialFocusEngine, SpatialFocusGroupId, SpatialFocusNode, SpatialRect,
     TextInputContext,
@@ -130,10 +131,6 @@ impl DomFocusables {
         };
         facts.is_activatable().then_some(el)
     }
-}
-
-fn document() -> Option<web_sys::Document> {
-    web_sys::window()?.document()
 }
 
 /// `document.activeElement`, `None` when nothing (or only `<body>` / `<html>`) holds focus.

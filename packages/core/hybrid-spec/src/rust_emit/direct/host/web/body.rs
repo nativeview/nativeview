@@ -19,7 +19,6 @@ pub(super) fn emit_body(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &Hybri
     let module = format!("__nv_{snake}_web_host");
     let has_async = m.methods.iter().any(|mt| mt.is_async);
     writeln!(out, "{I}#[cfg(target_arch = \"wasm32\")]");
-    writeln!(out, "{I}#[allow(dead_code, clippy::all, clippy::pedantic)]");
     writeln!(out, "{I}mod {module} {{");
     writeln!(out, "{I}    use ::nativeview_hybrid_web::{{nativeview_abi, wasm_bindgen}};");
     writeln!(out, "{I}    use ::nativeview_hybrid_web::wasm_bindgen::prelude::*;");
@@ -53,8 +52,8 @@ pub(super) fn emit_body(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &Hybri
     writeln!(out, "{I}    }}");
     writeln!(out);
     emit_host_slot(out, m, pascal);
-    for name in module_structs(m, spec) {
-        super::structs::emit_struct_converters(out, &name, spec);
+    for (name, dir) in module_structs(m, spec) {
+        super::structs::emit_struct_converters(out, &name, dir, spec);
     }
     emit_events(out, m, spec, pascal);
     writeln!(out);
@@ -106,7 +105,7 @@ fn emit_host_slot(out: &mut CodeWriter, m: &HybridModuleSpec, pascal: &str) {
     writeln!(out, "{I}    /// Runs `f` on the JS host, creating it on first use.");
     writeln!(out, "{I}    /// Nested calls (the JS host calling back into Rust) share the borrow.");
     writeln!(out, "{I}    pub fn with<R>(f: impl FnOnce(&JsHost) -> R) -> ::core::result::Result<R, nativeview_abi::NvModStatus> {{");
-    writeln!(out, "{I}        if HOST.with(|c| c.try_borrow().map_or(false, |h| h.is_none())) {{ install()?; }}");
+    writeln!(out, "{I}        if HOST.with(|c| c.try_borrow().is_ok_and(|h| h.is_none())) {{ install()?; }}");
     writeln!(out, "{I}        HOST.with(|c| {{");
     writeln!(out, "{I}            let host = c.try_borrow().map_err(|_| nativeview_abi::NvModStatus::InternalError)?;");
     writeln!(out, "{I}            host.as_ref().map(f).ok_or(nativeview_abi::NvModStatus::InternalError)");
@@ -192,11 +191,16 @@ fn emit_backend_impls(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &HybridF
             let ret = rust_owned_type_with_prefix(&method.return_type, "$($spec)::+::");
             let (conv, err_map) = result_conv(method, spec);
             let status_err = if is_string_err(method) { "::std::format!(\"{_s:?}\")" } else { "_s" };
+            let ok_branch = if is_string_err(method) {
+                format!("({conv}).map_err(|_s| {status_err})")
+            } else {
+                conv.clone()
+            };
             writeln!(out, "{I}        fn {}(&self{}) -> {ret} {{", sig.rust_name, sig.trait_params.iter().map(|p| format!(", {p}")).collect::<String>());
             writeln!(out, "{I}            match with(|h| h.js_{}({})) {{", sig.rust_name, sig.call_args.join(", "));
             writeln!(out, "{I}                ::core::result::Result::Err(_s) => ::core::result::Result::Err({status_err}),");
             writeln!(out, "{I}                ::core::result::Result::Ok(::core::result::Result::Err(_e)) => ::core::result::Result::Err({err_map}),");
-            writeln!(out, "{I}                ::core::result::Result::Ok(::core::result::Result::Ok(_v)) => ({conv}).map_err(|_s| {status_err}),");
+            writeln!(out, "{I}                ::core::result::Result::Ok(::core::result::Result::Ok(_v)) => {ok_branch},");
             writeln!(out, "{I}            }}");
             writeln!(out, "{I}        }}");
         }
@@ -233,9 +237,14 @@ fn emit_backend_impls(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &HybridF
         writeln!(out, "{I}                ::core::result::Result::Ok(_r) => _r,");
         writeln!(out, "{I}                ::core::result::Result::Err(_s) => {{ on_done(::core::result::Result::Err({status_err})); return ::core::option::Option::None; }}");
         writeln!(out, "{I}            }};");
+        let ok_branch = if is_string_err(method) {
+            format!("({conv}).map_err(|_s| {status_err})")
+        } else {
+            conv
+        };
         writeln!(
             out,
-            "{I}            ::nativeview_hybrid_web::settle(_id, {owner}, _started, move |_r| on_done(match _r {{ ::core::result::Result::Err(_e) => ::core::result::Result::Err({err_map}), ::core::result::Result::Ok(_v) => ({conv}).map_err(|_s| {status_err}) }}))"
+            "{I}            ::nativeview_hybrid_web::settle(_id, {owner}, _started, move |_r| on_done(match _r {{ ::core::result::Result::Err(_e) => ::core::result::Result::Err({err_map}), ::core::result::Result::Ok(_v) => {ok_branch} }}))"
         );
         writeln!(out, "{I}        }}");
     }

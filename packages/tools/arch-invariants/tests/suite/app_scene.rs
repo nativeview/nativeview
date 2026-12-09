@@ -104,7 +104,7 @@ fn multi_surface_shares_one_staged_dylib_module() {
         "nativeview-runtime vtable must wire module_load, attach_module, and module_reload",
     );
     check.require_tokens(
-        "packages/core/host-cxx/include/nv/host/app_module.hpp",
+        "packages/core/host-cxx/include/nv/host/detail/app_module.hpp",
         &["class AppModule"],
         "host-cxx must provide one unified AppModule RAII wrapper",
     );

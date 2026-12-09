@@ -13,8 +13,7 @@
 
 #[cfg(nv_has_rn_yoga)]
 mod anchor;
-#[cfg(nv_has_rn_yoga)]
-mod ffi;
+pub mod ffi;
 #[cfg(nv_has_rn_yoga)]
 mod measure;
 #[cfg(nv_has_rn_yoga)]

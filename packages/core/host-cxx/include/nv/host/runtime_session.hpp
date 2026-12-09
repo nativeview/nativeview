@@ -22,7 +22,7 @@
 
 #include "../generated/nv_runtime_abi.generated.h"
 #include "../generated/nv_tables.generated.h"
-#include "runtime_scene_guard.hpp"
+#include "detail/runtime_scene_guard.hpp"
 #include "scene_reader.hpp"
 #include "table_reader.hpp"
 #include "utf8.h"
@@ -510,4 +510,4 @@ class RuntimeSession {
 
 }  // namespace nv::host
 
-#include "app_module.hpp"
+#include "detail/app_module.hpp"

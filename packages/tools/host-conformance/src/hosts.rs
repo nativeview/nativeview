@@ -57,7 +57,7 @@ const RUNNERS: [Runner; Host::ALL.len()] = [
     Runner::Live("hosts/macos-shell/tests/conformance.mm"),
     Runner::Live("hosts/gtk-shell/tests/conformance.cpp"),
     Runner::Live("hosts/qt-shell/tests/conformance.cpp"),
-    Runner::Pending("phase 2: Win32 probe over NvWinHost not landed yet"),
+    Runner::Live("hosts/windows-shell/tests/conformance.cpp"),
     Runner::Live("packages/backends/android/src/test/kotlin/io/github/nativeview/android/HostConformanceTest.kt"),
     Runner::Live("hosts/web-shell/e2e/conformance.mjs"),
 ];
@@ -88,7 +88,7 @@ pub const MIN_SKIP_REASON: usize = 24;
 /// equal these, so a new skip or a lost runner needs the ceiling raised in review, and removing
 /// one must lower it in the same commit.
 pub const SKIP_CEILING: usize = 0;
-pub const PENDING_RUNNER_CEILING: usize = 1;
+pub const PENDING_RUNNER_CEILING: usize = 0;
 
 #[must_use]
 pub fn skip_reason(host: Host, case: &str) -> Option<&'static str> {

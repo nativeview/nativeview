@@ -10,7 +10,7 @@ Keep this file lean. Detailed specs, ADRs, and `[INV:<id>]` definitions live in 
 - [docs/progress.json](docs/progress.json) — L0–L4 maturity SSOT (`cargo xtask progress status|set|snapshot|check`).
 - [docs/UPSTREAM.md](docs/UPSTREAM.md) — Known upstream/toolchain/OS bugs and mitigations.
 - [docs/iteration-speed.md](docs/iteration-speed.md) — UI hot-reload loop (`nv dev wait`), builds, tests, and benchmarks.
-- [docs/design/backend-slimming.md](docs/design/backend-slimming.md) — Backend/host placement rules and extension points.
+- [docs/design/archive/backend-slimming.md](docs/design/archive/backend-slimming.md) — Backend/host placement rules and extension points (completed migration plan, archived).
 - [docs/delegate-brief.md](docs/delegate-brief.md) — Required lines for implementation delegate briefs.
 
 ## Core Invariants

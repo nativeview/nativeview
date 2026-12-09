@@ -1,6 +1,6 @@
 ---
 title: "Universal Interop & Islands"
-description: "SurfaceOrchestrator, LayoutNegotiator, NvChannelBus, panic-isolated NvPluginHost, and opt-in foreign framework Island RenderHandoff."
+description: "SurfaceOrchestrator, NvChannelBus, WindowManager, environment traits, and opt-in Island mounting."
 order: 2
 ---
 
@@ -13,29 +13,20 @@ order: 2
 ```rust title="packages/core/interop/src/lib.rs"
 pub struct InteropRuntime {
     surfaces: SurfaceOrchestrator, // accessed via `surfaces()` & lifecycle/env/cascade methods
-    pub layout: LayoutNegotiator,
     pub channels: NvChannelBus,
     pub windows: WindowManager,
-    plugins: NvPluginHost,        // accessed via `plugins()`, `plugin_mut()`, & register/unload methods
 }
 ```
 
 ### 1. `SurfaceOrchestrator`
 
-Tracks the full parent/child tree of nested surfaces across heterogeneous `FrameworkKind`s (NV, React Native, Flutter, SwiftUI, Compose, Web), manages `LifecycleState` transitions, propagates `SurfaceEnvironment` (`ColorScheme`, `ThemeContext`, `SafeAreaInsets`, `scale_factor`) with subtree `EnvironmentOverrides`, and performs atomic bottom-up cascading teardown (`destroy_surface_cascade`) so cached layouts and channel subscriptions never leak.
-
-### 2. `LayoutNegotiator`
-
-Negotiates intrinsic sizing (`SizeConstraints` → `LayoutResult` + `BaselineMetrics`) across framework boundaries using `MeasurableSurface` and DPR pixel snapping (`LayoutProposal`).
-
-- **Cached hit:** **30.13 ns** (`rust::interop/intrinsic_layout/cached_hit`)
-- **Uncached measure & snap:** **72.69 ns** (`rust::interop/intrinsic_layout/uncached_measure_and_snap`)
+Tracks the full parent/child tree of nested surfaces across heterogeneous `FrameworkKind`s (NV, React Native, Flutter, SwiftUI, Compose, Web), manages `LifecycleState` transitions, propagates `SurfaceEnvironment` (`ColorScheme`, `ThemeContext`, `SafeAreaInsets`, `scale_factor`) with subtree `EnvironmentOverrides`, and performs atomic bottom-up cascading teardown (`destroy_surface_cascade`) so channel subscriptions and managed windows never leak.
 
 Pointer ownership across surfaces is not an interop concern: every host feeds raw pointer samples
 into the core pointer stage (multi-pointer `PointerTable`, W3C pointer capture), see
 `docs/design/pluggable-engines.md` §7.
 
-### 3. `NvChannelBus`
+### 2. `NvChannelBus`
 
 Binary pub/sub and retained shared-state bus connecting Rust surfaces and native hosts (`ChannelId`, `ChannelMessage`, `ChannelPayload`, `PayloadEncoding::{Binary, Text}`). Built-in retained channels:
 
@@ -66,10 +57,3 @@ An **island** is an independently built, lazily loaded application mounted into 
   - **Retained typed channels**: Host pages publish binary snapshots (such as theme on `CHANNEL_ID_THEME = 1`) and islands subscribe without coupling runtimes.
 
 Native cross-runtime foreign-framework compositor bridges (React Native, Flutter `FlutterEngineGroup`, SwiftUI, and Jetpack Compose view/GPU-texture handoff) remain tracked in `docs/BACKLOG.md`.
-
-## Panic-Isolated Plugin Host (`NvPluginHost`)
-
-`packages/core/interop/src/plugin_host/` lets applications like NV Studio dynamically load third-party Rust plugins via `nv_get_interface` (`PluginMetadata`, `PluginCapabilities`, `PluginRequirement`), allocating isolated generational `SurfaceId`s directly from the shared `SurfaceOrchestrator`:
-
-- Plugins render into isolated `NvPluginSlot`s with dedicated `SurfaceId`s.
-- Because `export_nv_app!` wraps every FFI call in `ffi_catch_unwind`, a bug inside a third-party plugin faults only its slot rather than crashing the host application.

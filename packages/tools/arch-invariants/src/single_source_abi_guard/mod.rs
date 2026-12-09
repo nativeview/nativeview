@@ -3,9 +3,8 @@
 //!
 //! Reuses `crate::dup_functions::tokenize::Tokens` (zero-copy UTF-8-safe C/C++ token stream with
 //! O(1) bracket pairing) and `crate::source_files::is_production_source` (shared test/generated
-//! classification). Enforces three rules at zero tolerance for new violations and zero stale
-//! baseline entries (all three allowlists in [`baseline`] are ratcheted shrink-only in
-//! `crate::placement::growth::RATCHET_TABLES`):
+//! classification). Enforces Rules A and B at strict zero tolerance, and Rule C with a shrink-only
+//! [`RULE_C_ALLOWED_OFFSET_OF`] allowlist ratcheted in `crate::placement::growth::RATCHET_TABLES`:
 //! - **Rule A**: Non-generated production C/C++/ObjC files under `packages/` or `hosts/` MUST NOT
 //!   contain static `offsetof` / `NV_OFFSETOF` / `__builtin_offsetof` assertions (`static_assert`,
 //!   `_Static_assert`, `NV_STATIC_ASSERT`, `C_ASSERT`).
@@ -25,7 +24,7 @@ use crate::rust_modules::RustFileKinds;
 use crate::source_files::is_production_source;
 use crate::{is_self_invariant_file, line_at, RepoIndex, Violation};
 
-pub use baseline::{RULE_A_LEGACY_FILES, RULE_B_LEGACY_MIRRORS, RULE_C_ALLOWED_OFFSET_OF};
+pub use baseline::RULE_C_ALLOWED_OFFSET_OF;
 pub use c_rules::{extract_header_nv_definitions, scan_c_offsetof_asserts};
 pub use rust_rules::{collect_rust_repr_nv_types, extract_rust_offset_of_targets};
 
@@ -76,13 +75,11 @@ pub(crate) fn is_nv_type_name(s: &str) -> bool {
         && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-/// Pure end-to-end evaluator for Rules A, B, and C (plus stale-baseline enforcement), used by both
-/// [`check_single_source_generated_abi`] and synthetic unit tests.
+/// Pure end-to-end evaluator for Rules A, B (zero-tolerance), and C (plus Rule C stale-allowlist
+/// enforcement), used by both [`check_single_source_generated_abi`] and synthetic unit tests.
 pub fn evaluate_single_source_abi(
     c_files: &[(String, String, bool)], // (rel, raw_content, is_header)
     rust_files: &[(String, String)],
-    rule_a_allow: &[&str],
-    rule_b_allow: &[(&str, &str)],
     rule_c_allow: &[(&str, &str)],
 ) -> Vec<Violation> {
     let mut violations = Vec::new();
@@ -144,9 +141,6 @@ pub fn evaluate_single_source_abi(
         crate::source::memo::ContentMemo<(bool, u64, usize), CSummary>,
     > = std::sync::LazyLock::new(crate::source::memo::ContentMemo::new);
 
-    let mut rule_a_seen_legacy: BTreeSet<String> = BTreeSet::new();
-    let mut rule_b_seen_legacy: BTreeSet<(String, String)> = BTreeSet::new();
-
     for (rel, raw, is_header) in c_files {
         let maybe_offsetof = raw.contains("offsetof") || raw.contains("OFFSETOF");
         let maybe_nv = *is_header && raw.contains("Nv");
@@ -170,59 +164,26 @@ pub fn evaluate_single_source_abi(
             (a.into(), b.into())
         });
 
-        // Rule A (all non-generated production C/C++/ObjC files).
-        if !a_hits.is_empty() {
-            if rule_a_allow.contains(&rel.as_str()) {
-                rule_a_seen_legacy.insert(rel.clone());
-            } else {
-                violations.extend(a_hits.iter().cloned());
-            }
-        }
+        // Rule A (all non-generated production C/C++/ObjC files, zero tolerance).
+        violations.extend(a_hits.iter().cloned());
 
-        // Rule B (headers only).
+        // Rule B (headers only, zero tolerance).
         if *is_header {
             for (name, line) in b_defs.iter() {
                 if let Some(rust_rel) = rust_nv_types.get(name) {
-                    let is_legacy = rule_b_allow.iter().any(|&(h, t)| h == rel && t == name);
-                    if is_legacy {
-                        rule_b_seen_legacy.insert((rel.clone(), name.clone()));
-                    } else {
-                        violations.push(Violation::new(
-                            rel,
-                            *line,
-                            line_at(raw, *line),
-                            format!(
-                                "Hand-written C/C++ definition `{name}` duplicates Rust ABI type in `{rust_rel}` ([INV:single-source-generated-abi]); use `#[derive(NvAbi)]` in `packages/core/abi` or `spec/*.nv.rs` and `nv codegen abi`"
-                            ),
-                        ));
-                    }
+                    violations.push(Violation::new(
+                        rel,
+                        *line,
+                        line_at(raw, *line),
+                        format!(
+                            "Hand-written C/C++ definition `{name}` duplicates Rust ABI type in `{rust_rel}` ([INV:single-source-generated-abi]); use `#[derive(NvAbi)]` in `packages/core/abi` or `spec/*.nv.rs` and `nv codegen abi`"
+                        ),
+                    ));
                 }
             }
         }
     }
 
-    for &file in rule_a_allow {
-        if !rule_a_seen_legacy.contains(file) {
-            violations.push(Violation::new(
-                file,
-                0,
-                file,
-                "Stale `RULE_A_LEGACY_FILES` entry in `single_source_abi_guard/baseline.rs`: delete it ([INV:single-source-generated-abi])",
-            ));
-        }
-    }
-    for &(hdr, ty) in rule_b_allow {
-        if !rule_b_seen_legacy.contains(&(hdr.to_owned(), ty.to_owned())) {
-            violations.push(Violation::new(
-                hdr,
-                0,
-                ty,
-                format!(
-                    "Stale `RULE_B_LEGACY_MIRRORS` entry `({hdr}, {ty})` in `single_source_abi_guard/baseline.rs`: delete it ([INV:single-source-generated-abi])"
-                ),
-            ));
-        }
-    }
     for &(rs, ty) in rule_c_allow {
         if !rule_c_seen.contains(&(rs.to_owned(), ty.to_owned())) {
             violations.push(Violation::new(
@@ -281,13 +242,7 @@ pub fn check_single_source_generated_abi(idx: &RepoIndex) -> Vec<Violation> {
         "[INV:single-source-generated-abi] scanner must visit production Rust files"
     );
 
-    evaluate_single_source_abi(
-        &c_files,
-        &rust_files,
-        RULE_A_LEGACY_FILES,
-        RULE_B_LEGACY_MIRRORS,
-        RULE_C_ALLOWED_OFFSET_OF,
-    )
+    evaluate_single_source_abi(&c_files, &rust_files, RULE_C_ALLOWED_OFFSET_OF)
 }
 
 #[cfg(test)]
@@ -305,7 +260,7 @@ mod tests {
             "packages/core/sample/src/lib.rs".to_owned(),
             "#[repr (C)]\npub struct NvSpacedRepr { pub x: i32 }\n".to_owned(),
         )];
-        let v = evaluate_single_source_abi(&c_files, &rust_files, &[], &[], &[]);
+        let v = evaluate_single_source_abi(&c_files, &rust_files, &[]);
         assert_eq!(v.len(), 1, "whitespace in `#[repr (C)]` must still detect C mirror: {v:?}");
     }
 }

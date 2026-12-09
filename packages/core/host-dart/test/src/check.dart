@@ -22,6 +22,16 @@ final class Check {
 
   void eq(Object? actual, Object? expected, String what) => that(actual == expected, '$what: expected $expected, got $actual');
 
+  void closeTo(double? actual, double expected, double delta, String what) =>
+      that(actual != null && (actual - expected).abs() <= delta, '$what: expected $expected ± $delta, got $actual');
+
+  void listEq<T>(List<T>? actual, List<T> expected, String what) {
+    final ok = actual != null &&
+        actual.length == expected.length &&
+        List<int>.generate(expected.length, (i) => i).every((i) => actual[i] == expected[i]);
+    that(ok, '$what: expected $expected, got $actual');
+  }
+
   /// Asserts [body] throws a [T] (returned for further checks).
   T? throwsA<T extends Object>(void Function() body, String what) {
     try {

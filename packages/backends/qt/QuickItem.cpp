@@ -429,6 +429,8 @@ void NvQtQuickItem::Impl::update_native_semantics(uint32_t node_id, const std::f
   if (v == nullptr || !fn) return;
   const NodeSemantics before = v->sem;
   fn(v->sem);
+  v->disabled = v->sem.disabled;
+  v->focusable = !v->sem.disabled && v->sem.focusable;
   if (v->synced && !(v->sem == before)) a11y_semantics_changed(*v, before);
 }
 

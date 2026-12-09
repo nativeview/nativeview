@@ -3,14 +3,14 @@
 #if TARGET_OS_OSX
 
 static NSImage* nv_dm_image_from_frames(
-    const NvDmAppleTrayFrame* frames,
+    const NvDmCTrayFrameView* frames,
     size_t frame_count,
     uint8_t is_template) {
   if (frames == NULL || frame_count == 0u) return nil;
 
   /* Determine canonical logical point size: prefer explicit 1x frame, else divide by scale_x100
    * (or clamp oversized auto-scale icons to 18pt for macOS menu-bar ergonomics). */
-  const NvDmAppleTrayFrame* base = &frames[0];
+  const NvDmCTrayFrameView* base = &frames[0];
   for (size_t i = 0u; i < frame_count; ++i) {
     if (frames[i].scale_x100 == 100u) {
       base = &frames[i];
@@ -36,7 +36,7 @@ static NSImage* nv_dm_image_from_frames(
   NSUInteger added = 0u;
 
   for (size_t i = 0u; i < frame_count; ++i) {
-    const NvDmAppleTrayFrame* f = &frames[i];
+    const NvDmCTrayFrameView* f = &frames[i];
     if (f->rgba == NULL || f->rgba_len == 0u || f->width == 0u || f->height == 0u) continue;
     NSBitmapImageRep* rep = [[NSBitmapImageRep alloc]
         initWithBitmapDataPlanes:NULL
@@ -73,8 +73,8 @@ static void nv_dm_apply_button_title_and_pos(NSStatusBarButton* btn, NSString* t
   }
 }
 
-NvDmAppleTrayAnchorRect nv_dm_compute_tray_anchor_on_main(NSStatusBarButton* btn) {
-  NvDmAppleTrayAnchorRect out;
+NvDmCTrayAnchorRect nv_dm_compute_tray_anchor_on_main(NSStatusBarButton* btn) {
+  NvDmCTrayAnchorRect out;
   memset(&out, 0, sizeof(out));
   out.scale_factor = 1.0f;
   out.bar_edge = NV_DM_BAR_EDGE_TOP;
@@ -107,8 +107,8 @@ int32_t nv_dm_apple_set_tray_icon(NvDmAppleHost* host, const NvDmAppleTraySpec* 
   int32_t v = nv_dm_c_validate_tray_spec(
       spec->tray_id, spec->title, spec->title_len, spec->tooltip, spec->tooltip_len,
       spec->accessible_label, spec->accessible_label_len,
-      (const NvDmCTrayFrameView*)spec->frames, spec->frame_count,
-      (const NvDmCItemView*)spec->menu_items, spec->menu_item_count);
+      spec->frames, spec->frame_count,
+      spec->menu_items, spec->menu_item_count);
   if (v != NV_DM_OK) return v;
   NvDmAppleHostState* st = nv_dm_state(host);
   if (st == nil) return NV_DM_APPLE_INVALID_ARG;
@@ -195,8 +195,8 @@ int32_t nv_dm_apple_set_tray_icon(NvDmAppleHost* host, const NvDmAppleTraySpec* 
   return status;
 }
 
-int32_t nv_dm_apple_update_tray_icon(NvDmAppleHost* host, const NvDmAppleTrayPatch* patch) {
-  int32_t v = nv_dm_c_validate_tray_patch((const NvDmCTrayPatchView*)patch);
+int32_t nv_dm_apple_update_tray_icon(NvDmAppleHost* host, const NvDmCTrayPatchView* patch) {
+  int32_t v = nv_dm_c_validate_tray_patch(patch);
   if (v != NV_DM_OK) return v;
   NvDmAppleHostState* st = nv_dm_state(host);
   if (st == nil) return NV_DM_APPLE_INVALID_ARG;
@@ -280,13 +280,13 @@ int32_t nv_dm_apple_remove_tray_icon(NvDmAppleHost* host, uint32_t tray_id) {
 int32_t nv_dm_apple_get_tray_anchor_rect(
     const NvDmAppleHost* host,
     uint32_t tray_id,
-    NvDmAppleTrayAnchorRect* out_rect) {
+    NvDmCTrayAnchorRect* out_rect) {
   if (tray_id == 0u || out_rect == NULL) return NV_DM_APPLE_INVALID_ARG;
   NvDmAppleHostState* st = nv_dm_state(host);
   if (st == nil) return NV_DM_APPLE_INVALID_ARG;
 
   __block int32_t status = NV_DM_APPLE_OK;
-  __block NvDmAppleTrayAnchorRect rect;
+  __block NvDmCTrayAnchorRect rect;
   memset(&rect, 0, sizeof(rect));
   nv_dm_run_on_main_sync(^{
     @autoreleasepool {
@@ -327,14 +327,14 @@ int32_t nv_dm_apple_set_tray_icon(NvDmAppleHost* host, const NvDmAppleTraySpec* 
   int32_t v = nv_dm_c_validate_tray_spec(
       spec->tray_id, spec->title, spec->title_len, spec->tooltip, spec->tooltip_len,
       spec->accessible_label, spec->accessible_label_len,
-      (const NvDmCTrayFrameView*)spec->frames, spec->frame_count,
-      (const NvDmCItemView*)spec->menu_items, spec->menu_item_count);
+      spec->frames, spec->frame_count,
+      spec->menu_items, spec->menu_item_count);
   return v != NV_DM_OK ? v : NV_DM_APPLE_UNSUPPORTED;
 }
 
-int32_t nv_dm_apple_update_tray_icon(NvDmAppleHost* host, const NvDmAppleTrayPatch* patch) {
+int32_t nv_dm_apple_update_tray_icon(NvDmAppleHost* host, const NvDmCTrayPatchView* patch) {
   (void)host;
-  int32_t v = nv_dm_c_validate_tray_patch((const NvDmCTrayPatchView*)patch);
+  int32_t v = nv_dm_c_validate_tray_patch(patch);
   return v != NV_DM_OK ? v : NV_DM_APPLE_UNSUPPORTED;
 }
 
@@ -346,7 +346,7 @@ int32_t nv_dm_apple_remove_tray_icon(NvDmAppleHost* host, uint32_t tray_id) {
 int32_t nv_dm_apple_get_tray_anchor_rect(
     const NvDmAppleHost* host,
     uint32_t tray_id,
-    NvDmAppleTrayAnchorRect* out_rect) {
+    NvDmCTrayAnchorRect* out_rect) {
   (void)host;
   if (tray_id == 0u || out_rect == NULL) return NV_DM_APPLE_INVALID_ARG;
   return NV_DM_APPLE_UNSUPPORTED;

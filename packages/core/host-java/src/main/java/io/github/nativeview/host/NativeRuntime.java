@@ -4,8 +4,8 @@ import java.nio.ByteBuffer;
 
 /**
  * JNI binding of {@code libnv_runtime}'s {@code NvRuntimeApi} for Java / Kotlin hosts (Android
- * View hosts, Jetpack Compose, desktop JVM suites). Implemented by the host's JNI library
- * ({@code hosts/android-shell}: {@code libnv_android_shell}); load it before the first call.
+ * View hosts, Jetpack Compose, desktop JVM suites). Implemented by the shared JNI library
+ * ({@code packages/core/host-java/jni}: {@code libnv_android_shell}); load it before the first call.
  *
  * <p>A {@code long} handle is one runtime surface. All calls except {@link #pairIsConnected},
  * {@link #notifyMemoryPressure}, {@link #completeHostRequest}, {@link #pushHostEvent}, and

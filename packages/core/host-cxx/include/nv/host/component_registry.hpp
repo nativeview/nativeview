@@ -19,8 +19,8 @@
 #include <utility>
 #include <vector>
 
-#include "leaf_measurer_binder.hpp"
-#include "retained_tree_batch.hpp"
+#include "detail/leaf_measurer_binder.hpp"
+#include "detail/retained_tree_batch.hpp"
 #include "runtime_session.hpp"
 
 namespace nv::host {

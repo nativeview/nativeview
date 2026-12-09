@@ -42,7 +42,6 @@ wasm-bindgen = { version = "0.2.130", optional = true }
 web-sys = { version = "0.3.107", features = ["Document", "Element", "Event", "EventTarget", "Performance", "Window"], optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-nativeview-host-services = { path = "../../../core/host-services" }
 nativeview-runtime = { path = "../../../core/runtime", default-features = false }
 nativeview-store = { path = "../../../core/store" }
 toml = { version = "1.2.3", default-features = false, features = ["std", "parse", "serde"] }

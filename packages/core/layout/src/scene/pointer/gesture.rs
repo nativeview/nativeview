@@ -437,7 +437,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             if store.try_row::<Scroll>(id).is_some_and(|s| s.listeners().contains(ScrollEvent::Scroll)) {
                 let (x, y) = self.scroll.get(id);
                 let (cw, ch) = self.scroll_content_size(store, id).unwrap_or_default();
-                out.push_scroll(surface, id, timestamp, x, y, cw, ch);
+                out.push_scroll(nativeview_abi::ScrollEventInput { surface, node: id, timestamp, x, y, content_width: cw, content_height: ch });
             }
         }
     }
@@ -464,7 +464,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             if force_emit || scroll.listeners().contains(ScrollEvent::Snap) {
                 let (x, y) = self.scroll.get(id);
                 let (cw, ch) = self.scroll_content_size(store, id).unwrap_or_default();
-                out.push_scroll_snap(surface, id, timestamp, x, y, cw, ch);
+                out.push_scroll_snap(nativeview_abi::ScrollEventInput { surface, node: id, timestamp, x, y, content_width: cw, content_height: ch });
             }
         }
     }
@@ -574,7 +574,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         out: &mut EventBatchBuf,
     ) -> usize {
         self.for_each_changed_layout_listener(store, changes, |id, r| {
-            out.push_layout(surface, id, timestamp, r.x, r.y, r.width, r.height);
+            out.push_layout(nativeview_abi::LayoutEventInput { surface, node: id, timestamp, x: r.x, y: r.y, width: r.width, height: r.height });
         })
     }
 

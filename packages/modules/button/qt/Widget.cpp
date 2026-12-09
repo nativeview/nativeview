@@ -13,10 +13,14 @@
 #include <QFocusEvent>
 #include <QFont>
 #include <QKeyEvent>
+#include <QMouseEvent>
+#include <QPainter>
 #include <QPalette>
 #include <QPointer>
 #include <QPushButton>
+#include <QRegion>
 #include <QString>
+#include <QWidget>
 
 #include <algorithm>
 #include <cmath>
@@ -30,6 +34,8 @@ namespace nv::button_qt {
 namespace {
 
 using nv::button::ButtonResolvedState;
+using nv::button::PressableState;
+using nv::qt::BoxVisual;
 using nv::qt::NodeSemantics;
 using nv::qt::QtHost;
 using nv::qt::QtWidgetNativeViewComponent;
@@ -276,14 +282,268 @@ class QtWidgetButtonComponent final : public QtWidgetNativeViewComponent {
   std::unordered_map<uint32_t, std::unique_ptr<ButtonEntry>> entries_;
 };
 
+class NvPressableWidget;
+
+struct PressableWidgetEntry {
+  QtHost* host = nullptr;
+  uint32_t id = 0u;
+  QPointer<NvPressableWidget> widget;
+  bool pointer_events_none = false;
+  bool wants_press = false;
+  bool synced = false;
+  PressableState state;
+  BoxVisual visual;
+  bool clips_rounded = false;
+};
+
+class NvPressableWidget final : public nv::qt_util::NvForwardingWidget<QWidget, PressableWidgetEntry> {
+ public:
+  explicit NvPressableWidget(PressableWidgetEntry* entry, QWidget* parent = nullptr)
+      : NvForwardingWidget<QWidget, PressableWidgetEntry>(entry, parent) {
+    setAttribute(Qt::WA_NoSystemBackground, true);
+    setAutoFillBackground(false);
+    setFocusPolicy(Qt::StrongFocus);
+  }
+
+  void sync_visual(const BoxVisual& next, bool clips_rounded) {
+    if (visual_ == next && clips_rounded_ == clips_rounded) return;
+    const bool mask_changed = clips_rounded != clips_rounded_ || next.radius != visual_.radius ||
+                              next.corner_curve != visual_.corner_curve || next.clip_path != visual_.clip_path;
+    visual_ = next;
+    clips_rounded_ = clips_rounded;
+    if (mask_changed) update_mask();
+    update();
+  }
+
+ protected:
+  void resizeEvent(QResizeEvent* event) override {
+    QWidget::resizeEvent(event);
+    if (clips_rounded_ || (visual_.clip_path && visual_.clip_path->active())) update_mask();
+  }
+
+  void paintEvent(QPaintEvent*) override {
+    if (visual_.background.alpha() == 0 && !visual_.has_border() && !visual_.has_outline() &&
+        !visual_.has_inset_shadow()) {
+      return;
+    }
+    QPainter p(this);
+    const QRectF box(rect());
+    nv::qt::paint_box_background(p, box, visual_);
+    nv::qt::paint_box_border(p, box, visual_);
+    if (visual_.has_outline() && visual_.outline_offset < 0.0) {
+      nv::qt::paint_box_outline(p, box, visual_);
+    }
+  }
+
+  void mousePressEvent(QMouseEvent* event) override {
+    if (visual_.clip_path && visual_.clip_path->active() &&
+        !host::clip_shape_contains_point(*visual_.clip_path, static_cast<float>(event->position().x()),
+                                         static_cast<float>(event->position().y()), static_cast<float>(width()),
+                                         static_cast<float>(height()))) {
+      event->ignore();
+      return;
+    }
+    if (event->button() != Qt::LeftButton || entry_ == nullptr || entry_->pointer_events_none ||
+        entry_->state.effective_disabled() || !entry_->wants_press) {
+      event->ignore();
+      return;
+    }
+    pressed_ = true;
+    if (focusPolicy() != Qt::NoFocus) setFocus(Qt::MouseFocusReason);
+    event->accept();
+  }
+
+  void mouseReleaseEvent(QMouseEvent* event) override {
+    if (event->button() != Qt::LeftButton || !pressed_) {
+      event->ignore();
+      return;
+    }
+    pressed_ = false;
+    event->accept();
+    if (entry_ == nullptr || entry_->host == nullptr || entry_->state.effective_disabled() || !entry_->wants_press) {
+      return;
+    }
+    if (entry_->host->consume_raw_pointer_release()) return;
+    if (rect().contains(event->position().toPoint())) {
+      QtHost* const host = entry_->host;
+      const uint32_t id = entry_->id;
+      const QPointF pos = event->position();
+      (void)host->simulate_press(id, static_cast<float>(pos.x()), static_cast<float>(pos.y()));
+    }
+  }
+
+  void keyPressEvent(QKeyEvent* event) override {
+    const QPointer<NvPressableWidget> self(this);
+    bool handled = false;
+    if (entry_ != nullptr && entry_->host != nullptr) {
+      handled = entry_->host->forward_native_key(entry_->id, NV_INTERACTION_EVENT_KEY_DOWN, *event, false);
+    }
+    if (self.isNull() || entry_ == nullptr) return;
+    if (handled) {
+      event->accept();
+      return;
+    }
+    const int k = event->key();
+    if (!event->isAutoRepeat() && (k == Qt::Key_Space || k == Qt::Key_Return || k == Qt::Key_Enter) &&
+        entry_->host != nullptr && !entry_->state.effective_disabled() && entry_->wants_press) {
+      QtHost* const host = entry_->host;
+      const uint32_t id = entry_->id;
+      event->accept();
+      (void)host->simulate_press(id);
+      return;
+    }
+    QWidget::keyPressEvent(event);
+  }
+
+ private:
+  void update_mask() {
+    const bool has_clip = visual_.clip_path && visual_.clip_path->active();
+    const bool has_round = clips_rounded_ && visual_.radius > 0.0;
+    if ((has_clip || has_round) && width() > 0 && height() > 0) {
+      const QRectF r(rect());
+      QPainterPath p = has_round ? nv::qt::rounded_path(r, visual_.radius, visual_.corner_curve)
+                                 : nv::qt::clip_shape_path(r, *visual_.clip_path);
+      if (has_round && has_clip) p = p.intersected(nv::qt::clip_shape_path(r, *visual_.clip_path));
+      setMask(QRegion(p.toFillPolygon().toPolygon()));
+    } else {
+      clearMask();
+    }
+  }
+
+  BoxVisual visual_;
+  bool clips_rounded_ = false;
+  bool pressed_ = false;
+};
+
+class QtWidgetPressableComponent final : public QtWidgetNativeViewComponent {
+ public:
+  ~QtWidgetPressableComponent() override { clear(); }
+
+  [[nodiscard]] uint64_t table_key() const noexcept override { return NV_TABLE_PRESSABLE_KEY; }
+  [[nodiscard]] bool watches_visual() const noexcept override { return true; }
+  [[nodiscard]] bool watches_interaction() const noexcept override { return true; }
+
+  [[nodiscard]] bool owns_native_pointer(uint32_t id, QWidget* const&) const noexcept override {
+    const auto it = entries_.find(id);
+    return it != entries_.end() && it->second && it->second->state.effective_disabled();
+  }
+
+  void mount_batch(QtWidgetSyncContext& ctx, const host::SceneReader&, const host::SceneTables&,
+                   std::span<host::MountItem<QWidget*>> items, host::ResourceLookup) override {
+    for (auto& it : items) {
+      auto entry = std::make_unique<PressableWidgetEntry>();
+      entry->host = ctx.host;
+      entry->id = it.id;
+      auto* w = new NvPressableWidget(entry.get(), nullptr);
+      entry->widget = w;
+      entries_[it.id] = std::move(entry);
+      *it.handle = w;
+    }
+  }
+
+  void sync_batch(QtWidgetSyncContext& ctx, const host::SceneReader& scene, const host::SceneTables& tables,
+                  const host::TableReader& table, std::span<const host::SyncItem<QWidget*>> items,
+                  std::span<const uint32_t> detached_owners) override {
+    for (const uint32_t id : detached_owners) teardown_entry(id);
+
+    const host::ResourceLookup res =
+        host::ResourceLookup::from_guard(ctx.host != nullptr ? ctx.host->active_scene() : nullptr);
+    PressableState next;
+    for (const auto& it : items) {
+      const auto eit = entries_.find(it.id);
+      if (eit == entries_.end() || !eit->second || eit->second->widget.isNull()) continue;
+      PressableWidgetEntry& e = *eit->second;
+      e.host = ctx.host;
+      if (!nv::button::resolve_pressable_state(scene, tables, table, it.index, next)) continue;
+
+      e.state = next;
+      e.synced = true;
+
+      const host::NodeData node = host::read_node(scene, tables, it.index, {});
+      e.pointer_events_none = node.pointer_events_none;
+      e.wants_press = node.wants(NV_INTERACTION_EVENT_PRESS);
+
+      std::vector<host::BoxShadow> shadows;
+      if (node.visual.box_shadows != 0u) {
+        if (auto dec = host::decode_box_shadows(res.get(node.visual.box_shadows, host::kBoxShadowsKind))) {
+          shadows = std::move(*dec);
+        }
+      }
+      std::optional<host::ClipShape> clip_path;
+      if (node.visual.clip_path != 0u) {
+        clip_path = host::decode_clip_path(res.get(node.visual.clip_path, host::kClipPathKind));
+      }
+      std::optional<QColor> bg_override;
+      if (node.visual.background_fill != 0u) {
+        bg_override = nv::qt::resolve_background_fill_color(
+            res.get(node.visual.background_fill, host::kBackgroundFillKind));
+      }
+      const bool clips = node.visual.overflow_x != NV_OVERFLOW_VISIBLE || node.visual.overflow_y != NV_OVERFLOW_VISIBLE;
+      e.visual = nv::qt::box_visual(node, std::move(shadows), std::move(clip_path), bg_override);
+      e.clips_rounded = clips;
+      e.widget->sync_visual(e.visual, clips);
+
+      const bool enabled = !e.state.effective_disabled();
+      if (e.widget->isEnabled() != enabled) e.widget->setEnabled(enabled);
+      const Qt::FocusPolicy want_fp = enabled ? Qt::StrongFocus : Qt::NoFocus;
+      if (e.widget->focusPolicy() != want_fp) e.widget->setFocusPolicy(want_fp);
+      if (!enabled && e.widget->hasFocus()) e.widget->clearFocus();
+
+      if (ctx.host != nullptr) {
+        const auto a11y = nv::qt_util::read_explicit_a11y(scene, tables, it.index);
+        ctx.host->update_native_semantics(it.id, [&](NodeSemantics& s) {
+          if (!a11y.has_role) s.role = QAccessible::Button;
+          s.focusable = enabled;
+          s.activatable = enabled && e.wants_press;
+          s.disabled = !enabled;
+          s.busy = e.state.loading;
+        });
+      }
+    }
+  }
+
+  void unmount_batch(QtWidgetSyncContext&, std::span<host::UnmountItem<QWidget*>> items) override {
+    for (const auto& it : items) teardown_entry(it.id);
+  }
+
+  bool focus(QtWidgetSyncContext&, QWidget*& widget) override {
+    if (widget == nullptr || !widget->isEnabled()) return false;
+    widget->setFocus(Qt::OtherFocusReason);
+    return true;
+  }
+
+  void blur(QtWidgetSyncContext&, QWidget*& widget) override {
+    if (widget != nullptr && widget->hasFocus()) widget->clearFocus();
+  }
+
+  void clear() noexcept override {
+    for (auto& [id, e] : entries_) detach_entry(e.get());
+    entries_.clear();
+  }
+
+ private:
+  static void detach_entry(PressableWidgetEntry* e) noexcept {
+    if (e != nullptr && !e->widget.isNull()) e->widget->detach();
+  }
+
+  void teardown_entry(uint32_t id) { nv::qt_util::teardown_widget_entry(entries_, id, detach_entry); }
+
+  std::unordered_map<uint32_t, std::unique_ptr<PressableWidgetEntry>> entries_;
+};
+
 }  // namespace
 
 std::unique_ptr<QtWidgetNativeViewComponent> make_widget_button_component() {
   return std::make_unique<QtWidgetButtonComponent>();
 }
 
+std::unique_ptr<QtWidgetNativeViewComponent> make_widget_pressable_component() {
+  return std::make_unique<QtWidgetPressableComponent>();
+}
+
 #if !defined(NV_QT_HAS_QUICK)
 std::unique_ptr<nv::qt::QtQuickNativeViewComponent> make_quick_button_component() { return nullptr; }
+std::unique_ptr<nv::qt::QtQuickNativeViewComponent> make_quick_pressable_component() { return nullptr; }
 #endif
 
 }  // namespace nv::button_qt

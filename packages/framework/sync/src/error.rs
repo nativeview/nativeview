@@ -4,7 +4,7 @@
 use core::fmt;
 
 use nativeview_codec::CodecError;
-use nativeview_interop::crdt::{CrdtWireError, PeerId};
+use nativeview_crdt::{CrdtWireError, PeerId};
 use nativeview_wire_core::NvWireError;
 
 use crate::doc::SyncSlotKind;

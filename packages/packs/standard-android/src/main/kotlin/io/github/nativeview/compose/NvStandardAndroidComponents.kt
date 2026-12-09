@@ -5,6 +5,7 @@ import io.github.nativeview.android.NvAndroidComponentRegistry
 /** Standard component pack wiring for Android Views and Jetpack Compose. */
 object NvStandardAndroidComponents {
     fun composeRegistry(): NvComposeComponentRegistry = NvComposeComponentRegistry()
+        .register(io.github.nativeview.modules.blur.compose.NvBlurComposeComponent())
         .register(io.github.nativeview.modules.image.compose.NvImageComposeComponent())
         .register(io.github.nativeview.modules.svg.compose.NvSvgComposeComponent())
         .register(io.github.nativeview.modules.toggle.compose.NvToggleComposeComponent())
@@ -21,6 +22,7 @@ object NvStandardAndroidComponents {
         .register(io.github.nativeview.modules.gpu_canvas.compose.NvGpuSurfaceComposeComponent())
 
     fun androidRegistry(): NvAndroidComponentRegistry = NvAndroidComponentRegistry()
+        .register(io.github.nativeview.modules.blur.NvBlurAndroidComponent())
         .register(io.github.nativeview.modules.image.NvImageAndroidComponent())
         .register(io.github.nativeview.modules.svg.NvSvgAndroidComponent())
         .register(io.github.nativeview.modules.toggle.NvToggleAndroidComponent())

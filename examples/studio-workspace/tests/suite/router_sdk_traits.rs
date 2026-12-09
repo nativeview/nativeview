@@ -378,7 +378,7 @@ fn breakpoint_only_size_class_collapse_and_zero_churn_on_1px_desktop_drags() {
     let first_frame = app.render(FrameId(1)).to_vec();
     let dispatch_resize = |app: &mut StudioWorkspaceModule, w: f32, h: f32, ts: u64| {
         let mut ev = EventBatchBuf::new();
-        ev.push_layout(SurfaceId::ROOT, ROOT_NODE_ID, TimestampUs(ts), 0.0, 0.0, w, h);
+        ev.push_layout(nativeview_abi::LayoutEventInput { surface: SurfaceId::ROOT, node: ROOT_NODE_ID, timestamp: TimestampUs(ts), x: 0.0, y: 0.0, width: w, height: h });
         app.dispatch_events(ev.as_validated())
     };
 

@@ -11,6 +11,8 @@
 //! `M = T(origin) * T(tx, ty) * S(sx, sy) * R(rotate_deg) * T(-origin)`.
 
 
+use crate::tables::TransformValue;
+
 const EPS: f32 = 1e-6;
 const DET_EPS: f32 = 1e-8;
 
@@ -20,31 +22,10 @@ fn sanitize(v: f32, fallback: f32) -> f32 {
 }
 
 /// Strictly typed 2D transform (`translate` / `scale` / `rotate` + normalized `origin`).
-#[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Transform2D {
-    /// Horizontal translation in logical points.
-    pub translate_x: f32,
-    /// Vertical translation in logical points.
-    pub translate_y: f32,
-    /// Horizontal scale multiplier (`1.0` = unscaled).
-    pub scale_x: f32,
-    /// Vertical scale multiplier (`1.0` = unscaled).
-    pub scale_y: f32,
-    /// Clockwise rotation angle in degrees.
-    pub rotate_deg: f32,
-    /// Normalized horizontal transform origin (`0.0..=1.0`, default `0.5`).
-    pub origin_x: f32,
-    /// Normalized vertical transform origin (`0.0..=1.0`, default `0.5`).
-    pub origin_y: f32,
-}
-
-impl Default for Transform2D {
-    #[inline]
-    fn default() -> Self {
-        Self::IDENTITY
-    }
-}
+///
+/// Alias for the `#[derive(NvTable)]`-generated [`TransformValue`] snapshot, carrying inherent
+/// 2D affine math, sanitization, and matrix-conversion helpers.
+pub type Transform2D = TransformValue;
 
 impl Transform2D {
     /// Identity transform (`translate(0, 0) scale(1, 1) rotate(0deg)` centered at `0.5, 0.5`).

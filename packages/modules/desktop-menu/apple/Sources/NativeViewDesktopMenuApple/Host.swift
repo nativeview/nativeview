@@ -1,4 +1,5 @@
 import CNvAbi
+import DesktopMenuHybridAbi
 import Foundation
 import NativeViewDesktopMenuAppleCore
 import NativeViewHost
@@ -15,7 +16,7 @@ private let swiftCollectStr: nv_dm_apple_str_cb = { ctx, ptr, len in
     box.value = String(decoding: bytes, as: UTF8.self)
 }
 
-private func anchorFromC(_ raw: NvDmAppleTrayAnchorRect) -> TrayAnchorRect {
+private func anchorFromC(_ raw: NvDmCTrayAnchorRect) -> TrayAnchorRect {
     TrayAnchorRect(
         x: raw.x,
         y: raw.y,
@@ -95,7 +96,7 @@ private func makeSwiftAppleCallbacks(_ box: DirectEventSinkBox) -> NvDmAppleCall
 
 private func withPackedAppleItems<R>(
     _ items: [MenuItemSpec],
-    _ body: (UnsafePointer<NvDmAppleItem>?, Int) throws -> R
+    _ body: (UnsafePointer<NvDmCItemView>?, Int) throws -> R
 ) rethrows -> R {
     if items.isEmpty {
         return try body(nil, 0)
@@ -115,11 +116,11 @@ private func withPackedAppleItems<R>(
     if bytes.isEmpty { bytes.append(0) }
     return try bytes.withUnsafeBufferPointer { buf in
         let base = buf.baseAddress!
-        var packed: [NvDmAppleItem] = []
+        var packed: [NvDmCItemView] = []
         packed.reserveCapacity(items.count)
         for (i, item) in items.enumerated() {
             let r = ranges[i]
-            packed.append(NvDmAppleItem(
+            packed.append(NvDmCItemView(
                 id: item.id,
                 parent_id: item.parentId,
                 kind: item.kind.rawValue,
@@ -141,7 +142,7 @@ private func withPackedAppleItems<R>(
 
 private func withPackedAppleFrames<R>(
     _ frames: [TrayIconFrame],
-    _ body: (UnsafePointer<NvDmAppleTrayFrame>?, Int) throws -> R
+    _ body: (UnsafePointer<NvDmCTrayFrameView>?, Int) throws -> R
 ) rethrows -> R {
     if frames.isEmpty {
         return try body(nil, 0)
@@ -157,11 +158,11 @@ private func withPackedAppleFrames<R>(
     if bytes.isEmpty { bytes.append(0) }
     return try bytes.withUnsafeBufferPointer { buf in
         let base = buf.baseAddress!
-        var packed: [NvDmAppleTrayFrame] = []
+        var packed: [NvDmCTrayFrameView] = []
         packed.reserveCapacity(frames.count)
         for (i, f) in frames.enumerated() {
             let r = ranges[i]
-            packed.append(NvDmAppleTrayFrame(
+            packed.append(NvDmCTrayFrameView(
                 width: f.width,
                 height: f.height,
                 scale_x100: f.scaleX100,
@@ -215,7 +216,7 @@ public final class NvDesktopMenuAppleHost: HybridDesktopMenuHost, @unchecked Sen
 
     public func capabilities(surface: NvSurfaceToken) throws -> DesktopMenuCapabilities {
         _ = surface
-        var raw = NvDmAppleCapabilities()
+        var raw = NvDmCCapabilities()
         nv_dm_apple_capabilities(&raw)
         return DesktopMenuCapabilities(
             hasAppMenuBar: raw.has_app_menu_bar != 0,
@@ -319,7 +320,7 @@ public final class NvDesktopMenuAppleHost: HybridDesktopMenuHost, @unchecked Sen
         let tipBytes: [UInt8] = patch.tooltip.map { Array($0.utf8) } ?? []
         let rc: Int32 = titleBytes.withUnsafeBufferPointer { titleBuf in
             tipBytes.withUnsafeBufferPointer { tipBuf in
-                var raw = NvDmAppleTrayPatch(
+                var raw = NvDmCTrayPatchView(
                     tray_id: patch.trayId,
                     has_title: patch.title != nil ? 1 : 0,
                     has_tooltip: patch.tooltip != nil ? 1 : 0,
@@ -343,7 +344,7 @@ public final class NvDesktopMenuAppleHost: HybridDesktopMenuHost, @unchecked Sen
 
     public func getTrayAnchorRect(surface: NvSurfaceToken, trayId: UInt32) throws -> TrayAnchorRect? {
         _ = surface
-        var raw = NvDmAppleTrayAnchorRect()
+        var raw = NvDmCTrayAnchorRect()
         let rc = nv_dm_apple_get_tray_anchor_rect(core, trayId, &raw)
         if rc == NV_DM_APPLE_OK_NONE {
             return nil

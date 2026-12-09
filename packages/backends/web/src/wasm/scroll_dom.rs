@@ -7,7 +7,8 @@ use nativeview_abi::ScrollEvent;
 use nativeview_engine::LayoutRect;
 use nativeview_layout::{
     AxisAnchorTarget, axis_anchor_is_partial, compute_axis_anchor_target,
-    store_find_maintain_anchor, store_is_rtl, store_maintain_container_affected,
+    MaintainAnchorParams, store_find_maintain_anchor, store_is_rtl,
+    store_maintain_container_affected,
     store_resolve_maintain_list_parent,
 };
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
@@ -133,12 +134,14 @@ impl WebBackend {
             let Some((anchor, r)) = store_find_maintain_anchor(
                 store,
                 list_parent,
-                vp,
-                ax,
-                ay,
-                is_rtl,
-                sc.maintain_min_index().as_usize(),
-                hint,
+                MaintainAnchorParams {
+                    viewport: vp,
+                    allow_x: ax,
+                    allow_y: ay,
+                    is_rtl,
+                    min_index: sc.maintain_min_index().as_usize(),
+                    hint,
+                },
                 is_connected,
                 |id| self.live_elements.get(&id).filter(|e| e.is_connected()).and_then(dom_rect_as_layout),
             ) else { continue };

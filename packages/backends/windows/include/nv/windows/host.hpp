@@ -107,6 +107,11 @@ class NvWinHost {
     const bool p = bundle.paint && register_paint_component(std::move(bundle.paint));
     return (bundle.native && register_native_view_component(std::move(bundle.native))) || p;
   }
+  bool register_component(std::vector<WinComponentBundle> bundles) {
+    bool ok = false;
+    for (auto& b : bundles) ok = register_component(std::move(b)) || ok;
+    return ok;
+  }
   void prune_paint_resources() noexcept { tree_.prune_paint_resources(); }
   /// Broadcasts OS memory pressure (`NV_MEMORY_PRESSURE_*`) to the runtime hub and visual tree.
   void notify_memory_pressure(NvMemoryPressureLevel level) noexcept {

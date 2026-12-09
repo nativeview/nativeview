@@ -1,10 +1,14 @@
 //! C-ABI action payload types and translation from [`nativeview_accessibility::ResolvedA11yAction`].
 
+use nativeview_abi::schema::{AbiFileDescriptor, AbiRecordDescriptor, NvEnumSchema, NvStructSchema};
+use nativeview_abi::NvAbi;
 use nativeview_accessibility::{A11yAction, ResolvedA11yAction};
 
-/// Discriminant mirroring `NvA11yWinActionKind` in `include/nv/accessibility/windows/a11y.h`.
+/// C-ABI action kind discriminant rendered into
+/// `include/nv/accessibility/windows/nv_a11y_win_action_abi.generated.h`.
 #[repr(u32)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NvAbi)]
+#[nativeview_abi(c_prefix = "NV_A11Y_WIN_ACTION_")]
 pub enum NvA11yWinActionKind {
     Click = 1,
     Focus = 2,
@@ -23,20 +27,43 @@ pub enum NvA11yWinActionKind {
     ShowContextMenu = 15,
 }
 
-/// C-ABI POD struct mirroring `NvA11yWinAction` in `include/nv/accessibility/windows/a11y.h`.
+/// C-ABI action payload rendered into
+/// `include/nv/accessibility/windows/nv_a11y_win_action_abi.generated.h`.
 #[repr(C)]
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, NvAbi)]
+#[nativeview_abi(size_64 = 56)]
 pub struct NvA11yWinAction {
+    #[nativeview_abi(offset = 0)]
     pub node_id: u32,
+    #[nativeview_abi(offset = 4)]
     pub kind: u32,
+    #[nativeview_abi(offset = 8)]
     pub x: f32,
+    #[nativeview_abi(offset = 12)]
     pub y: f32,
+    #[nativeview_abi(offset = 16)]
     pub numeric_value: f64,
+    #[nativeview_abi(offset = 24)]
     pub anchor_char: usize,
+    #[nativeview_abi(offset64 = 32)]
     pub focus_char: usize,
+    #[nativeview_abi(offset64 = 40)]
     pub text_ptr: *const u8,
+    #[nativeview_abi(offset64 = 48)]
     pub text_len: usize,
 }
+
+/// Single-source `#[derive(NvAbi)]` descriptor rendered by `cargo xtask codegen abi` into
+/// `packages/modules/accessibility/windows/include/nv/accessibility/windows/nv_a11y_win_action_abi.generated.h`.
+pub const WIN_A11Y_ABI_DESC: AbiFileDescriptor = AbiFileDescriptor {
+    namespace: Some("NvA11yWinActionAbi"),
+    consts: &[],
+    aliases: &[],
+    callbacks: &[],
+    enums: &[<NvA11yWinActionKind as NvEnumSchema>::SCHEMA],
+    records: &[AbiRecordDescriptor::Struct(<NvA11yWinAction as NvStructSchema>::SCHEMA)],
+    vtables: &[],
+};
 
 impl NvA11yWinAction {
     #[inline]

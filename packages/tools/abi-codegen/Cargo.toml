@@ -25,6 +25,7 @@ nativeview-runtime = { path = "../../core/runtime", default-features = false }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
 # Capability modules (sorted; scanned by `build.rs` via `[package.metadata.nativeview]`)
+nativeview-accessibility-windows = { workspace = true }
 nativeview-adaptive-paint = { workspace = true }
 nativeview-app-scene = { workspace = true }
 nativeview-blur = { workspace = true }
@@ -43,6 +44,7 @@ nativeview-gauge = { workspace = true }
 nativeview-gpu-canvas = { workspace = true }
 nativeview-haptics = { workspace = true }
 nativeview-image = { workspace = true }
+nativeview-layout-yoga = { path = "../../modules/layout-yoga", default-features = false }
 nativeview-linking = { workspace = true }
 nativeview-media-fit = { workspace = true }
 nativeview-native-component = { workspace = true }

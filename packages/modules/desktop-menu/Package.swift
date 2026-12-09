@@ -25,6 +25,10 @@ let package = Package(
         ),
         .target(
             name: "NativeViewDesktopMenuAppleCore",
+            dependencies: [
+                "DesktopMenuHybridAbi",
+                .product(name: "CNvAbi", package: "host-swift"),
+            ],
             path: "apple/Sources/NativeViewDesktopMenuAppleCore",
             linkerSettings: [
                 .linkedFramework("Foundation"),

@@ -57,8 +57,11 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=rev.txt");
     println!("cargo:rerun-if-changed=c_api/shim.cpp");
+    println!("cargo:rerun-if-changed=cxx/include/nv/layout_yoga/nv_shim_abi.generated.h");
+    println!("cargo:rerun-if-changed=../../core/host-cxx/include/nv/generated/nv_abi.generated.h");
 
-    if env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32")
+    if env::var_os("CARGO_FEATURE_NATIVE").is_none()
+        || env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32")
         || env::var("NV_DISABLE_YOGA").as_deref() == Ok("1")
     {
         return;
@@ -95,11 +98,27 @@ fn main() {
         return;
     }
 
+    for hdr in [
+        Path::new("cxx/include/nv/layout_yoga/nv_shim_abi.generated.h"),
+        Path::new("../../core/host-cxx/include/nv/generated/nv_abi.generated.h"),
+    ] {
+        if !hdr.is_file() {
+            println!(
+                "cargo::error=nativeview-layout-yoga: missing generated C ABI header '{}'. \
+                 Run `cargo xtask codegen abi` first (or set `NV_DISABLE_YOGA=1` to build without RN Yoga).",
+                hdr.display()
+            );
+            std::process::exit(1);
+        }
+    }
+
     let mut build = cc::Build::new();
     build
         .cpp(true)
         .std("c++20")
         .include(&yoga_root)
+        .include("cxx/include")
+        .include("../../core/host-cxx/include")
         .file("c_api/shim.cpp")
         .files(&cpp_files)
         .warnings(false);

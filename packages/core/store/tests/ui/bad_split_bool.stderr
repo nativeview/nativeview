@@ -1,7 +1,0 @@
-error: field `has_color`: split-bool sentinel pair with `color` is forbidden; use `Option<T>` or `#[nv_table(inherited)]` instead
- --> tests/ui/bad_split_bool.rs:3:10
-  |
-3 | #[derive(NvTable)]
-  |          ^^^^^^^
-  |
-  = note: this error originates in the derive macro `NvTable` (in Nightly builds, run with -Z macro-backtrace for more info)

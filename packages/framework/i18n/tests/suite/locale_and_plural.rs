@@ -400,8 +400,15 @@ fn cldr_cardinal_polish_russian_ukrainian_czech_slovak_welsh_and_other_only() {
     assert_eq!(plural_category_for_int(&cy, PluralKind::Cardinal, 4), PluralCategory::Other);
     assert_eq!(plural_category_for_int(&cy, PluralKind::Cardinal, 5), PluralCategory::Other);
 
+    // Turkish: CLDR `one: n = 1`, `other: *`
+    let tr = loc("tr-TR");
+    assert_eq!(plural_category_for_int(&tr, PluralKind::Cardinal, 1), PluralCategory::One);
+    for n in [0, 2, 3, 5, 11, 100] {
+        assert_eq!(plural_category_for_int(&tr, PluralKind::Cardinal, n), PluralCategory::Other, "tr-TR {n}");
+    }
+
     // Other-only family
-    for tag in ["ja-JP", "zh-Hans-CN", "ko-KR", "tr-TR", "vi-VN"] {
+    for tag in ["ja-JP", "zh-Hans-CN", "ko-KR", "th-TH", "vi-VN"] {
         let l = loc(tag);
         for n in [0, 1, 2, 3, 5, 11, 100] {
             assert_eq!(

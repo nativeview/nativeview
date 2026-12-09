@@ -132,16 +132,7 @@ impl HtmlFormEventBufExt for EventBatchBuf {
         timestamp: TimestampUs,
         text: &str,
     ) {
-        self.push_event_text(
-            HtmlForm::KEY,
-            surface,
-            node,
-            timestamp,
-            HtmlFormEvent::Submit,
-            EventFlags::EMPTY,
-            [0; 6],
-            text,
-        );
+        self.push_event_text(nativeview_abi::TableEventInput { table: HtmlForm::KEY, surface, node, timestamp, flags: EventFlags::EMPTY, payload: [0; 6] }, HtmlFormEvent::Submit, text);
     }
 }
 

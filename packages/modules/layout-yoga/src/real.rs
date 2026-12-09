@@ -515,8 +515,7 @@ impl StoreLayoutEngine for YogaLayoutEngine {
         store: &NodeStore,
         _root: NodeId,
         id: NodeId,
-        known_w: Option<f32>,
-        known_h: Option<f32>,
+        (known_w, known_h): (Option<f32>, Option<f32>),
         viewport: Viewport,
         _interaction: Option<&InteractionTracker>,
     ) -> Option<(f32, f32)> {

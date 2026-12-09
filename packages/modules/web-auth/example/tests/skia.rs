@@ -1,5 +1,7 @@
 //! CPU-Skia verification test for `nativeview-example-web-auth-showcase`.
 
+#![cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+
 use nativeview_web_auth_showcase::desktop::run_web_auth_smoke;
 
 #[test]

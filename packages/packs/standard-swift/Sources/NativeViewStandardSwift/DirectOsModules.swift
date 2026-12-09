@@ -59,6 +59,7 @@ public final class NvDirectOsModules: @unchecked Sendable {
         registerFn: NvDirectRegisterOpsFn, unregisterFn: NvDirectUnregisterOpsFn?, eventSink: NvDirectEventSink,
         wireRegisterFn: NvDirectRegisterWireBridgeFn? = NvRuntimeSession.linkedWireBridgeRegisterFn()
     ) -> Int32 {
+        _ = AppleLinkingHost.bindRuntime(symbol: unsafeBitCast(registerFn, to: UnsafeRawPointer.self))
         notifications.setEventSink(eventSink); desktopMenu.setEventSink(eventSink); appScene.setEventSink(eventSink); camera.setEventSink(eventSink)
         let codes: [Int32] = [
             clipboardReg.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),

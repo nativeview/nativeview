@@ -81,7 +81,7 @@ pub mod orientation;
 pub mod policy;
 pub mod table;
 
-use std::mem::{offset_of, size_of};
+use std::mem::size_of;
 
 pub use frame::{
     CameraFrameProcessor, CpuFrameDesc, CpuPlanesGuard, ExternalFrameError, ExternalFrameLease,
@@ -187,14 +187,6 @@ pub const CAMERA_CAPABILITIES_REPR_C_LEN: usize = 8;
 
 const _: () = {
     assert!(size_of::<CameraCapabilities>() == CAMERA_CAPABILITIES_REPR_C_LEN);
-    assert!(offset_of!(CameraCapabilities, has_camera) == 0);
-    assert!(offset_of!(CameraCapabilities, supports_photo) == 1);
-    assert!(offset_of!(CameraCapabilities, supports_video_recording) == 2);
-    assert!(offset_of!(CameraCapabilities, supports_torch) == 3);
-    assert!(offset_of!(CameraCapabilities, supports_multi_cam) == 4);
-    assert!(offset_of!(CameraCapabilities, supports_hdr) == 5);
-    assert!(offset_of!(CameraCapabilities, supports_raw) == 6);
-    assert!(offset_of!(CameraCapabilities, max_concurrent_sessions) == 7);
 };
 
 /// Typed discriminant for `NV_MOD_CAMERA_SERVICE_ID` push events.

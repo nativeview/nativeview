@@ -197,10 +197,13 @@ pub fn abi_generated_files(
         )
         .map_err(|e| format!("nv_policy codegen failed: {e}"))?,
     );
-    files.extend(
-        nativeview_codegen::generate_direct_spec_host_files(&specs)
-            .map_err(|e| format!("Direct-FFI spec codegen failed: {e}"))?,
+    let direct_files = nativeview_codegen::generate_direct_spec_host_files(&specs)
+        .map_err(|e| format!("Direct-FFI spec codegen failed: {e}"))?;
+    files.push(
+        nativeview_codegen::generate_android_direct_jni_cmake(&specs, &direct_files)
+            .map_err(|e| format!("Android Direct-FFI CMake manifest codegen failed: {e}"))?,
     );
+    files.extend(direct_files);
     let catalog = discovered_catalog(out_root)?;
     files.push(
         nativeview_codegen::generate_cmake_module_catalog(&catalog)

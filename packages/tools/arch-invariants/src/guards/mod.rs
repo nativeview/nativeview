@@ -71,19 +71,9 @@ impl IntoViolations for spec_registry::SpecCoverageReport {
     }
 }
 
-impl IntoViolations for ast_enums::DuplicateMatchReport {
-    fn into_violations(self) -> Vec<Violation> {
-        let mut v = self.active_violations;
-        v.extend(self.allowlisted_violations);
-        v
-    }
-}
-
 impl IntoViolations for dup_functions::DuplicateFunctionReport {
     fn into_violations(self) -> Vec<Violation> {
-        let mut v = self.active_violations;
-        v.extend(self.allowlisted_violations);
-        v
+        self.violations
     }
 }
 

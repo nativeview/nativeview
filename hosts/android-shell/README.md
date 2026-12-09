@@ -1,23 +1,22 @@
 # Android Host Shell (`hosts/android-shell`)
 
-`libnv_android_shell` is the JNI half of `io.github.nativeview.host.NativeRuntime`: it binds Java/Kotlin hosts
-to `libnv_runtime` through `nv::host::RuntimeSession`.
-The standalone zero-Gradle APK (`android-app/`) renders the runtime scene on native Android Views.
+Thin standalone zero-Gradle Android View Activity shell (`android-app/`) and emulator E2E probe
+(`e2e/`) rendering the runtime scene on native Android Views. The reusable JNI runtime library
+(`libnv_android_shell` / `nv::host_java_jni`) and its desktop JVM `-Xcheck:jni` suites live in
+`packages/core/host-java/jni/`.
 
-| File | Contents |
+| Path | Contents |
 |---|---|
-| `RuntimeJni.cpp` | create / destroy (owner thread only), app attach via the runtime's `load_app_module` / `load_app_module_symbol` (hot reload, optional state carry; loaded in place on Android) / detach, `submitFrame`, viewport, tick, hit test, `scrollBy`, pairing |
-| `SceneJni.cpp` | packed scene frame in the generated `NvJniFrame` layout (`long[]` header + cached `DirectByteBuffer` slabs: deltas incl. `moved_indices` / `dirty_resources`, `scroll_offsets`, tables with their sparse row index), per-call resource views |
-| `EventsJni.cpp` | `NV0V` v2 `EventRing` (`EventRingWriter`; header, arena spans, framing flags, and UTF-8 validated) → 64-byte-aligned `NvEventBatch`, host text measurer and wake listener callbacks into Java (runtime threads attached once as daemons) |
 | `android-app/` | `NvMainActivity` (standalone zero-Gradle Activity hosting `io.github.nativeview.android.NvAndroidViewSurface`, pairing intent, keys); reusable pure-Android Views (`NvAndroidViewSurface`, `NvSceneRenderer`, `NvComponentSync`, `NvAndroidPaintView`, `NvViewStyle`, `NvTextMeasurer`, `NvOverlayLayer`, `NvWindowInsetsBridge`, `NvBackCloseRequest`) live in `packages/backends/android/`, with canvas/SVG components in `packages/modules/{canvas,svg}/android/` |
+| `e2e/` | Android emulator instrumentation probe (`ShellProbeActivity.java`, `probe_app.cpp`, `run.sh`) |
+| `packages/core/host-java/jni/` | Shared JNI runtime library (`Runtime.cpp`, `Scene.cpp`, `Events.cpp`, `LeafMeasurer.cpp`, `Direct.cpp`, `Surface.hpp`) and desktop JVM `-Xcheck:jni` CTest suites (`CMakeLists.txt`) |
 
-Contracts locked at compile time: the packed frame layout is generated once (`nv codegen abi`:
-`NvJniFrame.java` + `nv_jni_frame.generated.hpp`), and CMake turns every `STATUS_*`, the
-runtime schema hash, and the frame `LAYOUT_HASH` of the generated Java into unconditional
-`static_assert`s (`nv_java_contract.generated.hpp`). Every JNI entry returns a non-negative
-`STATUS_*` (values go through out arrays), checks and clears pending Java exceptions after each
-JNI call that can raise, and releases the held scene first, so the runtime is never `Busy`
-because of Java.
+Contracts locked at compile time: `cargo xtask codegen abi` emits `NvJniFrame.java`,
+`nv_jni_frame.generated.hpp`, and `nv_java_contract.generated.hpp` from one source, plus
+`cxx/cmake/NvAndroidDirectJni.generated.cmake` from `packages/modules/*/src/spec.rs`. Every JNI
+entry returns a non-negative `STATUS_*` (values go through out arrays), checks and clears pending
+Java exceptions after each JNI call that can raise, and releases the held scene first, so the
+runtime is never `Busy` because of Java.
 
 `NvSceneRenderer` is O(changed): a frame directly following the previous one in the same
 `scene_epoch` touches only removed ids, content-dirty nodes (incl. inherited typography), parents
@@ -54,7 +53,7 @@ misuse aborts) against real `NV02` frames from `nativeview-host-fixtures` (produ
 standard tables, image and canvas resources):
 
 ```bash
-cmake -S hosts/android-shell -B /tmp/nv-android-host-test \
+cmake -S packages/core/host-java/jni -B /tmp/nv-android-host-test \
   && cmake --build /tmp/nv-android-host-test \
   && ctest --test-dir /tmp/nv-android-host-test --output-on-failure
 ```

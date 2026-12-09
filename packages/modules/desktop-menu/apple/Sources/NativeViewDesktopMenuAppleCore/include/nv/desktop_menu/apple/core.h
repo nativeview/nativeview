@@ -8,6 +8,22 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define NV_DETAIL_USE_CLANG_DM_CORE_MODULE 0
+#if defined(__clang__)
+#if defined(__has_feature) && defined(__has_include)
+#if __has_feature(modules) && !__has_include(<nv/desktop_menu/nv_desktop_menu_core_abi.generated.h>)
+#undef NV_DETAIL_USE_CLANG_DM_CORE_MODULE
+#define NV_DETAIL_USE_CLANG_DM_CORE_MODULE 1
+#endif
+#endif
+#endif
+#if NV_DETAIL_USE_CLANG_DM_CORE_MODULE
+#pragma clang module import DesktopMenuHybridAbi
+#else
+#include <nv/desktop_menu/nv_desktop_menu_core_abi.generated.h>
+#endif
+#undef NV_DETAIL_USE_CLANG_DM_CORE_MODULE
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -51,44 +67,6 @@ extern "C" {
 #define nv_dm_apple_dispatch_tray_event_for_test nv_dm_apple_rs_dispatch_tray_event_for_test
 #endif
 
-typedef struct NvDmAppleCapabilities {
-  uint8_t has_app_menu_bar;
-  uint8_t has_window_menu_bar;
-  uint8_t has_native_context_menu;
-  uint8_t has_system_tray;
-  uint8_t has_tray_title;
-  uint8_t has_tray_anchor_rect;
-  uint8_t has_tray_split_clicks;
-  uint8_t reserved;
-} NvDmAppleCapabilities;
-
-typedef struct NvDmAppleTrayAnchorRect {
-  float x;
-  float y;
-  float width;
-  float height;
-  float scale_factor;
-  uint32_t display_id;
-  uint8_t bar_edge;
-  uint8_t is_exact;
-  uint8_t reserved0;
-  uint8_t reserved1;
-} NvDmAppleTrayAnchorRect;
-
-typedef struct NvDmAppleItem {
-  uint32_t id;
-  uint32_t parent_id;
-  uint8_t kind;        /* MenuItemKind: 1..=6 */
-  uint8_t role;        /* PredefinedMenuRole: 0..=15 */
-  uint8_t enabled;
-  uint8_t checked;
-  uint16_t radio_group;
-  const uint8_t* label;
-  size_t label_len;
-  const uint8_t* accelerator;
-  size_t accelerator_len;
-} NvDmAppleItem;
-
 typedef struct NvDmApplePatch {
   uint32_t item_id;
   uint8_t has_label;
@@ -107,17 +85,9 @@ typedef struct NvDmAppleContextMenuReq {
   uint32_t reload_gen;
   float x;
   float y;
-  const NvDmAppleItem* items;
+  const NvDmCItemView* items;
   size_t item_count;
 } NvDmAppleContextMenuReq;
-
-typedef struct NvDmAppleTrayFrame {
-  uint32_t width;
-  uint32_t height;
-  uint16_t scale_x100;
-  const uint8_t* rgba;
-  size_t rgba_len;
-} NvDmAppleTrayFrame;
 
 typedef struct NvDmAppleTraySpec {
   uint32_t tray_id;
@@ -127,26 +97,14 @@ typedef struct NvDmAppleTraySpec {
   size_t tooltip_len;
   const uint8_t* accessible_label;
   size_t accessible_label_len;
-  const NvDmAppleTrayFrame* frames;
+  const NvDmCTrayFrameView* frames;
   size_t frame_count;
   uint8_t is_template;
   uint8_t visible;
   uint8_t menu_on_left_click;
-  const NvDmAppleItem* menu_items;
+  const NvDmCItemView* menu_items;
   size_t menu_item_count;
 } NvDmAppleTraySpec;
-
-typedef struct NvDmAppleTrayPatch {
-  uint32_t tray_id;
-  uint8_t has_title;
-  uint8_t has_tooltip;
-  uint8_t has_visible;
-  uint8_t visible;
-  const uint8_t* title;
-  size_t title_len;
-  const uint8_t* tooltip;
-  size_t tooltip_len;
-} NvDmAppleTrayPatch;
 
 typedef void (*nv_dm_apple_menu_action_cb)(
     void* ctx,
@@ -168,7 +126,7 @@ typedef void (*nv_dm_apple_tray_activated_cb)(
     uint32_t reload_gen,
     uint32_t tray_id,
     uint8_t trigger,
-    const NvDmAppleTrayAnchorRect* anchor);
+    const NvDmCTrayAnchorRect* anchor);
 
 typedef void (*nv_dm_apple_tray_availability_cb)(void* ctx, uint8_t available);
 
@@ -185,7 +143,7 @@ typedef struct NvDmAppleCallbacks {
 typedef struct NvDmAppleHost NvDmAppleHost;
 
 /* Returns capability flags (macOS: app menu + context menu + full tray; other Apple OSes: all 0). */
-void nv_dm_apple_capabilities(NvDmAppleCapabilities* out);
+void nv_dm_apple_capabilities(NvDmCCapabilities* out);
 
 NvDmAppleHost* nv_dm_apple_host_create(uint8_t apply_to_nsapp, NvDmAppleCallbacks callbacks);
 void nv_dm_apple_host_set_callbacks(NvDmAppleHost* host, NvDmAppleCallbacks callbacks);
@@ -198,13 +156,13 @@ void nv_dm_apple_unbind_window(NvDmAppleHost* host, uint32_t surface_id);
 
 int32_t nv_dm_apple_set_app_menu(
     NvDmAppleHost* host,
-    const NvDmAppleItem* items,
+    const NvDmCItemView* items,
     size_t item_count);
 
 int32_t nv_dm_apple_set_window_menu(
     NvDmAppleHost* host,
     uint32_t surface_id,
-    const NvDmAppleItem* items,
+    const NvDmCItemView* items,
     size_t item_count);
 
 int32_t nv_dm_apple_update_item(NvDmAppleHost* host, const NvDmApplePatch* patch);
@@ -215,14 +173,14 @@ int32_t nv_dm_apple_show_context_menu(
 
 int32_t nv_dm_apple_set_tray_icon(NvDmAppleHost* host, const NvDmAppleTraySpec* spec);
 
-int32_t nv_dm_apple_update_tray_icon(NvDmAppleHost* host, const NvDmAppleTrayPatch* patch);
+int32_t nv_dm_apple_update_tray_icon(NvDmAppleHost* host, const NvDmCTrayPatchView* patch);
 
 int32_t nv_dm_apple_remove_tray_icon(NvDmAppleHost* host, uint32_t tray_id);
 
 int32_t nv_dm_apple_get_tray_anchor_rect(
     const NvDmAppleHost* host,
     uint32_t tray_id,
-    NvDmAppleTrayAnchorRect* out_rect);
+    NvDmCTrayAnchorRect* out_rect);
 
 /* Inspection & native test helpers (macOS AppKit; no-op / 0 / NULL on iOS). */
 void* nv_dm_apple_app_menu_handle(const NvDmAppleHost* host);

@@ -98,16 +98,7 @@ impl DatePickerEventBufExt for EventBatchBuf {
         timestamp: TimestampUs,
         packed: i32,
     ) {
-        self.push_event(
-            DatePicker::KEY,
-            surface,
-            node,
-            timestamp,
-            DatePickerEvent::Change,
-            EventFlags::EMPTY,
-            [encode_date_payload(packed), 0, 0, 0, 0, 0],
-            &[],
-        );
+        self.push_event(nativeview_abi::TableEventInput { table: DatePicker::KEY, surface, node, timestamp, flags: EventFlags::EMPTY, payload: [encode_date_payload(packed), 0, 0, 0, 0, 0] }, DatePickerEvent::Change, &[]);
     }
 }
 
@@ -161,16 +152,7 @@ mod tests {
         let mut batch = EventBatchBuf::new();
         batch.push_date_picker_change(SurfaceId::ROOT, n, TimestampUs(10), 20261207);
         batch.push_date_picker_change(SurfaceId::ROOT, n, TimestampUs(20), DATE_NONE);
-        batch.push_event(
-            DatePicker::KEY,
-            SurfaceId::ROOT,
-            n,
-            TimestampUs(30),
-            DatePickerEvent::Change,
-            EventFlags::EMPTY,
-            [20260230, 0, 0, 0, 0, 0],
-            &[],
-        );
+        batch.push_event(nativeview_abi::TableEventInput { table: DatePicker::KEY, surface: SurfaceId::ROOT, node: n, timestamp: TimestampUs(30), flags: EventFlags::EMPTY, payload: [20260230, 0, 0, 0, 0, 0] }, DatePickerEvent::Change, &[]);
         let validated = batch.as_validated();
         assert_eq!(date_picker_event_value(&validated.get(0).unwrap()), Some(Some(20261207)));
         assert_eq!(date_picker_event_value(&validated.get(1).unwrap()), Some(None));

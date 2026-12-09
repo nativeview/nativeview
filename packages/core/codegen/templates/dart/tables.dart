@@ -2,8 +2,8 @@
 // Word-table keys, schema hashes, default rows, field specs, resource kinds, and value sets for
 // `TableReader` (web-safe). A `0xFF` word / bit means "none".
 {% if core %}
-import '../key64.dart';
-import '../table_reader.dart';
+import '../codec/key64.dart';
+import '../scene/table_reader.dart';
 {%- else %}
 import 'package:nativeview_host/nativeview_host.dart' show FieldKind, FieldSpec, Key64, NvTableInfo, OptEncoding;
 {%- endif %}

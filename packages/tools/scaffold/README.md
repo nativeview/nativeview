@@ -7,7 +7,7 @@ scalar|per-node:<max> --doc …` declares a scene fact ([INV:scene-facts-registe
 `nv codegen abi`. Written all or nothing, like modules.
 
 Renders a new capability module under `packages/modules/<cap>/` for `nv new module`
-([design/backend-slimming.md](../../../docs/design/backend-slimming.md) §3.3). Templates live in
+([design/archive/backend-slimming.md](../../../docs/design/archive/backend-slimming.md) §3.3). Templates live in
 `templates/` and are embedded with `include_str!`, so the CLI and the
 `[INV:module-scaffold-roundtrip]` guard render exactly the same bytes.
 

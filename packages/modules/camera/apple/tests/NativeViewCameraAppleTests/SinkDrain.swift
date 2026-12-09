@@ -315,10 +315,6 @@ final class EventSinkDrainBarrierTests: XCTestCase {
         let host = AppleCameraHost()
         let sinkBBox = AtomicCounterBox()
         let sinkCBox = AtomicCounterBox()
-        let sinkB = NvDirectEventSink(
-            sink_ctx: Unmanaged.passUnretained(sinkBBox).toOpaque(),
-            emit_fn: countingSinkTrampoline
-        )
         let sinkC = NvDirectEventSink(
             sink_ctx: Unmanaged.passUnretained(sinkCBox).toOpaque(),
             emit_fn: countingSinkTrampoline
@@ -340,7 +336,10 @@ final class EventSinkDrainBarrierTests: XCTestCase {
         // External thread begins draining `sinkA -> sinkB`.
         let externalSwapDone = DispatchSemaphore(value: 0)
         DispatchQueue.global(qos: .userInitiated).async {
-            host.setEventSink(sinkB)
+            host.setEventSink(NvDirectEventSink(
+                sink_ctx: Unmanaged.passUnretained(sinkBBox).toOpaque(),
+                emit_fn: countingSinkTrampoline
+            ))
             externalSwapDone.signal()
         }
         // Deterministically wait until the external thread owns the drain barrier and is waiting.

@@ -37,20 +37,20 @@ pub fn golden_events() -> EventBatchBuf {
     let mut b = EventBatchBuf::with_capacity(15, 160);
     b.push_focus(s, node(1), ts(10));
     b.push_press(s, node(2), ts(11), 1.5, -2.0);
-    b.push_scroll(s, node(3), ts(12), 0.0, 30.0, 300.0, 900.0);
-    b.push_table_event_text(VECTOR_TABLE, s, node(4), ts(13), EventId(0), EventFlags::EMPTY, [0; 6], "h\u{e9}\u{1F680}");
-    b.push_table_event_text(VECTOR_TABLE, s, node(4), ts(14), EventId(3), EventFlags::EMPTY, [0; 6], "\u{3042}");
-    b.push_layout(s, node(5), ts(15), 1.0, 2.0, 3.0, 4.0);
+    b.push_scroll(nativeview_abi::ScrollEventInput { surface: s, node: node(3), timestamp: ts(12), x: 0.0, y: 30.0, content_width: 300.0, content_height: 900.0 });
+    b.push_table_event_text(nativeview_abi::TableEventInput { table: VECTOR_TABLE, surface: s, node: node(4), timestamp: ts(13), flags: EventFlags::EMPTY, payload: [0; 6] }, EventId(0), "h\u{e9}\u{1F680}");
+    b.push_table_event_text(nativeview_abi::TableEventInput { table: VECTOR_TABLE, surface: s, node: node(4), timestamp: ts(14), flags: EventFlags::EMPTY, payload: [0; 6] }, EventId(3), "\u{3042}");
+    b.push_layout(nativeview_abi::LayoutEventInput { surface: s, node: node(5), timestamp: ts(15), x: 1.0, y: 2.0, width: 3.0, height: 4.0 });
     b.push_custom(s, node(6), ts(16), "submit", &[9, 8, 7]);
-    b.push_key_down(s, node(7), ts(17), "\u{e9}", "KeyE", mods | EventFlags::COMPOSING, 69);
-    b.push_key_up(s, node(7), ts(18), "MediaTrackPrevious", "MediaTrackPrevious", EventFlags::MOD_REPEAT, 177);
-    b.push_pointer(s, node(8), ts(19), InteractionEvent::PointerDown, 3.0, 4.0, 2, EventFlags::CAPTURE | EventFlags(1 << EventFlags::BUTTON_SHIFT));
+    b.push_key_down(nativeview_abi::KeyEventInput { surface: s, node: node(7), timestamp: ts(17), key: "\u{e9}", code: "KeyE", flags: mods | EventFlags::COMPOSING, key_code: 69 });
+    b.push_key_up(nativeview_abi::KeyEventInput { surface: s, node: node(7), timestamp: ts(18), key: "MediaTrackPrevious", code: "MediaTrackPrevious", flags: EventFlags::MOD_REPEAT, key_code: 177 });
+    b.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 2, flags: EventFlags::CAPTURE | EventFlags(1 << EventFlags::BUTTON_SHIFT), ..nativeview_abi::PointerEventInput::at(s, node(8), ts(19), InteractionEvent::PointerDown, 3.0, 4.0) });
     b.push_wheel(s, node(9), ts(20), 0.0, -12.5, EventFlags::MOD_CTRL);
-    b.push_table_event(VECTOR_TABLE, s, node(10), ts(21), EventId(3), EventFlags::EMPTY, [1, 2, 3, 4, 5, 6], &[1, 2]);
+    b.push_table_event(nativeview_abi::TableEventInput { table: VECTOR_TABLE, surface: s, node: node(10), timestamp: ts(21), flags: EventFlags::EMPTY, payload: [1, 2, 3, 4, 5, 6] }, EventId(3), &[1, 2]);
     b.push_custom_with_flags(s, node(11), ts(22), "close", &[], EventFlags::NO_BUBBLE);
-    b.push_pointer_ex_norm(s, node(12), ts(23), InteractionEvent::PointerUp, 5.0, 6.0, 3, 0, NV_POINTER_TYPE_TOUCH, true, EventFlags::EMPTY, None);
+    b.push_pointer(nativeview_abi::PointerEventInput { surface: s, node: node(12), timestamp: ts(23), event: InteractionEvent::PointerUp, x: 5.0, y: 6.0, pointer_id: 3, buttons: 0, pointer_type: NV_POINTER_TYPE_TOUCH, primary: true, flags: EventFlags::EMPTY, norm: None });
     let ext = NvPointerExt { pressure: 0.5, tilt_x: 30.0, twist: 90.0, width: 4.0, height: 6.0, ..NvPointerExt::default() };
-    let pushed = b.try_push_pointer_raw_ext(s, ts(24), InteractionEvent::PointerMove, 7.0, 8.0, 4, 1, NV_POINTER_TYPE_PEN, EventFlags::MOD_ALT, Some(ext), &[]);
+    let pushed = b.try_push_pointer_raw_ext(nativeview_abi::RawPointerInput { surface: s, timestamp: ts(24), event: InteractionEvent::PointerMove, x: 7.0, y: 8.0, pointer_id: 4, buttons: 1, pointer_type: NV_POINTER_TYPE_PEN, flags: EventFlags::MOD_ALT }, Some(ext), &[]);
     debug_assert!(pushed.is_ok());
     b
 }
@@ -129,10 +129,19 @@ mod tests {
         let rt = file("NvRuntimeAbi.java");
         assert!(rt.contains("public static final int STATUS_BUSY = 3;"));
         assert!(rt.contains(&format!("RUNTIME_SCHEMA_HASH = 0x{:016X}L", nativeview_abi::NV_RUNTIME_SCHEMA_HASH)));
-        let (java, cxx) = (file("NvJniFrame.java"), file("nv_jni_frame.generated.hpp"));
+        let (java, cxx, contract) = (
+            file("NvJniFrame.java"),
+            file("nv_jni_frame.generated.hpp"),
+            file("nv_java_contract.generated.hpp"),
+        );
         let m = crate::abi::jni_frame::JniFrameModel::new();
         let hash = format!("0x{:016X}", m.layout_hash);
         assert!(java.contains(&format!("LAYOUT_HASH = {hash}L;")) && cxx.contains(&format!("LAYOUT_HASH = {hash}ULL;")));
+        assert!(contract.contains(&format!("static_assert(0x{:016X}ULL == NV_RUNTIME_SCHEMA_HASH", nativeview_abi::NV_RUNTIME_SCHEMA_HASH)));
+        assert!(contract.contains(&format!("static_assert({hash}ULL == nv::jni_frame::LAYOUT_HASH")));
+        assert!(contract.contains("static_assert(3 == NV_RUNTIME_BUSY,"));
+        assert!(contract.contains("static_assert(1u == NV_MEASURE_FLAG_DRY_RUN,"));
+        assert!(contract.contains("static_assert(2u == NV_MEASURE_FLAG_IDEAL,"));
         for slot in m.header.iter().chain(&m.table_header).chain(&m.slabs).chain(&m.table_slabs) {
             assert!(java.contains(&format!("int {} = {};", slot.name, slot.index)), "{}", slot.name);
             assert!(cxx.contains(&format!("size_t {} = {}u;", slot.name, slot.index)), "{}", slot.name);

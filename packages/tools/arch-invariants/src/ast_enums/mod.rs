@@ -1,11 +1,10 @@
 //! Cross-file Rust AST checks for:
 //! 1. Structural same-file & cross-file duplicated enum match/assignment dispatch tables
-//!    (same-direction AND mirrored, enforced unconditionally with a shrink-only ratchet baseline).
+//!    (same-direction AND mirrored, enforced unconditionally at zero tolerance).
 //! 2. Duplicate `pub enum` definitions (by name and by identical unit-variant set across workspace),
 //!    redundant internal NV->NV enum/discriminant converters (by signature AND match body),
 //!    compact discriminant matches, and core enum<->str keyword tables (`Stage::Post1B1D`).
 
-mod baseline;
 mod converters;
 mod extract;
 mod fingerprint;
@@ -22,13 +21,9 @@ use std::sync::OnceLock;
 
 use crate::{
     is_cfg_test_attr, is_self_invariant_file, ParsedRustFile,
-    RepoIndex,
+    RepoIndex, Violation,
 };
 
-pub use baseline::{
-    evaluate_duplicates_with_ratchet, AllowlistedDuplicate, DuplicateMatchReport,
-    ALLOWLISTED_DUPLICATES,
-};
 pub use converters::scan_duplicate_enums_and_converters;
 pub use fingerprint::{
     scan_duplicate_enum_match_arms, scan_duplicate_enum_match_arms_with_crates, DuplicateKind,
@@ -142,10 +137,43 @@ fn workspace_match_sites(idx: &RepoIndex) -> &'static [MatchSite] {
     })
 }
 
-/// Runs the workspace-wide duplicate enum match/assignment fingerprinter and evaluates against
-/// `ALLOWLISTED_DUPLICATES` (ratcheted: new hits AND stale allowlist entries fail immediately).
-pub fn check_duplicate_enum_match_arms(idx: &RepoIndex) -> DuplicateMatchReport {
+/// Formats every detected duplicate enum match/assignment site as a zero-tolerance violation.
+pub fn format_duplicate_violations(duplicates: &[MatchDuplicate]) -> Vec<Violation> {
+    duplicates
+        .iter()
+        .map(|dup| {
+            let reason = match dup.kind {
+                DuplicateKind::SameDirection => format!(
+                    "Duplicated enum match/assignment dispatch on `{}` ({} identical arms, {} distinct bodies) between `{}` ({}:{}) and `{}` ({}:{}) — extract one shared helper/table",
+                    dup.enum_name,
+                    dup.overlap_arms,
+                    dup.distinct_bodies,
+                    dup.symbol_a,
+                    dup.file_a,
+                    dup.line_a,
+                    dup.symbol_b,
+                    dup.file_b,
+                    dup.line_b,
+                ),
+                DuplicateKind::Mirrored => format!(
+                    "Duplicated bidirectional/mirrored enum mapping on `{}` ({} mirrored arms) between `{}` ({}:{}) and `{}` ({}:{}) — generate from one source of truth",
+                    dup.enum_name,
+                    dup.overlap_arms,
+                    dup.symbol_a,
+                    dup.file_a,
+                    dup.line_a,
+                    dup.symbol_b,
+                    dup.file_b,
+                    dup.line_b,
+                ),
+            };
+            Violation::new(&dup.file_a, dup.line_a, &dup.snippet_a, reason)
+        })
+        .collect()
+}
+
+/// Runs the workspace-wide duplicate enum match/assignment fingerprinter at zero tolerance.
+pub fn check_duplicate_enum_match_arms(idx: &RepoIndex) -> Vec<Violation> {
     let sites = workspace_match_sites(idx);
-    let dups = find_duplicate_match_sites(sites);
-    evaluate_duplicates_with_ratchet(&dups, ALLOWLISTED_DUPLICATES)
+    format_duplicate_violations(&find_duplicate_match_sites(sites))
 }

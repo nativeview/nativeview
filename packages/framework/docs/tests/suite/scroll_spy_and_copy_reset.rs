@@ -202,15 +202,7 @@ impl DocsHarness {
     fn scroll_main(&mut self, y: f32, content_h: f32) {
         let main_id = self.find("docs-main-scroll");
         let mut batch = EventBatchBuf::new();
-        batch.push_scroll(
-            SurfaceId::ROOT,
-            main_id,
-            TimestampUs(self.frame * 16_000),
-            0.0,
-            y,
-            820.0,
-            content_h,
-        );
+        batch.push_scroll(nativeview_abi::ScrollEventInput { surface: SurfaceId::ROOT, node: main_id, timestamp: TimestampUs(self.frame * 16_000), x: 0.0, y, content_width: 820.0, content_height: content_h });
         if self.surface.dispatch_events(batch.as_validated()) {
             self.commit();
         }

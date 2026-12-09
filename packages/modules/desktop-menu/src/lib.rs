@@ -11,6 +11,7 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
+pub mod c_abi;
 pub mod spec;
 
 pub mod accelerator;
@@ -20,7 +21,7 @@ pub mod native;
 pub mod tree;
 pub mod validate;
 
-use std::mem::{offset_of, size_of};
+use std::mem::size_of;
 
 pub use accelerator::{Accelerator, AcceleratorKey, AcceleratorPlatform, Modifiers};
 pub use spec::{
@@ -74,15 +75,6 @@ pub const TRAY_ANCHOR_RECT_REPR_C_LEN: usize = 28;
 
 const _: () = {
     assert!(size_of::<DesktopMenuCapabilities>() == DESKTOP_MENU_CAPABILITIES_REPR_C_LEN);
-    assert!(offset_of!(DesktopMenuCapabilities, has_app_menu_bar) == 0);
-    assert!(offset_of!(DesktopMenuCapabilities, has_window_menu_bar) == 1);
-    assert!(offset_of!(DesktopMenuCapabilities, has_native_context_menu) == 2);
-    assert!(offset_of!(DesktopMenuCapabilities, has_system_tray) == 3);
-    assert!(offset_of!(DesktopMenuCapabilities, has_tray_title) == 4);
-    assert!(offset_of!(DesktopMenuCapabilities, has_tray_anchor_rect) == 5);
-    assert!(offset_of!(DesktopMenuCapabilities, has_tray_split_clicks) == 6);
-    assert!(offset_of!(DesktopMenuCapabilities, reserved) == 7);
-
     assert!(size_of::<TrayAnchorRect>() == TRAY_ANCHOR_RECT_REPR_C_LEN);
 };
 

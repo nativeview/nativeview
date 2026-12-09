@@ -18,21 +18,21 @@
 //!
 //! ```rust
 //! use nativeview_abi::{
-//!     EventBatchBuf, InteractionEvent, NodeId, SurfaceId, TimestampUs,
+//!     EventBatchBuf, EventFlags, InteractionEvent, KeyEventInput, NodeId, SurfaceId, TimestampUs,
 //! };
 //!
 //! let mut batch = EventBatchBuf::new();
 //! let button = NodeId::new(7, 1);
 //! batch.push_press(SurfaceId::ROOT, button, TimestampUs(12_500), 120.0, 48.0);
-//! batch.push_key_down(
-//!     SurfaceId::ROOT,
-//!     button,
-//!     TimestampUs(13_000),
-//!     "Enter",
-//!     "Enter",
-//!     nativeview_abi::EventFlags::EMPTY,
-//!     13,
-//! );
+//! batch.push_key_down(KeyEventInput {
+//!     surface: SurfaceId::ROOT,
+//!     node: button,
+//!     timestamp: TimestampUs(13_000),
+//!     key: "Enter",
+//!     code: "Enter",
+//!     flags: EventFlags::EMPTY,
+//!     key_code: 13,
+//! });
 //!
 //! let validated = batch.as_validated();
 //! assert_eq!(validated.len(), 2);
@@ -104,23 +104,23 @@ pub mod value;
 
 pub use appearance::{ColorScheme, ContrastLevel};
 pub use event::{
-    drag_event_forbids_payload_bytes, DragDropEvent, DragEventMeta, DragFileEntry, DragFileHandle,
+    drag_event_forbids_payload_bytes, DragDropEvent, DragEventInput, DragEventMeta, DragFileEntry,
+    DragFileHandle,
     DragOutcomeFlags, DragPayload, DragSessionId, DragSourceKind, EventBatchBuf, EventEnum,
-    EventSet, EventSetIter, EventValidationError,
-    InteractionEvent, LayoutEvent, NvEvent, NvEventBatch, RawEventBytes, ScrollEvent,
-    ValidatedEvent, ValidatedEvents, ValidatedEventsIter, MAX_DRAG_FILES,
-    MAX_DRAG_PAYLOAD_BYTES, NV_DRAG_MAX_FILES, NV_DRAG_MAX_PAYLOAD_BYTES,
-    NV_DRAG_OUTCOME_CANCELLED, NV_DRAG_OUTCOME_DROPPED, NV_DRAG_SOURCE_EXTERNAL_OS,
-    NV_DRAG_SOURCE_INTERNAL, NV_DROP_EFFECT_COPY, NV_DROP_EFFECT_LINK, NV_DROP_EFFECT_MOVE,
-    NV_DROP_EFFECT_NONE, NV_EVENT_ALIGN, NV_EVENT_INLINE_KEY_CAP, NV_EVENT_SIZE,
-    NV_EVENT_WIRE_HEADER_SIZE, NV_EVENT_WIRE_MAGIC, NV_EVENT_WIRE_VERSION,
-    is_pointer_kind, is_raw_pointer_kind, pointer_word3, NvPointerExt, NvPointerSample,
-    NV_POINTER_BUTTONS_MASK, NV_POINTER_EXT_SIZE, NV_POINTER_ID_ALL, NV_POINTER_MAX_COALESCED,
-    NV_POINTER_PRIMARY_BIT, NV_POINTER_RESERVED_MASK, NV_POINTER_SAMPLE_SIZE,
-    NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_PEN, NV_POINTER_TYPE_SHIFT, NV_POINTER_TYPE_TOUCH,
-    NV_TABLE_CUSTOM,
-    NV_TABLE_DRAG_DROP, NV_TABLE_INTERACTION, NV_TABLE_LAYOUT, NV_TABLE_SCROLL,
-    target_local_norm,
+    EventSet, EventSetIter, EventValidationError, InteractionEvent, KeyEventInput, LayoutEvent,
+    LayoutEventInput, NvEvent, NvEventBatch, PointerEventInput, RawEventBytes, RawPointerInput,
+    ResolvedPointerTarget, ScrollEvent, ScrollEventInput, TableEventInput, ValidatedEvent,
+    ValidatedEvents, ValidatedEventsIter, MAX_DRAG_FILES, MAX_DRAG_PAYLOAD_BYTES,
+    NV_DRAG_MAX_FILES, NV_DRAG_MAX_PAYLOAD_BYTES, NV_DRAG_OUTCOME_CANCELLED,
+    NV_DRAG_OUTCOME_DROPPED, NV_DRAG_SOURCE_EXTERNAL_OS, NV_DRAG_SOURCE_INTERNAL,
+    NV_DROP_EFFECT_COPY, NV_DROP_EFFECT_LINK, NV_DROP_EFFECT_MOVE, NV_DROP_EFFECT_NONE,
+    NV_EVENT_ALIGN, NV_EVENT_INLINE_KEY_CAP, NV_EVENT_SIZE, NV_EVENT_WIRE_HEADER_SIZE,
+    NV_EVENT_WIRE_MAGIC, NV_EVENT_WIRE_VERSION, is_pointer_kind, is_raw_pointer_kind,
+    pointer_word3, NvPointerExt, NvPointerSample, NV_POINTER_BUTTONS_MASK, NV_POINTER_EXT_SIZE,
+    NV_POINTER_ID_ALL, NV_POINTER_MAX_COALESCED, NV_POINTER_PRIMARY_BIT, NV_POINTER_RESERVED_MASK,
+    NV_POINTER_SAMPLE_SIZE, NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_PEN, NV_POINTER_TYPE_SHIFT,
+    NV_POINTER_TYPE_TOUCH, NV_TABLE_CUSTOM, NV_TABLE_DRAG_DROP, NV_TABLE_INTERACTION,
+    NV_TABLE_LAYOUT, NV_TABLE_SCROLL, target_local_norm,
 };
 pub use memory_pressure::{MemoryPressureLevel, NvMemoryTrimReport};
 pub use nativeview_abi_macros::{abi_aliases, abi_callbacks, abi_consts, EventEnum, NvAbi, NvCodec, ReprEnum};

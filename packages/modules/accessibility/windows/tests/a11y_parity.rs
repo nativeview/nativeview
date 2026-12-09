@@ -4,9 +4,12 @@ use core::ffi::{c_char, c_int, c_void};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+mod common;
+
+use common::PublishedScene;
+
 use accesskit::{Action, ActionData, ActionRequest, Live, Orientation, Role, TreeId};
-use nativeview_abi::table::NvTableView;
-use nativeview_abi::{NvLayoutRect, NvSceneView, NvScrollOffset};
+use nativeview_abi::NvScrollOffset;
 use nativeview_accessibility::{SetSemantics, TableSemantics};
 use nativeview_accessibility_windows::ffi::{
     nv_a11y_win_activate, nv_a11y_win_create, nv_a11y_win_destroy,
@@ -47,92 +50,6 @@ impl ResourceReader for MapResources {
             .get(&resource_id)
             .filter(|(k, _)| *k == expected_kind)
             .map(|(_, b)| b.as_slice())
-    }
-}
-
-struct PublishedScene {
-    tables: Vec<NvTableView>,
-    _dirty_buf: Vec<NodeId>,
-    rects: Vec<NvLayoutRect>,
-    scrolls: Vec<NvScrollOffset>,
-    dirty_indices: Vec<u32>,
-    removed_ids: Vec<u32>,
-    moved_indices: Vec<u32>,
-    dirty_resources: Vec<u32>,
-    frame_id: u64,
-    scene_epoch: u32,
-}
-
-impl PublishedScene {
-    fn build(
-        store: &NodeStore,
-        changes: &ChangeSet,
-        frame_id: u64,
-        scene_epoch: u32,
-        scrolls: Vec<NvScrollOffset>,
-    ) -> Self {
-        let mut tables = Vec::new();
-        let mut dirty_buf = Vec::new();
-        store.publish_table_views(changes, &mut tables, &mut dirty_buf);
-        let cap = store.node_rows().len();
-        let rects = (0..cap)
-            .map(|i| NvLayoutRect {
-                x: 0.0,
-                y: (i as f32) * 32.0,
-                width: 320.0,
-                height: 28.0,
-            })
-            .collect();
-        let mut dirty_indices: Vec<u32> = changes
-            .created
-            .iter()
-            .chain(changes.touched.iter())
-            .chain(changes.children.iter())
-            .map(|id| id.index() as u32)
-            .collect();
-        dirty_indices.sort_unstable();
-        dirty_indices.dedup();
-        let removed_ids = changes.removed.iter().map(|id| id.raw()).collect();
-        Self {
-            tables,
-            _dirty_buf: dirty_buf,
-            rects,
-            scrolls,
-            dirty_indices,
-            removed_ids,
-            moved_indices: Vec::new(),
-            dirty_resources: Vec::new(),
-            frame_id,
-            scene_epoch,
-        }
-    }
-
-    fn view(&self, store: &NodeStore) -> NvSceneView {
-        let rows = store.node_rows();
-        NvSceneView {
-            frame_id: self.frame_id,
-            scene_epoch: self.scene_epoch,
-            node_capacity: rows.len() as u32,
-            dirty_count: self.dirty_indices.len() as u32,
-            removed_count: self.removed_ids.len() as u32,
-            moved_count: self.moved_indices.len() as u32,
-            dirty_resource_count: self.dirty_resources.len() as u32,
-            text_slab_len: store.text_slab().len() as u32,
-            children_slab_len: store.children_slab().len() as u32,
-            table_count: self.tables.len() as u32,
-            scroll_count: self.scrolls.len() as u32,
-            rows: rows.as_ptr().cast(),
-            rects: self.rects.as_ptr(),
-            text_slab: store.text_slab().as_ptr(),
-            children_slab: store.children_slab().as_ptr().cast(),
-            dirty_indices: self.dirty_indices.as_ptr(),
-            removed_ids: self.removed_ids.as_ptr(),
-            moved_indices: self.moved_indices.as_ptr(),
-            dirty_resources: self.dirty_resources.as_ptr(),
-            tables: self.tables.as_ptr(),
-            scroll_offsets: self.scrolls.as_ptr(),
-            ..NvSceneView::default()
-        }
     }
 }
 
@@ -357,6 +274,8 @@ fn c_abi_lifecycle_wm_getobject_and_action_dispatch() {
             &view1,
             None,
             core::ptr::null_mut(),
+            None,
+            core::ptr::null_mut(),
             input.raw(),
             1.0,
             title.as_ptr().cast::<c_char>(),
@@ -375,16 +294,50 @@ fn c_abi_lifecycle_wm_getobject_and_action_dispatch() {
             &view1,
             None,
             core::ptr::null_mut(),
+            None,
+            core::ptr::null_mut(),
             input.raw(),
             1.0,
             title.as_ptr().cast::<c_char>(),
         );
+        // On Windows, pre-`WM_GETOBJECT` sync mirrors into the replica store without firing UIA
+        // updates until `handle_wm_getobject` activates `accesskit_windows::Adapter` (returns 0).
+        // On non-Windows test builds without an OS UIA adapter, `sync_scene` emits immediately (1).
+        #[cfg(windows)]
+        assert_eq!(synced, 0);
+        #[cfg(not(windows))]
         assert_eq!(synced, 1);
         assert_eq!(nv_a11y_win_handle_wm_getobject(handle, 0, -25, &mut lres), 1);
         assert_eq!(nv_a11y_win_handle_wm_getobject(handle, 0, -1, &mut lres), 0);
         nv_a11y_win_set_window_focus(handle, 0);
         nv_a11y_win_set_window_focus(handle, 1);
     }
+
+    // After `WM_GETOBJECT` activates the adapter, a subsequent scene mutation emits an incremental
+    // update (returns 1 on every platform, including live Windows UIA).
+    let mut changes2 = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<TextInput>(input).value("updated");
+        tx.commit_into(&mut changes2);
+    }
+    let pub2 = PublishedScene::build(&store, &changes2, 2, 1, vec![]);
+    let view2 = pub2.view(&store);
+    // SAFETY: `handle` and `view2` are live.
+    let synced2 = unsafe {
+        nv_a11y_win_sync_scene(
+            handle,
+            &view2,
+            None,
+            core::ptr::null_mut(),
+            None,
+            core::ptr::null_mut(),
+            input.raw(),
+            1.0,
+            title.as_ptr().cast::<c_char>(),
+        )
+    };
+    assert_eq!(synced2, 1);
 
     // Dispatch a SetValue action through the handle's ActionBridge.
     // SAFETY: `handle` is live.

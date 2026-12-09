@@ -27,6 +27,10 @@ import io.github.nativeview.android.TestResourceHost
 import io.github.nativeview.android.TestScene
 import io.github.nativeview.host.Rgba
 import io.github.nativeview.host.generated.NvTables
+import io.github.nativeview.modules.blur.NvBlurSurfaceView
+import io.github.nativeview.modules.blur.compose.NvBlurComposeComponent
+import io.github.nativeview.modules.blur.compose.NvBlurSnapshot
+import io.github.nativeview.modules.blur.generated.NvBlurTables
 import io.github.nativeview.modules.button.NvButtonAndroidComponent
 import io.github.nativeview.modules.button.compose.NvButtonComposeComponent
 import io.github.nativeview.modules.button.compose.NvButtonSnapshot
@@ -178,8 +182,8 @@ class NvStandardAndroidComponentsTest {
     fun standardPackRegistersResolvesAndPaintsAllEightComponentsInOneScene() {
         val compose = NvStandardAndroidComponents.composeRegistry()
         val android = NvStandardAndroidComponents.androidRegistry()
-        assertEquals(19, compose.size)
-        assertEquals(19, android.size())
+        assertEquals(20, compose.size)
+        assertEquals(20, android.size())
 
         val svgBytes = SvgFixture.picture
         val chartSpecBytes = ChartTestFixtures.sampleSpec(ChartModel.Kind.BAR)
@@ -206,6 +210,7 @@ class NvStandardAndroidComponentsTest {
             .node(18, 1, 0f, 424f, 156f, 36f) // time-picker
             .node(19, 1, 170f, 424f, 94f, 32f) // stepper
             .node(20, 1, 0f, 468f, 40f, 40f) // gpu-surface
+            .node(21, 1, 50f, 470f, 120f, 48f) // blur
 
         scene.table(NvTables.Typography.KEY, NvTables.Typography.WORDS)
             .set(1, NvTables.Typography.COLOR, packRgba(240, 240, 245, 255))
@@ -228,6 +233,7 @@ class NvStandardAndroidComponentsTest {
         val tpTbl = scene.table(NvTimePickerTables.TimePicker.KEY, NvTimePickerTables.TimePicker.WORDS)
         val stTbl = scene.table(NvStepperTables.Stepper.KEY, NvStepperTables.Stepper.WORDS)
         val gpuTbl = scene.table(NvGpuCanvasTables.GpuSurface.KEY, NvGpuCanvasTables.GpuSurface.WORDS)
+        val blurTbl = scene.table(NvBlurTables.BlurSurface.KEY, NvBlurTables.BlurSurface.WORDS)
 
         svgTbl.set(2, NvSvgTables.Svg.PICTURE, 10)
         toggleTbl.set(4, NvToggleTables.Toggle.CHECKED, true)
@@ -265,6 +271,9 @@ class NvStandardAndroidComponentsTest {
             .set(19, NvStepperTables.Stepper.STEP, 1f)
         gpuTbl.set(20, NvGpuCanvasTables.GpuSurface.SURFACE_ID, 77)
             .set(20, NvGpuCanvasTables.GpuSurface.FRAME_REV, 1)
+        blurTbl.set(21, NvBlurTables.BlurSurface.MATERIAL, NvBlurTables.Values.BlurMaterial.THICK)
+            .set(21, NvBlurTables.BlurSurface.INTENSITY, 0.5f)
+            .set(21, NvBlurTables.BlurSurface.TINT, packRgba(30, 80, 180, 128))
 
         scene.primary(2, 1)
             .primary(4, 2)
@@ -284,6 +293,7 @@ class NvStandardAndroidComponentsTest {
             .primary(18, 16)
             .primary(19, 17)
             .primary(20, 18)
+            .primary(21, 19)
 
         val selectOptBytes = SelectModel.encodeOptions(listOf(SelectModel.Option("a", "Alpha", false)))!!
         val segOptBytes = SegmentedControlModel.encodeOptions(
@@ -428,6 +438,10 @@ class NvStandardAndroidComponentsTest {
         }
         assertTrue(countNonZeroCompose(gpuComposeImg) > 100)
 
+        val blurNode = state[scene.id(21)]!!
+        assertTrue(compose.componentAtSlot(blurNode.componentSlot) is NvBlurComposeComponent)
+        assertEquals(12f, (blurNode.component as NvBlurSnapshot).blurRadiusDp, 0.001f)
+
         // 2. Android Views: paint leaves + native widgets (ImageView, EditText, Button, Switch, ProgressBar).
         val host = TestResourceHost()
         host.put(10, SvgPicture.KIND, ByteBuffer.wrap(svgBytes))
@@ -508,6 +522,10 @@ class NvStandardAndroidComponentsTest {
         val gpuAndroidBmp = drawAndroidBitmap(gpuPv, 40, 40)
         assertTrue(countNonZeroAndroid(gpuAndroidBmp) > 100)
         GpuSurfaceFrameStore.shared().removeSurface(77)
+
+        val blurView = renderer.viewOf(scene.id(21)) as NvBlurSurfaceView
+        assertTrue(blurView.hasRenderEffect())
+        assertEquals(12f, blurView.blurRadiusPx(), 0.001f)
     }
 
     @Test

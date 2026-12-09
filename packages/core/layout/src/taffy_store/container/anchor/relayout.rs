@@ -3,7 +3,7 @@
 
 use std::cell::RefCell;
 
-use nativeview_engine::{InteractionTracker, Viewport};
+use nativeview_engine::{InteractionTracker, LayoutRect, Viewport};
 use nativeview_store::{Length, NodeId, NodeStore};
 use nativeview_tables::tables::{
     AnchorSizeMatch, Layout as NvLayout, Overlay, ResolvedAnchorFallback, Responsive,
@@ -38,6 +38,14 @@ fn clamp_axis(val: f32, min: Option<f32>, max: Option<f32>) -> f32 {
         v = v.max(mn);
     }
     v
+}
+
+/// Borrowed scratch state for queuing nested anchored descendants for re-resolution.
+pub(super) struct NestedAnchorQueue<'a> {
+    pub(super) done_mark: u32,
+    pub(super) resolved_marks: &'a mut [u32],
+    pub(super) stack: &'a mut Vec<NodeId>,
+    pub(super) re_resolve: &'a mut Vec<NodeId>,
 }
 
 impl TaffyStoreLayout {
@@ -87,37 +95,35 @@ impl TaffyStoreLayout {
     }
 
     /// Re-lays out a hoisted overlay subtree `id` with matched anchor dimensions
-    /// `(known_w, known_h)` (clamped by `id`'s `min_*`/`max_*`), updating `id` and all its
-    /// children's committed rects.
-    #[allow(clippy::too_many_arguments)]
+    /// `known_size = (known_w, known_h)` (clamped by `id`'s `min_*`/`max_*`), updating `id` and
+    /// all its children's committed rects.
     pub(crate) fn relayout_overlay_with_size(
         &mut self,
         store: &NodeStore,
         root: NodeId,
         id: NodeId,
-        known_w: Option<f32>,
-        known_h: Option<f32>,
+        known_size: (Option<f32>, Option<f32>),
         viewport: Viewport,
         interaction: Option<&InteractionTracker>,
     ) -> Option<(f32, f32)> {
         if !store.is_live(id) || !self.has_valid_rect(id) {
             return None;
         }
+        let (known_w, known_h) = known_size;
         let size_match = match (known_w.is_some(), known_h.is_some()) {
             (true, true) => AnchorSizeMatch::Both,
             (true, false) => AnchorSizeMatch::Width,
             (false, true) => AnchorSizeMatch::Height,
             (false, false) => return None,
         };
-        let (clamped_w, clamped_h) =
+        let clamped =
             self.clamp_matched_size(store, id, size_match, known_w, known_h, viewport);
         let cur = self.rects[id.index()];
         let (out_w, out_h) = self.compute_anchored_subtree_layout(
             store,
             root,
             id,
-            clamped_w,
-            clamped_h,
+            clamped,
             viewport,
             interaction,
         );
@@ -125,10 +131,12 @@ impl TaffyStoreLayout {
             store,
             root,
             id,
-            cur.x,
-            cur.y,
-            out_w,
-            out_h,
+            LayoutRect {
+                x: cur.x,
+                y: cur.y,
+                width: out_w,
+                height: out_h,
+            },
             interaction,
         );
         Some((out_w, out_h))
@@ -248,32 +256,28 @@ impl TaffyStoreLayout {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn queue_nested_anchored_descendants(
         &self,
         store: &NodeStore,
         root: NodeId,
         interaction: Option<&InteractionTracker>,
-        done_mark: u32,
-        resolved_marks: &mut [u32],
-        stack: &mut Vec<NodeId>,
-        re_resolve: &mut Vec<NodeId>,
+        queue: &mut NestedAnchorQueue<'_>,
     ) {
-        stack.clear();
-        stack.extend_from_slice(store.children(root));
-        while let Some(nid) = stack.pop() {
+        queue.stack.clear();
+        queue.stack.extend_from_slice(store.children(root));
+        while let Some(nid) = queue.stack.pop() {
             if !store.is_live(nid) || store.is_inline(nid) || self.top_layer.is_hoisted(nid) {
                 continue;
             }
             if self.is_eligible_in_tree_anchor(store, nid, interaction) {
                 let cidx = nid.index();
-                if cidx < resolved_marks.len() && resolved_marks[cidx] == done_mark {
-                    resolved_marks[cidx] = 0;
-                    re_resolve.push(nid);
+                if cidx < queue.resolved_marks.len() && queue.resolved_marks[cidx] == queue.done_mark {
+                    queue.resolved_marks[cidx] = 0;
+                    queue.re_resolve.push(nid);
                 }
             }
             if !store.is_inline_context_root(nid) {
-                stack.extend_from_slice(store.children(nid));
+                queue.stack.extend_from_slice(store.children(nid));
             }
         }
     }
@@ -344,17 +348,16 @@ impl TaffyStoreLayout {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn compute_anchored_subtree_layout(
         &mut self,
         store: &NodeStore,
         root: NodeId,
         id: NodeId,
-        known_w: Option<f32>,
-        known_h: Option<f32>,
+        known_size: (Option<f32>, Option<f32>),
         viewport: Viewport,
         interaction: Option<&InteractionTracker>,
     ) -> (f32, f32) {
+        let (known_w, known_h) = known_size;
         let enclosing = if self.container_node_count > 0 || self.has_anchor_fallbacks {
             scope_with_anchors(
                 store,
@@ -438,16 +441,12 @@ impl TaffyStoreLayout {
         (out.size.width, out.size.height)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn commit_anchored_subtree_round(
         &mut self,
         store: &NodeStore,
         root: NodeId,
         id: NodeId,
-        x: f32,
-        y: f32,
-        w: f32,
-        h: f32,
+        rect: LayoutRect,
         interaction: Option<&InteractionTracker>,
     ) {
         let enclosing = if self.container_node_count > 0 || self.has_anchor_fallbacks {
@@ -462,8 +461,16 @@ impl TaffyStoreLayout {
         };
         self.boxes[id.index()].x = 0.0;
         self.boxes[id.index()].y = 0.0;
-        self.boxes[id.index()].w = w;
-        self.boxes[id.index()].h = h;
-        let _ = self.commit_round_boundary(store, root, id, (x, y), enclosing, false, interaction);
+        self.boxes[id.index()].w = rect.width;
+        self.boxes[id.index()].h = rect.height;
+        let _ = self.commit_round_boundary(
+            store,
+            root,
+            id,
+            (rect.x, rect.y),
+            enclosing,
+            false,
+            interaction,
+        );
     }
 }

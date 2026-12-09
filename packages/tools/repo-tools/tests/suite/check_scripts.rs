@@ -269,12 +269,47 @@ fn test_affected_runs_nextest_and_doctests_for_the_affected_packages() {
     let nextest = out.stdout.lines().find(|l| l.starts_with("cargo nextest run")).expect("nextest line");
     assert!(nextest.contains("package(=nativeview-svg-skia)"), "{nextest}");
     assert!(!nextest.contains("package(=nativeview-arch-invariants)"), "arch invariants run in their own rule: {nextest}");
+    let ex_check = out
+        .stdout
+        .lines()
+        .find(|l| l.starts_with("cargo check") && l.contains("packages/modules/svg/example/Cargo.toml"))
+        .expect("affected module example check");
+    assert!(ex_check.contains("--all-targets") && ex_check.contains("/module-examples"), "{ex_check}");
     let all = test_affected(&["--files", "rust-toolchain.toml"], &[]);
     assert!(all.stdout.contains("workspace tests: all packages"), "{}", all.all());
     assert!(all.stdout.contains("cargo nextest run --locked --workspace --exclude nativeview-arch-invariants"), "{}", all.stdout);
     for bad in [&["--files"][..], &["--diff", "a", "b"], &["--all", "x"], &[]] {
         assert_eq!(test_affected(bad, &[]).code, 2, "{bad:?}");
     }
+}
+
+#[test]
+fn check_module_examples_dedups_and_uses_shared_target_dir() {
+    let out = fake_cargo(
+        "check-module-examples.sh",
+        &[
+            "--no-web",
+            "--files",
+            "packages/modules/svg/src/lib.rs",
+            "packages/modules/svg/example/src/app.rs",
+            "packages/modules/button/src/lib.rs",
+            "packages/core/layout/src/lib.rs",
+        ],
+        &[],
+    );
+    assert_eq!(out.code, 0, "{}", out.all());
+    let checks: Vec<&str> = out.stdout.lines().filter(|l| l.starts_with("cargo check")).collect();
+    assert_eq!(checks.len(), 1, "svg deduped once, button has no example: {checks:?}");
+    assert!(checks[0].contains("--manifest-path packages/modules/svg/example/Cargo.toml"), "{}", checks[0]);
+    assert!(checks[0].contains("--all-targets") && checks[0].contains("/module-examples"), "{}", checks[0]);
+    // Non-module files are a silent no-op.
+    let noop = fake_cargo("check-module-examples.sh", &["--no-web", "--files", "packages/core/layout/src/lib.rs"], &[]);
+    assert_eq!(noop.code, 0, "{}", noop.all());
+    assert!(noop.stdout.trim().is_empty(), "{}", noop.stdout);
+    // Failures propagate non-zero exit status.
+    let fail = fake_cargo("check-module-examples.sh", &["--no-web", "svg"], &[("check*", 101)]);
+    assert_eq!(fail.code, 1, "{}", fail.all());
+    assert!(fail.stderr.contains("svg native (exit 101)"), "{}", fail.stderr);
 }
 
 #[test]

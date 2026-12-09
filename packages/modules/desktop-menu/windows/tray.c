@@ -220,8 +220,8 @@ int32_t nv_dm_win_set_tray_icon(NvDmWinHost* host, const NvDmWinTraySpec* spec) 
   int32_t v = nv_dm_c_validate_tray_spec(
       spec->tray_id, spec->title, spec->title_len, spec->tooltip, spec->tooltip_len,
       spec->accessible_label, spec->accessible_label_len,
-      (const NvDmCTrayFrameView*)spec->frames, spec->frame_count,
-      (const NvDmCItemView*)spec->menu_items, spec->menu_item_count);
+      spec->frames, spec->frame_count,
+      spec->menu_items, spec->menu_item_count);
   if (v != NV_DM_OK) return v;
   if (host == NULL) return NV_DM_WIN_INVALID_ARG;
 
@@ -244,14 +244,14 @@ int32_t nv_dm_win_set_tray_icon(NvDmWinHost* host, const NvDmWinTraySpec* spec) 
 
 typedef struct UpdateTrayArgs {
   NvDmWinHost* host;
-  const NvDmWinTrayPatch* patch;
+  const NvDmCTrayPatchView* patch;
   int32_t rc;
 } UpdateTrayArgs;
 
 static void dm_update_tray_work(void* raw) {
   UpdateTrayArgs* a = (UpdateTrayArgs*)raw;
   NvDmWinHost* h = a->host;
-  const NvDmWinTrayPatch* patch = a->patch;
+  const NvDmCTrayPatchView* patch = a->patch;
 
 #ifdef _WIN32
   HWND hwnd = NULL;
@@ -338,9 +338,9 @@ static void dm_update_tray_work(void* raw) {
   a->rc = NV_DM_WIN_OK;
 }
 
-int32_t nv_dm_win_update_tray_icon(NvDmWinHost* host, const NvDmWinTrayPatch* patch) {
+int32_t nv_dm_win_update_tray_icon(NvDmWinHost* host, const NvDmCTrayPatchView* patch) {
   if (patch == NULL) return NV_DM_WIN_INVALID_ARG;
-  int32_t v = nv_dm_c_validate_tray_patch((const NvDmCTrayPatchView*)patch);
+  int32_t v = nv_dm_c_validate_tray_patch(patch);
   if (v != NV_DM_OK) return v;
   if (host == NULL) return NV_DM_WIN_INVALID_ARG;
 
@@ -435,7 +435,7 @@ int32_t nv_dm_win_remove_tray_icon(NvDmWinHost* host, uint32_t tray_id) {
 int32_t nv_dm_win_get_tray_anchor_rect(
     const NvDmWinHost* host,
     uint32_t tray_id,
-    NvDmWinTrayAnchorRect* out_rect) {
+    NvDmCTrayAnchorRect* out_rect) {
   if (tray_id == 0u || host == NULL || out_rect == NULL) return NV_DM_WIN_INVALID_ARG;
   memset(out_rect, 0, sizeof(*out_rect));
 #ifdef _WIN32
@@ -469,7 +469,7 @@ uint8_t nv_dm_win_dispatch_tray_event(
     NvDmWinHost* host,
     uint32_t tray_id,
     uint8_t trigger,
-    const NvDmWinTrayAnchorRect* anchor) {
+    const NvDmCTrayAnchorRect* anchor) {
   if (host == NULL) return 0u;
   dm_lock(host);
   uint8_t exists = dm_find_tray_locked(host, tray_id) != NULL ? 1u : 0u;

@@ -161,7 +161,7 @@ fn mock_swift_repo(root: &Path) {
         ("app-scene", "AppScene", "app_scene", "NV_MOD_APP_SCENE_SERVICE_ID", &["nv_app_scene_surface_policy.generated.h", "policy.h"]),
         ("camera", "Camera", "camera", "NV_MOD_CAMERA_SERVICE_ID", &["nv_camera_policy.generated.h"]),
         ("clipboard", "Clipboard", "clipboard", "NV_MOD_CLIPBOARD_SERVICE_ID", &[]),
-        ("desktop-menu", "DesktopMenu", "desktop_menu", "NV_MOD_DESKTOP_MENU_SERVICE_ID", &[]),
+        ("desktop-menu", "DesktopMenu", "desktop_menu", "NV_MOD_DESKTOP_MENU_SERVICE_ID", &["nv_desktop_menu_core_abi.generated.h"]),
         ("filesystem", "Filesystem", "filesystem", "NV_MOD_FILESYSTEM_SERVICE_ID", &[]),
         ("haptics", "Haptics", "haptics", "NV_MOD_HAPTICS_SERVICE_ID", &[]),
         ("linking", "Linking", "linking", "NV_MOD_LINKING_SERVICE_ID", &[]),
@@ -248,6 +248,7 @@ fn swift_mirror_with_explicit_url_and_checksum() {
         .collect();
     assert_eq!(products, WAVE1_SWIFT_PRODUCTS);
     assert!(out.join("Sources/CameraHybridAbi/include/nv/camera/nv_camera_policy.generated.h").is_file());
+    assert!(out.join("Sources/DesktopMenuHybridAbi/include/nv/desktop_menu/nv_desktop_menu_core_abi.generated.h").is_file());
     assert!(get(&out, "Sources/CameraHybridAbi/include/module.modulemap").contains("nv/camera/nv_camera_policy.generated.h"));
 
     assert_eq!(pkg.matches(".binaryTarget(").count(), 1);
@@ -374,17 +375,72 @@ fn tar_gz_entries(path: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
     out
 }
 
+const SDK_SHIPPED_MODULES: [&str; 8] =
+    ["clipboard", "canvas", "video", "webview", "blur", "storage", "web-element", "layout-yoga"];
+const SDK_EXCLUDED_MODULES: [&str; 4] = ["proto-l0", "proto-l1", "deferred-mod", "audio"];
+
+fn sample_progress_json() -> String {
+    let mut modules = Vec::new();
+    for (id, level, disp) in [
+        ("blur", "L2", "keep-and-wire"),
+        ("canvas", "L2", "keep-and-harden"),
+        ("clipboard", "L2", "keep-and-harden"),
+        ("deferred-mod", "L2", "defer"),
+        ("layout-yoga", "L2", "keep"),
+        ("proto-l0", "L0", "implement"),
+        ("proto-l1", "L1", "keep-and-harden"),
+        ("storage", "L3", "keep"),
+        ("video", "L2", "keep-and-harden"),
+        ("web-element", "L3", "keep"),
+        ("webview", "L2", "keep-and-harden"),
+    ] {
+        modules.push(serde_json::json!({
+            "id": id,
+            "category": "system",
+            "level": level,
+            "direct_spec": false,
+            "leaves": {},
+            "disposition": disp,
+            "summary": format!("{id} summary"),
+        }));
+    }
+    let doc = serde_json::json!({
+        "schema_version": 1,
+        "updated": "2026-12-09",
+        "rubric": {
+            "L0": { "name": "L0", "definition": "stub" },
+            "L1": { "name": "L1", "definition": "proto" },
+            "L2": { "name": "L2", "definition": "core" },
+            "L3": { "name": "L3", "definition": "prod" },
+            "L4": { "name": "L4", "definition": "gold" }
+        },
+        "areas": {
+            "core": [],
+            "backends": [],
+            "framework": [],
+            "modules": modules,
+            "tools": [],
+            "hosts": [],
+            "examples": []
+        },
+        "deferred_modules": [
+            { "id": "audio", "reason": "Deleted L0 stub" }
+        ],
+        "ui_maturity": { "tiers": [], "traps": [] }
+    });
+    serde_json::to_string_pretty(&doc).expect("serialize progress json")
+}
+
 fn sdk_repo(root: &Path) {
     put(root, "cxx/cmake/nativeviewConfig.cmake", "# config\n");
     put(root, "packages/core/host-cxx/include/nv/generated/nv_abi.generated.h", "#pragma once\n");
     put(root, "packages/core/abi/src/runtime/mod.rs", "    pub const NV_RUNTIME_ABI_VERSION: u32 = 16;\n");
+    put(root, "docs/progress.json", sample_progress_json());
 }
 
 fn package_sdk(args: &[&str], env: &[(&str, &str)]) -> Run {
     script("scripts/package-sdk.sh", args, env)
 }
-
-const SDK_L1: [&str; 8] = ["canvas", "video", "webview", "blur", "storage", "web-element", "layout-yoga", "nitro-bridge"];
 
 #[test]
 fn package_sdk_skip_codegen_layout_exclusions_and_determinism() {
@@ -400,8 +456,11 @@ fn package_sdk_skip_codegen_layout_exclusions_and_determinism() {
     put(&repo, "packages/backends/qt/CMakeLists.txt", "# qt\n");
     put(&repo, "packages/modules/clipboard/cxx/clip.generated.h", "#pragma once\n");
     put(&repo, "packages/modules/clipboard/e2e/skip.txt", "excluded\n");
-    for l1 in SDK_L1 {
-        put(&repo, &format!("packages/modules/{l1}/excluded.txt"), "excluded\n");
+    for shipped in SDK_SHIPPED_MODULES {
+        put(&repo, &format!("packages/modules/{shipped}/shipped.txt"), "shipped\n");
+    }
+    for excluded in SDK_EXCLUDED_MODULES {
+        put(&repo, &format!("packages/modules/{excluded}/excluded.txt"), "excluded\n");
     }
     let (o1, o2) = (d.path().join("sdk-out-1"), d.path().join("sdk-out-2"));
     for o in [&o1, &o2] {
@@ -421,8 +480,17 @@ fn package_sdk_skip_codegen_layout_exclusions_and_determinism() {
     assert!(entries.contains_key("nativeview-sdk-v0.1.0/generated-files.sha256"));
     assert!(!entries.contains_key("nativeview-sdk-v0.1.0/hosts/skia-shell/Cargo.toml"));
     assert!(!entries.keys().any(|n| n.contains("/e2e/")));
-    for l1 in SDK_L1 {
-        assert!(!entries.keys().any(|n| n.contains(&format!("packages/modules/{l1}"))), "{l1} shipped");
+    for shipped in SDK_SHIPPED_MODULES {
+        assert!(
+            entries.contains_key(&format!("nativeview-sdk-v0.1.0/packages/modules/{shipped}/shipped.txt")),
+            "L2/L3 module {shipped} must be staged"
+        );
+    }
+    for excluded in SDK_EXCLUDED_MODULES {
+        assert!(
+            !entries.keys().any(|n| n.contains(&format!("packages/modules/{excluded}/"))),
+            "L0/L1/defer module {excluded} must be excluded"
+        );
     }
     let m: serde_json::Value =
         serde_json::from_slice(&entries["nativeview-sdk-v0.1.0/sdk-manifest.json"]).expect("manifest");
@@ -433,6 +501,78 @@ fn package_sdk_skip_codegen_layout_exclusions_and_determinism() {
     assert_eq!(m["cmake_config"], "CMakeLists.txt");
     assert_eq!(m["generated_sha256_file"], "generated-files.sha256");
     assert_eq!(m["generated_files_manifest"], "generated-files.sha256");
+}
+
+#[test]
+fn sdk_stage_fails_clearly_on_missing_or_corrupt_progress_json() {
+    let d = tmp();
+    let repo = d.path().join("sdk-bad-progress");
+    sdk_repo(&repo);
+    let stage = d.path().join("stage-missing");
+
+    // 1. Missing docs/progress.json fails clearly.
+    std::fs::remove_file(repo.join("docs/progress.json")).expect("rm progress.json");
+    let r_missing = nv_repo(
+        &[
+            "release", "sdk-stage",
+            "--repo-root", s(&repo),
+            "--stage", s(&stage),
+            "--version", "0.1.0",
+            "--git-sha", "0123456789abcdef",
+        ],
+        None,
+    );
+    assert_ne!(r_missing.code, 0);
+    assert!(
+        r_missing.stderr.contains("docs/progress.json"),
+        "expected missing docs/progress.json error, got: {}",
+        r_missing.stderr
+    );
+
+    // 2. Corrupt docs/progress.json fails clearly.
+    put(&repo, "docs/progress.json", "{ not valid json");
+    let r_corrupt = nv_repo(
+        &[
+            "release", "sdk-stage",
+            "--repo-root", s(&repo),
+            "--stage", s(&d.path().join("stage-corrupt")),
+            "--version", "0.1.0",
+            "--git-sha", "0123456789abcdef",
+        ],
+        None,
+    );
+    assert_ne!(r_corrupt.code, 0);
+    assert!(
+        r_corrupt.stderr.contains("docs/progress.json"),
+        "expected corrupt docs/progress.json error, got: {}",
+        r_corrupt.stderr
+    );
+
+    // 3. Unlisted directory under packages/modules/ fails clearly instead of silently shipping.
+    put(&repo, "docs/progress.json", sample_progress_json());
+    put(&repo, "packages/modules/clipboard/shipped.txt", "shipped\n");
+    put(&repo, "packages/modules/untracked-mystery/leak.txt", "must not ship\n");
+    let unlisted_stage = d.path().join("stage-unlisted");
+    let r_unlisted = nv_repo(
+        &[
+            "release", "sdk-stage",
+            "--repo-root", s(&repo),
+            "--stage", s(&unlisted_stage),
+            "--version", "0.1.0",
+            "--git-sha", "0123456789abcdef",
+        ],
+        None,
+    );
+    assert_ne!(r_unlisted.code, 0);
+    assert!(
+        r_unlisted.stderr.contains("untracked-mystery") && r_unlisted.stderr.contains("docs/progress.json"),
+        "expected unlisted module error mentioning untracked-mystery and docs/progress.json, got: {}",
+        r_unlisted.stderr
+    );
+    assert!(
+        !unlisted_stage.join("packages/modules/untracked-mystery").exists(),
+        "unlisted module must not be staged"
+    );
 }
 
 #[test]

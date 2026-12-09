@@ -1,6 +1,6 @@
 //! Reusable scratch buffers and zero-allocation MTU-bounded frame packing for [`PresenceTable`].
 
-use nativeview_interop::crdt::PeerId;
+use nativeview_crdt::PeerId;
 
 use super::{PresenceTable, HARD_MAX_PRESENCE_PEERS};
 use crate::error::SyncError;

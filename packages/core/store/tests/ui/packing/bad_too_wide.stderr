@@ -1,0 +1,23 @@
+error[E0080]: evaluation panicked: table exceeds 32 words; split it
+ --> tests/ui/packing/bad_too_wide.rs:3:10
+  |
+3 | #[derive(NvTable)]
+  |          ^^^^^^^ evaluation of `_::__NV_LAYOUT` failed inside this call
+  |
+note: inside `nativeview_store::__private::pack_table::<17>`
+ --> $RUST/core/src/panic.rs
+  |
+  = note: the failure occurred here
+  |
+ ::: $WORKSPACE/packages/core/abi/src/table/pack.rs
+  |
+  |                 assert!(next_word + 2 <= MAX_TABLE_WORDS, "table exceeds 32 words; split it");
+  |                 ----------------------------------------------------------------------------- in this macro invocation
+
+note: erroneous constant encountered
+ --> tests/ui/packing/bad_too_wide.rs:3:10
+  |
+3 | #[derive(NvTable)]
+  |          ^^^^^^^
+  |
+  = note: this note originates in the derive macro `NvTable` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -9,24 +9,36 @@ use super::{
     DragSourceKind, MAX_DRAG_PAYLOAD_BYTES,
 };
 use crate::event::{
-    DragDropEvent, EventBatchBuf, EventValidationError, NvEvent, ValidatedEvent,
+    DragDropEvent, EventBatchBuf, EventValidationError, NvEvent, TableEventInput, ValidatedEvent,
     NV_TABLE_DRAG_DROP,
 };
+
+/// Input fields for pushing a [`DragDropEvent`] into an [`EventBatchBuf`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DragEventInput {
+    /// Target surface identifier.
+    pub surface: SurfaceId,
+    /// Target node identifier.
+    pub node: NodeId,
+    /// Monotonic event timestamp in microseconds.
+    pub timestamp: TimestampUs,
+    /// Surface-space X coordinate in logical pixels.
+    pub x: f32,
+    /// Surface-space Y coordinate in logical pixels.
+    pub y: f32,
+    /// Packed drag session metadata.
+    pub meta: DragEventMeta,
+    /// Event modifier and framing flags.
+    pub flags: EventFlags,
+}
 
 impl EventBatchBuf {
     /// Pushes a [`DragDropEvent`] with bounded binary payload bytes, rejecting oversized payloads
     /// or non-empty bytes on `DragMove`/`DragOver`/`DragLeave`.
-    #[allow(clippy::too_many_arguments)]
     pub fn try_push_drag_event(
         &mut self,
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
         event: DragDropEvent,
-        x: f32,
-        y: f32,
-        meta: DragEventMeta,
-        flags: EventFlags,
+        input: DragEventInput,
         payload_bytes: &[u8],
     ) -> Result<(), EventValidationError> {
         if payload_bytes.len() > MAX_DRAG_PAYLOAD_BYTES {
@@ -44,192 +56,69 @@ impl EventBatchBuf {
             });
         }
         self.try_push_sealed(
-            NvEvent::new(NV_TABLE_DRAG_DROP, surface, node, timestamp, event.event_id())
-                .with_flags(flags.without_internal_framing())
-                .with_payload(meta.pack_payload(x, y)),
+            NvEvent::new(NV_TABLE_DRAG_DROP, input.surface, input.node, input.timestamp, event.event_id())
+                .with_flags(input.flags.without_internal_framing())
+                .with_payload(input.meta.pack_payload(input.x, input.y)),
             payload_bytes,
         )
     }
 
     /// Pushes a [`DragDropEvent::DragStart`] event with optional encoded [`DragPayload`] bytes.
-    #[allow(clippy::too_many_arguments)]
     #[inline]
-    pub fn push_drag_start(
-        &mut self,
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
-        x: f32,
-        y: f32,
-        meta: DragEventMeta,
-        flags: EventFlags,
-        payload_bytes: &[u8],
-    ) {
-        let _ = self.try_push_drag_event(
-            surface,
-            node,
-            timestamp,
-            DragDropEvent::DragStart,
-            x,
-            y,
-            meta,
-            flags,
-            payload_bytes,
+    pub fn push_drag_start(&mut self, input: DragEventInput, payload_bytes: &[u8]) {
+        let _ = self.try_push_drag_event(DragDropEvent::DragStart, input, payload_bytes);
+    }
+
+    #[inline]
+    fn push_drag_zero_bytes(&mut self, event: DragDropEvent, input: DragEventInput) {
+        self.push_event(
+            TableEventInput {
+                table: NV_TABLE_DRAG_DROP,
+                surface: input.surface,
+                node: input.node,
+                timestamp: input.timestamp,
+                flags: input.flags,
+                payload: input.meta.pack_payload(input.x, input.y),
+            },
+            event,
+            &[],
         );
     }
 
     /// Pushes a zero-arena-byte `DragMove` event (0 heap allocations in steady state).
-    #[allow(clippy::too_many_arguments)]
     #[inline]
-    pub fn push_drag_move(
-        &mut self,
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
-        x: f32,
-        y: f32,
-        meta: DragEventMeta,
-        flags: EventFlags,
-    ) {
-        self.push_event(
-            NV_TABLE_DRAG_DROP,
-            surface,
-            node,
-            timestamp,
-            DragDropEvent::DragMove,
-            flags,
-            meta.pack_payload(x, y),
-            &[],
-        );
+    pub fn push_drag_move(&mut self, input: DragEventInput) {
+        self.push_drag_zero_bytes(DragDropEvent::DragMove, input);
     }
 
     /// Pushes a [`DragDropEvent::DragEnd`] event carrying terminal outcome flags in `meta`.
-    #[allow(clippy::too_many_arguments)]
     #[inline]
-    pub fn push_drag_end(
-        &mut self,
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
-        x: f32,
-        y: f32,
-        meta: DragEventMeta,
-        flags: EventFlags,
-    ) {
-        self.push_event(
-            NV_TABLE_DRAG_DROP,
-            surface,
-            node,
-            timestamp,
-            DragDropEvent::DragEnd,
-            flags,
-            meta.pack_payload(x, y),
-            &[],
-        );
+    pub fn push_drag_end(&mut self, input: DragEventInput) {
+        self.push_drag_zero_bytes(DragDropEvent::DragEnd, input);
     }
 
     /// Pushes a [`DragDropEvent::DragEnter`] event with optional encoded [`DragPayload`] bytes.
-    #[allow(clippy::too_many_arguments)]
     #[inline]
-    pub fn push_drag_enter(
-        &mut self,
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
-        x: f32,
-        y: f32,
-        meta: DragEventMeta,
-        flags: EventFlags,
-        payload_bytes: &[u8],
-    ) {
-        let _ = self.try_push_drag_event(
-            surface,
-            node,
-            timestamp,
-            DragDropEvent::DragEnter,
-            x,
-            y,
-            meta,
-            flags,
-            payload_bytes,
-        );
+    pub fn push_drag_enter(&mut self, input: DragEventInput, payload_bytes: &[u8]) {
+        let _ = self.try_push_drag_event(DragDropEvent::DragEnter, input, payload_bytes);
     }
 
     /// Pushes a zero-arena-byte `DragOver` event (0 heap allocations in steady state).
-    #[allow(clippy::too_many_arguments)]
     #[inline]
-    pub fn push_drag_over(
-        &mut self,
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
-        x: f32,
-        y: f32,
-        meta: DragEventMeta,
-        flags: EventFlags,
-    ) {
-        self.push_event(
-            NV_TABLE_DRAG_DROP,
-            surface,
-            node,
-            timestamp,
-            DragDropEvent::DragOver,
-            flags,
-            meta.pack_payload(x, y),
-            &[],
-        );
+    pub fn push_drag_over(&mut self, input: DragEventInput) {
+        self.push_drag_zero_bytes(DragDropEvent::DragOver, input);
     }
 
     /// Pushes a zero-arena-byte `DragLeave` event (0 heap allocations in steady state).
-    #[allow(clippy::too_many_arguments)]
     #[inline]
-    pub fn push_drag_leave(
-        &mut self,
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
-        x: f32,
-        y: f32,
-        meta: DragEventMeta,
-        flags: EventFlags,
-    ) {
-        self.push_event(
-            NV_TABLE_DRAG_DROP,
-            surface,
-            node,
-            timestamp,
-            DragDropEvent::DragLeave,
-            flags,
-            meta.pack_payload(x, y),
-            &[],
-        );
+    pub fn push_drag_leave(&mut self, input: DragEventInput) {
+        self.push_drag_zero_bytes(DragDropEvent::DragLeave, input);
     }
 
     /// Pushes a [`DragDropEvent::Drop`] event with encoded [`DragPayload`] bytes.
-    #[allow(clippy::too_many_arguments)]
     #[inline]
-    pub fn push_drop(
-        &mut self,
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
-        x: f32,
-        y: f32,
-        meta: DragEventMeta,
-        flags: EventFlags,
-        payload_bytes: &[u8],
-    ) {
-        let _ = self.try_push_drag_event(
-            surface,
-            node,
-            timestamp,
-            DragDropEvent::Drop,
-            x,
-            y,
-            meta,
-            flags,
-            payload_bytes,
-        );
+    pub fn push_drop(&mut self, input: DragEventInput, payload_bytes: &[u8]) {
+        let _ = self.try_push_drag_event(DragDropEvent::Drop, input, payload_bytes);
     }
 }
 

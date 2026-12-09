@@ -11,7 +11,7 @@
 #import <nv/native_component/apple/plugin.h>
 #include <nv/native_component/core.hpp>
 
-#include <nv/host/apple_objc.hpp>
+#include <nv/host/platform/apple_objc.hpp>
 #include <nv/host/nv02_writer.hpp>
 #include <nv/host/owned_events.hpp>
 #include <nv/host/xxh64.hpp>

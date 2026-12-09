@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <set>
@@ -25,7 +26,7 @@ static int g_failures = 0;
   } while (0)
 
 namespace contract = nv::linking_contract;
-using nv::linking_cxx::PendingUrlQueue;
+using nv::linking_cxx::LinkingQueue;
 
 namespace {
 
@@ -49,7 +50,8 @@ void validation_vectors() {
 }
 
 void queue_script() {
-  PendingUrlQueue q;
+  static_assert(LinkingQueue::capacity() == NV_MAX_PENDING_URLS);
+  LinkingQueue q;
   size_t i = 0;
   for (const auto& step : contract::kQueueScript) {
     bool ok = true;
@@ -75,7 +77,7 @@ void queue_script() {
 /// Producers outrun the consumer so the queue overflows under contention. Invariants: the size never
 /// exceeds the cap, no URL is delivered twice, and each producer's survivors arrive in order.
 void overflow_under_contention() {
-  PendingUrlQueue q;
+  LinkingQueue q;
   constexpr int kProducers = 4;
   constexpr int kPerProducer = 2000;
   std::atomic<bool> done{false};
@@ -97,7 +99,7 @@ void overflow_under_contention() {
   std::thread consumer([&] {
     for (;;) {
       const bool finished = done.load(std::memory_order_acquire);
-      if (q.size() > NV_MAX_PENDING_URLS) over_cap.store(true);
+      if (q.size() > q.capacity()) over_cap.store(true);
       while (auto url = q.take(1u)) record(*url);
       if (finished) break;
       std::this_thread::yield();
@@ -124,18 +126,18 @@ void overflow_under_contention() {
   CHECK(q.size() == 0u);
 }
 
-/// `IncomingUrls` enqueues *before* emitting: a consumer draining from inside the sink callback
+/// `LinkingUrlRelay` enqueues *before* emitting: a consumer draining from inside the sink callback
 /// already sees the URL. The wake-up carries no payload and is broadcast (routing is in the queue).
 void enqueue_before_emit() {
   struct Probe {
-    nv::linking_cxx::IncomingUrls* incoming = nullptr;
+    nv::linking_cxx::LinkingUrlRelay* incoming = nullptr;
     int calls = 0;
     std::string drained;
     NvSurfaceToken target{};
     size_t payload_len = 99u;
     uint32_t event_id = 0u;
   } probe;
-  nv::linking_cxx::IncomingUrls incoming;
+  nv::linking_cxx::LinkingUrlRelay incoming;
   probe.incoming = &incoming;
   const auto emit = [](void* ctx, NvSurfaceToken target, NvHostServiceId service, uint32_t event_id,
                        uint32_t /*flags*/, const uint8_t* /*ptr*/, size_t len) -> int32_t {

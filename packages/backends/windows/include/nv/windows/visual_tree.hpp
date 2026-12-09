@@ -101,6 +101,15 @@ struct WinTextRun {
   friend bool operator==(const WinTextRun&, const WinTextRun&) = default;
 };
 
+/// Optional semantics layered by a `WinNativeViewComponent` plugin (reset each chrome sync).
+struct WinNativeSemantics {
+  bool disabled = false;
+  bool busy = false;
+  std::optional<uint8_t> default_role;
+  std::optional<bool> focusable;
+  friend bool operator==(const WinNativeSemantics&, const WinNativeSemantics&) noexcept = default;
+};
+
 /// One retained node: everything painting, hit testing, and native overlays need, owned.
 struct WinNodeVisual {
   uint32_t id = 0u;      // packed `NodeId`
@@ -109,6 +118,7 @@ struct WinNodeVisual {
   uint8_t primary_slot = NV_PRIMARY_SLOT_NONE;
   host::SlotMask128 active_paint{};
   WinNativeViewHandle native_view{};
+  WinNativeSemantics native_semantics{};
   Rect local;    // relative to the parent's (unscrolled) origin
   Rect content;  // content box (inside border and padding), relative to `local`'s origin: text
                  // and paint components draw here
@@ -146,7 +156,7 @@ struct WinNodeVisual {
   bool synced = false;
 
   [[nodiscard]] bool wants(NvInteractionEvent ev) const noexcept {
-    return !interaction.disabled && (interaction.events & host::event_set_bit(ev)) != 0u;
+    return !interaction.disabled && !native_semantics.disabled && (interaction.events & host::event_set_bit(ev)) != 0u;
   }
   [[nodiscard]] bool wants(NvScrollEvent ev) const noexcept {
     return !interaction.disabled && (scroll.events & host::event_set_bit(ev)) != 0u;
@@ -212,6 +222,11 @@ class NvWinVisualTree {
     const bool p = bundle.paint && register_paint_component(std::move(bundle.paint));
     return (bundle.native && register_native_view_component(std::move(bundle.native))) || p;
   }
+  bool register_component(std::vector<WinComponentBundle> bundles) {
+    bool ok = false;
+    for (auto& b : bundles) ok = register_component(std::move(b)) || ok;
+    return ok;
+  }
   [[nodiscard]] const WinComponentRegistry& components() const noexcept { return components_; }
   [[nodiscard]] WinComponentRegistry& components() noexcept { return components_; }
   /// Releases GPU/device-bound paint-component resources (e.g. D2D render-target reset).
@@ -251,6 +266,9 @@ class NvWinVisualTree {
   [[nodiscard]] const WinNativeSyncContext& native_context() const noexcept { return native_ctx_; }
   void set_native_view_handle(uint32_t node_id, WinNativeViewHandle handle) noexcept {
     if (WinNodeVisual* v = find_mut(node_id)) v->native_view = handle;
+  }
+  void set_native_semantics(uint32_t node_id, WinNativeSemantics sem) noexcept {
+    if (WinNodeVisual* v = find_mut(node_id)) v->native_semantics = sem;
   }
   void sync_native_children(float scale);
   void detach_native_children() noexcept;
@@ -413,5 +431,31 @@ class NvWinVisualTree {
   uint64_t updated_ = 0u;
   uint64_t destroyed_ = 0u;
 };
+
+/// C-ABI-compatible lookup adapter exposing `WinNodeVisual::native_semantics` to Windows UIA
+/// (`NvA11yWinNativeSemanticsLookupFn`) without leaking `packages/modules/*` into the backend.
+[[nodiscard]] inline int lookup_native_semantics(const NvWinVisualTree* tree, uint32_t node_id,
+                                                 uint8_t* out_disabled, uint8_t* out_busy,
+                                                 int16_t* out_default_role,
+                                                 int8_t* out_focusable) noexcept {
+  if (tree == nullptr || node_id == 0u) return 0;
+  const WinNodeVisual* v = tree->find(node_id);
+  if (v == nullptr) return 0;
+  const WinNativeSemantics& sem = v->native_semantics;
+  if (!sem.disabled && !sem.busy && !sem.default_role.has_value() && !sem.focusable.has_value()) {
+    return 0;
+  }
+  if (out_disabled != nullptr) *out_disabled = sem.disabled ? 1u : 0u;
+  if (out_busy != nullptr) *out_busy = sem.busy ? 1u : 0u;
+  if (out_default_role != nullptr) {
+    *out_default_role =
+        sem.default_role.has_value() ? static_cast<int16_t>(*sem.default_role) : static_cast<int16_t>(-1);
+  }
+  if (out_focusable != nullptr) {
+    *out_focusable =
+        sem.focusable.has_value() ? static_cast<int8_t>(*sem.focusable ? 1 : 0) : static_cast<int8_t>(-1);
+  }
+  return 1;
+}
 
 }  // namespace nv::win

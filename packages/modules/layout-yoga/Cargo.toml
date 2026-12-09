@@ -6,6 +6,10 @@ license.workspace = true
 description = "Real React Native Yoga C++20 LayoutEngine implementation for native-view-engine"
 publish = false
 
+[features]
+default = ["native"]
+native = []
+
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-tables = { workspace = true }
@@ -35,3 +39,6 @@ harness = false
 
 [lints]
 workspace = true
+
+[package.metadata.nativeview.c_abi_headers]
+shim = "ffi::YOGA_ABI_DESC"

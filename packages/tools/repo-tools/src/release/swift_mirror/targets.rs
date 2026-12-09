@@ -155,9 +155,9 @@ const OS_MODULES: &[OsModule] = &[
         snake: "desktop_menu",
         service_macro: "NV_MOD_DESKTOP_MENU_SERVICE_ID",
         symbol: "nv_desktop_menu_service_id",
-        core_deps: &[],
+        core_deps: &["DesktopMenuHybridAbi", "CNvAbi"],
         frameworks: &[("Foundation", ALL), ("AppKit", MAC)],
-        extra_headers: &[],
+        extra_headers: &["nv/desktop_menu/nv_desktop_menu_core_abi.generated.h"],
     },
     OsModule {
         dir: "filesystem",

@@ -25,7 +25,9 @@ pub use rollup::{
     parse_history_jsonl, parse_progress_json, upsert_history_entry,
 };
 pub use validate::{ValidationIssue, is_valid_iso_date, validate_progress_doc};
-pub use validate_history::{validate_history_entries, validate_history_jsonl};
+pub use validate_history::{
+    validate_doc_history_sync, validate_history_entries, validate_history_jsonl,
+};
 
 /// Repository-relative path to the machine-readable progress single source of truth.
 pub const PROGRESS_JSON_PATH: &str = "docs/progress.json";

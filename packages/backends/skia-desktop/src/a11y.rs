@@ -398,7 +398,7 @@ impl<A: DesktopApp> DesktopSession<A> {
                         .backend()
                         .scroll_content_size(self.replica.store(), scroll_id)
                         .unwrap_or((self.viewport.width, self.viewport.height));
-                    batch.push_scroll(self.surface_id, scroll_id, ts, new_x, new_y, cw, ch);
+                    batch.push_scroll(nativeview_abi::ScrollEventInput { surface: self.surface_id, node: scroll_id, timestamp: ts, x: new_x, y: new_y, content_width: cw, content_height: ch });
                 }
                 let handled = self.dispatch_app_events(batch.as_validated());
                 if handled {
@@ -461,15 +461,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             self.mark_a11y_dirty(target);
         }
         let mut batch = EventBatchBuf::with_capacity(1, 0);
-        batch.push_scroll(
-            self.surface_id,
-            target,
-            TimestampUs(now_us()),
-            new_x,
-            new_y,
-            cw,
-            ch,
-        );
+        batch.push_scroll(nativeview_abi::ScrollEventInput { surface: self.surface_id, node: target, timestamp: TimestampUs(now_us()), x: new_x, y: new_y, content_width: cw, content_height: ch });
         let handled = self.dispatch_app_events(batch.as_validated());
         if handled {
             self.render_and_rasterize()?;

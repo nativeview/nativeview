@@ -1,20 +1,5 @@
 #include "internal.h"
 
-_Static_assert(sizeof(NvDmWinCapabilities) == sizeof(NvDmCCapabilities),
-               "NvDmWinCapabilities must match NvDmCCapabilities");
-_Static_assert(sizeof(NvDmWinTrayAnchorRect) == sizeof(NvDmCTrayAnchorRect),
-               "NvDmWinTrayAnchorRect must match NvDmCTrayAnchorRect");
-_Static_assert(sizeof(NvDmWinItem) == sizeof(NvDmCItemView),
-               "NvDmWinItem must match NvDmCItemView");
-_Static_assert(offsetof(NvDmWinItem, id) == offsetof(NvDmCItemView, id), "id offset");
-_Static_assert(offsetof(NvDmWinItem, accelerator_len) ==
-                   offsetof(NvDmCItemView, accelerator_len),
-               "accelerator_len offset");
-_Static_assert(sizeof(NvDmWinTrayFrame) == sizeof(NvDmCTrayFrameView),
-               "NvDmWinTrayFrame must match NvDmCTrayFrameView");
-_Static_assert(sizeof(NvDmWinTrayPatch) == sizeof(NvDmCTrayPatchView),
-               "NvDmWinTrayPatch must match NvDmCTrayPatchView");
-
 /* --- Cross-platform lock & refcount helpers --- */
 
 static uint64_t dm_current_tid(void) {
@@ -113,7 +98,7 @@ void dm_emit_tray_activated(
     uint32_t rgen,
     uint32_t tray_id,
     uint8_t trigger,
-    const NvDmWinTrayAnchorRect* anchor) {
+    const NvDmCTrayAnchorRect* anchor) {
   dm_lock(h);
   if (!h->alive || h->callbacks.on_tray_activated == NULL) {
     dm_unlock(h);
@@ -124,7 +109,7 @@ void dm_emit_tray_activated(
   dm_mark_cb_enter_locked(h);
   dm_unlock(h);
 
-  NvDmWinTrayAnchorRect zero_anchor;
+  NvDmCTrayAnchorRect zero_anchor;
   memset(&zero_anchor, 0, sizeof(zero_anchor));
   fn(ctx, sid, rgen, tray_id, trigger, anchor != NULL ? anchor : &zero_anchor);
   dm_mark_cb_exit(h);
@@ -354,7 +339,7 @@ void nv_dm_win_host_destroy(NvDmWinHost* host) {
 #endif
 }
 
-void nv_dm_win_capabilities(const NvDmWinHost* host, NvDmWinCapabilities* out) {
+void nv_dm_win_capabilities(const NvDmWinHost* host, NvDmCCapabilities* out) {
   if (out == NULL) return;
   memset(out, 0, sizeof(*out));
   out->has_app_menu_bar = 0u;

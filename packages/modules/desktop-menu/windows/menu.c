@@ -2,17 +2,17 @@
 
 int32_t nv_dm_win_set_app_menu(
     NvDmWinHost* host,
-    const NvDmWinItem* items,
+    const NvDmCItemView* items,
     size_t item_count) {
   (void)host;
-  int32_t v = nv_dm_c_validate_items((const NvDmCItemView*)items, item_count);
+  int32_t v = nv_dm_c_validate_items(items, item_count);
   return v != NV_DM_OK ? v : NV_DM_WIN_UNSUPPORTED;
 }
 
 typedef struct SetWinMenuArgs {
   NvDmWinHost* host;
   uint32_t surface_id;
-  const NvDmWinItem* items;
+  const NvDmCItemView* items;
   size_t item_count;
   int32_t rc;
 } SetWinMenuArgs;
@@ -119,9 +119,9 @@ static void dm_set_window_menu_work(void* raw) {
 int32_t nv_dm_win_set_window_menu(
     NvDmWinHost* host,
     uint32_t surface_id,
-    const NvDmWinItem* items,
+    const NvDmCItemView* items,
     size_t item_count) {
-  int32_t v = nv_dm_c_validate_items((const NvDmCItemView*)items, item_count);
+  int32_t v = nv_dm_c_validate_items(items, item_count);
   if (v != NV_DM_OK) return v;
   if (host == NULL) return NV_DM_WIN_INVALID_ARG;
 
@@ -229,7 +229,7 @@ int32_t nv_dm_win_show_context_menu(
     const NvDmWinContextMenuReq* req) {
   if (req == NULL) return NV_DM_WIN_INVALID_ARG;
   int32_t v = nv_dm_c_validate_context_menu(
-      req->request_id, req->x, req->y, (const NvDmCItemView*)req->items, req->item_count);
+      req->request_id, req->x, req->y, req->items, req->item_count);
   if (v != NV_DM_OK) return v;
   if (host == NULL) return NV_DM_WIN_INVALID_ARG;
 
@@ -375,9 +375,9 @@ static uint8_t dm_deliver_pending_ctx(
     nv_dm_win_pending_ctx_cb cb,
     void* ctx) {
   if (cb != NULL) {
-    NvDmWinItem* views = NULL;
+    NvDmCItemView* views = NULL;
     if (pending->items.count > 0u) {
-      views = (NvDmWinItem*)malloc(pending->items.count * sizeof(NvDmWinItem));
+      views = (NvDmCItemView*)malloc(pending->items.count * sizeof(NvDmCItemView));
       if (views != NULL) {
         for (size_t i = 0u; i < pending->items.count; ++i) {
           views[i] = dm_item_view(&pending->items.items[i]);
@@ -440,7 +440,7 @@ uint8_t nv_dm_win_find_item(
       if (scope_kind == 1u && host->windows[i].surface_id != scope_id) continue;
       for (size_t j = 0u; j < host->windows[i].menu.count; ++j) {
         if (host->windows[i].menu.items[j].id == item_id) {
-          NvDmWinItem v = dm_item_view(&host->windows[i].menu.items[j]);
+          NvDmCItemView v = dm_item_view(&host->windows[i].menu.items[j]);
           if (cb != NULL) cb(ctx, &v);
           found = 1u;
           break;
@@ -453,7 +453,7 @@ uint8_t nv_dm_win_find_item(
       if (scope_kind == 2u && host->trays[i].tray_id != scope_id) continue;
       for (size_t j = 0u; j < host->trays[i].menu.count; ++j) {
         if (host->trays[i].menu.items[j].id == item_id) {
-          NvDmWinItem v = dm_item_view(&host->trays[i].menu.items[j]);
+          NvDmCItemView v = dm_item_view(&host->trays[i].menu.items[j]);
           if (cb != NULL) cb(ctx, &v);
           found = 1u;
           break;

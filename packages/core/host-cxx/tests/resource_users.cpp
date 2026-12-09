@@ -9,8 +9,8 @@
 #include <vector>
 
 #include "check.h"
-#include "nv/host/resource_users.hpp"
-#include "nv/host/retained_tree_batch.hpp"
+#include "nv/host/detail/resource_users.hpp"
+#include "nv/host/detail/retained_tree_batch.hpp"
 
 namespace {
 

@@ -7,7 +7,8 @@ namespace nv::win {
 
 void NvWinHostWindow::sync_a11y_with_guard(const host::RuntimeSceneGuard& guard) {
   if (a11y_ == nullptr || !a11y_->is_active()) return;
-  a11y_->sync_scene(guard, host_->focused_node(), effective_dpi_scale(), options_.title.c_str());
+  a11y_->sync_scene(guard, &host_->visual_tree(), host_->focused_node(), effective_dpi_scale(),
+                    options_.title.c_str());
 }
 
 void NvWinHostWindow::sync_a11y_now() {

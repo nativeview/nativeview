@@ -550,7 +550,7 @@ impl RootEventDelegator {
                 ke.alt_key(),
                 false,
             );
-            sinks.emit(|q, sid, ts| q.push_key_up(sid, id, ts, &key, &code, flags, ke.key_code()));
+            sinks.emit(|q, sid, ts| q.push_key_up(nativeview_abi::KeyEventInput { surface: sid, node: id, timestamp: ts, key: &key, code: &code, flags, key_code: ke.key_code() }));
         })
     }
 

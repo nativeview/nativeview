@@ -37,6 +37,7 @@ core = [
     "dep:nativeview-abi",
     "dep:nativeview-app",
     "dep:nativeview-codec",
+    "dep:nativeview-crdt",
     "dep:nativeview-engine",
     "dep:nativeview-hash",
     "dep:nativeview-host-services",
@@ -292,6 +293,7 @@ nativeview-abi = { workspace = true, optional = true }
 nativeview-app = { workspace = true, optional = true }
 nativeview-codec = { workspace = true, optional = true }
 nativeview-codegen = { workspace = true, optional = true }
+nativeview-crdt = { workspace = true, optional = true }
 nativeview-engine = { workspace = true, optional = true }
 nativeview-hash = { workspace = true, optional = true }
 nativeview-host-services = { workspace = true, optional = true }

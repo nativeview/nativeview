@@ -2,7 +2,21 @@
 #ifndef {{ guard }}
 #define {{ guard }}
 
+#define NV_DETAIL_USE_CLANG_CNVABI_MODULE 0
+#if defined(__clang__)
+#if defined(__has_feature) && defined(__has_include)
+#if __has_feature(modules) && !__has_include(<nv/generated/nv_abi.generated.h>)
+#undef NV_DETAIL_USE_CLANG_CNVABI_MODULE
+#define NV_DETAIL_USE_CLANG_CNVABI_MODULE 1
+#endif
+#endif
+#endif
+#if NV_DETAIL_USE_CLANG_CNVABI_MODULE
+#pragma clang module import CNvAbi
+#else
 #include <nv/generated/nv_abi.generated.h>
+#endif
+#undef NV_DETAIL_USE_CLANG_CNVABI_MODULE
 {%- import "c/records.h" as records %}
 
 NV_EXTERN_C_BEGIN

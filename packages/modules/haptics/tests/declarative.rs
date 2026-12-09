@@ -229,7 +229,7 @@ fn runtime_interceptor_fires_for_all_input_modalities_phases_long_press_and_resp
     // 1. All pointer types + keyboard/AT Press fire `Selection` (Decision 1: no pointer gating).
     for pt in [NV_POINTER_TYPE_TOUCH, NV_POINTER_TYPE_PEN, NV_POINTER_TYPE_MOUSE] {
         let mut batch = EventBatchBuf::with_capacity(2, 0);
-        batch.push_pointer_ex(SurfaceId::ROOT, press_btn, TimestampUs(1), InteractionEvent::PointerDown, 10.0, 10.0, 1, 1, pt, EventFlags::EMPTY);
+        batch.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 1, buttons: 1, pointer_type: pt, flags: EventFlags::EMPTY, ..nativeview_abi::PointerEventInput::at(SurfaceId::ROOT, press_btn, TimestampUs(1), InteractionEvent::PointerDown, 10.0, 10.0) });
         batch.push_press(SurfaceId::ROOT, press_btn, TimestampUs(2), 10.0, 10.0);
         rt.dispatch_events(batch.as_validated()).unwrap();
     }
@@ -255,7 +255,7 @@ fn runtime_interceptor_fires_for_all_input_modalities_phases_long_press_and_resp
 
     // 2. Opt-in PressPhase::Down fires immediately on PointerDown, NOT on Press.
     let mut down_b = EventBatchBuf::with_capacity(2, 0);
-    down_b.push_pointer_ex(SurfaceId::ROOT, down_btn, TimestampUs(10), InteractionEvent::PointerDown, 10.0, 10.0, 1, 1, NV_POINTER_TYPE_TOUCH, EventFlags::EMPTY);
+    down_b.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 1, buttons: 1, pointer_type: NV_POINTER_TYPE_TOUCH, flags: EventFlags::EMPTY, ..nativeview_abi::PointerEventInput::at(SurfaceId::ROOT, down_btn, TimestampUs(10), InteractionEvent::PointerDown, 10.0, 10.0) });
     down_b.push_press(SurfaceId::ROOT, down_btn, TimestampUs(11), 10.0, 10.0);
     rt.dispatch_events(down_b.as_validated()).unwrap();
     assert_eq!(mem.log(), vec![RecordedHaptic::Impact(ImpactStyle::Rigid)]);
@@ -271,14 +271,14 @@ fn runtime_interceptor_fires_for_all_input_modalities_phases_long_press_and_resp
 
     // 4. Disabled ancestor subtree never fires on PointerDown or Press.
     let mut dis = EventBatchBuf::with_capacity(2, 0);
-    dis.push_pointer_ex(SurfaceId::ROOT, disabled_child, TimestampUs(30), InteractionEvent::PointerDown, 10.0, 10.0, 1, 1, NV_POINTER_TYPE_TOUCH, EventFlags::EMPTY);
+    dis.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 1, buttons: 1, pointer_type: NV_POINTER_TYPE_TOUCH, flags: EventFlags::EMPTY, ..nativeview_abi::PointerEventInput::at(SurfaceId::ROOT, disabled_child, TimestampUs(30), InteractionEvent::PointerDown, 10.0, 10.0) });
     dis.push_press(SurfaceId::ROOT, disabled_child, TimestampUs(31), 10.0, 10.0);
     rt.dispatch_events(dis.as_validated()).unwrap();
     assert!(mem.log().is_empty(), "disabled subtree must stay silent: {:?}", mem.log());
 
     // 5. Nested inner pressable without haptic does NOT trigger outer container's PointerDown haptic.
     let mut nested = EventBatchBuf::with_capacity(2, 0);
-    nested.push_pointer_ex(SurfaceId::ROOT, inner_plain_btn, TimestampUs(40), InteractionEvent::PointerDown, 10.0, 10.0, 1, 1, NV_POINTER_TYPE_TOUCH, EventFlags::EMPTY);
+    nested.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 1, buttons: 1, pointer_type: NV_POINTER_TYPE_TOUCH, flags: EventFlags::EMPTY, ..nativeview_abi::PointerEventInput::at(SurfaceId::ROOT, inner_plain_btn, TimestampUs(40), InteractionEvent::PointerDown, 10.0, 10.0) });
     nested.push_press(SurfaceId::ROOT, inner_plain_btn, TimestampUs(41), 10.0, 10.0);
     rt.dispatch_events(nested.as_validated()).unwrap();
     assert!(mem.log().is_empty(), "inner pressable must not fire outer container haptic: {:?}", mem.log());
@@ -317,8 +317,8 @@ fn gesture_arena_tap_fires_scroll_or_drag_cancel_stays_silent_and_long_press_fir
 
     // Clean tap within slop: raw pointer down -> prepares; raw pointer up -> fires Press haptic.
     let mut tap = EventBatchBuf::with_capacity(2, 0);
-    tap.push_pointer_raw(SurfaceId::ROOT, TimestampUs(1_000), InteractionEvent::PointerDown, 50.0, 50.0, 1, 1, NV_POINTER_TYPE_TOUCH, EventFlags::EMPTY);
-    tap.push_pointer_raw(SurfaceId::ROOT, TimestampUs(50_000), InteractionEvent::PointerUp, 51.0, 51.0, 1, 0, NV_POINTER_TYPE_TOUCH, EventFlags::EMPTY);
+    tap.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(1_000), event: InteractionEvent::PointerDown, x: 50.0, y: 50.0, pointer_id: 1, buttons: 1, pointer_type: NV_POINTER_TYPE_TOUCH, flags: EventFlags::EMPTY });
+    tap.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(50_000), event: InteractionEvent::PointerUp, x: 51.0, y: 51.0, pointer_id: 1, buttons: 0, pointer_type: NV_POINTER_TYPE_TOUCH, flags: EventFlags::EMPTY });
     rt.dispatch_events(tap.as_validated()).unwrap();
     assert_eq!(
         mem.log(),
@@ -331,9 +331,9 @@ fn gesture_arena_tap_fires_scroll_or_drag_cancel_stays_silent_and_long_press_fir
 
     // Pointer cancel / drag past slop: prepares on down, NEVER fires Press haptic on cancel/up.
     let mut drag = EventBatchBuf::with_capacity(3, 0);
-    drag.push_pointer_raw(SurfaceId::ROOT, TimestampUs(100_000), InteractionEvent::PointerDown, 50.0, 50.0, 2, 1, NV_POINTER_TYPE_TOUCH, EventFlags::EMPTY);
-    drag.push_pointer_raw(SurfaceId::ROOT, TimestampUs(120_000), InteractionEvent::PointerMove, 180.0, 180.0, 2, 1, NV_POINTER_TYPE_TOUCH, EventFlags::EMPTY);
-    drag.push_pointer_raw(SurfaceId::ROOT, TimestampUs(140_000), InteractionEvent::PointerUp, 180.0, 180.0, 2, 0, NV_POINTER_TYPE_TOUCH, EventFlags::EMPTY);
+    drag.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(100_000), event: InteractionEvent::PointerDown, x: 50.0, y: 50.0, pointer_id: 2, buttons: 1, pointer_type: NV_POINTER_TYPE_TOUCH, flags: EventFlags::EMPTY });
+    drag.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(120_000), event: InteractionEvent::PointerMove, x: 180.0, y: 180.0, pointer_id: 2, buttons: 1, pointer_type: NV_POINTER_TYPE_TOUCH, flags: EventFlags::EMPTY });
+    drag.push_pointer_raw(nativeview_abi::RawPointerInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(140_000), event: InteractionEvent::PointerUp, x: 180.0, y: 180.0, pointer_id: 2, buttons: 0, pointer_type: NV_POINTER_TYPE_TOUCH, flags: EventFlags::EMPTY });
     rt.dispatch_events(drag.as_validated()).unwrap();
     assert_eq!(
         mem.log(),
@@ -471,7 +471,7 @@ fn view_macro_resolves_node_haptic_ext_and_reactive_surface_fires_via_direct_hos
 
     // PointerDown -> Soft impact; Press -> ToggleOn; ContextMenu -> LongPress.
     let mut batch = EventBatchBuf::with_capacity(3, 0);
-    batch.push_pointer_ex(SurfaceId::ROOT, node_id, TimestampUs(1), InteractionEvent::PointerDown, 5.0, 5.0, 1, 1, NV_POINTER_TYPE_TOUCH, EventFlags::EMPTY);
+    batch.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 1, buttons: 1, pointer_type: NV_POINTER_TYPE_TOUCH, flags: EventFlags::EMPTY, ..nativeview_abi::PointerEventInput::at(SurfaceId::ROOT, node_id, TimestampUs(1), InteractionEvent::PointerDown, 5.0, 5.0) });
     batch.push_press(SurfaceId::ROOT, node_id, TimestampUs(2), 5.0, 5.0);
     batch.push_context_menu(SurfaceId::ROOT, node_id, TimestampUs(3), 5.0, 5.0);
     app.dispatch_events(batch.as_validated());
@@ -533,9 +533,9 @@ fn warm_declarative_press_and_prepare_are_zero_alloc_and_scale_to_10k_nodes() {
     let first = *first_id.lock().unwrap();
     let last = *last_id.lock().unwrap();
     let mut batch = EventBatchBuf::with_capacity(4, 0);
-    batch.push_pointer_ex(SurfaceId::ROOT, first, TimestampUs(1), InteractionEvent::PointerDown, 1.0, 1.0, 1, 1, NV_POINTER_TYPE_TOUCH, EventFlags::EMPTY);
+    batch.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 1, buttons: 1, pointer_type: NV_POINTER_TYPE_TOUCH, flags: EventFlags::EMPTY, ..nativeview_abi::PointerEventInput::at(SurfaceId::ROOT, first, TimestampUs(1), InteractionEvent::PointerDown, 1.0, 1.0) });
     batch.push_press(SurfaceId::ROOT, first, TimestampUs(2), 1.0, 1.0);
-    batch.push_pointer_ex(SurfaceId::ROOT, last, TimestampUs(3), InteractionEvent::PointerDown, 1.0, 1.0, 1, 1, NV_POINTER_TYPE_TOUCH, EventFlags::EMPTY);
+    batch.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 1, buttons: 1, pointer_type: NV_POINTER_TYPE_TOUCH, flags: EventFlags::EMPTY, ..nativeview_abi::PointerEventInput::at(SurfaceId::ROOT, last, TimestampUs(3), InteractionEvent::PointerDown, 1.0, 1.0) });
     batch.push_press(SurfaceId::ROOT, last, TimestampUs(4), 1.0, 1.0);
 
     // Warmup scratch buffers once.
@@ -560,7 +560,7 @@ fn warm_declarative_press_and_prepare_are_zero_alloc_and_scale_to_10k_nodes() {
     let _ = rapp.render_frame(FrameId(1));
     let rnode = rapp.surface().store().children(NodeId::ROOT)[0];
     let mut rb = EventBatchBuf::with_capacity(2, 0);
-    rb.push_pointer_ex(SurfaceId::ROOT, rnode, TimestampUs(1), InteractionEvent::PointerDown, 1.0, 1.0, 1, 1, NV_POINTER_TYPE_TOUCH, EventFlags::EMPTY);
+    rb.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 1, buttons: 1, pointer_type: NV_POINTER_TYPE_TOUCH, flags: EventFlags::EMPTY, ..nativeview_abi::PointerEventInput::at(SurfaceId::ROOT, rnode, TimestampUs(1), InteractionEvent::PointerDown, 1.0, 1.0) });
     rb.push_press(SurfaceId::ROOT, rnode, TimestampUs(2), 1.0, 1.0);
     rapp.dispatch_events(rb.as_validated());
 

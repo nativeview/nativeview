@@ -17,8 +17,8 @@ rustdoc-args = ["--cfg", "docsrs"]
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-codec = { workspace = true }
+nativeview-crdt = { workspace = true }
 nativeview-hash = { workspace = true }
-nativeview-interop = { version = "0.1.0-rc.1", path = "../../core/interop", default-features = false, features = ["crdt"] }
 nativeview-wire-core = { workspace = true }
 minicbor = { workspace = true }
 bytes = { workspace = true }

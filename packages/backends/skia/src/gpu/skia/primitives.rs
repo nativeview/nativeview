@@ -17,7 +17,7 @@ use crate::gpu::shadow_geometry::{
     InsetGeometry, InsetShadowPathKey, MAX_BLUR_SIGMA,
 };
 use crate::text::{CosmicTextEngine, TextAlign};
-use crate::text_cache::{sanitize_font_size, sanitize_font_weight, wrap_width_from_rect};
+use crate::text_cache::{sanitize_font_size, sanitize_font_weight, wrap_width_from_rect, TextLayoutParams};
 
 /// Returns `(geom_scale, min_axis_scale)` of `canvas`'s current local-to-device 2D affine CTM.
 /// Delegates to [`linear_ctm_scales`] (`sx.sqrt() * sy.sqrt()`) to avoid `sx * sy` overflow.
@@ -157,21 +157,53 @@ pub(crate) fn draw_border_rrect(
     canvas.draw_drrect(outer, inner, paint);
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Geometry and appearance parameters shared by outer and inset cached box-shadow drawing.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ShadowDrawParams {
+    pub(crate) rect: LayoutRect,
+    pub(crate) radius: f32,
+    pub(crate) offset_x: f32,
+    pub(crate) offset_y: f32,
+    pub(crate) blur_radius: f32,
+    pub(crate) spread_radius: f32,
+    pub(crate) color: ColorRgba,
+    pub(crate) corner_curve: CornerCurve,
+}
+
+/// Geometry, string slice, typography, and color for [`draw_bitmap_text_skia`] / [`draw_text_cached`].
+#[derive(Debug, Clone, Copy)]
+pub struct TextDrawParams<'a> {
+    /// Clip and layout box in logical coordinates.
+    pub rect: LayoutRect,
+    /// UTF-8 text string to render.
+    pub text: &'a str,
+    /// Font size in logical pixels.
+    pub font_size: f32,
+    /// CSS font weight (`100..=900`).
+    pub font_weight: u16,
+    /// Horizontal alignment within [`Self::rect`].
+    pub text_align: TextAlign,
+    /// Foreground RGBA text color.
+    pub color: ColorRgba,
+}
+
 pub(crate) fn draw_shadow_cached(
     canvas: &Canvas,
     caches: &mut SkiaRendererCaches,
     shadow_paint: &mut Paint,
-    rect: LayoutRect,
-    radius: f32,
-    offset_x: f32,
-    offset_y: f32,
-    blur_radius: f32,
-    spread_radius: f32,
-    color: ColorRgba,
+    params: &ShadowDrawParams,
     use_nine_slice_cache: bool,
-    corner_curve: CornerCurve,
 ) {
+    let ShadowDrawParams {
+        rect,
+        radius,
+        offset_x,
+        offset_y,
+        blur_radius,
+        spread_radius,
+        color,
+        corner_curve,
+    } = *params;
     if !rect_is_valid(rect)
         || !offset_x.is_finite()
         || !offset_y.is_finite()
@@ -272,21 +304,23 @@ pub(crate) fn draw_shadow_cached(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_inset_shadow_cached(
     canvas: &Canvas,
     caches: &mut SkiaRendererCaches,
     shadow_paint: &mut Paint,
-    rect: LayoutRect,
-    radius: f32,
+    params: &ShadowDrawParams,
     border_width: f32,
-    offset_x: f32,
-    offset_y: f32,
-    blur_radius: f32,
-    spread_radius: f32,
-    color: ColorRgba,
-    corner_curve: CornerCurve,
 ) {
+    let ShadowDrawParams {
+        rect,
+        radius,
+        offset_x,
+        offset_y,
+        blur_radius,
+        spread_radius,
+        color,
+        corner_curve,
+    } = *params;
     if color.a == 0 {
         return;
     }
@@ -431,17 +465,19 @@ pub(crate) fn draw_inset_shadow_cached(
 /// Renders embedded 5x7 bitmap fallback glyphs onto a Skia `Canvas` when zero system fonts are
 /// installed or when a font file fails to decode (layout & faux-bold `+1.0` geometry from
 /// `font::for_each_bitmap_glyph_pass`).
-#[allow(clippy::too_many_arguments)]
 pub fn draw_bitmap_text_skia(
     canvas: &Canvas,
     paint: &mut Paint,
-    rect: LayoutRect,
-    text: &str,
-    font_size: f32,
-    font_weight: u16,
-    text_align: TextAlign,
-    color: ColorRgba,
+    params: &TextDrawParams<'_>,
 ) {
+    let TextDrawParams {
+        rect,
+        text,
+        font_size,
+        font_weight,
+        text_align,
+        color,
+    } = *params;
     if text.is_empty() || !rect_is_valid(rect) || color.a == 0 {
         return;
     }
@@ -465,45 +501,35 @@ pub fn draw_bitmap_text_skia(
     paint.set_anti_alias(prev_aa);
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_text_cached(
     canvas: &Canvas,
     font_mgr: &FontMgr,
     text_engine: &CosmicTextEngine,
     caches: &mut SkiaRendererCaches,
     text_paint: &mut Paint,
-    rect: LayoutRect,
-    text: &str,
-    font_size: f32,
-    font_weight: u16,
-    text_align: TextAlign,
-    color: ColorRgba,
+    params: &TextDrawParams<'_>,
 ) {
-    if text.is_empty() || !rect_is_valid(rect) || color.a == 0 {
-        return;
-    }
-    if !text_engine.has_system_fonts() {
-        draw_bitmap_text_skia(
-            canvas, text_paint, rect, text, font_size, font_weight, text_align, color,
-        );
-        return;
-    }
-    let wrap_width = wrap_width_from_rect(rect.width);
-    let Some(blob) = caches.get_or_build_text_blob(
-        font_mgr,
-        text_engine,
+    let TextDrawParams {
+        rect,
         text,
         font_size,
         font_weight,
         text_align,
-        wrap_width,
-        rect.width,
-    ) else {
+        color,
+    } = *params;
+    if text.is_empty() || !rect_is_valid(rect) || color.a == 0 {
+        return;
+    }
+    if !text_engine.has_system_fonts() {
+        draw_bitmap_text_skia(canvas, text_paint, params);
+        return;
+    }
+    let wrap_width = wrap_width_from_rect(rect.width);
+    let layout_params = TextLayoutParams::new(font_size, font_weight, text_align, wrap_width, rect.width);
+    let Some(blob) = caches.get_or_build_text_blob(font_mgr, text_engine, text, layout_params) else {
         // If typeface decoding failed (e.g. corrupt font file), degrade gracefully to the
         // embedded 5x7 bitmap fallback so text never silently vanishes.
-        draw_bitmap_text_skia(
-            canvas, text_paint, rect, text, font_size, font_weight, text_align, color,
-        );
+        draw_bitmap_text_skia(canvas, text_paint, params);
         return;
     };
     text_paint.set_color(to_skia_color(color));

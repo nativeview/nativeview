@@ -1,6 +1,7 @@
 //! Document chrome helpers for hydrated browser docs: persisted [`ThemeMode`], `<html data-theme*>`,
 //! SSR override cleanup, document title, and custom-page scroll reset.
 
+use nativeview_backend_web::wasm::document;
 use nativeview_docs::DocsViewport;
 use nativeview_ui::{ColorHex, Theme, ThemeMode};
 use wasm_bindgen::prelude::JsValue;
@@ -8,10 +9,6 @@ use wasm_bindgen::prelude::JsValue;
 use crate::THEME_MODE_STORAGE_KEY;
 use crate::site::{custom_route_meta, embedded_compiled_site, nv_docs_site_config};
 use crate::ssr::APPEARANCE_STYLE_ATTR;
-
-fn document() -> Option<web_sys::Document> {
-    web_sys::window()?.document()
-}
 
 fn local_storage() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok().flatten()

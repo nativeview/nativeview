@@ -1,0 +1,7 @@
+error: `x`: #[bits(1)] is only permitted for narrowing integer primitives (`u8|i8|u16|i16|u32|i32`), not `bool`
+ --> tests/ui/packing/bad_bits_bool.rs:3:10
+  |
+3 | #[derive(NvTable)]
+  |          ^^^^^^^
+  |
+  = note: this error originates in the derive macro `NvTable` (in Nightly builds, run with -Z macro-backtrace for more info)

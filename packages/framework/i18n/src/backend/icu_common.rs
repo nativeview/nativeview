@@ -1,17 +1,6 @@
 //! Shared zero-allocation ICU locale-key formatting, bounded FIFO caching,
 //! fraction-digit normalization, UTF-16 decoding, and ICU identifier parsing
-//! shared across native OS backends (`apple_cf` and `icu_capi`).
-
-#![cfg_attr(
-    not(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "windows",
-        target_os = "android",
-        test
-    )),
-    allow(dead_code)
-)]
+//! shared across native OS backends (`apple_cf`, `icu_capi`, and `android_icu`).
 
 use std::fmt::{self, Write as _};
 
@@ -19,6 +8,7 @@ use crate::format::{NumberFormatOptions, Weekday};
 use crate::locale::{LocaleId, UnicodeHourCycle};
 
 /// Default per-thread FIFO cache capacity for native OS locale/formatter handles.
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
 pub(super) const CACHE_CAPACITY: usize = 32;
 
 /// Fixed-capacity stack buffer implementing `fmt::Write` for zero-alloc ICU
@@ -32,7 +22,6 @@ pub(super) struct InlineKey<const N: usize> {
     pub(super) len: u8,
 }
 
-#[allow(dead_code)]
 impl<const N: usize> InlineKey<N> {
     pub(super) const fn empty() -> Self {
         const { assert!(N >= 2 && N <= u8::MAX as usize) };
@@ -48,12 +37,13 @@ impl<const N: usize> InlineKey<N> {
     }
 
     /// Returns a NUL-terminated C string pointer valid for the lifetime of `&self`.
+    #[cfg(any(target_os = "windows", all(test, target_os = "macos")))]
     #[inline]
-    #[allow(dead_code)]
     pub(super) fn as_cstr_ptr(&self) -> *const std::ffi::c_char {
         self.buf.as_ptr().cast::<std::ffi::c_char>()
     }
 
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
     pub(super) fn from_bytes_upper(src: &[u8]) -> Option<Self> {
         const { assert!(N >= 2 && N <= u8::MAX as usize) };
         if src.len() >= N || src.contains(&0) {
@@ -101,7 +91,7 @@ pub(super) type IcuLocaleKey = InlineKey<96>;
 /// into a stack buffer. Using ICU `@key=value` syntax avoids a macOS CoreFoundation
 /// quirk where BCP-47 `-u-nu-arab` on `ar-EG` strips the default value and causes
 /// `CFNumberFormatterCreate` to return `NULL`, and works uniformly across ICU4C.
-#[allow(dead_code)]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
 pub(super) fn icu_locale_key(locale: &LocaleId) -> Option<IcuLocaleKey> {
     let mut key = IcuLocaleKey::empty();
     locale.write_icu_identifier(&mut key).ok()?;
@@ -109,13 +99,13 @@ pub(super) fn icu_locale_key(locale: &LocaleId) -> Option<IcuLocaleKey> {
 }
 
 /// Fixed-capacity FIFO cache with zero heap allocations after warmup.
-#[allow(dead_code)]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
 pub(super) struct BoundedCache<K, V> {
     entries: Vec<(K, V)>,
     next_evict: usize,
 }
 
-#[allow(dead_code)]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
 impl<K: Eq, V> BoundedCache<K, V> {
     pub(super) fn new() -> Self {
         Self {
@@ -161,7 +151,6 @@ impl<K: Eq, V> BoundedCache<K, V> {
 
 /// Normalizes `(min_fraction_digits, max_fraction_digits)` into `(i8, i8)` with `-1` meaning unset.
 #[inline]
-#[allow(dead_code)]
 pub(super) fn clamp_fraction_digits(opts: NumberFormatOptions) -> (i8, i8) {
     let min_frac = opts
         .min_fraction_digits
@@ -182,8 +171,8 @@ pub(super) fn clamp_fraction_digits(opts: NumberFormatOptions) -> (i8, i8) {
 }
 
 /// Resolves the effective max fraction digits to set before `min_frac` so `min <= max` always holds.
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
 #[inline]
-#[allow(dead_code)]
 pub(super) fn effective_max_fraction_digits(
     min_frac: i8,
     max_frac: i8,
@@ -205,8 +194,8 @@ pub(super) fn effective_max_fraction_digits(
 }
 
 /// Returns `true` when `locale` uses the Gregorian calendar (default or explicit `-u-ca-gregory`/`iso8601`).
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
 #[inline]
-#[allow(dead_code)]
 pub(super) fn is_proleptic_gregorian(locale: &LocaleId) -> bool {
     locale
         .calendar()
@@ -214,7 +203,7 @@ pub(super) fn is_proleptic_gregorian(locale: &LocaleId) -> bool {
 }
 
 /// Decodes a UTF-16 slice directly into `out` with zero intermediate heap allocations.
-#[allow(dead_code)]
+#[cfg(any(target_os = "windows", all(test, target_os = "macos")))]
 pub(super) fn append_utf16_into(units: &[u16], out: &mut String) {
     for decoded in char::decode_utf16(units.iter().copied()) {
         out.push(decoded.unwrap_or(char::REPLACEMENT_CHARACTER));

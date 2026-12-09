@@ -88,6 +88,12 @@ fn cldr_plural_selection_and_catalog_lookup_are_zero_alloc() {
         .insert(LocaleId::parse("zh-Hans").unwrap(), "greeting", "你好，{name}！")
         .unwrap();
 
+    // Warm thread-local native ICU plural-rules caches before measuring steady-state zero-alloc.
+    let _ = plural_category_for_int(&en, PluralKind::Cardinal, 1);
+    let _ = plural_category_for_int(&ar, PluralKind::Cardinal, 15);
+    let _ = plural_category(&pl, PluralKind::Cardinal, PluralOperands::from_int(3));
+    let _ = plural_category_for_int(&en, PluralKind::Ordinal, 23);
+
     let ((cats, hit_a, hit_b), allocs) = count_allocs(|| {
         let c1 = plural_category_for_int(black_box(&en), PluralKind::Cardinal, 1);
         let c2 = plural_category_for_int(black_box(&ar), PluralKind::Cardinal, 15);

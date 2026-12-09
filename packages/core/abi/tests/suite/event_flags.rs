@@ -12,33 +12,12 @@ fn focus_visible_in_text_input_and_target_local_norm_flags_roundtrip() {
     buf.push_focus(s, n, TimestampUs(2));
 
     // 2. KeyDown with IN_TEXT_INPUT + COMPOSING + modifiers preserved through framing strip.
-    buf.push_key_down(
-        s,
-        n,
-        TimestampUs(3),
-        "k",
-        "KeyK",
-        EventFlags::MOD_META
-            .union(EventFlags::IN_TEXT_INPUT)
-            .union(EventFlags::COMPOSING),
-        75,
-    );
+    buf.push_key_down(nativeview_abi::KeyEventInput { surface: s, node: n, timestamp: TimestampUs(3), key: "k", code: "KeyK", flags: EventFlags::MOD_META
+        .union(EventFlags::IN_TEXT_INPUT)
+        .union(EventFlags::COMPOSING), key_code: 75 });
 
     // 3. Pointer with finite normalized local coords sets TARGET_LOCAL_NORM.
-    buf.push_pointer_ex_norm(
-        s,
-        n,
-        TimestampUs(4),
-        InteractionEvent::PointerDown,
-        120.0,
-        40.0,
-        1,
-        1,
-        NV_POINTER_TYPE_MOUSE,
-        true,
-        EventFlags::EMPTY,
-        Some((0.25, 0.75)),
-    );
+    buf.push_pointer(nativeview_abi::PointerEventInput { surface: s, node: n, timestamp: TimestampUs(4), event: InteractionEvent::PointerDown, x: 120.0, y: 40.0, pointer_id: 1, buttons: 1, pointer_type: NV_POINTER_TYPE_MOUSE, primary: true, flags: EventFlags::EMPTY, norm: Some((0.25, 0.75)) });
 
     // 3b. `target_local_norm` handles interior, out-of-bounds drags, and degenerate boxes.
     let (nx, ny) = target_local_norm(100.0, 50.0, 200.0, 20.0, 150.0, 60.0).unwrap();
@@ -52,20 +31,7 @@ fn focus_visible_in_text_input_and_target_local_norm_flags_roundtrip() {
     assert!(target_local_norm(f32::NAN, 0.0, 200.0, 20.0, 10.0, 10.0).is_none());
 
     // 4. Pointer with non-finite normalized local coords strips TARGET_LOCAL_NORM and zeroes payload[4..6].
-    buf.push_pointer_ex_norm(
-        s,
-        n,
-        TimestampUs(5),
-        InteractionEvent::PointerMove,
-        120.0,
-        40.0,
-        1,
-        1,
-        NV_POINTER_TYPE_MOUSE,
-        false,
-        EventFlags::TARGET_LOCAL_NORM,
-        Some((f32::NAN, 0.5)),
-    );
+    buf.push_pointer(nativeview_abi::PointerEventInput { surface: s, node: n, timestamp: TimestampUs(5), event: InteractionEvent::PointerMove, x: 120.0, y: 40.0, pointer_id: 1, buttons: 1, pointer_type: NV_POINTER_TYPE_MOUSE, primary: false, flags: EventFlags::TARGET_LOCAL_NORM, norm: Some((f32::NAN, 0.5)) });
 
     let wire = buf.to_wire_bytes();
     let decoded = EventBatchBuf::decode_wire(&wire).expect("wire decode");
@@ -164,11 +130,8 @@ fn set_target_local_norm_patches_in_place_and_keeps_the_batch_sealed() {
     use nativeview_abi::event::ValidatedEvents;
 
     let mut buf = EventBatchBuf::new();
-    buf.push_pointer_ex(
-        SurfaceId::ROOT, NodeId::new(3, 1), TimestampUs(1), InteractionEvent::PointerMove,
-        40.0, 10.0, 1, 1, nativeview_abi::NV_POINTER_TYPE_MOUSE, EventFlags::CAPTURE,
-    );
-    buf.push_key_down(SurfaceId::ROOT, NodeId::new(4, 1), TimestampUs(2), "a", "KeyA", EventFlags::EMPTY, 65);
+    buf.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 1, buttons: 1, pointer_type: nativeview_abi::NV_POINTER_TYPE_MOUSE, flags: EventFlags::CAPTURE, ..nativeview_abi::PointerEventInput::at(SurfaceId::ROOT, NodeId::new(3, 1), TimestampUs(1), InteractionEvent::PointerMove, 40.0, 10.0) });
+    buf.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::new(4, 1), timestamp: TimestampUs(2), key: "a", code: "KeyA", flags: EventFlags::EMPTY, key_code: 65 });
     assert!(!buf.set_target_local_norm(0, f32::NAN, 0.5), "non-finite norms are refused");
     assert!(!buf.set_target_local_norm(9, 0.5, 0.5), "out of range");
     assert!(buf.set_target_local_norm(0, 1.25, -0.5));

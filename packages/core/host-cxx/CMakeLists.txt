@@ -90,8 +90,9 @@ if(NV_HOST_CXX_BUILD_TESTS)
   # `<QObject>`). `jni.hpp` / `jni_frame_packer.hpp` need a JDK's `jni.h` (covered by the Android
   # build) and `glib_helpers.hpp` needs GLib headers (covered by the GTK4 build).
   file(GLOB _nv_host_headers RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/include"
-       "${CMAKE_CURRENT_SOURCE_DIR}/include/nv/host/*.hpp")
-  list(REMOVE_ITEM _nv_host_headers nv/host/jni.hpp nv/host/jni_frame_packer.hpp nv/host/glib_helpers.hpp)
+       "${CMAKE_CURRENT_SOURCE_DIR}/include/nv/host/*.hpp"
+       "${CMAKE_CURRENT_SOURCE_DIR}/include/nv/host/detail/*.hpp")
+  list(REMOVE_ITEM _nv_host_headers nv/host/jni.hpp nv/host/jni_frame_packer.hpp)
   foreach(_header ${_nv_host_headers})
     string(MAKE_C_IDENTIFIER "${_header}" _header_id)
     set(_header_tu "${CMAKE_CURRENT_BINARY_DIR}/header_checks/${_header_id}.cpp")
@@ -111,9 +112,9 @@ if(NV_HOST_CXX_BUILD_TESTS)
   if(APPLE)
     enable_language(OBJCXX)
     set(_nv_host_objcxx_warnings -Wall -Wextra -Werror -Wconversion -Wsign-conversion -Wshadow)
-    set(_apple_header_tu "${CMAKE_CURRENT_BINARY_DIR}/header_checks/nv_host_apple_objc_hpp.mm")
-    file(WRITE "${_apple_header_tu}" "#include <nv/host/apple_objc.hpp>\n")
-    add_test(NAME nv_host_header_nv_host_apple_objc_hpp_objcxx
+    set(_apple_header_tu "${CMAKE_CURRENT_BINARY_DIR}/header_checks/nv_host_platform_apple_objc_hpp.mm")
+    file(WRITE "${_apple_header_tu}" "#include <nv/host/platform/apple_objc.hpp>\n")
+    add_test(NAME nv_host_header_nv_host_platform_apple_objc_hpp_objcxx
              COMMAND ${CMAKE_OBJCXX_COMPILER} -std=c++20 -fobjc-arc -fsyntax-only ${_nv_host_objcxx_warnings}
                      -I${CMAKE_CURRENT_SOURCE_DIR}/include ${_apple_header_tu})
 

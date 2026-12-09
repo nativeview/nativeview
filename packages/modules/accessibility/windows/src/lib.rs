@@ -9,4 +9,7 @@ mod geo;
 mod table_sync;
 
 pub use action::{with_ffi_action, NvA11yWinAction, NvA11yWinActionKind};
-pub use bridge::{NoopResources, ResourceReader, WinA11yBridge};
+pub use bridge::{
+    NativeNodeSemantics, NativeSemanticsReader, NoopNativeSemantics, NoopResources, ResourceReader,
+    WinA11yBridge,
+};

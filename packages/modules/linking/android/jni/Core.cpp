@@ -1,7 +1,7 @@
 // The one Android Linking leaf (JNI half of `io.github.nativeview.linking.LinkingNative`, linked into
 // `libnv_android_shell.so` and shared by `hosts/android-shell` and `packages/packs/standard-android`): the
-// shared `IncomingUrls` contract queue for incoming deep links, and `Intent.ACTION_VIEW` /
-// `PackageManager` (via `LinkingNative.Opener` callbacks) for outgoing ones.
+// shared `LinkingUrlRelay` (backed by Rust `nv_linking_queue_*` in `libnv_runtime`) for incoming deep links,
+// and `Intent.ACTION_VIEW` / `PackageManager` (via `LinkingNative.Opener` callbacks) for outgoing ones.
 #include <jni.h>
 
 #include <nv/generated/nv_runtime_abi.generated.h>
@@ -88,7 +88,7 @@ class AndroidLinkingHost final : public nv::hybrid::HybridLinkingHost {
   std::optional<std::string> takePendingUrl(NvSurfaceToken surface) override { return incoming.take(surface); }
 
   JavaBridge java;
-  nv::linking_cxx::IncomingUrls incoming;
+  nv::linking_cxx::LinkingUrlRelay incoming;
 };
 
 struct Provider {

@@ -356,7 +356,7 @@ mod tests {
             ("packages/modules/clipboard/flutter/android/settings.gradle.kts", "rootProject.name = \"nativeview-clipboard-flutter-android\"\n"),
             // Commented-out nativeviewStandaloneGradleTest must NOT require registration:
             ("packages/modules/camera/flutter/android/build.gradle.kts", "plugins { id(\"com.android.library\") }\n// nativeviewStandaloneGradleTest\n"),
-            ("packages/modules/nitro-bridge/android/build.gradle.kts", JVM_LIB),
+            ("packages/modules/jvm-only/android/build.gradle.kts", JVM_LIB),
             ("packages/packs/standard-android/build.gradle.kts", ANDROID_LIB),
             ("packages/packs/standard-android/settings.gradle.kts", "rootProject.name = \"nativeview-standard-android\"\n"),
         ];

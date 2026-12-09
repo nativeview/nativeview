@@ -1,7 +1,7 @@
 //! Client-side zero-allocation 20–30 Hz presence coalescer & idle heartbeat scheduler.
 
 use nativeview_codec::{canonical_f32_bits, CANONICAL_F32_NAN_BITS};
-use nativeview_interop::crdt::PeerId;
+use nativeview_crdt::PeerId;
 
 use super::{DEFAULT_PRESENCE_HEARTBEAT_MS, DEFAULT_PRESENCE_INTERVAL_MS};
 use crate::error::SyncError;

@@ -1,11 +1,14 @@
 import 'bin_codec_suite.dart';
 import 'check.dart';
+import 'clip_geometry_suite.dart';
 import 'close_key_press_suite.dart';
 import 'resources_suite.dart';
 import 'direct_batch_suite.dart';
 import 'dynamic_value_suite.dart';
 import 'event_batch_suite.dart';
 import 'generated_suite.dart';
+import 'leaf_measure_suite.dart';
+import 'overlay_focus_restore_suite.dart';
 import 'overlay_slab_suite.dart';
 import 'runtime_scene_suite.dart';
 import 'table_scene_suite.dart';
@@ -22,7 +25,10 @@ Check runAll() {
   runGenerated(c);
   runRuntimeScene(c);
   runOverlaySlab(c);
+  runOverlayFocusRestore(c);
   runCloseKeyPress(c);
+  runClipGeometry(c);
+  runLeafMeasure(c);
   runCoreResources(c);
   runDirectBatch(c);
   return c;

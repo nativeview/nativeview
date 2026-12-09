@@ -12,6 +12,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
+import io.github.nativeview.host.HybridRuntime
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.FileFilter
 import io.github.nativeview.hybrid.FilePickerOptions
@@ -116,7 +117,9 @@ class ActivityDocumentPickerDelegate(activity: ComponentActivity) : DocumentPick
 class AndroidFilesystemHost(
     context: Context,
     private var pickerDelegate: DocumentPickerDelegate? = null,
-    private val mainExecutor: Executor = defaultMainExecutor(),
+    private val mainExecutor: Executor = Handler(Looper.getMainLooper()).let { h ->
+        HybridRuntime.sameThreadOrPost({ Looper.myLooper() == h.looper }) { h.post(it) }
+    },
 ) : HybridFilesystemHost {
     private val appContext: Context = context.applicationContext ?: context
     private val lock = Any()
@@ -261,18 +264,6 @@ class AndroidFilesystemHost(
     }
 
     companion object {
-        private fun defaultMainExecutor(): Executor {
-            val looper = Looper.getMainLooper()
-            val handler = Handler(looper)
-            return Executor { runnable ->
-                if (Looper.myLooper() == looper) {
-                    runnable.run()
-                } else {
-                    handler.post(runnable)
-                }
-            }
-        }
-
         fun sanitizeExtension(raw: String): String? {
             var ext = raw.trim()
             if (ext.startsWith("*.")) ext = ext.substring(2)

@@ -19,7 +19,7 @@ use nativeview_store::TableSlot;
 use crate::app::RuntimeApp;
 use crate::builder::RuntimeError;
 use crate::host_router::RuntimeHostRouter;
-use crate::state::{KeyedLeafHookEntry, RuntimeInner};
+use crate::state::{KeyedLeafHookEntry, LeafMeasureHookFactory, RuntimeInner};
 use crate::surface::SurfaceRuntime;
 
 /// Host callback notified outside runtime locks whenever layout-affecting scene mutations
@@ -138,9 +138,7 @@ impl SurfaceRuntime {
     pub(crate) fn set_keyed_measure_hook_shared(
         &self,
         key: nativeview_abi::Key64,
-        make: Option<
-            Box<dyn Fn(TableSlot) -> Arc<dyn LeafMeasureHook> + Send + Sync>,
-        >,
+        make: Option<LeafMeasureHookFactory>,
     ) -> Result<(), RuntimeError> {
         let changed = self.with_write(|inner| {
             let (store, _, state) = inner.split_store_and_state();

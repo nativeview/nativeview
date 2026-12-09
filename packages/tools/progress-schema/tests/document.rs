@@ -9,8 +9,8 @@ use nativeview_progress_schema::{
     ModuleCategory, ModuleEntry, ProgressDisposition, ProgressDoc, RepoInventory, RubricEntry,
     TrapPosition, UiItem, UiMaturity, UiSection, UiStatus, UiTier, build_history_entry,
     extract_interface_id, format_history_jsonl, is_valid_iso_date, parse_history_jsonl,
-    parse_progress_json, upsert_history_entry, validate_history_entries, validate_history_jsonl,
-    validate_progress_doc, SCHEMA_VERSION,
+    parse_progress_json, upsert_history_entry, validate_doc_history_sync,
+    validate_history_entries, validate_history_jsonl, validate_progress_doc, SCHEMA_VERSION,
 };
 
 fn sample_rubric() -> BTreeMap<Level, RubricEntry> {
@@ -416,4 +416,164 @@ fn negative_schema_inventory_and_validation_edge_cases() {
         hist_issues.iter().any(|i| i.reason.contains("Invalid JSONL object")),
         "{hist_issues:#?}"
     );
+}
+
+#[test]
+fn freshness_and_level_leaf_consistency_invariants() {
+    let (doc, inv) = sample_doc_and_inv();
+
+    // 1. Any non-deferred L1 module with >= 2 verified leaves is rejected as stale
+    //    (whether disposition is `implement`, `keep-and-harden`, or `keep-and-wire`).
+    let mut stale_l1 = doc.clone();
+    stale_l1.areas.modules[0].level = Level::L1;
+    for disp in [
+        ProgressDisposition::Implement,
+        ProgressDisposition::KeepAndHarden,
+        ProgressDisposition::KeepAndWire,
+    ] {
+        stale_l1.areas.modules[0].disposition = disp;
+        let issues = validate_progress_doc(&stale_l1, &inv);
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.reason.contains("still `L1`") && i.reason.contains("2 `verified`")),
+            "stale L1 ({disp}) must fail: {issues:#?}"
+        );
+    }
+
+    // 2. Deferred L1 or L1 with <= 1 verified leaf passes.
+    let mut deferred_l1 = stale_l1.clone();
+    deferred_l1.areas.modules[0].disposition = ProgressDisposition::Defer;
+    assert!(validate_progress_doc(&deferred_l1, &inv).is_empty());
+
+    let mut single_verified_l1 = stale_l1.clone();
+    single_verified_l1.areas.modules[0].disposition = ProgressDisposition::KeepAndHarden;
+    single_verified_l1.areas.modules[0]
+        .leaves
+        .insert("apple".to_owned(), LeafStatus::CrossVerified);
+    assert!(validate_progress_doc(&single_verified_l1, &inv).is_empty());
+    single_verified_l1.areas.modules[0].disposition = ProgressDisposition::Implement;
+    assert!(validate_progress_doc(&single_verified_l1, &inv).is_empty());
+
+    // 3. L0 module with any `verified` leaf is rejected; L0 with all `stub` leaves passes.
+    let mut bad_l0 = doc.clone();
+    bad_l0.areas.modules[0].level = Level::L0;
+    bad_l0.areas.modules[0].disposition = ProgressDisposition::Implement;
+    bad_l0.areas.modules[0]
+        .leaves
+        .insert("apple".to_owned(), LeafStatus::Stub);
+    let l0_issues = validate_progress_doc(&bad_l0, &inv);
+    assert!(
+        l0_issues.iter().any(|i| i.reason.contains("marked `L0`") && i.reason.contains("1 `verified`")),
+        "L0 with verified leaf must fail: {l0_issues:#?}"
+    );
+    bad_l0.areas.modules[0]
+        .leaves
+        .insert("web".to_owned(), LeafStatus::Stub);
+    assert!(validate_progress_doc(&bad_l0, &inv).is_empty());
+
+    // 4. L2+ with `disposition = implement` is rejected for both modules and non-module areas.
+    let mut l2_impl = doc.clone();
+    l2_impl.areas.modules[0].disposition = ProgressDisposition::Implement;
+    l2_impl.areas.core[0].disposition = ProgressDisposition::Implement;
+    let l2_impl_issues = validate_progress_doc(&l2_impl, &inv);
+    assert!(
+        l2_impl_issues.iter().any(|i| i.reason.contains("modules.camera") && i.reason.contains("implement")),
+        "{l2_impl_issues:#?}"
+    );
+    assert!(
+        l2_impl_issues.iter().any(|i| i.reason.contains("areas.core.abi") && i.reason.contains("implement")),
+        "{l2_impl_issues:#?}"
+    );
+
+    // 5. L2+ module with tracked leaves but zero `verified` leaves is rejected.
+    let mut l2_unverified = doc.clone();
+    for status in l2_unverified.areas.modules[0].leaves.values_mut() {
+        *status = LeafStatus::CrossVerified;
+    }
+    let l2_unverified_issues = validate_progress_doc(&l2_unverified, &inv);
+    assert!(
+        l2_unverified_issues.iter().any(|i| i.reason.contains("zero `verified`")),
+        "{l2_unverified_issues:#?}"
+    );
+
+    // 6. L3 module with a `stub` leaf is rejected.
+    let mut l3_stub = doc.clone();
+    l3_stub.areas.modules[0].level = Level::L3;
+    l3_stub.areas.modules[0]
+        .leaves
+        .insert("apple".to_owned(), LeafStatus::Stub);
+    let l3_stub_issues = validate_progress_doc(&l3_stub, &inv);
+    assert!(
+        l3_stub_issues.iter().any(|i| i.reason.contains("`stub` leaf")),
+        "{l3_stub_issues:#?}"
+    );
+
+    // 7. Non-canonical lowercase `interface_id` is rejected.
+    let mut bad_hex = doc.clone();
+    bad_hex.areas.modules[0].interface_id = Some("0x001a".to_owned());
+    let hex_issues = validate_progress_doc(&bad_hex, &inv);
+    assert!(
+        hex_issues.iter().any(|i| i.reason.contains("canonical 4-digit uppercase hex")),
+        "{hex_issues:#?}"
+    );
+
+    // 8. Cross-file `docs/progress.json` `updated` vs `docs/progress-history.jsonl` date sync.
+    let hist_same = vec![build_history_entry(
+        "2026-12-03".into(),
+        None,
+        None,
+        &doc,
+        &inv,
+        100_000,
+    )];
+    assert!(validate_doc_history_sync(&doc, &hist_same).is_empty());
+
+    let hist_ahead = vec![build_history_entry(
+        "2026-12-05".into(),
+        None,
+        None,
+        &doc,
+        &inv,
+        100_000,
+    )];
+    let behind_issues = validate_doc_history_sync(&doc, &hist_ahead);
+    assert_eq!(behind_issues.len(), 1, "{behind_issues:#?}");
+    assert_eq!(behind_issues[0].path, "docs/progress.json");
+    assert!(behind_issues[0].reason.contains("is behind latest"));
+
+    let hist_behind = vec![build_history_entry(
+        "2026-12-01".into(),
+        None,
+        None,
+        &doc,
+        &inv,
+        100_000,
+    )];
+    let stale_hist_issues = validate_doc_history_sync(&doc, &hist_behind);
+    assert_eq!(stale_hist_issues.len(), 1, "{stale_hist_issues:#?}");
+    assert_eq!(stale_hist_issues[0].path, "docs/progress-history.jsonl");
+    assert!(stale_hist_issues[0].reason.contains("cargo xtask progress snapshot"));
+
+    // 9. Same-day level/count drift between `docs/progress.json` and `docs/progress-history.jsonl`
+    //    fails `validate_doc_history_sync`, while non-deterministic `commit`/`source_loc` differences
+    //    do not cause false positives.
+    let mut same_day_meta_only = hist_same.clone();
+    same_day_meta_only[0].commit = Some("deadbeef".into());
+    same_day_meta_only[0].source_loc = 999_999;
+    assert!(
+        validate_doc_history_sync(&doc, &same_day_meta_only).is_empty(),
+        "commit/source_loc changes alone must not fail same-day sync"
+    );
+
+    let mut drifted_doc = doc.clone();
+    drifted_doc.areas.modules[0].level = Level::L3;
+    drifted_doc.ui_maturity.tiers[0].sections[0].items[1].status = UiStatus::Done;
+    let drift_issues = validate_doc_history_sync(&drifted_doc, &hist_same);
+    assert_eq!(drift_issues.len(), 1, "{drift_issues:#?}");
+    assert_eq!(drift_issues[0].path, "docs/progress-history.jsonl");
+    assert!(drift_issues[0].reason.contains("l2 (history=7, doc=6)"), "{drift_issues:#?}");
+    assert!(drift_issues[0].reason.contains("l3 (history=0, doc=1)"), "{drift_issues:#?}");
+    assert!(drift_issues[0].reason.contains("ui_t1_done (history=1, doc=2)"), "{drift_issues:#?}");
+    assert!(drift_issues[0].reason.contains("cargo xtask progress snapshot"), "{drift_issues:#?}");
 }

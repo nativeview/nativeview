@@ -4,6 +4,7 @@
 #import <Foundation/Foundation.h>
 #import <TargetConditionals.h>
 #import <dispatch/dispatch.h>
+#import <dlfcn.h>
 #import <pthread.h>
 #import <stdlib.h>
 #import <string.h>
@@ -24,12 +25,133 @@
 #define NvLinkingAppleGetUrlHandler NvLinkingAppleRustGetUrlHandler
 #endif
 
+static pthread_mutex_t g_rt_mu = PTHREAD_MUTEX_INITIALIZER;
+static NvLinkingAppleRuntimeFns g_rt_fns;
+static uint8_t g_rt_bound = 0u;
+static void* g_env_dl_handle = NULL;
+
+static int nv_linking_fns_complete(const NvLinkingAppleRuntimeFns* fns) {
+  return fns != NULL && fns->create != NULL && fns->destroy != NULL && fns->enqueue != NULL &&
+         fns->take != NULL && fns->discard_surface != NULL && fns->len != NULL &&
+         fns->clear != NULL && fns->validate_url != NULL;
+}
+
+static int nv_linking_load_from_handle(void* handle, NvLinkingAppleRuntimeFns* out) {
+  NvLinkingAppleRuntimeFns loaded;
+  memset(&loaded, 0, sizeof(loaded));
+  loaded.create = (void* (*)(void))dlsym(handle, "nv_linking_queue_create");
+  loaded.destroy = (void (*)(void*))dlsym(handle, "nv_linking_queue_destroy");
+  loaded.enqueue = (uint8_t (*)(void*, uint32_t, const uint8_t*, size_t, uint8_t))dlsym(
+      handle, "nv_linking_queue_enqueue");
+  loaded.take = (uint8_t (*)(void*, uint32_t, uint8_t*, size_t, size_t*))dlsym(
+      handle, "nv_linking_queue_take");
+  loaded.discard_surface = (void (*)(void*, uint32_t))dlsym(
+      handle, "nv_linking_queue_discard_surface");
+  loaded.len = (size_t (*)(const void*))dlsym(handle, "nv_linking_queue_len");
+  loaded.clear = (void (*)(void*))dlsym(handle, "nv_linking_queue_clear");
+  loaded.validate_url = (uint8_t (*)(const uint8_t*, size_t, size_t*, size_t*))dlsym(
+      handle, "nv_linking_validate_url");
+  if (!nv_linking_fns_complete(&loaded)) return 0;
+  *out = loaded;
+  return 1;
+}
+
+static int nv_linking_probe_default_locked(NvLinkingAppleRuntimeFns* out) {
+  if (nv_linking_load_from_handle(RTLD_DEFAULT, out)) return 1;
+  const char* env_path = getenv("NV_RUNTIME_LIB");
+  if (env_path != NULL && env_path[0] != '\0') {
+    if (g_env_dl_handle != NULL && nv_linking_load_from_handle(g_env_dl_handle, out)) {
+      return 1;
+    }
+    void* dl = dlopen(env_path, RTLD_NOW | RTLD_LOCAL);
+    if (dl != NULL) {
+      if (nv_linking_load_from_handle(dl, out)) {
+        if (g_env_dl_handle != NULL && g_env_dl_handle != dl) dlclose(g_env_dl_handle);
+        g_env_dl_handle = dl;
+        return 1;
+      }
+      dlclose(dl);
+    }
+  }
+  return 0;
+}
+
+static int nv_runtime_linking_resolve(NvLinkingAppleRuntimeFns* out) {
+  pthread_mutex_lock(&g_rt_mu);
+  if (g_rt_bound != 0u) {
+    *out = g_rt_fns;
+    pthread_mutex_unlock(&g_rt_mu);
+    return 1;
+  }
+  NvLinkingAppleRuntimeFns probed;
+  if (nv_linking_probe_default_locked(&probed)) {
+    g_rt_fns = probed;
+    g_rt_bound = 1u;
+    *out = probed;
+    pthread_mutex_unlock(&g_rt_mu);
+    return 1;
+  }
+  pthread_mutex_unlock(&g_rt_mu);
+  return 0;
+}
+
+uint8_t nv_linking_apple_bind_runtime_handle(void* dl_handle) {
+  NvLinkingAppleRuntimeFns loaded;
+  pthread_mutex_lock(&g_rt_mu);
+  int ok = (dl_handle != NULL)
+               ? nv_linking_load_from_handle(dl_handle, &loaded)
+               : nv_linking_probe_default_locked(&loaded);
+  if (ok) {
+    g_rt_fns = loaded;
+    g_rt_bound = 1u;
+  }
+  pthread_mutex_unlock(&g_rt_mu);
+  return ok ? 1u : 0u;
+}
+
+uint8_t nv_linking_apple_bind_runtime_symbol(const void* addr_in_runtime) {
+  if (addr_in_runtime == NULL) return nv_linking_apple_bind_runtime_handle(NULL);
+  Dl_info info;
+  memset(&info, 0, sizeof(info));
+  if (dladdr(addr_in_runtime, &info) != 0 && info.dli_fname != NULL && info.dli_fname[0] != '\0') {
+    void* h = dlopen(info.dli_fname, RTLD_NOW | RTLD_NOLOAD | RTLD_LOCAL);
+    if (h != NULL) {
+      uint8_t ok = nv_linking_apple_bind_runtime_handle(h);
+      dlclose(h);
+      if (ok != 0u) return 1u;
+    }
+  }
+  return nv_linking_apple_bind_runtime_handle(NULL);
+}
+
+void nv_linking_apple_bind_runtime_fns(const NvLinkingAppleRuntimeFns* fns) {
+  pthread_mutex_lock(&g_rt_mu);
+  if (nv_linking_fns_complete(fns)) {
+    g_rt_fns = *fns;
+    g_rt_bound = 1u;
+  } else {
+    memset(&g_rt_fns, 0, sizeof(g_rt_fns));
+    g_rt_bound = 0u;
+  }
+  pthread_mutex_unlock(&g_rt_mu);
+}
+
+uint8_t nv_linking_apple_has_runtime(void) {
+  NvLinkingAppleRuntimeFns rt;
+  return nv_runtime_linking_resolve(&rt) ? 1u : 0u;
+}
+
 uint8_t nv_linking_apple_validate_url(
     const uint8_t* url,
     size_t url_len,
     size_t max_url_bytes,
     size_t* out_start,
     size_t* out_len) {
+  NvLinkingAppleRuntimeFns rt;
+  if ((max_url_bytes == 0u || max_url_bytes == (size_t)NV_MAX_URL_BYTES) &&
+      nv_runtime_linking_resolve(&rt)) {
+    return rt.validate_url(url, url_len, out_start, out_len);
+  }
   return nv_linking_c_validate_url(url, url_len, max_url_bytes, out_start, out_len, NULL);
 }
 
@@ -140,49 +262,16 @@ int32_t nv_linking_apple_can_open_url(
   }
 }
 
-typedef struct NvLinkingQueueEntry {
-  uint32_t target;
-  uint8_t* bytes;
-  size_t len;
-} NvLinkingQueueEntry;
-
-struct NvLinkingAppleQueue {
-  pthread_mutex_t mu;
-  size_t cap;
-  size_t max_url_bytes;
-  size_t count;
-  NvLinkingQueueEntry* entries;
-};
-
-NvLinkingAppleQueue* nv_linking_apple_queue_create(
-    size_t max_pending_urls,
-    size_t max_url_bytes) {
-  size_t cap = max_pending_urls > 0u ? max_pending_urls : (size_t)NV_MAX_PENDING_URLS;
-  size_t url_cap = max_url_bytes > 0u ? max_url_bytes : (size_t)NV_MAX_URL_BYTES;
-  NvLinkingAppleQueue* q = (NvLinkingAppleQueue*)calloc(1u, sizeof(NvLinkingAppleQueue));
-  if (q == NULL) return NULL;
-  q->entries = (NvLinkingQueueEntry*)calloc(cap, sizeof(NvLinkingQueueEntry));
-  if (q->entries == NULL) {
-    free(q);
-    return NULL;
-  }
-  if (pthread_mutex_init(&q->mu, NULL) != 0) {
-    free(q->entries);
-    free(q);
-    return NULL;
-  }
-  q->cap = cap;
-  q->max_url_bytes = url_cap;
-  q->count = 0u;
-  return q;
+NvLinkingAppleQueue* nv_linking_apple_queue_create(void) {
+  NvLinkingAppleRuntimeFns rt;
+  if (!nv_runtime_linking_resolve(&rt)) return NULL;
+  return (NvLinkingAppleQueue*)rt.create();
 }
 
 void nv_linking_apple_queue_destroy(NvLinkingAppleQueue* queue) {
   if (queue == NULL) return;
-  nv_linking_apple_queue_clear(queue);
-  pthread_mutex_destroy(&queue->mu);
-  free(queue->entries);
-  free(queue);
+  NvLinkingAppleRuntimeFns rt;
+  if (nv_runtime_linking_resolve(&rt)) rt.destroy(queue);
 }
 
 uint8_t nv_linking_apple_queue_enqueue(
@@ -192,44 +281,9 @@ uint8_t nv_linking_apple_queue_enqueue(
     size_t url_len,
     uint8_t is_launch) {
   if (queue == NULL) return 0u;
-  size_t start = 0u;
-  size_t len = 0u;
-  if (!nv_linking_apple_validate_url(url, url_len, queue->max_url_bytes, &start, &len)) {
-    return 0u;
-  }
-  const uint8_t* trimmed = url + start;
-
-  pthread_mutex_lock(&queue->mu);
-  if (is_launch != 0u) {
-    for (size_t i = 0u; i < queue->count; ++i) {
-      if (queue->entries[i].target == target_surface_id &&
-          queue->entries[i].len == len &&
-          memcmp(queue->entries[i].bytes, trimmed, len) == 0) {
-        pthread_mutex_unlock(&queue->mu);
-        return 1u;
-      }
-    }
-  }
-  uint8_t* copy = (uint8_t*)malloc(len);
-  if (copy == NULL) {
-    pthread_mutex_unlock(&queue->mu);
-    return 0u;
-  }
-  memcpy(copy, trimmed, len);
-  if (queue->count >= queue->cap) {
-    free(queue->entries[0].bytes);
-    if (queue->cap > 1u) {
-      memmove(&queue->entries[0], &queue->entries[1],
-              (queue->cap - 1u) * sizeof(NvLinkingQueueEntry));
-    }
-    queue->count = queue->cap - 1u;
-  }
-  queue->entries[queue->count].target = target_surface_id;
-  queue->entries[queue->count].bytes = copy;
-  queue->entries[queue->count].len = len;
-  queue->count += 1u;
-  pthread_mutex_unlock(&queue->mu);
-  return 1u;
+  NvLinkingAppleRuntimeFns rt;
+  if (!nv_runtime_linking_resolve(&rt)) return 0u;
+  return rt.enqueue(queue, target_surface_id, url, url_len, is_launch);
 }
 
 uint8_t nv_linking_apple_queue_take(
@@ -238,31 +292,12 @@ uint8_t nv_linking_apple_queue_take(
     nv_linking_apple_bytes_cb on_bytes,
     void* ctx) {
   if (queue == NULL) return 0u;
-  uint8_t* popped_bytes = NULL;
-  size_t popped_len = 0u;
-
-  pthread_mutex_lock(&queue->mu);
-  size_t found = queue->count;
-  for (size_t i = 0u; i < queue->count; ++i) {
-    if (queue->entries[i].target == 0u || queue->entries[i].target == surface_id) {
-      found = i;
-      break;
-    }
-  }
-  if (found < queue->count) {
-    popped_bytes = queue->entries[found].bytes;
-    popped_len = queue->entries[found].len;
-    if (found + 1u < queue->count) {
-      memmove(&queue->entries[found], &queue->entries[found + 1u],
-              (queue->count - found - 1u) * sizeof(NvLinkingQueueEntry));
-    }
-    queue->count -= 1u;
-  }
-  pthread_mutex_unlock(&queue->mu);
-
-  if (popped_bytes == NULL) return 0u;
-  if (on_bytes != NULL) on_bytes(ctx, popped_bytes, popped_len);
-  free(popped_bytes);
+  NvLinkingAppleRuntimeFns rt;
+  if (!nv_runtime_linking_resolve(&rt)) return 0u;
+  uint8_t buf[NV_MAX_URL_BYTES];
+  size_t len = 0u;
+  if (rt.take(queue, surface_id, buf, sizeof(buf), &len) == 0u) return 0u;
+  if (on_bytes != NULL) on_bytes(ctx, buf, len);
   return 1u;
 }
 
@@ -270,37 +305,20 @@ void nv_linking_apple_queue_discard_surface(
     NvLinkingAppleQueue* queue,
     uint32_t surface_id) {
   if (queue == NULL || surface_id == 0u) return;
-  pthread_mutex_lock(&queue->mu);
-  size_t write_idx = 0u;
-  for (size_t i = 0u; i < queue->count; ++i) {
-    if (queue->entries[i].target == surface_id) {
-      free(queue->entries[i].bytes);
-    } else {
-      if (write_idx != i) queue->entries[write_idx] = queue->entries[i];
-      write_idx += 1u;
-    }
-  }
-  queue->count = write_idx;
-  pthread_mutex_unlock(&queue->mu);
+  NvLinkingAppleRuntimeFns rt;
+  if (nv_runtime_linking_resolve(&rt)) rt.discard_surface(queue, surface_id);
 }
 
 size_t nv_linking_apple_queue_len(const NvLinkingAppleQueue* queue) {
   if (queue == NULL) return 0u;
-  NvLinkingAppleQueue* mutable_q = (NvLinkingAppleQueue*)queue;
-  pthread_mutex_lock(&mutable_q->mu);
-  size_t len = mutable_q->count;
-  pthread_mutex_unlock(&mutable_q->mu);
-  return len;
+  NvLinkingAppleRuntimeFns rt;
+  return nv_runtime_linking_resolve(&rt) ? rt.len(queue) : 0u;
 }
 
 void nv_linking_apple_queue_clear(NvLinkingAppleQueue* queue) {
   if (queue == NULL) return;
-  pthread_mutex_lock(&queue->mu);
-  for (size_t i = 0u; i < queue->count; ++i) {
-    free(queue->entries[i].bytes);
-  }
-  queue->count = 0u;
-  pthread_mutex_unlock(&queue->mu);
+  NvLinkingAppleRuntimeFns rt;
+  if (nv_runtime_linking_resolve(&rt)) rt.clear(queue);
 }
 
 #if TARGET_OS_OSX

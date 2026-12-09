@@ -120,6 +120,9 @@ pub use nativeview_app as app;
 /// Zero-dependency, zero-`unsafe` binary reader/writer (`ByteReader`, `ByteWriter`, `#[derive(NvCodec)]`).
 #[cfg(feature = "core")]
 pub use nativeview_codec as codec;
+/// Portable CRDT primitives (`HlcClock`, `LwwRegister`, `OrSet`, `RgaList`) and `NvCrdtDelta` wire framing.
+#[cfg(feature = "core")]
+pub use nativeview_crdt as crdt;
 /// Framework-agnostic `StoreBackend` trait, `NvApp`, `FrameProfiler`, and crash-atomic persistence.
 #[cfg(feature = "core")]
 pub use nativeview_engine as engine;
@@ -129,7 +132,7 @@ pub use nativeview_hash as hash;
 /// Lock-free host service slots (`ServiceSlots`), `NvHostEventBatch`, and `TypedEventBus`.
 #[cfg(feature = "core")]
 pub use nativeview_host_services as host_services;
-/// Multi-framework `SurfaceOrchestrator`, trait environment, CRDT primitives, and window state.
+/// Multi-framework `SurfaceOrchestrator`, trait environment, channel bus, and window state.
 #[cfg(feature = "core")]
 pub use nativeview_interop as interop;
 /// Analytical spring physics and scrollable momentum kernels.

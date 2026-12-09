@@ -31,7 +31,7 @@ fn probe(name: &'static str, disposition: Disposition, log: &Log) -> Box<Probe> 
 
 fn key_down() -> EventBatchBuf {
     let mut buf = EventBatchBuf::new();
-    buf.push_key_down(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(1), "a", "KeyA", EventFlags::EMPTY, 65);
+    buf.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(1), key: "a", code: "KeyA", flags: EventFlags::EMPTY, key_code: 65 });
     buf
 }
 
@@ -65,26 +65,14 @@ fn kind_mask_skips_hooks_and_non_interaction_events_reach_none() {
     assert_eq!(*log.borrow(), ["key"]);
 
     let mut text = EventBatchBuf::new();
-    text.push_table_event_text(
-        nativeview_abi::Key64::of("test.non_interaction"),
-        SurfaceId::ROOT,
-        NodeId::ROOT,
-        TimestampUs(1),
-        nativeview_abi::EventId(1),
-        EventFlags::EMPTY,
-        [0; 6],
-        "x",
-    );
+    text.push_table_event_text(nativeview_abi::TableEventInput { table: nativeview_abi::Key64::of("test.non_interaction"), surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(1), flags: EventFlags::EMPTY, payload: [0; 6] }, nativeview_abi::EventId(1), "x");
     let ev = text.as_validated().get(0).expect("event");
     chain.push(InputKinds::ALL, probe("all", Disposition::Consumed, &log));
     assert_eq!(chain.intercept(&ev, &mut 0), Disposition::PassThrough);
     assert_eq!(log.borrow().len(), 1, "text-input events carry no interaction kind");
 
     let mut moves = EventBatchBuf::new();
-    moves.push_pointer_ex(
-        SurfaceId::ROOT, NodeId::ROOT, TimestampUs(1), InteractionEvent::PointerMove, 0.0, 0.0, 1,
-        0, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY,
-    );
+    moves.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 1, buttons: 0, pointer_type: NV_POINTER_TYPE_MOUSE, flags: EventFlags::EMPTY, ..nativeview_abi::PointerEventInput::at(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(1), InteractionEvent::PointerMove, 0.0, 0.0) });
     let ev = moves.as_validated().get(0).expect("event");
     let mut chain = InterceptorChain::<u32>::new();
     chain.push(pointer, probe("down only", Disposition::Consumed, &log));
@@ -414,8 +402,8 @@ fn scroll_kinds_mask_dispatches_and_clears_on_remove() {
     assert_eq!(chain.scroll_kinds_mask(), snap_mask);
 
     let mut scroll_buf = EventBatchBuf::with_capacity(2, 0);
-    scroll_buf.push_scroll(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(1), 10.0, 0.0, 600.0, 200.0);
-    scroll_buf.push_scroll_snap(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(2), 300.0, 0.0, 600.0, 200.0);
+    scroll_buf.push_scroll(nativeview_abi::ScrollEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(1), x: 10.0, y: 0.0, content_width: 600.0, content_height: 200.0 });
+    scroll_buf.push_scroll_snap(nativeview_abi::ScrollEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(2), x: 300.0, y: 0.0, content_width: 600.0, content_height: 200.0 });
     let view = scroll_buf.as_validated();
     let ev_scroll = view.get(0).unwrap();
     let ev_snap = view.get(1).unwrap();

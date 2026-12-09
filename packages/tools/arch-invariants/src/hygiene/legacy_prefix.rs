@@ -1,4 +1,4 @@
-//! Permanent `[INV:zero-legacy-prefix]` guard (see `docs/design/rename-spec.md` §3).
+//! Permanent `[INV:zero-legacy-prefix]` guard (see `docs/design/archive/rename-spec.md` §3).
 //!
 //! Enforces zero remaining occurrences of the retired three-letter legacy prefix across every
 //! tracked repository path and non-binary tracked text file (plus any generated ABI outputs
@@ -58,7 +58,7 @@ fn is_escaped_ws_before(bytes: &[u8], pos: usize) -> bool {
 /// `bytes[start..start + 3]` equals `LOWER`, `TITLE`, or `UPPER`), or `None` when the occurrence
 /// is an ordinary English word or mixed-case compound.
 ///
-/// The case-aware boundary rules of `docs/design/rename-spec.md` §2.
+/// The case-aware boundary rules of `docs/design/archive/rename-spec.md` §2.
 fn match_legacy_at(bytes: &[u8], start: usize) -> Option<(usize, usize)> {
     let end = start + 3;
     let tok = &bytes[start..end];
@@ -395,7 +395,7 @@ mod tests {
             "packages/core/codec/src/convert.rs",
             "packages/core/host-java/src/main/java/io/github/nativeview/host/SceneReader.java",
             "packages/modules/system-env/src/lib.rs",
-            "docs/design/rename-spec.md",
+            "docs/design/archive/rename-spec.md",
         ];
         for p in clean_paths {
             let mut pv = Vec::new();

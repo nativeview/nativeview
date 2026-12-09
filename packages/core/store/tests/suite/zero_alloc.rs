@@ -569,15 +569,7 @@ fn steady_state_hot_paths_perform_zero_heap_allocations() {
 
         ev_buf.clear();
         ev_buf.push_press(SurfaceId::ROOT, nodes[0], TimestampUs(99), 12.0, 34.0);
-        ev_buf.push_key_down(
-            SurfaceId::ROOT,
-            nodes[0],
-            TimestampUs(100),
-            "Enter",
-            "Enter",
-            EventFlags::MOD_META,
-            13,
-        );
+        ev_buf.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: nodes[0], timestamp: TimestampUs(100), key: "Enter", code: "Enter", flags: EventFlags::MOD_META, key_code: 13 });
         let validated = ev_buf.as_validated();
         for ev in validated.iter() {
             t_count += ev.key().len();

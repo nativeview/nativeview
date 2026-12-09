@@ -635,16 +635,16 @@ jobs:
             cp "target/${target}/release/libnv_runtime.a" "${STAGE}/lib/${abi}/"
             cp "target/${target}/release/libnativeview_image.so" "${STAGE}/jniLibs/${abi}/"
 
-            if [ -f hosts/android-shell/CMakeLists.txt ]; then
-              cmake -S hosts/android-shell -B "build/android-shell-${abi}" -G Ninja \
+            if [ -f packages/core/host-java/jni/CMakeLists.txt ]; then
+              cmake -S packages/core/host-java/jni -B "build/host-java-jni-${abi}" -G Ninja \
                 -DCMAKE_TOOLCHAIN_FILE="${NDK_HOME}/build/cmake/android.toolchain.cmake" \
                 -DANDROID_ABI="${abi}" \
                 -DANDROID_PLATFORM=android-24 \
                 -DCMAKE_BUILD_TYPE=Release \
                 -DNV_RUNTIME_PREBUILT_LIB="${PWD}/target/${target}/release/libnv_runtime.a" \
                 -DNV_IMAGE_CACHE_PREBUILT_LIB="${PWD}/target/${target}/release/libnativeview_image.so"
-              cmake --build "build/android-shell-${abi}"
-              find "build/android-shell-${abi}" -name 'libnv_android_shell.so' -exec cp {} "${STAGE}/jniLibs/${abi}/" \;
+              cmake --build "build/host-java-jni-${abi}"
+              find "build/host-java-jni-${abi}" -name 'libnv_android_shell.so' -exec cp {} "${STAGE}/jniLibs/${abi}/" \;
               test -f "${STAGE}/jniLibs/${abi}/libnv_android_shell.so"
               test -f "${STAGE}/jniLibs/${abi}/libnativeview_image.so"
             fi

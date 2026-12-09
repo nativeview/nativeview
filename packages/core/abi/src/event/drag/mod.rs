@@ -14,6 +14,8 @@
 
 mod events;
 
+pub use events::DragEventInput;
+
 use nativeview_abi_macros::ReprEnum;
 use nativeview_codec::{ByteReader, ByteWriter, CodecError, NvCodec, NvEncode};
 

@@ -3,22 +3,19 @@
 //! Unknown entries fail, so a new backend file is a reviewed decision, never the default.
 //!
 //! The allowlist is top-level only: a listed directory admits any file inside it, so the crate
-//! LOC ratchet bounds growth in Rendering / PlatformGlue directories, and every
-//! [`SubmoduleKind::Pending`] entry (file or directory) carries its own production-LOC ceiling,
-//! so code that is about to move out cannot grow meanwhile. Below the top level the tree is still
-//! checked file by file: every Rust file under `src/` must be reached by the module tree (no
-//! orphans), and a `*_tests.rs` / `tests.rs` is test code only when rustc reaches it solely
+//! LOC ratchet bounds growth in Rendering / PlatformGlue directories. Below the top level the tree
+//! is still checked file by file: every Rust file under `src/` must be reached by the module tree
+//! (no orphans), and a `*_tests.rs` / `tests.rs` is test code only when rustc reaches it solely
 //! through `#[cfg(test)]` modules ([`crate::rust_modules`]); otherwise it is production, counted
 //! and name-checked like any file.
 //!
-//! A non-Pending `why` may not name a capability token. Stale entries fail; growth of the table
-//! (a new row, a reclassified row, a raised Pending ceiling) is caught by [`super::growth`].
+//! Every `why` may not name a capability token. Stale entries fail; growth of the table (a new
+//! row or a reclassified row) is caught by [`super::growth`].
 
 use std::collections::BTreeSet;
 
-use super::backend_tree::{under, BackendKind, BackendTree};
-use super::loc_ratchet::ceiling_violation;
-use super::{backend_src, why_violations, Slice};
+use super::backend_tree::{BackendKind, BackendTree};
+use super::{backend_src, why_violations};
 use crate::rust_modules::RustFileKind;
 use crate::Violation;
 
@@ -30,8 +27,6 @@ pub enum SubmoduleKind {
     PlatformGlue,
     /// A seam modules plug into (`SkiaTableSystem`, `WebTableSystem`, crate roots).
     ExtensionInfra,
-    /// Policy or tooling the plan moves to `target` in `slice`; `loc` caps its production LOC.
-    Pending { slice: Slice, target: &'static str, loc: usize },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -59,8 +54,6 @@ const fn glue(krate: &'static str, path: &'static str, why: &'static str) -> Bac
 const fn infra(krate: &'static str, path: &'static str, why: &'static str) -> BackendSubmodule {
     BackendSubmodule { krate, path, kind: SubmoduleKind::ExtensionInfra, why }
 }
-/// How far below its ceiling a Pending entry may shrink before the ceiling must follow.
-pub const PENDING_LOC_SLACK: usize = 25;
 
 /// The allowlist. Sorted by crate, then path.
 pub const BACKEND_SUBMODULES: &[BackendSubmodule] = &[
@@ -126,8 +119,7 @@ fn is_test_named(path: &str) -> bool {
     file == "tests.rs" || file.ends_with("_tests.rs")
 }
 
-/// The allowlist check over `tree`; `tokens` are the capability tokens a non-Pending `why` may
-/// not name.
+/// The allowlist check over `tree`; `tokens` are the capability tokens a `why` may not name.
 pub fn check_backend_submodules(table: &[BackendSubmodule], tree: &BackendTree, tokens: &[Vec<String>]) -> Vec<Violation> {
     let mut v = Vec::new();
     let mut listed = BTreeSet::new();
@@ -136,8 +128,7 @@ pub fn check_backend_submodules(table: &[BackendSubmodule], tree: &BackendTree, 
         if !listed.insert((e.krate.to_string(), e.path.to_string())) {
             v.push(Violation::new(&at, 0, "", "duplicate BACKEND_SUBMODULES entry"));
         }
-        let pending = matches!(e.kind, SubmoduleKind::Pending { .. });
-        v.extend(why_violations(&at, e.path, e.why, (!pending).then_some(tokens)));
+        v.extend(why_violations(&at, e.path, e.why, Some(tokens)));
         if tree.kind_of(e.krate) == Some(BackendKind::Native) {
             v.push(Violation::new(
                 &at,
@@ -147,9 +138,6 @@ pub fn check_backend_submodules(table: &[BackendSubmodule], tree: &BackendTree, 
             ));
         } else if !tree.entries.contains(&(e.krate.to_string(), e.path.to_string())) {
             v.push(Violation::new(&at, 0, "", "stale BACKEND_SUBMODULES entry: the path is gone, delete the entry"));
-        } else if let SubmoduleKind::Pending { loc: ceiling, .. } = e.kind {
-            let loc = tree.production_loc_under(&at);
-            v.extend(ceiling_violation(&at, loc, ceiling, PENDING_LOC_SLACK, "this Pending BACKEND_SUBMODULES entry's loc"));
         }
     }
     for (krate, path) in &tree.entries {
@@ -173,12 +161,4 @@ pub fn check_backend_submodules(table: &[BackendSubmodule], tree: &BackendTree, 
         }
     }
     v
-}
-
-/// The `Pending` entry whose file or directory contains `rel` (a repository-relative path).
-pub fn pending_entry_for(table: &[BackendSubmodule], rel: &str) -> Option<BackendSubmodule> {
-    table
-        .iter()
-        .copied()
-        .find(|e| matches!(e.kind, SubmoduleKind::Pending { .. }) && under(rel, &display(e.krate, e.path)))
 }

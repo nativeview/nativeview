@@ -88,15 +88,7 @@ fn text_of(surface: &ReactiveSurface, id: &str) -> Option<String> {
 
 fn key_down_batch(key: &str, code: &str, flags: EventFlags) -> EventBatchBuf {
     let mut buf = EventBatchBuf::new();
-    buf.push_key_down(
-        SurfaceId::ROOT,
-        NodeId::ROOT,
-        TimestampUs(1),
-        key,
-        code,
-        flags,
-        0,
-    );
+    buf.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(1), key, code, flags, key_code: 0 });
     buf
 }
 

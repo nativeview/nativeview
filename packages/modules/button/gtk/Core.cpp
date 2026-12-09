@@ -16,6 +16,7 @@ namespace nv::button_gtk {
 namespace {
 
 using nv::button::ButtonResolvedState;
+using nv::button::PressableState;
 using nv::gtk::GtkNativeSyncContext;
 using nv::gtk::GtkNativeViewComponent;
 using nv::gtk::GtkNodeSemantics;
@@ -238,8 +239,121 @@ class GtkButtonComponent final : public GtkNativeViewComponent {
   nv::gtk_util::NativeWidgetMap<Entry> entries_;
 };
 
+class GtkPressableComponent final : public GtkNativeViewComponent {
+ public:
+  struct Entry {
+    NvGtkHost* host = nullptr;
+    uint32_t id = 0u;
+    GtkWidget* widget = nullptr;
+    bool synced = false;
+    PressableState state;
+  };
+
+  ~GtkPressableComponent() override { clear(); }
+
+  [[nodiscard]] uint64_t table_key() const noexcept override { return NV_TABLE_PRESSABLE_KEY; }
+  [[nodiscard]] bool watches_interaction() const noexcept override { return true; }
+
+  [[nodiscard]] bool owns_native_pointer(uint32_t id, GtkWidget* const&) const noexcept override {
+    const Entry* e = entries_.find(id);
+    return e != nullptr && e->state.effective_disabled();
+  }
+
+  [[nodiscard]] uint16_t subtag(const host::SceneReader& scene, const host::SceneTables& tables,
+                                uint32_t index) const noexcept override {
+    return static_cast<uint16_t>(resolve_role(scene, tables, index, GTK_ACCESSIBLE_ROLE_BUTTON));
+  }
+
+  [[nodiscard]] GtkWidget* child_container(GtkWidget* const& widget) const noexcept override { return widget; }
+
+  void mount_batch(GtkNativeSyncContext& ctx, const host::SceneReader&, const host::SceneTables&,
+                   std::span<host::MountItem<GtkWidget*>> items, host::ResourceLookup) override {
+    for (auto& it : items) {
+      const auto role = static_cast<GtkAccessibleRole>(host::tag_subtag(it.tag) & 0xFFu);
+      GtkWidget* container = GTK_WIDGET(g_object_new(GTK_TYPE_FIXED, "accessible-role", role, nullptr));
+
+      auto entry = std::make_unique<Entry>();
+      entry->host = ctx.host;
+      entry->id = it.id;
+      entry->widget = container;
+      g_object_add_weak_pointer(G_OBJECT(container), reinterpret_cast<gpointer*>(&entry->widget));
+      entries_.insert(it.id, container, std::move(entry));
+      *it.handle = container;
+    }
+  }
+
+  void sync_batch(GtkNativeSyncContext& ctx, const host::SceneReader& scene, const host::SceneTables& tables,
+                  const host::TableReader& table, std::span<const host::SyncItem<GtkWidget*>> items,
+                  std::span<const uint32_t> detached_owners) override {
+    for (const uint32_t id : detached_owners) teardown_entry(id);
+
+    PressableState next;
+    for (const auto& it : items) {
+      Entry* ep = entries_.find(it.id);
+      if (ep == nullptr || ep->widget == nullptr) continue;
+      Entry& e = *ep;
+      e.host = ctx.host;
+      if (!nv::button::resolve_pressable_state(scene, tables, table, it.index, next)) continue;
+
+      e.state = next;
+      e.synced = true;
+
+      const bool enabled = !e.state.effective_disabled();
+      // Always enforce sensitivity & focusability outside `if (changed)` so chrome sync never
+      // overrides `Pressable.disabled || Pressable.loading` when `Interaction.disabled` is false.
+      gtk_widget_set_sensitive(e.widget, enabled ? TRUE : FALSE);
+      gtk_widget_set_focusable(e.widget, enabled ? TRUE : FALSE);
+
+      if (ctx.host != nullptr) {
+        const GtkAccessibleRole role = resolve_role(scene, tables, it.index, GTK_ACCESSIBLE_ROLE_BUTTON);
+        ctx.host->update_native_semantics(it.id, [&](GtkNodeSemantics& s) {
+          s.role = role;
+          s.disabled = e.state.effective_disabled();
+          s.busy = e.state.loading;
+        });
+        if (!enabled && ctx.host->focused_node_id() == it.id) {
+          NvGtkHost* const host = ctx.host;
+          const uint32_t id = it.id;
+          host->defer_post_sync([host, id] {
+            if (host->focused_node_id() == id) (void)host->set_focused_node(0u);
+          });
+        }
+      }
+    }
+  }
+
+  void unmount_batch(GtkNativeSyncContext&, std::span<host::UnmountItem<GtkWidget*>> items) override {
+    for (const auto& it : items) teardown_entry(it.id);
+  }
+
+  bool focus(GtkNativeSyncContext&, GtkWidget*& widget) override {
+    if (widget == nullptr || gtk_widget_get_sensitive(widget) == FALSE) return false;
+    (void)gtk_widget_grab_focus(widget);
+    return true;
+  }
+
+  void clear() noexcept override { entries_.clear(unused_css_, disconnect_entry); }
+
+ private:
+  static void disconnect_entry(Entry& e) noexcept {
+    if (e.widget != nullptr) {
+      g_object_remove_weak_pointer(G_OBJECT(e.widget), reinterpret_cast<gpointer*>(&e.widget));
+      e.widget = nullptr;
+    }
+  }
+
+  void teardown_entry(uint32_t id) { entries_.teardown(id, unused_css_, disconnect_entry); }
+
+  nv::gtk_util::ScopedCssStore unused_css_;
+  nv::gtk_util::NativeWidgetMap<Entry> entries_;
+};
+
 }  // namespace
 
 std::unique_ptr<GtkNativeViewComponent> make_button_component() { return std::make_unique<GtkButtonComponent>(); }
+
+std::unique_ptr<GtkNativeViewComponent> make_pressable_component() {
+  return std::make_unique<GtkPressableComponent>();
+}
 
 }  // namespace nv::button_gtk

@@ -348,37 +348,151 @@ impl ValidatedEvent<'_> {
     }
 }
 
+/// Input fields for constructing or pushing a targeted pointer [`InteractionEvent`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PointerEventInput {
+    /// Target surface identifier.
+    pub surface: SurfaceId,
+    /// Target node identifier.
+    pub node: NodeId,
+    /// Monotonic event timestamp in microseconds.
+    pub timestamp: TimestampUs,
+    /// Pointer interaction event kind (e.g. `PointerDown`, `PointerMove`, `PointerUp`).
+    pub event: InteractionEvent,
+    /// Surface-space X coordinate in logical pixels.
+    pub x: f32,
+    /// Surface-space Y coordinate in logical pixels.
+    pub y: f32,
+    /// Pointer identifier.
+    pub pointer_id: u32,
+    /// Pressed-buttons bitmask (`payload[3]` bits 0..=15).
+    pub buttons: u16,
+    /// Pointer device type (`NV_POINTER_TYPE_MOUSE`, `PEN`, or `TOUCH`).
+    pub pointer_type: u8,
+    /// W3C `isPrimary` flag (`payload[3]` bit 24).
+    pub primary: bool,
+    /// Event modifier, button, and framing flags.
+    pub flags: EventFlags,
+    /// Optional target-local normalized `(norm_x, norm_y)` coordinates.
+    pub norm: Option<(f32, f32)>,
+}
+
+impl PointerEventInput {
+    /// Creates a pointer event input at `(x, y)` with zeroed metadata, empty flags, and no norm.
+    #[inline]
+    pub const fn at(
+        surface: SurfaceId,
+        node: NodeId,
+        timestamp: TimestampUs,
+        event: InteractionEvent,
+        x: f32,
+        y: f32,
+    ) -> Self {
+        Self {
+            surface,
+            node,
+            timestamp,
+            event,
+            x,
+            y,
+            pointer_id: 0,
+            buttons: 0,
+            pointer_type: 0,
+            primary: false,
+            flags: EventFlags::EMPTY,
+            norm: None,
+        }
+    }
+}
+
+/// Input fields for pushing an untargeted raw pointer sample (`node = NULL`, `RAW_POINTER`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RawPointerInput {
+    /// Target surface identifier.
+    pub surface: SurfaceId,
+    /// Monotonic event timestamp in microseconds.
+    pub timestamp: TimestampUs,
+    /// Raw pointer interaction event kind.
+    pub event: InteractionEvent,
+    /// Surface-space X coordinate in logical pixels.
+    pub x: f32,
+    /// Surface-space Y coordinate in logical pixels.
+    pub y: f32,
+    /// Pointer identifier.
+    pub pointer_id: u32,
+    /// Pressed-buttons bitmask.
+    pub buttons: u16,
+    /// Pointer device type (`NV_POINTER_TYPE_MOUSE`, `PEN`, or `TOUCH`).
+    pub pointer_type: u8,
+    /// Event modifier, button, and framing flags.
+    pub flags: EventFlags,
+}
+
+impl RawPointerInput {
+    /// Creates a raw pointer input at `(x, y)` with zeroed metadata and empty flags.
+    #[inline]
+    pub const fn at(
+        surface: SurfaceId,
+        timestamp: TimestampUs,
+        event: InteractionEvent,
+        x: f32,
+        y: f32,
+    ) -> Self {
+        Self {
+            surface,
+            timestamp,
+            event,
+            x,
+            y,
+            pointer_id: 0,
+            buttons: 0,
+            pointer_type: 0,
+            flags: EventFlags::EMPTY,
+        }
+    }
+}
+
+/// Resolved target metadata for promoting a raw pointer sample into a targeted event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResolvedPointerTarget {
+    /// Resolved interaction event kind to emit.
+    pub kind: InteractionEvent,
+    /// Resolved target node identifier.
+    pub target: NodeId,
+    /// Pointer identifier.
+    pub pointer_id: u32,
+    /// Pointer device type (`NV_POINTER_TYPE_MOUSE`, `PEN`, or `TOUCH`).
+    pub pointer_type: u8,
+    /// W3C `isPrimary` flag computed by the core resolver.
+    pub primary: bool,
+    /// Extra dispatch flags (e.g. `CAPTURE`, `NO_BUBBLE`).
+    pub extra: EventFlags,
+}
+
 impl EventBatchBuf {
-    /// Pushes the core's targeted `kind` event resolved from raw sample `raw` for pointer
-    /// `(pointer_id, pointer_type)`: `raw`'s position, buttons, modifiers, pointer button and
-    /// extension record, with `target`, W3C `isPrimary` and `extra` flags (`CAPTURE`,
-    /// `NO_BUBBLE`). Only a `PointerMove` keeps the coalesced samples (W3C
-    /// `getCoalescedEvents()` is empty for every other kind). Norms are attached later by the
-    /// shared norm stage. Fails only past the batch's `u32` limits.
-    #[allow(clippy::too_many_arguments)]
+    /// Pushes the core's targeted event resolved from raw sample `raw` using `target`: `raw`'s
+    /// position, buttons, modifiers, pointer button and extension record, with `target.target`,
+    /// W3C `isPrimary` and `target.extra` flags (`CAPTURE`, `NO_BUBBLE`). Only a `PointerMove`
+    /// keeps the coalesced samples (W3C `getCoalescedEvents()` is empty for every other kind).
+    /// Norms are attached later by the shared norm stage. Fails only past the batch's `u32` limits.
     pub fn try_push_resolved_pointer(
         &mut self,
         raw: &ValidatedEvent<'_>,
-        kind: InteractionEvent,
-        target: NodeId,
-        pointer_id: u32,
-        pointer_type: u8,
-        primary: bool,
-        extra: EventFlags,
+        target: ResolvedPointerTarget,
     ) -> Result<(), EventValidationError> {
         let r = raw.raw();
         let mut payload = r.payload;
-        payload[2] = pointer_id;
-        payload[3] = pointer_word3(raw.pointer_buttons(), pointer_type, primary);
+        payload[2] = target.pointer_id;
+        payload[3] = pointer_word3(raw.pointer_buttons(), target.pointer_type, target.primary);
         payload[4] = 0;
         payload[5] = 0;
-        let mut flags = r.flags.without_internal_framing().union(extra);
+        let mut flags = r.flags.without_internal_framing().union(target.extra);
         flags.0 &= !(EventFlags::RAW_POINTER.0 | EventFlags::TARGET_LOCAL_NORM.0 | EventFlags::POINTER_EXT.0);
-        let ev = NvEvent::new(NV_TABLE_INTERACTION, raw.surface(), target, r.timestamp, kind.event_id())
+        let ev = NvEvent::new(NV_TABLE_INTERACTION, raw.surface(), target.target, r.timestamp, target.kind.event_id())
             .with_payload(payload)
             .with_flags(flags);
         match raw.pointer_ext() {
-            Some(_) if kind == InteractionEvent::PointerMove => {
+            Some(_) if target.kind == InteractionEvent::PointerMove => {
                 self.try_push_raw(ev.with_flags(flags.union(EventFlags::POINTER_EXT)), raw.bytes())
             }
             ext => self.try_push_pointer(ev, ext, &[]),
@@ -387,44 +501,33 @@ impl EventBatchBuf {
 
     /// Pushes an untargeted raw pointer sample (`node = NULL`, [`EventFlags::RAW_POINTER`]) for
     /// the core pointer-resolution stage; `isPrimary` is decided by the core.
-    #[allow(clippy::too_many_arguments)]
     #[inline]
-    pub fn push_pointer_raw(
-        &mut self,
-        surface: SurfaceId,
-        timestamp: TimestampUs,
-        event: InteractionEvent,
-        x: f32,
-        y: f32,
-        pointer_id: u32,
-        buttons: u16,
-        pointer_type: u8,
-        flags: EventFlags,
-    ) {
-        let _ = self.try_push_pointer_raw_ext(
-            surface, timestamp, event, x, y, pointer_id, buttons, pointer_type, flags, None, &[],
-        );
+    pub fn push_pointer_raw(&mut self, input: RawPointerInput) {
+        let _ = self.try_push_pointer_raw_ext(input, None, &[]);
     }
 
     /// [`Self::push_pointer_raw`] carrying an [`NvPointerExt`] record plus its coalesced samples
     /// (`ext.coalesced_count` is set from `coalesced`).
-    #[allow(clippy::too_many_arguments)]
     pub fn try_push_pointer_raw_ext(
         &mut self,
-        surface: SurfaceId,
-        timestamp: TimestampUs,
-        event: InteractionEvent,
-        x: f32,
-        y: f32,
-        pointer_id: u32,
-        buttons: u16,
-        pointer_type: u8,
-        flags: EventFlags,
+        input: RawPointerInput,
         ext: Option<NvPointerExt>,
         coalesced: &[NvPointerSample],
     ) -> Result<(), EventValidationError> {
-        let word3 = pointer_word3(buttons, pointer_type, false);
-        let ev = NvEvent::pointer(surface, NodeId::NULL, timestamp, event, x, y, pointer_id, word3, flags, None);
+        let ev = NvEvent::pointer(PointerEventInput {
+            surface: input.surface,
+            node: NodeId::NULL,
+            timestamp: input.timestamp,
+            event: input.event,
+            x: input.x,
+            y: input.y,
+            pointer_id: input.pointer_id,
+            buttons: input.buttons,
+            pointer_type: input.pointer_type,
+            primary: false,
+            flags: input.flags,
+            norm: None,
+        });
         self.try_push_pointer(ev.with_flags(ev.flags.union(EventFlags::RAW_POINTER)), ext, coalesced)
     }
 
@@ -457,30 +560,20 @@ impl EventBatchBuf {
 }
 
 impl NvEvent {
-    /// A pointer event record: payload `[x, y, pointer_id, word3 (`pointer_word3`), norm_x,
-    /// norm_y]`. A finite `norm` sets [`EventFlags::TARGET_LOCAL_NORM`]; the framing,
-    /// `RAW_POINTER` and `POINTER_EXT` bits of `flags` are cleared (the builders set them).
-    #[allow(clippy::too_many_arguments)]
-    pub fn pointer(
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
-        event: InteractionEvent,
-        x: f32,
-        y: f32,
-        pointer_id: u32,
-        word3: u32,
-        flags: EventFlags,
-        norm: Option<(f32, f32)>,
-    ) -> Self {
-        let mut base = flags.without_internal_framing();
+    /// A pointer event record: payload `[x, y, pointer_id, pointer_word3(..), norm_x, norm_y]`.
+    /// A finite `norm` sets [`EventFlags::TARGET_LOCAL_NORM`]; the framing, `RAW_POINTER` and
+    /// `POINTER_EXT` bits of `flags` are cleared (the builders set them).
+    #[inline]
+    pub fn pointer(input: PointerEventInput) -> Self {
+        let word3 = pointer_word3(input.buttons, input.pointer_type, input.primary);
+        let mut base = input.flags.without_internal_framing();
         base.0 &= !(EventFlags::TARGET_LOCAL_NORM.0 | EventFlags::RAW_POINTER.0 | EventFlags::POINTER_EXT.0);
-        let (flags, nx, ny) = match norm.filter(|(nx, ny)| nx.is_finite() && ny.is_finite()) {
+        let (flags, nx, ny) = match input.norm.filter(|(nx, ny)| nx.is_finite() && ny.is_finite()) {
             Some((nx, ny)) => (base.union(EventFlags::TARGET_LOCAL_NORM), nx.to_bits(), ny.to_bits()),
             None => (base, 0, 0),
         };
-        Self::new(NV_TABLE_INTERACTION, surface, node, timestamp, event.event_id())
-            .with_payload([x.to_bits(), y.to_bits(), pointer_id, word3, nx, ny])
+        Self::new(NV_TABLE_INTERACTION, input.surface, input.node, input.timestamp, input.event.event_id())
+            .with_payload([input.x.to_bits(), input.y.to_bits(), input.pointer_id, word3, nx, ny])
             .with_flags(flags)
     }
 }

@@ -73,47 +73,22 @@ fn event_batch_buf_builders_inline_and_long_keys_custom_and_wire_roundtrip() {
     let n = NodeId::new(7, 2);
 
     buf.push_press(s, n, TimestampUs(10), 12.5, 24.5);
-    buf.push_scroll(s, n, TimestampUs(20), 1.0, 2.0, 300.0, 900.0);
-    buf.push_table_event_text(TEST_TEXT_TABLE, s, n, TimestampUs(30), EventId(0), EventFlags::EMPTY, [0; 6], "hello 你好");
-    buf.push_table_event_text(TEST_TEXT_TABLE, s, n, TimestampUs(40), EventId(1), EventFlags::EMPTY, [0; 6], "submitted");
-    buf.push_table_event_text(TEST_TEXT_TABLE, s, n, TimestampUs(50), EventId(3), EventFlags::EMPTY, [0; 6], "nihao");
-    buf.push_layout(s, n, TimestampUs(60), 4.0, 8.0, 120.0, 48.0);
+    buf.push_scroll(nativeview_abi::ScrollEventInput { surface: s, node: n, timestamp: TimestampUs(20), x: 1.0, y: 2.0, content_width: 300.0, content_height: 900.0 });
+    buf.push_table_event_text(nativeview_abi::TableEventInput { table: TEST_TEXT_TABLE, surface: s, node: n, timestamp: TimestampUs(30), flags: EventFlags::EMPTY, payload: [0; 6] }, EventId(0), "hello 你好");
+    buf.push_table_event_text(nativeview_abi::TableEventInput { table: TEST_TEXT_TABLE, surface: s, node: n, timestamp: TimestampUs(40), flags: EventFlags::EMPTY, payload: [0; 6] }, EventId(1), "submitted");
+    buf.push_table_event_text(nativeview_abi::TableEventInput { table: TEST_TEXT_TABLE, surface: s, node: n, timestamp: TimestampUs(50), flags: EventFlags::EMPTY, payload: [0; 6] }, EventId(3), "nihao");
+    buf.push_layout(nativeview_abi::LayoutEventInput { surface: s, node: n, timestamp: TimestampUs(60), x: 4.0, y: 8.0, width: 120.0, height: 48.0 });
     // Short key (`<= 16 B`) uses inline UTF-8 fast path!
-    buf.push_key_down(
-        s,
-        n,
-        TimestampUs(70),
-        "Enter",
-        "Enter",
-        EventFlags::from_modifiers(true, false, true, false, false).union(EventFlags::COMPOSING),
-        13,
-    );
+    buf.push_key_down(nativeview_abi::KeyEventInput { surface: s, node: n, timestamp: TimestampUs(70), key: "Enter", code: "Enter", flags: EventFlags::from_modifiers(true, false, true, false, false).union(EventFlags::COMPOSING), key_code: 13 });
     // Exact 16-byte UTF-8 key also fits inline.
     let key16 = "0123456789abcdef";
-    buf.push_key_up(s, n, TimestampUs(75), key16, "KeyA", EventFlags::EMPTY, 65);
+    buf.push_key_up(nativeview_abi::KeyEventInput { surface: s, node: n, timestamp: TimestampUs(75), key: key16, code: "KeyA", flags: EventFlags::EMPTY, key_code: 65 });
     // Long key (`> 16 B`) automatically spills into KEY_SPLIT_BYTES arena.
     let long_key = "DeadCombinedVeryLongKeyName🚀";
-    buf.push_key_down(
-        s,
-        n,
-        TimestampUs(80),
-        long_key,
-        "Unidentified",
-        EventFlags::MOD_CTRL,
-        229,
-    );
-    buf.push_pointer(
-        s,
-        n,
-        TimestampUs(90),
-        InteractionEvent::PointerDown,
-        11.0,
-        22.0,
-        3,
-        EventFlags::EMPTY
-            .with_pointer_button(2)
-            .union(EventFlags::CAPTURE),
-    );
+    buf.push_key_down(nativeview_abi::KeyEventInput { surface: s, node: n, timestamp: TimestampUs(80), key: long_key, code: "Unidentified", flags: EventFlags::MOD_CTRL, key_code: 229 });
+    buf.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 3, flags: EventFlags::EMPTY
+        .with_pointer_button(2)
+        .union(EventFlags::CAPTURE), ..nativeview_abi::PointerEventInput::at(s, n, TimestampUs(90), InteractionEvent::PointerDown, 11.0, 22.0) });
     buf.push_wheel(s, n, TimestampUs(100), -3.0, 12.0, EventFlags::MOD_ALT);
     buf.push_custom(s, n, TimestampUs(110), "analytics.click", &[1, 2, 3, 4]);
     buf.push_custom_with_flags(
@@ -127,16 +102,7 @@ fn event_batch_buf_builders_inline_and_long_keys_custom_and_wire_roundtrip() {
             .union(EventFlags::UTF8_BYTES), // internal framing bit must be stripped
     );
     let mod_key = Key64::of("acme.map_view");
-    buf.push_table_event(
-        mod_key,
-        s,
-        n,
-        TimestampUs(120),
-        EventId(3),
-        EventFlags::UTF8_BYTES, // internal framing bit must be stripped for raw bytes!
-        [42, 0, 0, 0, 0, 0],
-        &[0xFF, 0xFE],
-    );
+    buf.push_table_event(nativeview_abi::TableEventInput { table: mod_key, surface: s, node: n, timestamp: TimestampUs(120), flags: EventFlags::UTF8_BYTES, payload: [42, 0, 0, 0, 0, 0] }, EventId(3), &[0xFF, 0xFE]);
 
     let view = buf.as_validated();
     assert_eq!(view.len(), 14);
@@ -150,7 +116,7 @@ fn event_batch_buf_builders_inline_and_long_keys_custom_and_wire_roundtrip() {
     assert_eq!((e1.x(), e1.y(), e1.width(), e1.height()), (1.0, 2.0, 300.0, 900.0));
 
     let mut snap_buf = EventBatchBuf::with_capacity(1, 0);
-    snap_buf.push_scroll_snap(s, n, TimestampUs(25), 320.0, 0.0, 1280.0, 600.0);
+    snap_buf.push_scroll_snap(nativeview_abi::ScrollEventInput { surface: s, node: n, timestamp: TimestampUs(25), x: 320.0, y: 0.0, content_width: 1280.0, content_height: 600.0 });
     let snap_ev = snap_buf.as_validated().get(0).unwrap();
     assert_eq!(snap_ev.table(), NV_TABLE_SCROLL);
     assert_eq!(snap_ev.scroll_event(), Some(ScrollEvent::Snap));
@@ -337,15 +303,7 @@ fn validated_events_rejects_adversarial_inputs_and_accepts_foreign_alignment() {
 
     // 6. Foreign 8-byte-aligned (non-64-byte-aligned) buffer works soundly & zero-alloc!
     let mut buf = EventBatchBuf::new();
-    buf.push_key_down(
-        SurfaceId::ROOT,
-        NodeId::new(3, 1),
-        TimestampUs(42),
-        "Escape",
-        "Escape",
-        EventFlags::MOD_META,
-        27,
-    );
+    buf.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::new(3, 1), timestamp: TimestampUs(42), key: "Escape", code: "Escape", flags: EventFlags::MOD_META, key_code: 27 });
     let mut unaligned_backing = [0u8; NV_EVENT_SIZE + 8];
     let start_off = if (unaligned_backing.as_ptr() as usize).is_multiple_of(64) {
         8
@@ -496,12 +454,12 @@ fn validated_event_text_excludes_inline_key_split_key_and_custom_utf8() {
 
     // 1. Inline key event with non-empty physical `code` ("Enter" / "KeyA") carries UTF8_BYTES
     //    on `bytes` for `code()`; `text()` MUST return "" (never leak physical key code).
-    buf.push_key_down(s, n, TimestampUs(1), "a", "KeyA", EventFlags::EMPTY, 65);
-    buf.push_key_up(s, n, TimestampUs(2), "Enter", "Enter", EventFlags::EMPTY, 13);
+    buf.push_key_down(nativeview_abi::KeyEventInput { surface: s, node: n, timestamp: TimestampUs(1), key: "a", code: "KeyA", flags: EventFlags::EMPTY, key_code: 65 });
+    buf.push_key_up(nativeview_abi::KeyEventInput { surface: s, node: n, timestamp: TimestampUs(2), key: "Enter", code: "Enter", flags: EventFlags::EMPTY, key_code: 13 });
 
     // 2. Split key event (`> 16 B`) carries `[key, code]` in `bytes`; `text()` MUST return "".
     let long_key = "DeadCombinedVeryLongKeyName🚀";
-    buf.push_key_down(s, n, TimestampUs(3), long_key, "IntlBackslash", EventFlags::EMPTY, 229);
+    buf.push_key_down(nativeview_abi::KeyEventInput { surface: s, node: n, timestamp: TimestampUs(3), key: long_key, code: "IntlBackslash", flags: EventFlags::EMPTY, key_code: 229 });
 
     // 3. Custom named event explicitly flagged with `CUSTOM_NAMED | UTF8_BYTES`: `bytes` holds
     //    `name + payload`; `text()` MUST return "" (never leak `name + payload`).
@@ -517,9 +475,9 @@ fn validated_event_text_excludes_inline_key_split_key_and_custom_utf8() {
     buf.try_push_raw(custom_utf8, b"eventpayload").expect("valid custom utf8 event");
 
     // 4. Plain UTF-8 table text events MUST still return their UTF-8 `text()`.
-    buf.push_table_event_text(TEST_TEXT_TABLE, s, n, TimestampUs(5), EventId(0), EventFlags::EMPTY, [0; 6], "typed text");
-    buf.push_table_event_text(TEST_TEXT_TABLE, s, n, TimestampUs(6), EventId(1), EventFlags::EMPTY, [0; 6], "submitted text");
-    buf.push_table_event_text(TEST_TEXT_TABLE, s, n, TimestampUs(7), EventId(4), EventFlags::EMPTY, [0; 6], "漢字");
+    buf.push_table_event_text(nativeview_abi::TableEventInput { table: TEST_TEXT_TABLE, surface: s, node: n, timestamp: TimestampUs(5), flags: EventFlags::EMPTY, payload: [0; 6] }, EventId(0), "typed text");
+    buf.push_table_event_text(nativeview_abi::TableEventInput { table: TEST_TEXT_TABLE, surface: s, node: n, timestamp: TimestampUs(6), flags: EventFlags::EMPTY, payload: [0; 6] }, EventId(1), "submitted text");
+    buf.push_table_event_text(nativeview_abi::TableEventInput { table: TEST_TEXT_TABLE, surface: s, node: n, timestamp: TimestampUs(7), flags: EventFlags::EMPTY, payload: [0; 6] }, EventId(4), "漢字");
 
     let view = buf.as_validated();
     let k_a = view.get(0).unwrap();
@@ -605,27 +563,8 @@ fn pointer_ex_and_pointer_cancel_roundtrip_payload_and_flags() {
         .union(EventFlags::CAPTURE)
         .union(EventFlags::NO_BUBBLE)
         .with_pointer_button(2);
-    buf.push_pointer_ex(
-        s,
-        n,
-        TimestampUs(42),
-        InteractionEvent::PointerMove,
-        12.5,
-        -34.25,
-        99,
-        0b101,
-        NV_POINTER_TYPE_PEN,
-        flags,
-    );
-    buf.push_pointer_cancel(
-        s,
-        n,
-        TimestampUs(43),
-        12.5,
-        -34.25,
-        99,
-        EventFlags::CAPTURE.union(EventFlags::NO_BUBBLE),
-    );
+    buf.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 99, buttons: 0b101, pointer_type: NV_POINTER_TYPE_PEN, flags, ..nativeview_abi::PointerEventInput::at(s, n, TimestampUs(42), InteractionEvent::PointerMove, 12.5, -34.25) });
+    buf.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 99, flags: EventFlags::CAPTURE.union(EventFlags::NO_BUBBLE), ..nativeview_abi::PointerEventInput::at(s, n, TimestampUs(43), nativeview_abi::InteractionEvent::PointerCancel, 12.5, -34.25) });
 
     let mut wire = Vec::new();
     buf.encode_wire(&mut wire);

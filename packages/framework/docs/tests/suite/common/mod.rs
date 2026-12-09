@@ -444,15 +444,7 @@ impl DocsHarness {
         let id = self.find(tid);
         let ts = TimestampUs(self.next_ts());
         let mut batch = EventBatchBuf::new();
-        batch.push_key_down(
-            SurfaceId::ROOT,
-            id,
-            ts,
-            key,
-            "",
-            EventFlags::from_modifiers(meta, ctrl, shift, alt, false),
-            0,
-        );
+        batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: id, timestamp: ts, key, code: "", flags: EventFlags::from_modifiers(meta, ctrl, shift, alt, false), key_code: 0 });
         let handled = self.surface.dispatch_events(batch.as_validated());
         assert!(handled, "keydown '{key}' on '{tid}' should be handled");
         self.render();

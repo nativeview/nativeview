@@ -37,7 +37,7 @@ impl EventSinks {
     /// left it unconsumed, `None` when the host reported nothing.
     pub(crate) fn dispatch_key_down(&self, ts: TimestampUs, target: NodeId, key: &str, code: &str, flags: EventFlags, key_code: u32) -> Option<bool> {
         self.state.borrow_mut().app_key_unconsumed = None;
-        self.events.borrow_mut().push_key_down(self.surface_id.get(), target, ts, key, code, flags, key_code);
+        self.events.borrow_mut().push_key_down(nativeview_abi::KeyEventInput { surface: self.surface_id.get(), node: target, timestamp: ts, key, code, flags, key_code });
         notify_event(&self.on_event);
         self.state.borrow_mut().app_key_unconsumed.take()
     }

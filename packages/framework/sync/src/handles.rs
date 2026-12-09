@@ -10,7 +10,7 @@ use core::num::NonZeroU32;
 
 use nativeview_codec::{ByteReader, ByteSink, CodecError, NvCodec, NvDecode, NvEncode};
 use nativeview_hash::{const_id, xxh64, Xxh64Hasher};
-use nativeview_interop::crdt::OpId;
+use nativeview_crdt::OpId;
 
 /// Domain-separated seed for compile-time [`RoomId`] hashing.
 pub const ROOM_ID_SEED: u64 = const_id("nv.sync.room_id");

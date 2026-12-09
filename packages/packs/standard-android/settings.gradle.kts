@@ -26,6 +26,8 @@ if (gradle.parent == null) {
     includeBuild("../../backends/android") { name = "nativeview-backend-android" }
     includeBuild("../../backends/compose") { name = "nativeview-backend-compose" }
     includeBuild("../../modules/app-scene/android") { name = "nativeview-app-scene-android" }
+    includeBuild("../../modules/blur/android") { name = "nativeview-blur-android" }
+    includeBuild("../../modules/blur/compose") { name = "nativeview-blur-compose" }
     includeBuild("../../modules/button/android") { name = "nativeview-button-android" }
     includeBuild("../../modules/button/compose") { name = "nativeview-button-compose" }
     includeBuild("../../modules/canvas/android") { name = "nativeview-canvas-android" }

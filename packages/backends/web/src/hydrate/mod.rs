@@ -16,7 +16,6 @@ use std::rc::Rc;
 
 use nativeview_abi::hash::HashMap;
 use nativeview_abi::{InteractionEvent, NodeId, TimestampUs};
-use nativeview_interop::{reconcile_three_way, ConflictPolicy, ThreeWayEntry};
 use nativeview_tables::tables::Interaction;
 use nativeview_store::NodeStore;
 
@@ -268,6 +267,24 @@ pub(crate) fn pair_ssr_dom<T: SsrDomTree>(
     out
 }
 
+/// 3-way `PreferLocal` merge between SSR `base`, pre-hydration DOM `local`, and client `incoming`.
+///
+/// Preserves `local` whenever the user edited the control before hydration (`local != base`),
+/// emitting an upstream change when `local != incoming`; otherwise adopts `incoming` with zero
+/// upstream event.
+#[inline]
+pub(crate) fn reconcile_control_value<'a>(
+    base: &str,
+    local: &'a str,
+    incoming: &'a str,
+) -> (&'a str, bool) {
+    if local != base {
+        (local, local != incoming)
+    } else {
+        (incoming, false)
+    }
+}
+
 fn remap_pre_hydration_event(
     ev: CapturedPreHydrationEvent,
     remap: &HashMap<NodeId, NodeId>,
@@ -306,27 +323,18 @@ impl WebBackend {
             let Some(incoming) = self.table_registry().control_value(store, *node) else {
                 continue;
             };
-            let decision = reconcile_three_way(
-                ThreeWayEntry {
-                    key: node.raw(),
-                    base: ctrl.base.clone(),
-                    local: ctrl.local.clone(),
-                    incoming: incoming.to_owned(),
-                    local_clock: None,
-                    incoming_clock: None,
-                },
-                ConflictPolicy::PreferLocal,
-            );
-            self.write_hydrated_control(*node, &decision.resolved);
+            let (resolved, emit_upstream) =
+                reconcile_control_value(&ctrl.base, &ctrl.local, incoming);
+            self.write_hydrated_control(*node, resolved);
             self.table_registry().on_hydrated_control(
                 store,
                 *node,
-                &decision.resolved,
-                decision.emit_upstream,
+                resolved,
+                emit_upstream,
                 surface_id,
                 &mut events,
             );
-            if decision.emit_upstream {
+            if emit_upstream {
                 self.hydration_report.reconciled_dirty_controls += 1;
             }
         }

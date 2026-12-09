@@ -46,6 +46,16 @@ inline std::wstring utf8_to_wide(const char* utf8) {
   if (written <= 1) return {};
   return out;
 }
+
+inline std::wstring read_env_wide(const wchar_t* name) {
+  const DWORD needed = ::GetEnvironmentVariableW(name, nullptr, 0);
+  if (needed <= 1) return {};
+  std::wstring out(static_cast<size_t>(needed - 1), L'\0');
+  const DWORD written = ::GetEnvironmentVariableW(name, out.data(), needed);
+  if (written == 0 || written >= needed) return {};
+  out.resize(written);
+  return out;
+}
 #endif
 
 inline InstallDeclarativeHookFn resolve_uncached(const char* explicit_lib_path) noexcept {
@@ -57,15 +67,12 @@ inline InstallDeclarativeHookFn resolve_uncached(const char* explicit_lib_path) 
       if (auto fn = cast_install_fn(::GetProcAddress(self, kSymbol))) return fn;
     }
   }
-  const char* env_path = std::getenv("NV_MOTION_LIB");
-  const char* candidates[] = {
-      explicit_lib_path,
-      env_path,
-      "nv_motion.dll",
+  const std::wstring candidates[] = {
+      utf8_to_wide(explicit_lib_path),
+      read_env_wide(L"NV_MOTION_LIB"),
+      L"nv_motion.dll",
   };
-  for (const char* path : candidates) {
-    if (!path || !*path) continue;
-    const std::wstring wide = utf8_to_wide(path);
+  for (const std::wstring& wide : candidates) {
     if (wide.empty()) continue;
     HMODULE lib = ::LoadLibraryW(wide.c_str());
     if (!lib) continue;

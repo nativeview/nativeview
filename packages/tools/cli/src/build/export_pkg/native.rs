@@ -18,7 +18,7 @@ use super::manifests::{
 };
 use super::native_libs::{
     append_ios_xcframework_plan, build_component_mobile_native_libs, ios_xcf_staging_dir,
-    ios_xcf_target_dir, DynamicFrameworkCrate,
+    ios_xcf_target_dir, ComponentMobileLibsBuild, DynamicFrameworkCrate, IosXcframeworkPlan,
 };
 use super::{
     prepare_clean_out_dir, write_text_file, BuiltExportPackage, ExportContext,
@@ -55,16 +55,16 @@ pub(crate) fn format_rn_pkg_plan(
     plan: &ResolvedBuildPlan,
     platforms: &ExportPlatformSelection,
 ) -> String {
-    format_mobile_pkg_plan(
-        "rn-pkg (React Native Fabric, peer @nativeview/rn, zero Jetpack Compose)",
-        "@nativeview/rn (NativeViewReactNative pod + :nativeview_rn Gradle subproject)",
+    format_mobile_pkg_plan(&MobilePkgPlanSpec {
+        heading: "rn-pkg (React Native Fabric, peer @nativeview/rn, zero Jetpack Compose)",
+        runtime_peer: "@nativeview/rn (NativeViewReactNative pod + :nativeview_rn Gradle subproject)",
         app,
         sdk_root,
-        manifest.apple.resolved_rn_min_ios(),
+        min_ios: manifest.apple.resolved_rn_min_ios(),
         ctx,
         plan,
         platforms,
-        &[
+        codegen_outputs: &[
             "src/<Name>NativeComponent.ts + src/index.ts".to_owned(),
             format!(
                 "ios/<Name>ComponentView.generated.mm + {}.podspec (depends on NativeViewReactNative)",
@@ -79,7 +79,7 @@ pub(crate) fn format_rn_pkg_plan(
                 nativeview_codegen::rn_codegen_spec_name(&ctx.spec)
             ),
         ],
-    )
+    })
 }
 
 /// Formats the deterministic `--dry-run` plan for `--target nitro-ui-pkg`.
@@ -97,16 +97,16 @@ pub(crate) fn format_nitro_ui_pkg_plan(
             .strip_prefix("com.margelo.nitro.")
             .unwrap_or(&ctx.android_package)
     );
-    format_mobile_pkg_plan(
-        "nitro-ui-pkg (margelo/nitro-ui bare, peer @nativeview/nitro-ui, zero React Native, zero Compose)",
-        "@nativeview/nitro-ui (../app-nativeviewhost SwiftPM + :runtime Android host kit)",
+    format_mobile_pkg_plan(&MobilePkgPlanSpec {
+        heading: "nitro-ui-pkg (margelo/nitro-ui bare, peer @nativeview/nitro-ui, zero React Native, zero Compose)",
+        runtime_peer: "@nativeview/nitro-ui (../app-nativeviewhost SwiftPM + :runtime Android host kit)",
         app,
         sdk_root,
-        manifest.apple.resolved_nitro_min_ios(),
+        min_ios: manifest.apple.resolved_nitro_min_ios(),
         ctx,
         plan,
         platforms,
-        &[
+        codegen_outputs: &[
             "src/specs/Native<Name>.nitro.ts + src/<Name>.ts + src/index.ts".to_owned(),
             "ios/HybridNative<Name>.swift + ios/anchor/NvExportAnchor.{h,m} + Package.swift (depends on ../app-nativeviewhost)".to_owned(),
             format!(
@@ -115,21 +115,33 @@ pub(crate) fn format_nitro_ui_pkg_plan(
             ),
             "nitro.json (environment: bare) + package.json (#nitro/* imports, peer @nativeview/nitro-ui)".to_owned(),
         ],
-    )
+    })
 }
 
-#[allow(clippy::too_many_arguments)]
-fn format_mobile_pkg_plan(
-    heading: &str,
-    runtime_peer: &str,
-    app: &AppContext,
-    sdk_root: &NvSdkRoot,
-    min_ios: &str,
-    ctx: &ExportContext,
-    plan: &ResolvedBuildPlan,
-    platforms: &ExportPlatformSelection,
-    codegen_outputs: &[String],
-) -> String {
+struct MobilePkgPlanSpec<'a> {
+    heading: &'a str,
+    runtime_peer: &'a str,
+    app: &'a AppContext,
+    sdk_root: &'a NvSdkRoot,
+    min_ios: &'a str,
+    ctx: &'a ExportContext,
+    plan: &'a ResolvedBuildPlan,
+    platforms: &'a ExportPlatformSelection,
+    codegen_outputs: &'a [String],
+}
+
+fn format_mobile_pkg_plan(spec: &MobilePkgPlanSpec<'_>) -> String {
+    let MobilePkgPlanSpec {
+        heading,
+        runtime_peer,
+        app,
+        sdk_root,
+        min_ios,
+        ctx,
+        plan,
+        platforms,
+        codegen_outputs,
+    } = *spec;
     let profile = if plan.release { "release" } else { "debug" };
     let mut out = format!(
         "Native View Engine — Export Package Plan ({heading})\n  app:        {} (lib={})\n  spec:       {}\n  views:      {}\n  package:    {}@{}\n  runtime:    {runtime_peer}\n  ios_module: {}\n  android:    {}\n  modules:    {}\n  platforms:  {}\n  sdk_root:   {}\n  profile:    {profile}\n  out_dir:    {}\n\n",
@@ -169,13 +181,15 @@ fn format_mobile_pkg_plan(
     };
     append_ios_xcframework_plan(
         &mut out,
-        &krate,
-        &framework_name,
-        &plan.out_dir,
-        &staging_root,
-        plan.release,
-        platforms,
-        min_ios,
+        &IosXcframeworkPlan {
+            krate: &krate,
+            framework_name: &framework_name,
+            out_dir: &plan.out_dir,
+            staging_root: &staging_root,
+            release: plan.release,
+            platforms,
+            min_ios,
+        },
     );
 
     out.push_str("[3/3] Android component cdylib (.so only; libnv_android_shell.so lives in kit)\n");
@@ -259,15 +273,15 @@ pub(crate) fn build_rn_pkg(
         &emit_android_library_manifest_xml()?,
     )?;
 
-    let notes = build_component_mobile_native_libs(
+    let notes = build_component_mobile_native_libs(&ComponentMobileLibsBuild {
         app,
         manifest,
         ctx,
         out_dir,
         release,
         platforms,
-        manifest.apple.resolved_rn_min_ios(),
-    )?;
+        min_ios: manifest.apple.resolved_rn_min_ios(),
+    })?;
 
     Ok(BuiltExportPackage {
         target: BuildTarget::RnPkg,
@@ -324,15 +338,15 @@ pub(crate) fn build_nitro_ui_pkg(
         &emit_nitro_android_build_gradle()?,
     )?;
 
-    let notes = build_component_mobile_native_libs(
+    let notes = build_component_mobile_native_libs(&ComponentMobileLibsBuild {
         app,
         manifest,
         ctx,
         out_dir,
         release,
         platforms,
-        manifest.apple.resolved_nitro_min_ios(),
-    )?;
+        min_ios: manifest.apple.resolved_nitro_min_ios(),
+    })?;
 
     Ok(BuiltExportPackage {
         target: BuildTarget::NitroUiPkg,

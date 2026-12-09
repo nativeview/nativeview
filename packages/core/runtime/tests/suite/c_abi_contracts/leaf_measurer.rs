@@ -33,9 +33,11 @@ unsafe extern "C" fn measure_custom_leaf(
     out_h: *mut f32,
 ) -> u32 {
     if !ctx.is_null() {
+        // SAFETY: tests pass either null or a pointer to a live stack-owned `AtomicUsize`.
         let calls = unsafe { &*(ctx.cast::<AtomicUsize>()) };
         calls.fetch_add(1, Ordering::Relaxed);
     }
+    // SAFETY: runtime invokes leaf measurer callbacks with a valid `NvLeafMeasureInput` pointer.
     let inp = unsafe { &*input };
     if (inp.flags & NV_LEAF_MEASURE_HAS_VISUAL_CHILDREN) != 0 {
         return 0;
@@ -43,6 +45,7 @@ unsafe extern "C" fn measure_custom_leaf(
     if inp.row_words.is_null() || inp.row_word_count < 3 {
         return 0;
     }
+    // SAFETY: `row_words` is non-null and valid for `row_word_count` u32 words during this callback.
     let words = unsafe { std::slice::from_raw_parts(inp.row_words, inp.row_word_count as usize) };
     let (off, len) = (words[0] as usize, words[1] as usize);
     let mut text_w = 0.0f32;
@@ -53,9 +56,11 @@ unsafe extern "C" fn measure_custom_leaf(
         && off + len <= inp.text_slab.len
     {
         let slice = NvStrSlice {
+            // SAFETY: `off + len <= inp.text_slab.len` and `text_slab.ptr` is non-null.
             ptr: unsafe { inp.text_slab.ptr.add(off) },
             len,
         };
+        // SAFETY: `measure_text` and `measure_text_ctx` are valid for the duration of this callback.
         unsafe {
             mt(
                 inp.measure_text_ctx,
@@ -69,6 +74,7 @@ unsafe extern "C" fn measure_custom_leaf(
         };
     }
     let h_px = words[2] as f32;
+    // SAFETY: runtime provides valid writable `out_w` and `out_h` pointers.
     unsafe {
         *out_w = (text_w + 24.0).max(40.0);
         *out_h = h_px.max(text_h);
@@ -83,9 +89,11 @@ unsafe extern "C" fn measure_replacement_leaf(
     out_h: *mut f32,
 ) -> u32 {
     if !ctx.is_null() {
+        // SAFETY: tests pass either null or a pointer to a live stack-owned `AtomicUsize`.
         let calls = unsafe { &*(ctx.cast::<AtomicUsize>()) };
         calls.fetch_add(1, Ordering::Relaxed);
     }
+    // SAFETY: runtime invokes leaf measurer callbacks with a valid `NvLeafMeasureInput` pointer.
     let inp = unsafe { &*input };
     if (inp.flags & NV_LEAF_MEASURE_HAS_VISUAL_CHILDREN) != 0 {
         return 0;
@@ -95,6 +103,7 @@ unsafe extern "C" fn measure_replacement_leaf(
         let bad_utf8 = [0xFFu8, 0xFE];
         let mut bw = 9.0f32;
         let mut bh = 9.0f32;
+        // SAFETY: `measure_text` validates UTF-8 safely before reading and writes `bw`/`bh`.
         unsafe {
             mt(
                 inp.measure_text_ctx,
@@ -110,6 +119,7 @@ unsafe extern "C" fn measure_replacement_leaf(
 
         let mut ow = 9.0f32;
         let mut oh = 9.0f32;
+        // SAFETY: `measure_text` rejects oversized slice lengths before dereferencing `ptr`.
         unsafe {
             mt(
                 inp.measure_text_ctx,
@@ -123,6 +133,7 @@ unsafe extern "C" fn measure_replacement_leaf(
         }
         assert_eq!((ow, oh), (0.0, 0.0));
     }
+    // SAFETY: runtime provides valid writable `out_w` and `out_h` pointers.
     unsafe {
         *out_w = 111.0;
         *out_h = 55.0;
@@ -131,6 +142,7 @@ unsafe extern "C" fn measure_replacement_leaf(
 }
 
 unsafe extern "C" fn count_wake(ctx: *mut c_void) {
+    // SAFETY: registered with a pointer to a live stack-owned `AtomicUsize` cleared before destroy.
     let n = unsafe { &*(ctx.cast::<AtomicUsize>()) };
     n.fetch_add(1, Ordering::Relaxed);
 }
@@ -146,11 +158,13 @@ fn set_leaf_measurer_binds_dynamic_tables_measures_text_replaces_and_clears_clea
         flags: 0,
         _reserved: 0,
     };
+    // SAFETY: `cfg` is a valid initialized `NvRuntimeConfig` pointer.
     let h = unsafe { (api.create)(&cfg) };
     assert!(!h.is_null());
 
     // Reject zero table key.
     assert_eq!(
+        // SAFETY: `h` is a live runtime handle owned by this thread.
         unsafe { (api.set_leaf_measurer)(h, 0, Some(measure_custom_leaf), std::ptr::null_mut()) },
         NvRuntimeStatus::InvalidArg.as_i32()
     );
@@ -158,6 +172,7 @@ fn set_leaf_measurer_binds_dynamic_tables_measures_text_replaces_and_clears_clea
     // Clearing an absent key must succeed without firing wake/intrinsic-size callbacks.
     let wakes = AtomicUsize::new(0);
     let intrinsic_invalidations = AtomicUsize::new(0);
+    // SAFETY: `h` is live on the owner thread and callback contexts outlive their registrations.
     unsafe {
         assert_eq!(
             (api.set_wake_callback)(h, Some(count_wake), (&raw const wakes).cast_mut().cast()),
@@ -181,14 +196,17 @@ fn set_leaf_measurer_binds_dynamic_tables_measures_text_replaces_and_clears_clea
 
     // Non-owner thread is rejected with `InvalidArg`.
     let raw_h = h as usize;
-    let other_status = std::thread::spawn(move || unsafe {
-        let api = get_api();
-        (api.set_leaf_measurer)(
-            raw_h as *mut c_void,
-            CustomLeaf::KEY.0,
-            Some(measure_custom_leaf),
-            std::ptr::null_mut(),
-        )
+    let other_status = std::thread::spawn(move || {
+        // SAFETY: `h` stays alive until this thread joins; cross-thread call tests owner check.
+        unsafe {
+            let api = get_api();
+            (api.set_leaf_measurer)(
+                raw_h as *mut c_void,
+                CustomLeaf::KEY.0,
+                Some(measure_custom_leaf),
+                std::ptr::null_mut(),
+            )
+        }
     })
     .join()
     .expect("thread join");
@@ -197,6 +215,7 @@ fn set_leaf_measurer_binds_dynamic_tables_measures_text_replaces_and_clears_clea
     // Register BEFORE submitting any NV02 wire frame carrying the table.
     let calls = AtomicUsize::new(0);
     assert_eq!(
+        // SAFETY: `h` is live on the owner thread and `calls` outlives the hook registration.
         unsafe {
             (api.set_leaf_measurer)(
                 h,
@@ -235,6 +254,7 @@ fn set_leaf_measurer_binds_dynamic_tables_measures_text_replaces_and_clears_clea
     WireEncoder::default().encode_full(&store, &mut nv02);
 
     let mut view = NvSceneView::default();
+    // SAFETY: `h` is live, `nv02` is valid, and `view.rects` stays valid until `scene_release`.
     unsafe {
         assert_eq!(
             (api.submit_nv02)(h, NvBufferSlice::from_slice(&nv02)),
@@ -261,6 +281,7 @@ fn set_leaf_measurer_binds_dynamic_tables_measures_text_replaces_and_clears_clea
         min_h: 0.0,
         max_h: 300.0,
     };
+    // SAFETY: `h`, `constraints`, and `measure_out` are valid pointers on the owner thread.
     unsafe {
         assert_eq!(
             (api.measure_surface)(h, &constraints, NV_MEASURE_FLAG_DRY_RUN, &mut measure_out),
@@ -273,6 +294,8 @@ fn set_leaf_measurer_binds_dynamic_tables_measures_text_replaces_and_clears_clea
     let calls_before_replace = calls.load(Ordering::Relaxed);
     let replacement_calls = AtomicUsize::new(0);
     let mut changed = 0u32;
+    // SAFETY: `h` is live on the owner thread, `replacement_calls` outlives its registration, and
+    // `view.rects` stays valid until `scene_release`.
     unsafe {
         assert_eq!(
             (api.set_leaf_measurer)(
@@ -295,6 +318,7 @@ fn set_leaf_measurer_binds_dynamic_tables_measures_text_replaces_and_clears_clea
     assert!(replacement_calls.load(Ordering::Relaxed) >= 1);
 
     // Clearing with NULL unregisters and collapses the unstyled leaf back to 0x0 on next tick.
+    // SAFETY: `h` is live on the owner thread and destroyed once at the end after clearing callbacks.
     unsafe {
         assert_eq!(
             (api.set_leaf_measurer)(h, CustomLeaf::KEY.0, None, std::ptr::null_mut()),
@@ -326,14 +350,17 @@ fn set_leaf_measurer_rejects_headless_surface() {
         flags: NV_RUNTIME_FLAG_HEADLESS,
         _reserved: 0,
     };
+    // SAFETY: `cfg` is a valid initialized `NvRuntimeConfig` pointer.
     let h = unsafe { (api.create)(&cfg) };
     assert!(!h.is_null());
     assert_eq!(
+        // SAFETY: `h` is a live runtime handle owned by this thread.
         unsafe {
             (api.set_leaf_measurer)(h, CustomLeaf::KEY.0, Some(measure_custom_leaf), std::ptr::null_mut())
         },
         NvRuntimeStatus::Unsupported.as_i32()
     );
+    // SAFETY: `h` was returned by `api.create` and is destroyed once here.
     unsafe { (api.destroy)(h) };
 }
 
@@ -352,9 +379,11 @@ fn set_leaf_measurer_steady_state_relayout_is_zero_alloc() {
         flags: 0,
         _reserved: 0,
     };
+    // SAFETY: `cfg` is a valid initialized `NvRuntimeConfig` pointer.
     let h = unsafe { (api.create)(&cfg) };
     assert!(!h.is_null());
     assert_eq!(
+        // SAFETY: `h` is live on the owner thread and ctx is null.
         unsafe {
             (api.set_leaf_measurer)(h, CustomLeaf::KEY.0, Some(measure_custom_leaf), std::ptr::null_mut())
         },
@@ -379,6 +408,7 @@ fn set_leaf_measurer_steady_state_relayout_is_zero_alloc() {
     let mut frame_a = Vec::new();
     let mut frame_b = Vec::new();
     enc.encode(&store, &changes, &mut frame_a);
+    // SAFETY: `h` is live and `frame_a` is a valid NV02 slice.
     unsafe {
         assert_eq!((api.submit_nv02)(h, NvBufferSlice::from_slice(&frame_a)), NvRuntimeStatus::Ok.as_i32());
     }
@@ -402,6 +432,7 @@ fn set_leaf_measurer_steady_state_relayout_is_zero_alloc() {
     // Warm up internal publish/layout scratch buffers once with both deltas.
     let mut view = NvSceneView::default();
     for buf in [&frame_a, &frame_b] {
+        // SAFETY: `h` is live and `scene_acquire`/`scene_release` are paired on the owner thread.
         unsafe {
             assert_eq!((api.submit_nv02)(h, NvBufferSlice::from_slice(buf)), NvRuntimeStatus::Ok.as_i32());
             assert_eq!((api.scene_acquire)(h, &mut view), NvRuntimeStatus::Ok.as_i32());
@@ -413,6 +444,7 @@ fn set_leaf_measurer_steady_state_relayout_is_zero_alloc() {
     let (_, allocs) = count_allocs(|| {
         for i in 0..16u32 {
             let (buf, want_h) = if i % 2 == 0 { (&frame_a, 48.0f32) } else { (&frame_b, 32.0f32) };
+            // SAFETY: `h` is live, `buf` is valid, and `view.rects` stays valid until `scene_release`.
             unsafe {
                 assert_eq!((api.submit_nv02)(h, NvBufferSlice::from_slice(buf)), NvRuntimeStatus::Ok.as_i32());
                 assert_eq!((api.scene_acquire)(h, &mut view), NvRuntimeStatus::Ok.as_i32());
@@ -423,5 +455,6 @@ fn set_leaf_measurer_steady_state_relayout_is_zero_alloc() {
         }
     });
     assert_eq!(allocs, 0, "steady-state C ABI leaf-measurer relayout must perform 0 heap allocations");
+    // SAFETY: `h` was returned by `api.create` and is destroyed once here.
     unsafe { (api.destroy)(h) };
 }

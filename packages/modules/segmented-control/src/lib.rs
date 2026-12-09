@@ -102,16 +102,7 @@ impl SegmentedControlEventBufExt for EventBatchBuf {
         timestamp: TimestampUs,
         index: Option<usize>,
     ) {
-        self.push_event(
-            SegmentedControl::KEY,
-            surface,
-            node,
-            timestamp,
-            SegmentedControlEvent::Change,
-            EventFlags::EMPTY,
-            [encode_segment_index(index), 0, 0, 0, 0, 0],
-            &[],
-        );
+        self.push_event(nativeview_abi::TableEventInput { table: SegmentedControl::KEY, surface, node, timestamp, flags: EventFlags::EMPTY, payload: [encode_segment_index(index), 0, 0, 0, 0, 0] }, SegmentedControlEvent::Change, &[]);
     }
 }
 

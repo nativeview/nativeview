@@ -6,6 +6,7 @@ members = [
     "packages/framework/hybrid-web",
     "packages/framework/timer",
     "packages/core/codec",
+    "packages/core/crdt",
     "packages/core/abi",
     "packages/core/store",
     "packages/core/abi-macros",
@@ -249,6 +250,7 @@ nativeview-workspace-hack = { path = "packages/tools/workspace-hack" }
 nativeview-hash = { version = "0.1.0-rc.1", path = "packages/core/hash" }
 nativeview-timer = { version = "0.1.0-rc.1", path = "packages/framework/timer" }
 nativeview-codec = { version = "0.1.0-rc.1", path = "packages/core/codec" }
+nativeview-crdt = { version = "0.1.0-rc.1", path = "packages/core/crdt" }
 nativeview-abi = { version = "0.1.0-rc.1", path = "packages/core/abi" }
 nativeview-store = { version = "0.1.0-rc.1", path = "packages/core/store" }
 nativeview-abi-macros = { version = "0.1.0-rc.1", path = "packages/core/abi-macros" }

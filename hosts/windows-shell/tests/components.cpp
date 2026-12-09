@@ -494,6 +494,125 @@ void test_win_text_input_chrome_and_offscreen() {
 }
 #endif
 
+#if NV_MOD_BUTTON
+void test_win_pressable_semantics_input_and_disabled() {
+  constexpr uint32_t kParent = 2u, kPress = 3u, kChild = 4u;
+  ScriptedApp app;
+  h::Nv02Writer& w = app.w;
+  w.create(1u);
+  w.create(kParent);
+  sized(w, kParent, 240.0f, 100.0f);
+  w.create(kPress);
+  sized(w, kPress, 140.0f, 40.0f);
+  w.set(kPress, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(37, 99, 235));
+  w.set(kPress, NV_TABLE_PRESSABLE_DESC, NV_TABLE_PRESSABLE_ROLE, NV_BUTTON_ROLE_SUBMIT);
+  w.set_events(kPress, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_EVENTS_WORD,
+               h::event_set_bit(NV_INTERACTION_EVENT_PRESS));
+  w.create(kChild);
+  sized(w, kChild, 80.0f, 20.0f);
+  w.set(kChild, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(34, 197, 94));
+  const uint32_t p_kids[] = {kChild};
+  w.set_children(kPress, p_kids);
+  const uint32_t par_kids[] = {kPress};
+  w.set_children(kParent, par_kids);
+  const uint32_t r_kids[] = {kParent};
+  w.set_children(1u, r_kids);
+
+  const auto host_owner = make_host(WinHostConfig{.width = 240.0f, .height = 120.0f});
+  NvWinHost& host = *host_owner;
+  nv::host_modules::register_component_plugins(host);
+  NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+
+  auto count_presses = [&](size_t from) {
+    size_t n = 0u;
+    for (size_t i = from; i < app.events.size(); ++i) {
+      if (app.events[i].ev.node == kPress && app.events[i].ev.table == NV_TABLE_INTERACTION_KEY &&
+          app.events[i].ev.event == static_cast<uint32_t>(NV_INTERACTION_EVENT_PRESS)) {
+        ++n;
+      }
+    }
+    return n;
+  };
+
+  NV_CHECK(nv::button_windows::pressable_count(host.visual_tree()) == 1u);
+  const auto* st = nv::button_windows::pressable_state(host.visual_tree(), kPress);
+  NV_CHECK(st != nullptr && st->role == NV_BUTTON_ROLE_SUBMIT && !st->effective_disabled() && !st->loading);
+  const WinNodeVisual* pv = host.visual_tree().find(kPress);
+  NV_CHECK(pv != nullptr && pv->native_view.hwnd == nullptr && pv->children.size() == 1u);
+  NV_CHECK(pv->native_semantics.default_role == static_cast<uint8_t>(NV_ARIA_ROLE_BUTTON));
+  NV_CHECK(!pv->native_semantics.disabled && !pv->native_semantics.busy && pv->native_semantics.focusable == true);
+  NV_CHECK(!host.is_node_disabled(kPress));
+  uint8_t sem_dis = 9u, sem_busy = 9u;
+  int16_t sem_role = -9;
+  int8_t sem_foc = -9;
+  NV_CHECK(nv::win::lookup_native_semantics(&host.visual_tree(), kPress, &sem_dis, &sem_busy, &sem_role, &sem_foc) == 1);
+  NV_CHECK(sem_dis == 0u && sem_busy == 0u && sem_role == static_cast<int16_t>(NV_ARIA_ROLE_BUTTON) && sem_foc == 1);
+  NV_CHECK(nv::win::lookup_native_semantics(&host.visual_tree(), kChild, &sem_dis, &sem_busy, &sem_role, &sem_foc) == 0);
+
+  // Pointer press + release dispatches Press once.
+  size_t ev0 = app.events.size();
+  (void)host.pointer(NV_INTERACTION_EVENT_POINTER_DOWN, 20.0f, 20.0f, 1u, NV_POINTER_TYPE_MOUSE, 0u, 1u);
+  (void)host.pointer(NV_INTERACTION_EVENT_POINTER_UP, 20.0f, 20.0f, 1u, NV_POINTER_TYPE_MOUSE, 0u, 0u);
+  NV_CHECK(count_presses(ev0) == 1u);
+
+  // Focus + Enter and Space keyboard activation.
+  NV_CHECK(host.focus_target(20.0f, 20.0f) == kPress);
+  (void)host.set_focused_node(kPress);
+  NV_CHECK(host.focused_node() == kPress);
+  ev0 = app.events.size();
+  (void)host.handle_key(true, "Enter", "Enter");
+  (void)host.handle_key(true, " ", "Space");
+  NV_CHECK(count_presses(ev0) == 2u);
+
+  // UIA Click action activates when enabled.
+  WinNativeA11yAction click_action{};
+  click_action.kind = WinA11yActionKind::Click;
+  ev0 = app.events.size();
+  NV_CHECK(host.visual_tree().handle_native_a11y_action(kPress, click_action));
+  NV_CHECK(count_presses(ev0) == 1u);
+
+  // Pressable.disabled (without Interaction.disabled) blocks focus, pointer, keyboard, and UIA Click.
+  w.set(kPress, NV_TABLE_PRESSABLE_DESC, NV_TABLE_PRESSABLE_DISABLED, 1u);
+  flush(host);
+  NV_CHECK(host.is_node_disabled(kPress));
+  NV_CHECK(host.focus_target(20.0f, 20.0f) == 0u);
+  (void)host.set_focused_node(0u);
+  NV_CHECK(!host.set_focused_node(kPress));
+  ev0 = app.events.size();
+  (void)host.pointer(NV_INTERACTION_EVENT_POINTER_DOWN, 20.0f, 20.0f, 1u, NV_POINTER_TYPE_MOUSE, 0u, 1u);
+  (void)host.pointer(NV_INTERACTION_EVENT_POINTER_UP, 20.0f, 20.0f, 1u, NV_POINTER_TYPE_MOUSE, 0u, 0u);
+  (void)host.handle_key(true, "Enter", "Enter");
+  NV_CHECK(host.visual_tree().handle_native_a11y_action(kPress, click_action));
+  NV_CHECK(count_presses(ev0) == 0u);
+
+  // Loading sets busy + disabled and blocks presses; ancestor Interaction.disabled propagates.
+  w.set(kPress, NV_TABLE_PRESSABLE_DESC, NV_TABLE_PRESSABLE_DISABLED, 0u);
+  w.set(kPress, NV_TABLE_PRESSABLE_DESC, NV_TABLE_PRESSABLE_LOADING, 1u);
+  flush(host);
+  const WinNodeVisual* lv = host.visual_tree().find(kPress);
+  NV_CHECK(lv != nullptr && lv->native_semantics.disabled && lv->native_semantics.busy);
+  NV_CHECK(host.is_node_disabled(kPress));
+  NV_CHECK(nv::win::lookup_native_semantics(&host.visual_tree(), kPress, &sem_dis, &sem_busy, &sem_role, &sem_foc) == 1);
+  NV_CHECK(sem_dis == 1u && sem_busy == 1u && sem_role == static_cast<int16_t>(NV_ARIA_ROLE_BUTTON) && sem_foc == 0);
+
+  w.set(kPress, NV_TABLE_PRESSABLE_DESC, NV_TABLE_PRESSABLE_LOADING, 0u);
+  w.set(kParent, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, 1u);
+  flush(host);
+  NV_CHECK(host.is_node_disabled(kPress));
+  NV_CHECK(nv::button_windows::pressable_state(host.visual_tree(), kPress)->core_disabled);
+
+  w.set(kParent, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, 0u);
+  flush(host);
+  NV_CHECK(!host.is_node_disabled(kPress));
+
+  // Detaching nv.pressable clears plugin state and UIA native semantics lookup.
+  w.detach(kPress, NV_TABLE_PRESSABLE_DESC);
+  flush(host);
+  NV_CHECK(nv::button_windows::pressable_count(host.visual_tree()) == 0u);
+  NV_CHECK(nv::win::lookup_native_semantics(&host.visual_tree(), kPress, &sem_dis, &sem_busy, &sem_role, &sem_foc) == 0);
+}
+#endif
+
 }  // namespace
 
 void nv_test_win_components() {
@@ -503,5 +622,8 @@ void nv_test_win_components() {
 #endif
 #if NV_MOD_TEXT_INPUT
   test_win_text_input_chrome_and_offscreen();
+#endif
+#if NV_MOD_BUTTON
+  test_win_pressable_semantics_input_and_disabled();
 #endif
 }

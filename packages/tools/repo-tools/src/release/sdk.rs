@@ -1,17 +1,16 @@
 //! `release sdk-stage`: stages the unified SDK tree for `scripts/package-sdk.sh`, writes
 //! `generated-files.sha256` and `sdk-manifest.json` (artifact URLs + digests).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::LazyLock;
 
+use nativeview_progress_schema::{Level, PROGRESS_JSON_PATH, ProgressDisposition, parse_progress_json};
 use regex::Regex;
 use serde_json::{json, Value};
 
 use crate::util::{copy_tree, fail, parse_checksums, read, rel_posix, sha256_file, sorted_dir, walk_files, write, Res};
 
-const EXCLUDED_L1_MODULES: &[&str] =
-    &["canvas", "video", "webview", "blur", "storage", "web-element", "layout-yoga", "nitro-bridge"];
 const EXCLUDED_NAMES: &[&str] = &[
     "e2e", "target", "build", "node_modules", ".git", ".dart_tool", ".gradle", ".build", ".swiftpm", ".nv-cache", "dist",
     ".DS_Store",
@@ -55,7 +54,40 @@ fn copy_rel(repo: &Path, stage: &Path, rel: &str, required: bool) -> Res<()> {
     copy_tree(&src, &stage.join(rel), &|_, name, _| EXCLUDED_NAMES.contains(&name))
 }
 
+struct ModulePartition {
+    /// Modules explicitly allowed to ship (`level >= L2 && disposition != defer`).
+    shipped: BTreeSet<String>,
+    /// All module ids tracked in `docs/progress.json` (`areas.modules` union `deferred_modules`).
+    known: BTreeSet<String>,
+}
+
+/// Derives the explicit SDK module allowlist and known-module set from `docs/progress.json`.
+fn module_partition(repo: &Path) -> Res<ModulePartition> {
+    let path = repo.join(PROGRESS_JSON_PATH);
+    let raw = read(&path).map_err(|_| crate::util::Fail {
+        code: 1,
+        msg: format!("missing or unreadable {PROGRESS_JSON_PATH} (expected at {})", path.display()),
+    })?;
+    let doc = parse_progress_json(&raw).map_err(|e| crate::util::Fail {
+        code: 1,
+        msg: format!("failed to parse {PROGRESS_JSON_PATH}: {e}"),
+    })?;
+    let mut shipped = BTreeSet::new();
+    let mut known = BTreeSet::new();
+    for m in &doc.areas.modules {
+        known.insert(m.id.clone());
+        if m.level >= Level::L2 && m.disposition != ProgressDisposition::Defer {
+            shipped.insert(m.id.clone());
+        }
+    }
+    for d in &doc.deferred_modules {
+        known.insert(d.id.clone());
+    }
+    Ok(ModulePartition { shipped, known })
+}
+
 fn stage_tree(repo: &Path, stage: &Path) -> Res<()> {
+    let partition = module_partition(repo)?;
     for f in ["CMakeLists.txt", "LICENSE", "LICENSE.md", "README.md"] {
         copy_rel(repo, stage, f, false)?;
     }
@@ -64,16 +96,33 @@ fn stage_tree(repo: &Path, stage: &Path) -> Res<()> {
     }
     copy_rel(repo, stage, "cxx", true)?;
     copy_rel(repo, stage, "packages/core/host-cxx", true)?;
+    copy_rel(repo, stage, "packages/core/host-java", false)?;
     for b in BACKENDS {
         copy_rel(repo, stage, &format!("packages/backends/{b}"), false)?;
     }
     let modules = repo.join("packages/modules");
     if modules.is_dir() {
+        let mut unlisted = Vec::new();
+        let mut to_stage = Vec::new();
         for entry in sorted_dir(&modules)? {
             let name = entry.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            if entry.is_dir() && !name.starts_with('.') && !EXCLUDED_L1_MODULES.contains(&name.as_str()) {
-                copy_rel(repo, stage, &format!("packages/modules/{name}"), false)?;
+            if !entry.is_dir() || name.starts_with('.') {
+                continue;
             }
+            if !partition.known.contains(&name) {
+                unlisted.push(name);
+            } else if partition.shipped.contains(&name) {
+                to_stage.push(name);
+            }
+        }
+        if !unlisted.is_empty() {
+            return fail(format!(
+                "packages/modules contains unlisted directory(s) absent from {PROGRESS_JSON_PATH} (`areas.modules` and `deferred_modules`): {}",
+                unlisted.join(", ")
+            ));
+        }
+        for name in to_stage {
+            copy_rel(repo, stage, &format!("packages/modules/{name}"), false)?;
         }
     }
     Ok(())

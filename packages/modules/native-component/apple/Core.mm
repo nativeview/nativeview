@@ -1,7 +1,7 @@
 #import <nv/native_component/apple/plugin.h>
 #import <nv/apple/component_host.h>
 
-#include <nv/host/apple_objc.hpp>
+#include <nv/host/platform/apple_objc.hpp>
 #include <nv/host/bound_table.hpp>
 #include <nv/host/xxh64.hpp>
 #include <nv/native_component/core.hpp>

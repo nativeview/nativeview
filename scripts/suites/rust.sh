@@ -1,0 +1,123 @@
+# shellcheck shell=bash
+# Rust workspace, static-analysis, ABI, Skia, and RPC suite definitions for `scripts/check-all.sh`.
+
+# Every arch-invariants test target except `module_scaffold_roundtrip` (it runs in "Module scaffold
+# roundtrip"; Clippy `--all-targets` still lints it), in one cargo invocation. The targets are
+# cargo's auto-discovered `tests/*.rs` and `tests/*/main.rs`, so a new one joins automatically.
+# The crate has no doctests (`--lib --test …` would skip them).
+suite_arch_invariants() {
+  cd "$REPO_ROOT"
+  local -a targets=()
+  local file name
+  for file in packages/tools/arch-invariants/tests/*.rs packages/tools/arch-invariants/tests/*/main.rs; do
+    [ -f "$file" ] || continue
+    case "$file" in */main.rs) name="$(basename "$(dirname "$file")")" ;; *) name="$(basename "$file" .rs)" ;; esac
+    [ "$name" = module_scaffold_roundtrip ] || targets+=(--test "$name")
+  done
+  if [ "${#targets[@]}" -eq 0 ]; then
+    echo "error: found no nativeview-arch-invariants test targets" >&2
+    return 1
+  fi
+  cargo test --locked -p nativeview-arch-invariants --lib "${targets[@]}"
+}
+
+# [INV:module-scaffold-roundtrip]: the scaffold output laid over the tree passes every repository
+# guard (~1.5 min: one full guard run per shape), and builds, lints and tests (`#[ignore]`d, ~1.5 min).
+suite_module_scaffold_roundtrip() {
+  cd "$REPO_ROOT"
+  cargo test --locked -p nativeview-arch-invariants --test module_scaffold_roundtrip -- --include-ignored
+}
+
+# Both halves always run: a failing rule self-test must not hide scan findings.
+suite_ast_grep() {
+  cd "$REPO_ROOT"
+  local status=0
+  ast-grep test || status=1
+  ast-grep scan || status=1
+  return "$status"
+}
+
+suite_cargo_deny() {
+  cd "$REPO_ROOT"
+  cargo deny check
+}
+
+suite_rust_clippy() {
+  cd "$REPO_ROOT"
+  local yoga_dir
+  yoga_dir="$(bash "$REPO_ROOT/scripts/fetch-yoga.sh")"
+  RN_REACT_COMMON_DIR="$yoga_dir" cargo clippy --locked --workspace --all-targets -- -D warnings
+  cargo clippy --locked -p nativeview-ui --features spatial-focus --all-targets -- -D warnings
+}
+
+suite_rust_workspace() {
+  cd "$REPO_ROOT"
+  local yoga_dir
+  yoga_dir="$(bash "$REPO_ROOT/scripts/fetch-yoga.sh")"
+  build_host_cdylibs  # the cdylib leaves have `test = false`: only a build links them
+  RN_REACT_COMMON_DIR="$yoga_dir" NV_REQUIRE_YOGA=1 cargo test --locked --workspace --exclude nativeview-arch-invariants
+  cargo test --locked -p nativeview-backend-web-runtime --all-features
+  cargo test --locked -p nativeview-ui --features spatial-focus --test spatial_focus
+}
+
+suite_module_examples() {
+  cd "$REPO_ROOT"
+  bash "$REPO_ROOT/scripts/check-module-examples.sh" --all
+}
+
+# Criterion runs (bench profile).
+suite_rust_benches() {
+  cd "$REPO_ROOT"
+  cargo bench --locked --workspace
+}
+
+suite_skia_desktop_shell() {
+  cd "$REPO_ROOT"
+  # Golden suites (nativeview-golden, nativeview-backend-skia, nativeview-skia-shell) run in the workspace suite's
+  # `cargo test --workspace --exclude nativeview-arch-invariants`.
+  cargo run -p nativeview-skia-shell -- --help >/dev/null
+}
+
+suite_skia_gpu_check() {
+  cd "$REPO_ROOT"
+  cargo clippy --locked -p nativeview-backend-skia --features "$SKIA_GPU_FEATURE" -- -D warnings
+  cargo clippy --locked -p nativeview-backend-skia-desktop --features "$SKIA_GPU_FEATURE" -- -D warnings
+  cargo clippy --locked -p nativeview-skia-shell --features "$SKIA_GPU_FEATURE" -- -D warnings
+}
+
+suite_abi_codegen_parity() {
+  cd "$REPO_ROOT"
+  # One cargo invocation: even a no-op one fingerprints the whole xtask graph (~20 s under load).
+  cargo build --locked -p nativeview-xtask
+  "$CARGO_TARGET_ROOT/debug/nativeview-xtask" codegen abi
+  "$CARGO_TARGET_ROOT/debug/nativeview-xtask" codegen abi --check
+}
+
+suite_rust_abi_release() {
+  cd "$REPO_ROOT"
+  cargo test --locked --release -p nativeview-abi --lib id::tests
+}
+
+suite_rust_abi_32bit() {
+  cd "$REPO_ROOT"
+  cargo check --locked -p nativeview-abi --target i686-linux-android
+  cargo check --locked -p nativeview-abi --target armv7-linux-androideabi
+}
+
+suite_rust_rpc_hyper_matrix() {
+  cd "$REPO_ROOT"
+  cargo check --locked -p nativeview-http-hyper --no-default-features --all-targets
+  cargo check --locked -p nativeview-http-hyper --no-default-features --features server --all-targets
+  cargo check --locked -p nativeview-http-hyper --no-default-features --features client --all-targets
+  cargo test --locked -p nativeview-http-hyper --no-default-features --doc
+  cargo test --locked -p nativeview-http-hyper --no-default-features --features server --doc
+  cargo test --locked -p nativeview-http-hyper --no-default-features --features client --doc
+  # Web backend feature-gate matrix: `ssr`-only (server) and `hydrate`-only (client) builds.
+  cargo check --locked -p nativeview-backend-web --no-default-features --features ssr --all-targets
+  cargo check --locked -p nativeview-backend-web --no-default-features --features hydrate --all-targets
+  RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --document-private-items \
+    -p nativeview-hash -p nativeview-rpc -p nativeview-server -p nativeview-http-hyper -p nativeview-http-wasip2 \
+    -p nativeview-query -p nativeview-http-web -p nativeview-query-view \
+    -p nativeview-example-issues-api -p nativeview-example-issues-client -p nativeview-example-issues-server \
+    -p nativeview-example-issues-wasip2
+}

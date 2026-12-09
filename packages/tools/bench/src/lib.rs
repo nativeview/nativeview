@@ -271,7 +271,7 @@ pub fn build_event_batch(count: usize) -> EventBatchBuf {
                 (i % 390) as f32 + 0.5,
                 (i % 800) as f32 + 0.25,
             ),
-            1 => batch.push_scroll(SurfaceId::ROOT, node_id, ts, 0.0, i as f32 * 12.0, 393.0, 4800.0),
+            1 => batch.push_scroll(nativeview_abi::ScrollEventInput { surface: SurfaceId::ROOT, node: node_id, timestamp: ts, x: 0.0, y: i as f32 * 12.0, content_width: 393.0, content_height: 4800.0 }),
             2 => nativeview_text_input::TextInputEventBufExt::push_text_change(
                 &mut batch,
                 SurfaceId::ROOT,
@@ -279,16 +279,7 @@ pub fn build_event_batch(count: usize) -> EventBatchBuf {
                 ts,
                 &format!("query-{i}"),
             ),
-            _ => batch.push_table_event(
-                gesture_table,
-                SurfaceId::ROOT,
-                node_id,
-                ts,
-                EventId(1),
-                EventFlags::EMPTY,
-                [0; 6],
-                &[1, 2, 3, 4],
-            ),
+            _ => batch.push_table_event(nativeview_abi::TableEventInput { table: gesture_table, surface: SurfaceId::ROOT, node: node_id, timestamp: ts, flags: EventFlags::EMPTY, payload: [0; 6] }, EventId(1), &[1, 2, 3, 4]),
         }
     }
     batch

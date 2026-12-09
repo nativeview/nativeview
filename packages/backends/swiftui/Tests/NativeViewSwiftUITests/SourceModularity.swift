@@ -9,10 +9,10 @@ final class NvSwiftUISourceModularityTests: XCTestCase {
             .deletingLastPathComponent() // swiftui
             .appendingPathComponent("Sources/NativeViewSwiftUI")
 
-        let files = try FileManager.default.contentsOfDirectory(
+        let files = (FileManager.default.enumerator(
             at: sourcesDir,
             includingPropertiesForKeys: nil
-        ).filter { $0.pathExtension == "swift" }
+        )?.compactMap { $0 as? URL } ?? []).filter { $0.pathExtension == "swift" }
 
         XCTAssertGreaterThanOrEqual(files.count, 8)
         for file in files {

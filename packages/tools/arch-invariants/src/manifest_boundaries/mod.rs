@@ -1,21 +1,17 @@
-//! Multi-language `[INV:module-and-host-boundaries]` guard (strict mode since M3b-5).
+//! Multi-language `[INV:module-and-host-boundaries]` guard (strict zero-tolerance mode).
 //!
 //! Scans manifests across Cargo (`Cargo.toml`), SwiftPM (`Package.swift`), CocoaPods
 //! (`*.podspec`), Gradle (`build.gradle`, `build.gradle.kts`, `settings.gradle`,
 //! `settings.gradle.kts`), Dart/Flutter (`pubspec.yaml`), and CMake (`CMakeLists.txt` + `*.cmake`)
-//! to enforce three architectural boundaries:
+//! to enforce three architectural boundaries at zero tolerance:
 //!
-//! 1. **No `packages/**` -> `hosts/**`** dependency/path references in any language
-//!    ([`baseline::PACKAGES_TO_HOSTS_BASELINE`] permanently locked empty).
+//! 1. **No `packages/**` -> `hosts/**`** dependency/path references in any language.
 //! 2. **No `packages/backends/**` -> `packages/modules/**`** dependency/path references in any
-//!    language, allowing only the remaining M4-4 transitional `PRIVATE` `nv::svg_cxx` /
-//!    `nv::canvas_cxx` CMake links in [`baseline::TRANSITIONAL_BACKEND_MODULE_DEPS`].
-//! 3. **No SDK/library targets in `hosts/**`** outside approved thin shells
-//!    ([`baseline::HOST_SDK_TARGETS_BASELINE`] permanently locked empty).
+//!    language.
+//! 3. **No SDK/library targets in `hosts/**`** outside approved thin shells.
 //!
-//! All baseline and allowlist tables are registered as shrink-only in
-//! [`crate::placement::growth::RATCHET_TABLES`], and any retired baseline row whose violation is
-//! gone fails immediately as stale.
+//! Approved thin-shell allowlists in [`baseline`] are registered as shrink-only in
+//! [`crate::placement::growth::RATCHET_TABLES`].
 
 pub mod baseline;
 pub mod cmake;
@@ -27,14 +23,9 @@ pub mod test_settings;
 use std::collections::BTreeSet;
 
 use crate::dag::APPROVED_HOST_CARGO_TOMLS;
-use crate::placement::why_violations;
 use crate::{RepoIndex, Violation};
 
-use baseline::{
-    BoundaryBaselineRow, APPROVED_HOST_CMAKE_TARGETS, APPROVED_HOST_KIT_TARGETS,
-    HOST_SDK_TARGETS_BASELINE, PACKAGES_TO_HOSTS_BASELINE, TRANSITIONAL_ALLOWED_TARGETS,
-    TRANSITIONAL_BACKEND_MODULE_DEPS,
-};
+use baseline::{APPROVED_HOST_CMAKE_TARGETS, APPROVED_HOST_KIT_TARGETS};
 use cmake::{
     extract_cmake_backend_module_refs, extract_cmake_declared_module_targets,
     extract_cmake_host_library_targets, extract_cmake_path_refs,
@@ -142,67 +133,13 @@ fn extract_path_refs(rel: &str, raw: &str, catalog: &ModuleCatalog) -> Vec<Manif
     }
 }
 
-fn check_stale_and_why(
-    table_name: &str,
-    baseline: &[BoundaryBaselineRow],
-    seen: &BTreeSet<(String, String)>,
-    out: &mut Vec<Violation>,
-) {
-    let mut keys = BTreeSet::new();
-    for row in baseline {
-        let key = (row.manifest.to_string(), row.target.to_string());
-        if !keys.insert(key.clone()) {
-            out.push(Violation::new(
-                row.manifest,
-                0,
-                row.target,
-                format!("duplicate {table_name} entry"),
-            ));
-        }
-        out.extend(why_violations(row.manifest, row.target, row.why, None));
-        if !seen.contains(&key) {
-            out.push(Violation::new(
-                row.manifest,
-                0,
-                row.target,
-                format!(
-                    "stale {table_name} entry (retired by {}): violation is gone, delete this baseline row ([INV:module-and-host-boundaries])",
-                    row.retired_by.label()
-                ),
-            ));
-        }
-    }
-}
-
-/// Pure multi-language boundary scanner over `files` and `read`, parameterized by the three
-/// shrink-only baseline tables so unit and mutation tests can exercise every rule and stale-row
-/// path directly.
+/// Pure zero-tolerance multi-language boundary scanner over `files` and `read`.
 pub fn check_manifest_boundaries(
     files: &[String],
     read: impl Fn(&str) -> Option<String>,
-    pkg_to_hosts_baseline: &[BoundaryBaselineRow],
-    host_sdk_baseline: &[BoundaryBaselineRow],
-    transitional_backend_modules: &[BoundaryBaselineRow],
 ) -> Vec<Violation> {
     let mut out = Vec::new();
-    let mut seen_pkg_hosts: BTreeSet<(String, String)> = BTreeSet::new();
-    let mut seen_host_sdks: BTreeSet<(String, String)> = BTreeSet::new();
-    let mut seen_transitional: BTreeSet<(String, String)> = BTreeSet::new();
     let catalog = discover_module_catalog(files, &read);
-
-    for row in transitional_backend_modules {
-        if !TRANSITIONAL_ALLOWED_TARGETS.contains(&row.target) {
-            out.push(Violation::new(
-                row.manifest,
-                0,
-                row.target,
-                format!(
-                    "TRANSITIONAL_BACKEND_MODULE_DEPS may only list PRIVATE {:?} during M3b, not `{}` ([INV:module-and-host-boundaries])",
-                    TRANSITIONAL_ALLOWED_TARGETS, row.target
-                ),
-            ));
-        }
-    }
 
     for rel in files.iter().filter(|f| is_scanned_manifest(f)) {
         let Some(raw) = read(rel) else { continue };
@@ -220,16 +157,7 @@ pub fn check_manifest_boundaries(
                 let is_host_ref = r.target == "hosts"
                     || r.target.starts_with("hosts/")
                     || r.target.starts_with("io.github.nativeview:");
-                if !is_host_ref {
-                    continue;
-                }
-                let key = (rel.clone(), r.target.clone());
-                if pkg_to_hosts_baseline
-                    .iter()
-                    .any(|b| b.manifest == rel && b.target == r.target)
-                {
-                    seen_pkg_hosts.insert(key);
-                } else {
+                if is_host_ref {
                     out.push(Violation::new(
                         rel,
                         r.line,
@@ -254,31 +182,15 @@ pub fn check_manifest_boundaries(
                     .collect()
             };
             for r in refs {
-                let allowed_transitional = r.is_private
-                    && TRANSITIONAL_ALLOWED_TARGETS.contains(&r.target.as_str())
-                    && transitional_backend_modules
-                        .iter()
-                        .any(|b| b.manifest == rel && b.target == r.target);
-                if allowed_transitional {
-                    seen_transitional.insert((rel.clone(), r.target.clone()));
-                } else {
-                    let extra = if !r.is_private
-                        && TRANSITIONAL_ALLOWED_TARGETS.contains(&r.target.as_str())
-                    {
-                        " (transitional `svg_cxx`/`canvas_cxx` links must be `PRIVATE` and listed in TRANSITIONAL_BACKEND_MODULE_DEPS)"
-                    } else {
-                        ""
-                    };
-                    out.push(Violation::new(
-                        rel,
-                        r.line,
-                        r.snippet,
-                        format!(
-                            "`packages/backends/**` must not depend on module `{}`{extra} ([INV:module-and-host-boundaries])",
-                            r.target
-                        ),
-                    ));
-                }
+                out.push(Violation::new(
+                    rel,
+                    r.line,
+                    r.snippet,
+                    format!(
+                        "`packages/backends/**` must not depend on module `{}` ([INV:module-and-host-boundaries])",
+                        r.target
+                    ),
+                ));
             }
         }
 
@@ -326,35 +238,18 @@ pub fn check_manifest_boundaries(
                 Vec::new()
             };
             for target in lib_targets {
-                let key = (rel.clone(), target.name.clone());
-                if host_sdk_baseline
-                    .iter()
-                    .any(|b| b.manifest == rel && b.target == target.name)
-                {
-                    seen_host_sdks.insert(key);
-                } else {
-                    out.push(Violation::new(
-                        rel,
-                        target.line,
-                        target.snippet,
-                        format!(
-                            "`hosts/` must not declare library/SDK target `{}` outside approved thin shells; reusable toolkits belong in `packages/backends/` ([INV:module-and-host-boundaries])",
-                            target.name
-                        ),
-                    ));
-                }
+                out.push(Violation::new(
+                    rel,
+                    target.line,
+                    target.snippet,
+                    format!(
+                        "`hosts/` must not declare library/SDK target `{}` outside approved thin shells; reusable toolkits belong in `packages/backends/` ([INV:module-and-host-boundaries])",
+                        target.name
+                    ),
+                ));
             }
         }
     }
-
-    check_stale_and_why("PACKAGES_TO_HOSTS_BASELINE", pkg_to_hosts_baseline, &seen_pkg_hosts, &mut out);
-    check_stale_and_why("HOST_SDK_TARGETS_BASELINE", host_sdk_baseline, &seen_host_sdks, &mut out);
-    check_stale_and_why(
-        "TRANSITIONAL_BACKEND_MODULE_DEPS",
-        transitional_backend_modules,
-        &seen_transitional,
-        &mut out,
-    );
 
     out
 }
@@ -362,11 +257,5 @@ pub fn check_manifest_boundaries(
 /// Live repository guard for multi-language `[INV:module-and-host-boundaries]`.
 pub fn check_multi_language_module_and_host_boundaries(idx: &RepoIndex) -> Vec<Violation> {
     let files: Vec<String> = idx.live_files(&["hosts", "packages", "cxx/cmake"]).into_iter().collect();
-    check_manifest_boundaries(
-        &files,
-        |rel| idx.read_text(rel),
-        PACKAGES_TO_HOSTS_BASELINE,
-        HOST_SDK_TARGETS_BASELINE,
-        TRANSITIONAL_BACKEND_MODULE_DEPS,
-    )
+    check_manifest_boundaries(&files, |rel| idx.read_text(rel))
 }

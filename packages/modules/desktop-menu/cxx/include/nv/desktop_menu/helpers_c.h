@@ -10,6 +10,22 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define NV_DETAIL_USE_CLANG_DM_CORE_MODULE 0
+#if defined(__clang__)
+#if defined(__has_feature) && defined(__has_include)
+#if __has_feature(modules) && !__has_include(<nv/desktop_menu/nv_desktop_menu_core_abi.generated.h>)
+#undef NV_DETAIL_USE_CLANG_DM_CORE_MODULE
+#define NV_DETAIL_USE_CLANG_DM_CORE_MODULE 1
+#endif
+#endif
+#endif
+#if NV_DETAIL_USE_CLANG_DM_CORE_MODULE
+#pragma clang module import DesktopMenuHybridAbi
+#else
+#include <nv/desktop_menu/nv_desktop_menu_core_abi.generated.h>
+#endif
+#undef NV_DETAIL_USE_CLANG_DM_CORE_MODULE
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -74,64 +90,6 @@ extern "C" {
 #define NV_DM_BAR_EDGE_BOTTOM 2u
 #define NV_DM_BAR_EDGE_LEFT 3u
 #define NV_DM_BAR_EDGE_RIGHT 4u
-
-typedef struct NvDmCCapabilities {
-  uint8_t has_app_menu_bar;
-  uint8_t has_window_menu_bar;
-  uint8_t has_native_context_menu;
-  uint8_t has_system_tray;
-  uint8_t has_tray_title;
-  uint8_t has_tray_anchor_rect;
-  uint8_t has_tray_split_clicks;
-  uint8_t reserved;
-} NvDmCCapabilities;
-
-typedef struct NvDmCTrayAnchorRect {
-  float x;
-  float y;
-  float width;
-  float height;
-  float scale_factor;
-  uint32_t display_id;
-  uint8_t bar_edge;
-  uint8_t is_exact;
-  uint8_t reserved0;
-  uint8_t reserved1;
-} NvDmCTrayAnchorRect;
-
-typedef struct NvDmCTrayFrameView {
-  uint32_t width;
-  uint32_t height;
-  uint16_t scale_x100;
-  const uint8_t* rgba;
-  size_t rgba_len;
-} NvDmCTrayFrameView;
-
-typedef struct NvDmCTrayPatchView {
-  uint32_t tray_id;
-  uint8_t has_title;
-  uint8_t has_tooltip;
-  uint8_t has_visible;
-  uint8_t visible;
-  const uint8_t* title;
-  size_t title_len;
-  const uint8_t* tooltip;
-  size_t tooltip_len;
-} NvDmCTrayPatchView;
-
-typedef struct NvDmCItemView {
-  uint32_t id;
-  uint32_t parent_id;
-  uint8_t kind;
-  uint8_t role;
-  uint8_t enabled;
-  uint8_t checked;
-  uint16_t radio_group;
-  const uint8_t* label;
-  size_t label_len;
-  const uint8_t* accelerator;
-  size_t accelerator_len;
-} NvDmCItemView;
 
 typedef enum NvDmCAccelKeyKind {
   NV_DM_KEY_NONE = 0,

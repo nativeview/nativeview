@@ -4,7 +4,7 @@
 //! or `hosts/nitro-ui-kit` (`@nativeview/nitro-ui`):
 //! - `ios/nv-host/` (staged shared Apple/C++/Swift host sources for CocoaPods/SwiftPM)
 //! - `ios/NvRuntime.xcframework` (dynamic `.framework` XCFramework from `nativeview-runtime` `cdylib`)
-//! - `android/src/main/jniLibs/<abi>/libnv_android_shell.so` (from `hosts/android-shell` + `nativeview-runtime`)
+//! - `android/src/main/jniLibs/<abi>/libnv_android_shell.so` (from `packages/core/host-java/jni` + `nativeview-runtime`)
 
 use std::env;
 use std::fs;
@@ -14,11 +14,13 @@ use super::native_libs::{
     android_cmake_configure_args, android_host_cache_dir, append_ios_xcframework_plan,
     build_ios_dynamic_xcframework, build_kit_android_shell_so, discover_android_ndk,
     ios_xcf_staging_dir, ios_xcf_target_dir, run_android_if_ndk, run_ios_if_supported,
-    DynamicFrameworkCrate,
+    AndroidCmakeConfig, DynamicFrameworkCrate, IosXcframeworkBuild, IosXcframeworkPlan,
+    KitAndroidShellBuild,
 };
 use super::{
     copy_tree_filtered, write_text_file, ExportPlatformSelection, SUPPORTED_EXPORT_HOST_MODULES,
 };
+use crate::build::android::bundle::ANDROID_JNI_CMAKE_DIR;
 use crate::build::web_bundle::copy_file_ensuring_parent;
 use crate::cargo_env::{absolutize_path_from, find_workspace_root, NvSdkRoot};
 
@@ -199,17 +201,17 @@ pub(crate) fn run_kit_runtime_build(
             target_dir: &xcf_target_dir,
             workspace_root: sdk_root.path(),
         };
-        build_ios_dynamic_xcframework(
-            &krate,
-            KIT_RUNTIME_FRAMEWORK_NAME,
-            KIT_RUNTIME_BUNDLE_ID,
-            KIT_RUNTIME_VERSION,
-            &xcf_out,
-            &staging_root,
+        build_ios_dynamic_xcframework(&IosXcframeworkBuild {
+            krate: &krate,
+            framework_name: KIT_RUNTIME_FRAMEWORK_NAME,
+            bundle_id: KIT_RUNTIME_BUNDLE_ID,
+            version: KIT_RUNTIME_VERSION,
+            xcf_out: &xcf_out,
+            staging_root: &staging_root,
             release,
-            &platforms,
+            platforms: &platforms,
             min_ios,
-        )
+        })
     })?;
 
     let modules = default_kit_modules();
@@ -245,16 +247,16 @@ pub(crate) fn run_kit_runtime_build(
                 }
                 return Ok(dst);
             }
-            build_kit_android_shell_so(
-                &sdk_root,
-                &target_dir,
-                &kit_dir,
-                KIT_DEFAULT_ANDROID_MIN_SDK,
+            build_kit_android_shell_so(&KitAndroidShellBuild {
+                sdk_root: &sdk_root,
+                target_dir: &target_dir,
+                kit_dir: &kit_dir,
+                min_sdk: KIT_DEFAULT_ANDROID_MIN_SDK,
                 release,
-                &modules,
+                modules: &modules,
                 ndk,
                 abi,
-            )
+            })
         },
     )?;
 
@@ -317,13 +319,15 @@ pub(crate) fn format_kit_runtime_plan(
     };
     append_ios_xcframework_plan(
         &mut out,
-        &krate,
-        KIT_RUNTIME_FRAMEWORK_NAME,
-        kit_dir,
-        &staging_root,
-        release,
-        platforms,
-        min_ios,
+        &IosXcframeworkPlan {
+            krate: &krate,
+            framework_name: KIT_RUNTIME_FRAMEWORK_NAME,
+            out_dir: kit_dir,
+            staging_root: &staging_root,
+            release,
+            platforms,
+            min_ios,
+        },
     );
 
     out.push_str("[3/3] Android JNI runtime (libnv_android_shell.so + libnativeview_image.so)\n");
@@ -335,18 +339,18 @@ pub(crate) fn format_kit_runtime_plan(
             let build_dir = android_host_cache_dir(target_dir, abi, release, &modules);
             let rt_lib = target_dir.join(abi.rust_triple()).join(profile).join("libnv_runtime.a");
             let img_lib = target_dir.join(abi.rust_triple()).join(profile).join("libnativeview_image.so");
-            let cfg = android_cmake_configure_args(
-                &sdk_root.path().join("hosts/android-shell"),
-                &build_dir,
-                &ndk,
+            let cfg = android_cmake_configure_args(&AndroidCmakeConfig {
+                source_dir: &sdk_root.path().join(ANDROID_JNI_CMAKE_DIR),
+                build_dir: &build_dir,
+                ndk_root: &ndk,
                 abi,
-                KIT_DEFAULT_ANDROID_MIN_SDK,
+                min_sdk: KIT_DEFAULT_ANDROID_MIN_SDK,
                 release,
-                &modules,
-                &rt_lib,
-                &img_lib,
-                true,
-            );
+                modules: &modules,
+                prebuilt_runtime_lib: &rt_lib,
+                prebuilt_image_lib: &img_lib,
+                use_ninja: true,
+            });
             out.push_str(&format!("  abi  {} ({})\n", abi.jni_dir(), abi.rust_triple()));
             out.push_str(&format!("  cmd  cmake {}\n", cfg.join(" ")));
             out.push_str(&format!(
@@ -364,9 +368,9 @@ pub(crate) fn format_kit_runtime_plan(
     out
 }
 
-/// Apple backend files (name prefixes) that are AppKit-only, so never staged for iOS kits.
+/// Apple backend headers (name prefixes) that are AppKit-only, so never staged for iOS kits.
 const MACOS_ONLY_APPLE_BACKEND_FILES: &[&str] =
-    &["AppKitSurfaceView", "MacLabelField", "appkit_surface_view", "mac_label_field"];
+    &["appkit_surface_view", "mac_label_field"];
 /// Apple backend headers (`nv/apple/<name>`) the iOS component view header exposes: the nitro
 /// SwiftPM kit publishes them under `public-headers/nv/apple/`.
 const PUBLIC_APPLE_BACKEND_HEADERS: [&str; 2] = ["component_view_base.h", "uikit_surface_view.h"];
@@ -385,7 +389,7 @@ fn stage_kit_apple_host(
     copy_tree_filtered(&sdk_root.join("packages/backends/apple"), &ios_host.join("apple"), &|p| {
         let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if p.is_dir() {
-            return !matches!(name, "Tests" | "tests" | ".build" | "build");
+            return !matches!(name, "appkit" | "Tests" | "tests" | ".build" | "build");
         }
         if MACOS_ONLY_APPLE_BACKEND_FILES.iter().any(|p| name.starts_with(p)) {
             return false;
@@ -498,12 +502,13 @@ mod tests {
         fs::create_dir_all(&tmp).unwrap();
         stage_kit_apple_host(&root, &tmp, true).expect("stage nitro apple host");
         let apple_dir = tmp.join("ios/nv-host/apple");
-        assert!(apple_dir.join("UiKitSurfaceView.mm").is_file());
+        assert!(apple_dir.join("uikit/SurfaceView.mm").is_file());
         for forbidden in [
-            "AppKitSurfaceView.mm",
-            "AppKitSurfaceView+DragDrop.mm",
-            "AppKitSurfaceViewInternal.h",
-            "MacLabelField.mm",
+            "appkit",
+            "appkit/SurfaceView.mm",
+            "appkit/SurfaceView+DragDrop.mm",
+            "appkit/SurfaceViewInternal.h",
+            "appkit/LabelField.mm",
             "include/nv/apple/appkit_surface_view.h",
             "include/nv/apple/mac_label_field.h",
         ] {

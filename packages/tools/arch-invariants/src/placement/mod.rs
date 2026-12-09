@@ -1,4 +1,4 @@
-//! Placement guards (backend slimming, `docs/design/backend-slimming.md` §4): deny-by-default
+//! Placement guards (backend slimming, `docs/design/archive/backend-slimming.md` §4): deny-by-default
 //! rules that keep capability logic out of `packages/backends/*` and hand-copied policy out of the
 //! native hosts.
 //!
@@ -28,15 +28,12 @@ pub mod policy_reads;
 
 use crate::Violation;
 
-/// A slice of the backend-slimming plan (§5) that retires a snapshot entry.
+/// A slice of the backend-slimming plan (§5) that retires a snapshot entry (used by synthetic
+/// placement mutation tests now that all live migration baselines are locked empty).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Slice {
     S1,
-    S2,
-    S3,
-    S4,
     S7,
-    S8,
 }
 
 /// Parent of every backend crate; each directory in it is a backend (none is implicit).
@@ -58,7 +55,7 @@ pub fn why_violations(at: &str, name: &str, why: &str, banned: Option<&[Vec<Stri
         v.push(Violation::new(at, 0, name, format!("`why` must justify the entry in >= {MIN_WHY_CHARS} characters")));
     }
     if let Some(token) = banned.and_then(|tokens| matching_token(tokens, why)) {
-        v.push(Violation::new(at, 0, why, format!("`why` names capability token `{token}`: capability code is Pending or belongs in packages/modules")));
+        v.push(Violation::new(at, 0, why, format!("`why` names capability token `{token}`: capability code belongs in packages/modules")));
     }
     v
 }

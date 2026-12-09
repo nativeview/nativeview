@@ -162,6 +162,7 @@ HybridFileSpec {
             stateless: false,
             surface_scoped: false,
             web_config: None,
+            contract: None,
             methods: [
                 HybridMethodSpec {
                     name: "open",

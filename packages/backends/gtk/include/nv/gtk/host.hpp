@@ -8,7 +8,7 @@
 #include <nv/host/core_resources.hpp>
 #include <nv/host/session.hpp>
 #include <nv/host/retained_tree.hpp>
-#include <nv/host/glib_helpers.hpp>
+#include <nv/host/platform/glib_helpers.hpp>
 
 #include <array>
 #include <atomic>
@@ -123,6 +123,13 @@ class NvGtkHost {
   }
   bool register_component(std::unique_ptr<GtkNativeViewComponent> component) {
     return register_native_view_component(std::move(component));
+  }
+  bool register_component(std::vector<std::unique_ptr<GtkNativeViewComponent>> components) {
+    bool ok = false;
+    for (auto& c : components) {
+      if (c) ok = register_native_view_component(std::move(c)) || ok;
+    }
+    return ok;
   }
   [[nodiscard]] const GtkComponentRegistry& components() const noexcept { return components_; }
 

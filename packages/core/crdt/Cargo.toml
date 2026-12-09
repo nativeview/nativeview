@@ -1,0 +1,33 @@
+[package]
+name = "nativeview-crdt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Portable binary CRDT data structures (HLC, LWW register, G/PN counters, OR-Set, RGA list) and XXH64-verified NvCrdtDelta wire codec for Native View Engine."
+keywords = ["nativeview", "crdt", "sync", "local-first", "wire"]
+categories = ["data-structures", "encoding", "network-programming"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+nativeview-codec = { workspace = true }
+nativeview-hash = { workspace = true }
+
+[dev-dependencies]
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "bench"
+harness = false
+
+[lints]
+workspace = true

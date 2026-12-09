@@ -48,9 +48,12 @@ struct LinkingQueueDeleter {
 
 /// Thread-safe bounded FIFO of validated deep links backed by `nv_linking_queue_*` in
 /// `libnv_runtime`. Every operation is `noexcept` (safe inside GLib / AppKit / JNI callbacks).
-class PendingUrlQueue {
+class LinkingQueue {
  public:
-  PendingUrlQueue() noexcept : queue_(nv_linking_queue_create()) {}
+  /// Bounded FIFO capacity enforced by `libnv_runtime`'s `NvLinkingQueue`.
+  [[nodiscard]] static constexpr size_t capacity() noexcept { return NV_MAX_PENDING_URLS; }
+
+  LinkingQueue() noexcept : queue_(nv_linking_queue_create()) {}
 
   [[nodiscard]] bool try_enqueue(std::string_view url, uint32_t target) noexcept {
     return queue_ != nullptr &&

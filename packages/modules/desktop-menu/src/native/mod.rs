@@ -26,29 +26,19 @@ mod platform {
     use nativeview_abi::{NvDirectEventSink, NvModStatus, SurfaceId, SurfaceToken};
     use nativeview_host_services::ServiceError;
     
+    use crate::c_abi::NvDmCCapabilities;
     use crate::{
         emit_desktop_menu_context_menu_closed, ContextMenuRequest, DesktopMenuCapabilities,
         MenuItemPatch, MenuItemSpec, TrayAnchorRect, TrayIconPatch, TrayIconSpec,
     };
 
     use super::c_common::{
-        clear_sink_box, emit_availability, emit_menu, emit_tray, new_sink_box, pack_frames,
-        pack_items, pack_patch, pack_tray_patch, snapshot_sink, status_to_result, update_sink_box,
-        RawItem, RawPatch, RawTrayAnchorRect, RawTrayFrame, RawTrayPatch, SinkBox,
+        anchor_into_public, clear_sink_box, emit_availability, emit_menu, emit_tray, new_sink_box,
+        pack_frames, pack_items, pack_patch, pack_tray_patch, snapshot_sink, status_to_result,
+        update_sink_box, RawItem, RawPatch, RawTrayAnchorRect, RawTrayFrame, RawTrayPatch, SinkBox,
     };
 
-    #[repr(C)]
-    #[derive(Default)]
-    struct RawCapabilities {
-        has_app_menu_bar: u8,
-        has_window_menu_bar: u8,
-        has_native_context_menu: u8,
-        has_system_tray: u8,
-        has_tray_title: u8,
-        has_tray_anchor_rect: u8,
-        has_tray_split_clicks: u8,
-        reserved: u8,
-    }
+    type RawCapabilities = NvDmCCapabilities;
 
     #[repr(C)]
     struct RawContextMenuReq {
@@ -387,7 +377,7 @@ mod platform {
                 return Ok(None);
             }
             status_to_result(rc)?;
-            Ok(Some(raw.into_public()))
+            Ok(Some(anchor_into_public(raw)))
         }
     }
 }

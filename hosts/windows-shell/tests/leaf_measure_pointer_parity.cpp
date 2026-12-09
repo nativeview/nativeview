@@ -43,7 +43,7 @@
 #include <nv/toggle/nv_toggle_tables.generated.h>
 #include <nv/toggle/windows/component.hpp>
 
-#include <nv/host/runtime_scene_guard.hpp>
+#include <nv/host/detail/runtime_scene_guard.hpp>
 
 #include <array>
 #include <cstdlib>

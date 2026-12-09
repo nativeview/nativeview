@@ -55,6 +55,7 @@
     },
     { "match": ["packages/backends/web*/**", "hosts/web-shell/**", "packages/modules/*/web/**", "packages/core/codegen/templates/ts/**", "examples/**"], "run": ["scripts/check-all.sh --only web-e2e"] },
     { "match": ["hosts/web-kit/**"], "run": ["node hosts/web-kit/e2e/run.mjs"] },
+    { "match": ["hosts/{web-kit,rn-kit,nitro-ui-kit}/**", "scripts/suites/host-kits.sh", "scripts/lib/verify-host-kits.mjs"], "run": ["scripts/check-all.sh --only host-kits"] },
     { "match": ["packages/backends/web/src/**", "packages/modules/*/web/**", "packages/tools/web-dom-bench/**", "hosts/web-shell/e2e/cdp.mjs"], "run": ["node packages/tools/web-dom-bench/run.mjs --check"] },
     { "match": ["packages/tools/cache-cdn/**"], "run": ["node --test packages/tools/cache-cdn/test/*.test.mjs"] },
     { "match": ["packages/backends/windows/**", "hosts/windows-shell/**", "packages/modules/*/windows/**", "packages/modules/*/cxx/**", "cxx/**"], "run": ["scripts/check-all.sh --only windows"] },
@@ -64,7 +65,7 @@
     { "match": ["cxx/os-modules/**", "cxx/cmake/**"], "run": ["scripts/check-all.sh --only os-modules"] },
     { "match": ["hosts/macos-shell/**", "packages/backends/apple/**", "packages/modules/*/apple/**", "packages/modules/*/cxx/**", "cxx/**"], "run": ["scripts/check-all.sh --only macos"] },
     { "match": ["hosts/ios-shell/**", "packages/backends/apple/**", "packages/modules/*/apple/**", "packages/modules/*/cxx/**", "cxx/**"], "run": ["scripts/check-all.sh --only ios"] },
-    { "match": ["hosts/android-shell/**", "packages/modules/*/android/jni/**", "packages/modules/*/cxx/**", "cxx/**"], "run": ["scripts/check-all.sh --only android-jni"] },
+    { "match": ["packages/core/host-java/jni/**", "hosts/android-shell/**", "packages/modules/*/android/jni/**", "packages/modules/*/cxx/**", "cxx/**"], "run": ["scripts/check-all.sh --only android-jni"] },
     {
       "match": ["packages/backends/{android,compose}/**", "packages/modules/*/{android,compose}/**", "packages/modules/*/flutter/android/**", "packages/framework/*/android/**", "packages/packs/standard-android/**", "packages/core/host-java/**", "packages/core/codegen/templates/{java,kotlin}/**", "build-logic/**", "gradle/**"],
       "run": ["scripts/check-all.sh --only android"]

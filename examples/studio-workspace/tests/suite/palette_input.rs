@@ -10,8 +10,8 @@ use nativeview_abi::{
 };
 use nativeview_text_input::TextInputEventBufExt;
 use nativeview_backend_headless::HeadlessBackend;
+use nativeview_engine::loader::HotAppInstance;
 use nativeview_engine::{NvApp, StoreBackend, StoreWireReplica, Viewport};
-use nativeview_interop::PluginRequirement;
 use nativeview_studio_workspace_app::{
     AccentTheme, ActiveView, LayoutEngineMode, MOBILE_BREAKPOINT_PT, StudioWorkspaceModule,
     fuzzy_score,
@@ -95,15 +95,7 @@ fn responsive_mobile_portrait_layout_at_393pt_collapses_drawers_without_crushing
     assert!(!app.state_snapshot().is_mobile_portrait());
 
     let mut resize_mobile = EventBatchBuf::new();
-    resize_mobile.push_layout(
-        SurfaceId::ROOT,
-        ROOT_NODE_ID,
-        TimestampUs(1000),
-        0.0,
-        0.0,
-        393.0,
-        852.0,
-    );
+    resize_mobile.push_layout(nativeview_abi::LayoutEventInput { surface: SurfaceId::ROOT, node: ROOT_NODE_ID, timestamp: TimestampUs(1000), x: 0.0, y: 0.0, width: 393.0, height: 852.0 });
     assert!(app.dispatch_events(resize_mobile.as_validated()));
     assert!(app.state_snapshot().is_mobile_portrait());
     let mobile_frame = app.render(FrameId(2)).to_vec();
@@ -135,7 +127,7 @@ fn responsive_mobile_portrait_layout_at_393pt_collapses_drawers_without_crushing
 }
 
 #[test]
-fn live_pairing_binary_delta_and_dynamic_plugin_host_with_studio_cdylib() {
+fn live_pairing_binary_delta_and_dynamic_cdylib_hotswap_with_studio() {
     let h = MultiBackendHarness::new(960.0, 640.0);
 
     let mut snap_app = common::headless_module(SurfaceId::ROOT);
@@ -218,34 +210,27 @@ fn live_pairing_binary_delta_and_dynamic_plugin_host_with_studio_cdylib() {
         assert!(status.success());
     }
 
-    let mut runtime = nativeview_interop::InteropRuntime::new();
-    let pid = runtime
-        .load_plugin_dynamic("aether-studio", &dylib_path, PluginRequirement::EMBEDDED_COMPONENT)
-        .expect("load studio cdylib as plugin");
-    let mut slot = runtime.plugin_mut(pid).unwrap();
-    let plugin_sid = slot.surface_id();
-    assert!(!plugin_sid.is_null());
-    assert!(slot.capabilities().surface);
-    assert!(slot.capabilities().layout);
-    assert!(slot.capabilities().component);
-    assert!(slot.capabilities().dev);
+    let plugin_sid = SurfaceId::ROOT;
+    let mut hot = HotAppInstance::load(&dylib_path, plugin_sid, 1, None)
+        .expect("load studio cdylib via HotAppInstance");
+    assert_eq!(hot.surface_id(), plugin_sid);
+    assert_eq!(hot.generation(), 1);
 
     let plugin_entries = [
         NvMapEntry::new("accent", NvValue::from_str("green")),
         NvMapEntry::new("layoutEngine", NvValue::from_str("yoga")),
         NvMapEntry::new("view", NvValue::from_str("stream")),
     ];
-    assert!(slot.set_props(&plugin_entries).unwrap());
-    let pf1 = slot.render(FrameId(1)).unwrap().to_vec();
+    assert!(hot.set_props(&plugin_entries));
+    let pf1 = hot.render(FrameId(1)).to_vec();
     assert!(pf1.len() > 24);
 
-    let gen2 = runtime
-        .hot_swap_plugin_dynamic(pid, &dylib_path, PluginRequirement::EMBEDDED_COMPONENT)
-        .expect("hot-swap studio plugin");
-    assert_eq!(gen2, 2);
-    let mut slot2 = runtime.plugin_mut(pid).unwrap();
-    assert_eq!(slot2.surface_id(), plugin_sid);
-    let pf2 = slot2.render(FrameId(2)).unwrap().to_vec();
+    let outcome = hot
+        .reload(&dylib_path)
+        .expect("hot-swap studio cdylib via HotAppInstance");
+    assert_eq!(outcome.generation, 2);
+    assert_eq!(hot.surface_id(), plugin_sid);
+    let pf2 = hot.render(FrameId(2)).to_vec();
 
     register_studio_tables();
     let mut verify_host = HeadlessBackend::new();
@@ -297,15 +282,7 @@ fn cmd_k_command_palette_fuzzy_filtering_keyboard_navigation_and_execution() {
                         ctrl: bool,
                         fid: u64| {
         let mut ev = EventBatchBuf::new();
-        ev.push_key_down(
-            SurfaceId::ROOT,
-            ROOT_NODE_ID,
-            TimestampUs(fid * 16_000),
-            key,
-            "",
-            EventFlags::from_modifiers(meta, ctrl, false, false, false),
-            0,
-        );
+        ev.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: ROOT_NODE_ID, timestamp: TimestampUs(fid * 16_000), key, code: "", flags: EventFlags::from_modifiers(meta, ctrl, false, false, false), key_code: 0 });
         let mut close_batch = EventBatchBuf::new();
         let handled = host.backend().scene().dispatch_routing_close_request(
             ev.as_validated(),
@@ -399,15 +376,7 @@ fn cmd_k_command_palette_fuzzy_filtering_keyboard_navigation_and_execution() {
     let close_nid = host.store().find_by_test_id("palette-close")
         .expect("missing testID='palette-close'");
     let mut close_enter = EventBatchBuf::new();
-    close_enter.push_key_down(
-        SurfaceId::ROOT,
-        close_nid,
-        TimestampUs(18 * 16_000),
-        "Enter",
-        "Enter",
-        EventFlags::EMPTY,
-        13,
-    );
+    close_enter.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: close_nid, timestamp: TimestampUs(18 * 16_000), key: "Enter", code: "Enter", flags: EventFlags::EMPTY, key_code: 13 });
     assert!(app.dispatch_events(close_enter.as_validated()));
     let frame = app.render(FrameId(18)).to_vec();
     host.submit_nv02_frame(&frame).unwrap();

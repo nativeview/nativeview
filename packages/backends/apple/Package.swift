@@ -5,10 +5,17 @@ let package = Package(
     name: "NativeViewAppleCore",
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [.library(name: "NativeViewAppleCore", targets: ["NativeViewAppleCore"])],
+    dependencies: [
+        .package(path: "../../core/host-swift"),
+    ],
     targets: [
         .target(
-            name: "NativeViewAppleCore", path: "Sources/NativeViewAppleCore", publicHeadersPath: "include",
-            cSettings: [.unsafeFlags(["-I", "\(Context.packageDirectory)/../../core/host-cxx/include"])],
+            name: "NativeViewAppleCore",
+            dependencies: [
+                .product(name: "CNvAbi", package: "host-swift"),
+            ],
+            path: "Sources/NativeViewAppleCore",
+            publicHeadersPath: "include",
             linkerSettings: [
                 .linkedFramework("Foundation"),
                 .linkedFramework("CoreGraphics"),
@@ -19,7 +26,10 @@ let package = Package(
         ),
         .testTarget(
             name: "NativeViewAppleCoreTests",
-            dependencies: ["NativeViewAppleCore"],
+            dependencies: [
+                "NativeViewAppleCore",
+                .product(name: "CNvAbi", package: "host-swift"),
+            ],
             path: "Tests/NativeViewAppleCoreTests"
         ),
     ]

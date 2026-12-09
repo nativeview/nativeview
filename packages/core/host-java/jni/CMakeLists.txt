@@ -1,0 +1,188 @@
+cmake_minimum_required(VERSION 3.24)
+project(nv_host_java_jni LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+get_filename_component(NV_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../.." ABSOLUTE)
+set(NV_HOST_JAVA_SRC "${NV_REPO_ROOT}/packages/core/host-java/src/main/java")
+
+# `nv::runtime` (`libnv_runtime` staticlib) + `nv/host/*` headers (`RuntimeSession`, generated ABI).
+include("${NV_REPO_ROOT}/cxx/cmake/NvRuntime.cmake")
+include("${NV_REPO_ROOT}/packages/modules/image/cxx/NvImageCacheCAbi.cmake")
+
+# Generated from `packages/modules/*/src/spec.rs` by `cargo xtask codegen abi`:
+# provides `NV_ANDROID_DIRECT_JNI_SOURCES`, `NV_ANDROID_DIRECT_JNI_INCLUDES`, and
+# `NV_ANDROID_DIRECT_KOTLIN_SPECS`.
+include("${NV_REPO_ROOT}/cxx/cmake/NvAndroidDirectJni.generated.cmake")
+
+add_library(nv_android_shell SHARED
+  Runtime.cpp
+  Scene.cpp
+  Events.cpp
+  LeafMeasurer.cpp
+  Direct.cpp
+  "${NV_REPO_ROOT}/packages/modules/image/android/jni/Cache.cpp"
+  ${NV_ANDROID_DIRECT_JNI_SOURCES}
+  # The Android Linking leaf (`io.github.nativeview.linking.LinkingNative`), shared with `packages/packs/standard-android`.
+  "${NV_REPO_ROOT}/packages/modules/linking/android/jni/Core.cpp"
+  # Pure-Java Android Share & WebAuth Direct-FFI leaves (`ShareNative`, `WebAuthNative`) for zero-Kotlin `android-view`.
+  "${NV_REPO_ROOT}/packages/modules/share/android/jni/Core.cpp"
+  "${NV_REPO_ROOT}/packages/modules/web-auth/android/jni/Core.cpp"
+  "${NV_REPO_ROOT}/packages/modules/gpu-canvas/android/jni/Core.cpp"
+)
+add_library(nv::host_java_jni ALIAS nv_android_shell)
+add_library(nativeview::host_java_jni ALIAS nv_android_shell)
+target_include_directories(nv_android_shell PRIVATE
+  "${NV_REPO_ROOT}/packages/modules/image/cxx/include"
+  "${NV_REPO_ROOT}/packages/modules/motion/cxx/include"
+  ${NV_ANDROID_DIRECT_JNI_INCLUDES}
+)
+if(NOT MSVC)
+  target_compile_options(nv_android_shell PRIVATE -Wall -Wextra -Werror)
+endif()
+target_link_libraries(nv_android_shell PRIVATE nv::runtime nv::image_cache_cabi)
+if(NOT NV_RUNTIME_SKIP_CARGO)
+  add_custom_command(TARGET nv_android_shell POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+      "$<TARGET_FILE:nv::image_cache_cabi>"
+      "$<TARGET_FILE_DIR:nv_android_shell>/$<TARGET_FILE_NAME:nv::image_cache_cabi>"
+    COMMENT "Copying libnativeview_image alongside nv_android_shell")
+endif()
+
+if(NOT ANDROID)
+  # Desktop build: the same JNI library runs under a real JVM for the end-to-end suites.
+  find_package(JNI REQUIRED)
+  target_include_directories(nv_android_shell PRIVATE ${JNI_INCLUDE_DIRS})
+
+  include(CTest)
+  if(BUILD_TESTING)
+    find_package(Java 11 REQUIRED COMPONENTS Runtime Development)
+    find_program(NV_CARGO cargo HINTS "$ENV{CARGO_HOME}/bin" "$ENV{HOME}/.cargo/bin" REQUIRED)
+
+    # Real NV02 frames from the production `NodeStore` + standard tables.
+    set(NV_FIXTURES "${CMAKE_CURRENT_BINARY_DIR}/fixtures")
+    set(_nv_fixture_files
+      "${NV_FIXTURES}/showcase_1.nv02" "${NV_FIXTURES}/showcase_2.nv02"
+      "${NV_FIXTURES}/showcase_3.nv02" "${NV_FIXTURES}/showcase_4.nv02"
+      "${NV_FIXTURES}/hot_v1.nv02" "${NV_FIXTURES}/hot_v2.nv02" "${NV_FIXTURES}/showcase.ids")
+    add_custom_command(
+      OUTPUT ${_nv_fixture_files}
+      COMMAND "${NV_CARGO}" run --locked -q -p nativeview-host-fixtures -- "${NV_FIXTURES}"
+      WORKING_DIRECTORY "${NV_REPO_ROOT}"
+      DEPENDS "${NV_REPO_ROOT}/packages/tools/host-fixtures/src/main.rs"
+      COMMENT "Writing NV02 host fixtures"
+      VERBATIM)
+    add_custom_target(nativeview_host_fixtures ALL DEPENDS ${_nv_fixture_files})
+
+    function(nv_mock_app name)
+      add_library(${name} MODULE tests/mock_app.cpp)
+      target_include_directories(${name} PRIVATE "${NV_REPO_ROOT}/packages/core/host-cxx/include")
+      target_compile_definitions(${name} PRIVATE ${ARGN})
+      target_compile_options(${name} PRIVATE -Wall -Wextra -Werror -fvisibility=hidden)
+      add_dependencies(${name} nativeview_host_fixtures)
+    endfunction()
+    nv_mock_app(nv_mock_showcase
+      NV_MOCK_FRAME="${NV_FIXTURES}/showcase_1.nv02" NV_MOCK_NEXT_FRAME="${NV_FIXTURES}/showcase_2.nv02")
+    nv_mock_app(nv_mock_layout_only
+      NV_MOCK_FRAME="${NV_FIXTURES}/showcase_1.nv02" NV_MOCK_WITH_LAYOUT=1 NV_MOCK_NO_COMPONENT=1)
+    nv_mock_app(nv_mock_hot_v1 NV_MOCK_FRAME="${NV_FIXTURES}/hot_v1.nv02")
+    nv_mock_app(nv_mock_hot_v2 NV_MOCK_FRAME="${NV_FIXTURES}/hot_v2.nv02")
+    nv_mock_app(nv_mock_bad_iface NV_MOCK_BAD_IFACE=1)
+
+    # JVM suites: `io.github.nativeview.host` + generated tables/ABI + the tests, compiled with `javac`.
+    file(GLOB_RECURSE _nv_jvm_sources CONFIGURE_DEPENDS
+      "${NV_HOST_JAVA_SRC}/*.java"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/jvm/*.java")
+    # Platform-free leaf cores exercised by the desktop JVM JNI suites (`nv.linking`, `nv.canvas`, `nv.image`, `nv.media_fit`).
+    list(APPEND _nv_jvm_sources
+      "${NV_REPO_ROOT}/packages/modules/linking/android/src/main/java/io/github/nativeview/linking/LinkingNative.java"
+      "${NV_REPO_ROOT}/packages/modules/canvas/android/src/main/java/io/github/nativeview/modules/canvas/DrawList.java"
+      "${NV_REPO_ROOT}/packages/modules/canvas/android/src/main/java/io/github/nativeview/modules/canvas/generated/NvDrawList.java"
+      "${NV_REPO_ROOT}/packages/modules/canvas/android/src/main/java/io/github/nativeview/modules/canvas/generated/NvCanvasTables.java"
+      "${NV_REPO_ROOT}/packages/modules/media-fit/android/src/main/java/io/github/nativeview/mediafit/generated/NvMediaFitValues.java"
+      "${NV_REPO_ROOT}/packages/modules/image/android/src/main/java/io/github/nativeview/modules/image/ImageSource.java"
+      "${NV_REPO_ROOT}/packages/modules/image/android/src/main/java/io/github/nativeview/modules/image/NvNativeImageCache.java"
+      "${NV_REPO_ROOT}/packages/modules/image/android/src/main/java/io/github/nativeview/modules/image/generated/NvImageCacheAbi.java"
+      "${NV_REPO_ROOT}/packages/modules/image/android/src/main/java/io/github/nativeview/modules/image/generated/NvImageCachePolicy.java"
+      "${NV_REPO_ROOT}/packages/modules/image/android/src/main/java/io/github/nativeview/modules/image/generated/NvImageTables.java"
+      "${NV_REPO_ROOT}/packages/modules/gpu-canvas/android/src/main/java/io/github/nativeview/modules/gpu_canvas/generated/NvGpuCanvasTables.java"
+      "${NV_REPO_ROOT}/packages/modules/gpu-canvas/android/src/main/java/io/github/nativeview/modules/gpu_canvas/GpuSurfaceNative.java"
+      "${NV_REPO_ROOT}/packages/modules/text-input/android/src/main/java/io/github/nativeview/modules/textinput/generated/NvTextInputTables.java")
+    set(NV_JVM_CLASSES "${CMAKE_CURRENT_BINARY_DIR}/jvm-classes")
+    add_custom_command(
+      OUTPUT "${NV_JVM_CLASSES}/.stamp"
+      COMMAND "${CMAKE_COMMAND}" -E rm -rf "${NV_JVM_CLASSES}"
+      COMMAND "${Java_JAVAC_EXECUTABLE}" --release 11 -Xlint:all -Werror -d "${NV_JVM_CLASSES}" ${_nv_jvm_sources}
+      COMMAND "${CMAKE_COMMAND}" -E touch "${NV_JVM_CLASSES}/.stamp"
+      DEPENDS ${_nv_jvm_sources}
+      COMMENT "Compiling the JVM JNI suites"
+      VERBATIM)
+    add_custom_target(nv_jvm_suites ALL DEPENDS "${NV_JVM_CLASSES}/.stamp")
+
+    # `-Xcheck:jni`: the JVM validates every JNI call (pending exceptions, ref kinds, array types)
+    # and aborts on misuse, so the suites prove the JNI layer clean, not just its results.
+    set(_nv_java -Xcheck:jni -Djava.library.path=$<TARGET_FILE_DIR:nv_android_shell> -cp "${NV_JVM_CLASSES}")
+    add_test(NAME android_scene_jni_test
+      COMMAND "${Java_JAVA_EXECUTABLE}" ${_nv_java} io.github.nativeview.android.jni.SceneJniTest "${NV_FIXTURES}"
+        $<TARGET_FILE:nv_mock_hot_v1> $<TARGET_FILE:nv_mock_hot_v2> $<TARGET_FILE:nv_mock_bad_iface>)
+    set(_nv_event_log "${CMAKE_CURRENT_BINARY_DIR}/mock_events.log")
+    add_test(NAME android_events_jni_test
+      COMMAND "${Java_JAVA_EXECUTABLE}" ${_nv_java} io.github.nativeview.android.jni.EventsJniTest "${NV_FIXTURES}"
+        $<TARGET_FILE:nv_mock_showcase> "${_nv_event_log}" $<TARGET_FILE:nv_mock_layout_only>)
+    set_tests_properties(android_events_jni_test PROPERTIES ENVIRONMENT "NV_MOCK_EVENT_LOG=${_nv_event_log}")
+    add_test(NAME android_pair_jni_test
+      COMMAND "${Java_JAVA_EXECUTABLE}" ${_nv_java} io.github.nativeview.android.jni.PairJniTest "${NV_FIXTURES}")
+    add_test(NAME android_image_cache_jni_test
+      COMMAND "${Java_JAVA_EXECUTABLE}" ${_nv_java} io.github.nativeview.modules.image.ImageCacheJniTest)
+    set_tests_properties(
+      android_scene_jni_test android_events_jni_test android_pair_jni_test android_image_cache_jni_test
+      PROPERTIES TIMEOUT 60)
+
+    # Direct-FFI Kotlin JNI suite against live `libnv_runtime` v8 (`-Xcheck:jni`).
+    add_library(nv_mock_direct_ffi MODULE tests/mock_direct_ffi_app.cpp)
+    target_include_directories(nv_mock_direct_ffi PRIVATE
+      "${NV_REPO_ROOT}/packages/core/host-cxx/include"
+      ${NV_ANDROID_DIRECT_JNI_INCLUDES}
+    )
+    target_compile_options(nv_mock_direct_ffi PRIVATE -Wall -Wextra -Werror -fvisibility=hidden -fvisibility-inlines-hidden)
+    add_dependencies(nv_mock_direct_ffi nv_runtime)
+
+    find_program(NV_KOTLINC kotlinc)
+    if(NV_KOTLINC)
+      file(REAL_PATH "${NV_KOTLINC}" _nv_kotlinc_real)
+      get_filename_component(_nv_kotlinc_bin "${_nv_kotlinc_real}" DIRECTORY)
+      get_filename_component(_nv_kotlin_home "${_nv_kotlinc_bin}" DIRECTORY)
+      find_file(NV_KOTLIN_STDLIB_JAR kotlin-stdlib.jar
+        HINTS "${_nv_kotlin_home}/lib" "${_nv_kotlin_home}/libexec/lib"
+        NO_DEFAULT_PATH)
+      if(NV_KOTLIN_STDLIB_JAR)
+        set(_nv_kotlin_direct_sources
+          ${NV_ANDROID_DIRECT_KOTLIN_SPECS}
+          "${CMAKE_CURRENT_SOURCE_DIR}/tests/jvm/io/github/nativeview/android/jni/DirectFfiJniTest.kt"
+        )
+        set(NV_KOTLIN_JAR "${CMAKE_CURRENT_BINARY_DIR}/nv-direct-ffi-jni-test.jar")
+        add_custom_command(
+          OUTPUT "${NV_KOTLIN_JAR}"
+          COMMAND "${NV_KOTLINC}" -jvm-target 11 -cp "${NV_JVM_CLASSES}" ${_nv_kotlin_direct_sources} -d "${NV_KOTLIN_JAR}"
+          DEPENDS nv_jvm_suites ${_nv_kotlin_direct_sources}
+          COMMENT "Compiling the Kotlin Direct-FFI JNI suite"
+          VERBATIM)
+        add_custom_target(nv_kotlin_direct_ffi_suite ALL DEPENDS "${NV_KOTLIN_JAR}")
+        if(WIN32)
+          set(_nv_cp_sep ";")
+        else()
+          set(_nv_cp_sep ":")
+        endif()
+        add_test(NAME android_direct_ffi_jni_test
+          COMMAND "${Java_JAVA_EXECUTABLE}" -Xcheck:jni
+            -Djava.library.path=$<TARGET_FILE_DIR:nv_android_shell>
+            -cp "${NV_KOTLIN_JAR}${_nv_cp_sep}${NV_JVM_CLASSES}${_nv_cp_sep}${NV_KOTLIN_STDLIB_JAR}"
+            io.github.nativeview.android.jni.DirectFfiJniTestKt
+            $<TARGET_FILE:nv_mock_direct_ffi>)
+        set_tests_properties(android_direct_ffi_jni_test PROPERTIES TIMEOUT 60)
+      endif()
+    endif()
+  endif()
+endif()

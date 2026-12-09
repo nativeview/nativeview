@@ -3,7 +3,7 @@
 //! and OS window blur cancellation for [`DesktopSession`].
 
 use nativeview_abi::{
-    EventBatchBuf, EventFlags, InteractionEvent, NvPointerExt, TimestampUs,
+    EventBatchBuf, EventFlags, InteractionEvent, NvPointerExt, RawPointerInput, TimestampUs,
     NV_POINTER_ID_ALL, NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_TOUCH,
 };
 use nativeview_backend_skia::{FocusModality, InteractionState};
@@ -45,22 +45,16 @@ impl<A: DesktopApp> DesktopSession<A> {
     /// (`nativeview_layout::LaidOutScene::apply_pointer` against the Skia hit test): the
     /// top-layer press, hit-test / W3C capture, the `PointerTable`, and the synthesized
     /// enter / leave / capture / `Press` events land in `events`.
-    #[allow(clippy::too_many_arguments)]
     fn resolve_raw_pointer(
         &mut self,
         events: &mut EventBatchBuf,
-        kind: InteractionEvent,
-        pointer: (u32, u8),
-        buttons: u16,
-        x: f32,
-        y: f32,
-        flags: EventFlags,
+        input: RawPointerInput,
         ext: Option<NvPointerExt>,
     ) -> PointerResolution {
         let mut raw = std::mem::take(&mut self.raw_pointer_scratch);
         raw.clear();
-        let ts = TimestampUs(now_us());
-        let pushed = raw.try_push_pointer_raw_ext(self.surface_id, ts, kind, x, y, pointer.0, buttons, pointer.1, flags, ext, &[]);
+        let ts = input.timestamp;
+        let pushed = raw.try_push_pointer_raw_ext(input, ext, &[]);
         let r = match (pushed, raw.as_validated().get(0)) {
             (Ok(()), Some(ev)) => {
                 let (store, backend) = self.replica.store_and_backend_mut();
@@ -89,9 +83,18 @@ impl<A: DesktopApp> DesktopSession<A> {
         button: u8,
         modifiers: ModifiersState,
     ) -> PointerResolution {
-        let flags = pointer_flags(modifiers, button, EventFlags::EMPTY);
-        let buttons = self.pointer_buttons;
-        self.resolve_raw_pointer(events, kind, (1, NV_POINTER_TYPE_MOUSE), buttons, x, y, flags, None)
+        let input = RawPointerInput {
+            surface: self.surface_id,
+            timestamp: TimestampUs(now_us()),
+            event: kind,
+            x,
+            y,
+            pointer_id: 1,
+            buttons: self.pointer_buttons,
+            pointer_type: NV_POINTER_TYPE_MOUSE,
+            flags: pointer_flags(modifiers, button, EventFlags::EMPTY),
+        };
+        self.resolve_raw_pointer(events, input, None)
     }
 
     /// Moves pointer-modality focus to the primary press hit `r.painted` (cancelling the old
@@ -270,17 +273,18 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.replica.backend().clear_focused_pointer_drag();
         self.pointer_buttons = 0;
         let mut events = EventBatchBuf::with_capacity(4, 0);
-        let flags = pointer_flags(self.modifiers, 0, EventFlags::EMPTY);
-        let r = self.resolve_raw_pointer(
-            &mut events,
-            InteractionEvent::PointerCancel,
-            (NV_POINTER_ID_ALL, NV_POINTER_TYPE_MOUSE),
-            0,
+        let input = RawPointerInput {
+            surface: self.surface_id,
+            timestamp: TimestampUs(now_us()),
+            event: InteractionEvent::PointerCancel,
             x,
             y,
-            flags,
-            None,
-        );
+            pointer_id: NV_POINTER_ID_ALL,
+            buttons: 0,
+            pointer_type: NV_POINTER_TYPE_MOUSE,
+            flags: pointer_flags(self.modifiers, 0, EventFlags::EMPTY),
+        };
+        let r = self.resolve_raw_pointer(&mut events, input, None);
         Ok(self.finalize_input_turn(&mut events, r.changed)? || drag_cancelled)
     }
 
@@ -355,8 +359,18 @@ impl<A: DesktopApp> DesktopSession<A> {
         let buttons = u16::from(matches!(phase, TouchPhase::Started | TouchPhase::Moved));
         let mut events = std::mem::take(&mut self.event_batch_scratch);
         events.clear();
-        let flags = pointer_flags(self.modifiers, 0, EventFlags::EMPTY);
-        let r = self.resolve_raw_pointer(&mut events, kind, (pid, NV_POINTER_TYPE_TOUCH), buttons, x, y, flags, ext);
+        let input = RawPointerInput {
+            surface: self.surface_id,
+            timestamp: TimestampUs(now_us()),
+            event: kind,
+            x,
+            y,
+            pointer_id: pid,
+            buttons,
+            pointer_type: NV_POINTER_TYPE_TOUCH,
+            flags: pointer_flags(self.modifiers, 0, EventFlags::EMPTY),
+        };
+        let r = self.resolve_raw_pointer(&mut events, input, ext);
         // A core scroll drag (the gesture arena took the contact over) moved containers: their
         // `Scroll` events are already in `events`; repaint and resync their semantics.
         if r.scrolled {

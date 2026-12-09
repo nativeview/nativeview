@@ -16,10 +16,8 @@
 //! 3. **table**: it holds >= 3 distinct distinctive values of a manifest array.
 //!
 //! A line that reads the generated symbol shares its stems on the right side, so it never matches
-//! as a definition. Each line reports its best-matching constant once. Accepted hits are central
-//! [`POLICY_CONSTANT_EXCEPTIONS`] keyed on `(path, constant, count)` with reasons (and the slice
-//! that deletes the copy, if any): more hits than the row fail, fewer must lower it. There is no
-//! inline silencing.
+//! as a definition. Each line reports its best-matching constant once. Every hit fails immediately
+//! at zero tolerance (there is no inline silencing).
 //!
 //! **Honest limit:** the stem match is name-based, so a copy under an unrelated name with a
 //! common value passes. [`super::policy_reads`] closes that for the listed consumers: each must
@@ -30,7 +28,7 @@ use std::collections::BTreeSet;
 use nativeview_abi::policy::{Policy, PolicyConstant, PolicyHome, PolicyValue};
 
 use super::host_policy::{scan_stripped_sources, POLICY_SCAN_ROOTS};
-use super::{count_violation, identifier_words, why_violations, Slice};
+use super::identifier_words;
 use crate::source_files::code_ext;
 use crate::{RepoIndex, Violation};
 
@@ -50,22 +48,6 @@ const KEYWORDS: &[&str] = &[
     "inline", "int", "internal", "let", "long", "private", "protected", "public", "readonly",
     "short", "size_t", "static", "struct", "uint32_t", "uint64_t", "unsigned", "val", "var",
 ];
-
-/// A reviewed hit: an unrelated value that only looks like the policy (`retired_by: None`), or a
-/// known copy the plan deletes in `retired_by`.
-#[derive(Clone, Copy, Debug)]
-pub struct PolicyConstantException {
-    pub path: &'static str,
-    /// The manifest constant it resembles.
-    pub name: &'static str,
-    /// Lines of `path` that resemble it.
-    pub count: usize,
-    pub retired_by: Option<Slice>,
-    pub why: &'static str,
-}
-
-
-pub const POLICY_CONSTANT_EXCEPTIONS: &[PolicyConstantException] = &[];
 
 fn stem(word: &str) -> String {
     match word.strip_suffix('s') {
@@ -369,38 +351,20 @@ pub fn scan_host_language_sources(idx: &RepoIndex) -> Vec<(String, String)> {
     scan_stripped_sources(idx, POLICY_SCAN_ROOTS, |rel| code_ext(rel) != Some("rs"))
 }
 
-/// Every unexcepted hit fails; an excepted `(path, constant)` must hit exactly its row's count;
-/// every unused or unjustified exception fails.
+/// Zero-tolerance check: every suspected hand-copied policy constant fails immediately.
 pub fn check_policy_constants(
     policies: &[&Policy],
-    exceptions: &[PolicyConstantException],
     sources: &[(String, String)],
 ) -> Vec<Violation> {
     let mut v = Vec::new();
-    let mut used = BTreeSet::new();
     for (rel, text) in sources {
-        let reason = |name: &str| format!("hand-copied policy constant resembling `{name}`: read the generated constant instead");
-        let mut counts: Vec<(usize, usize)> = Vec::new();
         for (name, line) in constant_hits_impl(policies, Some(rel), text) {
-            if let Some(i) = exceptions.iter().position(|e| e.path == rel && e.name == name) {
-                match counts.iter_mut().find(|(j, _)| *j == i) {
-                    Some((_, n)) => *n += 1,
-                    None => counts.push((i, 1)),
-                }
-                continue;
-            }
-            v.push(Violation::at(rel, text, line, reason(name)));
-        }
-        for (i, n) in counts {
-            used.insert(i);
-            let e = &exceptions[i];
-            v.extend(count_violation(rel, e.name, n, e.count, "POLICY_CONSTANT_EXCEPTIONS", || reason(e.name)));
-        }
-    }
-    for (i, e) in exceptions.iter().enumerate() {
-        v.extend(why_violations(e.path, e.name, e.why, None));
-        if !used.contains(&i) {
-            v.push(Violation::new(e.path, 0, e.name, "stale POLICY_CONSTANT_EXCEPTIONS entry: delete it"));
+            v.push(Violation::at(
+                rel,
+                text,
+                line,
+                format!("hand-copied policy constant resembling `{name}`: read the generated constant instead"),
+            ));
         }
     }
     v

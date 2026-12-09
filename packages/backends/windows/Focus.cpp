@@ -18,7 +18,7 @@ bool NvWinHost::dispatch_key(uint32_t node_id, NvInteractionEvent kind, std::str
 
 bool NvWinHost::is_node_disabled(uint32_t node_id) const noexcept {
   for (const WinNodeVisual* v = tree_.find(node_id); v != nullptr; v = tree_.parent_in_layer(v)) {
-    if (v->interaction.disabled) return true;
+    if (v->interaction.disabled || v->native_semantics.disabled) return true;
   }
   return false;
 }
@@ -41,16 +41,12 @@ bool NvWinHost::set_focused_node(uint32_t node_id) {
   const uint32_t prev = std::exchange(focused_, node_id);
   const auto alive = alive_;
   bool changed = false;
-  if (prev != 0u) {
-    if (const WinNodeVisual* pv = tree_.find(prev); pv != nullptr && pv->wants(NV_INTERACTION_EVENT_BLUR)) {
-      changed |= dispatch(session_->events().focus(prev, false));
-      if (!alive->load(std::memory_order_acquire)) return changed;
-    }
+  if (prev != 0u && tree_.find(prev) != nullptr) {
+    changed |= dispatch(session_->events().focus(prev, false));
+    if (!alive->load(std::memory_order_acquire)) return changed;
   }
-  if (focused_ != 0u) {
-    if (const WinNodeVisual* nv = tree_.find(focused_); nv != nullptr && nv->wants(NV_INTERACTION_EVENT_FOCUS)) {
-      changed |= dispatch(session_->events().focus(focused_, true));
-    }
+  if (focused_ != 0u && tree_.find(focused_) != nullptr) {
+    changed |= dispatch(session_->events().focus(focused_, true));
   }
   return changed;
 }

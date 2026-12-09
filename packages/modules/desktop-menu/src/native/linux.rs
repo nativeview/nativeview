@@ -20,9 +20,9 @@ mod gio_sni {
     use crate::{MenuItemPatch, TrayAnchorRect, TrayIconPatch, TrayIconSpec};
 
     use super::super::c_common::{
-        clear_sink_box, emit_availability, emit_menu, emit_tray, new_sink_box, pack_frames,
-        pack_items, pack_patch, pack_tray_patch, status_to_result, update_sink_box, RawItem,
-        RawPatch, RawTrayAnchorRect, RawTrayFrame, RawTrayPatch, SinkBox,
+        anchor_into_public, clear_sink_box, emit_availability, emit_menu, emit_tray, new_sink_box,
+        pack_frames, pack_items, pack_patch, pack_tray_patch, status_to_result, update_sink_box,
+        RawItem, RawPatch, RawTrayAnchorRect, RawTrayFrame, RawTrayPatch, SinkBox,
     };
 
     #[repr(C)]
@@ -210,7 +210,7 @@ mod gio_sni {
                 return Ok(None);
             }
             status_to_result(rc)?;
-            Ok(Some(raw.into_public()))
+            Ok(Some(anchor_into_public(raw)))
         }
     }
 }

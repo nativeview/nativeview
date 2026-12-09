@@ -9,13 +9,13 @@ use super::backend_tree::{scan_backend_tree, BackendTree};
 use super::capability_names::{capability_tokens, check_capability_names, module_dirs, scan_backend_name_hits, CAPABILITY_NAME_EXCEPTIONS};
 use super::host_policy::{
     check_policy_families, scan_policy_sources, validate_no_ffi_targets, NO_FFI_TARGETS,
-    POLICY_FAMILIES, POLICY_FAMILY_BASELINE,
+    POLICY_FAMILIES,
 };
 use super::loc_ratchet::{
     backend_units, check_loc_ceilings, unknown_unit_extensions, host_units, measure_units, LocCeiling, BACKEND_PROD_LOC, HOST_PROD_LOC,
 };
-use super::policy_constants::{check_policy_constants, scan_host_language_sources, POLICY_CONSTANT_EXCEPTIONS};
-use super::policy_reads::{check_policy_reads, scan_policy_consumer_sources, POLICY_READ_GAPS};
+use super::policy_constants::{check_policy_constants, scan_host_language_sources};
+use super::policy_reads::{check_policy_reads, scan_policy_consumer_sources};
 use crate::{RepoIndex, Violation};
 
 pub fn backend_tree(idx: &RepoIndex) -> BackendTree {
@@ -35,7 +35,7 @@ pub fn check_backend_allowlist(idx: &RepoIndex) -> Vec<Violation> {
 /// `[INV:backend-no-capability-names]`.
 pub fn check_backend_capability_names(idx: &RepoIndex) -> Vec<Violation> {
     let hits = scan_backend_name_hits(idx, &backend_tree(idx), &live_tokens(idx));
-    check_capability_names(&hits, BACKEND_SUBMODULES, CAPABILITY_NAME_EXCEPTIONS)
+    check_capability_names(&hits, CAPABILITY_NAME_EXCEPTIONS)
 }
 
 fn loc_ratchet(idx: &RepoIndex, table: &str, ceilings: &[LocCeiling], units: &[String]) -> Vec<Violation> {
@@ -58,7 +58,6 @@ pub fn check_host_prod_loc(idx: &RepoIndex) -> Vec<Violation> {
 pub fn check_host_policy_families(idx: &RepoIndex) -> Vec<Violation> {
     let mut v = check_policy_families(
         POLICY_FAMILIES,
-        POLICY_FAMILY_BASELINE,
         NO_FFI_TARGETS,
         &scan_policy_sources(idx),
     );
@@ -68,10 +67,10 @@ pub fn check_host_policy_families(idx: &RepoIndex) -> Vec<Violation> {
 
 /// `[INV:host-policy-single-source]` constants: `policies` is the `nv_policy!` registry.
 pub fn check_host_policy_constants(idx: &RepoIndex, policies: &[&Policy]) -> Vec<Violation> {
-    check_policy_constants(policies, POLICY_CONSTANT_EXCEPTIONS, &scan_host_language_sources(idx))
+    check_policy_constants(policies, &scan_host_language_sources(idx))
 }
 
 /// `[INV:host-policy-single-source]` consumer reads.
 pub fn check_host_policy_reads(idx: &RepoIndex, policies: &[&Policy]) -> Vec<Violation> {
-    check_policy_reads(policies, POLICY_READ_GAPS, &scan_policy_consumer_sources(idx, policies))
+    check_policy_reads(policies, &scan_policy_consumer_sources(idx, policies))
 }

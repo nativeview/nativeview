@@ -88,3 +88,19 @@ fn ssr_plugin_inner_html_emits_xxh64_hash_and_skips_redundant_writes() {
     // 4. Retagged fresh element ALWAYS writes even when mirror or hash matched previously.
     assert!(should_write_inner_html(true, Some(inner), Some(expected), inner));
 }
+
+#[test]
+fn reconcile_control_value_covers_all_three_way_prefer_local_cases() {
+    use super::reconcile_control_value;
+
+    // 1. Clean: neither local nor incoming diverged from SSR base.
+    assert_eq!(reconcile_control_value("init", "init", "init"), ("init", false));
+    // 2. LocalOnlyDirty: user typed before hydration; preserve local & emit upstream.
+    assert_eq!(reconcile_control_value("init", "typed", "init"), ("typed", true));
+    // 3. IncomingOnly: client updated default while user did not touch DOM.
+    assert_eq!(reconcile_control_value("init", "init", "client"), ("client", false));
+    // 4. Converged: both sides moved to the same value; no upstream event needed.
+    assert_eq!(reconcile_control_value("init", "same", "same"), ("same", false));
+    // 5. Conflict (PreferLocal): both diverged differently; user input wins & emits upstream.
+    assert_eq!(reconcile_control_value("init", "typed", "client"), ("typed", true));
+}

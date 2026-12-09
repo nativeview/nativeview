@@ -2,7 +2,7 @@
 //! `DragPayload`, `DragFileEntry`, and `NV_TABLE_DRAG_DROP` events.
 
 use nativeview_abi::{
-    DragDropEvent, DragEventMeta, DragFileEntry, DragFileHandle, DragOutcomeFlags, DragPayload,
+    DragDropEvent, DragEventInput, DragEventMeta, DragFileEntry, DragFileHandle, DragOutcomeFlags, DragPayload,
     DragSessionId, DragSourceKind, EventBatchBuf, EventFlags, EventValidationError, NodeId,
     NvEvent, RawEventBytes, SurfaceId, TimestampUs, ValidatedEvents, MAX_DRAG_FILES,
     MAX_DRAG_PAYLOAD_BYTES, NV_TABLE_DRAG_DROP,
@@ -146,14 +146,16 @@ fn validated_events_enforces_drag_payload_bounds_and_hot_event_zero_bytes() {
     let mut buf = EventBatchBuf::with_capacity(3, payload_bytes.len() * 3);
     for kind in [DragDropEvent::DragStart, DragDropEvent::DragEnter, DragDropEvent::Drop] {
         buf.try_push_drag_event(
-            SurfaceId::ROOT,
-            NodeId::from_raw_or_null(5),
-            TimestampUs(10),
             kind,
-            12.0,
-            34.0,
-            meta,
-            EventFlags::EMPTY,
+            DragEventInput {
+                surface: SurfaceId::ROOT,
+                node: NodeId::from_raw_or_null(5),
+                timestamp: TimestampUs(10),
+                x: 12.0,
+                y: 34.0,
+                meta,
+                flags: EventFlags::EMPTY,
+            },
             &payload_bytes,
         )
         .expect("allowed payload event");
@@ -170,14 +172,16 @@ fn validated_events_enforces_drag_payload_bounds_and_hot_event_zero_bytes() {
         let mut bad_buf = EventBatchBuf::with_capacity(1, 0);
         assert!(matches!(
             bad_buf.try_push_drag_event(
-                SurfaceId::ROOT,
-                NodeId::from_raw_or_null(5),
-                TimestampUs(11),
                 hot_kind,
-                1.0,
-                2.0,
-                meta,
-                EventFlags::EMPTY,
+                DragEventInput {
+                    surface: SurfaceId::ROOT,
+                    node: NodeId::from_raw_or_null(5),
+                    timestamp: TimestampUs(11),
+                    x: 1.0,
+                    y: 2.0,
+                    meta,
+                    flags: EventFlags::EMPTY,
+                },
                 &payload_bytes,
             ),
             Err(EventValidationError::UnexpectedDragPayload { .. })

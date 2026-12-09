@@ -134,7 +134,7 @@ pub fn annotate_pointer_norms<G: PointerGeometry + ?Sized>(
                 events.set_target_local_norm(index, nx, ny);
             }
             if needs_layout && r.width.is_finite() && r.height.is_finite() && r.width > 0.0 && r.height > 0.0 {
-                events.insert_layout_before(index, surface, owner, ts, r.x, r.y, r.width, r.height);
+                events.insert_layout_before(index, nativeview_abi::LayoutEventInput { surface, node: owner, timestamp: ts, x: r.x, y: r.y, width: r.width, height: r.height });
                 index += 1;
             }
         }

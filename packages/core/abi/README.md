@@ -34,21 +34,21 @@ read them back through the zero-copy [`ValidatedEvents`](https://docs.rs/nativev
 
 ```rust
 use nativeview_abi::{
-    EventBatchBuf, InteractionEvent, NodeId, SurfaceId, TimestampUs,
+    EventBatchBuf, EventFlags, InteractionEvent, KeyEventInput, NodeId, SurfaceId, TimestampUs,
 };
 
 let mut batch = EventBatchBuf::new();
 let button = NodeId::new(7, 1);
 batch.push_press(SurfaceId::ROOT, button, TimestampUs(12_500), 120.0, 48.0);
-batch.push_key_down(
-    SurfaceId::ROOT,
-    button,
-    TimestampUs(13_000),
-    "Enter",
-    "Enter",
-    nativeview_abi::EventFlags::EMPTY,
-    13,
-);
+batch.push_key_down(KeyEventInput {
+    surface: SurfaceId::ROOT,
+    node: button,
+    timestamp: TimestampUs(13_000),
+    key: "Enter",
+    code: "Enter",
+    flags: EventFlags::EMPTY,
+    key_code: 13,
+});
 
 let validated = batch.as_validated();
 assert_eq!(validated.len(), 2);

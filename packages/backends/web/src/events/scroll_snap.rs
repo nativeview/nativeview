@@ -166,7 +166,7 @@ mod wasm_impl {
                 t.scroll_width() as f32,
                 t.scroll_height() as f32,
             );
-            sinks.emit(|q, sid, ts| q.push_scroll(sid, id, ts, x, y, w, h));
+            sinks.emit(|q, sid, ts| q.push_scroll(nativeview_abi::ScrollEventInput { surface: sid, node: id, timestamp: ts, x, y, content_width: w, content_height: h }));
         });
         DomListenerGuard::attach(root.clone().into(), "scroll", true, cb)
     }
@@ -208,7 +208,7 @@ mod wasm_impl {
                     t.scroll_width() as f32,
                     t.scroll_height() as f32,
                 );
-                sinks.emit(|q, sid, ts| q.push_scroll_snap(sid, id, ts, x, y, w, h));
+                sinks.emit(|q, sid, ts| q.push_scroll_snap(nativeview_abi::ScrollEventInput { surface: sid, node: id, timestamp: ts, x, y, content_width: w, content_height: h }));
             });
             let listener =
                 DomListenerGuard::attach(root.clone().into(), "scrollsnapchange", true, cb);
@@ -250,7 +250,7 @@ mod wasm_impl {
                     t.scroll_width() as f32,
                     t.scroll_height() as f32,
                 );
-                sinks.emit(|q, sid, ts| q.push_scroll_snap(sid, id, ts, x, y, w, h));
+                sinks.emit(|q, sid, ts| q.push_scroll_snap(nativeview_abi::ScrollEventInput { surface: sid, node: id, timestamp: ts, x, y, content_width: w, content_height: h }));
             });
             let listener = DomListenerGuard::attach(root.clone().into(), "scrollend", true, cb);
             return ScrollSnapListenerGuard {
@@ -315,7 +315,7 @@ mod wasm_impl {
                     t.scroll_width() as f32,
                     t.scroll_height() as f32,
                 );
-                sinks_t.emit(|q, sid, ts| q.push_scroll_snap(sid, id, ts, x, y, w, h));
+                sinks_t.emit(|q, sid, ts| q.push_scroll_snap(nativeview_abi::ScrollEventInput { surface: sid, node: id, timestamp: ts, x, y, content_width: w, content_height: h }));
             });
             if let Ok(handle) = win.set_timeout_with_callback_and_timeout_and_arguments_0(
                 timer_cb.as_ref().unchecked_ref(),

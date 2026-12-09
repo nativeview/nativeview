@@ -1,7 +1,7 @@
 #import "nv/svg/apple/core.h"
 
 #include <cmath>
-#include <nv/host/apple_cg.h>
+#include <nv/host/platform/apple_cg.h>
 #include <nv/svg/svg.hpp>
 
 #if !__has_feature(objc_arc)

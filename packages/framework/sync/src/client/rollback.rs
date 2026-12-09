@@ -6,7 +6,7 @@
 //! any concurrent remote records for that slot into its backup, and drops the backup as soon
 //! as `SyncAck` / `JoinAck` confirms all unacked ops touching that slot.
 
-use nativeview_interop::crdt::{CrdtRecord, OpId};
+use nativeview_crdt::{CrdtRecord, OpId};
 
 use super::{RoomStatus, SyncClient};
 use crate::doc::{record_op_id, record_state_key, SlotSnapshot};

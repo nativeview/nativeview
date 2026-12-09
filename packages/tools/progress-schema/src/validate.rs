@@ -4,7 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::inventory::RepoInventory;
-use crate::model::{AreaKind, Level, ModuleEntry, ProgressDoc};
+use crate::model::{
+    AreaKind, LeafStatus, Level, ModuleEntry, ProgressDisposition, ProgressDoc,
+};
 use crate::{EXAMPLE_PLATFORM_ALLOWLIST, LEAF_ALLOWLIST, PROGRESS_JSON_PATH, SCHEMA_VERSION};
 
 /// One validation issue reported against `docs/progress.json` or `docs/progress-history.jsonl`.
@@ -61,6 +63,17 @@ pub fn is_valid_iso_date(s: &str) -> bool {
         _ => return false,
     };
     (1..=max_day).contains(&day)
+}
+
+/// Returns `true` iff `s` is a canonical 16-bit Direct-FFI hex id (`0x0000`..=`0xFFFF`, uppercase).
+fn is_canonical_interface_id(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 6
+        && b[0] == b'0'
+        && b[1] == b'x'
+        && b[2..6]
+            .iter()
+            .all(|&c| c.is_ascii_digit() || matches!(c, b'A'..=b'F'))
 }
 
 /// Validates a parsed [`ProgressDoc`] against the live [`RepoInventory`].
@@ -157,6 +170,17 @@ fn validate_area_entries(
                 format!("`areas.{area}.{}.gaps` must not contain empty strings", entry.id),
             ));
         }
+        if entry.level >= Level::L2 && entry.disposition == ProgressDisposition::Implement {
+            out.push(ValidationIssue::new(
+                p,
+                0,
+                format!("{area}/{}", entry.id),
+                format!(
+                    "`areas.{area}.{}` is `{}` but still has `disposition = \"implement\"`; use `keep`, `keep-and-harden`, or `keep-and-wire`",
+                    entry.id, entry.level
+                ),
+            ));
+        }
     }
 
     let tracked = inv.area_dirs(area);
@@ -244,6 +268,17 @@ fn validate_module_entries(
                     ),
                 )),
                 Some(iface) => {
+                    if !is_canonical_interface_id(iface) {
+                        out.push(ValidationIssue::new(
+                            p,
+                            0,
+                            format!("modules/{}", m.id),
+                            format!(
+                                "`modules.{}.interface_id` `{iface}` must use canonical 4-digit uppercase hex (`0xXXXX`)",
+                                m.id
+                            ),
+                        ));
+                    }
                     if let Some(&prev_mod) = seen_interface_ids.get(iface) {
                         out.push(ValidationIssue::new(
                             p,
@@ -267,6 +302,74 @@ fn validate_module_entries(
                 format!(
                     "`modules.{}.interface_id` must be omitted when `direct_spec` is false",
                     m.id
+                ),
+            ));
+        }
+
+        let verified_leaves = m
+            .leaves
+            .values()
+            .filter(|&&status| status == LeafStatus::Verified)
+            .count();
+        let stub_leaves = m
+            .leaves
+            .values()
+            .filter(|&&status| status == LeafStatus::Stub)
+            .count();
+        if m.level == Level::L0 && verified_leaves > 0 {
+            out.push(ValidationIssue::new(
+                p,
+                0,
+                format!("modules/{}", m.id),
+                format!(
+                    "`modules.{}` is marked `L0` (zero real OS/GPU/browser execution) but lists {verified_leaves} `verified` leaf(s); promote its level or mark unverified leaves `stub`/`cross-verified`",
+                    m.id
+                ),
+            ));
+        } else if m.level == Level::L1
+            && m.disposition != ProgressDisposition::Defer
+            && verified_leaves >= 2
+        {
+            out.push(ValidationIssue::new(
+                p,
+                0,
+                format!("modules/{}", m.id),
+                format!(
+                    "`modules.{}` is still `L1` (`disposition = \"{}\"`), despite having {verified_leaves} `verified` platform leaves; promote to `L2`+ and update `disposition`/`gaps`",
+                    m.id, m.disposition
+                ),
+            ));
+        }
+        if m.level >= Level::L2 && m.disposition == ProgressDisposition::Implement {
+            out.push(ValidationIssue::new(
+                p,
+                0,
+                format!("modules/{}", m.id),
+                format!(
+                    "`modules.{}` is `{}` but still has `disposition = \"implement\"`; use `keep`, `keep-and-harden`, or `keep-and-wire`",
+                    m.id, m.level
+                ),
+            ));
+        }
+        if m.level >= Level::L2 && !m.leaves.is_empty() && verified_leaves == 0 {
+            out.push(ValidationIssue::new(
+                p,
+                0,
+                format!("modules/{}", m.id),
+                format!(
+                    "`modules.{}` is `{}` with tracked leaves but zero `verified` real-target leaves",
+                    m.id, m.level
+                ),
+            ));
+        }
+        if m.level >= Level::L3 && stub_leaves > 0 {
+            out.push(ValidationIssue::new(
+                p,
+                0,
+                format!("modules/{}", m.id),
+                format!(
+                    "`modules.{}` is `{}` (zero stubs per rubric) but still lists {stub_leaves} `stub` leaf(s)",
+                    m.id, m.level
                 ),
             ));
         }

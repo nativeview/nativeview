@@ -1,0 +1,5 @@
+error[E0080]: evaluation panicked: default for `small_i` overflows #[bits(4)] signed range
+ --> tests/ui/packing/bad_narrow_i8_default.rs:3:10
+  |
+3 | #[derive(NvTable)]
+  |          ^^^^^^^ evaluation of `_::__NV_LAYOUT::_` failed here

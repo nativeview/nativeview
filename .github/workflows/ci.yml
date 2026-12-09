@@ -150,6 +150,9 @@ jobs:
       - name: Host runtimes (host-cxx CTest ASan + UBSan, Java, Dart VM/FFI/JS, TypeScript)
         run: ./scripts/host-runtimes.sh cxx java dart ts
 
+      - name: Host kits (web-kit, rn-kit, nitro-ui-kit typecheck, build, and manifest checks)
+        run: ./scripts/check-all.sh --only host-kits
+
       - name: Native modules C++ (camera, ASan + UBSan)
         run: |
           for mod in camera/cxx; do
@@ -252,9 +255,9 @@ jobs:
       - name: Build and test Android JNI host bridge
         run: |
           export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
-          cmake -S hosts/android-shell -B build/android-shell -G Ninja
-          cmake --build build/android-shell
-          ctest --test-dir build/android-shell --output-on-failure
+          cmake -S packages/core/host-java/jni -B build/host-java-jni -G Ninja
+          cmake --build build/host-java-jni
+          ctest --test-dir build/host-java-jni --output-on-failure
 
       - name: Flush and push kache remote cache
         if: always() && steps.kache.outputs.writable == 'true'
@@ -479,6 +482,11 @@ jobs:
 
       - name: Host runtime Swift (host-swift debug + release, arm64_32)
         run: ./scripts/host-runtimes.sh swift
+
+      - name: Host kits Apple manifests (nitro-ui-kit Package.swift + rn-kit podspec syntax)
+        run: |
+          swiftc -parse hosts/nitro-ui-kit/Package.swift
+          ruby -c hosts/rn-kit/NativeViewReactNative.podspec
 
       - name: Native modules (camera AppKit adapter, ASan + UBSan)
         run: |

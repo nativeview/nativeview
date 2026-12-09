@@ -47,11 +47,14 @@ pub(crate) const MAX_RENDER_PUMPS: usize = 4;
 /// Upper bound on paired inbound wire events drained in a single `tick()` to prevent UI starvation.
 const MAX_PAIR_FRAMES_PER_TICK: usize = 64;
 
+/// Factory producing a [`LeafMeasureHook`] bound to a resolved [`TableSlot`].
+pub(crate) type LeafMeasureHookFactory =
+    Box<dyn Fn(TableSlot) -> std::sync::Arc<dyn LeafMeasureHook> + Send + Sync>;
+
 /// Factory entry for a host-registered C-ABI leaf measurer bound dynamically by `Key64`.
 pub(crate) struct KeyedLeafHookEntry {
     pub(crate) key: nativeview_abi::Key64,
-    pub(crate) make:
-        Box<dyn Fn(TableSlot) -> std::sync::Arc<dyn LeafMeasureHook> + Send + Sync>,
+    pub(crate) make: LeafMeasureHookFactory,
 }
 
 /// Disjoint non-store surface state so `app` / `replica_store` and `state` can be borrowed

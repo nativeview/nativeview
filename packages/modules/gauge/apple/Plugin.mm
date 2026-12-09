@@ -2,7 +2,7 @@
 
 #import <CoreText/CoreText.h>
 #include <nv/gauge/nv_gauge_tables.generated.h>
-#include <nv/host/apple_cg.h>
+#include <nv/host/platform/apple_cg.h>
 #include <nv/host/bound_table.hpp>
 
 #include <algorithm>

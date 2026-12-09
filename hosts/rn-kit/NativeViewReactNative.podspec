@@ -108,7 +108,7 @@ Pod::Spec.new do |s|
 
   s.source_files = [
     "ios/nv-host/ios-shell/*.{h,m,mm}",
-    "ios/nv-host/apple/*.{h,m,mm}",
+    "ios/nv-host/apple/{component,scene,uikit}/*.{h,m,mm}",
     "ios/nv-host/apple/include/**/*.{h,hpp}",
     "ios/nv-host/apple/Sources/NativeViewAppleCore/*.m",
   ]

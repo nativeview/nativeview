@@ -591,6 +591,8 @@ fn rust_codegen_is_deterministic_and_embeds_live_blocks_and_search() {
     let a = generate_rust_module(&site, &SiteCodegenOptions::default()).unwrap();
     let b = generate_rust_module(&site, &SiteCodegenOptions::default()).unwrap();
     assert_eq!(a, b);
+    assert!(!a.contains("clippy::all"));
+    assert!(!a.contains("allow(dead_code"));
     assert!(a.contains("pub const PAGES:"));
     assert!(a.contains("pub const LIVE_BLOCKS:"));
     assert!(a.contains("pub const SEARCH_INDEX_BYTES:"));

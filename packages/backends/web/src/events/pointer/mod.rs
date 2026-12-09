@@ -14,7 +14,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use nativeview_abi::{
-    pointer_word3, EventFlags, InteractionEvent, NodeId, NvEvent, NvPointerExt,
+    EventFlags, InteractionEvent, NodeId, NvEvent, NvPointerExt, PointerEventInput,
     NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_PEN, NV_POINTER_TYPE_TOUCH,
 };
 use nativeview_engine::ext::input::{local_norm, PointerGeometry};
@@ -70,7 +70,9 @@ struct Sample {
     x: f32,
     y: f32,
     pointer_id: u32,
-    word3: u32,
+    buttons: u16,
+    pointer_type: u8,
+    primary: bool,
     flags: EventFlags,
     ext: Option<NvPointerExt>,
 }
@@ -78,22 +80,37 @@ struct Sample {
 impl Sample {
     /// `button`: the W3C changed button (`-1` for none), carried as the pointer-button flag.
     fn new(pe: &web_sys::PointerEvent, button: i16) -> Self {
-        let ptype = pointer_type_code(pe);
+        let pointer_type = pointer_type_code(pe);
         let flags = EventFlags::from_modifiers(pe.meta_key(), pe.ctrl_key(), pe.shift_key(), pe.alt_key(), false)
             .with_pointer_button(button.clamp(0, 7) as u8);
         Self {
             x: pe.client_x() as f32,
             y: pe.client_y() as f32,
             pointer_id: pe.pointer_id().max(0) as u32,
-            word3: pointer_word3(pe.buttons(), ptype, pe.is_primary()),
+            buttons: pe.buttons(),
+            pointer_type,
+            primary: pe.is_primary(),
             flags,
-            ext: pointer_ext(pe, ptype),
+            ext: pointer_ext(pe, pointer_type),
         }
     }
 
     fn emit(&self, sinks: &EventSinks, node: NodeId, kind: InteractionEvent, extra: EventFlags, norm: Option<(f32, f32)>) {
         sinks.emit(|q, sid, ts| {
-            let ev = NvEvent::pointer(sid, node, ts, kind, self.x, self.y, self.pointer_id, self.word3, self.flags.union(extra), norm);
+            let ev = NvEvent::pointer(PointerEventInput {
+                surface: sid,
+                node,
+                timestamp: ts,
+                event: kind,
+                x: self.x,
+                y: self.y,
+                pointer_id: self.pointer_id,
+                buttons: self.buttons,
+                pointer_type: self.pointer_type,
+                primary: self.primary,
+                flags: self.flags.union(extra),
+                norm,
+            });
             let _ = q.try_push_pointer(ev, self.ext, &[]);
         });
     }

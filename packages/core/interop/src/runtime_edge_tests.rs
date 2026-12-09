@@ -2,127 +2,6 @@ use std::collections::BTreeMap;
 
 use super::*;
 
-#[cfg(feature = "layout")]
-struct TextBlockSurface {
-    chars: usize,
-    char_width: f32,
-    line_height: f32,
-}
-
-#[cfg(feature = "layout")]
-impl MeasurableSurface for TextBlockSurface {
-    fn measure(&self, constraints: SizeConstraints) -> IntrinsicSize {
-        let single_line_w = self.chars as f32 * self.char_width;
-        let width = if constraints.has_bounded_width() {
-            single_line_w.min(constraints.max_w).max(constraints.min_w)
-        } else {
-            single_line_w.max(constraints.min_w)
-        };
-        let chars_per_line = (width / self.char_width).floor().max(1.0) as usize;
-        let lines = self.chars.div_ceil(chars_per_line).max(1);
-        let height = lines as f32 * self.line_height;
-        IntrinsicSize::new(width, height)
-    }
-
-    fn baseline_metrics(&self, _size: IntrinsicSize) -> BaselineMetrics {
-        BaselineMetrics {
-            first_baseline: Some(self.line_height * 0.8),
-            last_baseline: Some(self.line_height * 0.8),
-        }
-    }
-}
-
-#[cfg(feature = "layout")]
-#[test]
-fn intrinsic_layout_negotiation_clamping_caching_and_invalidation() {
-    let mut runtime = InteropRuntime::new();
-    let surf_id = runtime
-        .surfaces
-        .register_root(
-            FrameworkKind::Nv,
-            "TextCard",
-            SurfaceEnvironment {
-                scale_factor: 2.0,
-                ..Default::default()
-            },
-        )
-        .unwrap();
-
-    let text = TextBlockSurface {
-        chars: 25,
-        char_width: 10.0,
-        line_height: 20.0,
-    };
-
-    // Unbounded width: 25 * 10 = 250w x 20h
-    let res_unbounded = runtime
-        .negotiate_layout(surf_id, &text, SizeConstraints::UNBOUNDED)
-        .unwrap();
-    assert_eq!(res_unbounded.size, IntrinsicSize::new(250.0, 20.0));
-    assert!(!res_unbounded.clipped);
-    assert_eq!(res_unbounded.baseline.first_baseline, Some(16.0));
-
-    // Bounded width = 100 -> 10 chars/line -> 3 lines -> 100w x 60h
-    let constrained = SizeConstraints::loose(100.0, 200.0);
-    let res_wrapped = runtime
-        .negotiate_layout(surf_id, &text, constrained)
-        .unwrap();
-    assert_eq!(res_wrapped.size, IntrinsicSize::new(100.0, 60.0));
-    assert_eq!(
-        runtime.surfaces.get(surf_id).unwrap().viewport_size,
-        IntrinsicSize::new(100.0, 60.0)
-    );
-
-    // Repeated identical negotiation hits cache.
-    let misses_before = runtime.layout.cache_misses();
-    let _ = runtime
-        .negotiate_layout(surf_id, &text, constrained)
-        .unwrap();
-    assert_eq!(runtime.layout.cache_misses(), misses_before);
-    assert_eq!(runtime.layout.cache_hits(), 1);
-
-    // Tight height shorter than content marks clipped = true and clamps strictly.
-    let clipped = runtime
-        .negotiate_layout(surf_id, &text, SizeConstraints::tight(100.0, 30.0))
-        .unwrap();
-    assert_eq!(clipped.size, IntrinsicSize::new(100.0, 30.0));
-    assert!(clipped.clipped);
-
-    // Invalid constraints (min > max or NaN) fail cleanly.
-    assert!(matches!(
-        runtime.negotiate_layout(surf_id, &text, SizeConstraints::new(200.0, 0.0, 100.0, 100.0)),
-        Err(InteropError::InvalidConstraints(_))
-    ));
-    assert!(matches!(
-        SizeConstraints::new(f32::NAN, 0.0, 100.0, 100.0).validate(),
-        Err(InteropError::InvalidConstraints(_))
-    ));
-
-    // Cache invalidation forces recompute.
-    runtime.layout.invalidate_surface(surf_id);
-    let _ = runtime
-        .negotiate_layout(surf_id, &text, constrained)
-        .unwrap();
-    assert_eq!(runtime.layout.cache_misses(), misses_before + 2);
-}
-
-#[cfg(feature = "layout")]
-#[test]
-fn constraints_deflate_and_swiftui_proposal() {
-    let c = SizeConstraints::new(40.0, 20.0, 200.0, f32::INFINITY);
-    let deflated = c.deflate(16.0, 30.0);
-    assert_eq!(deflated.min_w, 24.0);
-    assert_eq!(deflated.min_h, 0.0);
-    assert_eq!(deflated.max_w, 184.0);
-    assert!(!deflated.has_bounded_height());
-
-    let proposal = LayoutProposal::from_swiftui_proposal(Some(320.0), None, 3.0);
-    assert_eq!(proposal.constraints.max_w, 320.0);
-    assert!(!proposal.constraints.has_bounded_height());
-    let snapped = IntrinsicSize::new(100.1, 44.2).snap_to_pixel_grid(2.0);
-    assert_eq!(snapped, IntrinsicSize::new(100.5, 44.5));
-}
-
 #[cfg(feature = "channel")]
 #[test]
 fn surface_registration_and_channel_error_guards() {
@@ -198,12 +77,6 @@ fn surface_orchestrator_and_runtime_reject_stale_and_null_handles_on_every_metho
         SurfaceId::new(99_999, 0),
     ];
     let mut chain_buf = [SurfaceId::NULL; SurfaceOrchestrator::INLINE_ANCESTOR_CAP];
-    #[cfg(feature = "layout")]
-    let dummy_measurable = TextBlockSurface {
-        chars: 10,
-        char_width: 8.0,
-        line_height: 16.0,
-    };
 
     for stale in bad_handles {
         assert!(runtime.surfaces.get(stale).is_none());
@@ -283,24 +156,12 @@ fn surface_orchestrator_and_runtime_reject_stale_and_null_handles_on_every_metho
             runtime.surfaces.ancestor_chain_into(stale, &mut chain_buf),
             Err(InteropError::SurfaceNotFound(stale))
         );
-        #[cfg(feature = "layout")]
-        assert_eq!(
-            runtime
-                .surfaces
-                .set_viewport_size(stale, IntrinsicSize::new(10.0, 10.0)),
-            Err(InteropError::SurfaceNotFound(stale))
-        );
         assert_eq!(
             runtime.surfaces.destroy_surface(stale),
             Err(InteropError::SurfaceNotFound(stale))
         );
         assert_eq!(
             runtime.destroy_surface_cascade(stale),
-            Err(InteropError::SurfaceNotFound(stale))
-        );
-        #[cfg(feature = "layout")]
-        assert_eq!(
-            runtime.negotiate_layout(stale, &dummy_measurable, SizeConstraints::UNBOUNDED),
             Err(InteropError::SurfaceNotFound(stale))
         );
     }

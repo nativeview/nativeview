@@ -4,21 +4,21 @@ description: "Zero-GC Android JNI DirectByteBuffer slabs over libnv_runtime, Sce
 order: 6
 ---
 
-# Android & Jetpack Compose (`hosts/android-shell` + `packages/backends/{android,compose}`)
+# Android & Jetpack Compose (`packages/core/host-java/jni` + `packages/backends/{android,compose}`)
 
 Android hosts read the `NvSceneView` that `libnv_runtime` publishes (32-byte `NvNodeRow` rows, 16-byte `NvLayoutRect` rects, text/children slabs, delta indices, tables) straight from native memory into Java/Kotlin via persistent **`DirectByteBuffer`** views — binary, zero per-frame JNI object allocations, and zero GC pressure at 120fps.
 
-## Zero-GC JNI Slab Transport (`hosts/android-shell`)
+## Zero-GC JNI Slab Transport (`packages/core/host-java/jni`)
 
-`libnv_android_shell` (`hosts/android-shell`) is the JNI half of `io.github.nativeview.host.NativeRuntime`: it binds Java/Kotlin hosts to `libnv_runtime` through `nv::host::RuntimeSession`.
+`libnv_android_shell` (`packages/core/host-java/jni`) is the JNI half of `io.github.nativeview.host.NativeRuntime`: it binds Java/Kotlin hosts to `libnv_runtime` through `nv::host::RuntimeSession`.
 
-- `SceneJni.cpp` packs each acquired frame in the generated `NvJniFrame` layout: a `long[]` header plus cached `DirectByteBuffer` slabs (rows, rects, `text_slab`, `children_slab`, `dirty_indices`, `moved_indices`, `removed_ids`, `dirty_resources`, `scroll_offsets`, tables), each wrapped in a `GlobalRef` `java.nio.ByteBuffer` via `NewDirectByteBuffer`.
+- `Scene.cpp` packs each acquired frame in the generated `NvJniFrame` layout: a `long[]` header plus cached `DirectByteBuffer` slabs (rows, rects, `text_slab`, `children_slab`, `dirty_indices`, `moved_indices`, `removed_ids`, `dirty_resources`, `scroll_offsets`, tables), each wrapped in a `GlobalRef` `java.nio.ByteBuffer` via `NewDirectByteBuffer`.
 - The cached buffer is re-created **only** when a native slab pointer or capacity grows; empty slabs bind to a non-null sentinel with capacity `0` to avoid ART null-address quirks.
 - Generated bindings live in package **`io.github.nativeview.host.generated`** (`packages/core/host-java`): `NvAbi` (constants, `NV_RUNTIME_SCHEMA_HASH` / `NV_CORE_ABI_SCHEMA_HASH` as `Key64`, record layouts) and `NvTables` (word-table keys and field specs), read through `io.github.nativeview.host.SceneReader` and the static `io.github.nativeview.host` runtime.
-- `EventsJni.cpp` encodes `EventRing` events into `NvDirectEvent` batches and calls the host text measurer back into Java (`NvTextMeasurer`, `StaticLayout`).
+- `Events.cpp` encodes `EventRing` events into `NvDirectEvent` batches and calls the host text measurer back into Java (`NvTextMeasurer`, `StaticLayout`).
 - **`NvSceneRenderer`** turns scene frames into native Android Views in O(changed) and dispatches pluggable paint/native components (such as `NvCanvasAndroidComponent` and `NvSvgAndroidComponent` from `packages/modules/{canvas,svg}/android`) into `NvAndroidPaintView` and native View hosts.
 - **TalkBack accessibility** — `NvViewStyle` maps the accessibility tables of each node (label, role, hint, states) onto View semantics for Android's `AccessibilityNodeProvider`; there is no separate metadata slab.
-- **Live pairing** — `RuntimeJni.cpp` connects the runtime to `cargo nv pair` without re-pushing `.so` binaries.
+- **Live pairing** — `Runtime.cpp` connects the runtime to `cargo nv pair` without re-pushing `.so` binaries.
 
 ### Standalone Zero-Gradle APK & Emulator Launcher
 
@@ -32,9 +32,9 @@ cargo nv build -p nativeview-example-kitchen-sink -t android --shell view
 cargo nv run -p nativeview-studio-workspace -t android --shell view
 
 # Host-side JNI CTest (runs natively without an emulator)
-cmake -S hosts/android-shell -B hosts/android-shell/build -G Ninja \
-  && cmake --build hosts/android-shell/build \
-  && ctest --test-dir hosts/android-shell/build --output-on-failure
+cmake -S packages/core/host-java/jni -B packages/core/host-java/jni/build -G Ninja \
+  && cmake --build packages/core/host-java/jni/build \
+  && ctest --test-dir packages/core/host-java/jni/build --output-on-failure
 ```
 
 <Callout kind="warning" title="Avoid Eclipse OpenJ9 with Android build-tools d8">

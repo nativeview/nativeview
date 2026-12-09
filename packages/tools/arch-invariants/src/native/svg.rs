@@ -57,6 +57,17 @@ pub const RENDERERS: &[Required] = &[
         tokens: &["QPainterPath", "quadTo", "Qt::OddEvenFill", "svg::draw_picture"],
     },
     Required {
+        file: "packages/modules/svg/skia/src/lib.rs",
+        tokens: &[
+            "PathBuilder",
+            "quad_to",
+            "cubic_to",
+            "PathFillType::EvenOdd",
+            "canvas.draw_path",
+            "PictureRecorder",
+        ],
+    },
+    Required {
         file: "packages/modules/svg/windows/D2D.cpp",
         tokens: &["ID2D1PathGeometry", "AddQuadraticBezier", "D2D1_FILL_MODE_ALTERNATE", "svg::record_picture"],
     },
@@ -81,14 +92,14 @@ pub const DRIVERS: &[Required] = &[
 /// Real call sites: the reconciler binds / dispatches `nv.svg` rows and the paint pass calls the
 /// renderer.
 pub const CALL_SITES: &[Required] = &[
-    Required { file: "packages/backends/apple/SceneReconciler.mm", tokens: &["NvApplePaintHostView"] },
+    Required { file: "packages/backends/apple/scene/Reconciler.mm", tokens: &["NvApplePaintHostView"] },
     Required { file: "packages/modules/svg/apple/Plugin.mm", tokens: &["svg_.bind("] },
     Required { file: "hosts/ios-shell/RCTNvComponentView.h", tokens: &["NvUiKitSurfaceView"] },
     Required { file: "hosts/ios-shell/CMakeLists.txt", tokens: &["svg;canvas"] },
     Required { file: "hosts/macos-shell/include/nv/macos_shell/component_view.h", tokens: &["NvAppKitSurfaceView"] },
     Required { file: "hosts/macos-shell/CMakeLists.txt", tokens: &["svg;canvas"] },
     Required {
-        file: "packages/backends/swiftui/Sources/NativeViewSwiftUI/SceneCanvasView.swift",
+        file: "packages/backends/swiftui/Sources/NativeViewSwiftUI/Scene/Renderer.swift",
         tokens: &["comp.component.paint("],
     },
     Required {
@@ -142,7 +153,7 @@ pub const CALL_SITES: &[Required] = &[
 pub const EXEMPT_HOSTS: &[(&str, &str)] = &[
     ("nitro-ui-kit", "thin NitroUI autolinking/re-export kit: delegates SVG rendering to `packages/backends/{apple,android}` + `packages/modules/svg`"),
     ("rn-kit", "thin React Native Fabric autolinking/re-export kit: delegates SVG rendering to `packages/backends/{apple,android}` + `packages/modules/svg`"),
-    ("skia-shell", "Rust Skia backend: `nativeview-svg-skia`'s table system paints, no platform path API"),
+    ("skia-shell", "Rust Skia desktop shell: delegates rendering to `packages/backends/skia` (`nativeview-svg-skia` records Skia `PathBuilder` + `canvas.draw_path` + `PictureRecorder`)"),
     ("web-kit", "thin Web `@nativeview/web` re-export kit (`host-ts/src/codecs.ts`): browser renders inline DOM `<svg>`"),
     ("web-shell", "web backend: `nativeview-svg-web` emits inline DOM `<svg>`, the browser renders it"),
 ];
@@ -150,8 +161,7 @@ pub const EXEMPT_HOSTS: &[(&str, &str)] = &[
 /// `packages/backends/*` directories with no native svg renderer of their own, and why.
 pub const EXEMPT_BACKENDS: &[(&str, &str)] = &[
     ("headless", "headless store backend: no raster or platform vector painter"),
-    ("skia", "Rust Skia backend: `nativeview-svg-skia`'s table system paints, no platform path API"),
-    ("skia-desktop", "Rust Skia desktop windowing runtime: delegates rendering to `packages/backends/skia` (`nativeview-svg-skia`), no platform path API"),
+    ("skia-desktop", "Rust Skia desktop windowing runtime: delegates rendering to `packages/backends/skia` (`nativeview-svg-skia` records Skia `PathBuilder` + `canvas.draw_path` + `PictureRecorder`)"),
     ("web", "web backend: `nativeview-svg-web` emits inline DOM `<svg>`, the browser renders it"),
     ("web-runtime", "Rust WASM browser runtime: delegates rendering to `packages/backends/web` (`nativeview-svg-web`), the browser renders it"),
 ];
