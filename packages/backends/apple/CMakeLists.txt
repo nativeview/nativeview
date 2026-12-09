@@ -20,10 +20,14 @@ if(NOT TARGET nv_backend_apple)
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/Reconciler.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/TopLayer.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/component/Host.mm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/component/Host+Dispatch.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/component/Host+MemoryPressure.mm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/component/Host+Pointer.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/component/Host+Session.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/component/Host+TopLayer.mm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/component/PairUrl.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/component/ViewBase.mm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/component/ViewBase+Keyboard.mm"
   )
 
   if(IOS)

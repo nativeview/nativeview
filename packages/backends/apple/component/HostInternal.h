@@ -101,9 +101,12 @@ NS_ASSUME_NONNULL_BEGIN
 /// Runs `block` with this host on the next main-queue turn, unless the host is gone by then (the
 /// block never retains it). For calls made during reconcile, which must not re-enter the runtime.
 - (void)_deferToNextTurn:(void (^)(NvAppleComponentHost *host))block;
+
+@end
+
+@interface NvAppleComponentHost (DispatchInternal)
 - (uint32_t)_dispatchBatch:(NvEventBatch)batch;
 - (BOOL)isSubtreeDisabledForNodeId:(uint32_t)nodeId;
-
 @end
 
 @interface NvAppleComponentHost (SessionInternal)
@@ -135,6 +138,12 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)_removeTopLayerInput;
 /// Node id of the focused native view (or its nearest node ancestor), 0 when none.
 - (uint32_t)_focusedNodeId;
+/// After a sync: hands focus back to a closed modal's opener, or moves it into an opened modal.
+- (void)_settleOverlayFocusFrom:(uint32_t)focusedBefore;
+@end
+
+/// Raw pointer hooks, implemented by `NvAppleComponentHost (Pointer)`.
+@interface NvAppleComponentHost (PointerInternal)
 /// Dispatches one untargeted OS pointer sample (`RAW_POINTER`) to the core pointer stage and
 /// returns `NV_POINTER_OUTCOME_*` bits.
 - (uint32_t)_dispatchPointerRawKind:(NvInteractionEvent)kind
@@ -147,8 +156,13 @@ NS_ASSUME_NONNULL_BEGIN
                         timestampUs:(uint64_t)timestampUs;
 /// Consumes and returns whether the immediately preceding raw pointer release already targeted a node.
 - (BOOL)_consumeRawPointerRelease;
-/// After a sync: hands focus back to a closed modal's opener, or moves it into an opened modal.
-- (void)_settleOverlayFocusFrom:(uint32_t)focusedBefore;
+#if TARGET_OS_OSX
+/// Forwards one AppKit mouse event through the raw pointer pipeline.
+- (BOOL)_forwardMouseEvent:(NSEvent *)event;
+#else
+/// Creates the UIKit raw pointer / top-layer touch recognizer bound to this host.
+- (UIGestureRecognizer *)_makeTopLayerPressRecognizer;
+#endif
 @end
 
 NS_ASSUME_NONNULL_END

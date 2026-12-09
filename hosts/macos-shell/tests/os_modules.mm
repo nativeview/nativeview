@@ -6,7 +6,7 @@
 #import <AppKit/AppKit.h>
 #import <nv/apple/component_host.h>
 #import "../Modules.h"
-#import "../MacWindowManager.h"
+#import <nv/apple/window_manager.h>
 #import <nv/macos_shell/component_view.h>
 
 #include <nv/host/owned_events.hpp>
@@ -351,7 +351,7 @@ int main() {
     view = nil;
     @autoreleasepool {
       NvMacWindowManager *wm = [[NvMacWindowManager alloc] init];
-      RCTNvMacComponentView *winView =
+      NvAppKitSurfaceView *winView =
           [wm openWindowWithSurfaceId:99u title:@"Teardown Lease Test" frame:NSMakeRect(0, 0, 320, 200) present:NO];
       CHECK(winView != nil);
       NSError *winErr = nil;

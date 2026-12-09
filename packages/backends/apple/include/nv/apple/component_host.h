@@ -43,14 +43,42 @@ extern NSErrorUserInfoKey const NvAppleRuntimeStatusErrorKey;
 - (BOOL)attachInterface:(NvGetInterfaceFn)getInterface surfaceId:(uint32_t)surfaceId;
 - (BOOL)loadDylibAtPath:(NSString *)dylibPath surfaceId:(uint32_t)surfaceId error:(NSError *_Nullable *_Nullable)error;
 
+/// Ticks the runtime, reconciles a published frame, and forwards outbound app events.
+- (void)renderFrame;
+- (void)drainEmittedEvents;
+
+- (void)updateSurfaceWidth:(float)width height:(float)height scaleFactor:(float)scaleFactor;
+/// Intrinsic size: the laid-out root.
+- (BOOL)getRootLayoutSize:(CGSize *)outSize;
+
+- (nullable NvPlatformView *)nativeViewForNodeId:(uint32_t)nodeId;
+- (uint32_t)nodeIdForNativeView:(NvPlatformView *)view;
+/// Deterministically tears down the attached local/paired `RuntimeSession` and native views
+/// (idempotent; releases all runtime `HostOpsKeepAlive` leases before host OS modules unregister).
+- (void)teardownSession;
+- (void)clearNativeNodeViews;
+- (void)forceResync;
+- (void)syncNativeViewsFromHost;
+#ifdef __cplusplus
+/// Registers (or replaces by `table_key()`) an opt-in `ComponentPlugin` (`PaintComponent` or
+/// `NativeViewComponent`) on this host's reconciler.
+- (void)registerTablePlugin:(std::shared_ptr<nv::apple::ComponentPlugin>)plugin;
+/// Runs `fn` with the live `(NvRuntimeApi, NvRuntimeHandle)` pair (e.g. tick-hook plugins); returns `NO` when torn down.
+- (BOOL)withRuntimeHandle:(void (^)(const NvRuntimeApi *api, NvRuntimeHandle handle))fn;
+#endif
+/// Returns the canonical payload of resource `resourceId` matching `expectedKind`, or `nil`.
+- (nullable NSData *)resourceBytesForId:(uint32_t)resourceId expectedKind:(uint64_t)expectedKind;
+
+@end
+
+/// Props, input, scroll, drag, and host-event dispatch (`Host+Dispatch.mm`).
+@interface NvAppleComponentHost (Dispatch)
+
 /// Forwards props to the app; `NO` when the runtime refused them. Called from a view callback
 /// during reconcile, it is deferred to the next main-queue turn and returns `YES` (queued).
 - (BOOL)applyPropsDictionary:(NSDictionary<NSString *, id> *)props;
 /// Applies one `NV_HOT_PATCH` hot patch; `YES` when it changed the app (or was queued during reconcile).
 - (BOOL)applyHotPatch:(NSData *)patch;
-/// Ticks the runtime, reconciles a published frame, and forwards outbound app events.
-- (void)renderFrame;
-- (void)drainEmittedEvents;
 - (void)dispatchPressOnNodeId:(uint32_t)nodeId x:(float)x y:(float)y;
 - (BOOL)consumeRawPointerRelease;
 - (void)dispatchFocusOnNodeId:(uint32_t)nodeId focused:(BOOL)focused;
@@ -90,40 +118,19 @@ extern NSErrorUserInfoKey const NvAppleRuntimeStatusErrorKey;
                        dropEffect:(uint8_t)dropEffect
                         filePaths:(nullable NSArray<NSString *> *)filePaths
                              text:(nullable NSString *)text;
-
 /// Enqueues an unsolicited host push event (e.g. `NV_SERVICE_WINDOW` insets) directly into
 /// `libnv_runtime` with zero ObjC heap allocations and wakes the runtime.
 - (BOOL)pushHostEvent:(uint32_t)eventId
             serviceId:(uint32_t)serviceId
                 bytes:(nullable const uint8_t *)bytes
                length:(size_t)length;
-
-- (void)updateSurfaceWidth:(float)width height:(float)height scaleFactor:(float)scaleFactor;
-/// Intrinsic size: the laid-out root.
-- (BOOL)getRootLayoutSize:(CGSize *)outSize;
-
-- (nullable NvPlatformView *)nativeViewForNodeId:(uint32_t)nodeId;
-- (uint32_t)nodeIdForNativeView:(NvPlatformView *)view;
-/// Deterministically tears down the attached local/paired `RuntimeSession` and native views
-/// (idempotent; releases all runtime `HostOpsKeepAlive` leases before host OS modules unregister).
-- (void)teardownSession;
-- (void)clearNativeNodeViews;
-- (void)forceResync;
-- (void)syncNativeViewsFromHost;
 #ifdef __cplusplus
-/// Registers (or replaces by `table_key()`) an opt-in `ComponentPlugin` (`PaintComponent` or
-/// `NativeViewComponent`) on this host's reconciler.
-- (void)registerTablePlugin:(std::shared_ptr<nv::apple::ComponentPlugin>)plugin;
 /// Dispatches an owned event batch (`nv::host::OwnedEvents`) and pumps the runtime.
 /// Deferred to the next main-queue turn when invoked during reconcile.
 - (void)dispatchOwnedEvents:(nv::host::OwnedEvents)events;
 /// Runs `fn` against the active or acquired `SceneReader`; returns `NO` when no scene is live.
 - (BOOL)withSceneReader:(void (^)(const nv::host::SceneReader &scene))fn;
-/// Runs `fn` with the live `(NvRuntimeApi, NvRuntimeHandle)` pair (e.g. tick-hook plugins); returns `NO` when torn down.
-- (BOOL)withRuntimeHandle:(void (^)(const NvRuntimeApi *api, NvRuntimeHandle handle))fn;
 #endif
-/// Returns the canonical payload of resource `resourceId` matching `expectedKind`, or `nil`.
-- (nullable NSData *)resourceBytesForId:(uint32_t)resourceId expectedKind:(uint64_t)expectedKind;
 
 @end
 

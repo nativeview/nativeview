@@ -71,7 +71,7 @@ pub const BACKEND_SUBMODULES: &[BackendSubmodule] = &[
     render(SKIA, "retained/", "retained compositor: layer sync, damage tracking and replay"),
     glue(SKIA, "scroll.rs", "scroll offsets as thin delegates to LaidOutScene scroll geometry"),
     glue(SKIA, "scroll_physics.rs", "momentum and overscroll stepping for the Skia scroll containers"),
-    infra(SKIA, "table_system.rs", "SkiaTableSystem: the paint seam module leaves register into"),
+    infra(SKIA, "table_system/", "SkiaTableSystem: the paint seam module leaves register into"),
     render(SKIA, "text/", "text shaping, paragraph layout, caching and generic edit-host focus seam"),
     glue(SKIA_DESKTOP, "a11y.rs", "injectable semantic tree bridge trait for desktop hosts"),
     glue(SKIA_DESKTOP, "app/", "desktop app adapters, frame/event dispatch and staged hot-reload slots"),

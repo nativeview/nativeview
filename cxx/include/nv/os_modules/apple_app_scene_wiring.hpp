@@ -8,6 +8,7 @@
 #import <nv/apple/window_manager.h>
 
 #include <nv/app_scene/apple/host.hpp>
+#include <nv/app_scene/validation.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -21,9 +22,7 @@
 
 namespace nv::os_modules {
 
-inline NvWmRect to_wm_rect(const nv::hybrid::ScreenRect &r) noexcept {
-  return NvWmRect{r.x, r.y, r.width, r.height};
-}
+using nv::app_scene::detail::to_wm_rect;
 
 inline nv::hybrid::ScreenRect to_screen_rect(const NvWmRect &r) noexcept {
   return nv::hybrid::ScreenRect{r.x, r.y, r.width, r.height};
