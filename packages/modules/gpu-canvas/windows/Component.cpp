@@ -465,6 +465,11 @@ bool WinGpuSurfacePaintComponent::paint(nv::win::WinPaintContext& ctx,
 void WinGpuSurfacePaintComponent::clear() noexcept {
   prune_resources();
   entries_.clear();
+  if (bridge_) {
+    std::lock_guard<std::mutex> lock(bridge_->mutex);
+    bridge_->dirty_surfaces.clear();
+    bridge_->has_dirty.store(false, std::memory_order_release);
+  }
 }
 
 void WinGpuSurfacePaintComponent::prune_resources() noexcept {
