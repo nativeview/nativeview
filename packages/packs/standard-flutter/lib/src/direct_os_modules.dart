@@ -226,6 +226,7 @@ final class NvDirectOsModules {
           native.linkingOnUrlOpened(_nativeLinkingOps!, url);
         }
       } else {
+        linking.attachRuntime(api.library);
         linking.attachEventSink(sink);
         flutterLinking?.startListening(linking);
       }

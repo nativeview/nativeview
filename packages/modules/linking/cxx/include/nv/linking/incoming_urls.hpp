@@ -1,5 +1,5 @@
 // The one inbound deep-link path shared by every C++/ObjC++/JNI Linking leaf: validate + enqueue
-// on the contract `PendingUrlQueue`, *then* emit the payload-free `url_received` wake-up.
+// on the Rust-backed `LinkingQueue` (`libnv_runtime`), *then* emit the payload-free `url_received` wake-up.
 #pragma once
 
 #include <nv/linking/LinkingHybridSpec.generated.hpp>
@@ -14,9 +14,9 @@ namespace nv::linking_cxx {
 
 /// Pending deep links plus the event sink that wakes consumers. Every method is `noexcept`, so it
 /// is safe to call from GLib, AppKit, Qt event-filter and JNI callbacks.
-class IncomingUrls {
+class LinkingUrlRelay {
  public:
-  IncomingUrls() = default;
+  LinkingUrlRelay() = default;
 
   /// Attaches (or detaches, with `{nullptr, nullptr}`) the runtime's `direct_event_emit` sink.
   void set_sink(NvDirectEventSink sink) noexcept {
@@ -63,7 +63,7 @@ class IncomingUrls {
 
   std::mutex mu_;
   NvDirectEventSink sink_{nullptr, nullptr};
-  PendingUrlQueue queue_;
+  LinkingQueue queue_;
 };
 
 /// Shared base class for every native C++/ObjC++ `HybridLinkingHost` leaf, owning the inbound
@@ -92,7 +92,7 @@ class LinkingHostBase : public nv::hybrid::HybridLinkingHost {
   void discard_surface(uint32_t surface_id) noexcept { incoming_.discard_surface(surface_id); }
 
  private:
-  IncomingUrls incoming_;
+  LinkingUrlRelay incoming_;
 };
 
 }  // namespace nv::linking_cxx

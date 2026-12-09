@@ -163,8 +163,8 @@ public func validateOutgoingLinkingUrl(
 }
 
 /// Thread-safe bounded FIFO of validated deep links backed by `NativeViewLinkingAppleCore`
-/// (`nv_linking_apple_queue_*`, single source of truth shared across Apple hosts).
-final class PendingUrlQueue: @unchecked Sendable {
+/// (which delegates to `libnv_runtime`'s `nv_linking_queue_*` whenever loaded).
+final class LinkingQueue: @unchecked Sendable {
     private let raw: OpaquePointer
 
     init() {
@@ -224,7 +224,7 @@ final class PendingUrlQueue: @unchecked Sendable {
 public final class AppleLinkingHost: HybridLinkingHost, @unchecked Sendable {
     private let mutex: UnsafeMutablePointer<pthread_mutex_t>
     private let cond: UnsafeMutablePointer<pthread_cond_t>
-    private let pending = PendingUrlQueue()
+    private let pending = LinkingQueue()
     private var eventSink = NvDirectEventSink(sink_ctx: nil, emit_fn: nil)
     private var inFlightEmits: Int = 0
 

@@ -1,4 +1,5 @@
 import 'dart:ffi' as ffi;
+import 'dart:io' show Platform;
 
 import 'package:nativeview_host/nativeview_host.dart';
 import 'package:nativeview_host/ffi.dart';
@@ -208,6 +209,33 @@ void main() {
     } finally {
       reg.close();
       sinkCallable.close();
+    }
+  });
+
+  test('DartLinkingHost routes queue through libnv_runtime nv_linking_queue_* when attached', () {
+    final libPath = Platform.environment['NV_RUNTIME_LIB'];
+    if (libPath == null || libPath.isEmpty) return;
+    final lib = ffi.DynamicLibrary.open(libPath);
+    final host = DartLinkingHost(runtimeLibrary: lib);
+    try {
+      for (final (i, (kind, surface, url, accepted)) in queueScript.indexed) {
+        final tok = nvSurfaceToken(surfaceId: surface);
+        switch (kind) {
+          case StepKind.enqueue:
+            final rc = host.handleIncomingUrl(url!, target: tok);
+            expect(rc == ModStatus.ok.code, accepted, reason: 'native step $i');
+          case StepKind.enqueueLaunch:
+            final rc = host.deliverLaunchUrl(url!, target: tok);
+            expect(rc == ModStatus.ok.code, accepted, reason: 'native step $i');
+          case StepKind.take:
+            expect(host.takePendingUrl(tok), url, reason: 'native step $i');
+          case StepKind.discard:
+            host.discardSurface(surface);
+        }
+      }
+      expect(host.takePendingUrl(nvSurfaceToken()), isNull);
+    } finally {
+      host.dispose();
     }
   });
 }

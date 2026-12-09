@@ -4,6 +4,7 @@
 #import <Foundation/Foundation.h>
 #import <TargetConditionals.h>
 #import <dispatch/dispatch.h>
+#import <dlfcn.h>
 #import <pthread.h>
 #import <stdlib.h>
 #import <string.h>
@@ -24,12 +25,52 @@
 #define NvLinkingAppleGetUrlHandler NvLinkingAppleRustGetUrlHandler
 #endif
 
+typedef struct NvRuntimeLinkingFns {
+  void* (*create)(void);
+  void (*destroy)(void*);
+  uint8_t (*enqueue)(void*, uint32_t, const uint8_t*, size_t, uint8_t);
+  uint8_t (*take)(void*, uint32_t, uint8_t*, size_t, size_t*);
+  void (*discard_surface)(void*, uint32_t);
+  size_t (*len)(const void*);
+  void (*clear)(void*);
+  uint8_t (*validate_url)(const uint8_t*, size_t, size_t*, size_t*);
+} NvRuntimeLinkingFns;
+
+static const NvRuntimeLinkingFns* nv_runtime_linking_fns(void) {
+  static dispatch_once_t once;
+  static NvRuntimeLinkingFns fns;
+  static int available = 0;
+  dispatch_once(&once, ^{
+    fns.create = (void* (*)(void))dlsym(RTLD_DEFAULT, "nv_linking_queue_create");
+    fns.destroy = (void (*)(void*))dlsym(RTLD_DEFAULT, "nv_linking_queue_destroy");
+    fns.enqueue = (uint8_t (*)(void*, uint32_t, const uint8_t*, size_t, uint8_t))dlsym(
+        RTLD_DEFAULT, "nv_linking_queue_enqueue");
+    fns.take = (uint8_t (*)(void*, uint32_t, uint8_t*, size_t, size_t*))dlsym(
+        RTLD_DEFAULT, "nv_linking_queue_take");
+    fns.discard_surface = (void (*)(void*, uint32_t))dlsym(
+        RTLD_DEFAULT, "nv_linking_queue_discard_surface");
+    fns.len = (size_t (*)(const void*))dlsym(RTLD_DEFAULT, "nv_linking_queue_len");
+    fns.clear = (void (*)(void*))dlsym(RTLD_DEFAULT, "nv_linking_queue_clear");
+    fns.validate_url = (uint8_t (*)(const uint8_t*, size_t, size_t*, size_t*))dlsym(
+        RTLD_DEFAULT, "nv_linking_validate_url");
+    if (fns.create && fns.destroy && fns.enqueue && fns.take &&
+        fns.discard_surface && fns.len && fns.clear && fns.validate_url) {
+      available = 1;
+    }
+  });
+  return available ? &fns : NULL;
+}
+
 uint8_t nv_linking_apple_validate_url(
     const uint8_t* url,
     size_t url_len,
     size_t max_url_bytes,
     size_t* out_start,
     size_t* out_len) {
+  const NvRuntimeLinkingFns* rt = nv_runtime_linking_fns();
+  if (rt != NULL && (max_url_bytes == 0u || max_url_bytes == (size_t)NV_MAX_URL_BYTES)) {
+    return rt->validate_url(url, url_len, out_start, out_len);
+  }
   return nv_linking_c_validate_url(url, url_len, max_url_bytes, out_start, out_len, NULL);
 }
 
@@ -147,6 +188,7 @@ typedef struct NvLinkingQueueEntry {
 } NvLinkingQueueEntry;
 
 struct NvLinkingAppleQueue {
+  void* runtime_queue;
   pthread_mutex_t mu;
   size_t cap;
   size_t max_url_bytes;
@@ -161,6 +203,15 @@ NvLinkingAppleQueue* nv_linking_apple_queue_create(
   size_t url_cap = max_url_bytes > 0u ? max_url_bytes : (size_t)NV_MAX_URL_BYTES;
   NvLinkingAppleQueue* q = (NvLinkingAppleQueue*)calloc(1u, sizeof(NvLinkingAppleQueue));
   if (q == NULL) return NULL;
+  const NvRuntimeLinkingFns* rt = nv_runtime_linking_fns();
+  if (rt != NULL && cap == (size_t)NV_MAX_PENDING_URLS && url_cap == (size_t)NV_MAX_URL_BYTES) {
+    q->runtime_queue = rt->create();
+    if (q->runtime_queue != NULL) {
+      q->cap = cap;
+      q->max_url_bytes = url_cap;
+      return q;
+    }
+  }
   q->entries = (NvLinkingQueueEntry*)calloc(cap, sizeof(NvLinkingQueueEntry));
   if (q->entries == NULL) {
     free(q);
@@ -179,6 +230,12 @@ NvLinkingAppleQueue* nv_linking_apple_queue_create(
 
 void nv_linking_apple_queue_destroy(NvLinkingAppleQueue* queue) {
   if (queue == NULL) return;
+  if (queue->runtime_queue != NULL) {
+    const NvRuntimeLinkingFns* rt = nv_runtime_linking_fns();
+    if (rt != NULL) rt->destroy(queue->runtime_queue);
+    free(queue);
+    return;
+  }
   nv_linking_apple_queue_clear(queue);
   pthread_mutex_destroy(&queue->mu);
   free(queue->entries);
@@ -192,6 +249,10 @@ uint8_t nv_linking_apple_queue_enqueue(
     size_t url_len,
     uint8_t is_launch) {
   if (queue == NULL) return 0u;
+  if (queue->runtime_queue != NULL) {
+    const NvRuntimeLinkingFns* rt = nv_runtime_linking_fns();
+    return rt != NULL ? rt->enqueue(queue->runtime_queue, target_surface_id, url, url_len, is_launch) : 0u;
+  }
   size_t start = 0u;
   size_t len = 0u;
   if (!nv_linking_apple_validate_url(url, url_len, queue->max_url_bytes, &start, &len)) {
@@ -238,6 +299,17 @@ uint8_t nv_linking_apple_queue_take(
     nv_linking_apple_bytes_cb on_bytes,
     void* ctx) {
   if (queue == NULL) return 0u;
+  if (queue->runtime_queue != NULL) {
+    const NvRuntimeLinkingFns* rt = nv_runtime_linking_fns();
+    if (rt == NULL) return 0u;
+    uint8_t buf[NV_MAX_URL_BYTES];
+    size_t len = 0u;
+    if (rt->take(queue->runtime_queue, surface_id, buf, sizeof(buf), &len) == 0u) {
+      return 0u;
+    }
+    if (on_bytes != NULL) on_bytes(ctx, buf, len);
+    return 1u;
+  }
   uint8_t* popped_bytes = NULL;
   size_t popped_len = 0u;
 
@@ -270,6 +342,11 @@ void nv_linking_apple_queue_discard_surface(
     NvLinkingAppleQueue* queue,
     uint32_t surface_id) {
   if (queue == NULL || surface_id == 0u) return;
+  if (queue->runtime_queue != NULL) {
+    const NvRuntimeLinkingFns* rt = nv_runtime_linking_fns();
+    if (rt != NULL) rt->discard_surface(queue->runtime_queue, surface_id);
+    return;
+  }
   pthread_mutex_lock(&queue->mu);
   size_t write_idx = 0u;
   for (size_t i = 0u; i < queue->count; ++i) {
@@ -286,6 +363,10 @@ void nv_linking_apple_queue_discard_surface(
 
 size_t nv_linking_apple_queue_len(const NvLinkingAppleQueue* queue) {
   if (queue == NULL) return 0u;
+  if (queue->runtime_queue != NULL) {
+    const NvRuntimeLinkingFns* rt = nv_runtime_linking_fns();
+    return rt != NULL ? rt->len(queue->runtime_queue) : 0u;
+  }
   NvLinkingAppleQueue* mutable_q = (NvLinkingAppleQueue*)queue;
   pthread_mutex_lock(&mutable_q->mu);
   size_t len = mutable_q->count;
@@ -295,6 +376,11 @@ size_t nv_linking_apple_queue_len(const NvLinkingAppleQueue* queue) {
 
 void nv_linking_apple_queue_clear(NvLinkingAppleQueue* queue) {
   if (queue == NULL) return;
+  if (queue->runtime_queue != NULL) {
+    const NvRuntimeLinkingFns* rt = nv_runtime_linking_fns();
+    if (rt != NULL) rt->clear(queue->runtime_queue);
+    return;
+  }
   pthread_mutex_lock(&queue->mu);
   for (size_t i = 0u; i < queue->count; ++i) {
     free(queue->entries[i].bytes);

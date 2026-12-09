@@ -15,7 +15,7 @@ use nativeview_arch_invariants::placement::capability_names::{
     capability_tokens, check_capability_names, file_hits, module_dirs, CAPABILITY_NAME_EXCEPTIONS,
 };
 use nativeview_arch_invariants::placement::host_policy::{
-    check_policy_families, scan_policy_sources, validate_no_ffi_targets, NoFfiTarget, NO_FFI_TARGETS,
+    check_policy_families, validate_no_ffi_targets, NoFfiTarget, NO_FFI_TARGETS,
     POLICY_FAMILIES, POLICY_FAMILY_BASELINE, POLICY_SCAN_ROOTS,
 };
 use nativeview_arch_invariants::placement::loc_ratchet::{
@@ -272,24 +272,15 @@ fn host_policy_reads_reject_unread_symbols() {
     let mutated: Vec<(String, String)> = live.iter().map(|(r, t)| (r.clone(), if r == swift { commented.clone() } else { t.clone() })).collect();
     assert_eq!(check_policy_reads(POLICIES, POLICY_READ_GAPS, &mutated).len(), 1, "comments and strings are no read");
 
-    let gap = POLICY_READ_GAPS[0];
-    let closed: Vec<(String, String)> = live
-        .iter()
-        .map(|(r, t)| {
-            (
-                r.clone(),
-                if r.starts_with(gap.consumer) {
-                    format!("{t}\nint x = NV_{};\n", gap.name)
-                } else {
-                    t.clone()
-                },
-            )
-        })
-        .collect();
-    let v = check_policy_reads(POLICIES, POLICY_READ_GAPS, &closed);
+    let synthetic_gap = nativeview_arch_invariants::placement::policy_reads::PolicyReadGap {
+        consumer: "packages/modules/linking/cxx/include/",
+        name: "MAX_PENDING_URLS",
+        retired_by: nativeview_arch_invariants::placement::Slice::S8,
+        why: "synthetic gap row testing stale detection when the symbol is read",
+    };
+    let v = check_policy_reads(POLICIES, &[synthetic_gap], &live);
     assert!(v.iter().any(|v| v.reason.contains("stale POLICY_READ_GAPS")), "a closed gap is stale: {:?}", reasons(&v));
-    let v = check_policy_reads(POLICIES, &[], &live);
-    assert_eq!(v.len(), POLICY_READ_GAPS.len(), "every gap row is a real unread symbol: {:?}", reasons(&v));
+    assert!(POLICY_READ_GAPS.is_empty(), "POLICY_READ_GAPS must stay empty");
     let v = check_policy_reads(POLICIES, POLICY_READ_GAPS, &[]);
     assert!(v.iter().any(|v| v.reason.contains("no Swift production source")), "{:?}", reasons(&v));
 }
@@ -314,8 +305,15 @@ fn host_policy_rejects_copies() {
     assert!(check_policy_families(POLICY_FAMILIES, &[], &[], &quiet).is_empty());
     let owner = stripped("packages/modules/linking/src/queue.rs", "struct PendingUrlQueue;\n");
     assert!(check_policy_families(POLICY_FAMILIES, &[], &[], &owner).is_empty(), "the owner may define it");
-    let stale = check_policy_families(POLICY_FAMILIES, POLICY_FAMILY_BASELINE, &[], &[]);
-    assert_eq!(stale.len(), POLICY_FAMILY_BASELINE.len(), "a baseline row whose copy is gone fails");
+    let synthetic_row = nativeview_arch_invariants::placement::host_policy::FamilyCopy {
+        family: "deep-link-queue",
+        path: "hosts/gtk-shell/NvGtkQueue.hpp",
+        count: 1,
+        slice: nativeview_arch_invariants::placement::Slice::S8,
+    };
+    let stale = check_policy_families(POLICY_FAMILIES, &[synthetic_row], &[], &[]);
+    assert_eq!(stale.len(), 1, "a baseline row whose copy is gone fails");
+    assert!(POLICY_FAMILY_BASELINE.is_empty(), "POLICY_FAMILY_BASELINE must stay empty");
     let stale_no_ffi = check_policy_families(POLICY_FAMILIES, &[], NO_FFI_TARGETS, &[]);
     assert_eq!(stale_no_ffi.len(), NO_FFI_TARGETS.len(), "a stale NO_FFI_TARGETS row must fail");
 
@@ -331,11 +329,8 @@ fn host_policy_rejects_copies() {
     assert!(nv.iter().any(|v| v.reason.contains("contract-vector test")), "NO_FFI_TARGETS must require vector test: {:?}", reasons(&nv));
     assert!(nv.iter().any(|v| v.reason.contains("justify")), "NO_FFI_TARGETS must enforce MIN_WHY_CHARS: {:?}", reasons(&nv));
 
-    let row = POLICY_FAMILY_BASELINE.iter().find(|c| c.family == "deep-link-queue").expect("a deep-link-queue row");
-    let live = scan_policy_sources(repo_index());
-    let (_, text) = live.iter().find(|(r, _)| r == row.path).expect("baselined file is scanned");
-    let grown = vec![(row.path.to_string(), format!("{text}\nclass PendingUrlQueueExtra {{}};\n"))];
-    let v = check_policy_families(POLICY_FAMILIES, &[*row], &[], &grown);
+    let grown = stripped(synthetic_row.path, "class PendingUrlQueue {};\nclass PendingUrlQueueExtra {};\n");
+    let v = check_policy_families(POLICY_FAMILIES, &[synthetic_row], &[], &grown);
     assert!(v.iter().any(|v| v.reason.contains("hand copy")), "a second copy in a baselined file fails: {:?}", reasons(&v));
 
     let hits = |text: &str| constant_hits(POLICIES, &strip_path("a.swift", text, Strip::CommentsAndStrings).expect("swift"));

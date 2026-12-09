@@ -14,7 +14,7 @@ final class LinkingContractTests: XCTestCase {
     }
 
     func testQueueScript() {
-        let q = PendingUrlQueue()
+        let q = LinkingQueue()
         for (i, step) in LinkingContract.queueScript.enumerated() {
             switch step {
             case let .enqueue(target, url, accepted):

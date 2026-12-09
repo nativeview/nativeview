@@ -32,14 +32,8 @@ pub struct PolicyReadGap {
 }
 
 
-const fn gap(consumer: &'static str, name: &'static str, retired_by: Slice, why: &'static str) -> PolicyReadGap {
-    PolicyReadGap { consumer, name, retired_by, why }
-}
-
-/// Today's gaps. May only shrink.
-pub const POLICY_READ_GAPS: &[PolicyReadGap] = &[
-    gap("packages/modules/linking/cxx/include/", "MAX_PENDING_URLS", Slice::S8, "PendingUrlQueue now delegates to Rust nv_linking_queue_*; C++ header only reads NV_MAX_URL_BYTES"),
-];
+/// Strict-mode lock: every registered policy consumer reads every generated symbol. Never add to this table.
+pub const POLICY_READ_GAPS: &[PolicyReadGap] = &[];
 
 /// Stripped production sources under every consumer path of `policies`.
 pub fn scan_policy_consumer_sources(idx: &RepoIndex, policies: &[&Policy]) -> Vec<(String, String)> {
