@@ -192,7 +192,9 @@ add_executable(nv_windows_shell_test
 if(WIN32)
   target_sources(nv_windows_shell_test PRIVATE
     tests/conformance.cpp
+    tests/controls_hwnd.cpp
     tests/d2d.cpp
+    tests/d2d_parity.cpp
     tests/d2d_svg.cpp
     tests/window_hooks.cpp
   )

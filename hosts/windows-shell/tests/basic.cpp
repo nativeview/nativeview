@@ -380,7 +380,9 @@ void nv_test_win_webview_video();
 void nv_test_win_desktop_menu();
 #if defined(_WIN32)
 void nv_test_win_conformance();
+void nv_test_win_controls_hwnd();
 void nv_test_win_direct2d();
+void nv_test_win_d2d_parity();
 void nv_test_win_direct2d_svg();
 void nv_test_win_window_hooks();
 #endif
@@ -409,7 +411,9 @@ int main() {
   nv_test_win_desktop_menu();
 #if defined(_WIN32)
   nv_test_win_conformance();
+  nv_test_win_controls_hwnd();
   nv_test_win_direct2d();
+  nv_test_win_d2d_parity();
   nv_test_win_direct2d_svg();
   nv_test_win_window_hooks();
 #endif

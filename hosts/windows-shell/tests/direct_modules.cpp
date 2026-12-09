@@ -163,22 +163,24 @@ void test_win_validation_and_helpers_parity(NvWinDirectModules& mods) {
   NV_CHECK(!mods.linking().canOpenUrl(kSurf, "file:///etc/passwd"));
   NV_CHECK(!mods.linking().canOpenUrl(kSurf, "javascript:void(0)"));
 
-  // P1 #1: `parse_launch_args` accepts positional deep-link URI alongside Windows flags.
+  // P1 #1: `parse_launch_args` accepts positional deep-link URI alongside built-in and extra flags.
   {
     h::LaunchOptions lo;
-    std::string shot;
+    std::string extra_val;
     std::string parse_err;
-    const h::LaunchExtraFlag extra = [&shot](std::string_view flag, const char* value) {
-      if (flag == "--screenshot" && value != nullptr) {
-        shot = value;
+    const h::LaunchExtraFlag extra = [&extra_val](std::string_view flag, const char* value) {
+      if (flag == "--win-extra" && value != nullptr) {
+        extra_val = value;
         return 2;
       }
       return 0;
     };
     const char* args[] = {"nv_windows_shell.exe", "--width",       "800",
-                          "--screenshot",          "out.bmp",       "nv://win/launch?x=1"};
-    NV_CHECK(h::parse_launch_args(6, args, lo, &parse_err, extra) == h::LaunchParse::Run);
-    NV_CHECK(lo.width == 800 && shot == "out.bmp" && lo.launch_url == "nv://win/launch?x=1");
+                          "--screenshot",          "out.bmp",       "--win-extra",
+                          "ok",                    "nv://win/launch?x=1"};
+    NV_CHECK(h::parse_launch_args(8, args, lo, &parse_err, extra) == h::LaunchParse::Run);
+    NV_CHECK(lo.width == 800 && lo.screenshot_path == "out.bmp" && extra_val == "ok" &&
+             lo.launch_url == "nv://win/launch?x=1");
   }
 
   // 3. Filesystem filter normalization.
