@@ -7,8 +7,7 @@
 //!
 //! Subscribes to the `workbench`, `style`, and `sync` domains.
 
-use nativeview_abi::{ColorRgba, FlexAlign, FlexDirection, FlexJustify};
-use nativeview_style::TypedStyle;
+use nativeview_style::{cn, tw, TypedStyle};
 use nativeview_ui::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, TabList, TabTrigger,
     TabsRoot,
@@ -19,8 +18,7 @@ use crate::state::{HOST_SURFACES, HostSurfaceSpec, SyncTelemetryState, Workbench
 use crate::theme::badge_min_w;
 use crate::ui::store::{StudioStore, use_studio};
 use crate::ui::style::{
-    StudioStyleExt, badge_dims, data_attrs_effect, fixed_dims, min_w_dims, pressable_mod,
-    row_between, scroll_mod, text_style, use_studio_style,
+    data_attrs_effect, pressable_mod, scroll_mod, studio_control_class, use_studio_style,
 };
 
 fn format_tenths_ms(tenths: u32) -> String {
@@ -59,38 +57,11 @@ fn PreviewFrame(
     let store = use_studio();
 
     let left_col = if columns >= 2 {
-        let bar_style = move || {
-            TypedStyle::new()
-                .width_pct(100.0)
-                .height_px(6.0)
-                .bg(use_studio_style().t.surface.subtle)
-                .radius(2.0)
-        };
         AnyView::new(view! {
-            Node(
-                style: move || {
-                    let s = use_studio_style();
-                    TypedStyle::new()
-                        .width_px(28.0)
-                        .flex_shrink(0.0)
-                        .flex_col()
-                        .gap(3.0)
-                        .padding(3.0)
-                        .bg(s.t.surface.base)
-                        .radius(s.t.radius.sm)
-                },
-            ) {
-                Node(
-                    style: move || {
-                        TypedStyle::new()
-                            .width_pct(100.0)
-                            .height_px(6.0)
-                            .bg(use_studio_style().t.status.accent.solid)
-                            .radius(2.0)
-                    },
-                ) {}
-                Node(style: bar_style) {}
-                Node(style: bar_style) {}
+            Node(class: "w-[28px] shrink-0 flex-col gap-[3px] p-[3px] bg-surface rounded-sm") {
+                Node(class: "w-full h-1.5 bg-primary rounded-[2px]") {}
+                Node(class: "w-full h-1.5 bg-subtle rounded-[2px]") {}
+                Node(class: "w-full h-1.5 bg-subtle rounded-[2px]") {}
             }
         })
     } else {
@@ -99,40 +70,9 @@ fn PreviewFrame(
 
     let right_col = if columns >= 3 {
         AnyView::new(view! {
-            Node(
-                style: move || {
-                    let s = use_studio_style();
-                    TypedStyle::new()
-                        .width_px(26.0)
-                        .flex_shrink(0.0)
-                        .flex_col()
-                        .gap(3.0)
-                        .padding(3.0)
-                        .bg(s.t.surface.sunken)
-                        .radius(s.t.radius.sm)
-                        .border(1.0, s.t.border.default)
-                },
-            ) {
-                Node(
-                    style: move || {
-                        let s = use_studio_style();
-                        TypedStyle::new()
-                            .width_pct(100.0)
-                            .height_px(8.0)
-                            .bg(s.t.status.accent.subtle)
-                            .radius(2.0)
-                            .border(1.0, s.t.status.accent.border)
-                    },
-                ) {}
-                Node(
-                    style: move || {
-                        TypedStyle::new()
-                            .width_pct(100.0)
-                            .height_px(8.0)
-                            .bg(use_studio_style().t.surface.subtle)
-                            .radius(2.0)
-                    },
-                ) {}
+            Node(class: "w-[26px] shrink-0 flex-col gap-[3px] p-[3px] bg-sunken rounded-sm border border-border") {
+                Node(class: "w-full h-2 bg-accent rounded-[2px] border border-accent-foreground") {}
+                Node(class: "w-full h-2 bg-subtle rounded-[2px]") {}
             }
         })
     } else {
@@ -145,39 +85,28 @@ fn PreviewFrame(
             test_id: test_id,
             padding: move || if use_studio_style().m.card_pad <= 8 { 5.0 } else { 7.0 },
             gap: 5.0,
+            class: "flex-1 bg-surface border border-border",
             nv_style: move || {
                 let s = use_studio_style();
-                let preview_radius = s.m.card_radius.min(14) as f32;
-                let inner_pad = if s.m.card_pad <= 8 { 5.0 } else { 7.0 };
-                TypedStyle::new()
-                    .flex_1()
-                    .padding(inner_pad)
-                    .gap(5.0)
-                    .bg(s.t.surface.base)
-                    .radius(preview_radius)
-                    .framed(s.card())
+                let mut st = TypedStyle::new().radius(s.m.card_radius.min(14) as f32);
+                st.merge(&s.xray_card());
+                st
             },
         ) {
             {Show::new(
                 move || store.workbench.with(|w| w.state.show_device_chrome),
                 move || {
                     view! {
-                        Node(style: row_between()) {
-                            Text(
-                                title,
-                                style: move || text_style(use_studio_style().t.text.primary, 10.0),
-                            )
+                        Node(class: "w-full shrink-0 flex-row justify-between items-center") {
+                            Text(title, class: "text-[10px] text-foreground")
                             Badge(
                                 label: dims,
                                 variant: BadgeVariant::Neutral,
+                                class: cn((tw!("min-h-4 shrink-0 px-[3px]"), studio_control_class(true, true))),
                                 nv_style: move || {
-                                    let s = use_studio_style();
-                                    s.compact_control(
-                                        badge_dims(badge_min_w(dims) as f32, 16.0),
-                                        3,
-                                        s.m.pill_radius,
-                                        Some(true),
-                                    )
+                                    let mut st = TypedStyle::new().min_width_px(badge_min_w(dims) as f32);
+                                    st.merge(&use_studio_style().xray_control());
+                                    st
                                 },
                             )
                         }
@@ -185,59 +114,16 @@ fn PreviewFrame(
                 },
             )}
             Node(
-                style: move || {
-                    let s = use_studio_style();
-                    TypedStyle::new()
-                        .width_pct(100.0)
-                        .flex_shrink(0.0)
-                        .flex_col()
-                        .padding(6.0)
-                        .gap(5.0)
-                        .bg(s.t.surface.canvas)
-                        .radius(s.m.button_radius as f32)
-                        .framed(s.control(true))
-                },
+                class: "w-full shrink-0 flex-col p-1.5 gap-[5px] bg-background rounded-md border border-accent-foreground",
+                style: move || use_studio_style().xray_control(),
             ) {
-                Node(
-                    style: move || {
-                        let s = use_studio_style();
-                        row_between()
-                            .height_px(18.0)
-                            .padding_x(5.0)
-                            .bg(s.t.surface.base)
-                            .radius(s.t.radius.sm)
-                    },
-                ) {
-                    Text(
-                        "AETHER",
-                        style: move || text_style(use_studio_style().t.text.link, 9.0),
-                    )
-                    Text(
-                        layout_tag,
-                        style: move || text_style(use_studio_style().t.text.tertiary, 8.0),
-                    )
+                Node(class: "w-full shrink-0 flex-row justify-between items-center h-[18px] px-[5px] bg-surface rounded-sm") {
+                    Text("AETHER", class: "text-[9px] text-accent-foreground")
+                    Text(layout_tag, class: "text-[8px] text-muted-foreground")
                 }
-                Node(
-                    style: TypedStyle::new()
-                        .width_pct(100.0)
-                        .flex_shrink(0.0)
-                        .flex_row()
-                        .gap(4.0),
-                ) {
+                Node(class: "w-full shrink-0 flex-row gap-1") {
                     {left_col}
-                    Node(
-                        style: move || {
-                            let s = use_studio_style();
-                            TypedStyle::new()
-                                .flex_1()
-                                .flex_col()
-                                .gap(3.0)
-                                .padding(4.0)
-                                .bg(s.t.surface.raised)
-                                .radius(s.m.pill_radius as f32)
-                                .border(1.0, s.t.border.default)
-                        },
-                    ) {
+                    Node(class: "flex-1 flex-col gap-[3px] p-1 bg-card rounded-full border border-border") {
                         Text(
                             move || {
                                 store.workbench.with(|w| {
@@ -245,7 +131,7 @@ fn PreviewFrame(
                                     format!("{} | {}", p.top_task_key, p.active_doc_slug)
                                 })
                             },
-                            style: move || text_style(use_studio_style().t.text.primary, 9.0),
+                            class: "text-[9px] text-foreground",
                         )
                         Text(
                             move || {
@@ -254,7 +140,7 @@ fn PreviewFrame(
                                     format!("{} issues | {} docs", p.issue_count, p.doc_count)
                                 })
                             },
-                            style: move || text_style(use_studio_style().t.text.secondary, 8.0),
+                            class: "text-[8px] text-muted-foreground",
                         )
                         Text(
                             move || {
@@ -268,7 +154,7 @@ fn PreviewFrame(
                                     )
                                 })
                             },
-                            style: move || text_style(use_studio_style().t.text.link, 8.0),
+                            class: "text-[8px] text-accent-foreground",
                         )
                     }
                     {right_col}
@@ -285,54 +171,29 @@ fn host_card(store: StudioStore, spec: &'static HostSurfaceSpec) -> impl View {
         Node(
             test_id: format!("wb-host-{slug}"),
             with: pressable_mod(),
-            style: move || {
-                let s = use_studio_style();
+            class: move || {
                 let is_sel = store.workbench.with(|w| w.state.selected_host_slug == slug);
-                let bg = if is_sel {
-                    s.t.surface.sunken
-                } else {
-                    s.t.surface.raised
-                };
-                TypedStyle::new()
-                    .flex_1()
-                    .flex_col()
-                    .padding(7.0)
-                    .gap(3.0)
-                    .bg(bg)
-                    .radius(s.m.button_radius as f32)
-                    .framed(s.control(is_sel))
+                cn((
+                    tw!("flex-1 flex-col p-[7px] gap-[3px] rounded-md border"),
+                    if is_sel {
+                        tw!("bg-sunken border-accent-foreground")
+                    } else {
+                        tw!("bg-card border-border")
+                    },
+                ))
             },
+            style: move || use_studio_style().xray_control(),
             on_press: move |_| store.update(|st| st.select_workbench_host(slug)),
         ) {
-            Node(
-                style: TypedStyle::new()
-                    .width_pct(100.0)
-                    .flex_row()
-                    .justify_content(FlexJustify::SpaceBetween)
-                    .align_items(FlexAlign::Center),
-            ) {
-                Text(
-                    spec.name,
-                    style: move || text_style(use_studio_style().t.text.primary, 10.0),
-                )
+            Node(class: "w-full flex-row justify-between items-center") {
+                Text(spec.name, class: "text-[10px] text-foreground")
                 Badge(
                     label: "LIVE",
                     variant: BadgeVariant::Success,
-                    nv_style: move || {
-                        let s = use_studio_style();
-                        s.compact_control(
-                            badge_dims(34.0, 15.0),
-                            2,
-                            s.t.radius.sm as u32,
-                            None,
-                        )
-                    },
+                    class: "min-w-[34px] min-h-[15px] shrink-0 px-0.5 rounded-sm",
                 )
             }
-            Text(
-                spec.pipeline,
-                style: move || text_style(use_studio_style().t.text.tertiary, 9.0),
-            )
+            Text(spec.pipeline, class: "text-[9px] text-muted-foreground")
             Text(
                 move || {
                     store.sync.with(|sy| {
@@ -350,7 +211,7 @@ fn host_card(store: StudioStore, spec: &'static HostSurfaceSpec) -> impl View {
                         )
                     })
                 },
-                style: move || text_style(use_studio_style().t.text.secondary, 9.0),
+                class: "text-[9px] text-muted-foreground",
             )
         }
     }
@@ -359,10 +220,9 @@ fn host_card(store: StudioStore, spec: &'static HostSurfaceSpec) -> impl View {
 fn hosts_grid_rows(store: StudioStore, chunk_size: usize) -> impl View {
     let mut grid = Node::new()
         .test_id("wb-hosts-grid")
-        .style(TypedStyle::new().width_pct(100.0).flex_shrink(0.0).flex_col().gap(6.0));
+        .class(tw!("w-full shrink-0 flex-col gap-1.5"));
     for chunk in HOST_SURFACES.chunks(chunk_size) {
-        let mut row = Node::new()
-            .style(TypedStyle::new().width_pct(100.0).flex_shrink(0.0).flex_row().gap(6.0));
+        let mut row = Node::new().class(tw!("w-full shrink-0 flex-row gap-1.5"));
         for spec in chunk {
             row = row.child(host_card(store, spec));
         }
@@ -381,16 +241,14 @@ pub(crate) fn WorkbenchView(is_mobile: Prop<bool>) -> impl View {
             TabTrigger(
                 value: p.as_str(),
                 test_id: tid,
-                nv_style: move || {
-                    let s = use_studio_style();
+                class: move || {
                     let active = store.workbench.with(|w| w.state.preset == p);
-                    s.compact_control(
-                        TypedStyle::new().flex_1().height_px(24.0),
-                        2,
-                        s.m.pill_radius,
-                        Some(active),
-                    )
+                    cn((
+                        tw!("flex-1 h-6 px-0.5"),
+                        studio_control_class(active, true),
+                    ))
                 },
+                nv_style: move || use_studio_style().xray_control(),
             ) {
                 {lbl}
             }
@@ -407,30 +265,18 @@ pub(crate) fn WorkbenchView(is_mobile: Prop<bool>) -> impl View {
             Card(
                 variant: CardVariant::Outlined,
                 test_id: "wb-controls",
-                padding: 8.0,
-                gap: 5.0,
-                nv_style: move || {
-                    let s = use_studio_style();
-                    s.card_surface(8, 5, s.t.surface.base, s.m.button_radius)
-                },
+                class: "w-full shrink-0 p-2 gap-[5px] bg-surface rounded-md border border-border",
+                nv_style: move || use_studio_style().xray_card(),
             ) {
                 Node(
-                    style: move || {
-                        let s = use_studio_style();
-                        TypedStyle::new()
-                            .width_pct(100.0)
-                            .flex_shrink(0.0)
-                            .flex_row()
-                            .gap(4.0)
-                            .align_items(FlexAlign::Center)
-                            .framed(s.row())
-                    },
+                    class: "w-full shrink-0 flex-row gap-1 items-center",
+                    style: move || use_studio_style().xray_row(),
                 ) {
-                    Node(style: TypedStyle::new().flex_1()) {
+                    Node(class: "flex-1") {
                         TabsRoot(
                             value: move || Some(store.workbench.with(|w| w.state.preset.as_str())),
                             id_prefix: "wb-preset",
-                            nv_style: TypedStyle::new().width_pct(100.0).gap(0.0),
+                            class: "w-full gap-0",
                             on_change: move |next: String| {
                                 let p = parse_preset(&next);
                                 store.update(|st| st.set_workbench_preset(p));
@@ -438,14 +284,7 @@ pub(crate) fn WorkbenchView(is_mobile: Prop<bool>) -> impl View {
                         ) {
                             TabList(
                                 accessibility_label: "Workbench viewport preset",
-                                nv_style: TypedStyle::new()
-                                    .width_pct(100.0)
-                                    .flex_row()
-                                    .gap(4.0)
-                                    .padding(0.0)
-                                    .bg(ColorRgba::TRANSPARENT)
-                                    .border(0.0, ColorRgba::TRANSPARENT)
-                                    .radius(0.0),
+                                class: "w-full flex-row gap-1 p-0 bg-transparent border-0 rounded-none",
                             ) {
                                 {preset_tab(WorkbenchPreset::All, "wb-preset-all", "All (3)")}
                                 {preset_tab(
@@ -470,16 +309,14 @@ pub(crate) fn WorkbenchView(is_mobile: Prop<bool>) -> impl View {
                         variant: ButtonVariant::Secondary,
                         size: ButtonSize::Sm,
                         test_id: "wb-toggle-chrome",
-                        nv_style: move || {
-                            let s = use_studio_style();
+                        class: move || {
                             let show = store.workbench.with(|w| w.state.show_device_chrome);
-                            s.compact_control(
-                                fixed_dims(56.0, 24.0),
-                                2,
-                                s.m.pill_radius,
-                                Some(show),
-                            )
+                            cn((
+                                tw!("w-[56px] h-6 min-h-6 shrink-0 px-0.5"),
+                                studio_control_class(show, true),
+                            ))
                         },
+                        nv_style: move || use_studio_style().xray_control(),
                         on_press: move |()| store.update(|st| st.toggle_workbench_chrome()),
                     ) {
                         "Chrome"
@@ -502,36 +339,28 @@ pub(crate) fn WorkbenchView(is_mobile: Prop<bool>) -> impl View {
                         })
                     },
                     test_id: "wb-live-tokens",
-                    style: move || text_style(use_studio_style().t.text.tertiary, 10.0),
+                    class: "text-[10px] text-muted-foreground",
                 )
             }
         },
         view! {
             Node(
                 with: scroll_mod(),
-                style: move || {
-                    let s = use_studio_style();
-                    TypedStyle::new()
-                        .width_pct(100.0)
-                        .flex_1()
-                        .flex_col()
-                        .gap(s.m.list_gap as f32)
-                        .framed(s.row())
-                },
+                class: "w-full flex-1 flex-col gap-2",
+                style: move || use_studio_style().xray_row(),
             ) {
                 Node(
                     test_id: "wb-viewport-grid",
                     with: viewport_attrs,
-                    style: move || {
-                        TypedStyle::new()
-                            .width_pct(100.0)
-                            .flex_shrink(0.0)
-                            .flex_direction(if is_mobile.get() {
-                                FlexDirection::Column
+                    class: move || {
+                        cn((
+                            tw!("w-full shrink-0 gap-1.5"),
+                            if is_mobile.get() {
+                                tw!("flex-col")
                             } else {
-                                FlexDirection::Row
-                            })
-                            .gap(6.0)
+                                tw!("flex-row")
+                            },
+                        ))
                     },
                 ) {
                     {Show::new(
@@ -581,39 +410,26 @@ pub(crate) fn WorkbenchView(is_mobile: Prop<bool>) -> impl View {
                 Card(
                     variant: CardVariant::Outlined,
                     test_id: "wb-telemetry-banner",
-                    padding: 7.0,
-                    gap: 6.0,
-                    nv_style: move || {
-                        let s = use_studio_style();
-                        s.card_surface(7, 6, s.t.surface.base, s.m.button_radius)
-                            .flex_row()
-                            .justify_content(FlexJustify::SpaceBetween)
-                            .align_items(FlexAlign::Center)
-                    },
+                    class: "w-full shrink-0 flex-row justify-between items-center p-[7px] gap-1.5 bg-surface rounded-md border border-border",
+                    nv_style: move || use_studio_style().xray_card(),
                 ) {
-                    Node(style: TypedStyle::new().flex_1().flex_col().gap(2.0)) {
-                        Text(
-                            "CONNECTED HOST SURFACES (9)",
-                            style: move || text_style(use_studio_style().t.text.primary, 10.0),
-                        )
+                    Node(class: "flex-1 flex-col gap-0.5") {
+                        Text("CONNECTED HOST SURFACES (9)", class: "text-[10px] text-foreground uppercase")
                         Text(
                             move || store.sync.with(|sy| telemetry_summary(&sy.telemetry)),
-                            style: move || text_style(use_studio_style().t.text.link, 9.0),
+                            class: "text-[9px] text-accent-foreground",
                         )
                     }
                     Button(
                         variant: ButtonVariant::Secondary,
                         size: ButtonSize::Sm,
                         test_id: "wb-sync-cycle",
+                        class: cn((tw!("min-h-[22px] shrink-0 px-1"), studio_control_class(true, true))),
                         nv_style: move || {
-                            let s = use_studio_style();
                             let lbl = store.sync.with(|sy| sy.telemetry.transport.label());
-                            s.compact_control(
-                                min_w_dims(badge_min_w(lbl) as f32, 22.0),
-                                4,
-                                s.m.pill_radius,
-                                Some(true),
-                            )
+                            let mut st = TypedStyle::new().min_width_px(badge_min_w(lbl) as f32);
+                            st.merge(&use_studio_style().xray_control());
+                            st
                         },
                         on_press: move |()| store.update(|st| st.cycle_sync_transport()),
                     ) {

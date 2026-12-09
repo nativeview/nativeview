@@ -22,14 +22,14 @@ use nativeview_reactive::LocalSignal;
 use nativeview_reactive::{SharedSignal, create_effect, on_cleanup};
 #[cfg(feature = "blur")]
 use nativeview_store::Rgba;
-use nativeview_style::TypedStyle;
+use nativeview_style::{cn, tw, StyleSpec};
 use nativeview_ui::{Button, ButtonSize, ButtonVariant, Card, CardVariant};
 use nativeview_view::{View, component, table_effect, view};
 
 #[cfg(feature = "camera")]
 use nativeview_app::{DirectHostHandle, use_direct_host};
 
-use crate::ui::style::{StudioStyle, flex_dims, row_between, text_style, use_studio_style};
+use crate::ui::style::{studio_control_class, use_studio_style};
 
 #[cfg(feature = "blur")]
 const BLUR_MATERIALS: [(BlurMaterial, &str); 6] = [
@@ -41,8 +41,12 @@ const BLUR_MATERIALS: [(BlurMaterial, &str); 6] = [
     (BlurMaterial::SystemMaterial, "System"),
 ];
 
-fn media_btn_style(s: &StudioStyle, active: Option<bool>) -> TypedStyle {
-    s.compact_control(flex_dims(20.0), 3, s.m.pill_radius, active)
+fn media_btn_class(active: Option<bool>) -> StyleSpec {
+    let base = tw!("flex-1 h-5 min-h-5 px-[3px] rounded-full");
+    match active {
+        Some(a) => cn((base, studio_control_class(a, true))),
+        None => base,
+    }
 }
 
 /// Opt-in backdrop blur surface card writing `nv.blur_surface` (`BlurSurface`) rows reactively.
@@ -70,14 +74,10 @@ pub(crate) fn BlurSurfaceCard() -> impl View {
         Card(
             variant: CardVariant::Subtle,
             test_id: "studio-blur-card",
-            padding: 5.0,
-            gap: 4.0,
+            class: "p-[5px] gap-1",
         ) {
-            Node(style: row_between()) {
-                Text(
-                    "BACKDROP BLUR",
-                    style: move || text_style(use_studio_style().t.text.tertiary, 9.0),
-                )
+            Node(class: "w-full shrink-0 flex-row justify-between items-center") {
+                Text("BACKDROP BLUR", class: "text-[9px] text-muted-foreground uppercase")
                 Text(
                     move || {
                         let (_, name) = BLUR_MATERIALS[mat_idx.get() % BLUR_MATERIALS.len()];
@@ -85,33 +85,22 @@ pub(crate) fn BlurSurfaceCard() -> impl View {
                         format!("{name} ({pct}%)")
                     },
                     test_id: "studio-blur-status",
-                    style: move || text_style(use_studio_style().t.text.link, 9.0),
+                    class: "text-[9px] text-accent-foreground",
                 )
             }
             Node(
                 test_id: "studio-blur-surface",
                 with: blur_mod,
-                style: move || {
-                    let s = use_studio_style();
-                    TypedStyle::new()
-                        .width_pct(100.0)
-                        .height_px(36.0)
-                        .padding(6.0)
-                        .radius(s.m.button_radius as f32)
-                        .border(1.0, s.t.border.default)
-                },
+                class: "w-full h-9 p-1.5 rounded-md border border-border",
             ) {
-                Text(
-                    "nv.blur_surface live backdrop",
-                    style: move || text_style(use_studio_style().t.text.secondary, 10.0),
-                )
+                Text("nv.blur_surface live backdrop", class: "text-[10px] text-muted-foreground")
             }
-            Node(style: TypedStyle::new().width_pct(100.0).flex_row().gap(4.0)) {
+            Node(class: "w-full flex-row gap-1") {
                 Button(
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
                     test_id: "studio-blur-cycle",
-                    nv_style: move || media_btn_style(&use_studio_style(), None),
+                    class: media_btn_class(None),
                     on_press: move |()| mat_idx.set((mat_idx.get() + 1) % BLUR_MATERIALS.len()),
                 ) {
                     "Cycle Material"
@@ -120,9 +109,8 @@ pub(crate) fn BlurSurfaceCard() -> impl View {
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
                     test_id: "studio-blur-intensity",
-                    nv_style: move || {
-                        media_btn_style(&use_studio_style(), Some(full_intensity.get()))
-                    },
+                    class: move || media_btn_class(Some(full_intensity.get())),
+                    nv_style: move || use_studio_style().xray_control(),
                     on_press: move |()| full_intensity.set(!full_intensity.get()),
                 ) {
                     Text(move || if full_intensity.get() { "100%" } else { "50%" })
@@ -221,33 +209,20 @@ pub(crate) fn CameraHuddleStage() -> impl View {
         Card(
             variant: CardVariant::Subtle,
             test_id: "studio-camera-card",
-            padding: 5.0,
-            gap: 4.0,
+            class: "p-[5px] gap-1",
         ) {
-            Node(style: row_between()) {
-                Text(
-                    "CAMERA HUDDLE",
-                    style: move || text_style(use_studio_style().t.text.tertiary, 9.0),
-                )
+            Node(class: "w-full shrink-0 flex-row justify-between items-center") {
+                Text("CAMERA HUDDLE", class: "text-[9px] text-muted-foreground uppercase")
                 Text(
                     move || status_text_view.get(),
                     test_id: "studio-camera-status",
-                    style: move || text_style(use_studio_style().t.text.link, 9.0),
+                    class: "text-[9px] text-accent-foreground",
                 )
             }
             Node(
                 test_id: "studio-camera-preview",
                 with: preview_mod,
-                style: move || {
-                    let s = use_studio_style();
-                    TypedStyle::new()
-                        .width_pct(100.0)
-                        .height_px(64.0)
-                        .padding(6.0)
-                        .radius(s.m.button_radius as f32)
-                        .bg(s.t.surface.raised)
-                        .border(1.0, s.t.border.default)
-                },
+                class: "w-full h-16 p-1.5 rounded-md bg-card border border-border",
             ) {
                 Text(
                     move || {
@@ -259,17 +234,16 @@ pub(crate) fn CameraHuddleStage() -> impl View {
                         }
                     },
                     test_id: "studio-camera-preview-label",
-                    style: move || text_style(use_studio_style().t.text.secondary, 10.0),
+                    class: "text-[10px] text-muted-foreground",
                 )
             }
-            Node(style: TypedStyle::new().width_pct(100.0).flex_row().gap(4.0)) {
+            Node(class: "w-full flex-row gap-1") {
                 Button(
                     variant: ButtonVariant::Primary,
                     size: ButtonSize::Sm,
                     test_id: "studio-camera-toggle",
-                    nv_style: move || {
-                        media_btn_style(&use_studio_style(), Some(sid_btn_style.get() != 0))
-                    },
+                    class: move || media_btn_class(Some(sid_btn_style.get() != 0)),
+                    nv_style: move || use_studio_style().xray_control(),
                     on_press: move |()| {
                         let Some(client) = resolve_camera_client(&host_toggle) else {
                             let _ = status_toggle.set("Camera host unavailable".to_owned());
@@ -321,7 +295,7 @@ pub(crate) fn CameraHuddleStage() -> impl View {
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
                     test_id: "studio-camera-fit",
-                    nv_style: move || media_btn_style(&use_studio_style(), None),
+                    class: media_btn_class(None),
                     on_press: move |()| {
                         let next = match fit.get() {
                             CameraResizeMode::Cover => CameraResizeMode::Contain,

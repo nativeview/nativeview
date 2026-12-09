@@ -2,10 +2,9 @@
 //! (`ArrowUp`/`ArrowDown`/`Enter`/`Escape`), and click execution across views, tasks,
 //! accent themes, layout engines, and time-travel snapshots.
 
-use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_app::use_direct_host;
 use nativeview_reactive::{Memo, untrack};
-use nativeview_style::TypedStyle;
+use nativeview_style::{cn, tw, TypedStyle};
 use nativeview_tables::tables::AriaRole;
 use nativeview_ui::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Dialog, Input, ModFlags,
@@ -19,10 +18,7 @@ use crate::direct_host::{self, STUDIO_EXTERNAL_DOCS_URL};
 use crate::state::{AccentTheme, ActiveView, LayoutEngineMode, WorkspaceState};
 use crate::theme::badge_min_w;
 use crate::ui::store::use_studio;
-use crate::ui::style::{
-    StudioStyleExt, badge_dims, fixed_dims, pressable_mod, row_between, row_center, text_style,
-    use_studio_style,
-};
+use crate::ui::style::{pressable_mod, studio_control_class, use_studio_style};
 
 /// Maximum number of filtered palette results rendered concurrently so the overlay remains compact.
 pub const MAX_VISIBLE_PALETTE_ITEMS: usize = 7;
@@ -349,16 +345,7 @@ pub(crate) fn CommandPalette() -> impl View {
         })
         .close_on_escape(true)
         .close_on_backdrop(true)
-        .nv_style(move || {
-            let s = use_studio_style();
-            TypedStyle::new()
-                .width_pct(100.0)
-                .min_width_px(0.0)
-                .max_width_pct(100.0)
-                .padding(8.0)
-                .gap(6.0)
-                .radius(s.m.card_radius as f32)
-        })
+        .class(tw!("w-full min-w-0 max-w-full p-2 gap-1.5 rounded-lg"))
         .on_close(move |()| store.update(|st| st.close_palette()))
         .children(ChildrenFn::new(move || {
             let host_sub = host.clone();
@@ -366,15 +353,12 @@ pub(crate) fn CommandPalette() -> impl View {
             view! {
                 PaletteShortcuts()
 
-                Node(style: row_between()) {
-                    Node(style: row_center(6.0)) {
-                        Text(
-                            "CMD+K PALETTE",
-                            style: move || text_style(use_studio_style().t.text.link, 11.0),
-                        )
+                Node(class: "w-full shrink-0 flex-row justify-between items-center") {
+                    Node(class: "flex-row items-center gap-1.5") {
+                        Text("CMD+K PALETTE", class: "text-[11px] text-accent-foreground uppercase")
                         Text(
                             move || format!("{} matches", filtered.with(|(total, _)| *total)),
-                            style: move || text_style(use_studio_style().t.text.tertiary, 10.0),
+                            class: "text-[10px] text-muted-foreground",
                         )
                     }
                     Button(
@@ -382,10 +366,8 @@ pub(crate) fn CommandPalette() -> impl View {
                         size: ButtonSize::Sm,
                         test_id: "palette-close",
                         accessibility_label: "Close command palette",
-                        nv_style: move || {
-                            let s = use_studio_style();
-                            s.compact_control(fixed_dims(42.0, 20.0), 2, s.m.pill_radius, Some(false))
-                        },
+                        class: cn((tw!("w-[42px] h-5 min-h-5 shrink-0 px-0.5"), studio_control_class(false, true))),
+                        nv_style: move || use_studio_style().xray_control(),
                         on_press: move |()| store.update(|st| st.close_palette()),
                     ) {
                         "Esc"
@@ -424,23 +406,9 @@ pub(crate) fn CommandPalette() -> impl View {
                         view! {
                             Node(
                                 test_id: "palette-empty",
-                                style: move || {
-                                    let s = use_studio_style();
-                                    TypedStyle::new()
-                                        .width_pct(100.0)
-                                        .height_px(26.0)
-                                        .justify_content(FlexJustify::Center)
-                                        .align_items(FlexAlign::Center)
-                                        .bg(s.t.surface.sunken)
-                                        .radius(s.m.pill_radius as f32)
-                                },
+                                class: "w-full h-[26px] justify-center items-center bg-sunken rounded-full",
                             ) {
-                                Text(
-                                    "No matching commands",
-                                    style: move || {
-                                        text_style(use_studio_style().t.text.tertiary, 10.0)
-                                    },
-                                )
+                                Text("No matching commands", class: "text-[10px] text-muted-foreground")
                             }
                         }
                     },
@@ -448,13 +416,7 @@ pub(crate) fn CommandPalette() -> impl View {
                 .fallback(move || {
                     let host_for = host_list.clone();
                     view! {
-                        Node(
-                            style: TypedStyle::new()
-                                .width_pct(100.0)
-                                .flex_shrink(0.0)
-                                .flex_col()
-                                .gap(4.0),
-                        ) {
+                        Node(class: "w-full shrink-0 flex-col gap-1") {
                             {For::new(
                                 move || {
                                     filtered.with(|(_, items)| {
@@ -469,21 +431,18 @@ pub(crate) fn CommandPalette() -> impl View {
                                         Node(
                                             test_id: format!("palette-item-{idx}"),
                                             with: pressable_mod(),
-                                            style: move || {
-                                                let s = use_studio_style();
+                                            class: move || {
                                                 let is_sel = idx == selected_idx();
-                                                let bg = if is_sel {
-                                                    s.t.status.accent.subtle
-                                                } else {
-                                                    s.t.surface.raised
-                                                };
-                                                row_between()
-                                                    .height_px(26.0)
-                                                    .padding_x(8.0)
-                                                    .bg(bg)
-                                                    .radius(s.m.pill_radius as f32)
-                                                    .framed(s.control(is_sel))
+                                                cn((
+                                                    tw!("w-full shrink-0 flex-row justify-between items-center h-[26px] px-2 rounded-full border"),
+                                                    if is_sel {
+                                                        tw!("bg-accent border-accent-foreground")
+                                                    } else {
+                                                        tw!("bg-card border-border")
+                                                    },
+                                                ))
                                             },
+                                            style: move || use_studio_style().xray_control(),
                                             on_press: move |_| {
                                                 let (ran, effect) = store.update(|st| {
                                                     st.execute_palette_at_with_effect(idx)
@@ -504,30 +463,28 @@ pub(crate) fn CommandPalette() -> impl View {
                                                 }
                                             },
                                         ) {
-                                            Node(style: row_center(6.0).flex_1()) {
+                                            Node(class: "flex-row items-center gap-1.5 flex-1") {
                                                 Badge(
                                                     label: move || row.with(|(_, it)| it.category),
                                                     variant: BadgeVariant::Neutral,
+                                                    class: "min-h-4 shrink-0 px-[3px] rounded-sm",
                                                     nv_style: move || {
-                                                        let s = use_studio_style();
                                                         let cat = row.with(|(_, it)| it.category);
-                                                        s.compact_control(
-                                                            badge_dims(
-                                                                badge_min_w(cat) as f32,
-                                                                16.0,
-                                                            ),
-                                                            3,
-                                                            s.t.radius.sm as u32,
-                                                            None,
-                                                        )
+                                                        TypedStyle::new().min_width_px(badge_min_w(cat) as f32)
                                                     },
                                                 )
                                                 Text(
                                                     move || row.with(|(_, it)| it.label.clone()),
-                                                    style: move || {
-                                                        let s = use_studio_style();
+                                                    class: move || {
                                                         let is_sel = idx == selected_idx();
-                                                        text_style(s.control_fg(is_sel), 10.0)
+                                                        cn((
+                                                            tw!("text-[10px]"),
+                                                            if is_sel {
+                                                                tw!("text-foreground")
+                                                            } else {
+                                                                tw!("text-muted-foreground")
+                                                            },
+                                                        ))
                                                     },
                                                 )
                                             }
@@ -535,15 +492,7 @@ pub(crate) fn CommandPalette() -> impl View {
                                                 move || idx == selected_idx(),
                                                 || {
                                                     view! {
-                                                        Text(
-                                                            "Enter",
-                                                            style: move || {
-                                                                text_style(
-                                                                    use_studio_style().t.text.link,
-                                                                    9.0,
-                                                                )
-                                                            },
-                                                        )
+                                                        Text("Enter", class: "text-[9px] text-accent-foreground")
                                                     }
                                                 },
                                             )}

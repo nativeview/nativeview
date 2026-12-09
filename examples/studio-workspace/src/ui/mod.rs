@@ -25,7 +25,7 @@ pub mod workbench;
 
 use std::sync::{Arc, Mutex};
 
-use nativeview_abi::{ColorRgba, FlexAlign, FlexDirection, FlexJustify, InteractionEvent};
+use nativeview_abi::InteractionEvent;
 use nativeview_app::use_direct_host;
 use nativeview_interop::ContrastLevel;
 use nativeview_interop::traits::{
@@ -33,13 +33,13 @@ use nativeview_interop::traits::{
 };
 use nativeview_reactive::{Memo, ScopeId, on_cleanup, provide_context_in_scope, try_use_context};
 use nativeview_router::Routable;
-use nativeview_style::TypedStyle;
+use nativeview_style::{cn, tw, TypedStyle};
 use nativeview_sync_view::{RoomProvider, use_presence};
-use nativeview_tables::tables::FlexWrap;
 use nativeview_ui::{
     Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant,
-    ModFlags, PhysicalKeyCode, PlatformKeyStyle, ShortcutHint, ShortcutProvider, ShortcutSpec,
-    ThemeProvider, use_platform_key_style, use_shortcut, use_theme,
+    ModFlags, PhysicalKeyCode, PlatformKeyStyle, RecipeTheme, RecipeThemeProvider, ShortcutHint,
+    ShortcutProvider, ShortcutSpec, StylePreset, ThemeProvider, use_platform_key_style,
+    use_shortcut,
 };
 use nativeview_view::{
     AnyView, AriaProps, Match, Node, Prop, Show, TraitProvider, View, component, view,
@@ -64,9 +64,7 @@ use palette::CommandPalette;
 use store::{SharedWorkspace, StudioStore, use_studio};
 use stream::Stream100kPanel;
 use studio::StudioPanel;
-use style::{
-    StudioStyleExt, data_attrs_effect, fixed_dims, row_center, text_style, use_studio_style,
-};
+use style::{data_attrs_effect, studio_control_class, use_studio_style};
 use workbench::WorkbenchView;
 
 #[component]
@@ -180,25 +178,23 @@ fn StudioShell(local_meta: StudioPeerMeta, live_sync: bool) -> impl View {
         ]
     });
 
-    let root_style = move || {
-        let t = use_theme();
+    let root_class = move || {
         let is_mobile = resolved.with(|r| r.is_mobile);
-        TypedStyle::new()
-            .width_pct(100.0)
-            .height_pct(100.0)
-            .flex_direction(if is_mobile {
-                FlexDirection::Column
+        cn((
+            tw!("w-full h-full bg-background"),
+            if is_mobile {
+                tw!("flex-col")
             } else {
-                FlexDirection::Row
-            })
-            .bg(t.surface.canvas)
+                tw!("flex-row")
+            },
+        ))
     };
 
     let mut root_node = Node::new()
         .test_id("workspace-root")
         .aria(AriaProps::new().label("Aether Studio Workspace"))
         .with(root_attrs)
-        .style(root_style)
+        .class(root_class)
         .child(
             Show::new(
                 move || resolved.with(|r| r.is_mobile),
@@ -239,9 +235,11 @@ fn StudioShell(local_meta: StudioPeerMeta, live_sync: bool) -> impl View {
 
     view! {
         ThemeProvider(theme: theme_prop) {
-            ShortcutProvider() {
-                StudioGlobalShortcuts();
-                {root_node}
+            RecipeThemeProvider(theme: RecipeTheme::for_preset(StylePreset::Precision)) {
+                ShortcutProvider() {
+                    StudioGlobalShortcuts();
+                    {root_node}
+                }
             }
         }
     }
@@ -258,22 +256,28 @@ fn CenterWorkspace(
     let compact_header = compact_header.into_copy();
     let is_mobile = is_mobile.into_copy();
 
+    let center_class = move || {
+        cn((
+            tw!("flex-1 min-w-0 flex-col bg-background border border-border-subtle"),
+            if is_mobile.get() {
+                tw!("w-full")
+            } else {
+                tw!("h-full")
+            },
+        ))
+    };
+
     let center_style = move || {
         let s = use_studio_style();
-        let base = if is_mobile.get() {
-            TypedStyle::new().width_pct(100.0).min_width_px(0.0).flex_1()
-        } else {
-            TypedStyle::new().flex_1().min_width_px(0.0).height_pct(100.0)
-        };
-        base.flex_col()
+        let mut st = TypedStyle::new()
             .padding(pad.get() as f32)
-            .gap(s.m.main_gap as f32)
-            .bg(s.t.surface.canvas)
-            .framed(s.panel())
+            .gap(s.m.main_gap as f32);
+        st.merge(&s.xray_panel());
+        st
     };
 
     view! {
-        Node(test_id: "center-workspace", style: center_style) {
+        Node(test_id: "center-workspace", class: center_class, style: center_style) {
             WorkspaceHeader(
                 title: move || store.nav.with(|n| n.active_view.title()),
                 compact_header: compact_header,
@@ -285,7 +289,7 @@ fn CenterWorkspace(
                 move || store.nav.with(|n| n.palette_open),
                 || {
                     view! {
-                        Node(style: TypedStyle::new().width_pct(100.0).flex_1().flex_col()) {
+                        Node(class: "w-full flex-1 flex-col") {
                             CommandPalette()
                         }
                     }
@@ -351,46 +355,25 @@ fn WorkspaceHeader(title: Prop<&'static str>, compact_header: Prop<bool>) -> imp
     view! {
         Card(
             variant: CardVariant::Outlined,
-            padding: 6.0,
-            gap: 6.0,
-            nv_style: move || {
-                let s = use_studio_style();
-                TypedStyle::new()
-                    .width_pct(100.0)
-                    .min_width_px(0.0)
-                    .flex_shrink(0.0)
-                    .flex_row()
-                    .flex_wrap(FlexWrap::Wrap)
-                    .justify_content(FlexJustify::SpaceBetween)
-                    .align_items(FlexAlign::Center)
-                    .padding_xy(8.0, 6.0)
-                    .gap(6.0)
-                    .bg(s.t.surface.base)
-                    .radius(s.m.button_radius as f32)
-                    .framed(s.card())
-            },
+            class: "w-full min-w-0 shrink-0 flex-row flex-wrap justify-between items-center px-2 py-1.5 gap-1.5 bg-surface rounded-md border border-border",
+            nv_style: move || use_studio_style().xray_card(),
         ) {
-            Text(
-                move || title.get(),
-                style: move || text_style(use_studio_style().t.text.primary, 12.0),
-            )
-            Node(style: row_center(5.0).flex_wrap(FlexWrap::Wrap).min_width_px(0.0)) {
+            Text(move || title.get(), class: "text-[12px] text-foreground")
+            Node(class: "flex-row items-center gap-[5px] flex-wrap min-w-0") {
                 OnlineRoster(compact: compact_header)
                 Button(
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
                     test_id: "btn-command-palette",
                     accessibility_label: "Open Cmd+K Command Palette",
-                    nv_style: move || {
-                        let s = use_studio_style();
+                    class: move || {
                         let palette_open = store.nav.with(|n| n.palette_open);
-                        s.compact_control(
-                            fixed_dims(52.0, 22.0),
-                            2,
-                            s.m.pill_radius,
-                            Some(palette_open),
-                        )
+                        cn((
+                            tw!("w-[52px] h-[22px] min-h-[22px] shrink-0 px-0.5 py-0"),
+                            studio_control_class(palette_open, true),
+                        ))
                     },
+                    nv_style: move || use_studio_style().xray_control(),
                     on_press: move |()| {
                         store.update(|st| st.toggle_palette());
                         let services = store.services();
@@ -400,32 +383,35 @@ fn WorkspaceHeader(title: Prop<&'static str>, compact_header: Prop<bool>) -> imp
                     ShortcutHint(
                         spec: ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK),
                         nv_style: move || {
-                            let s = use_studio_style();
                             let palette_open = store.nav.with(|n| n.palette_open);
+                            let theme = nativeview_view::use_theme_values();
+                            let color = if palette_open {
+                                theme.color(nativeview_style::SemanticColor::Foreground)
+                            } else {
+                                theme.color(nativeview_style::SemanticColor::MutedForeground)
+                            };
                             TypedStyle::new()
-                                .bg(ColorRgba::TRANSPARENT)
-                                .border(0.0, ColorRgba::TRANSPARENT)
+                                .bg(nativeview_abi::ColorRgba::TRANSPARENT)
+                                .border(0.0, nativeview_abi::ColorRgba::TRANSPARENT)
                                 .padding(0.0)
                                 .font_size(10.0)
-                                .color(s.control_fg(palette_open))
+                                .color(color)
                         },
                     )
                 }
                 Badge(
                     label: move || status_pill_label.get(),
                     variant: BadgeVariant::Neutral,
+                    class: cn((
+                        tw!("h-[22px] shrink-0 px-1 py-0"),
+                        studio_control_class(true, true),
+                    )),
                     nv_style: move || {
                         let s = use_studio_style();
                         let min_w = status_pill_label.with(|l| badge_min_w(l)) as f32;
-                        TypedStyle::new()
-                            .min_width_px(min_w)
-                            .height_px(22.0)
-                            .flex_shrink(0.0)
-                            .stretch_col()
-                            .padding_xy(4.0, 0.0)
-                            .bg(s.t.status.accent.subtle)
-                            .radius(s.m.pill_radius as f32)
-                            .framed(s.control(true))
+                        let mut st = TypedStyle::new().min_width_px(min_w);
+                        st.merge(&s.xray_control());
+                        st
                     },
                 )
             }

@@ -5,15 +5,13 @@
 //! - [`RemoteCursorsOverlay`]: dedicated leaf component reading ONLY `presence_cursor_signal`
 //!   (`use_presence_reader`), so 30 Hz remote cursor moves never mutate the main Studio shell.
 
-use nativeview_abi::{FlexAlign, FlexDirection, FlexJustify};
 use nativeview_reactive::{LocalSignal, untrack};
-use nativeview_style::TypedStyle;
+use nativeview_style::{cn, tw, TypedStyle};
 use nativeview_sync::RoomStatus;
 use nativeview_sync_view::{
     LiveInputSlot, LiveSlot, use_presence_reader, use_room_status, use_synced_counter,
     use_synced_list, use_synced_state,
 };
-use nativeview_tables::tables::FlexWrap;
 use nativeview_ui::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Input,
 };
@@ -24,10 +22,7 @@ use crate::collab::{
     WORKSPACE_TITLE_KEY, peer_tone,
 };
 use crate::theme::badge_min_w;
-use crate::ui::style::{
-    badge_dims, data_attrs_effect, min_w_dims, row_between, row_center, text_style,
-    use_studio_style,
-};
+use crate::ui::style::{data_attrs_effect, studio_control_class, use_studio_style};
 
 fn status_display(status: RoomStatus) -> (&'static str, &'static str, BadgeVariant) {
     match status {
@@ -61,21 +56,15 @@ pub(crate) fn OnlineRoster(compact: Prop<bool>) -> impl View {
         Node(
             test_id: "collab-online-roster",
             with: roster_attrs,
-            style: row_center(4.0).flex_wrap(FlexWrap::Wrap).min_width_px(0.0),
+            class: "flex-row items-center gap-1 flex-wrap min-w-0",
         ) {
             Badge(
                 test_id: "collab-room-status",
                 label: move || status_display(status.get()).0,
                 variant: move || status_display(status.get()).2,
+                class: "min-h-5 shrink-0 px-1 py-0 rounded-full",
                 nv_style: move || {
-                    let s = use_studio_style();
-                    let status_text = status_display(status.get()).0;
-                    s.compact_control(
-                        badge_dims(badge_min_w(status_text) as f32, 20.0),
-                        4,
-                        s.m.pill_radius,
-                        None,
-                    )
+                    TypedStyle::new().min_width_px(badge_min_w(status_display(status.get()).0) as f32)
                 },
             )
 
@@ -83,15 +72,10 @@ pub(crate) fn OnlineRoster(compact: Prop<bool>) -> impl View {
                 test_id: "collab-online-count",
                 label: move || format!("{} online", presence.online_count()),
                 variant: BadgeVariant::Neutral,
+                class: "min-h-5 shrink-0 px-1 py-0 rounded-full",
                 nv_style: move || {
-                    let s = use_studio_style();
                     let online_label = format!("{} online", presence.online_count());
-                    s.compact_control(
-                        badge_dims(badge_min_w(&online_label) as f32, 20.0),
-                        4,
-                        s.m.pill_radius,
-                        None,
-                    )
+                    TypedStyle::new().min_width_px(badge_min_w(&online_label) as f32)
                 },
             );
 
@@ -101,7 +85,7 @@ pub(crate) fn OnlineRoster(compact: Prop<bool>) -> impl View {
                     view! {
                         Node(
                             test_id: "collab-peer-roster",
-                            style: row_center(3.0).flex_shrink(0.0),
+                            class: "flex-row items-center gap-[3px] shrink-0",
                         ) {
                             {For::new(
                                 move || {
@@ -132,31 +116,26 @@ pub(crate) fn OnlineRoster(compact: Prop<bool>) -> impl View {
                                     view! {
                                         Node(
                                             test_id: format!("collab-peer-{raw_pid}"),
+                                            class: "h-5 shrink-0 flex-row items-center justify-center px-1.5 rounded-full",
                                             style: move || {
                                                 let s = use_studio_style();
                                                 row.with(|(_, chip_label, color_idx)| {
                                                     let tone = peer_tone(&s.t, *color_idx);
                                                     TypedStyle::new()
                                                         .min_width_px(badge_min_w(chip_label) as f32)
-                                                        .height_px(20.0)
-                                                        .flex_shrink(0.0)
-                                                        .flex_row()
-                                                        .align_items(FlexAlign::Center)
-                                                        .justify_content(FlexJustify::Center)
-                                                        .padding_xy(6.0, 0.0)
                                                         .bg(tone.solid)
                                                         .border(1.0, tone.border)
-                                                        .radius(s.m.pill_radius as f32)
                                                 })
                                             },
                                         ) {
                                             Text(
                                                 move || row.with(|(_, label, _)| label.clone()),
+                                                class: "text-[10px]",
                                                 style: move || {
                                                     let s = use_studio_style();
                                                     let color_idx = row.with(|(_, _, idx)| *idx);
                                                     let tone = peer_tone(&s.t, color_idx);
-                                                    text_style(tone.on_solid, 10.0)
+                                                    TypedStyle::new().color(tone.on_solid)
                                                 },
                                             )
                                         }
@@ -174,16 +153,11 @@ pub(crate) fn OnlineRoster(compact: Prop<bool>) -> impl View {
                                                 format!("+{extra}")
                                             },
                                             variant: BadgeVariant::Neutral,
+                                            class: "min-h-5 shrink-0 px-[3px] py-0 rounded-full",
                                             nv_style: move || {
-                                                let s = use_studio_style();
                                                 let extra = presence.peers_meta().len().saturating_sub(4);
                                                 let more = format!("+{extra}");
-                                                s.compact_control(
-                                                    badge_dims(badge_min_w(&more) as f32, 20.0),
-                                                    3,
-                                                    s.m.pill_radius,
-                                                    None,
-                                                )
+                                                TypedStyle::new().min_width_px(badge_min_w(&more) as f32)
                                             },
                                         )
                                     }
@@ -238,45 +212,28 @@ pub(crate) fn LiveCollabBar(compact: Prop<bool>) -> impl View {
                 .gap(4.0),
         )
         .child(view! {
-            Node(style: row_between().flex_wrap(FlexWrap::Wrap).min_width_px(0.0).gap(6.0)) {
-                Node(style: row_center(6.0).flex_1().min_width_px(0.0)) {
+            Node(class: "w-full shrink-0 flex-row flex-wrap justify-between items-center min-w-0 gap-1.5") {
+                Node(class: "flex-row items-center gap-1.5 flex-1 min-w-0") {
                     Badge(
                         label: "SYNC ROOM",
                         variant: BadgeVariant::Accent,
-                        nv_style: move || {
-                            let s = use_studio_style();
-                            s.compact_control(
-                                badge_dims(badge_min_w("SYNC ROOM") as f32, 18.0),
-                                4,
-                                s.m.pill_radius,
-                                None,
-                            )
-                        },
+                        class: "min-h-[18px] shrink-0 px-1 py-0 rounded-full",
+                        nv_style: TypedStyle::new().min_width_px(badge_min_w("SYNC ROOM") as f32),
                     )
                     Text(
                         move || (*title.get()).clone(),
                         test_id: "collab-title-value",
-                        style: move || {
-                            let s = use_studio_style();
-                            text_style(s.t.text.primary, 11.0)
-                                .flex_shrink(1.0)
-                                .min_width_px(0.0)
-                        },
+                        class: "text-[11px] text-foreground shrink min-w-0",
                     )
                 }
                 Badge(
                     test_id: "collab-edits-count",
                     label: move || format!("{} edits", edits.value()),
                     variant: BadgeVariant::Neutral,
+                    class: "min-h-[18px] shrink-0 px-1 rounded-full",
                     nv_style: move || {
-                        let s = use_studio_style();
                         let edits_label = format!("{} edits", edits.value());
-                        s.compact_control(
-                            badge_dims(badge_min_w(&edits_label) as f32, 18.0),
-                            4,
-                            s.m.pill_radius,
-                            None,
-                        )
+                        TypedStyle::new().min_width_px(badge_min_w(&edits_label) as f32)
                     },
                 )
             }
@@ -284,12 +241,7 @@ pub(crate) fn LiveCollabBar(compact: Prop<bool>) -> impl View {
         .child(view! {
             Node(
                 test_id: "collab-notes-list",
-                style: TypedStyle::new()
-                    .width_pct(100.0)
-                    .flex_row()
-                    .flex_wrap(FlexWrap::Wrap)
-                    .align_items(FlexAlign::Center)
-                    .gap(4.0),
+                class: "w-full flex-row flex-wrap items-center gap-1",
             ) {
                 {Show::new(
                     move || notes.items().is_empty(),
@@ -297,7 +249,7 @@ pub(crate) fn LiveCollabBar(compact: Prop<bool>) -> impl View {
                         view! {
                             Text(
                                 "Shared notes sync live across Browser WASM, Native QUIC, and 0-JS HTTP/2 DSD",
-                                style: move || text_style(use_studio_style().t.text.tertiary, 10.0),
+                                class: "text-[10px] text-muted-foreground",
                             )
                         }
                     },
@@ -318,21 +270,11 @@ pub(crate) fn LiveCollabBar(compact: Prop<bool>) -> impl View {
                             view! {
                                 Node(
                                     test_id: move || format!("collab-note-{}", row.with(|(_, idx, _)| *idx)),
-                                    style: move || {
-                                        let s = use_studio_style();
-                                        TypedStyle::new()
-                                            .flex_row()
-                                            .align_items(FlexAlign::Center)
-                                            .gap(4.0)
-                                            .padding_xy(6.0, 2.0)
-                                            .bg(s.t.surface.subtle)
-                                            .border(1.0, s.t.border.default)
-                                            .radius(s.m.pill_radius as f32)
-                                    },
+                                    class: "flex-row items-center gap-1 px-1.5 py-0.5 bg-subtle border border-border rounded-full",
                                 ) {
                                     Text(
                                         move || row.with(|(_, _, val)| val.clone()),
-                                        style: move || text_style(use_studio_style().t.text.primary, 10.0),
+                                        class: "text-[10px] text-foreground",
                                     )
                                     Button(
                                         variant: ButtonVariant::Ghost,
@@ -341,15 +283,7 @@ pub(crate) fn LiveCollabBar(compact: Prop<bool>) -> impl View {
                                             format!("collab-note-del-{}", row.with(|(_, idx, _)| *idx))
                                         },
                                         accessibility_label: "Remove shared note",
-                                        nv_style: move || {
-                                            let s = use_studio_style();
-                                            s.compact_control(
-                                                badge_dims(16.0, 16.0),
-                                                0,
-                                                s.m.pill_radius,
-                                                None,
-                                            )
-                                        },
+                                        class: "min-w-4 min-h-4 shrink-0 px-0 rounded-full",
                                         on_press: move |()| {
                                             notes.remove(item_id);
                                             edits.increment(1);
@@ -365,13 +299,15 @@ pub(crate) fn LiveCollabBar(compact: Prop<bool>) -> impl View {
             }
         });
 
-    let input_row_style = move || {
-        let base = row_center(4.0).min_width_px(0.0);
-        if compact.get() {
-            base.width_pct(100.0)
-        } else {
-            base.flex_1()
-        }
+    let input_row_class = move || {
+        cn((
+            tw!("flex-row items-center gap-1 min-w-0"),
+            if compact.get() {
+                tw!("w-full")
+            } else {
+                tw!("flex-1")
+            },
+        ))
     };
 
     let input_slot = LiveInputSlot::new("studio-collab-input")
@@ -381,15 +317,15 @@ pub(crate) fn LiveCollabBar(compact: Prop<bool>) -> impl View {
                 .width_pct(100.0)
                 .min_width_px(0.0)
                 .flex_direction(if compact.get() {
-                    FlexDirection::Column
+                    nativeview_abi::FlexDirection::Column
                 } else {
-                    FlexDirection::Row
+                    nativeview_abi::FlexDirection::Row
                 })
                 .gap(6.0)
         })
         .child(view! {
-            Node(style: input_row_style) {
-                Node(style: TypedStyle::new().flex_1().min_width_px(0.0)) {
+            Node(class: input_row_class) {
+                Node(class: "flex-1 min-w-0") {
                     Input(
                         test_id: "collab-title-input",
                         placeholder: "Update synced room title...",
@@ -403,14 +339,11 @@ pub(crate) fn LiveCollabBar(compact: Prop<bool>) -> impl View {
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
                     test_id: "collab-title-save",
+                    class: cn((tw!("min-h-8 shrink-0 px-1.5"), studio_control_class(true, false))),
                     nv_style: move || {
-                        let s = use_studio_style();
-                        s.compact_control(
-                            min_w_dims(badge_min_w("Set Title") as f32, 32.0),
-                            6,
-                            s.m.button_radius,
-                            Some(true),
-                        )
+                        let mut st = TypedStyle::new().min_width_px(badge_min_w("Set Title") as f32);
+                        st.merge(&use_studio_style().xray_control());
+                        st
                     },
                     on_press: move |()| commit_title(),
                 ) {
@@ -419,8 +352,8 @@ pub(crate) fn LiveCollabBar(compact: Prop<bool>) -> impl View {
             }
         })
         .child(view! {
-            Node(style: input_row_style) {
-                Node(style: TypedStyle::new().flex_1().min_width_px(0.0)) {
+            Node(class: input_row_class) {
+                Node(class: "flex-1 min-w-0") {
                     Input(
                         test_id: "collab-note-input",
                         placeholder: "Add synced collaborative note...",
@@ -434,15 +367,8 @@ pub(crate) fn LiveCollabBar(compact: Prop<bool>) -> impl View {
                     variant: ButtonVariant::Primary,
                     size: ButtonSize::Sm,
                     test_id: "collab-note-add",
-                    nv_style: move || {
-                        let s = use_studio_style();
-                        s.compact_control(
-                            min_w_dims(badge_min_w("+ Note") as f32, 32.0),
-                            6,
-                            s.m.button_radius,
-                            None,
-                        )
-                    },
+                    class: "min-h-8 shrink-0 px-1.5 py-0 rounded-md",
+                    nv_style: TypedStyle::new().min_width_px(badge_min_w("+ Note") as f32),
                     on_press: move |()| commit_note(),
                 ) {
                     "+ Note"
@@ -454,12 +380,8 @@ pub(crate) fn LiveCollabBar(compact: Prop<bool>) -> impl View {
         Card(
             variant: CardVariant::Outlined,
             test_id: "collab-live-bar",
-            padding: 6.0,
-            gap: 5.0,
-            nv_style: move || {
-                let s = use_studio_style();
-                s.card_surface(6, 5, s.t.surface.base, s.m.button_radius)
-            },
+            class: "w-full shrink-0 p-1.5 gap-[5px] bg-surface rounded-md border border-border",
+            nv_style: move || use_studio_style().xray_card(),
         ) {
             {output_slot}
             {input_slot}
@@ -475,17 +397,11 @@ pub(crate) fn LiveCollabBar(compact: Prop<bool>) -> impl View {
 pub(crate) fn RemoteCursorsOverlay() -> impl View {
     let presence = use_presence_reader::<StudioPeerMeta>();
 
-    let overlay_style = TypedStyle::new()
-        .position_fixed()
-        .inset_left_px(0.0)
-        .inset_top_px(0.0)
-        .width_px(0.0)
-        .height_px(0.0)
-        .z_index(500)
-        .pointer_events_none();
-
     view! {
-        Node(test_id: "remote-cursors-overlay", style: overlay_style) {
+        Node(
+            test_id: "remote-cursors-overlay",
+            class: "fixed left-0 top-0 w-0 h-0 z-[500] pointer-events-none",
+        ) {
             {For::new(
                 move || {
                     presence
@@ -525,34 +441,26 @@ pub(crate) fn RemoteCursorsOverlay() -> impl View {
                         row.with(|(_, _, color_idx, x, y)| {
                             let tone = peer_tone(&s.t, *color_idx);
                             TypedStyle::new()
-                                .position_fixed()
-                                .inset_left_px(0.0)
-                                .inset_top_px(0.0)
                                 .translate(*x, *y)
-                                .z_index(501)
-                                .pointer_events_none()
-                                .flex_row()
-                                .align_items(FlexAlign::Center)
-                                .gap(3.0)
-                                .padding_xy(6.0, 2.0)
                                 .bg(tone.solid)
                                 .border(1.0, tone.border)
-                                .radius(s.m.pill_radius as f32)
                         })
                     };
                     view! {
                         Node(
                             test_id: format!("remote-cursor-{raw_pid}"),
                             with: cursor_attrs,
+                            class: "fixed left-0 top-0 z-[501] pointer-events-none flex-row items-center gap-[3px] px-1.5 py-0.5 rounded-full",
                             style: cursor_style,
                         ) {
                             Text(
                                 move || row.with(|(_, label, _, _, _)| format!("> {label}")),
+                                class: "text-[10px]",
                                 style: move || {
                                     let s = use_studio_style();
                                     let color_idx = row.with(|(_, _, idx, _, _)| *idx);
                                     let tone = peer_tone(&s.t, color_idx);
-                                    text_style(tone.on_solid, 10.0)
+                                    TypedStyle::new().color(tone.on_solid)
                                 },
                             )
                         }

@@ -8,16 +8,13 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_reactive::{LocalSignal, Memo, untrack};
-use nativeview_style::TypedStyle;
+use nativeview_style::{cn, tw, TypedStyle};
 use nativeview_tables::tables::Scroll;
 use nativeview_view::{For, Prop, Show, View, component, table_effect, view};
 
 use crate::ui::store::use_studio;
-use crate::ui::style::{
-    StudioStyleExt, data_attrs_effect, pressable_mod, row_between, text_style, use_studio_style,
-};
+use crate::ui::style::{data_attrs_effect, pressable_mod, studio_control_class, use_studio_style};
 use crate::virtual_list::{
     DEFAULT_STREAM_ROW_COUNT, StreamVirtualEngine, VirtualRowMeta, VirtualSlice,
 };
@@ -85,29 +82,10 @@ pub(crate) fn Stream100kPanel(is_mobile: Prop<bool>) -> impl View {
         }
     });
 
-    let accent_jump_btn = move || {
-        let s = use_studio_style();
-        TypedStyle::new()
-            .flex_1()
-            .height_px(26.0)
-            .justify_content(FlexJustify::Center)
-            .align_items(FlexAlign::Center)
-            .bg(s.t.status.accent.subtle)
-            .radius(s.m.pill_radius as f32)
-            .border(1.0, s.control(true).color)
-    };
-    let page_btn = move || {
-        let s = use_studio_style();
-        TypedStyle::new()
-            .width_px(34.0)
-            .height_px(26.0)
-            .flex_shrink(0.0)
-            .justify_content(FlexJustify::Center)
-            .align_items(FlexAlign::Center)
-            .bg(s.t.surface.subtle)
-            .radius(s.m.pill_radius as f32)
-            .framed(s.control(false))
-    };
+    let accent_jump_class =
+        tw!("flex-1 h-[26px] justify-center items-center bg-accent rounded-full border border-accent-foreground");
+    let page_btn_class =
+        tw!("w-[34px] h-[26px] shrink-0 justify-center items-center bg-subtle rounded-full border border-border");
 
     let viewport_attrs = data_attrs_effect(move || {
         snap.with(|sp| {
@@ -133,114 +111,82 @@ pub(crate) fn Stream100kPanel(is_mobile: Prop<bool>) -> impl View {
     (
         view! {
             Node(
-                style: move || {
-                    let s = use_studio_style();
-                    TypedStyle::new()
-                        .width_pct(100.0)
-                        .flex_shrink(0.0)
-                        .flex_row()
-                        .gap(5.0)
-                        .framed(s.row())
-                },
+                class: "w-full shrink-0 flex-row gap-[5px]",
+                style: move || use_studio_style().xray_row(),
             ) {
                 Node(
                     test_id: "stream-jump-top",
                     with: pressable_mod(),
-                    style: move || {
-                        let s = use_studio_style();
-                        TypedStyle::new()
-                            .flex_1()
-                            .height_px(26.0)
-                            .justify_content(FlexJustify::Center)
-                            .align_items(FlexAlign::Center)
-                            .bg(s.t.surface.base)
-                            .radius(s.m.pill_radius as f32)
-                            .framed(s.control(false))
-                    },
+                    class: "flex-1 h-[26px] justify-center items-center bg-surface rounded-full border border-border",
+                    style: move || use_studio_style().xray_control(),
                     on_press: move |_| {
                         store.update(|st| st.set_stream_scroll_offset(0));
                         request_viewport_scroll(0.0);
                     },
                 ) {
-                    Text(
-                        "#0",
-                        style: move || text_style(use_studio_style().t.text.primary, 10.0),
-                    )
+                    Text("#0", class: "text-[10px] text-foreground")
                 }
                 Node(
                     test_id: "stream-jump-50k",
                     with: pressable_mod(),
-                    style: accent_jump_btn,
+                    class: accent_jump_class.clone(),
+                    style: move || use_studio_style().xray_control(),
                     on_press: move |_| {
                         let y = untrack(|| snap.with(|sp| sp.offset_50k));
                         store.update(|st| st.set_stream_scroll_offset(y));
                         request_viewport_scroll(0.0);
                     },
                 ) {
-                    Text(
-                        "#50k",
-                        style: move || text_style(use_studio_style().t.text.link, 10.0),
-                    )
+                    Text("#50k", class: "text-[10px] text-accent-foreground")
                 }
                 Node(
                     test_id: "stream-jump-end",
                     with: pressable_mod(),
-                    style: accent_jump_btn,
+                    class: accent_jump_class,
+                    style: move || use_studio_style().xray_control(),
                     on_press: move |_| {
                         let y = untrack(|| snap.with(|sp| sp.offset_end));
                         store.update(|st| st.set_stream_scroll_offset(y));
                         request_viewport_scroll(99_999.0);
                     },
                 ) {
-                    Text(
-                        "#99,999",
-                        style: move || text_style(use_studio_style().t.text.link, 10.0),
-                    )
+                    Text("#99,999", class: "text-[10px] text-accent-foreground")
                 }
                 Node(
                     test_id: "stream-page-up",
                     with: pressable_mod(),
-                    style: page_btn,
+                    class: page_btn_class.clone(),
+                    style: move || use_studio_style().xray_control(),
                     on_press: move |_| {
                         let y = untrack(|| snap.with(|sp| sp.page_up_y));
                         store.update(|st| st.set_stream_scroll_offset(y));
                     },
                 ) {
-                    Text(
-                        "Up",
-                        style: move || text_style(use_studio_style().t.text.secondary, 10.0),
-                    )
+                    Text("Up", class: "text-[10px] text-muted-foreground")
                 }
                 Node(
                     test_id: "stream-page-down",
                     with: pressable_mod(),
-                    style: page_btn,
+                    class: page_btn_class,
+                    style: move || use_studio_style().xray_control(),
                     on_press: move |_| {
                         let y = untrack(|| snap.with(|sp| sp.page_down_y));
                         store.update(|st| st.set_stream_scroll_offset(y));
                     },
                 ) {
-                    Text(
-                        "Dn",
-                        style: move || text_style(use_studio_style().t.text.secondary, 10.0),
-                    )
+                    Text("Dn", class: "text-[10px] text-muted-foreground")
                 }
                 Node(
                     test_id: "stream-toggle-heights",
                     with: pressable_mod(),
-                    style: move || {
-                        let s = use_studio_style();
+                    class: move || {
                         let var_h = snap.with(|sp| sp.variable_heights);
-                        TypedStyle::new()
-                            .width_px(48.0)
-                            .height_px(26.0)
-                            .flex_shrink(0.0)
-                            .justify_content(FlexJustify::Center)
-                            .align_items(FlexAlign::Center)
-                            .bg(s.control_bg(var_h))
-                            .radius(s.m.pill_radius as f32)
-                            .framed(s.control(var_h))
+                        cn((
+                            studio_control_class(var_h, true),
+                            tw!("w-12 h-[26px] shrink-0 justify-center items-center"),
+                        ))
                     },
+                    style: move || use_studio_style().xray_control(),
                     on_press: move |_| store.update(|st| st.toggle_stream_variable_heights()),
                 ) {
                     Text(
@@ -251,13 +197,16 @@ pub(crate) fn Stream100kPanel(is_mobile: Prop<bool>) -> impl View {
                                 "Fix H"
                             }
                         },
-                        style: move || {
-                            let s = use_studio_style();
+                        class: move || {
                             let var_h = snap.with(|sp| sp.variable_heights);
-                            text_style(
-                                if var_h { s.t.text.link } else { s.t.text.secondary },
-                                10.0,
-                            )
+                            cn((
+                                tw!("text-[10px]"),
+                                if var_h {
+                                    tw!("text-accent-foreground")
+                                } else {
+                                    tw!("text-muted-foreground")
+                                },
+                            ))
                         },
                     )
                 }
@@ -266,14 +215,8 @@ pub(crate) fn Stream100kPanel(is_mobile: Prop<bool>) -> impl View {
         view! {
             Node(
                 test_id: "stream-window-readout",
-                style: move || {
-                    let s = use_studio_style();
-                    row_between()
-                        .padding_xy(9.0, 5.0)
-                        .bg(s.t.surface.base)
-                        .radius(s.m.button_radius as f32)
-                        .framed(s.card())
-                },
+                class: "w-full shrink-0 flex-row justify-between items-center px-[9px] py-[5px] bg-surface rounded-md border border-border",
+                style: move || use_studio_style().xray_card(),
             ) {
                 Text(
                     move || {
@@ -301,7 +244,7 @@ pub(crate) fn Stream100kPanel(is_mobile: Prop<bool>) -> impl View {
                             }
                         })
                     },
-                    style: move || text_style(use_studio_style().t.text.secondary, 10.0),
+                    class: "text-[10px] text-muted-foreground",
                 )
             }
         },
@@ -319,15 +262,8 @@ pub(crate) fn Stream100kPanel(is_mobile: Prop<bool>) -> impl View {
                     }),
                     viewport_attrs,
                 ),
-                style: move || {
-                    let s = use_studio_style();
-                    TypedStyle::new()
-                        .width_pct(100.0)
-                        .flex_1()
-                        .flex_col()
-                        .gap(0.0)
-                        .framed(s.row())
-                },
+                class: "w-full flex-1 flex-col gap-0",
+                style: move || use_studio_style().xray_row(),
             ) {
                 {For::new(
                     move || {
@@ -347,44 +283,32 @@ pub(crate) fn Stream100kPanel(is_mobile: Prop<bool>) -> impl View {
                                     format!("stream-row-{}", row_sig.with(|(_, r)| r.index))
                                 },
                                 with: pressable_mod(),
-                                style: move || {
-                                    let s = use_studio_style();
+                                class: move || {
                                     row_sig.with(|(_, r)| {
-                                        let row_bg = if r.is_expanded {
-                                            s.t.status.accent.subtle
-                                        } else {
-                                            s.stripe(r.index)
-                                        };
-                                        let rbc = if r.is_expanded && !s.xray() {
-                                            s.t.status.accent.text
-                                        } else {
-                                            s.list_row_border()
-                                        };
-                                        TypedStyle::new()
-                                            .width_pct(100.0)
-                                            .height_px(r.height_px as f32)
-                                            .flex_shrink(0.0)
-                                            .flex_col()
-                                            .justify_content(FlexJustify::Center)
-                                            .padding_x(9.0)
-                                            .gap(2.0)
-                                            .bg(row_bg)
-                                            .radius(s.m.pill_radius as f32)
-                                            .border(1.0, rbc)
+                                        cn((
+                                            tw!("w-full shrink-0 flex-col justify-center px-[9px] gap-0.5 rounded-full border"),
+                                            if r.is_expanded {
+                                                tw!("bg-accent border-accent-foreground")
+                                            } else if r.index.is_multiple_of(2) {
+                                                tw!("bg-card border-border-subtle")
+                                            } else {
+                                                tw!("bg-sunken border-border-subtle")
+                                            },
+                                        ))
                                     })
+                                },
+                                style: move || {
+                                    let h = row_sig.with(|(_, r)| r.height_px as f32);
+                                    let mut st = TypedStyle::new().height_px(h);
+                                    st.merge(&use_studio_style().xray_row());
+                                    st
                                 },
                                 on_press: move |_| {
                                     let row_idx = untrack(|| row_sig.with(|(_, r)| r.index));
                                     store.update(|st| st.toggle_stream_row_expanded(row_idx));
                                 },
                             ) {
-                                Node(
-                                    style: TypedStyle::new()
-                                        .width_pct(100.0)
-                                        .flex_row()
-                                        .justify_content(FlexJustify::SpaceBetween)
-                                        .align_items(FlexAlign::Center),
-                                ) {
+                                Node(class: "w-full flex-row justify-between items-center") {
                                     Text(
                                         move || {
                                             row_sig.with(|(_, r)| {
@@ -397,9 +321,7 @@ pub(crate) fn Stream100kPanel(is_mobile: Prop<bool>) -> impl View {
                                                 )
                                             })
                                         },
-                                        style: move || {
-                                            text_style(use_studio_style().t.text.primary, 10.0)
-                                        },
+                                        class: "text-[10px] text-foreground",
                                     )
                                     Text(
                                         move || {
@@ -415,9 +337,7 @@ pub(crate) fn Stream100kPanel(is_mobile: Prop<bool>) -> impl View {
                                                 }
                                             })
                                         },
-                                        style: move || {
-                                            text_style(use_studio_style().t.text.tertiary, 9.0)
-                                        },
+                                        class: "text-[9px] text-muted-foreground",
                                     )
                                 }
                                 {Show::new(
@@ -426,12 +346,7 @@ pub(crate) fn Stream100kPanel(is_mobile: Prop<bool>) -> impl View {
                                         view! {
                                             Text(
                                                 move || row_sig.with(|(_, r)| r.detail),
-                                                style: move || {
-                                                    text_style(
-                                                        use_studio_style().t.text.secondary,
-                                                        10.0,
-                                                    )
-                                                },
+                                                class: "text-[10px] text-muted-foreground",
                                             )
                                         }
                                     },

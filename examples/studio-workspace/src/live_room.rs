@@ -8,15 +8,14 @@
 //! Uses the exact same `nativeview-sync` keys (`WORKSPACE_TITLE_KEY`, `SHARED_NOTES_KEY`,
 //! `SYNC_EDITS_COUNTER_KEY`, `StudioPeerMeta`) and `nativeview_ui::Theme` tokens as Studio WASM.
 
-use nativeview_abi::{FlexAlign, FlexJustify, SurfaceId};
+use nativeview_abi::{FlexAlign, SurfaceId};
 use nativeview_interop::ContrastLevel;
 use nativeview_interop::traits::ColorScheme;
-use nativeview_style::TypedStyle;
+use nativeview_style::{tw, TypedStyle};
 use nativeview_sync_view::{
     LiveInputSlot, LiveSlot, RoomHandle, RoomProvider, use_presence_reader, use_synced_counter,
     use_synced_list, use_synced_state,
 };
-use nativeview_tables::tables::FlexWrap;
 use nativeview_ui::{
     Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Form,
     FormSubmitButton, FormSubmitMethod, Input, Separator, ThemeProvider, use_theme,
@@ -108,39 +107,6 @@ fn StudioLiveRoomView(
     // Never read `.cursors()` / `.others()` / `.all()` here so 30 Hz cursor moves trigger 0 chunks.
     let presence = use_presence_reader::<StudioPeerMeta>();
 
-    let page_style = move || {
-        let t = use_theme();
-        TypedStyle::new()
-            .width_pct(100.0)
-            .flex_1()
-            .flex_col()
-            .align_items(FlexAlign::Center)
-            .padding(24.0)
-            .gap(16.0)
-            .font_family(t.typography.ui.family.css())
-            .bg(t.surface.canvas)
-    };
-    let container_style = TypedStyle::new()
-        .width_pct(100.0)
-        .max_width_px(960.0)
-        .flex_col()
-        .gap(16.0);
-    let make_card_style = move || {
-        let t = use_theme();
-        TypedStyle::new()
-            .width_pct(100.0)
-            .flex_col()
-            .padding(16.0)
-            .gap(12.0)
-            .bg(t.surface.base)
-            .border(1.0, t.border.default)
-            .radius(10.0)
-    };
-    let row_style = TypedStyle::new()
-        .width_pct(100.0)
-        .flex_row()
-        .align_items(FlexAlign::Center)
-        .gap(8.0);
     let form_row_style = TypedStyle::new()
         .width_pct(100.0)
         .flex_row()
@@ -154,45 +120,18 @@ fn StudioLiveRoomView(
         .child(view! {
             Card(
                 variant: CardVariant::Outlined,
-                padding: 16.0,
-                gap: 12.0,
-                nv_style: make_card_style,
+                class: "w-full flex-col p-4 gap-3 bg-surface border border-border rounded-[10px]",
             ) {
-                Node(
-                    style: row_style
-                        .clone()
-                        .flex_wrap(FlexWrap::Wrap)
-                        .justify_content(FlexJustify::SpaceBetween),
-                ) {
-                    Node(
-                        style: TypedStyle::new()
-                            .flex_1()
-                            .min_width_px(0.0)
-                            .flex_row()
-                            .align_items(FlexAlign::Center)
-                            .gap(8.0),
-                    ) {
+                Node(class: "w-full flex-row flex-wrap items-center justify-between gap-2") {
+                    Node(class: "flex-1 min-w-0 flex-row items-center gap-2") {
                         Badge(label: "0-JS LIVE DSD", variant: BadgeVariant::Accent)
                         Text(
                             move || (*title.get()).clone(),
                             test_id: "dsd-title-value",
-                            style: move || {
-                                let t = use_theme();
-                                TypedStyle::new()
-                                    .flex_shrink(1.0)
-                                    .min_width_px(0.0)
-                                    .text_color(t.text.primary)
-                                    .font_size(16.0)
-                            },
+                            class: "shrink min-w-0 text-foreground text-[16px]",
                         )
                     }
-                    Node(
-                        style: TypedStyle::new()
-                            .flex_shrink(0.0)
-                            .flex_row()
-                            .align_items(FlexAlign::Center)
-                            .gap(6.0),
-                    ) {
+                    Node(class: "shrink-0 flex-row items-center gap-1.5") {
                         Badge(
                             test_id: "dsd-online-count",
                             label: move || format!("{} online", presence.online_count()),
@@ -209,13 +148,7 @@ fn StudioLiveRoomView(
                 {Show::new(move || !presence.peers_meta().is_empty(), move || {
                     Node::new()
                         .test_id("dsd-peer-roster")
-                        .style(
-                            TypedStyle::new()
-                                .width_pct(100.0)
-                                .flex_row()
-                                .flex_wrap(FlexWrap::Wrap)
-                                .gap(6.0),
-                        )
+                        .class(tw!("w-full flex-row flex-wrap gap-1.5"))
                         .child(For::new(
                             move || {
                                 presence
@@ -237,41 +170,32 @@ fn StudioLiveRoomView(
                             |row| {
                                 Node::new()
                                     .test_id(move || format!("dsd-peer-{}", row.with(|r| r.0)))
+                                    .class(tw!("px-2 py-[3px] rounded-full"))
                                     .style(move || {
                                         let t = use_theme();
                                         let tone = peer_tone(&t, row.with(|r| r.2));
                                         TypedStyle::new()
-                                            .padding_xy(8.0, 3.0)
                                             .bg(tone.solid)
                                             .border(1.0, tone.border)
-                                            .radius(999.0)
                                     })
-                                    .child(Text(move || row.with(|r| r.1.clone())).style(
-                                        move || {
-                                            let t = use_theme();
-                                            let tone = peer_tone(&t, row.with(|r| r.2));
-                                            TypedStyle::new()
-                                                .text_color(tone.on_solid)
-                                                .font_size(11.0)
-                                        },
-                                    ))
+                                    .child(
+                                        Text(move || row.with(|r| r.1.clone()))
+                                            .class(tw!("text-[11px]"))
+                                            .style(move || {
+                                                let t = use_theme();
+                                                let tone = peer_tone(&t, row.with(|r| r.2));
+                                                TypedStyle::new().text_color(tone.on_solid)
+                                            }),
+                                    )
                             },
                         ))
                 })}
 
                 Separator()
 
-                Node(
-                    test_id: "dsd-notes-list",
-                    style: TypedStyle::new().width_pct(100.0).flex_col().gap(6.0),
-                ) {
+                Node(test_id: "dsd-notes-list", class: "w-full flex-col gap-1.5") {
                     {Show::new(move || notes.is_empty(), || {
-                        Text("No shared notes yet.").style(|| {
-                            let t = use_theme();
-                            TypedStyle::new()
-                                .text_color(t.text.secondary)
-                                .font_size(12.0)
-                        })
+                        Text("No shared notes yet.").class(tw!("text-muted-foreground text-[12px]"))
                     })
                     .fallback(move || {
                         For::new(
@@ -287,32 +211,17 @@ fn StudioLiveRoomView(
                             |row| {
                                 Node::new()
                                     .test_id(move || format!("dsd-note-{}", row.with(|r| r.1)))
-                                    .style(|| {
-                                        let t = use_theme();
-                                        TypedStyle::new()
-                                            .width_pct(100.0)
-                                            .padding_xy(10.0, 7.0)
-                                            .bg(t.surface.subtle)
-                                            .border(1.0, t.border.default)
-                                            .radius(6.0)
-                                    })
-                                    .child(Text(move || row.with(|r| r.2.clone())).style(|| {
-                                        let t = use_theme();
-                                        TypedStyle::new()
-                                            .text_color(t.text.primary)
-                                            .font_size(12.0)
-                                    }))
+                                    .class(tw!("w-full px-2.5 py-[7px] bg-subtle border border-border rounded-[6px]"))
+                                    .child(
+                                        Text(move || row.with(|r| r.2.clone()))
+                                            .class(tw!("text-foreground text-[12px]")),
+                                    )
                             },
                         )
                     })}
                 }
 
-                Node(
-                    style: TypedStyle::new()
-                        .width_pct(100.0)
-                        .flex_row()
-                        .justify_content(FlexJustify::FlexEnd),
-                ) {
+                Node(class: "w-full flex-row justify-end") {
                     Button(
                         variant: ButtonVariant::Secondary,
                         size: ButtonSize::Sm,
@@ -335,18 +244,11 @@ fn StudioLiveRoomView(
         .child(view! {
             Card(
                 variant: CardVariant::Outlined,
-                padding: 16.0,
-                gap: 12.0,
-                nv_style: make_card_style,
+                class: "w-full flex-col p-4 gap-3 bg-surface border border-border rounded-[10px]",
             ) {
                 Text(
                     "ZERO-JS LIVE FORMS (HTTP/2 204 -> nv-sink)",
-                    style: || {
-                        let t = use_theme();
-                        TypedStyle::new()
-                            .text_color(t.text.secondary)
-                            .font_size(11.0)
-                    },
+                    class: "text-muted-foreground text-[11px] uppercase",
                 )
 
                 Form(
@@ -356,7 +258,7 @@ fn StudioLiveRoomView(
                     test_id: "dsd-title-form",
                     nv_style: form_row_style.clone(),
                 ) {
-                    Node(style: TypedStyle::new().flex_1().min_width_px(0.0)) {
+                    Node(class: "flex-1 min-w-0") {
                         Input(
                             name: "title",
                             test_id: "dsd-title-input",
@@ -381,7 +283,7 @@ fn StudioLiveRoomView(
                     test_id: "dsd-note-form",
                     nv_style: form_row_style,
                 ) {
-                    Node(style: TypedStyle::new().flex_1().min_width_px(0.0)) {
+                    Node(class: "flex-1 min-w-0") {
                         Input(
                             name: "note",
                             test_id: "dsd-note-input",
@@ -402,8 +304,11 @@ fn StudioLiveRoomView(
         });
 
     view! {
-        Node(test_id: "studio-live-room-root", style: page_style) {
-            Node(style: container_style) {
+        Node(
+            test_id: "studio-live-room-root",
+            class: "w-full flex-1 flex-col items-center p-6 gap-4 font-sans bg-background",
+        ) {
+            Node(class: "w-full max-w-[960px] flex-col gap-4") {
                 {output_slot}
                 {input_slot}
             }

@@ -6,10 +6,9 @@
 //! typing updates ONLY the composer; each [`TaskCard`] receives a fine-grained `ReadSignal` so a
 //! status change updates one card without remounting siblings.
 
-use nativeview_abi::ColorRgba;
 use nativeview_app::use_direct_host;
 use nativeview_reactive::{Memo, ReadSignal};
-use nativeview_style::TypedStyle;
+use nativeview_style::{cn, tw, StyleSpec, TypedStyle};
 use nativeview_ui::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Image, ImageFit,
     Input, TabList, TabTrigger, TabsRoot,
@@ -22,10 +21,7 @@ use crate::routes::StudioRoute;
 use crate::state::{BoardFilter, Priority, TaskItem, TaskStatus, filter_tasks};
 use crate::theme::task_status_tone;
 use crate::ui::store::use_studio;
-use crate::ui::style::{
-    StudioStyle, StudioStyleExt, fixed_dims, pressable_mod, row_between, row_center, scroll_mod,
-    text_style, use_studio_style,
-};
+use crate::ui::style::{pressable_mod, scroll_mod, studio_control_class, use_studio_style};
 
 fn filter_key(filter: BoardFilter) -> &'static str {
     match filter {
@@ -47,14 +43,11 @@ fn priority_badge_variant(priority: Priority) -> BadgeVariant {
     [BadgeVariant::Danger, BadgeVariant::Warning, BadgeVariant::Accent][priority as usize]
 }
 
-/// Typed style of a 34px board action button.
-fn board_button_style(s: &StudioStyle, width: u32, active: bool) -> TypedStyle {
-    s.compact_control(
-        fixed_dims(width as f32, 34.0),
-        2,
-        s.m.button_radius,
-        Some(active),
-    )
+fn board_button_class(active: bool) -> StyleSpec {
+    cn((
+        tw!("h-[34px] min-h-[34px] shrink-0 px-0.5"),
+        studio_control_class(active, false),
+    ))
 }
 
 /// New-issue composer: the only board part subscribed to `board_draft`.
@@ -65,8 +58,8 @@ fn BoardComposer() -> impl View {
     let host_sub = host.clone();
 
     view! {
-        Node(style: row_center(5.0).width_pct(100.0).flex_shrink(0.0)) {
-            Node(style: TypedStyle::new().flex_1()) {
+        Node(class: "w-full shrink-0 flex-row items-center gap-[5px]") {
+            Node(class: "flex-1") {
                 Input(
                     test_id: "board-new-task-input",
                     placeholder: "New custom issue title...",
@@ -88,7 +81,8 @@ fn BoardComposer() -> impl View {
                 variant: ButtonVariant::Secondary,
                 size: ButtonSize::Sm,
                 test_id: "board-new-task-submit",
-                nv_style: move || board_button_style(&use_studio_style(), 56, true),
+                class: cn((tw!("w-[56px]"), board_button_class(true))),
+                nv_style: move || use_studio_style().xray_control(),
                 on_press: move |()| {
                     if store.update(|st| st.submit_new_task_draft()) {
                         let services = store.services();
@@ -117,29 +111,30 @@ pub(crate) fn BoardView() -> impl View {
         })
     });
 
-    let tab_style = move |flt: BoardFilter, pill_w: u32| {
-        let s = use_studio_style();
+    let tab_class = move |flt: BoardFilter| {
         let active = store.board.with(|b| b.board_filter == flt);
-        TypedStyle::new()
-            .min_width_px(pill_w as f32)
-            .height_px(26.0)
-            .flex_shrink(0.0)
-            .stretch_col()
-            .padding_xy(8.0, 0.0)
-            .bg(if active {
-                s.t.status.accent.subtle
+        cn((
+            tw!("h-[26px] shrink-0 flex-col justify-center items-stretch px-2 py-0 rounded-full border"),
+            if active {
+                tw!("bg-accent border-accent-foreground")
             } else {
-                s.t.surface.base
-            })
-            .radius(s.m.pill_radius as f32)
-            .framed(s.control(active))
+                tw!("bg-surface border-border")
+            },
+        ))
+    };
+    let tab_style = |pill_w: u32| {
+        move || {
+            let mut st = TypedStyle::new().min_width_px(pill_w as f32);
+            st.merge(&use_studio_style().xray_control());
+            st
+        }
     };
 
     view! {
         TabsRoot(
             value: move || Some(filter_key(store.board.with(|b| b.board_filter))),
             id_prefix: "board-filter",
-            nv_style: TypedStyle::new().width_pct(100.0).flex_shrink(0.0).gap(0.0),
+            class: "w-full shrink-0 gap-0",
             on_change: move |next: String| {
                 let flt = parse_filter(&next);
                 store.update(|st| st.set_board_filter(flt));
@@ -147,29 +142,22 @@ pub(crate) fn BoardView() -> impl View {
         ) {
             TabList(
                 accessibility_label: "Board issue filter",
-                nv_style: move || {
-                    let s = use_studio_style();
-                    TypedStyle::new()
-                        .width_pct(100.0)
-                        .flex_shrink(0.0)
-                        .gap(6.0)
-                        .padding(0.0)
-                        .bg(ColorRgba::TRANSPARENT)
-                        .radius(0.0)
-                        .framed(s.row())
-                },
+                class: "w-full shrink-0 gap-1.5 p-0 bg-transparent rounded-none",
+                nv_style: move || use_studio_style().xray_row(),
             ) {
                 TabTrigger(
                     value: "all",
                     test_id: "filter-all",
-                    nv_style: move || tab_style(BoardFilter::All, 68),
+                    class: move || tab_class(BoardFilter::All),
+                    nv_style: tab_style(68),
                 ) {
                     Text(move || format!("All ({})", counts.get().0))
                 }
                 TabTrigger(
                     value: "active",
                     test_id: "filter-active",
-                    nv_style: move || tab_style(BoardFilter::Active, 78),
+                    class: move || tab_class(BoardFilter::Active),
+                    nv_style: tab_style(78),
                 ) {
                     Text(move || {
                         let (total, done) = counts.get();
@@ -179,7 +167,8 @@ pub(crate) fn BoardView() -> impl View {
                 TabTrigger(
                     value: "done",
                     test_id: "filter-done",
-                    nv_style: move || tab_style(BoardFilter::Done, 70),
+                    class: move || tab_class(BoardFilter::Done),
+                    nv_style: tab_style(70),
                 ) {
                     Text(move || format!("Done ({})", counts.get().1))
                 }
@@ -187,18 +176,11 @@ pub(crate) fn BoardView() -> impl View {
         }
 
         Node(
-            style: move || {
-                let s = use_studio_style();
-                TypedStyle::new()
-                    .width_pct(100.0)
-                    .flex_shrink(0.0)
-                    .flex_col()
-                    .gap(5.0)
-                    .framed(s.row())
-            },
+            class: "w-full shrink-0 flex-col gap-[5px]",
+            style: move || use_studio_style().xray_row(),
         ) {
-            Node(style: row_center(5.0).width_pct(100.0).flex_shrink(0.0)) {
-                Node(style: TypedStyle::new().flex_1()) {
+            Node(class: "w-full shrink-0 flex-row items-center gap-[5px]") {
+                Node(class: "flex-1") {
                     Input(
                         test_id: "board-search-input",
                         placeholder: "Filter issues...",
@@ -217,7 +199,8 @@ pub(crate) fn BoardView() -> impl View {
                                 variant: ButtonVariant::Secondary,
                                 size: ButtonSize::Sm,
                                 test_id: "board-search-clear",
-                                nv_style: move || board_button_style(&use_studio_style(), 48, false),
+                                class: cn((tw!("w-[48px]"), board_button_class(false))),
+                                nv_style: move || use_studio_style().xray_control(),
                                 on_press: move |()| store.update(|st| st.set_board_search_query("")),
                             ) {
                                 Text("Clear")
@@ -231,15 +214,8 @@ pub(crate) fn BoardView() -> impl View {
 
         Node(
             with: scroll_mod(),
-            style: move || {
-                let s = use_studio_style();
-                TypedStyle::new()
-                    .width_pct(100.0)
-                    .flex_1()
-                    .flex_col()
-                    .gap(s.m.list_gap as f32)
-                    .framed(s.row())
-            },
+            class: "w-full flex-1 flex-col gap-2",
+            style: move || use_studio_style().xray_row(),
         ) {
             {For::new(
                 move || {
@@ -269,30 +245,34 @@ fn TaskCard(task: ReadSignal<TaskItem>) -> impl View {
             variant: CardVariant::Elevated,
             padding: move || use_studio_style().m.card_pad as f32,
             gap: move || use_studio_style().m.card_gap as f32,
-            nv_style: move || {
-                let s = use_studio_style();
+            class: move || {
                 let focused = store.board.with(|b| b.focused_task_id == Some(tid));
-                let card = s.card();
-                let (border_w, border_c) = if focused {
-                    (2.0, s.t.status.accent.text)
+                cn((
+                    tw!("w-full shrink-0 bg-card rounded-lg"),
+                    if focused {
+                        tw!("border-2 border-accent-foreground")
+                    } else {
+                        tw!("border border-border")
+                    },
+                ))
+            },
+            nv_style: move || {
+                let focused = store.board.with(|b| b.focused_task_id == Some(tid));
+                if focused {
+                    TypedStyle::new()
                 } else {
-                    (card.width as f32, card.color)
-                };
-                TypedStyle::new()
-                    .width_pct(100.0)
-                    .flex_shrink(0.0)
-                    .padding(s.m.card_pad as f32)
-                    .gap(s.m.card_gap as f32)
-                    .bg(s.t.surface.raised)
-                    .radius(s.m.card_radius as f32)
-                    .border(border_w, border_c)
+                    use_studio_style().xray_card()
+                }
             },
         ) {
-            Node(style: move || row_between().framed(use_studio_style().row())) {
+            Node(
+                class: "w-full shrink-0 flex-row justify-between items-center",
+                style: move || use_studio_style().xray_row(),
+            ) {
                 Node(
                     test_id: format!("task-open-{tid}"),
                     with: pressable_mod(),
-                    style: row_center(6.0),
+                    class: "flex-row items-center gap-1.5",
                     on_press: move |_| {
                         store.update(|st| {
                             let _ = st.navigate_to(StudioRoute::Task { id: tid });
@@ -302,26 +282,18 @@ fn TaskCard(task: ReadSignal<TaskItem>) -> impl View {
                     Badge(
                         label: move || task.with(|t| t.priority.label()),
                         variant: move || task.with(|t| priority_badge_variant(t.priority)),
-                        nv_style: move || {
-                            let s = use_studio_style();
-                            TypedStyle::new()
-                                .width_px(30.0)
-                                .height_px(20.0)
-                                .flex_shrink(0.0)
-                                .stretch_col()
-                                .padding_xy(2.0, 0.0)
-                                .radius(s.m.pill_radius as f32)
-                        },
+                        class: "w-[30px] h-5 shrink-0 flex-col justify-center items-stretch px-0.5 py-0 rounded-full",
                     )
                     Text(
                         move || task.with(|t| t.key.clone()),
-                        style: move || text_style(use_studio_style().t.text.tertiary, 11.0),
+                        class: "text-[11px] text-muted-foreground",
                     )
                 }
                 Button(
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
                     test_id: format!("task-status-{tid}"),
+                    class: "w-[92px] h-6 min-h-6 shrink-0 flex-col justify-center items-stretch px-0.5 py-0 rounded-full",
                     nv_style: move || {
                         let s = use_studio_style();
                         let status = task.with(|t| t.status);
@@ -331,7 +303,7 @@ fn TaskCard(task: ReadSignal<TaskItem>) -> impl View {
                         } else {
                             tone.border
                         };
-                        s.compact_control(fixed_dims(92.0, 24.0), 2, s.m.pill_radius, None)
+                        TypedStyle::new()
                             .bg(tone.subtle)
                             .border(1.0, st_border)
                     },
@@ -342,9 +314,9 @@ fn TaskCard(task: ReadSignal<TaskItem>) -> impl View {
             }
             Text(
                 move || task.with(|t| t.title.clone()),
-                style: move || text_style(use_studio_style().t.text.primary, 12.0),
+                class: "text-[12px] text-foreground",
             )
-            Node(style: row_center(6.0).width_pct(100.0).flex_shrink(0.0)) {
+            Node(class: "w-full shrink-0 flex-row items-center gap-1.5") {
                 Image(
                     test_id: format!("task-avatar-{tid}"),
                     src: avatar_src,
@@ -365,7 +337,7 @@ fn TaskCard(task: ReadSignal<TaskItem>) -> impl View {
                 )
                 Text(
                     move || task.with(|t| format!("{} | {}", t.assignee, t.tag)),
-                    style: move || text_style(use_studio_style().t.text.tertiary, 11.0),
+                    class: "text-[11px] text-muted-foreground",
                 )
             }
         }

@@ -1,9 +1,11 @@
-//! Per-view styling context: the resolved Studio [`Theme`], density/radius [`LayoutMetrics`],
-//! and the X-Ray inspector overlay. X-Ray is isolated here so views never branch on it for
-//! colors; they ask for a tier's [`Outline`].
+//! Per-view styling recipes and X-Ray inspector overlay for **Aether Studio Workspace**.
+//!
+//! Layout, semantic colors, radii, and hover/transition rules are expressed declaratively via
+//! `class: "..."`, `tw!`, `cn(...)`, and [`StudioControlRecipe`]. Only dynamic X-Ray inspection
+//! borders and `LayoutMetrics` self-editing live in [`StudioStyle`].
 
-use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nativeview_style::TypedStyle;
+use nativeview_abi::ColorRgba;
+use nativeview_style::{recipe, SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::tables::{Accessibility, AriaRole, CursorKind, Interaction, Scroll};
 use nativeview_ui::{Theme, use_theme};
 use nativeview_view::{Modifier, Prop, table_effect, table_fn};
@@ -11,91 +13,65 @@ use nativeview_view::{Modifier, Prop, table_effect, table_fn};
 use crate::theme::{LayoutMetrics, XRayPalette};
 use crate::ui::store::use_studio;
 
-/// Border paint of one structural tier.
+recipe! {
+    /// Compile-time recipe for compact selectable Studio controls (nav tabs, segment toggles,
+    /// and compact action buttons).
+    pub(crate) struct StudioControlRecipe {
+        slots: { root, label },
+        base: {
+            root: "flex-col justify-center items-stretch py-0 border transition-colors duration-150",
+            label: "text-[11px]",
+        },
+        variants: {
+            active: bool {
+                true => {
+                    root: "bg-accent border-accent-foreground",
+                    label: "text-foreground",
+                },
+                false => {
+                    root: "bg-subtle border-border hover:bg-muted",
+                    label: "text-muted-foreground",
+                },
+            },
+            pill: bool {
+                true => { root: "rounded-full", },
+                false => { root: "rounded-md", },
+            },
+        },
+        default_variants: {
+            active: false,
+            pill: false,
+        },
+    }
+}
+
+/// Resolves the root [`StyleSpec`] for a selectable Studio control.
+#[inline]
+pub(crate) fn studio_control_class(active: bool, pill: bool) -> StyleSpec {
+    StudioControlRecipe
+        .resolve_slots(&StudioControlRecipeProps { active, pill })
+        .root
+}
+
+/// Resolves the label [`StyleSpec`] for a selectable Studio control.
+#[inline]
+pub(crate) fn studio_control_label_class(active: bool) -> StyleSpec {
+    StudioControlRecipe
+        .resolve_slots(&StudioControlRecipeProps {
+            active,
+            pill: false,
+        })
+        .label
+}
+
+/// Border paint of one structural tier (used for dynamic X-Ray inspection).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Outline {
     pub width: u32,
     pub color: ColorRgba,
 }
 
-/// Studio-specific fluent builders layered onto [`TypedStyle`].
-pub(crate) trait StudioStyleExt: Sized {
-    fn framed(self, outline: Outline) -> Self;
-    fn stretch_col(self) -> Self;
-}
-
-impl StudioStyleExt for TypedStyle {
-    #[inline]
-    fn framed(self, outline: Outline) -> Self {
-        self.border(outline.width as f32, outline.color)
-    }
-
-    #[inline]
-    fn stretch_col(self) -> Self {
-        self.flex_col()
-            .justify_content(FlexJustify::Center)
-            .align_items(FlexAlign::Stretch)
-    }
-}
-
-/// Fixed width + fixed height (non-shrinking) dimensions for compact controls.
-#[inline]
-pub(crate) fn fixed_dims(w: f32, h: f32) -> TypedStyle {
-    TypedStyle::new()
-        .width_px(w)
-        .height_px(h)
-        .min_height_px(h)
-        .flex_shrink(0.0)
-}
-
-/// Minimum width + minimum height (non-shrinking, content-expanding) dimensions for compact pill buttons.
-#[inline]
-pub(crate) fn min_w_dims(min_w: f32, h: f32) -> TypedStyle {
-    TypedStyle::new()
-        .min_width_px(min_w)
-        .min_height_px(h)
-        .flex_shrink(0.0)
-}
-
-/// Minimum width + minimum height (non-shrinking, content-expanding) dimensions for compact badges.
-#[inline]
-pub(crate) fn badge_dims(min_w: f32, h: f32) -> TypedStyle {
-    min_w_dims(min_w, h)
-}
-
-/// Flex-1 + fixed height dimensions for segmented/equal-width controls.
-#[inline]
-pub(crate) fn flex_dims(h: f32) -> TypedStyle {
-    TypedStyle::new().flex_1().height_px(h).min_height_px(h)
-}
-
-/// Text color + font-size shorthand.
-#[inline]
-pub(crate) fn text_style(color: ColorRgba, px: f32) -> TypedStyle {
-    TypedStyle::new().color(color).font_size(px)
-}
-
-/// Full-width non-shrinking horizontal space-between row.
-#[inline]
-pub(crate) fn row_between() -> TypedStyle {
-    TypedStyle::new()
-        .width_pct(100.0)
-        .flex_shrink(0.0)
-        .flex_row()
-        .justify_content(FlexJustify::SpaceBetween)
-        .align_items(FlexAlign::Center)
-}
-
-/// Horizontal centered row with uniform gap.
-#[inline]
-pub(crate) fn row_center(gap: f32) -> TypedStyle {
-    TypedStyle::new()
-        .flex_row()
-        .align_items(FlexAlign::Center)
-        .gap(gap)
-}
-
-/// Everything a Studio view needs to paint itself.
+/// Resolved Studio theme, density/radius [`LayoutMetrics`], and optional X-Ray inspector overlay.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct StudioStyle {
     pub t: Theme,
@@ -116,35 +92,31 @@ impl StudioStyle {
         self.xray.is_some()
     }
 
-    /// Top-level panes (sidebar, workspace, docked Studio).
-    pub fn panel(&self) -> Outline {
-        match self.xray {
-            Some(x) => Outline {
-                width: 2,
-                color: x.panel,
-            },
-            None => Outline {
-                width: 1,
-                color: self.t.border.subtle,
-            },
-        }
+    /// X-Ray border overlay for top-level panes (empty `TypedStyle` when X-Ray is off).
+    pub fn xray_panel(&self) -> TypedStyle {
+        self.xray
+            .map_or_else(TypedStyle::new, |x| TypedStyle::new().border(2.0, x.panel))
     }
 
-    /// Card surfaces.
-    pub fn card(&self) -> Outline {
-        match self.xray {
-            Some(x) => Outline {
-                width: 2,
-                color: x.card,
-            },
-            None => Outline {
-                width: 1,
-                color: self.t.border.default,
-            },
-        }
+    /// X-Ray border overlay for card surfaces (empty `TypedStyle` when X-Ray is off).
+    pub fn xray_card(&self) -> TypedStyle {
+        self.xray
+            .map_or_else(TypedStyle::new, |x| TypedStyle::new().border(2.0, x.card))
     }
 
-    /// Inner rows and header strips (invisible unless inspecting).
+    /// X-Ray border overlay for inner rows and headers (empty `TypedStyle` when X-Ray is off).
+    pub fn xray_row(&self) -> TypedStyle {
+        self.xray
+            .map_or_else(TypedStyle::new, |x| TypedStyle::new().border(1.0, x.row))
+    }
+
+    /// X-Ray border overlay for interactive controls (empty `TypedStyle` when X-Ray is off).
+    pub fn xray_control(&self) -> TypedStyle {
+        self.xray
+            .map_or_else(TypedStyle::new, |x| TypedStyle::new().border(1.0, x.row))
+    }
+
+    /// Inner rows and header strips outline (used by custom tone badges in X-Ray mode).
     pub fn row(&self) -> Outline {
         match self.xray {
             Some(x) => Outline {
@@ -155,90 +127,6 @@ impl StudioStyle {
                 width: 0,
                 color: ColorRgba::TRANSPARENT,
             },
-        }
-    }
-
-    /// Interactive controls; `active` ones carry the accent indicator (≥3:1 non-text).
-    pub fn control(&self, active: bool) -> Outline {
-        match self.xray {
-            Some(x) => Outline {
-                width: 1,
-                color: x.row,
-            },
-            None if active => Outline {
-                width: 1,
-                color: self.t.status.accent.text,
-            },
-            None => Outline {
-                width: 1,
-                color: self.t.border.default,
-            },
-        }
-    }
-
-    /// Fill of a selectable control (nav tab, toggle).
-    pub const fn control_bg(&self, active: bool) -> ColorRgba {
-        if active {
-            self.t.status.accent.subtle
-        } else {
-            self.t.surface.subtle
-        }
-    }
-
-    /// Typed style of a compact `nativeview-ui` control: base sizing, horizontal padding, corner radius,
-    /// and an optional selectable paint (`Some(active)`).
-    pub fn compact_control(
-        &self,
-        base: TypedStyle,
-        pad_x: u32,
-        radius: u32,
-        paint: Option<bool>,
-    ) -> TypedStyle {
-        let mut style = base
-            .stretch_col()
-            .padding_xy(pad_x as f32, 0.0)
-            .radius(radius as f32);
-        if let Some(active) = paint {
-            style = style
-                .bg(self.control_bg(active))
-                .framed(self.control(active));
-        }
-        style
-    }
-
-    /// Full-width non-shrinking card surface with uniform padding, gap, background, radius, and
-    /// card outline.
-    pub fn card_surface(&self, pad: u32, gap: u32, bg: ColorRgba, radius: u32) -> TypedStyle {
-        TypedStyle::new()
-            .width_pct(100.0)
-            .flex_shrink(0.0)
-            .padding(pad as f32)
-            .gap(gap as f32)
-            .bg(bg)
-            .radius(radius as f32)
-            .framed(self.card())
-    }
-
-    /// Zebra fill of list row `idx`.
-    pub const fn stripe(&self, idx: usize) -> ColorRgba {
-        if idx.is_multiple_of(2) {
-            self.t.surface.raised
-        } else {
-            self.t.surface.sunken
-        }
-    }
-
-    /// Hairline of a list row (the X-Ray row hue while inspecting).
-    pub fn list_row_border(&self) -> ColorRgba {
-        self.xray.map_or(self.t.border.subtle, |x| x.row)
-    }
-
-    /// Label of a selectable control.
-    pub const fn control_fg(&self, active: bool) -> ColorRgba {
-        if active {
-            self.t.text.primary
-        } else {
-            self.t.text.secondary
         }
     }
 }

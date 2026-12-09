@@ -25,14 +25,14 @@ pub(crate) fn OptionalMediaCards() -> impl View {
 use nativeview_app::{DirectHostHandle, use_direct_host};
 use nativeview_host_services::ServiceError;
 use nativeview_reactive::{LocalSignal, create_effect, on_cleanup};
-use nativeview_style::TypedStyle;
+use nativeview_style::{cn, tw, StyleSpec};
 use nativeview_ui::{Button, ButtonSize, ButtonVariant, Input};
 use nativeview_view::{Show, View, component, view};
 
 use crate::collab::{StudioSyncController, try_use_studio_sync};
 use crate::direct_host::{self, KeychainStatus};
 use crate::ui::store::{StudioStore, use_studio};
-use crate::ui::style::{text_style, use_studio_style};
+use crate::ui::style::{studio_control_class, use_studio_style};
 
 /// Empties the masked edit buffer (rendered value becomes `""`). Not a zeroization: see the
 /// threat model on [`KeychainSyncRow`].
@@ -128,36 +128,19 @@ pub(crate) fn KeychainSyncRow() -> impl View {
     });
     on_cleanup(move || clear_draft(draft));
 
-    let row_btn = |active: Option<bool>| {
-        move || {
-            let s = use_studio_style();
-            s.compact_control(
-                TypedStyle::new()
-                    .flex_1()
-                    .min_width_px(0.0)
-                    .min_height_px(20.0),
-                2,
-                s.m.pill_radius,
-                active,
-            )
+    let row_btn_class = |active: Option<bool>| -> StyleSpec {
+        let base = tw!("flex-1 min-w-0 min-h-5 px-0.5 rounded-full");
+        match active {
+            Some(a) => cn((base, studio_control_class(a, true))),
+            None => base,
         }
     };
-    let row_style = TypedStyle::new()
-        .width_pct(100.0)
-        .min_width_px(0.0)
-        .flex_row()
-        .gap(4.0);
-    let row_style_actions = row_style.clone();
     let (h_actions, h_editor) = (host.clone(), host);
 
     view! {
         Node(
             test_id: "sync-keychain-row",
-            style: TypedStyle::new()
-                .width_pct(100.0)
-                .min_width_px(0.0)
-                .flex_col()
-                .gap(3.0),
+            class: "w-full min-w-0 flex-col gap-[3px]",
         ) {
             Text(
                 move || match status.get() {
@@ -169,7 +152,7 @@ pub(crate) fn KeychainSyncRow() -> impl View {
                     }
                 },
                 test_id: "sync-keychain-status",
-                style: move || text_style(use_studio_style().t.text.secondary, 9.0),
+                class: "text-[9px] text-muted-foreground",
             );
             {Show::new(
                 move || status.get() != KeychainStatus::Unavailable && !editor_open.get(),
@@ -177,7 +160,7 @@ pub(crate) fn KeychainSyncRow() -> impl View {
                     let h_load = h_actions.clone();
                     let h_clear = h_actions.clone();
                     view! {
-                        Node(style: row_style_actions.clone()) {
+                        Node(class: "w-full min-w-0 flex-row gap-1") {
                             {Show::new(
                                 move || status.get() == KeychainStatus::AvailableUnloaded,
                                 move || {
@@ -187,7 +170,8 @@ pub(crate) fn KeychainSyncRow() -> impl View {
                                             variant: ButtonVariant::Secondary,
                                             size: ButtonSize::Sm,
                                             test_id: "keychain-load-btn",
-                                            nv_style: row_btn(Some(false)),
+                                            class: row_btn_class(Some(false)),
+                                            nv_style: move || use_studio_style().xray_control(),
                                             on_press: move |()| {
                                                 let services = store.services();
                                                 match direct_host::secure_store_get(
@@ -249,7 +233,8 @@ pub(crate) fn KeychainSyncRow() -> impl View {
                                 variant: ButtonVariant::Secondary,
                                 size: ButtonSize::Sm,
                                 test_id: "keychain-edit-btn",
-                                nv_style: row_btn(Some(false)),
+                                class: row_btn_class(Some(false)),
+                                nv_style: move || use_studio_style().xray_control(),
                                 on_press: move |()| {
                                     clear_draft(draft);
                                     editor_open.set(true);
@@ -272,7 +257,7 @@ pub(crate) fn KeychainSyncRow() -> impl View {
                                             variant: ButtonVariant::Destructive,
                                             size: ButtonSize::Sm,
                                             test_id: "keychain-clear-btn",
-                                            nv_style: row_btn(None),
+                                            class: row_btn_class(None),
                                             on_press: move |()| {
                                                 let services = store.services();
                                                 match direct_host::secure_store_delete(
@@ -343,12 +328,12 @@ pub(crate) fn KeychainSyncRow() -> impl View {
                             )
                         },
                         view! {
-                            Node(style: row_style.clone()) {
+                            Node(class: "w-full min-w-0 flex-row gap-1") {
                                 Button(
                                     variant: ButtonVariant::Primary,
                                     size: ButtonSize::Sm,
                                     test_id: "keychain-save-btn",
-                                    nv_style: row_btn(None),
+                                    class: row_btn_class(None),
                                     on_press: move |()| {
                                         commit_keychain_save(
                                             store,
@@ -366,7 +351,8 @@ pub(crate) fn KeychainSyncRow() -> impl View {
                                     variant: ButtonVariant::Secondary,
                                     size: ButtonSize::Sm,
                                     test_id: "keychain-cancel-btn",
-                                    nv_style: row_btn(Some(false)),
+                                    class: row_btn_class(Some(false)),
+                                    nv_style: move || use_studio_style().xray_control(),
                                     on_press: move |()| {
                                         clear_draft(draft);
                                         editor_open.set(false);

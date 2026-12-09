@@ -9,8 +9,8 @@
 
 use nativeview_app::use_direct_host;
 use nativeview_router::Routable;
-use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, AriaTriState, WhiteSpace};
+use nativeview_style::{cn, tw, StyleSpec, TypedStyle};
+use nativeview_tables::tables::{AriaRole, AriaTriState};
 use nativeview_ui::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Separator,
 };
@@ -21,8 +21,7 @@ use crate::state::{ActiveView, HOST_SURFACES};
 use crate::theme::badge_min_w;
 use crate::ui::store::{NavCounts, use_studio};
 use crate::ui::style::{
-    StudioStyle, StudioStyleExt, badge_dims, fixed_dims, min_w_dims, pressable_mod, row_between,
-    row_center, text_style, use_studio_style,
+    pressable_mod, studio_control_class, studio_control_label_class, use_studio_style,
 };
 
 struct NavSpec {
@@ -83,13 +82,8 @@ const NAV_SPECS: [NavSpec; 8] = [
     },
 ];
 
-fn count_badge_style(s: &StudioStyle, label: &str) -> TypedStyle {
-    s.compact_control(
-        badge_dims(badge_min_w(label) as f32, 18.0),
-        4,
-        s.m.pill_radius,
-        None,
-    )
+fn count_badge_min_w(label: &str) -> TypedStyle {
+    TypedStyle::new().min_width_px(badge_min_w(label) as f32)
 }
 
 /// One navigation tab (sidebar or mobile drawer).
@@ -119,32 +113,25 @@ fn NavTab(
                     })
                 }),
         )
+        .class(move || {
+            cn((
+                studio_control_class(is_active(), false),
+                tw!("w-full shrink-0 flex-row justify-between items-center h-[28px]"),
+            ))
+        })
         .style(move || {
-            let s = use_studio_style();
-            let active = is_active();
-            row_between()
-                .height_px(28.0)
-                .padding_x(padding as f32)
-                .bg(s.control_bg(active))
-                .radius(s.m.button_radius as f32)
-                .framed(s.control(active))
+            let mut st = TypedStyle::new().padding_x(padding as f32);
+            st.merge(&use_studio_style().xray_control());
+            st
         })
         .on_press(move |_| store.update(|st| st.select_view(view)))
-        .child(
-            Text(label).style(move || {
-                let s = use_studio_style();
-                text_style(s.control_fg(is_active()), 11.0)
-            }),
-        )
+        .child(Text(label).class(move || studio_control_label_class(is_active())))
         .child(view! {
             Badge(
                 label: count_str,
                 variant: move || if is_active() { BadgeVariant::Accent } else { BadgeVariant::Neutral },
-                nv_style: move || {
-                    let s = use_studio_style();
-                    let cnt = count_str();
-                    count_badge_style(&s, &cnt)
-                },
+                class: "min-h-[18px] shrink-0 px-1 py-0 rounded-full",
+                nv_style: move || count_badge_min_w(&count_str()),
             )
         })
 }
@@ -174,33 +161,34 @@ pub(crate) fn MobileChrome() -> impl View {
     let store = use_studio();
     let host = use_direct_host();
 
-    let pill = move |w: f32, active: Option<bool>| {
-        let s = use_studio_style();
-        s.compact_control(min_w_dims(w, 26.0), 8, s.m.pill_radius, active)
-            .white_space(WhiteSpace::NoWrap)
+    let pill_class = |active: Option<bool>| -> StyleSpec {
+        let base = tw!("min-h-[26px] shrink-0 px-2 rounded-full whitespace-nowrap");
+        match active {
+            Some(a) => cn((base, studio_control_class(a, true))),
+            None => base,
+        }
+    };
+    let pill_style = |w: f32| {
+        move || {
+            let mut st = TypedStyle::new().min_width_px(w);
+            st.merge(&use_studio_style().xray_control());
+            st
+        }
     };
 
     view! {
         Node(
             test_id: "mobile-top-bar",
-            style: move || {
-                let s = use_studio_style();
-                row_between()
-                    .height_px(42.0)
-                    .padding_x(10.0)
-                    .bg(s.t.surface.base)
-                    .framed(s.panel())
-            },
+            class: "w-full shrink-0 flex-row justify-between items-center h-[42px] px-2.5 bg-surface border border-border-subtle",
+            style: move || use_studio_style().xray_panel(),
         ) {
-            Node(style: row_center(8.0)) {
+            Node(class: "flex-row items-center gap-2") {
                 Button(
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
                     test_id: "mobile-toggle-nav",
-                    nv_style: move || {
-                        let open = store.nav.with(|n| n.mobile_nav_open);
-                        pill(52.0, Some(open))
-                    },
+                    class: move || pill_class(Some(store.nav.with(|n| n.mobile_nav_open))),
+                    nv_style: pill_style(52.0),
                     on_press: move |()| store.update(|st| st.toggle_mobile_nav()),
                 ) {
                     Text(move || {
@@ -211,17 +199,15 @@ pub(crate) fn MobileChrome() -> impl View {
                         }
                     })
                 }
-                Text(
-                    "AETHER",
-                    style: move || text_style(use_studio_style().t.text.link, 13.0),
-                )
+                Text("AETHER", class: "text-[13px] text-accent-foreground")
             }
-            Node(style: row_center(6.0)) {
+            Node(class: "flex-row items-center gap-1.5") {
                 Button(
                     variant: ButtonVariant::Primary,
                     size: ButtonSize::Sm,
                     test_id: "btn-new-task",
-                    nv_style: move || pill(58.0, None),
+                    class: pill_class(None),
+                    nv_style: move || TypedStyle::new().min_width_px(58.0),
                     on_press: move |()| {
                         store.update(|st| st.create_new_task());
                         let services = store.services();
@@ -234,10 +220,8 @@ pub(crate) fn MobileChrome() -> impl View {
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
                     test_id: "btn-toggle-studio",
-                    nv_style: move || {
-                        let open = store.nav.with(|n| n.mobile_studio_open);
-                        pill(72.0, Some(open))
-                    },
+                    class: move || pill_class(Some(store.nav.with(|n| n.mobile_studio_open))),
+                    nv_style: pill_style(72.0),
                     on_press: move |()| store.update(|st| st.toggle_studio_panel()),
                 ) {
                     Text(move || {
@@ -258,16 +242,8 @@ pub(crate) fn MobileChrome() -> impl View {
                     Card(
                         variant: CardVariant::Outlined,
                         test_id: "mobile-nav-drawer",
-                        padding: 8.0,
-                        gap: 5.0,
-                        nv_style: move || {
-                            let s = use_studio_style();
-                            TypedStyle::new()
-                                .width_pct(100.0)
-                                .flex_shrink(0.0)
-                                .radius(0.0)
-                                .framed(s.card())
-                        },
+                        class: "w-full shrink-0 p-2 gap-[5px] rounded-none border border-border",
+                        nv_style: move || use_studio_style().xray_card(),
                     ) {
                         NavTabList(padding: 10)
                     }
@@ -286,29 +262,21 @@ fn StudioPanelToggle() -> impl View {
     Node::new()
         .test_id("btn-toggle-studio")
         .with(pressable_mod())
-        .style(move || {
-            let s = use_studio_style();
-            let open = studio_open();
-            row_between()
-                .height_px(30.0)
-                .padding_x(9.0)
-                .bg(s.control_bg(open))
-                .radius(s.m.button_radius as f32)
-                .framed(s.control(open))
+        .class(move || {
+            cn((
+                studio_control_class(studio_open(), false),
+                tw!("w-full shrink-0 flex-row justify-between items-center h-[30px] px-[9px]"),
+            ))
         })
+        .style(move || use_studio_style().xray_control())
         .on_press(move |_| store.update(|st| st.toggle_studio_panel()))
-        .child(
-            Text("NV Studio").style(move || text_style(use_studio_style().t.text.primary, 11.0)),
-        )
+        .child(Text("NV Studio").class(tw!("text-[11px] text-foreground")))
         .child(view! {
             Badge(
                 label: move || if studio_open() { "ON" } else { "OFF" },
                 variant: move || if studio_open() { BadgeVariant::Accent } else { BadgeVariant::Neutral },
-                nv_style: move || {
-                    let s = use_studio_style();
-                    let txt = if studio_open() { "ON" } else { "OFF" };
-                    count_badge_style(&s, txt)
-                },
+                class: "min-h-[18px] shrink-0 px-1 py-0 rounded-full",
+                nv_style: move || count_badge_min_w(if studio_open() { "ON" } else { "OFF" }),
             )
         })
 }
@@ -322,86 +290,40 @@ pub(crate) fn DesktopSidebar() -> impl View {
     view! {
         Node(
             test_id: "desktop-sidebar",
-            style: move || {
-                let s = use_studio_style();
-                TypedStyle::new()
-                    .width_px(172.0)
-                    .height_pct(100.0)
-                    .flex_shrink(0.0)
-                    .flex_col()
-                    .padding(12.0)
-                    .gap(8.0)
-                    .bg(s.t.surface.base)
-                    .framed(s.panel())
-            },
+            class: "w-[172px] h-full shrink-0 flex-col p-3 gap-2 bg-surface border border-border-subtle",
+            style: move || use_studio_style().xray_panel(),
         ) {
             Card(
                 variant: CardVariant::Subtle,
-                padding: 8.0,
-                gap: 2.0,
-                nv_style: move || {
-                    let s = use_studio_style();
-                    s.card_surface(8, 2, s.t.surface.sunken, s.m.button_radius)
-                },
+                class: "w-full shrink-0 p-2 gap-0.5 bg-sunken rounded-md border border-border",
+                nv_style: move || use_studio_style().xray_card(),
             ) {
-                Text(
-                    "AETHER",
-                    style: move || text_style(use_studio_style().t.text.link, 15.0),
-                )
-                Text(
-                    "LOCAL-FIRST | NV",
-                    style: move || text_style(use_studio_style().t.text.tertiary, 10.0),
-                )
+                Text("AETHER", class: "text-[15px] text-accent-foreground")
+                Text("LOCAL-FIRST | NV", class: "text-[10px] text-muted-foreground uppercase")
             }
 
             Node(
                 aria: AriaProps::new().role(AriaRole::TabList),
-                style: move || {
-                    let s = use_studio_style();
-                    TypedStyle::new()
-                        .width_pct(100.0)
-                        .flex_shrink(0.0)
-                        .flex_col()
-                        .gap(5.0)
-                        .framed(s.row())
-                },
+                class: "w-full shrink-0 flex-col gap-[5px]",
+                style: move || use_studio_style().xray_row(),
             ) {
                 NavTabList(padding: 9)
             }
 
-            Node(style: TypedStyle::new().width_pct(100.0).flex_1())
+            Node(class: "w-full flex-1")
 
             Separator()
 
             Node(
-                style: move || {
-                    let s = use_studio_style();
-                    TypedStyle::new()
-                        .width_pct(100.0)
-                        .flex_shrink(0.0)
-                        .flex_col()
-                        .gap(6.0)
-                        .framed(s.row())
-                },
+                class: "w-full shrink-0 flex-col gap-1.5",
+                style: move || use_studio_style().xray_row(),
             ) {
                 Button(
                     variant: ButtonVariant::Primary,
                     size: ButtonSize::Sm,
                     test_id: "btn-new-task",
-                    nv_style: move || {
-                        let s = use_studio_style();
-                        s.compact_control(
-                            TypedStyle::new()
-                                .width_pct(100.0)
-                                .height_px(30.0)
-                                .min_height_px(30.0)
-                                .flex_shrink(0.0),
-                            6,
-                            s.m.button_radius,
-                            None,
-                        )
-                        .framed(s.row())
-                    },
+                    class: "w-full h-[30px] min-h-[30px] shrink-0 px-1.5 py-0 rounded-md",
+                    nv_style: move || use_studio_style().xray_row(),
                     on_press: move |()| {
                         store.update(|st| st.create_new_task());
                         let services = store.services();
@@ -423,35 +345,30 @@ pub(crate) fn RouteNavBar(compact_header: Prop<bool>) -> impl View {
     let host = use_direct_host();
     let compact_header = compact_header.into_copy();
 
-    let step_style = move |enabled: bool| {
-        let s = use_studio_style();
-        let card = s.card();
-        s.compact_control(fixed_dims(22.0, 20.0), 0, s.t.radius.sm as u32, None)
-            .bg(s.t.surface.subtle)
-            .border(1.0, card.color)
-            .opacity(if enabled { 1.0 } else { 0.35 })
+    let step_class = |enabled: bool| -> StyleSpec {
+        cn((
+            tw!("w-[22px] h-5 min-h-5 shrink-0 px-0 rounded-sm bg-subtle border border-border"),
+            if enabled {
+                tw!("opacity-100")
+            } else {
+                tw!("opacity-35")
+            },
+        ))
     };
 
     view! {
         Node(
             test_id: "route-nav-bar",
-            style: move || {
-                let s = use_studio_style();
-                row_center(4.0)
-                    .width_pct(100.0)
-                    .flex_shrink(0.0)
-                    .padding_xy(6.0, 3.0)
-                    .bg(s.t.surface.sunken)
-                    .radius(s.m.button_radius as f32)
-                    .framed(s.card())
-            },
+            class: "w-full shrink-0 flex-row items-center gap-1 px-1.5 py-[3px] bg-sunken rounded-md border border-border",
+            style: move || use_studio_style().xray_card(),
         ) {
             Button(
                 variant: ButtonVariant::Secondary,
                 size: ButtonSize::Sm,
                 test_id: "nav-back",
                 accessibility_label: "Navigate back",
-                nv_style: move || step_style(store.route.with(|r| r.can_back)),
+                class: move || step_class(store.route.with(|r| r.can_back)),
+                nv_style: move || use_studio_style().xray_card(),
                 on_press: move |()| {
                     store.update(|st| {
                         let _ = st.navigate_back();
@@ -465,7 +382,8 @@ pub(crate) fn RouteNavBar(compact_header: Prop<bool>) -> impl View {
                 size: ButtonSize::Sm,
                 test_id: "nav-forward",
                 accessibility_label: "Navigate forward",
-                nv_style: move || step_style(store.route.with(|r| r.can_forward)),
+                class: move || step_class(store.route.with(|r| r.can_forward)),
+                nv_style: move || use_studio_style().xray_card(),
                 on_press: move |()| {
                     store.update(|st| {
                         let _ = st.navigate_forward();
@@ -485,21 +403,24 @@ pub(crate) fn RouteNavBar(compact_header: Prop<bool>) -> impl View {
                     })
                 },
                 test_id: "route-current-path",
-                style: move || text_style(use_studio_style().t.text.secondary, 10.0).flex_1(),
+                class: "flex-1 text-[10px] text-muted-foreground",
             )
             Button(
                 variant: ButtonVariant::Secondary,
                 size: ButtonSize::Sm,
                 test_id: "btn-copy-route-url",
                 accessibility_label: "Copy deep-link route URL",
-                nv_style: move || {
-                    let s = use_studio_style();
-                    let w = if compact_header.get() { 34.0 } else { 58.0 };
-                    s.compact_control(min_w_dims(w, 20.0), 6, s.m.pill_radius, None)
-                        .white_space(WhiteSpace::NoWrap)
-                        .bg(s.t.surface.subtle)
-                        .framed(s.control(true))
+                class: move || {
+                    cn((
+                        tw!("min-h-5 shrink-0 px-1.5 rounded-full whitespace-nowrap bg-subtle border border-accent-foreground"),
+                        if compact_header.get() {
+                            tw!("min-w-[34px]")
+                        } else {
+                            tw!("min-w-[58px]")
+                        },
+                    ))
                 },
+                nv_style: move || use_studio_style().xray_control(),
                 on_press: move |()| {
                     let services = store.services();
                     let ok = store.update(|st| {

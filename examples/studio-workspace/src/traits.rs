@@ -6,15 +6,13 @@
 
 use std::borrow::Cow;
 
-use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_interop::traits::{
     ColorScheme, HighContrast, Locale, ReactiveTraitStore, ReducedMotion, ScaleFactor, SizeClass,
     TextScale, TraitEnvironment, TraitKey, TraitOverrides, TraitStore, UiDensity,
     ViewportChangeMask, use_environment, use_trait,
 };
-use nativeview_style::TypedStyle;
+use nativeview_style::{tw, TypedStyle};
 use nativeview_system_env::{ContrastLevel, LocaleSnapshot, ThemeSnapshot};
-use nativeview_tables::tables::WhiteSpace;
 use nativeview_ui::use_theme;
 use nativeview_view::{Node, OptTextProp, Text, View, component};
 
@@ -249,21 +247,7 @@ pub fn StudioTraitPreviewChip(#[prop(default)] test_id: OptTextProp) -> impl Vie
                 ("trait-compact-scope", compact_attr.to_owned()),
             ]
         }))
-        .style(|| {
-            let accent = use_trait::<StudioAccentTrait>();
-            let theme = use_theme().with_accent(accent.accent());
-            TypedStyle::new()
-                .width_pct(100.0)
-                .flex_shrink(0.0)
-                .flex_row()
-                .justify_content(FlexJustify::SpaceBetween)
-                .align_items(FlexAlign::Center)
-                .gap(6.0)
-                .padding_xy(5.0, 3.0)
-                .bg(theme.surface.subtle)
-                .radius(theme.radius.sm)
-                .border(1.0, theme.border.default)
-        })
+        .class(tw!("w-full shrink-0 flex-row justify-between items-center gap-1.5 px-[5px] py-[3px] bg-subtle rounded-sm border border-border"))
         .child(
             Text(|| {
                 let size_class = use_trait::<SizeClass>();
@@ -278,14 +262,11 @@ pub fn StudioTraitPreviewChip(#[prop(default)] test_id: OptTextProp) -> impl Vie
                     accent.label()
                 )
             })
+            .class(tw!("shrink min-w-0 text-[9px]"))
             .style(|| {
                 let accent = use_trait::<StudioAccentTrait>();
                 let theme = use_theme().with_accent(accent.accent());
-                TypedStyle::new()
-                    .flex_shrink(1.0)
-                    .min_width_px(0.0)
-                    .color(theme.text.link)
-                    .font_size(9.0)
+                TypedStyle::new().color(theme.text.link)
             }),
         )
         .child(
@@ -293,14 +274,6 @@ pub fn StudioTraitPreviewChip(#[prop(default)] test_id: OptTextProp) -> impl Vie
                 let env = use_environment();
                 resolve_mode_tag(&env)
             })
-            .style(|| {
-                let accent = use_trait::<StudioAccentTrait>();
-                let theme = use_theme().with_accent(accent.accent());
-                TypedStyle::new()
-                    .flex_shrink(0.0)
-                    .white_space(WhiteSpace::NoWrap)
-                    .color(theme.text.tertiary)
-                    .font_size(8.0)
-            }),
+            .class(tw!("shrink-0 whitespace-nowrap text-[8px] text-muted-foreground")),
         )
 }

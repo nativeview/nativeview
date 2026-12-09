@@ -8,9 +8,9 @@
 //! [`StudioPanel`] subscribes to the `style` domain; [`SyncCard`] to `sync` and
 //! [`TimeTravelCard`] to `inspector`, so telemetry ticks and history scrubs update only their card.
 
-use nativeview_abi::{FlexAlign, FlexJustify, InteractionEvent};
+use nativeview_abi::InteractionEvent;
 use nativeview_app::{DirectHostHandle, use_direct_host};
-use nativeview_style::TypedStyle;
+use nativeview_style::{cn, tw, StyleSpec, TypedStyle};
 use nativeview_sync::RoomStatus;
 use nativeview_sync_view::{use_presence_reader, use_room_status};
 use nativeview_tables::tables::{AriaRole, AriaTriState};
@@ -27,16 +27,19 @@ use crate::traits::{StudioTraitPreviewChip, studio_compact_override};
 use crate::ui::native_views::{KeychainSyncRow, OptionalMediaCards};
 use crate::ui::store::{StudioStore, use_studio};
 use crate::ui::style::{
-    StudioStyle, StudioStyleExt, badge_dims, data_attrs_effect, flex_dims, min_w_dims,
-    pressable_mod, row_between, text_style, use_studio_style,
+    data_attrs_effect, pressable_mod, studio_control_class, studio_control_label_class,
+    use_studio_style,
 };
 
-fn section_style(s: &StudioStyle) -> TypedStyle {
-    s.card_surface(5, 3, s.t.surface.sunken, s.m.button_radius)
+fn section_class() -> StyleSpec {
+    tw!("w-full shrink-0 p-[5px] gap-[3px] bg-sunken rounded-md border border-border")
 }
 
-fn segment_style(s: &StudioStyle, selected: bool) -> TypedStyle {
-    s.compact_control(flex_dims(20.0), 2, s.m.pill_radius, Some(selected))
+fn segment_class(selected: bool) -> StyleSpec {
+    cn((
+        tw!("flex-1 h-5 min-h-5 px-0.5"),
+        studio_control_class(selected, true),
+    ))
 }
 
 /// One flex row of mutually exclusive Studio toggle buttons (`role="button"` + `aria-pressed`,
@@ -48,7 +51,7 @@ fn option_row_buttons<T: Copy + PartialEq + 'static>(
     host: DirectHostHandle,
     set: fn(&mut WorkspaceState, T),
 ) -> impl View {
-    let mut row = Node::new().style(TypedStyle::new().width_pct(100.0).flex_row().gap(4.0));
+    let mut row = Node::new().class(tw!("w-full flex-row gap-1"));
 
     for &(value, tid, label) in choices {
         let h_press = host.clone();
@@ -68,7 +71,8 @@ fn option_row_buttons<T: Copy + PartialEq + 'static>(
                             }
                         }),
                 )
-                .style(move || segment_style(&use_studio_style(), current() == value))
+                .class(move || segment_class(current() == value))
+                .style(move || use_studio_style().xray_control())
                 .on_press(move |_| {
                     store.update(|st| set(st, value));
                     let services = store.services();
@@ -82,10 +86,7 @@ fn option_row_buttons<T: Copy + PartialEq + 'static>(
                         direct_host::haptic_selection(Some(&h_key), Some(services.slots()));
                     }
                 })
-                .child(Text(label).style(move || {
-                    let s = use_studio_style();
-                    text_style(s.control_fg(current() == value), 11.0)
-                })),
+                .child(Text(label).class(move || studio_control_label_class(current() == value))),
         );
     }
 
@@ -103,7 +104,7 @@ fn option_group<T: Copy + PartialEq + 'static>(
 ) -> impl View {
     Node::new()
         .aria(AriaProps::new().role(AriaRole::Group).label(group_label))
-        .style(TypedStyle::new().width_pct(100.0).flex_col())
+        .class(tw!("w-full flex-col"))
         .child(option_row_buttons(choices, current, store, host, set))
 }
 
@@ -157,43 +158,32 @@ pub(crate) fn StudioPanel(mobile: bool) -> impl View {
     let h_eng = host.clone();
     let h_xray = host;
 
+    let panel_class = cn((
+        tw!("shrink-0 flex-col p-[7px] gap-[5px] bg-surface border border-border-subtle"),
+        if mobile {
+            tw!("w-full")
+        } else {
+            tw!("w-[210px] h-full")
+        },
+    ));
+
     view! {
         Node(
             test_id: "studio-panel",
             with: engine_attrs,
-            style: move || {
-                let s = use_studio_style();
-                let panel_base = if mobile {
-                    TypedStyle::new().width_pct(100.0)
-                } else {
-                    TypedStyle::new().width_px(210.0).height_pct(100.0)
-                };
-                panel_base
-                    .flex_shrink(0.0)
-                    .flex_col()
-                    .padding(7.0)
-                    .gap(5.0)
-                    .bg(s.t.surface.base)
-                    .framed(s.panel())
-            },
+            class: panel_class,
+            style: move || use_studio_style().xray_panel(),
         ) {
-            Node(style: move || row_between().framed(use_studio_style().row())) {
-                Text(
-                    "NV STUDIO",
-                    style: move || text_style(use_studio_style().t.text.primary, 12.0),
-                )
+            Node(
+                class: "w-full shrink-0 flex-row justify-between items-center",
+                style: move || use_studio_style().xray_row(),
+            ) {
+                Text("NV STUDIO", class: "text-[12px] text-foreground")
                 Badge(
                     label: "LIVE SELF-EDIT",
                     variant: BadgeVariant::Accent,
-                    nv_style: move || {
-                        let s = use_studio_style();
-                        s.compact_control(
-                            badge_dims(badge_min_w("LIVE SELF-EDIT") as f32, 17.0),
-                            4,
-                            s.m.pill_radius,
-                            None,
-                        )
-                    },
+                    class: "min-h-[17px] shrink-0 px-1 py-0 rounded-full",
+                    nv_style: TypedStyle::new().min_width_px(badge_min_w("LIVE SELF-EDIT") as f32),
                 )
             }
 
@@ -203,18 +193,14 @@ pub(crate) fn StudioPanel(mobile: bool) -> impl View {
 
             Card(
                 variant: CardVariant::Subtle,
-                padding: 5.0,
-                gap: 3.0,
-                nv_style: move || section_style(&use_studio_style()),
+                class: section_class(),
+                nv_style: move || use_studio_style().xray_card(),
             ) {
-                Text(
-                    "ACCENT",
-                    style: move || text_style(use_studio_style().t.text.tertiary, 9.0),
-                );
+                Text("ACCENT", class: "text-[9px] text-muted-foreground uppercase");
                 Node(
                     test_id: "studio-accent-group",
                     aria: AriaProps::new().role(AriaRole::Group).label("Accent color"),
-                    style: TypedStyle::new().width_pct(100.0).flex_col().gap(3.0),
+                    class: "w-full flex-col gap-[3px]",
                 ) {
                     {option_row_buttons(
                         &ACCENTS[..2],
@@ -235,14 +221,10 @@ pub(crate) fn StudioPanel(mobile: bool) -> impl View {
 
             Card(
                 variant: CardVariant::Subtle,
-                padding: 5.0,
-                gap: 3.0,
-                nv_style: move || section_style(&use_studio_style()),
+                class: section_class(),
+                nv_style: move || use_studio_style().xray_card(),
             ) {
-                Text(
-                    "RADIUS (0 / 12 / 18)",
-                    style: move || text_style(use_studio_style().t.text.tertiary, 9.0),
-                );
+                Text("RADIUS (0 / 12 / 18)", class: "text-[9px] text-muted-foreground uppercase");
                 {option_group(
                     "Corner radius",
                     RADII,
@@ -251,10 +233,7 @@ pub(crate) fn StudioPanel(mobile: bool) -> impl View {
                     h_rad,
                     WorkspaceState::set_radius,
                 )}
-                Text(
-                    "DENSITY",
-                    style: move || text_style(use_studio_style().t.text.tertiary, 9.0),
-                );
+                Text("DENSITY", class: "text-[9px] text-muted-foreground uppercase");
                 {option_group(
                     "Density",
                     DENSITIES,
@@ -267,14 +246,10 @@ pub(crate) fn StudioPanel(mobile: bool) -> impl View {
 
             Card(
                 variant: CardVariant::Subtle,
-                padding: 5.0,
-                gap: 3.0,
-                nv_style: move || section_style(&use_studio_style()),
+                class: section_class(),
+                nv_style: move || use_studio_style().xray_card(),
             ) {
-                Text(
-                    "LAYOUT ENGINE",
-                    style: move || text_style(use_studio_style().t.text.tertiary, 9.0),
-                );
+                Text("LAYOUT ENGINE", class: "text-[9px] text-muted-foreground uppercase");
                 {option_group(
                     "Layout engine",
                     ENGINES,
@@ -286,11 +261,11 @@ pub(crate) fn StudioPanel(mobile: bool) -> impl View {
                 Node(
                     test_id: "layout-engine-readout",
                     with: readout_attrs,
-                    style: TypedStyle::new().width_pct(100.0).flex_shrink(0.0),
+                    class: "w-full shrink-0",
                 ) {
                     Text(
                         move || store.style.with(|s| s.config.layout_engine.readout_label()),
-                        style: move || text_style(use_studio_style().t.text.link, 9.0),
+                        class: "text-[9px] text-accent-foreground",
                     )
                 }
             }
@@ -299,20 +274,14 @@ pub(crate) fn StudioPanel(mobile: bool) -> impl View {
                 variant: ButtonVariant::Secondary,
                 size: ButtonSize::Sm,
                 test_id: "toggle-xray",
-                nv_style: move || {
-                    let s = use_studio_style();
+                class: move || {
                     let xray = store.style.with(|st| st.config.xray);
-                    s.compact_control(
-                        TypedStyle::new()
-                            .width_pct(100.0)
-                            .height_px(24.0)
-                            .min_height_px(24.0)
-                            .flex_shrink(0.0),
-                        4,
-                        s.m.button_radius,
-                        Some(xray),
-                    )
+                    cn((
+                        tw!("w-full h-6 min-h-6 shrink-0 px-1"),
+                        studio_control_class(xray, false),
+                    ))
                 },
+                nv_style: move || use_studio_style().xray_control(),
                 on_press: move |()| {
                     store.update(|st| st.toggle_xray());
                     let services = store.services();
@@ -369,49 +338,36 @@ fn SyncCard() -> impl View {
         [("sync-transport", slug.to_owned())]
     });
 
-    let between = TypedStyle::new()
-        .width_pct(100.0)
-        .flex_row()
-        .justify_content(FlexJustify::SpaceBetween)
-        .align_items(FlexAlign::Center);
-
     view! {
         Card(
             variant: CardVariant::Subtle,
             test_id: "studio-sync-telemetry",
-            padding: 5.0,
-            gap: 3.0,
-            nv_style: move || section_style(&use_studio_style()),
+            class: section_class(),
+            nv_style: move || use_studio_style().xray_card(),
         ) {
-            Node(with: transport_attrs, style: between.clone()) {
-                Text(
-                    "LIVE SYNC",
-                    style: move || text_style(use_studio_style().t.text.tertiary, 9.0),
-                )
+            Node(with: transport_attrs, class: "w-full flex-row justify-between items-center") {
+                Text("LIVE SYNC", class: "text-[9px] text-muted-foreground uppercase")
                 Button(
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
                     test_id: "sync-transport-cycle",
                     accessibility_label: "Cycle live sync transport mode",
+                    class: cn((tw!("min-h-[17px] shrink-0 px-1"), studio_control_class(true, true))),
                     nv_style: move || {
-                        let s = use_studio_style();
                         let transport = store.sync.with(|sy| sy.telemetry.transport.label());
-                        s.compact_control(
-                            min_w_dims(badge_min_w(transport) as f32, 17.0),
-                            4,
-                            s.m.pill_radius,
-                            Some(true),
-                        )
+                        let mut st = TypedStyle::new().min_width_px(badge_min_w(transport) as f32);
+                        st.merge(&use_studio_style().xray_control());
+                        st
                     },
                     on_press: move |()| store.update(|st| st.cycle_sync_transport()),
                 ) {
                     Text(move || store.sync.with(|sy| sy.telemetry.transport.label()))
                 }
             }
-            Node(style: between.clone()) {
+            Node(class: "w-full flex-row justify-between items-center") {
                 Text(
                     move || store.sync.with(|sy| format!("{} peers", sy.telemetry.connected_peers)),
-                    style: move || text_style(use_studio_style().t.text.primary, 9.0),
+                    class: "text-[9px] text-foreground",
                 )
                 Text(
                     move || {
@@ -424,41 +380,36 @@ fn SyncCard() -> impl View {
                             )
                         })
                     },
-                    style: move || text_style(use_studio_style().t.text.secondary, 9.0),
+                    class: "text-[9px] text-muted-foreground",
                 )
             }
             Separator()
-            Node(test_id: "studio-sync-status", style: between) {
+            Node(test_id: "studio-sync-status", class: "w-full flex-row justify-between items-center") {
                 Text(
                     move || {
                         let mode_lbl = sync_ctrl.map_or("Local Room", |c| c.mode_label());
                         let online_peers = presence.online_count();
                         format!("{mode_lbl} · {online_peers} online")
                     },
-                    style: move || text_style(use_studio_style().t.text.link, 9.0),
+                    class: "text-[9px] text-accent-foreground",
                 )
                 Badge(
                     label: move || status_badge().0,
                     variant: move || status_badge().1,
+                    class: "min-h-[15px] shrink-0 px-[3px] py-0 rounded-full",
                     nv_style: move || {
-                        let s = use_studio_style();
-                        let lbl = status_badge().0;
-                        s.compact_control(
-                            badge_dims(badge_min_w(lbl) as f32, 15.0),
-                            3,
-                            s.m.pill_radius,
-                            None,
-                        )
+                        TypedStyle::new().min_width_px(badge_min_w(status_badge().0) as f32)
                     },
                 )
             }
-            Node(style: TypedStyle::new().width_pct(100.0).flex_row().gap(4.0)) {
+            Node(class: "w-full flex-row gap-1") {
                 Button(
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
                     test_id: "sync-digest-now",
                     accessibility_label: "Run nativeview-sync SyncDigest catch-up now",
-                    nv_style: move || segment_style(&use_studio_style(), true),
+                    class: segment_class(true),
+                    nv_style: move || use_studio_style().xray_control(),
                     on_press: move |()| {
                         if let Some(ctrl) = sync_ctrl {
                             ctrl.sync_digest_now();
@@ -473,10 +424,7 @@ fn SyncCard() -> impl View {
                     disabled: move || conn_tuple().2,
                     test_id: "sync-toggle-offline",
                     accessibility_label: "Toggle offline mode or reconnect room",
-                    nv_style: move || {
-                        let s = use_studio_style();
-                        s.compact_control(flex_dims(20.0), 2, s.m.pill_radius, None)
-                    },
+                    class: "flex-1 h-5 min-h-5 px-0.5 py-0 rounded-full",
                     on_press: move |()| {
                         if let Some(ctrl) = sync_ctrl {
                             ctrl.perform_connection_action(room_status.get());
@@ -497,50 +445,44 @@ fn SyncCard() -> impl View {
 #[component]
 fn TimeTravelCard() -> impl View {
     let store = use_studio();
-    let btn_row = TypedStyle::new().width_pct(100.0).flex_row().gap(4.0);
 
-    let undo_style = move || {
-        let s = use_studio_style();
-        let enabled = store.inspector.with(|i| i.can_undo);
-        let style = segment_style(&s, false);
-        if enabled { style } else { style.opacity(0.4) }
-    };
-    let redo_style = move || {
-        let s = use_studio_style();
-        let enabled = store.inspector.with(|i| i.can_redo);
-        let style = segment_style(&s, false);
-        if enabled { style } else { style.opacity(0.4) }
+    let tt_btn_class = move |enabled: bool| {
+        cn((
+            segment_class(false),
+            if enabled {
+                tw!("opacity-100")
+            } else {
+                tw!("opacity-40")
+            },
+        ))
     };
 
     view! {
         Card(
             variant: CardVariant::Subtle,
-            padding: 5.0,
-            gap: 3.0,
-            nv_style: move || section_style(&use_studio_style()),
+            class: section_class(),
+            nv_style: move || use_studio_style().xray_card(),
         ) {
-            Text(
-                "TIME TRAVEL",
-                style: move || text_style(use_studio_style().t.text.tertiary, 9.0),
-            )
+            Text("TIME TRAVEL", class: "text-[9px] text-muted-foreground uppercase")
             Text(
                 move || {
                     store
                         .inspector
                         .with(|i| format!("Snapshot {} / {}", i.snapshot_index, i.history_len))
                 },
-                style: move || text_style(use_studio_style().t.text.primary, 10.0),
+                class: "text-[10px] text-foreground",
             )
             Text(
                 move || store.inspector.with(|i| i.action_label.clone()),
-                style: move || text_style(use_studio_style().t.text.link, 9.0),
+                class: "text-[9px] text-accent-foreground",
             )
-            Node(style: btn_row.clone()) {
+            Node(class: "w-full flex-row gap-1") {
                 Button(
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
                     test_id: "tt-first",
-                    nv_style: undo_style,
+                    class: move || tt_btn_class(store.inspector.with(|i| i.can_undo)),
+                    nv_style: move || use_studio_style().xray_control(),
                     on_press: move |()| store.update(|st| st.scrub_first()),
                 ) {
                     "<< #1"
@@ -549,18 +491,20 @@ fn TimeTravelCard() -> impl View {
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
                     test_id: "tt-undo",
-                    nv_style: undo_style,
+                    class: move || tt_btn_class(store.inspector.with(|i| i.can_undo)),
+                    nv_style: move || use_studio_style().xray_control(),
                     on_press: move |()| store.update(|st| st.scrub_undo()),
                 ) {
                     "< Undo"
                 }
             }
-            Node(style: btn_row) {
+            Node(class: "w-full flex-row gap-1") {
                 Button(
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
                     test_id: "tt-redo",
-                    nv_style: redo_style,
+                    class: move || tt_btn_class(store.inspector.with(|i| i.can_redo)),
+                    nv_style: move || use_studio_style().xray_control(),
                     on_press: move |()| store.update(|st| st.scrub_redo()),
                 ) {
                     "Redo >"
@@ -569,7 +513,8 @@ fn TimeTravelCard() -> impl View {
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
                     test_id: "tt-live",
-                    nv_style: redo_style,
+                    class: move || tt_btn_class(store.inspector.with(|i| i.can_redo)),
+                    nv_style: move || use_studio_style().xray_control(),
                     on_press: move |()| store.update(|st| st.scrub_live()),
                 ) {
                     "Live >>"

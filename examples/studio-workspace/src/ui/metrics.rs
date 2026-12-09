@@ -4,48 +4,28 @@
 //!
 //! Subscribes to the `metrics` and `inspector` domains.
 
-use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nativeview_reactive::untrack;
-use nativeview_style::TypedStyle;
+use nativeview_style::{cn, tw, SemanticColor, StyleSpec};
 use nativeview_tables::tables::AriaRole;
 use nativeview_ui::{Button, ButtonSize, ButtonVariant, Card, CardVariant, Separator};
 use nativeview_view::{
-    AriaProps, For, Prop, TextProp, View, component, table_effect, view,
+    AriaProps, For, Prop, TextProp, View, component, table_effect, use_token, view,
 };
 
 use crate::assets::build_metrics_sparkline;
 use crate::ui::store::use_studio;
-use crate::ui::style::{
-    StudioStyleExt, flex_dims, row_between, scroll_mod, text_style, use_studio_style,
-};
+use crate::ui::style::{scroll_mod, studio_control_class, use_studio_style};
 
 #[component]
-fn KpiCard(label: &'static str, value: TextProp, color: Prop<ColorRgba>) -> impl View {
-    let color = color.into_copy();
+fn KpiCard(label: &'static str, value: TextProp, value_class: StyleSpec) -> impl View {
     view! {
         Card(
             variant: CardVariant::Elevated,
-            padding: 10.0,
-            gap: 4.0,
-            nv_style: move || {
-                let s = use_studio_style();
-                TypedStyle::new()
-                    .flex_1()
-                    .padding(10.0)
-                    .gap(4.0)
-                    .bg(s.t.surface.raised)
-                    .radius(s.m.card_radius as f32)
-                    .framed(s.card())
-            },
+            class: "flex-1 p-2.5 gap-1 bg-card rounded-lg border border-border",
+            nv_style: move || use_studio_style().xray_card(),
         ) {
-            Text(
-                label,
-                style: move || text_style(use_studio_style().t.text.tertiary, 10.0),
-            )
-            Text(
-                value,
-                style: move || text_style(color.get(), 18.0),
-            )
+            Text(label, class: "text-[10px] text-muted-foreground uppercase")
+            Text(value, class: value_class)
         }
     }
 }
@@ -55,7 +35,7 @@ pub(crate) fn MetricsView() -> impl View {
     let store = use_studio();
 
     let sparkline_prop = Prop::Derived(Box::new(move || {
-        let accent_text = use_studio_style().t.status.accent.text;
+        let accent_text = use_token(SemanticColor::AccentForeground);
         let history_len = store.inspector.with(|i| i.history_len);
         store.metrics.with(|m| {
             build_metrics_sparkline(&m.telemetry_samples_us, history_len, accent_text)
@@ -66,14 +46,23 @@ pub(crate) fn MetricsView() -> impl View {
             .draw_list_ephemeral(sparkline);
     });
 
+    let active_btn_class = cn((
+        tw!("flex-1 h-[28px] min-h-[28px] px-0.5"),
+        studio_control_class(true, false),
+    ));
+    let reset_btn_class = cn((
+        tw!("flex-1 h-[28px] min-h-[28px] px-0.5"),
+        studio_control_class(false, false),
+    ));
+
     (
         view! {
-            Node(style: TypedStyle::new().width_pct(100.0).flex_shrink(0.0).flex_col().gap(8.0)) {
-                Node(style: TypedStyle::new().width_pct(100.0).flex_shrink(0.0).flex_row().gap(8.0)) {
+            Node(class: "w-full shrink-0 flex-col gap-2") {
+                Node(class: "w-full shrink-0 flex-row gap-2") {
                     KpiCard(
                         label: "FRAMES",
                         value: move || store.inspector.with(|i| i.frame_count.to_string()),
-                        color: move || use_studio_style().t.status.accent.text,
+                        value_class: tw!("text-[18px] text-accent-foreground"),
                     )
                     KpiCard(
                         label: "SNAPSHOTS",
@@ -82,19 +71,19 @@ pub(crate) fn MetricsView() -> impl View {
                                 .inspector
                                 .with(|i| format!("{}/{}", i.snapshot_index, i.history_len))
                         },
-                        color: move || use_studio_style().t.status.info.text,
+                        value_class: tw!("text-[18px] text-info-text"),
                     )
                 }
-                Node(style: TypedStyle::new().width_pct(100.0).flex_shrink(0.0).flex_row().gap(8.0)) {
+                Node(class: "w-full shrink-0 flex-row gap-2") {
                     KpiCard(
                         label: "ACTIVE TASKS",
                         value: move || store.metrics.with(|m| m.active_tasks.to_string()),
-                        color: move || use_studio_style().t.status.success.text,
+                        value_class: tw!("text-[18px] text-success-text"),
                     )
                     KpiCard(
                         label: "MESSAGES",
                         value: move || store.metrics.with(|m| m.total_messages.to_string()),
-                        color: move || use_studio_style().t.status.warning.text,
+                        value_class: tw!("text-[18px] text-warning-text"),
                     )
                 }
             }
@@ -102,31 +91,18 @@ pub(crate) fn MetricsView() -> impl View {
         view! {
             Card(
                 variant: CardVariant::Outlined,
-                padding: 8.0,
-                gap: 4.0,
-                nv_style: move || {
-                    let s = use_studio_style();
-                    s.card_surface(8, 4, s.t.surface.base, s.m.card_radius)
-                },
+                class: "w-full shrink-0 p-2 gap-1 bg-surface rounded-lg border border-border",
+                nv_style: move || use_studio_style().xray_card(),
             ) {
-                Node(
-                    style: TypedStyle::new()
-                        .width_pct(100.0)
-                        .flex_row()
-                        .justify_content(FlexJustify::SpaceBetween)
-                        .align_items(FlexAlign::Center),
-                ) {
-                    Text(
-                        "SKIA SPARKLINE (NV_DRAW1)",
-                        style: move || text_style(use_studio_style().t.text.tertiary, 10.0),
-                    )
+                Node(class: "w-full flex-row justify-between items-center") {
+                    Text("SKIA SPARKLINE (NV_DRAW1)", class: "text-[10px] text-muted-foreground uppercase")
                     Text(
                         move || {
                             store
                                 .metrics
                                 .with(|m| format!("{} pts", m.telemetry_samples_us.len()))
                         },
-                        style: move || text_style(use_studio_style().t.text.link, 10.0),
+                        class: "text-[10px] text-accent-foreground",
                     )
                 }
                 LeafNode(
@@ -135,40 +111,22 @@ pub(crate) fn MetricsView() -> impl View {
                     aria: AriaProps::new()
                         .label("Live telemetry frame timing sparkline")
                         .role(AriaRole::Image),
-                    style: move || {
-                        let s = use_studio_style();
-                        TypedStyle::new()
-                            .width_pct(100.0)
-                            .height_px(72.0)
-                            .flex_shrink(0.0)
-                            .bg(s.t.surface.sunken)
-                            .radius(s.m.button_radius as f32)
-                            .border(1.0, s.t.border.default)
-                    },
+                    class: "w-full h-[72px] shrink-0 bg-sunken rounded-md border border-border",
                 )
             }
         },
         view! { Separator() },
         view! {
             Node(
-                style: move || {
-                    let s = use_studio_style();
-                    TypedStyle::new()
-                        .width_pct(100.0)
-                        .flex_shrink(0.0)
-                        .flex_row()
-                        .gap(6.0)
-                        .framed(s.row())
-                },
+                class: "w-full shrink-0 flex-row gap-1.5",
+                style: move || use_studio_style().xray_row(),
             ) {
                 Button(
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
                     test_id: "stress-add-8",
-                    nv_style: move || {
-                        let s = use_studio_style();
-                        s.compact_control(flex_dims(28.0), 2, s.m.button_radius, Some(true))
-                    },
+                    class: active_btn_class.clone(),
+                    nv_style: move || use_studio_style().xray_control(),
                     on_press: move |()| store.update(|st| st.add_stress_rows(8)),
                 ) {
                     "+8 Rows"
@@ -177,10 +135,8 @@ pub(crate) fn MetricsView() -> impl View {
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
                     test_id: "stress-add-24",
-                    nv_style: move || {
-                        let s = use_studio_style();
-                        s.compact_control(flex_dims(28.0), 2, s.m.button_radius, Some(true))
-                    },
+                    class: active_btn_class,
+                    nv_style: move || use_studio_style().xray_control(),
                     on_press: move |()| store.update(|st| st.add_stress_rows(24)),
                 ) {
                     "+24 Rows"
@@ -189,10 +145,8 @@ pub(crate) fn MetricsView() -> impl View {
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
                     test_id: "stress-reset",
-                    nv_style: move || {
-                        let s = use_studio_style();
-                        s.compact_control(flex_dims(28.0), 2, s.m.button_radius, Some(false))
-                    },
+                    class: reset_btn_class,
+                    nv_style: move || use_studio_style().xray_control(),
                     on_press: move |()| store.update(|st| st.reset_stress_rows()),
                 ) {
                     "Reset"
@@ -202,44 +156,30 @@ pub(crate) fn MetricsView() -> impl View {
         view! {
             Node(
                 with: scroll_mod(),
-                style: move || {
-                    let s = use_studio_style();
-                    TypedStyle::new()
-                        .width_pct(100.0)
-                        .flex_1()
-                        .flex_col()
-                        .gap(5.0)
-                        .framed(s.row())
-                },
+                class: "w-full flex-1 flex-col gap-[5px]",
+                style: move || use_studio_style().xray_row(),
             ) {
                 {For::new(
                     move || (1..=store.metrics.with(|m| m.stress_rows)).collect::<Vec<_>>(),
                     |row_idx| *row_idx,
                     |row| {
                         let row_idx = untrack(|| row.get());
+                        let row_class = cn((
+                            tw!("w-full shrink-0 flex-row justify-between items-center h-[28px] px-2.5 rounded-full border border-border-subtle"),
+                            if row_idx.is_multiple_of(2) { tw!("bg-card") } else { tw!("bg-sunken") },
+                        ));
                         view! {
                             Node(
-                                style: move || {
-                                    let s = use_studio_style();
-                                    row_between()
-                                        .height_px(28.0)
-                                        .padding_x(10.0)
-                                        .bg(s.stripe(row_idx))
-                                        .radius(s.m.pill_radius as f32)
-                                        .border(1.0, s.list_row_border())
-                                },
+                                class: row_class,
+                                style: move || use_studio_style().xray_row(),
                             ) {
                                 Text(
                                     format!("Node Batch #{row_idx:02}"),
-                                    style: move || {
-                                        text_style(use_studio_style().t.text.secondary, 11.0)
-                                    },
+                                    class: "text-[11px] text-muted-foreground",
                                 )
                                 Text(
                                     format!("{}us | OK", 180 + ((row_idx * 17) % 140)),
-                                    style: move || {
-                                        text_style(use_studio_style().t.status.success.text, 11.0)
-                                    },
+                                    class: "text-[11px] text-success-text",
                                 )
                             }
                         }

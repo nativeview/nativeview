@@ -10,14 +10,12 @@
 
 mod block_card;
 
-use nativeview_abi::{ColorRgba, FlexAlign, FlexDirection, FlexJustify};
 use nativeview_app::use_direct_host;
 use nativeview_docs::{MarkdownCallbacks, MarkdownView};
 #[cfg(feature = "filesystem")]
 use nativeview_reactive::on_cleanup;
 use nativeview_reactive::{LocalSignal, untrack};
-use nativeview_style::TypedStyle;
-use nativeview_tables::tables::FlexWrap;
+use nativeview_style::{cn, tw, StyleSpec, TypedStyle};
 use nativeview_ui::{
     Button, ButtonSize, ButtonVariant, Card, CardVariant, Input, Separator, TabList, TabTrigger,
     TabsRoot,
@@ -29,10 +27,7 @@ use crate::direct_host;
 use crate::direct_host::{FsOpController, FsOpOwner};
 use crate::theme::badge_min_w;
 use crate::ui::store::use_studio;
-use crate::ui::style::{
-    StudioStyle, StudioStyleExt, fixed_dims, min_w_dims, row_center, scroll_mod, text_style,
-    use_studio_style,
-};
+use crate::ui::style::{scroll_mod, studio_control_class, use_studio_style};
 use block_card::DocBlockCard;
 
 fn short_title(title: &str, compact: bool) -> String {
@@ -44,13 +39,17 @@ fn short_title(title: &str, compact: bool) -> String {
     }
 }
 
-fn doc_pill(s: &StudioStyle, label: &str, active: bool) -> TypedStyle {
-    s.compact_control(
-        min_w_dims(badge_min_w(label) as f32, 24.0),
-        4,
-        s.m.pill_radius,
-        Some(active),
-    )
+fn doc_pill_class(active: bool) -> StyleSpec {
+    cn((
+        tw!("min-h-6 shrink-0 px-1"),
+        studio_control_class(active, true),
+    ))
+}
+
+fn doc_pill_style(label: &str) -> TypedStyle {
+    let mut st = TypedStyle::new().min_width_px(badge_min_w(label) as f32);
+    st.merge(&use_studio_style().xray_control());
+    st
 }
 
 #[component]
@@ -98,35 +97,27 @@ pub(crate) fn DocsView(compact: Prop<bool>, is_mobile: Prop<bool>) -> impl View 
             Card(
                 variant: CardVariant::Outlined,
                 test_id: "docs-header",
-                padding: 8.0,
-                gap: 6.0,
-                nv_style: move || {
-                    let s = use_studio_style();
-                    s.card_surface(8, 6, s.t.surface.base, s.m.button_radius)
-                },
+                class: "w-full shrink-0 p-2 gap-1.5 bg-surface rounded-md border border-border",
+                nv_style: move || use_studio_style().xray_card(),
             ) {
                 Node(
-                    style: move || {
-                        let s = use_studio_style();
-                        TypedStyle::new()
-                            .width_pct(100.0)
-                            .flex_shrink(0.0)
-                            .flex_direction(if compact.get() {
-                                FlexDirection::Column
+                    class: move || {
+                        cn((
+                            tw!("w-full shrink-0 justify-between items-center gap-1.5"),
+                            if compact.get() {
+                                tw!("flex-col")
                             } else {
-                                FlexDirection::Row
-                            })
-                            .justify_content(FlexJustify::SpaceBetween)
-                            .align_items(FlexAlign::Center)
-                            .gap(6.0)
-                            .framed(s.row())
+                                tw!("flex-row")
+                            },
+                        ))
                     },
+                    style: move || use_studio_style().xray_row(),
                 ) {
-                    Node(style: TypedStyle::new().flex_1().width_pct(100.0)) {
+                    Node(class: "flex-1 w-full") {
                         TabsRoot(
                             value: move || active_doc_id().map(|id| id.to_string()),
                             id_prefix: "docs-tabs",
-                            nv_style: TypedStyle::new().width_pct(100.0).gap(0.0),
+                            class: "w-full gap-0",
                             on_change: move |next: String| {
                                 if let Ok(doc_id) = next.parse::<u32>() {
                                     store.update(|st| st.select_doc(doc_id));
@@ -135,11 +126,7 @@ pub(crate) fn DocsView(compact: Prop<bool>, is_mobile: Prop<bool>) -> impl View 
                         ) {
                             TabList(
                                 accessibility_label: "Workspace documents",
-                                nv_style: row_center(5.0)
-                                    .padding(0.0)
-                                    .bg(ColorRgba::TRANSPARENT)
-                                    .border(0.0, ColorRgba::TRANSPARENT)
-                                    .radius(0.0),
+                                class: "flex-row items-center gap-[5px] p-0 bg-transparent border-0 rounded-none",
                             ) {
                                 {For::new(
                                     move || {
@@ -158,11 +145,8 @@ pub(crate) fn DocsView(compact: Prop<bool>, is_mobile: Prop<bool>) -> impl View 
                                             TabTrigger(
                                                 value: doc_id.to_string(),
                                                 test_id: format!("doc-tab-{doc_id}"),
-                                                nv_style: move || {
-                                                    let s = use_studio_style();
-                                                    let active = active_doc_id() == Some(doc_id);
-                                                    row.with(|(_, title)| doc_pill(&s, title, active))
-                                                },
+                                                class: move || doc_pill_class(active_doc_id() == Some(doc_id)),
+                                                nv_style: move || row.with(|(_, title)| doc_pill_style(title)),
                                             ) {
                                                 Text(move || row.with(|(_, title)| title.clone()))
                                             }
@@ -172,12 +156,13 @@ pub(crate) fn DocsView(compact: Prop<bool>, is_mobile: Prop<bool>) -> impl View 
                             }
                         }
                     }
-                    Node(style: row_center(5.0).flex_shrink(0.0).flex_wrap(FlexWrap::Wrap)) {
+                    Node(class: "flex-row items-center gap-[5px] shrink-0 flex-wrap") {
                         Button(
                             variant: ButtonVariant::Secondary,
                             size: ButtonSize::Sm,
                             test_id: "doc-new-btn",
-                            nv_style: move || doc_pill(&use_studio_style(), "+ Doc", true),
+                            class: doc_pill_class(true),
+                            nv_style: move || doc_pill_style("+ Doc"),
                             on_press: move |()| {
                                 store.update(|st| {
                                     let _ = st.create_new_doc();
@@ -190,11 +175,12 @@ pub(crate) fn DocsView(compact: Prop<bool>, is_mobile: Prop<bool>) -> impl View 
                             variant: ButtonVariant::Secondary,
                             size: ButtonSize::Sm,
                             test_id: "doc-export-md",
+                            class: move || {
+                                doc_pill_class(store.docs.with(|d| d.doc_markdown_preview_open))
+                            },
                             nv_style: move || {
-                                let s = use_studio_style();
                                 let open = store.docs.with(|d| d.doc_markdown_preview_open);
-                                let lbl = if open { "Hide MD" } else { "Export MD" };
-                                doc_pill(&s, lbl, open)
+                                doc_pill_style(if open { "Hide MD" } else { "Export MD" })
                             },
                             on_press: move |()| store.update(|st| st.toggle_doc_markdown_preview()),
                         ) {
@@ -211,7 +197,8 @@ pub(crate) fn DocsView(compact: Prop<bool>, is_mobile: Prop<bool>) -> impl View 
                             size: ButtonSize::Sm,
                             test_id: "doc-copy-md",
                             accessibility_label: "Copy active document Markdown to clipboard",
-                            nv_style: move || doc_pill(&use_studio_style(), "Copy MD", false),
+                            class: doc_pill_class(false),
+                            nv_style: move || doc_pill_style("Copy MD"),
                             on_press: move |()| {
                                 let services = store.services();
                                 let ok = store.update(|st| {
@@ -231,10 +218,7 @@ pub(crate) fn DocsView(compact: Prop<bool>, is_mobile: Prop<bool>) -> impl View 
                     }
                 }
                 Separator()
-                Text(
-                    meta_summary,
-                    style: move || text_style(use_studio_style().t.text.tertiary, 10.0),
-                )
+                Text(meta_summary, class: "text-[10px] text-muted-foreground")
             }
         },
         Show::new(
@@ -245,28 +229,10 @@ pub(crate) fn DocsView(compact: Prop<bool>, is_mobile: Prop<bool>) -> impl View 
                     Card(
                         variant: CardVariant::Outlined,
                         test_id: "doc-markdown-preview",
-                        padding: 8.0,
-                        gap: 6.0,
-                        nv_style: move || {
-                            let s = use_studio_style();
-                            TypedStyle::new()
-                                .width_pct(100.0)
-                                .flex_shrink(0.0)
-                                .padding(8.0)
-                                .gap(6.0)
-                                .bg(s.t.surface.sunken)
-                                .radius(s.m.button_radius as f32)
-                                .framed(s.control(true))
-                        },
+                        class: "w-full shrink-0 p-2 gap-1.5 bg-sunken rounded-md border border-accent-foreground",
+                        nv_style: move || use_studio_style().xray_control(),
                     ) {
-                        Node(
-                            style: TypedStyle::new()
-                                .width_pct(100.0)
-                                .flex_row()
-                                .justify_content(FlexJustify::SpaceBetween)
-                                .align_items(FlexAlign::Center)
-                                .gap(6.0),
-                        ) {
+                        Node(class: "w-full flex-row justify-between items-center gap-1.5") {
                             Text(
                                 move || {
                                     if rendered_preview.get() {
@@ -275,16 +241,15 @@ pub(crate) fn DocsView(compact: Prop<bool>, is_mobile: Prop<bool>) -> impl View 
                                         "MARKDOWN EXPORT"
                                     }
                                 },
-                                style: move || text_style(use_studio_style().t.text.link, 9.0),
+                                class: "text-[9px] text-accent-foreground uppercase",
                             )
-                            Node(style: row_center(4.0)) {
+                            Node(class: "flex-row items-center gap-1") {
                                 Button(
                                     variant: ButtonVariant::Secondary,
                                     size: ButtonSize::Sm,
                                     test_id: "doc-md-mode-raw",
-                                    nv_style: move || {
-                                        doc_pill(&use_studio_style(), "Raw", !rendered_preview.get())
-                                    },
+                                    class: move || doc_pill_class(!rendered_preview.get()),
+                                    nv_style: move || doc_pill_style("Raw"),
                                     on_press: move |()| rendered_preview.set(false),
                                 ) {
                                     "Raw"
@@ -293,13 +258,8 @@ pub(crate) fn DocsView(compact: Prop<bool>, is_mobile: Prop<bool>) -> impl View 
                                     variant: ButtonVariant::Secondary,
                                     size: ButtonSize::Sm,
                                     test_id: "doc-md-mode-rendered",
-                                    nv_style: move || {
-                                        doc_pill(
-                                            &use_studio_style(),
-                                            "Rendered",
-                                            rendered_preview.get(),
-                                        )
-                                    },
+                                    class: move || doc_pill_class(rendered_preview.get()),
+                                    nv_style: move || doc_pill_style("Rendered"),
                                     on_press: move |()| rendered_preview.set(true),
                                 ) {
                                     "Rendered"
@@ -376,9 +336,7 @@ pub(crate) fn DocsView(compact: Prop<bool>, is_mobile: Prop<bool>) -> impl View 
                                                         .unwrap_or_default()
                                                 })
                                             },
-                                            style: move || {
-                                                text_style(use_studio_style().t.text.secondary, 10.0)
-                                            },
+                                            class: "text-[10px] text-muted-foreground",
                                         )
                                     })
                                 }
@@ -392,15 +350,8 @@ pub(crate) fn DocsView(compact: Prop<bool>, is_mobile: Prop<bool>) -> impl View 
             Node(
                 test_id: "docs-blocks-list",
                 with: scroll_mod(),
-                style: move || {
-                    let s = use_studio_style();
-                    TypedStyle::new()
-                        .width_pct(100.0)
-                        .flex_1()
-                        .flex_col()
-                        .gap(s.m.list_gap as f32)
-                        .framed(s.row())
-                },
+                class: "w-full flex-1 flex-col gap-2",
+                style: move || use_studio_style().xray_row(),
             ) {
                 {For::new(
                     move || {
@@ -457,23 +408,18 @@ fn DocsFileActions() -> impl View {
         let import_host = host.clone();
         let save_ctrl = fs_ctrl;
 
-        let make_style = |label: &'static str, ctrl: Option<FsOpController>| {
+        let make_class = |ctrl: Option<FsOpController>| {
             move || {
-                let s = use_studio_style();
                 let busy = ctrl.as_ref().is_some_and(FsOpController::is_busy);
-                let mut style = s.compact_control(
-                    TypedStyle::new()
-                        .min_width_px(badge_min_w(label) as f32)
-                        .min_height_px(24.0)
-                        .flex_shrink(0.0),
-                    6,
-                    s.m.pill_radius,
-                    Some(false),
-                );
-                if busy {
-                    style = style.opacity(0.5);
-                }
-                style
+                cn((
+                    tw!("min-h-6 shrink-0 px-1.5"),
+                    studio_control_class(false, true),
+                    if busy {
+                        tw!("opacity-50")
+                    } else {
+                        tw!("opacity-100")
+                    },
+                ))
             }
         };
 
@@ -485,7 +431,8 @@ fn DocsFileActions() -> impl View {
                     disabled: move || busy_ctrl_1.as_ref().is_some_and(FsOpController::is_busy),
                     test_id: "doc-import-md",
                     accessibility_label: "Import Markdown file from disk",
-                    nv_style: make_style("Import .md", busy_ctrl_2),
+                    class: make_class(busy_ctrl_2),
+                    nv_style: move || doc_pill_style("Import .md"),
                     on_press: move |()| {
                         if let Some(ctrl) = import_ctrl.as_ref() {
                             let services = store.services();
@@ -508,7 +455,8 @@ fn DocsFileActions() -> impl View {
                     disabled: move || busy_ctrl_3.as_ref().is_some_and(FsOpController::is_busy),
                     test_id: "doc-save-md",
                     accessibility_label: "Save active document as Markdown file",
-                    nv_style: make_style("Save .md", busy_ctrl_4),
+                    class: make_class(busy_ctrl_4),
+                    nv_style: move || doc_pill_style("Save .md"),
                     on_press: move |()| {
                         if let Some(ctrl) = save_ctrl.as_ref() {
                             let services = store.services();
@@ -537,28 +485,20 @@ fn DocComposer() -> impl View {
         Card(
             variant: CardVariant::Outlined,
             test_id: "docs-composer",
-            padding: 8.0,
-            gap: 5.0,
-            nv_style: move || {
-                let s = use_studio_style();
-                s.card_surface(8, 5, s.t.surface.base, s.m.button_radius)
-                    .flex_row()
-                    .align_items(FlexAlign::Center)
-            },
+            class: "w-full shrink-0 flex-row items-center p-2 gap-[5px] bg-surface rounded-md border border-border",
+            nv_style: move || use_studio_style().xray_card(),
         ) {
             Button(
                 variant: ButtonVariant::Secondary,
                 size: ButtonSize::Sm,
                 test_id: "doc-new-block-kind",
-                nv_style: move || {
-                    let s = use_studio_style();
-                    s.compact_control(fixed_dims(54.0, 34.0), 2, s.m.button_radius, Some(false))
-                },
+                class: cn((tw!("w-[54px] h-[34px] min-h-[34px] shrink-0 px-0.5"), studio_control_class(false, false))),
+                nv_style: move || use_studio_style().xray_control(),
                 on_press: move |()| store.update(|st| st.cycle_doc_new_block_kind()),
             ) {
                 Text(move || store.doc_drafts.with(|d| d.doc_new_block_kind.label()))
             }
-            Node(style: TypedStyle::new().flex_1()) {
+            Node(class: "flex-1") {
                 Input(
                     test_id: "doc-new-block-input",
                     placeholder: "Add block text (Enter to append)...",
@@ -576,10 +516,7 @@ fn DocComposer() -> impl View {
                 variant: ButtonVariant::Primary,
                 size: ButtonSize::Sm,
                 test_id: "doc-new-block-submit",
-                nv_style: move || {
-                    let s = use_studio_style();
-                    s.compact_control(fixed_dims(58.0, 34.0), 2, s.m.button_radius, None)
-                },
+                class: "w-[58px] h-[34px] min-h-[34px] shrink-0 px-0.5 rounded-md",
                 on_press: move |()| {
                     store.update(|st| {
                         let _ = st.submit_new_doc_block_draft();

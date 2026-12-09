@@ -6,11 +6,10 @@
 //! `channel_drafts`, so typing updates ONLY the composer; each [`MessageCard`] receives a
 //! `ReadSignal<ChatMessage>` so a reaction updates one card without remounting siblings.
 
-use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_app::use_direct_host;
 use nativeview_haptics::ImpactStyle;
 use nativeview_reactive::ReadSignal;
-use nativeview_style::TypedStyle;
+use nativeview_style::{cn, tw, TypedStyle};
 use nativeview_ui::{
     Button, ButtonSize, ButtonVariant, Card, CardVariant, Image, ImageFit, Input, Separator,
 };
@@ -21,10 +20,7 @@ use crate::direct_host;
 use crate::state::{ChannelKind, ChatMessage};
 use crate::theme::{author_tone, badge_min_w};
 use crate::ui::store::use_studio;
-use crate::ui::style::{
-    StudioStyleExt, fixed_dims, flex_dims, row_between, row_center, scroll_mod, text_style,
-    use_studio_style,
-};
+use crate::ui::style::{scroll_mod, studio_control_class, use_studio_style};
 
 #[component]
 pub(crate) fn ChannelView(ch: ChannelKind) -> impl View {
@@ -33,15 +29,8 @@ pub(crate) fn ChannelView(ch: ChannelKind) -> impl View {
     view! {
         Node(
             with: scroll_mod(),
-            style: move || {
-                let s = use_studio_style();
-                TypedStyle::new()
-                    .width_pct(100.0)
-                    .flex_1()
-                    .flex_col()
-                    .gap(s.m.list_gap as f32)
-                    .framed(s.row())
-            },
+            class: "w-full flex-1 flex-col gap-2",
+            style: move || use_studio_style().xray_row(),
         ) {
             {For::new(
                 move || {
@@ -64,12 +53,10 @@ fn ChannelComposer(ch: ChannelKind) -> impl View {
     let store = use_studio();
     let host = use_direct_host();
 
-    let chip_style = move || {
-        let s = use_studio_style();
-        s.compact_control(flex_dims(26.0), 2, s.m.button_radius, None)
-            .bg(s.t.surface.raised)
-            .framed(s.control(false))
-    };
+    let chip_class = cn((
+        tw!("flex-1 h-[26px] min-h-[26px] px-0.5 bg-card border border-border rounded-md"),
+        studio_control_class(false, false),
+    ));
 
     let quick_replies = [
         ("reply-ship", "Ship It", "Ship It - all checks green!"),
@@ -79,12 +66,14 @@ fn ChannelComposer(ch: ChannelKind) -> impl View {
     .into_iter()
     .map(|(tid, chip_label, reply_body)| {
         let host_qr = host.clone();
+        let cls = chip_class.clone();
         view! {
             Button(
                 variant: ButtonVariant::Secondary,
                 size: ButtonSize::Sm,
                 test_id: tid,
-                nv_style: chip_style,
+                class: cls,
+                nv_style: move || use_studio_style().xray_control(),
                 on_press: move |()| {
                     store.update(|st| st.send_quick_reply(ch, reply_body));
                     let services = store.services();
@@ -107,15 +96,11 @@ fn ChannelComposer(ch: ChannelKind) -> impl View {
     view! {
         Card(
             variant: CardVariant::Outlined,
-            padding: 8.0,
-            gap: 6.0,
-            nv_style: move || {
-                let s = use_studio_style();
-                s.card_surface(8, 6, s.t.surface.base, s.m.button_radius)
-            },
+            class: "w-full shrink-0 p-2 gap-1.5 bg-surface rounded-md border border-border",
+            nv_style: move || use_studio_style().xray_card(),
         ) {
-            Node(style: row_center(6.0).width_pct(100.0).flex_shrink(0.0)) {
-                Node(style: TypedStyle::new().flex_1()) {
+            Node(class: "w-full shrink-0 flex-row items-center gap-1.5") {
+                Node(class: "flex-1") {
                     Input(
                         test_id: "chat-composer-input",
                         placeholder: format!("Message {}...", ch.tag()),
@@ -145,10 +130,7 @@ fn ChannelComposer(ch: ChannelKind) -> impl View {
                     variant: ButtonVariant::Primary,
                     size: ButtonSize::Sm,
                     test_id: "chat-composer-send",
-                    nv_style: move || {
-                        let s = use_studio_style();
-                        s.compact_control(fixed_dims(54.0, 34.0), 2, s.m.button_radius, None)
-                    },
+                    class: "w-[54px] h-[34px] min-h-[34px] shrink-0 px-0.5 rounded-md",
                     on_press: move |()| {
                         if store.update(|st| st.submit_channel_draft(ch)) {
                             let services = store.services();
@@ -164,11 +146,8 @@ fn ChannelComposer(ch: ChannelKind) -> impl View {
                 }
             }
             Separator()
-            Text(
-                "QUICK REPLY",
-                style: move || text_style(use_studio_style().t.text.tertiary, 10.0),
-            )
-            Node(style: TypedStyle::new().width_pct(100.0).flex_shrink(0.0).flex_row().gap(6.0)) {
+            Text("QUICK REPLY", class: "text-[10px] text-muted-foreground uppercase")
+            Node(class: "w-full shrink-0 flex-row gap-1.5") {
                 {quick_replies}
             }
         }
@@ -189,13 +168,14 @@ fn MessageCard(ch: ChannelKind, msg: ReadSignal<ChatMessage>) -> impl View {
             variant: CardVariant::Elevated,
             padding: move || use_studio_style().m.card_pad as f32,
             gap: move || use_studio_style().m.card_gap as f32,
-            nv_style: move || {
-                let s = use_studio_style();
-                s.card_surface(s.m.card_pad, s.m.card_gap, s.t.surface.raised, s.m.card_radius)
-            },
+            class: "w-full shrink-0 bg-card rounded-lg border border-border",
+            nv_style: move || use_studio_style().xray_card(),
         ) {
-            Node(style: move || row_between().framed(use_studio_style().row())) {
-                Node(style: row_center(6.0)) {
+            Node(
+                class: "w-full shrink-0 flex-row justify-between items-center",
+                style: move || use_studio_style().xray_row(),
+            ) {
+                Node(class: "flex-row items-center gap-1.5") {
                     Image(
                         test_id: format!("msg-avatar-{mid}"),
                         src: avatar_src,
@@ -215,6 +195,7 @@ fn MessageCard(ch: ChannelKind, msg: ReadSignal<ChatMessage>) -> impl View {
                         },
                     )
                     Node(
+                        class: "h-5 shrink-0 justify-center items-center px-1.5 rounded-full",
                         style: move || {
                             let s = use_studio_style();
                             let (min_w, author) = msg.with(|m| {
@@ -222,40 +203,34 @@ fn MessageCard(ch: ChannelKind, msg: ReadSignal<ChatMessage>) -> impl View {
                             });
                             TypedStyle::new()
                                 .min_width_px(min_w)
-                                .height_px(20.0)
-                                .flex_shrink(0.0)
-                                .justify_content(FlexJustify::Center)
-                                .align_items(FlexAlign::Center)
-                                .padding_x(6.0)
                                 .bg(author.subtle)
-                                .radius(s.m.pill_radius as f32)
                                 .border(1.0, author.border)
                         },
                     ) {
                         Text(
                             move || msg.with(|m| m.author.clone()),
+                            class: "text-[10px] font-semibold",
                             style: move || {
                                 let s = use_studio_style();
                                 let author = msg.with(|m| author_tone(&s.t, &m.author));
-                                text_style(author.text, 10.0).font_weight(600)
+                                TypedStyle::new().color(author.text)
                             },
                         )
                     }
                     Text(
                         move || msg.with(|m| m.timestamp.clone()),
-                        style: move || text_style(use_studio_style().t.text.tertiary, 10.0),
+                        class: "text-[10px] text-muted-foreground",
                     )
                 }
                 Button(
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
                     test_id: format!("msg-react-{mid}"),
-                    nv_style: move || {
-                        let s = use_studio_style();
-                        s.compact_control(fixed_dims(60.0, 24.0), 2, s.m.pill_radius, None)
-                            .bg(s.t.status.accent.subtle)
-                            .framed(s.control(true))
-                    },
+                    class: cn((
+                        tw!("w-[60px] h-6 min-h-6 shrink-0 px-0.5"),
+                        studio_control_class(true, true),
+                    )),
+                    nv_style: move || use_studio_style().xray_control(),
                     on_press: move |()| {
                         store.update(|st| st.react_message(ch, mid));
                         let services = store.services();
@@ -267,7 +242,7 @@ fn MessageCard(ch: ChannelKind, msg: ReadSignal<ChatMessage>) -> impl View {
             }
             Text(
                 move || msg.with(|m| m.body.clone()),
-                style: move || text_style(use_studio_style().t.text.primary, 11.0),
+                class: "text-[11px] text-foreground",
             )
         }
     }

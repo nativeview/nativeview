@@ -1,47 +1,37 @@
 //! Individual block card & inline editor leaves for `ActiveView::Docs`.
 
-use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nativeview_reactive::{ReadSignal, untrack};
-use nativeview_style::TypedStyle;
-use nativeview_ui::{Button, ButtonSize, ButtonVariant, Card, CardVariant, Input, Theme};
+use nativeview_style::{cn, tw, StyleSpec, TypedStyle};
+use nativeview_ui::{Button, ButtonSize, ButtonVariant, Card, CardVariant, Input};
 use nativeview_view::{Show, View, component, view};
 
 use crate::state::{DocBlock, DocBlockKind};
 use crate::theme::badge_min_w;
 use crate::ui::store::use_studio;
-use crate::ui::style::{
-    Outline, StudioStyleExt, fixed_dims, min_w_dims, row_center, text_style, use_studio_style,
-};
+use crate::ui::style::{studio_control_class, use_studio_style};
 
-/// `(background, text, border)` of a block card.
-const fn block_colors(t: &Theme, kind: DocBlockKind) -> (ColorRgba, ColorRgba, ColorRgba) {
+fn block_card_class(kind: DocBlockKind) -> StyleSpec {
     match kind {
-        DocBlockKind::Heading1 => (t.surface.raised, t.text.primary, t.border.default),
-        DocBlockKind::Heading2 => (t.surface.raised, t.text.link, t.border.default),
-        DocBlockKind::Paragraph => (t.surface.raised, t.text.secondary, t.border.default),
-        DocBlockKind::Checklist { checked: true } => (
-            t.status.success.subtle,
-            t.status.success.text,
-            t.status.success.border,
-        ),
-        DocBlockKind::Checklist { checked: false } => {
-            (t.surface.raised, t.text.primary, t.border.default)
+        DocBlockKind::Checklist { checked: true } => {
+            tw!("w-full shrink-0 rounded-lg border bg-success-subtle border-success-border")
         }
-        DocBlockKind::Code => (t.surface.sunken, t.syntax.plain, t.border.default),
-        DocBlockKind::Callout => (
-            t.status.accent.subtle,
-            t.text.primary,
-            t.status.accent.border,
-        ),
+        DocBlockKind::Code => tw!("w-full shrink-0 rounded-lg border bg-sunken border-border"),
+        DocBlockKind::Callout => {
+            tw!("w-full shrink-0 rounded-lg border bg-accent border-accent-foreground")
+        }
+        _ => tw!("w-full shrink-0 rounded-lg border bg-card border-border"),
     }
 }
 
-const fn block_font_size(kind: DocBlockKind) -> f32 {
+fn block_text_class(kind: DocBlockKind) -> StyleSpec {
     match kind {
-        DocBlockKind::Heading1 => 14.0,
-        DocBlockKind::Heading2 => 12.0,
-        DocBlockKind::Code => 10.0,
-        _ => 11.0,
+        DocBlockKind::Heading1 => tw!("text-[14px] text-foreground"),
+        DocBlockKind::Heading2 => tw!("text-[12px] text-accent-foreground"),
+        DocBlockKind::Paragraph => tw!("text-[11px] text-muted-foreground"),
+        DocBlockKind::Checklist { checked: true } => tw!("text-[11px] text-success-text"),
+        DocBlockKind::Checklist { checked: false } => tw!("text-[11px] text-foreground"),
+        DocBlockKind::Code => tw!("text-[10px] font-mono text-foreground"),
+        DocBlockKind::Callout => tw!("text-[11px] text-foreground"),
     }
 }
 
@@ -51,8 +41,8 @@ fn DocBlockEditor(bid: u32) -> impl View {
     let store = use_studio();
 
     view! {
-        Node(style: row_center(5.0).width_pct(100.0).flex_shrink(0.0)) {
-            Node(style: TypedStyle::new().flex_1()) {
+        Node(class: "w-full shrink-0 flex-row items-center gap-[5px]") {
+            Node(class: "flex-1") {
                 Input(
                     test_id: format!("doc-block-input-{bid}"),
                     placeholder: "Edit block text...",
@@ -70,10 +60,7 @@ fn DocBlockEditor(bid: u32) -> impl View {
                 variant: ButtonVariant::Primary,
                 size: ButtonSize::Sm,
                 test_id: format!("doc-block-save-{bid}"),
-                nv_style: move || {
-                    let s = use_studio_style();
-                    s.compact_control(fixed_dims(46.0, 34.0), 2, s.m.button_radius, None)
-                },
+                class: "w-[46px] h-[34px] min-h-[34px] shrink-0 px-0.5 rounded-md",
                 on_press: move |()| {
                     store.update(|st| {
                         let _ = st.commit_doc_block_edit();
@@ -86,10 +73,8 @@ fn DocBlockEditor(bid: u32) -> impl View {
                 variant: ButtonVariant::Secondary,
                 size: ButtonSize::Sm,
                 test_id: format!("doc-block-cancel-{bid}"),
-                nv_style: move || {
-                    let s = use_studio_style();
-                    s.compact_control(fixed_dims(50.0, 34.0), 2, s.m.button_radius, Some(false))
-                },
+                class: cn((tw!("w-[50px] h-[34px] min-h-[34px] shrink-0 px-0.5"), studio_control_class(false, false))),
+                nv_style: move || use_studio_style().xray_control(),
                 on_press: move |()| store.update(|st| st.cancel_edit_doc_block()),
             ) {
                 "Cancel"
@@ -104,56 +89,37 @@ pub(super) fn DocBlockCard(row: ReadSignal<(DocBlock, bool, bool)>) -> impl View
     let store = use_studio();
     let bid = untrack(|| row.with(|(b, _, _)| b.id));
 
+    let micro_btn = |enabled: bool| -> StyleSpec {
+        cn((
+            tw!("w-[22px] h-[18px] min-h-[18px] shrink-0 px-0 rounded-sm bg-subtle border border-border"),
+            if enabled {
+                tw!("opacity-100")
+            } else {
+                tw!("opacity-35")
+            },
+        ))
+    };
+
     view! {
         Card(
             variant: CardVariant::Elevated,
             test_id: format!("doc-block-{bid}"),
             padding: move || use_studio_style().m.card_pad as f32,
             gap: move || use_studio_style().m.card_gap as f32,
-            nv_style: move || {
-                let s = use_studio_style();
-                let kind = row.with(|(b, _, _)| b.kind);
-                let (bg, _, border_color) = block_colors(&s.t, kind);
-                let border = if s.xray() {
-                    s.card()
-                } else {
-                    Outline {
-                        width: 1,
-                        color: border_color,
-                    }
-                };
-                TypedStyle::new()
-                    .width_pct(100.0)
-                    .flex_shrink(0.0)
-                    .padding(s.m.card_pad as f32)
-                    .gap(s.m.card_gap as f32)
-                    .bg(bg)
-                    .radius(s.m.card_radius as f32)
-                    .framed(border)
-            },
+            class: move || block_card_class(row.with(|(b, _, _)| b.kind)),
+            nv_style: move || use_studio_style().xray_card(),
         ) {
-            Node(
-                style: TypedStyle::new()
-                    .width_pct(100.0)
-                    .flex_shrink(0.0)
-                    .flex_row()
-                    .justify_content(FlexJustify::SpaceBetween)
-                    .align_items(FlexAlign::Center)
-                    .gap(4.0),
-            ) {
+            Node(class: "w-full shrink-0 flex-row justify-between items-center gap-1") {
                 Button(
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
                     test_id: format!("doc-block-kind-{bid}"),
+                    class: cn((tw!("min-h-[18px] shrink-0 px-1"), studio_control_class(false, true))),
                     nv_style: move || {
-                        let s = use_studio_style();
                         let kind_lbl = row.with(|(b, _, _)| b.kind.label());
-                        s.compact_control(
-                            min_w_dims(badge_min_w(kind_lbl) as f32, 18.0),
-                            4,
-                            s.m.pill_radius,
-                            Some(false),
-                        )
+                        let mut st = TypedStyle::new().min_width_px(badge_min_w(kind_lbl) as f32);
+                        st.merge(&use_studio_style().xray_control());
+                        st
                     },
                     on_press: move |()| {
                         store.update(|st| {
@@ -163,22 +129,13 @@ pub(super) fn DocBlockCard(row: ReadSignal<(DocBlock, bool, bool)>) -> impl View
                 ) {
                     Text(move || row.with(|(b, _, _)| b.kind.label()))
                 }
-                Node(style: row_center(4.0).flex_shrink(0.0)) {
+                Node(class: "flex-row items-center gap-1 shrink-0") {
                     Button(
                         variant: ButtonVariant::Secondary,
                         size: ButtonSize::Sm,
                         test_id: format!("doc-block-up-{bid}"),
-                        nv_style: move || {
-                            let s = use_studio_style();
-                            let can_up = row.with(|(_, up, _)| *up);
-                            let style = s.compact_control(
-                                fixed_dims(22.0, 18.0),
-                                0,
-                                s.t.radius.sm as u32,
-                                Some(false),
-                            );
-                            if can_up { style } else { style.opacity(0.35) }
-                        },
+                        class: move || micro_btn(row.with(|(_, up, _)| *up)),
+                        nv_style: move || use_studio_style().xray_control(),
                         on_press: move |()| {
                             store.update(|st| {
                                 let _ = st.move_doc_block(bid, -1);
@@ -191,17 +148,8 @@ pub(super) fn DocBlockCard(row: ReadSignal<(DocBlock, bool, bool)>) -> impl View
                         variant: ButtonVariant::Secondary,
                         size: ButtonSize::Sm,
                         test_id: format!("doc-block-down-{bid}"),
-                        nv_style: move || {
-                            let s = use_studio_style();
-                            let can_down = row.with(|(_, _, down)| *down);
-                            let style = s.compact_control(
-                                fixed_dims(22.0, 18.0),
-                                0,
-                                s.t.radius.sm as u32,
-                                Some(false),
-                            );
-                            if can_down { style } else { style.opacity(0.35) }
-                        },
+                        class: move || micro_btn(row.with(|(_, _, down)| *down)),
+                        nv_style: move || use_studio_style().xray_control(),
                         on_press: move |()| {
                             store.update(|st| {
                                 let _ = st.move_doc_block(bid, 1);
@@ -214,15 +162,8 @@ pub(super) fn DocBlockCard(row: ReadSignal<(DocBlock, bool, bool)>) -> impl View
                         variant: ButtonVariant::Secondary,
                         size: ButtonSize::Sm,
                         test_id: format!("doc-block-edit-{bid}"),
-                        nv_style: move || {
-                            let s = use_studio_style();
-                            s.compact_control(
-                                min_w_dims(34.0, 18.0),
-                                0,
-                                s.t.radius.sm as u32,
-                                Some(false),
-                            )
-                        },
+                        class: "min-w-[34px] min-h-[18px] shrink-0 px-0 rounded-sm bg-subtle border border-border",
+                        nv_style: move || use_studio_style().xray_control(),
                         on_press: move |()| {
                             store.update(|st| {
                                 let _ = st.begin_edit_doc_block(bid);
@@ -235,15 +176,7 @@ pub(super) fn DocBlockCard(row: ReadSignal<(DocBlock, bool, bool)>) -> impl View
                         variant: ButtonVariant::Destructive,
                         size: ButtonSize::Sm,
                         test_id: format!("doc-block-del-{bid}"),
-                        nv_style: move || {
-                            let s = use_studio_style();
-                            s.compact_control(
-                                fixed_dims(22.0, 18.0),
-                                0,
-                                s.t.radius.sm as u32,
-                                None,
-                            )
-                        },
+                        class: "w-[22px] h-[18px] min-h-[18px] shrink-0 px-0 rounded-sm",
                         on_press: move |()| {
                             store.update(|st| {
                                 let _ = st.delete_doc_block(bid);
@@ -264,37 +197,25 @@ pub(super) fn DocBlockCard(row: ReadSignal<(DocBlock, bool, bool)>) -> impl View
                     move || matches!(row.with(|(b, _, _)| b.kind), DocBlockKind::Checklist { .. }),
                     move || {
                         view! {
-                            Node(style: row_center(8.0).width_pct(100.0).flex_shrink(0.0)) {
+                            Node(class: "w-full shrink-0 flex-row items-center gap-2") {
                                 Button(
                                     variant: ButtonVariant::Secondary,
                                     size: ButtonSize::Sm,
                                     test_id: format!("doc-check-{bid}"),
                                     accessibility_label: "Toggle checklist item",
-                                    nv_style: move || {
-                                        let s = use_studio_style();
+                                    class: move || {
                                         let checked = matches!(
                                             row.with(|(b, _, _)| b.kind),
                                             DocBlockKind::Checklist { checked: true }
                                         );
-                                        s.compact_control(
-                                            fixed_dims(30.0, 22.0),
-                                            0,
-                                            s.m.pill_radius,
-                                            None,
-                                        )
-                                        .bg(if checked {
-                                            s.t.status.success.subtle
-                                        } else {
-                                            s.t.surface.subtle
-                                        })
-                                        .border(
-                                            1.0,
+                                        cn((
+                                            tw!("w-[30px] h-[22px] min-h-[22px] shrink-0 px-0 rounded-full border"),
                                             if checked {
-                                                s.t.status.success.border
+                                                tw!("bg-success-subtle border-success-border")
                                             } else {
-                                                s.t.border.default
+                                                tw!("bg-subtle border-border")
                                             },
-                                        )
+                                        ))
                                     },
                                     on_press: move |()| {
                                         store.update(|st| {
@@ -315,11 +236,8 @@ pub(super) fn DocBlockCard(row: ReadSignal<(DocBlock, bool, bool)>) -> impl View
                                 }
                                 Text(
                                     move || row.with(|(b, _, _)| b.text.clone()),
-                                    style: move || {
-                                        let s = use_studio_style();
-                                        let kind = row.with(|(b, _, _)| b.kind);
-                                        let (_, fg, _) = block_colors(&s.t, kind);
-                                        text_style(fg, block_font_size(kind)).flex_1()
+                                    class: move || {
+                                        cn((block_text_class(row.with(|(b, _, _)| b.kind)), tw!("flex-1")))
                                     },
                                 )
                             }
@@ -330,12 +248,7 @@ pub(super) fn DocBlockCard(row: ReadSignal<(DocBlock, bool, bool)>) -> impl View
                     view! {
                         Text(
                             move || row.with(|(b, _, _)| b.text.clone()),
-                            style: move || {
-                                let s = use_studio_style();
-                                let kind = row.with(|(b, _, _)| b.kind);
-                                let (_, fg, _) = block_colors(&s.t, kind);
-                                text_style(fg, block_font_size(kind))
-                            },
+                            class: move || block_text_class(row.with(|(b, _, _)| b.kind)),
                         )
                     }
                 })
