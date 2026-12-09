@@ -9,8 +9,17 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#if !defined(_WIN32_WINNT) || _WIN32_WINNT < 0x0A00
+#undef _WIN32_WINNT
+#define _WIN32_WINNT 0x0A00
+#endif
+#if !defined(NTDDI_VERSION) || NTDDI_VERSION < 0x0A000000
+#undef NTDDI_VERSION
+#define NTDDI_VERSION 0x0A000000
+#endif
 #include <windows.h>
 #include <shellapi.h>
+#include <shlwapi.h>
 #include <objbase.h>
 #endif
 
@@ -130,11 +139,14 @@ static int nv_win_has_mailto_handler(void) {
   if (fn_raw != NULL) {
     NvAssocQueryStringWFn assoc_fn = NULL;
     memcpy(&assoc_fn, &fn_raw, sizeof(fn_raw));
-    /* ASSOCF_IS_PROTOCOL (0x1000) | ASSOCF_INIT_IGNOREUNKNOWN (0x0400) | ASSOCF_NOFIXUPS (0x0100).
-     * Query ASSOCSTR_COMMAND (1), ASSOCSTR_APPID (17, UWP/MSIX mail apps), and ASSOCSTR_EXECUTABLE (2). */
-    const DWORD kFlags = 0x1000u | 0x0400u | 0x0100u;
-    const DWORD kQueries[3] = {1u, 17u, 2u};
-    for (size_t i = 0u; i < 3u; ++i) {
+    const DWORD kFlags = ASSOCF_IS_PROTOCOL | ASSOCF_INIT_IGNOREUNKNOWN | ASSOCF_NOFIXUPS;
+    const DWORD kQueries[4] = {
+        (DWORD)ASSOCSTR_COMMAND,
+        (DWORD)ASSOCSTR_APPID,
+        (DWORD)ASSOCSTR_DELEGATEEXECUTE,
+        (DWORD)ASSOCSTR_EXECUTABLE,
+    };
+    for (size_t i = 0u; i < 4u; ++i) {
       DWORD len = 0u;
       HRESULT hr = assoc_fn(kFlags, kQueries[i], L"mailto", L"open", NULL, &len);
       if ((hr == S_OK || hr == S_FALSE) && len > 1u) {
