@@ -151,9 +151,9 @@ void WinClipboardHost::writeRich(
     NvSurfaceToken /*surface*/,
     const nv::hybrid::RichClipboardPayload& payload) {
   auto slice = [](const std::optional<std::string>& opt) -> std::tuple<const uint8_t*, size_t, uint8_t> {
-    if (!opt.has_value()) return {nullptr, 0u, 0u};
+    if (!opt.has_value()) return {nullptr, size_t{0u}, uint8_t{0u}};
     const uint8_t* ptr = opt->empty() ? nullptr : reinterpret_cast<const uint8_t*>(opt->data());
-    return {ptr, opt->size(), 1u};
+    return {ptr, opt->size(), uint8_t{1u}};
   };
   const auto [pp, pl, hp] = slice(payload.plainText);
   const auto [hp_ptr, hl, hh] = slice(payload.html);

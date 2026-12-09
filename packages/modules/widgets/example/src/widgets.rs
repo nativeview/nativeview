@@ -30,7 +30,7 @@ static PULSE_ICON: LazyLock<SvgPicture> = LazyLock::new(|| svg_picture!("assets/
 fn svg_icon_mod(picture: SvgPicture, tint: ColorRgba) -> impl Modifier {
     table_fn(move |tx, node| {
         let row = SvgValue {
-            picture,
+            picture: Some(picture),
             tint: Some(tint.into()),
             mirror_directional: false,
         };

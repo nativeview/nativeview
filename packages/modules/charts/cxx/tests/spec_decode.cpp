@@ -423,19 +423,11 @@ void test_palette_and_chart_table_binding() {
   tbl.row_index_pages = page.data();
   tbl.row_index_page_count = 1u;
 
-  std::array<uint8_t, 2> box_kinds{NV_BOX_KIND_BOX, NV_BOX_KIND_BOX};
-  std::array<uint8_t, 2> top_layer_states{NV_TOP_LAYER_STATE_NONE, NV_TOP_LAYER_STATE_NONE};
-  std::array<uint8_t, 2> focusable{0u, 0u};
-  std::array<uint8_t, 2> layout_direction{NV_LAYOUT_DIR_LTR, NV_LAYOUT_DIR_LTR};
-  std::array<uint8_t, 4> zero_scalar{};
-  std::array<NvSceneFact, 6> facts{{
-      {nv::host::SCENE_FACT_TOP_LAYER_STATES_ID, 1u, 2u, top_layer_states.data()},
-      {nv::host::SCENE_FACT_CLOSE_TARGET_ID, 4u, 1u, zero_scalar.data()},
-      {nv::host::SCENE_FACT_TOPMOST_MODAL_ID, 4u, 1u, zero_scalar.data()},
-      {nv::host::SCENE_FACT_BOX_KINDS_ID, 1u, 2u, box_kinds.data()},
-      {nv::host::SCENE_FACT_FOCUSABLE_ID, 1u, 2u, focusable.data()},
-      {nv::host::SCENE_FACT_LAYOUT_DIRECTION_ID, 1u, 2u, layout_direction.data()},
-  }};
+  nv::host::SceneFactsTable facts;
+  facts.box_kinds = {NV_BOX_KIND_BOX, NV_BOX_KIND_BOX};
+  facts.top_layer_states = {NV_TOP_LAYER_STATE_NONE, NV_TOP_LAYER_STATE_NONE};
+  facts.focusable = {0u, 0u};
+  facts.layout_direction = {NV_LAYOUT_DIR_LTR, NV_LAYOUT_DIR_LTR};
 
   NvSceneView view{};
   view.schema_hash = NV_RUNTIME_SCHEMA_HASH;
@@ -448,8 +440,7 @@ void test_palette_and_chart_table_binding() {
   view.text_slab_len = static_cast<uint32_t>(slab.size());
   view.table_count = 1u;
   view.tables = &tbl;
-  view.fact_count = static_cast<uint32_t>(facts.size());
-  view.facts = facts.data();
+  facts.bind(view);
 
   const std::optional<nv::host::SceneReader> scene = nv::host::SceneReader::open(&view);
   CHECK(scene.has_value());
@@ -470,21 +461,21 @@ void test_palette_and_chart_table_binding() {
   CHECK(!d1.selected.has_value());
 
   // Present selection including boundary values (0, 0) and (3, UINT16_MAX).
-  set_opt_u16(NV_TABLE_CHART_SELECTED_GROUP, 0u);
-  set_opt_u16(NV_TABLE_CHART_SELECTED_ITEM, 0u);
+  set_opt_u16(NV_TABLE_CHART_SELECTED_GROUP, uint16_t{0u});
+  set_opt_u16(NV_TABLE_CHART_SELECTED_ITEM, uint16_t{0u});
   CHECK(table.at(1u).selected == std::optional<ChartSelection>(ChartSelection{0u, 0u}));
 
-  set_opt_u16(NV_TABLE_CHART_SELECTED_GROUP, 3u);
-  set_opt_u16(NV_TABLE_CHART_SELECTED_ITEM, UINT16_MAX);
+  set_opt_u16(NV_TABLE_CHART_SELECTED_GROUP, uint16_t{3u});
+  set_opt_u16(NV_TABLE_CHART_SELECTED_ITEM, uint16_t{UINT16_MAX});
   CHECK(table.at(1u).selected == std::optional<ChartSelection>(ChartSelection{3u, UINT16_MAX}));
 
   // Partial selection (only group set, or only item set) must decode to nullopt.
-  set_opt_u16(NV_TABLE_CHART_SELECTED_GROUP, 2u);
+  set_opt_u16(NV_TABLE_CHART_SELECTED_GROUP, uint16_t{2u});
   set_opt_u16(NV_TABLE_CHART_SELECTED_ITEM, std::nullopt);
   CHECK(!table.at(1u).selected.has_value());
 
   set_opt_u16(NV_TABLE_CHART_SELECTED_GROUP, std::nullopt);
-  set_opt_u16(NV_TABLE_CHART_SELECTED_ITEM, 4u);
+  set_opt_u16(NV_TABLE_CHART_SELECTED_ITEM, uint16_t{4u});
   CHECK(!table.at(1u).selected.has_value());
 
   // Cleared back to absent.

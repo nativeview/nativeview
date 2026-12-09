@@ -56,6 +56,7 @@ void shared_policy_vectors() {
   std::string line;
   int checked = 0;
   while (std::getline(in, line)) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();
     if (line.empty() || line[0] == '#') continue;
     const size_t tab = line.find('\t');
     CHECK(tab != std::string::npos);
@@ -99,6 +100,7 @@ void shared_scheme_vectors() {
   std::string line;
   int checked = 0;
   while (std::getline(in, line)) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();
     if (!line.empty() && line[0] == '#') continue;
     const size_t tab = line.find('\t');
     CHECK(tab != std::string::npos);

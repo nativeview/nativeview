@@ -4,10 +4,14 @@
 #include "../DirectModules.hpp"
 #include "helpers.hpp"
 
+#if defined(NV_MOD_VIDEO) && NV_MOD_VIDEO
 #include <nv/video/nv_video_tables.generated.h>
 #include <nv/video/validation.hpp>
+#endif
+#if defined(NV_MOD_WEBVIEW) && NV_MOD_WEBVIEW
 #include <nv/webview/nv_webview_tables.generated.h>
 #include <nv/webview/validation.hpp>
+#endif
 
 #include <limits>
 #include <string>

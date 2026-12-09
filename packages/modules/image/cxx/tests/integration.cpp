@@ -161,8 +161,7 @@ struct FakeScene {
   std::array<uint8_t, kCap> top_layer{};
   std::array<uint8_t, kCap> focusable{};
   std::array<uint8_t, kCap> layout_direction{};
-  std::array<uint8_t, 4u> zero_scalar{};
-  std::array<NvSceneFact, 6u> facts{};
+  nv::host::SceneFactsTable facts{};
   std::array<uint32_t, 1u> dir{0u};
   std::array<uint32_t, NV_ROW_INDEX_PAGE_LEN> page{};
   std::vector<uint32_t> owners;
@@ -227,14 +226,10 @@ struct FakeScene {
     tbl.row_index_pages = page.data();
     tbl.row_index_page_count = 1u;
 
-    facts = {{
-        {nv::host::SCENE_FACT_TOP_LAYER_STATES_ID, 1u, kCap, top_layer.data()},
-        {nv::host::SCENE_FACT_CLOSE_TARGET_ID, 4u, 1u, zero_scalar.data()},
-        {nv::host::SCENE_FACT_TOPMOST_MODAL_ID, 4u, 1u, zero_scalar.data()},
-        {nv::host::SCENE_FACT_BOX_KINDS_ID, 1u, kCap, box_kinds.data()},
-        {nv::host::SCENE_FACT_FOCUSABLE_ID, 1u, kCap, focusable.data()},
-        {nv::host::SCENE_FACT_LAYOUT_DIRECTION_ID, 1u, kCap, layout_direction.data()},
-    }};
+    facts.top_layer_states.assign(top_layer.begin(), top_layer.end());
+    facts.box_kinds.assign(box_kinds.begin(), box_kinds.end());
+    facts.focusable.assign(focusable.begin(), focusable.end());
+    facts.layout_direction.assign(layout_direction.begin(), layout_direction.end());
     view = {};
     view.schema_hash = NV_RUNTIME_SCHEMA_HASH;
     view.frame_id = 1u;
@@ -244,8 +239,7 @@ struct FakeScene {
     view.rects = rects.data();
     view.table_count = 1u;
     view.tables = &tbl;
-    view.fact_count = static_cast<uint32_t>(facts.size());
-    view.facts = facts.data();
+    facts.bind(view);
 
     auto opened = nv::host::SceneReader::open(&view);
     assert(opened.has_value());
