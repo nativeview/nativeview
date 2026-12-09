@@ -331,7 +331,7 @@ pub(crate) fn lower_grid_template(t: &GridTemplate) -> TokenStream {
     let gt = quote! { ::nativeview_style::__macro_support::GridTrack };
     match t {
         GridTemplate::Count(n) => quote! { [#gt::repeat_minmax_zero_fr(#n)] },
-        GridTemplate::None | GridTemplate::Subgrid => quote! { Vec::<#gt>::new() },
+        GridTemplate::None | GridTemplate::Subgrid => quote! { ::std::vec::Vec::<#gt>::new() },
         GridTemplate::Arbitrary(raw) => {
             let tracks = parse_arbitrary_grid_tracks(raw);
             quote! { [#(#tracks),*] }

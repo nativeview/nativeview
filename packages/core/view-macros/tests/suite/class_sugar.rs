@@ -1,6 +1,6 @@
 //! Tests for string-literal `class: "..."` sugar in `view!`.
 
-use nativeview_abi::{ColorRgba, FlexAlign, FlexDirection};
+use nativeview_abi::{ColorRgba, Dimension, FlexAlign, FlexDirection};
 use nativeview_style::{tw, IntoStyleSpec, SemanticColor, StyleEnv, StyleSpec, ThemeValues};
 use nativeview_view::prelude::*;
 
@@ -21,6 +21,21 @@ impl StyledBox {
         self.spec = self.spec.merge(spec.into_style_spec());
         self
     }
+}
+
+#[component]
+fn SugarButton(
+    #[prop(default)] label: TextProp,
+    #[prop(default)] class: StyleSpec,
+) -> impl View {
+    let _ = (label, class);
+    Node::new()
+}
+
+#[component]
+fn RequiredClassCard(class: StyleSpec) -> impl View {
+    let _ = class;
+    Node::new()
 }
 
 #[test]
@@ -50,4 +65,16 @@ fn view_class_string_literal_lowers_to_tw_and_dynamic_expr_passes_through() {
     assert_eq!(d_resolved.layout().flex_direction, FlexDirection::Column);
     assert_eq!(d_resolved.layout().padding.left, 8.0);
     assert_eq!(d_resolved.style().background, ColorRgba::rgb(0x25, 0x63, 0xeb));
+
+    // `#[component]` taking optional or required `class: StyleSpec` lowers `class: "w-full"`
+    // cleanly to `.class(::nativeview_style::tw!("w-full"))`.
+    let btn: SugarButton = view! { SugarButton(label: "Save", class: "w-full") };
+    let _ = btn;
+    let card_builder = view! { RequiredClassCard(class: "w-full h-[40px]") };
+    let card: RequiredClassCard = card_builder.build();
+    let _ = card;
+
+    // Verify `tw!("w-full")` resolves to 100% width.
+    let w_full = tw!("w-full").resolve(&theme, &env);
+    assert_eq!(w_full.layout().width, Dimension::Percent(100.0));
 }

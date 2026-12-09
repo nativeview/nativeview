@@ -3,7 +3,7 @@
 
 use nativeview_abi::ColorRgba;
 use nativeview_style::{
-    recipe, tw, SemanticColor, SlotRecipe, StyleEnv, ThemeValues,
+    recipe, tw, SemanticColor, SlotRecipe, StyleEnv, StyleSpec, ThemeStyleCache, ThemeValues,
 };
 use nativeview_tables::tables::PointerEvents;
 
@@ -18,6 +18,7 @@ recipe! {
         variants: {
             variant: {
                 Primary => { root: "bg-primary hover:bg-primary/90", label: "text-primary-foreground" },
+                Destructive => { root: "bg-destructive hover:bg-destructive/90", label: "text-destructive-foreground" },
                 Ghost => { root: "hover:bg-accent", label: "text-foreground" },
             },
             size: {
@@ -168,4 +169,57 @@ fn recipe_extends_inherits_base_and_supports_extra_slots_and_external_enums() {
     assert_eq!(ext.root().layout().padding.left, 10.0); // inherited compound_variant from ButtonRecipe!
     assert_eq!(ext.badge().style().background, theme.color(SemanticColor::Destructive));
     assert_eq!(ext.badge().style().border_radius, 9999.0);
+}
+
+#[test]
+fn recipe_emits_distinct_cacheable_themed_ids_per_variant_combination() {
+    let theme = ThemeValues::light();
+    let env = StyleEnv::default();
+    let cache = ThemeStyleCache::new();
+    let empty_ov = ButtonRecipeSlots::default();
+
+    let primary_md = ButtonRecipe.resolve_specs(&ButtonRecipeProps::default(), &empty_ov);
+    let destructive_md = ButtonRecipe.resolve_specs(
+        &ButtonRecipeProps::default().variant(ButtonRecipeVariant::Destructive),
+        &empty_ov,
+    );
+    let primary_sm = ButtonRecipe.resolve_specs(
+        &ButtonRecipeProps::default().size(ButtonRecipeSize::Sm),
+        &empty_ov,
+    );
+    let primary_loading = ButtonRecipe.resolve_specs(
+        &ButtonRecipeProps::default().loading(true),
+        &empty_ov,
+    );
+
+    let extract_id = |spec: &StyleSpec, label: &str| -> u64 {
+        match spec {
+            StyleSpec::Themed { id, .. } => *id,
+            other => panic!("expected cacheable StyleSpec::Themed for {label}, got {other:?}"),
+        }
+    };
+
+    let id_prim_md = extract_id(&primary_md.root, "Primary+Md root");
+    let id_dest_md = extract_id(&destructive_md.root, "Destructive+Md root");
+    let id_prim_sm = extract_id(&primary_sm.root, "Primary+Sm root");
+    let id_prim_load = extract_id(&primary_loading.root, "Primary+Md+loading root");
+
+    assert_ne!(id_prim_md, id_dest_md, "Primary and Destructive MUST have distinct cache IDs");
+    assert_ne!(id_prim_md, id_prim_sm, "Md and Sm MUST have distinct cache IDs");
+    assert_ne!(id_prim_md, id_prim_load, "loading=false and loading=true MUST have distinct cache IDs");
+    assert_ne!(id_dest_md, id_prim_sm);
+
+    // Resolving through the same ThemeStyleCache must never collide and must return exact styles.
+    let packed_prim = primary_md.root.resolve_cached(&cache, &theme, &env);
+    let packed_dest = destructive_md.root.resolve_cached(&cache, &theme, &env);
+    let packed_sm = primary_sm.root.resolve_cached(&cache, &theme, &env);
+    assert_eq!(cache.len(), 3);
+    assert_eq!(packed_prim.style().style().background, theme.color(SemanticColor::Primary));
+    assert_eq!(packed_dest.style().style().background, theme.color(SemanticColor::Destructive));
+    assert_eq!(packed_sm.style().layout().padding.left, 10.0);
+
+    // Second lookup for Primary hits cache and shares the exact same Arc<PackedStyle>.
+    let packed_prim_hit = primary_md.root.resolve_cached(&cache, &theme, &env);
+    assert!(std::sync::Arc::ptr_eq(&packed_prim, &packed_prim_hit));
+    assert_eq!(cache.len(), 3);
 }

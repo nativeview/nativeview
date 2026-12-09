@@ -301,7 +301,7 @@ fn lower_text_element(
             } => {
                 let attr_ts = flat.attr_tokens(attrs);
                 let method = make_ident(name, flat.first_span(*name_span));
-                let val_ts = lower_named_arg_value(name, flat.expr_tokens(value));
+                let val_ts = lower_named_arg_value(name, flat.expr_tokens(value))?;
                 named_args.push(LoweredNamedArg {
                     attrs: attr_ts,
                     method,
@@ -440,7 +440,7 @@ fn split_args(
             } => {
                 let attr_ts = flat.attr_tokens(attrs);
                 let method = make_ident(name, flat.first_span(*name_span));
-                let val_ts = lower_named_arg_value(name, flat.expr_tokens(value));
+                let val_ts = lower_named_arg_value(name, flat.expr_tokens(value))?;
                 named.push(LoweredNamedArg {
                     attrs: attr_ts,
                     method,
@@ -453,12 +453,26 @@ fn split_args(
 }
 
 /// Compiles string-literal `class: "..."` named args into `::nativeview_style::tw!(...)` while
-/// forwarding dynamic `class: expr` arguments untouched.
-fn lower_named_arg_value(name: &str, val_ts: TokenStream) -> TokenStream {
-    if name == "class" && syn::parse2::<syn::LitStr>(val_ts.clone()).is_ok() {
-        return quote! { ::nativeview_style::tw!(#val_ts) };
+/// rejecting `{expr}` string interpolation and forwarding dynamic `class: expr` arguments untouched.
+fn lower_named_arg_value(name: &str, val_ts: TokenStream) -> syn::Result<TokenStream> {
+    if name == "class"
+        && let Ok(lit) = syn::parse2::<syn::LitStr>(val_ts.clone())
+    {
+        return match nativeview_view_syntax::analyze_unescaped_template(&lit.value()) {
+            Ok(nativeview_view_syntax::StringAnalysis::Static(_)) => {
+                Ok(quote! { ::nativeview_style::tw!(#lit) })
+            }
+            Ok(nativeview_view_syntax::StringAnalysis::Dynamic(_)) => Err(syn::Error::new(
+                lit.span(),
+                "`class: \"...\"` string literals are compiled at build time and do not support `{expr}` interpolation; compose dynamic styles with a tuple instead, e.g. `class: (tw!(\"p-4\"), dynamic)`",
+            )),
+            Err(_) => Err(syn::Error::new(
+                lit.span(),
+                "`class: \"...\"` string literals are compiled at build time and cannot contain `{` or `}` interpolation braces; compose dynamic styles with a tuple instead, e.g. `class: (tw!(\"p-4\"), dynamic)`",
+            )),
+        };
     }
-    val_ts
+    Ok(val_ts)
 }
 
 fn apply_named_args(
@@ -541,5 +555,26 @@ mod class_sugar_tests {
             lowered.contains(". class (my_style_spec)") && !lowered.contains("tw !"),
             "dynamic class expr must pass through untouched: {lowered}"
         );
+
+        // Interpolated `class: "p-4 {dynamic}"` MUST produce a compile error instead of passing
+        // raw `{dynamic}` to `tw!`.
+        let interp_cases = [
+            quote! { Node(class: "p-4 {dynamic}") },
+            quote! { Text("hi", class: "text-sm {extra}") },
+            quote! { Button(class: "w-full {extra}") },
+            quote! { Node(class: "p-4 {unclosed") },
+        ];
+        for ts in interp_cases {
+            let flat = FlatTokens::from_stream(ts);
+            let block = parse_view_body(&flat.src).expect("valid view! syntax");
+            let err = lower_block(&block, &flat, None)
+                .expect_err("interpolated class string must error")
+                .to_string();
+            assert!(
+                err.contains("do not support `{expr}` interpolation")
+                    || err.contains("cannot contain `{` or `}`"),
+                "unexpected error message: {err}"
+            );
+        }
     }
 }

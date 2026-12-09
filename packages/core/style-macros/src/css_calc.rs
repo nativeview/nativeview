@@ -13,19 +13,22 @@ pub(crate) fn eval_calc_expr(
     env: &BTreeMap<String, CssValue>,
     is_dark: bool,
     depth: usize,
+    visiting: &mut Vec<String>,
     span: Span,
 ) -> syn::Result<f32> {
-    let trimmed = raw.trim();
-    let inner = trimmed
-        .strip_prefix("calc(")
-        .and_then(|s| s.strip_suffix(')'))
-        .unwrap_or(trimmed);
+    if depth > 16 {
+        return Err(syn::Error::new(
+            span,
+            "cyclic CSS `var()` or `calc()` reference detected in theme stylesheet",
+        ));
+    }
     let mut p = CalcParser {
-        src: inner,
+        src: raw.trim(),
         pos: 0,
         env,
         is_dark,
         depth,
+        visiting,
         span,
     };
     let val = p.parse_add_sub()?;
@@ -34,6 +37,12 @@ pub(crate) fn eval_calc_expr(
         return Err(syn::Error::new(
             span,
             format!("unexpected trailing token `{}` in `{raw}`", &p.src[p.pos..]),
+        ));
+    }
+    if !val.is_finite() {
+        return Err(syn::Error::new(
+            span,
+            format!("CSS `calc()` expression `{raw}` evaluated to a non-finite number"),
         ));
     }
     Ok(val)
@@ -45,6 +54,7 @@ struct CalcParser<'a> {
     env: &'a BTreeMap<String, CssValue>,
     is_dark: bool,
     depth: usize,
+    visiting: &'a mut Vec<String>,
     span: Span,
 }
 
@@ -133,17 +143,17 @@ impl<'a> CalcParser<'a> {
             self.pos += 1;
             return Ok(v);
         }
-        if rest.starts_with("calc(") {
+        if starts_with_ascii_ci(rest, "calc(") {
             self.pos += 5;
             let v = self.parse_add_sub()?;
             self.skip_ws();
             if self.peek() != Some(b')') {
-                return Err(syn::Error::new(self.span, "unclosed nested `calc(`"));
+                return Err(syn::Error::new(self.span, "unclosed `calc(` in CSS `calc()`"));
             }
             self.pos += 1;
             return Ok(v);
         }
-        if rest.starts_with("var(") {
+        if starts_with_ascii_ci(rest, "var(") {
             return self.parse_var();
         }
         self.parse_number_unit(rest)
@@ -170,9 +180,23 @@ impl<'a> CalcParser<'a> {
             None => (inner.trim(), None),
         };
         if let Some(v) = self.env.get(var_name) {
-            if let Some(ResolvedVal::LengthPx(px)) =
-                resolve_value(v, self.env, self.is_dark, self.depth + 1, self.span)?
-            {
+            if self.visiting.iter().any(|k| k == var_name) {
+                return Err(syn::Error::new(
+                    self.span,
+                    format!("cyclic CSS `var()` reference involving `{var_name}` in `calc()`"),
+                ));
+            }
+            self.visiting.push(var_name.to_owned());
+            let resolved = resolve_value(
+                v,
+                self.env,
+                self.is_dark,
+                self.depth + 1,
+                self.visiting,
+                self.span,
+            );
+            self.visiting.pop();
+            if let Some(ResolvedVal::LengthPx(px)) = resolved? {
                 return Ok(px);
             }
             return Err(syn::Error::new(
@@ -181,7 +205,14 @@ impl<'a> CalcParser<'a> {
             ));
         }
         if let Some(fb_str) = fb {
-            return eval_calc_expr(fb_str, self.env, self.is_dark, self.depth + 1, self.span);
+            return eval_calc_expr(
+                fb_str,
+                self.env,
+                self.is_dark,
+                self.depth + 1,
+                self.visiting,
+                self.span,
+            );
         }
         Err(syn::Error::new(
             self.span,
@@ -224,4 +255,9 @@ impl<'a> CalcParser<'a> {
             )),
         }
     }
+}
+
+fn starts_with_ascii_ci(s: &str, prefix: &str) -> bool {
+    s.get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
 }

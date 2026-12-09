@@ -2,7 +2,7 @@
 //! powering `include_css_theme!("...")` and `css_theme!("...")`.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 
 use nativeview_style_syntax::{
     parse_css_theme, CssLength, CssThemeSheet, CssValue, LengthUnit, Rgba8, ThemeDecl, ThemeRule,
@@ -43,9 +43,28 @@ pub(crate) fn expand_include_css_theme(input: TokenStream) -> TokenStream {
             .to_compile_error();
         }
     };
-    let full_path = manifest_dir.join(lit.value());
-    let src = match std::fs::read_to_string(&full_path) {
-        Ok(s) => s,
+    let raw_rel = lit.value();
+    if raw_rel.trim().is_empty() {
+        return syn::Error::new(lit.span(), "`include_css_theme!` path cannot be empty")
+            .to_compile_error();
+    }
+    let rel_path = Path::new(&raw_rel);
+    if rel_path.is_absolute()
+        || rel_path
+            .components()
+            .any(|c| matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_)))
+    {
+        return syn::Error::new(
+            lit.span(),
+            format!(
+                "`include_css_theme!` path `{raw_rel}` must be a crate-relative path inside `CARGO_MANIFEST_DIR` without `..` or leading root"
+            ),
+        )
+        .to_compile_error();
+    }
+    let full_path = manifest_dir.join(rel_path);
+    let bytes = match std::fs::read(&full_path) {
+        Ok(b) => b,
         Err(err) => {
             return syn::Error::new(
                 lit.span(),
@@ -57,8 +76,21 @@ pub(crate) fn expand_include_css_theme(input: TokenStream) -> TokenStream {
             .to_compile_error();
         }
     };
+    let src = match std::str::from_utf8(&bytes) {
+        Ok(s) => s,
+        Err(err) => {
+            return syn::Error::new(
+                lit.span(),
+                format!(
+                    "CSS theme file `{}` is not valid UTF-8: {err}",
+                    full_path.display()
+                ),
+            )
+            .to_compile_error();
+        }
+    };
     let abs_path_str = full_path.to_string_lossy().into_owned();
-    match compile_css_theme_str(&src, lit.span(), Some(&abs_path_str)) {
+    match compile_css_theme_str(src, lit.span(), Some(&abs_path_str)) {
         Ok(ts) => ts,
         Err(err) => err.to_compile_error(),
     }
@@ -90,7 +122,8 @@ fn compile_css_theme_str(
         variant_calls.push(quote! { .with_variant(#vname, #ov) });
     }
 
-    let dep_guard = include_dep_path.map(|p| quote! { const _: &[u8] = include_bytes!(#p); });
+    let dep_guard =
+        include_dep_path.map(|p| quote! { const _: &[u8] = ::core::include_bytes!(#p); });
     Ok(quote! {
         {
             #dep_guard
@@ -220,15 +253,24 @@ fn emit_theme_override(
 
     // Apply `--radius` (base_radius) and `--spacing` before specific `--radius-*` overrides so
     // explicit steps always win over derived steps.
-    if let Some(val) = env.get("--spacing")
-        && let Some(ResolvedVal::LengthPx(px)) = resolve_value(val, env, is_dark, 0, span)?
-    {
-        ops.push(quote! { .spacing_unit(#px) });
+    let mut visiting = Vec::new();
+    if let Some(val) = env.get("--spacing") {
+        visiting.clear();
+        visiting.push("--spacing".to_owned());
+        if let Some(ResolvedVal::LengthPx(px)) =
+            resolve_value(val, env, is_dark, 0, &mut visiting, span)?
+        {
+            ops.push(quote! { .spacing_unit(#px) });
+        }
     }
-    if let Some(val) = env.get("--radius")
-        && let Some(ResolvedVal::LengthPx(px)) = resolve_value(val, env, is_dark, 0, span)?
-    {
-        ops.push(quote! { .base_radius(#px) });
+    if let Some(val) = env.get("--radius") {
+        visiting.clear();
+        visiting.push("--radius".to_owned());
+        if let Some(ResolvedVal::LengthPx(px)) =
+            resolve_value(val, env, is_dark, 0, &mut visiting, span)?
+        {
+            ops.push(quote! { .base_radius(#px) });
+        }
     }
 
     // Track semantic colors so `--color-<role>` wins over plain `--<role>` if both exist.
@@ -239,7 +281,9 @@ fn emit_theme_override(
         if !name.starts_with("--") || name == "--radius" || name == "--spacing" {
             continue;
         }
-        let Some(resolved) = resolve_value(val, env, is_dark, 0, span)? else {
+        visiting.clear();
+        visiting.push(name.clone());
+        let Some(resolved) = resolve_value(val, env, is_dark, 0, &mut visiting, span)? else {
             continue;
         };
 
@@ -350,6 +394,7 @@ pub(crate) fn resolve_value(
     env: &BTreeMap<String, CssValue>,
     is_dark: bool,
     depth: usize,
+    visiting: &mut Vec<String>,
     span: Span,
 ) -> syn::Result<Option<ResolvedVal>> {
     if depth > 16 {
@@ -364,8 +409,10 @@ pub(crate) fn resolve_value(
                 expr,
                 is_dark,
                 &|var_name, d| {
-                    if d > 16 {
-                        return Some(Err("cyclic `var()` reference".to_owned()));
+                    if d > 16 || visiting.iter().any(|k| k == var_name) {
+                        return Some(Err(format!(
+                            "cyclic CSS `var()` reference involving `{var_name}`"
+                        )));
                     }
                     env.get(var_name).map(|v| Ok(v.clone()))
                 },
@@ -376,9 +423,18 @@ pub(crate) fn resolve_value(
         }
         CssValue::Var { name, fallback } => {
             if let Some(target) = env.get(name) {
-                resolve_value(target, env, is_dark, depth + 1, span)
+                if visiting.iter().any(|k| k == name) {
+                    return Err(syn::Error::new(
+                        span,
+                        format!("cyclic CSS `var()` reference involving `{name}`"),
+                    ));
+                }
+                visiting.push(name.clone());
+                let res = resolve_value(target, env, is_dark, depth + 1, visiting, span);
+                visiting.pop();
+                res
             } else if let Some(fb) = fallback {
-                resolve_value(fb, env, is_dark, depth + 1, span)
+                resolve_value(fb, env, is_dark, depth + 1, visiting, span)
             } else {
                 Err(syn::Error::new(
                     span,
@@ -388,7 +444,7 @@ pub(crate) fn resolve_value(
         }
         CssValue::Length(len) => Ok(Some(ResolvedVal::LengthPx(css_length_to_px(*len)))),
         CssValue::Calc(expr) => {
-            let px = eval_calc_expr(expr, env, is_dark, depth, span)?;
+            let px = eval_calc_expr(expr, env, is_dark, depth, visiting, span)?;
             Ok(Some(ResolvedVal::LengthPx(px)))
         }
         CssValue::FontStack(families) => Ok(Some(ResolvedVal::Font(families.join(", ")))),

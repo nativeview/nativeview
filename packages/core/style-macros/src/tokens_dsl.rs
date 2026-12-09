@@ -509,7 +509,8 @@ fn parse_custom_value_op(body: ParseStream<'_>, key_tokens: TokenStream) -> syn:
             || trimmed.starts_with("rgb(")
             || trimmed.starts_with("rgba(")
             || trimmed.starts_with("hsl(")
-            || trimmed.starts_with("hsla(");
+            || trimmed.starts_with("hsla(")
+            || trimmed.starts_with("color-mix(");
         if looks_like_color {
             let expr = parse_color_expr(trimmed).map_err(|e| {
                 syn::Error::new(lit.span(), format!("invalid CSS color `{val}`: {}", e.message))

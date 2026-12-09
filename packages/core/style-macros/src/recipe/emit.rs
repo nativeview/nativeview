@@ -1,6 +1,6 @@
 //! Struct/enum builders and layer resolution emitters for `recipe!`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
@@ -15,6 +15,7 @@ pub(crate) struct AxisMeta {
     pub(crate) is_bool: bool,
     pub(crate) ty_tokens: TokenStream,
     pub(crate) generated_enum: Option<TokenStream>,
+    pub(crate) known_variants: Option<Vec<Ident>>,
     pub(crate) default_expr: TokenStream,
 }
 
@@ -33,12 +34,25 @@ pub(crate) fn build_axis_meta(def: &RecipeDef, vg: &VariantGroup) -> syn::Result
     let default_cond = def.default_variants.iter().find(|c| c.axis == vg.name);
 
     if is_bool {
+        let mut seen_bool = [false; 2];
         for arm in &vg.arms {
-            if !matches!(arm.key, VariantKey::Bool(_)) {
-                return Err(syn::Error::new(
-                    arm.key.span(),
-                    format!("boolean variant `{}` only accepts `true` or `false` keys", vg.name),
-                ));
+            match &arm.key {
+                VariantKey::Bool(b) => {
+                    let slot = usize::from(b.value);
+                    if seen_bool[slot] {
+                        return Err(syn::Error::new(
+                            b.span(),
+                            format!("duplicate `{}` arm in boolean variant `{}`", b.value, vg.name),
+                        ));
+                    }
+                    seen_bool[slot] = true;
+                }
+                VariantKey::Ident(i) => {
+                    return Err(syn::Error::new(
+                        i.span(),
+                        format!("boolean variant `{}` only accepts `true` or `false` keys", vg.name),
+                    ));
+                }
             }
         }
         let default_expr = match default_cond {
@@ -58,11 +72,31 @@ pub(crate) fn build_axis_meta(def: &RecipeDef, vg: &VariantGroup) -> syn::Result
             is_bool: true,
             ty_tokens: quote! { bool },
             generated_enum: None,
+            known_variants: None,
             default_expr,
         });
     }
 
     if let Some(VariantAxisTy::ExistingEnum(ref path)) = vg.explicit_ty {
+        let mut seen_arms = BTreeSet::new();
+        for arm in &vg.arms {
+            match &arm.key {
+                VariantKey::Ident(i) => {
+                    if !seen_arms.insert(i.to_string()) {
+                        return Err(syn::Error::new(
+                            i.span(),
+                            format!("duplicate arm `{i}` in variant axis `{}`", vg.name),
+                        ));
+                    }
+                }
+                VariantKey::Bool(b) => {
+                    return Err(syn::Error::new(
+                        b.span(),
+                        format!("cannot mix boolean key into enum variant `{}`", vg.name),
+                    ));
+                }
+            }
+        }
         let default_expr = match default_cond {
             Some(c) => match &c.key {
                 VariantKey::Ident(i) => quote! { #path::#i },
@@ -73,22 +107,32 @@ pub(crate) fn build_axis_meta(def: &RecipeDef, vg: &VariantGroup) -> syn::Result
                     ));
                 }
             },
-            None => quote! { <#path as Default>::default() },
+            None => quote! { <#path as ::core::default::Default>::default() },
         };
         return Ok(AxisMeta {
             name: vg.name.clone(),
             is_bool: false,
             ty_tokens: quote! { #path },
             generated_enum: None,
+            known_variants: None,
             default_expr,
         });
     }
 
     let enum_name = format_ident!("{}{}", def.name, to_pascal_case(&vg.name.to_string()));
     let mut variants = Vec::with_capacity(vg.arms.len());
+    let mut seen_variants = BTreeSet::new();
     for arm in &vg.arms {
         match &arm.key {
-            VariantKey::Ident(i) => variants.push(i.clone()),
+            VariantKey::Ident(i) => {
+                if !seen_variants.insert(i.to_string()) {
+                    return Err(syn::Error::new(
+                        i.span(),
+                        format!("duplicate arm `{i}` in variant axis `{}`", vg.name),
+                    ));
+                }
+                variants.push(i.clone());
+            }
             VariantKey::Bool(b) => {
                 return Err(syn::Error::new(
                     b.span(),
@@ -105,7 +149,15 @@ pub(crate) fn build_axis_meta(def: &RecipeDef, vg: &VariantGroup) -> syn::Result
     }
     let default_ident = match default_cond {
         Some(c) => match &c.key {
-            VariantKey::Ident(i) => i.clone(),
+            VariantKey::Ident(i) => {
+                if !seen_variants.contains(&i.to_string()) {
+                    return Err(syn::Error::new(
+                        i.span(),
+                        format!("unknown variant `{i}` for axis `{}` in `default_variants`", vg.name),
+                    ));
+                }
+                i.clone()
+            }
             VariantKey::Bool(b) => {
                 return Err(syn::Error::new(
                     b.span(),
@@ -123,7 +175,7 @@ pub(crate) fn build_axis_meta(def: &RecipeDef, vg: &VariantGroup) -> syn::Result
         .collect();
     let generated = quote! {
         #[doc = #enum_doc]
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        #[derive(::core::fmt::Debug, ::core::clone::Clone, ::core::marker::Copy, ::core::cmp::PartialEq, ::core::cmp::Eq, ::core::hash::Hash)]
         #vis enum #enum_name {
             #(
                 #[doc = #var_docs]
@@ -131,7 +183,7 @@ pub(crate) fn build_axis_meta(def: &RecipeDef, vg: &VariantGroup) -> syn::Result
             )*
         }
 
-        impl Default for #enum_name {
+        impl ::core::default::Default for #enum_name {
             #[inline]
             fn default() -> Self {
                 Self::#default_ident
@@ -144,6 +196,7 @@ pub(crate) fn build_axis_meta(def: &RecipeDef, vg: &VariantGroup) -> syn::Result
         is_bool: false,
         ty_tokens: quote! { #enum_name },
         generated_enum: Some(generated),
+        known_variants: Some(variants),
         default_expr: quote! { #enum_name::#default_ident },
     })
 }
@@ -177,7 +230,7 @@ pub(crate) fn emit_props_def(
             pub base: <#base_path as ::nativeview_style::SlotRecipe>::Variants,
         });
         defaults.push(quote! {
-            base: <<#base_path as ::nativeview_style::SlotRecipe>::Variants as Default>::default(),
+            base: <<#base_path as ::nativeview_style::SlotRecipe>::Variants as ::core::default::Default>::default(),
         });
         builders.push(quote! {
             /// Replaces the inherited base recipe variant props.
@@ -216,12 +269,12 @@ pub(crate) fn emit_props_def(
     let doc = format!("Variant selection props for [`{}`].", def.name);
     quote! {
         #[doc = #doc]
-        #[derive(Debug, Clone, PartialEq, Eq)]
+        #[derive(::core::fmt::Debug, ::core::clone::Clone, ::core::cmp::PartialEq, ::core::cmp::Eq)]
         #vis struct #props_name {
             #(#fields)*
         }
 
-        impl Default for #props_name {
+        impl ::core::default::Default for #props_name {
             #[inline]
             fn default() -> Self {
                 Self { #(#defaults)* }
@@ -250,7 +303,7 @@ pub(crate) fn emit_slots_struct(
     let doc = "Per-slot [`StyleSpec`](::nativeview_style::StyleSpec) bundle and consumer overrides.";
     quote! {
         #[doc = #doc]
-        #[derive(Debug, Clone, Default)]
+        #[derive(::core::fmt::Debug, ::core::clone::Clone, ::core::default::Default)]
         #vis struct #slots_name {
             #(
                 #[doc = #field_docs]
@@ -287,7 +340,7 @@ pub(crate) fn emit_resolved_struct(
     let doc = "Resolved per-slot [`TypedStyle`](::nativeview_style::TypedStyle) bundle.";
     quote! {
         #[doc = #doc]
-        #[derive(Debug, Clone, Default)]
+        #[derive(::core::fmt::Debug, ::core::clone::Clone, ::core::default::Default)]
         #vis struct #resolved_name {
             #(
                 #[doc = #field_docs]
@@ -307,6 +360,16 @@ pub(crate) fn emit_resolved_struct(
     }
 }
 
+/// Emits sequential `StyleSpec::merge` fallback statements only for slots in `slot_filter`.
+pub(crate) fn emit_slot_fallback_stmts(
+    def: &RecipeDef,
+    axes: &[AxisMeta],
+    axis_map: &BTreeMap<String, usize>,
+    slot_filter: &BTreeSet<String>,
+) -> syn::Result<TokenStream> {
+    emit_layer_stmts_filtered(def, axes, axis_map, false, LayerMode::Spec, Some(slot_filter))
+}
+
 pub(crate) fn emit_layer_stmts(
     def: &RecipeDef,
     axes: &[AxisMeta],
@@ -314,10 +377,24 @@ pub(crate) fn emit_layer_stmts(
     has_base_props: bool,
     mode: LayerMode,
 ) -> syn::Result<TokenStream> {
+    emit_layer_stmts_filtered(def, axes, axis_map, has_base_props, mode, None)
+}
+
+fn emit_layer_stmts_filtered(
+    def: &RecipeDef,
+    axes: &[AxisMeta],
+    axis_map: &BTreeMap<String, usize>,
+    has_base_props: bool,
+    mode: LayerMode,
+    slot_filter: Option<&BTreeSet<String>>,
+) -> syn::Result<TokenStream> {
+    let want = |s: &Ident| slot_filter.is_none_or(|f| f.contains(&s.to_string()));
     let mut stmts = Vec::new();
 
     for sc in &def.base {
-        stmts.push(emit_apply_slot_class(&sc.slot, &sc.class_lit, mode)?);
+        if want(&sc.slot) {
+            stmts.push(emit_apply_slot_class(&sc.slot, &sc.class_lit, mode)?);
+        }
     }
 
     for (idx, vg) in def.variants.iter().enumerate() {
@@ -328,7 +405,9 @@ pub(crate) fn emit_layer_stmts(
             let pat = key_pattern(axis, &arm.key)?;
             let mut body = Vec::new();
             for sc in &arm.styles {
-                body.push(emit_apply_slot_class(&sc.slot, &sc.class_lit, mode)?);
+                if want(&sc.slot) {
+                    body.push(emit_apply_slot_class(&sc.slot, &sc.class_lit, mode)?);
+                }
             }
             arms_ts.push(quote! { #pat => { #(#body)* } });
         }
@@ -347,7 +426,12 @@ pub(crate) fn emit_layer_stmts(
         let cond = build_when_cond(&cv.when, axes, axis_map, has_base_props)?;
         let mut body = Vec::new();
         for sc in &cv.styles {
-            body.push(emit_apply_slot_class(&sc.slot, &sc.class_lit, mode)?);
+            if want(&sc.slot) {
+                body.push(emit_apply_slot_class(&sc.slot, &sc.class_lit, mode)?);
+            }
+        }
+        if body.is_empty() {
+            continue;
         }
         if let Some(c) = cond {
             stmts.push(quote! { if #c { #(#body)* } });
@@ -358,9 +442,13 @@ pub(crate) fn emit_layer_stmts(
 
     for cs in &def.compound_slots {
         let cond = build_when_cond(&cs.when, axes, axis_map, has_base_props)?;
+        let matching_slots: Vec<&Ident> = cs.slots.iter().filter(|s| want(s)).collect();
+        if matching_slots.is_empty() {
+            continue;
+        }
         let spec_ts = compile_tw_lit(&cs.class_lit)?;
         let mut body = Vec::new();
-        for slot in &cs.slots {
+        for slot in matching_slots {
             body.push(emit_apply_compiled_spec(slot, &spec_ts, mode));
         }
         if let Some(c) = cond {
@@ -386,7 +474,7 @@ fn emit_apply_compiled_spec(slot: &Ident, spec_ts: &TokenStream, mode: LayerMode
     match mode {
         LayerMode::Spec => quote! {
             {
-                let __prev = core::mem::take(&mut __nv_out.#slot);
+                let __prev = ::core::mem::take(&mut __nv_out.#slot);
                 __nv_out.#slot = __prev.merge(#spec_ts);
             }
         },
@@ -403,7 +491,17 @@ fn key_pattern(axis: &AxisMeta, key: &VariantKey) -> syn::Result<TokenStream> {
     let ty = &axis.ty_tokens;
     match (axis.is_bool, key) {
         (true, VariantKey::Bool(b)) => Ok(quote! { #b }),
-        (false, VariantKey::Ident(i)) => Ok(quote! { #ty::#i }),
+        (false, VariantKey::Ident(i)) => {
+            if let Some(ref known) = axis.known_variants
+                && !known.iter().any(|k| k == i)
+            {
+                return Err(syn::Error::new(
+                    i.span(),
+                    format!("unknown variant `{i}` for axis `{}`", axis.name),
+                ));
+            }
+            Ok(quote! { #ty::#i })
+        }
         (_, other) => Err(syn::Error::new(
             other.span(),
             format!("mismatched key type for variant axis `{}`", axis.name),

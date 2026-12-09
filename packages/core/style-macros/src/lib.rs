@@ -262,4 +262,167 @@ mod diagnostic_tests {
             "got: {bad_role}"
         );
     }
+
+    #[test]
+    fn tw_rejects_incompatible_compound_cascade_tiers_instead_of_silently_dropping() {
+        let cases = [
+            (quote! { "md:hover:bg-accent" }, "viewport breakpoint"),
+            (quote! { "dark:md:hover:bg-primary/80" }, "viewport breakpoint"),
+            (quote! { "@md/sidebar:hover:bg-card" }, "@container"),
+            (quote! { "md:@sm:px-6" }, "viewport breakpoint"),
+            (quote! { "@sm/card:@md/sidebar:gap-4" }, "conflicting `@container` names"),
+        ];
+        for (input, expected) in cases {
+            let out = tw::expand_tw(input).to_string();
+            assert!(
+                out.contains("compile_error") && out.contains(expected),
+                "expected compile_error containing `{expected}`, got: {out}"
+            );
+        }
+    }
+
+    #[test]
+    fn css_theme_rejects_cyclic_vars_and_include_css_theme_rejects_bad_paths_and_utf8() {
+        // Direct cycle: --a -> --b -> --a
+        let cyc_direct = css_theme::expand_css_theme(quote! {
+            ":root { --a: var(--b); --b: var(--a); }"
+        })
+        .to_string();
+        assert!(
+            cyc_direct.contains("compile_error") && cyc_direct.contains("cyclic"),
+            "got: {cyc_direct}"
+        );
+
+        // Cycle through `color-mix`
+        let cyc_mix = css_theme::expand_css_theme(quote! {
+            ":root { --a: color-mix(in oklab, var(--b) 50%, #fff); --b: var(--a); }"
+        })
+        .to_string();
+        assert!(
+            cyc_mix.contains("compile_error") && cyc_mix.contains("cyclic"),
+            "got: {cyc_mix}"
+        );
+
+        // Cycle through `calc`
+        let cyc_calc = css_theme::expand_css_theme(quote! {
+            ":root { --a: calc(var(--b) + 4px); --b: calc(var(--a) - 2px); }"
+        })
+        .to_string();
+        assert!(
+            cyc_calc.contains("compile_error") && cyc_calc.contains("cyclic"),
+            "got: {cyc_calc}"
+        );
+
+        // `include_css_theme!` with missing file, `../`, absolute path, empty path
+        let missing = css_theme::expand_include_css_theme(quote! { "tests/fixtures/does_not_exist.css" })
+            .to_string();
+        assert!(
+            missing.contains("compile_error") && missing.contains("failed to read CSS theme file"),
+            "got: {missing}"
+        );
+
+        let traversal = css_theme::expand_include_css_theme(quote! { "../Cargo.toml" }).to_string();
+        assert!(
+            traversal.contains("compile_error") && traversal.contains("without `..`"),
+            "got: {traversal}"
+        );
+
+        let abs = css_theme::expand_include_css_theme(quote! { "/etc/hosts" }).to_string();
+        assert!(
+            abs.contains("compile_error") && abs.contains("crate-relative path"),
+            "got: {abs}"
+        );
+
+        let empty = css_theme::expand_include_css_theme(quote! { "" }).to_string();
+        assert!(
+            empty.contains("compile_error") && empty.contains("cannot be empty"),
+            "got: {empty}"
+        );
+
+        // Invalid UTF-8 file inside manifest dir (created in a unique temp file inside target/ or checked cleanly)
+        let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let rel = "tests/fixtures/.tmp_invalid_utf8_test.css";
+        let full = manifest_dir.join(rel);
+        std::fs::write(&full, [0xffu8, 0xfe, 0xfd]).expect("write invalid utf8 fixture");
+        let invalid_utf8 = css_theme::expand_include_css_theme(quote! { #rel }).to_string();
+        let _ = std::fs::remove_file(&full);
+        assert!(
+            invalid_utf8.contains("compile_error") && invalid_utf8.contains("not valid UTF-8"),
+            "got: {invalid_utf8}"
+        );
+    }
+
+    #[test]
+    fn recipe_rejects_extra_slots_without_slots_duplicates_and_unknown_variant_keys() {
+        let missing_slots = recipe::expand_recipe(quote! {
+            pub struct Ext extends Base {
+                extra_slots: { badge },
+            }
+        })
+        .to_string();
+        assert!(
+            missing_slots.contains("compile_error") && missing_slots.contains("`extra_slots` requires"),
+            "got: {missing_slots}"
+        );
+
+        let dup_slot = recipe::expand_recipe(quote! {
+            pub struct DupSlot {
+                slots: { root, root },
+            }
+        })
+        .to_string();
+        assert!(
+            dup_slot.contains("compile_error") && dup_slot.contains("duplicate slot"),
+            "got: {dup_slot}"
+        );
+
+        let dup_arm = recipe::expand_recipe(quote! {
+            pub struct DupArm {
+                slots: { root },
+                variants: {
+                    tone: {
+                        Primary => { root: "bg-primary" },
+                        Primary => { root: "bg-destructive" },
+                    },
+                },
+            }
+        })
+        .to_string();
+        assert!(
+            dup_arm.contains("compile_error") && dup_arm.contains("duplicate arm"),
+            "got: {dup_arm}"
+        );
+
+        let bad_default = recipe::expand_recipe(quote! {
+            pub struct BadDefault {
+                slots: { root },
+                variants: {
+                    tone: { Primary => { root: "bg-primary" } },
+                },
+                default_variants: { tone: Ghost },
+            }
+        })
+        .to_string();
+        assert!(
+            bad_default.contains("compile_error") && bad_default.contains("unknown variant `Ghost`"),
+            "got: {bad_default}"
+        );
+
+        let bad_when = recipe::expand_recipe(quote! {
+            pub struct BadWhen {
+                slots: { root },
+                variants: {
+                    tone: { Primary => { root: "bg-primary" } },
+                },
+                compound_variants: [
+                    { when: { tone: Ghost }, styles: { root: "p-4" } },
+                ],
+            }
+        })
+        .to_string();
+        assert!(
+            bad_when.contains("compile_error") && bad_when.contains("unknown variant `Ghost`"),
+            "got: {bad_when}"
+        );
+    }
 }

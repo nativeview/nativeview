@@ -3,11 +3,11 @@
 use nativeview_style_syntax::{
     AnchoredFallback, BreakpointVariant, ColorSchemeVariant, ColorSpec, ColorValue,
     ContainerSizeQuery, ContainerVariant, CssLength, EnvironmentVariant, FontSizeValue, GroupState,
-    InsetEdge, InteractiveVariant, LengthUnit, LineHeightValue, ParsedClass, ParsedClassList,
-    PlatformVariant, RadiusValue, SemanticStateVariant, ShadowKind, SizeValue, SpacingValue,
-    StrokeWidth, TrackingValue, UtilityDecl, Variant,
+    InsetEdge, InteractiveVariant, LengthUnit, LineHeightValue, ParsedClass, PlatformVariant,
+    RadiusValue, SemanticStateVariant, ShadowKind, SizeValue, SpacingValue, StrokeWidth,
+    TrackingValue, UtilityDecl, Variant,
 };
-use proc_macro2::TokenStream;
+use proc_macro2::{Span, TokenStream};
 use quote::quote;
 
 use crate::color_math::color_expr_is_dynamic;
@@ -33,6 +33,9 @@ pub(crate) struct ClassifiedVariants {
     pub(crate) states: Vec<StateFlag>,
     /// Entry-transition `@starting-style` prefix (`starting:*`).
     pub(crate) is_starting: bool,
+    /// Set when contradictory mutually-exclusive variants appear on the same class
+    /// (for example `rtl:ltr:` or `motion-reduce:motion-safe:`).
+    pub(crate) impossible: bool,
 }
 
 /// InteractionState flag name mapped 1:1 to `nativeview_tables::interaction::InteractionState`.
@@ -89,8 +92,8 @@ impl StateFlag {
 }
 
 impl ClassifiedVariants {
-    /// Classifies all variant prefixes attached to `cls`.
-    pub(crate) fn from_class(cls: &ParsedClass) -> Self {
+    /// Classifies and validates all variant prefixes attached to `cls`.
+    pub(crate) fn from_class(cls: &ParsedClass, span: Span) -> syn::Result<Self> {
         let mut out = Self::default();
         for pv in &cls.variants {
             match &pv.kind {
@@ -134,26 +137,73 @@ impl ClassifiedVariants {
                 Variant::Container(cv) => match cv {
                     ContainerVariant::Size { query, name } => {
                         if let Some(n) = name {
+                            if let Some(ref prev) = out.container_name
+                                && prev != n
+                            {
+                                return Err(syn::Error::new(
+                                    span,
+                                    format!(
+                                        "conflicting `@container` names `/{prev}` and `/{n}` on the same utility class"
+                                    ),
+                                ));
+                            }
                             out.container_name = Some(n.clone());
                         }
                         apply_container_size(&mut out, *query);
                     }
                     ContainerVariant::Anchored(fb) => {
+                        if let Some(prev) = out.container_anchored
+                            && prev != *fb
+                        {
+                            out.impossible = true;
+                        }
                         out.container_anchored = Some(*fb);
                     }
                 },
                 Variant::Environment(ev) => match ev {
-                    EnvironmentVariant::Rtl => out.rtl = Some(true),
-                    EnvironmentVariant::Ltr => out.rtl = Some(false),
-                    EnvironmentVariant::MotionReduce => out.media_reduced_motion = Some(true),
-                    EnvironmentVariant::MotionSafe => out.media_reduced_motion = Some(false),
-                    EnvironmentVariant::PointerCoarse => out.media_pointer_coarse = Some(true),
-                    EnvironmentVariant::PointerFine => out.media_pointer_coarse = Some(false),
+                    EnvironmentVariant::Rtl => set_bool_or_impossible(&mut out.rtl, true, &mut out.impossible),
+                    EnvironmentVariant::Ltr => set_bool_or_impossible(&mut out.rtl, false, &mut out.impossible),
+                    EnvironmentVariant::MotionReduce => {
+                        set_bool_or_impossible(&mut out.media_reduced_motion, true, &mut out.impossible)
+                    }
+                    EnvironmentVariant::MotionSafe => {
+                        set_bool_or_impossible(&mut out.media_reduced_motion, false, &mut out.impossible)
+                    }
+                    EnvironmentVariant::PointerCoarse => {
+                        set_bool_or_impossible(&mut out.media_pointer_coarse, true, &mut out.impossible)
+                    }
+                    EnvironmentVariant::PointerFine => {
+                        set_bool_or_impossible(&mut out.media_pointer_coarse, false, &mut out.impossible)
+                    }
                 },
                 Variant::Starting => out.is_starting = true,
             }
         }
-        out
+
+        // Reject combinations of mutually incompatible StyleCascade rule tiers instead of silently
+        // dropping viewport `@media` or ancestor `@container` predicates.
+        if !out.is_starting {
+            if out.has_viewport_media() && out.has_state() {
+                return Err(syn::Error::new(
+                    span,
+                    "combining viewport breakpoint variants (e.g. `md:`) with interaction/semantic state variants (e.g. `hover:`) on a single class is not supported by `StyleCascade`; separate them or guard conditionally",
+                ));
+            }
+            if out.has_container() && out.has_state() {
+                return Err(syn::Error::new(
+                    span,
+                    "combining `@container` variants (e.g. `@md/sidebar:`) with interaction/semantic state variants (e.g. `hover:`) on a single class is not supported by `StyleCascade`",
+                ));
+            }
+            if out.has_viewport_media() && out.has_container() {
+                return Err(syn::Error::new(
+                    span,
+                    "combining viewport breakpoint variants (e.g. `md:`) with `@container` variants on a single class is not supported by `StyleCascade`",
+                ));
+            }
+        }
+
+        Ok(out)
     }
 
     fn push_state(&mut self, flag: StateFlag) {
@@ -164,6 +214,9 @@ impl ClassifiedVariants {
 
     /// Returns `true` if any variant requires evaluating `__nv_theme` or `__nv_env`.
     pub(crate) fn needs_theme_or_env(&self) -> bool {
+        if self.impossible || self.is_starting {
+            return false;
+        }
         if !self.platforms.is_empty() || !self.color_schemes.is_empty() || self.rtl.is_some() {
             return true;
         }
@@ -186,9 +239,12 @@ impl ClassifiedVariants {
             || self.container_anchored.is_some()
     }
 
+    pub(crate) fn has_viewport_media(&self) -> bool {
+        self.media_min_px.is_some() || self.media_max_px.is_some()
+    }
+
     pub(crate) fn has_media(&self) -> bool {
-        self.media_min_px.is_some()
-            || self.media_max_px.is_some()
+        self.has_viewport_media()
             || self.media_reduced_motion.is_some()
             || self.media_pointer_coarse.is_some()
     }
@@ -199,13 +255,17 @@ impl ClassifiedVariants {
         for p in &self.platforms {
             let pk = quote! { ::nativeview_style::PlatformKind };
             let c = match p {
-                PlatformVariant::Ios => quote! { matches!(__nv_env.platform, #pk::Ios) },
-                PlatformVariant::Android => quote! { matches!(__nv_env.platform, #pk::Android) },
-                PlatformVariant::Macos => quote! { matches!(__nv_env.platform, #pk::Macos) },
-                PlatformVariant::Windows => quote! { matches!(__nv_env.platform, #pk::Windows) },
-                PlatformVariant::Linux => quote! { matches!(__nv_env.platform, #pk::Linux) },
-                PlatformVariant::Web => quote! { matches!(__nv_env.platform, #pk::Web) },
-                PlatformVariant::Tv => quote! { matches!(__nv_env.platform, #pk::Tv) },
+                PlatformVariant::Ios => quote! { ::core::matches!(__nv_env.platform, #pk::Ios) },
+                PlatformVariant::Android => {
+                    quote! { ::core::matches!(__nv_env.platform, #pk::Android) }
+                }
+                PlatformVariant::Macos => quote! { ::core::matches!(__nv_env.platform, #pk::Macos) },
+                PlatformVariant::Windows => {
+                    quote! { ::core::matches!(__nv_env.platform, #pk::Windows) }
+                }
+                PlatformVariant::Linux => quote! { ::core::matches!(__nv_env.platform, #pk::Linux) },
+                PlatformVariant::Web => quote! { ::core::matches!(__nv_env.platform, #pk::Web) },
+                PlatformVariant::Tv => quote! { ::core::matches!(__nv_env.platform, #pk::Tv) },
                 PlatformVariant::Desktop => quote! { __nv_env.platform.is_desktop() },
                 PlatformVariant::Mobile => quote! { __nv_env.platform.is_mobile() },
             };
@@ -336,18 +396,30 @@ fn apply_container_size(out: &mut ClassifiedVariants, q: ContainerSizeQuery) {
     }
 }
 
-/// Returns `true` when EVERY parsed class in `list` can be lowered to a pure static `TypedStyle`
-/// with zero `ThemeValues` or `StyleEnv` reads.
-pub(crate) fn is_static_list(list: &ParsedClassList) -> bool {
-    list.classes.iter().all(is_static_class)
+fn set_bool_or_impossible(slot: &mut Option<bool>, val: bool, impossible: &mut bool) {
+    if let Some(prev) = *slot
+        && prev != val
+    {
+        *impossible = true;
+    }
+    *slot = Some(val);
 }
 
-fn is_static_class(cls: &ParsedClass) -> bool {
-    let cv = ClassifiedVariants::from_class(cls);
-    if cv.needs_theme_or_env() {
-        return false;
-    }
-    utility_is_static(&cls.utility)
+/// Returns `true` when EVERY parsed class in `classes` can be lowered to a pure static `TypedStyle`
+/// with zero `ThemeValues` or `StyleEnv` reads.
+pub(crate) fn is_static_classes(
+    classes: &[ParsedClass],
+    classified: &[ClassifiedVariants],
+) -> bool {
+    classes
+        .iter()
+        .zip(classified.iter())
+        .all(|(cls, cv)| {
+            if cv.impossible || cv.is_starting {
+                return true;
+            }
+            !cv.needs_theme_or_env() && utility_is_static(&cls.utility)
+        })
 }
 
 fn utility_is_static(u: &UtilityDecl) -> bool {

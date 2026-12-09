@@ -124,22 +124,42 @@ fn viewport_media_and_container_queries_have_exact_non_overlapping_bounds() {
 
 #[test]
 fn compound_variant_stacks_guard_outer_and_lower_inner() {
-    let spec = tw!("dark:md:hover:bg-primary/80 ios:dark:pt-safe motion-reduce:hover:opacity-100");
+    let spec = tw!(
+        "dark:hover:bg-primary/80 dark:md:px-6 dark:@md/sidebar:gap-4 \
+         ios:dark:pt-safe motion-reduce:hover:opacity-100 rtl:ltr:pl-[99px]"
+    );
     let light = ThemeValues::light();
     let dark = ThemeValues::dark();
     let mut ios_env = StyleEnv::new(PlatformKind::Ios);
     ios_env.safe_insets = [50.0, 0.0, 0.0, 0.0];
     ios_env.reduced_motion = true;
 
-    // Light mode: dark:* rules must not emit.
+    // Light mode: dark:* rules must not emit; contradictory `rtl:ltr:` never emits.
     let s_light = spec.resolve(&light, &ios_env);
     assert_eq!(s_light.layout().padding.top, 0.0);
+    assert_eq!(s_light.layout().padding.left, 0.0);
     assert_eq!(s_light.state_rules().len(), 1); // only motion-reduce:hover
+    assert!(s_light.responsive_rules().is_empty());
+    assert!(s_light.container_rules().is_empty());
 
-    // Dark mode: dark:md:hover + ios:dark:pt-safe + motion-reduce:hover all emit.
+    // Dark mode: dark:hover + dark:md + dark:@md/sidebar + ios:dark:pt-safe + motion-reduce:hover all emit.
     let s_dark = spec.resolve(&dark, &ios_env);
     assert_eq!(s_dark.layout().padding.top, 50.0);
+    assert_eq!(s_dark.layout().padding.left, 0.0);
     assert_eq!(s_dark.state_rules().len(), 2);
+    assert_eq!(s_dark.responsive_rules().len(), 1);
+    assert_eq!(s_dark.responsive_rules()[0].query.min_width_opt(), Some(768));
+    assert_eq!(
+        s_dark.responsive_rules()[0]
+            .patch
+            .patch
+            .get_prop(Layout::PADDING_LEFT),
+        Some(nativeview_store::Length::points(24.0))
+    );
+    assert_eq!(s_dark.container_rules().len(), 1);
+    assert_eq!(s_dark.container_rules()[0].name.as_deref(), Some("sidebar"));
+    assert_eq!(s_dark.container_rules()[0].query.min_width_opt(), Some(448));
+
     let expected = nativeview_style::color::scale_alpha(dark.color(SemanticColor::Primary), 0.8);
     assert_eq!(
         s_dark.state_rules()[0].patch.patch.get_prop(Visual::BACKGROUND),

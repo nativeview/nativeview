@@ -10,7 +10,7 @@ use nativeview_style_syntax::{hash_style_key, iter_whitespace_tokens, parse_clas
 use proc_macro2::{Span, TokenStream};
 use quote::quote;
 
-use analyze::{is_static_list, ClassifiedVariants};
+use analyze::{is_static_classes, ClassifiedVariants};
 use lower_patch::lower_utility_onto_patch;
 use lower_style::lower_utility_onto_style;
 
@@ -40,13 +40,14 @@ pub(crate) fn compile_tw_str(raw: &str, span: Span) -> syn::Result<TokenStream> 
         return Ok(quote! { ::nativeview_style::StyleSpec::Empty });
     }
 
-    let is_static = is_static_list(&parsed);
-    let body = emit_class_statements(&parsed.classes, !is_static, span)?;
+    let classified = classify_all(&parsed.classes, span)?;
+    let is_static = is_static_classes(&parsed.classes, &classified);
+    let body = emit_class_statements(&parsed.classes, &classified, !is_static, span)?;
 
     if is_static {
         Ok(quote! {
             ::nativeview_style::StyleSpec::from_owned({
-                #[allow(unused_imports, unused_mut)]
+                #[allow(unused_imports, unused_mut, unused_variables)]
                 use ::nativeview_style::__macro_support::StylePatchExt as _;
                 let mut __nv_style = ::nativeview_style::TypedStyle::new();
                 #body
@@ -58,7 +59,7 @@ pub(crate) fn compile_tw_str(raw: &str, span: Span) -> syn::Result<TokenStream> 
         let id = hash_style_key(&normalized);
         Ok(quote! {
             ::nativeview_style::StyleSpec::themed(#id, |__nv_theme, __nv_env| {
-                #[allow(unused_imports, unused_mut)]
+                #[allow(unused_imports, unused_mut, unused_variables)]
                 use ::nativeview_style::__macro_support::StylePatchExt as _;
                 let mut __nv_style = ::nativeview_style::TypedStyle::new();
                 #body
@@ -66,6 +67,74 @@ pub(crate) fn compile_tw_str(raw: &str, span: Span) -> syn::Result<TokenStream> 
             })
         })
     }
+}
+
+/// Compiles an ordered slice of utility class string literals (for example a `recipe!` slot's
+/// active base + variant + compound layers) into a single static `StyleSpec::from_owned` or
+/// `xxh64`-keyed `StyleSpec::themed` with zero intermediate `StyleSpec::Dynamic` closures.
+pub(crate) fn compile_tw_layers(layers: &[&syn::LitStr]) -> syn::Result<TokenStream> {
+    let mut parsed_layers: Vec<(Span, Vec<ParsedClass>, Vec<ClassifiedVariants>, String)> =
+        Vec::with_capacity(layers.len());
+    let mut all_static = true;
+    let mut any_class = false;
+
+    for lit in layers {
+        let raw = lit.value();
+        let span = lit.span();
+        let parsed = parse_classes(&raw).map_err(|err| syn::Error::new(span, err.to_string()))?;
+        if parsed.is_empty() {
+            continue;
+        }
+        any_class = true;
+        let classified = classify_all(&parsed.classes, span)?;
+        if !is_static_classes(&parsed.classes, &classified) {
+            all_static = false;
+        }
+        let norm = normalize_class_string(&raw);
+        parsed_layers.push((span, parsed.classes, classified, norm));
+    }
+
+    if !any_class {
+        return Ok(quote! { ::nativeview_style::StyleSpec::Empty });
+    }
+
+    let mut bodies = Vec::with_capacity(parsed_layers.len());
+    let mut key_buf = String::from("recipe");
+    for (span, classes, classified, norm) in &parsed_layers {
+        bodies.push(emit_class_statements(classes, classified, !all_static, *span)?);
+        key_buf.push('\x1f');
+        key_buf.push_str(norm);
+    }
+
+    if all_static {
+        Ok(quote! {
+            ::nativeview_style::StyleSpec::from_owned({
+                #[allow(unused_imports, unused_mut, unused_variables)]
+                use ::nativeview_style::__macro_support::StylePatchExt as _;
+                let mut __nv_style = ::nativeview_style::TypedStyle::new();
+                #(#bodies)*
+                __nv_style
+            })
+        })
+    } else {
+        let id = hash_style_key(&key_buf);
+        Ok(quote! {
+            ::nativeview_style::StyleSpec::themed(#id, |__nv_theme, __nv_env| {
+                #[allow(unused_imports, unused_mut, unused_variables)]
+                use ::nativeview_style::__macro_support::StylePatchExt as _;
+                let mut __nv_style = ::nativeview_style::TypedStyle::new();
+                #(#bodies)*
+                __nv_style
+            })
+        })
+    }
+}
+
+fn classify_all(classes: &[ParsedClass], span: Span) -> syn::Result<Vec<ClassifiedVariants>> {
+    classes
+        .iter()
+        .map(|cls| ClassifiedVariants::from_class(cls, span))
+        .collect()
 }
 
 /// Normalizes whitespace runs so equivalent class strings hash to the same `xxh64` cache key.
@@ -84,12 +153,12 @@ fn normalize_class_string(raw: &str) -> String {
 /// statements in exact source order.
 fn emit_class_statements(
     classes: &[ParsedClass],
+    classified: &[ClassifiedVariants],
     themed: bool,
     span: Span,
 ) -> syn::Result<TokenStream> {
-    let mut groups: Vec<(ClassifiedVariants, Vec<&ParsedClass>)> = Vec::new();
-    for cls in classes {
-        let cv = ClassifiedVariants::from_class(cls);
+    let mut groups: Vec<(&ClassifiedVariants, Vec<&ParsedClass>)> = Vec::new();
+    for (cls, cv) in classes.iter().zip(classified.iter()) {
         if let Some((last_cv, last_items)) = groups.last_mut()
             && *last_cv == cv
         {
@@ -101,7 +170,10 @@ fn emit_class_statements(
 
     let mut stmts = Vec::with_capacity(groups.len());
     for (cv, items) in groups {
-        let inner = emit_group_stmt(&cv, &items, themed, span)?;
+        if cv.impossible {
+            continue;
+        }
+        let inner = emit_group_stmt(cv, &items, themed, span)?;
         if let Some(guard) = cv.guard_expr() {
             stmts.push(quote! {
                 if #guard {

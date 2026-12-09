@@ -217,3 +217,106 @@ fn cn_merges_tw_specs_and_applies_to_nodestore() {
         nativeview_store::Rgba::from(theme.color(SemanticColor::PrimaryForeground))
     );
 }
+
+#[test]
+fn static_vs_themed_classification_and_edge_utilities_are_sound() {
+    // Every utility that reads ThemeValues or StyleEnv MUST be classified as themed.
+    assert!(tw!("p-4").is_theme_dependent());
+    assert!(tw!("size-8").is_theme_dependent());
+    assert!(tw!("inset-x-4").is_theme_dependent());
+    assert!(tw!("-mt-2").is_theme_dependent());
+    assert!(tw!("bg-primary").is_theme_dependent());
+    assert!(tw!("bg-primary/0").is_theme_dependent());
+    assert!(tw!("bg-primary/100").is_theme_dependent());
+    assert!(tw!("rounded-lg").is_theme_dependent());
+    assert!(tw!("text-sm").is_theme_dependent());
+    assert!(tw!("shadow-md").is_theme_dependent());
+    assert!(tw!("p-[1rem]").is_theme_dependent());
+    assert!(tw!("border-hairline").is_theme_dependent());
+    assert!(tw!("pt-safe").is_theme_dependent());
+    assert!(tw!("pb-kb").is_theme_dependent());
+    assert!(tw!("dark:bg-black").is_theme_dependent());
+    assert!(tw!("light:bg-white").is_theme_dependent());
+    assert!(tw!("hc:border-2").is_theme_dependent());
+    assert!(tw!("rtl:pl-[8px]").is_theme_dependent());
+    assert!(tw!("ltr:pr-[8px]").is_theme_dependent());
+    assert!(tw!("ios:p-[8px]").is_theme_dependent());
+    assert!(tw!("start-0").is_theme_dependent());
+    assert!(tw!("ring-ring").is_theme_dependent());
+
+    // Pure static utilities MUST stay on the static fast path.
+    assert!(!tw!("p-0 inset-0 ring-2 ring-offset-2 outline-none -z-10 -rotate-45 truncate bg-red-500/0 text-blue-500/100").is_theme_dependent());
+
+    let env = StyleEnv {
+        dpr: 3.0,
+        density_scale: 1.5,
+        ..StyleEnv::default()
+    };
+    let theme = ThemeValues::light().with_override(&create_theme! {
+        custom {
+            "--primary" => "#2563eb",
+            "--card-bg" => #f1f5f9,
+        }
+    });
+
+    // Edge utilities: hairline, ring-2, ring-offset-2, ring-ring, outline-none, -mt-2, -z-10,
+    // -rotate-45, bg-primary/0, bg-primary/100, truncate, size-8, inset-0, inset-x-4.
+    let s_ring = tw!("border-hairline ring-2 ring-offset-2 ring-ring").resolve(&theme, &env);
+    assert!((s_ring.style().border_width - (1.0 / 3.0)).abs() < 1e-4);
+    assert_eq!(s_ring.style().outline_width, 2.0);
+    assert_eq!(s_ring.style().outline_offset, 2.0);
+    assert_eq!(s_ring.style().outline_color, theme.color(SemanticColor::Ring));
+
+    let s_no_outline = tw!("ring-2 outline-none").resolve(&theme, &env);
+    assert_eq!(s_no_outline.style().outline_width, 0.0);
+
+    let s_neg = tw!("-mt-2 -z-10 -rotate-45 truncate size-8 inset-0 inset-x-4").resolve(&theme, &env);
+    // -mt-2 with spacing_unit=4 * density_scale=1.5 => -12.0
+    assert!((s_neg.layout().margin.top - (-12.0)).abs() < 1e-4);
+    assert_eq!(s_neg.style().z_index.map(|z| z.0), Some(-10));
+    assert!((s_neg.transform.expect("transform").rotate_deg - (-45.0)).abs() < 1e-4);
+    assert_eq!(s_neg.white_space, Some(WhiteSpace::NoWrap));
+    assert_eq!(s_neg.overflow_value(), Some((Overflow::Hidden, Overflow::Hidden)));
+    // size-8 with spacing_unit=4 * density_scale=1.5 => 48.0 x 48.0
+    assert_eq!(s_neg.layout().width, Dimension::Points(48.0));
+    assert_eq!(s_neg.layout().height, Dimension::Points(48.0));
+    // inset-0 sets all 4 to 0, then inset-x-4 overrides left/right to 4 * 4 * 1.5 = 24.0.
+    let ext = s_neg.layout_ext().expect("layout_ext");
+    assert_eq!(ext.insets.top, Dimension::Points(0.0));
+    assert_eq!(ext.insets.bottom, Dimension::Points(0.0));
+    assert_eq!(ext.insets.left, Dimension::Points(24.0));
+    assert_eq!(ext.insets.right, Dimension::Points(24.0));
+
+    // Alpha boundary modifiers `/0` and `/100`
+    let s_a0 = tw!("bg-primary/0").resolve(&theme, &env);
+    assert_eq!(s_a0.style().background.a, 0);
+    let s_a100 = tw!("bg-primary/100").resolve(&theme, &env);
+    assert_eq!(s_a100.style().background, theme.color(SemanticColor::Primary));
+
+    // Runtime `var()` inside `color-mix()` and `light-dark()` in `tw!`
+    let dyn_mix = tw!(
+        "bg-[color-mix(in_oklab,var(--primary)_80%,transparent)] \
+         text-[light-dark(var(--card-bg),#111111)]"
+    );
+    let s_dyn_light = dyn_mix.resolve(&theme, &env);
+    assert_eq!(
+        s_dyn_light.style().background,
+        ColorRgba::rgba(0x25, 0x63, 0xeb, 204)
+    );
+    assert_eq!(
+        s_dyn_light.style().text_color,
+        ColorRgba::rgb(0xf1, 0xf5, 0xf9)
+    );
+    let dark = ThemeValues::dark().with_override(&create_theme! {
+        custom { "--primary" => #60a5fa, "--card-bg" => #f1f5f9 }
+    });
+    let s_dyn_dark = dyn_mix.resolve(&dark, &env);
+    assert_eq!(
+        s_dyn_dark.style().background,
+        ColorRgba::rgba(0x60, 0xa5, 0xfa, 204)
+    );
+    assert_eq!(
+        s_dyn_dark.style().text_color,
+        ColorRgba::rgb(0x11, 0x11, 0x11)
+    );
+}

@@ -191,7 +191,7 @@ pub(crate) fn rgb_to_srgb(r: f32, g: f32, b: f32, alpha: Option<f32>) -> Rgba8 {
 }
 
 /// Evaluates CSS Color 5 `color-mix` weights `(p1, p2, alpha_mult)`.
-fn normalize_mix_weights(pct1: Option<f32>, pct2: Option<f32>) -> (f64, f64, f64) {
+pub(crate) fn normalize_mix_weights(pct1: Option<f32>, pct2: Option<f32>) -> (f64, f64, f64) {
     let (mut p1, mut p2) = match (pct1, pct2) {
         (None, None) => (0.5, 0.5),
         (Some(a), None) => {
@@ -440,7 +440,19 @@ where
         CssColorExpr::Var { name, fallback } => {
             if let Some(res) = resolve_var(name, depth + 1) {
                 match res? {
-                    CssValue::Color(c) => return eval_color_expr(&c, is_dark, resolve_var, depth + 1),
+                    CssValue::Color(c) => {
+                        return eval_color_expr(&c, is_dark, resolve_var, depth + 1);
+                    }
+                    CssValue::Var {
+                        name: next_name,
+                        fallback: next_fb,
+                    } => {
+                        let chained = CssColorExpr::Var {
+                            name: next_name,
+                            fallback: next_fb,
+                        };
+                        return eval_color_expr(&chained, is_dark, resolve_var, depth + 1);
+                    }
                     other => {
                         return Err(format!(
                             "CSS variable `{name}` resolved to non-color value `{other:?}`"

@@ -74,4 +74,22 @@ fn themed_tw_cache_hits_and_token_lookups_perform_zero_allocations() {
         "ZeroAllocCard.resolve allocated {} times",
         rec_stats.allocs
     );
+
+    // Steady-state `recipe!` `resolve_specs` (empty overrides) + `ThemeStyleCache` hit must
+    // perform 0 heap allocations.
+    let (specs, specs_stats) = measure_allocs(|| ZeroAllocCard.resolve_specs(&props, &overrides));
+    assert_eq!(
+        specs_stats.allocs, 0,
+        "ZeroAllocCard.resolve_specs allocated {} times",
+        specs_stats.allocs
+    );
+    let warm_card = specs.root.resolve_cached(&cache, &theme, &env);
+    let (hit_card, hit_stats) =
+        measure_allocs(|| specs.root.resolve_cached(&cache, &theme, &env));
+    assert!(std::sync::Arc::ptr_eq(&warm_card, &hit_card));
+    assert_eq!(
+        hit_stats.allocs, 0,
+        "ZeroAllocCard cache hit allocated {} times",
+        hit_stats.allocs
+    );
 }

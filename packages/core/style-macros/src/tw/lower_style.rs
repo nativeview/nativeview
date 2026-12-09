@@ -49,11 +49,24 @@ pub(crate) fn lower_utility_onto_style(
         UtilityDecl::Inset { edge, value, negative } => {
             let dim = lower_size_dim(value, *negative, themed);
             match edge {
-                InsetEdge::All => {
-                    quote! { #target.inset_top(#dim).inset_right(#dim).inset_bottom(#dim).inset_left(#dim) }
-                }
-                InsetEdge::X => quote! { #target.inset_left(#dim).inset_right(#dim) },
-                InsetEdge::Y => quote! { #target.inset_top(#dim).inset_bottom(#dim) },
+                InsetEdge::All => quote! {
+                    {
+                        let __nv_dim = #dim;
+                        #target.inset_top(__nv_dim).inset_right(__nv_dim).inset_bottom(__nv_dim).inset_left(__nv_dim)
+                    }
+                },
+                InsetEdge::X => quote! {
+                    {
+                        let __nv_dim = #dim;
+                        #target.inset_left(__nv_dim).inset_right(__nv_dim)
+                    }
+                },
+                InsetEdge::Y => quote! {
+                    {
+                        let __nv_dim = #dim;
+                        #target.inset_top(__nv_dim).inset_bottom(__nv_dim)
+                    }
+                },
                 InsetEdge::Top => quote! { #target.inset_top(#dim) },
                 InsetEdge::Right => quote! { #target.inset_right(#dim) },
                 InsetEdge::Bottom => quote! { #target.inset_bottom(#dim) },
@@ -151,7 +164,12 @@ pub(crate) fn lower_utility_onto_style(
             match property {
                 SizeProperty::Width => quote! { #target.width(#dim) },
                 SizeProperty::Height => quote! { #target.height(#dim) },
-                SizeProperty::Size => quote! { #target.width(#dim).height(#dim) },
+                SizeProperty::Size => quote! {
+                    {
+                        let __nv_dim = #dim;
+                        #target.width(__nv_dim).height(__nv_dim)
+                    }
+                },
                 SizeProperty::MinWidth => quote! { #target.min_width(#dim) },
                 SizeProperty::MaxWidth => quote! { #target.max_width(#dim) },
                 SizeProperty::MinHeight => quote! { #target.min_height(#dim) },
@@ -231,9 +249,15 @@ pub(crate) fn lower_utility_onto_style(
         }
         UtilityDecl::FontWeight(w) => quote! { #target.font_weight(#w) },
         UtilityDecl::FontFamily(f) => match f {
-            FontFamilyKind::Sans => quote! { #target.font_family(__nv_theme.font_sans.clone()) },
-            FontFamilyKind::Serif => quote! { #target.font_family(__nv_theme.font_serif.clone()) },
-            FontFamilyKind::Mono => quote! { #target.font_family(__nv_theme.font_mono.clone()) },
+            FontFamilyKind::Sans => {
+                quote! { #target.font_family(::core::clone::Clone::clone(&__nv_theme.font_sans)) }
+            }
+            FontFamilyKind::Serif => {
+                quote! { #target.font_family(::core::clone::Clone::clone(&__nv_theme.font_serif)) }
+            }
+            FontFamilyKind::Mono => {
+                quote! { #target.font_family(::core::clone::Clone::clone(&__nv_theme.font_mono)) }
+            }
         },
         UtilityDecl::Italic(b) => {
             let fs = if *b {

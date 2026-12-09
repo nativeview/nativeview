@@ -1,12 +1,15 @@
 //! Lowers parsed [`ColorSpec`] values into compile-time `ColorRgba` or runtime `ColorExpr::resolve`.
 
 use nativeview_style_syntax::{
-    ColorExpr as CssColorExpr, ColorSpec, ColorValue, Rgba8, SemanticColor as SynSemanticColor,
+    ColorExpr as CssColorExpr, ColorSpace, ColorSpec, ColorValue, CssValue, Rgba8,
+    SemanticColor as SynSemanticColor,
 };
 use proc_macro2::{Span, TokenStream};
 use quote::quote;
 
-use crate::color_math::{eval_color_expr, rgba_tokens, scale_alpha};
+use crate::color_math::{
+    color_expr_is_dynamic, eval_color_expr, normalize_mix_weights, rgba_tokens, scale_alpha,
+};
 use crate::palette::lookup_palette;
 
 /// Maps `nativeview_style_syntax::SemanticColor` to `::nativeview_style::SemanticColor::<Var>`.
@@ -86,7 +89,13 @@ pub(crate) fn lower_color(
                 )
             }
         }
-        ColorValue::Arbitrary(css_expr) => lower_dynamic_css_color(css_expr, span)?,
+        ColorValue::Arbitrary(css_expr) => {
+            let resolved = lower_dynamic_css_color(css_expr, span)?;
+            return Ok(match alpha_frac {
+                Some(f) => quote! { ::nativeview_style::color::scale_alpha(#resolved, #f) },
+                None => resolved,
+            });
+        }
         ColorValue::Transparent
         | ColorValue::White
         | ColorValue::Black
@@ -115,7 +124,7 @@ fn try_eval_static_color(val: &ColorValue, span: Span) -> syn::Result<Option<Rgb
             Rgba8::new(r, g, b, 255)
         }
         ColorValue::Arbitrary(expr) => {
-            if crate::color_math::color_expr_is_dynamic(expr) {
+            if color_expr_is_dynamic(expr) {
                 return Ok(None);
             }
             eval_color_expr(expr, false, &|_, _| None, 0)
@@ -129,46 +138,100 @@ fn try_eval_static_color(val: &ColorValue, span: Span) -> syn::Result<Option<Rgb
     Ok(Some(out))
 }
 
+fn css_color_contains_var(expr: &CssColorExpr) -> bool {
+    match expr {
+        CssColorExpr::Var { .. } => true,
+        CssColorExpr::LightDark { light, dark } => {
+            css_color_contains_var(light) || css_color_contains_var(dark)
+        }
+        CssColorExpr::ColorMix { first, second, .. } => {
+            css_color_contains_var(&first.color) || css_color_contains_var(&second.color)
+        }
+        _ => false,
+    }
+}
+
+/// Lowers a dynamic [`CssColorExpr`] (`light-dark(...)`, `var(...)`, `color-mix(...)`) into a
+/// zero-allocation runtime `ColorRgba` expression evaluated against `__nv_theme`.
 fn lower_dynamic_css_color(expr: &CssColorExpr, span: Span) -> syn::Result<TokenStream> {
+    if !color_expr_is_dynamic(expr) {
+        let rgba = eval_color_expr(expr, false, &|_, _| None, 0)
+            .map_err(|msg| syn::Error::new(span, msg))?;
+        return Ok(rgba_tokens(rgba));
+    }
+
+    // Pure `light-dark(...)` / `color-mix(...)` with no `var(...)` can be pre-evaluated at compile
+    // time for both light and dark modes with exact gamut-mapped precision.
+    if !css_color_contains_var(expr) {
+        let l = eval_color_expr(expr, false, &|_, _| None, 0)
+            .map_err(|msg| syn::Error::new(span, msg))?;
+        let d = eval_color_expr(expr, true, &|_, _| None, 0)
+            .map_err(|msg| syn::Error::new(span, msg))?;
+        if l == d {
+            return Ok(rgba_tokens(l));
+        }
+        let lt = rgba_tokens(l);
+        let dt = rgba_tokens(d);
+        return Ok(quote! { ::nativeview_style::ColorRef::light_dark(#lt, #dt).resolve(__nv_theme) });
+    }
+
     match expr {
         CssColorExpr::LightDark { light, dark } => {
-            let l = eval_color_expr(light, false, &|_, _| None, 0)
-                .map_err(|msg| syn::Error::new(span, msg))?;
-            let d = eval_color_expr(dark, true, &|_, _| None, 0)
-                .map_err(|msg| syn::Error::new(span, msg))?;
-            let lt = rgba_tokens(l);
-            let dt = rgba_tokens(d);
-            Ok(quote! { ::nativeview_style::ColorRef::light_dark(#lt, #dt) })
+            let l_ts = lower_dynamic_css_color(light, span)?;
+            let d_ts = lower_dynamic_css_color(dark, span)?;
+            Ok(quote! { if __nv_theme.is_dark { #d_ts } else { #l_ts } })
         }
         CssColorExpr::Var { name, fallback } => {
-            let fb_tok = match fallback.as_deref() {
-                Some(nativeview_style_syntax::CssValue::Color(c)) => {
-                    let rgba = eval_color_expr(c, false, &|_, _| None, 0)
-                        .map_err(|msg| syn::Error::new(span, msg))?;
-                    rgba_tokens(rgba)
+            let fb_ts = match fallback.as_deref() {
+                Some(CssValue::Color(c)) => lower_dynamic_css_color(c, span)?,
+                Some(CssValue::Var {
+                    name: fnm,
+                    fallback: ffb,
+                }) => {
+                    let wrapped = CssColorExpr::Var {
+                        name: fnm.clone(),
+                        fallback: ffb.clone(),
+                    };
+                    lower_dynamic_css_color(&wrapped, span)?
                 }
                 _ => quote! { ::nativeview_style::__macro_support::ColorRgba::TRANSPARENT },
             };
             Ok(quote! {
-                ::nativeview_style::ColorRef::custom(
-                    ::nativeview_style::TokenId::of(#name),
-                    #fb_tok,
-                )
+                __nv_theme
+                    .custom_color(::nativeview_style::TokenId::of(#name))
+                    .unwrap_or_else(|| #fb_ts)
             })
         }
-        _ => {
-            let l = eval_color_expr(expr, false, &|_, _| None, 0)
-                .map_err(|msg| syn::Error::new(span, msg))?;
-            let d = eval_color_expr(expr, true, &|_, _| None, 0)
-                .map_err(|msg| syn::Error::new(span, msg))?;
-            if l == d {
-                let t = rgba_tokens(l);
-                Ok(quote! { ::nativeview_style::ColorRef::fixed(#t) })
+        CssColorExpr::ColorMix {
+            space,
+            first,
+            second,
+            ..
+        } => {
+            let c1 = lower_dynamic_css_color(&first.color, span)?;
+            let c2 = lower_dynamic_css_color(&second.color, span)?;
+            let (p1, _p2, alpha_mult) = normalize_mix_weights(first.percent, second.percent);
+            let p1_f32 = p1 as f32;
+            let mix_fn = match space {
+                ColorSpace::Srgb | ColorSpace::DisplayP3 | ColorSpace::SrgbLinear => {
+                    quote! { ::nativeview_style::color::mix_srgb }
+                }
+                ColorSpace::Oklab | ColorSpace::Oklch | ColorSpace::Hsl => {
+                    quote! { ::nativeview_style::color::mix_oklab }
+                }
+            };
+            let mixed = quote! { #mix_fn(#c1, #c2, #p1_f32) };
+            if alpha_mult < 1.0 - 1e-6 {
+                let am = alpha_mult as f32;
+                Ok(quote! { ::nativeview_style::color::scale_alpha(#mixed, #am) })
             } else {
-                let lt = rgba_tokens(l);
-                let dt = rgba_tokens(d);
-                Ok(quote! { ::nativeview_style::ColorRef::light_dark(#lt, #dt) })
+                Ok(mixed)
             }
+        }
+        _ => {
+            let rgba = eval_color_expr(expr, false, &|_, _| None, 0)
+                .map_err(|msg| syn::Error::new(span, msg))?;
+            Ok(rgba_tokens(rgba))
         }
     }
 }

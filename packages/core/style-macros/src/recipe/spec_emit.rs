@@ -1,0 +1,313 @@
+//! Per-slot variant-specialized `StyleSpec` emitter for standalone `recipe!` definitions.
+//!
+//! When a slot's affecting variant axes have at most [`MAX_SPECIALIZED_COMBOS`] combinations,
+//! each `(slot, variant_combo)` lowers via [`crate::tw::compile_tw_layers`] into a single
+//! `StyleSpec::from_owned` or `xxh64`-keyed `StyleSpec::themed(id, fn)` — eliminating intermediate
+//! `StyleSpec::Dynamic` `Arc` closures and giving every variant combination its own deterministic,
+//! collision-free `ThemeStyleCache` key with zero heap allocations on `resolve_specs`.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use proc_macro2::TokenStream;
+use quote::quote;
+use syn::{Ident, LitStr};
+
+use crate::tw::compile_tw_layers;
+
+use super::emit::{emit_slot_fallback_stmts, AxisMeta};
+use super::parse::{RecipeDef, VariantCondition, VariantKey};
+
+/// Upper bound on Cartesian variant combinations per slot before falling back to layer merging.
+const MAX_SPECIALIZED_COMBOS: usize = 64;
+
+#[derive(Clone)]
+enum AxisBranch {
+    Bool(bool),
+    Enum(Ident),
+    Wildcard,
+}
+
+impl AxisBranch {
+    fn matches_key(&self, key: &VariantKey) -> bool {
+        match (self, key) {
+            (Self::Bool(b), VariantKey::Bool(lb)) => *b == lb.value,
+            (Self::Enum(i), VariantKey::Ident(li)) => i == li,
+            (Self::Wildcard, _) => false,
+            _ => false,
+        }
+    }
+
+    fn pattern_tokens(&self, axis: &AxisMeta) -> TokenStream {
+        let ty = &axis.ty_tokens;
+        match self {
+            Self::Bool(b) => quote! { #b },
+            Self::Enum(i) => quote! { #ty::#i },
+            Self::Wildcard => quote! { _ },
+        }
+    }
+}
+
+/// Emits the body of `resolve_specs` (initializing `__nv_out` and populating every slot before
+/// consumer override merging) for a standalone (`extends`-free) recipe.
+pub(crate) fn emit_standalone_specs_body(
+    def: &RecipeDef,
+    slots_name: &Ident,
+    all_slots: &[Ident],
+    axes: &[AxisMeta],
+    axis_map: &BTreeMap<String, usize>,
+) -> syn::Result<TokenStream> {
+    let mut field_inits = Vec::with_capacity(all_slots.len());
+    let mut fallback_slots: Vec<&Ident> = Vec::new();
+
+    for slot in all_slots {
+        if let Some(expr) = try_emit_specialized_slot(def, slot, axes, axis_map)? {
+            field_inits.push(quote! { #slot: #expr });
+        } else {
+            field_inits.push(quote! { #slot: ::nativeview_style::StyleSpec::Empty });
+            fallback_slots.push(slot);
+        }
+    }
+
+    let mut fallback_stmts = Vec::new();
+    if !fallback_slots.is_empty() {
+        let fb_set: BTreeSet<String> = fallback_slots.iter().map(|s| s.to_string()).collect();
+        fallback_stmts.push(emit_slot_fallback_stmts(def, axes, axis_map, &fb_set)?);
+    }
+
+    Ok(quote! {
+        let mut __nv_out = #slots_name {
+            #(#field_inits,)*
+        };
+        #(#fallback_stmts)*
+    })
+}
+
+fn try_emit_specialized_slot(
+    def: &RecipeDef,
+    slot: &Ident,
+    axes: &[AxisMeta],
+    axis_map: &BTreeMap<String, usize>,
+) -> syn::Result<Option<TokenStream>> {
+    let affecting = collect_affecting_axes(def, slot, axis_map)?;
+    let domains: Vec<Vec<AxisBranch>> = affecting
+        .iter()
+        .map(|&idx| axis_domain(def, &axes[idx], idx))
+        .collect();
+
+    let total = domains
+        .iter()
+        .try_fold(1usize, |acc, d| acc.checked_mul(d.len()));
+    let Some(total) = total else {
+        return Ok(None);
+    };
+    if total > MAX_SPECIALIZED_COMBOS {
+        return Ok(None);
+    }
+
+    if affecting.is_empty() {
+        let lits = collect_active_lits_for_combo(def, slot, &[], &[], axis_map);
+        return Ok(Some(compile_tw_layers(&lits)?));
+    }
+
+    let mut combos: Vec<Vec<&AxisBranch>> = vec![Vec::with_capacity(affecting.len())];
+    for dom in &domains {
+        let mut next = Vec::with_capacity(combos.len() * dom.len());
+        for prefix in &combos {
+            for br in dom {
+                let mut row = prefix.clone();
+                row.push(br);
+                next.push(row);
+            }
+        }
+        combos = next;
+    }
+
+    let mut arms = Vec::with_capacity(combos.len());
+    for combo in &combos {
+        let lits = collect_active_lits_for_combo(def, slot, &affecting, combo, axis_map);
+        let spec_ts = compile_tw_layers(&lits)?;
+        let pats: Vec<TokenStream> = affecting
+            .iter()
+            .zip(combo.iter())
+            .map(|(&idx, br)| br.pattern_tokens(&axes[idx]))
+            .collect();
+        let pat_ts = if pats.len() == 1 {
+            pats[0].clone()
+        } else {
+            quote! { (#(#pats,)*) }
+        };
+        arms.push(quote! { #pat_ts => #spec_ts });
+    }
+
+    let scrutinee = if affecting.len() == 1 {
+        let f = &axes[affecting[0]].name;
+        quote! { props.#f }
+    } else {
+        let fields: Vec<&Ident> = affecting.iter().map(|&idx| &axes[idx].name).collect();
+        quote! { (#(props.#fields,)*) }
+    };
+
+    Ok(Some(quote! {
+        match #scrutinee {
+            #(#arms,)*
+        }
+    }))
+}
+
+fn collect_affecting_axes(
+    def: &RecipeDef,
+    slot: &Ident,
+    axis_map: &BTreeMap<String, usize>,
+) -> syn::Result<Vec<usize>> {
+    let mut set = BTreeSet::new();
+    for (idx, vg) in def.variants.iter().enumerate() {
+        if vg
+            .arms
+            .iter()
+            .any(|arm| arm.styles.iter().any(|sc| sc.slot == *slot))
+        {
+            set.insert(idx);
+        }
+    }
+    for cv in &def.compound_variants {
+        if cv.styles.iter().any(|sc| sc.slot == *slot) {
+            record_when_axes(&cv.when, axis_map, &mut set)?;
+        }
+    }
+    for cs in &def.compound_slots {
+        if cs.slots.iter().any(|s| s == slot) {
+            record_when_axes(&cs.when, axis_map, &mut set)?;
+        }
+    }
+    Ok(set.into_iter().collect())
+}
+
+fn record_when_axes(
+    when: &[VariantCondition],
+    axis_map: &BTreeMap<String, usize>,
+    out: &mut BTreeSet<usize>,
+) -> syn::Result<()> {
+    for cond in when {
+        let Some(&idx) = axis_map.get(&cond.axis.to_string()) else {
+            return Err(syn::Error::new(
+                cond.axis.span(),
+                format!("unknown variant axis `{}` in `when`", cond.axis),
+            ));
+        };
+        out.insert(idx);
+    }
+    Ok(())
+}
+
+fn axis_domain(def: &RecipeDef, axis: &AxisMeta, axis_idx: usize) -> Vec<AxisBranch> {
+    if axis.is_bool {
+        return vec![AxisBranch::Bool(false), AxisBranch::Bool(true)];
+    }
+    if let Some(ref known) = axis.known_variants {
+        return known.iter().cloned().map(AxisBranch::Enum).collect();
+    }
+    // External enum: collect every explicitly referenced variant identifier plus a wildcard branch.
+    let mut seen = BTreeSet::new();
+    let mut branches = Vec::new();
+    let mut push_ident = |ident: &Ident| {
+        if seen.insert(ident.to_string()) {
+            branches.push(AxisBranch::Enum(ident.clone()));
+        }
+    };
+    for arm in &def.variants[axis_idx].arms {
+        if let VariantKey::Ident(ref i) = arm.key {
+            push_ident(i);
+        }
+    }
+    for cv in &def.compound_variants {
+        for cond in &cv.when {
+            if cond.axis == axis.name
+                && let VariantKey::Ident(ref i) = cond.key
+            {
+                push_ident(i);
+            }
+        }
+    }
+    for cs in &def.compound_slots {
+        for cond in &cs.when {
+            if cond.axis == axis.name
+                && let VariantKey::Ident(ref i) = cond.key
+            {
+                push_ident(i);
+            }
+        }
+    }
+    branches.push(AxisBranch::Wildcard);
+    branches
+}
+
+fn collect_active_lits_for_combo<'a>(
+    def: &'a RecipeDef,
+    slot: &Ident,
+    affecting: &[usize],
+    combo: &[&AxisBranch],
+    axis_map: &BTreeMap<String, usize>,
+) -> Vec<&'a LitStr> {
+    let mut active = Vec::new();
+
+    // 1. Base classes
+    for sc in &def.base {
+        if sc.slot == *slot {
+            active.push(&sc.class_lit);
+        }
+    }
+
+    // 2. Variant arm classes
+    for (pos, &axis_idx) in affecting.iter().enumerate() {
+        let br = combo[pos];
+        for arm in &def.variants[axis_idx].arms {
+            if br.matches_key(&arm.key) {
+                for sc in &arm.styles {
+                    if sc.slot == *slot {
+                        active.push(&sc.class_lit);
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Compound variants
+    for cv in &def.compound_variants {
+        if when_matches(&cv.when, affecting, combo, axis_map) {
+            for sc in &cv.styles {
+                if sc.slot == *slot {
+                    active.push(&sc.class_lit);
+                }
+            }
+        }
+    }
+
+    // 4. Compound slots
+    for cs in &def.compound_slots {
+        if cs.slots.iter().any(|s| s == slot) && when_matches(&cs.when, affecting, combo, axis_map) {
+            active.push(&cs.class_lit);
+        }
+    }
+
+    active
+}
+
+fn when_matches(
+    when: &[VariantCondition],
+    affecting: &[usize],
+    combo: &[&AxisBranch],
+    axis_map: &BTreeMap<String, usize>,
+) -> bool {
+    for cond in when {
+        let Some(&axis_idx) = axis_map.get(&cond.axis.to_string()) else {
+            return false;
+        };
+        let Ok(pos) = affecting.binary_search(&axis_idx) else {
+            return false;
+        };
+        if !combo[pos].matches_key(&cond.key) {
+            return false;
+        }
+    }
+    true
+}

@@ -116,3 +116,56 @@ fn css_theme_supports_light_class_and_ch_calc() {
     assert_eq!(dark.color(SemanticColor::Primary), ColorRgba::rgb(0xdd, 0xee, 0xff));
     assert_eq!(light.custom_length(TokenId::of("--spacing-measure")), Some(84.0));
 }
+
+#[test]
+fn css_theme_resolves_chained_var_color_mix_light_dark_and_radius_calc_for_both_modes() {
+    let pack = css_theme!(
+        r#"
+        :root {
+            --radius: 0.625rem;
+            --primary: #2563eb;
+        }
+        .dark {
+            --primary: #60a5fa;
+        }
+        @theme inline {
+            --color-primary: var(--primary);
+            --color-accent: color-mix(in oklab, var(--color-primary) 80%, transparent);
+            --color-surface: light-dark(#ffffff, #111111);
+            --radius-sm: calc(var(--radius) - 4px);
+            --radius-xl: calc(var(--radius) + 4px);
+        }
+        "#
+    );
+
+    let light = pack.light_theme();
+    let dark = pack.dark_theme();
+
+    // `color-mix(in oklab, var(--color-primary) 80%, transparent)` through chained `var(--primary)`.
+    assert_eq!(
+        light.color(SemanticColor::Accent),
+        ColorRgba::rgba(0x25, 0x63, 0xeb, 204)
+    );
+    assert_eq!(
+        dark.color(SemanticColor::Accent),
+        ColorRgba::rgba(0x60, 0xa5, 0xfa, 204)
+    );
+
+    // `light-dark(#fff, #111)` in both `.light()` and `.dark()`.
+    assert_eq!(light.color(SemanticColor::Surface), ColorRgba::WHITE);
+    assert_eq!(dark.color(SemanticColor::Surface), ColorRgba::rgb(0x11, 0x11, 0x11));
+    assert_eq!(
+        pack.light().colors[SemanticColor::Surface.index()],
+        Some(ColorRgba::WHITE)
+    );
+    assert_eq!(
+        pack.dark().colors[SemanticColor::Surface.index()],
+        Some(ColorRgba::rgb(0x11, 0x11, 0x11))
+    );
+
+    // Exact shadcn Tailwind v4 radius math: 0.625rem = 10px -> sm=6px, xl=14px.
+    assert!((light.radius(SemanticRadius::Sm) - 6.0).abs() < 1e-4);
+    assert!((light.radius(SemanticRadius::Xl) - 14.0).abs() < 1e-4);
+    assert!((dark.radius(SemanticRadius::Sm) - 6.0).abs() < 1e-4);
+    assert!((dark.radius(SemanticRadius::Xl) - 14.0).abs() < 1e-4);
+}
