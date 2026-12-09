@@ -121,6 +121,11 @@ fn emit_group_stmt(
     themed: bool,
     span: Span,
 ) -> syn::Result<TokenStream> {
+    if cv.is_starting {
+        // Entry-transition `@starting-style` frames do not alter the resting style snapshot.
+        return Ok(TokenStream::new());
+    }
+
     if cv.has_state() {
         let mask = cv.state_mask_tokens();
         let mut patch_expr = quote! { __nv_patch };

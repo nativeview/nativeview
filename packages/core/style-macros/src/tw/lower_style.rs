@@ -221,7 +221,14 @@ pub(crate) fn lower_utility_onto_style(
             let px = lower_css_length_px(*len, themed);
             quote! { #target.ring_offset(#px) }
         }
-        UtilityDecl::FontSize(fs) => lower_font_size(target, *fs, themed),
+        UtilityDecl::FontSize { size, line_height } => {
+            let next = lower_font_size(target, *size, themed);
+            if let Some(lh) = line_height {
+                lower_line_height(next, *lh, themed)
+            } else {
+                next
+            }
+        }
         UtilityDecl::FontWeight(w) => quote! { #target.font_weight(#w) },
         UtilityDecl::FontFamily(f) => match f {
             FontFamilyKind::Sans => quote! { #target.font_family(__nv_theme.font_sans.clone()) },
@@ -249,6 +256,7 @@ pub(crate) fn lower_utility_onto_style(
             let d = text_decoration_tokens(*td);
             quote! { #target.text_decoration(#d) }
         }
+        UtilityDecl::TextTransform(_) => target,
         UtilityDecl::WhiteSpace(ws) => {
             let w = white_space_tokens(*ws);
             quote! { #target.white_space(#w) }

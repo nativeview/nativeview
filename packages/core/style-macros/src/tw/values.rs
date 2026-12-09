@@ -32,13 +32,20 @@ pub(crate) fn lower_spacing_px(v: &SpacingValue, themed: bool) -> TokenStream {
             quote! { ::nativeview_style::LengthExpr::KeyboardBottom.resolve_px(__nv_theme, __nv_env) }
         }
         SpacingValue::Length(len) => lower_css_length_px(*len, themed),
-        SpacingValue::CustomVar(name) => quote! {
-            ::nativeview_style::LengthExpr::Custom {
-                id: ::nativeview_style::TokenId::of(#name),
-                fallback_px: 0.0,
+        SpacingValue::CustomVar { name, negative } => {
+            let base = quote! {
+                ::nativeview_style::LengthExpr::Custom {
+                    id: ::nativeview_style::TokenId::of(#name),
+                    fallback_px: 0.0,
+                }
+                .resolve_px(__nv_theme, __nv_env)
+            };
+            if *negative {
+                quote! { -(#base) }
+            } else {
+                base
             }
-            .resolve_px(__nv_theme, __nv_env)
-        },
+        }
     }
 }
 
@@ -151,6 +158,15 @@ pub(crate) fn lower_css_length_px(len: CssLength, themed: bool) -> TokenStream {
                 quote! { #px }
             }
         }
+        LengthUnit::Ch => {
+            let rem = v * 0.5;
+            if themed {
+                quote! { ::nativeview_style::LengthExpr::Rem(#rem).resolve_px(__nv_theme, __nv_env) }
+            } else {
+                let px = v * 8.0;
+                quote! { #px }
+            }
+        }
         _ => quote! { #v },
     }
 }
@@ -160,7 +176,15 @@ fn lower_css_length_dim(len: CssLength, sign: f32, themed: bool) -> TokenStream 
     let v = len.value * sign;
     match len.unit {
         LengthUnit::Px | LengthUnit::Unitless => quote! { #ms::Dimension::Points(#v) },
-        LengthUnit::Percent | LengthUnit::Vw | LengthUnit::Vh | LengthUnit::Dvw | LengthUnit::Dvh => {
+        LengthUnit::Percent
+        | LengthUnit::Vw
+        | LengthUnit::Vh
+        | LengthUnit::Svw
+        | LengthUnit::Svh
+        | LengthUnit::Lvw
+        | LengthUnit::Lvh
+        | LengthUnit::Dvw
+        | LengthUnit::Dvh => {
             quote! { #ms::Dimension::Percent(#v) }
         }
         LengthUnit::Cqw => quote! { #ms::Dimension::Cqw(#v) },
@@ -172,6 +196,15 @@ fn lower_css_length_dim(len: CssLength, sign: f32, themed: bool) -> TokenStream 
                 quote! { #ms::Dimension::Points(::nativeview_style::LengthExpr::Rem(#v).resolve_px(__nv_theme, __nv_env)) }
             } else {
                 let px = v * 16.0;
+                quote! { #ms::Dimension::Points(#px) }
+            }
+        }
+        LengthUnit::Ch => {
+            let rem = v * 0.5;
+            if themed {
+                quote! { #ms::Dimension::Points(::nativeview_style::LengthExpr::Rem(#rem).resolve_px(__nv_theme, __nv_env)) }
+            } else {
+                let px = v * 8.0;
                 quote! { #ms::Dimension::Points(#px) }
             }
         }

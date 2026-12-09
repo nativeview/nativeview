@@ -217,6 +217,7 @@ impl<'a> CalcParser<'a> {
         match unit {
             "" | "px" => Ok(num),
             "rem" | "em" => Ok(num * 16.0),
+            "ch" => Ok(num * 8.0),
             _ => Err(syn::Error::new(
                 self.span,
                 format!("unsupported unit `{unit}` in CSS `calc()`"),

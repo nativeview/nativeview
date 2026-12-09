@@ -145,6 +145,7 @@ fn resolve_scope_targets(scope: &ThemeScope, inherited: Option<&ScopeTarget>) ->
     match scope {
         ThemeScope::Theme { .. } => vec![ScopeTarget::Theme],
         ThemeScope::Root => vec![inherited.cloned().unwrap_or(ScopeTarget::Root)],
+        ThemeScope::LightClass => vec![ScopeTarget::LightVariant],
         ThemeScope::DarkClass => vec![ScopeTarget::Dark],
         ThemeScope::LayerTheme => vec![inherited.cloned().unwrap_or(ScopeTarget::Root)],
         ThemeScope::DataTheme(name) | ThemeScope::Variant(name) => {
@@ -399,6 +400,7 @@ fn css_length_to_px(len: CssLength) -> f32 {
     match len.unit {
         LengthUnit::Px | LengthUnit::Unitless => len.value,
         LengthUnit::Rem | LengthUnit::Em => len.value * 16.0,
+        LengthUnit::Ch => len.value * 8.0,
         _ => len.value,
     }
 }

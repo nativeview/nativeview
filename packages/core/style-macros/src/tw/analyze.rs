@@ -31,6 +31,8 @@ pub(crate) struct ClassifiedVariants {
     pub(crate) container_anchored: Option<AnchoredFallback>,
     /// Interactive, semantic, and ancestor-group pseudo-state bits.
     pub(crate) states: Vec<StateFlag>,
+    /// Entry-transition `@starting-style` prefix (`starting:*`).
+    pub(crate) is_starting: bool,
 }
 
 /// InteractionState flag name mapped 1:1 to `nativeview_tables::interaction::InteractionState`.
@@ -148,6 +150,7 @@ impl ClassifiedVariants {
                     EnvironmentVariant::PointerCoarse => out.media_pointer_coarse = Some(true),
                     EnvironmentVariant::PointerFine => out.media_pointer_coarse = Some(false),
                 },
+                Variant::Starting => out.is_starting = true,
             }
         }
         out
@@ -376,6 +379,7 @@ fn utility_is_static(u: &UtilityDecl) -> bool {
         | UtilityDecl::Italic(_)
         | UtilityDecl::TextAlign(_)
         | UtilityDecl::TextDecoration(_)
+        | UtilityDecl::TextTransform(_)
         | UtilityDecl::WhiteSpace(_)
         | UtilityDecl::WordBreak(_)
         | UtilityDecl::Truncate
@@ -417,7 +421,9 @@ fn utility_is_static(u: &UtilityDecl) -> bool {
         UtilityDecl::OutlineOffset(len) | UtilityDecl::RingOffsetWidth(len) => {
             css_length_is_static(len)
         }
-        UtilityDecl::FontSize(fs) => font_size_is_static(fs),
+        UtilityDecl::FontSize { size, line_height } => {
+            font_size_is_static(size) && line_height.as_ref().is_none_or(line_height_is_static)
+        }
         UtilityDecl::FontFamily(_) => false,
         UtilityDecl::LineHeight(lh) => line_height_is_static(lh),
         UtilityDecl::LetterSpacing(tr) => tracking_is_static(tr),
@@ -444,7 +450,7 @@ fn spacing_is_static(v: &SpacingValue) -> bool {
         SpacingValue::Scale(step) => *step == 0.0,
         SpacingValue::OnePx { .. } | SpacingValue::Auto => true,
         SpacingValue::Length(len) => css_length_is_static(len),
-        SpacingValue::SafeArea | SpacingValue::Keyboard | SpacingValue::CustomVar(_) => false,
+        SpacingValue::SafeArea | SpacingValue::Keyboard | SpacingValue::CustomVar { .. } => false,
     }
 }
 
@@ -518,5 +524,5 @@ fn tracking_is_static(tr: &TrackingValue) -> bool {
 }
 
 fn css_length_is_static(len: &CssLength) -> bool {
-    !matches!(len.unit, LengthUnit::Rem | LengthUnit::Em)
+    !matches!(len.unit, LengthUnit::Rem | LengthUnit::Em | LengthUnit::Ch)
 }
