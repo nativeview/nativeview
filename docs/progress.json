@@ -277,9 +277,9 @@
         "id": "skia",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Skia-only GPU and CPU rasterizer (ADR-014): retained local-space CompositorScene (0-alloc 120 Hz COMPOSITE fast path), CosmicText shaping with mmap emoji fonts and SlabLru caches, CPU/GPU inset and outer box-shadow, BorderRing, Metal/D3D12/Vulkan zero-copy external texture importers (BGRA8/NV12/10-bit P010 + CICP ColorSpace verified live on macOS Metal), drop-order-safe abandonment teardown, and live macOS Metal DirectContext::abandon() 3-round recovery tests.",
+        "summary": "Skia-only GPU and CPU rasterizer (ADR-014): retained local-space CompositorScene (0-alloc 120 Hz COMPOSITE fast path), CosmicText shaping with mmap emoji fonts and SlabLru caches, CPU/GPU inset and outer box-shadow, BorderRing, Metal/D3D12/Vulkan zero-copy external texture importers (BGRA8/NV12/10-bit P010 + CICP ColorSpace verified live on macOS Metal), drop-order-safe abandonment teardown, live macOS Metal DirectContext::abandon() 3-round recovery tests, and live Windows NVIDIA GTX 1070 Ti D3D12 (67/67) + Vulkan (4/4) whole-frame parity and DirectContext::abandon() recovery tests.",
         "gaps": [
-          "Hardware Vulkan and D3D12 external-texture import, golden parity, and live driver-reset tests remain to run on Linux/Windows GPUs."
+          "Hardware Linux Vulkan DMA-BUF external-texture import and live driver-reset tests remain to run on Linux GPUs."
         ]
       },
       {
@@ -308,11 +308,11 @@
       },
       {
         "id": "windows",
-        "level": "L1",
+        "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Reusable module-free Win32 + Direct2D/DirectWrite backend (nv::backend_windows: portable NvWinVisualTree/NvWinHost/NvWinWindowManager with PaintComponent + NativeViewComponent contracts, Win32 NvWinHostWindow, D2D renderer/shadow, EDIT+IME overlays, and injected WinWindowHooks/WinA11yProvider/WinMessageHook seams; image/svg/canvas live in nv::{image,svg,canvas}_windows).",
+        "summary": "Reusable module-free Win32 + Direct2D/DirectWrite backend (nv::backend_windows: portable NvWinVisualTree/NvWinHost/NvWinWindowManager with PaintComponent + NativeViewComponent contracts, Win32 NvWinHostWindow, D2D renderer/shadow/scrollbar thumbs, EDIT+IME overlays, and injected WinWindowHooks/WinA11yProvider/WinMessageHook seams; image/svg/canvas live in nv::{image,svg,canvas}_windows), verified live on Windows under MSVC 19.51 /W4 /WX with 27/27 0-skip host conformance (real IUIAutomation + D2D offscreen) and -DNV_MODULES=\"\" builds.",
         "gaps": [
-          "Live Windows MSVC /W4 /WX run and optional IDCompositionDevice Acrylic/Mica backdrop remain open."
+          "Optional IDCompositionDevice Acrylic/Mica backdrop and RNW NvRnwComponentView headers remain open."
         ]
       }
     ],
@@ -352,12 +352,9 @@
       },
       {
         "id": "i18n",
-        "level": "L2",
-        "disposition": "keep-and-harden",
-        "summary": "Zero-alloc inline BCP-47 + UTS #35 extensions, ICU MessageFormat, CLDR plurals/numbers/dates/times/relative-time, pseudolocalization, zero-dep Apple CoreFoundation native OS ICU backend, zero-dep dynamic Windows icu.dll ICU4C backend (shared icu_common cache/key/parser, x86_64-pc-windows-gnu clippy-verified + all 24 symbols live-verified against libicucore), Android NDK libicu.so system_locale + zero-dep AndroidIcuOps C-ABI / JNI bridge to real Android android.icu.* formatters (packages/framework/i18n/android, Robolectric SDK 34 + NDK C11 -Werror + aarch64-linux-android verified), cached wasm32 Intl.* inline-JS bridge (verified via live wasm-bindgen-test suite with default and --no-default-features), CountingAlloc guard, and Criterion bench.",
-        "gaps": [
-          "Live Windows execution of icu.dll backend pending off-machine (samuel-pc)."
-        ]
+        "level": "L3",
+        "disposition": "keep",
+        "summary": "Zero-alloc inline BCP-47 + UTS #35 extensions, ICU MessageFormat, CLDR plurals/numbers/dates/times/relative-time, pseudolocalization, zero-dep Apple CoreFoundation native OS ICU backend, zero-dep dynamic Windows icu.dll ICU4C backend (shared icu_common cache/key/parser, udatpg hour-cycle pattern resolution, live-verified 47/47 on Windows icu.dll 72.1), Android NDK libicu.so system_locale + zero-dep AndroidIcuOps C-ABI / JNI bridge to real Android android.icu.* formatters (packages/framework/i18n/android, Robolectric SDK 34 + NDK C11 -Werror + aarch64-linux-android verified), cached wasm32 Intl.* inline-JS bridge (verified via live wasm-bindgen-test suite with default and --no-default-features), CountingAlloc guard, and Criterion bench."
       },
       {
         "id": "math",
@@ -460,20 +457,17 @@
       {
         "id": "accessibility",
         "category": "system",
-        "level": "L2",
+        "level": "L3",
         "direct_spec": false,
         "leaves": {
           "web": "verified",
-          "windows": "cross-verified"
+          "windows": "verified"
         },
         "example_platforms": [
           "web"
         ],
-        "disposition": "keep-and-harden",
-        "summary": "Platform-agnostic AccessKit tree projection (AccessKitTreeBridge, exhaustive 48-role mapping shared with nativeview-tables, O(1) incremental diff, scroll transform, password masking, epoch-guarded ActionRequest translation, 0-alloc guards, wasm32-clean) wired live in skia-shell, bidirectional Apple VoiceOver (AppKit/UIKit Press/ShowMenu/Increment/Decrement/Slider setAccessibilityValue + Switch/CheckBox/Radio checked state) and Android TalkBack (NvViewA11y RangeInfo/SeekBar + ACTION_CLICK/LONG_CLICK/FOCUS/SET_PROGRESS/SCROLL_FORWARD/BACKWARD with disabled/native-widget guards), standalone sparse nv.table_semantics (TableSemantics + AriaSortDirection) locked out of core/backends by [INV:no-table-semantics-in-core-or-backends], nativeview-accessibility-web (TableSemanticsWebSystem SSR + live DOM dirty-word sync), and standalone nativeview-accessibility-windows UIA C-ABI bridge.",
-        "gaps": [
-          "Live Win32 UIA execution of packages/modules/accessibility/windows pending Windows runner."
-        ]
+        "disposition": "keep",
+        "summary": "Platform-agnostic AccessKit tree projection (AccessKitTreeBridge, exhaustive 48-role mapping shared with nativeview-tables, O(1) incremental diff, scroll transform, password masking, epoch-guarded ActionRequest translation, 0-alloc guards, wasm32-clean) wired live in skia-shell, bidirectional Apple VoiceOver (AppKit/UIKit Press/ShowMenu/Increment/Decrement/Slider setAccessibilityValue + Switch/CheckBox/Radio checked state) and Android TalkBack (NvViewA11y RangeInfo/SeekBar + ACTION_CLICK/LONG_CLICK/FOCUS/SET_PROGRESS/SCROLL_FORWARD/BACKWARD with disabled/native-widget guards), standalone sparse nv.table_semantics (TableSemantics + AriaSortDirection) locked out of core/backends by [INV:no-table-semantics-in-core-or-backends], nativeview-accessibility-web (TableSemanticsWebSystem SSR + live DOM dirty-word sync), and standalone nativeview-accessibility-windows UIA C-ABI bridge verified live on Windows (7/7 crate tests + 27/27 live IUIAutomation host conformance)."
       },
       {
         "id": "adaptive-paint",
@@ -509,7 +503,7 @@
           "linux": "cross-verified",
           "qt": "verified",
           "web": "verified",
-          "windows": "cross-verified"
+          "windows": "verified"
         },
         "example_platforms": [
           "android",
@@ -517,15 +511,15 @@
           "web"
         ],
         "disposition": "keep-and-harden",
-        "summary": "Platform-universal Direct-FFI multi-surface lifecycle, AppPresence, app badges, anchored flyouts, modal sheets, PiP, and display work-area module (ADR-015, single-source APP_SCENE_POLICY via nv_policy!, HostAppScene/MemoryAppScene backed by WindowManager) with cross-platform leaves across Apple (macOS/iOS/SwiftUI), Windows, Linux/GTK4/Qt6, Web Extension/Document PiP/PWA, Android, Dart/Flutter Direct-FFI host bindings (dart/), a colocated multi-platform example app, and standalone desktop Qt 6 Widgets and GTK4 CMake showcases.",
+        "summary": "Platform-universal Direct-FFI multi-surface lifecycle, AppPresence, app badges, anchored flyouts, modal sheets, PiP, and display work-area module (ADR-015, single-source APP_SCENE_POLICY via nv_policy!, HostAppScene/MemoryAppScene backed by WindowManager) with cross-platform leaves across Apple (macOS/iOS/SwiftUI), Windows (live MSVC /W4 /WX verified), Linux/GTK4/Qt6, Web Extension/Document PiP/PWA, Android, Dart/Flutter Direct-FFI host bindings (dart/), a colocated multi-platform example app, and standalone desktop Qt 6 Widgets and GTK4 CMake showcases.",
         "gaps": [
-          "Live Windows MSVC /W4 /WX runtime run and native Linux Wayland gtk4-layer-shell runtime verification pending off-machine."
+          "Native Linux Wayland gtk4-layer-shell runtime verification pending off-machine."
         ]
       },
       {
         "id": "assets",
         "category": "os-service",
-        "level": "L2",
+        "level": "L3",
         "direct_spec": false,
         "leaves": {
           "apple": "verified",
@@ -535,11 +529,8 @@
           "macos",
           "web"
         ],
-        "disposition": "keep-and-harden",
-        "summary": "asset://<rel> bundle resolution: BundleAssetSource registered in AssetSourceChain::global() by skia-shell (Apple NSBundle ObjC core: macOS Contents/Resources, iOS <bundle>/assets; <exe dir>/assets on Linux/Windows; symlink-contained, regular-file-only, 32 MiB-capped reads), the header-only C++ resolver (cxx/, nv::assets_cxx) shared by the GTK, Qt and Windows image leaves, and one URI-trim + relative-path policy (ASCII-only trim, no ':'/NTFS streams, no Windows device names) shared by Rust, C/C++, Swift, Java and Dart via common fixtures. Image-leaf asset:// on Apple, GTK, Qt, Windows, Android (AssetManager), Flutter (AssetBundle assets/<rel>) and web (base-relative assets/<rel>, staged by nv build --target web, hosts/web-shell/build.sh, nativeview-docs-site, and served by nv dev).",
-        "gaps": [
-          "Windows leaf (file.hpp Win32 branch, D2D image asset:// test) is MinGW -Werror compile-verified only; a live MSVC run on Windows is pending."
-        ]
+        "disposition": "keep",
+        "summary": "asset://<rel> bundle resolution: BundleAssetSource registered in AssetSourceChain::global() by skia-shell (Apple NSBundle ObjC core: macOS Contents/Resources, iOS <bundle>/assets; <exe dir>/assets on Linux/Windows; symlink-contained, regular-file-only, 32 MiB-capped reads), the header-only C++ resolver (cxx/, nv::assets_cxx, live MSVC /W4 /WX verified on Windows) shared by the GTK, Qt and Windows image leaves, and one URI-trim + relative-path policy (ASCII-only trim, no ':'/NTFS streams, no Windows device names) shared by Rust, C/C++, Swift, Java and Dart via common fixtures. Image-leaf asset:// on Apple, GTK, Qt, Windows, Android (AssetManager), Flutter (AssetBundle assets/<rel>) and web (base-relative assets/<rel>, staged by nv build --target web, hosts/web-shell/build.sh, nativeview-docs-site, and served by nv dev)."
       },
       {
         "id": "blur",
@@ -580,12 +571,11 @@
           "qt": "verified",
           "skia": "verified",
           "web": "verified",
-          "windows": "cross-verified"
+          "windows": "verified"
         },
         "disposition": "keep-and-harden",
-        "summary": "Native button (`nv.button`) and unstyled pressable (`nv.pressable`) schemas, `BUTTON_POLICY`, `ButtonMeasureHook`, Web (`ButtonWebSystem`, `PressableWebSystem`), Skia (`ButtonSkiaSystem`), Apple AppKit/UIKit (`nv::button_apple` real `NSButton`/`UIButton` + `PressableViewComponent`) & SwiftUI (`NativeViewButtonApple`/`NativeViewButtonSwiftUI` `NvButtonOverlayComponent` in `standard-swift`), Android Views (`NvButtonAndroidComponent`), Jetpack Compose (`NvButtonComposeComponent`), pure-Dart (`nativeview_button_dart`), Flutter (`NvButtonFlutterOverlay`, `NvButtonTablePainter`), shared C++20 core (`nv::button_cxx`), GTK4 (`GtkButton`), Qt 6 (`QPushButton` + Qt Quick), Windows (`BUTTON` HWND + Direct2D fallback), and `nativeview-ui` `Pressable` / `NativeButton`.",
+        "summary": "Native button (`nv.button`) and unstyled pressable (`nv.pressable`) schemas, `BUTTON_POLICY`, `ButtonMeasureHook`, Web (`ButtonWebSystem`, `PressableWebSystem`), Skia (`ButtonSkiaSystem`), Apple AppKit/UIKit (`nv::button_apple` real `NSButton`/`UIButton` + `PressableViewComponent`) & SwiftUI (`NativeViewButtonApple`/`NativeViewButtonSwiftUI` `NvButtonOverlayComponent` in `standard-swift`), Android Views (`NvButtonAndroidComponent`), Jetpack Compose (`NvButtonComposeComponent`), pure-Dart (`nativeview_button_dart`), Flutter (`NvButtonFlutterOverlay`, `NvButtonTablePainter`), shared C++20 core (`nv::button_cxx`), GTK4 (`GtkButton`), Qt 6 (`QPushButton` + Qt Quick), Windows (`BUTTON` HWND + Direct2D fallback, live MSVC /W4 /WX verified), and `nativeview-ui` `Pressable` / `NativeButton`.",
         "gaps": [
-          "Live Win32 execution on Windows host pending.",
           "Desktop native `nv.pressable` component adapters for GTK4/Qt/Windows remain open (currently handled via core `Interaction` press/focus/a11y)."
         ]
       },
@@ -614,7 +604,7 @@
         "disposition": "keep-and-harden",
         "summary": "Standalone Direct-FFI camera module (Slices 0-5 + instant preview take_snapshot): 23+ methods incl. zero-alloc 3A/zoom-ramp POD methods, single-source CAMERA_POLICY, slim CameraPreviewTable, shared thermal/interruption/disk-space lifecycle, Metal BGRA8/NV12/10-bit P010 + CICP external textures, Apple ObjC/Swift core (RAW/ProRAW, HEVC Main10 HLG, multi-cam swap), Android CameraX 1.5.3 + -Xcheck:jni, Web MediaDevices/ImageCapture/MediaRecorder, Dart/Flutter TextureLayer, Windows C11 MF/D3D11 core, and Linux C11 PipeWire/V4L2 core.",
         "gaps": [
-          "Live Windows MSVC + D3D12 webcam QA, native Linux PipeWire/V4L2 webcam CI, and physical iOS/Android camera hardware QA required for L3-L4."
+          "Physical webcam hardware QA on Windows (MSVC /W4 /WX + -DNV_ENABLE_CAMERA=ON + C11/win logic tests verified; no webcam attached), native Linux PipeWire/V4L2 webcam CI, and physical iOS/Android camera hardware QA required for L3-L4."
         ]
       },
       {
@@ -714,7 +704,7 @@
           "gtk": "verified",
           "qt": "verified",
           "web": "verified",
-          "windows": "cross-verified"
+          "windows": "verified"
         },
         "example_platforms": [
           "android",
@@ -723,11 +713,11 @@
           "web"
         ],
         "disposition": "keep-and-harden",
-        "summary": "Direct-FFI plain-text, multi-format rich (UTF-8 plain text, HTML with Windows CF_HTML framing, RTF), PNG image (`ImagePng`), and file-list (`FileList`) clipboard with single-source `CLIPBOARD_POLICY` (`nv_policy!`) across Apple NSPasteboard/UIPasteboard, Android ClipboardManager, Dart + native Darwin/Android Flutter plugin (`packages/modules/clipboard/flutter`, wired into `FlutterClipboardAdapter` in `standard-flutter`), Win32 CF_UNICODETEXT/HTML Format/RTF/PNG/CF_HDROP, Linux Wayland/X11, GTK4 GdkClipboard, Qt 6 QClipboard, browser navigator.clipboard, and standalone interactive packages/modules/clipboard/example showcase apps (Skia desktop, Web WASM, macOS & iOS Simulator SwiftUI, Android, Flutter, Qt 6 Widgets, and GTK4).",
+        "summary": "Direct-FFI plain-text, multi-format rich (UTF-8 plain text, HTML with Windows CF_HTML framing, RTF), PNG image (`ImagePng`), and file-list (`FileList`) clipboard with single-source `CLIPBOARD_POLICY` (`nv_policy!`) across Apple NSPasteboard/UIPasteboard, Android ClipboardManager, Dart + native Darwin/Android Flutter plugin (`packages/modules/clipboard/flutter`, wired into `FlutterClipboardAdapter` in `standard-flutter`), Win32 CF_UNICODETEXT/HTML Format/RTF/PNG/CF_HDROP (live MSVC /W4 /WX Win32 verified), Linux Wayland/X11, GTK4 GdkClipboard, Qt 6 QClipboard, browser navigator.clipboard, and standalone interactive packages/modules/clipboard/example showcase apps (Skia desktop, Web WASM, macOS & iOS Simulator SwiftUI, Android, Flutter, Qt 6 Widgets, and GTK4).",
         "gaps": [
           "Web writeFiles returns Unsupported per browser Clipboard API limits.",
           "Flutter rich/binary clipboard plugin targets Android, iOS, and macOS; Flutter Web/Windows/Linux fall back to text-only services.Clipboard.",
-          "Live Windows MSVC Win32, Linux Wayland/X11/GTK4/Qt 6, iOS Simulator/device, and real Android device clipboard QA remain pending off-machine."
+          "Live Linux Wayland/X11/GTK4/Qt 6, iOS Simulator/device, and real Android device clipboard QA remain pending off-machine."
         ]
       },
       {
@@ -818,15 +808,15 @@
           "linux": "cross-verified",
           "qt": "verified",
           "web": "verified",
-          "windows": "cross-verified"
+          "windows": "verified"
         },
         "example_platforms": [
           "macos"
         ],
         "disposition": "keep-and-harden",
-        "summary": "Direct-FFI v2 native menu bar, non-blocking context menus, and system tray (zero GTK3/muda/tray-icon/libappindicator): multi-DPI icon_frames, live title, split left/right clicks, 28 B screen-space TrayAnchorRect, flat DOD MenuBuilder/MenuTree, 0-alloc Accelerator matching, canonical per-OS C-ABI cores across Apple AppKit, Win32 NOTIFYICON_VERSION_4, pure-GIO Linux SNI + com.canonical.dbusmenu, GTK4/Qt6 window menus, web fallback, Dart/Flutter Direct-FFI host bindings (dart/), and standalone packages/modules/desktop-menu/example showcase apps (Skia desktop, macOS SwiftUI, Qt 6 Widgets, and GTK4).",
+        "summary": "Direct-FFI v2 native menu bar, non-blocking context menus, and system tray (zero GTK3/muda/tray-icon/libappindicator): multi-DPI icon_frames, live title, split left/right clicks, 28 B screen-space TrayAnchorRect, flat DOD MenuBuilder/MenuTree, 0-alloc Accelerator matching, canonical per-OS C-ABI cores across Apple AppKit, Win32 NOTIFYICON_VERSION_4 (live MSVC /W4 /WX verified), pure-GIO Linux SNI + com.canonical.dbusmenu, GTK4/Qt6 window menus, web fallback, Dart/Flutter Direct-FFI host bindings (dart/), and standalone packages/modules/desktop-menu/example showcase apps (Skia desktop, macOS SwiftUI, Qt 6 Widgets, and GTK4).",
         "gaps": [
-          "Live Windows MSVC /W4 /WX and native Linux GIO desktop runtime verification pending off-machine."
+          "Native Linux GIO desktop runtime verification pending off-machine."
         ]
       },
       {
@@ -948,7 +938,7 @@
       {
         "id": "image",
         "category": "media",
-        "level": "L2",
+        "level": "L3",
         "direct_spec": false,
         "leaves": {
           "android": "verified",
@@ -961,18 +951,15 @@
           "qt": "verified",
           "skia": "verified",
           "web": "verified",
-          "windows": "cross-verified"
+          "windows": "verified"
         },
         "example_platforms": [
           "android",
           "macos",
           "web"
         ],
-        "disposition": "keep-and-wire",
-        "summary": "Standalone nv.image table (7 words), nv.res.image_src FlatResource, IMAGE_CACHE_POLICY, bounded LRU ImageCache on AsyncResourceState + ResourceWorkerPool with pure-Rust PNG/data-URI decoders and the process-wide image_decoders() / AssetSourceChain::global() seams, split nv_image_cache_* C ABI, C++/Dart wire codecs, shared C++20 ImagePaintState, Skia/Web backend leaf systems (nativeview-image-skia, nativeview-image-web), verified Apple UIKit/AppKit + SwiftUI leaves (NvAppleImagePlugin, NvImagePaintComponent, NvImageCache in standard-swift), Android Views (NvImageAndroidComponent + NvBitmapCache + JNI), Jetpack Compose (NvImageComposeComponent), Flutter (NvImageTablePainter + NvSceneImageCache), and desktop GTK4/Qt6/Windows component leaves (nv::image_{gtk,qt,windows}).",
-        "gaps": [
-          "Live Windows Direct2D/MSVC verification of packages/modules/image/windows remains pending off-machine."
-        ]
+        "disposition": "keep",
+        "summary": "Standalone nv.image table (7 words), nv.res.image_src FlatResource, IMAGE_CACHE_POLICY, bounded LRU ImageCache on AsyncResourceState + ResourceWorkerPool with pure-Rust PNG/data-URI decoders and the process-wide image_decoders() / AssetSourceChain::global() seams, split nv_image_cache_* C ABI, C++/Dart wire codecs, shared C++20 ImagePaintState, Skia/Web backend leaf systems (nativeview-image-skia, nativeview-image-web), verified Apple UIKit/AppKit + SwiftUI leaves (NvAppleImagePlugin, NvImagePaintComponent, NvImageCache in standard-swift), Android Views (NvImageAndroidComponent + NvBitmapCache + JNI), Jetpack Compose (NvImageComposeComponent), Flutter (NvImageTablePainter + NvSceneImageCache), and desktop GTK4/Qt6/Windows component leaves (nv::image_{gtk,qt,windows}, live Direct2D/MSVC /W4 /WX verified on Windows)."
       },
       {
         "id": "inspector",
@@ -1083,7 +1070,7 @@
       {
         "id": "native-component",
         "category": "ui-primitive",
-        "level": "L2",
+        "level": "L3",
         "direct_spec": false,
         "leaves": {
           "android": "verified",
@@ -1096,18 +1083,15 @@
           "qt": "verified",
           "skia": "verified",
           "web": "verified",
-          "windows": "cross-verified"
+          "windows": "verified"
         },
         "example_platforms": [
           "android",
           "macos",
           "web"
         ],
-        "disposition": "keep-and-harden",
-        "summary": "Host-native components by name (React Native Fabric imports via `nv codegen import-rn`): nv.native_component table (component name + NvBinValue props), typed view! bindings with style/test_id support, standalone RN-import dogfood example (`packages/modules/native-component/example/` for Skia + Web/WASM), and name -> factory registries verified with matching `RatingCard` factories in every host leaf (web Custom Elements, Skia painters, C++ GTK/Qt/Windows, AppKit/UIKit, Android Views/Compose, Dart/Flutter) with a visible placeholder for unregistered names.",
-        "gaps": [
-          "Live OS-host run not yet executed on Windows (Win32 HWND on `samuel-pc`); live-host verified on Web (Chrome CDP E2E), Skia (CPU raster + NvBinValue decode), macOS AppKit (ASan/UBSan), iOS Simulator UIKit (`hosts/ios-shell/e2e/probe_native_component.mm`), Android Emulator `Pixel_10` Views (`hosts/android-shell/e2e/run.sh`) + Jetpack Compose (`connectedDebugAndroidTest`), GTK4 (ASan/UBSan), and Qt 6 Widgets + Quick (ASan/UBSan), with portable C++ core (ASan/UBSan), Dart VM, and Flutter widget suites verified."
-        ]
+        "disposition": "keep",
+        "summary": "Host-native components by name (React Native Fabric imports via `nv codegen import-rn`): nv.native_component table (component name + NvBinValue props), typed view! bindings with style/test_id support, standalone RN-import dogfood example (`packages/modules/native-component/example/` for Skia + Web/WASM), and name -> factory registries verified live in every host leaf (Web Chrome CDP E2E, Skia, macOS AppKit, iOS Simulator UIKit, Android Emulator `Pixel_10` Views & Jetpack Compose, GTK4, Qt 6 Widgets+Quick, Windows Win32 `WinNativeChildHook` HWND placement/update/emit/`STATIC` placeholder/`DestroyWindow` on unmount, C++ core, Dart VM, and Flutter)."
       },
       {
         "id": "notifications",
@@ -1183,7 +1167,7 @@
           "cxx": "verified",
           "dart": "verified",
           "linux": "cross-verified",
-          "windows": "cross-verified"
+          "windows": "verified"
         },
         "example_platforms": [
           "android",
@@ -1192,9 +1176,9 @@
           "macos"
         ],
         "disposition": "keep-and-harden",
-        "summary": "Canonical per-OS Direct-FFI secret storage cores with zero plaintext fallback: Apple SecItem* Keychain, Win32 CredMan (2,560 B limit + SecureZeroMemory), Linux pure-GIO org.freedesktop.secrets, Android AndroidKeyStore AES-256-GCM + AAD, Dart/Flutter (native dart:ffi + web-safe contract), and standalone interactive packages/modules/secure-store/example showcase apps (Skia desktop, macOS & iOS Simulator SwiftUI, Android, Linux GTK4+GIO, and Flutter).",
+        "summary": "Canonical per-OS Direct-FFI secret storage cores with zero plaintext fallback: Apple SecItem* Keychain, Win32 CredMan (2,560 B limit + SecureZeroMemory, live MSVC /W4 /WX verified), Linux pure-GIO org.freedesktop.secrets, Android AndroidKeyStore AES-256-GCM + AAD, Dart/Flutter (native dart:ffi + web-safe contract), and standalone interactive packages/modules/secure-store/example showcase apps (Skia desktop, macOS & iOS Simulator SwiftUI, Android, Linux GTK4+GIO, and Flutter).",
         "gaps": [
-          "Live Win32 CredMan and Linux Secret Service daemon runs pending off-machine.",
+          "Live Linux Secret Service daemon run pending off-machine.",
           "Live iOS Simulator securityd Keychain and visual QA remains pending healthy CoreSimulatorService."
         ]
       },
@@ -1262,7 +1246,7 @@
           "qt": "verified",
           "skia": "verified",
           "web": "verified",
-          "windows": "cross-verified"
+          "windows": "verified"
         },
         "example_platforms": [
           "android",
@@ -1270,9 +1254,9 @@
           "web"
         ],
         "disposition": "keep",
-        "summary": "Standalone portable fragment shader module (`nv.shader` NvTable, `nv.res.shader_uniforms` xxh64-sorted finite-sanitized FlatResource with 0-alloc ShaderUniformsView, `nv.res.shader_source` validated multi-target bundle, 5 built-in presets lowered to SkSL/GLSL ES 3.00/WGSL/MSL + 0-alloc CPU reference evaluator `eval_preset_rgba`) with leaves across Skia (`SkRuntimeEffect`), Web (WebGL2/Canvas2D/SSR with live headless-Chrome WebGL2 integration tests), C++20 core + GTK4 (Cairo) + Qt 6 (`QImage`) + Windows Direct2D (`ID2D1Bitmap`), Apple Metal GPU + SwiftUI + ObjC++ `PaintComponent`, Android 13+ (`RuntimeShader` AGSL + CPU fallback) + Jetpack Compose (`ShaderBrush`), pure Dart (VM + `dart2js`) + Flutter (`NvShaderTablePainter`), and standalone Skia desktop, Web, macOS SwiftUI, Android, Flutter, Qt 6, and GTK4 showcases.",
+        "summary": "Standalone portable fragment shader module (`nv.shader` NvTable, `nv.res.shader_uniforms` xxh64-sorted finite-sanitized FlatResource with 0-alloc ShaderUniformsView, `nv.res.shader_source` validated multi-target bundle, 5 built-in presets lowered to SkSL/GLSL ES 3.00/WGSL/MSL + 0-alloc CPU reference evaluator `eval_preset_rgba`) with leaves across Skia (`SkRuntimeEffect`), Web (WebGL2/Canvas2D/SSR with live headless-Chrome WebGL2 integration tests), C++20 core + GTK4 (Cairo) + Qt 6 (`QImage`) + Windows Direct2D (`ID2D1Bitmap`, live MSVC /W4 /WX verified), Apple Metal GPU + SwiftUI + ObjC++ `PaintComponent`, Android 13+ (`RuntimeShader` AGSL + CPU fallback) + Jetpack Compose (`ShaderBrush`), pure Dart (VM + `dart2js`) + Flutter (`NvShaderTablePainter`), and standalone Skia desktop, Web, macOS SwiftUI, Android, Flutter, Qt 6, and GTK4 showcases.",
         "gaps": [
-          "Live Windows Direct2D execution on Windows hardware and optional build-time `naga` compiler integration remain open."
+          "Optional build-time `naga` compiler integration remains open."
         ]
       },
       {
@@ -1386,7 +1370,7 @@
       {
         "id": "svg",
         "category": "graphics",
-        "level": "L2",
+        "level": "L3",
         "direct_spec": false,
         "leaves": {
           "android": "verified",
@@ -1399,7 +1383,7 @@
           "qt": "verified",
           "skia": "verified",
           "web": "verified",
-          "windows": "cross-verified"
+          "windows": "verified"
         },
         "example_platforms": [
           "android",
@@ -1407,10 +1391,7 @@
           "web"
         ],
         "disposition": "keep",
-        "summary": "Standalone nv.svg NvTable + nv.res.svg_picture FlatResource with zero-decode const svg_picture! static word baking (28.5 ns warm intern, 0 allocs via CountingAlloc), single-source generated paint flags/validation/resolve_tinted_color across all 6 languages (SVG_PICTURE_CODEC_DESC), inherited currentColor text-color resolution (CSS color restyling without re-serialization on Web, PluginCanvas::inherited_text_color on Skia, TypographyTable.color across all native hosts), has_current_color tint-invariant caching/invalidation across Skia and all native hosts, full path + arc support, C++ ShapePaint naming parity, GTK4/Qt/Windows PaintComponent plugins, widget leaves (SwiftUI Canvas, Android RemoteViews, Windows Adaptive Cards), and standalone interactive packages/modules/svg/example showcase app (Skia desktop + --headless-smoke + wasm32 Web inline SVG).",
-        "gaps": [
-          "Direct2D SVG pixel suite remains to run live on Windows."
-        ]
+        "summary": "Standalone nv.svg NvTable + nv.res.svg_picture FlatResource with zero-decode const svg_picture! static word baking (28.5 ns warm intern, 0 allocs via CountingAlloc), single-source generated paint flags/validation/resolve_tinted_color across all 6 languages (SVG_PICTURE_CODEC_DESC), inherited currentColor text-color resolution (CSS color restyling without re-serialization on Web, PluginCanvas::inherited_text_color on Skia, TypographyTable.color across all native hosts), has_current_color tint-invariant caching/invalidation across Skia and all native hosts, full path + arc support, C++ ShapePaint naming parity, GTK4/Qt/Windows PaintComponent plugins (Direct2D SVG pixel suite `d2d_svg.cpp` verified live on Windows under MSVC /W4 /WX), widget leaves (SwiftUI Canvas, Android RemoteViews, Windows Adaptive Cards), and standalone interactive packages/modules/svg/example showcase app (Skia desktop + --headless-smoke + wasm32 Web inline SVG)."
       },
       {
         "id": "system-env",
@@ -1427,7 +1408,7 @@
           "linux": "cross-verified",
           "qt": "verified",
           "web": "verified",
-          "windows": "cross-verified"
+          "windows": "verified"
         },
         "example_platforms": [
           "android",
@@ -1436,15 +1417,15 @@
           "web"
         ],
         "disposition": "keep-and-harden",
-        "summary": "Canonical per-OS Direct-FFI system theme, text scale, locale, timezone, and reduced-motion cores across Apple ARC ObjC, C11 Win32 Registry/SPI/DWM, Linux pure-GIO XDG Settings Portal + GTK4/Qt6 integration, Android Configuration/UiModeManager, Dart/Flutter dart:ffi, browser ResizeObserver probes, and standalone packages/modules/system-env/example showcase apps (Skia desktop, Web/WASM, macOS & iOS Simulator SwiftUI `AppleSystemEnvHost`, Android `AndroidSystemEnvHost`, Flutter `DartSystemEnvHost`, Qt 6 Widgets `QtSystemEnvHost`, and GTK4 `GtkSystemEnvHost`).",
+        "summary": "Canonical per-OS Direct-FFI system theme, text scale, locale, timezone, and reduced-motion cores across Apple ARC ObjC, C11 Win32 Registry/SPI/DWM (live MSVC /W4 /WX verified), Linux pure-GIO XDG Settings Portal + GTK4/Qt6 integration, Android Configuration/UiModeManager, Dart/Flutter dart:ffi, browser ResizeObserver probes, and standalone packages/modules/system-env/example showcase apps (Skia desktop, Web/WASM, macOS & iOS Simulator SwiftUI `AppleSystemEnvHost`, Android `AndroidSystemEnvHost`, Flutter `DartSystemEnvHost`, Qt 6 Widgets `QtSystemEnvHost`, and GTK4 `GtkSystemEnvHost`).",
         "gaps": [
-          "Live Win32 and Linux XDG Settings Portal runs pending off-machine."
+          "Live Linux XDG Settings Portal run pending off-machine."
         ]
       },
       {
         "id": "text-input",
         "category": "ui-primitive",
-        "level": "L2",
+        "level": "L3",
         "direct_spec": false,
         "leaves": {
           "android": "verified",
@@ -1457,18 +1438,15 @@
           "qt": "verified",
           "skia": "verified",
           "web": "verified",
-          "windows": "cross-verified"
+          "windows": "verified"
         },
         "example_platforms": [
           "android",
           "macos",
           "web"
         ],
-        "disposition": "keep-and-wire",
-        "summary": "Standalone nv.text_input table (13-word row with value_gen and inherits_typography), TextInputEvent, InputKind, InputMode, AutofillHint, nativeview_ui::TextInput component, and all backend leaves: C++20 nv::text_input_cxx, Apple UIKit/AppKit nv::text_input_apple, SwiftUI NativeViewTextInputSwiftUI, Android View nativeview-text-input-android, Jetpack Compose nativeview-text-input-compose, pure-Dart nativeview_text_input_dart, Flutter nativeview_text_input_flutter, desktop NativeViewComponent leaves (GTK4, Qt6 Widgets/Quick, Win32 EDIT/IME/UIA), Skia/Desktop nativeview-text-input-skia, and Web DOM/SSR/Hydration nativeview-text-input-web. Core TextInput and SceneFact::ValueGeneration purged and locked by [INV:no-text-input-in-core-or-backends].",
-        "gaps": [
-          "Live Win32 execution on Windows host pending."
-        ]
+        "disposition": "keep",
+        "summary": "Standalone nv.text_input table (13-word row with value_gen and inherits_typography), TextInputEvent, InputKind, InputMode, AutofillHint, nativeview_ui::TextInput component, and all backend leaves: C++20 nv::text_input_cxx, Apple UIKit/AppKit nv::text_input_apple, SwiftUI NativeViewTextInputSwiftUI, Android View nativeview-text-input-android, Jetpack Compose nativeview-text-input-compose, pure-Dart nativeview_text_input_dart, Flutter nativeview_text_input_flutter, desktop NativeViewComponent leaves (GTK4, Qt6 Widgets/Quick, Win32 EDIT/IME/UIA verified live on Windows under MSVC /W4 /WX), Skia/Desktop nativeview-text-input-skia, and Web DOM/SSR/Hydration nativeview-text-input-web. Core TextInput and SceneFact::ValueGeneration purged and locked by [INV:no-text-input-in-core-or-backends]."
       },
       {
         "id": "time-picker",
@@ -1723,12 +1701,9 @@
       },
       {
         "id": "host-conformance",
-        "level": "L2",
-        "disposition": "keep-and-harden",
-        "summary": "Single host conformance spec ([INV:host-conformance-single-source]): 27 NV02 scene cases built with the production NodeStore, input steps and reference-layout observations; Rust hosts run it through a Probe, nv codegen abi renders the probe interface and runner for C++, Java, and JS hosts; live 27/27 0-skip runners on skia-shell, macOS AppKit, GTK4, Qt 6 Widgets, Android Views (Robolectric), and Web (Chrome CDP) with ratcheted ceilings (PENDING_RUNNER_CEILING = 1).",
-        "gaps": [
-          "Windows (Win32/UIA) runner remains pending (PENDING_RUNNER_CEILING = 1)."
-        ]
+        "level": "L3",
+        "disposition": "keep",
+        "summary": "Single host conformance spec ([INV:host-conformance-single-source]): 27 NV02 scene cases built with the production NodeStore, input steps and reference-layout observations; Rust hosts run it through a Probe, nv codegen abi renders the probe interface and runner for C++, Java, and JS hosts; live 27/27 0-skip runners on all 7 hosts (skia-shell, macOS AppKit, GTK4, Qt 6 Widgets, Windows Win32/D2D/IUIAutomation, Android Views Robolectric, and Web Chrome CDP) with ratcheted ceilings (PENDING_RUNNER_CEILING = 0)."
       },
       {
         "id": "host-fixtures",
@@ -1844,9 +1819,9 @@
         "id": "skia-shell",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Binary-only winit multi-surface desktop host: shared NvAppModule, headless zero-GPU controller pumping, AppPresence residency, flyout hibernation, single-DirectContext GPU Skia + softbuffer fallback, drop-order-safe abandonment recovery, macOS wake/memory-pressure observers, full IME/text editing, accesskit_winit + nativeview-accessibility, Direct-FFI OS modules (incl. desktop-menu v2 and app-scene), Frame-0 boot, and MotionDriver.",
+        "summary": "Binary-only winit multi-surface desktop host: shared NvAppModule, headless zero-GPU controller pumping, AppPresence residency, flyout hibernation, single-DirectContext GPU Skia + softbuffer fallback, drop-order-safe abandonment recovery (live macOS Metal + Windows NVIDIA GTX 1070 Ti D3D12/Vulkan verified), macOS wake/memory-pressure observers, full IME/text editing, accesskit_winit + nativeview-accessibility, Direct-FFI OS modules (incl. desktop-menu v2 and app-scene), Frame-0 boot, and MotionDriver.",
         "gaps": [
-          "Live Linux/Windows Vulkan and D3D12 driver-reset tests remain open."
+          "Live Linux Vulkan driver-reset tests remain open."
         ]
       },
       {
@@ -1863,11 +1838,11 @@
       },
       {
         "id": "windows-shell",
-        "level": "L1",
+        "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Thin runnable Win32 CLI + RN-Windows Fabric (nv_rnw_component) shell linking nv::backend_windows plus PRIVATE Direct-FFI OS modules (NvAppSceneWin, desktop-menu v2, opt-in Windows MF/D3D11 camera) and nativeview-accessibility-windows UIA hooks, with portable ASan/UBSan CTests and MinGW-w64 -Werror cross-builds.",
+        "summary": "Thin runnable Win32 CLI + RN-Windows Fabric (nv_rnw_component) shell linking nv::backend_windows plus PRIVATE Direct-FFI OS modules (NvAppSceneWin, desktop-menu v2, opt-in Windows MF/D3D11 camera) and nativeview-accessibility-windows UIA hooks, verified live on Windows under MSVC 19.51 /W4 /WX across default, -DNV_MODULES=\"\", and -DNV_ENABLE_CAMERA=ON builds with 27/27 0-skip live Win32/D2D/IUIAutomation host conformance, D2D SVG/scrollbar pixel suites, and live WinNativeChildHook/EDIT/IME/DPI/menu hooks.",
         "gaps": [
-          "Live Windows MSVC /W4 /WX build and runtime Win32/UIA/app-scene/desktop-menu/camera suite not yet executed on Windows."
+          "Physical webcam capture QA and RN-Windows Fabric (NvRnwComponentView) header build remain open."
         ]
       }
     ],
