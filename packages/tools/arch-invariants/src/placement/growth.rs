@@ -82,7 +82,7 @@ fn first_int(atoms: &[Atom]) -> Option<u64> {
     atoms.iter().find_map(|a| if let Atom::Int(n) = a { Some(*n) } else { None })
 }
 
-/// `(crate, path)` keyed allowlist rows; the constructor is the grade, Pending `loc` the size.
+/// `(crate, path)` keyed allowlist rows; the constructor is the grade.
 fn allowlist_row(atoms: &[Atom]) -> Option<Row> {
     let (ids, ss) = (idents(atoms), strs(atoms));
     Some(Row { key: format!("{}/{}", ids.get(1)?.to_lowercase(), ss.first()?), grade: (*ids.first()?).to_string(), size: first_int(atoms) })
@@ -100,42 +100,23 @@ fn first_str_row(atoms: &[Atom]) -> Option<Row> {
     Some(Row { key: (*strs(atoms).first()?).to_string(), grade: String::new(), size: first_int(atoms) })
 }
 
-/// `dup_functions::BASELINE` entries (`&[(path, fn_name), ...]`), with multiset cardinality in `size`.
-fn dup_baseline_row(atoms: &[Atom]) -> Option<Row> {
-    let ss = strs(atoms);
-    if ss.len() < 2 || !ss.len().is_multiple_of(2) {
-        return None;
-    }
-    let key = ss.as_chunks::<2>().0.iter().map(|[path, name]| format!("{path}({name})")).collect::<Vec<_>>().join(", ");
-    Some(Row { key, grade: String::new(), size: Some(1) })
-}
-
 const fn table(file: &'static str, constant: &'static str, direction: Direction, row: fn(&[Atom]) -> Option<Row>) -> RatchetTable {
     RatchetTable { file, constant, direction, row }
 }
 
-/// Every placement table and how it ratchets.
+/// Every active placement table and how it ratchets. Retiring an empty (0-row) `ShrinkOnly`
+/// table into a direct zero-tolerance check produces zero growth.
 pub const RATCHET_TABLES: &[RatchetTable] = &[
     table("packages/tools/arch-invariants/src/placement/backend_allowlist.rs", "BACKEND_SUBMODULES", Direction::ShrinkOnly, allowlist_row),
     table("packages/tools/arch-invariants/src/placement/capability_names.rs", "CAPABILITY_NAME_EXCEPTIONS", Direction::ShrinkOnly, pair_row),
     table("packages/tools/arch-invariants/src/placement/capability_names.rs", "STATIC_TOKENS", Direction::GrowOnly, first_str_row),
     table("packages/tools/arch-invariants/src/placement/loc_ratchet.rs", "BACKEND_PROD_LOC", Direction::ShrinkOnly, first_str_row),
     table("packages/tools/arch-invariants/src/placement/loc_ratchet.rs", "HOST_PROD_LOC", Direction::ShrinkOnly, first_str_row),
-    table("packages/tools/arch-invariants/src/placement/host_policy.rs", "POLICY_FAMILY_BASELINE", Direction::ShrinkOnly, pair_row),
     table("packages/tools/arch-invariants/src/placement/host_policy.rs", "NO_FFI_TARGETS", Direction::ShrinkOnly, pair_row),
-    table("packages/tools/arch-invariants/src/placement/policy_constants.rs", "POLICY_CONSTANT_EXCEPTIONS", Direction::ShrinkOnly, pair_row),
-    table("packages/tools/arch-invariants/src/placement/policy_reads.rs", "POLICY_READ_GAPS", Direction::ShrinkOnly, pair_row),
-    table("packages/tools/arch-invariants/src/dup_functions/baseline.rs", "BASELINE", Direction::ShrinkOnly, dup_baseline_row),
-    table("packages/tools/arch-invariants/src/single_source_abi_guard/baseline.rs", "RULE_A_LEGACY_FILES", Direction::ShrinkOnly, first_str_row),
-    table("packages/tools/arch-invariants/src/single_source_abi_guard/baseline.rs", "RULE_B_LEGACY_MIRRORS", Direction::ShrinkOnly, pair_row),
     table("packages/tools/arch-invariants/src/single_source_abi_guard/baseline.rs", "RULE_C_ALLOWED_OFFSET_OF", Direction::ShrinkOnly, pair_row),
-    table("packages/tools/arch-invariants/src/manifest_boundaries/baseline.rs", "PACKAGES_TO_HOSTS_BASELINE", Direction::ShrinkOnly, pair_row),
-    table("packages/tools/arch-invariants/src/manifest_boundaries/baseline.rs", "HOST_SDK_TARGETS_BASELINE", Direction::ShrinkOnly, pair_row),
-    table("packages/tools/arch-invariants/src/manifest_boundaries/baseline.rs", "TRANSITIONAL_BACKEND_MODULE_DEPS", Direction::ShrinkOnly, pair_row),
     table("packages/tools/arch-invariants/src/manifest_boundaries/baseline.rs", "APPROVED_HOST_CMAKE_TARGETS", Direction::ShrinkOnly, pair_row),
     table("packages/tools/arch-invariants/src/manifest_boundaries/baseline.rs", "APPROVED_HOST_KIT_TARGETS", Direction::ShrinkOnly, pair_row),
     table("packages/tools/arch-invariants/src/manifest_boundaries/baseline.rs", "CORE_CMAKE_NV_TARGETS", Direction::ShrinkOnly, first_str_row),
-    table("packages/tools/arch-invariants/src/manifest_boundaries/baseline.rs", "TRANSITIONAL_ALLOWED_TARGETS", Direction::ShrinkOnly, first_str_row),
 ];
 
 fn atoms(expr: &syn::Expr, out: &mut Vec<Atom>) {

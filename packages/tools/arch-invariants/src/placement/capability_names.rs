@@ -6,8 +6,7 @@
 //!
 //! Tokens are every `packages/modules/*` directory name (so each new module extends the ban on its
 //! own) plus [`STATIC_TOKENS`]. A token matches whole words of the name (`ImageCacheState` holds
-//! `image_cache`; `retained` does not hold `tv`). Hits inside a `Pending` allowlist entry are
-//! accepted until their slice moves them; every other accepted hit is a central
+//! `image_cache`; `retained` does not hold `tv`). Every accepted hit is a central
 //! [`CAPABILITY_NAME_EXCEPTIONS`] entry keyed on `(path, token, count)` with a reason (and the
 //! slice that retires it, if any); a grown or shrunk count and stale exceptions fail.
 
@@ -15,7 +14,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use syn::visit::Visit;
 
-use super::backend_allowlist::{pending_entry_for, BackendSubmodule};
 use super::backend_tree::BackendTree;
 use super::{count_violation, identifier_words, matching_token, why_violations, Slice};
 use crate::is_cfg_test_attr;
@@ -194,11 +192,10 @@ pub fn scan_backend_name_hits(source: &dyn SourceTree, tree: &BackendTree, token
     hits
 }
 
-/// Rejects every hit not covered by a `Pending` allowlist entry or a reviewed exception, and every
-/// exception whose `(path, token)` hit count differs from its `count`.
+/// Rejects every hit not covered by a reviewed exception, and every exception whose
+/// `(path, token)` hit count differs from its `count`.
 pub fn check_capability_names(
     hits: &BTreeSet<NameHit>,
-    allowlist: &[BackendSubmodule],
     exceptions: &[CapabilityException],
 ) -> Vec<Violation> {
     let mut v = Vec::new();
@@ -207,9 +204,6 @@ pub fn check_capability_names(
         format!("backend name contains capability token `{token}`: put the capability in packages/modules/<cap> behind an extension point")
     };
     for hit in hits {
-        if pending_entry_for(allowlist, &hit.path).is_some() {
-            continue;
-        }
         match exceptions.iter().position(|e| e.path == hit.path && e.token == hit.token) {
             Some(i) => *counts.entry(i).or_default() += 1,
             None => v.push(Violation::new(&hit.path, 0, &hit.name, reason(&hit.token))),

@@ -1,7 +1,7 @@
 //! Repository hygiene invariants: open-only BACKLOG, generated-file naming & zero tracked
-//! artifacts, `Zero-JSON` ban, personal paths/endpoints ratchet, crate `README.md` + doctest
-//! hook enforcement, and the monotonic 650-line production source ratchet across all languages
-//! (`CODE_EXTS`) in `packages/`, `hosts/`, and `examples/`.
+//! artifacts, `Zero-JSON` ban, personal paths/endpoints ban, crate `README.md` + doctest
+//! hook enforcement, and the strict 650-line production source cap across all languages
+//! (`CODE_EXTS`) in `packages/`, `hosts/`, `examples/`, and `cxx/`.
 
 pub mod bench;
 pub mod component_dispatch;
@@ -22,7 +22,6 @@ pub mod theme;
 pub mod workspace_hack;
 pub mod zero_python;
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 pub use crate::persistence_guard::{
@@ -36,14 +35,6 @@ use crate::{
 };
 
 pub const MAX_PROD_LINES: usize = 650;
-
-/// Strictly sorted monotonic allowlist of production source files > 650 lines across `packages/`,
-/// `hosts/`, and `examples/` (all languages in `CODE_EXTS`).
-/// Fails if any listed file exceeds its ceiling OR drops to <= 650 lines (forcing ratchet downward to zero).
-pub const EXISTING_OVERSIZE_ALLOWLIST: &[(&str, usize)] = &[];
-
-/// Monotonic ratchet of pre-existing personal-path hits: `(path, max_hits)` (empty since Track 1B-1e).
-const PENDING_CLEANUP_PERSONAL_PATHS: &[(&str, usize)] = &[];
 
 const PERSONAL_SCAN_EXTS: &[&str] = &[
     ".rs",
@@ -227,8 +218,6 @@ pub fn check_zero_json_buzzword(idx: &RepoIndex) -> Vec<Violation> {
 }
 
 pub fn check_personal_endpoints_or_paths(idx: &RepoIndex) -> Vec<Violation> {
-    let pending: BTreeMap<&str, usize> = PENDING_CLEANUP_PERSONAL_PATHS.iter().copied().collect();
-    let mut pending_counts: BTreeMap<String, usize> = BTreeMap::new();
     let mut violations = Vec::new();
 
     for rel in &idx.tracked {
@@ -247,59 +236,25 @@ pub fn check_personal_endpoints_or_paths(idx: &RepoIndex) -> Vec<Violation> {
         let Some(content) = idx.read_text_arc(rel) else {
             continue;
         };
-        if let Some(&max_hits) = pending.get(rel.as_str()) {
+        let tag = if is_test_or_doc { "personal_paths_doc" } else { "personal_paths_prod" };
+        let hits = crate::source::memo::memo_file_scan(tag, rel, &content, |r, text| {
             let cfg_test_ranges = if is_test_or_doc {
                 Vec::new()
             } else {
-                rust_cfg_test_ranges(rel, &content)
+                rust_cfg_test_ranges(r, text)
             };
-            for (i, line) in content.lines().enumerate() {
+            let mut out = Vec::new();
+            for (i, line) in text.lines().enumerate() {
                 let in_cfg_test = is_test_or_doc || line_in_ranges(i + 1, &cfg_test_ranges);
                 if let Some(reason) = detect_personal_endpoint_or_path(line, in_cfg_test) {
-                    let count = pending_counts.entry(rel.clone()).or_insert(0);
-                    *count += 1;
-                    if *count > max_hits {
-                        violations.push(Violation::new(
-                            rel,
-                            i + 1,
-                            line,
-                            format!("Personal-path hits in `{rel}` grew to {count} (ceiling {max_hits}): {reason}"),
-                        ));
-                    }
+                    out.push(Violation::new(r, i + 1, line, reason));
                 }
             }
-        } else {
-            let tag = if is_test_or_doc { "personal_paths_doc" } else { "personal_paths_prod" };
-            let hits = crate::source::memo::memo_file_scan(tag, rel, &content, |r, text| {
-                let cfg_test_ranges = if is_test_or_doc {
-                    Vec::new()
-                } else {
-                    rust_cfg_test_ranges(r, text)
-                };
-                let mut out = Vec::new();
-                for (i, line) in text.lines().enumerate() {
-                    let in_cfg_test = is_test_or_doc || line_in_ranges(i + 1, &cfg_test_ranges);
-                    if let Some(reason) = detect_personal_endpoint_or_path(line, in_cfg_test) {
-                        out.push(Violation::new(r, i + 1, line, reason));
-                    }
-                }
-                out
-            });
-            violations.extend(hits.iter().cloned());
-        }
+            out
+        });
+        violations.extend(hits.iter().cloned());
     }
 
-    for &(p, max_hits) in PENDING_CLEANUP_PERSONAL_PATHS {
-        let actual = pending_counts.get(p).copied().unwrap_or(0);
-        if actual < max_hits {
-            violations.push(Violation::new(
-                p,
-                0,
-                format!("actual={actual}, allowlist={max_hits}"),
-                "PENDING_CLEANUP_PERSONAL_PATHS entry dropped below ceiling — lower or delete it",
-            ));
-        }
-    }
     violations
 }
 
@@ -471,20 +426,12 @@ pub fn check_production_file_sizes(idx: &RepoIndex) -> Vec<Violation> {
     violations
 }
 
-/// Pure file-size ratchet core used by [`check_production_file_sizes`] and unit tests.
+/// Pure zero-tolerance file-size check core used by [`check_production_file_sizes`] and unit tests.
 pub fn check_production_file_sizes_with<'a>(
     files: impl IntoIterator<Item = &'a str>,
     is_prod: impl Fn(&str) -> bool,
     mut read_text: impl FnMut(&str) -> Option<Arc<str>>,
 ) -> Vec<Violation> {
-    assert!(
-        EXISTING_OVERSIZE_ALLOWLIST
-            .windows(2)
-            .all(|w| w[0].0 < w[1].0),
-        "EXISTING_OVERSIZE_ALLOWLIST must stay strictly sorted"
-    );
-    let allowlist: BTreeMap<&str, usize> = EXISTING_OVERSIZE_ALLOWLIST.iter().copied().collect();
-    let mut still_oversize = BTreeSet::new();
     let mut violations = Vec::new();
 
     for rel in files {
@@ -496,37 +443,15 @@ pub fn check_production_file_sizes_with<'a>(
         };
         let lines = content.lines().count();
         if lines > MAX_PROD_LINES {
-            if let Some(&max_lines) = allowlist.get(rel) {
-                still_oversize.insert(rel.to_owned());
-                if lines > max_lines {
-                    violations.push(Violation::new(
-                        rel,
-                        0,
-                        format!("{lines} lines (ratchet ceiling {max_lines})"),
-                        "Allowlisted oversize file grew past its monotonic ceiling; split instead of growing",
-                    ));
-                }
-            } else {
-                violations.push(Violation::new(
-                    rel,
-                    0,
-                    format!("{lines} lines (limit {MAX_PROD_LINES})"),
-                    "Production source file exceeds 650 lines; split into focused submodules",
-                ));
-            }
-        }
-    }
-
-    for &(listed, _) in EXISTING_OVERSIZE_ALLOWLIST {
-        if !still_oversize.contains(listed) {
             violations.push(Violation::new(
-                listed,
+                rel,
                 0,
-                listed,
-                "Allowlisted file is now <= 650 lines — delete from EXISTING_OVERSIZE_ALLOWLIST",
+                format!("{lines} lines (limit {MAX_PROD_LINES})"),
+                "Production source file exceeds 650 lines; split into focused submodules",
             ));
         }
     }
+
     violations
 }
 

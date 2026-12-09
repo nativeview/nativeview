@@ -214,16 +214,10 @@ fn zero_overhead_component_dispatch_in_backends() {
 #[test]
 fn no_duplicate_enum_match_arms_workspace_wide() {
     let idx = repo_index();
-    let report = ast_enums::check_duplicate_enum_match_arms(idx);
+    let violations = ast_enums::check_duplicate_enum_match_arms(idx);
     assert_no_violations(
-        "Zero new duplicated enum match/assignment tables (same-file & cross-file, same-direction & mirrored) and zero stale baseline entries",
-        &report.active_violations,
-    );
-    assert_staged_ratchet(
-        Stage::Post1B1D,
-        "Pre-existing allowlisted duplicate enum match/assignment tables",
-        0,
-        &report.allowlisted_violations,
+        "Zero duplicated enum match/assignment tables (same-file & cross-file, same-direction & mirrored)",
+        &violations,
     );
 }
 
@@ -238,14 +232,8 @@ fn no_duplicate_functions_workspace_wide() {
         report.functions
     );
     assert_no_violations(
-        "Zero new duplicate functions (R1: identical alpha-renamed bodies >= 30 tokens; R2: same-name free functions >= 10 tokens across files) and zero stale baseline entries",
-        &report.active_violations,
-    );
-    assert_staged_ratchet(
-        Stage::Post1B1D,
-        "Pre-existing baselined duplicate functions",
-        3,
-        &report.allowlisted_violations,
+        "Zero duplicate functions (R1: identical alpha-renamed bodies >= 30 tokens; R2: same-name free functions >= 10 tokens across files)",
+        &report.violations,
     );
 }
 

@@ -5,10 +5,6 @@
 
 use std::path::{Path, PathBuf};
 
-/// Modules still on hand-written glue, migrating onto `export_<snake>_web_host!` (BACKLOG). The
-/// list only shrinks: a module that no longer has hand-written glue must leave it.
-const PENDING_MIGRATION: &[&str] = &[];
-
 /// How a host module's web leaf reaches the browser.
 #[derive(Debug, PartialEq, Eq)]
 enum WebLeaf {
@@ -113,8 +109,7 @@ fn host_module_names(spec: &str) -> Vec<String> {
 }
 
 /// [INV:web-host-generated-bindings] every `impl = "host"` web leaf is pure Rust or uses its
-/// generated binding over a checked host module; hand-written glue exists only in the shrinking
-/// `PENDING_MIGRATION` list.
+/// generated binding over a checked host module; hand-written wasm-bindgen glue fails at zero tolerance.
 #[test]
 fn host_module_web_leaves_use_generated_bindings() {
     let modules = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules");
@@ -129,19 +124,11 @@ fn host_module_web_leaves_use_generated_bindings() {
             continue;
         }
         match classify(&module, &names) {
-            Ok(WebLeaf::Generated) => {
-                generated += 1;
-                if PENDING_MIGRATION.contains(&cap.as_str()) {
-                    violations.push(format!("{cap} migrated: remove it from PENDING_MIGRATION"));
-                }
-            }
-            Ok(WebLeaf::HandWritten(files)) if !PENDING_MIGRATION.contains(&cap.as_str()) => {
+            Ok(WebLeaf::Generated) => generated += 1,
+            Ok(WebLeaf::HandWritten(files)) => {
                 violations.push(format!("{cap}: hand-written wasm-bindgen glue in {files:?}; use export_*_web_host!"));
             }
-            Ok(WebLeaf::PureRust) if PENDING_MIGRATION.contains(&cap.as_str()) => {
-                violations.push(format!("{cap} has no wasm-bindgen glue left: remove it from PENDING_MIGRATION"));
-            }
-            Ok(_) => {}
+            Ok(WebLeaf::PureRust) => {}
             Err(e) => violations.push(e),
         }
     }

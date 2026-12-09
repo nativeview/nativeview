@@ -203,29 +203,14 @@ fn trivial_helpers_and_other_families_stay_below_the_bar() {
 }
 
 #[test]
-fn baseline_matches_exact_member_sets_and_flags_stale_entries() {
+fn duplicate_groups_fail_immediately_at_zero_tolerance() {
     let finite = "fn finite(v: f32, fallback: f32) -> f32 { if v.is_finite() { v } else { fallback } }\n";
     let groups = find_duplicates(&[("a/src/a.rs", finite), ("b/src/b.rs", finite)]);
-    let entry: &[(&str, &str)] = &[("a/src/a.rs", "finite"), ("b/src/b.rs", "finite")];
 
-    let ok = evaluate(2, groups.clone(), &[entry]);
-    assert!(ok.active_violations.is_empty(), "{:?}", ok.active_violations);
-    assert_eq!(ok.allowlisted_violations.len(), 1);
-
-    let new = evaluate(2, groups.clone(), &[]);
-    assert_eq!(new.active_violations.len(), 1);
-    assert!(new.active_violations[0].reason.contains("new duplicate"), "{:?}", new.active_violations);
-
-    let grown: &[(&str, &str)] = &[("a/src/a.rs", "finite"), ("b/src/b.rs", "finite"), ("c/src/c.rs", "finite")];
-    let shrunk = evaluate(2, groups.clone(), &[grown]);
-    let reasons: Vec<&str> = shrunk.active_violations.iter().map(|v| v.reason.as_str()).collect();
-    assert_eq!(reasons.len(), 2, "{reasons:?}");
-    assert!(reasons[0].contains("replace its BASELINE entry with `&[(\"a/src/a.rs\", \"finite\"), (\"b/src/b.rs\", \"finite\")],`"), "{reasons:?}");
-    assert!(reasons[1].starts_with("Stale BASELINE entry"), "{reasons:?}");
-
-    let unsorted: &[(&str, &str)] = &[("b/src/b.rs", "finite"), ("a/src/a.rs", "finite")];
-    let bad = evaluate(2, Vec::new(), &[unsorted]);
-    assert_eq!(bad.active_violations.len(), 2, "unsorted and stale: {:?}", bad.active_violations);
+    let report = evaluate(2, groups);
+    assert_eq!(report.violations.len(), 1);
+    assert!(report.violations[0].reason.contains("Same-name free functions"), "{:?}", report.violations);
+    assert!(evaluate(2, Vec::new()).violations.is_empty());
 }
 
 #[test]

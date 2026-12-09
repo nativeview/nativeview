@@ -1,16 +1,10 @@
-//! Shrink-only pre-existing allowlists for `[INV:single-source-generated-abi]`.
+//! Shrink-only allowlist for `[INV:single-source-generated-abi]` Rule C (Rules A and B are
+//! strictly zero-tolerance with zero allowlist).
 //!
-//! All three tables are registered in `crate::placement::growth::RATCHET_TABLES` (`ShrinkOnly`)
-//! and checked for staleness on every run: new entries fail `placement_tables_only_shrink`, and
-//! retired entries fail `single_source_generated_abi` until removed.
-
-/// Shrink-only Rule A allowlist: pre-existing non-generated production C/C++/ObjC files carrying
-/// static `offsetof` / `__builtin_offsetof` assertions pending migration to `packages/core/abi`.
-pub const RULE_A_LEGACY_FILES: &[&str] = &[];
-
-/// Shrink-only Rule B allowlist: pre-existing `(header_rel, type_name)` hand-written C/C++
-/// definitions mirroring a Rust `#[repr(C)]` / `#[repr(<int>)]` / `#[repr(transparent)]` item.
-pub const RULE_B_LEGACY_MIRRORS: &[(&str, &str)] = &[];
+//! [`RULE_C_ALLOWED_OFFSET_OF`] is registered in `crate::placement::growth::RATCHET_TABLES`
+//! (`ShrinkOnly`) and checked for staleness on every run: new entries fail
+//! `placement_tables_only_shrink`, and retired entries fail `single_source_generated_abi` until
+//! removed.
 
 /// Shrink-only Rule C allowlist: `(rust_rel, struct_name)` entries permitted to invoke `offset_of!`
 /// outside `packages/core/abi/`. Every entry is checked for staleness so retiring debt shrinks it.

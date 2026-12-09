@@ -16,15 +16,13 @@ use nativeview_arch_invariants::placement::capability_names::{
 };
 use nativeview_arch_invariants::placement::host_policy::{
     check_policy_families, validate_no_ffi_targets, NoFfiTarget, NO_FFI_TARGETS,
-    POLICY_FAMILIES, POLICY_FAMILY_BASELINE, POLICY_SCAN_ROOTS,
+    POLICY_FAMILIES, POLICY_SCAN_ROOTS,
 };
 use nativeview_arch_invariants::placement::loc_ratchet::{
     check_loc_ceilings, LOC_SLACK,
 };
-use nativeview_arch_invariants::placement::policy_constants::{
-    check_policy_constants, constant_hits, PolicyConstantException, POLICY_CONSTANT_EXCEPTIONS,
-};
-use nativeview_arch_invariants::placement::policy_reads::{check_policy_reads, scan_policy_consumer_sources, POLICY_READ_GAPS};
+use nativeview_arch_invariants::placement::policy_constants::{check_policy_constants, constant_hits};
+use nativeview_arch_invariants::placement::policy_reads::{check_policy_reads, scan_policy_consumer_sources};
 use nativeview_xtask::policy_registry::POLICIES;
 use nativeview_arch_invariants::placement::{identifier_words, live};
 use nativeview_arch_invariants::rust_modules::RustFileKinds;
@@ -64,8 +62,8 @@ fn backend_submodules_are_allowlisted() {
     assert_no_violations("[INV:backend-submodule-allowlist]", &live::check_backend_allowlist(repo_index()));
 }
 
-/// [INV:backend-submodule-allowlist] mutation: a new top-level file, a vanished path, a Pending
-/// entry over its ceiling (mutated table), and a glue `why` naming a capability each fail.
+/// [INV:backend-submodule-allowlist] mutation: a new top-level file, a vanished path, and a glue
+/// `why` naming a capability each fail.
 #[test]
 fn backend_allowlist_rejects_drift() {
     let tokens = live_tokens();
@@ -84,15 +82,8 @@ fn backend_allowlist_rejects_drift() {
     tree.entries.insert(("skia".into(), "hit_test.rs".into()));
 
     let mut table: Vec<BackendSubmodule> = BACKEND_SUBMODULES.to_vec();
-    let ht = table.iter_mut().find(|e| e.krate == "skia" && e.path == "hit_test.rs").expect("skia hit_test.rs is allowlisted");
-    ht.kind = SubmoduleKind::Pending {
-        slice: nativeview_arch_invariants::placement::Slice::S7,
-        target: "nativeview-layout",
-        loc: 1,
-    };
     table.push(BackendSubmodule { krate: "web", path: "probe.rs", kind: SubmoduleKind::PlatformGlue, why: "binds the image cache to the DOM" });
     let v = check_backend_submodules(&table, live_tree(), &tokens);
-    assert!(v.iter().any(|v| v.path.ends_with("hit_test.rs") && v.reason.contains("grew past its ceiling")), "{:?}", reasons(&v));
     assert!(v.iter().any(|v| v.reason.contains("names capability token `image_cache`")), "{:?}", reasons(&v));
 }
 
@@ -140,7 +131,7 @@ fn capability_names_reject_drift() {
         ]),
         "every named item kind is checked; cfg(test) items are not"
     );
-    let v = check_capability_names(&hits, BACKEND_SUBMODULES, CAPABILITY_NAME_EXCEPTIONS);
+    let v = check_capability_names(&hits, CAPABILITY_NAME_EXCEPTIONS);
     assert!(v.iter().any(|v| v.snippet == "PrivateGamepadHelper"), "[INV:backend-no-capability-names] private items fail: {:?}", reasons(&v));
 
     let mut dirs = module_dirs(repo_index());
@@ -148,7 +139,7 @@ fn capability_names_reject_drift() {
     let ast: syn::File = syn::parse_quote! { pub trait SpeechSynthesisVoice {} };
     assert_eq!(file_hits(&capability_tokens(&dirs), "packages/backends/web/src/x.rs", &ast).len(), 1);
 
-    let stale = check_capability_names(&BTreeSet::new(), BACKEND_SUBMODULES, CAPABILITY_NAME_EXCEPTIONS);
+    let stale = check_capability_names(&BTreeSet::new(), CAPABILITY_NAME_EXCEPTIONS);
     assert_eq!(stale.len(), CAPABILITY_NAME_EXCEPTIONS.len(), "unused exceptions fail as stale");
 }
 
@@ -251,18 +242,18 @@ fn host_policy_consumers_read_every_symbol() {
 }
 
 /// [INV:host-policy-single-source] mutation: a consumer that swaps a generated read for a local
-/// value fails, a read inside a comment or string does not count, a closed gap is stale, and a
-/// consumer without sources fails.
+/// value fails, a read inside a comment or string does not count, and a consumer without sources
+/// fails.
 #[test]
 fn host_policy_reads_reject_unread_symbols() {
     let live = scan_policy_consumer_sources(repo_index(), POLICIES);
-    assert!(check_policy_reads(POLICIES, POLICY_READ_GAPS, &live).is_empty());
+    assert!(check_policy_reads(POLICIES, &live).is_empty());
     let swift = "packages/modules/linking/apple/Sources/NativeViewLinkingApple/Host.swift";
     let (_, text) = live.iter().find(|(r, _)| r == swift).expect("Swift linking leaf is a consumer source");
     let local = text.replace("NvDeepLinkPolicy.maxUrlBytes", "maxUrlBytes");
     assert_ne!(&local, text, "the leaf reads the generated cap");
     let mutated: Vec<(String, String)> = live.iter().map(|(r, t)| (r.clone(), if r == swift { local.clone() } else { t.clone() })).collect();
-    let v = check_policy_reads(POLICIES, POLICY_READ_GAPS, &mutated);
+    let v = check_policy_reads(POLICIES, &mutated);
     assert!(
         v.len() == 1 && v[0].snippet == "MAX_URL_BYTES" && v[0].reason.contains("NvDeepLinkPolicy.maxUrlBytes"),
         "[INV:host-policy-single-source] an unread symbol must fail: {:?}",
@@ -270,18 +261,9 @@ fn host_policy_reads_reject_unread_symbols() {
     );
     let commented = strip_path(swift, &format!("{local}\n// NvDeepLinkPolicy.maxUrlBytes\nlet s = \"NvDeepLinkPolicy.maxUrlBytes\"\n"), Strip::CommentsAndStrings).expect("swift");
     let mutated: Vec<(String, String)> = live.iter().map(|(r, t)| (r.clone(), if r == swift { commented.clone() } else { t.clone() })).collect();
-    assert_eq!(check_policy_reads(POLICIES, POLICY_READ_GAPS, &mutated).len(), 1, "comments and strings are no read");
+    assert_eq!(check_policy_reads(POLICIES, &mutated).len(), 1, "comments and strings are no read");
 
-    let synthetic_gap = nativeview_arch_invariants::placement::policy_reads::PolicyReadGap {
-        consumer: "packages/modules/linking/cxx/include/",
-        name: "MAX_PENDING_URLS",
-        retired_by: nativeview_arch_invariants::placement::Slice::S7,
-        why: "synthetic gap row testing stale detection when the symbol is read",
-    };
-    let v = check_policy_reads(POLICIES, &[synthetic_gap], &live);
-    assert!(v.iter().any(|v| v.reason.contains("stale POLICY_READ_GAPS")), "a closed gap is stale: {:?}", reasons(&v));
-    assert!(POLICY_READ_GAPS.is_empty(), "POLICY_READ_GAPS must stay empty");
-    let v = check_policy_reads(POLICIES, POLICY_READ_GAPS, &[]);
+    let v = check_policy_reads(POLICIES, &[]);
     assert!(v.iter().any(|v| v.reason.contains("no Swift production source")), "{:?}", reasons(&v));
 }
 
@@ -289,32 +271,23 @@ pub fn stripped(rel: &str, text: &str) -> Vec<(String, String)> {
     vec![(rel.to_string(), strip_path(rel, text, Strip::CommentsAndStrings).expect("known language"))]
 }
 
-/// [INV:host-policy-single-source] mutation: a new image-cache class, a second copy in a
-/// baselined file, a copied or drifted constant and a copied bucket table fail; comments, strings
-/// and generated reads do not.
+/// [INV:host-policy-single-source] mutation: a hand-copied policy class, copied or drifted
+/// constant, and copied bucket table fail at zero tolerance; comments, strings, and generated
+/// reads do not.
 #[test]
 fn host_policy_rejects_copies() {
     let class = stripped("hosts/gtk-shell/NvGtkQueue.hpp", "class PendingUrlQueue final {\n};\n");
-    let v = check_policy_families(POLICY_FAMILIES, &[], &[], &class);
+    let v = check_policy_families(POLICY_FAMILIES, &[], &class);
     assert!(
         v.iter().any(|v| v.reason.contains("`deep-link-queue`") && v.line == 1),
         "[INV:host-policy-single-source] a new deep-link-queue class must fail: {:?}",
         reasons(&v)
     );
     let quiet = stripped("hosts/gtk-shell/A.cpp", "// class PendingUrlQueue\nauto s = \"PendingUrlQueue\";\n");
-    assert!(check_policy_families(POLICY_FAMILIES, &[], &[], &quiet).is_empty());
+    assert!(check_policy_families(POLICY_FAMILIES, &[], &quiet).is_empty());
     let owner = stripped("packages/modules/linking/src/queue.rs", "struct PendingUrlQueue;\n");
-    assert!(check_policy_families(POLICY_FAMILIES, &[], &[], &owner).is_empty(), "the owner may define it");
-    let synthetic_row = nativeview_arch_invariants::placement::host_policy::FamilyCopy {
-        family: "deep-link-queue",
-        path: "hosts/gtk-shell/NvGtkQueue.hpp",
-        count: 1,
-        slice: nativeview_arch_invariants::placement::Slice::S7,
-    };
-    let stale = check_policy_families(POLICY_FAMILIES, &[synthetic_row], &[], &[]);
-    assert_eq!(stale.len(), 1, "a baseline row whose copy is gone fails");
-    assert!(POLICY_FAMILY_BASELINE.is_empty(), "POLICY_FAMILY_BASELINE must stay empty");
-    let stale_no_ffi = check_policy_families(POLICY_FAMILIES, &[], NO_FFI_TARGETS, &[]);
+    assert!(check_policy_families(POLICY_FAMILIES, &[], &owner).is_empty(), "the owner may define it");
+    let stale_no_ffi = check_policy_families(POLICY_FAMILIES, NO_FFI_TARGETS, &[]);
     assert_eq!(stale_no_ffi.len(), NO_FFI_TARGETS.len(), "a stale NO_FFI_TARGETS row must fail");
 
     let bad_no_ffi = [NoFfiTarget {
@@ -328,10 +301,6 @@ fn host_policy_rejects_copies() {
     assert!(nv.iter().any(|v| v.reason.contains("FFI-free")), "NO_FFI_TARGETS must reject dart:ffi files: {:?}", reasons(&nv));
     assert!(nv.iter().any(|v| v.reason.contains("contract-vector test")), "NO_FFI_TARGETS must require vector test: {:?}", reasons(&nv));
     assert!(nv.iter().any(|v| v.reason.contains("justify")), "NO_FFI_TARGETS must enforce MIN_WHY_CHARS: {:?}", reasons(&nv));
-
-    let grown = stripped(synthetic_row.path, "class PendingUrlQueue {};\nclass PendingUrlQueueExtra {};\n");
-    let v = check_policy_families(POLICY_FAMILIES, &[synthetic_row], &[], &grown);
-    assert!(v.iter().any(|v| v.reason.contains("hand copy")), "a second copy in a baselined file fails: {:?}", reasons(&v));
 
     let hits = |text: &str| constant_hits(POLICIES, &strip_path("a.swift", text, Strip::CommentsAndStrings).expect("swift"));
     assert_eq!(hits("static let maxUrlBytes = 8192\n"), [("MAX_URL_BYTES", 1)]);
@@ -387,7 +356,7 @@ fn host_policy_rejects_copies() {
         "private int resolvedFontWeight = 400;\n",
     );
     assert!(
-        check_policy_constants(POLICIES, POLICY_CONSTANT_EXCEPTIONS, &unrelated_backend).is_empty(),
+        check_policy_constants(POLICIES, &unrelated_backend).is_empty(),
         "module-owned policies must not false-positive on backends forbidden from importing modules"
     );
     assert!(
@@ -406,29 +375,11 @@ fn host_policy_rejects_copies() {
     );
 
     let copied = stripped("packages/packs/standard-flutter/lib/src/a.dart", "const int maxLinkingUrlBytes = 8 * 1024;\n");
-    let v = check_policy_constants(POLICIES, POLICY_CONSTANT_EXCEPTIONS, &copied);
+    let v = check_policy_constants(POLICIES, &copied);
     assert!(v.iter().any(|v| v.reason.contains("MAX_URL_BYTES")), "[INV:host-policy-single-source] a hand-copied constant in a pack must fail: {:?}", reasons(&v));
     assert!(
         POLICY_SCAN_ROOTS.contains(&"packages/packs/"),
         "POLICY_SCAN_ROOTS must include packages/packs/"
-    );
-
-    let synth = PolicyConstantException {
-        path: "hosts/flutter-plugin/lib/src/a.dart",
-        name: "MAX_URL_BYTES",
-        count: 1,
-        retired_by: None,
-        why: "synthetic exception for count-growth mutation test",
-    };
-    let grown = stripped(
-        "hosts/flutter-plugin/lib/src/a.dart",
-        "const int maxUrlBytes1 = 8192;\nconst int maxUrlBytes2 = 8192;\n",
-    );
-    let v = check_policy_constants(POLICIES, &[synth], &grown);
-    assert!(
-        v.iter().any(|v| v.snippet.contains("matches, baseline")),
-        "an extra copy in an excepted file fails: {:?}",
-        reasons(&v)
     );
 }
 

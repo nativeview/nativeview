@@ -10,7 +10,7 @@
 mod pass3;
 mod regressions;
 
-use super::baseline::{evaluate_duplicates_with_ratchet, AllowlistedDuplicate};
+use super::format_duplicate_violations;
 use super::converters::scan_duplicate_enums_and_converters;
 use super::fingerprint::{scan_duplicate_enum_match_arms, DuplicateKind};
 
@@ -466,7 +466,7 @@ fn zero_false_positives_on_distinct_bodies_guards_noops_small_prelude_and_distin
 }
 
 #[test]
-fn ratchet_enforces_new_hits_ceiling_growth_stale_entries_and_sort_order() {
+fn duplicate_matches_fail_immediately_at_zero_tolerance() {
     let src_a = r#"
         fn f1(a: Align) -> u8 {
             match a { Align::Start => 1, Align::Center => 2, Align::End => 3, Align::Stretch => 4 }
@@ -480,64 +480,10 @@ fn ratchet_enforces_new_hits_ceiling_growth_stale_entries_and_sort_order() {
     let dups = scan_sources(&[("a.rs", src_a), ("b.rs", src_b)]);
     assert_eq!(dups.len(), 1);
 
-    // 1. Empty allowlist -> fails immediately as active violation.
-    let rep_new = evaluate_duplicates_with_ratchet(&dups, &[]);
-    assert_eq!(rep_new.active_violations.len(), 1);
-    assert!(rep_new.allowlisted_violations.is_empty());
-
-    // 2. Exact allowlist entry -> 0 active violations, 1 allowlisted (for Post1B1D strict mode).
-    let allow = [AllowlistedDuplicate {
-        kind: DuplicateKind::SameDirection,
-        file_a: "a.rs",
-        symbol_a: "f1",
-        file_b: "b.rs",
-        symbol_b: "f2",
-        enum_name: "Align",
-        expected_count: 1,
-        tracking: "test",
-        reason: "legacy",
-    }];
-    let rep_ok = evaluate_duplicates_with_ratchet(&dups, &allow);
-    assert!(rep_ok.active_violations.is_empty(), "{:?}", rep_ok.active_violations);
-    assert_eq!(rep_ok.allowlisted_violations.len(), 1);
-
-    // 3. Stale allowlist entry (duplicate removed) -> fails immediately!
-    let rep_stale = evaluate_duplicates_with_ratchet(&[], &allow);
-    assert_eq!(rep_stale.active_violations.len(), 1);
-    assert!(rep_stale.active_violations[0].reason.contains("Stale"));
-
-    // 4. Ceiling exceeded (2nd duplicate in same symbol pair) -> fails immediately!
-    let two_dups = vec![dups[0].clone(), dups[0].clone()];
-    let rep_grew = evaluate_duplicates_with_ratchet(&two_dups, &allow);
-    assert_eq!(rep_grew.active_violations.len(), 1);
-    assert!(rep_grew.active_violations[0].reason.contains("grew to 2"));
-
-    // 5. Unsorted / zero-count allowlist -> fails immediately!
-    let bad_allow = [
-        AllowlistedDuplicate {
-            kind: DuplicateKind::Mirrored,
-            file_a: "z.rs",
-            symbol_a: "z",
-            file_b: "z.rs",
-            symbol_b: "z2",
-            enum_name: "Z",
-            expected_count: 0,
-            tracking: "test",
-            reason: "bad",
-        },
-        allow[0],
-    ];
-    let rep_bad = evaluate_duplicates_with_ratchet(&dups, &bad_allow);
-    assert!(
-        rep_bad.active_violations.iter().any(|v| v.reason.contains("strictly sorted")),
-        "unsorted allowlist must fail: {:?}",
-        rep_bad.active_violations
-    );
-    assert!(
-        rep_bad.active_violations.iter().any(|v| v.reason.contains("expected_count == 0")),
-        "zero-count allowlist entry must fail: {:?}",
-        rep_bad.active_violations
-    );
+    let violations = format_duplicate_violations(&dups);
+    assert_eq!(violations.len(), 1);
+    assert!(violations[0].reason.contains("Duplicated enum match/assignment dispatch on `Align`"));
+    assert!(format_duplicate_violations(&[]).is_empty());
 }
 
 #[test]

@@ -1,8 +1,6 @@
 //! `[INV:host-policy-single-source]`, part (a): fingerprints of policy families that hosts
-//! re-implement per language. A match outside the family's owner fails unless it is in
-//! [`POLICY_FAMILY_BASELINE`], the snapshot of today's copies keyed on `(family, path, count)`:
-//! a file with more matches than its row fails, one with fewer must lower the row, and a row
-//! whose matches are gone fails as stale. Each slice that deletes a copy deletes its row.
+//! re-implement per language. Every match outside the family's owner (and approved vector-checked
+//! [`NO_FFI_TARGETS`]) fails immediately at zero tolerance.
 //!
 //! Scanned: production code of every language under `hosts/`, `packages/core/host-*`,
 //! `packages/modules/`, `packages/backends/`, and `packages/packs/`, with comments and string /
@@ -17,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use regex::Regex;
 
-use super::{count_violation, why_violations, Slice};
+use super::why_violations;
 use crate::source_lexer::{strip_path, Strip};
 use crate::{RepoIndex, Violation};
 
@@ -37,19 +35,6 @@ pub const POLICY_FAMILIES: &[PolicyFamily] = &[
         pattern: r"\b(PendingUrl\w*|IncomingUrls)\b",
     },
 ];
-
-/// A known copy of a family: `count` matches in `path`, retired by `slice`.
-#[derive(Clone, Copy, Debug)]
-pub struct FamilyCopy {
-    pub family: &'static str,
-    pub path: &'static str,
-    pub count: usize,
-    pub slice: Slice,
-}
-
-/// Strict-mode lock: zero host-copied policy families remain (Dart Web `adapter.dart` is
-/// tracked under [`NO_FFI_TARGETS`]). Never add to this table.
-pub const POLICY_FAMILY_BASELINE: &[FamilyCopy] = &[];
 
 /// Non-FFI runtime targets (e.g. Flutter Web / `dart2js`) allowed to keep a vector-checked copy
 /// of a policy family (`docs/design/backend-slimming.md` §7 Q2). Every target must contain zero
@@ -122,31 +107,26 @@ pub fn family_matches(families: &[PolicyFamily], sources: &[(String, String)]) -
     out
 }
 
-/// The shrink-only baseline check, allowing reviewed [`NO_FFI_TARGETS`] vector-checked copies.
+/// Zero-tolerance family check, allowing reviewed [`NO_FFI_TARGETS`] vector-checked copies.
 pub fn check_policy_families(
     families: &[PolicyFamily],
-    baseline: &[FamilyCopy],
     no_ffi: &[NoFfiTarget],
     sources: &[(String, String)],
 ) -> Vec<Violation> {
     let mut v = Vec::new();
     let mut seen = BTreeSet::new();
-    for ((family, rel), (count, line)) in family_matches(families, sources) {
+    for ((family, rel), (_count, line)) in family_matches(families, sources) {
         seen.insert((family, rel.clone()));
         if no_ffi.iter().any(|t| t.family == family && t.path == rel) {
             continue;
         }
         let owner = families.iter().find(|f| f.family == family).map_or("", |f| f.owner);
-        let copy_reason = || format!("hand copy of the `{family}` policy family: consume it from {owner} through a scene fact, Direct-FFI or generated nv_policy! constants");
-        match baseline.iter().find(|c| c.family == family && c.path == rel) {
-            None => v.push(Violation::new(&rel, line, "", copy_reason())),
-            Some(c) => v.extend(count_violation(&rel, family, count, c.count, "POLICY_FAMILY_BASELINE", copy_reason)),
-        }
-    }
-    for c in baseline {
-        if !seen.contains(&(c.family, c.path.to_string())) {
-            v.push(Violation::new(c.path, 0, c.family, "stale POLICY_FAMILY_BASELINE row: the copy is gone, delete the row"));
-        }
+        v.push(Violation::new(
+            &rel,
+            line,
+            "",
+            format!("hand copy of the `{family}` policy family: consume it from {owner} through a scene fact, Direct-FFI or generated nv_policy! constants"),
+        ));
     }
     for t in no_ffi {
         if !seen.contains(&(t.family, t.path.to_string())) {

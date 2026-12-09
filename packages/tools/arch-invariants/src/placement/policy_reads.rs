@@ -5,35 +5,15 @@
 //! of that language (comments and strings blanked by the shared [`crate::source_lexer`], generated
 //! files excluded) must mention each symbol of [`nativeview_codegen::policy_read_symbols`] (`NV_NAME`
 //! for C, `Nv<Family>Policy.member` elsewhere) at least once. A consumer that keeps its own value
-//! instead, or applies no such policy at all, fails: either way the hosts diverge. The check is
+//! instead, or applies no such policy at all, fails immediately at zero tolerance. The check is
 //! lexical: a qualified mention in code counts, whether or not the value reaches the logic, and a
-//! Java `import static` of the member plus a bare use does not (consumers qualify the read). Known
-//! gaps are central [`POLICY_READ_GAPS`] rows with the slice that closes them; a row whose symbol
-//! is mentioned (or whose consumer / constant no longer exists) is stale.
-
-use std::collections::BTreeSet;
+//! Java `import static` of the member plus a bare use does not (consumers qualify the read).
 
 use nativeview_abi::policy::Policy;
 use regex::Regex;
 
 use super::host_policy::scan_stripped_sources;
-use super::{why_violations, Slice};
 use crate::{RepoIndex, Violation};
-
-/// A consumer that does not read one constant yet.
-#[derive(Clone, Copy, Debug)]
-pub struct PolicyReadGap {
-    /// The consumer's path prefix.
-    pub consumer: &'static str,
-    /// The Rust constant it does not read.
-    pub name: &'static str,
-    pub retired_by: Slice,
-    pub why: &'static str,
-}
-
-
-/// Strict-mode lock: every registered policy consumer reads every generated symbol. Never add to this table.
-pub const POLICY_READ_GAPS: &[PolicyReadGap] = &[];
 
 /// Stripped production sources under every consumer path of `policies`.
 pub fn scan_policy_consumer_sources(idx: &RepoIndex, policies: &[&Policy]) -> Vec<(String, String)> {
@@ -54,10 +34,9 @@ fn symbol_regex(container: Option<&str>, member: &str) -> Regex {
     })
 }
 
-/// Every unread symbol without a gap row fails; every gap row must still be a gap.
-pub fn check_policy_reads(policies: &[&Policy], gaps: &[PolicyReadGap], sources: &[(String, String)]) -> Vec<Violation> {
+/// Zero-tolerance check: every registered consumer must read every generated symbol.
+pub fn check_policy_reads(policies: &[&Policy], sources: &[(String, String)]) -> Vec<Violation> {
     let mut v = Vec::new();
-    let mut live_gaps = BTreeSet::new();
     for policy in policies {
         for consumer in policy.consumers {
             let files: Vec<&(String, String)> = sources
@@ -72,31 +51,16 @@ pub fn check_policy_reads(policies: &[&Policy], gaps: &[PolicyReadGap], sources:
             for symbol in nativeview_codegen::policy_read_symbols(policy, consumer.lang) {
                 let re = symbol_regex(symbol.container.as_deref(), &symbol.member);
                 let read = files.iter().any(|(_, text)| re.is_match(text));
-                let gap = gaps.iter().position(|g| g.consumer == consumer.path && g.name == symbol.constant);
-                let spelled = symbol.container.as_ref().map_or_else(|| symbol.member.clone(), |c| format!("{c}.{}", symbol.member));
-                match (read, gap) {
-                    (true, Some(_)) => v.push(Violation::new(consumer.path, 0, symbol.constant, format!("`{spelled}` is mentioned now: delete the stale POLICY_READ_GAPS row"))),
-                    (true, None) => {}
-                    (false, Some(i)) => {
-                        live_gaps.insert(i);
-                    }
-                    (false, None) => v.push(Violation::new(
+                if !read {
+                    let spelled = symbol.container.as_ref().map_or_else(|| symbol.member.clone(), |c| format!("{c}.{}", symbol.member));
+                    v.push(Violation::new(
                         consumer.path,
                         0,
                         symbol.constant,
                         format!("`{}` consumer never mentions the generated `{spelled}` (qualified) in code: read it instead of a local value (or apply the policy)", policy.family),
-                    )),
+                    ));
                 }
             }
-        }
-    }
-    for (i, g) in gaps.iter().enumerate() {
-        v.extend(why_violations(g.consumer, g.name, g.why, None));
-        let known = policies.iter().any(|p| p.consumers.iter().any(|c| c.path == g.consumer) && p.constants.iter().any(|c| c.name == g.name));
-        if !known {
-            v.push(Violation::new(g.consumer, 0, g.name, "POLICY_READ_GAPS row names no registered consumer / constant: delete it"));
-        } else if !live_gaps.contains(&i) && !v.iter().any(|x| x.path == g.consumer && x.snippet == g.name) {
-            v.push(Violation::new(g.consumer, 0, g.name, "stale POLICY_READ_GAPS row: delete it"));
         }
     }
     v

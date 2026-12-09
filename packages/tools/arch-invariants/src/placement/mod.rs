@@ -55,7 +55,7 @@ pub fn why_violations(at: &str, name: &str, why: &str, banned: Option<&[Vec<Stri
         v.push(Violation::new(at, 0, name, format!("`why` must justify the entry in >= {MIN_WHY_CHARS} characters")));
     }
     if let Some(token) = banned.and_then(|tokens| matching_token(tokens, why)) {
-        v.push(Violation::new(at, 0, why, format!("`why` names capability token `{token}`: capability code is Pending or belongs in packages/modules")));
+        v.push(Violation::new(at, 0, why, format!("`why` names capability token `{token}`: capability code belongs in packages/modules")));
     }
     v
 }

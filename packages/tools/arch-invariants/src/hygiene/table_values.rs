@@ -18,9 +18,6 @@ use crate::{RepoIndex, Violation};
 
 const ROOTS: &[&str] = &["packages", "examples", "hosts"];
 
-/// Strict-mode lock: zero hand-written table value mirrors remain. Never add to this table.
-pub const PENDING_TABLE_MIRRORS: &[(&str, &str)] = &[];
-
 #[derive(Clone)]
 struct Named {
     file: String,
@@ -106,11 +103,9 @@ fn collect(items: &[Item], file: &str, test: bool, out: &mut Vec<Named>) {
     }
 }
 
-/// Pure core over each crate's sources (keyed by crate), skipping [`PENDING_TABLE_MIRRORS`]
-/// and failing on pending rows that no longer violate.
-pub fn table_value_mirrors(crates: &BTreeMap<String, Vec<CrateFile>>, pending: &[(&str, &str)]) -> Vec<Violation> {
+/// Pure zero-tolerance core over each crate's sources (keyed by crate).
+pub fn table_value_mirrors(crates: &BTreeMap<String, Vec<CrateFile>>) -> Vec<Violation> {
     let mut violations = Vec::new();
-    let mut pending_hit = BTreeSet::new();
     for files in crates.values() {
         if !files.iter().any(|(_, raw, test)| !*test && raw.contains("NvTable")) {
             continue;
@@ -121,10 +116,6 @@ pub fn table_value_mirrors(crates: &BTreeMap<String, Vec<CrateFile>>, pending: &
         }
         for table in structs.iter().filter(|s| s.table && !s.test && s.fields.len() >= 2) {
             for mirror in structs.iter().filter(|s| !s.table && s.derived && s.fields == table.fields) {
-                if let Some(p) = pending.iter().find(|(f, i)| *f == mirror.file && *i == mirror.ident) {
-                    pending_hit.insert(*p);
-                    continue;
-                }
                 violations.push(Violation::new(
                     &mirror.file,
                     mirror.line,
@@ -136,14 +127,6 @@ pub fn table_value_mirrors(crates: &BTreeMap<String, Vec<CrateFile>>, pending: &
                 ));
             }
         }
-    }
-    for (file, ident) in pending.iter().filter(|p| !pending_hit.contains(*p)) {
-        violations.push(Violation::new(
-            *file,
-            0,
-            *ident,
-            format!("`{ident}` no longer mirrors an NvTable here: delete its `PENDING_TABLE_MIRRORS` row ([INV:generated-table-values])"),
-        ));
     }
     violations
 }
@@ -163,20 +146,20 @@ pub fn check_no_hand_written_table_values(idx: &RepoIndex) -> Vec<Violation> {
         crates.entry(dir).or_default().push((rel, raw, test));
     }
     crates.retain(|dir, _| table_crates.contains(dir));
-    table_value_mirrors(&crates, PENDING_TABLE_MIRRORS)
+    table_value_mirrors(&crates)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn run_with(files: &[(&str, &str, bool)], pending: &[(&str, &str)]) -> Vec<Violation> {
+    fn run_files(files: &[(&str, &str, bool)]) -> Vec<Violation> {
         let files = files.iter().map(|(p, s, t)| ((*p).to_owned(), (*s).to_owned(), *t)).collect();
-        table_value_mirrors(&BTreeMap::from([("c".to_owned(), files)]), pending)
+        table_value_mirrors(&BTreeMap::from([("c".to_owned(), files)]))
     }
 
     fn run(src: &str) -> Vec<Violation> {
-        run_with(&[("c/src/lib.rs", src, false)], &[])
+        run_files(&[("c/src/lib.rs", src, false)])
     }
 
     const TABLE: &str = "#[derive(NvTable)] #[nv_table(name = \"t\")] pub struct Toggle { #[effect(paint)] pub checked: bool, #[effect(paint)] pub label: Str }";
@@ -201,16 +184,10 @@ mod tests {
     }
 
     #[test]
-    fn test_only_tables_are_ignored_and_pending_rows_must_stay_live() {
+    fn test_only_tables_are_ignored() {
         let mirror = "#[derive(Clone, Copy)] pub struct Size { pub checked: bool, pub label: u8 }";
         // A table in test tooling or a `#[cfg(test)]` module does not claim production field names.
-        assert!(run_with(&[("c/tests/t.rs", TABLE, true), ("c/src/lib.rs", mirror, false)], &[]).is_empty());
+        assert!(run_files(&[("c/tests/t.rs", TABLE, true), ("c/src/lib.rs", mirror, false)]).is_empty());
         assert!(run(&format!("#[cfg(test)] mod tests {{ {TABLE} }} {mirror}")).is_empty());
-        // A pending row silences exactly its mirror and fails once the mirror is gone.
-        let pending = [("c/src/lib.rs", "Size")];
-        assert!(run_with(&[("c/src/lib.rs", &format!("{TABLE} {mirror}"), false)], &pending).is_empty());
-        let stale = run_with(&[("c/src/lib.rs", TABLE, false)], &pending);
-        assert_eq!(stale.len(), 1, "{stale:?}");
-        assert!(stale[0].reason.contains("PENDING_TABLE_MIRRORS"), "{}", stale[0].reason);
     }
 }

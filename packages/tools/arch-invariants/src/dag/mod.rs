@@ -43,9 +43,6 @@ pub const APPROVED_HOST_CARGO_TOMLS: &[&str] = &[
     "hosts/web-shell/Cargo.toml",
 ];
 
-/// Pre-existing runtime `serde_json` allowlist (empty: `nativeview-codegen` reads no JSON since Track 1B-1e).
-const PENDING_CLEANUP_SERDE_JSON: &[(&str, &str)] = &[];
-
 pub(crate) const TARGET_TRIPLES_ALL: &[&str] = &[
     "x86_64-unknown-linux-gnu",
     "aarch64-apple-darwin",
@@ -426,8 +423,6 @@ pub fn check_core_zero_platform_crates(graph: &PackageGraph) -> Vec<Violation> {
 }
 
 pub fn check_zero_serde_json(graph: &PackageGraph) -> Vec<Violation> {
-    let pending: BTreeSet<&str> = PENDING_CLEANUP_SERDE_JSON.iter().map(|(p, _)| *p).collect();
-    let mut seen_pending = BTreeSet::new();
     let mut violations = Vec::new();
 
     for pkg in graph.workspace().iter() {
@@ -444,32 +439,16 @@ pub fn check_zero_serde_json(graph: &PackageGraph) -> Vec<Violation> {
             if let Ok(dep) = graph.metadata(dep_id)
                 && dep.name() == "serde_json"
             {
-                if pending.contains(pkg.name()) {
-                    seen_pending.insert(pkg.name().to_string());
-                } else {
-                    violations.push(Violation::new(
-                        rel_manifest(&pkg),
-                        1,
-                        chain.join(" -> "),
-                        "Runtime/build `serde_json` dependency is banned in packages/{core,backends,modules}/*",
-                    ));
-                }
+                violations.push(Violation::new(
+                    rel_manifest(&pkg),
+                    1,
+                    chain.join(" -> "),
+                    "Runtime/build `serde_json` dependency is banned in packages/{core,backends,modules}/*",
+                ));
             }
         }
     }
 
-    for &(pkg_name, track) in PENDING_CLEANUP_SERDE_JSON {
-        if !seen_pending.contains(pkg_name) {
-            violations.push(Violation::new(
-                "packages/tools/arch-invariants/src/dag/mod.rs",
-                0,
-                pkg_name,
-                format!(
-                    "`PENDING_CLEANUP_SERDE_JSON` entry `{pkg_name}` ({track}) no longer depends on `serde_json` — remove it"
-                ),
-            ));
-        }
-    }
     violations
 }
 
