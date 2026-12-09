@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Default desktop shell modules (override with -DNV_MODULES="" for zero-plugin builds).
-set(NV_MODULES "image;text-input;button;svg;canvas;toggle;checkbox;slider;select;date-picker;segmented-control;color-picker;time-picker;stepper;gauge;progress;date-text;charts;notifications;share;web-auth;webview;video" CACHE STRING "Semicolon-separated NV modules linked into nv-gtk-shell")
+set(NV_MODULES "image;text-input;button;svg;canvas;gpu-canvas;toggle;checkbox;slider;select;date-picker;segmented-control;color-picker;time-picker;stepper;gauge;progress;date-text;charts;notifications;share;web-auth;webview;video" CACHE STRING "Semicolon-separated NV modules linked into nv-gtk-shell")
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NvDesktopToolkits.cmake")
 nv_enable_apple_objc_if_needed()
@@ -142,10 +142,23 @@ nv_set_desktop_warnings(nv_gtk_native_component_test)
 target_link_libraries(nv_gtk_native_component_test PRIVATE nv::native_component_gtk nv::backend_gtk nv::host_test_support)
 add_test(NAME gtk_native_component_test COMMAND nv_gtk_native_component_test)
 
+if(NOT TARGET nv::gpu_canvas_gtk)
+  add_subdirectory(
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/gpu-canvas/gtk"
+    "${CMAKE_BINARY_DIR}/nv_gpu_canvas_gtk"
+  )
+endif()
+add_executable(nv_gtk_gpu_surface_test
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/gpu-canvas/gtk/tests/component.cpp"
+)
+nv_set_desktop_warnings(nv_gtk_gpu_surface_test)
+target_link_libraries(nv_gtk_gpu_surface_test PRIVATE nv::gpu_canvas_gtk nv::backend_gtk nv::host_test_support)
+add_test(NAME gtk_gpu_surface_test COMMAND nv_gtk_gpu_surface_test)
+
 add_executable(nv_gtk_pack_conformance_test tests/pack_conformance.cpp)
 nv_set_desktop_warnings(nv_gtk_pack_conformance_test)
 target_link_libraries(nv_gtk_pack_conformance_test PRIVATE nv::backend_gtk nv::host_test_support)
 nv_configure_host_modules(TARGET nv_gtk_pack_conformance_test HOST gtk SCOPE PRIVATE EXPLICIT_MODULES MODULES "canvas;svg;shader;gauge;charts")
 add_test(NAME gtk_pack_conformance_test COMMAND nv_gtk_pack_conformance_test)
 
-nv_host_sanitize(nv_backend_gtk nv_gtk_shell nv_gtk_shell_test nv_gtk_backend_consumer_check nv_native_component_gtk nv_gtk_native_component_test nv_gtk_pack_conformance_test)
+nv_host_sanitize(nv_backend_gtk nv_gtk_shell nv_gtk_shell_test nv_gtk_backend_consumer_check nv_native_component_gtk nv_gtk_native_component_test nv_gpu_canvas_host nv_gpu_canvas_gtk nv_gtk_gpu_surface_test nv_gtk_pack_conformance_test)

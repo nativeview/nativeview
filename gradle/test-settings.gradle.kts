@@ -81,6 +81,8 @@ val testProjects = linkedMapOf(
     "nativeview-gauge-android" to "packages/modules/gauge/android",
     "nativeview-gauge-compose" to "packages/modules/gauge/compose",
     "nativeview-gauge-example-android" to "packages/modules/gauge/example/android",
+    "nativeview-gpu-canvas-android" to "packages/modules/gpu-canvas/android",
+    "nativeview-gpu-canvas-compose" to "packages/modules/gpu-canvas/compose",
     "nativeview-haptics-android" to "packages/modules/haptics/android",
     "nativeview-haptics-compose" to "packages/modules/haptics/compose",
     "nativeview-haptics-example-android" to "packages/modules/haptics/example/android",

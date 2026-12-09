@@ -69,6 +69,9 @@ class WinDirectModulesBundle {
   [[nodiscard]] desktop_menu::WinDesktopMenuHost& desktop_menu() noexcept { return desktop_menu_; }
   [[nodiscard]] app_scene::WinAppSceneHost& app_scene() noexcept { return app_scene_; }
   [[nodiscard]] auto* camera_core() noexcept { return optional_modules_.camera_core(); }
+  [[nodiscard]] nv::host_modules::OptionalDirectModules& optional_modules() noexcept {
+    return optional_modules_;
+  }
 
  private:
   clipboard_win::WinClipboardHost clipboard_;

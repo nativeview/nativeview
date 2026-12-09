@@ -163,7 +163,8 @@ class QtHost {
   bool dispatch_focus(uint32_t node_id, bool focused);
   bool dispatch_key(uint32_t node_id, NvInteractionEvent kind, std::string_view key, std::string_view code = {},
                     uint32_t flags = 0u, uint32_t key_code = 0u);
-  /// Generic hooks for `NativeViewComponent` plugins (zero plugin-specific knowledge in core).
+  /// Generic hooks for `NativeViewComponent` / `QtPaintComponent` plugins (zero plugin-specific knowledge in core).
+  void request_node_paint(uint32_t node_id) noexcept { invalidate_node_paint(node_id); }
   virtual void update_native_semantics(uint32_t node_id, const std::function<void(NodeSemantics&)>& fn) {
     (void)node_id;
     (void)fn;

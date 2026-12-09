@@ -67,6 +67,7 @@ set(_nv_direct_jni_sources
   "${NV_REPO_ROOT}/packages/modules/haptics/android/jni/HapticsHybridJni.generated.cpp"
   "${NV_REPO_ROOT}/packages/modules/web-auth/android/jni/WebAuthHybridJni.generated.cpp"
   "${NV_REPO_ROOT}/packages/modules/share/android/jni/ShareHybridJni.generated.cpp"
+  "${NV_REPO_ROOT}/packages/modules/gpu-canvas/android/jni/GpuCanvasHybridJni.generated.cpp"
 )
 set(_nv_direct_module_includes
   "${NV_REPO_ROOT}/packages/modules/app-scene/cxx/include"
@@ -89,6 +90,8 @@ set(_nv_direct_module_includes
   "${NV_REPO_ROOT}/packages/modules/web-auth/cxx/include/nv/web_auth"
   "${NV_REPO_ROOT}/packages/modules/share/cxx/include"
   "${NV_REPO_ROOT}/packages/modules/share/cxx/include/nv/share"
+  "${NV_REPO_ROOT}/packages/modules/gpu-canvas/cxx/include"
+  "${NV_REPO_ROOT}/packages/modules/gpu-canvas/cxx/include/nv/gpu_canvas"
   "${NV_REPO_ROOT}/packages/modules/image/cxx/include"
 )
 
@@ -105,6 +108,7 @@ add_library(nv_android_shell SHARED
   # Pure-Java Android Share & WebAuth Direct-FFI leaves (`ShareNative`, `WebAuthNative`) for zero-Kotlin `android-view`.
   "${NV_REPO_ROOT}/packages/modules/share/android/jni/Core.cpp"
   "${NV_REPO_ROOT}/packages/modules/web-auth/android/jni/Core.cpp"
+  "${NV_REPO_ROOT}/packages/modules/gpu-canvas/android/jni/Core.cpp"
 )
 target_include_directories(nv_android_shell PRIVATE
   "${NV_JAVA_CONTRACT_DIR}"
@@ -180,6 +184,8 @@ if(NOT ANDROID)
       "${NV_REPO_ROOT}/packages/modules/image/android/src/main/java/io/github/nativeview/modules/image/generated/NvImageCacheAbi.java"
       "${NV_REPO_ROOT}/packages/modules/image/android/src/main/java/io/github/nativeview/modules/image/generated/NvImageCachePolicy.java"
       "${NV_REPO_ROOT}/packages/modules/image/android/src/main/java/io/github/nativeview/modules/image/generated/NvImageTables.java"
+      "${NV_REPO_ROOT}/packages/modules/gpu-canvas/android/src/main/java/io/github/nativeview/modules/gpu_canvas/generated/NvGpuCanvasTables.java"
+      "${NV_REPO_ROOT}/packages/modules/gpu-canvas/android/src/main/java/io/github/nativeview/modules/gpu_canvas/GpuSurfaceNative.java"
       "${NV_REPO_ROOT}/packages/modules/text-input/android/src/main/java/io/github/nativeview/modules/textinput/generated/NvTextInputTables.java")
     set(NV_JVM_CLASSES "${CMAKE_CURRENT_BINARY_DIR}/jvm-classes")
     add_custom_command(
@@ -240,6 +246,7 @@ if(NOT ANDROID)
           "${NV_REPO_ROOT}/packages/modules/haptics/android/src/main/kotlin/io/github/nativeview/hybrid/HapticsHybridSpec.generated.kt"
           "${NV_REPO_ROOT}/packages/modules/web-auth/android/src/main/kotlin/io/github/nativeview/hybrid/WebAuthHybridSpec.generated.kt"
           "${NV_REPO_ROOT}/packages/modules/share/android/src/main/kotlin/io/github/nativeview/hybrid/ShareHybridSpec.generated.kt"
+          "${NV_REPO_ROOT}/packages/modules/gpu-canvas/android/src/main/kotlin/io/github/nativeview/hybrid/GpuCanvasHybridSpec.generated.kt"
           "${CMAKE_CURRENT_SOURCE_DIR}/tests/jvm/io/github/nativeview/android/jni/DirectFfiJniTest.kt"
         )
         set(NV_KOTLIN_JAR "${CMAKE_CURRENT_BINARY_DIR}/nv-direct-ffi-jni-test.jar")

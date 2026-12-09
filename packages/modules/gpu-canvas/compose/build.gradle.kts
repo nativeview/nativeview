@@ -1,0 +1,41 @@
+plugins {
+    id("com.android.library")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+group = "io.github.nativeview"
+version = providers.gradleProperty("nativeviewVersion").getOrElse("0.1.0")
+
+android {
+    namespace = "io.github.nativeview.modules.gpu_canvas.compose"
+    compileSdk = 36
+
+    defaultConfig {
+        minSdk = 24
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = false
+    }
+}
+
+dependencies {
+    api("io.github.nativeview:nativeview-gpu-canvas-android")
+    api("io.github.nativeview:nativeview-backend-compose")
+
+    val composeBom = platform("androidx.compose:compose-bom:2025.05.00")
+    implementation(composeBom)
+    implementation("androidx.compose.runtime:runtime")
+    implementation("androidx.compose.ui:ui")
+}

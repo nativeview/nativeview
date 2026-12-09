@@ -98,8 +98,8 @@ nv::qt::NvQtQuickItem* create_quick_view_item(
 int run_shell(QApplication& qapp, LaunchOptions& o, NvQtDirectModules& direct_modules,
               const std::optional<nv::host::AppModule>& shared_mod) {
   NvQtWindowManager wm;
-  wm.setHostInitializer([](QtHost& host) {
-    nv::host_modules::register_component_plugins(host);
+  wm.setHostInitializer([&direct_modules](QtHost& host) {
+    nv::host_modules::register_component_plugins(host, direct_modules.optional_modules());
     (void)nv::motion::install_declarative_hook(host.session().runtime().api(), host.session().runtime().handle());
   });
   NvQtStatePersister persister(wm, o);

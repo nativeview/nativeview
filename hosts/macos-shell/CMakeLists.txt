@@ -9,7 +9,7 @@ set(CMAKE_OBJCXX_STANDARD 20)
 set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-set(NV_MODULES "svg;canvas;image;text-input;button;toggle;progress;checkbox;slider;select;date-picker;time-picker;stepper;segmented-control;color-picker;notifications;share;web-auth" CACHE STRING "Semicolon-separated optional NV modules to link into host shells (e.g. svg;canvas;image;text-input;button;toggle;progress;checkbox;slider;select;date-picker;time-picker;stepper;segmented-control;color-picker;notifications;share;web-auth;camera;blur;video;webview)")
+set(NV_MODULES "svg;canvas;gpu-canvas;image;text-input;button;toggle;progress;checkbox;slider;select;date-picker;time-picker;stepper;segmented-control;color-picker;notifications;share;web-auth" CACHE STRING "Semicolon-separated optional NV modules to link into host shells (e.g. svg;canvas;gpu-canvas;image;text-input;button;toggle;progress;checkbox;slider;select;date-picker;time-picker;stepper;segmented-control;color-picker;notifications;share;web-auth;camera;blur;video;webview)")
 
 # `nv::host_cxx` + `nv::runtime`.
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NvHostStack.cmake")
@@ -282,6 +282,12 @@ target_compile_options(nv_apple_color_picker_plugin_test PRIVATE -fobjc-arc -Wal
 target_link_libraries(nv_apple_color_picker_plugin_test PRIVATE nv::color_picker_apple nv_test_macos_shell)
 add_test(NAME apple_color_picker_plugin_test COMMAND nv_apple_color_picker_plugin_test)
 
+add_executable(nv_apple_gpu_canvas_plugin_test
+  "${NV_MODULES_DIR}/gpu-canvas/apple/Tests/plugin.mm")
+target_compile_options(nv_apple_gpu_canvas_plugin_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
+target_link_libraries(nv_apple_gpu_canvas_plugin_test PRIVATE nv::gpu_canvas_apple nv_test_macos_shell)
+add_test(NAME apple_gpu_canvas_plugin_test COMMAND nv_apple_gpu_canvas_plugin_test)
+
 add_executable(nv_apple_native_component_test
   "${NV_MODULES_DIR}/native-component/apple/Tests/behavior.mm")
 target_compile_options(nv_apple_native_component_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
@@ -351,4 +357,7 @@ nv_host_sanitize(
   nv_apple_color_picker_plugin_test
   nv_native_component_apple
   nv_apple_native_component_test
+  nv_gpu_canvas_host
+  nv_gpu_canvas_apple
+  nv_apple_gpu_canvas_plugin_test
 )

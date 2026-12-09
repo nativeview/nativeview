@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Default desktop shell modules (override with -DNV_MODULES="" for zero-plugin builds).
-set(NV_MODULES "image;text-input;button;svg;canvas;toggle;checkbox;slider;select;date-picker;segmented-control;color-picker;time-picker;stepper;gauge;progress;date-text;charts;notifications;share;web-auth;webview;video" CACHE STRING "Semicolon-separated NV modules linked into nv-windows-shell")
+set(NV_MODULES "image;text-input;button;svg;canvas;gpu-canvas;toggle;checkbox;slider;select;date-picker;segmented-control;color-picker;time-picker;stepper;gauge;progress;date-text;charts;notifications;share;web-auth;webview;video" CACHE STRING "Semicolon-separated NV modules linked into nv-windows-shell")
 
 option(NV_WITH_RNW_FABRIC "Build the react-native-windows 0.83+ Composition Fabric component (nv_rnw_component)" OFF)
 set(RNW_GENERATED_DIR "" CACHE PATH "react-native-windows C++/WinRT generated headers (winrt/Microsoft.ReactNative.Composition.h)")
@@ -286,7 +286,20 @@ nv_set_desktop_warnings(nv_windows_backend_consumer_check)
 target_link_libraries(nv_windows_backend_consumer_check PRIVATE nv::backend_windows)
 add_test(NAME windows_backend_consumer_check COMMAND nv_windows_backend_consumer_check)
 
-nv_host_sanitize(nv_backend_windows nv_windows_shell_test nv_windows_backend_consumer_check)
+if(NOT TARGET nv::gpu_canvas_windows)
+  add_subdirectory(
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/gpu-canvas/windows"
+    "${CMAKE_BINARY_DIR}/nv_gpu_canvas_windows"
+  )
+endif()
+add_executable(nv_windows_gpu_surface_test
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/gpu-canvas/windows/tests/component.cpp"
+)
+nv_set_desktop_warnings(nv_windows_gpu_surface_test)
+target_link_libraries(nv_windows_gpu_surface_test PRIVATE nv::gpu_canvas_windows nv::backend_windows nv::host_test_support)
+add_test(NAME windows_gpu_surface_test COMMAND nv_windows_gpu_surface_test)
+
+nv_host_sanitize(nv_backend_windows nv_windows_shell_test nv_windows_backend_consumer_check nv_gpu_canvas_host nv_gpu_canvas_windows nv_windows_gpu_surface_test)
 if(TARGET nv_windows_shell)
   nv_host_sanitize(nv_windows_shell)
 endif()

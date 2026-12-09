@@ -76,8 +76,8 @@ void on_activate(GtkApplication* app, gpointer data) {
   }
   s->direct_modules.set_application(app);
   s->wm.set_application(app);
-  s->wm.set_host_initializer([](NvGtkHost& h) {
-    nv::host_modules::register_component_plugins(h);
+  s->wm.set_host_initializer([s](NvGtkHost& h) {
+    nv::host_modules::register_component_plugins(h, s->direct_modules.optional_modules());
     (void)nv::motion::install_declarative_hook(h.session().runtime().api(), h.session().runtime().handle());
   });
   s->shared_module = nv::host::load_launch_module(api, *s, "nv-gtk-shell");

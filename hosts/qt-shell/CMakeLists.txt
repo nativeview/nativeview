@@ -7,7 +7,7 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Default desktop shell modules (override with -DNV_MODULES="" for zero-plugin builds).
-set(NV_MODULES "image;text-input;button;svg;canvas;toggle;checkbox;slider;select;date-picker;segmented-control;color-picker;time-picker;stepper;gauge;progress;date-text;charts;notifications;share;web-auth;webview;video" CACHE STRING "Semicolon-separated NV modules linked into nv-qt-shell")
+set(NV_MODULES "image;text-input;button;svg;canvas;gpu-canvas;toggle;checkbox;slider;select;date-picker;segmented-control;color-picker;time-picker;stepper;gauge;progress;date-text;charts;notifications;share;web-auth;webview;video" CACHE STRING "Semicolon-separated NV modules linked into nv-qt-shell")
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NvDesktopToolkits.cmake")
 nv_enable_apple_objc_if_needed()
@@ -191,6 +191,21 @@ if(TARGET nv::backend_qt_quick)
 
   nv_host_sanitize(nv_backend_qt_quick nv_qt_quick_test)
 endif()
+
+if(NOT TARGET nv::gpu_canvas_qt)
+  add_subdirectory(
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/gpu-canvas/qt"
+    "${CMAKE_BINARY_DIR}/nv_gpu_canvas_qt"
+  )
+endif()
+add_executable(nv_qt_gpu_surface_test
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/gpu-canvas/qt/tests/component.cpp"
+)
+nv_set_desktop_warnings(nv_qt_gpu_surface_test QT_MSVC)
+target_link_libraries(nv_qt_gpu_surface_test PRIVATE nv::gpu_canvas_qt nv::backend_qt nv::host_test_support)
+add_test(NAME qt_gpu_surface_test COMMAND nv_qt_gpu_surface_test)
+set_tests_properties(qt_gpu_surface_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+nv_host_sanitize(nv_gpu_canvas_host nv_gpu_canvas_qt nv_qt_gpu_surface_test)
 
 if(NOT TARGET nv::native_component_qt)
   add_subdirectory(

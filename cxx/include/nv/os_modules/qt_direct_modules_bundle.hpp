@@ -206,6 +206,9 @@ class QtDirectModulesBundle {
   [[nodiscard]] HapticsHost& haptics() noexcept { return haptics_; }
   [[nodiscard]] DesktopMenuHost& desktop_menu() noexcept { return desktop_menu_; }
   [[nodiscard]] AppSceneHost& app_scene() noexcept { return app_scene_; }
+  [[nodiscard]] nv::host_modules::OptionalDirectModules& optional_modules() noexcept {
+    return optional_modules_;
+  }
   [[nodiscard]] std::shared_ptr<UiDispatchGate> dispatch_gate() const noexcept {
     return dispatch_gate_;
   }

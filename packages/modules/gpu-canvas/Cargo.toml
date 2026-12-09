@@ -57,3 +57,80 @@ workspace = true
 swift_target = "NativeViewGpuCanvasApple"
 java_package = "io.github.nativeview.modules.gpu_canvas"
 tables = ["GpuSurface"]
+
+[package.metadata.nativeview.direct_host]
+optional = true
+core_accessor_name = "gpu_surface_store"
+
+[package.metadata.nativeview.direct_host.apple]
+subdir = "gpu-canvas"
+guard_target = "nv_gpu_canvas_host"
+target = "nv::gpu_canvas_host"
+raw_targets = ["nv_gpu_canvas_host"]
+include = "<nv/gpu_canvas/host.hpp>"
+members = "  nv::gpu_canvas::GpuSurfaceDirectHost gpu_surface_;\n  nv::hybrid::GpuSurfaceHostRegistration gpu_surface_reg_{gpu_surface_};\n"
+register = "    rc = gpu_surface_reg_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    gpu_surface_reg_.unregister();\n"
+core_accessor_type = "nv::gpu_canvas::FrameStore*"
+core_accessor_expr = "gpu_surface_.frame_store()"
+
+[package.metadata.nativeview.direct_host.linux]
+subdir = "gpu-canvas"
+guard_target = "nv_gpu_canvas_host"
+target = "nv::gpu_canvas_host"
+raw_targets = ["nv_gpu_canvas_host"]
+include = "<nv/gpu_canvas/host.hpp>"
+members = "  nv::gpu_canvas::GpuSurfaceDirectHost gpu_surface_;\n  nv::hybrid::GpuSurfaceHostRegistration gpu_surface_reg_{gpu_surface_};\n"
+register = "    rc = gpu_surface_reg_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    gpu_surface_reg_.unregister();\n"
+core_accessor_type = "nv::gpu_canvas::FrameStore*"
+core_accessor_expr = "gpu_surface_.frame_store()"
+
+[package.metadata.nativeview.direct_host.windows]
+subdir = "gpu-canvas"
+guard_target = "nv_gpu_canvas_host"
+target = "nv::gpu_canvas_host"
+raw_targets = ["nv_gpu_canvas_host"]
+include = "<nv/gpu_canvas/host.hpp>"
+members = "  nv::gpu_canvas::GpuSurfaceDirectHost gpu_surface_;\n  nv::hybrid::GpuSurfaceHostRegistration gpu_surface_reg_{gpu_surface_};\n"
+register = "    rc = gpu_surface_reg_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    gpu_surface_reg_.unregister();\n"
+core_accessor_type = "nv::gpu_canvas::FrameStore*"
+core_accessor_expr = "gpu_surface_.frame_store()"
+portable = true
+
+[package.metadata.nativeview.component]
+optional = true
+
+[package.metadata.nativeview.component.apple]
+subdir = "gpu-canvas/apple"
+target = "nv::gpu_canvas_apple"
+raw_targets = ["nv_gpu_canvas_host", "nv_gpu_canvas_apple"]
+header = "<nv/gpu_canvas/apple/plugin.h>"
+objc = true
+factory = "nv::gpu_canvas::apple::make_gpu_surface_plugin"
+direct_host_arg = "gpu_surface_store"
+
+[package.metadata.nativeview.component.gtk]
+subdir = "gpu-canvas/gtk"
+target = "nv::gpu_canvas_gtk"
+raw_targets = ["nv_gpu_canvas_host", "nv_gpu_canvas_gtk"]
+header = "<nv/gpu_canvas/gtk/component.hpp>"
+factory = "nv::gpu_canvas::gtk::make_gpu_surface_component"
+direct_host_arg = "gpu_surface_store"
+
+[package.metadata.nativeview.component.qt]
+subdir = "gpu-canvas/qt"
+target = "nv::gpu_canvas_qt"
+raw_targets = ["nv_gpu_canvas_host", "nv_gpu_canvas_qt"]
+header = "<nv/gpu_canvas/qt/component.hpp>"
+factory = "nv::gpu_canvas::qt::make_gpu_surface_component"
+direct_host_arg = "gpu_surface_store"
+
+[package.metadata.nativeview.component.windows]
+subdir = "gpu-canvas/windows"
+target = "nv::gpu_canvas_windows"
+raw_targets = ["nv_gpu_canvas_host", "nv_gpu_canvas_windows"]
+header = "<nv/gpu_canvas/windows/component.hpp>"
+factory = "nv::gpu_canvas::windows::make_gpu_surface_component"
+direct_host_arg = "gpu_surface_store"

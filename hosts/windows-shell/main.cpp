@@ -74,7 +74,7 @@ int screenshot(Options& o) {
         },
         &error);
     if (host != nullptr) {
-      nv::host_modules::register_component_plugins(*host);
+      nv::host_modules::register_component_plugins(*host, direct_modules.optional_modules());
       (void)nv::motion::install_declarative_hook(host->session().runtime().api(), host->session().runtime().handle());
     }
     if (host == nullptr) {
@@ -134,8 +134,8 @@ int run_window(Options& o) {
   {
     nv::win::NvWinWindowManager wm;
     wm.set_window_hooks(nv::win::make_win_shell_window_hooks());
-    wm.set_host_initializer([](NvWinHost& h) {
-      nv::host_modules::register_component_plugins(h);
+    wm.set_host_initializer([&direct_modules](NvWinHost& h) {
+      nv::host_modules::register_component_plugins(h, direct_modules.optional_modules());
       (void)nv::motion::install_declarative_hook(h.session().runtime().api(), h.session().runtime().handle());
     });
     auto& app_scene = direct_modules.app_scene();

@@ -12,9 +12,11 @@ import io.github.nativeview.host.NativeRuntime
 import io.github.nativeview.hybrid.AppSceneHostBridge
 import io.github.nativeview.hybrid.ClipboardHostBridge
 import io.github.nativeview.hybrid.FilesystemHostBridge
+import io.github.nativeview.hybrid.GpuSurfaceHostBridge
 import io.github.nativeview.hybrid.HapticsHostBridge
 import io.github.nativeview.hybrid.SecureStoreHostBridge
 import io.github.nativeview.hybrid.SystemEnvHostBridge
+import io.github.nativeview.modules.gpu_canvas.AndroidGpuSurfaceHost
 import io.github.nativeview.securestore.AndroidSecureStoreHost
 import io.github.nativeview.systemenv.AndroidSystemEnvHost
 
@@ -36,8 +38,9 @@ class NvAndroidDirectHosts(
     val secureStore = AndroidSecureStoreHost(context)
     val systemEnv = AndroidSystemEnvHost(context)
     val haptics = AndroidHapticsHost(context, activity)
+    val gpuSurface = AndroidGpuSurfaceHost()
 
-    private val regs = ArrayList<AutoCloseable>(6)
+    private val regs = ArrayList<AutoCloseable>(7)
 
     /** Registers all Direct-FFI OS leaves (and `wire_to_direct` bridges for `nv pair`) against `NvRuntimeApi` v8. */
     fun register(
@@ -54,6 +57,7 @@ class NvAndroidDirectHosts(
             regs.add(SecureStoreHostBridge.register(regFnPtr, secureStore, unregFnPtr, wireRegFnPtr))
             regs.add(SystemEnvHostBridge.register(regFnPtr, systemEnv, unregFnPtr, wireRegFnPtr))
             regs.add(HapticsHostBridge.register(regFnPtr, haptics, unregFnPtr, wireRegFnPtr))
+            regs.add(GpuSurfaceHostBridge.register(regFnPtr, gpuSurface, unregFnPtr, wireRegFnPtr))
             if (eventSinkFnPtr != 0L) {
                 appScene.attachEventSink(eventSinkFnPtr)
                 systemEnv.attachEventSink(eventSinkFnPtr)
