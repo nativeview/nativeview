@@ -4,6 +4,21 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Post-S6 Styling Follow-Ups & Slice S7 Store-Native Token Palette (`packages/core/{abi,tables,store,layout,runtime,style,style-syntax,style-macros,view}`, `packages/backends/{web,skia,swiftui}`, `packages/modules/motion`, `packages/framework/ui`, `hosts/{cxx,java,dart}`, `examples/{studio-workspace,kitchen-sink}`, `docs/content/guides/styling.mdx`)
+
+- **All-Platform `TextTransform` & `tw!` Transitions / `starting:*` (`628d364ab`, `e5fd1398e`, `ea1f00b76`)**:
+  - Added single-sourced `TextTransform` (`None`, `Uppercase`, `Lowercase`, `Capitalize`) across `Typography`, Web CSS `text-transform`, Skia, C++20/GTK4/Qt 6/Windows, Apple AppKit/UIKit/SwiftUI (fixing `NvTextTransform.none_` enum case), Android Views/Compose (`host-java` inherited `Typography.TEXT_TRANSFORM` resolution via `explicitMask`), and Flutter/Dart.
+  - Lowered `tw!` `transition-*`, `duration-*`, `delay-*`, `ease-*`, and `starting:*` utilities directly into `nv.motion` transitions and entry animations.
+- **Complete `nativeview-ui` Recipe Migration & App Dogfooding (`7eb6e6706`, `14311eebf`, `d55c482f7`, `5a2b58a3f`, `cb16a634b`, `8cb8a5e12`)**:
+  - Migrated all 22 `nativeview-ui` controls (overlays, menus, forms, disclosure, data, date, separator, and navigation) to compile-time `recipe!` skins with `RecipeTheme`, `class:` / `slots:` overrides, Web SSR `data-slot` attributes, and Skia visual tests.
+  - Dogfooded `class:`, `tw!`, `cn(...)`, `recipe!`, `ScopedTheme`, `StylePreset`, `RecipeTheme`, and `use_token(...)` across `examples/studio-workspace` and `examples/kitchen-sink` (`StylingShowcaseCard`).
+- **Slice S7 — Store-Native `TokenTable`, `StyleSpec::Semantic`, Web `var(--nv-*)` & `NvSceneView` Export (`8e0498ba2`, `c157f7e24`, `800ec333b`, `cce33aa2f`, `a4ccc9f89`)**:
+  - Added store-native `TokenTable` with zero-alloc resolution in `store`/`layout`/compositor, `SemanticColorBindings` + `StyleSpec::Semantic` + `ScopedTheme` `TokenTable` sync, Web `:root` / `[data-nv-theme]` CSS custom property emission and `var(--nv-*)` lowering, `NvSceneView` semantic-color slab resolution in `runtime`/`store`, Skia pixel verification, compositor repaint fix, and 1k-node theme-flip benchmarks.
+- **App-Developer Styling Guide (`docs/content/guides/styling.mdx`)**:
+  - Added the Styling & Theming guide covering `class:` / `tw!` / `cn`, `ThemeProvider` / `ScopedTheme` / `StylePreset`, `define_tokens!` / `create_theme!`, `use_token` / `use_length_token`, `css_theme!` / `include_css_theme!` / `nv theme import`, variant/state/transition matrices, `recipe!` / `RecipeTheme` / `nv add`, and `StyleSpec::Semantic` + `TokenTable` + Web `var(--nv-*)` theme updates.
+
+---
+
 ## General Styling System (Slices S0–S6): Compile-Time Tailwind v4 / Uniwind Utilities, Typed Slot Recipes, Scoped Themes, `nativeview-ui` Bridge, Motion Extension & CLI Tooling (`packages/core/{tables,engine,layout,store,style,style-syntax,style-macros,view,view-macros}`, `packages/backends/web`, `packages/modules/motion`, `packages/framework/ui`, `packages/nativeview`, `packages/tools/{cli,arch-invariants}`)
 
 - **Slice S0 — Zero-Rerender Engine States & `group-*` Cascade (`packages/core/{tables,engine,layout}`, `packages/backends/web`)**:

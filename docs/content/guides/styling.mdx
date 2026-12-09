@@ -1,0 +1,330 @@
+---
+title: "Styling & Theming"
+description: "Style NativeView apps with compile-time Tailwind v4 utilities, typed design tokens, ScopedTheme isolation, multi-part slot recipes, and CSS @theme import."
+order: 9
+---
+
+# Styling & Theming
+
+NativeView compiles utility classes, design tokens, and component slot recipes at Rust compile time into binary styles (`TypedStyle` / `PackedStyle`). No CSS parser or utility-string matcher ships in app binaries, and the same authored styles render on Web DOM/SSR, Skia desktop, Apple AppKit/UIKit/SwiftUI, Android Views/Compose, GTK4, Qt 6, Windows, and Flutter.
+
+See [docs/STYLE-SUPPORT.md](https://github.com/nativeview/nativeview/blob/main/docs/STYLE-SUPPORT.md) for the mechanically verified utility and variant matrix, and [`packages/nativeview/examples/05_styling_showcase.rs`](https://github.com/nativeview/nativeview/blob/main/packages/nativeview/examples/05_styling_showcase.rs) for a runnable end-to-end example.
+
+## Quick Start
+
+### `class:` in `view!`, `tw!(...)`, and `cn(...)`
+
+Pass utility strings directly to `Node` and `Text` with `class: "..."`. Use `tw!(...)` to compile reusable `StyleSpec` values outside `view!`, and `cn(...)` to compose multiple specs or conditional overrides in declaration order:
+
+```rust title="Compiling utilities with class:, tw!, and cn"
+use nativeview::prelude::*;
+
+#[component]
+pub fn StatusBanner(active: Signal<bool>) -> impl View {
+    let base_pill = tw!("px-3 py-1 rounded-full text-xs font-semibold");
+
+    view! {
+        Node(class: "flex-row items-center justify-between gap-3 p-4 rounded-lg bg-card border border-border") {
+            Text("Sync Engine", class: "text-sm font-semibold text-card-foreground")
+            Node(
+                class: move || cn((
+                    base_pill.clone(),
+                    if active.get() {
+                        tw!("bg-primary text-primary-foreground")
+                    } else {
+                        tw!("bg-muted text-muted-foreground")
+                    },
+                )),
+            ) {
+                Text(move || if active.get() { "Connected" } else { "Offline" })
+            }
+        }
+    }
+}
+```
+
+### Chaining `.class(...)` and `.style(...)`
+
+Outside `view!` macro attributes, chain `.class(...)` with `.style(...)` on `Node`, `LeafNode`, or `Text`. Explicit `.style(...)` properties compose on top of compiled utility classes:
+
+```rust title="Mixing compiled utilities with dynamic TypedStyle properties"
+use nativeview::prelude::*;
+
+fn swatch(color: ColorRgba) -> impl View {
+    Node::new()
+        .class(tw!("rounded-full border border-border shrink-0"))
+        .style(TypedStyle::new().width_px(12.0).height_px(12.0).bg(color))
+}
+```
+
+## Tokens & Theming
+
+### `ThemeProvider`, `ScopedTheme`, and `StylePreset`
+
+Wrap your app root in `ThemeProvider` (for `nativeview-ui` controls) and `ScopedTheme` (for semantic tokens in `class:` / `tw!`). NativeView ships five contrast-tested presets under `StylePreset`:
+
+- `StylePreset::Precision` — cool neutral surfaces with crisp borders
+- `StylePreset::Shadcn` — monochrome zinc palette with neutral surfaces
+- `StylePreset::Editorial` — warm paper neutrals and higher type contrast
+- `StylePreset::Soft` — rounded surfaces with softer elevation steps
+- `StylePreset::HighContrast` — elevated contrast ratios for accessibility
+
+Nest `ScopedTheme` anywhere in the tree to isolate a dark sidebar, preview card, or branded section without prop drilling:
+
+```rust title="Root presets and nested ScopedTheme isolation"
+use nativeview::prelude::*;
+
+#[component]
+pub fn AppShell() -> impl View {
+    let preset = LocalSignal::new(StylePreset::Precision);
+    let dark = Signal::new(false);
+
+    view! {
+        ThemeProvider(theme: move || preset.get().theme(dark.get())) {
+            ScopedTheme(override_with: move || Some(preset.get().override_for(dark.get()))) {
+                Node(class: "flex-col gap-4 p-6 bg-background text-foreground") {
+                    Text("Follows outer preset and light/dark mode", class: "text-base text-foreground")
+
+                    ScopedTheme(override_with: StylePreset::Shadcn.override_for(true)) {
+                        Card(class: "p-4 gap-2") {
+                            Text("Always Shadcn Dark", class: "text-sm font-semibold text-card-foreground")
+                            Button(variant: ButtonVariant::Primary, size: ButtonSize::Sm) { "Deploy" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+```
+
+### Custom Token Contracts: `define_tokens!` and `create_theme!`
+
+Define app- or module-specific tokens with `define_tokens!` and override built-in or custom tokens with `create_theme!`:
+
+```rust title="Defining custom tokens and partial theme overrides"
+use nativeview::prelude::*;
+
+define_tokens! {
+    pub mod studio_tokens {
+        colors {
+            sidebar: oklch(0.97, 0.005, 250.0),
+            xray_accent: #3b82f6,
+        }
+        spacing {
+            rail_width: 240.0,
+        }
+        radius {
+            pill: 9999.0,
+        }
+        fonts {
+            display: "Inter, sans-serif",
+        }
+    }
+}
+
+fn brand_dark_override() -> ThemeOverride {
+    create_theme! {
+        is_dark: true,
+        spacing_unit: 4.0,
+        base_radius: 10.0,
+        semantic {
+            background: oklch(0.11, 0.015, 260.0),
+            primary: #3b82f6,
+        }
+        fonts {
+            sans: "Inter, sans-serif",
+        }
+    }
+}
+```
+
+### Reading Resolved Tokens: `use_token` and `use_length_token`
+
+When painting onto a canvas, chart, shader, or dynamic `TypedStyle`, read the active scope's resolved color or length directly:
+
+```rust title="Reading active theme colors and environment lengths"
+use nativeview::prelude::*;
+
+let primary: ColorRgba = use_token(SemanticColor::Primary);
+let top_safe_inset: f32 = use_length_token(LengthExpr::SafeArea(SafeAreaEdge::Top));
+let hairline_px: f32 = use_length_token(LengthExpr::Hairline);
+```
+
+### Importing CSS `@theme` and `@variant` Stylesheets
+
+Paste Tailwind v4 or shadcn CSS variables at compile time with `css_theme!`, load a `.css` file directly with `include_css_theme!`, or convert a stylesheet into a checked Rust module with `nv theme import`:
+
+```rust title="Inline css_theme! and file-based include_css_theme!"
+use nativeview::prelude::*;
+
+fn emerald_pack() -> nativeview::style::CssThemePack {
+    css_theme! {
+        r#"
+        :root {
+            --radius: 0.75rem;
+            --background: #ecfdf5;
+            --foreground: #022c22;
+            --primary: #047857;
+            --primary-foreground: #ecfdf5;
+            --border: #6ee7b7;
+        }
+        .dark {
+            --background: #022c22;
+            --foreground: #ecfdf5;
+            --primary: #34d399;
+            --primary-foreground: #022c22;
+            --border: #10b981;
+        }
+        "#
+    }
+}
+
+// Or load from a file relative to CARGO_MANIFEST_DIR:
+// let pack = include_css_theme!("assets/theme.css");
+// Pass `pack.light().clone()` or `pack.dark().clone()` into `ScopedTheme(override_with: ...)`.
+```
+
+From the CLI, audit WCAG 2.1 / APCA contrast pairs and emit a typed Rust module:
+
+```bash
+nv theme import globals.css --out src/theme.rs --check-contrast
+nv theme import globals.css --out src/theme.rs --strict
+```
+
+## Variants, States & Transitions
+
+Variant prefixes compose left-to-right (for example `dark:md:hover:bg-primary/80`) and lower to engine state masks and media/container rules with zero runtime string parsing:
+
+| Category | Prefixes / Utilities | Notes |
+| :--- | :--- | :--- |
+| **Interactive** | `hover:` `focus-visible:` `focus-within:` `active:` `disabled:` | Evaluated directly by the engine style cascade without component rerenders |
+| **Semantic** | `open:` `checked:` `selected:` `invalid:` `read-only:` | Driven by ARIA/interaction state bits on controls and containers |
+| **Group ancestors** | `group` / `.group()` + `group-hover:` `group-focus-within:` `group-open:` | Style descendants when an ancestor marked with `group` or `.group()` changes state |
+| **Color scheme** | `dark:` `light:` `hc:` (`high-contrast:`) | Matches the active theme polarity and high-contrast mode |
+| **Responsive & container** | `sm:` `md:` `lg:` `@md/sidebar:` (with `@container/sidebar`) | Viewport breakpoints and named container size queries |
+| **Platform** | `ios:` `android:` `web:` `macos:` `windows:` `linux:` `tv:` | Conditional utilities per host platform (including `pt-safe` / `pb-kb` insets) |
+| **Typography case** | `uppercase` `lowercase` `capitalize` `normal-case` | Native text transform across Web, Skia, Apple, Android, GTK4, Qt 6, Windows, and Flutter |
+| **Transitions & entry** | `transition-*` `duration-*` `delay-*` `ease-*` `starting:*` | Lowers into `nv.motion` transitions and `@starting-style` entry animations |
+
+```rust title="Group hover, focus-within, open state, text case, and transitions"
+use nativeview::prelude::*;
+use nativeview::tables::tables::AriaTriState;
+
+#[component]
+pub fn GroupDemo(panel_open: Signal<bool>) -> impl View {
+    view! {
+        Node(
+            class: "group flex-col gap-3 p-4 rounded-lg bg-surface border border-border hover:border-primary focus-within:ring-2 focus-within:ring-ring open:bg-accent/40 transition-colors duration-150 ease-out starting:opacity-0",
+            aria: AriaProps::new().expanded(move || {
+                Some(if panel_open.get() { AriaTriState::True } else { AriaTriState::False })
+            }),
+        ) {
+            Text(
+                "Section Status",
+                class: "text-xs font-bold uppercase text-muted-foreground group-hover:text-primary",
+            )
+            Input(placeholder: "Focus to highlight the enclosing group card", value: "")
+        }
+    }
+}
+```
+
+## Component Recipes & Customization
+
+### Multi-Part Slot Recipes (`recipe!`)
+
+Use `recipe!` to define typed multi-part component skins with `slots`, `base`, `variants`, `default_variants`, `compound_variants`, `compound_slots`, and `extends`:
+
+```rust title="Defining a multi-part slot recipe and extending ButtonRecipe"
+use nativeview::prelude::*;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SwatchTone {
+    Primary,
+    Success,
+    Destructive,
+}
+
+recipe! {
+    struct SwatchRecipe {
+        slots: { root, dot, label },
+        base: {
+            root: "flex-row items-center gap-2 px-2.5 py-1.5 rounded-md border border-border bg-surface",
+            dot: "w-3 h-3 rounded-full shrink-0",
+            label: "text-xs font-semibold text-foreground",
+        },
+        variants: {
+            tone: SwatchTone {
+                Primary => { dot: "bg-primary", },
+                Success => { dot: "bg-success", },
+                Destructive => { dot: "bg-destructive", },
+            },
+        },
+        default_variants: {
+            tone: Primary,
+        },
+    }
+}
+
+recipe! {
+    pub struct PillButtonRecipe extends ButtonRecipe {
+        base: {
+            root: "rounded-full px-6",
+            label: "uppercase tracking-wide",
+        },
+    }
+}
+```
+
+### Swapping Skins with `RecipeTheme` & `RecipeThemeProvider`
+
+Every `nativeview-ui` control (22 recipe-driven controls across core controls, forms, data/disclosure, navigation, and overlays) resolves its visual skin through `RecipeTheme`. Swap a preset globally with `RecipeTheme::for_preset(...)`, replace a single control with `.with_<control>_recipe(...)`, or layer adjustments with `.extend_<control>(...)`:
+
+```rust title="Providing custom component recipes to a subtree"
+use nativeview::prelude::*;
+
+let recipes = RecipeTheme::for_preset(StylePreset::Shadcn)
+    .with_button_recipe(PillButtonRecipe);
+
+view! {
+    RecipeThemeProvider(theme: recipes) {
+        Button(
+            variant: ButtonVariant::Primary,
+            class: "shadow-sm",
+            slots: ButtonSlots::default().label(tw!("font-bold")),
+        ) {
+            "Save Changes"
+        }
+    }
+}
+```
+
+Each control also accepts `class:` (for the root element), `slots:` (for inner parts such as `ButtonSlots::default().label(...)` or `InputSlots::default().field(...)`), and emits `data-slot="<part>"` attributes on Web for inspection and testing.
+
+### Copy-In Ownership with `nv add`
+
+If your team wants local source files to edit directly instead of overriding via `RecipeTheme`, copy recipe templates into your crate with `nv add`:
+
+```bash
+nv add --list
+nv add button card input --dir src/ui
+```
+
+`nv add` writes the selected `recipe!` modules into `--dir` (default `src/ui`) and updates `mod.rs`. Use `--dry-run` to preview files or `--force` to overwrite existing files.
+
+## How Theme Updates Work
+
+Pure semantic-color utility expressions compile to `StyleSpec::Semantic`. Instead of registering a per-node reactive closure that re-runs on every theme toggle:
+
+1. **Mount once**: each node writes its semantic color bindings into the store's `TokenTable` once at mount.
+2. **Store-native resolution**: when `ScopedTheme` switches presets or light/dark mode, only the active `TokenTable` palette updates. Skia, Headless, and `libnv_runtime` (which publishes `NvSceneView` to native OS hosts) resolve semantic colors directly from `TokenTable` with zero per-node view rerenders.
+3. **Web CSS custom properties**: `WebBackend` emits `:root` and `[data-nv-theme="..."]` CSS variable rules and lowers semantic color properties to `var(--nv-*)`. Flipping a theme updates the stylesheet palette rather than mutating every DOM element.
+
+Styles that depend on layout lengths or custom Rust closures use `StyleSpec::Themed` and share cached `Arc<PackedStyle>` values per theme epoch through `ThemeStyleCache`.
+
+## Further Reading
+
+- Full utility, variant, token, and CSS `@theme` support matrix: [docs/STYLE-SUPPORT.md](https://github.com/nativeview/nativeview/blob/main/docs/STYLE-SUPPORT.md)
+- Runnable styling showcase (`StylePreset`, `ScopedTheme`, `css_theme!`, `recipe!`, `group-hover:`, `focus-within:`, `open:`, `use_token`): [`packages/nativeview/examples/05_styling_showcase.rs`](https://github.com/nativeview/nativeview/blob/main/packages/nativeview/examples/05_styling_showcase.rs)
+- Component catalog and accessibility primitives: [UI Components (`nativeview-ui`)](/guides/ui-components)

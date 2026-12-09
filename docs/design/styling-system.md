@@ -1,6 +1,6 @@
 # General Styling System Architecture
 
-Status: **Implemented (Slices S0–S7 landed)** — see [docs/STYLE-SUPPORT.md](../STYLE-SUPPORT.md) for the mechanically verified utility, variant, token, and CSS `@theme` support reference.
+Status: **Implemented (Slices S0–S7 landed)** — see [Styling & Theming Guide](../content/guides/styling.mdx) for app-developer usage and [docs/STYLE-SUPPORT.md](../STYLE-SUPPORT.md) for the mechanically verified utility, variant, token, and CSS `@theme` support reference.
 
 ## 1. Thesis & Goals
 
