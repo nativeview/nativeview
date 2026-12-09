@@ -1,8 +1,8 @@
 //! Internal validity checks for `docs/progress-history.jsonl` and parsed [`HistoryEntry`] rows.
 
-use crate::PROGRESS_HISTORY_PATH;
-use crate::model::HistoryEntry;
+use crate::model::{HistoryEntry, ProgressDoc};
 use crate::validate::{ValidationIssue, is_valid_iso_date};
+use crate::{PROGRESS_HISTORY_PATH, PROGRESS_JSON_PATH};
 
 fn validate_history_entry_seq<'a>(
     items: impl IntoIterator<Item = (usize, &'a HistoryEntry)>,
@@ -145,5 +145,42 @@ pub fn validate_history_jsonl(raw: &str) -> Vec<ValidationIssue> {
         ));
     }
 
+    out
+}
+
+/// Validates cross-file date freshness between `docs/progress.json` (`updated`) and the latest
+/// snapshot in `docs/progress-history.jsonl` so neither file silently drifts ahead of the other.
+pub fn validate_doc_history_sync(
+    doc: &ProgressDoc,
+    entries: &[HistoryEntry],
+) -> Vec<ValidationIssue> {
+    let mut out = Vec::new();
+    let Some(latest) = entries.last() else {
+        return out;
+    };
+    if !is_valid_iso_date(&doc.updated) || !is_valid_iso_date(&latest.date) {
+        return out;
+    }
+    if doc.updated.as_str() < latest.date.as_str() {
+        out.push(ValidationIssue::new(
+            PROGRESS_JSON_PATH,
+            1,
+            &doc.updated,
+            format!(
+                "`docs/progress.json` `updated` date (`{}`) is behind latest `docs/progress-history.jsonl` snapshot (`{}`); sync `docs/progress.json`",
+                doc.updated, latest.date
+            ),
+        ));
+    } else if doc.updated.as_str() > latest.date.as_str() {
+        out.push(ValidationIssue::new(
+            PROGRESS_HISTORY_PATH,
+            entries.len(),
+            &latest.date,
+            format!(
+                "Latest `docs/progress-history.jsonl` snapshot (`{}`) is behind `docs/progress.json` `updated` date (`{}`); run `cargo xtask progress snapshot`",
+                latest.date, doc.updated
+            ),
+        ));
+    }
     out
 }

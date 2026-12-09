@@ -11,7 +11,8 @@ use nativeview_progress_schema::{
     AreaKind, LeafStatus, Level, PROGRESS_HISTORY_PATH, PROGRESS_JSON_PATH, ProgressDisposition,
     ProgressDoc, RepoInventory, UiStatus, ValidationIssue, build_history_entry,
     format_history_jsonl, is_valid_iso_date, parse_history_jsonl, parse_progress_json,
-    upsert_history_entry, validate_history_entries, validate_history_jsonl, validate_progress_doc,
+    upsert_history_entry, validate_doc_history_sync, validate_history_entries,
+    validate_history_jsonl, validate_progress_doc,
 };
 
 #[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
@@ -347,7 +348,7 @@ fn run_set(
 
 fn run_snapshot(root: &Path, label: Option<String>, date: Option<String>) -> Result<(), String> {
     let date = resolve_iso_date(date)?;
-    let doc = read_progress_doc(root)?;
+    let mut doc = read_progress_doc(root)?;
     let inv = live_repo_inventory(root)?;
     let doc_issues = validate_progress_doc(&doc, &inv);
     if !doc_issues.is_empty() {
@@ -355,6 +356,18 @@ fn run_snapshot(root: &Path, label: Option<String>, date: Option<String>) -> Res
             "refusing to snapshot out-of-sync {PROGRESS_JSON_PATH}:\n  {}",
             format_issues(&doc_issues)
         ));
+    }
+    if date.as_str() < doc.updated.as_str() {
+        return Err(format!(
+            "snapshot date `{date}` cannot precede {PROGRESS_JSON_PATH} `updated` date `{}`",
+            doc.updated
+        ));
+    }
+    if doc.updated.as_str() < date.as_str() {
+        doc.updated = date.clone();
+        let content = doc.to_canonical_json_pretty().map_err(|e| e.0)?;
+        let path = root.join(PROGRESS_JSON_PATH);
+        fs::write(&path, content).map_err(|e| format!("write {}: {e}", path.display()))?;
     }
     let commit = git_head_short(root);
     let source_loc = nativeview_progress_schema::count_repo_source_loc(root);
@@ -406,7 +419,15 @@ fn run_check(root: &Path) -> Result<(), String> {
 
     let history_path = root.join(PROGRESS_HISTORY_PATH);
     match fs::read_to_string(&history_path) {
-        Ok(raw) => issues.extend(validate_history_jsonl(&raw)),
+        Ok(raw) => {
+            let hist_issues = validate_history_jsonl(&raw);
+            if hist_issues.is_empty()
+                && let Ok(entries) = parse_history_jsonl(&raw)
+            {
+                issues.extend(validate_doc_history_sync(&doc, &entries));
+            }
+            issues.extend(hist_issues);
+        }
         Err(e) => {
             return Err(format!("read {}: {e}", history_path.display()));
         }

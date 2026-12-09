@@ -291,6 +291,38 @@ fn progress_status_set_snapshot_and_check_end_to_end() {
     assert_eq!(hist2.len(), 2);
     assert_eq!(hist2[1].l2, 7);
     assert_eq!(hist2[1].ui_t1_done, 1);
+
+    // 5. Advancing `docs/progress.json` date without snapshotting is caught by `run_check`,
+    //    snapshotting a date earlier than `doc.updated` is rejected, and snapshotting a newer date
+    //    auto-advances `doc.updated` so `run_check` stays green.
+    run_set(
+        repo.path(),
+        Some("modules/camera"),
+        None,
+        None,
+        Some("Refined camera summary".into()),
+        &[],
+        false,
+        &[],
+        None,
+        None,
+        None,
+        Some("2026-12-04".into()),
+    )
+    .expect("set day4");
+    let stale_hist = run_check(repo.path()).expect_err("stale history must fail check");
+    assert!(stale_hist.contains("validation issue"), "{stale_hist}");
+    let back_err = run_snapshot(repo.path(), None, Some("2026-12-03".into()))
+        .expect_err("snapshot earlier than doc.updated must fail");
+    assert!(back_err.contains("cannot precede"), "{back_err}");
+    run_snapshot(repo.path(), Some("day5".into()), Some("2026-12-05".into()))
+        .expect("snapshot on newer date advances doc.updated");
+    let synced_doc = parse_progress_json(
+        &fs::read_to_string(repo.path().join(PROGRESS_JSON_PATH)).expect("read synced doc"),
+    )
+    .expect("parse synced doc");
+    assert_eq!(synced_doc.updated, "2026-12-05");
+    run_check(repo.path()).expect("check after synced day5 snapshot");
 }
 
 #[test]
