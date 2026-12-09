@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 
 fn to_pascal(kebab: &str) -> String {
     let mut out = String::with_capacity(kebab.len());
-    for part in kebab.split(['-', '_']) {
+    for part in kebab.split(['-', '_', '/']) {
         let mut chars = part.chars();
         if let Some(first) = chars.next() {
             out.push(first.to_ascii_uppercase());
@@ -72,27 +72,48 @@ fn main() -> Result<(), String> {
         .unwrap_or_default();
 
     let modules_dir = Path::new("../../modules");
-    let mut module_dirs: Vec<PathBuf> = std::fs::read_dir(modules_dir)
+    let mut top_dirs: Vec<PathBuf> = std::fs::read_dir(modules_dir)
         .map_err(|e| format!("read packages/modules: {e}"))?
         .filter_map(|e| e.ok().map(|x| x.path()))
         .filter(|p| p.is_dir())
         .collect();
-    module_dirs.sort();
+    top_dirs.sort();
+
+    let mut crate_dirs: Vec<(String, PathBuf)> = Vec::new();
+    for dir in &top_dirs {
+        let Some(cap_dir) = dir.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        println!("cargo:rerun-if-changed=../../modules/{cap_dir}");
+        if dir.join("Cargo.toml").is_file() {
+            crate_dirs.push((cap_dir.to_owned(), dir.clone()));
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        let mut sub_dirs: Vec<PathBuf> = entries
+            .filter_map(|e| e.ok().map(|x| x.path()))
+            .filter(|p| p.is_dir())
+            .collect();
+        sub_dirs.sort();
+        for sub in sub_dirs {
+            let Some(sub_name) = sub.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if sub.join("Cargo.toml").is_file() {
+                crate_dirs.push((format!("{cap_dir}/{sub_name}"), sub));
+            }
+        }
+    }
 
     let mut module_entries = String::new();
     let mut all_codecs = String::new();
     let mut shared_value_set_entries = String::new();
     let mut c_abi_entries = String::new();
 
-    for dir in &module_dirs {
-        let Some(cap_dir) = dir.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
-        println!("cargo:rerun-if-changed=../../modules/{cap_dir}");
+    for (cap_dir, dir) in &crate_dirs {
+        let cap_dir = cap_dir.as_str();
         let manifest_path = dir.join("Cargo.toml");
-        if !manifest_path.is_file() {
-            continue;
-        }
         println!("cargo:rerun-if-changed=../../modules/{cap_dir}/Cargo.toml");
 
         let text = std::fs::read_to_string(&manifest_path)
@@ -141,6 +162,7 @@ fn main() -> Result<(), String> {
         let swift_tables_target_explicit = opt_str(nv, "swift_tables_target", &manifest_path)?;
         let swift_target = opt_str(nv, "swift_target", &manifest_path)?;
         let java_package = opt_str(nv, "java_package", &manifest_path)?;
+        let c_abi_include_dir = opt_str(nv, "c_abi_include_dir", &manifest_path)?;
         let _ = opt_str(nv, "host_module", &manifest_path)?;
         for sub in ["direct_host", "component", "c_abi_headers"] {
             if let Some(v) = nv.get(sub)
@@ -162,7 +184,7 @@ fn main() -> Result<(), String> {
         }
 
         let crate_ident = pkg_name.replace('-', "_");
-        let stem = cap_dir.replace('-', "_");
+        let stem = cap_dir.replace(['-', '/'], "_");
         let pascal = to_pascal(cap_dir);
         let swift_tables_target = swift_tables_target_explicit.or(swift_target);
 
@@ -172,6 +194,10 @@ fn main() -> Result<(), String> {
         };
         let java_lit = match java_package {
             Some(p) => format!("Some({p:?})"),
+            None => "None".to_owned(),
+        };
+        let c_abi_inc_lit = match c_abi_include_dir {
+            Some(d) => format!("Some({d:?})"),
             None => "None".to_owned(),
         };
 
@@ -238,6 +264,7 @@ fn main() -> Result<(), String> {
                 "    RegisteredModuleCAbi {{\n\
                  \x20       cap_dir: {cap_dir:?},\n\
                  \x20       mod_stem: {stem:?},\n\
+                 \x20       c_abi_include_dir: {c_abi_inc_lit},\n\
                  \x20       header_stem: {header_stem:?},\n\
                  \x20       header_pascal: {header_pascal:?},\n\
                  \x20       java_package: {java_lit},\n\
@@ -275,6 +302,7 @@ fn main() -> Result<(), String> {
          pub(crate) struct RegisteredModuleCAbi {{\n\
          \x20   pub cap_dir: &'static str,\n\
          \x20   pub mod_stem: &'static str,\n\
+         \x20   pub c_abi_include_dir: Option<&'static str>,\n\
          \x20   pub header_stem: &'static str,\n\
          \x20   pub header_pascal: &'static str,\n\
          \x20   pub java_package: Option<&'static str>,\n\

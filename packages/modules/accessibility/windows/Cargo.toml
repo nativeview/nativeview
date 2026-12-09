@@ -39,3 +39,9 @@ nativeview-test-support = { workspace = true }
 
 [lints]
 workspace = true
+
+[package.metadata.nativeview]
+c_abi_include_dir = "include/nv/accessibility/windows"
+
+[package.metadata.nativeview.c_abi_headers]
+a11y_win_action = "action::WIN_A11Y_ABI_DESC"

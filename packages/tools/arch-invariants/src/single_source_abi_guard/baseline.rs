@@ -10,11 +10,7 @@ pub const RULE_A_LEGACY_FILES: &[&str] = &[];
 
 /// Shrink-only Rule B allowlist: pre-existing `(header_rel, type_name)` hand-written C/C++
 /// definitions mirroring a Rust `#[repr(C)]` / `#[repr(<int>)]` / `#[repr(transparent)]` item.
-pub const RULE_B_LEGACY_MIRRORS: &[(&str, &str)] = &[
-    // Pre-existing Windows UIA C ABI (`packages/modules/accessibility/windows/src/action.rs`).
-    ("packages/modules/accessibility/windows/include/nv/accessibility/windows/a11y.h", "NvA11yWinActionKind"),
-    ("packages/modules/accessibility/windows/include/nv/accessibility/windows/a11y.h", "NvA11yWinAction"),
-];
+pub const RULE_B_LEGACY_MIRRORS: &[(&str, &str)] = &[];
 
 /// Shrink-only Rule C allowlist: `(rust_rel, struct_name)` entries permitted to invoke `offset_of!`
 /// outside `packages/core/abi/`. Every entry is checked for staleness so retiring debt shrinks it.

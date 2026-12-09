@@ -25,6 +25,7 @@ nativeview-runtime = { path = "../../core/runtime", default-features = false }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
 # Capability modules (sorted; scanned by `build.rs` via `[package.metadata.nativeview]`)
+nativeview-accessibility-windows = { workspace = true }
 nativeview-adaptive-paint = { workspace = true }
 nativeview-app-scene = { workspace = true }
 nativeview-blur = { workspace = true }

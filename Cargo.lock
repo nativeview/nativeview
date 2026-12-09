@@ -2927,6 +2927,7 @@ name = "nativeview-abi-codegen"
 version = "0.1.0-rc.1"
 dependencies = [
  "nativeview-abi",
+ "nativeview-accessibility-windows",
  "nativeview-adaptive-paint",
  "nativeview-app-scene",
  "nativeview-blur",
@@ -2949,6 +2950,7 @@ dependencies = [
  "nativeview-host-conformance",
  "nativeview-image",
  "nativeview-layout",
+ "nativeview-layout-yoga",
  "nativeview-linking",
  "nativeview-media-fit",
  "nativeview-native-component",

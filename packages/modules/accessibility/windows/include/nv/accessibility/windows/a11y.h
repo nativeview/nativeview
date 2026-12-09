@@ -4,42 +4,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <nv/accessibility/windows/nv_a11y_win_action_abi.generated.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 struct NvSceneView;
 typedef struct NvA11yWinHandle NvA11yWinHandle;
-
-typedef enum NvA11yWinActionKind {
-  NV_A11Y_WIN_ACTION_CLICK = 1,
-  NV_A11Y_WIN_ACTION_FOCUS = 2,
-  NV_A11Y_WIN_ACTION_BLUR = 3,
-  NV_A11Y_WIN_ACTION_SET_VALUE = 4,
-  NV_A11Y_WIN_ACTION_SET_NUMERIC_VALUE = 5,
-  NV_A11Y_WIN_ACTION_REPLACE_SELECTED_TEXT = 6,
-  NV_A11Y_WIN_ACTION_SET_TEXT_SELECTION = 7,
-  NV_A11Y_WIN_ACTION_SCROLL_INTO_VIEW = 8,
-  NV_A11Y_WIN_ACTION_SCROLL_BY = 9,
-  NV_A11Y_WIN_ACTION_SET_SCROLL_OFFSET = 10,
-  NV_A11Y_WIN_ACTION_INCREMENT = 11,
-  NV_A11Y_WIN_ACTION_DECREMENT = 12,
-  NV_A11Y_WIN_ACTION_EXPAND = 13,
-  NV_A11Y_WIN_ACTION_COLLAPSE = 14,
-  NV_A11Y_WIN_ACTION_SHOW_CONTEXT_MENU = 15,
-} NvA11yWinActionKind;
-
-typedef struct NvA11yWinAction {
-  uint32_t node_id;
-  uint32_t kind;
-  float x;
-  float y;
-  double numeric_value;
-  size_t anchor_char;
-  size_t focus_char;
-  const uint8_t* text_ptr;
-  size_t text_len;
-} NvA11yWinAction;
 
 /* Invoked while the internal callback-teardown lock is held (and potentially from a COM MTA worker
  * thread on Windows). Implementations MUST copy `text_ptr[0..text_len]` and enqueue/post to the UI
