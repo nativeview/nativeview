@@ -1,0 +1,171 @@
+//! `tw!("...")` proc-macro lowering and shared utility-string compiler used by `recipe!`.
+
+mod analyze;
+mod color_lower;
+mod lower_patch;
+mod lower_style;
+mod values;
+
+use nativeview_style_syntax::{hash_style_key, iter_whitespace_tokens, parse_classes, ParsedClass};
+use proc_macro2::{Span, TokenStream};
+use quote::quote;
+
+use analyze::{is_static_list, ClassifiedVariants};
+use lower_patch::lower_utility_onto_patch;
+use lower_style::lower_utility_onto_style;
+
+/// Entrypoint for the `tw!("...")` proc-macro.
+pub(crate) fn expand_tw(input: TokenStream) -> TokenStream {
+    let lit: syn::LitStr = match syn::parse2(input) {
+        Ok(l) => l,
+        Err(err) => return err.to_compile_error(),
+    };
+    match compile_tw_lit(&lit) {
+        Ok(ts) => ts,
+        Err(err) => err.to_compile_error(),
+    }
+}
+
+/// Compiles a string literal containing Tailwind CSS v4 / Uniwind utility classes into a
+/// `::nativeview_style::StyleSpec` expression.
+pub(crate) fn compile_tw_lit(lit: &syn::LitStr) -> syn::Result<TokenStream> {
+    compile_tw_str(&lit.value(), lit.span())
+}
+
+/// Compiles a utility class string `raw` at `span` into a `::nativeview_style::StyleSpec`
+/// expression (either the static `from_owned` fast path or an `xxh64`-keyed `themed` resolver).
+pub(crate) fn compile_tw_str(raw: &str, span: Span) -> syn::Result<TokenStream> {
+    let parsed = parse_classes(raw).map_err(|err| syn::Error::new(span, err.to_string()))?;
+    if parsed.is_empty() {
+        return Ok(quote! { ::nativeview_style::StyleSpec::Empty });
+    }
+
+    let is_static = is_static_list(&parsed);
+    let body = emit_class_statements(&parsed.classes, !is_static, span)?;
+
+    if is_static {
+        Ok(quote! {
+            ::nativeview_style::StyleSpec::from_owned({
+                #[allow(unused_imports, unused_mut)]
+                use ::nativeview_style::__macro_support::StylePatchExt as _;
+                let mut __nv_style = ::nativeview_style::TypedStyle::new();
+                #body
+                __nv_style
+            })
+        })
+    } else {
+        let normalized = normalize_class_string(raw);
+        let id = hash_style_key(&normalized);
+        Ok(quote! {
+            ::nativeview_style::StyleSpec::themed(#id, |__nv_theme, __nv_env| {
+                #[allow(unused_imports, unused_mut)]
+                use ::nativeview_style::__macro_support::StylePatchExt as _;
+                let mut __nv_style = ::nativeview_style::TypedStyle::new();
+                #body
+                __nv_style
+            })
+        })
+    }
+}
+
+/// Normalizes whitespace runs so equivalent class strings hash to the same `xxh64` cache key.
+fn normalize_class_string(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for (idx, (tok, _)) in iter_whitespace_tokens(raw).enumerate() {
+        if idx > 0 {
+            out.push(' ');
+        }
+        out.push_str(tok);
+    }
+    out
+}
+
+/// Groups consecutive classes with identical variant stacks and emits `TypedStyle` mutation
+/// statements in exact source order.
+fn emit_class_statements(
+    classes: &[ParsedClass],
+    themed: bool,
+    span: Span,
+) -> syn::Result<TokenStream> {
+    let mut groups: Vec<(ClassifiedVariants, Vec<&ParsedClass>)> = Vec::new();
+    for cls in classes {
+        let cv = ClassifiedVariants::from_class(cls);
+        if let Some((last_cv, last_items)) = groups.last_mut()
+            && *last_cv == cv
+        {
+            last_items.push(cls);
+        } else {
+            groups.push((cv, vec![cls]));
+        }
+    }
+
+    let mut stmts = Vec::with_capacity(groups.len());
+    for (cv, items) in groups {
+        let inner = emit_group_stmt(&cv, &items, themed, span)?;
+        if let Some(guard) = cv.guard_expr() {
+            stmts.push(quote! {
+                if #guard {
+                    #inner
+                }
+            });
+        } else {
+            stmts.push(inner);
+        }
+    }
+    Ok(quote! { #(#stmts)* })
+}
+
+fn emit_group_stmt(
+    cv: &ClassifiedVariants,
+    items: &[&ParsedClass],
+    themed: bool,
+    span: Span,
+) -> syn::Result<TokenStream> {
+    if cv.has_state() {
+        let mask = cv.state_mask_tokens();
+        let mut patch_expr = quote! { __nv_patch };
+        for cls in items {
+            patch_expr = lower_utility_onto_patch(patch_expr, &cls.utility, themed, span)?;
+        }
+        return Ok(quote! {
+            __nv_style = __nv_style.on_state_with(#mask, |__nv_patch| #patch_expr);
+        });
+    }
+
+    if cv.has_container() {
+        let cq = cv.container_query_tokens();
+        let mut patch_expr = quote! { __nv_patch };
+        for cls in items {
+            patch_expr = lower_utility_onto_patch(patch_expr, &cls.utility, themed, span)?;
+        }
+        return if let Some(ref name) = cv.container_name {
+            Ok(quote! {
+                __nv_style = __nv_style.at_named_container_with(#name, #cq, |__nv_patch| #patch_expr);
+            })
+        } else {
+            Ok(quote! {
+                __nv_style = __nv_style.at_container_with(#cq, |__nv_patch| #patch_expr);
+            })
+        };
+    }
+
+    if cv.has_media() {
+        let mq = cv.media_query_tokens();
+        let mut patch_expr = quote! { __nv_patch };
+        for cls in items {
+            patch_expr = lower_utility_onto_patch(patch_expr, &cls.utility, themed, span)?;
+        }
+        return Ok(quote! {
+            __nv_style = __nv_style.at_with(#mq, |__nv_patch| #patch_expr);
+        });
+    }
+
+    // Unconditional base declarations.
+    let mut style_expr = quote! { __nv_style };
+    for cls in items {
+        style_expr = lower_utility_onto_style(style_expr, &cls.utility, themed, span)?;
+    }
+    Ok(quote! {
+        __nv_style = #style_expr;
+    })
+}

@@ -1,0 +1,39 @@
+[package]
+name = "nativeview-style-macros"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Compile-time styling proc-macros (`tw!`, `define_tokens!`, `create_theme!`, `css_theme!`, `include_css_theme!`, `recipe!`) for nativeview-style."
+keywords = ["nativeview", "proc-macro", "gui", "style", "tailwind"]
+categories = ["development-tools::procedural-macro-helpers", "gui"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[lib]
+proc-macro = true
+
+[dependencies]
+nativeview-hash = { workspace = true }
+nativeview-style-syntax = { workspace = true }
+proc-macro2 = { workspace = true }
+quote = { workspace = true }
+syn = { workspace = true }
+
+[dev-dependencies]
+nativeview-abi = { version = "0.1.0-rc.1", path = "../abi", default-features = false }
+nativeview-store = { workspace = true }
+nativeview-style = { path = "../style" }
+nativeview-tables = { workspace = true }
+nativeview-test-support = { workspace = true }
+trybuild = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-workspace-hack = { workspace = true }
+
+[lints]
+workspace = true

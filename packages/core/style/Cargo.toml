@@ -14,9 +14,14 @@ categories = ["gui"]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[features]
+default = ["macros"]
+macros = ["dep:nativeview-style-macros"]
+
 [dependencies]
 nativeview-abi = { version = "0.1.0-rc.1", path = "../abi", default-features = false }
 nativeview-store = { workspace = true }
+nativeview-style-macros = { workspace = true, optional = true }
 nativeview-tables = { workspace = true }
 
 [dev-dependencies]

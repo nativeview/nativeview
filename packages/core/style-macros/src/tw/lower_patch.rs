@@ -1,0 +1,448 @@
+//! Lowers parsed [`UtilityDecl`] nodes onto a `PendingStylePatch` builder chain for
+//! `:hover`/`:focus`/semantic/`group-*` state rules, `@media` rules, and `@container` rules.
+
+use nativeview_style_syntax::{
+    AspectValue, Axis2D, ContainerKind, CornerCurveKind, FlexDir, FlexShorthand, InsetEdge,
+    SizeProperty, SpacingEdge, SpacingValue, UtilityDecl,
+};
+use proc_macro2::{Span, TokenStream};
+use quote::quote;
+
+use super::color_lower::lower_color;
+use super::values::{
+    align_items_tokens, align_self_tokens, cursor_tokens, display_tokens, flex_wrap_tokens,
+    grid_line_tokens, justify_tokens, lower_css_length_px, lower_font_size, lower_grid_span,
+    lower_grid_template, lower_line_height, lower_radius_px, lower_size_dim, lower_size_px,
+    lower_spacing_px, lower_stroke_px, lower_tracking_px, overflow_tokens, overscroll_tokens,
+    position_tokens, text_align_tokens, text_decoration_tokens, touch_action_tokens,
+    transform_origin_coords, user_select_tokens, visibility_tokens, white_space_tokens,
+    word_break_tokens,
+};
+
+/// Appends builder calls lowering `decl` onto `target` (a `PendingStylePatch` expression).
+pub(crate) fn lower_utility_onto_patch(
+    target: TokenStream,
+    decl: &UtilityDecl,
+    themed: bool,
+    span: Span,
+) -> syn::Result<TokenStream> {
+    let ms = quote! { ::nativeview_style::__macro_support };
+    let out = match decl {
+        UtilityDecl::Group(_) => quote! { #target.group() },
+        UtilityDecl::Container { kind, .. } => match kind {
+            ContainerKind::InlineSize => quote! { #target.container_inline_size() },
+            ContainerKind::Size => quote! { #target.container_size() },
+        },
+        UtilityDecl::Display(k) => {
+            let d = display_tokens(*k);
+            quote! { #target.display(#d) }
+        }
+        UtilityDecl::Position(k) => {
+            let p = position_tokens(*k);
+            quote! { #target.position(#p) }
+        }
+        UtilityDecl::Inset { edge, value, negative } => {
+            let dim = lower_size_dim(value, *negative, themed);
+            match edge {
+                InsetEdge::All => {
+                    quote! { #target.inset_top(#dim).inset_right(#dim).inset_bottom(#dim).inset_left(#dim) }
+                }
+                InsetEdge::X => quote! { #target.inset_left(#dim).inset_right(#dim) },
+                InsetEdge::Y => quote! { #target.inset_top(#dim).inset_bottom(#dim) },
+                InsetEdge::Top => quote! { #target.inset_top(#dim) },
+                InsetEdge::Right => quote! { #target.inset_right(#dim) },
+                InsetEdge::Bottom => quote! { #target.inset_bottom(#dim) },
+                InsetEdge::Left => quote! { #target.inset_left(#dim) },
+                InsetEdge::Start => quote! {
+                    {
+                        let __p = #target;
+                        if __nv_env.is_rtl { __p.inset_right(#dim) } else { __p.inset_left(#dim) }
+                    }
+                },
+                InsetEdge::End => quote! {
+                    {
+                        let __p = #target;
+                        if __nv_env.is_rtl { __p.inset_left(#dim) } else { __p.inset_right(#dim) }
+                    }
+                },
+            }
+        }
+        UtilityDecl::ZIndex(z) => match z {
+            nativeview_style_syntax::ZIndexValue::Auto => quote! { #target.z_index_auto() },
+            nativeview_style_syntax::ZIndexValue::Int(v) => quote! { #target.z_index(#v) },
+        },
+        UtilityDecl::FlexDirection(d) => match d {
+            FlexDir::Row => quote! { #target.flex_row() },
+            FlexDir::Col => quote! { #target.flex_col() },
+            FlexDir::RowReverse => {
+                quote! { #target.flex_direction(#ms::FlexDirection::RowReverse) }
+            }
+            FlexDir::ColReverse => {
+                quote! { #target.flex_direction(#ms::FlexDirection::ColumnReverse) }
+            }
+        },
+        UtilityDecl::FlexWrap(w) => {
+            let fw = flex_wrap_tokens(*w);
+            quote! { #target.flex_wrap(#fw) }
+        }
+        UtilityDecl::FlexShorthand(s) => match s {
+            FlexShorthand::One => {
+                quote! { #target.flex_grow(1.0).flex_shrink(1.0).flex_basis_pct(0.0) }
+            }
+            FlexShorthand::Auto => {
+                quote! { #target.flex_grow(1.0).flex_shrink(1.0).flex_basis(#ms::Dimension::Auto) }
+            }
+            FlexShorthand::Initial => {
+                quote! { #target.flex_grow(0.0).flex_shrink(1.0).flex_basis(#ms::Dimension::Auto) }
+            }
+            FlexShorthand::None => {
+                quote! { #target.flex_grow(0.0).flex_shrink(0.0).flex_basis(#ms::Dimension::Auto) }
+            }
+        },
+        UtilityDecl::FlexGrow(v) => quote! { #target.flex_grow(#v) },
+        UtilityDecl::FlexShrink(v) => quote! { #target.flex_shrink(#v) },
+        UtilityDecl::AlignItems(a) => {
+            let ai = align_items_tokens(*a);
+            quote! { #target.align_items(#ai) }
+        }
+        UtilityDecl::AlignSelf(a) => {
+            let al = align_self_tokens(*a);
+            quote! { #target.align_self(#al) }
+        }
+        UtilityDecl::JustifyContent(j) => {
+            let jc = justify_tokens(*j);
+            quote! { #target.justify_content(#jc) }
+        }
+        UtilityDecl::Gap { axis, value } => {
+            let px = lower_spacing_px(value, themed);
+            match axis {
+                Axis2D::Both => quote! { #target.gap(#px) },
+                Axis2D::X => quote! { #target.column_gap(#px) },
+                Axis2D::Y => quote! { #target.row_gap(#px) },
+            }
+        }
+        UtilityDecl::GridCols(t) => {
+            let tracks = lower_grid_template(t);
+            quote! { #target.grid_cols(#tracks) }
+        }
+        UtilityDecl::GridRows(t) => {
+            let tracks = lower_grid_template(t);
+            quote! { #target.grid_rows(#tracks) }
+        }
+        UtilityDecl::ColSpan(s) => lower_grid_span(target, *s, true),
+        UtilityDecl::RowSpan(s) => lower_grid_span(target, *s, false),
+        UtilityDecl::ColStart(l) => {
+            let gl = grid_line_tokens(*l);
+            quote! { #target.grid_column_start(#gl) }
+        }
+        UtilityDecl::ColEnd(l) => {
+            let gl = grid_line_tokens(*l);
+            quote! { #target.grid_column_end(#gl) }
+        }
+        UtilityDecl::RowStart(l) => {
+            let gl = grid_line_tokens(*l);
+            quote! { #target.grid_row_start(#gl) }
+        }
+        UtilityDecl::RowEnd(l) => {
+            let gl = grid_line_tokens(*l);
+            quote! { #target.grid_row_end(#gl) }
+        }
+        UtilityDecl::Size { property, value } => {
+            let dim = lower_size_dim(value, false, themed);
+            match property {
+                SizeProperty::Width => quote! { #target.width(#dim) },
+                SizeProperty::Height => quote! { #target.height(#dim) },
+                SizeProperty::Size => quote! { #target.width(#dim).height(#dim) },
+                SizeProperty::MinWidth => quote! { #target.min_width(#dim) },
+                SizeProperty::MaxWidth => quote! { #target.max_width(#dim) },
+                SizeProperty::MinHeight => quote! { #target.min_height(#dim) },
+                SizeProperty::MaxHeight => quote! { #target.max_height(#dim) },
+                SizeProperty::FlexBasis => quote! { #target.flex_basis(#dim) },
+            }
+        }
+        UtilityDecl::AspectRatio(ar) => match ar {
+            AspectValue::Square => quote! { #target.aspect_ratio(1.0) },
+            AspectValue::Video => quote! { #target.aspect_ratio(16.0 / 9.0) },
+            AspectValue::Auto => target,
+            AspectValue::Ratio(w, h) => {
+                let r = if *h != 0.0 { w / h } else { 1.0 };
+                quote! { #target.aspect_ratio(#r) }
+            }
+        },
+        UtilityDecl::Padding { edge, value } => lower_patch_padding(target, *edge, value, themed),
+        UtilityDecl::Margin { edge, value } => lower_patch_margin(target, *edge, value, themed),
+        UtilityDecl::BgColor(c) => {
+            let col = lower_color(c, themed, span)?;
+            quote! { #target.bg(#col) }
+        }
+        UtilityDecl::TextColor(c) => {
+            let col = lower_color(c, themed, span)?;
+            quote! { #target.color(#col) }
+        }
+        UtilityDecl::BorderColor(c) => {
+            let col = lower_color(c, themed, span)?;
+            quote! { #target.border_color(#col) }
+        }
+        UtilityDecl::OutlineColor(c) | UtilityDecl::RingColor(c) => {
+            let col = lower_color(c, themed, span)?;
+            quote! { #target.outline_color(#col) }
+        }
+        UtilityDecl::RingOffsetColor(_) => target,
+        UtilityDecl::BorderWidth(w) => {
+            let px = lower_stroke_px(*w, themed);
+            quote! { #target.border_width(#px) }
+        }
+        UtilityDecl::BorderRadius(r) => {
+            let px = lower_radius_px(*r, themed);
+            quote! { #target.radius(#px) }
+        }
+        UtilityDecl::CornerCurve(c) => match c {
+            CornerCurveKind::Squircle => quote! { #target.squircle() },
+            CornerCurveKind::Round => {
+                quote! { #target.corner_curve(#ms::CornerCurve::Circular) }
+            }
+        },
+        UtilityDecl::OutlineWidth(w) | UtilityDecl::RingWidth(w) => {
+            let px = lower_stroke_px(*w, themed);
+            quote! { #target.outline_width(#px) }
+        }
+        UtilityDecl::OutlineOffset(len) | UtilityDecl::RingOffsetWidth(len) => {
+            let px = lower_css_length_px(*len, themed);
+            quote! { #target.outline_offset(#px) }
+        }
+        UtilityDecl::FontSize(fs) => lower_font_size(target, *fs, themed),
+        UtilityDecl::FontWeight(w) => quote! { #target.font_weight(#w) },
+        UtilityDecl::FontFamily(_) | UtilityDecl::Shadow(_) => target,
+        UtilityDecl::Italic(b) => {
+            let fs = if *b {
+                quote! { #ms::FontStyle::Italic }
+            } else {
+                quote! { #ms::FontStyle::Normal }
+            };
+            quote! { #target.font_style(#fs) }
+        }
+        UtilityDecl::LineHeight(lh) => lower_line_height(target, *lh, themed),
+        UtilityDecl::LetterSpacing(tr) => {
+            let px = lower_tracking_px(*tr, themed);
+            quote! { #target.letter_spacing(#px) }
+        }
+        UtilityDecl::TextAlign(ta) => {
+            let t = text_align_tokens(*ta);
+            quote! { #target.text_align(#t) }
+        }
+        UtilityDecl::TextDecoration(td) => {
+            let d = text_decoration_tokens(*td);
+            quote! { #target.text_decoration(#d) }
+        }
+        UtilityDecl::WhiteSpace(ws) => {
+            let w = white_space_tokens(*ws);
+            quote! { #target.white_space(#w) }
+        }
+        UtilityDecl::WordBreak(wb) => {
+            let w = word_break_tokens(*wb);
+            quote! { #target.overflow_wrap(#w) }
+        }
+        UtilityDecl::Truncate => {
+            quote! { #target.white_space(#ms::WhiteSpace::NoWrap).overflow(#ms::Overflow::Hidden) }
+        }
+        UtilityDecl::UserSelect(us) => {
+            let u = user_select_tokens(*us);
+            quote! { #target.user_select(#u) }
+        }
+        UtilityDecl::Opacity(o) => quote! { #target.opacity(#o) },
+        UtilityDecl::Overflow { axis, kind } => {
+            let ov = overflow_tokens(*kind);
+            match axis {
+                Axis2D::Both => quote! { #target.overflow(#ov) },
+                Axis2D::X => quote! { #target.overflow_x(#ov) },
+                Axis2D::Y => quote! { #target.overflow_y(#ov) },
+            }
+        }
+        UtilityDecl::Overscroll { axis, kind } => {
+            let ob = overscroll_tokens(*kind);
+            match axis {
+                Axis2D::Both => quote! { #target.overscroll_behavior(#ob) },
+                Axis2D::X => quote! { #target.overscroll_behavior_x(#ob) },
+                Axis2D::Y => quote! { #target.overscroll_behavior_y(#ob) },
+            }
+        }
+        UtilityDecl::Cursor(c) => {
+            let ck = cursor_tokens(*c);
+            quote! { #target.cursor(#ck) }
+        }
+        UtilityDecl::PointerEvents(enabled) => {
+            let pe = if *enabled {
+                quote! { #ms::PointerEvents::Auto }
+            } else {
+                quote! { #ms::PointerEvents::None }
+            };
+            quote! { #target.pointer_events(#pe) }
+        }
+        UtilityDecl::TouchAction(ta) => {
+            let t = touch_action_tokens(*ta);
+            quote! { #target.touch_action(#t) }
+        }
+        UtilityDecl::Scale { axis, factor } => match axis {
+            Axis2D::Both => quote! { #target.scale(#factor) },
+            Axis2D::X => quote! { #target.scale_x(#factor) },
+            Axis2D::Y => quote! { #target.scale_y(#factor) },
+        },
+        UtilityDecl::Rotate(deg) => quote! { #target.rotate(#deg) },
+        UtilityDecl::Translate { axis, value, negative } => {
+            let px = lower_size_px(value, *negative, themed);
+            match axis {
+                Axis2D::X => quote! { #target.translate_x(#px) },
+                Axis2D::Y => quote! { #target.translate_y(#px) },
+                Axis2D::Both => quote! { #target.translate(#px, #px) },
+            }
+        }
+        UtilityDecl::TransformOrigin(o) => {
+            let (ox, oy) = transform_origin_coords(*o);
+            quote! { #target.transform_origin(#ox, #oy) }
+        }
+        UtilityDecl::Isolate(b) => {
+            let iso = if *b {
+                quote! { #ms::Isolation::Isolate }
+            } else {
+                quote! { #ms::Isolation::Auto }
+            };
+            quote! { #target.isolation(#iso) }
+        }
+        UtilityDecl::Visibility(v) => {
+            let vis = visibility_tokens(*v);
+            quote! { #target.visibility(#vis) }
+        }
+        UtilityDecl::Transition(_) | UtilityDecl::DurationMs(_) | UtilityDecl::Ease(_) => target,
+    };
+    Ok(out)
+}
+
+fn lower_patch_padding(
+    target: TokenStream,
+    edge: SpacingEdge,
+    value: &SpacingValue,
+    themed: bool,
+) -> TokenStream {
+    if matches!(value, SpacingValue::SafeArea) {
+        let sa = quote! { ::nativeview_style::SafeAreaEdge };
+        let ms = quote! { ::nativeview_style::__macro_support };
+        return match edge {
+            SpacingEdge::All => quote! {
+                #target.padding_insets(#ms::EdgeInsets {
+                    top: __nv_env.safe_inset(#sa::Top),
+                    right: __nv_env.safe_inset(#sa::Right),
+                    bottom: __nv_env.safe_inset(#sa::Bottom),
+                    left: __nv_env.safe_inset(#sa::Left),
+                })
+            },
+            SpacingEdge::X => quote! {
+                #target
+                    .padding_left(__nv_env.safe_inset(#sa::Left))
+                    .padding_right(__nv_env.safe_inset(#sa::Right))
+            },
+            SpacingEdge::Y => quote! {
+                #target
+                    .padding_top(__nv_env.safe_inset(#sa::Top))
+                    .padding_bottom(__nv_env.safe_inset(#sa::Bottom))
+            },
+            SpacingEdge::Top => quote! { #target.padding_top(__nv_env.safe_inset(#sa::Top)) },
+            SpacingEdge::Right => quote! { #target.padding_right(__nv_env.safe_inset(#sa::Right)) },
+            SpacingEdge::Bottom => {
+                quote! { #target.padding_bottom(__nv_env.safe_inset(#sa::Bottom)) }
+            }
+            SpacingEdge::Left => quote! { #target.padding_left(__nv_env.safe_inset(#sa::Left)) },
+            SpacingEdge::Start => quote! {
+                #target.padding_inline_start(if __nv_env.is_rtl {
+                    __nv_env.safe_inset(#sa::Right)
+                } else {
+                    __nv_env.safe_inset(#sa::Left)
+                })
+            },
+            SpacingEdge::End => quote! {
+                #target.padding_inline_end(if __nv_env.is_rtl {
+                    __nv_env.safe_inset(#sa::Left)
+                } else {
+                    __nv_env.safe_inset(#sa::Right)
+                })
+            },
+        };
+    }
+
+    let px = lower_spacing_px(value, themed);
+    match edge {
+        SpacingEdge::All => quote! { #target.padding(#px) },
+        SpacingEdge::X => quote! { #target.padding_x(#px) },
+        SpacingEdge::Y => quote! { #target.padding_y(#px) },
+        SpacingEdge::Top => quote! { #target.padding_top(#px) },
+        SpacingEdge::Right => quote! { #target.padding_right(#px) },
+        SpacingEdge::Bottom => quote! { #target.padding_bottom(#px) },
+        SpacingEdge::Left => quote! { #target.padding_left(#px) },
+        SpacingEdge::Start => quote! { #target.padding_inline_start(#px) },
+        SpacingEdge::End => quote! { #target.padding_inline_end(#px) },
+    }
+}
+
+fn lower_patch_margin(
+    target: TokenStream,
+    edge: SpacingEdge,
+    value: &SpacingValue,
+    themed: bool,
+) -> TokenStream {
+    if matches!(value, SpacingValue::SafeArea) {
+        let sa = quote! { ::nativeview_style::SafeAreaEdge };
+        let ms = quote! { ::nativeview_style::__macro_support };
+        return match edge {
+            SpacingEdge::All => quote! {
+                #target.margin_insets(#ms::EdgeInsets {
+                    top: __nv_env.safe_inset(#sa::Top),
+                    right: __nv_env.safe_inset(#sa::Right),
+                    bottom: __nv_env.safe_inset(#sa::Bottom),
+                    left: __nv_env.safe_inset(#sa::Left),
+                })
+            },
+            SpacingEdge::X => quote! {
+                #target
+                    .margin_left(__nv_env.safe_inset(#sa::Left))
+                    .margin_right(__nv_env.safe_inset(#sa::Right))
+            },
+            SpacingEdge::Y => quote! {
+                #target
+                    .margin_top(__nv_env.safe_inset(#sa::Top))
+                    .margin_bottom(__nv_env.safe_inset(#sa::Bottom))
+            },
+            SpacingEdge::Top => quote! { #target.margin_top(__nv_env.safe_inset(#sa::Top)) },
+            SpacingEdge::Right => quote! { #target.margin_right(__nv_env.safe_inset(#sa::Right)) },
+            SpacingEdge::Bottom => {
+                quote! { #target.margin_bottom(__nv_env.safe_inset(#sa::Bottom)) }
+            }
+            SpacingEdge::Left => quote! { #target.margin_left(__nv_env.safe_inset(#sa::Left)) },
+            SpacingEdge::Start => quote! {
+                #target.margin_inline_start(if __nv_env.is_rtl {
+                    __nv_env.safe_inset(#sa::Right)
+                } else {
+                    __nv_env.safe_inset(#sa::Left)
+                })
+            },
+            SpacingEdge::End => quote! {
+                #target.margin_inline_end(if __nv_env.is_rtl {
+                    __nv_env.safe_inset(#sa::Left)
+                } else {
+                    __nv_env.safe_inset(#sa::Right)
+                })
+            },
+        };
+    }
+
+    let px = lower_spacing_px(value, themed);
+    match edge {
+        SpacingEdge::All => quote! { #target.margin(#px) },
+        SpacingEdge::X => quote! { #target.margin_x(#px) },
+        SpacingEdge::Y => quote! { #target.margin_y(#px) },
+        SpacingEdge::Top => quote! { #target.margin_top(#px) },
+        SpacingEdge::Right => quote! { #target.margin_right(#px) },
+        SpacingEdge::Bottom => quote! { #target.margin_bottom(#px) },
+        SpacingEdge::Left => quote! { #target.margin_left(#px) },
+        SpacingEdge::Start => quote! { #target.margin_inline_start(#px) },
+        SpacingEdge::End => quote! { #target.margin_inline_end(#px) },
+    }
+}

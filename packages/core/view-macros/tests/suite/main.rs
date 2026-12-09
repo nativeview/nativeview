@@ -1,5 +1,6 @@
 //! Consolidated integration test suite for `nativeview-view-macros`.
 
+mod class_sugar;
 mod component;
 mod derive;
 mod expansion;

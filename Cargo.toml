@@ -21,6 +21,7 @@ members = [
     "packages/core/reactive",
     "packages/core/style",
     "packages/core/style-syntax",
+    "packages/core/style-macros",
     "packages/core/hot-reload",
     "packages/core/view-syntax",
     "packages/core/view-macros",
@@ -267,6 +268,7 @@ nativeview-resources = { version = "0.1.0-rc.1", path = "packages/core/resources
 nativeview-runtime = { version = "0.1.0-rc.1", path = "packages/core/runtime" }
 nativeview-reactive = { version = "0.1.0-rc.1", path = "packages/core/reactive" }
 nativeview-style = { version = "0.1.0-rc.1", path = "packages/core/style" }
+nativeview-style-macros = { version = "0.1.0-rc.1", path = "packages/core/style-macros" }
 nativeview-style-syntax = { version = "0.1.0-rc.1", path = "packages/core/style-syntax" }
 nativeview-hot-reload = { version = "0.1.0-rc.1", path = "packages/core/hot-reload" }
 nativeview-view-syntax = { version = "0.1.0-rc.1", path = "packages/core/view-syntax" }

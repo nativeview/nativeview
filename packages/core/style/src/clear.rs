@@ -416,7 +416,16 @@ impl TypedStyle {
         let drop_clip = (ov_extra & OVERRIDE_CLIP_PATH == 0)
             && self.clip_path.is_some()
             && next.is_none_or(|n| n.clip_path.is_none());
-        if dropped == 0 && dropped_ov == 0 && !drop_shadows && !drop_fill && !drop_clip {
+        let drop_vis = self.visibility.is_some() && next.is_none_or(|n| n.visibility.is_none());
+        let drop_iso = self.isolation.is_some() && next.is_none_or(|n| n.isolation.is_none());
+        if dropped == 0
+            && dropped_ov == 0
+            && !drop_shadows
+            && !drop_fill
+            && !drop_clip
+            && !drop_vis
+            && !drop_iso
+        {
             return;
         }
         let mut vis = tx.edit::<Visual>(node);
@@ -436,6 +445,8 @@ impl TypedStyle {
         if drop_shadows { vis = vis.box_shadows(None); }
         if drop_fill { vis = vis.background_fill(None); }
         if drop_clip { vis = vis.clip_path(None); }
+        if drop_vis { vis = vis.visibility(nativeview_tables::tables::Visibility::Inherit); }
+        if drop_iso { vis = vis.isolation(nativeview_tables::tables::Isolation::Auto); }
         let _ = vis;
     }
 

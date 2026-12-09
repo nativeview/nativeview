@@ -99,6 +99,21 @@ impl fmt::Debug for StyleSpec {
 }
 
 impl StyleSpec {
+    /// Wraps an owned [`TypedStyle`] in [`StyleSpec::Owned`].
+    #[inline]
+    pub fn from_owned(style: TypedStyle) -> Self {
+        Self::Owned(Box::new(style))
+    }
+
+    /// Constructs a cacheable theme- and environment-dependent [`StyleSpec::Themed`].
+    #[inline]
+    pub const fn themed(
+        id: u64,
+        resolve: fn(&ThemeValues, &StyleEnv) -> TypedStyle,
+    ) -> Self {
+        Self::Themed { id, resolve }
+    }
+
     /// Returns `true` when this spec is [`Self::Empty`].
     #[inline]
     pub const fn is_empty(&self) -> bool {
@@ -372,6 +387,32 @@ pub trait SlotRecipe {
     fn default_slots(&self) -> Self::Slots {
         self.resolve_slots(&Self::Variants::default())
     }
+}
+
+/// Extension trait implemented by `recipe!`-generated structs enabling `extends BaseRecipe`
+/// inheritance without repeating slot definitions.
+pub trait SlotRecipeResolved: SlotRecipe + Default {
+    /// Per-slot resolved [`TypedStyle`] struct (`<Name>Resolved`).
+    type Resolved;
+
+    /// Resolves base slot styles (without consumer overrides) into [`Self::Resolved`].
+    fn resolve_base(
+        &self,
+        variants: &Self::Variants,
+        theme: &ThemeValues,
+        env: &StyleEnv,
+    ) -> Self::Resolved;
+
+    /// Merges consumer per-slot `overrides` onto `resolved` in-place.
+    fn merge_resolved_overrides(
+        resolved: &mut Self::Resolved,
+        overrides: &Self::Slots,
+        theme: &ThemeValues,
+        env: &StyleEnv,
+    );
+
+    /// Merges consumer per-slot `overrides` onto `specs` in-place.
+    fn merge_slot_overrides(specs: &mut Self::Slots, overrides: &Self::Slots);
 }
 
 /// Composite cache key `(expr_id, theme_epoch, env_hash)` for [`ThemeStyleCache`].

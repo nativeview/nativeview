@@ -3,11 +3,10 @@
 
 use nativeview_abi::Dimension;
 use nativeview_tables::layout_ext::{
-    GridTrack, GridTrackPlacement, LayoutDirection, LogicalInlineEdges, PositionMode,
+    GridLine, GridTrack, GridTrackPlacement, LayoutDirection, LogicalInlineEdges, PositionMode,
 };
 use nativeview_tables::container::{AnchoredFallbackQuery, ContainerQuery};
 use nativeview_tables::tables::{AnchorPlacement, AnchorSizeMatch, ContainerType, Display};
-use nativeview_tables::transform::Transform2D;
 
 use crate::mask::{
     E_ASPECT_RATIO, E_COL_GAP, E_CONTAINER_TYPE, E_DIRECTION, E_DISPLAY, E_FLEX_BASIS, E_GRID_COLS,
@@ -351,6 +350,38 @@ impl TypedStyle {
         self
     }
 
+    /// Sets `grid-column-start` while preserving `grid-column-end`.
+    #[inline]
+    pub fn grid_column_start(mut self, start: GridLine) -> Self {
+        self.ext_mut().grid_item.column.start = start;
+        self.layout_ext_mask |= E_GRID_COL_ITEM;
+        self
+    }
+
+    /// Sets `grid-column-end` while preserving `grid-column-start`.
+    #[inline]
+    pub fn grid_column_end(mut self, end: GridLine) -> Self {
+        self.ext_mut().grid_item.column.end = end;
+        self.layout_ext_mask |= E_GRID_COL_ITEM;
+        self
+    }
+
+    /// Sets `grid-row-start` while preserving `grid-row-end`.
+    #[inline]
+    pub fn grid_row_start(mut self, start: GridLine) -> Self {
+        self.ext_mut().grid_item.row.start = start;
+        self.layout_ext_mask |= E_GRID_ROW_ITEM;
+        self
+    }
+
+    /// Sets `grid-row-end` while preserving `grid-row-start`.
+    #[inline]
+    pub fn grid_row_end(mut self, end: GridLine) -> Self {
+        self.ext_mut().grid_item.row.end = end;
+        self.layout_ext_mask |= E_GRID_ROW_ITEM;
+        self
+    }
+
     /// Sets `grid-column: span <span`>.
     #[inline]
     pub fn grid_column_span(self, span: u16) -> Self {
@@ -540,70 +571,6 @@ impl TypedStyle {
     pub fn margin_inline_end(mut self, v: f32) -> Self {
         self.ext_mut().margin_inline.end = Some(Self::sanitize(v));
         self.layout_ext_mask |= E_MAR_INLINE_END;
-        self
-    }
-
-    // --- Typed 2D Transform ---
-
-    /// Sets the explicit 2D affine [`Transform2D`].
-    #[inline]
-    pub fn transform(mut self, tf: Transform2D) -> Self {
-        self.transform = Some(tf);
-        self
-    }
-
-    /// Composes a 2D translation `(x, y)` in logical points onto [`Self::transform`].
-    #[inline]
-    pub fn translate(mut self, x: f32, y: f32) -> Self {
-        let tf = self
-            .transform
-            .unwrap_or(Transform2D::IDENTITY)
-            .with_translate(x, y);
-        self.transform = Some(tf);
-        self
-    }
-
-    /// Composes a uniform 2D scale factor `s` onto [`Self::transform`].
-    #[inline]
-    pub fn scale(mut self, s: f32) -> Self {
-        let tf = self
-            .transform
-            .unwrap_or(Transform2D::IDENTITY)
-            .with_scale(s);
-        self.transform = Some(tf);
-        self
-    }
-
-    /// Composes a non-uniform 2D scale `(sx, sy)` onto [`Self::transform`].
-    #[inline]
-    pub fn scale_xy(mut self, sx: f32, sy: f32) -> Self {
-        let tf = self
-            .transform
-            .unwrap_or(Transform2D::IDENTITY)
-            .with_scale_xy(sx, sy);
-        self.transform = Some(tf);
-        self
-    }
-
-    /// Composes a clockwise rotation in degrees `deg` onto [`Self::transform`].
-    #[inline]
-    pub fn rotate(mut self, deg: f32) -> Self {
-        let tf = self
-            .transform
-            .unwrap_or(Transform2D::IDENTITY)
-            .with_rotate(deg);
-        self.transform = Some(tf);
-        self
-    }
-
-    /// Sets the normalized transform origin `(ox, oy)` (default `(0.5, 0.5)`).
-    #[inline]
-    pub fn transform_origin(mut self, ox: f32, oy: f32) -> Self {
-        let tf = self
-            .transform
-            .unwrap_or(Transform2D::IDENTITY)
-            .with_origin(ox, oy);
-        self.transform = Some(tf);
         self
     }
 }

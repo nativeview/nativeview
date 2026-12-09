@@ -1,0 +1,52 @@
+/* Realistic shadcn/ui + Tailwind CSS v4 + Uniwind theme stylesheet */
+@import "tailwindcss";
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+    --color-background: var(--background);
+    --color-foreground: var(--foreground, #0f172a);
+    --color-primary: var(--primary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-accent: light-dark(#2563eb, oklch(0.75 0.19 260));
+    --color-muted: color-mix(in srgb, #ffffff 80%, #000000 20%);
+    --color-border: color-mix(in oklch, var(--foreground) 15%, var(--background));
+    --radius-sm: calc(var(--radius) - 4px);
+    --radius-md: calc(var(--radius) - 2px);
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) + 4px);
+    --spacing-card: 16px;
+    --font-sans: "Inter", -apple-system, sans-serif;
+    --font-mono: "JetBrains Mono", monospace;
+}
+
+:root {
+    --background: oklch(1 0 0);
+    --foreground: #09090b;
+    --primary: oklch(0.205 0 0);
+    --primary-foreground: #fafafa;
+    --radius: 0.625rem;
+    --sidebar: #f8fafc;
+}
+
+.dark {
+    --background: oklch(0.145 0 0);
+    --foreground: #fafafa;
+    --primary: oklch(0.922 0 0);
+    --primary-foreground: #09090b;
+    --sidebar: #0f172a;
+}
+
+[data-theme="ocean"] {
+    --primary: #0ea5e9;
+    --sidebar: #e0f2fe;
+}
+
+@layer theme {
+    :root {
+        @variant midnight {
+            color-scheme: dark;
+            --background: #020617;
+            --primary: #38bdf8;
+        }
+    }
+}

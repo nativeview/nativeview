@@ -1,0 +1,265 @@
+//! Compile-time procedural macros for `nativeview-style`: [`tw!`], [`define_tokens!`],
+//! [`create_theme!`], [`css_theme!`], [`include_css_theme!`], and [`recipe!`].
+//!
+//! All utility parsing, CSS `@theme` / `@variant` resolution, and slot recipe compilation run at
+//! Rust compile time using `nativeview-style-syntax` and `nativeview-hash` (`xxh64`), leaving zero
+//! CSS parsing code in runtime binaries.
+//!
+//! ## Macros at a Glance
+//!
+//! | Macro | Output | Purpose |
+//! | :--- | :--- | :--- |
+//! | [`tw!`] | `StyleSpec` | Compile Tailwind CSS v4 + Uniwind utility strings into static or `xxh64`-cached themed styles |
+//! | [`define_tokens!`] | `mod <name>` | Define custom typed `TokenId`s, `ColorRef`/`LengthExpr` constants, and `defaults() -> ThemeOverride` |
+//! | [`create_theme!`] | `ThemeOverride` | Build partial semantic & custom token theme overrides with compile-time OKLCH/hex conversion |
+//! | [`include_css_theme!`] | `CssThemePack` | Import Tailwind v4 / shadcn / Uniwind `.css` theme files at compile time with Cargo rebuild tracking |
+//! | [`css_theme!`] | `CssThemePack` | Compile an inline CSS `@theme` / `@variant` string into a `CssThemePack` |
+//! | [`recipe!`] | `struct <Name>` | Compile multi-part component slot recipes (`slots`, `base`, `variants`, `compound_*`, `extends`) |
+
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
+
+extern crate proc_macro;
+
+mod color_math;
+mod css_calc;
+mod css_theme;
+mod palette;
+mod recipe;
+mod tokens_dsl;
+mod tw;
+
+use proc_macro::TokenStream;
+
+/// Compiles a Tailwind CSS v4 / Uniwind utility class string into a `::nativeview_style::StyleSpec`
+/// at compile time.
+///
+/// Purely static utility strings lower directly to `StyleSpec::from_owned(...)`; classes using
+/// theme tokens, spacing steps, dark/light/platform/RTL variants, or safe-area/hairline/rem
+/// lengths lower to an `xxh64`-keyed `StyleSpec::themed(id, |theme, env| ...)` cacheable by
+/// `ThemeStyleCache`.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_style::{tw, StyleEnv, ThemeValues};
+///
+/// let spec = tw!("flex-row items-center gap-2 px-4 py-2 rounded-lg bg-primary text-primary-foreground");
+/// let style = spec.resolve(&ThemeValues::light(), &StyleEnv::default());
+/// assert_eq!(style.layout().gap, 8.0);
+/// assert_eq!(style.layout().padding.left, 16.0);
+/// ```
+#[proc_macro]
+pub fn tw(input: TokenStream) -> TokenStream {
+    tw::expand_tw(input.into()).into()
+}
+
+/// Defines a typed custom token contract module containing `TokenId`s, `ColorRef` / `LengthExpr`
+/// constants, and a `defaults() -> ThemeOverride` builder.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_style::{define_tokens, ThemeValues};
+///
+/// define_tokens! {
+///     pub mod studio_tokens {
+///         colors {
+///             sidebar: oklch(0.97, 0.005, 250.0),
+///             xray_accent: #3b82f6,
+///         }
+///         spacing {
+///             rail_width: 240.0,
+///         }
+///         radius {
+///             pill: 9999.0,
+///         }
+///     }
+/// }
+///
+/// let theme = ThemeValues::light().with_override(&studio_tokens::defaults());
+/// assert_eq!(theme.custom_length(studio_tokens::RAIL_WIDTH), Some(240.0));
+/// ```
+#[proc_macro]
+pub fn define_tokens(input: TokenStream) -> TokenStream {
+    tokens_dsl::expand_define_tokens(input.into()).into()
+}
+
+/// Constructs a `::nativeview_style::ThemeOverride` with compile-time OKLCH/hex color evaluation
+/// and semantic/custom token overrides.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_style::{create_theme, SemanticColor, ThemeValues};
+///
+/// let ov = create_theme! {
+///     is_dark: true,
+///     base_radius: 10.0,
+///     semantic {
+///         primary: #3b82f6,
+///         background: oklch(0.14, 0.01, 260.0),
+///     }
+/// };
+/// let theme = ThemeValues::light().with_override(&ov);
+/// assert!(theme.is_dark);
+/// assert_eq!(theme.color(SemanticColor::Primary).b, 0xf6);
+/// ```
+#[proc_macro]
+pub fn create_theme(input: TokenStream) -> TokenStream {
+    tokens_dsl::expand_create_theme(input.into()).into()
+}
+
+/// Parses an inline Tailwind CSS v4 / shadcn / Uniwind `@theme` / `@variant` stylesheet at compile
+/// time into a `::nativeview_style::CssThemePack`.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_style::{css_theme, SemanticColor};
+///
+/// let pack = css_theme!(r#"
+///     @theme inline { --color-primary: var(--primary); }
+///     :root { --primary: #2563eb; }
+///     .dark { --primary: #60a5fa; }
+/// "#);
+/// assert_eq!(pack.light_theme().color(SemanticColor::Primary).r, 0x25);
+/// assert_eq!(pack.dark_theme().color(SemanticColor::Primary).r, 0x60);
+/// ```
+#[proc_macro]
+pub fn css_theme(input: TokenStream) -> TokenStream {
+    css_theme::expand_css_theme(input.into()).into()
+}
+
+/// Parses a CSS `@theme` / `@variant` file relative to `CARGO_MANIFEST_DIR` at compile time into a
+/// `::nativeview_style::CssThemePack`, registering `include_bytes!` so Cargo rebuilds on edits.
+#[proc_macro]
+pub fn include_css_theme(input: TokenStream) -> TokenStream {
+    css_theme::expand_include_css_theme(input.into()).into()
+}
+
+/// Compiles a multi-part component slot recipe (`slots`, `base`, `variants`, `compound_variants`,
+/// `compound_slots`, `default_variants`, and optional `extends`) into typed `<Name>Props`,
+/// `<Name>Slots`, `<Name>Resolved`, and `SlotRecipe` implementations.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_style::{recipe, StyleEnv, ThemeValues};
+///
+/// recipe! {
+///     pub struct BadgeRecipe {
+///         slots: { root, label },
+///         base: {
+///             root: "flex-row items-center rounded-full px-2.5 py-0.5",
+///             label: "text-xs font-semibold",
+///         },
+///         variants: {
+///             tone: {
+///                 Primary => { root: "bg-primary", label: "text-primary-foreground" },
+///                 Muted => { root: "bg-muted", label: "text-muted-foreground" },
+///             },
+///         },
+///         default_variants: { tone: Primary },
+///     }
+/// }
+///
+/// let resolved = BadgeRecipe.resolve(
+///     &BadgeRecipeProps::default(),
+///     &BadgeRecipeSlots::default(),
+///     &ThemeValues::light(),
+///     &StyleEnv::default(),
+/// );
+/// assert_eq!(resolved.root().style().border_radius, 9999.0);
+/// ```
+#[proc_macro]
+pub fn recipe(input: TokenStream) -> TokenStream {
+    recipe::expand_recipe(input.into()).into()
+}
+
+#[cfg(test)]
+mod diagnostic_tests {
+    use quote::quote;
+
+    use crate::{css_theme, recipe, tokens_dsl, tw};
+
+    #[test]
+    fn tw_reports_typos_with_did_you_mean_suggestions() {
+        let cases = [
+            (quote! { "item-center" }, "Did you mean 'items-center'?"),
+            (quote! { "hovre:bg-primary" }, "Did you mean 'hover'?"),
+            (quote! { "bg-primry/80" }, "Did you mean 'bg-primary/80'?"),
+            (quote! { "flex-row hover:" }, "missing utility"),
+            (quote! { "w-[unclosed" }, "unclosed `[`"),
+        ];
+        for (input, expected) in cases {
+            let out = tw::expand_tw(input).to_string();
+            assert!(
+                out.contains("compile_error") && out.contains(expected),
+                "expected compile_error containing `{expected}`, got: {out}"
+            );
+        }
+    }
+
+    #[test]
+    fn recipe_reports_unknown_slots_and_invalid_utilities() {
+        let bad_slot = recipe::expand_recipe(quote! {
+            pub struct Bad {
+                slots: { root, label },
+                base: { labl: "text-sm" },
+            }
+        })
+        .to_string();
+        assert!(
+            bad_slot.contains("compile_error") && bad_slot.contains("unknown slot `labl`"),
+            "got: {bad_slot}"
+        );
+
+        let bad_util = recipe::expand_recipe(quote! {
+            pub struct BadUtil {
+                slots: { root },
+                base: { root: "item-center" },
+            }
+        })
+        .to_string();
+        assert!(
+            bad_util.contains("compile_error") && bad_util.contains("items-center"),
+            "got: {bad_util}"
+        );
+
+        let bad_axis = recipe::expand_recipe(quote! {
+            pub struct BadAxis {
+                slots: { root },
+                default_variants: { missing: Foo },
+            }
+        })
+        .to_string();
+        assert!(
+            bad_axis.contains("compile_error") && bad_axis.contains("unknown variant axis"),
+            "got: {bad_axis}"
+        );
+    }
+
+    #[test]
+    fn css_theme_and_create_theme_report_clear_errors() {
+        let bad_css = css_theme::expand_css_theme(quote! { ":root { --primary: var(--missing); }" })
+            .to_string();
+        assert!(
+            bad_css.contains("compile_error") && bad_css.contains("--missing"),
+            "got: {bad_css}"
+        );
+
+        let bad_role = tokens_dsl::expand_create_theme(quote! {
+            semantic { nonexistent_role: "#ffffff" }
+        })
+        .to_string();
+        assert!(
+            bad_role.contains("compile_error") && bad_role.contains("unknown semantic color role"),
+            "got: {bad_role}"
+        );
+    }
+}

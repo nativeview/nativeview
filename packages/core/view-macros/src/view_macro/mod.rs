@@ -301,7 +301,7 @@ fn lower_text_element(
             } => {
                 let attr_ts = flat.attr_tokens(attrs);
                 let method = make_ident(name, flat.first_span(*name_span));
-                let val_ts = flat.expr_tokens(value);
+                let val_ts = lower_named_arg_value(name, flat.expr_tokens(value));
                 named_args.push(LoweredNamedArg {
                     attrs: attr_ts,
                     method,
@@ -440,7 +440,7 @@ fn split_args(
             } => {
                 let attr_ts = flat.attr_tokens(attrs);
                 let method = make_ident(name, flat.first_span(*name_span));
-                let val_ts = flat.expr_tokens(value);
+                let val_ts = lower_named_arg_value(name, flat.expr_tokens(value));
                 named.push(LoweredNamedArg {
                     attrs: attr_ts,
                     method,
@@ -450,6 +450,15 @@ fn split_args(
         }
     }
     Ok((pos, named))
+}
+
+/// Compiles string-literal `class: "..."` named args into `::nativeview_style::tw!(...)` while
+/// forwarding dynamic `class: expr` arguments untouched.
+fn lower_named_arg_value(name: &str, val_ts: TokenStream) -> TokenStream {
+    if name == "class" && syn::parse2::<syn::LitStr>(val_ts.clone()).is_ok() {
+        return quote! { ::nativeview_style::tw!(#val_ts) };
+    }
+    val_ts
 }
 
 fn apply_named_args(
@@ -500,4 +509,37 @@ fn build_element_path(el: &ElementNode, flat: &FlatTokens) -> TokenStream {
         quote! { :: #g_ts }
     });
     quote! { #leading #(#segments)::* #generics }
+}
+
+#[cfg(test)]
+mod class_sugar_tests {
+    use super::*;
+
+    #[test]
+    fn lowers_class_literal_to_tw_on_node_leaf_text_and_components() {
+        let cases = [
+            quote! { Node(class: "flex-row p-4") { Text("hi", class: "text-sm") } },
+            quote! { LeafNode(class: "w-full h-[32px]") },
+            quote! { MyComp(class: "bg-primary") },
+        ];
+        for ts in cases {
+            let flat = FlatTokens::from_stream(ts);
+            let block = parse_view_body(&flat.src).expect("valid view!");
+            let lowered = lower_block(&block, &flat, None).expect("lowered").to_string();
+            assert!(
+                lowered.contains(":: nativeview_style :: tw !"),
+                "expected `::nativeview_style::tw!` in: {lowered}"
+            );
+        }
+
+        // Dynamic `class: expr` is NOT wrapped in `tw!`.
+        let dyn_ts = quote! { Node(class: my_style_spec) };
+        let flat = FlatTokens::from_stream(dyn_ts);
+        let block = parse_view_body(&flat.src).expect("valid view!");
+        let lowered = lower_block(&block, &flat, None).expect("lowered").to_string();
+        assert!(
+            lowered.contains(". class (my_style_spec)") && !lowered.contains("tw !"),
+            "dynamic class expr must pass through untouched: {lowered}"
+        );
+    }
 }

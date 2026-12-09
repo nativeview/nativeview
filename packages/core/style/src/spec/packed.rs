@@ -283,6 +283,8 @@ fn bake_row_patch(style: &TypedStyle) -> (RowPatch, bool) {
         if style.overflow_axes & OV_X != 0 { patch.set(Visual::OVERFLOW_X, ox); }
         if style.overflow_axes & OV_Y != 0 { patch.set(Visual::OVERFLOW_Y, oy); }
     }
+    if let Some(v) = style.visibility { patch.set(Visual::VISIBILITY, v); }
+    if let Some(iso) = style.isolation { patch.set(Visual::ISOLATION, iso); }
 
     let tm = style.style_mask.bits() & S_TYPO_BITS;
     if tm & S_TEXT_COLOR != 0 { patch.set(Typography::COLOR, Rgba::from(style.style.text_color)); }

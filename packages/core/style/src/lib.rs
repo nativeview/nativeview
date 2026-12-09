@@ -80,20 +80,25 @@ mod paint;
 mod pending_patch;
 mod spec;
 mod state_builders;
+mod transform;
 
 pub use builders::{parse_flex_align, parse_flex_direction, parse_flex_justify};
+#[cfg(feature = "macros")]
+pub use nativeview_style_macros::{
+    create_theme, css_theme, define_tokens, include_css_theme, recipe, tw,
+};
 pub use color::{
     apca_contrast, best_foreground, composite, mix_oklab, mix_srgb, relative_luminance,
     scale_alpha, wcag_contrast, with_alpha, Oklch, MAX_CHROMA,
 };
 pub use spec::{
     cn, with_thread_style_cache, DynamicStyleFn, IntoStyleSpec, PackedStyle, SlotRecipe,
-    StyleList, StyleSpec, ThemeStyleCache,
+    SlotRecipeResolved, StyleList, StyleSpec, ThemeStyleCache,
 };
 pub use tokens::{
-    radii_from_base, ColorExpr, ColorRef, LengthExpr, PlatformKind, SafeAreaEdge, SemanticColor,
-    SemanticRadius, SemanticShadow, SemanticTextSize, StyleEnv, ThemeOverride, ThemeValues,
-    TokenId, TokenValue, DEFAULT_TEXT_SIZES,
+    radii_from_base, ColorExpr, ColorRef, CssThemePack, IntoTokenValue, LengthExpr, PlatformKind,
+    SafeAreaEdge, SemanticColor, SemanticRadius, SemanticShadow, SemanticTextSize, StyleEnv,
+    ThemeOverride, ThemeValues, TokenId, TokenValue, DEFAULT_TEXT_SIZES,
 };
 pub use pending_patch::{
     PendingContainerRule, PendingResponsiveRule, PendingStateRule, PendingStylePatch,
@@ -141,9 +146,9 @@ use nativeview_tables::layout_ext::LayoutExt;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::paint::BackgroundFill;
 use nativeview_tables::tables::{
-    AnchorPlacement, AnchorSizeMatch, BoxShadow, FlexWrap, FontStyle, Overflow, OverflowAnchor,
-    OverflowWrap, OverscrollBehavior, PointerCaptureMode, PointerEvents, TextAlign, TextDecoration,
-    TouchAction, UserSelect, WhiteSpace,
+    AnchorPlacement, AnchorSizeMatch, BoxShadow, FlexWrap, FontStyle, Isolation, Overflow,
+    OverflowAnchor, OverflowWrap, OverscrollBehavior, PointerCaptureMode, PointerEvents, TextAlign,
+    TextDecoration, TouchAction, UserSelect, Visibility, WhiteSpace,
 };
 use nativeview_tables::transform::Transform2D;
 use nativeview_tables::{LayoutSnapshot, VisualSnapshot};
@@ -261,6 +266,10 @@ pub struct TypedStyle {
     pub pointer_events: Option<PointerEvents>,
     /// Marks this node as a `group` ancestor for descendant `group-*` state rules.
     pub is_group: Option<bool>,
+    /// Inherited CSS `visibility` (`Visible`, `Hidden`, `Inherit`).
+    pub visibility: Option<Visibility>,
+    /// CSS `isolation` stacking context policy (`Auto`, `Isolate`).
+    pub isolation: Option<Isolation>,
     pub(crate) state_rules: Option<Arc<Vec<PendingStateRule>>>,
 }
 
@@ -319,6 +328,8 @@ impl TypedStyle {
             touch_action: None,
             pointer_events: None,
             is_group: None,
+            visibility: None,
+            isolation: None,
             state_rules: None,
         }
     }
@@ -448,4 +459,34 @@ impl TypedStyle {
 #[inline]
 pub const fn pack_media_query(q: MediaQuery) -> (u32, u32) {
     nativeview_tables::tables::Responsive::pack_media_query(q)
+}
+
+/// Internal re-exports used by `nativeview-style-macros` expansions so downstream crates only need
+/// to depend on `nativeview-style`.
+#[doc(hidden)]
+pub mod __macro_support {
+    pub use std::borrow::Cow;
+    pub use std::collections::BTreeMap;
+    pub use std::sync::Arc;
+
+    pub use nativeview_abi::{
+        ColorRgba, Dimension, EdgeInsets, FlexAlign, FlexDirection, FlexJustify,
+    };
+    pub use nativeview_store::{GridLine, Length, Rgba};
+    pub use nativeview_tables::container::{AnchoredFallbackQuery, ContainerQuery};
+    pub use nativeview_tables::interaction::{CursorKind, InteractionState};
+    pub use nativeview_tables::layout_ext::{
+        GridSingleTrack, GridTrack, GridTrackPlacement, GridTrackUnit, LayoutDirection,
+        PositionMode,
+    };
+    pub use nativeview_tables::media::{MediaPointer, MediaQuery};
+    pub use nativeview_tables::tables::{
+        AlignSelf, BoxShadow, ContainerType, CornerCurve, Display, FlexWrap, FontStyle, Isolation,
+        Overflow, OverflowWrap, OverscrollBehavior, PointerEvents, TextAlign, TextDecoration,
+        TouchAction, UserSelect, Visibility, WhiteSpace,
+    };
+    pub use nativeview_tables::transform::Transform2D;
+    pub use nativeview_tables::StylePatchExt;
+
+    pub use crate::tokens::IntoTokenValue;
 }

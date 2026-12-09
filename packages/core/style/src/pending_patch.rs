@@ -173,6 +173,290 @@ impl PendingStylePatch {
             .outline_offset(0.0)
     }
 
+    /// Stages top padding in logical points.
+    #[inline]
+    pub fn padding_top(mut self, v: f32) -> Self {
+        self.patch.set(
+            nativeview_tables::tables::Layout::PADDING_TOP,
+            nativeview_store::Length::points(crate::TypedStyle::sanitize(v).max(0.0)),
+        );
+        self
+    }
+
+    /// Stages right padding in logical points.
+    #[inline]
+    pub fn padding_right(mut self, v: f32) -> Self {
+        self.patch.set(
+            nativeview_tables::tables::Layout::PADDING_RIGHT,
+            nativeview_store::Length::points(crate::TypedStyle::sanitize(v).max(0.0)),
+        );
+        self
+    }
+
+    /// Stages bottom padding in logical points.
+    #[inline]
+    pub fn padding_bottom(mut self, v: f32) -> Self {
+        self.patch.set(
+            nativeview_tables::tables::Layout::PADDING_BOTTOM,
+            nativeview_store::Length::points(crate::TypedStyle::sanitize(v).max(0.0)),
+        );
+        self
+    }
+
+    /// Stages left padding in logical points.
+    #[inline]
+    pub fn padding_left(mut self, v: f32) -> Self {
+        self.patch.set(
+            nativeview_tables::tables::Layout::PADDING_LEFT,
+            nativeview_store::Length::points(crate::TypedStyle::sanitize(v).max(0.0)),
+        );
+        self
+    }
+
+    /// Stages horizontal padding (`left` and `right`) in logical points.
+    #[inline]
+    pub fn padding_x(self, v: f32) -> Self {
+        self.padding_left(v).padding_right(v)
+    }
+
+    /// Stages vertical padding (`top` and `bottom`) in logical points.
+    #[inline]
+    pub fn padding_y(self, v: f32) -> Self {
+        self.padding_top(v).padding_bottom(v)
+    }
+
+    /// Stages top margin in logical points.
+    #[inline]
+    pub fn margin_top(mut self, v: f32) -> Self {
+        self.patch.set(
+            nativeview_tables::tables::Layout::MARGIN_TOP,
+            nativeview_store::Length::points(crate::TypedStyle::sanitize(v)),
+        );
+        self
+    }
+
+    /// Stages right margin in logical points.
+    #[inline]
+    pub fn margin_right(mut self, v: f32) -> Self {
+        self.patch.set(
+            nativeview_tables::tables::Layout::MARGIN_RIGHT,
+            nativeview_store::Length::points(crate::TypedStyle::sanitize(v)),
+        );
+        self
+    }
+
+    /// Stages bottom margin in logical points.
+    #[inline]
+    pub fn margin_bottom(mut self, v: f32) -> Self {
+        self.patch.set(
+            nativeview_tables::tables::Layout::MARGIN_BOTTOM,
+            nativeview_store::Length::points(crate::TypedStyle::sanitize(v)),
+        );
+        self
+    }
+
+    /// Stages left margin in logical points.
+    #[inline]
+    pub fn margin_left(mut self, v: f32) -> Self {
+        self.patch.set(
+            nativeview_tables::tables::Layout::MARGIN_LEFT,
+            nativeview_store::Length::points(crate::TypedStyle::sanitize(v)),
+        );
+        self
+    }
+
+    /// Stages horizontal margin (`left` and `right`) in logical points.
+    #[inline]
+    pub fn margin_x(self, v: f32) -> Self {
+        self.margin_left(v).margin_right(v)
+    }
+
+    /// Stages vertical margin (`top` and `bottom`) in logical points.
+    #[inline]
+    pub fn margin_y(self, v: f32) -> Self {
+        self.margin_top(v).margin_bottom(v)
+    }
+
+    /// Stages `Layout::align_self`.
+    #[inline]
+    pub fn align_self(mut self, align: nativeview_tables::tables::AlignSelf) -> Self {
+        self.patch.set(nativeview_tables::tables::Layout::ALIGN_SELF, align);
+        self
+    }
+
+    /// Stages `GridItem::column_start`.
+    #[inline]
+    pub fn grid_column_start(mut self, line: nativeview_store::GridLine) -> Self {
+        self.patch.set(nativeview_tables::tables::GridItem::COLUMN_START, line);
+        self
+    }
+
+    /// Stages `GridItem::column_end`.
+    #[inline]
+    pub fn grid_column_end(mut self, line: nativeview_store::GridLine) -> Self {
+        self.patch.set(nativeview_tables::tables::GridItem::COLUMN_END, line);
+        self
+    }
+
+    /// Stages `GridItem::row_start`.
+    #[inline]
+    pub fn grid_row_start(mut self, line: nativeview_store::GridLine) -> Self {
+        self.patch.set(nativeview_tables::tables::GridItem::ROW_START, line);
+        self
+    }
+
+    /// Stages `GridItem::row_end`.
+    #[inline]
+    pub fn grid_row_end(mut self, line: nativeview_store::GridLine) -> Self {
+        self.patch.set(nativeview_tables::tables::GridItem::ROW_END, line);
+        self
+    }
+
+    /// Stages `Visual::visibility`.
+    #[inline]
+    pub fn visibility(mut self, vis: nativeview_tables::tables::Visibility) -> Self {
+        self.patch.set(nativeview_tables::tables::Visual::VISIBILITY, vis);
+        self
+    }
+
+    /// Stages `Typography::line_height` in logical points.
+    #[inline]
+    pub fn line_height_px(mut self, px: f32) -> Self {
+        self.patch.set(
+            nativeview_tables::tables::Typography::LINE_HEIGHT,
+            nativeview_store::Length::points(crate::TypedStyle::sanitize(px).max(0.0)),
+        );
+        self
+    }
+
+    /// Stages unitless `Typography::line_height` multiplier.
+    #[inline]
+    pub fn line_height_ratio(mut self, ratio: f32) -> Self {
+        self.patch.set(
+            nativeview_tables::tables::Typography::LINE_HEIGHT,
+            nativeview_store::Length::percent(crate::TypedStyle::sanitize(ratio * 100.0).max(0.0)),
+        );
+        self
+    }
+
+    /// Stages `Typography::white_space`.
+    #[inline]
+    pub fn white_space(mut self, mode: nativeview_tables::tables::WhiteSpace) -> Self {
+        self.patch.set(nativeview_tables::tables::Typography::WHITE_SPACE, mode);
+        self
+    }
+
+    /// Stages `Typography::overflow_wrap`.
+    #[inline]
+    pub fn overflow_wrap(mut self, wrap: nativeview_tables::tables::OverflowWrap) -> Self {
+        self.patch.set(nativeview_tables::tables::Typography::OVERFLOW_WRAP, wrap);
+        self
+    }
+
+    /// Stages `Interaction::pointer_events`.
+    #[inline]
+    pub fn pointer_events(mut self, mode: nativeview_tables::tables::PointerEvents) -> Self {
+        self.patch
+            .set(nativeview_tables::tables::Interaction::POINTER_EVENTS, Some(mode));
+        self
+    }
+
+    /// Stages `Interaction::touch_action`.
+    #[inline]
+    pub fn touch_action(mut self, action: nativeview_tables::tables::TouchAction) -> Self {
+        self.patch
+            .set(nativeview_tables::tables::Interaction::TOUCH_ACTION, action);
+        self
+    }
+
+    /// Stages `Interaction::is_group`.
+    #[inline]
+    pub fn group(mut self) -> Self {
+        self.patch
+            .set(nativeview_tables::tables::Interaction::IS_GROUP, true);
+        self
+    }
+
+    /// Stages `Transform::translate_x`.
+    #[inline]
+    pub fn translate_x(mut self, x: f32) -> Self {
+        self.patch.set(
+            nativeview_tables::tables::Transform::TRANSLATE_X,
+            crate::TypedStyle::sanitize(x),
+        );
+        self
+    }
+
+    /// Stages `Transform::translate_y`.
+    #[inline]
+    pub fn translate_y(mut self, y: f32) -> Self {
+        self.patch.set(
+            nativeview_tables::tables::Transform::TRANSLATE_Y,
+            crate::TypedStyle::sanitize(y),
+        );
+        self
+    }
+
+    /// Stages `Transform::scale_x`.
+    #[inline]
+    pub fn scale_x(mut self, sx: f32) -> Self {
+        self.patch.set(
+            nativeview_tables::tables::Transform::SCALE_X,
+            if sx.is_finite() { sx } else { 1.0 },
+        );
+        self
+    }
+
+    /// Stages `Transform::scale_y`.
+    #[inline]
+    pub fn scale_y(mut self, sy: f32) -> Self {
+        self.patch.set(
+            nativeview_tables::tables::Transform::SCALE_Y,
+            if sy.is_finite() { sy } else { 1.0 },
+        );
+        self
+    }
+
+    /// Stages `Transform::origin_x` and `Transform::origin_y`.
+    #[inline]
+    pub fn transform_origin(mut self, ox: f32, oy: f32) -> Self {
+        self.patch
+            .set(
+                nativeview_tables::tables::Transform::ORIGIN_X,
+                if ox.is_finite() { ox } else { 0.5 },
+            )
+            .set(
+                nativeview_tables::tables::Transform::ORIGIN_Y,
+                if oy.is_finite() { oy } else { 0.5 },
+            );
+        self
+    }
+
+    /// Stages `Scroll::overscroll_behavior_x` and `Scroll::overscroll_behavior_y`.
+    #[inline]
+    pub fn overscroll_behavior(mut self, mode: nativeview_tables::tables::OverscrollBehavior) -> Self {
+        self.patch
+            .set(nativeview_tables::tables::Scroll::OVERSCROLL_BEHAVIOR_X, mode)
+            .set(nativeview_tables::tables::Scroll::OVERSCROLL_BEHAVIOR_Y, mode);
+        self
+    }
+
+    /// Stages `Scroll::overscroll_behavior_x`.
+    #[inline]
+    pub fn overscroll_behavior_x(mut self, mode: nativeview_tables::tables::OverscrollBehavior) -> Self {
+        self.patch
+            .set(nativeview_tables::tables::Scroll::OVERSCROLL_BEHAVIOR_X, mode);
+        self
+    }
+
+    /// Stages `Scroll::overscroll_behavior_y`.
+    #[inline]
+    pub fn overscroll_behavior_y(mut self, mode: nativeview_tables::tables::OverscrollBehavior) -> Self {
+        self.patch
+            .set(nativeview_tables::tables::Scroll::OVERSCROLL_BEHAVIOR_Y, mode);
+        self
+    }
+
     pub(crate) fn lower_into(&self, scope: &mut nativeview_store::TempResources<'_>) -> RowPatch {
         use nativeview_tables::clip::ClipShapeRes;
         use nativeview_tables::tables::{

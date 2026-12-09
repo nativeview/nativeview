@@ -261,6 +261,8 @@ impl TypedStyle {
             let res = (!shape.is_none()).then(|| ClipShapeRes(shape.clone()));
             tx.edit::<Visual>(node).clip_path(res.as_ref());
         }
+        if let Some(v) = self.visibility { tx.edit::<Visual>(node).visibility(v); }
+        if let Some(iso) = self.isolation { tx.edit::<Visual>(node).isolation(iso); }
     }
 
     fn apply_typography_layer(

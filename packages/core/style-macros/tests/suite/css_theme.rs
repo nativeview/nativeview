@@ -1,0 +1,95 @@
+//! Tests for `include_css_theme!` and `css_theme!` with real shadcn v4 + Uniwind CSS.
+
+use nativeview_abi::ColorRgba;
+use nativeview_style::{
+    css_theme, include_css_theme, tw, SemanticColor, SemanticRadius, StyleEnv, TokenId,
+};
+
+#[test]
+fn include_css_theme_resolves_shadcn_v4_and_uniwind_variants() {
+    let pack = include_css_theme!("tests/fixtures/shadcn_v4.css");
+
+    let light = pack.light_theme();
+    let dark = pack.dark_theme();
+    let ocean = pack.variant_theme("ocean").expect("ocean variant");
+    let midnight = pack.variant_theme("midnight").expect("midnight variant");
+
+    assert!(!light.is_dark);
+    assert!(dark.is_dark);
+    assert!(!ocean.is_dark);
+    assert!(midnight.is_dark);
+
+    // @theme inline var(--background) / var(--foreground) resolved per mode.
+    assert_eq!(light.color(SemanticColor::Background), ColorRgba::WHITE);
+    assert_eq!(light.color(SemanticColor::Foreground), ColorRgba::rgb(0x09, 0x09, 0x0b));
+    assert_eq!(dark.color(SemanticColor::Foreground), ColorRgba::rgb(0xfa, 0xfa, 0xfa));
+    assert!(dark.color(SemanticColor::Background).r < 30);
+
+    // `light-dark(...)` switches cleanly between light and dark modes.
+    assert_eq!(light.color(SemanticColor::Accent), ColorRgba::rgb(0x25, 0x63, 0xeb));
+    assert_ne!(dark.color(SemanticColor::Accent), ColorRgba::rgb(0x25, 0x63, 0xeb));
+
+    // `color-mix(in srgb, #ffffff 80%, #000000 20%)` -> ~204 gray.
+    let muted = light.color(SemanticColor::Muted);
+    assert!((203..=205).contains(&muted.r));
+
+    // `calc(var(--radius) - 4px)` with `--radius: 0.625rem` (= 10px) -> 6px, +4px -> 14px.
+    assert!((light.radius(SemanticRadius::Lg) - 10.0).abs() < 1e-4);
+    assert!((light.radius(SemanticRadius::Sm) - 6.0).abs() < 1e-4);
+    assert!((light.radius(SemanticRadius::Md) - 8.0).abs() < 1e-4);
+    assert!((light.radius(SemanticRadius::Xl) - 14.0).abs() < 1e-4);
+
+    // Font stacks & custom `--sidebar` token.
+    assert!(light.font_sans.contains("Inter"));
+    assert!(light.font_mono.contains("JetBrains Mono"));
+    assert_eq!(light.custom_length(TokenId::of("--spacing-card")), Some(16.0));
+    assert_eq!(
+        light.custom_color(TokenId::of("--sidebar")),
+        Some(ColorRgba::rgb(0xf8, 0xfa, 0xfc))
+    );
+    assert_eq!(
+        dark.custom_color(TokenId::of("--sidebar")),
+        Some(ColorRgba::rgb(0x0f, 0x17, 0x2a))
+    );
+
+    // Named variants `[data-theme="ocean"]` and `@variant midnight`.
+    assert_eq!(ocean.color(SemanticColor::Primary), ColorRgba::rgb(0x0e, 0xa5, 0xe9));
+    assert_eq!(midnight.color(SemanticColor::Background), ColorRgba::rgb(0x02, 0x06, 0x17));
+    assert_eq!(midnight.color(SemanticColor::Primary), ColorRgba::rgb(0x38, 0xbd, 0xf8));
+
+    let names: Vec<&str> = pack.variant_names().collect();
+    assert_eq!(names, vec!["midnight", "ocean"]);
+
+    // End-to-end with `tw!("bg-[--sidebar]")`.
+    let spec = tw!("bg-[--sidebar]");
+    assert_eq!(
+        spec.resolve(&ocean, &StyleEnv::default()).style().background,
+        ColorRgba::rgb(0xe0, 0xf2, 0xfe)
+    );
+}
+
+#[test]
+fn inline_css_theme_supports_oklab_color_mix_and_var_fallbacks() {
+    let pack = css_theme!(
+        r#"
+        @theme {
+            --color-primary: var(--brand, #4f46e5);
+            --color-secondary: color-mix(in oklab, #ff0000 50%, #0000ff 50%);
+            --radius: 8px;
+            --radius-xl: calc(var(--radius) * 2);
+        }
+        .dark {
+            --brand: #818cf8;
+        }
+        "#
+    );
+
+    let light = pack.light_theme();
+    let dark = pack.dark_theme();
+    assert_eq!(light.color(SemanticColor::Primary), ColorRgba::rgb(0x4f, 0x46, 0xe5));
+    assert_eq!(dark.color(SemanticColor::Primary), ColorRgba::rgb(0x81, 0x8c, 0xf8));
+    assert!((light.radius(SemanticRadius::Xl) - 16.0).abs() < 1e-4);
+    assert!(pack.variant("light").is_some());
+    assert!(pack.variant("dark").is_some());
+    assert!(pack.variant("missing").is_none());
+}

@@ -1,0 +1,522 @@
+//! Static-vs-themed/env analysis and variant stack classification for `tw!` lowering.
+
+use nativeview_style_syntax::{
+    AnchoredFallback, BreakpointVariant, ColorSchemeVariant, ColorSpec, ColorValue,
+    ContainerSizeQuery, ContainerVariant, CssLength, EnvironmentVariant, FontSizeValue, GroupState,
+    InsetEdge, InteractiveVariant, LengthUnit, LineHeightValue, ParsedClass, ParsedClassList,
+    PlatformVariant, RadiusValue, SemanticStateVariant, ShadowKind, SizeValue, SpacingValue,
+    StrokeWidth, TrackingValue, UtilityDecl, Variant,
+};
+use proc_macro2::TokenStream;
+use quote::quote;
+
+use crate::color_math::color_expr_is_dynamic;
+
+/// Classified variant stack for a single [`ParsedClass`].
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct ClassifiedVariants {
+    /// Outer runtime theme/platform/env guards (evaluated via `if <cond> { ... }`).
+    pub(crate) platforms: Vec<PlatformVariant>,
+    pub(crate) color_schemes: Vec<ColorSchemeVariant>,
+    pub(crate) rtl: Option<bool>,
+    /// Viewport / preference `@media` bounds.
+    pub(crate) media_min_px: Option<u16>,
+    pub(crate) media_max_px: Option<u16>,
+    pub(crate) media_reduced_motion: Option<bool>,
+    pub(crate) media_pointer_coarse: Option<bool>,
+    /// Ancestor `@container` bounds.
+    pub(crate) container_name: Option<String>,
+    pub(crate) container_min_px: Option<u16>,
+    pub(crate) container_max_px: Option<u16>,
+    pub(crate) container_anchored: Option<AnchoredFallback>,
+    /// Interactive, semantic, and ancestor-group pseudo-state bits.
+    pub(crate) states: Vec<StateFlag>,
+}
+
+/// InteractionState flag name mapped 1:1 to `nativeview_tables::interaction::InteractionState`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum StateFlag {
+    Hover,
+    Focus,
+    FocusVisible,
+    FocusWithin,
+    Active,
+    Disabled,
+    DragOver,
+    Open,
+    Checked,
+    Indeterminate,
+    Selected,
+    Invalid,
+    ReadOnly,
+    GroupHover,
+    GroupFocus,
+    GroupFocusVisible,
+    GroupFocusWithin,
+    GroupActive,
+    GroupOpen,
+    GroupDisabled,
+}
+
+impl StateFlag {
+    pub(crate) fn tokens(self) -> TokenStream {
+        let s = quote! { ::nativeview_style::__macro_support::InteractionState };
+        match self {
+            Self::Hover => quote! { #s::HOVER },
+            Self::Focus => quote! { #s::FOCUS },
+            Self::FocusVisible => quote! { #s::FOCUS_VISIBLE },
+            Self::FocusWithin => quote! { #s::FOCUS_WITHIN },
+            Self::Active => quote! { #s::ACTIVE },
+            Self::Disabled => quote! { #s::DISABLED },
+            Self::DragOver => quote! { #s::DRAG_OVER },
+            Self::Open => quote! { #s::OPEN },
+            Self::Checked => quote! { #s::CHECKED },
+            Self::Indeterminate => quote! { #s::INDETERMINATE },
+            Self::Selected => quote! { #s::SELECTED },
+            Self::Invalid => quote! { #s::INVALID },
+            Self::ReadOnly => quote! { #s::READ_ONLY },
+            Self::GroupHover => quote! { #s::GROUP_HOVER },
+            Self::GroupFocus => quote! { #s::GROUP_FOCUS },
+            Self::GroupFocusVisible => quote! { #s::GROUP_FOCUS_VISIBLE },
+            Self::GroupFocusWithin => quote! { #s::GROUP_FOCUS_WITHIN },
+            Self::GroupActive => quote! { #s::GROUP_ACTIVE },
+            Self::GroupOpen => quote! { #s::GROUP_OPEN },
+            Self::GroupDisabled => quote! { #s::GROUP_DISABLED },
+        }
+    }
+}
+
+impl ClassifiedVariants {
+    /// Classifies all variant prefixes attached to `cls`.
+    pub(crate) fn from_class(cls: &ParsedClass) -> Self {
+        let mut out = Self::default();
+        for pv in &cls.variants {
+            match &pv.kind {
+                Variant::Interactive(iv) => out.push_state(match iv {
+                    InteractiveVariant::Hover => StateFlag::Hover,
+                    InteractiveVariant::Focus => StateFlag::Focus,
+                    InteractiveVariant::FocusVisible => StateFlag::FocusVisible,
+                    InteractiveVariant::FocusWithin => StateFlag::FocusWithin,
+                    InteractiveVariant::Active => StateFlag::Active,
+                    InteractiveVariant::Disabled => StateFlag::Disabled,
+                    InteractiveVariant::DragOver => StateFlag::DragOver,
+                }),
+                Variant::SemanticState(sv) => out.push_state(match sv {
+                    SemanticStateVariant::Open => StateFlag::Open,
+                    SemanticStateVariant::Checked => StateFlag::Checked,
+                    SemanticStateVariant::Indeterminate => StateFlag::Indeterminate,
+                    SemanticStateVariant::Selected => StateFlag::Selected,
+                    SemanticStateVariant::Invalid => StateFlag::Invalid,
+                    SemanticStateVariant::ReadOnly => StateFlag::ReadOnly,
+                }),
+                Variant::Group(gv) => out.push_state(match gv.state {
+                    GroupState::Hover => StateFlag::GroupHover,
+                    GroupState::Focus => StateFlag::GroupFocus,
+                    GroupState::FocusVisible => StateFlag::GroupFocusVisible,
+                    GroupState::FocusWithin => StateFlag::GroupFocusWithin,
+                    GroupState::Active => StateFlag::GroupActive,
+                    GroupState::Open => StateFlag::GroupOpen,
+                    GroupState::Disabled => StateFlag::GroupDisabled,
+                }),
+                Variant::ColorScheme(cs) => {
+                    if !out.color_schemes.contains(cs) {
+                        out.color_schemes.push(*cs);
+                    }
+                }
+                Variant::Platform(p) => {
+                    if !out.platforms.contains(p) {
+                        out.platforms.push(*p);
+                    }
+                }
+                Variant::Breakpoint(bp) => apply_breakpoint(&mut out, *bp),
+                Variant::Container(cv) => match cv {
+                    ContainerVariant::Size { query, name } => {
+                        if let Some(n) = name {
+                            out.container_name = Some(n.clone());
+                        }
+                        apply_container_size(&mut out, *query);
+                    }
+                    ContainerVariant::Anchored(fb) => {
+                        out.container_anchored = Some(*fb);
+                    }
+                },
+                Variant::Environment(ev) => match ev {
+                    EnvironmentVariant::Rtl => out.rtl = Some(true),
+                    EnvironmentVariant::Ltr => out.rtl = Some(false),
+                    EnvironmentVariant::MotionReduce => out.media_reduced_motion = Some(true),
+                    EnvironmentVariant::MotionSafe => out.media_reduced_motion = Some(false),
+                    EnvironmentVariant::PointerCoarse => out.media_pointer_coarse = Some(true),
+                    EnvironmentVariant::PointerFine => out.media_pointer_coarse = Some(false),
+                },
+            }
+        }
+        out
+    }
+
+    fn push_state(&mut self, flag: StateFlag) {
+        if !self.states.contains(&flag) {
+            self.states.push(flag);
+        }
+    }
+
+    /// Returns `true` if any variant requires evaluating `__nv_theme` or `__nv_env`.
+    pub(crate) fn needs_theme_or_env(&self) -> bool {
+        if !self.platforms.is_empty() || !self.color_schemes.is_empty() || self.rtl.is_some() {
+            return true;
+        }
+        // Motion/pointer paired with state or container evaluate against `__nv_env`.
+        if (!self.states.is_empty() || self.has_container())
+            && (self.media_reduced_motion.is_some() || self.media_pointer_coarse.is_some())
+        {
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn has_state(&self) -> bool {
+        !self.states.is_empty()
+    }
+
+    pub(crate) fn has_container(&self) -> bool {
+        self.container_min_px.is_some()
+            || self.container_max_px.is_some()
+            || self.container_anchored.is_some()
+    }
+
+    pub(crate) fn has_media(&self) -> bool {
+        self.media_min_px.is_some()
+            || self.media_max_px.is_some()
+            || self.media_reduced_motion.is_some()
+            || self.media_pointer_coarse.is_some()
+    }
+
+    /// Builds an optional `if <guard>` boolean expression against `__nv_theme` and `__nv_env`.
+    pub(crate) fn guard_expr(&self) -> Option<TokenStream> {
+        let mut conds: Vec<TokenStream> = Vec::new();
+        for p in &self.platforms {
+            let pk = quote! { ::nativeview_style::PlatformKind };
+            let c = match p {
+                PlatformVariant::Ios => quote! { matches!(__nv_env.platform, #pk::Ios) },
+                PlatformVariant::Android => quote! { matches!(__nv_env.platform, #pk::Android) },
+                PlatformVariant::Macos => quote! { matches!(__nv_env.platform, #pk::Macos) },
+                PlatformVariant::Windows => quote! { matches!(__nv_env.platform, #pk::Windows) },
+                PlatformVariant::Linux => quote! { matches!(__nv_env.platform, #pk::Linux) },
+                PlatformVariant::Web => quote! { matches!(__nv_env.platform, #pk::Web) },
+                PlatformVariant::Tv => quote! { matches!(__nv_env.platform, #pk::Tv) },
+                PlatformVariant::Desktop => quote! { __nv_env.platform.is_desktop() },
+                PlatformVariant::Mobile => quote! { __nv_env.platform.is_mobile() },
+            };
+            conds.push(c);
+        }
+        for cs in &self.color_schemes {
+            let c = match cs {
+                ColorSchemeVariant::Dark => quote! { __nv_theme.is_dark },
+                ColorSchemeVariant::Light => quote! { !__nv_theme.is_dark },
+                ColorSchemeVariant::HighContrast => quote! { __nv_theme.high_contrast },
+            };
+            conds.push(c);
+        }
+        if let Some(is_rtl) = self.rtl {
+            conds.push(if is_rtl {
+                quote! { __nv_env.is_rtl }
+            } else {
+                quote! { !__nv_env.is_rtl }
+            });
+        }
+        if self.has_state() || self.has_container() {
+            if let Some(rm) = self.media_reduced_motion {
+                conds.push(if rm {
+                    quote! { __nv_env.reduced_motion }
+                } else {
+                    quote! { !__nv_env.reduced_motion }
+                });
+            }
+            if let Some(cp) = self.media_pointer_coarse {
+                conds.push(if cp {
+                    quote! { __nv_env.coarse_pointer }
+                } else {
+                    quote! { !__nv_env.coarse_pointer }
+                });
+            }
+        }
+        if conds.is_empty() {
+            None
+        } else {
+            Some(quote! { #(#conds)&&* })
+        }
+    }
+
+    /// Builds a `MediaQuery` token expression from viewport, motion, and pointer predicates.
+    pub(crate) fn media_query_tokens(&self) -> TokenStream {
+        let mq = quote! { ::nativeview_style::__macro_support::MediaQuery };
+        let mp = quote! { ::nativeview_style::__macro_support::MediaPointer };
+        let mut expr = quote! { #mq::EMPTY };
+        if let Some(min) = self.media_min_px {
+            expr = quote! { #expr.and_min_width(#min) };
+        }
+        if let Some(max) = self.media_max_px {
+            expr = quote! { #expr.and_max_width(#max) };
+        }
+        if let Some(rm) = self.media_reduced_motion {
+            expr = quote! { #expr.and_reduced_motion(#rm) };
+        }
+        if let Some(coarse) = self.media_pointer_coarse {
+            let ptr = if coarse {
+                quote! { #mp::Coarse }
+            } else {
+                quote! { #mp::Fine }
+            };
+            expr = quote! { #expr.and_pointer(#ptr) };
+        }
+        expr
+    }
+
+    /// Builds a `ContainerQuery` token expression from container width and anchored-fallback bounds.
+    pub(crate) fn container_query_tokens(&self) -> TokenStream {
+        let cq = quote! { ::nativeview_style::__macro_support::ContainerQuery };
+        let afq = quote! { ::nativeview_style::__macro_support::AnchoredFallbackQuery };
+        let mut expr = quote! { #cq::EMPTY };
+        if let Some(min) = self.container_min_px {
+            expr = quote! { #expr.and_min_width(#min) };
+        }
+        if let Some(max) = self.container_max_px {
+            expr = quote! { #expr.and_max_width(#max) };
+        }
+        if let Some(fb) = self.container_anchored {
+            let v = match fb {
+                AnchoredFallback::FlipBlock => quote! { #afq::FlipBlock },
+                AnchoredFallback::FlipInline => quote! { #afq::FlipInline },
+                AnchoredFallback::FlipBoth => quote! { #afq::FlipBoth },
+                AnchoredFallback::Any => quote! { #afq::Any },
+                AnchoredFallback::None => quote! { #afq::None },
+            };
+            expr = quote! { #expr.and_anchored_fallback(#v) };
+        }
+        expr
+    }
+
+    /// Builds a combined `InteractionState` bitmask token expression.
+    pub(crate) fn state_mask_tokens(&self) -> TokenStream {
+        let parts: Vec<TokenStream> = self.states.iter().map(|s| s.tokens()).collect();
+        quote! { #(#parts)|* }
+    }
+}
+
+fn px_to_u16(px: f32) -> u16 {
+    if !px.is_finite() || px <= 0.0 {
+        0
+    } else if px >= f32::from(u16::MAX) {
+        u16::MAX
+    } else {
+        px.round() as u16
+    }
+}
+
+fn apply_breakpoint(out: &mut ClassifiedVariants, bp: BreakpointVariant) {
+    let px = px_to_u16(bp.width_px());
+    if bp.is_max() {
+        // Half-open `< width_px` maps to inclusive `max_width_px = width_px - 1`.
+        let bound = px.saturating_sub(1);
+        out.media_max_px = Some(out.media_max_px.map_or(bound, |prev| prev.min(bound)));
+    } else {
+        out.media_min_px = Some(out.media_min_px.map_or(px, |prev| prev.max(px)));
+    }
+}
+
+fn apply_container_size(out: &mut ClassifiedVariants, q: ContainerSizeQuery) {
+    let px = px_to_u16(q.width_px());
+    if q.is_max() {
+        let bound = px.saturating_sub(1);
+        out.container_max_px = Some(out.container_max_px.map_or(bound, |prev| prev.min(bound)));
+    } else {
+        out.container_min_px = Some(out.container_min_px.map_or(px, |prev| prev.max(px)));
+    }
+}
+
+/// Returns `true` when EVERY parsed class in `list` can be lowered to a pure static `TypedStyle`
+/// with zero `ThemeValues` or `StyleEnv` reads.
+pub(crate) fn is_static_list(list: &ParsedClassList) -> bool {
+    list.classes.iter().all(is_static_class)
+}
+
+fn is_static_class(cls: &ParsedClass) -> bool {
+    let cv = ClassifiedVariants::from_class(cls);
+    if cv.needs_theme_or_env() {
+        return false;
+    }
+    utility_is_static(&cls.utility)
+}
+
+fn utility_is_static(u: &UtilityDecl) -> bool {
+    match u {
+        UtilityDecl::Group(_)
+        | UtilityDecl::Container { .. }
+        | UtilityDecl::Display(_)
+        | UtilityDecl::Position(_)
+        | UtilityDecl::ZIndex(_)
+        | UtilityDecl::FlexDirection(_)
+        | UtilityDecl::FlexWrap(_)
+        | UtilityDecl::FlexShorthand(_)
+        | UtilityDecl::FlexGrow(_)
+        | UtilityDecl::FlexShrink(_)
+        | UtilityDecl::AlignItems(_)
+        | UtilityDecl::AlignSelf(_)
+        | UtilityDecl::JustifyContent(_)
+        | UtilityDecl::GridCols(_)
+        | UtilityDecl::GridRows(_)
+        | UtilityDecl::ColSpan(_)
+        | UtilityDecl::RowSpan(_)
+        | UtilityDecl::ColStart(_)
+        | UtilityDecl::ColEnd(_)
+        | UtilityDecl::RowStart(_)
+        | UtilityDecl::RowEnd(_)
+        | UtilityDecl::AspectRatio(_)
+        | UtilityDecl::CornerCurve(_)
+        | UtilityDecl::FontWeight(_)
+        | UtilityDecl::Italic(_)
+        | UtilityDecl::TextAlign(_)
+        | UtilityDecl::TextDecoration(_)
+        | UtilityDecl::WhiteSpace(_)
+        | UtilityDecl::WordBreak(_)
+        | UtilityDecl::Truncate
+        | UtilityDecl::UserSelect(_)
+        | UtilityDecl::Opacity(_)
+        | UtilityDecl::Overflow { .. }
+        | UtilityDecl::Overscroll { .. }
+        | UtilityDecl::Cursor(_)
+        | UtilityDecl::PointerEvents(_)
+        | UtilityDecl::TouchAction(_)
+        | UtilityDecl::Scale { .. }
+        | UtilityDecl::Rotate(_)
+        | UtilityDecl::TransformOrigin(_)
+        | UtilityDecl::Isolate(_)
+        | UtilityDecl::Visibility(_)
+        | UtilityDecl::Transition(_)
+        | UtilityDecl::DurationMs(_)
+        | UtilityDecl::Ease(_)
+        | UtilityDecl::RingOffsetColor(_) => true,
+
+        UtilityDecl::Inset { edge, value, .. } => {
+            !matches!(edge, InsetEdge::Start | InsetEdge::End) && size_is_static(value)
+        }
+        UtilityDecl::Gap { value, .. }
+        | UtilityDecl::Padding { value, .. }
+        | UtilityDecl::Margin { value, .. } => spacing_is_static(value),
+        UtilityDecl::Size { value, .. } | UtilityDecl::Translate { value, .. } => {
+            size_is_static(value)
+        }
+        UtilityDecl::BgColor(c)
+        | UtilityDecl::TextColor(c)
+        | UtilityDecl::BorderColor(c)
+        | UtilityDecl::OutlineColor(c)
+        | UtilityDecl::RingColor(c) => color_is_static(c),
+        UtilityDecl::BorderWidth(w)
+        | UtilityDecl::OutlineWidth(w)
+        | UtilityDecl::RingWidth(w) => stroke_is_static(w),
+        UtilityDecl::BorderRadius(r) => radius_is_static(r),
+        UtilityDecl::OutlineOffset(len) | UtilityDecl::RingOffsetWidth(len) => {
+            css_length_is_static(len)
+        }
+        UtilityDecl::FontSize(fs) => font_size_is_static(fs),
+        UtilityDecl::FontFamily(_) => false,
+        UtilityDecl::LineHeight(lh) => line_height_is_static(lh),
+        UtilityDecl::LetterSpacing(tr) => tracking_is_static(tr),
+        UtilityDecl::Shadow(sk) => matches!(sk, ShadowKind::None),
+    }
+}
+
+fn color_is_static(spec: &ColorSpec) -> bool {
+    match &spec.color {
+        ColorValue::Transparent
+        | ColorValue::White
+        | ColorValue::Black
+        | ColorValue::Palette { .. } => true,
+        ColorValue::Arbitrary(expr) => !color_expr_is_dynamic(expr),
+        ColorValue::Semantic(_)
+        | ColorValue::Current
+        | ColorValue::Inherit
+        | ColorValue::CustomVar(_) => false,
+    }
+}
+
+fn spacing_is_static(v: &SpacingValue) -> bool {
+    match v {
+        SpacingValue::Scale(step) => *step == 0.0,
+        SpacingValue::OnePx { .. } | SpacingValue::Auto => true,
+        SpacingValue::Length(len) => css_length_is_static(len),
+        SpacingValue::SafeArea | SpacingValue::Keyboard | SpacingValue::CustomVar(_) => false,
+    }
+}
+
+fn size_is_static(v: &SizeValue) -> bool {
+    match v {
+        SizeValue::Scale(step) => *step == 0.0,
+        SizeValue::OnePx
+        | SizeValue::Full
+        | SizeValue::Auto
+        | SizeValue::Screen
+        | SizeValue::Fit
+        | SizeValue::Min
+        | SizeValue::Max
+        | SizeValue::None
+        | SizeValue::Named(_)
+        | SizeValue::Fraction(_, _) => true,
+        SizeValue::Length(len) => css_length_is_static(len),
+        SizeValue::Safe | SizeValue::CustomVar(_) => false,
+    }
+}
+
+fn stroke_is_static(w: &StrokeWidth) -> bool {
+    match w {
+        StrokeWidth::Px(_) | StrokeWidth::None => true,
+        StrokeWidth::Hairline => false,
+        StrokeWidth::Length(len) => css_length_is_static(len),
+    }
+}
+
+fn radius_is_static(r: &RadiusValue) -> bool {
+    match r {
+        RadiusValue::None | RadiusValue::Full => true,
+        RadiusValue::Length(len) => css_length_is_static(len),
+        RadiusValue::Xs
+        | RadiusValue::Sm
+        | RadiusValue::Md
+        | RadiusValue::Lg
+        | RadiusValue::Xl
+        | RadiusValue::TwoXl
+        | RadiusValue::ThreeXl => false,
+    }
+}
+
+fn font_size_is_static(fs: &FontSizeValue) -> bool {
+    match fs {
+        FontSizeValue::Length(len) => css_length_is_static(len),
+        _ => false,
+    }
+}
+
+fn line_height_is_static(lh: &LineHeightValue) -> bool {
+    match lh {
+        LineHeightValue::None
+        | LineHeightValue::Tight
+        | LineHeightValue::Snug
+        | LineHeightValue::Normal
+        | LineHeightValue::Relaxed
+        | LineHeightValue::Loose
+        | LineHeightValue::Ratio(_) => true,
+        LineHeightValue::Scale(step) => *step == 0.0,
+        LineHeightValue::Length(len) => css_length_is_static(len),
+    }
+}
+
+fn tracking_is_static(tr: &TrackingValue) -> bool {
+    match tr {
+        TrackingValue::Normal => true,
+        TrackingValue::Length(len) => css_length_is_static(len),
+        _ => false,
+    }
+}
+
+fn css_length_is_static(len: &CssLength) -> bool {
+    !matches!(len.unit, LengthUnit::Rem | LengthUnit::Em)
+}

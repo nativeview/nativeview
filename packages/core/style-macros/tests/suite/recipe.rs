@@ -1,0 +1,171 @@
+//! Tests for `recipe!`: slots, enum/bool/existing-enum variants, compound_variants,
+//! compound_slots, default_variants, `extends`, per-slot overrides, and `SlotRecipe` trait.
+
+use nativeview_abi::ColorRgba;
+use nativeview_style::{
+    recipe, tw, SemanticColor, SlotRecipe, StyleEnv, ThemeValues,
+};
+use nativeview_tables::tables::PointerEvents;
+
+recipe! {
+    pub struct ButtonRecipe {
+        slots: { root, label, icon },
+        base: {
+            root: "flex-row items-center justify-center gap-2 rounded-md",
+            label: "font-semibold text-center",
+            icon: "shrink-0",
+        },
+        variants: {
+            variant: {
+                Primary => { root: "bg-primary hover:bg-primary/90", label: "text-primary-foreground" },
+                Ghost => { root: "hover:bg-accent", label: "text-foreground" },
+            },
+            size: {
+                Sm => { root: "min-h-8 px-3", label: "text-xs" },
+                Md => { root: "min-h-9 px-4", label: "text-sm" },
+            },
+            loading: bool {
+                true => { root: "opacity-70 pointer-events-none" },
+            },
+        },
+        compound_variants: [
+            { when: { variant: Primary, size: Sm }, styles: { root: "px-2.5" } },
+        ],
+        compound_slots: [
+            { slots: [label, icon], when: { variant: Primary }, class: "opacity-95" },
+        ],
+        default_variants: { variant: Primary, size: Md, loading: false },
+    }
+}
+
+recipe! {
+    pub struct PillButtonRecipe extends ButtonRecipe {
+        base: {
+            root: "rounded-full",
+        },
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ExternalTone {
+    #[default]
+    Neutral,
+    Danger,
+}
+
+recipe! {
+    pub struct ExtendedBadgeButton extends ButtonRecipe {
+        slots: { root, label, icon },
+        extra_slots: { badge },
+        base: {
+            root: "rounded-xl",
+            badge: "rounded-full px-1.5",
+        },
+        variants: {
+            tone: ExternalTone {
+                Neutral => { badge: "bg-muted text-muted-foreground" },
+                Danger => { badge: "bg-destructive text-destructive-foreground" },
+            },
+        },
+        default_variants: { tone: Neutral },
+    }
+}
+
+#[test]
+fn recipe_resolves_defaults_variants_compounds_and_overrides() {
+    let theme = ThemeValues::light();
+    let env = StyleEnv::default();
+
+    assert_eq!(ButtonRecipe::SLOT_NAMES, &["root", "label", "icon"]);
+
+    // Default props: Primary + Md + loading=false
+    let def_props = ButtonRecipeProps::default();
+    assert_eq!(def_props.variant, ButtonRecipeVariant::Primary);
+    assert_eq!(def_props.size, ButtonRecipeSize::Md);
+    assert!(!def_props.loading);
+
+    let r = ButtonRecipe.resolve(&def_props, &ButtonRecipeSlots::default(), &theme, &env);
+    assert_eq!(r.root().style().background, theme.color(SemanticColor::Primary));
+    assert_eq!(r.root().layout().padding.left, 16.0); // px-4
+    assert_eq!(r.label().style().text_color, theme.color(SemanticColor::PrimaryForeground));
+    // compound_slots applies `opacity-95` to both `label` and `icon` when Primary.
+    assert!((r.label().style().opacity - 0.95).abs() < 1e-5);
+    assert!((r.icon().style().opacity - 0.95).abs() < 1e-5);
+
+    // Primary + Sm + loading=true triggers compound_variant (`px-2.5` = 10px) and loading.
+    let sm_props = ButtonRecipeProps::default()
+        .size(ButtonRecipeSize::Sm)
+        .loading(true);
+    let r_sm = ButtonRecipe.resolve(&sm_props, &ButtonRecipeSlots::default(), &theme, &env);
+    assert_eq!(r_sm.root().layout().padding.left, 10.0);
+    assert!((r_sm.root().style().opacity - 0.7).abs() < 1e-5);
+    assert_eq!(r_sm.root().pointer_events, Some(PointerEvents::None));
+
+    // Ghost variant skips Primary compound_slots.
+    let ghost_props = ButtonRecipeProps::default().variant(ButtonRecipeVariant::Ghost);
+    let r_ghost = ButtonRecipe.resolve(&ghost_props, &ButtonRecipeSlots::default(), &theme, &env);
+    assert_eq!(r_ghost.label().style().text_color, theme.color(SemanticColor::Foreground));
+    assert!((r_ghost.icon().style().opacity - 1.0).abs() < 1e-5);
+
+    // Consumer per-slot overrides win over everything.
+    let overrides = ButtonRecipeSlots::default()
+        .root(tw!("px-[32px] bg-[#ff0000]"))
+        .label(tw!("opacity-50"));
+    let r_ov = ButtonRecipe.resolve(&sm_props, &overrides, &theme, &env);
+    assert_eq!(r_ov.root().layout().padding.left, 32.0);
+    assert_eq!(r_ov.root().style().background, ColorRgba::rgb(255, 0, 0));
+    assert!((r_ov.label().style().opacity - 0.5).abs() < 1e-5);
+
+    // `resolve_specs` returns cacheable StyleSpecs matching `resolve`.
+    let specs = ButtonRecipe.resolve_specs(&sm_props, &overrides);
+    assert_eq!(
+        specs.root.resolve(&theme, &env).style().background,
+        ColorRgba::rgb(255, 0, 0)
+    );
+    let trait_slots = <ButtonRecipe as SlotRecipe>::default_slots(&ButtonRecipe);
+    assert_eq!(
+        trait_slots.root.resolve(&theme, &env).style().background,
+        theme.color(SemanticColor::Primary)
+    );
+}
+
+#[test]
+fn recipe_extends_inherits_base_and_supports_extra_slots_and_external_enums() {
+    let theme = ThemeValues::light();
+    let env = StyleEnv::default();
+
+    // 1. PillButtonRecipe inherits slots and props directly without repeating them.
+    let pill = PillButtonRecipe.resolve(
+        &PillButtonRecipeProps::default(),
+        &PillButtonRecipeSlots::default(),
+        &theme,
+        &env,
+    );
+    assert_eq!(pill.root().style().border_radius, 9999.0);
+    assert_eq!(pill.root().style().background, theme.color(SemanticColor::Primary));
+    assert_eq!(pill.label().style().text_color, theme.color(SemanticColor::PrimaryForeground));
+
+    // Consumer overrides still win over PillButtonRecipe's `rounded-full`.
+    let pill_ov = PillButtonRecipe.resolve(
+        &PillButtonRecipeProps::default(),
+        &PillButtonRecipeSlots::default().root(tw!("rounded-none")),
+        &theme,
+        &env,
+    );
+    assert_eq!(pill_ov.root().style().border_radius, 0.0);
+
+    // 2. ExtendedBadgeButton adds `extra_slots: { badge }` and an external enum variant.
+    assert_eq!(ExtendedBadgeButton::SLOT_NAMES, &["root", "label", "icon", "badge"]);
+    let ext_props = ExtendedBadgeButtonProps::default()
+        .base(ButtonRecipeProps::default().size(ButtonRecipeSize::Sm))
+        .tone(ExternalTone::Danger);
+    let ext = ExtendedBadgeButton.resolve(
+        &ext_props,
+        &ExtendedBadgeButtonSlots::default(),
+        &theme,
+        &env,
+    );
+    assert_eq!(ext.root().layout().padding.left, 10.0); // inherited compound_variant from ButtonRecipe!
+    assert_eq!(ext.badge().style().background, theme.color(SemanticColor::Destructive));
+    assert_eq!(ext.badge().style().border_radius, 9999.0);
+}

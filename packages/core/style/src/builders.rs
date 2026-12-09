@@ -14,8 +14,9 @@ use nativeview_tables::container::ContainerQuery;
 use nativeview_tables::interaction::CursorKind;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{
-    BoxShadow, FontStyle, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
-    PointerCaptureMode, PointerEvents, TextAlign, TextDecoration, TouchAction, UserSelect, WhiteSpace,
+    BoxShadow, FontStyle, Isolation, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
+    PointerCaptureMode, PointerEvents, TextAlign, TextDecoration, TouchAction, UserSelect,
+    Visibility, WhiteSpace,
 };
 
 use crate::ext::{STYLE_COLOR_BG, STYLE_COLOR_BORDER, STYLE_COLOR_TEXT};
@@ -255,6 +256,27 @@ impl TypedStyle {
             return self;
         };
         self.box_shadows = Some(core::iter::once(first).chain(iter).collect::<Arc<[BoxShadow]>>());
+        self
+    }
+
+    /// Sets the node's shadows from a pre-shared `Arc<[BoxShadow]>` with zero heap allocations.
+    #[inline]
+    pub fn box_shadows_arc(mut self, shadows: Arc<[BoxShadow]>) -> Self {
+        self.box_shadows = Some(shadows);
+        self
+    }
+
+    /// Sets inherited CSS `visibility` (`Visible`, `Hidden`, `Inherit`).
+    #[inline]
+    pub fn visibility(mut self, visibility: Visibility) -> Self {
+        self.visibility = Some(visibility);
+        self
+    }
+
+    /// Sets CSS `isolation` stacking context policy (`Auto`, `Isolate`).
+    #[inline]
+    pub fn isolation(mut self, isolation: Isolation) -> Self {
+        self.isolation = Some(isolation);
         self
     }
 

@@ -24,7 +24,7 @@ macro_rules! state_rule_builders {
                     self.on_state($state, patch)
                 }
 
-                /// Fluent closure builder counterpart to [`Self::$name`].
+                #[doc = concat!("Fluent closure builder counterpart to [`Self::", stringify!($name), "`].")]
                 #[inline]
                 pub fn $with_name(
                     self,

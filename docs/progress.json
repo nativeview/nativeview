@@ -188,6 +188,12 @@
         "summary": "Framework-agnostic TypedStyle builder, merge/override bitmasks, and NodeStore table emitter shared by nativeview-view syntax with CountingAlloc guards and Criterion benches."
       },
       {
+        "id": "style-macros",
+        "level": "L3",
+        "disposition": "keep",
+        "summary": "Compile-time styling proc-macros (`tw!`, `define_tokens!`, `create_theme!`, `css_theme!`, `include_css_theme!`, `recipe!`) lowering Tailwind CSS v4 / Uniwind utility syntax, CSS `@theme`/`@variant` sheets, and multi-part slot recipes into binary `nativeview-style` IR with `xxh64` caching and `CountingAlloc` 0-alloc proofs."
+      },
+      {
         "id": "style-syntax",
         "level": "L3",
         "disposition": "keep",
