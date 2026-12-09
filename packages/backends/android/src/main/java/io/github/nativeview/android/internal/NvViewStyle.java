@@ -468,7 +468,8 @@ public final class NvViewStyle {
                 nvTv.setPlainTextMode(true);
                 nvTv.clearRunFontVarRes();
             }
-            final String text = s.text(tables.text, s.rowOf(tables.text, i), NvTables.Text.TEXT);
+            final String raw = s.text(tables.text, s.rowOf(tables.text, i), NvTables.Text.TEXT);
+            final String text = SceneSemantics.applyInheritedTextTransform(s, tables, i, raw);
             if (!text.contentEquals(tv.getText())) tv.setText(text);
         }
     }

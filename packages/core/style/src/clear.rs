@@ -31,7 +31,8 @@ use crate::override_mask::{
     OVERRIDE_LETTER_SPACING, OVERRIDE_LINE_HEIGHT, OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERFLOW_WRAP,
     OVERRIDE_OVERFLOW_X, OVERRIDE_OVERFLOW_Y, OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y,
     OVERRIDE_POINTER_EVENTS, OVERRIDE_RESPONSIVE, OVERRIDE_STATE_RULES, OVERRIDE_TEXT_ALIGN,
-    OVERRIDE_TEXT_DECORATION, OVERRIDE_TOUCH_ACTION, OVERRIDE_USER_SELECT, OVERRIDE_WHITE_SPACE,
+    OVERRIDE_TEXT_DECORATION, OVERRIDE_TEXT_TRANSFORM, OVERRIDE_TOUCH_ACTION, OVERRIDE_USER_SELECT,
+    OVERRIDE_WHITE_SPACE,
 };
 use crate::TypedStyle;
 
@@ -508,6 +509,9 @@ impl TypedStyle {
         let drop_td = (ov_extra & OVERRIDE_TEXT_DECORATION == 0)
             && self.text_decoration.is_some()
             && next.is_none_or(|n| n.text_decoration.is_none());
+        let drop_tt = (ov_extra & OVERRIDE_TEXT_TRANSFORM == 0)
+            && self.text_transform.is_some()
+            && next.is_none_or(|n| n.text_transform.is_none());
         let drop_us = (ov_extra & OVERRIDE_USER_SELECT == 0)
             && self.user_select.is_some()
             && next.is_none_or(|n| n.user_select.is_none());
@@ -525,6 +529,7 @@ impl TypedStyle {
             || drop_ws
             || drop_ow
             || drop_td
+            || drop_tt
             || drop_us
             || drop_fv)
         {
@@ -542,6 +547,7 @@ impl TypedStyle {
         if drop_ws { typo = typo.clear_white_space(); }
         if drop_ow { typo = typo.clear_overflow_wrap(); }
         if drop_td { typo = typo.clear_text_decoration(); }
+        if drop_tt { typo = typo.clear_text_transform(); }
         if drop_us { typo = typo.clear_user_select(); }
         if drop_fv { typo = typo.clear_font_variations(); }
         let _ = typo;

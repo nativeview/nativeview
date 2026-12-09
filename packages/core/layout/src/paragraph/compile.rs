@@ -14,8 +14,8 @@ use nativeview_tables::font_variation::FontVariations;
 use nativeview_tables::interaction::{CursorKind, visit_state_rules_in_cascade};
 use nativeview_tables::semantics::resolve_effective_visibility_hidden;
 use nativeview_tables::tables::{
-    Accessibility, AriaRole, Direction, Interaction, PointerCaptureMode, TextContent, Visual,
-    WhiteSpace,
+    Accessibility, AriaRole, Direction, Interaction, PointerCaptureMode, TextContent,
+    TextTransform, Visual, WhiteSpace,
 };
 
 use crate::measure::{ResolvedTextStyle, resolve_inherited_text};
@@ -75,7 +75,8 @@ impl ParagraphStore {
         let root_hidden_inline = resolve_effective_visibility_hidden(store, &root_cascade, pid);
 
         let children = store.children(pid);
-        let single_run_fast = children.is_empty();
+        let single_run_fast =
+            children.is_empty() && root_style.text_transform == TextTransform::None;
         self.scratch_variations.clear();
         let mut var_hasher = Xxh64Hasher::new(0x5041_5241_4656_4152);
         var_hasher.update(&root_style.font_variations.raw().to_le_bytes());
@@ -119,16 +120,19 @@ impl ParagraphStore {
                 let own_text = tc.text();
                 if !own_text.is_empty() {
                     let off = self.scratch_text.len() as u32;
-                    self.scratch_text.extend_from_slice(own_text.as_bytes());
+                    root_style
+                        .text_transform
+                        .write_transformed(own_text, &mut self.scratch_text);
+                    let len = (self.scratch_text.len() as u32).saturating_sub(off);
                     let (fv_off, fv_len) = push_run_variations(
                         store,
                         root_style.font_variations,
                         &mut self.scratch_variations,
                         &mut var_hasher,
                     );
-                    self.scratch_runs.push(build_text_run(
+                    let run = build_text_run(
                         off,
-                        own_text.len() as u32,
+                        len,
                         pid,
                         &root_style,
                         Rgba::TRANSPARENT,
@@ -136,7 +140,8 @@ impl ParagraphStore {
                         root_hidden_inline,
                         fv_off,
                         fv_len,
-                    ));
+                    );
+                    self.scratch_runs.push(run);
                 }
             }
 
@@ -228,7 +233,11 @@ impl ParagraphStore {
                     let s = tc.text();
                     if !s.is_empty() {
                         let off = self.scratch_text.len() as u32;
-                        self.scratch_text.extend_from_slice(s.as_bytes());
+                        frame
+                            .style
+                            .text_transform
+                            .write_transformed(s, &mut self.scratch_text);
+                        let len = (self.scratch_text.len() as u32).saturating_sub(off);
                         let (fv_off, fv_len) = push_run_variations(
                             store,
                             frame.style.font_variations,
@@ -237,7 +246,7 @@ impl ParagraphStore {
                         );
                         let run = build_text_run(
                             off,
-                            s.len() as u32,
+                            len,
                             nid,
                             &frame.style,
                             frame.background,

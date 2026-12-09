@@ -7,8 +7,8 @@ use std::sync::Arc;
 use nativeview_abi::{NvTextParagraphView, xxh64};
 use nativeview_store::{Length, NodeId, NodeStore, ResourceId, Rgba, StrSpan};
 use nativeview_tables::tables::{
-    FontStyle, OverflowWrap, TextAlign, TextDecoration, Typography, VerticalAlign, WhiteSpace,
-    WordBreak,
+    FontStyle, OverflowWrap, TextAlign, TextDecoration, TextTransform, Typography, VerticalAlign,
+    WhiteSpace, WordBreak,
 };
 
 use crate::paragraph::measure::{
@@ -49,6 +49,8 @@ pub struct TextStyle<F> {
     pub text_align: TextAlign,
     /// Text decoration flags (underline, line-through, etc.).
     pub text_decoration: TextDecoration,
+    /// Text case transformation (`None`, `Uppercase`, `Lowercase`, `Capitalize`).
+    pub text_transform: TextTransform,
     /// Inline vertical alignment relative to the line box.
     pub vertical_align: VerticalAlign,
     /// Maximum painted lines (`0` = unlimited); measured height never exceeds them.
@@ -102,6 +104,7 @@ impl<F: Default> Default for TextStyle<F> {
             overflow_wrap: OverflowWrap::Normal,
             text_align: TextAlign::Start,
             text_decoration: TextDecoration::EMPTY,
+            text_transform: TextTransform::None,
             vertical_align: VerticalAlign::Baseline,
             max_lines: 0,
             font_variations: ResourceId::NONE,
@@ -126,6 +129,7 @@ impl<F> TextStyle<F> {
             overflow_wrap: self.overflow_wrap,
             text_align: self.text_align,
             text_decoration: self.text_decoration,
+            text_transform: self.text_transform,
             vertical_align: self.vertical_align,
             max_lines: self.max_lines,
             font_variations: self.font_variations,
@@ -164,6 +168,7 @@ impl<F: PartialEq> TextStyle<F> {
             && self.white_space == other.white_space
             && self.word_break == other.word_break
             && self.overflow_wrap == other.overflow_wrap
+            && self.text_transform == other.text_transform
             && self.vertical_align == other.vertical_align
             && self.max_lines == other.max_lines
             && self.font_variations == other.font_variations
@@ -260,6 +265,9 @@ pub fn resolve_inherited_text(
     }
     if t.is_text_decoration_explicit() {
         parent.text_decoration = t.text_decoration();
+    }
+    if t.is_text_transform_explicit() {
+        parent.text_transform = t.text_transform();
     }
     if t.is_vertical_align_explicit() {
         parent.vertical_align = t.vertical_align();
@@ -383,6 +391,8 @@ impl TextMeasurer for HeuristicTextMeasurer {
             let capped = if style.max_lines > 0 { lines.min(style.max_lines as f32) } else { lines };
             capped * line_h
         };
+        let text_cow = style.text_transform.apply_cow(text);
+        let text = text_cow.as_ref();
         let line_widths = || text.split('\n').map(|line| line.chars().count() as f32 * char_w);
 
         match max_width.filter(|_| style.wraps()) {

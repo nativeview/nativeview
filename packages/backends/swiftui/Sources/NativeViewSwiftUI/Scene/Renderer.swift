@@ -211,7 +211,7 @@ public enum NvSceneRenderer {
                         if !skipTextIds.contains(id) {
                             let style = t.textStyle(i)
                             let variations = resolveFontVariations(style, scene: t.scene, store: store)
-                            drawText(text, style: style, variations: variations, in: rect, into: &ctx)
+                            drawText(style.applyTextTransform(text), style: style, variations: variations, in: rect, into: &ctx)
                         }
                     }
                 }

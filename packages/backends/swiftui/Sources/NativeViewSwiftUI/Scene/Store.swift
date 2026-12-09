@@ -289,8 +289,9 @@ public final class NvSceneStore: ObservableObject {
                             id: id, frame: rect, visibleClip: clip, text: paraText, style: resolved,
                             opacity: opacity, accessibilityLabel: a11yLabel ?? paraText, baseDirection: span.base_direction, runs: mappedRuns))
                     } else if let text = t.text(i), !text.isEmpty {
+                        let transformed = style.applyTextTransform(text)
                         outSelectable.append(NvSelectableTextDescriptor(
-                            id: id, frame: rect, visibleClip: clip, text: text, style: style,
+                            id: id, frame: rect, visibleClip: clip, text: transformed, style: style,
                             opacity: opacity, accessibilityLabel: a11yLabel ?? text))
                     }
                 }

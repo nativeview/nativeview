@@ -320,3 +320,51 @@ fn static_vs_themed_classification_and_edge_utilities_are_sound() {
         ColorRgba::rgb(0x11, 0x11, 0x11)
     );
 }
+
+#[test]
+fn text_transform_lowers_base_state_cn_and_nodestore() {
+    use nativeview_store::{ChangeSet, FlatResource, NodeId, NodeStore};
+    use nativeview_tables::tables::{register_core_tables, TextTransform, Typography};
+
+    register_core_tables();
+    let theme = ThemeValues::light();
+    let env = StyleEnv::default();
+
+    let up = tw!("uppercase").resolve(&theme, &env);
+    assert_eq!(up.text_transform, Some(TextTransform::Uppercase));
+    let low = tw!("lowercase").resolve(&theme, &env);
+    assert_eq!(low.text_transform, Some(TextTransform::Lowercase));
+    let cap = tw!("capitalize").resolve(&theme, &env);
+    assert_eq!(cap.text_transform, Some(TextTransform::Capitalize));
+    let norm = tw!("uppercase normal-case").resolve(&theme, &env);
+    assert_eq!(norm.text_transform, Some(TextTransform::None));
+
+    // `cn(...)` last-writer-wins composition + `PackedStyle` `RowPatch` write to `NodeStore`.
+    let merged = nativeview_style::PackedStyle::from_style(
+        cn((tw!("uppercase"), tw!("capitalize"))).resolve(&theme, &env),
+    );
+    assert!(merged.is_pure_patch());
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        merged.apply_to_tx(&mut tx, n);
+        tx.commit_into(&mut changes);
+        n
+    };
+    assert_eq!(store.row::<Typography>(node).text_transform(), TextTransform::Capitalize);
+
+    // State variant patch (`hover:uppercase`).
+    let hover = tw!("hover:uppercase").resolve(&theme, &env);
+    let rules = hover.state_rules_arc().expect("hover rule");
+    assert_eq!(rules.len(), 1);
+    let mut words = Vec::new();
+    assert!(rules[0].patch.patch.write_words(&mut words));
+    assert_eq!(
+        nativeview_store::RowPatchView::from_validated_words(&words)
+            .get_prop(Typography::TEXT_TRANSFORM),
+        Some(TextTransform::Uppercase)
+    );
+}

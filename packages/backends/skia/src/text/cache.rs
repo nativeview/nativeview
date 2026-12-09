@@ -153,6 +153,7 @@ pub(crate) struct MeasureKeyMeta {
     pub(crate) letter_spacing_bits: u32,
     pub(crate) font_weight: u16,
     pub(crate) font_style: u8,
+    pub(crate) text_transform: u8,
     pub(crate) max_lines: u32,
     pub(crate) max_width_bits: u32,
 }
@@ -163,7 +164,7 @@ pub(crate) fn hash_measure_key(text: &str, family: &str, meta: MeasureKeyMeta) -
     h.update(text.as_bytes());
     h.update(&[0xFF]);
     h.update(family.as_bytes());
-    h.update(&[0xFE, meta.font_style]);
+    h.update(&[0xFE, meta.font_style, meta.text_transform]);
     h.update(&meta.font_weight.to_le_bytes());
     h.update_u32(meta.font_size_bits);
     h.update_u32(meta.line_height_bits);

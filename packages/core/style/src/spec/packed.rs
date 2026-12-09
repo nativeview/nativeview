@@ -360,6 +360,7 @@ fn bake_row_patch(style: &TypedStyle) -> (RowPatch, bool) {
     if let Some(ws) = style.white_space { patch.set(Typography::WHITE_SPACE, ws); }
     if let Some(ow) = style.overflow_wrap { patch.set(Typography::OVERFLOW_WRAP, ow); }
     if let Some(td) = style.text_decoration { patch.set(Typography::TEXT_DECORATION, td); }
+    if let Some(tt) = style.text_transform { patch.set(Typography::TEXT_TRANSFORM, tt); }
     if let Some(us) = style.user_select { patch.set(Typography::USER_SELECT, us); }
 
     if let Some(tf) = style.transform {

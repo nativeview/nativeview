@@ -130,7 +130,8 @@ pub use override_mask::{
     OVERRIDE_OVERFLOW_Y, OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y, OVERRIDE_POINTER_EVENTS,
     OVERRIDE_RESPONSIVE, OVERRIDE_RESPONSIVE_EXTRA_BITS, OVERRIDE_SCROLL_EXTRA_BITS,
     OVERRIDE_SHOW_ON, OVERRIDE_STATE_RULES, OVERRIDE_TEXT_ALIGN, OVERRIDE_TEXT_DECORATION,
-    OVERRIDE_TOUCH_ACTION, OVERRIDE_TRANSFORM, OVERRIDE_TYPO_EXTRA_BITS, OVERRIDE_USER_SELECT,
+    OVERRIDE_TEXT_TRANSFORM, OVERRIDE_TOUCH_ACTION, OVERRIDE_TRANSFORM, OVERRIDE_TYPO_EXTRA_BITS,
+    OVERRIDE_USER_SELECT,
     OVERRIDE_VISUAL_EXTRA_BITS, OVERRIDE_WHITE_SPACE,
 };
 
@@ -148,7 +149,7 @@ use nativeview_tables::paint::BackgroundFill;
 use nativeview_tables::tables::{
     AnchorPlacement, AnchorSizeMatch, BoxShadow, FlexWrap, FontStyle, Isolation, Overflow,
     OverflowAnchor, OverflowWrap, OverscrollBehavior, PointerCaptureMode, PointerEvents, TextAlign,
-    TextDecoration, TouchAction, UserSelect, Visibility, WhiteSpace,
+    TextDecoration, TextTransform, TouchAction, UserSelect, Visibility, WhiteSpace,
 };
 use nativeview_tables::transform::Transform2D;
 use nativeview_tables::{LayoutSnapshot, VisualSnapshot};
@@ -225,6 +226,8 @@ pub struct TypedStyle {
     pub overflow_wrap: Option<OverflowWrap>,
     /// Text decoration line (underline, line-through, etc.).
     pub text_decoration: Option<TextDecoration>,
+    /// Text case transformation (`None`, `Uppercase`, `Lowercase`, `Capitalize`).
+    pub text_transform: Option<TextTransform>,
     /// Text selection policy (`Auto`, `None`, `Text`, `All`).
     pub user_select: Option<UserSelect>,
     /// OpenType variable-font axis settings (`font-variation-settings`).
@@ -305,6 +308,7 @@ impl TypedStyle {
             white_space: None,
             overflow_wrap: None,
             text_decoration: None,
+            text_transform: None,
             user_select: None,
             font_variations: None,
             box_shadows: None,
@@ -483,7 +487,7 @@ pub mod __macro_support {
     pub use nativeview_tables::tables::{
         AlignSelf, BoxShadow, ContainerType, CornerCurve, Display, FlexWrap, FontStyle, Isolation,
         Overflow, OverflowWrap, OverscrollBehavior, PointerEvents, TextAlign, TextDecoration,
-        TouchAction, UserSelect, Visibility, WhiteSpace,
+        TextTransform, TouchAction, UserSelect, Visibility, WhiteSpace,
     };
     pub use nativeview_tables::transform::Transform2D;
     pub use nativeview_tables::StylePatchExt;

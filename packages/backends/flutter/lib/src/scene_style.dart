@@ -52,6 +52,7 @@ final class NvTextStyle {
     this.lineHeight,
     this.maxLines,
     this.decoration = 0,
+    this.textTransform = NvTextTransform.none,
     this.fontVariations = 0,
   });
 
@@ -72,6 +73,9 @@ final class NvTextStyle {
 
   /// `NvTextDecoration` bits.
   final int decoration;
+
+  /// `NvTextTransform` word value.
+  final int textTransform;
 
   /// `nv.res.font_variations` resource ID (`0` = normal / none).
   final int fontVariations;
@@ -109,8 +113,33 @@ final class NvTextStyle {
           : lineHeight,
       maxLines: has(TypographyTable.maxLines) ? t.optU32(row, TypographyTable.maxLines) : maxLines,
       decoration: has(TypographyTable.textDecoration) ? t.u32(row, TypographyTable.textDecoration) : decoration,
+      textTransform: has(TypographyTable.textTransform) ? t.enumValue(row, TypographyTable.textTransform) : textTransform,
       fontVariations: has(TypographyTable.fontVariations) ? t.resource(row, TypographyTable.fontVariations) : fontVariations,
     );
+  }
+
+  /// Applies [textTransform] to [text] when rendering outside compiled `ParagraphSlabs`.
+  String applyTextTransform(String text) {
+    if (text.isEmpty || textTransform == NvTextTransform.none) return text;
+    if (textTransform == NvTextTransform.uppercase) return text.toUpperCase();
+    if (textTransform == NvTextTransform.lowercase) return text.toLowerCase();
+    if (textTransform == NvTextTransform.capitalize) {
+      final buf = StringBuffer();
+      var atWordStart = true;
+      for (final r in text.runes) {
+        final ch = String.fromCharCode(r);
+        final isAlphaNum = RegExp(r'[\p{L}\p{N}]', unicode: true).hasMatch(ch);
+        if (isAlphaNum) {
+          buf.write(atWordStart ? ch.toUpperCase() : ch);
+          atWordStart = false;
+        } else {
+          buf.write(ch);
+          if (r != 0x27 && r != 0x2019) atWordStart = true;
+        }
+      }
+      return buf.toString();
+    }
+    return text;
   }
 
   /// Keeps [fallback] (the parent's value) on NaN / infinite wire values, matching Rust

@@ -4,8 +4,8 @@ use nativeview_style_syntax::{
     AlignItemsKind, AlignSelfKind, CssLength, CursorValue, DisplayKind, FlexWrapKind, FontSizeValue,
     GridLineValue, GridSpan, GridTemplate, JustifyContentKind, LengthUnit, LineHeightValue, OverflowKind,
     OverscrollKind, PositionKind, RadiusValue, ShadowKind, SizeValue, SpacingValue, StrokeWidth,
-    TextAlignKind, TextDecorationKind, TouchActionKind, TrackingValue, TransformOrigin,
-    UserSelectKind, VisibilityKind, WhiteSpaceKind, WordBreakKind,
+    TextAlignKind, TextDecorationKind, TextTransformKind, TouchActionKind, TrackingValue,
+    TransformOrigin, UserSelectKind, VisibilityKind, WhiteSpaceKind, WordBreakKind,
 };
 use proc_macro2::TokenStream;
 use quote::quote;
@@ -495,6 +495,16 @@ pub(crate) fn text_decoration_tokens(td: TextDecorationKind) -> TokenStream {
         TextDecorationKind::LineThrough => quote! { #t::LINE_THROUGH },
         TextDecorationKind::Overline => quote! { #t::OVERLINE },
         TextDecorationKind::None => quote! { #t::NONE },
+    }
+}
+
+pub(crate) fn text_transform_tokens(tt: TextTransformKind) -> TokenStream {
+    let t = quote! { ::nativeview_style::__macro_support::TextTransform };
+    match tt {
+        TextTransformKind::None => quote! { #t::None },
+        TextTransformKind::Uppercase => quote! { #t::Uppercase },
+        TextTransformKind::Lowercase => quote! { #t::Lowercase },
+        TextTransformKind::Capitalize => quote! { #t::Capitalize },
     }
 }
 

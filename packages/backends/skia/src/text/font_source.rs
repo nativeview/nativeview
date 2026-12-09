@@ -157,6 +157,7 @@ impl CosmicTextEngine {
             letter_spacing_bits: letter_spacing.to_bits(),
             font_weight: sanitize_font_weight(style.font_weight),
             font_style: style.font_style as u8,
+            text_transform: style.text_transform as u8,
             max_lines: style.max_lines,
             max_width_bits: wrap_w.map_or(u32::MAX, |w| canonical_f32(w).to_bits()),
         };
@@ -344,7 +345,8 @@ fn shape_styled_buffer(font_system: &mut FontSystem, text: &str, style: &TextSty
     let mut buffer = Buffer::new_empty(Metrics::new(fs, lh));
     buffer.set_wrap(if wrap_w.is_some() { Wrap::WordOrGlyph } else { Wrap::None });
     buffer.set_size(wrap_w, max_lines_shape_height(style.max_lines, lh));
-    let visible_text = prefix_at_max_explicit_lines(text, style.max_lines);
+    let transformed = style.text_transform.apply_cow(text);
+    let visible_text = prefix_at_max_explicit_lines(transformed.as_ref(), style.max_lines);
     let font_style = match style.font_style { FontStyle::Normal => Style::Normal, FontStyle::Italic => Style::Italic, FontStyle::Oblique => Style::Oblique };
     {
         let family = crate::text_paragraph::resolve_css_font_family(font_system.db(), style.font_family);

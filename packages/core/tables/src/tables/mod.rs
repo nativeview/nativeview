@@ -14,6 +14,7 @@ pub mod overlay;
 pub mod resources;
 pub mod responsive;
 pub mod scroll;
+pub mod text_transform;
 pub mod visual;
 
 #[cfg(test)]
@@ -55,8 +56,8 @@ pub use scroll::{
 pub use visual::{
     CornerCurve, FontStyle, Isolation, OPACITY_OPAQUE_THRESHOLD, OutlineOuterBox, Overflow,
     OverflowWrap, TextAlign, TextContent, TextContentMut, TextContentRef, TextDecoration,
-    Transform, TransformMut, TransformRef, TransformValue, Typography, TypographyMut, TypographyRef,
-    UserSelect,
+    TextTransform, Transform, TransformMut, TransformRef, TransformValue, Typography,
+    TypographyMut, TypographyRef, UserSelect,
     VerticalAlign, Visibility, Visual, VisualMut, VisualRef, WhiteSpace, WordBreak,
     is_translucent_opacity, outline_outset_extent, resolve_inherited_font,
     resolve_inherited_font_explicit, resolve_inherited_font_or_override,

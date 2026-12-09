@@ -105,7 +105,45 @@ public final class SceneSemantics {
     public static String ownTextOf(SceneReader s, Tables t, int index) {
         if (s == null || t == null || t.text == null || index <= 0 || s.paragraphSlot(index) >= 0) return "";
         final int r = s.rowOf(t.text, index);
-        return r >= 0 ? s.text(t.text, r, NvTables.Text.TEXT) : "";
+        if (r < 0) return "";
+        return applyInheritedTextTransform(s, t, index, s.text(t.text, r, NvTables.Text.TEXT));
+    }
+
+    /** Applies inherited {@code Typography.text_transform} to fallback text outside compiled paragraphs. */
+    public static String applyInheritedTextTransform(SceneReader s, Tables t, int index, String text) {
+        if (text == null || text.isEmpty() || s == null || t == null || t.typography == null) return text == null ? "" : text;
+        final int ttRow = s.inheritedRowOf(t.typography, index, NvTables.Typography.TEXT_TRANSFORM);
+        final int tt = ttRow >= 0 ? t.typography.enumValue(ttRow, NvTables.Typography.TEXT_TRANSFORM)
+                : NvTables.Values.TextTransform.NONE;
+        return applyTextTransform(text, tt);
+    }
+
+    /** Applies {@link NvTables.Values.TextTransform} to fallback text outside compiled paragraphs. */
+    public static String applyTextTransform(String text, int transform) {
+        if (text == null || text.isEmpty() || transform == NvTables.Values.TextTransform.NONE) return text == null ? "" : text;
+        if (transform == NvTables.Values.TextTransform.UPPERCASE) return text.toUpperCase(java.util.Locale.ROOT);
+        if (transform == NvTables.Values.TextTransform.LOWERCASE) return text.toLowerCase(java.util.Locale.ROOT);
+        if (transform == NvTables.Values.TextTransform.CAPITALIZE) {
+            final StringBuilder out = new StringBuilder(text.length());
+            boolean atWordStart = true;
+            for (int off = 0; off < text.length(); ) {
+                final int cp = text.codePointAt(off);
+                off += Character.charCount(cp);
+                if (Character.isLetterOrDigit(cp)) {
+                    if (atWordStart) {
+                        out.append(new String(Character.toChars(cp)).toUpperCase(java.util.Locale.ROOT));
+                        atWordStart = false;
+                    } else {
+                        out.appendCodePoint(cp);
+                    }
+                } else {
+                    out.appendCodePoint(cp);
+                    if (cp != '\'' && cp != '\u2019') atWordStart = true;
+                }
+            }
+            return out.toString();
+        }
+        return text;
     }
 
     /** True when node {@code index} itself sets {@code nv.interaction.disabled}. */

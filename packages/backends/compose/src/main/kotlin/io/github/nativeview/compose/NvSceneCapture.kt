@@ -357,7 +357,8 @@ object NvSceneCapture {
                         }
                     }
                 } else {
-                    text = s.text(t.text, s.rowOf(t.text, i), NvTables.Text.TEXT)
+                    val raw = s.text(t.text, s.rowOf(t.text, i), NvTables.Text.TEXT)
+                    text = SceneSemantics.applyInheritedTextTransform(s, t, i, raw)
                 }
             }
             NvNodeKind.SCROLL -> {

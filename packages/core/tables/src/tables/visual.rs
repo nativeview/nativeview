@@ -2,6 +2,7 @@
 
 use nativeview_store::{word_flags, Length, NvTable, Res, Rgba, Str, WordEnum};
 
+pub use super::text_transform::TextTransform;
 use super::resources::{BackgroundFillRes, BoxShadows};
 use super::ColorSchemeHint;
 use crate::clip::ClipShapeRes;
@@ -463,6 +464,9 @@ pub struct Typography {
     /// Fallback overflow wrapping policy.
     #[effect(measure)]
     pub overflow_wrap: OverflowWrap,
+    /// Case transformation (`None`, `Uppercase`, `Lowercase`, or `Capitalize`).
+    #[effect(measure)]
+    pub text_transform: TextTransform,
     /// Horizontal paragraph alignment.
     #[effect(paint)]
     pub text_align: TextAlign,

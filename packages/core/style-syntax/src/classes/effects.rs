@@ -151,18 +151,9 @@ pub enum TextDecorationKind {
     Overline,
 }
 
-/// Text case transformation (`uppercase`, `lowercase`, `capitalize`, `normal-case`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum TextTransformKind {
-    /// `uppercase`
-    Uppercase,
-    /// `lowercase`
-    Lowercase,
-    /// `capitalize`
-    Capitalize,
-    /// `normal-case` (`text-transform: none`)
-    None,
-}
+/// Text case transformation (`uppercase`, `lowercase`, `capitalize`, `normal-case`, alias of
+/// canonical [`nativeview_tables::tables::TextTransform`]).
+pub use nativeview_tables::tables::TextTransform as TextTransformKind;
 
 /// Whitespace handling policy (`whitespace-*`, alias of canonical [`nativeview_tables::tables::WhiteSpace`]).
 pub use nativeview_tables::tables::WhiteSpace as WhiteSpaceKind;

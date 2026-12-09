@@ -118,6 +118,9 @@ pub(super) fn write_patch_typography_css(
     if nativeview_store::prop_written(tm, Typography::TEXT_DECORATION) {
         write_text_decoration_css(Typography::TEXT_DECORATION.get(tw), out);
     }
+    if nativeview_store::prop_written(tm, Typography::TEXT_TRANSFORM) {
+        write_text_transform_css(Typography::TEXT_TRANSFORM.get(tw), out);
+    }
     if nativeview_store::prop_written(tm, Typography::USER_SELECT) {
         write_user_select_css(Typography::USER_SELECT.get(tw), out);
     }
@@ -397,6 +400,9 @@ pub(super) fn write_visual_and_typography_css(
         if t.is_text_decoration_explicit() {
             write_text_decoration_css(t.text_decoration(), out);
         }
+        if t.is_text_transform_explicit() {
+            write_text_transform_css(t.text_transform(), out);
+        }
         // `Typography::max_lines` is `Option<NonZeroU16>`, guaranteeing `>= 1` by type.
         if t.is_max_lines_explicit()
             && let Some(max_lines) = t.max_lines()
@@ -435,6 +441,18 @@ pub fn write_font_style_css(style: FontStyle, out: &mut String) {
         FontStyle::Normal => "font-style:normal;",
         FontStyle::Italic => "font-style:italic;",
         FontStyle::Oblique => "font-style:oblique;",
+    });
+}
+
+/// Emits CSS `text-transform` declaration for `transform`.
+#[inline]
+pub fn write_text_transform_css(transform: nativeview_tables::tables::TextTransform, out: &mut String) {
+    use nativeview_tables::tables::TextTransform;
+    out.push_str(match transform {
+        TextTransform::None => "text-transform:none;",
+        TextTransform::Uppercase => "text-transform:uppercase;",
+        TextTransform::Lowercase => "text-transform:lowercase;",
+        TextTransform::Capitalize => "text-transform:capitalize;",
     });
 }
 

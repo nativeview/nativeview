@@ -39,7 +39,8 @@ use crate::override_mask::{
     OVERRIDE_LETTER_SPACING, OVERRIDE_LINE_HEIGHT, OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERFLOW_WRAP,
     OVERRIDE_OVERFLOW_X, OVERRIDE_OVERFLOW_Y, OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y,
     OVERRIDE_POINTER_EVENTS, OVERRIDE_RESPONSIVE, OVERRIDE_STATE_RULES, OVERRIDE_TEXT_ALIGN,
-    OVERRIDE_TEXT_DECORATION, OVERRIDE_TOUCH_ACTION, OVERRIDE_USER_SELECT, OVERRIDE_WHITE_SPACE,
+    OVERRIDE_TEXT_DECORATION, OVERRIDE_TEXT_TRANSFORM, OVERRIDE_TOUCH_ACTION, OVERRIDE_USER_SELECT,
+    OVERRIDE_WHITE_SPACE,
 };
 use crate::{pack_media_query, TypedStyle};
 
@@ -294,26 +295,16 @@ impl TypedStyle {
         let write_ws = self.white_space.filter(|_| ov_extra & OVERRIDE_WHITE_SPACE == 0);
         let write_ow = self.overflow_wrap.filter(|_| ov_extra & OVERRIDE_OVERFLOW_WRAP == 0);
         let write_td = self.text_decoration.filter(|_| ov_extra & OVERRIDE_TEXT_DECORATION == 0);
+        let write_tt = self.text_transform.filter(|_| ov_extra & OVERRIDE_TEXT_TRANSFORM == 0);
         let write_us = self.user_select.filter(|_| ov_extra & OVERRIDE_USER_SELECT == 0);
         let write_fv = (ov_extra & OVERRIDE_FONT_VARIATIONS == 0)
             .then_some(self.font_variations.as_ref())
             .flatten()
-            .filter(|fv| {
-                (prev_ov_extra & OVERRIDE_FONT_VARIATIONS != 0)
-                    || !prev.is_some_and(|p| p.font_variations.as_ref() == Some(*fv))
-            });
-        if tm == 0
-            && write_ff.is_none()
-            && write_lh.is_none()
-            && write_ls.is_none()
-            && write_fw.is_none()
-            && write_fs.is_none()
-            && write_ta.is_none()
-            && write_ws.is_none()
-            && write_ow.is_none()
-            && write_td.is_none()
-            && write_us.is_none()
-            && write_fv.is_none()
+            .filter(|fv| (prev_ov_extra & OVERRIDE_FONT_VARIATIONS != 0) || !prev.is_some_and(|p| p.font_variations.as_ref() == Some(*fv)));
+        if tm == 0 && write_ff.is_none() && write_lh.is_none() && write_ls.is_none()
+            && write_fw.is_none() && write_fs.is_none() && write_ta.is_none()
+            && write_ws.is_none() && write_ow.is_none() && write_td.is_none()
+            && write_tt.is_none() && write_us.is_none() && write_fv.is_none()
         {
             return;
         }
@@ -329,6 +320,7 @@ impl TypedStyle {
         if let Some(ws) = write_ws { typo = typo.white_space(ws); }
         if let Some(ow) = write_ow { typo = typo.overflow_wrap(ow); }
         if let Some(td) = write_td { typo = typo.text_decoration(td); }
+        if let Some(tt) = write_tt { typo = typo.text_transform(tt); }
         if let Some(us) = write_us { typo = typo.user_select(us); }
         if let Some(fv) = write_fv {
             typo = typo.font_variations((!fv.is_empty()).then_some(fv));

@@ -52,6 +52,7 @@ struct TextStyle {
   uint8_t white_space = NV_WHITE_SPACE_NORMAL;
   uint8_t word_break = NV_WORD_BREAK_NORMAL;
   uint8_t overflow_wrap = NV_OVERFLOW_WRAP_NORMAL;
+  uint8_t text_transform = NV_TEXT_TRANSFORM_NONE;
   uint8_t text_align = NV_TEXT_ALIGN_START;
   uint8_t text_decoration = 0u;
   uint8_t vertical_align = NV_VERTICAL_ALIGN_BASELINE;
@@ -100,6 +101,7 @@ inline void apply_typography_row(TextStyle& s, const RowRef& r, const SceneReade
   take(NV_TABLE_TYPOGRAPHY_WHITE_SPACE, [&]() noexcept { s.white_space = static_cast<uint8_t>(r.bits(NV_TABLE_TYPOGRAPHY_WHITE_SPACE)); return true; });
   take(NV_TABLE_TYPOGRAPHY_WORD_BREAK, [&]() noexcept { s.word_break = static_cast<uint8_t>(r.bits(NV_TABLE_TYPOGRAPHY_WORD_BREAK)); return true; });
   take(NV_TABLE_TYPOGRAPHY_OVERFLOW_WRAP, [&]() noexcept { s.overflow_wrap = static_cast<uint8_t>(r.bits(NV_TABLE_TYPOGRAPHY_OVERFLOW_WRAP)); return true; });
+  take(NV_TABLE_TYPOGRAPHY_TEXT_TRANSFORM, [&]() noexcept { s.text_transform = static_cast<uint8_t>(r.bits(NV_TABLE_TYPOGRAPHY_TEXT_TRANSFORM)); return true; });
   take(NV_TABLE_TYPOGRAPHY_TEXT_ALIGN, [&]() noexcept { s.text_align = static_cast<uint8_t>(r.bits(NV_TABLE_TYPOGRAPHY_TEXT_ALIGN)); return true; });
   take(NV_TABLE_TYPOGRAPHY_TEXT_DECORATION, [&]() noexcept { s.text_decoration = static_cast<uint8_t>(r.bits(NV_TABLE_TYPOGRAPHY_TEXT_DECORATION)); return true; });
   take(NV_TABLE_TYPOGRAPHY_VERTICAL_ALIGN, [&]() noexcept { s.vertical_align = static_cast<uint8_t>(r.bits(NV_TABLE_TYPOGRAPHY_VERTICAL_ALIGN)); return true; });
@@ -131,6 +133,7 @@ inline void apply_typography_row(TextStyle& s, const RowRef& r, const SceneReade
       (uint32_t{1} << NV_TABLE_TYPOGRAPHY_WHITE_SPACE.explicit_bit) |
       (uint32_t{1} << NV_TABLE_TYPOGRAPHY_WORD_BREAK.explicit_bit) |
       (uint32_t{1} << NV_TABLE_TYPOGRAPHY_OVERFLOW_WRAP.explicit_bit) |
+      (uint32_t{1} << NV_TABLE_TYPOGRAPHY_TEXT_TRANSFORM.explicit_bit) |
       (uint32_t{1} << NV_TABLE_TYPOGRAPHY_TEXT_ALIGN.explicit_bit) |
       (uint32_t{1} << NV_TABLE_TYPOGRAPHY_TEXT_DECORATION.explicit_bit) |
       (uint32_t{1} << NV_TABLE_TYPOGRAPHY_VERTICAL_ALIGN.explicit_bit) |

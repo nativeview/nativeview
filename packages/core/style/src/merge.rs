@@ -46,6 +46,7 @@ impl TypedStyle {
             || self.white_space.is_some()
             || self.overflow_wrap.is_some()
             || self.text_decoration.is_some()
+            || self.text_transform.is_some()
             || self.user_select.is_some()
             || self.font_variations.is_some()
     }
@@ -127,6 +128,7 @@ impl TypedStyle {
         if let Some(v) = other.white_space { self.white_space = Some(v); }
         if let Some(v) = other.overflow_wrap { self.overflow_wrap = Some(v); }
         if let Some(v) = other.text_decoration { self.text_decoration = Some(v); }
+        if let Some(v) = other.text_transform { self.text_transform = Some(v); }
         if let Some(v) = other.user_select { self.user_select = Some(v); }
         if let Some(ref v) = other.font_variations { self.font_variations = Some(v.clone()); }
         if let Some(ref v) = other.box_shadows { self.box_shadows = Some(Arc::clone(v)); }

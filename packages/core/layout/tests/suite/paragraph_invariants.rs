@@ -470,3 +470,47 @@ fn detaching_parent_text_content_promotes_child_paragraph_and_transitions_deep_g
     assert_eq!(paras.paragraph_text_str(&store, g2), Some("BoxChild"));
     assert_run_partition_invariant(&store, &paras);
 }
+
+#[test]
+fn text_transform_compiles_single_and_multi_run_paragraphs() {
+    use nativeview_tables::tables::{TextTransform, Typography};
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (single, multi, child) = {
+        let mut tx = store.tx();
+        let single = tx.create();
+        tx.edit::<TextContent>(single).text("hello straße");
+        tx.edit::<Typography>(single).text_transform(TextTransform::Uppercase);
+
+        let multi = tx.create();
+        tx.edit::<TextContent>(multi).text("hello ");
+        tx.edit::<Typography>(multi).text_transform(TextTransform::Capitalize);
+        let child = tx.create();
+        tx.edit::<TextContent>(child).text("WORLD");
+        tx.edit::<Typography>(child).text_transform(TextTransform::Lowercase);
+        tx.set_children(multi, &[child]);
+        tx.set_children(NodeId::ROOT, &[single, multi]);
+        tx.commit_into(&mut changes);
+        (single, multi, child)
+    };
+
+    let mut paras = ParagraphStore::new();
+    paras.sync_changes(&store, &changes, InheritedText::default(), None, false);
+
+    assert_eq!(paras.paragraph_text_str(&store, single), Some("HELLO STRASSE"));
+    assert_eq!(paras.paragraph_text_str(&store, multi), Some("Hello world"));
+    // Underlying TextContent remains untouched (CSS rendering-only transform).
+    assert_eq!(store.row::<TextContent>(single).text(), "hello straße");
+    assert_eq!(store.row::<TextContent>(child).text(), "WORLD");
+    assert_run_partition_invariant(&store, &paras);
+
+    // Reverting to `TextTransform::None` restores zero-copy original text.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Typography>(single).text_transform(TextTransform::None);
+        tx.commit_into(&mut changes);
+    }
+    paras.sync_changes(&store, &changes, InheritedText::default(), None, false);
+    assert_eq!(paras.paragraph_text_str(&store, single), Some("hello straße"));
+}

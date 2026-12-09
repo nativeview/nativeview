@@ -39,6 +39,7 @@ public struct NvTextStyle: Equatable, Sendable {
     public var whiteSpace: NvWhiteSpace
     public var wordBreak: NvWordBreak
     public var overflowWrap: NvOverflowWrap
+    public var textTransform: NvTextTransform
     public var userSelect: NvUserSelect
     public var fontVariations: UInt32
 
@@ -56,6 +57,7 @@ public struct NvTextStyle: Equatable, Sendable {
         whiteSpace: NvWhiteSpace = .normal,
         wordBreak: NvWordBreak = .normal,
         overflowWrap: NvOverflowWrap = .normal,
+        textTransform: NvTextTransform = .none,
         userSelect: NvUserSelect = .auto,
         fontVariations: UInt32 = 0
     ) {
@@ -72,8 +74,37 @@ public struct NvTextStyle: Equatable, Sendable {
         self.whiteSpace = whiteSpace
         self.wordBreak = wordBreak
         self.overflowWrap = overflowWrap
+        self.textTransform = textTransform
         self.userSelect = userSelect
         self.fontVariations = fontVariations
+    }
+
+    /// Applies `textTransform` to fallback text rendered outside compiled `ParagraphSlabs`.
+    public func applyTextTransform(_ text: String) -> String {
+        guard !text.isEmpty else { return text }
+        switch textTransform {
+        case .none: return text
+        case .uppercase: return text.uppercased()
+        case .lowercase: return text.lowercased()
+        case .capitalize:
+            var out = String()
+            out.reserveCapacity(text.utf8.count)
+            var atWordStart = true
+            for scalar in text.unicodeScalars {
+                if CharacterSet.alphanumerics.contains(scalar) {
+                    if atWordStart {
+                        out.append(String(scalar).uppercased())
+                        atWordStart = false
+                    } else {
+                        out.unicodeScalars.append(scalar)
+                    }
+                } else {
+                    out.unicodeScalars.append(scalar)
+                    if scalar != "'" && scalar != "\u{2019}" { atWordStart = true }
+                }
+            }
+            return out
+        }
     }
 }
 
@@ -429,6 +460,10 @@ public struct NvRuntimeTables {
                     }
                     take(NvTables.Typography.overflowWrap) {
                         style.overflowWrap = NvOverflowWrap(rawValue: typography.enumValue(r, NvTables.Typography.overflowWrap) ?? 0) ?? .normal
+                        return true
+                    }
+                    take(NvTables.Typography.textTransform) {
+                        style.textTransform = NvTextTransform(rawValue: typography.enumValue(r, NvTables.Typography.textTransform) ?? 0) ?? .none
                         return true
                     }
                     take(NvTables.Typography.textAlign) {

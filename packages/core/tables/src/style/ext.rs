@@ -421,10 +421,10 @@ pub trait StylePatchExt: Sized {
     }
     /// Sets `Typography::text_decoration`.
     #[inline]
-    fn text_decoration(mut self, decoration: TextDecoration) -> Self {
-        self.row_patch_mut().set(Typography::TEXT_DECORATION, decoration);
-        self
-    }
+    fn text_decoration(mut self, decoration: TextDecoration) -> Self { self.row_patch_mut().set(Typography::TEXT_DECORATION, decoration); self }
+    /// Sets `Typography::text_transform`.
+    #[inline]
+    fn text_transform(mut self, transform: crate::tables::TextTransform) -> Self { self.row_patch_mut().set(Typography::TEXT_TRANSFORM, transform); self }
     /// Sets `Layout::display`.
     #[inline]
     fn display(mut self, display: Display) -> Self {

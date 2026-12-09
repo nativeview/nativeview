@@ -481,7 +481,7 @@ final class NvScenePainter {
     if (s.paragraphSlot(index) case final pSlot when pSlot >= 0) {
       _paintParagraph(pSlot, rect, style);
     } else if (s.rowOf(_textTable, index) case final tr when tr >= 0) {
-      final text = s.str(_textTable!, tr, TextTable.text);
+      final text = style.applyTextTransform(s.str(_textTable!, tr, TextTable.text));
       if (text.isNotEmpty && style.fontSize > 0 && (style.color >>> 24) != 0) {
         _layout(text, style, rect.width, style.maxLines).paint(_canvas, rect.topLeft);
       }

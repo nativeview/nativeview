@@ -76,6 +76,8 @@ pub const OVERRIDE_FADING_EDGE_LENGTH: u64 = 1 << 30;
 pub const OVERRIDE_FONT_VARIATIONS: u64 = 1 << 31;
 /// Standalone modifier override bit for `Interaction::is_group`.
 pub const OVERRIDE_IS_GROUP: u64 = 1 << 32;
+/// Standalone modifier override bit for `Typography::text_transform`.
+pub const OVERRIDE_TEXT_TRANSFORM: u64 = 1 << 33;
 
 /// Combined override bits for both overflow axes (`X | Y`).
 pub const OVERRIDE_OVERFLOW_BOTH: u64 = OVERRIDE_OVERFLOW_X | OVERRIDE_OVERFLOW_Y;
@@ -97,6 +99,7 @@ pub const OVERRIDE_TYPO_EXTRA_BITS: u64 = OVERRIDE_FONT_FAMILY
     | OVERRIDE_WHITE_SPACE
     | OVERRIDE_OVERFLOW_WRAP
     | OVERRIDE_TEXT_DECORATION
+    | OVERRIDE_TEXT_TRANSFORM
     | OVERRIDE_USER_SELECT
     | OVERRIDE_FONT_VARIATIONS;
 /// Combined extra override bits affecting the `Scroll` table.

@@ -14,7 +14,8 @@ use super::values::{
     lower_grid_template, lower_line_height, lower_radius_px, lower_size_dim, lower_size_px,
     lower_spacing_px, lower_stroke_px, lower_tracking_px, overflow_tokens, overscroll_tokens,
     position_tokens, semantic_shadow_tokens, text_align_tokens, text_decoration_tokens,
-    touch_action_tokens, transform_origin_coords, user_select_tokens, visibility_tokens,
+    text_transform_tokens, touch_action_tokens, transform_origin_coords, user_select_tokens,
+    visibility_tokens,
     white_space_tokens, word_break_tokens,
 };
 
@@ -317,7 +318,10 @@ pub(crate) fn lower_utility(
             let d = text_decoration_tokens(*td);
             quote! { #target.text_decoration(#d) }
         }
-        UtilityDecl::TextTransform(_) => target,
+        UtilityDecl::TextTransform(tt) => {
+            let t = text_transform_tokens(*tt);
+            quote! { #target.text_transform(#t) }
+        }
         UtilityDecl::WhiteSpace(ws) => {
             let w = white_space_tokens(*ws);
             quote! { #target.white_space(#w) }

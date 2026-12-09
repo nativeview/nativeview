@@ -191,6 +191,9 @@ pub(crate) fn apply_patch_to_resolved_text_style(
     if let Some(td) = pv.get_prop(Typography::TEXT_DECORATION) {
         style.text_decoration = td;
     }
+    if let Some(tt) = pv.get_prop(Typography::TEXT_TRANSFORM) {
+        style.text_transform = tt;
+    }
     if let Some(va) = pv.get_prop(Typography::VERTICAL_ALIGN) {
         style.vertical_align = va;
     }

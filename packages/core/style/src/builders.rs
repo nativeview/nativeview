@@ -15,8 +15,8 @@ use nativeview_tables::interaction::CursorKind;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{
     BoxShadow, FontStyle, Isolation, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
-    PointerCaptureMode, PointerEvents, TextAlign, TextDecoration, TouchAction, UserSelect,
-    Visibility, WhiteSpace,
+    PointerCaptureMode, PointerEvents, TextAlign, TextDecoration, TextTransform, TouchAction,
+    UserSelect, Visibility, WhiteSpace,
 };
 
 use crate::ext::{STYLE_COLOR_BG, STYLE_COLOR_BORDER, STYLE_COLOR_TEXT};
@@ -235,6 +235,13 @@ impl TypedStyle {
     #[inline]
     pub fn text_decoration(mut self, decoration: TextDecoration) -> Self {
         self.text_decoration = Some(decoration);
+        self
+    }
+
+    /// Sets `text-transform` (`None`, `Uppercase`, `Lowercase`, or `Capitalize`).
+    #[inline]
+    pub fn text_transform(mut self, transform: TextTransform) -> Self {
+        self.text_transform = Some(transform);
         self
     }
 
