@@ -2,7 +2,7 @@ name: nativeview_web_auth_flutter
 description: >-
   NativeView Flutter web-auth plugin bridging directly to NativeViewWebAuthAppleCore
   (iOS/macOS), NativeWebAuthHost (Android), and nativeview_web_auth_dart.
-version: 0.1.0-rc.1
+version: 0.1.0
 publish_to: none
 
 environment:
@@ -13,9 +13,9 @@ resolution: workspace
 dependencies:
   flutter:
     sdk: flutter
-  nativeview_flutter: ^0.1.0-rc.1
-  nativeview_host: ^0.1.0-rc.1
-  nativeview_web_auth_dart: ^0.1.0-rc.1
+  nativeview_flutter: ^0.1.0
+  nativeview_host: ^0.1.0
+  nativeview_web_auth_dart: ^0.1.0
 
 dev_dependencies:
   flutter_test:

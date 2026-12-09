@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name             = 'nativeview_clipboard_flutter'
-  s.version          = '0.1.0-rc.1'
+  s.version          = '0.1.0'
   s.summary          = 'Darwin (iOS & macOS) Flutter rich clipboard plugin over NSPasteboard and UIPasteboard.'
   s.homepage         = 'https://nativeview.github.io/nativeview'
   s.license          = { :type => 'MIT', :file => '../LICENSE' }

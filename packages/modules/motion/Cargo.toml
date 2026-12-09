@@ -22,7 +22,7 @@ style = ["dep:nativeview-style"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
-nativeview-engine = { version = "0.1.0-rc.1", path = "../../core/engine", default-features = false }
+nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false }
 nativeview-physics = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-store = { workspace = true }
@@ -37,8 +37,8 @@ name = "bench"
 harness = false
 
 [dev-dependencies]
-nativeview-layout = { version = "0.1.0-rc.1", path = "../../core/layout" }
-nativeview-runtime = { version = "0.1.0-rc.1", path = "../../core/runtime", default-features = false }
+nativeview-layout = { version = "0.1.0", path = "../../core/layout" }
+nativeview-runtime = { version = "0.1.0", path = "../../core/runtime", default-features = false }
 nativeview-test-support = { workspace = true }
 
 [lints]

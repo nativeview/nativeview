@@ -9,7 +9,7 @@ plugins {
 }
 
 group = "io.github.nativeview"
-version = providers.gradleProperty("nativeviewVersion").getOrElse("0.1.0-rc.1")
+version = providers.gradleProperty("nativeviewVersion").getOrElse("0.1.0")
 description = "NativeView Android 4-ABI JNI runtime library (libnv_android_shell.so + libnativeview_image.so)."
 
 val runtimeJniLibsDir: File? = providers.gradleProperty("nvAndroidRuntimeDir").orNull

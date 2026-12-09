@@ -1,6 +1,6 @@
 {
   "name": "@nativeview/haptics",
-  "version": "0.1.0-rc.1",
+  "version": "0.1.0",
   "description": "NativeView Haptics (0x0016) browser host: generated host-implementer types (HybridHapticsHost, CreateHapticsHost) and the checked createHapticsHost implementation, backed by @nativeview/host.",
   "license": "MIT OR Apache-2.0",
   "repository": {
@@ -33,7 +33,7 @@
     "README.md"
   ],
   "dependencies": {
-    "@nativeview/host": "0.1.0-rc.1"
+    "@nativeview/host": "0.1.0"
   },
   "engines": {
     "node": ">=22.18"

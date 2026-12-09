@@ -7,13 +7,13 @@ description = "Lean nativeview-view widget producer, scoped multi-entry batch se
 publish = false
 
 [dependencies]
-nativeview-abi = { version = "0.1.0-rc.1", path = "../../../core/abi", default-features = false }
+nativeview-abi = { version = "0.1.0", path = "../../../core/abi", default-features = false }
 nativeview-codec = { workspace = true }
-nativeview-engine = { version = "0.1.0-rc.1", path = "../../../core/engine", default-features = false }
+nativeview-engine = { version = "0.1.0", path = "../../../core/engine", default-features = false }
 nativeview-reactive = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
-nativeview-view = { version = "0.1.0-rc.1", path = "../../../core/view", default-features = false }
+nativeview-view = { version = "0.1.0", path = "../../../core/view", default-features = false }
 nativeview-widgets = { workspace = true }
 nativeview-widgets-macros = { workspace = true }
 
@@ -22,7 +22,7 @@ minicbor = { workspace = true }
 nativeview-rpc = { workspace = true }
 nativeview-test-support = { workspace = true }
 nativeview-toggle = { workspace = true }
-nativeview-ui = { version = "0.1.0-rc.1", path = "../../../framework/ui", default-features = false }
+nativeview-ui = { version = "0.1.0", path = "../../../framework/ui", default-features = false }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

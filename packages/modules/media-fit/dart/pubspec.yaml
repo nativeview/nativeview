@@ -2,7 +2,7 @@ name: nativeview_media_fit_dart
 description: >-
   Pure-Dart NativeView ImageFit / ImageSampling value sets and aspect-preserving media
   placement and sampling resolution math.
-version: 0.1.0-rc.1
+version: 0.1.0
 repository: https://github.com/nativeview/nativeview
 homepage: https://nativeview.github.io/nativeview
 issue_tracker: https://github.com/nativeview/nativeview/issues

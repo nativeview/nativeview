@@ -44,7 +44,7 @@ nativeview-view = { workspace = true, features = ["macros"] }
 nativeview-store = { workspace = true }
 nativeview-web-html = { workspace = true, features = ["view"] }
 nativeview-interop = { workspace = true, features = ["reactive"] }
-nativeview-router = { version = "0.1.0-rc.1", path = "../../packages/framework/router" }
+nativeview-router = { version = "0.1.0", path = "../../packages/framework/router" }
 nativeview-docs = { workspace = true }
 nativeview-host-services = { workspace = true }
 nativeview-clipboard = { workspace = true }
@@ -57,13 +57,13 @@ nativeview-storage = { workspace = true }
 nativeview-system-env = { workspace = true }
 nativeview-sync = { workspace = true }
 nativeview-sync-view = { workspace = true }
-nativeview-ui = { version = "0.1.0-rc.1", path = "../../packages/framework/ui", default-features = false, features = ["overlays", "virtual-list", "web-html"] }
+nativeview-ui = { version = "0.1.0", path = "../../packages/framework/ui", default-features = false, features = ["overlays", "virtual-list", "web-html"] }
 minicbor = { workspace = true }
 serde = { workspace = true }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 nativeview-storage-web = { workspace = true }
-nativeview-sync-web = { version = "0.1.0-rc.1", path = "../../packages/framework/sync-web" }
+nativeview-sync-web = { version = "0.1.0", path = "../../packages/framework/sync-web" }
 web-sys = { workspace = true, features = ["Window", "Location", "Crypto"] }
 
 [dev-dependencies]

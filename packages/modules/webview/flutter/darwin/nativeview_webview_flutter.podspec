@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name             = 'nativeview_webview_flutter'
-  s.version          = '0.1.0-rc.1'
+  s.version          = '0.1.0'
   s.summary          = 'Darwin (iOS & macOS) Flutter WebView plugin backing FlutterWebViewChannelBackend and PlatformViews with WKWebView.'
   s.homepage         = 'https://nativeview.github.io/nativeview'
   s.license          = { :type => 'MIT', :file => '../LICENSE' }

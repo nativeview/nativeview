@@ -3,7 +3,7 @@ description: >-
   Pure-Dart NativeView nv.button and nv.pressable table mirrors (ButtonTable,
   PressableTable), generated variant/size/role value sets, policy constants,
   and style resolution helpers.
-version: 0.1.0-rc.1
+version: 0.1.0
 repository: https://github.com/nativeview/nativeview
 homepage: https://nativeview.github.io/nativeview
 issue_tracker: https://github.com/nativeview/nativeview/issues
@@ -18,7 +18,7 @@ environment:
 resolution: workspace
 
 dependencies:
-  nativeview_host: ^0.1.0-rc.1
+  nativeview_host: ^0.1.0
 
 dev_dependencies:
   test: ^1.25.0

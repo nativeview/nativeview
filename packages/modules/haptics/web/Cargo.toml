@@ -9,7 +9,7 @@ publish = false
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-backend-web = { workspace = true }
-nativeview-engine = { version = "0.1.0-rc.1", path = "../../../core/engine", default-features = false }
+nativeview-engine = { version = "0.1.0", path = "../../../core/engine", default-features = false }
 nativeview-haptics = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }

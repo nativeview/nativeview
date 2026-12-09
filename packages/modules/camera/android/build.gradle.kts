@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "io.github.nativeview"
-version = providers.gradleProperty("nativeviewVersion").getOrElse("0.1.0-rc.1")
+version = providers.gradleProperty("nativeviewVersion").getOrElse("0.1.0")
 
 android {
     namespace = "io.github.nativeview.camera"

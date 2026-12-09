@@ -21,7 +21,7 @@ layout = ["dep:nativeview-layout", "dep:nativeview-tables"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
-nativeview-engine = { version = "0.1.0-rc.1", path = "../../core/engine", default-features = false }
+nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false }
 nativeview-layout = { workspace = true, optional = true }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true, optional = true }

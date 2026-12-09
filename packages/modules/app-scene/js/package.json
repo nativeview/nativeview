@@ -1,6 +1,6 @@
 {
   "name": "@nativeview/app-scene",
-  "version": "0.1.0-rc.1",
+  "version": "0.1.0",
   "description": "NativeView App Scene (0x001A) browser host: generated host-implementer types (HybridAppSceneHost, CreateAppSceneHost) and the checked createAppSceneHost realization, backed by @nativeview/host.",
   "license": "MIT OR Apache-2.0",
   "repository": {
@@ -33,7 +33,7 @@
     "README.md"
   ],
   "dependencies": {
-    "@nativeview/host": "0.1.0-rc.1"
+    "@nativeview/host": "0.1.0"
   },
   "engines": {
     "node": ">=22.18"

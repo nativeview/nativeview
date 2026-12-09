@@ -29,7 +29,7 @@ base64 = { workspace = true }
 flate2 = { workspace = true }
 nativeview-abi = { workspace = true }
 nativeview-codec = { workspace = true }
-nativeview-engine = { version = "0.1.0-rc.1", path = "../../core/engine", default-features = false }
+nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false }
 nativeview-layout = { workspace = true, optional = true }
 nativeview-media-fit = { workspace = true }
 nativeview-resources = { workspace = true }

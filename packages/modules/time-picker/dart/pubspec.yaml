@@ -3,7 +3,7 @@ description: >-
   Pure-Dart NativeView nv.time_picker table mirror (TimePickerTable),
   NvTimePickerPolicy, wall-clock seconds math, 12h/24h display + ISO-8601
   formatting/parsing, leaf measurement, and style resolution across VM and Web.
-version: 0.1.0-rc.1
+version: 0.1.0
 repository: https://github.com/nativeview/nativeview
 homepage: https://nativeview.github.io/nativeview
 issue_tracker: https://github.com/nativeview/nativeview/issues
@@ -17,7 +17,7 @@ environment:
 resolution: workspace
 
 dependencies:
-  nativeview_host: ^0.1.0-rc.1
+  nativeview_host: ^0.1.0
 
 dev_dependencies:
   test: ^1.25.0

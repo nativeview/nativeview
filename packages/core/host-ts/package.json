@@ -1,6 +1,6 @@
 {
   "name": "@nativeview/host",
-  "version": "0.1.0-rc.1",
+  "version": "0.1.0",
   "description": "Zero-dependency NV host runtime: 53-bit-safe XXH64 / Key64, NvBinValue codec, word-table and scene readers.",
   "license": "MIT OR Apache-2.0",
   "repository": {

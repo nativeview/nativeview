@@ -24,7 +24,7 @@ nativeview-layout = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-abi = { workspace = true, optional = true }
 nativeview-engine = { workspace = true, optional = true }
-nativeview-runtime = { version = "0.1.0-rc.1", path = "../../core/runtime", default-features = false, optional = true }
+nativeview-runtime = { version = "0.1.0", path = "../../core/runtime", default-features = false, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

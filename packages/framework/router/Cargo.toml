@@ -26,7 +26,7 @@ nativeview-reactive = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-style = { workspace = true }
 nativeview-tables = { workspace = true }
-nativeview-view = { version = "0.1.0-rc.1", path = "../../core/view", default-features = false }
+nativeview-view = { version = "0.1.0", path = "../../core/view", default-features = false }
 
 [dev-dependencies]
 nativeview-test-support = { workspace = true }

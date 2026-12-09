@@ -1,6 +1,6 @@
 {
   "name": "@nativeview/canvas",
-  "version": "0.1.0-rc.1",
+  "version": "0.1.0",
   "description": "NativeView Canvas TypeScript bindings: the generated `nv.canvas` table mirror and `nv.res.draw_list` flat-op validator / decoder, backed by @nativeview/host.",
   "license": "MIT OR Apache-2.0",
   "repository": {
@@ -25,7 +25,7 @@
     "README.md"
   ],
   "dependencies": {
-    "@nativeview/host": "0.1.0-rc.1"
+    "@nativeview/host": "0.1.0"
   },
   "engines": {
     "node": ">=22.18"

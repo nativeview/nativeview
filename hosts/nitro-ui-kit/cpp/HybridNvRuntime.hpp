@@ -11,7 +11,7 @@ public:
 #ifdef __APPLE__
     (void)nv_nitro_ui_kit_runtime_anchor();
 #endif
-    return "0.1.0-rc.1";
+    return "0.1.0";
   }
 };
 }

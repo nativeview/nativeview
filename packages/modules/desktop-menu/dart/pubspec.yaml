@@ -1,7 +1,7 @@
 name: nativeview_desktop_menu_dart
 description: >-
   NativeView Direct-First Hybrid FFI Desktop Menu host leaf for Dart and Flutter.
-version: 0.1.0-rc.1
+version: 0.1.0
 publish_to: none
 
 environment:
@@ -9,7 +9,7 @@ environment:
 resolution: workspace
 
 dependencies:
-  nativeview_host: ^0.1.0-rc.1
+  nativeview_host: ^0.1.0
 
 dev_dependencies:
   test: ^1.25.0

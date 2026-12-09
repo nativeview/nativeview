@@ -1,6 +1,6 @@
 {
   "name": "@nativeview/system-env",
-  "version": "0.1.0-rc.1",
+  "version": "0.1.0",
   "description": "NativeView System Environment (0x0014) browser host: generated host-implementer types (HybridSystemEnvHost, CreateSystemEnvHost) and the checked createSystemEnvHost implementation, backed by @nativeview/host.",
   "license": "MIT OR Apache-2.0",
   "repository": {
@@ -33,7 +33,7 @@
     "README.md"
   ],
   "dependencies": {
-    "@nativeview/host": "0.1.0-rc.1"
+    "@nativeview/host": "0.1.0"
   },
   "engines": {
     "node": ">=22.18"

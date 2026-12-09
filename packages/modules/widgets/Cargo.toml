@@ -10,7 +10,7 @@ publish = false
 nativeview-abi = { workspace = true }
 nativeview-adaptive-paint = { workspace = true }
 nativeview-codec = { workspace = true }
-nativeview-engine = { version = "0.1.0-rc.1", path = "../../core/engine", default-features = false }
+nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false }
 nativeview-hash = { workspace = true }
 nativeview-host-services = { workspace = true }
 nativeview-hybrid-macros = { workspace = true }

@@ -15,9 +15,9 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-nativeview-abi = { version = "0.1.0-rc.1", path = "../abi", default-features = false }
+nativeview-abi = { version = "0.1.0", path = "../abi", default-features = false }
 nativeview-store = { workspace = true }
-nativeview-engine = { version = "0.1.0-rc.1", path = "../engine", default-features = false }
+nativeview-engine = { version = "0.1.0", path = "../engine", default-features = false }
 rustc-hash = { workspace = true }
 
 [dev-dependencies]
