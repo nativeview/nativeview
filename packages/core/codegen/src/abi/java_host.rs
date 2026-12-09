@@ -129,10 +129,19 @@ mod tests {
         let rt = file("NvRuntimeAbi.java");
         assert!(rt.contains("public static final int STATUS_BUSY = 3;"));
         assert!(rt.contains(&format!("RUNTIME_SCHEMA_HASH = 0x{:016X}L", nativeview_abi::NV_RUNTIME_SCHEMA_HASH)));
-        let (java, cxx) = (file("NvJniFrame.java"), file("nv_jni_frame.generated.hpp"));
+        let (java, cxx, contract) = (
+            file("NvJniFrame.java"),
+            file("nv_jni_frame.generated.hpp"),
+            file("nv_java_contract.generated.hpp"),
+        );
         let m = crate::abi::jni_frame::JniFrameModel::new();
         let hash = format!("0x{:016X}", m.layout_hash);
         assert!(java.contains(&format!("LAYOUT_HASH = {hash}L;")) && cxx.contains(&format!("LAYOUT_HASH = {hash}ULL;")));
+        assert!(contract.contains(&format!("static_assert(0x{:016X}ULL == NV_RUNTIME_SCHEMA_HASH", nativeview_abi::NV_RUNTIME_SCHEMA_HASH)));
+        assert!(contract.contains(&format!("static_assert({hash}ULL == nv::jni_frame::LAYOUT_HASH")));
+        assert!(contract.contains("static_assert(3 == NV_RUNTIME_BUSY,"));
+        assert!(contract.contains("static_assert(1u == NV_MEASURE_FLAG_DRY_RUN,"));
+        assert!(contract.contains("static_assert(2u == NV_MEASURE_FLAG_IDEAL,"));
         for slot in m.header.iter().chain(&m.table_header).chain(&m.slabs).chain(&m.table_slabs) {
             assert!(java.contains(&format!("int {} = {};", slot.name, slot.index)), "{}", slot.name);
             assert!(cxx.contains(&format!("size_t {} = {}u;", slot.name, slot.index)), "{}", slot.name);

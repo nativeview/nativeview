@@ -102,6 +102,15 @@ templates! {
     TsVectors: "ts/hash_vectors.ts" => vectors: [HashVector];
 }
 
+/// `nv_java_contract.generated.hpp`: compile-time assertions locking `NvRuntimeAbi.java` and
+/// `NvJniFrame.java` to the C/C++ runtime ABI and packed JNI frame layout.
+#[derive(Template)]
+#[template(path = "c/nv/generated/java_contract.hpp", escape = "none")]
+struct CxxJavaContract<'a> {
+    rt: &'a RuntimeAbiModel<'a>,
+    jni: &'a JniFrameModel,
+}
+
 /// `NvAbiConsts.generated.swift`: the Core and runtime scene constants of the pure-Swift reader.
 #[derive(Template)]
 #[template(path = "swift/AbiConsts.swift", escape = "none")]
@@ -242,6 +251,10 @@ pub fn generate_abi_files() -> Result<Vec<GeneratedFile>, CodegenError> {
         render(
             &CxxJniFrame { m: &jni },
             format!("{CXX}/include/nv/generated/nv_jni_frame.generated.hpp"),
+        )?,
+        render(
+            &CxxJavaContract { rt: &runtime, jni: &jni },
+            format!("{CXX}/include/nv/generated/nv_java_contract.generated.hpp"),
         )?,
         render(
             &DartAbiConst { m: &m, rt: &runtime },
