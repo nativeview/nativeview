@@ -96,7 +96,7 @@ impl ElementCore {
             | (Prop::Static(spec), ElementStyle::Optional(OptProp::Static(Some(overlay))))
                 if !spec.is_theme_dependent() =>
             {
-                let mut merged = static_spec_to_typed_style(spec);
+                let mut merged = spec.into_static_owned();
                 merged.merge(&overlay);
                 let overrides = cx.style_overrides(node).copied();
                 merged.apply_to_tx_with_prev(None, &mut cx.tx, node, overrides.as_ref());
@@ -224,17 +224,6 @@ fn mount_combined_reactive(
         }
         apply_reactive_style_opt(payload, node, Some(&base), &mut prev, &mut prev_overrides);
     });
-}
-
-#[inline]
-fn static_spec_to_typed_style(spec: StyleSpec) -> TypedStyle {
-    match spec {
-        StyleSpec::Empty => TypedStyle::new(),
-        StyleSpec::Static(s) => s.clone(),
-        StyleSpec::Owned(s) => *s,
-        StyleSpec::Packed(p) => p.style().clone(),
-        StyleSpec::Themed { .. } | StyleSpec::Dynamic(_) => TypedStyle::new(),
-    }
 }
 
 #[inline]

@@ -271,18 +271,22 @@ impl ColorExpr {
         }
     }
 
-    /// Mixes the base color reference of `self` with `other` in perceptual OKLab space.
     #[inline]
-    pub const fn mix(self, other: ColorRef, ratio_a: f32) -> Self {
-        let a = match self {
+    const fn base_ref(self) -> ColorRef {
+        match self {
             Self::Base(r)
             | Self::Alpha { base: r, .. }
             | Self::MixOklab { a: r, .. }
             | Self::MixSrgb { a: r, .. }
             | Self::MixAlpha { a: r, .. } => r,
-        };
+        }
+    }
+
+    /// Mixes the base color reference of `self` with `other` in perceptual OKLab space.
+    #[inline]
+    pub const fn mix(self, other: ColorRef, ratio_a: f32) -> Self {
         Self::MixOklab {
-            a,
+            a: self.base_ref(),
             b: other,
             ratio_a,
         }
@@ -291,15 +295,8 @@ impl ColorExpr {
     /// Mixes the base color reference of `self` with `other` in sRGB space.
     #[inline]
     pub const fn mix_srgb(self, other: ColorRef, ratio_a: f32) -> Self {
-        let a = match self {
-            Self::Base(r)
-            | Self::Alpha { base: r, .. }
-            | Self::MixOklab { a: r, .. }
-            | Self::MixSrgb { a: r, .. }
-            | Self::MixAlpha { a: r, .. } => r,
-        };
         Self::MixSrgb {
-            a,
+            a: self.base_ref(),
             b: other,
             ratio_a,
         }
@@ -425,10 +422,5 @@ const fn sanitize_alpha(v: f32) -> f32 {
 
 #[inline]
 fn sanitize_finite(v: f32) -> f32 {
-    let max = nativeview_abi::num::MAX_STYLE_SCALAR;
-    if v.is_finite() {
-        v.clamp(-max, max)
-    } else {
-        0.0
-    }
+    crate::TypedStyle::sanitize(v)
 }

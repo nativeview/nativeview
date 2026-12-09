@@ -2,7 +2,7 @@
 
 use crate::classes::parse_util::{
     decode_tailwind_underscores, parse_strict_non_neg_f32, parse_strict_non_neg_i32,
-    parse_strict_pos_i16, parse_strict_u16, try_parse_custom_var_ref,
+    parse_strict_pos_i16, parse_strict_u16, strip_bracket_prefix, try_parse_custom_var_ref,
 };
 use crate::classes::suggest::suggest_utility;
 use crate::classes::utility::{
@@ -623,9 +623,4 @@ fn parse_aspect_ratio(inner: &str) -> Option<AspectValue> {
 fn parse_non_neg_factor(s: &str) -> Option<f32> {
     let raw = s.strip_prefix('[').and_then(|x| x.strip_suffix(']')).unwrap_or(s);
     parse_strict_non_neg_f32(raw.trim())
-}
-
-fn strip_bracket_prefix<'a>(raw: &'a str, prefix: &str) -> Option<&'a str> {
-    let rest = raw.strip_prefix(prefix)?;
-    rest.strip_prefix('[')?.strip_suffix(']')
 }

@@ -210,55 +210,10 @@ impl SemanticColor {
 
     /// Parses a kebab-case or snake_case semantic color token name.
     pub fn from_name(name: &str) -> Option<Self> {
-        match name {
-            "background" => Some(Self::Background),
-            "foreground" => Some(Self::Foreground),
-            "surface" => Some(Self::Surface),
-            "surface-foreground" | "surface_foreground" => Some(Self::SurfaceForeground),
-            "card" => Some(Self::Card),
-            "card-foreground" | "card_foreground" => Some(Self::CardForeground),
-            "popover" => Some(Self::Popover),
-            "popover-foreground" | "popover_foreground" => Some(Self::PopoverForeground),
-            "sunken" => Some(Self::Sunken),
-            "muted" => Some(Self::Muted),
-            "muted-foreground" | "muted_foreground" => Some(Self::MutedForeground),
-            "subtle" => Some(Self::Subtle),
-            "subtle-foreground" | "subtle_foreground" => Some(Self::SubtleForeground),
-            "primary" => Some(Self::Primary),
-            "primary-foreground" | "primary_foreground" => Some(Self::PrimaryForeground),
-            "secondary" => Some(Self::Secondary),
-            "secondary-foreground" | "secondary_foreground" => Some(Self::SecondaryForeground),
-            "accent" => Some(Self::Accent),
-            "accent-foreground" | "accent_foreground" => Some(Self::AccentForeground),
-            "destructive" => Some(Self::Destructive),
-            "destructive-foreground" | "destructive_foreground" => {
-                Some(Self::DestructiveForeground)
-            }
-            "destructive-subtle" | "destructive_subtle" => Some(Self::DestructiveSubtle),
-            "destructive-border" | "destructive_border" => Some(Self::DestructiveBorder),
-            "destructive-text" | "destructive_text" => Some(Self::DestructiveText),
-            "success" => Some(Self::Success),
-            "success-foreground" | "success_foreground" => Some(Self::SuccessForeground),
-            "success-subtle" | "success_subtle" => Some(Self::SuccessSubtle),
-            "success-border" | "success_border" => Some(Self::SuccessBorder),
-            "success-text" | "success_text" => Some(Self::SuccessText),
-            "warning" => Some(Self::Warning),
-            "warning-foreground" | "warning_foreground" => Some(Self::WarningForeground),
-            "warning-subtle" | "warning_subtle" => Some(Self::WarningSubtle),
-            "warning-border" | "warning_border" => Some(Self::WarningBorder),
-            "warning-text" | "warning_text" => Some(Self::WarningText),
-            "info" => Some(Self::Info),
-            "info-foreground" | "info_foreground" => Some(Self::InfoForeground),
-            "info-subtle" | "info_subtle" => Some(Self::InfoSubtle),
-            "info-border" | "info_border" => Some(Self::InfoBorder),
-            "info-text" | "info_text" => Some(Self::InfoText),
-            "border" => Some(Self::Border),
-            "border-subtle" | "border_subtle" => Some(Self::BorderSubtle),
-            "border-strong" | "border_strong" => Some(Self::BorderStrong),
-            "input" => Some(Self::Input),
-            "ring" => Some(Self::Ring),
-            _ => None,
-        }
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|role| eq_kebab_or_snake(role.as_str(), name))
     }
 
     /// Deterministic compile-time [`TokenId`] for this semantic color role.
@@ -333,18 +288,12 @@ impl SemanticRadius {
 
     /// Parses a semantic radius name.
     pub fn from_name(name: &str) -> Option<Self> {
-        match name {
-            "none" => Some(Self::None),
-            "xs" => Some(Self::Xs),
-            "sm" => Some(Self::Sm),
-            "md" => Some(Self::Md),
-            "lg" => Some(Self::Lg),
-            "xl" => Some(Self::Xl),
-            "2xl" | "xl2" => Some(Self::Xl2),
-            "3xl" | "xl3" => Some(Self::Xl3),
-            "full" => Some(Self::Full),
-            _ => None,
-        }
+        let canonical = match name {
+            "xl2" => "2xl",
+            "xl3" => "3xl",
+            other => other,
+        };
+        Self::ALL.iter().copied().find(|r| r.as_str() == canonical)
     }
 }
 
@@ -409,17 +358,13 @@ impl SemanticTextSize {
 
     /// Parses a semantic text-size name.
     pub fn from_name(name: &str) -> Option<Self> {
-        match name {
-            "xs" => Some(Self::Xs),
-            "sm" => Some(Self::Sm),
-            "base" => Some(Self::Base),
-            "lg" => Some(Self::Lg),
-            "xl" => Some(Self::Xl),
-            "2xl" | "xl2" => Some(Self::Xl2),
-            "3xl" | "xl3" => Some(Self::Xl3),
-            "4xl" | "xl4" => Some(Self::Xl4),
-            _ => None,
-        }
+        let canonical = match name {
+            "xl2" => "2xl",
+            "xl3" => "3xl",
+            "xl4" => "4xl",
+            other => other,
+        };
+        Self::ALL.iter().copied().find(|t| t.as_str() == canonical)
     }
 }
 
@@ -476,15 +421,7 @@ impl SemanticShadow {
 
     /// Parses a semantic shadow name.
     pub fn from_name(name: &str) -> Option<Self> {
-        match name {
-            "none" => Some(Self::None),
-            "xs" => Some(Self::Xs),
-            "sm" => Some(Self::Sm),
-            "md" => Some(Self::Md),
-            "lg" => Some(Self::Lg),
-            "xl" => Some(Self::Xl),
-            _ => None,
-        }
+        Self::ALL.iter().copied().find(|s| s.as_str() == name)
     }
 }
 
@@ -528,12 +465,18 @@ impl SafeAreaEdge {
 
     /// Parses a safe-area edge name.
     pub fn from_name(name: &str) -> Option<Self> {
-        match name {
-            "top" => Some(Self::Top),
-            "right" => Some(Self::Right),
-            "bottom" => Some(Self::Bottom),
-            "left" => Some(Self::Left),
-            _ => None,
-        }
+        Self::ALL.iter().copied().find(|e| e.as_str() == name)
     }
+}
+
+#[inline]
+fn eq_kebab_or_snake(canonical_kebab: &str, input: &str) -> bool {
+    let a = canonical_kebab.as_bytes();
+    let b = input.as_bytes();
+    if a.len() != b.len() {
+        return false;
+    }
+    a.iter()
+        .zip(b.iter())
+        .all(|(&ca, &cb)| ca == cb || (ca == b'-' && cb == b'_'))
 }

@@ -75,7 +75,8 @@ fn lex_has_reactive_read_call(lex: &Lex<'_>) -> bool {
     false
 }
 
-fn is_rust_keyword(ident: &str) -> bool {
+/// Returns `true` when `ident` is a strict or reserved Rust keyword.
+pub fn is_rust_keyword(ident: &str) -> bool {
     matches!(
         ident,
         "as" | "async"

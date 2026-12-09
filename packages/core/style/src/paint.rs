@@ -43,13 +43,7 @@ impl TypedStyle {
     /// Sets or updates a single OpenType variable-font axis (e.g. `FontAxisTag::WGHT`, `650.0`).
     #[inline]
     pub fn font_variation(mut self, tag: FontAxisTag, value: f32) -> Self {
-        if let Some(axis) = FontVariationAxis::new(tag, value) {
-            let next = match &self.font_variations {
-                Some(prev) => prev.with_axis(axis),
-                None => FontVariations::from_axes([axis]),
-            };
-            self.font_variations = Some(next);
-        }
+        upsert_font_variation(&mut self.font_variations, tag, value);
         self
     }
 
@@ -130,5 +124,20 @@ impl TypedStyle {
     pub fn fading_edge_length(mut self, dp: f32) -> Self {
         self.fading_edge_length = Some(Self::sanitize(dp).max(0.0));
         self
+    }
+}
+
+#[inline]
+pub(crate) fn upsert_font_variation(
+    slot: &mut Option<FontVariations>,
+    tag: FontAxisTag,
+    value: f32,
+) {
+    if let Some(axis) = FontVariationAxis::new(tag, value) {
+        let next = match slot {
+            Some(prev) => prev.with_axis(axis),
+            None => FontVariations::from_axes([axis]),
+        };
+        *slot = Some(next);
     }
 }

@@ -2,8 +2,6 @@
 //! accepting static [`IntoStyleSpec`] values (including [`StyleSpec`], [`TypedStyle`],
 //! [`PackedStyle`], [`StyleList`], `Option`, and tuples), reactive handles, and reactive closures.
 
-use std::cell::OnceCell;
-
 use nativeview_reactive::{
     CopyProp, FieldSignal, LocalSignal, Memo, ReadSignal, SharedAtomHandle, SharedSignal,
     SharedSignalHandle,
@@ -114,10 +112,7 @@ impl IntoStyleSpecProp<SharedSignalHandleMarker> for SharedSignalHandle<StyleSpe
 impl IntoStyleSpecProp<SharedSignalOwnedMarker> for SharedSignal<StyleSpec> {
     #[inline]
     fn into_style_spec_prop(self) -> Prop<StyleSpec> {
-        let handle = OnceCell::new();
-        Prop::Derived(Box::new(move || {
-            handle.get_or_init(|| self.subscribe()).get()
-        }))
+        crate::prop::IntoProp::into_prop(self)
     }
 }
 

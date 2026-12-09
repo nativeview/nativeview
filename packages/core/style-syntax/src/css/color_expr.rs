@@ -130,11 +130,9 @@ pub(crate) fn parse_hex(digits: &str) -> Option<Rgba8> {
 
 #[inline]
 const fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
+    match (b as char).to_digit(16) {
+        Some(d) => Some(d as u8),
+        None => None,
     }
 }
 

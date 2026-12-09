@@ -79,8 +79,8 @@ pub use ast::{
 };
 pub use interp::{
     analyze_string_literal, analyze_unescaped_template, expr_has_reactive_read_call,
-    unescape_rust_string, InterpClassification, InterpPart, InterpSlot, InterpSlotKind,
-    InterpolatedString, StringAnalysis,
+    is_rust_keyword, unescape_rust_string, InterpClassification, InterpPart, InterpSlot,
+    InterpSlotKind, InterpolatedString, StringAnalysis,
 };
 pub use lexer::{ByteSpan, Lex, LexError, LexTables, LineCol, Tok, Token};
 pub use parser::parse_view_body;

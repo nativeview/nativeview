@@ -128,15 +128,7 @@ pub const NV_BASE_RESET_CSS: &str = concat!(
     "}"
 );
 
-/// Canonicalizes an `f32` to deterministic IEEE-754 bits (folding `-0.0` and non-finite to `0`).
-#[inline]
-pub fn canonical_f32_bits(v: f32) -> u32 {
-    if !v.is_finite() || v == 0.0 {
-        0
-    } else {
-        v.to_bits()
-    }
-}
+pub use nativeview_abi::num::canonical_f32_bits;
 
 const BASE62: &[u8; 62] = b"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
 

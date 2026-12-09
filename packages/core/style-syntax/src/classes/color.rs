@@ -292,30 +292,31 @@ impl PaletteFamily {
 }
 
 /// Standard Tailwind palette shade step (`50` through `950`).
+#[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PaletteShade {
     /// `50`
-    S50,
+    S50 = 0,
     /// `100`
-    S100,
+    S100 = 1,
     /// `200`
-    S200,
+    S200 = 2,
     /// `300`
-    S300,
+    S300 = 3,
     /// `400`
-    S400,
+    S400 = 4,
     /// `500`
-    S500,
+    S500 = 5,
     /// `600`
-    S600,
+    S600 = 6,
     /// `700`
-    S700,
+    S700 = 7,
     /// `800`
-    S800,
+    S800 = 8,
     /// `900`
-    S900,
+    S900 = 9,
     /// `950`
-    S950,
+    S950 = 10,
 }
 
 impl PaletteShade {

@@ -1,5 +1,6 @@
 //! Runtime platform identity ([`PlatformKind`]) and ambient environment values ([`StyleEnv`]).
 
+use nativeview_abi::num::canonical_f32_bits;
 use nativeview_abi::xxh64_words;
 
 use super::SafeAreaEdge;
@@ -110,16 +111,7 @@ impl PlatformKind {
 
     /// Parses a platform variant prefix name.
     pub fn from_name(name: &str) -> Option<Self> {
-        match name {
-            "ios" => Some(Self::Ios),
-            "android" => Some(Self::Android),
-            "macos" => Some(Self::Macos),
-            "windows" => Some(Self::Windows),
-            "linux" => Some(Self::Linux),
-            "web" => Some(Self::Web),
-            "tv" => Some(Self::Tv),
-            _ => None,
-        }
+        Self::ALL.iter().copied().find(|p| p.as_str() == name)
     }
 }
 
@@ -252,14 +244,5 @@ impl StyleEnv {
             canonical_f32_bits(self.sanitized_density_scale()),
         ];
         xxh64_words(&words, 0x4E56_454E_5631_0001)
-    }
-}
-
-#[inline]
-fn canonical_f32_bits(v: f32) -> u32 {
-    if !v.is_finite() || v == 0.0 {
-        0
-    } else {
-        v.to_bits()
     }
 }

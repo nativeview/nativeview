@@ -4,7 +4,7 @@ use nativeview_style_syntax::{PaletteFamily, PaletteShade};
 
 /// Looks up the canonical sRGB `(r, g, b)` triple for a Tailwind palette color.
 pub(crate) const fn lookup_palette(family: PaletteFamily, shade: PaletteShade) -> (u8, u8, u8) {
-    let idx = shade_index(shade);
+    let idx = shade as usize;
     let hex = match family {
         PaletteFamily::Slate => SLATE[idx],
         PaletteFamily::Gray => GRAY[idx],
@@ -34,22 +34,6 @@ pub(crate) const fn lookup_palette(family: PaletteFamily, shade: PaletteShade) -
         ((hex >> 8) & 0xFF) as u8,
         (hex & 0xFF) as u8,
     )
-}
-
-const fn shade_index(shade: PaletteShade) -> usize {
-    match shade {
-        PaletteShade::S50 => 0,
-        PaletteShade::S100 => 1,
-        PaletteShade::S200 => 2,
-        PaletteShade::S300 => 3,
-        PaletteShade::S400 => 4,
-        PaletteShade::S500 => 5,
-        PaletteShade::S600 => 6,
-        PaletteShade::S700 => 7,
-        PaletteShade::S800 => 8,
-        PaletteShade::S900 => 9,
-        PaletteShade::S950 => 10,
-    }
 }
 
 const SLATE: [u32; 11] = [

@@ -61,6 +61,16 @@ pub const fn finite_non_neg_f32(v: f32) -> f32 {
     }
 }
 
+/// Canonicalizes an `f32` to deterministic IEEE-754 bits (folding `-0.0` and non-finite to `0`).
+#[inline(always)]
+pub const fn canonical_f32_bits(v: f32) -> u32 {
+    if !v.is_finite() || v == 0.0 {
+        0
+    } else {
+        v.to_bits()
+    }
+}
+
 /// Stack-formats a decimal `u32` into `buf` without heap allocation.
 #[must_use]
 #[inline]

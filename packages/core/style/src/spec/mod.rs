@@ -196,8 +196,10 @@ impl StyleSpec {
             .fold(StyleSpec::Empty, |acc, next| acc.merge(next))
     }
 
+    /// Converts a non-themed [`StyleSpec`] into an owned [`TypedStyle`] (returning an empty style
+    /// for `Empty`, `Themed`, or `Dynamic` variants).
     #[inline]
-    fn into_static_owned(self) -> TypedStyle {
+    pub fn into_static_owned(self) -> TypedStyle {
         match self {
             Self::Empty => TypedStyle::new(),
             Self::Static(s) => s.clone(),

@@ -7,6 +7,7 @@ use std::path::Path;
 
 use nativeview_abi::ColorRgba;
 use nativeview_style::{SemanticColor, SemanticRadius, SemanticTextSize};
+use nativeview_view_syntax::is_rust_keyword;
 
 use super::contrast::ContrastAuditReport;
 use super::resolve::{ImportedTheme, ResolvedCustomToken, ResolvedThemeLayer};
@@ -219,16 +220,10 @@ fn semantic_color_field_ident(role: SemanticColor) -> String {
 }
 
 fn semantic_radius_field_ident(step: SemanticRadius) -> &'static str {
-    match step {
-        SemanticRadius::None => "none",
-        SemanticRadius::Xs => "xs",
-        SemanticRadius::Sm => "sm",
-        SemanticRadius::Md => "md",
-        SemanticRadius::Lg => "lg",
-        SemanticRadius::Xl => "xl",
-        SemanticRadius::Xl2 => "xl2",
-        SemanticRadius::Xl3 => "xl3",
-        SemanticRadius::Full => "full",
+    match step.as_str() {
+        "2xl" => "xl2",
+        "3xl" => "xl3",
+        other => other,
     }
 }
 
@@ -322,47 +317,4 @@ fn unique_suffix(base: &str, used: &mut std::collections::BTreeSet<String>) -> S
         }
         idx += 1;
     }
-}
-
-fn is_rust_keyword(s: &str) -> bool {
-    matches!(
-        s,
-        "as" | "async"
-            | "await"
-            | "break"
-            | "const"
-            | "continue"
-            | "crate"
-            | "dyn"
-            | "else"
-            | "enum"
-            | "extern"
-            | "false"
-            | "fn"
-            | "for"
-            | "if"
-            | "impl"
-            | "in"
-            | "let"
-            | "loop"
-            | "match"
-            | "mod"
-            | "move"
-            | "mut"
-            | "pub"
-            | "ref"
-            | "return"
-            | "self"
-            | "Self"
-            | "static"
-            | "struct"
-            | "super"
-            | "trait"
-            | "true"
-            | "type"
-            | "unsafe"
-            | "use"
-            | "where"
-            | "while"
-    )
 }

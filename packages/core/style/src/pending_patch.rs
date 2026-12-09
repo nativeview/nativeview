@@ -130,13 +130,7 @@ impl PendingStylePatch {
     /// Stages or updates one OpenType variable-font axis on this patch.
     #[inline]
     pub fn font_variation(mut self, tag: FontAxisTag, value: f32) -> Self {
-        if let Some(axis) = FontVariationAxis::new(tag, value) {
-            let next = match &self.font_variations {
-                Some(prev) => prev.with_axis(axis),
-                None => FontVariations::from_axes([axis]),
-            };
-            self.font_variations = Some(next);
-        }
+        crate::paint::upsert_font_variation(&mut self.font_variations, tag, value);
         self
     }
 

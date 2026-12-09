@@ -1,6 +1,8 @@
 //! Variant prefix AST and parser for Tailwind CSS v4 + Uniwind composable variant stacks.
 
-use crate::classes::parse_util::parse_strict_non_neg_f32;
+use crate::classes::parse_util::{
+    is_custom_var_ident, parse_strict_non_neg_f32, strip_bracket_prefix,
+};
 use crate::classes::suggest::suggest_variant;
 use crate::error::StyleSyntaxError;
 use crate::span::ByteSpan;
@@ -548,11 +550,6 @@ fn parse_container_variant(
     }))
 }
 
-fn strip_bracket_prefix<'a>(raw: &'a str, prefix: &str) -> Option<&'a str> {
-    let rest = raw.strip_prefix(prefix)?;
-    rest.strip_prefix('[')?.strip_suffix(']')
-}
-
 fn split_named_suffix(s: &str) -> Option<(&str, &str)> {
     let mut depth = 0usize;
     for (i, b) in s.bytes().enumerate() {
@@ -566,11 +563,9 @@ fn split_named_suffix(s: &str) -> Option<(&str, &str)> {
     None
 }
 
+#[inline]
 pub(crate) fn is_valid_scope_name(name: &str) -> bool {
-    !name.is_empty()
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    is_custom_var_ident(name)
 }
 
 fn parse_px_or_rem(raw: &str) -> Option<f32> {

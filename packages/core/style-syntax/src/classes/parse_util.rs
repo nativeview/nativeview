@@ -22,28 +22,39 @@ pub(crate) fn parse_strict_non_neg_f32(s: &str) -> Option<f32> {
     (v.is_finite() && v >= 0.0).then_some(v)
 }
 
-/// Parses an unbracketed unsigned `u16` consisting strictly of ASCII digits (rejects `+1`).
-pub(crate) fn parse_strict_u16(s: &str) -> Option<u16> {
+/// Extracts the inner slice of `<prefix>[<inner>]` when both prefix and brackets match.
+#[inline]
+pub(crate) fn strip_bracket_prefix<'a>(raw: &'a str, prefix: &str) -> Option<&'a str> {
+    raw.strip_prefix(prefix)?
+        .strip_prefix('[')?
+        .strip_suffix(']')
+}
+
+/// Parses an unbracketed unsigned integer consisting strictly of ASCII digits (rejects `+1`, `-1`).
+#[inline]
+fn parse_strict_ascii_int<T: core::str::FromStr>(s: &str) -> Option<T> {
     if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     s.parse().ok()
+}
+
+/// Parses an unbracketed unsigned `u16` consisting strictly of ASCII digits (rejects `+1`).
+#[inline]
+pub(crate) fn parse_strict_u16(s: &str) -> Option<u16> {
+    parse_strict_ascii_int(s)
 }
 
 /// Parses an unbracketed unsigned `i16` consisting strictly of ASCII digits (rejects `+1`, `-1`).
+#[inline]
 pub(crate) fn parse_strict_pos_i16(s: &str) -> Option<i16> {
-    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    s.parse().ok()
+    parse_strict_ascii_int(s)
 }
 
 /// Parses an unbracketed non-negative `i32` consisting strictly of ASCII digits (rejects `+1`, `-1`).
+#[inline]
 pub(crate) fn parse_strict_non_neg_i32(s: &str) -> Option<i32> {
-    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    s.parse().ok()
+    parse_strict_ascii_int(s)
 }
 
 /// Returns `true` when `s` is digits with an optional single decimal point (`4`, `2.5`, `.5`).
