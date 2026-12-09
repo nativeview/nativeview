@@ -18,17 +18,8 @@ use crate::{RepoIndex, Violation};
 
 const ROOTS: &[&str] = &["packages", "examples", "hosts"];
 
-/// Known mirrors still to migrate onto the generated value: `(file, struct)`. Shrink-only: an
-/// entry that no longer violates fails, so a migration must delete its row.
-///
-/// - `Transform2D`: `#[repr(C)]` sanitizing affine math type used by ~50 files; becomes
-///   `TransformValue` plus inherent math helpers.
-/// - `AdaptivePaintSpec`: `TypedStyle` extension with per-channel partial writes over
-///   `ColorRgba` (the table stores `Rgba`); becomes `AdaptivePaintValue`.
-pub const PENDING_TABLE_MIRRORS: &[(&str, &str)] = &[
-    ("packages/core/tables/src/transform.rs", "Transform2D"),
-    ("packages/modules/adaptive-paint/src/lib.rs", "AdaptivePaintSpec"),
-];
+/// Strict-mode lock: zero hand-written table value mirrors remain. Never add to this table.
+pub const PENDING_TABLE_MIRRORS: &[(&str, &str)] = &[];
 
 #[derive(Clone)]
 struct Named {

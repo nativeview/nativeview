@@ -392,6 +392,9 @@ pub const fn default_system_fallbacks(role: SystemColor) -> (ColorRgba, ColorRgb
 /// Sparse adaptive paint specification attached to styles when any color channel uses an OS
 /// [`SystemColor`] role, non-default [`SemanticTone`], or explicit Dark color override.
 ///
+/// Alias for the `#[derive(NvTable)]`-generated [`AdaptivePaintValue`] snapshot, carrying
+/// inherent per-channel query and clear helpers.
+///
 /// # Examples
 ///
 /// ```rust
@@ -405,27 +408,9 @@ pub const fn default_system_fallbacks(role: SystemColor) -> (ColorRgba, ColorRgb
 /// spec.clear_bg();
 /// assert!(spec.is_empty());
 /// ```
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct AdaptivePaintSpec {
-    /// OS system background color role.
-    pub bg_system: SystemColor,
-    /// OS system foreground/text color role.
-    pub fg_system: SystemColor,
-    /// OS system border color role.
-    pub border_system: SystemColor,
-    /// Coarse semantic background tone hint.
-    pub bg_tone: SemanticTone,
-    /// Coarse semantic foreground tone hint.
-    pub fg_tone: SemanticTone,
-    /// Optional Dark-mode background override.
-    pub dark_bg: Option<ColorRgba>,
-    /// Optional Dark-mode foreground override.
-    pub dark_fg: Option<ColorRgba>,
-    /// Optional Dark-mode border override.
-    pub dark_border: Option<ColorRgba>,
-}
+pub type AdaptivePaintSpec = AdaptivePaintValue;
 
-impl AdaptivePaintSpec {
+impl AdaptivePaintValue {
     /// Returns `true` when all channels are unset/default (no `AdaptivePaint` row is needed).
     #[inline]
     pub const fn is_empty(&self) -> bool {

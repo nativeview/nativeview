@@ -692,9 +692,9 @@ fn typed_surface_and_text_style_support_adaptive_colors_with_zero_overhead_for_f
     let mixed_ap = mixed.adaptive_paint().expect("mixed adaptive paint");
     assert_eq!(mixed_ap.bg_system, SystemColor::None);
     assert_eq!(mixed_ap.bg_tone, SemanticTone::Accent);
-    assert_eq!(mixed_ap.dark_bg, Some(dark_bg));
+    assert_eq!(mixed_ap.dark_bg, Some(dark_bg.into()));
     assert_eq!(mixed_ap.dark_border, None);
-    assert_eq!(mixed_ap.dark_fg, Some(dark_fg));
+    assert_eq!(mixed_ap.dark_fg, Some(dark_fg.into()));
 
     // Verify end-to-end rendering into NodeStore writes AdaptivePaint row.
     fn adaptive_app() -> impl View {

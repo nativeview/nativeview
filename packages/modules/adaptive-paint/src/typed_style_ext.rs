@@ -132,24 +132,26 @@ impl StyleExtension for AdaptivePaintSpec {
             return;
         }
 
-        {
+        if write_bg && write_fg && write_border {
+            self.write(tx, node);
+        } else {
             let mut row = tx.edit::<AdaptivePaint>(node);
             if write_bg {
                 row = row
                     .bg_system(self.bg_system)
                     .bg_tone(self.bg_tone)
-                    .dark_bg(self.dark_bg.map(Rgba::from));
+                    .dark_bg(self.dark_bg);
             }
             if write_fg {
                 row = row
                     .fg_system(self.fg_system)
                     .fg_tone(self.fg_tone)
-                    .dark_fg(self.dark_fg.map(Rgba::from));
+                    .dark_fg(self.dark_fg);
             }
             if write_border {
                 row = row
                     .border_system(self.border_system)
-                    .dark_border(self.dark_border.map(Rgba::from));
+                    .dark_border(self.dark_border);
             }
             let _ = row;
         }
@@ -241,7 +243,7 @@ impl TypedStyleAdaptiveExt for TypedStyle {
             let ap = self.extension_mut::<AdaptivePaintSpec>();
             ap.bg_system = sys;
             ap.bg_tone = tone;
-            ap.dark_bg = dark;
+            ap.dark_bg = dark.map(Rgba::from);
         }
         self
     }
@@ -254,7 +256,7 @@ impl TypedStyleAdaptiveExt for TypedStyle {
             let ap = self.extension_mut::<AdaptivePaintSpec>();
             ap.fg_system = sys;
             ap.fg_tone = tone;
-            ap.dark_fg = dark;
+            ap.dark_fg = dark.map(Rgba::from);
         }
         self
     }
@@ -271,7 +273,7 @@ impl TypedStyleAdaptiveExt for TypedStyle {
         if let Some((sys, _tone, dark)) = adaptive {
             let ap = self.extension_mut::<AdaptivePaintSpec>();
             ap.border_system = sys;
-            ap.dark_border = dark;
+            ap.dark_border = dark.map(Rgba::from);
         }
         self
     }
