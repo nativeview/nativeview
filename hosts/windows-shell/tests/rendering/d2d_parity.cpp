@@ -48,6 +48,7 @@
 
 #include <array>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -191,24 +192,27 @@ void test_eight_controls_d2d_fallback_pixels() {
     const char* name;
     uint32_t id;
     UINT x, y, w, h;
+    bool check_accent;
+    uint8_t acc_r, acc_g, acc_b;
   };
   std::vector<ControlBox> boxes;
   std::vector<uint32_t> kids;
 
-  auto add_box = [&](const char* name, uint32_t id, UINT x, UINT y, UINT bw, UINT bh) {
+  auto add_box = [&](const char* name, uint32_t id, UINT x, UINT y, UINT bw, UINT bh,
+                     bool check_accent = false, uint8_t ar = 0u, uint8_t ag = 0u, uint8_t ab = 0u) {
     place_abs(w, id, static_cast<float>(x), static_cast<float>(y), static_cast<float>(bw), static_cast<float>(bh));
     kids.push_back(id);
-    boxes.push_back({name, id, x, y, bw, bh});
+    boxes.push_back({name, id, x, y, bw, bh, check_accent, ar, ag, ab});
   };
 
 #if NV_MOD_CHECKBOX
-  add_box("checkbox", 2u, 10u, 10u, 140u, 32u);
+  add_box("checkbox", 2u, 10u, 10u, 140u, 32u, true, 37u, 99u, 235u);
   w.set(2u, NV_TABLE_CHECKBOX_DESC, NV_TABLE_CHECKBOX_STATE, NV_CHECKBOX_STATE_CHECKED);
   (void)w.set_str(2u, NV_TABLE_CHECKBOX_DESC, NV_TABLE_CHECKBOX_LABEL, "Agree");
   w.set(2u, NV_TABLE_CHECKBOX_DESC, NV_TABLE_CHECKBOX_TINT, h::rgba(37, 99, 235));
 #endif
 #if NV_MOD_SLIDER
-  add_box("slider", 3u, 170u, 10u, 160u, 32u);
+  add_box("slider", 3u, 170u, 10u, 160u, 32u, true, 37u, 99u, 235u);
   w.set_f32(3u, NV_TABLE_SLIDER_DESC, NV_TABLE_SLIDER_MIN, 0.0f);
   w.set_f32(3u, NV_TABLE_SLIDER_DESC, NV_TABLE_SLIDER_MAX, 100.0f);
   w.set_f32(3u, NV_TABLE_SLIDER_DESC, NV_TABLE_SLIDER_VALUE, 60.0f);
@@ -237,7 +241,7 @@ void test_eight_controls_d2d_fallback_pixels() {
   w.set(6u, NV_TABLE_SEGMENTED_CONTROL_DESC, NV_TABLE_SEGMENTED_CONTROL_SELECTED_INDEX, 1u);
 #endif
 #if NV_MOD_COLOR_PICKER
-  add_box("color_picker", 7u, 240u, 96u, 90u, 34u);
+  add_box("color_picker", 7u, 240u, 96u, 90u, 34u, true, 220u, 38u, 38u);
   w.set(7u, NV_TABLE_COLOR_PICKER_DESC, NV_TABLE_COLOR_PICKER_VALUE, h::rgba(220, 38, 38));
 #endif
 #if NV_MOD_STEPPER
@@ -267,15 +271,33 @@ void test_eight_controls_d2d_fallback_pixels() {
 
   for (const ControlBox& b : boxes) {
     size_t non_white = 0u;
-    for (UINT y = b.y; y < b.y + b.h; y += 2u) {
-      for (UINT x = b.x; x < b.x + b.w; x += 2u) {
-        if (s.pixel(x, y) != 0xFFFFFFFFu) ++non_white;
+    size_t accent_hits = 0u;
+    for (UINT y = b.y; y < b.y + b.h; ++y) {
+      for (UINT x = b.x; x < b.x + b.w; ++x) {
+        const uint32_t px = s.pixel(x, y);
+        if (px != 0xFFFFFFFFu) ++non_white;
+        if (b.check_accent) {
+          const int r = static_cast<int>((px >> 16u) & 0xFFu);
+          const int g = static_cast<int>((px >> 8u) & 0xFFu);
+          const int bl = static_cast<int>(px & 0xFFu);
+          if (std::abs(r - static_cast<int>(b.acc_r)) <= 6 &&
+              std::abs(g - static_cast<int>(b.acc_g)) <= 6 &&
+              std::abs(bl - static_cast<int>(b.acc_b)) <= 6) {
+            ++accent_hits;
+          }
+        }
       }
     }
-    if (non_white == 0u) {
-      std::fprintf(stderr, "control D2D fallback painted 0 non-white pixels: %s\n", b.name);
+    if (non_white < 64u) {
+      std::fprintf(stderr, "control D2D fallback painted too few non-white pixels (%zu): %s\n", non_white, b.name);
     }
-    NV_CHECK(non_white > 0u);
+    NV_CHECK(non_white >= 64u);
+    if (b.check_accent) {
+      if (accent_hits < 16u) {
+        std::fprintf(stderr, "control D2D fallback missing expected accent pixels (%zu): %s\n", accent_hits, b.name);
+      }
+      NV_CHECK(accent_hits >= 16u);
+    }
   }
 }
 

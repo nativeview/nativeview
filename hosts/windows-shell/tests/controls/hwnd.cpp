@@ -282,7 +282,8 @@ void test_all_eight_controls_live_hwnd() {
            nv::date_picker::decode_date_payload(dp_ev->ev.payload[0]) == *d_expected);
 #endif
 
-  // 5. SegmentedControl: real Win32 NvSegmentedControlWin32 HWND, WM_LBUTTONDOWN hit-tests segment 2.
+  // 5. SegmentedControl: real Win32 NvSegmentedControlWin32 HWND, disabled segment 1 ("Week")
+  //    emits zero events and enabled segment 2 ("Month") dispatches Change(2).
 #if NV_MOD_SEGMENTED_CONTROL
   HWND seg_hwnd = nv::segmented_control_windows::segmented_control_hwnd(vt, kSeg);
   NV_CHECK(seg_hwnd != nullptr && ::IsWindow(seg_hwnd));
@@ -290,25 +291,41 @@ void test_all_eight_controls_live_hwnd() {
   RECT seg_rc{};
   NV_CHECK(::GetClientRect(seg_hwnd, &seg_rc));
   NV_CHECK(seg_rc.right - seg_rc.left > 100);
+  const int seg_mid_y = (seg_rc.bottom - seg_rc.top) / 2;
+  // Segment 1 ("Week", disabled) is in the center third of the HWND: clicking may focus the HWND
+  // but must emit zero `NV_SEGMENTED_CONTROL_EVENT_CHANGE` events.
+  const int seg1_x = (seg_rc.right - seg_rc.left) / 2;
+  ::SendMessageW(seg_hwnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(seg1_x, seg_mid_y));
+  pump_win_msgs();
+  NV_CHECK(app.count(NV_TABLE_SEGMENTED_CONTROL_KEY, NV_SEGMENTED_CONTROL_EVENT_CHANGE, kSeg) == 0u);
   // Segment 2 ("Month") is in the rightmost third of the HWND.
   const int seg2_x = ((seg_rc.right - seg_rc.left) * 5) / 6;
-  const int seg2_y = (seg_rc.bottom - seg_rc.top) / 2;
-  ::SendMessageW(seg_hwnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(seg2_x, seg2_y));
+  ::SendMessageW(seg_hwnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(seg2_x, seg_mid_y));
   pump_win_msgs();
   const auto* seg_ev = app.last(NV_TABLE_SEGMENTED_CONTROL_KEY, NV_SEGMENTED_CONTROL_EVENT_CHANGE);
   NV_CHECK(seg_ev != nullptr && nv::segmented_control::decode_segment_index(seg_ev->ev.payload[0]) == 2u);
 #endif
 
-  // 6. ColorPicker: real Win32 BS_OWNERDRAW swatch HWND, WM_DRAWITEM custom paint + disabled sync.
+  // 6. ColorPicker: real Win32 BS_OWNERDRAW swatch HWND, WM_DRAWITEM returns TRUE and paints
+  //    the configured rgb(37, 99, 235) swatch, plus live disabled sync.
 #if NV_MOD_COLOR_PICKER
   HWND cp_hwnd = nv::color_picker_windows::color_picker_hwnd(vt, kCp);
   NV_CHECK(cp_hwnd != nullptr && ::IsWindow(cp_hwnd));
   mounted_hwnds.push_back(cp_hwnd);
   NV_CHECK(::IsWindowEnabled(cp_hwnd) != FALSE);
-  // Exercise real Win32 WM_DRAWITEM owner-draw swatch rendering on a memory DC.
+  // Exercise real Win32 WM_DRAWITEM owner-draw swatch rendering on a 32-bit DIB memory DC.
   HDC screen_dc = ::GetDC(window.hwnd());
   HDC mem_dc = ::CreateCompatibleDC(screen_dc);
-  HBITMAP bmp = ::CreateCompatibleBitmap(screen_dc, 100, 34);
+  BITMAPINFO bmi{};
+  bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  bmi.bmiHeader.biWidth = 100;
+  bmi.bmiHeader.biHeight = -34;
+  bmi.bmiHeader.biPlanes = 1;
+  bmi.bmiHeader.biBitCount = 32;
+  bmi.bmiHeader.biCompression = BI_RGB;
+  void* dib_bits = nullptr;
+  HBITMAP bmp = ::CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &dib_bits, nullptr, 0u);
+  NV_CHECK(bmp != nullptr && dib_bits != nullptr);
   HGDIOBJ old_bmp = ::SelectObject(mem_dc, bmp);
   DRAWITEMSTRUCT dis{};
   dis.CtlType = ODT_BUTTON;
@@ -317,7 +334,21 @@ void test_all_eight_controls_live_hwnd() {
   dis.hDC = mem_dc;
   dis.rcItem = RECT{0, 0, 100, 34};
   dis.itemAction = ODA_DRAWENTIRE;
-  ::SendMessageW(window.hwnd(), WM_DRAWITEM, dis.CtlID, reinterpret_cast<LPARAM>(&dis));
+  const LRESULT draw_res =
+      ::SendMessageW(window.hwnd(), WM_DRAWITEM, dis.CtlID, reinterpret_cast<LPARAM>(&dis));
+  NV_CHECK(draw_res == TRUE);
+  bool saw_swatch_blue = false;
+  const auto* px32 = static_cast<const uint32_t*>(dib_bits);
+  for (int i = 0; i < 100 * 34; ++i) {
+    const uint32_t b = px32[i] & 0xFFu;
+    const uint32_t g = (px32[i] >> 8u) & 0xFFu;
+    const uint32_t r = (px32[i] >> 16u) & 0xFFu;
+    if (r == 37u && g == 99u && b == 235u) {
+      saw_swatch_blue = true;
+      break;
+    }
+  }
+  NV_CHECK(saw_swatch_blue);
   ::SelectObject(mem_dc, old_bmp);
   ::DeleteObject(bmp);
   ::DeleteDC(mem_dc);
@@ -372,7 +403,7 @@ void test_all_eight_controls_live_hwnd() {
            nv::time_picker::decode_time_payload(tp_ev->ev.payload[0]) == *t_expected);
 #endif
 
-  NV_CHECK(mounted_hwnds.size() == 8u);
+  NV_CHECK(mounted_hwnds.size() == kids.size());
 
   // Unmount every control and verify every native Win32 child HWND is destroyed cleanly.
   w.set_children(1u, {});
