@@ -1976,7 +1976,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ## Multi-Surface App Scene, Single-Source `WindowManager` & `desktop-menu` v2 (ADR-015, Slices 0–5)
 
-- **Design Spec (`f173be2c1`)**: Authored [docs/design/app-scene-and-tray.md](./design/app-scene-and-tray.md) (now promoted to **ADR-015** in [docs/architecture.md](./architecture.md)).
+- **Design Spec (`f173be2c1`)**: Authored [docs/design/archive/app-scene-and-tray.md](./design/archive/app-scene-and-tray.md) (now promoted to **ADR-015** in [docs/architecture.md](./architecture.md)).
 - **Slice 0 — Core Multi-Surface Foundation, Single-Source `WindowManager` C ABI, `SharedAtom<T>` & `app-scene` Scaffold (`ca3bfa701`, `6263c9a3b`)**:
     - Added ref-counted `NvAppModule` (`Arc<StagedDylib>`) in `packages/core/engine`, module-level C ABI (`NvModuleHandle`, `rt_module_load`, `rt_module_from_interface`, `rt_attach_module`, atomic `rt_module_reload`, `NV_RUNTIME_FLAG_HEADLESS`) in `packages/core/abi` + `packages/core/runtime`, and unified `nv::host::AppModule` + `WindowManagerHost` in `packages/core/host-cxx`.
     - Unified `packages/core/interop/src/window/` onto `SurfaceId(u32)` (deleting `WindowHandleId`), added `AppPresence::{Standard,Accessory,Adaptive}`, `SurfacePresentation::{Headless,AnchoredFlyout,FloatingPanel,PictureInPicture}`, zero-alloc `f64`/ULP-hardened `compute_flyout_rect` & `ToggleDebounce`, and single-source `NvWm*` / `nv_wm_*` C ABI (`packages/core/abi/src/runtime/wm.rs` + `packages/core/runtime/src/wm_c_api/`).
@@ -2042,12 +2042,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
     - Updated `nv new module <cap> --spec direct` templates to emit root `CMakeLists.txt` (`nv_define_os_module`, deleting legacy `cxx/CMakeLists.txt.tmpl`), canonical ARC Objective-C `apple/Sources/Nv<Pascal>AppleCore/{include/nv_<snake>_apple_core.h,nv_<snake>_apple_core.m}` with `NV_<UPPER>_APPLE_RUST_BUILD` namespacing (wired into SwiftPM `Package.swift` with zero `.unsafeFlags`, `apple/Nv<Pascal>Apple.{h,mm}`, and Cargo `build.rs` via `cc`), plus canonical C11 `windows/nv_<snake>_win_core.{h,c}` + `windows/Nv<Pascal>Win.{hpp,cpp}` and `linux/nv_<snake>_linux_core.{h,c}` + `linux/Nv<Pascal>Linux.{hpp,cpp}` with zero `gtk/`/`qt/` boilerplate.
     - Verified `[INV:module-scaffold-roundtrip]` passes every repository guard including the new `[INV:os-module-single-source]` guard and end-to-end probe `clippy`/`test`/`codegen abi --check`.
 - **Permanent Mechanical Invariant `[INV:os-module-single-source]` (`packages/tools/arch-invariants`)**:
-    - Added `packages/tools/arch-invariants/src/os_unification_guard.rs` (registered in `REPO_GUARDS` and tagged in `AGENTS.md` + `docs/design/os-unification.md`) with integration and synthetic positive/negative unit tests (`tests/os_unification_invariants.rs`) enforcing:
+    - Added `packages/tools/arch-invariants/src/os_unification_guard.rs` (registered in `REPO_GUARDS` and tagged in `AGENTS.md` + `docs/design/archive/os-unification.md`) with integration and synthetic positive/negative unit tests (`tests/os_unification_invariants.rs`) enforcing:
         1. Zero `gtk/` or `qt/` leaves in Pure-OS modules (`secure-store`, `haptics`).
         2. Zero `#if defined(__APPLE__)` / `#if defined(_WIN32)` branches or Apple/Win32 OS-API re-implementations inside `packages/modules/*/{gtk,qt}/`.
         3. Zero raw `objc_msgSend` or duplicate Win32 `#[link(name = "user32" | "advapi32" | "shell32" | "ole32" | "dwmapi" | "shlwapi")]` FFI inside `packages/modules/*/src/`.
         4. `*_RUST_BUILD`-guarded ObjC `@interface` class namespacing in every Cargo-compiled `packages/modules/*/apple/Sources/*Core/*.m`.
-- **Plan Completion**: Marked `docs/design/os-unification.md` **Complete (Phases 0–6 landed)** with commit SHAs `499f6d2e0` through Phase 6.
+- **Plan Completion**: Marked `docs/design/archive/os-unification.md` **Complete (Phases 0–6 landed)** with commit SHAs `499f6d2e0` through Phase 6.
 
 ## OS Unification Phase 5B: Shared `NvAppleCgDrawCore` & Canonical Apple Native Views (`blur`, `webview`, `video`)
 
@@ -2148,7 +2148,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 - **F8 `value_generation` scene fact**: added `SceneFactElem::U32` (4-byte little-endian `u32`, zero tautological `> 255` checks across all 5 `SceneReader` templates) and registered `SceneFact::ValueGeneration` (`PerNode`, `U32`) in `nativeview_abi::runtime::scene_facts`, `nv_runtime::scene_facts`, and `PackedSceneBuilder.java` (`host-java` 5030/5030, `host-cxx` 62/62).
 - **F9 `nativeview_abi::key_names`**: added canonical W3C `KeyboardEvent.key` vocabulary constants in `packages/core/abi/src/key_names.rs`.
-- **Retired `Slice::S13`**: removed `Slice::S13` from `packages/tools/arch-invariants/src/placement/mod.rs` and marked S13 `**Landed.**` in `docs/design/backend-slimming.md`.
+- **Retired `Slice::S13`**: removed `Slice::S13` from `packages/tools/arch-invariants/src/placement/mod.rs` and marked S13 `**Landed.**` in `docs/design/archive/backend-slimming.md`.
 
 ## Backend Slimming S12: `nativeview_engine::editing` (`focus.rs`, `text_bidi.rs`, `text_grapheme.rs` Lifted, `Slice::S12` Retired)
 

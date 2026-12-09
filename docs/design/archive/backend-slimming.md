@@ -1,6 +1,6 @@
 # Backend slimming: moving policy out of the backends, and making the module path the cheapest place for new code
 
-**Design doc.** File: `docs/design/backend-slimming.md`. Baseline: `origin/main` @ `95f4707e9`. This was a read-only analysis; I edited nothing.
+**Design doc (archived).** File: `docs/design/archive/backend-slimming.md`. Baseline: `origin/main` @ `95f4707e9`. This was a read-only analysis; I edited nothing.
 
 ## 0. TL;DR
 

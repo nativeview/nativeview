@@ -2,7 +2,7 @@
 
 Every implementation brief (see `AGENTS.md`, *Delegation & landing*) includes:
 
-> **Placement:** new capability logic → module leaf via an extension point (see [design/backend-slimming.md](design/backend-slimming.md) §3.2); shared policy → `packages/core` + scene fact / Direct-FFI / generated constants. Backend or host edits beyond rendering/glue need a reviewed `BACKEND_SUBMODULES` entry with justification (`packages/tools/arch-invariants/src/placement/`); no hand-copied constants in hosts. A slice that moves code out lowers the LOC ceilings and deletes its `Pending` / baseline rows in the same commit.
+> **Placement:** new capability logic → module leaf via an extension point (see [design/archive/backend-slimming.md](design/archive/backend-slimming.md) §3.2); shared policy → `packages/core` + scene fact / Direct-FFI / generated constants. Backend or host edits beyond rendering/glue need a reviewed `BACKEND_SUBMODULES` entry with justification (`packages/tools/arch-invariants/src/placement/`); no hand-copied constants in hosts. A slice that moves code out lowers the LOC ceilings and deletes stale placement rows in the same commit.
 >
 > **Landing:** commit and `land` immediately in small slices, even when tests fail (seconds, no gate); then run `test_changed` and land fixes for your failures forward. Never hold finished work for green checks. Never run `scripts/check-all.sh` or the workspace suite and never wait for verification; a red you caused arrives in your thread as a fix request: fix it forward, never revert.
 >

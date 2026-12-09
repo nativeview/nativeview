@@ -1,4 +1,4 @@
-//! Q1 500-image/frame FFI benchmark gate (`docs/design/backend-slimming.md` §7 Q1):
+//! Q1 500-image/frame FFI benchmark gate (`docs/design/archive/backend-slimming.md` §7 Q1):
 //! 500 `nv_image_cache_lookup` C ABI calls per frame must complete in <= 0.1 ms (100 us).
 
 use std::hint::black_box;

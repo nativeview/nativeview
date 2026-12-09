@@ -1,4 +1,4 @@
-//! Placement guards of the backend-slimming plan (`docs/design/backend-slimming.md` §4): the live
+//! Placement guards of the backend-slimming plan (`docs/design/archive/backend-slimming.md` §4): the live
 //! repository passes each one, and mutation tests prove each fails on the drift it exists to
 //! stop, through the same scanners (synthetic inputs, mutated tables, temp-dir fixture trees).
 

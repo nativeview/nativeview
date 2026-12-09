@@ -1,4 +1,4 @@
-//! Placement guards (backend slimming, `docs/design/backend-slimming.md` §4): deny-by-default
+//! Placement guards (backend slimming, `docs/design/archive/backend-slimming.md` §4): deny-by-default
 //! rules that keep capability logic out of `packages/backends/*` and hand-copied policy out of the
 //! native hosts.
 //!

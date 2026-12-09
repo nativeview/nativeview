@@ -90,7 +90,7 @@ Step = Frame(i)                          deliver frame i (keyframe, then deltas)
 
 | Piece | Location | Why |
 |---|---|---|
-| Spec + reference evaluation + Rust `Probe` trait + runner | `packages/tools/host-conformance` (`nativeview-host-conformance`, dev tooling) | test tooling (class d of [backend-slimming](backend-slimming.md)); core and backends never depend on it |
+| Spec + reference evaluation + Rust `Probe` trait + runner | `packages/tools/host-conformance` (`nativeview-host-conformance`, dev tooling) | test tooling (class d of [backend-slimming](archive/backend-slimming.md)); core and backends never depend on it |
 | Render to per-language data + probe interface + runner loop | `nativeview-codegen` templates `c/host_conformance.hpp`, `java/HostConformance.java`; xtask `codegen/host_conformance.rs` evaluates | `nv codegen abi` single source [INV:generated-files-hygiene] |
 | C++ replay app (serves the case frames, records events) | `ScriptedApp` in `packages/core/host-cxx/tests/support` (shared by GTK, Qt, Windows, macOS) | one copy for every C++ host |
 | Probe implementation | each host's **test target** (`hosts/<h>/tests/*_conformance_test.*`, skia-shell `src/window/conformance_tests.rs`) | probe glue is test code: no `BACKEND_SUBMODULES` growth |

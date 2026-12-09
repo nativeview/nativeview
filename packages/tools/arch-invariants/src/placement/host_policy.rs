@@ -37,7 +37,7 @@ pub const POLICY_FAMILIES: &[PolicyFamily] = &[
 ];
 
 /// Non-FFI runtime targets (e.g. Flutter Web / `dart2js`) allowed to keep a vector-checked copy
-/// of a policy family (`docs/design/backend-slimming.md` §7 Q2). Every target must contain zero
+/// of a policy family (`docs/design/archive/backend-slimming.md` §7 Q2). Every target must contain zero
 /// FFI imports and pair with a tracked test file exercising its generated contract vectors.
 #[derive(Clone, Copy, Debug)]
 pub struct NoFfiTarget {
