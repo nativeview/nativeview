@@ -93,3 +93,26 @@ fn inline_css_theme_supports_oklab_color_mix_and_var_fallbacks() {
     assert!(pack.variant("dark").is_some());
     assert!(pack.variant("missing").is_none());
 }
+
+#[test]
+fn css_theme_supports_light_class_and_ch_calc() {
+    let pack = css_theme!(
+        r#"
+        :root {
+            --color-primary: #111111;
+            --spacing-measure: calc(10ch + 4px);
+        }
+        .light {
+            --color-primary: #224466;
+        }
+        .dark {
+            --color-primary: #ddeeff;
+        }
+        "#
+    );
+    let light = pack.light_theme();
+    let dark = pack.dark_theme();
+    assert_eq!(light.color(SemanticColor::Primary), ColorRgba::rgb(0x22, 0x44, 0x66));
+    assert_eq!(dark.color(SemanticColor::Primary), ColorRgba::rgb(0xdd, 0xee, 0xff));
+    assert_eq!(light.custom_length(TokenId::of("--spacing-measure")), Some(84.0));
+}

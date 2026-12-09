@@ -147,3 +147,27 @@ fn compound_variant_stacks_guard_outer_and_lower_inner() {
     );
     let _ = Layout::PADDING_TOP;
 }
+
+#[test]
+fn font_size_line_height_shorthand_starting_variant_neg_var_and_viewport_units() {
+    let spec = tw!(
+        "text-sm/6 text-[15px]/[22px] -m-[--gutter] opacity-100 starting:opacity-0 \
+         w-[65ch] h-[100svh] uppercase"
+    );
+    let ov = nativeview_style::ThemeOverride::new()
+        .custom_length(nativeview_style::TokenId::of("--gutter"), 12.0);
+    let theme = ThemeValues::light().with_override(&ov);
+    let s = spec.resolve(&theme, &StyleEnv::default());
+
+    // `text-[15px]/[22px]` overrides `text-sm/6`.
+    assert_eq!(s.style().font_size, 15.0);
+    assert_eq!(s.line_height, Some(nativeview_store::Length::points(22.0)));
+    // `-m-[--gutter]` resolves to negated `-12.0`.
+    assert_eq!(s.layout().margin.top, -12.0);
+    assert_eq!(s.layout().margin.left, -12.0);
+    // `starting:opacity-0` must not clobber resting `opacity-100`.
+    assert_eq!(s.style().opacity, 1.0);
+    // `w-[65ch]` -> 65 * 0.5rem * 16 = 520px; `h-[100svh]` -> 100%.
+    assert_eq!(s.layout().width, nativeview_abi::Dimension::Points(520.0));
+    assert_eq!(s.layout().height, nativeview_abi::Dimension::Percent(100.0));
+}
