@@ -6,7 +6,7 @@ use std::sync::Arc;
 use nativeview_store::RowPatch;
 use nativeview_tables::clip::ClipShape;
 use nativeview_tables::container::ContainerQuery;
-use nativeview_tables::font_variation::{FontAxisTag, FontVariationAxis, FontVariations};
+use nativeview_tables::font_variation::{FontAxisTag, FontVariations};
 use nativeview_tables::interaction::InteractionState;
 use nativeview_tables::layout_ext::GridTrack;
 use nativeview_tables::media::MediaQuery;

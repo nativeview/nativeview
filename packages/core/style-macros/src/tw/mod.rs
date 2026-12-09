@@ -2,8 +2,7 @@
 
 mod analyze;
 mod color_lower;
-mod lower_patch;
-mod lower_style;
+mod lower;
 mod values;
 
 use nativeview_style_syntax::{hash_style_key, iter_whitespace_tokens, parse_classes, ParsedClass};
@@ -11,8 +10,7 @@ use proc_macro2::{Span, TokenStream};
 use quote::quote;
 
 use analyze::{is_static_classes, ClassifiedVariants};
-use lower_patch::lower_utility_onto_patch;
-use lower_style::lower_utility_onto_style;
+use lower::{lower_utility, LowerTarget};
 
 /// Entrypoint for the `tw!("...")` proc-macro.
 pub(crate) fn expand_tw(input: TokenStream) -> TokenStream {
@@ -202,7 +200,7 @@ fn emit_group_stmt(
         let mask = cv.state_mask_tokens();
         let mut patch_expr = quote! { __nv_patch };
         for cls in items {
-            patch_expr = lower_utility_onto_patch(patch_expr, &cls.utility, themed, span)?;
+            patch_expr = lower_utility(patch_expr, &cls.utility, LowerTarget::Patch, themed, span)?;
         }
         return Ok(quote! {
             __nv_style = __nv_style.on_state_with(#mask, |__nv_patch| #patch_expr);
@@ -213,7 +211,7 @@ fn emit_group_stmt(
         let cq = cv.container_query_tokens();
         let mut patch_expr = quote! { __nv_patch };
         for cls in items {
-            patch_expr = lower_utility_onto_patch(patch_expr, &cls.utility, themed, span)?;
+            patch_expr = lower_utility(patch_expr, &cls.utility, LowerTarget::Patch, themed, span)?;
         }
         return if let Some(ref name) = cv.container_name {
             Ok(quote! {
@@ -230,7 +228,7 @@ fn emit_group_stmt(
         let mq = cv.media_query_tokens();
         let mut patch_expr = quote! { __nv_patch };
         for cls in items {
-            patch_expr = lower_utility_onto_patch(patch_expr, &cls.utility, themed, span)?;
+            patch_expr = lower_utility(patch_expr, &cls.utility, LowerTarget::Patch, themed, span)?;
         }
         return Ok(quote! {
             __nv_style = __nv_style.at_with(#mq, |__nv_patch| #patch_expr);
@@ -240,7 +238,7 @@ fn emit_group_stmt(
     // Unconditional base declarations.
     let mut style_expr = quote! { __nv_style };
     for cls in items {
-        style_expr = lower_utility_onto_style(style_expr, &cls.utility, themed, span)?;
+        style_expr = lower_utility(style_expr, &cls.utility, LowerTarget::Style, themed, span)?;
     }
     Ok(quote! {
         __nv_style = #style_expr;

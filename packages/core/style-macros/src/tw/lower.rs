@@ -1,4 +1,4 @@
-//! Lowers parsed [`UtilityDecl`] nodes onto a `TypedStyle` builder chain.
+//! Lowers parsed [`UtilityDecl`] nodes onto a `TypedStyle` or `PendingStylePatch` builder chain.
 
 use nativeview_style_syntax::{
     AspectValue, Axis2D, ContainerKind, CornerCurveKind, FlexDir, FlexShorthand, FontFamilyKind,
@@ -18,13 +18,24 @@ use super::values::{
     white_space_tokens, word_break_tokens,
 };
 
-/// Appends builder calls lowering `decl` onto `target` (a `TypedStyle` expression).
-pub(crate) fn lower_utility_onto_style(
+/// Target builder kind for [`lower_utility`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LowerTarget {
+    /// Base `TypedStyle` builder chain.
+    Style,
+    /// State, media, or container `PendingStylePatch` builder chain.
+    Patch,
+}
+
+/// Appends builder calls lowering `decl` onto `target` (`TypedStyle` or `PendingStylePatch`).
+pub(crate) fn lower_utility(
     target: TokenStream,
     decl: &UtilityDecl,
+    kind: LowerTarget,
     themed: bool,
     span: Span,
 ) -> syn::Result<TokenStream> {
+    let is_patch = kind == LowerTarget::Patch;
     let ms = quote! { ::nativeview_style::__macro_support };
     let out = match decl {
         UtilityDecl::Group(_) => quote! { #target.group() },
@@ -33,9 +44,13 @@ pub(crate) fn lower_utility_onto_style(
                 ContainerKind::InlineSize => quote! { #target.container_inline_size() },
                 ContainerKind::Size => quote! { #target.container_size() },
             };
-            match name {
-                Some(n) => quote! { #t.container_name(#n) },
-                None => t,
+            if is_patch {
+                t
+            } else {
+                match name {
+                    Some(n) => quote! { #t.container_name(#n) },
+                    None => t,
+                }
             }
         }
         UtilityDecl::Display(k) => {
@@ -92,6 +107,12 @@ pub(crate) fn lower_utility_onto_style(
         UtilityDecl::FlexDirection(d) => match d {
             FlexDir::Row => quote! { #target.flex_row() },
             FlexDir::Col => quote! { #target.flex_col() },
+            FlexDir::RowReverse if is_patch => {
+                quote! { #target.flex_direction(#ms::FlexDirection::RowReverse) }
+            }
+            FlexDir::ColReverse if is_patch => {
+                quote! { #target.flex_direction(#ms::FlexDirection::ColumnReverse) }
+            }
             FlexDir::RowReverse => quote! { #target.flex_row_reverse() },
             FlexDir::ColReverse => quote! { #target.flex_col_reverse() },
         },
@@ -100,6 +121,9 @@ pub(crate) fn lower_utility_onto_style(
             quote! { #target.flex_wrap(#fw) }
         }
         UtilityDecl::FlexShorthand(s) => match s {
+            FlexShorthand::One if is_patch => {
+                quote! { #target.flex_grow(1.0).flex_shrink(1.0).flex_basis_pct(0.0) }
+            }
             FlexShorthand::One => quote! { #target.flex_1() },
             FlexShorthand::Auto => {
                 quote! { #target.flex_grow(1.0).flex_shrink(1.0).flex_basis(#ms::Dimension::Auto) }
@@ -206,7 +230,11 @@ pub(crate) fn lower_utility_onto_style(
         }
         UtilityDecl::RingColor(c) => {
             let col = lower_color(c, themed, span)?;
-            quote! { #target.ring_color(#col) }
+            if is_patch {
+                quote! { #target.outline_color(#col) }
+            } else {
+                quote! { #target.ring_color(#col) }
+            }
         }
         UtilityDecl::RingOffsetColor(_) => target,
         UtilityDecl::BorderWidth(w) => {
@@ -233,11 +261,19 @@ pub(crate) fn lower_utility_onto_style(
         }
         UtilityDecl::RingWidth(w) => {
             let px = lower_stroke_px(*w, themed);
-            quote! { #target.ring_width(#px) }
+            if is_patch {
+                quote! { #target.outline_width(#px) }
+            } else {
+                quote! { #target.ring_width(#px) }
+            }
         }
         UtilityDecl::RingOffsetWidth(len) => {
             let px = lower_css_length_px(*len, themed);
-            quote! { #target.ring_offset(#px) }
+            if is_patch {
+                quote! { #target.outline_offset(#px) }
+            } else {
+                quote! { #target.ring_offset(#px) }
+            }
         }
         UtilityDecl::FontSize { size, line_height } => {
             let next = lower_font_size(target, *size, themed);
@@ -248,6 +284,7 @@ pub(crate) fn lower_utility_onto_style(
             }
         }
         UtilityDecl::FontWeight(w) => quote! { #target.font_weight(#w) },
+        UtilityDecl::FontFamily(_) if is_patch => target,
         UtilityDecl::FontFamily(f) => match f {
             FontFamilyKind::Sans => {
                 quote! { #target.font_family(::core::clone::Clone::clone(&__nv_theme.font_sans)) }
@@ -297,6 +334,7 @@ pub(crate) fn lower_utility_onto_style(
             quote! { #target.user_select(#u) }
         }
         UtilityDecl::Opacity(o) => quote! { #target.opacity(#o) },
+        UtilityDecl::Shadow(_) if is_patch => target,
         UtilityDecl::Shadow(sk) => match sk {
             ShadowKind::None => quote! { #target.box_shadows([]) },
             other => {
