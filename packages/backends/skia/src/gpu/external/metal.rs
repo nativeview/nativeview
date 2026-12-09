@@ -23,7 +23,7 @@ use skia_safe::{
     AlphaType, ColorType, Image, YUVAInfo, YUVColorSpace,
 };
 
-use super::select_frame_color_space;
+use super::resolve_frame_color_space;
 
 /// Retained `id<MTLDevice>` handle shared between a Metal swapchain and its external-texture cache.
 pub(crate) type MetalDeviceHandle = Retained<ProtocolObject<dyn MTLDevice>>;
@@ -165,7 +165,7 @@ const YUV_CS_FULL: [YUVColorSpace; 6] = [
 ];
 
 #[inline]
-pub(crate) fn select_yuv_color_space(frame: &ExternalFrame) -> YUVColorSpace {
+pub(crate) fn resolve_yuv_color_space(frame: &ExternalFrame) -> YUVColorSpace {
     let cs = frame.color_space_enum().unwrap_or(FrameColorSpace::Rec601);
     let full = matches!(frame.color_range_enum(), Some(FrameColorRange::Full));
     if frame.pixel_format_enum() == Some(FramePixelFormat::P010) && cs == FrameColorSpace::Bt2020 {
@@ -224,9 +224,9 @@ fn import_biplanar_metal(
     handles.cv_textures[0] = cv_y;
     let (cv_uv, tex_uv) = create_plane_texture(cache, cv_pb, uv_mtl, uv_w, uv_h, 1, labels[1])?;
     handles.cv_textures[1] = cv_uv;
-    let yuva_info = YUVAInfo::new((w_i32, h_i32), PlaneConfig::Y_UV, Subsampling::S420, select_yuv_color_space(frame), None, None)?;
+    let yuva_info = YUVAInfo::new((w_i32, h_i32), PlaneConfig::Y_UV, Subsampling::S420, resolve_yuv_color_space(frame), None, None)?;
     let yuva_textures = YUVABackendTextures::new(&yuva_info, &[tex_y, tex_uv], SurfaceOrigin::TopLeft)?;
-    gpu::images::texture_from_yuva_textures(dc, &yuva_textures, select_frame_color_space(frame))
+    gpu::images::texture_from_yuva_textures(dc, &yuva_textures, resolve_frame_color_space(frame))
 }
 
 /// Imports an `IOSurface` or `CVPixelBuffer`-backed [`ExternalFrameLease`] zero-copy into Skia
@@ -274,7 +274,7 @@ pub(crate) fn import_metal_frame(
             handles.cv_textures[0] = cv_tex;
             let img = gpu::images::borrow_texture_from(
                 dc, &backend_tex, SurfaceOrigin::TopLeft, ct, AlphaType::Premul,
-                select_frame_color_space(frame),
+                resolve_frame_color_space(frame),
             )?;
             Some((img, handles, false))
         }

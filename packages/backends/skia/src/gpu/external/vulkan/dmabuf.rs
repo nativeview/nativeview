@@ -8,8 +8,8 @@ use skia_safe::gpu::{vk, DirectContext};
 use skia_safe::{AlphaType, ColorType, Image};
 
 use super::{
-    borrow_vk_external_texture, identity_components, select_memory_type_index,
-    select_vk_ycbcr_model_and_range, VulkanExternalContext, VulkanTextureHandles,
+    borrow_vk_external_texture, identity_components, find_memory_type_index,
+    resolve_vk_ycbcr_model_and_range, VulkanExternalContext, VulkanTextureHandles,
 };
 
 const DRM_FORMAT_MOD_INVALID: u64 = 0x00ff_ffff_ffff_ffff;
@@ -56,7 +56,7 @@ impl Drop for OwnedFdGuard {
 /// Picks a valid YCbCr chroma sample location advertised by `feats`, returning `None` if neither
 /// cosited nor midpoint sampling is supported for this format/modifier.
 #[inline]
-pub(super) fn select_vk_chroma_location(
+pub(super) fn pick_vk_chroma_location(
     feats: ash_vk::FormatFeatureFlags,
 ) -> Option<vk::ChromaLocation> {
     if feats.contains(ash_vk::FormatFeatureFlags::COSITED_CHROMA_SAMPLES) {
@@ -137,8 +137,8 @@ fn build_dmabuf_ycbcr_info(
     sk_fmt: vk::Format,
     feats: ash_vk::FormatFeatureFlags,
 ) -> Option<vk::YcbcrConversionInfo> {
-    let chroma_loc = select_vk_chroma_location(feats)?;
-    let (model, range) = select_vk_ycbcr_model_and_range(frame);
+    let chroma_loc = pick_vk_chroma_location(feats)?;
+    let (model, range) = resolve_vk_ycbcr_model_and_range(frame);
     let chroma_filter =
         if feats.contains(ash_vk::FormatFeatureFlags::SAMPLED_IMAGE_YCBCR_CONVERSION_LINEAR_FILTER) {
             vk::Filter::LINEAR
@@ -260,7 +260,7 @@ pub(super) fn import_dmabuf_frame(
         ctx.instance
             .get_physical_device_memory_properties(ctx.physical_device)
     };
-    let mem_type = select_memory_type_index(&mem_props, mem_req.memory_type_bits & fd_props.memory_type_bits)?;
+    let mem_type = find_memory_type_index(&mem_props, mem_req.memory_type_bits & fd_props.memory_type_bits)?;
 
     let raw_import_fd = dup_fd.raw();
     let mut import_fd_info = ash_vk::ImportMemoryFdInfoKHR::default()

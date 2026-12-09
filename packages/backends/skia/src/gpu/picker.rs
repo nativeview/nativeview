@@ -51,7 +51,7 @@ fn format_fallback_reason(
 
 /// Executes the single canonical GPU backend priority & fallback ladder for offscreen swapchains,
 /// native window-attached swapchains, and Skia `GpuSurface` targets.
-pub(super) fn select_backend<W>(
+pub(super) fn choose_backend<W>(
     config: GpuSurfaceConfig,
     mode: SelectionMode<'_, W>,
 ) -> Result<SelectedBackend, GpuSurfaceError>
@@ -158,7 +158,7 @@ where
     ))
 }
 
-/// Zero-sized placeholder window type used when calling [`select_backend`] in offscreen modes.
+/// Zero-sized placeholder window type used when calling [`choose_backend`] in offscreen modes.
 pub(super) struct NoWindow;
 
 impl raw_window_handle::HasWindowHandle for NoWindow {
@@ -211,7 +211,7 @@ impl GpuSwapchain {
     /// Creates an offscreen/headless swapchain according to `config`, honoring
     /// `config.preferred_backend` and `config.allow_cpu_fallback`.
     pub fn new_offscreen(config: GpuSurfaceConfig) -> Result<Self, GpuSurfaceError> {
-        select_backend::<NoWindow>(config, SelectionMode::OffscreenSwapchain).map(Self::from)
+        choose_backend::<NoWindow>(config, SelectionMode::OffscreenSwapchain).map(Self::from)
     }
 
     /// Attaches a hardware GPU swapchain directly to a native `raw-window-handle` window,
@@ -224,7 +224,7 @@ impl GpuSwapchain {
     where
         W: raw_window_handle::HasWindowHandle + raw_window_handle::HasDisplayHandle,
     {
-        select_backend(config, SelectionMode::WindowSwapchain(window)).map(Self::from)
+        choose_backend(config, SelectionMode::WindowSwapchain(window)).map(Self::from)
     }
 
     /// Returns `true` when this swapchain presents directly to a native GPU surface (no

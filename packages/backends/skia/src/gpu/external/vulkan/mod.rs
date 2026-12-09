@@ -28,7 +28,7 @@ use skia_safe::Image;
 use skia_safe::{AlphaType, ColorType};
 
 #[cfg(any(unix, target_os = "android"))]
-use super::select_frame_color_space;
+use super::resolve_frame_color_space;
 
 /// Optional external-memory & YCbCr device capabilities discovered during Vulkan device creation.
 #[doc(hidden)]
@@ -204,7 +204,7 @@ pub(crate) fn query_sampler_ycbcr_conversion(
 }
 
 #[inline]
-pub(crate) fn select_vk_ycbcr_model_and_range(
+pub(crate) fn resolve_vk_ycbcr_model_and_range(
     frame: &ExternalFrame,
 ) -> (vk::SamplerYcbcrModelConversion, vk::SamplerYcbcrRange) {
     let model = match frame.color_space_enum().unwrap_or(FrameColorSpace::Rec601) {
@@ -221,7 +221,7 @@ pub(crate) fn select_vk_ycbcr_model_and_range(
 }
 
 #[cfg(any(test, unix, target_os = "android"))]
-pub(crate) fn select_memory_type_index(
+pub(crate) fn find_memory_type_index(
     props: &ash_vk::PhysicalDeviceMemoryProperties,
     type_bits: u32,
 ) -> Option<u32> {
@@ -270,7 +270,7 @@ pub(super) fn borrow_vk_external_texture(
     sk_img_info.image_usage_flags = ash_vk::ImageUsageFlags::SAMPLED.as_raw();
     // SAFETY: `sk_img_info` describes the valid bound `vk_image`.
     let backend_tex = unsafe { gpu::backend_textures::make_vk(dims, &sk_img_info, label) };
-    gpu::images::borrow_texture_from(dc, &backend_tex, SurfaceOrigin::TopLeft, color_type, alpha_type, select_frame_color_space(frame))
+    gpu::images::borrow_texture_from(dc, &backend_tex, SurfaceOrigin::TopLeft, color_type, alpha_type, resolve_frame_color_space(frame))
 }
 
 /// Imports a `DmaBuf` or `AndroidHardwareBuffer`-backed [`ExternalFrameLease`] zero-copy into
@@ -325,15 +325,15 @@ mod tests {
             map_cpu_fn: None, unmap_cpu_fn: None, _reserved_ptr: std::ptr::null_mut(),
         };
         assert_eq!(
-            select_vk_ycbcr_model_and_range(&make(FrameColorSpace::Rec601, FrameColorRange::Video)),
+            resolve_vk_ycbcr_model_and_range(&make(FrameColorSpace::Rec601, FrameColorRange::Video)),
             (vk::SamplerYcbcrModelConversion::YCBCR_601, vk::SamplerYcbcrRange::ITU_NARROW)
         );
         assert_eq!(
-            select_vk_ycbcr_model_and_range(&make(FrameColorSpace::Rec709, FrameColorRange::Full)),
+            resolve_vk_ycbcr_model_and_range(&make(FrameColorSpace::Rec709, FrameColorRange::Full)),
             (vk::SamplerYcbcrModelConversion::YCBCR_709, vk::SamplerYcbcrRange::ITU_FULL)
         );
         assert_eq!(
-            select_vk_ycbcr_model_and_range(&make(FrameColorSpace::Bt2020, FrameColorRange::Video)),
+            resolve_vk_ycbcr_model_and_range(&make(FrameColorSpace::Bt2020, FrameColorRange::Video)),
             (vk::SamplerYcbcrModelConversion::YCBCR_2020, vk::SamplerYcbcrRange::ITU_NARROW)
         );
 
@@ -341,9 +341,9 @@ mod tests {
         props.memory_types[0].property_flags = ash_vk::MemoryPropertyFlags::HOST_VISIBLE;
         props.memory_types[1].property_flags = ash_vk::MemoryPropertyFlags::DEVICE_LOCAL;
         props.memory_types[2].property_flags = ash_vk::MemoryPropertyFlags::HOST_COHERENT;
-        assert_eq!(select_memory_type_index(&props, 0), None);
-        assert_eq!(select_memory_type_index(&props, 0b111), Some(1));
-        assert_eq!(select_memory_type_index(&props, 0b101), Some(0));
+        assert_eq!(find_memory_type_index(&props, 0), None);
+        assert_eq!(find_memory_type_index(&props, 0b111), Some(1));
+        assert_eq!(find_memory_type_index(&props, 0b101), Some(0));
 
         // 1. Empty extensions or Vulkan 1.0 ICD -> all disabled.
         let (exts, caps) = probe_external_device_extensions_for_target(ash_vk::API_VERSION_1_1, &[], true, true);
@@ -394,21 +394,21 @@ mod tests {
     #[test]
     fn vk_chroma_location_and_owned_fd_guard_work() {
         assert_eq!(
-            dmabuf::select_vk_chroma_location(ash_vk::FormatFeatureFlags::COSITED_CHROMA_SAMPLES),
+            dmabuf::pick_vk_chroma_location(ash_vk::FormatFeatureFlags::COSITED_CHROMA_SAMPLES),
             Some(vk::ChromaLocation::COSITED_EVEN)
         );
         assert_eq!(
-            dmabuf::select_vk_chroma_location(ash_vk::FormatFeatureFlags::MIDPOINT_CHROMA_SAMPLES),
+            dmabuf::pick_vk_chroma_location(ash_vk::FormatFeatureFlags::MIDPOINT_CHROMA_SAMPLES),
             Some(vk::ChromaLocation::MIDPOINT)
         );
         assert_eq!(
-            dmabuf::select_vk_chroma_location(
+            dmabuf::pick_vk_chroma_location(
                 ash_vk::FormatFeatureFlags::COSITED_CHROMA_SAMPLES
                     | ash_vk::FormatFeatureFlags::MIDPOINT_CHROMA_SAMPLES
             ),
             Some(vk::ChromaLocation::COSITED_EVEN)
         );
-        assert_eq!(dmabuf::select_vk_chroma_location(ash_vk::FormatFeatureFlags::SAMPLED_IMAGE), None);
+        assert_eq!(dmabuf::pick_vk_chroma_location(ash_vk::FormatFeatureFlags::SAMPLED_IMAGE), None);
 
         // OwnedFdGuard: rejects negative fds, dup+drop closes only the dup'd fd, take transfers.
         assert!(dmabuf::OwnedFdGuard::duplicate(-1).is_none());

@@ -36,7 +36,7 @@ pub(crate) mod paragraph_blob;
 pub(crate) mod plugin;
 pub(crate) use plugin as plugin_pictures;
 pub(crate) mod renderer_cache;
-pub mod select;
+pub mod picker;
 pub(crate) mod shadow_geometry;
 pub mod skia;
 pub(crate) use skia::graphics as skia_graphics;
@@ -63,7 +63,7 @@ pub type SkiaPluginContext<'a> = (&'a NodeStore, &'a SkiaTableRegistry);
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 pub use ganesh::{GaneshPresenter, NativeSwapchain};
 pub use memory_pressure::{GpuContextLossReason, MemoryPressureLevel};
-pub use select::GpuSwapchain;
+pub use picker::GpuSwapchain;
 pub use surface::GpuSurface;
 pub use skia_renderer::{CpuSkiaSurface, GpuSurfaceBackend, RendererCacheStats, SkiaCanvasRenderer};
 

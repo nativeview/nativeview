@@ -41,6 +41,12 @@ public struct NvCheckboxModel: Hashable, Sendable {
         }
     }
 
+    /// Default checkbox square box width and height in logical px from generated `NvCheckboxPolicy`.
+    public static var defaultBoxSizePx: Double { Double(NvCheckboxPolicy.checkboxBoxSizePx) }
+    /// Default checkbox box corner radius in logical px from generated `NvCheckboxPolicy`.
+    public static var cornerRadiusPx: Double { Double(NvCheckboxPolicy.checkboxRadiusPx) }
+    /// Default unchecked box border width in logical px from generated `NvCheckboxPolicy`.
+    public static var borderWidthPx: Double { Double(NvCheckboxPolicy.checkboxBorderPx) }
     /// Default accent color from generated `NvCheckboxPolicy`.
     public static var defaultAccentColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvCheckboxPolicy.checkboxAccentRgba)) }
     /// Default unchecked border color from generated `NvCheckboxPolicy`.
@@ -49,6 +55,8 @@ public struct NvCheckboxModel: Hashable, Sendable {
     public static var defaultCheckColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvCheckboxPolicy.checkboxCheckRgba)) }
     /// Default unchecked interior fill color from generated `NvCheckboxPolicy`.
     public static var defaultFillColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvCheckboxPolicy.checkboxFillRgba)) }
+    /// Default disabled muted tint color from generated `NvCheckboxPolicy`.
+    public static var defaultDisabledColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvCheckboxPolicy.checkboxDisabledRgba)) }
 
     /// Decodes the `nv.checkbox` table row attached to `node` in `reader`.
     public static func decode<View: SceneViewABI>(

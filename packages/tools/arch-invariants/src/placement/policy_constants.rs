@@ -134,19 +134,19 @@ fn definition(line: &str) -> Option<(&str, &str)> {
 }
 
 /// How strongly `ident` names the constant: shared stems, when it covers every distinctive stem
-/// of the name or at least 2 of them (and matches `max`/`min` for `MAX_*`/`MIN_*` bound constants,
-/// so a plain field default like `font_weight = 400` does not match `MAX_*_FONT_WEIGHT`).
+/// of the name or at least 2 of them (and matches `max`/`min` for `MAX_*`/`MIN_*` or
+/// `<FAMILY>_MAX_*`/`<FAMILY>_MIN_*` bound constants, so a plain field default like
+/// `font_weight = 400` or `wbTemperatureK = 5500.0` does not match a min/max bound constant).
 fn name_match(
-    const_name: &str,
     ident_stems: &BTreeSet<String>,
     all: &BTreeSet<String>,
     dist: &BTreeSet<String>,
     prop_dist: &BTreeSet<String>,
 ) -> usize {
-    if const_name.starts_with("MAX_") && !ident_stems.contains("max") {
+    if all.contains("max") && !ident_stems.contains("max") {
         return 0;
     }
-    if const_name.starts_with("MIN_") && !ident_stems.contains("min") {
+    if all.contains("min") && !ident_stems.contains("min") {
         return 0;
     }
     if !prop_dist.is_empty() && ident_stems.is_disjoint(prop_dist) {
@@ -309,7 +309,7 @@ fn constant_hits_impl(policies: &[&Policy], rel: Option<&str>, stripped: &str) -
                         let definition_score =
                             cl.decl.as_ref().map_or(0, |(name_stems, rhs_stems, _)| {
                                 if rhs_stems.is_disjoint(dist) {
-                                    name_match(c.name, name_stems, all, dist, prop_dist)
+                                    name_match(name_stems, all, dist, prop_dist)
                                 } else {
                                     0
                                 }
@@ -327,7 +327,7 @@ fn constant_hits_impl(policies: &[&Policy], rel: Option<&str>, stripped: &str) -
                         .filter_map(|cl| cl.decl.as_ref())
                         .map(|(name_stems, rhs_stems, rhs_is_table)| {
                             if *rhs_is_table && rhs_stems.is_disjoint(dist) {
-                                name_match(c.name, name_stems, all, dist, prop_dist)
+                                name_match(name_stems, all, dist, prop_dist)
                             } else {
                                 0
                             }

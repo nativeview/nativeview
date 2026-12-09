@@ -88,11 +88,16 @@ public struct NvSliderModel: Hashable, Sendable {
         return clamped == 0 ? 0 : clamped
     }
 
-    /// Single-sourced `SLIDER_POLICY` colors.
+    /// Single-sourced `SLIDER_POLICY` geometry and colors.
+    public static var defaultLengthPx: Double { Double(NvSliderPolicy.sliderDefaultLengthPx) }
+    public static var thicknessPx: Double { Double(NvSliderPolicy.sliderThicknessPx) }
+    public static var railThicknessPx: Double { Double(NvSliderPolicy.sliderRailThicknessPx) }
+    public static var thumbDiameterPx: Double { Double(NvSliderPolicy.sliderThumbDiameterPx) }
     public static var defaultFillColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvSliderPolicy.sliderFillRgba)) }
     public static var defaultTrackColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvSliderPolicy.sliderTrackRgba)) }
     public static var defaultThumbColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvSliderPolicy.sliderThumbRgba)) }
     public static var defaultThumbBorderColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvSliderPolicy.sliderThumbBorderRgba)) }
+    public static var defaultDisabledColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvSliderPolicy.sliderDisabledRgba)) }
 
     /// Decodes the `nv.slider` table row attached to `node` in `reader`.
     public static func decode<View: SceneViewABI>(

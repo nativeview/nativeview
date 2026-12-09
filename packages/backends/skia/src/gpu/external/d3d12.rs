@@ -30,7 +30,7 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, DXGI_STANDARD_MULTISAMPLE_QUALITY_PATTERN,
 };
 
-use super::select_frame_color_space;
+use super::resolve_frame_color_space;
 
 /// Cloned COM `ID3D12Device` + `ID3D12CommandQueue` handles shared between `D3D12NativeSwapchain`
 /// and [`super::external_texture::ExternalTextureCache`].
@@ -151,7 +151,7 @@ pub(crate) fn import_d3d12_frame(
         SurfaceOrigin::TopLeft,
         color_type,
         AlphaType::Premul,
-        select_frame_color_space(frame),
+        resolve_frame_color_space(frame),
     )?;
 
     // Open and enqueue the producer fence wait strictly AFTER `borrow_texture_from` succeeds so a

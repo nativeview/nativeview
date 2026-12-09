@@ -175,12 +175,22 @@ public struct NvDatePickerModel: Hashable, Sendable {
         return packDate(year: Int32(y), month: m, day: d)
     }
 
-    // MARK: - Policy Colors
+    // MARK: - Policy Geometry & Colors
 
+    public static var defaultWidthPx: Double { Double(NvDatePickerPolicy.datePickerDefaultWidthPx) }
+    public static var defaultHeightPx: Double { Double(NvDatePickerPolicy.datePickerDefaultHeightPx) }
+    public static var minWidthPx: Double { Double(NvDatePickerPolicy.datePickerMinWidthPx) }
+    public static var cornerRadiusPx: Double { Double(NvDatePickerPolicy.datePickerCornerRadiusPx) }
+    public static var paddingXPx: Double { Double(NvDatePickerPolicy.datePickerPaddingXPx) }
+    public static var iconSizePx: Double { Double(NvDatePickerPolicy.datePickerIconSizePx) }
     public static var defaultBgColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvDatePickerPolicy.datePickerBgRgba)) }
     public static var defaultBorderColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvDatePickerPolicy.datePickerBorderRgba)) }
     public static var defaultTextColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvDatePickerPolicy.datePickerTextRgba)) }
     public static var defaultPlaceholderColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvDatePickerPolicy.datePickerPlaceholderRgba)) }
+    public static var defaultDarkBgColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvDatePickerPolicy.datePickerDarkBgRgba)) }
+    public static var defaultDarkBorderColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvDatePickerPolicy.datePickerDarkBorderRgba)) }
+    public static var defaultDarkTextColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvDatePickerPolicy.datePickerDarkTextRgba)) }
+    public static var defaultDarkPlaceholderColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvDatePickerPolicy.datePickerDarkPlaceholderRgba)) }
     public static var defaultTintColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvDatePickerPolicy.datePickerTintRgba)) }
     public static var disabledAlpha: Double { Double(NvDatePickerPolicy.datePickerDisabledAlphaPct) / 100.0 }
 

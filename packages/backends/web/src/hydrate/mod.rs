@@ -90,7 +90,7 @@ pub(crate) struct HydratedControlState {
 /// `<optgroup>` child), as authored in SSR markup.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub(crate) struct SsrSelectOption {
+pub(crate) struct SsrOptionElement {
     /// `[selected]` (`defaultSelected`).
     pub(crate) selected: bool,
     /// `[disabled]` on the option or on its parent `<optgroup>`.
@@ -124,7 +124,7 @@ fn parse_non_negative_u32(s: &str) -> Option<u32> {
 
 /// Whether `<select size>` implies display size 1 (`size` absent, invalid, `0`, or `1`).
 #[inline]
-pub(crate) fn select_display_size_is_one(size: Option<&str>) -> bool {
+pub(crate) fn listbox_display_size_is_one(size: Option<&str>) -> bool {
     size.and_then(parse_non_negative_u32).is_none_or(|n| n <= 1)
 }
 
@@ -149,12 +149,12 @@ pub(crate) fn collapse_ascii_whitespace(s: &str) -> String {
 /// first `[selected]` option for `multiple`; otherwise the last `[selected]` one, else the first
 /// enabled option when the display size is 1 (`size` absent, invalid, `0`, or `1`).
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn ssr_select_base_value(
-    options: &[SsrSelectOption],
+pub(crate) fn ssr_listbox_base_value(
+    options: &[SsrOptionElement],
     multiple: bool,
     size: Option<&str>,
 ) -> String {
-    let display_size_one = select_display_size_is_one(size);
+    let display_size_one = listbox_display_size_is_one(size);
     let chosen = if multiple {
         options.iter().find(|o| o.selected)
     } else {

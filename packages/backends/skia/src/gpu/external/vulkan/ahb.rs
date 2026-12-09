@@ -9,7 +9,7 @@ use skia_safe::gpu::{vk, DirectContext};
 use skia_safe::{AlphaType, ColorType, Image};
 
 use super::{
-    borrow_vk_external_texture, identity_components, select_memory_type_index, VulkanExternalContext,
+    borrow_vk_external_texture, identity_components, find_memory_type_index, VulkanExternalContext,
     VulkanTextureHandles,
 };
 
@@ -91,7 +91,7 @@ pub(super) fn import_ahb_frame(
         ctx.instance
             .get_physical_device_memory_properties(ctx.physical_device)
     };
-    let mem_type = select_memory_type_index(&mem_props, ahb_props.memory_type_bits)?;
+    let mem_type = find_memory_type_index(&mem_props, ahb_props.memory_type_bits)?;
     let mut import_ahb = ash_vk::ImportAndroidHardwareBufferInfoANDROID::default().buffer(ahb_ptr);
     let mut dedicated = ash_vk::MemoryDedicatedAllocateInfo::default().image(vk_image);
     let alloc_info = ash_vk::MemoryAllocateInfo::default()

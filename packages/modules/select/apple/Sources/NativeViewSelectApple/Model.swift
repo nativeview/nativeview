@@ -151,11 +151,22 @@ public struct NvSelectModel: Hashable, Sendable {
         selectedOption == nil
     }
 
-    /// Single-sourced `SELECT_POLICY` colors and alpha.
+    /// Single-sourced `SELECT_POLICY` geometry, colors, and alpha.
+    public static var defaultWidthPx: Double { Double(NvSelectPolicy.selectDefaultWidthPx) }
+    public static var defaultHeightPx: Double { Double(NvSelectPolicy.selectDefaultHeightPx) }
+    public static var minWidthPx: Double { Double(NvSelectPolicy.selectMinWidthPx) }
+    public static var cornerRadiusPx: Double { Double(NvSelectPolicy.selectCornerRadiusPx) }
+    public static var popupMaxRadiusPx: Double { Double(NvSelectPolicy.selectPopupMaxRadiusPx) }
+    public static var paddingXPx: Double { Double(NvSelectPolicy.selectPaddingXPx) }
+    public static var chevronSizePx: Double { Double(NvSelectPolicy.selectChevronSizePx) }
     public static var defaultBgColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvSelectPolicy.selectBgRgba)) }
     public static var defaultBorderColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvSelectPolicy.selectBorderRgba)) }
     public static var defaultTextColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvSelectPolicy.selectTextRgba)) }
     public static var defaultPlaceholderColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvSelectPolicy.selectPlaceholderRgba)) }
+    public static var defaultDarkBgColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvSelectPolicy.selectDarkBgRgba)) }
+    public static var defaultDarkBorderColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvSelectPolicy.selectDarkBorderRgba)) }
+    public static var defaultDarkTextColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvSelectPolicy.selectDarkTextRgba)) }
+    public static var defaultDarkPlaceholderColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvSelectPolicy.selectDarkPlaceholderRgba)) }
     public static var defaultTintColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvSelectPolicy.selectTintRgba)) }
     public static var disabledAlpha: Double { Double(NvSelectPolicy.selectDisabledAlphaPct) / 100.0 }
 

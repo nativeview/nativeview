@@ -56,6 +56,8 @@ pub const CAPABILITY_NAME_EXCEPTIONS: &[CapabilityException] = &[
     shares_word("packages/backends/skia/src/table_system.rs", "canvas", 2, "the SkCanvas handle SkiaTableSystem leaves paint into; the paint seam itself"),
     shares_word("packages/backends/skia-desktop/src/scroll/input.rs", "scroll_physics", 1, "forwards DesktopSession::set_scroll_physics to SkiaBackend's core ScrollPhysicsEngine seam"),
     shares_word("packages/backends/web/src/aria.rs", "accessibility", 3, "emits core semantics as ARIA for SSR and the DOM; backends cannot depend on modules"),
+    shares_word("packages/backends/web/src/css/paint.rs", "select", 1, "emits standard CSS user-select property from core Typography, not the nv.select module"),
+    shares_word("packages/backends/web/src/events/keys.rs", "button", 1, "suppresses HTML <button> Enter/Space click synthesis when keydown is consumed, not nv.button"),
     shares_word("packages/backends/web/src/snapshot.rs", "storage", 7, "instant-snapshot persistence through window.localStorage, not the nv.storage capability"),
 ];
 

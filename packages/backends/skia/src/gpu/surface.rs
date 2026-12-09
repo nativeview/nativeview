@@ -8,7 +8,7 @@ use nativeview_abi::ColorRgba;
 use super::d3d12;
 #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
 use super::metal;
-use super::select::{select_backend, NoWindow, SelectedBackend, SelectionMode};
+use super::picker::{choose_backend, NoWindow, SelectedBackend, SelectionMode};
 #[cfg(feature = "skia-vulkan")]
 use super::vulkan;
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
@@ -42,7 +42,7 @@ impl GpuSurface {
     /// when compiled and available, and falling back to [`CpuSkiaSurface`] when
     /// `config.allow_cpu_fallback` is enabled.
     pub fn new(config: GpuSurfaceConfig) -> Result<Self, GpuSurfaceError> {
-        match select_backend::<NoWindow>(config, SelectionMode::SkiaSurface)? {
+        match choose_backend::<NoWindow>(config, SelectionMode::SkiaSurface)? {
             #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
             SelectedBackend::Metal(sw) => Ok(Self::Metal(sw)),
             #[cfg(feature = "skia-vulkan")]

@@ -27,7 +27,7 @@ pub(crate) mod vulkan;
 mod tests;
 
 #[cfg(any(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")), all(feature = "skia-d3d", target_os = "windows"), feature = "skia-vulkan"))]
-pub(crate) use self::color::select_frame_color_space;
+pub(crate) use self::color::resolve_frame_color_space;
 #[cfg(any(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")), all(feature = "skia-d3d", target_os = "windows"), feature = "skia-vulkan"))]
 use self::color::blit_gpu_texture_to_rt;
 #[cfg(all(feature = "skia-d3d", target_os = "windows"))]

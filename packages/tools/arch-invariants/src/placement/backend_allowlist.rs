@@ -115,8 +115,28 @@ fn display(krate: &str, path: &str) -> String {
 }
 
 fn is_test_named(path: &str) -> bool {
-    let file = path.rsplit('/').next().unwrap_or(path);
-    file == "tests.rs" || file.ends_with("_tests.rs")
+    let trimmed = path.trim_end_matches('/');
+    let leaf = trimmed.rsplit('/').next().unwrap_or(trimmed);
+    leaf == "tests.rs" || leaf.ends_with("_tests.rs") || leaf == "tests" || leaf.ends_with("_tests")
+}
+
+/// True when `at` (either a top-level `.rs` file or a top-level `dir/`) consists solely of
+/// `RustFileKind::Test` files reached exclusively through `#[cfg(test)]` modules.
+fn is_test_only_entry(tree: &BackendTree, at: &str) -> bool {
+    if at.ends_with('/') {
+        let mut found = false;
+        for (rel, f) in &tree.files {
+            if rel.starts_with(at) {
+                if f.kind != RustFileKind::Test {
+                    return false;
+                }
+                found = true;
+            }
+        }
+        found
+    } else {
+        tree.files.get(at).is_some_and(|f| f.kind == RustFileKind::Test)
+    }
 }
 
 /// The allowlist check over `tree`; `tokens` are the capability tokens a `why` may not name.
@@ -145,7 +165,7 @@ pub fn check_backend_submodules(table: &[BackendSubmodule], tree: &BackendTree, 
             continue;
         }
         let at = display(krate, path);
-        if is_test_named(path) && tree.files.get(&at).is_some_and(|f| f.kind == RustFileKind::Test) {
+        if is_test_only_entry(tree, &at) {
             continue;
         }
         let reason = if is_test_named(path) {

@@ -4,15 +4,15 @@
 use nativeview_abi::hash::HashMap;
 use nativeview_abi::{NodeId, ROOT_NODE_ID};
 
-use crate::hydrate::{ssr_select_base_value, SsrSelectOption};
+use crate::hydrate::{ssr_listbox_base_value, SsrOptionElement};
 use crate::streaming::NV_STREAM_SLOT_PREFIX;
 
 /// A parsed `<select>`: its list of options, resolved to the markup base value after parsing.
-struct SelectScratch {
+struct ListboxScratch {
     idx: usize,
     multiple: bool,
     size: Option<String>,
-    options: Vec<SsrSelectOption>,
+    options: Vec<SsrOptionElement>,
     /// Arena index of the open `<option>` collecting text into `options.last()`.
     open_option: Option<usize>,
 }
@@ -247,7 +247,7 @@ pub(crate) fn parse_ssr_html_tree(html: &str) -> NativeSsrTree {
     };
     let mut top_level: Vec<usize> = Vec::new();
     let mut open_stack: Vec<usize> = Vec::new();
-    let mut selects: Vec<SelectScratch> = Vec::new();
+    let mut selects: Vec<ListboxScratch> = Vec::new();
     let mut disabled_groups: Vec<usize> = Vec::new();
     let bytes = html.as_bytes();
     let mut i = 0usize;
@@ -429,7 +429,7 @@ pub(crate) fn parse_ssr_html_tree(html: &str) -> NativeSsrTree {
         });
 
         if tag == "select" {
-            selects.push(SelectScratch {
+            selects.push(ListboxScratch {
                 idx,
                 multiple: has_attr(&attrs, "multiple"),
                 size: attr_val(&attrs, "size").map(str::to_owned),
@@ -455,7 +455,7 @@ pub(crate) fn parse_ssr_html_tree(html: &str) -> NativeSsrTree {
             if let Some((select_idx, group_disabled)) = owner
                 && let Some(sel) = selects.iter_mut().rev().find(|s| s.idx == select_idx)
             {
-                sel.options.push(SsrSelectOption {
+                sel.options.push(SsrOptionElement {
                     selected: has_attr(&attrs, "selected"),
                     disabled: group_disabled || has_attr(&attrs, "disabled"),
                     value: attr_val(&attrs, "value").map(str::to_owned),
@@ -473,7 +473,7 @@ pub(crate) fn parse_ssr_html_tree(html: &str) -> NativeSsrTree {
     }
 
     for sel in selects {
-        let base = ssr_select_base_value(&sel.options, sel.multiple, sel.size.as_deref());
+        let base = ssr_listbox_base_value(&sel.options, sel.multiple, sel.size.as_deref());
         tree.arena[sel.idx].live_control_value = Some(base.clone());
         tree.arena[sel.idx].base_control_value = Some(base);
     }

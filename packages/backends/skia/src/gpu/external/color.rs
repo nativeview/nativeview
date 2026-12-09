@@ -6,7 +6,7 @@ use skia_safe::{named_primaries, named_transfer_fn, ColorSpace, Image, ImageInfo
 
 /// Maps `frame`'s color primaries and transfer characteristics to a Skia CICP [`ColorSpace`].
 #[inline]
-pub(crate) fn select_frame_color_space(frame: &ExternalFrame) -> Option<ColorSpace> {
+pub(crate) fn resolve_frame_color_space(frame: &ExternalFrame) -> Option<ColorSpace> {
     let primaries = match frame.color_space_enum().unwrap_or(FrameColorSpace::Rec709) {
         FrameColorSpace::Bt2020 => named_primaries::CicpId::Rec2020,
         FrameColorSpace::DisplayP3 => named_primaries::CicpId::SMPTE_EG_432_1,

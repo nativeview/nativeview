@@ -59,9 +59,13 @@ fn fixture_tree_classifies_by_module_tree() {
         "tree",
         &[
             ("packages/backends/fake/Cargo.toml", "[package]\nname = \"fake\"\n"),
-            ("packages/backends/fake/src/lib.rs", "mod gpu;\nmod plain_tests;\n#[cfg(test)]\nmod lib_tests;\n"),
+            ("packages/backends/fake/src/lib.rs", "mod gpu;\nmod plain_tests;\nmod plain_dir_tests;\n#[cfg(test)]\nmod lib_tests;\n#[cfg(test)]\nmod tests;\n#[cfg(test)]\nmod unit_suite;\n"),
             ("packages/backends/fake/src/plain_tests.rs", "fn a() {}\n"),
+            ("packages/backends/fake/src/plain_dir_tests/mod.rs", "fn prod_in_test_dir() {}\n"),
             ("packages/backends/fake/src/lib_tests.rs", "fn golden_check() {}\n"),
+            ("packages/backends/fake/src/tests/mod.rs", "mod sub;\n"),
+            ("packages/backends/fake/src/tests/sub.rs", "fn select_check() {}\n"),
+            ("packages/backends/fake/src/unit_suite/mod.rs", "fn button_check() {}\n"),
             ("packages/backends/fake/src/x_tests.rs", "fn orphan() {}\n"),
             ("packages/backends/fake/src/gpu/mod.rs", "mod pool_tests;\n#[path = \"probe_impl.rs\"]\nmod probe;\n#[cfg(test)]\n#[path = \"t/check.rs\"]\nmod check;\n"),
             ("packages/backends/fake/src/gpu/pool_tests.rs", "// hidden logic\nfn image_cache_evict() {}\nfn more() {}\n"),
@@ -76,7 +80,11 @@ fn fixture_tree_classifies_by_module_tree() {
     let tree = scan_backend_tree(&fx.tree(), &kinds);
     let kind = |f: &str| tree.files.get(&format!("{SRC}{f}")).map(|f| f.kind);
     assert_eq!(kind("plain_tests.rs"), Some(RustFileKind::Production));
+    assert_eq!(kind("plain_dir_tests/mod.rs"), Some(RustFileKind::Production));
     assert_eq!(kind("lib_tests.rs"), Some(RustFileKind::Test));
+    assert_eq!(kind("tests/mod.rs"), Some(RustFileKind::Test));
+    assert_eq!(kind("tests/sub.rs"), Some(RustFileKind::Test));
+    assert_eq!(kind("unit_suite/mod.rs"), Some(RustFileKind::Test));
     assert_eq!(kind("gpu/pool_tests.rs"), Some(RustFileKind::Production), "a nested test-named file behind a plain mod is production");
     assert_eq!(kind("gpu/probe_impl.rs"), Some(RustFileKind::Production));
     assert_eq!(kind("gpu/inner.rs"), Some(RustFileKind::Production), "a #[path] file is mod-rs: its children sit beside it");
@@ -92,7 +100,10 @@ fn fixture_tree_classifies_by_module_tree() {
     let v = check_backend_submodules(&table, &tree, &[]);
     let at = |f: &str, needle: &str| v.iter().any(|v| v.path == format!("{SRC}{f}") && v.reason.contains(needle));
     assert!(at("plain_tests.rs", "test-named backend file is production"), "{:?}", reasons(&v));
+    assert!(at("plain_dir_tests/", "test-named backend file is production"), "{:?}", reasons(&v));
     assert!(!v.iter().any(|v| v.path.ends_with("lib_tests.rs")), "a cfg(test) file is exempt: {:?}", reasons(&v));
+    assert!(!v.iter().any(|v| v.path.ends_with("/tests/")), "a cfg(test) tests/ directory is exempt: {:?}", reasons(&v));
+    assert!(!v.iter().any(|v| v.path.ends_with("/unit_suite/")), "any cfg(test) directory is exempt: {:?}", reasons(&v));
     assert!(at("x_tests.rs", "no `mod` declaration reaches"), "{:?}", reasons(&v));
     assert!(at("gpu/hidden.rs", "no `mod` declaration reaches"), "{:?}", reasons(&v));
 

@@ -368,6 +368,20 @@ fn host_policy_rejects_copies() {
         hits("uint16_t font_weight = 400u;\n").is_empty(),
         "plain field defaults without max/min must not match MAX_* bound constants"
     );
+    assert!(
+        hits("double _wbTemperatureK = 5500.0;\n").is_empty(),
+        "plain field defaults without min/max must not match family-prefixed *_MIN_* bound constants"
+    );
+    assert_eq!(
+        hits("double minWbTemperatureK = 2500.0;\n"),
+        [("CAMERA_MIN_WB_TEMPERATURE_K", 1)],
+        "drifted family-prefixed *_MIN_* bound copies are still caught"
+    );
+    assert_eq!(
+        hits("double wbTemperatureK = 2000.0;\n"),
+        [("CAMERA_MIN_WB_TEMPERATURE_K", 1)],
+        "exact policy values are still caught even without a min/max stem"
+    );
     assert_eq!(
         hits("uint16_t max_span_font_weight = 900u;\n"),
         [("MAX_TEXT_INPUT_SPAN_FONT_WEIGHT", 1)],

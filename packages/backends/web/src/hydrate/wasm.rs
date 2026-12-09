@@ -6,7 +6,7 @@ use nativeview_store::NodeStore;
 use wasm_bindgen::JsCast;
 
 use crate::hydrate::{
-    collapse_ascii_whitespace, pair_ssr_dom, select_display_size_is_one, HydratedControlState,
+    collapse_ascii_whitespace, pair_ssr_dom, listbox_display_size_is_one, HydratedControlState,
     HydrationPass, HydrationReport, SsrDomTree,
 };
 use crate::{StyleSheetCache, WebBackend};
@@ -224,9 +224,9 @@ fn find_hydrate_root(container: &web_sys::Element) -> Option<web_sys::Element> {
 
 /// Server-rendered `<select>` value from its markup alone (HTML selectedness algorithm, zero `Vec`
 /// allocations and at most one JS string read on the single winning `<option>`).
-fn select_markup_value(select: &web_sys::Element) -> String {
+fn listbox_markup_value(select: &web_sys::Element) -> String {
     let multiple = select.has_attribute("multiple");
-    let display_size_one = select_display_size_is_one(select.get_attribute("size").as_deref());
+    let display_size_one = listbox_display_size_is_one(select.get_attribute("size").as_deref());
     let mut winner: Option<web_sys::Element> = None;
     let mut winner_selected = false;
 
@@ -330,7 +330,7 @@ impl SsrDomTree for LiveDom {
     fn control_state(&self, el: &web_sys::Element, tag: &str) -> HydratedControlState {
         let base = match tag {
             "textarea" => el.text_content().unwrap_or_default(),
-            "select" => select_markup_value(el),
+            "select" => listbox_markup_value(el),
             _ => el.get_attribute("value").unwrap_or_default(),
         };
         let local = crate::read_dom_control_value(el).unwrap_or_else(|| base.clone());
