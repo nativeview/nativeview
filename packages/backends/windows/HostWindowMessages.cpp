@@ -187,6 +187,7 @@ LRESULT NvWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPAR
     case WM_HSCROLL:
     case WM_VSCROLL:
     case WM_NOTIFY:
+    case WM_DRAWITEM:
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORSTATIC: {
       intptr_t native_res = 0;
