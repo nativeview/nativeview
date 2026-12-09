@@ -243,8 +243,16 @@ void WinWebViewHost::loadHtml(NvSurfaceToken surface, uint32_t sessionId, std::s
     }
   }
   if (wv2 != nullptr) {
+    {
+      std::lock_guard<std::mutex> lock(s->mu);
+      ++s->expected_html_navs;
+    }
     const std::wstring whtml = utf8_to_wide(html);
-    (void)wv2->lpVtbl->NavigateToString(wv2, whtml.c_str());
+    const HRESULT nhr = wv2->lpVtbl->NavigateToString(wv2, whtml.c_str());
+    if (FAILED(nhr)) {
+      std::lock_guard<std::mutex> lock(s->mu);
+      if (s->expected_html_navs > 0u) --s->expected_html_navs;
+    }
     wv2->lpVtbl->Release(wv2);
   }
 #else

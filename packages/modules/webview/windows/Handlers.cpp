@@ -136,18 +136,36 @@ HRESULT STDMETHODCALLTYPE nav_start_invoke(NavStartingHandler* self, abi::ICoreW
     url = wide_to_utf8(raw_uri);
     ::CoTaskMemFree(raw_uri);
   }
+  bool allowed_html_data = false;
   if (!wv::is_safe_url(url)) {
-    (void)args->lpVtbl->put_Cancel(args, TRUE);
-    return S_OK;
+    BOOL user_init = FALSE;
+    (void)args->lpVtbl->get_IsUserInitiated(args, &user_init);
+    if (user_init == FALSE && wv::starts_with_ignore_ascii_case(url, "data:text/html")) {
+      std::lock_guard<std::mutex> lock(s->mu);
+      if (s->expected_html_navs > 0u) {
+        --s->expected_html_navs;
+        allowed_html_data = true;
+      }
+    }
+    if (!allowed_html_data) {
+      (void)args->lpVtbl->put_Cancel(args, TRUE);
+      return S_OK;
+    }
   }
   NvSurfaceToken owner{};
   uint32_t sid = 0u;
+  std::string reported_url;
   std::shared_ptr<WinWebViewRegistry> reg;
   {
     std::lock_guard<std::mutex> lock(s->mu);
     s->is_loading = true;
     s->progress_bps = 1000u;
-    s->last_url = url;
+    if (!allowed_html_data) {
+      s->last_url = url;
+    } else if (s->last_url.empty()) {
+      s->last_url = "about:blank";
+    }
+    reported_url = s->last_url;
     owner = s->owner;
     sid = s->session_id;
     reg = s->registry.lock();
@@ -155,7 +173,7 @@ HRESULT STDMETHODCALLTYPE nav_start_invoke(NavStartingHandler* self, abi::ICoreW
   if (reg && owner.surface_id != 0u) {
     const NvDirectEventSink sink = reg->sink();
     if (sink.emit_fn != nullptr) {
-      (void)hy::WebViewHostRegistration::pushLoadStart(sink, owner, sid, url);
+      (void)hy::WebViewHostRegistration::pushLoadStart(sink, owner, sid, reported_url);
     }
   }
   return S_OK;
@@ -448,8 +466,16 @@ HRESULT STDMETHODCALLTYPE ctrl_invoke(CreateCtrlHandler* self, HRESULT hr,
       if (has_done) (void)wv2->lpVtbl->remove_NavigationCompleted(wv2, tok_done);
       if (has_msg) (void)wv2->lpVtbl->remove_WebMessageReceived(wv2, tok_msg);
     } else if (has_html) {
+      {
+        std::lock_guard<std::mutex> lock(s->mu);
+        ++s->expected_html_navs;
+      }
       const std::wstring whtml = utf8_to_wide(pending_html);
-      (void)wv2->lpVtbl->NavigateToString(wv2, whtml.c_str());
+      const HRESULT nhr = wv2->lpVtbl->NavigateToString(wv2, whtml.c_str());
+      if (FAILED(nhr)) {
+        std::lock_guard<std::mutex> lock(s->mu);
+        if (s->expected_html_navs > 0u) --s->expected_html_navs;
+      }
     } else if (!initial_url.empty()) {
       const std::wstring wurl = utf8_to_wide(initial_url);
       (void)wv2->lpVtbl->Navigate(wv2, wurl.c_str());

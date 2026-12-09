@@ -56,6 +56,7 @@ struct WinWebViewSession {
   bool has_tok_web_msg = false;
   bool init_started = false;
   bool ctrl_init_started = false;
+  uint32_t expected_html_navs = 0u;
 #endif
 };
 
