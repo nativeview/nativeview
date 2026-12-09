@@ -57,8 +57,26 @@ if(NV_HOST_CXX_BUILD_TESTS)
   add_executable(nv_host_c11_test tests/c11.c)
   set_target_properties(nv_host_c11_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
-  foreach(_suite ascii xxh64 bin_codec wire_codec hot_patch_ws table_scene session_mock top_layer_policy close_key_press generated resource_users view_prealloc font_variations_wide_color leaf_measure)
-    add_executable(nv_host_${_suite}_test tests/${_suite}.cpp)
+  foreach(_entry
+    ascii:codec/ascii
+    xxh64:codec/xxh64
+    bin_codec:codec/bin
+    wire_codec:codec/wire
+    hot_patch_ws:codec/hot_patch_ws
+    table_scene:scene/table
+    session_mock:runtime/session_mock
+    top_layer_policy:top_layer_policy
+    close_key_press:scene/close_key_press
+    generated:generated
+    resource_users:scene/resource_users
+    view_prealloc:runtime/view_prealloc
+    font_variations_wide_color:scene/font_variations_wide_color
+    leaf_measure:scene/leaf_measure
+  )
+    string(REPLACE ":" ";" _parts "${_entry}")
+    list(GET _parts 0 _suite)
+    list(GET _parts 1 _src)
+    add_executable(nv_host_${_suite}_test tests/${_src}.cpp)
     set_target_properties(nv_host_${_suite}_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
   endforeach()
 
@@ -133,9 +151,25 @@ if(NV_HOST_CXX_BUILD_TESTS)
 
   if(NV_HOST_CXX_WITH_RUNTIME)
     include("${CMAKE_CURRENT_SOURCE_DIR}/../../../cxx/cmake/NvRuntime.cmake")
-    foreach(_suite runtime_session runtime_hooks runtime_scene_builder retained_tree retained_tree_batch retained_tree_chrome retained_tree_contents retained_tree_top_layer scene_text_slab window_manager component_registry managed_window_ops)
+    foreach(_entry
+      runtime_session:runtime/session
+      runtime_hooks:runtime/hooks
+      runtime_scene_builder:runtime/scene_builder
+      retained_tree:retained_tree/core
+      retained_tree_batch:retained_tree/batch
+      retained_tree_chrome:retained_tree/chrome
+      retained_tree_contents:retained_tree/contents
+      retained_tree_top_layer:retained_tree/top_layer
+      scene_text_slab:scene/text_slab
+      window_manager:runtime/window_manager
+      component_registry:runtime/component_registry
+      managed_window_ops:runtime/managed_window_ops
+    )
+      string(REPLACE ":" ";" _parts "${_entry}")
+      list(GET _parts 0 _suite)
+      list(GET _parts 1 _src)
       set(_target nv_host_${_suite}_test)
-      add_executable(${_target} tests/${_suite}.cpp)
+      add_executable(${_target} tests/${_src}.cpp)
       set_target_properties(${_target} PROPERTIES
         CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
       target_include_directories(${_target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests/support/include")
@@ -151,9 +185,17 @@ if(NV_HOST_CXX_BUILD_TESTS)
     # Retained-view host stack (`Nv02Writer`, `RetainedTree`, `HostSession`, app modules).
     include("${CMAKE_CURRENT_SOURCE_DIR}/../../../cxx/cmake/NvHostFixtures.cmake")
     nv_add_app_module_fixtures(nv_host_fixture)
-    foreach(_suite runtime session policy events)
+    foreach(_entry
+      runtime:runtime/core
+      session:runtime/retained_session
+      policy:runtime/policy
+      events:runtime/events
+    )
+      string(REPLACE ":" ";" _parts "${_entry}")
+      list(GET _parts 0 _suite)
+      list(GET _parts 1 _src)
       set(_target nv_host_${_suite}_test)
-      add_executable(${_target} tests/${_suite}.cpp)
+      add_executable(${_target} tests/${_src}.cpp)
       set_target_properties(${_target} PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
       target_include_directories(${_target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests/support/include")
       target_link_libraries(${_target} PRIVATE nv_host_cxx nv::runtime)

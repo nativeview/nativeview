@@ -28,13 +28,13 @@ import {
   typeIntoInput,
   waitForCondition,
 } from "./helpers.mjs";
-import { capturePng } from "./kitchen_sink_behavioral.mjs";
+import { capturePng } from "./kitchen_sink/behavioral.mjs";
 import { onlySuite } from "./only_suites.mjs";
-import { runPairAndSsrSuites } from "./pair_and_ssr.mjs";
-import { runHostServicesSuite, runInspectorAndPanicProbe } from "./services.mjs";
-import { runSsgSnapshotSuite } from "./ssg_snapshot.mjs";
-import { runStudioDesktopAndResponsiveSuites } from "./studio_desktop.mjs";
-import { runKitchenSinkAndStudioViewSuites } from "./studio_views.mjs";
+import { runPairAndSsrSuites } from "./studio/pair_and_ssr.mjs";
+import { runHostServicesSuite, runInspectorAndPanicProbe } from "./studio/services.mjs";
+import { runSsgSnapshotSuite } from "./studio/ssg_snapshot.mjs";
+import { runStudioDesktopAndResponsiveSuites } from "./studio/desktop.mjs";
+import { runKitchenSinkAndStudioViewSuites } from "./studio/views.mjs";
 
 const PKG_DIR = path.join(WEB_SHELL_DIR, "pkg");
 // hosts/web-shell/build.sh bundles: one production bundle per app + the dev bundle (pairing, probes).

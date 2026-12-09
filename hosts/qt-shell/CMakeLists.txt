@@ -35,25 +35,25 @@ nv_add_app_module_fixtures(nv_qt_fixture)
 add_executable(nv_qt_shell_test
   tests/basic.cpp
   tests/lifecycle.cpp
-  tests/input_scroll.cpp
-  tests/text_input_spans.cpp
-  tests/widget_top_layer.cpp
-  tests/shadow.cpp
-  tests/a11y_media.cpp
-  tests/canvas_pair.cpp
-  tests/svg.cpp
-  tests/components.cpp
-  tests/button.cpp
-  tests/toggle_progress.cpp
-  tests/checkbox_slider.cpp
-  tests/select_date_picker.cpp
-  tests/segmented_color_picker.cpp
-  tests/time_picker_stepper.cpp
-  tests/leaf_measure_pointer_parity.cpp
+  tests/rendering/input_scroll.cpp
+  tests/controls/text_input_spans.cpp
+  tests/rendering/widget_top_layer.cpp
+  tests/rendering/shadow.cpp
+  tests/rendering/a11y_media.cpp
+  tests/rendering/canvas_pair.cpp
+  tests/rendering/svg.cpp
+  tests/controls/components.cpp
+  tests/controls/button.cpp
+  tests/controls/toggle_progress.cpp
+  tests/controls/checkbox_slider.cpp
+  tests/controls/select_date_picker.cpp
+  tests/controls/segmented_color_picker.cpp
+  tests/controls/time_picker_stepper.cpp
+  tests/rendering/leaf_measure_pointer_parity.cpp
   tests/window_manager.cpp
   tests/direct_modules.cpp
-  tests/webview_video.cpp
-  tests/desktop_menu.cpp
+  tests/platform/webview_video.cpp
+  tests/platform/desktop_menu.cpp
   tests/conformance.cpp
 )
 nv_set_desktop_warnings(nv_qt_shell_test QT_MSVC)
@@ -164,15 +164,15 @@ if(TARGET nv::backend_qt_quick)
   target_link_libraries(nv_qt_backend_consumer_check PRIVATE nv::backend_qt_quick)
 
   add_executable(nv_qt_quick_test
-    tests/quick.cpp
-    tests/quick_input.cpp
-    tests/quick_text_input_spans.cpp
-    tests/quick_top_layer.cpp
-    tests/quick_media_canvas.cpp
-    tests/quick_svg.cpp
-    tests/quick_components.cpp
-    tests/quick_button.cpp
-    tests/quick_leaf_measure_pointer_parity.cpp
+    tests/quick/core.cpp
+    tests/quick/input.cpp
+    tests/quick/text_input_spans.cpp
+    tests/quick/top_layer.cpp
+    tests/quick/media_canvas.cpp
+    tests/quick/svg.cpp
+    tests/quick/components.cpp
+    tests/quick/button.cpp
+    tests/quick/leaf_measure_pointer_parity.cpp
   )
   nv_set_desktop_warnings(nv_qt_quick_test QT_MSVC)
   nv_use_app_module_fixtures(nv_qt_quick_test nv_qt_fixture)

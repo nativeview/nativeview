@@ -6,10 +6,9 @@ import android.os.Handler;
 import android.os.PerformanceHintManager;
 import android.os.Process;
 import android.view.Choreographer;
-import android.view.Display;
 import android.view.View;
-import android.view.WindowManager;
 
+import io.github.nativeview.android.internal.NvViewPreallocPool;
 import io.github.nativeview.host.FrameScheduler;
 
 import java.lang.ref.WeakReference;
@@ -24,7 +23,7 @@ import java.lang.ref.WeakReference;
  * {@code AFTER_MS} or {@code IDLE} for zero idle power drain.
  */
 public final class NvAndroidFrameScheduler implements FrameScheduler {
-    static final long DEFAULT_FRAME_BUDGET_NANOS = 16_666_666L;
+    static final long DEFAULT_FRAME_BUDGET_NANOS = NvViewPreallocPool.DEFAULT_FRAME_BUDGET_NANOS;
 
     /** Pluggable OS performance/frame-rate hint sink (real Android ADPF+VRR in prod, spy in tests). */
     interface FrameHintBridge {
@@ -82,27 +81,12 @@ public final class NvAndroidFrameScheduler implements FrameScheduler {
 
     /** Converts a display refresh rate in Hz into a nanosecond frame budget (clamped `[1, 1000]` Hz). */
     static long targetFrameNanosForRefreshRate(float refreshHz) {
-        if (!Float.isFinite(refreshHz) || refreshHz < 1f) return DEFAULT_FRAME_BUDGET_NANOS;
-        final double clamped = Math.min(1000.0, refreshHz);
-        return Math.max(1_000_000L, (long) (1_000_000_000.0 / clamped));
+        return NvViewPreallocPool.targetFrameNanosForRefreshRate(refreshHz);
     }
 
     /** Resolves the active display's frame budget in nanoseconds (falls back to 60 Hz when unavailable). */
     static long resolveDisplayFrameBudgetNanos(View view, Context context) {
-        Display display = view != null ? view.getDisplay() : null;
-        if (display == null && context != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            try { display = context.getDisplay(); } catch (UnsupportedOperationException ignored) {}
-        }
-        if (display == null && context != null) {
-            final WindowManager wm = context.getSystemService(WindowManager.class);
-            if (wm != null) display = readLegacyDefaultDisplay(wm);
-        }
-        return display != null ? targetFrameNanosForRefreshRate(display.getRefreshRate()) : DEFAULT_FRAME_BUDGET_NANOS;
-    }
-
-    @SuppressWarnings("deprecation")
-    private static Display readLegacyDefaultDisplay(WindowManager wm) {
-        return wm.getDefaultDisplay();
+        return NvViewPreallocPool.resolveDisplayFrameBudgetNanos(view, context);
     }
 
     @Override

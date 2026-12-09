@@ -1,4 +1,4 @@
-import { runContainerQuerySuite } from "../container_query.mjs";
+import { runContainerQuerySuite } from "./container_query.mjs";
 import { capturePng, findByTestId, getRect } from "./helpers.mjs";
 
 /**

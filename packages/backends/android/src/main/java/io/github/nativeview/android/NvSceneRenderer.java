@@ -9,10 +9,9 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.widget.FrameLayout;
-import android.widget.HorizontalScrollView;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
+import io.github.nativeview.android.internal.*;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.RuntimeSurface;
@@ -65,14 +64,11 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     private final SceneSemantics.Tables tables = new SceneSemantics.Tables();
     private final SceneSemantics.TextStyle textStyle = new SceneSemantics.TextStyle();
     private final List<View> desired = new ArrayList<>();
-    /** Scroll nodes whose applied runtime offset is non-zero (reset when they leave `scroll_offsets`). */
-    private final List<NvViewNode> scrolled = new ArrayList<>();
+    private final NvScrollSync scrollSync = new NvScrollSync();
     /** Node indexes whose child list must be reconciled this frame ({@code relinkPass}: by index). */
     private int[] relink = new int[16];
     private int relinkCount;
     private int[] relinkPass = new int[16];
-    /** Scroll nodes whose content box must be re-sized this frame (once each, after placing). */
-    private final List<NvViewNode> sizeScrolls = new ArrayList<>();
     /** Counts applied frames: per-frame "done already" stamps compare against it. */
     private int pass;
     /** True while a frame is applied: listener callbacks are renderer-caused, not user input. */
@@ -195,7 +191,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             }
             if (prealloc.isClosed()) return;
             overlayLayer.reconcile(s, nodes, surface, density, focusedBefore, this, forceFull);
-            applyScrollOffsets(s);
+            scrollSync.applyScrollOffsets(this, s);
             lastFrameId = s.frameId();
             lastEpoch = s.sceneEpoch();
         } finally {
@@ -223,7 +219,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         for (int i = 1; i < s.nodeCapacity() && !prealloc.isClosed(); i++) {
             if (s.isLive(i) && !s.isInline(i) && !SceneSemantics.displayContents(s, i)) place(s, i, forcePlace);
         }
-        if (!prealloc.isClosed()) sizeScrollContents(s);
+        if (!prealloc.isClosed()) scrollSync.sizeScrollContents(s, density);
     }
 
     /** Only what changed since the previous frame. */
@@ -252,7 +248,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         for (int k = 0; k < relinkCount; k++) reconcileChildren(s, relink[k]);
         for (int d = 0; d < s.dirtyCount(); d++) place(s, s.dirtyIndex(d), false);
         for (int m = 0; m < s.movedCount(); m++) place(s, s.movedIndex(m), false);
-        sizeScrollContents(s);
+        scrollSync.sizeScrollContents(s, density);
         if (s.dirtyResourceCount() > 0) {
             NvViewStyle.syncDirtyCoreResources(s, surface, root, rootStyle, nodes, tables, textStyle, density, fontScale);
             if (components.hasActiveComponents()) components.notifyDirtyResources(s, surface, density);
@@ -263,66 +259,6 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         if (upsert(s, surface, idx, false)) relink(s, SceneSemantics.boxParentIndex(s, idx));
         relink(s, idx);
         place(s, idx, false);
-    }
-
-    /**
-     * Runtime / app scroll positions (`scroll_offsets`, O(scrolled containers)): scroll-to and
-     * restore reach the views; a user scroll already synced through `scrollBy` is a no-op here.
-     */
-    private void applyScrollOffsets(SceneReader s) {
-        for (int k = scrolled.size() - 1; k >= 0; k--) {
-            final NvViewNode n = scrolled.get(k);
-            if (s.scrollIndexOf(n.id) < 0) scrollTo(n, 0f, 0f);
-        }
-        scrolled.clear();
-        for (int k = 0; k < s.scrollCount(); k++) {
-            final NvViewNode n = nodes.get(s.scrollNodeId(k));
-            if (n == null || n.kind != Kind.SCROLL) continue;
-            scrollTo(n, s.scrollX(n.id), s.scrollY(n.id));
-            if (n.scrollX != 0f || n.scrollY != 0f) scrolled.add(n);
-        }
-    }
-
-    /**
-     * Shows runtime offset {@code (x, y)}. A view not laid out yet (new, or its content box just
-     * re-sized) would clamp it against stale bounds, so it is applied after the next layout
-     * instead; either way the scroll it causes is not user input.
-     */
-    private void scrollTo(NvViewNode n, float x, float y) {
-        final boolean changed = NvViewStyle.scrollPositionDiffers(n, x, y, density);
-        n.scrollX = x;
-        n.scrollY = y;
-        if (changed) NvBoxViews.cancelScrollSettle(n.view);
-        final View outer = n.view;
-        if (outer.isLaidOut() && !outer.isLayoutRequested()) {
-            showScroll(n);
-            return;
-        }
-        if (n.scrollPending) return;  // the pending layout applies the latest offset
-        n.scrollPending = true;
-        outer.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
-            @Override
-            public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
-                v.removeOnLayoutChangeListener(this);
-                n.scrollPending = false;
-                if (nodes.get(n.id) != n) return;  // dropped meanwhile
-                quietly(() -> showScroll(n));
-            }
-        });
-    }
-
-    /**
-     * Every axis setting scrolls programmatically: `NONE` is a clipping frame ({@code overflow:
-     * hidden}), which a plain {@link View#scrollTo} shifts like a scroll-to on the web.
-     */
-    private void showScroll(NvViewNode n) {
-        final View outer = n.view;
-        if (n.axes == NvTables.Values.ScrollAxes.BOTH) {
-            outer.scrollTo(0, NvViewStyle.px(n.scrollY, density));
-            ((ViewGroup) outer).getChildAt(0).scrollTo(NvViewStyle.px(n.scrollX, density), 0);
-        } else {
-            outer.scrollTo(NvViewStyle.px(n.scrollX, density), NvViewStyle.px(n.scrollY, density));
-        }
     }
 
     /** Queues node {@code index}'s child list for this frame (once; leaves have none to link). */
@@ -353,7 +289,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         overlayLayer.clear();
         overlayLayer.contentRoot().setEnabled(true);
         components.clearComponents();
-        scrolled.clear();
+        scrollSync.clear();
         lastFrameId = 0L;
     }
 
@@ -390,7 +326,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         final NvViewNode n = nodes.remove(nodeId);
         if (n == null) return;
         byView.remove(n.view);
-        scrolled.remove(n);
+        scrollSync.remove(n);
         if (n.kind == Kind.SCROLL) NvBoxViews.cancelScrollSettle(n.view);
         if (n.style.focusBound) { n.view.setOnFocusChangeListener(null); n.style.focusBound = false; }
         NvViewStyle.clearBoxOutline(n.view, n.style);
@@ -444,53 +380,12 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     private NvViewNode create(Kind kind, int axes, int id, FrameHost surface) {
         switch (kind) {
             case TEXT: return new NvViewNode(id, kind, prealloc.acquireText(context), null, 0);
-            case SCROLL: return scroll(id, axes, surface);
+            case SCROLL: return scrollSync.createScroll(this, id, axes, surface);
             default: {
                 final NvBoxViews.BoxFrameLayout frame = prealloc.acquireBox(context);
                 return new NvViewNode(id, kind, frame, frame, 0);
             }
         }
-    }
-
-    /** Scroll container for `nv.scroll.axes` (`VERTICAL`, `HORIZONTAL`, `BOTH`, or clipping `NONE`). */
-    private NvViewNode scroll(int id, int axes, FrameHost surface) {
-        final FrameLayout content = prealloc.acquireBox(context);
-        final ViewGroup[] views = NvBoxViews.buildScrollViews(context, prealloc, axes, content);
-        final ViewGroup outer = views[0], across = views[1], down = views[2];
-        final NvViewNode node = new NvViewNode(id, Kind.SCROLL, outer, content, axes);
-        if (down != null) listen(down, node, content, across, down, surface);
-        if (across != null && across != down) listen(across, node, content, across, down, surface);
-        return node;
-    }
-
-    private void listen(View scroller, NvViewNode node, FrameLayout content, View across, View down, FrameHost surface) {
-        scroller.setOnScrollChangeListener((v, x, y, oldX, oldY) -> {
-            if (reconciling || (x == oldX && y == oldY)) return;  // content resizes clamp scroll too
-            if (scroller instanceof NvBoxViews.ScrollSettleTarget) ((NvBoxViews.ScrollSettleTarget) scroller).notifyUserScrollChanged();
-            surface.scrollBy(node.id, (x - oldX) / density, (y - oldY) / density);
-            surface.send(r -> r.scroll(node.id, now(), across.getScrollX() / density, down.getScrollY() / density,
-                    content.getWidth() / density, content.getHeight() / density));
-        });
-        if (scroller instanceof NvBoxViews.ScrollSettleTarget) {
-            ((NvBoxViews.ScrollSettleTarget) scroller).setOnUserScrollSettled(() -> onUserScrollSettled(node, across, down, surface));
-        }
-    }
-
-    private void onUserScrollSettled(NvViewNode n, View across, View down, FrameHost surface) {
-        if (reconciling || nodes.get(n.id) != n || !n.scrollPaging || isSubtreeDisabled(n.view)) return;
-        final float vpW = across != null && across.getWidth() > 0 ? across.getWidth() / density : n.w;
-        final float vpH = down != null && down.getHeight() > 0 ? down.getHeight() / density : n.h;
-        final float cw = Math.max(vpW, n.content.getWidth() / density), ch = Math.max(vpH, n.content.getHeight() / density);
-        final float cx = across != null ? across.getScrollX() / density : 0f, cy = down != null ? down.getScrollY() / density : 0f;
-        final float sx = (n.axes == NvTables.Values.ScrollAxes.HORIZONTAL || n.axes == NvTables.Values.ScrollAxes.BOTH) ? SceneSemantics.pagingSnapAxis(cx, vpW, cw) : cx;
-        final float sy = (n.axes == NvTables.Values.ScrollAxes.VERTICAL || n.axes == NvTables.Values.ScrollAxes.BOTH) ? SceneSemantics.pagingSnapAxis(cy, vpH, ch) : cy;
-        if (Math.abs(sx - cx) > 0.5f || Math.abs(sy - cy) > 0.5f) {
-            quietly(() -> { n.scrollX = sx; n.scrollY = sy; showScroll(n); });
-            surface.scrollBy(n.id, sx - cx, sy - cy);
-            surface.send(r -> r.scroll(n.id, now(), sx, sy, cw, ch));
-        }
-        if (n.scrollPaging && n.wantsScrollSnap && nodes.get(n.id) == n && !isSubtreeDisabled(n.view))
-            surface.send(r -> r.scrollSnap(n.id, now(), sx, sy, cw, ch));
     }
 
     void bindPress(NvViewNode n, boolean pressable, FrameHost surface) {
@@ -534,7 +429,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         });
     }
 
-    private boolean isSubtreeDisabled(View view) { return NvViewStyle.isSubtreeDisabled(view, root); }
+    boolean isSubtreeDisabled(View view) { return NvViewStyle.isSubtreeDisabled(view, root); }
 
     private void reconcileChildren(SceneReader s, int i) {
         final NvViewNode parent = i == SceneSemantics.ROOT_INDEX ? null : nodes.get(s.nodeId(i));
@@ -599,10 +494,10 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         final float y = SceneSemantics.finite(s.y(i) - (nested ? s.y(parentIndex) : 0f), 0f);
         final float w = Math.max(0f, SceneSemantics.finite(s.width(i), 0f));
         final float h = Math.max(0f, SceneSemantics.finite(s.height(i), 0f));
-        if (n.kind == Kind.SCROLL) sizeScrollOnce(n);
+        if (n.kind == Kind.SCROLL) scrollSync.sizeScrollOnce(n, pass);
         if (nested) {
             final NvViewNode parent = nodes.get(s.nodeId(parentIndex));
-            if (parent != null && parent.kind == Kind.SCROLL) sizeScrollOnce(parent);
+            if (parent != null && parent.kind == Kind.SCROLL) scrollSync.sizeScrollOnce(parent, pass);
         }
         final int wPx = NvViewStyle.px(w, density);
         NvViewStyle.bindTextHandoff(n, textMeasurer, wPx);
@@ -617,32 +512,5 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         lp.gravity = Gravity.TOP | Gravity.START; n.view.setLayoutParams(lp);
     }
 
-    private void sizeScrollOnce(NvViewNode n) { if (n.sizedPass != pass) { n.sizedPass = pass; sizeScrolls.add(n); } }
-
-    /** Sizes each queued scroll content box once: O(children) per container, not per moved child. */
-    private void sizeScrollContents(SceneReader s) {
-        for (int k = 0; k < sizeScrolls.size(); k++) {
-            final NvViewNode n = sizeScrolls.get(k);
-            final int i = s.resolve(n.id);
-            if (i > 0) sizeScrollContent(s, i, n);
-        }
-        sizeScrolls.clear();
-    }
-
-    /** A scroll content box spans the container and every child (relative to the container). */
-    private void sizeScrollContent(SceneReader s, int i, NvViewNode n) {
-        float right = Math.max(0f, SceneSemantics.finite(s.width(i), 0f));
-        float bottom = Math.max(0f, SceneSemantics.finite(s.height(i), 0f));
-        for (int k = 0; k < s.childCount(i); k++) {
-            final int c = s.resolve(s.childId(i, k));
-            if (c < 0 || s.isInline(c)) continue;
-            right = Math.max(right, SceneSemantics.finite(s.x(c) - s.x(i) + s.width(c), 0f));
-            bottom = Math.max(bottom, SceneSemantics.finite(s.y(c) - s.y(i) + s.height(c), 0f));
-        }
-        final ViewGroup.LayoutParams lp = n.content.getLayoutParams();
-        final int rw = NvViewStyle.px(right, density), bh = NvViewStyle.px(bottom, density);
-        if (lp == null || (lp.width == rw && lp.height == bh)) return;
-        lp.width = rw; lp.height = bh; n.content.setLayoutParams(lp);
-    }
     static long now() { return System.nanoTime() / 1000L; }
 }

@@ -5,6 +5,9 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
 
+import io.github.nativeview.android.internal.NvViewA11y;
+import io.github.nativeview.android.internal.NvViewNode;
+import io.github.nativeview.android.internal.NvViewStyle;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.LeafMeasure;

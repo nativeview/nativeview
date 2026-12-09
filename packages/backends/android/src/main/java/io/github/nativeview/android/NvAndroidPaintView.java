@@ -8,6 +8,7 @@ import android.content.Context;
 import android.view.MotionEvent;
 import android.widget.FrameLayout;
 
+import io.github.nativeview.android.internal.NvBoxViews;
 import io.github.nativeview.host.ClipGeometry;
 
 /**
@@ -20,7 +21,7 @@ import io.github.nativeview.host.ClipGeometry;
  * stacking order). {@link NvPaintLayer#FOREGROUND} components paint in {@link #onDrawForeground}
  * above children and borders. Child nodes lay out natively inside this {@link FrameLayout}.
  */
-public final class NvAndroidPaintView extends FrameLayout implements NvBoxViews.PointerEventsTarget, NvBoxViews.ClipShapeTarget {
+public final class NvAndroidPaintView extends FrameLayout implements NvBoxViews.PointerEventsTarget, NvBoxViews.ClipShapeTarget, NvBoxViews.BorderStrokeTarget {
     private final java.util.function.Consumer<Canvas> superDraw = super::draw;
     private final NvBoxViews.ClipShapeHelper clipHelper = new NvBoxViews.ClipShapeHelper();
     private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -65,7 +66,8 @@ public final class NvAndroidPaintView extends FrameLayout implements NvBoxViews.
     public int nodeId() { return nodeId; }
 
     /** Updates the border stroke drawn after {@link NvPaintLayer#BEFORE_BORDERS} paint. */
-    void setBoxBorder(int borderArgb, float borderWidthPx, float borderRadiusPx, boolean continuous) {
+    @Override
+    public void setBoxBorder(int borderArgb, float borderWidthPx, float borderRadiusPx, boolean continuous) {
         final float w = Float.isFinite(borderWidthPx) && borderWidthPx > 0f ? borderWidthPx : 0f;
         final float r = Float.isFinite(borderRadiusPx) && borderRadiusPx > 0f ? borderRadiusPx : 0f;
         if (this.borderArgb == borderArgb

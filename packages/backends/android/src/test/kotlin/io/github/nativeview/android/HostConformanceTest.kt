@@ -1,5 +1,6 @@
 package io.github.nativeview.android
 
+import io.github.nativeview.android.internal.*
 import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Canvas

@@ -2,8 +2,8 @@
 // Word-table keys, schema hashes, default rows, field specs, and resource kinds for
 // `TableReader`. A `0xFF` word / bit means "none".
 {% if core %}
-import { Key64 } from '../key64.ts';
-import { FieldKind, FieldSpec, OptEncoding } from '../table_reader.ts';
+import { Key64 } from '../codec/key64.ts';
+import { FieldKind, FieldSpec, OptEncoding } from '../scene/table_reader.ts';
 
 /** Key, row width, and field specs of one generated word table. */
 export interface NvTableInfo {

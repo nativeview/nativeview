@@ -4,16 +4,16 @@
  * Node's type stripping and by any bundler.
  */
 export * from './codecs.ts';
-export * from './direct_hybrid.ts';
-export * from './direct_wasm.ts';
-export * from './event_batch.ts';
+export * from './runtime/direct_hybrid.ts';
+export * from './runtime/direct_wasm.ts';
+export * from './runtime/event_batch.ts';
 export * from './generated/nv_abi.generated.ts';
 export * from './generated/nv_tables.generated.ts';
 export * from './generated/scene_facts.generated.ts';
-export * from './overlay_slab.ts';
-export * from './scene_layout.ts';
-export * from './scene_reader.ts';
-export { SceneError } from './scene_slabs.ts';
-export type { SceneErrorKind, SceneSlabs } from './scene_slabs.ts';
-export * from './table_reader.ts';
-export { utf8ByteLen } from './utf8.ts';
+export * from './scene/overlay_slab.ts';
+export * from './scene/layout.ts';
+export * from './scene/reader.ts';
+export { SceneError } from './scene/slabs.ts';
+export type { SceneErrorKind, SceneSlabs } from './scene/slabs.ts';
+export * from './scene/table_reader.ts';
+export { utf8ByteLen } from './codec/utf8.ts';

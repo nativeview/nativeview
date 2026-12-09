@@ -1,5 +1,6 @@
 package io.github.nativeview.android
 
+import io.github.nativeview.android.internal.*
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View

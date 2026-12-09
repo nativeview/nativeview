@@ -1,5 +1,6 @@
 package io.github.nativeview.android
 
+import io.github.nativeview.android.internal.*
 import android.graphics.Color as AndroidColor
 import android.graphics.ColorSpace as AndroidColorSpace
 import android.view.View

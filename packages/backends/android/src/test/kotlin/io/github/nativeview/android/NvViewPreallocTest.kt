@@ -1,5 +1,6 @@
 package io.github.nativeview.android
 
+import io.github.nativeview.android.internal.*
 import android.app.Activity
 import android.content.ComponentCallbacks2
 import android.content.Context

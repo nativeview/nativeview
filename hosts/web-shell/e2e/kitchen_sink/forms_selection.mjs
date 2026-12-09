@@ -1,5 +1,5 @@
-import { runCoreControlsSuite } from "../core_controls.mjs";
-import { runNativeControlsSuite } from "../native_controls.mjs";
+import { runCoreControlsSuite } from "../controls/core.mjs";
+import { runNativeControlsSuite } from "../controls/native.mjs";
 import { capturePng, findByTestId, setViewport } from "./helpers.mjs";
 
 /**

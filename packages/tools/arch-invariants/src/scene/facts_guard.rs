@@ -22,10 +22,10 @@ pub const SCENE_VIEW: &str = "packages/core/abi/src/runtime/scene_view.rs";
 /// The hand-written reader of each host language and the generated resolver it must call.
 pub const RESOLVER_CALLS: [(&str, &str); 5] = [
     ("packages/core/host-cxx/include/nv/host/scene_reader.hpp", "SceneFacts::resolve("),
-    ("packages/core/host-swift/Sources/NativeViewHost/SceneReader.swift", "SceneFacts.resolve("),
+    ("packages/core/host-swift/Sources/NativeViewHost/scene/Reader.swift", "SceneFacts.resolve("),
     ("packages/core/host-java/src/main/java/io/github/nativeview/host/SceneReader.java", "facts.resolve("),
     ("packages/core/host-dart/lib/src/scene/reader.dart", "SceneFacts.resolve("),
-    ("packages/core/host-ts/src/scene_reader.ts", "resolveSceneFacts("),
+    ("packages/core/host-ts/src/scene/reader.ts", "resolveSceneFacts("),
 ];
 
 /// Trees that may spell `"nv.fact.*"`: the registry's docs and codegen's templates, and this guard.

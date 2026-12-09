@@ -159,10 +159,10 @@ pub fn check_host_runtime_mirrors(idx: &RepoIndex) -> Vec<Violation> {
                     dart: &'static str| {
         [
             site(CXX, "hybrid_runtime.hpp", cxx, Assign),
-            site(SWIFT, "HybridRuntime.swift", swift, Assign),
+            site(SWIFT, "runtime/Hybrid.swift", swift, Assign),
             site(JAVA, "HybridRuntime.java", java, Call),
             site(DART, "runtime/hybrid.dart", dart, Call),
-            site(TS, "hybrid_runtime.ts", ts_marker, Colon),
+            site(TS, "runtime/hybrid.ts", ts_marker, Colon),
         ]
     };
     check_set(
@@ -223,14 +223,14 @@ pub fn check_host_runtime_mirrors(idx: &RepoIndex) -> Vec<Violation> {
             },
             Site {
                 renames: &[("Enum", "enumeration")],
-                ..site(SWIFT, "TableReader.swift", "public enum FieldKind", Assign)
+                ..site(SWIFT, "scene/TableReader.swift", "public enum FieldKind", Assign)
             },
             site(JAVA, "FieldKind.java", "public enum FieldKind", Ordered),
             Site {
                 renames: &[("Bool", "boolean"), ("Enum", "enumeration")],
                 ..site(DART, "scene/table_reader.dart", "enum FieldKind", Ordered)
             },
-            site(TS, "table_reader.ts", "export const FieldKind", Colon),
+            site(TS, "scene/table_reader.ts", "export const FieldKind", Colon),
         ],
         &mut out,
     );
@@ -245,13 +245,13 @@ pub fn check_host_runtime_mirrors(idx: &RepoIndex) -> Vec<Violation> {
         &tags,
         &[
             site(CXX, "bin_codec.hpp", "enum class BinTag", Assign),
-            site(SWIFT, "BinCodec.swift", "public enum BinTag", Assign),
+            site(SWIFT, "codec/Bin.swift", "public enum BinTag", Assign),
             site(JAVA, "BinTag.java", "public enum BinTag", Ordered),
             Site {
                 renames: &[("Null", "nullValue"), ("Bool", "boolValue")],
                 ..site(DART, "codec/bin.dart", "enum BinTag", Ordered)
             },
-            site(TS, "bin_codec.ts", "export const BinTag", Colon),
+            site(TS, "codec/bin.ts", "export const BinTag", Colon),
         ],
         &mut out,
     );
@@ -281,10 +281,10 @@ pub fn check_host_runtime_mirrors(idx: &RepoIndex) -> Vec<Violation> {
                 prefix: "nv_length_",
                 ..site(CXX, "table_word.h", "typedef enum NvLengthUnit", Assign)
             },
-            site(SWIFT, "TableReader.swift", "public enum Unit", Assign),
+            site(SWIFT, "scene/TableReader.swift", "public enum Unit", Assign),
             site(JAVA, "Length.java", "public final class Length", Assign),
             site(DART, "scene/table_reader.dart", "enum LengthUnit", Ordered),
-            site(TS, "table_reader.ts", "export const LengthUnit", Colon),
+            site(TS, "scene/table_reader.ts", "export const LengthUnit", Colon),
         ],
         &mut out,
     );
@@ -302,10 +302,10 @@ pub fn check_host_runtime_mirrors(idx: &RepoIndex) -> Vec<Violation> {
             ],
             [
                 "bin_codec.hpp",
-                "BinCodec.swift",
+                "codec/Bin.swift",
                 "BinTag.java",
                 "codec/bin.dart",
-                "bin_codec.ts",
+                "codec/bin.ts",
             ],
         ),
         (
@@ -320,10 +320,10 @@ pub fn check_host_runtime_mirrors(idx: &RepoIndex) -> Vec<Violation> {
             ],
             [
                 "table_word.h",
-                "TableReader.swift",
+                "scene/TableReader.swift",
                 "TableReader.java",
                 "scene/table_reader.dart",
-                "table_reader.ts",
+                "scene/table_reader.ts",
             ],
         ),
     ];
@@ -386,7 +386,7 @@ const IN_PLACE_VALIDATORS: &[(&str, &str, &[&str])] = &[
         ],
     ),
     (
-        "packages/core/host-ts/src/bin_codec.ts",
+        "packages/core/host-ts/src/codec/bin.ts",
         "private checkUtf8Run(): void",
         &[
             "subarray",
@@ -400,7 +400,7 @@ const IN_PLACE_VALIDATORS: &[(&str, &str, &[&str])] = &[
         ],
     ),
     (
-        "packages/core/host-ts/src/bin_codec.ts",
+        "packages/core/host-ts/src/codec/bin.ts",
         "private checkAt(depth: number): void",
         &[
             "subarray",
@@ -444,7 +444,7 @@ const IN_PLACE_VALIDATORS: &[(&str, &str, &[&str])] = &[
         ],
     ),
     (
-        "packages/core/host-swift/Sources/NativeViewHost/BinCodec.swift",
+        "packages/core/host-swift/Sources/NativeViewHost/codec/Bin.swift",
         "private mutating func checkUtf8(_ count: Int)",
         &[
             "String",
@@ -458,7 +458,7 @@ const IN_PLACE_VALIDATORS: &[(&str, &str, &[&str])] = &[
         ],
     ),
     (
-        "packages/core/host-swift/Sources/NativeViewHost/BinCodec.swift",
+        "packages/core/host-swift/Sources/NativeViewHost/codec/Bin.swift",
         "private mutating func checkValue(depth: Int)",
         &[
             "String",

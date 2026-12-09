@@ -32,26 +32,26 @@ enable_testing()
 nv_add_app_module_fixtures(nv_gtk_fixture)
 add_executable(nv_gtk_shell_test
   tests/basic.cpp
-  tests/a11y_media.cpp
-  tests/canvas_pair.cpp
-  tests/shadow.cpp
-  tests/svg.cpp
-  tests/components.cpp
-  tests/button.cpp
-  tests/toggle_progress.cpp
-  tests/checkbox_slider.cpp
-  tests/select_date_picker.cpp
-  tests/segmented_color_picker.cpp
-  tests/time_picker_stepper.cpp
-  tests/leaf_measure_pointer_parity.cpp
-  tests/input_parity.cpp
-  tests/text_input_spans.cpp
-  tests/top_layer.cpp
+  tests/rendering/a11y_media.cpp
+  tests/rendering/canvas_pair.cpp
+  tests/rendering/shadow.cpp
+  tests/rendering/svg.cpp
+  tests/controls/components.cpp
+  tests/controls/button.cpp
+  tests/controls/toggle_progress.cpp
+  tests/controls/checkbox_slider.cpp
+  tests/controls/select_date_picker.cpp
+  tests/controls/segmented_color_picker.cpp
+  tests/controls/time_picker_stepper.cpp
+  tests/rendering/leaf_measure_pointer_parity.cpp
+  tests/rendering/input_parity.cpp
+  tests/controls/text_input_spans.cpp
+  tests/rendering/top_layer.cpp
   tests/reconcile.cpp
   tests/window_manager.cpp
   tests/direct_modules.cpp
-  tests/webview_video.cpp
-  tests/desktop_menu.cpp
+  tests/platform/webview_video.cpp
+  tests/platform/desktop_menu.cpp
   tests/conformance.cpp
 )
 nv_set_desktop_warnings(nv_gtk_shell_test)

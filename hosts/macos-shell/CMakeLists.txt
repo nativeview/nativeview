@@ -83,8 +83,26 @@ add_dependencies(nv_macos_shell_test
   nv_test_dylib_no_entry nv_test_dylib_no_surface nv_test_dylib_stateful nv_test_dylib_create_fail)
 add_test(NAME macos_shell_test COMMAND nv_macos_shell_test)
 
-foreach(_suite parity canvas_parity hit_test svg paint_components top_layer raw_pointer scroll_snap external_drag text_fit shortcuts blur conformance pack_conformance)
-  add_executable(nv_macos_${_suite}_test tests/${_suite}.mm)
+foreach(_entry
+  parity:rendering/parity
+  canvas_parity:rendering/canvas_parity
+  hit_test:input/hit_test
+  svg:rendering/svg
+  paint_components:rendering/paint_components
+  top_layer:rendering/top_layer
+  raw_pointer:input/raw_pointer
+  scroll_snap:input/scroll_snap
+  external_drag:input/external_drag
+  text_fit:rendering/text_fit
+  shortcuts:input/shortcuts
+  blur:rendering/blur
+  conformance:conformance
+  pack_conformance:pack_conformance
+)
+  string(REPLACE ":" ";" _parts "${_entry}")
+  list(GET _parts 0 _suite)
+  list(GET _parts 1 _src)
+  add_executable(nv_macos_${_suite}_test tests/${_src}.mm)
   target_compile_options(nv_macos_${_suite}_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
   target_link_libraries(nv_macos_${_suite}_test PRIVATE nv_test_macos_shell)
   add_test(NAME macos_${_suite}_test COMMAND nv_macos_${_suite}_test)
@@ -125,12 +143,12 @@ nv_configure_host_modules(TARGET nv_macos_screenshot_hot_reload_test HOST macos 
 add_dependencies(nv_macos_screenshot_hot_reload_test nv_test_dylib_no_surface nv_test_dylib_stateful)
 add_test(NAME macos_screenshot_hot_reload_test COMMAND nv_macos_screenshot_hot_reload_test)
 
-add_executable(nv_macos_window_manager_test tests/window_manager.mm)
+add_executable(nv_macos_window_manager_test tests/platform/window_manager.mm)
 target_compile_options(nv_macos_window_manager_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(nv_macos_window_manager_test PRIVATE nv_test_macos_shell)
 add_test(NAME macos_window_manager_test COMMAND nv_macos_window_manager_test)
 
-add_executable(nv_macos_native_views_test tests/native_views.mm)
+add_executable(nv_macos_native_views_test tests/platform/native_views.mm)
 target_compile_options(nv_macos_native_views_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(nv_macos_native_views_test PRIVATE
   nv_test_macos_shell
@@ -141,7 +159,7 @@ target_link_libraries(nv_macos_native_views_test PRIVATE
 )
 add_test(NAME macos_native_views_test COMMAND nv_macos_native_views_test)
 
-add_executable(nv_macos_native_controls_test tests/native_controls.mm)
+add_executable(nv_macos_native_controls_test tests/platform/native_controls.mm)
 target_compile_options(nv_macos_native_controls_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(nv_macos_native_controls_test PRIVATE
   nv_test_macos_shell
@@ -162,7 +180,7 @@ target_link_libraries(nv_macos_native_controls_test PRIVATE
 )
 add_test(NAME macos_native_controls_test COMMAND nv_macos_native_controls_test)
 
-add_executable(nv_apple_mobile_hints_insets_test tests/mobile_hints_insets.mm)
+add_executable(nv_apple_mobile_hints_insets_test tests/platform/mobile_hints_insets.mm)
 target_compile_options(nv_apple_mobile_hints_insets_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(nv_apple_mobile_hints_insets_test PRIVATE nv_test_macos_shell)
 add_test(NAME apple_mobile_hints_insets_test COMMAND nv_apple_mobile_hints_insets_test)
@@ -200,12 +218,12 @@ target_compile_options(nv_linking_pending_url_queue_test PRIVATE -Wall -Wextra -
 target_link_libraries(nv_linking_pending_url_queue_test PRIVATE nv::linking_cxx nv::runtime)
 add_test(NAME linking_pending_url_queue_test COMMAND nv_linking_pending_url_queue_test)
 
-add_executable(nv_macos_desktop_menu_test tests/desktop_menu.mm)
+add_executable(nv_macos_desktop_menu_test tests/platform/desktop_menu.mm)
 target_compile_options(nv_macos_desktop_menu_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(nv_macos_desktop_menu_test PRIVATE nv_test_macos_shell nv::desktop_menu_apple)
 add_test(NAME macos_desktop_menu_test COMMAND nv_macos_desktop_menu_test)
 
-add_executable(nv_macos_app_scene_test tests/app_scene.mm Modules.mm)
+add_executable(nv_macos_app_scene_test tests/platform/app_scene.mm Modules.mm)
 target_compile_options(nv_macos_app_scene_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(nv_macos_app_scene_test PRIVATE nv_test_macos_shell ${NV_APPLE_OS_MODULE_TARGETS})
 nv_configure_host_modules(TARGET nv_macos_app_scene_test HOST macos SCOPE PRIVATE EXPLICIT_MODULES MODULES "")

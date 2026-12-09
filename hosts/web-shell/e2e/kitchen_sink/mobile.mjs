@@ -1,4 +1,4 @@
-import { runVectorSectionSuite } from "../vector_section.mjs";
+import { runVectorSectionSuite } from "../graphics/vector_section.mjs";
 import { capturePng, findByTestId, setViewport } from "./helpers.mjs";
 
 /**

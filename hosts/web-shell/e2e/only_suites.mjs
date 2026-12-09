@@ -3,24 +3,24 @@
 // `run(ctx)` gets the runner's `{ cdp, evalJs, waitForCondition, clickElement, pressKey,
 // capturePng, qaDir }` context.
 
-import { runCameraWebSuite } from "./camera.mjs";
-import { runCanvasLiveDprSuite } from "./canvas_dpr.mjs";
-import { runCanvasParitySuite } from "./canvas_parity.mjs";
-import { runChartsParitySuite } from "./charts_parity.mjs";
-import { runClipboardWebSuite } from "./clipboard.mjs";
-import { runCloseRequestSuite } from "./close_request.mjs";
+import { runCameraWebSuite } from "./platform/camera.mjs";
+import { runCanvasLiveDprSuite } from "./graphics/canvas_dpr.mjs";
+import { runCanvasParitySuite } from "./graphics/canvas_parity.mjs";
+import { runChartsParitySuite } from "./graphics/charts_parity.mjs";
+import { runClipboardWebSuite } from "./platform/clipboard.mjs";
+import { runCloseRequestSuite } from "./kitchen_sink/close_request.mjs";
 import { runHostConformanceWebSuite, runPackConformanceWebSuite } from "./conformance.mjs";
-import { runContainerQuerySuite } from "./container_query.mjs";
-import { runCoreControlsSuite } from "./core_controls.mjs";
-import { runForcedColorsBehavioralSuite } from "./forced_colors.mjs";
-import { runKitchenSinkBehavioralSuite, setViewport } from "./kitchen_sink_behavioral.mjs";
-import { runLinkingWebSuite } from "./linking.mjs";
-import { runNativeComponentWebSuite } from "./native_component.mjs";
-import { runNativeControlsSuite } from "./native_controls.mjs";
-import { runStudioStoragePersistenceSuite } from "./studio_views.mjs";
-import { runTvGamepadE2eSuite } from "./tv_gamepad.mjs";
-import { runTvLiveProbesSuite } from "./tv_probes.mjs";
-import { runVectorSectionSuite } from "./vector_section.mjs";
+import { runContainerQuerySuite } from "./kitchen_sink/container_query.mjs";
+import { runCoreControlsSuite } from "./controls/core.mjs";
+import { runForcedColorsBehavioralSuite } from "./kitchen_sink/forced_colors.mjs";
+import { runKitchenSinkBehavioralSuite, setViewport } from "./kitchen_sink/behavioral.mjs";
+import { runLinkingWebSuite } from "./platform/linking.mjs";
+import { runNativeComponentWebSuite } from "./platform/native_component.mjs";
+import { runNativeControlsSuite } from "./controls/native.mjs";
+import { runStudioStoragePersistenceSuite } from "./studio/views.mjs";
+import { runTvGamepadE2eSuite } from "./platform/tv_gamepad.mjs";
+import { runTvLiveProbesSuite } from "./platform/tv_probes.mjs";
+import { runVectorSectionSuite } from "./graphics/vector_section.mjs";
 
 const KITCHEN_SINK_READY = () => window.__nvController?.app_name === "KitchenSinkApp";
 const STUDIO_DEV_READY = () =>

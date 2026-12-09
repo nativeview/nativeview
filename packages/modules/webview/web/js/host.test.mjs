@@ -12,8 +12,8 @@ import {
   validateWebViewUrl,
 } from './host.js';
 import { NvWebviewPolicy } from './nv_webview_policy.generated.js';
-import { utf8ByteLen } from '../../../../core/host-ts/src/utf8.ts';
-import { ownedSession } from '../../../../core/host-ts/src/direct_hybrid.ts';
+import { utf8ByteLen } from '../../../../core/host-ts/src/codec/utf8.ts';
+import { ownedSession } from '../../../../core/host-ts/src/runtime/direct_hybrid.ts';
 
 const S = Object.freeze({ Ok: 0, Unsupported: -2, PermissionDenied: -3, InvalidArg: -4, NotFound: -5, InternalError: -9 });
 const rt = Object.freeze({

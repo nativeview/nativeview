@@ -2,10 +2,10 @@
  * Pure binary codec and hybrid runtime subset of `@nativeview/host` (zero generated ABI files).
  * Re-exported by `@nativeview/web` for embeddable `web-pkg` components.
  */
-export * from './bin_codec.ts';
-export * from './hybrid_runtime.ts';
-export * from './js_value.ts';
-export * from './key64.ts';
-export * from './utf8.ts';
-export * from './wire_codec.ts';
-export * from './xxh64.ts';
+export * from './codec/bin.ts';
+export * from './runtime/hybrid.ts';
+export * from './codec/js_value.ts';
+export * from './codec/key64.ts';
+export * from './codec/utf8.ts';
+export * from './codec/wire.ts';
+export * from './codec/xxh64.ts';

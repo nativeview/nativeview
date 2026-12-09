@@ -1,0 +1,67 @@
+package io.github.nativeview.android.internal;
+
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.TextView;
+
+import io.github.nativeview.android.NvAndroidComponent;
+import io.github.nativeview.host.SceneSemantics.Kind;
+
+/** One live node's realized View and what {@code NvSceneRenderer} last applied to it. */
+public final class NvViewNode {
+    public final int id;
+    public final Kind kind;
+    public final View view;
+    /** Children host (the scroll content for scroll containers, else the view itself). */
+    public final ViewGroup content;
+    /** Owned text child when a container/scroll node also carries non-empty {@code nv.text}. */
+    public TextView ownText;
+    /** `nv.scroll.axes` the scroll view was built for. */
+    public final int axes;
+    /** Runtime scroll offset (dp) last applied to a scroll view. */
+    public float scrollX;
+    public float scrollY;
+    /** A scroll offset waits for the view's next layout (before it, a scroll view clamps to 0). */
+    public boolean scrollPending;
+    public boolean scrollPaging;
+    public boolean wantsScrollSnap;
+    public int lastRequestedSeq;
+    public final NvViewStyle.ViewState style = new NvViewStyle.ViewState();
+    /** Renderer pass that last synced this node / sized its scroll content. */
+    public int boundPass;
+    public int sizedPass;
+    public float x;
+    public float y;
+    public float w = -1f;
+    public float h = -1f;
+
+    /** Published table slot for a component node, or {@code -1} for core views. */
+    public final int componentSlot;
+    /** Optional native-view component subtag ({@code 0} for paint and core views). */
+    public final int componentSubtag;
+    /** Registered component realizing this node, or {@code null} for core views. */
+    public final NvAndroidComponent component;
+
+    public NvViewNode(int id, Kind kind, View view, ViewGroup content, int axes) {
+        this(id, kind, view, content, axes, -1, 0, null);
+    }
+
+    public NvViewNode(
+            int id,
+            Kind kind,
+            View view,
+            ViewGroup content,
+            int axes,
+            int componentSlot,
+            int componentSubtag,
+            NvAndroidComponent component) {
+        this.id = id;
+        this.kind = kind;
+        this.view = view;
+        this.content = content;
+        this.axes = axes;
+        this.componentSlot = componentSlot;
+        this.componentSubtag = componentSubtag;
+        this.component = component;
+    }
+}

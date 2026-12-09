@@ -11,6 +11,7 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.widget.FrameLayout;
 
+import io.github.nativeview.android.internal.*;
 import io.github.nativeview.host.AndroidKeys;
 import io.github.nativeview.host.BinCodecException;
 import io.github.nativeview.host.EventRingReader;
