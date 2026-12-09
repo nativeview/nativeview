@@ -161,7 +161,7 @@ fn mock_swift_repo(root: &Path) {
         ("app-scene", "AppScene", "app_scene", "NV_MOD_APP_SCENE_SERVICE_ID", &["nv_app_scene_surface_policy.generated.h", "policy.h"]),
         ("camera", "Camera", "camera", "NV_MOD_CAMERA_SERVICE_ID", &["nv_camera_policy.generated.h"]),
         ("clipboard", "Clipboard", "clipboard", "NV_MOD_CLIPBOARD_SERVICE_ID", &[]),
-        ("desktop-menu", "DesktopMenu", "desktop_menu", "NV_MOD_DESKTOP_MENU_SERVICE_ID", &[]),
+        ("desktop-menu", "DesktopMenu", "desktop_menu", "NV_MOD_DESKTOP_MENU_SERVICE_ID", &["nv_desktop_menu_core_abi.generated.h"]),
         ("filesystem", "Filesystem", "filesystem", "NV_MOD_FILESYSTEM_SERVICE_ID", &[]),
         ("haptics", "Haptics", "haptics", "NV_MOD_HAPTICS_SERVICE_ID", &[]),
         ("linking", "Linking", "linking", "NV_MOD_LINKING_SERVICE_ID", &[]),
@@ -248,6 +248,7 @@ fn swift_mirror_with_explicit_url_and_checksum() {
         .collect();
     assert_eq!(products, WAVE1_SWIFT_PRODUCTS);
     assert!(out.join("Sources/CameraHybridAbi/include/nv/camera/nv_camera_policy.generated.h").is_file());
+    assert!(out.join("Sources/DesktopMenuHybridAbi/include/nv/desktop_menu/nv_desktop_menu_core_abi.generated.h").is_file());
     assert!(get(&out, "Sources/CameraHybridAbi/include/module.modulemap").contains("nv/camera/nv_camera_policy.generated.h"));
 
     assert_eq!(pkg.matches(".binaryTarget(").count(), 1);

@@ -79,7 +79,7 @@ pub use spec::{
     NV_MOD_SYSTEM_ENV_SERVICE_ID,
 };
 pub use nativeview_abi::{ColorScheme, ContrastLevel};
-use nativeview_abi::NvModStatus;
+use nativeview_abi::{NvAbi, NvModStatus};
 use nativeview_host_services::{
     ServiceError, ServiceSlot, ServiceSlotId, TypedEventBus, TypedEventSubscription,
     SLOT_SYSTEM_ENV,
@@ -147,21 +147,29 @@ pub const THEME_SNAPSHOT_REPR_C_LEN: usize = 12;
 /// assert_eq!(ThemeSnapshot::from_repr_c_bytes(&bytes).unwrap(), snap);
 /// ```
 #[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NvAbi)]
+#[nativeview_abi(size = 12)]
 pub struct ThemeSnapshot {
     /// Preferred OS appearance (`None` when unspecified).
+    #[nativeview_abi(offset = 0)]
     pub color_scheme: Option<ColorScheme>,
     /// System contrast preference (`Standard` or `High`).
+    #[nativeview_abi(offset = 1)]
     pub contrast: ContrastLevel,
     /// Whether the user prefers reduced motion animations.
+    #[nativeview_abi(offset = 2)]
     pub reduced_motion: bool,
     /// Whether the user prefers reduced transparency / frosted effects.
+    #[nativeview_abi(offset = 3)]
     pub reduced_transparency: bool,
     /// System accent color packed as `0xRRGGBBAA` RGBA bytes.
+    #[nativeview_abi(offset = 4)]
     pub accent_rgba: u32,
     /// User typography scale multiplied by `1000` (e.g. `1000` = `1.0×`).
+    #[nativeview_abi(offset = 8)]
     pub font_scale_x1000: u16,
     /// Display backing scale factor multiplied by `100` (e.g. `200` = `2.0×`).
+    #[nativeview_abi(offset = 10)]
     pub scale_factor_x100: u16,
 }
 

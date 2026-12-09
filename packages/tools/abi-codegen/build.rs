@@ -100,6 +100,28 @@ fn main() -> Result<(), String> {
             let Some(sub_name) = sub.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
+            if sub_name.starts_with('.')
+                || matches!(
+                    sub_name,
+                    "src"
+                        | "tests"
+                        | "benches"
+                        | "docs"
+                        | "cxx"
+                        | "include"
+                        | "ts"
+                        | "js"
+                        | "dart"
+                        | "target"
+                        | "node_modules"
+                        | "third_party"
+                        | "fixtures"
+                        | "assets"
+                )
+            {
+                continue;
+            }
+            println!("cargo:rerun-if-changed=../../modules/{cap_dir}/{sub_name}");
             if sub.join("Cargo.toml").is_file() {
                 crate_dirs.push((format!("{cap_dir}/{sub_name}"), sub));
             }
