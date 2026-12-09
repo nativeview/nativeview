@@ -49,7 +49,10 @@ int run_screenshot(LaunchState& s) {
     std::cerr << "[nv-gtk-shell] screenshot size must be 1..16384 px\n";
     return 2;
   }
-  gtk_init();
+  if (!gtk_init_check()) {
+    std::cerr << "[nv-gtk-shell] failed to initialize GTK display\n";
+    return 1;
+  }
   const NvRuntimeApi* api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
   if (!s.launch_url.empty()) s.direct_modules.linking().deliver_incoming_url(s.launch_url);
   (void)s.direct_modules.register_all(api, &nv_runtime_register_wire_bridge);
@@ -62,7 +65,7 @@ int run_screenshot(LaunchState& s) {
     if (!nv::host::attach_launch_app(host, s, s.shared_module, "nv-gtk-shell")) {
       rc = 1;
     } else {
-      nv::host::pump_until_paired_ready(host);
+      nv::host::pump_until_paired_ready(host, !s.pair_uri.empty());
       nv::host::apply_launch_state(host, s, true, "nv-gtk-shell");
       std::string err;
       if (!nv::gtk::capture_host_to_png(host, s.width, s.height, s.scale, s.screenshot_path, &err)) {

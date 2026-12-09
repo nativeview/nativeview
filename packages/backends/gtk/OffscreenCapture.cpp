@@ -84,6 +84,7 @@ bool capture_host_to_png(NvGtkHost& host, int width_dips, int height_dips, float
   }
   if (offscreen_win != nullptr) {
     gtk_window_set_child(GTK_WINDOW(offscreen_win), nullptr);
+    gtk_widget_set_size_request(host_widget, -1, -1);
     gtk_window_destroy(GTK_WINDOW(offscreen_win));
   }
 
@@ -112,7 +113,10 @@ bool capture_host_to_png(NvGtkHost& host, int width_dips, int height_dips, float
           cairo_surface_flush(surface);
           unsigned char* dst = cairo_image_surface_get_data(surface);
           const int stride = cairo_image_surface_get_stride(surface);
-          if (dst != nullptr && stride >= static_cast<int>(px_w) * 4) {
+          if (dst != nullptr &&
+              gdk_texture_get_width(tex) == static_cast<int>(px_w) &&
+              gdk_texture_get_height(tex) == static_cast<int>(px_h) &&
+              stride >= static_cast<int>(px_w) * 4) {
             gdk_texture_download(tex, dst, static_cast<gsize>(stride));
             cairo_surface_mark_dirty(surface);
             rendered_via_gsk = true;

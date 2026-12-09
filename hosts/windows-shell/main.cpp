@@ -94,7 +94,7 @@ int screenshot(nv::host::LaunchOptions& o) {
     } else if (!nv::host::attach_launch_app(*host, o, shared_mod, "nv-windows-shell")) {
       rc = 1;
     } else {
-      nv::host::pump_until_paired_ready(*host);
+      nv::host::pump_until_paired_ready(*host, !o.pair_uri.empty());
       nv::host::apply_launch_state(*host, o, true, "nv-windows-shell");
       const bool is_bmp =
           o.screenshot_path.size() >= 4u &&

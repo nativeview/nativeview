@@ -297,8 +297,8 @@ void headless_runtime_wake_cb(void *ctx) {
 - (void)_startHotReloadIfConfigured {
   _hotReloadAlive = std::make_shared<std::atomic<bool>>(true);
   _hotReload = nv::macos_shell::make_hot_reload_client(
-      self.wsUrl, self.windowManager, &_sharedModule, &_headlessSession, self.launchProps,
-      _hotReloadAlive, &_hotReload);
+      self.wsUrl, self.windowManager, self.primarySurfaceId, &_sharedModule, &_headlessSession,
+      self.launchProps, _hotReloadAlive, &_hotReload);
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {

@@ -23,6 +23,7 @@ int run_headless_screenshot(const nv::host::LaunchOptions &opts,
 std::unique_ptr<nv::host::HotReloadClient> make_hot_reload_client(
     NSString *wsUrl,
     NvMacWindowManager *windowManager,
+    uint32_t primarySurfaceId,
     nv::host::AppModule *sharedModule,
     std::optional<nv::host::RuntimeSession> *headlessSession,
     NSDictionary<NSString *, id> *launchProps,

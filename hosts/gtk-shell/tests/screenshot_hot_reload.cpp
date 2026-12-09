@@ -52,6 +52,9 @@ void test_offscreen_png_capture_2x() {
   const std::string png_path = dir.file("out.png");
   std::string err;
   NV_CHECK(capture_host_to_png(host, 200, 120, 2.0f, png_path, &err));
+  int req_w = 0, req_h = 0;
+  gtk_widget_get_size_request(host.host_widget(), &req_w, &req_h);
+  NV_CHECK(req_w == -1 && req_h == -1);
 
   uint32_t ihdr_w = 0u, ihdr_h = 0u;
   NV_CHECK(nv::host::testing::read_png_ihdr(png_path, ihdr_w, ihdr_h));

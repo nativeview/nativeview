@@ -119,6 +119,7 @@ int run_headless_screenshot(const nv::host::LaunchOptions &opts,
 std::unique_ptr<nv::host::HotReloadClient> make_hot_reload_client(
     NSString *wsUrl,
     NvMacWindowManager *windowManager,
+    uint32_t primarySurfaceId,
     nv::host::AppModule *sharedModule,
     std::optional<nv::host::RuntimeSession> *headlessSession,
     NSDictionary<NSString *, id> *launchProps,
@@ -154,7 +155,7 @@ std::unique_ptr<nv::host::HotReloadClient> make_hot_reload_client(
     }
     return {true, applied, ""};
   };
-  cbs.reload_tier2 = [weakWm, sharedModule, headlessSession, propsCopy](
+  cbs.reload_tier2 = [weakWm, primarySurfaceId, sharedModule, headlessSession, propsCopy](
                          uint64_t, std::string_view path, uint64_t) -> nv::host::HotReloadApplyResult {
     if (sharedModule == nullptr || !sharedModule->valid()) {
       return {false, false, "no shared app module loaded"};
@@ -164,8 +165,9 @@ std::unique_ptr<nv::host::HotReloadClient> make_hot_reload_client(
     }
     NvMacWindowManager *wm = weakWm;
     for (NSNumber *num in [wm activeSurfaceIds]) {
-      if (NvAppKitSurfaceView *v = [wm componentViewForSurfaceId:num.unsignedIntValue]) {
-        if (propsCopy.count > 0) (void)[v applyPropsDictionary:propsCopy];
+      const uint32_t sid = num.unsignedIntValue;
+      if (NvAppKitSurfaceView *v = [wm componentViewForSurfaceId:sid]) {
+        if (sid == primarySurfaceId && propsCopy.count > 0) (void)[v applyPropsDictionary:propsCopy];
         [v.nvHost renderFrame];
       }
     }

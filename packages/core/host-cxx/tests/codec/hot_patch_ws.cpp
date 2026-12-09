@@ -9,14 +9,20 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <variant>
 #include <vector>
+#if !defined(_WIN32)
+#include <csignal>
+#endif
 
 #include "../check.h"
 #include "nv/host/hot_reload_session.hpp"
+#include "nv/host/shell_session.hpp"
 
 namespace {
 
@@ -195,6 +201,10 @@ class LoopbackWsServer {
     close_peer();
     peer_fd_ = ::accept(listen_fd_, nullptr, nullptr);
     if (peer_fd_ == ws_detail::kInvalidSocket) return false;
+#if defined(SO_NOSIGPIPE)
+    const int one = 1;
+    (void)::setsockopt(peer_fd_, SOL_SOCKET, SO_NOSIGPIPE, reinterpret_cast<const char*>(&one), sizeof(one));
+#endif
     std::string req;
     char buf[1024];
     while (req.find("\r\n\r\n") == std::string::npos) {
@@ -235,6 +245,8 @@ class LoopbackWsServer {
     return send_all(frame.data(), frame.size());
   }
 
+  bool send_raw(std::span<const uint8_t> raw) { return send_all(raw.data(), raw.size()); }
+
   bool recv_frame(ClientFrame& out) {
     uint8_t h[2]{};
     if (!recv_exact(h, 2u)) return false;
@@ -273,6 +285,8 @@ class LoopbackWsServer {
     while (off < n) {
 #if defined(_WIN32)
       const auto r = ::send(peer_fd_, reinterpret_cast<const char*>(p + off), static_cast<int>(n - off), 0);
+#elif defined(MSG_NOSIGNAL)
+      const auto r = ::send(peer_fd_, p + off, n - off, MSG_NOSIGNAL);
 #else
       const auto r = ::send(peer_fd_, p + off, n - off, 0);
 #endif
@@ -465,6 +479,195 @@ void test_clean_stop_during_backoff() {
   CHECK(stop_ms < 100);
 }
 
+void test_concurrent_send_and_stop() {
+  for (int iter = 0; iter < 12; ++iter) {
+    BinaryWsConfig cfg;
+    cfg.url = "ws://127.0.0.1:1/race";
+    cfg.min_backoff_ms = 20u;
+    cfg.max_backoff_ms = 50u;
+    BinaryWsClient client(std::move(cfg));
+    std::atomic<bool> done{false};
+    std::thread sender([&]() {
+      while (!done.load(std::memory_order_acquire)) {
+        (void)client.send_binary({0x01u, 0x02u, 0x03u, 0x04u});
+      }
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    client.stop();
+    done.store(true, std::memory_order_release);
+    sender.join();
+  }
+}
+
+void test_bounded_recv_flood_and_overflow_guard() {
+  // 1. Peer flood: verify stop() completes promptly even while server continuously streams frames.
+  {
+    LoopbackWsServer server;
+    std::atomic<bool> stop_srv{false};
+    std::atomic<bool> connected{false};
+    std::thread srv([&]() {
+      if (!server.accept_and_handshake()) return;
+      connected.store(true, std::memory_order_release);
+      std::vector<uint8_t> payload(4096u, 0x5Au);
+      for (int i = 0; i < 512 && !stop_srv.load(std::memory_order_acquire); ++i) {
+        if (!server.send_frame(true, 0x2u, payload)) break;
+      }
+    });
+    BinaryWsConfig cfg;
+    cfg.url = server.url();
+    cfg.max_frame_bytes = 8192u;
+    BinaryWsClient client(std::move(cfg));
+    const auto dl = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (!connected.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < dl) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    CHECK(connected.load(std::memory_order_acquire));
+    const auto t0 = std::chrono::steady_clock::now();
+    client.stop();
+    const auto stop_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                             std::chrono::steady_clock::now() - t0)
+                             .count();
+    stop_srv.store(true, std::memory_order_release);
+    server.close_peer();
+    srv.join();
+    CHECK(stop_ms < 250);
+  }
+
+  // 2. SIZE_MAX max_frame_bytes overflow guard (wraparound would shrink max_rx_bytes to 9 and break 32B frame).
+  {
+    LoopbackWsServer server;
+    std::atomic<bool> sent_ok{false};
+    std::thread srv([&]() {
+      if (!server.accept_and_handshake()) return;
+      const std::vector<uint8_t> msg(32u, 0x3Cu);
+      if (server.send_frame(true, 0x2u, msg)) sent_ok.store(true, std::memory_order_release);
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    });
+    BinaryWsConfig cfg;
+    cfg.url = server.url();
+    cfg.max_frame_bytes = std::numeric_limits<size_t>::max();
+    BinaryWsClient client(std::move(cfg));
+    const auto dl = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    size_t got = 0u;
+    while (got == 0u && std::chrono::steady_clock::now() < dl) {
+      for (const auto& f : client.try_drain()) got += f.size();
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    client.stop();
+    server.close_peer();
+    srv.join();
+    CHECK(sent_ok.load(std::memory_order_acquire) && got == 32u);
+  }
+  // 3. Small max_frame_bytes rejects oversized frames and cleanly reconnects.
+  {
+    LoopbackWsServer server;
+    std::atomic<bool> reconnected{false};
+    std::thread srv([&]() {
+      if (!server.accept_and_handshake()) return;
+      const std::vector<uint8_t> too_big(128u, 0xABu);
+      if (!server.send_frame(true, 0x2u, too_big)) return;
+      if (server.accept_and_handshake()) reconnected.store(true, std::memory_order_release);
+    });
+    BinaryWsConfig cfg;
+    cfg.url = server.url();
+    cfg.max_frame_bytes = 64u;
+    cfg.min_backoff_ms = 20u;
+    cfg.max_backoff_ms = 50u;
+    BinaryWsClient client(std::move(cfg));
+    const auto dl = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (!reconnected.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < dl) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    client.stop();
+    server.close_peer();
+    srv.join();
+    CHECK(reconnected.load(std::memory_order_acquire));
+  }
+}
+
+#if !defined(_WIN32)
+volatile std::sig_atomic_t g_usr1_count = 0;
+void handle_usr1(int) { g_usr1_count = g_usr1_count + 1; }
+
+void test_posix_eintr_resilience() {
+  struct sigaction sa{};
+  struct sigaction old_sa{};
+  sa.sa_handler = &handle_usr1;
+  sigemptyset(&sa.sa_mask);
+  sa.sa_flags = 0;  // intentionally omit SA_RESTART to exercise EINTR paths
+  CHECK(::sigaction(SIGUSR1, &sa, &old_sa) == 0);
+
+  LoopbackWsServer server;
+  std::atomic<bool> ok{false};
+  std::thread srv([&]() {
+    if (!server.accept_and_handshake()) return;
+    const uint8_t msg1[4] = {1u, 2u, 3u, 4u};
+    const uint8_t msg2[4] = {5u, 6u, 7u, 8u};
+    if (!server.send_frame(true, 0x2u, msg1)) return;
+    std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    if (!server.send_frame(true, 0x2u, msg2)) return;
+    LoopbackWsServer::ClientFrame reply;
+    if (!server.recv_frame(reply) || reply.opcode != 0x2u || reply.payload.size() != 2u) return;
+    ok.store(true, std::memory_order_release);
+  });
+
+  BinaryWsConfig cfg;
+  cfg.url = server.url();
+  BinaryWsClient client(std::move(cfg));
+  const auto dl = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+  size_t received = 0u;
+  while (received < 2u && std::chrono::steady_clock::now() < dl) {
+    (void)::kill(::getpid(), SIGUSR1);
+    const auto batch = client.try_drain();
+    received += batch.size();
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  CHECK(received == 2u);
+  CHECK(client.is_connected());
+  CHECK(client.send_binary({0xAAu, 0xBBu}));
+  srv.join();
+  client.stop();
+  (void)::sigaction(SIGUSR1, &old_sa, nullptr);
+  CHECK(ok.load(std::memory_order_acquire));
+}
+#endif
+
+void test_shell_session_helpers() {
+  struct FakeHost {
+    bool paired = false;
+    size_t views = 0u;
+    size_t pump_calls = 0u;
+    size_t patch_calls = 0u;
+    bool is_paired() const noexcept { return paired; }
+    size_t view_count() const noexcept { return views; }
+    size_t pump() {
+      ++pump_calls;
+      if (pump_calls >= 2u) views = 1u;
+      return 1u;
+    }
+    bool apply_hot_patch(std::span<const uint8_t>) {
+      ++patch_calls;
+      return true;
+    }
+  };
+
+  FakeHost h;
+  pump_until_paired_ready(h, false, 100u);
+  CHECK(h.pump_calls == 0u);
+  // Even while `is_paired()` is still false (async Tokio pairing connecting), pairing_requested=true pumps.
+  pump_until_paired_ready(h, true, 500u);
+  CHECK(h.pump_calls >= 2u && h.views == 1u);
+
+  const size_t pumps_before = h.pump_calls;
+  std::optional<AppModule> no_mod;
+  auto cbs = make_shell_hot_reload_callbacks(
+      no_mod, []() {}, []() { return std::vector<uint32_t>{1u}; },
+      [&h](uint32_t) -> FakeHost* { return &h; }, [](uint32_t) {});
+  const uint8_t dummy[4] = {1u, 2u, 3u, 4u};
+  const auto res = cbs.apply_tier1(1u, dummy);
+  CHECK(res.ok && res.applied && h.patch_calls == 1u && h.pump_calls == pumps_before);
+}
+
 }  // namespace
 
 int main() {
@@ -472,6 +675,12 @@ int main() {
   test_ws_crypto_and_url();
   test_loopback_hot_reload_session();
   test_clean_stop_during_backoff();
+  test_concurrent_send_and_stop();
+  test_bounded_recv_flood_and_overflow_guard();
+#if !defined(_WIN32)
+  test_posix_eintr_resilience();
+#endif
+  test_shell_session_helpers();
   if (g_failures != 0) {
     std::fprintf(stderr, "nv_host_hot_patch_ws_test: %d failure(s)\n", g_failures);
     return 1;

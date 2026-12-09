@@ -122,7 +122,7 @@ int run_screenshot(LaunchOptions& o, NvQtDirectModules& direct_modules,
     auto* item = new nv::qt::NvQtQuickItem(win.contentItem());
     init_host(item->host());
     if (!nv::host::attach_launch_app(item->host(), o, shared_mod, "nv-qt-shell")) return 1;
-    nv::host::pump_until_paired_ready(item->host());
+    nv::host::pump_until_paired_ready(item->host(), !o.pair_uri.empty());
     nv::host::apply_launch_state(item->host(), o, true, "nv-qt-shell");
     ok = nv::qt::render_quick_item_to_png(*item, win, control, o.width, o.height, o.scale, o.screenshot_path, &err);
   } else
@@ -131,7 +131,7 @@ int run_screenshot(LaunchOptions& o, NvQtDirectModules& direct_modules,
     nv::qt::NvQtWidget widget({1u, static_cast<float>(o.width), static_cast<float>(o.height), o.scale});
     init_host(widget.host());
     if (!nv::host::attach_launch_app(widget.host(), o, shared_mod, "nv-qt-shell")) return 1;
-    nv::host::pump_until_paired_ready(widget.host());
+    nv::host::pump_until_paired_ready(widget.host(), !o.pair_uri.empty());
     nv::host::apply_launch_state(widget.host(), o, true, "nv-qt-shell");
     ok = nv::qt::render_widget_to_png(widget, o.width, o.height, o.scale, o.screenshot_path, &err);
   }

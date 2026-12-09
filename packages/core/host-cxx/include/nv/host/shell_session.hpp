@@ -76,7 +76,8 @@ inline void apply_launch_state(HostLike& host, LaunchOptions& o, bool loaded, st
 
 /// Bounded pump wait until a paired host receives its initial scene (up to `timeout_ms`).
 template <class HostLike>
-inline void pump_until_paired_ready(HostLike& host, uint32_t timeout_ms = 2000u) {
+inline void pump_until_paired_ready(HostLike& host, bool pairing_requested, uint32_t timeout_ms = 2000u) {
+  if (!pairing_requested) return;
   const auto has_views = [&host]() -> bool {
     if constexpr (requires { host.view_count(); }) {
       return host.view_count() > 0u;
@@ -86,7 +87,7 @@ inline void pump_until_paired_ready(HostLike& host, uint32_t timeout_ms = 2000u)
     }
   };
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
-  while (host.is_paired() && !has_views() && std::chrono::steady_clock::now() < deadline) {
+  while (!has_views() && std::chrono::steady_clock::now() < deadline) {
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
     (void)host.pump();
   }
@@ -106,7 +107,6 @@ template <class GetIdsFn, class GetHostFn, class AfterReloadFn>
     for (const uint32_t sid : get_surface_ids()) {
       if (auto* h = get_host(sid); h != nullptr) {
         if (h->apply_hot_patch(raw)) applied = true;
-        (void)h->pump();
       }
     }
     return {true, applied, ""};

@@ -194,6 +194,14 @@ void test_loopback_ws_hot_reload_and_recovery() {
   [view simulatePressOnNodeId:DemoApp::kButton atPoint:CGPointZero];
   CHECK([label_text(view, DemoApp::kLabel) isEqualToString:@"Clicks: 1"]);
 
+  // Secondary window (surfaceId 2) must NOT receive `launchProps` on Tier-2 DylibReload.
+  RCTNvMacComponentView *secondaryView =
+      [wm openWindowWithSurfaceId:2u title:@"Secondary" frame:NSMakeRect(0, 0, 320, 200) present:NO];
+  CHECK(secondaryView != nil);
+  CHECK([secondaryView.nvHost attachModule:sharedMod.handle() surfaceId:2u surfaceKey:@"flyout" initialProps:nil error:&err]);
+  NSString *secondaryInitialTitle = label_text(secondaryView, DemoApp::kTitle);
+  CHECK(secondaryInitialTitle != nil && ![secondaryInitialTitle isEqualToString:@"PrimaryOnlyTitle"]);
+
   std::atomic<bool> serverOk{false};
   std::thread srv([&]() {
     if (!server.accept_and_handshake()) return;
@@ -240,7 +248,8 @@ void test_loopback_ws_hot_reload_and_recovery() {
   auto alive = std::make_shared<std::atomic<bool>>(true);
   std::unique_ptr<nv::host::HotReloadClient> hr;
   NSString *wsUrl = [NSString stringWithUTF8String:server.url().c_str()];
-  hr = nv::macos_shell::make_hot_reload_client(wsUrl, wm, &sharedMod, nullptr, nil, alive, &hr);
+  NSDictionary<NSString *, id> *launchProps = @{@"title" : @"PrimaryOnlyTitle"};
+  hr = nv::macos_shell::make_hot_reload_client(wsUrl, wm, 1u, &sharedMod, nullptr, launchProps, alive, &hr);
   CHECK(hr != nullptr && hr->valid_url());
 
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
@@ -250,6 +259,8 @@ void test_loopback_ws_hot_reload_and_recovery() {
   }
   srv.join();
   CHECK(serverOk.load(std::memory_order_acquire));
+  CHECK([label_text(view, DemoApp::kTitle) isEqualToString:@"PrimaryOnlyTitle"]);
+  CHECK([label_text(secondaryView, DemoApp::kTitle) isEqualToString:secondaryInitialTitle]);
   CHECK([label_text(view, DemoApp::kLabel) isEqualToString:@"Clicks: 1"]);
   [view simulatePressOnNodeId:DemoApp::kButton atPoint:CGPointZero];
   CHECK([label_text(view, DemoApp::kLabel) isEqualToString:@"Clicks: 2"]);

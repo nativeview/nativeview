@@ -11,6 +11,7 @@
 #ifdef NV_QT_HAS_QUICK
 #include <nv/qt/quick_offscreen_capture.hpp>
 #include <QQuickRenderControl>
+#include <QQuickRenderTarget>
 #include <QQuickWindow>
 #include <QSGRendererInterface>
 #endif
@@ -93,6 +94,7 @@ void test_quick_offscreen_png_2x() {
   std::string err;
   NV_CHECK(render_quick_item_to_png(*item, win, control, 200, 120, 2.0f, png_path, &err));
   NV_CHECK(!win.isVisible());
+  NV_CHECK(win.renderTarget().isNull());
 
   uint32_t ihdr_w = 0u, ihdr_h = 0u;
   NV_CHECK(nv::host::testing::read_png_ihdr(png_path, ihdr_w, ihdr_h));

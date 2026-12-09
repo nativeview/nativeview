@@ -26,12 +26,16 @@ bool render_widget_to_png(NvQtWidget& widget, int width_dips, int height_dips, f
   }
 
   widget.resize(width_dips, height_dips);
-  widget.host().set_surface_size(static_cast<float>(width_dips), static_cast<float>(height_dips), scale);
-  widget.ensurePolished();
-  (void)widget.host().pump();
   QCoreApplication::processEvents();
+  widget.host().set_surface_size(static_cast<float>(width_dips), static_cast<float>(height_dips), scale);
+  (void)widget.host().pump();
+  widget.ensurePolished();
 
   QImage img(static_cast<int>(px_w), static_cast<int>(px_h), QImage::Format_ARGB32_Premultiplied);
+  if (img.isNull()) {
+    if (out_error != nullptr) *out_error = "QImage allocation failed";
+    return false;
+  }
   img.setDevicePixelRatio(static_cast<qreal>(scale));
   img.fill(Qt::transparent);
   widget.render(&img);
