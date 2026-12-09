@@ -18,14 +18,8 @@ const BASELINE_PATH: &str = "packages/tools/arch-invariants/src/dup_functions/ba
 /// One group's sorted `(path, function name)` members.
 pub type BaselineEntry = &'static [(&'static str, &'static str)];
 
-/// Duplicate function groups audited at the introduction of the lint, sorted. Shrink it whenever
-/// a group is deduplicated; never add to it.
-#[rustfmt::skip]
-pub const BASELINE: &[BaselineEntry] = &[
-    &[("examples/nativeview-docs-site/src/wasm/chrome.rs", "document"), ("packages/modules/tv/web/src/dom.rs", "document")],
-    &[("packages/framework/docs/src/config.rs", "normalize_base_path"), ("packages/framework/server/src/config.rs", "normalize_prefix")],
-    &[("packages/modules/clipboard/android/src/main/kotlin/io/github/nativeview/clipboard/AndroidClipboardHost.kt", "object::defaultMainExecutor"), ("packages/modules/filesystem/android/src/main/kotlin/io/github/nativeview/filesystem/AndroidFilesystemHost.kt", "object::defaultMainExecutor")],
-];
+/// Strict-mode lock: zero duplicate function groups remain. Never add to this table.
+pub const BASELINE: &[BaselineEntry] = &[];
 
 /// A group's members as a baseline entry line.
 fn entry_line(members: &[(&str, &str)]) -> String {

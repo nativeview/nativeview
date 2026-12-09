@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.FileUriExposedException
 import android.os.Handler
 import android.os.Looper
+import io.github.nativeview.host.HybridRuntime
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.ClipboardFormat
 import io.github.nativeview.hybrid.HybridClipboardHost
@@ -29,7 +30,9 @@ import java.util.concurrent.Executor
  */
 class AndroidClipboardHost(
     context: Context,
-    private val mainExecutor: Executor = defaultMainExecutor(),
+    private val mainExecutor: Executor = Handler(Looper.getMainLooper()).let { h ->
+        HybridRuntime.sameThreadOrPost({ Looper.myLooper() == h.looper }) { h.post(it) }
+    },
     private val fileUriProvider: ((File) -> Uri)? = null,
     private val stagingDir: File? = null,
 ) : HybridClipboardHost {
@@ -562,17 +565,5 @@ class AndroidClipboardHost(
     companion object {
         private const val STAGED_PNG_NAME = "nv_clipboard.png"
         private const val MAX_CANCEL_TOMBSTONES = 256
-
-        private fun defaultMainExecutor(): Executor {
-            val looper = Looper.getMainLooper()
-            val handler = Handler(looper)
-            return Executor { runnable ->
-                if (Looper.myLooper() == looper) {
-                    runnable.run()
-                } else {
-                    handler.post(runnable)
-                }
-            }
-        }
     }
 }

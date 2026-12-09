@@ -10,6 +10,11 @@ pub(crate) mod inline;
 pub mod microtask;
 pub(crate) mod scroll_dom;
 
+/// Returns the active browser `Document`, if running in a window context.
+pub fn document() -> Option<web_sys::Document> {
+    web_sys::window()?.document()
+}
+
 /// Live `.value` of an `<input>`, `<textarea>`, or `<select>` (`None` for any other element).
 pub fn read_dom_control_value(el: &web_sys::Element) -> Option<String> {
     use wasm_bindgen::JsCast;
