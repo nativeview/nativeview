@@ -8,7 +8,7 @@ import SwiftUI
 
 /// SwiftUI `PaintComponent` leaf realizing `nv.svg` nodes via `NvSvgTables.Svg` and
 /// `NvSvgPictureRenderer` (`NativeViewSvgAppleCore`).
-public final class NvSvgPaintComponent: NvSwiftUIPaintComponent, @unchecked Sendable {
+public final class NvSvgPaintComponent: NvSwiftUIPaintComponent, Sendable {
     public var tableKey: Key64 { NvSvgTables.Svg.key }
 
     public init() {}

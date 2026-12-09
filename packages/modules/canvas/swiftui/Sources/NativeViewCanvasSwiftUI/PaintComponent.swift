@@ -8,7 +8,7 @@ import SwiftUI
 
 /// SwiftUI `PaintComponent` leaf realizing `nv.canvas` nodes via `NvCanvasTables.Canvas` and
 /// `NvDrawListRenderer` (`NativeViewCanvasAppleCore`).
-public final class NvCanvasPaintComponent: NvSwiftUIPaintComponent, @unchecked Sendable {
+public final class NvCanvasPaintComponent: NvSwiftUIPaintComponent, Sendable {
     public var tableKey: Key64 { NvCanvasTables.Canvas.key }
 
     public init() {}

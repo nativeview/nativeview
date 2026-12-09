@@ -203,11 +203,10 @@ public final class NvStepperOverlayComponent: NvSwiftUIOverlayComponent, Sendabl
         return hi > lo
     }
 
-    private static let probeLock = NSLock()
     #if os(iOS) || os(visionOS)
-    private nonisolated(unsafe) static var cachedIosSize: (category: UIContentSizeCategory, size: CGSize)?
+    private static let cachedIosSize = NvLockedState<(category: UIContentSizeCategory, size: CGSize)?>(nil)
     #elseif os(macOS)
-    private nonisolated(unsafe) static var cachedMacSize: CGSize?
+    private static let cachedMacSize = NvLockedState<CGSize?>(nil)
     #endif
 
     private static func resolveNativeSize() -> CGSize {
@@ -216,30 +215,23 @@ public final class NvStepperOverlayComponent: NvSwiftUIOverlayComponent, Sendabl
         let fallback = CGSize(width: policyW, height: policyH)
         #if os(iOS) || os(visionOS)
         guard Thread.isMainThread else {
-            probeLock.lock(); defer { probeLock.unlock() }
-            return cachedIosSize?.size ?? fallback
+            return cachedIosSize.withLock { $0?.size } ?? fallback
         }
         let category = MainActor.assumeIsolated { UIApplication.shared.preferredContentSizeCategory }
-        probeLock.lock()
-        if let cached = cachedIosSize, cached.category == category {
-            probeLock.unlock()
-            return cached.size
+        if let cached = cachedIosSize.withLock({ $0?.category == category ? $0?.size : nil }) {
+            return cached
         }
-        probeLock.unlock()
         let measured: CGSize = MainActor.assumeIsolated {
             let probe = UIStepper(frame: .zero)
             let sz = probe.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
             return CGSize(width: max(policyW, ceil(sz.width)), height: max(policyH, ceil(sz.height)))
         }
-        probeLock.lock(); cachedIosSize = (category, measured); probeLock.unlock()
+        cachedIosSize.withLock { $0 = (category, measured) }
         return measured
         #elseif os(macOS)
-        probeLock.lock()
-        if let cached = cachedMacSize {
-            probeLock.unlock()
+        if let cached = cachedMacSize.value {
             return cached
         }
-        probeLock.unlock()
         guard Thread.isMainThread else { return fallback }
         let measured: CGSize = MainActor.assumeIsolated {
             let probe = NSStepper(frame: .zero)
@@ -249,7 +241,7 @@ public final class NvStepperOverlayComponent: NvSwiftUIOverlayComponent, Sendabl
                 height: sz.height > 0 ? ceil(sz.height) : policyH
             )
         }
-        probeLock.lock(); cachedMacSize = measured; probeLock.unlock()
+        cachedMacSize.value = measured
         return measured
         #else
         return fallback

@@ -5,92 +5,7 @@ import NativeViewWebAuthAppleCore
 import WebAuthHybridAbi
 import WebAuthPolicy
 
-private final class AppleAuthCancelState: @unchecked Sendable {
-    private static let maxCancelTombstones = 256
-    let lock = NSLock()
-    var destroyed = false
-    var active: [UInt64: AppleAuthCallbackBox] = [:]
-    var cancelledTombstones: Set<UInt64> = []
-    var cancelOrder: [UInt64] = []
-
-    func registerOrSuppress(
-        requestId: UInt64,
-        completion: @escaping @Sendable (Result<WebAuthResult, DirectError>) -> Void
-    ) -> AppleAuthCallbackBox? {
-        lock.lock()
-        defer { lock.unlock() }
-        if destroyed || cancelledTombstones.remove(requestId) != nil {
-            return nil
-        }
-        if let superseded = active[requestId] {
-            superseded.cancelled = true
-        }
-        let box = AppleAuthCallbackBox(
-            requestId: requestId,
-            hostState: self,
-            completion: completion
-        )
-        active[requestId] = box
-        return box
-    }
-
-    func finishBox(_ box: AppleAuthCallbackBox) -> Bool {
-        lock.lock()
-        if active[box.requestId] === box {
-            active.removeValue(forKey: box.requestId)
-        }
-        let suppressed = box.cancelled || destroyed
-        lock.unlock()
-        return suppressed
-    }
-
-    func cancel(requestId: UInt64) -> Bool {
-        lock.lock()
-        if let activeBox = active.removeValue(forKey: requestId) {
-            activeBox.cancelled = true
-            lock.unlock()
-            return true
-        }
-        if cancelledTombstones.insert(requestId).inserted {
-            cancelOrder.append(requestId)
-            if cancelOrder.count > Self.maxCancelTombstones {
-                let evicted = cancelOrder.removeFirst()
-                cancelledTombstones.remove(evicted)
-            }
-        }
-        lock.unlock()
-        return false
-    }
-
-    func markDestroyed() {
-        lock.lock()
-        destroyed = true
-        for (_, box) in active {
-            box.cancelled = true
-        }
-        active.removeAll()
-        cancelledTombstones.removeAll()
-        cancelOrder.removeAll()
-        lock.unlock()
-    }
-}
-
-private final class AppleAuthCallbackBox: @unchecked Sendable {
-    let requestId: UInt64
-    let hostState: AppleAuthCancelState
-    let completion: @Sendable (Result<WebAuthResult, DirectError>) -> Void
-    var cancelled = false
-
-    init(
-        requestId: UInt64,
-        hostState: AppleAuthCancelState,
-        completion: @escaping @Sendable (Result<WebAuthResult, DirectError>) -> Void
-    ) {
-        self.requestId = requestId
-        self.hostState = hostState
-        self.completion = completion
-    }
-}
+private typealias AppleAuthCallbackBox = NvCancellableRequestBox<WebAuthResult>
 
 private func appleWebAuthDoneCallback(
     ctx: UnsafeMutableRawPointer?,
@@ -101,7 +16,7 @@ private func appleWebAuthDoneCallback(
 ) {
     guard let ctx else { return }
     let box = Unmanaged<AppleAuthCallbackBox>.fromOpaque(ctx).takeRetainedValue()
-    if box.hostState.finishBox(box) {
+    if box.finish() {
         return
     }
     if status != NV_WEB_AUTH_APPLE_OK {
@@ -123,20 +38,21 @@ private func appleWebAuthDoneCallback(
 
 /// Apple (`ASWebAuthenticationSession`) Swift 6 Direct-FFI WebAuth host leaf, backed by the
 /// canonical `NativeViewWebAuthAppleCore` ObjC core.
-public final class AppleWebAuthHost: HybridWebAuthHost, @unchecked Sendable {
-    private let raw: OpaquePointer
-    private let cancelState = AppleAuthCancelState()
+public final class AppleWebAuthHost: HybridWebAuthHost, Sendable {
+    private let rawHandle: NvOpaqueHandle
+    private let cancelState = NvCancellableRequestTracker<WebAuthResult>()
+    private var raw: OpaquePointer { rawHandle.raw }
 
     public init() {
         guard let handle = nv_web_auth_apple_create() else {
             preconditionFailure("nv_web_auth_apple_create returned null")
         }
-        self.raw = handle
+        self.rawHandle = NvOpaqueHandle(handle)
     }
 
     deinit {
         cancelState.markDestroyed()
-        nv_web_auth_apple_destroy(raw)
+        nv_web_auth_apple_destroy(rawHandle.raw)
     }
 
     public func canAuthenticate(surface: NvSurfaceToken) throws -> Bool {
@@ -162,9 +78,7 @@ public final class AppleWebAuthHost: HybridWebAuthHost, @unchecked Sendable {
             }
         }
         guard valid else {
-            if !cancelState.finishBox(box) {
-                completion(.failure(.status(ModStatus.invalidArg.rawValue)))
-            }
+            box.deliver(.failure(.status(ModStatus.invalidArg.rawValue)))
             return
         }
 
@@ -185,9 +99,7 @@ public final class AppleWebAuthHost: HybridWebAuthHost, @unchecked Sendable {
         }
         if rc != NV_WEB_AUTH_APPLE_OK {
             let released = Unmanaged<AppleAuthCallbackBox>.fromOpaque(ctx).takeRetainedValue()
-            if !cancelState.finishBox(released) {
-                released.completion(.failure(.status(rc)))
-            }
+            released.deliver(.failure(.status(rc)))
         }
     }
 

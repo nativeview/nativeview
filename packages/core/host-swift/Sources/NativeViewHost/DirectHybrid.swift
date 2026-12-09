@@ -67,40 +67,41 @@ public func decodeBoolAbi(_ raw: UInt8) throws(DirectError) -> Bool {
     return raw != 0
 }
 
-private final class _DirectAsyncRegistry: @unchecked Sendable {
+private final class _DirectAsyncRegistry: Sendable {
     static let shared = _DirectAsyncRegistry()
 
-    private let lock = NSLock()
-    private var nextId: UInt = 1
-    private var entries: [UInt: AnyObject] = [:]
+    private struct State {
+        var nextId: UInt = 1
+        var entries: [UInt: AnyObject] = [:]
+    }
+
+    private let state = NvLockedState(State())
 
     func insert(_ box: AnyObject) -> UnsafeMutableRawPointer {
-        lock.lock()
-        var id = nextId
-        nextId &+= 1
-        if id == 0 {
-            id = 1
-            nextId = 2
-        }
-        while entries[id] != nil {
-            id = nextId
-            nextId &+= 1
+        let id = state.withLock { s -> UInt in
+            var id = s.nextId
+            s.nextId &+= 1
             if id == 0 {
                 id = 1
-                nextId = 2
+                s.nextId = 2
             }
+            while s.entries[id] != nil {
+                id = s.nextId
+                s.nextId &+= 1
+                if id == 0 {
+                    id = 1
+                    s.nextId = 2
+                }
+            }
+            s.entries[id] = box
+            return id
         }
-        entries[id] = box
-        lock.unlock()
         return UnsafeMutableRawPointer(bitPattern: id)!
     }
 
     func take(_ ctx: UnsafeMutableRawPointer) -> AnyObject? {
         let id = UInt(bitPattern: ctx)
-        lock.lock()
-        let box = entries.removeValue(forKey: id)
-        lock.unlock()
-        return box
+        return state.withLockUnchecked { $0.entries.removeValue(forKey: id) }
     }
 }
 
@@ -108,12 +109,11 @@ private final class _DirectAsyncRegistry: @unchecked Sendable {
 /// Uses an integer-handle registry (never dereferencing raw pointers across C `done_ctx`) so
 /// concurrent `takeFromRaw` + `finishStart`, duplicate completions, and late foreign callbacks
 /// are 100% double-release/UAF-free and leak-free.
-public final class DirectAsyncBox<T: Sendable>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var cb: (@Sendable (Result<T, DirectError>) -> Void)?
+public final class DirectAsyncBox<T: Sendable>: Sendable {
+    private let cb: NvLockedState<(@Sendable (Result<T, DirectError>) -> Void)?>
 
     public init(_ completion: @escaping @Sendable (Result<T, DirectError>) -> Void) {
-        self.cb = completion
+        self.cb = NvLockedState(completion)
     }
 
     /// Registers `self` in the process-wide integer-ID table and returns its opaque handle for C `done_ctx`.
@@ -129,10 +129,11 @@ public final class DirectAsyncBox<T: Sendable>: @unchecked Sendable {
 
     /// Delivers `result` to the completion handler at most once.
     public func resolve(_ result: Result<T, DirectError>) {
-        lock.lock()
-        let fn = cb
-        cb = nil
-        lock.unlock()
+        let fn = cb.withLock { current -> (@Sendable (Result<T, DirectError>) -> Void)? in
+            let fn = current
+            current = nil
+            return fn
+        }
         fn?(result)
     }
 
@@ -189,27 +190,19 @@ public let directBytesSinkTrampoline: @convention(c) (
 
 // MARK: - Direct-First Phase 5 (`#[batchable]`) Command-Buffer Runtime Support
 
-private final class _BatchGenCounter: @unchecked Sendable {
-    static let shared = _BatchGenCounter()
-    private let lock = NSLock()
-    private var next: UInt32 = 1
+private let _batchGenCounter = NvLockedState<UInt32>(1)
 
-    func alloc() -> UInt32 {
-        lock.lock()
+/// Allocates a process-unique non-zero batch generation token (`0` is skipped on wrap).
+public func nextBatchGen() -> UInt32 {
+    _batchGenCounter.withLock { next in
         var g = next
         next &+= 1
         if g == 0 {
             g = 1
             next = 2
         }
-        lock.unlock()
         return g
     }
-}
-
-/// Allocates a process-unique non-zero batch generation token (`0` is skipped on wrap).
-public func nextBatchGen() -> UInt32 {
-    _BatchGenCounter.shared.alloc()
 }
 
 /// Returns `true` for protocol-level `NvModStatus` failure codes (`Codec`, `SchemaMismatch`, `NullHandle`, `InternalError`).

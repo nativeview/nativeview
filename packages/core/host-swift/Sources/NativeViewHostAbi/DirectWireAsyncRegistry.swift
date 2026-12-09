@@ -4,16 +4,15 @@ import CNvAbi
 import Foundation
 import NativeViewHost
 
-public final class DirectWireOptionAsyncRegistry: @unchecked Sendable {
+public final class DirectWireOptionAsyncRegistry: Sendable {
     public static let shared = DirectWireOptionAsyncRegistry()
 
-    private struct Entry {
+    private struct Entry: Sendable {
         let onDone: NvAsyncBytesDone
         let doneCtxBits: Int
     }
 
-    private let lock = NSLock()
-    private var entries: [UInt64: Entry] = [:]
+    private let entries = NvLockedState<[UInt64: Entry]>([:])
 
     private init() {}
 
@@ -22,22 +21,17 @@ public final class DirectWireOptionAsyncRegistry: @unchecked Sendable {
         onDone: NvAsyncBytesDone,
         doneCtx: UnsafeMutableRawPointer?
     ) {
-        lock.lock()
-        entries[requestId] = Entry(onDone: onDone, doneCtxBits: Int(bitPattern: doneCtx))
-        lock.unlock()
+        entries.withLock {
+            $0[requestId] = Entry(onDone: onDone, doneCtxBits: Int(bitPattern: doneCtx))
+        }
     }
 
     public func cancel(requestId: UInt64) {
-        lock.lock()
-        entries.removeValue(forKey: requestId)
-        lock.unlock()
+        entries.withLock { _ = $0.removeValue(forKey: requestId) }
     }
 
     private func take(requestId: UInt64) -> Entry? {
-        lock.lock()
-        let entry = entries.removeValue(forKey: requestId)
-        lock.unlock()
-        return entry
+        entries.withLock { $0.removeValue(forKey: requestId) }
     }
 
     public static let trampoline: NvAsyncBytesDone = { _, requestId, status, ptr, len in

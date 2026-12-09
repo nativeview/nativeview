@@ -236,16 +236,12 @@ public final class NvToggleOverlayComponent: NvSwiftUIOverlayComponent, Sendable
 
     public var hasLeafMeasurer: Bool { true }
 
-    private static let probeLock = NSLock()
-    private nonisolated(unsafe) static var cachedNativeSize: CGSize?
+    private static let cachedNativeSize = NvLockedState<CGSize?>(nil)
 
     private static func resolveNativeSwitchSize() -> CGSize {
-        probeLock.lock()
-        if let cached = cachedNativeSize {
-            probeLock.unlock()
+        if let cached = cachedNativeSize.value {
             return cached
         }
-        probeLock.unlock()
         #if os(macOS)
         let fallback = CGSize(width: 44, height: 24)
         #else
@@ -263,9 +259,7 @@ public final class NvToggleOverlayComponent: NvSwiftUIOverlayComponent, Sendable
             return fallback
             #endif
         }
-        probeLock.lock()
-        cachedNativeSize = measured
-        probeLock.unlock()
+        cachedNativeSize.value = measured
         return measured
     }
 

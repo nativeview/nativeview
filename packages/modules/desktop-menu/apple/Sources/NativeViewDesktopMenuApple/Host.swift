@@ -183,9 +183,10 @@ private func checkCoreStatus(_ rc: Int32) throws {
 }
 
 /// Swift 6 `HybridDesktopMenuHost` leaf for `hosts/swiftui-kit` wrapping canonical `NativeViewDesktopMenuAppleCore`.
-public final class NvDesktopMenuAppleHost: HybridDesktopMenuHost, @unchecked Sendable {
+public final class NvDesktopMenuAppleHost: HybridDesktopMenuHost, Sendable {
     private let sinkBox: DirectEventSinkBox
-    private let core: OpaquePointer?
+    private let coreHandle: NvOpaqueHandle?
+    private var core: OpaquePointer? { coreHandle?.raw }
 
     public init(
         eventSink: NvDirectEventSink = NvDirectEventSink(sink_ctx: nil, emit_fn: nil),
@@ -193,18 +194,18 @@ public final class NvDesktopMenuAppleHost: HybridDesktopMenuHost, @unchecked Sen
     ) {
         let box = DirectEventSinkBox(eventSink)
         self.sinkBox = box
-        self.core = nv_dm_apple_host_create(applyToNSApp ? 1 : 0, makeSwiftAppleCallbacks(box))
+        self.coreHandle = nv_dm_apple_host_create(applyToNSApp ? 1 : 0, makeSwiftAppleCallbacks(box)).map(NvOpaqueHandle.init)
     }
 
     /// Invalidates the event sink immediately and detaches owned AppKit menus/trays/popups on main.
     public func shutdown() {
         sinkBox.invalidate()
-        nv_dm_apple_host_shutdown(core)
+        nv_dm_apple_host_shutdown(coreHandle?.raw)
     }
 
     deinit {
         sinkBox.invalidate()
-        nv_dm_apple_host_destroy(core)
+        nv_dm_apple_host_destroy(coreHandle?.raw)
     }
 
     public func setEventSink(_ sink: NvDirectEventSink) {

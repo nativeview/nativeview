@@ -141,17 +141,18 @@ private struct NvPlatformVideoView: UIViewRepresentable {
 /// (`NvVideoTables.VideoPlayer.key`): mounts native `NvAppleVideoPlayerView` (`AVPlayerLayer`)
 /// backed by `NativeViewVideoAppleCore` on macOS/iOS/tvOS/visionOS, paints borders and declarative
 /// overlay controls crisp above the video surface, and draws a passive frame on watchOS or snapshots.
-public final class NvVideoOverlayComponent: NvSwiftUIOverlayComponent, @unchecked Sendable {
-    private let registry: NvVideoAppleRegistryRef
+public final class NvVideoOverlayComponent: NvSwiftUIOverlayComponent, Sendable {
+    private let registryHandle: NvOpaqueHandle
+    private var registry: NvVideoAppleRegistryRef { registryHandle.raw }
 
     public init(registry: NvVideoAppleRegistryRef? = nil) {
         let reg = registry ?? nv_video_apple_shared_registry()
-        self.registry = reg
+        self.registryHandle = NvOpaqueHandle(reg)
         nv_video_apple_registry_retain(reg)
     }
 
     deinit {
-        nv_video_apple_registry_release(registry)
+        nv_video_apple_registry_release(registryHandle.raw)
     }
 
     public var tableKey: Key64 { NvVideoTables.VideoPlayer.key }

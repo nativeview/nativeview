@@ -6,18 +6,18 @@ import NativeViewVideoAppleCore
 
 /// Native Apple (`AVFoundation`) Direct-FFI Video host leaf (`interface_id = 0x001C`,
 /// `surface_scoped = true`) backed by `NativeViewVideoAppleCore`.
-public final class AppleVideoHost: HybridVideoHost, @unchecked Sendable {
-    private let registry: NvVideoAppleRegistryRef
+public final class AppleVideoHost: HybridVideoHost, Sendable {
+    private let registryHandle: NvOpaqueHandle
     private let ownsRegistry: Bool
-    private let sinkLock = NSLock()
-    private var eventSink = NvDirectEventSink(sink_ctx: nil, emit_fn: nil)
+    private let eventSink = NvLockedState(NvDirectEventSink(sink_ctx: nil, emit_fn: nil))
+    private var registry: NvVideoAppleRegistryRef { registryHandle.raw }
 
     public init(isolated: Bool = false) {
         if isolated {
-            self.registry = nv_video_apple_registry_create()
+            self.registryHandle = NvOpaqueHandle(nv_video_apple_registry_create())
             self.ownsRegistry = true
         } else {
-            self.registry = nv_video_apple_shared_registry()
+            self.registryHandle = NvOpaqueHandle(nv_video_apple_shared_registry())
             self.ownsRegistry = false
         }
     }
@@ -25,16 +25,14 @@ public final class AppleVideoHost: HybridVideoHost, @unchecked Sendable {
     deinit {
         setEventSink(NvDirectEventSink(sink_ctx: nil, emit_fn: nil))
         if ownsRegistry {
-            nv_video_apple_registry_destroy(registry)
+            nv_video_apple_registry_destroy(registryHandle.raw)
         }
     }
 
-    public var registryRef: NvVideoAppleRegistryRef { registry }
+    public var registryRef: NvVideoAppleRegistryRef { registryHandle.raw }
 
     public func setEventSink(_ sink: NvDirectEventSink) {
-        sinkLock.lock()
-        eventSink = sink
-        sinkLock.unlock()
+        eventSink.withLockUnchecked { $0 = sink }
 
         if sink.emit_fn != nil {
             var cb = NvVideoAppleEventCallbacks()
@@ -122,10 +120,7 @@ public final class AppleVideoHost: HybridVideoHost, @unchecked Sendable {
     }
 
     private func currentSink() -> NvDirectEventSink {
-        sinkLock.lock()
-        let s = eventSink
-        sinkLock.unlock()
-        return s
+        eventSink.withLockUnchecked { $0 }
     }
 
     private func check(_ st: Int32) throws {

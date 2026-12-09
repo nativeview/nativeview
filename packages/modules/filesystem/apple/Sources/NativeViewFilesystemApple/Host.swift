@@ -7,14 +7,14 @@ private final class StringCollector {
     var value = ""
 }
 
-private final class PickCallbackBox: @unchecked Sendable {
+private final class PickCallbackBox: Sendable {
     let completion: @Sendable (Result<[String], DirectError>) -> Void
     init(_ completion: @escaping @Sendable (Result<[String], DirectError>) -> Void) {
         self.completion = completion
     }
 }
 
-private final class SaveCallbackBox: @unchecked Sendable {
+private final class SaveCallbackBox: Sendable {
     let completion: @Sendable (Result<String?, DirectError>) -> Void
     init(_ completion: @escaping @Sendable (Result<String?, DirectError>) -> Void) {
         self.completion = completion
@@ -141,15 +141,16 @@ private func withOptUtf8<R>(_ s: String?, _ body: (UnsafePointer<CChar>?, Int) -
 /// Apple (macOS `NSFileManager`/`NSOpenPanel`/`NSSavePanel` & iOS `NSFileManager`/
 /// `UIDocumentPickerViewController`) Swift 6 Direct-FFI Filesystem host leaf backed by canonical
 /// `NativeViewFilesystemAppleCore`.
-public final class AppleFilesystemHost: HybridFilesystemHost, @unchecked Sendable {
-    private let core: OpaquePointer
+public final class AppleFilesystemHost: HybridFilesystemHost, Sendable {
+    private let coreHandle: NvOpaqueHandle
+    private var core: OpaquePointer { coreHandle.raw }
 
     public init() {
-        self.core = nv_fs_apple_host_create()!
+        self.coreHandle = NvOpaqueHandle(nv_fs_apple_host_create()!)
     }
 
     deinit {
-        nv_fs_apple_host_destroy(core)
+        nv_fs_apple_host_destroy(coreHandle.raw)
     }
 
     public static func sanitizeExtension(_ raw: String) -> String? {

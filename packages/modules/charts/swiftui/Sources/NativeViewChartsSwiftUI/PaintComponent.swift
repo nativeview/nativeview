@@ -12,7 +12,7 @@ import SwiftUI
 /// `(store, sceneEpoch, resourceId)` and verified by O(1) CoW storage-pointer identity (with
 /// byte-equality fallback) so warm SwiftUI `Canvas` redraws perform zero XXH64 or decode work
 /// while in-place resource updates invalidate immediately.
-public final class NvChartPaintComponent: NvSwiftUIPaintComponent, @unchecked Sendable {
+public final class NvChartPaintComponent: NvSwiftUIPaintComponent, Sendable {
     public var tableKey: Key64 { NvChartsTables.Chart.key }
 
     private static let maxCachedEntries = 64
@@ -29,12 +29,17 @@ public final class NvChartPaintComponent: NvSwiftUIPaintComponent, @unchecked Se
         var stamp: UInt64
     }
 
-    private let lock = NSLock()
-    private var specCache: [CacheKey: CachedEntry<NvChartSpecModel>] = [:]
-    private var paletteCache: [CacheKey: CachedEntry<NvChartPalette>] = [:]
-    private var lruClock: UInt64 = 0
-    internal private(set) var specDecodeCountForTesting: Int = 0
-    internal private(set) var paletteDecodeCountForTesting: Int = 0
+    private struct CacheState {
+        var specCache: [CacheKey: CachedEntry<NvChartSpecModel>] = [:]
+        var paletteCache: [CacheKey: CachedEntry<NvChartPalette>] = [:]
+        var lruClock: UInt64 = 0
+        var specDecodeCountForTesting: Int = 0
+        var paletteDecodeCountForTesting: Int = 0
+    }
+
+    private let cache = NvLockedState(CacheState())
+    internal var specDecodeCountForTesting: Int { cache.withLock { $0.specDecodeCountForTesting } }
+    internal var paletteDecodeCountForTesting: Int { cache.withLock { $0.paletteDecodeCountForTesting } }
 
     public init() {}
 
@@ -88,53 +93,55 @@ public final class NvChartPaintComponent: NvSwiftUIPaintComponent, @unchecked Se
 
     private func cachedSpec(store: NvSceneStore, epoch: UInt32, resourceId: UInt32, bytes: [UInt8]) -> NvChartSpecModel? {
         let key = CacheKey(storeId: ObjectIdentifier(store), sceneEpoch: epoch, resourceId: resourceId)
-        lock.lock()
-        if var hit = specCache[key], Self.sameBytes(hit.bytes, bytes) {
-            lruClock &+= 1
-            hit.stamp = lruClock
-            specCache[key] = hit
-            lock.unlock()
-            return hit.value
+        let hit: NvChartSpecModel?? = cache.withLock { s in
+            if var entry = s.specCache[key], Self.sameBytes(entry.bytes, bytes) {
+                s.lruClock &+= 1
+                entry.stamp = s.lruClock
+                s.specCache[key] = entry
+                return .some(entry.value)
+            }
+            return nil
         }
-        lock.unlock()
+        if let hit { return hit }
 
         let decoded = NvChartSpecModel.decode(bytes: bytes)
-        lock.lock()
-        specDecodeCountForTesting += 1
-        lruClock &+= 1
-        if specCache.count >= Self.maxCachedEntries, specCache[key] == nil,
-           let victim = specCache.min(by: { $0.value.stamp < $1.value.stamp })?.key
-        {
-            specCache.removeValue(forKey: victim)
+        cache.withLock { s in
+            s.specDecodeCountForTesting += 1
+            s.lruClock &+= 1
+            if s.specCache.count >= Self.maxCachedEntries, s.specCache[key] == nil,
+               let victim = s.specCache.min(by: { $0.value.stamp < $1.value.stamp })?.key
+            {
+                s.specCache.removeValue(forKey: victim)
+            }
+            s.specCache[key] = CachedEntry(bytes: bytes, value: decoded, stamp: s.lruClock)
         }
-        specCache[key] = CachedEntry(bytes: bytes, value: decoded, stamp: lruClock)
-        lock.unlock()
         return decoded
     }
 
     private func cachedPalette(store: NvSceneStore, epoch: UInt32, resourceId: UInt32, bytes: [UInt8]) -> NvChartPalette? {
         let key = CacheKey(storeId: ObjectIdentifier(store), sceneEpoch: epoch, resourceId: resourceId)
-        lock.lock()
-        if var hit = paletteCache[key], Self.sameBytes(hit.bytes, bytes) {
-            lruClock &+= 1
-            hit.stamp = lruClock
-            paletteCache[key] = hit
-            lock.unlock()
-            return hit.value
+        let hit: NvChartPalette?? = cache.withLock { s in
+            if var entry = s.paletteCache[key], Self.sameBytes(entry.bytes, bytes) {
+                s.lruClock &+= 1
+                entry.stamp = s.lruClock
+                s.paletteCache[key] = entry
+                return .some(entry.value)
+            }
+            return nil
         }
-        lock.unlock()
+        if let hit { return hit }
 
         let decoded = NvChartPalette.decode(bytes: bytes)
-        lock.lock()
-        paletteDecodeCountForTesting += 1
-        lruClock &+= 1
-        if paletteCache.count >= Self.maxCachedEntries, paletteCache[key] == nil,
-           let victim = paletteCache.min(by: { $0.value.stamp < $1.value.stamp })?.key
-        {
-            paletteCache.removeValue(forKey: victim)
+        cache.withLock { s in
+            s.paletteDecodeCountForTesting += 1
+            s.lruClock &+= 1
+            if s.paletteCache.count >= Self.maxCachedEntries, s.paletteCache[key] == nil,
+               let victim = s.paletteCache.min(by: { $0.value.stamp < $1.value.stamp })?.key
+            {
+                s.paletteCache.removeValue(forKey: victim)
+            }
+            s.paletteCache[key] = CachedEntry(bytes: bytes, value: decoded, stamp: s.lruClock)
         }
-        paletteCache[key] = CachedEntry(bytes: bytes, value: decoded, stamp: lruClock)
-        lock.unlock()
         return decoded
     }
 }

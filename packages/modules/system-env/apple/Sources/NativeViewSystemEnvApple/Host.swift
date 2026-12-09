@@ -70,21 +70,25 @@ public enum SystemEnvClamp {
 }
 
 /// Native Apple Direct-FFI system-environment leaf backed by canonical `NativeViewSystemEnvAppleCore`.
-public final class AppleSystemEnvHost: HybridSystemEnvHost, @unchecked Sendable {
-    private let lock = NSLock()
-    private var eventSink = NvDirectEventSink(sink_ctx: nil, emit_fn: nil)
-    private var observer: OpaquePointer?
+public final class AppleSystemEnvHost: HybridSystemEnvHost, Sendable {
+    private struct State {
+        var eventSink = NvDirectEventSink(sink_ctx: nil, emit_fn: nil)
+        var observer: NvOpaqueHandle?
+    }
+
+    private let state = NvLockedState(State())
 
     public init() {}
 
     deinit {
         stopObserving()
-        lock.lock()
-        let obs = observer
-        observer = nil
-        lock.unlock()
+        let obs = state.withLock { s -> NvOpaqueHandle? in
+            let current = s.observer
+            s.observer = nil
+            return current
+        }
         if let obs {
-            nv_system_env_apple_observer_destroy(obs)
+            nv_system_env_apple_observer_destroy(obs.raw)
         }
     }
 
@@ -101,9 +105,7 @@ public final class AppleSystemEnvHost: HybridSystemEnvHost, @unchecked Sendable 
         _ snapshot: RawThemeSnapshot? = nil,
         target: NvSurfaceToken = NvSurfaceToken(surface_id: 0, reload_gen: 0)
     ) -> Int32 {
-        lock.lock()
-        let sink = eventSink
-        lock.unlock()
+        let sink = state.withLockUnchecked { $0.eventSink }
         guard sink.emit_fn != nil else { return ModStatus.ok.rawValue }
         let snap = snapshot ?? readCoreThemeSnapshot()
         return SystemEnvHostRegistration.emitThemeChanged(sink: sink, target: target, snapshot: snap)
@@ -114,38 +116,36 @@ public final class AppleSystemEnvHost: HybridSystemEnvHost, @unchecked Sendable 
         _ locale: LocaleSnapshot? = nil,
         target: NvSurfaceToken = NvSurfaceToken(surface_id: 0, reload_gen: 0)
     ) -> Int32 {
-        lock.lock()
-        let sink = eventSink
-        lock.unlock()
+        let sink = state.withLockUnchecked { $0.eventSink }
         guard sink.emit_fn != nil else { return ModStatus.ok.rawValue }
         let snap = locale ?? readCoreLocaleSnapshot()
         return SystemEnvHostRegistration.emitLocaleChanged(sink: sink, target: target, locale: snap)
     }
 
     public func startObserving(sink: NvDirectEventSink) {
-        lock.lock()
-        eventSink = sink
-        if observer == nil {
-            let ctx = Unmanaged.passUnretained(self).toOpaque()
-            observer = nv_system_env_apple_observer_create(
-                { ctx in
-                    guard let ctx else { return }
-                    let host = Unmanaged<AppleSystemEnvHost>.fromOpaque(ctx).takeUnretainedValue()
-                    _ = host.notifyThemeChanged()
-                },
-                { ctx in
-                    guard let ctx else { return }
-                    let host = Unmanaged<AppleSystemEnvHost>.fromOpaque(ctx).takeUnretainedValue()
-                    _ = host.notifyLocaleChanged()
-                },
-                ctx
-            )
+        let obs = state.withLock { s -> NvOpaqueHandle? in
+            s.eventSink = sink
+            if s.observer == nil {
+                let ctx = Unmanaged.passUnretained(self).toOpaque()
+                s.observer = nv_system_env_apple_observer_create(
+                    { ctx in
+                        guard let ctx else { return }
+                        let host = Unmanaged<AppleSystemEnvHost>.fromOpaque(ctx).takeUnretainedValue()
+                        _ = host.notifyThemeChanged()
+                    },
+                    { ctx in
+                        guard let ctx else { return }
+                        let host = Unmanaged<AppleSystemEnvHost>.fromOpaque(ctx).takeUnretainedValue()
+                        _ = host.notifyLocaleChanged()
+                    },
+                    ctx
+                ).map(NvOpaqueHandle.init)
+            }
+            return s.observer
         }
-        let obs = observer
-        lock.unlock()
 
         if let obs {
-            nv_system_env_apple_observer_start(obs)
+            nv_system_env_apple_observer_start(obs.raw)
         }
         // Seed retained snapshots immediately so newly mounted & hot-reloaded apps receive current state.
         _ = notifyThemeChanged()
@@ -153,12 +153,12 @@ public final class AppleSystemEnvHost: HybridSystemEnvHost, @unchecked Sendable 
     }
 
     public func stopObserving() {
-        lock.lock()
-        eventSink = NvDirectEventSink(sink_ctx: nil, emit_fn: nil)
-        let obs = observer
-        lock.unlock()
+        let obs = state.withLock { s -> NvOpaqueHandle? in
+            s.eventSink = NvDirectEventSink(sink_ctx: nil, emit_fn: nil)
+            return s.observer
+        }
         if let obs {
-            nv_system_env_apple_observer_stop(obs)
+            nv_system_env_apple_observer_stop(obs.raw)
         }
     }
 }

@@ -3,7 +3,7 @@ import NativeViewHapticsAppleCore
 import NativeViewHost
 
 /// Native Apple Direct-FFI haptics leaf delegating to the canonical `NativeViewHapticsAppleCore` C/ObjC core.
-public final class AppleHapticsHost: HybridHapticsHost, @unchecked Sendable {
+public final class AppleHapticsHost: HybridHapticsHost, Sendable {
     public init() {}
 
     public func impact(surface _: NvSurfaceToken, style: ImpactStyle) throws {

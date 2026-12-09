@@ -13,7 +13,7 @@ private struct CachedImageSource: Sendable {
 
 /// Thread-safe per-surface cache of decoded `NvImageSource` + canonical `cacheKey` keyed by
 /// `(sceneEpoch, resourceId)`, invalidated on epoch changes, skipped frames, or `dirtyResources`.
-private final class DecodedSourceCache: @unchecked Sendable {
+private final class DecodedSourceCache: Sendable {
     private static let maxEntriesPerStore = 256
     private static let maxTrackedStores = 16
 
@@ -23,14 +23,15 @@ private final class DecodedSourceCache: @unchecked Sendable {
         var entries: [UInt32: CachedImageSource] = [:]
     }
 
-    private let lock = NSLock()
-    private var byStore: [ObjectIdentifier: StoreState] = [:]
-    private var _decodeMissCount: UInt64 = 0
+    private struct CacheState {
+        var byStore: [ObjectIdentifier: StoreState] = [:]
+        var decodeMissCount: UInt64 = 0
+    }
+
+    private let state = NvLockedState(CacheState())
 
     var decodeMissCount: UInt64 {
-        lock.lock()
-        defer { lock.unlock() }
-        return _decodeMissCount
+        state.withLock { $0.decodeMissCount }
     }
 
     func resolve(
@@ -42,47 +43,46 @@ private final class DecodedSourceCache: @unchecked Sendable {
         let epoch = scene.sceneEpoch
         let frameId = scene.frameId
 
-        lock.lock()
-        var state = byStore[storeKey] ?? StoreState(epoch: epoch, lastFrameId: nil, entries: [:])
-        let sameEpoch = state.epoch == epoch
-        if sameEpoch, state.lastFrameId == frameId {
-            // Same frame: keep cached entries.
-        } else if sameEpoch, let last = state.lastFrameId, frameId == last &+ 1 {
-            for dirtyId in scene.dirtyResources {
-                state.entries.removeValue(forKey: dirtyId)
+        if let hit: CachedImageSource = state.withLock({ s in
+            var entry = s.byStore[storeKey] ?? StoreState(epoch: epoch, lastFrameId: nil, entries: [:])
+            let sameEpoch = entry.epoch == epoch
+            if sameEpoch, entry.lastFrameId == frameId {
+                // Same frame: keep cached entries.
+            } else if sameEpoch, let last = entry.lastFrameId, frameId == last &+ 1 {
+                for dirtyId in scene.dirtyResources {
+                    entry.entries.removeValue(forKey: dirtyId)
+                }
+            } else {
+                entry.entries.removeAll(keepingCapacity: true)
             }
-        } else {
-            state.entries.removeAll(keepingCapacity: true)
-        }
-        state.epoch = epoch
-        state.lastFrameId = frameId
-        if let hit = state.entries[srcId] {
-            byStore[storeKey] = state
-            lock.unlock()
+            entry.epoch = epoch
+            entry.lastFrameId = frameId
+            let found = entry.entries[srcId]
+            s.byStore[storeKey] = entry
+            return found
+        }) {
             return hit
         }
-        byStore[storeKey] = state
-        lock.unlock()
 
         guard let bytes = store.flatResource(srcId, kind: NvImageSource.kind, in: scene),
               let source = NvImageSource(resourceBytes: bytes)
         else { return nil }
         let cached = CachedImageSource(source: source, cacheKey: source.cacheKey)
 
-        lock.lock()
-        var updated = byStore[storeKey] ?? StoreState(epoch: epoch, lastFrameId: frameId, entries: [:])
-        if updated.epoch == epoch {
-            if updated.entries.count >= Self.maxEntriesPerStore {
-                updated.entries.removeAll(keepingCapacity: true)
+        state.withLock { s in
+            var updated = s.byStore[storeKey] ?? StoreState(epoch: epoch, lastFrameId: frameId, entries: [:])
+            if updated.epoch == epoch {
+                if updated.entries.count >= Self.maxEntriesPerStore {
+                    updated.entries.removeAll(keepingCapacity: true)
+                }
+                updated.entries[srcId] = cached
+                if s.byStore.count >= Self.maxTrackedStores && s.byStore[storeKey] == nil {
+                    s.byStore.removeAll(keepingCapacity: true)
+                }
+                s.byStore[storeKey] = updated
             }
-            updated.entries[srcId] = cached
-            if byStore.count >= Self.maxTrackedStores && byStore[storeKey] == nil {
-                byStore.removeAll(keepingCapacity: true)
-            }
-            byStore[storeKey] = updated
+            s.decodeMissCount &+= 1
         }
-        _decodeMissCount &+= 1
-        lock.unlock()
         return cached
     }
 }

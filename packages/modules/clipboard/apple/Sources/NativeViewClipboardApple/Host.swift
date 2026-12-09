@@ -126,12 +126,15 @@ public enum ClipboardValidation {
 
 /// Apple (macOS `NSPasteboard` / iOS & visionOS `UIPasteboard`) Swift 6 Direct-FFI Clipboard leaf,
 /// delegating all pasteboard operations to the canonical `NativeViewClipboardAppleCore` C/ObjC core.
-public final class AppleClipboardHost: HybridClipboardHost, @unchecked Sendable {
+public final class AppleClipboardHost: HybridClipboardHost, Sendable {
     private static let maxCancelTombstones = 256
+    private struct CancelState {
+        var cancelled: Set<UInt64> = []
+        var order: [UInt64] = []
+    }
+
     private let pasteboardNameUtf8: [UInt8]?
-    private let cancelLock = NSLock()
-    private var cancelled: Set<UInt64> = []
-    private var cancelOrder: [UInt64] = []
+    private let cancelState = NvLockedState(CancelState())
 
     /// Creates a clipboard host targeting the system general pasteboard, or a named pasteboard
     /// (for isolated tests) when `pasteboardName` is non-nil.
@@ -157,10 +160,7 @@ public final class AppleClipboardHost: HybridClipboardHost, @unchecked Sendable 
     }
 
     private func consumeCancelled(_ requestId: UInt64) -> Bool {
-        cancelLock.lock()
-        let dropped = cancelled.remove(requestId) != nil
-        cancelLock.unlock()
-        return dropped
+        cancelState.withLock { $0.cancelled.remove(requestId) != nil }
     }
 
     public func readText(surface: NvSurfaceToken) throws -> String? {
@@ -493,14 +493,14 @@ public final class AppleClipboardHost: HybridClipboardHost, @unchecked Sendable 
 
     public func cancel(surface: NvSurfaceToken, requestId: UInt64) {
         _ = surface
-        cancelLock.lock()
-        if cancelled.insert(requestId).inserted {
-            cancelOrder.append(requestId)
-            while cancelOrder.count > Self.maxCancelTombstones {
-                let oldest = cancelOrder.removeFirst()
-                cancelled.remove(oldest)
+        cancelState.withLock { s in
+            if s.cancelled.insert(requestId).inserted {
+                s.order.append(requestId)
+                while s.order.count > Self.maxCancelTombstones {
+                    let oldest = s.order.removeFirst()
+                    s.cancelled.remove(oldest)
+                }
             }
         }
-        cancelLock.unlock()
     }
 }

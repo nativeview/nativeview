@@ -5,81 +5,7 @@ import NativeViewShareAppleCore
 import ShareHybridAbi
 import SharePolicy
 
-private final class AppleShareCancelState: @unchecked Sendable {
-    private static let maxCancelTombstones = 256
-    let lock = NSLock()
-    var destroyed = false
-    var active: [UInt64: AppleShareCallbackBox] = [:]
-    var cancelledTombstones: Set<UInt64> = []
-    var cancelOrder: [UInt64] = []
-
-    func registerOrSuppress(
-        requestId: UInt64,
-        completion: @escaping @Sendable (Result<ShareResult, DirectError>) -> Void
-    ) -> AppleShareCallbackBox? {
-        lock.lock()
-        defer { lock.unlock() }
-        if destroyed || cancelledTombstones.remove(requestId) != nil {
-            return nil
-        }
-        if let superseded = active[requestId] {
-            superseded.cancelled = true
-        }
-        let box = AppleShareCallbackBox(
-            requestId: requestId,
-            hostState: self,
-            completion: completion
-        )
-        active[requestId] = box
-        return box
-    }
-
-    func cancel(requestId: UInt64) {
-        lock.lock()
-        if let activeBox = active.removeValue(forKey: requestId) {
-            activeBox.cancelled = true
-            lock.unlock()
-            return
-        }
-        if cancelledTombstones.insert(requestId).inserted {
-            cancelOrder.append(requestId)
-            if cancelOrder.count > Self.maxCancelTombstones {
-                let evicted = cancelOrder.removeFirst()
-                cancelledTombstones.remove(evicted)
-            }
-        }
-        lock.unlock()
-    }
-
-    func markDestroyed() {
-        lock.lock()
-        destroyed = true
-        for (_, box) in active {
-            box.cancelled = true
-        }
-        active.removeAll()
-        cancelledTombstones.removeAll()
-        cancelOrder.removeAll()
-        lock.unlock()
-    }
-}
-
-private final class AppleShareCallbackBox: @unchecked Sendable {
-    let requestId: UInt64
-    let hostState: AppleShareCancelState
-    let completion: @Sendable (Result<ShareResult, DirectError>) -> Void
-    var cancelled = false
-
-    init(
-        requestId: UInt64,
-        hostState: AppleShareCancelState,
-        completion: @escaping @Sendable (Result<ShareResult, DirectError>) -> Void
-    ) {
-        self.requestId = requestId
-        self.hostState = hostState
-        self.completion = completion
-    }
-}
+private typealias AppleShareCallbackBox = NvCancellableRequestBox<ShareResult>
 
 private func appleShareDoneCallback(
     ctx: UnsafeMutableRawPointer?,
@@ -90,14 +16,7 @@ private func appleShareDoneCallback(
 ) {
     guard let ctx else { return }
     let box = Unmanaged<AppleShareCallbackBox>.fromOpaque(ctx).takeRetainedValue()
-    let state = box.hostState
-    state.lock.lock()
-    if state.active[box.requestId] === box {
-        state.active.removeValue(forKey: box.requestId)
-    }
-    let suppressed = box.cancelled || state.destroyed
-    state.lock.unlock()
-    if suppressed {
+    if box.finish() {
         return
     }
     if status == NV_SHARE_APPLE_OK {
@@ -118,20 +37,21 @@ private func appleShareDoneCallback(
 
 /// Apple (macOS `NSSharingServicePicker` / iOS `UIActivityViewController`) Swift 6 Direct-FFI
 /// Share host leaf, backed by the canonical `NativeViewShareAppleCore` C/ObjC core.
-public final class AppleShareHost: HybridShareHost, @unchecked Sendable {
-    private let raw: OpaquePointer
-    private let cancelState = AppleShareCancelState()
+public final class AppleShareHost: HybridShareHost, Sendable {
+    private let rawHandle: NvOpaqueHandle
+    private let cancelState = NvCancellableRequestTracker<ShareResult>()
+    private var raw: OpaquePointer { rawHandle.raw }
 
     public init() {
         guard let handle = nv_share_apple_create() else {
             preconditionFailure("nv_share_apple_create returned null")
         }
-        self.raw = handle
+        self.rawHandle = NvOpaqueHandle(handle)
     }
 
     deinit {
         cancelState.markDestroyed()
-        nv_share_apple_destroy(raw)
+        nv_share_apple_destroy(rawHandle.raw)
     }
 
     public func canShare(surface: NvSurfaceToken) throws -> Bool {

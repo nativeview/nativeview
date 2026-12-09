@@ -1,4 +1,5 @@
 import Foundation
+import NativeViewHost
 
 #if os(macOS)
 import AppKit
@@ -33,15 +34,18 @@ public extension NvNativeComponentFactory {
 }
 
 /// Thread-safe name -> factory registry for `nv.native_component` on SwiftUI / Apple hosts.
-public final class NvNativeComponentRegistry: @unchecked Sendable {
+public final class NvNativeComponentRegistry: Sendable {
     /// Process-wide default registry used by `NvNativeComponentOverlayComponent()`.
     public static let shared = NvNativeComponentRegistry()
 
     private static let maxWarnedNames = 1024
 
-    private let lock = NSLock()
-    private var factories: [String: any NvNativeComponentFactory] = [:]
-    private var warnedNames: Set<String> = []
+    private struct State {
+        var factories: [String: any NvNativeComponentFactory] = [:]
+        var warnedNames: Set<String> = []
+    }
+
+    private let state = NvLockedState(State())
 
     public init() {}
 
@@ -49,26 +53,19 @@ public final class NvNativeComponentRegistry: @unchecked Sendable {
     public func register(_ factory: any NvNativeComponentFactory, forName name: String) {
         let byteLen = name.utf8.count
         guard byteLen > 0, byteLen <= NvNativeComponentPlaceholderStyle.maxNameBytes else { return }
-        lock.lock()
-        factories[name] = factory
-        lock.unlock()
+        state.withLock { $0.factories[name] = factory }
     }
 
     /// Removes any factory registered for `name`.
     public func unregister(name: String) {
-        lock.lock()
-        factories.removeValue(forKey: name)
-        lock.unlock()
+        state.withLock { _ = $0.factories.removeValue(forKey: name) }
     }
 
     /// Looks up the registered factory for `name` (`nil` when unregistered, empty, or oversized).
     public func factory(forName name: String) -> (any NvNativeComponentFactory)? {
         let byteLen = name.utf8.count
         guard byteLen > 0, byteLen <= NvNativeComponentPlaceholderStyle.maxNameBytes else { return nil }
-        lock.lock()
-        let found = factories[name]
-        lock.unlock()
-        return found
+        return state.withLockUnchecked { $0.factories[name] }
     }
 
     /// Records a bounded key for `name` as warned; returns `true` only on the first call for that
@@ -76,20 +73,20 @@ public final class NvNativeComponentRegistry: @unchecked Sendable {
     @discardableResult
     public func markWarnedOnce(name: String) -> Bool {
         let key = NvNativeComponentPlaceholderStyle.warningKey(for: name)
-        lock.lock()
-        defer { lock.unlock() }
-        if warnedNames.contains(key) || warnedNames.count >= Self.maxWarnedNames {
-            return false
+        return state.withLock { s in
+            if s.warnedNames.contains(key) || s.warnedNames.count >= Self.maxWarnedNames {
+                return false
+            }
+            return s.warnedNames.insert(key).inserted
         }
-        return warnedNames.insert(key).inserted
     }
 
     /// Removes all registered factories and resets warned-name tracking (intended for tests).
     public func removeAll() {
-        lock.lock()
-        factories.removeAll()
-        warnedNames.removeAll()
-        lock.unlock()
+        state.withLock { s in
+            s.factories.removeAll()
+            s.warnedNames.removeAll()
+        }
     }
 }
 #endif

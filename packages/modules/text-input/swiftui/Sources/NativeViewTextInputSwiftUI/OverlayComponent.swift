@@ -183,7 +183,7 @@ private struct NvTextInputIdentity: Hashable {
 /// Opt-in SwiftUI `NvSwiftUIOverlayComponent` realizing `nv.text_input` (`NvTextInputTables.TextInput.key`):
 /// mounts native AppKit/UIKit editable inputs on macOS/iOS/visionOS, falls back to passive CoreText
 /// canvas rendering on watchOS/tvOS or offscreen snapshots, and exposes VoiceOver accessibility.
-public final class NvTextInputOverlayComponent: NvSwiftUIOverlayComponent, @unchecked Sendable {
+public final class NvTextInputOverlayComponent: NvSwiftUIOverlayComponent, Sendable {
     public init() {}
 
     public var tableKey: Key64 { NvTextInputTables.TextInput.key }

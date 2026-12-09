@@ -39,15 +39,11 @@ public struct NvWebViewProps: Equatable, Sendable {
 public typealias NvWebViewDescriptor = NvTypedOverlayDescriptor<NvWebViewProps>
 
 #if !os(tvOS) && !os(watchOS)
-private struct SendableWebViewRegistry: @unchecked Sendable {
-    let ptr: OpaquePointer
-}
-
 /// Platform host container mounting a `NativeViewWebViewAppleCore` session's live `WKWebView`
 /// with strict 1-to-1 mount lock semantics, layer corner-radius clipping, and safe registry lifetime.
 @MainActor
 public final class NvWebViewHostView: NvWebViewPlatformBaseView {
-    private let registryBox: SendableWebViewRegistry
+    private let registryBox: NvOpaqueHandle
     public private(set) var nvSessionId: UInt32 = 0
     public private(set) var nvScrollEnabled: Bool = true
     public private(set) var nvAttached: Bool = false
@@ -55,7 +51,7 @@ public final class NvWebViewHostView: NvWebViewPlatformBaseView {
 
     public init(frame: CGRect, registry: OpaquePointer? = nil) {
         let reg = registry ?? nv_webview_apple_registry_shared()
-        self.registryBox = SendableWebViewRegistry(ptr: reg)
+        self.registryBox = NvOpaqueHandle(reg)
         nv_webview_apple_registry_retain(reg)
         super.init(frame: frame)
         #if os(macOS)
@@ -69,7 +65,7 @@ public final class NvWebViewHostView: NvWebViewPlatformBaseView {
     }
 
     deinit {
-        nv_webview_apple_registry_release(registryBox.ptr)
+        nv_webview_apple_registry_release(registryBox.raw)
     }
 
     #if os(macOS)
@@ -102,7 +98,7 @@ public final class NvWebViewHostView: NvWebViewPlatformBaseView {
 
     private func retryAttachIfNeeded() {
         guard window != nil, nvSessionId != 0, !nvAttached || subviews.isEmpty else { return }
-        nvAttached = nv_webview_apple_attach_view(registryBox.ptr, nvSessionId, self, nvScrollEnabled)
+        nvAttached = nv_webview_apple_attach_view(registryBox.raw, nvSessionId, self, nvScrollEnabled)
     }
 
     public func apply(sessionId: UInt32, scrollEnabled: Bool, cornerRadius: CGFloat) {
@@ -123,7 +119,7 @@ public final class NvWebViewHostView: NvWebViewPlatformBaseView {
         #endif
 
         if nvSessionId != 0 && nvSessionId != sessionId {
-            nv_webview_apple_detach_view(registryBox.ptr, nvSessionId, self)
+            nv_webview_apple_detach_view(registryBox.raw, nvSessionId, self)
             nvAttached = false
         }
         nvSessionId = sessionId
@@ -131,12 +127,12 @@ public final class NvWebViewHostView: NvWebViewPlatformBaseView {
             nvAttached = false
             return
         }
-        nvAttached = nv_webview_apple_attach_view(registryBox.ptr, sessionId, self, scrollEnabled)
+        nvAttached = nv_webview_apple_attach_view(registryBox.raw, sessionId, self, scrollEnabled)
     }
 
     public func detachSession() {
         if nvSessionId != 0 {
-            nv_webview_apple_detach_view(registryBox.ptr, nvSessionId, self)
+            nv_webview_apple_detach_view(registryBox.raw, nvSessionId, self)
             nvSessionId = 0
         }
         nvAttached = false
@@ -193,17 +189,18 @@ private struct NvPlatformWebView: UIViewRepresentable {
 /// (`NvWebviewTables.WebView.key`): mounts native `WKWebView` sessions managed by
 /// `NativeViewWebViewAppleCore` on macOS/iOS/visionOS, paints borders and overlay children crisp
 /// above the web surface, and draws a passive placeholder on tvOS/watchOS or offscreen snapshots.
-public final class NvWebViewOverlayComponent: NvSwiftUIOverlayComponent, @unchecked Sendable {
-    private let registry: OpaquePointer
+public final class NvWebViewOverlayComponent: NvSwiftUIOverlayComponent, Sendable {
+    private let registryHandle: NvOpaqueHandle
+    private var registry: OpaquePointer { registryHandle.raw }
 
     public init(registry: OpaquePointer? = nil) {
         let reg = registry ?? nv_webview_apple_registry_shared()
-        self.registry = reg
+        self.registryHandle = NvOpaqueHandle(reg)
         nv_webview_apple_registry_retain(reg)
     }
 
     deinit {
-        nv_webview_apple_registry_release(registry)
+        nv_webview_apple_registry_release(registryHandle.raw)
     }
 
     public var tableKey: Key64 { NvWebviewTables.WebView.key }

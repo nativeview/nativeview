@@ -178,35 +178,31 @@ public final class NvSegmentedControlOverlayComponent: NvSwiftUIOverlayComponent
             && table.bool(rowIndex, NvSegmentedControlTables.SegmentedControl.disabled) != true
     }
 
-    private static let probeLock = NSLock()
     #if os(iOS) || os(tvOS) || os(visionOS)
-    private nonisolated(unsafe) static var cachedIosHeight: (category: UIContentSizeCategory, height: CGFloat)?
+    private static let cachedIosHeight = NvLockedState<(category: UIContentSizeCategory, height: CGFloat)?>(nil)
     #else
-    private nonisolated(unsafe) static var cachedNativeHeight: CGFloat?
+    private static let cachedNativeHeight = NvLockedState<CGFloat?>(nil)
     #endif
 
     private static func resolveNativeHeight() -> CGFloat {
         let policyH = CGFloat(NvSegmentedControlPolicy.segmentedControlDefaultHeightPx)
         #if os(iOS) || os(tvOS) || os(visionOS)
         guard Thread.isMainThread else {
-            probeLock.lock(); defer { probeLock.unlock() }
-            return cachedIosHeight?.height ?? policyH
+            return cachedIosHeight.withLock { $0?.height } ?? policyH
         }
         let category = MainActor.assumeIsolated { UIApplication.shared.preferredContentSizeCategory }
-        probeLock.lock()
-        if let cached = cachedIosHeight, cached.category == category { probeLock.unlock(); return cached.height }
-        probeLock.unlock()
+        if let cached = cachedIosHeight.withLock({ $0?.category == category ? $0?.height : nil }) {
+            return cached
+        }
         let measured: CGFloat = MainActor.assumeIsolated {
             let probe = UISegmentedControl(items: ["Item", "Item"])
             let h = probe.sizeThatFits(.zero).height
             return h > 0 ? max(policyH, ceil(h)) : policyH
         }
-        probeLock.lock(); cachedIosHeight = (category, measured); probeLock.unlock()
+        cachedIosHeight.withLock { $0 = (category, measured) }
         return measured
         #else
-        probeLock.lock()
-        if let cached = cachedNativeHeight { probeLock.unlock(); return cached }
-        probeLock.unlock()
+        if let cached = cachedNativeHeight.value { return cached }
         guard Thread.isMainThread else { return policyH }
         let measured: CGFloat = MainActor.assumeIsolated {
             #if os(macOS)
@@ -220,7 +216,7 @@ public final class NvSegmentedControlOverlayComponent: NvSwiftUIOverlayComponent
             return policyH
             #endif
         }
-        probeLock.lock(); cachedNativeHeight = measured; probeLock.unlock()
+        cachedNativeHeight.value = measured
         return measured
         #endif
     }

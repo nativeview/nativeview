@@ -194,14 +194,13 @@ public final class NvProgressOverlayComponent: NvSwiftUIOverlayComponent, Sendab
 
     public var hasLeafMeasurer: Bool { true }
 
-    private static let probeLock = NSLock()
-    private nonisolated(unsafe) static var cachedBarHeight: CGFloat?
-    private nonisolated(unsafe) static var cachedSpinnerSize: CGSize?
+    private static let cachedBarHeight = NvLockedState<CGFloat?>(nil)
+    #if os(iOS) || os(visionOS)
+    private static let cachedSpinnerSize = NvLockedState<CGSize?>(nil)
+    #endif
 
     private static func resolveBarHeight() -> CGFloat {
-        probeLock.lock()
-        if let cached = cachedBarHeight { probeLock.unlock(); return cached }
-        probeLock.unlock()
+        if let cached = cachedBarHeight.value { return cached }
         #if os(macOS)
         let fallback: CGFloat = 16
         #else
@@ -222,15 +221,13 @@ public final class NvProgressOverlayComponent: NvSwiftUIOverlayComponent, Sendab
             return fallback
             #endif
         }
-        probeLock.lock(); cachedBarHeight = measured; probeLock.unlock()
+        cachedBarHeight.value = measured
         return measured
     }
 
     #if os(iOS) || os(visionOS)
     private static func resolveSpinnerSize() -> CGSize {
-        probeLock.lock()
-        if let cached = cachedSpinnerSize { probeLock.unlock(); return cached }
-        probeLock.unlock()
+        if let cached = cachedSpinnerSize.value { return cached }
         let fallback = CGSize(width: 20, height: 20)
         guard Thread.isMainThread else { return fallback }
         let measured: CGSize = MainActor.assumeIsolated {
@@ -238,7 +235,7 @@ public final class NvProgressOverlayComponent: NvSwiftUIOverlayComponent, Sendab
             let sz = probe.sizeThatFits(.zero)
             return CGSize(width: sz.width > 0 ? ceil(sz.width) : 20, height: sz.height > 0 ? ceil(sz.height) : 20)
         }
-        probeLock.lock(); cachedSpinnerSize = measured; probeLock.unlock()
+        cachedSpinnerSize.value = measured
         return measured
     }
     #endif

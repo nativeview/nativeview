@@ -142,81 +142,7 @@ private final class AppleNotificationsEventQueue: @unchecked Sendable {
     }
 }
 
-private final class ApplePermCancelState: @unchecked Sendable {
-    private static let maxCancelTombstones = 256
-    let lock = NSLock()
-    var destroyed = false
-    var active: [UInt64: ApplePermCallbackBox] = [:]
-    var cancelledTombstones: Set<UInt64> = []
-    var cancelOrder: [UInt64] = []
-
-    func registerOrSuppress(
-        requestId: UInt64,
-        completion: @escaping @Sendable (Result<NotificationPermission, DirectError>) -> Void
-    ) -> ApplePermCallbackBox? {
-        lock.lock()
-        defer { lock.unlock() }
-        if destroyed || cancelledTombstones.remove(requestId) != nil {
-            return nil
-        }
-        if let superseded = active[requestId] {
-            superseded.cancelled = true
-        }
-        let box = ApplePermCallbackBox(
-            requestId: requestId,
-            hostState: self,
-            completion: completion
-        )
-        active[requestId] = box
-        return box
-    }
-
-    func cancel(requestId: UInt64) {
-        lock.lock()
-        if let activeBox = active.removeValue(forKey: requestId) {
-            activeBox.cancelled = true
-            lock.unlock()
-            return
-        }
-        if cancelledTombstones.insert(requestId).inserted {
-            cancelOrder.append(requestId)
-            if cancelOrder.count > Self.maxCancelTombstones {
-                let evicted = cancelOrder.removeFirst()
-                cancelledTombstones.remove(evicted)
-            }
-        }
-        lock.unlock()
-    }
-
-    func markDestroyed() {
-        lock.lock()
-        destroyed = true
-        for (_, box) in active {
-            box.cancelled = true
-        }
-        active.removeAll()
-        cancelledTombstones.removeAll()
-        cancelOrder.removeAll()
-        lock.unlock()
-    }
-}
-
-private final class ApplePermCallbackBox: @unchecked Sendable {
-    let requestId: UInt64
-    let hostState: ApplePermCancelState
-    let completion: @Sendable (Result<NotificationPermission, DirectError>) -> Void
-    var cancelled = false
-
-    init(
-        requestId: UInt64,
-        hostState: ApplePermCancelState,
-        completion: @escaping @Sendable (Result<NotificationPermission, DirectError>) -> Void
-    ) {
-        self.requestId = requestId
-        self.hostState = hostState
-        self.completion = completion
-    }
-}
+private typealias ApplePermCallbackBox = NvCancellableRequestBox<NotificationPermission>
 
 private func appleNotificationEventCallback(
     ctx: UnsafeMutableRawPointer?,
@@ -237,14 +163,7 @@ private func appleNotificationPermCallback(
 ) {
     guard let ctx else { return }
     let box = Unmanaged<ApplePermCallbackBox>.fromOpaque(ctx).takeRetainedValue()
-    let state = box.hostState
-    state.lock.lock()
-    if state.active[box.requestId] === box {
-        state.active.removeValue(forKey: box.requestId)
-    }
-    let suppressed = box.cancelled || state.destroyed
-    state.lock.unlock()
-    if suppressed {
+    if box.finish() {
         return
     }
     if status == NV_NOTIFICATIONS_APPLE_OK {
@@ -300,11 +219,12 @@ private func validateAndSanitizeUtf8(
 
 /// Apple (macOS / iOS / tvOS / watchOS / visionOS `UNUserNotificationCenter`) Swift 6 Direct-FFI
 /// Notifications leaf, backed by the canonical `NativeViewNotificationsAppleCore` C/ObjC core.
-public final class AppleNotificationsHost: HybridNotificationsHost, @unchecked Sendable {
-    private let raw: OpaquePointer
+public final class AppleNotificationsHost: HybridNotificationsHost, Sendable {
+    private let rawHandle: NvOpaqueHandle
     private let eventQueue: AppleNotificationsEventQueue
-    private let eventQueueCtx: UnsafeMutableRawPointer
-    private let cancelState = ApplePermCancelState()
+    private let eventQueueCtx: NvOpaqueHandle
+    private let cancelState = NvCancellableRequestTracker<NotificationPermission>()
+    private var raw: OpaquePointer { rawHandle.raw }
 
     /// Returns `true` when the running process has a valid `NSBundle.mainBundle.bundleIdentifier`.
     public static var isBundled: Bool {
@@ -318,17 +238,17 @@ public final class AppleNotificationsHost: HybridNotificationsHost, @unchecked S
             Unmanaged<AppleNotificationsEventQueue>.fromOpaque(ctx).release()
             preconditionFailure("nv_notifications_apple_create returned null")
         }
-        self.raw = handle
+        self.rawHandle = NvOpaqueHandle(handle)
         self.eventQueue = queue
-        self.eventQueueCtx = ctx
+        self.eventQueueCtx = NvOpaqueHandle(OpaquePointer(ctx))
     }
 
     deinit {
         eventQueue.setEventSink(NvDirectEventSink(sink_ctx: nil, emit_fn: nil))
         cancelState.markDestroyed()
         // Blocks until all in-flight delegate callbacks finish before releasing `eventQueueCtx`.
-        nv_notifications_apple_destroy(raw)
-        Unmanaged<AppleNotificationsEventQueue>.fromOpaque(eventQueueCtx).release()
+        nv_notifications_apple_destroy(rawHandle.raw)
+        Unmanaged<AppleNotificationsEventQueue>.fromOpaque(UnsafeRawPointer(eventQueueCtx.raw)).release()
     }
 
     /// Attaches or detaches the Direct-FFI push event sink notified on click/dismiss events.

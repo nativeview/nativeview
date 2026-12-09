@@ -173,11 +173,10 @@ public final class NvTimePickerOverlayComponent: NvSwiftUIOverlayComponent, Send
             && table.bool(rowIndex, NvTimePickerTables.TimePicker.disabled) != true
     }
 
-    private static let probeLock = NSLock()
     #if os(iOS) || os(visionOS)
-    private nonisolated(unsafe) static var cachedIosSizes: (category: UIContentSizeCategory, sizes: [Bool: CGSize])?
+    private static let cachedIosSizes = NvLockedState<(category: UIContentSizeCategory, sizes: [Bool: CGSize])?>(nil)
     #elseif os(macOS)
-    private nonisolated(unsafe) static var cachedMacSizes: [Int: CGSize] = [:]
+    private static let cachedMacSizes = NvLockedState<[Int: CGSize]>([:])
     #endif
 
     private static func resolveNativeSize(showsSeconds: Bool, use24h: Bool) -> CGSize {
@@ -186,16 +185,12 @@ public final class NvTimePickerOverlayComponent: NvSwiftUIOverlayComponent, Send
         let fallback = CGSize(width: policyW, height: policyH)
         #if os(iOS) || os(visionOS)
         guard Thread.isMainThread else {
-            probeLock.lock(); defer { probeLock.unlock() }
-            return cachedIosSizes?.sizes[use24h] ?? fallback
+            return cachedIosSizes.withLock { $0?.sizes[use24h] } ?? fallback
         }
         let category = MainActor.assumeIsolated { UIApplication.shared.preferredContentSizeCategory }
-        probeLock.lock()
-        if let cached = cachedIosSizes, cached.category == category, let sz = cached.sizes[use24h] {
-            probeLock.unlock()
-            return sz
+        if let cached = cachedIosSizes.withLock({ $0?.category == category ? $0?.sizes[use24h] : nil }) {
+            return cached
         }
-        probeLock.unlock()
         let measured: CGSize = MainActor.assumeIsolated {
             let probe = UIDatePicker(frame: .zero)
             probe.datePickerMode = .time
@@ -213,20 +208,17 @@ public final class NvTimePickerOverlayComponent: NvSwiftUIOverlayComponent, Send
                 height: (sz.height.isFinite && sz.height > 0) ? ceil(sz.height) : policyH
             )
         }
-        probeLock.lock()
-        var map = (cachedIosSizes?.category == category) ? (cachedIosSizes?.sizes ?? [:]) : [:]
-        map[use24h] = measured
-        cachedIosSizes = (category, map)
-        probeLock.unlock()
+        cachedIosSizes.withLock { current in
+            var map = (current?.category == category) ? (current?.sizes ?? [:]) : [:]
+            map[use24h] = measured
+            current = (category, map)
+        }
         return measured
         #elseif os(macOS)
         let slot = (showsSeconds ? 2 : 0) + (use24h ? 1 : 0)
-        probeLock.lock()
-        if let cached = cachedMacSizes[slot] {
-            probeLock.unlock()
+        if let cached = cachedMacSizes.withLock({ $0[slot] }) {
             return cached
         }
-        probeLock.unlock()
         guard Thread.isMainThread else { return fallback }
         let measured: CGSize = MainActor.assumeIsolated {
             let probe = NSDatePicker(frame: .zero)
@@ -243,9 +235,7 @@ public final class NvTimePickerOverlayComponent: NvSwiftUIOverlayComponent, Send
                 height: sz.height > 0 ? ceil(sz.height) : policyH
             )
         }
-        probeLock.lock()
-        cachedMacSizes[slot] = measured
-        probeLock.unlock()
+        cachedMacSizes.withLock { $0[slot] = measured }
         return measured
         #else
         return fallback

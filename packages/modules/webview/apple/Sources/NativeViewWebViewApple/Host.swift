@@ -5,25 +5,19 @@ import NativeViewHostAbi
 import NativeViewWebViewAppleCore
 import WebviewHybridAbi
 
-private final class WebViewSinkBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var sink = NvDirectEventSink(sink_ctx: nil, emit_fn: nil)
+private final class WebViewSinkBox: Sendable {
+    private let sink = NvLockedState(NvDirectEventSink(sink_ctx: nil, emit_fn: nil))
 
     func set(_ newSink: NvDirectEventSink) {
-        lock.lock()
-        sink = newSink
-        lock.unlock()
+        sink.withLockUnchecked { $0 = newSink }
     }
 
     func get() -> NvDirectEventSink {
-        lock.lock()
-        let copy = sink
-        lock.unlock()
-        return copy
+        sink.withLockUnchecked { $0 }
     }
 }
 
-private final class WebViewEvalBox: @unchecked Sendable {
+private final class WebViewEvalBox: Sendable {
     let completion: @Sendable (Result<String, DirectError>) -> Void
 
     init(_ completion: @escaping @Sendable (Result<String, DirectError>) -> Void) {
@@ -141,22 +135,24 @@ private func webViewEvalDoneTrampoline(
 
 /// Native Apple Direct-FFI WebView leaf (`WKWebView` on macOS/iOS/visionOS; honest unsupported on
 /// tvOS/watchOS) backed by `NativeViewWebViewAppleCore`.
-public final class AppleWebViewHost: HybridWebViewHost, @unchecked Sendable {
-    private let registry: OpaquePointer
+public final class AppleWebViewHost: HybridWebViewHost, Sendable {
+    private let registryHandle: NvOpaqueHandle
     private let ownsRegistry: Bool
     private let sinkBox = WebViewSinkBox()
+    private var registry: OpaquePointer { registryHandle.raw }
 
     public init(isolated: Bool = false) {
-        self.registry = isolated
+        let reg = isolated
             ? nv_webview_apple_registry_create()
             : nv_webview_apple_registry_shared()
+        self.registryHandle = NvOpaqueHandle(reg)
         self.ownsRegistry = isolated
     }
 
     deinit {
         setEventSink(NvDirectEventSink(sink_ctx: nil, emit_fn: nil))
         if ownsRegistry {
-            nv_webview_apple_registry_destroy(registry)
+            nv_webview_apple_registry_destroy(registryHandle.raw)
         }
     }
 

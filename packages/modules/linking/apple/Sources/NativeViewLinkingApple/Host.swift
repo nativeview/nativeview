@@ -166,33 +166,28 @@ public func validateOutgoingLinkingUrl(
 /// `nv_linking_queue_*` C ABI through `NativeViewLinkingAppleCore` (zero duplicated C queue).
 /// Lazily acquires the native queue handle on first use so hosts constructed before `dlopen` /
 /// `AppleLinkingHost.bindRuntime(...)` activate cleanly once `libnv_runtime` is bound.
-final class LinkingQueue: @unchecked Sendable {
+final class LinkingQueue: Sendable {
     static let capacity: Int = NvDeepLinkPolicy.maxPendingUrls
 
-    private let mu: UnsafeMutablePointer<pthread_mutex_t>
-    private var raw: OpaquePointer?
+    private let raw: NvLockedState<NvOpaqueHandle?>
 
     init() {
-        self.mu = .allocate(capacity: 1)
-        pthread_mutex_init(self.mu, nil)
-        self.raw = nv_linking_apple_queue_create()
+        self.raw = NvLockedState(nv_linking_apple_queue_create().map(NvOpaqueHandle.init))
     }
 
     deinit {
-        if let q = raw {
-            nv_linking_apple_queue_destroy(q)
+        if let q = raw.value {
+            nv_linking_apple_queue_destroy(q.raw)
         }
-        pthread_mutex_destroy(mu)
-        mu.deallocate()
     }
 
     private func ensureRaw() -> OpaquePointer? {
-        pthread_mutex_lock(mu)
-        defer { pthread_mutex_unlock(mu) }
-        if raw == nil {
-            raw = nv_linking_apple_queue_create()
-        }
-        return raw
+        raw.withLock { handle in
+            if handle == nil {
+                handle = nv_linking_apple_queue_create().map(NvOpaqueHandle.init)
+            }
+            return handle
+        }?.raw
     }
 
     var isAvailable: Bool {

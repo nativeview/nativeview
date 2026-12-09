@@ -451,7 +451,7 @@ private struct NvPlatformNativeComponentView: UIViewRepresentable {
 /// `NvNativeComponentRegistry`, syncs live `NvBinValue` props, dispatches custom events back to
 /// `NvSurfaceController`, clips to `visibleClip` + corner radius, paints overlay children above
 /// the hosted view, and renders a policy-colored magenta placeholder for unregistered names.
-public final class NvNativeComponentOverlayComponent: NvSwiftUIOverlayComponent, @unchecked Sendable {
+public final class NvNativeComponentOverlayComponent: NvSwiftUIOverlayComponent, Sendable {
     #if !os(watchOS)
     private let registry: NvNativeComponentRegistry
 

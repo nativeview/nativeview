@@ -23,7 +23,7 @@ private func appleSecureStoreReadCallback(
 
 /// Shared Apple (`Security.framework` Keychain) Swift 6 Direct-FFI SecureStore host leaf,
 /// delegating all Keychain operations to the canonical `NativeViewSecureStoreAppleCore` C/ObjC core.
-public final class AppleSecureStoreHost: HybridSecureStoreHost, @unchecked Sendable {
+public final class AppleSecureStoreHost: HybridSecureStoreHost, Sendable {
     public init() {}
 
     /// Validates service and account identifiers against the canonical SecureStore key policy

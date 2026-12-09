@@ -25,11 +25,10 @@ public extension StorageStore {
 /// `defaults.persistentDomain(forName: suiteName)` using deterministic hex-encoded keys
 /// (`nv:kv:v1:<namespace>:<hex(key)>`) and native binary `Data` payloads so entries never leak
 /// from or into `NSGlobalDomain`, `NSArgumentDomain`, or `UserDefaults.standard`.
-public final class AppleStorageHost: StorageStore, @unchecked Sendable {
+public final class AppleStorageHost: StorageStore, Sendable {
     public let suiteName: String
     public let keyPrefix: String
-    private let defaults: UserDefaults
-    private let lock = NSLock()
+    private let defaults: NvLockedState<UserDefaults>
 
     public init(
         suiteName: String = "io.github.nativeview.storage",
@@ -40,14 +39,14 @@ public final class AppleStorageHost: StorageStore, @unchecked Sendable {
         }
         self.suiteName = suiteName
         self.keyPrefix = keyPrefix
-        self.defaults = suite
+        self.defaults = NvLockedState(suite)
     }
 
     public func get(namespace: String, key: [UInt8]) throws -> [UInt8]? {
         let encodedKey = try StorageKeyCodec.encodeKey(prefix: keyPrefix, namespace: namespace, key: key)
-        lock.lock()
-        let raw = (defaults.persistentDomain(forName: suiteName) ?? [:])[encodedKey]
-        lock.unlock()
+        let raw: Any? = defaults.withLockUnchecked {
+            ($0.persistentDomain(forName: suiteName) ?? [:])[encodedKey]
+        }
         guard let raw else {
             return nil
         }
@@ -60,21 +59,19 @@ public final class AppleStorageHost: StorageStore, @unchecked Sendable {
     public func put(namespace: String, key: [UInt8], value: [UInt8]) throws {
         let encodedKey = try StorageKeyCodec.encodeKey(prefix: keyPrefix, namespace: namespace, key: key)
         try StorageValidation.validateValue(value)
-        lock.lock()
-        defer { lock.unlock() }
-        defaults.set(Data(value), forKey: encodedKey)
+        defaults.withLock { $0.set(Data(value), forKey: encodedKey) }
     }
 
     public func delete(namespace: String, key: [UInt8]) throws -> Bool {
         let encodedKey = try StorageKeyCodec.encodeKey(prefix: keyPrefix, namespace: namespace, key: key)
-        lock.lock()
-        defer { lock.unlock() }
-        let domain = defaults.persistentDomain(forName: suiteName) ?? [:]
-        guard domain[encodedKey] != nil else {
-            return false
+        return defaults.withLock { ud in
+            let domain = ud.persistentDomain(forName: suiteName) ?? [:]
+            guard domain[encodedKey] != nil else {
+                return false
+            }
+            ud.removeObject(forKey: encodedKey)
+            return true
         }
-        defaults.removeObject(forKey: encodedKey)
-        return true
     }
 
     public func scanPrefix(namespace: String, prefix: [UInt8], limit: Int) throws -> [StorageEntry] {
@@ -88,9 +85,9 @@ public final class AppleStorageHost: StorageStore, @unchecked Sendable {
             return []
         }
 
-        lock.lock()
-        let snapshot = defaults.persistentDomain(forName: suiteName) ?? [:]
-        lock.unlock()
+        let snapshot: [String: Any] = defaults.withLockUnchecked {
+            $0.persistentDomain(forName: suiteName) ?? [:]
+        }
 
         var matchedKeys: [(encoded: String, raw: [UInt8], value: Any)] = []
         for (fullKey, rawVal) in snapshot {
@@ -130,40 +127,38 @@ public final class AppleStorageHost: StorageStore, @unchecked Sendable {
                 return (encoded, nil)
             }
         }
-        lock.lock()
-        defer { lock.unlock() }
-        var domain = defaults.persistentDomain(forName: suiteName) ?? [:]
-        for (encodedKey, payload) in encodedOps {
-            if let data = payload {
-                domain[encodedKey] = data
-            } else {
-                domain.removeValue(forKey: encodedKey)
+        defaults.withLock { ud in
+            var domain = ud.persistentDomain(forName: suiteName) ?? [:]
+            for (encodedKey, payload) in encodedOps {
+                if let data = payload {
+                    domain[encodedKey] = data
+                } else {
+                    domain.removeValue(forKey: encodedKey)
+                }
             }
+            ud.setPersistentDomain(domain, forName: suiteName)
         }
-        defaults.setPersistentDomain(domain, forName: suiteName)
     }
 
     public func clear(namespace: String) throws -> Int {
         let scope = try StorageKeyCodec.encodeNamespacePrefix(prefix: keyPrefix, namespace: namespace)
-        lock.lock()
-        defer { lock.unlock() }
-        var domain = defaults.persistentDomain(forName: suiteName) ?? [:]
-        let keys = domain.keys.filter { $0.hasPrefix(scope) }
-        if keys.isEmpty {
-            return 0
+        return defaults.withLock { ud in
+            var domain = ud.persistentDomain(forName: suiteName) ?? [:]
+            let keys = domain.keys.filter { $0.hasPrefix(scope) }
+            if keys.isEmpty {
+                return 0
+            }
+            for key in keys {
+                domain.removeValue(forKey: key)
+            }
+            ud.setPersistentDomain(domain, forName: suiteName)
+            return keys.count
         }
-        for key in keys {
-            domain.removeValue(forKey: key)
-        }
-        defaults.setPersistentDomain(domain, forName: suiteName)
-        return keys.count
     }
 
     /// Removes the entire isolated `UserDefaults` persistent domain for this host.
     public func removePersistentDomain() {
-        lock.lock()
-        defer { lock.unlock() }
-        defaults.removePersistentDomain(forName: suiteName)
+        defaults.withLock { $0.removePersistentDomain(forName: suiteName) }
     }
 }
 
@@ -174,17 +169,24 @@ public final class AppleStorageHost: StorageStore, @unchecked Sendable {
 /// containing the full raw key and value so every valid key up to `StorageLimits.maxKeyLength`
 /// (64 KiB) works without POSIX `ENAMETOOLONG` errors. `commitBatch` snapshots affected hash chains
 /// and rolls back completely if any mid-batch write or delete fails.
-public final class AppleFileStorageHost: StorageStore, @unchecked Sendable {
+public final class AppleFileStorageHost: StorageStore, Sendable {
     private static let recordMagic: [UInt8] = [0x4E, 0x56, 0x4B, 0x56] // "NVKV"
     private static let recordVersion: UInt8 = 1
     private static let recordHeaderSize = 13 // 4 magic + 1 version + 4 keyLen + 4 valLen
     private static let recordExtension = ".rec"
 
+    private struct MutableState {
+        var onBeforeBatchMutation: ((_ opIndex: Int, _ targetURL: URL) throws -> Void)?
+    }
+
     public let rootDirectory: URL
-    private let lock = NSLock()
+    private let state = NvLockedState(MutableState())
 
     /// Test-only hook invoked immediately before each atomic file write/remove inside `commitBatch`.
-    internal var onBeforeBatchMutation: ((_ opIndex: Int, _ targetURL: URL) throws -> Void)?
+    internal var onBeforeBatchMutation: ((_ opIndex: Int, _ targetURL: URL) throws -> Void)? {
+        get { state.withLockUnchecked { $0.onBeforeBatchMutation } }
+        set { state.withLockUnchecked { $0.onBeforeBatchMutation = newValue } }
+    }
 
     public init(rootDirectory: URL) {
         self.rootDirectory = rootDirectory.standardizedFileURL
@@ -195,13 +197,13 @@ public final class AppleFileStorageHost: StorageStore, @unchecked Sendable {
         try StorageValidation.validateKey(key)
         let nsDir = namespaceURL(namespace)
         let hashHex = Self.hashKeyHex(key)
-        lock.lock()
-        defer { lock.unlock() }
-        switch try findSlot(nsDir: nsDir, hashHex: hashHex, key: key) {
-        case let .found(_, _, entry):
-            return entry.value
-        case .absent:
-            return nil
+        return try state.withLock { _ in
+            switch try findSlot(nsDir: nsDir, hashHex: hashHex, key: key) {
+            case let .found(_, _, entry):
+                return entry.value
+            case .absent:
+                return nil
+            }
         }
     }
 
@@ -212,22 +214,22 @@ public final class AppleFileStorageHost: StorageStore, @unchecked Sendable {
         let nsDir = namespaceURL(namespace)
         let hashHex = Self.hashKeyHex(key)
         let recordData = Self.encodeRecord(key: key, value: value)
-        lock.lock()
-        defer { lock.unlock() }
-        do {
-            try FileManager.default.createDirectory(at: nsDir, withIntermediateDirectories: true)
-            let targetURL: URL
-            switch try findSlot(nsDir: nsDir, hashHex: hashHex, key: key) {
-            case let .found(_, url, _):
-                targetURL = url
-            case let .absent(nextIndex):
-                targetURL = slotURL(nsDir: nsDir, hashHex: hashHex, index: nextIndex)
+        try state.withLock { _ in
+            do {
+                try FileManager.default.createDirectory(at: nsDir, withIntermediateDirectories: true)
+                let targetURL: URL
+                switch try findSlot(nsDir: nsDir, hashHex: hashHex, key: key) {
+                case let .found(_, url, _):
+                    targetURL = url
+                case let .absent(nextIndex):
+                    targetURL = slotURL(nsDir: nsDir, hashHex: hashHex, index: nextIndex)
+                }
+                try recordData.write(to: targetURL, options: .atomic)
+            } catch let err as DirectError {
+                throw err
+            } catch {
+                throw DirectError.status(ModStatus.ioError.rawValue)
             }
-            try recordData.write(to: targetURL, options: .atomic)
-        } catch let err as DirectError {
-            throw err
-        } catch {
-            throw DirectError.status(ModStatus.ioError.rawValue)
         }
     }
 
@@ -236,9 +238,9 @@ public final class AppleFileStorageHost: StorageStore, @unchecked Sendable {
         try StorageValidation.validateKey(key)
         let nsDir = namespaceURL(namespace)
         let hashHex = Self.hashKeyHex(key)
-        lock.lock()
-        defer { lock.unlock() }
-        return try deleteUnlocked(nsDir: nsDir, hashHex: hashHex, key: key, opIndex: nil)
+        return try state.withLock { s in
+            try deleteUnlocked(nsDir: nsDir, hashHex: hashHex, key: key, opIndex: nil, hook: s.onBeforeBatchMutation)
+        }
     }
 
     public func scanPrefix(namespace: String, prefix: [UInt8], limit: Int) throws -> [StorageEntry] {
@@ -249,30 +251,30 @@ public final class AppleFileStorageHost: StorageStore, @unchecked Sendable {
             return []
         }
         let nsDir = namespaceURL(namespace)
-        lock.lock()
-        defer { lock.unlock() }
-        guard FileManager.default.fileExists(atPath: nsDir.path) else {
-            return []
-        }
-        let names: [String]
-        do {
-            names = try FileManager.default.contentsOfDirectory(atPath: nsDir.path)
-        } catch {
-            throw DirectError.status(ModStatus.ioError.rawValue)
-        }
-
-        var matched: [StorageEntry] = []
-        for fileName in names where fileName.hasSuffix(Self.recordExtension) {
-            let entry = try readRecord(at: nsDir.appendingPathComponent(fileName))
-            if entry.key.starts(with: prefix) {
-                matched.append(entry)
+        return try state.withLock { _ in
+            guard FileManager.default.fileExists(atPath: nsDir.path) else {
+                return []
             }
+            let names: [String]
+            do {
+                names = try FileManager.default.contentsOfDirectory(atPath: nsDir.path)
+            } catch {
+                throw DirectError.status(ModStatus.ioError.rawValue)
+            }
+
+            var matched: [StorageEntry] = []
+            for fileName in names where fileName.hasSuffix(Self.recordExtension) {
+                let entry = try readRecord(at: nsDir.appendingPathComponent(fileName))
+                if entry.key.starts(with: prefix) {
+                    matched.append(entry)
+                }
+            }
+            matched.sort { $0.key.lexicographicallyPrecedes($1.key) }
+            if matched.count > cappedLimit {
+                return Array(matched.prefix(cappedLimit))
+            }
+            return matched
         }
-        matched.sort { $0.key.lexicographicallyPrecedes($1.key) }
-        if matched.count > cappedLimit {
-            return Array(matched.prefix(cappedLimit))
-        }
-        return matched
     }
 
     public func commitBatch(namespace: String, ops: [StorageWriteOp]) throws {
@@ -282,91 +284,90 @@ public final class AppleFileStorageHost: StorageStore, @unchecked Sendable {
             return
         }
         let nsDir = namespaceURL(namespace)
-        lock.lock()
-        defer { lock.unlock() }
-
-        let nsDirExisted = FileManager.default.fileExists(atPath: nsDir.path)
-        var touchedHashes: [String] = []
-        var seenHashes = Set<String>()
-        for op in ops {
-            let key: [UInt8]
-            switch op {
-            case let .put(k, _): key = k
-            case let .delete(k): key = k
-            }
-            let hashHex = Self.hashKeyHex(key)
-            if seenHashes.insert(hashHex).inserted {
-                touchedHashes.append(hashHex)
-            }
-        }
-
-        // Snapshot all existing slot files for every hash chain touched by this batch.
-        var chainSnapshots: [String: [(index: Int, url: URL, data: Data)]] = [:]
-        do {
-            for hashHex in touchedHashes {
-                chainSnapshots[hashHex] = try snapshotChain(nsDir: nsDir, hashHex: hashHex)
-            }
-            try FileManager.default.createDirectory(at: nsDir, withIntermediateDirectories: true)
-        } catch let err as DirectError {
-            throw err
-        } catch {
-            throw DirectError.status(ModStatus.ioError.rawValue)
-        }
-
-        do {
-            for (opIndex, op) in ops.enumerated() {
+        try state.withLock { s in
+            let nsDirExisted = FileManager.default.fileExists(atPath: nsDir.path)
+            var touchedHashes: [String] = []
+            var seenHashes = Set<String>()
+            for op in ops {
+                let key: [UInt8]
                 switch op {
-                case let .put(key, value):
-                    let hashHex = Self.hashKeyHex(key)
-                    let recordData = Self.encodeRecord(key: key, value: value)
-                    let targetURL: URL
-                    switch try findSlot(nsDir: nsDir, hashHex: hashHex, key: key) {
-                    case let .found(_, url, _):
-                        targetURL = url
-                    case let .absent(nextIndex):
-                        targetURL = slotURL(nsDir: nsDir, hashHex: hashHex, index: nextIndex)
-                    }
-                    try onBeforeBatchMutation?(opIndex, targetURL)
-                    try recordData.write(to: targetURL, options: .atomic)
-                case let .delete(key):
-                    let hashHex = Self.hashKeyHex(key)
-                    _ = try deleteUnlocked(nsDir: nsDir, hashHex: hashHex, key: key, opIndex: opIndex)
+                case let .put(k, _): key = k
+                case let .delete(k): key = k
+                }
+                let hashHex = Self.hashKeyHex(key)
+                if seenHashes.insert(hashHex).inserted {
+                    touchedHashes.append(hashHex)
                 }
             }
-        } catch let err {
-            rollbackChains(nsDir: nsDir, touchedHashes: touchedHashes, snapshots: chainSnapshots, nsDirExisted: nsDirExisted)
-            if let directErr = err as? DirectError {
-                throw directErr
+
+            // Snapshot all existing slot files for every hash chain touched by this batch.
+            var chainSnapshots: [String: [(index: Int, url: URL, data: Data)]] = [:]
+            do {
+                for hashHex in touchedHashes {
+                    chainSnapshots[hashHex] = try snapshotChain(nsDir: nsDir, hashHex: hashHex)
+                }
+                try FileManager.default.createDirectory(at: nsDir, withIntermediateDirectories: true)
+            } catch let err as DirectError {
+                throw err
+            } catch {
+                throw DirectError.status(ModStatus.ioError.rawValue)
             }
-            throw DirectError.status(ModStatus.ioError.rawValue)
+
+            do {
+                for (opIndex, op) in ops.enumerated() {
+                    switch op {
+                    case let .put(key, value):
+                        let hashHex = Self.hashKeyHex(key)
+                        let recordData = Self.encodeRecord(key: key, value: value)
+                        let targetURL: URL
+                        switch try findSlot(nsDir: nsDir, hashHex: hashHex, key: key) {
+                        case let .found(_, url, _):
+                            targetURL = url
+                        case let .absent(nextIndex):
+                            targetURL = slotURL(nsDir: nsDir, hashHex: hashHex, index: nextIndex)
+                        }
+                        try s.onBeforeBatchMutation?(opIndex, targetURL)
+                        try recordData.write(to: targetURL, options: .atomic)
+                    case let .delete(key):
+                        let hashHex = Self.hashKeyHex(key)
+                        _ = try deleteUnlocked(nsDir: nsDir, hashHex: hashHex, key: key, opIndex: opIndex, hook: s.onBeforeBatchMutation)
+                    }
+                }
+            } catch let err {
+                rollbackChains(nsDir: nsDir, touchedHashes: touchedHashes, snapshots: chainSnapshots, nsDirExisted: nsDirExisted)
+                if let directErr = err as? DirectError {
+                    throw directErr
+                }
+                throw DirectError.status(ModStatus.ioError.rawValue)
+            }
         }
     }
 
     public func clear(namespace: String) throws -> Int {
         try StorageValidation.validateNamespace(namespace)
         let nsDir = namespaceURL(namespace)
-        lock.lock()
-        defer { lock.unlock() }
-        guard FileManager.default.fileExists(atPath: nsDir.path) else {
-            return 0
-        }
-        do {
-            let names = try FileManager.default.contentsOfDirectory(atPath: nsDir.path)
-            let recFiles = names.filter { $0.hasSuffix(Self.recordExtension) }
-            for name in recFiles {
-                try FileManager.default.removeItem(at: nsDir.appendingPathComponent(name))
+        return try state.withLock { _ in
+            guard FileManager.default.fileExists(atPath: nsDir.path) else {
+                return 0
             }
-            return recFiles.count
-        } catch {
-            throw DirectError.status(ModStatus.ioError.rawValue)
+            do {
+                let names = try FileManager.default.contentsOfDirectory(atPath: nsDir.path)
+                let recFiles = names.filter { $0.hasSuffix(Self.recordExtension) }
+                for name in recFiles {
+                    try FileManager.default.removeItem(at: nsDir.appendingPathComponent(name))
+                }
+                return recFiles.count
+            } catch {
+                throw DirectError.status(ModStatus.ioError.rawValue)
+            }
         }
     }
 
     /// Removes the entire isolated root directory for clean test teardown.
     public func removeAllData() {
-        lock.lock()
-        defer { lock.unlock() }
-        try? FileManager.default.removeItem(at: rootDirectory)
+        state.withLock { _ in
+            try? FileManager.default.removeItem(at: rootDirectory)
+        }
     }
 
     // MARK: - Internal helpers
@@ -400,7 +401,13 @@ public final class AppleFileStorageHost: StorageStore, @unchecked Sendable {
         }
     }
 
-    private func deleteUnlocked(nsDir: URL, hashHex: String, key: [UInt8], opIndex: Int?) throws -> Bool {
+    private func deleteUnlocked(
+        nsDir: URL,
+        hashHex: String,
+        key: [UInt8],
+        opIndex: Int?,
+        hook: ((_ opIndex: Int, _ targetURL: URL) throws -> Void)?
+    ) throws -> Bool {
         let foundIndex: Int
         let foundURL: URL
         switch try findSlot(nsDir: nsDir, hashHex: hashHex, key: key) {
@@ -418,7 +425,7 @@ public final class AppleFileStorageHost: StorageStore, @unchecked Sendable {
         }
         do {
             if let opIndex {
-                try onBeforeBatchMutation?(opIndex, foundURL)
+                try hook?(opIndex, foundURL)
             }
             if lastIndex == foundIndex {
                 try FileManager.default.removeItem(at: foundURL)

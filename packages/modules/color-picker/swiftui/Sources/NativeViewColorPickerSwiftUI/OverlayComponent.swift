@@ -206,11 +206,10 @@ public final class NvColorPickerOverlayComponent: NvSwiftUIOverlayComponent, Sen
             && table.bool(rowIndex, NvColorPickerTables.ColorPicker.disabled) != true
     }
 
-    private static let probeLock = NSLock()
     #if os(iOS) || os(visionOS)
-    private nonisolated(unsafe) static var cachedIosSize: (category: UIContentSizeCategory, size: CGSize)?
+    private static let cachedIosSize = NvLockedState<(category: UIContentSizeCategory, size: CGSize)?>(nil)
     #else
-    private nonisolated(unsafe) static var cachedNativeSize: CGSize?
+    private static let cachedNativeSize = NvLockedState<CGSize?>(nil)
     #endif
 
     private static func resolveNativeSize() -> CGSize {
@@ -219,23 +218,20 @@ public final class NvColorPickerOverlayComponent: NvSwiftUIOverlayComponent, Sen
         let fallback = CGSize(width: policyW, height: policyH)
         #if os(iOS) || os(visionOS)
         guard Thread.isMainThread else {
-            probeLock.lock(); defer { probeLock.unlock() }
-            return cachedIosSize?.size ?? fallback
+            return cachedIosSize.withLock { $0?.size } ?? fallback
         }
         let category = MainActor.assumeIsolated { UIApplication.shared.preferredContentSizeCategory }
-        probeLock.lock()
-        if let cached = cachedIosSize, cached.category == category { probeLock.unlock(); return cached.size }
-        probeLock.unlock()
+        if let cached = cachedIosSize.withLock({ $0?.category == category ? $0?.size : nil }) {
+            return cached
+        }
         let measured: CGSize = MainActor.assumeIsolated {
             let sz = UIColorWell(frame: .zero).sizeThatFits(.zero)
             return CGSize(width: sz.width > 0 ? ceil(sz.width) : policyW, height: sz.height > 0 ? ceil(sz.height) : policyH)
         }
-        probeLock.lock(); cachedIosSize = (category, measured); probeLock.unlock()
+        cachedIosSize.withLock { $0 = (category, measured) }
         return measured
         #else
-        probeLock.lock()
-        if let cached = cachedNativeSize { probeLock.unlock(); return cached }
-        probeLock.unlock()
+        if let cached = cachedNativeSize.value { return cached }
         guard Thread.isMainThread else { return fallback }
         let measured: CGSize = MainActor.assumeIsolated {
             #if os(macOS)
@@ -245,7 +241,7 @@ public final class NvColorPickerOverlayComponent: NvSwiftUIOverlayComponent, Sen
             return fallback
             #endif
         }
-        probeLock.lock(); cachedNativeSize = measured; probeLock.unlock()
+        cachedNativeSize.value = measured
         return measured
         #endif
     }
