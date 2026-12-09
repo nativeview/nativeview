@@ -37,15 +37,32 @@ impl FontSystemProvider for CosmicTextEngineProvider {
     }
 }
 
-/// Installs [`CosmicTextEngine::shared()`] as the process-wide shared [`FontSystemProvider`] in
-/// [`nativeview_gpu_canvas`] so [`CosmicGlyphRasterizer::shared`] and [`preferred_ui_mono_family`]
-/// reuse Skia's already-loaded OS font database without scanning twice.
+/// Lazy [`FontSystemProvider`] adapter deferring [`CosmicTextEngine::shared()`] initialization
+/// until the first font query so installing it never triggers an eager OS font scan.
+#[derive(Debug, Default)]
+struct LazySharedCosmicTextEngineProvider;
+
+impl FontSystemProvider for LazySharedCosmicTextEngineProvider {
+    #[inline]
+    fn has_system_fonts(&self) -> bool {
+        CosmicTextEngine::shared().has_system_fonts()
+    }
+
+    fn with_font_system(&self, f: &mut dyn FnMut(&mut FontSystem)) {
+        CosmicTextEngine::shared().with_font_system(f);
+    }
+}
+
+/// Installs a lazy [`CosmicTextEngine::shared()`] provider as the process-wide shared
+/// [`FontSystemProvider`] in [`nativeview_gpu_canvas`] so [`CosmicGlyphRasterizer::shared`] and
+/// [`preferred_ui_mono_family`] reuse Skia's OS font database without scanning twice or scanning
+/// eagerly when labels are unused.
 ///
 /// Idempotent: returns `true` on first installation, `false` if a provider was already installed.
 pub fn install_shared_font_provider() -> bool {
-    nativeview_gpu_canvas::install_shared_font_provider(Arc::new(CosmicTextEngineProvider::new(
-        CosmicTextEngine::shared(),
-    )))
+    nativeview_gpu_canvas::install_shared_font_provider(Arc::new(
+        LazySharedCosmicTextEngineProvider,
+    ))
 }
 
 /// Creates a [`CosmicGlyphRasterizer`] backed by an explicit Skia [`CosmicTextEngine`] (useful

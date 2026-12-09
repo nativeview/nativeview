@@ -5,6 +5,7 @@
 use std::ffi::c_void;
 use std::ptr;
 use std::sync::atomic::{fence, AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use ash::vk;
 use nativeview_abi::external_frame::{
@@ -48,6 +49,7 @@ impl Drop for OwnedFd {
 struct DmaBufLeaseCtx {
     fd: i32,
     refs: AtomicUsize,
+    slot_active: Arc<AtomicUsize>,
 }
 
 unsafe extern "C" fn dmabuf_retain(ctx: *mut c_void) {
@@ -69,11 +71,12 @@ unsafe extern "C" fn dmabuf_release(ctx: *mut c_void) {
     let st = unsafe { &*(ctx as *const DmaBufLeaseCtx) };
     if st.refs.fetch_sub(1, Ordering::Release) == 1 {
         fence(Ordering::Acquire);
-        // SAFETY: last reference dropped; close duplicated DMA-BUF fd and reclaim box.
+        // SAFETY: last reference dropped; close duplicated DMA-BUF fd, release slot count, and reclaim box.
         let boxed = unsafe { Box::from_raw(ctx as *mut DmaBufLeaseCtx) };
         if boxed.fd >= 0 {
             unsafe { libc::close(boxed.fd) };
         }
+        boxed.slot_active.fetch_sub(1, Ordering::Release);
     }
 }
 
@@ -87,6 +90,7 @@ pub struct DmaBufTarget {
     stride_bytes: u32,
     drm_modifier: u64,
     dmabuf_fd: OwnedFd,
+    active_leases: Arc<AtomicUsize>,
 }
 
 // SAFETY: Linux file descriptors and `wgpu::Texture`/`TextureView` are safe to send/share.
@@ -107,9 +111,9 @@ impl DmaBufTarget {
 
         // SAFETY: Inspect `device`'s Vulkan HAL handle; returns `None` for non-Vulkan backends.
         let hal_dev = unsafe { device.as_hal::<wgpu::hal::api::Vulkan>() }?;
-        if !hal_dev
-            .enabled_device_extensions()
-            .contains(&ash::khr::external_memory_fd::NAME)
+        let exts = hal_dev.enabled_device_extensions();
+        if !exts.contains(&ash::khr::external_memory_fd::NAME)
+            || !exts.contains(&ash::ext::external_memory_dma_buf::NAME)
         {
             return None;
         }
@@ -117,6 +121,36 @@ impl DmaBufTarget {
         let vk_device = hal_dev.raw_device();
         let vk_instance = hal_dev.shared_instance().raw_instance();
         let phys_dev = hal_dev.raw_physical_device();
+
+        // Verify linear BGRA8 COLOR_ATTACHMENT|SAMPLED DMA-BUF export support before vkCreateImage.
+        let mut ext_fmt_info = vk::PhysicalDeviceExternalImageFormatInfo::default()
+            .handle_type(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
+        let fmt_info = vk::PhysicalDeviceImageFormatInfo2::default()
+            .push_next(&mut ext_fmt_info)
+            .format(vk::Format::B8G8R8A8_UNORM)
+            .ty(vk::ImageType::TYPE_2D)
+            .tiling(vk::ImageTiling::LINEAR)
+            .usage(vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED);
+        let mut ext_fmt_props = vk::ExternalImageFormatProperties::default();
+        let mut fmt_props = vk::ImageFormatProperties2::default().push_next(&mut ext_fmt_props);
+        // SAFETY: Valid instance, physical device, and output pNext chain.
+        if unsafe {
+            vk_instance.get_physical_device_image_format_properties2(
+                phys_dev,
+                &fmt_info,
+                &mut fmt_props,
+            )
+        }
+        .is_err()
+        {
+            return None;
+        }
+        let ext_features = ext_fmt_props
+            .external_memory_properties
+            .external_memory_features;
+        if !ext_features.contains(vk::ExternalMemoryFeatureFlags::EXPORTABLE) {
+            return None;
+        }
 
         let mut ext_img_info = vk::ExternalMemoryImageCreateInfo::default()
             .handle_types(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
@@ -207,8 +241,8 @@ impl DmaBufTarget {
             }
             return None;
         };
-        if stride_bytes < min_row_bytes {
-            // SAFETY: Clean up Vulkan resources on invalid stride.
+        if stride_bytes < min_row_bytes || subresource_layout.offset != 0 {
+            // SAFETY: Clean up Vulkan resources on invalid stride or unsupported non-zero plane offset.
             unsafe {
                 vk_device.free_memory(vk_memory, None);
                 vk_device.destroy_image(vk_image, None);
@@ -229,6 +263,16 @@ impl DmaBufTarget {
             }
             return None;
         };
+        if raw_fd < 0 {
+            // SAFETY: Clean up Vulkan resources on invalid fd.
+            unsafe {
+                vk_device.free_memory(vk_memory, None);
+                vk_device.destroy_image(vk_image, None);
+            }
+            return None;
+        }
+        // SAFETY: `raw_fd` is a valid open file descriptor; set FD_CLOEXEC so child processes do not inherit it.
+        let _ = unsafe { libc::fcntl(raw_fd, libc::F_SETFD, libc::FD_CLOEXEC) };
         let dmabuf_fd = OwnedFd(raw_fd);
 
         let extent = wgpu::Extent3d {
@@ -274,8 +318,8 @@ impl DmaBufTarget {
             device.create_texture_from_hal::<wgpu::hal::api::Vulkan>(
                 hal_tex,
                 &wgpu_desc,
-                wgpu::TextureUses::COLOR_TARGET,
-                true,
+                wgpu::TextureUses::UNINITIALIZED,
+                false,
             )
         };
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
@@ -287,7 +331,15 @@ impl DmaBufTarget {
             stride_bytes,
             drm_modifier: DRM_FORMAT_MOD_LINEAR,
             dmabuf_fd,
+            active_leases: Arc::new(AtomicUsize::new(0)),
         })
+    }
+
+    /// Returns `true` while at least one exported [`ExternalFrameLease`] for this target is still alive.
+    #[must_use]
+    #[inline]
+    pub fn is_in_use(&self) -> bool {
+        self.active_leases.load(Ordering::Acquire) > 0
     }
 
     /// Returns the render target width in physical pixels.
@@ -374,10 +426,12 @@ impl DmaBufTarget {
             .dmabuf_fd
             .dup_cloexec()
             .ok_or_else(|| "fcntl(F_DUPFD_CLOEXEC) failed for DMA-BUF surface".to_owned())?;
+        self.active_leases.fetch_add(1, Ordering::AcqRel);
         frame.raw_handle = dup_fd as u64;
         frame.lease_ctx = Box::into_raw(Box::new(DmaBufLeaseCtx {
             fd: dup_fd,
             refs: AtomicUsize::new(1),
+            slot_active: Arc::clone(&self.active_leases),
         })) as *mut c_void;
 
         // SAFETY: `frame` transfers one duplicated DMA-BUF fd with symmetric callbacks.
@@ -455,7 +509,10 @@ impl DmaBufPool {
         if self.ring.prepare_dimensions(w, h) {
             self.slots.clear();
         }
-        match self.ring.plan_acquire(self.slots.len(), |_| false) {
+        match self
+            .ring
+            .plan_acquire(self.slots.len(), |idx| self.slots[idx].is_in_use())
+        {
             RingAcquirePlan::AllocateNew => {
                 let target = DmaBufTarget::try_new(device, w, h)?;
                 let idx = self.slots.len();

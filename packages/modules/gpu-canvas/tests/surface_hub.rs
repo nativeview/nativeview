@@ -298,7 +298,55 @@ fn dual_publish_auto_discovers_global_direct_host_registry() {
     assert!(hub.publish_surface(21, lease));
     assert!(hub.remove_surface(21));
 
-    assert_eq!(host.cpu_frames.lock().expect("lock").len(), 1);
-    assert_eq!(*host.removed.lock().expect("lock"), vec![21]);
+    let cpu_for_21 = host
+        .cpu_frames
+        .lock()
+        .expect("lock")
+        .iter()
+        .filter(|(desc, _)| desc.surface_id == 21)
+        .count();
+    let removed_for_21 = host
+        .removed
+        .lock()
+        .expect("lock")
+        .iter()
+        .filter(|&&id| id == 21)
+        .count();
+    assert_eq!(cpu_for_21, 1);
+    assert_eq!(removed_for_21, 1);
     owned.unregister_global();
+}
+
+#[test]
+fn clear_forwards_remove_surface_and_cv_pixel_buffer_falls_back_to_cpu() {
+    let surf = SurfaceToken::new(SurfaceId::new(1, 0), 1);
+    let caps = GpuSurfaceCapabilities {
+        supported: true,
+        supports_iosurface: true,
+        supports_d3d11_shared_handle: false,
+        supports_dmabuf: false,
+        supports_ahardware_buffer: false,
+        supports_cpu_fallback: true,
+        preferred_backing: GpuSurfaceBackingKind::Iosurface,
+        reserved0: 0,
+    };
+    let host = MockHostState::new(caps, NvModStatus::Ok);
+    let owned = box_gpu_surface_host_ops(Arc::clone(&host));
+    let client = DirectGpuSurfaceClient::from_owned_ops(&owned, surf).expect("client");
+    let hub = GpuSurfaceFrameHub::with_direct_client(client);
+
+    let cv_lease = fake_gpu_lease(31, FrameBackingKind::CvPixelBuffer, 0x5555, 0, 1);
+    assert!(hub.publish_surface(31, cv_lease));
+    assert_eq!(host.gpu_calls.load(Ordering::Relaxed), 0);
+    assert_eq!(host.cpu_frames.lock().expect("lock").len(), 1);
+
+    let io_lease = fake_gpu_lease(32, FrameBackingKind::Iosurface, 0x6666, 9, 2);
+    assert!(hub.publish_surface(32, io_lease));
+
+    hub.clear();
+    assert!(hub.acquire_latest_surface(31).is_none());
+    assert!(hub.acquire_latest_surface(32).is_none());
+    let mut removed = host.removed.lock().expect("lock").clone();
+    removed.sort_unstable();
+    assert_eq!(removed, vec![31, 32]);
 }

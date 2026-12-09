@@ -884,9 +884,18 @@
         "id": "gpu-canvas",
         "category": "graphics",
         "level": "L3",
-        "direct_spec": false,
+        "direct_spec": true,
+        "interface_id": "0x0020",
         "leaves": {
-          "skia": "verified"
+          "android": "verified",
+          "apple": "verified",
+          "compose": "verified",
+          "cxx": "verified",
+          "gtk": "verified",
+          "qt": "verified",
+          "skia": "verified",
+          "web": "verified",
+          "windows": "cross-verified"
         },
         "example_platforms": [
           "web"

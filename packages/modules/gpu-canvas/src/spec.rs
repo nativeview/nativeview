@@ -113,6 +113,10 @@ pub mod ffi {
         /// Returns the host's native GPU surface capabilities (8-byte POD, 0-alloc).
         fn capabilities(&self) -> Result<GpuSurfaceCapabilities, NvModStatus>;
         /// Publishes a zero-copy GPU-backed frame handle for `frame.surface_id` (48-byte POD, 0-alloc).
+        ///
+        /// Lifetime contract: `frame.raw_handle` is borrowed for the synchronous duration of this call;
+        /// hosts MUST synchronously acquire an OS-kernel-owned reference (`IOSurfaceLookup`/`CFRetain`,
+        /// `DuplicateHandle`, `fcntl(F_DUPFD_CLOEXEC)`, `AHardwareBuffer_acquire`) before returning.
         fn publish_gpu_frame(&self, frame: GpuFrameDescriptor) -> Result<(), NvModStatus>;
         /// Publishes a CPU-backed RGBA8/BGRA8 frame payload when zero-copy GPU import is unavailable.
         fn publish_cpu_frame(

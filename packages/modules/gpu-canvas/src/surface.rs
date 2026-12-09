@@ -113,8 +113,9 @@ impl BoundDirectHost {
 /// optionally dual-publishing frames to a native host Direct-FFI `GpuSurface` service (`0x0020`).
 pub struct GpuSurfaceFrameHub {
     inner: ExternalFrameHub,
-    direct_host: RwLock<Option<BoundDirectHost>>,
+    direct_host: RwLock<Option<Arc<BoundDirectHost>>>,
     surface_token: RwLock<SurfaceToken>,
+    tracked_surfaces: RwLock<Vec<u32>>,
 }
 
 impl fmt::Debug for GpuSurfaceFrameHub {
@@ -122,8 +123,8 @@ impl fmt::Debug for GpuSurfaceFrameHub {
         let has_direct_host = self
             .direct_host
             .read()
-            .map(|g| g.is_some())
-            .unwrap_or(false);
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some();
         f.debug_struct("GpuSurfaceFrameHub")
             .field("inner", &self.inner)
             .field("has_bound_direct_host", &has_direct_host)
@@ -152,6 +153,7 @@ impl GpuSurfaceFrameHub {
             inner: ExternalFrameHub::new(),
             direct_host: RwLock::new(None),
             surface_token: RwLock::new(SurfaceToken::NULL),
+            tracked_surfaces: RwLock::new(Vec::new()),
         }
     }
 
@@ -162,6 +164,7 @@ impl GpuSurfaceFrameHub {
             inner: ExternalFrameHub::with_waker(waker),
             direct_host: RwLock::new(None),
             surface_token: RwLock::new(SurfaceToken::NULL),
+            tracked_surfaces: RwLock::new(Vec::new()),
         }
     }
 
@@ -178,31 +181,33 @@ impl GpuSurfaceFrameHub {
     /// When `None` is bound, [`Self::publish_surface`] and [`Self::remove_surface`] still resolve
     /// any host service registered in `DirectHostRegistry::global()`.
     pub fn bind_direct_client(&self, client: Option<DirectGpuSurfaceClient>) {
-        if let Ok(mut guard) = self.direct_host.write() {
-            *guard = client.map(BoundDirectHost::new);
-        }
+        // Query capabilities and drop any previous host outside the lock to prevent re-entrancy deadlocks.
+        let next = client.map(|c| Arc::new(BoundDirectHost::new(c)));
+        let prev = {
+            let mut guard = self.direct_host.write().unwrap_or_else(|e| e.into_inner());
+            core::mem::replace(&mut *guard, next)
+        };
+        drop(prev);
     }
 
     /// Updates the [`SurfaceToken`] used when resolving the global Direct-FFI `GpuSurface` host.
     pub fn bind_surface_token(&self, surface: SurfaceToken) {
-        if let Ok(mut guard) = self.surface_token.write() {
-            *guard = surface.canonicalize();
-        }
+        let mut guard = self.surface_token.write().unwrap_or_else(|e| e.into_inner());
+        *guard = surface.canonicalize();
     }
 
     /// Queries the mounted Direct-FFI host's [`GpuSurfaceCapabilities`], if a host is available.
     #[must_use]
     pub fn host_capabilities(&self) -> Option<GpuSurfaceCapabilities> {
-        if let Ok(guard) = self.direct_host.read()
-            && let Some(bound) = guard.as_ref()
-        {
+        let bound = self
+            .direct_host
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(bound) = bound {
             return bound.caps.or_else(|| bound.client.capabilities().ok());
         }
-        let surface = self
-            .surface_token
-            .read()
-            .map(|g| *g)
-            .unwrap_or(SurfaceToken::NULL);
+        let surface = *self.surface_token.read().unwrap_or_else(|e| e.into_inner());
         DirectGpuSurfaceClient::from_global(surface).and_then(|c| c.capabilities().ok())
     }
 
@@ -234,6 +239,7 @@ impl GpuSurfaceFrameHub {
         if !texture_id.is_valid() {
             return false;
         }
+        self.track_surface(surface_id);
         self.forward_publish_to_host(surface_id, &lease);
         self.inner.publish(texture_id, lease)
     }
@@ -252,27 +258,68 @@ impl GpuSurfaceFrameHub {
         if !texture_id.is_valid() {
             return false;
         }
+        self.untrack_surface(surface_id);
+        let removed = self.inner.remove(texture_id);
         self.forward_remove_to_host(surface_id);
-        self.inner.remove(texture_id)
+        removed
     }
 
-    /// Clears all buffered GPU surface frame slots in the local hub.
+    /// Clears all buffered GPU surface frame slots in the local hub and removes them from any
+    /// mounted Direct-FFI host.
     pub fn clear(&self) {
+        let ids: Vec<u32> = {
+            let mut guard = self
+                .tracked_surfaces
+                .write()
+                .unwrap_or_else(|e| e.into_inner());
+            core::mem::take(&mut *guard)
+        };
         self.inner.clear();
+        for id in ids {
+            self.forward_remove_to_host(id);
+        }
+    }
+
+    #[inline]
+    fn track_surface(&self, surface_id: u32) {
+        if self
+            .tracked_surfaces
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&surface_id)
+        {
+            return;
+        }
+        let mut guard = self
+            .tracked_surfaces
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
+        if !guard.contains(&surface_id) {
+            guard.push(surface_id);
+        }
+    }
+
+    fn untrack_surface(&self, surface_id: u32) {
+        let mut guard = self
+            .tracked_surfaces
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(pos) = guard.iter().position(|&id| id == surface_id) {
+            guard.swap_remove(pos);
+        }
     }
 
     fn forward_publish_to_host(&self, surface_id: u32, lease: &ExternalFrameLease) {
-        if let Ok(guard) = self.direct_host.read()
-            && let Some(bound) = guard.as_ref()
-        {
+        let bound = self
+            .direct_host
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(bound) = bound {
             forward_lease_to_client(&bound.client, bound.caps, surface_id, lease);
             return;
         }
-        let surface = self
-            .surface_token
-            .read()
-            .map(|g| *g)
-            .unwrap_or(SurfaceToken::NULL);
+        let surface = *self.surface_token.read().unwrap_or_else(|e| e.into_inner());
         if let Some(client) = DirectGpuSurfaceClient::from_global(surface) {
             let caps = client.capabilities().ok();
             forward_lease_to_client(&client, caps, surface_id, lease);
@@ -280,17 +327,16 @@ impl GpuSurfaceFrameHub {
     }
 
     fn forward_remove_to_host(&self, surface_id: u32) {
-        if let Ok(guard) = self.direct_host.read()
-            && let Some(bound) = guard.as_ref()
-        {
+        let bound = self
+            .direct_host
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(bound) = bound {
             let _ = bound.client.remove_surface(surface_id);
             return;
         }
-        let surface = self
-            .surface_token
-            .read()
-            .map(|g| *g)
-            .unwrap_or(SurfaceToken::NULL);
+        let surface = *self.surface_token.read().unwrap_or_else(|e| e.into_inner());
         if let Some(client) = DirectGpuSurfaceClient::from_global(surface) {
             let _ = client.remove_surface(surface_id);
         }
@@ -338,11 +384,12 @@ fn forward_lease_to_client(
     let Some(pixel_format) = pixel_format_from_abi(frame.pixel_format) else {
         return;
     };
-    let Some(backing_kind) = backing_kind_from_abi(frame.backing_kind) else {
-        return;
-    };
+    let backing_kind = backing_kind_from_abi(frame.backing_kind);
 
-    if frame.is_gpu_backed() && backing_kind != GpuSurfaceBackingKind::CpuBuffer {
+    if frame.is_gpu_backed()
+        && let Some(backing_kind) = backing_kind
+        && backing_kind != GpuSurfaceBackingKind::CpuBuffer
+    {
         let try_gpu = caps.is_none_or(|c| caps_support_backing(c, backing_kind));
         if try_gpu {
             let desc = GpuFrameDescriptor {

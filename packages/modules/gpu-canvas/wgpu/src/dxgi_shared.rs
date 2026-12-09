@@ -5,6 +5,7 @@
 use std::ffi::c_void;
 use std::ptr;
 use std::sync::atomic::{fence, AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use nativeview_abi::external_frame::{
     NvFramePlane, NV_FRAME_FLAG_GPU_BACKED, NV_VIDEO_FRAME_MAX_PLANES, NV_VIDEO_FRAME_VERSION,
@@ -20,7 +21,7 @@ use windows::Win32::Foundation::{
 use windows::Win32::Graphics::Direct3D12::{
     ID3D12Resource, D3D12_HEAP_FLAG_SHARED, D3D12_HEAP_PROPERTIES, D3D12_HEAP_TYPE_DEFAULT,
     D3D12_RESOURCE_DESC, D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
-    D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS, D3D12_RESOURCE_STATE_RENDER_TARGET,
+    D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS, D3D12_RESOURCE_STATE_COMMON,
     D3D12_TEXTURE_LAYOUT_UNKNOWN,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
@@ -43,6 +44,9 @@ impl OwnedWinHandle {
         let proc = unsafe { GetCurrentProcess() };
         unsafe { DuplicateHandle(proc, self.0, proc, &mut dup, 0, false, DUPLICATE_SAME_ACCESS) }
             .ok()?;
+        if dup.is_invalid() {
+            return None;
+        }
         Some(dup)
     }
 }
@@ -60,6 +64,7 @@ impl Drop for OwnedWinHandle {
 struct DxgiLeaseCtx {
     handle: HANDLE,
     refs: AtomicUsize,
+    slot_active: Arc<AtomicUsize>,
 }
 
 unsafe extern "C" fn dxgi_retain(ctx: *mut c_void) {
@@ -81,11 +86,12 @@ unsafe extern "C" fn dxgi_release(ctx: *mut c_void) {
     let st = unsafe { &*(ctx as *const DxgiLeaseCtx) };
     if st.refs.fetch_sub(1, Ordering::Release) == 1 {
         fence(Ordering::Acquire);
-        // SAFETY: last reference dropped; close duplicated NT handle and reclaim box.
+        // SAFETY: last reference dropped; close duplicated NT handle, mark slot lease released, and reclaim box.
         let boxed = unsafe { Box::from_raw(ctx as *mut DxgiLeaseCtx) };
         if !boxed.handle.is_invalid() {
             let _ = unsafe { CloseHandle(boxed.handle) };
         }
+        boxed.slot_active.fetch_sub(1, Ordering::Release);
     }
 }
 
@@ -98,6 +104,7 @@ pub struct DxgiSharedTarget {
     height: u32,
     stride_bytes: u32,
     shared_handle: OwnedWinHandle,
+    active_leases: Arc<AtomicUsize>,
 }
 
 // SAFETY: NT `HANDLE` and `wgpu::Texture`/`TextureView` are thread-safe across threads.
@@ -147,7 +154,7 @@ impl DxgiSharedTarget {
                 &heap_props,
                 D3D12_HEAP_FLAG_SHARED,
                 &res_desc,
-                D3D12_RESOURCE_STATE_RENDER_TARGET,
+                D3D12_RESOURCE_STATE_COMMON,
                 None,
                 &mut resource,
             )
@@ -160,6 +167,9 @@ impl DxgiSharedTarget {
             d3d_dev.CreateSharedHandle(&resource, None, GENERIC_ALL.0, PCWSTR::null())
         }
         .ok()?;
+        if handle.is_invalid() {
+            return None;
+        }
         let shared_handle = OwnedWinHandle(handle);
 
         let extent = wgpu::Extent3d {
@@ -193,8 +203,8 @@ impl DxgiSharedTarget {
             device.create_texture_from_hal::<wgpu::hal::api::Dx12>(
                 hal_tex,
                 &wgpu_desc,
-                wgpu::TextureUses::COLOR_TARGET,
-                true,
+                wgpu::TextureUses::UNINITIALIZED,
+                false,
             )
         };
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
@@ -205,7 +215,15 @@ impl DxgiSharedTarget {
             height: h,
             stride_bytes,
             shared_handle,
+            active_leases: Arc::new(AtomicUsize::new(0)),
         })
+    }
+
+    /// Returns `true` while at least one exported [`ExternalFrameLease`] for this target is still alive.
+    #[must_use]
+    #[inline]
+    pub fn is_in_use(&self) -> bool {
+        self.active_leases.load(Ordering::Acquire) > 0
     }
 
     /// Returns the render target width in physical pixels.
@@ -286,10 +304,12 @@ impl DxgiSharedTarget {
             .shared_handle
             .duplicate()
             .ok_or_else(|| "DuplicateHandle failed for DXGI shared surface".to_owned())?;
+        self.active_leases.fetch_add(1, Ordering::AcqRel);
         frame.raw_handle = dup.0 as usize as u64;
         frame.lease_ctx = Box::into_raw(Box::new(DxgiLeaseCtx {
             handle: dup,
             refs: AtomicUsize::new(1),
+            slot_active: Arc::clone(&self.active_leases),
         })) as *mut c_void;
 
         // SAFETY: `frame` transfers one live duplicated NT handle with symmetric callbacks.
@@ -352,7 +372,10 @@ impl DxgiSharedPool {
         if self.ring.prepare_dimensions(w, h) {
             self.slots.clear();
         }
-        match self.ring.plan_acquire(self.slots.len(), |_| false) {
+        match self
+            .ring
+            .plan_acquire(self.slots.len(), |idx| self.slots[idx].is_in_use())
+        {
             RingAcquirePlan::AllocateNew => {
                 let target = DxgiSharedTarget::try_new(device, w, h)?;
                 let idx = self.slots.len();

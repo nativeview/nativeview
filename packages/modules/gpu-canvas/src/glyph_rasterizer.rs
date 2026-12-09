@@ -302,9 +302,10 @@ impl GlyphRasterizer for CosmicGlyphRasterizer {
         let line_height = self.line_height;
 
         with_provider_font_system(self.provider.as_ref(), |font_system| {
-            let Ok(mut swash_cache) = self.swash_cache.lock() else {
-                return BuiltinSdfFont.rasterize(ch);
-            };
+            let mut swash_cache = self
+                .swash_cache
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
             let mut text_buf = [0u8; 4];
             let s = ch.encode_utf8(&mut text_buf);
             let mut buffer = Buffer::new_empty(Metrics::new(font_size, line_height));
