@@ -1,12 +1,18 @@
 package io.github.nativeview.compose
 
 import io.github.nativeview.android.NvAndroidComponentRegistry
+import io.github.nativeview.video.AndroidVideoHost
+import io.github.nativeview.video.VideoComponent
+import io.github.nativeview.webview.AndroidWebViewHost
+import io.github.nativeview.webview.NvWebViewAndroidComponent
 
 /** Standard component pack wiring for Android Views and Jetpack Compose. */
 object NvStandardAndroidComponents {
     fun composeRegistry(): NvComposeComponentRegistry = NvComposeComponentRegistry()
         .register(io.github.nativeview.modules.blur.compose.NvBlurComposeComponent())
+        .register(io.github.nativeview.modules.canvas.compose.NvCanvasComposeComponent())
         .register(io.github.nativeview.modules.image.compose.NvImageComposeComponent())
+        .register(io.github.nativeview.modules.shader.compose.NvShaderComposeComponent())
         .register(io.github.nativeview.modules.svg.compose.NvSvgComposeComponent())
         .register(io.github.nativeview.modules.toggle.compose.NvToggleComposeComponent())
         .register(io.github.nativeview.modules.gauge.compose.NvGaugeComposeComponent())
@@ -20,10 +26,17 @@ object NvStandardAndroidComponents {
         .register(io.github.nativeview.modules.segmented_control.compose.NvSegmentedControlComposeComponent()).register(io.github.nativeview.modules.color_picker.compose.NvColorPickerComposeComponent())
         .register(io.github.nativeview.modules.time_picker.compose.NvTimePickerComposeComponent()).register(io.github.nativeview.modules.stepper.compose.NvStepperComposeComponent())
         .register(io.github.nativeview.modules.gpu_canvas.compose.NvGpuSurfaceComposeComponent())
+        .register(io.github.nativeview.modules.nativecomponent.compose.NvNativeComponentComposeComponent())
 
-    fun androidRegistry(): NvAndroidComponentRegistry = NvAndroidComponentRegistry()
+    @JvmOverloads
+    fun androidRegistry(
+        webViewHost: AndroidWebViewHost? = null,
+        videoHost: AndroidVideoHost? = null,
+    ): NvAndroidComponentRegistry = NvAndroidComponentRegistry()
         .register(io.github.nativeview.modules.blur.NvBlurAndroidComponent())
+        .register(io.github.nativeview.modules.canvas.NvCanvasAndroidComponent())
         .register(io.github.nativeview.modules.image.NvImageAndroidComponent())
+        .register(io.github.nativeview.modules.shader.NvShaderAndroidComponent())
         .register(io.github.nativeview.modules.svg.NvSvgAndroidComponent())
         .register(io.github.nativeview.modules.toggle.NvToggleAndroidComponent())
         .register(io.github.nativeview.modules.gauge.NvGaugeAndroidComponent())
@@ -37,4 +50,9 @@ object NvStandardAndroidComponents {
         .register(io.github.nativeview.modules.segmented_control.NvSegmentedControlAndroidComponent()).register(io.github.nativeview.modules.color_picker.NvColorPickerAndroidComponent())
         .register(io.github.nativeview.modules.time_picker.NvTimePickerAndroidComponent()).register(io.github.nativeview.modules.stepper.NvStepperAndroidComponent())
         .register(io.github.nativeview.modules.gpu_canvas.NvGpuSurfaceAndroidComponent())
+        .register(io.github.nativeview.modules.nativecomponent.NvNativeComponentAndroidComponent())
+        .apply {
+            if (webViewHost != null) register(NvWebViewAndroidComponent(webViewHost))
+            if (videoHost != null) register(VideoComponent(videoHost))
+        }
 }

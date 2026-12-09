@@ -11,7 +11,32 @@ library;
 
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show ChangeNotifier;
 import 'package:nativeview_host/nativeview_host.dart';
+
+/// Public repaint trigger for [NvTablePainter] and [NvTableLayerPainter] leaves that schedule
+/// asynchronous canvas repaints (decoded images, shader frames, external textures) without
+/// reaching into `ChangeNotifier`'s `@protected` `notifyListeners` member.
+final class NvRepaintNotifier extends ChangeNotifier {
+  bool _disposed = false;
+
+  /// Whether [dispose] has been called on this notifier.
+  bool get isDisposed => _disposed;
+
+  /// Schedules a repaint for attached listeners when not yet disposed.
+  void notifyRepaint() {
+    if (!_disposed) {
+      notifyListeners();
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    super.dispose();
+  }
+}
 
 final class NvSlotDispatch<P extends Object> {
   NvSlotDispatch(this._items, this._keyOf) {

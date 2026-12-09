@@ -5,6 +5,8 @@ import NativeViewBlurApple
 import NativeViewBlurSwiftUI
 import NativeViewButtonApple
 import NativeViewButtonSwiftUI
+import NativeViewCanvasApple
+import NativeViewCanvasSwiftUI
 import NativeViewChartsApple
 import NativeViewChartsSwiftUI
 import NativeViewCheckboxApple
@@ -25,6 +27,8 @@ import NativeViewProgressApple
 import NativeViewProgressSwiftUI
 import NativeViewSelectApple
 import NativeViewSelectSwiftUI
+import NativeViewShaderApple
+import NativeViewShaderSwiftUI
 import NativeViewSliderApple
 import NativeViewSliderSwiftUI
 import NativeViewStandardSwift
@@ -44,15 +48,47 @@ final class NvStandardComponentsTests: XCTestCase {
         NvSwiftUISceneDouble.shared.reset()
     }
 
-    func testStandardComponentsRegistersAllTwentyTwoComponents() {
+    func testStandardComponentsRegistersAllTwentyFourComponents() {
         let registry = NvStandardComponents.makeRegistry()
-        XCTAssertEqual(registry.paintCount, 5)
+        XCTAssertEqual(registry.paintCount, 7)
         XCTAssertEqual(registry.overlayCount, 17)
-        XCTAssertEqual(registry.count, 22)
+        XCTAssertEqual(registry.count, 24)
         NvStandardComponents.register(on: registry)
-        XCTAssertEqual(registry.paintCount, 5)
+        XCTAssertEqual(registry.paintCount, 7)
         XCTAssertEqual(registry.overlayCount, 17)
-        XCTAssertEqual(registry.count, 22)
+        XCTAssertEqual(registry.count, 24)
+    }
+
+    @MainActor
+    func testStandardComponentsPaintsCanvasAndShaderEndToEnd() throws {
+        let d = NvSwiftUISceneDouble.shared
+        let root = d.addNode(rect: CGRect(x: 0, y: 0, width: 120, height: 60))
+        let canvasNode = d.addNode(parent: root, rect: CGRect(x: 0, y: 0, width: 60, height: 60))
+        let shaderNode = d.addNode(parent: root, rect: CGRect(x: 60, y: 0, width: 60, height: 60))
+        d.setChildren(root, [canvasNode, shaderNode])
+        d.edit(NvTables.Visual.key, words: NvTables.Visual.words, sparse: false, defaults: NvTables.Visual.defaults, root) {
+            NvSwiftUISceneDouble.put(&$0, NvTables.Visual.background, Rgba.pack(0, 0, 0))
+        }
+        let drawListWords: [UInt32] = [1, NvDrawListRenderer.opClear, Rgba.pack(16, 185, 129)]
+        d.resources[41] = (NvDrawList.kind.value, nvPackU32Words(drawListWords))
+        d.edit(NvCanvasTables.Canvas.key, words: NvCanvasTables.Canvas.words, sparse: true, defaults: NvCanvasTables.Canvas.defaults, canvasNode, primary: true) {
+            NvSwiftUISceneDouble.put(&$0, NvCanvasTables.Canvas.drawList, 41)
+        }
+        d.edit(NvShaderTables.Shader.key, words: NvShaderTables.Shader.words, sparse: true, defaults: NvShaderTables.Shader.defaults, shaderNode, primary: true) {
+            NvSwiftUISceneDouble.put(&$0, NvShaderTables.Shader.preset, NvShaderPreset.auroraGlow.rawValue)
+            NvSwiftUISceneDouble.put(&$0, NvShaderTables.Shader.timeS, Float(0.5).bitPattern)
+            NvSwiftUISceneDouble.put(&$0, NvShaderTables.Shader.shaderFlags, NvShaderFlags.clipToBoundsBit)
+        }
+        let controller = try d.makeController(surfaceId: 63, components: NvStandardComponents.makeRegistry())
+        controller.store.sync()
+
+        let cg = try XCTUnwrap(nvRenderScene(controller.store, width: 120, height: 60))
+        let canvasPx = nvPixelAt(cg, x: 30, y: 30)
+        XCTAssertGreaterThan(canvasPx.1, 160, "standard-swift canvas renders draw-list fill")
+        XCTAssertLessThan(canvasPx.0, 50)
+        let shaderPx = nvPixelAt(cg, x: 90, y: 30)
+        XCTAssertEqual(shaderPx.3, 255, "standard-swift shader renders opaque preset pixels")
+        XCTAssertGreaterThan(Int(shaderPx.0) + Int(shaderPx.1) + Int(shaderPx.2), 30)
     }
 
     @MainActor

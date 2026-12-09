@@ -8,7 +8,7 @@ import 'dart:async' show Timer, scheduleMicrotask;
 import 'dart:collection' show LinkedHashMap;
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart' show ChangeNotifier, Listenable, visibleForTesting;
+import 'package:flutter/foundation.dart' show Listenable, visibleForTesting;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:nativeview_flutter/web.dart';
@@ -89,7 +89,7 @@ final class NvShaderTablePainter extends NvTablePainter {
   final int Function() _nowMicros;
   final bool liveTickerEnabled;
 
-  final ChangeNotifier _repaint = ChangeNotifier();
+  final NvRepaintNotifier _repaint = NvRepaintNotifier();
   final Paint _paint = Paint()
     ..isAntiAlias = true
     ..filterQuality = FilterQuality.low;
@@ -147,8 +147,7 @@ final class NvShaderTablePainter extends NvTablePainter {
 
   void _notifyReady() {
     if (!_disposed) {
-      // ignore: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
-      _repaint.notifyListeners();
+      _repaint.notifyRepaint();
     }
   }
 

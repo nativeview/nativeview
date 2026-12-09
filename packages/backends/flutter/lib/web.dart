@@ -10,3 +10,4 @@ export 'src/scene_effects.dart' show NvAffine2D, nvBoxPath;
 export 'src/scene_painter.dart';
 export 'src/scene_style.dart';
 export 'src/scene_tree.dart';
+export 'src/table_dispatch.dart' show NvRepaintNotifier;

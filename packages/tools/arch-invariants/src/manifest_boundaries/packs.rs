@@ -92,17 +92,23 @@ pub fn check_pack_manifest_sync(idx: &RepoIndex) -> Vec<Violation> {
 }
 
 /// Normalizes component stems for matching (e.g. `Charts` / `Chart` -> `chart`, `date-text` /
-/// `date_text` / `DateText` -> `datetext`).
+/// `date_text` / `DateText` -> `datetext`, companion stems `Pressable` -> `button`,
+/// `GpuSurface` -> `gpucanvas`, `VideoPlayer` -> `video`).
 fn normalize_stem(raw: &str) -> String {
     let mut s: String = raw
         .chars()
         .filter(|c| c.is_ascii_alphanumeric())
         .map(|c| c.to_ascii_lowercase())
         .collect();
-    if s.ends_with('s') && s != "progress" && s != "canvas" && s != "haptics" {
+    if s.ends_with('s') && !s.ends_with("canvas") && s != "progress" && s != "haptics" {
         s.pop();
     }
-    s
+    match s.as_str() {
+        "pressable" => "button".to_string(),
+        "gpusurface" => "gpucanvas".to_string(),
+        "videoplayer" => "video".to_string(),
+        _ => s,
+    }
 }
 
 fn quoted_strings(src: &str) -> Vec<String> {
@@ -186,6 +192,16 @@ pub fn validate_swift_pack(
         Regex::new(r#"\.product\(\s*name:\s*"([^"]+)"\s*,\s*package:\s*"([^"]+)"\s*\)"#)
             .expect("product regex")
     });
+    static TUPLE_RE: OnceLock<Regex> = OnceLock::new();
+    let tuple_re = TUPLE_RE.get_or_init(|| {
+        Regex::new(r#"\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*\)"#).expect("tuple regex")
+    });
+    let mut visual_product_pairs: Vec<(String, String)> = Vec::new();
+    if let Some(block) = extract_bracket_block(&pkg_code, "let visualProducts") {
+        for cap in tuple_re.captures_iter(block) {
+            visual_product_pairs.push((cap[1].to_string(), cap[2].to_string()));
+        }
+    }
     let mut swiftui_products: BTreeMap<String, String> = BTreeMap::new();
     let mut shared_dep_pkgs = BTreeSet::new();
     if let Some(block) = extract_bracket_block(&pkg_code, "let sharedTargetDeps") {
@@ -199,6 +215,16 @@ pub fn validate_swift_pack(
                 swiftui_products.insert(prod, pkg);
             }
         }
+        if pkg_code.contains("visualProducts.map") {
+            for (name, pkg) in &visual_product_pairs {
+                let prod = format!("NativeView{name}SwiftUI");
+                if !declared_modules.contains(pkg) && !non_module_pkgs.contains(pkg) {
+                    push_sync(out, SWIFT_PKG, &prod, format!("visualProducts entry `{prod}` references undeclared package `{pkg}`"));
+                }
+                shared_dep_pkgs.insert(pkg.clone());
+                swiftui_products.insert(prod, pkg.clone());
+            }
+        }
     }
     require_non_empty(swiftui_products.is_empty(), SWIFT_PKG, "swiftui_products", out);
 
@@ -210,6 +236,11 @@ pub fn validate_swift_pack(
                 push_sync(out, SWIFT_PKG, &prod, format!("testOnlyVisualAppleDeps product `{prod}` references undeclared package `{pkg}`"));
             }
             test_visual_pkgs.insert(pkg);
+        }
+        if pkg_code.contains("visualProducts.map") {
+            for (_, pkg) in &visual_product_pairs {
+                test_visual_pkgs.insert(pkg.clone());
+            }
         }
     }
     require_non_empty(test_visual_pkgs.is_empty(), SWIFT_PKG, "testOnlyVisualAppleDeps", out);
@@ -236,7 +267,7 @@ pub fn validate_swift_pack(
 
     static COMP_RE: OnceLock<Regex> = OnceLock::new();
     let comp_re = COMP_RE
-        .get_or_init(|| Regex::new(r"\bNv([A-Za-z0-9]+?)(?:Paint|Overlay)Component\(").expect("re"));
+        .get_or_init(|| Regex::new(r"\bNv([A-Za-z0-9]+?)(?:SwiftUI)?(?:Paint|Overlay)Component\(").expect("re"));
     let registered_stems: BTreeSet<String> = comp_re
         .captures_iter(&reg_code)
         .map(|c| normalize_stem(&c[1]))
@@ -509,7 +540,7 @@ pub fn validate_flutter_pack(
         Regex::new(r"\bNv([A-Za-z0-9]+?)(?:TablePainter|TableLayerPainter)\(").expect("re")
     });
     let overlay_re = OVERLAY_REG_RE
-        .get_or_init(|| Regex::new(r"\bNv([A-Za-z0-9]+?)FlutterOverlay\(").expect("re"));
+        .get_or_init(|| Regex::new(r"\bNv([A-Za-z0-9]+?)(?:Flutter|Table)Overlay\(").expect("re"));
     let registered_painters: BTreeSet<String> =
         painter_re.captures_iter(&painters_code).map(|c| normalize_stem(&c[1])).collect();
     let registered_overlays: BTreeSet<String> =
@@ -526,7 +557,10 @@ pub fn validate_flutter_pack(
             let ships_painter = tracked
                 .iter()
                 .any(|p| p.starts_with(&lib_prefix) && p.ends_with("painter.dart"));
-            !deps.contains_key(&paired_service_dart) || ships_painter
+            let ships_overlay = tracked
+                .iter()
+                .any(|p| p.starts_with(&lib_prefix) && p.ends_with("overlay.dart"));
+            !deps.contains_key(&paired_service_dart) || ships_painter || ships_overlay
         })
         .map(|(pkg, _)| pkg)
         .collect();
@@ -539,17 +573,24 @@ pub fn validate_flutter_pack(
             push_sync(out, FLUTTER_PAINTERS, pkg, format!("Declared component `{pkg}` is not imported in painters.dart"));
         }
         let stem = normalize_stem(pkg.strip_prefix("nativeview_").and_then(|s| s.strip_suffix("_flutter")).unwrap_or(pkg));
-        if !registered_painters.contains(&stem) {
+        let (ships_painter, ships_overlay) = deps.get(*pkg).map_or((false, false), |mod_path| {
+            let lib_prefix = format!("packages/modules/{mod_path}/lib/");
+            let sp = tracked
+                .iter()
+                .any(|p| p.starts_with(&lib_prefix) && p.ends_with("painter.dart"));
+            let so = tracked
+                .iter()
+                .any(|p| p.starts_with(&lib_prefix) && p.ends_with("overlay.dart"));
+            (sp, so)
+        });
+        if ships_painter && !registered_painters.contains(&stem) {
             push_sync(out, FLUTTER_PAINTERS, pkg, format!("Declared component `{pkg}` is not registered as a TablePainter/TableLayerPainter in painters.dart"));
         }
-        if let Some(mod_path) = deps.get(*pkg) {
-            let lib_prefix = format!("packages/modules/{mod_path}/lib/");
-            let ships_overlay = tracked
-                .iter()
-                .any(|p| p.starts_with(&lib_prefix) && p.ends_with("_flutter_overlay.dart"));
-            if ships_overlay && !registered_overlays.contains(&stem) {
-                push_sync(out, FLUTTER_PAINTERS, pkg, format!("Declared component `{pkg}` ships a FlutterOverlay under `{lib_prefix}` that is not registered in painters.dart"));
-            }
+        if ships_overlay && !registered_overlays.contains(&stem) {
+            push_sync(out, FLUTTER_PAINTERS, pkg, format!("Declared component `{pkg}` ships an Overlay under `lib/` that is not registered in painters.dart"));
+        }
+        if !ships_painter && !ships_overlay && !registered_painters.contains(&stem) && !registered_overlays.contains(&stem) {
+            push_sync(out, FLUTTER_PAINTERS, pkg, format!("Declared component `{pkg}` is not registered as a TablePainter/TableLayerPainter or Overlay in painters.dart"));
         }
     }
     for pkg in &imported_painters {

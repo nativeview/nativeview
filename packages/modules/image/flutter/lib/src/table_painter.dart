@@ -5,7 +5,7 @@ library;
 
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show ChangeNotifier, Listenable;
+import 'package:flutter/foundation.dart' show Listenable;
 import 'package:flutter/rendering.dart';
 import 'package:nativeview_flutter/web.dart';
 import 'package:nativeview_image_dart/nativeview_image_dart.dart';
@@ -23,7 +23,7 @@ final class NvImageTablePainter extends NvTablePainter {
 
   final NvSceneImageCache imageCache;
   final bool _ownsCache;
-  final ChangeNotifier _repaint = ChangeNotifier();
+  final NvRepaintNotifier _repaint = NvRepaintNotifier();
   final Paint _paint = Paint()..isAntiAlias = true;
   final Expando<ResourceVersions> _versionsByResources = Expando<ResourceVersions>('NvImageTablePainter.versions');
   bool _disposed = false;
@@ -62,8 +62,7 @@ final class NvImageTablePainter extends NvTablePainter {
 
   void _notifyDecoded() {
     if (!_disposed) {
-      // ignore: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
-      _repaint.notifyListeners();
+      _repaint.notifyRepaint();
     }
   }
 

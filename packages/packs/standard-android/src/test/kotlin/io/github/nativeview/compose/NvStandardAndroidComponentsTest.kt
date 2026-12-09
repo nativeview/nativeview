@@ -35,6 +35,11 @@ import io.github.nativeview.modules.button.NvButtonAndroidComponent
 import io.github.nativeview.modules.button.compose.NvButtonComposeComponent
 import io.github.nativeview.modules.button.compose.NvButtonSnapshot
 import io.github.nativeview.modules.button.generated.NvButtonTables
+import io.github.nativeview.modules.canvas.CanonicalParity96x96
+import io.github.nativeview.modules.canvas.DrawList
+import io.github.nativeview.modules.canvas.NvCanvasAndroidComponent
+import io.github.nativeview.modules.canvas.compose.NvCanvasComposeComponent
+import io.github.nativeview.modules.canvas.generated.NvCanvasTables
 import io.github.nativeview.modules.charts.ChartLayout
 import io.github.nativeview.modules.charts.ChartModel
 import io.github.nativeview.modules.charts.ChartTestFixtures
@@ -71,6 +76,9 @@ import io.github.nativeview.modules.image.compose.NvImageSnapshot
 import io.github.nativeview.modules.image.compose.NvImageSourceData
 import io.github.nativeview.modules.image.generated.NvImageTables
 import io.github.nativeview.modules.image.imageSourceBytes
+import io.github.nativeview.modules.nativecomponent.compose.NvNativeComponentComposeComponent
+import io.github.nativeview.modules.nativecomponent.compose.NvNativeComponentSnapshot
+import io.github.nativeview.modules.nativecomponent.generated.NvNativeComponentTables
 import io.github.nativeview.modules.progress.NvProgressAndroidComponent
 import io.github.nativeview.modules.progress.compose.NvProgressComposeComponent
 import io.github.nativeview.modules.progress.compose.NvProgressSnapshot
@@ -89,6 +97,10 @@ import io.github.nativeview.modules.select.SelectModel
 import io.github.nativeview.modules.select.compose.NvSelectComposeComponent
 import io.github.nativeview.modules.select.compose.NvSelectSnapshot
 import io.github.nativeview.modules.select.generated.NvSelectTables
+import io.github.nativeview.modules.shader.NvShaderAndroidComponent
+import io.github.nativeview.modules.shader.ShaderFlags
+import io.github.nativeview.modules.shader.compose.NvShaderComposeComponent
+import io.github.nativeview.modules.shader.generated.NvShaderTables
 import io.github.nativeview.modules.slider.compose.NvSliderComposeComponent
 import io.github.nativeview.modules.slider.compose.NvSliderSnapshot
 import io.github.nativeview.modules.slider.generated.NvSliderTables
@@ -105,6 +117,8 @@ import io.github.nativeview.modules.toggle.NvToggleAndroidComponent
 import io.github.nativeview.modules.toggle.compose.NvToggleComposeComponent
 import io.github.nativeview.modules.toggle.compose.NvToggleSnapshot
 import io.github.nativeview.modules.toggle.generated.NvToggleTables
+import io.github.nativeview.video.AndroidVideoHost
+import io.github.nativeview.webview.AndroidWebViewHost
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -182,8 +196,8 @@ class NvStandardAndroidComponentsTest {
     fun standardPackRegistersResolvesAndPaintsAllEightComponentsInOneScene() {
         val compose = NvStandardAndroidComponents.composeRegistry()
         val android = NvStandardAndroidComponents.androidRegistry()
-        assertEquals(20, compose.size)
-        assertEquals(20, android.size())
+        assertEquals(23, compose.size)
+        assertEquals(23, android.size())
 
         val svgBytes = SvgFixture.picture
         val chartSpecBytes = ChartTestFixtures.sampleSpec(ChartModel.Kind.BAR)
@@ -191,7 +205,7 @@ class NvStandardAndroidComponentsTest {
         val chartPlot = ChartLayout.computePlotRect(chartSpecDecoded, 200f, 90f, 1f)
         val defaultBgArgb = Rgba.toArgb(ChartModel.Palette.DEFAULT_DARK.bg)
 
-        val scene = TestScene(capacity = 24, frameId = 1L, epoch = 1)
+        val scene = TestScene(capacity = 28, frameId = 1L, epoch = 1)
             .node(2, 1, 0f, 0f, 100f, 100f) // svg
             .node(4, 1, 200f, 0f, 60f, 32f) // toggle
             .node(5, 1, 270f, 0f, 80f, 80f) // gauge
@@ -211,6 +225,9 @@ class NvStandardAndroidComponentsTest {
             .node(19, 1, 170f, 424f, 94f, 32f) // stepper
             .node(20, 1, 0f, 468f, 40f, 40f) // gpu-surface
             .node(21, 1, 50f, 470f, 120f, 48f) // blur
+            .node(22, 1, 0f, 520f, 96f, 96f) // canvas
+            .node(23, 1, 110f, 520f, 48f, 48f) // shader
+            .node(24, 1, 170f, 520f, 100f, 40f) // native-component
 
         scene.table(NvTables.Typography.KEY, NvTables.Typography.WORDS)
             .set(1, NvTables.Typography.COLOR, packRgba(240, 240, 245, 255))
@@ -234,6 +251,9 @@ class NvStandardAndroidComponentsTest {
         val stTbl = scene.table(NvStepperTables.Stepper.KEY, NvStepperTables.Stepper.WORDS)
         val gpuTbl = scene.table(NvGpuCanvasTables.GpuSurface.KEY, NvGpuCanvasTables.GpuSurface.WORDS)
         val blurTbl = scene.table(NvBlurTables.BlurSurface.KEY, NvBlurTables.BlurSurface.WORDS)
+        val canvasTbl = scene.table(NvCanvasTables.Canvas.KEY, NvCanvasTables.Canvas.WORDS)
+        val shaderTbl = scene.table(NvShaderTables.Shader.KEY, NvShaderTables.Shader.WORDS)
+        val ncTbl = scene.table(NvNativeComponentTables.NativeComponent.KEY, NvNativeComponentTables.NativeComponent.WORDS)
 
         svgTbl.set(2, NvSvgTables.Svg.PICTURE, 10)
         toggleTbl.set(4, NvToggleTables.Toggle.CHECKED, true)
@@ -274,6 +294,11 @@ class NvStandardAndroidComponentsTest {
         blurTbl.set(21, NvBlurTables.BlurSurface.MATERIAL, NvBlurTables.Values.BlurMaterial.THICK)
             .set(21, NvBlurTables.BlurSurface.INTENSITY, 0.5f)
             .set(21, NvBlurTables.BlurSurface.TINT, packRgba(30, 80, 180, 128))
+        canvasTbl.set(22, NvCanvasTables.Canvas.DRAW_LIST, 16)
+        shaderTbl.set(23, NvShaderTables.Shader.PRESET, NvShaderTables.Values.ShaderPreset.AURORA_GLOW)
+            .set(23, NvShaderTables.Shader.TIME_S, 0.5f)
+            .set(23, NvShaderTables.Shader.SHADER_FLAGS, ShaderFlags.CLIP_TO_BOUNDS)
+        ncTbl.set(24, NvNativeComponentTables.NativeComponent.COMPONENT, "StandardPackWidget")
 
         scene.primary(2, 1)
             .primary(4, 2)
@@ -294,6 +319,11 @@ class NvStandardAndroidComponentsTest {
             .primary(19, 17)
             .primary(20, 18)
             .primary(21, 19)
+            .primary(22, 20)
+            .primary(23, 21)
+            .primary(24, 22)
+
+        val canvasDrawList = CanonicalParity96x96.buildDrawList()
 
         val selectOptBytes = SelectModel.encodeOptions(listOf(SelectModel.Option("a", "Alpha", false)))!!
         val segOptBytes = SegmentedControlModel.encodeOptions(
@@ -312,6 +342,7 @@ class NvStandardAndroidComponentsTest {
                 13 -> NvResource(ImageSource.KIND, imgWire)
                 14 -> NvResource(NvSelectTables.Select.OPTIONS_RESOURCE_KIND, ByteBuffer.wrap(selectOptBytes))
                 15 -> NvResource(NvSegmentedControlTables.SegmentedControl.OPTIONS_RESOURCE_KIND, ByteBuffer.wrap(segOptBytes))
+                16 -> NvResource(DrawList.KIND, canvasDrawList.duplicate())
                 else -> null
             }
         }
@@ -324,6 +355,8 @@ class NvStandardAndroidComponentsTest {
             5 to Pair(NvGaugeComposeComponent::class.java, 80 to 80),
             7 to Pair(NvDateTextComposeComponent::class.java, 140 to 32),
             8 to Pair(NvChartsComposeComponent::class.java, 200 to 90),
+            22 to Pair(NvCanvasComposeComponent::class.java, 96 to 96),
+            23 to Pair(NvShaderComposeComponent::class.java, 48 to 48),
         )
         for ((idx, spec) in expectedCompose) {
             val (klass, dims) = spec
@@ -442,6 +475,10 @@ class NvStandardAndroidComponentsTest {
         assertTrue(compose.componentAtSlot(blurNode.componentSlot) is NvBlurComposeComponent)
         assertEquals(12f, (blurNode.component as NvBlurSnapshot).blurRadiusDp, 0.001f)
 
+        val ncNode = state[scene.id(24)]!!
+        assertTrue(compose.componentAtSlot(ncNode.componentSlot) is NvNativeComponentComposeComponent)
+        assertEquals("StandardPackWidget", (ncNode.component as NvNativeComponentSnapshot).name)
+
         // 2. Android Views: paint leaves + native widgets (ImageView, EditText, Button, Switch, ProgressBar).
         val host = TestResourceHost()
         host.put(10, SvgPicture.KIND, ByteBuffer.wrap(svgBytes))
@@ -449,6 +486,7 @@ class NvStandardAndroidComponentsTest {
         host.put(13, ImageSource.KIND, imgWire)
         host.put(14, NvSelectTables.Select.OPTIONS_RESOURCE_KIND, ByteBuffer.wrap(selectOptBytes))
         host.put(15, NvSegmentedControlTables.SegmentedControl.OPTIONS_RESOURCE_KIND, ByteBuffer.wrap(segOptBytes))
+        host.put(16, DrawList.KIND, canvasDrawList.duplicate())
 
         val context = RuntimeEnvironment.getApplication()
         val renderer = NvSceneRenderer(context, FrameLayout(context), 1f, android)
@@ -459,6 +497,8 @@ class NvStandardAndroidComponentsTest {
             5 to Pair(NvGaugeAndroidComponent::class.java, 80 to 80),
             7 to Pair(NvDateTextAndroidComponent::class.java, 140 to 32),
             8 to Pair(NvChartsAndroidComponent::class.java, 200 to 90),
+            22 to Pair(NvCanvasAndroidComponent::class.java, 96 to 96),
+            23 to Pair(NvShaderAndroidComponent::class.java, 48 to 48),
         )
         for ((idx, spec) in expectedAndroid) {
             val (klass, dims) = spec
@@ -526,6 +566,18 @@ class NvStandardAndroidComponentsTest {
         val blurView = renderer.viewOf(scene.id(21)) as NvBlurSurfaceView
         assertTrue(blurView.hasRenderEffect())
         assertEquals(12f, blurView.blurRadiusPx(), 0.001f)
+
+        assertNotNull("Android Views native-component placeholder mounted", renderer.viewOf(scene.id(24)))
+
+        val wvHost = AndroidWebViewHost(context)
+        val vidHost = AndroidVideoHost(context)
+        try {
+            val fullAndroid = NvStandardAndroidComponents.androidRegistry(webViewHost = wvHost, videoHost = vidHost)
+            assertEquals(25, fullAndroid.size())
+        } finally {
+            wvHost.close()
+            vidHost.close()
+        }
     }
 
     @Test

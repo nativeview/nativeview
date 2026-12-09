@@ -1,5 +1,6 @@
 import NativeViewBlurSwiftUI
 import NativeViewButtonSwiftUI
+import NativeViewCanvasSwiftUI
 import NativeViewChartsSwiftUI
 import NativeViewCheckboxSwiftUI
 import NativeViewColorPickerSwiftUI
@@ -11,6 +12,7 @@ import NativeViewNativeComponentSwiftUI
 import NativeViewProgressSwiftUI
 import NativeViewSegmentedControlSwiftUI
 import NativeViewSelectSwiftUI
+import NativeViewShaderSwiftUI
 import NativeViewSliderSwiftUI
 import NativeViewStepperSwiftUI
 import NativeViewSvgSwiftUI
@@ -22,15 +24,17 @@ import NativeViewVideoSwiftUI
 import NativeViewWebViewSwiftUI
 
 /// Registers the standard SwiftUI paint & interactive overlay module leaves (`nv.svg`,
-/// `nv.image`, `nv.toggle`, `nv.gauge`, `nv.progress`, `nv.checkbox`, `nv.slider`, `nv.select`,
-/// `nv.date_picker`, `nv.time_picker`, `nv.stepper`, `nv.segmented_control`, `nv.color_picker`,
-/// `nv.date_text`, `nv.chart`, `nv.text_input`, `nv.button`, `nv.pressable`, `nv.blur_surface`,
-/// `nv.web_view`, `nv.video_player`, and `nv.native_component`).
+/// `nv.image`, `nv.canvas`, `nv.shader`, `nv.toggle`, `nv.gauge`, `nv.progress`, `nv.checkbox`,
+/// `nv.slider`, `nv.select`, `nv.date_picker`, `nv.time_picker`, `nv.stepper`,
+/// `nv.segmented_control`, `nv.color_picker`, `nv.date_text`, `nv.chart`, `nv.text_input`,
+/// `nv.button`, `nv.pressable`, `nv.blur_surface`, `nv.web_view`, `nv.video_player`, and
+/// `nv.native_component`).
 public enum NvStandardComponents {
-    /// Registers all 5 standard visual `PaintComponent` modules and the 17 overlay components onto `registry`.
+    /// Registers all 7 standard visual `PaintComponent` modules and the 17 overlay components onto `registry`.
     public static func register(on registry: NvSwiftUIComponentRegistry) {
         registry.register([
-            NvSvgPaintComponent(), NvImagePaintComponent(), NvGaugePaintComponent(),
+            NvSvgPaintComponent(), NvImagePaintComponent(), NvCanvasPaintComponent(),
+            NvShaderSwiftUIPaintComponent(), NvGaugePaintComponent(),
             NvDateTextPaintComponent(), NvChartPaintComponent(),
         ])
         registry.registerOverlays([
@@ -45,7 +49,7 @@ public enum NvStandardComponents {
         ])
     }
 
-    /// Creates a new `NvSwiftUIComponentRegistry` pre-populated with all 22 standard components.
+    /// Creates a new `NvSwiftUIComponentRegistry` pre-populated with all 24 standard components.
     public static func makeRegistry() -> NvSwiftUIComponentRegistry {
         let registry = NvSwiftUIComponentRegistry()
         register(on: registry)

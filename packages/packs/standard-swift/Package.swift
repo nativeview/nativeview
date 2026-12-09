@@ -6,12 +6,13 @@ let osModules = [
     "haptics", "notifications", "desktop-menu", "camera", "app-scene",
 ]
 let visualModules = [
-    "media-fit", "svg", "image", "toggle", "gauge", "progress", "checkbox", "slider",
+    "media-fit", "svg", "image", "canvas", "shader", "toggle", "gauge", "progress", "checkbox", "slider",
     "select", "date-picker", "time-picker", "stepper", "segmented-control", "color-picker",
     "date-text", "charts", "text-input", "button", "blur", "webview", "video", "native-component",
 ]
 let visualProducts: [(String, String)] = [
-    ("Svg", "svg"), ("Image", "image"), ("Toggle", "toggle"), ("Gauge", "gauge"),
+    ("Svg", "svg"), ("Image", "image"), ("Canvas", "canvas"), ("Shader", "shader"),
+    ("Toggle", "toggle"), ("Gauge", "gauge"),
     ("Progress", "progress"), ("Checkbox", "checkbox"), ("Slider", "slider"),
     ("Select", "select"), ("DatePicker", "date-picker"), ("TimePicker", "time-picker"),
     ("Stepper", "stepper"), ("SegmentedControl", "segmented-control"),

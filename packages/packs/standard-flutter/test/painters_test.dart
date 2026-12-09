@@ -97,6 +97,8 @@ void main() {
     expect(tableKeys, <Key64>[
       ImageTable.key,
       SvgTable.key,
+      CanvasTable.key,
+      ShaderTable.key,
       ToggleTable.key,
       GaugeTable.key,
       ProgressTable.key,
@@ -110,9 +112,11 @@ void main() {
       DatePickerTable.key,
       SegmentedControlTable.key,
       ColorPickerTable.key,
+      TimePickerTable.key,
+      StepperTable.key,
     ]);
     final layerKeys = standardFlutterLayerPainters().map((p) => p.tableKey).toList();
-    expect(layerKeys, isEmpty);
+    expect(layerKeys, <Key64>[BlurSurfaceTable.key]);
     final overlayKeys = standardFlutterOverlays().map((o) => o.tableKey).toList();
     expect(overlayKeys, <Key64>[
       TextInputTable.key,
@@ -126,7 +130,15 @@ void main() {
       DatePickerTable.key,
       SegmentedControlTable.key,
       ColorPickerTable.key,
+      TimePickerTable.key,
+      StepperTable.key,
+      NativeComponentTable.key,
     ]);
+    final hostedOverlayKeys = standardFlutterOverlays(
+      webViewHost: NvWebViewHost(),
+      videoHost: NvVideoHost(),
+    ).map((o) => o.tableKey).toList();
+    expect(hostedOverlayKeys, containsAll(<Key64>[WebViewTable.key, VideoPlayerTable.key]));
 
     final svgBytes = File('../../modules/svg/tests/fixtures/native_paint.svgpic').readAsBytesSync();
     final pngBytes = makeSolidPngBytes(14, 165, 233, width: 4, height: 4);

@@ -31,6 +31,7 @@ if (gradle.parent == null) {
     includeBuild("../../modules/button/android") { name = "nativeview-button-android" }
     includeBuild("../../modules/button/compose") { name = "nativeview-button-compose" }
     includeBuild("../../modules/canvas/android") { name = "nativeview-canvas-android" }
+    includeBuild("../../modules/canvas/compose") { name = "nativeview-canvas-compose" }
     includeBuild("../../modules/charts/android") { name = "nativeview-charts-android" }
     includeBuild("../../modules/charts/compose") { name = "nativeview-charts-compose" }
     includeBuild("../../modules/checkbox/android") { name = "nativeview-checkbox-android" }
@@ -53,6 +54,8 @@ if (gradle.parent == null) {
     includeBuild("../../modules/image/compose") { name = "nativeview-image-compose" }
     includeBuild("../../modules/linking/android") { name = "nativeview-linking-android" }
     includeBuild("../../modules/media-fit/android") { name = "nativeview-media-fit-android" }
+    includeBuild("../../modules/native-component/android") { name = "nativeview-native-component-android" }
+    includeBuild("../../modules/native-component/compose") { name = "nativeview-native-component-compose" }
     includeBuild("../../modules/progress/android") { name = "nativeview-progress-android" }
     includeBuild("../../modules/progress/compose") { name = "nativeview-progress-compose" }
     includeBuild("../../modules/secure-store/android") { name = "nativeview-secure-store-android" }
@@ -61,6 +64,7 @@ if (gradle.parent == null) {
     includeBuild("../../modules/select/android") { name = "nativeview-select-android" }
     includeBuild("../../modules/select/compose") { name = "nativeview-select-compose" }
     includeBuild("../../modules/shader/android") { name = "nativeview-shader-android" }
+    includeBuild("../../modules/shader/compose") { name = "nativeview-shader-compose" }
     includeBuild("../../modules/slider/android") { name = "nativeview-slider-android" }
     includeBuild("../../modules/slider/compose") { name = "nativeview-slider-compose" }
     includeBuild("../../modules/stepper/android") { name = "nativeview-stepper-android" }
@@ -74,4 +78,6 @@ if (gradle.parent == null) {
     includeBuild("../../modules/time-picker/compose") { name = "nativeview-time-picker-compose" }
     includeBuild("../../modules/toggle/android") { name = "nativeview-toggle-android" }
     includeBuild("../../modules/toggle/compose") { name = "nativeview-toggle-compose" }
+    includeBuild("../../modules/video/android") { name = "nativeview-video-android" }
+    includeBuild("../../modules/webview/android") { name = "nativeview-webview-android" }
 }
