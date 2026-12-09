@@ -3,7 +3,9 @@
 #[cfg(not(target_arch = "wasm32"))]
 use std::fs;
 #[cfg(not(target_arch = "wasm32"))]
-use std::path::Path;
+use std::path::{Path, PathBuf};
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use nativeview_secure_store::SecureStoreBackend;
 use zeroize::Zeroizing;
@@ -45,7 +47,10 @@ impl<S: SecureStoreBackend> KeychainVault<S> {
             .get(&service, &account)
             .map_err(|e| VaultError::SecureStore(e.to_string()))?
         {
-            Some(existing) => MasterKey::from_slice(&existing)?,
+            Some(existing) => {
+                let existing = Zeroizing::new(existing);
+                MasterKey::from_slice(&existing)?
+            }
             None => {
                 let fresh = MasterKey::generate()?;
                 store
@@ -137,7 +142,7 @@ impl<S: SecureStoreBackend> KeychainVault<S> {
         open_with_key(&self.master_key, domain, aad, envelope)
     }
 
-    /// Atomically encrypt and write `plaintext` to a local file (`<path>.tmp` -> rename) with
+    /// Atomically encrypt and write `plaintext` to a local file (unique temp file -> rename) with
     /// owner-only permissions (`0600`) on Unix.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn write_encrypted_file(
@@ -148,17 +153,7 @@ impl<S: SecureStoreBackend> KeychainVault<S> {
         plaintext: &[u8],
     ) -> VaultResult<()> {
         let ciphertext = self.seal(domain, aad, plaintext)?;
-        if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            fs::create_dir_all(parent).map_err(|e| VaultError::Io(e.to_string()))?;
-        }
-        let tmp_path = path.with_extension("tmp");
-        write_private_file(&tmp_path, &ciphertext)?;
-        fs::rename(&tmp_path, path).map_err(|e| {
-            let _ = fs::remove_file(&tmp_path);
-            VaultError::Io(e.to_string())
-        })
+        write_private_atomic_file(path, &ciphertext)
     }
 
     /// Read and decrypt a local vault file written by [`Self::write_encrypted_file`].
@@ -180,15 +175,52 @@ impl<S: SecureStoreBackend> KeychainVault<S> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn write_private_file(path: &Path, bytes: &[u8]) -> VaultResult<()> {
+static TMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Atomically write `bytes` to `path` via a unique sibling temp file created exclusively with
+/// owner-only permissions (`0600` on Unix) and fsynced before rename.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn write_private_atomic_file(path: &Path, bytes: &[u8]) -> VaultResult<()> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent).map_err(|e| VaultError::Io(e.to_string()))?;
+    }
+    let tmp_path = unique_temp_path(path);
+    if let Err(err) = write_private_new_file(&tmp_path, bytes) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+    fs::rename(&tmp_path, path).map_err(|e| {
+        let _ = fs::remove_file(&tmp_path);
+        VaultError::Io(e.to_string())
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn unique_temp_path(target: &Path) -> PathBuf {
+    let seq = TMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let stem = target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("vault");
+    let file_name = format!(".{stem}.{pid}.{seq}.tmp");
+    match target.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.join(file_name),
+        _ => PathBuf::from(file_name),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn write_private_new_file(path: &Path, bytes: &[u8]) -> VaultResult<()> {
+    use std::io::Write;
     #[cfg(unix)]
     {
-        use std::io::Write;
         use std::os::unix::fs::OpenOptionsExt;
         let mut file = fs::OpenOptions::new()
-            .create(true)
+            .create_new(true)
             .write(true)
-            .truncate(true)
             .mode(0o600)
             .open(path)
             .map_err(|e| VaultError::Io(e.to_string()))?;
@@ -199,7 +231,15 @@ fn write_private_file(path: &Path, bytes: &[u8]) -> VaultResult<()> {
     }
     #[cfg(not(unix))]
     {
-        fs::write(path, bytes).map_err(|e| VaultError::Io(e.to_string()))
+        let mut file = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(path)
+            .map_err(|e| VaultError::Io(e.to_string()))?;
+        file.write_all(bytes)
+            .map_err(|e| VaultError::Io(e.to_string()))?;
+        file.sync_all()
+            .map_err(|e| VaultError::Io(e.to_string()))
     }
 }
 
@@ -333,6 +373,12 @@ mod tests {
         vault
             .write_encrypted_file(&path, "d", b"a", b"geheime-mandatsdaten")
             .expect("write");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&path).expect("meta").permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "vault file must have 0600 permissions");
+        }
         let raw_disk = fs::read(&path).expect("raw disk");
         assert!(
             !raw_disk.windows(7).any(|w| w == b"geheime"),

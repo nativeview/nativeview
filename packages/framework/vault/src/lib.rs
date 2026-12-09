@@ -14,3 +14,5 @@ pub use envelope::{
 pub use error::{VaultError, VaultResult};
 pub use key::{MASTER_KEY_LEN, MasterKey, RECOVERY_KEY_PREFIX};
 pub use keychain::KeychainVault;
+#[cfg(not(target_arch = "wasm32"))]
+pub use keychain::write_private_atomic_file;

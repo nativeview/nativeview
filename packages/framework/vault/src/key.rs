@@ -104,7 +104,7 @@ impl MasterKey {
             )));
         }
 
-        let decoded = Zeroizing::new(decode_crockford_base32(body, MASTER_KEY_LEN + 2)?);
+        let decoded = decode_crockford_base32(body, MASTER_KEY_LEN + 2)?;
         let mut key_bytes = [0u8; MASTER_KEY_LEN];
         key_bytes.copy_from_slice(&decoded[..MASTER_KEY_LEN]);
         let expected_csum = recovery_checksum(&key_bytes);
@@ -161,8 +161,8 @@ fn encode_crockford_base32(data: &[u8]) -> Zeroizing<String> {
     Zeroizing::new(out)
 }
 
-fn decode_crockford_base32(encoded: &str, expected_bytes: usize) -> VaultResult<Vec<u8>> {
-    let mut out = Vec::with_capacity(expected_bytes + 1);
+fn decode_crockford_base32(encoded: &str, expected_bytes: usize) -> VaultResult<Zeroizing<Vec<u8>>> {
+    let mut out = Zeroizing::new(Vec::with_capacity(expected_bytes + 1));
     let mut acc: u32 = 0;
     let mut bits: u32 = 0;
     for ch in encoded.chars() {
@@ -178,13 +178,11 @@ fn decode_crockford_base32(encoded: &str, expected_bytes: usize) -> VaultResult<
     }
     // Reject non-zero trailing padding bits so encoding is canonical.
     if bits > 0 && (acc & ((1 << bits) - 1)) != 0 {
-        out.zeroize();
         return Err(VaultError::InvalidRecoveryKey(
             "non-canonical trailing bits in recovery key".to_owned(),
         ));
     }
     if out.len() != expected_bytes {
-        out.zeroize();
         return Err(VaultError::InvalidRecoveryKey(format!(
             "decoded recovery payload length {}, expected {expected_bytes}",
             out.len()
