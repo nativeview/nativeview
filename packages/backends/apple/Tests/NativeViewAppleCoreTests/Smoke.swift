@@ -1,3 +1,4 @@
+import CNvAbi
 import NativeViewAppleCore
 import XCTest
 
@@ -13,8 +14,8 @@ final class NvAppleCoreSmokeTests: XCTestCase {
     func testFontVariationsAndWideCGColor() {
         nv_apple_text_clear_font_cache()
         let wghtTag: UInt32 = 0x7767_6874 // 'wght'
-        var lightAxis = NvAppleFontVariationAxis(tag_be_u32: wghtTag, value: 250.0)
-        var heavyAxis = NvAppleFontVariationAxis(tag_be_u32: wghtTag, value: 850.0)
+        var lightAxis = NvFontVariationAxis(tag: wghtTag, value: 250.0)
+        var heavyAxis = NvFontVariationAxis(tag: wghtTag, value: 850.0)
         let fLight = withUnsafePointer(to: &lightAxis) {
             nv_apple_text_copy_font_with_variations(18.0, 400, false, nil, 0, $0, 1)
         }
@@ -50,31 +51,31 @@ final class NvAppleCoreSmokeTests: XCTestCase {
         let bytes = Array(text.utf8)
         let wghtTag: UInt32 = 0x7767_6874 // 'wght'
         let axes = [
-            NvAppleFontVariationAxis(tag_be_u32: wghtTag, value: 200.0),
-            NvAppleFontVariationAxis(tag_be_u32: wghtTag, value: 850.0),
+            NvFontVariationAxis(tag: wghtTag, value: 200.0),
+            NvFontVariationAxis(tag: wghtTag, value: 850.0),
         ]
         var runs = [
-            NvAppleTextRun(text_off: 0, text_len: 5, node_id: 1, color: 0xFF00_0000, background: 0,
-                           font_size: 18, letter_spacing: 0, line_height: 0, font_family_off: 0, font_family_len: 0,
-                           font_weight: 400, line_height_unit: 0, font_style: 0, text_decoration: 0, vertical_align: 0,
-                           run_flags: 0, _reserved: 0, font_variations: 1, font_var_off: 0, font_var_len: 1),
-            NvAppleTextRun(text_off: 5, text_len: 5, node_id: 2, color: 0xFF00_0000, background: 0,
-                           font_size: 18, letter_spacing: 0, line_height: 0, font_family_off: 0, font_family_len: 0,
-                           font_weight: 400, line_height_unit: 0, font_style: 0, text_decoration: 0, vertical_align: 0,
-                           run_flags: 0, _reserved: 0, font_variations: 2, font_var_off: 1, font_var_len: 1),
-            NvAppleTextRun(text_off: 10, text_len: 5, node_id: 3, color: 0xFF00_0000, background: 0,
-                           font_size: 18, letter_spacing: 0, line_height: 0, font_family_off: 0, font_family_len: 0,
-                           font_weight: 400, line_height_unit: 0, font_style: 0, text_decoration: 0, vertical_align: 0,
-                           run_flags: 0, _reserved: 0, font_variations: 0, font_var_off: 0, font_var_len: 0),
+            NvTextRun(text_off: 0, text_len: 5, node_id: 1, color: 0xFF00_0000, background: 0,
+                      font_size: 18, letter_spacing: 0, line_height: 0, font_family_off: 0, font_family_len: 0,
+                      font_weight: 400, line_height_unit: 0, font_style: 0, text_decoration: 0, vertical_align: 0,
+                      run_flags: 0, _reserved: 0, font_variations: 1, font_var_off: 0, font_var_len: 1),
+            NvTextRun(text_off: 5, text_len: 5, node_id: 2, color: 0xFF00_0000, background: 0,
+                      font_size: 18, letter_spacing: 0, line_height: 0, font_family_off: 0, font_family_len: 0,
+                      font_weight: 400, line_height_unit: 0, font_style: 0, text_decoration: 0, vertical_align: 0,
+                      run_flags: 0, _reserved: 0, font_variations: 2, font_var_off: 1, font_var_len: 1),
+            NvTextRun(text_off: 10, text_len: 5, node_id: 3, color: 0xFF00_0000, background: 0,
+                      font_size: 18, letter_spacing: 0, line_height: 0, font_family_off: 0, font_family_len: 0,
+                      font_weight: 400, line_height_unit: 0, font_style: 0, text_decoration: 0, vertical_align: 0,
+                      run_flags: 0, _reserved: 0, font_variations: 0, font_var_off: 0, font_var_len: 0),
         ]
         bytes.withUnsafeBufferPointer { tbuf in
             axes.withUnsafeBufferPointer { abuf in
                 runs.withUnsafeMutableBufferPointer { rbuf in
-                    var para = NvAppleTextParagraph(
+                    var para = NvTextParagraphView(
                         max_lines: 0, run_count: 3, text_align: 0, white_space: 0, word_break: 0, overflow_wrap: 0,
                         base_direction: 0, flags: 0, _reserved: 0,
-                        text: NvAppleStrSlice(ptr: tbuf.baseAddress, len: tbuf.count),
-                        font_families_slab: NvAppleStrSlice(ptr: nil, len: 0),
+                        text: NvStrSlice(ptr: tbuf.baseAddress, len: tbuf.count),
+                        font_families_slab: NvStrSlice(ptr: nil, len: 0),
                         runs: rbuf.baseAddress,
                         variations: abuf.baseAddress,
                         variation_count: UInt32(abuf.count),

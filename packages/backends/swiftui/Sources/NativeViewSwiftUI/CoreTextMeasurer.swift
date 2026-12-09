@@ -152,9 +152,7 @@ public final class NvCoreTextMeasurer: NvTextMeasuring {
     public func measure(paragraph: NvTextParagraphView, maxWidth: CGFloat) -> CGSize {
         var w: Float = 0, h: Float = 0
         withUnsafePointer(to: paragraph) { ptr in
-            ptr.withMemoryRebound(to: NvAppleTextParagraph.self, capacity: 1) { corePtr in
-                nv_apple_text_ct_measure_paragraph(corePtr, Float(maxWidth), &w, &h)
-            }
+            nv_apple_text_ct_measure_paragraph(ptr, Float(maxWidth), &w, &h)
         }
         return CGSize(width: CGFloat(w), height: CGFloat(h))
     }

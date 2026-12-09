@@ -15,6 +15,7 @@
 #include <nv/host/session.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <vector>
 
@@ -43,20 +44,22 @@ namespace nv::apple {
 
 namespace {
 
-NvAppleTextSpec to_core_spec(const TextSpec &s) noexcept {
-  static_assert(sizeof(NvAppleFontVariationAxis) == sizeof(nv::host::FontVariationAxis));
-  static_assert(offsetof(NvAppleFontVariationAxis, value) == offsetof(nv::host::FontVariationAxis, value));
+size_t pack_variation_axes(std::span<const nv::host::FontVariationAxis> src,
+                           std::array<NvFontVariationAxis, nv::host::kMaxFontVariationAxes> &dst) noexcept {
+  const size_t n = std::min(src.size(), dst.size());
+  for (size_t i = 0u; i < n; ++i) {
+    dst[i] = NvFontVariationAxis{src[i].tag_be_u32, src[i].value};
+  }
+  return n;
+}
+
+NvAppleTextSpec to_core_spec(const TextSpec &s, const NvFontVariationAxis *axes, size_t axis_count) noexcept {
   return NvAppleTextSpec{
       s.font_family.data(), s.font_family.size(), s.font_size, s.letter_spacing,
       s.font_weight, s.italic, s.line_height_unit, NV_BASE_DIR_AUTO, s.white_space,
       s.word_break, s.overflow_wrap, s.line_height, s.max_lines, s.text_align, s.text_decoration,
-      reinterpret_cast<const NvAppleFontVariationAxis *>(s.font_variations.data()), s.font_variations.size(),
+      axis_count > 0u ? axes : nullptr, axis_count,
   };
-}
-
-const NvAppleTextParagraph *as_core_para(const NvTextParagraphView &p) noexcept {
-  static_assert(sizeof(NvAppleTextParagraph) == sizeof(NvTextParagraphView));
-  return reinterpret_cast<const NvAppleTextParagraph *>(&p);
 }
 
 }  // namespace
@@ -98,7 +101,9 @@ NSLineBreakMode line_break_mode_for(const TextSpec &spec, bool for_min_content) 
 }
 
 NSDictionary<NSAttributedStringKey, id> *text_attributes(const TextSpec &spec, bool include_color, bool for_min_content) {
-  const NvAppleTextSpec core = to_core_spec(spec);
+  std::array<NvFontVariationAxis, nv::host::kMaxFontVariationAxes> axes{};
+  const size_t axis_count = pack_variation_axes(spec.font_variations, axes);
+  const NvAppleTextSpec core = to_core_spec(spec, axes.data(), axis_count);
   return nv_apple_text_ns_attributes(&core, spec.text_rgba, include_color, for_min_content);
 }
 
@@ -109,10 +114,10 @@ NSAttributedString *attributed_text(std::string_view text, const TextSpec &spec)
 NSAttributedString *attributed_string_for_paragraph(
     const NvTextParagraphView &para, std::span<const nv::host::FontVariationAxis> variations) {
   if (para.text.ptr == nullptr || para.text.len == 0u) return nil;
-  static_assert(sizeof(NvAppleFontVariationAxis) == sizeof(nv::host::FontVariationAxis));
+  std::array<NvFontVariationAxis, nv::host::kMaxFontVariationAxes> axes{};
+  const size_t axis_count = pack_variation_axes(variations, axes);
   NSMutableAttributedString *out = nv_apple_text_ns_paragraph_with_variations(
-      as_core_para(para), false, true,
-      reinterpret_cast<const NvAppleFontVariationAxis *>(variations.data()), variations.size(), nullptr, nullptr);
+      &para, false, true, axis_count > 0u ? axes.data() : nullptr, axis_count, nullptr, nullptr);
   return out.length > 0u ? out : nil;
 }
 
@@ -128,7 +133,7 @@ void native_paragraph_measure(void *ctx, const NvTextParagraphView *para, float 
     const NvAppleTextWrap probe = is_min ? nv_apple_text_wrap_min_content(wrap) : wrap;
     // Include paint attributes on non-min-content layouts so the cached `NvAppleTextLayout` hands
     // off directly to first draw (`NvLabelCell` / `NvIosLabelView`) without re-shaping.
-    NSMutableAttributedString *attr = nv_apple_text_ns_paragraph(as_core_para(*para), is_min, !is_min, nullptr, nullptr);
+    NSMutableAttributedString *attr = nv_apple_text_ns_paragraph(para, is_min, !is_min, nullptr, nullptr);
     if (attr.length == 0u) return;
     CGFloat limit = CGFLOAT_MAX;
     if (probe != NV_APPLE_TEXT_WRAP_NONE) {
@@ -153,7 +158,7 @@ uint32_t native_paragraph_hit_test(void *ctx, const NvTextParagraphView *para, f
   @autoreleasepool {
     std::vector<NvAppleRunUtf16Range> ranges(para->run_count);
     size_t count = ranges.size();
-    NSMutableAttributedString *attr = nv_apple_text_ns_paragraph(as_core_para(*para), false, true, ranges.data(), &count);
+    NSMutableAttributedString *attr = nv_apple_text_ns_paragraph(para, false, true, ranges.data(), &count);
     if (attr.length == 0u || count == 0u) return 0u;
     const CGFloat width = std::isfinite(box_width) && box_width > 0.0f
                               ? static_cast<CGFloat>(box_width)

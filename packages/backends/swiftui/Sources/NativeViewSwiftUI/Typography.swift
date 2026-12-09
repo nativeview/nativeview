@@ -170,7 +170,7 @@ public struct NvTypographySpec: Equatable, Sendable {
     }
 
     internal func withCoreSpec<R>(_ body: (UnsafePointer<NvAppleTextSpec>) -> R) -> R {
-        let cAxes = fontVariations.map { NvAppleFontVariationAxis(tag_be_u32: $0.tagBeU32, value: $0.value) }
+        let cAxes = fontVariations.map { CNvAbi.NvFontVariationAxis(tag: $0.tagBeU32, value: $0.value) }
         return fontFamily.utf8CString.withUnsafeBufferPointer { buf in
             cAxes.withUnsafeBufferPointer { abuf in
                 var s = NvAppleTextSpec(
@@ -236,7 +236,7 @@ public final class NvTypographyEngine: @unchecked Sendable {
                 nv_apple_text_copy_font(size, weight, italic, buf.baseAddress, max(0, buf.count - 1))
             }
         }
-        let cAxes = variations.map { NvAppleFontVariationAxis(tag_be_u32: $0.tagBeU32, value: $0.value) }
+        let cAxes = variations.map { CNvAbi.NvFontVariationAxis(tag: $0.tagBeU32, value: $0.value) }
         return family.utf8CString.withUnsafeBufferPointer { buf in
             cAxes.withUnsafeBufferPointer { abuf in
                 nv_apple_text_copy_font_with_variations(
