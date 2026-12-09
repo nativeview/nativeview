@@ -67,7 +67,7 @@ pub mod spec;
 pub mod native;
 mod parse;
 
-use std::mem::{offset_of, size_of};
+use std::mem::size_of;
 use std::sync::{Arc, Mutex};
 
 pub use spec::{
@@ -167,22 +167,7 @@ pub struct ThemeSnapshot {
 
 const _: () = {
     assert!(size_of::<ThemeSnapshot>() == THEME_SNAPSHOT_REPR_C_LEN);
-    assert!(offset_of!(ThemeSnapshot, color_scheme) == 0);
-    assert!(offset_of!(ThemeSnapshot, contrast) == 1);
-    assert!(offset_of!(ThemeSnapshot, reduced_motion) == 2);
-    assert!(offset_of!(ThemeSnapshot, reduced_transparency) == 3);
-    assert!(offset_of!(ThemeSnapshot, accent_rgba) == 4);
-    assert!(offset_of!(ThemeSnapshot, font_scale_x1000) == 8);
-    assert!(offset_of!(ThemeSnapshot, scale_factor_x100) == 10);
-
     assert!(size_of::<RawThemeSnapshot>() == THEME_SNAPSHOT_REPR_C_LEN);
-    assert!(offset_of!(RawThemeSnapshot, color_scheme) == 0);
-    assert!(offset_of!(RawThemeSnapshot, contrast) == 1);
-    assert!(offset_of!(RawThemeSnapshot, reduced_motion) == 2);
-    assert!(offset_of!(RawThemeSnapshot, reduced_transparency) == 3);
-    assert!(offset_of!(RawThemeSnapshot, accent_rgba) == 4);
-    assert!(offset_of!(RawThemeSnapshot, font_scale_x1000) == 8);
-    assert!(offset_of!(RawThemeSnapshot, scale_factor_x100) == 10);
 };
 
 impl Default for ThemeSnapshot {

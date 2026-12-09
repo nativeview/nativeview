@@ -26,10 +26,4 @@ pub const RULE_C_ALLOWED_OFFSET_OF: &[(&str, &str)] = &[
     ("packages/framework/sync/src/wire/presence_frame.rs", "PresenceEntryHeader"),
     // Rust-only binary window-event payload structs (no C struct mirror).
     ("packages/core/tables/src/keyboard.rs", "KeyboardInsets"),
-    ("packages/core/interop/src/surface/types.rs", "SafeAreaInsets"),
-    // Layout assertions verifying module POD wrappers match `spec/*.nv.rs` codegen output.
-    ("packages/modules/system-env/src/lib.rs", "ThemeSnapshot"),
-    ("packages/modules/system-env/src/lib.rs", "RawThemeSnapshot"),
-    ("packages/modules/camera/src/lib.rs", "CameraCapabilities"),
-    ("packages/modules/desktop-menu/src/lib.rs", "DesktopMenuCapabilities"),
 ];

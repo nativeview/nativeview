@@ -198,6 +198,9 @@ pub(super) fn emit_rust_struct(
         (false, false) => &[],
     };
     emit_record_with_default(out, attrs, derives, name, &fields, s.supports_default(spec));
+    if is_pod {
+        emit_pod_layout_assertions(out, s);
+    }
     let struct_ty = HybridType::Struct(name.clone());
     if is_pod && needs_raw(&struct_ty, spec) {
         emit_raw_carrier(out, s, spec);
@@ -207,6 +210,44 @@ pub(super) fn emit_rust_struct(
         let keys: Vec<&str> = s.fields.iter().map(|f| f.name.as_str()).collect();
         emit_struct_codec(out, name, &keys);
     }
+}
+
+/// Emits compile-time Rust `size_of`/`offset_of!` assertions for POD `#[nv_hybrid_struct]` items
+/// declaring explicit `size`/`size_64` or per-field `#[offset]`/`#[offset64]` locks.
+fn emit_pod_layout_assertions(out: &mut CodeWriter, s: &HybridStructSpec) {
+    let has_any = s.expected_size.is_some()
+        || s.expected_size_64.is_some()
+        || s.fields.iter().any(|f| f.offset.is_some() || f.offset_64.is_some());
+    if !has_any {
+        return;
+    }
+    let name = &s.name;
+    writeln!(out, "const _: () = {{");
+    if let Some(sz) = s.expected_size {
+        writeln!(out, "    ::core::assert!(::core::mem::size_of::<{name}>() == {sz});");
+    }
+    if let Some(sz64) = s.expected_size_64 {
+        writeln!(out, "    #[cfg(target_pointer_width = \"64\")]");
+        writeln!(out, "    ::core::assert!(::core::mem::size_of::<{name}>() == {sz64});");
+    }
+    for f in &s.fields {
+        let field = rust_ident(&f.name);
+        if let Some(off) = f.offset {
+            writeln!(
+                out,
+                "    ::core::assert!(::core::mem::offset_of!({name}, {field}) == {off});"
+            );
+        }
+        if let Some(off64) = f.offset_64 {
+            writeln!(out, "    #[cfg(target_pointer_width = \"64\")]");
+            writeln!(
+                out,
+                "    ::core::assert!(::core::mem::offset_of!({name}, {field}) == {off64});"
+            );
+        }
+    }
+    writeln!(out, "}};");
+    writeln!(out);
 }
 
 /// `HybridStruct` + `HybridCodec` of a record whose fields are spelled `rust_ident(key)`: an

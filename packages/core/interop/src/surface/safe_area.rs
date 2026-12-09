@@ -3,7 +3,7 @@
 
 use core::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign, Sub};
 
-use nativeview_abi::EdgeInsets;
+use nativeview_abi::{EdgeInsets, NvAbi};
 use serde::{Deserialize, Serialize};
 
 use crate::error::InteropError;
@@ -143,15 +143,20 @@ const fn sanitize_inset(v: f32) -> f32 {
 
 /// Safe-area insets (in logical points/dp) propagated from host windows into child surfaces.
 #[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default, NvAbi)]
+#[nativeview_abi(size = 16)]
 pub struct SafeAreaInsets {
     /// Top inset (status bar / notch / dynamic island).
+    #[nativeview_abi(offset = 0)]
     pub top: f32,
     /// Right edge inset.
+    #[nativeview_abi(offset = 4)]
     pub right: f32,
     /// Bottom inset (home indicator / navigation bar).
+    #[nativeview_abi(offset = 8)]
     pub bottom: f32,
     /// Left edge inset.
+    #[nativeview_abi(offset = 12)]
     pub left: f32,
 }
 
@@ -160,11 +165,6 @@ const _: () = {
         core::mem::size_of::<SafeAreaInsets>()
             == nativeview_abi::NV_WINDOW_SAFE_AREA_INSETS_BYTES as usize
     );
-    assert!(core::mem::align_of::<SafeAreaInsets>() == 4);
-    assert!(core::mem::offset_of!(SafeAreaInsets, top) == 0);
-    assert!(core::mem::offset_of!(SafeAreaInsets, right) == 4);
-    assert!(core::mem::offset_of!(SafeAreaInsets, bottom) == 8);
-    assert!(core::mem::offset_of!(SafeAreaInsets, left) == 12);
 };
 
 impl SafeAreaInsets {

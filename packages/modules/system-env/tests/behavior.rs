@@ -263,3 +263,29 @@ fn font_scale_clamping_linux_parser_and_native_query_are_sanitized() {
     let s = live.font_scale();
     assert!(s.is_finite() && (0.5..=3.5).contains(&s), "unexpected live font_scale: {s}");
 }
+
+#[test]
+fn theme_snapshot_matches_raw_theme_snapshot_layout() {
+    use core::mem::{offset_of, size_of};
+
+    assert_eq!(size_of::<ThemeSnapshot>(), THEME_SNAPSHOT_REPR_C_LEN);
+    assert_eq!(offset_of!(ThemeSnapshot, color_scheme), offset_of!(RawThemeSnapshot, color_scheme));
+    assert_eq!(offset_of!(ThemeSnapshot, contrast), offset_of!(RawThemeSnapshot, contrast));
+    assert_eq!(
+        offset_of!(ThemeSnapshot, reduced_motion),
+        offset_of!(RawThemeSnapshot, reduced_motion)
+    );
+    assert_eq!(
+        offset_of!(ThemeSnapshot, reduced_transparency),
+        offset_of!(RawThemeSnapshot, reduced_transparency)
+    );
+    assert_eq!(offset_of!(ThemeSnapshot, accent_rgba), offset_of!(RawThemeSnapshot, accent_rgba));
+    assert_eq!(
+        offset_of!(ThemeSnapshot, font_scale_x1000),
+        offset_of!(RawThemeSnapshot, font_scale_x1000)
+    );
+    assert_eq!(
+        offset_of!(ThemeSnapshot, scale_factor_x100),
+        offset_of!(RawThemeSnapshot, scale_factor_x100)
+    );
+}
