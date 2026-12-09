@@ -8,7 +8,7 @@
 //! plugin a [`PluginCanvas`] whose drawing it records into a `skia_safe::Picture`, caches per node
 //! and replays every frame. There is no plugin pixel buffer and no CPU-to-texture upload.
 
-mod canvas;
+mod paint_ctx;
 mod registry;
 
 use std::sync::Arc;
@@ -26,8 +26,8 @@ pub use crate::gpu::plugin::layers::{
 /// Paint phase within a node's local op sequence where a [`SkiaTableSystem`] draws.
 pub use nativeview_compositor::PluginPaintPhase as SkiaPaintPhase;
 
-pub use self::canvas::{retained_picture_bytes, PluginCanvas, PluginTextStyle};
-pub(crate) use self::canvas::{
+pub use self::paint_ctx::{retained_picture_bytes, PluginCanvas, PluginTextStyle};
+pub(crate) use self::paint_ctx::{
     draw_shaped_or_bitmap, PluginTextCtx, PluginTextDriver, StyledTextDraw,
 };
 #[cfg(test)]

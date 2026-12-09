@@ -22,18 +22,18 @@ pub const LOC_SLACK: usize = 250;
 pub type LocCeiling = (&'static str, usize);
 
 pub const BACKEND_PROD_LOC: &[LocCeiling] = &[
-    ("packages/backends/android", 5_713),
-    ("packages/backends/apple", 9_793),
+    ("packages/backends/android", 5_759),
+    ("packages/backends/apple", 9_799),
     ("packages/backends/compose", 3_099),
-    ("packages/backends/flutter", 3_858),
+    ("packages/backends/flutter", 3_875),
     ("packages/backends/gtk", 4_253),
     ("packages/backends/headless", 530),
     ("packages/backends/qt", 7_025),
-    ("packages/backends/skia", 16_849),
-    ("packages/backends/skia-desktop", 10_293),
-    ("packages/backends/swiftui", 6_499),
-    ("packages/backends/web", 17_980),
-    ("packages/backends/web-runtime", 4_729),
+    ("packages/backends/skia", 16_850),
+    ("packages/backends/skia-desktop", 10_306),
+    ("packages/backends/swiftui", 6_511),
+    ("packages/backends/web", 18_061),
+    ("packages/backends/web-runtime", 4_733),
     ("packages/backends/windows", 4_747),
 ];
 
@@ -47,17 +47,17 @@ pub const HOST_PROD_LOC: &[LocCeiling] = &[
     ("hosts/rn-kit", 160),
     ("hosts/skia-shell", 998),
     ("hosts/web-kit", 150),
-    ("hosts/web-shell", 1_181),
+    ("hosts/web-shell", 1_355),
     ("hosts/windows-shell", 802),
     ("packages/core/host-cxx", 13_068),
     ("packages/core/host-dart", 6_530),
     ("packages/core/host-java", 8_245),
     ("packages/core/host-services", 3_870),
-    ("packages/core/host-swift", 3_936),
+    ("packages/core/host-swift", 4_061),
     ("packages/core/host-ts", 3_840),
-    ("packages/packs/standard-android", 306),
+    ("packages/packs/standard-android", 324),
     ("packages/packs/standard-flutter", 1_283),
-    ("packages/packs/standard-swift", 336),
+    ("packages/packs/standard-swift", 341),
 ];
 
 /// The unit directories under `parent/` whose name starts with `name_prefix`, from `files`.

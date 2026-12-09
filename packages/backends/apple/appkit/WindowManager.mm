@@ -433,7 +433,8 @@ void teardown_surface_slot(MacSurfaceSlot &doomed) {
 
 - (BOOL)requestCloseSurfaceId:(uint32_t)surfaceId {
   if (!_slots.contains(surfaceId)) return NO;
-  if (_bridge.has_value() && _bridge->request_close && _bridge->respond_close_request) {
+  if (_bridge.has_value()) {
+    if (!_bridge->request_close || !_bridge->respond_close_request) return NO;
     if (!_bridge->request_close(surfaceId)) return NO;
     const BOOL allow = self.shouldCloseWindow == nil || self.shouldCloseWindow(surfaceId);
     if (!_bridge->respond_close_request(surfaceId, allow == YES)) return NO;
@@ -490,21 +491,26 @@ void teardown_surface_slot(MacSurfaceSlot &doomed) {
     }
     return NO;
   }
-  const bool hasBridgeRequestClose = _bridge.has_value() && static_cast<bool>(_bridge->request_close);
-  if (self.shouldCloseWindow != nil || (!hasBridgeRequestClose && self.onAppCloseRequested == nil)) {
+  if (_bridge.has_value()) {
+    if (self.shouldCloseWindow != nil) {
+      if (_bridge->request_close && _bridge->respond_close_request) {
+        (void)[self requestCloseSurfaceId:sid];
+      }
+      return NO;
+    }
+    if (!_bridge->request_close || !_bridge->request_close(sid)) return NO;
+    if (self.onAppCloseRequested != nil) self.onAppCloseRequested(sid);
+    return NO;
+  }
+  if (self.shouldCloseWindow != nil || self.onAppCloseRequested == nil) {
     (void)[self requestCloseSurfaceId:sid];
     return NO;
   }
-  bool ok = false;
-  if (hasBridgeRequestClose) {
-    ok = _bridge->request_close(sid);
-  } else {
-    bool emitted = false;
-    ok = (_ownedWm.request_close(sid, emitted) == NV_WM_OK);
-    _ownedWm.drain_discard();
-  }
+  bool emitted = false;
+  const bool ok = (_ownedWm.request_close(sid, emitted) == NV_WM_OK);
+  _ownedWm.drain_discard();
   if (!ok) return NO;
-  if (self.onAppCloseRequested != nil) self.onAppCloseRequested(sid);
+  self.onAppCloseRequested(sid);
   return NO;
 }
 

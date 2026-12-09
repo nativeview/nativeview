@@ -234,6 +234,49 @@ int main() {
       NV_CHECK(retainedBridgedWin.contentView == nil);
     }
 
+    // Regression: partial policy bridge never falls through to `_ownedWm` on close.
+    {
+      int bridgeRequestCloseCalls = 0;
+      __block int shouldCloseCalls = 0;
+      __block int appCloseReqCalls = 0;
+      nv::apple::WindowPolicyBridge partial;
+      partial.register_surface = [](uint32_t, const NvWmOpenDesc &, std::string_view) {
+        return true;
+      };
+      partial.request_close = [&bridgeRequestCloseCalls](uint32_t) {
+        ++bridgeRequestCloseCalls;
+        return true;
+      };
+      // respond_close_request intentionally unset.
+      NvMacWindowManager *bridged = [[NvMacWindowManager alloc] initWithPolicyBridge:std::move(partial)];
+      bridged.shouldCloseWindow = ^BOOL(uint32_t) {
+        ++shouldCloseCalls;
+        return YES;
+      };
+      bridged.onAppCloseRequested = ^(uint32_t) {
+        ++appCloseReqCalls;
+      };
+      NV_CHECK([bridged openWindowWithSurfaceId:30u
+                                          title:@"Partial Bridge"
+                                          frame:NSMakeRect(10, 10, 300, 200)
+                                        present:NO] != nil);
+      NSWindow *win = [bridged windowForSurfaceId:30u];
+      NV_CHECK(win != nil);
+      NV_CHECK(![bridged requestCloseSurfaceId:30u]);
+      NV_CHECK(![bridged windowShouldClose:win]);
+      NV_CHECK(bridgeRequestCloseCalls == 0);
+      NV_CHECK(shouldCloseCalls == 0);
+      NV_CHECK(appCloseReqCalls == 0);
+      NV_CHECK([bridged windowForSurfaceId:30u] != nil);
+
+      // With shouldCloseWindow cleared, request_close runs and notifies onAppCloseRequested.
+      bridged.shouldCloseWindow = nil;
+      NV_CHECK(![bridged windowShouldClose:win]);
+      NV_CHECK(bridgeRequestCloseCalls == 1);
+      NV_CHECK(appCloseReqCalls == 1);
+      NV_CHECK([bridged windowForSurfaceId:30u] != nil);
+    }
+
     std::cout << "nv_macos_window_manager_test passed\n";
   }
   return 0;

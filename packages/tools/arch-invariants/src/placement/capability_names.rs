@@ -53,7 +53,7 @@ pub const CAPABILITY_NAME_EXCEPTIONS: &[CapabilityException] = &[
     shares_word("packages/backends/skia/src/gpu/skia/renderer.rs", "canvas", 1, "renders the scene onto an SkCanvas; not the nv.canvas drawing capability"),
     shares_word("packages/backends/skia/src/retained/replay/skia.rs", "canvas", 2, "replays retained layers onto an SkCanvas; not the nv.canvas capability"),
     shares_word("packages/backends/skia/src/scroll_physics.rs", "scroll_physics", 6, "thin delegation seam forwarding LaidOutScene::ScrollPhysicsEngine methods; zero module dep"),
-    shares_word("packages/backends/skia/src/table_system.rs", "canvas", 2, "the SkCanvas handle SkiaTableSystem leaves paint into; the paint seam itself"),
+    shares_word("packages/backends/skia/src/table_system/paint_ctx.rs", "canvas", 2, "the SkCanvas handle SkiaTableSystem leaves paint into; the paint seam itself"),
     shares_word("packages/backends/skia-desktop/src/scroll/input.rs", "scroll_physics", 1, "forwards DesktopSession::set_scroll_physics to SkiaBackend's core ScrollPhysicsEngine seam"),
     shares_word("packages/backends/web/src/aria.rs", "accessibility", 3, "emits core semantics as ARIA for SSR and the DOM; backends cannot depend on modules"),
     shares_word("packages/backends/web/src/css/paint.rs", "select", 1, "emits standard CSS user-select property from core Typography, not the nv.select module"),

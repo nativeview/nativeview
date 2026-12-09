@@ -85,6 +85,7 @@ fn kit_repo(root: &Path) {
         ("packages/backends/apple/include/nv/apple/uikit_surface_view.h", "#pragma once\n"),
         ("packages/backends/apple/include/nv/apple/component_view_base.h", "#pragma once\n"),
         ("packages/backends/apple/include/nv/apple/appkit_surface_view.h", "#pragma once\n"),
+        ("packages/backends/apple/include/nv/apple/window_manager.h", "#pragma once\n"),
         ("packages/backends/apple/Sources/NativeViewAppleCore/text.m", "// ok\n"),
         ("hosts/ios-shell/RCTNvComponentView.h", "#pragma once\n"),
         ("hosts/ios-shell/RCTNvComponentView.mm", "// ok\n"),
@@ -131,6 +132,7 @@ fn npm_stamps_xcframework_sha_in_staging_copy_only() {
     assert!(nitro_dst.join("ios/nv-host/public-headers/nv/apple/component_view_base.h").is_file());
     assert!(!nitro_dst.join("ios/nv-host/apple/include/nv/apple/uikit_surface_view.h").exists());
     assert!(!nitro_dst.join("ios/nv-host/apple/include/nv/apple/appkit_surface_view.h").exists());
+    assert!(!nitro_dst.join("ios/nv-host/apple/include/nv/apple/window_manager.h").exists());
     assert!(nitro_dst.join("ios/nv-host/host-swift/SceneReader.swift").is_file());
     assert!(!nitro_dst.join("ios/nv-host/include/nv/canvas/excluded.h").exists());
 
@@ -144,6 +146,7 @@ fn npm_stamps_xcframework_sha_in_staging_copy_only() {
     assert_eq!(get(&rn_dst, "NativeViewReactNative.podspec"), format!("NV_XCFRAMEWORK_SHA256 = \"{sha}\"\n"));
     assert!(rn_dst.join("ios/nv-host/ios-shell/RCTNvComponentView.h").is_file());
     assert!(rn_dst.join("ios/nv-host/include/nv/generated/nv_abi.generated.h").is_file());
+    assert!(!rn_dst.join("ios/nv-host/apple/include/nv/apple/window_manager.h").exists());
     assert!(!rn_dst.join("ios/nv-host/include/nv/canvas/excluded.h").exists());
 
     // The tool itself rejects a malformed checksum (e.g. a `shasum` line with the file name).

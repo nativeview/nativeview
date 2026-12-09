@@ -370,7 +370,7 @@ pub(crate) fn format_kit_runtime_plan(
 
 /// Apple backend headers (name prefixes) that are AppKit-only, so never staged for iOS kits.
 const MACOS_ONLY_APPLE_BACKEND_FILES: &[&str] =
-    &["appkit_surface_view", "mac_label_field"];
+    &["appkit_surface_view", "mac_label_field", "window_manager"];
 /// Apple backend headers (`nv/apple/<name>`) the iOS component view header exposes: the nitro
 /// SwiftPM kit publishes them under `public-headers/nv/apple/`.
 const PUBLIC_APPLE_BACKEND_HEADERS: [&str; 2] = ["component_view_base.h", "uikit_surface_view.h"];
@@ -509,8 +509,10 @@ mod tests {
             "appkit/SurfaceView+DragDrop.mm",
             "appkit/SurfaceViewInternal.h",
             "appkit/LabelField.mm",
+            "appkit/WindowManager.mm",
             "include/nv/apple/appkit_surface_view.h",
             "include/nv/apple/mac_label_field.h",
+            "include/nv/apple/window_manager.h",
         ] {
             assert!(
                 !apple_dir.join(forbidden).exists(),

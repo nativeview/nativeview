@@ -221,7 +221,8 @@ fn has_ext(name: &str, exts: &[&str]) -> bool {
 }
 
 /// Apple backend headers (name prefixes) that are AppKit-only, so never staged for iOS kits.
-const MACOS_ONLY_APPLE_BACKEND_FILES: [&str; 2] = ["appkit_surface_view", "mac_label_field"];
+const MACOS_ONLY_APPLE_BACKEND_FILES: [&str; 3] =
+    ["appkit_surface_view", "mac_label_field", "window_manager"];
 /// Apple backend headers (`nv/apple/<name>`) the nitro kit publishes under `public-headers/nv/apple/`.
 const PUBLIC_APPLE_BACKEND_HEADERS: [&str; 2] = ["component_view_base.h", "uikit_surface_view.h"];
 

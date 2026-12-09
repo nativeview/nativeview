@@ -372,7 +372,7 @@
 					window.__nvWasmMod = wasmMod;
 
 					if (isPaired) {
-						const { bootPairedClient } = await import(new URL("./e2e/pair_client.mjs", window.location.href).href);
+						const { bootPairedClient } = await import(new URL("./pair_client.mjs", window.location.href).href);
 						bootPairedClient({ wasmMod, rawPairUrl: pairParam, explicitToken: pairToken, appEl, statusEl });
 					} else {
 						const registered =

@@ -72,7 +72,9 @@ Serve it like this in production:
 | Path | `Cache-Control` |
 | --- | --- |
 | `pkg/<bundle>/<hash>/**` | `public, max-age=31536000, immutable` |
-| `index.html`, `pkg/<bundle>/manifest.json` | `no-cache` (revalidate with `ETag`/`Last-Modified`) |
+| `index.html`, `pair_client.mjs`, `pkg/<bundle>/manifest.json` | `no-cache` (revalidate with `ETag`/`Last-Modified`) |
+
+`pair_client.mjs` is loaded lazily by `index.html` when `?pair=` is set for live `nv pair` clients (keep `e2e/` out of production deploys; `e2e/ssr_demo.mjs` is E2E-only).
 
 Serve the precompressed siblings instead of compressing per request: when `Accept-Encoding` lists
 `br`, answer with `<file>.br` and `Content-Encoding: br`, else with `gzip` and `<file>.gz`, else the
