@@ -23,6 +23,9 @@ use crate::cargo_env::{
 
 pub(crate) const ANDROID_RUST_TARGET: &str = "aarch64-linux-android";
 
+/// Relative SDK path to the shared Android/JVM JNI runtime CMake project (`libnv_android_shell`).
+pub(crate) const ANDROID_JNI_CMAKE_DIR: &str = "packages/core/host-java/jni";
+
 /// Built Android APK metadata returned by [`build_android_apk`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BuiltAndroidApk {
@@ -341,7 +344,7 @@ fn build_shared_android_native_libs(
         &android_image_cabi_rustc_args(),
     )?;
 
-    let source_dir = sdk_root.path().join("packages/core/host-java/jni");
+    let source_dir = sdk_root.path().join(ANDROID_JNI_CMAKE_DIR);
     if !source_dir.join("CMakeLists.txt").is_file() {
         return Err(format!("missing Android JNI CMakeLists.txt at '{}'", source_dir.display()));
     }

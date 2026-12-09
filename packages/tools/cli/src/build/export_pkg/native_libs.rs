@@ -19,7 +19,7 @@ use nativeview_codegen::{
 use super::{write_text_file, AndroidAbi, ExportContext, ExportPlatformSelection};
 use crate::build::android::bundle::{
     android_image_cabi_rustc_args, android_image_cabi_spec_for_target,
-    android_runtime_spec_for_target,
+    android_runtime_spec_for_target, ANDROID_JNI_CMAKE_DIR,
 };
 use crate::build::apple::ios_bundle::{ios_cargo_env, resolve_apple_sdk, IOS_SIM_RUST_TARGET};
 use crate::build::apple::macos_bundle::{run_checked, set_mode};
@@ -608,7 +608,7 @@ pub(super) fn build_kit_android_shell_so(cfg: &KitAndroidShellBuild<'_>) -> Resu
         &android_image_cabi_rustc_args(),
     )?;
 
-    let source_dir = cfg.sdk_root.path().join("packages/core/host-java/jni");
+    let source_dir = cfg.sdk_root.path().join(ANDROID_JNI_CMAKE_DIR);
     let build_dir = android_host_cache_dir(cfg.target_dir, cfg.abi, cfg.release, cfg.modules);
     let use_ninja = has_ninja_on_path();
     reset_stale_cmake_cache(&build_dir, &source_dir, expected_cmake_generator(use_ninja))?;

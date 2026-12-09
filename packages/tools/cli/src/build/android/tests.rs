@@ -9,7 +9,7 @@ use nativeview_cli::manifest::{AndroidShell, ManifestAppInfo, NvManifest};
 
 use super::bundle::{
     android_apk_output_path, android_cmake_configure_args, android_shell_cache_dir,
-    copy_if_changed, find_gradle_apk,
+    copy_if_changed, find_gradle_apk, ANDROID_JNI_CMAKE_DIR,
 };
 use super::compose::{
     escape_properties_path, render_compose_build_gradle, render_compose_main_activity,
@@ -190,7 +190,7 @@ fn version_sorting_prereleases_windows_ndk_clang_and_sdk_ninja() {
     assert_eq!(found_ninja, ninja_new);
 
     let cfg = android_cmake_configure_args(
-        Path::new("/sdk/packages/core/host-java/jni"),
+        &Path::new("/sdk").join(ANDROID_JNI_CMAKE_DIR),
         &android_shell_cache_dir(Path::new("/target"), 26, true),
         Path::new("/ndk/android.toolchain.cmake"),
         26,
@@ -467,6 +467,8 @@ fn android_shell_resolution_and_dry_run_plans_cover_view_and_compose() {
     )
     .expect("android view dry-run");
     assert!(view_plan.contains("target:   android (shell=view)"));
+    assert!(view_plan.contains(&format!("-S {}", root.join(ANDROID_JNI_CMAKE_DIR).display())));
+    assert!(!view_plan.contains("/hosts/android-shell"));
     assert!(view_plan.contains("android-shell-arm64-v8a-api24-debug"));
     assert!(view_plan.contains("--target aarch64-linux-android"));
     assert!(view_plan.contains("-p nativeview-image"));
@@ -500,6 +502,8 @@ fn android_shell_resolution_and_dry_run_plans_cover_view_and_compose() {
     )
     .expect("android compose run dry-run");
     assert!(compose_run.contains("target:   android (shell=compose)"));
+    assert!(compose_run.contains(&format!("-S {}", root.join(ANDROID_JNI_CMAKE_DIR).display())));
+    assert!(!compose_run.contains("/hosts/android-shell"));
     assert!(compose_run.contains("io.github.nativeview:nativeview-standard-android, io.github.nativeview:camera"));
     assert!(compose_run.contains("assembleRelease --no-daemon"));
     assert!(!compose_run.contains("-PnvSkipCodegen"));

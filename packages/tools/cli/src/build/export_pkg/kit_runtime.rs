@@ -20,6 +20,7 @@ use super::native_libs::{
 use super::{
     copy_tree_filtered, write_text_file, ExportPlatformSelection, SUPPORTED_EXPORT_HOST_MODULES,
 };
+use crate::build::android::bundle::ANDROID_JNI_CMAKE_DIR;
 use crate::build::web_bundle::copy_file_ensuring_parent;
 use crate::cargo_env::{absolutize_path_from, find_workspace_root, NvSdkRoot};
 
@@ -339,7 +340,7 @@ pub(crate) fn format_kit_runtime_plan(
             let rt_lib = target_dir.join(abi.rust_triple()).join(profile).join("libnv_runtime.a");
             let img_lib = target_dir.join(abi.rust_triple()).join(profile).join("libnativeview_image.so");
             let cfg = android_cmake_configure_args(&AndroidCmakeConfig {
-                source_dir: &sdk_root.path().join("packages/core/host-java/jni"),
+                source_dir: &sdk_root.path().join(ANDROID_JNI_CMAKE_DIR),
                 build_dir: &build_dir,
                 ndk_root: &ndk,
                 abi,

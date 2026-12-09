@@ -8,7 +8,7 @@ use nativeview_cli::manifest::{AndroidShell, AppPresenceConfig, NvManifest};
 use super::android::bundle::{
     android_apk_output_path, android_app_cdylib_spec, android_cmake_configure_args,
     android_debug_keystore, android_image_cabi_rustc_args, android_image_cabi_spec_for_target,
-    android_runtime_spec, android_shell_cache_dir, ANDROID_RUST_TARGET,
+    android_runtime_spec, android_shell_cache_dir, ANDROID_JNI_CMAKE_DIR, ANDROID_RUST_TARGET,
 };
 use super::android::compose::compose_project_dir;
 use super::android::run::android_launch_component;
@@ -283,7 +283,7 @@ fn format_android_plan(
     let rt_lib = app.target_directory.join(ANDROID_RUST_TARGET).join(profile).join("libnv_runtime.a");
     let img_lib = app.target_directory.join(ANDROID_RUST_TARGET).join(profile).join("libnativeview_image.so");
     let cfg = android_cmake_configure_args(
-        &sdk_root.path().join("hosts/android-shell"),
+        &sdk_root.path().join(ANDROID_JNI_CMAKE_DIR),
         &cache_dir,
         Path::new("<ndk>/build/cmake/android.toolchain.cmake"),
         min_sdk,
