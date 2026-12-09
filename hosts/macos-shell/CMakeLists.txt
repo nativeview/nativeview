@@ -68,7 +68,11 @@ foreach(_fixture NO_ENTRY NO_SURFACE STATEFUL CREATE_FAIL)
   add_dependencies(nv_test_dylib_${_name} nv_runtime)  # generated headers
 endforeach()
 
-add_executable(nv_macos_shell_test tests/basic.mm)
+add_executable(nv_macos_shell_test
+  tests/basic.mm
+  tests/basic_scene.mm
+  tests/basic_runtime_a11y.mm
+)
 target_compile_options(nv_macos_shell_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_compile_definitions(nv_macos_shell_test PRIVATE
   NV_TEST_NO_ENTRY_DYLIB="$<TARGET_FILE:nv_test_dylib_no_entry>"

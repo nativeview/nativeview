@@ -88,7 +88,7 @@ fn golden_diff_artifacts_stay_out_of_tracked_tree() {
     const GOLDEN_SUITE: &str = "cargo test --workspace --exclude nativeview-arch-invariants";
     for (path, min_runs) in [
         (".github/workflows/ci.yml", 3),
-        ("scripts/check-suites.sh", 1),
+        ("scripts/suites/rust.sh", 1),
     ] {
         let text = idx.read_text(path).unwrap_or_else(|| panic!("read {path}"));
         let runs = text.matches(GOLDEN_SUITE).count();
