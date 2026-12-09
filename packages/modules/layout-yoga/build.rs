@@ -57,8 +57,10 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=rev.txt");
     println!("cargo:rerun-if-changed=c_api/shim.cpp");
+    println!("cargo:rerun-if-changed=cxx/include/nv/layout_yoga/nv_shim_abi.generated.h");
 
-    if env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32")
+    if env::var_os("CARGO_FEATURE_NATIVE").is_none()
+        || env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32")
         || env::var("NV_DISABLE_YOGA").as_deref() == Ok("1")
     {
         return;
@@ -100,6 +102,8 @@ fn main() {
         .cpp(true)
         .std("c++20")
         .include(&yoga_root)
+        .include("cxx/include")
+        .include("../../core/host-cxx/include")
         .file("c_api/shim.cpp")
         .files(&cpp_files)
         .warnings(false);

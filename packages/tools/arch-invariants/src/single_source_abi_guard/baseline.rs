@@ -6,10 +6,7 @@
 
 /// Shrink-only Rule A allowlist: pre-existing non-generated production C/C++/ObjC files carrying
 /// static `offsetof` / `__builtin_offsetof` assertions pending migration to `packages/core/abi`.
-pub const RULE_A_LEGACY_FILES: &[&str] = &[
-    // Pre-existing internal Yoga C++ shim FFI paired with `packages/modules/layout-yoga/src/ffi.rs`.
-    "packages/modules/layout-yoga/c_api/shim.cpp",
-];
+pub const RULE_A_LEGACY_FILES: &[&str] = &[];
 
 /// Shrink-only Rule B allowlist: pre-existing `(header_rel, type_name)` hand-written C/C++
 /// definitions mirroring a Rust `#[repr(C)]` / `#[repr(<int>)]` / `#[repr(transparent)]` item.
@@ -39,9 +36,4 @@ pub const RULE_C_ALLOWED_OFFSET_OF: &[(&str, &str)] = &[
     ("packages/modules/system-env/src/lib.rs", "RawThemeSnapshot"),
     ("packages/modules/camera/src/lib.rs", "CameraCapabilities"),
     ("packages/modules/desktop-menu/src/lib.rs", "DesktopMenuCapabilities"),
-    // Pre-existing legacy C-FFI debt (shrink-only).
-    ("packages/modules/layout-yoga/src/ffi.rs", "NvYogaMeasureHook"),
-    ("packages/modules/layout-yoga/src/ffi.rs", "NvYogaRect"),
-    ("packages/modules/layout-yoga/src/ffi.rs", "NvYogaLayoutProps"),
-    ("packages/modules/layout-yoga/src/ffi.rs", "NvYogaLayoutExt"),
 ];

@@ -2,11 +2,13 @@
 
 use std::ffi::c_void;
 
+use nativeview_abi::schema::{AbiFileDescriptor, AbiRecordDescriptor, NvStructSchema};
+use nativeview_abi::{abi_callbacks, NvAbi};
+use nativeview_store::Length;
 use nativeview_tables::tables::{
     AlignContent, AlignItems, AlignSelf, BoxSizing, Direction, Display, FlexDirection, FlexWrap,
     JustifyContent, LayoutRef, Overflow, Position, ScrollRef, VisualRef,
 };
-use nativeview_store::Length;
 
 #[repr(C)]
 pub struct YGConfig {
@@ -21,97 +23,202 @@ pub struct YGNode {
 pub type YGConfigRef = *mut YGConfig;
 pub type YGNodeRef = *mut YGNode;
 
-pub type NvYogaMeasureCb = extern "C" fn(
-    user_data: *mut c_void,
-    width: f32,
-    width_mode: u8,
-    height: f32,
-    height_mode: u8,
-    out_width: *mut f32,
-    out_height: *mut f32,
-);
+abi_callbacks! {
+    pub(crate) const YOGA_ABI_CALLBACKS;
 
+    /// C-ABI callback invoked by Yoga's `YGNodeMeasureFunc` trampoline to measure leaf nodes.
+    pub type NvYogaMeasureCb = extern "C" fn(
+        user_data: *mut c_void,
+        width: f32,
+        width_mode: u8,
+        height: f32,
+        height_mode: u8,
+        out_width: *mut f32,
+        out_height: *mut f32,
+    );
+}
+
+/// Callback + user-data pair stored in a Yoga node's context pointer.
 #[repr(C)]
+#[derive(NvAbi)]
+#[nativeview_abi(size_64 = 16)]
 pub struct NvYogaMeasureHook {
+    /// Leaf-measurement callback invoked by `c_api/shim.cpp`.
+    #[nativeview_abi(offset = 0)]
     pub callback: NvYogaMeasureCb,
+    /// Opaque Rust state pointer forwarded verbatim to `callback`.
+    #[nativeview_abi(offset64 = 8)]
     pub user_data: *mut c_void,
 }
 
+/// Core layout style properties packed for `nv_yg_node_apply_layout`.
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, NvAbi)]
+#[nativeview_abi(size = 100)]
 pub struct NvYogaLayoutProps {
+    #[nativeview_abi(offset = 0)]
     pub width_tag: u8,
+    #[nativeview_abi(offset = 4)]
     pub width_val: f32,
+    #[nativeview_abi(offset = 8)]
     pub height_tag: u8,
+    #[nativeview_abi(offset = 12)]
     pub height_val: f32,
+    #[nativeview_abi(offset = 16)]
     pub min_width_tag: u8,
+    #[nativeview_abi(offset = 20)]
     pub min_width_val: f32,
+    #[nativeview_abi(offset = 24)]
     pub min_height_tag: u8,
+    #[nativeview_abi(offset = 28)]
     pub min_height_val: f32,
+    #[nativeview_abi(offset = 32)]
     pub max_width_tag: u8,
+    #[nativeview_abi(offset = 36)]
     pub max_width_val: f32,
+    #[nativeview_abi(offset = 40)]
     pub max_height_tag: u8,
+    #[nativeview_abi(offset = 44)]
     pub max_height_val: f32,
+    #[nativeview_abi(offset = 48)]
     pub flex_direction: u8,
+    #[nativeview_abi(offset = 49)]
     pub justify_content: u8,
+    #[nativeview_abi(offset = 50)]
     pub align_items: u8,
+    #[nativeview_abi(offset = 51)]
     pub _reserved: u8,
+    #[nativeview_abi(offset = 52)]
     pub flex_grow: f32,
+    #[nativeview_abi(offset = 56)]
     pub flex_shrink: f32,
+    #[nativeview_abi(offset = 60)]
     pub row_gap: f32,
+    #[nativeview_abi(offset = 64)]
     pub column_gap: f32,
+    #[nativeview_abi(offset = 68)]
     pub pad_top: f32,
+    #[nativeview_abi(offset = 72)]
     pub pad_right: f32,
+    #[nativeview_abi(offset = 76)]
     pub pad_bottom: f32,
+    #[nativeview_abi(offset = 80)]
     pub pad_left: f32,
+    #[nativeview_abi(offset = 84)]
     pub margin_top: f32,
+    #[nativeview_abi(offset = 88)]
     pub margin_right: f32,
+    #[nativeview_abi(offset = 92)]
     pub margin_bottom: f32,
+    #[nativeview_abi(offset = 96)]
     pub margin_left: f32,
 }
 
+/// Computed layout rectangle returned by `nv_yg_node_get_layout_rect` / `nv_yg_node_measure_layout`.
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, NvAbi)]
+#[nativeview_abi(size = 16)]
 pub struct NvYogaRect {
+    #[nativeview_abi(offset = 0)]
     pub x: f32,
+    #[nativeview_abi(offset = 4)]
     pub y: f32,
+    #[nativeview_abi(offset = 8)]
     pub width: f32,
+    #[nativeview_abi(offset = 12)]
     pub height: f32,
 }
 
+/// Extended layout style properties packed for `nv_yg_node_apply_layout_ext`.
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, NvAbi)]
+#[nativeview_abi(size = 92)]
 pub struct NvYogaLayoutExt {
+    /// `0=flex`, `1=none`, `2=contents`.
+    #[nativeview_abi(offset = 0)]
     pub display: u8,
+    /// `0=auto`, `1=px`, `2=pct`.
+    #[nativeview_abi(offset = 1)]
     pub flex_basis_tag: u8,
+    #[nativeview_abi(offset = 4)]
     pub flex_basis_val: f32,
+    #[nativeview_abi(offset = 8)]
     pub has_aspect_ratio: u8,
+    #[nativeview_abi(offset = 12)]
     pub aspect_ratio: f32,
+    /// `0=relative`, `1=absolute`, `2=sticky(normal flow)`.
+    #[nativeview_abi(offset = 16)]
     pub position_mode: u8,
+    #[nativeview_abi(offset = 17)]
     pub top_tag: u8,
+    #[nativeview_abi(offset = 20)]
     pub top_val: f32,
+    #[nativeview_abi(offset = 24)]
     pub right_tag: u8,
+    #[nativeview_abi(offset = 28)]
     pub right_val: f32,
+    #[nativeview_abi(offset = 32)]
     pub bottom_tag: u8,
+    #[nativeview_abi(offset = 36)]
     pub bottom_val: f32,
+    #[nativeview_abi(offset = 40)]
     pub left_tag: u8,
+    #[nativeview_abi(offset = 44)]
     pub left_val: f32,
+    /// `0=inherit`, `1=ltr`, `2=rtl`.
+    #[nativeview_abi(offset = 48)]
     pub direction: u8,
+    #[nativeview_abi(offset = 49)]
     pub has_pad_start: u8,
+    #[nativeview_abi(offset = 52)]
     pub pad_start: f32,
+    #[nativeview_abi(offset = 56)]
     pub has_pad_end: u8,
+    #[nativeview_abi(offset = 60)]
     pub pad_end: f32,
+    #[nativeview_abi(offset = 64)]
     pub has_mar_start: u8,
+    #[nativeview_abi(offset = 68)]
     pub mar_start: f32,
+    #[nativeview_abi(offset = 72)]
     pub has_mar_end: u8,
+    #[nativeview_abi(offset = 76)]
     pub mar_end: f32,
+    /// `0=nowrap`, `1=wrap`, `2=wrap-reverse`.
+    #[nativeview_abi(offset = 80)]
     pub flex_wrap: u8,
+    /// `0=stretch`, `1=flex-start`, `2=center`, `3=flex-end`, `4=space-between`, `5=space-around`, `6=space-evenly`.
+    #[nativeview_abi(offset = 81)]
     pub align_content: u8,
+    /// `0=auto`, `1=stretch`, `2=flex-start`, `3=center`, `4=flex-end`, `5=baseline`.
+    #[nativeview_abi(offset = 82)]
     pub align_self: u8,
+    /// `0=border-box`, `1=content-box`.
+    #[nativeview_abi(offset = 83)]
     pub box_sizing: u8,
+    /// `0=visible`, `1=hidden`, `2=scroll`.
+    #[nativeview_abi(offset = 84)]
     pub overflow: u8,
+    #[nativeview_abi(offset = 88)]
     pub border_width: f32,
 }
+
+/// Single-source `#[derive(NvAbi)]` descriptor rendered by `cargo xtask codegen abi` into
+/// `packages/modules/layout-yoga/cxx/include/nv/layout_yoga/nv_shim_abi.generated.h`.
+pub const YOGA_ABI_DESC: AbiFileDescriptor = AbiFileDescriptor {
+    namespace: Some("NvLayoutYogaAbi"),
+    consts: &[],
+    aliases: &[],
+    callbacks: YOGA_ABI_CALLBACKS,
+    enums: &[],
+    records: &[
+        AbiRecordDescriptor::Struct(<NvYogaMeasureHook as NvStructSchema>::SCHEMA),
+        AbiRecordDescriptor::Struct(<NvYogaLayoutProps as NvStructSchema>::SCHEMA),
+        AbiRecordDescriptor::Struct(<NvYogaRect as NvStructSchema>::SCHEMA),
+        AbiRecordDescriptor::Struct(<NvYogaLayoutExt as NvStructSchema>::SCHEMA),
+    ],
+    vtables: &[],
+};
 
 #[inline]
 pub(crate) const fn encode_display(d: Display) -> u8 {
@@ -329,84 +436,7 @@ impl NvYogaLayoutExt {
     }
 }
 
-const _: () = {
-    use core::mem::{align_of, offset_of, size_of};
-
-    assert!(size_of::<NvYogaMeasureHook>() == 2 * size_of::<usize>());
-    assert!(offset_of!(NvYogaMeasureHook, callback) == 0);
-    assert!(offset_of!(NvYogaMeasureHook, user_data) == size_of::<usize>());
-
-    assert!(size_of::<NvYogaRect>() == 16);
-    assert!(align_of::<NvYogaRect>() == 4);
-    assert!(offset_of!(NvYogaRect, x) == 0);
-    assert!(offset_of!(NvYogaRect, y) == 4);
-    assert!(offset_of!(NvYogaRect, width) == 8);
-    assert!(offset_of!(NvYogaRect, height) == 12);
-
-    assert!(size_of::<NvYogaLayoutProps>() == 100);
-    assert!(align_of::<NvYogaLayoutProps>() == 4);
-    assert!(offset_of!(NvYogaLayoutProps, width_tag) == 0);
-    assert!(offset_of!(NvYogaLayoutProps, width_val) == 4);
-    assert!(offset_of!(NvYogaLayoutProps, height_tag) == 8);
-    assert!(offset_of!(NvYogaLayoutProps, height_val) == 12);
-    assert!(offset_of!(NvYogaLayoutProps, min_width_tag) == 16);
-    assert!(offset_of!(NvYogaLayoutProps, min_width_val) == 20);
-    assert!(offset_of!(NvYogaLayoutProps, min_height_tag) == 24);
-    assert!(offset_of!(NvYogaLayoutProps, min_height_val) == 28);
-    assert!(offset_of!(NvYogaLayoutProps, max_width_tag) == 32);
-    assert!(offset_of!(NvYogaLayoutProps, max_width_val) == 36);
-    assert!(offset_of!(NvYogaLayoutProps, max_height_tag) == 40);
-    assert!(offset_of!(NvYogaLayoutProps, max_height_val) == 44);
-    assert!(offset_of!(NvYogaLayoutProps, flex_direction) == 48);
-    assert!(offset_of!(NvYogaLayoutProps, justify_content) == 49);
-    assert!(offset_of!(NvYogaLayoutProps, align_items) == 50);
-    assert!(offset_of!(NvYogaLayoutProps, _reserved) == 51);
-    assert!(offset_of!(NvYogaLayoutProps, flex_grow) == 52);
-    assert!(offset_of!(NvYogaLayoutProps, flex_shrink) == 56);
-    assert!(offset_of!(NvYogaLayoutProps, row_gap) == 60);
-    assert!(offset_of!(NvYogaLayoutProps, column_gap) == 64);
-    assert!(offset_of!(NvYogaLayoutProps, pad_top) == 68);
-    assert!(offset_of!(NvYogaLayoutProps, pad_right) == 72);
-    assert!(offset_of!(NvYogaLayoutProps, pad_bottom) == 76);
-    assert!(offset_of!(NvYogaLayoutProps, pad_left) == 80);
-    assert!(offset_of!(NvYogaLayoutProps, margin_top) == 84);
-    assert!(offset_of!(NvYogaLayoutProps, margin_right) == 88);
-    assert!(offset_of!(NvYogaLayoutProps, margin_bottom) == 92);
-    assert!(offset_of!(NvYogaLayoutProps, margin_left) == 96);
-
-    assert!(size_of::<NvYogaLayoutExt>() == 92);
-    assert!(align_of::<NvYogaLayoutExt>() == 4);
-    assert!(offset_of!(NvYogaLayoutExt, display) == 0);
-    assert!(offset_of!(NvYogaLayoutExt, flex_basis_tag) == 1);
-    assert!(offset_of!(NvYogaLayoutExt, flex_basis_val) == 4);
-    assert!(offset_of!(NvYogaLayoutExt, has_aspect_ratio) == 8);
-    assert!(offset_of!(NvYogaLayoutExt, aspect_ratio) == 12);
-    assert!(offset_of!(NvYogaLayoutExt, position_mode) == 16);
-    assert!(offset_of!(NvYogaLayoutExt, top_tag) == 17);
-    assert!(offset_of!(NvYogaLayoutExt, top_val) == 20);
-    assert!(offset_of!(NvYogaLayoutExt, right_tag) == 24);
-    assert!(offset_of!(NvYogaLayoutExt, right_val) == 28);
-    assert!(offset_of!(NvYogaLayoutExt, bottom_tag) == 32);
-    assert!(offset_of!(NvYogaLayoutExt, bottom_val) == 36);
-    assert!(offset_of!(NvYogaLayoutExt, left_tag) == 40);
-    assert!(offset_of!(NvYogaLayoutExt, left_val) == 44);
-    assert!(offset_of!(NvYogaLayoutExt, direction) == 48);
-    assert!(offset_of!(NvYogaLayoutExt, has_pad_start) == 49);
-    assert!(offset_of!(NvYogaLayoutExt, pad_start) == 52);
-    assert!(offset_of!(NvYogaLayoutExt, has_pad_end) == 56);
-    assert!(offset_of!(NvYogaLayoutExt, pad_end) == 60);
-    assert!(offset_of!(NvYogaLayoutExt, has_mar_start) == 64);
-    assert!(offset_of!(NvYogaLayoutExt, mar_start) == 68);
-    assert!(offset_of!(NvYogaLayoutExt, has_mar_end) == 72);
-    assert!(offset_of!(NvYogaLayoutExt, mar_end) == 76);
-    assert!(offset_of!(NvYogaLayoutExt, flex_wrap) == 80);
-    assert!(offset_of!(NvYogaLayoutExt, align_content) == 81);
-    assert!(offset_of!(NvYogaLayoutExt, align_self) == 82);
-    assert!(offset_of!(NvYogaLayoutExt, box_sizing) == 83);
-    assert!(offset_of!(NvYogaLayoutExt, overflow) == 84);
-    assert!(offset_of!(NvYogaLayoutExt, border_width) == 88);
-};
-
+#[cfg(nv_has_rn_yoga)]
 unsafe extern "C" {
     pub fn nv_yg_config_new() -> YGConfigRef;
     pub fn nv_yg_config_free(config: YGConfigRef);

@@ -42,6 +42,7 @@ nativeview-filesystem = { workspace = true }
 nativeview-gauge = { workspace = true }
 nativeview-haptics = { workspace = true }
 nativeview-image = { workspace = true }
+nativeview-layout-yoga = { path = "../../modules/layout-yoga", default-features = false }
 nativeview-linking = { workspace = true }
 nativeview-media-fit = { workspace = true }
 nativeview-native-component = { workspace = true }
