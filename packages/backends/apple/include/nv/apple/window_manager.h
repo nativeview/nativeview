@@ -3,7 +3,7 @@
 #import <AppKit/AppKit.h>
 #import <nv/apple/appkit_surface_view.h>
 
-#include <cstdint>
+#include <stdint.h>
 
 #ifdef __cplusplus
 #include <nv/host/window_manager.hpp>

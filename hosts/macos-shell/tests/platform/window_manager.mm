@@ -124,6 +124,116 @@ int main() {
     NV_CHECK(mgr.windowCount == 0u);
     NV_CHECK(allClosedCalls == 1);
 
+    // Regression: standalone red-button close (`windowShouldClose:`) with nil `shouldCloseWindow`
+    // and nil `onAppCloseRequested` must close (with cascade) rather than leaving pending forever.
+    {
+      NvMacWindowManager *standalone = [[NvMacWindowManager alloc] init];
+      __block std::vector<uint32_t> standaloneClosed;
+      __block int standaloneAllClosed = 0;
+      standalone.onWindowClosed = ^(uint32_t sid) {
+        standaloneClosed.push_back(sid);
+      };
+      standalone.onAllWindowsClosed = ^{
+        ++standaloneAllClosed;
+      };
+      NV_CHECK([standalone openWindowWithSurfaceId:10u
+                                             title:@"Standalone Primary"
+                                             frame:NSMakeRect(20, 20, 400, 300)
+                                           present:NO] != nil);
+      NV_CHECK([standalone openWindowWithSurfaceId:11u
+                                             title:@"Standalone Child"
+                                             frame:NSMakeRect(40, 40, 240, 180)
+                                         styleMask:sheetMask
+                                   parentSurfaceId:10u
+                                             modal:NO
+                                       alwaysOnTop:NO
+                                      cascadeClose:YES
+                                           present:NO] != nil);
+      NSWindow *primaryWin = [standalone windowForSurfaceId:10u];
+      NV_CHECK(primaryWin != nil);
+      NV_CHECK(![standalone windowShouldClose:primaryWin]);
+      NV_CHECK(standalone.windowCount == 0u);
+      NV_CHECK([standalone windowForSurfaceId:10u] == nil);
+      NV_CHECK([standalone windowForSurfaceId:11u] == nil);
+      NV_CHECK((standaloneClosed == std::vector<uint32_t>{11u, 10u}));
+      NV_CHECK(standaloneAllClosed == 1);
+    }
+
+    // Regression: `-dealloc` must tear down slots directly without invoking user blocks or `_bridge`.
+    {
+      __block int deallocShouldClose = 0;
+      __block int deallocAppCloseReq = 0;
+      __block int deallocClosed = 0;
+      __block int deallocAllClosed = 0;
+      NSWindow *retainedStandaloneWin = nil;
+      @autoreleasepool {
+        NvMacWindowManager *doomed = [[NvMacWindowManager alloc] init];
+        doomed.shouldCloseWindow = ^BOOL(uint32_t) {
+          ++deallocShouldClose;
+          return YES;
+        };
+        doomed.onAppCloseRequested = ^(uint32_t) {
+          ++deallocAppCloseReq;
+        };
+        doomed.onWindowClosed = ^(uint32_t) {
+          ++deallocClosed;
+        };
+        doomed.onAllWindowsClosed = ^{
+          ++deallocAllClosed;
+        };
+        NV_CHECK([doomed openWindowWithSurfaceId:20u
+                                           title:@"Dealloc Standalone"
+                                           frame:NSMakeRect(10, 10, 300, 200)
+                                         present:NO] != nil);
+        retainedStandaloneWin = [doomed windowForSurfaceId:20u];
+        NV_CHECK(retainedStandaloneWin != nil);
+        NV_CHECK(retainedStandaloneWin.delegate == doomed);
+      }
+      NV_CHECK(deallocShouldClose == 0);
+      NV_CHECK(deallocAppCloseReq == 0);
+      NV_CHECK(deallocClosed == 0);
+      NV_CHECK(deallocAllClosed == 0);
+      NV_CHECK(retainedStandaloneWin.delegate == nil);
+      NV_CHECK(retainedStandaloneWin.contentView == nil);
+
+      int bridgeOnClosedCalls = 0;
+      int bridgeShouldExitCalls = 0;
+      NSWindow *retainedBridgedWin = nil;
+      @autoreleasepool {
+        nv::apple::WindowPolicyBridge bridge;
+        bridge.register_surface = [](uint32_t, const NvWmOpenDesc &, std::string_view) {
+          return true;
+        };
+        bridge.on_closed = [&bridgeOnClosedCalls](uint32_t sid) {
+          ++bridgeOnClosedCalls;
+          return std::vector<uint32_t>{sid};
+        };
+        bridge.should_exit_on_last_window_closed = [&bridgeShouldExitCalls]() {
+          ++bridgeShouldExitCalls;
+          return true;
+        };
+        NvMacWindowManager *bridged = [[NvMacWindowManager alloc] initWithPolicyBridge:std::move(bridge)];
+        bridged.onWindowClosed = ^(uint32_t) {
+          ++deallocClosed;
+        };
+        bridged.onAllWindowsClosed = ^{
+          ++deallocAllClosed;
+        };
+        NV_CHECK([bridged openWindowWithSurfaceId:21u
+                                            title:@"Dealloc Bridged"
+                                            frame:NSMakeRect(10, 10, 300, 200)
+                                          present:NO] != nil);
+        retainedBridgedWin = [bridged windowForSurfaceId:21u];
+        NV_CHECK(retainedBridgedWin != nil);
+      }
+      NV_CHECK(bridgeOnClosedCalls == 0);
+      NV_CHECK(bridgeShouldExitCalls == 0);
+      NV_CHECK(deallocClosed == 0);
+      NV_CHECK(deallocAllClosed == 0);
+      NV_CHECK(retainedBridgedWin.delegate == nil);
+      NV_CHECK(retainedBridgedWin.contentView == nil);
+    }
+
     std::cout << "nv_macos_window_manager_test passed\n";
   }
   return 0;

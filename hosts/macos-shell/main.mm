@@ -168,8 +168,10 @@ void headless_runtime_wake_cb(void *ctx) {
 
 - (void)_wireAppSceneDelegate {
   __weak NvMacAppDelegate *weakSelf = self;
-  auto resolveAnchor = [modules = _osModules.get()](uint32_t tray_id) {
-    return modules->resolveStatusItemAnchor(tray_id);
+  auto resolveAnchor = [weakSelf](uint32_t tray_id) -> std::optional<nv::app_scene::StatusItemAnchor> {
+    NvMacAppDelegate *s = weakSelf;
+    if (s == nil || s->_osModules == nullptr) return std::nullopt;
+    return s->_osModules->resolveStatusItemAnchor(tray_id);
   };
   auto measureFlyout = [weakSelf](uint32_t sid, const nv::hybrid::SurfaceOpenSpec &spec)
       -> std::optional<nv::hybrid::ScreenRect> {

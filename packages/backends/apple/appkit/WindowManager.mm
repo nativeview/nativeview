@@ -27,6 +27,22 @@ struct MacSurfaceSlot {
   ~MacSurfaceSlot() = default;
 };
 
+void teardown_surface_slot(MacSurfaceSlot &doomed) {
+  if (doomed.componentView != nil) {
+    [[NvAppleComponentHost hostForRootView:doomed.componentView] teardownSession];
+  }
+  if (doomed.flyout.valid()) {
+    doomed.flyout.reset();
+  } else if (doomed.window != nil) {
+    if (doomed.isSheet && doomed.window.sheetParent != nil) {
+      [doomed.window.sheetParent endSheet:doomed.window];
+    }
+    doomed.window.contentView = nil;
+    doomed.window.delegate = nil;
+    [doomed.window close];
+  }
+}
+
 }  // namespace
 
 @implementation NvMacWindowManager {
@@ -52,7 +68,17 @@ struct MacSurfaceSlot {
 }
 
 - (void)dealloc {
-  [self closeAllWindows];
+  _closingInternal = YES;
+  _shouldCloseWindow = nil;
+  _onAppCloseRequested = nil;
+  _onWindowClosed = nil;
+  _onAllWindowsClosed = nil;
+  _bridge.reset();
+  auto slots = std::move(_slots);
+  _slots.clear();
+  for (auto &[_, slot] : slots) {
+    teardown_surface_slot(slot);
+  }
 }
 
 - (NvAppKitSurfaceView *)_makeSurfaceViewWithFrame:(NSRect)frame {
@@ -392,19 +418,7 @@ struct MacSurfaceSlot {
     if (it == _slots.end()) continue;
     MacSurfaceSlot doomed = std::move(it->second);
     _slots.erase(it);
-    if (doomed.componentView != nil) {
-      [[NvAppleComponentHost hostForRootView:doomed.componentView] teardownSession];
-    }
-    if (doomed.flyout.valid()) {
-      doomed.flyout.reset();
-    } else if (doomed.window != nil) {
-      if (doomed.isSheet && doomed.window.sheetParent != nil) {
-        [doomed.window.sheetParent endSheet:doomed.window];
-      }
-      doomed.window.contentView = nil;
-      doomed.window.delegate = nil;
-      [doomed.window close];
-    }
+    teardown_surface_slot(doomed);
   }
   _closingInternal = prevClosing;
 
@@ -470,18 +484,19 @@ struct MacSurfaceSlot {
 - (BOOL)windowShouldClose:(NSWindow *)sender {
   const uint32_t sid = [self _surfaceIdForWindow:sender];
   if (sid == 0u) return YES;
-  if (self.shouldCloseWindow != nil) {
-    (void)[self requestCloseSurfaceId:sid];
-    return NO;
-  }
   if (const uint32_t blocker = [self activeModalBlockerForSurfaceId:sid]; blocker != 0u) {
     if (NSWindow *mw = [self windowForSurfaceId:blocker]; mw != nil && mw.visible) {
       [mw makeKeyAndOrderFront:nil];
     }
     return NO;
   }
+  const bool hasBridgeRequestClose = _bridge.has_value() && static_cast<bool>(_bridge->request_close);
+  if (self.shouldCloseWindow != nil || (!hasBridgeRequestClose && self.onAppCloseRequested == nil)) {
+    (void)[self requestCloseSurfaceId:sid];
+    return NO;
+  }
   bool ok = false;
-  if (_bridge.has_value() && _bridge->request_close) {
+  if (hasBridgeRequestClose) {
     ok = _bridge->request_close(sid);
   } else {
     bool emitted = false;
