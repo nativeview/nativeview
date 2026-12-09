@@ -57,7 +57,7 @@ public struct NvTextStyle: Equatable, Sendable {
         whiteSpace: NvWhiteSpace = .normal,
         wordBreak: NvWordBreak = .normal,
         overflowWrap: NvOverflowWrap = .normal,
-        textTransform: NvTextTransform = .none,
+        textTransform: NvTextTransform = .none_,
         userSelect: NvUserSelect = .auto,
         fontVariations: UInt32 = 0
     ) {
@@ -83,7 +83,7 @@ public struct NvTextStyle: Equatable, Sendable {
     public func applyTextTransform(_ text: String) -> String {
         guard !text.isEmpty else { return text }
         switch textTransform {
-        case .none: return text
+        case .none_: return text
         case .uppercase: return text.uppercased()
         case .lowercase: return text.lowercased()
         case .capitalize:
@@ -463,7 +463,7 @@ public struct NvRuntimeTables {
                         return true
                     }
                     take(NvTables.Typography.textTransform) {
-                        style.textTransform = NvTextTransform(rawValue: typography.enumValue(r, NvTables.Typography.textTransform) ?? 0) ?? .none
+                        style.textTransform = NvTextTransform(rawValue: typography.enumValue(r, NvTables.Typography.textTransform) ?? 0) ?? .none_
                         return true
                     }
                     take(NvTables.Typography.textAlign) {
