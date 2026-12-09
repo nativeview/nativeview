@@ -17,6 +17,7 @@ import io.github.nativeview.hybrid.HapticsHostBridge
 import io.github.nativeview.hybrid.SecureStoreHostBridge
 import io.github.nativeview.hybrid.SystemEnvHostBridge
 import io.github.nativeview.modules.gpu_canvas.AndroidGpuSurfaceHost
+import io.github.nativeview.modules.gpu_canvas.GpuSurfaceNative
 import io.github.nativeview.securestore.AndroidSecureStoreHost
 import io.github.nativeview.systemenv.AndroidSystemEnvHost
 
@@ -57,7 +58,12 @@ class NvAndroidDirectHosts(
             regs.add(SecureStoreHostBridge.register(regFnPtr, secureStore, unregFnPtr, wireRegFnPtr))
             regs.add(SystemEnvHostBridge.register(regFnPtr, systemEnv, unregFnPtr, wireRegFnPtr))
             regs.add(HapticsHostBridge.register(regFnPtr, haptics, unregFnPtr, wireRegFnPtr))
-            regs.add(GpuSurfaceHostBridge.register(regFnPtr, gpuSurface, unregFnPtr, wireRegFnPtr))
+            // Register `GpuSurface` without the raw generated wire bridge; install the wire-safe
+            // bridge so remote `nv pair` clients cannot pass raw pointers into `publish_gpu_frame`.
+            regs.add(GpuSurfaceHostBridge.register(regFnPtr, gpuSurface, unregFnPtr, 0L))
+            if (wireRegFnPtr != 0L) {
+                GpuSurfaceNative.registerWireSafeBridge(wireRegFnPtr)
+            }
             if (eventSinkFnPtr != 0L) {
                 appScene.attachEventSink(eventSinkFnPtr)
                 systemEnv.attachEventSink(eventSinkFnPtr)

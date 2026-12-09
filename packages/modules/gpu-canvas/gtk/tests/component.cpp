@@ -4,6 +4,8 @@
 #include <nv/gpu_canvas/host.hpp>
 #include <nv/gpu_canvas/nv_gpu_canvas_tables.generated.h>
 
+#include "../../cxx/tests/test_iosurface_helper.hpp"
+
 #include <nv/gtk/host.hpp>
 #include <nv/host/nv02_writer.hpp>
 
@@ -51,6 +53,7 @@ int main() {
 
   nv::gtk::NvGtkHost host;
   CHECK(host.register_component(nv::gpu_canvas::gtk::make_gpu_surface_component(store)));
+  CHECK(store->supported_backings() == nv::gpu_canvas::gtk::gtk_supported_backings());
 
   // Publish 4x2 CpuRgba frame (top-left red, top-right green).
   std::vector<uint8_t> rgba(4u * 2u * 4u, 0u);
@@ -118,7 +121,7 @@ int main() {
       bgra[i * 4u + 2u] = 30u;   // R
       bgra[i * 4u + 3u] = 255u;  // A
     }
-    if (nv::gpu_canvas::publish_test_iosurface_bgra_if_supported(
+    if (nv::gpu_canvas::testing::publish_test_iosurface_bgra_if_supported(
             *store, NvSurfaceToken{2u, 1u}, 7u, 4u, 2u, 2u, bgra)) {
       drain_glib();
       GdkPaintable* gpu_p = gtk_picture_get_paintable(GTK_PICTURE(widget));

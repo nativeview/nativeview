@@ -215,6 +215,7 @@ impl WebTableSystem for GpuSurfaceWebSystem {
     ) {
         let Some(row) = store.try_row::<GpuSurface>(node) else {
             ctx.remove_attr(node, "data-nv-gpu-surface");
+            ctx.request_connected_sync(node);
             return;
         };
         let surface_id = row.surface_id();
@@ -228,6 +229,8 @@ impl WebTableSystem for GpuSurfaceWebSystem {
             ctx.request_connected_sync(node);
         } else {
             ctx.remove_attr(node, "data-nv-gpu-surface");
+            // Queue connected sync so `sync_connected` clears any stale `<canvas>` pixels.
+            ctx.request_connected_sync(node);
         }
     }
 
@@ -246,20 +249,39 @@ mod wasm {
 
     use super::normalize_rgba8_pixels;
 
+    fn clear_canvas(canvas: &web_sys::HtmlCanvasElement) {
+        let w = canvas.width();
+        let h = canvas.height();
+        if w == 0 || h == 0 {
+            return;
+        }
+        if let Ok(Some(raw_ctx)) = canvas.get_context("2d")
+            && let Ok(ctx2d) = raw_ctx.dyn_into::<web_sys::CanvasRenderingContext2d>()
+        {
+            ctx2d.clear_rect(0.0, 0.0, f64::from(w), f64::from(h));
+        }
+    }
+
     pub(crate) fn upload_surface_frame(
         hub: &GpuSurfaceFrameHub,
         store: &NodeStore,
         node: NodeId,
         el: &web_sys::Element,
     ) {
+        let Ok(canvas) = el.clone().dyn_into::<web_sys::HtmlCanvasElement>() else {
+            return;
+        };
         let Some(row) = store.try_row::<GpuSurface>(node) else {
+            clear_canvas(&canvas);
             return;
         };
         let surface_id = row.surface_id();
         if surface_id == 0 {
+            clear_canvas(&canvas);
             return;
         }
         let Some(lease) = hub.acquire_latest_surface(surface_id) else {
+            clear_canvas(&canvas);
             return;
         };
         let frame = lease.frame();
@@ -277,11 +299,13 @@ mod wasm {
         else {
             return;
         };
-        let Ok(canvas) = el.clone().dyn_into::<web_sys::HtmlCanvasElement>() else {
-            return;
-        };
-        canvas.set_width(frame.width);
-        canvas.set_height(frame.height);
+        // Avoid redundant `<canvas>` backing-store reallocation when dimensions are unchanged.
+        if canvas.width() != frame.width {
+            canvas.set_width(frame.width);
+        }
+        if canvas.height() != frame.height {
+            canvas.set_height(frame.height);
+        }
         let Ok(Some(raw_ctx)) = canvas.get_context("2d") else {
             return;
         };
@@ -417,6 +441,19 @@ mod tests {
             tx.commit_into(&mut changes);
         }
         renderer.commit(&store, &changes).expect("layout commit");
+        assert_eq!(
+            renderer.drain_connected_sync_requests(),
+            vec![(GpuSurface::slot(), node)]
+        );
+
+        // Resetting `surface_id` to 0 removes the attr and still queues connected sync to clear `<canvas>`.
+        {
+            let mut tx = store.tx();
+            tx.edit::<GpuSurface>(node).surface_id(0);
+            tx.commit_into(&mut changes);
+        }
+        renderer.commit(&store, &changes).expect("clear commit");
+        assert!(renderer.plugin_attrs(node).is_empty());
         assert_eq!(
             renderer.drain_connected_sync_requests(),
             vec![(GpuSurface::slot(), node)]

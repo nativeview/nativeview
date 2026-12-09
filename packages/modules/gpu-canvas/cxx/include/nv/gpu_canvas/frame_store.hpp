@@ -33,6 +33,52 @@ enum class FrameKind : uint8_t {
   AndroidHardwareBuffer = 4u,
 };
 
+/// Explicit toolkit-scoped backing capability mask advertised by a `FrameStore`.
+enum class GpuBackingMask : uint32_t {
+  None = 0u,
+  Cpu = 1u << 0u,
+  IoSurface = 1u << 1u,
+  D3d11SharedHandle = 1u << 2u,
+  DmaBuf = 1u << 3u,
+  AndroidHardwareBuffer = 1u << 4u,
+};
+
+[[nodiscard]] constexpr GpuBackingMask operator|(GpuBackingMask a, GpuBackingMask b) noexcept {
+  return static_cast<GpuBackingMask>(static_cast<uint32_t>(a) | static_cast<uint32_t>(b));
+}
+
+[[nodiscard]] constexpr GpuBackingMask operator&(GpuBackingMask a, GpuBackingMask b) noexcept {
+  return static_cast<GpuBackingMask>(static_cast<uint32_t>(a) & static_cast<uint32_t>(b));
+}
+
+[[nodiscard]] constexpr bool has_backing(GpuBackingMask mask, GpuBackingMask bit) noexcept {
+  return (static_cast<uint32_t>(mask) & static_cast<uint32_t>(bit)) != 0u;
+}
+
+/// Default OS-capable backing mask (CPU + this OS's native zero-copy GPU handle kind).
+[[nodiscard]] constexpr GpuBackingMask default_os_backing_mask() noexcept {
+#if defined(__APPLE__)
+  return GpuBackingMask::IoSurface | GpuBackingMask::Cpu;
+#elif defined(_WIN32)
+  return GpuBackingMask::D3d11SharedHandle | GpuBackingMask::Cpu;
+#elif defined(__ANDROID__)
+  return GpuBackingMask::AndroidHardwareBuffer | GpuBackingMask::Cpu;
+#elif defined(__linux__)
+  return GpuBackingMask::DmaBuf | GpuBackingMask::Cpu;
+#else
+  return GpuBackingMask::Cpu;
+#endif
+}
+
+/// Construction options controlling which backing kinds a `FrameStore` advertises and accepts.
+struct FrameStoreOptions {
+  GpuBackingMask supported_backings = default_os_backing_mask();
+
+  [[nodiscard]] static constexpr FrameStoreOptions cpu_only() noexcept {
+    return FrameStoreOptions{GpuBackingMask::Cpu};
+  }
+};
+
 class OwnedFrame;
 
 /// RAII read-only CPU pixel view over either a `Cpu` frame buffer or a locked native GPU surface
@@ -110,7 +156,8 @@ class CpuPixelView final {
   }
 
   [[nodiscard]] bool valid() const noexcept {
-    return data_ != nullptr && width_ > 0u && height_ > 0u && stride_bytes_ >= width_ * 4u;
+    return data_ != nullptr && width_ > 0u && height_ > 0u &&
+           static_cast<uint64_t>(stride_bytes_) >= static_cast<uint64_t>(width_) * 4u;
   }
   [[nodiscard]] explicit operator bool() const noexcept { return valid(); }
 
@@ -146,6 +193,7 @@ class OwnedFrame final : public std::enable_shared_from_this<OwnedFrame> {
   OwnedFrame(OwnedFrame&&) = delete;
   OwnedFrame& operator=(OwnedFrame&&) = delete;
 
+  [[nodiscard]] uint64_t uid() const noexcept { return uid_; }
   [[nodiscard]] uint32_t surface_id() const noexcept { return surface_id_; }
   [[nodiscard]] uint32_t width() const noexcept { return width_; }
   [[nodiscard]] uint32_t height() const noexcept { return height_; }
@@ -186,8 +234,9 @@ class OwnedFrame final : public std::enable_shared_from_this<OwnedFrame> {
                                           std::shared_ptr<const OwnedFrame>& out_frame);
 
  private:
-  OwnedFrame() noexcept = default;
+  OwnedFrame() noexcept;
 
+  uint64_t uid_ = 0u;
   uint32_t surface_id_ = 0u;
   uint32_t width_ = 0u;
   uint32_t height_ = 0u;
@@ -238,7 +287,7 @@ class FrameStore final {
  public:
   using ObserverFn = FrameStoreRef::ObserverFn;
 
-  FrameStore();
+  explicit FrameStore(FrameStoreOptions options = {});
   ~FrameStore() noexcept;
 
   FrameStore(const FrameStore&) = delete;
@@ -247,10 +296,16 @@ class FrameStore final {
   /// Process-wide fallback store when a plugin is created without an explicit host store.
   [[nodiscard]] static FrameStore& shared() noexcept;
 
+  /// Updates the active toolkit's supported backing mask (thread-safe).
+  void set_supported_backings(GpuBackingMask mask) noexcept;
+
+  /// Returns the currently configured supported backing mask (thread-safe).
+  [[nodiscard]] GpuBackingMask supported_backings() const noexcept;
+
   /// Returns a destruction-order-safe weak handle to this store.
   [[nodiscard]] FrameStoreRef weak_ref() const noexcept;
 
-  /// Host capabilities advertised by this OS build.
+  /// Host capabilities advertised by this store (intersected with OS + toolkit backing mask).
   [[nodiscard]] nv::hybrid::GpuSurfaceCapabilities capabilities() const noexcept;
 
   /// Synchronously acquires an OS handle reference and stores the latest GPU frame.
@@ -265,7 +320,11 @@ class FrameStore final {
   /// Returns the latest retained frame for `surface_id`, or `nullptr` if none is published.
   [[nodiscard]] std::shared_ptr<const OwnedFrame> latest(uint32_t surface_id) const;
 
-  /// Drops any retained frame for `surface_id` and notifies observers.
+  /// Drops any retained frame for `surface_id` owned by `owner` and notifies observers.
+  /// Returns `NV_MOD_PERMISSION_DENIED` if another surface owns the active frame.
+  [[nodiscard]] int32_t remove_surface(NvSurfaceToken owner, uint32_t surface_id);
+
+  /// Unscoped administrative removal of any retained frame for `surface_id`.
   void remove_surface(uint32_t surface_id);
 
   /// Drops all frames owned by `surface` (matched by `surface_id` and, when non-zero,
@@ -293,18 +352,5 @@ class FrameStore final {
 
   std::shared_ptr<Impl> impl_;
 };
-
-/// Test helper: on Apple, creates a real BGRA8 `IOSurface`, writes `bgra_pixels`, publishes it
-/// into `store`, and immediately releases the producer's `CFRelease` reference (simulating
-/// `dlclose`) so cross-platform toolkit tests can verify live IOSurface readback without OS
-/// `#ifdef`s. Returns `false` on non-Apple platforms or invalid input.
-[[nodiscard]] bool publish_test_iosurface_bgra_if_supported(
-    FrameStore& store,
-    NvSurfaceToken owner,
-    uint32_t surface_id,
-    uint32_t width,
-    uint32_t height,
-    uint64_t frame_seq,
-    std::span<const uint8_t> bgra_pixels);
 
 }  // namespace nv::gpu_canvas

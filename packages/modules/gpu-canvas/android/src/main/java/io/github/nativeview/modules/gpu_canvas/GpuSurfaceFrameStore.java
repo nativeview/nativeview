@@ -17,15 +17,22 @@ import java.util.function.IntConsumer;
 /**
  * Thread-safe latest-frame store for {@code nv.gpu_surface} on Android.
  *
- * <p>Retains owned {@link Bitmap}s (copied from validated CPU RGBA8/BGRA8 frames or wrapped from
- * retained {@code AHardwareBuffer} handles on Android API 29+) so zero producer pointers ever
- * outlive a publish call across hot reloads.
+ * <p>Retains owned premultiplied {@link Bitmap}s (copied from validated straight-alpha CPU
+ * RGBA8/BGRA8 frames or wrapped from retained {@code AHardwareBuffer} handles on Android API 29+),
+ * enforces cross-surface ownership isolation, and never leaks producer pointers across reloads.
  */
 public final class GpuSurfaceFrameStore {
     public static final int MAX_SURFACE_DIMENSION = 16384;
     public static final int PIXEL_FORMAT_BGRA8 = 0;
     public static final int PIXEL_FORMAT_RGBA8 = 1;
     private static final long MAX_CPU_FRAME_BYTES = 256L * 1024L * 1024L;
+
+    public enum PublishStatus {
+        OK,
+        INVALID_ARG,
+        UNSUPPORTED,
+        PERMISSION_DENIED,
+    }
 
     private static final GpuSurfaceFrameStore SHARED = new GpuSurfaceFrameStore();
 
@@ -76,7 +83,21 @@ public final class GpuSurfaceFrameStore {
         return SHARED;
     }
 
-    public boolean publishCpuFrame(
+    private static boolean ownerCanMutate(long existingToken, long callerToken) {
+        final int existingSurface = (int) (existingToken & 0xFFFFFFFFL);
+        final int callerSurface = (int) (callerToken & 0xFFFFFFFFL);
+        if (existingSurface != callerSurface) {
+            return false;
+        }
+        final int existingGen = (int) (existingToken >>> 32);
+        final int callerGen = (int) (callerToken >>> 32);
+        if (callerGen == 0 || existingGen == 0) {
+            return true;
+        }
+        return Integer.compareUnsigned(callerGen, existingGen) >= 0;
+    }
+
+    public PublishStatus publishCpuFrameWithStatus(
             long ownerSurfaceToken,
             int surfaceId,
             int width,
@@ -91,46 +112,138 @@ public final class GpuSurfaceFrameStore {
                 || width > MAX_SURFACE_DIMENSION
                 || height > MAX_SURFACE_DIMENSION
                 || pixels == null) {
-            return false;
+            return PublishStatus.INVALID_ARG;
         }
         if (pixelFormat != PIXEL_FORMAT_RGBA8 && pixelFormat != PIXEL_FORMAT_BGRA8) {
-            return false;
+            return PublishStatus.INVALID_ARG;
         }
         final long minRow = (long) width * 4L;
         if (strideBytes < minRow) {
-            return false;
+            return PublishStatus.INVALID_ARG;
         }
         final long required = (long) strideBytes * (long) (height - 1) + minRow;
         if (required > MAX_CPU_FRAME_BYTES || pixels.length < required) {
-            return false;
+            return PublishStatus.INVALID_ARG;
         }
 
-        final byte[] rgbaTight = new byte[(int) (minRow * (long) height)];
+        synchronized (lock) {
+            final Frame existing = frames.get(surfaceId);
+            if (existing != null && !ownerCanMutate(existing.ownerSurfaceToken, ownerSurfaceToken)) {
+                return PublishStatus.PERMISSION_DENIED;
+            }
+        }
+
+        // Convert straight-alpha RGBA8/BGRA8 into tight premultiplied RGBA8 for ARGB_8888 Bitmap.
+        final byte[] rgbaPremul = new byte[(int) (minRow * (long) height)];
         final boolean isBgra = (pixelFormat == PIXEL_FORMAT_BGRA8);
+        final int minRowInt = (int) minRow;
         for (int y = 0; y < height; y++) {
             final int srcRow = y * strideBytes;
-            final int dstRow = y * (int) minRow;
-            if (!isBgra) {
-                System.arraycopy(pixels, srcRow, rgbaTight, dstRow, (int) minRow);
-            } else {
-                for (int x = 0; x < width; x++) {
-                    final int s = srcRow + x * 4;
-                    final int d = dstRow + x * 4;
-                    rgbaTight[d] = pixels[s + 2];
-                    rgbaTight[d + 1] = pixels[s + 1];
-                    rgbaTight[d + 2] = pixels[s];
-                    rgbaTight[d + 3] = pixels[s + 3];
+            final int dstRow = y * minRowInt;
+            for (int x = 0; x < width; x++) {
+                final int s = srcRow + x * 4;
+                final int d = dstRow + x * 4;
+                final int a = pixels[s + 3] & 0xFF;
+                final int r = pixels[isBgra ? (s + 2) : s] & 0xFF;
+                final int g = pixels[s + 1] & 0xFF;
+                final int b = pixels[isBgra ? s : (s + 2)] & 0xFF;
+                if (a == 255) {
+                    rgbaPremul[d] = (byte) r;
+                    rgbaPremul[d + 1] = (byte) g;
+                    rgbaPremul[d + 2] = (byte) b;
+                    rgbaPremul[d + 3] = (byte) 255;
+                } else if (a == 0) {
+                    rgbaPremul[d] = 0;
+                    rgbaPremul[d + 1] = 0;
+                    rgbaPremul[d + 2] = 0;
+                    rgbaPremul[d + 3] = 0;
+                } else {
+                    rgbaPremul[d] = (byte) ((r * a + 127) / 255);
+                    rgbaPremul[d + 1] = (byte) ((g * a + 127) / 255);
+                    rgbaPremul[d + 2] = (byte) ((b * a + 127) / 255);
+                    rgbaPremul[d + 3] = (byte) a;
                 }
             }
         }
 
         final Bitmap bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         if (bmp == null) {
-            return false;
+            return PublishStatus.INVALID_ARG;
         }
-        bmp.copyPixelsFromBuffer(ByteBuffer.wrap(rgbaTight));
-        putFrame(new Frame(surfaceId, width, height, frameSeq, ownerSurfaceToken, bmp, null, 0L));
-        return true;
+        bmp.copyPixelsFromBuffer(ByteBuffer.wrap(rgbaPremul));
+        return putFrameOwned(new Frame(surfaceId, width, height, frameSeq, ownerSurfaceToken, bmp, null, 0L));
+    }
+
+    public boolean publishCpuFrame(
+            long ownerSurfaceToken,
+            int surfaceId,
+            int width,
+            int height,
+            int strideBytes,
+            int pixelFormat,
+            long frameSeq,
+            byte[] pixels) {
+        return publishCpuFrameWithStatus(
+                        ownerSurfaceToken, surfaceId, width, height, strideBytes, pixelFormat, frameSeq, pixels)
+                == PublishStatus.OK;
+    }
+
+    public PublishStatus publishHardwareBufferWithStatus(
+            long ownerSurfaceToken,
+            int surfaceId,
+            int width,
+            int height,
+            long frameSeq,
+            long rawHandle) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return PublishStatus.UNSUPPORTED;
+        }
+        if (surfaceId == 0
+                || width <= 0
+                || height <= 0
+                || width > MAX_SURFACE_DIMENSION
+                || height > MAX_SURFACE_DIMENSION
+                || rawHandle == 0L) {
+            return PublishStatus.INVALID_ARG;
+        }
+        synchronized (lock) {
+            final Frame existing = frames.get(surfaceId);
+            if (existing != null && !ownerCanMutate(existing.ownerSurfaceToken, ownerSurfaceToken)) {
+                return PublishStatus.PERMISSION_DENIED;
+            }
+        }
+        if (!GpuSurfaceNative.retainHardwareBuffer(rawHandle)) {
+            return PublishStatus.UNSUPPORTED;
+        }
+        HardwareBuffer hb = null;
+        try {
+            final Object wrapped = GpuSurfaceNative.wrapHardwareBuffer(rawHandle);
+            if (!(wrapped instanceof HardwareBuffer)) {
+                GpuSurfaceNative.releaseHardwareBuffer(rawHandle);
+                return PublishStatus.UNSUPPORTED;
+            }
+            hb = (HardwareBuffer) wrapped;
+            final Bitmap bmp =
+                    Bitmap.wrapHardwareBuffer(hb, ColorSpace.get(ColorSpace.Named.SRGB));
+            if (bmp == null) {
+                hb.close();
+                GpuSurfaceNative.releaseHardwareBuffer(rawHandle);
+                return PublishStatus.UNSUPPORTED;
+            }
+            final Frame frame =
+                    new Frame(surfaceId, width, height, frameSeq, ownerSurfaceToken, bmp, hb, rawHandle);
+            final PublishStatus st = putFrameOwned(frame);
+            if (st != PublishStatus.OK) {
+                frame.releaseNative();
+            }
+            return st;
+        } catch (Throwable t) {
+            if (hb != null) {
+                hb.close();
+            }
+            GpuSurfaceNative.releaseHardwareBuffer(rawHandle);
+            return PublishStatus.UNSUPPORTED;
+        }
     }
 
     public boolean publishHardwareBuffer(
@@ -140,55 +253,25 @@ public final class GpuSurfaceFrameStore {
             int height,
             long frameSeq,
             long rawHandle) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            return false;
-        }
-        if (surfaceId == 0
-                || width <= 0
-                || height <= 0
-                || width > MAX_SURFACE_DIMENSION
-                || height > MAX_SURFACE_DIMENSION
-                || rawHandle == 0L) {
-            return false;
-        }
-        if (!GpuSurfaceNative.retainHardwareBuffer(rawHandle)) {
-            return false;
-        }
-        HardwareBuffer hb = null;
-        try {
-            final Object wrapped = GpuSurfaceNative.wrapHardwareBuffer(rawHandle);
-            if (!(wrapped instanceof HardwareBuffer)) {
-                GpuSurfaceNative.releaseHardwareBuffer(rawHandle);
-                return false;
-            }
-            hb = (HardwareBuffer) wrapped;
-            final Bitmap bmp =
-                    Bitmap.wrapHardwareBuffer(hb, ColorSpace.get(ColorSpace.Named.SRGB));
-            if (bmp == null) {
-                hb.close();
-                GpuSurfaceNative.releaseHardwareBuffer(rawHandle);
-                return false;
-            }
-            putFrame(new Frame(surfaceId, width, height, frameSeq, ownerSurfaceToken, bmp, hb, rawHandle));
-            return true;
-        } catch (Throwable t) {
-            if (hb != null) {
-                hb.close();
-            }
-            GpuSurfaceNative.releaseHardwareBuffer(rawHandle);
-            return false;
-        }
+        return publishHardwareBufferWithStatus(
+                        ownerSurfaceToken, surfaceId, width, height, frameSeq, rawHandle)
+                == PublishStatus.OK;
     }
 
-    private void putFrame(Frame frame) {
+    private PublishStatus putFrameOwned(Frame frame) {
         final Frame prev;
         synchronized (lock) {
+            final Frame existing = frames.get(frame.surfaceId);
+            if (existing != null && !ownerCanMutate(existing.ownerSurfaceToken, frame.ownerSurfaceToken)) {
+                return PublishStatus.PERMISSION_DENIED;
+            }
             prev = frames.put(frame.surfaceId, frame);
         }
         if (prev != null) {
             prev.releaseNative();
         }
         notifyObservers(frame.surfaceId);
+        return PublishStatus.OK;
     }
 
     public Frame latest(int surfaceId) {
@@ -196,6 +279,26 @@ public final class GpuSurfaceFrameStore {
         synchronized (lock) {
             return frames.get(surfaceId);
         }
+    }
+
+    public PublishStatus removeSurfaceWithStatus(long ownerSurfaceToken, int surfaceId) {
+        if (surfaceId == 0) return PublishStatus.INVALID_ARG;
+        final Frame prev;
+        synchronized (lock) {
+            final Frame existing = frames.get(surfaceId);
+            if (existing == null) {
+                return PublishStatus.OK;
+            }
+            if (!ownerCanMutate(existing.ownerSurfaceToken, ownerSurfaceToken)) {
+                return PublishStatus.PERMISSION_DENIED;
+            }
+            prev = frames.remove(surfaceId);
+        }
+        if (prev != null) {
+            prev.releaseNative();
+            notifyObservers(surfaceId);
+        }
+        return PublishStatus.OK;
     }
 
     public void removeSurface(int surfaceId) {

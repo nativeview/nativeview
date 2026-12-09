@@ -18,6 +18,7 @@ object NvStandardAndroidComponents {
         .register(io.github.nativeview.modules.select.compose.NvSelectComposeComponent()).register(io.github.nativeview.modules.date_picker.compose.NvDatePickerComposeComponent())
         .register(io.github.nativeview.modules.segmented_control.compose.NvSegmentedControlComposeComponent()).register(io.github.nativeview.modules.color_picker.compose.NvColorPickerComposeComponent())
         .register(io.github.nativeview.modules.time_picker.compose.NvTimePickerComposeComponent()).register(io.github.nativeview.modules.stepper.compose.NvStepperComposeComponent())
+        .register(io.github.nativeview.modules.gpu_canvas.compose.NvGpuSurfaceComposeComponent())
 
     fun androidRegistry(): NvAndroidComponentRegistry = NvAndroidComponentRegistry()
         .register(io.github.nativeview.modules.image.NvImageAndroidComponent())
@@ -33,4 +34,5 @@ object NvStandardAndroidComponents {
         .register(io.github.nativeview.modules.select.NvSelectAndroidComponent()).register(io.github.nativeview.modules.date_picker.NvDatePickerAndroidComponent())
         .register(io.github.nativeview.modules.segmented_control.NvSegmentedControlAndroidComponent()).register(io.github.nativeview.modules.color_picker.NvColorPickerAndroidComponent())
         .register(io.github.nativeview.modules.time_picker.NvTimePickerAndroidComponent()).register(io.github.nativeview.modules.stepper.NvStepperAndroidComponent())
+        .register(io.github.nativeview.modules.gpu_canvas.NvGpuSurfaceAndroidComponent())
 }

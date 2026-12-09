@@ -1,5 +1,5 @@
-// Live macOS pixel, aspect-fit, IOSurface retain/release, and dlclose-safety test suite for
-// `NvAppleGpuSurfaceView` + `make_gpu_surface_plugin` (`nv_apple_gpu_canvas_plugin_test`).
+// Live macOS pixel, aspect-fit, root-hierarchy orientation, child-subview non-inversion,
+// IOSurface retain/use-count, and dlclose-safety test suite for `NvAppleGpuSurfaceView`.
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <IOSurface/IOSurfaceRef.h>
@@ -34,6 +34,8 @@ int g_failures = 0;
     }                                                                                      \
   } while (false)
 
+constexpr uint32_t kPixelFormat32Bgra = 0x42475241u;
+
 using nv::gpu_canvas::FrameStore;
 using nv::gpu_canvas::GpuSurfaceDirectHost;
 using nv::host::length_points;
@@ -67,6 +69,7 @@ void set_gpu_surface(Nv02Writer &w, uint32_t nid, uint32_t surface_id, uint32_t 
 RCTNvMacComponentView *make_host_view(CGFloat w, CGFloat h, FrameStore *store) {
   RCTNvMacComponentView *view =
       [[RCTNvMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, w, h)];
+  view.wantsLayer = YES;
   [view registerTablePlugin:nv::gpu_canvas::apple::make_gpu_surface_plugin(store)];
   [view.nvHost updateSurfaceWidth:static_cast<float>(w) height:static_cast<float>(h) scaleFactor:1.0f];
   return view;
@@ -77,25 +80,42 @@ BOOL submit(RCTNvMacComponentView *view, Nv02Writer &w, uint64_t &frame) {
   return [view.nvHost submitNv02Frame:[NSData dataWithBytes:bytes.data() length:bytes.size()]];
 }
 
-// Renders `layer` into an sRGB RGBA8 top-down bitmap context.
-std::vector<uint8_t> render_layer_rgba(CALayer *layer, int w, int h) {
+// Renders `rootView`'s full AppKit view/layer hierarchy into an sRGB RGBA8 top-down buffer via
+// `cacheDisplayInRect:toBitmapImageRep:` (exercising real AppKit flipped coordinate composition).
+std::vector<uint8_t> render_root_rgba(NSView *rootView, int w, int h) {
+  rootView.wantsLayer = YES;
+  if (rootView.layer != nil) {
+    CGColorRef bg = CGColorCreateSRGB(0.08, 0.16, 0.85, 1.0);
+    rootView.layer.backgroundColor = bg;
+    CGColorRelease(bg);
+  }
+  [rootView layoutSubtreeIfNeeded];
+  NSBitmapImageRep *rep =
+      [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nullptr
+                                              pixelsWide:w
+                                              pixelsHigh:h
+                                           bitsPerSample:8
+                                         samplesPerPixel:4
+                                                hasAlpha:YES
+                                                isPlanar:NO
+                                          colorSpaceName:NSDeviceRGBColorSpace
+                                             bytesPerRow:0
+                                            bitsPerPixel:0];
+  rep.size = NSMakeSize(w, h);
+  [rootView cacheDisplayInRect:NSMakeRect(0, 0, w, h) toBitmapImageRep:rep];
+
   std::vector<uint8_t> out(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u, 0u);
-  CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-  CGContextRef ctx = CGBitmapContextCreate(
-      out.data(), static_cast<size_t>(w), static_cast<size_t>(h), 8u, static_cast<size_t>(w) * 4u,
-      cs,
-      static_cast<CGBitmapInfo>(static_cast<uint32_t>(kCGBitmapByteOrder32Big) |
-                                static_cast<uint32_t>(kCGImageAlphaPremultipliedLast)));
-  CGColorSpaceRelease(cs);
-  if (ctx != nullptr) {
-    // Fill distinctive dark-blue backdrop so letterbox bars are distinguishable from black.
-    CGContextSetRGBFillColor(ctx, 0.08, 0.16, 0.85, 1.0);
-    CGContextFillRect(ctx, CGRectMake(0, 0, w, h));
-    // Flip CGContext so y=0 is top-left matching `geometryFlipped = YES`.
-    CGContextTranslateCTM(ctx, 0.0, static_cast<CGFloat>(h));
-    CGContextScaleCTM(ctx, 1.0, -1.0);
-    [layer renderInContext:ctx];
-    CGContextRelease(ctx);
+  for (int y = 0; y < h; ++y) {
+    for (int x = 0; x < w; ++x) {
+      NSColor *c = [[rep colorAtX:x y:y] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+      const size_t i = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4u;
+      if (c != nil) {
+        out[i + 0u] = static_cast<uint8_t>(std::lround(std::clamp(c.redComponent, 0.0, 1.0) * 255.0));
+        out[i + 1u] = static_cast<uint8_t>(std::lround(std::clamp(c.greenComponent, 0.0, 1.0) * 255.0));
+        out[i + 2u] = static_cast<uint8_t>(std::lround(std::clamp(c.blueComponent, 0.0, 1.0) * 255.0));
+        out[i + 3u] = static_cast<uint8_t>(std::lround(std::clamp(c.alphaComponent, 0.0, 1.0) * 255.0));
+      }
+    }
   }
   return out;
 }
@@ -138,7 +158,7 @@ IOSurfaceRef create_bgra_iosurface(uint32_t w, uint32_t h, const std::vector<uin
   const int32_t ih = static_cast<int32_t>(h);
   const int32_t bpe = 4;
   const int32_t bpr = iw * 4;
-  const uint32_t fmt = 'BGRA';
+  const uint32_t fmt = kPixelFormat32Bgra;
   CFNumberRef cf_w = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &iw);
   CFNumberRef cf_h = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &ih);
   CFNumberRef cf_bpe = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &bpe);
@@ -175,10 +195,12 @@ IOSurfaceRef create_bgra_iosurface(uint32_t w, uint32_t h, const std::vector<uin
   return surf;
 }
 
-void test_cpu_rgba_pixels_and_aspect_fit() {
+void test_cpu_rgba_root_hierarchy_and_child_subview_not_inverted() {
   GpuSurfaceDirectHost host;
   FrameStore *store = host.frame_store();
   RCTNvMacComponentView *root = make_host_view(40, 40, store);
+  const auto caps = store->capabilities();
+  CHECK(caps.supportsIosurface && caps.supportsCpuFallback);
 
   // Publish 40x20 CpuRgba frame for surface 10 -> aspect-fit inside 40x40 occupies y=[10..30].
   const auto quad = make_quadrant_rgba(40u, 20u);
@@ -208,17 +230,28 @@ void test_cpu_rgba_pixels_and_aspect_fit() {
   CHECK(gv.nvPresentedFrameSeq == 1u);
   CHECK(gv.layer != nil);
   CHECK([gv.layer.contentsGravity isEqualToString:kCAGravityResizeAspect]);
-  CHECK(gv.layer.geometryFlipped);
   CHECK(gv.layer.contents != nil);
 
-  const auto pixels = render_layer_rgba(gv.layer, 40, 40);
-  // Top & bottom letterbox bars (y=3, y=36) remain backdrop blue.
-  const Rgba8 topBar = sample_rgba(pixels, 40, 20, 3);
+  // Attach a child subview at y = [0..10] (top strip) with bright orange background to prove
+  // `NvAppleGpuSurfaceView` does NOT double-flip child subviews inside AppKit's flipped root!
+  NSView *topStrip = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 40, 10)];
+  topStrip.wantsLayer = YES;
+  CGColorRef orange = CGColorCreateSRGB(1.0, 0.5, 0.0, 1.0);
+  topStrip.layer.backgroundColor = orange;
+  CGColorRelease(orange);
+  [gv addSubview:topStrip];
+
+  // Render through the full root view hierarchy (`root.layer`).
+  const auto pixels = render_root_rgba(root, 40, 40);
+
+  // Top strip (y=4) must be orange (child subview at y=0..10 NOT inverted to bottom!).
+  const Rgba8 topChild = sample_rgba(pixels, 40, 20, 4);
+  CHECK(topChild.r > 220u && topChild.g > 100u && topChild.g < 170u && topChild.b < 40u);
+  // Bottom letterbox bar (y=36) must stay backdrop blue (NOT overwritten by an inverted top strip!).
   const Rgba8 botBar = sample_rgba(pixels, 40, 20, 36);
-  CHECK(topBar.b > 190u && topBar.r < 40u);
   CHECK(botBar.b > 190u && botBar.r < 40u);
 
-  // Exact quadrant corners & center inside y=[10..30].
+  // Exact upright quadrant corners & center inside y=[10..30].
   const Rgba8 tl = sample_rgba(pixels, 40, 4, 13);   // red
   const Rgba8 tr = sample_rgba(pixels, 40, 35, 13);  // green
   const Rgba8 bl = sample_rgba(pixels, 40, 4, 26);   // yellow
@@ -231,7 +264,7 @@ void test_cpu_rgba_pixels_and_aspect_fit() {
   CHECK(ctr.r < 45u && ctr.g > 190u && ctr.b > 210u);
 }
 
-void test_iosurface_retain_count_dlclose_and_teardown() {
+void test_iosurface_retain_use_count_upright_dlclose_and_teardown() {
   GpuSurfaceDirectHost host;
   FrameStore *store = host.frame_store();
   RCTNvMacComponentView *root = make_host_view(40, 40, store);
@@ -255,8 +288,9 @@ void test_iosurface_retain_count_dlclose_and_teardown() {
   IOSurfaceRef surf = create_bgra_iosurface(40u, 20u, quad);
   CHECK(surf != nullptr);
   const CFIndex rc_initial = CFGetRetainCount(surf);
+  CHECK(!IOSurfaceIsInUse(surf));
 
-  // Publish via raw_handle (aux_handle = 0) so we can assert exact CFGetRetainCount increment.
+  // Publish via raw_handle + aux_handle so we verify retain count & IOSurfaceIsInUse!
   GpuFrameDescriptor gdesc{};
   gdesc.surfaceId = 22u;
   gdesc.width = 40u;
@@ -269,48 +303,61 @@ void test_iosurface_retain_count_dlclose_and_teardown() {
   gdesc.auxHandle = 0u;
   host.publishGpuFrame(NvSurfaceToken{4u, 1u}, gdesc);
 
-  // Store now holds +1 retain on `surf`.
+  // Store now holds +1 retain AND IOSurfaceIsInUse(surf) == true!
   CHECK(CFGetRetainCount(surf) == rc_initial + 1);
+  CHECK(IOSurfaceIsInUse(surf));
 
   // Pump main queue so observer updates `gv.layer.contents` to the IOSurface.
   pump_main();
   CHECK(gv.nvPresentedFrameSeq == 77u);
   CHECK(gv.layer.contents != nil);
   CHECK((__bridge IOSurfaceRef)gv.layer.contents == surf);
+  CHECK(IOSurfaceIsInUse(surf));
 
-  // Simulate Tier-2 `dlclose`: producer immediately drops its own IOSurfaceRef!
+  // Keep a test-only reference so we can assert IOSurfaceIsInUse drops back to false on teardown,
+  // while still simulating producer drop via balanced CFRelease below.
+  CFRetain(surf);
+  // Simulate producer drop (`dlclose`):
   CFRelease(surf);
 
-  // The view and FrameStore still hold kernel-owned retains: lock & verify exact pixels AND
-  // verify CALayer renders without UAF.
   const auto retained = store->latest(22u);
   CHECK(retained != nullptr && retained->iosurface_handle() != nullptr);
   {
     const auto view = retained->map_cpu_readonly();
     CHECK(view.valid());
-    // BGRA at (2,2) -> TL red (B=20, G=20, R=240, A=255)
     const size_t tl_off = 2u * view.stride_bytes() + 2u * 4u;
     CHECK(view.data()[tl_off + 0u] == 20u && view.data()[tl_off + 1u] == 20u &&
           view.data()[tl_off + 2u] == 240u && view.data()[tl_off + 3u] == 255u);
-    // BGRA at (38,2) -> TR green (B=20, G=230, R=20, A=255)
     const size_t tr_off = 2u * view.stride_bytes() + 38u * 4u;
     CHECK(view.data()[tr_off + 0u] == 20u && view.data()[tr_off + 1u] == 230u &&
           view.data()[tr_off + 2u] == 20u && view.data()[tr_off + 3u] == 255u);
-    // BGRA at (20,10) -> center cyan (B=240, G=220, R=20, A=255)
     const size_t c_off = 10u * view.stride_bytes() + 20u * 4u;
     CHECK(view.data()[c_off + 0u] == 240u && view.data()[c_off + 1u] == 220u &&
           view.data()[c_off + 2u] == 20u && view.data()[c_off + 3u] == 255u);
   }
 
-  // Render the live CALayer backed by the IOSurface and verify corner/center pixels + letterbox.
-  const auto rendered = render_layer_rgba(gv.layer, 40, 40);
-  const Rgba8 topBar = sample_rgba(rendered, 40, 20, 3);
+  // Render through `root.layer` and verify IOSurface renders upright + child subview not inverted.
+  NSView *topStrip = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 40, 10)];
+  topStrip.wantsLayer = YES;
+  CGColorRef orange = CGColorCreateSRGB(1.0, 0.5, 0.0, 1.0);
+  topStrip.layer.backgroundColor = orange;
+  CGColorRelease(orange);
+  [gv addSubview:topStrip];
+
+  const auto rendered = render_root_rgba(root, 40, 40);
+  const Rgba8 topChild = sample_rgba(rendered, 40, 20, 4);
+  const Rgba8 botBar = sample_rgba(rendered, 40, 20, 36);
   const Rgba8 tl = sample_rgba(rendered, 40, 4, 13);
   const Rgba8 tr = sample_rgba(rendered, 40, 35, 13);
+  const Rgba8 bl = sample_rgba(rendered, 40, 4, 26);
+  const Rgba8 br = sample_rgba(rendered, 40, 35, 26);
   const Rgba8 ctr = sample_rgba(rendered, 40, 20, 20);
-  CHECK(topBar.b > 190u && topBar.r < 40u);
+  CHECK(topChild.r > 220u && topChild.g > 100u && topChild.g < 170u && topChild.b < 40u);
+  CHECK(botBar.b > 190u && botBar.r < 40u);
   CHECK(tl.r > 210u && tl.g < 45u && tl.b < 45u);
   CHECK(tr.g > 200u && tr.r < 45u && tr.b < 45u);
+  CHECK(bl.r > 210u && bl.g > 190u && bl.b < 45u);
+  CHECK(br.r > 190u && br.g < 45u && br.b > 200u);
   CHECK(ctr.r < 45u && ctr.g > 190u && ctr.b > 210u);
 
   // Surface teardown drops store frames and clears the mounted layer cleanly.
@@ -319,6 +366,10 @@ void test_iosurface_retain_count_dlclose_and_teardown() {
   CHECK(store->latest(22u) == nullptr);
   CHECK(gv.layer.contents == nil);
   CHECK(gv.nvPresentedFrameSeq == 0u);
+  // Release local `retained` shared_ptr so OwnedFrame destructs and decrements use count!
+  const_cast<std::shared_ptr<const nv::gpu_canvas::OwnedFrame> &>(retained).reset();
+  CHECK(!IOSurfaceIsInUse(surf));
+  CFRelease(surf);
 
   // Remove node from tree -> destroy_view runs cleanly without UAF.
   w.set_children(1u, {});
@@ -332,8 +383,8 @@ void test_iosurface_retain_count_dlclose_and_teardown() {
 int main() {
   @autoreleasepool {
     [NSApplication sharedApplication];
-    test_cpu_rgba_pixels_and_aspect_fit();
-    test_iosurface_retain_count_dlclose_and_teardown();
+    test_cpu_rgba_root_hierarchy_and_child_subview_not_inverted();
+    test_iosurface_retain_use_count_upright_dlclose_and_teardown();
   }
   if (g_failures > 0) {
     std::fprintf(stderr, "apple_gpu_canvas_plugin_test: %d failure(s)\n", g_failures);

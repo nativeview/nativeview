@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "io.github.nativeview"
-version = providers.gradleProperty("nativeviewVersion").getOrElse("0.1.0")
+version = providers.gradleProperty("nativeviewVersion").getOrElse("0.1.0-rc.1")
 
 android {
     namespace = "io.github.nativeview.modules.gpu_canvas.compose"
@@ -37,5 +37,6 @@ dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2025.05.00")
     implementation(composeBom)
     implementation("androidx.compose.runtime:runtime")
+    implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.ui:ui")
 }

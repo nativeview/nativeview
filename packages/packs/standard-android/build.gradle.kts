@@ -67,6 +67,7 @@ dependencies {
     api("io.github.nativeview:nativeview-gauge-android")
     api("io.github.nativeview:nativeview-gauge-compose")
     api("io.github.nativeview:nativeview-gpu-canvas-android")
+    api("io.github.nativeview:nativeview-gpu-canvas-compose")
     api("io.github.nativeview:nativeview-haptics-android")
     api("io.github.nativeview:nativeview-haptics-compose")
     api("io.github.nativeview:nativeview-image-android")

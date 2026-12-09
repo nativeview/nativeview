@@ -7,12 +7,21 @@
 #include <nv/gpu_canvas/nv_gpu_canvas_tables.generated.h>
 #include <nv/qt/component.hpp>
 
-#include <atomic>
+#include <QMetaObject>
+
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <unordered_map>
+#include <unordered_set>
+
+class QCoreApplication;
 
 namespace nv::gpu_canvas::qt {
+
+/// Returns the backing mask supported by Qt 6 on this OS (`IoSurface | Cpu` on Apple, `Cpu` only
+/// on Linux/Windows).
+[[nodiscard]] nv::gpu_canvas::GpuBackingMask qt_supported_backings() noexcept;
 
 /// Realizing `QtPaintComponent` for `nv.gpu_surface` nodes.
 class QtGpuSurfacePaintComponent final : public nv::qt::QtPaintComponent {
@@ -49,13 +58,21 @@ class QtGpuSurfacePaintComponent final : public nv::qt::QtPaintComponent {
   };
 
   struct ObserverBridge {
-    std::atomic<bool> alive{true};
+    std::mutex mutex;
+    bool alive = true;
+    bool queued = false;
+    QCoreApplication* app = nullptr;
     QtGpuSurfacePaintComponent* owner = nullptr;
+    std::unordered_set<uint32_t> pending_surfaces;
   };
+
+  void drain_pending_on_gui();
 
   nv::gpu_canvas::FrameStoreRef store_;
   nv::qt::QtHost* host_ = nullptr;
   std::shared_ptr<ObserverBridge> bridge_;
+  QMetaObject::Connection app_destroyed_conn_;
+  QMetaObject::Connection app_quit_conn_;
   uint64_t observer_id_ = 0u;
   std::unordered_map<uint32_t, NodeEntry> entries_;
 };

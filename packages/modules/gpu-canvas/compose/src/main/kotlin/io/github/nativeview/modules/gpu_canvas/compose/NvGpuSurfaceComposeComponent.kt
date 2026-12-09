@@ -1,20 +1,29 @@
 package io.github.nativeview.modules.gpu_canvas.compose
 
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import io.github.nativeview.compose.NvComponentSnapshot
-import io.github.nativeview.compose.NvComposeComponentPainter
-import io.github.nativeview.compose.NvComposePaintComponent
-import io.github.nativeview.compose.NvComposePaintLayer
+import io.github.nativeview.compose.NvComposeNativeViewComponent
+import io.github.nativeview.compose.NvNode
 import io.github.nativeview.compose.NvResourceLookup
 import io.github.nativeview.host.Key64
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.TableReader
 import io.github.nativeview.modules.gpu_canvas.GpuSurfaceFrameStore
 import io.github.nativeview.modules.gpu_canvas.generated.NvGpuCanvasTables
+import java.util.function.IntConsumer
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -27,17 +36,16 @@ data class NvGpuSurfaceSnapshot(
 ) : NvComponentSnapshot
 
 /**
- * Pluggable Jetpack Compose [NvComposePaintComponent] for `nv.gpu_surface`.
+ * Pluggable Jetpack Compose [NvComposeNativeViewComponent] for `nv.gpu_surface`.
  *
- * Reads the latest frame from [GpuSurfaceFrameStore] (`Bitmap` copied from CPU RGBA8/BGRA8 or
- * wrapped `HardwareBuffer` on API 29+) and renders with `ImageFit::Contain` aspect-fit geometry.
+ * Subscribes via [DisposableEffect] to [GpuSurfaceFrameStore] so Direct-FFI frame publishes,
+ * removals, and teardowns invalidate drawing automatically without leaking observers, and renders
+ * the latest `Bitmap` or wrapped `HardwareBuffer` with `ImageFit::Contain` aspect-fit geometry.
  */
 class NvGpuSurfaceComposeComponent(
     private val store: GpuSurfaceFrameStore = GpuSurfaceFrameStore.shared(),
-) : NvComposePaintComponent {
+) : NvComposeNativeViewComponent {
     override val tableKey: Key64 = NvGpuCanvasTables.GpuSurface.KEY
-
-    override val paintLayer: NvComposePaintLayer = NvComposePaintLayer.BEFORE_BORDERS
 
     override fun capture(
         scene: SceneReader,
@@ -58,11 +66,54 @@ class NvGpuSurfaceComposeComponent(
         return NvGpuSurfaceSnapshot(surfaceId = surfaceId, frameRev = frameRev)
     }
 
-    override fun createPainter(): NvComposeComponentPainter = object : NvComposeComponentPainter {
-        override fun draw(scope: DrawScope, snapshot: NvComponentSnapshot) {
-            val surface = snapshot as? NvGpuSurfaceSnapshot ?: return
-            if (surface.surfaceId == 0) return
-            val frame = store.latest(surface.surfaceId) ?: return
+    @Composable
+    override fun Content(
+        node: NvNode,
+        snapshot: NvComponentSnapshot,
+        modifier: Modifier,
+        children: @Composable () -> Unit,
+    ) {
+        val surface = snapshot as? NvGpuSurfaceSnapshot
+        val surfaceId = surface?.surfaceId ?: 0
+        val frameTick = remember(store, surfaceId) { mutableLongStateOf(0L) }
+
+        DisposableEffect(store, surfaceId) {
+            if (surfaceId == 0) {
+                onDispose {}
+            } else {
+                val mainLooper = Looper.getMainLooper()
+                val mainHandler = mainLooper?.let { Handler(it) }
+                val observer = IntConsumer { updatedSurfaceId ->
+                    if (updatedSurfaceId != surfaceId) return@IntConsumer
+                    if (mainHandler != null && Looper.myLooper() != mainLooper) {
+                        mainHandler.post { frameTick.longValue = frameTick.longValue + 1L }
+                    } else {
+                        frameTick.longValue = frameTick.longValue + 1L
+                    }
+                }
+                store.addObserver(observer)
+                onDispose {
+                    store.removeObserver(observer)
+                }
+            }
+        }
+
+        Box(
+            modifier.drawBehind {
+                // Subscribe the draw phase to Direct-FFI frame-store updates without recomposing siblings.
+                frameTick.longValue
+                drawSurfaceFrame(this, store, surfaceId)
+            },
+        ) {
+            children()
+        }
+    }
+
+    companion object {
+        /** Draws the latest retained frame for [surfaceId] with `ImageFit::Contain` aspect-fit. */
+        fun drawSurfaceFrame(scope: DrawScope, store: GpuSurfaceFrameStore, surfaceId: Int) {
+            if (surfaceId == 0) return
+            val frame = store.latest(surfaceId) ?: return
             val bmp = frame.bitmap ?: return
             if (bmp.isRecycled || bmp.width <= 0 || bmp.height <= 0) return
             val dstWidth = scope.size.width

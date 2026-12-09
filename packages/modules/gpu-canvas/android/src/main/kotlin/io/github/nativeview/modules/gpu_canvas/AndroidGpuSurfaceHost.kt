@@ -11,8 +11,9 @@ import io.github.nativeview.hybrid.HybridGpuSurfaceHost
 /**
  * Android Direct-FFI [HybridGpuSurfaceHost] implementation backed by [GpuSurfaceFrameStore].
  *
- * Acquires retained `AHardwareBuffer` / `HardwareBuffer` handles synchronously on Android API 29+
- * and falls back cleanly to CPU RGBA8/BGRA8 uploads on older API levels or unsupported backings.
+ * Acquires retained `AHardwareBuffer` / `HardwareBuffer` handles synchronously on Android API 29+,
+ * enforces cross-surface ownership isolation, and falls back cleanly to CPU RGBA8/BGRA8 uploads on
+ * older API levels or unsupported backings.
  */
 class AndroidGpuSurfaceHost(
     val frameStore: GpuSurfaceFrameStore = GpuSurfaceFrameStore.shared(),
@@ -43,16 +44,26 @@ class AndroidGpuSurfaceHost(
                 "unsupported GPU backing kind on Android: ${frame.backingKind}",
             )
         }
-        val ok = frameStore.publishHardwareBuffer(
-            surfaceToken,
-            frame.surfaceId,
-            frame.width,
-            frame.height,
-            frame.frameSeq,
-            frame.rawHandle,
-        )
-        if (!ok) {
-            throw WireCodec.DirectException(
+        when (
+            frameStore.publishHardwareBufferWithStatus(
+                surfaceToken,
+                frame.surfaceId,
+                frame.width,
+                frame.height,
+                frame.frameSeq,
+                frame.rawHandle,
+            )
+        ) {
+            GpuSurfaceFrameStore.PublishStatus.OK -> Unit
+            GpuSurfaceFrameStore.PublishStatus.PERMISSION_DENIED -> throw WireCodec.DirectException(
+                WireCodec.ModStatus.PERMISSION_DENIED.code,
+                "surface ${frame.surfaceId} is owned by another surface",
+            )
+            GpuSurfaceFrameStore.PublishStatus.INVALID_ARG -> throw WireCodec.DirectException(
+                WireCodec.ModStatus.INVALID_ARG.code,
+                "invalid HardwareBuffer descriptor for surface ${frame.surfaceId}",
+            )
+            GpuSurfaceFrameStore.PublishStatus.UNSUPPORTED -> throw WireCodec.DirectException(
                 WireCodec.ModStatus.UNSUPPORTED.code,
                 "HardwareBuffer import unavailable for surface ${frame.surfaceId}",
             )
@@ -60,18 +71,28 @@ class AndroidGpuSurfaceHost(
     }
 
     override fun publishCpuFrame(surfaceToken: Long, frame: CpuFrameDescriptor, pixels: ByteArray) {
-        val ok = frameStore.publishCpuFrame(
-            surfaceToken,
-            frame.surfaceId,
-            frame.width,
-            frame.height,
-            frame.strideBytes,
-            frame.pixelFormat.rawValue,
-            frame.frameSeq,
-            pixels,
-        )
-        if (!ok) {
-            throw WireCodec.DirectException(
+        when (
+            frameStore.publishCpuFrameWithStatus(
+                surfaceToken,
+                frame.surfaceId,
+                frame.width,
+                frame.height,
+                frame.strideBytes,
+                frame.pixelFormat.rawValue,
+                frame.frameSeq,
+                pixels,
+            )
+        ) {
+            GpuSurfaceFrameStore.PublishStatus.OK -> Unit
+            GpuSurfaceFrameStore.PublishStatus.PERMISSION_DENIED -> throw WireCodec.DirectException(
+                WireCodec.ModStatus.PERMISSION_DENIED.code,
+                "surface ${frame.surfaceId} is owned by another surface",
+            )
+            GpuSurfaceFrameStore.PublishStatus.UNSUPPORTED -> throw WireCodec.DirectException(
+                WireCodec.ModStatus.UNSUPPORTED.code,
+                "CPU frame upload unsupported for surface ${frame.surfaceId}",
+            )
+            GpuSurfaceFrameStore.PublishStatus.INVALID_ARG -> throw WireCodec.DirectException(
                 WireCodec.ModStatus.INVALID_ARG.code,
                 "invalid CPU frame payload for surface ${frame.surfaceId}",
             )
@@ -85,7 +106,17 @@ class AndroidGpuSurfaceHost(
                 "surfaceId must be non-zero",
             )
         }
-        frameStore.removeSurface(surfaceId)
+        when (frameStore.removeSurfaceWithStatus(surfaceToken, surfaceId)) {
+            GpuSurfaceFrameStore.PublishStatus.OK -> Unit
+            GpuSurfaceFrameStore.PublishStatus.PERMISSION_DENIED -> throw WireCodec.DirectException(
+                WireCodec.ModStatus.PERMISSION_DENIED.code,
+                "surface $surfaceId is owned by another surface",
+            )
+            else -> throw WireCodec.DirectException(
+                WireCodec.ModStatus.INVALID_ARG.code,
+                "invalid surfaceId $surfaceId",
+            )
+        }
     }
 
     override fun onSurfaceTeardown(surfaceToken: Long) {

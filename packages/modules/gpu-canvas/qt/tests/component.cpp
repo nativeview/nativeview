@@ -5,6 +5,8 @@
 #include <nv/gpu_canvas/nv_gpu_canvas_tables.generated.h>
 #include <nv/gpu_canvas/qt/component.hpp>
 
+#include "../../cxx/tests/test_iosurface_helper.hpp"
+
 #include <nv/host/scene_nodes.hpp>
 #include <nv/host/scene_reader.hpp>
 #include <nv/qt/host.hpp>
@@ -141,6 +143,9 @@ int main(int argc, char* argv[]) {
   GpuSurfaceDirectHost host;
   FrameStore* store = host.frame_store();
   QtGpuSurfacePaintComponent comp(store);
+  CHECK(store->supported_backings() == nv::gpu_canvas::qt::qt_supported_backings());
+  const auto caps = store->capabilities();
+  CHECK(caps.supportsCpuFallback && !caps.supportsDmabuf && !caps.supportsD3d11SharedHandle);
 
   const uint32_t nid = prepare_single_node(comp, 2u, 15u, 1u);
   CHECK(comp.surface_id_for(nid) == 15u);
@@ -189,8 +194,8 @@ int main(int argc, char* argv[]) {
     bgra[i * 4u + 2u] = 20u;   // R
     bgra[i * 4u + 3u] = 255u;  // A
   }
-  if (nv::gpu_canvas::publish_test_iosurface_bgra_if_supported(
-          *store, NvSurfaceToken{3u, 1u}, 15u, 40u, 20u, 2u, bgra)) {
+  if (nv::gpu_canvas::testing::publish_test_iosurface_bgra_if_supported(
+          *store, NvSurfaceToken{1u, 1u}, 15u, 40u, 20u, 2u, bgra)) {
     QImage gpu_target(40, 40, QImage::Format_RGBA8888);
     gpu_target.fill(QColor(10, 10, 10, 255));
     {

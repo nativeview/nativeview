@@ -8,17 +8,24 @@
 #include <nv/gpu_canvas/nv_gpu_canvas_tables.generated.h>
 #include <nv/host/bound_table.hpp>
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace {
 
 using nv::gpu_canvas::FrameKind;
 using nv::gpu_canvas::FrameStore;
+using nv::gpu_canvas::GpuBackingMask;
 using nv::gpu_canvas::OwnedFrame;
 using nv::hybrid::GpuSurfacePixelFormat;
+
+constexpr GpuBackingMask kAppleSupportedBackings =
+    GpuBackingMask::IoSurface | GpuBackingMask::Cpu;
 
 void release_owned_frame_provider(void *info, const void *data, size_t size) noexcept {
   (void)data;
@@ -32,7 +39,10 @@ CGImageRef create_cpu_cgimage(const std::shared_ptr<const OwnedFrame> &frame) no
   const uint32_t w = frame->width();
   const uint32_t h = frame->height();
   const uint32_t stride = frame->stride_bytes();
-  if (bytes.empty() || w == 0u || h == 0u || stride < w * 4u) return nullptr;
+  if (bytes.empty() || w == 0u || h == 0u ||
+      static_cast<uint64_t>(stride) < static_cast<uint64_t>(w) * 4u) {
+    return nullptr;
+  }
   if (static_cast<uint64_t>(stride) * static_cast<uint64_t>(h) > bytes.size()) return nullptr;
 
   auto *holder = new std::shared_ptr<const OwnedFrame>(frame);
@@ -67,7 +77,7 @@ CGImageRef create_cpu_cgimage(const std::shared_ptr<const OwnedFrame> &frame) no
 }  // namespace
 
 @interface NvAppleGpuSurfaceView ()
-- (void)_nvApplyFrame:(std::shared_ptr<const OwnedFrame>)frame;
+- (BOOL)_nvApplyFrame:(std::shared_ptr<const OwnedFrame>)frame;
 @end
 
 @implementation NvAppleGpuSurfaceView {
@@ -78,9 +88,10 @@ CGImageRef create_cpu_cgimage(const std::shared_ptr<const OwnedFrame> &frame) no
 - (instancetype)initWithFrame:(CGRect)frame {
   if ((self = [super initWithFrame:frame])) {
 #if TARGET_OS_OSX
+    // Do NOT force `layer.geometryFlipped = YES`: AppKit's flipped root view already flips the
+    // root layer, and setting `geometryFlipped = YES` again on a child view double-flips subviews.
     self.wantsLayer = YES;
     if (self.layer != nil) {
-      self.layer.geometryFlipped = YES;
       self.layer.contentsGravity = kCAGravityResizeAspect;
       self.layer.masksToBounds = YES;
     }
@@ -96,14 +107,6 @@ CGImageRef create_cpu_cgimage(const std::shared_ptr<const OwnedFrame> &frame) no
 #if TARGET_OS_OSX
 - (BOOL)isFlipped {
   return YES;
-}
-
-- (CALayer *)makeBackingLayer {
-  CALayer *layer = [CALayer layer];
-  layer.geometryFlipped = YES;
-  layer.contentsGravity = kCAGravityResizeAspect;
-  layer.masksToBounds = YES;
-  return layer;
 }
 #endif
 
@@ -123,10 +126,10 @@ CGImageRef create_cpu_cgimage(const std::shared_ptr<const OwnedFrame> &frame) no
   _presentedFrameSeq = 0u;
 }
 
-- (void)_nvApplyFrame:(std::shared_ptr<const OwnedFrame>)frame {
+- (BOOL)_nvApplyFrame:(std::shared_ptr<const OwnedFrame>)frame {
   if (!frame) {
     [self nvClearFrame];
-    return;
+    return YES;
   }
 
   CALayer *layer = self.layer;
@@ -136,7 +139,7 @@ CGImageRef create_cpu_cgimage(const std::shared_ptr<const OwnedFrame> &frame) no
     layer = self.layer;
 #endif
   }
-  if (layer == nil) return;
+  if (layer == nil) return NO;
 
   // Keep previous frame alive across the CATransaction swap so `layer.contents` never dangles.
   std::shared_ptr<const OwnedFrame> prevFrame = _retainedFrame;
@@ -147,38 +150,35 @@ CGImageRef create_cpu_cgimage(const std::shared_ptr<const OwnedFrame> &frame) no
     _presentedFrameSeq = frame->frame_seq();
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-#if TARGET_OS_OSX
-    layer.geometryFlipped = YES;
-#endif
     layer.contentsGravity = kCAGravityResizeAspect;
+    layer.masksToBounds = YES;
     layer.contents = (__bridge id)surf;
     [CATransaction commit];
     prevFrame.reset();
-    return;
+    return YES;
   }
 
   if (frame->kind() == FrameKind::Cpu) {
     CGImageRef cg = create_cpu_cgimage(frame);
     if (cg == nullptr) {
       [self nvClearFrame];
-      return;
+      return NO;
     }
     _retainedFrame = frame;
     _presentedFrameSeq = frame->frame_seq();
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-#if TARGET_OS_OSX
-    layer.geometryFlipped = YES;
-#endif
     layer.contentsGravity = kCAGravityResizeAspect;
+    layer.masksToBounds = YES;
     layer.contents = (__bridge id)cg;
     [CATransaction commit];
     CGImageRelease(cg);
     prevFrame.reset();
-    return;
+    return YES;
   }
 
   [self nvClearFrame];
+  return NO;
 }
 
 - (void)dealloc {
@@ -197,24 +197,57 @@ struct NodeBinding {
   __weak NvAppleGpuSurfaceView *view = nil;
   uint32_t surface_id = 0u;
   uint32_t frame_rev = 0u;
-  const OwnedFrame *last_frame_ptr = nullptr;
+  uint64_t last_frame_uid = 0u;
 };
 
 struct PluginSharedState : std::enable_shared_from_this<PluginSharedState> {
   nv::gpu_canvas::FrameStoreRef store;
+  std::atomic<bool> alive{true};
+  std::mutex pending_mutex;
+  std::unordered_set<uint32_t> pending_surfaces;
+  bool dispatch_scheduled = false;
+  // Accessed exclusively on the main thread.
   std::unordered_map<uint32_t, NodeBinding> nodes;
+
+  void drain_pending_on_main() {
+    std::unordered_set<uint32_t> batch;
+    {
+      std::lock_guard<std::mutex> lock(pending_mutex);
+      batch.swap(pending_surfaces);
+      dispatch_scheduled = false;
+    }
+    if (!alive.load(std::memory_order_acquire)) return;
+    for (const uint32_t sid : batch) {
+      refresh_surface(sid);
+    }
+  }
 
   void refresh_surface(uint32_t surface_id) {
     if (surface_id == 0u) return;
     const auto frame = store.latest(surface_id);
+    const uint64_t frame_uid = frame ? frame->uid() : 0u;
     for (auto &[_, binding] : nodes) {
       if (binding.surface_id != surface_id) continue;
       NvAppleGpuSurfaceView *view = binding.view;
       if (view == nil) continue;
-      if (binding.last_frame_ptr == frame.get()) continue;
-      binding.last_frame_ptr = frame.get();
-      [view _nvApplyFrame:frame];
+      if (binding.last_frame_uid == frame_uid && (frame != nullptr || view.layer.contents == nil)) {
+        continue;
+      }
+      if ([view _nvApplyFrame:frame]) {
+        binding.last_frame_uid = frame_uid;
+      } else {
+        binding.last_frame_uid = 0u;
+      }
     }
+  }
+
+  void clear_views_on_main() noexcept {
+    for (auto &[_, binding] : nodes) {
+      if (NvAppleGpuSurfaceView *view = binding.view) {
+        [view nvClearFrame];
+      }
+    }
+    nodes.clear();
   }
 };
 
@@ -223,23 +256,48 @@ class GpuSurfacePlugin final : public nv::apple::NativeViewComponent {
   explicit GpuSurfacePlugin(FrameStore *store)
       : state_(std::make_shared<PluginSharedState>()) {
     FrameStore *resolved = (store != nullptr) ? store : &FrameStore::shared();
+    resolved->set_supported_backings(kAppleSupportedBackings);
     state_->store = resolved->weak_ref();
     std::weak_ptr<PluginSharedState> weak_state = state_;
     observer_id_ = state_->store.add_observer([weak_state](uint32_t surface_id) {
-      dispatch_async(dispatch_get_main_queue(), ^{
-        if (const auto strong = weak_state.lock()) {
-          strong->refresh_surface(surface_id);
+      if (surface_id == 0u) return;
+      const auto strong = weak_state.lock();
+      if (!strong || !strong->alive.load(std::memory_order_acquire)) return;
+      bool should_schedule = false;
+      {
+        std::lock_guard<std::mutex> lock(strong->pending_mutex);
+        strong->pending_surfaces.insert(surface_id);
+        if (!strong->dispatch_scheduled) {
+          strong->dispatch_scheduled = true;
+          should_schedule = true;
         }
-      });
+      }
+      if (should_schedule) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+          if (const auto s = weak_state.lock()) {
+            s->drain_pending_on_main();
+          }
+        });
+      }
     });
   }
 
   ~GpuSurfacePlugin() override {
-    if (state_ && observer_id_ != 0u) {
-      state_->store.remove_observer(observer_id_);
-      observer_id_ = 0u;
+    if (state_) {
+      state_->alive.store(false, std::memory_order_release);
+      if (observer_id_ != 0u) {
+        state_->store.remove_observer(observer_id_);
+        observer_id_ = 0u;
+      }
+      if ([NSThread isMainThread]) {
+        state_->clear_views_on_main();
+      } else {
+        auto state_copy = state_;
+        dispatch_async(dispatch_get_main_queue(), ^{
+          state_copy->clear_views_on_main();
+        });
+      }
     }
-    clear();
   }
 
   uint64_t table_key() const noexcept override { return NV_TABLE_GPU_SURFACE_KEY; }
@@ -275,9 +333,14 @@ class GpuSurfacePlugin final : public nv::apple::NativeViewComponent {
     surfView.nvSurfaceId = surface_id;
 
     const auto frame = (surface_id != 0u) ? state_->store.latest(surface_id) : nullptr;
-    if (surface_changed || binding.last_frame_ptr != frame.get()) {
-      binding.last_frame_ptr = frame.get();
-      [surfView _nvApplyFrame:frame];
+    const uint64_t frame_uid = frame ? frame->uid() : 0u;
+    if (surface_changed || binding.last_frame_uid != frame_uid ||
+        (frame != nullptr && surfView.layer.contents == nil)) {
+      if ([surfView _nvApplyFrame:frame]) {
+        binding.last_frame_uid = frame_uid;
+      } else {
+        binding.last_frame_uid = 0u;
+      }
     }
   }
 
@@ -292,12 +355,14 @@ class GpuSurfacePlugin final : public nv::apple::NativeViewComponent {
 
   void clear() noexcept override {
     if (!state_) return;
-    for (auto &[_, binding] : state_->nodes) {
-      if (NvAppleGpuSurfaceView *view = binding.view) {
-        [view nvClearFrame];
-      }
+    if ([NSThread isMainThread]) {
+      state_->clear_views_on_main();
+    } else {
+      auto state_copy = state_;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        state_copy->clear_views_on_main();
+      });
     }
-    state_->nodes.clear();
   }
 
  private:

@@ -7,13 +7,18 @@
 #include <QCoreApplication>
 #include <QImage>
 #include <QMetaObject>
+#include <QObject>
 #include <QPainter>
 #include <QRectF>
 
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <memory>
 #include <utility>
+
+static_assert(std::endian::native == std::endian::little,
+              "QtGpuSurfacePaintComponent assumes little-endian ARGB32/BGRA8 byte layout");
 
 namespace nv::gpu_canvas::qt {
 
@@ -21,26 +26,69 @@ namespace {
 
 using nv::gpu_canvas::CpuPixelView;
 using nv::gpu_canvas::FrameStore;
+using nv::gpu_canvas::GpuBackingMask;
 using nv::hybrid::GpuSurfacePixelFormat;
 
 }  // namespace
 
+GpuBackingMask qt_supported_backings() noexcept {
+#if defined(__APPLE__)
+  return GpuBackingMask::IoSurface | GpuBackingMask::Cpu;
+#else
+  return GpuBackingMask::Cpu;
+#endif
+}
+
 QtGpuSurfacePaintComponent::QtGpuSurfacePaintComponent(FrameStore* store)
-    : store_((store != nullptr ? store : &FrameStore::shared())->weak_ref()),
+    : store_([store]() {
+        FrameStore* resolved = (store != nullptr) ? store : &FrameStore::shared();
+        resolved->set_supported_backings(qt_supported_backings());
+        return resolved->weak_ref();
+      }()),
       bridge_(std::make_shared<ObserverBridge>()) {
   bridge_->owner = this;
+  QCoreApplication* app = QCoreApplication::instance();
+  bridge_->app = app;
   std::weak_ptr<ObserverBridge> weak_bridge = bridge_;
+  if (app != nullptr) {
+    auto clear_app = [weak_bridge]() {
+      if (const auto strong = weak_bridge.lock()) {
+        std::lock_guard<std::mutex> lock(strong->mutex);
+        strong->app = nullptr;
+      }
+    };
+    app_quit_conn_ =
+        QObject::connect(app, &QCoreApplication::aboutToQuit, app, clear_app, Qt::DirectConnection);
+    app_destroyed_conn_ =
+        QObject::connect(app, &QObject::destroyed, app, clear_app, Qt::DirectConnection);
+  }
+
   observer_id_ = store_.add_observer([weak_bridge](uint32_t surface_id) {
+    if (surface_id == 0u) return;
     auto strong = weak_bridge.lock();
-    if (!strong || !strong->alive.load(std::memory_order_acquire)) return;
-    QCoreApplication* app = QCoreApplication::instance();
-    if (app == nullptr) return;
+    if (!strong) return;
+    // Hold `bridge->mutex` across `QMetaObject::invokeMethod(..., Qt::QueuedConnection)` so
+    // `QCoreApplication::destroyed` cannot free `app` concurrently while posting the queued event.
+    std::lock_guard<std::mutex> lock(strong->mutex);
+    if (!strong->alive || strong->app == nullptr || QCoreApplication::closingDown()) return;
+    strong->pending_surfaces.insert(surface_id);
+    if (strong->queued) return;
+    strong->queued = true;
+    QCoreApplication* target_app = strong->app;
     QMetaObject::invokeMethod(
-        app,
-        [strong = std::move(strong), surface_id]() {
-          if (strong->alive.load(std::memory_order_acquire) && strong->owner != nullptr) {
-            strong->owner->invalidate_surface(surface_id);
+        target_app,
+        [strong]() {
+          QtGpuSurfacePaintComponent* owner = nullptr;
+          {
+            std::lock_guard<std::mutex> inner_lock(strong->mutex);
+            if (!strong->alive || strong->owner == nullptr) {
+              strong->pending_surfaces.clear();
+              strong->queued = false;
+              return;
+            }
+            owner = strong->owner;
           }
+          owner->drain_pending_on_gui();
         },
         Qt::QueuedConnection);
   });
@@ -48,14 +96,31 @@ QtGpuSurfacePaintComponent::QtGpuSurfacePaintComponent(FrameStore* store)
 
 QtGpuSurfacePaintComponent::~QtGpuSurfacePaintComponent() {
   if (bridge_) {
-    bridge_->alive.store(false, std::memory_order_release);
+    std::lock_guard<std::mutex> lock(bridge_->mutex);
+    bridge_->alive = false;
     bridge_->owner = nullptr;
+    bridge_->app = nullptr;
+    bridge_->pending_surfaces.clear();
   }
+  QObject::disconnect(app_quit_conn_);
+  QObject::disconnect(app_destroyed_conn_);
   if (observer_id_ != 0u) {
     store_.remove_observer(observer_id_);
     observer_id_ = 0u;
   }
   clear();
+}
+
+void QtGpuSurfacePaintComponent::drain_pending_on_gui() {
+  std::unordered_set<uint32_t> batch;
+  {
+    std::lock_guard<std::mutex> lock(bridge_->mutex);
+    batch.swap(bridge_->pending_surfaces);
+    bridge_->queued = false;
+  }
+  for (const uint32_t sid : batch) {
+    invalidate_surface(sid);
+  }
 }
 
 void QtGpuSurfacePaintComponent::prepare_batch(const host::SceneReader& scene,

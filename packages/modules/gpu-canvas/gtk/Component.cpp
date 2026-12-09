@@ -14,12 +14,17 @@ namespace {
 using nv::gpu_canvas::CpuPixelView;
 using nv::gpu_canvas::FrameKind;
 using nv::gpu_canvas::FrameStore;
+using nv::gpu_canvas::GpuBackingMask;
 using nv::gpu_canvas::OwnedFrame;
 using nv::hybrid::GpuSurfacePixelFormat;
 
 #if GTK_CHECK_VERSION(4, 14, 0) && defined(__linux__)
 constexpr uint32_t kDrmFormatArgb8888 = 0x34325241u;  // 'AR24' -> B8G8R8A8 little-endian
 constexpr uint32_t kDrmFormatAbgr8888 = 0x34324241u;  // 'AB24' -> R8G8B8A8 little-endian
+
+void destroy_owned_frame_holder(gpointer data) noexcept {
+  delete static_cast<std::shared_ptr<const OwnedFrame>*>(data);
+}
 
 GdkTexture* try_build_dmabuf_texture(const std::shared_ptr<const OwnedFrame>& frame) {
   if (!frame || frame->kind() != FrameKind::DmaBuf || frame->dmabuf_fd() < 0) return nullptr;
@@ -42,10 +47,17 @@ GdkTexture* try_build_dmabuf_texture(const std::shared_ptr<const OwnedFrame>& fr
   gdk_dmabuf_texture_builder_set_offset(builder, 0u, 0u);
   gdk_dmabuf_texture_builder_set_stride(builder, 0u, frame->stride_bytes());
 
+  // Retain `OwnedFrame` (and its duplicated DMA-BUF FD) for the exact lifetime of the `GdkTexture`.
+  // GTK4 does NOT invoke the destroy notify on failure, so delete `holder` when `tex == nullptr`.
+  auto* holder = new std::shared_ptr<const OwnedFrame>(frame);
   GError* err = nullptr;
-  GdkTexture* tex = gdk_dmabuf_texture_builder_build(builder, nullptr, nullptr, &err);
+  GdkTexture* tex =
+      gdk_dmabuf_texture_builder_build(builder, &destroy_owned_frame_holder, holder, &err);
   g_clear_error(&err);
   g_object_unref(builder);
+  if (tex == nullptr) {
+    delete holder;
+  }
   return tex;
 }
 #endif
@@ -73,44 +85,72 @@ GdkTexture* build_texture_for_frame(const std::shared_ptr<const OwnedFrame>& fra
   return tex;
 }
 
-struct IdleRefreshPayload {
+struct IdleDrainPayload {
   std::shared_ptr<void> bridge_ref;
-  void (*invoke)(void*, uint32_t) = nullptr;
-  uint32_t surface_id = 0u;
+  void (*invoke)(void*) = nullptr;
 };
 
-gboolean on_idle_refresh(gpointer data) {
-  auto* payload = static_cast<IdleRefreshPayload*>(data);
+gboolean on_idle_drain(gpointer data) {
+  auto* payload = static_cast<IdleDrainPayload*>(data);
   if (payload != nullptr && payload->invoke != nullptr && payload->bridge_ref) {
-    payload->invoke(payload->bridge_ref.get(), payload->surface_id);
+    payload->invoke(payload->bridge_ref.get());
   }
   return G_SOURCE_REMOVE;
 }
 
 void destroy_idle_payload(gpointer data) {
-  delete static_cast<IdleRefreshPayload*>(data);
+  delete static_cast<IdleDrainPayload*>(data);
 }
 
 }  // namespace
 
+GpuBackingMask gtk_supported_backings() noexcept {
+#if GTK_CHECK_VERSION(4, 14, 0) && defined(__linux__)
+  return GpuBackingMask::DmaBuf | GpuBackingMask::Cpu;
+#elif defined(__APPLE__)
+  return GpuBackingMask::IoSurface | GpuBackingMask::Cpu;
+#else
+  return GpuBackingMask::Cpu;
+#endif
+}
+
 GtkGpuSurfaceComponent::GtkGpuSurfaceComponent(FrameStore* store)
-    : store_((store != nullptr ? store : &FrameStore::shared())->weak_ref()),
+    : store_([store]() {
+        FrameStore* resolved = (store != nullptr) ? store : &FrameStore::shared();
+        resolved->set_supported_backings(gtk_supported_backings());
+        return resolved->weak_ref();
+      }()),
       bridge_(std::make_shared<ObserverBridge>()) {
   bridge_->owner = this;
   std::weak_ptr<ObserverBridge> weak_bridge = bridge_;
   observer_id_ = store_.add_observer([weak_bridge](uint32_t surface_id) {
+    if (surface_id == 0u) return;
     auto strong = weak_bridge.lock();
     if (!strong || !strong->alive.load(std::memory_order_acquire)) return;
-    auto* payload = new IdleRefreshPayload{};
+    bool should_schedule = false;
+    {
+      std::lock_guard<std::mutex> lock(strong->pending_mutex);
+      strong->pending_surfaces.insert(surface_id);
+      if (!strong->idle_scheduled) {
+        strong->idle_scheduled = true;
+        should_schedule = true;
+      }
+    }
+    if (!should_schedule) return;
+    auto* payload = new IdleDrainPayload{};
     payload->bridge_ref = std::move(strong);
-    payload->surface_id = surface_id;
-    payload->invoke = [](void* raw_bridge, uint32_t sid) {
+    payload->invoke = [](void* raw_bridge) {
       auto* b = static_cast<ObserverBridge*>(raw_bridge);
-      if (b != nullptr && b->alive.load(std::memory_order_acquire) && b->owner != nullptr) {
-        b->owner->refresh_surface(sid);
+      if (b == nullptr) return;
+      if (b->alive.load(std::memory_order_acquire) && b->owner != nullptr) {
+        b->owner->drain_pending_on_main();
+      } else {
+        std::lock_guard<std::mutex> lock(b->pending_mutex);
+        b->pending_surfaces.clear();
+        b->idle_scheduled = false;
       }
     };
-    g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, &on_idle_refresh, payload, &destroy_idle_payload);
+    g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, &on_idle_drain, payload, &destroy_idle_payload);
   });
 }
 
@@ -126,6 +166,18 @@ GtkGpuSurfaceComponent::~GtkGpuSurfaceComponent() {
   clear();
 }
 
+void GtkGpuSurfaceComponent::drain_pending_on_main() {
+  std::unordered_set<uint32_t> batch;
+  {
+    std::lock_guard<std::mutex> lock(bridge_->pending_mutex);
+    batch.swap(bridge_->pending_surfaces);
+    bridge_->idle_scheduled = false;
+  }
+  for (const uint32_t sid : batch) {
+    refresh_surface(sid);
+  }
+}
+
 void GtkGpuSurfaceComponent::prepare_batch(const host::SceneReader& scene,
                                            const host::SceneTables&,
                                            const host::TableReader& table,
@@ -136,7 +188,6 @@ void GtkGpuSurfaceComponent::prepare_batch(const host::SceneReader& scene,
                                            host::ResourceLookup,
                                            bool full) {
   if (full) {
-    // Preserve mounted widget pointers for live nodes across full syncs.
     std::unordered_map<uint32_t, NodeEntry> next;
     for (uint32_t r = 0u, n = table.row_count(); r < n; ++r) {
       const auto owner_id = table.owner(r);
@@ -146,15 +197,15 @@ void GtkGpuSurfaceComponent::prepare_batch(const host::SceneReader& scene,
       if (!scene.is_live(idx) || scene.node_id(idx) != nid) continue;
       NodeEntry entry{};
       if (const auto it = entries_.find(nid); it != entries_.end()) {
-        entry = it->second;
+        entry = std::move(it->second);
       }
       const uint32_t new_sid = table.bits(r, NV_TABLE_GPU_SURFACE_SURFACE_ID).value_or(0u);
       if (entry.surface_id != new_sid) {
-        entry.last_frame_ptr = nullptr;
+        entry.last_frame_uid = 0u;
       }
       entry.surface_id = new_sid;
       entry.frame_rev = table.bits(r, NV_TABLE_GPU_SURFACE_FRAME_REV).value_or(0u);
-      next.emplace(nid, entry);
+      next.emplace(nid, std::move(entry));
     }
     entries_ = std::move(next);
     return;
@@ -174,7 +225,7 @@ void GtkGpuSurfaceComponent::prepare_batch(const host::SceneReader& scene,
     NodeEntry& entry = entries_[nid];
     const uint32_t new_sid = table.bits(*row, NV_TABLE_GPU_SURFACE_SURFACE_ID).value_or(0u);
     if (entry.surface_id != new_sid) {
-      entry.last_frame_ptr = nullptr;
+      entry.last_frame_uid = 0u;
     }
     entry.surface_id = new_sid;
     entry.frame_rev = table.bits(*row, NV_TABLE_GPU_SURFACE_FRAME_REV).value_or(0u);
@@ -194,29 +245,41 @@ void GtkGpuSurfaceComponent::mount_batch(nv::gtk::GtkNativeSyncContext&,
 #endif
     *item.handle = w;
     NodeEntry& entry = entries_[item.id];
-    entry.widget = w;
-    entry.last_frame_ptr = nullptr;
+    entry.widget.set(w);
+    entry.last_frame_uid = 0u;
   }
 }
 
 void GtkGpuSurfaceComponent::apply_frame_to_entry(NodeEntry& entry) {
-  if (entry.widget == nullptr || !GTK_IS_PICTURE(entry.widget)) return;
-  const auto frame = (entry.surface_id != 0u) ? store_.latest(entry.surface_id) : nullptr;
-  if (frame.get() == entry.last_frame_ptr &&
-      (frame != nullptr || gtk_picture_get_paintable(GTK_PICTURE(entry.widget)) == nullptr)) {
+  GtkWidget* w = entry.widget.lock();
+  if (w == nullptr) return;
+  if (!GTK_IS_PICTURE(w)) {
+    g_object_unref(w);
     return;
   }
-  entry.last_frame_ptr = frame.get();
+  const auto frame = (entry.surface_id != 0u) ? store_.latest(entry.surface_id) : nullptr;
+  const uint64_t frame_uid = frame ? frame->uid() : 0u;
+  if (frame_uid == entry.last_frame_uid &&
+      (frame != nullptr || gtk_picture_get_paintable(GTK_PICTURE(w)) == nullptr)) {
+    g_object_unref(w);
+    return;
+  }
   if (!frame) {
-    gtk_picture_set_paintable(GTK_PICTURE(entry.widget), nullptr);
+    gtk_picture_set_paintable(GTK_PICTURE(w), nullptr);
+    entry.last_frame_uid = 0u;
+    g_object_unref(w);
     return;
   }
   GdkTexture* tex = build_texture_for_frame(frame);
-  gtk_picture_set_paintable(GTK_PICTURE(entry.widget),
-                            tex != nullptr ? GDK_PAINTABLE(tex) : nullptr);
   if (tex != nullptr) {
+    gtk_picture_set_paintable(GTK_PICTURE(w), GDK_PAINTABLE(tex));
+    entry.last_frame_uid = frame_uid;
     g_object_unref(tex);
+  } else {
+    gtk_picture_set_paintable(GTK_PICTURE(w), nullptr);
+    entry.last_frame_uid = 0u;
   }
+  g_object_unref(w);
 }
 
 void GtkGpuSurfaceComponent::sync_batch(nv::gtk::GtkNativeSyncContext&,
@@ -232,7 +295,7 @@ void GtkGpuSurfaceComponent::sync_batch(nv::gtk::GtkNativeSyncContext&,
     if (item.handle == nullptr || *item.handle == nullptr) continue;
     const auto it = entries_.find(item.id);
     if (it == entries_.end()) continue;
-    it->second.widget = *item.handle;
+    it->second.widget.set(*item.handle);
     apply_frame_to_entry(it->second);
   }
 }
@@ -241,30 +304,40 @@ void GtkGpuSurfaceComponent::unmount_batch(nv::gtk::GtkNativeSyncContext&,
                                            std::span<host::UnmountItem<GtkWidget*>> items) {
   for (const auto& item : items) {
     if (const auto it = entries_.find(item.id); it != entries_.end()) {
-      if (it->second.widget != nullptr && GTK_IS_PICTURE(it->second.widget)) {
-        gtk_picture_set_paintable(GTK_PICTURE(it->second.widget), nullptr);
+      if (GtkWidget* w = it->second.widget.lock()) {
+        if (GTK_IS_PICTURE(w)) {
+          gtk_picture_set_paintable(GTK_PICTURE(w), nullptr);
+        }
+        g_object_unref(w);
       }
-      it->second.widget = nullptr;
-      it->second.last_frame_ptr = nullptr;
+      it->second.widget.set(nullptr);
+      it->second.last_frame_uid = 0u;
     }
   }
 }
 
 void GtkGpuSurfaceComponent::clear() noexcept {
   for (auto& [_, entry] : entries_) {
-    if (entry.widget != nullptr && GTK_IS_PICTURE(entry.widget)) {
-      gtk_picture_set_paintable(GTK_PICTURE(entry.widget), nullptr);
+    if (GtkWidget* w = entry.widget.lock()) {
+      if (GTK_IS_PICTURE(w)) {
+        gtk_picture_set_paintable(GTK_PICTURE(w), nullptr);
+      }
+      g_object_unref(w);
     }
+    entry.widget.set(nullptr);
   }
   entries_.clear();
 }
 
 void GtkGpuSurfaceComponent::prune_resources() noexcept {
   for (auto& [_, entry] : entries_) {
-    if (entry.widget != nullptr && GTK_IS_PICTURE(entry.widget)) {
-      gtk_picture_set_paintable(GTK_PICTURE(entry.widget), nullptr);
+    if (GtkWidget* w = entry.widget.lock()) {
+      if (GTK_IS_PICTURE(w)) {
+        gtk_picture_set_paintable(GTK_PICTURE(w), nullptr);
+      }
+      g_object_unref(w);
     }
-    entry.last_frame_ptr = nullptr;
+    entry.last_frame_uid = 0u;
   }
 }
 

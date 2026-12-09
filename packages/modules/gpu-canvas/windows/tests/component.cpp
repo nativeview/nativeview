@@ -119,6 +119,11 @@ int main() {
   FrameStore* store = host.frame_store();
   WinGpuSurfacePaintComponent comp(store);
   CHECK(comp.table_key() == NV_TABLE_GPU_SURFACE_KEY);
+  CHECK(store->supported_backings() == nv::gpu_canvas::windows::windows_supported_backings());
+  CHECK(!comp.has_live_paint());
+
+  uint32_t last_dirty_sid = 0u;
+  comp.set_on_surface_dirty([&](uint32_t sid) { last_dirty_sid = sid; });
 
   FakeGpuSurfaceScene fake;
   const uint32_t nid = fake.set_surface_node(2u, 33u, 1u);
@@ -136,6 +141,7 @@ int main() {
   comp.prepare_batch(scene, tables, *tbl, {}, {}, {}, binder, {}, inv, true);
   CHECK(comp.surface_id_for(nid) == 33u);
   CHECK(invalidations == 1);
+  CHECK(comp.has_live_paint());
 
   std::vector<uint8_t> px(4u * 4u * 4u, 200u);
   CpuFrameDescriptor cdesc{};
@@ -147,6 +153,20 @@ int main() {
   cdesc.frameSeq = 1u;
   host.publishCpuFrame(NvSurfaceToken{1u, 1u}, cdesc, px);
   CHECK(store->latest(33u) != nullptr);
+  CHECK(last_dirty_sid == 33u);
+
+  // Observer records dirty surface and `invalidate_live_nodes` invalidates bound node.
+  comp.invalidate_live_nodes(inv);
+  CHECK(invalidations == 2);
+  // Second drain with no new publishes is a no-op.
+  comp.invalidate_live_nodes(inv);
+  CHECK(invalidations == 2);
+
+  // Surface teardown also triggers observer -> invalidation.
+  host.onSurfaceTeardown(NvSurfaceToken{1u, 1u});
+  CHECK(store->latest(33u) == nullptr);
+  comp.invalidate_live_nodes(inv);
+  CHECK(invalidations == 3);
 
   // Null render target must return false cleanly without crashing.
   nv::win::WinPaintContext null_ctx{};
@@ -159,6 +179,15 @@ int main() {
 
   comp.clear();
   CHECK(comp.surface_id_for(nid) == 0u);
+  CHECK(!comp.has_live_paint());
+
+  // Destroying a component before its FrameStore removes its observer cleanly (no UAF).
+  {
+    WinGpuSurfacePaintComponent ephemeral(store);
+    ephemeral.set_on_surface_dirty([](uint32_t) {});
+  }
+  host.publishCpuFrame(NvSurfaceToken{1u, 1u}, cdesc, px);
+  host.onSurfaceTeardown(NvSurfaceToken{1u, 1u});
 
   if (g_failures > 0) {
     std::fprintf(stderr, "windows_gpu_surface_test: %d failure(s)\n", g_failures);
