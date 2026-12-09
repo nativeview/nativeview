@@ -35,6 +35,8 @@ tungstenite = { workspace = true }
 nativeview-abi = { workspace = true }
 nativeview-resources = { workspace = true }
 nativeview-store = { workspace = true }
+nativeview-style = { workspace = true }
+nativeview-style-syntax = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-engine = { workspace = true }
 nativeview-view-syntax = { workspace = true }
@@ -52,9 +54,10 @@ nativeview-system-env = { workspace = true }
 nativeview-backend-headless = { workspace = true }
 nativeview-hot-reload = { workspace = true }
 nativeview-reactive = { workspace = true }
-nativeview-style = { workspace = true }
 nativeview-test-support = { workspace = true }
 nativeview-view = { workspace = true, features = ["macros", "hot-reload"] }
+syn = { workspace = true }
+tempfile = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 nativeview-workspace-hack = { workspace = true }

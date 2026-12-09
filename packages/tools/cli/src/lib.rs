@@ -27,6 +27,8 @@
 //! | `nv sdk` | Inspect or install prebuilt NativeView C++/host SDK archives |
 //! | `nv codegen` | Generate 6-language Direct-FFI hybrid bindings (`hybrid`, `import-rn`, `export`) |
 //! | `nv docs` | Check, build, or live-preview a `nativeview-docs` documentation site |
+//! | `nv add <component...>` | Copy editable `recipe!`-styled UI component sources into `src/ui` |
+//! | `nv theme import <file.css>` | Import Tailwind v4 / shadcn / Uniwind CSS themes into Rust with WCAG contrast checks |
 //! | `nv cache` | Inspect, configure, and pull from the remote OCI (`ghcr.io/nativeview/kache-cache`) or S3/R2 `kache` cache |
 //! | `nv doctor` | Diagnose local toolchains and platform host prerequisites |
 //!
@@ -48,6 +50,8 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+/// Copy-in component recipe generator (`nv add`).
+pub mod add;
 /// Cargo metadata, `CARGO_TARGET_DIR`, and `NvSdkRoot` environment discovery helpers.
 pub mod cargo_env;
 /// Multi-language hybrid binding and RN/Flutter/SwiftUI/Compose export drivers.
@@ -59,6 +63,8 @@ pub mod manifest;
 pub mod pair_host;
 #[path = "pair/host_reg.rs"]
 mod pair_host_reg;
+/// CSS theme importer and WCAG contrast auditor (`nv theme import`).
+pub mod theme;
 /// Incremental source-to-hot-patch diffing for Tier-1 hot reload.
 pub mod hot_diff;
 /// `view!` AST structural diffing for sub-second hot reload patches.

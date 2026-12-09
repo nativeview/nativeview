@@ -547,4 +547,67 @@ fn cli_parses_codegen_docs_build_run_sdk_and_errors() {
         Cli::try_parse_from(["nv", "init", "--no-cache"]).unwrap().command,
         Commands::Init { no_cache: true, .. }
     ));
+
+    // `nv add` subcommand
+    match Cli::try_parse_from(["nv", "add", "--list"]).unwrap().command {
+        Commands::Add(args) => {
+            assert!(args.list);
+            assert!(args.components.is_empty());
+            assert_eq!(args.dir, PathBuf::from("src/ui"));
+            assert!(!args.force);
+            assert!(!args.dry_run);
+        }
+        _ => panic!("expected Add --list"),
+    }
+    match Cli::try_parse_from([
+        "nv",
+        "add",
+        "button",
+        "card",
+        "--dir",
+        "crates/app/src/ui",
+        "--force",
+        "--dry-run",
+    ])
+    .unwrap()
+    .command
+    {
+        Commands::Add(args) => {
+            assert!(!args.list);
+            assert_eq!(args.components, vec!["button", "card"]);
+            assert_eq!(args.dir, PathBuf::from("crates/app/src/ui"));
+            assert!(args.force);
+            assert!(args.dry_run);
+        }
+        _ => panic!("expected Add with components and flags"),
+    }
+
+    // `nv theme import` subcommand
+    match Cli::try_parse_from([
+        "nv",
+        "theme",
+        "import",
+        "assets/globals.css",
+        "--out",
+        "src/theme.rs",
+        "--name",
+        "brand",
+        "--check-contrast",
+        "--strict",
+    ])
+    .unwrap()
+    .command
+    {
+        Commands::Theme {
+            action: crate::theme::ThemeAction::Import(args),
+        } => {
+            assert_eq!(args.css_path, PathBuf::from("assets/globals.css"));
+            assert_eq!(args.out, Some(PathBuf::from("src/theme.rs")));
+            assert_eq!(args.name.as_deref(), Some("brand"));
+            assert!(args.check_contrast);
+            assert!(args.strict);
+        }
+        _ => panic!("expected Theme::Import"),
+    }
+    assert!(Cli::try_parse_from(["nv", "theme", "import"]).is_err());
 }

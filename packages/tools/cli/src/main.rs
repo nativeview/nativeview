@@ -12,6 +12,8 @@
 //! - `nv codegen`   — hybrid FFI, React Native import, and multi-target component export codegen.
 //! - `nv docs`      — validates, statically builds (SSR + WASM), and serves NV documentation sites.
 //! - `nv icons`     — compiles Iconify JSON sets / SVG directories into zero-cost binary `.nvpack`s.
+//! - `nv add`       — copies editable `recipe!`-styled UI component sources into `src/ui`.
+//! - `nv theme`     — imports Tailwind v4 / shadcn / Uniwind CSS themes into Rust with WCAG contrast checks.
 //! - `nv cache`     — inspects, configures, and pulls from the remote OCI (`ghcr.io/nativeview/kache-cache`) or S3/R2 `kache` cache.
 //! - `nv doctor`    — verifies Rust targets, CMake/Ninja, Xcode/Android/Flutter/Swift SDKs, and caches.
 
@@ -27,12 +29,13 @@ mod sdk;
 mod static_http;
 mod web_shell;
 
-pub(crate) use nativeview_cli::{cargo_env, codegen, manifest, hot_diff};
+pub(crate) use nativeview_cli::{add, cargo_env, codegen, hot_diff, manifest, theme};
 
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 
+use crate::add::AddArgs;
 use crate::build::{AppBuildOptions, AppRunOptions, XcframeworkOptions};
 use crate::cache::CacheAction;
 use crate::cargo_env::sdk::CLI_VERSION;
@@ -43,6 +46,7 @@ use crate::icons::IconsAction;
 use crate::new::{NewAction, ScaffoldCacheOptions};
 use crate::pair::PairOptions;
 use crate::sdk::SdkAction;
+use crate::theme::ThemeAction;
 
 #[derive(Parser)]
 #[command(name = "nv", version, about = "Native View Engine developer CLI")]
@@ -340,6 +344,13 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         action: IconsAction,
     },
+    /// Copy editable `recipe!`-styled UI component sources into `src/ui`.
+    Add(AddArgs),
+    /// Import Tailwind v4 / shadcn / Uniwind CSS themes into Rust with WCAG contrast checks.
+    Theme {
+        #[command(subcommand)]
+        action: ThemeAction,
+    },
     /// Inspect, configure, and pull from the remote OCI (`ghcr.io/nativeview/kache-cache`) or S3/R2 `kache` build cache.
     Cache {
         #[command(subcommand)]
@@ -521,116 +532,34 @@ fn main() {
             }
         }
         Commands::Pair {
-            dylib,
-            package,
-            host,
-            udp_port,
-            ws_port,
-            token,
-            width,
-            height,
-            fps,
+            dylib, package, host, udp_port, ws_port, token, width, height, fps,
         } => pair::cmd_pair(PairOptions {
-            dylib,
-            package,
-            host,
-            udp_port,
-            ws_port,
-            token,
-            width,
-            height,
-            fps,
+            dylib, package, host, udp_port, ws_port, token, width, height, fps,
         }),
         Commands::Build {
-            app_path,
-            package,
-            target,
-            shell,
-            kit,
-            platforms,
-            release,
-            out,
-            sdk_root,
-            team,
-            pair_only,
-            xcode_only,
-            open,
-            dry_run,
+            app_path, package, target, shell, kit, platforms, release, out, sdk_root,
+            team, pair_only, xcode_only, open, dry_run,
         } => build::cmd_build(AppBuildOptions {
-            app_path,
-            package,
-            target,
-            shell,
-            kit,
-            platforms,
-            release,
-            out,
-            sdk_root,
-            team,
-            pair_only,
-            xcode_only,
-            open,
-            dry_run,
+            app_path, package, target, shell, kit, platforms, release, out, sdk_root,
+            team, pair_only, xcode_only, open, dry_run,
         }),
         Commands::Run {
-            app_path,
-            package,
-            target,
-            shell,
-            release,
-            sdk_root,
-            http_port,
-            direct,
-            device,
-            team,
-            headless,
-            pair_only,
-            pair_uri,
-            pair_dev,
-            dry_run,
-            shell_args,
+            app_path, package, target, shell, release, sdk_root, http_port, direct,
+            device, team, headless, pair_only, pair_uri, pair_dev, dry_run, shell_args,
         } => build::cmd_run(AppRunOptions {
-            app_path,
-            package,
-            target,
-            shell,
-            release,
-            sdk_root,
-            http_port,
-            direct,
-            device,
-            team,
-            headless,
-            pair_only,
-            pair_uri,
-            pair_dev,
-            dry_run,
-            shell_args,
+            app_path, package, target, shell, release, sdk_root, http_port, direct,
+            device, team, headless, pair_only, pair_uri, pair_dev, dry_run, shell_args,
         }),
         Commands::Xcframework {
-            targets,
-            package,
-            lib_name,
-            release,
-            toolchain,
-            xcframework,
-            headers,
-            target_dir,
-            dry_run,
+            targets, package, lib_name, release, toolchain, xcframework, headers, target_dir, dry_run,
         } => build::cmd_xcframework(XcframeworkOptions {
-            targets,
-            package,
-            lib_name,
-            release,
-            toolchain,
-            xcframework,
-            headers,
-            target_dir,
-            dry_run,
+            targets, package, lib_name, release, toolchain, xcframework, headers, target_dir, dry_run,
         }),
         Commands::Codegen { action } => codegen::cmd_codegen(action),
         Commands::Docs { action } => docs::cmd_docs(action),
         Commands::Icons { action } => icons::cmd_icons(action),
+        Commands::Add(args) => add::cmd_add(args),
+        Commands::Theme { action } => theme::cmd_theme(action),
         Commands::Cache { action } => cache::cmd_cache(action),
     }
 }
