@@ -29,6 +29,13 @@ inline int nv_win_scene_resource_lookup(void* ctx, uint32_t resource_id, uint64_
   return 1;
 }
 
+inline int nv_win_scene_native_semantics_lookup(void* ctx, uint32_t node_id, uint8_t* out_disabled,
+                                                uint8_t* out_busy, int16_t* out_default_role,
+                                                int8_t* out_focusable) {
+  return nv::win::lookup_native_semantics(static_cast<const NvWinVisualTree*>(ctx), node_id,
+                                          out_disabled, out_busy, out_default_role, out_focusable);
+}
+
 inline WinA11yActionKind map_a11y_action_kind(uint32_t raw_kind) noexcept {
   switch (raw_kind) {
     case NV_A11Y_WIN_ACTION_CLICK: return WinA11yActionKind::Click;
@@ -77,11 +84,14 @@ class AccessKitWinA11yProvider final : public WinA11yProvider {
     return false;
   }
   void set_window_focus(bool focused) noexcept override { if (handle_ != nullptr) nv_a11y_win_set_window_focus(handle_, focused ? 1 : 0); }
-  void sync_scene(const host::RuntimeSceneGuard& guard, uint32_t focused_node_id,
-                  float scale_factor, const char* window_title_utf8) noexcept override {
+  void sync_scene(const host::RuntimeSceneGuard& guard, const NvWinVisualTree* visual_tree,
+                  uint32_t focused_node_id, float scale_factor,
+                  const char* window_title_utf8) noexcept override {
     if (handle_ == nullptr || !nv_a11y_win_is_active(handle_)) return;
     (void)nv_a11y_win_sync_scene(handle_, &guard.raw(), &nv_win_scene_resource_lookup,
-                                  const_cast<host::RuntimeSceneGuard*>(&guard), focused_node_id,
+                                  const_cast<host::RuntimeSceneGuard*>(&guard),
+                                  &nv_win_scene_native_semantics_lookup,
+                                  const_cast<NvWinVisualTree*>(visual_tree), focused_node_id,
                                   scale_factor, window_title_utf8);
   }
 

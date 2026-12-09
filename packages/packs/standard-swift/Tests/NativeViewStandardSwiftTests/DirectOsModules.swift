@@ -180,10 +180,12 @@ final class NvDirectOsModulesTests: XCTestCase {
         #endif
         XCTAssertThrowsError(try linking.canOpenUrl(surface: emptySurface, url: "not a valid url"))
         XCTAssertThrowsError(try linking.canOpenUrl(surface: emptySurface, url: "https:"))
-        XCTAssertNil(try linking.takePendingUrl(surface: emptySurface))
-        _ = linking.handleIncomingUrl("nv://swift/open?k=1")
-        XCTAssertEqual(try linking.takePendingUrl(surface: emptySurface), "nv://swift/open?k=1")
-        XCTAssertNil(try linking.takePendingUrl(surface: emptySurface))
+        if AppleLinkingHost.isRuntimeBound {
+            XCTAssertNil(try linking.takePendingUrl(surface: emptySurface))
+            _ = linking.handleIncomingUrl("nv://swift/open?k=1")
+            XCTAssertEqual(try linking.takePendingUrl(surface: emptySurface), "nv://swift/open?k=1")
+            XCTAssertNil(try linking.takePendingUrl(surface: emptySurface))
+        }
 
         // 5. SystemEnv (real NSAppearance/Locale snapshot)
         let sysEnv = AppleSystemEnvHost()
@@ -217,6 +219,10 @@ final class NvDirectOsModulesTests: XCTestCase {
     /// `NvDirectOsModules.handleIncomingUrl` (SwiftUI `.onOpenURL`) feeds the one Linking queue;
     /// queue semantics themselves are checked by the linking package's contract tests.
     func testOnOpenUrlForwardsIntoLinkingQueue() throws {
+        try XCTSkipUnless(
+            AppleLinkingHost.isRuntimeBound,
+            "libnv_runtime.dylib not found; set NV_RUNTIME_LIB or run `cargo build -p nativeview-runtime-cdylib`"
+        )
         let modules = NvDirectOsModules(applyMenuToNSApp: false)
         let surface = NvSurfaceToken(surface_id: 4, reload_gen: 0)
         XCTAssertEqual(modules.handleIncomingUrl(URL(string: "nv://swiftui/route?x=1")!, target: surface), 0)

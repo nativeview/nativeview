@@ -62,9 +62,34 @@ public enum NvNativeComponentPlaceholderStyle {
     /// Packed engine RGBA (`r | g << 8 | b << 16 | a << 24`) placeholder border & label color.
     public static let strokeRgba: UInt32 = UInt32(truncatingIfNeeded: NvNativeComponentPolicy.nativeComponentPlaceholderStrokeRgba)
 
+    /// Returns `name` bounded to `maxNameBytes` UTF-8 bytes (on a scalar boundary) for safe
+    /// placeholder labels, diagnostics, and warned-name deduplication.
+    public static func boundedName(for name: String) -> String {
+        if name.isEmpty { return "" }
+        if name.utf8.count <= maxNameBytes { return name }
+        var out = ""
+        var bytes = 0
+        for scalar in name.unicodeScalars {
+            let len = scalar.utf8.count
+            if bytes + len > maxNameBytes { break }
+            out.unicodeScalars.append(scalar)
+            bytes += len
+        }
+        return out + "…"
+    }
+
+    /// Bounded deduplication key for warned-name tracking (collapses empty and oversized names so
+    /// arbitrary invalid inputs cannot grow warning caches unboundedly).
+    public static func warningKey(for name: String) -> String {
+        let count = name.utf8.count
+        if count == 0 { return "<empty>" }
+        if count > maxNameBytes { return "<oversized:\(boundedName(for: name))>" }
+        return name
+    }
+
     /// Canonical placeholder label shown when no factory is registered for `name`.
     public static func label(for name: String) -> String {
-        "Unregistered native component: \(name)"
+        "Unregistered native component: \(boundedName(for: name))"
     }
 }
 

@@ -305,5 +305,94 @@ final class NativeComponentSwiftUITests: XCTestCase {
         XCTAssertNil(weakSwitchView, "unmounted CustomSwitch view must deallocate with zero retain cycles")
         XCTAssertNil(weakHostView, "NvNativeComponentHostView must deallocate with zero retain cycles")
     }
+
+    @MainActor
+    func testA11yFallbackOnlyWhenUnregisteredAndFactoryReplacementUnregisterControllerRebind() throws {
+        let _ = NSApplication.shared
+
+        let reg = NvNativeComponentRegistry()
+        let factoryA = SpyComponentFactory()
+        let factoryB = SpyComponentFactory()
+        reg.register(factoryA, forName: "RatingCard")
+
+        let root = d.addNode(rect: CGRect(x: 0, y: 0, width: 320, height: 160))
+        let regNode = d.addNode(parent: root, rect: CGRect(x: 10, y: 10, width: 140, height: 60))
+        let unregNode = d.addNode(parent: root, rect: CGRect(x: 160, y: 10, width: 140, height: 60))
+        d.setChildren(root, [regNode, unregNode])
+        putNativeComponentRow(d, node: regNode, component: "RatingCard")
+        putNativeComponentRow(d, node: unregNode, component: "MissingCard")
+
+        let overlay = NvNativeComponentOverlayComponent(registry: reg)
+        let components = NvSwiftUIComponentRegistry(overlays: [overlay])
+        let controller1 = try d.makeController(surfaceId: 103, components: components)
+        let controller2 = try d.makeController(surfaceId: 104, components: components)
+        controller1.store.sync()
+        controller2.store.sync()
+
+        // 1. Registered node without nv.accessibility label must NOT fall back to "Unregistered...".
+        let descs = controller1.store.nativeComponents()
+        let regDesc = try XCTUnwrap(descs.first(where: { $0.id == regNode }))
+        let unregDesc = try XCTUnwrap(descs.first(where: { $0.id == unregNode }))
+        XCTAssertEqual(regDesc.accessibilityLabel, "", "registered component must not leak unregistered placeholder label")
+        XCTAssertEqual(unregDesc.accessibilityLabel, "Unregistered native component: MissingCard")
+
+        let a11yElements = controller1.store.accessibilityElements()
+        XCTAssertFalse(
+            a11yElements.contains(where: { $0.id == regNode && $0.label.contains("Unregistered") }),
+            "accessibilityInfo must not attach unregistered label to registered component"
+        )
+        XCTAssertTrue(
+            a11yElements.contains(where: { $0.id == unregNode && $0.label == "Unregistered native component: MissingCard" })
+        )
+
+        // 2. Host view handles explicit a11y label/hint, controller rebinding, factory replacement, and unregistration.
+        let host = NvNativeComponentHostView(frame: CGRect(x: 0, y: 0, width: 140, height: 60), registry: reg)
+        host.apply(descriptor: regDesc, controller: controller1)
+        XCTAssertEqual(factoryA.createdCount, 1)
+        XCTAssertNil(host.accessibilityLabel(), "unset descriptor label must not overwrite host a11y label")
+        let viewA = try XCTUnwrap(factoryA.lastView)
+        let emitA = try XCTUnwrap(viewA.storedEmit)
+
+        // Main-thread emit returns actual Bool and routes to controller1 (surfaceId 103).
+        d.dispatchedBatches.removeAll()
+        XCTAssertTrue(emitA("onPing", Data()))
+        XCTAssertEqual(d.dispatchedBatches.flatMap { $0 }.last?.surfaceId, 103)
+
+        // Controller replacement rebinds emit gate without remounting the view.
+        host.apply(descriptor: regDesc, controller: controller2)
+        XCTAssertEqual(factoryA.createdCount, 1, "controller swap must rebind gate in-place")
+        XCTAssertEqual(factoryA.releasedCount, 0)
+        d.dispatchedBatches.removeAll()
+        XCTAssertTrue(emitA("onPingAfterRebind", Data()))
+        XCTAssertEqual(d.dispatchedBatches.flatMap { $0 }.last?.surfaceId, 104)
+
+        // Explicit a11y label & hint apply cleanly to the host view.
+        let labeledDesc = NvNativeComponentDescriptor(
+            id: regNode,
+            frame: regDesc.frame,
+            visibleClip: nil,
+            cornerRadius: 0,
+            model: regDesc.model,
+            accessibilityLabel: "User rating",
+            accessibilityHint: "Swipe to adjust"
+        )
+        host.apply(descriptor: labeledDesc, controller: controller2)
+        XCTAssertEqual(host.accessibilityLabel(), "User rating")
+        XCTAssertEqual(host.accessibilityHelp(), "Swipe to adjust")
+
+        // Factory replacement triggers remount from factoryA -> factoryB.
+        reg.register(factoryB, forName: "RatingCard")
+        host.apply(descriptor: regDesc, controller: controller2)
+        XCTAssertEqual(factoryA.releasedCount, 1)
+        XCTAssertEqual(factoryB.createdCount, 1)
+        XCTAssertFalse(emitA("onStaleA", Data()), "emit from replaced factory view must return false")
+
+        // Factory unregistration tears down factoryB view and mounts placeholder.
+        reg.unregister(name: "RatingCard")
+        host.apply(descriptor: regDesc, controller: controller2)
+        XCTAssertEqual(factoryB.releasedCount, 1)
+        XCTAssertTrue(host.isPlaceholder)
+        host.detach()
+    }
     #endif
 }

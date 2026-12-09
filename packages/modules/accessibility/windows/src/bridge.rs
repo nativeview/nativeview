@@ -32,6 +32,33 @@ impl ResourceReader for NoopResources {
     }
 }
 
+/// Optional plugin-supplied native semantics (`WinNativeSemantics`) layered as fallback onto a
+/// mirrored node when explicit `nv.accessibility` / `nv.interaction` fields are absent.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NativeNodeSemantics {
+    pub disabled: bool,
+    pub busy: bool,
+    pub default_role: Option<u8>,
+    pub focusable: Option<bool>,
+}
+
+/// Callback interface borrowing plugin-supplied [`NativeNodeSemantics`] from the Windows visual
+/// tree during [`WinA11yBridge::sync_scene_with_native_semantics`].
+pub trait NativeSemanticsReader {
+    fn read(&self, node_id: u32) -> Option<NativeNodeSemantics>;
+}
+
+/// No-op [`NativeSemanticsReader`] for callers without a host visual tree.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoopNativeSemantics;
+
+impl NativeSemanticsReader for NoopNativeSemantics {
+    #[inline]
+    fn read(&self, _node_id: u32) -> Option<NativeNodeSemantics> {
+        None
+    }
+}
+
 /// Platform-independent incremental mirror from flat C-ABI [`NvSceneView`] snapshots to
 /// [`AccessKitTreeBridge`].
 ///
@@ -153,6 +180,35 @@ impl WinA11yBridge {
         scale_factor: f32,
         window_title: &str,
     ) -> Option<TreeUpdate> {
+        // SAFETY: delegated to caller's `NvSceneView` contract.
+        unsafe {
+            self.sync_scene_with_native_semantics(
+                scene,
+                resources,
+                &NoopNativeSemantics,
+                focused_node_id,
+                scale_factor,
+                window_title,
+            )
+        }
+    }
+
+    /// Like [`Self::sync_scene`], additionally layering plugin-supplied [`NativeNodeSemantics`]
+    /// fallbacks (`default_role`, `busy`, `disabled`, `focusable`) onto mirrored nodes when
+    /// explicit `nv.accessibility` / `nv.interaction` properties are unset.
+    ///
+    /// # Safety
+    ///
+    /// Same `NvSceneView` safety contract as [`Self::sync_scene`].
+    pub unsafe fn sync_scene_with_native_semantics(
+        &mut self,
+        scene: &NvSceneView,
+        resources: &dyn ResourceReader,
+        native_semantics: &dyn NativeSemanticsReader,
+        focused_node_id: u32,
+        scale_factor: f32,
+        window_title: &str,
+    ) -> Option<TreeUpdate> {
         if !self.bridge.is_active() {
             return None;
         }
@@ -161,6 +217,7 @@ impl WinA11yBridge {
             self.mirror_scene_inner(
                 scene,
                 resources,
+                native_semantics,
                 focused_node_id,
                 scale_factor,
                 window_title,
@@ -202,6 +259,33 @@ impl WinA11yBridge {
         scale_factor: f32,
         window_title: &str,
     ) -> bool {
+        // SAFETY: delegated to caller's `NvSceneView` contract.
+        unsafe {
+            self.mirror_only_with_native_semantics(
+                scene,
+                resources,
+                &NoopNativeSemantics,
+                focused_node_id,
+                scale_factor,
+                window_title,
+            )
+        }
+    }
+
+    /// Like [`Self::mirror_only`], layering [`NativeNodeSemantics`] fallbacks into the replica.
+    ///
+    /// # Safety
+    ///
+    /// Same `NvSceneView` safety contract as [`Self::sync_scene`].
+    pub unsafe fn mirror_only_with_native_semantics(
+        &mut self,
+        scene: &NvSceneView,
+        resources: &dyn ResourceReader,
+        native_semantics: &dyn NativeSemanticsReader,
+        focused_node_id: u32,
+        scale_factor: f32,
+        window_title: &str,
+    ) -> bool {
         if !self.bridge.is_active() {
             return false;
         }
@@ -211,6 +295,7 @@ impl WinA11yBridge {
                 self.mirror_scene_inner(
                     scene,
                     resources,
+                    native_semantics,
                     focused_node_id,
                     scale_factor,
                     window_title,
@@ -224,6 +309,7 @@ impl WinA11yBridge {
         &mut self,
         scene: &NvSceneView,
         resources: &dyn ResourceReader,
+        native_semantics: &dyn NativeSemanticsReader,
         focused_node_id: u32,
         scale_factor: f32,
         window_title: &str,
@@ -297,7 +383,14 @@ impl WinA11yBridge {
             self.geo.overlays.clear();
             self.geo.overlays.extend_from_slice(overlays);
             self.overlays_changed = false;
-            self.mirror_full_store(rows, text_slab, children_slab, &bound, resources);
+            self.mirror_full_store(
+                rows,
+                text_slab,
+                children_slab,
+                &bound,
+                resources,
+                native_semantics,
+            );
             self.geo.rebuild_scroll_content(&self.store);
             self.last_scene_epoch = scene.scene_epoch;
             self.last_frame_id = scene.frame_id;
@@ -327,6 +420,7 @@ impl WinA11yBridge {
             removed,
             dirty_res,
             resources,
+            native_semantics,
         );
         // `NvSceneView::moved_indices` (and dirtied containers whose origin shifted) omit
         // descendants whose parent-relative box did not change even though their absolute
@@ -412,6 +506,7 @@ impl WinA11yBridge {
         children_slab: &[u32],
         bound: &BoundA11yTables<'_>,
         resources: &dyn ResourceReader,
+        native_semantics: &dyn NativeSemanticsReader,
     ) {
         self.aria_rel_owners.clear();
         let mut tx = self.store.tx();
@@ -435,6 +530,7 @@ impl WinA11yBridge {
                 text_slab,
                 bound,
                 resources,
+                native_semantics,
                 &mut self.patch_words,
                 &mut self.res_words,
             );
@@ -456,6 +552,7 @@ impl WinA11yBridge {
         removed: &[u32],
         dirty_res: &[u32],
         resources: &dyn ResourceReader,
+        native_semantics: &dyn NativeSemanticsReader,
     ) {
         let mut tx = self.store.tx();
         for &raw in removed {
@@ -511,6 +608,7 @@ impl WinA11yBridge {
                 text_slab,
                 bound,
                 resources,
+                native_semantics,
                 &mut self.patch_words,
                 &mut self.res_words,
             );

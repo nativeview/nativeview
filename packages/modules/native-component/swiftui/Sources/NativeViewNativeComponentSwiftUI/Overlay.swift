@@ -84,51 +84,71 @@ private func nvPlatformColor(_ packed: UInt32) -> UIColor {
 
 /// Thread-safe weak controller gate preventing retain cycles between mounted native views,
 /// their `NvNativeComponentEmit` closures, and `NvSurfaceController`.
+///
+/// The `@MainActor` weak `controller` reference is only ever read or mutated on the main actor;
+/// off-main emitters check `active` under `lock` and hop to `@MainActor` via `[weak self]`.
 private final class NvNativeComponentEmitGate: @unchecked Sendable {
     private let lock = NSLock()
     private var active: Bool = true
-    private weak var controller: NvSurfaceController?
-    private let nodeId: NodeId
+    private var nodeId: NodeId
+    @MainActor private weak var controller: NvSurfaceController?
 
+    @MainActor
     init(controller: NvSurfaceController, nodeId: NodeId) {
         self.controller = controller
         self.nodeId = nodeId
     }
 
+    @MainActor
+    func rebind(controller: NvSurfaceController, nodeId: NodeId) {
+        self.controller = controller
+        lock.lock()
+        self.nodeId = nodeId
+        lock.unlock()
+    }
+
+    @MainActor
     func invalidate() {
+        controller = nil
         lock.lock()
         active = false
-        controller = nil
         lock.unlock()
+    }
+
+    func markInactive() {
+        lock.lock()
+        active = false
+        lock.unlock()
+    }
+
+    @MainActor
+    private func activeTarget() -> (NvSurfaceController, NodeId)? {
+        lock.lock()
+        let isActive = active
+        let nid = nodeId
+        lock.unlock()
+        guard isActive, let ctrl = controller else { return nil }
+        return (ctrl, nid)
     }
 
     func emit(name: String, payload: Data) -> Bool {
         guard !name.isEmpty else { return false }
         lock.lock()
         let isActive = active
-        let ctrl = controller
-        let nid = nodeId
         lock.unlock()
-        guard isActive, let ctrl else { return false }
+        guard isActive else { return false }
 
         if Thread.isMainThread {
-            MainActor.assumeIsolated {
-                Self.dispatchOnMain(controller: ctrl, nodeId: nid, name: name, payload: payload)
-            }
-        } else {
-            Task { @MainActor [weak self] in
-                guard let self, self.isStillActive else { return }
-                Self.dispatchOnMain(controller: ctrl, nodeId: nid, name: name, payload: payload)
+            return MainActor.assumeIsolated {
+                guard let (ctrl, nid) = self.activeTarget() else { return false }
+                return Self.dispatchOnMain(controller: ctrl, nodeId: nid, name: name, payload: payload)
             }
         }
+        Task { @MainActor [weak self] in
+            guard let self, let (ctrl, nid) = self.activeTarget() else { return }
+            _ = Self.dispatchOnMain(controller: ctrl, nodeId: nid, name: name, payload: payload)
+        }
         return true
-    }
-
-    private var isStillActive: Bool {
-        lock.lock()
-        let v = active
-        lock.unlock()
-        return v
     }
 
     @MainActor
@@ -137,16 +157,23 @@ private final class NvNativeComponentEmitGate: @unchecked Sendable {
         nodeId: NodeId,
         name: String,
         payload: Data
-    ) {
-        _ = controller.dispatchBatch { batch in
-            batch.pushCustom(
-                surface: controller.surfaceId,
-                node: nodeId.raw,
-                timestamp: NvEvent.nowUs(),
-                name: name,
-                data: payload,
-                flags: [.noBubble]
-            )
+    ) -> Bool {
+        var batch = EventBatchBuilder(eventCapacity: 1)
+        batch.pushCustom(
+            surface: controller.surfaceId,
+            node: nodeId.raw,
+            timestamp: NvEvent.nowUs(),
+            name: name,
+            data: payload,
+            flags: [.noBubble]
+        )
+        guard !batch.isEmpty else { return false }
+        do {
+            _ = try batch.withRawBatch { try controller.session.dispatch($0) }
+            controller.pump()
+            return true
+        } catch {
+            return false
         }
     }
 }
@@ -207,6 +234,10 @@ public final class NvNativeComponentHostView: NvNativeComponentPlatformView {
     private let registry: NvNativeComponentRegistry
     private var activeFactory: (any NvNativeComponentFactory)?
     private var emitGate: NvNativeComponentEmitGate?
+    private weak var emitGateController: NvSurfaceController?
+    private var emitGateNodeId: NodeId = .null
+    private var appliedAccessibilityLabel: String = ""
+    private var appliedAccessibilityHint: String?
 
     public private(set) var mountedView: NvNativeComponentPlatformView?
     public private(set) var activeComponentName: String = ""
@@ -229,7 +260,7 @@ public final class NvNativeComponentHostView: NvNativeComponentPlatformView {
     }
 
     deinit {
-        emitGate?.invalidate()
+        emitGate?.markInactive()
     }
 
     #if os(macOS)
@@ -267,10 +298,13 @@ public final class NvNativeComponentHostView: NvNativeComponentPlatformView {
         #endif
 
         let model = descriptor.model
-        let resolvedFactory = registry.factory(forName: model.component)
+        let resolvedFactory = model.isNameInvalidOrOversized ? nil : registry.factory(forName: model.component)
+        let factoryChanged = (activeFactory !== resolvedFactory)
+            || (isPlaceholder && resolvedFactory != nil)
+            || (!isPlaceholder && resolvedFactory == nil)
         let needsRemount = mountedView == nil
             || activeComponentName != model.component
-            || (isPlaceholder && resolvedFactory != nil)
+            || factoryChanged
 
         if needsRemount {
             releaseMountedView()
@@ -286,6 +320,8 @@ public final class NvNativeComponentHostView: NvNativeComponentPlatformView {
                 addSubview(created)
                 activeFactory = factory
                 emitGate = gate
+                emitGateController = controller
+                emitGateNodeId = descriptor.id
                 mountedView = created
                 isPlaceholder = false
             } else {
@@ -297,13 +333,46 @@ public final class NvNativeComponentHostView: NvNativeComponentPlatformView {
                 mountedView = placeholder
                 isPlaceholder = true
             }
+            applyAccessibility(descriptor)
             return
+        }
+
+        if !isPlaceholder && (emitGateController !== controller || emitGateNodeId != descriptor.id) {
+            emitGate?.rebind(controller: controller, nodeId: descriptor.id)
+            emitGateController = controller
+            emitGateNodeId = descriptor.id
         }
 
         if let factory = activeFactory, let view = mountedView, activeProps != model.props {
             activeProps = model.props
             factory.updateView(view, props: model.props)
         }
+        applyAccessibility(descriptor)
+    }
+
+    private func applyAccessibility(_ descriptor: NvNativeComponentDescriptor) {
+        #if os(macOS)
+        if !descriptor.accessibilityLabel.isEmpty {
+            setAccessibilityLabel(descriptor.accessibilityLabel)
+        } else if !appliedAccessibilityLabel.isEmpty {
+            setAccessibilityLabel(nil)
+        }
+        if descriptor.accessibilityHint != appliedAccessibilityHint {
+            setAccessibilityHelp(descriptor.accessibilityHint)
+        }
+        #else
+        accessibilityElementsHidden = descriptor.accessibilityHidden
+        if !descriptor.accessibilityLabel.isEmpty {
+            accessibilityLabel = descriptor.accessibilityLabel
+        } else if !appliedAccessibilityLabel.isEmpty {
+            accessibilityLabel = nil
+        }
+        if descriptor.accessibilityHint != appliedAccessibilityHint {
+            accessibilityHint = descriptor.accessibilityHint
+        }
+        #endif
+        appliedAccessibilityLabel = descriptor.accessibilityLabel
+        appliedAccessibilityHint = descriptor.accessibilityHint
     }
 
     public func detach() {
@@ -314,6 +383,8 @@ public final class NvNativeComponentHostView: NvNativeComponentPlatformView {
     private func releaseMountedView() {
         emitGate?.invalidate()
         emitGate = nil
+        emitGateController = nil
+        emitGateNodeId = .null
         if let view = mountedView {
             activeFactory?.releaseView(view)
             view.removeFromSuperview()
@@ -427,7 +498,9 @@ public final class NvNativeComponentOverlayComponent: NvSwiftUIOverlayComponent,
         let continuous = tables.cornerCurveContinuous(nodeIndex)
         let hasForeground = NvOverlayGeometry.hasForegroundContent(tables: tables, nodeIndex: nodeIndex)
         let a11y = tables.accessibility(nodeIndex)
-        let label = (a11y?.label?.isEmpty == false) ? (a11y?.label ?? "") : model.placeholderLabel
+        let explicitLabel = (a11y?.label?.isEmpty == false) ? (a11y?.label ?? "") : ""
+        let registered = isComponentRegistered(model)
+        let label = !explicitLabel.isEmpty ? explicitLabel : (registered ? "" : model.placeholderLabel)
         let hint = (a11y?.hint?.isEmpty == true) ? nil : a11y?.hint
         let payload = NvNativeComponentDescriptor(
             id: nodeId,
@@ -474,6 +547,14 @@ public final class NvNativeComponentOverlayComponent: NvSwiftUIOverlayComponent,
         context.draw(resolved, at: CGPoint(x: paintContext.rect.midX, y: paintContext.rect.midY), anchor: .center)
     }
 
+    private func isComponentRegistered(_ model: NvNativeComponentModel) -> Bool {
+        #if os(watchOS)
+        return false
+        #else
+        return !model.isNameInvalidOrOversized && registry.factory(forName: model.component) != nil
+        #endif
+    }
+
     public func accessibilityInfo(
         tables: NvRuntimeTables,
         table: TableReader,
@@ -487,9 +568,19 @@ public final class NvNativeComponentOverlayComponent: NvSwiftUIOverlayComponent,
             resolveResource: { tables.flatResource($0, kind: $1) }
         )
         let a11y = tables.accessibility(nodeIndex)
-        let label = (a11y?.label?.isEmpty == false) ? (a11y?.label ?? "") : model.placeholderLabel
+        let explicitLabel = (a11y?.label?.isEmpty == false) ? (a11y?.label ?? "") : ""
         let hint = (a11y?.hint?.isEmpty == true) ? nil : a11y?.hint
-        return NvOverlayAccessibilityInfo(role: .none, label: label, value: nil, hint: hint)
+        let registered = isComponentRegistered(model)
+        if !explicitLabel.isEmpty {
+            return NvOverlayAccessibilityInfo(role: .none, label: explicitLabel, value: nil, hint: hint)
+        }
+        if !registered {
+            return NvOverlayAccessibilityInfo(role: .text, label: model.placeholderLabel, value: nil, hint: hint)
+        }
+        if let hint {
+            return NvOverlayAccessibilityInfo(role: .none, label: "", value: nil, hint: hint)
+        }
+        return nil
     }
 
     @MainActor
@@ -514,11 +605,37 @@ public final class NvNativeComponentOverlayComponent: NvSwiftUIOverlayComponent,
                 cornerStyle: desc.continuousCorners ? .continuous : .circular
             ) {
                 NvPlatformNativeComponentView(descriptor: desc, registry: registry, controller: controller)
+                    .modifier(NvNativeComponentA11yModifier(
+                        label: desc.accessibilityLabel,
+                        hint: desc.accessibilityHint,
+                        hidden: desc.accessibilityHidden
+                    ))
             }
         )
         #endif
     }
 }
+
+#if !os(watchOS)
+private struct NvNativeComponentA11yModifier: ViewModifier {
+    let label: String
+    let hint: String?
+    let hidden: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        let withLabel: AnyView = label.isEmpty ? AnyView(content) : AnyView(content.accessibilityLabel(Text(label)))
+        let withHint: AnyView = (hint?.isEmpty == false)
+            ? AnyView(withLabel.accessibilityHint(Text(hint!)))
+            : withLabel
+        if hidden {
+            withHint.accessibilityHidden(true)
+        } else {
+            withHint
+        }
+    }
+}
+#endif
 
 public extension NvSceneStore {
     /// Returns every live visible `nv.native_component` overlay descriptor collected by a

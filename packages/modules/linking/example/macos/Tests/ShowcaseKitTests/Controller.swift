@@ -152,13 +152,23 @@ final class LinkingShowcaseControllerTests: XCTestCase {
 
     func testLiveAppleHostSafeProbesPolicyGuardAndInboundEventSink() throws {
         if !AppleLinkingHost.isRuntimeBound {
+            if let env = ProcessInfo.processInfo.environment["NV_RUNTIME_LIB"],
+               !env.isEmpty,
+               FileManager.default.fileExists(atPath: env)
+            {
+                _ = AppleLinkingHost.bindRuntime(libraryPath: env)
+            }
+        }
+        if !AppleLinkingHost.isRuntimeBound {
             var dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            for _ in 0..<9 {
-                let candidate = dir.appendingPathComponent("target/debug/libnv_runtime.dylib").path
-                if FileManager.default.fileExists(atPath: candidate),
-                   AppleLinkingHost.bindRuntime(libraryPath: candidate)
-                {
-                    break
+            outer: for _ in 0..<9 {
+                for profile in ["debug", "release"] {
+                    let candidate = dir.appendingPathComponent("target/\(profile)/libnv_runtime.dylib").path
+                    if FileManager.default.fileExists(atPath: candidate),
+                       AppleLinkingHost.bindRuntime(libraryPath: candidate)
+                    {
+                        break outer
+                    }
                 }
                 dir.deleteLastPathComponent()
             }
@@ -190,6 +200,11 @@ final class LinkingShowcaseControllerTests: XCTestCase {
 
         controller.runInvalidUrlProbe(.embeddedNul)
         XCTAssertTrue(controller.lastError?.contains("Invalid Argument") == true)
+
+        try XCTSkipUnless(
+            AppleLinkingHost.isRuntimeBound,
+            "libnv_runtime.dylib not found; set NV_RUNTIME_LIB or run `cargo build -p nativeview-runtime-cdylib`"
+        )
 
         // Launch URL replay on real AppleLinkingHost deduplicates via deliverLaunchUrl (enqueueLaunch).
         controller.simulateInitialUrl("  nvdemo://apple-launch/1  ")

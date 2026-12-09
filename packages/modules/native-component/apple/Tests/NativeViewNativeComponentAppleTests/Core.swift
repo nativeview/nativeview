@@ -68,9 +68,20 @@ final class NativeComponentAppleTests: XCTestCase {
         reg.register(f1, forName: oversized)
         XCTAssertNil(reg.factory(forName: oversized))
 
-        // Warned-once deduplicates per name.
+        // Warned-once deduplicates per name, including empty and oversized invalid names (bounded).
         XCTAssertTrue(reg.markWarnedOnce(name: "Missing"))
         XCTAssertFalse(reg.markWarnedOnce(name: "Missing"))
+        XCTAssertTrue(reg.markWarnedOnce(name: ""))
+        XCTAssertFalse(reg.markWarnedOnce(name: ""))
+        let oversizedA = String(repeating: "a", count: NvNativeComponentPlaceholderStyle.maxNameBytes) + "-tailA"
+        let oversizedB = String(repeating: "a", count: NvNativeComponentPlaceholderStyle.maxNameBytes) + "-tailB"
+        XCTAssertEqual(NvNativeComponentPlaceholderStyle.warningKey(for: oversizedA), NvNativeComponentPlaceholderStyle.warningKey(for: oversizedB))
+        XCTAssertTrue(reg.markWarnedOnce(name: oversizedA))
+        XCTAssertFalse(reg.markWarnedOnce(name: oversizedB))
+        XCTAssertLessThanOrEqual(
+            NvNativeComponentPlaceholderStyle.boundedName(for: oversizedA).utf8.count,
+            NvNativeComponentPlaceholderStyle.maxNameBytes + "…".utf8.count
+        )
 
         reg.unregister(name: "MapView")
         XCTAssertNil(reg.factory(forName: "MapView"))

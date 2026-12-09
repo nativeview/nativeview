@@ -542,6 +542,12 @@ void test_win_pressable_semantics_input_and_disabled() {
   NV_CHECK(pv->native_semantics.default_role == static_cast<uint8_t>(NV_ARIA_ROLE_BUTTON));
   NV_CHECK(!pv->native_semantics.disabled && !pv->native_semantics.busy && pv->native_semantics.focusable == true);
   NV_CHECK(!host.is_node_disabled(kPress));
+  uint8_t sem_dis = 9u, sem_busy = 9u;
+  int16_t sem_role = -9;
+  int8_t sem_foc = -9;
+  NV_CHECK(nv::win::lookup_native_semantics(&host.visual_tree(), kPress, &sem_dis, &sem_busy, &sem_role, &sem_foc) == 1);
+  NV_CHECK(sem_dis == 0u && sem_busy == 0u && sem_role == static_cast<int16_t>(NV_ARIA_ROLE_BUTTON) && sem_foc == 1);
+  NV_CHECK(nv::win::lookup_native_semantics(&host.visual_tree(), kChild, &sem_dis, &sem_busy, &sem_role, &sem_foc) == 0);
 
   // Pointer press + release dispatches Press once.
   size_t ev0 = app.events.size();
@@ -586,6 +592,8 @@ void test_win_pressable_semantics_input_and_disabled() {
   const WinNodeVisual* lv = host.visual_tree().find(kPress);
   NV_CHECK(lv != nullptr && lv->native_semantics.disabled && lv->native_semantics.busy);
   NV_CHECK(host.is_node_disabled(kPress));
+  NV_CHECK(nv::win::lookup_native_semantics(&host.visual_tree(), kPress, &sem_dis, &sem_busy, &sem_role, &sem_foc) == 1);
+  NV_CHECK(sem_dis == 1u && sem_busy == 1u && sem_role == static_cast<int16_t>(NV_ARIA_ROLE_BUTTON) && sem_foc == 0);
 
   w.set(kPress, NV_TABLE_PRESSABLE_DESC, NV_TABLE_PRESSABLE_LOADING, 0u);
   w.set(kParent, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, 1u);
@@ -597,10 +605,11 @@ void test_win_pressable_semantics_input_and_disabled() {
   flush(host);
   NV_CHECK(!host.is_node_disabled(kPress));
 
-  // Detaching nv.pressable clears plugin state.
+  // Detaching nv.pressable clears plugin state and UIA native semantics lookup.
   w.detach(kPress, NV_TABLE_PRESSABLE_DESC);
   flush(host);
   NV_CHECK(nv::button_windows::pressable_count(host.visual_tree()) == 0u);
+  NV_CHECK(nv::win::lookup_native_semantics(&host.visual_tree(), kPress, &sem_dis, &sem_busy, &sem_role, &sem_foc) == 0);
 }
 #endif
 

@@ -9,12 +9,12 @@ use nativeview_accessibility::{SetSemantics, TableSemantics};
 use nativeview_codec::ByteReader;
 use nativeview_store::{FlatResource, NodeId, NvTable, RowPatch, StrProp, TxCore, ValidatedWords};
 use nativeview_tables::tables::{
-    Accessibility, AriaRelations, DebugId, Interaction, Layout, Overlay, Scroll, TextContent,
-    Transform, Visual,
+    Accessibility, AriaRelations, AriaRole, DebugId, Interaction, Layout, Overlay, Scroll,
+    TextContent, Transform, Visual,
 };
 use nativeview_text_input::TextInput;
 
-use crate::bridge::ResourceReader;
+use crate::bridge::{NativeNodeSemantics, NativeSemanticsReader, ResourceReader};
 
 /// Safe bounded slice extraction from a C-ABI pointer + count pair.
 ///
@@ -316,6 +316,54 @@ pub(crate) fn sync_aria_relations(
     }
 }
 
+fn apply_native_semantics_fallback(tx: &mut TxCore<'_>, id: NodeId, sem: NativeNodeSemantics) {
+    let has_explicit_role = tx
+        .store()
+        .try_row::<Accessibility>(id)
+        .and_then(|a| a.role())
+        .is_some();
+    let has_explicit_busy = tx
+        .store()
+        .try_row::<Accessibility>(id)
+        .is_some_and(|a| a.busy());
+    let fallback_role = if !has_explicit_role {
+        sem.default_role
+            .and_then(|raw| AriaRole::try_from_word(u32::from(raw)))
+    } else {
+        None
+    };
+    let fallback_busy = sem.busy && !has_explicit_busy;
+    if fallback_role.is_some() || fallback_busy {
+        let mut ed = tx.edit::<Accessibility>(id);
+        if let Some(role) = fallback_role {
+            ed = ed.role(Some(role));
+        }
+        if fallback_busy {
+            let _ = ed.busy(true);
+        }
+    }
+
+    let has_explicit_disabled = tx
+        .store()
+        .try_row::<Interaction>(id)
+        .is_some_and(|i| i.disabled());
+    let has_explicit_focusable = tx
+        .store()
+        .try_row::<Interaction>(id)
+        .is_some_and(|i| i.focusable());
+    let fallback_disabled = sem.disabled && !has_explicit_disabled;
+    let fallback_focusable = sem.focusable == Some(true) && !has_explicit_focusable;
+    if fallback_disabled || fallback_focusable {
+        let mut ed = tx.edit::<Interaction>(id);
+        if fallback_disabled {
+            ed = ed.disabled(true);
+        }
+        if fallback_focusable {
+            let _ = ed.focusable(true);
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_all_tables(
     tx: &mut TxCore<'_>,
@@ -325,6 +373,7 @@ pub(crate) fn sync_all_tables(
     text_slab: &[u8],
     bound: &BoundA11yTables<'_>,
     resources: &dyn ResourceReader,
+    native_semantics: &dyn NativeSemanticsReader,
     patch_words: &mut Vec<u32>,
     res_words: &mut Vec<u32>,
 ) -> u32 {
@@ -348,6 +397,9 @@ pub(crate) fn sync_all_tables(
             .unwrap_or(0);
         aria_rel_rid = rid;
         sync_aria_relations(tx, id, rid, resources, res_words);
+    }
+    if let Some(sem) = native_semantics.read(id.raw()) {
+        apply_native_semantics_fallback(tx, id, sem);
     }
     if let Some(w) =
         sync_table_scalars::<DebugId>(tx, id, node_idx, row, bound.debug_id, patch_words)

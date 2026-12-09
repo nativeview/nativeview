@@ -47,8 +47,9 @@ class WinA11yProvider {
   [[nodiscard]] virtual bool wants_wm_getobject(LPARAM lparam) const noexcept = 0;
   virtual bool handle_wm_getobject(WPARAM wparam, LPARAM lparam, LRESULT* out_result) noexcept = 0;
   virtual void set_window_focus(bool focused) noexcept = 0;
-  virtual void sync_scene(const host::RuntimeSceneGuard& guard, uint32_t focused_node_id,
-                          float scale_factor, const char* window_title_utf8) noexcept = 0;
+  virtual void sync_scene(const host::RuntimeSceneGuard& guard, const NvWinVisualTree* visual_tree,
+                          uint32_t focused_node_id, float scale_factor,
+                          const char* window_title_utf8) noexcept = 0;
 };
 
 using WinA11yActionSink = std::function<void(WinA11yAction)>;

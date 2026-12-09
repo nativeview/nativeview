@@ -37,6 +37,8 @@ public final class NvNativeComponentRegistry: @unchecked Sendable {
     /// Process-wide default registry used by `NvNativeComponentOverlayComponent()`.
     public static let shared = NvNativeComponentRegistry()
 
+    private static let maxWarnedNames = 1024
+
     private let lock = NSLock()
     private var factories: [String: any NvNativeComponentFactory] = [:]
     private var warnedNames: Set<String> = []
@@ -69,13 +71,17 @@ public final class NvNativeComponentRegistry: @unchecked Sendable {
         return found
     }
 
-    /// Records `name` as warned; returns `true` only on the first call for that name.
+    /// Records a bounded key for `name` as warned; returns `true` only on the first call for that
+    /// key (up to `maxWarnedNames` distinct keys to prevent unbounded growth on invalid inputs).
     @discardableResult
     public func markWarnedOnce(name: String) -> Bool {
+        let key = NvNativeComponentPlaceholderStyle.warningKey(for: name)
         lock.lock()
-        let inserted = warnedNames.insert(name).inserted
-        lock.unlock()
-        return inserted
+        defer { lock.unlock() }
+        if warnedNames.contains(key) || warnedNames.count >= Self.maxWarnedNames {
+            return false
+        }
+        return warnedNames.insert(key).inserted
     }
 
     /// Removes all registered factories and resets warned-name tracking (intended for tests).

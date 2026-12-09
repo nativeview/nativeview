@@ -26,6 +26,21 @@ typedef int (*NvA11yResourceLookupFn)(void* ctx,
                                        const uint8_t** out_ptr,
                                        size_t* out_len);
 
+/* Borrows optional plugin-supplied native semantics (`WinNativeSemantics`) for `node_id` during
+ * `sync_scene`. Returns 1 when `node_id` carries native semantics and populates:
+ *   - `out_disabled`: 1 if effectively disabled by the native component, else 0.
+ *   - `out_busy`: 1 if busy/loading, else 0.
+ *   - `out_default_role`: fallback `NV_ARIA_ROLE_*` (>= 0) when `nv.accessibility` omits a role,
+ *     or -1 when no fallback role applies.
+ *   - `out_focusable`: 1 if focusable, 0 if explicitly non-focusable, -1 if unspecified.
+ * Returns 0 when the node has no native semantics override. */
+typedef int (*NvA11yWinNativeSemanticsLookupFn)(void* ctx,
+                                                 uint32_t node_id,
+                                                 uint8_t* out_disabled,
+                                                 uint8_t* out_busy,
+                                                 int16_t* out_default_role,
+                                                 int8_t* out_focusable);
+
 /* Must be called right after `CreateWindowExW` (never inside `WM_GETOBJECT`). */
 NvA11yWinHandle* nv_a11y_win_create(void* hwnd,
                                       int is_window_focused,
@@ -51,6 +66,8 @@ int nv_a11y_win_sync_scene(NvA11yWinHandle* handle,
                             const struct NvSceneView* scene,
                             NvA11yResourceLookupFn res_lookup,
                             void* res_ctx,
+                            NvA11yWinNativeSemanticsLookupFn sem_lookup,
+                            void* sem_ctx,
                             uint32_t focused_node_id,
                             float scale_factor,
                             const char* window_title_utf8);

@@ -432,4 +432,30 @@ class NvWinVisualTree {
   uint64_t destroyed_ = 0u;
 };
 
+/// C-ABI-compatible lookup adapter exposing `WinNodeVisual::native_semantics` to Windows UIA
+/// (`NvA11yWinNativeSemanticsLookupFn`) without leaking `packages/modules/*` into the backend.
+[[nodiscard]] inline int lookup_native_semantics(const NvWinVisualTree* tree, uint32_t node_id,
+                                                 uint8_t* out_disabled, uint8_t* out_busy,
+                                                 int16_t* out_default_role,
+                                                 int8_t* out_focusable) noexcept {
+  if (tree == nullptr || node_id == 0u) return 0;
+  const WinNodeVisual* v = tree->find(node_id);
+  if (v == nullptr) return 0;
+  const WinNativeSemantics& sem = v->native_semantics;
+  if (!sem.disabled && !sem.busy && !sem.default_role.has_value() && !sem.focusable.has_value()) {
+    return 0;
+  }
+  if (out_disabled != nullptr) *out_disabled = sem.disabled ? 1u : 0u;
+  if (out_busy != nullptr) *out_busy = sem.busy ? 1u : 0u;
+  if (out_default_role != nullptr) {
+    *out_default_role =
+        sem.default_role.has_value() ? static_cast<int16_t>(*sem.default_role) : static_cast<int16_t>(-1);
+  }
+  if (out_focusable != nullptr) {
+    *out_focusable =
+        sem.focusable.has_value() ? static_cast<int8_t>(*sem.focusable ? 1 : 0) : static_cast<int8_t>(-1);
+  }
+  return 1;
+}
+
 }  // namespace nv::win

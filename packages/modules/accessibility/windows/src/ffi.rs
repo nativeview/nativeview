@@ -14,7 +14,9 @@ use nativeview_accessibility::{
 };
 
 use crate::action::{with_ffi_action, NvA11yWinAction};
-use crate::bridge::{ResourceReader, WinA11yBridge};
+use crate::bridge::{
+    NativeNodeSemantics, NativeSemanticsReader, ResourceReader, WinA11yBridge,
+};
 
 /// Matches `NvA11yWinActionCallback` in `include/nv/accessibility/windows/a11y.h`.
 pub type NvA11yWinActionCallback =
@@ -28,6 +30,18 @@ pub type NvA11yResourceLookupFn = Option<
         expected_kind: u64,
         out_ptr: *mut *const u8,
         out_len: *mut usize,
+    ) -> c_int,
+>;
+
+/// Matches `NvA11yWinNativeSemanticsLookupFn` in `include/nv/accessibility/windows/a11y.h`.
+pub type NvA11yWinNativeSemanticsLookupFn = Option<
+    unsafe extern "C" fn(
+        ctx: *mut c_void,
+        node_id: u32,
+        out_disabled: *mut u8,
+        out_busy: *mut u8,
+        out_default_role: *mut i16,
+        out_focusable: *mut i8,
     ) -> c_int,
 >;
 
@@ -124,6 +138,45 @@ impl ResourceReader for CResourceReader {
         }
         // SAFETY: callback returned non-zero guaranteeing `ptr[0..len]` is valid during sync.
         Some(unsafe { core::slice::from_raw_parts(ptr, len) })
+    }
+}
+
+struct CNativeSemanticsReader {
+    f: NvA11yWinNativeSemanticsLookupFn,
+    ctx: *mut c_void,
+}
+
+impl NativeSemanticsReader for CNativeSemanticsReader {
+    fn read(&self, node_id: u32) -> Option<NativeNodeSemantics> {
+        let f = self.f?;
+        let mut disabled: u8 = 0;
+        let mut busy: u8 = 0;
+        let mut default_role: i16 = -1;
+        let mut focusable: i8 = -1;
+        // SAFETY: `f` and `self.ctx` are borrowed for the duration of `nv_a11y_win_sync_scene`.
+        let ok = unsafe {
+            f(
+                self.ctx,
+                node_id,
+                &mut disabled,
+                &mut busy,
+                &mut default_role,
+                &mut focusable,
+            )
+        };
+        if ok == 0 {
+            return None;
+        }
+        Some(NativeNodeSemantics {
+            disabled: disabled != 0,
+            busy: busy != 0,
+            default_role: u8::try_from(default_role).ok(),
+            focusable: if focusable < 0 {
+                None
+            } else {
+                Some(focusable != 0)
+            },
+        })
     }
 }
 
@@ -278,6 +331,8 @@ pub unsafe extern "C" fn nv_a11y_win_sync_scene(
     scene: *const NvSceneView,
     res_lookup: NvA11yResourceLookupFn,
     res_ctx: *mut c_void,
+    sem_lookup: NvA11yWinNativeSemanticsLookupFn,
+    sem_ctx: *mut c_void,
     focused_node_id: u32,
     scale_factor: f32,
     window_title_utf8: *const c_char,
@@ -302,6 +357,10 @@ pub unsafe extern "C" fn nv_a11y_win_sync_scene(
             f: res_lookup,
             ctx: res_ctx,
         };
+        let sem_reader = CNativeSemanticsReader {
+            f: sem_lookup,
+            ctx: sem_ctx,
+        };
 
         #[cfg(windows)]
         {
@@ -318,9 +377,10 @@ pub unsafe extern "C" fn nv_a11y_win_sync_scene(
                     // Pre-WM_GETOBJECT mirror pass: populate replica store without double-building.
                     // SAFETY: `scene_ref` is valid for this call.
                     let _ = unsafe {
-                        inner.mirror.mirror_only(
+                        inner.mirror.mirror_only_with_native_semantics(
                             scene_ref,
                             &reader,
+                            &sem_reader,
                             focused_node_id,
                             scale_factor,
                             title,
@@ -331,9 +391,10 @@ pub unsafe extern "C" fn nv_a11y_win_sync_scene(
                 }
                 // SAFETY: `scene_ref` is valid for this call.
                 let update = unsafe {
-                    inner.mirror.sync_scene(
+                    inner.mirror.sync_scene_with_native_semantics(
                         scene_ref,
                         &reader,
+                        &sem_reader,
                         focused_node_id,
                         scale_factor,
                         title,
@@ -361,9 +422,10 @@ pub unsafe extern "C" fn nv_a11y_win_sync_scene(
             }
             // SAFETY: `scene_ref` is valid for this call.
             let update = unsafe {
-                inner.mirror.sync_scene(
+                inner.mirror.sync_scene_with_native_semantics(
                     scene_ref,
                     &reader,
+                    &sem_reader,
                     focused_node_id,
                     scale_factor,
                     title,
