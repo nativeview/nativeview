@@ -4,7 +4,7 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use nativeview_interop::crdt::MAX_WIRE_BYTES;
+use nativeview_crdt::MAX_WIRE_BYTES;
 use nativeview_sync::{PresenceOp, SyncError, SyncFrame, PRESENCE_SINGLE_UPDATE_BUF_LEN};
 use nativeview_wire::{
     NvWireClientConfig, NvWireTransportKind, ReconnectConfig, ReconnectingWireClient,

@@ -29,7 +29,7 @@ Application state (`WorkspaceState` `NV_STUDIO_STATE`, `SignalArchive` `NV_SIG1`
 
 ## Zero-Dependency Binary CRDT Engine (`NvCrdtDelta`)
 
-`packages/core/interop/src/crdt/` implements a complete suite of state- and delta-based CRDTs with zero external dependencies and compact binary delta sync (`NvCrdtDelta`):
+`packages/core/crdt/` (`nativeview-crdt`) implements a suite of state- and delta-based CRDTs depending only on `nativeview-codec` and `nativeview-hash`, with compact binary delta sync (`NvCrdtDelta`):
 
 | Primitive | Type | Semantics |
 | :--- | :--- | :--- |
@@ -47,7 +47,7 @@ Simulate concurrent offline edits, network partitions, and `NvCrdtDelta` delta h
 
 ### `NvCrdtDelta` Binary Delta Wire Layout
 
-Defined in `packages/core/interop/src/crdt/wire.rs` (minimum 34 bytes, strict bounds `MAX_WIRE_BYTES = 16 MiB`, `MAX_RECORDS = 1_000_000`):
+Defined in `packages/core/crdt/src/wire.rs` (minimum 34 bytes, strict bounds `MAX_WIRE_BYTES = 16 MiB`, `MAX_RECORDS = 1_000_000`):
 
 ```text
 magic("NV_CRDT": 8B) | version(u16=2) | sender(u64)
@@ -58,18 +58,42 @@ magic("NV_CRDT": 8B) | version(u16=2) | sender(u64)
 
 Supported record tags: `1 = LwwSet`, `2 = GCounterSet`, `3 = PnCounterSet`, `4 = OrSetAddU64`, `5 = OrSetRemove`, `6 = RgaInsert`, `7 = RgaDelete`, `8 = OrSetAddStr`.
 
-```rust title="Creating a peer, mutating CRDTs, and encoding an NvCrdtDelta packet" highlight="4-12"
-use nativeview_interop::crdt::{NvCrdtDelta, HlcClock, LwwRegister, OrSet, RgaList};
+```rust title="Creating a peer, mutating CRDTs, and encoding an NvCrdtDelta packet" highlight="4-15"
+use nativeview_crdt::{
+    CrdtRecord, CrdtValue, HlcClock, LwwRegister, NvCrdtDelta, OpId, OrSet, PeerId, RgaList,
+    VersionVector,
+};
 
-let mut clock = HlcClock::new(1 /* peer_id */);
-let mut title = LwwRegister::new(String::new(), clock.tick(1_700_000_000_000));
-title.set("Q4 Architecture Spec".into(), clock.tick(1_700_000_000_010));
+let peer = PeerId(1);
+let mut clock = HlcClock::with_initial(peer, 1_700_000_000_000);
+let mut title = LwwRegister::default();
+let ts = clock.tick(1_700_000_000_010);
+title.set("Q4 Architecture Spec".into(), ts);
 
 let mut tags = OrSet::<String>::new();
-let _add_delta = tags.insert("local-first".into(), clock.next_op_id(1_700_000_000_020));
+let tag_op = OpId::new(peer, 1);
+tags.add("local-first".into(), tag_op);
 
 let mut blocks = RgaList::<String>::new();
-let _ins_delta = blocks.insert_after(None, "Intro paragraph".into(), clock.next_op_id(1_700_000_000_030));
+let block_op = OpId::new(peer, 2);
+blocks.insert_after(None, block_op, "Intro paragraph".into());
+
+let mut vv = VersionVector::new();
+vv.observe(block_op);
+let delta = NvCrdtDelta::new(
+    peer,
+    vv,
+    vec![CrdtRecord::LwwSet {
+        namespace: 1,
+        entity_id: 1,
+        field_id: 1,
+        op_id: OpId::new(peer, 3),
+        timestamp: ts,
+        value: CrdtValue::Utf8("Q4 Architecture Spec".into()),
+    }],
+);
+let wire_bytes = delta.encode().unwrap();
+let decoded = NvCrdtDelta::decode(&wire_bytes).unwrap();
 ```
 
 In `examples/studio-workspace`, collaborative room state and 30 Hz remote presence cursors run on `nativeview-sync`, `nativeview-sync-view`, `nativeview-sync-web`, and `examples/studio-workspace/server` (`nativeview-sync-server`) across Browser WASM (WSS/WebTransport), Native Rust QUIC (`WireSyncTransport`), and 0-JS HTTP/2 Declarative Shadow DOM peers alongside crash-atomic `StateFile` persistence.

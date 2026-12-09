@@ -2822,6 +2822,7 @@ dependencies = [
  "nativeview-color-picker",
  "nativeview-color-picker-skia",
  "nativeview-color-picker-web",
+ "nativeview-crdt",
  "nativeview-date-picker",
  "nativeview-date-picker-skia",
  "nativeview-date-picker-web",
@@ -3757,6 +3758,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-crdt"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "nativeview-codec",
+ "nativeview-hash",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
 name = "nativeview-date-picker"
 version = "0.1.0-rc.1"
 dependencies = [
@@ -3929,6 +3941,7 @@ dependencies = [
  "nativeview-clipboard-web",
  "nativeview-color-picker-skia",
  "nativeview-color-picker-web",
+ "nativeview-crdt",
  "nativeview-date-picker-skia",
  "nativeview-date-picker-web",
  "nativeview-docs",
@@ -4698,7 +4711,6 @@ version = "0.1.0-rc.1"
 dependencies = [
  "criterion",
  "nativeview-abi",
- "nativeview-codec",
  "nativeview-engine",
  "nativeview-reactive",
  "nativeview-store",
@@ -5862,8 +5874,8 @@ dependencies = [
  "minicbor",
  "nativeview-abi",
  "nativeview-codec",
+ "nativeview-crdt",
  "nativeview-hash",
- "nativeview-interop",
  "nativeview-test-support",
  "nativeview-wire-core",
  "nativeview-workspace-hack",
@@ -5885,9 +5897,9 @@ dependencies = [
  "nativeview-backend-headless",
  "nativeview-backend-web",
  "nativeview-codec",
+ "nativeview-crdt",
  "nativeview-engine",
  "nativeview-http-hyper",
- "nativeview-interop",
  "nativeview-rpc",
  "nativeview-server",
  "nativeview-store",

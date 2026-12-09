@@ -17,7 +17,7 @@
 use core::fmt;
 
 use nativeview_codec::{ByteReader, CodecError, NvCodec, NvDecode, SliceWriter};
-use nativeview_interop::crdt::MAX_WIRE_BYTES;
+use nativeview_crdt::MAX_WIRE_BYTES;
 use nativeview_sync::RoomId;
 
 /// 4-byte ASCII magic header identifying an `NVSB` room broker packet.

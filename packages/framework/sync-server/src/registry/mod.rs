@@ -9,7 +9,7 @@ use std::hash::BuildHasher;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use nativeview_interop::crdt::{CrdtRecord, PeerId, VersionVector, MAX_WIRE_BYTES};
+use nativeview_crdt::{CrdtRecord, PeerId, VersionVector, MAX_WIRE_BYTES};
 use nativeview_sync::{
     record_op_id, AllowAllPolicy, OutboundPacket, PresenceFrameView, PresenceOp, Room, RoomConfig,
     RoomId, RoomPolicy, SessionId, SyncBody, SyncDoc, SyncError, SyncFrame,
@@ -271,7 +271,7 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
                 vv.observe(record_op_id(rec));
             }
             let delta =
-                nativeview_interop::crdt::NvCrdtDelta::new(host_peer, vv.clone(), records.clone());
+                nativeview_crdt::NvCrdtDelta::new(host_peer, vv.clone(), records.clone());
             let _ = entry
                 .room
                 .doc_mut()

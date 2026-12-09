@@ -4,7 +4,7 @@
 //! `vv_len(u32)` + `(peer:u64, seq:u64)*` | `record_count(u32)` + `(rec_len:u32, tag:u8, body)*` |
 //! `checksum(u64 XXH64 over all preceding bytes)`.
 
-use nativeview_abi::xxh64;
+use nativeview_hash::xxh64;
 use nativeview_codec::{ByteReader, ByteWriter, CodecError, NvDecode, NvEncode};
 
 use super::hlc::{HlcTimestamp, OpId, PeerId, VersionVector};

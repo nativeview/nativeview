@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bytes::Bytes;
-use nativeview_interop::crdt::CrdtRecord;
+use nativeview_crdt::CrdtRecord;
 use nativeview_sync::{
     AllowAllPolicy, OutboundPacket, RoomId, RoomPolicy, SessionId, SyncDoc, SyncError,
 };

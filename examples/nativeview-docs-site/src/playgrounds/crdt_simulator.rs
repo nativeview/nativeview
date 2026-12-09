@@ -1,8 +1,8 @@
-//! Interactive `"crdt-simulator"` demo exercising real `nativeview_interop::crdt` primitives
+//! Interactive `"crdt-simulator"` demo exercising real `nativeview_crdt` primitives
 //! (`LwwRegister`, `PnCounter`, `OrSet`, `HlcClock`, `NvCrdtDelta` binary wire format).
 
 use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_interop::crdt::{
+use nativeview_crdt::{
     CrdtRecord, CrdtValue, HlcClock, LwwRegister, NvCrdtDelta, OpId, OrSet, PeerId, PnCounter,
     VersionVector,
 };
@@ -12,7 +12,7 @@ use nativeview_tables::tables::FlexWrap;
 use nativeview_ui::{Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Switch, use_theme};
 use nativeview_view::{component, Node, Text, View};
 
-pub const CRDT_SIMULATOR_SOURCE: &str = r#"use nativeview_interop::crdt::{
+pub const CRDT_SIMULATOR_SOURCE: &str = r#"use nativeview_crdt::{
     NvCrdtDelta, CrdtRecord, CrdtValue, HlcClock, LwwRegister, OrSet, PeerId, PnCounter,
 };
 
@@ -58,7 +58,7 @@ impl PeerReplica {
         replica
     }
 
-    fn next_op(&mut self, wall_ms: u64) -> (OpId, nativeview_interop::crdt::HlcTimestamp) {
+    fn next_op(&mut self, wall_ms: u64) -> (OpId, nativeview_crdt::HlcTimestamp) {
         self.seq += 1;
         let op = OpId::new(self.peer_id, self.seq);
         self.vv.set_max(self.peer_id, self.seq);

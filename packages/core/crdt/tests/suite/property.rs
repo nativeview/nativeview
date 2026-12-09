@@ -1,7 +1,7 @@
 //! Algebraic property tests, HLC skew/monotonicity tests, RGA concurrency tests,
-//! and adversarial `NvCrdtDelta` (`XXH64`) binary wire fuzz tests for `nativeview_interop::crdt`.
+//! and adversarial `NvCrdtDelta` (`XXH64`) binary wire fuzz tests for `nativeview_crdt`.
 
-use nativeview_interop::crdt::{
+use nativeview_crdt::{
     CrdtRecord, CrdtValue, CrdtWireError, GCounter, HLC_ENCODED_LEN, HlcClock, HlcTimestamp,
     LwwRegister, MAX_WIRE_BYTES, NV_CRDT_DELTA_MAGIC, NV_CRDT_DELTA_VERSION, NvCrdtDelta, OpId,
     OrSet, PeerId, PnCounter, RgaList, VersionVector, crdt_xxh64,

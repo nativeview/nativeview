@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use bytes::Bytes;
-use nativeview_interop::crdt::{CrdtRecord, PeerId, VersionVector};
+use nativeview_crdt::{CrdtRecord, PeerId, VersionVector};
 use nativeview_sync::{
     AllowAllPolicy, OutboundPacket, PresenceFrameView, PresenceTable, RoomHandle, RoomId,
     RoomPolicy, SessionId, SyncBody, SyncDoc, SyncFrame, RESERVED_SERVER_PEER_MIN,

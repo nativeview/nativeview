@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use nativeview_hash::Xxh64Hasher;
-use nativeview_interop::crdt::{CrdtRecord, CrdtValue, NvCrdtDelta, OpId, PeerId, VersionVector};
+use nativeview_crdt::{CrdtRecord, CrdtValue, NvCrdtDelta, OpId, PeerId, VersionVector};
 
 use super::{SyncDoc, SyncSlotData, SyncSlotKind, SLOT_FLAG_HAS_VALUE};
 use crate::error::SyncError;

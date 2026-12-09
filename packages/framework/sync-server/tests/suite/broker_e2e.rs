@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use nativeview_interop::crdt::PeerId;
+use nativeview_crdt::PeerId;
 use nativeview_sync::{
     decode_presence_meta, RoomConfig, RoomHandle, RoomId, RoomStatus, SyncCounterKey, SyncKey,
     SyncListKey, RESERVED_SERVER_NODE_PEER_MIN,

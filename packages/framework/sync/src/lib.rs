@@ -103,7 +103,7 @@ pub use handles::{
     ROOM_ID_SEED, STATE_KEY_SEED,
 };
 pub use hub::{MemorySyncHub, NetworkFaults};
-pub use nativeview_interop::crdt::{
+pub use nativeview_crdt::{
     CrdtRecord, CrdtValue, HlcClock, HlcTimestamp, NvCrdtDelta, OpId, PeerId, VersionVector,
 };
 pub use presence::{

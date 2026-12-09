@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 use nativeview_codec::{canonical_f32_bits, CANONICAL_F32_NAN_BITS};
 use nativeview_hash::xxh64;
-use nativeview_interop::crdt::PeerId;
+use nativeview_crdt::PeerId;
 
 pub use meta_codec::{decode_presence_meta, encode_presence_meta_into};
 pub use throttler::PresenceThrottler;

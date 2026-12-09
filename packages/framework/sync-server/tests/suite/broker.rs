@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use nativeview_codec::CodecError;
-use nativeview_interop::crdt::{CrdtRecord, CrdtValue, PeerId};
+use nativeview_crdt::{CrdtRecord, CrdtValue, PeerId};
 use nativeview_sync::{
     encode_single_presence_into, is_reserved_server_peer, PeerPrincipal, PeerRole,
     PresenceEntryRef, PresenceOp, RoomConfig, RoomId, RoomPolicy, SessionId, SyncBody,
@@ -751,9 +751,9 @@ fn skipped_and_rejected_ops_on_node1_do_not_stall_node2_gap_limit() {
         let rec = client.doc().delta_since(&Default::default());
         // Send just the newest op as an incremental SyncDelta.
         let last_rec = rec.records.into_iter().last().unwrap();
-        let mut vv = nativeview_interop::crdt::VersionVector::new();
+        let mut vv = nativeview_crdt::VersionVector::new();
         vv.observe(nativeview_sync::record_op_id(&last_rec));
-        let delta = nativeview_interop::crdt::NvCrdtDelta::new(peer, vv, vec![last_rec]);
+        let delta = nativeview_crdt::NvCrdtDelta::new(peer, vv, vec![last_rec]);
         let bytes = SyncFrame::new(
             room_id,
             SyncBody::SyncDelta {
@@ -996,7 +996,7 @@ fn multi_room_isolation_unknown_room_and_corrupted_mismatched_payloads() {
         room_b,
         SyncBody::SyncDelta {
             room_epoch: 1,
-            delta: nativeview_interop::crdt::NvCrdtDelta::new(
+            delta: nativeview_crdt::NvCrdtDelta::new(
                 PeerId::new(777),
                 temp_doc.version_vector().clone(),
                 vec![rec],

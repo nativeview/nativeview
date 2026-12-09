@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 
 use bytes::Bytes;
-use nativeview_interop::crdt::{CrdtRecord, MAX_WIRE_BYTES, PeerId};
+use nativeview_crdt::{CrdtRecord, MAX_WIRE_BYTES, PeerId};
 
 use crate::doc::{DEFAULT_MAX_OUT_OF_ORDER_GAPS_PER_PEER, DEFAULT_MAX_SYNC_SLOTS};
 use crate::handles::{RoomId, SessionId};

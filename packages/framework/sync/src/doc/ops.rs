@@ -1,6 +1,6 @@
 //! Local CRDT mutation builders and idempotent remote record/delta application for [`SyncDoc`].
 
-use nativeview_interop::crdt::{CrdtRecord, CrdtValue, HlcTimestamp, LwwRegister, OpId};
+use nativeview_crdt::{CrdtRecord, CrdtValue, HlcTimestamp, LwwRegister, OpId};
 
 use super::delta::record_slot_spec;
 use super::{

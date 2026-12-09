@@ -5,7 +5,7 @@
 //! desktop shells) with a unified surface lifecycle ([`SurfaceOrchestrator`]), inherited theme
 //! and environment propagation ([`ThemeContext`], [`SurfaceEnvironment`]), memoized layout
 //! negotiation (`layout`), binary pub/sub channels (`channel`), multi-window / flyout lifecycle
-//! management (`window`), extensible environment traits (`traits`), offline-first CRDTs (`crdt`),
+//! management (`window`), extensible environment traits (`traits`),
 //! 3-way divergence reconciliation (`reconcile`), and sandboxed plugin hosting (`plugin-host`).
 //! Most application authors consume these primitives via the
 //! [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
@@ -49,7 +49,6 @@
 //!
 //! | Feature | Default | Description |
 //! | :--- | :---: | :--- |
-//! | `crdt` | **Yes** | Hybrid Logical Clock, LWW register, G/PN counters, OR-Set, RGA list, and `XXH64`-verified binary `NvCrdtDelta` wire framing. |
 //! | `traits` | **Yes** | Zero-allocation built-in & custom `TraitKey` environment store with breakpoint-only viewport revisions. |
 //! | `window` | **Yes** | Multi-window / flyout `WindowManager`, presentation modes, and zero-alloc flyout anchor placement. |
 //! | `plugin-host` | **Yes** | Sandboxed in-process and hot-swappable `cdylib` plugin host (`NvPluginHost`). |
@@ -71,8 +70,7 @@
 //!   short-circuiting `TraitResolver`, and breakpoint-only `TraitStore`.
 //! - `window` — single-source `SurfaceId`-keyed `WindowManager`, `SurfacePresentation`, and
 //!   flyout geometry solver.
-//! - `crdt` & `reconcile` — convergent CRDT data structures (`HlcClock`, `LwwRegister`, `OrSet`,
-//!   `RgaList`, `NvCrdtDelta`) and 3-way divergence reconciliation (`StateReconciler`).
+//! - `reconcile` — generic 3-way divergence reconciliation (`StateReconciler`).
 //! - `plugin_host` — panic-isolated, capability-checked `NvPluginHost` with transactional hot-swap.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
@@ -83,8 +81,6 @@
 /// Binary pub/sub and retained shared-state channel bus (`NvChannelBus`).
 #[cfg(feature = "channel")]
 pub mod channel;
-#[cfg(feature = "crdt")]
-pub mod crdt;
 /// Unified cross-framework interop error type ([`InteropError`]).
 pub mod error;
 /// Cross-framework box-constraint and baseline layout negotiation (`LayoutNegotiator`).

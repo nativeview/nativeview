@@ -55,7 +55,8 @@ nativeview-web-html = { version = "0.1.0-rc.1", path = "../../packages/modules/w
 nativeview-web-html-web = { workspace = true }
 nativeview-island = { workspace = true }
 nativeview-island-web = { workspace = true }
-nativeview-interop = { version = "0.1.0-rc.1", path = "../../packages/core/interop", default-features = false, features = ["crdt", "reactive"] }
+nativeview-crdt = { workspace = true }
+nativeview-interop = { version = "0.1.0-rc.1", path = "../../packages/core/interop", default-features = false, features = ["channel", "reactive"] }
 nativeview-mdx = { workspace = true, features = ["highlight-full"] }
 nativeview-router = { version = "0.1.0-rc.1", path = "../../packages/framework/router" }
 nativeview-host-services = { workspace = true }

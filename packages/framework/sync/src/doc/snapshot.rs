@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use nativeview_interop::crdt::{
+use nativeview_crdt::{
     CrdtRecord, CrdtValue, GCounter, HlcClock, HlcTimestamp, LwwRegister, OpId, OrSet, PeerId,
     PnCounter,
     RgaList, VersionVector,

@@ -4,7 +4,7 @@
 
 use minicbor::{Decode, Decoder, Encode, Encoder};
 use nativeview_codec::{canonical_f32_bits, canonical_f64_bits};
-use nativeview_interop::crdt::CrdtValue;
+use nativeview_crdt::CrdtValue;
 
 use crate::error::SyncError;
 

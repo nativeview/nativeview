@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
-use nativeview_interop::crdt::{CrdtRecord, NvCrdtDelta, PeerId, VersionVector};
+use nativeview_crdt::{CrdtRecord, NvCrdtDelta, PeerId, VersionVector};
 use nativeview_sync::{
     encode_single_presence_into, PresenceEntryHeader, PresenceEntryRef, PresenceFrameView,
     PresenceOp, PresenceTable, PresenceTickScratch, RoomId, SessionId, SyncBody, SyncError,

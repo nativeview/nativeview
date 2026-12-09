@@ -9,7 +9,7 @@
 
 use bytes::Bytes;
 use nativeview_codec::{ByteReader, ByteWriter, NvCodec, NvDecode, NvEncode};
-use nativeview_interop::crdt::{
+use nativeview_crdt::{
     MAX_VV_ENTRIES, MAX_WIRE_BYTES, NvCrdtDelta, OpId, PeerId, VersionVector,
 };
 use nativeview_wire_core::{NvWireChannel, NvWireFrame, NvWireFrameRef, NvWireKind};

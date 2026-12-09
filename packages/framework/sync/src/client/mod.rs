@@ -7,7 +7,7 @@ mod rollback;
 
 use std::collections::{HashMap, VecDeque};
 
-use nativeview_interop::crdt::{CrdtRecord, NvCrdtDelta, OpId, PeerId, VersionVector};
+use nativeview_crdt::{CrdtRecord, NvCrdtDelta, OpId, PeerId, VersionVector};
 
 use crate::doc::{record_op_id, record_state_key, SlotSnapshot, SyncDoc};
 use crate::error::SyncError;

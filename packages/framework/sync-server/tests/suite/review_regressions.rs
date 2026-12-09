@@ -17,7 +17,7 @@ use hyper::body::{Body, Frame};
 use hyper::service::Service;
 use nativeview_abi::SurfaceId;
 use nativeview_backend_web::{StreamingError, StreamingMode, WebBackend};
-use nativeview_interop::crdt::{
+use nativeview_crdt::{
     CrdtRecord, CrdtValue, HlcTimestamp, NvCrdtDelta, OpId, PeerId, VersionVector,
 };
 use nativeview_rpc::{

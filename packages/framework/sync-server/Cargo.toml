@@ -25,9 +25,9 @@ hyper = { workspace = true, features = ["server", "http1", "http2"] }
 nativeview-abi = { workspace = true }
 nativeview-backend-web = { workspace = true, features = ["ssr"] }
 nativeview-codec = { workspace = true }
+nativeview-crdt = { workspace = true }
 nativeview-engine = { workspace = true }
 nativeview-http-hyper = { workspace = true, features = ["server"] }
-nativeview-interop = { workspace = true }
 nativeview-rpc = { workspace = true }
 nativeview-server = { workspace = true }
 nativeview-store = { workspace = true }

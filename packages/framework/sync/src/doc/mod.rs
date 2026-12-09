@@ -10,7 +10,7 @@ use core::mem::{align_of, offset_of, size_of};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use nativeview_codec::{canonical_f32_bits, canonical_f64_bits, NvCodec};
-use nativeview_interop::crdt::{
+use nativeview_crdt::{
     CrdtValue, GCounter, HlcClock, HlcTimestamp, LwwRegister, OpId, OrSet, PeerId, PnCounter,
     RgaList, VersionVector,
 };

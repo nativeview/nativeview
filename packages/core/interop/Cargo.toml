@@ -6,7 +6,7 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
-description = "Shared theme context, CRDT document primitives, channel bus, and surface interop for Native View Engine."
+description = "Shared theme context, channel bus, window management, traits, and surface interop for Native View Engine."
 keywords = ["nativeview", "gui", "ui", "cross-platform"]
 categories = ["gui"]
 
@@ -16,7 +16,6 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = [
-    "crdt",
     "traits",
     "window",
     "plugin-host",
@@ -24,7 +23,6 @@ default = [
     "layout",
     "reconcile",
 ]
-crdt = []
 traits = []
 window = []
 plugin-host = ["nativeview-engine/dynamic-loader"]
@@ -35,7 +33,6 @@ reactive = ["dep:nativeview-reactive", "traits"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
-nativeview-codec = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-engine = { version = "0.1.0-rc.1", path = "../engine", default-features = false }
 nativeview-reactive = { workspace = true, optional = true }

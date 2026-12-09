@@ -17,7 +17,7 @@ use nativeview_codec::{
     canonical_f32_bits, ByteReader, ByteSink, ByteWriter, NvCodec, NvDecode, SliceWriter,
     CANONICAL_F32_NAN_BITS,
 };
-use nativeview_interop::crdt::PeerId;
+use nativeview_crdt::PeerId;
 use nativeview_wire_core::{NvWireChannel, NvWireFrame, NvWireFrameRef, NvWireKind};
 
 use crate::error::SyncError;

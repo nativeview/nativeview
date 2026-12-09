@@ -2,8 +2,6 @@
 
 nativeview_test_support::install_counting_allocator!();
 
-#[cfg(feature = "crdt")]
-mod crdt_property;
 #[cfg(feature = "window")]
 mod flyout_geometry;
 #[cfg(feature = "window")]

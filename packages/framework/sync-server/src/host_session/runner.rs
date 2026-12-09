@@ -6,7 +6,7 @@ use core::time::Duration;
 
 use bytes::Bytes;
 use nativeview_abi::{EventBatchBuf, FrameId};
-use nativeview_interop::crdt::{CrdtRecord, MAX_WIRE_BYTES};
+use nativeview_crdt::{CrdtRecord, MAX_WIRE_BYTES};
 use nativeview_store::ChangeSet;
 use nativeview_sync::{OutboundPacket, RoomPolicy, SessionId, SyncFrame};
 use nativeview_view::ReactiveSurface;

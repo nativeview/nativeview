@@ -11,7 +11,7 @@ mod security;
 use std::collections::{HashMap, VecDeque};
 
 use bytes::Bytes;
-use nativeview_interop::crdt::{CrdtRecord, MAX_WIRE_BYTES, NvCrdtDelta, OpId, PeerId};
+use nativeview_crdt::{CrdtRecord, MAX_WIRE_BYTES, NvCrdtDelta, OpId, PeerId};
 
 pub use config::{
     is_reserved_server_peer, AllowAllPolicy, OutboundChannel, OutboundPacket, PeerPrincipal,

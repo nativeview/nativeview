@@ -1,6 +1,6 @@
 //! Peer-identity binding and HLC future clock-drift validation for incoming CRDT records.
 
-use nativeview_interop::crdt::{CrdtRecord, PeerId};
+use nativeview_crdt::{CrdtRecord, PeerId};
 
 use crate::error::SyncError;
 use crate::wire::SyncRejectReason;
