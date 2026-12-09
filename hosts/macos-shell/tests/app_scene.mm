@@ -1,9 +1,9 @@
 #import <AppKit/AppKit.h>
 #import <nv/apple/component_host.h>
 #import <nv/apple/scene_nodes.h>
+#import <nv/apple/window_manager.h>
 #import "../Modules.h"
-#import "../MacWindowManager.h"
-#import <nv/macos_shell/component_view.h>
+#import <nv/os_modules/apple_app_scene_wiring.hpp>
 
 #include <nv/apple/demo_app.hpp>
 
@@ -167,7 +167,8 @@ int main() {
     NV_CHECK(sawDisplaysChanged);
 
     // 6. Real end-to-end delegate wiring between AppleAppSceneHost and NvMacWindowManager (B10, M8).
-    NvMacWindowManager *wm = [[NvMacWindowManager alloc] initWithAppScene:&modules.appScene()];
+    NvMacWindowManager *wm = [[NvMacWindowManager alloc]
+        initWithPolicyBridge:nv::os_modules::make_apple_window_policy_bridge(modules.appScene())];
     NV_CHECK([wm openHeadlessSurfaceId:1u]);
     NV_CHECK(![wm shouldExitOnLastWindowClosed]);
 
@@ -178,12 +179,8 @@ int main() {
     del.on_open_surface = [wm, &modules](uint32_t sid, const nv::hybrid::SurfaceOpenSpec &spec,
                                          const nv::hybrid::ScreenRect &bounds, void *nsStatusItem) {
       if (spec.role == nv::hybrid::SurfaceRole::AnchoredFlyout) {
-        (void)[wm openFlyoutWithSurfaceId:sid
-                             rawAppleCore:modules.appScene().raw_apple_core()
-                                     spec:spec
-                                   bounds:bounds
-                               statusItem:nsStatusItem
-                                  present:YES];
+        (void)nv::os_modules::open_apple_app_scene_flyout(
+            wm, sid, modules.appScene().raw_apple_core(), spec, bounds, nsStatusItem, YES);
       } else {
         NSString *title = [NSString stringWithUTF8String:spec.title.c_str()] ?: @"Window";
         const auto cocoa = nv::app_scene::AppleFlyoutWindow::top_left_to_cocoa_frame(bounds);
@@ -197,7 +194,7 @@ int main() {
                                const nv::hybrid::ScreenRect &bounds, void *nsStatusItem) {
       if (spec.role == nv::hybrid::SurfaceRole::AnchoredFlyout) {
         (void)[wm showFlyoutSurfaceId:sid
-                               bounds:bounds
+                               bounds:nv::os_modules::to_wm_rect(bounds)
                            statusItem:nsStatusItem
                         preferredEdge:static_cast<uint8_t>(spec.preferredEdge)];
       } else {
@@ -227,9 +224,9 @@ int main() {
     NV_CHECK(openedFlyoutId.has_value());
     const uint32_t flyoutId = *openedFlyoutId;
 
-    RCTNvMacComponentView *flyoutView = [wm componentViewForSurfaceId:flyoutId];
+    NvAppKitSurfaceView *flyoutView = [wm componentViewForSurfaceId:flyoutId];
     NV_CHECK(flyoutView != nil);
-    auto *flyoutWin = [wm flyoutForSurfaceId:flyoutId];
+    auto *flyoutWin = nv::os_modules::apple_flyout_for_surface(wm, flyoutId);
     NV_CHECK(flyoutWin != nullptr && flyoutWin->valid());
 
     NSWindow *panel = (__bridge NSWindow *)flyoutWin->nswindow();
@@ -342,7 +339,7 @@ int main() {
     popSpec.parentSurfaceId = parentId;
     popSpec.anchorRect = nv::hybrid::ScreenRect{20.0f, 20.0f, 60.0f, 24.0f};
     const uint32_t popId = modules.appScene().openSurface(zeroSurface, popSpec);
-    auto *popWin = [wm flyoutForSurfaceId:popId];
+    auto *popWin = nv::os_modules::apple_flyout_for_surface(wm, popId);
     NV_CHECK(popWin != nullptr && popWin->nspopover() != nullptr);
 
     // Clean teardown order: windows -> module -> tray -> OS modules.

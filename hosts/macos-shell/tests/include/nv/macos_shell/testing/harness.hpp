@@ -59,7 +59,7 @@ inline NSArray *views_of_class(NSView *root, Class cls) {
   return found;
 }
 
-inline NSString *label_text(RCTNvMacComponentView *view, uint32_t node) {
+inline NSString *label_text(NvAppKitSurfaceView *view, uint32_t node) {
   NSView *v = [view nativeViewForNodeId:node];
   return [v isKindOfClass:[NSTextField class]] ? ((NSTextField *)v).stringValue : nil;
 }

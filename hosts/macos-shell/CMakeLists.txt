@@ -29,7 +29,6 @@ nv_add_apple_optional_modules()
 add_executable(nv_macos_shell
   main.mm
   Modules.mm
-  MacWindowManager.mm
   RCTNvMacComponentView.mm
   Screenshot.mm
 )
@@ -45,9 +44,8 @@ nv_configure_host_modules(TARGET nv_macos_shell HOST macos SCOPE PRIVATE)
 
 enable_testing()
 
-# Test-only static helper sharing `NvMacWindowManager` + `RCTNvMacComponentView` across CTest binaries.
+# Test-only static helper sharing `RCTNvMacComponentView` across CTest binaries.
 add_library(nv_test_macos_shell STATIC
-  MacWindowManager.mm
   RCTNvMacComponentView.mm
 )
 target_include_directories(nv_test_macos_shell PUBLIC
@@ -56,7 +54,6 @@ target_include_directories(nv_test_macos_shell PUBLIC
 target_compile_options(nv_test_macos_shell PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(nv_test_macos_shell PUBLIC
   nv::backend_apple
-  nv::app_scene_apple
 )
 
 foreach(_fixture NO_ENTRY NO_SURFACE STATEFUL CREATE_FAIL)

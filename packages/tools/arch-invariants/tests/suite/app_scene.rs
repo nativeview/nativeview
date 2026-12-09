@@ -191,12 +191,12 @@ fn window_manager_is_single_sourced_across_core_and_hosts() {
         "host-cxx WindowManagerHost must wrap nv_wm_* directly",
     );
     check.require_tokens(
-        "hosts/macos-shell/MacWindowManager.mm",
+        "packages/backends/apple/appkit/WindowManager.mm",
         &[
-            "_appScene->window_manager()",
-            "_appScene->should_exit_on_last_window_closed()",
+            "nv::host::WindowManagerHost",
+            "should_exit_on_last_window_closed()",
         ],
-        "macos-shell must delegate window-graph policy to AppleAppSceneHost / WindowManagerHost",
+        "apple backend window manager must delegate window-graph policy to WindowManagerHost",
     );
     for rel in [
         "packages/backends/windows/include/nv/windows/window_manager.hpp",

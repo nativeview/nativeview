@@ -185,8 +185,8 @@ void test_loopback_ws_hot_reload_and_recovery() {
   CHECK(modOpt.has_value() && modOpt->valid());
   nv::host::AppModule sharedMod = std::move(*modOpt);
 
-  NvMacWindowManager *wm = [[NvMacWindowManager alloc] initWithAppScene:nullptr];
-  RCTNvMacComponentView *view =
+  NvMacWindowManager *wm = [[NvMacWindowManager alloc] init];
+  NvAppKitSurfaceView *view =
       [wm openWindowWithSurfaceId:1u title:@"HR" frame:NSMakeRect(0, 0, 320, 200) present:NO];
   CHECK(view != nil);
   NSError *err = nil;

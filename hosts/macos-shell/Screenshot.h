@@ -1,7 +1,7 @@
 #pragma once
 
 #import <Foundation/Foundation.h>
-#import "MacWindowManager.h"
+#import <nv/apple/window_manager.h>
 
 #include <nv/host/hot_reload_session.hpp>
 #include <nv/host/launch_options.hpp>

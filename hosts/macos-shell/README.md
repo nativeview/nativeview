@@ -12,8 +12,8 @@ shared `packages/backends/apple` backend (`nv::backend_apple`) realizes its zero
    realizes `NSTextField` / `NSSecureTextField` / `NvAppleImageView` / `NSScrollView` / container
    views per node from the generated core tables, forwards clicks, text (IME-safe), focus, submit,
    and scroll input, and emits outbound app events.
-2. **Multi-window manager (`NvMacWindowManager`)**: one runtime surface per window, modal blocking,
-   close vetoes, cascading close.
+2. **Multi-window manager (`NvMacWindowManager` in `packages/backends/apple`)**: one runtime surface per window, modal blocking,
+   close vetoes, cascading close (wired to `AppleAppSceneHost` via `<nv/os_modules/apple_app_scene_wiring.hpp>`).
 3. **Runnable desktop host (`main.mm`)**: `--dylib <path>` (Tier-2 reload keeps state), the built-in
    demo app (`packages/backends/apple/include/nv/apple/demo_app.hpp`), and `--pair-connect <nv://pair?...> [--pair-token]`.
    Persisted instant boot waits on runtime-owned `Frame0File` / `StateFile` slots (BACKLOG).

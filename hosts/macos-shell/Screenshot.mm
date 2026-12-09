@@ -141,7 +141,7 @@ std::unique_ptr<nv::host::HotReloadClient> make_hot_reload_client(
     NSData *data = [NSData dataWithBytes:raw.data() length:raw.size()];
     bool applied = false;
     for (NSNumber *num in [wm activeSurfaceIds]) {
-      if (RCTNvMacComponentView *v = [wm componentViewForSurfaceId:num.unsignedIntValue]) {
+      if (NvAppKitSurfaceView *v = [wm componentViewForSurfaceId:num.unsignedIntValue]) {
         if ([v.nvHost applyHotPatch:data]) applied = true;
       }
     }
@@ -164,7 +164,7 @@ std::unique_ptr<nv::host::HotReloadClient> make_hot_reload_client(
     }
     NvMacWindowManager *wm = weakWm;
     for (NSNumber *num in [wm activeSurfaceIds]) {
-      if (RCTNvMacComponentView *v = [wm componentViewForSurfaceId:num.unsignedIntValue]) {
+      if (NvAppKitSurfaceView *v = [wm componentViewForSurfaceId:num.unsignedIntValue]) {
         if (propsCopy.count > 0) (void)[v applyPropsDictionary:propsCopy];
         [v.nvHost renderFrame];
       }

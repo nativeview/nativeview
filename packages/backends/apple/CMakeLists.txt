@@ -35,6 +35,7 @@ if(NOT TARGET nv_backend_apple)
       "${CMAKE_CURRENT_SOURCE_DIR}/appkit/LabelField.mm"
       "${CMAKE_CURRENT_SOURCE_DIR}/appkit/SurfaceView.mm"
       "${CMAKE_CURRENT_SOURCE_DIR}/appkit/SurfaceView+DragDrop.mm"
+      "${CMAKE_CURRENT_SOURCE_DIR}/appkit/WindowManager.mm"
       "${CMAKE_CURRENT_SOURCE_DIR}/OffscreenCapture.mm"
     )
   endif()

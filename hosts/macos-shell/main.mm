@@ -1,12 +1,12 @@
 #import <AppKit/AppKit.h>
 #import <dispatch/dispatch.h>
 #import <nv/apple/component_host.h>
+#import <nv/apple/window_manager.h>
 #import "Modules.h"
-#import "MacWindowManager.h"
 #import "Screenshot.h"
-#import <nv/macos_shell/component_view.h>
 
 #include <nv/apple/demo_app.hpp>
+#include <nv/os_modules/apple_app_scene_wiring.hpp>
 
 #include <nv/host/hot_reload_session.hpp>
 #include <nv/host/launch_options.hpp>
@@ -24,7 +24,7 @@
 
 namespace {
 
-void register_opted_in_plugins(RCTNvMacComponentView *rootView, nv::macos::DirectOsModules *osModules) {
+void register_opted_in_plugins(NvAppKitSurfaceView *rootView, nv::macos::DirectOsModules *osModules) {
   if (rootView != nil && osModules != nullptr) {
     nv::host_modules::register_view_plugins(rootView, osModules->optionalModules());
   }
@@ -35,18 +35,6 @@ void register_opted_in_plugins(RCTNvMacComponentView *rootView, nv::macos::Direc
       }];
     }
   }
-}
-
-NSWindowStyleMask style_mask_for_spec(const nv::hybrid::SurfaceOpenSpec &spec) {
-  const bool decorated = (spec.flags & (1u << 1u)) != 0u;
-  const bool resizable = (spec.flags & (1u << 0u)) != 0u;
-  if (!decorated) return NSWindowStyleMaskBorderless;
-  NSWindowStyleMask mask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable;
-  if (resizable) mask |= NSWindowStyleMaskResizable;
-  if (spec.role == nv::hybrid::SurfaceRole::Primary || spec.role == nv::hybrid::SurfaceRole::Secondary) {
-    mask |= NSWindowStyleMaskMiniaturizable;
-  }
-  return mask;
 }
 
 void headless_runtime_wake_cb(void *ctx) {
@@ -157,7 +145,7 @@ void headless_runtime_wake_cb(void *ctx) {
   [self _teardownAll];
 }
 
-- (void)_attachSurfaceView:(RCTNvMacComponentView *)rootView
+- (void)_attachSurfaceView:(NvAppKitSurfaceView *)rootView
                  surfaceId:(uint32_t)surfaceId
                 surfaceKey:(NSString *)surfaceKey
               initialProps:(nullable NSData *)initialProps {
@@ -178,43 +166,21 @@ void headless_runtime_wake_cb(void *ctx) {
   }
 }
 
-- (std::optional<nv::hybrid::ScreenRect>)_measureAndResizeFlyout:(uint32_t)surfaceId {
-  auto it = _flyoutSpecs.find(surfaceId);
-  if (it == _flyoutSpecs.end() || it->second.sizing != nv::hybrid::FlyoutSizing::Intrinsic) {
-    return std::nullopt;
-  }
-  RCTNvMacComponentView *view = [self.windowManager componentViewForSurfaceId:surfaceId];
-  NvAppleComponentHost *host = view != nil ? [NvAppleComponentHost hostForRootView:view] : nil;
-  if (host == nil || _osModules == nullptr) return std::nullopt;
-  const auto &spec = it->second;
-  const float maxW =
-      (spec.maxSize.has_value() && spec.maxSize->width > 0.0f) ? spec.maxSize->width : spec.initialBounds.width;
-  const float maxH =
-      (spec.maxSize.has_value() && spec.maxSize->height > 0.0f) ? spec.maxSize->height : spec.initialBounds.height;
-  CGSize measured = CGSizeZero;
-  if (![host measureSurfaceWithMaxWidth:maxW maxHeight:maxH outSize:&measured] ||
-      measured.width <= 0.0 || measured.height <= 0.0) {
-    return std::nullopt;
-  }
-  float w = static_cast<float>(measured.width);
-  float h = static_cast<float>(measured.height);
-  if (spec.minSize.has_value() && spec.minSize->width > 0.0f) w = std::max(w, spec.minSize->width);
-  if (spec.minSize.has_value() && spec.minSize->height > 0.0f) h = std::max(h, spec.minSize->height);
-  if (spec.maxSize.has_value() && spec.maxSize->width > 0.0f) w = std::min(w, spec.maxSize->width);
-  if (spec.maxSize.has_value() && spec.maxSize->height > 0.0f) h = std::min(h, spec.maxSize->height);
-  const auto rect = _osModules->appScene().compute_flyout_bounds_for_size(surfaceId, w, h);
-  if (rect.has_value()) [self.windowManager setFlyoutBounds:*rect forSurfaceId:surfaceId];
-  return rect;
-}
-
 - (void)_wireAppSceneDelegate {
   __weak NvMacAppDelegate *weakSelf = self;
-  nv::app_scene::HostDelegate del;
-  del.resolve_status_item = [modules = _osModules.get()](uint32_t tray_id) {
+  auto resolveAnchor = [modules = _osModules.get()](uint32_t tray_id) {
     return modules->resolveStatusItemAnchor(tray_id);
   };
-  del.on_open_surface = [weakSelf](uint32_t sid, const nv::hybrid::SurfaceOpenSpec &spec,
-                                   const nv::hybrid::ScreenRect &bounds, void *nsStatusItem) {
+  auto measureFlyout = [weakSelf](uint32_t sid, const nv::hybrid::SurfaceOpenSpec &spec)
+      -> std::optional<nv::hybrid::ScreenRect> {
+    NvMacAppDelegate *self = weakSelf;
+    if (self == nil || self->_osModules == nullptr) return std::nullopt;
+    self->_flyoutSpecs[sid] = spec;
+    return nv::os_modules::measure_and_resize_apple_flyout(
+        self.windowManager, self->_osModules->appScene(), self->_flyoutSpecs, sid);
+  };
+  auto openSurface = [weakSelf](uint32_t sid, const nv::hybrid::SurfaceOpenSpec &spec,
+                                const nv::hybrid::ScreenRect &bounds, void *nsStatusItem) {
     auto specCopy = spec;
     const auto boundsCopy = bounds;
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -227,13 +193,9 @@ void headless_runtime_wake_cb(void *ctx) {
                                            length:specCopy.initialProps.size()];
       if (specCopy.role == nv::hybrid::SurfaceRole::AnchoredFlyout) {
         self->_flyoutSpecs[sid] = specCopy;
-        RCTNvMacComponentView *view =
-            [self.windowManager openFlyoutWithSurfaceId:sid
-                                           rawAppleCore:self->_osModules->appScene().raw_apple_core()
-                                                   spec:specCopy
-                                                 bounds:boundsCopy
-                                             statusItem:nsStatusItem
-                                                present:NO];
+        NvAppKitSurfaceView *view = nv::os_modules::open_apple_app_scene_flyout(
+            self.windowManager, sid, self->_osModules->appScene().raw_apple_core(),
+            specCopy, boundsCopy, nsStatusItem, NO);
         if (view == nil) return;
         if (specCopy.dismiss == nv::hybrid::DismissPolicy::Transient) {
           view.onUnconsumedEscape = ^{
@@ -244,16 +206,19 @@ void headless_runtime_wake_cb(void *ctx) {
           };
         }
         [self _attachSurfaceView:view surfaceId:sid surfaceKey:key initialProps:props];
-        NvAppleComponentHost *host = [NvAppleComponentHost hostForRootView:view];
-        if (host != nil) {
+        if (NvAppleComponentHost *host = [NvAppleComponentHost hostForRootView:view]) {
           host.onIntrinsicSizeInvalidated = ^{
             NvMacAppDelegate *s = weakSelf;
-            if (s != nil) (void)[s _measureAndResizeFlyout:sid];
+            if (s != nil && s->_osModules != nullptr) {
+              (void)nv::os_modules::measure_and_resize_apple_flyout(
+                  s.windowManager, s->_osModules->appScene(), s->_flyoutSpecs, sid);
+            }
           };
         }
-        const auto measuredBounds = [self _measureAndResizeFlyout:sid].value_or(boundsCopy);
+        const auto measuredBounds = nv::os_modules::measure_and_resize_apple_flyout(
+            self.windowManager, self->_osModules->appScene(), self->_flyoutSpecs, sid).value_or(boundsCopy);
         [self.windowManager showFlyoutSurfaceId:sid
-                                         bounds:measuredBounds
+                                         bounds:nv::os_modules::to_wm_rect(measuredBounds)
                                      statusItem:nsStatusItem
                                   preferredEdge:static_cast<uint8_t>(specCopy.preferredEdge)];
         return;
@@ -267,11 +232,11 @@ void headless_runtime_wake_cb(void *ctx) {
       const BOOL cascade = specCopy.parentSurfaceId != 0u &&
                            (specCopy.role == nv::hybrid::SurfaceRole::Sheet ||
                             specCopy.role == nv::hybrid::SurfaceRole::FloatingPanel || isModal);
-      RCTNvMacComponentView *view =
+      NvAppKitSurfaceView *view =
           [self.windowManager openWindowWithSurfaceId:sid
                                                 title:title
                                                 frame:frame
-                                            styleMask:style_mask_for_spec(specCopy)
+                                            styleMask:nv::os_modules::apple_style_mask_for_spec(specCopy)
                                       parentSurfaceId:specCopy.parentSurfaceId
                                                 modal:isModal
                                           alwaysOnTop:alwaysOnTop
@@ -280,114 +245,19 @@ void headless_runtime_wake_cb(void *ctx) {
       if (view != nil) [self _attachSurfaceView:view surfaceId:sid surfaceKey:key initialProps:props];
     });
   };
-  del.on_show_surface = [weakSelf](uint32_t sid, const nv::hybrid::SurfaceOpenSpec &spec,
-                                   const nv::hybrid::ScreenRect &bounds, void *nsStatusItem) {
-    auto specCopy = spec;
-    const auto boundsCopy = bounds;
-    dispatch_async(dispatch_get_main_queue(), ^{
-      NvMacAppDelegate *self = weakSelf;
-      if (self == nil) return;
-      if (specCopy.role == nv::hybrid::SurfaceRole::AnchoredFlyout) {
-        self->_flyoutSpecs[sid] = specCopy;
-        const auto measuredBounds = [self _measureAndResizeFlyout:sid].value_or(boundsCopy);
-        [self.windowManager showFlyoutSurfaceId:sid
-                                         bounds:measuredBounds
-                                     statusItem:nsStatusItem
-                                  preferredEdge:static_cast<uint8_t>(specCopy.preferredEdge)];
-      } else {
-        [self.windowManager focusWindowWithSurfaceId:sid];
-      }
-    });
+  auto eraseSpec = [weakSelf](uint32_t sid) {
+    if (NvMacAppDelegate *s = weakSelf) s->_flyoutSpecs.erase(sid);
   };
-  del.on_hibernate_surface = [weakSelf](uint32_t sid) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-      [weakSelf.windowManager hibernateSurfaceId:sid];
-    });
+  auto lookupSpec = [weakSelf](uint32_t sid) -> std::optional<nv::hybrid::SurfaceOpenSpec> {
+    NvMacAppDelegate *s = weakSelf;
+    if (s == nil) return std::nullopt;
+    auto it = s->_flyoutSpecs.find(sid);
+    return it != s->_flyoutSpecs.end() ? std::optional(it->second) : std::nullopt;
   };
-  del.on_close_surfaces = [weakSelf](const std::vector<uint32_t> &ids) {
-    auto idsCopy = ids;
-    dispatch_async(dispatch_get_main_queue(), ^{
-      NvMacAppDelegate *self = weakSelf;
-      if (self == nil) return;
-      for (uint32_t sid : idsCopy) self->_flyoutSpecs.erase(sid);
-      [self.windowManager teardownSurfaceIds:idsCopy];
-    });
-  };
-  del.on_focus_surface = [weakSelf](uint32_t sid) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-      [weakSelf.windowManager focusWindowWithSurfaceId:sid];
-    });
-  };
-  del.on_set_title = [weakSelf](uint32_t sid, std::string_view title) {
-    std::string titleCopy(title);
-    dispatch_async(dispatch_get_main_queue(), ^{
-      NSString *ns = [[NSString alloc] initWithBytes:titleCopy.data() length:titleCopy.size()
-                                            encoding:NSUTF8StringEncoding];
-      if (ns != nil) [weakSelf.windowManager setTitle:ns forSurfaceId:sid];
-    });
-  };
-  del.on_set_bounds = [weakSelf](uint32_t sid, const nv::hybrid::ScreenRect &b) {
-    const auto boundsCopy = b;
-    dispatch_async(dispatch_get_main_queue(), ^{
-      NvMacAppDelegate *self = weakSelf;
-      if (self == nil) return;
-      if ([self.windowManager flyoutForSurfaceId:sid] != nullptr) {
-        [self.windowManager setFlyoutBounds:boundsCopy forSurfaceId:sid];
-      } else {
-        const auto cocoa = nv::app_scene::AppleFlyoutWindow::top_left_to_cocoa_frame(boundsCopy);
-        [self.windowManager setFrame:NSMakeRect(cocoa.x, cocoa.y, cocoa.width, cocoa.height)
-                        forSurfaceId:sid];
-      }
-    });
-  };
-  del.on_set_state = [weakSelf](uint32_t sid, nv::hybrid::SceneState st) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-      NvMacAppDelegate *self = weakSelf;
-      if (self == nil) return;
-      if (st == nv::hybrid::SceneState::Hibernated) {
-        [self.windowManager hibernateSurfaceId:sid];
-        return;
-      }
-      if (st == nv::hybrid::SceneState::Normal &&
-          [self.windowManager flyoutForSurfaceId:sid] != nullptr) {
-        auto it = self->_flyoutSpecs.find(sid);
-        void *statusItem = nullptr;
-        uint8_t edge = 0u;
-        nv::hybrid::ScreenRect bounds{};
-        if (it != self->_flyoutSpecs.end()) {
-          edge = static_cast<uint8_t>(it->second.preferredEdge);
-          bounds = [self _measureAndResizeFlyout:sid].value_or(it->second.initialBounds);
-          if (self->_osModules != nullptr &&
-              it->second.anchorKind == nv::hybrid::FlyoutAnchorKind::StatusItem &&
-              it->second.anchorId != 0u) {
-            if (auto resolved = self->_osModules->resolveStatusItemAnchor(it->second.anchorId)) {
-              statusItem = resolved->ns_status_item;
-            }
-          }
-        }
-        [self.windowManager showFlyoutSurfaceId:sid
-                                         bounds:bounds
-                                     statusItem:statusItem
-                                  preferredEdge:edge];
-        return;
-      }
-      NSWindow *w = [self.windowManager windowForSurfaceId:sid];
-      if (w == nil) return;
-      if (st == nv::hybrid::SceneState::Minimized) [w miniaturize:nil];
-      else if (st == nv::hybrid::SceneState::Maximized) [w zoom:nil];
-      else if (st == nv::hybrid::SceneState::Normal) [w makeKeyAndOrderFront:nil];
-    });
-  };
-  del.on_reanchor_flyout = [weakSelf](uint32_t sid, const nv::hybrid::ScreenRect &b) {
-    const auto boundsCopy = b;
-    dispatch_async(dispatch_get_main_queue(), ^{
-      [weakSelf.windowManager setFlyoutBounds:boundsCopy forSurfaceId:sid];
-    });
-  };
-  del.on_request_app_quit = ^{
-    dispatch_async(dispatch_get_main_queue(), ^{ [NSApp terminate:nil]; });
-  };
-  _osModules->appScene().set_delegate(std::move(del));
+  nv::os_modules::wire_apple_app_scene_delegate(
+      _osModules->appScene(), self.windowManager,
+      std::move(resolveAnchor), std::move(openSurface), std::move(measureFlyout),
+      std::move(eraseSpec), std::move(lookupSpec));
 }
 
 - (void)_bootHeadlessControllerWithApi:(const NvRuntimeApi *)api {
@@ -433,14 +303,15 @@ void headless_runtime_wake_cb(void *ctx) {
   (void)notification;
   const NvRuntimeApi *api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
   (void)_osModules->registerAll(api);
-  self.windowManager = [[NvMacWindowManager alloc] initWithAppScene:&_osModules->appScene()];
+  self.windowManager = [[NvMacWindowManager alloc]
+      initWithPolicyBridge:nv::os_modules::make_apple_window_policy_bridge(_osModules->appScene())];
   self.primarySurfaceId = 1u;
   __weak NvMacAppDelegate *weakSelf = self;
   self.windowManager.onAppCloseRequested = ^(uint32_t sid) {
     NvMacAppDelegate *s = weakSelf;
     if (s == nil || s->_osModules == nullptr) return;
     // Pump attached surface(s) so any `EVENT_SURFACE_LIFECYCLE` subscriber sees `CloseRequested`.
-    if (RCTNvMacComponentView *v = [s.windowManager componentViewForSurfaceId:sid]) [v renderNvFrame];
+    if (NvAppKitSurfaceView *v = [s.windowManager componentViewForSurfaceId:sid]) [v renderNvFrame];
     if (s->_headlessSession.has_value()) (void)s->_headlessSession->tick(0.0f);
     // If no subscriber vetoed or closed synchronously, auto-confirm so standard apps still close.
     if (s->_osModules->appScene().is_surface_open(sid)) {
@@ -484,7 +355,7 @@ void headless_runtime_wake_cb(void *ctx) {
   (void)_osModules->appScene().register_initial_surface(
       self.primarySurfaceId, "main", NV_WM_PRES_PRIMARY, nv::hybrid::AppPresence::Standard,
       static_cast<float>(initW), static_cast<float>(initH));
-  RCTNvMacComponentView *rootView =
+  NvAppKitSurfaceView *rootView =
       [self.windowManager openWindowWithSurfaceId:self.primarySurfaceId
                                             title:initTitle
                                             frame:NSMakeRect(0, 0, initW, initH)
