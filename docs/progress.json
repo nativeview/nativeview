@@ -310,9 +310,9 @@
         "id": "windows",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Reusable module-free Win32 + Direct2D/DirectWrite backend (nv::backend_windows: portable NvWinVisualTree/NvWinHost/NvWinWindowManager with PaintComponent + NativeViewComponent contracts, Win32 NvWinHostWindow, D2D renderer/shadow/scrollbar thumbs, EDIT+IME overlays, and injected WinWindowHooks/WinA11yProvider/WinMessageHook seams; image/svg/canvas live in nv::{image,svg,canvas}_windows), verified live on Windows under MSVC 19.51 /W4 /WX with 27/27 0-skip host conformance (real IUIAutomation + D2D offscreen) and -DNV_MODULES=\"\" builds.",
+        "summary": "Reusable module-free Win32 + Direct2D/DirectWrite backend (nv::backend_windows: portable NvWinVisualTree/NvWinHost/NvWinWindowManager with PaintComponent + NativeViewComponent contracts, Win32 NvWinHostWindow, D2D renderer/shadow/scrollbar thumbs, EDIT+IME overlays, and injected WinWindowHooks/WinA11yProvider/WinMessageHook seams; image/svg/canvas live in nv::{image,svg,canvas}_windows), verified live on Windows under MSVC 19.51 /W4 /WX with 27/27 0-skip host conformance (real IUIAutomation + D2D offscreen), live HWND interactive scrollbar drag/track/outside-release/capture-loss QA, and -DNV_MODULES=\"\" builds.",
         "gaps": [
-          "Optional IDCompositionDevice Acrylic/Mica backdrop and RNW NvRnwComponentView headers remain open."
+          "Optional IDCompositionDevice Acrylic/Mica backdrop remains open."
         ]
       }
     ],
@@ -1645,9 +1645,9 @@
           "windows"
         ],
         "disposition": "keep",
-        "summary": "Cross-platform OS widgets stack (Slices 1A-5B + colocated iOS/Android/Windows example app): pure-spec nativeview-widgets (Direct-FFI 0x001D, WidgetScenePublisher, sorted WidgetActionRouter, HLC outbox, 0 steady-state allocs), nativeview-widgets-macros, lean nativeview-widgets-view, nativeview-widgets-web, Apple Swift 6 WidgetKit/ActivityKit (18/18 tests + iOS Simulator .appex), zero-AndroidX RemoteViews + JNI (28/28 Gradle + -Xcheck:jni), Windows 11 Adaptive Cards 1.5 + C++/WinRT verified live under MSVC /W4 /WX, and Dart/Flutter Direct-FFI host bindings + sparse table mirrors (dart/).",
+        "summary": "Cross-platform OS widgets stack (Slices 1A-5B + colocated iOS/Android/Windows example app): pure-spec nativeview-widgets (Direct-FFI 0x001D, WidgetScenePublisher, sorted WidgetActionRouter, HLC outbox, 0 steady-state allocs), nativeview-widgets-macros, lean nativeview-widgets-view, nativeview-widgets-web, Apple Swift 6 WidgetKit/ActivityKit (18/18 tests + iOS Simulator .appex), zero-AndroidX RemoteViews + JNI (28/28 Gradle + -Xcheck:jni), Windows 11 Adaptive Cards 1.5 + C++/WinRT (Windows App SDK 1.8 COM server, makeappx MSIX, Add-AppxPackage registration, zero-console COM activation, and --preview verified live under MSVC /W4 /WX), and Dart/Flutter Direct-FFI host bindings + sparse table mirrors (dart/).",
         "gaps": [
-          "Interactive Android Emulator home-screen widget and Windows 11 Widgets Board MSIX pinning runs remain open."
+          "Interactive Android Emulator home-screen widget pinning remains open."
         ]
       }
     ],
@@ -1841,9 +1841,9 @@
         "id": "windows-shell",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Thin runnable Win32 CLI + RN-Windows Fabric (nv_rnw_component) shell linking nv::backend_windows plus PRIVATE Direct-FFI OS modules (NvAppSceneWin, desktop-menu v2, opt-in Windows MF/D3D11 camera) and nativeview-accessibility-windows UIA hooks, verified live on Windows under MSVC 19.51 /W4 /WX across default, -DNV_MODULES=\"\", and -DNV_ENABLE_CAMERA=ON builds with 27/27 0-skip live Win32/D2D/IUIAutomation host conformance, D2D SVG/scrollbar pixel suites, and live WinNativeChildHook/EDIT/IME/DPI/menu hooks.",
+        "summary": "Thin runnable Win32 CLI + RN-Windows 0.83.3 Fabric (nv_rnw_component, verified live under MSVC 19.51 /W4 /WX against real Microsoft.ReactNative.winmd WinRT projections) shell linking nv::backend_windows plus PRIVATE Direct-FFI OS modules (NvAppSceneWin, desktop-menu v2, opt-in Windows MF/D3D11 camera) and nativeview-accessibility-windows UIA hooks, verified live across default, -DNV_MODULES=\"\", -DNV_WITH_RNW_FABRIC=ON, and -DNV_ENABLE_CAMERA=ON builds with 27/27 0-skip live Win32/D2D/IUIAutomation host conformance, D2D SVG/scrollbar pixel suites, live interactive HWND scrollbar drag/track/outside-release/capture-loss QA, and live WinNativeChildHook/EDIT/IME/DPI/menu hooks.",
         "gaps": [
-          "Physical webcam capture QA and RN-Windows Fabric (NvRnwComponentView) header build remain open."
+          "Physical webcam capture QA remains open."
         ]
       }
     ],
