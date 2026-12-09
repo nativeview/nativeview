@@ -40,10 +40,13 @@ pub fn layout_snapshot_of(store: &NodeStore, id: NodeId) -> LayoutSnapshot {
     }
 }
 
-/// Extracts a value-type [`VisualSnapshot`] from `store` for `id`.
+/// Extracts a value-type [`VisualSnapshot`] from `store` for `id`, resolving any bound
+/// store-native [`nativeview_store::SemanticColorBindings`] against `id`'s nearest active
+/// [`nativeview_store::TokenPalette`] with zero heap allocations.
 pub fn visual_snapshot_of(store: &NodeStore, id: NodeId) -> VisualSnapshot {
     let mut snap = VisualSnapshot::default();
-    if store.is_live(id) {
+    let live = store.is_live(id);
+    if live {
         let v = store.row::<Visual>(id);
         snap.background = ColorRgba::from(v.background());
         snap.border_color = ColorRgba::from(v.border_color());
@@ -60,6 +63,23 @@ pub fn visual_snapshot_of(store: &NodeStore, id: NodeId) -> VisualSnapshot {
     if let Some(t) = store.try_row::<Typography>(id) {
         snap.text_color = ColorRgba::from(t.color());
         snap.font_size = t.font_size();
+    }
+    if live
+        && let Some(bindings) = store.semantic_color_bindings(id)
+        && let Some(palette) = store.resolve_node_palette(id)
+    {
+        if let Some(bg) = bindings.background.resolve(&palette.colors) {
+            snap.background = bg;
+        }
+        if let Some(bc) = bindings.border_color.resolve(&palette.colors) {
+            snap.border_color = bc;
+        }
+        if let Some(oc) = bindings.outline_color.resolve(&palette.colors) {
+            snap.outline_color = oc;
+        }
+        if let Some(tc) = bindings.text_color.resolve(&palette.colors) {
+            snap.text_color = tc;
+        }
     }
     snap
 }

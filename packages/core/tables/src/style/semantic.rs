@@ -265,6 +265,11 @@ impl SemanticColor {
     }
 }
 
+const _: () = assert!(
+    SemanticColor::COUNT == nativeview_store::SEMANTIC_COLOR_COUNT,
+    "SemanticColor::COUNT must match nativeview_store::SEMANTIC_COLOR_COUNT"
+);
+
 #[inline]
 fn eq_kebab_or_snake(canonical_kebab: &str, input: &str) -> bool {
     let a = canonical_kebab.as_bytes();

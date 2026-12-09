@@ -72,6 +72,8 @@ pub struct ChangeSet {
     pub resources_defined: Vec<ResourceId>,
     /// Resource IDs whose reference count dropped to zero during this frame.
     pub resources_released: Vec<ResourceId>,
+    /// `true` when any store-native semantic color palette (`TokenTable`) changed this frame.
+    pub tokens_changed: bool,
 }
 
 impl ChangeSet {
@@ -100,7 +102,8 @@ impl ChangeSet {
             || self.effects_union() & (effect::LAYOUT | effect::MEASURE) != 0
     }
 
-    /// Returns `true` when no nodes, tables, children, or resources changed in this frame.
+    /// Returns `true` when no nodes, tables, children, resources, or token palettes changed in
+    /// this frame.
     pub fn is_empty(&self) -> bool {
         self.created.is_empty()
             && self.removed.is_empty()
@@ -109,6 +112,7 @@ impl ChangeSet {
             && self.table_len.0 == 0
             && self.resources_defined.is_empty()
             && self.resources_released.is_empty()
+            && !self.tokens_changed
     }
 
     /// Fallibly pre-sizes top-level vectors ahead of a bulk `NV02` keyframe commit (`Frame0File`
@@ -215,6 +219,7 @@ impl ChangeSet {
             .extend_from_slice(&other.resources_defined);
         self.resources_released
             .extend_from_slice(&other.resources_released);
+        self.tokens_changed |= other.tokens_changed;
     }
 
     pub(crate) fn clear(&mut self) {
@@ -226,6 +231,7 @@ impl ChangeSet {
         self.table_len = TableCount(0);
         self.resources_defined.clear();
         self.resources_released.clear();
+        self.tokens_changed = false;
     }
 
     pub(crate) fn next_table(&mut self, slot: TableSlot) -> &mut TableChanges {

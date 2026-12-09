@@ -372,7 +372,9 @@ impl CompositorScene {
             !env.plugins.is_empty(),
             env.frame_hooks,
         );
-        if plugin_base_epoch_changed && kind != SceneDirtyKind::LayoutOrTree {
+        if (plugin_base_epoch_changed || changes.tokens_changed)
+            && kind != SceneDirtyKind::LayoutOrTree
+        {
             kind = SceneDirtyKind::LayoutOrTree;
         } else if !plugin_dirty_nodes.is_empty()
             && matches!(kind, SceneDirtyKind::None | SceneDirtyKind::CompositeOnly)

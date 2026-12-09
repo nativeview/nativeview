@@ -489,10 +489,19 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 fv = rid;
             }
         });
+        let base_color = if color_ov {
+            Rgba::from(style.text_color)
+        } else if let Some(bindings) = store.semantic_color_bindings(id)
+            && let Some(resolved) = store.resolve_semantic_color(id, bindings.text_color)
+        {
+            Rgba::from(resolved)
+        } else {
+            typo.color()
+        };
         (
             weight_ov.unwrap_or_else(|| typo.font_weight()),
             align_ov.unwrap_or_else(|| typo.text_align()),
-            if color_ov { Rgba::from(style.text_color) } else { typo.color() },
+            base_color,
             if size_ov { style.font_size } else { typo.font_size() },
             fv,
         )

@@ -224,7 +224,11 @@ pub fn resolve_inherited_text(
         return parent;
     };
     if t.is_color_explicit() {
-        parent.color = t.color();
+        parent.color = store
+            .semantic_color_bindings(id)
+            .and_then(|b| store.resolve_semantic_color(id, b.text_color))
+            .map(nativeview_store::Rgba::from)
+            .unwrap_or_else(|| t.color());
     }
     let fs = t.font_size();
     if t.is_font_size_explicit() && fs.is_finite() && fs >= 0.0 {

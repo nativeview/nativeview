@@ -60,7 +60,10 @@ impl Transaction<'_> {
         changes.clear();
         s.frame += 1;
         changes.frame = s.frame;
-        let mut any_mutation = !s.created.is_empty()
+        let tokens_changed = s.tokens.take_dirty();
+        changes.tokens_changed = tokens_changed;
+        let mut any_mutation = tokens_changed
+            || !s.created.is_empty()
             || !s.removed.is_empty()
             || !s.reparented.as_slice().is_empty()
             || !s.touched.as_slice().is_empty()

@@ -21,6 +21,7 @@ pub use crate::node::row::{NodeRow, CONNECTED, INLINE, LIVE};
 use crate::span_pool::{SpanPool, StrArena, StrSpan};
 use types::RealizationOrder;
 use crate::table::{self, NvTable, TableMeta, TableSlot};
+use crate::tokens::{SemanticColorBindings, SemanticColorSlot, TokenPalette, TokenTable};
 use crate::wire::WireError;
 use crate::wire::budget::SessionBudget;
 
@@ -32,6 +33,7 @@ pub struct NodeStore {
     pub(crate) children: SpanPool<NodeId>,
     pub(crate) text: StrArena,
     pub(crate) resources: ResourceStore,
+    pub(crate) tokens: TokenTable,
     pub(crate) free: VecDeque<NodeIndex>,
     pub(crate) pending_free: Vec<NodeIndex>,
     pub(crate) touched: DirtyList,
@@ -79,6 +81,7 @@ impl NodeStore {
             children: SpanPool::default(),
             text: StrArena::default(),
             resources: ResourceStore::default(),
+            tokens: TokenTable::default(),
             free: VecDeque::new(),
             pending_free: Vec::new(),
             touched: DirtyList::default(),
@@ -106,6 +109,53 @@ impl NodeStore {
     #[inline]
     pub fn instance_id(&self) -> u64 {
         self.instance
+    }
+
+    /// Read-only view of the store-native semantic color [`TokenTable`].
+    #[inline]
+    pub fn tokens(&self) -> &TokenTable {
+        &self.tokens
+    }
+
+    /// Returns the semantic color bindings attached to `node`, if any.
+    #[inline]
+    pub fn semantic_color_bindings(&self, node: NodeId) -> Option<SemanticColorBindings> {
+        self.tokens.bindings(node)
+    }
+
+    /// Resolves the active [`TokenPalette`] for `node`, inheriting from the nearest ancestor
+    /// scoped theme or falling back to the root (`:root`) palette in O(1) when no nested scopes
+    /// are mounted. Zero heap allocations.
+    #[inline]
+    pub fn resolve_node_palette(&self, node: NodeId) -> Option<&TokenPalette> {
+        if !self.tokens.has_scoped_nodes() {
+            return self.tokens.root_palette();
+        }
+        let mut cur = Some(node);
+        for _ in 0..crate::MAX_TREE_DEPTH {
+            let Some(n) = cur else {
+                break;
+            };
+            if let Some(p) = self.tokens.node_scoped_palette(n) {
+                return Some(p);
+            }
+            cur = self.parent(n).filter(|&p| p != n);
+        }
+        self.tokens.root_palette()
+    }
+
+    /// Resolves `slot` against `node`'s nearest active [`TokenPalette`] with zero heap allocations.
+    #[inline]
+    pub fn resolve_semantic_color(
+        &self,
+        node: NodeId,
+        slot: SemanticColorSlot,
+    ) -> Option<nativeview_abi::ColorRgba> {
+        if slot.is_none() {
+            return None;
+        }
+        let palette = self.resolve_node_palette(node)?;
+        slot.resolve(&palette.colors)
     }
 
     /// Creates an empty replica store (no root): every node, including the root, arrives through

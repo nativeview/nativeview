@@ -87,6 +87,7 @@ mod slot_table;
 mod span_pool;
 mod store;
 mod table;
+mod tokens;
 mod tx;
 mod value;
 pub mod wire;
@@ -128,6 +129,10 @@ pub use store::types::{RealizationOrder, StoreStats, TableStorage};
 pub use table::{
     desc, slot_of, tables_schema_hash, HasEvents, NvTable, Prop, RegistryError, Res, ResProp,
     ScalarField, Str, StrProp, TableField, TableSlot, TableValue, MAX_STATIC_TABLE_SLOTS,
+};
+pub use tokens::{
+    sanitize_theme_attr_id, SemanticColorBindings, SemanticColorSlot, TokenPalette,
+    TokenPaletteId, TokenTable, MAX_THEME_ATTR_ID_LEN, SEMANTIC_COLOR_COUNT,
 };
 pub use tx::{Transaction, TxCore};
 pub use value::{ContainerUnit, GridLine, Length, OptWord, Rgba, WordValue};
