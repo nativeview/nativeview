@@ -211,6 +211,7 @@ void WinWebViewHost::navigate(NvSurfaceToken surface, uint32_t sessionId, std::s
     s->last_url = clean;
     s->has_pending_html = false;
     s->pending_html.clear();
+    s->expected_html_navs = 0u;
     wv2 = addref_webview_locked(*s);
   }
   if (wv2 != nullptr) {
@@ -243,15 +244,15 @@ void WinWebViewHost::loadHtml(NvSurfaceToken surface, uint32_t sessionId, std::s
     }
   }
   if (wv2 != nullptr) {
+    const std::wstring whtml = utf8_to_wide(html);
     {
       std::lock_guard<std::mutex> lock(s->mu);
-      ++s->expected_html_navs;
+      s->expected_html_navs = 1u;
     }
-    const std::wstring whtml = utf8_to_wide(html);
     const HRESULT nhr = wv2->lpVtbl->NavigateToString(wv2, whtml.c_str());
     if (FAILED(nhr)) {
       std::lock_guard<std::mutex> lock(s->mu);
-      if (s->expected_html_navs > 0u) --s->expected_html_navs;
+      s->expected_html_navs = 0u;
     }
     wv2->lpVtbl->Release(wv2);
   }
@@ -286,6 +287,7 @@ void WinWebViewHost::stopLoading(NvSurfaceToken surface, uint32_t sessionId) {
   {
     std::lock_guard<std::mutex> lock(s->mu);
     s->is_loading = false;
+    s->expected_html_navs = 0u;
     wv2 = addref_webview_locked(*s);
   }
   if (wv2 != nullptr) {

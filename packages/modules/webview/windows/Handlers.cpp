@@ -138,12 +138,13 @@ HRESULT STDMETHODCALLTYPE nav_start_invoke(NavStartingHandler* self, abi::ICoreW
   }
   bool allowed_html_data = false;
   if (!wv::is_safe_url(url)) {
-    BOOL user_init = FALSE;
-    (void)args->lpVtbl->get_IsUserInitiated(args, &user_init);
-    if (user_init == FALSE && wv::starts_with_ignore_ascii_case(url, "data:text/html")) {
+    BOOL user_init = TRUE;
+    const HRESULT ui_hr = args->lpVtbl->get_IsUserInitiated(args, &user_init);
+    if (SUCCEEDED(ui_hr) && user_init == FALSE &&
+        wv::starts_with_ignore_ascii_case(url, "data:text/html")) {
       std::lock_guard<std::mutex> lock(s->mu);
       if (s->expected_html_navs > 0u) {
-        --s->expected_html_navs;
+        s->expected_html_navs = 0u;
         allowed_html_data = true;
       }
     }
@@ -161,6 +162,7 @@ HRESULT STDMETHODCALLTYPE nav_start_invoke(NavStartingHandler* self, abi::ICoreW
     s->is_loading = true;
     s->progress_bps = 1000u;
     if (!allowed_html_data) {
+      s->expected_html_navs = 0u;
       s->last_url = url;
     } else if (s->last_url.empty()) {
       s->last_url = "about:blank";
@@ -229,6 +231,7 @@ HRESULT STDMETHODCALLTYPE nav_done_invoke(NavCompletedHandler* self, abi::ICoreW
   {
     std::lock_guard<std::mutex> lock(s->mu);
     s->is_loading = false;
+    s->expected_html_navs = 0u;
     s->progress_bps = ok ? 10000u : 0u;
     if (!live_url.empty()) s->last_url = std::move(live_url);
     final_url = s->last_url;
@@ -466,15 +469,15 @@ HRESULT STDMETHODCALLTYPE ctrl_invoke(CreateCtrlHandler* self, HRESULT hr,
       if (has_done) (void)wv2->lpVtbl->remove_NavigationCompleted(wv2, tok_done);
       if (has_msg) (void)wv2->lpVtbl->remove_WebMessageReceived(wv2, tok_msg);
     } else if (has_html) {
+      const std::wstring whtml = utf8_to_wide(pending_html);
       {
         std::lock_guard<std::mutex> lock(s->mu);
-        ++s->expected_html_navs;
+        s->expected_html_navs = 1u;
       }
-      const std::wstring whtml = utf8_to_wide(pending_html);
       const HRESULT nhr = wv2->lpVtbl->NavigateToString(wv2, whtml.c_str());
       if (FAILED(nhr)) {
         std::lock_guard<std::mutex> lock(s->mu);
-        if (s->expected_html_navs > 0u) --s->expected_html_navs;
+        s->expected_html_navs = 0u;
       }
     } else if (!initial_url.empty()) {
       const std::wstring wurl = utf8_to_wide(initial_url);
