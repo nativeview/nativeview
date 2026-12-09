@@ -1,7 +1,0 @@
-error: #[derive(NvAbi)] does not support `#[repr(packed)]`
- --> tests/ui/repr_packed.rs:4:10
-  |
-4 | #[derive(NvAbi)]
-  |          ^^^^^
-  |
-  = note: this error originates in the derive macro `NvAbi` (in Nightly builds, run with -Z macro-backtrace for more info)
