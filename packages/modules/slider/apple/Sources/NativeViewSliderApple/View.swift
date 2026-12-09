@@ -52,13 +52,19 @@ public struct NvSliderDisplayView: View {
         interaction.lastInteractedValue = nil
     }
 
+    private static func srgbColor(_ c: Rgba) -> Color {
+        Color(.sRGB, red: Double(c.r) / 255.0, green: Double(c.g) / 255.0, blue: Double(c.b) / 255.0, opacity: Double(c.a) / 255.0)
+    }
+
     public var body: some View {
         let (lo, hi) = model.normalizedBounds
         let safeHi = hi > lo ? Double(hi) : Double(lo) + 1.0
         let range = Double(lo)...safeHi
-        let tint: Color? = tintOverride ?? model.tint.map {
-            Color(.sRGB, red: Double($0.r) / 255.0, green: Double($0.g) / 255.0, blue: Double($0.b) / 255.0, opacity: Double($0.a) / 255.0)
-        }
+        let tint: Color? = tintOverride ?? (
+            model.disabled
+                ? Self.srgbColor(NvSliderModel.defaultDisabledColor)
+                : model.tint.map(Self.srgbColor)
+        )
         #if !os(tvOS)
         let slider = Slider(value: makeValueBinding(), in: range, onEditingChanged: handleEditingChanged)
             .labelsHidden()

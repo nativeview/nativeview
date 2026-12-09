@@ -27,10 +27,16 @@ public struct NvCheckboxDisplayView: View {
         ]
     }
 
+    private static func srgbColor(_ c: Rgba) -> Color {
+        Color(.sRGB, red: Double(c.r) / 255.0, green: Double(c.g) / 255.0, blue: Double(c.b) / 255.0, opacity: Double(c.a) / 255.0)
+    }
+
     public var body: some View {
-        let tint: Color? = tintOverride ?? model.tint.map {
-            Color(.sRGB, red: Double($0.r) / 255.0, green: Double($0.g) / 255.0, blue: Double($0.b) / 255.0, opacity: Double($0.a) / 255.0)
-        }
+        let tint: Color? = tintOverride ?? (
+            model.disabled
+                ? Self.srgbColor(NvCheckboxModel.defaultDisabledColor)
+                : model.tint.map(Self.srgbColor)
+        )
         #if os(macOS)
         Group {
             if model.isIndeterminate {
@@ -45,7 +51,9 @@ public struct NvCheckboxDisplayView: View {
         .tint(tint)
         #else
         let symbol = model.isChecked ? "checkmark.square.fill" : (model.isIndeterminate ? "minus.square.fill" : "square")
-        let iconColor: Color = model.state == .unchecked ? Color.secondary : (tint ?? Color.accentColor)
+        let iconColor: Color = model.state == .unchecked
+            ? Self.srgbColor(model.effectiveBorderColor())
+            : (tintOverride ?? Self.srgbColor(model.effectiveFillColor()))
         Button {
             onToggle?(model.toggledTargetValue)
         } label: {

@@ -245,3 +245,37 @@ fn backend_kind_distinguishes_rust_and_native_backends() {
     assert!(over.iter().any(|v| v.path == "packages/backends/apple" && v.reason.contains("grew past its ceiling")));
     assert!(over.iter().any(|v| v.path == "packages/backends/compose" && v.reason.contains("no BACKEND_PROD_LOC ceiling")));
 }
+
+/// `[INV:backend-submodule-allowlist]` A top-level `src/<dir>/` whose `.rs` files are all
+/// `#[cfg(test)]` is NOT exempt when it also contains non-`.rs` assets (e.g., shaders or scripts).
+#[test]
+fn cfg_test_dir_with_non_rs_asset_is_not_exempt() {
+    let fx = Fixture::new(
+        "non-rs-asset-in-test-dir",
+        &[
+            ("packages/backends/fake/Cargo.toml", "[package]\nname = \"fake\"\n"),
+            ("packages/backends/fake/src/lib.rs", "#[cfg(test)]\nmod tests;\n#[cfg(test)]\nmod pure_tests;\n"),
+            ("packages/backends/fake/src/tests/mod.rs", "fn check() {}\n"),
+            ("packages/backends/fake/src/tests/embed.wgsl", "@fragment fn main() {}\n"),
+            ("packages/backends/fake/src/pure_tests/mod.rs", "fn pure() {}\n"),
+        ],
+    );
+    let files = ["packages/backends/fake/src/lib.rs"];
+    let kinds = RustFileKinds::build(&fx.tree(), &conventional_roots("packages/backends/fake", files.into_iter()));
+    let tree = scan_backend_tree(&fx.tree(), &kinds);
+    assert!(tree.non_rs_dirs.contains(&("fake".to_string(), "tests/".to_string())));
+    assert!(!tree.non_rs_dirs.contains(&("fake".to_string(), "pure_tests/".to_string())));
+
+    let table = [entry("lib.rs", SubmoduleKind::ExtensionInfra)];
+    let v = check_backend_submodules(&table, &tree, &[]);
+    assert!(
+        v.iter().any(|v| v.path == format!("{SRC}tests/") && v.reason.contains("unknown backend submodule")),
+        "cfg(test) dir with non-.rs asset must not be exempt: {:?}",
+        reasons(&v)
+    );
+    assert!(
+        !v.iter().any(|v| v.path == format!("{SRC}pure_tests/")),
+        "pure cfg(test) dir without non-.rs assets remains exempt: {:?}",
+        reasons(&v)
+    );
+}

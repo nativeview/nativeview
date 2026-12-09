@@ -57,16 +57,8 @@ pub enum HostWakeEvent {
         payload: Box<dyn Any + Send>,
     },
     /// Host OS resumed from sleep/hibernate.
-    #[cfg_attr(
-        not(target_os = "macos"),
-        expect(dead_code, reason = "matched unconditionally in event loop; constructed by macOS wake observer")
-    )]
     SystemWake,
     /// Host OS signaled memory pressure at the given severity level.
-    #[cfg_attr(
-        not(target_os = "macos"),
-        expect(dead_code, reason = "matched unconditionally in event loop; constructed by macOS pressure observer")
-    )]
     MemoryPressure(MemoryPressureLevel),
     /// Direct-paint plugin invalidated one or more nodes asynchronously.
     PluginInvalidated,

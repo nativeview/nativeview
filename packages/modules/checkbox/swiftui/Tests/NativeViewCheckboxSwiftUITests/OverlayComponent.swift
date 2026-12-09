@@ -187,4 +187,45 @@ final class NvCheckboxOverlayComponentTests: XCTestCase {
         let innerCorner = nvPixelAt(cg, x: 11, y: 11)
         XCTAssertGreaterThan(innerCorner.1, 140, "sharp radius=0 checkbox fills inner contentRect corner")
     }
+
+    @MainActor
+    func testCheckboxMeasureLeafGeometryAndDisabledTintFallback() throws {
+        let comp = NvCheckboxOverlayComponent()
+        var bare = NvLeafMeasureInput()
+        bare.known_width = .nan
+        bare.known_height = .nan
+        bare.avail_width_kind = UInt8(nvAvailSpaceMaxContent)
+        bare.avail_height_kind = UInt8(nvAvailSpaceMaxContent)
+        let tm = NvLeafTextMeasurer { _, _, _, _ in .zero }
+        let measured = try XCTUnwrap(comp.measureLeaf(bare, textMeasurer: tm))
+        #if os(macOS)
+        XCTAssertEqual(measured.width, CGFloat(NvCheckboxModel.defaultBoxSizePx))
+        XCTAssertEqual(measured.height, CGFloat(NvCheckboxModel.defaultBoxSizePx))
+        #else
+        XCTAssertEqual(measured.width, max(CGFloat(NvCheckboxModel.defaultBoxSizePx), 24))
+        XCTAssertEqual(measured.height, max(CGFloat(NvCheckboxModel.defaultBoxSizePx), 24))
+        #endif
+
+        // Enabled checked checkbox paints accent blue (#2563EB); disabled paints muted slate (#94A3B8 @ 50%).
+        let enabledModel = NvCheckboxModel(state: .checked, disabled: false)
+        let disabledModel = NvCheckboxModel(state: .checked, disabled: true)
+        let enabledRenderer = ImageRenderer(content: Canvas { ctx, sz in
+            NvCheckboxOverlayComponent.draw(enabledModel, in: CGRect(origin: .zero, size: sz), into: &ctx)
+        }.frame(width: 24, height: 24))
+        enabledRenderer.scale = 1
+        let disabledRenderer = ImageRenderer(content: Canvas { ctx, sz in
+            NvCheckboxOverlayComponent.draw(disabledModel, in: CGRect(origin: .zero, size: sz), into: &ctx)
+        }.frame(width: 24, height: 24))
+        disabledRenderer.scale = 1
+
+        let enImg = try XCTUnwrap(enabledRenderer.cgImage)
+        let disImg = try XCTUnwrap(disabledRenderer.cgImage)
+        // Sample top-left interior pixel away from the white checkmark stroke.
+        let enPx = nvPixelAt(enImg, x: 4, y: 4)
+        let disPx = nvPixelAt(disImg, x: 4, y: 4)
+        XCTAssertGreaterThan(enPx.2, 180, "enabled checkbox uses vivid accent blue")
+        XCTAssertLessThan(enPx.0, 80)
+        XCTAssertLessThan(disPx.3, 180, "disabled checkbox uses 50% alpha muted disabled color")
+        XCTAssertNotEqual(enPx.2, disPx.2)
+    }
 }

@@ -484,9 +484,12 @@ pub fn try_use_docs_state() -> Option<DocsState> {
 }
 
 /// Consume the shared reactive [`DocsState`] inside any `nativeview-docs` component.
-#[expect(
-    clippy::expect_used,
-    reason = "panicking context hook mirroring try_use_docs_state() for callers guaranteed inside DocsApp"
+#[cfg_attr(
+    not(test),
+    expect(
+        clippy::expect_used,
+        reason = "panicking context hook mirroring try_use_docs_state() for callers guaranteed inside DocsApp"
+    )
 )]
 pub fn use_docs_state() -> DocsState {
     try_use_context::<DocsState>().expect("use_docs_state called outside DocsApp")

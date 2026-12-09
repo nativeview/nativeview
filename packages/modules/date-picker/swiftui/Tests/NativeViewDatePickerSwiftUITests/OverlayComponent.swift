@@ -181,4 +181,42 @@ final class NvDatePickerOverlayComponentTests: XCTestCase {
         let blueInterior = nvPixelAt(filled, x: 90, y: 78)
         XCTAssertGreaterThan(blueInterior.2, 180, "Visual::background_fill must paint blue trigger background")
     }
+
+    @MainActor
+    func testDatePickerMeasureLeafAndLightDarkFallbackColors() throws {
+        let comp = NvDatePickerOverlayComponent()
+        var bare = NvLeafMeasureInput()
+        bare.known_width = .nan
+        bare.known_height = .nan
+        bare.avail_width_kind = UInt8(nvAvailSpaceMaxContent)
+        bare.avail_height_kind = UInt8(nvAvailSpaceMaxContent)
+        let tm = NvLeafTextMeasurer { _, _, _, _ in .zero }
+        let measured = try XCTUnwrap(comp.measureLeaf(bare, textMeasurer: tm))
+        XCTAssertGreaterThanOrEqual(measured.width, CGFloat(NvDatePickerModel.defaultWidthPx))
+        XCTAssertGreaterThanOrEqual(measured.height, CGFloat(NvDatePickerModel.defaultHeightPx))
+
+        var minInput = bare
+        minInput.avail_width_kind = UInt8(nvAvailSpaceMinContent)
+        let minMeasured = try XCTUnwrap(comp.measureLeaf(minInput, textMeasurer: tm))
+        XCTAssertEqual(minMeasured.width, CGFloat(NvDatePickerModel.minWidthPx))
+
+        let model = NvDatePickerModel(value: 0, placeholder: "Pick date")
+        let lightRenderer = ImageRenderer(content: Canvas { ctx, sz in
+            NvDatePickerOverlayComponent.draw(model, in: CGRect(origin: .zero, size: sz), isDark: false, into: &ctx)
+        }.frame(width: 160, height: 36))
+        lightRenderer.scale = 1
+        let darkRenderer = ImageRenderer(content: Canvas { ctx, sz in
+            NvDatePickerOverlayComponent.draw(model, in: CGRect(origin: .zero, size: sz), isDark: true, into: &ctx)
+        }.frame(width: 160, height: 36))
+        darkRenderer.scale = 1
+
+        let lightImg = try XCTUnwrap(lightRenderer.cgImage)
+        let darkImg = try XCTUnwrap(darkRenderer.cgImage)
+        // Interior background pixel away from text and icon.
+        let lightBg = nvPixelAt(lightImg, x: 110, y: 18)
+        let darkBg = nvPixelAt(darkImg, x: 110, y: 18)
+        XCTAssertGreaterThan(lightBg.0, 230, "light-mode date picker background must be white")
+        XCTAssertLessThan(darkBg.0, 60, "dark-mode date picker background must use dark slate (#1E293B)")
+        XCTAssertGreaterThan(darkBg.2, darkBg.0, "dark-mode slate background has blue channel > red channel")
+    }
 }

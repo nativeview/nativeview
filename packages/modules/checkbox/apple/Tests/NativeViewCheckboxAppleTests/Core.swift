@@ -197,6 +197,28 @@ final class NativeViewCheckboxAppleTests: XCTestCase {
         }
     }
 
+    func testPolicyGeometryAndDisabledTintSelection() {
+        XCTAssertEqual(NvCheckboxModel.defaultBoxSizePx, 20)
+        XCTAssertEqual(NvCheckboxModel.cornerRadiusPx, 5)
+        XCTAssertEqual(NvCheckboxModel.borderWidthPx, 2)
+        XCTAssertEqual(NvCheckboxModel.defaultAccentColor, Rgba(r: 0x25, g: 0x63, b: 0xEB, a: 0xFF))
+        XCTAssertEqual(NvCheckboxModel.defaultBorderColor, Rgba(r: 0x94, g: 0xA3, b: 0xB8, a: 0xFF))
+        XCTAssertEqual(NvCheckboxModel.defaultCheckColor, Rgba(r: 0xFF, g: 0xFF, b: 0xFF, a: 0xFF))
+        XCTAssertEqual(NvCheckboxModel.defaultFillColor, Rgba(r: 0, g: 0, b: 0, a: 0))
+        XCTAssertEqual(NvCheckboxModel.defaultDisabledColor, Rgba(r: 0x94, g: 0xA3, b: 0xB8, a: 0x80))
+
+        let customTint = Rgba(r: 16, g: 185, b: 129, a: 255)
+        let enabledDefault = NvCheckboxModel(state: .checked, disabled: false)
+        let enabledTinted = NvCheckboxModel(state: .checked, disabled: false, tint: customTint)
+        let disabledTinted = NvCheckboxModel(state: .checked, disabled: true, tint: customTint)
+        XCTAssertEqual(enabledDefault.effectiveFillColor(), NvCheckboxModel.defaultAccentColor)
+        XCTAssertEqual(enabledTinted.effectiveFillColor(), customTint)
+        XCTAssertEqual(disabledTinted.effectiveFillColor(), NvCheckboxModel.defaultDisabledColor)
+        XCTAssertEqual(enabledTinted.effectiveFillColor(disabled: true), NvCheckboxModel.defaultDisabledColor)
+        XCTAssertEqual(enabledDefault.effectiveBorderColor(), NvCheckboxModel.defaultBorderColor)
+        XCTAssertEqual(disabledTinted.effectiveBorderColor(), NvCheckboxModel.defaultDisabledColor)
+    }
+
     #if canImport(SwiftUI)
     @MainActor
     func testDisplayViewMixedBindingsFireExactlyOnce() {

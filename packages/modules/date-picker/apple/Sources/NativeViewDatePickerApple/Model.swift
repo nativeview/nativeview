@@ -194,6 +194,26 @@ public struct NvDatePickerModel: Hashable, Sendable {
     public static var defaultTintColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvDatePickerPolicy.datePickerTintRgba)) }
     public static var disabledAlpha: Double { Double(NvDatePickerPolicy.datePickerDisabledAlphaPct) / 100.0 }
 
+    /// Light/dark surface background color from `DATE_PICKER_POLICY`.
+    public static func defaultBgColor(dark: Bool) -> Rgba {
+        dark ? defaultDarkBgColor : defaultBgColor
+    }
+
+    /// Light/dark border stroke color from `DATE_PICKER_POLICY`.
+    public static func defaultBorderColor(dark: Bool) -> Rgba {
+        dark ? defaultDarkBorderColor : defaultBorderColor
+    }
+
+    /// Light/dark date text color from `DATE_PICKER_POLICY`.
+    public static func defaultTextColor(dark: Bool) -> Rgba {
+        dark ? defaultDarkTextColor : defaultTextColor
+    }
+
+    /// Light/dark placeholder text color from `DATE_PICKER_POLICY`.
+    public static func defaultPlaceholderColor(dark: Bool) -> Rgba {
+        dark ? defaultDarkPlaceholderColor : defaultPlaceholderColor
+    }
+
     // MARK: - Table Decoding
 
     public static func decode<View: SceneViewABI>(

@@ -1,4 +1,6 @@
-#if os(iOS) || os(visionOS)
+#if os(macOS)
+import AppKit
+#elseif os(iOS) || os(tvOS) || os(visionOS)
 import UIKit
 #endif
 import CNvAbi
@@ -113,7 +115,7 @@ internal struct NvSwiftUIDatePickerView: View {
     }
 
     private var resolvedTint: Color? {
-        descriptor.model.tint.flatMap { NvSceneRenderer.color(NvColor($0)) }
+        NvSceneRenderer.color(NvColor(descriptor.model.tint ?? NvDatePickerModel.defaultTintColor))
     }
 
     @ViewBuilder
@@ -208,8 +210,8 @@ public final class NvDatePickerOverlayComponent: NvSwiftUIOverlayComponent, Send
     private nonisolated(unsafe) static var cachedIosSize: (category: UIContentSizeCategory, size: CGSize)?
 
     private static func resolveIosSize() -> CGSize {
-        let policyW = CGFloat(NvDatePickerPolicy.datePickerDefaultWidthPx)
-        let policyH = CGFloat(NvDatePickerPolicy.datePickerDefaultHeightPx)
+        let policyW = CGFloat(NvDatePickerModel.defaultWidthPx)
+        let policyH = CGFloat(NvDatePickerModel.defaultHeightPx)
         let fallback = CGSize(width: policyW, height: policyH)
         guard Thread.isMainThread else {
             probeLock.lock(); defer { probeLock.unlock() }
@@ -238,13 +240,13 @@ public final class NvDatePickerOverlayComponent: NvSwiftUIOverlayComponent, Send
         let sz = Self.resolveIosSize()
         let w = sz.width, h = sz.height
         #else
-        let w = CGFloat(NvDatePickerPolicy.datePickerDefaultWidthPx)
-        let h = CGFloat(NvDatePickerPolicy.datePickerDefaultHeightPx)
+        let w = CGFloat(NvDatePickerModel.defaultWidthPx)
+        let h = CGFloat(NvDatePickerModel.defaultHeightPx)
         #endif
         return input.measureClampedBox(
             defaultWidth: w,
             defaultHeight: h,
-            minWidth: CGFloat(NvDatePickerPolicy.datePickerMinWidthPx)
+            minWidth: CGFloat(NvDatePickerModel.minWidthPx)
         )
     }
 
@@ -336,14 +338,14 @@ public final class NvDatePickerOverlayComponent: NvSwiftUIOverlayComponent, Send
 
         let rawRadius: CGFloat = borderRadius > 0
             ? borderRadius
-            : (explicitZero ? 0 : CGFloat(NvDatePickerPolicy.datePickerCornerRadiusPx))
+            : (explicitZero ? 0 : CGFloat(NvDatePickerModel.cornerRadiusPx))
         let radius = NvOverlayGeometry.clampedCornerRadius(rawRadius, in: rect.size)
         let shape = radius > 0 ? Path(roundedRect: rect, cornerRadius: radius) : Path(rect)
         if let bg = bgFillColor {
             ctx.fill(shape, with: .color(bg))
         }
 
-        let defaultPadX = CGFloat(NvDatePickerPolicy.datePickerPaddingXPx)
+        let defaultPadX = CGFloat(NvDatePickerModel.paddingXPx)
         let padL = inner.minX > rect.minX + borderWidth ? inner.minX - rect.minX : min(defaultPadX + borderWidth, rect.width * 0.5)
         let padR = rect.maxX - inner.maxX > borderWidth ? rect.maxX - inner.maxX : min(defaultPadX + borderWidth, rect.width * 0.5)
         let contentBox = CGRect(
@@ -359,6 +361,7 @@ public final class NvDatePickerOverlayComponent: NvSwiftUIOverlayComponent, Send
             contentRect: contentBox,
             cornerRadius: radius,
             isRtl: isRtl,
+            isDark: Self.currentIsDarkAppearance(),
             hasExplicitBackground: hasExplicitBg,
             hasExplicitBorder: borderWidth > 0,
             textColorOverride: explicitTextColor,
@@ -399,6 +402,16 @@ public final class NvDatePickerOverlayComponent: NvSwiftUIOverlayComponent, Send
         return AnyView(NvSwiftUIDatePickerView(descriptor: desc, controller: controller).id(desc.id))
     }
 
+    private static func currentIsDarkAppearance() -> Bool {
+        #if os(macOS)
+        return NSAppearance.currentDrawing().bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        #elseif os(iOS) || os(tvOS) || os(visionOS)
+        return UITraitCollection.current.userInterfaceStyle == .dark
+        #else
+        return false
+        #endif
+    }
+
     /// Paints a decoded `NvDatePickerModel` trigger box, ISO date / placeholder, and RTL-aware calendar glyph.
     public static func draw(
         _ model: NvDatePickerModel,
@@ -406,6 +419,7 @@ public final class NvDatePickerOverlayComponent: NvSwiftUIOverlayComponent, Send
         contentRect: CGRect? = nil,
         cornerRadius: CGFloat? = nil,
         isRtl: Bool = false,
+        isDark: Bool = false,
         hasExplicitBackground: Bool = false,
         hasExplicitBorder: Bool = false,
         textColorOverride: NvColor? = nil,
@@ -416,11 +430,11 @@ public final class NvDatePickerOverlayComponent: NvSwiftUIOverlayComponent, Send
         let h = rect.height
         guard w.isFinite, h.isFinite, w > 0, h > 0 else { return }
 
-        let radius = min(cornerRadius ?? CGFloat(NvDatePickerPolicy.datePickerCornerRadiusPx), min(w, h) * 0.5)
+        let radius = min(cornerRadius ?? CGFloat(NvDatePickerModel.cornerRadiusPx), min(w, h) * 0.5)
         let shape = radius > 0 ? Path(roundedRect: rect, cornerRadius: radius) : Path(rect)
 
         if !hasExplicitBackground {
-            let bg = NvDatePickerModel.defaultBgColor
+            let bg = NvDatePickerModel.defaultBgColor(dark: isDark)
             if bg.a > 0, let fill = NvSceneRenderer.color(NvColor(bg)) {
                 context.fill(shape, with: .color(fill))
             }
@@ -429,15 +443,15 @@ public final class NvDatePickerOverlayComponent: NvSwiftUIOverlayComponent, Send
             let bw = min(1.0, min(w, h) * 0.25)
             let half = bw * 0.5
             let sr = rect.insetBy(dx: half, dy: half)
-            let border = model.tint ?? NvDatePickerModel.defaultBorderColor
+            let border = model.tint ?? NvDatePickerModel.defaultBorderColor(dark: isDark)
             if let stroke = NvSceneRenderer.color(NvColor(border)) {
                 let sp = radius > 0 ? Path(roundedRect: sr, cornerRadius: max(0, radius - half)) : Path(sr)
                 context.stroke(sp, with: .color(stroke), lineWidth: bw)
             }
         }
 
-        let inner = contentRect ?? rect.insetBy(dx: min(CGFloat(NvDatePickerPolicy.datePickerPaddingXPx), w * 0.4), dy: 0)
-        let iconSz = min(CGFloat(NvDatePickerPolicy.datePickerIconSizePx), min(h * 0.6, max(0, inner.width)))
+        let inner = contentRect ?? rect.insetBy(dx: min(CGFloat(NvDatePickerModel.paddingXPx), w * 0.4), dy: 0)
+        let iconSz = min(CGFloat(NvDatePickerModel.iconSizePx), min(h * 0.6, max(0, inner.width)))
         let iconGap = min(6.0, w * 0.1)
         let iconCy = rect.midY
         let iconCx: CGFloat
@@ -454,7 +468,7 @@ public final class NvDatePickerOverlayComponent: NvSwiftUIOverlayComponent, Send
         }
 
         if iconSz >= 6.0 {
-            let iconColor = NvSceneRenderer.color(NvColor(model.tint ?? NvDatePickerModel.defaultTextColor)) ?? .primary
+            let iconColor = NvSceneRenderer.color(NvColor(model.tint ?? NvDatePickerModel.defaultTextColor(dark: isDark))) ?? .primary
             drawCalendarGlyph(cx: iconCx, cy: iconCy, size: iconSz, color: iconColor, into: &context)
         }
 
@@ -462,8 +476,8 @@ public final class NvDatePickerOverlayComponent: NvSwiftUIOverlayComponent, Send
         let textW = max(0, textRight - textLeft)
         if !display.isEmpty, textW > 0 {
             let fg: Color = model.isShowingPlaceholder
-                ? (NvSceneRenderer.color(NvColor(NvDatePickerModel.defaultPlaceholderColor)) ?? .secondary)
-                : (NvSceneRenderer.color(textColorOverride ?? NvColor(NvDatePickerModel.defaultTextColor)) ?? .primary)
+                ? (NvSceneRenderer.color(NvColor(NvDatePickerModel.defaultPlaceholderColor(dark: isDark))) ?? .secondary)
+                : (NvSceneRenderer.color(textColorOverride ?? NvColor(NvDatePickerModel.defaultTextColor(dark: isDark))) ?? .primary)
             let resolved = context.resolve(Text(display).font(.system(size: fontSize)).foregroundColor(fg))
             var clipped = context
             clipped.clip(to: Path(CGRect(x: textLeft, y: rect.minY, width: textW, height: h)))

@@ -58,6 +58,17 @@ public struct NvCheckboxModel: Hashable, Sendable {
     /// Default disabled muted tint color from generated `NvCheckboxPolicy`.
     public static var defaultDisabledColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvCheckboxPolicy.checkboxDisabledRgba)) }
 
+    /// Resolved active box fill color for checked/indeterminate states, applying
+    /// ``defaultDisabledColor`` when disabled and otherwise `tint ?? defaultAccentColor`.
+    public func effectiveFillColor(disabled: Bool? = nil) -> Rgba {
+        (disabled ?? self.disabled) ? Self.defaultDisabledColor : (tint ?? Self.defaultAccentColor)
+    }
+
+    /// Resolved unchecked box border color, applying ``defaultDisabledColor`` when disabled.
+    public func effectiveBorderColor(disabled: Bool? = nil) -> Rgba {
+        (disabled ?? self.disabled) ? Self.defaultDisabledColor : Self.defaultBorderColor
+    }
+
     /// Decodes the `nv.checkbox` table row attached to `node` in `reader`.
     public static func decode<View: SceneViewABI>(
         reader: SceneReader<View>,

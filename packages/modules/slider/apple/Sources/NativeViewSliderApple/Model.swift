@@ -99,6 +99,17 @@ public struct NvSliderModel: Hashable, Sendable {
     public static var defaultThumbBorderColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvSliderPolicy.sliderThumbBorderRgba)) }
     public static var defaultDisabledColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvSliderPolicy.sliderDisabledRgba)) }
 
+    /// Resolved active rail fill color, applying ``defaultDisabledColor`` when disabled and
+    /// otherwise `tint ?? defaultFillColor`.
+    public func effectiveFillColor(disabled: Bool? = nil) -> Rgba {
+        (disabled ?? self.disabled) ? Self.defaultDisabledColor : (tint ?? Self.defaultFillColor)
+    }
+
+    /// Resolved thumb border stroke color, applying ``defaultDisabledColor`` when disabled.
+    public func effectiveThumbBorderColor(disabled: Bool? = nil) -> Rgba {
+        (disabled ?? self.disabled) ? Self.defaultDisabledColor : Self.defaultThumbBorderColor
+    }
+
     /// Decodes the `nv.slider` table row attached to `node` in `reader`.
     public static func decode<View: SceneViewABI>(
         reader: SceneReader<View>,

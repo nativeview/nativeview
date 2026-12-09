@@ -241,9 +241,28 @@ final class NativeViewSelectAppleTests: XCTestCase {
             }
         }
 
-        XCTAssertEqual(NvSelectPolicy.selectDefaultWidthPx, 180)
-        XCTAssertEqual(NvSelectPolicy.selectDefaultHeightPx, 36)
+        XCTAssertEqual(NvSelectModel.defaultWidthPx, 180)
+        XCTAssertEqual(NvSelectModel.defaultHeightPx, 36)
+        XCTAssertEqual(NvSelectModel.minWidthPx, 64)
+        XCTAssertEqual(NvSelectModel.cornerRadiusPx, 6)
+        XCTAssertEqual(NvSelectModel.popupMaxRadiusPx, 12)
+        XCTAssertEqual(NvSelectModel.paddingXPx, 10)
+        XCTAssertEqual(NvSelectModel.chevronSizePx, 14)
+        XCTAssertEqual(NvSelectModel.defaultTintColor, Rgba(r: 0x25, g: 0x63, b: 0xEB, a: 0xFF))
         XCTAssertEqual(NvSelectModel.disabledAlpha, 0.5, accuracy: 1e-6)
+        XCTAssertEqual(NvSelectModel.clampedPopupCornerRadius(999), 12)
+        XCTAssertEqual(NvSelectModel.clampedPopupCornerRadius(6), 6)
+        XCTAssertEqual(NvSelectModel.clampedPopupCornerRadius(-4), 0)
+        XCTAssertEqual(NvSelectModel.clampedPopupCornerRadius(.nan), 0)
+        XCTAssertEqual(NvSelectModel.defaultBgColor(dark: false), NvSelectModel.defaultBgColor)
+        XCTAssertEqual(NvSelectModel.defaultBgColor(dark: true), NvSelectModel.defaultDarkBgColor)
+        XCTAssertNotEqual(NvSelectModel.defaultBgColor(dark: false), NvSelectModel.defaultBgColor(dark: true))
+        XCTAssertEqual(NvSelectModel.defaultBorderColor(dark: true), NvSelectModel.defaultDarkBorderColor)
+        XCTAssertNotEqual(NvSelectModel.defaultBorderColor(dark: false), NvSelectModel.defaultBorderColor(dark: true))
+        XCTAssertEqual(NvSelectModel.defaultTextColor(dark: true), NvSelectModel.defaultDarkTextColor)
+        XCTAssertNotEqual(NvSelectModel.defaultTextColor(dark: false), NvSelectModel.defaultTextColor(dark: true))
+        XCTAssertEqual(NvSelectModel.defaultPlaceholderColor(dark: true), NvSelectModel.defaultDarkPlaceholderColor)
+        XCTAssertNotEqual(NvSelectModel.defaultPlaceholderColor(dark: false), NvSelectModel.defaultPlaceholderColor(dark: true))
     }
 
     #if canImport(SwiftUI)

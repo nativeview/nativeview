@@ -120,10 +120,14 @@ fn is_test_named(path: &str) -> bool {
     leaf == "tests.rs" || leaf.ends_with("_tests.rs") || leaf == "tests" || leaf.ends_with("_tests")
 }
 
-/// True when `at` (either a top-level `.rs` file or a top-level `dir/`) consists solely of
-/// `RustFileKind::Test` files reached exclusively through `#[cfg(test)]` modules.
-fn is_test_only_entry(tree: &BackendTree, at: &str) -> bool {
-    if at.ends_with('/') {
+/// True when `(krate, path)` (either a top-level `.rs` file or a top-level `dir/`) consists solely
+/// of `RustFileKind::Test` files reached exclusively through `#[cfg(test)]` modules, with no
+/// non-`.rs` assets in the directory.
+fn is_test_only_entry(tree: &BackendTree, krate: &str, path: &str, at: &str) -> bool {
+    if path.ends_with('/') {
+        if tree.non_rs_dirs.contains(&(krate.to_string(), path.to_string())) {
+            return false;
+        }
         let mut found = false;
         for (rel, f) in &tree.files {
             if rel.starts_with(at) {
@@ -165,10 +169,12 @@ pub fn check_backend_submodules(table: &[BackendSubmodule], tree: &BackendTree, 
             continue;
         }
         let at = display(krate, path);
-        if is_test_only_entry(tree, &at) {
+        if is_test_only_entry(tree, krate, path, &at) {
             continue;
         }
-        let reason = if is_test_named(path) {
+        let has_non_rs = path.ends_with('/')
+            && tree.non_rs_dirs.contains(&(krate.clone(), path.clone()));
+        let reason = if is_test_named(path) && !has_non_rs {
             "test-named backend file is production: rustc reaches it through a module that is not `#[cfg(test)]`"
         } else {
             "unknown backend submodule: backends hold only rendering and platform glue. Put capability logic in a module leaf behind an extension point, or add a reviewed BACKEND_SUBMODULES entry"

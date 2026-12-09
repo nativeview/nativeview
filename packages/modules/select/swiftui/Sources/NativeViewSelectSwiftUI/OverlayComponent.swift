@@ -1,3 +1,8 @@
+#if os(macOS)
+import AppKit
+#elseif os(iOS) || os(tvOS) || os(visionOS)
+import UIKit
+#endif
 import CNvAbi
 import CoreGraphics
 import Foundation
@@ -20,6 +25,8 @@ public struct NvSelectDescriptor: Identifiable, Equatable, Sendable {
     public let borderColor: NvColor?
     public let borderWidth: CGFloat
     public let borderRadius: CGFloat
+    /// Corner radius clamped to `NvSelectModel.popupMaxRadiusPx` for popup menu presentation.
+    public let popupCornerRadius: CGFloat
     public let opacity: Double
     public let accessibilityLabel: String
     public let accessibilityHint: String?
@@ -56,6 +63,10 @@ public struct NvSelectDescriptor: Identifiable, Equatable, Sendable {
         self.borderColor = borderColor
         self.borderWidth = borderWidth
         self.borderRadius = borderRadius
+        let triggerRadius = borderRadius > 0
+            ? NvOverlayGeometry.clampedCornerRadius(borderRadius, in: frame.size)
+            : CGFloat(NvSelectModel.cornerRadiusPx)
+        self.popupCornerRadius = CGFloat(NvSelectModel.clampedPopupCornerRadius(Double(triggerRadius)))
         self.opacity = opacity.isFinite ? min(1.0, max(0.0, opacity)) : 1.0
         self.accessibilityLabel = accessibilityLabel
         self.accessibilityHint = accessibilityHint
@@ -91,7 +102,7 @@ internal struct NvSwiftUISelectView: View {
     }
 
     private var resolvedTint: Color? {
-        descriptor.model.tint.flatMap { NvSceneRenderer.color(NvColor($0)) }
+        NvSceneRenderer.color(NvColor(descriptor.model.tint ?? NvSelectModel.defaultTintColor))
     }
 
     @ViewBuilder
@@ -122,6 +133,7 @@ internal struct NvSwiftUISelectView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .menuIndicator(.hidden)
+        .contentShape(RoundedRectangle(cornerRadius: descriptor.popupCornerRadius))
         #else
         Text(descriptor.model.displayText)
         #endif
@@ -191,14 +203,14 @@ public final class NvSelectOverlayComponent: NvSwiftUIOverlayComponent, Sendable
         _ = textMeasurer
         if input.hasVisualChildren { return nil }
         #if os(macOS)
-        let h = CGFloat(NvSelectPolicy.selectDefaultHeightPx)
+        let h = CGFloat(NvSelectModel.defaultHeightPx)
         #else
-        let h = max(CGFloat(NvSelectPolicy.selectDefaultHeightPx), 38)
+        let h = max(CGFloat(NvSelectModel.defaultHeightPx), 38)
         #endif
         return input.measureClampedBox(
-            defaultWidth: CGFloat(NvSelectPolicy.selectDefaultWidthPx),
+            defaultWidth: CGFloat(NvSelectModel.defaultWidthPx),
             defaultHeight: h,
-            minWidth: CGFloat(NvSelectPolicy.selectMinWidthPx)
+            minWidth: CGFloat(NvSelectModel.minWidthPx)
         )
     }
 
@@ -294,7 +306,7 @@ public final class NvSelectOverlayComponent: NvSwiftUIOverlayComponent, Sendable
 
         let rawRadius: CGFloat = borderRadius > 0
             ? borderRadius
-            : (explicitZero ? 0 : CGFloat(NvSelectPolicy.selectCornerRadiusPx))
+            : (explicitZero ? 0 : CGFloat(NvSelectModel.cornerRadiusPx))
         let radius = NvOverlayGeometry.clampedCornerRadius(rawRadius, in: rect.size)
         let shape = radius > 0 ? Path(roundedRect: rect, cornerRadius: radius) : Path(rect)
         if let bg = bgFillColor {
@@ -302,7 +314,7 @@ public final class NvSelectOverlayComponent: NvSwiftUIOverlayComponent, Sendable
         }
 
         // Apply default horizontal padding inside `contentRect` when explicit layout padding is unset.
-        let defaultPadX = CGFloat(NvSelectPolicy.selectPaddingXPx)
+        let defaultPadX = CGFloat(NvSelectModel.paddingXPx)
         let padL = inner.minX > rect.minX + borderWidth ? inner.minX - rect.minX : min(defaultPadX + borderWidth, rect.width * 0.5)
         let padR = rect.maxX - inner.maxX > borderWidth ? rect.maxX - inner.maxX : min(defaultPadX + borderWidth, rect.width * 0.5)
         let contentBox = CGRect(
@@ -318,6 +330,7 @@ public final class NvSelectOverlayComponent: NvSwiftUIOverlayComponent, Sendable
             contentRect: contentBox,
             cornerRadius: radius,
             isRtl: isRtl,
+            isDark: Self.currentIsDarkAppearance(),
             hasExplicitBackground: hasExplicitBg,
             hasExplicitBorder: borderWidth > 0,
             textColorOverride: explicitTextColor,
@@ -359,13 +372,24 @@ public final class NvSelectOverlayComponent: NvSwiftUIOverlayComponent, Sendable
         return AnyView(NvSwiftUISelectView(descriptor: desc, controller: controller).id(desc.id))
     }
 
-    /// Paints a decoded `NvSelectModel` trigger box, label/placeholder, and RTL-aware chevron using `NvSelectPolicy`.
+    private static func currentIsDarkAppearance() -> Bool {
+        #if os(macOS)
+        return NSAppearance.currentDrawing().bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        #elseif os(iOS) || os(tvOS) || os(visionOS)
+        return UITraitCollection.current.userInterfaceStyle == .dark
+        #else
+        return false
+        #endif
+    }
+
+    /// Paints a decoded `NvSelectModel` trigger box, label/placeholder, and RTL-aware chevron using `NvSelectModel` policy.
     public static func draw(
         _ model: NvSelectModel,
         in rect: CGRect,
         contentRect: CGRect? = nil,
         cornerRadius: CGFloat? = nil,
         isRtl: Bool = false,
+        isDark: Bool = false,
         hasExplicitBackground: Bool = false,
         hasExplicitBorder: Bool = false,
         textColorOverride: NvColor? = nil,
@@ -376,11 +400,11 @@ public final class NvSelectOverlayComponent: NvSwiftUIOverlayComponent, Sendable
         let h = rect.height
         guard w.isFinite, h.isFinite, w > 0, h > 0 else { return }
 
-        let radius = min(cornerRadius ?? CGFloat(NvSelectPolicy.selectCornerRadiusPx), min(w, h) * 0.5)
+        let radius = min(cornerRadius ?? CGFloat(NvSelectModel.cornerRadiusPx), min(w, h) * 0.5)
         let shape = radius > 0 ? Path(roundedRect: rect, cornerRadius: radius) : Path(rect)
 
         if !hasExplicitBackground {
-            let bg = NvSelectModel.defaultBgColor
+            let bg = NvSelectModel.defaultBgColor(dark: isDark)
             if bg.a > 0, let fill = NvSceneRenderer.color(NvColor(bg)) {
                 context.fill(shape, with: .color(fill))
             }
@@ -389,15 +413,15 @@ public final class NvSelectOverlayComponent: NvSwiftUIOverlayComponent, Sendable
             let bw = min(1.0, min(w, h) * 0.25)
             let half = bw * 0.5
             let sr = rect.insetBy(dx: half, dy: half)
-            let border = model.tint ?? NvSelectModel.defaultBorderColor
+            let border = model.tint ?? NvSelectModel.defaultBorderColor(dark: isDark)
             if let stroke = NvSceneRenderer.color(NvColor(border)) {
                 let sp = radius > 0 ? Path(roundedRect: sr, cornerRadius: max(0, radius - half)) : Path(sr)
                 context.stroke(sp, with: .color(stroke), lineWidth: bw)
             }
         }
 
-        let inner = contentRect ?? rect.insetBy(dx: min(CGFloat(NvSelectPolicy.selectPaddingXPx), w * 0.4), dy: 0)
-        let chevSz = min(CGFloat(NvSelectPolicy.selectChevronSizePx), min(h * 0.5, max(0, inner.width)))
+        let inner = contentRect ?? rect.insetBy(dx: min(CGFloat(NvSelectModel.paddingXPx), w * 0.4), dy: 0)
+        let chevSz = min(CGFloat(NvSelectModel.chevronSizePx), min(h * 0.5, max(0, inner.width)))
         let chevGap = min(6.0, w * 0.1)
         let chevCy = rect.midY
         let chevCx: CGFloat
@@ -417,7 +441,7 @@ public final class NvSelectOverlayComponent: NvSwiftUIOverlayComponent, Sendable
             let halfW = chevSz * 0.32
             let halfH = chevSz * 0.18
             let strokeW = min(max(chevSz * 0.14, 1.25), 2.25)
-            let chevColor = NvSceneRenderer.color(NvColor(model.tint ?? NvSelectModel.defaultTextColor)) ?? .primary
+            let chevColor = NvSceneRenderer.color(NvColor(model.tint ?? NvSelectModel.defaultTextColor(dark: isDark))) ?? .primary
             var chev = Path()
             chev.move(to: CGPoint(x: chevCx - halfW, y: chevCy - halfH))
             chev.addLine(to: CGPoint(x: chevCx, y: chevCy + halfH))
@@ -429,8 +453,8 @@ public final class NvSelectOverlayComponent: NvSwiftUIOverlayComponent, Sendable
         let textW = max(0, textRight - textLeft)
         if !display.isEmpty, textW > 0 {
             let fg: Color = model.isShowingPlaceholder
-                ? (NvSceneRenderer.color(NvColor(NvSelectModel.defaultPlaceholderColor)) ?? .secondary)
-                : (NvSceneRenderer.color(textColorOverride ?? NvColor(NvSelectModel.defaultTextColor)) ?? .primary)
+                ? (NvSceneRenderer.color(NvColor(NvSelectModel.defaultPlaceholderColor(dark: isDark))) ?? .secondary)
+                : (NvSceneRenderer.color(textColorOverride ?? NvColor(NvSelectModel.defaultTextColor(dark: isDark))) ?? .primary)
             let resolved = context.resolve(Text(display).font(.system(size: fontSize)).foregroundColor(fg))
             var clipped = context
             clipped.clip(to: Path(CGRect(x: textLeft, y: rect.minY, width: textW, height: h)))

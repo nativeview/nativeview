@@ -69,9 +69,14 @@ public struct NvDatePickerDisplayView: View {
 
     public var body: some View {
         let _ = snapRev
-        let tint: Color? = tintOverride ?? model.tint.map {
-            Color(.sRGB, red: Double($0.r) / 255.0, green: Double($0.g) / 255.0, blue: Double($0.b) / 255.0, opacity: Double($0.a) / 255.0)
-        }
+        let tintRgba = model.tint ?? NvDatePickerModel.defaultTintColor
+        let tint: Color = tintOverride ?? Color(
+            .sRGB,
+            red: Double(tintRgba.r) / 255.0,
+            green: Double(tintRgba.g) / 255.0,
+            blue: Double(tintRgba.b) / 255.0,
+            opacity: Double(tintRgba.a) / 255.0
+        )
         nativePicker
             .environment(\.calendar, NvDatePickerModel.utcGregorianCalendar)
             .environment(\.timeZone, NvDatePickerModel.utcTimeZone)

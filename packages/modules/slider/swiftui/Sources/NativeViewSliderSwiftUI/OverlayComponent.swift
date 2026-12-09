@@ -127,7 +127,10 @@ internal struct NvSwiftUISliderView: View {
     }
 
     private var resolvedTint: Color? {
-        descriptor.model.tint.flatMap { NvSceneRenderer.color(NvColor($0)) }
+        if descriptor.isDisabled {
+            return NvSceneRenderer.color(NvColor(NvSliderModel.defaultDisabledColor))
+        }
+        return descriptor.model.tint.flatMap { NvSceneRenderer.color(NvColor($0)) }
     }
 
     @ViewBuilder
@@ -233,7 +236,7 @@ public final class NvSliderOverlayComponent: NvSwiftUIOverlayComponent, Sendable
     private nonisolated(unsafe) static var cachedIosThickness: (category: UIContentSizeCategory, height: CGFloat)?
 
     private static func resolveIosThickness() -> CGFloat {
-        let base = CGFloat(NvSliderPolicy.sliderThicknessPx)
+        let base = CGFloat(NvSliderModel.thicknessPx)
         guard Thread.isMainThread else {
             probeLock.lock(); defer { probeLock.unlock() }
             return cachedIosThickness?.height ?? base
@@ -260,13 +263,13 @@ public final class NvSliderOverlayComponent: NvSwiftUIOverlayComponent, Sendable
         #if os(iOS) || os(visionOS)
         let thickness = Self.resolveIosThickness()
         #else
-        let thickness = CGFloat(NvSliderPolicy.sliderThicknessPx)
+        let thickness = CGFloat(NvSliderModel.thicknessPx)
         #endif
-        let defLen = CGFloat(NvSliderPolicy.sliderDefaultLengthPx)
+        let defLen = CGFloat(NvSliderModel.defaultLengthPx)
         let cw = max(0, (vertical ? thickness : defLen) - insetX)
         let ch = max(0, (vertical ? defLen : thickness) - insetY)
-        let thumbW = max(0, CGFloat(NvSliderPolicy.sliderThumbDiameterPx) - insetX)
-        let thumbH = max(0, CGFloat(NvSliderPolicy.sliderThumbDiameterPx) - insetY)
+        let thumbW = max(0, CGFloat(NvSliderModel.thumbDiameterPx) - insetX)
+        let thumbH = max(0, CGFloat(NvSliderModel.thumbDiameterPx) - insetY)
         var iw = cw
         var ih = ch
         if !vertical {
@@ -410,14 +413,14 @@ public final class NvSliderOverlayComponent: NvSwiftUIOverlayComponent, Sendable
         guard w.isFinite, h.isFinite, w > 0, h > 0 else { return }
 
         let frac = CGFloat(model.fraction)
-        let accent = NvSceneRenderer.color(NvColor(model.tint ?? NvSliderModel.defaultFillColor)) ?? .accentColor
+        let accent = NvSceneRenderer.color(NvColor(model.effectiveFillColor())) ?? .accentColor
         let track = NvSceneRenderer.color(NvColor(NvSliderModel.defaultTrackColor)) ?? .gray
         let thumbFill = NvSceneRenderer.color(NvColor(NvSliderModel.defaultThumbColor)) ?? .white
-        let thumbStroke = NvSceneRenderer.color(NvColor(NvSliderModel.defaultThumbBorderColor)) ?? .gray
+        let thumbStroke = NvSceneRenderer.color(NvColor(model.effectiveThumbBorderColor())) ?? .gray
 
-        let thumbD = min(CGFloat(NvSliderPolicy.sliderThumbDiameterPx), min(w, h))
+        let thumbD = min(CGFloat(NvSliderModel.thumbDiameterPx), min(w, h))
         let thumbR = max(thumbD * 0.5, 1.0)
-        let railThick = max(min(CGFloat(NvSliderPolicy.sliderRailThicknessPx), thumbD), 1.0)
+        let railThick = max(min(CGFloat(NvSliderModel.railThicknessPx), thumbD), 1.0)
         let railR = railThick * 0.5
 
         let thumbCenter: CGPoint

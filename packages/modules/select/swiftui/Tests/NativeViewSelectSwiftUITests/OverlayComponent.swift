@@ -189,4 +189,61 @@ final class NvSelectOverlayComponentTests: XCTestCase {
         let blueInterior = nvPixelAt(filled, x: 100, y: 78)
         XCTAssertGreaterThan(blueInterior.2, 180, "Visual::background_fill must paint blue trigger background")
     }
+
+    @MainActor
+    func testSelectMeasureLeafPopupRadiusClampAndLightDarkFallbackColors() throws {
+        let comp = NvSelectOverlayComponent()
+        var bare = NvLeafMeasureInput()
+        bare.known_width = .nan
+        bare.known_height = .nan
+        bare.avail_width_kind = UInt8(nvAvailSpaceMaxContent)
+        bare.avail_height_kind = UInt8(nvAvailSpaceMaxContent)
+        let tm = NvLeafTextMeasurer { _, _, _, _ in .zero }
+        let measured = try XCTUnwrap(comp.measureLeaf(bare, textMeasurer: tm))
+        XCTAssertEqual(measured.width, CGFloat(NvSelectModel.defaultWidthPx))
+        XCTAssertGreaterThanOrEqual(measured.height, CGFloat(NvSelectModel.defaultHeightPx))
+
+        var minInput = bare
+        minInput.avail_width_kind = UInt8(nvAvailSpaceMinContent)
+        let minMeasured = try XCTUnwrap(comp.measureLeaf(minInput, textMeasurer: tm))
+        XCTAssertEqual(minMeasured.width, CGFloat(NvSelectModel.minWidthPx))
+
+        // Pill trigger (`borderRadius = 999`) clamps `popupCornerRadius` to `popupMaxRadiusPx` (12).
+        let pillDesc = NvSelectDescriptor(
+            id: NodeId(index: 1, generation: 0),
+            frame: CGRect(x: 0, y: 0, width: 180, height: 48),
+            visibleClip: nil,
+            model: NvSelectModel(placeholder: "Pick"),
+            coreDisabled: false,
+            borderRadius: 999
+        )
+        XCTAssertEqual(pillDesc.popupCornerRadius, CGFloat(NvSelectModel.popupMaxRadiusPx))
+        let smallDesc = NvSelectDescriptor(
+            id: NodeId(index: 2, generation: 0),
+            frame: CGRect(x: 0, y: 0, width: 180, height: 36),
+            visibleClip: nil,
+            model: NvSelectModel(placeholder: "Pick"),
+            coreDisabled: false,
+            borderRadius: 4
+        )
+        XCTAssertEqual(smallDesc.popupCornerRadius, 4)
+
+        let model = NvSelectModel(placeholder: "Pick one")
+        let lightRenderer = ImageRenderer(content: Canvas { ctx, sz in
+            NvSelectOverlayComponent.draw(model, in: CGRect(origin: .zero, size: sz), isDark: false, into: &ctx)
+        }.frame(width: 180, height: 36))
+        lightRenderer.scale = 1
+        let darkRenderer = ImageRenderer(content: Canvas { ctx, sz in
+            NvSelectOverlayComponent.draw(model, in: CGRect(origin: .zero, size: sz), isDark: true, into: &ctx)
+        }.frame(width: 180, height: 36))
+        darkRenderer.scale = 1
+
+        let lightImg = try XCTUnwrap(lightRenderer.cgImage)
+        let darkImg = try XCTUnwrap(darkRenderer.cgImage)
+        let lightBg = nvPixelAt(lightImg, x: 120, y: 18)
+        let darkBg = nvPixelAt(darkImg, x: 120, y: 18)
+        XCTAssertGreaterThan(lightBg.0, 230, "light-mode select background must be white")
+        XCTAssertLessThan(darkBg.0, 60, "dark-mode select background must use dark slate (#1E293B)")
+        XCTAssertGreaterThan(darkBg.2, darkBg.0, "dark-mode slate background has blue channel > red channel")
+    }
 }

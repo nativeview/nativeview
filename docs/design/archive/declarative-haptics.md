@@ -52,7 +52,7 @@ view! {
 
 ## 3. Data and placement
 
-| Piece | Where | Why ([backend-slimming](./archive/backend-slimming.md) §3.2 / §4) |
+| Piece | Where | Why ([backend-slimming](./backend-slimming.md) §3.2 / §4) |
 |---|---|---|
 | `#[derive(NvTable)] #[nv_table(name = "nv.haptic", storage = "sparse", flags = "publish", priority = 50)] struct Haptic { #[effect(paint)] packed: u32 }` | `packages/modules/haptics/src/table.rs` | Module-owned like `nv.link` and `nv.toggle`; sparse, so 0 bytes for nodes without it. All 4 triggers (`press`, `press_down`, `long_press`, `snap`) pack as 4 `u8` style codes (`0 = unset`, `1..=12 = HapticStyle`) into one 32-bit word (4 bytes per haptic node). |
 | `HapticPressInterceptor` (X1 `InputInterceptor`) with mask `PRESS \| POINTER_DOWN \| CONTEXT_MENU`; always `PassThrough` | `packages/modules/haptics/src/press.rs`, installed via `install_haptics_runtime` (`SurfaceRuntime`) and automatically once per `ReactiveSurface` when `NodeHapticExt` mounts | X1 already exists with ≥ 2 consumers (`ShortcutsRuntimeInterceptor`, `TvRuntimeInput`, skia-desktop key routing, web keys). Runs pre-dispatch, so the haptic fires even if the app handler panics or blocks. Steady state: 1 sparse-row probe + 1 host-op call, 0 allocations (guarded with `CountingAlloc`). |

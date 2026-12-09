@@ -25,9 +25,15 @@ public struct NvSelectDisplayView: View {
     }
 
     public var body: some View {
-        let tint: Color? = tintOverride ?? model.tint.map {
-            Color(.sRGB, red: Double($0.r) / 255.0, green: Double($0.g) / 255.0, blue: Double($0.b) / 255.0, opacity: Double($0.a) / 255.0)
-        }
+        let tintRgba = model.tint ?? NvSelectModel.defaultTintColor
+        let tint: Color = tintOverride ?? Color(
+            .sRGB,
+            red: Double(tintRgba.r) / 255.0,
+            green: Double(tintRgba.g) / 255.0,
+            blue: Double(tintRgba.b) / 255.0,
+            opacity: Double(tintRgba.a) / 255.0
+        )
+        let popupRadius = CGFloat(NvSelectModel.clampedPopupCornerRadius(NvSelectModel.cornerRadiusPx))
         #if os(macOS) || os(iOS) || os(visionOS)
         Menu {
             ForEach(Array(model.options.enumerated()), id: \.offset) { idx, opt in
@@ -52,6 +58,7 @@ public struct NvSelectDisplayView: View {
                     .font(.caption2)
             }
         }
+        .contentShape(RoundedRectangle(cornerRadius: popupRadius))
         .disabled(model.disabled)
         .tint(tint)
         #else

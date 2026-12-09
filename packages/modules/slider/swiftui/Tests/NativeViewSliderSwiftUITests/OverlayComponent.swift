@@ -213,4 +213,44 @@ final class NvSliderOverlayComponentTests: XCTestCase {
         let padStrip = nvPixelAt(cg, x: 15, y: 28)
         XCTAssertEqual(padStrip.3, 0, "contentRect paddingLeft=20 keeps left padding strip clear of slider rail")
     }
+
+    @MainActor
+    func testSliderMeasureLeafGeometryAndDisabledTintFallback() throws {
+        let comp = NvSliderOverlayComponent()
+        var bare = NvLeafMeasureInput()
+        bare.known_width = .nan
+        bare.known_height = .nan
+        bare.avail_width_kind = UInt8(nvAvailSpaceMaxContent)
+        bare.avail_height_kind = UInt8(nvAvailSpaceMaxContent)
+        let tm = NvLeafTextMeasurer { _, _, _, _ in .zero }
+        let measured = try XCTUnwrap(comp.measureLeaf(bare, textMeasurer: tm))
+        XCTAssertEqual(measured.width, CGFloat(NvSliderModel.defaultLengthPx))
+        XCTAssertGreaterThanOrEqual(measured.height, CGFloat(NvSliderModel.thicknessPx))
+
+        var minInput = bare
+        minInput.avail_width_kind = UInt8(nvAvailSpaceMinContent)
+        let minMeasured = try XCTUnwrap(comp.measureLeaf(minInput, textMeasurer: tm))
+        XCTAssertEqual(minMeasured.width, CGFloat(NvSliderModel.thumbDiameterPx))
+
+        // Enabled slider paints vivid accent fill (#2563EB); disabled paints muted slate (#94A3B8 @ 50%).
+        let enabledModel = NvSliderModel(value: 50, min: 0, max: 100, disabled: false)
+        let disabledModel = NvSliderModel(value: 50, min: 0, max: 100, disabled: true)
+        let enRenderer = ImageRenderer(content: Canvas { ctx, sz in
+            NvSliderOverlayComponent.draw(enabledModel, in: CGRect(origin: .zero, size: sz), into: &ctx)
+        }.frame(width: 160, height: 28))
+        enRenderer.scale = 1
+        let disRenderer = ImageRenderer(content: Canvas { ctx, sz in
+            NvSliderOverlayComponent.draw(disabledModel, in: CGRect(origin: .zero, size: sz), into: &ctx)
+        }.frame(width: 160, height: 28))
+        disRenderer.scale = 1
+
+        let enImg = try XCTUnwrap(enRenderer.cgImage)
+        let disImg = try XCTUnwrap(disRenderer.cgImage)
+        let enFill = nvPixelAt(enImg, x: 30, y: 14)
+        let disFill = nvPixelAt(disImg, x: 30, y: 14)
+        XCTAssertGreaterThan(enFill.2, 180, "enabled slider active rail uses vivid accent blue")
+        XCTAssertLessThan(enFill.0, 80)
+        XCTAssertLessThan(disFill.3, 180, "disabled slider active rail uses 50% alpha muted disabled color")
+        XCTAssertNotEqual(enFill.2, disFill.2)
+    }
 }

@@ -220,9 +220,23 @@ final class NativeViewDatePickerAppleTests: XCTestCase {
             }
         }
 
-        XCTAssertEqual(NvDatePickerPolicy.datePickerDefaultWidthPx, 160)
-        XCTAssertEqual(NvDatePickerPolicy.datePickerDefaultHeightPx, 36)
+        XCTAssertEqual(NvDatePickerModel.defaultWidthPx, 160)
+        XCTAssertEqual(NvDatePickerModel.defaultHeightPx, 36)
+        XCTAssertEqual(NvDatePickerModel.minWidthPx, 100)
+        XCTAssertEqual(NvDatePickerModel.cornerRadiusPx, 6)
+        XCTAssertEqual(NvDatePickerModel.paddingXPx, 10)
+        XCTAssertEqual(NvDatePickerModel.iconSizePx, 16)
+        XCTAssertEqual(NvDatePickerModel.defaultTintColor, Rgba(r: 0x25, g: 0x63, b: 0xEB, a: 0xFF))
         XCTAssertEqual(NvDatePickerModel.disabledAlpha, 0.5, accuracy: 1e-6)
+        XCTAssertEqual(NvDatePickerModel.defaultBgColor(dark: false), NvDatePickerModel.defaultBgColor)
+        XCTAssertEqual(NvDatePickerModel.defaultBgColor(dark: true), NvDatePickerModel.defaultDarkBgColor)
+        XCTAssertNotEqual(NvDatePickerModel.defaultBgColor(dark: false), NvDatePickerModel.defaultBgColor(dark: true))
+        XCTAssertEqual(NvDatePickerModel.defaultBorderColor(dark: true), NvDatePickerModel.defaultDarkBorderColor)
+        XCTAssertNotEqual(NvDatePickerModel.defaultBorderColor(dark: false), NvDatePickerModel.defaultBorderColor(dark: true))
+        XCTAssertEqual(NvDatePickerModel.defaultTextColor(dark: true), NvDatePickerModel.defaultDarkTextColor)
+        XCTAssertNotEqual(NvDatePickerModel.defaultTextColor(dark: false), NvDatePickerModel.defaultTextColor(dark: true))
+        XCTAssertEqual(NvDatePickerModel.defaultPlaceholderColor(dark: true), NvDatePickerModel.defaultDarkPlaceholderColor)
+        XCTAssertNotEqual(NvDatePickerModel.defaultPlaceholderColor(dark: false), NvDatePickerModel.defaultPlaceholderColor(dark: true))
     }
 
     #if canImport(SwiftUI)

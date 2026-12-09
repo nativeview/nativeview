@@ -71,7 +71,10 @@ internal struct NvSwiftUICheckboxView: View {
     }
 
     private var resolvedTint: Color? {
-        descriptor.model.tint.flatMap { NvSceneRenderer.color(NvColor($0)) }
+        if descriptor.isDisabled {
+            return NvSceneRenderer.color(NvColor(NvCheckboxModel.defaultDisabledColor))
+        }
+        return descriptor.model.tint.flatMap { NvSceneRenderer.color(NvColor($0)) }
     }
 
     private var symbolName: String {
@@ -106,7 +109,10 @@ internal struct NvSwiftUICheckboxView: View {
         .toggleStyle(.checkbox)
         .labelsHidden()
         #else
-        let iconColor: Color = descriptor.model.state == .unchecked ? Color.secondary : (resolvedTint ?? Color.accentColor)
+        let iconRgba = descriptor.model.state == .unchecked
+            ? descriptor.model.effectiveBorderColor(disabled: descriptor.isDisabled)
+            : descriptor.model.effectiveFillColor(disabled: descriptor.isDisabled)
+        let iconColor: Color = NvSceneRenderer.color(NvColor(iconRgba)) ?? (descriptor.model.state == .unchecked ? .secondary : .accentColor)
         Button {
             activateIfEnabled()
             snapRev &+= 1
@@ -195,9 +201,9 @@ public final class NvCheckboxOverlayComponent: NvSwiftUIOverlayComponent, Sendab
         _ = textMeasurer
         if input.hasVisualChildren { return nil }
         #if os(macOS)
-        let sz = CGFloat(NvCheckboxPolicy.checkboxBoxSizePx)
+        let sz = CGFloat(NvCheckboxModel.defaultBoxSizePx)
         #else
-        let sz = max(CGFloat(NvCheckboxPolicy.checkboxBoxSizePx), 24)
+        let sz = max(CGFloat(NvCheckboxModel.defaultBoxSizePx), 24)
         #endif
         return input.measureFixedBox(width: sz, height: sz)
     }
@@ -325,12 +331,12 @@ public final class NvCheckboxOverlayComponent: NvSwiftUIOverlayComponent, Sendab
         let ox = rect.minX + (w - boxSz) * 0.5
         let oy = rect.minY + (h - boxSz) * 0.5
         let boxRect = CGRect(x: ox, y: oy, width: boxSz, height: boxSz)
-        let rawRadius = explicitRadius ?? CGFloat(NvCheckboxPolicy.checkboxRadiusPx)
+        let rawRadius = explicitRadius ?? CGFloat(NvCheckboxModel.cornerRadiusPx)
         let radius = min(rawRadius, boxSz * 0.5)
 
         if model.state != .unchecked {
             if !hasExplicitBackground {
-                let fill = model.tint ?? NvCheckboxModel.defaultAccentColor
+                let fill = model.effectiveFillColor()
                 context.fill(
                     Path(roundedRect: boxRect, cornerRadius: radius),
                     with: .color(NvSceneRenderer.color(NvColor(fill)) ?? .clear)
@@ -360,10 +366,10 @@ public final class NvCheckboxOverlayComponent: NvSwiftUIOverlayComponent, Sendab
                 }
             }
             if !hasExplicitBorder {
-                let bw = min(CGFloat(NvCheckboxPolicy.checkboxBorderPx), boxSz * 0.25)
+                let bw = min(CGFloat(NvCheckboxModel.borderWidthPx), boxSz * 0.25)
                 let half = bw * 0.5
                 let sr = boxRect.insetBy(dx: half, dy: half)
-                let strokeColor = NvSceneRenderer.color(NvColor(NvCheckboxModel.defaultBorderColor)) ?? .gray
+                let strokeColor = NvSceneRenderer.color(NvColor(model.effectiveBorderColor())) ?? .gray
                 context.stroke(
                     Path(roundedRect: sr, cornerRadius: max(0, radius - half)),
                     with: .color(strokeColor),

@@ -170,6 +170,33 @@ public struct NvSelectModel: Hashable, Sendable {
     public static var defaultTintColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvSelectPolicy.selectTintRgba)) }
     public static var disabledAlpha: Double { Double(NvSelectPolicy.selectDisabledAlphaPct) / 100.0 }
 
+    /// Light/dark trigger background color from `SELECT_POLICY`.
+    public static func defaultBgColor(dark: Bool) -> Rgba {
+        dark ? defaultDarkBgColor : defaultBgColor
+    }
+
+    /// Light/dark trigger border stroke color from `SELECT_POLICY`.
+    public static func defaultBorderColor(dark: Bool) -> Rgba {
+        dark ? defaultDarkBorderColor : defaultBorderColor
+    }
+
+    /// Light/dark selected option text color from `SELECT_POLICY`.
+    public static func defaultTextColor(dark: Bool) -> Rgba {
+        dark ? defaultDarkTextColor : defaultTextColor
+    }
+
+    /// Light/dark placeholder text color from `SELECT_POLICY`.
+    public static func defaultPlaceholderColor(dark: Bool) -> Rgba {
+        dark ? defaultDarkPlaceholderColor : defaultPlaceholderColor
+    }
+
+    /// Clamps a trigger corner radius to `[0, popupMaxRadiusPx]` for popup menu presentation so
+    /// pill-shaped triggers never over-round or clip popup menu rows.
+    public static func clampedPopupCornerRadius(_ triggerRadius: Double) -> Double {
+        guard triggerRadius.isFinite, triggerRadius > 0 else { return 0 }
+        return Swift.min(triggerRadius, popupMaxRadiusPx)
+    }
+
     /// Decodes the `nv.select` table row attached to `node` in `reader`.
     public static func decode<View: SceneViewABI>(
         reader: SceneReader<View>,

@@ -176,6 +176,27 @@ final class NativeViewSliderAppleTests: XCTestCase {
         XCTAssertEqual(NvSliderModel.quantize(value: .nan, min: 10, max: 50, step: 5), 10.0)
         XCTAssertEqual(NvSliderModel.fraction(value: 50, min: 0, max: 100), 0.5, accuracy: 1e-6)
         XCTAssertEqual(NvSliderModel.fraction(value: 50, min: 10, max: 10), 0.0)
+
+        XCTAssertEqual(NvSliderModel.defaultLengthPx, 160)
+        XCTAssertEqual(NvSliderModel.thicknessPx, 28)
+        XCTAssertEqual(NvSliderModel.railThicknessPx, 4)
+        XCTAssertEqual(NvSliderModel.thumbDiameterPx, 20)
+        XCTAssertEqual(NvSliderModel.defaultFillColor, Rgba(r: 0x25, g: 0x63, b: 0xEB, a: 0xFF))
+        XCTAssertEqual(NvSliderModel.defaultTrackColor, Rgba(r: 0xE2, g: 0xE8, b: 0xF0, a: 0xFF))
+        XCTAssertEqual(NvSliderModel.defaultThumbColor, Rgba(r: 0xFF, g: 0xFF, b: 0xFF, a: 0xFF))
+        XCTAssertEqual(NvSliderModel.defaultThumbBorderColor, Rgba(r: 0x94, g: 0xA3, b: 0xB8, a: 0xFF))
+        XCTAssertEqual(NvSliderModel.defaultDisabledColor, Rgba(r: 0x94, g: 0xA3, b: 0xB8, a: 0x80))
+
+        let customTint = Rgba(r: 16, g: 185, b: 129, a: 255)
+        let enabledDefault = NvSliderModel(value: 50, disabled: false)
+        let enabledTinted = NvSliderModel(value: 50, disabled: false, tint: customTint)
+        let disabledTinted = NvSliderModel(value: 50, disabled: true, tint: customTint)
+        XCTAssertEqual(enabledDefault.effectiveFillColor(), NvSliderModel.defaultFillColor)
+        XCTAssertEqual(enabledTinted.effectiveFillColor(), customTint)
+        XCTAssertEqual(disabledTinted.effectiveFillColor(), NvSliderModel.defaultDisabledColor)
+        XCTAssertEqual(enabledTinted.effectiveFillColor(disabled: true), NvSliderModel.defaultDisabledColor)
+        XCTAssertEqual(enabledDefault.effectiveThumbBorderColor(), NvSliderModel.defaultThumbBorderColor)
+        XCTAssertEqual(disabledTinted.effectiveThumbBorderColor(), NvSliderModel.defaultDisabledColor)
     }
 
     #if canImport(SwiftUI)

@@ -51,6 +51,9 @@ pub struct BackendTree {
     pub crates: BTreeSet<String>,
     /// `(crate, "name.rs" | "name/")`: top-level `src/` entries of [`BackendKind::Rust`] crates.
     pub entries: BTreeSet<(String, String)>,
+    /// `(crate, "name/")`: top-level `src/<dir>/` entries of [`BackendKind::Rust`] crates that
+    /// contain at least one non-`.rs` file (e.g., shaders, JS/CSS templates, or data assets).
+    pub non_rs_dirs: BTreeSet<(String, String)>,
     /// Repository-relative path of every `.rs` file under a [`BackendKind::Rust`] backend `src/`.
     pub files: BTreeMap<String, BackendFile>,
 }
@@ -102,7 +105,13 @@ pub fn scan_backend_tree(source: &dyn SourceTree, kinds: &RustFileKinds) -> Back
         for rel in rels.iter().filter(|r| r.starts_with(&src)) {
             let top = &rel[src.len()..];
             match top.split_once('/') {
-                Some((dir, _)) => tree.entries.insert((krate.clone(), format!("{dir}/"))),
+                Some((dir, _)) => {
+                    let dir_entry = (krate.clone(), format!("{dir}/"));
+                    if !rel.ends_with(".rs") {
+                        tree.non_rs_dirs.insert(dir_entry.clone());
+                    }
+                    tree.entries.insert(dir_entry)
+                }
                 None if top.ends_with(".rs") => tree.entries.insert((krate.clone(), top.to_string())),
                 None => false,
             };
