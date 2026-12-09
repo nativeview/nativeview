@@ -1,8 +1,7 @@
 //! Curated [`StylePreset`] design-system presets, compile-time multi-part `recipe!` definitions
-//! for flagship controls, and swappable [`RecipeTheme`] subtree context.
+//! for core controls, and swappable [`RecipeTheme`] subtree context.
 
 mod controls;
-mod presets;
 
 use std::fmt;
 use std::sync::{Arc, LazyLock};
@@ -21,12 +20,12 @@ pub use controls::{
     SwitchRecipeProps, SwitchRecipeResolved, SwitchRecipeSlots, SwitchSlots, TabsRecipe,
     TabsRecipeProps, TabsRecipeResolved, TabsRecipeSlots, TabsSlots,
 };
-pub use presets::StylePreset;
+pub use crate::theme::style_presets::StylePreset;
 
 /// Shared resolver function type for one component's multi-part slot recipe.
 pub type RecipeResolver<P, S> = Arc<dyn Fn(&P) -> S + Send + Sync>;
 
-/// Swappable registry of flagship component slot recipes provided via [`RecipeThemeProvider`].
+/// Swappable registry of core component slot recipes provided via [`RecipeThemeProvider`].
 ///
 /// Cloning is O(1) (`Arc::clone` per component resolver). Apps can swap any single control's
 /// recipe via `.with_*_recipe(...)`, layer adjustments with `.extend_*(...)`, or select an entire

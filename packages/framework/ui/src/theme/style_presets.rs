@@ -56,6 +56,12 @@ impl StylePreset {
         }
     }
 
+    /// Parses a [`StylePreset`] from its canonical lowercase [`Self::id`].
+    #[inline]
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|preset| preset.id() == id)
+    }
+
     /// Human-readable display label.
     #[inline]
     pub const fn label(self) -> &'static str {

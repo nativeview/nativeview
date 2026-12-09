@@ -3,8 +3,16 @@ name = "nativeview-text-input-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
 description = "Web DOM & SSR WebTableSystem leaf adapter for nv.text_input (<input>/<textarea>, attributes, IME composition guard, InputSyncTracker, and 3-way hydration)."
-publish = false
+keywords = ["nativeview", "web", "wasm", "text-input", "gui"]
+categories = ["web-programming", "gui"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 nativeview-abi = { workspace = true }

@@ -1,6 +1,6 @@
 //! Interactive styling-system showcase exercising `class: "..."`, `tw!(...)`, `recipe! extends`,
 //! `StylePreset` presets, nested `ScopedTheme`, pasted `css_theme!`, `group-hover:` /
-//! `focus-within:` / `open:` zero-rerender states, flagship `Button`/`Badge`/`Card`/`Input`/
+//! `focus-within:` / `open:` zero-rerender states, core `Button`/`Badge`/`Card`/`Input`/
 //! `Tabs`/`Switch`/`Checkbox` `class:` + `slots:` overrides, and `use_token(...)`.
 //!
 //! Run headlessly:
@@ -138,11 +138,11 @@ fn StylingShowcase(initial_preset: StylePreset, initial_dark: bool) -> impl View
                         }
                         Separator(orientation: Orientation::Horizontal)
 
-                        // Row 1: Flagship controls + class:/slots: overrides + RecipeTheme pill button
+                        // Row 1: Core controls + class:/slots: overrides + RecipeTheme pill button
                         Node(class: "grid grid-cols-2 gap-4 w-full") {
                             Card(test_id: "controls-card", class: "gap-4 p-5") {
                                 Node(class: "flex-row items-center justify-between gap-2") {
-                                    Text("Flagship Controls & Slot Overrides", class: "text-lg font-semibold text-card-foreground")
+                                    Text("Core Controls & Slot Overrides", class: "text-lg font-semibold text-card-foreground")
                                     Badge(label: "recipe!", variant: BadgeVariant::Accent, subtle: true)
                                 }
                                 Node(class: "flex-row flex-wrap items-center gap-2") {
@@ -289,16 +289,6 @@ fn StylingShowcase(initial_preset: StylePreset, initial_dark: bool) -> impl View
     }
 }
 
-fn parse_preset(s: &str) -> StylePreset {
-    match s {
-        "shadcn" => StylePreset::Shadcn,
-        "editorial" => StylePreset::Editorial,
-        "soft" => StylePreset::Soft,
-        "high-contrast" => StylePreset::HighContrast,
-        _ => StylePreset::Precision,
-    }
-}
-
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mut preset = StylePreset::Precision;
@@ -311,7 +301,7 @@ fn main() {
         match args[i].as_str() {
             "--dark" => dark = true,
             "--preset" if i + 1 < args.len() => {
-                preset = parse_preset(&args[i + 1]);
+                preset = StylePreset::from_id(&args[i + 1]).unwrap_or(StylePreset::Precision);
                 i += 1;
             }
             "--emit-html" if i + 1 < args.len() => {

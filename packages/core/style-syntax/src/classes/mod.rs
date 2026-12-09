@@ -4,9 +4,9 @@
 pub mod color;
 mod effects;
 mod layout;
-mod motion;
 pub(crate) mod parse_util;
 pub mod suggest;
+mod transform;
 mod types;
 pub mod utility;
 pub mod variant;

@@ -10,11 +10,11 @@ use crate::error::StyleSyntaxError;
 use crate::span::ByteSpan;
 
 /// Attempts to parse `raw` as an effect, overflow, interaction, transform, or transition utility.
-pub(crate) fn try_parse_motion(
+pub(crate) fn try_parse_transform_or_effect(
     raw: &str,
     span: ByteSpan,
 ) -> Result<Option<UtilityDecl>, StyleSyntaxError> {
-    if let Some(decl) = match_static_motion_keyword(raw) {
+    if let Some(decl) = match_static_effect_keyword(raw) {
         return Ok(Some(decl));
     }
 
@@ -54,7 +54,7 @@ pub(crate) fn try_parse_motion(
     Ok(None)
 }
 
-fn match_static_motion_keyword(raw: &str) -> Option<UtilityDecl> {
+fn match_static_effect_keyword(raw: &str) -> Option<UtilityDecl> {
     let d = match raw {
         // Shadow
         "shadow" => UtilityDecl::Shadow(ShadowKind::Md),

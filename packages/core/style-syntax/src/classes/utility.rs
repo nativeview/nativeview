@@ -2,8 +2,8 @@
 
 use crate::classes::color::ColorSpec;
 use crate::classes::layout::try_parse_layout;
-use crate::classes::motion::try_parse_motion;
 use crate::classes::suggest::suggest_utility;
+use crate::classes::transform::try_parse_transform_or_effect;
 use crate::classes::visual::try_parse_visual;
 use crate::css::CssLength;
 use crate::error::StyleSyntaxError;
@@ -235,7 +235,7 @@ pub(crate) fn parse_utility(raw: &str, span: ByteSpan) -> Result<UtilityDecl, St
     if let Some(decl) = try_parse_visual(raw, span)? {
         return Ok(decl);
     }
-    if let Some(decl) = try_parse_motion(raw, span)? {
+    if let Some(decl) = try_parse_transform_or_effect(raw, span)? {
         return Ok(decl);
     }
     Err(StyleSyntaxError::with_candidate(

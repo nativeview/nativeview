@@ -415,7 +415,7 @@ nativeview-system-env = { version = "0.1.0-rc.1", path = "packages/modules/syste
 nativeview-system-env-web = { path = "packages/modules/system-env/web" }
 nativeview-text-input = { version = "0.1.0-rc.1", path = "packages/modules/text-input" }
 nativeview-text-input-skia = { version = "0.1.0-rc.1", path = "packages/modules/text-input/skia" }
-nativeview-text-input-web = { path = "packages/modules/text-input/web" }
+nativeview-text-input-web = { version = "0.1.0-rc.1", path = "packages/modules/text-input/web" }
 nativeview-time-picker = { version = "0.1.0-rc.1", path = "packages/modules/time-picker" }
 nativeview-time-picker-skia = { version = "0.1.0-rc.1", path = "packages/modules/time-picker/skia" }
 nativeview-time-picker-web = { version = "0.1.0-rc.1", path = "packages/modules/time-picker/web" }
