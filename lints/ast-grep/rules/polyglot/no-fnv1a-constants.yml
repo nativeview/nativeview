@@ -27,9 +27,9 @@ rule:
 ---
 id: no-fnv1a-constants-cpp
 language: cpp
-severity: warning
-message: "FNV-1a magic constant is banned [stage: PostNodeStore]; standardize on `xxh64` (`nativeview-abi` / generated schema hashes)."
-note: "[stage: PostNodeStore] Staged as `warning` while `hosts/qt-shell/NvQtCommon.hpp` still carries pre-migration decimal FNV-1a constants. Flip to `error` once migrated."
+severity: error
+message: "FNV-1a magic constant is banned; standardize on `xxh64` (`nativeview-abi` / generated schema hashes)."
+note: "Matches 32-bit and 64-bit hex/decimal FNV-1a constants in C++/ObjC++ sources."
 ignores:
   - "**/*.generated.*"
   - "**/tests/**"

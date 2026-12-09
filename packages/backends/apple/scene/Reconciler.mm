@@ -20,7 +20,7 @@
 
 namespace apple = nv::apple;
 namespace host = nv::host;
-using apple::ComponentKind; using apple::ComponentPlugin; using apple::NativeViewComponent;
+using apple::PluginKind; using apple::ComponentPlugin; using apple::NativeViewComponent;
 using apple::NodeKind; using apple::NodeView; using apple::PaintComponent;
 using apple::RegisteredComponent; using apple::TablePluginContext;
 using host::MountItem; using host::NodeData; using host::NodeGeometry; using host::ResourceBinder;
@@ -155,7 +155,7 @@ struct NvAppleAdapter {
     const NvNodeRow *row = s.row(index);
     if (row == nullptr) return 0u;
     if (const RegisteredComponent *rc = plugins.at_slot(row->primary_slot)) {
-      if (rc->plugin->kind() == ComponentKind::Paint) {
+      if (rc->plugin->kind() == PluginKind::Paint) {
         return static_cast<uint16_t>((rc->tag_id & 0x7Fu) << 8u);
       }
       const uint8_t sub = static_cast<const NativeViewComponent *>(rc->plugin.get())->subtag(index);
@@ -182,7 +182,7 @@ struct NvAppleAdapter {
       }
       return;
     }
-    if (rc->plugin->kind() == ComponentKind::Paint) {
+    if (rc->plugin->kind() == PluginKind::Paint) {
       auto pc = std::static_pointer_cast<PaintComponent>(rc->plugin);
       for (MountItem<AppleView> &m : mounts) {
         NvApplePaintHostView *hostView = [[NvApplePaintHostView alloc] initWithFrame:CGRectZero];

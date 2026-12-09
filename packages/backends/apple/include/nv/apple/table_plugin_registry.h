@@ -67,7 +67,7 @@ class TablePluginRegistry {
       if (!tbl || tbl->slot() >= kMaxSlots) continue;
       const uint8_t s = static_cast<uint8_t>(tbl->slot());
       by_slot_[s] = &entry;
-      if (entry.plugin->kind() == ComponentKind::NativeView) {
+      if (entry.plugin->kind() == PluginKind::NativeView) {
         view_mask_[s >> 5u] |= uint32_t{1} << (s & 31u);
         priority_order_[priority_count_++] = s;
       }
@@ -84,11 +84,11 @@ class TablePluginRegistry {
   [[nodiscard]] bool has_slot(uint8_t slot) const noexcept { return at_slot(slot) != nullptr; }
   [[nodiscard]] PaintComponent *paint_at(uint8_t slot) const noexcept {
     const RegisteredComponent *e = at_slot(slot);
-    return e && e->plugin->kind() == ComponentKind::Paint ? static_cast<PaintComponent *>(e->plugin.get()) : nullptr;
+    return e && e->plugin->kind() == PluginKind::Paint ? static_cast<PaintComponent *>(e->plugin.get()) : nullptr;
   }
   [[nodiscard]] NativeViewComponent *native_view_at(uint8_t slot) const noexcept {
     const RegisteredComponent *e = at_slot(slot);
-    return e && e->plugin->kind() == ComponentKind::NativeView ? static_cast<NativeViewComponent *>(e->plugin.get()) : nullptr;
+    return e && e->plugin->kind() == PluginKind::NativeView ? static_cast<NativeViewComponent *>(e->plugin.get()) : nullptr;
   }
   [[nodiscard]] bool has_native_views() const noexcept { return priority_count_ != 0u; }
 
@@ -111,7 +111,7 @@ class TablePluginRegistry {
 
   void clear_paint_state() noexcept {
     for (const RegisteredComponent &e : entries_)
-      if (e.plugin->kind() == ComponentKind::Paint) static_cast<PaintComponent *>(e.plugin.get())->clear();
+      if (e.plugin->kind() == PluginKind::Paint) static_cast<PaintComponent *>(e.plugin.get())->clear();
   }
   void clear_all_plugins() noexcept {
     for (const RegisteredComponent &e : entries_) e.plugin->clear();
@@ -121,7 +121,7 @@ class TablePluginRegistry {
   }
   void prune_paint_state(const nv::host::SceneReader &scene) noexcept {
     for (const RegisteredComponent &e : entries_)
-      if (e.plugin->kind() == ComponentKind::Paint) static_cast<PaintComponent *>(e.plugin.get())->prune_inactive(scene);
+      if (e.plugin->kind() == PluginKind::Paint) static_cast<PaintComponent *>(e.plugin.get())->prune_inactive(scene);
   }
   void resync_paint_nodes(const nv::host::SceneReader &scene, const nv::host::SceneTables &tables,
                           std::vector<uint32_t> &extra, const std::unordered_set<uint32_t> &prepared,

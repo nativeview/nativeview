@@ -110,10 +110,10 @@ impl OverflowAnchor {
     }
 }
 
-/// Zero-cost `#[repr(transparent)]` child index for [`Scroll::maintain_min_index`].
-#[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
-pub struct ScrollChildIndex(pub u16);
+nativeview_store::word_newtype! {
+    /// Zero-cost `#[repr(transparent)]` child index for [`Scroll::maintain_min_index`].
+    pub struct ScrollChildIndex(pub u16);
+}
 
 impl ScrollChildIndex {
     /// Returns the raw child index.
@@ -126,26 +126,6 @@ impl ScrollChildIndex {
     #[inline(always)]
     pub const fn as_usize(self) -> usize {
         self.0 as usize
-    }
-}
-
-impl From<u16> for ScrollChildIndex {
-    #[inline(always)]
-    fn from(v: u16) -> Self {
-        Self(v)
-    }
-}
-
-impl nativeview_store::WordValue for ScrollChildIndex {
-    const BITS: u8 = 16;
-    const KIND: nativeview_abi::table::FieldKind = nativeview_abi::table::FieldKind::U32;
-    #[inline(always)]
-    fn to_bits(self) -> u32 {
-        u32::from(self.0)
-    }
-    #[inline(always)]
-    fn from_bits(bits: u32) -> Self {
-        Self(bits as u16)
     }
 }
 

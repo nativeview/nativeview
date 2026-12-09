@@ -27,9 +27,9 @@ rule:
 ---
 id: no-legacy-nodestore-symbols-cpp
 language: cpp
-severity: warning
-message: "Legacy NodeStore symbol is banned [stage: PostNodeStore]; migrate to typed NodeStore ABI handles."
-note: "[stage: PostNodeStore] Bans legacy NodeStore symbols in C++/ObjC++ hosts and headers (including `namespace_identifier` scopes). Staged as `warning` while C++ bridges still reference `RawPropValue`."
+severity: error
+message: "Legacy NodeStore symbol is banned; migrate to typed NodeStore ABI handles."
+note: "Bans legacy NodeStore symbols in C++/ObjC++ hosts and headers (including `namespace_identifier` scopes)."
 ignores:
   - "**/*.generated.*"
   - "**/tests/**"

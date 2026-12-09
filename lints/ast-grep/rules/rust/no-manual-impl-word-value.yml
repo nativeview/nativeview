@@ -1,8 +1,8 @@
 id: rust-no-manual-impl-word-value
 language: rust
-severity: warning
-message: "Manual `impl WordValue` outside `packages/core/store/` is banned [stage: Post1B1D]; derive via `#[derive(WordEnum)]`, `word_flags!`, or `#[derive(NvTable)]`."
-note: "[stage: Post1B1D] Staged as `warning` until Track 1B-1d macro upgrades replace remaining manual `impl WordValue`."
+severity: error
+message: "Manual `impl WordValue` outside `packages/core/store/` is banned; derive via `#[derive(WordEnum)]`, `word_flags!`, `word_newtype!`, or `#[derive(NvTable)]`."
+note: "All non-store packed word types use `#[derive(WordEnum)]`, `word_flags!`, `word_newtype!`, or `#[derive(NvTable)]`."
 files:
   - "packages/**/*.rs"
 ignores:

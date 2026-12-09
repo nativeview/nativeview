@@ -49,7 +49,7 @@ NS_ASSUME_NONNULL_END
 namespace nv::apple {
 
 /// Capability category of a registered Apple component plugin.
-enum class ComponentKind : uint8_t { NativeView = 0u, Paint = 1u };
+enum class PluginKind : uint8_t { NativeView = 0u, Paint = 1u };
 enum class PaintPhase : uint8_t { BeforeBorders = 0u, Foreground = 1u };
 
 /// Stack-lived context passed to `NativeViewComponent` `create_view` / `update_view` callbacks.
@@ -72,7 +72,7 @@ class ComponentPlugin {
  public:
   virtual ~ComponentPlugin() = default;
 
-  [[nodiscard]] virtual ComponentKind kind() const noexcept = 0;
+  [[nodiscard]] virtual PluginKind kind() const noexcept = 0;
 
   /// Canonical `xxh64` key of the module table this component realizes.
   [[nodiscard]] virtual uint64_t table_key() const noexcept = 0;
@@ -121,7 +121,7 @@ struct PaintContext {
 /// Table-major CoreGraphics painter realized through the shared `NvApplePaintHostView`.
 class PaintComponent : public ComponentPlugin {
  public:
-  [[nodiscard]] ComponentKind kind() const noexcept final { return ComponentKind::Paint; }
+  [[nodiscard]] PluginKind kind() const noexcept final { return PluginKind::Paint; }
   [[nodiscard]] virtual PaintPhase phase() const noexcept { return PaintPhase::BeforeBorders; }
   [[nodiscard]] virtual bool watches_typography() const noexcept { return false; }
   virtual void prepare_batch(const nv::host::SceneReader &scene, const nv::host::SceneTables &tables,
@@ -138,7 +138,7 @@ class PaintComponent : public ComponentPlugin {
 /// Zero-coupling native-view component boundary for OS-widget leaves realized on Apple hosts.
 class NativeViewComponent : public ComponentPlugin {
  public:
-  [[nodiscard]] ComponentKind kind() const noexcept final { return ComponentKind::NativeView; }
+  [[nodiscard]] PluginKind kind() const noexcept final { return PluginKind::NativeView; }
   [[nodiscard]] virtual uint8_t subtag(uint32_t node_index) const noexcept { (void)node_index; return 0u; }
   [[nodiscard]] virtual bool needs_view_data() const noexcept { return false; }
   [[nodiscard]] virtual uint32_t resource_id(uint32_t node_index) const noexcept { (void)node_index; return 0u; }

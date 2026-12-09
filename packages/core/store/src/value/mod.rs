@@ -331,6 +331,58 @@ pub const fn bitflags_width(all_mask: u32) -> u8 {
     }
 }
 
+/// Declares a packed `#[repr(transparent)]` scalar newtype backed by a [`WordValue`] primitive
+/// (`u8`, `u16`, `u32`, `i8`, `i16`, `i32`, `f32`, `bool`, etc.) and automatically implements
+/// [`WordValue`] by delegating bit-width, reflection kind, and bit packing to its inner type.
+#[macro_export]
+macro_rules! word_newtype {
+    (
+        $(#[$meta:meta])*
+        $vis:vis struct $name:ident($field_vis:vis $inner:ty);
+    ) => {
+        $(#[$meta])*
+        #[repr(transparent)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+        $vis struct $name($field_vis $inner);
+
+        impl ::core::convert::From<$inner> for $name {
+            #[inline(always)]
+            fn from(v: $inner) -> Self {
+                Self(v)
+            }
+        }
+
+        impl $crate::WordValue for $name {
+            const BITS: u8 = <$inner as $crate::WordValue>::BITS;
+            const KIND: $crate::__private::FieldKind = <$inner as $crate::WordValue>::KIND;
+            const OPT_ENCODING: $crate::__private::OptEncoding =
+                <$inner as $crate::WordValue>::OPT_ENCODING;
+            const VALUES: ::core::option::Option<&'static $crate::__private::ValueSetDesc> =
+                <$inner as $crate::WordValue>::VALUES;
+
+            #[inline(always)]
+            fn to_bits(self) -> u32 {
+                <$inner as $crate::WordValue>::to_bits(self.0)
+            }
+
+            #[inline(always)]
+            fn from_bits(bits: u32) -> Self {
+                Self(<$inner as $crate::WordValue>::from_bits(bits))
+            }
+
+            #[inline(always)]
+            fn to_masked_bits(self, bit_width: u32) -> u32 {
+                <$inner as $crate::WordValue>::to_masked_bits(self.0, bit_width)
+            }
+
+            #[inline(always)]
+            fn from_masked_bits(bits: u32, bit_width: u32) -> Self {
+                Self(<$inner as $crate::WordValue>::from_masked_bits(bits, bit_width))
+            }
+        }
+    };
+}
+
 /// Declares a packed `#[repr(transparent)]` bitflags type backed by `u8` / `u16` / `u32` that
 /// wraps `nativeview_abi::define_bitflags!` and automatically implements `Default`, [`WordValue`], and
 /// (for `u8`/`u16`) [`OptWord`] with exact compile-time bit widths.
@@ -577,6 +629,19 @@ mod tests {
             <Option<SparseFlags> as WordValue>::from_bits(Some(dirty).to_bits()),
             Some(SparseFlags::A | SparseFlags::C)
         );
+    }
+
+    #[test]
+    fn word_newtype_delegates_to_inner_scalar() {
+        word_newtype! {
+            struct SampleIdx(pub u16);
+        }
+        assert_eq!(<SampleIdx as WordValue>::BITS, 16);
+        assert_eq!(<SampleIdx as WordValue>::KIND, FieldKind::U32);
+        let v = SampleIdx::from(42u16);
+        assert_eq!(v.to_bits(), 42);
+        assert_eq!(SampleIdx::from_bits(42), v);
+        assert_eq!(SampleIdx::from_bits(0x1_002A), SampleIdx(42));
     }
 
     #[test]
