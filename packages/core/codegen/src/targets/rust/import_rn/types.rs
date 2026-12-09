@@ -19,18 +19,45 @@ pub(super) fn emit_rust_bin_map_payload(
     indent: &str,
     respect_optional: bool,
 ) {
-    writeln!(out, "{indent}let mut entries: Vec<NvMapEntry> = Vec::with_capacity({});", params.len());
-    for p in params {
-        let pname = rust_ident(&p.name);
-        let key = escape_c_like_string(&p.name);
-        if respect_optional && p.optional {
-            let val_expr = rust_nv_value_expr("v", &p.param_type, true);
-            writeln!(out, "{indent}if let Some(ref v) = {pname} {{");
-            writeln!(out, "{indent}    entries.push(NvMapEntry::new(\"{key}\", {val_expr}));");
-            writeln!(out, "{indent}}}");
+    let any_optional = respect_optional && params.iter().any(|p| p.optional);
+    if !any_optional {
+        if params.is_empty() {
+            writeln!(out, "{indent}let entries: [NvMapEntry; 0] = [];");
         } else {
-            let val_expr = rust_nv_value_expr(&pname, &p.param_type, false);
-            writeln!(out, "{indent}entries.push(NvMapEntry::new(\"{key}\", {val_expr}));");
+            writeln!(out, "{indent}let entries = [");
+            for p in params {
+                let pname = rust_ident(&p.name);
+                let key = escape_c_like_string(&p.name);
+                let val_expr = rust_nv_value_expr(&pname, &p.param_type, false);
+                writeln!(out, "{indent}    NvMapEntry::new(\"{key}\", {val_expr}),");
+            }
+            writeln!(out, "{indent}];");
+        }
+    } else {
+        writeln!(out, "{indent}let mut entries: Vec<NvMapEntry> = Vec::with_capacity({});", params.len());
+        let leading_req = params.iter().take_while(|p| !p.optional).count();
+        if leading_req > 0 {
+            writeln!(out, "{indent}entries.extend([");
+            for p in &params[..leading_req] {
+                let pname = rust_ident(&p.name);
+                let key = escape_c_like_string(&p.name);
+                let val_expr = rust_nv_value_expr(&pname, &p.param_type, false);
+                writeln!(out, "{indent}    NvMapEntry::new(\"{key}\", {val_expr}),");
+            }
+            writeln!(out, "{indent}]);");
+        }
+        for p in &params[leading_req..] {
+            let pname = rust_ident(&p.name);
+            let key = escape_c_like_string(&p.name);
+            if p.optional {
+                let val_expr = rust_nv_value_expr("v", &p.param_type, true);
+                writeln!(out, "{indent}if let Some(ref v) = {pname} {{");
+                writeln!(out, "{indent}    entries.push(NvMapEntry::new(\"{key}\", {val_expr}));");
+                writeln!(out, "{indent}}}");
+            } else {
+                let val_expr = rust_nv_value_expr(&pname, &p.param_type, false);
+                writeln!(out, "{indent}entries.push(NvMapEntry::new(\"{key}\", {val_expr}));");
+            }
         }
     }
     writeln!(out, "{indent}let map_val = NvValue::map(&entries);");
@@ -71,9 +98,21 @@ pub(super) fn emit_rust_aux_types(
     match prop_type {
         PropType::StringEnum { variants } => {
             let enum_name = format!("{comp_pascal}{}", to_pascal_case(prop_name));
-            writeln!(out, "    #[derive(Debug, Clone, Copy, PartialEq, Eq)]");
+            let has_default = !variants.is_empty();
+            let def_idx = match default_val {
+                Some(DefaultValue::String(s)) => variants.iter().position(|v| v == s).unwrap_or(0),
+                _ => 0,
+            };
+            if has_default {
+                writeln!(out, "    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]");
+            } else {
+                writeln!(out, "    #[derive(Debug, Clone, Copy, PartialEq, Eq)]");
+            }
             writeln!(out, "    pub enum {enum_name} {{");
-            for v in variants {
+            for (idx, v) in variants.iter().enumerate() {
+                if has_default && idx == def_idx {
+                    writeln!(out, "        #[default]");
+                }
                 writeln!(out, "        {},", variant_ident(v));
             }
             writeln!(out, "    }}");
@@ -93,16 +132,6 @@ pub(super) fn emit_rust_aux_types(
             writeln!(out, "        }}");
             writeln!(out, "    }}");
             writeln!(out);
-            if let Some(first) = variants.first() {
-                let def_variant = match default_val {
-                    Some(DefaultValue::String(s)) if variants.contains(s) => variant_ident(s),
-                    _ => variant_ident(first),
-                };
-                writeln!(out, "    impl Default for {enum_name} {{");
-                writeln!(out, "        fn default() -> Self {{ Self::{def_variant} }}");
-                writeln!(out, "    }}");
-                writeln!(out);
-            }
             writeln!(out, "    impl From<{enum_name}> for NvValue {{");
             writeln!(
                 out,
@@ -113,25 +142,28 @@ pub(super) fn emit_rust_aux_types(
         }
         PropType::IntEnum { variants } => {
             let enum_name = format!("{comp_pascal}{}", to_pascal_case(prop_name));
-            writeln!(out, "    #[derive(Debug, Clone, Copy, PartialEq, Eq)]");
+            let has_default = !variants.is_empty();
+            let def_idx = match default_val {
+                Some(DefaultValue::Int(i)) => variants
+                    .iter()
+                    .position(|&v| v == *i as i32)
+                    .unwrap_or(0),
+                _ => 0,
+            };
+            if has_default {
+                writeln!(out, "    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]");
+            } else {
+                writeln!(out, "    #[derive(Debug, Clone, Copy, PartialEq, Eq)]");
+            }
             writeln!(out, "    pub enum {enum_name} {{");
-            for v in variants {
+            for (idx, v) in variants.iter().enumerate() {
+                if has_default && idx == def_idx {
+                    writeln!(out, "        #[default]");
+                }
                 writeln!(out, "        {} = {v},", int_enum_variant_pascal(*v));
             }
             writeln!(out, "    }}");
             writeln!(out);
-            if let Some(first) = variants.first() {
-                let def_v = match default_val {
-                    Some(DefaultValue::Int(i)) if variants.contains(&(*i as i32)) => {
-                        int_enum_variant_pascal(*i as i32)
-                    }
-                    _ => int_enum_variant_pascal(*first),
-                };
-                writeln!(out, "    impl Default for {enum_name} {{");
-                writeln!(out, "        fn default() -> Self {{ Self::{def_v} }}");
-                writeln!(out, "    }}");
-                writeln!(out);
-            }
             writeln!(out, "    impl From<{enum_name}> for NvValue {{");
             writeln!(
                 out,
@@ -183,28 +215,55 @@ pub(super) fn emit_rust_object_struct(out: &mut CodeWriter, struct_name: &str, f
 
     writeln!(out, "    impl {struct_name} {{");
     writeln!(out, "        pub fn to_bin_bytes(&self) -> Result<Vec<u8>, DecodeError> {{");
-    writeln!(
-        out,
-        "            let mut entries: Vec<NvMapEntry> = Vec::with_capacity({});",
-        fields.len()
-    );
-    for f in fields {
-        let fname = rust_ident(&f.name);
-        let key = escape_c_like_string(&f.name);
-        if f.optional || f.nullable {
-            let val_expr = rust_nv_value_expr("v", &f.field_type, true);
-            writeln!(out, "            if let Some(ref v) = self.{fname} {{");
-            writeln!(
-                out,
-                "                entries.push(NvMapEntry::new(\"{key}\", {val_expr}));"
-            );
-            writeln!(out, "            }}");
+    let any_optional = fields.iter().any(|f| f.optional || f.nullable);
+    if !any_optional {
+        if fields.is_empty() {
+            writeln!(out, "            let entries: [NvMapEntry; 0] = [];");
         } else {
-            let val_expr = rust_nv_value_expr(&format!("self.{fname}"), &f.field_type, false);
-            writeln!(
-                out,
-                "            entries.push(NvMapEntry::new(\"{key}\", {val_expr}));"
-            );
+            writeln!(out, "            let entries = [");
+            for f in fields {
+                let fname = rust_ident(&f.name);
+                let key = escape_c_like_string(&f.name);
+                let val_expr = rust_nv_value_expr(&format!("self.{fname}"), &f.field_type, false);
+                writeln!(out, "                NvMapEntry::new(\"{key}\", {val_expr}),");
+            }
+            writeln!(out, "            ];");
+        }
+    } else {
+        writeln!(
+            out,
+            "            let mut entries: Vec<NvMapEntry> = Vec::with_capacity({});",
+            fields.len()
+        );
+        let leading_req = fields.iter().take_while(|f| !(f.optional || f.nullable)).count();
+        if leading_req > 0 {
+            writeln!(out, "            entries.extend([");
+            for f in &fields[..leading_req] {
+                let fname = rust_ident(&f.name);
+                let key = escape_c_like_string(&f.name);
+                let val_expr = rust_nv_value_expr(&format!("self.{fname}"), &f.field_type, false);
+                writeln!(out, "                NvMapEntry::new(\"{key}\", {val_expr}),");
+            }
+            writeln!(out, "            ]);");
+        }
+        for f in &fields[leading_req..] {
+            let fname = rust_ident(&f.name);
+            let key = escape_c_like_string(&f.name);
+            if f.optional || f.nullable {
+                let val_expr = rust_nv_value_expr("v", &f.field_type, true);
+                writeln!(out, "            if let Some(ref v) = self.{fname} {{");
+                writeln!(
+                    out,
+                    "                entries.push(NvMapEntry::new(\"{key}\", {val_expr}));"
+                );
+                writeln!(out, "            }}");
+            } else {
+                let val_expr = rust_nv_value_expr(&format!("self.{fname}"), &f.field_type, false);
+                writeln!(
+                    out,
+                    "            entries.push(NvMapEntry::new(\"{key}\", {val_expr}));"
+                );
+            }
         }
     }
     writeln!(out, "            let map_val = NvValue::map(&entries);");

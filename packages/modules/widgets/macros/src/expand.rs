@@ -20,11 +20,20 @@ fn is_fn_only_attr(attr: &Attribute) -> bool {
         || path.is_ident("link_name")
 }
 
-fn split_attrs(attrs: &[Attribute]) -> (Vec<&Attribute>, Vec<&Attribute>, bool) {
-    let mod_attrs: Vec<&Attribute> = attrs.iter().filter(|a| !is_fn_only_attr(a)).collect();
+fn split_attrs(
+    attrs: &[Attribute],
+) -> (Vec<&Attribute>, Vec<&Attribute>, Vec<&Attribute>, bool) {
+    let mod_attrs: Vec<&Attribute> = attrs
+        .iter()
+        .filter(|a| !is_fn_only_attr(a) && !a.path().is_ident("deprecated"))
+        .collect();
+    let deprecated_attrs: Vec<&Attribute> = attrs
+        .iter()
+        .filter(|a| a.path().is_ident("deprecated"))
+        .collect();
     let fn_attrs: Vec<&Attribute> = attrs.iter().collect();
     let has_inline = attrs.iter().any(|a| a.path().is_ident("inline"));
-    (mod_attrs, fn_attrs, has_inline)
+    (mod_attrs, deprecated_attrs, fn_attrs, has_inline)
 }
 
 fn synthetic_arg_ident(index: usize, param: &ParsedParam) -> Ident {
@@ -99,7 +108,7 @@ fn build_shared_bodies(
                 ::std::string::String::from("trailing bytes in widget action payload"),
             ));
         }
-        ::core::result::Result::Ok(self::invoke(#(#all_decode_idents),*))
+        ::core::result::Result::Ok(self::__nv_invoke(#(#all_decode_idents),*))
     };
 
     (
@@ -149,7 +158,7 @@ pub(crate) fn expand_widget_action(
         )
     };
 
-    let (mod_attrs, fn_attrs, has_inline) = split_attrs(&parsed.attrs);
+    let (mod_attrs, deprecated_attrs, fn_attrs, has_inline) = split_attrs(&parsed.attrs);
     let inline_attr = (!has_inline).then(|| quote! { #[inline] });
     let (
         all_invoke_params,
@@ -159,6 +168,16 @@ pub(crate) fn expand_widget_action(
         encode_body,
         decode_body,
     ) = build_shared_bodies(&parsed);
+    let all_invoke_call_idents: Vec<&Ident> = parsed.params.iter().map(|p| &p.pat_ident.ident).collect();
+    let forward_invoke_params: Vec<TokenStream> = parsed
+        .params
+        .iter()
+        .map(|p| {
+            let ident = &p.pat_ident.ident;
+            let ty = &p.ty;
+            quote! { #ident: #ty }
+        })
+        .collect();
 
     let vis = &parsed.vis;
     let ident = &parsed.ident;
@@ -174,63 +193,99 @@ pub(crate) fn expand_widget_action(
             #[allow(unused_imports)]
             use super::*;
 
-            pub const NAME: &str = #name_lit;
-            pub const RELOAD_KIND: &str = #reload_lit;
-            pub const ACTION_ID: u64 = #action_id;
-            pub const SCHEMA_HASH: u64 = #schema_hash;
-            pub const FLAGS: u8 = #flags_expr;
-            pub const CODEC: ::nativeview_widgets::WidgetActionCodec =
-                ::nativeview_widgets::WidgetActionCodec::NvCodec;
-            pub const ROUTE: &str = #route_lit;
-
-            pub const SPEC: ::nativeview_widgets::WidgetActionSpec = ::nativeview_widgets::WidgetActionSpec {
-                name: NAME,
-                action_id: ACTION_ID,
-                schema_hash: SCHEMA_HASH,
-                reload_kind: RELOAD_KIND,
-                flags: FLAGS,
-                codec: CODEC,
-                route: ROUTE,
+            const __NV_SPEC: ::nativeview_widgets::WidgetActionSpec = ::nativeview_widgets::WidgetActionSpec {
+                name: #name_lit,
+                action_id: #action_id,
+                schema_hash: #schema_hash,
+                reload_kind: #reload_lit,
+                flags: #flags_expr,
+                codec: ::nativeview_widgets::WidgetActionCodec::NvCodec,
+                route: #route_lit,
             };
 
+            #(#deprecated_attrs)*
+            pub const NAME: &str = #name_lit;
+            #(#deprecated_attrs)*
+            pub const RELOAD_KIND: &str = #reload_lit;
+            #(#deprecated_attrs)*
+            pub const ACTION_ID: u64 = #action_id;
+            #(#deprecated_attrs)*
+            pub const SCHEMA_HASH: u64 = #schema_hash;
+            #(#deprecated_attrs)*
+            pub const FLAGS: u8 = #flags_expr;
+            #(#deprecated_attrs)*
+            pub const CODEC: ::nativeview_widgets::WidgetActionCodec =
+                ::nativeview_widgets::WidgetActionCodec::NvCodec;
+            #(#deprecated_attrs)*
+            pub const ROUTE: &str = #route_lit;
+
+            #(#deprecated_attrs)*
+            pub const SPEC: ::nativeview_widgets::WidgetActionSpec = __NV_SPEC;
+
             #[inline]
-            pub fn invoke(#(#all_invoke_params),*) -> #ret_ty #body
+            fn __nv_invoke(#(#all_invoke_params),*) -> #ret_ty #body
+
+            #(#deprecated_attrs)*
+            #[inline]
+            pub fn invoke(#(#forward_invoke_params),*) -> #ret_ty {
+                self::__nv_invoke(#(#all_invoke_call_idents),*)
+            }
 
             #[inline]
             #[allow(unused_mut)]
-            pub fn encode_args(
+            pub(super) fn __nv_encode_args(
                 #(#encode_params),*
             ) -> ::core::result::Result<::std::vec::Vec<u8>, ::nativeview_widgets::codec::CodecError> {
                 #encode_body
             }
 
+            #(#deprecated_attrs)*
+            #[inline]
+            pub fn encode_args(
+                #(#wrapper_params),*
+            ) -> ::core::result::Result<::std::vec::Vec<u8>, ::nativeview_widgets::codec::CodecError> {
+                self::__nv_encode_args(#(#wrapper_call_idents),*)
+            }
+
             #[inline]
             #[allow(unused_mut, unused_variables)]
-            pub fn decode_and_invoke(
+            pub(super) fn __nv_decode_and_invoke(
                 __nv_payload: &[u8],
                 __nv_toggle_value: ::core::option::Option<bool>,
             ) -> ::core::result::Result<#ret_ty, ::nativeview_widgets::DispatchError> {
                 #decode_body
             }
 
+            #(#deprecated_attrs)*
+            #[inline]
+            pub fn decode_and_invoke(
+                __nv_payload: &[u8],
+                __nv_toggle_value: ::core::option::Option<bool>,
+            ) -> ::core::result::Result<#ret_ty, ::nativeview_widgets::DispatchError> {
+                self::__nv_decode_and_invoke(__nv_payload, __nv_toggle_value)
+            }
+
+            #[inline]
+            pub(super) fn __nv_call(#(#wrapper_params),*) -> #call_ret_ty {
+                #call_ctor(
+                    __NV_SPEC,
+                    self::__nv_encode_args(#(#wrapper_call_idents),*)
+                        .expect("widget action arguments failed to encode"),
+                    self::__nv_decode_and_invoke,
+                )
+            }
+
+            #(#deprecated_attrs)*
             #[inline]
             pub const fn descriptor() -> ::nativeview_widgets::WidgetActionDescriptor<#ret_ty> {
-                ::nativeview_widgets::WidgetActionDescriptor::new(SPEC, self::decode_and_invoke)
+                ::nativeview_widgets::WidgetActionDescriptor::new(__NV_SPEC, self::__nv_decode_and_invoke)
             }
         }
 
         #(#fn_attrs)*
         #inline_attr
         #vis fn #ident(#(#wrapper_params),*) -> #call_ret_ty {
-            #[allow(deprecated)]
-            {
-                #call_ctor(
-                    self::#ident::SPEC,
-                    self::#ident::encode_args(#(#wrapper_call_idents),*)
-                        .expect("widget action arguments failed to encode"),
-                    self::#ident::decode_and_invoke,
-                )
-            }
+            self::#ident::__nv_call(#(#wrapper_call_idents),*)
         }
     })
 }
@@ -262,7 +317,7 @@ pub(crate) fn expand_widget_rpc(attr: TokenStream, item: TokenStream) -> syn::Re
         )
     };
 
-    let (mod_attrs, fn_attrs, has_inline) = split_attrs(&parsed.attrs);
+    let (mod_attrs, deprecated_attrs, fn_attrs, has_inline) = split_attrs(&parsed.attrs);
     let inline_attr = (!has_inline).then(|| quote! { #[inline] });
     let (
         all_invoke_params,
@@ -272,6 +327,16 @@ pub(crate) fn expand_widget_rpc(attr: TokenStream, item: TokenStream) -> syn::Re
         encode_body,
         decode_body,
     ) = build_shared_bodies(&parsed);
+    let all_invoke_call_idents: Vec<&Ident> = parsed.params.iter().map(|p| &p.pat_ident.ident).collect();
+    let forward_invoke_params: Vec<TokenStream> = parsed
+        .params
+        .iter()
+        .map(|p| {
+            let ident = &p.pat_ident.ident;
+            let ty = &p.ty;
+            quote! { #ident: #ty }
+        })
+        .collect();
 
     let vis = &parsed.vis;
     let ident = &parsed.ident;
@@ -296,67 +361,105 @@ pub(crate) fn expand_widget_rpc(attr: TokenStream, item: TokenStream) -> syn::Re
                 __nv_assert_rpc_intent::<#ret_ty>();
             };
 
-            pub const NAME: &str = <#proc_ty as ::nativeview_widgets::rpc::Procedure>::NAME;
+            const __NV_NAME: &str = <#proc_ty as ::nativeview_widgets::rpc::Procedure>::NAME;
+            const __NV_SPEC: ::nativeview_widgets::WidgetActionSpec = ::nativeview_widgets::WidgetActionSpec {
+                name: __NV_NAME,
+                action_id: ::nativeview_widgets::action_id(__NV_NAME),
+                schema_hash: ::nativeview_widgets::rpc_schema_hash(__NV_NAME, #args_sig),
+                reload_kind: #reload_lit,
+                flags: #flags_expr,
+                codec: ::nativeview_widgets::WidgetActionCodec::NvCodec,
+                route: __NV_NAME,
+            };
+
+            #(#deprecated_attrs)*
+            pub const NAME: &str = __NV_NAME;
+            #(#deprecated_attrs)*
             pub const RELOAD_KIND: &str = #reload_lit;
+            #(#deprecated_attrs)*
             pub const HTTP_PREFIX: &str = #prefix_lit;
-            pub const ACTION_ID: u64 = ::nativeview_widgets::action_id(NAME);
-            pub const SCHEMA_HASH: u64 = ::nativeview_widgets::rpc_schema_hash(NAME, #args_sig);
+            #(#deprecated_attrs)*
+            pub const ACTION_ID: u64 = __NV_SPEC.action_id;
+            #(#deprecated_attrs)*
+            pub const SCHEMA_HASH: u64 = __NV_SPEC.schema_hash;
+            #(#deprecated_attrs)*
             pub const FLAGS: u8 = #flags_expr;
             /// Scene payload carries `NvCodec`-encoded constructor arguments; `WidgetActionRouter`
             /// decodes them and encodes `<Proc as Procedure>::Args` as CBOR for `PerformHttp::body`.
+            #(#deprecated_attrs)*
             pub const CODEC: ::nativeview_widgets::WidgetActionCodec =
                 ::nativeview_widgets::WidgetActionCodec::NvCodec;
-            pub const ROUTE: &str = NAME;
+            #(#deprecated_attrs)*
+            pub const ROUTE: &str = __NV_NAME;
 
-            pub const SPEC: ::nativeview_widgets::WidgetActionSpec = ::nativeview_widgets::WidgetActionSpec {
-                name: NAME,
-                action_id: ACTION_ID,
-                schema_hash: SCHEMA_HASH,
-                reload_kind: RELOAD_KIND,
-                flags: FLAGS,
-                codec: CODEC,
-                route: ROUTE,
-            };
+            #(#deprecated_attrs)*
+            pub const SPEC: ::nativeview_widgets::WidgetActionSpec = __NV_SPEC;
 
             #[inline]
-            pub fn invoke(#(#all_invoke_params),*) -> #ret_ty #body
+            fn __nv_invoke(#(#all_invoke_params),*) -> #ret_ty #body
+
+            #(#deprecated_attrs)*
+            #[inline]
+            pub fn invoke(#(#forward_invoke_params),*) -> #ret_ty {
+                self::__nv_invoke(#(#all_invoke_call_idents),*)
+            }
 
             #[inline]
             #[allow(unused_mut)]
-            pub fn encode_args(
+            pub(super) fn __nv_encode_args(
                 #(#encode_params),*
             ) -> ::core::result::Result<::std::vec::Vec<u8>, ::nativeview_widgets::codec::CodecError> {
                 #encode_body
             }
 
+            #(#deprecated_attrs)*
+            #[inline]
+            pub fn encode_args(
+                #(#wrapper_params),*
+            ) -> ::core::result::Result<::std::vec::Vec<u8>, ::nativeview_widgets::codec::CodecError> {
+                self::__nv_encode_args(#(#wrapper_call_idents),*)
+            }
+
             #[inline]
             #[allow(unused_mut, unused_variables)]
-            pub fn decode_and_invoke(
+            pub(super) fn __nv_decode_and_invoke(
                 __nv_payload: &[u8],
                 __nv_toggle_value: ::core::option::Option<bool>,
             ) -> ::core::result::Result<#ret_ty, ::nativeview_widgets::DispatchError> {
                 #decode_body
             }
 
+            #(#deprecated_attrs)*
+            #[inline]
+            pub fn decode_and_invoke(
+                __nv_payload: &[u8],
+                __nv_toggle_value: ::core::option::Option<bool>,
+            ) -> ::core::result::Result<#ret_ty, ::nativeview_widgets::DispatchError> {
+                self::__nv_decode_and_invoke(__nv_payload, __nv_toggle_value)
+            }
+
+            #[inline]
+            pub(super) fn __nv_call(#(#wrapper_params),*) -> #call_ret_ty {
+                #call_ctor(
+                    __NV_SPEC,
+                    #prefix_lit,
+                    self::__nv_encode_args(#(#wrapper_call_idents),*)
+                        .expect("widget rpc arguments failed to encode"),
+                    self::__nv_decode_and_invoke,
+                )
+            }
+
+            #(#deprecated_attrs)*
             #[inline]
             pub const fn descriptor() -> ::nativeview_widgets::WidgetRpcDescriptor<#ret_ty> {
-                ::nativeview_widgets::WidgetRpcDescriptor::new(SPEC, HTTP_PREFIX, self::decode_and_invoke)
+                ::nativeview_widgets::WidgetRpcDescriptor::new(__NV_SPEC, #prefix_lit, self::__nv_decode_and_invoke)
             }
         }
 
         #(#fn_attrs)*
         #inline_attr
         #vis fn #ident(#(#wrapper_params),*) -> #call_ret_ty {
-            #[allow(deprecated)]
-            {
-                #call_ctor(
-                    self::#ident::SPEC,
-                    self::#ident::HTTP_PREFIX,
-                    self::#ident::encode_args(#(#wrapper_call_idents),*)
-                        .expect("widget rpc arguments failed to encode"),
-                    self::#ident::decode_and_invoke,
-                )
-            }
+            self::#ident::__nv_call(#(#wrapper_call_idents),*)
         }
     })
 }

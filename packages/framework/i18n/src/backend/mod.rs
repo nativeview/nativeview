@@ -28,6 +28,13 @@ mod apple_cf;
 mod fallback;
 #[cfg(any(target_os = "windows", all(test, target_os = "macos")))]
 mod icu_capi;
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "windows",
+    target_os = "android",
+    test
+))]
 mod icu_common;
 mod native;
 #[cfg(target_arch = "wasm32")]

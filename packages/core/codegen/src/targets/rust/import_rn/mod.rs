@@ -26,12 +26,8 @@ pub(crate) fn emit_component_rust(spec: &RnComponentSpec, mod_name: &str) -> Str
         "// Typed `view!` component over `nv.native_component` plus binary `NvBinValue` prop builders and event decoders."
     );
     writeln!(out);
-    writeln!(out, "#[allow(dead_code, unused_imports, non_camel_case_types, clippy::all)]");
     writeln!(out, "pub mod {mod_name} {{");
-    writeln!(
-        out,
-        "    use nativeview_abi::{{encode_bin_value_to_vec, BinValueView, ColorRgba, DecodeError, NvMapEntry, NvValue, NvValueRef, ValidatedEvent}};"
-    );
+    emit_component_abi_imports(&mut out, spec);
     writeln!(out);
     writeln!(
         out,
@@ -193,43 +189,98 @@ pub(crate) fn emit_component_rust(spec: &RnComponentSpec, mod_name: &str) -> Str
             writeln!(out, "            {prep}");
         }
     }
-    writeln!(
-        out,
-        "            let mut entries: Vec<NvMapEntry> = Vec::with_capacity({});",
-        spec.props.len()
-    );
-    for prop in &spec.props {
-        let field = rust_ident(&prop.name);
-        let key = escape_c_like_string(&prop.name);
-        if prop.optional || prop.nullable {
-            if rust_prop_needs_preencode(&prop.prop_type) {
-                writeln!(out, "            if let Some(ref b) = _bin_{field} {{");
-                writeln!(
-                    out,
-                    "                entries.push(NvMapEntry::new(\"{key}\", NvValue::from_bytes(b)));"
-                );
-                writeln!(out, "            }}");
-            } else {
-                let expr = rust_prop_to_nv_value_expr("val", &field, &prop.prop_type, true);
-                writeln!(out, "            if let Some(ref val) = self.{field} {{");
-                writeln!(
-                    out,
-                    "                entries.push(NvMapEntry::new(\"{key}\", {expr}));"
-                );
-                writeln!(out, "            }}");
-            }
-        } else if rust_prop_needs_preencode(&prop.prop_type) {
-            writeln!(
-                out,
-                "            entries.push(NvMapEntry::new(\"{key}\", NvValue::from_bytes(&_bin_{field})));"
-            );
+    let any_optional = spec.props.iter().any(|p| p.optional || p.nullable);
+    if !any_optional {
+        if spec.props.is_empty() {
+            writeln!(out, "            let entries: [NvMapEntry; 0] = [];");
         } else {
-            let expr =
-                rust_prop_to_nv_value_expr(&format!("self.{field}"), &field, &prop.prop_type, false);
-            writeln!(
-                out,
-                "            entries.push(NvMapEntry::new(\"{key}\", {expr}));"
-            );
+            writeln!(out, "            let entries = [");
+            for prop in &spec.props {
+                let field = rust_ident(&prop.name);
+                let key = escape_c_like_string(&prop.name);
+                if rust_prop_needs_preencode(&prop.prop_type) {
+                    writeln!(
+                        out,
+                        "                NvMapEntry::new(\"{key}\", NvValue::from_bytes(&_bin_{field})),"
+                    );
+                } else {
+                    let expr = rust_prop_to_nv_value_expr(
+                        &format!("self.{field}"),
+                        &field,
+                        &prop.prop_type,
+                        false,
+                    );
+                    writeln!(out, "                NvMapEntry::new(\"{key}\", {expr}),");
+                }
+            }
+            writeln!(out, "            ];");
+        }
+    } else {
+        writeln!(
+            out,
+            "            let mut entries: Vec<NvMapEntry> = Vec::with_capacity({});",
+            spec.props.len()
+        );
+        let leading_req = spec.props.iter().take_while(|p| !(p.optional || p.nullable)).count();
+        if leading_req > 0 {
+            writeln!(out, "            entries.extend([");
+            for prop in &spec.props[..leading_req] {
+                let field = rust_ident(&prop.name);
+                let key = escape_c_like_string(&prop.name);
+                if rust_prop_needs_preencode(&prop.prop_type) {
+                    writeln!(
+                        out,
+                        "                NvMapEntry::new(\"{key}\", NvValue::from_bytes(&_bin_{field})),"
+                    );
+                } else {
+                    let expr = rust_prop_to_nv_value_expr(
+                        &format!("self.{field}"),
+                        &field,
+                        &prop.prop_type,
+                        false,
+                    );
+                    writeln!(out, "                NvMapEntry::new(\"{key}\", {expr}),");
+                }
+            }
+            writeln!(out, "            ]);");
+        }
+        for prop in &spec.props[leading_req..] {
+            let field = rust_ident(&prop.name);
+            let key = escape_c_like_string(&prop.name);
+            if prop.optional || prop.nullable {
+                if rust_prop_needs_preencode(&prop.prop_type) {
+                    writeln!(out, "            if let Some(ref b) = _bin_{field} {{");
+                    writeln!(
+                        out,
+                        "                entries.push(NvMapEntry::new(\"{key}\", NvValue::from_bytes(b)));"
+                    );
+                    writeln!(out, "            }}");
+                } else {
+                    let expr = rust_prop_to_nv_value_expr("val", &field, &prop.prop_type, true);
+                    writeln!(out, "            if let Some(ref val) = self.{field} {{");
+                    writeln!(
+                        out,
+                        "                entries.push(NvMapEntry::new(\"{key}\", {expr}));"
+                    );
+                    writeln!(out, "            }}");
+                }
+            } else if rust_prop_needs_preencode(&prop.prop_type) {
+                writeln!(
+                    out,
+                    "            entries.push(NvMapEntry::new(\"{key}\", NvValue::from_bytes(&_bin_{field})));"
+                );
+            } else {
+                let expr = rust_prop_to_nv_value_expr(
+                    &format!("self.{field}"),
+                    &field,
+                    &prop.prop_type,
+                    false,
+                );
+                writeln!(
+                    out,
+                    "            entries.push(NvMapEntry::new(\"{key}\", {expr}));"
+                );
+            }
         }
     }
     writeln!(
@@ -292,13 +343,9 @@ pub(crate) fn emit_turbomodule_rust(spec: &TurboModuleSpec, mod_name: &str) -> S
         "// @generated by nativeview-codegen (`import_rn`) from React Native TurboModule `{}`.",
         sanitize_single_line_comment(&spec.module_name)
     );
-    writeln!(out, "#![allow(dead_code, clippy::all)]");
     writeln!(out);
     writeln!(out, "pub mod {mod_name} {{");
-    writeln!(
-        out,
-        "    use nativeview_abi::{{encode_bin_value_to_vec, DecodeError, NvMapEntry, NvValue, NvValueRef}};"
-    );
+    emit_turbomodule_abi_imports(&mut out, spec);
     writeln!(out);
     writeln!(
         out,
@@ -375,5 +422,82 @@ pub(crate) fn emit_turbomodule_rust(spec: &TurboModuleSpec, mod_name: &str) -> S
     writeln!(out, "    }}");
     writeln!(out, "}}");
     out.into_string()
+}
+
+fn emit_component_abi_imports(out: &mut CodeWriter, spec: &RnComponentSpec) {
+    let mut items = vec!["encode_bin_value_to_vec"];
+    if spec_uses_bin_view(spec) {
+        items.push("BinValueView");
+    }
+    if spec_uses_color(spec) {
+        items.push("ColorRgba");
+    }
+    items.extend(["DecodeError", "NvMapEntry", "NvValue", "NvValueRef"]);
+    if !spec.events.is_empty() {
+        items.push("ValidatedEvent");
+    }
+    writeln!(out, "    use nativeview_abi::{{{}}};", items.join(", "));
+}
+
+fn emit_turbomodule_abi_imports(out: &mut CodeWriter, spec: &TurboModuleSpec) {
+    if spec.methods.is_empty() {
+        return;
+    }
+    let has_params = spec.methods.iter().any(|m| !m.params.is_empty());
+    let has_color = spec.methods.iter().any(|m| {
+        prop_type_uses_color(&m.return_type)
+            || m.params.iter().any(|p| prop_type_uses_color(&p.param_type))
+    });
+    let mut items = Vec::new();
+    if has_params {
+        items.push("encode_bin_value_to_vec");
+    }
+    if has_color {
+        items.push("ColorRgba");
+    }
+    items.push("DecodeError");
+    if has_params {
+        items.extend(["NvMapEntry", "NvValue", "NvValueRef"]);
+    }
+    writeln!(out, "    use nativeview_abi::{{{}}};", items.join(", "));
+}
+
+fn spec_uses_bin_view(spec: &RnComponentSpec) -> bool {
+    spec.events.iter().any(|ev| !ev.payload.is_empty())
+        || spec.props.iter().any(|p| prop_type_uses_object(&p.prop_type))
+}
+
+fn prop_type_uses_object(ty: &crate::schema::export::PropType) -> bool {
+    match ty {
+        crate::schema::export::PropType::Object { .. } => true,
+        crate::schema::export::PropType::Array { item } => prop_type_uses_object(item),
+        _ => false,
+    }
+}
+
+fn spec_uses_color(spec: &RnComponentSpec) -> bool {
+    spec.props.iter().any(|p| prop_type_uses_color(&p.prop_type))
+        || spec.events.iter().any(|ev| {
+            ev.payload
+                .iter()
+                .any(|f| prop_type_uses_color(&f.field_type))
+        })
+        || spec.commands.iter().any(|cmd| {
+            cmd.params
+                .iter()
+                .any(|p| prop_type_uses_color(&p.param_type))
+        })
+}
+
+fn prop_type_uses_color(ty: &crate::schema::export::PropType) -> bool {
+    match ty {
+        crate::schema::export::PropType::Color => true,
+        crate::schema::export::PropType::Array { item }
+        | crate::schema::export::PropType::Promise { inner: item } => prop_type_uses_color(item),
+        crate::schema::export::PropType::Object { fields } => {
+            fields.iter().any(|f| prop_type_uses_color(&f.field_type))
+        }
+        _ => false,
+    }
 }
 

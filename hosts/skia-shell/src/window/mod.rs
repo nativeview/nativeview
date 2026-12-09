@@ -1,37 +1,32 @@
 //! Test-only harness re-exporting [`nativeview_backend_skia_desktop`] + [`crate::host_services`]
 //! helpers for `hosts/skia-shell`'s end-to-end capability integration tests.
 
-#![allow(unused_imports, dead_code)]
-
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use accesskit::TreeUpdate;
 use nativeview_abi::{
-    NodeId, NvHostCallbacks, SurfaceId, SurfaceToken, NV_DIRECT_EVENT_FLAG_RETAINED,
+    NodeId, NvHostCallbacks, SurfaceToken, NV_DIRECT_EVENT_FLAG_RETAINED,
 };
 use nativeview_accessibility::{AccessKitTreeBridge, ResolvedA11yAction as ModResolvedA11yAction};
 use nativeview_app_scene::{AppSceneService, HostAppScene, ResolvedStatusAnchor, ScreenRect};
 pub(crate) use nativeview_backend_skia_desktop::{
-    physical_size, write_pixel_buffer_png, write_pixel_buffer_ppm,
-    write_pixel_buffer_screenshot, CoreHostServices, DesktopApp, DesktopHostBridge,
-    DesktopHostError, DesktopHostEvent, DesktopPreviewOptions, DesktopSession, DesktopWindowHost,
-    HostWakeEvent, HotAppSlot, HotReloadClient, LayoutEngineChoice, OffscreenMode,
-    PairConnectConfig, RuntimeAppDesktopBridge, ShellSkiaBackend, DEFAULT_WS_URL,
+    physical_size, write_pixel_buffer_png, write_pixel_buffer_ppm, CoreHostServices, DesktopApp,
+    DesktopHostBridge, DesktopHostError, DesktopHostEvent, DesktopPreviewOptions, DesktopSession,
+    DesktopWindowHost, HotAppSlot, HotReloadClient, LayoutEngineChoice, RuntimeAppDesktopBridge,
 };
 use nativeview_camera_skia::CameraFrameHub;
 use nativeview_desktop_menu::DesktopMenuService;
 use nativeview_host_services::{HostServiceProvider, ServiceSlots, TypedEventBus};
 use nativeview_inspector_skia::{InspectorFlags, InspectorNodeSnapshot};
 use nv_runtime::direct::nv_runtime_direct_event_sink;
-use nativeview_store::NvTable;
 use nativeview_system_env::{
     emit_system_env_locale_changed, encode_locale_changed_event, LocaleSnapshot, SystemEnvService,
     SystemEnvBridge, ThemeSnapshot, EVENT_LOCALE_CHANGED, NV_MOD_SYSTEM_ENV_SERVICE_ID,
 };
 
 use crate::a11y_adapter::SkiaA11yGeometry;
-use crate::services::{theme_to_host_event, SkiaHostServices, SkiaSystemEnvBackend};
+use crate::services::{SkiaHostServices, SkiaSystemEnvBackend};
 use crate::adapters::{map_bar_edge, SkiaInspectorOverlay};
 
 pub(crate) mod multi_window {
@@ -47,10 +42,9 @@ pub(crate) mod session {
     use nativeview_engine::{Frame0Footer, Frame0Meta, StoreWireReplica, Viewport};
     use nativeview_layout::DynLayoutEngine;
     pub(crate) use nativeview_backend_skia_desktop::session::{
-        DesktopSession, OffscreenMode, ShellSkiaBackend,
+        DesktopSession, ShellSkiaBackend,
     };
     use nativeview_backend_skia_desktop::{DesktopHostBridge, DesktopHostError, LayoutEngineChoice};
-    use nativeview_store::NvTable;
 
     pub(crate) fn new_shell_skia_replica_with_layout(
         surface_id: SurfaceId,
@@ -261,25 +255,12 @@ impl SkiaHostServices {
     pub(crate) fn app_scene(&self) -> &Arc<HostAppScene> { &self.app_scene }
     pub(crate) fn callbacks(&self) -> NvHostCallbacks { self.core.callbacks() }
     pub(crate) fn take_pending_inspector(&self) -> Option<(u64, Option<u8>)> { self.core.take_pending_overlay() }
-    pub(crate) fn current_locale(&self) -> LocaleSnapshot {
-        self.cached_env.locale.lock().unwrap_or_else(|e| e.into_inner()).clone()
-    }
     pub(crate) fn update_locale(&self, locale: LocaleSnapshot) -> LocaleSnapshot {
         *self.cached_env.locale.lock().unwrap_or_else(|e| e.into_inner()) = locale.clone();
         SystemEnvBridge::publish_locale_snapshot(self.core.typed_events(), locale.clone());
         let _ = emit_system_env_locale_changed(nv_runtime_direct_event_sink(), SurfaceToken::NULL, locale.clone());
         locale
     }
-    pub(crate) fn publish_theme_snapshot_for_surface(
-        &self,
-        sid: SurfaceId,
-        tok: SurfaceToken,
-        scale: f32,
-    ) -> ThemeSnapshot {
-        let _ = DesktopHostBridge::publish_theme_for_surface(self, sid, tok, scale);
-        self.theme_for_surface(sid, scale)
-    }
-    pub(crate) fn cancel_pending(&self) -> usize { self.core.cancel_pending() }
 }
 
 impl HostServiceProvider for SkiaHostServices {
