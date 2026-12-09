@@ -4,7 +4,7 @@
 #include <nv/gpu_canvas/host.hpp>
 #include <nv/gpu_canvas/nv_gpu_canvas_tables.generated.h>
 
-#include "../../cxx/tests/test_iosurface_helper.hpp"
+#include "../../cxx/tests/iosurface_fixture.hpp"
 
 #include <nv/gtk/host.hpp>
 #include <nv/host/nv02_writer.hpp>

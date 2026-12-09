@@ -2,7 +2,7 @@
 #include <nv/gpu_canvas/frame_store.hpp>
 #include <nv/gpu_canvas/host.hpp>
 
-#include "test_iosurface_helper.hpp"
+#include "iosurface_fixture.hpp"
 
 #include <atomic>
 #include <cstdint>

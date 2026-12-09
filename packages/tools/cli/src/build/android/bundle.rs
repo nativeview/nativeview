@@ -35,7 +35,7 @@ pub(crate) struct BuiltAndroidApk {
 pub(crate) struct AndroidNativeLibs {
     pub shell_so: PathBuf,
     pub image_so: PathBuf,
-    pub app_so: PathBuf,
+    pub app_so: Option<PathBuf>,
     pub libcxx_shared: PathBuf,
 }
 
@@ -276,10 +276,13 @@ fn build_shared_android_native_libs(
     sdk_root: &NvSdkRoot,
     min_sdk: u32,
     release: bool,
+    pair_only: bool,
     toolchain: &AndroidToolchain,
 ) -> Result<AndroidNativeLibs, String> {
-    crate::web_shell::ensure_rustup_target(&app.manifest_dir, ANDROID_RUST_TARGET)?;
-    if sdk_root.path() != app.manifest_dir {
+    if !pair_only {
+        crate::web_shell::ensure_rustup_target(&app.manifest_dir, ANDROID_RUST_TARGET)?;
+    }
+    if !sdk_root.is_packaged_sdk() && (pair_only || sdk_root.path() != app.manifest_dir) {
         crate::web_shell::ensure_rustup_target(sdk_root.path(), ANDROID_RUST_TARGET)?;
     }
 
@@ -288,8 +291,13 @@ fn build_shared_android_native_libs(
 
     let env = ndk_cargo_env(&toolchain.ndk);
 
-    println!("==> Cross-compiling app cdylib '{}' ({ANDROID_RUST_TARGET})...", app.package_name);
-    let app_so = build_artifact(&android_app_cdylib_spec(app, release, env.clone()))?;
+    let app_so = if pair_only {
+        println!("==> Skipping Android app cdylib (--pair-only thin pairing shell)...");
+        None
+    } else {
+        println!("==> Cross-compiling app cdylib '{}' ({ANDROID_RUST_TARGET})...", app.package_name);
+        Some(build_artifact(&android_app_cdylib_spec(app, release, env.clone()))?)
+    };
 
     if sdk_root.is_packaged_sdk() {
         let prebuilt_dir = crate::cargo_env::sdk::resolve_prebuilt_android_runtime(sdk_root)?
@@ -467,7 +475,12 @@ fn build_android_compose_apk(
 
     copy_if_changed(&libs.shell_so, &proj.jni_arm64_dir.join("libnv_android_shell.so"))?;
     copy_if_changed(&libs.image_so, &proj.jni_arm64_dir.join("libnativeview_image.so"))?;
-    copy_if_changed(&libs.app_so, &proj.jni_arm64_dir.join("libnv_app.so"))?;
+    let dst_app_so = proj.jni_arm64_dir.join("libnv_app.so");
+    if let Some(app_so) = &libs.app_so {
+        copy_if_changed(app_so, &dst_app_so)?;
+    } else if dst_app_so.exists() {
+        let _ = fs::remove_file(&dst_app_so);
+    }
     copy_if_changed(&libs.libcxx_shared, &proj.jni_arm64_dir.join("libc++_shared.so"))?;
 
     let (task, variant_dir) = if release {
@@ -500,6 +513,7 @@ pub(crate) fn build_android_apk(
     shell: AndroidShell,
     out_dir: &Path,
     release: bool,
+    pair_only: bool,
 ) -> Result<BuiltAndroidApk, String> {
     let info = app.manifest_app_info();
     let app_id = manifest.resolved_android_id(&info).map_err(|e| e.to_string())?;
@@ -525,6 +539,7 @@ pub(crate) fn build_android_apk(
         sdk_root,
         manifest.android.min_sdk,
         release,
+        pair_only,
         &toolchain,
     )?;
     let apk_path = match shell {

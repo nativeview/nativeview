@@ -478,3 +478,53 @@ fn fallback_clipboard_clears_stale_fallback_when_primary_writes_or_clears() {
     cb.clear().unwrap();
     assert_eq!(cb.read_files().unwrap(), None);
 }
+
+#[test]
+fn direct_clipboard_try_from_host_env_binds_and_rejects_empty_env() {
+    use core::ffi::c_void;
+    use core::mem::size_of;
+    use nativeview_abi::{DirectHostRegistry, InterfaceId, NvDirectHostEnv, NV_DIRECT_ABI_VERSION};
+
+    unsafe extern "C" fn resolve_from_reg(
+        ctx: *mut c_void,
+        interface_id: InterfaceId,
+        schema_hash: u64,
+        struct_size: usize,
+    ) -> *const c_void {
+        // SAFETY: `ctx` points to a live `DirectHostRegistry` for the duration of this test.
+        let reg = unsafe { &*(ctx as *const DirectHostRegistry) };
+        reg.get_raw(interface_id, schema_hash, struct_size)
+    }
+
+    assert!(DirectClipboardClient::try_from_host_env(NvDirectHostEnv::EMPTY).is_none());
+
+    let backend = Arc::new(MemoryClipboard::new());
+    let owned = box_clipboard_host_ops(Arc::clone(&backend));
+    let reg = DirectHostRegistry::new();
+    assert_eq!(reg.register_owned(&owned), NvModStatus::Ok);
+
+    let env = NvDirectHostEnv {
+        abi_version: NV_DIRECT_ABI_VERSION,
+        struct_size: size_of::<NvDirectHostEnv>() as u32,
+        surface: SurfaceToken::NULL,
+        env_ctx: (&reg as *const DirectHostRegistry) as *mut c_void,
+        get_host_ops: Some(resolve_from_reg),
+        ..NvDirectHostEnv::EMPTY
+    };
+
+    let client =
+        DirectClipboardClient::try_from_host_env(env).expect("valid host env binds clipboard");
+    assert!(!client.has_text().unwrap());
+    client.write_text("safe-cdylib-clipboard").unwrap();
+    assert!(client.has_text().unwrap());
+    assert_eq!(client.read_text().unwrap().as_deref(), Some("safe-cdylib-clipboard"));
+    client.clear().unwrap();
+    assert_eq!(client.read_text().unwrap(), None);
+
+    assert!(reg.unregister(
+        InterfaceId(NV_MOD_CLIPBOARD_SERVICE_ID.0),
+        nativeview_clipboard::NV_MOD_CLIPBOARD_SCHEMA_HASH,
+        owned.as_ptr().cast(),
+    ));
+    assert!(DirectClipboardClient::try_from_host_env(env).is_none());
+}

@@ -111,7 +111,7 @@ pub use spec::{
     NvModClipboardHostOps, RichClipboardPayload, NV_MOD_CLIPBOARD_SCHEMA_HASH,
     NV_MOD_CLIPBOARD_SERVICE_ID,
 };
-use nativeview_abi::NvModStatus;
+use nativeview_abi::{LocalAsyncTable, NvDirectHostEnv, NvModStatus, NV_DIRECT_ABI_VERSION};
 use nativeview_host_services::{ServiceSlot, ServiceSlotId, SLOT_CLIPBOARD};
 
 #[cfg(feature = "native")]
@@ -278,6 +278,39 @@ impl<B: ClipboardBackend> ClipboardAsyncBackend for FallbackClipboard<B> {}
 
 impl ServiceSlot for ClipboardService {
     const SLOT: ServiceSlotId = SLOT_CLIPBOARD;
+}
+
+impl DirectClipboardClient {
+    /// Safely resolves a [`DirectClipboardClient`] from a host-bound [`NvDirectHostEnv`]
+    /// (e.g. received in `NvApp::bind_direct_host(Some(env))`), without requiring `unsafe`
+    /// in `unsafe_code = "deny"` `cdylib` application crates.
+    ///
+    /// Validates `env`'s ABI header and the host's `NvModClipboardHostOps` table via
+    /// `DirectClipboardClient::from_env` with a fresh [`LocalAsyncTable`]. Returns `None`
+    /// when the host environment does not provide a valid clipboard service.
+    #[must_use]
+    pub fn try_from_host_env(env: NvDirectHostEnv) -> Option<Self> {
+        Self::try_from_host_env_with_async(env, std::sync::Arc::new(LocalAsyncTable::new()))
+    }
+
+    /// Like [`Self::try_from_host_env`], attaching a caller-owned [`LocalAsyncTable`] for
+    /// reload-safe async clipboard completions.
+    #[must_use]
+    pub fn try_from_host_env_with_async(
+        env: NvDirectHostEnv,
+        local_async: std::sync::Arc<LocalAsyncTable>,
+    ) -> Option<Self> {
+        if env.abi_version != NV_DIRECT_ABI_VERSION
+            || (env.struct_size as usize) < core::mem::size_of::<NvDirectHostEnv>()
+        {
+            return None;
+        }
+        // SAFETY: `env`'s ABI version and struct size were validated above, and
+        // `DirectClipboardClient::from_env` resolves and validates the non-null, aligned,
+        // full-sized `NvModClipboardHostOps` table through `env.resolve_ops`. The host keeps
+        // the resolved ops table live until `bind_direct_host(None)` tears down the binding.
+        unsafe { Self::from_env(env, local_async) }
+    }
 }
 
 #[derive(Debug, Default, Clone)]

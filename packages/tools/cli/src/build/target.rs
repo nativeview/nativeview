@@ -174,12 +174,100 @@ pub(crate) fn filter_platform_for_target(target: BuildTarget) -> Option<&'static
     }
 }
 
-/// Resolves the target shell (explicit CLI `--shell` > `nativeview.toml [app.shell]` > OS default) and
-/// validates target/shell compatibility.
+fn starts_with_ignore_ascii_case(s: &str, prefix: &str) -> bool {
+    s.as_bytes()
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
+}
+
+fn classify_linux_de_token(raw: &str) -> Option<HostShell> {
+    let token = raw.trim();
+    if token.is_empty() {
+        return None;
+    }
+    const QT_EXACT: &[&str] = &["kde", "plasma", "plasma5", "plasma6", "lxqt", "trinity"];
+    if QT_EXACT.iter().any(|k| token.eq_ignore_ascii_case(k))
+        || starts_with_ignore_ascii_case(token, "plasma")
+        || starts_with_ignore_ascii_case(token, "kde")
+    {
+        return Some(HostShell::Qt);
+    }
+    const GTK_EXACT: &[&str] = &[
+        "gnome",
+        "ubuntu",
+        "cinnamon",
+        "x-cinnamon",
+        "mate",
+        "xfce",
+        "xfce4",
+        "pantheon",
+        "budgie",
+        "budgie-desktop",
+        "unity",
+        "lxde",
+    ];
+    if GTK_EXACT.iter().any(|k| token.eq_ignore_ascii_case(k))
+        || starts_with_ignore_ascii_case(token, "gnome-")
+    {
+        return Some(HostShell::Gtk);
+    }
+    None
+}
+
+/// Pure, race-free Linux desktop-environment default shell detection:
+/// parses colon-separated `XDG_CURRENT_DESKTOP` tokens left-to-right, then falls back to
+/// `DESKTOP_SESSION` (stripping any leading path via `rsplit('/').next()`).
+/// Maps Qt DEs (`kde`/`plasma*`/`lxqt`/`trinity`) -> [`HostShell::Qt`], GTK DEs
+/// (`gnome*`/`ubuntu`/`cinnamon`/`mate`/`xfce*`/`pantheon`/`budgie*`/`unity`/`lxde`) ->
+/// [`HostShell::Gtk`], and all others (Hyprland, sway, i3, headless CI, SSH, unknown) ->
+/// [`HostShell::Skia`].
+pub(crate) fn detect_linux_default_shell_from(
+    xdg_current_desktop: Option<&str>,
+    desktop_session: Option<&str>,
+) -> HostShell {
+    if let Some(xdg) = xdg_current_desktop {
+        for token in xdg.split(':') {
+            if let Some(shell) = classify_linux_de_token(token) {
+                return shell;
+            }
+        }
+    }
+    if let Some(session) = desktop_session {
+        let leaf = session.rsplit('/').next().unwrap_or(session);
+        if let Some(shell) = classify_linux_de_token(leaf) {
+            return shell;
+        }
+    }
+    HostShell::Skia
+}
+
+/// Lazily reads `XDG_CURRENT_DESKTOP` and `DESKTOP_SESSION` to select the default Linux shell.
+pub(crate) fn detect_linux_default_shell() -> HostShell {
+    let xdg = env::var("XDG_CURRENT_DESKTOP").ok();
+    let session = env::var("DESKTOP_SESSION").ok();
+    detect_linux_default_shell_from(xdg.as_deref(), session.as_deref())
+}
+
+/// Resolves the target shell (explicit CLI `--shell` > `nativeview.toml [app.shell]` > OS/DE default)
+/// and validates target/shell compatibility.
 pub(crate) fn resolve_target_and_shell(
     target_opt: Option<&str>,
     shell_opt: Option<&str>,
     manifest: &NvManifest,
+) -> Result<(BuildTarget, Option<HostShell>), String> {
+    resolve_target_and_shell_with_linux_default(
+        target_opt,
+        shell_opt,
+        manifest,
+        detect_linux_default_shell,
+    )
+}
+
+pub(crate) fn resolve_target_and_shell_with_linux_default(
+    target_opt: Option<&str>,
+    shell_opt: Option<&str>,
+    manifest: &NvManifest,
+    linux_default: impl FnOnce() -> HostShell,
 ) -> Result<(BuildTarget, Option<HostShell>), String> {
     let target = match target_opt {
         Some(raw) => BuildTarget::parse(raw)?,
@@ -187,12 +275,15 @@ pub(crate) fn resolve_target_and_shell(
     };
     let explicit_shell = shell_opt.map(HostShell::parse).transpose()?;
 
-    let select = |manifest_default: Option<HostShell>,
-                  fallback: HostShell,
-                  allowed: &[HostShell],
-                  expected: &str|
-     -> Result<HostShell, String> {
-        let chosen = explicit_shell.or(manifest_default).unwrap_or(fallback);
+    fn select(
+        target: BuildTarget,
+        explicit_shell: Option<HostShell>,
+        manifest_default: Option<HostShell>,
+        fallback: impl FnOnce() -> HostShell,
+        allowed: &[HostShell],
+        expected: &str,
+    ) -> Result<HostShell, String> {
+        let chosen = explicit_shell.or(manifest_default).unwrap_or_else(fallback);
         if !allowed.contains(&chosen) {
             return Err(format!(
                 "--shell '{}' is not valid for --target {} (expected: {expected})",
@@ -201,33 +292,41 @@ pub(crate) fn resolve_target_and_shell(
             ));
         }
         Ok(chosen)
-    };
+    }
 
     let shell = match target {
         BuildTarget::Macos => Some(select(
+            target,
+            explicit_shell,
             manifest.app.shell.macos.as_deref().map(HostShell::parse).transpose()?,
-            HostShell::Macos,
+            || HostShell::Macos,
             &[HostShell::Macos, HostShell::Skia],
             "macos, skia",
         )?),
         BuildTarget::Linux => Some(select(
+            target,
+            explicit_shell,
             manifest.app.shell.linux.as_deref().map(HostShell::parse).transpose()?,
-            HostShell::Gtk,
+            linux_default,
             &[HostShell::Gtk, HostShell::Qt, HostShell::Skia],
             "gtk, qt, skia",
         )?),
         BuildTarget::Windows => Some(select(
+            target,
+            explicit_shell,
             manifest.app.shell.windows.as_deref().map(HostShell::parse).transpose()?,
-            HostShell::Windows,
+            || HostShell::Windows,
             &[HostShell::Windows, HostShell::Skia],
             "windows, skia",
         )?),
         BuildTarget::Android => Some(select(
+            target,
+            explicit_shell,
             manifest.app.shell.android.map(|s| match s {
                 AndroidShell::View => HostShell::View,
                 AndroidShell::Compose => HostShell::Compose,
             }),
-            HostShell::View,
+            || HostShell::View,
             &[HostShell::View, HostShell::Compose],
             "view, compose",
         )?),

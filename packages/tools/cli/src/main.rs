@@ -132,9 +132,12 @@ pub(crate) enum Commands {
         /// Skip rebuilding and serving the Web WASM dev bundle on save.
         #[arg(long, default_value_t = false)]
         no_web: bool,
-        /// Launch the live cross-platform desktop preview window (`nv-skia-shell`) connected to this daemon.
+        /// Launch the live cross-platform Skia desktop preview window (`nativeview-skia-shell`) instead of the OS-native shell.
         #[arg(long, default_value_t = false)]
         skia: bool,
+        /// Desktop host shell override (`macos`, `windows`, `gtk`, `qt`, `skia`; or `view`/`compose` with `--target android`).
+        #[arg(long, value_name = "SHELL")]
+        shell: Option<String>,
         /// Enable live `NvWireFrame` device pairing (now on by default; kept for explicitness, use `--no-pair` to disable).
         #[arg(long, default_value_t = false)]
         pair: bool,
@@ -153,16 +156,16 @@ pub(crate) enum Commands {
         /// Bind ephemeral OS-assigned ports (`:0`) for WS, HTTP, and Pair so parallel worktrees never collide.
         #[arg(long, default_value_t = false)]
         auto_ports: bool,
-        /// Automatically launch a connected preview target once the dev server is ready (`ios`, `ios-sim`, `skia`, `web`).
+        /// Automatically launch a connected preview target once the dev server is ready (`ios`, `ios-sim`, `android`, `desktop`, `macos`, `windows`, `gtk`, `qt`, `skia`, `web`).
         #[arg(long, short = 't', value_name = "TARGET")]
         target: Option<String>,
-        /// Target iPhone / iOS Simulator name or UDID when launching `--target ios` or `--target ios-sim`.
+        /// Target iPhone / iOS Simulator name or UDID, or Android `adb` serial when launching `--target ios`, `ios-sim`, or `android`.
         #[arg(long, value_name = "DEVICE")]
         device: Option<String>,
         /// Apple Development Team ID (10-char `DEVELOPMENT_TEAM`) when launching `--target ios`.
         #[arg(long, value_name = "TEAM_ID")]
         team: Option<String>,
-        /// Do not open the Simulator GUI app when launching `--target ios-sim`.
+        /// Skip launching a desktop preview window (or omit Simulator GUI when launching `--target ios-sim`).
         #[arg(long, default_value_t = false)]
         headless: bool,
     },
@@ -415,6 +418,7 @@ fn main() {
             web_port,
             no_web,
             skia,
+            shell,
             pair,
             no_pair,
             pair_udp_port,
@@ -437,6 +441,7 @@ fn main() {
                     web_port,
                     no_web,
                     skia,
+                    shell.as_deref(),
                     pair,
                     no_pair,
                     pair_udp_port,
@@ -501,6 +506,7 @@ fn main() {
                     web_port,
                     no_web,
                     skia,
+                    shell,
                     pair,
                     no_pair,
                     pair_udp_port,

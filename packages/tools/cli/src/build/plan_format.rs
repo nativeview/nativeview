@@ -11,7 +11,7 @@ use super::android::bundle::{
     android_runtime_spec, android_shell_cache_dir, ANDROID_RUST_TARGET,
 };
 use super::android::compose::compose_project_dir;
-use super::android::run::android_launch_component;
+use super::android::run::{android_am_start_args, android_launch_component, extract_pair_ws_port};
 use super::android::tools::NinjaLocation;
 use super::apple::ios_bundle::{
     ios_sim_app_cdylib_spec, ios_sim_cmake_configure_args, ios_sim_host_cache_dir,
@@ -139,7 +139,7 @@ pub(crate) fn format_app_plan(
         }
         BuildTarget::Android => {
             if let Some(sdk) = sdk_root {
-                format_android_plan(&mut out, app, sdk, manifest, plan, profile, run_opts);
+                format_android_plan(&mut out, app, sdk, manifest, plan, profile, run_opts, ios_opts.pair_only);
             }
         }
         BuildTarget::WebPkg | BuildTarget::RnPkg | BuildTarget::NitroUiPkg => {
@@ -247,6 +247,7 @@ fn format_ios_sim_plan(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn format_android_plan(
     out: &mut String,
     app: &AppContext,
@@ -255,6 +256,7 @@ fn format_android_plan(
     plan: &ResolvedBuildPlan,
     profile: &str,
     run_opts: Option<PlanRunOptions<'_>>,
+    pair_only_flag: bool,
 ) {
     let info = app.manifest_app_info();
     let app_id = manifest
@@ -266,6 +268,7 @@ fn format_android_plan(
     };
     let min_sdk = manifest.android.min_sdk;
     let target_sdk = manifest.android.target_sdk;
+    let pair_only = pair_only_flag || run_opts.is_some_and(|r| r.pair_only || r.pair_uri.is_some());
     let rt_cmd = android_runtime_spec(sdk_root.path(), &app.target_directory, plan.release, BTreeMap::new())
         .cargo_args()
         .join(" ");
@@ -278,7 +281,14 @@ fn format_android_plan(
     )
     .cargo_args_with_rustc(&android_image_cabi_rustc_args())
     .join(" ");
-    let app_cmd = android_app_cdylib_spec(app, plan.release, BTreeMap::new()).cargo_args().join(" ");
+    let app_line = if pair_only {
+        "skip --pair-only (no embedded Android app cdylib)".to_owned()
+    } else {
+        format!(
+            "cmd   cargo {}",
+            android_app_cdylib_spec(app, plan.release, BTreeMap::new()).cargo_args().join(" ")
+        )
+    };
     let cache_dir = android_shell_cache_dir(&app.target_directory, min_sdk, plan.release);
     let rt_lib = app.target_directory.join(ANDROID_RUST_TARGET).join(profile).join("libnv_runtime.a");
     let img_lib = app.target_directory.join(ANDROID_RUST_TARGET).join(profile).join("libnativeview_image.so");
@@ -299,7 +309,7 @@ fn format_android_plan(
             "[1/3] Native arm64-v8a libraries ({ANDROID_RUST_TARGET}, min_sdk={min_sdk}, packaged SDK prebuilt)\n\
              \x20 abi      prebuilt SDK headers (read-only)\n\
              \x20 prebuilt libnv_android_shell.so + libnativeview_image.so (runtime[\"android-all\"])\n\
-             \x20 cmd      cargo {app_cmd}\n\n",
+             \x20 {app_line}\n\n",
         ));
     } else {
         out.push_str(&format!(
@@ -307,7 +317,7 @@ fn format_android_plan(
              \x20 abi   cargo xtask codegen abi (workspace checkout)\n\
              \x20 cmd   cargo {rt_cmd}\n\
              \x20 cmd   cargo {img_cmd}\n\
-             \x20 cmd   cargo {app_cmd}\n\
+             \x20 {app_line}\n\
              \x20 cache {}\n\
              \x20 cmd   cmake {}\n\
              \x20 cmd   cmake --build {} --target nv_android_shell --parallel\n\n",
@@ -320,13 +330,18 @@ fn format_android_plan(
     match shell {
         AndroidShell::View => {
             let ks = android_debug_keystore(&app.target_directory);
+            let libs = if pair_only {
+                "lib/arm64-v8a/{libnv_android_shell.so,libnativeview_image.so,libc++_shared.so}"
+            } else {
+                "lib/arm64-v8a/{libnv_android_shell.so,libnativeview_image.so,libnv_app.so,libc++_shared.so}"
+            };
             out.push_str(&format!(
                 "[2/3] Android View host Java + DEX (HotSpot JDK)\n\
                  \x20 cmd   javac --release 11 -Xlint:all -Werror -cp <android.jar> <host-java,backends/android,canvas,image,linking,media-fit,svg,android-app>\n\
                  \x20 cmd   d8 --min-api {min_sdk} --lib <android.jar> <classes>\n\n\
                  [3/3] Signed zero-Gradle APK\n\
                  \x20 cmd   aapt2 link --min-sdk-version {min_sdk} --target-sdk-version {target_sdk}\n\
-                 \x20 libs  lib/arm64-v8a/{{libnv_android_shell.so,libnativeview_image.so,libnv_app.so,libc++_shared.so}} (uncompressed)\n\
+                 \x20 libs  {libs} (uncompressed)\n\
                  \x20 ks    {}\n\
                  \x20 apk   {}\n\
                  \x20 id    {app_id}\n",
@@ -344,11 +359,16 @@ fn format_android_plan(
             } else {
                 "io.github.nativeview:nativeview-standard-android"
             };
+            let libs = if pair_only {
+                "src/main/jniLibs/arm64-v8a/{libnv_android_shell.so,libc++_shared.so}"
+            } else {
+                "src/main/jniLibs/arm64-v8a/{libnv_android_shell.so,libnv_app.so,libc++_shared.so}"
+            };
             out.push_str(&format!(
                 "[2/3] Synthesize cached Android Compose project\n\
                  \x20 dir   {}\n\
                  \x20 deps  {deps}\n\
-                 \x20 libs  src/main/jniLibs/arm64-v8a/{{libnv_android_shell.so,libnv_app.so,libc++_shared.so}}\n\n\
+                 \x20 libs  {libs}\n\n\
                  [3/3] Assemble Compose APK (HotSpot JDK 17–23)\n\
                  \x20 cmd   {} -p {} {task} --no-daemon\n\
                  \x20 apk   {}\n\
@@ -364,8 +384,14 @@ fn format_android_plan(
     if let Some(run) = run_opts {
         let serial = run.device.unwrap_or("<first-online-adb-device>");
         let component = android_launch_component(&app_id, shell);
+        let reverse_line = run
+            .pair_uri
+            .and_then(extract_pair_ws_port)
+            .map(|p| format!("  cmd  adb -s {serial} reverse tcp:{p} tcp:{p}\n"))
+            .unwrap_or_default();
+        let am_cmd = android_am_start_args(serial, &component, run.pair_uri).join(" ");
         out.push_str(&format!(
-            "\n[run]\n  cmd  adb -s {serial} install -r {}\n  cmd  adb -s {serial} shell am start -W -n {component}\n",
+            "\n[run]\n  cmd  adb -s {serial} install -r {}\n{reverse_line}  cmd  adb {am_cmd}\n",
             apk_path.display(),
         ));
     }

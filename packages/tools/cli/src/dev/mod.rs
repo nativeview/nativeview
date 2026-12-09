@@ -32,10 +32,10 @@ use control::{DevCoordinator, WatchTrigger};
 use session::{now_unix_ms, DevEvent, DevSessionFiles, DevSessionInfo};
 #[cfg(test)]
 use skia::{
-    plan_skia_dev_launch, resolve_explicit_skia_shell_bin, skia_shell_args, ChildProcessGuard,
-    SkiaLaunchMode,
+    plan_desktop_dev_launch, plan_skia_dev_launch, resolve_explicit_skia_shell_bin,
+    skia_shell_args, ChildProcessGuard, SkiaLaunchMode,
 };
-use skia::{run_skia_shell_subprocess, wait_for_skia_launch_ready};
+use skia::{run_desktop_shell_subprocess, wait_for_skia_launch_ready};
 use wait::DevControlServer;
 #[cfg(test)]
 use watch::{
@@ -68,6 +68,7 @@ pub(crate) struct DevOptions {
     pub web_port: u16,
     pub no_web: bool,
     pub skia: bool,
+    pub shell: Option<String>,
     pub pair: bool,
     pub no_pair: bool,
     pub pair_udp_port: u16,
@@ -92,15 +93,24 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         },
         None => None,
     };
-    let skia_enabled = opts.skia || parsed_target == Some(launch::DevLaunchTarget::Skia);
     let web_requested = opts.web || parsed_target == Some(launch::DevLaunchTarget::Web);
-    if opts.no_pair && parsed_target.is_some_and(launch::DevLaunchTarget::uses_pairing) {
-        eprintln!("error: `--no-pair` cannot be combined with `--target ios` or `--target ios-sim`");
+    // Validate CLI flag conflicts immediately before invoking `cargo metadata`.
+    if let Err(err) = launch::resolve_dev_mode_for_os(
+        opts.skia,
+        opts.shell.as_deref(),
+        parsed_target,
+        opts.headless,
+        web_requested,
+        opts.pair,
+        opts.no_pair,
+        &NvManifest::default(),
+        true,
+        std::env::consts::OS,
+        crate::build::pipeline::detect_linux_default_shell,
+    ) {
+        eprintln!("error: {err}");
         std::process::exit(1);
     }
-    let pair_enabled = !opts.no_pair;
-    let suppress_auto_web =
-        skia_enabled || opts.pair || parsed_target.is_some_and(|t| t != launch::DevLaunchTarget::Web);
 
     let selector = AppSelector {
         app_path: opts.app_path.clone(),
@@ -116,20 +126,43 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         eprintln!("error: {e}");
         std::process::exit(1);
     });
-    if skia_enabled && sdk_root.is_none() {
-        eprintln!(
-            "error: `nv dev --skia` requires an NV SDK root (run `nv sdk install`, pass --sdk-root <DIR>, or set NV_SDK_ROOT)"
-        );
-        std::process::exit(1);
-    }
     let manifest = NvManifest::load_for_dir(&app.manifest_dir).unwrap_or_else(|e| {
         eprintln!("error: {e}");
         std::process::exit(1);
     });
+    let dev_mode = launch::resolve_dev_mode_for_os(
+        opts.skia,
+        opts.shell.as_deref(),
+        parsed_target,
+        opts.headless,
+        web_requested,
+        opts.pair,
+        opts.no_pair,
+        &manifest,
+        sdk_root.is_some(),
+        std::env::consts::OS,
+        crate::build::pipeline::detect_linux_default_shell,
+    )
+    .unwrap_or_else(|e| {
+        eprintln!("error: {e}");
+        std::process::exit(1);
+    });
+    let desktop_shell = dev_mode.desktop_shell;
+    let desktop_enabled = desktop_shell.is_some();
+    if desktop_enabled && sdk_root.is_none() {
+        eprintln!(
+            "error: `nv dev` desktop preview requires an NV SDK root (run `nv sdk install`, pass --sdk-root <DIR>, or set NV_SDK_ROOT)"
+        );
+        std::process::exit(1);
+    }
+    let pair_enabled = !opts.no_pair;
+    let suppress_auto_web = desktop_enabled
+        || opts.pair
+        || parsed_target.is_some_and(|t| t != launch::DevLaunchTarget::Web);
     let session_root = app.dev_session_root(sdk_root.as_ref());
 
-    // Expo-style reuse: when invoked with `-t ios` / `-t ios-sim` and a live paired daemon for
-    // this package is already running, reuse it instead of spawning a duplicate server.
+    // Expo-style reuse: when invoked with `-t ios` / `-t ios-sim` / `-t android` and a live paired
+    // daemon for this package is already running, reuse it instead of spawning a duplicate server.
     if let Some(target) = parsed_target
         && let Some(res) = launch::try_reuse_running_session_for_target(
             target,
@@ -140,6 +173,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
             opts.device.as_deref(),
             opts.team.as_deref(),
             opts.headless,
+            dev_mode.android_shell,
         )
     {
         if let Err(err) = res {
@@ -155,7 +189,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         &manifest,
         web_requested,
         opts.no_web,
-        skia_enabled,
+        desktop_enabled,
         suppress_auto_web,
     )
     .unwrap_or_else(|e| {
@@ -243,8 +277,8 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
     if let Some(ref w) = started_web {
         println!("  web:     {} ({})", w.url, w.banner_detail);
     }
-    if skia_enabled {
-        println!("  preview: live desktop window enabled (--skia)");
+    if let Some(shell) = desktop_shell {
+        println!("  preview: live desktop window enabled (shell={})", shell.as_str());
     }
     if pair_enabled {
         println!("  pair:    enabled (udp:{pair_udp_req}, tcp/ws:{pair_ws_req}; pass --no-pair to disable)");
@@ -336,7 +370,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
             let web_failed = web_err.is_some();
             if let Some(err) = web_err
                 && web_topology_for_build.is_enabled()
-                && !skia_enabled
+                && !desktop_enabled
                 && !pair_enabled
             {
                 coord.record_error(seq, generation, tier, files, elapsed_ms, err, Vec::new());
@@ -462,7 +496,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
     }
 
     let force_tier2_for_web =
-        web::should_force_tier2_for_web(&web_topology, skia_enabled, suppress_auto_web);
+        web::should_force_tier2_for_web(&web_topology, desktop_enabled, suppress_auto_web);
     let sync_standalone_web_on_tier1 = web_topology.is_standalone() && !force_tier2_for_web;
     let sync_standalone_web = {
         let app_for_sync = app.clone();
@@ -508,31 +542,33 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         device: opts.device.clone(),
         team: opts.team.clone(),
         headless: opts.headless,
+        android_shell: dev_mode.android_shell,
         client_ws_url: client_ws_url.clone(),
         web_url: started_web.as_ref().map(|w| w.url.clone()),
         dylib_path: Arc::clone(&dylib_path),
         session_info: Arc::clone(&session_info),
     };
 
-    // Launch requested `-t ios` / `-t ios-sim` / `-t web` sequentially after the initial build
-    // so there is zero Cargo `target/` lock contention between server build and thin-client build.
+    // Launch requested `-t ios` / `-t ios-sim` / `-t android` / `-t web` sequentially after the
+    // initial build so there is zero Cargo `target/` lock contention with the server build.
     if initial_ok
         && let Some(target) = parsed_target
-        && target != launch::DevLaunchTarget::Skia
+        && !target.is_desktop()
         && let Err(err) = launch::launch_target_for_session(target, &launch_ctx)
     {
         eprintln!("[dev] failed to launch {}: {err}", target.label());
         eprintln!("[dev] daemon remains running — press the shortcut key to retry or scan the QR code.");
     }
 
-    if skia_enabled {
+    if let Some(shell) = desktop_shell {
         std::thread::spawn(move || {
             run_watch_loop(watch_state, build_once, start_pair_server, sync_standalone_web)
         });
         if !initial_ok {
             eprintln!(
-                "[dev] initial build of '{}' failed; waiting for first successful rebuild to launch `--skia` desktop preview...",
-                app.package_name
+                "[dev] initial build of '{}' failed; waiting for first successful rebuild to launch `{}` desktop preview...",
+                app.package_name,
+                shell.as_str(),
             );
         }
         if let Err(err) = wait_for_skia_launch_ready(initial_ok, &skia_ready_rx) {
@@ -540,10 +576,11 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
             std::process::exit(1);
         }
         let live_dylib = dylib_path.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let sdk_for_skia = sdk_root.as_ref().expect("validated sdk_root for --skia");
-        let preview_res = run_skia_shell_subprocess(
+        let sdk_for_desktop = sdk_root.as_ref().expect("validated sdk_root for desktop preview");
+        let preview_res = run_desktop_shell_subprocess(
+            shell,
             &app,
-            sdk_for_skia,
+            sdk_for_desktop,
             &manifest,
             &live_dylib,
             &client_ws_url,

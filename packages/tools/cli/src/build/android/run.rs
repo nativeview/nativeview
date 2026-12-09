@@ -17,6 +17,113 @@ pub(crate) fn android_launch_component(app_id: &str, shell: AndroidShell) -> Str
     }
 }
 
+fn extract_port_from_authority(raw: &str) -> Option<u16> {
+    let after_scheme = raw.split_once("://").map_or(raw, |(_, rest)| rest);
+    let authority = after_scheme
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("")
+        .trim();
+    let host_port = authority.rsplit_once('@').map_or(authority, |(_, hp)| hp);
+    let port_str = if let Some(rest) = host_port.strip_prefix('[') {
+        rest.split_once("]:")?.1
+    } else {
+        host_port.rsplit_once(':')?.1
+    };
+    let port = port_str.parse::<u16>().ok()?;
+    (port > 0).then_some(port)
+}
+
+/// Extracts the pairing TCP/WS port from `pair_uri` (for `adb reverse tcp:<port> tcp:<port>`).
+/// Supports canonical `nv://pair?host=...&wss=8092&...`, `nv://pair?host=127.0.0.1:8092`,
+/// `nv://pair?endpoint=ws://127.0.0.1:8092`, and direct `ws://` / `wss://` endpoints.
+pub(crate) fn extract_pair_ws_port(pair_uri: &str) -> Option<u16> {
+    let trimmed = pair_uri.trim();
+    if let Some((_, query)) = trimmed.split_once('?') {
+        let mut wss_port = None;
+        let mut ws_port = None;
+        let mut endpoint_port = None;
+        let mut host_port = None;
+        for kv in query.split('&') {
+            let Some((k, v)) = kv.split_once('=') else {
+                continue;
+            };
+            let v = v.trim();
+            if v.is_empty() {
+                continue;
+            }
+            if k.eq_ignore_ascii_case("wss") {
+                wss_port = v.parse::<u16>().ok().filter(|&p| p > 0);
+            } else if k.eq_ignore_ascii_case("ws") {
+                ws_port = v.parse::<u16>().ok().filter(|&p| p > 0);
+            } else if k.eq_ignore_ascii_case("endpoint") {
+                endpoint_port = extract_port_from_authority(v);
+            } else if k.eq_ignore_ascii_case("host") {
+                host_port = extract_port_from_authority(v);
+            }
+        }
+        if let Some(p) = wss_port.or(ws_port).or(endpoint_port).or(host_port) {
+            return Some(p);
+        }
+    }
+    if trimmed.contains("://") {
+        return extract_port_from_authority(trimmed);
+    }
+    None
+}
+
+/// Extracts the `token` query parameter from `pair_uri`, if present and non-empty.
+pub(crate) fn extract_pair_token(pair_uri: &str) -> Option<String> {
+    let (_, query) = pair_uri.trim().split_once('?')?;
+    for kv in query.split('&') {
+        let Some((k, v)) = kv.split_once('=') else {
+            continue;
+        };
+        if k.eq_ignore_ascii_case("token") {
+            let tok = v.trim();
+            if !tok.is_empty() {
+                return Some(tok.to_owned());
+            }
+        }
+    }
+    None
+}
+
+/// Single-quotes an argument for Android's remote `/system/bin/sh` (`adb shell` joins argv with spaces).
+pub(crate) fn posix_shell_quote(arg: &str) -> String {
+    format!("'{}'", arg.replace('\'', "'\\''"))
+}
+
+/// Builds the `adb` argument vector for `adb -s <serial> shell am start -W -n <component>` with
+/// optional `--es pair_connect ...` / `--es pair_token ...` extras (POSIX-quoted for `adb shell`).
+pub(crate) fn android_am_start_args(
+    serial: &str,
+    component: &str,
+    pair_uri: Option<&str>,
+) -> Vec<String> {
+    let mut args = vec![
+        "-s".to_owned(),
+        serial.to_owned(),
+        "shell".to_owned(),
+        "am".to_owned(),
+        "start".to_owned(),
+        "-W".to_owned(),
+        "-n".to_owned(),
+        component.to_owned(),
+    ];
+    if let Some(uri) = pair_uri.map(str::trim).filter(|s| !s.is_empty()) {
+        args.push("--es".to_owned());
+        args.push("pair_connect".to_owned());
+        args.push(posix_shell_quote(uri));
+        if let Some(tok) = extract_pair_token(uri) {
+            args.push("--es".to_owned());
+            args.push("pair_token".to_owned());
+            args.push(posix_shell_quote(&tok));
+        }
+    }
+    args
+}
+
 /// Parses `adb devices` output when `--device` is omitted:
 /// - 1 online (`device`) device -> returns its serial
 /// - >1 online devices -> errors listing all attached online serials
@@ -100,12 +207,14 @@ fn select_online_adb_device(adb: &Path) -> Result<String, String> {
     parse_adb_devices_output(&String::from_utf8_lossy(&out.stdout))
 }
 
-/// Installs and launches a built Android APK via `adb`.
+/// Installs and launches a built Android APK via `adb` (setting up `adb reverse` and passing
+/// `pair_connect` / `pair_token` intent extras when `pair_uri` is supplied).
 pub(crate) fn run_android_apk(
     apk_path: &Path,
     app_id: &str,
     shell: AndroidShell,
     device_serial: Option<&str>,
+    pair_uri: Option<&str>,
 ) -> Result<(), String> {
     let sdk_root = detect_android_sdk_root().ok();
     let adb = detect_adb(sdk_root.as_deref())?;
@@ -120,9 +229,20 @@ pub(crate) fn run_android_apk(
         Command::new(&adb).args(["-s", &serial, "install", "-r"]).arg(apk_path),
         "adb install -r",
     )?;
+    if let Some(uri) = pair_uri.map(str::trim).filter(|s| !s.is_empty())
+        && let Some(ws_port) = extract_pair_ws_port(uri)
+    {
+        let tcp = format!("tcp:{ws_port}");
+        println!("==> Forwarding Android TCP port {ws_port} via `adb reverse` on {serial}...");
+        run_checked(
+            Command::new(&adb).args(["-s", &serial, "reverse", &tcp, &tcp]),
+            "adb reverse",
+        )?;
+    }
     println!("==> Launching {component} on {serial}...");
+    let am_args = android_am_start_args(&serial, &component, pair_uri);
     let out = Command::new(&adb)
-        .args(["-s", &serial, "shell", "am", "start", "-W", "-n", &component])
+        .args(&am_args)
         .output()
         .map_err(|e| format!("failed to run `adb shell am start`: {e}"))?;
     let stdout = String::from_utf8_lossy(&out.stdout);

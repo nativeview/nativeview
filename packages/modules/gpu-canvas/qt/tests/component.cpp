@@ -5,7 +5,7 @@
 #include <nv/gpu_canvas/nv_gpu_canvas_tables.generated.h>
 #include <nv/gpu_canvas/qt/component.hpp>
 
-#include "../../cxx/tests/test_iosurface_helper.hpp"
+#include "../../cxx/tests/iosurface_fixture.hpp"
 
 #include <nv/host/scene_nodes.hpp>
 #include <nv/host/scene_reader.hpp>

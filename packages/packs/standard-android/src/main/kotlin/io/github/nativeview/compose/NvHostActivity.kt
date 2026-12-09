@@ -42,18 +42,19 @@ open class NvHostActivity : ComponentActivity() {
         val density = if (metrics.density > 0f) metrics.density else 1f
         val main = Handler(Looper.getMainLooper())
         directHosts = NvAndroidDirectHosts.acquireForActivity(this)
-        // Registers Linking and replays this Activity's deep link into its fresh runtime, targeted
-        // at the Activity's own (recreation-stable) surface id.
-        val l = ActivityLinking.onCreate(this, savedInstanceState, intent)
+        // Registers Linking and replays this Activity's deep link (not a pairing intent) into its
+        // fresh runtime, targeted at the Activity's own (recreation-stable) surface id.
+        val initialPair = pairTargetOf(intent)
+        val l = ActivityLinking.onCreate(this, savedInstanceState, if (initialPair == null) intent else null)
         linking = l
         val host = NativeRuntimeHost(l.surfaceId(), metrics.widthPixels / density, metrics.heightPixels / density, density, Executor { main.post(it) })
         val c = NvSurfaceController(host, NvStandardAndroidComponents.composeRegistry())
         controller = c
         c.start(
-            sourceOf(
-                appPath = intent.getStringExtra(EXTRA_APP_PATH),
-                pairUri = intent.getStringExtra(EXTRA_PAIR_CONNECT),
-                pairToken = intent.getStringExtra(EXTRA_PAIR_TOKEN),
+            initialPair ?: sourceOf(
+                appPath = intent?.getStringExtra(EXTRA_APP_PATH),
+                pairUri = null,
+                pairToken = null,
                 bundledApp = applicationInfo.nativeLibraryDir + "/libnv_app.so",
             ),
         )
@@ -69,6 +70,11 @@ open class NvHostActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        val pair = pairTargetOf(intent)
+        if (pair != null) {
+            controller?.start(pair)
+            return
+        }
         linking?.onNewIntent(intent)
     }
 
@@ -98,6 +104,27 @@ open class NvHostActivity : ComponentActivity() {
         const val EXTRA_APP_PATH = "nv_app_path"
         const val EXTRA_PAIR_CONNECT = "pair_connect"
         const val EXTRA_PAIR_TOKEN = "pair_token"
+
+        /** Extracts a [NvSource.Paired] target from `pair_connect`/`pair_token` extras or an `nv://pair` URI. */
+        fun pairTargetOf(intent: Intent?): NvSource.Paired? {
+            if (intent == null) return null
+            var uri = intent.getStringExtra(EXTRA_PAIR_CONNECT)?.trim()?.takeIf { it.isNotEmpty() }
+            var token = intent.getStringExtra(EXTRA_PAIR_TOKEN)?.trim()?.takeIf { it.isNotEmpty() }
+            val data = intent.data
+            if (uri == null && data != null &&
+                "nv".equals(data.scheme, ignoreCase = true) &&
+                "pair".equals(data.host, ignoreCase = true)
+            ) {
+                uri = data.getQueryParameter("endpoint")?.trim()?.takeIf { it.isNotEmpty() }
+                if (uri == null && !data.getQueryParameter("host").isNullOrBlank()) {
+                    uri = data.toString().trim().takeIf { it.isNotEmpty() }
+                }
+                if (token == null) {
+                    token = data.getQueryParameter("token")?.trim()?.takeIf { it.isNotEmpty() }
+                }
+            }
+            return uri?.let { NvSource.Paired(it, token.orEmpty()) }
+        }
 
         /** Pairing wins over an explicit app path, which wins over the bundled app. */
         fun sourceOf(appPath: String?, pairUri: String?, pairToken: String?, bundledApp: String): NvSource {

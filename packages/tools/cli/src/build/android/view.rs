@@ -315,20 +315,25 @@ pub(crate) fn build_android_view_apk(
         .map_err(|e| format!("failed to read '{}': {e}", libs.shell_so.display()))?;
     let image_bytes = fs::read(&libs.image_so)
         .map_err(|e| format!("failed to read '{}': {e}", libs.image_so.display()))?;
-    let app_bytes = fs::read(&libs.app_so)
-        .map_err(|e| format!("failed to read '{}': {e}", libs.app_so.display()))?;
+    let app_bytes = match &libs.app_so {
+        Some(path) => Some(
+            fs::read(path)
+                .map_err(|e| format!("failed to read '{}': {e}", path.display()))?,
+        ),
+        None => None,
+    };
     let cxx_bytes = fs::read(&libs.libcxx_shared)
         .map_err(|e| format!("failed to read '{}': {e}", libs.libcxx_shared.display()))?;
-    append_stored_entries_to_zip(
-        &unsigned_apk,
-        &[
-            ("classes.dex", &dex_bytes),
-            ("lib/arm64-v8a/libnv_android_shell.so", &shell_bytes),
-            ("lib/arm64-v8a/libnativeview_image.so", &image_bytes),
-            ("lib/arm64-v8a/libnv_app.so", &app_bytes),
-            ("lib/arm64-v8a/libc++_shared.so", &cxx_bytes),
-        ],
-    )?;
+    let mut entries: Vec<(&str, &[u8])> = vec![
+        ("classes.dex", &dex_bytes),
+        ("lib/arm64-v8a/libnv_android_shell.so", &shell_bytes),
+        ("lib/arm64-v8a/libnativeview_image.so", &image_bytes),
+        ("lib/arm64-v8a/libc++_shared.so", &cxx_bytes),
+    ];
+    if let Some(ref bytes) = app_bytes {
+        entries.push(("lib/arm64-v8a/libnv_app.so", bytes.as_slice()));
+    }
+    append_stored_entries_to_zip(&unsigned_apk, &entries)?;
 
     run_checked(
         Command::new(&bt.zipalign)

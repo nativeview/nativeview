@@ -1,5 +1,5 @@
 //! Zero-dependency Expo-style interactive terminal shortcuts for `nv dev` (`[p]` iPhone,
-//! `[i]` iOS Simulator, `[s]` Skia desktop, `[w]` Web, `[r]` rebuild, `[q]` quit).
+//! `[i]` iOS Simulator, `[a]` Android, `[d]` Desktop, `[s]` Skia desktop, `[w]` Web, `[r]` rebuild, `[q]` quit).
 //!
 //! Only activates when stdin is an interactive TTY (`std::io::IsTerminal`); non-TTY runs (CI,
 //! agents, pipes, `nv dev wait` harnesses) stay untouched. Uses `stty -icanon -echo` (keeping
@@ -29,6 +29,8 @@ pub(crate) fn parse_dev_shortcut(byte: u8) -> Option<DevShortcut> {
     match byte {
         b'p' | b'P' => Some(DevShortcut::Launch(DevLaunchTarget::Ios)),
         b'i' | b'I' => Some(DevShortcut::Launch(DevLaunchTarget::IosSim)),
+        b'a' | b'A' => Some(DevShortcut::Launch(DevLaunchTarget::Android)),
+        b'd' | b'D' => Some(DevShortcut::Launch(DevLaunchTarget::Desktop)),
         b's' | b'S' => Some(DevShortcut::Launch(DevLaunchTarget::Skia)),
         b'w' | b'W' => Some(DevShortcut::Launch(DevLaunchTarget::Web)),
         b'r' | b'R' => Some(DevShortcut::ForceRebuild),
@@ -41,10 +43,10 @@ pub(crate) fn parse_dev_shortcut(byte: u8) -> Option<DevShortcut> {
 /// Returns the single-line interactive shortcut legend displayed in TTY sessions.
 pub(crate) fn format_shortcut_legend(has_web: bool) -> String {
     if has_web {
-        "Shortcuts: [p] iPhone  [i] iOS Simulator  [s] Skia desktop  [w] open Web  [r] rebuild  [q] quit"
+        "Shortcuts: [p] iPhone  [i] iOS Simulator  [a] Android  [d] Desktop  [s] Skia  [w] open Web  [r] rebuild  [q] quit"
             .to_owned()
     } else {
-        "Shortcuts: [p] iPhone  [i] iOS Simulator  [s] Skia desktop  [r] rebuild  [q] quit"
+        "Shortcuts: [p] iPhone  [i] iOS Simulator  [a] Android  [d] Desktop  [s] Skia  [r] rebuild  [q] quit"
             .to_owned()
     }
 }
@@ -254,12 +256,15 @@ mod tests {
     fn maps_expo_style_tty_shortcuts() {
         assert_eq!(parse_dev_shortcut(b'p'), Some(DevShortcut::Launch(DevLaunchTarget::Ios)));
         assert_eq!(parse_dev_shortcut(b'I'), Some(DevShortcut::Launch(DevLaunchTarget::IosSim)));
+        assert_eq!(parse_dev_shortcut(b'a'), Some(DevShortcut::Launch(DevLaunchTarget::Android)));
+        assert_eq!(parse_dev_shortcut(b'd'), Some(DevShortcut::Launch(DevLaunchTarget::Desktop)));
         assert_eq!(parse_dev_shortcut(b's'), Some(DevShortcut::Launch(DevLaunchTarget::Skia)));
         assert_eq!(parse_dev_shortcut(b'w'), Some(DevShortcut::Launch(DevLaunchTarget::Web)));
         assert_eq!(parse_dev_shortcut(b'r'), Some(DevShortcut::ForceRebuild));
         assert_eq!(parse_dev_shortcut(b'q'), Some(DevShortcut::Quit));
         assert_eq!(parse_dev_shortcut(b'?'), Some(DevShortcut::Help));
         assert_eq!(parse_dev_shortcut(b'x'), None);
+        assert!(format_shortcut_legend(true).contains("[a] Android"));
         assert!(format_shortcut_legend(true).contains("[w] open Web"));
         assert!(!format_shortcut_legend(false).contains("[w] open Web"));
     }

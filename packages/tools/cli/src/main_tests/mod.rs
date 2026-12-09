@@ -142,6 +142,61 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
     match Cli::try_parse_from([
         "nv",
         "dev",
+        "--shell",
+        "macos",
+        "-t",
+        "desktop",
+        "--auto-ports",
+    ])
+    .unwrap()
+    .command
+    {
+        Commands::Dev {
+            shell,
+            target,
+            skia,
+            headless,
+            auto_ports,
+            ..
+        } => {
+            assert_eq!(shell.as_deref(), Some("macos"));
+            assert_eq!(target.as_deref(), Some("desktop"));
+            assert!(!skia);
+            assert!(!headless);
+            assert!(auto_ports);
+        }
+        _ => panic!("expected Dev with --shell macos -t desktop"),
+    }
+
+    match Cli::try_parse_from([
+        "nv",
+        "dev",
+        "-t",
+        "android",
+        "--shell",
+        "compose",
+        "--device",
+        "emulator-5554",
+    ])
+    .unwrap()
+    .command
+    {
+        Commands::Dev {
+            target,
+            shell,
+            device,
+            ..
+        } => {
+            assert_eq!(target.as_deref(), Some("android"));
+            assert_eq!(shell.as_deref(), Some("compose"));
+            assert_eq!(device.as_deref(), Some("emulator-5554"));
+        }
+        _ => panic!("expected Dev with -t android --shell compose"),
+    }
+
+    match Cli::try_parse_from([
+        "nv",
+        "dev",
         "wait",
         "packages/modules/camera/example/src/lib.rs",
         "-p",

@@ -13,7 +13,9 @@ use core::mem::size_of;
 use std::sync::{Arc, OnceLock, RwLock};
 
 use nativeview_abi::external_frame::{NvFramePlane, NV_VIDEO_FRAME_MAX_PLANES};
-use nativeview_abi::{NvModStatus, SurfaceToken};
+use nativeview_abi::{
+    LocalAsyncTable, NvDirectHostEnv, NvModStatus, SurfaceToken, NV_DIRECT_ABI_VERSION,
+};
 use nativeview_resources::external_frame::{
     CpuFrameDesc, ExternalFrameHub, ExternalFrameLease, ExternalFrameSource, ExternalTextureId,
     FrameBackingKind, FrameColorRange, FrameColorSpace, FramePixelFormat, FrameTransfer,
@@ -194,6 +196,38 @@ impl GpuSurfaceFrameHub {
     pub fn bind_surface_token(&self, surface: SurfaceToken) {
         let mut guard = self.surface_token.write().unwrap_or_else(|e| e.into_inner());
         *guard = surface.canonicalize();
+    }
+
+    /// Safely binds or clears a host-provided [`NvDirectHostEnv`] (e.g. received in
+    /// `NvApp::bind_direct_host`) without requiring `unsafe` in `unsafe_code = "deny"` app crates.
+    ///
+    /// When `Some(env)` is supplied, updates the hub's [`SurfaceToken`] from `env.surface` and
+    /// resolves the host's `GpuSurface` Direct-FFI ops table (`0x0020`) if present and valid.
+    /// Passing `None` clears both the bound Direct-FFI client and the stored [`SurfaceToken`].
+    pub fn bind_direct_host_env(&self, env: Option<NvDirectHostEnv>) {
+        match env {
+            Some(env) => {
+                self.bind_surface_token(env.surface);
+                let client = if env.abi_version == NV_DIRECT_ABI_VERSION
+                    && (env.struct_size as usize) >= size_of::<NvDirectHostEnv>()
+                {
+                    let local_async = Arc::new(LocalAsyncTable::new());
+                    // SAFETY: `env`'s ABI version and struct size were validated above, and
+                    // `DirectGpuSurfaceClient::from_env` resolves and validates the non-null,
+                    // aligned, full-sized `NvModGpuSurfaceHostOps` table through `env.resolve_ops`.
+                    // The host keeps the resolved ops table live until `bind_direct_host(None)`
+                    // invokes `bind_direct_host_env(None)` to clear the bound client.
+                    unsafe { DirectGpuSurfaceClient::from_env(env, local_async) }
+                } else {
+                    None
+                };
+                self.bind_direct_client(client);
+            }
+            None => {
+                self.bind_surface_token(SurfaceToken::NULL);
+                self.bind_direct_client(None);
+            }
+        }
     }
 
     /// Queries the mounted Direct-FFI host's [`GpuSurfaceCapabilities`], if a host is available.

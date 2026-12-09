@@ -1,26 +1,36 @@
-//! Unified Expo-style preview target launching (`ios`, `ios-sim`, `skia`, `web`) and existing
-//! live-session reuse for `nv dev` and `nv run --pair-dev`.
+//! Unified Expo-style preview target launching (`ios`, `ios-sim`, `android`, `desktop`, `macos`,
+//! `windows`, `gtk`, `qt`, `skia`, `web`) and existing live-session reuse for `nv dev` and
+//! `nv run --pair-dev`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
-use nativeview_cli::manifest::NvManifest;
+use nativeview_cli::manifest::{AndroidShell, NvManifest};
 
+use crate::build::android::bundle::build_android_apk;
+use crate::build::android::run::run_android_apk;
 use crate::build::apple::devicectl::launch_ios_device_app;
 use crate::build::apple::ios_bundle::{build_ios_sim_app, launch_ios_sim_app};
 use crate::build::apple::ios_device::{build_ios_device_app, IosDeviceBuildOptions};
-use crate::build::pipeline::{resolved_out_dir, BuildTarget};
+use crate::build::host_cache::HostShell;
+use crate::build::pipeline::{detect_linux_default_shell, resolved_out_dir, BuildTarget};
 use crate::cargo_env::{AppContext, NvSdkRoot};
 
 use super::session::{discover_live_session, DevSessionInfo};
-use super::skia::run_skia_shell_subprocess;
+use super::skia::run_desktop_shell_subprocess;
 
 /// Target platform launched directly from `nv dev -t <target>` or interactive TTY shortcuts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DevLaunchTarget {
     Ios,
     IosSim,
+    Android,
+    Desktop,
+    Macos,
+    Windows,
+    Gtk,
+    Qt,
     Skia,
     Web,
 }
@@ -35,13 +45,25 @@ impl DevLaunchTarget {
             || s.eq_ignore_ascii_case("simulator")
         {
             Ok(Self::IosSim)
-        } else if s.eq_ignore_ascii_case("skia") || s.eq_ignore_ascii_case("desktop") {
+        } else if s.eq_ignore_ascii_case("android") || s.eq_ignore_ascii_case("apk") {
+            Ok(Self::Android)
+        } else if s.eq_ignore_ascii_case("desktop") {
+            Ok(Self::Desktop)
+        } else if s.eq_ignore_ascii_case("macos") {
+            Ok(Self::Macos)
+        } else if s.eq_ignore_ascii_case("windows") {
+            Ok(Self::Windows)
+        } else if s.eq_ignore_ascii_case("gtk") {
+            Ok(Self::Gtk)
+        } else if s.eq_ignore_ascii_case("qt") {
+            Ok(Self::Qt)
+        } else if s.eq_ignore_ascii_case("skia") {
             Ok(Self::Skia)
         } else if s.eq_ignore_ascii_case("web") {
             Ok(Self::Web)
         } else {
             Err(format!(
-                "unknown `nv dev --target` '{raw}' (expected one of: ios, ios-sim, skia, web)"
+                "unknown `nv dev --target` '{raw}' (expected one of: ios, ios-sim, android, desktop, macos, windows, gtk, qt, skia, web)"
             ))
         }
     }
@@ -50,14 +72,257 @@ impl DevLaunchTarget {
         match self {
             Self::Ios => "iPhone (ios)",
             Self::IosSim => "iOS Simulator (ios-sim)",
+            Self::Android => "Android (android)",
+            Self::Desktop => "Desktop (OS-native)",
+            Self::Macos => "macOS Desktop (macos)",
+            Self::Windows => "Windows Desktop (windows)",
+            Self::Gtk => "GTK4 Desktop (gtk)",
+            Self::Qt => "Qt6 Desktop (qt)",
             Self::Skia => "Skia Desktop (skia)",
             Self::Web => "Web browser (web)",
         }
     }
 
     pub(crate) const fn uses_pairing(self) -> bool {
-        matches!(self, Self::Ios | Self::IosSim)
+        matches!(self, Self::Ios | Self::IosSim | Self::Android)
     }
+
+    pub(crate) const fn is_desktop(self) -> bool {
+        matches!(
+            self,
+            Self::Desktop | Self::Macos | Self::Windows | Self::Gtk | Self::Qt | Self::Skia
+        )
+    }
+
+    pub(crate) const fn explicit_desktop_shell(self) -> Option<HostShell> {
+        match self {
+            Self::Macos => Some(HostShell::Macos),
+            Self::Windows => Some(HostShell::Windows),
+            Self::Gtk => Some(HostShell::Gtk),
+            Self::Qt => Some(HostShell::Qt),
+            Self::Skia => Some(HostShell::Skia),
+            _ => None,
+        }
+    }
+
+    /// Resolves a desktop target to a concrete [`HostShell`] for `host_os` (`Desktop` uses the
+    /// manifest's `[app.shell]` override when set, else `Macos` / `Windows` / `linux_default()`).
+    pub(crate) fn resolve_desktop_shell_for_os(
+        self,
+        host_os: &str,
+        manifest: &NvManifest,
+        linux_default: impl FnOnce() -> HostShell,
+    ) -> Option<HostShell> {
+        if let Some(explicit) = self.explicit_desktop_shell() {
+            return Some(explicit);
+        }
+        if self == Self::Desktop {
+            return Some(default_desktop_shell_for_os(host_os, manifest, linux_default));
+        }
+        None
+    }
+}
+
+/// Resolves the host OS default desktop shell (honoring `nativeview.toml [app.shell]` if set):
+/// `Macos` on macOS, `Windows` on Windows, `linux_default()` on Linux, `Skia` otherwise.
+pub(crate) fn default_desktop_shell_for_os(
+    host_os: &str,
+    manifest: &NvManifest,
+    linux_default: impl FnOnce() -> HostShell,
+) -> HostShell {
+    match host_os {
+        "macos" => manifest
+            .app
+            .shell
+            .macos
+            .as_deref()
+            .and_then(|s| HostShell::parse(s).ok())
+            .filter(|s| matches!(s, HostShell::Macos | HostShell::Skia))
+            .unwrap_or(HostShell::Macos),
+        "windows" => manifest
+            .app
+            .shell
+            .windows
+            .as_deref()
+            .and_then(|s| HostShell::parse(s).ok())
+            .filter(|s| matches!(s, HostShell::Windows | HostShell::Skia))
+            .unwrap_or(HostShell::Windows),
+        "linux" => manifest
+            .app
+            .shell
+            .linux
+            .as_deref()
+            .and_then(|s| HostShell::parse(s).ok())
+            .filter(|s| matches!(s, HostShell::Gtk | HostShell::Qt | HostShell::Skia))
+            .unwrap_or_else(linux_default),
+        _ => HostShell::Skia,
+    }
+}
+
+/// Validates that `shell` can run natively on `host_os`.
+pub(crate) fn validate_desktop_shell_for_host_os(
+    shell: HostShell,
+    host_os: &str,
+) -> Result<(), String> {
+    let required = match shell {
+        HostShell::Macos => "macos",
+        HostShell::Windows => "windows",
+        HostShell::Gtk | HostShell::Qt => "linux",
+        HostShell::Skia => return Ok(()),
+        HostShell::View | HostShell::Compose => {
+            return Err(format!("`--shell {}` is an Android shell, not a desktop shell", shell.as_str()));
+        }
+    };
+    if host_os != required {
+        return Err(format!(
+            "cannot launch desktop shell '{}' on host OS '{host_os}' (use `--shell skia` or a native '{host_os}' shell)",
+            shell.as_str()
+        ));
+    }
+    Ok(())
+}
+
+/// Resolved `nv dev` desktop preview + optional Android shell selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ResolvedDevMode {
+    pub desktop_shell: Option<HostShell>,
+    pub android_shell: Option<AndroidShell>,
+    pub explicit_desktop: bool,
+}
+
+/// Validates `nv dev` flag combinations and resolves the active desktop preview shell (pure,
+/// deterministic, and race-free).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn resolve_dev_mode_for_os(
+    skia: bool,
+    shell_opt: Option<&str>,
+    parsed_target: Option<DevLaunchTarget>,
+    headless: bool,
+    web: bool,
+    pair: bool,
+    no_pair: bool,
+    manifest: &NvManifest,
+    has_sdk_root: bool,
+    host_os: &str,
+    linux_default: impl FnOnce() -> HostShell,
+) -> Result<ResolvedDevMode, String> {
+    if no_pair && parsed_target.is_some_and(DevLaunchTarget::uses_pairing) {
+        return Err(
+            "`--no-pair` cannot be combined with `--target ios`, `--target ios-sim`, or `--target android`"
+                .to_owned(),
+        );
+    }
+
+    let mut explicit_desktop_shell: Option<HostShell> = None;
+    let mut android_shell: Option<AndroidShell> = None;
+    if let Some(raw_shell) = shell_opt {
+        let parsed = HostShell::parse(raw_shell)?;
+        if parsed_target == Some(DevLaunchTarget::Android) {
+            match parsed {
+                HostShell::View => android_shell = Some(AndroidShell::View),
+                HostShell::Compose => android_shell = Some(AndroidShell::Compose),
+                other => {
+                    return Err(format!(
+                        "`--shell {}` is not valid with `--target android` (expected: view, compose)",
+                        other.as_str()
+                    ));
+                }
+            }
+        } else {
+            match parsed {
+                HostShell::Macos
+                | HostShell::Windows
+                | HostShell::Gtk
+                | HostShell::Qt
+                | HostShell::Skia => explicit_desktop_shell = Some(parsed),
+                other => {
+                    return Err(format!(
+                        "`--shell {}` is only valid with `--target android` (expected desktop shell: macos, windows, gtk, qt, skia)",
+                        other.as_str()
+                    ));
+                }
+            }
+        }
+    }
+
+    if headless && skia {
+        return Err("`--headless` cannot be combined with `--skia`".to_owned());
+    }
+    if headless && explicit_desktop_shell.is_some() {
+        return Err("`--headless` cannot be combined with `--shell`".to_owned());
+    }
+    if headless && parsed_target.is_some_and(DevLaunchTarget::is_desktop) {
+        return Err("`--headless` cannot be combined with a desktop `--target`".to_owned());
+    }
+    if skia
+        && let Some(s) = explicit_desktop_shell
+        && s != HostShell::Skia
+    {
+        return Err(format!(
+            "`--skia` conflicts with `--shell {}` (omit `--skia` or pass `--shell skia`)",
+            s.as_str()
+        ));
+    }
+    if skia
+        && let Some(t) = parsed_target
+        && let Some(ts) = t.explicit_desktop_shell()
+        && ts != HostShell::Skia
+    {
+        return Err(format!("`--skia` conflicts with `--target {}`", t.label()));
+    }
+    if let Some(s) = explicit_desktop_shell
+        && let Some(t) = parsed_target
+    {
+        if !t.is_desktop() {
+            return Err(format!(
+                "`--shell {}` cannot be combined with `--target {}`",
+                s.as_str(),
+                t.label()
+            ));
+        }
+        if let Some(ts) = t.explicit_desktop_shell()
+            && ts != s
+        {
+            return Err(format!(
+                "`--shell {}` conflicts with `--target {}`",
+                s.as_str(),
+                t.label()
+            ));
+        }
+    }
+
+    let (desktop_shell, explicit_desktop) = if headless {
+        (None, false)
+    } else if skia {
+        (Some(HostShell::Skia), true)
+    } else if let Some(s) = explicit_desktop_shell {
+        (Some(s), true)
+    } else if let Some(t) = parsed_target {
+        if let Some(s) = t.resolve_desktop_shell_for_os(host_os, manifest, linux_default) {
+            (Some(s), true)
+        } else {
+            (None, false)
+        }
+    } else if web || pair {
+        (None, false)
+    } else if has_sdk_root {
+        (
+            Some(default_desktop_shell_for_os(host_os, manifest, linux_default)),
+            false,
+        )
+    } else {
+        (None, false)
+    };
+
+    if let Some(shell) = desktop_shell {
+        validate_desktop_shell_for_host_os(shell, host_os)?;
+    }
+
+    Ok(ResolvedDevMode {
+        desktop_shell,
+        android_shell,
+        explicit_desktop,
+    })
 }
 
 /// Shared runtime state required to launch a connected preview target from `nv dev`.
@@ -69,6 +334,7 @@ pub(crate) struct DevLaunchContext {
     pub device: Option<String>,
     pub team: Option<String>,
     pub headless: bool,
+    pub android_shell: Option<AndroidShell>,
     pub client_ws_url: String,
     pub web_url: Option<String>,
     pub dylib_path: Arc<Mutex<PathBuf>>,
@@ -153,6 +419,36 @@ pub(crate) fn launch_paired_ios_target(
     }
 }
 
+/// Builds and launches a thin-client `--pair-only` Android APK connected to `pair_uri` via `adb reverse`.
+pub(crate) fn launch_paired_android_target(
+    app: &AppContext,
+    sdk_root: Option<&NvSdkRoot>,
+    manifest: &NvManifest,
+    pair_uri: &str,
+    device: Option<&str>,
+    shell_override: Option<AndroidShell>,
+) -> Result<(), String> {
+    let sdk = sdk_root.ok_or_else(|| {
+        "NV SDK root is required to launch Android targets (run `nv sdk install` or set NV_SDK_ROOT)"
+            .to_owned()
+    })?;
+    let shell = shell_override.or(manifest.app.shell.android).unwrap_or(AndroidShell::View);
+    let host_shell = match shell {
+        AndroidShell::View => HostShell::View,
+        AndroidShell::Compose => HostShell::Compose,
+    };
+    let out_dir = resolved_out_dir(
+        &app.target_directory,
+        &app.lib_name,
+        BuildTarget::Android,
+        Some(host_shell),
+        None,
+        &app.workspace_root,
+    );
+    let built = build_android_apk(app, sdk, manifest, shell, &out_dir, false, true)?;
+    run_android_apk(&built.apk_path, &built.app_id, built.shell, device, Some(pair_uri))
+}
+
 /// Launches `target` against the active in-process `nv dev` session.
 pub(crate) fn launch_target_for_session(
     target: DevLaunchTarget,
@@ -193,13 +489,48 @@ pub(crate) fn launch_target_for_session(
                 ctx.headless,
             )
         }
-        DevLaunchTarget::Skia => {
-            let sdk = ctx.sdk_root.as_ref().ok_or_else(|| {
-                "Skia preview requires an NV SDK root (run `nv sdk install` or set NV_SDK_ROOT)"
+        DevLaunchTarget::Android => {
+            let info = ctx.session_info.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let uri = info.pair_uri.ok_or_else(|| {
+                "pairing server is not running (restart `nv dev` without `--no-pair` or wait for initial build)"
                     .to_owned()
             })?;
+            launch_paired_android_target(
+                &ctx.app,
+                ctx.sdk_root.as_ref(),
+                &ctx.manifest,
+                &uri,
+                ctx.device.as_deref(),
+                ctx.android_shell,
+            )
+        }
+        DevLaunchTarget::Desktop
+        | DevLaunchTarget::Macos
+        | DevLaunchTarget::Windows
+        | DevLaunchTarget::Gtk
+        | DevLaunchTarget::Qt
+        | DevLaunchTarget::Skia => {
+            let sdk = ctx.sdk_root.as_ref().ok_or_else(|| {
+                "Desktop preview requires an NV SDK root (run `nv sdk install` or set NV_SDK_ROOT)"
+                    .to_owned()
+            })?;
+            let shell = target
+                .resolve_desktop_shell_for_os(
+                    std::env::consts::OS,
+                    &ctx.manifest,
+                    detect_linux_default_shell,
+                )
+                .unwrap_or(HostShell::Skia);
+            validate_desktop_shell_for_host_os(shell, std::env::consts::OS)?;
             let live_dylib = ctx.dylib_path.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            run_skia_shell_subprocess(&ctx.app, sdk, &ctx.manifest, &live_dylib, &ctx.client_ws_url)
+            run_desktop_shell_subprocess(
+                shell,
+                &ctx.app,
+                sdk,
+                &ctx.manifest,
+                &live_dylib,
+                &ctx.client_ws_url,
+            )
         }
         DevLaunchTarget::Web => {
             let url = ctx.web_url.as_deref().ok_or_else(|| {
@@ -224,14 +555,16 @@ pub(crate) fn try_reuse_running_session_for_target(
     device: Option<&str>,
     team: Option<&str>,
     headless: bool,
+    android_shell: Option<AndroidShell>,
 ) -> Option<Result<(), String>> {
     if !target.uses_pairing() {
         return None;
     }
-    let session = discover_live_session(&app.target_directory, session_root, Some(&app.package_name)).ok()?;
+    let session =
+        discover_live_session(&app.target_directory, session_root, Some(&app.package_name)).ok()?;
     let uri = match target {
         DevLaunchTarget::Ios => session.pair_lan_uri.or(session.pair_uri)?,
-        DevLaunchTarget::IosSim => session.pair_uri?,
+        DevLaunchTarget::IosSim | DevLaunchTarget::Android => session.pair_uri?,
         _ => return None,
     };
     println!(
@@ -240,24 +573,17 @@ pub(crate) fn try_reuse_running_session_for_target(
         session.pid,
         target.label(),
     );
-    Some(launch_paired_ios_target(
-        target, app, sdk_root, manifest, &uri, device, team, headless,
-    ))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_dev_launch_targets_and_aliases() {
-        assert_eq!(DevLaunchTarget::parse("ios").unwrap(), DevLaunchTarget::Ios);
-        assert_eq!(DevLaunchTarget::parse("iphone").unwrap(), DevLaunchTarget::Ios);
-        assert_eq!(DevLaunchTarget::parse("ios-sim").unwrap(), DevLaunchTarget::IosSim);
-        assert_eq!(DevLaunchTarget::parse("simulator").unwrap(), DevLaunchTarget::IosSim);
-        assert_eq!(DevLaunchTarget::parse("skia").unwrap(), DevLaunchTarget::Skia);
-        assert_eq!(DevLaunchTarget::parse("desktop").unwrap(), DevLaunchTarget::Skia);
-        assert_eq!(DevLaunchTarget::parse("web").unwrap(), DevLaunchTarget::Web);
-        assert!(DevLaunchTarget::parse("bogus").is_err());
+    match target {
+        DevLaunchTarget::Android => Some(launch_paired_android_target(
+            app,
+            sdk_root,
+            manifest,
+            &uri,
+            device,
+            android_shell,
+        )),
+        _ => Some(launch_paired_ios_target(
+            target, app, sdk_root, manifest, &uri, device, team, headless,
+        )),
     }
 }

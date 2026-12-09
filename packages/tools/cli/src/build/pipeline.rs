@@ -23,9 +23,13 @@ use super::plan_format::{
     desktop_shell_launch_args, format_app_plan, format_built_app_summary, PlanRunOptions,
 };
 pub(crate) use super::target::{
-    app_cdylib_spec, app_wasm_spec, ensure_matching_host_os, filter_platform_for_target,
-    resolve_target_and_shell, resolved_out_dir, AppBuildOptions, AppRunOptions, BuildTarget,
-    BuiltAppArtifact, ResolvedBuildPlan, WASM_TARGET,
+    app_cdylib_spec, app_wasm_spec, detect_linux_default_shell, ensure_matching_host_os,
+    filter_platform_for_target, resolve_target_and_shell, resolved_out_dir, AppBuildOptions,
+    AppRunOptions, BuildTarget, BuiltAppArtifact, ResolvedBuildPlan, WASM_TARGET,
+};
+#[cfg(test)]
+pub(crate) use super::target::{
+    detect_linux_default_shell_from, resolve_target_and_shell_with_linux_default,
 };
 use super::web_bundle::{build_web_app, copy_file_ensuring_parent, serve_web_bundle};
 use crate::cargo_env::{
@@ -86,7 +90,15 @@ fn execute_build(
                 Some(HostShell::Compose) => AndroidShell::Compose,
                 _ => AndroidShell::View,
             };
-            let built = build_android_apk(app, sdk, manifest, shell, &plan.out_dir, plan.release)?;
+            let built = build_android_apk(
+                app,
+                sdk,
+                manifest,
+                shell,
+                &plan.out_dir,
+                plan.release,
+                ios_opts.pair_only,
+            )?;
             Ok(BuiltAppArtifact::AndroidApk {
                 apk_path: built.apk_path,
                 app_id: built.app_id,
@@ -271,9 +283,9 @@ pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<Str
             plan.target.as_str()
         ));
     }
-    if opts.pair_only && !matches!(plan.target, BuildTarget::Ios | BuildTarget::IosSim) {
+    if opts.pair_only && !matches!(plan.target, BuildTarget::Ios | BuildTarget::IosSim | BuildTarget::Android) {
         return Err(format!(
-            "--pair-only is only supported with --target ios or --target ios-sim (got --target {})",
+            "--pair-only is only supported with --target ios, --target ios-sim, or --target android (got --target {})",
             plan.target.as_str()
         ));
     }
@@ -333,11 +345,11 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
             target_pre.as_str()
         ));
     }
-    if !matches!(target_pre, BuildTarget::IosSim | BuildTarget::Ios)
+    if !matches!(target_pre, BuildTarget::IosSim | BuildTarget::Ios | BuildTarget::Android)
         && (opts.pair_only || opts.pair_uri.is_some() || opts.pair_dev)
     {
         return Err(format!(
-            "--pair-only, --pair-uri, and --pair-dev are only supported with --target ios or --target ios-sim (got --target {})",
+            "--pair-only, --pair-uri, and --pair-dev are only supported with --target ios, --target ios-sim, or --target android (got --target {})",
             target_pre.as_str()
         ));
     }
@@ -397,6 +409,7 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
                     pair_ws_port: 8092,
                     pair_token: None,
                     auto_ports: false,
+                    shell: opts.shell,
                     target: Some(target_pre.as_str().to_owned()),
                     device: opts.device,
                     team: opts.team,
@@ -497,7 +510,13 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
             Ok(String::new())
         }
         BuiltAppArtifact::AndroidApk { apk_path, app_id, shell } => {
-            run_android_apk(&apk_path, &app_id, shell, opts.device.as_deref())?;
+            run_android_apk(
+                &apk_path,
+                &app_id,
+                shell,
+                opts.device.as_deref(),
+                resolved_pair_uri.as_deref(),
+            )?;
             Ok(String::new())
         }
     }

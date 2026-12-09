@@ -272,8 +272,8 @@ fn dev_subcommand_flag_validation_and_external_workspace_resolution() {
     let status_act = crate::DevAction::Status { package: None, json: true };
 
     assert!(super::wait::validate_dev_subcommand_flags(
-        &wait_act, None, &[], "0.0.0.0", 8089, false, 8088, false, false, false, false, 8091, 8092,
-        None, false, None, None, None, false,
+        &wait_act, None, &[], "0.0.0.0", 8089, false, 8088, false, false, None, false, false, 8091,
+        8092, None, false, None, None, None, false,
     )
     .is_ok());
 
@@ -287,6 +287,7 @@ fn dev_subcommand_flag_validation_and_external_workspace_resolution() {
         8088,
         false,
         true,
+        Some("macos"),
         false,
         false,
         8091,
@@ -302,9 +303,36 @@ fn dev_subcommand_flag_validation_and_external_workspace_resolution() {
     assert!(err.contains("--sdk-root"), "got: {err}");
     assert!(err.contains("--port"), "got: {err}");
     assert!(err.contains("--skia"), "got: {err}");
+    assert!(err.contains("--shell"), "got: {err}");
     assert!(err.contains("--auto-ports"), "got: {err}");
     assert!(err.contains("--target"), "got: {err}");
     assert!(err.contains("nv dev status"), "got: {err}");
+
+    let wait_shell_err = super::wait::validate_dev_subcommand_flags(
+        &wait_act,
+        None,
+        &[],
+        "0.0.0.0",
+        8089,
+        false,
+        8088,
+        false,
+        false,
+        Some("gtk"),
+        false,
+        false,
+        8091,
+        8092,
+        None,
+        false,
+        None,
+        None,
+        None,
+        false,
+    )
+    .expect_err("--shell must be rejected on `nv dev wait`");
+    assert!(wait_shell_err.contains("--shell"), "got: {wait_shell_err}");
+    assert!(wait_shell_err.contains("nv dev wait"), "got: {wait_shell_err}");
 
     let tmp = make_temp("dev-client-ws");
     let ext_app = tmp.join("ext-app");
@@ -334,4 +362,116 @@ fn dev_subcommand_flag_validation_and_external_workspace_resolution() {
     assert_eq!(ws_from_app, ext_app);
 
     let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn parses_dev_launch_targets_and_resolves_os_native_desktop_defaults() {
+    use crate::build::host_cache::HostShell;
+    use nativeview_cli::manifest::AndroidShell;
+    use super::launch::{resolve_dev_mode_for_os, DevLaunchTarget};
+
+    assert_eq!(DevLaunchTarget::parse("ios").unwrap(), DevLaunchTarget::Ios);
+    assert_eq!(DevLaunchTarget::parse("iphone").unwrap(), DevLaunchTarget::Ios);
+    assert_eq!(DevLaunchTarget::parse("ios-sim").unwrap(), DevLaunchTarget::IosSim);
+    assert_eq!(DevLaunchTarget::parse("simulator").unwrap(), DevLaunchTarget::IosSim);
+    assert_eq!(DevLaunchTarget::parse("android").unwrap(), DevLaunchTarget::Android);
+    assert_eq!(DevLaunchTarget::parse("apk").unwrap(), DevLaunchTarget::Android);
+    assert!(DevLaunchTarget::Android.uses_pairing());
+    assert_eq!(DevLaunchTarget::parse("desktop").unwrap(), DevLaunchTarget::Desktop);
+    assert_eq!(DevLaunchTarget::parse("macos").unwrap(), DevLaunchTarget::Macos);
+    assert_eq!(DevLaunchTarget::parse("windows").unwrap(), DevLaunchTarget::Windows);
+    assert_eq!(DevLaunchTarget::parse("gtk").unwrap(), DevLaunchTarget::Gtk);
+    assert_eq!(DevLaunchTarget::parse("qt").unwrap(), DevLaunchTarget::Qt);
+    assert_eq!(DevLaunchTarget::parse("skia").unwrap(), DevLaunchTarget::Skia);
+    assert_eq!(DevLaunchTarget::parse("web").unwrap(), DevLaunchTarget::Web);
+    assert!(DevLaunchTarget::parse("bogus").is_err());
+
+    let def = NvManifest::default();
+    assert_eq!(
+        DevLaunchTarget::Desktop.resolve_desktop_shell_for_os("macos", &def, || HostShell::Gtk),
+        Some(HostShell::Macos)
+    );
+    assert_eq!(
+        DevLaunchTarget::Desktop.resolve_desktop_shell_for_os("windows", &def, || HostShell::Gtk),
+        Some(HostShell::Windows)
+    );
+    assert_eq!(
+        DevLaunchTarget::Desktop.resolve_desktop_shell_for_os("linux", &def, || HostShell::Qt),
+        Some(HostShell::Qt)
+    );
+
+    // Bare `nv dev` launches host OS native shell when SDK root is available.
+    let mac_default = resolve_dev_mode_for_os(
+        false, None, None, false, false, false, false, &def, true, "macos", || HostShell::Skia,
+    )
+    .unwrap();
+    assert_eq!(mac_default.desktop_shell, Some(HostShell::Macos));
+
+    let linux_qt = resolve_dev_mode_for_os(
+        false, None, None, false, false, false, false, &def, true, "linux", || HostShell::Qt,
+    )
+    .unwrap();
+    assert_eq!(linux_qt.desktop_shell, Some(HostShell::Qt));
+
+    // `--headless` suppresses desktop preview without failing (`--headless --no-web --auto-ports`).
+    let headless = resolve_dev_mode_for_os(
+        false, None, None, true, false, false, false, &def, true, "macos", || HostShell::Gtk,
+    )
+    .unwrap();
+    assert_eq!(headless.desktop_shell, None);
+
+    // `--skia` overrides to Skia on every OS.
+    let skia = resolve_dev_mode_for_os(
+        true, None, None, false, false, false, false, &def, true, "macos", || HostShell::Gtk,
+    )
+    .unwrap();
+    assert_eq!(skia.desktop_shell, Some(HostShell::Skia));
+
+    // Explicit `--shell macos` / `-t desktop` / `-t macos` launch native macOS shell.
+    let shell_mac = resolve_dev_mode_for_os(
+        false, Some("macos"), None, false, false, false, false, &def, true, "macos",
+        || HostShell::Gtk,
+    )
+    .unwrap();
+    assert_eq!(shell_mac.desktop_shell, Some(HostShell::Macos));
+
+    // Conflicting `--skia --shell macos`, `--headless --skia`, and `--no-pair -t android` fail.
+    assert!(
+        resolve_dev_mode_for_os(
+            true, Some("macos"), None, false, false, false, false, &def, true, "macos",
+            || HostShell::Gtk,
+        )
+        .is_err()
+    );
+    assert!(
+        resolve_dev_mode_for_os(
+            true, None, None, true, false, false, false, &def, true, "macos", || HostShell::Gtk,
+        )
+        .is_err()
+    );
+    assert!(
+        resolve_dev_mode_for_os(
+            false, None, Some(DevLaunchTarget::Android), false, false, false, true, &def, true,
+            "macos", || HostShell::Gtk,
+        )
+        .is_err()
+    );
+
+    // `-t android --shell compose` resolves `android_shell = Some(Compose)` and no desktop preview.
+    let android_compose = resolve_dev_mode_for_os(
+        false,
+        Some("compose"),
+        Some(DevLaunchTarget::Android),
+        false,
+        false,
+        false,
+        false,
+        &def,
+        true,
+        "macos",
+        || HostShell::Gtk,
+    )
+    .unwrap();
+    assert_eq!(android_compose.desktop_shell, None);
+    assert_eq!(android_compose.android_shell, Some(AndroidShell::Compose));
 }

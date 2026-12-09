@@ -92,6 +92,9 @@ public final class NvMainActivity extends Activity {
         final Uri data = intent.getData();
         if (uri == null && data != null && "nv".equalsIgnoreCase(data.getScheme()) && "pair".equalsIgnoreCase(data.getHost())) {
             uri = trimmed(data.getQueryParameter("endpoint"));
+            if (uri == null && trimmed(data.getQueryParameter("host")) != null) {
+                uri = trimmed(data.toString());
+            }
             if (token == null) token = trimmed(data.getQueryParameter("token"));
         }
         return uri == null ? null : new String[] {uri, token == null ? "" : token};

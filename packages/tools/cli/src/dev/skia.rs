@@ -1,5 +1,6 @@
-//! `nativeview-skia-shell` subprocess launch, `NvSdkRoot` binary resolution, `NvManifest` args,
-//! cached macOS `.app` TCC wrapping, and RAII child cleanup for `nv dev --skia`.
+//! Desktop host shell (`nv_macos_shell`, `nv_windows_shell`, `nv_gtk_shell`, `nv_qt_shell`,
+//! and `nativeview-skia-shell`) subprocess launch, `NvSdkRoot` binary resolution, `NvManifest`
+//! args, cached macOS `.app` TCC wrapping, and RAII child cleanup for `nv dev`.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -8,28 +9,28 @@ use std::process::Command as ProcessCommand;
 use crossbeam_channel::Receiver;
 use nativeview_cli::manifest::NvManifest;
 
-use crate::build::host_cache::{ensure_host_shell, HostShell};
 use crate::build::apple::macos_bundle::{macos_bundle_id, package_or_reuse_macos_dev_bundle};
+use crate::build::host_cache::{ensure_host_shell, HostShell};
 use crate::build::pipeline::append_manifest_shell_args;
 use crate::cargo_env::{AppContext, NvSdkRoot};
 
-/// How `nv dev --skia` executes `nativeview-skia-shell` for the active app.
+/// How `nv dev` executes a desktop preview host shell for the active app.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SkiaLaunchMode {
-    /// Launch `nativeview-skia-shell` directly with `--dylib` + `--ws` + manifest flags.
+    /// Launch the host shell binary directly with `--dylib` + `--ws` + manifest flags.
     Direct,
     /// Assemble (or reuse cached) a signed Mach-O macOS `.app` bundle under
-    /// `<target_dir>/nv-dev/bundles/<lib_name>/` (`<app.id>.skia`, isolated from `nv build`'s
-    /// `nv-apps/`) for TCC usage descriptions, entitlements, or non-standard `LSUIElement`
-    /// presence, then exec `Contents/MacOS/<Executable>` directly (retaining `ChildProcessGuard`
-    /// PID/stdio control) with explicit `--dylib <live_target_dylib>` and `--ws <ws_url>`.
+    /// `<target_dir>/nv-dev/bundles/` (isolated from `nv build`'s `nv-apps/`) for TCC usage
+    /// descriptions, entitlements, or non-standard `LSUIElement` presence, then exec
+    /// `Contents/MacOS/<Executable>` directly (retaining `ChildProcessGuard` PID/stdio control)
+    /// with explicit `--dylib <live_target_dylib>` and `--ws <ws_url>`.
     MacosAppBundle {
         out_dir: PathBuf,
         bundle_id: String,
     },
 }
 
-/// Deterministic launch plan computed for `nv dev --skia` (unit-testable without spawning).
+/// Deterministic launch plan computed for `nv dev` desktop preview (unit-testable without spawning).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SkiaDevLaunchPlan {
     pub mode: SkiaLaunchMode,
@@ -62,20 +63,28 @@ pub(crate) fn resolve_explicit_skia_shell_bin(
     }
 }
 
-fn resolve_skia_shell_binary(
+fn resolve_desktop_shell_binary(
     sdk_root: &NvSdkRoot,
     target_dir: &Path,
+    shell: HostShell,
+    host_modules: &[String],
 ) -> Result<PathBuf, String> {
-    if let Some(explicit) = std::env::var_os("NV_SKIA_SHELL_BIN") {
-        return resolve_explicit_skia_shell_bin(&explicit);
+    if shell == HostShell::Skia {
+        if let Some(explicit) = std::env::var_os("NV_SKIA_SHELL_BIN") {
+            return resolve_explicit_skia_shell_bin(&explicit);
+        }
+        println!("[dev] ensuring binary-only host `nativeview-skia-shell` is up to date...");
+        let host = ensure_host_shell(sdk_root, target_dir, HostShell::Skia, false, &[])?;
+        return Ok(host.binary_path);
     }
-    println!("[dev] ensuring binary-only host `nativeview-skia-shell` is up to date...");
-    let host = ensure_host_shell(sdk_root, target_dir, HostShell::Skia, false, &[])?;
+    let target_name = shell.cmake_target_name().unwrap_or(shell.as_str());
+    println!("[dev] ensuring native host shell `{target_name}` is up to date...");
+    let host = ensure_host_shell(sdk_root, target_dir, shell, false, host_modules)?;
     Ok(host.binary_path)
 }
 
-/// Computes CLI arguments for `nativeview-skia-shell` in `nv dev --skia`, sharing manifest flag
-/// formatting (`--presence`, `--width`, `--height`) with `build::pipeline`.
+/// Computes CLI arguments for desktop host shells in `nv dev`, sharing manifest flag formatting
+/// (`--presence`, `--width`, `--height`) with `build::pipeline`.
 pub(crate) fn skia_shell_args(
     dylib_path: &Path,
     ws_url: &str,
@@ -93,8 +102,9 @@ pub(crate) fn skia_shell_args(
     args
 }
 
-/// Computes the deterministic `nv dev --skia` launch mode and CLI arguments.
-pub(crate) fn plan_skia_dev_launch(
+/// Computes the deterministic `nv dev` desktop launch mode and CLI arguments for `shell`.
+pub(crate) fn plan_desktop_dev_launch(
+    shell: HostShell,
     app: &AppContext,
     manifest: &NvManifest,
     dylib_path: &Path,
@@ -102,20 +112,42 @@ pub(crate) fn plan_skia_dev_launch(
     is_macos: bool,
 ) -> SkiaDevLaunchPlan {
     let args = skia_shell_args(dylib_path, ws_url, manifest);
-    let mode = if is_macos && manifest.requires_macos_app_bundle() {
+    let mode = if is_macos
+        && matches!(shell, HostShell::Macos | HostShell::Skia)
+        && manifest.requires_macos_app_bundle()
+    {
         let info = app.manifest_app_info();
-        SkiaLaunchMode::MacosAppBundle {
-            out_dir: app
-                .target_directory
+        let bundle_dir = if shell == HostShell::Skia {
+            app.target_directory
                 .join("nv-dev")
                 .join("bundles")
-                .join(&app.lib_name),
-            bundle_id: macos_bundle_id(manifest, &info, HostShell::Skia),
+                .join(&app.lib_name)
+        } else {
+            app.target_directory
+                .join("nv-dev")
+                .join("bundles")
+                .join(format!("{}-{}", app.lib_name, shell.as_str()))
+        };
+        SkiaLaunchMode::MacosAppBundle {
+            out_dir: bundle_dir,
+            bundle_id: macos_bundle_id(manifest, &info, shell),
         }
     } else {
         SkiaLaunchMode::Direct
     };
     SkiaDevLaunchPlan { mode, args }
+}
+
+/// Computes the deterministic `nv dev --skia` launch mode and CLI arguments.
+#[cfg(test)]
+pub(crate) fn plan_skia_dev_launch(
+    app: &AppContext,
+    manifest: &NvManifest,
+    dylib_path: &Path,
+    ws_url: &str,
+    is_macos: bool,
+) -> SkiaDevLaunchPlan {
+    plan_desktop_dev_launch(HostShell::Skia, app, manifest, dylib_path, ws_url, is_macos)
 }
 
 pub(crate) struct ChildProcessGuard(pub(crate) Option<std::process::Child>);
@@ -139,26 +171,32 @@ impl Drop for ChildProcessGuard {
     }
 }
 
-pub(crate) fn run_skia_shell_subprocess(
+/// Launches the resolved desktop preview host shell (`macos`, `windows`, `gtk`, `qt`, or `skia`)
+/// connected to `ws_url`, with cached macOS `.app` wrapping when required by `manifest`.
+pub(crate) fn run_desktop_shell_subprocess(
+    shell: HostShell,
     app: &AppContext,
     sdk_root: &NvSdkRoot,
     manifest: &NvManifest,
     dylib_path: &Path,
     ws_url: &str,
 ) -> Result<(), String> {
-    let plan = plan_skia_dev_launch(app, manifest, dylib_path, ws_url, cfg!(target_os = "macos"));
-    let shell_bin = resolve_skia_shell_binary(sdk_root, &app.target_directory)?;
+    let plan = plan_desktop_dev_launch(
+        shell,
+        app,
+        manifest,
+        dylib_path,
+        ws_url,
+        cfg!(target_os = "macos"),
+    );
+    let shell_bin =
+        resolve_desktop_shell_binary(sdk_root, &app.target_directory, shell, &app.host_modules)?;
     let launch_bin = match &plan.mode {
         SkiaLaunchMode::Direct => shell_bin,
         SkiaLaunchMode::MacosAppBundle { out_dir, bundle_id } => {
             let info = app.manifest_app_info();
-            let (executable_path, reused) = package_or_reuse_macos_dev_bundle(
-                out_dir,
-                manifest,
-                &info,
-                HostShell::Skia,
-                &shell_bin,
-            )?;
+            let (executable_path, reused) =
+                package_or_reuse_macos_dev_bundle(out_dir, manifest, &info, shell, &shell_bin)?;
             if reused {
                 println!("[dev] reusing cached macOS `.app` bundle ({bundle_id})");
             } else {

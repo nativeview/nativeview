@@ -481,6 +481,35 @@ fn dev_skia_launch_plan_handles_plain_camera_tcc_and_app_scene_adaptive_manifest
     let scene_linux = plan_skia_dev_launch(&scene_app, &scene_manifest, &dylib, ws_url, false);
     assert_eq!(scene_linux.mode, SkiaLaunchMode::Direct);
     assert_eq!(scene_linux.args, scene_macos.args);
+
+    // 4. Native macOS shell (`HostShell::Macos`) reuses cached TCC `.app` bundle with non-`.skia` ID
+    //    and isolated bundle dir; GTK/Qt/Windows always launch directly with `--dylib` + `--ws`.
+    let cam_native_mac = plan_desktop_dev_launch(
+        crate::build::host_cache::HostShell::Macos,
+        &cam_app,
+        &cam_manifest,
+        &dylib,
+        ws_url,
+        true,
+    );
+    assert_eq!(
+        cam_native_mac.mode,
+        SkiaLaunchMode::MacosAppBundle {
+            out_dir: target_dir.join("nv-dev/bundles/nativeview_camera_demo-macos"),
+            bundle_id: "io.github.nativeview.camera.demo".to_owned(),
+        }
+    );
+    assert_eq!(cam_native_mac.args, cam_macos.args);
+
+    for non_mac_shell in [
+        crate::build::host_cache::HostShell::Gtk,
+        crate::build::host_cache::HostShell::Qt,
+        crate::build::host_cache::HostShell::Windows,
+    ] {
+        let p = plan_desktop_dev_launch(non_mac_shell, &cam_app, &cam_manifest, &dylib, ws_url, false);
+        assert_eq!(p.mode, SkiaLaunchMode::Direct);
+        assert_eq!(p.args, cam_macos.args);
+    }
 }
 
 #[test]

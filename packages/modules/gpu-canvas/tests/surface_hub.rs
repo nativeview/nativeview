@@ -2,6 +2,9 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+/// Serializes tests that register or observe the process-wide `DirectHostRegistry::global()`.
+static GLOBAL_REGISTRY_LOCK: Mutex<()> = Mutex::new(());
+
 use nativeview_abi::external_frame::{
     NvFramePlane, NvMappedPlane, NvVideoFrame, NV_FRAME_FLAG_CPU_MAPPABLE,
     NV_FRAME_FLAG_GPU_BACKED, NV_VIDEO_FRAME_MAX_PLANES, NV_VIDEO_FRAME_VERSION,
@@ -278,6 +281,7 @@ fn dual_publish_forwards_gpu_frames_cpu_fallback_and_remove_surface() {
 
 #[test]
 fn dual_publish_auto_discovers_global_direct_host_registry() {
+    let _global_guard = GLOBAL_REGISTRY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let caps = GpuSurfaceCapabilities {
         supported: true,
         supports_iosurface: true,
@@ -349,4 +353,80 @@ fn clear_forwards_remove_surface_and_cv_pixel_buffer_falls_back_to_cpu() {
     let mut removed = host.removed.lock().expect("lock").clone();
     removed.sort_unstable();
     assert_eq!(removed, vec![31, 32]);
+}
+
+#[test]
+fn bind_direct_host_env_binds_forwards_and_clears_without_unsafe_at_call_site() {
+    let _global_guard = GLOBAL_REGISTRY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    use core::mem::size_of;
+    use nativeview_abi::{DirectHostRegistry, InterfaceId, NvDirectHostEnv, NV_DIRECT_ABI_VERSION};
+
+    unsafe extern "C" fn resolve_from_reg(
+        ctx: *mut c_void,
+        interface_id: InterfaceId,
+        schema_hash: u64,
+        struct_size: usize,
+    ) -> *const c_void {
+        // SAFETY: `ctx` points to a live `DirectHostRegistry` for the duration of this test.
+        let reg = unsafe { &*(ctx as *const DirectHostRegistry) };
+        reg.get_raw(interface_id, schema_hash, struct_size)
+    }
+
+    let surf = SurfaceToken::new(SurfaceId::new(7, 0), 3);
+    let caps = GpuSurfaceCapabilities {
+        supported: true,
+        supports_iosurface: true,
+        supports_d3d11_shared_handle: false,
+        supports_dmabuf: false,
+        supports_ahardware_buffer: false,
+        supports_cpu_fallback: true,
+        preferred_backing: GpuSurfaceBackingKind::Iosurface,
+        reserved0: 0,
+    };
+    let host = MockHostState::new(caps, NvModStatus::Ok);
+    let owned = box_gpu_surface_host_ops(Arc::clone(&host));
+    let reg = DirectHostRegistry::new();
+    assert_eq!(reg.register_owned(&owned), NvModStatus::Ok);
+
+    let env = NvDirectHostEnv {
+        abi_version: NV_DIRECT_ABI_VERSION,
+        struct_size: size_of::<NvDirectHostEnv>() as u32,
+        surface: surf,
+        env_ctx: (&reg as *const DirectHostRegistry) as *mut c_void,
+        get_host_ops: Some(resolve_from_reg),
+        ..NvDirectHostEnv::EMPTY
+    };
+
+    let hub = GpuSurfaceFrameHub::new();
+    assert_eq!(hub.host_capabilities(), None);
+
+    // 1. `bind_direct_host_env(Some(env))` binds client + surface token and forwards frames.
+    hub.bind_direct_host_env(Some(env));
+    assert_eq!(hub.host_capabilities(), Some(caps));
+    let lease = fake_gpu_lease(41, FrameBackingKind::Iosurface, 0xABCD, 12, 1);
+    assert!(hub.publish_surface(41, lease));
+    assert_eq!(host.gpu_frames.lock().expect("lock").len(), 1);
+    assert_eq!(host.gpu_frames.lock().expect("lock")[0].surface_id, 41);
+
+    // 2. `bind_direct_host_env(Some(EMPTY))` clears stale binding cleanly.
+    hub.bind_direct_host_env(Some(NvDirectHostEnv::EMPTY));
+    assert_eq!(hub.host_capabilities(), None);
+    let lease2 = fake_gpu_lease(42, FrameBackingKind::Iosurface, 0xBEEF, 13, 2);
+    assert!(hub.publish_surface(42, lease2));
+    assert_eq!(host.gpu_frames.lock().expect("lock").len(), 1);
+
+    // 3. Rebind then clear with `None`.
+    hub.bind_direct_host_env(Some(env));
+    assert_eq!(hub.host_capabilities(), Some(caps));
+    hub.bind_direct_host_env(None);
+    assert_eq!(hub.host_capabilities(), None);
+    let lease3 = fake_gpu_lease(43, FrameBackingKind::Iosurface, 0xCAFE, 14, 3);
+    assert!(hub.publish_surface(43, lease3));
+    assert_eq!(host.gpu_frames.lock().expect("lock").len(), 1);
+
+    assert!(reg.unregister(
+        InterfaceId(nativeview_gpu_canvas::NV_MOD_GPU_SURFACE_SERVICE_ID.0),
+        nativeview_gpu_canvas::NV_MOD_GPU_SURFACE_SCHEMA_HASH,
+        owned.as_ptr().cast(),
+    ));
 }

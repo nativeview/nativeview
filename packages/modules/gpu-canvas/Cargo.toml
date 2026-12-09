@@ -54,6 +54,7 @@ workspace = true
 
 # `nv codegen abi` discovers `src/spec.rs` and the `GpuSurface` (`nv.gpu_surface`) table from here.
 [package.metadata.nativeview]
+host_module = "gpu-canvas"
 swift_target = "NativeViewGpuCanvasApple"
 java_package = "io.github.nativeview.modules.gpu_canvas"
 tables = ["GpuSurface"]

@@ -11,8 +11,9 @@ use super::host_cache::{
 };
 use super::apple::macos_bundle::{macos_bundle_id, should_direct_exec_macos};
 use super::pipeline::{
-    resolve_target_and_shell, resolved_out_dir, run_build_command, run_run_command,
-    AppBuildOptions, AppRunOptions, BuildTarget,
+    detect_linux_default_shell_from, resolve_target_and_shell,
+    resolve_target_and_shell_with_linux_default, resolved_out_dir, run_build_command,
+    run_run_command, AppBuildOptions, AppRunOptions, BuildTarget,
 };
 use super::plan_format::desktop_shell_launch_args;
 use super::web_bundle::{build_web_app, copy_file_ensuring_parent, stage_app_assets};
@@ -712,4 +713,139 @@ fn web_stage_copies_the_app_assets_dir_for_asset_uris() {
     stage_app_assets(&bare, &stage.join("bare-out")).expect("no assets is fine");
     assert!(!stage.join("bare-out").exists());
     let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn linux_de_detection_matrix_and_shell_override_precedence() {
+    // Qt DEs (XDG_CURRENT_DESKTOP colon-separated, case-insensitive, prefix matches).
+    for xdg in [
+        "KDE",
+        "kde",
+        "plasma",
+        "Plasma",
+        "plasma5",
+        "plasma6",
+        "plasma-wayland",
+        "kde-plasma",
+        "LXQt",
+        "Trinity",
+        "unknown:KDE",
+        "  : Plasma : GNOME ",
+    ] {
+        assert_eq!(
+            detect_linux_default_shell_from(Some(xdg), None),
+            HostShell::Qt,
+            "expected Qt for XDG_CURRENT_DESKTOP={xdg:?}"
+        );
+    }
+
+    // GTK DEs.
+    for xdg in [
+        "GNOME",
+        "ubuntu:GNOME",
+        "ubuntu",
+        "Cinnamon",
+        "X-Cinnamon",
+        "MATE",
+        "XFCE",
+        "xfce4",
+        "Pantheon",
+        "Budgie:GNOME",
+        "budgie-desktop",
+        "Unity",
+        "LXDE",
+        "gnome-flashback:GNOME",
+        "gnome-classic",
+    ] {
+        assert_eq!(
+            detect_linux_default_shell_from(Some(xdg), None),
+            HostShell::Gtk,
+            "expected Gtk for XDG_CURRENT_DESKTOP={xdg:?}"
+        );
+    }
+
+    // DESKTOP_SESSION fallback (with and without leading `/usr/share/xsessions/` path).
+    assert_eq!(
+        detect_linux_default_shell_from(None, Some("/usr/share/xsessions/plasma")),
+        HostShell::Qt
+    );
+    assert_eq!(
+        detect_linux_default_shell_from(Some("Hyprland"), Some("/usr/share/xsessions/plasma6")),
+        HostShell::Qt
+    );
+    assert_eq!(
+        detect_linux_default_shell_from(None, Some("/usr/share/wayland-sessions/gnome-wayland")),
+        HostShell::Gtk
+    );
+    assert_eq!(
+        detect_linux_default_shell_from(Some(""), Some("xfce")),
+        HostShell::Gtk
+    );
+
+    // Fallback to Skia for tiling WMs, headless CI, SSH, and unknown values.
+    for (xdg, sess) in [
+        (None, None),
+        (Some(""), Some("")),
+        (Some("Hyprland"), None),
+        (Some("sway"), Some("/usr/share/wayland-sessions/sway")),
+        (Some("i3"), Some("i3")),
+        (Some("niri"), None),
+        (Some("unknown-de"), Some("unknown-session")),
+    ] {
+        assert_eq!(
+            detect_linux_default_shell_from(xdg, sess),
+            HostShell::Skia,
+            "expected Skia fallback for xdg={xdg:?} sess={sess:?}"
+        );
+    }
+
+    // Precedence: explicit `--shell` > `nativeview.toml [app.shell].linux` > DE detection.
+    let empty_manifest = NvManifest::default();
+    let pinned_manifest = NvManifest::parse_toml("[app.shell]\nlinux = \"gtk\"\n").unwrap();
+
+    // 1. Neither `--shell` nor manifest -> DE detection wins.
+    assert_eq!(
+        resolve_target_and_shell_with_linux_default(
+            Some("linux"),
+            None,
+            &empty_manifest,
+            || detect_linux_default_shell_from(Some("KDE"), None),
+        )
+        .unwrap(),
+        (BuildTarget::Linux, Some(HostShell::Qt))
+    );
+    assert_eq!(
+        resolve_target_and_shell_with_linux_default(
+            Some("linux"),
+            None,
+            &empty_manifest,
+            || detect_linux_default_shell_from(Some("Hyprland"), None),
+        )
+        .unwrap(),
+        (BuildTarget::Linux, Some(HostShell::Skia))
+    );
+
+    // 2. Manifest `[app.shell].linux` overrides DE detection (fallback not even invoked).
+    assert_eq!(
+        resolve_target_and_shell_with_linux_default(
+            Some("linux"),
+            None,
+            &pinned_manifest,
+            || unreachable!("manifest [app.shell].linux must skip DE detection"),
+        )
+        .unwrap(),
+        (BuildTarget::Linux, Some(HostShell::Gtk))
+    );
+
+    // 3. Explicit `--shell` overrides both manifest and DE detection.
+    assert_eq!(
+        resolve_target_and_shell_with_linux_default(
+            Some("linux"),
+            Some("qt"),
+            &pinned_manifest,
+            || unreachable!("explicit --shell must skip DE detection"),
+        )
+        .unwrap(),
+        (BuildTarget::Linux, Some(HostShell::Qt))
+    );
 }
