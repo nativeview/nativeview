@@ -594,3 +594,55 @@ fn scroll_driven_css_preserves_cross_timeline_authored_transform_easings_step_ju
     );
     assert!(ssr.style_css.contains("animation-name:none,"), "{}", ssr.style_css);
 }
+
+#[test]
+fn typed_style_motion_ext_emits_web_ssr_transition_and_spring_css() {
+    use nativeview_motion::TypedStyleMotionExt;
+    use nativeview_style::TypedStyle;
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        let color_btn = tx.create();
+        let spring_card = tx.create();
+        tx.set_children(NodeId::ROOT, &[color_btn, spring_card]);
+
+        TypedStyle::new()
+            .transition_colors()
+            .duration_ms(200)
+            .delay_ms(25)
+            .ease_in_out()
+            .apply_to_tx(&mut tx, color_btn);
+
+        TypedStyle::new()
+            .transition_transform()
+            .spring_snappy()
+            .apply_to_tx(&mut tx, spring_card);
+
+        tx.commit_into(&mut changes);
+    }
+
+    let mut web = WebBackend::new();
+    web.register_table_system(MotionWebSystem::new());
+    web.commit(&store, &changes).expect("commit");
+    let ssr = web.render_ssr(&store);
+
+    assert!(
+        ssr.style_css.contains(
+            "transition:background-color 200ms ease-in-out 25ms,color 200ms ease-in-out 25ms,border-color 200ms ease-in-out 25ms;"
+        ),
+        "TypedStyleMotionExt::transition_colors must emit Web CSS transitions: {}",
+        ssr.style_css
+    );
+    assert!(
+        ssr.style_css.contains("transition:transform ") && ssr.style_css.contains("linear(0,"),
+        "TypedStyleMotionExt::spring_snappy must emit CSS linear() spring easing: {}",
+        ssr.style_css
+    );
+    assert!(
+        ssr.style_css.contains("(prefers-reduced-motion:reduce)"),
+        "reduced-motion media rule must be emitted: {}",
+        ssr.style_css
+    );
+}

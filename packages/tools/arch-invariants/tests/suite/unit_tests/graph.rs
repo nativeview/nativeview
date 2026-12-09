@@ -432,3 +432,165 @@ fn unit_guppy_dag_catches_iterative_workspace_proc_macro_and_build_chains() {
     );
 }
 
+#[test]
+fn unit_zero_runtime_class_parsing_dag_check() {
+    let json = format!(
+        r#"{{
+        "version": 1, "workspace_root": "/repo", "target_directory": "/repo/target",
+        "workspace_members": [
+            "path+file:///repo/packages/core/style-syntax#0.1.0",
+            "path+file:///repo/packages/core/view-macros#0.1.0",
+            "path+file:///repo/packages/core/view#0.1.0",
+            "path+file:///repo/packages/core/style#0.1.0",
+            "path+file:///repo/packages/core/helper#0.1.0",
+            "path+file:///repo/packages/framework/ui#0.1.0",
+            "path+file:///repo/packages/backends/web#0.1.0",
+            "path+file:///repo/packages/tools/cli#0.1.0"
+        ],
+        "packages": [
+            {{
+                "id": "path+file:///repo/packages/core/style-syntax#0.1.0", "name": "nativeview-style-syntax", "version": "0.1.0",
+                "manifest_path": "/repo/packages/core/style-syntax/Cargo.toml", "targets": {t_syn}, "features": {{}}, "dependencies": []
+            }},
+            {{
+                "id": "path+file:///repo/packages/core/view-macros#0.1.0", "name": "nativeview-view-macros", "version": "0.1.0",
+                "manifest_path": "/repo/packages/core/view-macros/Cargo.toml", "targets": {t_vmac}, "features": {{}},
+                "dependencies": [
+                    {{"name": "nativeview-style-syntax", "req": "*", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null, "path": "/repo/packages/core/style-syntax"}}
+                ]
+            }},
+            {{
+                "id": "path+file:///repo/packages/core/view#0.1.0", "name": "nativeview-view", "version": "0.1.0",
+                "manifest_path": "/repo/packages/core/view/Cargo.toml", "targets": {t_view}, "features": {{}},
+                "dependencies": [
+                    {{"name": "nativeview-view-macros", "req": "*", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null, "path": "/repo/packages/core/view-macros"}},
+                    {{"name": "nativeview-style-syntax", "req": "*", "kind": "dev", "optional": false, "uses_default_features": true, "features": [], "target": null, "path": "/repo/packages/core/style-syntax"}}
+                ]
+            }},
+            {{
+                "id": "path+file:///repo/packages/core/style#0.1.0", "name": "nativeview-style", "version": "0.1.0",
+                "manifest_path": "/repo/packages/core/style/Cargo.toml", "targets": {t_style}, "features": {{}},
+                "dependencies": [
+                    {{"name": "nativeview-style-syntax", "req": "*", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null, "path": "/repo/packages/core/style-syntax"}}
+                ]
+            }},
+            {{
+                "id": "path+file:///repo/packages/core/helper#0.1.0", "name": "nativeview-helper", "version": "0.1.0",
+                "manifest_path": "/repo/packages/core/helper/Cargo.toml", "targets": {t_helper}, "features": {{}},
+                "dependencies": [
+                    {{"name": "nativeview-style-syntax", "req": "*", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null, "path": "/repo/packages/core/style-syntax"}}
+                ]
+            }},
+            {{
+                "id": "path+file:///repo/packages/framework/ui#0.1.0", "name": "nativeview-ui", "version": "0.1.0",
+                "manifest_path": "/repo/packages/framework/ui/Cargo.toml", "targets": {t_ui}, "features": {{}},
+                "dependencies": [
+                    {{"name": "nativeview-helper", "req": "*", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null, "path": "/repo/packages/core/helper"}}
+                ]
+            }},
+            {{
+                "id": "path+file:///repo/packages/backends/web#0.1.0", "name": "nativeview-backend-web", "version": "0.1.0",
+                "manifest_path": "/repo/packages/backends/web/Cargo.toml", "targets": {t_web}, "features": {{}},
+                "dependencies": [
+                    {{"name": "nativeview-style-syntax", "req": "*", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null, "path": "/repo/packages/core/style-syntax"}}
+                ]
+            }},
+            {{
+                "id": "path+file:///repo/packages/tools/cli#0.1.0", "name": "nativeview-cli", "version": "0.1.0",
+                "manifest_path": "/repo/packages/tools/cli/Cargo.toml", "targets": {t_cli}, "features": {{}},
+                "dependencies": [
+                    {{"name": "nativeview-style-syntax", "req": "*", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null, "path": "/repo/packages/core/style-syntax"}}
+                ]
+            }}
+        ],
+        "resolve": {{
+            "nodes": [
+                {{"id": "path+file:///repo/packages/core/style-syntax#0.1.0", "dependencies": [], "deps": []}},
+                {{
+                    "id": "path+file:///repo/packages/core/view-macros#0.1.0",
+                    "dependencies": ["path+file:///repo/packages/core/style-syntax#0.1.0"],
+                    "deps": [{{"name": "nativeview_style_syntax", "pkg": "path+file:///repo/packages/core/style-syntax#0.1.0", "dep_kinds": [{{"kind": null, "target": null}}]}}]
+                }},
+                {{
+                    "id": "path+file:///repo/packages/core/view#0.1.0",
+                    "dependencies": [
+                        "path+file:///repo/packages/core/view-macros#0.1.0",
+                        "path+file:///repo/packages/core/style-syntax#0.1.0"
+                    ],
+                    "deps": [
+                        {{"name": "nativeview_view_macros", "pkg": "path+file:///repo/packages/core/view-macros#0.1.0", "dep_kinds": [{{"kind": null, "target": null}}]}},
+                        {{"name": "nativeview_style_syntax", "pkg": "path+file:///repo/packages/core/style-syntax#0.1.0", "dep_kinds": [{{"kind": "dev", "target": null}}]}}
+                    ]
+                }},
+                {{
+                    "id": "path+file:///repo/packages/core/style#0.1.0",
+                    "dependencies": ["path+file:///repo/packages/core/style-syntax#0.1.0"],
+                    "deps": [{{"name": "nativeview_style_syntax", "pkg": "path+file:///repo/packages/core/style-syntax#0.1.0", "dep_kinds": [{{"kind": null, "target": null}}]}}]
+                }},
+                {{
+                    "id": "path+file:///repo/packages/core/helper#0.1.0",
+                    "dependencies": ["path+file:///repo/packages/core/style-syntax#0.1.0"],
+                    "deps": [{{"name": "nativeview_style_syntax", "pkg": "path+file:///repo/packages/core/style-syntax#0.1.0", "dep_kinds": [{{"kind": null, "target": null}}]}}]
+                }},
+                {{
+                    "id": "path+file:///repo/packages/framework/ui#0.1.0",
+                    "dependencies": ["path+file:///repo/packages/core/helper#0.1.0"],
+                    "deps": [{{"name": "nativeview_helper", "pkg": "path+file:///repo/packages/core/helper#0.1.0", "dep_kinds": [{{"kind": null, "target": null}}]}}]
+                }},
+                {{
+                    "id": "path+file:///repo/packages/backends/web#0.1.0",
+                    "dependencies": ["path+file:///repo/packages/core/style-syntax#0.1.0"],
+                    "deps": [{{"name": "nativeview_style_syntax", "pkg": "path+file:///repo/packages/core/style-syntax#0.1.0", "dep_kinds": [{{"kind": null, "target": null}}]}}]
+                }},
+                {{
+                    "id": "path+file:///repo/packages/tools/cli#0.1.0",
+                    "dependencies": ["path+file:///repo/packages/core/style-syntax#0.1.0"],
+                    "deps": [{{"name": "nativeview_style_syntax", "pkg": "path+file:///repo/packages/core/style-syntax#0.1.0", "dep_kinds": [{{"kind": null, "target": null}}]}}]
+                }}
+            ]
+        }}
+    }}"#,
+        t_syn = lib_target("nativeview_style_syntax", "/repo/packages/core/style-syntax"),
+        t_vmac = proc_macro_target("nativeview_view_macros", "/repo/packages/core/view-macros"),
+        t_view = lib_target("nativeview_view", "/repo/packages/core/view"),
+        t_style = lib_target("nativeview_style", "/repo/packages/core/style"),
+        t_helper = lib_target("nativeview_helper", "/repo/packages/core/helper"),
+        t_ui = lib_target("nativeview_ui", "/repo/packages/framework/ui"),
+        t_web = lib_target("nativeview_backend_web", "/repo/packages/backends/web"),
+        t_cli = lib_target("nativeview_cli", "/repo/packages/tools/cli"),
+    );
+    let graph = PackageGraph::from_json(&json).expect("valid synthetic style-syntax graph");
+    let violations = dag::check_zero_runtime_class_parsing(&graph);
+
+    // Forbidden direct and transitive runtime chains are caught:
+    assert!(
+        violations.iter().any(|v| v.snippet == "nativeview-style -> nativeview-style-syntax"),
+        "expected direct runtime dep on nativeview-style to fail: {violations:?}"
+    );
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.snippet == "nativeview-ui -> nativeview-helper -> nativeview-style-syntax"),
+        "expected transitive runtime dep on nativeview-ui to fail: {violations:?}"
+    );
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.snippet == "nativeview-backend-web -> nativeview-style-syntax"),
+        "expected backend runtime dep to fail: {violations:?}"
+    );
+    // Allowed proc-macro, dev-dep, and CLI consumers must pass cleanly:
+    assert!(
+        !violations.iter().any(|v| v.path.contains("packages/core/view/")),
+        "proc-macro + dev-dep in nativeview-view must be allowed: {violations:?}"
+    );
+    assert!(
+        !violations.iter().any(|v| v.path.contains("view-macros")),
+        "nativeview-view-macros must be allowed: {violations:?}"
+    );
+    assert!(
+        !violations.iter().any(|v| v.path.contains("packages/tools/cli/")),
+        "nativeview-cli must be allowed: {violations:?}"
+    );
+}
+

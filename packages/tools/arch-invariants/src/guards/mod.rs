@@ -183,6 +183,7 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     graph native::build::check_core_zero_native_cxx_graph,
     graph dag::rpc::check_framework_rpc_server_purity,
     graph dag::rpc::check_zero_fnv_crate_dep,
+    graph dag::style_syntax::check_zero_runtime_class_parsing,
     graph native::widgets::check_widgets_appex_lean_dag,
 ];
 

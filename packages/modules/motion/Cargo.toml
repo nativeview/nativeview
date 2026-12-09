@@ -15,12 +15,18 @@ include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[features]
+default = []
+# Enables `MotionStyleSpec`, `TypedStyleMotionExt`, and `StyleExtension` integration on `nativeview_style::TypedStyle`.
+style = ["dep:nativeview-style"]
+
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-engine = { version = "0.1.0-rc.1", path = "../../core/engine", default-features = false }
 nativeview-physics = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-store = { workspace = true }
+nativeview-style = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

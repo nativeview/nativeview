@@ -15,12 +15,17 @@ pub mod app_export;
 pub mod examples;
 mod os_native;
 pub mod rpc;
+pub mod style_syntax;
 mod web_backend;
 mod zero_dioxus;
 
 pub use os_native::{
     check_os_native_build_script, check_os_native_example_manifest,
     check_os_native_features_opt_in, is_os_native_module_build_script,
+};
+pub use style_syntax::{
+    check_zero_runtime_class_parsing, ALLOWED_STYLE_SYNTAX_CONSUMERS,
+    FORBIDDEN_STYLE_SYNTAX_RUNTIME_CRATES, STYLE_SYNTAX_CRATE,
 };
 pub use web_backend::{scan_web_backend_ast, check_web_backend_new_auto_reg};
 pub use zero_dioxus::{check_zero_dioxus, BANNED_DIOXUS_PACKAGE_PREFIXES};

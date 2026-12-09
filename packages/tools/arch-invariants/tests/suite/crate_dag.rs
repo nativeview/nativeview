@@ -173,6 +173,44 @@ fn core_tables_minimal_box_set() {
     );
 }
 
+/// Enforces [INV:interaction-zero-word-growth].
+#[test]
+fn interaction_table_zero_word_growth() {
+    let violations = core_tables_guard::check_interaction_zero_word_growth();
+    assert_no_violations(
+        "Interaction table must remain exactly 5 words (Interaction::DESC.defaults.len() == 5) and InteractionState must remain 4 bytes ([INV:interaction-zero-word-growth])",
+        &violations,
+    );
+}
+
+/// Enforces [INV:zero-runtime-class-parsing].
+#[test]
+fn zero_runtime_class_parsing_in_core_ui_and_backends() {
+    let idx = repo_index();
+    let ws_names: std::collections::BTreeSet<&str> = idx
+        .graph
+        .workspace()
+        .iter()
+        .map(|p| p.name())
+        .collect();
+    assert!(
+        ws_names.contains(dag::STYLE_SYNTAX_CRATE),
+        "expected `{}` in workspace so [INV:zero-runtime-class-parsing] cannot pass vacuously",
+        dag::STYLE_SYNTAX_CRATE
+    );
+    for &crate_name in dag::FORBIDDEN_STYLE_SYNTAX_RUNTIME_CRATES {
+        assert!(
+            ws_names.contains(crate_name),
+            "expected forbidden runtime crate `{crate_name}` in workspace so [INV:zero-runtime-class-parsing] cannot pass vacuously"
+        );
+    }
+    let violations = dag::check_zero_runtime_class_parsing(&idx.graph);
+    assert_no_violations(
+        "nativeview-style-syntax must never be a normal runtime dependency of core, UI, or backend crates ([INV:zero-runtime-class-parsing])",
+        &violations,
+    );
+}
+
 /// Enforces [INV:pack-manifest-sync].
 #[test]
 fn pack_manifest_sync() {

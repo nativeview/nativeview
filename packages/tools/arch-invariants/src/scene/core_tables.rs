@@ -12,6 +12,13 @@ use syn::visit::{self, Visit};
 use crate::{is_cfg_test_attr, is_self_invariant_file, line_at, RepoIndex, Violation, CODEGEN_FIXTURES_DIR};
 
 const CORE_TABLES_MOD_PATH: &str = "packages/core/tables/src/tables/mod.rs";
+const INTERACTION_TABLE_PATH: &str = "packages/core/tables/src/tables/interaction.rs";
+
+/// Locked word count for `nativeview_tables::tables::Interaction` (`[INV:interaction-zero-word-growth]`).
+pub const INTERACTION_LOCKED_WORDS: usize = 5;
+
+/// Locked byte size for `nativeview_tables::interaction::InteractionState` (`u32`).
+pub const INTERACTION_STATE_LOCKED_BYTES: usize = 4;
 
 /// Exact locked set of 14 universal core table names in `nativeview_tables::tables::CORE_TABLE_DESCS`.
 pub const CORE_BOX_TABLE_NAMES: &[&str] = &[
@@ -292,12 +299,82 @@ pub fn validate_core_table_names(names: &[&str]) -> Vec<Violation> {
     violations
 }
 
+/// Enforces `[INV:interaction-zero-word-growth]` against live `Interaction::DESC` and
+/// `InteractionState` layout.
+pub fn check_interaction_zero_word_growth() -> Vec<Violation> {
+    use nativeview_store::NvTable;
+    let desc = nativeview_tables::tables::Interaction::DESC;
+    validate_interaction_layout(
+        desc.defaults.len(),
+        desc.words(),
+        core::mem::size_of::<nativeview_tables::interaction::InteractionState>(),
+    )
+}
+
+/// Pure validation helper for `[INV:interaction-zero-word-growth]`.
+pub fn validate_interaction_layout(
+    defaults_len: usize,
+    words: usize,
+    state_size_bytes: usize,
+) -> Vec<Violation> {
+    let mut violations = Vec::new();
+    if defaults_len != INTERACTION_LOCKED_WORDS {
+        violations.push(Violation::new(
+            INTERACTION_TABLE_PATH,
+            0,
+            format!("Interaction::DESC.defaults.len() == {defaults_len}"),
+            format!(
+                "`Interaction::DESC.defaults.len()` must remain exactly {INTERACTION_LOCKED_WORDS} words (got {defaults_len}) ([INV:interaction-zero-word-growth])"
+            ),
+        ));
+    }
+    if words != INTERACTION_LOCKED_WORDS {
+        violations.push(Violation::new(
+            INTERACTION_TABLE_PATH,
+            0,
+            format!("Interaction::DESC.words() == {words}"),
+            format!(
+                "`Interaction::DESC.words()` must remain exactly {INTERACTION_LOCKED_WORDS} words (got {words}) ([INV:interaction-zero-word-growth])"
+            ),
+        ));
+    }
+    if state_size_bytes != INTERACTION_STATE_LOCKED_BYTES {
+        violations.push(Violation::new(
+            "packages/core/tables/src/interaction.rs",
+            0,
+            format!("size_of::<InteractionState>() == {state_size_bytes}"),
+            format!(
+                "`InteractionState` must remain {INTERACTION_STATE_LOCKED_BYTES} bytes (`u32`) to preserve StateRules wire compatibility (got {state_size_bytes}) ([INV:interaction-zero-word-growth])"
+            ),
+        ));
+    }
+    violations
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        extract_nv_table_defs_ast, validate_core_table_names, validate_discovered_core_tables,
-        NvTableDef, CORE_BOX_TABLE_NAMES,
+        check_interaction_zero_word_growth, extract_nv_table_defs_ast, validate_core_table_names,
+        validate_discovered_core_tables, validate_interaction_layout, NvTableDef,
+        CORE_BOX_TABLE_NAMES, INTERACTION_LOCKED_WORDS, INTERACTION_STATE_LOCKED_BYTES,
     };
+
+    #[test]
+    fn interaction_zero_word_growth_rejects_word_or_state_growth() {
+        assert!(check_interaction_zero_word_growth().is_empty());
+        assert!(validate_interaction_layout(
+            INTERACTION_LOCKED_WORDS,
+            INTERACTION_LOCKED_WORDS,
+            INTERACTION_STATE_LOCKED_BYTES
+        )
+        .is_empty());
+        let v_words = validate_interaction_layout(6, 6, 4);
+        assert_eq!(v_words.len(), 2);
+        assert!(v_words[0].reason.contains("[INV:interaction-zero-word-growth]"));
+        let v_state = validate_interaction_layout(5, 5, 8);
+        assert_eq!(v_state.len(), 1);
+        assert!(v_state[0].reason.contains("InteractionState"));
+    }
 
     #[test]
     fn live_core_table_descs_matches_exact_14_universal_tables() {

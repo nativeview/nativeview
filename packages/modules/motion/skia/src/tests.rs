@@ -637,3 +637,76 @@ fn in_place_redefine_state_rules_and_transitions_triggers_live_transition() {
         "focused mid-flight bg expected between (40,180,100) and (200,20,220), got {mid_f:?}"
     );
 }
+
+#[test]
+fn typed_style_motion_ext_drives_skia_hover_transition_and_clears_cleanly() {
+    use nativeview_motion::TypedStyleMotionExt;
+    use nativeview_style::TypedStyle;
+
+    let style = TypedStyle::new()
+        .width_px(120.0)
+        .height_px(44.0)
+        .bg(ColorRgba::rgb(15, 23, 42))
+        .on_hover_with(|s| s.bg(ColorRgba::rgb(59, 130, 246)))
+        .transition_colors()
+        .duration_ms(200)
+        .ease_linear();
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let btn = {
+        let mut tx = store.tx();
+        let btn = tx.create();
+        tx.set_children(NodeId::ROOT, &[btn]);
+        style.apply_to_tx(&mut tx, btn);
+        tx.edit::<Interaction>(btn).listen(InteractionEvent::Press);
+        tx.commit_into(&mut changes);
+        btn
+    };
+
+    let mut skia = backend(&store, &changes, true);
+    assert!(
+        skia.resolve_mouse(
+            &store,
+            InteractionEvent::PointerMove,
+            40.0,
+            20.0,
+            &mut nativeview_abi::EventBatchBuf::new()
+        )
+        .changed
+    );
+    assert!(skia.needs_next_frame(), "TypedStyleMotionExt must trigger Skia MotionDriver");
+    assert!(skia.advance_animations(&store, 0.1));
+    let mid = skia.animated_style(&store, btn).expect("live");
+    assert!(
+        mid.background.b > 42 && mid.background.b < 246,
+        "expected mid-flight blue channel between 42 and 246, got {}",
+        mid.background.b
+    );
+    assert!(!skia.advance_animations(&store, 0.15));
+    assert!(!skia.needs_next_frame(), "settled after 250ms");
+    assert_eq!(
+        skia.animated_style(&store, btn).expect("live").background,
+        ColorRgba::rgb(59, 130, 246)
+    );
+
+    // Clearing the motion extension via `transition_none()` disables further transitions.
+    let no_motion = style.clone().merged(&TypedStyle::new().transition_none());
+    {
+        let mut tx = store.tx();
+        no_motion.apply_to_tx_with_prev(Some(&style), &mut tx, btn, None);
+        tx.commit_into(&mut changes);
+    }
+    skia.commit(&store, &changes).expect("commit");
+    assert!(
+        skia.resolve_mouse(
+            &store,
+            InteractionEvent::PointerLeave,
+            0.0,
+            0.0,
+            &mut nativeview_abi::EventBatchBuf::new()
+        )
+        .changed
+    );
+    assert!(!skia.needs_next_frame(), "transition_none must stop Skia MotionDriver animations");
+}

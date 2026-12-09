@@ -13,4 +13,6 @@ mod hit_test;
 mod runtime_waker;
 mod scroll_driven;
 mod scroll_driven_parity;
+#[cfg(feature = "style")]
+mod style_ext;
 mod zero_alloc;

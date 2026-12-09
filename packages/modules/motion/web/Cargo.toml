@@ -14,6 +14,8 @@ nativeview-tables = { workspace = true }
 
 [dev-dependencies]
 nativeview-engine = { workspace = true }
+nativeview-motion = { workspace = true, features = ["style"] }
+nativeview-style = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

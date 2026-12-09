@@ -1,0 +1,260 @@
+# Styling Support Reference
+
+This document specifies the utility classes, variant prefixes, semantic color tokens, and CSS `@theme` / `@variant` constructs parsed at compile time by `nativeview-style-syntax`.
+
+All examples in this file are verified mechanically by `packages/core/style-syntax/tests/suite/support_doc.rs` against `parse_classes` and `parse_css_theme`. Utility and stylesheet parsing runs at Rust compile time or in CLI tooling only (`[INV:zero-runtime-class-parsing]`); no string parser ships in app runtime binaries.
+
+---
+
+## 1. Utility Families
+
+### Layout, Display & Scopes
+
+| Feature | Examples |
+| :--- | :--- |
+| Display | `flex` `inline-flex` `grid` `block` `contents` `hidden` |
+| Group ancestor | `group` `group/card` |
+| Container query host | `@container` `@container/sidebar` `@container-size` `@container-size/panel` |
+
+### Positioning, Insets & Z-Index
+
+| Feature | Examples |
+| :--- | :--- |
+| Position | `relative` `absolute` `fixed` `sticky` `static` |
+| Physical & logical insets | `inset-0` `inset-x-4` `inset-y-2` `top-4` `right-2` `bottom-0` `left-1/2` `start-4` `end-0` `-top-2` `top-[12px]` `inset-auto` |
+| Z-index | `z-0` `z-10` `z-50` `-z-10` `z-auto` `z-[100]` |
+
+### Flexbox & Alignment
+
+| Feature | Examples |
+| :--- | :--- |
+| Direction | `flex-row` `flex-col` `flex-row-reverse` `flex-col-reverse` |
+| Wrap | `flex-wrap` `flex-nowrap` `flex-wrap-reverse` |
+| Shorthand | `flex-1` `flex-auto` `flex-initial` `flex-none` |
+| Grow & shrink | `grow` `grow-0` `grow-2` `grow-[1.5]` `shrink` `shrink-0` `shrink-2` `shrink-[0.5]` |
+| Flex basis | `basis-auto` `basis-full` `basis-1/2` `basis-64` `basis-[240px]` |
+| Cross-axis alignment | `items-start` `items-end` `items-center` `items-baseline` `items-stretch` |
+| Self alignment | `self-auto` `self-start` `self-end` `self-center` `self-baseline` `self-stretch` |
+| Main-axis distribution | `justify-start` `justify-end` `justify-center` `justify-between` `justify-around` `justify-evenly` `justify-stretch` `justify-normal` |
+| Gap | `gap-2` `gap-x-4` `gap-y-3` `gap-px` `gap-[10px]` `gap-(--gutter)` |
+
+### CSS Grid
+
+| Feature | Examples |
+| :--- | :--- |
+| Column & row tracks | `grid-cols-3` `grid-cols-none` `grid-cols-subgrid` `grid-cols-[200px_1fr]` `grid-rows-2` `grid-rows-none` `grid-rows-subgrid` `grid-rows-[auto_1fr]` |
+| Track spans | `col-span-2` `col-span-full` `col-span-auto` `col-span-[3]` `row-span-2` `row-span-full` `row-span-auto` |
+| Grid line placement | `col-start-1` `col-end-4` `col-start-auto` `-col-end-1` `col-start-[2]` `row-start-1` `row-end-3` `row-end-auto` `-row-end-1` |
+
+### Sizing & Aspect Ratio
+
+| Feature | Examples |
+| :--- | :--- |
+| Width & height | `w-full` `w-auto` `w-screen` `w-fit` `w-min` `w-max` `w-px` `w-1/2` `w-64` `w-md` `w-[280px]` `w-(--rail-width)` `h-full` `h-screen` `h-10` `h-[44px]` `size-8` `size-full` |
+| Min / max bounds | `min-w-0` `min-w-full` `max-w-3xs` `max-w-lg` `max-w-prose` `max-w-none` `min-h-screen` `max-h-[80vh]` `max-h-none` |
+| Aspect ratio | `aspect-square` `aspect-video` `aspect-auto` `aspect-[4/3]` `aspect-[1.5]` |
+
+### Spacing (Padding & Margin)
+
+| Feature | Examples |
+| :--- | :--- |
+| Padding (physical & logical) | `p-4` `px-4` `py-2.5` `pt-2` `pr-3` `pb-2` `pl-3` `ps-4` `pe-4` `p-px` `p-[13px]` `p-(--card-pad)` |
+| Safe-area & keyboard insets | `p-safe` `pt-safe` `pr-safe` `pb-safe` `pl-safe` `pb-kb` |
+| Margin (physical, logical & negative) | `m-4` `mx-auto` `my-2` `mt-4` `mr-2` `mb-4` `ml-2` `ms-2` `me-2` `-mt-2` `-mx-4` `m-[10px]` |
+
+### Borders, Corner Radius, Outline & Focus Ring
+
+| Feature | Examples |
+| :--- | :--- |
+| Border width & hairline | `border` `border-0` `border-2` `border-4` `border-hairline` `border-[3px]` |
+| Border radius | `rounded` `rounded-none` `rounded-xs` `rounded-sm` `rounded-md` `rounded-lg` `rounded-xl` `rounded-2xl` `rounded-3xl` `rounded-full` `rounded-[10px]` |
+| Corner curve | `corner-squircle` `corner-round` |
+| Outline (layout-neutral focus ring) | `outline` `outline-none` `outline-0` `outline-1` `outline-2` `outline-[3px]` `outline-ring` `outline-offset-2` `-outline-offset-1` `outline-offset-[3px]` |
+| Ring & ring offset | `ring` `ring-0` `ring-1` `ring-2` `ring-4` `ring-[3px]` `ring-ring` `ring-offset-0` `ring-offset-2` `ring-offset-[3px]` `ring-offset-background` |
+
+### Typography
+
+| Feature | Examples |
+| :--- | :--- |
+| Font size & inline leading | `text-xs` `text-sm` `text-base` `text-lg` `text-xl` `text-2xl` `text-3xl` `text-4xl` `text-5xl` `text-6xl` `text-7xl` `text-8xl` `text-9xl` `text-[15px]` `text-sm/6` `text-base/relaxed` `text-[15px]/[22px]` |
+| Font weight | `font-thin` `font-extralight` `font-light` `font-normal` `font-medium` `font-semibold` `font-bold` `font-extrabold` `font-black` `font-[450]` |
+| Font family & style | `font-sans` `font-serif` `font-mono` `italic` `not-italic` |
+| Line height | `leading-none` `leading-tight` `leading-snug` `leading-normal` `leading-relaxed` `leading-loose` `leading-6` `leading-[1.4]` `leading-[22px]` |
+| Letter spacing | `tracking-tighter` `tracking-tight` `tracking-normal` `tracking-wide` `tracking-wider` `tracking-widest` `tracking-[0.04em]` |
+| Text alignment | `text-left` `text-center` `text-right` `text-justify` `text-start` `text-end` |
+| Decoration & case | `underline` `line-through` `no-underline` `overline` `uppercase` `lowercase` `capitalize` `normal-case` |
+| Wrapping, truncation & selection | `whitespace-normal` `whitespace-nowrap` `whitespace-pre` `whitespace-pre-line` `whitespace-pre-wrap` `whitespace-break-spaces` `break-normal` `break-words` `break-all` `break-keep` `truncate` `select-none` `select-text` `select-all` `select-auto` |
+
+### Effects, Overflow, Interaction, 2D Transforms & Visibility
+
+| Feature | Examples |
+| :--- | :--- |
+| Opacity | `opacity-0` `opacity-50` `opacity-100` `opacity-[0.45]` `opacity-[80%]` |
+| Box shadow | `shadow` `shadow-none` `shadow-2xs` `shadow-xs` `shadow-sm` `shadow-md` `shadow-lg` `shadow-xl` `shadow-2xl` |
+| Overflow & overscroll | `overflow-auto` `overflow-hidden` `overflow-clip` `overflow-visible` `overflow-scroll` `overflow-x-auto` `overflow-y-hidden` `overscroll-auto` `overscroll-contain` `overscroll-none` `overscroll-x-contain` `overscroll-y-none` |
+| Cursor | `cursor-auto` `cursor-default` `cursor-pointer` `cursor-text` `cursor-grab` `cursor-grabbing` `cursor-not-allowed` `cursor-col-resize` `cursor-row-resize` `cursor-wait` `cursor-move` `cursor-crosshair` |
+| Pointer & touch policy | `pointer-events-none` `pointer-events-auto` `touch-auto` `touch-none` `touch-pan-x` `touch-pan-y` `touch-manipulation` `touch-pinch-zoom` |
+| 2D transforms | `scale-95` `scale-110` `scale-x-90` `scale-y-105` `-scale-100` `scale-[1.15]` `rotate-45` `-rotate-90` `rotate-[12deg]` `translate-x-4` `-translate-y-2` `translate-x-1/2` `translate-y-[12px]` |
+| Transform origin | `origin-center` `origin-top` `origin-top-right` `origin-right` `origin-bottom-right` `origin-bottom` `origin-bottom-left` `origin-left` `origin-top-left` |
+| Visibility & isolation | `visible` `invisible` `collapse` `isolate` `isolation-auto` |
+
+### Declarative Transitions (`nativeview-motion` opt-in `style` feature)
+
+| Feature | Examples |
+| :--- | :--- |
+| Transition target | `transition` `transition-colors` `transition-opacity` `transition-transform` `transition-shadow` `transition-all` `transition-none` |
+| Duration | `duration-75` `duration-150` `duration-300` `duration-[250ms]` `duration-[0.25s]` |
+| Easing | `ease-linear` `ease-in` `ease-out` `ease-in-out` `ease-[cubic-bezier(0.4,0,0.2,1)]` |
+| Entry starting state | `starting:opacity-0` `starting:scale-95` |
+
+In Rust `TypedStyle` authoring, enable `nativeview-motion` with `features = ["style"]` and import `TypedStyleMotionExt` for `.transition_colors()`, `.transition_transform()`, `.transition_opacity()`, `.transition_layout()`, `.transition_all()`, `.transition_none()`, `.duration_ms(u32)`, `.delay_ms(u32)`, `.ease_*()`, `.spring_snappy()`, `.spring_gentle()`, `.spring_bouncy()`, `.starting_opacity(f32)`, and `.starting_scale(f32)`.
+
+---
+
+## 2. Semantic Tokens & Color Syntax
+
+All color prefixes (`bg-*`, `text-*`, `border-*`, `outline-*`, `ring-*`, `ring-offset-*`) accept semantic tokens, keywords, Tailwind v4 palette shades, arbitrary CSS color literals, custom variable references, and `/opacity` alpha modifiers.
+
+### Built-In Semantic Color Tokens
+
+| Role Group | Examples |
+| :--- | :--- |
+| Canvas & surfaces | `bg-background` `text-foreground` `bg-surface` `text-surface-foreground` `bg-card` `text-card-foreground` `bg-popover` `text-popover-foreground` `bg-sunken` |
+| Muted & subtle surfaces | `bg-muted` `text-muted-foreground` `bg-subtle` `text-subtle-foreground` |
+| Interactive roles | `bg-primary` `text-primary-foreground` `bg-secondary` `text-secondary-foreground` `bg-accent` `text-accent-foreground` `bg-destructive` `text-destructive-foreground` |
+| Status roles | `bg-success` `bg-warning` `bg-info` |
+| Structure & focus | `border-border` `border-border-subtle` `border-border-strong` `border-input` `ring-ring` |
+
+### Keywords, Palette Ramps, Alpha & Arbitrary Colors
+
+| Feature | Examples |
+| :--- | :--- |
+| Keywords | `bg-transparent` `bg-white` `text-black` `border-current` `text-inherit` |
+| Neutral & warm grays (shades `50`–`950`) | `bg-slate-50` `bg-gray-100` `bg-zinc-200` `bg-neutral-300` `bg-stone-400` `bg-slate-950` |
+| Chromatic ramps (shades `50`–`950`) | `bg-red-500` `bg-orange-600` `bg-amber-700` `bg-yellow-800` `bg-lime-900` `bg-green-950` `bg-emerald-500` `bg-teal-500` `bg-cyan-500` `bg-sky-500` `bg-blue-600` `bg-indigo-600` `bg-violet-600` `bg-purple-600` `bg-fuchsia-600` `bg-pink-600` `bg-rose-600` |
+| Alpha modifiers | `bg-primary/80` `bg-accent/50` `bg-black/[0.45]` `bg-white/[25%]` |
+| Arbitrary literals & custom vars | `bg-[#1e293b]` `bg-[oklch(0.65_0.22_260)]` `bg-[rgb(30_64_175)]` `bg-(--sidebar)` `bg-[--sidebar]` `bg-[var(--sidebar)]` |
+
+---
+
+## 3. Variant Prefixes
+
+Variants compose left-to-right before the final utility token.
+
+| Category | Examples |
+| :--- | :--- |
+| Live interactive states | `hover:bg-accent` `focus:outline-2` `focus-visible:ring-2` `focus-within:border-primary` `active:scale-95` `disabled:opacity-50` `drag-over:border-primary` |
+| Semantic UI / ARIA / `data-state` | `open:bg-accent` `data-[state=open]:border-primary` `aria-expanded:rotate-180` `checked:bg-primary` `aria-checked:bg-primary` `data-[state=checked]:bg-primary` `indeterminate:bg-primary` `data-[state=indeterminate]:bg-primary` `selected:bg-accent` `aria-selected:font-semibold` `data-[state=selected]:bg-accent` `invalid:border-destructive` `aria-invalid:ring-destructive` `read-only:opacity-70` `aria-readonly:opacity-70` |
+| Ancestor group states | `group-hover:text-primary` `group-focus:underline` `group-focus-visible:ring-2` `group-focus-within:border-primary` `group-active:scale-95` `group-open:rotate-90` `group-data-[state=open]:rotate-90` `group-aria-expanded:rotate-90` `group-disabled:opacity-50` `group-hover/card:text-primary` `group-data-[state=open]/menu:opacity-100` |
+| Color scheme & contrast | `dark:bg-card` `light:bg-white` `hc:border-2` `high-contrast:border-border-strong` |
+| Viewport breakpoints (`min` / `max`) | `sm:px-6` `md:flex-row` `lg:grid-cols-3` `xl:max-w-5xl` `2xl:px-12` `max-sm:flex-col` `max-md:hidden` `max-lg:p-4` `max-xl:gap-4` `max-2xl:gap-6` `min-[500px]:flex-row` `max-[900px]:hidden` |
+| Container queries (`@xs`–`@3xl`, named, arbitrary) | `@xs:p-3` `@sm:flex-row` `@md:grid-cols-2` `@lg:gap-6` `@xl:p-8` `@2xl:grid-cols-4` `@3xl:px-10` `@max-sm:flex-col` `@max-md:hidden` `@md/sidebar:gap-4` `@[420px]:flex-row` `@[420px]/card:p-6` `@max-[360px]/card:p-2` |
+| Anchored positioning fallbacks | `@anchored-flip-block:mt-2` `@anchored-flip-inline:ml-2` `@anchored-flip-both:p-2` `@anchored-any:shadow-lg` `@anchored-none:shadow-sm` |
+| Platform selectors | `ios:pt-safe` `android:pb-safe` `macos:px-4` `windows:rounded-sm` `linux:px-4` `web:cursor-pointer` `desktop:text-sm` `mobile:text-base` `tv:p-8` |
+| Environment & accessibility | `rtl:text-right` `ltr:text-left` `motion-reduce:transition-none` `motion-safe:transition-colors` `pointer-coarse:min-h-11` `pointer-fine:min-h-8` |
+| Entry transition (`@starting-style`) | `starting:opacity-0` `starting:scale-95` |
+
+### Composed Utility Example
+
+```tw
+group flex-row items-center justify-between gap-3 px-4 py-2.5
+rounded-lg bg-card text-card-foreground border border-border
+hover:bg-accent/50 focus-visible:outline-2 focus-visible:outline-ring
+data-[state=open]:border-primary dark:md:group-hover/card:bg-primary/80
+ios:pt-safe md:px-6 @md/sidebar:gap-4 transition-colors duration-150 ease-out
+```
+
+---
+
+## 4. CSS `@theme` & `@variant` Stylesheet Importer
+
+`parse_css_theme` accepts Tailwind CSS v4, shadcn, and Uniwind theme files at compile time.
+
+### Supported Constructs
+
+- **Directives**: `@import "..."`, `@custom-variant <name> <condition>;`
+- **Scoped blocks**: `@theme`, `@theme inline`, `:root`, `.light`, `.dark`, `[data-theme="<name>"]`, comma-separated selector lists (`.dark, [data-theme="dark"]`), `@layer theme`, and nested `@variant <name>`
+- **Namespace resets**: `--color-*: initial;`
+- **Token categories**: `--color-*`, `--radius` / `--radius-*`, `--spacing` / `--spacing-*`, `--font-*`, `--text-*`, `--shadow` / `--shadow-*`, custom `--*`, and standard properties such as `color-scheme`
+- **Color expressions**: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`, `hsl()`, `hsla()`, `oklch()`, `oklab()`, `light-dark()`, `color-mix(in oklch|oklab|srgb|srgb-linear|display-p3|hsl [<hue> hue], ...)`, `var(--name[, fallback])`, and CSS named colors
+- **Lengths & expressions**: `px`, `rem`, `em`, `ch`, `%`, `vw`, `vh`, `svw`, `svh`, `lvw`, `lvh`, `dvw`, `dvh`, `cqw`, `cqh`, `cqi`, `cqb`, unitless `0`, `calc(...)`, and comma-separated font stacks
+
+### Tailwind v4 / shadcn Theme Example
+
+```css
+@import "tailwindcss";
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+    --color-background: var(--background);
+    --color-foreground: var(--foreground);
+    --color-primary: var(--primary);
+    --radius-sm: calc(var(--radius) - 4px);
+    --radius-md: calc(var(--radius) - 2px);
+    --radius-lg: var(--radius);
+    --font-sans: "Inter", system-ui, sans-serif;
+}
+
+:root {
+    --radius: 0.625rem;
+    --background: oklch(1 0 0);
+    --foreground: oklch(0.145 0 0);
+    --primary: oklch(0.205 0 0);
+}
+
+.dark, [data-theme="dark"] {
+    color-scheme: dark;
+    --background: oklch(0.145 0 0);
+    --foreground: oklch(0.985 0 0);
+    --primary: oklch(0.922 0 0);
+}
+```
+
+### Nested `@layer theme` & `@variant` with `light-dark()` and `color-mix()`
+
+```css
+@layer theme {
+    :root {
+        @variant light {
+            --color-brand: #2563eb;
+            --color-brand-soft: color-mix(in oklch, var(--color-brand) 15%, white);
+        }
+        @variant dark {
+            --color-brand: #60a5fa;
+            --color-brand-soft: color-mix(in oklab, var(--color-brand) 25%, #09090b);
+        }
+    }
+}
+
+@theme {
+    --color-surface-auto: light-dark(rgb(255 255 255), hsl(240 10% 10% / 95%));
+    --color-tint: oklab(0.62 -0.08 0.05 / 0.8);
+    --spacing-unit: 4px;
+    --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.1);
+}
+```
+
+---
+
+## 5. Known Non-Goals
+
+These CSS features are intentionally outside the compile-time styling subset:
+
+- **Runtime CSS selector matching and runtime `var()` re-parsing**: All utility parsing happens at compile time; runtime state cascades evaluate fixed bitmasks in `StyleCascade` and `InteractionTracker`.
+- **Runtime string class merging (`tailwind-merge`)**: Compose conditional styles using typed tuples or `TypedStyle::merge` bitmask last-writer-wins.
+- **Legacy document flow layouts**: CSS floats (`float-*`, `clear-*`), HTML table layout (`table-auto`, `table-fixed`), and multi-column flow (`columns-*`).
+- **3D perspective transforms**: Only 2D affine transforms (`translate`, `scale`, `rotate`, `origin`) are in the core transform table.
+- **Filter and backdrop-filter utility shorthands**: `blur-*`, `brightness-*`, `backdrop-blur-*` are not part of the core utility grammar.
+- **Arbitrary DOM selector combinators**: `peer-*`, `has-[...]`, `not-[...]`, and child combinators (`*:...`) are not supported; use explicit `group-*` / `group-*/<name>` and semantic state flags.
+
+```unsupported
+float-left
+clear-both
+table-auto
+columns-2
+perspective-500
+blur-md
+backdrop-blur-sm
+peer-checked:bg-primary
+has-[input]:border-primary
+```
