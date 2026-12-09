@@ -1,6 +1,6 @@
 use nativeview_style_syntax::{
     parse_classes, parse_color_expr, parse_css_theme, AspectValue, BreakpointVariant, ColorAlpha,
-    ColorExpr, ColorSpec, ColorValue, ContainerSizeQuery, ContainerVariant, CssLength, CssValue,
+    CssColorExpr, ColorSpec, ColorValue, ContainerSizeQuery, ContainerVariant, CssLength, CssValue,
     DisplayKind, FlexDir, FontSizeValue, GridTemplate, GroupState, GroupVariant, InsetEdge,
     InteractiveVariant, LengthUnit, LineCol, LineHeightValue, PlatformVariant, Rgba8,
     SemanticColor, SemanticStateVariant, SizeProperty, SizeValue, SpacingEdge, SpacingValue,
@@ -26,14 +26,14 @@ fn slash_disambiguation_opacity_line_height_fractions_and_aspect() {
     assert_eq!(
         u[1],
         &UtilityDecl::BgColor(ColorSpec {
-            color: ColorValue::Arbitrary(ColorExpr::Hex(Rgba8::new(0xff, 0x00, 0xaa, 0xff))),
+            color: ColorValue::Arbitrary(CssColorExpr::Hex(Rgba8::new(0xff, 0x00, 0xaa, 0xff))),
             alpha: Some(ColorAlpha::Percent(80.0)),
         })
     );
     assert_eq!(
         u[2],
         &UtilityDecl::BgColor(ColorSpec {
-            color: ColorValue::Arbitrary(ColorExpr::Oklch {
+            color: ColorValue::Arbitrary(CssColorExpr::Oklch {
                 l: 0.6,
                 c: 0.2,
                 h: 250.0,
@@ -94,14 +94,14 @@ fn slash_disambiguation_opacity_line_height_fractions_and_aspect() {
     assert_eq!(
         u[10],
         &UtilityDecl::TextColor(ColorSpec {
-            color: ColorValue::Arbitrary(ColorExpr::Hex(Rgba8::new(0xff, 0x00, 0xaa, 0xff))),
+            color: ColorValue::Arbitrary(CssColorExpr::Hex(Rgba8::new(0xff, 0x00, 0xaa, 0xff))),
             alpha: Some(ColorAlpha::Percent(80.0)),
         })
     );
     assert_eq!(
         u[11],
         &UtilityDecl::TextColor(ColorSpec {
-            color: ColorValue::Arbitrary(ColorExpr::Oklch {
+            color: ColorValue::Arbitrary(CssColorExpr::Oklch {
                 l: 0.6,
                 c: 0.2,
                 h: 250.0,
@@ -222,9 +222,9 @@ fn colons_inside_brackets_never_split_variants_and_checklist_stacks_parse() {
     assert!(matches!(
         parsed.classes[20].utility,
         UtilityDecl::BgColor(ColorSpec {
-            color: ColorValue::Arbitrary(ColorExpr::ColorMix { ref first, .. }),
+            color: ColorValue::Arbitrary(CssColorExpr::ColorMix { ref first, .. }),
             ..
-        }) if matches!(&*first.color, ColorExpr::Var { name, .. } if name == "--my_color")
+        }) if matches!(&*first.color, CssColorExpr::Var { name, .. } if name == "--my_color")
     ));
 }
 
@@ -364,7 +364,7 @@ fn utf8_char_boundaries_and_deep_nesting_never_panic_or_overflow_stack() {
     // CSS `grad` angle unit in `hsl()` and `oklch()` (regression: `rad` previously shadowed `grad`).
     assert_eq!(
         parse_color_expr("hsl(100grad 50% 50%)").unwrap(),
-        ColorExpr::Hsl {
+        CssColorExpr::Hsl {
             h: 90.0,
             s: 50.0,
             l: 50.0,
@@ -373,7 +373,7 @@ fn utf8_char_boundaries_and_deep_nesting_never_panic_or_overflow_stack() {
     );
     assert_eq!(
         parse_color_expr("oklch(0.6 0.2 200grad)").unwrap(),
-        ColorExpr::Oklch {
+        CssColorExpr::Oklch {
             l: 0.6,
             c: 0.2,
             h: 180.0,
@@ -476,11 +476,11 @@ fn real_world_verbatim_shadcn_v4_and_uniwind_css_with_edge_cases() {
     assert_eq!(theme_decls[0].value, CssValue::Raw("initial".into()));
     assert_eq!(
         theme_decls[3].value,
-        CssValue::Color(ColorExpr::Named("white".into()))
+        CssValue::Color(CssColorExpr::Named("white".into()))
     );
     assert_eq!(
         theme_decls[4].value,
-        CssValue::Color(ColorExpr::Named("transparent".into()))
+        CssValue::Color(CssColorExpr::Named("transparent".into()))
     );
     assert_eq!(
         theme_decls[6].value,
@@ -502,7 +502,7 @@ fn real_world_verbatim_shadcn_v4_and_uniwind_css_with_edge_cases() {
     );
     assert_eq!(
         sheet.rules[1].declarations[3].value,
-        CssValue::Color(ColorExpr::Oklch {
+        CssValue::Color(CssColorExpr::Oklch {
             l: 0.205,
             c: 0.0,
             h: 0.0,
@@ -511,7 +511,7 @@ fn real_world_verbatim_shadcn_v4_and_uniwind_css_with_edge_cases() {
     );
     assert_eq!(
         sheet.rules[2].declarations[2].value,
-        CssValue::Color(ColorExpr::Oklch {
+        CssValue::Color(CssColorExpr::Oklch {
             l: 1.0,
             c: 0.0,
             h: 0.0,

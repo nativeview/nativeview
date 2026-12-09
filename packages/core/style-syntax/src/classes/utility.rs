@@ -13,11 +13,11 @@ pub use crate::classes::effects::{
     CornerCurveKind, CursorValue, EasingKind, FontFamilyKind, FontSizeValue, LineHeightValue,
     OverflowKind, OverscrollKind, RadiusValue, ShadowKind, StrokeWidth, TextAlignKind,
     TextDecorationKind, TextTransformKind, TouchActionKind, TrackingValue, TransformOrigin,
-    TransitionProperty, UserSelectKind, VisibilityKind, WhiteSpaceKind, WordBreakKind,
+    TransitionPreset, UserSelectKind, VisibilityKind, WhiteSpaceKind, WordBreakKind,
 };
 pub use crate::classes::types::{
-    AlignItems, AlignSelf, AspectValue, Axis2D, ContainerKind, DisplayKind, FlexDir,
-    FlexShorthand, FlexWrapKind, GridLine, GridSpan, GridTemplate, InsetEdge, JustifyContent,
+    AlignItemsKind, AlignSelfKind, AspectValue, Axis2D, ContainerKind, DisplayKind, FlexDir,
+    FlexShorthand, FlexWrapKind, GridLineValue, GridSpan, GridTemplate, InsetEdge, JustifyContentKind,
     NamedSizeToken, PositionKind, SizeProperty, SizeValue, SpacingEdge, SpacingValue, ZIndexValue,
 };
 
@@ -59,11 +59,11 @@ pub enum UtilityDecl {
     /// Flex shrink factor (`shrink`, `shrink-0`, `shrink-[2]`).
     FlexShrink(f32),
     /// Cross-axis alignment (`items-*`).
-    AlignItems(AlignItems),
+    AlignItems(AlignItemsKind),
     /// Self cross-axis alignment (`self-*`).
-    AlignSelf(AlignSelf),
+    AlignSelf(AlignSelfKind),
     /// Main-axis distribution (`justify-*`).
-    JustifyContent(JustifyContent),
+    JustifyContent(JustifyContentKind),
     /// Flex/grid gap (`gap-*`, `gap-x-*`, `gap-y-*`).
     Gap {
         /// Target axis (`Both`, `X`, or `Y`).
@@ -80,13 +80,13 @@ pub enum UtilityDecl {
     /// Grid row span (`row-span-*`).
     RowSpan(GridSpan),
     /// Grid column start line (`col-start-*`).
-    ColStart(GridLine),
+    ColStart(GridLineValue),
     /// Grid column end line (`col-end-*`).
-    ColEnd(GridLine),
+    ColEnd(GridLineValue),
     /// Grid row start line (`row-start-*`).
-    RowStart(GridLine),
+    RowStart(GridLineValue),
     /// Grid row end line (`row-end-*`).
-    RowEnd(GridLine),
+    RowEnd(GridLineValue),
     /// Sizing or flex-basis (`w-*`, `h-*`, `size-*`, `min-w-*`, `max-w-*`, `min-h-*`, `max-h-*`, `basis-*`).
     Size {
         /// Target dimension property.
@@ -217,7 +217,7 @@ pub enum UtilityDecl {
     /// Visibility (`visible`, `invisible`, `collapse`).
     Visibility(VisibilityKind),
     /// Transition property set (`transition`, `transition-colors`, `transition-none`, ...).
-    Transition(TransitionProperty),
+    Transition(TransitionPreset),
     /// Transition duration in milliseconds (`duration-150` -> `150.0`, `duration-[0.25s]` -> `250.0`).
     DurationMs(f32),
     /// Transition timing function (`ease-linear`, `ease-in`, `ease-out`, `ease-in-out`, `ease-[...]`).

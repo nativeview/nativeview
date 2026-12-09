@@ -1,5 +1,5 @@
 use nativeview_style_syntax::{
-    parse_css_theme, ColorExpr, ColorSpace, CssLength, CssValue, HueInterpolation, LengthUnit,
+    parse_css_theme, CssColorExpr, CssColorMixSpace, CssLength, CssValue, HueInterpolation, LengthUnit,
     LineCol, Rgba8, ThemePropKind, ThemeScope,
 };
 
@@ -94,41 +94,41 @@ fn parses_realistic_shadcn_tailwind_v4_theme_sheet() {
         t[1].value,
         CssValue::Var {
             name: "--foreground".into(),
-            fallback: Some(Box::new(CssValue::Color(ColorExpr::Hex(Rgba8::new(
+            fallback: Some(Box::new(CssValue::Color(CssColorExpr::Hex(Rgba8::new(
                 0x0f, 0x17, 0x2a, 0xff
             ))))),
         }
     );
     assert!(matches!(
         t[3].value,
-        CssValue::Color(ColorExpr::LightDark { .. })
+        CssValue::Color(CssColorExpr::LightDark { .. })
     ));
     assert!(matches!(
         t[4].value,
-        CssValue::Color(ColorExpr::ColorMix {
-            space: ColorSpace::Oklch,
+        CssValue::Color(CssColorExpr::ColorMix {
+            space: CssColorMixSpace::Oklch,
             hue: None,
             ..
         })
     ));
     assert!(matches!(
         t[5].value,
-        CssValue::Color(ColorExpr::ColorMix {
-            space: ColorSpace::Srgb,
+        CssValue::Color(CssColorExpr::ColorMix {
+            space: CssColorMixSpace::Srgb,
             ..
         })
     ));
     assert!(matches!(
         t[6].value,
-        CssValue::Color(ColorExpr::ColorMix {
-            space: ColorSpace::Oklab,
+        CssValue::Color(CssColorExpr::ColorMix {
+            space: CssColorMixSpace::Oklab,
             ..
         })
     ));
     assert!(matches!(
         t[7].value,
-        CssValue::Color(ColorExpr::ColorMix {
-            space: ColorSpace::Oklch,
+        CssValue::Color(CssColorExpr::ColorMix {
+            space: CssColorMixSpace::Oklch,
             hue: Some(HueInterpolation::Longer),
             ..
         })
@@ -162,19 +162,19 @@ fn parses_realistic_shadcn_tailwind_v4_theme_sheet() {
     let r = &sheet.rules[1].declarations;
     assert_eq!(
         r[4].value,
-        CssValue::Color(ColorExpr::Hex(Rgba8::new(0xff, 0x00, 0xaa, 0xff)))
+        CssValue::Color(CssColorExpr::Hex(Rgba8::new(0xff, 0x00, 0xaa, 0xff)))
     );
     assert_eq!(
         r[5].value,
-        CssValue::Color(ColorExpr::Hex(Rgba8::new(0xff, 0x00, 0xaa, 0x88)))
+        CssValue::Color(CssColorExpr::Hex(Rgba8::new(0xff, 0x00, 0xaa, 0x88)))
     );
     assert_eq!(
         r[6].value,
-        CssValue::Color(ColorExpr::Hex(Rgba8::new(0x1e, 0x29, 0x3b, 0xcc)))
+        CssValue::Color(CssColorExpr::Hex(Rgba8::new(0x1e, 0x29, 0x3b, 0xcc)))
     );
     assert_eq!(
         r[7].value,
-        CssValue::Color(ColorExpr::Rgb {
+        CssValue::Color(CssColorExpr::Rgb {
             r: 30.0,
             g: 41.0,
             b: 59.0,
@@ -183,7 +183,7 @@ fn parses_realistic_shadcn_tailwind_v4_theme_sheet() {
     );
     assert_eq!(
         r[8].value,
-        CssValue::Color(ColorExpr::Rgb {
+        CssValue::Color(CssColorExpr::Rgb {
             r: 30.0,
             g: 41.0,
             b: 59.0,
@@ -192,7 +192,7 @@ fn parses_realistic_shadcn_tailwind_v4_theme_sheet() {
     );
     assert_eq!(
         r[9].value,
-        CssValue::Color(ColorExpr::Hsl {
+        CssValue::Color(CssColorExpr::Hsl {
             h: 210.0,
             s: 40.0,
             l: 98.0,
@@ -201,7 +201,7 @@ fn parses_realistic_shadcn_tailwind_v4_theme_sheet() {
     );
     assert_eq!(
         r[10].value,
-        CssValue::Color(ColorExpr::Oklab {
+        CssValue::Color(CssColorExpr::Oklab {
             l: 0.65,
             a: 0.12,
             b: -0.08,
@@ -210,7 +210,7 @@ fn parses_realistic_shadcn_tailwind_v4_theme_sheet() {
     );
     assert_eq!(
         r[11].value,
-        CssValue::Color(ColorExpr::Oklch {
+        CssValue::Color(CssColorExpr::Oklch {
             l: 0.98,
             c: 0.0,
             h: 0.0,
@@ -302,7 +302,7 @@ fn css_selector_lists_inline_comments_and_color_units() {
     let d = &sheet.rules[0].declarations;
     assert_eq!(
         d[0].value,
-        CssValue::Color(ColorExpr::Rgb {
+        CssValue::Color(CssColorExpr::Rgb {
             r: 255.0,
             g: 0.0,
             b: 127.5,
@@ -311,7 +311,7 @@ fn css_selector_lists_inline_comments_and_color_units() {
     );
     assert_eq!(
         d[1].value,
-        CssValue::Color(ColorExpr::Hsl {
+        CssValue::Color(CssColorExpr::Hsl {
             h: 180.0,
             s: 50.0,
             l: 25.0,
@@ -320,7 +320,7 @@ fn css_selector_lists_inline_comments_and_color_units() {
     );
     assert_eq!(
         d[2].value,
-        CssValue::Color(ColorExpr::Oklch {
+        CssValue::Color(CssColorExpr::Oklch {
             l: 0.65,
             c: 0.2,
             h: 180.0,
@@ -329,8 +329,8 @@ fn css_selector_lists_inline_comments_and_color_units() {
     );
     assert!(matches!(
         d[3].value,
-        CssValue::Color(ColorExpr::ColorMix {
-            space: ColorSpace::Oklch,
+        CssValue::Color(CssColorExpr::ColorMix {
+            space: CssColorMixSpace::Oklch,
             ref first,
             ..
         }) if first.percent == Some(70.0)

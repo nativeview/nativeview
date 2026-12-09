@@ -5976,6 +5976,7 @@ dependencies = [
  "criterion",
  "nativeview-abi",
  "nativeview-hash",
+ "nativeview-tables",
  "nativeview-test-support",
  "nativeview-workspace-hack",
 ]

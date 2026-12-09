@@ -1,8 +1,8 @@
 //! Shared enum, length, grid-track, and transform-origin token lowering helpers for `tw!`.
 
 use nativeview_style_syntax::{
-    AlignItems, AlignSelf, CssLength, CursorValue, DisplayKind, FlexWrapKind, FontSizeValue,
-    GridLine, GridSpan, GridTemplate, JustifyContent, LengthUnit, LineHeightValue, OverflowKind,
+    AlignItemsKind, AlignSelfKind, CssLength, CursorValue, DisplayKind, FlexWrapKind, FontSizeValue,
+    GridLineValue, GridSpan, GridTemplate, JustifyContentKind, LengthUnit, LineHeightValue, OverflowKind,
     OverscrollKind, PositionKind, RadiusValue, ShadowKind, SizeValue, SpacingValue, StrokeWidth,
     TextAlignKind, TextDecorationKind, TouchActionKind, TrackingValue, TransformOrigin,
     UserSelectKind, VisibilityKind, WhiteSpaceKind, WordBreakKind,
@@ -399,11 +399,11 @@ pub(crate) fn lower_grid_span(target: TokenStream, span: GridSpan, is_col: bool)
     }
 }
 
-pub(crate) fn grid_line_tokens(line: GridLine) -> TokenStream {
+pub(crate) fn grid_line_tokens(line: GridLineValue) -> TokenStream {
     let gl = quote! { ::nativeview_style::__macro_support::GridLine };
     match line {
-        GridLine::Auto => quote! { #gl::Auto },
-        GridLine::Line(n) => quote! { #gl::Line(#n) },
+        GridLineValue::Auto => quote! { #gl::Auto },
+        GridLineValue::Line(n) => quote! { #gl::Line(#n) },
     }
 }
 
@@ -439,40 +439,40 @@ pub(crate) fn flex_wrap_tokens(w: FlexWrapKind) -> TokenStream {
     }
 }
 
-pub(crate) fn align_items_tokens(a: AlignItems) -> TokenStream {
+pub(crate) fn align_items_tokens(a: AlignItemsKind) -> TokenStream {
     let fa = quote! { ::nativeview_style::__macro_support::FlexAlign };
     match a {
-        AlignItems::Start => quote! { #fa::FlexStart },
-        AlignItems::End => quote! { #fa::FlexEnd },
-        AlignItems::Center => quote! { #fa::Center },
-        AlignItems::Baseline => quote! { #fa::Baseline },
-        AlignItems::Stretch => quote! { #fa::Stretch },
+        AlignItemsKind::Start => quote! { #fa::FlexStart },
+        AlignItemsKind::End => quote! { #fa::FlexEnd },
+        AlignItemsKind::Center => quote! { #fa::Center },
+        AlignItemsKind::Baseline => quote! { #fa::Baseline },
+        AlignItemsKind::Stretch => quote! { #fa::Stretch },
     }
 }
 
-pub(crate) fn align_self_tokens(a: AlignSelf) -> TokenStream {
+pub(crate) fn align_self_tokens(a: AlignSelfKind) -> TokenStream {
     let s = quote! { ::nativeview_style::__macro_support::AlignSelf };
     match a {
-        AlignSelf::Auto => quote! { #s::Auto },
-        AlignSelf::Start => quote! { #s::FlexStart },
-        AlignSelf::End => quote! { #s::FlexEnd },
-        AlignSelf::Center => quote! { #s::Center },
-        AlignSelf::Baseline => quote! { #s::Baseline },
-        AlignSelf::Stretch => quote! { #s::Stretch },
+        AlignSelfKind::Auto => quote! { #s::Auto },
+        AlignSelfKind::Start => quote! { #s::FlexStart },
+        AlignSelfKind::End => quote! { #s::FlexEnd },
+        AlignSelfKind::Center => quote! { #s::Center },
+        AlignSelfKind::Baseline => quote! { #s::Baseline },
+        AlignSelfKind::Stretch => quote! { #s::Stretch },
     }
 }
 
-pub(crate) fn justify_tokens(j: JustifyContent) -> TokenStream {
+pub(crate) fn justify_tokens(j: JustifyContentKind) -> TokenStream {
     let fj = quote! { ::nativeview_style::__macro_support::FlexJustify };
     match j {
-        JustifyContent::Start | JustifyContent::Normal | JustifyContent::Stretch => {
+        JustifyContentKind::Start | JustifyContentKind::Normal | JustifyContentKind::Stretch => {
             quote! { #fj::FlexStart }
         }
-        JustifyContent::End => quote! { #fj::FlexEnd },
-        JustifyContent::Center => quote! { #fj::Center },
-        JustifyContent::Between => quote! { #fj::SpaceBetween },
-        JustifyContent::Around => quote! { #fj::SpaceAround },
-        JustifyContent::Evenly => quote! { #fj::SpaceEvenly },
+        JustifyContentKind::End => quote! { #fj::FlexEnd },
+        JustifyContentKind::Center => quote! { #fj::Center },
+        JustifyContentKind::Between => quote! { #fj::SpaceBetween },
+        JustifyContentKind::Around => quote! { #fj::SpaceAround },
+        JustifyContentKind::Evenly => quote! { #fj::SpaceEvenly },
     }
 }
 

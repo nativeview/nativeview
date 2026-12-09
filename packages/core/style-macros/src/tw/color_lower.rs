@@ -1,7 +1,7 @@
 //! Lowers parsed [`ColorSpec`] values into compile-time `ColorRgba` or runtime `ColorExpr::resolve`.
 
 use nativeview_style_syntax::{
-    ColorExpr as CssColorExpr, ColorSpace, ColorSpec, ColorValue, CssValue, Rgba8,
+    CssColorExpr, CssColorMixSpace, ColorSpec, ColorValue, CssValue, Rgba8,
     SemanticColor as SynSemanticColor,
 };
 use proc_macro2::{Span, TokenStream};
@@ -228,10 +228,10 @@ fn lower_dynamic_css_color(expr: &CssColorExpr, span: Span) -> syn::Result<Token
             let (p1, _p2, alpha_mult) = normalize_mix_weights(first.percent, second.percent);
             let p1_f32 = p1 as f32;
             let mix_fn = match space {
-                ColorSpace::Srgb | ColorSpace::DisplayP3 | ColorSpace::SrgbLinear => {
+                CssColorMixSpace::Srgb | CssColorMixSpace::DisplayP3 | CssColorMixSpace::SrgbLinear => {
                     quote! { ::nativeview_style::color::mix_srgb }
                 }
-                ColorSpace::Oklab | ColorSpace::Oklch | ColorSpace::Hsl => {
+                CssColorMixSpace::Oklab | CssColorMixSpace::Oklch | CssColorMixSpace::Hsl => {
                     quote! { ::nativeview_style::color::mix_oklab }
                 }
             };

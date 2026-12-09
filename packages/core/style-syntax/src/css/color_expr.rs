@@ -6,14 +6,14 @@ use crate::css::value::{
     split_top_level_whitespace, strip_call_ci,
 };
 use crate::css::{
-    ColorExpr, ColorMixStop, ColorSpace, HueInterpolation, MAX_CSS_NESTING_DEPTH, Rgba8,
+    CssColorExpr, ColorMixStop, CssColorMixSpace, HueInterpolation, MAX_CSS_NESTING_DEPTH, Rgba8,
 };
 use crate::error::CssParseError;
 use crate::span::ByteSpan;
 
 /// Parses a standalone CSS color expression (`#hex`, `rgb()`, `rgba()`, `hsl()`, `hsla()`,
 /// `oklch()`, `oklab()`, `light-dark()`, `color-mix()`, `var()`, or named color).
-pub fn parse_color_expr(raw: &str) -> Result<ColorExpr, CssParseError> {
+pub fn parse_color_expr(raw: &str) -> Result<CssColorExpr, CssParseError> {
     let span = ByteSpan::new(0, raw.len());
     parse_color_expr_in(raw, raw.trim(), span, 0)
 }
@@ -46,7 +46,7 @@ pub(crate) fn parse_color_expr_in(
     trimmed: &str,
     span: ByteSpan,
     depth: usize,
-) -> Result<ColorExpr, CssParseError> {
+) -> Result<CssColorExpr, CssParseError> {
     if depth >= MAX_CSS_NESTING_DEPTH {
         return Err(make_err(
             full_src,
@@ -59,7 +59,7 @@ pub(crate) fn parse_color_expr_in(
     }
     if let Some(hex_digits) = trimmed.strip_prefix('#') {
         return parse_hex(hex_digits)
-            .map(ColorExpr::Hex)
+            .map(CssColorExpr::Hex)
             .ok_or_else(|| make_err(full_src, span, format!("invalid hex color `{trimmed}`")));
     }
     if let Some(inner) = strip_call_ci(trimmed, "rgb").or_else(|| strip_call_ci(trimmed, "rgba")) {
@@ -82,10 +82,10 @@ pub(crate) fn parse_color_expr_in(
     }
     if let Some(inner) = strip_call_ci(trimmed, "var") {
         let (name, fallback) = parse_var_inner(full_src, inner, span, depth + 1)?;
-        return Ok(ColorExpr::Var { name, fallback });
+        return Ok(CssColorExpr::Var { name, fallback });
     }
     if let Some(canonical) = canonical_named_color(trimmed) {
-        return Ok(ColorExpr::Named(canonical.to_owned()));
+        return Ok(CssColorExpr::Named(canonical.to_owned()));
     }
     Err(make_err(
         full_src,
@@ -144,7 +144,7 @@ const fn hex_byte(hi: u8, lo: u8) -> Option<u8> {
     }
 }
 
-fn parse_rgb(full_src: &str, inner: &str, span: ByteSpan) -> Result<ColorExpr, CssParseError> {
+fn parse_rgb(full_src: &str, inner: &str, span: ByteSpan) -> Result<CssColorExpr, CssParseError> {
     let (channels, alpha_raw) = split_channels_and_alpha(inner, full_src, span)?;
     if channels.len() != 3 {
         return Err(make_err(
@@ -169,10 +169,10 @@ fn parse_rgb(full_src: &str, inner: &str, span: ByteSpan) -> Result<ColorExpr, C
         ),
         None => None,
     };
-    Ok(ColorExpr::Rgb { r, g, b, alpha })
+    Ok(CssColorExpr::Rgb { r, g, b, alpha })
 }
 
-fn parse_hsl(full_src: &str, inner: &str, span: ByteSpan) -> Result<ColorExpr, CssParseError> {
+fn parse_hsl(full_src: &str, inner: &str, span: ByteSpan) -> Result<CssColorExpr, CssParseError> {
     let (channels, alpha_raw) = split_channels_and_alpha(inner, full_src, span)?;
     if channels.len() != 3 {
         return Err(make_err(
@@ -196,10 +196,10 @@ fn parse_hsl(full_src: &str, inner: &str, span: ByteSpan) -> Result<ColorExpr, C
         ),
         None => None,
     };
-    Ok(ColorExpr::Hsl { h, s, l, alpha })
+    Ok(CssColorExpr::Hsl { h, s, l, alpha })
 }
 
-fn parse_oklch(full_src: &str, inner: &str, span: ByteSpan) -> Result<ColorExpr, CssParseError> {
+fn parse_oklch(full_src: &str, inner: &str, span: ByteSpan) -> Result<CssColorExpr, CssParseError> {
     let (channels, alpha_raw) = split_space_channels_and_alpha(inner, full_src, span)?;
     if channels.len() != 3 {
         return Err(make_err(
@@ -223,10 +223,10 @@ fn parse_oklch(full_src: &str, inner: &str, span: ByteSpan) -> Result<ColorExpr,
         ),
         None => None,
     };
-    Ok(ColorExpr::Oklch { l, c, h, alpha })
+    Ok(CssColorExpr::Oklch { l, c, h, alpha })
 }
 
-fn parse_oklab(full_src: &str, inner: &str, span: ByteSpan) -> Result<ColorExpr, CssParseError> {
+fn parse_oklab(full_src: &str, inner: &str, span: ByteSpan) -> Result<CssColorExpr, CssParseError> {
     let (channels, alpha_raw) = split_space_channels_and_alpha(inner, full_src, span)?;
     if channels.len() != 3 {
         return Err(make_err(
@@ -251,7 +251,7 @@ fn parse_oklab(full_src: &str, inner: &str, span: ByteSpan) -> Result<ColorExpr,
         ),
         None => None,
     };
-    Ok(ColorExpr::Oklab { l, a, b, alpha })
+    Ok(CssColorExpr::Oklab { l, a, b, alpha })
 }
 
 fn parse_light_dark(
@@ -259,7 +259,7 @@ fn parse_light_dark(
     inner: &str,
     span: ByteSpan,
     depth: usize,
-) -> Result<ColorExpr, CssParseError> {
+) -> Result<CssColorExpr, CssParseError> {
     let args = split_top_level_commas(inner);
     if args.len() != 2 {
         return Err(make_err(
@@ -270,7 +270,7 @@ fn parse_light_dark(
     }
     let light = parse_color_expr_in(full_src, args[0].trim(), span, depth)?;
     let dark = parse_color_expr_in(full_src, args[1].trim(), span, depth)?;
-    Ok(ColorExpr::LightDark {
+    Ok(CssColorExpr::LightDark {
         light: Box::new(light),
         dark: Box::new(dark),
     })
@@ -281,7 +281,7 @@ fn parse_color_mix(
     inner: &str,
     span: ByteSpan,
     depth: usize,
-) -> Result<ColorExpr, CssParseError> {
+) -> Result<CssColorExpr, CssParseError> {
     let args = split_top_level_commas(inner);
     if args.len() != 3 {
         return Err(make_err(
@@ -296,7 +296,7 @@ fn parse_color_mix(
     let (space, hue) = parse_color_mix_space(full_src, args[0].trim(), span)?;
     let first = parse_color_mix_stop(full_src, args[1].trim(), span, depth)?;
     let second = parse_color_mix_stop(full_src, args[2].trim(), span, depth)?;
-    Ok(ColorExpr::ColorMix {
+    Ok(CssColorExpr::ColorMix {
         space,
         hue,
         first,
@@ -308,7 +308,7 @@ fn parse_color_mix_space(
     full_src: &str,
     raw: &str,
     span: ByteSpan,
-) -> Result<(ColorSpace, Option<HueInterpolation>), CssParseError> {
+) -> Result<(CssColorMixSpace, Option<HueInterpolation>), CssParseError> {
     let parts: Vec<&str> = raw.split_whitespace().collect();
     if parts.len() < 2 || !parts[0].eq_ignore_ascii_case("in") {
         return Err(make_err(
@@ -318,17 +318,17 @@ fn parse_color_mix_space(
         ));
     }
     let space = if parts[1].eq_ignore_ascii_case("oklch") {
-        ColorSpace::Oklch
+        CssColorMixSpace::Oklch
     } else if parts[1].eq_ignore_ascii_case("oklab") {
-        ColorSpace::Oklab
+        CssColorMixSpace::Oklab
     } else if parts[1].eq_ignore_ascii_case("srgb") {
-        ColorSpace::Srgb
+        CssColorMixSpace::Srgb
     } else if parts[1].eq_ignore_ascii_case("srgb-linear") {
-        ColorSpace::SrgbLinear
+        CssColorMixSpace::SrgbLinear
     } else if parts[1].eq_ignore_ascii_case("display-p3") {
-        ColorSpace::DisplayP3
+        CssColorMixSpace::DisplayP3
     } else if parts[1].eq_ignore_ascii_case("hsl") {
-        ColorSpace::Hsl
+        CssColorMixSpace::Hsl
     } else {
         return Err(make_err(
             full_src,

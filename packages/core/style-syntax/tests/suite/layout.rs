@@ -1,7 +1,7 @@
 use nativeview_style_syntax::{
-    parse_classes, AlignItems, AlignSelf, AspectValue, Axis2D, ContainerKind, CssLength,
-    DisplayKind, FlexDir, FlexShorthand, FlexWrapKind, GridLine, GridSpan, GridTemplate, InsetEdge,
-    JustifyContent, LengthUnit, NamedSizeToken, PositionKind, SizeProperty, SizeValue, SpacingEdge,
+    parse_classes, AlignItemsKind, AlignSelfKind, AspectValue, Axis2D, ContainerKind, CssLength,
+    DisplayKind, FlexDir, FlexShorthand, FlexWrapKind, GridLineValue, GridSpan, GridTemplate, InsetEdge,
+    JustifyContentKind, LengthUnit, NamedSizeToken, PositionKind, SizeProperty, SizeValue, SpacingEdge,
     SpacingValue, UtilityDecl, ZIndexValue,
 };
 
@@ -140,9 +140,9 @@ fn flex_grid_sizing_aspect_and_spacing() {
             value: SizeValue::Fraction(1, 3),
         }
     );
-    assert_eq!(u[17], &UtilityDecl::AlignItems(AlignItems::Center));
-    assert_eq!(u[18], &UtilityDecl::AlignSelf(AlignSelf::Stretch));
-    assert_eq!(u[19], &UtilityDecl::JustifyContent(JustifyContent::Between));
+    assert_eq!(u[17], &UtilityDecl::AlignItems(AlignItemsKind::Center));
+    assert_eq!(u[18], &UtilityDecl::AlignSelf(AlignSelfKind::Stretch));
+    assert_eq!(u[19], &UtilityDecl::JustifyContent(JustifyContentKind::Between));
     assert_eq!(
         u[20],
         &UtilityDecl::Gap {
@@ -175,11 +175,11 @@ fn flex_grid_sizing_aspect_and_spacing() {
     assert_eq!(u[28], &UtilityDecl::ColSpan(GridSpan::Count(2)));
     assert_eq!(u[29], &UtilityDecl::ColSpan(GridSpan::Full));
     assert_eq!(u[30], &UtilityDecl::RowSpan(GridSpan::Count(3)));
-    assert_eq!(u[31], &UtilityDecl::ColStart(GridLine::Line(1)));
-    assert_eq!(u[32], &UtilityDecl::ColEnd(GridLine::Line(4)));
-    assert_eq!(u[33], &UtilityDecl::ColEnd(GridLine::Line(-1)));
-    assert_eq!(u[34], &UtilityDecl::RowStart(GridLine::Auto));
-    assert_eq!(u[35], &UtilityDecl::RowEnd(GridLine::Line(2)));
+    assert_eq!(u[31], &UtilityDecl::ColStart(GridLineValue::Line(1)));
+    assert_eq!(u[32], &UtilityDecl::ColEnd(GridLineValue::Line(4)));
+    assert_eq!(u[33], &UtilityDecl::ColEnd(GridLineValue::Line(-1)));
+    assert_eq!(u[34], &UtilityDecl::RowStart(GridLineValue::Auto));
+    assert_eq!(u[35], &UtilityDecl::RowEnd(GridLineValue::Line(2)));
 }
 
 #[test]

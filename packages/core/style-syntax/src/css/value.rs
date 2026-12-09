@@ -2,7 +2,7 @@
 
 use crate::css::color_expr::{canonical_named_color, is_color_start, parse_color_expr_in};
 use crate::css::{
-    ColorExpr, CssLength, CssValue, LengthUnit, MAX_CSS_NESTING_DEPTH, ThemePropKind,
+    CssColorExpr, CssLength, CssValue, LengthUnit, MAX_CSS_NESTING_DEPTH, ThemePropKind,
 };
 use crate::error::CssParseError;
 use crate::span::{ByteSpan, line_col_at};
@@ -52,7 +52,7 @@ pub(crate) fn parse_value(
         && let Some(named) = canonical_named_color(trimmed)
         && (prop_kind == ThemePropKind::Color || named != "inherit")
     {
-        return Ok(CssValue::Color(ColorExpr::Named(named.to_owned())));
+        return Ok(CssValue::Color(CssColorExpr::Named(named.to_owned())));
     }
 
     if prop_kind == ThemePropKind::Font

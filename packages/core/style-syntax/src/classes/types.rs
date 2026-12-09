@@ -28,20 +28,8 @@ pub enum DisplayKind {
     Hidden,
 }
 
-/// CSS `position` utility keyword.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum PositionKind {
-    /// `relative`
-    Relative,
-    /// `absolute`
-    Absolute,
-    /// `fixed`
-    Fixed,
-    /// `sticky`
-    Sticky,
-    /// `static`
-    Static,
-}
+/// CSS `position` utility keyword (alias of canonical [`nativeview_tables::tables::Position`]).
+pub use nativeview_tables::tables::Position as PositionKind;
 
 /// Edge or axis targeted by inset (`top-*`, `inset-x-*`, `start-*`, ...).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -114,7 +102,7 @@ pub enum FlexShorthand {
 
 /// CSS `align-items` keyword (`items-*`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum AlignItems {
+pub enum AlignItemsKind {
     /// `items-start`
     Start,
     /// `items-end`
@@ -129,7 +117,7 @@ pub enum AlignItems {
 
 /// CSS `align-self` keyword (`self-*`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum AlignSelf {
+pub enum AlignSelfKind {
     /// `self-auto`
     Auto,
     /// `self-start`
@@ -146,7 +134,7 @@ pub enum AlignSelf {
 
 /// CSS `justify-content` keyword (`justify-*`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum JustifyContent {
+pub enum JustifyContentKind {
     /// `justify-start`
     Start,
     /// `justify-end`
@@ -202,7 +190,7 @@ pub enum GridSpan {
 
 /// CSS grid line value (`col-start-*`, `col-end-*`, `row-start-*`, `row-end-*`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum GridLine {
+pub enum GridLineValue {
     /// `*-auto`.
     Auto,
     /// Explicit grid line index (positive or negative).

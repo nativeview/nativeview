@@ -138,7 +138,7 @@ pub struct ThemeDecl {
 pub enum CssValue {
     /// Color expression (`#hex`, `rgb()`, `rgba()`, `hsl()`, `oklch()`, `oklab()`, `light-dark()`,
     /// `color-mix()`).
-    Color(ColorExpr),
+    Color(CssColorExpr),
     /// CSS custom property reference `var(--name[, fallback])`.
     Var {
         /// Custom property name including the leading `--`.
@@ -179,7 +179,7 @@ impl Rgba8 {
 
 /// Interpolation color space inside CSS `color-mix(in <space>, ...)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ColorSpace {
+pub enum CssColorMixSpace {
     /// `oklch` perceptual polar color space.
     Oklch,
     /// `oklab` perceptual Cartesian color space.
@@ -211,14 +211,14 @@ pub enum HueInterpolation {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ColorMixStop {
     /// Color expression for this stop.
-    pub color: Box<ColorExpr>,
+    pub color: Box<CssColorExpr>,
     /// Optional mixing percentage (`0.0..=100.0`).
     pub percent: Option<f32>,
 }
 
 /// Structured CSS color expression.
 #[derive(Debug, Clone, PartialEq)]
-pub enum ColorExpr {
+pub enum CssColorExpr {
     /// Hex color literal (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`).
     Hex(Rgba8),
     /// `rgb(...)` or `rgba(...)` with channels normalized to `0.0..=255.0` and optional alpha in
@@ -271,14 +271,14 @@ pub enum ColorExpr {
     /// `light-dark(<light>, <dark>)`.
     LightDark {
         /// Color used in light color scheme.
-        light: Box<ColorExpr>,
+        light: Box<CssColorExpr>,
         /// Color used in dark color scheme.
-        dark: Box<ColorExpr>,
+        dark: Box<CssColorExpr>,
     },
     /// `color-mix(in <space> [<hue>], <first>, <second>)`.
     ColorMix {
         /// Interpolation color space.
-        space: ColorSpace,
+        space: CssColorMixSpace,
         /// Optional explicit hue interpolation method.
         hue: Option<HueInterpolation>,
         /// First color stop.

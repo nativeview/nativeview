@@ -6,8 +6,8 @@ use crate::classes::parse_util::{
 };
 use crate::classes::suggest::suggest_utility;
 use crate::classes::utility::{
-    AlignItems, AlignSelf, AspectValue, Axis2D, ContainerKind, DisplayKind, FlexDir,
-    FlexShorthand, FlexWrapKind, GridLine, GridSpan, GridTemplate, InsetEdge, JustifyContent,
+    AlignItemsKind, AlignSelfKind, AspectValue, Axis2D, ContainerKind, DisplayKind, FlexDir,
+    FlexShorthand, FlexWrapKind, GridLineValue, GridSpan, GridTemplate, InsetEdge, JustifyContentKind,
     NamedSizeToken, PositionKind, SizeProperty, SizeValue, SpacingEdge, SpacingValue, UtilityDecl,
     ZIndexValue,
 };
@@ -209,27 +209,27 @@ fn match_static_layout_keyword(raw: &str) -> Option<UtilityDecl> {
         "shrink" => UtilityDecl::FlexShrink(1.0),
         "shrink-0" => UtilityDecl::FlexShrink(0.0),
         // Align items
-        "items-start" => UtilityDecl::AlignItems(AlignItems::Start),
-        "items-end" => UtilityDecl::AlignItems(AlignItems::End),
-        "items-center" => UtilityDecl::AlignItems(AlignItems::Center),
-        "items-baseline" => UtilityDecl::AlignItems(AlignItems::Baseline),
-        "items-stretch" => UtilityDecl::AlignItems(AlignItems::Stretch),
+        "items-start" => UtilityDecl::AlignItems(AlignItemsKind::Start),
+        "items-end" => UtilityDecl::AlignItems(AlignItemsKind::End),
+        "items-center" => UtilityDecl::AlignItems(AlignItemsKind::Center),
+        "items-baseline" => UtilityDecl::AlignItems(AlignItemsKind::Baseline),
+        "items-stretch" => UtilityDecl::AlignItems(AlignItemsKind::Stretch),
         // Align self
-        "self-auto" => UtilityDecl::AlignSelf(AlignSelf::Auto),
-        "self-start" => UtilityDecl::AlignSelf(AlignSelf::Start),
-        "self-end" => UtilityDecl::AlignSelf(AlignSelf::End),
-        "self-center" => UtilityDecl::AlignSelf(AlignSelf::Center),
-        "self-baseline" => UtilityDecl::AlignSelf(AlignSelf::Baseline),
-        "self-stretch" => UtilityDecl::AlignSelf(AlignSelf::Stretch),
+        "self-auto" => UtilityDecl::AlignSelf(AlignSelfKind::Auto),
+        "self-start" => UtilityDecl::AlignSelf(AlignSelfKind::Start),
+        "self-end" => UtilityDecl::AlignSelf(AlignSelfKind::End),
+        "self-center" => UtilityDecl::AlignSelf(AlignSelfKind::Center),
+        "self-baseline" => UtilityDecl::AlignSelf(AlignSelfKind::Baseline),
+        "self-stretch" => UtilityDecl::AlignSelf(AlignSelfKind::Stretch),
         // Justify content
-        "justify-start" => UtilityDecl::JustifyContent(JustifyContent::Start),
-        "justify-end" => UtilityDecl::JustifyContent(JustifyContent::End),
-        "justify-center" => UtilityDecl::JustifyContent(JustifyContent::Center),
-        "justify-between" => UtilityDecl::JustifyContent(JustifyContent::Between),
-        "justify-around" => UtilityDecl::JustifyContent(JustifyContent::Around),
-        "justify-evenly" => UtilityDecl::JustifyContent(JustifyContent::Evenly),
-        "justify-stretch" => UtilityDecl::JustifyContent(JustifyContent::Stretch),
-        "justify-normal" => UtilityDecl::JustifyContent(JustifyContent::Normal),
+        "justify-start" => UtilityDecl::JustifyContent(JustifyContentKind::Start),
+        "justify-end" => UtilityDecl::JustifyContent(JustifyContentKind::End),
+        "justify-center" => UtilityDecl::JustifyContent(JustifyContentKind::Center),
+        "justify-between" => UtilityDecl::JustifyContent(JustifyContentKind::Between),
+        "justify-around" => UtilityDecl::JustifyContent(JustifyContentKind::Around),
+        "justify-evenly" => UtilityDecl::JustifyContent(JustifyContentKind::Evenly),
+        "justify-stretch" => UtilityDecl::JustifyContent(JustifyContentKind::Stretch),
+        "justify-normal" => UtilityDecl::JustifyContent(JustifyContentKind::Normal),
         // Aspect
         "aspect-square" => UtilityDecl::AspectRatio(AspectValue::Square),
         "aspect-video" => UtilityDecl::AspectRatio(AspectValue::Video),
@@ -329,9 +329,9 @@ fn parse_grid_line(
     negative: bool,
     full: &str,
     span: ByteSpan,
-) -> Result<GridLine, StyleSyntaxError> {
+) -> Result<GridLineValue, StyleSyntaxError> {
     if rest == "auto" && !negative {
-        return Ok(GridLine::Auto);
+        return Ok(GridLineValue::Auto);
     }
     let parsed = if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
         inner.trim().parse::<i16>().ok()
@@ -348,7 +348,7 @@ fn parse_grid_line(
         } else {
             n
         };
-        return Ok(GridLine::Line(signed));
+        return Ok(GridLineValue::Line(signed));
     }
     Err(StyleSyntaxError::new(
         span,

@@ -39,7 +39,7 @@ assert!(matches!(
 Parse a Tailwind CSS v4 / shadcn `@theme` stylesheet:
 
 ```rust
-use nativeview_style_syntax::{parse_css_theme, ColorExpr, CssValue, ThemeScope};
+use nativeview_style_syntax::{parse_css_theme, CssColorExpr, CssValue, ThemeScope};
 
 let css = r#"
     @theme inline {
@@ -55,7 +55,7 @@ assert_eq!(sheet.rules.len(), 2);
 assert_eq!(sheet.rules[0].scope, ThemeScope::Theme { inline: true });
 assert!(matches!(
     sheet.rules[0].declarations[0].value,
-    CssValue::Color(ColorExpr::Oklch { .. })
+    CssValue::Color(CssColorExpr::Oklch { .. })
 ));
 ```
 

@@ -208,18 +208,8 @@ pub enum WordBreakKind {
     Keep,
 }
 
-/// Text selection policy (`select-*`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum UserSelectKind {
-    /// `select-none`
-    None,
-    /// `select-text`
-    Text,
-    /// `select-all`
-    All,
-    /// `select-auto`
-    Auto,
-}
+/// Text selection policy (`select-*`, alias of canonical [`nativeview_tables::tables::UserSelect`]).
+pub use nativeview_tables::tables::UserSelect as UserSelectKind;
 
 /// Box shadow scale token (`shadow-*`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -242,20 +232,8 @@ pub enum ShadowKind {
     TwoXl,
 }
 
-/// Overflow mode (`overflow-*`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum OverflowKind {
-    /// `auto`
-    Auto,
-    /// `hidden`
-    Hidden,
-    /// `clip`
-    Clip,
-    /// `visible`
-    Visible,
-    /// `scroll`
-    Scroll,
-}
+/// Overflow mode (`overflow-*`, alias of canonical [`nativeview_tables::tables::Overflow`]).
+pub use nativeview_tables::tables::Overflow as OverflowKind;
 
 /// Overscroll behavior (`overscroll-*`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -398,7 +376,7 @@ pub enum VisibilityKind {
 
 /// Transition property group (`transition-*`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum TransitionProperty {
+pub enum TransitionPreset {
     /// `transition` (default color/bg/border/opacity/shadow/transform)
     Default,
     /// `transition-colors`

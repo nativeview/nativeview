@@ -3,7 +3,7 @@
 
 use nativeview_abi::num::{oklab_to_linear, quantize_u8, srgb_in_gamut};
 
-use crate::css::{ColorExpr, ColorSpace, CssValue, HueInterpolation, Rgba8};
+use crate::css::{CssColorExpr, CssColorMixSpace, CssValue, HueInterpolation, Rgba8};
 
 /// Multiplies `c`'s alpha channel by `factor` (`0.0..=1.0`).
 pub fn scale_alpha(c: Rgba8, factor: f32) -> Rgba8 {
@@ -216,7 +216,7 @@ fn interpolate_hue(h1: f64, h2: f64, t: f64, mode: HueInterpolation) -> f64 {
 
 /// Evaluates CSS `color-mix(in <space> [<hue>], c1 [p1%], c2 [p2%])`.
 pub fn mix_colors(
-    space: ColorSpace,
+    space: CssColorMixSpace,
     hue: Option<HueInterpolation>,
     c1: Rgba8,
     pct1: Option<f32>,
@@ -235,7 +235,7 @@ pub fn mix_colors(
     let w2 = (p2 * a2) / a_pre;
 
     match space {
-        ColorSpace::Oklab => {
+        CssColorMixSpace::Oklab => {
             let [l1, oa1, ob1] = srgb_to_oklab(c1);
             let [l2, oa2, ob2] = srgb_to_oklab(c2);
             oklab_to_srgb(
@@ -245,7 +245,7 @@ pub fn mix_colors(
                 Some(a_out as f32),
             )
         }
-        ColorSpace::Oklch => {
+        CssColorMixSpace::Oklch => {
             let [l1, oa1, ob1] = srgb_to_oklab(c1);
             let [l2, oa2, ob2] = srgb_to_oklab(c2);
             let ch1 = (oa1 * oa1 + ob1 * ob1).sqrt();
@@ -263,7 +263,7 @@ pub fn mix_colors(
             };
             oklch_to_srgb(l as f32, c as f32, h as f32, Some(a_out as f32))
         }
-        ColorSpace::Srgb | ColorSpace::DisplayP3 => {
+        CssColorMixSpace::Srgb | CssColorMixSpace::DisplayP3 => {
             let r = (f64::from(c1.r) / 255.0) * w1 + (f64::from(c2.r) / 255.0) * w2;
             let g = (f64::from(c1.g) / 255.0) * w1 + (f64::from(c2.g) / 255.0) * w2;
             let b = (f64::from(c1.b) / 255.0) * w1 + (f64::from(c2.b) / 255.0) * w2;
@@ -274,7 +274,7 @@ pub fn mix_colors(
                 quantize_u8(a_out),
             )
         }
-        ColorSpace::SrgbLinear => {
+        CssColorMixSpace::SrgbLinear => {
             let r = decode_srgb(c1.r) * w1 + decode_srgb(c2.r) * w2;
             let g = decode_srgb(c1.g) * w1 + decode_srgb(c2.g) * w2;
             let b = decode_srgb(c1.b) * w1 + decode_srgb(c2.b) * w2;
@@ -285,7 +285,7 @@ pub fn mix_colors(
                 quantize_u8(a_out),
             )
         }
-        ColorSpace::Hsl => {
+        CssColorMixSpace::Hsl => {
             let (h1, s1, l1) = srgb_to_hsl(c1);
             let (h2, s2, l2) = srgb_to_hsl(c2);
             let h = interpolate_hue(h1, h2, w2, hue.unwrap_or(HueInterpolation::Shorter));
@@ -357,10 +357,10 @@ pub fn lookup_named_color(name: &str) -> Option<Rgba8> {
     ))
 }
 
-/// Evaluates a parsed [`ColorExpr`] to an 8-bit sRGBA value, optionally resolving `var(--name)`
+/// Evaluates a parsed [`CssColorExpr`] to an 8-bit sRGBA value, optionally resolving `var(--name)`
 /// through `resolve_var`.
 pub fn eval_color_expr<F>(
-    expr: &ColorExpr,
+    expr: &CssColorExpr,
     is_dark: bool,
     resolve_var: &F,
     depth: usize,
@@ -372,19 +372,19 @@ where
         return Err("cyclic `var()` reference while resolving color expression".to_owned());
     }
     match expr {
-        ColorExpr::Hex(rgba) => Ok(*rgba),
-        ColorExpr::Rgb { r, g, b, alpha } => Ok(rgb_to_srgb(*r, *g, *b, *alpha)),
-        ColorExpr::Hsl { h, s, l, alpha } => Ok(hsl_to_srgb(*h, *s, *l, *alpha)),
-        ColorExpr::Oklch { l, c, h, alpha } => Ok(oklch_to_srgb(*l, *c, *h, *alpha)),
-        ColorExpr::Oklab { l, a, b, alpha } => Ok(oklab_to_srgb(*l, *a, *b, *alpha)),
-        ColorExpr::LightDark { light, dark } => {
+        CssColorExpr::Hex(rgba) => Ok(*rgba),
+        CssColorExpr::Rgb { r, g, b, alpha } => Ok(rgb_to_srgb(*r, *g, *b, *alpha)),
+        CssColorExpr::Hsl { h, s, l, alpha } => Ok(hsl_to_srgb(*h, *s, *l, *alpha)),
+        CssColorExpr::Oklch { l, c, h, alpha } => Ok(oklch_to_srgb(*l, *c, *h, *alpha)),
+        CssColorExpr::Oklab { l, a, b, alpha } => Ok(oklab_to_srgb(*l, *a, *b, *alpha)),
+        CssColorExpr::LightDark { light, dark } => {
             if is_dark {
                 eval_color_expr(dark, is_dark, resolve_var, depth + 1)
             } else {
                 eval_color_expr(light, is_dark, resolve_var, depth + 1)
             }
         }
-        ColorExpr::ColorMix {
+        CssColorExpr::ColorMix {
             space,
             hue,
             first,
@@ -401,7 +401,7 @@ where
                 second.percent,
             ))
         }
-        ColorExpr::Var { name, fallback } => {
+        CssColorExpr::Var { name, fallback } => {
             if let Some(res) = resolve_var(name, depth + 1) {
                 match res? {
                     CssValue::Color(c) => {
@@ -411,7 +411,7 @@ where
                         name: next_name,
                         fallback: next_fb,
                     } => {
-                        let chained = ColorExpr::Var {
+                        let chained = CssColorExpr::Var {
                             name: next_name,
                             fallback: next_fb,
                         };
@@ -433,7 +433,7 @@ where
                     fallback: ffb,
                 } = fb.as_ref()
                 {
-                    let wrapped = ColorExpr::Var {
+                    let wrapped = CssColorExpr::Var {
                         name: fnm.clone(),
                         fallback: ffb.clone(),
                     };
@@ -442,17 +442,17 @@ where
             }
             Err(format!("unresolved CSS color variable `{name}`"))
         }
-        ColorExpr::Named(name) => {
+        CssColorExpr::Named(name) => {
             lookup_named_color(name).ok_or_else(|| format!("unsupported CSS named color `{name}`"))
         }
     }
 }
 
 /// Returns `true` when `expr` depends on dark/light polarity or CSS `var(...)`.
-pub fn color_expr_is_dynamic(expr: &ColorExpr) -> bool {
+pub fn color_expr_is_dynamic(expr: &CssColorExpr) -> bool {
     match expr {
-        ColorExpr::LightDark { .. } | ColorExpr::Var { .. } => true,
-        ColorExpr::ColorMix { first, second, .. } => {
+        CssColorExpr::LightDark { .. } | CssColorExpr::Var { .. } => true,
+        CssColorExpr::ColorMix { first, second, .. } => {
             color_expr_is_dynamic(&first.color) || color_expr_is_dynamic(&second.color)
         }
         _ => false,
@@ -460,13 +460,13 @@ pub fn color_expr_is_dynamic(expr: &ColorExpr) -> bool {
 }
 
 /// Returns `true` when `expr` contains a `light-dark(...)` branch.
-pub fn color_expr_uses_light_dark(expr: &ColorExpr) -> bool {
+pub fn color_expr_uses_light_dark(expr: &CssColorExpr) -> bool {
     match expr {
-        ColorExpr::LightDark { .. } => true,
-        ColorExpr::ColorMix { first, second, .. } => {
+        CssColorExpr::LightDark { .. } => true,
+        CssColorExpr::ColorMix { first, second, .. } => {
             color_expr_uses_light_dark(&first.color) || color_expr_uses_light_dark(&second.color)
         }
-        ColorExpr::Var {
+        CssColorExpr::Var {
             fallback: Some(fb), ..
         } => value_uses_light_dark(fb),
         _ => false,

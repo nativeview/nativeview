@@ -1,9 +1,9 @@
 use nativeview_style_syntax::{
-    parse_classes, Axis2D, ColorAlpha, ColorExpr, ColorSpec, ColorValue, CornerCurveKind,
+    parse_classes, Axis2D, ColorAlpha, CssColorExpr, ColorSpec, ColorValue, CornerCurveKind,
     CssLength, CursorValue, EasingKind, FontFamilyKind, FontSizeValue, LengthUnit, LineHeightValue,
     OverflowKind, OverscrollKind, PaletteFamily, PaletteShade, RadiusValue, Rgba8, SemanticColor,
     ShadowKind, SizeValue, StrokeWidth, TextAlignKind, TextDecorationKind, TouchActionKind,
-    TrackingValue, TransformOrigin, TransitionProperty, UserSelectKind, UtilityDecl,
+    TrackingValue, TransformOrigin, TransitionPreset, UserSelectKind, UtilityDecl,
     VisibilityKind, WhiteSpaceKind, WordBreakKind,
 };
 
@@ -123,14 +123,14 @@ fn palette_arbitrary_and_custom_var_colors() {
     assert_eq!(
         u[15],
         &UtilityDecl::BgColor(ColorSpec {
-            color: ColorValue::Arbitrary(ColorExpr::Hex(Rgba8::new(0x1e, 0x29, 0x3b, 0xff))),
+            color: ColorValue::Arbitrary(CssColorExpr::Hex(Rgba8::new(0x1e, 0x29, 0x3b, 0xff))),
             alpha: None
         })
     );
     assert_eq!(
         u[16],
         &UtilityDecl::BgColor(ColorSpec {
-            color: ColorValue::Arbitrary(ColorExpr::Oklch {
+            color: ColorValue::Arbitrary(CssColorExpr::Oklch {
                 l: 0.65,
                 c: 0.22,
                 h: 260.0,
@@ -142,7 +142,7 @@ fn palette_arbitrary_and_custom_var_colors() {
     assert_eq!(
         u[17],
         &UtilityDecl::BgColor(ColorSpec {
-            color: ColorValue::Arbitrary(ColorExpr::Oklch {
+            color: ColorValue::Arbitrary(CssColorExpr::Oklch {
                 l: 0.65,
                 c: 0.22,
                 h: 260.0,
@@ -357,9 +357,9 @@ fn effects_overflow_transform_interaction_and_transitions() {
     assert_eq!(u[40], &UtilityDecl::Isolate(false));
     assert_eq!(u[41], &UtilityDecl::Visibility(VisibilityKind::Visible));
     assert_eq!(u[42], &UtilityDecl::Visibility(VisibilityKind::Invisible));
-    assert_eq!(u[43], &UtilityDecl::Transition(TransitionProperty::Default));
-    assert_eq!(u[44], &UtilityDecl::Transition(TransitionProperty::Colors));
-    assert_eq!(u[48], &UtilityDecl::Transition(TransitionProperty::None));
+    assert_eq!(u[43], &UtilityDecl::Transition(TransitionPreset::Default));
+    assert_eq!(u[44], &UtilityDecl::Transition(TransitionPreset::Colors));
+    assert_eq!(u[48], &UtilityDecl::Transition(TransitionPreset::None));
     assert_eq!(u[49], &UtilityDecl::DurationMs(150.0));
     assert_eq!(u[50], &UtilityDecl::DurationMs(250.0));
     assert_eq!(u[54], &UtilityDecl::Ease(EasingKind::InOut));

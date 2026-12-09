@@ -4,7 +4,7 @@ use crate::classes::layout::parse_size_value;
 use crate::classes::parse_util::{decode_tailwind_underscores, parse_strict_non_neg_f32};
 use crate::classes::utility::{
     Axis2D, CursorValue, EasingKind, OverflowKind, OverscrollKind, ShadowKind, SizeValue,
-    TouchActionKind, TransformOrigin, TransitionProperty, UtilityDecl, VisibilityKind,
+    TouchActionKind, TransformOrigin, TransitionPreset, UtilityDecl, VisibilityKind,
 };
 use crate::error::StyleSyntaxError;
 use crate::span::ByteSpan;
@@ -93,13 +93,13 @@ fn match_static_effect_keyword(raw: &str) -> Option<UtilityDecl> {
         "invisible" => UtilityDecl::Visibility(VisibilityKind::Invisible),
         "collapse" => UtilityDecl::Visibility(VisibilityKind::Collapse),
         // Transition & easing
-        "transition" => UtilityDecl::Transition(TransitionProperty::Default),
-        "transition-colors" => UtilityDecl::Transition(TransitionProperty::Colors),
-        "transition-opacity" => UtilityDecl::Transition(TransitionProperty::Opacity),
-        "transition-transform" => UtilityDecl::Transition(TransitionProperty::Transform),
-        "transition-shadow" => UtilityDecl::Transition(TransitionProperty::Shadow),
-        "transition-all" => UtilityDecl::Transition(TransitionProperty::All),
-        "transition-none" => UtilityDecl::Transition(TransitionProperty::None),
+        "transition" => UtilityDecl::Transition(TransitionPreset::Default),
+        "transition-colors" => UtilityDecl::Transition(TransitionPreset::Colors),
+        "transition-opacity" => UtilityDecl::Transition(TransitionPreset::Opacity),
+        "transition-transform" => UtilityDecl::Transition(TransitionPreset::Transform),
+        "transition-shadow" => UtilityDecl::Transition(TransitionPreset::Shadow),
+        "transition-all" => UtilityDecl::Transition(TransitionPreset::All),
+        "transition-none" => UtilityDecl::Transition(TransitionPreset::None),
         "ease-linear" => UtilityDecl::Ease(EasingKind::Linear),
         "ease-in" => UtilityDecl::Ease(EasingKind::In),
         "ease-out" => UtilityDecl::Ease(EasingKind::Out),

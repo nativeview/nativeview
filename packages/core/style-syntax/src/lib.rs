@@ -33,7 +33,7 @@
 //! Parse a Tailwind CSS v4 / shadcn `@theme` stylesheet:
 //!
 //! ```rust
-//! use nativeview_style_syntax::{parse_css_theme, ColorExpr, CssValue, ThemeScope};
+//! use nativeview_style_syntax::{parse_css_theme, CssColorExpr, CssValue, ThemeScope};
 //!
 //! let css = r#"
 //!     @theme inline {
@@ -49,7 +49,7 @@
 //! assert_eq!(sheet.rules[0].scope, ThemeScope::Theme { inline: true });
 //! assert!(matches!(
 //!     sheet.rules[0].declarations[0].value,
-//!     CssValue::Color(ColorExpr::Oklch { .. })
+//!     CssValue::Color(CssColorExpr::Oklch { .. })
 //! ));
 //! ```
 //!
@@ -81,13 +81,14 @@ pub use classes::color::{
 };
 pub use classes::suggest::{KNOWN_UTILITIES, KNOWN_VARIANTS};
 pub use classes::utility::{
-    AlignItems, AlignSelf, AspectValue, Axis2D, ContainerKind, CornerCurveKind, CursorValue,
-    DisplayKind, EasingKind, FlexDir, FlexShorthand, FlexWrapKind, FontFamilyKind, FontSizeValue,
-    GridLine, GridSpan, GridTemplate, InsetEdge, JustifyContent, LineHeightValue, NamedSizeToken,
-    OverflowKind, OverscrollKind, PositionKind, RadiusValue, ShadowKind, SizeProperty, SizeValue,
-    SpacingEdge, SpacingValue, StrokeWidth, TextAlignKind, TextDecorationKind, TextTransformKind,
-    TouchActionKind, TrackingValue, TransformOrigin, TransitionProperty, UserSelectKind,
-    UtilityDecl, VisibilityKind, WhiteSpaceKind, WordBreakKind, ZIndexValue,
+    AlignItemsKind, AlignSelfKind, AspectValue, Axis2D, ContainerKind, CornerCurveKind,
+    CursorValue, DisplayKind, EasingKind, FlexDir, FlexShorthand, FlexWrapKind, FontFamilyKind,
+    FontSizeValue, GridLineValue, GridSpan, GridTemplate, InsetEdge, JustifyContentKind,
+    LineHeightValue, NamedSizeToken, OverflowKind, OverscrollKind, PositionKind, RadiusValue,
+    ShadowKind, SizeProperty, SizeValue, SpacingEdge, SpacingValue, StrokeWidth, TextAlignKind,
+    TextDecorationKind, TextTransformKind, TouchActionKind, TrackingValue, TransformOrigin,
+    TransitionPreset, UserSelectKind, UtilityDecl, VisibilityKind, WhiteSpaceKind, WordBreakKind,
+    ZIndexValue,
 };
 pub use classes::variant::{
     classify_static_variant, AnchoredFallback, BreakpointVariant, ColorSchemeVariant,
@@ -96,9 +97,9 @@ pub use classes::variant::{
 };
 pub use classes::{iter_whitespace_tokens, parse_class_token, parse_classes, ParsedClass, ParsedClassList};
 pub use css::{
-    parse_color_expr, parse_css_theme, parse_css_value, ColorExpr, ColorMixStop, ColorSpace,
-    CssLength, CssThemeSheet, CssValue, CustomVariantDecl, HueInterpolation, LengthUnit, Rgba8,
-    ThemeDecl, ThemePropKind, ThemeRule, ThemeScope,
+    parse_color_expr, parse_css_theme, parse_css_value, ColorMixStop, CssColorExpr,
+    CssColorMixSpace, CssLength, CssThemeSheet, CssValue, CustomVariantDecl, HueInterpolation,
+    LengthUnit, Rgba8, ThemeDecl, ThemePropKind, ThemeRule, ThemeScope,
 };
 pub use error::{bounded_edit_distance, closest_match, CssParseError, StyleSyntaxError};
 pub use span::{hash_style_key, line_col_at, ByteSpan, LineCol};

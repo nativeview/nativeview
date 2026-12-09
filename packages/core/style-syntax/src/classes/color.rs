@@ -3,10 +3,12 @@
 use crate::classes::parse_util::{
     decode_tailwind_underscores, parse_strict_non_neg_f32, try_parse_custom_var_ref,
 };
-use crate::css::ColorExpr;
 use crate::css::color_expr::parse_color_expr;
+use crate::css::CssColorExpr;
 use crate::error::StyleSyntaxError;
 use crate::span::ByteSpan;
+
+pub use nativeview_tables::style::semantic::SemanticColor;
 
 /// Color specification parsed from `bg-*`, `text-*`, `border-*`, `outline-*`, or `ring-*`.
 #[derive(Debug, Clone, PartialEq)]
@@ -60,155 +62,9 @@ pub enum ColorValue {
         shade: PaletteShade,
     },
     /// Arbitrary CSS color literal (`bg-[#1e293b]`, `bg-[oklch(0.65_0.22_260)]`).
-    Arbitrary(ColorExpr),
+    Arbitrary(CssColorExpr),
     /// Custom CSS variable reference (`bg-[--sidebar]`, `bg-(--sidebar)`, `bg-[var(--sidebar)]`).
     CustomVar(String),
-}
-
-/// Built-in semantic theme color tokens.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum SemanticColor {
-    /// `background`
-    Background,
-    /// `foreground`
-    Foreground,
-    /// `surface`
-    Surface,
-    /// `surface-foreground`
-    SurfaceForeground,
-    /// `card`
-    Card,
-    /// `card-foreground`
-    CardForeground,
-    /// `popover`
-    Popover,
-    /// `popover-foreground`
-    PopoverForeground,
-    /// `sunken`
-    Sunken,
-    /// `muted`
-    Muted,
-    /// `muted-foreground`
-    MutedForeground,
-    /// `subtle`
-    Subtle,
-    /// `subtle-foreground`
-    SubtleForeground,
-    /// `primary`
-    Primary,
-    /// `primary-foreground`
-    PrimaryForeground,
-    /// `secondary`
-    Secondary,
-    /// `secondary-foreground`
-    SecondaryForeground,
-    /// `accent`
-    Accent,
-    /// `accent-foreground`
-    AccentForeground,
-    /// `destructive`
-    Destructive,
-    /// `destructive-foreground`
-    DestructiveForeground,
-    /// `destructive-subtle`
-    DestructiveSubtle,
-    /// `destructive-border`
-    DestructiveBorder,
-    /// `destructive-text`
-    DestructiveText,
-    /// `success`
-    Success,
-    /// `success-foreground`
-    SuccessForeground,
-    /// `success-subtle`
-    SuccessSubtle,
-    /// `success-border`
-    SuccessBorder,
-    /// `success-text`
-    SuccessText,
-    /// `warning`
-    Warning,
-    /// `warning-foreground`
-    WarningForeground,
-    /// `warning-subtle`
-    WarningSubtle,
-    /// `warning-border`
-    WarningBorder,
-    /// `warning-text`
-    WarningText,
-    /// `info`
-    Info,
-    /// `info-foreground`
-    InfoForeground,
-    /// `info-subtle`
-    InfoSubtle,
-    /// `info-border`
-    InfoBorder,
-    /// `info-text`
-    InfoText,
-    /// `border`
-    Border,
-    /// `border-subtle`
-    BorderSubtle,
-    /// `border-strong`
-    BorderStrong,
-    /// `input`
-    Input,
-    /// `ring`
-    Ring,
-}
-
-impl SemanticColor {
-    /// Parses a semantic color token name with zero allocations.
-    pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "background" => Some(Self::Background),
-            "foreground" => Some(Self::Foreground),
-            "surface" => Some(Self::Surface),
-            "surface-foreground" => Some(Self::SurfaceForeground),
-            "card" => Some(Self::Card),
-            "card-foreground" => Some(Self::CardForeground),
-            "popover" => Some(Self::Popover),
-            "popover-foreground" => Some(Self::PopoverForeground),
-            "sunken" => Some(Self::Sunken),
-            "muted" => Some(Self::Muted),
-            "muted-foreground" => Some(Self::MutedForeground),
-            "subtle" => Some(Self::Subtle),
-            "subtle-foreground" => Some(Self::SubtleForeground),
-            "primary" => Some(Self::Primary),
-            "primary-foreground" => Some(Self::PrimaryForeground),
-            "secondary" => Some(Self::Secondary),
-            "secondary-foreground" => Some(Self::SecondaryForeground),
-            "accent" => Some(Self::Accent),
-            "accent-foreground" => Some(Self::AccentForeground),
-            "destructive" => Some(Self::Destructive),
-            "destructive-foreground" => Some(Self::DestructiveForeground),
-            "destructive-subtle" => Some(Self::DestructiveSubtle),
-            "destructive-border" => Some(Self::DestructiveBorder),
-            "destructive-text" => Some(Self::DestructiveText),
-            "success" => Some(Self::Success),
-            "success-foreground" => Some(Self::SuccessForeground),
-            "success-subtle" => Some(Self::SuccessSubtle),
-            "success-border" => Some(Self::SuccessBorder),
-            "success-text" => Some(Self::SuccessText),
-            "warning" => Some(Self::Warning),
-            "warning-foreground" => Some(Self::WarningForeground),
-            "warning-subtle" => Some(Self::WarningSubtle),
-            "warning-border" => Some(Self::WarningBorder),
-            "warning-text" => Some(Self::WarningText),
-            "info" => Some(Self::Info),
-            "info-foreground" => Some(Self::InfoForeground),
-            "info-subtle" => Some(Self::InfoSubtle),
-            "info-border" => Some(Self::InfoBorder),
-            "info-text" => Some(Self::InfoText),
-            "border" => Some(Self::Border),
-            "border-subtle" => Some(Self::BorderSubtle),
-            "border-strong" => Some(Self::BorderStrong),
-            "input" => Some(Self::Input),
-            "ring" => Some(Self::Ring),
-            _ => None,
-        }
-    }
 }
 
 /// Standard Tailwind CSS v4 palette families.
