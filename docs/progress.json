@@ -877,7 +877,8 @@
         "id": "gpu-canvas",
         "category": "graphics",
         "level": "L3",
-        "direct_spec": false,
+        "direct_spec": true,
+        "interface_id": "0x0020",
         "leaves": {
           "skia": "verified"
         },
