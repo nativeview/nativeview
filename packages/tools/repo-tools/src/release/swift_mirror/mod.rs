@@ -25,6 +25,11 @@ const EXCLUDED_COPY_NAMES: &[&str] = &[".DS_Store", ".git", ".build", ".swiftpm"
 /// Private C helper headers that AppleCore `.m` files include from the module's `cxx/include/`.
 const APPLE_CORE_PRIVATE_HEADERS: &[(&str, &str, &[&str])] = &[
     (
+        "NativeViewClipboardAppleCore",
+        "packages/modules/clipboard/cxx/include",
+        &["nv/clipboard/nv_clipboard_policy.generated.h"],
+    ),
+    (
         "NativeViewDesktopMenuAppleCore",
         "packages/modules/desktop-menu/cxx/include",
         &["nv/desktop_menu/helpers_c.h", "nv/desktop_menu/accel_c.h"],
@@ -79,7 +84,8 @@ fn stage_cnv_abi(repo: &Path, stage: &Path) -> Res<()> {
     for h in CNV_ABI_HOST_HEADERS {
         let src = host.join(h);
         if src.is_file() {
-            copy_tree(&src, &dst.join("include/nv/host").join(h), &skip_excluded)?;
+            let text = read(&src)?.replace("#include \"../generated/", "#include \"nv/generated/");
+            write(&dst.join("include/nv/host").join(h), text)?;
         }
     }
     write(
@@ -132,8 +138,8 @@ fn stage_target(repo: &Path, stage: &Path, spec: &TargetSpec) -> Res<()> {
                 continue;
             }
             copy_tree(&src_h, &dst.join(h), &skip_excluded)?;
-            let old = format!("#include \"../../../cxx/include/{h}\"");
-            let new = format!("#include \"{h}\"");
+            let old = format!("\"../../../cxx/include/{h}\"");
+            let new = format!("\"{h}\"");
             rewrite_files(&dst, &["m", "mm", "c", "h"], |t| t.replace(&old, &new))?;
         }
     }

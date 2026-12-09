@@ -23,40 +23,64 @@ pub const WAVE1_NPM_MANIFESTS: &[&str] = &[
     "packages/modules/system-env/js/package.json",
 ];
 
-/// The 29 Wave 1 Dart / Flutter packages (layers 0-4 of `scripts/publish-pub.sh`).
+/// The 50 Wave 1 Dart / Flutter packages (layers 0-4 of `scripts/publish-pub.sh`).
 pub const WAVE1_PUB_MANIFESTS: &[&str] = &[
     "packages/core/host-dart/pubspec.yaml",
     "packages/modules/media-fit/dart/pubspec.yaml",
     "packages/backends/flutter/pubspec.yaml",
+    "packages/modules/button/dart/pubspec.yaml",
     "packages/modules/camera/dart/pubspec.yaml",
     "packages/modules/charts/dart/pubspec.yaml",
+    "packages/modules/checkbox/dart/pubspec.yaml",
     "packages/modules/clipboard/dart/pubspec.yaml",
+    "packages/modules/color-picker/dart/pubspec.yaml",
+    "packages/modules/date-picker/dart/pubspec.yaml",
     "packages/modules/date-text/dart/pubspec.yaml",
     "packages/modules/filesystem/dart/pubspec.yaml",
     "packages/modules/gauge/dart/pubspec.yaml",
     "packages/modules/haptics/dart/pubspec.yaml",
     "packages/modules/image/dart/pubspec.yaml",
     "packages/modules/linking/dart/pubspec.yaml",
+    "packages/modules/notifications/dart/pubspec.yaml",
     "packages/modules/progress/dart/pubspec.yaml",
     "packages/modules/secure-store/dart/pubspec.yaml",
+    "packages/modules/segmented-control/dart/pubspec.yaml",
+    "packages/modules/select/dart/pubspec.yaml",
+    "packages/modules/share/dart/pubspec.yaml",
+    "packages/modules/slider/dart/pubspec.yaml",
+    "packages/modules/stepper/dart/pubspec.yaml",
     "packages/modules/svg/dart/pubspec.yaml",
     "packages/modules/system-env/dart/pubspec.yaml",
     "packages/modules/text-input/dart/pubspec.yaml",
+    "packages/modules/time-picker/dart/pubspec.yaml",
     "packages/modules/toggle/dart/pubspec.yaml",
+    "packages/modules/button/flutter/pubspec.yaml",
     "packages/modules/camera/flutter/pubspec.yaml",
     "packages/modules/charts/flutter/pubspec.yaml",
+    "packages/modules/checkbox/flutter/pubspec.yaml",
+    "packages/modules/clipboard/flutter/pubspec.yaml",
+    "packages/modules/color-picker/flutter/pubspec.yaml",
+    "packages/modules/date-picker/flutter/pubspec.yaml",
     "packages/modules/date-text/flutter/pubspec.yaml",
     "packages/modules/gauge/flutter/pubspec.yaml",
     "packages/modules/image/flutter/pubspec.yaml",
     "packages/modules/progress/flutter/pubspec.yaml",
+    "packages/modules/segmented-control/flutter/pubspec.yaml",
+    "packages/modules/select/flutter/pubspec.yaml",
+    "packages/modules/slider/flutter/pubspec.yaml",
+    "packages/modules/stepper/flutter/pubspec.yaml",
     "packages/modules/svg/flutter/pubspec.yaml",
     "packages/modules/text-input/flutter/pubspec.yaml",
+    "packages/modules/time-picker/flutter/pubspec.yaml",
     "packages/modules/toggle/flutter/pubspec.yaml",
     "packages/tools/test-support/flutter/pubspec.yaml",
     "packages/packs/standard-flutter/pubspec.yaml",
 ];
 
-pub const PODSPEC_MANIFESTS: &[&str] = &["packages/modules/camera/flutter/darwin/nativeview_camera_flutter.podspec"];
+pub const PODSPEC_MANIFESTS: &[&str] = &[
+    "packages/modules/camera/flutter/darwin/nativeview_camera_flutter.podspec",
+    "packages/modules/clipboard/flutter/darwin/nativeview_clipboard_flutter.podspec",
+];
 pub const GRADLE_PROPERTY_FILES: &[&str] = &["gradle/gradle.properties", "gradle.properties"];
 pub const GRADLE_PUBLISH_FILES: &[&str] = &["gradle/publish-settings.gradle.kts", "gradle/publish-build.gradle.kts"];
 pub const GRADLE_PUBLISH_SETTINGS: &str = "gradle/publish-settings.gradle.kts";

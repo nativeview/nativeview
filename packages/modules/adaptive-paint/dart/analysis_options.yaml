@@ -7,6 +7,12 @@ analyzer:
     avoid_js_rounded_ints: error
   exclude:
     - build/**
+    - android/**
+    - ios/**
+    - web/**
+    - windows/**
+    - macos/**
+    - linux/**
 
 linter:
   rules:

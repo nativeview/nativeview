@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Validate .pubignore hygiene and idempotently publish the 29 Wave 1 nativeview_*
+# Validate .pubignore hygiene and idempotently publish the 50 Wave 1 nativeview_*
 # Dart/Flutter packages to pub.dev in strict 5-layer topological order via OIDC.
 # Uses `flutter pub publish` for Flutter SDK packages (`sdk: flutter`) and `dart pub publish`
 # for pure-Dart packages.
@@ -214,46 +214,67 @@ fi
 
 stage_camera_flutter_darwin
 
-echo "Starting Wave 1 pub.dev pipeline (29 packages across 5 layers, version=${VERSION}, dry_run=${DRY_RUN})"
+echo "Starting Wave 1 pub.dev pipeline (50 packages across 5 layers, version=${VERSION}, dry_run=${DRY_RUN})"
 
 # Layer 0 (2 pure-Dart packages with zero internal dependencies)
 publish_layer 0 \
   "nativeview_host:packages/core/host-dart" \
   "nativeview_media_fit_dart:packages/modules/media-fit/dart"
 
-# Layer 1 (16 packages: Flutter backend + 15 pure-Dart modules)
+# Layer 1 (27 packages: Flutter backend + 26 pure-Dart modules)
 publish_layer 1 \
   "nativeview_flutter:packages/backends/flutter" \
+  "nativeview_button_dart:packages/modules/button/dart" \
   "nativeview_camera_dart:packages/modules/camera/dart" \
   "nativeview_charts_dart:packages/modules/charts/dart" \
+  "nativeview_checkbox_dart:packages/modules/checkbox/dart" \
   "nativeview_clipboard_dart:packages/modules/clipboard/dart" \
+  "nativeview_color_picker_dart:packages/modules/color-picker/dart" \
+  "nativeview_date_picker_dart:packages/modules/date-picker/dart" \
   "nativeview_date_text_dart:packages/modules/date-text/dart" \
   "nativeview_filesystem_dart:packages/modules/filesystem/dart" \
   "nativeview_gauge_dart:packages/modules/gauge/dart" \
   "nativeview_haptics_dart:packages/modules/haptics/dart" \
   "nativeview_image_dart:packages/modules/image/dart" \
   "nativeview_linking_dart:packages/modules/linking/dart" \
+  "nativeview_notifications_dart:packages/modules/notifications/dart" \
   "nativeview_progress_dart:packages/modules/progress/dart" \
   "nativeview_secure_store_dart:packages/modules/secure-store/dart" \
+  "nativeview_segmented_control_dart:packages/modules/segmented-control/dart" \
+  "nativeview_select_dart:packages/modules/select/dart" \
+  "nativeview_share_dart:packages/modules/share/dart" \
+  "nativeview_slider_dart:packages/modules/slider/dart" \
+  "nativeview_stepper_dart:packages/modules/stepper/dart" \
   "nativeview_svg_dart:packages/modules/svg/dart" \
   "nativeview_system_env_dart:packages/modules/system-env/dart" \
   "nativeview_text_input_dart:packages/modules/text-input/dart" \
+  "nativeview_time_picker_dart:packages/modules/time-picker/dart" \
   "nativeview_toggle_dart:packages/modules/toggle/dart"
 
 # Layer 2 (1 shared Flutter test-support package depended on by Flutter module dev_dependencies)
 publish_layer 2 \
   "nativeview_flutter_test_support:packages/tools/test-support/flutter"
 
-# Layer 3 (9 Flutter module leaves)
+# Layer 3 (19 Flutter module leaves)
 publish_layer 3 \
+  "nativeview_button_flutter:packages/modules/button/flutter" \
   "nativeview_camera_flutter:packages/modules/camera/flutter" \
   "nativeview_charts_flutter:packages/modules/charts/flutter" \
+  "nativeview_checkbox_flutter:packages/modules/checkbox/flutter" \
+  "nativeview_clipboard_flutter:packages/modules/clipboard/flutter" \
+  "nativeview_color_picker_flutter:packages/modules/color-picker/flutter" \
+  "nativeview_date_picker_flutter:packages/modules/date-picker/flutter" \
   "nativeview_date_text_flutter:packages/modules/date-text/flutter" \
   "nativeview_gauge_flutter:packages/modules/gauge/flutter" \
   "nativeview_image_flutter:packages/modules/image/flutter" \
   "nativeview_progress_flutter:packages/modules/progress/flutter" \
+  "nativeview_segmented_control_flutter:packages/modules/segmented-control/flutter" \
+  "nativeview_select_flutter:packages/modules/select/flutter" \
+  "nativeview_slider_flutter:packages/modules/slider/flutter" \
+  "nativeview_stepper_flutter:packages/modules/stepper/flutter" \
   "nativeview_svg_flutter:packages/modules/svg/flutter" \
   "nativeview_text_input_flutter:packages/modules/text-input/flutter" \
+  "nativeview_time_picker_flutter:packages/modules/time-picker/flutter" \
   "nativeview_toggle_flutter:packages/modules/toggle/flutter"
 
 # Layer 4 (1 Flutter umbrella pack)

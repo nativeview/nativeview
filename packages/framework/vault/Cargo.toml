@@ -3,6 +3,7 @@ name = "nativeview-vault"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
 description = "Cross-platform AEAD encrypted vault, OS keychain master-key management (via nativeview-secure-store), Argon2id portable transfer bundles, and checksummed recovery keys."
 repository.workspace = true
 homepage.workspace = true

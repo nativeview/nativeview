@@ -25,7 +25,9 @@ fn versions_repo(root: &Path, v: &str) {
     for rel in manifests::WAVE1_PUB_MANIFESTS {
         put(root, rel, format!("name: nativeview_test\nversion: {v}\n"));
     }
-    put(root, manifests::PODSPEC_MANIFESTS[0], format!("Pod::Spec.new do |s|\n  s.version = '{v}'\nend\n"));
+    for rel in manifests::PODSPEC_MANIFESTS {
+        put(root, rel, format!("Pod::Spec.new do |s|\n  s.version = '{v}'\nend\n"));
+    }
 }
 
 fn check_versions(root: Option<&Path>, v: &str, strict: bool) -> Run {

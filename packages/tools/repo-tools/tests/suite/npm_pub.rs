@@ -165,7 +165,7 @@ fn npm_stamps_xcframework_sha_in_staging_copy_only() {
 }
 
 #[test]
-fn pub_tool_selection_and_29_wave1_packages() {
+fn pub_tool_selection_and_50_wave1_packages() {
     let d = tmp();
     let dart = d.path().join("pure_dart");
     put(&dart, "pubspec.yaml", "name: nativeview_host\nversion: 0.1.0\nenvironment:\n  sdk: ^3.6.0\n");
@@ -176,23 +176,44 @@ fn pub_tool_selection_and_29_wave1_packages() {
     assert_ne!(nv_repo(&["pub", "tool", s(d.path())], None).code, 0, "missing pubspec.yaml must fail");
 
     let text = get(&repo_root(), "scripts/publish-pub.sh");
-    assert!(text.contains("29 packages across 5 layers"));
+    assert!(text.contains("50 packages across 5 layers"));
     for p in [
         "nativeview_media_fit_dart",
         "nativeview_flutter_test_support",
+        "nativeview_button_dart",
         "nativeview_charts_dart",
+        "nativeview_checkbox_dart",
+        "nativeview_color_picker_dart",
+        "nativeview_date_picker_dart",
         "nativeview_date_text_dart",
         "nativeview_gauge_dart",
         "nativeview_image_dart",
+        "nativeview_notifications_dart",
         "nativeview_progress_dart",
+        "nativeview_segmented_control_dart",
+        "nativeview_select_dart",
+        "nativeview_share_dart",
+        "nativeview_slider_dart",
+        "nativeview_stepper_dart",
         "nativeview_text_input_dart",
+        "nativeview_time_picker_dart",
         "nativeview_toggle_dart",
+        "nativeview_button_flutter",
         "nativeview_charts_flutter",
+        "nativeview_checkbox_flutter",
+        "nativeview_clipboard_flutter",
+        "nativeview_color_picker_flutter",
+        "nativeview_date_picker_flutter",
         "nativeview_date_text_flutter",
         "nativeview_gauge_flutter",
         "nativeview_image_flutter",
         "nativeview_progress_flutter",
+        "nativeview_segmented_control_flutter",
+        "nativeview_select_flutter",
+        "nativeview_slider_flutter",
+        "nativeview_stepper_flutter",
         "nativeview_text_input_flutter",
+        "nativeview_time_picker_flutter",
         "nativeview_toggle_flutter",
     ] {
         assert!(text.contains(&format!("\"{p}:")), "{p}");

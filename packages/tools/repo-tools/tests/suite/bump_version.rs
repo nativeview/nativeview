@@ -138,11 +138,10 @@ nativeview-test-support = {{ path = "../../tools/test-support" }}
         format!("dependencies {{\n  implementation(\"io.github.nativeview:nativeview-camera-android:{version}\")\n}}\n"),
     );
 
-    put(
-        root,
-        "packages/modules/camera/flutter/darwin/nativeview_camera_flutter.podspec",
-        format!("Pod::Spec.new do |s|\n  s.name    = 'nativeview_camera_flutter'\n  s.version = '{version}'\nend\n"),
-    );
+    for rel in manifests::PODSPEC_MANIFESTS {
+        let stem = rel.rsplit('/').next().unwrap_or("pod").trim_end_matches(".podspec");
+        put(root, rel, format!("Pod::Spec.new do |s|\n  s.name    = '{stem}'\n  s.version = '{version}'\nend\n"));
+    }
     put(
         root,
         "packages/modules/camera/apple/NativeViewCameraAppleCore.podspec",

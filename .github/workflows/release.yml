@@ -1284,7 +1284,7 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Unpack generated Dart files & publish 29 packages
+      - name: Unpack generated Dart files & publish 50 packages
         shell: bash
         env:
           VERSION: ${{ needs.verify-and-codegen.outputs.version }}
@@ -1355,7 +1355,7 @@ jobs:
             npm install -g typescript@5.8 --no-audit --no-fund
           fi
 
-      - name: Publish 16 @nativeview/* packages via OIDC + Provenance
+      - name: Publish 17 @nativeview/* packages via OIDC + Provenance
         shell: bash
         env:
           VERSION: ${{ needs.verify-and-codegen.outputs.version }}
