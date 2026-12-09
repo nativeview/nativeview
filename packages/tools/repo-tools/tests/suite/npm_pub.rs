@@ -1,9 +1,11 @@
 //! npm tarball hygiene and native-kit staging, pub.dev helpers, the release smoke script and
 //! final-layer visibility waits.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::common::{get, nv_repo, put, repo_root, script, tmp, Run};
+use nativeview_repo_tools::release::manifests;
 use serde_json::json;
 
 fn s(p: &Path) -> &str {
@@ -165,7 +167,7 @@ fn npm_stamps_xcframework_sha_in_staging_copy_only() {
 }
 
 #[test]
-fn pub_tool_selection_and_50_wave1_packages() {
+fn pub_tool_selection_and_62_wave1_packages() {
     let d = tmp();
     let dart = d.path().join("pure_dart");
     put(&dart, "pubspec.yaml", "name: nativeview_host\nversion: 0.1.0\nenvironment:\n  sdk: ^3.6.0\n");
@@ -176,11 +178,13 @@ fn pub_tool_selection_and_50_wave1_packages() {
     assert_ne!(nv_repo(&["pub", "tool", s(d.path())], None).code, 0, "missing pubspec.yaml must fail");
 
     let text = get(&repo_root(), "scripts/publish-pub.sh");
-    assert!(text.contains("50 packages across 5 layers"));
+    assert!(text.contains("62 packages across 5 layers"));
     for p in [
         "nativeview_media_fit_dart",
         "nativeview_flutter_test_support",
+        "nativeview_blur_dart",
         "nativeview_button_dart",
+        "nativeview_canvas_dart",
         "nativeview_charts_dart",
         "nativeview_checkbox_dart",
         "nativeview_color_picker_dart",
@@ -188,17 +192,23 @@ fn pub_tool_selection_and_50_wave1_packages() {
         "nativeview_date_text_dart",
         "nativeview_gauge_dart",
         "nativeview_image_dart",
+        "nativeview_native_component_dart",
         "nativeview_notifications_dart",
         "nativeview_progress_dart",
         "nativeview_segmented_control_dart",
         "nativeview_select_dart",
+        "nativeview_shader_dart",
         "nativeview_share_dart",
         "nativeview_slider_dart",
         "nativeview_stepper_dart",
         "nativeview_text_input_dart",
         "nativeview_time_picker_dart",
         "nativeview_toggle_dart",
+        "nativeview_video_dart",
+        "nativeview_webview_dart",
+        "nativeview_blur_flutter",
         "nativeview_button_flutter",
+        "nativeview_canvas_flutter",
         "nativeview_charts_flutter",
         "nativeview_checkbox_flutter",
         "nativeview_clipboard_flutter",
@@ -207,17 +217,150 @@ fn pub_tool_selection_and_50_wave1_packages() {
         "nativeview_date_text_flutter",
         "nativeview_gauge_flutter",
         "nativeview_image_flutter",
+        "nativeview_native_component_flutter",
         "nativeview_progress_flutter",
         "nativeview_segmented_control_flutter",
         "nativeview_select_flutter",
+        "nativeview_shader_flutter",
         "nativeview_slider_flutter",
         "nativeview_stepper_flutter",
         "nativeview_text_input_flutter",
         "nativeview_time_picker_flutter",
         "nativeview_toggle_flutter",
+        "nativeview_video_flutter",
+        "nativeview_webview_flutter",
     ] {
         assert!(text.contains(&format!("\"{p}:")), "{p}");
     }
+}
+
+/// Parses `(layer_num, pkg_name, rel_dir)` tuples from `publish_layer <N> ...` blocks in
+/// `scripts/publish-pub.sh`.
+fn parse_publish_pub_layers(script_text: &str) -> Vec<(usize, String, String)> {
+    let mut out = Vec::new();
+    let mut current_layer: Option<usize> = None;
+    for raw in script_text.lines() {
+        let line = raw.trim();
+        if let Some(rest) = line.strip_prefix("publish_layer ") {
+            let token = rest.split_whitespace().next().unwrap_or("");
+            if let Ok(n) = token.parse::<usize>() {
+                current_layer = Some(n);
+            }
+            continue;
+        }
+        let Some(layer) = current_layer else { continue };
+        let stripped = line.trim_end_matches('\\').trim();
+        if let Some(quoted) = stripped.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+            if let Some((pkg, rel_dir)) = quoted.split_once(':') {
+                out.push((layer, pkg.to_string(), rel_dir.to_string()));
+            }
+        }
+        if !line.ends_with('\\') {
+            current_layer = None;
+        }
+    }
+    out
+}
+
+/// Mechanical Wave 1 pub.dev closure guard:
+/// 1. `WAVE1_PUB_MANIFESTS` and `scripts/publish-pub.sh` list the exact same package set.
+/// 2. Zero Wave 1 pubspecs set `publish_to: none`.
+/// 3. Every internal runtime `nativeview_*` dependency of every Wave 1 package is itself in
+///    `WAVE1_PUB_MANIFESTS` (publishable) and published in a strictly earlier layer of
+///    `scripts/publish-pub.sh`.
+/// 4. Every Wave 1 package that ships a `darwin/*.podspec` is tracked in `PODSPEC_MANIFESTS`.
+#[test]
+fn wave1_pub_manifest_closure_and_topological_layer_order() {
+    let root = repo_root();
+    let script_entries = parse_publish_pub_layers(&get(&root, "scripts/publish-pub.sh"));
+    assert_eq!(
+        script_entries.len(),
+        manifests::WAVE1_PUB_MANIFESTS.len(),
+        "scripts/publish-pub.sh entry count ({}) != WAVE1_PUB_MANIFESTS len ({})",
+        script_entries.len(),
+        manifests::WAVE1_PUB_MANIFESTS.len()
+    );
+
+    let mut pkg_to_layer: BTreeMap<String, usize> = BTreeMap::new();
+    let mut script_manifests: BTreeSet<String> = BTreeSet::new();
+    for (layer, pkg, rel_dir) in &script_entries {
+        let manifest_rel = format!("{rel_dir}/pubspec.yaml");
+        assert!(
+            pkg_to_layer.insert(pkg.clone(), *layer).is_none(),
+            "duplicate package {pkg} in scripts/publish-pub.sh"
+        );
+        assert!(
+            script_manifests.insert(manifest_rel.clone()),
+            "duplicate manifest {manifest_rel} in scripts/publish-pub.sh"
+        );
+    }
+
+    let manifest_set: BTreeSet<String> = manifests::WAVE1_PUB_MANIFESTS.iter().map(|s| (*s).to_string()).collect();
+    assert_eq!(
+        manifest_set, script_manifests,
+        "WAVE1_PUB_MANIFESTS and scripts/publish-pub.sh drifted apart"
+    );
+
+    let podspec_set: BTreeSet<&str> = manifests::PODSPEC_MANIFESTS.iter().copied().collect();
+    let mut violations: Vec<String> = Vec::new();
+
+    for manifest_rel in manifests::WAVE1_PUB_MANIFESTS {
+        let text = get(&root, manifest_rel);
+        let doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(&text)
+            .unwrap_or_else(|e| panic!("failed to parse {manifest_rel}: {e}"));
+        let pkg_name = doc
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or_else(|| panic!("{manifest_rel}: missing name"));
+        let Some(&pkg_layer) = pkg_to_layer.get(pkg_name) else {
+            violations.push(format!("{manifest_rel}: package '{pkg_name}' missing from scripts/publish-pub.sh"));
+            continue;
+        };
+        if doc.get("publish_to").and_then(|v| v.as_str()) == Some("none") {
+            violations.push(format!("{manifest_rel} ({pkg_name}): must not set publish_to: none"));
+        }
+
+        if let Some(deps) = doc.get("dependencies").and_then(|v| v.as_mapping()) {
+            for (k, _) in deps {
+                let Some(dep) = k.as_str() else { continue };
+                if !dep.starts_with("nativeview_") {
+                    continue;
+                }
+                match pkg_to_layer.get(dep) {
+                    None => violations.push(format!(
+                        "{manifest_rel} ({pkg_name}, layer {pkg_layer}) depends on internal package '{dep}' which is NOT in WAVE1_PUB_MANIFESTS / scripts/publish-pub.sh"
+                    )),
+                    Some(&dep_layer) if dep_layer >= pkg_layer => violations.push(format!(
+                        "{manifest_rel} ({pkg_name}, layer {pkg_layer}) depends on '{dep}' in layer {dep_layer} (must be < {pkg_layer})"
+                    )),
+                    Some(_) => {}
+                }
+            }
+        }
+
+        let darwin_dir = root.join(manifest_rel.trim_end_matches("/pubspec.yaml")).join("darwin");
+        if darwin_dir.is_dir() {
+            if let Ok(entries) = std::fs::read_dir(&darwin_dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.extension().and_then(|e| e.to_str()) == Some("podspec") {
+                        let rel = path.strip_prefix(&root).expect("rel").to_str().expect("utf8");
+                        if !podspec_set.contains(rel) {
+                            violations.push(format!(
+                                "{rel} belongs to Wave 1 package {pkg_name} but is missing from PODSPEC_MANIFESTS"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "Wave 1 pub.dev closure violations:\n  - {}",
+        violations.join("\n  - ")
+    );
 }
 
 #[test]

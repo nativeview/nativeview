@@ -30,7 +30,7 @@ fn without_changelogs(snap: &BTreeMap<String, String>) -> BTreeMap<String, Strin
     snap.iter().filter(|(k, _)| !k.ends_with("/CHANGELOG.md")).map(|(k, v)| (k.clone(), v.clone())).collect()
 }
 
-const BLUR_PUB: &str = "packages/modules/blur/dart/pubspec.yaml";
+const UNPUBLISHED_PUB: &str = "packages/modules/storage/dart/pubspec.yaml";
 const HOST_DART_PUB: &str = "packages/core/host-dart/pubspec.yaml";
 
 /// A synthetic repository with every manifest kind the bump rewrites, at `version`.
@@ -161,12 +161,12 @@ nativeview-test-support = {{ path = "../../tools/test-support" }}
         ),
     );
 
-    let pubs: Vec<&str> = manifests::WAVE1_PUB_MANIFESTS.iter().copied().chain([BLUR_PUB]).collect();
+    let pubs: Vec<&str> = manifests::WAVE1_PUB_MANIFESTS.iter().copied().chain([UNPUBLISHED_PUB]).collect();
     let ws: String = pubs.iter().map(|rel| format!("  - {}\n", rel.trim_end_matches("/pubspec.yaml"))).collect();
     put(root, "pubspec.yaml", format!("name: _nativeview_workspace\npublish_to: none\n\nenvironment:\n  sdk: ^3.6.0\n\nworkspace:\n{ws}"));
     for rel in pubs {
         let name = format!("nativeview_{}", rel.trim_end_matches("/pubspec.yaml").replace(['/', '-'], "_"));
-        let publish = if rel == BLUR_PUB { "publish_to: none\n" } else { "" };
+        let publish = if rel == UNPUBLISHED_PUB { "publish_to: none\n" } else { "" };
         let mut body = format!(
             "name: {name}\ndescription: >-\n  Built on nativeview_host: ^0.1.0 prose that must stay intact.\nversion: {version}\n{publish}resolution: workspace\n"
         );
@@ -176,7 +176,7 @@ nativeview-test-support = {{ path = "../../tools/test-support" }}
             );
         }
         put(root, rel, body);
-        if rel != BLUR_PUB {
+        if rel != UNPUBLISHED_PUB {
             let cl = if rel == HOST_DART_PUB {
                 format!("# Changelog\n\n## {version}\n\n- Initial release.\n")
             } else {
@@ -257,10 +257,10 @@ fn synthetic_round_trip_with_strict_version_check() {
         assert!(flutter.contains("  Built on nativeview_host: ^0.1.0 prose that must stay intact.\n"));
 
         // An unpublished workspace member moves too, without gaining a CHANGELOG.md.
-        let blur = get(root, BLUR_PUB);
-        assert!(blur.contains(&format!("version: {v}\n")));
-        assert!(blur.contains(&format!("  nativeview_host: ^{v}\n")));
-        assert!(!root.join("packages/modules/blur/dart/CHANGELOG.md").exists());
+        let unpub = get(root, UNPUBLISHED_PUB);
+        assert!(unpub.contains(&format!("version: {v}\n")));
+        assert!(unpub.contains(&format!("  nativeview_host: ^{v}\n")));
+        assert!(!root.join("packages/modules/storage/dart/CHANGELOG.md").exists());
 
         let host_cl = get(root, "packages/core/host-dart/CHANGELOG.md");
         assert!(host_cl.starts_with("# Changelog\n\n"));
@@ -306,7 +306,7 @@ fn dart_changelog_heading_prepend_idempotency_and_check() {
     assert_eq!(snapshot(root), first);
     assert_eq!(first["packages/core/host-dart/CHANGELOG.md"].matches("## 0.1.0-rc.1").count(), 1);
     assert_eq!(first["packages/backends/flutter/CHANGELOG.md"].matches("## 0.1.0-rc.1").count(), 1);
-    assert!(!root.join("packages/modules/blur/dart/CHANGELOG.md").exists());
+    assert!(!root.join("packages/modules/storage/dart/CHANGELOG.md").exists());
 }
 
 #[test]

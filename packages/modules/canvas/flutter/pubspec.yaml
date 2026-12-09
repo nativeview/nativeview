@@ -1,9 +1,16 @@
 name: nativeview_canvas_flutter
 description: >-
   Flutter nv.canvas module leaf: NvCanvasTablePainter and NvDrawListPainter painting
-  flat nv.res.draw_list streams via dart:ui Canvas and generated CanvasTable specs.
+  flat nv.res.draw_list streams via dart:ui Canvas and CanvasTable specs.
 version: 0.1.0-rc.1
-publish_to: none
+repository: https://github.com/nativeview/nativeview
+homepage: https://nativeview.github.io/nativeview
+issue_tracker: https://github.com/nativeview/nativeview/issues
+topics:
+  - nativeview
+  - flutter
+  - canvas
+  - graphics
 
 environment:
   sdk: ^3.6.0

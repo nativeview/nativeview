@@ -1,9 +1,16 @@
 name: nativeview_native_component_flutter
 description: >-
-  Flutter nv.native_component module leaf: NvNativeComponentFlutterOverlay mounting the widget a
-  registered builder makes for each node's component name, with props, events, and a placeholder.
+  Flutter nv.native_component leaf: NvNativeComponentFlutterOverlay mounting registered
+  widgets per component name with props, events, and fallback placeholders.
 version: 0.1.0-rc.1
-publish_to: none
+repository: https://github.com/nativeview/nativeview
+homepage: https://nativeview.github.io/nativeview
+issue_tracker: https://github.com/nativeview/nativeview/issues
+topics:
+  - nativeview
+  - flutter
+  - native-component
+  - interop
 
 environment:
   sdk: ^3.6.0

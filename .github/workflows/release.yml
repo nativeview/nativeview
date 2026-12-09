@@ -1284,7 +1284,7 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Unpack generated Dart files & publish 50 packages
+      - name: Unpack generated Dart files & publish 62 packages
         shell: bash
         env:
           VERSION: ${{ needs.verify-and-codegen.outputs.version }}

@@ -1,9 +1,16 @@
 name: nativeview_blur_flutter
 description: >-
   Flutter nv.blur_surface module leaf: NvBlurTableLayerPainter emitting composited
-  BackdropFilterLayer blur + tint overlays driven by the generated BlurSurfaceTable mirror.
+  BackdropFilterLayer blur and tint overlays driven by BlurSurfaceTable.
 version: 0.1.0-rc.1
-publish_to: none
+repository: https://github.com/nativeview/nativeview
+homepage: https://nativeview.github.io/nativeview
+issue_tracker: https://github.com/nativeview/nativeview/issues
+topics:
+  - nativeview
+  - flutter
+  - blur
+  - graphics
 
 environment:
   sdk: ^3.6.0

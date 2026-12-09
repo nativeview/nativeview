@@ -2,6 +2,7 @@
 # Explicitly un-ignore generated Dart bindings under lib/ (root .gitignore ignores `*.generated.*`).
 !lib/**/*.generated.dart
 !lib/*.generated.dart
+!darwin/Classes/*.generated.swift
 build/
 .dart_tool/
 pubspec.lock

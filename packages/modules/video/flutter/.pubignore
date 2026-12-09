@@ -1,0 +1,12 @@
+# Pub publish ignore rules (replaces package .gitignore during `dart/flutter pub publish`).
+# Explicitly un-ignore generated Dart and Darwin Swift bindings (root .gitignore ignores `*.generated.*`).
+!lib/**/*.generated.dart
+!lib/*.generated.dart
+!darwin/Classes/*.generated.swift
+build/
+.dart_tool/
+pubspec.lock
+test/**/*.generated.dart
+test/generated/
+test/goldens/
+*.iml

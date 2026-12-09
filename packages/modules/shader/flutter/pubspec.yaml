@@ -1,9 +1,16 @@
 name: nativeview_shader_flutter
 description: >-
-  Flutter nv.shader module leaf: NvShaderTablePainter with optional FragmentProgram hook,
-  bounded LRU ui.Image preset rendering cache, clip-to-bounds, and memory-pressure trimming.
+  Flutter nv.shader leaf: NvShaderTablePainter with optional FragmentProgram hook,
+  bounded LRU ui.Image preset cache, clip-to-bounds, and memory-pressure trimming.
 version: 0.1.0-rc.1
-publish_to: none
+repository: https://github.com/nativeview/nativeview
+homepage: https://nativeview.github.io/nativeview
+issue_tracker: https://github.com/nativeview/nativeview/issues
+topics:
+  - nativeview
+  - flutter
+  - shader
+  - graphics
 
 environment:
   sdk: ^3.6.0

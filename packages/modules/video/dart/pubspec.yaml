@@ -1,9 +1,16 @@
 name: nativeview_video_dart
 description: >-
-  Pure-Dart NativeView Direct-First Hybrid FFI Video control-plane leaf (serviceId 0x001C),
-  single-source media URI/playback policy (NvVideoPolicy), and VideoPlayerTable scene reader.
+  Pure-Dart NativeView Video control-plane leaf, media URI and playback policy
+  (NvVideoPolicy), and VideoPlayerTable scene reader.
 version: 0.1.0-rc.1
-publish_to: none
+repository: https://github.com/nativeview/nativeview
+homepage: https://nativeview.github.io/nativeview
+issue_tracker: https://github.com/nativeview/nativeview/issues
+topics:
+  - nativeview
+  - video
+  - media
+  - ffi
 
 environment:
   sdk: ^3.6.0

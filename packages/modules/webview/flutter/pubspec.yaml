@@ -1,9 +1,16 @@
 name: nativeview_webview_flutter
 description: >-
-  Flutter nv.web_view module leaf: NvWebViewTableOverlay mounting native platform views
-  (UiKitView / AndroidView / HtmlElementView) with SSR initial_url bootstrap and live session rebinding.
+  Flutter nv.web_view leaf: NvWebViewTableOverlay mounting native WebView platform
+  views with initial URL bootstrap and live session rebinding.
 version: 0.1.0-rc.1
-publish_to: none
+repository: https://github.com/nativeview/nativeview
+homepage: https://nativeview.github.io/nativeview
+issue_tracker: https://github.com/nativeview/nativeview/issues
+topics:
+  - nativeview
+  - flutter
+  - webview
+  - plugin
 
 environment:
   sdk: ^3.6.0

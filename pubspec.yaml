@@ -10,8 +10,10 @@ workspace:
   - packages/backends/flutter
 
   # Wave 1 Pure-Dart Modules
+  - packages/modules/blur/dart
   - packages/modules/button/dart
   - packages/modules/camera/dart
+  - packages/modules/canvas/dart
   - packages/modules/charts/dart
   - packages/modules/checkbox/dart
   - packages/modules/clipboard/dart
@@ -24,11 +26,13 @@ workspace:
   - packages/modules/image/dart
   - packages/modules/linking/dart
   - packages/modules/media-fit/dart
+  - packages/modules/native-component/dart
   - packages/modules/notifications/dart
   - packages/modules/progress/dart
   - packages/modules/secure-store/dart
   - packages/modules/segmented-control/dart
   - packages/modules/select/dart
+  - packages/modules/shader/dart
   - packages/modules/share/dart
   - packages/modules/slider/dart
   - packages/modules/stepper/dart
@@ -37,10 +41,14 @@ workspace:
   - packages/modules/text-input/dart
   - packages/modules/time-picker/dart
   - packages/modules/toggle/dart
+  - packages/modules/video/dart
+  - packages/modules/webview/dart
 
   # Wave 1 Flutter Module Leaves
+  - packages/modules/blur/flutter
   - packages/modules/button/flutter
   - packages/modules/camera/flutter
+  - packages/modules/canvas/flutter
   - packages/modules/charts/flutter
   - packages/modules/checkbox/flutter
   - packages/modules/clipboard/flutter
@@ -49,15 +57,19 @@ workspace:
   - packages/modules/date-text/flutter
   - packages/modules/gauge/flutter
   - packages/modules/image/flutter
+  - packages/modules/native-component/flutter
   - packages/modules/progress/flutter
   - packages/modules/segmented-control/flutter
   - packages/modules/select/flutter
+  - packages/modules/shader/flutter
   - packages/modules/slider/flutter
   - packages/modules/stepper/flutter
   - packages/modules/svg/flutter
   - packages/modules/text-input/flutter
   - packages/modules/time-picker/flutter
   - packages/modules/toggle/flutter
+  - packages/modules/video/flutter
+  - packages/modules/webview/flutter
 
   # Wave 1 Standard Pack & Test Support
   - packages/packs/standard-flutter
@@ -66,22 +78,10 @@ workspace:
   # Unpublished L1 Modules (publish_to: none)
   - packages/modules/adaptive-paint/dart
   - packages/modules/app-scene/dart
-  - packages/modules/blur/dart
-  - packages/modules/blur/flutter
-  - packages/modules/canvas/dart
-  - packages/modules/canvas/flutter
   - packages/modules/desktop-menu/dart
-  - packages/modules/native-component/dart
-  - packages/modules/native-component/flutter
   - packages/modules/notifications/flutter
-  - packages/modules/shader/dart
-  - packages/modules/shader/flutter
   - packages/modules/share/flutter
   - packages/modules/storage/dart
-  - packages/modules/video/dart
-  - packages/modules/video/flutter
   - packages/modules/web-auth/dart
   - packages/modules/web-auth/flutter
-  - packages/modules/webview/dart
-  - packages/modules/webview/flutter
   - packages/modules/widgets/dart

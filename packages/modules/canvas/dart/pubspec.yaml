@@ -3,7 +3,14 @@ description: >-
   Pure-Dart nv.canvas table mirror (CanvasTable), flat nv.res.draw_list decoder export,
   and DrawList validation/result types.
 version: 0.1.0-rc.1
-publish_to: none
+repository: https://github.com/nativeview/nativeview
+homepage: https://nativeview.github.io/nativeview
+issue_tracker: https://github.com/nativeview/nativeview/issues
+topics:
+  - nativeview
+  - canvas
+  - graphics
+  - drawing
 
 environment:
   sdk: ^3.6.0

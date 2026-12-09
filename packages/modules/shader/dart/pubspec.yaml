@@ -3,7 +3,14 @@ description: >-
   Pure-Dart nv.shader table mirror (ShaderTable), flat nv.res.shader_uniforms and
   nv.res.shader_source codecs, and deterministic CPU preset evaluator.
 version: 0.1.0-rc.1
-publish_to: none
+repository: https://github.com/nativeview/nativeview
+homepage: https://nativeview.github.io/nativeview
+issue_tracker: https://github.com/nativeview/nativeview/issues
+topics:
+  - nativeview
+  - shader
+  - graphics
+  - ui
 
 environment:
   sdk: ^3.6.0
