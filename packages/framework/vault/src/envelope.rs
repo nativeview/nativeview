@@ -3,7 +3,7 @@
 
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
-use chacha20poly1305::{XChaCha20Poly1305, XNonce};
+use chacha20poly1305::XChaCha20Poly1305;
 use hkdf::Hkdf;
 use sha2::Sha256;
 use zeroize::Zeroizing;
@@ -113,10 +113,10 @@ pub fn seal_with_key(
 
     let subkey = derive_domain_subkey(master_key, domain, &nonce)?;
     let full_aad = build_authenticated_aad(&header, domain.as_bytes(), aad);
-    let cipher = XChaCha20Poly1305::new(subkey.as_slice().into());
+    let cipher = XChaCha20Poly1305::new((&*subkey).into());
     let ciphertext = cipher
         .encrypt(
-            XNonce::from_slice(&nonce),
+            (&nonce).into(),
             Payload {
                 msg: plaintext,
                 aad: &full_aad,
@@ -149,10 +149,13 @@ pub fn open_with_key(
 
     let subkey = derive_domain_subkey(master_key, domain, nonce)?;
     let full_aad = build_authenticated_aad(header, domain.as_bytes(), aad);
-    let cipher = XChaCha20Poly1305::new(subkey.as_slice().into());
+    let nonce_arr: &[u8; NONCE_LEN] = nonce
+        .try_into()
+        .map_err(|_| VaultError::InvalidEnvelope("invalid nonce length".to_owned()))?;
+    let cipher = XChaCha20Poly1305::new((&*subkey).into());
     let plaintext = cipher
         .decrypt(
-            XNonce::from_slice(nonce),
+            nonce_arr.into(),
             Payload {
                 msg: ciphertext,
                 aad: &full_aad,
@@ -193,10 +196,10 @@ pub fn seal_portable(
 
     let derived = derive_passphrase_key(passphrase.as_bytes(), &salt, argon_params)?;
     let full_aad = build_authenticated_aad(&header, b"portable", aad);
-    let cipher = XChaCha20Poly1305::new(derived.as_slice().into());
+    let cipher = XChaCha20Poly1305::new((&*derived).into());
     let ciphertext = cipher
         .encrypt(
-            XNonce::from_slice(&nonce),
+            (&nonce).into(),
             Payload {
                 msg: plaintext,
                 aad: &full_aad,
@@ -243,10 +246,13 @@ pub fn open_portable(
 
     let derived = derive_passphrase_key(passphrase.as_bytes(), salt, argon_params)?;
     let full_aad = build_authenticated_aad(header, b"portable", aad);
-    let cipher = XChaCha20Poly1305::new(derived.as_slice().into());
+    let nonce_arr: &[u8; NONCE_LEN] = nonce
+        .try_into()
+        .map_err(|_| VaultError::InvalidEnvelope("invalid nonce length".to_owned()))?;
+    let cipher = XChaCha20Poly1305::new((&*derived).into());
     let plaintext = cipher
         .decrypt(
-            XNonce::from_slice(nonce),
+            nonce_arr.into(),
             Payload {
                 msg: ciphertext,
                 aad: &full_aad,
