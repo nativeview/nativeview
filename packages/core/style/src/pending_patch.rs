@@ -154,6 +154,25 @@ impl PendingStylePatch {
         self
     }
 
+    /// Stages a layout-neutral focus ring (`outline-width` + `outline-color`).
+    #[inline]
+    pub fn ring(self, width: f32, color: nativeview_abi::ColorRgba) -> Self {
+        self.outline(width, color)
+    }
+
+    /// Stages focus-ring offset (`outline-offset`) in logical points.
+    #[inline]
+    pub fn ring_offset(self, px: f32) -> Self {
+        self.outline_offset(px)
+    }
+
+    /// Explicitly removes any focus ring (`outline: 0 transparent; outline-offset: 0`).
+    #[inline]
+    pub fn ring_none(self) -> Self {
+        self.outline(0.0, nativeview_abi::ColorRgba::TRANSPARENT)
+            .outline_offset(0.0)
+    }
+
     pub(crate) fn lower_into(&self, scope: &mut nativeview_store::TempResources<'_>) -> RowPatch {
         use nativeview_tables::clip::ClipShapeRes;
         use nativeview_tables::tables::{

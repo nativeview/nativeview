@@ -64,6 +64,9 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+pub mod color;
+pub mod tokens;
+
 mod apply;
 mod builders;
 mod clear;
@@ -75,9 +78,23 @@ mod merge;
 mod override_mask;
 mod paint;
 mod pending_patch;
+mod spec;
 mod state_builders;
 
 pub use builders::{parse_flex_align, parse_flex_direction, parse_flex_justify};
+pub use color::{
+    apca_contrast, best_foreground, composite, mix_oklab, mix_srgb, relative_luminance,
+    scale_alpha, wcag_contrast, with_alpha, Oklch, MAX_CHROMA,
+};
+pub use spec::{
+    cn, with_thread_style_cache, DynamicStyleFn, IntoStyleSpec, PackedStyle, SlotRecipe,
+    StyleList, StyleSpec, ThemeStyleCache,
+};
+pub use tokens::{
+    radii_from_base, ColorExpr, ColorRef, LengthExpr, PlatformKind, SafeAreaEdge, SemanticColor,
+    SemanticRadius, SemanticShadow, SemanticTextSize, StyleEnv, ThemeOverride, ThemeValues,
+    TokenId, TokenValue, DEFAULT_TEXT_SIZES,
+};
 pub use pending_patch::{
     PendingContainerRule, PendingResponsiveRule, PendingStateRule, PendingStylePatch,
 };

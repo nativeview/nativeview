@@ -1,0 +1,503 @@
+//! Composable [`StyleSpec`] / [`StyleList`] / [`IntoStyleSpec`], pre-baked [`PackedStyle`],
+//! [`SlotRecipe`] trait, bounded O(1) [`ThemeStyleCache`], and focus-ring helpers on
+//! [`TypedStyle`].
+
+mod packed;
+
+use std::cell::RefCell;
+use std::fmt;
+use std::sync::Arc;
+
+use nativeview_abi::hash::HashMap;
+use nativeview_abi::ColorRgba;
+
+use crate::tokens::{StyleEnv, ThemeValues};
+use crate::TypedStyle;
+
+pub use packed::PackedStyle;
+
+/// Focus-ring ergonomic helpers mapped directly onto layout-neutral `outline`
+/// (`[INV:ui-focus-ring-outline]`).
+impl TypedStyle {
+    /// Sets a layout-neutral focus ring (`outline-width` + `outline-color`).
+    #[inline]
+    pub fn ring(self, width: f32, color: ColorRgba) -> Self {
+        self.outline(width, color)
+    }
+
+    /// Sets the focus ring width in logical points (`outline-width`).
+    #[inline]
+    pub fn ring_width(self, width: f32) -> Self {
+        self.outline_width(width)
+    }
+
+    /// Sets the focus ring color (`outline-color`).
+    #[inline]
+    pub fn ring_color(self, color: ColorRgba) -> Self {
+        self.outline_color(color)
+    }
+
+    /// Sets the gap between the node's border edge and its focus ring (`outline-offset`).
+    #[inline]
+    pub fn ring_offset(self, px: f32) -> Self {
+        self.outline_offset(px)
+    }
+
+    /// Explicitly removes any focus ring (`outline: 0 transparent; outline-offset: 0`).
+    #[inline]
+    pub fn ring_none(self) -> Self {
+        self.outline(0.0, ColorRgba::TRANSPARENT).outline_offset(0.0)
+    }
+}
+
+/// Shared thread-safe dynamic style resolver closure used by [`StyleSpec::Dynamic`].
+pub type DynamicStyleFn = Arc<dyn Fn(&ThemeValues, &StyleEnv) -> TypedStyle + Send + Sync>;
+
+/// Unified style specification supporting static, owned, pre-packed, and theme-reactive styles.
+#[derive(Clone)]
+pub enum StyleSpec {
+    /// No style properties set.
+    Empty,
+    /// Borrowed static [`TypedStyle`] with zero allocations.
+    Static(&'static TypedStyle),
+    /// Owned [`TypedStyle`] value (boxed so [`StyleSpec`] stays compact at 24 bytes).
+    Owned(Box<TypedStyle>),
+    /// Shared pre-baked [`PackedStyle`] (`Arc::ptr_eq` diff skip).
+    Packed(Arc<PackedStyle>),
+    /// Theme- and environment-dependent function pointer with stable `id` for [`ThemeStyleCache`].
+    Themed {
+        /// Deterministic 64-bit style expression identifier (`xxh64`).
+        id: u64,
+        /// Pure resolver evaluated once per `(id, theme.epoch, env_hash)`.
+        resolve: fn(&ThemeValues, &StyleEnv) -> TypedStyle,
+    },
+    /// Dynamically composed theme/environment resolver closure.
+    Dynamic(DynamicStyleFn),
+}
+
+impl Default for StyleSpec {
+    #[inline]
+    fn default() -> Self {
+        Self::Empty
+    }
+}
+
+impl fmt::Debug for StyleSpec {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Empty => f.write_str("StyleSpec::Empty"),
+            Self::Static(s) => f.debug_tuple("StyleSpec::Static").field(s).finish(),
+            Self::Owned(s) => f.debug_tuple("StyleSpec::Owned").field(s).finish(),
+            Self::Packed(p) => f.debug_tuple("StyleSpec::Packed").field(p).finish(),
+            Self::Themed { id, .. } => f
+                .debug_struct("StyleSpec::Themed")
+                .field("id", id)
+                .finish_non_exhaustive(),
+            Self::Dynamic(_) => f.write_str("StyleSpec::Dynamic(<fn>)"),
+        }
+    }
+}
+
+impl StyleSpec {
+    /// Returns `true` when this spec is [`Self::Empty`].
+    #[inline]
+    pub const fn is_empty(&self) -> bool {
+        matches!(self, Self::Empty)
+    }
+
+    /// Returns `true` when resolving this spec depends on [`ThemeValues`] or [`StyleEnv`].
+    #[inline]
+    pub const fn is_theme_dependent(&self) -> bool {
+        matches!(self, Self::Themed { .. } | Self::Dynamic(_))
+    }
+
+    /// Resolves this spec into a concrete [`TypedStyle`] for `(theme, env)`.
+    pub fn resolve(&self, theme: &ThemeValues, env: &StyleEnv) -> TypedStyle {
+        match self {
+            Self::Empty => TypedStyle::new(),
+            Self::Static(s) => (*s).clone(),
+            Self::Owned(s) => (**s).clone(),
+            Self::Packed(p) => p.style().clone(),
+            Self::Themed { resolve, .. } => resolve(theme, env),
+            Self::Dynamic(f) => f(theme, env),
+        }
+    }
+
+    /// Resolves this spec into an `Arc<PackedStyle>`, caching [`Self::Themed`] results in `cache`
+    /// keyed by `(id, theme.epoch, env.env_hash())` and reusing [`Self::Packed`] without cloning.
+    pub fn resolve_cached(
+        &self,
+        cache: &ThemeStyleCache,
+        theme: &ThemeValues,
+        env: &StyleEnv,
+    ) -> Arc<PackedStyle> {
+        match self {
+            Self::Packed(p) => Arc::clone(p),
+            Self::Themed { id, resolve } => cache.get_or_resolve(*id, theme, env, *resolve),
+            Self::Empty => packed::empty_packed_arc(),
+            Self::Static(s) => PackedStyle::new_arc((*s).clone()),
+            Self::Owned(s) => PackedStyle::new_arc((**s).clone()),
+            Self::Dynamic(f) => PackedStyle::new_arc(f(theme, env)),
+        }
+    }
+
+    /// Merges `other` on top of `self` (last-writer-wins per property).
+    ///
+    /// Static + static merges eagerly via O(1) bitmask [`TypedStyle::merge`] with zero dynamic
+    /// closure allocation; theme-dependent specs compose cleanly into [`Self::Dynamic`].
+    pub fn merge(self, other: StyleSpec) -> StyleSpec {
+        match (self, other) {
+            (Self::Empty, rhs) => rhs,
+            (lhs, Self::Empty) => lhs,
+            (lhs, rhs) if !lhs.is_theme_dependent() && !rhs.is_theme_dependent() => {
+                let mut base = lhs.into_static_owned();
+                match &rhs {
+                    Self::Static(s) => {
+                        base.merge(s);
+                    }
+                    Self::Owned(s) => {
+                        base.merge(s);
+                    }
+                    Self::Packed(p) => {
+                        base.merge(p.style());
+                    }
+                    Self::Empty | Self::Themed { .. } | Self::Dynamic(_) => {}
+                }
+                Self::Owned(Box::new(base))
+            }
+            (lhs, rhs) => Self::Dynamic(Arc::new(move |theme, env| {
+                let mut base = lhs.resolve(theme, env);
+                let overlay = rhs.resolve(theme, env);
+                base.merge(&overlay);
+                base
+            })),
+        }
+    }
+
+    /// Merges an iterator of [`StyleSpec`] values left-to-right.
+    pub fn merge_all(specs: impl IntoIterator<Item = StyleSpec>) -> StyleSpec {
+        specs
+            .into_iter()
+            .fold(StyleSpec::Empty, |acc, next| acc.merge(next))
+    }
+
+    #[inline]
+    fn into_static_owned(self) -> TypedStyle {
+        match self {
+            Self::Empty => TypedStyle::new(),
+            Self::Static(s) => s.clone(),
+            Self::Owned(s) => *s,
+            Self::Packed(p) => p.style().clone(),
+            Self::Themed { .. } | Self::Dynamic(_) => TypedStyle::new(),
+        }
+    }
+}
+
+/// Composable ordered list of [`StyleSpec`] layers folded left-to-right via O(1) bitmask merge.
+#[derive(Debug, Clone, Default)]
+pub struct StyleList {
+    spec: StyleSpec,
+}
+
+impl StyleList {
+    /// Creates an empty [`StyleList`].
+    #[inline]
+    pub const fn new() -> Self {
+        Self {
+            spec: StyleSpec::Empty,
+        }
+    }
+
+    /// Appends `item` on top of this list (last-writer-wins).
+    #[inline]
+    pub fn push(mut self, item: impl IntoStyleSpec) -> Self {
+        self.spec = self.spec.merge(item.into_style_spec());
+        self
+    }
+
+    /// Conditionally appends `item()` when `condition` is `true`.
+    #[inline]
+    pub fn push_if<S: IntoStyleSpec>(self, condition: bool, item: impl FnOnce() -> S) -> Self {
+        if condition {
+            self.push(item())
+        } else {
+            self
+        }
+    }
+
+    /// Returns `true` when no style layers have been added.
+    #[inline]
+    pub const fn is_empty(&self) -> bool {
+        self.spec.is_empty()
+    }
+
+    /// Returns `true` when any layer depends on [`ThemeValues`] or [`StyleEnv`].
+    #[inline]
+    pub const fn is_theme_dependent(&self) -> bool {
+        self.spec.is_theme_dependent()
+    }
+
+    /// Consumes this list and returns its folded [`StyleSpec`].
+    #[inline]
+    pub fn into_spec(self) -> StyleSpec {
+        self.spec
+    }
+
+    /// Resolves all merged layers for `(theme, env)`.
+    #[inline]
+    pub fn resolve(&self, theme: &ThemeValues, env: &StyleEnv) -> TypedStyle {
+        self.spec.resolve(theme, env)
+    }
+}
+
+impl From<StyleList> for StyleSpec {
+    #[inline]
+    fn from(list: StyleList) -> Self {
+        list.spec
+    }
+}
+
+impl FromIterator<StyleSpec> for StyleList {
+    fn from_iter<T: IntoIterator<Item = StyleSpec>>(iter: T) -> Self {
+        Self {
+            spec: StyleSpec::merge_all(iter),
+        }
+    }
+}
+
+/// Conversion into [`StyleSpec`] enabling zero-string-parsing `cn(...)` composition across
+/// [`TypedStyle`], [`StyleSpec`], [`Option`], and tuples up to 6 elements.
+pub trait IntoStyleSpec {
+    /// Converts `self` into a [`StyleSpec`].
+    fn into_style_spec(self) -> StyleSpec;
+}
+
+impl IntoStyleSpec for StyleSpec {
+    #[inline]
+    fn into_style_spec(self) -> StyleSpec {
+        self
+    }
+}
+
+impl IntoStyleSpec for StyleList {
+    #[inline]
+    fn into_style_spec(self) -> StyleSpec {
+        self.spec
+    }
+}
+
+impl IntoStyleSpec for TypedStyle {
+    #[inline]
+    fn into_style_spec(self) -> StyleSpec {
+        StyleSpec::Owned(Box::new(self))
+    }
+}
+
+impl IntoStyleSpec for &'static TypedStyle {
+    #[inline]
+    fn into_style_spec(self) -> StyleSpec {
+        StyleSpec::Static(self)
+    }
+}
+
+impl IntoStyleSpec for PackedStyle {
+    #[inline]
+    fn into_style_spec(self) -> StyleSpec {
+        StyleSpec::Packed(Arc::new(self))
+    }
+}
+
+impl IntoStyleSpec for Arc<PackedStyle> {
+    #[inline]
+    fn into_style_spec(self) -> StyleSpec {
+        StyleSpec::Packed(self)
+    }
+}
+
+impl<T: IntoStyleSpec> IntoStyleSpec for Option<T> {
+    #[inline]
+    fn into_style_spec(self) -> StyleSpec {
+        match self {
+            Some(v) => v.into_style_spec(),
+            None => StyleSpec::Empty,
+        }
+    }
+}
+
+macro_rules! impl_into_style_spec_tuple {
+    ($first:ident $(, $rest:ident)+) => {
+        impl<$first: IntoStyleSpec, $($rest: IntoStyleSpec),+> IntoStyleSpec for ($first, $($rest),+) {
+            #[inline]
+            #[allow(non_snake_case)]
+            fn into_style_spec(self) -> StyleSpec {
+                let ($first, $($rest),+) = self;
+                let mut acc = $first.into_style_spec();
+                $(
+                    acc = acc.merge($rest.into_style_spec());
+                )+
+                acc
+            }
+        }
+    };
+}
+
+impl_into_style_spec_tuple!(A, B);
+impl_into_style_spec_tuple!(A, B, C);
+impl_into_style_spec_tuple!(A, B, C, D);
+impl_into_style_spec_tuple!(A, B, C, D, E);
+impl_into_style_spec_tuple!(A, B, C, D, E, F);
+
+/// Composes any [`IntoStyleSpec`] value (including tuples and `Option`s) into one [`StyleSpec`]
+/// via O(1) bitmask merges — zero string parsing, zero regexes.
+#[inline]
+pub fn cn(items: impl IntoStyleSpec) -> StyleSpec {
+    items.into_style_spec()
+}
+
+/// Multi-part component slot recipe contract implemented by `recipe!`-generated skins.
+pub trait SlotRecipe {
+    /// Struct holding one [`StyleSpec`] per named component slot.
+    type Slots;
+    /// Variant selection parameters for this recipe.
+    type Variants: Default;
+
+    /// Optional static list of slot names (used for `data-slot` emission and debugging).
+    const SLOT_NAMES: &'static [&'static str] = &[];
+
+    /// Resolves all slot styles for `variants`.
+    fn resolve_slots(&self, variants: &Self::Variants) -> Self::Slots;
+
+    /// Resolves all slot styles using `Self::Variants::default()`.
+    #[inline]
+    fn default_slots(&self) -> Self::Slots {
+        self.resolve_slots(&Self::Variants::default())
+    }
+}
+
+/// Composite cache key `(expr_id, theme_epoch, env_hash)` for [`ThemeStyleCache`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct ThemeCacheKey {
+    expr_id: u64,
+    theme_epoch: u64,
+    env_hash: u64,
+}
+
+/// Bounded O(1) cache mapping `(expr_id, theme.epoch, env.env_hash()) -> Arc<PackedStyle>`.
+///
+/// Cache hits perform zero heap allocations (`FxHashMap::get` + `Arc::clone`). When full, stale
+/// epochs are evicted first before falling back to a full clear so memory stays strictly bounded.
+pub struct ThemeStyleCache {
+    max_entries: usize,
+    entries: RefCell<HashMap<ThemeCacheKey, Arc<PackedStyle>>>,
+}
+
+impl fmt::Debug for ThemeStyleCache {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ThemeStyleCache")
+            .field("max_entries", &self.max_entries)
+            .field("len", &self.len())
+            .finish()
+    }
+}
+
+impl Default for ThemeStyleCache {
+    #[inline]
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ThemeStyleCache {
+    /// Default maximum number of cached [`PackedStyle`] entries per scope.
+    pub const DEFAULT_MAX_ENTRIES: usize = 1024;
+
+    /// Creates a [`ThemeStyleCache`] with [`Self::DEFAULT_MAX_ENTRIES`].
+    #[inline]
+    pub fn new() -> Self {
+        Self::with_capacity(Self::DEFAULT_MAX_ENTRIES)
+    }
+
+    /// Creates a [`ThemeStyleCache`] bounded to at most `max_entries` (minimum `1`).
+    #[inline]
+    pub fn with_capacity(max_entries: usize) -> Self {
+        Self {
+            max_entries: max_entries.max(1),
+            entries: RefCell::new(HashMap::default()),
+        }
+    }
+
+    /// Returns the number of cached entries currently held.
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.entries.borrow().len()
+    }
+
+    /// Returns `true` when the cache is empty.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.entries.borrow().is_empty()
+    }
+
+    /// Returns the maximum capacity bound of this cache.
+    #[inline]
+    pub const fn max_entries(&self) -> usize {
+        self.max_entries
+    }
+
+    /// Removes all cached entries while retaining map capacity.
+    #[inline]
+    pub fn clear(&self) {
+        self.entries.borrow_mut().clear();
+    }
+
+    /// Looks up `(id, theme.epoch, env.env_hash())` in O(1) (0 heap allocations on hit), or
+    /// resolves via `resolve`, packs, inserts, and returns the cached `Arc<PackedStyle>`.
+    #[inline]
+    pub fn get_or_resolve(
+        &self,
+        id: u64,
+        theme: &ThemeValues,
+        env: &StyleEnv,
+        resolve: fn(&ThemeValues, &StyleEnv) -> TypedStyle,
+    ) -> Arc<PackedStyle> {
+        self.get_or_resolve_with(id, theme, env, resolve)
+    }
+
+    /// Generic closure counterpart to [`Self::get_or_resolve`].
+    pub fn get_or_resolve_with(
+        &self,
+        id: u64,
+        theme: &ThemeValues,
+        env: &StyleEnv,
+        resolve: impl FnOnce(&ThemeValues, &StyleEnv) -> TypedStyle,
+    ) -> Arc<PackedStyle> {
+        let key = ThemeCacheKey {
+            expr_id: id,
+            theme_epoch: theme.epoch,
+            env_hash: env.env_hash(),
+        };
+        if let Some(hit) = self.entries.borrow().get(&key) {
+            return Arc::clone(hit);
+        }
+        let packed = PackedStyle::new_arc(resolve(theme, env));
+        let mut map = self.entries.borrow_mut();
+        if map.len() >= self.max_entries {
+            map.retain(|k, _| k.theme_epoch == key.theme_epoch);
+            if map.len() >= self.max_entries {
+                map.clear();
+            }
+        }
+        map.insert(key, Arc::clone(&packed));
+        packed
+    }
+}
+
+thread_local! {
+    static THREAD_STYLE_CACHE: ThemeStyleCache = ThemeStyleCache::new();
+}
+
+/// Runs `f` with access to the current thread's bounded [`ThemeStyleCache`].
+#[inline]
+pub fn with_thread_style_cache<R>(f: impl FnOnce(&ThemeStyleCache) -> R) -> R {
+    THREAD_STYLE_CACHE.with(f)
+}

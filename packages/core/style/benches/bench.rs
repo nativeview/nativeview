@@ -3,7 +3,12 @@ use std::hint::black_box;
 use criterion::{criterion_group, criterion_main, Criterion};
 use nativeview_abi::ColorRgba;
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
-use nativeview_style::{StyleOverrideMask, TypedStyle};
+use nativeview_style::color::mix_oklab;
+use nativeview_style::tokens::{
+    ColorRef, LengthExpr, PlatformKind, SafeAreaEdge, SemanticColor, SemanticRadius, StyleEnv,
+    ThemeValues, TokenId,
+};
+use nativeview_style::{cn, StyleOverrideMask, ThemeStyleCache, TypedStyle};
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::register_core_tables;
 use nativeview_tables::StylePatchExt;
@@ -40,5 +45,80 @@ fn bench_style_masked_apply(c: &mut Criterion) {
     });
 }
 
-criterion_group!(benches, bench_style_masked_apply);
+fn bench_token_resolution_and_cache(c: &mut Criterion) {
+    let theme = ThemeValues::dark();
+    let env = StyleEnv {
+        platform: PlatformKind::Ios,
+        safe_insets: [47.0, 0.0, 34.0, 0.0],
+        dpr: 3.0,
+        text_scale: 1.15,
+        density_scale: 1.0,
+        ..StyleEnv::default()
+    };
+
+    let color_expr = ColorRef::Semantic(SemanticColor::Primary).alpha(0.8);
+    let len_expr = LengthExpr::CalcAdd {
+        base_safe: SafeAreaEdge::Top,
+        offset_px: 12.0,
+    };
+
+    c.bench_function("token_resolve_color_and_length", |b| {
+        b.iter(|| {
+            let col = black_box(&color_expr).resolve(black_box(&theme));
+            let px = black_box(&len_expr).resolve_px(black_box(&theme), black_box(&env));
+            black_box((col, px))
+        });
+    });
+
+    let primary = theme.color(SemanticColor::Primary);
+    let surface = theme.color(SemanticColor::Surface);
+    c.bench_function("color_mix_oklab", |b| {
+        b.iter(|| mix_oklab(black_box(primary), black_box(surface), black_box(0.65)));
+    });
+
+    fn resolve_card(t: &ThemeValues, e: &StyleEnv) -> TypedStyle {
+        TypedStyle::col()
+            .padding(LengthExpr::SpaceStep(4.0).resolve_px(t, e))
+            .radius(LengthExpr::Radius(SemanticRadius::Lg).resolve_px(t, e))
+            .bg(t.color(SemanticColor::Card))
+            .color(t.color(SemanticColor::CardForeground))
+    }
+
+    let cache = ThemeStyleCache::new();
+    let expr_id = TokenId::of("bench.card").raw();
+    let _ = cache.get_or_resolve(expr_id, &theme, &env, resolve_card);
+
+    c.bench_function("theme_style_cache_hit", |b| {
+        b.iter(|| {
+            black_box(cache.get_or_resolve(
+                black_box(expr_id),
+                black_box(&theme),
+                black_box(&env),
+                resolve_card,
+            ))
+        });
+    });
+
+    let base_s = TypedStyle::row().padding(12.0).gap(8.0).radius(8.0);
+    let active_s = TypedStyle::new()
+        .bg(primary)
+        .color(theme.color(SemanticColor::PrimaryForeground));
+    let extra_s = TypedStyle::new().opacity(0.95);
+
+    c.bench_function("style_spec_cn_tuple_merge", |b| {
+        b.iter(|| {
+            black_box(cn((
+                black_box(&base_s).clone(),
+                Some(black_box(&active_s).clone()),
+                black_box(&extra_s).clone(),
+            )))
+        });
+    });
+}
+
+criterion_group!(
+    benches,
+    bench_style_masked_apply,
+    bench_token_resolution_and_cache
+);
 criterion_main!(benches);
