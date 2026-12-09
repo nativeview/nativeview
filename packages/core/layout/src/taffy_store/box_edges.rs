@@ -538,8 +538,7 @@ impl StoreLayoutEngine for TaffyStoreLayout {
         store: &NodeStore,
         root: NodeId,
         id: NodeId,
-        known_w: Option<f32>,
-        known_h: Option<f32>,
+        known_size: (Option<f32>, Option<f32>),
         viewport: Viewport,
         interaction: Option<&InteractionTracker>,
     ) -> Option<(f32, f32)> {
@@ -548,8 +547,7 @@ impl StoreLayoutEngine for TaffyStoreLayout {
             store,
             root,
             id,
-            known_w,
-            known_h,
+            known_size,
             viewport,
             interaction,
         )

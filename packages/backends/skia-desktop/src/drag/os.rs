@@ -299,7 +299,7 @@ pub(crate) fn write_ghost_overlay(
 impl nativeview_backend_skia::PaintLayer for DragGhostLayer {
     fn paint(&self, skia_surface: &nativeview_backend_skia::SkiaCanvas, scale_factor: f32) {
         use nativeview_abi::ColorRgba;
-        use nativeview_backend_skia::gpu::skia_primitives::draw_bitmap_text_skia;
+        use nativeview_backend_skia::gpu::skia_primitives::{draw_bitmap_text_skia, TextDrawParams};
         use nativeview_backend_skia::TextAlign;
         use nativeview_engine::LayoutRect;
         use skia_safe::{Color, Paint, PaintStyle, RRect, Rect};
@@ -373,12 +373,14 @@ impl nativeview_backend_skia::PaintLayer for DragGhostLayer {
         draw_bitmap_text_skia(
             skia_surface,
             &mut fill_paint,
-            LayoutRect { x: pill_x + 6.0, y: pill_y + 3.0, width: text_w, height: 14.0 },
-            shown,
-            12.0,
-            400,
-            TextAlign::Left,
-            ColorRgba::rgba(248, 250, 252, 255),
+            &TextDrawParams {
+                rect: LayoutRect { x: pill_x + 6.0, y: pill_y + 3.0, width: text_w, height: 14.0 },
+                text: shown,
+                font_size: 12.0,
+                font_weight: 400,
+                text_align: TextAlign::Left,
+                color: ColorRgba::rgba(248, 250, 252, 255),
+            },
         );
         skia_surface.restore_to_count(saved);
     }

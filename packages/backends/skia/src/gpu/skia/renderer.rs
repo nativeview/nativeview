@@ -18,7 +18,8 @@ use crate::gpu::renderer_cache::SkiaRendererCaches;
 use crate::gpu::sanitize_scale_factor;
 use super::graphics::draw_rounded_rect_gradient_curved;
 use super::primitives::{
-    draw_border_rrect, draw_fill_rrect, draw_shadow_cached, draw_text_cached, FramePaints,
+    draw_border_rrect, draw_fill_rrect, draw_inset_shadow_cached, draw_shadow_cached,
+    draw_text_cached, FramePaints, ShadowDrawParams, TextDrawParams,
 };
 use crate::text::{CosmicTextEngine, TextAlign};
 use crate::{DisplayList, PaintOp};
@@ -306,35 +307,31 @@ impl SkiaCanvasRenderer {
                     inset,
                     corner_curve,
                 } => {
+                    let shadow = ShadowDrawParams {
+                        rect: *rect,
+                        radius: *radius,
+                        offset_x: *offset_x,
+                        offset_y: *offset_y,
+                        blur_radius: *blur_radius,
+                        spread_radius: *spread_radius,
+                        color: *color,
+                        corner_curve: *corner_curve,
+                    };
                     if *inset {
-                        crate::gpu::skia_primitives::draw_inset_shadow_cached(
+                        draw_inset_shadow_cached(
                             canvas,
                             &mut caches,
                             &mut paints.shadow,
-                            *rect,
-                            *radius,
+                            &shadow,
                             *border_width,
-                            *offset_x,
-                            *offset_y,
-                            *blur_radius,
-                            *spread_radius,
-                            *color,
-                            *corner_curve,
                         );
                     } else {
                         draw_shadow_cached(
                             canvas,
                             &mut caches,
                             &mut paints.shadow,
-                            *rect,
-                            *radius,
-                            *offset_x,
-                            *offset_y,
-                            *blur_radius,
-                            *spread_radius,
-                            *color,
+                            &shadow,
                             context_tag == 0,
-                            *corner_curve,
                         );
                     }
                 }
@@ -407,12 +404,14 @@ impl SkiaCanvasRenderer {
                         &self.text_engine,
                         &mut caches,
                         &mut paints.text,
-                        *rect,
-                        text,
-                        *font_size,
-                        *font_weight,
-                        *text_align,
-                        *color,
+                        &TextDrawParams {
+                            rect: *rect,
+                            text,
+                            font_size: *font_size,
+                            font_weight: *font_weight,
+                            text_align: *text_align,
+                            color: *color,
+                        },
                     );
                 }
                 PaintOp::DrawParagraph { rect, paragraph } => {
@@ -421,8 +420,7 @@ impl SkiaCanvasRenderer {
                         &self.font_mgr,
                         &self.text_engine,
                         &mut caches,
-                        &mut paints.fill,
-                        &mut paints.text,
+                        &mut paints,
                         *rect,
                         paragraph,
                     );
@@ -546,9 +544,18 @@ impl SkiaCanvasRenderer {
         let mut caches = self.caches.borrow_mut();
         caches.sync_font_epoch(self.text_engine.font_epoch());
         let c = &mut *caches;
+        let mut ctx = crate::gpu::text_blob::TypefaceResolveCtx {
+            font_mgr: &self.font_mgr,
+            text_engine: &self.text_engine,
+            base_typefaces: &mut c.base_typefaces,
+            hits: &mut c.stats.typeface_hits,
+            misses: &mut c.stats.typeface_misses,
+        };
         crate::table_system::draw_shaped_or_bitmap(
-            canvas, &self.font_mgr, &self.text_engine, &mut c.base_typefaces, &mut c.shaped_scratch,
-            &mut c.stats.typeface_hits, &mut c.stats.typeface_misses, banner, 10.0 + pad_x, text_y, style,
+            canvas,
+            &mut ctx,
+            &mut c.shaped_scratch,
+            &crate::table_system::StyledTextDraw::plain(banner, 10.0 + pad_x, text_y, style),
         );
 
         canvas.restore_to_count(saved);
@@ -564,16 +571,16 @@ impl SkiaCanvasRenderer {
         wrap_width: Option<f32>,
         align_width: f32,
     ) -> Option<skia_safe::TextBlob> {
-        self.caches.borrow_mut().get_or_build_text_blob(
-            &self.font_mgr,
-            &self.text_engine,
-            text,
+        let params = crate::text_cache::TextLayoutParams::new(
             font_size,
             font_weight,
             text_align,
             wrap_width,
             align_width,
-        )
+        );
+        self.caches
+            .borrow_mut()
+            .get_or_build_text_blob(&self.font_mgr, &self.text_engine, text, params)
     }
 
     #[cfg(test)]

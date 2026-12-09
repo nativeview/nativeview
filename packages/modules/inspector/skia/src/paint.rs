@@ -2,7 +2,7 @@
 //! implementing [`nativeview_backend_skia::PaintLayer`].
 
 use nativeview_backend_skia::gpu::sanitize_scale_factor;
-use nativeview_backend_skia::gpu::skia_primitives::draw_bitmap_text_skia;
+use nativeview_backend_skia::gpu::skia_primitives::{draw_bitmap_text_skia, TextDrawParams};
 use nativeview_backend_skia::{to_skia_color, PaintLayer, TextAlign};
 use skia_safe::{Canvas, Paint, PaintStyle, RRect, Rect};
 
@@ -111,12 +111,14 @@ pub fn paint_inspector_overlays(
             draw_bitmap_text_skia(
                 canvas,
                 &mut fill_paint,
-                lay.text_rect,
-                text,
-                lbl.font_size,
-                400,
-                TextAlign::Left,
-                lbl.fg,
+                &TextDrawParams {
+                    rect: lay.text_rect,
+                    text,
+                    font_size: lbl.font_size,
+                    font_weight: 400,
+                    text_align: TextAlign::Left,
+                    color: lbl.fg,
+                },
             );
         }
 

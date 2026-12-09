@@ -91,46 +91,99 @@ pub(crate) fn ios_dynamic_framework_rustc_args(framework_name: &str, release: bo
     args
 }
 
+/// Inputs describing a `--dry-run` plan for building a dynamic iOS `.framework` XCFramework.
+pub(super) struct IosXcframeworkPlan<'a> {
+    pub krate: &'a DynamicFrameworkCrate<'a>,
+    pub framework_name: &'a str,
+    pub out_dir: &'a Path,
+    pub staging_root: &'a Path,
+    pub release: bool,
+    pub platforms: &'a ExportPlatformSelection,
+    pub min_ios: &'a str,
+}
+
+/// Inputs for compiling a Rust `cdylib` crate into a dynamic iOS `.framework` XCFramework.
+pub(super) struct IosXcframeworkBuild<'a> {
+    pub krate: &'a DynamicFrameworkCrate<'a>,
+    pub framework_name: &'a str,
+    pub bundle_id: &'a str,
+    pub version: &'a str,
+    pub xcf_out: &'a Path,
+    pub staging_root: &'a Path,
+    pub release: bool,
+    pub platforms: &'a ExportPlatformSelection,
+    pub min_ios: &'a str,
+}
+
+/// Inputs for formatting Android CMake configure flags for a host kit library.
+pub(super) struct AndroidCmakeConfig<'a> {
+    pub source_dir: &'a Path,
+    pub build_dir: &'a Path,
+    pub ndk_root: &'a Path,
+    pub abi: AndroidAbi,
+    pub min_sdk: u32,
+    pub release: bool,
+    pub modules: &'a [String],
+    pub prebuilt_runtime_lib: &'a Path,
+    pub prebuilt_image_lib: &'a Path,
+    pub use_ninja: bool,
+}
+
+/// Inputs for building a component crate's mobile native libraries (`<Mod>Core.xcframework` + `.so`).
+pub(super) struct ComponentMobileLibsBuild<'a> {
+    pub app: &'a AppContext,
+    pub manifest: &'a NvManifest,
+    pub ctx: &'a ExportContext,
+    pub out_dir: &'a Path,
+    pub release: bool,
+    pub platforms: &'a ExportPlatformSelection,
+    pub min_ios: &'a str,
+}
+
+/// Inputs for building `libnv_android_shell.so` + `libnativeview_image.so` for a host kit ABI.
+pub(super) struct KitAndroidShellBuild<'a> {
+    pub sdk_root: &'a NvSdkRoot,
+    pub target_dir: &'a Path,
+    pub kit_dir: &'a Path,
+    pub min_sdk: u32,
+    pub release: bool,
+    pub modules: &'a [String],
+    pub ndk: &'a Path,
+    pub abi: AndroidAbi,
+}
+
 /// Appends the deterministic `--dry-run` plan for building a dynamic iOS `.framework` XCFramework.
 /// Never probes host `rustup` targets so `--dry-run` output stays identical across machines.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn append_ios_xcframework_plan(
-    out: &mut String,
-    krate: &DynamicFrameworkCrate<'_>,
-    framework_name: &str,
-    out_dir: &Path,
-    staging_root: &Path,
-    release: bool,
-    platforms: &ExportPlatformSelection,
-    min_ios: &str,
-) {
-    if !platforms.has_ios() {
+pub(super) fn append_ios_xcframework_plan(out: &mut String, spec: &IosXcframeworkPlan<'_>) {
+    if !spec.platforms.has_ios() {
         out.push_str("  skip (iOS not selected in --platforms)\n\n");
         return;
     }
-    let rustc_args = ios_dynamic_framework_rustc_args(framework_name, release);
+    let rustc_args = ios_dynamic_framework_rustc_args(spec.framework_name, spec.release);
     for (enabled, triple) in [
-        (platforms.ios_sim, IOS_SIM_RUST_TARGET),
-        (platforms.ios_sim, IOS_SIM_X86_64_RUST_TARGET),
-        (platforms.ios_device, IOS_DEVICE_RUST_TARGET),
+        (spec.platforms.ios_sim, IOS_SIM_RUST_TARGET),
+        (spec.platforms.ios_sim, IOS_SIM_X86_64_RUST_TARGET),
+        (spec.platforms.ios_device, IOS_DEVICE_RUST_TARGET),
     ] {
         if !enabled {
             continue;
         }
-        let cmd = ios_cdylib_spec(krate, triple, release, None, min_ios)
+        let cmd = ios_cdylib_spec(spec.krate, triple, spec.release, None, spec.min_ios)
             .cargo_args_with_rustc(&rustc_args)
             .join(" ");
         out.push_str(&format!("  cmd  cargo {cmd}\n"));
     }
-    if platforms.ios_sim {
+    if spec.platforms.ios_sim {
         out.push_str(&format!(
-            "  cmd  lipo -create ... -output {}/universal-sim/{framework_name}\n",
-            staging_root.display()
+            "  cmd  lipo -create ... -output {}/universal-sim/{}\n",
+            spec.staging_root.display(),
+            spec.framework_name,
         ));
     }
     out.push_str(&format!(
-        "  cmd  xcodebuild -create-xcframework -framework ... -output {}/ios/{framework_name}.xcframework\n\n",
-        out_dir.display()
+        "  cmd  xcodebuild -create-xcframework -framework ... -output {}/ios/{}.xcframework\n\n",
+        spec.out_dir.display(),
+        spec.framework_name,
     ));
 }
 
@@ -291,84 +344,74 @@ fn build_ios_cdylib_target(
     )
 }
 
-/// Compiles `krate` as a dynamic `.framework` XCFramework (Simulator and/or Device slices) at `xcf_out`.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn build_ios_dynamic_xcframework(
-    krate: &DynamicFrameworkCrate<'_>,
-    framework_name: &str,
-    bundle_id: &str,
-    version: &str,
-    xcf_out: &Path,
-    staging_root: &Path,
-    release: bool,
-    platforms: &ExportPlatformSelection,
-    min_ios: &str,
-) -> Result<PathBuf, String> {
-    let rustc_args = ios_dynamic_framework_rustc_args(framework_name, release);
+/// Compiles `spec.krate` as a dynamic `.framework` XCFramework (Simulator and/or Device slices) at `spec.xcf_out`.
+pub(super) fn build_ios_dynamic_xcframework(spec: &IosXcframeworkBuild<'_>) -> Result<PathBuf, String> {
+    let rustc_args = ios_dynamic_framework_rustc_args(spec.framework_name, spec.release);
     let mut xcf_args = vec!["-create-xcframework".to_owned()];
 
-    if platforms.ios_sim {
+    if spec.platforms.ios_sim {
         let sdkroot = resolve_apple_sdk("iphonesimulator")?;
         let sim_arm64 = build_ios_cdylib_target(
-            krate, IOS_SIM_RUST_TARGET, release, &sdkroot, min_ios, &rustc_args,
+            spec.krate, IOS_SIM_RUST_TARGET, spec.release, &sdkroot, spec.min_ios, &rustc_args,
         )?;
-        let sim_dylib = if has_rust_target_installed(IOS_SIM_X86_64_RUST_TARGET, krate.workspace_root)
-        {
-            let sim_x64 = build_ios_cdylib_target(
-                krate, IOS_SIM_X86_64_RUST_TARGET, release, &sdkroot, min_ios, &rustc_args,
-            )?;
-            let fat_dir = staging_root.join("universal-sim");
-            fs::create_dir_all(&fat_dir)
-                .map_err(|e| format!("failed to create '{}': {e}", fat_dir.display()))?;
-            let fat_bin = fat_dir.join(framework_name);
-            run_checked(
-                "lipo",
-                &[
-                    "-create".to_owned(),
-                    sim_arm64.display().to_string(),
-                    sim_x64.display().to_string(),
-                    "-output".to_owned(),
-                    fat_bin.display().to_string(),
-                ],
-            )?;
-            fat_bin
-        } else {
-            eprintln!(
-                "warning: Rust target '{IOS_SIM_X86_64_RUST_TARGET}' is not installed; building arm64-only iOS Simulator slice. Run `rustup target add {IOS_SIM_X86_64_RUST_TARGET}` for universal Simulator support."
-            );
-            sim_arm64
-        };
+        let sim_dylib =
+            if has_rust_target_installed(IOS_SIM_X86_64_RUST_TARGET, spec.krate.workspace_root) {
+                let sim_x64 = build_ios_cdylib_target(
+                    spec.krate, IOS_SIM_X86_64_RUST_TARGET, spec.release, &sdkroot, spec.min_ios,
+                    &rustc_args,
+                )?;
+                let fat_dir = spec.staging_root.join("universal-sim");
+                fs::create_dir_all(&fat_dir)
+                    .map_err(|e| format!("failed to create '{}': {e}", fat_dir.display()))?;
+                let fat_bin = fat_dir.join(spec.framework_name);
+                run_checked(
+                    "lipo",
+                    &[
+                        "-create".to_owned(),
+                        sim_arm64.display().to_string(),
+                        sim_x64.display().to_string(),
+                        "-output".to_owned(),
+                        fat_bin.display().to_string(),
+                    ],
+                )?;
+                fat_bin
+            } else {
+                eprintln!(
+                    "warning: Rust target '{IOS_SIM_X86_64_RUST_TARGET}' is not installed; building arm64-only iOS Simulator slice. Run `rustup target add {IOS_SIM_X86_64_RUST_TARGET}` for universal Simulator support."
+                );
+                sim_arm64
+            };
         let sim_fw = assemble_ios_framework_slice(
-            &staging_root.join("ios-sim"), framework_name, bundle_id, version, min_ios,
-            "iPhoneSimulator", &sim_dylib,
+            &spec.staging_root.join("ios-sim"), spec.framework_name, spec.bundle_id, spec.version,
+            spec.min_ios, "iPhoneSimulator", &sim_dylib,
         )?;
         xcf_args.extend(["-framework".to_owned(), sim_fw.display().to_string()]);
     }
 
-    if platforms.ios_device {
+    if spec.platforms.ios_device {
         let sdkroot = resolve_apple_sdk("iphoneos")?;
         let device_dylib = build_ios_cdylib_target(
-            krate, IOS_DEVICE_RUST_TARGET, release, &sdkroot, min_ios, &rustc_args,
+            spec.krate, IOS_DEVICE_RUST_TARGET, spec.release, &sdkroot, spec.min_ios, &rustc_args,
         )?;
         let dev_fw = assemble_ios_framework_slice(
-            &staging_root.join("ios-device"), framework_name, bundle_id, version, min_ios,
-            "iPhoneOS", &device_dylib,
+            &spec.staging_root.join("ios-device"), spec.framework_name, spec.bundle_id,
+            spec.version, spec.min_ios, "iPhoneOS", &device_dylib,
         )?;
         xcf_args.extend(["-framework".to_owned(), dev_fw.display().to_string()]);
     }
 
-    if let Some(parent) = xcf_out.parent() {
+    if let Some(parent) = spec.xcf_out.parent() {
         fs::create_dir_all(parent)
             .map_err(|e| format!("failed to create '{}': {e}", parent.display()))?;
     }
-    if xcf_out.exists() {
-        fs::remove_dir_all(xcf_out)
-            .map_err(|e| format!("failed to replace '{}': {e}", xcf_out.display()))?;
+    if spec.xcf_out.exists() {
+        fs::remove_dir_all(spec.xcf_out)
+            .map_err(|e| format!("failed to replace '{}': {e}", spec.xcf_out.display()))?;
     }
-    xcf_args.extend(["-output".to_owned(), xcf_out.display().to_string()]);
-    println!("==> Bundling {}...", xcf_out.display());
+    xcf_args.extend(["-output".to_owned(), spec.xcf_out.display().to_string()]);
+    println!("==> Bundling {}...", spec.xcf_out.display());
     run_checked("xcodebuild", &xcf_args)?;
-    Ok(xcf_out.to_path_buf())
+    Ok(spec.xcf_out.to_path_buf())
 }
 
 pub(super) fn android_host_cache_dir(
@@ -384,88 +427,70 @@ pub(super) fn android_host_cache_dir(
         .join(format!("android-{}-{profile}-{key}", abi.jni_dir()))
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn android_cmake_configure_args(
-    source_dir: &Path,
-    build_dir: &Path,
-    ndk_root: &Path,
-    abi: AndroidAbi,
-    min_sdk: u32,
-    release: bool,
-    modules: &[String],
-    prebuilt_runtime_lib: &Path,
-    prebuilt_image_lib: &Path,
-    use_ninja: bool,
-) -> Vec<String> {
-    let toolchain = ndk_root.join("build").join("cmake").join("android.toolchain.cmake");
+pub(super) fn android_cmake_configure_args(cfg: &AndroidCmakeConfig<'_>) -> Vec<String> {
+    let toolchain = cfg.ndk_root.join("build").join("cmake").join("android.toolchain.cmake");
     let mut args = vec![
         "-S".to_owned(),
-        source_dir.display().to_string(),
+        cfg.source_dir.display().to_string(),
         "-B".to_owned(),
-        build_dir.display().to_string(),
+        cfg.build_dir.display().to_string(),
     ];
-    if use_ninja {
+    if cfg.use_ninja {
         args.push("-G".to_owned());
         args.push("Ninja".to_owned());
     }
     args.push(format!("-DCMAKE_TOOLCHAIN_FILE={}", toolchain.display()));
-    args.push(format!("-DANDROID_ABI={}", abi.jni_dir()));
-    args.push(format!("-DANDROID_PLATFORM=android-{min_sdk}"));
-    args.push(format!("-DCMAKE_BUILD_TYPE={}", cmake_build_type(release)));
+    args.push(format!("-DANDROID_ABI={}", cfg.abi.jni_dir()));
+    args.push(format!("-DANDROID_PLATFORM=android-{}", cfg.min_sdk));
+    args.push(format!("-DCMAKE_BUILD_TYPE={}", cmake_build_type(cfg.release)));
     args.push("-DNV_SKIP_CODEGEN=ON".to_owned());
-    args.push(format!("-DNV_RUNTIME_PREBUILT_LIB={}", prebuilt_runtime_lib.display()));
-    args.push(format!("-DNV_IMAGE_CACHE_PREBUILT_LIB={}", prebuilt_image_lib.display()));
-    args.push(format!("-DNV_MODULES={}", modules.join(";")));
+    args.push(format!("-DNV_RUNTIME_PREBUILT_LIB={}", cfg.prebuilt_runtime_lib.display()));
+    args.push(format!("-DNV_IMAGE_CACHE_PREBUILT_LIB={}", cfg.prebuilt_image_lib.display()));
+    args.push(format!("-DNV_MODULES={}", cfg.modules.join(";")));
     args
 }
 
 /// Builds ONLY the thin component crate's native libraries: `<Mod>Core.xcframework` (dynamic iOS
 /// `.framework`) and `lib<crate>.so` (Android). Shared `NvRuntime.xcframework` and
 /// `libnv_android_shell.so` live in `@nativeview/rn` / `@nativeview/nitro-ui`.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn build_component_mobile_native_libs(
-    app: &AppContext,
-    manifest: &NvManifest,
-    ctx: &ExportContext,
-    out_dir: &Path,
-    release: bool,
-    platforms: &ExportPlatformSelection,
-    min_ios: &str,
+    spec: &ComponentMobileLibsBuild<'_>,
 ) -> Result<Vec<String>, String> {
     let mut notes = Vec::new();
-    let framework_name = ios_core_framework_name(&ctx.ios_module_name);
-    run_ios_if_supported(platforms, "iOS .xcframework", &mut notes, || {
-        let xcf_target_dir = ios_xcf_target_dir(&app.target_directory, min_ios);
-        let staging_root = ios_xcf_staging_dir(&app.target_directory, &framework_name, min_ios);
+    let framework_name = ios_core_framework_name(&spec.ctx.ios_module_name);
+    run_ios_if_supported(spec.platforms, "iOS .xcframework", &mut notes, || {
+        let xcf_target_dir = ios_xcf_target_dir(&spec.app.target_directory, spec.min_ios);
+        let staging_root =
+            ios_xcf_staging_dir(&spec.app.target_directory, &framework_name, spec.min_ios);
         let krate = DynamicFrameworkCrate {
-            manifest_path: &app.manifest_path,
-            working_dir: &app.manifest_dir,
-            package: &app.package_name,
-            package_id: &app.package_id,
-            artifact_name: &app.lib_name,
-            locked: app.has_lockfile,
+            manifest_path: &spec.app.manifest_path,
+            working_dir: &spec.app.manifest_dir,
+            package: &spec.app.package_name,
+            package_id: &spec.app.package_id,
+            artifact_name: &spec.app.lib_name,
+            locked: spec.app.has_lockfile,
             target_dir: &xcf_target_dir,
-            workspace_root: &app.workspace_root,
+            workspace_root: &spec.app.workspace_root,
         };
-        let bundle_id = format!("io.github.nativeview.export.{}", ctx.ios_module_name.replace('_', "-"));
-        let xcf_out = out_dir.join("ios").join(format!("{framework_name}.xcframework"));
-        build_ios_dynamic_xcframework(
-            &krate,
-            &framework_name,
-            &bundle_id,
-            &ctx.version,
-            &xcf_out,
-            &staging_root,
-            release,
-            platforms,
-            min_ios,
-        )
+        let bundle_id = format!("io.github.nativeview.export.{}", spec.ctx.ios_module_name.replace('_', "-"));
+        let xcf_out = spec.out_dir.join("ios").join(format!("{framework_name}.xcframework"));
+        build_ios_dynamic_xcframework(&IosXcframeworkBuild {
+            krate: &krate,
+            framework_name: &framework_name,
+            bundle_id: &bundle_id,
+            version: &spec.ctx.version,
+            xcf_out: &xcf_out,
+            staging_root: &staging_root,
+            release: spec.release,
+            platforms: spec.platforms,
+            min_ios: spec.min_ios,
+        })
     })?;
     run_android_if_ndk(
-        platforms,
+        spec.platforms,
         "android: skipped native .so build (Android NDK not detected; pass --platforms android after installing NDK)",
         &mut notes,
-        |ndk, abi| build_component_android_so(app, manifest, ctx, out_dir, release, ndk, abi),
+        |ndk, abi| build_component_android_so(spec, ndk, abi),
     )?;
     Ok(notes)
 }
@@ -534,15 +559,12 @@ fn android_cargo_env(ndk: &Path, abi: AndroidAbi, min_sdk: u32) -> Result<BTreeM
 }
 
 fn build_component_android_so(
-    app: &AppContext,
-    manifest: &NvManifest,
-    ctx: &ExportContext,
-    out_dir: &Path,
-    release: bool,
+    build: &ComponentMobileLibsBuild<'_>,
     ndk: &Path,
     abi: AndroidAbi,
 ) -> Result<PathBuf, String> {
-    let env_map = android_cargo_env(ndk, abi, manifest.android.min_sdk)?;
+    let app = build.app;
+    let env_map = android_cargo_env(ndk, abi, build.manifest.android.min_sdk)?;
     println!("==> Building '{}' cdylib for Android {}...", app.package_name, abi.jni_dir());
     let spec = BuildArtifactSpec {
         manifest_path: Some(app.manifest_path.clone()),
@@ -555,64 +577,62 @@ fn build_component_android_so(
         target_triple: Some(abi.rust_triple().to_owned()),
         no_default_features: false,
         features: Vec::new(),
-        release,
+        release: build.release,
         locked: app.has_lockfile,
         target_dir: Some(app.target_directory.clone()),
         env: env_map,
         expected_suffix: ".so".to_owned(),
     };
-    let app_so = if release {
-        let strip_args = vec!["-C".to_owned(), "strip=debuginfo".to_owned()];
-        build_artifact_with_rustc_args(&spec, &strip_args)?
+    let app_so = if build.release {
+        build_artifact_with_rustc_args(&spec, &["-C".to_owned(), "strip=debuginfo".to_owned()])?
     } else {
         build_artifact(&spec)?
     };
-    let dst = out_dir
+    let dst = build.out_dir
         .join("android/src/main/jniLibs")
         .join(abi.jni_dir())
-        .join(format!("lib{}.so", ctx.crate_lib_stem));
+        .join(format!("lib{}.so", build.ctx.crate_lib_stem));
     copy_file_ensuring_parent(&app_so, &dst)?;
     Ok(dst)
 }
 
 /// Builds `libnv_android_shell.so` + `libnativeview_image.so` for one Android ABI into a host kit.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn build_kit_android_shell_so(
-    sdk_root: &NvSdkRoot,
-    target_dir: &Path,
-    kit_dir: &Path,
-    min_sdk: u32,
-    release: bool,
-    modules: &[String],
-    ndk: &Path,
-    abi: AndroidAbi,
-) -> Result<PathBuf, String> {
-    let env_map = android_cargo_env(ndk, abi, min_sdk)?;
-    println!("==> Building nativeview-runtime + nativeview-image + libnv_android_shell.so for Android {}...", abi.jni_dir());
+pub(super) fn build_kit_android_shell_so(cfg: &KitAndroidShellBuild<'_>) -> Result<PathBuf, String> {
+    let env_map = android_cargo_env(cfg.ndk, cfg.abi, cfg.min_sdk)?;
+    println!("==> Building nativeview-runtime + nativeview-image + libnv_android_shell.so for Android {}...", cfg.abi.jni_dir());
     let rt_lib = build_artifact(&android_runtime_spec_for_target(
-        sdk_root.path(), target_dir, abi.rust_triple(), release, env_map.clone(),
+        cfg.sdk_root.path(), cfg.target_dir, cfg.abi.rust_triple(), cfg.release, env_map.clone(),
     ))?;
     let image_so = build_artifact_with_rustc_args(
-        &android_image_cabi_spec_for_target(sdk_root.path(), target_dir, abi.rust_triple(), release, env_map),
+        &android_image_cabi_spec_for_target(cfg.sdk_root.path(), cfg.target_dir, cfg.abi.rust_triple(), cfg.release, env_map),
         &android_image_cabi_rustc_args(),
     )?;
 
-    let source_dir = sdk_root.path().join("hosts/android-shell");
-    let build_dir = android_host_cache_dir(target_dir, abi, release, modules);
+    let source_dir = cfg.sdk_root.path().join("hosts/android-shell");
+    let build_dir = android_host_cache_dir(cfg.target_dir, cfg.abi, cfg.release, cfg.modules);
     let use_ninja = has_ninja_on_path();
     reset_stale_cmake_cache(&build_dir, &source_dir, expected_cmake_generator(use_ninja))?;
-    let cfg_args = android_cmake_configure_args(
-        &source_dir, &build_dir, ndk, abi, min_sdk, release, modules, &rt_lib, &image_so, use_ninja,
-    );
+    let cfg_args = android_cmake_configure_args(&AndroidCmakeConfig {
+        source_dir: &source_dir,
+        build_dir: &build_dir,
+        ndk_root: cfg.ndk,
+        abi: cfg.abi,
+        min_sdk: cfg.min_sdk,
+        release: cfg.release,
+        modules: cfg.modules,
+        prebuilt_runtime_lib: &rt_lib,
+        prebuilt_image_lib: &image_so,
+        use_ninja,
+    });
     run_checked("cmake", &cfg_args)?;
-    let bld_args = cmake_build_args(&build_dir, "nv_android_shell", release, false);
+    let bld_args = cmake_build_args(&build_dir, "nv_android_shell", cfg.release, false);
     run_checked("cmake", &bld_args)?;
 
-    let shell_so = locate_cmake_shell_binary(&build_dir, "libnv_android_shell", release, ".so")
+    let shell_so = locate_cmake_shell_binary(&build_dir, "libnv_android_shell", cfg.release, ".so")
         .ok_or_else(|| {
             format!("built Android shell library libnv_android_shell.so not found under '{}'", build_dir.display())
         })?;
-    let jni_dir = kit_dir.join("android/src/main/jniLibs").join(abi.jni_dir());
+    let jni_dir = cfg.kit_dir.join("android/src/main/jniLibs").join(cfg.abi.jni_dir());
     stage_kit_android_jni_libs(&shell_so, &image_so, &jni_dir)
 }
 

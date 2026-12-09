@@ -215,16 +215,15 @@ pub trait StoreLayoutEngine: Send {
     }
 
     /// Re-lays out a hoisted overlay subtree `id` constrained to matched dimensions
-    /// `(known_w, known_h)` (for `Overlay::size_match`), returning the resolved `(width, height)`
-    /// so overlay children (`width: 100%` rows, wrapped text) lay out at the matched size.
-    #[allow(clippy::too_many_arguments)]
+    /// `known_size = (known_w, known_h)` (for `Overlay::size_match`), returning the resolved
+    /// `(width, height)` so overlay children (`width: 100%` rows, wrapped text) lay out at the
+    /// matched size.
     fn relayout_overlay_with_size(
         &mut self,
         _store: &NodeStore,
         _root: NodeId,
         _id: NodeId,
-        _known_w: Option<f32>,
-        _known_h: Option<f32>,
+        _known_size: (Option<f32>, Option<f32>),
         _viewport: Viewport,
         _interaction: Option<&InteractionTracker>,
     ) -> Option<(f32, f32)> {
@@ -398,20 +397,11 @@ impl<L: StoreLayoutEngine + ?Sized> StoreLayoutEngine for Box<L> {
         store: &NodeStore,
         root: NodeId,
         id: NodeId,
-        known_w: Option<f32>,
-        known_h: Option<f32>,
+        known_size: (Option<f32>, Option<f32>),
         viewport: Viewport,
         interaction: Option<&InteractionTracker>,
     ) -> Option<(f32, f32)> {
-        (**self).relayout_overlay_with_size(
-            store,
-            root,
-            id,
-            known_w,
-            known_h,
-            viewport,
-            interaction,
-        )
+        (**self).relayout_overlay_with_size(store, root, id, known_size, viewport, interaction)
     }
 
     fn has_in_tree_anchors(&self) -> bool {

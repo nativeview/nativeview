@@ -8,7 +8,7 @@ use skia_safe::{surfaces, BlurStyle, ClipOp, Color, MaskFilter, Paint, PaintStyl
 
 use super::renderer_cache::{SkiaRendererCaches, MAX_SHADOW_TILES, MAX_SHADOW_TILE_BYTES};
 use super::shadow_geometry::{plan_shadow_nine_slice, MAX_SHADOW_TILE_SIDE};
-use super::skia_primitives::{draw_shadow_cached, FramePaints};
+use super::skia_primitives::{draw_shadow_cached, FramePaints, ShadowDrawParams};
 use super::skia_renderer::to_skia_color;
 use super::{CpuSkiaSurface, MemoryPressureLevel};
 use crate::{DisplayList, PaintOp};
@@ -235,15 +235,17 @@ fn nine_slice_shadow_matches_direct_blur_within_tight_tolerance() {
             s_nine.canvas(),
             &mut caches,
             &mut paints.shadow,
-            c.rect,
-            c.radius,
-            c.offset_x,
-            c.offset_y,
-            c.blur_radius,
-            c.spread_radius,
-            c.color,
+            &ShadowDrawParams {
+                rect: c.rect,
+                radius: c.radius,
+                offset_x: c.offset_x,
+                offset_y: c.offset_y,
+                blur_radius: c.blur_radius,
+                spread_radius: c.spread_radius,
+                color: c.color,
+                corner_curve: nativeview_tables::tables::CornerCurve::Circular,
+            },
             true,
-            nativeview_tables::tables::CornerCurve::Circular,
         );
         assert_eq!(
             caches.stats().shadow_tile_misses,
@@ -333,22 +335,33 @@ fn nine_slice_shadow_falls_back_on_gpu_crisp_rotated_skewed_nonuniform_tiny_and_
     let mut caches = SkiaRendererCaches::new();
     let mut paints = FramePaints::new();
 
+    let shadow = |r, rad, oy, blur| ShadowDrawParams {
+        rect: r,
+        radius: rad,
+        offset_x: 0.0,
+        offset_y: oy,
+        blur_radius: blur,
+        spread_radius: 0.0,
+        color,
+        corner_curve: nativeview_tables::tables::CornerCurve::Circular,
+    };
+
     // GPU canvas bypass (`use_nine_slice_cache = false`):
-    draw_shadow_cached(surface.canvas(), &mut caches, &mut paints.shadow, rect, 8.0, 0.0, 4.0, 8.0, 0.0, color, false, nativeview_tables::tables::CornerCurve::Circular);
+    draw_shadow_cached(surface.canvas(), &mut caches, &mut paints.shadow, &shadow(rect, 8.0, 4.0, 8.0), false);
     assert_eq!(caches.stats().shadow_tile_entries, 0);
     assert_eq!(caches.stats().shadow_tile_misses, 0);
     assert_eq!(caches.stats().mask_filter_misses, 1);
 
     surface.canvas().save();
     surface.canvas().rotate(15.0, None);
-    draw_shadow_cached(surface.canvas(), &mut caches, &mut paints.shadow, rect, 8.0, 0.0, 4.0, 8.0, 0.0, color, true, nativeview_tables::tables::CornerCurve::Circular);
+    draw_shadow_cached(surface.canvas(), &mut caches, &mut paints.shadow, &shadow(rect, 8.0, 4.0, 8.0), true);
     surface.canvas().restore();
 
     let tiny = LayoutRect { x: 20.0, y: 20.0, width: 16.0, height: 16.0 };
-    draw_shadow_cached(surface.canvas(), &mut caches, &mut paints.shadow, tiny, 4.0, 0.0, 2.0, 8.0, 0.0, color, true, nativeview_tables::tables::CornerCurve::Circular);
+    draw_shadow_cached(surface.canvas(), &mut caches, &mut paints.shadow, &shadow(tiny, 4.0, 2.0, 8.0), true);
 
     let huge = LayoutRect { x: 0.0, y: 0.0, width: 800.0, height: 800.0 };
-    draw_shadow_cached(surface.canvas(), &mut caches, &mut paints.shadow, huge, 8.0, 0.0, 0.0, 120.0, 0.0, color, true, nativeview_tables::tables::CornerCurve::Circular);
+    draw_shadow_cached(surface.canvas(), &mut caches, &mut paints.shadow, &shadow(huge, 8.0, 0.0, 120.0), true);
 
     let st = caches.stats();
     assert_eq!(st.shadow_tile_entries, 0);

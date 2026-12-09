@@ -27,6 +27,7 @@ use crate::gpu::skia::shapes::{
 };
 use crate::gpu::skia_primitives::{
     draw_fill_rrect, draw_inset_shadow_cached, draw_shadow_cached, draw_text_cached, FramePaints,
+    ShadowDrawParams, TextDrawParams,
 };
 use crate::text::CosmicTextEngine;
 
@@ -369,41 +370,36 @@ impl ReplaySink for SkiaReplaySink<'_> {
                 inset,
                 corner_curve,
             } => {
-                let rect = LayoutRect {
-                    x: wx,
-                    y: wy,
-                    width,
-                    height,
+                let shadow = ShadowDrawParams {
+                    rect: LayoutRect {
+                        x: wx,
+                        y: wy,
+                        width,
+                        height,
+                    },
+                    radius,
+                    offset_x,
+                    offset_y,
+                    blur_radius,
+                    spread_radius,
+                    color,
+                    corner_curve,
                 };
                 if inset {
                     draw_inset_shadow_cached(
                         self.canvas,
                         self.caches,
                         &mut self.paints.shadow,
-                        rect,
-                        radius,
+                        &shadow,
                         border_width,
-                        offset_x,
-                        offset_y,
-                        blur_radius,
-                        spread_radius,
-                        color,
-                        corner_curve,
                     );
                 } else {
                     draw_shadow_cached(
                         self.canvas,
                         self.caches,
                         &mut self.paints.shadow,
-                        rect,
-                        radius,
-                        offset_x,
-                        offset_y,
-                        blur_radius,
-                        spread_radius,
-                        color,
+                        &shadow,
                         self.context_tag == 0,
-                        corner_curve,
                     );
                 }
             }
@@ -488,12 +484,14 @@ impl ReplaySink for SkiaReplaySink<'_> {
                     self.text_engine,
                     self.caches,
                     &mut self.paints.text,
-                    translate_rect(local_rect, wx, wy),
-                    text,
-                    font_size,
-                    font_weight,
-                    text_align,
-                    color,
+                    &TextDrawParams {
+                        rect: translate_rect(local_rect, wx, wy),
+                        text,
+                        font_size,
+                        font_weight,
+                        text_align,
+                        color,
+                    },
                 );
             }
             LocalPaintOp::DrawParagraph {
@@ -507,8 +505,7 @@ impl ReplaySink for SkiaReplaySink<'_> {
                         self.font_mgr,
                         self.text_engine,
                         self.caches,
-                        &mut self.paints.fill,
-                        &mut self.paints.text,
+                        &mut self.paints,
                         translate_rect(local_rect, wx, wy),
                         para,
                     );

@@ -506,7 +506,7 @@ fn maintain_both_axes_zero_area_rejection_reset_survival_and_virtual_spacer() {
 fn maintain_thousand_item_list_binary_search_and_hint_avoid_linear_scan() {
     use std::cell::Cell;
     use nativeview_engine::LayoutRect;
-    use nativeview_layout::store_find_maintain_anchor;
+    use nativeview_layout::{MaintainAnchorParams, store_find_maintain_anchor};
 
     register_core_tables();
     let mut store = NodeStore::new();
@@ -548,12 +548,14 @@ fn maintain_thousand_item_list_binary_search_and_hint_avoid_linear_scan() {
     let found = store_find_maintain_anchor(
         &store,
         sc,
-        vp,
-        false,
-        true,
-        false,
-        0,
-        None,
+        MaintainAnchorParams {
+            viewport: vp,
+            allow_x: false,
+            allow_y: true,
+            is_rtl: false,
+            min_index: 0,
+            hint: None,
+        },
         |_| true,
         |id| {
             reads.set(reads.get() + 1);
@@ -578,12 +580,14 @@ fn maintain_thousand_item_list_binary_search_and_hint_avoid_linear_scan() {
     let found_hint = store_find_maintain_anchor(
         &store,
         sc,
-        vp,
-        false,
-        true,
-        false,
-        0,
-        Some(items[600]),
+        MaintainAnchorParams {
+            viewport: vp,
+            allow_x: false,
+            allow_y: true,
+            is_rtl: false,
+            min_index: 0,
+            hint: Some(items[600]),
+        },
         |_| true,
         |id| {
             reads.set(reads.get() + 1);

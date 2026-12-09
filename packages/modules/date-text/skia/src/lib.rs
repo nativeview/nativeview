@@ -7,7 +7,7 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 use nativeview_abi::ColorRgba;
-use nativeview_backend_skia::gpu::skia_primitives::draw_bitmap_text_skia;
+use nativeview_backend_skia::gpu::skia_primitives::{draw_bitmap_text_skia, TextDrawParams};
 use nativeview_backend_skia::{PluginCanvas, SkiaTableSystem, TextAlign};
 use nativeview_date_text::{DateText, StackTextBuf};
 use nativeview_engine::LayoutRect;
@@ -113,17 +113,19 @@ impl SkiaTableSystem for DateTextSkiaSystem {
         draw_bitmap_text_skia(
             target.canvas(),
             &mut paint,
-            LayoutRect {
-                x: 0.0,
-                y: 0.0,
-                width: w,
-                height: h,
+            &TextDrawParams {
+                rect: LayoutRect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: w,
+                    height: h,
+                },
+                text,
+                font_size,
+                font_weight,
+                text_align: align,
+                color,
             },
-            text,
-            font_size,
-            font_weight,
-            align,
-            color,
         );
         true
     }

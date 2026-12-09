@@ -303,8 +303,7 @@ impl TaffyStoreLayout {
                         store,
                         root,
                         old_id,
-                        None,
-                        None,
+                        (None, None),
                         viewport,
                         interaction,
                     );
@@ -312,10 +311,12 @@ impl TaffyStoreLayout {
                         store,
                         root,
                         old_id,
-                        cur.x,
-                        cur.y,
-                        w,
-                        h,
+                        LayoutRect {
+                            x: cur.x,
+                            y: cur.y,
+                            width: w,
+                            height: h,
+                        },
                         interaction,
                     );
                 }
@@ -439,8 +440,7 @@ impl TaffyStoreLayout {
                 store,
                 root,
                 id,
-                known_w,
-                known_h,
+                (known_w, known_h),
                 viewport,
                 interaction,
             )
@@ -498,8 +498,7 @@ impl TaffyStoreLayout {
                 store,
                 root,
                 id,
-                known_w,
-                known_h,
+                (known_w, known_h),
                 viewport,
                 interaction,
             );
@@ -518,10 +517,12 @@ impl TaffyStoreLayout {
                 store,
                 root,
                 id,
-                new_x,
-                new_y,
-                final_w,
-                final_h,
+                LayoutRect {
+                    x: new_x,
+                    y: new_y,
+                    width: final_w,
+                    height: final_h,
+                },
                 interaction,
             );
             if has_children {
@@ -529,10 +530,12 @@ impl TaffyStoreLayout {
                     store,
                     id,
                     interaction,
-                    done_mark,
-                    &mut index.resolved_marks,
-                    &mut index.dfs_stack,
-                    &mut index.re_resolve_list,
+                    &mut relayout::NestedAnchorQueue {
+                        done_mark,
+                        resolved_marks: &mut index.resolved_marks,
+                        stack: &mut index.dfs_stack,
+                        re_resolve: &mut index.re_resolve_list,
+                    },
                 );
             }
             if fb_changed && fb_rules.any() {

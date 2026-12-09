@@ -21,8 +21,8 @@ mod maintain;
 mod reconcile;
 
 pub use maintain::{
-    store_find_maintain_anchor, store_is_rtl, store_maintain_container_affected,
-    store_resolve_maintain_list_parent,
+    MaintainAnchorParams, store_find_maintain_anchor, store_is_rtl,
+    store_maintain_container_affected, store_resolve_maintain_list_parent,
 };
 
 use super::LaidOutScene;

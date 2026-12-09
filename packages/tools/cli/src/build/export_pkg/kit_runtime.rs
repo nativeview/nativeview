@@ -14,7 +14,8 @@ use super::native_libs::{
     android_cmake_configure_args, android_host_cache_dir, append_ios_xcframework_plan,
     build_ios_dynamic_xcframework, build_kit_android_shell_so, discover_android_ndk,
     ios_xcf_staging_dir, ios_xcf_target_dir, run_android_if_ndk, run_ios_if_supported,
-    DynamicFrameworkCrate,
+    AndroidCmakeConfig, DynamicFrameworkCrate, IosXcframeworkBuild, IosXcframeworkPlan,
+    KitAndroidShellBuild,
 };
 use super::{
     copy_tree_filtered, write_text_file, ExportPlatformSelection, SUPPORTED_EXPORT_HOST_MODULES,
@@ -199,17 +200,17 @@ pub(crate) fn run_kit_runtime_build(
             target_dir: &xcf_target_dir,
             workspace_root: sdk_root.path(),
         };
-        build_ios_dynamic_xcframework(
-            &krate,
-            KIT_RUNTIME_FRAMEWORK_NAME,
-            KIT_RUNTIME_BUNDLE_ID,
-            KIT_RUNTIME_VERSION,
-            &xcf_out,
-            &staging_root,
+        build_ios_dynamic_xcframework(&IosXcframeworkBuild {
+            krate: &krate,
+            framework_name: KIT_RUNTIME_FRAMEWORK_NAME,
+            bundle_id: KIT_RUNTIME_BUNDLE_ID,
+            version: KIT_RUNTIME_VERSION,
+            xcf_out: &xcf_out,
+            staging_root: &staging_root,
             release,
-            &platforms,
+            platforms: &platforms,
             min_ios,
-        )
+        })
     })?;
 
     let modules = default_kit_modules();
@@ -245,16 +246,16 @@ pub(crate) fn run_kit_runtime_build(
                 }
                 return Ok(dst);
             }
-            build_kit_android_shell_so(
-                &sdk_root,
-                &target_dir,
-                &kit_dir,
-                KIT_DEFAULT_ANDROID_MIN_SDK,
+            build_kit_android_shell_so(&KitAndroidShellBuild {
+                sdk_root: &sdk_root,
+                target_dir: &target_dir,
+                kit_dir: &kit_dir,
+                min_sdk: KIT_DEFAULT_ANDROID_MIN_SDK,
                 release,
-                &modules,
+                modules: &modules,
                 ndk,
                 abi,
-            )
+            })
         },
     )?;
 
@@ -317,13 +318,15 @@ pub(crate) fn format_kit_runtime_plan(
     };
     append_ios_xcframework_plan(
         &mut out,
-        &krate,
-        KIT_RUNTIME_FRAMEWORK_NAME,
-        kit_dir,
-        &staging_root,
-        release,
-        platforms,
-        min_ios,
+        &IosXcframeworkPlan {
+            krate: &krate,
+            framework_name: KIT_RUNTIME_FRAMEWORK_NAME,
+            out_dir: kit_dir,
+            staging_root: &staging_root,
+            release,
+            platforms,
+            min_ios,
+        },
     );
 
     out.push_str("[3/3] Android JNI runtime (libnv_android_shell.so + libnativeview_image.so)\n");
@@ -335,18 +338,18 @@ pub(crate) fn format_kit_runtime_plan(
             let build_dir = android_host_cache_dir(target_dir, abi, release, &modules);
             let rt_lib = target_dir.join(abi.rust_triple()).join(profile).join("libnv_runtime.a");
             let img_lib = target_dir.join(abi.rust_triple()).join(profile).join("libnativeview_image.so");
-            let cfg = android_cmake_configure_args(
-                &sdk_root.path().join("hosts/android-shell"),
-                &build_dir,
-                &ndk,
+            let cfg = android_cmake_configure_args(&AndroidCmakeConfig {
+                source_dir: &sdk_root.path().join("hosts/android-shell"),
+                build_dir: &build_dir,
+                ndk_root: &ndk,
                 abi,
-                KIT_DEFAULT_ANDROID_MIN_SDK,
+                min_sdk: KIT_DEFAULT_ANDROID_MIN_SDK,
                 release,
-                &modules,
-                &rt_lib,
-                &img_lib,
-                true,
-            );
+                modules: &modules,
+                prebuilt_runtime_lib: &rt_lib,
+                prebuilt_image_lib: &img_lib,
+                use_ninja: true,
+            });
             out.push_str(&format!("  abi  {} ({})\n", abi.jni_dir(), abi.rust_triple()));
             out.push_str(&format!("  cmd  cmake {}\n", cfg.join(" ")));
             out.push_str(&format!(

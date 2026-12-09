@@ -21,11 +21,13 @@ use super::plugin_pictures::PluginPictureCache;
 use super::shadow_geometry::{InsetShadowPathKey, ShadowNineSliceKey, ShadowNineSlicePlan};
 use super::skia_graphics::GradientScratch;
 use super::text_blob::{
-    get_or_build_text_blob, BaseTypefaceEntry, CachedTextBlob, TextBlobKey, TypefaceBacking,
+    get_or_build_text_blob, BaseTypefaceEntry, CachedTextBlob, TextBlobCacheCtx, TextBlobKey,
+    TypefaceBacking, TypefaceResolveCtx,
 };
 use nativeview_store::lru::{FastBuildHasher, IdentityU64BuildHasher, SlabLru};
 use nativeview_store::TableSlot;
-use crate::text::{CosmicTextEngine, SkiaShapedRuns, TextAlign};
+use crate::text::{CosmicTextEngine, SkiaShapedRuns};
+use crate::text_cache::TextLayoutParams;
 use crate::text_paragraph::SkiaShapedParagraph;
 
 pub(crate) const MAX_BASE_TYPEFACES: usize = 128;
@@ -292,18 +294,28 @@ impl SkiaRendererCaches {
         self.active_context_tag
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn get_or_build_text_blob(
-        &mut self, font_mgr: &FontMgr, text_engine: &CosmicTextEngine,
-        text: &str, font_size: f32, font_weight: u16, text_align: TextAlign, wrap_width: Option<f32>, align_width: f32,
+        &mut self,
+        font_mgr: &FontMgr,
+        text_engine: &CosmicTextEngine,
+        text: &str,
+        params: TextLayoutParams,
     ) -> Option<TextBlob> {
         self.sync_font_epoch(text_engine.font_epoch());
-        get_or_build_text_blob(
-            font_mgr, text_engine, &mut self.base_typefaces, &mut self.text_blobs, &mut self.shaped_scratch,
-            text, font_size, font_weight, text_align, wrap_width, align_width,
-            &mut self.stats.text_blob_hits, &mut self.stats.text_blob_misses,
-            &mut self.stats.typeface_hits, &mut self.stats.typeface_misses,
-        )
+        let mut ctx = TextBlobCacheCtx {
+            typefaces: TypefaceResolveCtx {
+                font_mgr,
+                text_engine,
+                base_typefaces: &mut self.base_typefaces,
+                hits: &mut self.stats.typeface_hits,
+                misses: &mut self.stats.typeface_misses,
+            },
+            text_blobs: &mut self.text_blobs,
+            shaped_scratch: &mut self.shaped_scratch,
+            blob_hits: &mut self.stats.text_blob_hits,
+            blob_misses: &mut self.stats.text_blob_misses,
+        };
+        get_or_build_text_blob(&mut ctx, text, params)
     }
 
     /// Returns a cached CTM-respecting Gaussian blur `MaskFilter` for `logical_sigma` (quantized
@@ -409,17 +421,15 @@ impl SkiaRendererCaches {
         face_id: cosmic_text::fontdb::ID,
         weight: u16,
     ) -> Option<Typeface> {
-        super::text_blob::resolve_typeface_with_variations(
+        let mut ctx = TypefaceResolveCtx {
             font_mgr,
             text_engine,
-            &mut self.base_typefaces,
-            face_id,
-            weight,
-            &[],
-            &mut self.stats.typeface_hits,
-            &mut self.stats.typeface_misses,
-        )
-        .map(|(tf, _)| tf)
+            base_typefaces: &mut self.base_typefaces,
+            hits: &mut self.stats.typeface_hits,
+            misses: &mut self.stats.typeface_misses,
+        };
+        super::text_blob::resolve_typeface_with_variations(&mut ctx, face_id, weight, &[])
+            .map(|(tf, _)| tf)
     }
 
     #[cfg(test)]

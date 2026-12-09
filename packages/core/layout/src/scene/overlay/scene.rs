@@ -478,8 +478,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                         store,
                         NodeId::ROOT,
                         id,
-                        kw,
-                        kh,
+                        (kw, kh),
                         self.viewport,
                         Some(&self.interaction),
                     )

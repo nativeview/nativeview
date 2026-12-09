@@ -24,9 +24,10 @@ use crate::gpu::external_texture::draw_external_texture;
 use crate::gpu::renderer_cache::SkiaRendererCaches;
 use crate::gpu::skia_primitives::apply_clip;
 use crate::gpu::{MemoryPressureLevel, SkiaPluginContext};
+use crate::gpu::text_blob::TypefaceResolveCtx;
 use crate::table_system::{
-    draw_shaped_or_bitmap, draw_shaped_or_bitmap_styled, PluginTextCtx, PluginTextStyle,
-    RemovedNodeLog, SkiaPaintPhase,
+    draw_shaped_or_bitmap, PluginTextCtx, PluginTextStyle, RemovedNodeLog, SkiaPaintPhase,
+    StyledTextDraw,
 };
 use crate::text::CosmicTextEngine;
 
@@ -348,18 +349,18 @@ impl<'a> DirectPaintCtx<'a> {
         if text.is_empty() || style.color.a() == 0 || !x.is_finite() || !y.is_finite() {
             return;
         }
+        let mut ctx = TypefaceResolveCtx {
+            font_mgr: self.font_mgr,
+            text_engine: self.text_engine,
+            base_typefaces: &mut self.caches.base_typefaces,
+            hits: &mut self.caches.stats.typeface_hits,
+            misses: &mut self.caches.stats.typeface_misses,
+        };
         draw_shaped_or_bitmap(
             self.canvas,
-            self.font_mgr,
-            self.text_engine,
-            &mut self.caches.base_typefaces,
+            &mut ctx,
             &mut self.caches.shaped_scratch,
-            &mut self.caches.stats.typeface_hits,
-            &mut self.caches.stats.typeface_misses,
-            text,
-            x,
-            y,
-            style,
+            &StyledTextDraw::plain(text, x, y, style),
         );
     }
 
@@ -378,20 +379,25 @@ impl<'a> DirectPaintCtx<'a> {
         if text.is_empty() || style.color.a() == 0 || !x.is_finite() || !y.is_finite() {
             return;
         }
-        draw_shaped_or_bitmap_styled(
+        let mut ctx = TypefaceResolveCtx {
+            font_mgr: self.font_mgr,
+            text_engine: self.text_engine,
+            base_typefaces: &mut self.caches.base_typefaces,
+            hits: &mut self.caches.stats.typeface_hits,
+            misses: &mut self.caches.stats.typeface_misses,
+        };
+        draw_shaped_or_bitmap(
             self.canvas,
-            self.font_mgr,
-            self.text_engine,
-            &mut self.caches.base_typefaces,
+            &mut ctx,
             &mut self.caches.shaped_scratch,
-            &mut self.caches.stats.typeface_hits,
-            &mut self.caches.stats.typeface_misses,
-            text,
-            x,
-            y,
-            style,
-            font_family,
-            wrap_width,
+            &StyledTextDraw {
+                text,
+                x,
+                y,
+                style,
+                font_family,
+                wrap_width,
+            },
         );
     }
 

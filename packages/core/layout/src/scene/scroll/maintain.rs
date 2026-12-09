@@ -206,287 +206,230 @@ fn eligible_rect(
     rect_of(cid).filter(|&r| r.is_finite_non_empty())
 }
 
-#[allow(clippy::too_many_arguments)]
-fn descend_if_oversized(
-    store: &NodeStore,
-    cid: NodeId,
-    r: LayoutRect,
+/// Query parameters for [`store_find_maintain_anchor`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MaintainAnchorParams {
+    /// Visible scroll viewport rectangle in the same coordinate space as `rect_of`.
+    pub viewport: LayoutRect,
+    /// Whether horizontal scrolling is enabled on the container.
+    pub allow_x: bool,
+    /// Whether vertical scrolling is enabled on the container.
+    pub allow_y: bool,
+    /// Whether horizontal layout direction is right-to-left.
+    pub is_rtl: bool,
+    /// Minimum eligible child index to anchor (`maintainVisibleContentPosition.minIndexForVisible`).
+    pub min_index: usize,
+    /// Optional previously anchored child used as an O(1) fast-path hint.
+    pub hint: Option<NodeId>,
+}
+
+struct MaintainSearchCtx<'a, F, G> {
+    store: &'a NodeStore,
     vp: LayoutRect,
     ax: bool,
     ay: bool,
-    depth: usize,
-    is_prev_connected: &impl Fn(NodeId) -> bool,
-    rect_of: &impl Fn(NodeId) -> Option<LayoutRect>,
-) -> (NodeId, LayoutRect) {
-    if !rect_fully_contained(r, vp, ax, ay)
-        && !store_is_clip_node(store, cid)
-        && !store.children(cid).is_empty()
-    {
-        let mut inner_idx = 0usize;
-        if let Some(inner) = find_maintain_anchor_linear(
-            store,
-            cid,
-            vp,
-            ax,
-            ay,
-            0,
-            &mut inner_idx,
-            depth + 1,
-            is_prev_connected,
-            rect_of,
-        ) {
-            return inner;
-        }
-    }
-    (cid, r)
+    is_rtl: bool,
+    is_prev_connected: &'a F,
+    rect_of: &'a G,
 }
 
-#[allow(clippy::too_many_arguments)]
-fn find_maintain_anchor_fast_1d(
-    store: &NodeStore,
-    parent: NodeId,
-    vp: LayoutRect,
-    ax: bool,
-    is_rtl: bool,
-    min_index: usize,
-    hint: Option<NodeId>,
-    is_prev_connected: &impl Fn(NodeId) -> bool,
-    rect_of: &impl Fn(NodeId) -> Option<LayoutRect>,
-) -> Option<Option<(NodeId, LayoutRect)>> {
-    let kids = store.children(parent);
-    if kids.len() < 16 || !is_monotonic_1d(store, parent, ax, !ax) {
-        return None;
-    }
-    let mut start = 0usize;
-    let mut seen = 0usize;
-    while start < kids.len() && seen < min_index {
-        let cid = kids[start];
-        if store.is_live(cid) && !store.is_inline(cid) && !store.has::<Overlay>(cid) {
-            if store
-                .try_row::<Layout>(cid)
-                .is_some_and(|l| l.display() == Display::Contents)
-            {
-                return None;
-            }
-            if is_prev_connected(cid) {
-                seen += 1;
+impl<F, G> MaintainSearchCtx<'_, F, G>
+where
+    F: Fn(NodeId) -> bool,
+    G: Fn(NodeId) -> Option<LayoutRect>,
+{
+    fn descend_if_oversized(&self, cid: NodeId, r: LayoutRect, depth: usize) -> (NodeId, LayoutRect) {
+        if !rect_fully_contained(r, self.vp, self.ax, self.ay)
+            && !store_is_clip_node(self.store, cid)
+            && !self.store.children(cid).is_empty()
+        {
+            let mut inner_idx = 0usize;
+            if let Some(inner) = self.find_linear(cid, 0, &mut inner_idx, depth + 1) {
+                return inner;
             }
         }
-        start += 1;
-    }
-    let slice = &kids[start..];
-    if slice.is_empty() {
-        return Some(None);
+        (cid, r)
     }
 
-    let (mut lo, mut hi) = (0usize, slice.len());
-    if let Some(hid) = hint
-        && let Some(hp) = slice.iter().position(|&c| c == hid)
-        && let Some(hr) = eligible_rect(store, hid, rect_of)
-    {
-        if rect_before_leading(hr, vp, ax, is_rtl) {
-            lo = hp + 1;
-        } else if rect_visible(hr, vp, ax, !ax) {
-            let prev_before = slice[..hp]
-                .iter()
-                .rev()
-                .find_map(|&c| eligible_rect(store, c, rect_of))
-                .is_none_or(|pr| rect_before_leading(pr, vp, ax, is_rtl));
-            if prev_before {
-                return Some(Some(descend_if_oversized(
-                    store,
-                    hid,
-                    hr,
-                    vp,
-                    ax,
-                    !ax,
-                    0,
-                    is_prev_connected,
-                    rect_of,
-                )));
-            }
-            hi = hp;
-        } else {
-            hi = hp;
+    fn find_fast_1d(
+        &self,
+        parent: NodeId,
+        min_index: usize,
+        hint: Option<NodeId>,
+    ) -> Option<Option<(NodeId, LayoutRect)>> {
+        let kids = self.store.children(parent);
+        if kids.len() < 16 || !is_monotonic_1d(self.store, parent, self.ax, !self.ax) {
+            return None;
         }
-    }
-
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2;
-        let mut found = None;
-        for step in 0..=(hi - lo) {
-            for idx in [mid.checked_add(step), mid.checked_sub(step)] {
-                let Some(i) = idx.filter(|&i| i >= lo && i < hi) else {
-                    continue;
-                };
-                let cid = slice[i];
-                if store
+        let mut start = 0usize;
+        let mut seen = 0usize;
+        while start < kids.len() && seen < min_index {
+            let cid = kids[start];
+            if self.store.is_live(cid) && !self.store.is_inline(cid) && !self.store.has::<Overlay>(cid) {
+                if self
+                    .store
                     .try_row::<Layout>(cid)
                     .is_some_and(|l| l.display() == Display::Contents)
                 {
                     return None;
                 }
-                if let Some(r) = eligible_rect(store, cid, rect_of) {
-                    found = Some((i, r));
+                if (self.is_prev_connected)(cid) {
+                    seen += 1;
+                }
+            }
+            start += 1;
+        }
+        let slice = &kids[start..];
+        if slice.is_empty() {
+            return Some(None);
+        }
+
+        let (mut lo, mut hi) = (0usize, slice.len());
+        if let Some(hid) = hint
+            && let Some(hp) = slice.iter().position(|&c| c == hid)
+            && let Some(hr) = eligible_rect(self.store, hid, self.rect_of)
+        {
+            if rect_before_leading(hr, self.vp, self.ax, self.is_rtl) {
+                lo = hp + 1;
+            } else if rect_visible(hr, self.vp, self.ax, !self.ax) {
+                let prev_before = slice[..hp]
+                    .iter()
+                    .rev()
+                    .find_map(|&c| eligible_rect(self.store, c, self.rect_of))
+                    .is_none_or(|pr| rect_before_leading(pr, self.vp, self.ax, self.is_rtl));
+                if prev_before {
+                    return Some(Some(self.descend_if_oversized(hid, hr, 0)));
+                }
+                hi = hp;
+            } else {
+                hi = hp;
+            }
+        }
+
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let mut found = None;
+            for step in 0..=(hi - lo) {
+                for idx in [mid.checked_add(step), mid.checked_sub(step)] {
+                    let Some(i) = idx.filter(|&i| i >= lo && i < hi) else {
+                        continue;
+                    };
+                    let cid = slice[i];
+                    if self
+                        .store
+                        .try_row::<Layout>(cid)
+                        .is_some_and(|l| l.display() == Display::Contents)
+                    {
+                        return None;
+                    }
+                    if let Some(r) = eligible_rect(self.store, cid, self.rect_of) {
+                        found = Some((i, r));
+                        break;
+                    }
+                }
+                if found.is_some() {
                     break;
                 }
             }
-            if found.is_some() {
+            let Some((idx, r)) = found else {
+                lo = hi;
                 break;
+            };
+            if rect_before_leading(r, self.vp, self.ax, self.is_rtl) {
+                lo = idx + 1;
+            } else {
+                hi = idx;
             }
         }
-        let Some((idx, r)) = found else {
-            lo = hi;
-            break;
-        };
-        if rect_before_leading(r, vp, ax, is_rtl) {
-            lo = idx + 1;
-        } else {
-            hi = idx;
+
+        for &cid in &slice[lo..] {
+            if self
+                .store
+                .try_row::<Layout>(cid)
+                .is_some_and(|l| l.display() == Display::Contents)
+            {
+                return None;
+            }
+            if let Some(r) = eligible_rect(self.store, cid, self.rect_of) {
+                if rect_visible(r, self.vp, self.ax, !self.ax) {
+                    return Some(Some(self.descend_if_oversized(cid, r, 0)));
+                }
+                if !rect_before_leading(r, self.vp, self.ax, self.is_rtl) {
+                    break;
+                }
+            }
         }
+        Some(None)
     }
 
-    for &cid in &slice[lo..] {
-        if store
-            .try_row::<Layout>(cid)
-            .is_some_and(|l| l.display() == Display::Contents)
-        {
+    fn find_linear(
+        &self,
+        parent: NodeId,
+        min_index: usize,
+        child_index: &mut usize,
+        depth: usize,
+    ) -> Option<(NodeId, LayoutRect)> {
+        if depth > MAX_TREE_DEPTH {
             return None;
         }
-        if let Some(r) = eligible_rect(store, cid, rect_of) {
-            if rect_visible(r, vp, ax, !ax) {
-                return Some(Some(descend_if_oversized(
-                    store,
-                    cid,
-                    r,
-                    vp,
-                    ax,
-                    !ax,
-                    0,
-                    is_prev_connected,
-                    rect_of,
-                )));
+        for &cid in self.store.children(parent) {
+            if !self.store.is_live(cid) || self.store.is_inline(cid) || self.store.has::<Overlay>(cid) {
+                continue;
             }
-            if !rect_before_leading(r, vp, ax, is_rtl) {
-                break;
+            let l = self.store.try_row::<Layout>(cid);
+            let disp = l.as_ref().map_or(Display::Flex, |l| l.display());
+            if disp == Display::Contents {
+                if let Some(found) = self.find_linear(cid, min_index, child_index, depth + 1) {
+                    return Some(found);
+                }
+                continue;
             }
-        }
-    }
-    Some(None)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn find_maintain_anchor_linear(
-    store: &NodeStore,
-    parent: NodeId,
-    vp: LayoutRect,
-    ax: bool,
-    ay: bool,
-    min_index: usize,
-    child_index: &mut usize,
-    depth: usize,
-    is_prev_connected: &impl Fn(NodeId) -> bool,
-    rect_of: &impl Fn(NodeId) -> Option<LayoutRect>,
-) -> Option<(NodeId, LayoutRect)> {
-    if depth > MAX_TREE_DEPTH {
-        return None;
-    }
-    for &cid in store.children(parent) {
-        if !store.is_live(cid) || store.is_inline(cid) || store.has::<Overlay>(cid) {
-            continue;
-        }
-        let l = store.try_row::<Layout>(cid);
-        let disp = l.as_ref().map_or(Display::Flex, |l| l.display());
-        if disp == Display::Contents {
-            if let Some(found) = find_maintain_anchor_linear(
-                store,
-                cid,
-                vp,
-                ax,
-                ay,
-                min_index,
-                child_index,
-                depth + 1,
-                is_prev_connected,
-                rect_of,
-            ) {
-                return Some(found);
+            if !(self.is_prev_connected)(cid) {
+                continue;
             }
-            continue;
+            let idx = *child_index;
+            *child_index += 1;
+            if idx < min_index
+                || disp == Display::None
+                || is_out_of_flow(l.as_ref().map_or(Position::Relative, |l| l.position()))
+            {
+                continue;
+            }
+            let Some(r) = (self.rect_of)(cid).filter(|&r| r.is_finite_non_empty()) else {
+                continue;
+            };
+            if !rect_visible(r, self.vp, self.ax, self.ay) {
+                continue;
+            }
+            return Some(self.descend_if_oversized(cid, r, depth));
         }
-        if !is_prev_connected(cid) {
-            continue;
-        }
-        let idx = *child_index;
-        *child_index += 1;
-        if idx < min_index
-            || disp == Display::None
-            || is_out_of_flow(l.as_ref().map_or(Position::Relative, |l| l.position()))
-        {
-            continue;
-        }
-        let Some(r) = rect_of(cid).filter(|&r| r.is_finite_non_empty()) else {
-            continue;
-        };
-        if !rect_visible(r, vp, ax, ay) {
-            continue;
-        }
-        return Some(descend_if_oversized(
-            store,
-            cid,
-            r,
-            vp,
-            ax,
-            ay,
-            depth,
-            is_prev_connected,
-            rect_of,
-        ));
+        None
     }
-    None
 }
 
 /// Finds the first visible `maintainVisibleContentPosition` anchor inside `list_parent`, using
 /// O(1) hint verification + O(log N) binary search for large monotonic 1D lists and falling back
 /// cleanly to recursive traversal for `ScrollAxes::Both`, grids, wrapping containers, and
 /// `Display::Contents` subtrees.
-#[allow(clippy::too_many_arguments)]
 pub fn store_find_maintain_anchor(
     store: &NodeStore,
     list_parent: NodeId,
-    vp: LayoutRect,
-    ax: bool,
-    ay: bool,
-    is_rtl: bool,
-    min_index: usize,
-    hint: Option<NodeId>,
+    params: MaintainAnchorParams,
     is_prev_connected: impl Fn(NodeId) -> bool,
     rect_of: impl Fn(NodeId) -> Option<LayoutRect>,
 ) -> Option<(NodeId, LayoutRect)> {
-    if let Some(res) = find_maintain_anchor_fast_1d(
+    let ctx = MaintainSearchCtx {
         store,
-        list_parent,
-        vp,
-        ax,
-        is_rtl,
-        min_index,
-        hint,
-        &is_prev_connected,
-        &rect_of,
-    ) {
+        vp: params.viewport,
+        ax: params.allow_x,
+        ay: params.allow_y,
+        is_rtl: params.is_rtl,
+        is_prev_connected: &is_prev_connected,
+        rect_of: &rect_of,
+    };
+    if let Some(res) = ctx.find_fast_1d(list_parent, params.min_index, params.hint) {
         return res;
     }
     let mut idx = 0usize;
-    find_maintain_anchor_linear(
-        store,
-        list_parent,
-        vp,
-        ax,
-        ay,
-        min_index,
-        &mut idx,
-        0,
-        &is_prev_connected,
-        &rect_of,
-    )
+    ctx.find_linear(list_parent, params.min_index, &mut idx, 0)
 }
