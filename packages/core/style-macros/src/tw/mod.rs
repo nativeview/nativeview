@@ -3,7 +3,7 @@
 mod analyze;
 mod color_lower;
 mod lower;
-mod motion_lower;
+mod transition_lower;
 mod values;
 
 use nativeview_style_syntax::{hash_style_key, iter_whitespace_tokens, parse_classes, ParsedClass};
@@ -12,7 +12,7 @@ use quote::quote;
 
 use analyze::{is_static_classes, ClassifiedVariants};
 use lower::{lower_utility, LowerTarget};
-use motion_lower::lower_starting_utility;
+use transition_lower::lower_starting_utility;
 
 /// Entrypoint for the `tw!("...")` proc-macro.
 pub(crate) fn expand_tw(input: TokenStream) -> TokenStream {

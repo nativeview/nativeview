@@ -75,7 +75,7 @@ mod layout;
 mod layout_ext;
 mod mask;
 mod merge;
-mod motion;
+mod transition;
 mod override_mask;
 mod paint;
 mod pending_patch;
@@ -105,7 +105,7 @@ pub use pending_patch::{
     PendingContainerRule, PendingResponsiveRule, PendingStateRule, PendingStylePatch,
 };
 pub use ext::{StyleExtension, STYLE_COLOR_BG, STYLE_COLOR_BORDER, STYLE_COLOR_TEXT};
-pub use motion::{
+pub use transition::{
     register_motion_style_hook, MotionApplierFn, MotionClearerFn, MotionStyleSpec,
     TransitionTarget, DEFAULT_TRANSITION_DURATION_MS, MAX_STYLE_TRANSITIONS,
 };

@@ -8,7 +8,7 @@ use proc_macro2::{Span, TokenStream};
 use quote::quote;
 
 use super::color_lower::lower_color;
-use super::motion_lower::{lower_duration_or_delay_ms, lower_easing, lower_transition_preset};
+use super::transition_lower::{lower_duration_or_delay_ms, lower_easing, lower_transition_preset};
 use super::values::{
     align_items_tokens, align_self_tokens, cursor_tokens, display_tokens, flex_wrap_tokens,
     grid_line_tokens, justify_tokens, lower_css_length_px, lower_font_size, lower_grid_span,
