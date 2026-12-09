@@ -19,6 +19,8 @@ import NativeViewHost
 import NativeViewImageApple
 import NativeViewImageSwiftUI
 import NativeViewMediaFit
+import NativeViewNativeComponentApple
+import NativeViewNativeComponentSwiftUI
 import NativeViewProgressApple
 import NativeViewProgressSwiftUI
 import NativeViewSelectApple
@@ -42,15 +44,45 @@ final class NvStandardComponentsTests: XCTestCase {
         NvSwiftUISceneDouble.shared.reset()
     }
 
-    func testStandardComponentsRegistersAllTwentyComponents() {
+    func testStandardComponentsRegistersAllTwentyOneComponents() {
         let registry = NvStandardComponents.makeRegistry()
         XCTAssertEqual(registry.paintCount, 5)
-        XCTAssertEqual(registry.overlayCount, 15)
-        XCTAssertEqual(registry.count, 20)
+        XCTAssertEqual(registry.overlayCount, 16)
+        XCTAssertEqual(registry.count, 21)
         NvStandardComponents.register(on: registry)
         XCTAssertEqual(registry.paintCount, 5)
-        XCTAssertEqual(registry.overlayCount, 15)
-        XCTAssertEqual(registry.count, 20)
+        XCTAssertEqual(registry.overlayCount, 16)
+        XCTAssertEqual(registry.count, 21)
+    }
+
+    @MainActor
+    func testStandardComponentsMountsNativeComponentEndToEnd() throws {
+        let d = NvSwiftUISceneDouble.shared
+        let root = d.addNode(rect: CGRect(x: 0, y: 0, width: 220, height: 80))
+        let nc = d.addNode(parent: root, rect: CGRect(x: 10, y: 10, width: 200, height: 60))
+        d.setChildren(root, [nc])
+        let propsBytes = try XCTUnwrap(NvNativeComponentPropsCodec.encodeWords(
+            try NvBinValue.map([("title", .string("Hello"))]).encode()
+        ))
+        d.resources[77] = (NvNativeComponentPropsCodec.resourceKind.value, propsBytes)
+        let nameSpan = d.intern("StandardMapView")
+        d.edit(
+            NvNativeComponentTables.NativeComponent.key,
+            words: NvNativeComponentTables.NativeComponent.words,
+            sparse: true,
+            defaults: NvNativeComponentTables.NativeComponent.defaults,
+            nc,
+            primary: true
+        ) {
+            NvSwiftUISceneDouble.putStr(&$0, NvNativeComponentTables.NativeComponent.component, nameSpan)
+            NvSwiftUISceneDouble.put(&$0, NvNativeComponentTables.NativeComponent.props, 77)
+        }
+        let controller = try d.makeController(surfaceId: 61, components: NvStandardComponents.makeRegistry())
+        controller.store.sync()
+        let mounted = controller.store.nativeComponents()
+        XCTAssertEqual(mounted.count, 1)
+        XCTAssertEqual(mounted[0].model.component, "StandardMapView")
+        XCTAssertFalse(mounted[0].model.props.isEmpty)
     }
 
     @MainActor

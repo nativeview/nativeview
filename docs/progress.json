@@ -1094,7 +1094,7 @@
           "web"
         ],
         "disposition": "keep",
-        "summary": "Host-native components by name (React Native Fabric imports via `nv codegen import-rn`): nv.native_component table (component name + NvBinValue props), typed view! bindings with style/test_id support, standalone RN-import dogfood example (`packages/modules/native-component/example/` for Skia + Web/WASM), and name -> factory registries verified live in every host leaf (Web Chrome CDP E2E, Skia, macOS AppKit, iOS Simulator UIKit, Android Emulator `Pixel_10` Views & Jetpack Compose, GTK4, Qt 6 Widgets+Quick, Windows Win32 `WinNativeChildHook` HWND placement/update/emit/`STATIC` placeholder/`DestroyWindow` on unmount, C++ core, Dart VM, and Flutter)."
+        "summary": "Host-native components by name (React Native Fabric imports via `nv codegen import-rn`): nv.native_component table (component name + NvBinValue props), typed view! bindings with style/test_id support, standalone RN-import dogfood example (`packages/modules/native-component/example/` for Skia + Web/WASM), and name -> factory registries verified live in every host leaf (Web Chrome CDP E2E, Skia, macOS AppKit, iOS Simulator UIKit, SwiftUI `NativeViewNativeComponentApple`/`NativeViewNativeComponentSwiftUI` `NvNativeComponentOverlayComponent` in `standard-swift`, Android Emulator `Pixel_10` Views & Jetpack Compose, GTK4, Qt 6 Widgets+Quick, Windows Win32 `WinNativeChildHook` HWND placement/update/emit/`STATIC` placeholder/`DestroyWindow` on unmount, C++ core, Dart VM, and Flutter)."
       },
       {
         "id": "notifications",

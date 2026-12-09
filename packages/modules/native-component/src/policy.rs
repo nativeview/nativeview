@@ -7,6 +7,7 @@ nativeview_abi::nv_policy! {
     /// Name / props caps and the placeholder look of unregistered components.
     pub policy NATIVE_COMPONENT_POLICY = "native-component" in PolicyHome::Module("native-component"), consumers [
         PolicyConsumer { lang: PolicyLang::C, path: "packages/modules/native-component/" },
+        PolicyConsumer { lang: PolicyLang::Swift, path: "packages/modules/native-component/apple/Sources/NativeViewNativeComponentApple/" },
         PolicyConsumer { lang: PolicyLang::Java, path: "packages/modules/native-component/android/" },
         PolicyConsumer { lang: PolicyLang::Dart, path: "packages/modules/native-component/" },
     ];
