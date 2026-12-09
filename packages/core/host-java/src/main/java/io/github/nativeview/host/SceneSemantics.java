@@ -111,10 +111,19 @@ public final class SceneSemantics {
 
     /** Applies inherited {@code Typography.text_transform} to fallback text outside compiled paragraphs. */
     public static String applyInheritedTextTransform(SceneReader s, Tables t, int index, String text) {
-        if (text == null || text.isEmpty() || s == null || t == null || t.typography == null) return text == null ? "" : text;
-        final int ttRow = s.inheritedRowOf(t.typography, index, NvTables.Typography.TEXT_TRANSFORM);
-        final int tt = ttRow >= 0 ? t.typography.enumValue(ttRow, NvTables.Typography.TEXT_TRANSFORM)
-                : NvTables.Values.TextTransform.NONE;
+        if (text == null || text.isEmpty() || s == null || t == null || t.typography == null || index <= 0) {
+            return text == null ? "" : text;
+        }
+        int tt = NvTables.Values.TextTransform.NONE;
+        for (int i = index, steps = 0; i > 0 && steps < s.nodeCapacity(); steps++) {
+            final int row = s.rowOf(t.typography, i);
+            if (row >= 0 && (t.typography.explicitMask(row) & TEXT_TRANSFORM_BIT) != 0) {
+                tt = t.typography.u32(row, NvTables.Typography.TEXT_TRANSFORM);
+                break;
+            }
+            final int parent = s.parent(i);
+            i = parent == 0 ? 0 : s.resolve(parent);
+        }
         return applyTextTransform(text, tt);
     }
 
@@ -323,6 +332,7 @@ public final class SceneSemantics {
     private static final int FONT_WEIGHT_BIT = NvTables.Typography.FONT_WEIGHT.explicitMask();
     private static final int FONT_STYLE_BIT = NvTables.Typography.FONT_STYLE.explicitMask();
     private static final int TEXT_ALIGN_BIT = NvTables.Typography.TEXT_ALIGN.explicitMask();
+    private static final int TEXT_TRANSFORM_BIT = NvTables.Typography.TEXT_TRANSFORM.explicitMask();
     private static final int USER_SELECT_BIT = NvTables.Typography.USER_SELECT.explicitMask();
     private static final int FONT_VARIATIONS_BIT = NvTables.Typography.FONT_VARIATIONS.explicitMask();
     private static final int STYLE_FIELDS = COLOR_BIT | FONT_SIZE_BIT | LETTER_SPACING_BIT
