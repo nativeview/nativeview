@@ -105,7 +105,8 @@ fn semantic_enums_roundtrip_and_token_ids_are_unique() {
         assert_eq!(sh.index(), idx);
         assert_eq!(SemanticShadow::from_name(sh.as_str()), Some(*sh));
     }
-    for (idx, edge) in SafeAreaEdge::ALL.iter().enumerate() {
+    let clockwise = [SafeAreaEdge::Top, SafeAreaEdge::Right, SafeAreaEdge::Bottom, SafeAreaEdge::Left];
+    for (idx, edge) in clockwise.iter().enumerate() {
         assert_eq!(edge.index(), idx);
         assert_eq!(SafeAreaEdge::from_name(edge.as_str()), Some(*edge));
     }

@@ -135,22 +135,8 @@ pub enum TrackingValue {
     Length(CssLength),
 }
 
-/// Horizontal text alignment (`text-left`, `text-center`, `text-right`, ...).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum TextAlignKind {
-    /// `text-left`
-    Left,
-    /// `text-center`
-    Center,
-    /// `text-right`
-    Right,
-    /// `text-justify`
-    Justify,
-    /// `text-start`
-    Start,
-    /// `text-end`
-    End,
-}
+/// Horizontal text alignment (`text-*`, alias of canonical [`nativeview_tables::tables::TextAlign`]).
+pub use nativeview_tables::tables::TextAlign as TextAlignKind;
 
 /// Text decoration line (`underline`, `line-through`, `no-underline`, `overline`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -178,22 +164,8 @@ pub enum TextTransformKind {
     None,
 }
 
-/// Whitespace handling policy (`whitespace-*`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum WhiteSpaceKind {
-    /// `whitespace-normal`
-    Normal,
-    /// `whitespace-nowrap`
-    NoWrap,
-    /// `whitespace-pre`
-    Pre,
-    /// `whitespace-pre-line`
-    PreLine,
-    /// `whitespace-pre-wrap`
-    PreWrap,
-    /// `whitespace-break-spaces`
-    BreakSpaces,
-}
+/// Whitespace handling policy (`whitespace-*`, alias of canonical [`nativeview_tables::tables::WhiteSpace`]).
+pub use nativeview_tables::tables::WhiteSpace as WhiteSpaceKind;
 
 /// Word-breaking / overflow-wrap policy (`break-*`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

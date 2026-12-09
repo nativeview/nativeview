@@ -174,11 +174,7 @@ pub(crate) fn filter_platform_for_target(target: BuildTarget) -> Option<&'static
     }
 }
 
-fn starts_with_ignore_ascii_case(s: &str, prefix: &str) -> bool {
-    s.as_bytes()
-        .get(..prefix.len())
-        .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
-}
+use nativeview_abi::num::starts_with_ignore_ascii_case;
 
 fn classify_linux_de_token(raw: &str) -> Option<HostShell> {
     let token = raw.trim();

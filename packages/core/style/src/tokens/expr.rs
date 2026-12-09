@@ -272,34 +272,65 @@ impl ColorExpr {
     }
 
     #[inline]
-    const fn base_ref(self) -> ColorRef {
-        match self {
+    const fn mix_with(self, other: ColorRef, ratio_a: f32, oklab: bool) -> Self {
+        let a = match self {
             Self::Base(r)
             | Self::Alpha { base: r, .. }
             | Self::MixOklab { a: r, .. }
             | Self::MixSrgb { a: r, .. }
             | Self::MixAlpha { a: r, .. } => r,
+        };
+        if oklab {
+            Self::MixOklab { a, b: other, ratio_a }
+        } else {
+            Self::MixSrgb { a, b: other, ratio_a }
         }
     }
 
     /// Mixes the base color reference of `self` with `other` in perceptual OKLab space.
     #[inline]
     pub const fn mix(self, other: ColorRef, ratio_a: f32) -> Self {
-        Self::MixOklab {
-            a: self.base_ref(),
-            b: other,
-            ratio_a,
-        }
+        self.mix_with(other, ratio_a, true)
     }
 
     /// Mixes the base color reference of `self` with `other` in sRGB space.
     #[inline]
     pub const fn mix_srgb(self, other: ColorRef, ratio_a: f32) -> Self {
-        Self::MixSrgb {
-            a: self.base_ref(),
-            b: other,
-            ratio_a,
-        }
+        self.mix_with(other, ratio_a, false)
+    }
+}
+
+/// Conversions accepted by color-token resolution APIs such as `use_token(...)`.
+pub trait IntoColorExpr {
+    /// Converts `self` into a [`ColorExpr`].
+    fn into_color_expr(self) -> ColorExpr;
+}
+
+impl IntoColorExpr for ColorExpr {
+    #[inline]
+    fn into_color_expr(self) -> ColorExpr {
+        self
+    }
+}
+
+impl IntoColorExpr for ColorRef {
+    #[inline]
+    fn into_color_expr(self) -> ColorExpr {
+        ColorExpr::Base(self)
+    }
+}
+
+impl IntoColorExpr for SemanticColor {
+    #[inline]
+    fn into_color_expr(self) -> ColorExpr {
+        ColorExpr::Base(ColorRef::Semantic(self))
+    }
+}
+
+impl IntoColorExpr for ColorRgba {
+    #[inline]
+    fn into_color_expr(self) -> ColorExpr {
+        ColorExpr::Base(ColorRef::Fixed(self))
     }
 }
 
@@ -307,13 +338,6 @@ impl From<ColorRgba> for ColorExpr {
     #[inline]
     fn from(color: ColorRgba) -> Self {
         Self::Base(ColorRef::Fixed(color))
-    }
-}
-
-impl From<SemanticColor> for ColorExpr {
-    #[inline]
-    fn from(role: SemanticColor) -> Self {
-        Self::Base(ColorRef::Semantic(role))
     }
 }
 

@@ -294,7 +294,7 @@ const fn clamp_ratio(ratio_a: f32) -> f64 {
 
 /// Replaces the alpha channel.
 pub const fn with_alpha(color: ColorRgba, alpha: u8) -> ColorRgba {
-    ColorRgba::rgba(color.r, color.g, color.b, alpha)
+    color.with_alpha(alpha)
 }
 
 /// Multiplies `color`'s existing alpha channel by `factor` (clamped to `0.0..=1.0`, non-finite → `0`).

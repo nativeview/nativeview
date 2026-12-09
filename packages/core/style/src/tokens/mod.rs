@@ -15,7 +15,7 @@ use nativeview_abi::ColorRgba;
 use nativeview_tables::tables::BoxShadow;
 
 pub use env::{PlatformKind, StyleEnv};
-pub use expr::{ColorExpr, ColorRef, LengthExpr};
+pub use expr::{ColorExpr, ColorRef, IntoColorExpr, LengthExpr};
 pub use nativeview_tables::style::semantic::{SemanticColor, TokenId};
 pub use pack::{CssThemePack, IntoTokenValue};
 pub use semantic::{SafeAreaEdge, SemanticRadius, SemanticShadow, SemanticTextSize};

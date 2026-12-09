@@ -23,7 +23,7 @@ use nativeview_reactive::{
     provide_context_in_scope, try_use_context, untrack, LocalSignal, ReadSignal,
 };
 use nativeview_style::{
-    ColorExpr, LengthExpr, PlatformKind, StyleEnv, ThemeOverride, ThemeStyleCache, ThemeValues,
+    IntoColorExpr, LengthExpr, PlatformKind, StyleEnv, ThemeOverride, ThemeStyleCache, ThemeValues,
 };
 
 use self::fingerprint::{
@@ -164,8 +164,8 @@ pub fn use_style_env() -> StyleEnv {
 /// theme token colors directly in Rust.
 #[track_caller]
 #[inline]
-pub fn use_token(color: impl Into<ColorExpr>) -> ColorRgba {
-    let expr = color.into();
+pub fn use_token(color: impl IntoColorExpr) -> ColorRgba {
+    let expr = color.into_color_expr();
     if !expr.is_theme_dependent() {
         return expr.resolve(&ThemeValues::light());
     }

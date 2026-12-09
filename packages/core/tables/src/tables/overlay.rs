@@ -61,22 +61,42 @@ const _: () = {
     assert!(OverlayLayer::Menu as u8 == nativeview_abi::NvOverlayLayer::MAX.raw());
 };
 
-/// Primary side relative to an anchor rectangle.
+/// Primary side relative to an anchor rectangle (also used for physical safe-area edges).
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, WordEnum)]
 pub enum Side {
-    /// Above the anchor.
+    /// Above the anchor / top edge.
     Top = 0,
-    /// Below the anchor.
+    /// Below the anchor / bottom edge.
     #[default]
     Bottom = 1,
-    /// To the left of the anchor.
+    /// To the left of the anchor / left edge.
     Left = 2,
-    /// To the right of the anchor.
+    /// To the right of the anchor / right edge.
     Right = 3,
 }
 
 impl Side {
+    /// Clockwise dense index into `[top, right, bottom, left]` arrays
+    /// (`Top = 0`, `Right = 1`, `Bottom = 2`, `Left = 3`).
+    #[inline]
+    pub const fn index(self) -> usize {
+        const CLOCKWISE: [usize; 4] = [0, 2, 3, 1];
+        CLOCKWISE[self as usize]
+    }
+
+    /// Canonical edge name (`"top"`, `"right"`, `"bottom"`, `"left"`).
+    #[inline]
+    pub const fn as_str(self) -> &'static str {
+        const NAMES: [&str; 4] = ["top", "bottom", "left", "right"];
+        NAMES[self as usize]
+    }
+
+    /// Parses a lowercase side/edge name (`"top"`, `"right"`, `"bottom"`, `"left"`).
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|s| s.as_str() == name)
+    }
+
     /// Returns the opposite side (`Top <-> Bottom`, `Left <-> Right`).
     #[inline]
     pub const fn opposite(self) -> Self {

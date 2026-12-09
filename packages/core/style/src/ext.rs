@@ -121,7 +121,7 @@ impl PartialEq for StyleExtensionBox {
     }
 }
 
-/// Zero-overhead inline multi-extension storage (`Empty | One | Many`).
+/// Inline multi-extension storage (`Empty | One | Many`).
 ///
 /// Keeps the 0- and 1-extension cases completely free of container allocations and clones all
 /// variants in O(1) with 0 heap allocations (`Arc::clone`). Invariant: `Many` always holds at

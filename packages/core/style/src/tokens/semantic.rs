@@ -202,46 +202,6 @@ impl SemanticShadow {
     }
 }
 
-/// Physical edge for OS safe-area insets (`env(safe-area-inset-*)`).
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum SafeAreaEdge {
-    /// Top safe-area inset (status bar / notch / Dynamic Island).
-    Top = 0,
-    /// Right safe-area inset (landscape cutout).
-    Right = 1,
-    /// Bottom safe-area inset (home indicator).
-    Bottom = 2,
-    /// Left safe-area inset (landscape cutout).
-    Left = 3,
-}
-
-impl SafeAreaEdge {
-    /// Total number of safe-area edges.
-    pub const COUNT: usize = 4;
-
-    /// All safe-area edges in `[Top, Right, Bottom, Left]` order.
-    pub const ALL: [Self; Self::COUNT] = [Self::Top, Self::Right, Self::Bottom, Self::Left];
-
-    /// Dense index into `[f32; 4]` safe-area arrays (`[top, right, bottom, left]`).
-    #[inline]
-    pub const fn index(self) -> usize {
-        self as usize
-    }
-
-    /// Canonical edge name (`"top"`, `"right"`, `"bottom"`, `"left"`).
-    #[inline]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Top => "top",
-            Self::Right => "right",
-            Self::Bottom => "bottom",
-            Self::Left => "left",
-        }
-    }
-
-    /// Parses a safe-area edge name.
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.iter().copied().find(|e| e.as_str() == name)
-    }
-}
+/// Physical edge for OS safe-area insets (`env(safe-area-inset-*)`),
+/// aliased to the canonical [`nativeview_tables::tables::Side`] enum.
+pub use nativeview_tables::tables::Side as SafeAreaEdge;
