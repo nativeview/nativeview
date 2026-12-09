@@ -114,7 +114,7 @@ fn container_type_and_container_rules_emit_layered_css() {
     let decl_end = NV_BASE_RESET_CSS.find(';').expect("layer declaration");
     assert_eq!(
         &NV_BASE_RESET_CSS[..decl_end],
-        "@layer nv-base,nv-s,nv-m,nv-cq,nv-st0,nv-st1,nv-st2,nv-st3,nv-st4"
+        "@layer nv-base,nv-s,nv-m,nv-cq,nv-st0,nv-st1,nv-st2,nv-st3,nv-st4,nv-st5,nv-st6,nv-st7,nv-st8"
     );
 
     let mut store = NodeStore::new();

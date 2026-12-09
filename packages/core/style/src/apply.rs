@@ -507,6 +507,7 @@ impl TypedStyle {
         if let Some(cm) = write_cap { tx.edit::<Interaction>(node).capture_mode(cm); }
         if let Some(ta) = write_ta { tx.edit::<Interaction>(node).touch_action(ta); }
         if let Some(pe) = write_pe { tx.edit::<Interaction>(node).pointer_events(Some(pe)); }
+        if let Some(g) = self.is_group { tx.edit::<Interaction>(node).is_group(g); }
         if write_state
             && ((prev_ov_extra & OVERRIDE_STATE_RULES != 0)
                 || !prev.is_some_and(|p| arc_rules_eq(&p.state_rules, &self.state_rules)))

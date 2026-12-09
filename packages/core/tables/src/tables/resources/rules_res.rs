@@ -228,6 +228,17 @@ impl<'a> StateRulesView<'a> {
         self.len() == 0
     }
 
+    /// Returns the bitwise union of all [`InteractionState`] flags referenced by rules in this
+    /// view (zero-alloc O(len) scan used to skip semantic/group walks when unused).
+    #[inline]
+    pub fn referenced_states(self) -> InteractionState {
+        let mut mask = InteractionState::NONE;
+        for (st, _) in self.iter() {
+            mask |= st;
+        }
+        mask
+    }
+
     /// Returns a zero-allocation iterator yielding `(InteractionState, RowPatchView)` pairs.
     #[inline]
     pub fn iter(self) -> StateRulesIter<'a> {
@@ -263,7 +274,7 @@ impl<'a> Iterator for StateRulesIter<'a> {
         self.pos = end;
         self.remaining -= 1;
         Some((
-            InteractionState::from_bits_truncate(state_bits as u8),
+            InteractionState::from_bits_truncate(state_bits),
             RowPatchView::from_validated_words(patch_words),
         ))
     }
@@ -280,7 +291,7 @@ impl FlatResource for StateRules {
         let start = out.len();
         out.push(self.0.len() as u32);
         for rule in self.0.iter() {
-            out.push(u32::from(rule.state.bits()));
+            out.push(rule.state.bits());
             let len_idx = out.len();
             out.push(0);
             let patch_start = out.len();
@@ -306,7 +317,7 @@ impl FlatResource for StateRules {
         if count > MAX_ITEMS {
             return false;
         }
-        let max_bits = u32::from(InteractionState::ALL.bits());
+        let max_bits = InteractionState::ALL.bits();
         let mut pos = 1usize;
         for _ in 0..count {
             let Some(&state_bits) = words.get(pos) else {

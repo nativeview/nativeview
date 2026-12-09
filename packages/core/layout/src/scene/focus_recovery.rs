@@ -118,7 +118,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             } => {
                 let pass1_was_none = pass1_ran && self.snapshot_pass1_changed_rects();
                 let is_text = is_text_entry_node(store, next);
-                let _ = self.interaction.set_focus_ex(Some(next), modality, is_text);
+                let _ = self
+                    .interaction
+                    .set_focus_ex_with(Some(next), modality, is_text, |id| store.parent(id));
                 self.bump_interaction_epoch();
                 let mut layout_rerun = self.sync_interaction_dirty(store);
                 if !layout_rerun
@@ -140,9 +142,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             }
             FocusRecoveryResult::Cleared { previous } => {
                 let pass1_was_none = pass1_ran && self.snapshot_pass1_changed_rects();
-                let _ = self
-                    .interaction
-                    .set_focus_ex(None, FocusModality::Programmatic, false);
+                let _ = self.interaction.set_focus_ex_with(
+                    None,
+                    FocusModality::Programmatic,
+                    false,
+                    |id| store.parent(id),
+                );
                 self.bump_interaction_epoch();
                 let mut layout_rerun = self.sync_interaction_dirty(store);
                 if !layout_rerun && state_rules_touch_layout(store, previous) {

@@ -12,13 +12,24 @@ use nativeview_store::NodeStore;
 use crate::css::{format_content_class_with, CssClassNaming};
 use crate::patch_css::write_patch_decls_opts;
 
-/// One compiled, content-addressed CSS interactive pseudo-state rule
+/// Returns the group-ancestor marker class token (`nv-grp` or `_g`) under `naming`.
+#[inline]
+pub const fn group_class_with(naming: CssClassNaming) -> &'static str {
+    match naming {
+        CssClassNaming::Readable => "nv-grp",
+        CssClassNaming::Compact => "_g",
+    }
+}
+
+/// One compiled, content-addressed CSS interactive/semantic/group pseudo-state rule
 /// (`nv-s-<8hex>`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompiledStateRule {
     /// Content-addressed CSS class name.
     pub class_name: String,
-    /// Interactive state bitflags matched by this rule.
+    /// Group ancestor marker class (`nv-grp` or `_g`) used when `state.has_group()`.
+    pub group_class: &'static str,
+    /// Interactive/semantic/group state bitflags matched by this rule.
     pub state: InteractionState,
     /// CSS declarations applied while `state` is active.
     pub decls: String,
@@ -28,7 +39,63 @@ pub struct CompiledStateRule {
 
 impl CompiledStateRule {
     #[inline]
+    fn write_group_prefix(&self, out: &mut String) {
+        if !self.state.has_group() {
+            return;
+        }
+        out.push('.');
+        out.push_str(if self.group_class.is_empty() {
+            "nv-grp"
+        } else {
+            self.group_class
+        });
+        if self.state.contains(InteractionState::GROUP_OPEN) {
+            out.push_str("[aria-expanded=\"true\"]");
+        }
+        if self.state.contains(InteractionState::GROUP_HOVER) {
+            out.push_str(":hover");
+        }
+        if self.state.contains(InteractionState::GROUP_FOCUS_WITHIN) {
+            out.push_str(":focus-within");
+        }
+        if self.state.contains(InteractionState::GROUP_FOCUS) {
+            out.push_str(":focus");
+        }
+        if self.state.contains(InteractionState::GROUP_FOCUS_VISIBLE) {
+            out.push_str(":focus-visible");
+        }
+        if self.state.contains(InteractionState::GROUP_ACTIVE) {
+            out.push_str(":active");
+        }
+        if self.state.contains(InteractionState::GROUP_DISABLED) {
+            out.push_str(":is(:disabled,[aria-disabled=\"true\"])");
+        }
+        out.push(' ');
+    }
+
+    #[inline]
     fn write_non_disabled_pseudos(non_disabled: InteractionState, out: &mut String) {
+        if non_disabled.contains(InteractionState::READ_ONLY) {
+            out.push_str(":is(:read-only,[aria-readonly=\"true\"])");
+        }
+        if non_disabled.contains(InteractionState::CHECKED) {
+            out.push_str(":is(:checked,[aria-checked=\"true\"])");
+        }
+        if non_disabled.contains(InteractionState::INDETERMINATE) {
+            out.push_str(":is(:indeterminate,[aria-checked=\"mixed\"])");
+        }
+        if non_disabled.contains(InteractionState::SELECTED) {
+            out.push_str("[aria-selected=\"true\"]");
+        }
+        if non_disabled.contains(InteractionState::OPEN) {
+            out.push_str("[aria-expanded=\"true\"]");
+        }
+        if non_disabled.contains(InteractionState::INVALID) {
+            out.push_str(":is(:invalid,[aria-invalid=\"true\"])");
+        }
+        if non_disabled.contains(InteractionState::FOCUS_WITHIN) {
+            out.push_str(":focus-within");
+        }
         if non_disabled.contains(InteractionState::HOVER) {
             out.push_str(":hover");
         }
@@ -46,19 +113,24 @@ impl CompiledStateRule {
         }
     }
 
-    /// Writes the pseudo-class selector list (e.g. `.nv-s-01234567:hover:focus-visible` or
+    /// Writes the pseudo-class selector list (e.g. `.nv-s-01234567:hover:focus-visible`,
+    /// `.nv-grp:hover .nv-s-01234567`, or
     /// `.nv-s-01234567:disabled,.nv-s-01234567[aria-disabled="true"]`) into `out`.
     pub fn write_selector_into(&self, out: &mut String) {
         let non_disabled = self.state.difference(InteractionState::DISABLED);
         if self.state.contains(InteractionState::DISABLED) {
+            self.write_group_prefix(out);
             out.push('.');
             out.push_str(&self.class_name);
             Self::write_non_disabled_pseudos(non_disabled, out);
-            out.push_str(":disabled,.");
+            out.push_str(":disabled,");
+            self.write_group_prefix(out);
+            out.push('.');
             out.push_str(&self.class_name);
             Self::write_non_disabled_pseudos(non_disabled, out);
             out.push_str("[aria-disabled=\"true\"]");
         } else {
+            self.write_group_prefix(out);
             out.push('.');
             out.push_str(&self.class_name);
             Self::write_non_disabled_pseudos(non_disabled, out);
@@ -76,7 +148,10 @@ impl CompiledStateRule {
     /// Appends the complete CSS rule into `out`, wrapping hover rules in
     /// `@media (hover:hover){...}` when [`Self::guard_hover_media`] is set.
     pub fn write_css_rule_into(&self, out: &mut String) {
-        let wrap_hover = self.guard_hover_media && self.state.contains(InteractionState::HOVER);
+        let wrap_hover = self.guard_hover_media
+            && self
+                .state
+                .intersects(InteractionState::HOVER | InteractionState::GROUP_HOVER);
         if wrap_hover {
             out.push_str("@media (hover:hover){");
         }
@@ -161,7 +236,8 @@ pub fn format_state_class_with(
     state: InteractionState,
     decls: &str,
 ) -> String {
-    format_content_class_with(naming, "nv-s-", "_s", &[&[state.bits(), 0], decls.as_bytes()])
+    let bits = state.bits().to_le_bytes();
+    format_content_class_with(naming, "nv-s-", "_s", &[&bits, decls.as_bytes()])
 }
 
 /// Formats a deterministic content-addressed class token for `(state, decls)` using
@@ -209,6 +285,7 @@ pub(crate) fn compile_node_state_rules_view_opts(
         if !out.iter().any(|existing| existing.class_name == class_name) {
             out.push(CompiledStateRule {
                 class_name,
+                group_class: group_class_with(naming),
                 state,
                 decls,
                 guard_hover_media,

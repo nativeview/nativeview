@@ -15,6 +15,7 @@ use crate::stylesheet::STATE_TIER_COUNT;
 const SHEET_COUNT: usize = 3 + STATE_TIER_COUNT;
 const FALLBACK_TIERS: [&str; SHEET_COUNT] = [
     "base", "structural", "media", "state-0", "state-1", "state-2", "state-3", "state-4",
+    "state-5", "state-6", "state-7", "state-8",
 ];
 
 #[wasm_bindgen(inline_js = "

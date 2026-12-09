@@ -11,7 +11,7 @@ use std::sync::Arc;
 use nativeview_abi::{ColorRgba, FlexAlign, FlexDirection, FlexJustify};
 use nativeview_store::Length;
 use nativeview_tables::container::ContainerQuery;
-use nativeview_tables::interaction::{CursorKind, InteractionState};
+use nativeview_tables::interaction::CursorKind;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{
     BoxShadow, FontStyle, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
@@ -23,9 +23,7 @@ use crate::mask::{
     OV_BOTH, OV_X, OV_Y, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS, S_BORDER_WIDTH, S_FONT_SIZE,
     S_OPACITY, S_OUTLINE_COLOR, S_OUTLINE_OFFSET, S_OUTLINE_WIDTH, S_TEXT_COLOR, S_Z_INDEX,
 };
-use crate::pending_patch::{
-    PendingContainerRule, PendingResponsiveRule, PendingStateRule, PendingStylePatch,
-};
+use crate::pending_patch::{PendingContainerRule, PendingResponsiveRule, PendingStylePatch};
 use crate::TypedStyle;
 
 impl TypedStyle {
@@ -472,136 +470,6 @@ impl TypedStyle {
     #[inline]
     pub fn pointer_events_none(self) -> Self {
         self.pointer_events(PointerEvents::None)
-    }
-
-    /// Attaches a style patch activated while interaction `state` holds.
-    #[inline]
-    pub fn on_state(
-        mut self,
-        state: InteractionState,
-        patch: impl Into<PendingStylePatch>,
-    ) -> Self {
-        let rules = self.state_rules.get_or_insert_with(|| Arc::new(Vec::new()));
-        Arc::make_mut(rules).push(PendingStateRule {
-            state,
-            patch: patch.into(),
-        });
-        self
-    }
-
-    /// Fluent builder variant of [`Self::on_state`].
-    #[inline]
-    pub fn on_state_with(
-        self,
-        state: InteractionState,
-        build: impl FnOnce(PendingStylePatch) -> PendingStylePatch,
-    ) -> Self {
-        self.on_state(state, build(PendingStylePatch::new()))
-    }
-
-    /// Attaches a `:hover` state patch.
-    #[inline]
-    pub fn on_hover(self, patch: impl Into<PendingStylePatch>) -> Self {
-        self.on_state(InteractionState::HOVER, patch)
-    }
-
-    /// Fluent builder variant of [`Self::on_hover`].
-    #[inline]
-    pub fn on_hover_with(
-        self,
-        build: impl FnOnce(PendingStylePatch) -> PendingStylePatch,
-    ) -> Self {
-        self.on_state_with(InteractionState::HOVER, build)
-    }
-
-    /// Attaches an `:active` state patch.
-    #[inline]
-    pub fn on_active(self, patch: impl Into<PendingStylePatch>) -> Self {
-        self.on_state(InteractionState::ACTIVE, patch)
-    }
-
-    /// Fluent builder variant of [`Self::on_active`].
-    #[inline]
-    pub fn on_active_with(
-        self,
-        build: impl FnOnce(PendingStylePatch) -> PendingStylePatch,
-    ) -> Self {
-        self.on_state_with(InteractionState::ACTIVE, build)
-    }
-
-    /// Attaches a `:focus` state patch.
-    #[inline]
-    pub fn on_focus(self, patch: impl Into<PendingStylePatch>) -> Self {
-        self.on_state(InteractionState::FOCUS, patch)
-    }
-
-    /// Fluent builder variant of [`Self::on_focus`].
-    #[inline]
-    pub fn on_focus_with(
-        self,
-        build: impl FnOnce(PendingStylePatch) -> PendingStylePatch,
-    ) -> Self {
-        self.on_state_with(InteractionState::FOCUS, build)
-    }
-
-    /// Attaches a `:focus-visible` state patch.
-    #[inline]
-    pub fn on_focus_visible(self, patch: impl Into<PendingStylePatch>) -> Self {
-        self.on_state(InteractionState::FOCUS_VISIBLE, patch)
-    }
-
-    /// Fluent builder variant of [`Self::on_focus_visible`].
-    #[inline]
-    pub fn on_focus_visible_with(
-        self,
-        build: impl FnOnce(PendingStylePatch) -> PendingStylePatch,
-    ) -> Self {
-        self.on_state_with(InteractionState::FOCUS_VISIBLE, build)
-    }
-
-    /// Attaches a `:disabled` state patch.
-    #[inline]
-    pub fn on_disabled(self, patch: impl Into<PendingStylePatch>) -> Self {
-        self.on_state(InteractionState::DISABLED, patch)
-    }
-
-    /// Fluent builder variant of [`Self::on_disabled`].
-    #[inline]
-    pub fn on_disabled_with(
-        self,
-        build: impl FnOnce(PendingStylePatch) -> PendingStylePatch,
-    ) -> Self {
-        self.on_state_with(InteractionState::DISABLED, build)
-    }
-
-    /// Attaches a `:drag-over` drop-target state patch.
-    #[inline]
-    pub fn on_drag_over(self, patch: impl Into<PendingStylePatch>) -> Self {
-        self.on_state(InteractionState::DRAG_OVER, patch)
-    }
-
-    /// Fluent builder variant of [`Self::on_drag_over`].
-    #[inline]
-    pub fn on_drag_over_with(
-        self,
-        build: impl FnOnce(PendingStylePatch) -> PendingStylePatch,
-    ) -> Self {
-        self.on_state_with(InteractionState::DRAG_OVER, build)
-    }
-
-    /// Alias for [`Self::on_drag_over`].
-    #[inline]
-    pub fn drag_over(self, patch: impl Into<PendingStylePatch>) -> Self {
-        self.on_drag_over(patch)
-    }
-
-    /// Alias for [`Self::on_drag_over_with`].
-    #[inline]
-    pub fn drag_over_with(
-        self,
-        build: impl FnOnce(PendingStylePatch) -> PendingStylePatch,
-    ) -> Self {
-        self.on_drag_over_with(build)
     }
 }
 

@@ -20,6 +20,7 @@ use crate::media_css::{
 };
 use crate::state_css::{
     CompiledStateRule, compile_node_state_rules_view_opts, format_cursor_rule_with,
+    group_class_with,
 };
 use crate::table_system::WebTableRegistry;
 use nativeview_tables::container::ContainerRules;
@@ -27,8 +28,8 @@ use nativeview_tables::media::container_display_allowed;
 
 /// Maximum number of deduplicated dynamic CSS rules emitted before falling back to inline styles.
 pub const MAX_DYNAMIC_RULES: usize = 8192;
-/// Number of ordered interactive cascade tiers (`Hover < Focus < FocusVisible < Active < Disabled`).
-pub const STATE_TIER_COUNT: usize = 5;
+/// Number of ordered interactive/semantic/group cascade tiers (`nv-st0..8`).
+pub const STATE_TIER_COUNT: usize = 9;
 /// Batch threshold before rewriting a fallback `<style>` element wholesale on `wasm32`.
 pub const INCREMENTAL_RULE_BATCH_THRESHOLD: usize = 32;
 
@@ -477,6 +478,10 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
     }
 
     if let Some(inter) = store.try_row::<Interaction>(id) {
+        if inter.is_group() {
+            out.classes.push(' ');
+            out.classes.push_str(group_class_with(naming));
+        }
         if let Some((cls, decl)) = format_cursor_rule_with(inter.cursor(), naming) {
             out.classes.push(' ');
             out.classes.push_str(cls);

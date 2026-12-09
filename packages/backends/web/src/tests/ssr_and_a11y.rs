@@ -516,3 +516,67 @@ fn compact_naming_inference_ignores_static_nv_pressable_base_class() {
         "static nv-pressable must never flip Compact hydration to Readable"
     );
 }
+
+#[test]
+fn state_rules_emit_focus_within_semantic_and_group_css() {
+    use nativeview_abi::ColorRgba;
+    use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+    use nativeview_tables::tables::{Interaction, StateRules};
+    use nativeview_tables::{RowPatch, StylePatchExt};
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        let grp = tx.create();
+        let child = tx.create();
+        tx.set_children(grp, &[child]);
+        tx.set_children(NodeId::ROOT, &[grp]);
+        tx.edit::<Interaction>(grp)
+            .is_group(true)
+            .state_rules(Some(&StateRules::new(vec![StateStyleRule::new(
+                InteractionState::FOCUS_WITHIN,
+                RowPatch::new().border_color(ColorRgba::rgb(37, 99, 235)),
+            )])));
+        tx.edit::<Interaction>(child).state_rules(Some(&StateRules::new(vec![
+            StateStyleRule::new(
+                InteractionState::GROUP_HOVER,
+                RowPatch::new().opacity(0.8),
+            ),
+            StateStyleRule::new(
+                InteractionState::GROUP_OPEN,
+                RowPatch::new().opacity(0.6),
+            ),
+            StateStyleRule::new(
+                InteractionState::CHECKED | InteractionState::INVALID,
+                RowPatch::new().border_color(ColorRgba::rgb(220, 38, 38)),
+            ),
+        ])));
+        tx.commit_into(&mut changes);
+    }
+
+    let mut web = WebBackend::new();
+    web.commit(&store, &changes).unwrap();
+    let ssr = web.render_ssr(&store);
+    assert!(ssr.html.contains("nv-grp"), "group node must emit .nv-grp class: {}", ssr.html);
+    assert!(
+        ssr.style_css.contains(":focus-within{"),
+        "must emit :focus-within rule: {}",
+        ssr.style_css
+    );
+    assert!(
+        ssr.style_css.contains("@media (hover:hover){.nv-grp:hover .nv-s-"),
+        "group-hover must wrap in @media (hover:hover) with .nv-grp:hover prefix: {}",
+        ssr.style_css
+    );
+    assert!(
+        ssr.style_css.contains(".nv-grp[aria-expanded=\"true\"] .nv-s-"),
+        "group-open must emit .nv-grp[aria-expanded=\"true\"] prefix: {}",
+        ssr.style_css
+    );
+    assert!(
+        ssr.style_css.contains(":is(:checked,[aria-checked=\"true\"]):is(:invalid,[aria-invalid=\"true\"])"),
+        "semantic checked + invalid selectors must emit cleanly: {}",
+        ssr.style_css
+    );
+}

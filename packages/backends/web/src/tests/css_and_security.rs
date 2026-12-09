@@ -172,7 +172,7 @@ fn base_reset_css_keeps_element_defaults_zero_specificity() {
     assert!(!css.contains("}a.nv{"));
     assert!(!css.contains("}button.nv{"));
     assert!(css.starts_with(
-        "@layer nv-base,nv-s,nv-m,nv-cq,nv-st0,nv-st1,nv-st2,nv-st3,nv-st4;"
+        "@layer nv-base,nv-s,nv-m,nv-cq,nv-st0,nv-st1,nv-st2,nv-st3,nv-st4,nv-st5,nv-st6,nv-st7,nv-st8;"
     ));
 
     // A regular `view` with `overflow-x: auto` gets `.nv-sx` (without `.nv-s`) so nested

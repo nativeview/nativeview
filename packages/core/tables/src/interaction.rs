@@ -1,5 +1,7 @@
-//! First-class, zero-serialization interactive pseudo-state styling (`:hover`, `:focus`,
-//! `:focus-visible`, `:active`, `:disabled`), [`CursorKind`], and deterministic cascade resolution.
+//! First-class, zero-serialization interactive, semantic, and ancestor-group pseudo-state styling
+//! (`:hover`, `:focus`, `:focus-visible`, `:focus-within`, `:active`, `:disabled`, `open:`,
+//! `checked:`, `selected:`, `invalid:`, `read-only:`, `group-*`), [`CursorKind`], and
+//! deterministic cascade resolution.
 
 use nativeview_abi::define_bitflags;
 use nativeview_store::{RowPatch, RowPatchView};
@@ -9,31 +11,137 @@ use crate::tables::StateRulesView;
 const STACK_RULE_CAP: usize = 16;
 
 define_bitflags! {
-    /// Compact 1-byte interactive pseudo-state bitflags with built-in deterministic cascade priority:
-    /// `Hover (bit 0) < Focus (bit 1) < FocusVisible (bit 2) < Active (bit 3) < DragOver (bit 4) < Disabled (bit 5)`.
+    /// Compact 4-byte interactive, semantic, and ancestor-group pseudo-state bitflags with
+    /// built-in deterministic cascade priority:
+    ///
+    /// - **Tier 0 — Group ancestor states** (`GROUP_OPEN < GROUP_HOVER < GROUP_FOCUS_WITHIN < GROUP_FOCUS < GROUP_FOCUS_VISIBLE < GROUP_ACTIVE < GROUP_DISABLED`)
+    /// - **Tier 1 — Semantic UI states** (`READ_ONLY < CHECKED < INDETERMINATE < SELECTED < OPEN < INVALID`)
+    /// - **Tier 2 — Live self-interactive states** (`FOCUS_WITHIN < HOVER < FOCUS < FOCUS_VISIBLE < ACTIVE < DRAG_OVER < DISABLED`)
     ///
     /// Because bit positions ascend strictly in cascade order, `self.cascade_order()` places every
-    /// single state in exact priority order (`Hover < Focus < FocusVisible < Active < DragOver < Disabled`) and
-    /// places any compound selector (e.g. `HOVER | FOCUS_VISIBLE`) strictly above every constituent
-    /// subset while remaining below higher-priority tiers (`ACTIVE`, `DRAG_OVER`, `DISABLED`).
+    /// single state in exact priority order and places any compound selector (e.g.
+    /// `HOVER | FOCUS_VISIBLE`) strictly above every constituent subset while remaining below
+    /// higher-priority tiers (`ACTIVE`, `DRAG_OVER`, `DISABLED`).
     #[derive(Default)]
-    pub struct InteractionState(u8) {
+    pub struct InteractionState(u32) {
+        /// Nearest `group` ancestor is expanded/open (`group-open:`).
+        const GROUP_OPEN = 1 << 0;
+        /// Nearest `group` ancestor is hovered (`group-hover:`).
+        const GROUP_HOVER = 1 << 1;
+        /// Nearest `group` ancestor contains keyboard/accessibility focus (`group-focus-within:`).
+        const GROUP_FOCUS_WITHIN = 1 << 2;
+        /// Nearest `group` ancestor holds focus (`group-focus:`).
+        const GROUP_FOCUS = 1 << 3;
+        /// Nearest `group` ancestor holds visible focus (`group-focus-visible:`).
+        const GROUP_FOCUS_VISIBLE = 1 << 4;
+        /// Nearest `group` ancestor is active/pressed (`group-active:`).
+        const GROUP_ACTIVE = 1 << 5;
+        /// Nearest `group` ancestor is disabled (`group-disabled:`).
+        const GROUP_DISABLED = 1 << 6;
+
+        /// Node is marked read-only (`read-only:` / `aria-readonly="true"`).
+        const READ_ONLY = 1 << 8;
+        /// Node is checked (`checked:` / `aria-checked="true"`).
+        const CHECKED = 1 << 9;
+        /// Node is in mixed/indeterminate state (`indeterminate:` / `aria-checked="mixed"`).
+        const INDETERMINATE = 1 << 10;
+        /// Node is selected (`selected:` / `aria-selected="true"`).
+        const SELECTED = 1 << 11;
+        /// Node is expanded/open (`open:` / `aria-expanded="true"`).
+        const OPEN = 1 << 12;
+        /// Node failed validation (`invalid:` / `aria-invalid="true"`).
+        const INVALID = 1 << 13;
+
+        /// Node or any descendant holds focus (`:focus-within`).
+        const FOCUS_WITHIN = 1 << 16;
         /// Pointer is hovering over the node (`:hover`).
-        const HOVER = 1 << 0;
+        const HOVER = 1 << 17;
         /// Node holds keyboard/accessibility focus (`:focus`).
-        const FOCUS = 1 << 1;
+        const FOCUS = 1 << 18;
         /// Node holds visible focus ring (`:focus-visible`).
-        const FOCUS_VISIBLE = 1 << 2;
+        const FOCUS_VISIBLE = 1 << 19;
         /// Primary pointer or activation key is pressed (`:active`).
-        const ACTIVE = 1 << 3;
+        const ACTIVE = 1 << 20;
         /// Active drag session is hovering over this drop target (`:drag-over`).
-        const DRAG_OVER = 1 << 4;
+        const DRAG_OVER = 1 << 21;
         /// Node or an ancestor is disabled (`:disabled`).
-        const DISABLED = 1 << 5;
+        const DISABLED = 1 << 22;
     }
 }
 
 impl InteractionState {
+    /// Bitmask covering all ancestor `group-*` states.
+    pub const GROUP_MASK: Self = Self::from_bits_truncate(
+        Self::GROUP_OPEN.bits()
+            | Self::GROUP_HOVER.bits()
+            | Self::GROUP_FOCUS_WITHIN.bits()
+            | Self::GROUP_FOCUS.bits()
+            | Self::GROUP_FOCUS_VISIBLE.bits()
+            | Self::GROUP_ACTIVE.bits()
+            | Self::GROUP_DISABLED.bits(),
+    );
+
+    /// Bitmask covering all semantic UI states driven by `Accessibility` attributes.
+    pub const SEMANTIC_MASK: Self = Self::from_bits_truncate(
+        Self::READ_ONLY.bits()
+            | Self::CHECKED.bits()
+            | Self::INDETERMINATE.bits()
+            | Self::SELECTED.bits()
+            | Self::OPEN.bits()
+            | Self::INVALID.bits(),
+    );
+
+    /// Bitmask covering all live pointer/focus/disabled states.
+    pub const LIVE_MASK: Self = Self::from_bits_truncate(
+        Self::FOCUS_WITHIN.bits()
+            | Self::HOVER.bits()
+            | Self::FOCUS.bits()
+            | Self::FOCUS_VISIBLE.bits()
+            | Self::ACTIVE.bits()
+            | Self::DRAG_OVER.bits()
+            | Self::DISABLED.bits(),
+    );
+
+    /// Returns `true` if any `group-*` bit is set in `self`.
+    #[inline]
+    pub const fn has_group(self) -> bool {
+        self.intersects(Self::GROUP_MASK)
+    }
+
+    /// Returns `true` if any semantic UI state bit is set in `self`.
+    #[inline]
+    pub const fn has_semantic(self) -> bool {
+        self.intersects(Self::SEMANTIC_MASK)
+    }
+
+    /// Projects a `group` ancestor's active states into the corresponding `GROUP_*` child bits.
+    #[inline]
+    pub const fn from_group_ancestor(ancestor: Self) -> Self {
+        let mut bits = 0u32;
+        if ancestor.contains(Self::OPEN) {
+            bits |= Self::GROUP_OPEN.bits();
+        }
+        if ancestor.contains(Self::HOVER) {
+            bits |= Self::GROUP_HOVER.bits();
+        }
+        if ancestor.contains(Self::FOCUS_WITHIN) {
+            bits |= Self::GROUP_FOCUS_WITHIN.bits();
+        }
+        if ancestor.contains(Self::FOCUS) {
+            bits |= Self::GROUP_FOCUS.bits();
+        }
+        if ancestor.contains(Self::FOCUS_VISIBLE) {
+            bits |= Self::GROUP_FOCUS_VISIBLE.bits();
+        }
+        if ancestor.contains(Self::ACTIVE) {
+            bits |= Self::GROUP_ACTIVE.bits();
+        }
+        if ancestor.contains(Self::DISABLED) {
+            bits |= Self::GROUP_DISABLED.bits();
+        }
+        Self::from_bits_truncate(bits)
+    }
+
     /// Returns `true` when a rule guarded by `self` matches `current`:
     /// requires a non-empty rule mask and `(current & self) == self`.
     #[inline]
@@ -41,28 +149,44 @@ impl InteractionState {
         !self.is_empty() && current.contains(self)
     }
 
-    /// Deterministic cascade sort key (`Hover < Focus < FocusVisible < Active < DragOver < Disabled`,
-    /// with compound combinations strictly after every constituent subset).
+    /// Deterministic cascade sort key (`Group < Semantic < FocusWithin < Hover < Focus <
+    /// FocusVisible < Active < DragOver < Disabled`, with compound combinations strictly after
+    /// every constituent subset).
     #[inline]
-    pub const fn cascade_order(self) -> u8 {
+    pub const fn cascade_order(self) -> u32 {
         self.bits()
     }
 
-    /// Returns the 0..=5 cascade tier index (`0=Hover`, `1=Focus`, `2=FocusVisible`,
-    /// `3=Active`, `4=DragOver`, `5=Disabled`), or `None` for [`Self::NONE`].
+    /// Returns the highest-priority cascade tier index of `self`, or `None` for [`Self::NONE`]:
+    ///
+    /// - `0`: `GROUP_*`
+    /// - `1`: semantic states (`READ_ONLY`, `CHECKED`, `INDETERMINATE`, `SELECTED`, `OPEN`, `INVALID`)
+    /// - `2`: `FOCUS_WITHIN`
+    /// - `3`: `HOVER`
+    /// - `4`: `FOCUS`
+    /// - `5`: `FOCUS_VISIBLE`
+    /// - `6`: `ACTIVE`
+    /// - `7`: `DRAG_OVER`
+    /// - `8`: `DISABLED`
     #[inline]
     pub const fn cascade_tier(self) -> Option<usize> {
         if self.is_empty() {
             None
         } else if self.intersects(Self::DISABLED) {
-            Some(5)
+            Some(8)
         } else if self.intersects(Self::DRAG_OVER) {
-            Some(4)
+            Some(7)
         } else if self.intersects(Self::ACTIVE) {
-            Some(3)
+            Some(6)
         } else if self.intersects(Self::FOCUS_VISIBLE) {
-            Some(2)
+            Some(5)
         } else if self.intersects(Self::FOCUS) {
+            Some(4)
+        } else if self.intersects(Self::HOVER) {
+            Some(3)
+        } else if self.intersects(Self::FOCUS_WITHIN) {
+            Some(2)
+        } else if self.has_semantic() {
             Some(1)
         } else {
             Some(0)
@@ -213,9 +337,9 @@ pub fn visit_state_rules_in_cascade<'a>(
     if rules.is_empty() || state.is_empty() {
         return;
     }
-    let mut stack = [(0u8, RowPatchView::EMPTY); STACK_RULE_CAP];
+    let mut stack = [(0u32, RowPatchView::EMPTY); STACK_RULE_CAP];
     let mut count = 0usize;
-    let mut overflow: Option<Vec<(u8, RowPatchView<'a>)>> = None;
+    let mut overflow: Option<Vec<(u32, RowPatchView<'a>)>> = None;
 
     for (rule_state, patch) in rules.iter() {
         if patch.is_empty() || !rule_state.matches(state) {

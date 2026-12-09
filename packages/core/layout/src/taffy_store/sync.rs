@@ -88,6 +88,7 @@ impl TaffyStoreLayout {
                 }
             }
         }
+        self.sync_accessibility_state_rules(store, changes, interaction);
 
         // Hoisting changes reshape only the affected DOM parents and the root (below), never the
         // whole box tree: a `display` / `OPEN` change triggers the inheritance

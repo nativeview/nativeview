@@ -58,6 +58,8 @@ pub struct InteractionTracker {
     pointers: PointerTable,
     /// Consecutive primary-press click-count state (drives `Press.click_count()` & text-input multi-click).
     click: ClickTracker,
+    /// Leaf-to-root `:focus-within` ancestor chain (`[focused, parent, ..., root]`).
+    focus_chain: Vec<NodeId>,
     focused: Option<NodeId>,
     focus_modality: FocusModality,
     last_input_modality: FocusModality,
@@ -214,6 +216,12 @@ impl InteractionTracker {
         self.focused
     }
 
+    /// Returns the leaf-to-root `:focus-within` ancestor chain (`[focused, parent, ..., root]`).
+    #[inline]
+    pub fn focus_chain(&self) -> &[NodeId] {
+        &self.focus_chain
+    }
+
     /// Returns the modality associated with the current focus.
     #[inline]
     pub fn focus_modality(&self) -> FocusModality {
@@ -259,6 +267,21 @@ impl InteractionTracker {
             .or_else(|| self.hovered())
     }
 
+    /// Appends extra dirty node IDs (e.g. `group-*` descendants of a dirty `.group` ancestor)
+    /// into the latest dirty slice, preserving sorted deduplicated order with zero steady-state
+    /// heap allocations.
+    pub fn extend_dirty(&mut self, extra: &[NodeId]) {
+        if extra.is_empty() {
+            return;
+        }
+        for &id in extra {
+            if !self.prev_dirty_scratch.contains(&id) {
+                self.prev_dirty_scratch.push(id);
+            }
+        }
+        self.prev_dirty_scratch.sort_unstable();
+    }
+
     /// Computes the exact active [`InteractionState`] flags for `id` (O(chains); pointer slots
     /// never feed the cascade).
     #[inline]
@@ -266,6 +289,9 @@ impl InteractionTracker {
         let mut s = InteractionState::NONE;
         if self.hovered_chain.contains(&id) {
             s |= InteractionState::HOVER;
+        }
+        if self.focus_chain.contains(&id) {
+            s |= InteractionState::FOCUS_WITHIN;
         }
         if self.focused == Some(id) {
             s |= InteractionState::FOCUS;
@@ -294,12 +320,16 @@ impl InteractionTracker {
     pub fn set_disabled_slice(&mut self, id: NodeId, disabled: bool) -> &[NodeId] {
         self.candidate_scratch.clear();
         self.push_candidate_id(id);
+        if disabled && self.focused == Some(id) {
+            self.push_candidates_of(|t| &t.focus_chain);
+        }
         if disabled {
             self.disabled.insert(id);
             self.active_chain.retain(|&n| n != id);
             self.drag_over_chain.retain(|&n| n != id);
             if self.focused == Some(id) {
                 self.focused = None;
+                self.focus_chain.clear();
             }
             let _ = self.pointers.prune_captures(|n| n == id);
         } else {
@@ -308,11 +338,16 @@ impl InteractionTracker {
         self.finalize_dirty()
     }
 
-    /// Prunes nodes where `keep(id)` is `false` from hover, active, drag-over, and every pointer
-    /// capture (0-alloc).
+    /// Prunes nodes where `keep(id)` is `false` from hover, active, drag-over, focus-within, and
+    /// every pointer capture (0-alloc).
     pub fn prune_disconnected(&mut self, mut keep: impl FnMut(NodeId) -> bool) -> bool {
         let mut changed = false;
-        for c in [&mut self.hovered_chain, &mut self.active_chain, &mut self.drag_over_chain] {
+        for c in [
+            &mut self.hovered_chain,
+            &mut self.active_chain,
+            &mut self.drag_over_chain,
+            &mut self.focus_chain,
+        ] {
             let n = c.len();
             c.retain(|&id| keep(id));
             changed |= c.len() != n;
@@ -328,6 +363,9 @@ impl InteractionTracker {
         self.drag_over_chain.retain(|&n| n != id);
         if self.focused == Some(id) {
             self.focused = None;
+            self.focus_chain.clear();
+        } else {
+            self.focus_chain.retain(|&n| n != id);
         }
         let _ = self.pointers.prune_captures(|n| n == id);
         self.disabled.remove(&id);
@@ -345,6 +383,7 @@ impl InteractionTracker {
         self.active_key = None;
         self.drag_over_chain.clear();
         self.pointers.clear();
+        self.focus_chain.clear();
         self.focused = None;
         self.focus_modality = FocusModality::Pointer;
         self.last_input_modality = FocusModality::Pointer;

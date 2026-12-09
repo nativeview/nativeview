@@ -18,7 +18,10 @@ impl StyleSheetCache {
         let structural = std::mem::take(&mut self.pending_structural);
         let media = std::mem::take(&mut self.pending_media);
         let states = std::mem::take(&mut self.pending_state);
-        let [s0, s1, s2, s3, s4] = &states;
-        crate::document_host::flush_document_styles(doc, [&structural, &media, s0, s1, s2, s3, s4]);
+        let [s0, s1, s2, s3, s4, s5, s6, s7, s8] = &states;
+        crate::document_host::flush_document_styles(
+            doc,
+            [&structural, &media, s0, s1, s2, s3, s4, s5, s6, s7, s8],
+        );
     }
 }

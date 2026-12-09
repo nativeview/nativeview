@@ -92,6 +92,9 @@ pub struct Interaction {
     /// Pointer cursor shape displayed while hovering this node.
     #[effect(paint)]
     pub cursor: CursorKind,
+    /// Marks this node as a `group` ancestor for descendant `group-*` state rules (`.group`).
+    #[effect(paint)]
+    pub is_group: bool,
     /// Disables user interaction and marks the node disabled in semantics/state rules.
     #[effect(semantics, events, paint)]
     pub disabled: bool,

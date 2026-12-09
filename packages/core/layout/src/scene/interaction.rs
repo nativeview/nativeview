@@ -17,7 +17,7 @@ use nativeview_tables::tables::{
 
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
-use super::style_cascade::StyleCascade;
+use super::style_cascade::{StyleCascade, state_rules_of};
 use super::{LaidOutScene, layout_snapshot_of, visual_snapshot_of};
 
 /// One pseudo-state change (`*_in_store`): the nodes whose pseudo-state changed, and whether it
@@ -39,10 +39,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// self-gated layout pass plus an overlay reconcile when anything was invalidated. Returns
     /// whether layout ran.
     pub(crate) fn sync_interaction_dirty(&mut self, store: &NodeStore) -> bool {
-        let dirty = self.interaction.last_dirty();
-        if dirty.is_empty() {
+        if self.interaction.last_dirty().is_empty() {
             return false;
         }
+        self.expand_dirty_group_descendants(store);
+        let dirty = self.interaction.last_dirty();
         let _ = self
             .layout
             .sync_interaction_paragraphs(store, &self.interaction, dirty);
@@ -68,6 +69,68 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             self.reconcile_overlays_with_transform(store, |_, base| base);
         }
         relayout
+    }
+
+    /// Appends descendants with `GROUP_*` state rules under any dirty `.group` node (stopping at
+    /// nested `.group` boundaries) into `self.interaction.last_dirty()`, reusing scratch buffers
+    /// for zero steady-state heap allocations.
+    fn expand_dirty_group_descendants(&mut self, store: &NodeStore) {
+        self.layout_dfs_scratch.clear();
+        for &id in self.interaction.last_dirty() {
+            if store.is_live(id)
+                && store
+                    .try_row::<Interaction>(id)
+                    .is_some_and(|i| i.is_group())
+            {
+                for &child in store.children(id) {
+                    self.layout_dfs_scratch.push(child);
+                }
+            }
+        }
+        if self.layout_dfs_scratch.is_empty() {
+            return;
+        }
+        self.focus_dfs_scratch.clear();
+        while let Some(nid) = self.layout_dfs_scratch.pop() {
+            if !store.is_live(nid) {
+                continue;
+            }
+            if state_rules_of(store, nid).is_some_and(|r| r.referenced_states().has_group()) {
+                self.focus_dfs_scratch.push(nid);
+            }
+            // Nested `.group` establishes a new nearest group scope for its own descendants.
+            if !store
+                .try_row::<Interaction>(nid)
+                .is_some_and(|i| i.is_group())
+            {
+                for &child in store.children(nid) {
+                    self.layout_dfs_scratch.push(child);
+                }
+            }
+        }
+        if !self.focus_dfs_scratch.is_empty() {
+            self.interaction.extend_dirty(&self.focus_dfs_scratch);
+        }
+    }
+
+    /// Bumps `interaction_epoch` when an `Accessibility` mutation affects semantic or `group-open`
+    /// state rules so retained painters resync.
+    #[inline]
+    pub(super) fn sync_a11y_state_epoch(
+        &mut self,
+        store: &NodeStore,
+        changes: &nativeview_store::ChangeSet,
+    ) {
+        use nativeview_store::NvTable as _;
+        if let Some(td) = changes.table(nativeview_tables::tables::Accessibility::slot())
+            && td.nodes.iter().chain(&td.detached).any(|&id| {
+                store
+                    .try_row::<Interaction>(id)
+                    .is_some_and(|i| i.is_group() || !i.state_rules().is_none())
+            })
+        {
+            self.bump_interaction_epoch();
+        }
     }
 
     /// Wraps the tracker's last change with whether it re-ran layout.
@@ -119,6 +182,18 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.interaction.state(node_id)
     }
 
+    /// Returns the complete effective [`InteractionState`] for `node_id` (including semantic
+    /// `Accessibility` states and nearest-`.group` ancestor `GROUP_*` states).
+    #[inline]
+    pub fn effective_interaction_state(
+        &self,
+        store: &NodeStore,
+        node_id: NodeId,
+    ) -> InteractionState {
+        self.style_cascade()
+            .effective_interaction_state(store, node_id)
+    }
+
     /// Returns `true` when `id` or any ancestor up to root is disabled (via `Interaction::disabled`
     /// or [`InteractionTracker::is_disabled`]).
     #[inline]
@@ -157,6 +232,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let has_inter = store.try_row::<Interaction>(id).is_some_and(|i| {
             !i.listeners().is_empty()
                 || i.cursor() != CursorKind::Auto
+                || i.is_group()
                 || i.disabled()
                 || i.focusable()
                 || i.capture_mode() != PointerCaptureMode::None
@@ -543,7 +619,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.last_focus_transition = None;
         self.bump_interaction_epoch();
         let is_text = node_id.is_some_and(|id| nativeview_engine::is_text_entry_node(store, id));
-        let _ = self.interaction.set_focus_ex(node_id, modality, is_text);
+        let _ = self
+            .interaction
+            .set_focus_ex_with(node_id, modality, is_text, |id| store.parent(id));
         if self.interaction.focused() == node_id {
             let mut anchor = core::mem::take(self.interaction.focus_anchor_mut());
             nativeview_engine::snapshot_focus_anchor(

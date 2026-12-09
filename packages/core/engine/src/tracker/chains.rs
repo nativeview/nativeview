@@ -42,7 +42,7 @@ impl InteractionTracker {
         }
     }
 
-    fn push_candidates_of(&mut self, which: fn(&Self) -> &[NodeId]) {
+    pub(super) fn push_candidates_of(&mut self, which: fn(&Self) -> &[NodeId]) {
         for i in 0..which(self).len() {
             let id = which(self)[i];
             self.push_candidate_id(id);

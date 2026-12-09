@@ -240,11 +240,14 @@ fn focus_recovery_handles_wrapper_rows_last_item_disable_display_none_modals_rov
     // 8. InteractionTracker `:focus-visible` resolution + 0-alloc steady state.
     let mut tracker = InteractionTracker::new();
     let _ = tracker.set_focus_ex(Some(btns[0]), FocusModality::Pointer, false);
-    assert_eq!(tracker.state(btns[0]), InteractionState::FOCUS);
+    assert_eq!(
+        tracker.state(btns[0]),
+        InteractionState::FOCUS | InteractionState::FOCUS_WITHIN
+    );
     let _ = tracker.set_focus_ex(Some(modal_input), FocusModality::Pointer, true);
     assert_eq!(
         tracker.state(modal_input),
-        InteractionState::FOCUS | InteractionState::FOCUS_VISIBLE
+        InteractionState::FOCUS | InteractionState::FOCUS_VISIBLE | InteractionState::FOCUS_WITHIN
     );
     tracker.record_input_modality(FocusModality::Keyboard);
     let (_, t_allocs) = count_allocs(|| {
@@ -256,7 +259,7 @@ fn focus_recovery_handles_wrapper_rows_last_item_disable_display_none_modals_rov
     assert_eq!(t_allocs, 0);
     assert_eq!(
         tracker.state(tab0),
-        InteractionState::FOCUS | InteractionState::FOCUS_VISIBLE
+        InteractionState::FOCUS | InteractionState::FOCUS_VISIBLE | InteractionState::FOCUS_WITHIN
     );
 }
 

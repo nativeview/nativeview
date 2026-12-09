@@ -395,4 +395,49 @@ impl TaffyStoreLayout {
             );
         }
     }
+
+    /// Invalidates box layout for nodes whose semantic/group `StateRules` depend on changed
+    /// `Accessibility` attributes (`expanded`, `checked`, `selected`, `invalid`, `read_only`).
+    pub(in crate::taffy_store) fn sync_accessibility_state_rules(
+        &mut self,
+        store: &NodeStore,
+        changes: &nativeview_store::ChangeSet,
+        interaction: Option<&InteractionTracker>,
+    ) {
+        use nativeview_store::NvTable as _;
+        use nativeview_tables::tables::{Accessibility, Interaction};
+        let Some(td) = changes.table(Accessibility::slot()) else {
+            return;
+        };
+        for &id in td.nodes.iter().chain(&td.detached) {
+            if !store.is_live(id) {
+                continue;
+            }
+            if crate::scene::state_rules_patch_box(store, id) {
+                self.enqueue_inherit_root(store, id, true, interaction);
+                self.mark_dirty(store, id);
+            }
+            if store
+                .try_row::<Interaction>(id)
+                .is_some_and(|i| i.is_group())
+            {
+                let mut stack: Vec<NodeId> = store.children(id).to_vec();
+                while let Some(child) = stack.pop() {
+                    if !store.is_live(child) {
+                        continue;
+                    }
+                    if crate::scene::state_rules_patch_box(store, child) {
+                        self.enqueue_inherit_root(store, child, true, interaction);
+                        self.mark_dirty(store, child);
+                    }
+                    if !store
+                        .try_row::<Interaction>(child)
+                        .is_some_and(|i| i.is_group())
+                    {
+                        stack.extend_from_slice(store.children(child));
+                    }
+                }
+            }
+        }
+    }
 }

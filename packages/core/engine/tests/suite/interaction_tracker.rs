@@ -54,11 +54,14 @@ fn hover_press_drag_off_focus_disabled_and_unmount() {
     assert_eq!(end.clicked, None);
     assert!(t.last_dirty().is_empty());
 
-    // 4. Focus modality: Pointer -> FOCUS only; Keyboard -> FOCUS | FOCUS_VISIBLE.
+    // 4. Focus modality: Pointer -> FOCUS | FOCUS_WITHIN; Keyboard -> FOCUS | FOCUS_VISIBLE | FOCUS_WITHIN.
     assert_eq!(t.set_focus(Some(n10), FocusModality::Pointer), &[n10]);
-    assert_eq!(t.state(n10), InteractionState::FOCUS);
+    assert_eq!(t.state(n10), InteractionState::FOCUS | InteractionState::FOCUS_WITHIN);
     assert_eq!(t.set_focus(Some(n10), FocusModality::Keyboard), &[n10]);
-    assert_eq!(t.state(n10), InteractionState::FOCUS | InteractionState::FOCUS_VISIBLE);
+    assert_eq!(
+        t.state(n10),
+        InteractionState::FOCUS | InteractionState::FOCUS_VISIBLE | InteractionState::FOCUS_WITHIN
+    );
     assert_eq!(t.set_focus(Some(n20), FocusModality::Keyboard), &[n10, n20]);
     assert_eq!(t.blur(), &[n20]);
     assert_eq!(t.set_focus(Some(n20), FocusModality::Keyboard), &[n20]);

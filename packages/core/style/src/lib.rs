@@ -75,6 +75,7 @@ mod merge;
 mod override_mask;
 mod paint;
 mod pending_patch;
+mod state_builders;
 
 pub use builders::{parse_flex_align, parse_flex_direction, parse_flex_justify};
 pub use pending_patch::{
@@ -241,6 +242,8 @@ pub struct TypedStyle {
     pub touch_action: Option<TouchAction>,
     /// Pointer hit-testing participation (`Auto` or `None`).
     pub pointer_events: Option<PointerEvents>,
+    /// Marks this node as a `group` ancestor for descendant `group-*` state rules.
+    pub is_group: Option<bool>,
     pub(crate) state_rules: Option<Arc<Vec<PendingStateRule>>>,
 }
 
@@ -298,6 +301,7 @@ impl TypedStyle {
             capture_mode: None,
             touch_action: None,
             pointer_events: None,
+            is_group: None,
             state_rules: None,
         }
     }

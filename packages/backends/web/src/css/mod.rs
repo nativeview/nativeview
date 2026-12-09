@@ -40,7 +40,7 @@ pub use values::{
 /// `display:inline`, `color`, `padding`, and `background-color`, while keeping closed `<dialog>`
 /// and `[popover]` overlays hidden at higher specificity.
 pub const NV_BASE_RESET_CSS: &str = concat!(
-    "@layer nv-base,nv-s,nv-m,nv-cq,nv-st0,nv-st1,nv-st2,nv-st3,nv-st4;",
+    "@layer nv-base,nv-s,nv-m,nv-cq,nv-st0,nv-st1,nv-st2,nv-st3,nv-st4,nv-st5,nv-st6,nv-st7,nv-st8;",
     "@property --nv-ft{syntax:\"<number>\";inherits:false;initial-value:1}",
     "@property --nv-fb{syntax:\"<number>\";inherits:false;initial-value:1}",
     "@property --nv-fl{syntax:\"<number>\";inherits:false;initial-value:1}",

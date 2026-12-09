@@ -9,13 +9,13 @@ use nativeview_engine::InteractionTracker;
 use nativeview_store::{
     Length, NodeId, NodeStore, NvTable, Prop, ResourceId, RowPatchView, ScalarField, Word,
 };
-use nativeview_tables::interaction::visit_state_rules_in_cascade;
+use nativeview_tables::interaction::{InteractionState, visit_state_rules_in_cascade};
 use nativeview_tables::media::{ConditionalTier, cascade_display};
 use nativeview_tables::semantics::SemanticStyleOracle;
 use nativeview_tables::tables::{
-    ContainerType, Direction, Display, Interaction, Isolation, Layout, LayoutRef, Overflow,
-    Position, Scroll, StateRules, StateRulesView, Transform as TransformTable, Visibility, Visual,
-    is_closed_overlay,
+    Accessibility, AriaTriState, ContainerType, Direction, Display, Interaction, Isolation, Layout,
+    LayoutRef, Overflow, Position, Scroll, StateRules, StateRulesView, Transform as TransformTable,
+    Visibility, Visual, is_closed_overlay,
 };
 use nativeview_tables::transform::Transform2D;
 
@@ -106,19 +106,27 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
     }
 
     /// Visits `id`'s active state-rule patches (the cascade's last tier). The `StateRules` row is
-    /// checked before the O(chain) pseudo-state lookup.
+    /// checked before the O(chain) pseudo-state / semantic / group lookup.
     #[inline]
     fn visit_state<'s>(&self, store: &'s NodeStore, id: NodeId, f: impl FnMut(RowPatchView<'s>)) {
-        let Some(interaction) = self.interaction else {
-            return;
-        };
         let Some(rules) = state_rules_of(store, id) else {
             return;
         };
-        let state = interaction.state(id);
+        let needed = rules.referenced_states();
+        if needed.is_empty() {
+            return;
+        }
+        let state = resolve_effective_state(store, id, self.interaction, needed);
         if !state.is_empty() {
             visit_state_rules_in_cascade(rules, state, f);
         }
+    }
+
+    /// Resolves the complete active [`InteractionState`] for `id` (live tracker states +
+    /// semantic `Accessibility` states + nearest `.group` ancestor `GROUP_*` states).
+    #[inline]
+    pub fn effective_interaction_state(&self, store: &NodeStore, id: NodeId) -> InteractionState {
+        resolve_effective_state(store, id, self.interaction, InteractionState::ALL)
     }
 
     /// `id`'s effective box: hidden input / closed overlay / failing `show_on` -> `none`; base
@@ -512,4 +520,78 @@ pub(crate) fn state_rules_of(store: &NodeStore, id: NodeId) -> Option<StateRules
         .try_row::<Interaction>(id)
         .filter(|row| !row.state_rules().is_none())
         .and_then(|row| store.resource::<StateRules>(row.state_rules()))
+}
+
+/// Reads semantic UI states from `Accessibility` (and `Interaction::disabled`) for `id`.
+#[inline]
+fn semantic_state_of(store: &NodeStore, id: NodeId) -> InteractionState {
+    let mut s = InteractionState::NONE;
+    if let Some(a11y) = store.try_row::<Accessibility>(id) {
+        match a11y.checked() {
+            Some(AriaTriState::True) => s |= InteractionState::CHECKED,
+            Some(AriaTriState::Mixed) => s |= InteractionState::INDETERMINATE,
+            _ => {}
+        }
+        if a11y.selected() == Some(AriaTriState::True) {
+            s |= InteractionState::SELECTED;
+        }
+        if a11y.expanded() == Some(AriaTriState::True) {
+            s |= InteractionState::OPEN;
+        }
+        if a11y.invalid() {
+            s |= InteractionState::INVALID;
+        }
+        if a11y.read_only() {
+            s |= InteractionState::READ_ONLY;
+        }
+    }
+    if store.try_row::<Interaction>(id).is_some_and(|i| i.disabled()) {
+        s |= InteractionState::DISABLED;
+    }
+    s
+}
+
+/// Resolves live + semantic + nearest-`.group` ancestor [`InteractionState`] for `id`, touching
+/// `Accessibility` and parent chains only when `needed` actually references those bits (0-alloc).
+#[inline]
+pub(crate) fn resolve_effective_state(
+    store: &NodeStore,
+    id: NodeId,
+    interaction: Option<&InteractionTracker>,
+    needed: InteractionState,
+) -> InteractionState {
+    let mut state = interaction.map_or(InteractionState::NONE, |t| t.state(id));
+    if needed.has_semantic() || needed.contains(InteractionState::DISABLED) {
+        state |= semantic_state_of(store, id);
+    }
+    if needed.has_group() {
+        let mut cur = store.parent(id).filter(|&p| p != id);
+        for _ in 0..crate::MAX_TREE_DEPTH {
+            let Some(anc) = cur else {
+                break;
+            };
+            if store
+                .try_row::<Interaction>(anc)
+                .is_some_and(|i| i.is_group())
+            {
+                let mut g_state = interaction.map_or(InteractionState::NONE, |t| t.state(anc));
+                if store
+                    .try_row::<Accessibility>(anc)
+                    .is_some_and(|a| a.expanded() == Some(AriaTriState::True))
+                {
+                    g_state |= InteractionState::OPEN;
+                }
+                if store
+                    .try_row::<Interaction>(anc)
+                    .is_some_and(|i| i.disabled())
+                {
+                    g_state |= InteractionState::DISABLED;
+                }
+                state |= InteractionState::from_group_ancestor(g_state);
+                break;
+            }
+            cur = store.parent(anc).filter(|&p| p != anc);
+        }
+    }
+    state
 }

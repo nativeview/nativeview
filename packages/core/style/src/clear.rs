@@ -122,6 +122,12 @@ impl TypedStyle {
         {
             tx.edit::<Interaction>(node).pointer_events(None);
         }
+        if self.is_group.is_some()
+            && next.is_none_or(|n| n.is_group.is_none())
+            && tx.store().has::<Interaction>(node)
+        {
+            tx.edit::<Interaction>(node).is_group(false);
+        }
         if (ov_extra & OVERRIDE_STATE_RULES == 0)
             && !self.state_rules().is_empty()
             && next.is_none_or(|n| n.state_rules().is_empty())

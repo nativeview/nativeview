@@ -550,6 +550,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         if self.prune_invalid_captures(store) {
             self.bump_interaction_epoch();
         }
+        self.sync_a11y_state_epoch(store, changes);
         self.layout
             .sync_changes_with_interaction(store, changes, Some(&self.interaction));
         let cascade = cascade_of(&self.layout, &self.interaction);

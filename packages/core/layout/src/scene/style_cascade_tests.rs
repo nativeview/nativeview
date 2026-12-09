@@ -23,8 +23,8 @@ fn vp(width: f32) -> Viewport {
     }
 }
 
-fn set<V: nativeview_store::ScalarField>(
-    prop: nativeview_store::Prop<Layout, V>,
+fn set<T: nativeview_store::NvTable, V: nativeview_store::ScalarField>(
+    prop: nativeview_store::Prop<T, V>,
     value: V,
 ) -> RowPatch {
     let mut p = RowPatch::new();
@@ -293,4 +293,157 @@ fn paragraph_content_insets_honors_rtl_logical_and_physical_extra_padding() {
         scene.paragraph_content_insets(&store, hover_logical, 160.0),
         (10.0, 1.0, 21.0, 1.0)
     );
+}
+
+#[test]
+fn focus_within_semantic_states_and_nested_group_cascade() {
+    use nativeview_store::Rgba;
+    use nativeview_tables::interaction::FocusModality;
+    use nativeview_tables::tables::{Accessibility, AriaTriState};
+
+    let base_bg = Rgba::rgb(10, 10, 10);
+    let grp_hover_bg = Rgba::rgb(20, 40, 80);
+    let grp_open_bg = Rgba::rgb(30, 80, 40);
+    let focus_within_bg = Rgba::rgb(80, 60, 20);
+    let open_bg = Rgba::rgb(120, 40, 160);
+    let checked_bg = Rgba::rgb(16, 185, 129);
+    let self_hover_bg = Rgba::rgb(240, 50, 50);
+
+    let (mut store, mut scene, (outer_grp, inner_grp, child_a, child_b, toggle_btn)) =
+        scene_with(400.0, |tx| {
+            let outer_grp = sized(tx, 300.0, 200.0);
+            tx.edit::<Interaction>(outer_grp)
+                .is_group(true)
+                .state_rules(Some(&StateRules::new(vec![StateStyleRule::new(
+                    InteractionState::FOCUS_WITHIN,
+                    set(Visual::BACKGROUND, focus_within_bg),
+                )])));
+            tx.edit::<Visual>(outer_grp).background(base_bg);
+
+            // Direct descendant of outer_grp with `group-hover:` and `group-open:` and self `:hover`.
+            let child_a = sized(tx, 100.0, 40.0);
+            tx.edit::<Visual>(child_a).background(base_bg);
+            tx.edit::<Interaction>(child_a)
+                .focusable(true)
+                .state_rules(Some(&StateRules::new(vec![
+                    StateStyleRule::new(
+                        InteractionState::GROUP_OPEN,
+                        set(Visual::BACKGROUND, grp_open_bg),
+                    ),
+                    StateStyleRule::new(
+                        InteractionState::GROUP_HOVER,
+                        set(Visual::BACKGROUND, grp_hover_bg),
+                    ),
+                    StateStyleRule::new(
+                        InteractionState::HOVER,
+                        set(Visual::BACKGROUND, self_hover_bg),
+                    ),
+                ])));
+
+            // Nested inner `.group` isolates its own descendant `child_b` from `outer_grp`'s open state.
+            let inner_grp = sized(tx, 100.0, 60.0);
+            tx.edit::<Interaction>(inner_grp).is_group(true);
+            let child_b = sized(tx, 80.0, 30.0);
+            tx.edit::<Visual>(child_b).background(base_bg);
+            tx.edit::<Interaction>(child_b).state_rules(Some(&StateRules::new(vec![
+                StateStyleRule::new(
+                    InteractionState::GROUP_OPEN,
+                    set(Visual::BACKGROUND, grp_open_bg),
+                ),
+            ])));
+
+            // Semantic UI states (`OPEN`, `CHECKED`, `SELECTED`, `INVALID`, `READ_ONLY`).
+            let toggle_btn = sized(tx, 100.0, 40.0);
+            tx.edit::<Visual>(toggle_btn).background(base_bg);
+            tx.edit::<Interaction>(toggle_btn).state_rules(Some(&StateRules::new(vec![
+                StateStyleRule::new(
+                    InteractionState::CHECKED,
+                    set(Visual::BACKGROUND, checked_bg),
+                ),
+                StateStyleRule::new(
+                    InteractionState::OPEN,
+                    set(Visual::BACKGROUND, open_bg),
+                ),
+            ])));
+
+            tx.set_children(inner_grp, &[child_b]);
+            tx.set_children(outer_grp, &[child_a, inner_grp]);
+            tx.set_children(NodeId::ROOT, &[outer_grp, toggle_btn]);
+            (outer_grp, inner_grp, child_a, child_b, toggle_btn)
+        });
+
+    let bg_of = |s: &LaidOutScene<TaffyStoreLayout>, st: &NodeStore, id: NodeId| {
+        s.style_cascade()
+            .patched(st, id, Visual::BACKGROUND)
+            .unwrap_or_else(|| st.row::<Visual>(id).background())
+    };
+
+    // Baseline: nothing active.
+    assert_eq!(bg_of(&scene, &store, outer_grp), base_bg);
+    assert_eq!(bg_of(&scene, &store, child_a), base_bg);
+    assert_eq!(bg_of(&scene, &store, child_b), base_bg);
+    assert_eq!(bg_of(&scene, &store, toggle_btn), base_bg);
+
+    // 1. Focus inside `child_a` activates `:focus-within` on `outer_grp` (and reports it dirty).
+    {
+        let change = scene.set_focus_in_store(&store, Some(child_a), FocusModality::Keyboard);
+        assert!(change.dirty.contains(&outer_grp), "outer_grp must be dirty for :focus-within");
+    }
+    assert!(scene.interaction_state(outer_grp).contains(InteractionState::FOCUS_WITHIN));
+    assert_eq!(bg_of(&scene, &store, outer_grp), focus_within_bg);
+
+    // 2. Blur clears `:focus-within` on `outer_grp`.
+    let _ = scene.set_focus_in_store(&store, None, FocusModality::Pointer);
+    assert!(!scene.interaction_state(outer_grp).contains(InteractionState::FOCUS_WITHIN));
+    assert_eq!(bg_of(&scene, &store, outer_grp), base_bg);
+
+    // 3. Hovering `outer_grp` (not `child_a`) activates `GROUP_HOVER` on `child_a`, and
+    //    `expand_dirty_group_descendants` adds `child_a` to dirty.
+    scene.hover_for_test(&store, Some(outer_grp), false);
+    assert!(
+        scene.interaction_tracker().last_dirty().contains(&child_a),
+        "group-hover descendant must be marked dirty when group enters hover"
+    );
+    assert_eq!(bg_of(&scene, &store, child_a), grp_hover_bg);
+
+    // 4. Hovering `child_a` directly: self `:hover` outranks `group-hover:`.
+    scene.hover_for_test(&store, Some(child_a), false);
+    assert_eq!(bg_of(&scene, &store, child_a), self_hover_bg);
+    scene.hover_for_test(&store, None, false);
+
+    // 5. Setting `aria-expanded="true"` on `outer_grp` activates `GROUP_OPEN` on `child_a`,
+    //    but NOT on `child_b` (shielded by nested `inner_grp` which is not open).
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Accessibility>(outer_grp)
+            .expanded(Some(AriaTriState::True));
+        tx.edit::<Accessibility>(toggle_btn)
+            .checked(Some(AriaTriState::True));
+        tx.commit_into(&mut changes);
+    }
+    let _ = scene.commit_frame(&store, &changes);
+    assert_eq!(bg_of(&scene, &store, child_a), grp_open_bg);
+    assert_eq!(bg_of(&scene, &store, child_b), base_bg, "nested .group must scope group-open");
+    assert_eq!(bg_of(&scene, &store, toggle_btn), checked_bg);
+
+    // 6. Opening `toggle_btn` as well: `OPEN` outranks `CHECKED`.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Accessibility>(toggle_btn)
+            .expanded(Some(AriaTriState::True));
+        tx.commit_into(&mut changes);
+    }
+    let _ = scene.commit_frame(&store, &changes);
+    assert_eq!(bg_of(&scene, &store, toggle_btn), open_bg);
+
+    // 7. Opening `inner_grp` now activates `GROUP_OPEN` on `child_b`.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Accessibility>(inner_grp)
+            .expanded(Some(AriaTriState::True));
+        tx.commit_into(&mut changes);
+    }
+    let _ = scene.commit_frame(&store, &changes);
+    assert_eq!(bg_of(&scene, &store, child_b), grp_open_bg);
 }

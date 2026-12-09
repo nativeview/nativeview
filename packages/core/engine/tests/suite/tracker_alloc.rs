@@ -83,15 +83,20 @@ fn interaction_tracker_ancestor_chains_capture_and_zero_alloc_steady_state() {
     assert!(t.active_chain().is_empty());
     assert!(t.hovered_chain().is_empty());
 
-    // 5. Focus modality (:focus vs :focus-visible).
-    let _ = t.set_focus(Some(btn_a), FocusModality::Pointer);
-    assert_eq!(t.state(btn_a), InteractionState::FOCUS);
-    let _ = t.set_focus(Some(btn_a), FocusModality::Keyboard);
+    // 5. Focus modality (:focus vs :focus-visible vs :focus-within).
+    let _ = t.set_focus_with(Some(btn_a), FocusModality::Pointer, parent_of);
     assert_eq!(
         t.state(btn_a),
-        InteractionState::FOCUS | InteractionState::FOCUS_VISIBLE
+        InteractionState::FOCUS | InteractionState::FOCUS_WITHIN
     );
-    let _ = t.set_focus(None, FocusModality::Pointer);
+    assert_eq!(t.state(card), InteractionState::FOCUS_WITHIN);
+    let _ = t.set_focus_with(Some(btn_a), FocusModality::Keyboard, parent_of);
+    assert_eq!(
+        t.state(btn_a),
+        InteractionState::FOCUS | InteractionState::FOCUS_VISIBLE | InteractionState::FOCUS_WITHIN
+    );
+    let _ = t.set_focus_with(None, FocusModality::Pointer, parent_of);
+    assert_eq!(t.state(card), InteractionState::NONE);
 
     // 6. Positive probe proving `CountingAlloc` actually intercepts heap allocations, followed by
     //    the steady-state zero-allocation guard across 200 full interaction cycles.

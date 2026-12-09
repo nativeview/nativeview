@@ -31,16 +31,30 @@ fn view(words: &[u32]) -> StateRulesView<'_> {
 
 #[test]
 fn interaction_state_layout_bitops_and_cascade_ordering() {
-    assert_eq!(size_of::<InteractionState>(), 1);
-    assert_eq!(align_of::<InteractionState>(), 1);
+    assert_eq!(size_of::<InteractionState>(), 4);
+    assert_eq!(align_of::<InteractionState>(), 4);
 
     assert!(InteractionState::NONE.is_empty());
     assert!(!InteractionState::NONE.matches(InteractionState::ALL));
     assert!(!InteractionState::NONE.matches(InteractionState::NONE));
-    assert_eq!(InteractionState::from_bits_truncate(0xFF), InteractionState::ALL);
+    assert_eq!(InteractionState::from_bits_truncate(u32::MAX), InteractionState::ALL);
 
-    // Strict base cascade priority: Hover < Focus < FocusVisible < Active < DragOver < Disabled.
+    // Strict cascade priority: Group < Semantic < FocusWithin < Hover < Focus < FocusVisible < Active < DragOver < Disabled.
     let ordered = [
+        InteractionState::GROUP_OPEN,
+        InteractionState::GROUP_HOVER,
+        InteractionState::GROUP_FOCUS_WITHIN,
+        InteractionState::GROUP_FOCUS,
+        InteractionState::GROUP_FOCUS_VISIBLE,
+        InteractionState::GROUP_ACTIVE,
+        InteractionState::GROUP_DISABLED,
+        InteractionState::READ_ONLY,
+        InteractionState::CHECKED,
+        InteractionState::INDETERMINATE,
+        InteractionState::SELECTED,
+        InteractionState::OPEN,
+        InteractionState::INVALID,
+        InteractionState::FOCUS_WITHIN,
         InteractionState::HOVER,
         InteractionState::FOCUS,
         InteractionState::FOCUS_VISIBLE,
@@ -57,12 +71,33 @@ fn interaction_state_layout_bitops_and_cascade_ordering() {
         );
     }
     assert_eq!(InteractionState::NONE.cascade_tier(), None);
-    assert_eq!(InteractionState::HOVER.cascade_tier(), Some(0));
-    assert_eq!(InteractionState::FOCUS.cascade_tier(), Some(1));
-    assert_eq!(InteractionState::FOCUS_VISIBLE.cascade_tier(), Some(2));
-    assert_eq!(InteractionState::ACTIVE.cascade_tier(), Some(3));
-    assert_eq!(InteractionState::DRAG_OVER.cascade_tier(), Some(4));
-    assert_eq!(InteractionState::DISABLED.cascade_tier(), Some(5));
+    assert_eq!(InteractionState::GROUP_HOVER.cascade_tier(), Some(0));
+    assert_eq!(InteractionState::OPEN.cascade_tier(), Some(1));
+    assert_eq!(InteractionState::FOCUS_WITHIN.cascade_tier(), Some(2));
+    assert_eq!(InteractionState::HOVER.cascade_tier(), Some(3));
+    assert_eq!(InteractionState::FOCUS.cascade_tier(), Some(4));
+    assert_eq!(InteractionState::FOCUS_VISIBLE.cascade_tier(), Some(5));
+    assert_eq!(InteractionState::ACTIVE.cascade_tier(), Some(6));
+    assert_eq!(InteractionState::DRAG_OVER.cascade_tier(), Some(7));
+    assert_eq!(InteractionState::DISABLED.cascade_tier(), Some(8));
+
+    // Group projection maps ancestor states into child GROUP_* bits.
+    let projected = InteractionState::from_group_ancestor(
+        InteractionState::OPEN
+            | InteractionState::HOVER
+            | InteractionState::FOCUS_WITHIN
+            | InteractionState::ACTIVE,
+    );
+    assert_eq!(
+        projected,
+        InteractionState::GROUP_OPEN
+            | InteractionState::GROUP_HOVER
+            | InteractionState::GROUP_FOCUS_WITHIN
+            | InteractionState::GROUP_ACTIVE
+    );
+    assert!(projected.has_group());
+    assert!(!projected.has_semantic());
+    assert!(InteractionState::CHECKED.has_semantic());
 
     // Compound matching & cascade priority over constituents.
     let hf = InteractionState::HOVER | InteractionState::FOCUS_VISIBLE;
@@ -75,7 +110,7 @@ fn interaction_state_layout_bitops_and_cascade_ordering() {
     assert!(hf.cascade_order() > InteractionState::HOVER.cascade_order());
     assert!(hf.cascade_order() > InteractionState::FOCUS_VISIBLE.cascade_order());
     assert!(hf.cascade_order() < InteractionState::ACTIVE.cascade_order());
-    assert_eq!(hf.cascade_tier(), Some(2));
+    assert_eq!(hf.cascade_tier(), Some(5));
 
     // Bitwise operators round-trip cleanly.
     let mut s = InteractionState::HOVER;
