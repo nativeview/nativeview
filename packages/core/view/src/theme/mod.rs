@@ -10,6 +10,7 @@
 
 mod fingerprint;
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -19,9 +20,11 @@ use nativeview_interop::traits::{
     ReducedMotion, ScaleFactor, TextScale, TraitScopeContext, UiDensity,
 };
 use nativeview_reactive::{
-    create_child_scope, create_effect_in_scope, current_scope_id, in_scope,
-    provide_context_in_scope, try_use_context, untrack, LocalSignal, ReadSignal,
+    create_child_scope, create_effect_in_scope, create_effect_with_payload_in_scope,
+    current_scope_id, in_scope, on_node_cleanup_in_scope, provide_context_in_scope,
+    try_use_context, untrack, LocalSignal, ReadSignal,
 };
+use nativeview_store::TokenPaletteId;
 use nativeview_style::{
     IntoColorExpr, LengthExpr, PlatformKind, StyleEnv, ThemeOverride, ThemeStyleCache, ThemeValues,
 };
@@ -30,7 +33,7 @@ use self::fingerprint::{
     opt_style_env_bits_eq, style_env_bits_eq, theme_values_content_eq, ThemeEpochLedger,
 };
 
-use crate::context::{ChildTarget, MountCx};
+use crate::context::{with_mount_cx, ChildTarget, MountCx};
 use crate::prop::{IntoOptProp, IntoProp, OptProp, Prop};
 use crate::safe_area::use_safe_area_insets;
 use crate::view::{AnyView, IntoAnyView, View};
@@ -64,9 +67,15 @@ pub struct ThemeScope {
     theme: LocalSignal<ThemeValues>,
     cache: Rc<RefCell<ThemeStyleCache>>,
     env: Option<ScopedEnvSource>,
+    palette_id: Option<TokenPaletteId>,
 }
 
 impl ThemeScope {
+    /// Returns the store-native [`TokenPaletteId`] backing this scope, if registered in `NodeStore`.
+    #[inline]
+    pub fn palette_id(&self) -> Option<TokenPaletteId> {
+        self.palette_id
+    }
     /// Returns the read-only reactive signal carrying this scope's resolved [`ThemeValues`].
     #[inline]
     pub fn theme_signal(&self) -> ReadSignal<ThemeValues> {
@@ -212,6 +221,7 @@ pub struct ScopedTheme {
     theme: Option<Prop<ThemeValues>>,
     override_with: OptProp<ThemeOverride>,
     env: OptProp<StyleEnv>,
+    theme_id: Option<Cow<'static, str>>,
     children: AnyView,
 }
 
@@ -253,6 +263,7 @@ impl ScopedTheme {
             theme: None,
             override_with: OptProp::default(),
             env: OptProp::default(),
+            theme_id: None,
             children: AnyView::empty(),
         }
     }
@@ -290,6 +301,14 @@ impl ScopedTheme {
         self
     }
 
+    /// Sets an optional sanitized `data-nv-theme` identifier for nested scoped themes on Web.
+    #[must_use]
+    #[inline]
+    pub fn theme_id(mut self, id: impl Into<Cow<'static, str>>) -> Self {
+        self.theme_id = Some(id.into());
+        self
+    }
+
     /// Sets the child view mounted inside this theme scope.
     #[must_use]
     #[inline]
@@ -314,6 +333,12 @@ impl View for ScopedTheme {
         };
 
         let cache = Rc::new(RefCell::new(ThemeStyleCache::new()));
+
+        let owns_palette = !(self.theme.is_none()
+            && matches!(self.override_with, OptProp::Static(None))
+            && parent_scope.is_some());
+        let is_static_palette =
+            matches!((&self.theme, &self.override_with), (Some(Prop::Static(_)), OptProp::Static(_)));
 
         let theme_sig = match (self.theme, self.override_with) {
             // Inherit parent theme directly with zero extra effects when neither theme nor override
@@ -398,6 +423,36 @@ impl View for ScopedTheme {
             }
         };
 
+        let palette_id = if !owns_palette {
+            parent_scope.as_ref().and_then(|p| p.palette_id)
+        } else {
+            let initial_colors = in_scope(effect_scope, || untrack(|| theme_sig.with(|t| t.colors)));
+            let pid = if let Some(ref parent) = parent_scope {
+                let p = cx.tx.alloc_scoped_token_palette(
+                    parent.palette_id,
+                    self.theme_id.as_deref(),
+                    initial_colors,
+                );
+                on_node_cleanup_in_scope(effect_scope, effect_scope, move |payload, _| {
+                    let _ = with_mount_cx(payload, |cx| {
+                        cx.tx.remove_token_palette(p);
+                    });
+                });
+                p
+            } else {
+                cx.tx.set_root_token_palette(initial_colors)
+            };
+            if !is_static_palette {
+                create_effect_with_payload_in_scope(effect_scope, move |payload| {
+                    let colors = theme_sig.with(|t| t.colors);
+                    let _ = with_mount_cx(payload, |cx| {
+                        cx.tx.update_token_palette(pid, colors);
+                    });
+                });
+            }
+            Some(pid)
+        };
+
         let Some(child_scope) = create_child_scope(effect_scope) else {
             return;
         };
@@ -407,11 +462,27 @@ impl View for ScopedTheme {
                 theme: theme_sig,
                 cache,
                 env: env_sig,
+                palette_id,
             },
         );
-        in_scope(child_scope, || {
-            self.children.mount(cx, target);
-        });
+        if owns_palette
+            && parent_scope.is_some()
+            && let Some(pid) = palette_id
+        {
+            let mut scope_anchor = None;
+            target.with_anchor_capture(&mut scope_anchor, |sub| {
+                in_scope(child_scope, || {
+                    self.children.mount(cx, sub);
+                });
+            });
+            if let Some(anchor) = scope_anchor {
+                cx.tx.bind_node_token_palette(anchor, pid);
+            }
+        } else {
+            in_scope(child_scope, || {
+                self.children.mount(cx, target);
+            });
+        }
     }
 }
 

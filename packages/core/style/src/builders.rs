@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexDirection, FlexJustify};
-use nativeview_store::Length;
+use nativeview_store::{Length, SemanticColorSlot};
 use nativeview_tables::container::ContainerQuery;
 use nativeview_tables::interaction::CursorKind;
 use nativeview_tables::media::MediaQuery;
@@ -35,6 +35,7 @@ impl TypedStyle {
     pub fn bg(mut self, color: ColorRgba) -> Self {
         self.style.background = color;
         self.style_mask |= S_BG;
+        self.semantic_colors.background = SemanticColorSlot::NONE;
         self.clear_extension_color_channels(STYLE_COLOR_BG);
         self
     }
@@ -50,6 +51,7 @@ impl TypedStyle {
     pub fn color(mut self, color: ColorRgba) -> Self {
         self.style.text_color = color;
         self.style_mask |= S_TEXT_COLOR;
+        self.semantic_colors.text_color = SemanticColorSlot::NONE;
         self.clear_extension_color_channels(STYLE_COLOR_TEXT);
         self
     }
@@ -66,6 +68,7 @@ impl TypedStyle {
         self.style.border_width = Self::sanitize(width).max(0.0);
         self.style.border_color = color;
         self.style_mask |= S_BORDER_WIDTH | S_BORDER_COLOR;
+        self.semantic_colors.border_color = SemanticColorSlot::NONE;
         self.clear_extension_color_channels(STYLE_COLOR_BORDER);
         self
     }
@@ -83,6 +86,7 @@ impl TypedStyle {
     pub fn border_color(mut self, color: ColorRgba) -> Self {
         self.style.border_color = color;
         self.style_mask |= S_BORDER_COLOR;
+        self.semantic_colors.border_color = SemanticColorSlot::NONE;
         self.clear_extension_color_channels(STYLE_COLOR_BORDER);
         self
     }
@@ -93,6 +97,7 @@ impl TypedStyle {
         self.style.outline_width = Self::sanitize(width).max(0.0);
         self.style.outline_color = color;
         self.style_mask |= S_OUTLINE_WIDTH | S_OUTLINE_COLOR;
+        self.semantic_colors.outline_color = SemanticColorSlot::NONE;
         self
     }
 
@@ -109,6 +114,7 @@ impl TypedStyle {
     pub fn outline_color(mut self, color: ColorRgba) -> Self {
         self.style.outline_color = color;
         self.style_mask |= S_OUTLINE_COLOR;
+        self.semantic_colors.outline_color = SemanticColorSlot::NONE;
         self
     }
 

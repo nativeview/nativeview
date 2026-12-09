@@ -7,7 +7,7 @@ use nativeview_style_syntax::{
 use proc_macro2::{Span, TokenStream};
 use quote::quote;
 
-use super::color_lower::lower_color;
+use super::color_lower::{lower_color, semantic_color_tokens};
 use super::transition_lower::{lower_duration_or_delay_ms, lower_easing, lower_transition_preset};
 use super::values::{
     align_items_tokens, align_self_tokens, cursor_tokens, display_tokens, flex_wrap_tokens,
@@ -216,24 +216,75 @@ pub(crate) fn lower_utility(
         UtilityDecl::Margin { edge, value } => lower_margin(target, *edge, value, themed),
         UtilityDecl::BgColor(c) => {
             let col = lower_color(c, themed, span)?;
-            quote! { #target.bg(#col) }
+            if !is_patch
+                && let nativeview_style_syntax::ColorValue::Semantic(sem) = c.color
+            {
+                let role = semantic_color_tokens(sem);
+                let alpha = match c.alpha.map(|a| a.as_fraction()) {
+                    Some(f) => quote! { ::core::option::Option::Some(#f) },
+                    None => quote! { ::core::option::Option::None },
+                };
+                quote! { #target.bg(#col).bind_bg_semantic(#role, #alpha) }
+            } else {
+                quote! { #target.bg(#col) }
+            }
         }
         UtilityDecl::TextColor(c) => {
             let col = lower_color(c, themed, span)?;
-            quote! { #target.color(#col) }
+            if !is_patch
+                && let nativeview_style_syntax::ColorValue::Semantic(sem) = c.color
+            {
+                let role = semantic_color_tokens(sem);
+                let alpha = match c.alpha.map(|a| a.as_fraction()) {
+                    Some(f) => quote! { ::core::option::Option::Some(#f) },
+                    None => quote! { ::core::option::Option::None },
+                };
+                quote! { #target.color(#col).bind_color_semantic(#role, #alpha) }
+            } else {
+                quote! { #target.color(#col) }
+            }
         }
         UtilityDecl::BorderColor(c) => {
             let col = lower_color(c, themed, span)?;
-            quote! { #target.border_color(#col) }
+            if !is_patch
+                && let nativeview_style_syntax::ColorValue::Semantic(sem) = c.color
+            {
+                let role = semantic_color_tokens(sem);
+                let alpha = match c.alpha.map(|a| a.as_fraction()) {
+                    Some(f) => quote! { ::core::option::Option::Some(#f) },
+                    None => quote! { ::core::option::Option::None },
+                };
+                quote! { #target.border_color(#col).bind_border_color_semantic(#role, #alpha) }
+            } else {
+                quote! { #target.border_color(#col) }
+            }
         }
         UtilityDecl::OutlineColor(c) => {
             let col = lower_color(c, themed, span)?;
-            quote! { #target.outline_color(#col) }
+            if !is_patch
+                && let nativeview_style_syntax::ColorValue::Semantic(sem) = c.color
+            {
+                let role = semantic_color_tokens(sem);
+                let alpha = match c.alpha.map(|a| a.as_fraction()) {
+                    Some(f) => quote! { ::core::option::Option::Some(#f) },
+                    None => quote! { ::core::option::Option::None },
+                };
+                quote! { #target.outline_color(#col).bind_outline_color_semantic(#role, #alpha) }
+            } else {
+                quote! { #target.outline_color(#col) }
+            }
         }
         UtilityDecl::RingColor(c) => {
             let col = lower_color(c, themed, span)?;
             if is_patch {
                 quote! { #target.outline_color(#col) }
+            } else if let nativeview_style_syntax::ColorValue::Semantic(sem) = c.color {
+                let role = semantic_color_tokens(sem);
+                let alpha = match c.alpha.map(|a| a.as_fraction()) {
+                    Some(f) => quote! { ::core::option::Option::Some(#f) },
+                    None => quote! { ::core::option::Option::None },
+                };
+                quote! { #target.ring_color(#col).bind_outline_color_semantic(#role, #alpha) }
             } else {
                 quote! { #target.ring_color(#col) }
             }

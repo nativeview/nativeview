@@ -75,6 +75,11 @@ impl TypedStyle {
         if layers & nativeview_tables::STYLE_LAYER_TYPOGRAPHY != 0 {
             self.apply_typography_layer(prev, prev_overrides, tx, node, overrides);
         }
+        if layers & (nativeview_tables::STYLE_LAYER_VISUAL | nativeview_tables::STYLE_LAYER_TYPOGRAPHY)
+            != 0
+        {
+            self.apply_semantic_colors_layer(tx, node, overrides);
+        }
     }
 
     fn apply_layout_layer(

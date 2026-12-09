@@ -92,6 +92,7 @@ pub use color::{
     apca_contrast, best_foreground, composite, mix_oklab, mix_srgb, relative_luminance,
     scale_alpha, wcag_contrast, with_alpha, Oklch, MAX_CHROMA,
 };
+pub use nativeview_store::{SemanticColorBindings, SemanticColorSlot, TokenPaletteId};
 pub use spec::{
     cn, with_thread_style_cache, DynamicStyleFn, IntoStyleSpec, PackedStyle, SlotRecipe,
     SlotRecipeResolved, StyleList, StyleSpec, ThemeStyleCache,
@@ -279,6 +280,7 @@ pub struct TypedStyle {
     /// CSS `isolation` stacking context policy (`Auto`, `Isolate`).
     pub isolation: Option<Isolation>,
     pub(crate) state_rules: Option<Arc<Vec<PendingStateRule>>>,
+    pub(crate) semantic_colors: SemanticColorBindings,
 }
 
 impl Default for TypedStyle {
@@ -340,6 +342,7 @@ impl TypedStyle {
             visibility: None,
             isolation: None,
             state_rules: None,
+            semantic_colors: SemanticColorBindings::EMPTY,
         }
     }
 
@@ -379,6 +382,13 @@ impl TypedStyle {
     #[inline]
     pub const fn style_mask(&self) -> StyleMask {
         self.style_mask
+    }
+
+    /// Read-only view of the store-native semantic color bindings (`bg`, `text_color`,
+    /// `border_color`, `outline_color`).
+    #[inline]
+    pub const fn semantic_colors(&self) -> SemanticColorBindings {
+        self.semantic_colors
     }
 
     /// Read-only view of the active extended-layout field bitmask.

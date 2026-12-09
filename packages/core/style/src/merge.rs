@@ -99,18 +99,30 @@ impl TypedStyle {
         let sm = other.style_mask.bits();
         if sm != 0 {
             let s = &other.style;
-            if sm & S_BG != 0 { self.style.background = s.background; }
-            if sm & S_BORDER_COLOR != 0 { self.style.border_color = s.border_color; }
+            if sm & S_BG != 0 {
+                self.style.background = s.background;
+                self.semantic_colors.background = other.semantic_colors.background;
+            }
+            if sm & S_BORDER_COLOR != 0 {
+                self.style.border_color = s.border_color;
+                self.semantic_colors.border_color = other.semantic_colors.border_color;
+            }
             if sm & S_BORDER_WIDTH != 0 { self.style.border_width = s.border_width; }
             if sm & S_BORDER_RADIUS != 0 { self.style.border_radius = s.border_radius; }
             if sm & S_CORNER_CURVE != 0 { self.style.corner_curve = s.corner_curve; }
             if sm & S_COLOR_SCHEME != 0 { self.style.color_scheme = s.color_scheme; }
-            if sm & S_OUTLINE_COLOR != 0 { self.style.outline_color = s.outline_color; }
+            if sm & S_OUTLINE_COLOR != 0 {
+                self.style.outline_color = s.outline_color;
+                self.semantic_colors.outline_color = other.semantic_colors.outline_color;
+            }
             if sm & S_OUTLINE_WIDTH != 0 { self.style.outline_width = s.outline_width; }
             if sm & S_OUTLINE_OFFSET != 0 { self.style.outline_offset = s.outline_offset; }
             if sm & S_OPACITY != 0 { self.style.opacity = s.opacity; }
             if sm & S_Z_INDEX != 0 { self.style.z_index = s.z_index; }
-            if sm & S_TEXT_COLOR != 0 { self.style.text_color = s.text_color; }
+            if sm & S_TEXT_COLOR != 0 {
+                self.style.text_color = s.text_color;
+                self.semantic_colors.text_color = other.semantic_colors.text_color;
+            }
             if sm & S_FONT_SIZE != 0 { self.style.font_size = s.font_size; }
             self.style_mask |= sm;
             self.merge_extension(other, sm);

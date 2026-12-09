@@ -50,6 +50,47 @@ impl TypedStyle {
         self.clear_layout_diff(next, tx, node, overrides);
         self.clear_visual_diff(next, tx, node, overrides);
         self.clear_typography_diff(next, tx, node, overrides);
+        if !self.semantic_colors.is_empty()
+            && let Some(mut cur) = tx.store().semantic_color_bindings(node)
+        {
+            let ov_sm = overrides.map_or(0, StyleOverrideMask::effective_style_bits);
+            let next_sem = next.map_or(
+                nativeview_store::SemanticColorBindings::EMPTY,
+                |n| n.semantic_colors,
+            );
+            let mut changed = false;
+            if self.semantic_colors.background.is_some()
+                && next_sem.background.is_none()
+                && ov_sm & S_BG == 0
+            {
+                cur.background = nativeview_store::SemanticColorSlot::NONE;
+                changed = true;
+            }
+            if self.semantic_colors.text_color.is_some()
+                && next_sem.text_color.is_none()
+                && ov_sm & S_TEXT_COLOR == 0
+            {
+                cur.text_color = nativeview_store::SemanticColorSlot::NONE;
+                changed = true;
+            }
+            if self.semantic_colors.border_color.is_some()
+                && next_sem.border_color.is_none()
+                && ov_sm & S_BORDER_COLOR == 0
+            {
+                cur.border_color = nativeview_store::SemanticColorSlot::NONE;
+                changed = true;
+            }
+            if self.semantic_colors.outline_color.is_some()
+                && next_sem.outline_color.is_none()
+                && ov_sm & S_OUTLINE_COLOR == 0
+            {
+                cur.outline_color = nativeview_store::SemanticColorSlot::NONE;
+                changed = true;
+            }
+            if changed {
+                tx.set_semantic_colors(node, cur);
+            }
+        }
 
         let ov_extra = overrides.map_or(0, |o| o.extra);
 

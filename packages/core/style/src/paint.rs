@@ -1,13 +1,20 @@
 //! Typed zero-serialization background gradient, corner-curve, clip-path, overflow-clip, and
 //! scroll fading-edge builders on [`TypedStyle`].
 
+use nativeview_abi::ColorRgba;
+use nativeview_store::{NodeId, SemanticColorBindings, SemanticColorSlot, Transaction};
 use nativeview_tables::clip::ClipShape;
 use nativeview_tables::font_variation::{FontAxisTag, FontVariationAxis, FontVariations};
 use nativeview_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
+use crate::tokens::SemanticColor;
 use nativeview_tables::tables::{ColorSchemeHint, CornerCurve, Overflow};
 use nativeview_tables::wide_color::WideColor;
 
-use crate::mask::{S_COLOR_SCHEME, S_CORNER_CURVE};
+use crate::ext::{STYLE_COLOR_BG, STYLE_COLOR_BORDER, STYLE_COLOR_TEXT};
+use crate::mask::{
+    S_BG, S_BORDER_COLOR, S_COLOR_SCHEME, S_CORNER_CURVE, S_OUTLINE_COLOR, S_TEXT_COLOR,
+};
+use crate::override_mask::StyleOverrideMask;
 use crate::TypedStyle;
 
 impl TypedStyle {
@@ -124,6 +131,175 @@ impl TypedStyle {
     pub fn fading_edge_length(mut self, dp: f32) -> Self {
         self.fading_edge_length = Some(Self::sanitize(dp).max(0.0));
         self
+    }
+
+    /// Binds `Visual::background` to a store-native [`SemanticColor`] role.
+    #[inline]
+    pub fn bg_semantic(mut self, role: SemanticColor) -> Self {
+        if self.style_mask.bits() & S_BG == 0 {
+            self.style.background = ColorRgba::WHITE;
+            self.style_mask |= S_BG;
+        }
+        self.semantic_colors.background = SemanticColorSlot::role(role.index() as u8);
+        self.clear_extension_color_channels(STYLE_COLOR_BG);
+        self
+    }
+
+    /// Binds `Visual::background` to a store-native [`SemanticColor`] role with alpha (`0.0..=1.0`).
+    #[inline]
+    pub fn bg_semantic_alpha(mut self, role: SemanticColor, alpha: f32) -> Self {
+        if self.style_mask.bits() & S_BG == 0 {
+            self.style.background = ColorRgba::WHITE;
+            self.style_mask |= S_BG;
+        }
+        self.semantic_colors.background = SemanticColorSlot::role_alpha(role.index() as u8, alpha);
+        self.clear_extension_color_channels(STYLE_COLOR_BG);
+        self
+    }
+
+    /// Attaches a [`SemanticColor`] binding to `Visual::background` while keeping the concrete
+    /// fallback color (used by `tw!` lowering).
+    #[inline]
+    pub fn bind_bg_semantic(mut self, role: SemanticColor, alpha: Option<f32>) -> Self {
+        self.semantic_colors.background = match alpha {
+            Some(a) => SemanticColorSlot::role_alpha(role.index() as u8, a),
+            None => SemanticColorSlot::role(role.index() as u8),
+        };
+        self
+    }
+
+    /// Binds `Typography::color` to a store-native [`SemanticColor`] role.
+    #[inline]
+    pub fn color_semantic(mut self, role: SemanticColor) -> Self {
+        if self.style_mask.bits() & S_TEXT_COLOR == 0 {
+            self.style.text_color = ColorRgba::BLACK;
+            self.style_mask |= S_TEXT_COLOR;
+        }
+        self.semantic_colors.text_color = SemanticColorSlot::role(role.index() as u8);
+        self.clear_extension_color_channels(STYLE_COLOR_TEXT);
+        self
+    }
+
+    /// Binds `Typography::color` to a store-native [`SemanticColor`] role with alpha (`0.0..=1.0`).
+    #[inline]
+    pub fn color_semantic_alpha(mut self, role: SemanticColor, alpha: f32) -> Self {
+        if self.style_mask.bits() & S_TEXT_COLOR == 0 {
+            self.style.text_color = ColorRgba::BLACK;
+            self.style_mask |= S_TEXT_COLOR;
+        }
+        self.semantic_colors.text_color = SemanticColorSlot::role_alpha(role.index() as u8, alpha);
+        self.clear_extension_color_channels(STYLE_COLOR_TEXT);
+        self
+    }
+
+    /// Attaches a [`SemanticColor`] binding to `Typography::color` while keeping the concrete
+    /// fallback color (used by `tw!` lowering).
+    #[inline]
+    pub fn bind_color_semantic(mut self, role: SemanticColor, alpha: Option<f32>) -> Self {
+        self.semantic_colors.text_color = match alpha {
+            Some(a) => SemanticColorSlot::role_alpha(role.index() as u8, a),
+            None => SemanticColorSlot::role(role.index() as u8),
+        };
+        self
+    }
+
+    /// Binds `Visual::border_color` to a store-native [`SemanticColor`] role.
+    #[inline]
+    pub fn border_color_semantic(mut self, role: SemanticColor) -> Self {
+        if self.style_mask.bits() & S_BORDER_COLOR == 0 {
+            self.style.border_color = ColorRgba::BLACK;
+            self.style_mask |= S_BORDER_COLOR;
+        }
+        self.semantic_colors.border_color = SemanticColorSlot::role(role.index() as u8);
+        self.clear_extension_color_channels(STYLE_COLOR_BORDER);
+        self
+    }
+
+    /// Binds `Visual::border_color` to a store-native [`SemanticColor`] role with alpha (`0.0..=1.0`).
+    #[inline]
+    pub fn border_color_semantic_alpha(mut self, role: SemanticColor, alpha: f32) -> Self {
+        if self.style_mask.bits() & S_BORDER_COLOR == 0 {
+            self.style.border_color = ColorRgba::BLACK;
+            self.style_mask |= S_BORDER_COLOR;
+        }
+        self.semantic_colors.border_color = SemanticColorSlot::role_alpha(role.index() as u8, alpha);
+        self.clear_extension_color_channels(STYLE_COLOR_BORDER);
+        self
+    }
+
+    /// Attaches a [`SemanticColor`] binding to `Visual::border_color` while keeping the concrete
+    /// fallback color (used by `tw!` lowering).
+    #[inline]
+    pub fn bind_border_color_semantic(mut self, role: SemanticColor, alpha: Option<f32>) -> Self {
+        self.semantic_colors.border_color = match alpha {
+            Some(a) => SemanticColorSlot::role_alpha(role.index() as u8, a),
+            None => SemanticColorSlot::role(role.index() as u8),
+        };
+        self
+    }
+
+    /// Binds `Visual::outline_color` to a store-native [`SemanticColor`] role.
+    #[inline]
+    pub fn outline_color_semantic(mut self, role: SemanticColor) -> Self {
+        if self.style_mask.bits() & S_OUTLINE_COLOR == 0 {
+            self.style.outline_color = ColorRgba::BLACK;
+            self.style_mask |= S_OUTLINE_COLOR;
+        }
+        self.semantic_colors.outline_color = SemanticColorSlot::role(role.index() as u8);
+        self
+    }
+
+    /// Binds `Visual::outline_color` to a store-native [`SemanticColor`] role with alpha (`0.0..=1.0`).
+    #[inline]
+    pub fn outline_color_semantic_alpha(mut self, role: SemanticColor, alpha: f32) -> Self {
+        if self.style_mask.bits() & S_OUTLINE_COLOR == 0 {
+            self.style.outline_color = ColorRgba::BLACK;
+            self.style_mask |= S_OUTLINE_COLOR;
+        }
+        self.semantic_colors.outline_color =
+            SemanticColorSlot::role_alpha(role.index() as u8, alpha);
+        self
+    }
+
+    /// Attaches a [`SemanticColor`] binding to `Visual::outline_color` while keeping the concrete
+    /// fallback color (used by `tw!` lowering).
+    #[inline]
+    pub fn bind_outline_color_semantic(mut self, role: SemanticColor, alpha: Option<f32>) -> Self {
+        self.semantic_colors.outline_color = match alpha {
+            Some(a) => SemanticColorSlot::role_alpha(role.index() as u8, a),
+            None => SemanticColorSlot::role(role.index() as u8),
+        };
+        self
+    }
+
+    pub(crate) fn apply_semantic_colors_layer(
+        &self,
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+        overrides: Option<&StyleOverrideMask>,
+    ) {
+        let sm = self.style_mask.bits();
+        if self.semantic_colors.is_empty() && tx.store().semantic_color_bindings(node).is_none() {
+            return;
+        }
+        let ov_sm = overrides.map_or(0, StyleOverrideMask::effective_style_bits);
+        let mut next = tx
+            .store()
+            .semantic_color_bindings(node)
+            .unwrap_or(SemanticColorBindings::EMPTY);
+        if sm & S_BG != 0 && ov_sm & S_BG == 0 {
+            next.background = self.semantic_colors.background;
+        }
+        if sm & S_TEXT_COLOR != 0 && ov_sm & S_TEXT_COLOR == 0 {
+            next.text_color = self.semantic_colors.text_color;
+        }
+        if sm & S_BORDER_COLOR != 0 && ov_sm & S_BORDER_COLOR == 0 {
+            next.border_color = self.semantic_colors.border_color;
+        }
+        if sm & S_OUTLINE_COLOR != 0 && ov_sm & S_OUTLINE_COLOR == 0 {
+            next.outline_color = self.semantic_colors.outline_color;
+        }
+        tx.set_semantic_colors(node, next);
     }
 }
 

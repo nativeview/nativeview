@@ -71,6 +71,15 @@ pub enum StyleSpec {
         /// Pure resolver evaluated once per `(id, theme.epoch, env_hash)`.
         resolve: fn(&ThemeValues, &StyleEnv) -> TypedStyle,
     },
+    /// Store-native semantic-color-only style with stable `id`: resolves once at mount and binds
+    /// `SemanticColorBindings` into `NodeStore::tokens` so theme flips update in O(1) with zero
+    /// per-node reactive effects and zero per-node DOM mutations.
+    Semantic {
+        /// Deterministic 64-bit style expression identifier (`xxh64`).
+        id: u64,
+        /// Pure resolver used for mount-time fallback colors and direct `.resolve(theme, env)`.
+        resolve: fn(&ThemeValues, &StyleEnv) -> TypedStyle,
+    },
     /// Dynamically composed theme/environment resolver closure.
     Dynamic(DynamicStyleFn),
 }
@@ -91,6 +100,10 @@ impl fmt::Debug for StyleSpec {
             Self::Packed(p) => f.debug_tuple("StyleSpec::Packed").field(p).finish(),
             Self::Themed { id, .. } => f
                 .debug_struct("StyleSpec::Themed")
+                .field("id", id)
+                .finish_non_exhaustive(),
+            Self::Semantic { id, .. } => f
+                .debug_struct("StyleSpec::Semantic")
                 .field("id", id)
                 .finish_non_exhaustive(),
             Self::Dynamic(_) => f.write_str("StyleSpec::Dynamic(<fn>)"),
@@ -114,6 +127,15 @@ impl StyleSpec {
         Self::Themed { id, resolve }
     }
 
+    /// Constructs a store-native pure semantic-color [`StyleSpec::Semantic`].
+    #[inline]
+    pub const fn semantic(
+        id: u64,
+        resolve: fn(&ThemeValues, &StyleEnv) -> TypedStyle,
+    ) -> Self {
+        Self::Semantic { id, resolve }
+    }
+
     /// Returns `true` when this spec is [`Self::Empty`].
     #[inline]
     pub const fn is_empty(&self) -> bool {
@@ -123,7 +145,14 @@ impl StyleSpec {
     /// Returns `true` when resolving this spec depends on [`ThemeValues`] or [`StyleEnv`].
     #[inline]
     pub const fn is_theme_dependent(&self) -> bool {
-        matches!(self, Self::Themed { .. } | Self::Dynamic(_))
+        matches!(self, Self::Themed { .. } | Self::Semantic { .. } | Self::Dynamic(_))
+    }
+
+    /// Returns `true` when this spec's only theme dependency is store-native `SemanticColor`
+    /// bindings (allowing zero-effect O(1) palette updates inside any `ScopedTheme`).
+    #[inline]
+    pub const fn is_pure_semantic(&self) -> bool {
+        matches!(self, Self::Semantic { .. })
     }
 
     /// Resolves this spec into a concrete [`TypedStyle`] for `(theme, env)`.
@@ -133,13 +162,14 @@ impl StyleSpec {
             Self::Static(s) => (*s).clone(),
             Self::Owned(s) => (**s).clone(),
             Self::Packed(p) => p.style().clone(),
-            Self::Themed { resolve, .. } => resolve(theme, env),
+            Self::Themed { resolve, .. } | Self::Semantic { resolve, .. } => resolve(theme, env),
             Self::Dynamic(f) => f(theme, env),
         }
     }
 
-    /// Resolves this spec into an `Arc<PackedStyle>`, caching [`Self::Themed`] results in `cache`
-    /// keyed by `(id, theme.epoch, env.env_hash())` and reusing [`Self::Packed`] without cloning.
+    /// Resolves this spec into an `Arc<PackedStyle>`, caching [`Self::Themed`] and
+    /// [`Self::Semantic`] results in `cache` keyed by `(id, theme.epoch, env.env_hash())` and
+    /// reusing [`Self::Packed`] without cloning.
     pub fn resolve_cached(
         &self,
         cache: &ThemeStyleCache,
@@ -148,7 +178,9 @@ impl StyleSpec {
     ) -> Arc<PackedStyle> {
         match self {
             Self::Packed(p) => Arc::clone(p),
-            Self::Themed { id, resolve } => cache.get_or_resolve(*id, theme, env, *resolve),
+            Self::Themed { id, resolve } | Self::Semantic { id, resolve } => {
+                cache.get_or_resolve(*id, theme, env, *resolve)
+            }
             Self::Empty => packed::empty_packed_arc(),
             Self::Static(s) => PackedStyle::new_arc((*s).clone()),
             Self::Owned(s) => PackedStyle::new_arc((**s).clone()),
@@ -176,7 +208,7 @@ impl StyleSpec {
                     Self::Packed(p) => {
                         base.merge(p.style());
                     }
-                    Self::Empty | Self::Themed { .. } | Self::Dynamic(_) => {}
+                    Self::Empty | Self::Themed { .. } | Self::Semantic { .. } | Self::Dynamic(_) => {}
                 }
                 Self::Owned(Box::new(base))
             }
@@ -205,7 +237,7 @@ impl StyleSpec {
             Self::Static(s) => s.clone(),
             Self::Owned(s) => *s,
             Self::Packed(p) => p.style().clone(),
-            Self::Themed { .. } | Self::Dynamic(_) => TypedStyle::new(),
+            Self::Themed { .. } | Self::Semantic { .. } | Self::Dynamic(_) => TypedStyle::new(),
         }
     }
 }

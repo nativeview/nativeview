@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use nativeview_reactive::{create_effect_with_payload_in_scope, try_use_context, ScopeId};
+use nativeview_reactive::{create_effect_with_payload_in_scope, try_use_context, untrack, ScopeId};
 use nativeview_store::NodeId;
 use nativeview_style::{PackedStyle, StyleOverrideMask, StyleSpec, TypedStyle};
 use nativeview_tables::tables::Interaction;
@@ -168,6 +168,26 @@ fn mount_class_only(class_prop: Prop<StyleSpec>, cx: &mut MountCx<'_>, node: Nod
                 apply_dynamic_typed(payload, node, &resolved, &mut prev, &mut prev_overrides);
             });
         }
+        // Store-native pure semantic-color fast path: inside a `ScopedTheme`, resolve once at mount
+        // (binding `SemanticColorBindings` into `NodeStore::tokens`) with ZERO per-node reactive
+        // effects; subsequent theme flips update the store palette in O(1).
+        Prop::Static(spec) if spec.is_pure_semantic() => {
+            let theme_scope = try_use_context::<ThemeScope>();
+            if let Some(ref ts) = theme_scope
+                && ts.palette_id().is_some()
+            {
+                let next = untrack(|| resolve_themed_spec_packed(&spec, Some(ts)));
+                let overrides = cx.style_overrides(node).copied();
+                next.apply_to_tx_with_prev(None, &mut cx.tx, node, overrides.as_ref());
+            } else {
+                let mut prev: Option<Arc<PackedStyle>> = None;
+                let mut prev_overrides: Option<StyleOverrideMask> = None;
+                create_effect_with_payload_in_scope(scope, move |payload| {
+                    let next = resolve_themed_spec_packed(&spec, theme_scope.as_ref());
+                    apply_packed_effect(payload, node, next, &mut prev, &mut prev_overrides);
+                });
+            }
+        }
         // Cached themed fast path: one lightweight effect subscribed to the lexical ThemeScope,
         // resolving through ThemeStyleCache to Arc<PackedStyle> with O(1) Arc::ptr_eq skip.
         Prop::Static(spec) => {
@@ -250,7 +270,7 @@ fn apply_static_spec(
         StyleSpec::Owned(ts) => {
             ts.apply_to_tx_with_prev(None, tx, node, overrides);
         }
-        StyleSpec::Themed { .. } | StyleSpec::Dynamic(_) => {}
+        StyleSpec::Themed { .. } | StyleSpec::Semantic { .. } | StyleSpec::Dynamic(_) => {}
     }
 }
 
@@ -278,7 +298,9 @@ fn resolve_spec_typed(spec: &StyleSpec, theme_scope: Option<&ThemeScope>) -> Typ
         StyleSpec::Static(s) => (*s).clone(),
         StyleSpec::Owned(s) => (**s).clone(),
         StyleSpec::Packed(p) => p.style().clone(),
-        StyleSpec::Themed { .. } => resolve_themed_spec_packed(spec, theme_scope).style().clone(),
+        StyleSpec::Themed { .. } | StyleSpec::Semantic { .. } => {
+            resolve_themed_spec_packed(spec, theme_scope).style().clone()
+        }
         StyleSpec::Dynamic(f) => {
             let env = resolve_env_for_scope(theme_scope);
             if let Some(ts) = theme_scope {
@@ -350,7 +372,7 @@ fn apply_dynamic_spec_effect(
         StyleSpec::Packed(p) => {
             apply_dynamic_packed(payload, node, Arc::clone(p), prev, prev_overrides);
         }
-        StyleSpec::Themed { .. } => {
+        StyleSpec::Themed { .. } | StyleSpec::Semantic { .. } => {
             let next = resolve_themed_spec_packed(spec, theme_scope);
             apply_dynamic_packed(payload, node, next, prev, prev_overrides);
         }

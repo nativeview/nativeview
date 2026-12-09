@@ -10,7 +10,7 @@ use nativeview_style_syntax::{hash_style_key, iter_whitespace_tokens, parse_clas
 use proc_macro2::{Span, TokenStream};
 use quote::quote;
 
-use analyze::{is_static_classes, ClassifiedVariants};
+use analyze::{is_pure_semantic_classes, is_static_classes, ClassifiedVariants};
 use lower::{lower_utility, LowerTarget};
 use transition_lower::lower_starting_utility;
 
@@ -42,6 +42,7 @@ pub(crate) fn compile_tw_str(raw: &str, span: Span) -> syn::Result<TokenStream> 
 
     let classified = classify_all(&parsed.classes, span)?;
     let is_static = is_static_classes(&parsed.classes, &classified);
+    let is_pure_semantic = !is_static && is_pure_semantic_classes(&parsed.classes, &classified);
     let body = emit_class_statements(&parsed.classes, &classified, !is_static, span)?;
 
     if is_static {
@@ -57,8 +58,13 @@ pub(crate) fn compile_tw_str(raw: &str, span: Span) -> syn::Result<TokenStream> 
     } else {
         let normalized = normalize_class_string(raw);
         let id = hash_style_key(&normalized);
+        let ctor = if is_pure_semantic {
+            quote! { ::nativeview_style::StyleSpec::semantic }
+        } else {
+            quote! { ::nativeview_style::StyleSpec::themed }
+        };
         Ok(quote! {
-            ::nativeview_style::StyleSpec::themed(#id, |__nv_theme, __nv_env| {
+            #ctor(#id, |__nv_theme, __nv_env| {
                 #[allow(unused_imports, unused_mut, unused_variables)]
                 use ::nativeview_style::__macro_support::StylePatchExt as _;
                 let mut __nv_style = ::nativeview_style::TypedStyle::new();
@@ -76,6 +82,7 @@ pub(crate) fn compile_tw_layers(layers: &[&syn::LitStr]) -> syn::Result<TokenStr
     let mut parsed_layers: Vec<(Span, Vec<ParsedClass>, Vec<ClassifiedVariants>, String)> =
         Vec::with_capacity(layers.len());
     let mut all_static = true;
+    let mut all_static_or_semantic = true;
     let mut any_class = false;
 
     for lit in layers {
@@ -87,8 +94,12 @@ pub(crate) fn compile_tw_layers(layers: &[&syn::LitStr]) -> syn::Result<TokenStr
         }
         any_class = true;
         let classified = classify_all(&parsed.classes, span)?;
-        if !is_static_classes(&parsed.classes, &classified) {
+        let layer_static = is_static_classes(&parsed.classes, &classified);
+        if !layer_static {
             all_static = false;
+            if !is_pure_semantic_classes(&parsed.classes, &classified) {
+                all_static_or_semantic = false;
+            }
         }
         let norm = normalize_class_string(&raw);
         parsed_layers.push((span, parsed.classes, classified, norm));
@@ -118,8 +129,13 @@ pub(crate) fn compile_tw_layers(layers: &[&syn::LitStr]) -> syn::Result<TokenStr
         })
     } else {
         let id = hash_style_key(&key_buf);
+        let ctor = if all_static_or_semantic {
+            quote! { ::nativeview_style::StyleSpec::semantic }
+        } else {
+            quote! { ::nativeview_style::StyleSpec::themed }
+        };
         Ok(quote! {
-            ::nativeview_style::StyleSpec::themed(#id, |__nv_theme, __nv_env| {
+            #ctor(#id, |__nv_theme, __nv_env| {
                 #[allow(unused_imports, unused_mut, unused_variables)]
                 use ::nativeview_style::__macro_support::StylePatchExt as _;
                 let mut __nv_style = ::nativeview_style::TypedStyle::new();

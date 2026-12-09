@@ -209,7 +209,7 @@ pub(super) fn empty_packed_arc() -> Arc<PackedStyle> {
 
 fn bake_row_patch(style: &TypedStyle) -> (RowPatch, bool) {
     let mut patch = RowPatch::new();
-    let mut pure = true;
+    let mut pure = style.semantic_colors.is_empty();
 
     let lm = style.layout_mask.bits();
     if lm != 0 {

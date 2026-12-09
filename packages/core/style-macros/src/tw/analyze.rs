@@ -599,3 +599,41 @@ fn tracking_is_static(tr: &TrackingValue) -> bool {
 fn css_length_is_static(len: &CssLength) -> bool {
     !matches!(len.unit, LengthUnit::Rem | LengthUnit::Em | LengthUnit::Ch)
 }
+
+/// Returns `true` when every non-static class in `classes` is purely an unconditional base-layer
+/// built-in `SemanticColor` binding (`bg-*`, `text-*`, `border-*`, `outline-*`, `ring-*`), so
+/// `StyleSpec::Semantic` can bind `SemanticColorBindings` into `NodeStore::tokens` with zero
+/// per-node reactive effects inside any `ScopedTheme`.
+pub(crate) fn is_pure_semantic_classes(
+    classes: &[ParsedClass],
+    classified: &[ClassifiedVariants],
+) -> bool {
+    let mut saw_semantic = false;
+    for (cls, cv) in classes.iter().zip(classified.iter()) {
+        if cv.impossible {
+            continue;
+        }
+        if cv.needs_theme_or_env() {
+            return false;
+        }
+        if utility_is_static(&cls.utility) {
+            continue;
+        }
+        if cv.has_state() || cv.has_media() || cv.has_container() || cv.is_starting {
+            return false;
+        }
+        let is_sem_color = match &cls.utility {
+            UtilityDecl::BgColor(c)
+            | UtilityDecl::TextColor(c)
+            | UtilityDecl::BorderColor(c)
+            | UtilityDecl::OutlineColor(c)
+            | UtilityDecl::RingColor(c) => matches!(c.color, ColorValue::Semantic(_)),
+            _ => false,
+        };
+        if !is_sem_color {
+            return false;
+        }
+        saw_semantic = true;
+    }
+    saw_semantic
+}
