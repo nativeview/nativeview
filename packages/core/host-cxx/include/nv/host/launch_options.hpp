@@ -12,6 +12,7 @@
 #pragma once
 
 #include <charconv>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -33,11 +34,15 @@ struct LaunchOptions {
   std::string pair_transport;
   std::string state_path;
   std::string launch_url;
+  std::string screenshot_path;
+  std::string ws_url;
   std::vector<std::pair<std::string, std::string>> props;
   uint32_t schema_version = 1u;
+  float scale = 1.0f;
   uint8_t presence = 1u;  // 1=Standard, 2=Accessory, 3=Adaptive
   bool no_state = false;
   bool reset_state = false;
+  bool no_ws = false;
   bool has_presence = false;
   bool has_width = false;
   bool has_height = false;
@@ -45,11 +50,14 @@ struct LaunchOptions {
   int height = 420;
 };
 
+inline constexpr uint32_t kMaxScreenshotPx = 16384u;
+
 inline constexpr std::string_view kLaunchUsage =
     "[--dylib <app cdylib> [--prop <key=value>]...] [--pair|--pair-connect <nv://|quic://|wt://|ws(s)://...>]"
     " [--pair-token <token>] [--pair-transport <auto|quic|wt|wss|ws>]"
     " [--presence <standard|accessory|adaptive>]"
     " [--state <file>] [--no-state] [--reset-state] [--schema <ver>] [--width W] [--height H]"
+    " [--screenshot <path>] [--scale <f32>] [--ws <url>] [--no-ws]"
     " [<deep-link-url>]";
 inline constexpr std::string_view kLaunchEnvUsage = "Env: NV_STATE_DISABLE=1, NV_STATE_PATH=<file>, NV_RESET_STATE=1";
 
@@ -83,6 +91,55 @@ template <class T>
   return raw;
 }
 
+/// Locale-independent decimal parser for `--scale` in `[0.25, 8.0]`.
+[[nodiscard]] inline bool parse_scale_f32(std::string_view raw, float& out) noexcept {
+  if (raw.empty()) return false;
+  size_t pos = 0u;
+  if (raw[pos] == '+') {
+    ++pos;
+    if (pos >= raw.size()) return false;
+  }
+  double val = 0.0;
+  bool has_digit = false;
+  while (pos < raw.size() && raw[pos] >= '0' && raw[pos] <= '9') {
+    has_digit = true;
+    val = val * 10.0 + static_cast<double>(raw[pos] - '0');
+    if (val > 100.0) return false;
+    ++pos;
+  }
+  if (pos < raw.size() && raw[pos] == '.') {
+    ++pos;
+    double frac = 0.1;
+    while (pos < raw.size() && raw[pos] >= '0' && raw[pos] <= '9') {
+      has_digit = true;
+      val += static_cast<double>(raw[pos] - '0') * frac;
+      frac *= 0.1;
+      ++pos;
+    }
+  }
+  if (!has_digit || pos != raw.size() || !std::isfinite(val) || val < 0.25 || val > 8.0) {
+    return false;
+  }
+  out = static_cast<float>(val);
+  return true;
+}
+
+/// Validates a `--ws` WebSocket URL (`ws://host[:port][/...]`, no ASCII control characters).
+[[nodiscard]] inline bool valid_ws_url(std::string_view raw) noexcept {
+  if (raw.size() <= 5u || ascii_has_control(raw)) return false;
+  if (!ascii_iequals(raw.substr(0u, 5u), "ws://")) return false;
+  std::string_view rest = raw.substr(5u);
+  const size_t end = rest.find_first_of("/?#");
+  const std::string_view authority = end == std::string_view::npos ? rest : rest.substr(0u, end);
+  if (authority.empty()) return false;
+  if (authority.front() == '[') {
+    const size_t close = authority.find(']');
+    return close != std::string_view::npos && close > 1u;
+  }
+  const size_t colon = authority.find(':');
+  return colon != 0u;
+}
+
 /// Validates a positional launch deep-link URI (RFC 3986 multi-char scheme `>= 2`, non-empty
 /// target, no ASCII control characters, not starting with `-`). Rejects 1-char Windows drive
 /// paths like `C:\foo` and plain unknown tokens.
@@ -102,6 +159,25 @@ template <class T>
   return raw;
 }
 }  // namespace launch_detail
+
+/// Computes validated pixel dimensions `max(1, round(dips * scale))` in `1..=kMaxScreenshotPx`.
+[[nodiscard]] inline bool resolve_screenshot_px(int width, int height, float scale,
+                                                uint32_t& out_w, uint32_t& out_h) noexcept {
+  if (width <= 0 || height <= 0 || !std::isfinite(scale) || scale < 0.25f || scale > 8.0f) {
+    return false;
+  }
+  const double dw = std::round(static_cast<double>(width) * static_cast<double>(scale));
+  const double dh = std::round(static_cast<double>(height) * static_cast<double>(scale));
+  const double cw = dw < 1.0 ? 1.0 : dw;
+  const double ch = dh < 1.0 ? 1.0 : dh;
+  if (!std::isfinite(cw) || !std::isfinite(ch) ||
+      cw > static_cast<double>(kMaxScreenshotPx) || ch > static_cast<double>(kMaxScreenshotPx)) {
+    return false;
+  }
+  out_w = static_cast<uint32_t>(cw);
+  out_h = static_cast<uint32_t>(ch);
+  return true;
+}
 
 /// Parses a presence name (`standard`=1, `accessory`=2, `adaptive`=3), trimming ASCII whitespace
 /// and matching ASCII case-insensitively. Returns `0` for invalid values.
@@ -155,8 +231,27 @@ template <class T>
     if (flag.rfind("-psn_", 0u) == 0u) continue;
     if (flag == "--no-state") o.no_state = true;
     else if (flag == "--reset-state") o.reset_state = true;
+    else if (flag == "--no-ws") o.no_ws = true;
     else if (flag == "--dylib") ok = non_empty_text(o.dylib_path);
-    else if (flag == "--pair" || flag == "--pair-connect") ok = non_empty_text(o.pair_uri);
+    else if (flag == "--screenshot") ok = non_empty_text(o.screenshot_path);
+    else if (flag.rfind("--screenshot=", 0u) == 0u) {
+      const std::string_view v = flag.substr(13u);
+      ok = !v.empty();
+      if (ok) o.screenshot_path.assign(v);
+    } else if (flag == "--scale") {
+      std::string raw;
+      ok = non_empty_text(raw) && launch_detail::parse_scale_f32(raw, o.scale);
+    } else if (flag.rfind("--scale=", 0u) == 0u) {
+      ok = launch_detail::parse_scale_f32(flag.substr(8u), o.scale);
+    } else if (flag == "--ws") {
+      std::string raw;
+      ok = non_empty_text(raw) && launch_detail::valid_ws_url(raw);
+      if (ok) o.ws_url = std::move(raw);
+    } else if (flag.rfind("--ws=", 0u) == 0u) {
+      const std::string_view v = flag.substr(5u);
+      ok = launch_detail::valid_ws_url(v);
+      if (ok) o.ws_url.assign(v);
+    } else if (flag == "--pair" || flag == "--pair-connect") ok = non_empty_text(o.pair_uri);
     else if (flag == "--pair-token") ok = text(o.pair_token);
     else if (flag == "--pair-transport") { std::string raw; ok = non_empty_text(raw) && parse_transport(raw); }
     else if (flag.rfind("--pair-transport=", 0u) == 0u) ok = parse_transport(flag.substr(17u));

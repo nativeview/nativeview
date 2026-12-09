@@ -1,6 +1,7 @@
 // nv-gtk-shell: runs an NV app (built-in counter demo, a shared `AppModule` cdylib, or a
 // paired `nv dev` server) in native GTK4 windows/flyouts via `AppScene` + `g_application_hold`.
 #include "DirectModules.hpp"
+#include <nv/gtk/offscreen_capture.hpp>
 #include <nv/gtk/window_manager.hpp>
 #include "nv_host_modules.generated.h"
 
@@ -15,7 +16,9 @@
 #include <csignal>
 #endif
 
+#include <atomic>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -35,8 +38,45 @@ struct LaunchState : nv::host::LaunchOptions {
   bool direct_modules_registered = false;
   std::optional<nv::host::AppModule> shared_module;
   NvGtkWindowManager wm;
+  std::shared_ptr<std::atomic<bool>> hot_reload_alive = std::make_shared<std::atomic<bool>>(true);
+  std::unique_ptr<nv::host::HotReloadClient> hot_reload;
   bool activated = false;
 };
+
+int run_screenshot(LaunchState& s) {
+  uint32_t px_w = 0u, px_h = 0u;
+  if (!nv::host::resolve_screenshot_px(s.width, s.height, s.scale, px_w, px_h)) {
+    std::cerr << "[nv-gtk-shell] screenshot size must be 1..16384 px\n";
+    return 2;
+  }
+  gtk_init();
+  const NvRuntimeApi* api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
+  if (!s.launch_url.empty()) s.direct_modules.linking().deliver_incoming_url(s.launch_url);
+  (void)s.direct_modules.register_all(api, &nv_runtime_register_wire_bridge);
+  s.shared_module = nv::host::load_launch_module(api, s, "nv-gtk-shell");
+  int rc = 0;
+  {
+    NvGtkHost host({1u, static_cast<float>(s.width), static_cast<float>(s.height), s.scale});
+    nv::host_modules::register_component_plugins(host, s.direct_modules.optional_modules());
+    (void)nv::motion::install_declarative_hook(host.session().runtime().api(), host.session().runtime().handle());
+    if (!nv::host::attach_launch_app(host, s, s.shared_module, "nv-gtk-shell")) {
+      rc = 1;
+    } else {
+      nv::host::pump_until_paired_ready(host);
+      nv::host::apply_launch_state(host, s, true, "nv-gtk-shell");
+      std::string err;
+      if (!nv::gtk::capture_host_to_png(host, s.width, s.height, s.scale, s.screenshot_path, &err)) {
+        std::cerr << "[nv-gtk-shell] screenshot '" << s.screenshot_path << "' failed: " << err << "\n";
+        rc = 1;
+      } else {
+        std::cout << "Rendered " << px_w << "x" << px_h << " to " << s.screenshot_path << "\n";
+      }
+    }
+  }
+  s.shared_module.reset();
+  s.direct_modules.unregister_all();
+  return rc;
+}
 
 void persist_state(LaunchState* s, const char* trigger) {
   NvGtkHost* host = s->wm.host_for_surface(1u);
@@ -154,6 +194,31 @@ void on_activate(GtkApplication* app, gpointer data) {
   if (GtkWindow* window = s->wm.window_for_surface(1u); window != nullptr) {
     gtk_window_present(window);
   }
+  if (!s->no_ws && !s->ws_url.empty()) {
+    struct IdleCtx { LaunchState* state; std::shared_ptr<std::atomic<bool>> alive; };
+    auto alive = s->hot_reload_alive;
+    auto cbs = nv::host::make_shell_hot_reload_callbacks(
+        s->shared_module,
+        [s, alive]() {
+          GSource* src = g_idle_source_new();
+          g_source_set_callback(
+              src,
+              [](gpointer p) -> gboolean {
+                auto* c = static_cast<IdleCtx*>(p);
+                if (c->alive->load(std::memory_order_acquire) && c->state->hot_reload != nullptr) {
+                  (void)c->state->hot_reload->drain_on_main_thread();
+                }
+                return G_SOURCE_REMOVE;
+              },
+              new IdleCtx{s, alive}, [](gpointer p) { delete static_cast<IdleCtx*>(p); });
+          g_source_attach(src, nullptr);
+          g_source_unref(src);
+        },
+        [s]() { return s->wm.active_surface_ids(); },
+        [s](uint32_t sid) { return s->wm.host_for_surface(sid); },
+        [](uint32_t) {});
+    s->hot_reload = std::make_unique<nv::host::HotReloadClient>(s->ws_url, "gtk", std::move(cbs));
+  }
 }
 
 void on_open(GtkApplication* app, GFile** files, gint n_files, const gchar*, gpointer data) {
@@ -184,6 +249,7 @@ int main(int argc, char* argv[]) {
       break;
   }
   nv::host::resolve_launch_state(s, "nv-gtk-shell-builtin");
+  if (!s.screenshot_path.empty()) return run_screenshot(s);
 
   GApplicationFlags app_flags = G_APPLICATION_HANDLES_OPEN;
 #if !defined(__APPLE__)
@@ -216,6 +282,8 @@ int main(int argc, char* argv[]) {
   }
 #endif
   persist_state(&s, "shutdown");
+  s.hot_reload_alive->store(false, std::memory_order_release);
+  s.hot_reload.reset();
   s.direct_modules.app_scene().set_callbacks({});
   s.wm.set_flyout_placement_hooks({});
   s.wm.set_flyout_hooks({});

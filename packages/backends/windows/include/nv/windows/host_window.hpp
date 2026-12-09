@@ -166,6 +166,11 @@ bool render_visual_tree_to_bmp(NvWinVisualTree& tree, const DirectWriteTextMeasu
                                uint32_t height_px, float scale_factor, std::string_view out_bmp_path,
                                std::string* out_error = nullptr);
 
+/// Headless: paints `tree` into a 32-bit DIB and writes `out_png_path` via WIC (no window needed).
+bool render_visual_tree_to_png(NvWinVisualTree& tree, const DirectWriteTextMeasurer& text, uint32_t width_px,
+                               uint32_t height_px, float scale_factor, std::string_view out_png_path,
+                               std::string* out_error = nullptr);
+
 /// System cursor (`IDC_*`) of an `NV_CURSOR_KIND_*`.
 [[nodiscard]] LPCWSTR system_cursor(uint8_t kind) noexcept;
 

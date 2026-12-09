@@ -19,6 +19,7 @@ if(NOT TARGET nv_backend_qt)
     WidgetTopLayer.cpp
     include/nv/qt/window_manager.hpp
     WindowManager.cpp
+    OffscreenCapture.cpp
   )
   add_library(nv::backend_qt ALIAS nv_backend_qt)
 
@@ -47,6 +48,7 @@ if(TARGET Qt6::Quick AND TARGET Qt6::Qml AND NOT TARGET nv_backend_qt_quick)
     QuickTopLayer.cpp
     SGBuilder.cpp
     QuickRaster.cpp
+    QuickOffscreenCapture.cpp
   )
   add_library(nv::backend_qt_quick ALIAS nv_backend_qt_quick)
 

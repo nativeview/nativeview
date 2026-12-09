@@ -31,6 +31,7 @@ add_executable(nv_macos_shell
   Modules.mm
   MacWindowManager.mm
   RCTNvMacComponentView.mm
+  Screenshot.mm
 )
 target_include_directories(nv_macos_shell PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/include"
@@ -100,6 +101,28 @@ target_link_libraries(nv_macos_blur_test PRIVATE nv::blur_apple)
 target_link_libraries(nv_macos_text_fit_test PRIVATE nv::text_input_apple)
 target_link_libraries(nv_macos_paint_components_test PRIVATE
   nv::gauge_apple nv::date_text_apple nv::charts_apple)
+
+add_executable(nv_macos_screenshot_hot_reload_test
+  tests/screenshot_hot_reload.mm
+  Screenshot.mm
+  Modules.mm
+)
+target_include_directories(nv_macos_screenshot_hot_reload_test PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/motion/cxx/include")
+target_compile_options(nv_macos_screenshot_hot_reload_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
+target_compile_definitions(nv_macos_screenshot_hot_reload_test PRIVATE
+  NV_TEST_NO_SURFACE_DYLIB="$<TARGET_FILE:nv_test_dylib_no_surface>"
+  NV_TEST_STATEFUL_DYLIB="$<TARGET_FILE:nv_test_dylib_stateful>"
+)
+target_link_libraries(nv_macos_screenshot_hot_reload_test PRIVATE
+  nv_test_macos_shell
+  nv::host_test_support
+  ${NV_APPLE_OS_MODULE_TARGETS}
+)
+nv_configure_host_modules(TARGET nv_macos_screenshot_hot_reload_test HOST macos SCOPE PRIVATE EXPLICIT_MODULES MODULES "")
+add_dependencies(nv_macos_screenshot_hot_reload_test nv_test_dylib_no_surface nv_test_dylib_stateful)
+add_test(NAME macos_screenshot_hot_reload_test COMMAND nv_macos_screenshot_hot_reload_test)
 
 add_executable(nv_macos_window_manager_test tests/window_manager.mm)
 target_compile_options(nv_macos_window_manager_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
@@ -332,6 +355,7 @@ nv_host_sanitize(
   nv_app_scene_apple
   nv_macos_shell
   nv_macos_shell_test
+  nv_macos_screenshot_hot_reload_test
   nv_macos_window_manager_test
   nv_macos_native_views_test
   nv_macos_native_controls_test

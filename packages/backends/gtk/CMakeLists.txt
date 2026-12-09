@@ -18,6 +18,7 @@ if(NOT TARGET nv_backend_gtk)
     TopLayer.cpp
     Text.cpp
     WindowManager.cpp
+    OffscreenCapture.cpp
   )
   add_library(nv::backend_gtk ALIAS nv_backend_gtk)
 

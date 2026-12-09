@@ -158,17 +158,53 @@ void test_launch_args() {
     error.clear();
     CHECK(parse(bad, e, &error) == LaunchParse::Error && !error.empty());
   }
+  // Built-in `--screenshot`, `--scale`, `--ws`, and `--no-ws` flags.
+  {
+    LaunchOptions sc;
+    CHECK(parse({"--screenshot", "out.png", "--scale", "2.0", "--ws", "ws://127.0.0.1:8081/ws"},
+                sc, &error) == LaunchParse::Run);
+    CHECK(sc.screenshot_path == "out.png" && sc.scale == 2.0f &&
+          sc.ws_url == "ws://127.0.0.1:8081/ws" && !sc.no_ws);
+    uint32_t px_w = 0u, px_h = 0u;
+    CHECK(resolve_screenshot_px(sc.width, sc.height, sc.scale, px_w, px_h));
+    CHECK(px_w == 1280u && px_h == 840u);
+  }
+  {
+    LaunchOptions eq;
+    CHECK(parse({"--screenshot=shot.png", "--scale=0.25", "--ws=ws://[::1]:9000", "--no-ws"},
+                eq, &error) == LaunchParse::Run);
+    CHECK(eq.screenshot_path == "shot.png" && eq.scale == 0.25f &&
+          eq.ws_url == "ws://[::1]:9000" && eq.no_ws);
+  }
+  {
+    LaunchOptions hi;
+    CHECK(parse({"--scale", "8.0"}, hi, &error) == LaunchParse::Run && hi.scale == 8.0f);
+    uint32_t px_w = 0u, px_h = 0u;
+    CHECK(!resolve_screenshot_px(3000, 1000, 8.0f, px_w, px_h));  // 24000 > 16384
+    CHECK(resolve_screenshot_px(1, 1, 0.25f, px_w, px_h) && px_w == 1u && px_h == 1u);
+  }
+  for (const std::vector<const char*>& bad_sc : std::vector<std::vector<const char*>>{
+           {"--screenshot"}, {"--screenshot", ""}, {"--screenshot="},
+           {"--scale"}, {"--scale", ""}, {"--scale="}, {"--scale", "0"}, {"--scale", "-1"},
+           {"--scale", "0.24"}, {"--scale", "8.01"}, {"--scale", "nan"}, {"--scale", "inf"},
+           {"--scale", "2px"}, {"--scale", "."},
+           {"--ws"}, {"--ws", ""}, {"--ws="}, {"--ws", "http://127.0.0.1:8081"},
+           {"--ws", "ws://"}, {"--ws", "ws://:8081"}, {"--ws", "ws://127.0.0.1\n:8081"}}) {
+    LaunchOptions e;
+    error.clear();
+    CHECK(parse(bad_sc, e, &error) == LaunchParse::Error && !error.empty());
+  }
   // Host-specific flags.
   LaunchOptions x;
-  std::string shot;
-  const LaunchExtraFlag extra = [&shot](std::string_view flag, const char* value) {
-    if (flag != "--screenshot" || value == nullptr) return 0;
-    shot = value;
+  std::string custom_out;
+  const LaunchExtraFlag extra = [&custom_out](std::string_view flag, const char* value) {
+    if (flag != "--custom-out" || value == nullptr) return 0;
+    custom_out = value;
     return 2;
   };
-  CHECK(parse({"--screenshot", "out.bmp", "--width", "5"}, x, nullptr, extra) == LaunchParse::Run);
-  CHECK(shot == "out.bmp" && x.width == 5);
-  CHECK(parse({"--screenshot"}, x, nullptr, extra) == LaunchParse::Error);
+  CHECK(parse({"--custom-out", "out.bin", "--width", "5"}, x, nullptr, extra) == LaunchParse::Run);
+  CHECK(custom_out == "out.bin" && x.width == 5);
+  CHECK(parse({"--custom-out"}, x, nullptr, extra) == LaunchParse::Error);
   // Positional deep-link URLs are accepted once; invalid tokens, 1-char drive prefixes, and duplicates fail.
   {
     LaunchOptions dl;

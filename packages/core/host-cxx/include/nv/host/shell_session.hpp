@@ -3,15 +3,20 @@
 #pragma once
 
 #include "demo_counter_app.hpp"
+#include "hot_reload_session.hpp"
 #include "session.hpp"
 #include "launch_options.hpp"
 #include "runtime_session.hpp"
 
+#include <chrono>
+#include <functional>
 #include <iostream>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
+#include <utility>
 
 namespace nv::host {
 
@@ -67,6 +72,60 @@ inline void apply_launch_state(HostLike& host, LaunchOptions& o, bool loaded, st
     case StateAction::None:
       break;
   }
+}
+
+/// Bounded pump wait until a paired host receives its initial scene (up to `timeout_ms`).
+template <class HostLike>
+inline void pump_until_paired_ready(HostLike& host, uint32_t timeout_ms = 2000u) {
+  const auto has_views = [&host]() -> bool {
+    if constexpr (requires { host.view_count(); }) {
+      return host.view_count() > 0u;
+    } else {
+      const auto scene = host.session().runtime().acquire_scene();
+      return scene.has_value() && !scene->reader().rows().empty();
+    }
+  };
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+  while (host.is_paired() && !has_views() && std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    (void)host.pump();
+  }
+}
+
+/// Shared Tier-1 (`apply_hot_patch`) + Tier-2 (`AppModule::reload(path, true)` + `pump()`)
+/// callbacks for native desktop shells (`windows-shell`, `gtk-shell`, `qt-shell`).
+template <class GetIdsFn, class GetHostFn, class AfterReloadFn>
+[[nodiscard]] inline HotReloadCallbacks make_shell_hot_reload_callbacks(
+    std::optional<AppModule>& shared_mod, std::function<void()> on_wake, GetIdsFn get_surface_ids,
+    GetHostFn get_host, AfterReloadFn after_reload) {
+  HotReloadCallbacks cbs;
+  cbs.on_wake = std::move(on_wake);
+  cbs.apply_tier1 = [get_surface_ids, get_host](uint64_t,
+                                                std::span<const uint8_t> raw) -> HotReloadApplyResult {
+    bool applied = false;
+    for (const uint32_t sid : get_surface_ids()) {
+      if (auto* h = get_host(sid); h != nullptr) {
+        if (h->apply_hot_patch(raw)) applied = true;
+        (void)h->pump();
+      }
+    }
+    return {true, applied, ""};
+  };
+  cbs.reload_tier2 = [&shared_mod, get_surface_ids, get_host, after_reload](
+                         uint64_t, std::string_view path, uint64_t) -> HotReloadApplyResult {
+    if (!shared_mod.has_value() || !shared_mod->valid()) {
+      return {false, false, "no shared app module loaded"};
+    }
+    if (shared_mod->reload(path, true) != NV_RUNTIME_OK) {
+      return {false, false, "shared module reload failed"};
+    }
+    for (const uint32_t sid : get_surface_ids()) {
+      if (auto* h = get_host(sid); h != nullptr) (void)h->pump();
+      after_reload(sid);
+    }
+    return {true, true, ""};
+  };
+  return cbs;
 }
 
 }  // namespace nv::host

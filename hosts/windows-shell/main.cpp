@@ -1,25 +1,23 @@
 // nv-windows-shell: runs an NV app (built-in counter demo, a shared `AppModule` cdylib, or a
 // paired `nv dev` server) in native Win32 + Direct2D windows/flyouts via `AppScene`.
+#include <nv/host/demo_counter_app.hpp>
+#include <nv/host/launch_options.hpp>
+#include <nv/host/shell_session.hpp>
+
 #include "DirectModules.hpp"
 #include <nv/windows/host_window.hpp>
 #include "Hooks.hpp"
 #include <nv/windows/window_manager.hpp>
 #include "nv_host_modules.generated.h"
 
-#include <nv/host/demo_counter_app.hpp>
-#include <nv/host/launch_options.hpp>
-#include <nv/host/shell_session.hpp>
 #include <nv/motion/runtime_hook.hpp>
 #include <nv/os_modules/app_scene_wm_wiring.hpp>
 
 #include <atomic>
-#include <charconv>
-#include <chrono>
-#include <cmath>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <string>
-#include <thread>
 
 extern "C" int32_t nv_runtime_register_wire_bridge(
     NvInterfaceId interface_id, uint64_t schema_hash, NvDirectWireBridgeFn bridge_fn);
@@ -33,21 +31,28 @@ namespace {
 using nv::host::demo::CounterApp;
 using nv::win::NvWinHost;
 
-struct Options : nv::host::LaunchOptions {
-  std::string screenshot_path;
-  float scale = 1.0f;
-};
+constexpr UINT WM_APP_HOT_RELOAD = WM_APP + 10u;
 
 std::atomic<HWND> g_main_window{nullptr};
 std::atomic<DWORD> g_ui_thread_id{0u};
 
+LRESULT CALLBACK hot_reload_msg_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+  if (msg == WM_APP_HOT_RELOAD) {
+    if (auto* hr = reinterpret_cast<nv::host::HotReloadClient*>(::GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        hr != nullptr) {
+      (void)hr->drain_on_main_thread();
+    }
+    return 0;
+  }
+  return ::DefWindowProcW(hwnd, msg, wp, lp);
+}
+
 void print_usage() {
-  std::cout << "Usage: nv_windows_shell " << nv::host::kLaunchUsage
-            << " [--screenshot <out.bmp> [--scale S]]\n"
+  std::cout << "Usage: nv_windows_shell " << nv::host::kLaunchUsage << "\n"
             << nv::host::kLaunchEnvUsage << "\n";
 }
 
-void persist(NvWinHost& host, const Options& o, const char* trigger) {
+void persist(NvWinHost& host, const nv::host::LaunchOptions& o, const char* trigger) {
   if (o.no_state || host.is_paired()) return;
   if (host.save_state(o.state_path, o.schema_version)) {
     std::cerr << "[nv-windows-shell] saved app state to " << o.state_path
@@ -55,7 +60,13 @@ void persist(NvWinHost& host, const Options& o, const char* trigger) {
   }
 }
 
-int screenshot(Options& o) {
+int screenshot(nv::host::LaunchOptions& o) {
+  uint32_t px_w = 0u;
+  uint32_t px_h = 0u;
+  if (!nv::host::resolve_screenshot_px(o.width, o.height, o.scale, px_w, px_h)) {
+    std::cerr << "[nv-windows-shell] screenshot size must be 1..16384 px\n";
+    return 2;
+  }
   const NvRuntimeApi* api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
   nv::win::NvWinDirectModules direct_modules;
   if (!o.launch_url.empty()) direct_modules.linking().deliver_incoming_url(o.launch_url);
@@ -83,25 +94,23 @@ int screenshot(Options& o) {
     } else if (!nv::host::attach_launch_app(*host, o, shared_mod, "nv-windows-shell")) {
       rc = 1;
     } else {
-      const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-      while (host->is_paired() && host->view_count() == 0u &&
-             std::chrono::steady_clock::now() < deadline) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        (void)host->pump();
-      }
+      nv::host::pump_until_paired_ready(*host);
       nv::host::apply_launch_state(*host, o, true, "nv-windows-shell");
-      const auto px = [&o](int dips) {
-        return static_cast<uint32_t>(std::max(1.0f, std::round(static_cast<float>(dips) * o.scale)));
-      };
-      if (!nv::win::render_visual_tree_to_bmp(
-              host->visual_tree(), host->text_measurer(), px(o.width), px(o.height),
-              o.scale, o.screenshot_path, &error)) {
+      const bool is_bmp =
+          o.screenshot_path.size() >= 4u &&
+          nv::host::ascii_iequals(std::string_view(o.screenshot_path).substr(o.screenshot_path.size() - 4u), ".bmp");
+      const bool rendered = is_bmp ? nv::win::render_visual_tree_to_bmp(
+                                         host->visual_tree(), host->text_measurer(), px_w, px_h,
+                                         o.scale, o.screenshot_path, &error)
+                                   : nv::win::render_visual_tree_to_png(
+                                         host->visual_tree(), host->text_measurer(), px_w, px_h,
+                                         o.scale, o.screenshot_path, &error);
+      if (!rendered) {
         std::cerr << "[nv-windows-shell] screenshot '" << o.screenshot_path
                   << "' failed: " << error << "\n";
         rc = 1;
       } else {
-        std::cout << "Rendered " << px(o.width) << "x" << px(o.height)
-                  << " to " << o.screenshot_path << "\n";
+        std::cout << "Rendered " << px_w << "x" << px_h << " to " << o.screenshot_path << "\n";
       }
     }
   }
@@ -121,7 +130,7 @@ BOOL WINAPI on_console_ctrl(DWORD) {
   return TRUE;
 }
 
-int run_window(Options& o) {
+int run_window(nv::host::LaunchOptions& o) {
   g_ui_thread_id.store(::GetCurrentThreadId(), std::memory_order_release);
   const NvRuntimeApi* api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
   HINSTANCE hinst = ::GetModuleHandleW(nullptr);
@@ -227,10 +236,45 @@ int run_window(Options& o) {
       });
     }
 
+    std::atomic<HWND> hr_wake_hwnd{nullptr};
+    HWND hr_msg_hwnd = nullptr;
+    std::unique_ptr<nv::host::HotReloadClient> hot_reload;
+    if (!o.no_ws && !o.ws_url.empty()) {
+      WNDCLASSW wc{};
+      wc.lpfnWndProc = &hot_reload_msg_wnd_proc;
+      wc.hInstance = hinst;
+      wc.lpszClassName = L"NvWinHotReloadWake";
+      (void)::RegisterClassW(&wc);
+      hr_msg_hwnd = ::CreateWindowExW(0, wc.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, hinst, nullptr);
+      if (hr_msg_hwnd != nullptr) {
+        hr_wake_hwnd.store(hr_msg_hwnd, std::memory_order_release);
+        auto cbs = nv::host::make_shell_hot_reload_callbacks(
+            shared_mod,
+            [&hr_wake_hwnd]() {
+              if (HWND hw = hr_wake_hwnd.load(std::memory_order_acquire); hw != nullptr) {
+                (void)::PostMessageW(hw, WM_APP_HOT_RELOAD, 0, 0);
+              }
+            },
+            [&wm]() { return wm.active_surface_ids(); },
+            [&wm](uint32_t sid) { return wm.host_for_surface(sid); },
+            [&wm](uint32_t sid) {
+              if (auto* w = wm.window_for_surface(sid); w != nullptr && w->hwnd() != nullptr) {
+                (void)::InvalidateRect(w->hwnd(), nullptr, FALSE);
+              }
+            });
+        hot_reload = std::make_unique<nv::host::HotReloadClient>(o.ws_url, "windows", std::move(cbs));
+        ::SetWindowLongPtrW(hr_msg_hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(hot_reload.get()));
+      }
+    }
+
     (void)::SetConsoleCtrlHandler(&on_console_ctrl, TRUE);
     status = wm.run_message_loop(nv::win::make_win_menu_translator(direct_modules.desktop_menu()));
     g_main_window.store(nullptr, std::memory_order_release);
     (void)::SetConsoleCtrlHandler(&on_console_ctrl, FALSE);
+    hr_wake_hwnd.store(nullptr, std::memory_order_release);
+    if (hr_msg_hwnd != nullptr) ::SetWindowLongPtrW(hr_msg_hwnd, GWLP_USERDATA, 0);
+    hot_reload.reset();
+    if (hr_msg_hwnd != nullptr) ::DestroyWindow(hr_msg_hwnd);
     if (auto* h1 = wm.host_for_surface(1u); h1 != nullptr) h1->set_wake_poster({});
     app_scene.set_headless_wake_callback({});
     app_scene.set_callbacks({});
@@ -250,27 +294,9 @@ int run_window(Options& o) {
 }  // namespace
 
 int wmain(int argc, wchar_t* argv[]) {
-  Options o;
-  const nv::host::LaunchExtraFlag extra = [&o](std::string_view flag, const char* value) {
-    if (value == nullptr) return 0;
-    if (flag == "--screenshot") {
-      o.screenshot_path = value;
-      return 2;
-    }
-    if (flag == "--scale") {
-      const std::string_view v(value);
-      float s = 0.0f;
-      const auto [end, ec] = std::from_chars(v.data(), v.data() + v.size(), s);
-      if (ec != std::errc() || end != v.data() + v.size() || !std::isfinite(s) || s <= 0.0f) {
-        return 0;
-      }
-      o.scale = s;
-      return 2;
-    }
-    return 0;
-  };
+  nv::host::LaunchOptions o;
   std::string error;
-  switch (nv::host::parse_launch_args(argc, argv, o, &error, extra)) {
+  switch (nv::host::parse_launch_args(argc, argv, o, &error)) {
     case nv::host::LaunchParse::Help:
       print_usage();
       return 0;

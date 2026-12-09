@@ -29,6 +29,7 @@ if(NOT TARGET nv_backend_windows)
       HostWindowPointer.cpp
       D2DRenderer.cpp
       D2DShadow.cpp
+      OffscreenCapture.cpp
     )
     target_compile_definitions(nv_backend_windows PUBLIC
       NOMINMAX
@@ -48,6 +49,7 @@ if(NOT TARGET nv_backend_windows)
       comctl32
       shell32
       imm32
+      windowscodecs
     )
   endif()
 

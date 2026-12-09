@@ -2,15 +2,20 @@
 // paired `nv dev` server) in native Qt 6 windows (`QWidget` or `--quick` Qt Quick) via `AppScene`.
 #include "DirectModules.hpp"
 #include "StatePersister.hpp"
+#include <nv/qt/offscreen_capture.hpp>
 #include <nv/qt/widget.hpp>
 #include <nv/qt/window_manager.hpp>
 #include "nv_host_modules.generated.h"
 
 #ifdef NV_QT_HAS_QUICK
 #include <nv/qt/quick_item.hpp>
+#include <nv/qt/quick_offscreen_capture.hpp>
 
 #include <QQmlComponent>
+#include <QQuickRenderControl>
 #include <QQuickView>
+#include <QQuickWindow>
+#include <QSGRendererInterface>
 #endif
 
 #include <nv/host/demo_counter_app.hpp>
@@ -21,6 +26,7 @@
 
 #include <QApplication>
 #include <QEvent>
+#include <QMetaObject>
 #include <QObject>
 #include <QSocketNotifier>
 #include <QWindow>
@@ -31,6 +37,7 @@
 #include <unistd.h>
 #endif
 
+#include <atomic>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -95,8 +102,49 @@ nv::qt::NvQtQuickItem* create_quick_view_item(
 }
 #endif
 
+int run_screenshot(LaunchOptions& o, NvQtDirectModules& direct_modules,
+                   const std::optional<nv::host::AppModule>& shared_mod) {
+  uint32_t px_w = 0u, px_h = 0u;
+  if (!nv::host::resolve_screenshot_px(o.width, o.height, o.scale, px_w, px_h)) {
+    std::cerr << "[nv-qt-shell] screenshot size must be 1..16384 px\n";
+    return 2;
+  }
+  std::string err;
+  auto init_host = [&](QtHost& host) {
+    nv::host_modules::register_component_plugins(host, direct_modules.optional_modules());
+    (void)nv::motion::install_declarative_hook(host.session().runtime().api(), host.session().runtime().handle());
+  };
+  bool ok = false;
+#ifdef NV_QT_HAS_QUICK
+  if (o.quick) {
+    QQuickRenderControl control;
+    QQuickWindow win(&control);
+    auto* item = new nv::qt::NvQtQuickItem(win.contentItem());
+    init_host(item->host());
+    if (!nv::host::attach_launch_app(item->host(), o, shared_mod, "nv-qt-shell")) return 1;
+    nv::host::pump_until_paired_ready(item->host());
+    nv::host::apply_launch_state(item->host(), o, true, "nv-qt-shell");
+    ok = nv::qt::render_quick_item_to_png(*item, win, control, o.width, o.height, o.scale, o.screenshot_path, &err);
+  } else
+#endif
+  {
+    nv::qt::NvQtWidget widget({1u, static_cast<float>(o.width), static_cast<float>(o.height), o.scale});
+    init_host(widget.host());
+    if (!nv::host::attach_launch_app(widget.host(), o, shared_mod, "nv-qt-shell")) return 1;
+    nv::host::pump_until_paired_ready(widget.host());
+    nv::host::apply_launch_state(widget.host(), o, true, "nv-qt-shell");
+    ok = nv::qt::render_widget_to_png(widget, o.width, o.height, o.scale, o.screenshot_path, &err);
+  }
+  if (!ok) {
+    std::cerr << "[nv-qt-shell] screenshot '" << o.screenshot_path << "' failed: " << err << "\n";
+    return 1;
+  }
+  std::cout << "Rendered " << px_w << "x" << px_h << " to " << o.screenshot_path << "\n";
+  return 0;
+}
+
 int run_shell(QApplication& qapp, LaunchOptions& o, NvQtDirectModules& direct_modules,
-              const std::optional<nv::host::AppModule>& shared_mod) {
+              std::optional<nv::host::AppModule>& shared_mod) {
   NvQtWindowManager wm;
   wm.setHostInitializer([&direct_modules](QtHost& host) {
     nv::host_modules::register_component_plugins(host, direct_modules.optional_modules());
@@ -175,10 +223,32 @@ int run_shell(QApplication& qapp, LaunchOptions& o, NvQtDirectModules& direct_mo
   nv::host::apply_launch_state(*root_host, o, loaded, "nv-qt-shell");
 
   close_target->installEventFilter(&persister);
+  auto hr_alive = std::make_shared<std::atomic<bool>>(true);
+  std::unique_ptr<nv::host::HotReloadClient> hot_reload;
+  if (!o.no_ws && !o.ws_url.empty()) {
+    auto cbs = nv::host::make_shell_hot_reload_callbacks(
+        shared_mod,
+        [&qapp, hr_alive, &hot_reload]() {
+          QMetaObject::invokeMethod(
+              &qapp,
+              [hr_alive, &hot_reload]() {
+                if (hr_alive->load(std::memory_order_acquire) && hot_reload != nullptr) {
+                  (void)hot_reload->drain_on_main_thread();
+                }
+              },
+              Qt::QueuedConnection);
+        },
+        [&wm]() { return wm.activeSurfaceIds(); },
+        [&wm](uint32_t sid) { return wm.hostForSurface(sid); },
+        [](uint32_t) {});
+    hot_reload = std::make_unique<nv::host::HotReloadClient>(o.ws_url, "qt", std::move(cbs));
+  }
 #if defined(__unix__) || defined(__APPLE__)
   const auto signal_notifier = install_signal_handlers();
 #endif
   const int status = qapp.exec();
+  hr_alive->store(false, std::memory_order_release);
+  hot_reload.reset();
   persister.persistUnlessSaved("shutdown");
   app_scene.set_callbacks({});
   wm.setFlyoutPlacementHooks({});
@@ -196,7 +266,6 @@ void print_usage(const char* argv0) {
 }  // namespace
 
 int main(int argc, char* argv[]) {
-  QApplication qapp(argc, argv);
   LaunchOptions o;
   std::string error;
   const auto quick_flag = [&o](std::string_view f, const char*) {
@@ -221,13 +290,19 @@ int main(int argc, char* argv[]) {
     std::cerr << "[nv-qt-shell] --quick needs a build with Qt6::Quick\n";
     return 1;
   }
+#else
+  if (o.quick && !o.screenshot_path.empty()) {
+    QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+  }
 #endif
+  QApplication qapp(argc, argv);
   const NvRuntimeApi* api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
   NvQtDirectModules direct_modules;
   if (!o.launch_url.empty()) direct_modules.linking().deliver_incoming_url(o.launch_url);
   (void)direct_modules.register_all(api, &nv_runtime_register_wire_bridge);
   auto shared_mod = nv::host::load_launch_module(api, o, "nv-qt-shell");
-  const int status = run_shell(qapp, o, direct_modules, shared_mod);
+  const int status = o.screenshot_path.empty() ? run_shell(qapp, o, direct_modules, shared_mod)
+                                               : run_screenshot(o, direct_modules, shared_mod);
   shared_mod.reset();
   direct_modules.desktop_menu().shutdown();
   direct_modules.unregister_all();

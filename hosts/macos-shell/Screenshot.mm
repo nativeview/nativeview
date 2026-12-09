@@ -1,0 +1,179 @@
+#import "Screenshot.h"
+#import "Modules.h"
+
+#import <AppKit/AppKit.h>
+#import <nv/apple/component_host.h>
+#import <nv/apple/offscreen_capture.h>
+#import <nv/macos_shell/component_view.h>
+
+#include <nv/apple/demo_app.hpp>
+#include <nv/host/runtime_session.hpp>
+#include <nv/motion/runtime_hook.hpp>
+
+#include <chrono>
+#include <cstdio>
+#include <memory>
+#include <string>
+
+namespace nv::macos_shell {
+
+int run_headless_screenshot(const nv::host::LaunchOptions &opts,
+                            NSDictionary<NSString *, id> *launchProps) {
+  uint32_t px_w = 0u;
+  uint32_t px_h = 0u;
+  if (!nv::host::resolve_screenshot_px(opts.width, opts.height, opts.scale, px_w, px_h)) {
+    std::fprintf(stderr, "[nv-macos-shell] screenshot size must be 1..16384 px\n");
+    return 2;
+  }
+
+  NSApplication *app = [NSApplication sharedApplication];
+  [app setActivationPolicy:NSApplicationActivationPolicyProhibited];
+
+  const NvRuntimeApi *api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
+  auto osModules = std::make_unique<nv::macos::DirectOsModules>();
+  if (!opts.launch_url.empty()) (void)osModules->linking().handleIncomingUrl(opts.launch_url.c_str());
+  (void)osModules->registerAll(api);
+
+  nv::host::AppModule sharedModule;
+  if (!opts.dylib_path.empty() && opts.pair_uri.empty()) {
+    if (auto mod = nv::host::AppModule::load(api, opts.dylib_path)) {
+      sharedModule = std::move(*mod);
+    } else {
+      std::fprintf(stderr, "[nv-macos-shell] failed to load dylib '%s'\n", opts.dylib_path.c_str());
+      osModules.reset();
+      return 1;
+    }
+  }
+
+  int rc = 0;
+  @autoreleasepool {
+    RCTNvMacComponentView *rootView = [[RCTNvMacComponentView alloc]
+        initWithFrame:NSMakeRect(0.0, 0.0, static_cast<CGFloat>(opts.width),
+                                 static_cast<CGFloat>(opts.height))];
+    nv::host_modules::register_view_plugins(rootView, osModules->optionalModules());
+    NvAppleComponentHost *host = [NvAppleComponentHost hostForRootView:rootView];
+    if (host != nil) {
+      [host withRuntimeHandle:^(const NvRuntimeApi *rtApi, NvRuntimeHandle handle) {
+        (void)nv::motion::install_declarative_hook(rtApi, handle);
+      }];
+      [host updateSurfaceWidth:static_cast<float>(opts.width)
+                        height:static_cast<float>(opts.height)
+                   scaleFactor:opts.scale];
+    }
+
+    if (!opts.pair_uri.empty()) {
+      NSString *uri = [NSString stringWithUTF8String:opts.pair_uri.c_str()] ?: @"";
+      NSString *tok = [NSString stringWithUTF8String:opts.pair_token.c_str()] ?: @"";
+      NSError *err = nil;
+      if (host == nil || ![host connectPairedEndpoint:uri token:tok surfaceId:1u error:&err]) {
+        std::fprintf(stderr, "[nv-macos-shell] pairing failed: %s\n",
+                     err.localizedDescription.UTF8String ?: "unknown error");
+        rc = 1;
+      } else {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (host.nodeCount == 0u && std::chrono::steady_clock::now() < deadline) {
+          [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+                                   beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+          [host renderFrame];
+        }
+      }
+    } else if (sharedModule.valid()) {
+      NSError *err = nil;
+      if (host == nil ||
+          ![host attachModule:sharedModule.handle() surfaceId:1u surfaceKey:@"main" initialProps:nil error:&err]) {
+        std::fprintf(stderr, "[nv-macos-shell] attaching dylib failed: %s\n",
+                     err.localizedDescription.UTF8String ?: "unknown error");
+        rc = 1;
+      }
+    } else if (![rootView attachNvInterface:&nv::apple::DemoApp::get_interface surfaceId:1u]) {
+      std::fprintf(stderr, "[nv-macos-shell] attaching built-in demo app failed\n");
+      rc = 1;
+    }
+
+    if (rc == 0) {
+      if (launchProps.count > 0 && ![rootView applyPropsDictionary:launchProps]) {
+        std::fprintf(stderr, "[nv-macos-shell] dylib rejected --prop values\n");
+      }
+      if (host != nil) [host renderFrame];
+      [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+                               beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+      if (host != nil) [host renderFrame];
+
+      std::string capErr;
+      if (!nv::apple::capture_view_to_png(rootView, opts.width, opts.height, opts.scale,
+                                          opts.screenshot_path, &capErr)) {
+        std::fprintf(stderr, "[nv-macos-shell] screenshot '%s' failed: %s\n",
+                     opts.screenshot_path.c_str(), capErr.c_str());
+        rc = 1;
+      } else {
+        std::printf("Rendered %ux%u to %s\n", px_w, px_h, opts.screenshot_path.c_str());
+      }
+    }
+    [rootView teardownNvSession];
+  }
+  sharedModule.reset();
+  osModules.reset();
+  return rc;
+}
+
+std::unique_ptr<nv::host::HotReloadClient> make_hot_reload_client(
+    NSString *wsUrl,
+    NvMacWindowManager *windowManager,
+    nv::host::AppModule *sharedModule,
+    std::optional<nv::host::RuntimeSession> *headlessSession,
+    NSDictionary<NSString *, id> *launchProps,
+    std::shared_ptr<std::atomic<bool>> alive,
+    std::unique_ptr<nv::host::HotReloadClient> *ownerSlot) {
+  if (wsUrl.length == 0) return nullptr;
+  __weak NvMacWindowManager *weakWm = windowManager;
+  NSDictionary<NSString *, id> *propsCopy = [launchProps copy];
+  nv::host::HotReloadCallbacks cbs;
+  cbs.on_wake = [alive, ownerSlot]() {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (alive && alive->load(std::memory_order_acquire) && ownerSlot != nullptr && *ownerSlot != nullptr) {
+        (void)(*ownerSlot)->drain_on_main_thread();
+      }
+    });
+  };
+  cbs.apply_tier1 = [weakWm, headlessSession](
+                        uint64_t, std::span<const uint8_t> raw) -> nv::host::HotReloadApplyResult {
+    NvMacWindowManager *wm = weakWm;
+    NSData *data = [NSData dataWithBytes:raw.data() length:raw.size()];
+    bool applied = false;
+    for (NSNumber *num in [wm activeSurfaceIds]) {
+      if (RCTNvMacComponentView *v = [wm componentViewForSurfaceId:num.unsignedIntValue]) {
+        if ([v.nvHost applyHotPatch:data]) applied = true;
+      }
+    }
+    if (headlessSession != nullptr && headlessSession->has_value()) {
+      bool ch = false;
+      if ((*headlessSession)->apply_hot_patch(raw, &ch) == NV_RUNTIME_OK) {
+        (void)(*headlessSession)->tick(0.0f);
+        if (ch) applied = true;
+      }
+    }
+    return {true, applied, ""};
+  };
+  cbs.reload_tier2 = [weakWm, sharedModule, headlessSession, propsCopy](
+                         uint64_t, std::string_view path, uint64_t) -> nv::host::HotReloadApplyResult {
+    if (sharedModule == nullptr || !sharedModule->valid()) {
+      return {false, false, "no shared app module loaded"};
+    }
+    if (sharedModule->reload(path, true) != NV_RUNTIME_OK) {
+      return {false, false, "module reload failed"};
+    }
+    NvMacWindowManager *wm = weakWm;
+    for (NSNumber *num in [wm activeSurfaceIds]) {
+      if (RCTNvMacComponentView *v = [wm componentViewForSurfaceId:num.unsignedIntValue]) {
+        if (propsCopy.count > 0) (void)[v applyPropsDictionary:propsCopy];
+        [v.nvHost renderFrame];
+      }
+    }
+    if (headlessSession != nullptr && headlessSession->has_value()) (void)(*headlessSession)->tick(0.0f);
+    return {true, true, ""};
+  };
+  return std::make_unique<nv::host::HotReloadClient>(
+      wsUrl.UTF8String ?: "", "macos", std::move(cbs));
+}
+
+}  // namespace nv::macos_shell

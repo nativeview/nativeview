@@ -145,7 +145,17 @@ nv_configure_host_modules(TARGET nv_qt_pack_conformance_test HOST qt SCOPE PRIVA
 add_test(NAME qt_pack_conformance_test COMMAND nv_qt_pack_conformance_test)
 set_tests_properties(qt_pack_conformance_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
-nv_host_sanitize(nv_backend_qt nv_qt_shell nv_qt_shell_test nv_qt_dpr_reparent_test nv_qt_backend_consumer_check nv_qt_pack_conformance_test)
+add_executable(nv_qt_screenshot_hot_reload_test tests/screenshot_hot_reload.cpp)
+nv_set_desktop_warnings(nv_qt_screenshot_hot_reload_test QT_MSVC)
+nv_use_app_module_fixtures(nv_qt_screenshot_hot_reload_test nv_qt_fixture)
+target_link_libraries(nv_qt_screenshot_hot_reload_test PRIVATE nv::backend_qt nv::host_test_support)
+if(TARGET nv::backend_qt_quick)
+  target_link_libraries(nv_qt_screenshot_hot_reload_test PRIVATE nv::backend_qt_quick)
+endif()
+add_test(NAME qt_screenshot_hot_reload_test COMMAND nv_qt_screenshot_hot_reload_test)
+set_tests_properties(qt_screenshot_hot_reload_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+
+nv_host_sanitize(nv_backend_qt nv_qt_shell nv_qt_shell_test nv_qt_dpr_reparent_test nv_qt_backend_consumer_check nv_qt_pack_conformance_test nv_qt_screenshot_hot_reload_test)
 
 # Qt Quick host (`NvQtQuickItem`, QML `import Nv 1.0` / `NvSurface`): optional with the Quick
 # component (Homebrew: qtdeclarative).

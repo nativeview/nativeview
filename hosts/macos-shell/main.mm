@@ -3,10 +3,12 @@
 #import <nv/apple/component_host.h>
 #import "Modules.h"
 #import "MacWindowManager.h"
+#import "Screenshot.h"
 #import <nv/macos_shell/component_view.h>
 
 #include <nv/apple/demo_app.hpp>
 
+#include <nv/host/hot_reload_session.hpp>
 #include <nv/host/launch_options.hpp>
 #include <nv/host/runtime_session.hpp>
 #include <nv/motion/runtime_hook.hpp>
@@ -60,6 +62,7 @@ void headless_runtime_wake_cb(void *ctx) {
 @property (nonatomic, copy, nullable) NSString *pairConnect;
 @property (nonatomic, copy, nullable) NSString *pairToken;
 @property (nonatomic, copy, nullable) NSString *launchUrl;
+@property (nonatomic, copy, nullable) NSString *wsUrl;
 @property (nonatomic, copy, nullable) NSDictionary<NSString *, id> *launchProps;
 @property (nonatomic, copy, nullable) NSString *initialTitle;
 @property (nonatomic, assign) CGFloat initialWidth;
@@ -76,6 +79,8 @@ void headless_runtime_wake_cb(void *ctx) {
   std::unique_ptr<nv::macos::DirectOsModules> _osModules;
   nv::host::AppModule _sharedModule;
   std::optional<nv::host::RuntimeSession> _headlessSession;
+  std::shared_ptr<std::atomic<bool>> _hotReloadAlive;
+  std::unique_ptr<nv::host::HotReloadClient> _hotReload;
   std::unordered_map<uint32_t, nv::hybrid::SurfaceOpenSpec> _flyoutSpecs;
 }
 
@@ -132,6 +137,8 @@ void headless_runtime_wake_cb(void *ctx) {
 }
 
 - (void)_teardownAll {
+  if (_hotReloadAlive) _hotReloadAlive->store(false, std::memory_order_release);
+  _hotReload.reset();
   if (_headlessSession.has_value()) {
     (void)_headlessSession->clear_wake_callback();
     _headlessSession.reset();
@@ -415,6 +422,13 @@ void headless_runtime_wake_cb(void *ctx) {
   (void)_headlessSession->tick(0.0f);
 }
 
+- (void)_startHotReloadIfConfigured {
+  _hotReloadAlive = std::make_shared<std::atomic<bool>>(true);
+  _hotReload = nv::macos_shell::make_hot_reload_client(
+      self.wsUrl, self.windowManager, &_sharedModule, &_headlessSession, self.launchProps,
+      _hotReloadAlive, &_hotReload);
+}
+
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
   (void)notification;
   const NvRuntimeApi *api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
@@ -460,6 +474,7 @@ void headless_runtime_wake_cb(void *ctx) {
 
   if (self.initialPresence != nv::hybrid::AppPresence::Standard && self.pairConnect.length == 0) {
     [self _bootHeadlessControllerWithApi:api];
+    [self _startHotReloadIfConfigured];
     return;
   }
 
@@ -497,6 +512,7 @@ void headless_runtime_wake_cb(void *ctx) {
       NSLog(@"NV dylib %@ rejected --prop values %@", self.dylibPath, self.launchProps);
     }
   }
+  [self _startHotReloadIfConfigured];
 }
 
 - (void)applicationWillTerminate:(NSNotification *)notification {
@@ -569,6 +585,10 @@ int main(int argc, const char *argv[]) {
       launchProps[key] = val;
     }
 
+    if (!opts.screenshot_path.empty()) {
+      return nv::macos_shell::run_headless_screenshot(opts, launchProps);
+    }
+
     const auto toNSString = [](const std::string &s) -> NSString * {
       return s.empty() ? nil : [NSString stringWithUTF8String:s.c_str()];
     };
@@ -583,6 +603,7 @@ int main(int argc, const char *argv[]) {
     delegate.pairConnect = toNSString(opts.pair_uri);
     delegate.pairToken = toNSString(opts.pair_token);
     delegate.launchUrl = toNSString(opts.launch_url);
+    delegate.wsUrl = opts.no_ws ? nil : toNSString(opts.ws_url);
     delegate.launchProps = launchProps;
     delegate.initialTitle = initialTitle;
     delegate.initialWidth = static_cast<CGFloat>(opts.width);

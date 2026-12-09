@@ -35,6 +35,7 @@ if(NOT TARGET nv_backend_apple)
       "${CMAKE_CURRENT_SOURCE_DIR}/MacLabelField.mm"
       "${CMAKE_CURRENT_SOURCE_DIR}/AppKitSurfaceView.mm"
       "${CMAKE_CURRENT_SOURCE_DIR}/AppKitSurfaceView+DragDrop.mm"
+      "${CMAKE_CURRENT_SOURCE_DIR}/OffscreenCapture.mm"
     )
   endif()
 
@@ -65,7 +66,11 @@ if(NOT TARGET nv_backend_apple)
   if(IOS)
     target_link_libraries(nv_backend_apple PUBLIC "-framework UIKit")
   else()
-    target_link_libraries(nv_backend_apple PUBLIC "-framework Cocoa")
+    target_link_libraries(nv_backend_apple PUBLIC
+      "-framework Cocoa"
+      "-framework ImageIO"
+      "-framework IOSurface"
+    )
   endif()
 
   # Keep Objective-C categories (e.g. `NvAppleComponentHost (Session)`, `NvAppKitSurfaceView (DragDrop)`).
