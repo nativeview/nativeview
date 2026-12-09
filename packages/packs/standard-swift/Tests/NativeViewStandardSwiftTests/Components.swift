@@ -44,15 +44,15 @@ final class NvStandardComponentsTests: XCTestCase {
         NvSwiftUISceneDouble.shared.reset()
     }
 
-    func testStandardComponentsRegistersAllTwentyOneComponents() {
+    func testStandardComponentsRegistersAllTwentyTwoComponents() {
         let registry = NvStandardComponents.makeRegistry()
         XCTAssertEqual(registry.paintCount, 5)
-        XCTAssertEqual(registry.overlayCount, 16)
-        XCTAssertEqual(registry.count, 21)
+        XCTAssertEqual(registry.overlayCount, 17)
+        XCTAssertEqual(registry.count, 22)
         NvStandardComponents.register(on: registry)
         XCTAssertEqual(registry.paintCount, 5)
-        XCTAssertEqual(registry.overlayCount, 16)
-        XCTAssertEqual(registry.count, 21)
+        XCTAssertEqual(registry.overlayCount, 17)
+        XCTAssertEqual(registry.count, 22)
     }
 
     @MainActor
@@ -176,6 +176,42 @@ final class NvStandardComponentsTests: XCTestCase {
             b > 180 && r < 100
         }
         XCTAssertGreaterThan(blueFill, 1000, "standard-swift button passive fallback renders primary fill")
+    }
+
+    @MainActor
+    func testStandardComponentsMountsPressablePreservingChildrenEndToEnd() throws {
+        let d = NvSwiftUISceneDouble.shared
+        let root = d.addNode(rect: CGRect(x: 0, y: 0, width: 200, height: 60))
+        let press = d.addNode(parent: root, rect: CGRect(x: 20, y: 11, width: 160, height: 38))
+        let child = d.addNode(parent: press, rect: CGRect(x: 30, y: 18, width: 24, height: 24))
+        d.setChildren(root, [press])
+        d.setChildren(press, [child])
+        d.edit(NvTables.Visual.key, words: NvTables.Visual.words, sparse: false, defaults: NvTables.Visual.defaults, child) {
+            NvSwiftUISceneDouble.put(&$0, NvTables.Visual.background, Rgba.pack(16, 185, 129))
+        }
+        let lbl = d.intern("Card Action")
+        d.edit(NvTables.Accessibility.key, words: NvTables.Accessibility.words, sparse: true, defaults: NvTables.Accessibility.defaults, press) {
+            NvSwiftUISceneDouble.putStr(&$0, NvTables.Accessibility.label, lbl)
+        }
+        d.edit(
+            NvButtonTables.Pressable.key, words: NvButtonTables.Pressable.words,
+            sparse: true, defaults: NvButtonTables.Pressable.defaults, press, primary: true
+        ) {
+            NvSwiftUISceneDouble.put(&$0, NvButtonTables.Pressable.role, NvButtonRole.button.rawValue)
+        }
+        let controller = try d.makeController(surfaceId: 62, components: NvStandardComponents.makeRegistry())
+        controller.store.sync()
+
+        let pressables = controller.store.pressables()
+        XCTAssertEqual(pressables.count, 1)
+        XCTAssertEqual(pressables[0].id, press)
+        XCTAssertEqual(pressables[0].accessibilityLabel, "Card Action")
+        XCTAssertTrue(pressables[0].canActivate)
+
+        let cg = try XCTUnwrap(nvRenderScene(controller.store, width: 200, height: 60))
+        let childPx = nvPixelAt(cg, x: 42, y: 30)
+        XCTAssertGreaterThan(childPx.1, 150, "standard-swift pressable preserves child rendering")
+        XCTAssertLessThan(childPx.0, 60)
     }
 
     @MainActor

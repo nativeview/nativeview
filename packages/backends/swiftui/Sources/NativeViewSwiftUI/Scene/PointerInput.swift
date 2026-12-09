@@ -175,9 +175,14 @@ private struct NvScenePointerInputModifier: ViewModifier {
     private func shift(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x + origin.x, y: p.y + origin.y) }
 
     func body(content: Content) -> some View {
+        #if os(watchOS)
+        let hovering = content
+            .onChange(of: gestureActive) { if !$0 { forwarder.cancelAll() } }.onDisappear { forwarder.cancelAll() }
+        #else
         let hovering = content
             .onContinuousHover(coordinateSpace: .local) { if case .active(let p) = $0 { forwarder.hover(shift(p)) } else { forwarder.hover(nil) } }
             .onChange(of: gestureActive) { if !$0 { forwarder.cancelAll() } }.onDisappear { forwarder.cancelAll() }
+        #endif
         #if os(macOS)
         hovering.overlay(NvPointerForwardingView(forwarder: forwarder, origin: origin))
         #else

@@ -24,17 +24,18 @@ import NativeViewWebViewSwiftUI
 /// Registers the standard SwiftUI paint & interactive overlay module leaves (`nv.svg`,
 /// `nv.image`, `nv.toggle`, `nv.gauge`, `nv.progress`, `nv.checkbox`, `nv.slider`, `nv.select`,
 /// `nv.date_picker`, `nv.time_picker`, `nv.stepper`, `nv.segmented_control`, `nv.color_picker`,
-/// `nv.date_text`, `nv.chart`, `nv.text_input`, `nv.button`, `nv.blur_surface`, `nv.web_view`,
-/// `nv.video_player`, and `nv.native_component`).
+/// `nv.date_text`, `nv.chart`, `nv.text_input`, `nv.button`, `nv.pressable`, `nv.blur_surface`,
+/// `nv.web_view`, `nv.video_player`, and `nv.native_component`).
 public enum NvStandardComponents {
-    /// Registers all 5 standard visual `PaintComponent` modules and the 16 overlay components onto `registry`.
+    /// Registers all 5 standard visual `PaintComponent` modules and the 17 overlay components onto `registry`.
     public static func register(on registry: NvSwiftUIComponentRegistry) {
         registry.register([
             NvSvgPaintComponent(), NvImagePaintComponent(), NvGaugePaintComponent(),
             NvDateTextPaintComponent(), NvChartPaintComponent(),
         ])
         registry.registerOverlays([
-            NvTextInputOverlayComponent(), NvButtonOverlayComponent(), NvToggleOverlayComponent(),
+            NvTextInputOverlayComponent(), NvButtonOverlayComponent(), NvPressableOverlayComponent(),
+            NvToggleOverlayComponent(),
             NvProgressOverlayComponent(), NvCheckboxOverlayComponent(), NvSliderOverlayComponent(),
             NvSelectOverlayComponent(), NvDatePickerOverlayComponent(),
             NvTimePickerOverlayComponent(), NvStepperOverlayComponent(),
@@ -44,7 +45,7 @@ public enum NvStandardComponents {
         ])
     }
 
-    /// Creates a new `NvSwiftUIComponentRegistry` pre-populated with all 21 standard components.
+    /// Creates a new `NvSwiftUIComponentRegistry` pre-populated with all 22 standard components.
     public static func makeRegistry() -> NvSwiftUIComponentRegistry {
         let registry = NvSwiftUIComponentRegistry()
         register(on: registry)

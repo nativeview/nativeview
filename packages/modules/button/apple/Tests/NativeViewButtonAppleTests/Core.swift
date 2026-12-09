@@ -16,6 +16,7 @@ private struct ButtonTestTextRun: TextRunABI {
     var letter_spacing: Float = 0; var line_height: Float = 0; var font_family_off: UInt32 = 0
     var font_family_len: UInt32 = 0; var font_weight: UInt16 = 400; var line_height_unit: UInt8 = 0
     var font_style: UInt8 = 0; var text_decoration: UInt8 = 0; var vertical_align: UInt8 = 0; var run_flags: UInt8 = 0
+    var font_variations: UInt32 = 0; var font_var_off: UInt16 = 0; var font_var_len: UInt16 = 0
 }
 private struct ButtonTestParagraphSpan: ParagraphSpanABI {
     var owner_node_id: UInt32 = 0; var text_off: UInt32 = 0; var text_len: UInt32 = 0

@@ -120,7 +120,7 @@ public final class NvSurfaceController: ObservableObject {
         ) { _ in
             weakSelf.value?.setReducedMotion(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         }
-        #elseif canImport(UIKit)
+        #elseif canImport(UIKit) && !os(watchOS)
         try? session.setReducedMotion(UIAccessibility.isReduceMotionEnabled)
         reduceMotionObserver = NotificationCenter.default.addObserver(
             forName: UIAccessibility.reduceMotionStatusDidChangeNotification,
@@ -509,7 +509,11 @@ public final class NvSurfaceController: ObservableObject {
     /// Ticks the runtime, absorbs a published frame, forwards outbound events, and schedules pacing.
     public func pump() {
         cancelTickTimer()
+        #if os(watchOS)
+        let now = ProcessInfo.processInfo.systemUptime
+        #else
         let now = CACurrentMediaTime()
+        #endif
         let dt = lastTick == 0 ? 0 : Float(min(now - lastTick, 0.1))
         let outcome = (try? session.tickEx(dt: dt, nowMs: UInt64(max(0, now) * 1000)))
             ?? (changed: false, demand: UInt32(NV_TICK_DEMAND_IDLE), nextTickMs: 0)
