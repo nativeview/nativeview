@@ -103,9 +103,8 @@ pub fn validate_history_entries(entries: &[HistoryEntry]) -> Vec<ValidationIssue
 }
 
 /// Validates `docs/progress-history.jsonl` for internal validity only (valid JSONL, strictly
-/// ascending ISO dates, consistent level sums and bounds). Intentionally does NOT require exact
-/// equality against working-tree `docs/progress.json` counts so synthetic module-scaffold overlays
-/// remain valid.
+/// ascending ISO dates, consistent level sums and bounds). Cross-file freshness and same-day
+/// rollup parity against `docs/progress.json` are enforced by [`validate_doc_history_sync`].
 pub fn validate_history_jsonl(raw: &str) -> Vec<ValidationIssue> {
     let p = PROGRESS_HISTORY_PATH;
     let mut out = Vec::new();
@@ -148,8 +147,9 @@ pub fn validate_history_jsonl(raw: &str) -> Vec<ValidationIssue> {
     out
 }
 
-/// Validates cross-file date freshness between `docs/progress.json` (`updated`) and the latest
-/// snapshot in `docs/progress-history.jsonl` so neither file silently drifts ahead of the other.
+/// Validates cross-file freshness between `docs/progress.json` (`updated`, rollup counts) and the
+/// latest snapshot in `docs/progress-history.jsonl` so neither file silently drifts ahead of the
+/// other—either across dates or via same-day level/count mutations.
 pub fn validate_doc_history_sync(
     doc: &ProgressDoc,
     entries: &[HistoryEntry],
@@ -181,6 +181,43 @@ pub fn validate_doc_history_sync(
                 latest.date, doc.updated
             ),
         ));
+    } else {
+        let rollup = doc.rollup();
+        let t1 = rollup.ui_tier(1);
+        let t2 = rollup.ui_tier(2);
+        let expected_total = rollup.total.total();
+        let checks = [
+            ("tracked_dirs", latest.tracked_dirs, expected_total),
+            ("modules", latest.modules, doc.areas.modules.len()),
+            ("hosts", latest.hosts, doc.areas.hosts.len()),
+            ("audited_total", latest.audited_total, expected_total),
+            ("l0", latest.l0, rollup.total.l0),
+            ("l1", latest.l1, rollup.total.l1),
+            ("l2", latest.l2, rollup.total.l2),
+            ("l3", latest.l3, rollup.total.l3),
+            ("l4", latest.l4, rollup.total.l4),
+            ("ui_t1_done", latest.ui_t1_done, t1.map_or(0, |t| t.done)),
+            ("ui_t1_total", latest.ui_t1_total, t1.map_or(0, |t| t.total)),
+            ("ui_t2_done", latest.ui_t2_done, t2.map_or(0, |t| t.done)),
+            ("ui_t2_total", latest.ui_t2_total, t2.map_or(0, |t| t.total)),
+        ];
+        let diffs: Vec<String> = checks
+            .into_iter()
+            .filter(|(_, hist, cur)| hist != cur)
+            .map(|(field, hist, cur)| format!("{field} (history={hist}, doc={cur})"))
+            .collect();
+        if !diffs.is_empty() {
+            out.push(ValidationIssue::new(
+                PROGRESS_HISTORY_PATH,
+                entries.len(),
+                &latest.date,
+                format!(
+                    "Latest `docs/progress-history.jsonl` snapshot (`{}`) is out of sync with `docs/progress.json` ({}); run `cargo xtask progress snapshot`",
+                    latest.date,
+                    diffs.join(", ")
+                ),
+            ));
+        }
     }
     out
 }

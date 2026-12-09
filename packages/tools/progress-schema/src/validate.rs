@@ -326,8 +326,8 @@ fn validate_module_entries(
                     m.id
                 ),
             ));
-        } else if matches!(m.level, Level::L0 | Level::L1)
-            && m.disposition == ProgressDisposition::Implement
+        } else if m.level == Level::L1
+            && m.disposition != ProgressDisposition::Defer
             && verified_leaves >= 2
         {
             out.push(ValidationIssue::new(
@@ -335,8 +335,8 @@ fn validate_module_entries(
                 0,
                 format!("modules/{}", m.id),
                 format!(
-                    "`modules.{}` is still `{}` with `disposition = \"implement\"` despite having {verified_leaves} `verified` platform leaves; promote to `L2`+ and update `disposition`/`gaps`",
-                    m.id, m.level
+                    "`modules.{}` is still `L1` (`disposition = \"{}\"`), despite having {verified_leaves} `verified` platform leaves; promote to `L2`+ and update `disposition`/`gaps`",
+                    m.id, m.disposition
                 ),
             ));
         }

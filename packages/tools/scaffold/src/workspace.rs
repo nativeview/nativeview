@@ -6,8 +6,9 @@ use std::fs;
 use std::path::Path;
 
 use nativeview_progress_schema::{
-    LeafStatus, Level, ModuleCategory, ModuleEntry, PROGRESS_JSON_PATH, ProgressDisposition,
-    extract_interface_id, parse_progress_json,
+    LeafStatus, Level, ModuleCategory, ModuleEntry, PROGRESS_HISTORY_PATH, PROGRESS_JSON_PATH,
+    ProgressDisposition, ProgressDoc, extract_interface_id, format_history_jsonl,
+    parse_history_jsonl, parse_progress_json,
 };
 
 use crate::names::CapName;
@@ -471,13 +472,14 @@ fn expanded_leaf_dirs(leaves: &[Leaf]) -> BTreeMap<String, LeafStatus> {
     map
 }
 
-/// Inserts a sorted L0 module entry into `docs/progress.json` via `nativeview-progress-schema`.
+/// Inserts a sorted L0 module entry into `docs/progress.json` via `nativeview-progress-schema`,
+/// returning both the planned file edit and the updated [`ProgressDoc`].
 pub fn edit_progress_json(
     repo_root: &Path,
     name: &CapName,
     req: &ModuleRequest,
     interface_id: Option<u16>,
-) -> Result<PlannedFile, ScaffoldError> {
+) -> Result<(PlannedFile, ProgressDoc), ScaffoldError> {
     let text = read(repo_root, PROGRESS_JSON_PATH)?;
     let mut doc = parse_progress_json(&text).map_err(|e| ScaffoldError(e.0))?;
     if doc.areas.modules.iter().any(|m| m.id == name.kebab) {
@@ -513,12 +515,59 @@ pub fn edit_progress_json(
             "Scaffolded L0 stub; implement capability logic and real-target verification.".into(),
         ],
     });
+    doc.canonicalize();
     let content = doc
         .to_canonical_json_pretty()
         .map_err(|e| ScaffoldError(e.0))?;
-    Ok(PlannedFile {
-        rel: PROGRESS_JSON_PATH.into(),
+    Ok((
+        PlannedFile {
+            rel: PROGRESS_JSON_PATH.into(),
+            content,
+            edits_existing: true,
+        },
+        doc,
+    ))
+}
+
+/// Keeps a same-day latest row in `docs/progress-history.jsonl` aligned with the scaffolded
+/// [`ProgressDoc`] deterministic rollup counts so `[INV:progress-ssot-synced]` stays green out of
+/// the box.
+pub fn edit_progress_history_jsonl(
+    repo_root: &Path,
+    doc: &ProgressDoc,
+) -> Result<Option<PlannedFile>, ScaffoldError> {
+    let history_path = repo_root.join(PROGRESS_HISTORY_PATH);
+    if !history_path.is_file() {
+        return Ok(None);
+    }
+    let raw = read(repo_root, PROGRESS_HISTORY_PATH)?;
+    let mut entries = parse_history_jsonl(&raw).map_err(|e| ScaffoldError(e.0))?;
+    let Some(latest) = entries.last_mut() else {
+        return Ok(None);
+    };
+    if latest.date != doc.updated {
+        return Ok(None);
+    }
+    let rollup = doc.rollup();
+    let t1 = rollup.ui_tier(1);
+    let t2 = rollup.ui_tier(2);
+    latest.tracked_dirs = rollup.total.total();
+    latest.modules = doc.areas.modules.len();
+    latest.hosts = doc.areas.hosts.len();
+    latest.audited_total = rollup.total.total();
+    latest.l0 = rollup.total.l0;
+    latest.l1 = rollup.total.l1;
+    latest.l2 = rollup.total.l2;
+    latest.l3 = rollup.total.l3;
+    latest.l4 = rollup.total.l4;
+    latest.ui_t1_done = t1.map_or(0, |t| t.done);
+    latest.ui_t1_total = t1.map_or(0, |t| t.total);
+    latest.ui_t2_done = t2.map_or(0, |t| t.done);
+    latest.ui_t2_total = t2.map_or(0, |t| t.total);
+    let content = format_history_jsonl(&entries).map_err(|e| ScaffoldError(e.0))?;
+    Ok(Some(PlannedFile {
+        rel: PROGRESS_HISTORY_PATH.into(),
         content,
         edits_existing: true,
-    })
+    }))
 }

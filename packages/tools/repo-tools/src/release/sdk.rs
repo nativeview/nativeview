@@ -54,9 +54,15 @@ fn copy_rel(repo: &Path, stage: &Path, rel: &str, required: bool) -> Res<()> {
     copy_tree(&src, &stage.join(rel), &|_, name, _| EXCLUDED_NAMES.contains(&name))
 }
 
-/// Module ids excluded from SDK staging, derived from `docs/progress.json`:
-/// any tracked module at `L0`/`L1` or `disposition == defer`, plus any `deferred_modules` entry.
-fn excluded_modules(repo: &Path) -> Res<BTreeSet<String>> {
+struct ModulePartition {
+    /// Modules explicitly allowed to ship (`level >= L2 && disposition != defer`).
+    shipped: BTreeSet<String>,
+    /// All module ids tracked in `docs/progress.json` (`areas.modules` union `deferred_modules`).
+    known: BTreeSet<String>,
+}
+
+/// Derives the explicit SDK module allowlist and known-module set from `docs/progress.json`.
+fn module_partition(repo: &Path) -> Res<ModulePartition> {
     let path = repo.join(PROGRESS_JSON_PATH);
     let raw = read(&path).map_err(|_| crate::util::Fail {
         code: 1,
@@ -66,20 +72,22 @@ fn excluded_modules(repo: &Path) -> Res<BTreeSet<String>> {
         code: 1,
         msg: format!("failed to parse {PROGRESS_JSON_PATH}: {e}"),
     })?;
-    let mut excluded = BTreeSet::new();
+    let mut shipped = BTreeSet::new();
+    let mut known = BTreeSet::new();
     for m in &doc.areas.modules {
-        if matches!(m.level, Level::L0 | Level::L1) || m.disposition == ProgressDisposition::Defer {
-            excluded.insert(m.id.clone());
+        known.insert(m.id.clone());
+        if m.level >= Level::L2 && m.disposition != ProgressDisposition::Defer {
+            shipped.insert(m.id.clone());
         }
     }
     for d in &doc.deferred_modules {
-        excluded.insert(d.id.clone());
+        known.insert(d.id.clone());
     }
-    Ok(excluded)
+    Ok(ModulePartition { shipped, known })
 }
 
 fn stage_tree(repo: &Path, stage: &Path) -> Res<()> {
-    let excluded = excluded_modules(repo)?;
+    let partition = module_partition(repo)?;
     for f in ["CMakeLists.txt", "LICENSE", "LICENSE.md", "README.md"] {
         copy_rel(repo, stage, f, false)?;
     }
@@ -93,11 +101,27 @@ fn stage_tree(repo: &Path, stage: &Path) -> Res<()> {
     }
     let modules = repo.join("packages/modules");
     if modules.is_dir() {
+        let mut unlisted = Vec::new();
+        let mut to_stage = Vec::new();
         for entry in sorted_dir(&modules)? {
             let name = entry.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            if entry.is_dir() && !name.starts_with('.') && !excluded.contains(&name) {
-                copy_rel(repo, stage, &format!("packages/modules/{name}"), false)?;
+            if !entry.is_dir() || name.starts_with('.') {
+                continue;
             }
+            if !partition.known.contains(&name) {
+                unlisted.push(name);
+            } else if partition.shipped.contains(&name) {
+                to_stage.push(name);
+            }
+        }
+        if !unlisted.is_empty() {
+            return fail(format!(
+                "packages/modules contains unlisted directory(s) absent from {PROGRESS_JSON_PATH} (`areas.modules` and `deferred_modules`): {}",
+                unlisted.join(", ")
+            ));
+        }
+        for name in to_stage {
+            copy_rel(repo, stage, &format!("packages/modules/{name}"), false)?;
         }
     }
     Ok(())

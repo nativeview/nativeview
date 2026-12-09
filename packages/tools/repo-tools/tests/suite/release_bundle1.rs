@@ -546,6 +546,32 @@ fn sdk_stage_fails_clearly_on_missing_or_corrupt_progress_json() {
         "expected corrupt docs/progress.json error, got: {}",
         r_corrupt.stderr
     );
+
+    // 3. Unlisted directory under packages/modules/ fails clearly instead of silently shipping.
+    put(&repo, "docs/progress.json", sample_progress_json());
+    put(&repo, "packages/modules/clipboard/shipped.txt", "shipped\n");
+    put(&repo, "packages/modules/untracked-mystery/leak.txt", "must not ship\n");
+    let unlisted_stage = d.path().join("stage-unlisted");
+    let r_unlisted = nv_repo(
+        &[
+            "release", "sdk-stage",
+            "--repo-root", s(&repo),
+            "--stage", s(&unlisted_stage),
+            "--version", "0.1.0",
+            "--git-sha", "0123456789abcdef",
+        ],
+        None,
+    );
+    assert_ne!(r_unlisted.code, 0);
+    assert!(
+        r_unlisted.stderr.contains("untracked-mystery") && r_unlisted.stderr.contains("docs/progress.json"),
+        "expected unlisted module error mentioning untracked-mystery and docs/progress.json, got: {}",
+        r_unlisted.stderr
+    );
+    assert!(
+        !unlisted_stage.join("packages/modules/untracked-mystery").exists(),
+        "unlisted module must not be staged"
+    );
 }
 
 #[test]

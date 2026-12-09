@@ -422,25 +422,37 @@ fn negative_schema_inventory_and_validation_edge_cases() {
 fn freshness_and_level_leaf_consistency_invariants() {
     let (doc, inv) = sample_doc_and_inv();
 
-    // 1. L1 + `implement` with >= 2 verified leaves is rejected as stale.
+    // 1. Any non-deferred L1 module with >= 2 verified leaves is rejected as stale
+    //    (whether disposition is `implement`, `keep-and-harden`, or `keep-and-wire`).
     let mut stale_l1 = doc.clone();
     stale_l1.areas.modules[0].level = Level::L1;
-    stale_l1.areas.modules[0].disposition = ProgressDisposition::Implement;
-    let issues = validate_progress_doc(&stale_l1, &inv);
-    assert!(
-        issues.iter().any(|i| i.reason.contains("disposition = \"implement\"") && i.reason.contains("2 `verified`")),
-        "stale L1+implement must fail: {issues:#?}"
-    );
+    for disp in [
+        ProgressDisposition::Implement,
+        ProgressDisposition::KeepAndHarden,
+        ProgressDisposition::KeepAndWire,
+    ] {
+        stale_l1.areas.modules[0].disposition = disp;
+        let issues = validate_progress_doc(&stale_l1, &inv);
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.reason.contains("still `L1`") && i.reason.contains("2 `verified`")),
+            "stale L1 ({disp}) must fail: {issues:#?}"
+        );
+    }
 
-    // 2. L1 + `keep-and-harden` (or L1 + `implement` with <= 1 verified leaf) passes.
-    let mut legit_l1 = stale_l1.clone();
-    legit_l1.areas.modules[0].disposition = ProgressDisposition::KeepAndHarden;
-    assert!(validate_progress_doc(&legit_l1, &inv).is_empty());
+    // 2. Deferred L1 or L1 with <= 1 verified leaf passes.
+    let mut deferred_l1 = stale_l1.clone();
+    deferred_l1.areas.modules[0].disposition = ProgressDisposition::Defer;
+    assert!(validate_progress_doc(&deferred_l1, &inv).is_empty());
 
     let mut single_verified_l1 = stale_l1.clone();
+    single_verified_l1.areas.modules[0].disposition = ProgressDisposition::KeepAndHarden;
     single_verified_l1.areas.modules[0]
         .leaves
         .insert("apple".to_owned(), LeafStatus::CrossVerified);
+    assert!(validate_progress_doc(&single_verified_l1, &inv).is_empty());
+    single_verified_l1.areas.modules[0].disposition = ProgressDisposition::Implement;
     assert!(validate_progress_doc(&single_verified_l1, &inv).is_empty());
 
     // 3. L0 module with any `verified` leaf is rejected; L0 with all `stub` leaves passes.
@@ -542,4 +554,26 @@ fn freshness_and_level_leaf_consistency_invariants() {
     assert_eq!(stale_hist_issues.len(), 1, "{stale_hist_issues:#?}");
     assert_eq!(stale_hist_issues[0].path, "docs/progress-history.jsonl");
     assert!(stale_hist_issues[0].reason.contains("cargo xtask progress snapshot"));
+
+    // 9. Same-day level/count drift between `docs/progress.json` and `docs/progress-history.jsonl`
+    //    fails `validate_doc_history_sync`, while non-deterministic `commit`/`source_loc` differences
+    //    do not cause false positives.
+    let mut same_day_meta_only = hist_same.clone();
+    same_day_meta_only[0].commit = Some("deadbeef".into());
+    same_day_meta_only[0].source_loc = 999_999;
+    assert!(
+        validate_doc_history_sync(&doc, &same_day_meta_only).is_empty(),
+        "commit/source_loc changes alone must not fail same-day sync"
+    );
+
+    let mut drifted_doc = doc.clone();
+    drifted_doc.areas.modules[0].level = Level::L3;
+    drifted_doc.ui_maturity.tiers[0].sections[0].items[1].status = UiStatus::Done;
+    let drift_issues = validate_doc_history_sync(&drifted_doc, &hist_same);
+    assert_eq!(drift_issues.len(), 1, "{drift_issues:#?}");
+    assert_eq!(drift_issues[0].path, "docs/progress-history.jsonl");
+    assert!(drift_issues[0].reason.contains("l2 (history=7, doc=6)"), "{drift_issues:#?}");
+    assert!(drift_issues[0].reason.contains("l3 (history=0, doc=1)"), "{drift_issues:#?}");
+    assert!(drift_issues[0].reason.contains("ui_t1_done (history=1, doc=2)"), "{drift_issues:#?}");
+    assert!(drift_issues[0].reason.contains("cargo xtask progress snapshot"), "{drift_issues:#?}");
 }
