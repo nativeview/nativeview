@@ -1,16 +1,16 @@
 cmake_minimum_required(VERSION 3.24)
-project(nv_android_shell LANGUAGES C CXX)
+project(nv_host_java_jni LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-# `nv::runtime` (`libnv_runtime` staticlib) + `nv/host/*` headers (`RuntimeSession`, generated ABI).
-include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NvRuntime.cmake")
-include("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/image/cxx/NvImageCacheCAbi.cmake")
-
-get_filename_component(NV_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+get_filename_component(NV_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../.." ABSOLUTE)
 set(NV_HOST_JAVA_SRC "${NV_REPO_ROOT}/packages/core/host-java/src/main/java")
+
+# `nv::runtime` (`libnv_runtime` staticlib) + `nv/host/*` headers (`RuntimeSession`, generated ABI).
+include("${NV_REPO_ROOT}/cxx/cmake/NvRuntime.cmake")
+include("${NV_REPO_ROOT}/packages/modules/image/cxx/NvImageCacheCAbi.cmake")
 
 # Generated from `packages/modules/*/src/spec.rs` by `cargo xtask codegen abi`:
 # provides `NV_ANDROID_DIRECT_JNI_SOURCES`, `NV_ANDROID_DIRECT_JNI_INCLUDES`, and
@@ -18,11 +18,11 @@ set(NV_HOST_JAVA_SRC "${NV_REPO_ROOT}/packages/core/host-java/src/main/java")
 include("${NV_REPO_ROOT}/cxx/cmake/NvAndroidDirectJni.generated.cmake")
 
 add_library(nv_android_shell SHARED
-  RuntimeJni.cpp
-  SceneJni.cpp
-  EventsJni.cpp
-  LeafMeasurerJni.cpp
-  DirectHostJni.cpp
+  Runtime.cpp
+  Scene.cpp
+  Events.cpp
+  LeafMeasurer.cpp
+  Direct.cpp
   "${NV_REPO_ROOT}/packages/modules/image/android/jni/Cache.cpp"
   ${NV_ANDROID_DIRECT_JNI_SOURCES}
   # The Android Linking leaf (`io.github.nativeview.linking.LinkingNative`), shared with `packages/packs/standard-android`.
@@ -31,6 +31,8 @@ add_library(nv_android_shell SHARED
   "${NV_REPO_ROOT}/packages/modules/share/android/jni/Core.cpp"
   "${NV_REPO_ROOT}/packages/modules/web-auth/android/jni/Core.cpp"
 )
+add_library(nv::host_java_jni ALIAS nv_android_shell)
+add_library(nativeview::host_java_jni ALIAS nv_android_shell)
 target_include_directories(nv_android_shell PRIVATE
   "${NV_REPO_ROOT}/packages/modules/image/cxx/include"
   "${NV_REPO_ROOT}/packages/modules/motion/cxx/include"

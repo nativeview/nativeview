@@ -64,7 +64,7 @@
     { "match": ["cxx/os-modules/**", "cxx/cmake/**"], "run": ["scripts/check-all.sh --only os-modules"] },
     { "match": ["hosts/macos-shell/**", "packages/backends/apple/**", "packages/modules/*/apple/**", "packages/modules/*/cxx/**", "cxx/**"], "run": ["scripts/check-all.sh --only macos"] },
     { "match": ["hosts/ios-shell/**", "packages/backends/apple/**", "packages/modules/*/apple/**", "packages/modules/*/cxx/**", "cxx/**"], "run": ["scripts/check-all.sh --only ios"] },
-    { "match": ["hosts/android-shell/**", "packages/modules/*/android/jni/**", "packages/modules/*/cxx/**", "cxx/**"], "run": ["scripts/check-all.sh --only android-jni"] },
+    { "match": ["packages/core/host-java/jni/**", "hosts/android-shell/**", "packages/modules/*/android/jni/**", "packages/modules/*/cxx/**", "cxx/**"], "run": ["scripts/check-all.sh --only android-jni"] },
     {
       "match": ["packages/backends/{android,compose}/**", "packages/modules/*/{android,compose}/**", "packages/modules/*/flutter/android/**", "packages/framework/*/android/**", "packages/packs/standard-android/**", "packages/core/host-java/**", "packages/core/codegen/templates/{java,kotlin}/**", "build-logic/**", "gradle/**"],
       "run": ["scripts/check-all.sh --only android"]

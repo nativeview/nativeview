@@ -96,6 +96,7 @@ fn stage_tree(repo: &Path, stage: &Path) -> Res<()> {
     }
     copy_rel(repo, stage, "cxx", true)?;
     copy_rel(repo, stage, "packages/core/host-cxx", true)?;
+    copy_rel(repo, stage, "packages/core/host-java", false)?;
     for b in BACKENDS {
         copy_rel(repo, stage, &format!("packages/backends/{b}"), false)?;
     }

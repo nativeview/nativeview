@@ -190,7 +190,7 @@ fn version_sorting_prereleases_windows_ndk_clang_and_sdk_ninja() {
     assert_eq!(found_ninja, ninja_new);
 
     let cfg = android_cmake_configure_args(
-        Path::new("/sdk/hosts/android-shell"),
+        Path::new("/sdk/packages/core/host-java/jni"),
         &android_shell_cache_dir(Path::new("/target"), 26, true),
         Path::new("/ndk/android.toolchain.cmake"),
         26,

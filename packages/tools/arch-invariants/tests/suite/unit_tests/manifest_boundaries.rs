@@ -106,25 +106,22 @@ fn bans_host_sdk_library_targets_outside_approved_thin_shells() {
         ("hosts/skia-shell/Cargo.toml", "[package]\nname = \"nativeview-skia-shell\"\n[[bin]]\nname = \"nativeview-skia-shell\"\n"),
         ("hosts/web-shell/Cargo.toml", "[package]\nname = \"nativeview-web-shell\"\n[lib]\ncrate-type = [\"rlib\"]\n"),
         (
-            "hosts/android-shell/CMakeLists.txt",
-            "add_library(nv_android_shell SHARED jni.cpp)\nadd_library(nv_mock_app MODULE tests/mock.cpp)\n",
-        ),
-        (
             "hosts/windows-shell/CMakeLists.txt",
             "add_library(nativeview_accessibility_windows SHARED IMPORTED GLOBAL)\nadd_library(nv_rnw_component STATIC RnwComponentView.cpp)\nadd_executable(nv_windows_shell main.cpp)\n",
         ),
     ]);
     assert!(approved.is_empty(), "approved thin shells must pass: {approved:?}");
 
-    // New library targets in hosts/ across all 5 languages fail.
+    // New library targets in hosts/ across all 5 languages fail (including retired android-shell).
     let bad = run(&[
         ("hosts/new-sdk/Cargo.toml", "[package]\nname = \"nv-new-sdk\"\n"),
         ("hosts/new-swift/Package.swift", "let p = Package(products: [.library(name: \"NewSwift\", targets: [\"NewSwift\"])])\n"),
         ("hosts/new-android/build.gradle.kts", "plugins { id(\"com.android.library\") }\n"),
         ("hosts/new-flutter/pubspec.yaml", "name: nv_new_flutter\nflutter:\n  plugin:\n    platforms:\n      ios:\n        pluginClass: Foo\n"),
         ("hosts/new-qt/CMakeLists.txt", "add_library(nv_new_qt_lib STATIC foo.cpp)\n"),
+        ("hosts/android-shell/CMakeLists.txt", "add_library(nv_android_shell SHARED jni.cpp)\n"),
     ]);
-    assert_eq!(bad.len(), 5, "all 5 host SDK library target kinds must fail: {bad:?}");
+    assert_eq!(bad.len(), 6, "all 5 host SDK library target kinds plus retired android-shell must fail: {bad:?}");
 }
 
 #[test]

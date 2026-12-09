@@ -664,8 +664,8 @@ suite_gtk4_host() {
 }
 
 suite_android_jni_host() {
-  local build_dir="$BUILD_ROOT/android-shell"
-  JAVA_HOME="$DETECTED_JAVA_HOME" cmake_build_host hosts/android-shell android-shell
+  local build_dir="$BUILD_ROOT/host-java-jni"
+  JAVA_HOME="$DETECTED_JAVA_HOME" cmake_build_host packages/core/host-java/jni host-java-jni
   JAVA_HOME="$DETECTED_JAVA_HOME" ctest --test-dir "$build_dir" --output-on-failure
 }
 

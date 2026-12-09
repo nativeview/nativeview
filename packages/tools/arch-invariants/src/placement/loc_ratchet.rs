@@ -38,7 +38,7 @@ pub const BACKEND_PROD_LOC: &[LocCeiling] = &[
 ];
 
 pub const HOST_PROD_LOC: &[LocCeiling] = &[
-    ("hosts/android-shell", 1_679),
+    ("hosts/android-shell", 195),
     ("hosts/gtk-shell", 215),
     ("hosts/ios-shell", 626),
     ("hosts/macos-shell", 1_215),
@@ -51,7 +51,7 @@ pub const HOST_PROD_LOC: &[LocCeiling] = &[
     ("hosts/windows-shell", 722),
     ("packages/core/host-cxx", 11_260),
     ("packages/core/host-dart", 6_175),
-    ("packages/core/host-java", 6_345),
+    ("packages/core/host-java", 8_245),
     ("packages/core/host-services", 3_870),
     ("packages/core/host-swift", 3_875),
     ("packages/core/host-ts", 3_840),

@@ -341,9 +341,9 @@ fn build_shared_android_native_libs(
         &android_image_cabi_rustc_args(),
     )?;
 
-    let source_dir = sdk_root.path().join("hosts/android-shell");
+    let source_dir = sdk_root.path().join("packages/core/host-java/jni");
     if !source_dir.join("CMakeLists.txt").is_file() {
-        return Err(format!("missing Android shell CMakeLists.txt at '{}'", source_dir.display()));
+        return Err(format!("missing Android JNI CMakeLists.txt at '{}'", source_dir.display()));
     }
     let ninja = detect_ninja_for_android(&toolchain.sdk_root);
     if cfg!(windows) && ninja == NinjaLocation::Missing {

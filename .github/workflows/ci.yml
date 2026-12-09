@@ -252,9 +252,9 @@ jobs:
       - name: Build and test Android JNI host bridge
         run: |
           export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
-          cmake -S hosts/android-shell -B build/android-shell -G Ninja
-          cmake --build build/android-shell
-          ctest --test-dir build/android-shell --output-on-failure
+          cmake -S packages/core/host-java/jni -B build/host-java-jni -G Ninja
+          cmake --build build/host-java-jni
+          ctest --test-dir build/host-java-jni --output-on-failure
 
       - name: Flush and push kache remote cache
         if: always() && steps.kache.outputs.writable == 'true'

@@ -227,7 +227,7 @@ nv_android_build_shell_libs() {
   local gen_args=()
   if command -v ninja >/dev/null 2>&1; then gen_args=(-G Ninja); fi
 
-  cmake -S "$repo_root/hosts/android-shell" -B "$build_dir" \
+  cmake -S "$repo_root/packages/core/host-java/jni" -B "$build_dir" \
     "${gen_args[@]}" \
     "-DCMAKE_TOOLCHAIN_FILE=$ndk_root/build/cmake/android.toolchain.cmake" \
     "-DANDROID_ABI=$abi" \

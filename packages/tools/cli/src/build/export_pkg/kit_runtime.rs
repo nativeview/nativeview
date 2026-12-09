@@ -4,7 +4,7 @@
 //! or `hosts/nitro-ui-kit` (`@nativeview/nitro-ui`):
 //! - `ios/nv-host/` (staged shared Apple/C++/Swift host sources for CocoaPods/SwiftPM)
 //! - `ios/NvRuntime.xcframework` (dynamic `.framework` XCFramework from `nativeview-runtime` `cdylib`)
-//! - `android/src/main/jniLibs/<abi>/libnv_android_shell.so` (from `hosts/android-shell` + `nativeview-runtime`)
+//! - `android/src/main/jniLibs/<abi>/libnv_android_shell.so` (from `packages/core/host-java/jni` + `nativeview-runtime`)
 
 use std::env;
 use std::fs;
@@ -339,7 +339,7 @@ pub(crate) fn format_kit_runtime_plan(
             let rt_lib = target_dir.join(abi.rust_triple()).join(profile).join("libnv_runtime.a");
             let img_lib = target_dir.join(abi.rust_triple()).join(profile).join("libnativeview_image.so");
             let cfg = android_cmake_configure_args(&AndroidCmakeConfig {
-                source_dir: &sdk_root.path().join("hosts/android-shell"),
+                source_dir: &sdk_root.path().join("packages/core/host-java/jni"),
                 build_dir: &build_dir,
                 ndk_root: &ndk,
                 abi,

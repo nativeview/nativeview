@@ -5,9 +5,8 @@
 //! zero legacy baseline tables. These active allowlists are registered as shrink-only in
 //! `crate::placement::growth::RATCHET_TABLES`; adding a row requires a `Placement-Growth:` trailer.
 
-/// Approved thin-shell CMake library targets in `hosts/**` (JNI entrypoint & RN-Windows bridge).
+/// Approved thin-shell CMake library targets in `hosts/**` (RN-Windows bridge).
 pub const APPROVED_HOST_CMAKE_TARGETS: &[(&str, &str)] = &[
-    ("hosts/android-shell/CMakeLists.txt", "nv_android_shell"),
     ("hosts/windows-shell/CMakeLists.txt", "nv_rnw_component"),
 ];
 

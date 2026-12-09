@@ -608,7 +608,7 @@ pub(super) fn build_kit_android_shell_so(cfg: &KitAndroidShellBuild<'_>) -> Resu
         &android_image_cabi_rustc_args(),
     )?;
 
-    let source_dir = cfg.sdk_root.path().join("hosts/android-shell");
+    let source_dir = cfg.sdk_root.path().join("packages/core/host-java/jni");
     let build_dir = android_host_cache_dir(cfg.target_dir, cfg.abi, cfg.release, cfg.modules);
     let use_ninja = has_ninja_on_path();
     reset_stale_cmake_cache(&build_dir, &source_dir, expected_cmake_generator(use_ninja))?;
