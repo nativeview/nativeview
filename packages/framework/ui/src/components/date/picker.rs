@@ -42,6 +42,18 @@ fn resolve_dp(open: bool, disabled: bool) -> DatePickerSlots {
     }
 }
 
+fn dp_pos(
+    anchor_rect: nativeview_reactive::CopyProp<Option<Rect>>,
+    overlay_size: nativeview_reactive::CopyProp<Option<Size>>,
+    viewport: nativeview_reactive::CopyProp<Option<Viewport>>,
+    position_options: nativeview_reactive::CopyProp<Option<PositionOptions>>,
+) -> (PositionOptions, Option<crate::positioning::ComputedPosition>) {
+    let opts = position_options.get().unwrap_or_else(|| PositionOptions::new(Placement::BottomStart).with_offset(6.0));
+    let est = use_theme().text_scale.clamp(1.0, 2.5);
+    let computed = resolve_anchored_position(anchor_rect.get(), overlay_size.get(), viewport.get(), Some(opts.clone()), Size::new(300.0 * est, 320.0 * est));
+    (opts, computed)
+}
+
 fn dp_label_view(
     label_id: String,
     label_copy: nativeview_reactive::CopyProp<Option<Cow<'static, str>>>,
@@ -233,21 +245,7 @@ pub fn DatePicker(
         move || {
             let b_id = base_id_dialog.clone();
             let cbs = cbs.clone();
-            let pos_fn = move || {
-                let theme = use_theme();
-                let default_opts = position_options.get().unwrap_or_else(|| {
-                    PositionOptions::new(Placement::BottomStart).with_offset(6.0)
-                });
-                let est_scale = theme.text_scale.clamp(1.0, 2.5);
-                let computed = resolve_anchored_position(
-                    anchor_rect.get(),
-                    overlay_size.get(),
-                    viewport.get(),
-                    Some(default_opts.clone()),
-                    Size::new(300.0 * est_scale, 320.0 * est_scale),
-                );
-                (default_opts, computed)
-            };
+            let pos_fn = move || dp_pos(anchor_rect, overlay_size, viewport, position_options);
             render_calendar_dialog(
                 b_id,
                 grid_memo,
@@ -542,21 +540,7 @@ pub fn DateRangePicker(
         move || {
             let b_id = base_id_dialog.clone();
             let cbs = cbs.clone();
-            let pos_fn = move || {
-                let theme = use_theme();
-                let default_opts = position_options.get().unwrap_or_else(|| {
-                    PositionOptions::new(Placement::BottomStart).with_offset(6.0)
-                });
-                let est_scale = theme.text_scale.clamp(1.0, 2.5);
-                let computed = resolve_anchored_position(
-                    anchor_rect.get(),
-                    overlay_size.get(),
-                    viewport.get(),
-                    Some(default_opts.clone()),
-                    Size::new(300.0 * est_scale, 320.0 * est_scale),
-                );
-                (default_opts, computed)
-            };
+            let pos_fn = move || dp_pos(anchor_rect, overlay_size, viewport, position_options);
             render_calendar_dialog(
                 b_id,
                 grid_memo,

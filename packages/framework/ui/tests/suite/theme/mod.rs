@@ -6,6 +6,8 @@ mod contrast;
 #[cfg(all(feature = "overlays", feature = "motion"))]
 mod dynamic_type_reflow;
 mod safe_area;
+#[cfg(all(feature = "overlays", feature = "motion"))]
+mod recipe_controls;
 #[cfg(feature = "overlays")]
 mod styling_bridge;
 mod stylus_foldables;
