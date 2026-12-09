@@ -451,6 +451,15 @@
         "level": "L3",
         "disposition": "keep",
         "summary": "Unified OKLCH Theme (4 polarities, WCAG role contrast invariants), direct TypedStyle, layout-neutral outline focus rings ([INV:ui-focus-ring-outline]), live-tree Tabs order, and accessible controls (Button, Input, Checkbox, Switch, RadioGroup, Slider/RangeSlider, Select, Combobox, DatePicker/DateRangePicker, Tooltip, Popover, HoverCard, DropdownMenu, Dialog, Modal, Sheet, BottomSheet, SplitPane, Collapsible, Disclosure, Navbar, Toolbar, Tabs, Toast, VirtualList, Form, AttributedText/TextSpan/DiffSpan) with declarative pseudo-states, verified live in Skia DesktopSession and Chrome CDP desktop/mobile E2E."
+      },
+      {
+        "id": "vault",
+        "level": "L2",
+        "disposition": "keep",
+        "summary": "Cross-platform ChaCha20-Poly1305 AEAD encrypted vault, OS keychain master-key storage (KeychainVault open_existing/create_with_key/open_or_create via nativeview-secure-store), Argon2id portable transfer bundles, checksummed NVVK recovery keys, zeroized key handling, 0600 atomic file writes, and wasm32 support.",
+        "gaps": [
+          "Live OS keychain round-trip verification and benchmarks remain to be run across Linux Secret Service and Windows Credential Manager."
+        ]
       }
     ],
     "modules": [
