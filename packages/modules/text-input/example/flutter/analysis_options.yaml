@@ -7,4 +7,4 @@ analyzer:
     - windows/**
     - macos/**
     - linux/**
-include: ../../flutter/analysis_options.yaml
+include: ../../../../backends/flutter/analysis_options.yaml
