@@ -27,8 +27,9 @@ pub mod virtual_list;
 pub mod workbench;
 
 pub use inputs::{
-    actions, drag_drop, form_view, forms, native_checkbox, native_color_picker, native_slider,
-    native_stepper, native_switch, radio, range_slider, slider, slider_state, text as text_input,
+    actions, attachment_picker, drag_drop, form_view, forms, native_checkbox, native_color_picker,
+    native_slider, native_stepper, native_switch, radio, range_slider, slider, slider_state,
+    text as text_input,
 };
 pub use selection::{listbox, native_segmented_control, native_select};
 #[cfg(feature = "overlays")]
@@ -111,6 +112,7 @@ pub use actions::{
     IconButton, NativeButton, PressAction, PressActivationKeys, Pressable, PressableValue,
     ToggleAction,
 };
+pub use attachment_picker::{AttachmentItem, AttachmentList, AttachmentPicker, AttachmentStatus};
 #[cfg(feature = "overlays")]
 pub use bottom_sheet::{
     BottomSheet, BottomSheetState, DragHandoff, SheetDetent, SheetSnapOutcome,

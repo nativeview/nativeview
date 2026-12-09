@@ -1,6 +1,7 @@
 //! Interactive input, action, form, and drag-and-drop components.
 
 pub mod actions;
+pub mod attachment_picker;
 pub mod drag_drop;
 pub mod form_view;
 pub mod forms;
