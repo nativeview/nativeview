@@ -48,6 +48,8 @@ typedef _QueueTakeDart = int Function(
 );
 typedef _QueueDiscardNative = ffi.Void Function(ffi.Pointer<ffi.Void> queue, ffi.Uint32 surfaceId);
 typedef _QueueDiscardDart = void Function(ffi.Pointer<ffi.Void> queue, int surfaceId);
+typedef _QueueLenNative = ffi.Size Function(ffi.Pointer<ffi.Void> queue);
+typedef _QueueLenDart = int Function(ffi.Pointer<ffi.Void> queue);
 
 final class _NativeLinkingQueue implements ffi.Finalizable {
   _NativeLinkingQueue._(
@@ -55,18 +57,24 @@ final class _NativeLinkingQueue implements ffi.Finalizable {
     this._enqueue,
     this._take,
     this._discardSurface,
+    this._len,
     this._destroy,
     ffi.Pointer<ffi.NativeFunction<_QueueDestroyNative>> destroyPtr,
   ) : _finalizer = ffi.NativeFinalizer(destroyPtr.cast()) {
     _finalizer.attach(this, _handle, detach: this);
   }
 
+  static final Finalizer<ffi.Pointer<ffi.Uint8>> _scratchFinalizer =
+      Finalizer<ffi.Pointer<ffi.Uint8>>(NativeHeap.free);
+  static const int _scratchLenHeaderBytes = 8;
+
   static _NativeLinkingQueue? tryCreate(ffi.DynamicLibrary library) {
     if (!library.providesSymbol('nv_linking_queue_create') ||
         !library.providesSymbol('nv_linking_queue_destroy') ||
         !library.providesSymbol('nv_linking_queue_enqueue') ||
         !library.providesSymbol('nv_linking_queue_take') ||
-        !library.providesSymbol('nv_linking_queue_discard_surface')) {
+        !library.providesSymbol('nv_linking_queue_discard_surface') ||
+        !library.providesSymbol('nv_linking_queue_len')) {
       return null;
     }
     final create = library.lookupFunction<_QueueCreateNative, _QueueCreateDart>('nv_linking_queue_create');
@@ -75,17 +83,20 @@ final class _NativeLinkingQueue implements ffi.Finalizable {
     final enqueue = library.lookupFunction<_QueueEnqueueNative, _QueueEnqueueDart>('nv_linking_queue_enqueue');
     final take = library.lookupFunction<_QueueTakeNative, _QueueTakeDart>('nv_linking_queue_take');
     final discard = library.lookupFunction<_QueueDiscardNative, _QueueDiscardDart>('nv_linking_queue_discard_surface');
+    final len = library.lookupFunction<_QueueLenNative, _QueueLenDart>('nv_linking_queue_len');
     final handle = create();
     if (handle == ffi.nullptr) return null;
-    return _NativeLinkingQueue._(handle, enqueue, take, discard, destroy, destroyPtr);
+    return _NativeLinkingQueue._(handle, enqueue, take, discard, len, destroy, destroyPtr);
   }
 
   final ffi.Pointer<ffi.Void> _handle;
   final _QueueEnqueueDart _enqueue;
   final _QueueTakeDart _take;
   final _QueueDiscardDart _discardSurface;
+  final _QueueLenDart _len;
   final _QueueDestroyDart _destroy;
   final ffi.NativeFinalizer _finalizer;
+  ffi.Pointer<ffi.Uint8> _scratch = ffi.nullptr;
   bool _disposed = false;
 
   bool enqueue(String raw, int target, {required bool isLaunch}) {
@@ -101,14 +112,18 @@ final class _NativeLinkingQueue implements ffi.Finalizable {
   }
 
   String? take(int surfaceId) {
-    if (_disposed) return null;
+    if (_disposed || _len(_handle) == 0) return null;
     final cap = NvDeepLinkPolicy.maxUrlBytes;
-    return HybridArena.using<String?>((arena) {
-      final outBuf = arena.allocBytes(cap, align: 1);
-      final outLen = arena.allocBytes(ffi.sizeOf<ffi.Size>(), align: 8).cast<ffi.Size>();
-      if (_take(_handle, surfaceId, outBuf, cap, outLen) == 0) return null;
-      return utf8.decode(outBuf.asTypedList(outLen.value));
-    }, initialChunkBytes: cap + 64);
+    var scratch = _scratch;
+    if (scratch == ffi.nullptr) {
+      scratch = NativeHeap.zeroed<ffi.Uint8>(_scratchLenHeaderBytes + cap);
+      _scratch = scratch;
+      _scratchFinalizer.attach(this, scratch, detach: this);
+    }
+    final outLen = scratch.cast<ffi.Size>();
+    final outBuf = scratch + _scratchLenHeaderBytes;
+    if (_take(_handle, surfaceId, outBuf, cap, outLen) == 0) return null;
+    return utf8.decode(outBuf.asTypedList(outLen.value));
   }
 
   void discard(int surfaceId) {
@@ -121,6 +136,12 @@ final class _NativeLinkingQueue implements ffi.Finalizable {
     _disposed = true;
     _finalizer.detach(this);
     _destroy(_handle);
+    final scratch = _scratch;
+    if (scratch != ffi.nullptr) {
+      _scratch = ffi.nullptr;
+      _scratchFinalizer.detach(this);
+      NativeHeap.free(scratch);
+    }
   }
 }
 
@@ -138,10 +159,14 @@ final class DartLinkingHost extends HybridLinkingHost {
 
   final WebLinkingHost _fallback;
   _NativeLinkingQueue? _nativeQueue;
+  ffi.DynamicLibrary? _attachedLibrary;
   NvDirectEventSink? _eventSink;
 
   /// Optional test hook intercepting outgoing `url_received` wake-ups before native emission.
   int Function(NvSurfaceToken target)? eventEmitter;
+
+  /// `true` when incoming deep links are routed through `libnv_runtime`'s Rust queue.
+  bool get isRuntimeAttached => _nativeQueue != null;
 
   LinkingPlatformAdapter get adapter => _fallback.adapter;
 
@@ -150,17 +175,26 @@ final class DartLinkingHost extends HybridLinkingHost {
   }
 
   /// Binds this host's incoming deep-link queue to `libnv_runtime`'s Rust `nv_linking_queue_*`
-  /// symbols when available in [library]. Safe to call repeatedly.
+  /// symbols when available in [library], disposing any prior library's queue and migrating any
+  /// cold-start entries queued before attach into the native queue in FIFO order.
   bool attachRuntime(ffi.DynamicLibrary library) {
-    if (_nativeQueue != null) return true;
-    _nativeQueue = _NativeLinkingQueue.tryCreate(library);
-    return _nativeQueue != null;
+    if (_nativeQueue != null && identical(_attachedLibrary, library)) return true;
+    dispose();
+    final next = _NativeLinkingQueue.tryCreate(library);
+    if (next == null) return false;
+    for (final (targetSurfaceId, url) in _fallback.drainAllPending()) {
+      next.enqueue(url, targetSurfaceId, isLaunch: false);
+    }
+    _nativeQueue = next;
+    _attachedLibrary = library;
+    return true;
   }
 
-  /// Releases the native `NvLinkingQueue` handle, if one was bound via [attachRuntime].
+  /// Releases the native `NvLinkingQueue` handle and scratch buffer, if bound via [attachRuntime].
   void dispose() {
     final q = _nativeQueue;
     _nativeQueue = null;
+    _attachedLibrary = null;
     q?.dispose();
   }
 
@@ -182,9 +216,8 @@ final class DartLinkingHost extends HybridLinkingHost {
 
   @override
   String? takePendingUrl(NvSurfaceToken surface) {
-    final pre = _fallback.takePendingUrl(surface.surfaceId);
-    if (pre != null) return pre;
-    return _nativeQueue?.take(surface.surfaceId);
+    final q = _nativeQueue;
+    return q != null ? q.take(surface.surfaceId) : _fallback.takePendingUrl(surface.surfaceId);
   }
 
   /// Queues an incoming deep link for [target]'s surface (default: broadcast), then wakes every
@@ -192,8 +225,9 @@ final class DartLinkingHost extends HybridLinkingHost {
   /// Returns `ModStatus.invalidArg` (nothing queued) for a URL the contract rejects.
   int handleIncomingUrl(String url, {NvSurfaceToken? target}) {
     final sid = target?.surfaceId ?? 0;
-    final accepted = _nativeQueue != null
-        ? _nativeQueue!.enqueue(url, sid, isLaunch: false)
+    final q = _nativeQueue;
+    final accepted = q != null
+        ? q.enqueue(url, sid, isLaunch: false)
         : _fallback.handleIncomingUrl(url, targetSurfaceId: sid);
     if (!accepted) return ModStatus.invalidArg.code;
     return _wake();
@@ -203,8 +237,9 @@ final class DartLinkingHost extends HybridLinkingHost {
   /// entry is still undrained, so a re-attached runtime never sees it twice.
   int deliverLaunchUrl(String url, {NvSurfaceToken? target}) {
     final sid = target?.surfaceId ?? 0;
-    final accepted = _nativeQueue != null
-        ? _nativeQueue!.enqueue(url, sid, isLaunch: true)
+    final q = _nativeQueue;
+    final accepted = q != null
+        ? q.enqueue(url, sid, isLaunch: true)
         : _fallback.deliverLaunchUrl(url, targetSurfaceId: sid);
     if (!accepted) return ModStatus.invalidArg.code;
     return _wake();
@@ -212,8 +247,12 @@ final class DartLinkingHost extends HybridLinkingHost {
 
   /// Drops a destroyed surface's targeted deep links.
   void discardSurface(int surfaceId) {
-    _fallback.discardSurface(surfaceId);
-    _nativeQueue?.discard(surfaceId);
+    final q = _nativeQueue;
+    if (q != null) {
+      q.discard(surfaceId);
+    } else {
+      _fallback.discardSurface(surfaceId);
+    }
   }
 
   int _wake() {

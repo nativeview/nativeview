@@ -151,6 +151,18 @@ final class LinkingShowcaseControllerTests: XCTestCase {
     }
 
     func testLiveAppleHostSafeProbesPolicyGuardAndInboundEventSink() throws {
+        if !AppleLinkingHost.isRuntimeBound {
+            var dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            for _ in 0..<9 {
+                let candidate = dir.appendingPathComponent("target/debug/libnv_runtime.dylib").path
+                if FileManager.default.fileExists(atPath: candidate),
+                   AppleLinkingHost.bindRuntime(libraryPath: candidate)
+                {
+                    break
+                }
+                dir.deleteLastPathComponent()
+            }
+        }
         let apple = AppleLinkingHost()
         let controller = LinkingShowcaseController(mode: .appleHost, appleHost: apple)
 

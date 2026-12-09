@@ -40,8 +40,35 @@ private func collectBytesCallback(
     }
 }
 
+private func locateStandardSwiftRuntimeDylib() -> String? {
+    if let env = ProcessInfo.processInfo.environment["NV_RUNTIME_LIB"],
+       !env.isEmpty,
+       FileManager.default.fileExists(atPath: env)
+    {
+        return env
+    }
+    var dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    for _ in 0..<8 {
+        for profile in ["debug", "release"] {
+            let candidate = dir.appendingPathComponent("target/\(profile)/libnv_runtime.dylib").path
+            if FileManager.default.fileExists(atPath: candidate) {
+                return candidate
+            }
+        }
+        dir.deleteLastPathComponent()
+    }
+    return nil
+}
+
 final class NvDirectOsModulesTests: XCTestCase {
     private let emptySurface = NvSurfaceToken(surface_id: 0, reload_gen: 0)
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        if !AppleLinkingHost.isRuntimeBound, let path = locateStandardSwiftRuntimeDylib() {
+            XCTAssertTrue(AppleLinkingHost.bindRuntime(libraryPath: path))
+        }
+    }
 
     func testAllSixAppleSwiftLeavesRealOsApis() throws {
         // 1. Clipboard (real isolated NSPasteboard on macOS, >20 KiB UTF-8 + async + cancel)
@@ -326,8 +353,10 @@ final class NvDirectOsModulesTests: XCTestCase {
         XCTAssertEqual(camCaps.max_concurrent_sessions >= 1, camCaps.has_camera)
 
         // Emit retained theme & deep-link push events directly into `libnv_runtime` v8 DirectEventHub.
+        XCTAssertTrue(AppleLinkingHost.isRuntimeBound)
         XCTAssertGreaterThanOrEqual(modules.notifyThemeChanged(), 0)
         XCTAssertGreaterThanOrEqual(modules.handleIncomingUrl(URL(string: "nv://swift-live/test")!), 0)
+        XCTAssertEqual(try modules.linking.takePendingUrl(surface: emptySurface), "nv://swift-live/test")
 
         // Clean teardown unregisters every ops table from the runtime.
         modules.unregisterAll()

@@ -238,4 +238,71 @@ void main() {
       host.dispose();
     }
   });
+
+  test('DartLinkingHost drains cold-start entries on attachRuntime, deduplicates launch URLs, enforces 16-entry cap, and disposes/re-attaches cleanly', () {
+    final libPath = Platform.environment['NV_RUNTIME_LIB'];
+    if (libPath == null || libPath.isEmpty) return;
+    final lib1 = ffi.DynamicLibrary.open(libPath);
+    final lib2 = ffi.DynamicLibrary.open(libPath);
+    final s1 = nvSurfaceToken(surfaceId: 1);
+    final s2 = nvSurfaceToken(surfaceId: 2);
+    final host = DartLinkingHost();
+    try {
+      // Cold-start URLs queued before attachRuntime land in _fallback.
+      expect(host.isRuntimeAttached, isFalse);
+      expect(host.deliverLaunchUrl('nv://cold/launch'), ModStatus.ok.code);
+      expect(host.handleIncomingUrl('nv://cold/s2', target: s2), ModStatus.ok.code);
+      expect(host.handleIncomingUrl('nv://cold/broadcast'), ModStatus.ok.code);
+
+      // Attaching runtime drains all cold-start entries into Rust in FIFO order.
+      expect(host.attachRuntime(lib1), isTrue);
+      expect(host.isRuntimeAttached, isTrue);
+
+      // Replaying the same cold-start launch URL after attach MUST deduplicate in Rust (no split-brain).
+      expect(host.deliverLaunchUrl('nv://cold/launch'), ModStatus.ok.code);
+      // Surface 1 sees broadcast entries in FIFO order and does not see surface 2's entry.
+      expect(host.takePendingUrl(s1), 'nv://cold/launch');
+      expect(host.takePendingUrl(s1), 'nv://cold/broadcast');
+      expect(host.takePendingUrl(s1), isNull);
+      // Surface 2 still receives its migrated targeted entry.
+      expect(host.takePendingUrl(s2), 'nv://cold/s2');
+      expect(host.takePendingUrl(s2), isNull);
+      // Repeated empty take hits nv_linking_queue_len == 0 fast path without error.
+      expect(host.takePendingUrl(s1), isNull);
+
+      // Combined cap across pre-attach + post-attach MUST stay strictly NvDeepLinkPolicy.maxPendingUrls (16).
+      host.dispose();
+      expect(host.isRuntimeAttached, isFalse);
+      final cap = NvDeepLinkPolicy.maxPendingUrls;
+      for (var i = 0; i < 10; i++) {
+        expect(host.handleIncomingUrl('nv://pre/$i'), ModStatus.ok.code);
+      }
+      expect(host.attachRuntime(lib1), isTrue);
+      for (var i = 0; i < 10; i++) {
+        expect(host.handleIncomingUrl('nv://post/$i'), ModStatus.ok.code);
+      }
+      final drained = <String>[];
+      while (true) {
+        final next = host.takePendingUrl(s1);
+        if (next == null) break;
+        drained.add(next);
+      }
+      expect(drained.length, cap);
+      expect(drained.first, 'nv://pre/4');
+      expect(drained.last, 'nv://post/9');
+
+      // Re-attaching with a fresh DynamicLibrary instance replaces the old native queue cleanly,
+      // and dispose() is idempotent.
+      expect(host.attachRuntime(lib2), isTrue);
+      expect(host.isRuntimeAttached, isTrue);
+      expect(host.handleIncomingUrl('nv://lib2/ok'), ModStatus.ok.code);
+      expect(host.takePendingUrl(s1), 'nv://lib2/ok');
+      expect(host.takePendingUrl(s1), isNull);
+      host.dispose();
+      host.dispose();
+      expect(host.isRuntimeAttached, isFalse);
+    } finally {
+      host.dispose();
+    }
+  });
 }

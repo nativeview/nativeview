@@ -33,6 +33,10 @@ extern "C" {
 #define nv_linking_apple_queue_discard_surface nv_linking_apple_rs_queue_discard_surface
 #define nv_linking_apple_queue_len nv_linking_apple_rs_queue_len
 #define nv_linking_apple_queue_clear nv_linking_apple_rs_queue_clear
+#define nv_linking_apple_bind_runtime_handle nv_linking_apple_rs_bind_runtime_handle
+#define nv_linking_apple_bind_runtime_symbol nv_linking_apple_rs_bind_runtime_symbol
+#define nv_linking_apple_bind_runtime_fns nv_linking_apple_rs_bind_runtime_fns
+#define nv_linking_apple_has_runtime nv_linking_apple_rs_has_runtime
 #define nv_linking_apple_install_get_url_hook nv_linking_apple_rs_install_get_url_hook
 #define nv_linking_apple_uninstall_get_url_hook nv_linking_apple_rs_uninstall_get_url_hook
 #endif
@@ -87,12 +91,42 @@ int32_t nv_linking_apple_can_open_url(
     size_t url_len,
     uint8_t* out_can);
 
-/* Thread-safe bounded per-surface FIFO queue implementing `nativeview_linking::contract`. */
+/* Single-source Rust `libnv_runtime` linking C-ABI function table (`nv_linking_queue_*` and
+ * `nv_linking_validate_url`). Bound automatically from `RTLD_DEFAULT` / `NV_RUNTIME_LIB`, or
+ * explicitly via `nv_linking_apple_bind_runtime_{handle,symbol,fns}` (supporting `RTLD_LOCAL`). */
+typedef struct NvLinkingAppleRuntimeFns {
+  void* (*create)(void);
+  void (*destroy)(void*);
+  uint8_t (*enqueue)(void*, uint32_t, const uint8_t*, size_t, uint8_t);
+  uint8_t (*take)(void*, uint32_t, uint8_t*, size_t, size_t*);
+  void (*discard_surface)(void*, uint32_t);
+  size_t (*len)(const void*);
+  void (*clear)(void*);
+  uint8_t (*validate_url)(const uint8_t*, size_t, size_t*, size_t*);
+} NvLinkingAppleRuntimeFns;
+
+/* Binds `libnv_runtime`'s linking symbols from an open `dlopen` handle (`RTLD_LOCAL` supported),
+ * or from `RTLD_DEFAULT` / `NV_RUNTIME_LIB` when `dl_handle == NULL`. Returns 1 on success, 0 if
+ * unavailable (never latches failure). */
+uint8_t nv_linking_apple_bind_runtime_handle(void* dl_handle);
+
+/* Binds `libnv_runtime`'s linking symbols from any symbol address inside a loaded `libnv_runtime`
+ * image (via `dladdr` + `RTLD_NOLOAD`, supporting `RTLD_LOCAL` loads). Returns 1 on success. */
+uint8_t nv_linking_apple_bind_runtime_symbol(const void* addr_in_runtime);
+
+/* Directly installs (or with `NULL`, clears) the runtime linking function table. */
+void nv_linking_apple_bind_runtime_fns(const NvLinkingAppleRuntimeFns* fns);
+
+/* Returns 1 when `libnv_runtime`'s linking symbols are bound or discoverable without latching
+ * failure, 0 otherwise. */
+uint8_t nv_linking_apple_has_runtime(void);
+
+/* Opaque handle to `libnv_runtime`'s thread-safe bounded per-surface deep-link FIFO queue. */
 typedef struct NvLinkingAppleQueue NvLinkingAppleQueue;
 
-NvLinkingAppleQueue* nv_linking_apple_queue_create(
-    size_t max_pending_urls,
-    size_t max_url_bytes);
+/* Creates a queue backed by `libnv_runtime`'s `nv_linking_queue_create`. Returns NULL if
+ * `libnv_runtime` is not yet bound/loaded. */
+NvLinkingAppleQueue* nv_linking_apple_queue_create(void);
 void nv_linking_apple_queue_destroy(NvLinkingAppleQueue* queue);
 
 /* Validates and appends `url` for `target_surface_id` (`0` = broadcast). When `is_launch != 0`,

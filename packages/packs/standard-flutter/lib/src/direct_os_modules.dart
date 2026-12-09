@@ -284,6 +284,7 @@ final class NvDirectOsModules {
       _closers[i]();
     }
     _closers.clear();
+    linking.dispose();
   }
 
   void unregisterAll() {

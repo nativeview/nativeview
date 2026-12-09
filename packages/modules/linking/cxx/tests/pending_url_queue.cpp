@@ -50,7 +50,7 @@ void validation_vectors() {
 }
 
 void queue_script() {
-  static_assert(LinkingQueue::kMaxPendingUrls == NV_MAX_PENDING_URLS);
+  static_assert(LinkingQueue::capacity() == NV_MAX_PENDING_URLS);
   LinkingQueue q;
   size_t i = 0;
   for (const auto& step : contract::kQueueScript) {
@@ -99,7 +99,7 @@ void overflow_under_contention() {
   std::thread consumer([&] {
     for (;;) {
       const bool finished = done.load(std::memory_order_acquire);
-      if (q.size() > NV_MAX_PENDING_URLS) over_cap.store(true);
+      if (q.size() > q.capacity()) over_cap.store(true);
       while (auto url = q.take(1u)) record(*url);
       if (finished) break;
       std::this_thread::yield();

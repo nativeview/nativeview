@@ -1,19 +1,58 @@
 import CNvAbi
+import Darwin
+import Foundation
 import NativeViewHost
 import XCTest
 
 @testable import NativeViewLinkingApple
 
+private func locateNvRuntimeDylib() -> String? {
+    if let env = ProcessInfo.processInfo.environment["NV_RUNTIME_LIB"],
+       !env.isEmpty,
+       FileManager.default.fileExists(atPath: env)
+    {
+        return env
+    }
+    var dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    for _ in 0..<8 {
+        for profile in ["debug", "release"] {
+            let candidate = dir.appendingPathComponent("target/\(profile)/libnv_runtime.dylib").path
+            if FileManager.default.fileExists(atPath: candidate) {
+                return candidate
+            }
+        }
+        dir.deleteLastPathComponent()
+    }
+    return nil
+}
+
 /// The Swift leaf against the generated `nativeview_linking::contract` conformance vectors, plus the
 /// enqueue-before-emit ordering of `AppleLinkingHost.handleIncomingUrl`.
 final class LinkingContractTests: XCTestCase {
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        if !AppleLinkingHost.isRuntimeBound {
+            if let path = locateNvRuntimeDylib() {
+                XCTAssertTrue(AppleLinkingHost.bindRuntime(libraryPath: path))
+            }
+        }
+    }
+
+    private func requireRuntimeBound() throws {
+        if !AppleLinkingHost.isRuntimeBound {
+            throw XCTSkip("libnv_runtime.dylib not found; set NV_RUNTIME_LIB or run `cargo build -p nativeview-runtime-cdylib`")
+        }
+    }
+
     func testValidationVectors() {
         for (i, (input, expected)) in LinkingContract.validationVectors.enumerated() {
             XCTAssertEqual(validateLinkingUrl(input), expected, "validation vector \(i)")
         }
     }
 
-    func testQueueScript() {
+    func testQueueScript() throws {
+        try requireRuntimeBound()
+        XCTAssertEqual(AppleLinkingHost.maxPendingUrls, NvDeepLinkPolicy.maxPendingUrls)
         let q = LinkingQueue()
         for (i, step) in LinkingContract.queueScript.enumerated() {
             switch step {
@@ -32,7 +71,8 @@ final class LinkingContractTests: XCTestCase {
 
     /// A consumer draining from inside the sink callback already sees the URL; the wake-up is
     /// payload-free and broadcast (routing lives in the queue).
-    func testHandleIncomingUrlEnqueuesBeforeEmitting() {
+    func testHandleIncomingUrlEnqueuesBeforeEmitting() throws {
+        try requireRuntimeBound()
         final class Probe {
             let host = AppleLinkingHost()
             var drained: [String] = []
@@ -92,6 +132,7 @@ final class LinkingContractTests: XCTestCase {
     }
 
     func testDeliverLaunchUrlDeduplicatesAndOutgoingValidationUsesCore() throws {
+        try requireRuntimeBound()
         let host = AppleLinkingHost()
         let surf = NvSurfaceToken(surface_id: 1, reload_gen: 0)
 
@@ -127,7 +168,8 @@ final class LinkingContractTests: XCTestCase {
     }
 
     /// `setEventSink(empty)` must drain in-flight emits on background threads and allow re-entrant detach.
-    func testSetEventSinkDrainsInFlightEmitsAndAllowsReentrantDetach() {
+    func testSetEventSinkDrainsInFlightEmitsAndAllowsReentrantDetach() throws {
+        try requireRuntimeBound()
         final class SyncProbe: @unchecked Sendable {
             let host = AppleLinkingHost()
             let entered = DispatchSemaphore(value: 0)
@@ -185,5 +227,55 @@ final class LinkingContractTests: XCTestCase {
         probe.host.setEventSink(NvDirectEventSink(sink_ctx: rctx, emit_fn: reentrantEmit))
         XCTAssertEqual(probe.host.handleIncomingUrl("nv://reentrant"), ModStatus.ok.rawValue)
         wait(for: [reentrantDone], timeout: 2.0)
+    }
+
+    /// Verifies that probing before `libnv_runtime` is bound never latches failure, that
+    /// `RTLD_LOCAL` loads bind cleanly via both handle and symbol (`dladdr` + `RTLD_NOLOAD`), and
+    /// that an `AppleLinkingHost` created before binding lazily activates once bound.
+    func testRuntimeBindingDoesNotLatchFailureAndSupportsRtldLocal() throws {
+        guard let path = locateNvRuntimeDylib() else {
+            throw XCTSkip("libnv_runtime.dylib not found; set NV_RUNTIME_LIB or run `cargo build -p nativeview-runtime-cdylib`")
+        }
+        let savedEnv = ProcessInfo.processInfo.environment["NV_RUNTIME_LIB"]
+        unsetenv("NV_RUNTIME_LIB")
+        defer {
+            if let savedEnv {
+                setenv("NV_RUNTIME_LIB", savedEnv, 1)
+            }
+            _ = AppleLinkingHost.bindRuntime(libraryPath: path)
+        }
+
+        // Unbind and probe before binding: if libnv_runtime is not RTLD_GLOBAL, probing must not
+        // latch failure and an early-constructed host must stay alive and return `.unsupported`.
+        AppleLinkingHost.unbindRuntimeForTesting()
+        let earlyHost = AppleLinkingHost()
+        if !AppleLinkingHost.isRuntimeBound {
+            XCTAssertEqual(earlyHost.handleIncomingUrl("nv://too-early"), ModStatus.unsupported.rawValue)
+            XCTAssertNil(try earlyHost.takePendingUrl(surface: NvSurfaceToken(surface_id: 1, reload_gen: 0)))
+        }
+
+        // Load with RTLD_LOCAL (invisible to dlsym(RTLD_DEFAULT, ...)) and bind via handle.
+        guard let dl = dlopen(path, RTLD_NOW | RTLD_LOCAL) else {
+            XCTFail("dlopen(\(path), RTLD_LOCAL) failed")
+            return
+        }
+        defer { dlclose(dl) }
+        XCTAssertTrue(AppleLinkingHost.bindRuntime(handle: dl))
+        XCTAssertTrue(AppleLinkingHost.isRuntimeBound)
+
+        // The host constructed before binding lazily creates its Rust NvLinkingQueue now.
+        let s1 = NvSurfaceToken(surface_id: 1, reload_gen: 0)
+        XCTAssertEqual(earlyHost.deliverLaunchUrl("nv://after-handle-bind"), ModStatus.ok.rawValue)
+        XCTAssertEqual(earlyHost.deliverLaunchUrl("nv://after-handle-bind"), ModStatus.ok.rawValue)
+        XCTAssertEqual(try earlyHost.takePendingUrl(surface: s1), "nv://after-handle-bind")
+        XCTAssertNil(try earlyHost.takePendingUrl(surface: s1))
+
+        // Unbind again and bind via an arbitrary symbol address inside the RTLD_LOCAL library.
+        AppleLinkingHost.unbindRuntimeForTesting()
+        let sym = try XCTUnwrap(dlsym(dl, "nv_runtime_get_interface"))
+        XCTAssertTrue(AppleLinkingHost.bindRuntime(symbol: sym))
+        XCTAssertTrue(AppleLinkingHost.isRuntimeBound)
+        XCTAssertEqual(earlyHost.handleIncomingUrl("nv://after-symbol-bind", target: s1), ModStatus.ok.rawValue)
+        XCTAssertEqual(try earlyHost.takePendingUrl(surface: s1), "nv://after-symbol-bind")
     }
 }

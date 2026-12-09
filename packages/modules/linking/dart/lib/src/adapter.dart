@@ -188,6 +188,14 @@ final class PendingUrlQueue {
   void discard(int surface) {
     if (surface != 0) _entries.removeWhere((e) => e.$1 == surface);
   }
+
+  /// Drains every queued `(targetSurfaceId, url)` entry in FIFO order and empties the queue.
+  List<(int, String)> drainAll() {
+    if (_entries.isEmpty) return const <(int, String)>[];
+    final out = List<(int, String)>.of(_entries);
+    _entries.clear();
+    return out;
+  }
 }
 
 /// Platform URL launcher backend bound by a Dart/Flutter host.
@@ -258,4 +266,7 @@ final class WebLinkingHost {
 
   /// Drops queued entries targeted at [surfaceId] while keeping broadcast entries.
   void discardSurface(int surfaceId) => _queue.discard(surfaceId);
+
+  /// Drains every queued `(targetSurfaceId, url)` entry in FIFO order and clears the queue.
+  List<(int, String)> drainAllPending() => _queue.drainAll();
 }
