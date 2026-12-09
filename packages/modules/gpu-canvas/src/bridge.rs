@@ -214,9 +214,25 @@ pub mod graph_layout {
             }
         }
 
-        // Upload clusters first (lower z_order), then leaf nodes on top.
-        for i in 0..n {
-            let is_cluster = !forest.children[i].is_empty();
+        // Paint order: clusters by depth (a nested cluster over its parent), every leaf over all
+        // clusters. Emitting in that order keeps the scene's painter-ordered insert an append.
+        let is_cluster = |i: usize| !forest.children[i].is_empty();
+        let cluster_depth_span = (0..n)
+            .filter(|&i| is_cluster(i))
+            .map(|i| forest.depth[i])
+            .max()
+            .map_or(1.0, |d| d as f32 + 1.0);
+        let z_of = |i: usize| {
+            if is_cluster(i) {
+                forest.depth[i] as f32 / cluster_depth_span
+            } else {
+                1.0
+            }
+        };
+        let mut paint_order: Vec<usize> = (0..n).collect();
+        paint_order.sort_by(|&a, &b| z_of(a).total_cmp(&z_of(b)).then(a.cmp(&b)));
+        for i in paint_order {
+            let is_cluster = is_cluster(i);
             let p = layout.pos[i];
             let r = layout.radius[i];
             let mut circle = if is_cluster {
@@ -238,7 +254,7 @@ pub mod graph_layout {
                     style.leaf_stroke_width,
                 )
             };
-            circle.z_order = if is_cluster { 0.0 } else { 1.0 };
+            circle.z_order = z_of(i);
             target.add_circle(circle);
 
             if let Some(text) = node_labels.and_then(|ls| ls.get(i)).copied()

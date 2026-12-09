@@ -343,29 +343,32 @@ impl GpuScene2D {
         true
     }
 
-    /// Appends a [`CircleInstance`] and returns its buffer index.
+    /// Inserts a [`CircleInstance`] in painter order (see [`insert_painter_ordered`]) and returns
+    /// its buffer index.
     #[inline]
     pub fn push_circle(&mut self, circle: CircleInstance) -> usize {
-        let idx = self.circles.len();
-        self.circles.push(circle);
+        let z = circle.z_order;
+        let idx = insert_painter_ordered(&mut self.circles, circle, z, |c| c.z_order);
         self.bump_geometry();
         idx
     }
 
-    /// Appends a [`RoundedRectInstance`] and returns its buffer index.
+    /// Inserts a [`RoundedRectInstance`] in painter order (see [`insert_painter_ordered`]) and
+    /// returns its buffer index.
     #[inline]
     pub fn push_rounded_rect(&mut self, rect: RoundedRectInstance) -> usize {
-        let idx = self.rects.len();
-        self.rects.push(rect);
+        let z = rect.z_order;
+        let idx = insert_painter_ordered(&mut self.rects, rect, z, |r| r.z_order);
         self.bump_geometry();
         idx
     }
 
-    /// Appends an [`EdgeInstance`] and returns its buffer index.
+    /// Inserts an [`EdgeInstance`] in painter order (see [`insert_painter_ordered`]) and returns
+    /// its buffer index.
     #[inline]
     pub fn push_edge(&mut self, edge: EdgeInstance) -> usize {
-        let idx = self.edges.len();
-        self.edges.push(edge);
+        let z = edge.z_order;
+        let idx = insert_painter_ordered(&mut self.edges, edge, z, |e| e.z_order);
         self.bump_geometry();
         idx
     }
@@ -398,36 +401,33 @@ impl GpuScene2D {
         ))
     }
 
-    /// Mutates the circle at `idx` in place, returning `false` if out of bounds.
+    /// Mutates the circle at `idx`, re-sorting it if `z_order` changed; `false` if out of bounds.
     pub fn update_circle(&mut self, idx: usize, f: impl FnOnce(&mut CircleInstance)) -> bool {
-        let Some(c) = self.circles.get_mut(idx) else {
+        if !update_painter_ordered(&mut self.circles, idx, f, |c| c.z_order) {
             return false;
-        };
-        f(c);
+        }
         self.bump_geometry();
         true
     }
 
-    /// Mutates the rounded rectangle at `idx` in place, returning `false` if out of bounds.
+    /// Mutates the rect at `idx`, re-sorting it if `z_order` changed; `false` if out of bounds.
     pub fn update_rounded_rect(
         &mut self,
         idx: usize,
         f: impl FnOnce(&mut RoundedRectInstance),
     ) -> bool {
-        let Some(r) = self.rects.get_mut(idx) else {
+        if !update_painter_ordered(&mut self.rects, idx, f, |r| r.z_order) {
             return false;
-        };
-        f(r);
+        }
         self.bump_geometry();
         true
     }
 
-    /// Mutates the edge at `idx` in place, returning `false` if out of bounds.
+    /// Mutates the edge at `idx`, re-sorting it if `z_order` changed; `false` if out of bounds.
     pub fn update_edge(&mut self, idx: usize, f: impl FnOnce(&mut EdgeInstance)) -> bool {
-        let Some(e) = self.edges.get_mut(idx) else {
+        if !update_painter_ordered(&mut self.edges, idx, f, |e| e.z_order) {
             return false;
-        };
-        f(e);
+        }
         self.bump_geometry();
         true
     }
@@ -532,4 +532,46 @@ impl GpuScene2D {
     fn bump_geometry(&mut self) {
         self.geometry_generation = self.geometry_generation.wrapping_add(1);
     }
+}
+
+/// Inserts `item` after every element whose `z_order` is `<= z` and returns its index.
+///
+/// Every buffer of [`GpuScene2D`] is kept in painter order: renderers draw instances in buffer
+/// order without a depth buffer, so a higher `z_order` paints on top and equal `z_order` keeps
+/// insertion order. Pushing in non-decreasing `z_order` appends in O(1); an out-of-order push
+/// shifts the later elements, which invalidates their previously returned indices.
+fn insert_painter_ordered<T>(
+    buf: &mut Vec<T>,
+    item: T,
+    z: f32,
+    z_of: impl Fn(&T) -> f32,
+) -> usize {
+    let idx = if buf.last().is_none_or(|last| z_of(last).total_cmp(&z).is_le()) {
+        buf.len()
+    } else {
+        buf.partition_point(|e| z_of(e).total_cmp(&z).is_le())
+    };
+    buf.insert(idx, item);
+    idx
+}
+
+/// Applies `f` to `buf[idx]` and, if it changed `z_order`, moves it back into painter order
+/// (see [`insert_painter_ordered`]). Returns `false` if `idx` is out of bounds.
+fn update_painter_ordered<T>(
+    buf: &mut Vec<T>,
+    idx: usize,
+    f: impl FnOnce(&mut T),
+    z_of: impl Fn(&T) -> f32,
+) -> bool {
+    let Some(item) = buf.get_mut(idx) else {
+        return false;
+    };
+    let before = z_of(item);
+    f(item);
+    let after = z_of(item);
+    if before.to_bits() != after.to_bits() {
+        let item = buf.remove(idx);
+        let _ = insert_painter_ordered(buf, item, after, &z_of);
+    }
+    true
 }

@@ -238,3 +238,170 @@ fn graph_layout_bridge_uploads_overview_and_focus_in_one_pass() {
     let fhit = scene.pick_world([fp.x, fp.y], 0.0).expect("hit focus");
     assert_eq!(fhit.id, PrimitiveId(fl.focus.raw()));
 }
+
+fn z_circle(id: u32, z: f32) -> CircleInstance {
+    let mut c = CircleInstance::new(
+        PrimitiveId(id),
+        [0.0, 0.0],
+        10.0,
+        ColorRgba32::WHITE,
+        ColorRgba32::TRANSPARENT,
+        0.0,
+    );
+    c.z_order = z;
+    c
+}
+
+fn circle_ids(scene: &GpuScene2D) -> Vec<u32> {
+    scene.circles().iter().map(|c| c.id).collect()
+}
+
+/// Renderers paint in buffer order without a depth buffer, so the buffer must be sorted by
+/// `z_order` (stable for ties) whatever order the primitives were pushed in.
+#[test]
+fn buffers_are_kept_in_painter_order() {
+    let mut scene = GpuScene2D::default();
+    // Interleaved pushes: leaf (1), cluster (0), leaf (1), nested cluster (0.5), cluster (0),
+    // NaN-free negative, and a tie with an earlier element.
+    for (id, z) in [
+        (1, 1.0),
+        (2, 0.0),
+        (3, 1.0),
+        (4, 0.5),
+        (5, 0.0),
+        (6, -1.0),
+        (7, 0.5),
+    ] {
+        let _ = scene.push_circle(z_circle(id, z));
+    }
+    assert_eq!(circle_ids(&scene), vec![6, 2, 5, 4, 7, 1, 3]);
+
+    // The returned index points at the inserted element.
+    let idx = scene.push_circle(z_circle(8, 0.25));
+    assert_eq!(scene.circles()[idx].id, 8);
+    assert_eq!(circle_ids(&scene), vec![6, 2, 5, 8, 4, 7, 1, 3]);
+
+    // Raising z_order through update moves the element above the ties it now joins.
+    let idx_of = |s: &GpuScene2D, id: u32| s.circles().iter().position(|c| c.id == id).unwrap();
+    let i2 = idx_of(&scene, 2);
+    assert!(scene.update_circle(i2, |c| c.z_order = 1.0));
+    assert_eq!(circle_ids(&scene), vec![6, 5, 8, 4, 7, 1, 3, 2]);
+    // Lowering moves it down; an update that keeps z_order keeps the position.
+    let i2 = idx_of(&scene, 2);
+    assert!(scene.update_circle(i2, |c| c.z_order = -2.0));
+    assert_eq!(circle_ids(&scene), vec![2, 6, 5, 8, 4, 7, 1, 3]);
+    assert!(scene.update_circle(4, |c| c.radius = 3.0));
+    assert_eq!(circle_ids(&scene), vec![2, 6, 5, 8, 4, 7, 1, 3]);
+    assert!(!scene.update_circle(99, |c| c.z_order = 0.0));
+
+    // Rects and edges obey the same rule.
+    let rect = |id: u32, z: f32| {
+        let mut r = RoundedRectInstance::new(
+            PrimitiveId(id),
+            [0.0, 0.0],
+            [1.0, 1.0],
+            0.0,
+            ColorRgba32::WHITE,
+            ColorRgba32::TRANSPARENT,
+            0.0,
+        );
+        r.z_order = z;
+        r
+    };
+    let _ = scene.push_rounded_rect(rect(1, 2.0));
+    let _ = scene.push_rounded_rect(rect(2, 1.0));
+    let ids: Vec<u32> = scene.rects().iter().map(|r| r.id).collect();
+    assert_eq!(ids, vec![2, 1]);
+    let _ = scene.push_line(
+        PrimitiveId(1),
+        [0.0, 0.0],
+        [1.0, 1.0],
+        1.0,
+        ColorRgba32::WHITE,
+    );
+    let idx = scene.push_line(
+        PrimitiveId(2),
+        [0.0, 0.0],
+        [1.0, 1.0],
+        1.0,
+        ColorRgba32::WHITE,
+    );
+    assert!(scene.update_edge(idx, |e| e.z_order = -5.0));
+    let ids: Vec<u32> = scene.edges().iter().map(|e| e.id).collect();
+    assert_eq!(ids, vec![2, 1]);
+}
+
+/// Regression (norm graph): a paragraph leaf whose index precedes its category cluster was
+/// painted behind it. Leaves must paint over every cluster, nested clusters over their parent.
+#[cfg(feature = "graph-layout")]
+#[test]
+fn overview_bridge_paints_leaves_over_clusters_and_nested_clusters_over_parents() {
+    use nativeview_gpu_canvas::bridge::graph_layout::{OverviewStyle, upload_overview_layout};
+    use nativeview_graph_layout::{Forest, Graph, OverviewParams, overview};
+
+    // Children are added before their parents get further children, and a nested cluster
+    // (sub) has a higher index than leaves of the root cluster.
+    let mut g = Graph::with_capacity(8, 0);
+    let root = g.add_node(None);
+    let leaf_a = g.add_node(Some(root));
+    let sub = g.add_node(Some(root));
+    let leaf_b = g.add_node(Some(sub));
+    let leaf_c = g.add_node(Some(sub));
+    let other = g.add_node(None);
+    let leaf_d = g.add_node(Some(other));
+
+    let forest = Forest::new(&g);
+    let ov = overview(&g, &forest, &OverviewParams::default());
+    let mut scene = GpuScene2D::default();
+    upload_overview_layout(
+        &mut scene,
+        &g,
+        &forest,
+        &ov,
+        None,
+        &OverviewStyle::default(),
+    );
+
+    let pos = |id: nativeview_graph_layout::NodeIndex| {
+        scene
+            .circles()
+            .iter()
+            .position(|c| c.id == id.raw())
+            .unwrap()
+    };
+    for leaf in [leaf_a, leaf_b, leaf_c, leaf_d] {
+        for cluster in [root, sub, other] {
+            assert!(
+                pos(leaf) > pos(cluster),
+                "leaf {leaf:?} painted under cluster {cluster:?}"
+            );
+        }
+    }
+    assert!(
+        pos(sub) > pos(root),
+        "nested cluster painted under its parent"
+    );
+    let z = scene
+        .circles()
+        .iter()
+        .map(|c| c.z_order)
+        .collect::<Vec<_>>();
+    assert!(
+        z.windows(2).all(|w| w[0] <= w[1]),
+        "buffer not in painter order: {z:?}"
+    );
+
+    // Picking inside the nested cluster away from its leaves returns the nested cluster.
+    let sp = ov.pos[sub.index()];
+    let sr = ov.radius[sub.index()];
+    let probe = [sp.x, sp.y + sr * 0.95];
+    let covered_by_leaf = [leaf_b, leaf_c].iter().any(|l| {
+        let p = ov.pos[l.index()];
+        let r = ov.radius[l.index()];
+        (p.x - probe[0]).hypot(p.y - probe[1]) <= r
+    });
+    if !covered_by_leaf {
+        let hit = scene.pick_world(probe, 0.0).expect("hit sub");
+        assert_eq!(hit.id, PrimitiveId(sub.raw()));
+    }
+}

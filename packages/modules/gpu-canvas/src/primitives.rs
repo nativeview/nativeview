@@ -177,7 +177,7 @@ pub struct CircleInstance {
     pub fill: [f32; 4],
     /// Stroke RGBA color `[r, g, b, a]`.
     pub stroke: [f32; 4],
-    /// Painter depth tie-breaker used during picking.
+    /// Painter depth: higher paints on top (the scene keeps buffers sorted by it) and wins picking.
     pub z_order: f32,
     /// Per-primitive minimum screen diameter in pixels before LOD culling.
     pub lod_min_px: f32,
@@ -236,7 +236,7 @@ pub struct RoundedRectInstance {
     pub corner_radius: f32,
     /// Stroke width in world units.
     pub stroke_width: f32,
-    /// Painter depth tie-breaker used during picking.
+    /// Painter depth: higher paints on top (the scene keeps buffers sorted by it) and wins picking.
     pub z_order: f32,
     /// Raw [`PrimitiveId`] handle for picking.
     pub id: u32,
@@ -304,7 +304,7 @@ pub struct EdgeInstance {
     pub opacity: f32,
     /// Stroke RGBA color `[r, g, b, a]`.
     pub color: [f32; 4],
-    /// Painter depth tie-breaker used during picking.
+    /// Painter depth: higher paints on top (the scene keeps buffers sorted by it) and wins picking.
     pub z_order: f32,
     /// Per-primitive minimum screen stroke width in pixels before LOD culling.
     pub lod_min_px: f32,
