@@ -196,9 +196,10 @@ if(WIN32)
     tests/d2d.cpp
     tests/d2d_parity.cpp
     tests/d2d_svg.cpp
+    tests/runtime_os_live.cpp
     tests/window_hooks.cpp
   )
-  target_link_libraries(nv_windows_shell_test PRIVATE uiautomationcore nativeview_accessibility_windows)
+  target_link_libraries(nv_windows_shell_test PRIVATE uiautomationcore ws2_32 nativeview_accessibility_windows)
   add_custom_command(TARGET nv_windows_shell_test POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
       "$<TARGET_FILE:nativeview_accessibility_windows>"

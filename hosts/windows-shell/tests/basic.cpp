@@ -384,6 +384,7 @@ void nv_test_win_controls_hwnd();
 void nv_test_win_direct2d();
 void nv_test_win_d2d_parity();
 void nv_test_win_direct2d_svg();
+void nv_test_win_runtime_os_live();
 void nv_test_win_window_hooks();
 #endif
 
@@ -415,6 +416,7 @@ int main() {
   nv_test_win_direct2d();
   nv_test_win_d2d_parity();
   nv_test_win_direct2d_svg();
+  nv_test_win_runtime_os_live();
   nv_test_win_window_hooks();
 #endif
   std::cout << "nv_windows_shell_test: ok\n";
