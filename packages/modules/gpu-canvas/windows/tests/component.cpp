@@ -189,47 +189,53 @@ int main() {
     ID2D1Factory* d2d = nullptr;
     ID2D1RenderTarget* rt = nullptr;
     CHECK(SUCCEEDED(::CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))));
-    CHECK(SUCCEEDED(wic->CreateBitmap(16u, 16u, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &wic_bmp)));
-    CHECK(SUCCEEDED(::D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &d2d)));
-    CHECK(SUCCEEDED(d2d->CreateWicBitmapRenderTarget(wic_bmp, D2D1::RenderTargetProperties(), &rt)));
-
-    std::vector<uint8_t> crimson(4u * 4u * 4u, 0u);
-    for (size_t i = 0u; i < crimson.size(); i += 4u) {
-      crimson[i + 0u] = 220u;  // R
-      crimson[i + 1u] = 40u;   // G
-      crimson[i + 2u] = 60u;   // B
-      crimson[i + 3u] = 255u;  // A
+    if (wic != nullptr) {
+      CHECK(SUCCEEDED(wic->CreateBitmap(16u, 16u, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &wic_bmp)));
     }
-    CpuFrameDescriptor live_desc{};
-    live_desc.surfaceId = 33u;
-    live_desc.width = 4u;
-    live_desc.height = 4u;
-    live_desc.strideBytes = 16u;
-    live_desc.pixelFormat = GpuSurfacePixelFormat::Rgba8;
-    live_desc.frameSeq = 2u;
-    host.publishCpuFrame(NvSurfaceToken{1u, 1u}, live_desc, crimson);
+    CHECK(SUCCEEDED(::D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &d2d)));
+    if (d2d != nullptr && wic_bmp != nullptr) {
+      CHECK(SUCCEEDED(d2d->CreateWicBitmapRenderTarget(wic_bmp, D2D1::RenderTargetProperties(), &rt)));
+    }
 
-    nv::win::WinPaintContext d2d_ctx{};
-    d2d_ctx.rt = rt;
-    d2d_ctx.factory = d2d;
-    rt->BeginDraw();
-    rt->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
-    CHECK(comp.paint(d2d_ctx, nid, NvLayoutRect{0.0f, 0.0f, 16.0f, 16.0f}));
-    CHECK(SUCCEEDED(rt->EndDraw()));
-    CHECK(comp.cached_bitmap_count() == 1u);
+    if (rt != nullptr && d2d != nullptr && wic_bmp != nullptr) {
+      std::vector<uint8_t> crimson(4u * 4u * 4u, 0u);
+      for (size_t i = 0u; i < crimson.size(); i += 4u) {
+        crimson[i + 0u] = 220u;  // R
+        crimson[i + 1u] = 40u;   // G
+        crimson[i + 2u] = 60u;   // B
+        crimson[i + 3u] = 255u;  // A
+      }
+      CpuFrameDescriptor live_desc{};
+      live_desc.surfaceId = 33u;
+      live_desc.width = 4u;
+      live_desc.height = 4u;
+      live_desc.strideBytes = 16u;
+      live_desc.pixelFormat = GpuSurfacePixelFormat::Rgba8;
+      live_desc.frameSeq = 2u;
+      host.publishCpuFrame(NvSurfaceToken{1u, 1u}, live_desc, crimson);
 
-    uint32_t bgra = 0u;
-    const WICRect probe{8, 8, 1, 1};
-    CHECK(SUCCEEDED(wic_bmp->CopyPixels(&probe, 4u, 4u, reinterpret_cast<BYTE*>(&bgra))));
-    // Premultiplied BGRA (0xAARRGGBB): A=255, R=220, G=40, B=60.
-    CHECK((bgra >> 24u) == 255u);
-    CHECK(((bgra >> 16u) & 0xFFu) == 220u);
-    CHECK(((bgra >> 8u) & 0xFFu) == 40u);
-    CHECK((bgra & 0xFFu) == 60u);
+      nv::win::WinPaintContext d2d_ctx{};
+      d2d_ctx.rt = rt;
+      d2d_ctx.factory = d2d;
+      rt->BeginDraw();
+      rt->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
+      CHECK(comp.paint(d2d_ctx, nid, NvLayoutRect{0.0f, 0.0f, 16.0f, 16.0f}));
+      CHECK(SUCCEEDED(rt->EndDraw()));
+      CHECK(comp.cached_bitmap_count() == 1u);
 
-    comp.prune_resources();
-    CHECK(comp.cached_bitmap_count() == 0u);
-    host.onSurfaceTeardown(NvSurfaceToken{1u, 1u});
+      uint32_t bgra = 0u;
+      const WICRect probe{8, 8, 1, 1};
+      CHECK(SUCCEEDED(wic_bmp->CopyPixels(&probe, 4u, 4u, reinterpret_cast<BYTE*>(&bgra))));
+      // Premultiplied BGRA (0xAARRGGBB): A=255, R=220, G=40, B=60.
+      CHECK((bgra >> 24u) == 255u);
+      CHECK(((bgra >> 16u) & 0xFFu) == 220u);
+      CHECK(((bgra >> 8u) & 0xFFu) == 40u);
+      CHECK((bgra & 0xFFu) == 60u);
+
+      comp.prune_resources();
+      CHECK(comp.cached_bitmap_count() == 0u);
+      host.onSurfaceTeardown(NvSurfaceToken{1u, 1u});
+    }
 
     if (rt != nullptr) rt->Release();
     if (d2d != nullptr) d2d->Release();
@@ -244,9 +250,15 @@ int main() {
   CHECK(comp.cached_bitmap_count() == 0u);
   CHECK(comp.surface_id_for(nid) == 33u);
 
+  // Portable regression: `clear()` must also drop pending dirty-surface flags so
+  // `has_live_paint()` returns false even when frames were published immediately before `clear()`.
+  cdesc.frameSeq = 3u;
+  host.publishCpuFrame(NvSurfaceToken{1u, 1u}, cdesc, px);
+  CHECK(comp.has_live_paint());
   comp.clear();
   CHECK(comp.surface_id_for(nid) == 0u);
   CHECK(!comp.has_live_paint());
+  host.onSurfaceTeardown(NvSurfaceToken{1u, 1u});
 
   // Destroying a component before its FrameStore removes its observer cleanly (no UAF).
   {
