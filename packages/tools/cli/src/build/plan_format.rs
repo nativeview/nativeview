@@ -24,9 +24,13 @@ use super::host_cache::{
     cmake_build_args, cmake_configure_args, host_cache_dir, modules_cache_key,
     prebuild_runtime_spec, prebuild_win_a11y_spec, HostShell,
 };
-use super::pipeline::{
-    app_cdylib_spec, app_wasm_spec, BuildTarget, BuiltAppArtifact, ResolvedBuildPlan,
+use super::pipeline::{app_cdylib_spec, app_wasm_spec, BuildTarget, ResolvedBuildPlan};
+use super::signing::apple::{resolve_apple_signing, ApplePlatform};
+use super::signing::plan::{
+    append_android_signing_plan, append_apple_signing_plan, append_linux_signing_plan,
+    append_windows_signing_plan,
 };
+use super::signing::OsEnv;
 
 /// Appends manifest-configured desktop shell flags (`--presence`, `--width`, `--height`).
 pub(crate) fn append_manifest_shell_args(args: &mut Vec<String>, manifest: &NvManifest) {
@@ -81,7 +85,7 @@ pub(crate) fn format_app_plan(
     plan: &ResolvedBuildPlan,
     run_opts: Option<PlanRunOptions<'_>>,
     ios_opts: &IosDeviceBuildOptions,
-) -> String {
+) -> Result<String, String> {
     let profile = if plan.release { "release" } else { "debug" };
     let info = app.manifest_app_info();
     let sdk_display = sdk_root
@@ -104,7 +108,7 @@ pub(crate) fn format_app_plan(
     match plan.target {
         BuildTarget::Macos | BuildTarget::Linux | BuildTarget::Windows => {
             if let Some(sdk) = sdk_root {
-                format_desktop_plan(&mut out, app, sdk, manifest, plan, profile, run_opts);
+                format_desktop_plan(&mut out, app, sdk, manifest, plan, profile, run_opts, ios_opts)?;
             }
         }
         BuildTarget::Web => {
@@ -129,7 +133,7 @@ pub(crate) fn format_app_plan(
         }
         BuildTarget::IosSim => {
             if let Some(sdk) = sdk_root {
-                format_ios_sim_plan(&mut out, app, sdk, manifest, plan, run_opts, ios_opts.pair_only);
+                format_ios_sim_plan(&mut out, app, sdk, manifest, plan, run_opts, ios_opts.pair_only)?;
             }
         }
         BuildTarget::Ios => {
@@ -139,14 +143,14 @@ pub(crate) fn format_app_plan(
         }
         BuildTarget::Android => {
             if let Some(sdk) = sdk_root {
-                format_android_plan(&mut out, app, sdk, manifest, plan, profile, run_opts, ios_opts.pair_only);
+                format_android_plan(&mut out, app, sdk, manifest, plan, profile, run_opts, ios_opts.pair_only)?;
             }
         }
         BuildTarget::WebPkg | BuildTarget::RnPkg | BuildTarget::NitroUiPkg => {
             out.push_str("[export] handled by export_pkg::format_export_plan.\n");
         }
     }
-    out
+    Ok(out)
 }
 
 fn format_ios_sim_plan(
@@ -157,7 +161,7 @@ fn format_ios_sim_plan(
     plan: &ResolvedBuildPlan,
     run_opts: Option<PlanRunOptions<'_>>,
     pair_only_flag: bool,
-) {
+) -> Result<(), String> {
     let profile = if plan.release { "release" } else { "debug" };
     let info = app.manifest_app_info();
     let min_ios = manifest.apple.min_ios.as_str();
@@ -224,9 +228,27 @@ fn format_ios_sim_plan(
         bundle.display(),
         binary.display(),
     ));
-    if !pair_only {
-        out.push_str(&format!("  dylib     {}/libnv_app.dylib\n", bundle.display()));
+    let sim_dylib = (!pair_only).then(|| bundle.join("libnv_app.dylib"));
+    if let Some(ref d) = sim_dylib {
+        out.push_str(&format!("  dylib     {}\n", d.display()));
     }
+    let sim_signing = resolve_apple_signing(
+        manifest,
+        &plan.signing,
+        None,
+        ApplePlatform::IosSim,
+        plan.release,
+        &app.manifest_dir,
+        &OsEnv,
+    )?;
+    append_apple_signing_plan(
+        out,
+        &sim_signing,
+        &bundle,
+        &bundle_id,
+        sim_dylib.as_deref(),
+        manifest.emit_ios_entitlements_plist_with_team(sim_signing.team_id.as_deref()).is_some(),
+    );
 
     if let Some(run) = run_opts {
         let dev = run.device.unwrap_or("<auto-booted-or-newest-iPhone>");
@@ -245,6 +267,7 @@ fn format_ios_sim_plan(
             bundle.display(),
         ));
     }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -257,7 +280,7 @@ fn format_android_plan(
     profile: &str,
     run_opts: Option<PlanRunOptions<'_>>,
     pair_only_flag: bool,
-) {
+) -> Result<(), String> {
     let info = app.manifest_app_info();
     let app_id = manifest
         .resolved_android_id(&info)
@@ -348,8 +371,19 @@ fn format_android_plan(
                 ks.display(),
                 apk_path.display(),
             ));
+            append_android_signing_plan(
+                out,
+                manifest,
+                &plan.signing,
+                &ks,
+                &apk_path,
+                plan.release,
+                &app.manifest_dir,
+                &OsEnv,
+            )?;
         }
         AndroidShell::Compose => {
+            let ks = android_debug_keystore(&app.target_directory);
             let proj = compose_project_dir(&app.target_directory, &app.lib_name);
             let gradlew = sdk_root.path().join("packages/backends/compose/gradlew");
             let task = if plan.release { "assembleRelease" } else { "assembleDebug" };
@@ -378,6 +412,16 @@ fn format_android_plan(
                 proj.display(),
                 apk_path.display(),
             ));
+            append_android_signing_plan(
+                out,
+                manifest,
+                &plan.signing,
+                &ks,
+                &apk_path,
+                plan.release,
+                &app.manifest_dir,
+                &OsEnv,
+            )?;
         }
     }
 
@@ -395,8 +439,10 @@ fn format_android_plan(
             apk_path.display(),
         ));
     }
+    Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn format_desktop_plan(
     out: &mut String,
     app: &AppContext,
@@ -405,7 +451,8 @@ fn format_desktop_plan(
     plan: &ResolvedBuildPlan,
     profile: &str,
     run_opts: Option<PlanRunOptions<'_>>,
-) {
+    ios_opts: &IosDeviceBuildOptions,
+) -> Result<(), String> {
     let info = app.manifest_app_info();
     let shell = plan.shell.unwrap_or(HostShell::Skia);
     let dll_suffix = match plan.target {
@@ -481,12 +528,32 @@ fn format_desktop_plan(
         let bundle_id = macos_bundle_id(manifest, &info, shell);
         let bundle = plan.out_dir.join(format!("{exe}.app"));
         let binary = bundle.join("Contents").join("MacOS").join(&exe);
+        let dylib = bundle.join("Contents/Frameworks/libnv_app.dylib");
         out.push_str(&format!(
-            "[3/3] macOS .app bundle\n  bundle    {}\n  bundle_id {bundle_id}\n  binary    {}\n  dylib     {}/Contents/Frameworks/libnv_app.dylib\n",
+            "[3/3] macOS .app bundle\n  bundle    {}\n  bundle_id {bundle_id}\n  binary    {}\n  dylib     {}\n",
             bundle.display(),
             binary.display(),
-            bundle.display(),
+            dylib.display(),
         ));
+        let mac_signing = resolve_apple_signing(
+            manifest,
+            &plan.signing,
+            ios_opts.team_id.as_deref(),
+            ApplePlatform::Macos,
+            plan.release,
+            &app.manifest_dir,
+            &OsEnv,
+        )?;
+        append_apple_signing_plan(
+            out,
+            &mac_signing,
+            &bundle,
+            &bundle_id,
+            Some(&dylib),
+            manifest
+                .emit_apple_entitlements_plist_with_team(mac_signing.team_id.as_deref())
+                .is_some(),
+        );
         if let Some(run) = run_opts {
             if should_direct_exec_macos(run.direct, run.shell_args) {
                 let extra = if run.shell_args.is_empty() {
@@ -519,6 +586,26 @@ fn format_desktop_plan(
             staged_exe.display(),
             staged_lib.display()
         ));
+        let staged_refs = [staged_exe.as_path(), staged_lib.as_path()];
+        if plan.target == BuildTarget::Windows {
+            append_windows_signing_plan(
+                out,
+                manifest,
+                &plan.signing,
+                &staged_refs,
+                &app.manifest_dir,
+                &OsEnv,
+            )?;
+        } else {
+            append_linux_signing_plan(
+                out,
+                manifest,
+                &plan.signing,
+                &staged_refs,
+                &app.manifest_dir,
+                &OsEnv,
+            )?;
+        }
         if let Some(run) = run_opts {
             let args = desktop_shell_launch_args(shell, &staged_lib, manifest, run.shell_args);
             out.push_str(&format!(
@@ -528,71 +615,5 @@ fn format_desktop_plan(
             ));
         }
     }
-}
-
-/// Formats the post-build artifact summary for non-export app targets.
-pub(crate) fn format_built_app_summary(built: &BuiltAppArtifact) -> String {
-    let mut summary = String::from("==> Build complete:\n");
-    match built {
-        BuiltAppArtifact::MacosApp { app_bundle, executable, dylib, bundle_id } => {
-            summary.push_str(&format!(
-                "    bundle:    {}\n    bundle_id: {bundle_id}\n    binary:    {}\n    dylib:     {}\n",
-                app_bundle.display(),
-                executable.display(),
-                dylib.display(),
-            ));
-        }
-        BuiltAppArtifact::IosSimApp { app_bundle, executable, dylib, bundle_id } => {
-            summary.push_str(&format!(
-                "    bundle:    {}\n    bundle_id: {bundle_id}\n    binary:    {}\n",
-                app_bundle.display(),
-                executable.display(),
-            ));
-            if let Some(d) = dylib {
-                summary.push_str(&format!("    dylib:     {}\n", d.display()));
-            }
-        }
-        BuiltAppArtifact::IosDeviceApp {
-            xcodeproj_dir,
-            app_bundle,
-            framework_dir,
-            bundle_id,
-            team_id,
-        } => {
-            summary.push_str(&format!(
-                "    xcodeproj: {}\n    bundle_id: {bundle_id}\n",
-                xcodeproj_dir.display(),
-            ));
-            if let Some(t) = team_id {
-                summary.push_str(&format!("    team_id:   {t}\n"));
-            }
-            if let Some(fw) = framework_dir {
-                summary.push_str(&format!("    framework: {}\n", fw.display()));
-            }
-            if let Some(b) = app_bundle {
-                summary.push_str(&format!("    bundle:    {}\n", b.display()));
-            }
-        }
-        BuiltAppArtifact::DesktopStaged { shell_binary, app_dylib, .. } => {
-            summary.push_str(&format!(
-                "    shell: {}\n    dylib: {}\n",
-                shell_binary.display(),
-                app_dylib.display(),
-            ));
-        }
-        BuiltAppArtifact::WebBundle { pwa_dir, extension_dir } => {
-            summary.push_str(&format!("    pwa: {}\n", pwa_dir.display()));
-            if let Some(ext) = extension_dir {
-                summary.push_str(&format!("    ext: {}\n", ext.display()));
-            }
-        }
-        BuiltAppArtifact::AndroidApk { apk_path, app_id, shell } => {
-            summary.push_str(&format!(
-                "    apk:    {}\n    app_id: {app_id}\n    shell:  {}\n",
-                apk_path.display(),
-                shell.as_str(),
-            ));
-        }
-    }
-    summary
+    Ok(())
 }

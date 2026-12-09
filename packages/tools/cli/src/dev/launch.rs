@@ -15,6 +15,7 @@ use crate::build::apple::ios_bundle::{build_ios_sim_app, launch_ios_sim_app};
 use crate::build::apple::ios_device::{build_ios_device_app, IosDeviceBuildOptions};
 use crate::build::host_cache::HostShell;
 use crate::build::pipeline::{detect_linux_default_shell, resolved_out_dir, BuildTarget};
+use crate::build::signing::SigningCliArgs;
 use crate::cargo_env::{AppContext, NvSdkRoot};
 
 use super::session::{discover_live_session, DevSessionInfo};
@@ -405,7 +406,15 @@ pub(crate) fn launch_paired_ios_target(
                 None,
                 &app.workspace_root,
             );
-            let built = build_ios_sim_app(app, sdk, manifest, &out_dir, false, true)?;
+            let built = build_ios_sim_app(
+                app,
+                sdk,
+                manifest,
+                &out_dir,
+                false,
+                true,
+                &SigningCliArgs::default(),
+            )?;
             launch_ios_sim_app(
                 &built.app_bundle,
                 &built.bundle_id,
@@ -445,7 +454,16 @@ pub(crate) fn launch_paired_android_target(
         None,
         &app.workspace_root,
     );
-    let built = build_android_apk(app, sdk, manifest, shell, &out_dir, false, true)?;
+    let built = build_android_apk(
+        app,
+        sdk,
+        manifest,
+        shell,
+        &out_dir,
+        false,
+        true,
+        &SigningCliArgs::default(),
+    )?;
     run_android_apk(&built.apk_path, &built.app_id, built.shell, device, Some(pair_uri))
 }
 

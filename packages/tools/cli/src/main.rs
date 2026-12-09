@@ -36,7 +36,7 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 
 use crate::add::AddArgs;
-use crate::build::{AppBuildOptions, AppRunOptions, XcframeworkOptions};
+use crate::build::{AppBuildOptions, AppRunOptions, SigningCliArgs, XcframeworkOptions};
 use crate::cache::CacheAction;
 use crate::cargo_env::sdk::CLI_VERSION;
 use crate::codegen::CodegenAction;
@@ -247,6 +247,8 @@ pub(crate) enum Commands {
         /// Print the deterministic build plan without invoking Cargo, CMake, Gradle, or packagers.
         #[arg(long, default_value_t = false)]
         dry_run: bool,
+        #[command(flatten)]
+        signing: SigningCliArgs,
     },
     /// Build and launch an NV app on desktop, iOS Simulator, physical iPhone (`devicectl`), Android (`adb`), or serve its Web PWA over localhost.
     Run {
@@ -298,6 +300,8 @@ pub(crate) enum Commands {
         /// Extra arguments passed through to the launched host shell (after `--`).
         #[arg(last = true, value_name = "SHELL_ARGS")]
         shell_args: Vec<String>,
+        #[command(flatten)]
+        signing: SigningCliArgs,
     },
     /// Build Apple Tier-3 staticlib targets (`tvos`, `tvos-sim`, `visionos`, `visionos-sim`, `watchos`, `watchos-sim`) and `.xcframework` bundles.
     Xcframework {
@@ -538,17 +542,17 @@ fn main() {
         }),
         Commands::Build {
             app_path, package, target, shell, kit, platforms, release, out, sdk_root,
-            team, pair_only, xcode_only, open, dry_run,
+            team, pair_only, xcode_only, open, dry_run, signing,
         } => build::cmd_build(AppBuildOptions {
             app_path, package, target, shell, kit, platforms, release, out, sdk_root,
-            team, pair_only, xcode_only, open, dry_run,
+            team, pair_only, xcode_only, open, dry_run, signing,
         }),
         Commands::Run {
             app_path, package, target, shell, release, sdk_root, http_port, direct,
-            device, team, headless, pair_only, pair_uri, pair_dev, dry_run, shell_args,
+            device, team, headless, pair_only, pair_uri, pair_dev, dry_run, shell_args, signing,
         } => build::cmd_run(AppRunOptions {
             app_path, package, target, shell, release, sdk_root, http_port, direct,
-            device, team, headless, pair_only, pair_uri, pair_dev, dry_run, shell_args,
+            device, team, headless, pair_only, pair_uri, pair_dev, dry_run, shell_args, signing,
         }),
         Commands::Xcframework {
             targets, package, lib_name, release, toolchain, xcframework, headers, target_dir, dry_run,

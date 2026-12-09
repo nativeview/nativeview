@@ -19,6 +19,8 @@ use crate::build::host_cache::{
     cmake_build_args, cmake_build_type, expected_cmake_generator, has_ninja_on_path,
     locate_cmake_shell_binary, modules_cache_key, push_apple_clang_pins, reset_stale_cmake_cache,
 };
+use crate::build::signing::apple::{resolve_apple_signing, ApplePlatform, ResolvedAppleSigning};
+use crate::build::signing::{OsEnv, SigningCliArgs};
 use crate::cargo_env::{build_artifact, AppContext, ArtifactKind, BuildArtifactSpec, NvSdkRoot};
 
 pub(crate) const IOS_SIM_RUST_TARGET: &str = "aarch64-apple-ios-sim";
@@ -425,6 +427,7 @@ pub(crate) fn package_ios_sim_app_bundle(
     info: &ManifestAppInfo,
     shell_binary: &Path,
     app_dylib: Option<&Path>,
+    signing: &ResolvedAppleSigning,
 ) -> Result<IosSimBundleOutput, String> {
     let executable = manifest.resolved_executable(info);
     let bundle_id = manifest.resolved_id(info);
@@ -474,7 +477,7 @@ pub(crate) fn package_ios_sim_app_bundle(
         .map_err(|e| format!("failed to write '{}': {e}", plist_path.display()))?;
     run_checked("plutil", &["-lint".to_owned(), plist_path.display().to_string()])?;
 
-    let ent_xml = manifest.emit_ios_entitlements_plist();
+    let ent_xml = manifest.emit_ios_entitlements_plist_with_team(signing.team_id.as_deref());
     sign_apple_bundle(
         out_dir,
         &app_bundle,
@@ -482,6 +485,7 @@ pub(crate) fn package_ios_sim_app_bundle(
         &bundle_id,
         dylib_path.as_deref(),
         ent_xml.as_deref(),
+        signing,
     )?;
 
     Ok(IosSimBundleOutput { app_bundle, executable_path, dylib_path, plist_path, bundle_id })
@@ -496,7 +500,17 @@ pub(crate) fn build_ios_sim_app(
     out_dir: &Path,
     release: bool,
     pair_only: bool,
+    signing_cli: &SigningCliArgs,
 ) -> Result<IosSimBundleOutput, String> {
+    let signing = resolve_apple_signing(
+        manifest,
+        signing_cli,
+        None,
+        ApplePlatform::IosSim,
+        release,
+        &app.manifest_dir,
+        &OsEnv,
+    )?;
     ensure_ios_sim_target_installed()?;
     let sdkroot = resolve_iphonesimulator_sdkroot()?;
     let min_ios = manifest.apple.min_ios.as_str();
@@ -521,8 +535,8 @@ pub(crate) fn build_ios_sim_app(
         &sdkroot,
     )?;
     let info = app.manifest_app_info();
-    println!("==> Packaging iOS Simulator .app bundle...");
-    package_ios_sim_app_bundle(out_dir, manifest, &info, &shell_bin, dylib.as_deref())
+    println!("==> Packaging iOS Simulator .app bundle (signing: {})...", signing.mode_summary());
+    package_ios_sim_app_bundle(out_dir, manifest, &info, &shell_bin, dylib.as_deref(), &signing)
 }
 
 /// Resolves an iOS Simulator device, boots it, optionally opens Simulator/DeviceHub GUI,

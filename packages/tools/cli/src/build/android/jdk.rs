@@ -3,7 +3,7 @@
 //! Eclipse OpenJ9 crashes Android `d8` with a Scavenger GC stack-slot assertion (`docs/UPSTREAM.md`),
 //! and Gradle 8.11.1 / AGP 8.8.2 require a HotSpot/JBR JDK 17–23 with `javac` + `keytool`.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -288,16 +288,25 @@ pub(crate) fn discover_jdk(req: JdkRequirement) -> Result<SelectedJdk, String> {
     select_jdk(default_probe.as_ref(), &probes, req)
 }
 
-/// Applies the selected JDK's `JAVA_HOME` and prepends `<JAVA_HOME>/bin` to `PATH` on `cmd`.
-pub(crate) fn apply_jdk_env(cmd: &mut Command, jdk: &SelectedJdk) {
+/// Returns `JAVA_HOME` and prepended `PATH` entries for `jdk` as a map.
+pub(crate) fn jdk_env_map(jdk: &SelectedJdk) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
     if let Some(home) = &jdk.java_home {
-        cmd.env("JAVA_HOME", home);
+        map.insert("JAVA_HOME".to_owned(), home.display().to_string());
         let bin = home.join("bin");
         let existing = env::var_os("PATH").unwrap_or_default();
         let mut paths = vec![bin];
         paths.extend(env::split_paths(&existing));
         if let Ok(joined) = env::join_paths(paths) {
-            cmd.env("PATH", joined);
+            map.insert("PATH".to_owned(), joined.to_string_lossy().into_owned());
         }
+    }
+    map
+}
+
+/// Applies the selected JDK's `JAVA_HOME` and prepends `<JAVA_HOME>/bin` to `PATH` on `cmd`.
+pub(crate) fn apply_jdk_env(cmd: &mut Command, jdk: &SelectedJdk) {
+    for (k, v) in jdk_env_map(jdk) {
+        cmd.env(k, v);
     }
 }

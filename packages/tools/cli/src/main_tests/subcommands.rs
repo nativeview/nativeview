@@ -188,6 +188,55 @@ fn cli_parses_codegen_docs_build_run_sdk_and_errors() {
     match Cli::try_parse_from([
         "nv",
         "build",
+        "--target",
+        "macos",
+        "--release",
+        "--sign-mode",
+        "release",
+        "--sign-identity",
+        "Developer ID Application: Example Corp",
+        "--provisioning-profile",
+        "profiles/app.provisionprofile",
+        "--notarize",
+        "--keystore",
+        "keys/app.jks",
+        "--key-alias",
+        "upload",
+        "--pfx",
+        "certs/app.pfx",
+        "--cert-thumbprint",
+        "0123456789ABCDEF0123456789ABCDEF01234567",
+        "--timestamp-url",
+        "https://tsa.example.invalid/rfc3161",
+        "--gpg-key",
+        "ABCDEF0123456789",
+        "--dry-run",
+    ])
+    .unwrap()
+    .command
+    {
+        Commands::Build { signing, dry_run, .. } => {
+            assert!(dry_run);
+            assert_eq!(signing.sign_mode.as_deref(), Some("release"));
+            assert_eq!(signing.sign_identity.as_deref(), Some("Developer ID Application: Example Corp"));
+            assert_eq!(signing.provisioning_profile, Some(PathBuf::from("profiles/app.provisionprofile")));
+            assert!(signing.notarize);
+            assert_eq!(signing.keystore, Some(PathBuf::from("keys/app.jks")));
+            assert_eq!(signing.key_alias.as_deref(), Some("upload"));
+            assert_eq!(signing.pfx, Some(PathBuf::from("certs/app.pfx")));
+            assert_eq!(
+                signing.cert_thumbprint.as_deref(),
+                Some("0123456789ABCDEF0123456789ABCDEF01234567")
+            );
+            assert_eq!(signing.timestamp_url.as_deref(), Some("https://tsa.example.invalid/rfc3161"));
+            assert_eq!(signing.gpg_key.as_deref(), Some("ABCDEF0123456789"));
+        }
+        _ => panic!("expected Build with signing args"),
+    }
+
+    match Cli::try_parse_from([
+        "nv",
+        "build",
         "packages/modules/camera/example",
         "--target",
         "ios",

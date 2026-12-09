@@ -4,9 +4,11 @@
 //! - `Contents/MacOS/<Executable>`          (real Mach-O shell binary, chmod 0755)
 //! - `Contents/Frameworks/libnv_app.dylib` (app cdylib with `@rpath/libnv_app.dylib` install_name)
 //! - `Contents/Info.plist`                  (generated from `nativeview.toml`, linted via `plutil -lint`)
+//! - `Contents/embedded.provisionprofile`   (optional, copied when provisioning profile is configured)
 //!
-//! Signed bottom-up with ad-hoc `codesign` (dylib first, then `.app` with `--identifier` and
-//! optional entitlements) and verified with `codesign --verify --deep --strict`.
+//! Signed bottom-up via `crate::build::signing::apple` (ad-hoc by default, or real certificate
+//! signing with `--options runtime` / `--timestamp` + optional notarization/stapling) and verified
+//! with `codesign --verify --deep --strict`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -17,6 +19,11 @@ use nativeview_abi::xxh64;
 use nativeview_cli::manifest::{ManifestAppInfo, NvManifest};
 
 use crate::build::host_cache::HostShell;
+use crate::build::signing::apple::{
+    apple_signing_stamp_bytes, resolve_apple_signing, sign_apple_bundle_with_config, ApplePlatform,
+    ResolvedAppleMode, ResolvedAppleSigning,
+};
+use crate::build::signing::{OsEnv, SigningCliArgs, SigningOutcome};
 
 const DEV_BUNDLE_STAMP_SEED: u64 = 0x4E56_4544_4556_4231;
 
@@ -53,16 +60,6 @@ pub(crate) fn macos_bundle_id(
     }
 }
 
-struct TempFileGuard(Option<PathBuf>);
-
-impl Drop for TempFileGuard {
-    fn drop(&mut self) {
-        if let Some(p) = self.0.take() {
-            let _ = fs::remove_file(p);
-        }
-    }
-}
-
 pub(crate) fn run_checked(program: &str, args: &[String]) -> Result<(), String> {
     let out = Command::new(program)
         .args(args)
@@ -94,8 +91,9 @@ pub(crate) fn set_mode(_path: &Path, _mode: u32) -> Result<(), String> {
     Ok(())
 }
 
-/// Ad-hoc signs an Apple `.app` bundle bottom-up (optional embedded dylib first, then the `.app`
-/// with `--identifier` and optional linted entitlements) and verifies with `--deep --strict`.
+/// Signs an Apple `.app` bundle bottom-up using `signing` (ad-hoc by default, or certificate
+/// signing + hardened runtime + timestamp + provisioning profile + optional notarization) and
+/// verifies with `codesign --verify --deep --strict`.
 pub(crate) fn sign_apple_bundle(
     out_dir: &Path,
     app_bundle: &Path,
@@ -103,58 +101,17 @@ pub(crate) fn sign_apple_bundle(
     bundle_id: &str,
     dylib_path: Option<&Path>,
     entitlements_xml: Option<&str>,
-) -> Result<(), String> {
-    let ent_guard = match entitlements_xml {
-        Some(ent_xml) => {
-            let tmp_ent = out_dir.join(format!(
-                ".{executable}.entitlements-{}.plist",
-                std::process::id()
-            ));
-            fs::write(&tmp_ent, ent_xml)
-                .map_err(|e| format!("failed to write '{}': {e}", tmp_ent.display()))?;
-            let guard = TempFileGuard(Some(tmp_ent.clone()));
-            run_checked("plutil", &["-lint".to_owned(), tmp_ent.display().to_string()])?;
-            guard
-        }
-        None => TempFileGuard(None),
-    };
-
-    if let Some(dylib) = dylib_path {
-        run_checked(
-            "codesign",
-            &[
-                "--force".to_owned(),
-                "--sign".to_owned(),
-                "-".to_owned(),
-                dylib.display().to_string(),
-            ],
-        )?;
-    }
-
-    let mut app_sign_args = vec![
-        "--force".to_owned(),
-        "--sign".to_owned(),
-        "-".to_owned(),
-        "--identifier".to_owned(),
-        bundle_id.to_owned(),
-    ];
-    if let Some(ent_path) = ent_guard.0.as_ref() {
-        app_sign_args.push("--entitlements".to_owned());
-        app_sign_args.push(ent_path.display().to_string());
-    }
-    app_sign_args.push(app_bundle.display().to_string());
-    run_checked("codesign", &app_sign_args)?;
-    run_checked(
-        "codesign",
-        &[
-            "--verify".to_owned(),
-            "--deep".to_owned(),
-            "--strict".to_owned(),
-            app_bundle.display().to_string(),
-        ],
-    )?;
-    drop(ent_guard);
-    Ok(())
+    signing: &ResolvedAppleSigning,
+) -> Result<SigningOutcome, String> {
+    sign_apple_bundle_with_config(
+        out_dir,
+        app_bundle,
+        executable,
+        bundle_id,
+        dylib_path,
+        entitlements_xml,
+        signing,
+    )
 }
 
 /// Packages `shell_binary` and `app_dylib` into a real signed Mach-O `<Executable>.app` bundle.
@@ -165,18 +122,29 @@ pub(crate) fn package_macos_app_bundle(
     shell: HostShell,
     shell_binary: &Path,
     app_dylib: &Path,
+    signing: &ResolvedAppleSigning,
 ) -> Result<MacosBundleOutput, String> {
-    package_macos_app_bundle_inner(out_dir, manifest, info, shell, shell_binary, Some(app_dylib))
+    package_macos_app_bundle_inner(
+        out_dir,
+        manifest,
+        info,
+        shell,
+        shell_binary,
+        Some(app_dylib),
+        signing,
+    )
 }
 
 /// Computes a deterministic 16-hex cache stamp for a dev macOS `.app` bundle from `shell_binary`
-/// size/mtime, `executable`, `bundle_id`, `Info.plist`, and optional entitlements plist.
+/// size/mtime, `executable`, `bundle_id`, `Info.plist`, optional entitlements plist, and optional
+/// Apple signing state (identity + provisioning profile / entitlements file hash).
 pub(crate) fn compute_dev_bundle_stamp(
     executable: &str,
     bundle_id: &str,
     shell_binary: &Path,
     plist_xml: &str,
     ent_xml: Option<&str>,
+    signing_stamp: Option<&[u8]>,
 ) -> Result<String, String> {
     let meta = fs::metadata(shell_binary).map_err(|e| {
         format!("failed to stat shell binary '{}': {e}", shell_binary.display())
@@ -187,7 +155,11 @@ pub(crate) fn compute_dev_bundle_stamp(
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map_or(0u128, |d| d.as_nanos());
     let mut buf = Vec::with_capacity(
-        64 + executable.len() + bundle_id.len() + plist_xml.len() + ent_xml.map_or(0, str::len),
+        64 + executable.len()
+            + bundle_id.len()
+            + plist_xml.len()
+            + ent_xml.map_or(0, str::len)
+            + signing_stamp.map_or(0, <[u8]>::len),
     );
     buf.extend_from_slice(&meta.len().to_le_bytes());
     buf.extend_from_slice(&mtime_nanos.to_le_bytes());
@@ -204,6 +176,13 @@ pub(crate) fn compute_dev_bundle_stamp(
     } else {
         buf.push(0);
     }
+    if let Some(sig) = signing_stamp {
+        buf.push(1);
+        buf.extend_from_slice(&(sig.len() as u64).to_le_bytes());
+        buf.extend_from_slice(sig);
+    } else {
+        buf.push(0);
+    }
     Ok(format!("{:016x}", xxh64(&buf, DEV_BUNDLE_STAMP_SEED)))
 }
 
@@ -212,21 +191,41 @@ pub(crate) fn compute_dev_bundle_stamp(
 /// Returns `(executable_path, reused_from_cache)`.
 pub(crate) fn package_or_reuse_macos_dev_bundle(
     out_dir: &Path,
+    manifest_dir: &Path,
     manifest: &NvManifest,
     info: &ManifestAppInfo,
     shell: HostShell,
     shell_binary: &Path,
 ) -> Result<(PathBuf, bool), String> {
+    let signing = resolve_apple_signing(
+        manifest,
+        &SigningCliArgs::default(),
+        None,
+        ApplePlatform::Macos,
+        false,
+        manifest_dir,
+        &OsEnv,
+    )
+    .unwrap_or_else(|_| ResolvedAppleSigning {
+        platform: ApplePlatform::Macos,
+        mode: ResolvedAppleMode::Adhoc,
+        team_id: manifest.apple.team_id.clone(),
+        provisioning_profile: None,
+        entitlements_file: None,
+        notarize: None,
+    });
     let executable = manifest.resolved_executable(info);
     let bundle_id = macos_bundle_id(manifest, info, shell);
     let plist_xml = manifest.emit_macos_info_plist(info, Some(&bundle_id));
-    let ent_xml = manifest.emit_apple_entitlements_plist();
+    let ent_xml = manifest.emit_apple_entitlements_plist_with_team(signing.team_id.as_deref());
+    let signing_bytes = apple_signing_stamp_bytes(&signing)?;
     let stamp = compute_dev_bundle_stamp(
         &executable,
         &bundle_id,
         shell_binary,
         &plist_xml,
         ent_xml.as_deref(),
+        Some(&signing_bytes),
     )?;
 
     let app_bundle = out_dir.join(format!("{executable}.app"));
@@ -242,7 +241,15 @@ pub(crate) fn package_or_reuse_macos_dev_bundle(
         return Ok((executable_path, true));
     }
 
-    let bundle = package_macos_app_bundle_inner(out_dir, manifest, info, shell, shell_binary, None)?;
+    let bundle = package_macos_app_bundle_inner(
+        out_dir,
+        manifest,
+        info,
+        shell,
+        shell_binary,
+        None,
+        &signing,
+    )?;
     fs::write(&stamp_path, format!("{stamp}\n"))
         .map_err(|e| format!("failed to write '{}': {e}", stamp_path.display()))?;
     Ok((bundle.executable_path, false))
@@ -255,6 +262,7 @@ fn package_macos_app_bundle_inner(
     shell: HostShell,
     shell_binary: &Path,
     app_dylib: Option<&Path>,
+    signing: &ResolvedAppleSigning,
 ) -> Result<MacosBundleOutput, String> {
     let executable = manifest.resolved_executable(info);
     let bundle_id = macos_bundle_id(manifest, info, shell);
@@ -315,16 +323,20 @@ fn package_macos_app_bundle_inner(
         .map_err(|e| format!("failed to write '{}': {e}", plist_path.display()))?;
     run_checked("plutil", &["-lint".to_owned(), plist_path.display().to_string()])?;
 
-    // 4. Ad-hoc sign bottom-up (dylib first when present, then `.app` bundle) and verify strictly.
-    let ent_xml = manifest.emit_apple_entitlements_plist();
-    sign_apple_bundle(
+    // 4. Sign bottom-up (nested frameworks/dylibs first, then `.app`), verify, and optionally notarize.
+    let ent_xml = manifest.emit_apple_entitlements_plist_with_team(signing.team_id.as_deref());
+    let outcome = sign_apple_bundle(
         out_dir,
         &app_bundle,
         &executable,
         &bundle_id,
         app_dylib.map(|_| dylib_path.as_path()),
         ent_xml.as_deref(),
+        signing,
     )?;
+    for note in &outcome.notes {
+        println!("==> Apple signing: {note}");
+    }
 
     Ok(MacosBundleOutput { app_bundle, executable_path, dylib_path, plist_path, bundle_id })
 }

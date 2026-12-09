@@ -6,7 +6,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub(crate) use super::jdk::{apply_jdk_env, discover_jdk, jdk_tool, JdkRequirement, SelectedJdk};
+pub(crate) use super::jdk::{
+    apply_jdk_env, discover_jdk, jdk_env_map, jdk_tool, JdkRequirement, SelectedJdk,
+};
 #[cfg(test)]
 pub(crate) use super::jdk::{parse_java_version_output, select_jdk, JavaVersionInfo, JdkProbe};
 use crate::build::host_cache::has_ninja_on_path;

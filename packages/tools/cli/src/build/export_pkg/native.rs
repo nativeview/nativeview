@@ -26,6 +26,9 @@ use super::{
 };
 use crate::build::host_cache::modules_cache_key;
 use crate::build::pipeline::{BuildTarget, ResolvedBuildPlan};
+use crate::build::signing::apple::{resolve_apple_signing, sign_apple_xcframework, ApplePlatform};
+use crate::build::signing::plan::append_xcframework_signing_plan;
+use crate::build::signing::{OsEnv, SigningCliArgs};
 use crate::cargo_env::{AppContext, NvSdkRoot};
 
 fn validate_export_host_modules(app: &AppContext, target: BuildTarget) -> Result<(), String> {
@@ -54,12 +57,13 @@ pub(crate) fn format_rn_pkg_plan(
     ctx: &ExportContext,
     plan: &ResolvedBuildPlan,
     platforms: &ExportPlatformSelection,
-) -> String {
+) -> Result<String, String> {
     format_mobile_pkg_plan(&MobilePkgPlanSpec {
         heading: "rn-pkg (React Native Fabric, peer @nativeview/rn, zero Jetpack Compose)",
         runtime_peer: "@nativeview/rn (NativeViewReactNative pod + :nativeview_rn Gradle subproject)",
         app,
         sdk_root,
+        manifest,
         min_ios: manifest.apple.resolved_rn_min_ios(),
         ctx,
         plan,
@@ -90,7 +94,7 @@ pub(crate) fn format_nitro_ui_pkg_plan(
     ctx: &ExportContext,
     plan: &ResolvedBuildPlan,
     platforms: &ExportPlatformSelection,
-) -> String {
+) -> Result<String, String> {
     let nitro_pkg = format!(
         "com.margelo.nitro.{}",
         ctx.android_package
@@ -102,6 +106,7 @@ pub(crate) fn format_nitro_ui_pkg_plan(
         runtime_peer: "@nativeview/nitro-ui (../app-nativeviewhost SwiftPM + :runtime Android host kit)",
         app,
         sdk_root,
+        manifest,
         min_ios: manifest.apple.resolved_nitro_min_ios(),
         ctx,
         plan,
@@ -123,6 +128,7 @@ struct MobilePkgPlanSpec<'a> {
     runtime_peer: &'a str,
     app: &'a AppContext,
     sdk_root: &'a NvSdkRoot,
+    manifest: &'a NvManifest,
     min_ios: &'a str,
     ctx: &'a ExportContext,
     plan: &'a ResolvedBuildPlan,
@@ -130,12 +136,13 @@ struct MobilePkgPlanSpec<'a> {
     codegen_outputs: &'a [String],
 }
 
-fn format_mobile_pkg_plan(spec: &MobilePkgPlanSpec<'_>) -> String {
+fn format_mobile_pkg_plan(spec: &MobilePkgPlanSpec<'_>) -> Result<String, String> {
     let MobilePkgPlanSpec {
         heading,
         runtime_peer,
         app,
         sdk_root,
+        manifest,
         min_ios,
         ctx,
         plan,
@@ -191,6 +198,18 @@ fn format_mobile_pkg_plan(spec: &MobilePkgPlanSpec<'_>) -> String {
             min_ios,
         },
     );
+    if platforms.has_ios() {
+        let xcf_out = plan.out_dir.join("ios").join(format!("{framework_name}.xcframework"));
+        append_xcframework_signing_plan(
+            &mut out,
+            manifest,
+            &plan.signing,
+            &xcf_out,
+            plan.release,
+            &app.manifest_dir,
+            &OsEnv,
+        )?;
+    }
 
     out.push_str("[3/3] Android component cdylib (.so only; libnv_android_shell.so lives in kit)\n");
     if platforms.android_abis.is_empty() {
@@ -212,10 +231,45 @@ fn format_mobile_pkg_plan(spec: &MobilePkgPlanSpec<'_>) -> String {
             ));
         }
     }
-    out
+    Ok(out)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn maybe_sign_export_xcframework(
+    app: &AppContext,
+    manifest: &NvManifest,
+    ctx: &ExportContext,
+    out_dir: &Path,
+    release: bool,
+    platforms: &ExportPlatformSelection,
+    signing_cli: &SigningCliArgs,
+    notes: &mut Vec<String>,
+) -> Result<(), String> {
+    if !platforms.has_ios() {
+        return Ok(());
+    }
+    let framework_name = ios_core_framework_name(&ctx.ios_module_name);
+    let xcf_out = out_dir.join("ios").join(format!("{framework_name}.xcframework"));
+    if !xcf_out.is_dir() {
+        return Ok(());
+    }
+    let resolved = resolve_apple_signing(
+        manifest,
+        signing_cli,
+        None,
+        ApplePlatform::Xcframework,
+        release,
+        &app.manifest_dir,
+        &OsEnv,
+    )?;
+    if let Some(note) = sign_apple_xcframework(&xcf_out, &resolved)? {
+        notes.push(note);
+    }
+    Ok(())
 }
 
 /// Executes a live `--target rn-pkg` build into `out_dir`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_rn_pkg(
     app: &AppContext,
     sdk_root: &NvSdkRoot,
@@ -224,6 +278,7 @@ pub(crate) fn build_rn_pkg(
     out_dir: &Path,
     release: bool,
     platforms: &ExportPlatformSelection,
+    signing_cli: &SigningCliArgs,
 ) -> Result<BuiltExportPackage, String> {
     validate_export_host_modules(app, BuildTarget::RnPkg)?;
     prepare_clean_out_dir(out_dir, app, sdk_root)?;
@@ -273,7 +328,7 @@ pub(crate) fn build_rn_pkg(
         &emit_android_library_manifest_xml()?,
     )?;
 
-    let notes = build_component_mobile_native_libs(&ComponentMobileLibsBuild {
+    let mut notes = build_component_mobile_native_libs(&ComponentMobileLibsBuild {
         app,
         manifest,
         ctx,
@@ -282,6 +337,7 @@ pub(crate) fn build_rn_pkg(
         platforms,
         min_ios: manifest.apple.resolved_rn_min_ios(),
     })?;
+    maybe_sign_export_xcframework(app, manifest, ctx, out_dir, release, platforms, signing_cli, &mut notes)?;
 
     Ok(BuiltExportPackage {
         target: BuildTarget::RnPkg,
@@ -294,6 +350,7 @@ pub(crate) fn build_rn_pkg(
 }
 
 /// Executes a live `--target nitro-ui-pkg` build into `out_dir`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_nitro_ui_pkg(
     app: &AppContext,
     sdk_root: &NvSdkRoot,
@@ -302,6 +359,7 @@ pub(crate) fn build_nitro_ui_pkg(
     out_dir: &Path,
     release: bool,
     platforms: &ExportPlatformSelection,
+    signing_cli: &SigningCliArgs,
 ) -> Result<BuiltExportPackage, String> {
     validate_export_host_modules(app, BuildTarget::NitroUiPkg)?;
     prepare_clean_out_dir(out_dir, app, sdk_root)?;
@@ -338,7 +396,7 @@ pub(crate) fn build_nitro_ui_pkg(
         &emit_nitro_android_build_gradle()?,
     )?;
 
-    let notes = build_component_mobile_native_libs(&ComponentMobileLibsBuild {
+    let mut notes = build_component_mobile_native_libs(&ComponentMobileLibsBuild {
         app,
         manifest,
         ctx,
@@ -347,6 +405,7 @@ pub(crate) fn build_nitro_ui_pkg(
         platforms,
         min_ios: manifest.apple.resolved_nitro_min_ios(),
     })?;
+    maybe_sign_export_xcframework(app, manifest, ctx, out_dir, release, platforms, signing_cli, &mut notes)?;
 
     Ok(BuiltExportPackage {
         target: BuildTarget::NitroUiPkg,

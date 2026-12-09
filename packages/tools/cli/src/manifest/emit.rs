@@ -196,12 +196,25 @@ pub(super) fn emit_ios_info_plist(
 }
 
 fn is_ios_compatible_entitlement(key: &str) -> bool {
+    if key == "com.apple.application-identifier" {
+        return false;
+    }
     !key.starts_with("com.apple.security.") || key == "com.apple.security.application-groups"
+}
+
+fn expand_apple_entitlement_prefixes(raw: &str, team_id: Option<&str>) -> String {
+    let Some(tid) = team_id.map(str::trim).filter(|s| !s.is_empty()) else {
+        return raw.to_owned();
+    };
+    let prefix = format!("{tid}.");
+    raw.replace("$(AppIdentifierPrefix)", &prefix)
+        .replace("$(TeamIdentifierPrefix)", &prefix)
 }
 
 pub(super) fn emit_apple_entitlements_plist(
     manifest: &NvManifest,
     ios_only: bool,
+    team_id: Option<&str>,
 ) -> Option<String> {
     let entries: Vec<(&String, &EntitlementValue)> = manifest
         .apple
@@ -221,11 +234,15 @@ pub(super) fn emit_apple_entitlements_plist(
     for (k, v) in entries {
         match v {
             EntitlementValue::Bool(b) => push_plist_bool(&mut out, "  ", k, *b),
-            EntitlementValue::String(s) => push_plist_str(&mut out, "  ", k, s),
+            EntitlementValue::String(s) => {
+                let expanded = expand_apple_entitlement_prefixes(s, team_id);
+                push_plist_str(&mut out, "  ", k, &expanded);
+            }
             EntitlementValue::Array(items) => {
                 out.push_str(&format!("  <key>{}</key>\n  <array>\n", xml_escape(k)));
                 for item in items {
-                    out.push_str(&format!("    <string>{}</string>\n", xml_escape(item)));
+                    let expanded = expand_apple_entitlement_prefixes(item, team_id);
+                    out.push_str(&format!("    <string>{}</string>\n", xml_escape(&expanded)));
                 }
                 out.push_str("  </array>\n");
             }

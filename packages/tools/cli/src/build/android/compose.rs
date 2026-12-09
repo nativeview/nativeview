@@ -205,9 +205,21 @@ pub(crate) fn render_compose_build_gradle(
          \x20       }}\n\
          \x20   }}\n\
          \n\
+         \x20   signingConfigs {{\n\
+         \x20       val ksPath = System.getenv(\"NV_GRADLE_KEYSTORE\")\n\
+         \x20       if (!ksPath.isNullOrBlank()) {{\n\
+         \x20           create(\"release\") {{\n\
+         \x20               storeFile = file(ksPath)\n\
+         \x20               storePassword = System.getenv(\"NV_GRADLE_STORE_PASS\") ?: \"\"\n\
+         \x20               keyAlias = System.getenv(\"NV_GRADLE_KEY_ALIAS\") ?: \"\"\n\
+         \x20               keyPassword = System.getenv(\"NV_GRADLE_KEY_PASS\") ?: storePassword\n\
+         \x20           }}\n\
+         \x20       }}\n\
+         \x20   }}\n\
+         \n\
          \x20   buildTypes {{\n\
          \x20       getByName(\"release\") {{\n\
-         \x20           signingConfig = signingConfigs.getByName(\"debug\")\n\
+         \x20           signingConfig = signingConfigs.findByName(\"release\") ?: signingConfigs.getByName(\"debug\")\n\
          \x20       }}\n\
          \x20   }}\n\
          \n\

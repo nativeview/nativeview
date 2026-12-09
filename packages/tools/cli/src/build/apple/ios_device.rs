@@ -406,11 +406,20 @@ pub(crate) fn build_ios_device_app(
         let _ = fs::copy(&sim_cached, &sim_dest);
     }
 
-    let env_team = env::var("NV_APPLE_TEAM_ID").ok();
+    let env_team = env::var("NV_SIGN_APPLE_TEAM_ID")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| env::var("NV_APPLE_TEAM_ID").ok());
+    let manifest_team = manifest
+        .signing
+        .apple
+        .team_id
+        .as_deref()
+        .or(manifest.apple.team_id.as_deref());
     let (team_id, discovered_teams) = resolve_apple_team_id(
         opts.team_id.as_deref(),
         env_team.as_deref(),
-        manifest.apple.team_id.as_deref(),
+        manifest_team,
         true,
     )?;
 
@@ -428,7 +437,7 @@ pub(crate) fn build_ios_device_app(
             &format!("  <key>NvPairURI</key>\n  <string>{escaped}</string>\n"),
         );
     }
-    let entitlements_xml = manifest.emit_ios_entitlements_plist();
+    let entitlements_xml = manifest.emit_ios_entitlements_plist_with_team(team_id.as_deref());
 
     println!("==> Generating {executable}.xcodeproj...");
     let xcode_out = emit_ios_xcode_project(&IosXcodeProjectSpec {

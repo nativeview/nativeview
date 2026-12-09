@@ -400,10 +400,10 @@ pub(crate) fn format_export_plan(
     match plan.target {
         BuildTarget::WebPkg => Ok(web::format_web_pkg_plan(app, sdk_root, &ctx, plan)),
         BuildTarget::RnPkg => {
-            Ok(native::format_rn_pkg_plan(app, sdk_root, manifest, &ctx, plan, &platforms))
+            native::format_rn_pkg_plan(app, sdk_root, manifest, &ctx, plan, &platforms)
         }
         BuildTarget::NitroUiPkg => {
-            Ok(native::format_nitro_ui_pkg_plan(app, sdk_root, manifest, &ctx, plan, &platforms))
+            native::format_nitro_ui_pkg_plan(app, sdk_root, manifest, &ctx, plan, &platforms)
         }
         other => Err(format!("internal error: '{}' is not an export package target", other.as_str())),
     }
@@ -421,17 +421,11 @@ pub(crate) fn build_export_package(
     let platforms = ExportPlatformSelection::parse(platforms_opt, env::consts::OS, plan.release)?;
     match plan.target {
         BuildTarget::WebPkg => web::build_web_pkg(app, sdk_root, &ctx, &plan.out_dir, plan.release),
-        BuildTarget::RnPkg => {
-            native::build_rn_pkg(app, sdk_root, manifest, &ctx, &plan.out_dir, plan.release, &platforms)
-        }
+        BuildTarget::RnPkg => native::build_rn_pkg(
+            app, sdk_root, manifest, &ctx, &plan.out_dir, plan.release, &platforms, &plan.signing,
+        ),
         BuildTarget::NitroUiPkg => native::build_nitro_ui_pkg(
-            app,
-            sdk_root,
-            manifest,
-            &ctx,
-            &plan.out_dir,
-            plan.release,
-            &platforms,
+            app, sdk_root, manifest, &ctx, &plan.out_dir, plan.release, &platforms, &plan.signing,
         ),
         other => Err(format!("internal error: '{}' is not an export package target", other.as_str())),
     }

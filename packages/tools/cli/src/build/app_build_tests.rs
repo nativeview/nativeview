@@ -649,7 +649,15 @@ executable = "PkgTest"
             package_version: "0.1.0".into(),
             lib_name: "pkg_test".into(),
         };
-        let out = package_ios_sim_app_bundle(&pkg_tmp, &manifest, &info, fake_bin, None)
+        let signing = crate::build::signing::apple::ResolvedAppleSigning {
+            platform: crate::build::signing::apple::ApplePlatform::IosSim,
+            mode: crate::build::signing::apple::ResolvedAppleMode::Adhoc,
+            team_id: None,
+            provisioning_profile: None,
+            entitlements_file: None,
+            notarize: None,
+        };
+        let out = package_ios_sim_app_bundle(&pkg_tmp, &manifest, &info, fake_bin, None, &signing)
             .expect("pair-only package_ios_sim_app_bundle must succeed on macOS");
         assert!(out.dylib_path.is_none());
         let plist = std::fs::read_to_string(&out.plist_path).unwrap();

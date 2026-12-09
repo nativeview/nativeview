@@ -230,14 +230,14 @@ fn dev_bundle_cache_stamp_tracks_binary_plist_and_entitlements() {
     let bin = tmp.join("nativeview-skia-shell");
     fs::write(&bin, b"macho-v1").unwrap();
 
-    let s1 = compute_dev_bundle_stamp("Demo", "io.github.nativeview.demo.skia", &bin, "<plist>1</plist>", None)
+    let s1 = compute_dev_bundle_stamp("Demo", "io.github.nativeview.demo.skia", &bin, "<plist>1</plist>", None, None)
         .unwrap();
-    let s2 = compute_dev_bundle_stamp("Demo", "io.github.nativeview.demo.skia", &bin, "<plist>1</plist>", None)
+    let s2 = compute_dev_bundle_stamp("Demo", "io.github.nativeview.demo.skia", &bin, "<plist>1</plist>", None, None)
         .unwrap();
     assert_eq!(s1, s2, "identical inputs must produce identical bundle stamp");
 
     let s_plist =
-        compute_dev_bundle_stamp("Demo", "io.github.nativeview.demo.skia", &bin, "<plist>2</plist>", None)
+        compute_dev_bundle_stamp("Demo", "io.github.nativeview.demo.skia", &bin, "<plist>2</plist>", None, None)
             .unwrap();
     assert_ne!(s1, s_plist, "plist change must invalidate bundle stamp");
 
@@ -247,12 +247,24 @@ fn dev_bundle_cache_stamp_tracks_binary_plist_and_entitlements() {
         &bin,
         "<plist>1</plist>",
         Some("<ent/>"),
+        None,
     )
     .unwrap();
     assert_ne!(s1, s_ent, "entitlements change must invalidate bundle stamp");
 
+    let s_sig = compute_dev_bundle_stamp(
+        "Demo",
+        "io.github.nativeview.demo.skia",
+        &bin,
+        "<plist>1</plist>",
+        None,
+        Some(b"cert-id-v1"),
+    )
+    .unwrap();
+    assert_ne!(s1, s_sig, "signing identity/profile change must invalidate bundle stamp");
+
     fs::write(&bin, b"macho-v2-longer").unwrap();
-    let s_bin = compute_dev_bundle_stamp("Demo", "io.github.nativeview.demo.skia", &bin, "<plist>1</plist>", None)
+    let s_bin = compute_dev_bundle_stamp("Demo", "io.github.nativeview.demo.skia", &bin, "<plist>1</plist>", None, None)
         .unwrap();
     assert_ne!(s1, s_bin, "shell binary change must invalidate bundle stamp");
 

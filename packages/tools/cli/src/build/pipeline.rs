@@ -19,13 +19,16 @@ use super::apple::macos_bundle::{
 use super::export_pkg::{build_export_package, format_export_plan};
 use super::host_cache::{ensure_host_shell, HostShell};
 pub(crate) use super::plan_format::append_manifest_shell_args;
-use super::plan_format::{
-    desktop_shell_launch_args, format_app_plan, format_built_app_summary, PlanRunOptions,
-};
+use super::plan_format::{desktop_shell_launch_args, format_app_plan, PlanRunOptions};
+use super::signing::apple::{resolve_apple_signing, ApplePlatform};
+use super::signing::linux::{resolve_linux_signing, sign_linux_artifacts};
+use super::signing::windows::{resolve_windows_signing, sign_windows_artifacts};
+use super::signing::{OsEnv, SigningCliArgs};
 pub(crate) use super::target::{
     app_cdylib_spec, app_wasm_spec, detect_linux_default_shell, ensure_matching_host_os,
-    filter_platform_for_target, resolve_target_and_shell, resolved_out_dir, AppBuildOptions,
-    AppRunOptions, BuildTarget, BuiltAppArtifact, ResolvedBuildPlan, WASM_TARGET,
+    filter_platform_for_target, format_built_app_summary, resolve_target_and_shell,
+    resolved_out_dir, AppBuildOptions, AppRunOptions, BuildTarget, BuiltAppArtifact,
+    ResolvedBuildPlan, WASM_TARGET,
 };
 #[cfg(test)]
 pub(crate) use super::target::{
@@ -64,6 +67,7 @@ fn execute_build(
                 &plan.out_dir,
                 plan.release,
                 ios_opts.pair_only,
+                &plan.signing,
             )?;
             Ok(BuiltAppArtifact::IosSimApp {
                 app_bundle: bundle.app_bundle,
@@ -98,6 +102,7 @@ fn execute_build(
                 &plan.out_dir,
                 plan.release,
                 ios_opts.pair_only,
+                &plan.signing,
             )?;
             Ok(BuiltAppArtifact::AndroidApk {
                 apk_path: built.apk_path,
@@ -119,6 +124,15 @@ fn execute_build(
             ensure_matching_host_os(BuildTarget::Macos)?;
             let sdk = require_sdk(sdk_root, plan.target)?;
             let shell = plan.shell.ok_or_else(|| "missing macOS host shell".to_owned())?;
+            let apple_signing = resolve_apple_signing(
+                manifest,
+                &plan.signing,
+                ios_opts.team_id.as_deref(),
+                ApplePlatform::Macos,
+                plan.release,
+                &app.manifest_dir,
+                &OsEnv,
+            )?;
             println!("==> Building app cdylib '{}'...", app.package_name);
             let dylib = build_artifact(&app_cdylib_spec(app, plan.release, env::consts::DLL_SUFFIX))?;
             let host = ensure_host_shell(
@@ -129,7 +143,10 @@ fn execute_build(
                 &app.host_modules,
             )?;
             let info = app.manifest_app_info();
-            println!("==> Packaging macOS .app bundle...");
+            println!(
+                "==> Packaging macOS .app bundle (signing: {})...",
+                apple_signing.mode_summary()
+            );
             let bundle = package_macos_app_bundle(
                 &plan.out_dir,
                 manifest,
@@ -137,6 +154,7 @@ fn execute_build(
                 shell,
                 &host.binary_path,
                 &dylib,
+                &apple_signing,
             )?;
             Ok(BuiltAppArtifact::MacosApp {
                 app_bundle: bundle.app_bundle,
@@ -149,6 +167,16 @@ fn execute_build(
             ensure_matching_host_os(plan.target)?;
             let sdk = require_sdk(sdk_root, plan.target)?;
             let shell = plan.shell.ok_or_else(|| "missing desktop host shell".to_owned())?;
+            let win_signing = if plan.target == BuildTarget::Windows {
+                Some(resolve_windows_signing(manifest, &plan.signing, &app.manifest_dir, &OsEnv)?)
+            } else {
+                None
+            };
+            let linux_signing = if plan.target == BuildTarget::Linux {
+                Some(resolve_linux_signing(manifest, &plan.signing, &app.manifest_dir, &OsEnv)?)
+            } else {
+                None
+            };
             println!("==> Building app cdylib '{}'...", app.package_name);
             let dylib = build_artifact(&app_cdylib_spec(app, plan.release, env::consts::DLL_SUFFIX))?;
             let host = ensure_host_shell(
@@ -171,10 +199,25 @@ fn execute_build(
             let staged_dylib = plan.out_dir.join(dylib_name);
             copy_file_ensuring_parent(&host.binary_path, &staged_shell)?;
             copy_file_ensuring_parent(&dylib, &staged_dylib)?;
+            let mut staged_binaries = vec![staged_shell.clone(), staged_dylib.clone()];
             if let Some(a11y_dll) = &host.a11y_dll_path
                 && let Some(name) = a11y_dll.file_name()
             {
-                copy_file_ensuring_parent(a11y_dll, &plan.out_dir.join(name))?;
+                let staged_a11y = plan.out_dir.join(name);
+                copy_file_ensuring_parent(a11y_dll, &staged_a11y)?;
+                staged_binaries.push(staged_a11y);
+            }
+            if let Some(ref cfg) = win_signing {
+                let outcome = sign_windows_artifacts(cfg, &staged_binaries, &plan.out_dir)?;
+                for note in &outcome.notes {
+                    println!("==> Windows signing: {note}");
+                }
+            }
+            if let Some(ref cfg) = linux_signing {
+                let outcome = sign_linux_artifacts(cfg, &staged_binaries)?;
+                for note in &outcome.notes {
+                    println!("==> Linux signing: {note}");
+                }
             }
             Ok(BuiltAppArtifact::DesktopStaged {
                 shell_binary: staged_shell,
@@ -185,6 +228,7 @@ fn execute_build(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn prepare_build_plan(
     selector: &AppSelector,
     target_opt: Option<&str>,
@@ -192,6 +236,7 @@ fn prepare_build_plan(
     sdk_root_opt: Option<&Path>,
     out_opt: Option<&Path>,
     release: bool,
+    signing: SigningCliArgs,
     cwd: &Path,
 ) -> Result<(AppContext, Option<NvSdkRoot>, NvManifest, ResolvedBuildPlan), String> {
     let target_pre = match target_opt {
@@ -218,7 +263,7 @@ fn prepare_build_plan(
     let (target, shell) = resolve_target_and_shell(target_opt, shell_opt, &manifest)?;
     let out_dir =
         resolved_out_dir(&app.target_directory, &app.lib_name, target, shell, out_opt, cwd);
-    let plan = ResolvedBuildPlan { target, shell, out_dir, release };
+    let plan = ResolvedBuildPlan { target, shell, out_dir, release, signing };
     if target == BuildTarget::Android {
         manifest.resolved_android_id(&app.manifest_app_info()).map_err(|e| e.to_string())?;
     }
@@ -256,6 +301,7 @@ pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<Str
         opts.sdk_root.as_deref(),
         opts.out.as_deref(),
         opts.release,
+        opts.signing,
         cwd,
     )?;
 
@@ -277,9 +323,17 @@ pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<Str
             plan.target.as_str()
         ));
     }
-    if (opts.team.is_some() || opts.xcode_only || opts.open) && plan.target != BuildTarget::Ios {
+    if (opts.xcode_only || opts.open) && plan.target != BuildTarget::Ios {
         return Err(format!(
-            "--team, --xcode-only, and --open are only supported with --target ios (got --target {})",
+            "--xcode-only and --open are only supported with --target ios (got --target {})",
+            plan.target.as_str()
+        ));
+    }
+    if opts.team.is_some()
+        && !matches!(plan.target, BuildTarget::Ios | BuildTarget::Macos | BuildTarget::IosSim)
+    {
+        return Err(format!(
+            "--team is only supported with Apple targets ios, ios-sim, or macos (got --target {})",
             plan.target.as_str()
         ));
     }
@@ -299,14 +353,7 @@ pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<Str
     };
 
     if opts.dry_run {
-        return Ok(format_app_plan(
-            &app,
-            sdk_root.as_ref(),
-            &manifest,
-            &plan,
-            None,
-            &ios_opts,
-        ));
+        return format_app_plan(&app, sdk_root.as_ref(), &manifest, &plan, None, &ios_opts);
     }
 
     let built = execute_build(&app, sdk_root.as_ref(), &manifest, &plan, &ios_opts)?;
@@ -333,9 +380,11 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
             target_pre.as_str()
         ));
     }
-    if opts.team.is_some() && target_pre != BuildTarget::Ios {
+    if opts.team.is_some()
+        && !matches!(target_pre, BuildTarget::Ios | BuildTarget::Macos | BuildTarget::IosSim)
+    {
         return Err(format!(
-            "--team is only supported with --target ios (got --target {})",
+            "--team is only supported with Apple targets ios, ios-sim, or macos (got --target {})",
             target_pre.as_str()
         ));
     }
@@ -429,6 +478,7 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
         opts.sdk_root.as_deref(),
         None,
         opts.release,
+        opts.signing,
         cwd,
     )?;
 
@@ -441,7 +491,7 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
     };
 
     if opts.dry_run {
-        return Ok(format_app_plan(
+        return format_app_plan(
             &app,
             sdk_root.as_ref(),
             &manifest,
@@ -456,7 +506,7 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
                 shell_args: &opts.shell_args,
             }),
             &ios_opts,
-        ));
+        );
     }
 
     let built = execute_build(&app, sdk_root.as_ref(), &manifest, &plan, &ios_opts)?;

@@ -7,6 +7,7 @@ pub(crate) mod host_cache;
 pub(crate) mod pipeline;
 pub(crate) mod plan_format;
 pub(crate) mod probe;
+pub(crate) mod signing;
 pub(crate) mod target;
 pub(crate) mod web_bundle;
 
@@ -17,3 +18,4 @@ mod tests;
 
 pub(crate) use apple::xcframework::{cmd_xcframework, XcframeworkOptions};
 pub(crate) use pipeline::{cmd_build, cmd_run, AppBuildOptions, AppRunOptions};
+pub(crate) use signing::SigningCliArgs;

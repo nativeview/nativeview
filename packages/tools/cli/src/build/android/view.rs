@@ -8,10 +8,9 @@ use std::process::Command;
 use nativeview_abi::codec::{ByteReader, CodecError};
 use nativeview_cli::manifest::{AndroidShell, NvManifest};
 
-use super::bundle::{
-    android_apk_output_path, android_debug_keystore, run_checked, AndroidNativeLibs,
-};
-use super::tools::{apply_jdk_env, jdk_tool, AndroidToolchain};
+use super::bundle::{android_apk_output_path, run_checked, AndroidNativeLibs};
+use super::tools::{apply_jdk_env, jdk_env_map, jdk_tool, AndroidToolchain};
+use crate::build::signing::android::{execute_android_apk_signing, ResolvedAndroidSigning};
 use crate::cargo_env::{AppContext, NvSdkRoot};
 
 const ZIP_LOCAL_SIG: u32 = 0x0403_4B50;
@@ -189,6 +188,7 @@ fn ensure_debug_keystore(keystore: &Path, toolchain: &AndroidToolchain) -> Resul
 
 /// Compiles Android View Java sources, dexes via `d8`, links via `aapt2`, packs uncompressed
 /// `classes.dex` + `lib/arm64-v8a/*.so`, aligns via `zipalign`, and signs + verifies via `apksigner`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_android_view_apk(
     app: &AppContext,
     sdk_root: &NvSdkRoot,
@@ -197,6 +197,7 @@ pub(crate) fn build_android_view_apk(
     release: bool,
     toolchain: &AndroidToolchain,
     libs: &AndroidNativeLibs,
+    signing: &ResolvedAndroidSigning,
 ) -> Result<PathBuf, String> {
     let bt = toolchain
         .build_tools
@@ -335,42 +336,26 @@ pub(crate) fn build_android_view_apk(
     }
     append_stored_entries_to_zip(&unsigned_apk, &entries)?;
 
-    run_checked(
-        Command::new(&bt.zipalign)
-            .args(["-p", "-f", "4"])
-            .arg(&unsigned_apk)
-            .arg(&aligned_apk),
-        "zipalign",
-    )?;
-
-    let keystore = android_debug_keystore(&app.target_directory);
-    ensure_debug_keystore(&keystore, toolchain)?;
+    if let ResolvedAndroidSigning::Debug { keystore } = signing {
+        ensure_debug_keystore(keystore, toolchain)?;
+    }
     let final_apk = android_apk_output_path(out_dir, &app.lib_name, release);
     if let Some(parent) = final_apk.parent() {
         fs::create_dir_all(parent)
             .map_err(|e| format!("failed to create '{}': {e}", parent.display()))?;
     }
 
-    println!("==> Signing and verifying APK (apksigner)...");
-    let mut sign = Command::new(&bt.apksigner);
-    apply_jdk_env(&mut sign, &toolchain.jdk);
-    sign.arg("sign")
-        .arg("--ks")
-        .arg(&keystore)
-        .args([
-            "--ks-key-alias", "androiddebugkey",
-            "--ks-pass", "pass:android",
-            "--key-pass", "pass:android",
-            "--out",
-        ])
-        .arg(&final_apk)
-        .arg(&aligned_apk);
-    run_checked(&mut sign, "apksigner sign")?;
-
-    let mut verify = Command::new(&bt.apksigner);
-    apply_jdk_env(&mut verify, &toolchain.jdk);
-    verify.args(["verify", "--print-certs"]).arg(&final_apk);
-    run_checked(&mut verify, "apksigner verify")?;
+    println!("==> Aligning, signing, and verifying APK ({})...", signing.mode_summary());
+    let jdk_env = jdk_env_map(&toolchain.jdk);
+    execute_android_apk_signing(
+        signing,
+        &bt.zipalign,
+        &bt.apksigner,
+        &unsigned_apk,
+        &aligned_apk,
+        &final_apk,
+        &jdk_env,
+    )?;
 
     Ok(final_apk)
 }

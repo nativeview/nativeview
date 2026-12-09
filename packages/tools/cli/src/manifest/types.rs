@@ -5,7 +5,7 @@ use std::fmt;
 
 use serde::Deserialize;
 
-use super::{DocsSection, ExportSection};
+use super::{DocsSection, ExportSection, SigningSection};
 
 /// Cargo package metadata passed to platform manifest emitters.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -293,6 +293,8 @@ pub struct NvManifest {
     pub export: Option<ExportSection>,
     /// Optional `[docs]` documentation site build configuration.
     pub docs: Option<DocsSection>,
+    /// `[signing]` cross-platform code signing configuration.
+    pub signing: SigningSection,
 }
 
 /// Errors returned when parsing, validating, or emitting `nativeview.toml` manifests.

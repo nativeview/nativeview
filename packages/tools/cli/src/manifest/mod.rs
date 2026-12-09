@@ -5,6 +5,7 @@
 mod docs;
 mod emit;
 mod export;
+mod signing;
 mod types;
 mod validate;
 #[cfg(test)]
@@ -12,6 +13,11 @@ mod tests;
 
 pub use docs::DocsSection;
 pub use export::{ExportSection, DEFAULT_EXPORT_SPEC_PATH};
+pub use signing::{
+    AndroidArtifactFormat, AndroidSigningSection, AppleNotarizeSection, AppleSigningSection,
+    LinuxSignTool, LinuxSigningSection, SigningModeConfig, SigningSection, WindowsSignTool,
+    WindowsSigningSection,
+};
 pub use types::{
     AndroidSection, AndroidShell, AppPresenceConfig, AppSection, AppShellSection, AppleSection,
     EntitlementValue, ManifestAppInfo, ManifestError, NvManifest, WebExtensionSection, WebSection,
@@ -45,6 +51,8 @@ struct RawNvManifest {
     export: Option<export::RawExportSection>,
     #[serde(default)]
     docs: Option<docs::RawDocsSection>,
+    #[serde(default)]
+    signing: Option<signing::RawSigningSection>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -172,6 +180,25 @@ impl NvManifest {
                     EntitlementValue::Array(clean)
                 }
             };
+            if key == "keychain-access-groups" {
+                match &validated_val {
+                    EntitlementValue::Array(items) if !items.is_empty() => {}
+                    _ => {
+                        return Err(ManifestError::InvalidField {
+                            field: "apple.entitlements",
+                            reason: "`keychain-access-groups` must be a non-empty array of strings (e.g. [\"$(AppIdentifierPrefix)io.example.app\"])".to_owned(),
+                        });
+                    }
+                }
+            }
+            if key == "com.apple.application-identifier"
+                && !matches!(validated_val, EntitlementValue::String(_))
+            {
+                return Err(ManifestError::InvalidField {
+                    field: "apple.entitlements",
+                    reason: "`com.apple.application-identifier` must be a non-empty string (e.g. \"$(AppIdentifierPrefix)io.example.app\")".to_owned(),
+                });
+            }
             entitlements.insert(key, validated_val);
         }
         let team_id = raw
@@ -244,6 +271,7 @@ impl NvManifest {
 
         let export_section = export::parse_export_section(raw.export)?;
         let docs_section = docs::parse_docs_section(raw.docs)?;
+        let signing_section = signing::parse_signing_section(raw.signing)?;
 
         Ok(Self {
             app: AppSection {
@@ -262,6 +290,7 @@ impl NvManifest {
             web: WebSection { root: web_root, index: web_index, extension },
             export: export_section,
             docs: docs_section,
+            signing: signing_section,
         })
     }
 
@@ -331,12 +360,15 @@ impl NvManifest {
     }
 
     /// Returns `true` when macOS requires a signed `.app` bundle (TCC usage descriptions,
-    /// entitlements, or non-standard `LSUIElement` presence).
+    /// entitlements, non-standard `LSUIElement` presence, or Apple signing/provisioning config).
     #[must_use]
     pub fn requires_macos_app_bundle(&self) -> bool {
         !self.apple.usage_descriptions.is_empty()
             || !self.apple.entitlements.is_empty()
             || self.app.presence != AppPresenceConfig::Standard
+            || self.signing.apple.provisioning_profile.is_some()
+            || self.signing.apple.entitlements_file.is_some()
+            || self.signing.apple.identity.is_some()
     }
 
     /// Emits a complete macOS XML `Info.plist`.
@@ -357,16 +389,40 @@ impl NvManifest {
         emit::emit_ios_info_plist(self, info, true)
     }
 
-    /// Emits an Apple entitlements XML plist when `[apple.entitlements]` is non-empty.
+    /// Emits an Apple entitlements XML plist when `[apple.entitlements]` is non-empty,
+    /// expanding `$(AppIdentifierPrefix)` / `$(TeamIdentifierPrefix)` if a team ID is configured.
     #[must_use]
     pub fn emit_apple_entitlements_plist(&self) -> Option<String> {
-        emit::emit_apple_entitlements_plist(self, false)
+        let team = self.signing.apple.team_id.as_deref().or(self.apple.team_id.as_deref());
+        emit::emit_apple_entitlements_plist(self, false, team)
     }
 
-    /// Emits iOS-compatible Apple entitlements (omitting macOS App Sandbox-only `com.apple.security.*` keys).
+    /// Emits an Apple entitlements XML plist with an explicit Apple Team ID for expanding
+    /// `$(AppIdentifierPrefix)` / `$(TeamIdentifierPrefix)` placeholders (e.g. for macOS Data
+    /// Protection Keychain `com.apple.application-identifier` and `keychain-access-groups`).
+    #[must_use]
+    pub fn emit_apple_entitlements_plist_with_team(&self, team_id: Option<&str>) -> Option<String> {
+        let team = team_id
+            .or(self.signing.apple.team_id.as_deref())
+            .or(self.apple.team_id.as_deref());
+        emit::emit_apple_entitlements_plist(self, false, team)
+    }
+
+    /// Emits iOS-compatible Apple entitlements (omitting macOS App Sandbox-only `com.apple.security.*`
+    /// and macOS-only `com.apple.application-identifier` keys).
     #[must_use]
     pub fn emit_ios_entitlements_plist(&self) -> Option<String> {
-        emit::emit_apple_entitlements_plist(self, true)
+        let team = self.signing.apple.team_id.as_deref().or(self.apple.team_id.as_deref());
+        emit::emit_apple_entitlements_plist(self, true, team)
+    }
+
+    /// Emits iOS-compatible Apple entitlements with an explicit Apple Team ID for prefix expansion.
+    #[must_use]
+    pub fn emit_ios_entitlements_plist_with_team(&self, team_id: Option<&str>) -> Option<String> {
+        let team = team_id
+            .or(self.signing.apple.team_id.as_deref())
+            .or(self.apple.team_id.as_deref());
+        emit::emit_apple_entitlements_plist(self, true, team)
     }
 
     /// Resolved Android `applicationId` / Java & Kotlin package identifier.

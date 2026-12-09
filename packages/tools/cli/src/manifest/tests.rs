@@ -419,3 +419,122 @@ fn parses_and_validates_apple_team_id() {
         );
     }
 }
+
+#[test]
+fn parses_signing_sections_and_data_protection_keychain_entitlements() {
+    use super::{
+        AndroidArtifactFormat, LinuxSignTool, SigningModeConfig, WindowsSignTool,
+    };
+
+    let full = NvManifest::parse_toml(
+        r#"
+[app]
+name = "Signed App"
+id = "io.github.nativeview.signed"
+
+[apple]
+team_id = "A1B2C3D4E5"
+
+[apple.entitlements]
+"com.apple.application-identifier" = "$(AppIdentifierPrefix)io.github.nativeview.signed"
+"keychain-access-groups" = ["$(AppIdentifierPrefix)io.github.nativeview.signed"]
+
+[signing]
+mode = "release"
+
+[signing.apple]
+identity = "Developer ID Application: Example Corp (A1B2C3D4E5)"
+identity_env = "CUSTOM_APPLE_ID"
+provisioning_profile = "profiles/app.provisionprofile"
+hardened_runtime = true
+timestamp = true
+
+[signing.apple.notarize]
+enabled = true
+keychain_profile = "notary-ci"
+staple = true
+
+[signing.android]
+keystore = "keys/upload.jks"
+key_alias = "release"
+store_password_env = "ANDROID_STORE_PW"
+key_password_env = "ANDROID_KEY_PW"
+format = "aab"
+v2_signing = true
+
+[signing.windows]
+tool = "osslsigncode"
+pfx_path = "certs/win.pfx"
+pfx_password_env = "WIN_PFX_PW"
+timestamp = true
+timestamp_url = "https://tsa.example.invalid/rfc3161"
+digest_algorithm = "sha384"
+
+[signing.linux]
+tool = "gpg"
+gpg_key_id = "0123456789ABCDEF"
+passphrase_env = "LINUX_GPG_PASS"
+armor = false
+digest_algorithm = "sha512"
+"#,
+    )
+    .expect("valid [signing] manifest must parse");
+
+    assert_eq!(full.signing.mode, SigningModeConfig::Release);
+    assert_eq!(full.signing.apple.identity_env.as_deref(), Some("CUSTOM_APPLE_ID"));
+    assert_eq!(full.signing.apple.hardened_runtime, Some(true));
+    assert!(full.signing.apple.notarize.as_ref().is_some_and(|n| n.enabled && n.staple));
+    assert_eq!(full.signing.android.format, AndroidArtifactFormat::Aab);
+    assert_eq!(full.signing.windows.tool, WindowsSignTool::Osslsigncode);
+    assert_eq!(full.signing.windows.digest_algorithm, "sha384");
+    assert_eq!(full.signing.linux.tool, LinuxSignTool::Gpg);
+    assert!(!full.signing.linux.armor);
+    assert_eq!(full.signing.linux.digest_algorithm, "SHA512");
+    assert!(full.requires_macos_app_bundle());
+
+    // macOS entitlements expand $(AppIdentifierPrefix) -> A1B2C3D4E5.
+    let mac_ent = full.emit_apple_entitlements_plist().expect("mac entitlements");
+    assert!(mac_ent.contains("<key>com.apple.application-identifier</key>\n  <string>A1B2C3D4E5.io.github.nativeview.signed</string>"));
+    assert!(mac_ent.contains("<key>keychain-access-groups</key>\n  <array>\n    <string>A1B2C3D4E5.io.github.nativeview.signed</string>"));
+
+    // iOS entitlements omit macOS-only `com.apple.application-identifier` while retaining `keychain-access-groups`.
+    let ios_ent = full.emit_ios_entitlements_plist().expect("ios entitlements");
+    assert!(!ios_ent.contains("com.apple.application-identifier"));
+    assert!(ios_ent.contains("keychain-access-groups"));
+    assert!(ios_ent.contains("A1B2C3D4E5.io.github.nativeview.signed"));
+
+    // Rejects raw secret fields via deny_unknown_fields and invalid *_env names.
+    assert!(matches!(
+        NvManifest::parse_toml("[signing.android]\nstore_password = \"oops\"\n"),
+        Err(ManifestError::TomlParse(_))
+    ));
+    assert!(matches!(
+        NvManifest::parse_toml("[signing.windows]\npfx_password = \"oops\"\n"),
+        Err(ManifestError::TomlParse(_))
+    ));
+    assert!(matches!(
+        NvManifest::parse_toml("[signing.android]\nstore_password_env = \"not a var!\"\n"),
+        Err(ManifestError::InvalidField { field: "signing.android.store_password_env", .. })
+    ));
+    assert!(matches!(
+        NvManifest::parse_toml("[signing.windows]\ntimestamp_url = \"ftp://bad\"\n"),
+        Err(ManifestError::InvalidField { field: "signing.windows.timestamp_url", .. })
+    ));
+    assert!(matches!(
+        NvManifest::parse_toml("[signing.windows]\nthumbprint = \"not-hex\"\n"),
+        Err(ManifestError::InvalidField { field: "signing.windows.thumbprint", .. })
+    ));
+    // Rejects mis-typed keychain-access-groups / com.apple.application-identifier.
+    assert!(matches!(
+        NvManifest::parse_toml("[apple.entitlements]\n\"keychain-access-groups\" = true\n"),
+        Err(ManifestError::InvalidField { field: "apple.entitlements", .. })
+    ));
+    assert!(matches!(
+        NvManifest::parse_toml("[apple.entitlements]\n\"keychain-access-groups\" = []\n"),
+        Err(ManifestError::InvalidField { field: "apple.entitlements", .. })
+    ));
+    assert!(matches!(
+        NvManifest::parse_toml("[apple.entitlements]\n\"com.apple.application-identifier\" = [\"bad\"]\n"),
+        Err(ManifestError::InvalidField { field: "apple.entitlements", .. })
+    ));
+}

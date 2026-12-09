@@ -15,6 +15,10 @@ use super::tools::{
 };
 use super::view::build_android_view_apk;
 use crate::build::host_cache::{cmake_build_type, expected_cmake_generator, reset_stale_cmake_cache};
+use crate::build::signing::android::{
+    gradle_release_signing_env, resolve_android_signing, ResolvedAndroidSigning,
+};
+use crate::build::signing::{OsEnv, SigningCliArgs};
 use crate::build::web_bundle::copy_file_ensuring_parent;
 use crate::cargo_env::{
     build_artifact, build_artifact_with_rustc_args, AppContext, ArtifactKind, BuildArtifactSpec,
@@ -446,6 +450,7 @@ pub(crate) fn find_gradle_apk(apk_dir: &Path) -> Result<PathBuf, String> {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_android_compose_apk(
     app: &AppContext,
     sdk_root: &NvSdkRoot,
@@ -454,6 +459,7 @@ fn build_android_compose_apk(
     release: bool,
     toolchain: &AndroidToolchain,
     libs: &AndroidNativeLibs,
+    signing: &ResolvedAndroidSigning,
 ) -> Result<PathBuf, String> {
     let gradlew = sdk_root.path().join(if cfg!(windows) {
         "packages/backends/compose/gradlew.bat"
@@ -491,9 +497,12 @@ fn build_android_compose_apk(
     } else {
         ("assembleDebug", "debug")
     };
-    println!("==> Assembling Android Compose APK via gradlew ({task})...");
+    println!("==> Assembling Android Compose APK via gradlew ({task}, signing: {})...", signing.mode_summary());
     let mut cmd = Command::new(&gradlew);
     apply_jdk_env(&mut cmd, &toolchain.jdk);
+    for (k, v) in gradle_release_signing_env(signing) {
+        cmd.env(k, v);
+    }
     cmd.env("ANDROID_HOME", &toolchain.sdk_root)
         .env("ANDROID_SDK_ROOT", &toolchain.sdk_root)
         .arg("-p")
@@ -509,6 +518,7 @@ fn build_android_compose_apk(
 }
 
 /// Builds a signed `arm64-v8a` Android APK for `--shell view` or `--shell compose`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_android_apk(
     app: &AppContext,
     sdk_root: &NvSdkRoot,
@@ -517,9 +527,19 @@ pub(crate) fn build_android_apk(
     out_dir: &Path,
     release: bool,
     pair_only: bool,
+    signing_cli: &SigningCliArgs,
 ) -> Result<BuiltAndroidApk, String> {
     let info = app.manifest_app_info();
     let app_id = manifest.resolved_android_id(&info).map_err(|e| e.to_string())?;
+    let debug_ks = android_debug_keystore(&app.target_directory);
+    let signing = resolve_android_signing(
+        manifest,
+        signing_cli,
+        debug_ks,
+        release,
+        &app.manifest_dir,
+        &OsEnv,
+    )?;
 
     let jdk_req = match shell {
         AndroidShell::View => JdkRequirement::HotSpotAny,
@@ -546,12 +566,12 @@ pub(crate) fn build_android_apk(
         &toolchain,
     )?;
     let apk_path = match shell {
-        AndroidShell::View => {
-            build_android_view_apk(app, sdk_root, manifest, out_dir, release, &toolchain, &libs)?
-        }
-        AndroidShell::Compose => {
-            build_android_compose_apk(app, sdk_root, manifest, out_dir, release, &toolchain, &libs)?
-        }
+        AndroidShell::View => build_android_view_apk(
+            app, sdk_root, manifest, out_dir, release, &toolchain, &libs, &signing,
+        )?,
+        AndroidShell::Compose => build_android_compose_apk(
+            app, sdk_root, manifest, out_dir, release, &toolchain, &libs, &signing,
+        )?,
     };
     Ok(BuiltAndroidApk { apk_path, app_id, shell })
 }

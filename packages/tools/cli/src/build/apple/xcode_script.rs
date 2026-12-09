@@ -341,6 +341,7 @@ pub(crate) fn format_ios_device_plan(
     let team_display = ios_opts
         .team_id
         .as_deref()
+        .or(manifest.signing.apple.team_id.as_deref())
         .or(manifest.apple.team_id.as_deref())
         .unwrap_or("<auto-detect-from-keychain>");
     let config = if plan.release { "Release" } else { "Debug" };

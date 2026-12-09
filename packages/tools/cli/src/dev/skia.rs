@@ -195,8 +195,14 @@ pub(crate) fn run_desktop_shell_subprocess(
         SkiaLaunchMode::Direct => shell_bin,
         SkiaLaunchMode::MacosAppBundle { out_dir, bundle_id } => {
             let info = app.manifest_app_info();
-            let (executable_path, reused) =
-                package_or_reuse_macos_dev_bundle(out_dir, manifest, &info, shell, &shell_bin)?;
+            let (executable_path, reused) = package_or_reuse_macos_dev_bundle(
+                out_dir,
+                &app.manifest_dir,
+                manifest,
+                &info,
+                shell,
+                &shell_bin,
+            )?;
             if reused {
                 println!("[dev] reusing cached macOS `.app` bundle ({bundle_id})");
             } else {
