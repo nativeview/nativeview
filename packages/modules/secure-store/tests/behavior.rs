@@ -155,9 +155,11 @@ fn native_macos_keychain_is_nonblocking_and_roundtrips_owned_item() {
     let svc = format!("dev.nativeview.secure-store.test.{}", std::process::id());
     let acct = "nonblocking-roundtrip";
 
-    // Ensure clean slate, then verify set -> get -> overwrite -> get -> delete -> None
-    // completes without blocking on SecurityAgent.
+    // Ensure clean slate, then verify Data Protection Keychain probe + non-interactive legacy
+    // fallback round-trips (missing, insert, overwrite, empty payload, binary payload, delete,
+    // idempotent second delete) without blocking on SecurityAgent.
     let _ = store.delete(&svc, acct);
+    assert_eq!(store.delete(&svc, acct), Ok(false));
     assert_eq!(store.get(&svc, acct), Ok(None));
 
     match store.set(&svc, acct, b"secret-v1") {
@@ -165,7 +167,17 @@ fn native_macos_keychain_is_nonblocking_and_roundtrips_owned_item() {
             assert_eq!(store.get(&svc, acct), Ok(Some(b"secret-v1".to_vec())));
             store.set(&svc, acct, b"secret-v2").expect("overwrite");
             assert_eq!(store.get(&svc, acct), Ok(Some(b"secret-v2".to_vec())));
+            store.set(&svc, acct, b"").expect("empty secret");
+            assert_eq!(store.get(&svc, acct), Ok(Some(Vec::new())));
+            store
+                .set(&svc, acct, &[0x00, 0xFF, 0x01, 0x42])
+                .expect("binary secret");
+            assert_eq!(
+                store.get(&svc, acct),
+                Ok(Some(vec![0x00, 0xFF, 0x01, 0x42]))
+            );
             assert_eq!(store.delete(&svc, acct), Ok(true));
+            assert_eq!(store.delete(&svc, acct), Ok(false));
             assert_eq!(store.get(&svc, acct), Ok(None));
         }
         // In a locked/headless CI keychain, non-blocking PermissionDenied is also valid (never hangs).

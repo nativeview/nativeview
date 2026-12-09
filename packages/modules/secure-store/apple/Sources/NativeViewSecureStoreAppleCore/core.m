@@ -19,11 +19,17 @@ typedef struct {
 } NvMacosKeychainGuard;
 
 /*
- * Legacy file-based macOS login.keychain-db ignores both kSecUseAuthenticationUIFail and
+ * On macOS 10.15+, signed apps with Keychain Sharing / App ID entitlements use the modern
+ * Data Protection Keychain (kSecUseDataProtectionKeychain: @YES), which authenticates via
+ * Team ID / access-group entitlements instead of per-binary CDHash ACLs so app updates keep
+ * seamless access without prompts. Unsigned CLI/dev/test binaries receive errSecMissingEntitlement
+ * and automatically fall back to the legacy file-based login.keychain-db.
+ *
+ * Legacy login.keychain-db ignores both kSecUseAuthenticationUIFail and
  * LAContext.interactionNotAllowed when an unsigned/rebuilt binary hits an ACL mismatch,
  * spawning a blocking SecurityAgent modal dialog that hangs synchronous callers indefinitely.
- * Guard SecItem* calls with a serialized SecKeychainSetUserInteractionAllowed(false) scope so
- * owned items succeed without prompts and ACL mismatches fail immediately with errSecAuthFailed.
+ * Guard legacy SecItem* calls with a serialized SecKeychainSetUserInteractionAllowed(false) scope
+ * so owned items succeed without prompts and ACL mismatches fail immediately with errSecAuthFailed.
  */
 static NvMacosKeychainGuard nv_macos_keychain_enter_noninteractive(void) {
   pthread_mutex_lock(&g_macos_keychain_ui_mu);
@@ -84,6 +90,100 @@ static int32_t map_sec_status(OSStatus status, int32_t *out_os_status) {
   }
 }
 
+static NSMutableDictionary *nv_sec_base_query(
+    NSString *ns_service,
+    NSString *ns_account,
+    BOOL use_data_protection) {
+  NSMutableDictionary *query = [NSMutableDictionary dictionaryWithDictionary:@{
+    (__bridge id)kSecClass : (__bridge id)kSecClassGenericPassword,
+    (__bridge id)kSecAttrService : ns_service,
+    (__bridge id)kSecAttrAccount : ns_account,
+  }];
+#if TARGET_OS_IPHONE
+  (void)use_data_protection;
+#else
+  if (use_data_protection) {
+    if (@available(macOS 10.15, *)) {
+      query[(__bridge id)kSecUseDataProtectionKeychain] = @YES;
+    }
+  }
+#endif
+  return query;
+}
+
+static int32_t nv_deliver_sec_data(
+    CFTypeRef _Nullable result,
+    nv_secure_store_apple_bytes_cb on_bytes,
+    void *ctx) {
+  if (result == NULL) {
+    return NV_SECURE_STORE_APPLE_OK_NONE;
+  }
+  NSData *data = CFBridgingRelease(result);
+  if (![data isKindOfClass:[NSData class]]) {
+    return NV_SECURE_STORE_APPLE_INTERNAL_ERROR;
+  }
+  static const uint8_t kEmpty = 0u;
+  const NSUInteger len = data.length;
+  const uint8_t *ptr = (len > 0u && data.bytes != NULL) ? (const uint8_t *)data.bytes : &kEmpty;
+  on_bytes(ctx, ptr, (size_t)len);
+  return NV_SECURE_STORE_APPLE_OK;
+}
+
+static OSStatus nv_sec_item_set_in_domain(
+    NSString *ns_service,
+    NSString *ns_account,
+    NSData *ns_secret,
+    BOOL use_data_protection) {
+  NSMutableDictionary *add_attrs = nv_sec_base_query(ns_service, ns_account, use_data_protection);
+  add_attrs[(__bridge id)kSecValueData] = ns_secret;
+#if TARGET_OS_IPHONE
+  add_attrs[(__bridge id)kSecAttrAccessible] =
+      (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
+#else
+  if (use_data_protection) {
+    if (@available(macOS 10.15, *)) {
+      add_attrs[(__bridge id)kSecAttrAccessible] =
+          (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
+    }
+  }
+#endif
+
+  const OSStatus status = SecItemAdd((__bridge CFDictionaryRef)add_attrs, NULL);
+  if (status == errSecSuccess) {
+    return errSecSuccess;
+  }
+  if (status == errSecDuplicateItem) {
+    NSMutableDictionary *query = nv_sec_base_query(ns_service, ns_account, use_data_protection);
+#if !TARGET_OS_IPHONE
+    /*
+     * Legacy macOS login.keychain-db silently ignores 0-length kSecValueData in SecItemUpdate,
+     * returning errSecSuccess while leaving the previous secret intact. Replace via delete + add.
+     */
+    if (!use_data_protection && ns_secret.length == 0u) {
+      const OSStatus del = SecItemDelete((__bridge CFDictionaryRef)query);
+      if (del != errSecSuccess && del != errSecItemNotFound) {
+        return del;
+      }
+      return SecItemAdd((__bridge CFDictionaryRef)add_attrs, NULL);
+    }
+#endif
+    NSDictionary *update = @{
+      (__bridge id)kSecValueData : ns_secret,
+    };
+    const OSStatus upd =
+        SecItemUpdate((__bridge CFDictionaryRef)query, (__bridge CFDictionaryRef)update);
+    if (upd == errSecSuccess) {
+      return errSecSuccess;
+    }
+    /* Retry SecItemAdd once if a concurrent deleter removed the item between Add and Update. */
+    if (upd == errSecItemNotFound) {
+      return SecItemAdd((__bridge CFDictionaryRef)add_attrs, NULL);
+    }
+    return upd;
+  }
+  return status;
+}
+
 int32_t nv_secure_store_apple_get(
     const uint8_t *service,
     size_t service_len,
@@ -102,40 +202,57 @@ int32_t nv_secure_store_apple_get(
     NSString *ns_account = sec_key_to_nsstring(account, account_len, &err);
     if (err != NV_SECURE_STORE_APPLE_OK) return err;
 
-    NSDictionary *query = @{
-      (__bridge id)kSecClass : (__bridge id)kSecClassGenericPassword,
-      (__bridge id)kSecAttrService : ns_service,
-      (__bridge id)kSecAttrAccount : ns_account,
-      (__bridge id)kSecReturnData : @YES,
-      (__bridge id)kSecMatchLimit : (__bridge id)kSecMatchLimitOne,
-    };
-
+#if TARGET_OS_IPHONE
+    NSMutableDictionary *query = nv_sec_base_query(ns_service, ns_account, NO);
+    query[(__bridge id)kSecReturnData] = @YES;
+    query[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
     CFTypeRef result = NULL;
-#if !TARGET_OS_IPHONE
-    const NvMacosKeychainGuard kc_guard = nv_macos_keychain_enter_noninteractive();
-#endif
     const OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &result);
-#if !TARGET_OS_IPHONE
-    nv_macos_keychain_leave_noninteractive(kc_guard);
-#endif
     if (status == errSecItemNotFound) {
+      if (result != NULL) CFRelease(result);
       return NV_SECURE_STORE_APPLE_OK_NONE;
     }
     if (status != errSecSuccess) {
+      if (result != NULL) CFRelease(result);
       return map_sec_status(status, out_os_status);
     }
-    if (result == NULL) {
+    return nv_deliver_sec_data(result, on_bytes, ctx);
+#else
+    if (@available(macOS 10.15, *)) {
+      NSMutableDictionary *dp_query = nv_sec_base_query(ns_service, ns_account, YES);
+      dp_query[(__bridge id)kSecReturnData] = @YES;
+      dp_query[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
+      CFTypeRef dp_result = NULL;
+      const OSStatus dp_status =
+          SecItemCopyMatching((__bridge CFDictionaryRef)dp_query, &dp_result);
+      if (dp_status == errSecSuccess) {
+        return nv_deliver_sec_data(dp_result, on_bytes, ctx);
+      }
+      if (dp_result != NULL) CFRelease(dp_result);
+      /* Fall through on absent item (supports legacy->DP migration) or unentitled CLI/dev binary. */
+      if (dp_status != errSecItemNotFound && dp_status != errSecMissingEntitlement) {
+        return map_sec_status(dp_status, out_os_status);
+      }
+    }
+
+    NSMutableDictionary *legacy_query = nv_sec_base_query(ns_service, ns_account, NO);
+    legacy_query[(__bridge id)kSecReturnData] = @YES;
+    legacy_query[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
+    CFTypeRef legacy_result = NULL;
+    const NvMacosKeychainGuard kc_guard = nv_macos_keychain_enter_noninteractive();
+    const OSStatus legacy_status =
+        SecItemCopyMatching((__bridge CFDictionaryRef)legacy_query, &legacy_result);
+    nv_macos_keychain_leave_noninteractive(kc_guard);
+    if (legacy_status == errSecItemNotFound) {
+      if (legacy_result != NULL) CFRelease(legacy_result);
       return NV_SECURE_STORE_APPLE_OK_NONE;
     }
-    NSData *data = CFBridgingRelease(result);
-    if (![data isKindOfClass:[NSData class]]) {
-      return NV_SECURE_STORE_APPLE_INTERNAL_ERROR;
+    if (legacy_status != errSecSuccess) {
+      if (legacy_result != NULL) CFRelease(legacy_result);
+      return map_sec_status(legacy_status, out_os_status);
     }
-    static const uint8_t kEmpty = 0u;
-    const NSUInteger len = data.length;
-    const uint8_t *ptr = (len > 0u && data.bytes != NULL) ? (const uint8_t *)data.bytes : &kEmpty;
-    on_bytes(ctx, ptr, (size_t)len);
-    return NV_SECURE_STORE_APPLE_OK;
+    return nv_deliver_sec_data(legacy_result, on_bytes, ctx);
+#endif
   }
 }
 
@@ -161,64 +278,32 @@ int32_t nv_secure_store_apple_set(
                             ? [NSData data]
                             : [NSData dataWithBytes:secret length:(NSUInteger)secret_len];
 
-    NSMutableDictionary *add_attrs = [NSMutableDictionary dictionaryWithDictionary:@{
-      (__bridge id)kSecClass : (__bridge id)kSecClassGenericPassword,
-      (__bridge id)kSecAttrService : ns_service,
-      (__bridge id)kSecAttrAccount : ns_account,
-      (__bridge id)kSecValueData : ns_secret,
-    }];
 #if TARGET_OS_IPHONE
-    add_attrs[(__bridge id)kSecAttrAccessible] =
-        (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
-#endif
-
-#if !TARGET_OS_IPHONE
-    const NvMacosKeychainGuard kc_guard = nv_macos_keychain_enter_noninteractive();
-#endif
-    OSStatus status = SecItemAdd((__bridge CFDictionaryRef)add_attrs, NULL);
+    const OSStatus status = nv_sec_item_set_in_domain(ns_service, ns_account, ns_secret, YES);
     if (status == errSecSuccess) {
-#if !TARGET_OS_IPHONE
-      nv_macos_keychain_leave_noninteractive(kc_guard);
-#endif
       return NV_SECURE_STORE_APPLE_OK;
     }
-    if (status == errSecDuplicateItem) {
-      NSDictionary *query = @{
-        (__bridge id)kSecClass : (__bridge id)kSecClassGenericPassword,
-        (__bridge id)kSecAttrService : ns_service,
-        (__bridge id)kSecAttrAccount : ns_account,
-      };
-      NSDictionary *update = @{
-        (__bridge id)kSecValueData : ns_secret,
-      };
-      const OSStatus upd =
-          SecItemUpdate((__bridge CFDictionaryRef)query, (__bridge CFDictionaryRef)update);
-      if (upd == errSecSuccess) {
-#if !TARGET_OS_IPHONE
-        nv_macos_keychain_leave_noninteractive(kc_guard);
-#endif
+    return map_sec_status(status, out_os_status);
+#else
+    if (@available(macOS 10.15, *)) {
+      const OSStatus dp_status = nv_sec_item_set_in_domain(ns_service, ns_account, ns_secret, YES);
+      if (dp_status == errSecSuccess) {
         return NV_SECURE_STORE_APPLE_OK;
       }
-      /* Retry SecItemAdd once if a concurrent deleter removed the item between Add and Update. */
-      if (upd == errSecItemNotFound) {
-        status = SecItemAdd((__bridge CFDictionaryRef)add_attrs, NULL);
-#if !TARGET_OS_IPHONE
-        nv_macos_keychain_leave_noninteractive(kc_guard);
-#endif
-        if (status == errSecSuccess) {
-          return NV_SECURE_STORE_APPLE_OK;
-        }
-        return map_sec_status(status, out_os_status);
+      if (dp_status != errSecMissingEntitlement) {
+        return map_sec_status(dp_status, out_os_status);
       }
-#if !TARGET_OS_IPHONE
-      nv_macos_keychain_leave_noninteractive(kc_guard);
-#endif
-      return map_sec_status(upd, out_os_status);
     }
-#if !TARGET_OS_IPHONE
+
+    const NvMacosKeychainGuard kc_guard = nv_macos_keychain_enter_noninteractive();
+    const OSStatus legacy_status =
+        nv_sec_item_set_in_domain(ns_service, ns_account, ns_secret, NO);
     nv_macos_keychain_leave_noninteractive(kc_guard);
+    if (legacy_status == errSecSuccess) {
+      return NV_SECURE_STORE_APPLE_OK;
+    }
+    return map_sec_status(legacy_status, out_os_status);
 #endif
-    return map_sec_status(status, out_os_status);
   }
 }
 
@@ -240,18 +325,9 @@ int32_t nv_secure_store_apple_delete(
     NSString *ns_account = sec_key_to_nsstring(account, account_len, &err);
     if (err != NV_SECURE_STORE_APPLE_OK) return err;
 
-    NSDictionary *query = @{
-      (__bridge id)kSecClass : (__bridge id)kSecClassGenericPassword,
-      (__bridge id)kSecAttrService : ns_service,
-      (__bridge id)kSecAttrAccount : ns_account,
-    };
-#if !TARGET_OS_IPHONE
-    const NvMacosKeychainGuard kc_guard = nv_macos_keychain_enter_noninteractive();
-#endif
+#if TARGET_OS_IPHONE
+    NSMutableDictionary *query = nv_sec_base_query(ns_service, ns_account, NO);
     const OSStatus status = SecItemDelete((__bridge CFDictionaryRef)query);
-#if !TARGET_OS_IPHONE
-    nv_macos_keychain_leave_noninteractive(kc_guard);
-#endif
     if (status == errSecSuccess) {
       *out_deleted = 1u;
       return NV_SECURE_STORE_APPLE_OK;
@@ -261,5 +337,32 @@ int32_t nv_secure_store_apple_delete(
       return NV_SECURE_STORE_APPLE_OK;
     }
     return map_sec_status(status, out_os_status);
+#else
+    BOOL dp_deleted = NO;
+    if (@available(macOS 10.15, *)) {
+      NSMutableDictionary *dp_query = nv_sec_base_query(ns_service, ns_account, YES);
+      const OSStatus dp_status = SecItemDelete((__bridge CFDictionaryRef)dp_query);
+      if (dp_status == errSecSuccess) {
+        dp_deleted = YES;
+      } else if (dp_status != errSecItemNotFound && dp_status != errSecMissingEntitlement) {
+        return map_sec_status(dp_status, out_os_status);
+      }
+    }
+
+    /* Also purge any legacy login.keychain-db copy so migrated secrets cannot resurrect on delete. */
+    NSMutableDictionary *legacy_query = nv_sec_base_query(ns_service, ns_account, NO);
+    const NvMacosKeychainGuard kc_guard = nv_macos_keychain_enter_noninteractive();
+    const OSStatus legacy_status = SecItemDelete((__bridge CFDictionaryRef)legacy_query);
+    nv_macos_keychain_leave_noninteractive(kc_guard);
+    if (legacy_status == errSecSuccess) {
+      *out_deleted = 1u;
+      return NV_SECURE_STORE_APPLE_OK;
+    }
+    if (legacy_status == errSecItemNotFound || dp_deleted) {
+      *out_deleted = dp_deleted ? 1u : 0u;
+      return NV_SECURE_STORE_APPLE_OK;
+    }
+    return map_sec_status(legacy_status, out_os_status);
+#endif
   }
 }

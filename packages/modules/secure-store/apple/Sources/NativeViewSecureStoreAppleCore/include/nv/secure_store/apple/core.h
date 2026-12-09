@@ -1,4 +1,7 @@
 /* Canonical Apple (macOS & iOS/tvOS/watchOS/visionOS Security.framework Keychain) C-ABI core.
+ * On macOS 10.15+, prefers the Data Protection Keychain (`kSecUseDataProtectionKeychain`) for
+ * entitled bundles and falls back to non-interactive legacy `login.keychain-db` for unsigned
+ * CLI/dev binaries and pre-migration items.
  * Compiled identically by SwiftPM (`NativeViewSecureStoreAppleCore`), CMake (`nv_secure_store_apple`),
  * `hosts/ios-shell/CMakeLists.txt`, and Cargo (`nativeview-secure-store` `build.rs`). */
 #ifndef NV_SECURE_STORE_APPLE_CORE_H
