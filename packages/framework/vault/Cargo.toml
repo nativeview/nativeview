@@ -1,0 +1,31 @@
+[package]
+name = "nativeview-vault"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Cross-platform AEAD encrypted vault, OS keychain master-key management (via nativeview-secure-store), Argon2id portable transfer bundles, and checksummed recovery keys."
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "vault", "encryption", "keychain", "aead"]
+categories = ["cryptography"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+argon2 = { version = "0.5", default-features = false, features = ["alloc", "std"] }
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc", "getrandom"] }
+getrandom = { workspace = true }
+hkdf = { version = "0.12", default-features = false }
+nativeview-secure-store = { workspace = true }
+sha2 = { version = "0.10", default-features = false }
+subtle = { workspace = true }
+zeroize = { version = "1", default-features = false, features = ["alloc", "zeroize_derive"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true
