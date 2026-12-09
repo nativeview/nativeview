@@ -11,6 +11,7 @@ mod watcher;
 mod webgl;
 
 use core::fmt::Write as _;
+#[cfg(target_arch = "wasm32")]
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use nativeview_backend_web::table_system::css_lock::format_usize_ascii;
@@ -23,6 +24,7 @@ use nativeview_shader::{Shader, ShaderFlags, ShaderUniforms};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_tables::tables::Layout;
 
+#[cfg(target_arch = "wasm32")]
 static NEXT_SYSTEM_ID: AtomicU64 = AtomicU64::new(1);
 
 #[cfg(any(target_arch = "wasm32", test))]
@@ -36,7 +38,7 @@ thread_local! {
 /// `WebTableSystem` plugin for [`Shader`] (`nv.shader`).
 #[derive(Debug, Clone)]
 pub struct ShaderWebSystem {
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    #[cfg(target_arch = "wasm32")]
     system_id: u64,
 }
 
@@ -52,6 +54,7 @@ impl ShaderWebSystem {
     #[inline]
     pub fn new() -> Self {
         Self {
+            #[cfg(target_arch = "wasm32")]
             system_id: NEXT_SYSTEM_ID.fetch_add(1, Ordering::Relaxed),
         }
     }

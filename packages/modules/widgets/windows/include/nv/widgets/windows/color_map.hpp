@@ -1,6 +1,6 @@
 // Windows Adaptive Cards 1.5 color, container style, spacing, and typography mapping.
 //
-// Enforces the exact cross-platform color precedence (`docs/design/widgets.md` §1.3 & §3.2 #3):
+// Enforces the exact cross-platform color precedence (`docs/design/archive/widgets.md` §1.3 & §3.2 #3):
 //   1. `nv.adaptive_paint` `SystemColor` (`!= NONE`) -> AC HostConfig token
 //   2. `nv.adaptive_paint` `SemanticTone` (`bg_tone` / `fg_tone`, or custom Light/Dark pair)
 //   3. Fixed `nv.typography.color` / `nv.visual.background` RGBA luminance/hue fallback

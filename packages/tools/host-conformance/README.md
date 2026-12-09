@@ -1,7 +1,7 @@
 # nativeview-host-conformance
 
 The single host conformance spec ([INV:host-conformance-single-source],
-[docs/design/host-conformance.md](../../../docs/design/host-conformance.md)).
+[docs/design/archive/host-conformance.md](../../../docs/design/archive/host-conformance.md)).
 
 One list of cases (`cases()`): a scene built with the production `NodeStore`, served to each host
 as `NV02` frames by a replay app, input steps, and expected observations. Geometry is computed by

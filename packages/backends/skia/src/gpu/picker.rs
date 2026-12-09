@@ -21,7 +21,6 @@ use crate::retained::CompositorScene;
 use crate::{DisplayList, PixelBuffer};
 
 /// Hardware backend selected by the unified candidate ladder.
-#[allow(dead_code)]
 pub(super) enum SelectedBackend {
     #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
     Metal(Box<metal::MetalSwapchain>),

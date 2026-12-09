@@ -82,7 +82,7 @@ class DateTextTable {
   return std::string(resolve_view(data, effective_epoch_s, buf));
 }
 
-/// Maps font size in px to the AC 1.5 `TextBlock.size` bucket (`docs/design/widgets.md` §3.2 #3):
+/// Maps font size in px to the AC 1.5 `TextBlock.size` bucket (`docs/design/archive/widgets.md` §3.2 #3):
 /// `<= 12`: `small`, `13..15`: `default`, `16..18`: `medium`, `19..24`: `large`, `>= 25`: `extraLarge`.
 [[nodiscard]] inline std::string_view map_font_size_bucket(float px) noexcept {
   if (!std::isfinite(px) || px <= 0.0f) return "default";
@@ -93,7 +93,7 @@ class DateTextTable {
   return "extraLarge";
 }
 
-/// Maps CSS numeric font weight to the AC 1.5 `TextBlock.weight` bucket (`docs/design/widgets.md` §3.2 #3):
+/// Maps CSS numeric font weight to the AC 1.5 `TextBlock.weight` bucket (`docs/design/archive/widgets.md` §3.2 #3):
 /// `<= 300`: `lighter`, `301..599`: `default`, `>= 600`: `bolder`.
 [[nodiscard]] constexpr std::string_view map_font_weight_bucket(uint16_t weight) noexcept {
   if (weight <= 300u) return "lighter";

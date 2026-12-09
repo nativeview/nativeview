@@ -5,11 +5,14 @@
 //! cancel_animation_frame, set_timeout_with_callback_and_timeout_and_arguments_0,
 //! clear_timeout_with_handle}`) and native targets (portable state machine + injectable test hooks).
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(target_arch = "wasm32")]
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use nativeview_engine::{TickDemand, VsyncPacer};
 
+#[cfg(target_arch = "wasm32")]
 static NEXT_PACER_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Optional portable test driver hooks observing rAF and `setTimeout` transitions on any target.
@@ -23,7 +26,7 @@ pub struct RafDriverHooks {
 /// Browser `requestAnimationFrame` vsync pacer with cancellable `AfterMs(ms)` one-shot timer
 /// support and 0% idle CPU when paused.
 pub struct RafVsyncPacer {
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    #[cfg(target_arch = "wasm32")]
     id: u64,
     active: bool,
     tick_pending: Arc<AtomicBool>,
@@ -44,6 +47,7 @@ impl RafVsyncPacer {
     /// headless/mirror-DOM sessions and unit tests).
     pub fn new() -> Self {
         Self {
+            #[cfg(target_arch = "wasm32")]
             id: NEXT_PACER_ID.fetch_add(1, Ordering::Relaxed),
             active: false,
             tick_pending: Arc::new(AtomicBool::new(false)),

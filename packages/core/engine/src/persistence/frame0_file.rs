@@ -542,7 +542,7 @@ mod tests {
             }
         }
 
-        #[allow(dead_code)]
+        #[expect(dead_code, reason = "test NvTable schema exercised via SchemaAlpha::DESC")]
         #[derive(nativeview_store::NvTable)]
         #[nv_table(name = "test.frame0.res_kind_schema", storage = "sparse")]
         struct SchemaAlpha {
@@ -550,7 +550,7 @@ mod tests {
             payload: Res<KindAlpha>,
         }
 
-        #[allow(dead_code)]
+        #[expect(dead_code, reason = "test NvTable schema exercised via SchemaBeta::DESC")]
         #[derive(nativeview_store::NvTable)]
         #[nv_table(name = "test.frame0.res_kind_schema", storage = "sparse")]
         struct SchemaBeta {

@@ -78,7 +78,6 @@ impl DesktopApp for PairReplicaClient {
 
 /// Generic [`DesktopApp`] adapter hosting any [`nativeview_engine::RuntimeApp`] (such as
 /// [`ReactiveRuntimeApp`]) inside [`crate::DesktopSession`] / [`DesktopWindowHost`].
-#[cfg_attr(not(test), allow(dead_code))]
 pub struct RuntimeAppDesktopBridge<A: RuntimeApp> {
     // Field order is load-bearing: `app` MUST drop before `bindings` and `wake` so the app never
     // observes a dangling `env_ctx` or `host_ctx` pointer during `Drop`.
@@ -92,7 +91,6 @@ pub struct RuntimeAppDesktopBridge<A: RuntimeApp> {
     generation: u64,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 impl<A: RuntimeApp> RuntimeAppDesktopBridge<A> {
     /// Wraps an in-process [`RuntimeApp`] in a [`DesktopApp`] bridge targeting [`SurfaceId::ROOT`].
     pub fn new(mut app: A) -> Self {

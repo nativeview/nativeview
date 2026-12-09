@@ -8,7 +8,7 @@ use nativeview_reactive::current_scope_id;
 use nativeview_store::{NodeId, Transaction, ValidatedEvent};
 use nativeview_style::TypedStyle;
 use nativeview_tables::StylePatchExt;
-use nativeview_tables::tables::{CursorKind, Interaction, PointerCaptureMode, PointerEvents};
+use nativeview_tables::tables::{CursorKind, Interaction, PointerCaptureMode};
 use nativeview_view::{table_effect, IntoOptProp, IntoProp, Modifier, MountCx, OptProp, Prop};
 
 use crate::components::roles::error_indicator;
@@ -109,7 +109,7 @@ pub fn with_input_states(
 
 /// Reusable typed modifier writing `Interaction` word-table fields (`disabled`, `focusable`,
 /// `tab_index`, `autofocus`, `keep_focus_on_press`, `captures_text_keys`, `roving_focus_group`,
-/// `pointer_events`, `capture_mode`) statically or reactively with zero per-component boilerplate.
+/// `capture_mode`) statically or reactively with zero per-component boilerplate.
 #[derive(Default)]
 pub(crate) struct InteractionProps {
     disabled: Option<Prop<bool>>,
@@ -119,11 +119,9 @@ pub(crate) struct InteractionProps {
     keep_focus_on_press: Option<Prop<bool>>,
     captures_text_keys: Option<Prop<bool>>,
     roving_focus_group: Option<Prop<bool>>,
-    pointer_events: Option<OptProp<PointerEvents>>,
     capture_mode: Option<Prop<PointerCaptureMode>>,
 }
 
-#[allow(dead_code)]
 impl InteractionProps {
     #[inline]
     pub(crate) fn new() -> Self {
@@ -169,12 +167,6 @@ impl InteractionProps {
     #[inline]
     pub(crate) fn roving_focus_group<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
         self.roving_focus_group = Some(v.into_prop());
-        self
-    }
-
-    #[inline]
-    pub(crate) fn pointer_events<M>(mut self, v: impl IntoOptProp<PointerEvents, M>) -> Self {
-        self.pointer_events = Some(v.into_opt_prop());
         self
     }
 
@@ -244,9 +236,6 @@ impl Modifier for InteractionProps {
             })
             .apply(cx, node);
         }
-        apply_opt_prop(cx, node, self.pointer_events, |tx, n, v| {
-            tx.edit::<Interaction>(n).pointer_events(v);
-        });
         if let Some(p) = self.capture_mode {
             table_effect(p, |tx, n, &v| {
                 tx.edit::<Interaction>(n).capture_mode(v);

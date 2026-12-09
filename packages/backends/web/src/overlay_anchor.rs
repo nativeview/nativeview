@@ -14,7 +14,7 @@ use nativeview_tables::tables::{
 use crate::css::write_px;
 
 /// Result of synchronizing a node with the Web JS anchor fallback manager.
-#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+#[cfg(any(target_arch = "wasm32", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FallbackSyncState {
     /// Node is not (and was not) positioned by the JS fallback.
@@ -27,7 +27,7 @@ pub(crate) enum FallbackSyncState {
 
 /// Last inline positioning values written by the Web JS anchor fallback (pure Rust cache so
 /// author `style` rewrites never need DOM readback `[INV:web-no-dom-readback]`).
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+#[cfg(target_arch = "wasm32")]
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct FallbackInlineCache {
     pub(crate) is_fixed: bool,
@@ -41,7 +41,7 @@ pub(crate) struct FallbackInlineCache {
 }
 
 /// How live DOM sync should handle the `style` attribute for an anchor-fallback node.
-#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+#[cfg(any(target_arch = "wasm32", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FallbackStyleAction {
     /// Author `style` is unchanged while fallback owns inline positioning: leave DOM `style` alone.
@@ -55,7 +55,7 @@ pub(crate) enum FallbackStyleAction {
 
 /// Decides how `element.rs` should sync `CoreAttr::Style` given `state` and whether author `style`
 /// changed since the shadow's last write.
-#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+#[cfg(any(target_arch = "wasm32", test))]
 #[inline]
 pub(crate) const fn fallback_style_sync_action(
     state: FallbackSyncState,

@@ -15,7 +15,10 @@ use super::ImageKeyHash;
 pub(crate) const MAX_DECODE_QUEUE_CAP: usize = crate::policy::MAX_PENDING_DECODE_JOBS;
 
 /// Off-thread decode request; wasm32 has no worker pool, so its `enqueue` discards jobs.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+#[cfg_attr(
+    target_arch = "wasm32",
+    expect(dead_code, reason = "constructed by cache pipeline and discarded by wasm32 no-op enqueue")
+)]
 pub(crate) struct DecodeJob {
     pub(crate) src: Arc<str>,
     pub(crate) src_hash: u64,

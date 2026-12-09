@@ -12,7 +12,7 @@ use crate::spec::{ClipboardFormat, RichClipboardPayload};
 pub const MAX_REMOTE_CLIPBOARD_BYTES: usize = MAX_IMAGE_PNG_BYTES;
 
 /// Build a validated plain-text-only `RichClipboardPayload` for Wayland/X11 `write_text`.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg(target_os = "linux")]
 pub(crate) fn plain_text_payload(text: &str) -> Result<RichClipboardPayload, ServiceError> {
     let valid = crate::contract::validate_clipboard_text(text)?;
     Ok(RichClipboardPayload {

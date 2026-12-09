@@ -1,6 +1,6 @@
 //! `[INV:host-conformance-single-source]`: cross-platform host behaviour is specified once
 //! (`nativeview-host-conformance`), and every host runs the whole case list through its one
-//! runner; skips are data with reasons, ratcheted down (`docs/design/host-conformance.md`).
+//! runner; skips are data with reasons, ratcheted down (`docs/design/archive/host-conformance.md`).
 
 use nativeview_arch_invariants::repo_index;
 use nativeview_host_conformance::{
@@ -81,7 +81,7 @@ fn skips_and_pending_runners_are_ratcheted() {
 #[test]
 fn migration_map_names_existing_cases() {
     let idx = repo_index();
-    let doc = idx.read_text("docs/design/host-conformance.md").expect("design doc");
+    let doc = idx.read_text("docs/design/archive/host-conformance.md").expect("design doc");
     let names: Vec<&str> = cases().iter().map(|c| c.name).collect();
     let families: Vec<&str> = names.iter().filter_map(|n| n.split_once('/').map(|(f, _)| f)).collect();
     let unknown: Vec<&str> = doc

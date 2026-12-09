@@ -774,7 +774,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
     - **GTK4 (`packages/backends/gtk`)**: installed a `GtkCustomLayout` on `NvGtkPaintFixed` (`nv_gtk_fixed_measure` / `nv_gtk_fixed_allocate`) so `GtkFixed` containers keep their exact NV layout dimensions instead of inflating to enclose overflowing children (fixing both `GTK_OVERFLOW_HIDDEN` paint/hit clipping and exact frame sizes).
     - **Android Views (`packages/backends/android`)**: added rounded-rect `Path` clipping in `NvBoxViews.BoxFrameLayout::dispatchDraw` when `overflow != visible` and `border_radius > 0` (leaving `ViewOverlay` focus rings unclipped and gating `setClipToOutline` on `clipsOverflow`), plus unclipped-container descent in `HostConformanceTest.kt:hitView`.
     - **Apple (`packages/backends/apple`)**: added `A11yRole::Switch` (`NSAccessibilityCheckBoxRole` + `NSAccessibilitySwitchSubrole`) and `A11yRole::Radio` (`NSAccessibilityRadioButtonRole`) parity.
-- **Deleted duplicated hand-written host tests (mapped in `docs/design/host-conformance.md` §6)**:
+- **Deleted duplicated hand-written host tests (mapped in `docs/design/archive/host-conformance.md` §6)**:
     - Removed the 4 duplicated `modal_focus_contract` suites in `hosts/macos-shell/tests/top_layer.mm`, `hosts/gtk-shell/tests/top_layer.cpp`, `hosts/qt-shell/tests/widget_top_layer.cpp`, and `packages/backends/android/src/test/kotlin/io/github/nativeview/android/NvSceneRendererTest.kt`, now single-sourced in `top_layer/nested_modal_focus_contract`.
 
 ---
@@ -1632,7 +1632,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
-## Host Conformance Single Spec — Phase 1 ([design](./design/host-conformance.md), [INV:host-conformance-single-source])
+## Host Conformance Single Spec — Phase 1 ([design](./design/archive/host-conformance.md), [INV:host-conformance-single-source])
 
 - **Spec crate** `nativeview-host-conformance`: 10 cross-platform cases (layout ×3, hit ×2, input ×3, a11y, paint) as production `NV02` frames + steps; frames / hits computed by the reference `LaidOutScene` + Taffy; `Probe` trait + `run(host, …)`; `SKIPS` / pending-runner ceilings (`SKIP_CEILING = 0`, `PENDING_RUNNER_CEILING = 6`).
 - **Codegen**: `nv codegen abi` renders `host_conformance.generated.hpp` (C++ probe + runner, `nv::host::conformance`) and `HostConformance.java` (gitignored).
@@ -1923,7 +1923,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 ## Cross-Platform OS Widgets (Slices 1A–5B): Pure-Spec Core, Dioxus/Web Preview, Apple WidgetKit/ActivityKit, Zero-AndroidX Android RemoteViews, and Windows Adaptive Cards 1.5
 
 - **Spec & Core Foundations (Slice 1A — `550707440`, `671e90ea5`, `9ffab6373`)**:
-    - Landed the approved cross-platform widgets specification ([docs/design/widgets.md](./design/widgets.md)) and foundational core seams: optional `dynamic-loader` feature gate on `nativeview-runtime`, `AdaptivePaint`/`AdaptiveColor` tokens, leaf-diffing `TableAttr`, `PressAction`/`ToggleAction` helpers, and shared JNI frame packing.
+    - Landed the approved cross-platform widgets specification ([docs/design/archive/widgets.md](./design/archive/widgets.md)) and foundational core seams: optional `dynamic-loader` feature gate on `nativeview-runtime`, `AdaptivePaint`/`AdaptiveColor` tokens, leaf-diffing `TableAttr`, `PressAction`/`ToggleAction` helpers, and shared JNI frame packing.
 - **Modular Widget Primitives & `nativeview-ui` Integration (Slices 1B–1C — `947b25629`, `57f4cf968`, `5852cc600`, `f088ceca9`, `8315571f5`)**:
     - Added pure-spec `NvTable` modules `packages/modules/{gauge,progress,date-text,toggle}` with zero-alloc `web/` and `skia/` leaves, integrated them into `nativeview-ui` with lean feature gates and optional `subsecond`, and verified `CountingAlloc` zero-alloc guards + benches.
 - **Pure-Spec Widgets Core, C11/C++20 ABI, Macros, Dioxus Producer & Web Preview (Slices 2A–2B — `82bf1ae1d`, `f2ea80b9d`, `fcc5d8e5f`, `32d58860e`, `63cd6a6a9`)**:

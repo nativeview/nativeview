@@ -7,11 +7,13 @@
 use nativeview_engine::{
     interval_us_from_millihertz, sanitize_refresh_rate_millihertz, VsyncPacer,
 };
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 use winit::window::Window;
 
 /// Returns `true` when `window` is backed by a Wayland surface (`RawWindowHandle::Wayland`).
-#[cfg_attr(any(target_os = "macos", target_os = "windows"), allow(dead_code))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 #[inline]
 pub(crate) fn is_wayland_window(window: &Window) -> bool {
     window
@@ -30,7 +32,7 @@ pub(crate) struct WaylandWinitPacer {
 
 impl WaylandWinitPacer {
     #[inline]
-    #[cfg_attr(not(any(test, target_os = "linux")), allow(dead_code))]
+    #[cfg(any(test, not(any(target_os = "macos", target_os = "windows"))))]
     pub(crate) const fn new(millihertz: u32) -> Self {
         Self {
             millihertz: sanitize_refresh_rate_millihertz(millihertz),

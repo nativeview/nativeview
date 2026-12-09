@@ -465,7 +465,7 @@ mod tests {
     #[nv_table(name = "nv.test.raw_image", storage = "sparse", flags = "publish")]
     struct RawImageTable {
         #[effect(paint)]
-        #[allow(dead_code)]
+        #[expect(dead_code, reason = "test NvTable field written via generated builder")]
         src: Res<RawImageSrc>,
     }
 

@@ -19,7 +19,7 @@
 
 namespace nv::gauge::windows {
 
-/// Hard cap on the emitted circular ring SVG data-URI (`docs/design/widgets.md` §3.3).
+/// Hard cap on the emitted circular ring SVG data-URI (`docs/design/archive/widgets.md` §3.3).
 inline constexpr size_t MAX_RING_DATA_URI_BYTES = 2048u;
 
 /// Zero-dependency streaming JSON sink concept satisfied by `NvWidgetsWindows`'s `JsonWriter`.

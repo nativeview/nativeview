@@ -63,7 +63,7 @@
       },
       {
         "id": "crdt",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
         "summary": "Zero-UI, wasm32/wasip2-clean CRDT primitives (HlcClock, LwwRegister, GCounter, PnCounter, OrSet, RgaList with O(1) warm visible-ID slice reads) and XXH64-verified binary NvCrdtDelta wire codec depending only on nativeview-codec and nativeview-hash, with property/fuzz tests, CountingAlloc 0-alloc guards, and Criterion benches."
       },
@@ -576,7 +576,7 @@
       {
         "id": "button",
         "category": "ui-primitive",
-        "level": "L2",
+        "level": "L3",
         "direct_spec": false,
         "leaves": {
           "android": "verified",
@@ -1687,7 +1687,10 @@
         "id": "cache-cdn",
         "level": "L2",
         "disposition": "keep",
-        "summary": "Stateless read-only Cloudflare Worker Edge CDN in front of Cloudflare R2 serving public zero-auth kache S3/R2 cargo artifacts (ListObjectsV2/V1, Range, If-None-Match, normalized Edge cache keys) and /sdk/* release bundles, verified with Node unit tests and live kache 2.5.0 protocol round-trip tests."
+        "summary": "Stateless read-only Cloudflare Worker Edge CDN in front of Cloudflare R2 serving public zero-auth kache S3/R2 cargo artifacts (ListObjectsV2/V1, Range, If-None-Match, normalized Edge cache keys) and /sdk/* release bundles, verified with Node unit tests and live kache 2.5.0 protocol round-trip tests.",
+        "gaps": [
+          "Live Cloudflare Worker Edge deployment and production custom-domain R2 smoke test remain pending."
+        ]
       },
       {
         "id": "cli",

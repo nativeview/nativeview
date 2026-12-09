@@ -1,6 +1,6 @@
 # `nativeview-widgets-web`
 
-Web DOM & SSR Studio preview leaf for `packages/modules/widgets` (`docs/design/widgets.md` §1.2, §3.2):
+Web DOM & SSR Studio preview leaf for `packages/modules/widgets` (`docs/design/archive/widgets.md` §1.2, §3.2):
 
 - **`WidgetWebSystem`** (`WebTableSystem` for `nv.widget.style` and `nv.widget.action`):
   - Synchronizes `data-nv-widget-accentable`, `data-nv-widget-privacy-sensitive`, `data-nv-widget-container-shape`, `data-nv-widget-image-accent`, and `data-nv-widget-action-id` (formatted on the stack with zero heap allocations), plus toggle/route hints with 100% SSR and live DOM commit/clear/detach parity.

@@ -16,7 +16,7 @@
 
 namespace nv::widgets_windows {
 
-/// Windows 11 Widgets Board Adaptive Card JSON size cap (`24 KiB`, `docs/design/widgets.md` §3.1).
+/// Windows 11 Widgets Board Adaptive Card JSON size cap (`24 KiB`, `docs/design/archive/widgets.md` §3.1).
 inline constexpr size_t MAX_ADAPTIVE_CARD_BYTES = 24u * 1024u;
 
 /// Maximum JSON container nesting depth permitted by `JsonWriter`.

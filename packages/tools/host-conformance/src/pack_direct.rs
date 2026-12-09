@@ -1,5 +1,5 @@
 //! Opt-in single-sourced pack-level Direct-FFI & `desktop-menu` conformance suite
-//! (`feature = "pack-probes"`, `docs/design/host-conformance.md` §5 Phase 3).
+//! (`feature = "pack-probes"`, `docs/design/archive/host-conformance.md` §5 Phase 3).
 //!
 //! Runs strictly outside zero-module backend conformance (`cases()`). Defines one canonical set of
 //! `desktop-menu` trees/patches/invalid-DAG wire payloads and Direct-FFI OS module contract vectors

@@ -1,6 +1,8 @@
 //! Vulkan `VkResult` error classification for hardware GPU context-loss detection and recovery.
 
-use crate::gpu::{GpuBackendKind, GpuContextLossReason, GpuSurfaceError};
+use crate::gpu::GpuContextLossReason;
+#[cfg(feature = "skia-vulkan")]
+use crate::gpu::{GpuBackendKind, GpuSurfaceError};
 
 /// Raw `VkResult` integer code for `VK_ERROR_OUT_OF_DEVICE_MEMORY`.
 pub const VK_ERROR_OUT_OF_DEVICE_MEMORY_RAW: i32 = -2;
@@ -87,7 +89,7 @@ mod imp {
 pub(super) use imp::{classify_vk_present_err, classify_vk_surface_err};
 
 /// Helper constructing a Vulkan [`GpuSurfaceError::ContextLost`] for tests or fallback paths.
-#[cfg_attr(not(feature = "skia-vulkan"), allow(dead_code))]
+#[cfg(feature = "skia-vulkan")]
 pub(crate) fn vk_context_lost_error(
     reason: GpuContextLossReason,
     code: i32,

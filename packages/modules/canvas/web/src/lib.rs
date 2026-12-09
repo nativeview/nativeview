@@ -340,7 +340,6 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::panic)]
     fn guarded_painter_unwinds_exact_64_restores_on_panic_while_overflowed() {
         struct PanickingSink<'a>(&'a mut RecordingSink);
         impl CanvasSink for PanickingSink<'_> {

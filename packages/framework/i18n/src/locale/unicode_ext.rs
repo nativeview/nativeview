@@ -297,7 +297,13 @@ impl UnicodeExtensions {
     }
 
     /// Writes ICU `@key=value;...` keywords (for native ICU4C / Apple `CoreFoundation`) when non-empty.
-    #[allow(dead_code)]
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "windows",
+        target_os = "android",
+        test
+    ))]
     pub(crate) fn fmt_icu_keywords(&self, f: &mut impl fmt::Write) -> fmt::Result {
         if self.is_empty() {
             return Ok(());

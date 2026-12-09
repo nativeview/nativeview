@@ -321,7 +321,7 @@ mod tests {
     use nativeview_store::wire::{WireEncoder, MAGIC};
     use nativeview_store::{NvTable};
 
-    #[allow(dead_code)]
+    #[expect(dead_code, reason = "test NvTable schema exercised via generated Table::DESC")]
     #[derive(NvTable)]
     #[nv_table(name = "engine.test.tag", storage = "sparse")]
     struct TestTag {

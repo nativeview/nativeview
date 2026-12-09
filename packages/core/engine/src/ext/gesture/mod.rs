@@ -1,4 +1,4 @@
-//! Core gesture arena (Rank 5 P5b, `docs/design/pluggable-engines.md` §7): the one place that
+//! Core gesture arena (Rank 5 P5b, `docs/design/archive/pluggable-engines.md` §7): the one place that
 //! decides whether a contact is a tap, a capture drag, a scroll or a long-press context menu, so
 //! no host guesses slop or synthesizes `Press` itself.
 //!

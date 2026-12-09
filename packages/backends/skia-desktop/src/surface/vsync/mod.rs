@@ -53,9 +53,18 @@ pub(crate) fn frame_interval_from_millihertz(refresh_rate_millihertz: Option<u32
 pub(crate) enum WindowVsyncPacer {
     #[cfg(target_os = "macos")]
     MacOs(macos::MacOsDisplayLinkPacer),
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    #[cfg_attr(
+        not(target_os = "windows"),
+        expect(dead_code, reason = "constructed only on Windows DWM targets")
+    )]
     WindowsDwm(windows::VblankWorkerPacer),
-    #[cfg_attr(not(any(test, target_os = "linux")), allow(dead_code))]
+    #[cfg_attr(
+        all(not(test), any(target_os = "macos", target_os = "windows")),
+        expect(
+            dead_code,
+            reason = "constructed only on Wayland/Unix targets and unit tests"
+        )
+    )]
     Wayland(linux::WaylandWinitPacer),
     Timer(TimerVsyncPacer),
     Custom(Box<dyn VsyncPacer>),

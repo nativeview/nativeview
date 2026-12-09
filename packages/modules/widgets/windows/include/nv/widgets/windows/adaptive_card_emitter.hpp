@@ -1,4 +1,4 @@
-// Portable `nv::host::SceneReader` -> Windows 11 Adaptive Cards 1.5 JSON emitter (`docs/design/widgets.md`).
+// Portable `nv::host::SceneReader` -> Windows 11 Adaptive Cards 1.5 JSON emitter (`docs/design/archive/widgets.md`).
 // Maps `WidgetSize` 1:1 to `WidgetFamily` (optional degraded fallback), dispatches module tables
 // (`svg`, `gauge`, `progress`, `date-text`, `toggle`) via immutable `TableAdapterMap` (never emits
 // `Input.Toggle`), and enforces depth (8), size (24 KiB), `wrap: true`, explicit border `style`,

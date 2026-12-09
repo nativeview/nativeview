@@ -203,7 +203,7 @@ The call-based API stays, for programmatic haptics: a success tick after a save 
 
 ## 10. Slices
 
-1. **S0, design doc update:** record all 8 user decisions and resolved multi-trigger/pooling/Windows design in `docs/design/declarative-haptics.md`.
+1. **S0, design doc update:** record all 8 user decisions and resolved multi-trigger/pooling/Windows design in `docs/design/archive/declarative-haptics.md`.
 2. **S1, `HapticsSpec` + single-sourced PWM policy + cross-platform style mappings:** add `InteractionHaptic` (`ToggleOn`, `ToggleOff`, `LongPress`), `HapticStyle` (`1..=12`), `interaction`, and `prepare` to `HapticsSpec`; regenerate 6-language ABI (`cargo xtask codegen abi`); update Apple (`core.m` singleton cache + `prepare`), Flutter, C++ `UnsupportedHapticsHost`, `NativeHaptics`, and Web (`nv_policy!` PWM patterns + `host.js` + `host.test.mjs`).
 3. **S2, core of declarative press haptics:** 1-word multi-trigger `nv.haptic` sparse table (`PressActivate`, `PressDown`, `LongPress`, `Snap`), `NodeHapticExt` (`haptic`, `haptic_on`, `haptic_for`), `HapticPressInterceptor` (X1 on `SurfaceRuntime` + `ReactiveSurface` automatic pre-dispatch seam), `CountingAlloc == 0` tests, 10k-node scaling tests, and Criterion latency benchmarks.
 4. **S3, Android host:** `View.performHapticFeedback` mapping (API 34 `TOGGLE_ON`/`TOGGLE_OFF`/`SEGMENT_TICK`, API 30 `CONFIRM`/`REJECT`, `LONG_PRESS`, `VIRTUAL_KEY`, `KEYBOARD_TAP`, `CLOCK_TICK`) + Vibrator fallback + Compose `HapticFeedbackType` helper + JVM tests.

@@ -40,7 +40,13 @@ impl VblankWorkerPacer {
     /// Spawns a parkable vblank worker driven by `wait_vblank` (returns `true` when a vblank
     /// completed; `false` triggers a short fallback yield before re-checking `active`/`shutdown`)
     /// and `emit_tick` (returns `true` if delivery succeeded).
-    #[cfg_attr(not(any(test, target_os = "windows")), allow(dead_code))]
+    #[cfg_attr(
+        not(any(test, target_os = "windows")),
+        expect(
+            dead_code,
+            reason = "called on Windows DWM targets and cross-platform worker unit tests"
+        )
+    )]
     pub(crate) fn spawn<W, E>(
         name: &str,
         mut wait_vblank: W,

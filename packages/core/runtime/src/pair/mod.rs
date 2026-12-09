@@ -9,7 +9,10 @@ pub(crate) mod replica;
 pub(crate) mod rpc;
 
 /// Inbound pairing event delivered in order from the embedded `nativeview-wire` client.
-#[cfg_attr(not(all(feature = "wire", not(target_arch = "wasm32"))), allow(dead_code))]
+#[cfg_attr(
+    not(all(feature = "wire", not(target_arch = "wasm32"))),
+    expect(dead_code, reason = "matched unconditionally in state.rs; constructed only with native wire feature")
+)]
 pub(crate) enum PairInboundEvent {
     SessionStarted { session_id: u64, reconnected: bool },
     Keyframe { session_id: u64, sequence: u32, payload: Vec<u8> },

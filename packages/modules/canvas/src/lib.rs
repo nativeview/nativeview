@@ -382,7 +382,6 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::panic)]
     fn direct_registry_liveness_order_safe_invalidate_and_unbind_zero_leak() {
         let reg = DirectCanvasRegistry::new();
         let mut store = NodeStore::new();
@@ -468,7 +467,6 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::panic)]
     fn record_into_words_panic_restores_prefix_and_capacity_and_empty_is_cached() {
         // `DrawList::empty()` shares one cached `Arc<[u32]>`.
         let e1 = DrawList::empty();

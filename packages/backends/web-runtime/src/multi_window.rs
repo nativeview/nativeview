@@ -256,7 +256,7 @@ impl WebMultiWindowHost {
 }
 
 /// Registers `surface_id` in `mgr` if not already tracked (reusing existing entries on remount).
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn register_mounted_window(
     mgr: &mut WindowManager,
     surface_id: SurfaceId,
@@ -282,7 +282,7 @@ pub(crate) fn register_mounted_window(
 
 /// Closes `handle` in `mgr` during shell teardown unless `unregister_window` is `false`
 /// (same-`surface_id` replacement where the window entry is already reused).
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn teardown_window_handle(
     mgr: &mut WindowManager,
     handle: Option<SurfaceId>,

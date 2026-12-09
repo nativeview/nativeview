@@ -4,7 +4,7 @@
 //! `navigator.vibrate` is absent, while a user's trusted tap on a `<label>` wrapping an
 //! `<input type="checkbox" switch>` triggers the native Taptic Engine switch tick.
 //!
-//! Design guarantees (per `docs/design/declarative-haptics.md` §4.1 & User Decisions #3, #4, #5):
+//! Design guarantees (per `docs/design/archive/declarative-haptics.md` §4.1 & User Decisions #3, #4, #5):
 //! - **Zero cost off iOS**: capability probe runs once per document (`'switch' in
 //!   HTMLInputElement.prototype && !('vibrate' in navigator) && navigator.maxTouchPoints > 0`);
 //!   desktop and Android browsers create 0 overlay elements and emit 0 `.nv-haptic-host` rules.

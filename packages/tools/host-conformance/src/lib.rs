@@ -1,4 +1,4 @@
-//! Host conformance spec ([INV:host-conformance-single-source], `docs/design/host-conformance.md`).
+//! Host conformance spec ([INV:host-conformance-single-source], `docs/design/archive/host-conformance.md`).
 //!
 //! One list of cases: a scene built with the production `NodeStore` (served to each host as `NV02`
 //! frames by a replay app), input steps, and expected observations. Geometry is computed by the
