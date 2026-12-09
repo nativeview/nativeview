@@ -396,8 +396,67 @@ impl TaffyStoreLayout {
         }
     }
 
-    /// Invalidates box layout for nodes whose semantic/group `StateRules` depend on changed
-    /// `Accessibility` attributes (`expanded`, `checked`, `selected`, `invalid`, `read_only`).
+    /// Invalidates box/direction layout for `id` when its `StateRules` patch box or direction.
+    fn invalidate_state_rule_layout(
+        &mut self,
+        store: &NodeStore,
+        id: NodeId,
+        interaction: Option<&InteractionTracker>,
+    ) {
+        if !store.is_live(id) || store.is_inline(id) {
+            return;
+        }
+        if crate::scene::state_rules_patch_box(store, id) {
+            self.enqueue_inherit_root(store, id, true, interaction);
+            self.mark_dirty(store, id);
+            if let Some(parent) = store.parent(id) {
+                self.mark_dirty(store, parent);
+            }
+        }
+        if crate::scene::state_rules_patch_direction(store, id) {
+            self.enqueue_inherit_root(store, id, false, interaction);
+            self.mark_dirty(store, id);
+        }
+    }
+
+    /// Walks `.group`-scoped descendants of `group_id` reusing `self.resp_order_scratch` (0-alloc
+    /// steady state) and invalidates any descendant whose `GROUP_*` state rules patch layout.
+    fn invalidate_group_descendants_layout(
+        &mut self,
+        store: &NodeStore,
+        group_id: NodeId,
+        interaction: Option<&InteractionTracker>,
+    ) {
+        use nativeview_tables::tables::Interaction;
+        let children = store.children(group_id);
+        if children.is_empty() {
+            return;
+        }
+        self.resp_order_scratch.clear();
+        self.resp_order_scratch.extend_from_slice(children);
+        while let Some(child) = self.resp_order_scratch.pop() {
+            if !store.is_live(child) {
+                continue;
+            }
+            if crate::scene::state_rules_of(store, child)
+                .is_some_and(|r| r.referenced_states().has_group())
+            {
+                self.invalidate_state_rule_layout(store, child, interaction);
+            }
+            if !store
+                .try_row::<Interaction>(child)
+                .is_some_and(|i| i.is_group())
+            {
+                self.resp_order_scratch
+                    .extend_from_slice(store.children(child));
+            }
+        }
+    }
+
+    /// Invalidates box/direction layout for nodes whose semantic or `group-*` `StateRules` depend
+    /// on changed `Accessibility` attributes (`expanded`, `checked`, `selected`, `invalid`,
+    /// `read_only`) or `Interaction` (`is_group`, `disabled`, `state_rules`) mutations (0-alloc
+    /// steady state).
     pub(in crate::taffy_store) fn sync_accessibility_state_rules(
         &mut self,
         store: &NodeStore,
@@ -406,36 +465,50 @@ impl TaffyStoreLayout {
     ) {
         use nativeview_store::NvTable as _;
         use nativeview_tables::tables::{Accessibility, Interaction};
-        let Some(td) = changes.table(Accessibility::slot()) else {
+        if self.layout_gen == 0 {
             return;
-        };
-        for &id in td.nodes.iter().chain(&td.detached) {
-            if !store.is_live(id) {
-                continue;
+        }
+        if let Some(td) = changes.table(Accessibility::slot()) {
+            for &id in td.nodes.iter().chain(&td.detached) {
+                if !store.is_live(id)
+                    || self.node_gens.get(id.index()).copied().unwrap_or(0)
+                        != super::super::gen_tag(id)
+                {
+                    continue;
+                }
+                self.invalidate_state_rule_layout(store, id, interaction);
+                if store
+                    .try_row::<Interaction>(id)
+                    .is_some_and(|i| i.is_group())
+                {
+                    self.invalidate_group_descendants_layout(store, id, interaction);
+                }
             }
-            if crate::scene::state_rules_patch_box(store, id) {
-                self.enqueue_inherit_root(store, id, true, interaction);
-                self.mark_dirty(store, id);
+        }
+        if let Some(td) = changes.table(Interaction::slot()) {
+            let group_or_disabled =
+                (1u32 << Interaction::IS_GROUP.word()) | (1u32 << Interaction::DISABLED.word());
+            let rules_bit = 1u32 << Interaction::STATE_RULES.word();
+            for (&id, &m) in td.nodes.iter().zip(&td.masks) {
+                if !store.is_live(id)
+                    || self.node_gens.get(id.index()).copied().unwrap_or(0)
+                        != super::super::gen_tag(id)
+                {
+                    continue;
+                }
+                if (m & (group_or_disabled | rules_bit)) != 0 {
+                    self.invalidate_state_rule_layout(store, id, interaction);
+                }
+                if (m & group_or_disabled) != 0 {
+                    self.invalidate_group_descendants_layout(store, id, interaction);
+                }
             }
-            if store
-                .try_row::<Interaction>(id)
-                .is_some_and(|i| i.is_group())
-            {
-                let mut stack: Vec<NodeId> = store.children(id).to_vec();
-                while let Some(child) = stack.pop() {
-                    if !store.is_live(child) {
-                        continue;
-                    }
-                    if crate::scene::state_rules_patch_box(store, child) {
-                        self.enqueue_inherit_root(store, child, true, interaction);
-                        self.mark_dirty(store, child);
-                    }
-                    if !store
-                        .try_row::<Interaction>(child)
-                        .is_some_and(|i| i.is_group())
-                    {
-                        stack.extend_from_slice(store.children(child));
-                    }
+            for &id in &td.detached {
+                if store.is_live(id)
+                    && self.node_gens.get(id.index()).copied().unwrap_or(0)
+                        == super::super::gen_tag(id)
+                {
+                    self.invalidate_group_descendants_layout(store, id, interaction);
                 }
             }
         }

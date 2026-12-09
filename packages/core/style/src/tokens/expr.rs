@@ -234,11 +234,12 @@ impl ColorExpr {
     /// Applies an alpha multiplier (`0.0..=1.0`) to this color expression.
     #[inline]
     pub const fn alpha(self, factor: f32) -> Self {
+        let factor = sanitize_alpha(factor);
         match self {
             Self::Base(base) => Self::Alpha { base, alpha: factor },
             Self::Alpha { base, alpha } => Self::Alpha {
                 base,
-                alpha: alpha * factor,
+                alpha: sanitize_alpha(alpha) * factor,
             },
             Self::MixOklab { a, b, ratio_a } => Self::MixAlpha {
                 a,
@@ -265,7 +266,7 @@ impl ColorExpr {
                 b,
                 ratio_a,
                 oklab,
-                alpha: alpha * factor,
+                alpha: sanitize_alpha(alpha) * factor,
             },
         }
     }
@@ -378,15 +379,16 @@ impl LengthExpr {
             Self::Px(v) | Self::Pct(v) => sanitize_finite(v),
             Self::Rem(v) => {
                 let base_px = sanitize_finite(theme.text_size(SemanticTextSize::Base).0).max(1.0);
-                sanitize_finite(v) * base_px * env.sanitized_text_scale()
+                sanitize_finite(sanitize_finite(v) * base_px * env.sanitized_text_scale())
             }
             Self::SpaceStep(step) => {
                 let unit = sanitize_finite(theme.spacing_unit).max(0.0);
-                sanitize_finite(step) * unit * env.sanitized_density_scale()
+                sanitize_finite(sanitize_finite(step) * unit * env.sanitized_density_scale())
             }
             Self::Radius(r) => sanitize_finite(theme.radius(r)).max(0.0),
             Self::TextSize(ts) => {
-                sanitize_finite(theme.text_size(ts).0).max(1.0) * env.sanitized_text_scale()
+                let base = sanitize_finite(theme.text_size(ts).0).max(1.0);
+                sanitize_finite(base * env.sanitized_text_scale())
             }
             Self::SafeArea(edge) => env.safe_inset(edge),
             Self::KeyboardBottom => env.sanitized_keyboard_bottom(),
@@ -397,7 +399,7 @@ impl LengthExpr {
             Self::CalcAdd {
                 base_safe,
                 offset_px,
-            } => (env.safe_inset(base_safe) + sanitize_finite(offset_px)).max(0.0),
+            } => sanitize_finite(env.safe_inset(base_safe) + sanitize_finite(offset_px)).max(0.0),
         }
     }
 
@@ -409,6 +411,15 @@ impl LengthExpr {
             Self::Pct(v) => Dimension::Percent(sanitize_finite(v)),
             _ => Dimension::Points(self.resolve_px(theme, env)),
         }
+    }
+}
+
+#[inline]
+const fn sanitize_alpha(v: f32) -> f32 {
+    if v.is_finite() {
+        v.clamp(0.0, 1.0)
+    } else {
+        0.0
     }
 }
 

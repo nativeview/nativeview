@@ -1,0 +1,356 @@
+//! Adversarial edge-case regression tests for Slice S1 (`color.rs`, `tokens/*`, `spec/*`).
+
+use std::any::Any;
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use nativeview_abi::{ColorRgba, Dimension};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba, Transaction};
+use nativeview_style::color::{mix_oklab, mix_srgb, scale_alpha};
+use nativeview_style::tokens::{
+    radii_from_base, ColorRef, LengthExpr, SafeAreaEdge, SemanticColor, SemanticTextSize,
+    StyleEnv, ThemeOverride, ThemeValues, TokenId,
+};
+use nativeview_style::{
+    PackedStyle, StyleExtension, StyleOverrideMask, ThemeStyleCache, TypedStyle, S_BG,
+};
+use nativeview_tables::clip::ClipShape;
+use nativeview_tables::container::ContainerQuery;
+use nativeview_tables::font_variation::{FontVariationAxis, FontVariations};
+use nativeview_tables::media::MediaQuery;
+use nativeview_tables::paint::{BackgroundFill, GradientStop, LinearGradient};
+use nativeview_tables::tables::{
+    register_core_tables, BoxShadow, Interaction, Responsive, Typography, Visual,
+};
+use nativeview_tables::StylePatchExt;
+use nativeview_test_support::{assert_counts_only_this_thread, measure_allocs};
+
+#[test]
+fn color_mix_exact_identity_transparent_nonbleed_and_chained_alpha() {
+    // Exact identity across edge/extreme RGB values at ratio 0.0, 1.0, +Inf, -Inf.
+    let samples = [
+        ColorRgba::rgb(0, 0, 0),
+        ColorRgba::rgb(1, 0, 0),
+        ColorRgba::rgb(0, 1, 255),
+        ColorRgba::rgb(255, 254, 255),
+        ColorRgba::rgb(255, 255, 255),
+        ColorRgba::rgba(17, 133, 219, 180),
+    ];
+    for &a in &samples {
+        for &b in &samples {
+            assert_eq!(mix_oklab(a, b, 1.0), a, "oklab ratio=1.0 exact identity");
+            assert_eq!(mix_oklab(a, b, 0.0), b, "oklab ratio=0.0 exact identity");
+            assert_eq!(mix_oklab(a, b, f32::INFINITY), a);
+            assert_eq!(mix_oklab(a, b, f32::NEG_INFINITY), b);
+            assert_eq!(mix_srgb(a, b, 1.0), a, "srgb ratio=1.0 exact identity");
+            assert_eq!(mix_srgb(a, b, 0.0), b, "srgb ratio=0.0 exact identity");
+            assert_eq!(mix_srgb(a, b, f32::INFINITY), a);
+            assert_eq!(mix_srgb(a, b, f32::NEG_INFINITY), b);
+        }
+    }
+
+    // Transparent color with arbitrary dirty RGB [255, 255, 0, 0] or [0, 0, 0, 0] MUST NOT bleed
+    // into opaque color's RGB when mixed in either order.
+    let opaque = ColorRgba::rgb(37, 99, 235);
+    for trans in [ColorRgba::rgba(0, 0, 0, 0), ColorRgba::rgba(255, 255, 0, 0)] {
+        let m1 = mix_oklab(opaque, trans, 0.5);
+        assert_eq!((m1.r, m1.g, m1.b, m1.a), (37, 99, 235, 128));
+        let m2 = mix_oklab(trans, opaque, 0.5);
+        assert_eq!((m2.r, m2.g, m2.b, m2.a), (37, 99, 235, 128));
+        let s1 = mix_srgb(opaque, trans, 0.5);
+        assert_eq!((s1.r, s1.g, s1.b, s1.a), (37, 99, 235, 128));
+        let s2 = mix_srgb(trans, opaque, 0.5);
+        assert_eq!((s2.r, s2.g, s2.b, s2.a), (37, 99, 235, 128));
+    }
+
+    // scale_alpha handles NEG_INFINITY too.
+    assert_eq!(scale_alpha(opaque, f32::NEG_INFINITY).a, 0);
+
+    // Chained ColorExpr::alpha sanitizes each step before multiplying (no negative*negative=positive!).
+    let theme = ThemeValues::light();
+    let neg_neg = ColorRef::Fixed(opaque).alpha(-1.0).alpha(-1.0);
+    assert_eq!(neg_neg.resolve(&theme).a, 0);
+    let over_half = ColorRef::Fixed(opaque).alpha(2.0).alpha(0.5);
+    assert_eq!(over_half.resolve(&theme).a, 128);
+    let mix_neg = ColorRef::Fixed(opaque)
+        .mix(ColorRef::Fixed(ColorRgba::WHITE), 0.5)
+        .alpha(-0.5)
+        .alpha(-0.5);
+    assert_eq!(mix_neg.resolve(&theme).a, 0);
+}
+
+#[test]
+fn theme_override_concurrent_epochs_cow_custom_and_radii_monotonicity() {
+    // 1. Radii are strictly non-decreasing for all non-negative base_radius values, including 0.0.
+    for base in [0.0, 0.5, 1.0, 2.0, 4.0, 6.0, 8.0, 12.0, 100.0, f32::MAX, f32::NAN, -5.0] {
+        let r = radii_from_base(base);
+        for w in r.windows(2) {
+            assert!(w[0].is_finite() && w[1].is_finite(), "non-finite radius for base={base}: {r:?}");
+            assert!(w[0] <= w[1], "non-monotonic radii for base={base}: {r:?}");
+        }
+    }
+    let sharp = radii_from_base(0.0);
+    assert_eq!((sharp[0], sharp[1], sharp[2], sharp[3], sharp[4]), (0.0, 0.0, 0.0, 0.0, 0.0));
+
+    // 2. Custom map COW leaves parent untouched when child overrides a different key.
+    const K1: TokenId = TokenId::of("cow.k1");
+    const K2: TokenId = TokenId::of("cow.k2");
+    let parent = ThemeValues::light()
+        .with_override(&ThemeOverride::new().custom_color(K1, ColorRgba::rgb(1, 2, 3)));
+    let child = parent
+        .with_override(&ThemeOverride::new().custom_color(K2, ColorRgba::rgb(4, 5, 6)));
+    assert_eq!(parent.custom_color(K1), Some(ColorRgba::rgb(1, 2, 3)));
+    assert_eq!(parent.custom_color(K2), None);
+    assert_eq!(child.custom_color(K1), Some(ColorRgba::rgb(1, 2, 3)));
+    assert_eq!(child.custom_color(K2), Some(ColorRgba::rgb(4, 5, 6)));
+
+    // 3. Concurrent rapid overrides produce globally unique epochs across threads.
+    let base = Arc::new(ThemeValues::light());
+    let handles: Vec<_> = (0..4)
+        .map(|_| {
+            let b = Arc::clone(&base);
+            std::thread::spawn(move || {
+                let ov = ThemeOverride::new().spacing_unit(4.0);
+                (0..64).map(|_| b.with_override(&ov).epoch).collect::<Vec<_>>()
+            })
+        })
+        .collect();
+    let mut epochs = HashSet::new();
+    for h in handles {
+        for e in h.join().unwrap() {
+            assert!(epochs.insert(e), "duplicate theme epoch {e}");
+        }
+    }
+    assert_eq!(epochs.len(), 256);
+}
+
+#[test]
+fn length_expr_sanitizes_adversarial_dpr_scales_and_overflow() {
+    let theme = ThemeValues::light();
+    for bad_dpr in [0.0, -2.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let env = StyleEnv { dpr: bad_dpr, ..StyleEnv::default() };
+        assert_eq!(LengthExpr::Hairline.resolve_px(&theme, &env), 1.0);
+    }
+    for (dpr, expected) in [(1.0, 1.0), (2.0, 0.5), (3.0, 1.0 / 3.0), (4.0, 0.25), (8.0, 0.25)] {
+        let env = StyleEnv { dpr, ..StyleEnv::default() };
+        assert!((LengthExpr::Hairline.resolve_px(&theme, &env) - expected).abs() < 1e-6);
+    }
+    for bad_scale in [0.0, -1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let env = StyleEnv {
+            text_scale: bad_scale,
+            density_scale: bad_scale,
+            ..StyleEnv::default()
+        };
+        assert_eq!(LengthExpr::TextSize(SemanticTextSize::Base).resolve_px(&theme, &env), 16.0);
+        assert_eq!(LengthExpr::SpaceStep(4.0).resolve_px(&theme, &env), 16.0);
+    }
+
+    // Overflow protection on huge inputs & CalcAdd with f32::MAX safe insets.
+    let extreme_env = StyleEnv {
+        safe_insets: [f32::MAX, f32::INFINITY, f32::NAN, -10.0],
+        keyboard_bottom: f32::MAX,
+        text_scale: 3.5,
+        density_scale: 2.0,
+        ..StyleEnv::default()
+    };
+    let max = nativeview_abi::num::MAX_STYLE_SCALAR;
+    let calc = LengthExpr::CalcAdd {
+        base_safe: SafeAreaEdge::Top,
+        offset_px: 100.0,
+    }
+    .resolve_px(&theme, &extreme_env);
+    assert!(calc.is_finite() && calc <= max);
+    assert!(LengthExpr::Rem(f32::MAX).resolve_px(&theme, &extreme_env).is_finite());
+    assert!(LengthExpr::SpaceStep(f32::MAX).resolve_px(&theme, &extreme_env).is_finite());
+    assert_eq!(
+        LengthExpr::Pct(f32::NAN).resolve_dimension(&theme, &extreme_env),
+        Dimension::Percent(0.0)
+    );
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+struct MarkerExt(u8);
+impl StyleExtension for MarkerExt {
+    fn clone_arc(&self) -> Arc<dyn StyleExtension> {
+        Arc::new(self.clone())
+    }
+    #[expect(clippy::disallowed_methods, reason = "test StyleExtension equality")]
+    fn eq_ext(&self, other: &dyn StyleExtension) -> bool {
+        other.as_any().downcast_ref::<Self>() == Some(self)
+    }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+    #[expect(clippy::disallowed_methods, reason = "test StyleExtension merge")]
+    fn merge_from(&mut self, other: Option<&dyn StyleExtension>, _overridden: u8) -> bool {
+        if let Some(o) = other.and_then(|o| o.as_any().downcast_ref::<Self>()) {
+            self.0 = o.0;
+        }
+        self.0 != 0
+    }
+    fn clear_color_channels(&mut self, _channels: u8) -> bool {
+        self.0 != 0
+    }
+    fn apply_to_tx(
+        &self,
+        _prev: Option<&dyn StyleExtension>,
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+        _override_color_channels: u8,
+    ) {
+        tx.edit::<Visual>(node).border_width(f32::from(self.0));
+    }
+    fn clear_from(&self, tx: &mut Transaction<'_>, node: NodeId, _override_color_channels: u8) {
+        tx.edit::<Visual>(node).border_width(0.0);
+    }
+}
+
+#[test]
+fn packed_style_diff_clears_all_non_scalar_fields_and_honors_override_mask() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.commit_into(&mut changes);
+        n
+    };
+
+    let mut rich_style = TypedStyle::new()
+        .bg(ColorRgba::rgb(10, 20, 30))
+        .group()
+        .font_family("Inter")
+        .font_variations(FontVariations::from_axes([
+            FontVariationAxis::weight(650.0).unwrap(),
+        ]))
+        .box_shadows([BoxShadow::new(0.0, 2.0, 6.0, Rgba::BLACK)])
+        .background_fill(BackgroundFill::Linear(LinearGradient::new(
+            90.0,
+            vec![
+                GradientStop::new(0.0, ColorRgba::WHITE),
+                GradientStop::new(1.0, ColorRgba::BLACK),
+            ],
+        )))
+        .clip_path(ClipShape::circle(0.5, 0.5, 0.5))
+        .on_hover_with(|p| p.opacity(0.5))
+        .at_with(MediaQuery::expanded(), |p| p.opacity(0.8))
+        .at_container_with(ContainerQuery::min_width(300), |p| p.opacity(0.7));
+    rich_style.extension_mut::<MarkerExt>().0 = 3;
+    let rich = PackedStyle::new_arc(rich_style);
+    assert!(!rich.is_pure_patch());
+
+    // Apply with S_BG masked out via StyleOverrideMask: background must NOT be overwritten.
+    let mut bg_ov = StyleOverrideMask::default();
+    bg_ov.style |= S_BG;
+    {
+        let mut tx = store.tx();
+        tx.edit::<Visual>(node).background(Rgba::rgb(200, 100, 50));
+        assert!(PackedStyle::apply_arc_with_prev_and_overrides(
+            &rich,
+            None,
+            None,
+            &mut tx,
+            node,
+            Some(&bg_ov),
+        ));
+        tx.commit_into(&mut changes);
+    }
+    assert_eq!(store.row::<Visual>(node).background(), Rgba::rgb(200, 100, 50));
+    // `S_BG` also masks `background_fill` until unmasked.
+    assert!(store.row::<Visual>(node).background_fill().is_none());
+    assert!(store.row::<Interaction>(node).is_group());
+    assert!(!store.row::<Interaction>(node).state_rules().is_none());
+    assert!(!store.row::<Responsive>(node).rules().is_none());
+    assert!(!store.row::<Responsive>(node).container_rules().is_none());
+    assert!(!store.row::<Visual>(node).box_shadows().is_none());
+    assert!(!store.row::<Visual>(node).clip_path().is_none());
+    assert_eq!(store.row::<Typography>(node).font_family(), "Inter");
+    assert!(!store.row::<Typography>(node).font_variations().is_none());
+    assert_eq!(store.row::<Visual>(node).border_width(), 3.0);
+
+    // Unmasking S_BG while keeping the EXACT SAME `Arc<PackedStyle>` MUST NOT falsely skip via ptr_eq!
+    {
+        let mut tx = store.tx();
+        assert!(PackedStyle::apply_arc_with_prev_and_overrides(
+            &rich,
+            Some(&rich),
+            Some(&bg_ov),
+            &mut tx,
+            node,
+            None,
+        ));
+        tx.commit_into(&mut changes);
+    }
+    assert_eq!(store.row::<Visual>(node).background(), Rgba::rgb(10, 20, 30));
+    assert!(!store.row::<Visual>(node).background_fill().is_none());
+
+    // Replacing `rich` with a minimal pure `PackedStyle` must diff-clear EVERY removed non-scalar field.
+    let empty = PackedStyle::new_arc(TypedStyle::new());
+    {
+        let mut tx = store.tx();
+        empty.apply_to_tx_with_prev(Some(&rich), &mut tx, node, None);
+        tx.commit_into(&mut changes);
+    }
+    assert!(!store.row::<Interaction>(node).is_group());
+    assert!(store.row::<Interaction>(node).state_rules().is_none());
+    assert!(store.row::<Responsive>(node).rules().is_none());
+    assert!(store.row::<Responsive>(node).container_rules().is_none());
+    assert_eq!(store.row::<Visual>(node).background(), Rgba::TRANSPARENT);
+    assert_eq!(store.row::<Visual>(node).border_width(), 0.0);
+    assert!(store.row::<Visual>(node).box_shadows().is_none());
+    assert!(store.row::<Visual>(node).background_fill().is_none());
+    assert!(store.row::<Visual>(node).clip_path().is_none());
+    assert!(!store.has::<Typography>(node));
+}
+
+#[test]
+fn theme_style_cache_clock_eviction_prevents_thrashing_and_hits_zero_alloc() {
+    assert_counts_only_this_thread();
+    let light = ThemeValues::light();
+    let dark = ThemeValues::dark();
+    let env = StyleEnv::default();
+
+    fn mk(t: &ThemeValues, _e: &StyleEnv) -> TypedStyle {
+        TypedStyle::new().bg(t.color(SemanticColor::Card))
+    }
+
+    // 1. Capacity 1 works without panic.
+    let c1 = ThemeStyleCache::with_capacity(1);
+    let _ = c1.get_or_resolve(1, &light, &env, mk);
+    let _ = c1.get_or_resolve(2, &dark, &env, mk);
+    assert_eq!(c1.len(), 1);
+
+    // 2. Dual-theme split-screen (light + dark): hot entries survive eviction instead of whole-epoch wipe!
+    let cache = ThemeStyleCache::with_capacity(4);
+    let hot_light = cache.get_or_resolve(10, &light, &env, mk);
+    let hot_dark = cache.get_or_resolve(20, &dark, &env, mk);
+    let _cold1 = cache.get_or_resolve(30, &light, &env, mk);
+    let _cold2 = cache.get_or_resolve(40, &dark, &env, mk);
+    // Mark hot_light and hot_dark as recently used via hits.
+    assert!(Arc::ptr_eq(&hot_light, &cache.get_or_resolve(10, &light, &env, mk)));
+    assert!(Arc::ptr_eq(&hot_dark, &cache.get_or_resolve(20, &dark, &env, mk)));
+
+    // Inserting 2 new entries evicts the 2 cold entries, keeping BOTH hot_light and hot_dark!
+    let _new1 = cache.get_or_resolve(50, &light, &env, mk);
+    let _new2 = cache.get_or_resolve(60, &dark, &env, mk);
+    assert_eq!(cache.len(), 4);
+    assert!(Arc::ptr_eq(&hot_light, &cache.get_or_resolve(10, &light, &env, mk)));
+    assert!(Arc::ptr_eq(&hot_dark, &cache.get_or_resolve(20, &dark, &env, mk)));
+
+    // 3. Hit path is strictly 0-alloc (with positive control).
+    assert!(measure_allocs(|| std::hint::black_box(Box::new(1u64))).1.allocs >= 1);
+    let (_, stats) = measure_allocs(|| {
+        for _ in 0..128 {
+            let a = cache.get_or_resolve(10, &light, &env, mk);
+            let b = cache.get_or_resolve(20, &dark, &env, mk);
+            assert!(Arc::ptr_eq(&a, &hot_light));
+            assert!(Arc::ptr_eq(&b, &hot_dark));
+        }
+    });
+    assert_eq!(stats.allocs, 0, "ThemeStyleCache hit must perform 0 heap allocations, got {stats:?}");
+}

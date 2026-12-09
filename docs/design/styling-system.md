@@ -149,7 +149,7 @@ pub const MIDNIGHT_STUDIO: ThemeOverride = create_theme! {
 };
 ```
 
-Each token gets a deterministic compile-time `TokenId(Key64)` (`const fn xxh64`, `[INV:zero-fnv1a]`) plus dense slot index for built-in semantic tokens (O(1) array lookup; zero hashing on hot paths!).
+Each token gets a deterministic compile-time `TokenId(Key64)` (`const fn xxh64`) plus dense slot index for built-in semantic tokens (O(1) array lookup; zero hashing on hot paths!).
 
 #### 1.3 Compile-Time CSS `@theme` / `@variant` Importer
 

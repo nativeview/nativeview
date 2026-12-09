@@ -363,10 +363,10 @@ fn resource_validators_reject_truncated_and_corrupt_inputs() {
     let p1 = make_20_patch(0x1000);
     let p2 = make_20_patch(0x2000);
     let mut sr_words = vec![2u32];
-    sr_words.push(u32::from(InteractionState::HOVER.bits()));
+    sr_words.push(InteractionState::HOVER.bits());
     sr_words.push(p1.len() as u32);
     sr_words.extend_from_slice(&p1);
-    sr_words.push(u32::from(InteractionState::HOVER.bits()));
+    sr_words.push(InteractionState::HOVER.bits());
     sr_words.push(p2.len() as u32);
     sr_words.extend_from_slice(&p2);
     let sr_vw = ValidatedWords::<StateRules>::try_new(&sr_words).expect("valid 2x20 StateRules");

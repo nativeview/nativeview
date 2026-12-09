@@ -39,14 +39,16 @@ impl InteractionTracker {
         is_text_entry: bool,
         parent_of: impl Fn(NodeId) -> Option<NodeId>,
     ) -> &[NodeId] {
-        if let Some(id) = target
-            && self.disabled.contains(&id)
+        self.build_chain(target, parent_of);
+        if self
+            .next_chain_scratch
+            .iter()
+            .any(|id| self.disabled.contains(id))
         {
             self.prev_dirty_scratch.clear();
             return &self.prev_dirty_scratch;
         }
         self.record_input_modality(modality);
-        self.build_chain(target, parent_of);
         self.candidate_scratch.clear();
         self.push_candidates_of(|t| &t.focus_chain);
         self.push_candidates_of(|t| &t.next_chain_scratch);

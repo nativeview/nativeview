@@ -4,7 +4,7 @@
 
 mod packed;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fmt;
 use std::sync::Arc;
 
@@ -423,13 +423,21 @@ struct ThemeCacheKey {
     env_hash: u64,
 }
 
+#[derive(Default)]
+struct ThemeCacheInner {
+    map: HashMap<ThemeCacheKey, (Arc<PackedStyle>, Cell<bool>)>,
+    clock: Vec<ThemeCacheKey>,
+    hand: usize,
+}
+
 /// Bounded O(1) cache mapping `(expr_id, theme.epoch, env.env_hash()) -> Arc<PackedStyle>`.
 ///
-/// Cache hits perform zero heap allocations (`FxHashMap::get` + `Arc::clone`). When full, stale
-/// epochs are evicted first before falling back to a full clear so memory stays strictly bounded.
+/// Cache hits perform zero heap allocations (`RefCell::borrow` + `HashMap::get` + `Arc::clone`).
+/// When full, bounded O(1)-amortized Clock (second-chance) eviction replaces one cold entry
+/// in-place so dual-theme split-screens and `max_entries + 1` working sets never thrash.
 pub struct ThemeStyleCache {
     max_entries: usize,
-    entries: RefCell<HashMap<ThemeCacheKey, Arc<PackedStyle>>>,
+    inner: RefCell<ThemeCacheInner>,
 }
 
 impl fmt::Debug for ThemeStyleCache {
@@ -463,20 +471,20 @@ impl ThemeStyleCache {
     pub fn with_capacity(max_entries: usize) -> Self {
         Self {
             max_entries: max_entries.max(1),
-            entries: RefCell::new(HashMap::default()),
+            inner: RefCell::new(ThemeCacheInner::default()),
         }
     }
 
     /// Returns the number of cached entries currently held.
     #[inline]
     pub fn len(&self) -> usize {
-        self.entries.borrow().len()
+        self.inner.borrow().map.len()
     }
 
     /// Returns `true` when the cache is empty.
     #[inline]
     pub fn is_empty(&self) -> bool {
-        self.entries.borrow().is_empty()
+        self.inner.borrow().map.is_empty()
     }
 
     /// Returns the maximum capacity bound of this cache.
@@ -485,10 +493,13 @@ impl ThemeStyleCache {
         self.max_entries
     }
 
-    /// Removes all cached entries while retaining map capacity.
+    /// Removes all cached entries while retaining backing capacity.
     #[inline]
     pub fn clear(&self) {
-        self.entries.borrow_mut().clear();
+        let mut inner = self.inner.borrow_mut();
+        inner.map.clear();
+        inner.clock.clear();
+        inner.hand = 0;
     }
 
     /// Looks up `(id, theme.epoch, env.env_hash())` in O(1) (0 heap allocations on hit), or
@@ -517,18 +528,52 @@ impl ThemeStyleCache {
             theme_epoch: theme.epoch,
             env_hash: env.env_hash(),
         };
-        if let Some(hit) = self.entries.borrow().get(&key) {
+        if let Some((hit, used)) = self.inner.borrow().map.get(&key) {
+            used.set(true);
             return Arc::clone(hit);
         }
         let packed = PackedStyle::new_arc(resolve(theme, env));
-        let mut map = self.entries.borrow_mut();
-        if map.len() >= self.max_entries {
-            map.retain(|k, _| k.theme_epoch == key.theme_epoch);
-            if map.len() >= self.max_entries {
-                map.clear();
+        let mut inner = self.inner.borrow_mut();
+        if let Some((existing, used)) = inner.map.get(&key) {
+            used.set(true);
+            return Arc::clone(existing);
+        }
+        if inner.map.len() >= self.max_entries {
+            let len = inner.clock.len();
+            if len == 0 {
+                inner.map.clear();
+                inner.hand = 0;
+            } else {
+                let mut hand = inner.hand % len;
+                for _ in 0..(len * 2 + 1) {
+                    let candidate = inner.clock[hand];
+                    let evict = match inner.map.get(&candidate) {
+                        Some((_, used)) if used.get() => {
+                            used.set(false);
+                            false
+                        }
+                        _ => true,
+                    };
+                    if evict {
+                        inner.map.remove(&candidate);
+                        inner.clock[hand] = key;
+                        inner.hand = (hand + 1) % len;
+                        inner.map.insert(key, (Arc::clone(&packed), Cell::new(false)));
+                        return packed;
+                    }
+                    hand = (hand + 1) % len;
+                }
+                // Fallback (unreachable under normal invariants): evict current hand slot.
+                let victim = inner.clock[hand];
+                inner.map.remove(&victim);
+                inner.clock[hand] = key;
+                inner.hand = (hand + 1) % len;
+                inner.map.insert(key, (Arc::clone(&packed), Cell::new(false)));
+                return packed;
             }
         }
-        map.insert(key, Arc::clone(&packed));
+        inner.clock.push(key);
+        inner.map.insert(key, (Arc::clone(&packed), Cell::new(false)));
         packed
     }
 }

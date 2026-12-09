@@ -352,6 +352,12 @@ pub const fn mix_oklab(a: ColorRgba, b: ColorRgba, ratio_a: f32) -> ColorRgba {
 
     let w1 = p1 * alpha_a / alpha_out;
     let w2 = p2 * alpha_b / alpha_out;
+    if w2 <= 0.0 {
+        return ColorRgba::rgba(a.r, a.g, a.b, quantize_u8(alpha_out));
+    }
+    if w1 <= 0.0 {
+        return ColorRgba::rgba(b.r, b.g, b.b, quantize_u8(alpha_out));
+    }
     let [la, aa, ba] = srgb_to_oklab(a);
     let [lb, ab, bb] = srgb_to_oklab(b);
 
@@ -403,6 +409,12 @@ pub const fn mix_srgb(a: ColorRgba, b: ColorRgba, ratio_a: f32) -> ColorRgba {
 
     let w1 = p1 * alpha_a / alpha_out;
     let w2 = p2 * alpha_b / alpha_out;
+    if w2 <= 0.0 {
+        return ColorRgba::rgba(a.r, a.g, a.b, quantize_u8(alpha_out));
+    }
+    if w1 <= 0.0 {
+        return ColorRgba::rgba(b.r, b.g, b.b, quantize_u8(alpha_out));
+    }
     let r = (a.r as f64 / 255.0) * w1 + (b.r as f64 / 255.0) * w2;
     let g = (a.g as f64 / 255.0) * w1 + (b.g as f64 / 255.0) * w2;
     let bl = (a.b as f64 / 255.0) * w1 + (b.b as f64 / 255.0) * w2;

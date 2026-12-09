@@ -282,7 +282,7 @@ impl StyleSheetCache {
 
     /// Serializes all accumulated rules (keyframes, structural, `@media`, ordered state tiers)
     /// into CSS Cascade Layers so SSR `<style data-nv-ssr>` and live `adoptedStyleSheets`
-    /// maintain identical tier ordering (`nv-base < nv-s < nv-m < nv-cq < nv-st0..4`).
+    /// maintain identical tier ordering (`nv-base < nv-s < nv-m < nv-cq < nv-st0..8`).
     pub fn serialize_css(&self) -> (String, Vec<String>) { self.serialize_css_since(CssWatermark::default()) }
 
     /// [`Self::serialize_css`] restricted to rules registered after `mark`: O(new rules),

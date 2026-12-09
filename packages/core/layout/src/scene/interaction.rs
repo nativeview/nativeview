@@ -113,8 +113,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
     }
 
-    /// Bumps `interaction_epoch` when an `Accessibility` mutation affects semantic or `group-open`
-    /// state rules so retained painters resync.
+    /// Bumps `interaction_epoch` when an `Accessibility` or `Interaction::is_group` mutation
+    /// affects semantic or `group-*` state rules so retained painters resync.
     #[inline]
     pub(super) fn sync_a11y_state_epoch(
         &mut self,
@@ -122,13 +122,20 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         changes: &nativeview_store::ChangeSet,
     ) {
         use nativeview_store::NvTable as _;
-        if let Some(td) = changes.table(nativeview_tables::tables::Accessibility::slot())
-            && td.nodes.iter().chain(&td.detached).any(|&id| {
-                store
-                    .try_row::<Interaction>(id)
-                    .is_some_and(|i| i.is_group() || !i.state_rules().is_none())
-            })
-        {
+        let a11y_hit = changes
+            .table(nativeview_tables::tables::Accessibility::slot())
+            .is_some_and(|td| {
+                td.nodes.iter().chain(&td.detached).any(|&id| {
+                    store
+                        .try_row::<Interaction>(id)
+                        .is_some_and(|i| i.is_group() || !i.state_rules().is_none())
+                })
+            });
+        let group_bit = 1u32 << Interaction::IS_GROUP.word();
+        let group_hit = changes.table(Interaction::slot()).is_some_and(|td| {
+            !td.detached.is_empty() || td.masks.iter().any(|&m| (m & group_bit) != 0)
+        });
+        if a11y_hit || group_hit {
             self.bump_interaction_epoch();
         }
     }

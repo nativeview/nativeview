@@ -34,26 +34,33 @@ pub const DEFAULT_TEXT_SIZES: [(f32, f32); SemanticTextSize::COUNT] = [
 ];
 
 /// Derives the 9 semantic corner-radius steps from a single `base_radius` (default `8.0`).
+///
+/// Steps remain strictly non-decreasing (`None <= Xs <= Sm <= Md <= Lg <= Xl <= Xl2 <= Xl3 <= Full`)
+/// for every `base_radius >= 0.0`, including sharp `0.0` themes.
 #[inline]
 pub const fn radii_from_base(base_radius: f32) -> [f32; SemanticRadius::COUNT] {
+    const FULL: f32 = 9999.0;
     let base = if base_radius.is_finite() && base_radius >= 0.0 {
-        base_radius
+        if base_radius > FULL { FULL } else { base_radius }
     } else {
         8.0
     };
-    let xs = if base > 6.0 { base - 6.0 } else { 2.0 };
-    let sm = if base > 4.0 { base - 4.0 } else { 2.0 };
-    let md = if base > 2.0 { base - 2.0 } else { 2.0 };
+    let xs = if base >= 8.0 { base - 6.0 } else { base * 0.25 };
+    let sm = if base >= 8.0 { base - 4.0 } else { base * 0.5 };
+    let md = if base >= 8.0 { base - 2.0 } else { base * 0.75 };
+    let xl = if base + 4.0 > FULL { FULL } else { base + 4.0 };
+    let xl2 = if base + 8.0 > FULL { FULL } else { base + 8.0 };
+    let xl3 = if base + 16.0 > FULL { FULL } else { base + 16.0 };
     [
-        0.0,         // None
-        xs,          // Xs (2.0 for base 8.0)
-        sm,          // Sm (4.0)
-        md,          // Md (6.0)
-        base,        // Lg (8.0)
-        base + 4.0,  // Xl (12.0)
-        base + 8.0,  // Xl2 (16.0)
-        base + 16.0, // Xl3 (24.0)
-        9999.0,      // Full
+        0.0,  // None
+        xs,   // Xs (2.0 for base 8.0)
+        sm,   // Sm (4.0)
+        md,   // Md (6.0)
+        base, // Lg (8.0)
+        xl,   // Xl (12.0)
+        xl2,  // Xl2 (16.0)
+        xl3,  // Xl3 (24.0)
+        FULL, // Full
     ]
 }
 

@@ -580,3 +580,59 @@ fn state_rules_emit_focus_within_semantic_and_group_css() {
         ssr.style_css
     );
 }
+
+#[test]
+fn compact_group_compound_disabled_open_and_nine_state_tiers() {
+    use crate::css::stylesheet::{StyleSheetCache, STATE_TIER_COUNT};
+    use crate::css::{CssClassNaming, NV_BASE_RESET_CSS};
+    use nativeview_tables::interaction::{InteractionState as IS, StateStyleRule as R};
+    use nativeview_tables::tables::{Interaction, StateRules};
+    use nativeview_tables::{RowPatch, StylePatchExt};
+
+    assert_eq!(STATE_TIER_COUNT, 9);
+    for t in 0..STATE_TIER_COUNT {
+        assert!(NV_BASE_RESET_CSS.contains(&format!("nv-st{t}")));
+    }
+    let (mut store, mut changes) = (NodeStore::new(), ChangeSet::default());
+    let (grp, child) = {
+        let mut tx = store.tx();
+        let (grp, child) = (tx.create(), tx.create());
+        tx.set_children(grp, &[child]);
+        tx.set_children(NodeId::ROOT, &[grp]);
+        tx.edit::<Interaction>(grp).is_group(true);
+        tx.edit::<Interaction>(child).state_rules(Some(&StateRules::new(vec![
+            R::new(IS::DISABLED | IS::GROUP_HOVER, RowPatch::new().opacity(0.4)),
+            R::new(IS::GROUP_DISABLED | IS::DISABLED, RowPatch::new().opacity(0.3)),
+            R::new(IS::GROUP_OPEN | IS::OPEN, RowPatch::new().opacity(0.9)),
+        ])));
+        tx.commit_into(&mut changes);
+        (grp, child)
+    };
+    let mut web = WebBackend::new().with_css_class_naming(CssClassNaming::Compact);
+    web.commit(&store, &changes).unwrap();
+    let ssr = web.render_ssr(&store);
+    assert!(ssr.html.contains(" _g\""), "compact group emits ._g: {}", ssr.html);
+    assert!(
+        ssr.style_css.contains("@media (hover:hover){._g:hover ._s")
+            && ssr.style_css.contains(":disabled,._g:hover ._s")
+            && ssr.style_css.contains("[aria-disabled=\"true\"]{opacity:0.4;}}"),
+        "DISABLED|GROUP_HOVER: {}", ssr.style_css
+    );
+    assert!(
+        ssr.style_css.contains("._g:is(:disabled,[aria-disabled=\"true\"]) ._s")
+            && ssr.style_css.contains("[aria-disabled=\"true\"]{opacity:0.3;}"),
+        "GROUP_DISABLED|DISABLED: {}", ssr.style_css
+    );
+    assert!(
+        ssr.style_css.contains("._g[aria-expanded=\"true\"] ._s")
+            && ssr.style_css.contains("[aria-expanded=\"true\"]{opacity:0.9;}"),
+        "GROUP_OPEN|OPEN: {}", ssr.style_css
+    );
+    let mut sheet = StyleSheetCache::new().with_class_naming(CssClassNaming::Compact);
+    let reg = crate::table::WebTableRegistry::new();
+    let _ = sheet.resolve_node(&store, grp, &reg);
+    let mark = sheet.watermark();
+    let _ = sheet.resolve_node(&store, child, &reg);
+    let (delta_css, _) = sheet.serialize_css_since(mark);
+    assert!(delta_css.contains("@layer nv-st1{") && delta_css.contains("@layer nv-st8{"));
+}

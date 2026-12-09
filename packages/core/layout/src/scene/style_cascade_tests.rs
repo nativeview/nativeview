@@ -447,3 +447,125 @@ fn focus_within_semantic_states_and_nested_group_cascade() {
     let _ = scene.commit_frame(&store, &changes);
     assert_eq!(bg_of(&scene, &store, child_b), grp_open_bg);
 }
+
+#[test]
+fn nested_group_child_targeting_outer_group_and_is_group_toggle_invalidate_cleanly() {
+    use nativeview_store::Rgba;
+    use nativeview_tables::interaction::FocusModality;
+    use nativeview_tables::tables::{Accessibility, AriaTriState};
+
+    let base_bg = Rgba::rgb(10, 10, 10);
+    let outer_hover_bg = Rgba::rgb(220, 38, 38);
+    let inner_hover_bg = Rgba::rgb(37, 99, 235);
+
+    let (mut store, mut scene, (outer_grp, inner_grp, leaf, toggle_host, toggle_child, focus_box, branch, btn)) =
+        scene_with(400.0, |tx| {
+            // `<div class="group"><div class="group group-hover:bg-red"><div class="group-hover:bg-blue">`
+            let outer_grp = sized(tx, 300.0, 120.0);
+            tx.edit::<Interaction>(outer_grp).is_group(true);
+            let inner_grp = sized(tx, 160.0, 60.0);
+            tx.edit::<Visual>(inner_grp).background(base_bg);
+            tx.edit::<Interaction>(inner_grp)
+                .is_group(true)
+                .state_rules(Some(&StateRules::new(vec![StateStyleRule::new(
+                    InteractionState::GROUP_HOVER,
+                    set(Visual::BACKGROUND, outer_hover_bg),
+                )])));
+            let leaf = sized(tx, 80.0, 30.0);
+            tx.edit::<Visual>(leaf).background(base_bg);
+            tx.edit::<Interaction>(leaf).state_rules(Some(&StateRules::new(vec![
+                StateStyleRule::new(
+                    InteractionState::GROUP_HOVER,
+                    set(Visual::BACKGROUND, inner_hover_bg),
+                ),
+            ])));
+            tx.set_children(inner_grp, &[leaf]);
+            tx.set_children(outer_grp, &[inner_grp]);
+
+            // Toggling `is_group` on an already-expanded host must flip `group-open: display:none` layout.
+            let toggle_host = sized(tx, 200.0, 80.0);
+            tx.edit::<Accessibility>(toggle_host)
+                .expanded(Some(AriaTriState::True));
+            let toggle_child = sized(tx, 100.0, 40.0);
+            tx.edit::<Interaction>(toggle_child)
+                .state_rules(Some(&StateRules::new(vec![StateStyleRule::new(
+                    InteractionState::GROUP_OPEN,
+                    set(Layout::DISPLAY, Display::None),
+                )])));
+            tx.set_children(toggle_host, &[toggle_child]);
+
+            // Detaching a focused subtree must clear `:focus-within` and update ancestor layout.
+            let focus_box = sized(tx, 200.0, 80.0);
+            tx.edit::<Visual>(focus_box).background(base_bg);
+            tx.edit::<Interaction>(focus_box)
+                .state_rules(Some(&StateRules::new(vec![StateStyleRule::new(
+                    InteractionState::FOCUS_WITHIN,
+                    set(Visual::BACKGROUND, outer_hover_bg),
+                )])));
+            let branch = sized(tx, 100.0, 40.0);
+            let btn = sized(tx, 60.0, 30.0);
+            tx.edit::<Interaction>(btn).focusable(true).tab_index(Some(0));
+            tx.set_children(branch, &[btn]);
+            tx.set_children(focus_box, &[branch]);
+
+            tx.set_children(NodeId::ROOT, &[outer_grp, toggle_host, focus_box]);
+            (outer_grp, inner_grp, leaf, toggle_host, toggle_child, focus_box, branch, btn)
+        });
+
+    let bg_of = |s: &LaidOutScene<TaffyStoreLayout>, st: &NodeStore, id: NodeId| {
+        s.style_cascade()
+            .patched(st, id, Visual::BACKGROUND)
+            .unwrap_or_else(|| st.row::<Visual>(id).background())
+    };
+
+    // 1. Hovering outer_grp marks inner_grp dirty (since inner_grp's group-hover targets outer_grp),
+    //    applies outer_hover_bg to inner_grp, and does NOT leak to leaf (shielded by inner_grp).
+    scene.hover_for_test(&store, Some(outer_grp), false);
+    assert!(
+        scene.interaction_tracker().last_dirty().contains(&inner_grp),
+        "inner .group with group-hover: must be marked dirty when outer .group hovers"
+    );
+    assert!(
+        !scene.interaction_tracker().last_dirty().contains(&leaf),
+        "leaf inside inner .group must not be dirtied by outer .group"
+    );
+    assert_eq!(bg_of(&scene, &store, inner_grp), outer_hover_bg);
+    assert_eq!(bg_of(&scene, &store, leaf), base_bg);
+    scene.hover_for_test(&store, None, false);
+
+    // 2. Toggling `is_group` false -> true on toggle_host hides toggle_child and bumps interaction_epoch.
+    assert!(scene.is_displayed(&store, toggle_child));
+    let epoch_before = scene.interaction_epoch();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Interaction>(toggle_host).is_group(true);
+        tx.commit_into(&mut changes);
+    }
+    let out = scene.commit_frame(&store, &changes);
+    assert!(out.layout_ran, "toggling is_group on open host must re-run layout");
+    assert_ne!(scene.interaction_epoch(), epoch_before);
+    assert!(!scene.is_displayed(&store, toggle_child));
+
+    // Toggling `is_group` back true -> false restores toggle_child layout.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Interaction>(toggle_host).is_group(false);
+        tx.commit_into(&mut changes);
+    }
+    let out = scene.commit_frame(&store, &changes);
+    assert!(out.layout_ran, "clearing is_group on open host must re-run layout");
+    assert!(scene.is_displayed(&store, toggle_child));
+
+    // 3. Focusing btn activates :focus-within on focus_box; detaching branch clears it immediately.
+    let _ = scene.set_focus_in_store(&store, Some(btn), FocusModality::Keyboard);
+    assert_eq!(bg_of(&scene, &store, focus_box), outer_hover_bg);
+    {
+        let mut tx = store.tx();
+        tx.detach_child(branch);
+        tx.commit_into(&mut changes);
+    }
+    let _ = scene.commit_frame(&store, &changes);
+    assert!(!scene.interaction_state(focus_box).contains(InteractionState::FOCUS_WITHIN));
+    assert_eq!(bg_of(&scene, &store, focus_box), base_bg);
+}

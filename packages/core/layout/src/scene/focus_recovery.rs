@@ -79,6 +79,32 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.commit_changed_override = Some(true);
     }
 
+    /// Prunes disconnected nodes from `self.interaction` and notifies layout if any surviving
+    /// connected ancestor lost `:focus-within` (0-alloc steady state).
+    pub(super) fn prune_disconnected_in_store(&mut self, store: &NodeStore) -> bool {
+        let detached_focus = self
+            .interaction
+            .focused()
+            .is_some_and(|f| !store.is_connected(f));
+        if detached_focus {
+            self.focus_dfs_scratch.clear();
+            for &anc in self.interaction.focus_chain() {
+                if store.is_connected(anc) {
+                    self.focus_dfs_scratch.push(anc);
+                }
+            }
+        }
+        let changed = self.interaction.prune_disconnected(|id| store.is_connected(id));
+        if detached_focus && !self.focus_dfs_scratch.is_empty() {
+            let _ = self.layout.sync_interaction_paragraphs(
+                store,
+                &self.interaction,
+                &self.focus_dfs_scratch,
+            );
+        }
+        changed
+    }
+
     /// Reconciles focus deterministically after a committed `NodeStore` mutation and overlay pass.
     ///
     /// Returns `(outcome, layout_rerun)` where `layout_rerun` is `true` if a focus-driven

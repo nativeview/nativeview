@@ -179,7 +179,7 @@ impl StyleEnv {
     pub fn safe_inset(&self, edge: SafeAreaEdge) -> f32 {
         let raw = self.safe_insets[edge.index()];
         if raw.is_finite() && raw > 0.0 {
-            raw
+            raw.min(nativeview_abi::num::MAX_STYLE_SCALAR)
         } else {
             0.0
         }
@@ -190,6 +190,7 @@ impl StyleEnv {
     pub fn sanitized_keyboard_bottom(&self) -> f32 {
         if self.keyboard_bottom.is_finite() && self.keyboard_bottom > 0.0 {
             self.keyboard_bottom
+                .min(nativeview_abi::num::MAX_STYLE_SCALAR)
         } else {
             0.0
         }

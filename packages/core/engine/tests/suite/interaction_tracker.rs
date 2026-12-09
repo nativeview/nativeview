@@ -270,3 +270,69 @@ fn capture_requests_keep_the_latest_per_pointer_in_order_and_evict_the_oldest() 
     let collected = PointerCaptureRequests::collect(|sink| drained.iter().copied().for_each(sink));
     assert_eq!(collected.as_slice(), drained.as_slice());
 }
+
+#[test]
+fn focus_within_clears_and_reports_dirty_on_disable_remove_and_prune() {
+    let (root, panel, branch, btn) = (
+        NodeId::new(1, 0),
+        NodeId::new(2, 0),
+        NodeId::new(3, 0),
+        NodeId::new(4, 0),
+    );
+    let parent = move |n: NodeId| match n.index() {
+        4 => Some(branch),
+        3 => Some(panel),
+        2 => Some(root),
+        _ => None,
+    };
+
+    let mut t = InteractionTracker::new();
+
+    // 1. Disabling the focused node clears FOCUS_WITHIN on all ancestors and marks them dirty.
+    let _ = t.set_focus_with(Some(btn), FocusModality::Keyboard, parent);
+    assert!(t.state(panel).contains(InteractionState::FOCUS_WITHIN));
+    assert!(t.state(root).contains(InteractionState::FOCUS_WITHIN));
+    let dirty = t.set_disabled_slice(btn, true);
+    assert_eq!(dirty, &[root, panel, branch, btn]);
+    assert_eq!(t.focused(), None);
+    assert!(t.focus_chain().is_empty());
+    assert!(!t.state(panel).contains(InteractionState::FOCUS_WITHIN));
+    assert!(!t.state(root).contains(InteractionState::FOCUS_WITHIN));
+    let _ = t.set_disabled_slice(btn, false);
+
+    // 2. Disabling an ANCESTOR container clears focus & FOCUS_WITHIN on every node in focus_chain,
+    //    and subsequent set_focus_ex_with on a descendant of the disabled container is rejected.
+    let _ = t.set_focus_with(Some(btn), FocusModality::Keyboard, parent);
+    let dirty = t.set_disabled_slice(branch, true);
+    assert_eq!(dirty, &[root, panel, branch, btn]);
+    assert_eq!(t.focused(), None);
+    assert!(t.focus_chain().is_empty());
+    assert!(t.set_focus_with(Some(btn), FocusModality::Keyboard, parent).is_empty());
+    assert_eq!(t.focused(), None);
+    let _ = t.set_disabled_slice(branch, false);
+
+    // 3. Removing the focused node clears FOCUS_WITHIN and reports ancestors dirty.
+    let _ = t.set_focus_with(Some(btn), FocusModality::Pointer, parent);
+    let dirty = t.remove_node_slice(btn);
+    assert_eq!(dirty, &[root, panel, branch, btn]);
+    assert_eq!(t.focused(), None);
+    assert!(!t.state(panel).contains(InteractionState::FOCUS_WITHIN));
+
+    // 4. Removing an intermediate ancestor truncates focus_chain above it and reports those ancestors dirty.
+    let _ = t.set_focus_with(Some(btn), FocusModality::Pointer, parent);
+    let dirty = t.remove_node_slice(branch);
+    assert_eq!(dirty, &[root, panel, branch]);
+    assert_eq!(t.focus_chain(), &[btn]);
+    assert!(!t.state(panel).contains(InteractionState::FOCUS_WITHIN));
+    assert!(!t.state(root).contains(InteractionState::FOCUS_WITHIN));
+
+    // 5. Detaching the focused subtree via prune_disconnected clears BOTH focused and FOCUS_WITHIN
+    //    on surviving connected ancestors.
+    let _ = t.set_focus_with(Some(btn), FocusModality::Keyboard, parent);
+    assert!(t.prune_disconnected(|n| n == root || n == panel));
+    assert_eq!(t.focused(), None);
+    assert!(t.focus_chain().is_empty());
+    assert_eq!(t.state(panel), InteractionState::NONE);
+    assert_eq!(t.state(root), InteractionState::NONE);
+    assert_eq!(t.state(btn), InteractionState::NONE);
+}

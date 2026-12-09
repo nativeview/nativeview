@@ -149,6 +149,21 @@ fn interaction_tracker_breaks_cyclic_parent_chains_without_duplicates() {
     assert_eq!(t.hovered_chain(), &[a, b]);
     let _ = t.pointer_down_with(M, AT, TS, Some(a), cyclic_parent);
     assert_eq!(t.active_chain(), &[a, b]);
+
+    // `set_focus_ex_with` must also break cycles cleanly with zero steady-state allocations.
+    let dirty = t.set_focus_ex_with(Some(a), FocusModality::Keyboard, false, cyclic_parent);
+    assert_eq!(dirty, &[a, b]);
+    assert_eq!(t.focus_chain(), &[a, b]);
+    let _ = t.set_focus_ex_with(Some(b), FocusModality::Pointer, false, cyclic_parent);
+    let _ = t.set_focus_ex_with(None, FocusModality::Pointer, false, cyclic_parent);
+    let (_, allocs) = count_allocs(|| {
+        for _ in 0..100 {
+            let _ = t.set_focus_ex_with(Some(a), FocusModality::Keyboard, false, cyclic_parent);
+            let _ = t.set_focus_ex_with(Some(b), FocusModality::Pointer, false, cyclic_parent);
+            let _ = t.set_focus_ex_with(None, FocusModality::Pointer, false, cyclic_parent);
+        }
+    });
+    assert_eq!(allocs, 0, "cyclic set_focus_ex_with must perform 0 heap allocations, saw {allocs}");
 }
 
 #[test]

@@ -316,18 +316,21 @@ impl InteractionTracker {
     }
 
     /// Marks `id` disabled or enabled (zero-alloc when `disabled` set already has capacity).
-    /// Disabling clears `active`, `focused`, and every pointer capture on `id`.
+    /// Disabling clears `active`, `focused` (including when `id` is an ancestor of the focused
+    /// node), `:focus-within` ancestors, and every pointer capture on `id`.
     pub fn set_disabled_slice(&mut self, id: NodeId, disabled: bool) -> &[NodeId] {
         self.candidate_scratch.clear();
         self.push_candidate_id(id);
-        if disabled && self.focused == Some(id) {
+        let clears_focus =
+            disabled && (self.focused == Some(id) || self.focus_chain.contains(&id));
+        if clears_focus {
             self.push_candidates_of(|t| &t.focus_chain);
         }
         if disabled {
             self.disabled.insert(id);
             self.active_chain.retain(|&n| n != id);
             self.drag_over_chain.retain(|&n| n != id);
-            if self.focused == Some(id) {
+            if clears_focus {
                 self.focused = None;
                 self.focus_chain.clear();
             }
@@ -338,10 +341,19 @@ impl InteractionTracker {
         self.finalize_dirty()
     }
 
-    /// Prunes nodes where `keep(id)` is `false` from hover, active, drag-over, focus-within, and
-    /// every pointer capture (0-alloc).
+    /// Prunes nodes where `keep(id)` is `false` from hover, active, drag-over, focus, focus-within,
+    /// and every pointer capture (0-alloc). When the focused node itself is disconnected, clears
+    /// both `focused` and the entire `focus_chain` so surviving ancestors never keep stale
+    /// `:focus-within`.
     pub fn prune_disconnected(&mut self, mut keep: impl FnMut(NodeId) -> bool) -> bool {
         let mut changed = false;
+        if self.focused.is_some_and(|f| !keep(f)) {
+            self.focused = None;
+            if !self.focus_chain.is_empty() {
+                self.focus_chain.clear();
+            }
+            changed = true;
+        }
         for c in [
             &mut self.hovered_chain,
             &mut self.active_chain,
@@ -355,25 +367,27 @@ impl InteractionTracker {
         changed | self.pointers.prune_captures(|id| !keep(id))
     }
 
-    /// Removes `id` from all tracked chains, captures, focus, and disabled state (zero-alloc).
+    /// Removes `id` from all tracked chains, captures, focus, and disabled state (zero-alloc),
+    /// reporting `id` and any ancestors whose `:focus-within` changed as dirty.
     pub fn remove_node_slice(&mut self, id: NodeId) -> &[NodeId] {
-        let prev = self.state(id);
+        self.candidate_scratch.clear();
+        self.push_candidate_id(id);
+        let focus_pos = self.focus_chain.iter().position(|&n| n == id);
+        if self.focused == Some(id) || focus_pos.is_some() {
+            self.push_candidates_of(|t| &t.focus_chain);
+        }
         self.hovered_chain.retain(|&n| n != id);
         self.active_chain.retain(|&n| n != id);
         self.drag_over_chain.retain(|&n| n != id);
         if self.focused == Some(id) {
             self.focused = None;
             self.focus_chain.clear();
-        } else {
-            self.focus_chain.retain(|&n| n != id);
+        } else if let Some(pos) = focus_pos {
+            self.focus_chain.truncate(pos);
         }
         let _ = self.pointers.prune_captures(|n| n == id);
         self.disabled.remove(&id);
-        self.prev_dirty_scratch.clear();
-        if prev != InteractionState::NONE {
-            self.prev_dirty_scratch.push(id);
-        }
-        &self.prev_dirty_scratch
+        self.finalize_dirty()
     }
 
     /// Resets all tracked interaction state (retaining scratch capacity).

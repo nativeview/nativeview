@@ -26,5 +26,6 @@ mod paragraph_invariants;
 mod pointer_resolve;
 mod scroll;
 mod slot_registry_seams;
+mod state_rules_zero_alloc;
 mod taffy_hoisted_zero_alloc;
 mod text_metrics;

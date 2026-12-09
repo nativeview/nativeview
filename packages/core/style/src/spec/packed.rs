@@ -98,8 +98,56 @@ impl PackedStyle {
         }
     }
 
+    /// Applies `self` with diff-clearing against `prev` and `StyleOverrideMask` masking, using the
+    /// pre-baked [`RowPatchView`] fast path when `prev` and `overrides` are absent and
+    /// `self.is_pure_patch()`.
+    #[inline]
+    pub fn apply_to_tx_with_prev(
+        &self,
+        prev: Option<&Self>,
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+        overrides: Option<&StyleOverrideMask>,
+    ) {
+        self.apply_to_tx_with_prev_and_overrides(prev, None, tx, node, overrides);
+    }
+
+    /// Full diff-apply contract honoring both `prev` and `prev_overrides` so newly unmasked
+    /// scalar/resource/extension fields are rewritten cleanly.
+    #[inline]
+    pub fn apply_to_tx_with_prev_and_overrides(
+        &self,
+        prev: Option<&Self>,
+        prev_overrides: Option<&StyleOverrideMask>,
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+        overrides: Option<&StyleOverrideMask>,
+    ) {
+        if prev.is_none() && prev_overrides.is_none() && overrides.is_none() && self.is_pure_patch {
+            if !self.patch_view().is_empty() {
+                tx.apply_row_patch(node, self.patch_view());
+            }
+            return;
+        }
+        if let Some(p) = prev {
+            p.style
+                .clear_diff_from(Some(&self.style), tx, node, overrides);
+        }
+        self.style.apply_to_tx_with_prev_and_overrides(
+            prev.map(|p| &p.style),
+            prev_overrides,
+            tx,
+            node,
+            overrides,
+        );
+    }
+
     /// Applies `next` with O(1) [`Arc::ptr_eq`] no-op skip when `prev` points to the exact same
     /// [`PackedStyle`] (zero diff work, zero allocations).
+    ///
+    /// If any override bit changed since `prev` was applied, call
+    /// [`Self::apply_arc_with_prev_and_overrides`] so newly unmasked fields are rewritten even
+    /// when `Arc::ptr_eq(prev, next)`.
     ///
     /// Returns `true` if the style was applied, or `false` if skipped via `Arc::ptr_eq`.
     #[inline]
@@ -110,23 +158,38 @@ impl PackedStyle {
         node: NodeId,
         overrides: Option<&StyleOverrideMask>,
     ) -> bool {
-        if let Some(p) = prev
+        Self::apply_arc_with_prev_and_overrides(next, prev, overrides, tx, node, overrides)
+    }
+
+    /// Full `Arc`-backed diff-apply honoring both `prev_overrides` and `overrides`: skips in O(1)
+    /// via `Arc::ptr_eq` only when `prev_overrides == overrides`.
+    #[inline]
+    pub fn apply_arc_with_prev_and_overrides(
+        next: &Arc<Self>,
+        prev: Option<&Arc<Self>>,
+        prev_overrides: Option<&StyleOverrideMask>,
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+        overrides: Option<&StyleOverrideMask>,
+    ) -> bool {
+        let same_overrides = match (prev_overrides, overrides) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a == b,
+            _ => false,
+        };
+        if same_overrides
+            && let Some(p) = prev
             && Arc::ptr_eq(p, next)
         {
             return false;
         }
-        if prev.is_none() && overrides.is_none() && next.is_pure_patch {
-            if !next.patch_view().is_empty() {
-                tx.apply_row_patch(node, next.patch_view());
-            }
-            return true;
-        }
-        if let Some(p) = prev {
-            p.style
-                .clear_diff_from(Some(&next.style), tx, node, overrides);
-        }
-        next.style
-            .apply_to_tx_with_prev(prev.map(|p| &p.style), tx, node, overrides);
+        next.apply_to_tx_with_prev_and_overrides(
+            prev.map(|p| p.as_ref()),
+            prev_overrides,
+            tx,
+            node,
+            overrides,
+        );
         true
     }
 }

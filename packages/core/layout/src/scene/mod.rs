@@ -544,7 +544,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 self.bump_interaction_epoch();
             }
         }
-        if self.interaction.prune_disconnected(|id| store.is_connected(id)) {
+        if self.prune_disconnected_in_store(store) {
             self.bump_interaction_epoch();
         }
         if self.prune_invalid_captures(store) {
