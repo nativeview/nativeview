@@ -76,7 +76,8 @@ fn generation_is_deterministic_lf_only_and_lands_in_the_host_packages() {
         first, second,
         "ABI codegen must be byte-for-byte deterministic"
     );
-    assert_eq!(first.len(), 28);
+    // 17 ABI + scene-fact files + 5 tables + 5 hash vectors + 3 core policy files (gesture + view-prealloc).
+    assert_eq!(first.len(), 30);
     for f in &first {
         assert!(
             !f.content.contains('\r'),
@@ -142,8 +143,9 @@ fn templates_are_lf_only_and_under_650_lines() {
             path.display()
         );
     }
-    // 48 host ABI/table/shared-value/codec/vector templates + 15 `export_pkg/` package/manifest/anchor templates.
-    assert_eq!(files.len(), 63, "one template per generated file");
+    // 50 host ABI/table/shared-value/codec/vector/conformance templates (incl. `_enum_def.dart` partial)
+    // + 15 `export_pkg/` package/manifest/anchor templates.
+    assert_eq!(files.len(), 65, "one template per generated file (plus shared partials)");
 }
 
 #[test]
