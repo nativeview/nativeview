@@ -50,10 +50,27 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
-#[cfg(all(feature = "iosurface", target_os = "macos"))]
+pub mod pool;
+pub use pool::{RingAcquirePlan, SurfaceRingState, INITIAL_POOL_SLOTS, MAX_POOL_SLOTS};
+
+#[cfg(all(feature = "iosurface", any(target_os = "macos", target_os = "ios")))]
 pub mod metal_iosurface;
-#[cfg(all(feature = "iosurface", target_os = "macos"))]
+#[cfg(all(feature = "iosurface", any(target_os = "macos", target_os = "ios")))]
+pub mod iosurface_pool;
+#[cfg(all(feature = "iosurface", any(target_os = "macos", target_os = "ios")))]
+pub use iosurface_pool::MetalIoSurfacePool;
+#[cfg(all(feature = "iosurface", any(target_os = "macos", target_os = "ios")))]
 pub use metal_iosurface::MetalIoSurfaceTarget;
+
+#[cfg(all(feature = "dxgi-shared", target_os = "windows"))]
+pub mod dxgi_shared;
+#[cfg(all(feature = "dxgi-shared", target_os = "windows"))]
+pub use dxgi_shared::{DxgiSharedPool, DxgiSharedTarget};
+
+#[cfg(all(feature = "dmabuf", target_os = "linux"))]
+pub mod dmabuf;
+#[cfg(all(feature = "dmabuf", target_os = "linux"))]
+pub use dmabuf::{DmaBufPool, DmaBufTarget, DRM_FORMAT_MOD_LINEAR};
 
 use core::mem::size_of;
 
@@ -483,94 +500,45 @@ fn create_instanced_pipeline(
     })
 }
 
-fn circle_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
-    const ATTRS: [wgpu::VertexAttribute; 4] = [
-        wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Float32x4,
-            offset: 0,
-            shader_location: 0,
-        },
-        wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Float32x4,
-            offset: 16,
-            shader_location: 1,
-        },
-        wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Float32x4,
-            offset: 32,
-            shader_location: 2,
-        },
-        wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Float32x2,
-            offset: 48,
-            shader_location: 3,
-        },
-    ];
+const fn instance_vertex_layout(
+    stride: wgpu::BufferAddress,
+    attrs: &'static [wgpu::VertexAttribute],
+) -> wgpu::VertexBufferLayout<'static> {
     wgpu::VertexBufferLayout {
-        array_stride: size_of::<CircleInstance>() as wgpu::BufferAddress,
+        array_stride: stride,
         step_mode: wgpu::VertexStepMode::Instance,
-        attributes: &ATTRS,
+        attributes: attrs,
     }
+}
+
+fn circle_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
+    const ATTRS: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
+        0 => Float32x4,
+        1 => Float32x4,
+        2 => Float32x4,
+        3 => Float32x2,
+    ];
+    instance_vertex_layout(size_of::<CircleInstance>() as wgpu::BufferAddress, &ATTRS)
 }
 
 fn rect_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
     const ATTRS: [wgpu::VertexAttribute; 4] = [
-        wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Float32x4,
-            offset: 0,
-            shader_location: 0,
-        },
-        wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Float32x2,
-            offset: 16,
-            shader_location: 1,
-        },
-        wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Float32x4,
-            offset: 32,
-            shader_location: 2,
-        },
-        wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Float32x4,
-            offset: 48,
-            shader_location: 3,
-        },
+        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: 0, shader_location: 0 },
+        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x2, offset: 16, shader_location: 1 },
+        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: 32, shader_location: 2 },
+        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: 48, shader_location: 3 },
     ];
-    wgpu::VertexBufferLayout {
-        array_stride: size_of::<RoundedRectInstance>() as wgpu::BufferAddress,
-        step_mode: wgpu::VertexStepMode::Instance,
-        attributes: &ATTRS,
-    }
+    instance_vertex_layout(size_of::<RoundedRectInstance>() as wgpu::BufferAddress, &ATTRS)
 }
 
 fn edge_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
-    const ATTRS: [wgpu::VertexAttribute; 4] = [
-        wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Float32x4,
-            offset: 0,
-            shader_location: 0,
-        },
-        wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Float32x4,
-            offset: 16,
-            shader_location: 1,
-        },
-        wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Float32x4,
-            offset: 32,
-            shader_location: 2,
-        },
-        wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Float32x2,
-            offset: 48,
-            shader_location: 3,
-        },
+    const ATTRS: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
+        0 => Float32x4,
+        1 => Float32x4,
+        2 => Float32x4,
+        3 => Float32x2,
     ];
-    wgpu::VertexBufferLayout {
-        array_stride: size_of::<EdgeInstance>() as wgpu::BufferAddress,
-        step_mode: wgpu::VertexStepMode::Instance,
-        attributes: &ATTRS,
-    }
+    instance_vertex_layout(size_of::<EdgeInstance>() as wgpu::BufferAddress, &ATTRS)
 }
 
 fn create_atlas_texture_and_bg(
@@ -613,31 +581,11 @@ fn create_atlas_texture_and_bg(
 }
 
 fn glyph_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
-    const ATTRS: [wgpu::VertexAttribute; 4] = [
-        wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Float32x4,
-            offset: 0,
-            shader_location: 0,
-        },
-        wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Float32x4,
-            offset: 16,
-            shader_location: 1,
-        },
-        wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Float32x4,
-            offset: 32,
-            shader_location: 2,
-        },
-        wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Float32x4,
-            offset: 48,
-            shader_location: 3,
-        },
+    const ATTRS: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
+        0 => Float32x4,
+        1 => Float32x4,
+        2 => Float32x4,
+        3 => Float32x4,
     ];
-    wgpu::VertexBufferLayout {
-        array_stride: size_of::<GlyphQuadInstance>() as wgpu::BufferAddress,
-        step_mode: wgpu::VertexStepMode::Instance,
-        attributes: &ATTRS,
-    }
+    instance_vertex_layout(size_of::<GlyphQuadInstance>() as wgpu::BufferAddress, &ATTRS)
 }

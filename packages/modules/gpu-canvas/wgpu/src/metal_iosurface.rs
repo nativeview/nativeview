@@ -1,5 +1,6 @@
-//! Zero-copy macOS Metal `IOSurface` render target bridging `wgpu` -> Skia Ganesh Metal
-//! (`nativeview-backend-skia`'s built-in `CVMetalTextureCache` external-texture importer).
+//! Zero-copy Apple (macOS & iOS) Metal `IOSurface` render target bridging `wgpu` -> Skia Metal
+//! (`nativeview-backend-skia`'s built-in `CVMetalTextureCache` external-texture importer) and
+//! native AppKit/UIKit `CALayer.contents` compositors.
 //!
 //! Pipeline (zero CPU readback on live Metal windows):
 //! 1. Allocate an `IOSurface`-backed `BGRA8` buffer via `CVPixelBufferCreate`.
@@ -71,6 +72,12 @@ unsafe extern "C" {
     fn IOSurfaceGetBaseAddress(buffer: *mut c_void) -> *mut u8;
     fn IOSurfaceGetBytesPerRow(buffer: *mut c_void) -> usize;
     fn IOSurfaceGetHeight(buffer: *mut c_void) -> usize;
+    fn IOSurfaceGetID(buffer: *mut c_void) -> u32;
+    fn IOSurfaceIsInUse(buffer: *mut c_void) -> u8;
+    #[cfg(test)]
+    fn IOSurfaceIncrementUseCount(buffer: *mut c_void);
+    #[cfg(test)]
+    fn IOSurfaceDecrementUseCount(buffer: *mut c_void);
 }
 
 struct IoSurfaceLeaseCtx {
@@ -360,6 +367,41 @@ impl MetalIoSurfaceTarget {
         &self.view
     }
 
+    /// Returns the system-wide `IOSurfaceID` (`IOSurfaceGetID`) identifying this backing surface.
+    #[must_use]
+    #[inline]
+    pub fn iosurface_id(&self) -> u32 {
+        // SAFETY: `self.iosurface` is a live retained `IOSurfaceRef` for `&self`.
+        unsafe { IOSurfaceGetID(self.iosurface.as_ptr()) }
+    }
+
+    /// Returns `true` if WindowServer or another consumer currently holds an active use count on
+    /// this `IOSurface` (`IOSurfaceIsInUse`).
+    #[must_use]
+    #[inline]
+    pub fn is_in_use(&self) -> bool {
+        // SAFETY: `self.iosurface` is a live retained `IOSurfaceRef` for `&self`.
+        unsafe { IOSurfaceIsInUse(self.iosurface.as_ptr()) != 0 }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn retain_count(&self) -> isize {
+        // SAFETY: `self.iosurface` is a live retained `IOSurfaceRef` for `&self`.
+        unsafe { CFGetRetainCount(self.iosurface.as_ptr().cast()) }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn increment_use_count(&self) {
+        // SAFETY: `self.iosurface` is a live retained `IOSurfaceRef` for `&self`.
+        unsafe { IOSurfaceIncrementUseCount(self.iosurface.as_ptr()) };
+    }
+
+    #[cfg(test)]
+    pub(crate) fn decrement_use_count(&self) {
+        // SAFETY: paired with `increment_use_count` on live `IOSurfaceRef`.
+        unsafe { IOSurfaceDecrementUseCount(self.iosurface.as_ptr()) };
+    }
+
     fn build_frame_descriptor(
         &self,
         surface_id: u32,
@@ -394,7 +436,7 @@ impl MetalIoSurfaceTarget {
             backing_kind: FrameBackingKind::Iosurface as u8,
             _pad2: [0; 3],
             raw_handle: surf_ptr as usize as u64,
-            aux_handle: 0,
+            aux_handle: u64::from(self.iosurface_id()),
             lease_ctx,
             retain_fn: Some(iosurface_retain),
             release_fn: Some(iosurface_release),

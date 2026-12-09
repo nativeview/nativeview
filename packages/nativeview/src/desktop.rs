@@ -24,7 +24,9 @@ use nativeview_date_picker_skia::DatePickerSkiaSystem;
 use nativeview_canvas::DirectCanvasRegistry;
 use nativeview_canvas_skia::CanvasSkiaSystem;
 #[cfg(feature = "gpu-canvas-skia")]
-use nativeview_gpu_canvas_skia::{GpuSurfaceFrameHub, GpuSurfaceSkiaSystem};
+use nativeview_gpu_canvas::GpuSurfaceFrameHub;
+#[cfg(feature = "gpu-canvas-skia")]
+use nativeview_gpu_canvas_skia::{install_shared_font_provider, GpuSurfaceSkiaSystem};
 use nativeview_image::{DecodeMode, Image, ImageCache, ImageMeasureHook};
 use nativeview_image_skia::ImageSkiaSystem;
 use nativeview_interop::{AppPresence, SurfacePresentation};
@@ -135,6 +137,7 @@ impl SkiaDesktopBridgeBuilder {
     #[cfg(feature = "gpu-canvas-skia")]
     #[must_use]
     pub fn with_gpu_surface(mut self, hub: Arc<GpuSurfaceFrameHub>) -> Self {
+        let _ = install_shared_font_provider();
         self.gpu_surface_hub = Some(hub);
         self
     }
@@ -144,6 +147,7 @@ impl SkiaDesktopBridgeBuilder {
     #[cfg(feature = "gpu-canvas-skia")]
     #[must_use]
     pub fn with_shared_gpu_surface(self) -> Self {
+        let _ = install_shared_font_provider();
         self.with_gpu_surface(GpuSurfaceFrameHub::shared())
     }
 

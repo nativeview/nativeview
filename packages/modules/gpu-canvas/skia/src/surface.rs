@@ -1,137 +1,23 @@
-//! Declarative GPU external-texture table (`GpuSurface`), lock-free [`GpuSurfaceFrameHub`],
-//! and [`GpuSurfaceSkiaSystem`] connecting `wgpu` / GPU producers straight into Skia's
+//! Skia external-texture compositor bridge ([`GpuSurfaceSkiaSystem`] and
+//! [`register_gpu_surface_skia`]) connecting renderer-agnostic [`GpuSurface`] /
+//! [`GpuSurfaceFrameHub`] from [`nativeview_gpu_canvas`] into Skia's
 //! `SkiaTableSystem::external_texture` compositor.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
-use nativeview_abi::external_frame::{NvFramePlane, NV_VIDEO_FRAME_MAX_PLANES};
 use nativeview_backend_skia::{
     ExternalMirrorMode, ExternalTextureBinding, ExternalTextureQuery, PluginCanvas,
     SkiaTableRegistry, SkiaTableSystem, TextureFilter, TextureRects,
 };
 use nativeview_engine::LayoutRect;
 use nativeview_media_fit::{compute_placement, ImageFit};
-use nativeview_resources::external_frame::{
-    CpuFrameDesc, ExternalFrameHub, ExternalFrameLease, ExternalFrameSource, ExternalSourceHandle,
-    ExternalTextureId, FrameColorRange, FrameColorSpace, FramePixelFormat, FrameTransfer,
-    FrameWakeFn, LatestFrameSlot,
-};
+use nativeview_resources::external_frame::ExternalSourceHandle;
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
-use nativeview_style::TypedStyle;
-use nativeview_view::{Modifier, MountCx, Node};
 
-/// High-bit namespace tag isolating `GpuSurface` [`ExternalTextureId`]s from video/camera IDs.
-pub const GPU_SURFACE_TEXTURE_TAG: u64 = 0x4750_5500_0000_0000;
-
-/// Maps a non-zero `surface_id` to its namespaced [`ExternalTextureId`] (`0` -> `NONE`).
-#[must_use]
-#[inline]
-pub const fn gpu_surface_texture_id(surface_id: u32) -> ExternalTextureId {
-    if surface_id == 0 {
-        ExternalTextureId::NONE
-    } else {
-        ExternalTextureId::new(GPU_SURFACE_TEXTURE_TAG | (surface_id as u64))
-    }
-}
-
-/// Declarative `NvTable` row (`"nv.gpu_surface"`) binding a UI node directly to a live
-/// GPU external-texture surface without touching `Image` or `ImageCache`.
-#[derive(NvTable)]
-#[nv_table(
-    name = "nv.gpu_surface",
-    storage = "sparse",
-    flags = "publish",
-    priority = 120
-)]
-pub struct GpuSurface {
-    /// Non-zero producer surface identifier mapped via [`gpu_surface_texture_id`].
-    #[effect(realize, paint)]
-    #[default(0u32)]
-    pub surface_id: u32,
-    /// Monotonic frame revision incremented on publish to trigger repaint when needed.
-    #[effect(paint)]
-    #[default(0u32)]
-    pub frame_rev: u32,
-}
-
-/// Shared lock-free hub holding the latest [`ExternalFrameLease`] per `surface_id`.
-#[derive(Debug, Default)]
-pub struct GpuSurfaceFrameHub {
-    inner: ExternalFrameHub,
-}
-
-impl GpuSurfaceFrameHub {
-    /// Returns the process-wide shared hub for desktop hosts.
-    #[must_use]
-    pub fn shared() -> Arc<Self> {
-        static SHARED: OnceLock<Arc<GpuSurfaceFrameHub>> = OnceLock::new();
-        Arc::clone(SHARED.get_or_init(|| Arc::new(Self::new())))
-    }
-
-    /// Creates a new isolated [`GpuSurfaceFrameHub`].
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            inner: ExternalFrameHub::new(),
-        }
-    }
-
-    /// Creates a new [`GpuSurfaceFrameHub`] invoking `waker` whenever a new frame is published.
-    #[must_use]
-    pub fn with_waker(waker: FrameWakeFn) -> Self {
-        Self {
-            inner: ExternalFrameHub::with_waker(waker),
-        }
-    }
-
-    /// Returns the underlying [`ExternalFrameHub`].
-    #[inline]
-    pub fn inner(&self) -> &ExternalFrameHub {
-        &self.inner
-    }
-
-    /// Replaces or clears the optional wake callback fired on frame publish.
-    pub fn bind_waker(&self, waker: Option<FrameWakeFn>) {
-        self.inner.bind_waker(waker);
-    }
-
-    /// Returns or creates the [`LatestFrameSlot`] for `surface_id` (`None` when `surface_id == 0`).
-    #[must_use]
-    pub fn surface_slot(&self, surface_id: u32) -> Option<Arc<LatestFrameSlot>> {
-        self.inner
-            .get_or_create_slot(gpu_surface_texture_id(surface_id))
-    }
-
-    /// Publishes the latest rendered GPU or CPU [`ExternalFrameLease`] for `surface_id`.
-    pub fn publish_surface(&self, surface_id: u32, lease: ExternalFrameLease) -> bool {
-        self.inner
-            .publish(gpu_surface_texture_id(surface_id), lease)
-    }
-
-    /// Acquires the most recently published [`ExternalFrameLease`] for `surface_id`.
-    #[must_use]
-    pub fn acquire_latest_surface(&self, surface_id: u32) -> Option<ExternalFrameLease> {
-        self.inner
-            .acquire_latest(gpu_surface_texture_id(surface_id))
-    }
-
-    /// Removes `surface_id`'s slot and drops any retained frame lease.
-    pub fn remove_surface(&self, surface_id: u32) -> bool {
-        self.inner.remove(gpu_surface_texture_id(surface_id))
-    }
-
-    /// Clears all buffered GPU surface frame slots.
-    pub fn clear(&self) {
-        self.inner.clear();
-    }
-}
-
-impl ExternalFrameSource for GpuSurfaceFrameHub {
-    #[inline]
-    fn acquire_latest(&self, id: ExternalTextureId) -> Option<ExternalFrameLease> {
-        self.inner.acquire_latest(id)
-    }
-}
+pub use nativeview_gpu_canvas::surface::{
+    cpu_rgba_lease, gpu_surface_texture_id, gpu_surface_view, GpuSurface, GpuSurfaceFrameHub,
+    GpuSurfaceModifier, GpuSurfaceValue, GPU_SURFACE_TEXTURE_TAG,
+};
 
 /// Lock-free [`SkiaTableSystem`] binding [`GpuSurface`] nodes straight to Skia's external-texture
 /// compositor (`CVMetalTextureCache` zero-copy on Metal, direct CPU map on headless surfaces).
@@ -142,7 +28,7 @@ pub struct GpuSurfaceSkiaSystem {
 
 impl GpuSurfaceSkiaSystem {
     /// Creates a [`GpuSurfaceSkiaSystem`] resolving textures from the backend's registered
-    /// [`ExternalFrameSource`]s.
+    /// [`ExternalFrameSource`](nativeview_resources::external_frame::ExternalFrameSource)s.
     #[must_use]
     #[inline]
     pub const fn new() -> Self {
@@ -214,102 +100,21 @@ impl SkiaTableSystem for GpuSurfaceSkiaSystem {
     }
 }
 
-/// Registers [`GpuSurfaceSkiaSystem`] and `hub` onto `registry`.
+/// Registers [`GpuSurfaceSkiaSystem`] and `hub` onto `registry` and wires Skia's shared
+/// `CosmicTextEngine` into `nativeview-gpu-canvas` so GPU canvas labels avoid a second OS font scan.
 pub fn register_gpu_surface_skia(
     registry: &mut SkiaTableRegistry,
     hub: Arc<GpuSurfaceFrameHub>,
 ) -> ExternalSourceHandle {
+    let _ = crate::install_shared_font_provider();
     registry.register(GpuSurfaceSkiaSystem::with_hub(Arc::clone(&hub)));
     registry.register_external_frame_source(hub)
-}
-
-/// [`Modifier`] attaching a [`GpuSurface`] row `(surface_id, frame_rev)` directly to a [`Node`],
-/// backed by the macro-generated [`GpuSurfaceValue`] row struct.
-pub type GpuSurfaceModifier = GpuSurfaceValue;
-
-impl Modifier for GpuSurfaceValue {
-    fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
-        self.write(&mut cx.tx, node);
-    }
-}
-
-/// Builds a full-bleed NativeView [`Node`] bound directly to GPU external surface `surface_id`.
-#[must_use]
-pub fn gpu_surface_view(surface_id: u32, frame_rev: u32, test_id: &'static str) -> Node {
-    Node::new()
-        .test_id(test_id)
-        .with(GpuSurfaceModifier {
-            surface_id,
-            frame_rev,
-        })
-        .style(|| TypedStyle::new().width_pct(100.0).height_pct(100.0))
-}
-
-/// Constructs a safe CPU-backed [`ExternalFrameLease`] from tight straight-alpha RGBA8888 bytes
-/// (used as a fallback when no zero-copy GPU external texture backing is available).
-pub fn cpu_rgba_lease(
-    surface_id: u32,
-    width: u32,
-    height: u32,
-    frame_seq: u64,
-    rgba: Vec<u8>,
-) -> Result<ExternalFrameLease, String> {
-    let stride_bytes = width
-        .checked_mul(4)
-        .ok_or_else(|| "cpu_rgba_lease width * 4 overflow".to_owned())?;
-    let mut planes = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
-    planes[0] = NvFramePlane {
-        offset: 0,
-        stride_bytes,
-        pixel_stride: 4,
-        _pad: 0,
-    };
-    let desc = CpuFrameDesc {
-        width,
-        height,
-        pixel_format: FramePixelFormat::Rgba8,
-        color_space: FrameColorSpace::Srgb,
-        transfer: FrameTransfer::Srgb,
-        color_range: FrameColorRange::Full,
-        rotation_deg: 0,
-        mirrored: false,
-        source_id: surface_id,
-        timestamp_ns: frame_seq.saturating_mul(16_666_667),
-        frame_seq,
-        planes,
-    };
-    ExternalFrameLease::from_cpu_buffer(desc, rgba.into_boxed_slice())
-        .map_err(|e| format!("ExternalFrameLease::from_cpu_buffer failed: {e:?}"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use nativeview_store::ChangeSet;
-
-    #[test]
-    fn gpu_surface_frame_hub_publishes_acquires_and_removes_leases() {
-        let hub = GpuSurfaceFrameHub::new();
-        assert_eq!(gpu_surface_texture_id(0), ExternalTextureId::NONE);
-        assert!(gpu_surface_texture_id(7).is_valid());
-        assert!(hub.acquire_latest_surface(7).is_none());
-
-        let rgba = vec![255u8; 4 * 2 * 4];
-        let lease = cpu_rgba_lease(7, 4, 2, 1, rgba).expect("valid CPU RGBA lease");
-        assert!(hub.publish_surface(7, lease));
-        let acquired = hub.acquire_latest_surface(7).expect("published lease");
-        assert_eq!(acquired.frame().width, 4);
-        assert_eq!(acquired.frame().height, 2);
-        assert_eq!(acquired.frame().frame_seq, 1);
-
-        // Zero surface_id is rejected cleanly.
-        let zero_lease = cpu_rgba_lease(0, 2, 2, 1, vec![0u8; 16]).expect("valid lease");
-        assert!(!hub.publish_surface(0, zero_lease));
-
-        assert!(hub.remove_surface(7));
-        assert!(hub.acquire_latest_surface(7).is_none());
-        assert!(!hub.remove_surface(7));
-    }
 
     #[test]
     fn gpu_surface_skia_system_binds_contain_rect_and_preserves_shared_hub_on_reset() {

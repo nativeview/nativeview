@@ -16,17 +16,30 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
-default = []
+default = ["view", "cosmic-text"]
 # Optional zero-coupling adapter uploading `nativeview-graph-layout` layouts in one pass.
 graph-layout = ["dep:nativeview-graph-layout"]
+# Declarative `GpuSurfaceModifier` (`Modifier` impl) and `gpu_surface_view` helper over `nativeview-view`.
+view = ["dep:nativeview-view", "dep:nativeview-style"]
+# TrueType/OpenType system-font glyph rasterizer (`CosmicGlyphRasterizer`, `preferred_ui_mono_family`).
+cosmic-text = ["dep:cosmic-text"]
 
 [dependencies]
 bytemuck = { workspace = true }
-nativeview-hash = { workspace = true }
+cosmic-text = { workspace = true, optional = true }
+nativeview-abi = { workspace = true }
 nativeview-graph-layout = { workspace = true, optional = true }
+nativeview-hash = { workspace = true }
+nativeview-host-services = { workspace = true }
+nativeview-hybrid-macros = { workspace = true }
+nativeview-resources = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-style = { workspace = true, optional = true }
+nativeview-view = { workspace = true, optional = true }
 
 [dev-dependencies]
 nativeview-graph-layout = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -38,3 +51,9 @@ harness = false
 
 [lints]
 workspace = true
+
+# `nv codegen abi` discovers `src/spec.rs` and the `GpuSurface` (`nv.gpu_surface`) table from here.
+[package.metadata.nativeview]
+swift_target = "NativeViewGpuCanvasApple"
+java_package = "io.github.nativeview.modules.gpu_canvas"
+tables = ["GpuSurface"]
