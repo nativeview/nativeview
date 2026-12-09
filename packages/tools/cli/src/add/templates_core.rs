@@ -4,10 +4,8 @@
 pub(crate) const BUTTON_TEMPLATE: &str = r#"//! Copy-in Button recipe and thin wrapper over `nativeview_ui::Pressable`.
 
 use nativeview_reactive::Callback;
-use nativeview_style::{recipe, tw, SlotRecipe, StyleSpec};
-use nativeview_view::{
-    component, use_style_env, use_theme_values, view, AnyView, Node, OptTextProp, Prop, View,
-};
+use nativeview_style::{recipe, tw, StyleSpec};
+use nativeview_view::{component, AnyView, Node, OptTextProp, Prop, View};
 
 recipe! {
     /// Multi-part slot recipe for [`UiButton`].
@@ -81,39 +79,32 @@ pub fn UiButton(
         label: slots.label,
     };
     let resolved_slots = ButtonRecipe.resolve_specs(&props, &merged_overrides);
-    let root_spec = resolved_slots.root;
-    let label_spec = resolved_slots.label;
 
-    let root_style = move || {
-        let theme = use_theme_values();
-        let env = use_style_env();
-        Some(root_spec.resolve(&theme, &env))
-    };
-
-    view! {
-        nativeview_ui::Pressable(
-            disabled: disabled,
-            loading: loading,
-            on_press: on_press,
-            accessibility_label: accessibility_label,
-            test_id: test_id,
-            nv_style: root_style,
-        ) {
+    let mut pressable = nativeview_ui::Pressable::builder()
+        .disabled(disabled)
+        .loading(loading)
+        .accessibility_label(accessibility_label)
+        .test_id(test_id)
+        .data_slot("button-root")
+        .class(resolved_slots.root)
+        .children(
             Node::new()
                 .data_slot("button-label")
-                .class(label_spec)
-                .children(children)
-        }
+                .class(resolved_slots.label)
+                .children(children),
+        );
+    if let Some(cb) = on_press {
+        pressable = pressable.on_press(cb);
     }
+    pressable.build()
 }
 "#;
 
 /// Copy-in template for `badge.rs`.
 pub(crate) const BADGE_TEMPLATE: &str = r#"//! Copy-in Badge recipe and thin accessible status badge component.
 
-use nativeview_abi::AriaRole;
-use nativeview_style::{recipe, tw, SlotRecipe, StyleSpec};
-use nativeview_view::{component, AriaProps, Node, OptTextProp, Text, TextProp, View};
+use nativeview_style::{recipe, tw, StyleSpec};
+use nativeview_view::{component, AriaProps, AriaRole, Node, OptTextProp, Text, TextProp, View};
 
 recipe! {
     /// Multi-part slot recipe for [`UiBadge`].
@@ -174,24 +165,19 @@ pub fn UiBadge(
     };
     let resolved = BadgeRecipe.resolve_specs(&props, &overrides);
 
-    let mut aria = AriaProps::new().role(AriaRole::Status);
-    if let Some(a11y) = accessibility_label.get() {
-        aria = aria.label(a11y.into_owned());
-    }
-
     Node::new()
         .data_slot("badge-root")
         .test_id(test_id)
-        .aria(aria)
+        .aria(AriaProps::new().role(AriaRole::Status).label(accessibility_label))
         .class(resolved.root)
-        .children(Text(label).data_slot("badge-label").class(resolved.label))
+        .child(Text(label).data_slot("badge-label").class(resolved.label))
 }
 "#;
 
 /// Copy-in template for `card.rs`.
 pub(crate) const CARD_TEMPLATE: &str = r#"//! Copy-in Card recipe with structured root, header, title, description, body, and footer slots.
 
-use nativeview_style::{recipe, tw, SlotRecipe, StyleSpec};
+use nativeview_style::{recipe, tw, StyleSpec};
 use nativeview_view::{component, AnyView, Node, OptTextProp, Text, View};
 
 recipe! {
@@ -256,10 +242,10 @@ pub fn UiCard(
     let header_view = has_header.then(|| {
         let mut header = Node::new().data_slot("card-header").class(resolved.header);
         if let Some(t) = title_text {
-            header = header.children(Text(t.into_owned()).data_slot("card-title").class(resolved.title));
+            header = header.child(Text(t.into_owned()).data_slot("card-title").class(resolved.title));
         }
         if let Some(d) = desc_text {
-            header = header.children(
+            header = header.child(
                 Text(d.into_owned())
                     .data_slot("card-description")
                     .class(resolved.description),
@@ -286,10 +272,8 @@ pub fn UiCard(
 pub(crate) const INPUT_TEMPLATE: &str = r#"//! Copy-in Input recipe and thin wrapper over `nativeview_ui::Input`.
 
 use nativeview_reactive::Callback;
-use nativeview_style::{recipe, tw, SlotRecipe, StyleSpec};
-use nativeview_view::{
-    component, use_style_env, use_theme_values, view, Node, OptTextProp, Prop, TextProp, View,
-};
+use nativeview_style::{recipe, tw, StyleSpec};
+use nativeview_view::{component, OptTextProp, Prop, TextProp, View};
 
 recipe! {
     /// Multi-part slot recipe for [`UiInput`].
@@ -340,31 +324,24 @@ pub fn UiInput(
         field: slots.field,
     };
     let resolved = InputRecipe.resolve_specs(&props, &overrides);
-    let field_spec = resolved.field;
 
-    let field_style = move || {
-        let theme = use_theme_values();
-        let env = use_style_env();
-        Some(field_spec.resolve(&theme, &env))
-    };
-
-    Node::new()
-        .data_slot("input-root")
+    let mut input = nativeview_ui::Input::builder()
+        .value(value)
+        .label(label)
+        .placeholder(placeholder)
+        .helper_text(helper_text)
+        .error(error)
+        .disabled(disabled)
+        .test_id(test_id)
         .class(resolved.root)
-        .children(view! {
-            nativeview_ui::Input(
-                value: value,
-                label: label,
-                placeholder: placeholder,
-                helper_text: helper_text,
-                error: error,
-                disabled: disabled,
-                on_change: on_change,
-                on_submit: on_submit,
-                test_id: test_id,
-                nv_style: field_style,
-            )
-        })
+        .slots(nativeview_ui::InputSlots::default().field(resolved.field));
+    if let Some(cb) = on_change {
+        input = input.on_change(cb);
+    }
+    if let Some(cb) = on_submit {
+        input = input.on_submit(cb);
+    }
+    input.build()
 }
 "#;
 
@@ -372,10 +349,8 @@ pub fn UiInput(
 pub(crate) const SWITCH_TEMPLATE: &str = r#"//! Copy-in Switch recipe and thin wrapper over `nativeview_ui::Switch`.
 
 use nativeview_reactive::Callback;
-use nativeview_style::{recipe, tw, SlotRecipe, StyleSpec};
-use nativeview_view::{
-    component, use_style_env, use_theme_values, view, OptTextProp, Prop, View,
-};
+use nativeview_style::{recipe, tw, StyleSpec};
+use nativeview_view::{component, OptTextProp, Prop, View};
 
 recipe! {
     /// Multi-part slot recipe for [`UiSwitch`].
@@ -416,24 +391,17 @@ pub fn UiSwitch(
         root: slots.root.merge(class).merge(tw!("cursor-pointer")),
     };
     let resolved = SwitchRecipe.resolve_specs(&props, &overrides);
-    let root_spec = resolved.root;
 
-    let root_style = move || {
-        let theme = use_theme_values();
-        let env = use_style_env();
-        Some(root_spec.resolve(&theme, &env))
-    };
-
-    view! {
-        nativeview_ui::Switch(
-            checked: checked,
-            disabled: disabled,
-            label: label,
-            on_change: on_change,
-            accessibility_label: accessibility_label,
-            test_id: test_id,
-            nv_style: root_style,
-        )
+    let mut switch = nativeview_ui::Switch::builder()
+        .checked(checked)
+        .disabled(disabled)
+        .label(label)
+        .accessibility_label(accessibility_label)
+        .test_id(test_id)
+        .class(resolved.root);
+    if let Some(cb) = on_change {
+        switch = switch.on_change(cb);
     }
+    switch.build()
 }
 "#;

@@ -122,6 +122,7 @@ pub use region::{ChildGroupTree, Region, RegionChild, RegionId};
 pub use safe_area::{
     use_safe_area_insets, use_window_safe_area_insets, SafeArea, SafeAreaEdges, SafeAreaInsets,
 };
+pub use nativeview_tables::tables::AriaRole;
 pub use surface::ReactiveSurface;
 pub use theme::{
     use_length_token, use_style_env, use_theme_scope, use_theme_style_cache, use_theme_values,
@@ -158,7 +159,7 @@ pub mod prelude {
         use_controlled_signal, use_node_rect, use_node_ref, ControlledSignal, NodeRef,
     };
     pub use nativeview_reactive::with_component_mount;
-    pub use nativeview_tables::tables::MaintainVisibleContentPosition;
+    pub use nativeview_tables::tables::{AriaRole, MaintainVisibleContentPosition};
     pub use crate::modifier::{
         merge_aria_ids, table_cleanup, table_effect, table_fn, table_value, AnyModifier, AriaProps, DragProps,
         Modifier, ModifierList, ScrollProps, WhenModifier, WhenTableModifier,

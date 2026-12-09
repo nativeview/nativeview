@@ -4,11 +4,9 @@
 pub(crate) const CHECKBOX_TEMPLATE: &str = r#"//! Copy-in Checkbox recipe and thin wrapper over `nativeview_ui::Checkbox`.
 
 use nativeview_reactive::Callback;
-use nativeview_style::{recipe, tw, SlotRecipe, StyleSpec};
+use nativeview_style::{recipe, tw, StyleSpec};
 use nativeview_ui::CheckboxState;
-use nativeview_view::{
-    component, use_style_env, use_theme_values, view, OptTextProp, Prop, View,
-};
+use nativeview_view::{component, OptTextProp, Prop, View};
 
 recipe! {
     /// Multi-part slot recipe for [`UiCheckbox`].
@@ -56,25 +54,18 @@ pub fn UiCheckbox(
         root: slots.root.merge(class).merge(tw!("cursor-pointer")),
     };
     let resolved = CheckboxRecipe.resolve_specs(&props, &overrides);
-    let root_spec = resolved.root;
 
-    let root_style = move || {
-        let theme = use_theme_values();
-        let env = use_style_env();
-        Some(root_spec.resolve(&theme, &env))
-    };
-
-    view! {
-        nativeview_ui::Checkbox(
-            checked: checked,
-            disabled: disabled,
-            label: label,
-            on_change: on_change,
-            accessibility_label: accessibility_label,
-            test_id: test_id,
-            nv_style: root_style,
-        )
+    let mut checkbox = nativeview_ui::Checkbox::builder()
+        .checked(checked)
+        .disabled(disabled)
+        .label(label)
+        .accessibility_label(accessibility_label)
+        .test_id(test_id)
+        .class(resolved.root);
+    if let Some(cb) = on_change {
+        checkbox = checkbox.on_change(cb);
     }
+    checkbox.build()
 }
 "#;
 
@@ -82,10 +73,8 @@ pub fn UiCheckbox(
 pub(crate) const DIALOG_TEMPLATE: &str = r#"//! Copy-in Dialog recipe and thin wrapper over `nativeview_ui::Dialog`.
 
 use nativeview_reactive::Callback;
-use nativeview_style::{recipe, tw, SlotRecipe, StyleSpec};
-use nativeview_view::{
-    component, use_style_env, use_theme_values, view, ChildrenFn, Node, OptTextProp, Prop, View,
-};
+use nativeview_style::{recipe, tw, StyleSpec};
+use nativeview_view::{component, ChildrenFn, Node, OptTextProp, Prop, View};
 
 recipe! {
     /// Multi-part slot recipe for [`UiDialog`].
@@ -129,31 +118,27 @@ pub fn UiDialog(
         body: slots.body,
     };
     let resolved = DialogRecipe.resolve_specs(&props, &overrides);
-    let surface_spec = resolved.surface;
     let body_spec = resolved.body;
 
-    let surface_style = move || {
-        let theme = use_theme_values();
-        let env = use_style_env();
-        Some(surface_spec.resolve(&theme, &env))
-    };
-
-    view! {
-        nativeview_ui::Dialog(
-            open: open,
-            title: title,
-            description: description,
-            on_open_change: on_open_change,
-            on_close: on_close,
-            test_id: test_id,
-            nv_style: surface_style,
-        ) {
+    let mut dialog = nativeview_ui::Dialog::builder()
+        .open(open)
+        .title(title)
+        .description(description)
+        .test_id(test_id)
+        .class(resolved.surface)
+        .children(ChildrenFn::new(move || {
             Node::new()
                 .data_slot("dialog-body")
                 .class(body_spec.clone())
-                .children(children())
-        }
+                .child(children.call())
+        }));
+    if let Some(cb) = on_open_change {
+        dialog = dialog.on_open_change(cb);
     }
+    if let Some(cb) = on_close {
+        dialog = dialog.on_close(cb);
+    }
+    dialog.build()
 }
 "#;
 
@@ -161,10 +146,8 @@ pub fn UiDialog(
 pub(crate) const TABS_TEMPLATE: &str = r#"//! Copy-in Tabs recipe and thin wrappers over `nativeview_ui::{TabsRoot, TabList, TabTrigger, TabPanel}`.
 
 use nativeview_reactive::Callback;
-use nativeview_style::{recipe, tw, SlotRecipe, StyleSpec};
-use nativeview_view::{
-    component, use_style_env, use_theme_values, view, AnyView, ChildrenFn, OptTextProp, Prop, View,
-};
+use nativeview_style::{recipe, tw, StyleSpec};
+use nativeview_view::{component, AnyView, ChildrenFn, OptTextProp, Prop, View};
 
 recipe! {
     /// Multi-part slot recipe for tabbed interfaces.
@@ -203,24 +186,17 @@ pub fn UiTabs(
         &TabsRecipeProps::default(),
         &TabsRecipeSlots::default().root(class.merge(tw!("min-w-0"))),
     );
-    let root_spec = resolved.root;
-    let root_style = move || {
-        let theme = use_theme_values();
-        let env = use_style_env();
-        Some(root_spec.resolve(&theme, &env))
-    };
 
-    view! {
-        nativeview_ui::TabsRoot(
-            value: value,
-            default_value: default_value,
-            on_change: on_change,
-            test_id: test_id,
-            nv_style: root_style,
-        ) {
-            children
-        }
+    let mut tabs = nativeview_ui::TabsRoot::builder()
+        .value(value)
+        .default_value(default_value)
+        .test_id(test_id)
+        .class(resolved.root)
+        .children(children);
+    if let Some(cb) = on_change {
+        tabs = tabs.on_change(cb);
     }
+    tabs.build()
 }
 
 /// Thin recipe-styled wrapper over `nativeview_ui::TabList`.
@@ -235,22 +211,13 @@ pub fn UiTabList(
         &TabsRecipeProps::default(),
         &TabsRecipeSlots::default().list(class),
     );
-    let list_spec = resolved.list;
-    let list_style = move || {
-        let theme = use_theme_values();
-        let env = use_style_env();
-        Some(list_spec.resolve(&theme, &env))
-    };
 
-    view! {
-        nativeview_ui::TabList(
-            accessibility_label: accessibility_label,
-            test_id: test_id,
-            nv_style: list_style,
-        ) {
-            children
-        }
-    }
+    nativeview_ui::TabList::builder()
+        .accessibility_label(accessibility_label)
+        .test_id(test_id)
+        .class(resolved.list)
+        .children(children)
+        .build()
 }
 
 /// Thin recipe-styled wrapper over `nativeview_ui::TabTrigger`.
@@ -267,23 +234,14 @@ pub fn UiTabTrigger(
         &TabsRecipeProps::default().size(size),
         &TabsRecipeSlots::default().trigger(class),
     );
-    let trigger_spec = resolved.trigger;
-    let trigger_style = move || {
-        let theme = use_theme_values();
-        let env = use_style_env();
-        Some(trigger_spec.resolve(&theme, &env))
-    };
 
-    view! {
-        nativeview_ui::TabTrigger(
-            value: value,
-            disabled: disabled,
-            test_id: test_id,
-            nv_style: trigger_style,
-        ) {
-            children
-        }
-    }
+    nativeview_ui::TabTrigger::builder()
+        .value(value)
+        .disabled(disabled)
+        .test_id(test_id)
+        .class(resolved.trigger)
+        .children(children)
+        .build()
 }
 
 /// Thin recipe-styled wrapper over `nativeview_ui::TabPanel`.
@@ -298,22 +256,13 @@ pub fn UiTabPanel(
         &TabsRecipeProps::default(),
         &TabsRecipeSlots::default().panel(class),
     );
-    let panel_spec = resolved.panel;
-    let panel_style = move || {
-        let theme = use_theme_values();
-        let env = use_style_env();
-        Some(panel_spec.resolve(&theme, &env))
-    };
 
-    view! {
-        nativeview_ui::TabPanel(
-            value: value,
-            test_id: test_id,
-            nv_style: panel_style,
-        ) {
-            children()
-        }
-    }
+    nativeview_ui::TabPanel::builder()
+        .value(value)
+        .test_id(test_id)
+        .class(resolved.panel)
+        .children(children)
+        .build()
 }
 "#;
 
@@ -321,10 +270,10 @@ pub fn UiTabPanel(
 pub(crate) const SELECT_TEMPLATE: &str = r#"//! Copy-in Select recipe and thin wrapper over `nativeview_ui::Select`.
 
 use nativeview_reactive::Callback;
-use nativeview_style::{recipe, tw, SlotRecipe, StyleSpec};
+use nativeview_style::{recipe, tw, StyleSpec};
 use nativeview_ui::ListOption;
 use nativeview_view::{
-    component, use_style_env, use_theme_values, view, Node, OptTextProp, Prop, TextProp, View,
+    component, use_style_env, use_theme_values, Node, OptProp, OptTextProp, Prop, TextProp, View,
 };
 
 recipe! {
@@ -380,28 +329,29 @@ pub fn UiSelect(
     let resolved = SelectRecipe.resolve_specs(&props, &overrides);
     let trigger_spec = resolved.trigger;
 
-    let trigger_style = move || {
+    let trigger_style = OptProp::Derived(Box::new(move || {
         let theme = use_theme_values();
         let env = use_style_env();
         Some(trigger_spec.resolve(&theme, &env))
-    };
+    }));
+
+    let mut select = nativeview_ui::Select::builder()
+        .options(options)
+        .value(value)
+        .label(label)
+        .placeholder(placeholder)
+        .helper_text(helper_text)
+        .error(error)
+        .disabled(disabled)
+        .test_id(test_id)
+        .nv_style(trigger_style);
+    if let Some(cb) = on_change {
+        select = select.on_change(cb);
+    }
 
     Node::new()
         .data_slot("select-root")
         .class(resolved.root)
-        .children(view! {
-            nativeview_ui::Select(
-                options: options,
-                value: value,
-                on_change: on_change,
-                label: label,
-                placeholder: placeholder,
-                helper_text: helper_text,
-                error: error,
-                disabled: disabled,
-                test_id: test_id,
-                nv_style: trigger_style,
-            )
-        })
+        .child(select.build())
 }
 "#;
