@@ -1765,6 +1765,12 @@
         "summary": "Headless-Chrome CDP benchmark and edge-case probe of the web backend's live DOM sync: commit time, JS<->wasm string crossings and JS calls per frame (instrumented wasm-bindgen glue) over 1k/10k-row scenarios, plus `--check` edge cases run by the land rules."
       },
       {
+        "id": "web-probes",
+        "level": "L3",
+        "disposition": "keep",
+        "summary": "Browser E2E probe harnesses (`nativeview-web-probes`, extracted from `hosts/web-shell`) driving live Chrome CDP suites across overlay, close-bridge, hydration, TV D-Pad, conformance, semantic-style, hostile-frame, parity, native-component, and host-service probes."
+      },
+      {
         "id": "workspace-hack",
         "level": "L3",
         "disposition": "keep",
