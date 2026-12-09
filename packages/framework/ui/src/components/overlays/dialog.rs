@@ -6,11 +6,11 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nativeview_abi::{FlexAlign, FlexJustify, InteractionEvent};
+use nativeview_abi::InteractionEvent;
 use nativeview_interop::traits::{use_trait, SizeClass};
 use nativeview_reactive::{create_effect, untrack, Callback, LocalSignal};
-use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, Display, Overflow, OverflowWrap, TextAlign};
+use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
+use nativeview_tables::tables::{AriaRole, Display};
 use nativeview_view::{
     component, AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop,
     Show, Text, View,
@@ -18,13 +18,15 @@ use nativeview_view::{
 
 use super::{register_trap_cleanup, TrapCleanupState};
 use crate::components::html_tables::OverlaySpec;
-use crate::components::interactive::{use_instance_id, with_pressable_states, InteractionProps};
+use crate::components::interactive::{use_instance_id, InteractionProps};
 use crate::components::overlays::close::use_modal_close_latch_with;
 use crate::focus::{
     current_focused_id, notify_focus_scope, use_focus_scope, FocusTrap, FocusTrapAction,
     FocusableEntry,
 };
-use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
+use crate::recipes::{
+    merge_slot_and_class, try_use_recipe_theme, DialogRecipe, DialogRecipeProps, DialogSlots,
+};
 use crate::theme::{use_theme, Layer};
 
 /// Accessible modal dialog emitting native HTML5 `<dialog closedby="...">` + Invoker Commands
@@ -49,6 +51,8 @@ pub fn Dialog(
     #[prop(optional, strip_option, into)] on_focus_change: Option<Callback<Option<String>>>,
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] accessibility_label: OptTextProp,
+    #[prop(default)] class: Prop<StyleSpec>,
+    #[prop(default)] slots: DialogSlots,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
     children: ChildrenFn,
@@ -63,7 +67,27 @@ pub fn Dialog(
     let close_esc_copy = close_on_escape.into_copy();
     let close_bd_copy = close_on_backdrop.into_copy();
     let a11y_copy = accessibility_label.into_copy();
+    let class_copy = class.into_copy();
     let nv_style_copy = nv_style.into_copy();
+    let recipe_theme = try_use_recipe_theme();
+    let DialogSlots {
+        root: slot_root,
+        trigger: slot_trigger,
+        title: slot_title,
+        description: slot_description,
+        close: slot_close,
+        ..
+    } = slots;
+
+    let resolve_dialog_slots = move || {
+        let props = DialogRecipeProps {
+            compact: matches!(use_trait::<SizeClass>(), SizeClass::Compact),
+        };
+        match recipe_theme {
+            Some(sig) => sig.with(|rt| (rt.dialog)(&props)),
+            None => DialogRecipe.resolve_slots(&props),
+        }
+    };
 
     let id_init = untrack(|| id.get()).map(Cow::into_owned);
     let tid_init = untrack(|| test_id.get()).map(Cow::into_owned);
@@ -154,44 +178,6 @@ pub fn Dialog(
     let controlled = on_open_change.is_some();
     let has_invoker = untrack(|| trigger_copy.get()).is_some() || trigger_copy.is_reactive();
 
-    let make_trigger_style = || {
-        let theme = use_theme();
-        with_pressable_states(
-            TypedStyle::new()
-                .flex_shrink(0.0)
-                .min_width_px(0.0)
-                .min_height_px(theme.scaled_control_px(36.0))
-                .padding_xy(theme.spacing.md, theme.spacing.sm)
-                .justify_content(FlexJustify::Center)
-                .align_items(FlexAlign::Center)
-                .surface(TypedSurfaceStyle {
-                    background: theme.surface.base,
-                    border_width: 1.0,
-                    border_color: theme.border.default,
-                    border_radius: theme.radius.md,
-                    opacity: 1.0,
-                    box_shadow: None,
-                }),
-            &theme,
-            theme.surface.base,
-            false,
-        )
-    };
-    let make_trigger_text_style = || {
-        let theme = use_theme();
-        TypedStyle::new()
-            .flex_shrink(1.0)
-            .min_width_px(0.0)
-            .line_height_ratio(theme.typography.body.line_height)
-            .text_style(TypedTextStyle {
-                color: theme.text.primary,
-                font_size: theme.typography.body.size,
-                font_weight: 500,
-                text_align: TextAlign::Center,
-                opacity: 1.0,
-            })
-    };
-
     let dialog_id_for_node = dialog_id.clone();
     let build_dialog_node = move |extra_with: Option<ModifierList>| {
         let dlg_id = dialog_id_for_node.clone();
@@ -201,6 +187,10 @@ pub fn Dialog(
         let cbtn_id = close_btn_id.clone();
         let cleanup_key = Rc::clone(&cleanup);
         let children = children.clone();
+        let sr = slot_root.clone();
+        let st = slot_title.clone();
+        let sd = slot_description.clone();
+        let sc = slot_close.clone();
 
         let dialog_mod = crate::components::html_tables::html_dialog_mod(move || {
             let theme = use_theme();
@@ -229,23 +219,12 @@ pub fn Dialog(
             move || title_copy.get().is_some(),
             move || {
                 let tid = tid_str.clone();
+                let st = st.clone();
                 Text(move || title_copy.get().unwrap_or(Cow::Borrowed("")))
                     .debug_id(tid.clone())
                     .test_id(tid)
-                    .style(move || {
-                        let theme = use_theme();
-                        TypedStyle::new()
-                            .min_width_px(0.0)
-                            .overflow_wrap(OverflowWrap::BreakWord)
-                            .line_height_ratio(theme.typography.title.line_height)
-                            .text_style(TypedTextStyle {
-                                color: theme.text.primary,
-                                font_size: theme.typography.title.size,
-                                font_weight: 700,
-                                text_align: TextAlign::Left,
-                                opacity: 1.0,
-                            })
-                    })
+                    .data_slot("dialog-title")
+                    .class(move || resolve_dialog_slots().title.merge(st.clone()))
             },
         );
 
@@ -253,23 +232,12 @@ pub fn Dialog(
             move || desc_copy.get().is_some(),
             move || {
                 let did = did_str.clone();
+                let sd = sd.clone();
                 Text(move || desc_copy.get().unwrap_or(Cow::Borrowed("")))
                     .debug_id(did.clone())
                     .test_id(did)
-                    .style(move || {
-                        let theme = use_theme();
-                        TypedStyle::new()
-                            .min_width_px(0.0)
-                            .overflow_wrap(OverflowWrap::BreakWord)
-                            .line_height_ratio(theme.typography.ui.line_height)
-                            .text_style(TypedTextStyle {
-                                color: theme.text.secondary,
-                                font_size: theme.typography.ui.size,
-                                font_weight: 400,
-                                text_align: TextAlign::Left,
-                                opacity: 1.0,
-                            })
-                    })
+                    .data_slot("dialog-description")
+                    .class(move || resolve_dialog_slots().description.merge(sd.clone()))
             },
         );
 
@@ -277,6 +245,7 @@ pub fn Dialog(
             move || close_copy.get().is_some(),
             move || {
                 let cbtn = cbtn_id.clone();
+                let sc = sc.clone();
                 let cinv = crate::components::html_tables::html_invoker_mod(
                     OptTextProp::Static(Some(Cow::Borrowed("button"))),
                     OptTextProp::default(),
@@ -288,13 +257,13 @@ pub fn Dialog(
                 );
                 crate::components::actions::Pressable::builder()
                     .test_id(cbtn)
+                    .data_slot("dialog-close")
+                    .class(Prop::Derived(Box::new(move || {
+                        resolve_dialog_slots().close.merge(sc.clone())
+                    })))
                     .with(cinv)
-                    .nv_style(OptProp::Derived(Box::new(move || Some(make_trigger_style()))))
                     .on_press(dismiss)
-                    .children(
-                        Text(move || close_copy.get().unwrap_or(Cow::Borrowed("")))
-                            .style(make_trigger_text_style),
-                    )
+                    .children(Text(move || close_copy.get().unwrap_or(Cow::Borrowed(""))))
                     .build()
             },
         );
@@ -302,6 +271,7 @@ pub fn Dialog(
         let mut node = Node::new()
             .debug_id(dialog_id_for_node.clone())
             .test_id(b_id)
+            .data_slot("dialog-root")
             .with(dialog_mod)
             .aria(
                 AriaProps::new()
@@ -319,32 +289,13 @@ pub fn Dialog(
                     }))),
             )
             .with(InteractionProps::new().focusable(true).tab_index(-1i16))
+            .class(move || {
+                merge_slot_and_class(resolve_dialog_slots().root, sr.clone(), class_copy.get())
+            })
             .style(move || {
-                let theme = use_theme();
-                let is_compact = matches!(use_trait::<SizeClass>(), SizeClass::Compact);
-                let panel = TypedStyle::new()
-                    .flex_col()
-                    .max_width_px(520.0)
-                    .max_height_pct(90.0)
-                    .overflow_y(Overflow::Auto)
-                    .overflow_wrap(OverflowWrap::BreakWord)
-                    .padding(theme.spacing.xl)
-                    .gap(theme.spacing.md)
+                TypedStyle::new()
                     .z_index(Layer::Modal.z() + 1)
-                    .surface(TypedSurfaceStyle {
-                        background: theme.surface.overlay,
-                        border_width: if theme.is_high_contrast() { 2.0 } else { 1.0 },
-                        border_color: theme.border.default,
-                        border_radius: theme.radius.lg,
-                        opacity: 1.0,
-                        box_shadow: theme.elevation.overlay,
-                    });
-                (if is_compact {
-                    panel.min_width_px(0.0).width_pct(92.0)
-                } else {
-                    panel.min_width_px(260.0)
-                })
-                .merge_opt(nv_style_copy.get().as_ref())
+                    .merge_opt(nv_style_copy.get().as_ref())
             })
             .on_press(move |cx| cx.stop_propagation())
             .on_custom("close", move |_| {
@@ -392,15 +343,16 @@ pub fn Dialog(
                     OptTextProp::default(),
                     OptTextProp::default(),
                 );
+                let strig = slot_trigger.clone();
                 let mut pb = crate::components::actions::Pressable::builder()
                     .id(tid.clone())
                     .test_id(tid)
+                    .data_slot("dialog-trigger")
+                    .class(Prop::Derived(Box::new(move || {
+                        resolve_dialog_slots().trigger.merge(strig.clone())
+                    })))
                     .with(tinv)
-                    .nv_style(OptProp::Derived(Box::new(move || Some(make_trigger_style()))))
-                    .children(
-                        Text(move || trigger_copy.get().unwrap_or(Cow::Borrowed("")))
-                            .style(make_trigger_text_style),
-                    );
+                    .children(Text(move || trigger_copy.get().unwrap_or(Cow::Borrowed(""))));
                 if let Some(handler) = on_open_change {
                     pb = pb.on_press(move |()| {
                         let _ = handler.try_call(true);

@@ -15,14 +15,17 @@ pub mod tabs;
 pub mod titlebar;
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexDirection, FlexJustify};
-use nativeview_style::TypedStyle;
+use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::{ContainerQuery, RowPatch, StylePatchExt};
-use nativeview_tables::tables::{AlignSelf, AriaRole, FlexWrap, OverflowWrap};
+use nativeview_tables::tables::{AlignSelf, AriaRole, FlexWrap};
 use nativeview_view::{
     component, AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, View,
 };
 
 use crate::focus::Orientation;
+use crate::recipes::{
+    merge_slot_and_class, try_use_recipe_theme, CardRecipe, CardRecipeProps, CardSlots,
+};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle};
 use crate::theme::use_theme;
 
@@ -373,6 +376,8 @@ pub fn Card(
     #[prop(default)] variant: Prop<CardVariant>,
     #[prop(default)] padding: OptProp<f32>,
     #[prop(default)] gap: OptProp<f32>,
+    #[prop(default)] class: Prop<StyleSpec>,
+    #[prop(default)] slots: CardSlots,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
     #[prop(default)] test_id: OptTextProp,
@@ -381,56 +386,42 @@ pub fn Card(
     let variant = variant.into_copy();
     let padding = padding.into_copy();
     let gap = gap.into_copy();
+    let class = class.into_copy();
     let nv_style = nv_style.into_copy();
+    let recipe_theme = try_use_recipe_theme();
+    let slot_root = slots.root;
+
+    let root_class = Prop::Derived(Box::new(move || {
+        let props = CardRecipeProps {
+            variant: variant.get(),
+        };
+        let resolved = match recipe_theme {
+            Some(sig) => sig.with(|rt| (rt.card)(&props)),
+            None => CardRecipe.resolve_slots(&props),
+        };
+        merge_slot_and_class(resolved.root, slot_root.clone(), class.get())
+    }));
 
     Node::new()
         .test_id(test_id)
+        .data_slot("card-root")
         .with(with)
+        .class(root_class)
         .style(move || {
-            let theme = use_theme();
-            let variant = variant.get();
-            let (bg, border_width, border_color, shadow) = match variant {
-                CardVariant::Elevated => (
-                    theme.surface.raised,
-                    if theme.is_high_contrast() { 2.0 } else { 1.0 },
-                    theme.border.default,
-                    theme.elevation.raised,
-                ),
-                CardVariant::Outlined => (
-                    theme.surface.base,
-                    if theme.is_high_contrast() { 2.0 } else { 1.0 },
-                    theme.border.default,
-                    None,
-                ),
-                CardVariant::Subtle => (
-                    theme.surface.subtle,
-                    if theme.is_high_contrast() { 1.0 } else { 0.0 },
-                    if theme.is_high_contrast() {
-                        theme.border.default
-                    } else {
-                        ColorRgba::TRANSPARENT
-                    },
-                    None,
-                ),
+            let is_dark = nativeview_view::use_theme_values().is_dark;
+            let scheme = if is_dark {
+                nativeview_abi::ColorScheme::Dark
+            } else {
+                nativeview_abi::ColorScheme::Light
             };
-
-            TypedStyle::new()
-                .flex_col()
-                .max_width_pct(100.0)
-                .min_width_px(0.0)
-                .color_scheme(theme.scheme())
-                .overflow_wrap(OverflowWrap::BreakWord)
-                .padding(padding.get().unwrap_or(theme.spacing.lg))
-                .gap(gap.get().unwrap_or(theme.spacing.sm))
-                .surface(TypedSurfaceStyle {
-                    background: bg,
-                    border_width,
-                    border_color,
-                    border_radius: theme.radius.lg,
-                    opacity: 1.0,
-                    box_shadow: shadow,
-                })
-                .merge_opt(nv_style.get().as_ref())
+            let mut style = TypedStyle::new().color_scheme(scheme);
+            if let Some(p) = padding.get() {
+                style = style.padding(p);
+            }
+            if let Some(g) = gap.get() {
+                style = style.gap(g);
+            }
+            style.merge_opt(nv_style.get().as_ref())
         })
         .child(children)
 }

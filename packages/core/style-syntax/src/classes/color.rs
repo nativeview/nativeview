@@ -110,12 +110,42 @@ pub enum SemanticColor {
     Destructive,
     /// `destructive-foreground`
     DestructiveForeground,
+    /// `destructive-subtle`
+    DestructiveSubtle,
+    /// `destructive-border`
+    DestructiveBorder,
+    /// `destructive-text`
+    DestructiveText,
     /// `success`
     Success,
+    /// `success-foreground`
+    SuccessForeground,
+    /// `success-subtle`
+    SuccessSubtle,
+    /// `success-border`
+    SuccessBorder,
+    /// `success-text`
+    SuccessText,
     /// `warning`
     Warning,
+    /// `warning-foreground`
+    WarningForeground,
+    /// `warning-subtle`
+    WarningSubtle,
+    /// `warning-border`
+    WarningBorder,
+    /// `warning-text`
+    WarningText,
     /// `info`
     Info,
+    /// `info-foreground`
+    InfoForeground,
+    /// `info-subtle`
+    InfoSubtle,
+    /// `info-border`
+    InfoBorder,
+    /// `info-text`
+    InfoText,
     /// `border`
     Border,
     /// `border-subtle`
@@ -153,9 +183,24 @@ impl SemanticColor {
             "accent-foreground" => Some(Self::AccentForeground),
             "destructive" => Some(Self::Destructive),
             "destructive-foreground" => Some(Self::DestructiveForeground),
+            "destructive-subtle" => Some(Self::DestructiveSubtle),
+            "destructive-border" => Some(Self::DestructiveBorder),
+            "destructive-text" => Some(Self::DestructiveText),
             "success" => Some(Self::Success),
+            "success-foreground" => Some(Self::SuccessForeground),
+            "success-subtle" => Some(Self::SuccessSubtle),
+            "success-border" => Some(Self::SuccessBorder),
+            "success-text" => Some(Self::SuccessText),
             "warning" => Some(Self::Warning),
+            "warning-foreground" => Some(Self::WarningForeground),
+            "warning-subtle" => Some(Self::WarningSubtle),
+            "warning-border" => Some(Self::WarningBorder),
+            "warning-text" => Some(Self::WarningText),
             "info" => Some(Self::Info),
+            "info-foreground" => Some(Self::InfoForeground),
+            "info-subtle" => Some(Self::InfoSubtle),
+            "info-border" => Some(Self::InfoBorder),
+            "info-text" => Some(Self::InfoText),
             "border" => Some(Self::Border),
             "border-subtle" => Some(Self::BorderSubtle),
             "border-strong" => Some(Self::BorderStrong),

@@ -7,7 +7,7 @@ mod types;
 
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_reactive::{Callback, CopyProp};
-use nativeview_style::TypedStyle;
+use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaRole, AriaTriState, TextAlign};
 use nativeview_view::{
     component, AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
@@ -15,9 +15,13 @@ use nativeview_view::{
 };
 
 use crate::components::interactive::with_pressable_states;
-use crate::components::roles::{badge_colors, badge_subtle_colors, button_colors, ControlColors};
+use crate::components::roles::{button_colors, ControlColors};
+use crate::recipes::{
+    merge_slot_and_class, try_use_recipe_theme, BadgeRecipe, BadgeRecipeProps, BadgeSlots,
+    ButtonRecipe, ButtonRecipeProps, ButtonSlots,
+};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
-use crate::theme::{use_theme, Theme};
+use crate::theme::use_theme;
 pub use native_button::NativeButton;
 pub(crate) use pressable::{is_activation_key, is_space_key};
 pub use pressable::{PressActivationKeys, Pressable};
@@ -25,37 +29,6 @@ pub use types::{
     BadgeVariant, ButtonRole, ButtonSize, ButtonValue, ButtonVariant, ControlAction, PressAction,
     PressableValue, ToggleAction,
 };
-
-fn button_metrics(theme: &Theme, size: ButtonSize) -> (f32, f32, f32, f32, f32) {
-    let pad_scale = match theme.density {
-        crate::UiDensity::Comfortable => 1.0,
-        crate::UiDensity::Compact => 0.8,
-        crate::UiDensity::Spacious => 1.15,
-    };
-    match size {
-        ButtonSize::Sm => (
-            theme.scaled_control_px(30.0 * pad_scale),
-            theme.spacing.sm,
-            theme.spacing.xs,
-            theme.typography.ui.size,
-            theme.typography.ui.line_height,
-        ),
-        ButtonSize::Md => (
-            theme.scaled_control_px(38.0 * pad_scale),
-            theme.spacing.lg,
-            theme.spacing.sm,
-            theme.typography.body.size,
-            theme.typography.body.line_height,
-        ),
-        ButtonSize::Lg => (
-            theme.scaled_control_px(46.0 * pad_scale),
-            theme.spacing.xl,
-            theme.spacing.md,
-            theme.typography.title.size,
-            theme.typography.title.line_height,
-        ),
-    }
-}
 
 /// Accessible styled button built on [`Pressable`] supporting 5 variants, 3 sizes, loading/disabled
 /// guards, focus ring, declarative [`PressAction`] / `with: ModifierList` composition, and
@@ -96,6 +69,8 @@ pub fn Button(
     #[prop(default)] popovertarget: OptTextProp,
     #[prop(default)] popovertargetaction: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] class: Prop<StyleSpec>,
+    #[prop(default)] slots: ButtonSlots,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
     children: AnyView,
@@ -104,67 +79,55 @@ pub fn Button(
     let size = size.into_copy();
     let loading = loading.into_copy();
     let disabled = disabled.into_copy();
-    let nv_style = nv_style.into_copy();
-    let blocked = CopyProp::from_derived(move || disabled.get() || loading.get());
+    let class = class.into_copy();
+    let recipe_theme = try_use_recipe_theme();
+    let ButtonSlots {
+        root: slot_root,
+        label: slot_label,
+        spinner: slot_spinner,
+        ..
+    } = slots;
 
-    let btn_style = move || {
-        let theme = use_theme();
-        let is_blocked = blocked.get();
-        let ControlColors {
-            bg,
-            border_width: bw,
-            border: bc,
-            ..
-        } = button_colors(&theme, variant.get(), false, is_blocked);
-        let (min_h, pad_x, pad_y, _, _) = button_metrics(&theme, size.get());
-
-        with_pressable_states(
-            TypedStyle::new()
-                .flex_row()
-                .justify_content(FlexJustify::Center)
-                .align_items(FlexAlign::Center)
-                .gap(theme.spacing.xs)
-                .min_width_px(0.0)
-                .min_height_px(min_h)
-                .padding_xy(pad_x, pad_y)
-                .surface(TypedSurfaceStyle {
-                    background: bg,
-                    border_width: bw,
-                    border_color: bc,
-                    border_radius: theme.radius.md,
-                    opacity: if is_blocked { 0.5 } else { 1.0 },
-                    box_shadow: None,
-                }),
-            &theme,
-            bg,
-            is_blocked,
-        )
-        .merge_opt(nv_style.get().as_ref())
+    let resolve_slots = move || {
+        let props = ButtonRecipeProps {
+            variant: variant.get(),
+            size: size.get(),
+            loading: loading.get(),
+            disabled: disabled.get(),
+        };
+        match recipe_theme {
+            Some(sig) => sig.with(|rt| (rt.button)(&props)),
+            None => ButtonRecipe.resolve_slots(&props),
+        }
     };
 
-    let make_text_style = move || {
-        let theme = use_theme();
-        let ControlColors { fg, .. } = button_colors(&theme, variant.get(), false, blocked.get());
-        let (_, _, _, font_size, line_height) = button_metrics(&theme, size.get());
-        TypedStyle::new()
-            .flex_shrink(1.0)
-            .min_width_px(0.0)
-            .line_height_ratio(line_height)
-            .text_style(TypedTextStyle {
-                color: fg,
-                font_size,
-                font_weight: 600,
-                text_align: TextAlign::Center,
-                opacity: 1.0,
-            })
+    let root_class = Prop::Derived(Box::new(move || {
+        let resolved = resolve_slots();
+        merge_slot_and_class(resolved.root, slot_root.clone(), class.get())
+    }));
+    let label_class = Prop::Derived(Box::new(move || {
+        let resolved = resolve_slots();
+        resolved.label.merge(slot_label.clone())
+    }));
+    let spinner_class = move || {
+        let resolved = resolve_slots();
+        resolved.spinner.merge(slot_spinner.clone())
     };
 
-    let loading_view = Show::new(loading, move || Text("...").style(make_text_style));
-    let label_node = Node::new().style(make_text_style).child(children);
+    let loading_view = Show::new(loading, move || {
+        let sc = spinner_class.clone();
+        Text("...").data_slot("button-spinner").class(sc)
+    });
+    let label_node = Node::new()
+        .data_slot("button-label")
+        .class(label_class)
+        .child(children);
 
     let mut pressable = Pressable::builder()
         .id(id)
         .test_id(test_id)
+        .data_slot("button-root")
+        .class(root_class)
         .with(with)
         .disabled(disabled)
         .loading(loading)
@@ -180,7 +143,7 @@ pub fn Button(
         .aria_expanded(aria_expanded)
         .aria_controls(aria_controls)
         .aria_describedby(aria_describedby)
-        .nv_style(OptProp::Derived(Box::new(move || Some(btn_style()))))
+        .nv_style(nv_style)
         .children((loading_view, label_node));
     if let Some(cb) = on_press {
         pressable = pressable.on_press(cb);
@@ -361,75 +324,50 @@ pub fn Badge(
     #[prop(default = false)] subtle: Prop<bool>,
     #[prop(default)] accessibility_label: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] class: Prop<StyleSpec>,
+    #[prop(default)] slots: BadgeSlots,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
 ) -> impl View {
     let variant = variant.into_copy();
     let subtle = subtle.into_copy();
-    let nv_style = nv_style.into_copy();
+    let class = class.into_copy();
+    let recipe_theme = try_use_recipe_theme();
+    let BadgeSlots {
+        root: slot_root,
+        label: slot_label,
+    } = slots;
+
+    let resolve_slots = move || {
+        let props = BadgeRecipeProps {
+            variant: variant.get(),
+            subtle: subtle.get(),
+        };
+        match recipe_theme {
+            Some(sig) => sig.with(|rt| (rt.badge)(&props)),
+            None => BadgeRecipe.resolve_slots(&props),
+        }
+    };
+
+    let root_class = Prop::Derived(Box::new(move || {
+        let resolved = resolve_slots();
+        merge_slot_and_class(resolved.root, slot_root.clone(), class.get())
+    }));
+    let label_class = Prop::Derived(Box::new(move || {
+        let resolved = resolve_slots();
+        resolved.label.merge(slot_label.clone())
+    }));
 
     Node::new()
         .test_id(test_id)
+        .data_slot("badge-root")
         .with(with)
         .aria(
             AriaProps::new()
                 .role(AriaRole::Status)
                 .label(accessibility_label),
         )
-        .style(move || {
-            let theme = use_theme();
-            let v = variant.get();
-            let is_hairline = subtle.get() || matches!(v, BadgeVariant::Hairline);
-            let colors = if is_hairline {
-                badge_subtle_colors(&theme, v)
-            } else {
-                badge_colors(&theme, v)
-            };
-            TypedStyle::new()
-                .flex_row()
-                .align_items(FlexAlign::Center)
-                .justify_content(FlexJustify::Center)
-                .max_width_pct(100.0)
-                .min_width_px(0.0)
-                .padding_xy(theme.spacing.sm, theme.spacing.xs)
-                .surface(TypedSurfaceStyle {
-                    background: colors.bg,
-                    border_width: 1.0,
-                    border_color: colors.border,
-                    border_radius: if is_hairline {
-                        theme.radius.sm
-                    } else {
-                        theme.radius.full
-                    },
-                    opacity: 1.0,
-                    box_shadow: None,
-                })
-                .merge_opt(nv_style.get().as_ref())
-        })
-        .child(Text(label).style(move || {
-            let theme = use_theme();
-            let v = variant.get();
-            let is_hairline = subtle.get() || matches!(v, BadgeVariant::Hairline);
-            let fg = if is_hairline {
-                badge_subtle_colors(&theme, v).fg
-            } else {
-                badge_colors(&theme, v).fg
-            };
-            let sb = TypedStyle::new()
-                .flex_shrink(1.0)
-                .min_width_px(0.0)
-                .line_height_ratio(theme.typography.caption.line_height)
-                .text_style(TypedTextStyle {
-                    color: fg,
-                    font_size: theme.typography.caption.size,
-                    font_weight: if is_hairline { 500 } else { 600 },
-                    text_align: TextAlign::Center,
-                    opacity: 1.0,
-                });
-            if is_hairline {
-                sb.letter_spacing(0.8)
-            } else {
-                sb
-            }
-        }))
+        .class(root_class)
+        .style_opt(nv_style)
+        .child(Text(label).data_slot("badge-label").class(label_class))
 }

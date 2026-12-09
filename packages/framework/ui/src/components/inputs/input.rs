@@ -4,22 +4,22 @@
 use std::borrow::Cow;
 
 use nativeview_reactive::{untrack, Callback};
-use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaLive, AriaRole, TextAlign};
+use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
+use nativeview_tables::tables::{AriaLive, AriaRole};
 use nativeview_view::{
     component, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, TextProp,
     View,
 };
 
 use crate::components::inputs::text::{AutofillHint, InputMode, TextInput, TextInputSpans};
-use crate::components::interactive::{use_instance_id, with_input_states};
-use crate::components::roles::{error_indicator, error_text};
+use crate::components::interactive::use_instance_id;
 use crate::components::tooltip::{
     apply_tooltip_disabled_pointer_events, merge_aria_describedby, use_tooltip_trigger,
     TooltipTriggerContext,
 };
-use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
-use crate::theme::use_theme;
+use crate::recipes::{
+    merge_slot_and_class, try_use_recipe_theme, InputRecipe, InputRecipeProps, InputSlots,
+};
 
 /// Accessible text input with optional label, helper/error text (`aria-describedby`),
 /// `secure`, `multiline`, `read_only`, `disabled`, and explicit focus/error ring styling.
@@ -50,6 +50,8 @@ pub fn Input(
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] accessibility_label: OptTextProp,
     #[prop(default)] accessibility_role: OptProp<AriaRole>,
+    #[prop(default)] class: Prop<StyleSpec>,
+    #[prop(default)] slots: InputSlots,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
 ) -> impl View {
@@ -77,7 +79,28 @@ pub fn Input(
     let read_only_copy = read_only.into_copy();
     let disabled_copy = disabled.into_copy();
     let a11y_label_copy = accessibility_label.into_copy();
-    let nv_style_copy = nv_style.into_copy();
+    let class_copy = class.into_copy();
+    let recipe_theme = try_use_recipe_theme();
+    let InputSlots {
+        root: slot_root,
+        label: slot_label,
+        field: slot_field,
+        helper: slot_helper,
+        error: slot_error,
+    } = slots;
+
+    let resolve_slots = move || {
+        let props = InputRecipeProps {
+            invalid: error_copy.get().is_some(),
+            disabled: disabled_copy.get(),
+            read_only: read_only_copy.get(),
+            multiline: multiline_copy.get(),
+        };
+        match recipe_theme {
+            Some(sig) => sig.with(|rt| (rt.input)(&props)),
+            None => InputRecipe.resolve_slots(&props),
+        }
+    };
 
     let label_id_for_aria = label_id_str.clone();
     let error_id_for_aria = error_id_str.clone();
@@ -106,6 +129,11 @@ pub fn Input(
     let mut ti = TextInput::builder()
         .id(OptTextProp::Derived(Box::new(move || id_copy.get())))
         .test_id(OptTextProp::Derived(Box::new(move || tid_copy.get())))
+        .data_slot("input-field")
+        .class(Prop::Derived(Box::new(move || {
+            let resolved = resolve_slots();
+            resolved.field.merge(slot_field.clone())
+        })))
         .with(crate::components::html_tables::html_form_control_name_mod(
             name,
         ))
@@ -129,52 +157,9 @@ pub fn Input(
         .aria_describedby(merged_described_by)
         .aria_invalid(move || error_copy.get().is_some())
         .nv_style(move || {
-            let theme = use_theme();
-            let has_error = error_copy.get().is_some();
-            let dis = disabled_copy.get();
-            let ro = read_only_copy.get();
-            let ml = multiline_copy.get();
-            let border_width = if theme.is_high_contrast() { 2.0 } else { 1.0 };
-            let border_color = if has_error {
-                error_indicator(&theme)
-            } else {
-                theme.border.strong
-            };
-            let field_bg = if dis || ro {
-                theme.surface.subtle
-            } else {
-                theme.surface.base
-            };
-            let input_min_h = theme.scaled_control_px(if ml { 88.0 } else { 38.0 });
             apply_tooltip_disabled_pointer_events(
-                with_input_states(
-                    TypedStyle::new()
-                        .width_pct(100.0)
-                        .min_width_px(0.0)
-                        .min_height_px(input_min_h)
-                        .padding_xy(theme.spacing.md, theme.spacing.sm)
-                        .line_height_ratio(theme.typography.body.line_height)
-                        .surface(TypedSurfaceStyle {
-                            background: field_bg,
-                            border_width,
-                            border_color,
-                            border_radius: theme.radius.md,
-                            opacity: if dis { 0.55 } else { 1.0 },
-                            box_shadow: None,
-                        })
-                        .text_style(TypedTextStyle {
-                            color: theme.text.primary,
-                            font_size: theme.typography.body.size,
-                            font_weight: 400,
-                            text_align: TextAlign::Left,
-                            opacity: if dis { 0.55 } else { 1.0 },
-                        }),
-                    &theme,
-                    field_bg,
-                    has_error,
-                    dis,
-                ),
-                dis,
+                TypedStyle::new(),
+                disabled_copy.get(),
                 tip_ctx,
             )
         })
@@ -207,22 +192,12 @@ pub fn Input(
         move || label_copy.get().is_some(),
         move || {
             let lid = label_id_str.clone();
+            let sl = slot_label.clone();
             Text(move || label_copy.get().unwrap_or(Cow::Borrowed("")))
                 .debug_id(lid.clone())
                 .test_id(lid)
-                .style(move || {
-                    let theme = use_theme();
-                    TypedStyle::new()
-                        .min_width_px(0.0)
-                        .line_height_ratio(theme.typography.ui.line_height)
-                        .text_style(TypedTextStyle {
-                            color: theme.text.primary,
-                            font_size: theme.typography.ui.size,
-                            font_weight: 600,
-                            text_align: TextAlign::Left,
-                            opacity: if disabled_copy.get() { 0.6 } else { 1.0 },
-                        })
-                })
+                .data_slot("input-label")
+                .class(move || resolve_slots().label.merge(sl.clone()))
         },
     );
 
@@ -230,66 +205,45 @@ pub fn Input(
         move || error_copy.get().is_some(),
         move || {
             let eid = error_id_str.clone();
+            let se = slot_error.clone();
             Text(move || error_copy.get().unwrap_or(Cow::Borrowed("")))
                 .debug_id(eid.clone())
                 .test_id(eid)
+                .data_slot("input-error")
                 .aria(
                     AriaProps::new()
                         .role(AriaRole::Alert)
                         .live(AriaLive::Assertive),
                 )
-                .style(move || {
-                    let theme = use_theme();
-                    TypedStyle::new()
-                        .min_width_px(0.0)
-                        .line_height_ratio(theme.typography.caption.line_height)
-                        .text_style(TypedTextStyle {
-                            color: error_text(&theme),
-                            font_size: theme.typography.caption.size,
-                            font_weight: 500,
-                            text_align: TextAlign::Left,
-                            opacity: 1.0,
-                        })
-                })
+                .class(move || resolve_slots().error.merge(se.clone()))
         },
     )
     .fallback(move || {
         let hid = helper_id_str.clone();
+        let sh = slot_helper.clone();
         Show::new(
             move || helper_copy.get().is_some(),
             move || {
                 let hid = hid.clone();
+                let sh = sh.clone();
                 Text(move || helper_copy.get().unwrap_or(Cow::Borrowed("")))
                     .debug_id(hid.clone())
                     .test_id(hid)
-                    .style(move || {
-                        let theme = use_theme();
-                        TypedStyle::new()
-                            .min_width_px(0.0)
-                            .line_height_ratio(theme.typography.caption.line_height)
-                            .text_style(TypedTextStyle {
-                                color: theme.text.tertiary,
-                                font_size: theme.typography.caption.size,
-                                font_weight: 400,
-                                text_align: TextAlign::Left,
-                                opacity: 1.0,
-                            })
-                    })
+                    .data_slot("input-helper")
+                    .class(move || resolve_slots().helper.merge(sh.clone()))
             },
         )
     });
 
+    let root_class = Prop::Derived(Box::new(move || {
+        merge_slot_and_class(resolve_slots().root, slot_root.clone(), class_copy.get())
+    }));
+
     Node::new()
+        .data_slot("input-root")
         .with(with)
-        .style(move || {
-            let theme = use_theme();
-            TypedStyle::new()
-                .flex_col()
-                .gap(theme.spacing.xs)
-                .width_pct(100.0)
-                .min_width_px(0.0)
-                .merge_opt(nv_style_copy.get().as_ref())
-        })
+        .class(root_class)
+        .style_opt(nv_style)
         .child(label_view)
         .child(ti.build())
         .child(err_view)

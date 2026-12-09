@@ -6,7 +6,7 @@ use std::borrow::Cow;
 
 use nativeview_abi::InteractionEvent;
 use nativeview_reactive::{Callback, CopyProp};
-use nativeview_style::TypedStyle;
+use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::tables::{
     AriaAutoComplete, AriaHasPopup, AriaRole, AriaTriState, CursorKind, Display, Interaction,
 };
@@ -50,6 +50,8 @@ pub fn TextInput(
     #[prop(default)] tab_index: OptProp<i16>,
     #[prop(default)] id: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] data_slot: OptTextProp,
+    #[prop(default)] class: Prop<StyleSpec>,
     #[prop(default)] accessibility_role: OptProp<AriaRole>,
     #[prop(default)] accessibility_label: OptTextProp,
     #[prop(default)] aria_labelledby: OptTextProp,
@@ -149,6 +151,8 @@ pub fn TextInput(
     let mut node = LeafNode::new()
         .debug_id(id)
         .test_id(test_id)
+        .data_slot(data_slot)
+        .class(class)
         .aria(
             AriaProps::new()
                 .role(role_prop)

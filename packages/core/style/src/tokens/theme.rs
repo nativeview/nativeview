@@ -126,6 +126,9 @@ const fn build_light_colors(hc: bool) -> [ColorRgba; SemanticColor::COUNT] {
 
     let destructive = if hc { oklch(0.40, 0.20, 25.0) } else { oklch(0.49, 0.20, 25.0) };
     let destructive_fg = best_foreground(destructive, ColorRgba::WHITE, DARK_INK);
+    let destructive_subtle = oklch(0.95, 0.025, 25.0);
+    let destructive_border = if hc { oklch(0.42, 0.19, 25.0) } else { oklch(0.74, 0.12, 25.0) };
+    let destructive_text = if hc { oklch(0.32, 0.18, 25.0) } else { oklch(0.42, 0.19, 25.0) };
 
     let success = if hc { oklch(0.38, 0.14, 152.0) } else { oklch(0.47, 0.15, 152.0) };
     let success_fg = best_foreground(success, ColorRgba::WHITE, DARK_INK);
@@ -154,9 +157,10 @@ const fn build_light_colors(hc: bool) -> [ColorRgba; SemanticColor::COUNT] {
     [
         bg, fg, surface, fg, card, fg, popover, fg, sunken, muted, muted_fg, subtle, subtle_fg,
         primary, primary_fg, secondary, secondary_fg, accent, accent_fg, destructive,
-        destructive_fg, success, success_fg, success_subtle, success_border, success_text,
-        warning, warning_fg, warning_subtle, warning_border, warning_text, info, info_fg,
-        info_subtle, info_border, info_text, border, border_subtle, border_strong, input, ring,
+        destructive_fg, destructive_subtle, destructive_border, destructive_text, success,
+        success_fg, success_subtle, success_border, success_text, warning, warning_fg,
+        warning_subtle, warning_border, warning_text, info, info_fg, info_subtle, info_border,
+        info_text, border, border_subtle, border_strong, input, ring,
     ]
 }
 
@@ -181,6 +185,9 @@ const fn build_dark_colors(hc: bool) -> [ColorRgba; SemanticColor::COUNT] {
 
     let destructive = if hc { oklch(0.78, 0.16, 25.0) } else { oklch(0.72, 0.17, 25.0) };
     let destructive_fg = best_foreground(destructive, ColorRgba::WHITE, DARK_INK);
+    let destructive_subtle = oklch(0.22, 0.045, 25.0);
+    let destructive_border = if hc { oklch(0.72, 0.14, 25.0) } else { oklch(0.48, 0.12, 25.0) };
+    let destructive_text = if hc { oklch(0.90, 0.12, 25.0) } else { oklch(0.82, 0.14, 25.0) };
 
     let success = if hc { oklch(0.82, 0.15, 152.0) } else { oklch(0.76, 0.16, 152.0) };
     let success_fg = best_foreground(success, ColorRgba::WHITE, DARK_INK);
@@ -209,9 +216,10 @@ const fn build_dark_colors(hc: bool) -> [ColorRgba; SemanticColor::COUNT] {
     [
         bg, fg, surface, fg, card, fg, popover, fg, sunken, muted, muted_fg, subtle, subtle_fg,
         primary, primary_fg, secondary, secondary_fg, accent, accent_fg, destructive,
-        destructive_fg, success, success_fg, success_subtle, success_border, success_text,
-        warning, warning_fg, warning_subtle, warning_border, warning_text, info, info_fg,
-        info_subtle, info_border, info_text, border, border_subtle, border_strong, input, ring,
+        destructive_fg, destructive_subtle, destructive_border, destructive_text, success,
+        success_fg, success_subtle, success_border, success_text, warning, warning_fg,
+        warning_subtle, warning_border, warning_text, info, info_fg, info_subtle, info_border,
+        info_text, border, border_subtle, border_strong, input, ring,
     ]
 }
 

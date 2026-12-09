@@ -126,6 +126,7 @@ pub use form::controller as form_controller;
 pub use form::draft as form_draft;
 #[cfg(feature = "overlays")]
 pub mod positioning;
+pub mod recipes;
 pub mod shortcuts;
 #[cfg(feature = "spatial-focus")]
 pub mod spatial_focus {
@@ -296,6 +297,17 @@ pub use components::roles::{
     slider_colors, switch_colors, tab_colors, ControlColors,
 };
 pub use nativeview_interop::traits::UiDensity;
+pub use recipes::{
+    try_use_recipe_theme, use_recipe_theme, BadgeRecipe, BadgeRecipeProps, BadgeRecipeResolved,
+    BadgeRecipeSlots, BadgeSlots, ButtonRecipe, ButtonRecipeProps, ButtonRecipeResolved,
+    ButtonRecipeSlots, ButtonSlots, CardRecipe, CardRecipeProps, CardRecipeResolved,
+    CardRecipeSlots, CardSlots, CheckboxRecipe, CheckboxRecipeProps, CheckboxRecipeResolved,
+    CheckboxRecipeSlots, CheckboxSlots, DialogRecipe, DialogRecipeProps, DialogRecipeResolved,
+    DialogRecipeSlots, DialogSlots, InputRecipe, InputRecipeProps, InputRecipeResolved,
+    InputRecipeSlots, InputSlots, RecipeResolver, RecipeTheme, RecipeThemeProvider, StylePreset,
+    SwitchRecipe, SwitchRecipeProps, SwitchRecipeResolved, SwitchRecipeSlots, SwitchSlots,
+    TabsRecipe, TabsRecipeProps, TabsRecipeResolved, TabsRecipeSlots, TabsSlots,
+};
 pub use theme::{
     apca_contrast, composite, relative_luminance, use_system_appearance, use_theme,
     use_theme_signal, wcag_contrast, with_alpha, Accent, AppBrand, Appearance, Border, Breakpoint,
@@ -438,6 +450,14 @@ pub mod prelude {
         AdaptiveColor, AdaptiveNodeExt, AdaptivePaint, AdaptivePaintSpec, AdaptiveStyleExt,
         SemanticTone, SurfaceStyleExt, SystemColor, TypedStyleAdaptiveExt, TypedSurfaceStyle,
         TypedTextStyle,
+    };
+    pub use crate::recipes::{
+        try_use_recipe_theme, use_recipe_theme, BadgeRecipe, BadgeRecipeProps, BadgeSlots,
+        ButtonRecipe, ButtonRecipeProps, ButtonSlots, CardRecipe, CardRecipeProps, CardSlots,
+        CheckboxRecipe, CheckboxRecipeProps, CheckboxSlots, DialogRecipe, DialogRecipeProps,
+        DialogSlots, InputRecipe, InputRecipeProps, InputSlots, RecipeTheme, RecipeThemeProvider,
+        StylePreset, SwitchRecipe, SwitchRecipeProps, SwitchSlots, TabsRecipe, TabsRecipeProps,
+        TabsSlots,
     };
     pub use crate::theme::{
         use_system_appearance, use_theme, use_theme_signal, Accent, AppBrand, Appearance,

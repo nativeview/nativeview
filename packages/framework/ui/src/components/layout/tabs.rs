@@ -8,17 +8,17 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use nativeview_abi::hash::HashMap;
-use nativeview_abi::{FlexAlign, FlexDirection, FlexJustify, InteractionEvent};
+use nativeview_abi::InteractionEvent;
 use nativeview_engine::is_subtree_disabled;
 use nativeview_reactive::{
     on_cleanup, provide_context, try_use_context, untrack, Callback,
 };
 use nativeview_store::{NodeId, NodeStore, MAX_TREE_DEPTH};
-use nativeview_style::TypedStyle;
+use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::semantics::{resolve_effective_visibility_hidden, StaticSemanticOracle};
 use nativeview_tables::tables::{
-    Accessibility, AriaOrientation, AriaRole, AriaTriState, Display, FlexWrap, Interaction, Layout,
-    TextAlign, Visibility, Visual,
+    Accessibility, AriaOrientation, AriaRole, AriaTriState, Display, Interaction, Layout,
+    Visibility, Visual,
 };
 use nativeview_view::{
     component, table_fn, use_controlled_signal, use_node_ref, AnyView, AriaProps, ChildrenFn,
@@ -27,11 +27,11 @@ use nativeview_view::{
 };
 
 use crate::components::actions::{PressActivationKeys, Pressable};
-use crate::components::interactive::{use_instance_id, with_pressable_states, InteractionProps};
-use crate::components::roles::{tab_colors, ControlColors};
+use crate::components::interactive::{use_instance_id, InteractionProps};
 use crate::focus::{FocusableEntry, Orientation, RovingFocus};
-use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
-use crate::theme::use_theme;
+use crate::recipes::{
+    merge_slot_and_class, try_use_recipe_theme, TabsRecipe, TabsRecipeProps, TabsSlots,
+};
 
 #[derive(Clone)]
 struct TabsContext {
@@ -44,6 +44,7 @@ struct TabsContext {
     root_node: NodeRef,
     orientation: Orientation,
     id_prefix: String,
+    slots: TabsSlots,
 }
 
 impl TabsContext {
@@ -168,6 +169,8 @@ pub fn TabsRoot(
     #[prop(optional, strip_option, into)] id_prefix: Option<String>,
     #[prop(optional, strip_option, into)] on_change: Option<Callback<String>>,
     #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] class: Prop<StyleSpec>,
+    #[prop(default)] slots: TabsSlots,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
     children: AnyView,
@@ -192,6 +195,7 @@ pub fn TabsRoot(
             .or(tid_str.as_deref()),
     );
 
+    let root_slot = slots.root.clone();
     let root_node = use_node_ref();
     let ctx = TabsContext {
         active,
@@ -199,25 +203,33 @@ pub fn TabsRoot(
         root_node,
         orientation,
         id_prefix: prefix,
+        slots,
     };
     provide_context(ctx);
 
-    let nv_style = nv_style.into_copy();
+    let class = class.into_copy();
+    let recipe_theme = try_use_recipe_theme();
+    let is_vertical = orientation == Orientation::Vertical;
+    let root_class = Prop::Derived(Box::new(move || {
+        let props = TabsRecipeProps {
+            selected: false,
+            disabled: false,
+            vertical: is_vertical,
+        };
+        let resolved = match recipe_theme {
+            Some(sig) => sig.with(|rt| (rt.tabs)(&props)),
+            None => TabsRecipe.resolve_slots(&props),
+        };
+        merge_slot_and_class(resolved.root, root_slot.clone(), class.get())
+    }));
 
     Node::new()
         .node_ref(root_node)
         .test_id(test_id)
+        .data_slot("tabs-root")
         .with(with)
-        .style(move || {
-            TypedStyle::new()
-                .flex_direction(match orientation {
-                    Orientation::Horizontal => FlexDirection::Column,
-                    Orientation::Vertical => FlexDirection::Row,
-                })
-                .gap(8.0)
-                .width_pct(100.0)
-                .merge_opt(nv_style.get().as_ref())
-        })
+        .class(root_class)
+        .style_opt(nv_style)
         .child(children)
 }
 
@@ -226,17 +238,36 @@ pub fn TabsRoot(
 pub fn TabList(
     #[prop(default)] accessibility_label: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] class: Prop<StyleSpec>,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
     children: AnyView,
 ) -> impl View {
-    let orientation = try_use_context::<TabsContext>()
+    let ctx = try_use_context::<TabsContext>();
+    let orientation = ctx
+        .as_ref()
         .map(|c| c.orientation)
         .unwrap_or(Orientation::Horizontal);
-    let nv_style = nv_style.into_copy();
+    let slot_list = ctx.map(|c| c.slots.list).unwrap_or_default();
+    let class = class.into_copy();
+    let recipe_theme = try_use_recipe_theme();
+    let is_vertical = orientation == Orientation::Vertical;
+    let list_class = Prop::Derived(Box::new(move || {
+        let props = TabsRecipeProps {
+            selected: false,
+            disabled: false,
+            vertical: is_vertical,
+        };
+        let resolved = match recipe_theme {
+            Some(sig) => sig.with(|rt| (rt.tabs)(&props)),
+            None => TabsRecipe.resolve_slots(&props),
+        };
+        merge_slot_and_class(resolved.list, slot_list.clone(), class.get())
+    }));
 
     Node::new()
         .test_id(test_id)
+        .data_slot("tabs-list")
         .with(with)
         .aria(
             // `aria-orientation`: assistive tech and TV spatial navigation (arrow ownership)
@@ -250,29 +281,8 @@ pub fn TabList(
                 }),
         )
         .with(InteractionProps::new().roving_focus_group(true))
-        .style(move || {
-            let theme = use_theme();
-            let mut list_style = TypedStyle::new()
-                .flex_direction(match orientation {
-                    Orientation::Horizontal => FlexDirection::Row,
-                    Orientation::Vertical => FlexDirection::Column,
-                })
-                .min_width_px(0.0)
-                .gap(theme.spacing.xs)
-                .padding(theme.spacing.xs)
-                .surface(TypedSurfaceStyle {
-                    background: theme.surface.subtle,
-                    border_width: 1.0,
-                    border_color: theme.border.default,
-                    border_radius: theme.radius.md,
-                    opacity: 1.0,
-                    box_shadow: None,
-                });
-            if orientation == Orientation::Horizontal {
-                list_style = list_style.flex_wrap(FlexWrap::Wrap).width_pct(100.0);
-            }
-            list_style.merge_opt(nv_style.get().as_ref())
-        })
+        .class(list_class)
+        .style_opt(nv_style)
         .child(children)
 }
 
@@ -283,13 +293,26 @@ pub fn TabTrigger(
     #[prop(into)] value: String,
     #[prop(default = false)] disabled: Prop<bool>,
     #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] class: Prop<StyleSpec>,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
     children: AnyView,
 ) -> impl View {
     let ctx = try_use_context::<TabsContext>();
     let disabled = disabled.into_copy();
-    let nv_style = nv_style.into_copy();
+    let class = class.into_copy();
+    let recipe_theme = try_use_recipe_theme();
+    let is_vertical = ctx
+        .as_ref()
+        .is_some_and(|c| c.orientation == Orientation::Vertical);
+    let slot_trigger = ctx
+        .as_ref()
+        .map(|c| c.slots.trigger.clone())
+        .unwrap_or_default();
+    let slot_trigger_label = ctx
+        .as_ref()
+        .map(|c| c.slots.trigger_label.clone())
+        .unwrap_or_default();
 
     let register_mod = ctx.as_ref().map(|c| {
         let c_reg = c.clone();
@@ -373,61 +396,40 @@ pub fn TabTrigger(
     ));
     mods.extend_list(with);
 
-    let tab_style = move || {
-        let theme = use_theme();
-        let sel = is_sel_style();
-        let dis = disabled.get();
-        let ControlColors {
-            bg,
-            border_width: bw,
-            border: bc,
-            ..
-        } = tab_colors(&theme, sel, false);
-
-        with_pressable_states(
-            TypedStyle::new()
-                .min_width_px(0.0)
-                .min_height_px(theme.scaled_control_px(34.0))
-                .padding_xy(theme.spacing.md, theme.spacing.sm)
-                .justify_content(FlexJustify::Center)
-                .align_items(FlexAlign::Center)
-                .surface(TypedSurfaceStyle {
-                    background: bg,
-                    border_width: bw,
-                    border_color: bc,
-                    border_radius: theme.radius.sm,
-                    opacity: if dis { 0.45 } else { 1.0 },
-                    box_shadow: None,
-                }),
-            &theme,
-            bg,
-            dis,
-        )
-        .merge_opt(nv_style.get().as_ref())
-    };
+    let trigger_class = Prop::Derived(Box::new(move || {
+        let props = TabsRecipeProps {
+            selected: is_sel_style(),
+            disabled: disabled.get(),
+            vertical: is_vertical,
+        };
+        let resolved = match recipe_theme {
+            Some(sig) => sig.with(|rt| (rt.tabs)(&props)),
+            None => TabsRecipe.resolve_slots(&props),
+        };
+        merge_slot_and_class(resolved.trigger, slot_trigger.clone(), class.get())
+    }));
 
     let inner = Node::new()
-        .style(move || {
-            let theme = use_theme();
-            let sel = is_sel_text();
-            let ControlColors { fg, .. } = tab_colors(&theme, sel, false);
-            TypedStyle::new()
-                .flex_shrink(1.0)
-                .min_width_px(0.0)
-                .line_height_ratio(theme.typography.ui.line_height)
-                .text_style(TypedTextStyle {
-                    color: fg,
-                    font_size: theme.typography.ui.size,
-                    font_weight: if sel { 600 } else { 500 },
-                    text_align: TextAlign::Center,
-                    opacity: 1.0,
-                })
+        .data_slot("tabs-trigger-label")
+        .class(move || {
+            let props = TabsRecipeProps {
+                selected: is_sel_text(),
+                disabled: disabled.get(),
+                vertical: is_vertical,
+            };
+            let resolved = match recipe_theme {
+                Some(sig) => sig.with(|rt| (rt.tabs)(&props)),
+                None => TabsRecipe.resolve_slots(&props),
+            };
+            resolved.trigger_label.merge(slot_trigger_label.clone())
         })
         .child(children);
 
     let mut pressable = Pressable::builder()
         .id(tab_id_default)
         .test_id(resolved_test_id)
+        .data_slot("tabs-trigger")
+        .class(trigger_class)
         .aria_role(AriaRole::Tab)
         .aria_selected(OptProp::Derived(Box::new(move || {
             Some(if is_sel_aria() {
@@ -446,7 +448,7 @@ pub fn TabTrigger(
             })
         })))
         .activation_keys(PressActivationKeys::None)
-        .nv_style(OptProp::Derived(Box::new(move || Some(tab_style()))))
+        .nv_style(nv_style)
         .with(mods)
         .children(inner);
 
@@ -466,6 +468,7 @@ pub fn TabTrigger(
 pub fn TabPanel(
     #[prop(into)] value: String,
     #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] class: Prop<StyleSpec>,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     children: ChildrenFn,
 ) -> impl View {
@@ -481,7 +484,16 @@ pub fn TabPanel(
     let panel_id = untrack(|| test_id.get())
         .map(std::borrow::Cow::into_owned)
         .unwrap_or_else(|| canonical_panel_id.clone());
+    let is_vertical = ctx
+        .as_ref()
+        .is_some_and(|c| c.orientation == Orientation::Vertical);
+    let slot_panel = ctx
+        .as_ref()
+        .map(|c| c.slots.panel.clone())
+        .unwrap_or_default();
+    let class = class.into_copy();
     let nv_style = nv_style.into_copy();
+    let recipe_theme = try_use_recipe_theme();
 
     let is_active = Prop::Derived(Box::new(move || {
         ctx.as_ref().is_some_and(|c| c.active.get() == value)
@@ -489,33 +501,30 @@ pub fn TabPanel(
 
     Show::new(is_active, move || {
         let children = children.clone();
+        let sp = slot_panel.clone();
         Node::new()
             .debug_id(canonical_panel_id.clone())
             .test_id(panel_id.clone())
+            .data_slot("tabs-panel")
             .aria(
                 AriaProps::new()
                     .role(AriaRole::TabPanel)
                     .labelled_by(labelled_by.clone()),
             )
             .with(InteractionProps::new().focusable(true).tab_index(0i16))
-            .style(move || {
-                let theme = use_theme();
-                TypedStyle::new()
-                    .flex_col()
-                    .width_pct(100.0)
-                    .min_width_px(0.0)
-                    .padding(theme.spacing.md)
-                    .gap(theme.spacing.sm)
-                    .surface(TypedSurfaceStyle {
-                        background: theme.surface.base,
-                        border_width: 1.0,
-                        border_color: theme.border.default,
-                        border_radius: theme.radius.md,
-                        opacity: 1.0,
-                        box_shadow: None,
-                    })
-                    .merge_opt(nv_style.get().as_ref())
+            .class(move || {
+                let props = TabsRecipeProps {
+                    selected: true,
+                    disabled: false,
+                    vertical: is_vertical,
+                };
+                let resolved = match recipe_theme {
+                    Some(sig) => sig.with(|rt| (rt.tabs)(&props)),
+                    None => TabsRecipe.resolve_slots(&props),
+                };
+                merge_slot_and_class(resolved.panel, sp.clone(), class.get())
             })
+            .style_opt(OptProp::Derived(Box::new(move || nv_style.get())))
             .child(children.call())
     })
 }

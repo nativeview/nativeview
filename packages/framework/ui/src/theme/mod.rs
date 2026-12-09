@@ -7,6 +7,7 @@
 //! a runtime accent override. Contrast of every role pair is verified by `tests/theme_contrast.rs`
 //! (WCAG 2.1 + APCA).
 
+pub(crate) mod bridge;
 mod editorial;
 mod lch;
 mod presets;
@@ -16,8 +17,11 @@ mod tokens;
 use core::fmt;
 
 use nativeview_abi::{ColorRgba, ColorScheme, ContrastLevel};
+use nativeview_interop::traits::{
+    use_trait, use_trait_with_source, TextScale, TraitScopeContext, UiDensity,
+};
 use nativeview_reactive::{create_effect, provide_context, try_use_context, untrack, LocalSignal};
-use nativeview_view::{component, AnyView, OptProp, Prop, View};
+use nativeview_view::{component, AnyView, OptProp, Prop, ScopedTheme, View};
 
 pub use lch::{apca_contrast, composite, relative_luminance, wcag_contrast, with_alpha, Oklch};
 pub use nativeview_charts::ChartPalette;
@@ -115,7 +119,32 @@ pub fn ThemeProvider(
             ctx.set_if_changed(next);
         });
     }
-    children
+    let has_trait_scope = try_use_context::<TraitScopeContext>().is_some();
+    if !needs_effect && !has_trait_scope {
+        return ScopedTheme::new(initial.to_theme_values()).children(children);
+    }
+    ScopedTheme::new(move || {
+        let base = ctx.get();
+        let (effective, env_text_scale, env_density_scale) =
+            if try_use_context::<TraitScopeContext>().is_some() {
+                let (scale, is_scoped) = use_trait_with_source::<TextScale>();
+                let eff = if is_scoped {
+                    base.apply_scoped_text_scale(scale)
+                } else {
+                    base.apply_trait_text_scale(scale)
+                };
+                let density_scale = match use_trait::<UiDensity>() {
+                    UiDensity::Compact => 0.8,
+                    UiDensity::Comfortable => 1.0,
+                    UiDensity::Spacious => 1.15,
+                };
+                (eff, TextScale::sanitize(scale), density_scale)
+            } else {
+                (base, 1.0, 1.0)
+            };
+        effective.to_theme_values_normalized(env_text_scale, env_density_scale)
+    })
+    .children(children)
 }
 
 /// Reads the nearest [`Theme`] (subscribing to theme switches and live

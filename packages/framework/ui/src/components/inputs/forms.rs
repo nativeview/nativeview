@@ -2,11 +2,11 @@
 
 use std::borrow::Cow;
 
-use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nativeview_abi::ColorRgba;
 use nativeview_haptics::PressHaptic;
 use nativeview_reactive::{untrack, Callback};
-use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, AriaTriState, TextAlign};
+use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
+use nativeview_tables::tables::{AriaRole, AriaTriState};
 use nativeview_view::{
     component, table_value, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, View,
 };
@@ -14,10 +14,10 @@ use nativeview_view::{
 use crate::components::actions::{PressActivationKeys, Pressable, ToggleAction};
 use crate::components::form_view::CheckedFormField;
 pub use crate::components::inputs::input::Input;
-use crate::components::interactive::with_pressable_states;
-use crate::components::roles::{checkbox_colors, switch_colors};
-use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
-use crate::theme::use_theme;
+use crate::recipes::{
+    merge_slot_and_class, try_use_recipe_theme, CheckboxRecipe, CheckboxRecipeProps,
+    CheckboxSlots, SwitchRecipe, SwitchRecipeProps, SwitchSlots,
+};
 
 pub use nativeview_checkbox::CheckboxState;
 
@@ -38,6 +38,8 @@ pub fn Checkbox(
     #[prop(default)] aria_describedby: OptTextProp,
     #[prop(default)] accessibility_label: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] class: Prop<StyleSpec>,
+    #[prop(default)] slots: CheckboxSlots,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
 ) -> impl View {
@@ -45,7 +47,27 @@ pub fn Checkbox(
     let disabled = disabled.into_copy();
     let label_copy = label.into_copy();
     let a11y_copy = accessibility_label.into_copy();
-    let nv_style = nv_style.into_copy();
+    let class = class.into_copy();
+    let recipe_theme = try_use_recipe_theme();
+    let CheckboxSlots {
+        root: slot_root,
+        box_el: slot_box,
+        indicator: slot_indicator,
+        label: slot_label,
+    } = slots;
+
+    let resolve_cb_slots = move || {
+        let state = checked.get();
+        let props = CheckboxRecipeProps {
+            checked: matches!(state, CheckboxState::Checked),
+            indeterminate: matches!(state, CheckboxState::Indeterminate),
+            disabled: disabled.get(),
+        };
+        match recipe_theme {
+            Some(sig) => sig.with(|rt| (rt.checkbox)(&props)),
+            None => CheckboxRecipe.resolve_slots(&props),
+        }
+    };
 
     let mut mods = ModifierList::new();
     let action_invoke = if let Some(act) = action {
@@ -63,67 +85,25 @@ pub fn Checkbox(
         OptTextProp::Derived(Box::new(move || a11y_copy.get().or_else(|| label_copy.get())));
 
     let checkbox_box = Node::new()
-        .style(move || {
-            let theme = use_theme();
-            let active_fill = !matches!(checked.get(), CheckboxState::Unchecked);
-            let boxc = checkbox_colors(&theme, active_fill, false);
-            let box_dim = theme
-                .scaled_control_px(20.0)
-                .max(theme.typography.ui.line_height_px().ceil());
-            TypedStyle::new()
-                .min_width_px(box_dim)
-                .min_height_px(box_dim)
-                .flex_shrink(0.0)
-                .justify_content(FlexJustify::Center)
-                .align_items(FlexAlign::Center)
-                .surface(TypedSurfaceStyle {
-                    background: boxc.bg,
-                    border_width: boxc.border_width,
-                    border_color: boxc.border,
-                    border_radius: theme.radius.sm,
-                    opacity: 1.0,
-                    box_shadow: None,
-                })
-        })
+        .data_slot("checkbox-box")
+        .class(move || resolve_cb_slots().box_el.merge(slot_box.clone()))
         .child(
             Text(move || match checked.get() {
                 CheckboxState::Indeterminate => "\u{2212}",
                 CheckboxState::Checked => "\u{2713}",
                 CheckboxState::Unchecked => "",
             })
-            .style(move || {
-                let theme = use_theme();
-                let active_fill = !matches!(checked.get(), CheckboxState::Unchecked);
-                let boxc = checkbox_colors(&theme, active_fill, false);
-                TypedStyle::new()
-                    .line_height_ratio(1.0)
-                    .text_style(TypedTextStyle {
-                        color: boxc.fg,
-                        font_size: theme.typography.ui.size,
-                        font_weight: 700,
-                        text_align: TextAlign::Center,
-                        opacity: 1.0,
-                    })
-            }),
+            .data_slot("checkbox-indicator")
+            .class(move || resolve_cb_slots().indicator.merge(slot_indicator.clone())),
         );
 
     let label_view = Show::new(
         move || label_copy.get().is_some(),
         move || {
-            Text(move || label_copy.get().unwrap_or(Cow::Borrowed(""))).style(move || {
-                let theme = use_theme();
-                TypedStyle::new()
-                    .flex_shrink(1.0)
-                    .min_width_px(0.0)
-                    .line_height_ratio(theme.typography.body.line_height)
-                    .text_style(TypedTextStyle {
-                        color: theme.text.primary,
-                        font_size: theme.typography.body.size,
-                        font_weight: 400,
-                        text_align: TextAlign::Left,
-                        opacity: 1.0,
-                    })
-            })
+            let sl = slot_label.clone();
+            Text(move || label_copy.get().unwrap_or(Cow::Borrowed("")))
+                .data_slot("checkbox-label")
+                .class(move || resolve_cb_slots().label.merge(sl.clone()))
         },
     );
 
@@ -141,35 +121,15 @@ pub fn Checkbox(
         cf.build()
     });
 
-    let row_style = move || {
-        let theme = use_theme();
-        let dis = disabled.get();
-        with_pressable_states(
-            TypedStyle::new()
-                .flex_row()
-                .align_items(FlexAlign::Center)
-                .min_width_px(0.0)
-                .min_height_px(theme.scaled_control_px(28.0))
-                .gap(theme.spacing.sm)
-                .padding_xy(theme.spacing.xs, 2.0)
-                .surface(TypedSurfaceStyle {
-                    background: ColorRgba::TRANSPARENT,
-                    border_width: 0.0,
-                    border_color: ColorRgba::TRANSPARENT,
-                    border_radius: theme.radius.sm,
-                    opacity: if dis { 0.5 } else { 1.0 },
-                    box_shadow: None,
-                }),
-            &theme,
-            ColorRgba::TRANSPARENT,
-            dis,
-        )
-        .merge_opt(nv_style.get().as_ref())
-    };
+    let root_class = Prop::Derived(Box::new(move || {
+        merge_slot_and_class(resolve_cb_slots().root, slot_root.clone(), class.get())
+    }));
 
     let mut pressable = Pressable::builder()
         .id(id)
         .test_id(test_id)
+        .data_slot("checkbox-root")
+        .class(root_class)
         .aria_role(AriaRole::Checkbox)
         .aria_checked(OptProp::Derived(Box::new(move || {
             Some(match checked.get() {
@@ -182,7 +142,7 @@ pub fn Checkbox(
         .disabled(disabled)
         .accessibility_label(a11y_label)
         .aria_describedby(aria_describedby)
-        .nv_style(OptProp::Derived(Box::new(move || Some(row_style()))))
+        .nv_style(nv_style)
         .with(mods)
         .children((checkbox_box, label_view, hidden_field));
 
@@ -222,6 +182,8 @@ pub fn Switch(
     #[prop(default)] aria_describedby: OptTextProp,
     #[prop(default)] accessibility_label: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] class: Prop<StyleSpec>,
+    #[prop(default)] slots: SwitchSlots,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
 ) -> impl View {
@@ -231,7 +193,25 @@ pub fn Switch(
     let haptic_copy = haptic.into_copy();
     let tint = tint.into_copy();
     let a11y_copy = accessibility_label.into_copy();
-    let nv_style = nv_style.into_copy();
+    let class = class.into_copy();
+    let recipe_theme = try_use_recipe_theme();
+    let SwitchSlots {
+        root: slot_root,
+        track: slot_track,
+        thumb: slot_thumb,
+        label: slot_label,
+    } = slots;
+
+    let resolve_sw_slots = move || {
+        let props = SwitchRecipeProps {
+            checked: checked.get(),
+            disabled: disabled.get(),
+        };
+        match recipe_theme {
+            Some(sig) => sig.with(|rt| (rt.switch)(&props)),
+            None => SwitchRecipe.resolve_slots(&props),
+        }
+    };
 
     let mut mods = ModifierList::new();
     let toggle_row = Prop::Derived(Box::new(move || nativeview_toggle::ToggleValue {
@@ -257,81 +237,30 @@ pub fn Switch(
         OptTextProp::Derived(Box::new(move || a11y_copy.get().or_else(|| label_copy.get())));
 
     let track_view = Node::new()
+        .data_slot("switch-track")
+        .class(move || resolve_sw_slots().track.merge(slot_track.clone()))
         .style(move || {
-            let theme = use_theme();
-            let is_checked = checked.get();
-            let (track, _) = switch_colors(&theme, is_checked, false);
-            let tint_val = tint.get();
-            let track_bg = if is_checked {
-                tint_val.unwrap_or(track.bg)
+            if checked.get()
+                && let Some(tint_val) = tint.get()
+            {
+                TypedStyle::new().bg(tint_val).border_color(tint_val)
             } else {
-                track.bg
-            };
-            let track_border = if is_checked {
-                tint_val.unwrap_or(track.border)
-            } else {
-                track.border
-            };
-            let track_w = theme.scaled_control_px(44.0);
-            let track_h = theme.scaled_control_px(24.0);
-            let track_pad = theme.scaled_control_px(3.0);
-            TypedStyle::new()
-                .width_px(track_w)
-                .min_height_px(track_h)
-                .padding(track_pad)
-                .flex_shrink(0.0)
-                .flex_row()
-                .align_items(FlexAlign::Center)
-                .justify_content(if is_checked {
-                    FlexJustify::FlexEnd
-                } else {
-                    FlexJustify::FlexStart
-                })
-                .surface(TypedSurfaceStyle {
-                    background: track_bg,
-                    border_width: track.border_width,
-                    border_color: track_border,
-                    border_radius: theme.radius.full,
-                    opacity: 1.0,
-                    box_shadow: None,
-                })
+                TypedStyle::new()
+            }
         })
-        .child(Node::new().style(move || {
-            let theme = use_theme();
-            let (_, thumb) = switch_colors(&theme, checked.get(), false);
-            let track_h = theme.scaled_control_px(24.0);
-            let track_pad = theme.scaled_control_px(3.0);
-            let thumb_dim = (track_h - track_pad * 2.0).max(12.0);
-            TypedStyle::new()
-                .width_px(thumb_dim)
-                .min_height_px(thumb_dim)
-                .surface(TypedSurfaceStyle {
-                    background: thumb,
-                    border_width: 2.0,
-                    border_color: thumb,
-                    border_radius: theme.radius.full,
-                    opacity: 1.0,
-                    box_shadow: None,
-                })
-        }));
+        .child(
+            Node::new()
+                .data_slot("switch-thumb")
+                .class(move || resolve_sw_slots().thumb.merge(slot_thumb.clone())),
+        );
 
     let label_view = Show::new(
         move || label_copy.get().is_some(),
         move || {
-            Text(move || label_copy.get().unwrap_or(Cow::Borrowed(""))).style(move || {
-                let theme = use_theme();
-                TypedStyle::new()
-                    .flex_shrink(1.0)
-                    .min_width_px(0.0)
-                    .line_height_ratio(theme.typography.body.line_height)
-                    .text_style(TypedTextStyle {
-                        color: theme.text.primary,
-                        font_size: theme.typography.body.size,
-                        font_weight: 400,
-                        text_align: TextAlign::Left,
-                        opacity: 1.0,
-                    })
-            })
+            let sl = slot_label.clone();
+            Text(move || label_copy.get().unwrap_or(Cow::Borrowed("")))
+                .data_slot("switch-label")
+                .class(move || resolve_sw_slots().label.merge(sl.clone()))
         },
     );
 
@@ -348,36 +277,16 @@ pub fn Switch(
         cf.build()
     });
 
-    let row_style = move || {
-        let theme = use_theme();
-        let dis = disabled.get();
-        with_pressable_states(
-            TypedStyle::new()
-                .flex_row()
-                .align_items(FlexAlign::Center)
-                .min_width_px(0.0)
-                .min_height_px(theme.scaled_control_px(28.0))
-                .gap(theme.spacing.sm)
-                .padding_xy(theme.spacing.xs, 2.0)
-                .surface(TypedSurfaceStyle {
-                    background: ColorRgba::TRANSPARENT,
-                    border_width: 0.0,
-                    border_color: ColorRgba::TRANSPARENT,
-                    border_radius: theme.radius.sm,
-                    opacity: if dis { 0.5 } else { 1.0 },
-                    box_shadow: None,
-                }),
-            &theme,
-            ColorRgba::TRANSPARENT,
-            dis,
-        )
-        .merge_opt(nv_style.get().as_ref())
-    };
+    let root_class = Prop::Derived(Box::new(move || {
+        merge_slot_and_class(resolve_sw_slots().root, slot_root.clone(), class.get())
+    }));
 
     // Keep track first child, label second, hidden field last.
     let mut pressable = Pressable::builder()
         .id(id)
         .test_id(test_id)
+        .data_slot("switch-root")
+        .class(root_class)
         .aria_role(AriaRole::Switch)
         .aria_checked(OptProp::Derived(Box::new(move || {
             Some(if checked.get() {
@@ -390,7 +299,7 @@ pub fn Switch(
         .disabled(disabled)
         .accessibility_label(a11y_label)
         .aria_describedby(aria_describedby)
-        .nv_style(OptProp::Derived(Box::new(move || Some(row_style()))))
+        .nv_style(nv_style)
         .with(mods)
         .children((track_view, label_view, hidden_field));
 

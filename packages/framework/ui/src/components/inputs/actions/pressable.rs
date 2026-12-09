@@ -9,7 +9,7 @@ use nativeview_button::{ButtonRole, PressableValue};
 use nativeview_haptics::PressHaptic;
 use nativeview_reactive::{untrack, Callback, CopyProp};
 use nativeview_store::ValidatedEvent;
-use nativeview_style::TypedStyle;
+use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaHasPopup, AriaRole, AriaTriState, Interaction};
 use nativeview_view::{
     component, table_value, AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop,
@@ -115,7 +115,7 @@ pub(crate) fn resolve_button_role(
 /// # Examples
 ///
 /// ```
-/// use nativeview_style::TypedStyle;
+/// use nativeview_style::{StyleSpec, TypedStyle};
 /// use nativeview_ui::Pressable;
 /// use nativeview_view::{view, IntoAnyView, Text};
 ///
@@ -157,6 +157,8 @@ pub fn Pressable(
     #[prop(default)] popovertarget: OptTextProp,
     #[prop(default)] popovertargetaction: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] data_slot: OptTextProp,
+    #[prop(default)] class: Prop<StyleSpec>,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
     children: AnyView,
@@ -229,6 +231,8 @@ pub fn Pressable(
     let mut node = Node::new()
         .debug_id(id)
         .test_id(test_id)
+        .data_slot(data_slot)
+        .class(class)
         .aria(
             AriaProps::new()
                 .role(move || Some(aria_role.get()))

@@ -51,51 +51,57 @@ pub enum SemanticColor {
     Destructive = 19,
     /// Foreground ink painted on [`Self::Destructive`].
     DestructiveForeground = 20,
+    /// Tinted subtle destructive container fill.
+    DestructiveSubtle = 21,
+    /// Destructive container or control border.
+    DestructiveBorder = 22,
+    /// Readable destructive foreground ink on light/dark or subtle surfaces.
+    DestructiveText = 23,
     /// Success solid fill.
-    Success = 21,
+    Success = 24,
     /// Foreground ink painted on [`Self::Success`].
-    SuccessForeground = 22,
+    SuccessForeground = 25,
     /// Tinted subtle success container fill.
-    SuccessSubtle = 23,
+    SuccessSubtle = 26,
     /// Success container or control border.
-    SuccessBorder = 24,
+    SuccessBorder = 27,
     /// Readable success foreground ink on light/dark or subtle surfaces.
-    SuccessText = 25,
+    SuccessText = 28,
     /// Warning solid fill.
-    Warning = 26,
+    Warning = 29,
     /// Foreground ink painted on [`Self::Warning`].
-    WarningForeground = 27,
+    WarningForeground = 30,
     /// Tinted subtle warning container fill.
-    WarningSubtle = 28,
+    WarningSubtle = 31,
     /// Warning container or control border.
-    WarningBorder = 29,
+    WarningBorder = 32,
     /// Readable warning foreground ink on light/dark or subtle surfaces.
-    WarningText = 30,
+    WarningText = 33,
     /// Informational solid fill.
-    Info = 31,
+    Info = 34,
     /// Foreground ink painted on [`Self::Info`].
-    InfoForeground = 32,
+    InfoForeground = 35,
     /// Tinted subtle informational container fill.
-    InfoSubtle = 33,
+    InfoSubtle = 36,
     /// Informational container or control border.
-    InfoBorder = 34,
+    InfoBorder = 37,
     /// Readable informational foreground ink on light/dark or subtle surfaces.
-    InfoText = 35,
+    InfoText = 38,
     /// Standard structural border.
-    Border = 36,
+    Border = 39,
     /// Faint divider hairline border.
-    BorderSubtle = 37,
+    BorderSubtle = 40,
     /// High-visibility control boundary (WCAG 1.4.11 non-text contrast).
-    BorderStrong = 38,
+    BorderStrong = 41,
     /// Form input border.
-    Input = 39,
+    Input = 42,
     /// Keyboard focus ring color.
-    Ring = 40,
+    Ring = 43,
 }
 
 impl SemanticColor {
     /// Total number of built-in semantic color roles.
-    pub const COUNT: usize = 41;
+    pub const COUNT: usize = 44;
 
     /// All built-in semantic color roles in index order.
     pub const ALL: [Self; Self::COUNT] = [
@@ -120,6 +126,9 @@ impl SemanticColor {
         Self::AccentForeground,
         Self::Destructive,
         Self::DestructiveForeground,
+        Self::DestructiveSubtle,
+        Self::DestructiveBorder,
+        Self::DestructiveText,
         Self::Success,
         Self::SuccessForeground,
         Self::SuccessSubtle,
@@ -173,6 +182,9 @@ impl SemanticColor {
             Self::AccentForeground => "accent-foreground",
             Self::Destructive => "destructive",
             Self::DestructiveForeground => "destructive-foreground",
+            Self::DestructiveSubtle => "destructive-subtle",
+            Self::DestructiveBorder => "destructive-border",
+            Self::DestructiveText => "destructive-text",
             Self::Success => "success",
             Self::SuccessForeground => "success-foreground",
             Self::SuccessSubtle => "success-subtle",
@@ -222,6 +234,9 @@ impl SemanticColor {
             "destructive-foreground" | "destructive_foreground" => {
                 Some(Self::DestructiveForeground)
             }
+            "destructive-subtle" | "destructive_subtle" => Some(Self::DestructiveSubtle),
+            "destructive-border" | "destructive_border" => Some(Self::DestructiveBorder),
+            "destructive-text" | "destructive_text" => Some(Self::DestructiveText),
             "success" => Some(Self::Success),
             "success-foreground" | "success_foreground" => Some(Self::SuccessForeground),
             "success-subtle" | "success_subtle" => Some(Self::SuccessSubtle),
