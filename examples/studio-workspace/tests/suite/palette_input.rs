@@ -10,8 +10,8 @@ use nativeview_abi::{
 };
 use nativeview_text_input::TextInputEventBufExt;
 use nativeview_backend_headless::HeadlessBackend;
+use nativeview_engine::loader::HotAppInstance;
 use nativeview_engine::{NvApp, StoreBackend, StoreWireReplica, Viewport};
-use nativeview_interop::PluginRequirement;
 use nativeview_studio_workspace_app::{
     AccentTheme, ActiveView, LayoutEngineMode, MOBILE_BREAKPOINT_PT, StudioWorkspaceModule,
     fuzzy_score,
@@ -127,7 +127,7 @@ fn responsive_mobile_portrait_layout_at_393pt_collapses_drawers_without_crushing
 }
 
 #[test]
-fn live_pairing_binary_delta_and_dynamic_plugin_host_with_studio_cdylib() {
+fn live_pairing_binary_delta_and_dynamic_cdylib_hotswap_with_studio() {
     let h = MultiBackendHarness::new(960.0, 640.0);
 
     let mut snap_app = common::headless_module(SurfaceId::ROOT);
@@ -210,34 +210,27 @@ fn live_pairing_binary_delta_and_dynamic_plugin_host_with_studio_cdylib() {
         assert!(status.success());
     }
 
-    let mut runtime = nativeview_interop::InteropRuntime::new();
-    let pid = runtime
-        .load_plugin_dynamic("aether-studio", &dylib_path, PluginRequirement::EMBEDDED_COMPONENT)
-        .expect("load studio cdylib as plugin");
-    let mut slot = runtime.plugin_mut(pid).unwrap();
-    let plugin_sid = slot.surface_id();
-    assert!(!plugin_sid.is_null());
-    assert!(slot.capabilities().surface);
-    assert!(slot.capabilities().layout);
-    assert!(slot.capabilities().component);
-    assert!(slot.capabilities().dev);
+    let plugin_sid = SurfaceId::ROOT;
+    let mut hot = HotAppInstance::load(&dylib_path, plugin_sid, 1, None)
+        .expect("load studio cdylib via HotAppInstance");
+    assert_eq!(hot.surface_id(), plugin_sid);
+    assert_eq!(hot.generation(), 1);
 
     let plugin_entries = [
         NvMapEntry::new("accent", NvValue::from_str("green")),
         NvMapEntry::new("layoutEngine", NvValue::from_str("yoga")),
         NvMapEntry::new("view", NvValue::from_str("stream")),
     ];
-    assert!(slot.set_props(&plugin_entries).unwrap());
-    let pf1 = slot.render(FrameId(1)).unwrap().to_vec();
+    assert!(hot.set_props(&plugin_entries));
+    let pf1 = hot.render(FrameId(1)).to_vec();
     assert!(pf1.len() > 24);
 
-    let gen2 = runtime
-        .hot_swap_plugin_dynamic(pid, &dylib_path, PluginRequirement::EMBEDDED_COMPONENT)
-        .expect("hot-swap studio plugin");
-    assert_eq!(gen2, 2);
-    let mut slot2 = runtime.plugin_mut(pid).unwrap();
-    assert_eq!(slot2.surface_id(), plugin_sid);
-    let pf2 = slot2.render(FrameId(2)).unwrap().to_vec();
+    let outcome = hot
+        .reload(&dylib_path)
+        .expect("hot-swap studio cdylib via HotAppInstance");
+    assert_eq!(outcome.generation, 2);
+    assert_eq!(hot.surface_id(), plugin_sid);
+    let pf2 = hot.render(FrameId(2)).to_vec();
 
     register_studio_tables();
     let mut verify_host = HeadlessBackend::new();

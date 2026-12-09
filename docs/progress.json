@@ -143,7 +143,7 @@
         "id": "interop",
         "level": "L3",
         "disposition": "keep",
-        "summary": "Universal cross-framework orchestration layer: dense generational SurfaceOrchestrator with environment/theme cascade, single-source SurfaceId-keyed WindowManager (AppPresence, SurfacePresentation, zero-alloc compute_flyout_rect & ToggleDebounce backing all desktop shells via nv_wm_*), 19-slot Copy BuiltinTraits + extensible TraitStore (with optional reactive feature), NvChannelBus binary pub/sub, memoized LayoutNegotiator, 3-way StateReconciler, and panic-isolated NvPluginHost with CountingAlloc 0-alloc guards and Criterion benches (CRDT primitives extracted to nativeview-crdt)."
+        "summary": "Universal cross-framework orchestration layer: dense generational SurfaceOrchestrator with environment/theme cascade, single-source SurfaceId-keyed WindowManager (AppPresence, SurfacePresentation, zero-alloc compute_flyout_rect & ToggleDebounce backing all desktop shells via nv_wm_*), 19-slot Copy BuiltinTraits + extensible TraitStore (with optional reactive feature), and NvChannelBus binary pub/sub with CountingAlloc 0-alloc guards and Criterion benches."
       },
       {
         "id": "layout",

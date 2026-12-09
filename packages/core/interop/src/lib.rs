@@ -3,10 +3,9 @@
 //! `nativeview-interop` enables embedding Native View Engine surfaces cleanly inside any host
 //! framework (React Native Fabric, Flutter, SwiftUI/UIKit, Jetpack Compose, Web DOM, or native
 //! desktop shells) with a unified surface lifecycle ([`SurfaceOrchestrator`]), inherited theme
-//! and environment propagation ([`ThemeContext`], [`SurfaceEnvironment`]), memoized layout
-//! negotiation (`layout`), binary pub/sub channels (`channel`), multi-window / flyout lifecycle
-//! management (`window`), extensible environment traits (`traits`),
-//! 3-way divergence reconciliation (`reconcile`), and sandboxed plugin hosting (`plugin-host`).
+//! and environment propagation ([`ThemeContext`], [`SurfaceEnvironment`]), binary pub/sub
+//! channels (`channel`), multi-window / flyout lifecycle management (`window`), and extensible
+//! environment traits (`traits`).
 //! Most application authors consume these primitives via the
 //! [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 //!
@@ -51,10 +50,7 @@
 //! | :--- | :---: | :--- |
 //! | `traits` | **Yes** | Zero-allocation built-in & custom `TraitKey` environment store with breakpoint-only viewport revisions. |
 //! | `window` | **Yes** | Multi-window / flyout `WindowManager`, presentation modes, and zero-alloc flyout anchor placement. |
-//! | `plugin-host` | **Yes** | Sandboxed in-process and hot-swappable `cdylib` plugin host (`NvPluginHost`). |
 //! | `channel` | **Yes** | Zero-copy binary pub/sub and retained shared-state bus (`NvChannelBus`). |
-//! | `layout` | **Yes** | Memoized cross-framework box-constraint layout negotiation (`LayoutNegotiator`). |
-//! | `reconcile` | **Yes** | Generic 3-way state divergence reconciler (`StateReconciler`). |
 //! | `reactive` | No | Bridges `TraitStore` and `TraitScopeContext` into `nativeview-reactive` signals (enables `traits`). |
 //!
 //! ## Architecture & Key Types
@@ -64,14 +60,10 @@
 //! - [`surface`] — generational surface registry ([`SurfaceOrchestrator`]), [`ThemeContext`],
 //!   [`SafeAreaInsets`], and [`SurfaceEnvironment`] inheritance/override propagation.
 //! - `channel` — O(N) binary pub/sub and retained state bus (`NvChannelBus`).
-//! - `layout` — box constraints (`SizeConstraints`), baseline metrics, and memoized
-//!   `LayoutNegotiator`.
 //! - `traits` — 19 compact `Copy` built-in traits (`BuiltinTraits`), extensible `TraitKey`,
 //!   short-circuiting `TraitResolver`, and breakpoint-only `TraitStore`.
 //! - `window` — single-source `SurfaceId`-keyed `WindowManager`, `SurfacePresentation`, and
 //!   flyout geometry solver.
-//! - `reconcile` — generic 3-way divergence reconciliation (`StateReconciler`).
-//! - `plugin_host` — panic-isolated, capability-checked `NvPluginHost` with transactional hot-swap.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
@@ -83,13 +75,6 @@
 pub mod channel;
 /// Unified cross-framework interop error type ([`InteropError`]).
 pub mod error;
-/// Cross-framework box-constraint and baseline layout negotiation (`LayoutNegotiator`).
-#[cfg(feature = "layout")]
-pub mod layout;
-#[cfg(feature = "plugin-host")]
-pub mod plugin_host;
-#[cfg(feature = "reconcile")]
-pub mod reconcile;
 pub mod surface;
 #[cfg(feature = "traits")]
 pub mod traits;
@@ -103,21 +88,6 @@ pub use channel::{
     TOPIC_LOCALE, TOPIC_NAVIGATION, TOPIC_THEME,
 };
 pub use error::InteropError;
-#[cfg(feature = "layout")]
-pub use layout::{
-    BaselineMetrics, IntrinsicSize, LayoutNegotiator, LayoutProposal, LayoutResult,
-    MeasurableSurface, SizeConstraints,
-};
-#[cfg(feature = "plugin-host")]
-pub use plugin_host::{
-    NvPluginHost, NvPluginSlot, PluginCapabilities, PluginError, PluginId, PluginMetadata,
-    PluginRequirement, PluginSlotMut, PluginSourceKind,
-};
-#[cfg(feature = "reconcile")]
-pub use reconcile::{
-    ConflictPolicy, DivergenceKind, LogicalClock, ReconcileBatch, ReconcileDecision,
-    StateReconciler, ThreeWayEntry, reconcile_three_way,
-};
 pub use surface::{
     ColorScheme, ContrastLevel, EnvironmentOverrides, FrameworkKind, LifecycleState,
     SafeAreaEdges, SafeAreaInsets, SurfaceDescriptor, SurfaceEnvironment, SurfaceEvent,
@@ -150,23 +120,18 @@ pub use traits::{
 pub use nativeview_abi::SurfaceId;
 
 /// Unified facade coordinating [`SurfaceOrchestrator`] and any enabled interop subsystems
-/// so teardown stays strictly synchronized with zero leaked subscriptions or locks.
+/// so teardown stays strictly synchronized with zero leaked subscriptions or windows.
 ///
-/// `surfaces` and `plugins` are kept private so every destructive teardown goes exclusively
-/// through [`Self::destroy_surface_cascade`] or `Self::unload_plugin`.
+/// `surfaces` is kept private so every destructive teardown goes exclusively through
+/// [`Self::destroy_surface_cascade`].
 pub struct InteropRuntime {
     surfaces: SurfaceOrchestrator,
-    /// Memoizing cross-framework layout negotiator.
-    #[cfg(feature = "layout")]
-    pub layout: LayoutNegotiator,
     /// Shared binary pub/sub and retained-state channel bus.
     #[cfg(feature = "channel")]
     pub channels: NvChannelBus,
     /// Single-source multi-window and flyout lifecycle manager.
     #[cfg(feature = "window")]
     pub windows: WindowManager,
-    #[cfg(feature = "plugin-host")]
-    plugins: NvPluginHost,
 }
 
 impl Default for InteropRuntime {
@@ -176,18 +141,14 @@ impl Default for InteropRuntime {
 }
 
 impl InteropRuntime {
-    /// Creates a fresh [`InteropRuntime`] with empty surface, layout, channel, window, and plugin state.
+    /// Creates a fresh [`InteropRuntime`] with empty surface, channel, and window state.
     pub fn new() -> Self {
         Self {
             surfaces: SurfaceOrchestrator::new(),
-            #[cfg(feature = "layout")]
-            layout: LayoutNegotiator::new(),
             #[cfg(feature = "channel")]
             channels: NvChannelBus::new(),
             #[cfg(feature = "window")]
             windows: WindowManager::new(),
-            #[cfg(feature = "plugin-host")]
-            plugins: NvPluginHost::new(),
         }
     }
 
@@ -195,21 +156,6 @@ impl InteropRuntime {
     #[inline]
     pub fn surfaces(&self) -> &SurfaceOrchestrator {
         &self.surfaces
-    }
-
-    /// Read-only view of mounted plugin slots.
-    #[cfg(feature = "plugin-host")]
-    #[inline]
-    pub fn plugins(&self) -> &NvPluginHost {
-        &self.plugins
-    }
-
-    /// Returns a sealed mutable borrow guard ([`PluginSlotMut`]) for one mounted plugin slot
-    /// (for `render`/`dispatch_events`/`set_props`) without exposing raw `&mut NvPluginSlot`.
-    #[cfg(feature = "plugin-host")]
-    #[inline]
-    pub fn plugin_mut(&mut self, plugin_id: PluginId) -> Option<PluginSlotMut<'_>> {
-        self.plugins.get_mut(plugin_id).map(PluginSlotMut::new)
     }
 
     /// Registers a surface (root or child), inheriting environment from its parent when present.
@@ -247,8 +193,7 @@ impl InteropRuntime {
     }
 
     /// Transitions lifecycle state on a single surface (routing `Destroyed` through
-    /// [`Self::destroy_surface_cascade`] so plugins, gestures, layouts, channels, and windows stay
-    /// strictly synchronized).
+    /// [`Self::destroy_surface_cascade`] so channels and windows stay strictly synchronized).
     pub fn transition_surface_state(
         &mut self,
         surface_id: SurfaceId,
@@ -315,16 +260,6 @@ impl InteropRuntime {
         self.surfaces.set_scale_factor(surface_id, scale_factor)
     }
 
-    /// Records the latest negotiated viewport size for `surface_id`.
-    #[cfg(feature = "layout")]
-    pub fn set_surface_viewport_size(
-        &mut self,
-        surface_id: SurfaceId,
-        size: IntrinsicSize,
-    ) -> Result<(), InteropError> {
-        self.surfaces.set_viewport_size(surface_id, size)
-    }
-
     /// Registers a teardown hook to fire when `surface_id` is destroyed.
     pub fn on_surface_teardown(
         &mut self,
@@ -339,119 +274,23 @@ impl InteropRuntime {
         self.surfaces.drain_events()
     }
 
-    /// Registers an in-process plugin allocating its surface from `self.surfaces`.
-    #[cfg(feature = "plugin-host")]
-    pub fn register_plugin_in_process(
-        &mut self,
-        name: impl Into<String>,
-        get_interface: nativeview_abi::NvGetInterfaceFn,
-        req: PluginRequirement,
-    ) -> Result<PluginId, PluginError> {
-        self.plugins
-            .register_in_process(&mut self.surfaces, name, get_interface, req)
-    }
-
-    /// Loads a dynamic (`cdylib`) plugin allocating its surface from `self.surfaces`.
-    #[cfg(all(feature = "plugin-host", not(target_arch = "wasm32")))]
-    pub fn load_plugin_dynamic(
-        &mut self,
-        name: impl Into<String>,
-        dylib_path: &std::path::Path,
-        req: PluginRequirement,
-    ) -> Result<PluginId, PluginError> {
-        self.plugins
-            .load_dynamic(&mut self.surfaces, name, dylib_path, req)
-    }
-
-    /// Transactionally hot-swaps an existing plugin to a new in-process `nv_get_interface`
-    /// implementation after verifying its surface is still live in `self.surfaces`.
-    #[cfg(feature = "plugin-host")]
-    pub fn hot_swap_plugin_in_process(
-        &mut self,
-        plugin_id: PluginId,
-        new_get_interface: nativeview_abi::NvGetInterfaceFn,
-        req: PluginRequirement,
-    ) -> Result<u64, PluginError> {
-        self.plugins
-            .hot_swap_in_process(&self.surfaces, plugin_id, new_get_interface, req)
-    }
-
-    /// Transactionally hot-swaps an existing plugin to a freshly built `cdylib` after verifying
-    /// its surface is still live in `self.surfaces`.
-    #[cfg(all(feature = "plugin-host", not(target_arch = "wasm32")))]
-    pub fn hot_swap_plugin_dynamic(
-        &mut self,
-        plugin_id: PluginId,
-        new_dylib_path: &std::path::Path,
-        req: PluginRequirement,
-    ) -> Result<u64, PluginError> {
-        self.plugins
-            .hot_swap_dynamic(&self.surfaces, plugin_id, new_dylib_path, req)
-    }
-
-    /// Unloads a plugin and cascades teardown of its surface (and any reparented child surfaces,
-    /// layout caches, channel subscriptions, windows, and child plugins).
-    #[cfg(feature = "plugin-host")]
-    pub fn unload_plugin(&mut self, plugin_id: PluginId) -> Result<PluginMetadata, PluginError> {
-        let meta = self.plugins.take_for_unload(plugin_id)?;
-        let res = self.destroy_surface_cascade(meta.surface_id);
-        debug_assert!(
-            res.is_ok(),
-            "plugin surface {:?} unexpectedly absent during unload_plugin: {res:?}",
-            meta.surface_id
-        );
-        Ok(meta)
-    }
-
-    /// Negotiates layout for `surface_id` using its inherited display scale factor,
-    /// updating the surface's recorded viewport size upon success.
-    #[cfg(feature = "layout")]
-    pub fn negotiate_layout<S: MeasurableSurface + ?Sized>(
-        &mut self,
-        surface_id: SurfaceId,
-        surface: &S,
-        constraints: SizeConstraints,
-    ) -> Result<LayoutResult, InteropError> {
-        let scale_factor = self
-            .surfaces
-            .get(surface_id)
-            .ok_or(InteropError::SurfaceNotFound(surface_id))?
-            .environment
-            .scale_factor;
-        let proposal = LayoutProposal::new(constraints, scale_factor);
-        let result = self
-            .layout
-            .negotiate_surface(surface_id, surface, proposal)?;
-        self.surfaces.set_viewport_size(surface_id, result.size)?;
-        Ok(result)
-    }
-
     /// Destroys `surface_id` and its entire subtree in bottom-up order, automatically cleaning up
-    /// cached layouts, channel subscriptions, managed windows, and
-    /// mounted plugins BEFORE firing user teardown hooks (so even a panicking hook leaves every
-    /// subsystem 100% consistent and every subsequent teardown hook still runs).
+    /// channel subscriptions and managed windows BEFORE firing user teardown hooks (so even a
+    /// panicking hook leaves every subsystem 100% consistent and every subsequent teardown hook
+    /// still runs).
     pub fn destroy_surface_cascade(
         &mut self,
         surface_id: SurfaceId,
     ) -> Result<Vec<TeardownRecord>, InteropError> {
         let (torn_down, pending_hooks) = self.surfaces.destroy_surface_parts(surface_id)?;
-        #[cfg(any(
-            feature = "layout",
-            feature = "channel",
-            feature = "window",
-            feature = "plugin-host",
-        ))]
+        #[cfg(any(feature = "channel", feature = "window"))]
         for rec in &torn_down {
-            #[cfg(feature = "layout")]
-            self.layout.invalidate_surface(rec.surface_id);
             #[cfg(feature = "channel")]
             self.channels.unsubscribe_surface(rec.surface_id);
             #[cfg(feature = "window")]
             if self.windows.contains(rec.surface_id) {
                 let _ = self.windows.close_window(rec.surface_id);
             }
-            #[cfg(feature = "plugin-host")]
-            self.plugins.detach_destroyed_surface(rec.surface_id);
         }
         SurfaceOrchestrator::fire_teardown_hooks(&torn_down, pending_hooks);
         Ok(torn_down)

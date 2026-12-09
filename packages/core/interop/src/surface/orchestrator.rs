@@ -8,8 +8,6 @@ use super::types::{
     SurfaceEvent, SurfaceRecord, TeardownRecord,
 };
 use crate::error::InteropError;
-#[cfg(feature = "layout")]
-use crate::layout::IntrinsicSize;
 
 pub(crate) type TeardownHook = Box<dyn FnOnce(&TeardownRecord) + Send + 'static>;
 pub(crate) type PendingTeardownHooks = Vec<(usize, TeardownHook)>;
@@ -174,8 +172,6 @@ impl SurfaceOrchestrator {
             state: LifecycleState::Mounted,
             environment: resolved_env,
             overrides: desc.overrides,
-            #[cfg(feature = "layout")]
-            viewport_size: desc.initial_size,
         });
 
         if let Some(parent_id) = desc.parent {
@@ -403,20 +399,6 @@ impl SurfaceOrchestrator {
             }
         }
         Ok(transitioned)
-    }
-
-    /// Updates a surface's viewport size after layout negotiation.
-    #[cfg(feature = "layout")]
-    pub fn set_viewport_size(
-        &mut self,
-        surface_id: SurfaceId,
-        size: IntrinsicSize,
-    ) -> Result<(), InteropError> {
-        let rec = self
-            .get_mut(surface_id)
-            .ok_or(InteropError::SurfaceNotFound(surface_id))?;
-        rec.viewport_size = size;
-        Ok(())
     }
 
     /// Reparents `surface_id` under `new_parent` (or promotes it to a root if `None`),

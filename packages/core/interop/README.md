@@ -15,10 +15,9 @@ Universal framework-compatibility orchestration layer for Native View Engine.
 `nativeview-interop` enables embedding Native View Engine surfaces cleanly inside any host
 framework (React Native Fabric, Flutter, SwiftUI/UIKit, Jetpack Compose, Web DOM, or native
 desktop shells) with a unified surface lifecycle ([`SurfaceOrchestrator`](https://docs.rs/nativeview-interop/latest/nativeview_interop/?search=SurfaceOrchestrator)), inherited theme
-and environment propagation ([`ThemeContext`](https://docs.rs/nativeview-interop/latest/nativeview_interop/?search=ThemeContext), [`SurfaceEnvironment`](https://docs.rs/nativeview-interop/latest/nativeview_interop/?search=SurfaceEnvironment)), memoized layout
-negotiation (`layout`), binary pub/sub channels (`channel`), multi-window / flyout lifecycle
-management (`window`), extensible environment traits (`traits`),
-3-way divergence reconciliation (`reconcile`), and sandboxed plugin hosting (`plugin-host`).
+and environment propagation ([`ThemeContext`](https://docs.rs/nativeview-interop/latest/nativeview_interop/?search=ThemeContext), [`SurfaceEnvironment`](https://docs.rs/nativeview-interop/latest/nativeview_interop/?search=SurfaceEnvironment)), binary pub/sub
+channels (`channel`), multi-window / flyout lifecycle management (`window`), and extensible
+environment traits (`traits`).
 Most application authors consume these primitives via the
 [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
@@ -67,10 +66,7 @@ assert_eq!(torn_down[1].surface_id, root);
 | :--- | :---: | :--- |
 | `traits` | **Yes** | Zero-allocation built-in & custom `TraitKey` environment store with breakpoint-only viewport revisions. |
 | `window` | **Yes** | Multi-window / flyout `WindowManager`, presentation modes, and zero-alloc flyout anchor placement. |
-| `plugin-host` | **Yes** | Sandboxed in-process and hot-swappable `cdylib` plugin host (`NvPluginHost`). |
 | `channel` | **Yes** | Zero-copy binary pub/sub and retained shared-state bus (`NvChannelBus`). |
-| `layout` | **Yes** | Memoized cross-framework box-constraint layout negotiation (`LayoutNegotiator`). |
-| `reconcile` | **Yes** | Generic 3-way state divergence reconciler (`StateReconciler`). |
 | `reactive` | No | Bridges `TraitStore` and `TraitScopeContext` into `nativeview-reactive` signals (enables `traits`). |
 
 ## Architecture & Key Types
@@ -80,14 +76,10 @@ assert_eq!(torn_down[1].surface_id, root);
 - [`surface`](https://docs.rs/nativeview-interop/latest/nativeview_interop/?search=surface) — generational surface registry ([`SurfaceOrchestrator`](https://docs.rs/nativeview-interop/latest/nativeview_interop/?search=SurfaceOrchestrator)), [`ThemeContext`](https://docs.rs/nativeview-interop/latest/nativeview_interop/?search=ThemeContext),
   [`SafeAreaInsets`](https://docs.rs/nativeview-interop/latest/nativeview_interop/?search=SafeAreaInsets), and [`SurfaceEnvironment`](https://docs.rs/nativeview-interop/latest/nativeview_interop/?search=SurfaceEnvironment) inheritance/override propagation.
 - `channel` — O(N) binary pub/sub and retained state bus (`NvChannelBus`).
-- `layout` — box constraints (`SizeConstraints`), baseline metrics, and memoized
-  `LayoutNegotiator`.
 - `traits` — 19 compact `Copy` built-in traits (`BuiltinTraits`), extensible `TraitKey`,
   short-circuiting `TraitResolver`, and breakpoint-only `TraitStore`.
 - `window` — single-source `SurfaceId`-keyed `WindowManager`, `SurfacePresentation`, and
   flyout geometry solver.
-- `reconcile` — generic 3-way divergence reconciliation (`StateReconciler`).
-- `plugin_host` — panic-isolated, capability-checked `NvPluginHost` with transactional hot-swap.
 
 ## License
 

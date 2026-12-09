@@ -18,29 +18,21 @@ rustdoc-args = ["--cfg", "docsrs"]
 default = [
     "traits",
     "window",
-    "plugin-host",
     "channel",
-    "layout",
-    "reconcile",
 ]
 traits = []
 window = []
-plugin-host = ["nativeview-engine/dynamic-loader"]
 channel = []
-layout = []
-reconcile = []
 reactive = ["dep:nativeview-reactive", "traits"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-tables = { workspace = true }
-nativeview-engine = { version = "0.1.0-rc.1", path = "../engine", default-features = false }
 nativeview-reactive = { workspace = true, optional = true }
 serde = { workspace = true }
 
 [dev-dependencies]
 nativeview-test-support = { workspace = true }
-nativeview-store = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

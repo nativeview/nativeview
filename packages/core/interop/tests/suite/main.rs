@@ -8,8 +8,6 @@ mod flyout_geometry;
 mod flyout_zero_alloc;
 #[cfg(feature = "reactive")]
 mod reactive_traits;
-#[cfg(feature = "reconcile")]
-mod reconcile;
 #[cfg(feature = "traits")]
 mod traits;
 #[cfg(feature = "window")]

@@ -3239,7 +3239,6 @@ dependencies = [
  "nativeview-codec",
  "nativeview-engine",
  "nativeview-host-services",
- "nativeview-interop",
  "nativeview-layout",
  "nativeview-rpc",
  "nativeview-store",
@@ -4723,9 +4722,7 @@ version = "0.1.0-rc.1"
 dependencies = [
  "criterion",
  "nativeview-abi",
- "nativeview-engine",
  "nativeview-reactive",
- "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-workspace-hack",

@@ -3,31 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
-use nativeview_interop::{
-    ChannelPayload, FrameworkKind, InteropRuntime, IntrinsicSize, LayoutProposal,
-    MeasurableSurface, NvChannelBus, PayloadEncoding, SizeConstraints, SurfaceEnvironment,
-    SurfaceId,
-};
-
-struct BenchTextSurface {
-    chars: usize,
-    char_width: f32,
-    line_height: f32,
-}
-
-impl MeasurableSurface for BenchTextSurface {
-    fn measure(&self, constraints: SizeConstraints) -> IntrinsicSize {
-        let single_line_w = self.chars as f32 * self.char_width;
-        let width = if constraints.has_bounded_width() {
-            single_line_w.min(constraints.max_w).max(constraints.min_w)
-        } else {
-            single_line_w.max(constraints.min_w)
-        };
-        let chars_per_line = (width / self.char_width).floor().max(1.0) as usize;
-        let lines = self.chars.div_ceil(chars_per_line).max(1);
-        IntrinsicSize::new(width, lines as f32 * self.line_height)
-    }
-}
+use nativeview_interop::{ChannelPayload, NvChannelBus, PayloadEncoding, SurfaceId};
 
 fn bench_channel_bus(c: &mut Criterion) {
     let mut group = c.benchmark_group("interop/channel_bus");
@@ -67,58 +43,5 @@ fn bench_channel_bus(c: &mut Criterion) {
     group.finish();
 }
 
-fn bench_intrinsic_layout_negotiation(c: &mut Criterion) {
-    let mut group = c.benchmark_group("interop/intrinsic_layout");
-
-    let mut runtime = InteropRuntime::new();
-    let surf = runtime
-        .register_root(FrameworkKind::Nv, "TextCard", SurfaceEnvironment::default())
-        .expect("register text card surface");
-    let surface = BenchTextSurface {
-        chars: 140,
-        char_width: 8.5,
-        line_height: 20.0,
-    };
-
-    let proposal = LayoutProposal::new(SizeConstraints::loose(320.0, 600.0), 3.0);
-    // Warm cache entry
-    runtime
-        .layout
-        .negotiate_surface(surf, &surface, proposal)
-        .expect("warm layout cache");
-
-    group.bench_function("cached_hit", |b| {
-        b.iter(|| {
-            black_box(
-                runtime
-                    .layout
-                    .negotiate_surface(surf, &surface, black_box(proposal))
-                    .expect("cached layout negotiate"),
-            )
-        });
-    });
-
-    group.bench_function("uncached_measure_and_snap", |b| {
-        let mut width = 200.0f32;
-        b.iter(|| {
-            width = 200.0 + ((width - 199.0) % 240.0);
-            runtime.layout.invalidate_surface(surf);
-            let p = LayoutProposal::new(SizeConstraints::loose(width, 600.0), 3.0);
-            black_box(
-                runtime
-                    .layout
-                    .negotiate_surface(surf, &surface, p)
-                    .expect("uncached layout negotiate"),
-            )
-        });
-    });
-
-    group.finish();
-}
-
-criterion_group!(
-    interop_benches,
-    bench_channel_bus,
-    bench_intrinsic_layout_negotiation
-);
+criterion_group!(interop_benches, bench_channel_bus);
 criterion_main!(interop_benches);
