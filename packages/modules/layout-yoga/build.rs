@@ -103,11 +103,12 @@ fn main() {
         Path::new("../../core/host-cxx/include/nv/generated/nv_abi.generated.h"),
     ] {
         if !hdr.is_file() {
-            panic!(
-                "nativeview-layout-yoga: missing generated C ABI header '{}'. \
+            println!(
+                "cargo::error=nativeview-layout-yoga: missing generated C ABI header '{}'. \
                  Run `cargo xtask codegen abi` first (or set `NV_DISABLE_YOGA=1` to build without RN Yoga).",
                 hdr.display()
             );
+            std::process::exit(1);
         }
     }
 

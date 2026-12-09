@@ -12,6 +12,7 @@ import 'package:nativeview_host/nativeview_host.dart';
 import 'package:nativeview_host/ffi.dart';
 
 import 'src/check.dart';
+import 'src/leaf_measure_ffi_suite.dart';
 import 'src/runtime_ingress_suite.dart';
 
 String _lib(String env, String stem) {
@@ -457,7 +458,8 @@ void main() {
   c.eq(session.isPairConnected, false, 'not paired');
 
   // ---- live app: kitchen-sink module attached through `nv_get_interface` -------------------
-  final module = ffi.DynamicLibrary.open(_lib('NV_KITCHEN_SINK_LIB', 'nativeview_example_kitchen_sink'));
+  final kitchenSinkPath = _lib('NV_KITCHEN_SINK_LIB', 'nativeview_example_kitchen_sink');
+  final module = ffi.DynamicLibrary.open(kitchenSinkPath);
   var wakes = 0;
   session
     ..setWakeListener(() => wakes++)
@@ -548,6 +550,7 @@ void main() {
   _runtimeHooks(c, session);
   _v6MeasureFrame0AndHostServices(c, api, session);
   _fixtureAppEvents(c, api);
+  runLeafMeasureFfi(c, api, kitchenSinkPath);
 
   session.setViewport(800, 600, 1);
   session.tick(1 / 60);

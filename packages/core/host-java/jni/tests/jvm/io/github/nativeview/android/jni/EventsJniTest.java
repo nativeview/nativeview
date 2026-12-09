@@ -62,7 +62,7 @@ public final class EventsJniTest {
                 .keyDown(fx.id("input"), 14L, "\u00e9", "KeyE", keyFlags, 69)
                 .keyUp(fx.id("input"), 15L, "VeryLongCustomKeyName", "CodeX", NvAbi.EVENT_FLAG_MOD_SHIFT, 70)
                 .pointer(NvAbi.INTERACTION_EVENT_POINTER_DOWN, fx.id("button"), 16L, 3f, 4f, 7, ptrFlags)
-                .wheel(fx.id("scroll"), 17L, 0f, -12f, NvAbi.EVENT_FLAG_MOD_META)
+                .wheel(fx.id("scroll"), 17L, 0f, 12f, NvAbi.EVENT_FLAG_MOD_META)
                 .scroll(fx.id("scroll"), 18L, 0f, 30f, 300f, 150f)
                 .focus(fx.id("input"), 19L)
                 .tableEvent(0x1122_3344_5566_7788L, 42, fx.id("canvas"), 20L, 0, 100, 200, 0, 0, 0, 0, new byte[] {1, 2})
@@ -70,9 +70,15 @@ public final class EventsJniTest {
         out[0] = -1;
         c.eq(NativeRuntime.dispatchEvents(h, ring.buffer(), ring.length(), out), 0, "dispatch status");
         c.eq(out[0], 1, "dispatch reports the app's change");
+        // Runtime scroll-chain consumes wheel events on scroll containers when no ancestor subscribes
+        // to InteractionEvent::Wheel; verify the container scrolled and the 10 remaining events reached the app.
+        final float[] wheelScroll = new float[] {-1f, -1f};
+        c.eq(NativeRuntime.scrollBy(h, fx.id("scroll"), 0f, 0f, wheelScroll), 0, "query wheel scroll offset");
+        c.that(wheelScroll[0] == 0f && wheelScroll[1] == 12f,
+                "wheel event advanced scroll offset to (0, 12): (" + wheelScroll[0] + ", " + wheelScroll[1] + ")");
         final List<String> lines = Files.readAllLines(log, java.nio.charset.StandardCharsets.UTF_8);
-        c.eq(lines.size(), 11, "every event reached the app");
-        if (lines.size() == 11) {
+        c.eq(lines.size(), 10, "non-wheel events reached the app (wheel consumed by runtime scroll chain)");
+        if (lines.size() == 10) {
             final String interaction = String.format("%016x", NvAbi.TABLE_INTERACTION.value());
             final String textTable = String.format("%016x", testTextTable);
             final String scroll = String.format("%016x", NvAbi.TABLE_SCROLL.value());
@@ -95,16 +101,14 @@ public final class EventsJniTest {
             c.that(lines.get(5).contains("table=" + interaction + " event=" + NvAbi.INTERACTION_EVENT_POINTER_DOWN
                     + " flags=" + (ptrFlags | NvAbi.EVENT_FLAG_TARGET_LOCAL_NORM)) && lines.get(5).contains("p2=7 f0=3 f1=4"),
                     "pointer (the runtime stamps target-local norms on dispatch): " + lines.get(5));
-            c.that(lines.get(6).contains("table=" + interaction + " event=" + NvAbi.INTERACTION_EVENT_WHEEL
-                    + " flags=" + NvAbi.EVENT_FLAG_MOD_META) && lines.get(6).contains("f0=0 f1=-12"), "wheel: " + lines.get(6));
-            c.that(lines.get(7).contains("table=" + scroll + " event=" + NvAbi.SCROLL_EVENT_SCROLL)
-                    && lines.get(7).contains("f1=30 f2=300 f3=150"), "scroll: " + lines.get(7));
-            c.that(lines.get(8).contains("table=" + interaction + " event=" + NvAbi.INTERACTION_EVENT_FOCUS), "focus: " + lines.get(8));
-            c.that(lines.get(9).contains("table=1122334455667788 event=42")
-                    && lines.get(9).contains("p0=100 p1=200")
-                    && lines.get(9).endsWith("bytes=\\x01\\x02"), "table event: " + lines.get(9));
-            c.that(lines.get(10).contains("table=" + layout + " event=" + NvAbi.LAYOUT_EVENT_LAYOUT)
-                    && lines.get(10).contains("f0=1 f1=2 f2=3 f3=4"), "layout: " + lines.get(10));
+            c.that(lines.get(6).contains("table=" + scroll + " event=" + NvAbi.SCROLL_EVENT_SCROLL)
+                    && lines.get(6).contains("f1=30 f2=300 f3=150"), "scroll: " + lines.get(6));
+            c.that(lines.get(7).contains("table=" + interaction + " event=" + NvAbi.INTERACTION_EVENT_FOCUS), "focus: " + lines.get(7));
+            c.that(lines.get(8).contains("table=1122334455667788 event=42")
+                    && lines.get(8).contains("p0=100 p1=200")
+                    && lines.get(8).endsWith("bytes=\\x01\\x02"), "table event: " + lines.get(8));
+            c.that(lines.get(9).contains("table=" + layout + " event=" + NvAbi.LAYOUT_EVENT_LAYOUT)
+                    && lines.get(9).contains("f0=1 f1=2 f2=3 f3=4"), "layout: " + lines.get(9));
         }
         c.eq(NativeRuntime.tick(h, 0f, out), 0, "render after events");
         c.eq(title(scene, fx), "Hello again", "app re-rendered after the batch");
