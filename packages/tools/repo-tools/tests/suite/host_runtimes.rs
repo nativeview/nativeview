@@ -117,3 +117,24 @@ fn java_sources_survive_spaces_in_paths() {
     found.sort();
     assert_eq!(found, ["A.java", "B C.java"]);
 }
+
+#[test]
+fn swift_sources_recurse_subdirectories_and_survive_spaces() {
+    let dir = tmp();
+    let root = dir.path().join("src dir");
+    for name in ["Root.swift", "runtime/Concurrency.swift", "sub dir/My File.swift", "runtime/README.md"] {
+        put(&root, name, "public enum X {}\n");
+    }
+    let mut cmd = Command::new("/bin/bash");
+    cmd.arg("-c").arg(format!("source '{}'; host_runtime_swift_sources '{}'", script(), root.display()));
+    let out = run_cmd(cmd, None);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let mut found: Vec<String> = out
+        .stdout
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .map(|p| Path::new(p).file_name().expect("name").to_string_lossy().into_owned())
+        .collect();
+    found.sort();
+    assert_eq!(found, ["Concurrency.swift", "My File.swift", "Root.swift"]);
+}

@@ -54,11 +54,15 @@ public struct NvOpaqueHandle: Hashable, @unchecked Sendable {
 }
 
 /// Single-shot, cancellation-aware callback box owned by ``NvCancellableRequestTracker``.
-/// Has zero mutable stored properties so Swift 6 verifies `Sendable` conformance automatically.
-public final class NvCancellableRequestBox<Value: Sendable>: Sendable {
+///
+/// Holds a `weak` reference to its tracker so `tracker -> active[id] -> box` never forms a retain
+/// cycle. `@unchecked Sendable` is sound because `requestId` and `completion` are immutable
+/// `Sendable` constants and `tracker` is initialized once in `init`, never reassigned, and loaded
+/// atomically through Swift's weak side table.
+public final class NvCancellableRequestBox<Value: Sendable>: @unchecked Sendable {
     public let requestId: UInt64
     public let completion: @Sendable (Result<Value, DirectError>) -> Void
-    private let tracker: NvCancellableRequestTracker<Value>
+    private weak var tracker: NvCancellableRequestTracker<Value>?
 
     fileprivate init(
         requestId: UInt64,
@@ -71,14 +75,16 @@ public final class NvCancellableRequestBox<Value: Sendable>: Sendable {
     }
 
     /// Claims completion for this box. Returns `true` if suppressed (cancelled, superseded,
-    /// already delivered, or host destroyed), `false` if this call should invoke `completion`.
+    /// already delivered, or tracker destroyed/deallocated), `false` if this call should invoke
+    /// `completion`.
     public func finish() -> Bool {
-        tracker.finish(self)
+        guard let tracker else { return true }
+        return tracker.finish(self)
     }
 
     /// Delivers `result` to `completion` iff this box was not cancelled, superseded, or destroyed.
     public func deliver(_ result: Result<Value, DirectError>) {
-        if !tracker.finish(self) {
+        if !finish() {
             completion(result)
         }
     }
@@ -101,44 +107,58 @@ public final class NvCancellableRequestTracker<Value: Sendable>: Sendable {
     }
 
     /// Registers `requestId` unless the host was destroyed or a matching cancel tombstone arrived
-    /// early. Any previously active box with the same `requestId` is superseded (suppressed).
+    /// early. Any previously active box with the same `requestId` is superseded (suppressed) and
+    /// released outside the lock.
     public func registerOrSuppress(
         requestId: UInt64,
         completion: @escaping @Sendable (Result<Value, DirectError>) -> Void
     ) -> NvCancellableRequestBox<Value>? {
-        state.withLock { s in
-            if s.destroyed || s.cancelledTombstones.remove(requestId) != nil {
-                return nil
+        let (box, displaced): (NvCancellableRequestBox<Value>?, NvCancellableRequestBox<Value>?) = state.withLock { s in
+            if s.destroyed {
+                return (nil, nil)
+            }
+            if s.cancelledTombstones.remove(requestId) != nil {
+                if let idx = s.cancelOrder.firstIndex(of: requestId) {
+                    s.cancelOrder.remove(at: idx)
+                }
+                return (nil, nil)
             }
             let box = NvCancellableRequestBox(requestId: requestId, tracker: self, completion: completion)
-            s.active[requestId] = box
-            return box
+            let previous = s.active.updateValue(box, forKey: requestId)
+            return (box, previous)
         }
+        withExtendedLifetime(displaced) {}
+        return box
     }
 
     /// Claims `box` at most once. Returns `true` when suppressed (cancelled/superseded/destroyed).
     public func finish(_ box: NvCancellableRequestBox<Value>) -> Bool {
-        state.withLock { s in
+        let (suppressed, removed): (Bool, NvCancellableRequestBox<Value>?) = state.withLock { s in
             if s.destroyed {
                 if s.active[box.requestId] === box {
-                    s.active.removeValue(forKey: box.requestId)
+                    return (true, s.active.removeValue(forKey: box.requestId))
                 }
-                return true
+                return (true, nil)
             }
             guard s.active[box.requestId] === box else {
-                return true
+                return (true, nil)
             }
-            s.active.removeValue(forKey: box.requestId)
-            return false
+            return (false, s.active.removeValue(forKey: box.requestId))
         }
+        withExtendedLifetime(removed) {}
+        return suppressed
     }
 
     /// Cancels an active request (`true`) or records a bounded FIFO tombstone (`false`).
+    /// Post-destroy cancellations are no-ops returning `false` without inserting tombstones.
     @discardableResult
     public func cancel(requestId: UInt64) -> Bool {
-        state.withLock { s in
-            if s.active.removeValue(forKey: requestId) != nil {
-                return true
+        let (cancelled, removed): (Bool, NvCancellableRequestBox<Value>?) = state.withLock { s in
+            if s.destroyed {
+                return (false, nil)
+            }
+            if let removed = s.active.removeValue(forKey: requestId) {
+                return (true, removed)
             }
             if s.cancelledTombstones.insert(requestId).inserted {
                 s.cancelOrder.append(requestId)
@@ -147,17 +167,23 @@ public final class NvCancellableRequestTracker<Value: Sendable>: Sendable {
                     s.cancelledTombstones.remove(evicted)
                 }
             }
-            return false
+            return (false, nil)
         }
+        withExtendedLifetime(removed) {}
+        return cancelled
     }
 
     /// Marks the owning host destroyed and suppresses all active and future requests.
+    /// Active boxes are released outside the lock to prevent re-entrant `NSLock` deadlocks.
     public func markDestroyed() {
-        state.withLock { s in
+        let removed: [UInt64: NvCancellableRequestBox<Value>] = state.withLock { s in
             s.destroyed = true
-            s.active.removeAll()
+            let active = s.active
+            s.active = [:]
             s.cancelledTombstones.removeAll()
             s.cancelOrder.removeAll()
+            return active
         }
+        withExtendedLifetime(removed) {}
     }
 }

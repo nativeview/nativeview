@@ -55,6 +55,11 @@ host_runtime_java_sources() {
   find "$1" -name '*.java' -print0
 }
 
+# Swift sources under `$1`, NUL-separated (safe for paths with spaces or newlines).
+host_runtime_swift_sources() {
+  find "$1" -name '*.swift' -print0
+}
+
 # C11 + C++20 (ASan/UBSan, -Werror) and the negative-compile guards.
 suite_host_cxx() {
   local dir="$BUILD_ROOT/host-cxx"
@@ -72,8 +77,11 @@ suite_host_swift() {
   swift test --package-path "$pkg" --scratch-path "$BUILD_ROOT/host-swift" -Xswiftc -warnings-as-errors
   swift test -c release --package-path "$pkg" --scratch-path "$BUILD_ROOT/host-swift" -Xswiftc -warnings-as-errors
   if command -v xcrun >/dev/null 2>&1 && xcrun --sdk watchos --show-sdk-path >/dev/null 2>&1; then
+    local src swift_sources=()
+    while IFS= read -r -d '' src; do swift_sources+=("$src"); done \
+      < <(host_runtime_swift_sources "$pkg/Sources/NativeViewHost")
     xcrun --sdk watchos swiftc -target arm64_32-apple-watchos9.0 -swift-version 6 -warnings-as-errors \
-      -parse-as-library -module-name NativeViewHost -wmo -c "$pkg"/Sources/NativeViewHost/*.swift \
+      -parse-as-library -module-name NativeViewHost -wmo -c "${swift_sources[@]}" \
       -o "$BUILD_ROOT/host-swift-arm64_32.o"
   else
     echo "note: watchOS SDK not installed; arm64_32 compile check skipped"
