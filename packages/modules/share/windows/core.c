@@ -130,11 +130,17 @@ static int nv_win_has_mailto_handler(void) {
   if (fn_raw != NULL) {
     NvAssocQueryStringWFn assoc_fn = NULL;
     memcpy(&assoc_fn, &fn_raw, sizeof(fn_raw));
-    DWORD len = 0u;
-    /* ASSOCF_NONE = 0, ASSOCSTR_EXECUTABLE = 2 */
-    HRESULT hr = assoc_fn(0u, 2u, L"mailto", L"open", NULL, &len);
-    if ((hr == S_OK || hr == S_FALSE) && len > 1u) {
-      ok = 1;
+    /* ASSOCF_IS_PROTOCOL (0x1000) | ASSOCF_INIT_IGNOREUNKNOWN (0x0400) | ASSOCF_NOFIXUPS (0x0100).
+     * Query ASSOCSTR_COMMAND (1), ASSOCSTR_APPID (17, UWP/MSIX mail apps), and ASSOCSTR_EXECUTABLE (2). */
+    const DWORD kFlags = 0x1000u | 0x0400u | 0x0100u;
+    const DWORD kQueries[3] = {1u, 17u, 2u};
+    for (size_t i = 0u; i < 3u; ++i) {
+      DWORD len = 0u;
+      HRESULT hr = assoc_fn(kFlags, kQueries[i], L"mailto", L"open", NULL, &len);
+      if ((hr == S_OK || hr == S_FALSE) && len > 1u) {
+        ok = 1;
+        break;
+      }
     }
   }
   FreeLibrary(shlwapi);
@@ -573,7 +579,7 @@ int32_t nv_share_win_share(
     nv_share_win_set_activity(out_res, "windows.share_ui");
     return NV_SHARE_WIN_OK;
   }
-  if (payload->text_len > 0u || payload->url_len > 0u) {
+  if ((payload->text_len > 0u || payload->url_len > 0u) && nv_win_has_mailto_handler()) {
     if (nv_win_try_mailto_fallback(payload)) {
       out_res->outcome = NV_SHARE_WIN_OUTCOME_COMPLETED;
       nv_share_win_set_activity(out_res, "windows.mailto");
