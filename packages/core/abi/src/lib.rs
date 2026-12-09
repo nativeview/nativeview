@@ -104,7 +104,8 @@ pub mod value;
 
 pub use appearance::{ColorScheme, ContrastLevel};
 pub use event::{
-    drag_event_forbids_payload_bytes, DragDropEvent, DragEventMeta, DragFileEntry, DragFileHandle,
+    drag_event_forbids_payload_bytes, DragDropEvent, DragEventInput, DragEventMeta, DragFileEntry,
+    DragFileHandle,
     DragOutcomeFlags, DragPayload, DragSessionId, DragSourceKind, EventBatchBuf, EventEnum,
     EventSet, EventSetIter, EventValidationError,
     InteractionEvent, LayoutEvent, NvEvent, NvEventBatch, RawEventBytes, ScrollEvent,

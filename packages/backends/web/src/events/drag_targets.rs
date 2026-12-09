@@ -3,15 +3,15 @@
 //! non-flickering child-hover diffing, and sandboxed `web_sys::File` handle registration.
 
 use nativeview_abi::{
-    DragDropEvent, DragEventMeta, DragFileEntry, DragFileHandle, DragOutcomeFlags, DragPayload,
-    DragSourceKind, EventFlags, NodeId, MAX_DRAG_FILES,
+    DragDropEvent, DragEventInput, DragEventMeta, DragFileEntry, DragFileHandle, DragOutcomeFlags,
+    DragPayload, DragSourceKind, EventFlags, NodeId, MAX_DRAG_FILES,
 };
 use nativeview_tables::tables::{DragDrop, DropEffect};
 use wasm_bindgen::JsCast;
 
 use crate::drag_dom::{
     collect_matching_drop_targets, drag_flags, extract_dt_types, on_root, reconcile_drag_entered,
-    DragDomState, DRAG_OVER_ATTR,
+    DragDomState, DragReconcileParams, DRAG_OVER_ATTR,
 };
 use nativeview_engine::drag::{
     drop_effect_web_str, parse_uri_list, resolve_matched_drop_effect, NV_INTERNAL_DRAG_MIME,
@@ -118,15 +118,17 @@ fn attach_dragenter(
         reconcile_drag_entered(
             &sinks,
             &drag,
-            de,
-            &matched,
-            effect_allowed.as_deref(),
-            is_trusted,
-            source_kind,
-            source_node,
-            session_id,
-            item_count,
-            &encoded,
+            &DragReconcileParams {
+                de,
+                matched: &matched,
+                effect_allowed: effect_allowed.as_deref(),
+                is_trusted,
+                source_kind,
+                source_node,
+                session_id,
+                item_count,
+                enter_payload_bytes: &encoded,
+            },
         );
     })
 }
@@ -194,15 +196,17 @@ fn attach_dragover(
         reconcile_drag_entered(
             &sinks,
             &drag,
-            de,
-            &matched,
-            effect_allowed.as_deref(),
-            is_trusted,
-            source_kind,
-            source_node,
-            session_id,
-            item_count,
-            &[],
+            &DragReconcileParams {
+                de,
+                matched: &matched,
+                effect_allowed: effect_allowed.as_deref(),
+                is_trusted,
+                source_kind,
+                source_node,
+                session_id,
+                item_count,
+                enter_payload_bytes: &[],
+            },
         );
         if resolved_eff == DropEffect::None {
             return;
@@ -229,7 +233,11 @@ fn attach_dragover(
             item_count,
         };
         let flags = drag_flags(de, EventFlags::EMPTY);
-        sinks.emit(|q, sid, ts| q.push_drag_over(sid, target_id, ts, x, y, meta, flags));
+        sinks.emit(|q, sid, ts| {
+            q.push_drag_over(DragEventInput {
+                surface: sid, node: target_id, timestamp: ts, x, y, meta, flags,
+            });
+        });
     })
 }
 
@@ -309,7 +317,9 @@ fn attach_dragleave(
         let flags = drag_flags(de, EventFlags::NO_BUBBLE);
         sinks.emit(|q, sid, ts| {
             for id in emit_ids {
-                q.push_drag_leave(sid, id, ts, x, y, meta, flags);
+                q.push_drag_leave(DragEventInput {
+                    surface: sid, node: id, timestamp: ts, x, y, meta, flags,
+                });
             }
         });
     })
@@ -460,6 +470,13 @@ fn attach_drop(
             item_count,
         };
         let flags = drag_flags(de, EventFlags::EMPTY);
-        sinks.emit(|q, sid, ts| q.push_drop(sid, target_id, ts, x, y, meta, flags, &encoded));
+        sinks.emit(|q, sid, ts| {
+            q.push_drop(
+                DragEventInput {
+                    surface: sid, node: target_id, timestamp: ts, x, y, meta, flags,
+                },
+                &encoded,
+            );
+        });
     })
 }

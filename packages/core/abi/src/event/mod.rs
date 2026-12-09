@@ -22,7 +22,7 @@ use crate::table::{TableKey, Word};
 pub use buf::EventBatchBuf;
 pub use buf_builders::target_local_norm;
 pub use drag::{
-    drag_event_forbids_payload_bytes, DragEventMeta, DragFileEntry, DragFileHandle,
+    drag_event_forbids_payload_bytes, DragEventInput, DragEventMeta, DragFileEntry, DragFileHandle,
     DragOutcomeFlags, DragPayload, DragSessionId, DragSourceKind, MAX_DRAG_FILES,
     MAX_DRAG_PAYLOAD_BYTES, NV_DRAG_MAX_FILES, NV_DRAG_MAX_PAYLOAD_BYTES,
     NV_DRAG_OUTCOME_CANCELLED, NV_DRAG_OUTCOME_DROPPED, NV_DRAG_SOURCE_EXTERNAL_OS,

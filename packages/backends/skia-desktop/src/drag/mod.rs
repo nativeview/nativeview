@@ -5,8 +5,8 @@
 use std::path::PathBuf;
 
 use nativeview_abi::{
-    DragDropEvent, DragEventMeta, DragOutcomeFlags, DragPayload, DragSessionId, DragSourceKind,
-    EventBatchBuf, EventFlags, InteractionEvent, NodeId, TimestampUs,
+    DragDropEvent, DragEventInput, DragEventMeta, DragOutcomeFlags, DragPayload, DragSessionId,
+    DragSourceKind, EventBatchBuf, EventFlags, InteractionEvent, NodeId, TimestampUs,
 };
 use nativeview_engine::drag::{
     find_drag_listener_ancestor, has_drag_listener, infer_ghost_label, resolve_drop_target,
@@ -221,13 +221,15 @@ impl<A: DesktopApp> DesktopSession<A> {
             );
             if let Some(target) = find_drag_listener_ancestor(self.replica.store(), source, DragDropEvent::DragStart) {
                 events.push_drag_start(
-                    self.surface_id,
-                    target,
-                    ts,
-                    start_xy.0,
-                    start_xy.1,
-                    meta,
-                    drag_flags(modifiers, EventFlags::EMPTY),
+                    DragEventInput {
+                        surface: self.surface_id,
+                        node: target,
+                        timestamp: ts,
+                        x: start_xy.0,
+                        y: start_xy.1,
+                        meta,
+                        flags: drag_flags(modifiers, EventFlags::EMPTY),
+                    },
                     &payload_bytes,
                 );
             }
@@ -279,25 +281,37 @@ impl<A: DesktopApp> DesktopSession<A> {
             if let Some(old_id) = prev_target
                 && has_drag_listener(self.replica.store(), old_id, DragDropEvent::DragLeave)
             {
-                let leave_meta = internal_drag_meta(session_id, source, DropEffect::None, allowed_effects, DragOutcomeFlags::EMPTY);
-                events.push_drag_leave(self.surface_id, old_id, ts, x, y, leave_meta, drag_flags(modifiers, EventFlags::NO_BUBBLE));
+                let meta = internal_drag_meta(session_id, source, DropEffect::None, allowed_effects, DragOutcomeFlags::EMPTY);
+                events.push_drag_leave(DragEventInput {
+                    surface: self.surface_id, node: old_id, timestamp: ts, x, y, meta,
+                    flags: drag_flags(modifiers, EventFlags::NO_BUBBLE),
+                });
             }
             if let Some(new_id) = next_target
                 && has_drag_listener(self.replica.store(), new_id, DragDropEvent::DragEnter)
             {
-                let enter_meta = internal_drag_meta(session_id, source, next_effect, allowed_effects, DragOutcomeFlags::EMPTY);
-                events.push_drag_enter(self.surface_id, new_id, ts, x, y, enter_meta, drag_flags(modifiers, EventFlags::NO_BUBBLE), payload_bytes);
+                let meta = internal_drag_meta(session_id, source, next_effect, allowed_effects, DragOutcomeFlags::EMPTY);
+                events.push_drag_enter(DragEventInput {
+                    surface: self.surface_id, node: new_id, timestamp: ts, x, y, meta,
+                    flags: drag_flags(modifiers, EventFlags::NO_BUBBLE),
+                }, payload_bytes);
             }
         }
 
         let move_meta = internal_drag_meta(session_id, source, next_effect, allowed_effects, DragOutcomeFlags::EMPTY);
         if let Some(src_target) = find_drag_listener_ancestor(self.replica.store(), source, DragDropEvent::DragMove) {
-            events.push_drag_move(self.surface_id, src_target, ts, x, y, move_meta, drag_flags(modifiers, EventFlags::EMPTY));
+            events.push_drag_move(DragEventInput {
+                surface: self.surface_id, node: src_target, timestamp: ts, x, y, meta: move_meta,
+                flags: drag_flags(modifiers, EventFlags::EMPTY),
+            });
         }
         if let Some(drop_id) = next_target
             && has_drag_listener(self.replica.store(), drop_id, DragDropEvent::DragOver)
         {
-            events.push_drag_over(self.surface_id, drop_id, ts, x, y, move_meta, drag_flags(modifiers, EventFlags::EMPTY));
+            events.push_drag_over(DragEventInput {
+                surface: self.surface_id, node: drop_id, timestamp: ts, x, y, meta: move_meta,
+                flags: drag_flags(modifiers, EventFlags::EMPTY),
+            });
         }
 
         write_ghost_overlay(&mut self.drag.ghost_overlay, x, y, ghost_label.as_str(), next_target.is_some());
@@ -355,13 +369,19 @@ impl<A: DesktopApp> DesktopSession<A> {
             && self.replica.store().is_connected(old_id)
             && has_drag_listener(self.replica.store(), old_id, DragDropEvent::DragLeave)
         {
-            let leave_meta = internal_drag_meta(session_id, source, DropEffect::None, allowed_effects, DragOutcomeFlags::EMPTY);
-            events.push_drag_leave(self.surface_id, old_id, ts, x, y, leave_meta, drag_flags(modifiers, EventFlags::NO_BUBBLE));
+            let meta = internal_drag_meta(session_id, source, DropEffect::None, allowed_effects, DragOutcomeFlags::EMPTY);
+            events.push_drag_leave(DragEventInput {
+                surface: self.surface_id, node: old_id, timestamp: ts, x, y, meta,
+                flags: drag_flags(modifiers, EventFlags::NO_BUBBLE),
+            });
         }
         let dropped = drop_node.is_some();
         if let Some(dn) = drop_node {
-            let drop_meta = internal_drag_meta(session_id, source, final_effect, allowed_effects, DragOutcomeFlags::DROPPED);
-            events.push_drop(self.surface_id, dn, ts, x, y, drop_meta, drag_flags(modifiers, EventFlags::EMPTY), &payload_bytes);
+            let meta = internal_drag_meta(session_id, source, final_effect, allowed_effects, DragOutcomeFlags::DROPPED);
+            events.push_drop(DragEventInput {
+                surface: self.surface_id, node: dn, timestamp: ts, x, y, meta,
+                flags: drag_flags(modifiers, EventFlags::EMPTY),
+            }, &payload_bytes);
         }
 
         if self.replica.store().is_connected(source)
@@ -369,8 +389,11 @@ impl<A: DesktopApp> DesktopSession<A> {
         {
             let end_effect = if dropped { final_effect } else { DropEffect::None };
             let end_flags = if dropped { DragOutcomeFlags::DROPPED } else { DragOutcomeFlags::EMPTY };
-            let end_meta = internal_drag_meta(session_id, source, end_effect, allowed_effects, end_flags);
-            events.push_drag_end(self.surface_id, end_node, ts, x, y, end_meta, drag_flags(modifiers, EventFlags::EMPTY));
+            let meta = internal_drag_meta(session_id, source, end_effect, allowed_effects, end_flags);
+            events.push_drag_end(DragEventInput {
+                surface: self.surface_id, node: end_node, timestamp: ts, x, y, meta,
+                flags: drag_flags(modifiers, EventFlags::EMPTY),
+            });
         }
         // The drop ends the taken-over mouse pointer in the core stage (no events).
         let _ = self.resolve_mouse(&mut events, InteractionEvent::PointerUp, x, y, 0, modifiers);
@@ -411,12 +434,18 @@ impl<A: DesktopApp> DesktopSession<A> {
                     && self.replica.store().is_connected(target_id)
                     && has_drag_listener(self.replica.store(), target_id, DragDropEvent::DragLeave)
                 {
-                    events.push_drag_leave(self.surface_id, target_id, ts, x, y, meta, drag_flags(self.modifiers, EventFlags::NO_BUBBLE));
+                    events.push_drag_leave(DragEventInput {
+                        surface: self.surface_id, node: target_id, timestamp: ts, x, y, meta,
+                        flags: drag_flags(self.modifiers, EventFlags::NO_BUBBLE),
+                    });
                 }
                 if self.replica.store().is_connected(source)
                     && let Some(end_node) = find_drag_listener_ancestor(self.replica.store(), source, DragDropEvent::DragEnd)
                 {
-                    events.push_drag_end(self.surface_id, end_node, ts, x, y, meta, drag_flags(self.modifiers, EventFlags::EMPTY));
+                    events.push_drag_end(DragEventInput {
+                        surface: self.surface_id, node: end_node, timestamp: ts, x, y, meta,
+                        flags: drag_flags(self.modifiers, EventFlags::EMPTY),
+                    });
                 }
             }
             DragPhase::ActiveExternal { session_id, payload, active_target, .. } => {
@@ -433,7 +462,10 @@ impl<A: DesktopApp> DesktopSession<A> {
                         source_node: NodeId::NULL,
                         item_count: payload.files.len() as u32,
                     };
-                    events.push_drag_leave(self.surface_id, target_id, ts, x, y, meta, drag_flags(self.modifiers, EventFlags::NO_BUBBLE));
+                    events.push_drag_leave(DragEventInput {
+                        surface: self.surface_id, node: target_id, timestamp: ts, x, y, meta,
+                        flags: drag_flags(self.modifiers, EventFlags::NO_BUBBLE),
+                    });
                 }
             }
             DragPhase::Idle | DragPhase::Pending { .. } => {}

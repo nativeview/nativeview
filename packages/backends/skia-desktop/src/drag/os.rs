@@ -4,8 +4,8 @@
 use std::path::PathBuf;
 
 use nativeview_abi::{
-    DragDropEvent, DragEventMeta, DragOutcomeFlags, DragSourceKind, EventFlags, NodeId,
-    TimestampUs, MAX_DRAG_FILES,
+    DragDropEvent, DragEventInput, DragEventMeta, DragOutcomeFlags, DragSourceKind, EventFlags,
+    NodeId, TimestampUs, MAX_DRAG_FILES,
 };
 use nativeview_engine::drag::{
     build_os_files_payload, drag_node_accepts, find_drag_listener_ancestor,
@@ -141,7 +141,10 @@ impl<A: DesktopApp> DesktopSession<A> {
                         source_node: NodeId::NULL,
                         item_count,
                     };
-                    events.push_drag_leave(self.surface_id, old_id, ts, x, y, leave_meta, drag_flags(self.modifiers, EventFlags::NO_BUBBLE));
+                    events.push_drag_leave(DragEventInput {
+                        surface: self.surface_id, node: old_id, timestamp: ts, x, y, meta: leave_meta,
+                        flags: drag_flags(self.modifiers, EventFlags::NO_BUBBLE),
+                    });
                 }
                 if let Some(new_id) = target
                     && has_drag_listener(self.replica.store(), new_id, DragDropEvent::DragEnter)
@@ -155,7 +158,10 @@ impl<A: DesktopApp> DesktopSession<A> {
                         source_node: NodeId::NULL,
                         item_count,
                     };
-                    events.push_drag_enter(self.surface_id, new_id, ts, x, y, enter_meta, drag_flags(self.modifiers, EventFlags::NO_BUBBLE), &payload_bytes);
+                    events.push_drag_enter(DragEventInput {
+                        surface: self.surface_id, node: new_id, timestamp: ts, x, y, meta: enter_meta,
+                        flags: drag_flags(self.modifiers, EventFlags::NO_BUBBLE),
+                    }, &payload_bytes);
                 }
             }
             if let Some(over_id) = target
@@ -170,7 +176,10 @@ impl<A: DesktopApp> DesktopSession<A> {
                     source_node: NodeId::NULL,
                     item_count,
                 };
-                events.push_drag_over(self.surface_id, over_id, ts, x, y, over_meta, drag_flags(self.modifiers, EventFlags::EMPTY));
+                events.push_drag_over(DragEventInput {
+                    surface: self.surface_id, node: over_id, timestamp: ts, x, y, meta: over_meta,
+                    flags: drag_flags(self.modifiers, EventFlags::EMPTY),
+                });
             }
             self.drag.phase = DragPhase::ActiveExternal {
                 session_id,
@@ -227,15 +236,15 @@ impl<A: DesktopApp> DesktopSession<A> {
                     source_node: NodeId::NULL,
                     item_count: payload.files.len() as u32,
                 };
-                events.push_drag_leave(
-                    self.surface_id,
-                    old_id,
-                    ts,
+                events.push_drag_leave(DragEventInput {
+                    surface: self.surface_id,
+                    node: old_id,
+                    timestamp: ts,
                     x,
                     y,
-                    leave_meta,
-                    drag_flags(self.modifiers, EventFlags::NO_BUBBLE),
-                );
+                    meta: leave_meta,
+                    flags: drag_flags(self.modifiers, EventFlags::NO_BUBBLE),
+                });
             }
             if let Some(target_id) = target
                 && let Some(drop_node) = find_drag_listener_ancestor(self.replica.store(), target_id, DragDropEvent::Drop)
@@ -249,7 +258,10 @@ impl<A: DesktopApp> DesktopSession<A> {
                     source_node: NodeId::NULL,
                     item_count: payload.files.len() as u32,
                 };
-                events.push_drop(self.surface_id, drop_node, ts, x, y, drop_meta, drag_flags(self.modifiers, EventFlags::EMPTY), &payload_bytes);
+                events.push_drop(DragEventInput {
+                    surface: self.surface_id, node: drop_node, timestamp: ts, x, y, meta: drop_meta,
+                    flags: drag_flags(self.modifiers, EventFlags::EMPTY),
+                }, &payload_bytes);
             }
         }
 

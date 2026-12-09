@@ -3,7 +3,7 @@ use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
 
 use nativeview_abi::{
-    DragDropEvent, DragEventMeta, DragPayload, EventBatchBuf, EventFlags, FrameId,
+    DragDropEvent, DragEventInput, DragEventMeta, DragPayload, EventBatchBuf, EventFlags, FrameId,
     InteractionEvent, SurfaceId, TimestampUs, NV_TABLE_INTERACTION,
 };
 use nativeview_reactive::{on_cleanup, try_use_context, Signal, SuspendGuard, SuspenseContext};
@@ -124,13 +124,15 @@ fn event_bubbling_stop_propagation_reentrant_and_drag_payload() {
     };
     let encoded = payload.encode_to_vec_bounded().expect("encode");
     batch.push_drop(
-        SurfaceId::ROOT,
-        leaf,
-        TimestampUs(3),
-        5.0,
-        5.0,
-        DragEventMeta::default(),
-        EventFlags::EMPTY,
+        DragEventInput {
+            surface: SurfaceId::ROOT,
+            node: leaf,
+            timestamp: TimestampUs(3),
+            x: 5.0,
+            y: 5.0,
+            meta: DragEventMeta::default(),
+            flags: EventFlags::EMPTY,
+        },
         &encoded,
     );
     assert!(surface.dispatch_events(batch.as_validated()));

@@ -6,8 +6,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use nativeview_abi::{
-    DragDropEvent, DragEventMeta, DragOutcomeFlags, DragPayload, DragSessionId, DragSourceKind,
-    EventFlags, NodeId,
+    DragDropEvent, DragEventInput, DragEventMeta, DragOutcomeFlags, DragPayload, DragSessionId,
+    DragSourceKind, EventFlags, NodeId,
 };
 use nativeview_tables::tables::{DragDrop, DropEffect};
 use wasm_bindgen::closure::Closure;
@@ -178,22 +178,25 @@ pub(crate) fn collect_matching_drop_targets(
     matched
 }
 
-#[allow(clippy::too_many_arguments)]
+pub(crate) struct DragReconcileParams<'a> {
+    pub(crate) de: &'a web_sys::DragEvent,
+    pub(crate) matched: &'a [(NodeId, web_sys::Element, DropEffect)],
+    pub(crate) effect_allowed: Option<&'a str>,
+    pub(crate) is_trusted: bool,
+    pub(crate) source_kind: DragSourceKind,
+    pub(crate) source_node: NodeId,
+    pub(crate) session_id: DragSessionId,
+    pub(crate) item_count: u32,
+    pub(crate) enter_payload_bytes: &'a [u8],
+}
+
 pub(crate) fn reconcile_drag_entered(
     sinks: &EventSinks,
     drag: &DragDomState,
-    de: &web_sys::DragEvent,
-    matched: &[(NodeId, web_sys::Element, DropEffect)],
-    effect_allowed: Option<&str>,
-    is_trusted: bool,
-    source_kind: DragSourceKind,
-    source_node: NodeId,
-    session_id: DragSessionId,
-    item_count: u32,
-    enter_payload_bytes: &[u8],
+    params: &DragReconcileParams<'_>,
 ) {
-    let matched_ids: Vec<NodeId> = matched.iter().map(|(id, _, _)| *id).collect();
-    let first_req = matched.first().map(|&(_, _, eff)| eff);
+    let matched_ids: Vec<NodeId> = params.matched.iter().map(|(id, _, _)| *id).collect();
+    let first_req = params.matched.first().map(|&(_, _, eff)| eff);
     let plan = {
         let mut prev_entries = drag.entered.borrow_mut();
         let prev_ids: Vec<NodeId> = prev_entries.iter().map(|(id, _)| *id).collect();
@@ -201,12 +204,12 @@ pub(crate) fn reconcile_drag_entered(
             &prev_ids,
             &matched_ids,
             first_req,
-            effect_allowed,
-            is_trusted,
-            source_kind,
+            params.effect_allowed,
+            params.is_trusted,
+            params.source_kind,
         );
         let effective_matched: &[(NodeId, web_sys::Element, DropEffect)] =
-            if plan.resolved_effect == DropEffect::None { &[] } else { matched };
+            if plan.resolved_effect == DropEffect::None { &[] } else { params.matched };
         if !plan.exited.is_empty() || !plan.entered.is_empty() {
             for (id, el) in prev_entries.iter() {
                 if plan.exited.contains(id) {
@@ -251,21 +254,25 @@ pub(crate) fn reconcile_drag_entered(
         return;
     }
 
-    let (x, y) = (de.client_x() as f32, de.client_y() as f32);
-    let flags = drag_flags(de, EventFlags::NO_BUBBLE);
+    let (x, y) = (params.de.client_x() as f32, params.de.client_y() as f32);
+    let flags = drag_flags(params.de, EventFlags::NO_BUBBLE);
     let (leave_meta, enter_meta) = drag_enter_leave_metas(
-        session_id,
-        source_kind,
-        source_node,
-        item_count,
+        params.session_id,
+        params.source_kind,
+        params.source_node,
+        params.item_count,
         plan.resolved_effect,
     );
     sinks.emit(|q, sid, ts| {
         for id in emit_leave {
-            q.push_drag_leave(sid, id, ts, x, y, leave_meta, flags);
+            q.push_drag_leave(DragEventInput {
+                surface: sid, node: id, timestamp: ts, x, y, meta: leave_meta, flags,
+            });
         }
         for id in emit_enter {
-            q.push_drag_enter(sid, id, ts, x, y, enter_meta, flags, enter_payload_bytes);
+            q.push_drag_enter(DragEventInput {
+                surface: sid, node: id, timestamp: ts, x, y, meta: enter_meta, flags,
+            }, params.enter_payload_bytes);
         }
     });
 }
@@ -323,7 +330,11 @@ pub(crate) fn attach_drag_move(
             item_count: 1,
         };
         let flags = drag_flags(de, EventFlags::EMPTY);
-        sinks.emit(|q, sid, ts| q.push_drag_move(sid, source_node, ts, x, y, meta, flags));
+        sinks.emit(|q, sid, ts| {
+            q.push_drag_move(DragEventInput {
+                surface: sid, node: source_node, timestamp: ts, x, y, meta, flags,
+            });
+        });
     })
 }
 
@@ -422,7 +433,14 @@ fn attach_dragstart(
             item_count: 1,
         };
         let flags = drag_flags(de, EventFlags::EMPTY);
-        sinks.emit(|q, sid, ts| q.push_drag_start(sid, source_node, ts, x, y, meta, flags, &encoded));
+        sinks.emit(|q, sid, ts| {
+            q.push_drag_start(
+                DragEventInput {
+                    surface: sid, node: source_node, timestamp: ts, x, y, meta, flags,
+                },
+                &encoded,
+            );
+        });
     })
 }
 
@@ -478,6 +496,10 @@ fn attach_dragend(
             item_count: 1,
         };
         let flags = drag_flags(de, EventFlags::EMPTY);
-        sinks.emit(|q, sid, ts| q.push_drag_end(sid, source_node, ts, x, y, meta, flags));
+        sinks.emit(|q, sid, ts| {
+            q.push_drag_end(DragEventInput {
+                surface: sid, node: source_node, timestamp: ts, x, y, meta, flags,
+            });
+        });
     })
 }

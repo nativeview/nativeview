@@ -6,8 +6,8 @@
 use std::hint::black_box;
 
 use nativeview_abi::{
-    DragDropEvent, DragEventMeta, DragOutcomeFlags, DragSessionId, DragSourceKind, EventBatchBuf,
-    EventFlags, NodeId, SurfaceId, TimestampUs, ValidatedEvents, NV_DROP_EFFECT_COPY,
+    DragDropEvent, DragEventInput, DragEventMeta, DragOutcomeFlags, DragSessionId, DragSourceKind,
+    EventBatchBuf, EventFlags, NodeId, SurfaceId, TimestampUs, ValidatedEvents, NV_DROP_EFFECT_COPY,
 };
 
 use nativeview_test_support::count_allocs;
@@ -36,9 +36,25 @@ fn hot_drag_move_over_leave_zero_alloc_and_zero_arena_bytes() {
     };
 
     // Warm one cycle before measuring.
-    batch.push_drag_move(SurfaceId::ROOT, src, TimestampUs(1), 10.0, 20.0, meta, EventFlags::EMPTY);
-    batch.push_drag_over(SurfaceId::ROOT, dst, TimestampUs(2), 12.0, 22.0, meta, EventFlags::EMPTY);
-    batch.push_drag_leave(SurfaceId::ROOT, dst, TimestampUs(3), 14.0, 24.0, meta, EventFlags::NO_BUBBLE);
+    let base = DragEventInput {
+        surface: SurfaceId::ROOT,
+        node: src,
+        timestamp: TimestampUs(1),
+        x: 10.0,
+        y: 20.0,
+        meta,
+        flags: EventFlags::EMPTY,
+    };
+    batch.push_drag_move(base);
+    batch.push_drag_over(DragEventInput { node: dst, timestamp: TimestampUs(2), x: 12.0, y: 22.0, ..base });
+    batch.push_drag_leave(DragEventInput {
+        node: dst,
+        timestamp: TimestampUs(3),
+        x: 14.0,
+        y: 24.0,
+        flags: EventFlags::NO_BUBBLE,
+        ..base
+    });
     assert_eq!(batch.as_raw_batch().bytes_len.raw(), 0);
 
     let ((total_events, total_arena_bytes), allocs) = count_allocs(|| {
@@ -49,9 +65,10 @@ fn hot_drag_move_over_leave_zero_alloc_and_zero_arena_bytes() {
             let x = black_box(i as f32 * 0.5);
             let y = black_box(i as f32 * 0.25);
             let ts = TimestampUs(u64::from(i) * 16_000);
-            batch.push_drag_move(SurfaceId::ROOT, src, ts, x, y, meta, EventFlags::EMPTY);
-            batch.push_drag_over(SurfaceId::ROOT, dst, ts, x, y, meta, EventFlags::EMPTY);
-            batch.push_drag_leave(SurfaceId::ROOT, dst, ts, x, y, meta, EventFlags::NO_BUBBLE);
+            let input = DragEventInput { surface: SurfaceId::ROOT, node: src, timestamp: ts, x, y, meta, flags: EventFlags::EMPTY };
+            batch.push_drag_move(input);
+            batch.push_drag_over(DragEventInput { node: dst, ..input });
+            batch.push_drag_leave(DragEventInput { node: dst, flags: EventFlags::NO_BUBBLE, ..input });
 
             let raw = batch.as_raw_batch();
             arena_bytes += raw.bytes_len.raw() as usize;
