@@ -74,6 +74,12 @@ impl<T> NodeSlotTable<T> {
         self.entries.len()
     }
 
+    /// Iterates all stored `(NodeId, &T)` pairs in packed slab order with zero allocations.
+    #[inline]
+    pub fn iter(&self) -> impl Iterator<Item = (NodeId, &T)> + '_ {
+        self.entries.iter().map(|e| (e.owner, &e.value))
+    }
+
     /// Returns `true` if an entry exists for the exact generational `node`.
     #[inline]
     pub fn contains_key(&self, node: NodeId) -> bool {

@@ -6,5 +6,6 @@ mod overlay_zero_alloc;
 mod scene_epoch;
 mod scene_facts;
 mod scroll;
+mod semantic_tokens;
 mod style_cascade;
 mod style_cascade_zero_alloc;

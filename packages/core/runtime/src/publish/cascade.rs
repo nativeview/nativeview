@@ -20,9 +20,10 @@ pub(super) const MASK_VISUAL: u8 = 1 << 0;
 pub(super) const MASK_TRANSFORM: u8 = 1 << 1;
 pub(super) const MASK_TYPOGRAPHY: u8 = 1 << 2;
 
-/// Collects deduplicated live candidate nodes from `Responsive` and `Interaction` sparse owners
-/// and probes each once through `cascade.visit` to record which of `{Visual, Transform, Typography}`
-/// are actively overridden. Zero allocations once `candidates` / `cascade_nodes` / `stamp` are warm.
+/// Collects deduplicated live candidate nodes from `Responsive`, `Interaction`, and store-native
+/// `TokenTable` semantic color bindings, probing each once through `TokenTable` + `cascade.visit`
+/// to record which of `{Visual, Transform, Typography}` are actively overridden. Zero allocations
+/// once `candidates` / `cascade_nodes` / `stamp` are warm.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn collect_cascade_nodes(
     store: &NodeStore,
@@ -36,12 +37,24 @@ pub(super) fn collect_cascade_nodes(
 ) -> u8 {
     candidates.clear();
     cascade_nodes.clear();
-    if resp_owners.is_empty() && inter_owners.is_empty() {
+    let has_tokens = store.tokens().has_any_palette() && store.tokens().has_bindings();
+    if resp_owners.is_empty() && inter_owners.is_empty() && !has_tokens {
         return 0;
     }
 
     let cap = store.capacity();
     let cur_epoch = advance_epoch(stamp, epoch, cap);
+
+    if has_tokens {
+        for (id, bindings) in store.tokens().iter_bindings() {
+            let idx = id.index();
+            if idx >= cap || stamp[idx] == cur_epoch || bindings.is_empty() || !store.is_live(id) {
+                continue;
+            }
+            stamp[idx] = cur_epoch;
+            candidates.push(id);
+        }
+    }
 
     for &id in resp_owners {
         let idx = id.index();
@@ -81,6 +94,20 @@ pub(super) fn collect_cascade_nodes(
     let mut any_mask = 0u8;
     for &id in candidates.iter() {
         let mut mask = 0u8;
+        if has_tokens
+            && let Some(bindings) = store.semantic_color_bindings(id)
+            && let Some(palette) = store.resolve_node_palette(id)
+        {
+            if bindings.background.resolve(&palette.colors).is_some()
+                || bindings.border_color.resolve(&palette.colors).is_some()
+                || bindings.outline_color.resolve(&palette.colors).is_some()
+            {
+                mask |= MASK_VISUAL;
+            }
+            if bindings.text_color.resolve(&palette.colors).is_some() {
+                mask |= MASK_TYPOGRAPHY;
+            }
+        }
         cascade.visit(store, id, |_, pv| {
             if pv.has_table::<Visual>() {
                 mask |= MASK_VISUAL;
@@ -113,6 +140,20 @@ pub(super) fn apply_cascade_visual_row(
 ) {
     const VIS_WORDS: usize = Visual::DESC.words();
     let bg_fill_word = Visual::BACKGROUND_FILL.word() as usize;
+    if let Some(bindings) = store.semantic_color_bindings(id)
+        && let Some(palette) = store.resolve_node_palette(id)
+    {
+        if let Some(bg) = bindings.background.resolve(&palette.colors) {
+            patch_row_prop(row, Visual::BACKGROUND, Rgba::from(bg));
+            row[bg_fill_word] = 0;
+        }
+        if let Some(bc) = bindings.border_color.resolve(&palette.colors) {
+            patch_row_prop(row, Visual::BORDER_COLOR, Rgba::from(bc));
+        }
+        if let Some(oc) = bindings.outline_color.resolve(&palette.colors) {
+            patch_row_prop(row, Visual::OUTLINE_COLOR, Rgba::from(oc));
+        }
+    }
     cascade.visit(store, id, |_, pv| {
         let mut written = [0u32; VIS_WORDS];
         if pv.apply_table_with_mask::<Visual>(row, &mut written)
@@ -146,6 +187,12 @@ pub(super) fn apply_cascade_typography_row(
     id: NodeId,
     row: &mut [u32],
 ) {
+    if let Some(bindings) = store.semantic_color_bindings(id)
+        && let Some(palette) = store.resolve_node_palette(id)
+        && let Some(tc) = bindings.text_color.resolve(&palette.colors)
+    {
+        patch_row_prop(row, Typography::COLOR, Rgba::from(tc));
+    }
     cascade.visit(store, id, |_, pv| {
         pv.apply_table::<Typography>(row);
     });

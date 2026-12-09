@@ -197,8 +197,10 @@ impl PublishOverrideBuffers {
 
         let resp_owners = store.row_owners::<Responsive>();
         let inter_owners = store.row_owners::<Interaction>();
+        let has_tokens = store.tokens().has_any_palette() && store.tokens().has_bindings();
         if resp_owners.is_empty()
             && inter_owners.is_empty()
+            && !has_tokens
             && overrides.is_empty()
             && !self.has_prev_overrides()
         {

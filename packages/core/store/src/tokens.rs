@@ -298,6 +298,19 @@ impl TokenTable {
         self.bindings.get(node).copied().filter(|b| !b.is_empty())
     }
 
+    /// Returns `true` when at least one node carries semantic color bindings.
+    #[inline]
+    pub fn has_bindings(&self) -> bool {
+        !self.bindings.is_empty()
+    }
+
+    /// Iterates all `(NodeId, SemanticColorBindings)` entries in packed slab order with zero
+    /// allocations.
+    #[inline]
+    pub fn iter_bindings(&self) -> impl Iterator<Item = (NodeId, SemanticColorBindings)> + '_ {
+        self.bindings.iter().map(|(id, &b)| (id, b))
+    }
+
     /// Sets or replaces the root (`:root`) semantic color palette in O(1).
     pub(crate) fn set_root_palette(
         &mut self,
