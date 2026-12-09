@@ -92,14 +92,14 @@ pub const DRIVERS: &[Required] = &[
 /// Real call sites: the reconciler binds / dispatches `nv.svg` rows and the paint pass calls the
 /// renderer.
 pub const CALL_SITES: &[Required] = &[
-    Required { file: "packages/backends/apple/SceneReconciler.mm", tokens: &["NvApplePaintHostView"] },
+    Required { file: "packages/backends/apple/scene/Reconciler.mm", tokens: &["NvApplePaintHostView"] },
     Required { file: "packages/modules/svg/apple/Plugin.mm", tokens: &["svg_.bind("] },
     Required { file: "hosts/ios-shell/RCTNvComponentView.h", tokens: &["NvUiKitSurfaceView"] },
     Required { file: "hosts/ios-shell/CMakeLists.txt", tokens: &["svg;canvas"] },
     Required { file: "hosts/macos-shell/include/nv/macos_shell/component_view.h", tokens: &["NvAppKitSurfaceView"] },
     Required { file: "hosts/macos-shell/CMakeLists.txt", tokens: &["svg;canvas"] },
     Required {
-        file: "packages/backends/swiftui/Sources/NativeViewSwiftUI/SceneRenderer.swift",
+        file: "packages/backends/swiftui/Sources/NativeViewSwiftUI/Scene/Renderer.swift",
         tokens: &["comp.component.paint("],
     },
     Required {

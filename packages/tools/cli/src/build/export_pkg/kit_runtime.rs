@@ -368,9 +368,9 @@ pub(crate) fn format_kit_runtime_plan(
     out
 }
 
-/// Apple backend files (name prefixes) that are AppKit-only, so never staged for iOS kits.
+/// Apple backend headers (name prefixes) that are AppKit-only, so never staged for iOS kits.
 const MACOS_ONLY_APPLE_BACKEND_FILES: &[&str] =
-    &["AppKitSurfaceView", "MacLabelField", "appkit_surface_view", "mac_label_field"];
+    &["appkit_surface_view", "mac_label_field"];
 /// Apple backend headers (`nv/apple/<name>`) the iOS component view header exposes: the nitro
 /// SwiftPM kit publishes them under `public-headers/nv/apple/`.
 const PUBLIC_APPLE_BACKEND_HEADERS: [&str; 2] = ["component_view_base.h", "uikit_surface_view.h"];
@@ -389,7 +389,7 @@ fn stage_kit_apple_host(
     copy_tree_filtered(&sdk_root.join("packages/backends/apple"), &ios_host.join("apple"), &|p| {
         let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if p.is_dir() {
-            return !matches!(name, "Tests" | "tests" | ".build" | "build");
+            return !matches!(name, "appkit" | "Tests" | "tests" | ".build" | "build");
         }
         if MACOS_ONLY_APPLE_BACKEND_FILES.iter().any(|p| name.starts_with(p)) {
             return false;
@@ -502,12 +502,13 @@ mod tests {
         fs::create_dir_all(&tmp).unwrap();
         stage_kit_apple_host(&root, &tmp, true).expect("stage nitro apple host");
         let apple_dir = tmp.join("ios/nv-host/apple");
-        assert!(apple_dir.join("UiKitSurfaceView.mm").is_file());
+        assert!(apple_dir.join("uikit/SurfaceView.mm").is_file());
         for forbidden in [
-            "AppKitSurfaceView.mm",
-            "AppKitSurfaceView+DragDrop.mm",
-            "AppKitSurfaceViewInternal.h",
-            "MacLabelField.mm",
+            "appkit",
+            "appkit/SurfaceView.mm",
+            "appkit/SurfaceView+DragDrop.mm",
+            "appkit/SurfaceViewInternal.h",
+            "appkit/LabelField.mm",
             "include/nv/apple/appkit_surface_view.h",
             "include/nv/apple/mac_label_field.h",
         ] {

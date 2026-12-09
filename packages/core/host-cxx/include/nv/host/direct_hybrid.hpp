@@ -344,4 +344,4 @@ class WireOptionAsyncRegistry final {
 
 }  // namespace nv::host
 
-#include "direct_batch.hpp"
+#include "detail/direct_batch.hpp"

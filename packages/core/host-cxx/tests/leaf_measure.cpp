@@ -1,7 +1,7 @@
 // Unit tests for `nv/host/leaf_measure.hpp`: row decoding, bounds checks, NaN/negative
 // sanitization, padding/border subtraction, available-space modes, and text measurement helper.
 #include <nv/host/leaf_measure.hpp>
-#include <nv/host/leaf_measurer_binder.hpp>
+#include <nv/host/detail/leaf_measurer_binder.hpp>
 
 #include <cmath>
 #include <cstdint>

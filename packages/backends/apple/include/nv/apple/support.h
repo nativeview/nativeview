@@ -27,7 +27,7 @@ typedef UIFont NvPlatformFont;
 #include <nv/generated/nv_abi.generated.h>
 #include <nv/generated/nv_runtime_abi.generated.h>
 #include <nv/generated/nv_tables.generated.h>
-#include <nv/host/apple_objc.hpp>
+#include <nv/host/platform/apple_objc.hpp>
 #include <nv/host/core_resources.hpp>
 
 #include <cstdint>

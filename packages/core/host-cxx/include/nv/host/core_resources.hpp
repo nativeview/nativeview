@@ -22,7 +22,7 @@
 #include <vector>
 
 #include "api.h"
-#include "background_fill.hpp"
+#include "detail/background_fill.hpp"
 #include "font_variations.hpp"
 #include "utf8.h"
 #include "xxh64.hpp"

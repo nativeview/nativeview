@@ -5,7 +5,7 @@
 
 import 'dart:ffi' as ffi;
 
-import '../key64.dart';
+import '../codec/key64.dart';
 import 'nv_abi_ffi.generated.dart';
 
 /// Runtime ABI schema hash (`{{ m.hash.hex() }}`) as exact u32 halves.

@@ -6,7 +6,7 @@
 
 #include <nv/qt/component.hpp>
 #include <nv/host/leaf_measure.hpp>
-#include <nv/host/runtime_scene_guard.hpp>
+#include <nv/host/detail/runtime_scene_guard.hpp>
 
 #if NV_MOD_BUTTON && NV_MOD_TOGGLE && NV_MOD_PROGRESS && NV_MOD_CHECKBOX && NV_MOD_SLIDER && NV_MOD_SELECT && \
     NV_MOD_DATE_PICKER && NV_MOD_SEGMENTED_CONTROL && NV_MOD_COLOR_PICKER && NV_MOD_TIME_PICKER && NV_MOD_STEPPER

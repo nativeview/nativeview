@@ -220,9 +220,8 @@ fn has_ext(name: &str, exts: &[&str]) -> bool {
     Path::new(name).extension().and_then(|e| e.to_str()).is_some_and(|e| exts.contains(&e))
 }
 
-/// Apple backend files (name prefixes) that are AppKit-only, so never staged for iOS kits.
-const MACOS_ONLY_APPLE_BACKEND_FILES: [&str; 4] =
-    ["NvAppKitSurfaceView", "NvMacLabelField", "appkit_surface_view", "mac_label_field"];
+/// Apple backend headers (name prefixes) that are AppKit-only, so never staged for iOS kits.
+const MACOS_ONLY_APPLE_BACKEND_FILES: [&str; 2] = ["appkit_surface_view", "mac_label_field"];
 /// Apple backend headers (`nv/apple/<name>`) the nitro kit publishes under `public-headers/nv/apple/`.
 const PUBLIC_APPLE_BACKEND_HEADERS: [&str; 2] = ["component_view_base.h", "uikit_surface_view.h"];
 
@@ -239,7 +238,7 @@ fn stage_apple_host(repo: &Path, kit: &Path, pkg_name: &str, nitro: bool) -> Res
                 && !(nitro && PUBLIC_APPLE_BACKEND_HEADERS.contains(&n))
                 && has_ext(n, &["h", "hpp", "m", "mm"])
         },
-        &["Tests", "tests", ".build", "build"],
+        &["appkit", "Tests", "tests", ".build", "build"],
     )?;
     let cxx = repo.join("packages/core/host-cxx/include");
     if nitro {

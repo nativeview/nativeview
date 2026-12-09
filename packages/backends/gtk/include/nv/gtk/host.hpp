@@ -8,7 +8,7 @@
 #include <nv/host/core_resources.hpp>
 #include <nv/host/session.hpp>
 #include <nv/host/retained_tree.hpp>
-#include <nv/host/glib_helpers.hpp>
+#include <nv/host/platform/glib_helpers.hpp>
 
 #include <array>
 #include <atomic>

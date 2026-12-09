@@ -1,7 +1,7 @@
 #import "nv/canvas/apple/core.h"
 
 #include <math.h>
-#include <nv/host/apple_cg.h>
+#include <nv/host/platform/apple_cg.h>
 
 #if !__has_feature(objc_arc)
 #error "core.m requires ARC (-fobjc-arc)"

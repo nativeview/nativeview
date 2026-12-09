@@ -161,7 +161,7 @@ pub fn check_host_runtime_mirrors(idx: &RepoIndex) -> Vec<Violation> {
             site(CXX, "hybrid_runtime.hpp", cxx, Assign),
             site(SWIFT, "HybridRuntime.swift", swift, Assign),
             site(JAVA, "HybridRuntime.java", java, Call),
-            site(DART, "hybrid_runtime.dart", dart, Call),
+            site(DART, "runtime/hybrid.dart", dart, Call),
             site(TS, "hybrid_runtime.ts", ts_marker, Colon),
         ]
     };
@@ -228,7 +228,7 @@ pub fn check_host_runtime_mirrors(idx: &RepoIndex) -> Vec<Violation> {
             site(JAVA, "FieldKind.java", "public enum FieldKind", Ordered),
             Site {
                 renames: &[("Bool", "boolean"), ("Enum", "enumeration")],
-                ..site(DART, "table_reader.dart", "enum FieldKind", Ordered)
+                ..site(DART, "scene/table_reader.dart", "enum FieldKind", Ordered)
             },
             site(TS, "table_reader.ts", "export const FieldKind", Colon),
         ],
@@ -249,7 +249,7 @@ pub fn check_host_runtime_mirrors(idx: &RepoIndex) -> Vec<Violation> {
             site(JAVA, "BinTag.java", "public enum BinTag", Ordered),
             Site {
                 renames: &[("Null", "nullValue"), ("Bool", "boolValue")],
-                ..site(DART, "bin_codec.dart", "enum BinTag", Ordered)
+                ..site(DART, "codec/bin.dart", "enum BinTag", Ordered)
             },
             site(TS, "bin_codec.ts", "export const BinTag", Colon),
         ],
@@ -283,7 +283,7 @@ pub fn check_host_runtime_mirrors(idx: &RepoIndex) -> Vec<Violation> {
             },
             site(SWIFT, "TableReader.swift", "public enum Unit", Assign),
             site(JAVA, "Length.java", "public final class Length", Assign),
-            site(DART, "table_reader.dart", "enum LengthUnit", Ordered),
+            site(DART, "scene/table_reader.dart", "enum LengthUnit", Ordered),
             site(TS, "table_reader.ts", "export const LengthUnit", Colon),
         ],
         &mut out,
@@ -304,7 +304,7 @@ pub fn check_host_runtime_mirrors(idx: &RepoIndex) -> Vec<Violation> {
                 "bin_codec.hpp",
                 "BinCodec.swift",
                 "BinTag.java",
-                "bin_codec.dart",
+                "codec/bin.dart",
                 "bin_codec.ts",
             ],
         ),
@@ -322,7 +322,7 @@ pub fn check_host_runtime_mirrors(idx: &RepoIndex) -> Vec<Violation> {
                 "table_word.h",
                 "TableReader.swift",
                 "TableReader.java",
-                "table_reader.dart",
+                "scene/table_reader.dart",
                 "table_reader.ts",
             ],
         ),
@@ -356,7 +356,7 @@ pub fn check_host_runtime_mirrors(idx: &RepoIndex) -> Vec<Violation> {
 /// guarantee mechanical for every runtime, including Dart and TS which have no allocation counter).
 const IN_PLACE_VALIDATORS: &[(&str, &str, &[&str])] = &[
     (
-        "packages/core/host-dart/lib/src/bin_codec.dart",
+        "packages/core/host-dart/lib/src/codec/bin.dart",
         "int _checkUtf8(int count)",
         &[
             "sublistView",
@@ -371,7 +371,7 @@ const IN_PLACE_VALIDATORS: &[(&str, &str, &[&str])] = &[
         ],
     ),
     (
-        "packages/core/host-dart/lib/src/bin_codec.dart",
+        "packages/core/host-dart/lib/src/codec/bin.dart",
         "void _checkValue(int depth)",
         &[
             "sublistView",

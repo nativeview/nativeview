@@ -24,7 +24,7 @@ pub const RESOLVER_CALLS: [(&str, &str); 5] = [
     ("packages/core/host-cxx/include/nv/host/scene_reader.hpp", "SceneFacts::resolve("),
     ("packages/core/host-swift/Sources/NativeViewHost/SceneReader.swift", "SceneFacts.resolve("),
     ("packages/core/host-java/src/main/java/io/github/nativeview/host/SceneReader.java", "facts.resolve("),
-    ("packages/core/host-dart/lib/src/scene_reader.dart", "SceneFacts.resolve("),
+    ("packages/core/host-dart/lib/src/scene/reader.dart", "SceneFacts.resolve("),
     ("packages/core/host-ts/src/scene_reader.ts", "resolveSceneFacts("),
 ];
 

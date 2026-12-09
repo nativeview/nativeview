@@ -98,10 +98,10 @@ final class NvDirectFfiAndSceneCanvasTests: XCTestCase {
             .deletingLastPathComponent() // swiftui-kit
         let sourcesDir = testsDir.appendingPathComponent("Sources/NativeViewSwiftUI")
 
-        let files = try FileManager.default.contentsOfDirectory(
+        let files = (FileManager.default.enumerator(
             at: sourcesDir,
             includingPropertiesForKeys: nil
-        ).filter { $0.pathExtension == "swift" }
+        )?.compactMap { $0 as? URL } ?? []).filter { $0.pathExtension == "swift" }
 
         XCTAssertFalse(files.isEmpty, "Expected Swift source files under Sources/NativeViewSwiftUI")
         for file in files {

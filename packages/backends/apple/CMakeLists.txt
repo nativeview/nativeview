@@ -10,31 +10,31 @@ if(NOT TARGET nv_backend_apple)
 
   set(_nv_apple_sources
     "${_nv_apple_core_dir}/text.m"
-    "${CMAKE_CURRENT_SOURCE_DIR}/ValueBridge.mm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Support.mm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/MaskSupport.mm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/TextLayout.mm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/KeyboardObserver.mm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/PaintHostView.mm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SceneNodes.mm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SceneReconciler.mm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/TopLayer.mm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/ComponentHost.mm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/ComponentHost+MemoryPressure.mm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/ComponentHost+Session.mm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/ComponentHost+TopLayer.mm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/ComponentViewBase.mm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/ValueBridge.mm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/Support.mm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/MaskSupport.mm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/TextLayout.mm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/KeyboardObserver.mm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/PaintHostView.mm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/Nodes.mm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/Reconciler.mm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/TopLayer.mm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/component/Host.mm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/component/Host+MemoryPressure.mm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/component/Host+Session.mm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/component/Host+TopLayer.mm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/component/ViewBase.mm"
   )
 
   if(IOS)
     list(APPEND _nv_apple_sources
-      "${CMAKE_CURRENT_SOURCE_DIR}/UiKitSurfaceView.mm"
+      "${CMAKE_CURRENT_SOURCE_DIR}/uikit/SurfaceView.mm"
     )
   else()
     list(APPEND _nv_apple_sources
-      "${CMAKE_CURRENT_SOURCE_DIR}/MacLabelField.mm"
-      "${CMAKE_CURRENT_SOURCE_DIR}/AppKitSurfaceView.mm"
-      "${CMAKE_CURRENT_SOURCE_DIR}/AppKitSurfaceView+DragDrop.mm"
+      "${CMAKE_CURRENT_SOURCE_DIR}/appkit/LabelField.mm"
+      "${CMAKE_CURRENT_SOURCE_DIR}/appkit/SurfaceView.mm"
+      "${CMAKE_CURRENT_SOURCE_DIR}/appkit/SurfaceView+DragDrop.mm"
     )
   endif()
 

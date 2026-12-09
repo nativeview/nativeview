@@ -46,8 +46,8 @@
 #include <vector>
 
 #include "bound_table.hpp"
-#include "resource_users.hpp"
-#include "retained_tree_batch.hpp"
+#include "detail/resource_users.hpp"
+#include "detail/retained_tree_batch.hpp"
 #include "runtime_session.hpp"
 #include "scene_nodes.hpp"
 #include "top_layer_policy.hpp"

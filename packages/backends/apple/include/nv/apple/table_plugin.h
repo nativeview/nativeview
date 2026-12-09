@@ -6,7 +6,7 @@
 #include <stdint.h>
 
 #ifdef __cplusplus
-#include <nv/host/retained_tree_batch.hpp>
+#include <nv/host/detail/retained_tree_batch.hpp>
 #include <nv/host/scene_nodes.hpp>
 
 #include <atomic>
