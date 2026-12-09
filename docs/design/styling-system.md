@@ -1,6 +1,6 @@
 # General Styling System Architecture
 
-Status: **Implemented (Slices S0–S6 landed; Slice S7 Store/CSS-var lowering profile-gated)** — see [docs/STYLE-SUPPORT.md](../STYLE-SUPPORT.md) for the mechanically verified utility, variant, token, and CSS `@theme` support reference.
+Status: **Implemented (Slices S0–S7 landed)** — see [docs/STYLE-SUPPORT.md](../STYLE-SUPPORT.md) for the mechanically verified utility, variant, token, and CSS `@theme` support reference.
 
 ## 1. Thesis & Goals
 
@@ -461,5 +461,5 @@ Each slice is independently shippable, tested across affected suites, and verifi
 - **S6 — CLI Ownership & Motion Integration (`packages/tools/cli` + `packages/modules/motion`)**:
   - `nv add <component>` and `nv theme import <file.css>` commands.
   - Opt-in `MotionStyleExt` for `transition-*`, `duration-*`, `ease-*`, `starting:*`.
-- **S7 — Phase 2 Store/CSS-Var Lowering (Profile-Gated)**:
-  - Lower built-in semantic `TokenId`s into Web CSS custom properties (`--nv-*`) + Store `ThemeTable` for zero-JS SSR theme switching if profiles show theme-switch reconciliation as a bottleneck.
+- **S7 — Store-Native Semantic Token Palette & Web CSS `var(--nv-*)` Lowering (Landed)**:
+  - Compact `TokenTable` (`TokenPalette`, `SemanticColorSlot`, `SemanticColorBindings`) owned by `NodeStore` with zero per-node core-table word growth; O(1) zero-alloc palette flips in `ScopedTheme`, `StyleSpec::Semantic` zero-effect mounting, `core/layout` + `core/compositor` resolution, and Web `:root` / diff-only `[data-nv-theme="<id>"]` + `var(--nv-*)` / `color-mix(...)` lowering across SSR, streaming SSR, and live DOM.

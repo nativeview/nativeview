@@ -11,6 +11,9 @@ use nativeview_abi::ColorRgba;
 
 use crate::id::NodeId;
 use crate::slot_table::NodeSlotTable;
+use crate::store::NodeStore;
+use crate::tx::{touch, TxCore};
+use nativeview_abi::table::effect;
 
 /// Number of built-in semantic color roles (`nativeview_tables::style::SemanticColor::COUNT`).
 pub const SEMANTIC_COLOR_COUNT: usize = 44;
@@ -137,7 +140,7 @@ impl SemanticColorSlot {
         }
         let mut c = palette[idx];
         if (self.0 & SLOT_ALPHA_FLAG) != 0 {
-            let a_scale = (self.0 >> 8) as u16;
+            let a_scale = self.0 >> 8;
             c.a = ((c.a as u16 * a_scale + 127) / 255) as u8;
         }
         Some(c)
@@ -435,5 +438,140 @@ impl TokenTable {
         let was = self.dirty;
         self.dirty = false;
         was
+    }
+}
+
+impl NodeStore {
+    /// Read-only view of the store-native semantic color [`TokenTable`].
+    #[inline]
+    pub fn tokens(&self) -> &TokenTable {
+        &self.tokens
+    }
+
+    /// Returns the semantic color bindings attached to `node`, if any.
+    #[inline]
+    pub fn semantic_color_bindings(&self, node: NodeId) -> Option<SemanticColorBindings> {
+        self.tokens.bindings(node)
+    }
+
+    /// Resolves the active [`TokenPalette`] for `node`, inheriting from the nearest ancestor
+    /// scoped theme or falling back to the root (`:root`) palette in O(1) when no nested scopes
+    /// are mounted. Zero heap allocations.
+    #[inline]
+    pub fn resolve_node_palette(&self, node: NodeId) -> Option<&TokenPalette> {
+        if !self.tokens.has_scoped_nodes() {
+            return self.tokens.root_palette();
+        }
+        let mut cur = Some(node);
+        for _ in 0..crate::MAX_TREE_DEPTH {
+            let Some(n) = cur else {
+                break;
+            };
+            if let Some(p) = self.tokens.node_scoped_palette(n) {
+                return Some(p);
+            }
+            cur = self.parent(n).filter(|&p| p != n);
+        }
+        self.tokens.root_palette()
+    }
+
+    /// Resolves `slot` against `node`'s nearest active [`TokenPalette`] with zero heap allocations.
+    #[inline]
+    pub fn resolve_semantic_color(
+        &self,
+        node: NodeId,
+        slot: SemanticColorSlot,
+    ) -> Option<ColorRgba> {
+        if slot.is_none() {
+            return None;
+        }
+        let palette = self.resolve_node_palette(node)?;
+        slot.resolve(&palette.colors)
+    }
+}
+
+impl TxCore<'_> {
+    /// Sets or updates the root (`:root`) semantic color palette in O(1) (0 heap allocations once
+    /// initialized). Marks [`crate::ChangeSet::tokens_changed`] when any color changes.
+    #[inline]
+    pub fn set_root_token_palette(
+        &mut self,
+        colors: [ColorRgba; SEMANTIC_COLOR_COUNT],
+    ) -> TokenPaletteId {
+        self.store.tokens.set_root_palette(colors)
+    }
+
+    /// Allocates a nested scoped semantic color palette (`[data-nv-theme="..."]`) with an optional
+    /// parent palette (for diff-only Web CSS emission) and optional sanitized attribute identifier.
+    #[inline]
+    pub fn alloc_scoped_token_palette(
+        &mut self,
+        parent: Option<TokenPaletteId>,
+        attr_id: Option<&str>,
+        colors: [ColorRgba; SEMANTIC_COLOR_COUNT],
+    ) -> TokenPaletteId {
+        self.store.tokens.alloc_scoped_palette(parent, attr_id, colors)
+    }
+
+    /// Updates an existing root or scoped palette in-place in O(1) with zero heap allocations.
+    /// Returns `true` when at least one semantic color changed.
+    #[inline]
+    pub fn update_token_palette(
+        &mut self,
+        id: TokenPaletteId,
+        colors: [ColorRgba; SEMANTIC_COLOR_COUNT],
+    ) -> bool {
+        self.store.tokens.update_palette(id, colors)
+    }
+
+    /// Releases a nested scoped palette on scope disposal.
+    #[inline]
+    pub fn remove_token_palette(&mut self, id: TokenPaletteId) {
+        self.store.tokens.remove_palette(id);
+    }
+
+    /// Attaches scoped palette `id` to anchor `node` (stamps `data-nv-theme` on Web and scopes
+    /// descendant semantic color resolution on Skia/Headless/Native).
+    #[inline]
+    pub fn bind_node_token_palette(&mut self, node: NodeId, id: TokenPaletteId) {
+        if !self.store.is_live(node) {
+            return;
+        }
+        self.store.tokens.bind_node_palette(node, id);
+        let idx = node.node_index();
+        let NodeStore { nodes, touched, .. } = &mut *self.store;
+        touch(&mut nodes[idx], touched, idx, effect::PAINT);
+    }
+
+    /// Detaches any scoped palette from `node`.
+    #[inline]
+    pub fn unbind_node_token_palette(&mut self, node: NodeId) {
+        if !self.store.is_live(node) {
+            return;
+        }
+        self.store.tokens.unbind_node_palette(node);
+        let idx = node.node_index();
+        let NodeStore { nodes, touched, .. } = &mut *self.store;
+        touch(&mut nodes[idx], touched, idx, effect::PAINT);
+    }
+
+    /// Records or clears per-node [`SemanticColorBindings`] (`bg` / `text_color` / `border_color`
+    /// / `outline_color`) in `NodeStore::tokens`.
+    #[inline]
+    pub fn set_semantic_colors(&mut self, node: NodeId, bindings: SemanticColorBindings) {
+        if !self.store.is_live(node) {
+            return;
+        }
+        if self.store.tokens.set_bindings(node, bindings) {
+            let idx = node.node_index();
+            let NodeStore { nodes, touched, .. } = &mut *self.store;
+            touch(&mut nodes[idx], touched, idx, effect::PAINT);
+        }
+    }
+
+    /// Clears all semantic color bindings from `node`.
+    #[inline]
+    pub fn clear_semantic_colors(&mut self, node: NodeId) {
+        self.set_semantic_colors(node, SemanticColorBindings::EMPTY);
     }
 }

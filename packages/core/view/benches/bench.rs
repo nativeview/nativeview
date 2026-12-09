@@ -10,7 +10,7 @@ use nativeview_abi::{
     NV_TABLE_INTERACTION,
 };
 use nativeview_reactive::{FlatStr, LocalSignal, Signal};
-use nativeview_style::TypedStyle;
+use nativeview_style::{tw, ThemeValues, TypedStyle};
 use nativeview_view::prelude::*;
 
 fn bench_mount_32_rows_nv02(c: &mut Criterion) {
@@ -265,11 +265,46 @@ fn bench_event_bubble_4_deep(c: &mut Criterion) {
     });
 }
 
+fn bench_semantic_token_flip_1000_nodes(c: &mut Criterion) {
+    let spec = tw!("bg-card text-card-foreground border border-border");
+    let theme_sig_h: Rc<RefCell<Option<LocalSignal<ThemeValues>>>> = Rc::new(RefCell::new(None));
+    let tsh = Rc::clone(&theme_sig_h);
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let theme_sig = LocalSignal::new(ThemeValues::light());
+        *tsh.borrow_mut() = Some(theme_sig);
+        ScopedTheme::new(theme_sig).child(LazyChildren::new(move || {
+            let mut container = Node::new();
+            for _ in 0..1000usize {
+                container = container.child(Node::new().class(spec.clone()));
+            }
+            container
+        }))
+    });
+    surface.reconcile(FrameId(1));
+    let sig = theme_sig_h.borrow().expect("theme sig");
+    let light = ThemeValues::light();
+    let dark = ThemeValues::dark();
+    let mut is_dark = false;
+    let mut frame = 2u64;
+
+    c.bench_function("reactive_surface_semantic_token_flip_1000_nodes", |b| {
+        b.iter(|| {
+            frame += 1;
+            is_dark = !is_dark;
+            let next = if is_dark { &dark } else { &light };
+            surface.run_in_runtime(|| sig.set(next.clone()));
+            let changes = surface.reconcile(FrameId(frame));
+            black_box(changes.tokens_changed)
+        });
+    });
+}
+
 criterion_group!(
     benches,
     bench_mount_32_rows_nv02,
     bench_steady_state_scalar_and_style_updates_32_nodes,
     bench_keyed_reorder_and_remount_32_rows,
-    bench_event_bubble_4_deep
+    bench_event_bubble_4_deep,
+    bench_semantic_token_flip_1000_nodes
 );
 criterion_main!(benches);

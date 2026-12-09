@@ -431,6 +431,7 @@ impl CompositorScene {
             }
             SceneDirtyKind::LayoutOrTree => {
                 let can_inc = self.initialized && !vp_changed && !plugin_base_epoch_changed
+                    && !changes.tokens_changed
                     && changes.created.is_empty() && changes.removed.is_empty()
                     && changes.children.is_empty() && changes.resources_defined.is_empty()
                     && changes.resources_released.is_empty() && changes.table(Overlay::slot()).is_none()
@@ -438,7 +439,7 @@ impl CompositorScene {
                 if !(can_inc && self.try_sync_layout_delta_commit(env, changes, plugin_dirty_nodes, inspector_heat.as_deref_mut())) {
                     let resp_changed = env.layout_scene.responsive_epoch() != self.last_responsive_epoch;
                     self.stats.layout_tree_syncs += 1;
-                    self.sync_full_tree(env, changes, plugin_dirty_nodes, vp_changed || plugin_base_epoch_changed || resp_changed, false, inspector_heat);
+                    self.sync_full_tree(env, changes, plugin_dirty_nodes, vp_changed || plugin_base_epoch_changed || resp_changed || changes.tokens_changed, false, inspector_heat);
                 }
             }
         }

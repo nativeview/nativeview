@@ -17,7 +17,6 @@ use crate::store::{
     NodeRow, NodeStore, CREATED, DEAD_IN_FREE, DEAD_MASK, DEAD_PENDING_FREE, LIVE,
 };
 use crate::table::{NvTable, Prop, ResProp, ScalarField, StrProp, TableSlot};
-use crate::tokens::{SemanticColorBindings, TokenPaletteId, SEMANTIC_COLOR_COUNT};
 
 /// Non-committing mutation handle: every node, table, and resource edit of a frame. Reached through
 /// a [`Transaction`] (via `Deref`) or [`TempResources::tx`], which must not close the frame while
@@ -182,90 +181,6 @@ impl TxCore<'_> {
     #[inline]
     pub fn store(&self) -> &NodeStore {
         self.store
-    }
-
-    /// Sets or updates the root (`:root`) semantic color palette in O(1) (0 heap allocations once
-    /// initialized). Marks [`crate::ChangeSet::tokens_changed`] when any color changes.
-    #[inline]
-    pub fn set_root_token_palette(
-        &mut self,
-        colors: [nativeview_abi::ColorRgba; SEMANTIC_COLOR_COUNT],
-    ) -> TokenPaletteId {
-        self.store.tokens.set_root_palette(colors)
-    }
-
-    /// Allocates a nested scoped semantic color palette (`[data-nv-theme="..."]`) with an optional
-    /// parent palette (for diff-only Web CSS emission) and optional sanitized attribute identifier.
-    #[inline]
-    pub fn alloc_scoped_token_palette(
-        &mut self,
-        parent: Option<TokenPaletteId>,
-        attr_id: Option<&str>,
-        colors: [nativeview_abi::ColorRgba; SEMANTIC_COLOR_COUNT],
-    ) -> TokenPaletteId {
-        self.store.tokens.alloc_scoped_palette(parent, attr_id, colors)
-    }
-
-    /// Updates an existing root or scoped palette in-place in O(1) with zero heap allocations.
-    /// Returns `true` when at least one semantic color changed.
-    #[inline]
-    pub fn update_token_palette(
-        &mut self,
-        id: TokenPaletteId,
-        colors: [nativeview_abi::ColorRgba; SEMANTIC_COLOR_COUNT],
-    ) -> bool {
-        self.store.tokens.update_palette(id, colors)
-    }
-
-    /// Releases a nested scoped palette on scope disposal.
-    #[inline]
-    pub fn remove_token_palette(&mut self, id: TokenPaletteId) {
-        self.store.tokens.remove_palette(id);
-    }
-
-    /// Attaches scoped palette `id` to anchor `node` (stamps `data-nv-theme` on Web and scopes
-    /// descendant semantic color resolution on Skia/Headless/Native).
-    #[inline]
-    pub fn bind_node_token_palette(&mut self, node: NodeId, id: TokenPaletteId) {
-        if !self.store.is_live(node) {
-            return;
-        }
-        self.store.tokens.bind_node_palette(node, id);
-        let idx = node.node_index();
-        let NodeStore { nodes, touched, .. } = &mut *self.store;
-        touch(&mut nodes[idx], touched, idx, effect::PAINT);
-    }
-
-    /// Detaches any scoped palette from `node`.
-    #[inline]
-    pub fn unbind_node_token_palette(&mut self, node: NodeId) {
-        if !self.store.is_live(node) {
-            return;
-        }
-        self.store.tokens.unbind_node_palette(node);
-        let idx = node.node_index();
-        let NodeStore { nodes, touched, .. } = &mut *self.store;
-        touch(&mut nodes[idx], touched, idx, effect::PAINT);
-    }
-
-    /// Records or clears per-node [`SemanticColorBindings`] (`bg` / `text_color` / `border_color`
-    /// / `outline_color`) in `NodeStore::tokens`.
-    #[inline]
-    pub fn set_semantic_colors(&mut self, node: NodeId, bindings: SemanticColorBindings) {
-        if !self.store.is_live(node) {
-            return;
-        }
-        if self.store.tokens.set_bindings(node, bindings) {
-            let idx = node.node_index();
-            let NodeStore { nodes, touched, .. } = &mut *self.store;
-            touch(&mut nodes[idx], touched, idx, effect::PAINT);
-        }
-    }
-
-    /// Clears all semantic color bindings from `node`.
-    #[inline]
-    pub fn clear_semantic_colors(&mut self, node: NodeId) {
-        self.set_semantic_colors(node, SemanticColorBindings::EMPTY);
     }
 
     /// Allocates a node (detached, no tables).

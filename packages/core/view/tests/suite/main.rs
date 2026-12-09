@@ -11,6 +11,7 @@ mod review_fixes_api;
 mod review_fixes_reactive;
 mod review_fixes_surface;
 mod safe_area;
+mod semantic_tokens;
 mod styling;
 mod styling_regressions;
 mod zero_alloc;

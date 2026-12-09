@@ -12,4 +12,6 @@ mod flex_basis_layout_ext;
 mod media;
 #[cfg(feature = "ssr")]
 mod outline;
+#[cfg(feature = "ssr")]
+mod semantic_tokens;
 mod stylesheet_alloc;

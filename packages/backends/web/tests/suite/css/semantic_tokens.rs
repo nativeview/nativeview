@@ -1,0 +1,195 @@
+//! Slice S7 Web CSS `var(--nv-*)` lowering, `:root` & diff-only nested `[data-nv-theme]`
+//! custom properties, `color-mix(...)` alpha scaling, XSS attribute/selector sanitization,
+//! theme-invariant content-addressed classes, and SSR + streaming parity tests.
+
+use nativeview_abi::ColorRgba;
+use nativeview_backend_web::WebBackend;
+use nativeview_store::{
+    ChangeSet, NodeId, NodeStore, Rgba, SemanticColorBindings, SemanticColorSlot, TokenPaletteId,
+    SEMANTIC_COLOR_COUNT,
+};
+use nativeview_tables::style::semantic::SemanticColor;
+use nativeview_tables::tables::{Typography, Visual};
+
+fn test_palette(base_r: u8, primary: ColorRgba) -> [ColorRgba; SEMANTIC_COLOR_COUNT] {
+    let mut colors = [ColorRgba::rgb(base_r, 0x20, 0x30); SEMANTIC_COLOR_COUNT];
+    colors[SemanticColor::Background.index()] = ColorRgba::rgb(base_r, 0xFA, 0xFC);
+    colors[SemanticColor::Foreground.index()] = ColorRgba::rgb(0x11, 0x18, 0x27);
+    colors[SemanticColor::Primary.index()] = primary;
+    colors[SemanticColor::PrimaryForeground.index()] = ColorRgba::WHITE;
+    colors[SemanticColor::Border.index()] = ColorRgba::rgb(0xCB, 0xD5, 0xE1);
+    colors[SemanticColor::Ring.index()] = primary;
+    colors
+}
+
+#[test]
+fn ssr_emits_root_and_diff_only_scoped_vars_and_var_declarations() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let light = test_palette(0xF8, ColorRgba::rgb(0x25, 0x63, 0xEB));
+    let mut scoped_colors = light;
+    scoped_colors[SemanticColor::Primary.index()] = ColorRgba::rgb(0xE1, 0x1D, 0x48);
+
+    {
+        let mut tx = store.tx();
+        let root_pid = tx.set_root_token_palette(light);
+        let btn = tx.create();
+        let alpha_chip = tx.create();
+        let scoped_card = tx.create();
+        tx.set_children(NodeId::ROOT, &[btn, alpha_chip, scoped_card]);
+
+        // Button bound to primary / primary-foreground / border / ring.
+        tx.edit::<Visual>(btn)
+            .background(Rgba::from(light[SemanticColor::Primary.index()]))
+            .border_width(1.0)
+            .border_color(Rgba::from(light[SemanticColor::Border.index()]))
+            .outline_width(2.0)
+            .outline_color(Rgba::from(light[SemanticColor::Ring.index()]));
+        tx.edit::<Typography>(btn).color(Rgba::WHITE);
+        tx.set_semantic_colors(
+            btn,
+            SemanticColorBindings {
+                background: SemanticColorSlot::role(SemanticColor::Primary.index() as u8),
+                text_color: SemanticColorSlot::role(SemanticColor::PrimaryForeground.index() as u8),
+                border_color: SemanticColorSlot::role(SemanticColor::Border.index() as u8),
+                outline_color: SemanticColorSlot::role(SemanticColor::Ring.index() as u8),
+            },
+        );
+
+        // Alpha-scaled semantic background (`bg-primary/50`).
+        tx.edit::<Visual>(alpha_chip).background(Rgba::new(0x25, 0x63, 0xEB, 128));
+        tx.set_semantic_colors(
+            alpha_chip,
+            SemanticColorBindings {
+                background: SemanticColorSlot::role_alpha(
+                    SemanticColor::Primary.index() as u8,
+                    0.5,
+                ),
+                ..SemanticColorBindings::EMPTY
+            },
+        );
+
+        // Nested scoped theme overriding ONLY `Primary`.
+        let spid = tx.alloc_scoped_token_palette(Some(root_pid), Some("rose-card"), scoped_colors);
+        tx.bind_node_token_palette(scoped_card, spid);
+        tx.edit::<Visual>(scoped_card)
+            .background(Rgba::from(scoped_colors[SemanticColor::Primary.index()]));
+        tx.set_semantic_colors(
+            scoped_card,
+            SemanticColorBindings {
+                background: SemanticColorSlot::role(SemanticColor::Primary.index() as u8),
+                ..SemanticColorBindings::EMPTY
+            },
+        );
+        tx.commit_into(&mut changes);
+    }
+
+    let backend = WebBackend::new();
+    let ssr = backend.render_ssr(&store);
+
+    // 1. `:root` defines `--nv-background`, `--nv-primary`, etc.
+    assert!(ssr.style_css.contains(":root{"), "missing :root palette: {}", ssr.style_css);
+    assert!(ssr.style_css.contains("--nv-primary:#2563eb;"), "{}", ssr.style_css);
+    assert!(ssr.style_css.contains("--nv-background:#f8fafc;"), "{}", ssr.style_css);
+
+    // 2. Scoped theme stamps `data-nv-theme="rose-card"` on HTML and emits ONLY the differing token.
+    assert!(ssr.html.contains("data-nv-theme=\"rose-card\""), "{}", ssr.html);
+    let scoped_rule_start = ssr
+        .style_css
+        .find("[data-nv-theme=\"rose-card\"]{")
+        .expect("missing scoped theme CSS rule");
+    let scoped_rule_end = ssr.style_css[scoped_rule_start..]
+        .find('}')
+        .expect("closing brace")
+        + scoped_rule_start;
+    let scoped_rule = &ssr.style_css[scoped_rule_start..=scoped_rule_end];
+    assert!(scoped_rule.contains("--nv-primary:#e11d48;"), "{scoped_rule}");
+    assert!(
+        !scoped_rule.contains("--nv-background:"),
+        "diff-only scoped theme must omit unchanged parent tokens: {scoped_rule}"
+    );
+
+    // 3. Semantic bindings lower to `var(--nv-*)` and `color-mix(...)`.
+    assert!(ssr.style_css.contains("background:var(--nv-primary);"), "{}", ssr.style_css);
+    assert!(ssr.style_css.contains("color:var(--nv-primary-foreground);"), "{}", ssr.style_css);
+    assert!(ssr.style_css.contains("border:1px solid var(--nv-border);"), "{}", ssr.style_css);
+    assert!(ssr.style_css.contains("outline:2px solid var(--nv-ring);"), "{}", ssr.style_css);
+    assert!(
+        ssr.style_css
+            .contains("background:color-mix(in srgb,var(--nv-primary) 50%,transparent);"),
+        "{}",
+        ssr.style_css
+    );
+
+    // 4. Flipping root palette to Dark keeps every node's HTML class identical (0 DOM mutations!).
+    let dark = test_palette(0x0A, ColorRgba::rgb(0x60, 0xA5, 0xFA));
+    {
+        let mut tx = store.tx();
+        tx.update_token_palette(TokenPaletteId::ROOT, dark);
+        tx.commit_into(&mut changes);
+    }
+    let ssr_dark = backend.render_ssr(&store);
+    assert_eq!(
+        ssr.html, ssr_dark.html,
+        "flipping root TokenTable palette must leave SSR HTML classes 100% identical"
+    );
+    assert!(ssr_dark.style_css.contains("--nv-primary:#60a5fa;"), "{}", ssr_dark.style_css);
+}
+
+#[test]
+fn theme_attr_id_is_xss_safe_and_streaming_ssr_deduplicates_palettes() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let light = test_palette(0xFA, ColorRgba::rgb(0x1D, 0x4E, 0xD8));
+    let mut dark_override = light;
+    dark_override[SemanticColor::Primary.index()] = ColorRgba::rgb(0xF9, 0x73, 0x16);
+
+    let (slot_parent, root_pid) = {
+        let mut tx = store.tx();
+        let root_pid = tx.set_root_token_palette(light);
+        let slot_parent = tx.create();
+        tx.set_children(NodeId::ROOT, &[slot_parent]);
+        tx.commit_into(&mut changes);
+        (slot_parent, root_pid)
+    };
+
+    let backend = WebBackend::new();
+    let mut shell = backend
+        .render_ssr_streaming_shell(&store)
+        .expect("streaming shell");
+    assert!(shell.ssr.style_css.contains(":root{"));
+
+    // Mount a streamed child with an XSS-hostile `theme_id` and render delta chunk.
+    {
+        let mut tx = store.tx();
+        let child = tx.create();
+        tx.set_children(slot_parent, &[child]);
+        let spid = tx.alloc_scoped_token_palette(
+            Some(root_pid),
+            Some("evil\"];}body{display:none}<script>alert(1)</script>"),
+            dark_override,
+        );
+        tx.bind_node_token_palette(child, spid);
+        tx.edit::<Visual>(child).background(Rgba::WHITE);
+        tx.set_semantic_colors(
+            child,
+            SemanticColorBindings {
+                background: SemanticColorSlot::role(SemanticColor::Primary.index() as u8),
+                ..SemanticColorBindings::EMPTY
+            },
+        );
+        tx.commit_into(&mut changes);
+    }
+
+    let delta = backend.render_ssr_subtree_delta(&store, slot_parent, &mut shell.style_tracker);
+    // Delta chunk must NOT duplicate `:root{`, and MUST emit sanitized `[data-nv-theme="..."]`.
+    assert!(
+        !delta.style_css.contains(":root{"),
+        "streaming delta must not re-emit unchanged :root palette: {}",
+        delta.style_css
+    );
+    assert!(delta.style_css.contains("[data-nv-theme=\""), "{}", delta.style_css);
+    assert!(!delta.style_css.contains("<script"), "{}", delta.style_css);
+    assert!(!delta.html.contains("<script"), "{}", delta.html);
+    assert!(!delta.style_css.contains("display:none"), "{}", delta.style_css);
+}
