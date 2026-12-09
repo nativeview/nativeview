@@ -10,12 +10,16 @@ use nativeview_gauge::GaugeValue;
 pub use nativeview_gauge::GaugeStyle;
 pub use nativeview_progress::ProgressValue;
 use nativeview_store::Rgba;
-use nativeview_style::TypedStyle;
+use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaRole, TextAlign};
 use nativeview_view::{
     component, table_value, AriaProps, LeafNode, ModifierList, OptProp, OptTextProp, Prop, View,
 };
 
+use crate::recipes::{
+    merge_slot_and_class, try_use_recipe_theme, GaugeRecipe, GaugeRecipeProps, GaugeSlots,
+    ProgressRecipe, ProgressRecipeProps, ProgressSlots,
+};
 use crate::surface::{SurfaceStyleExt, TypedTextStyle};
 use crate::theme::use_theme;
 
@@ -32,6 +36,8 @@ pub fn Gauge(
     #[prop(default)] value_text: OptTextProp,
     #[prop(default)] tint: OptProp<ColorRgba>,
     #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] class: Prop<StyleSpec>,
+    #[prop(default)] slots: GaugeSlots,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
 ) -> impl View {
@@ -42,7 +48,10 @@ pub fn Gauge(
     let label_copy = label.into_copy();
     let value_text_copy = value_text.into_copy();
     let tint_copy = tint.into_copy();
+    let class_copy = class.into_copy();
     let nv_style = nv_style.into_copy();
+    let recipe_theme = try_use_recipe_theme();
+    let GaugeSlots { root: slot_root } = slots;
 
     let row_prop = Prop::Derived(Box::new(move || GaugeValue {
         value: value_copy.get(),
@@ -59,30 +68,24 @@ pub fn Gauge(
 
     LeafNode::new()
         .test_id(test_id)
+        .data_slot("gauge")
         .aria(
             AriaProps::new()
                 .role(AriaRole::Meter)
                 .label(OptTextProp::Derived(Box::new(move || label_copy.get()))),
         )
         .with(table_value::<GaugeValue, _>(row_prop))
-        .style(move || {
-            let theme = use_theme();
-            let base = if style_copy.get().is_circular() {
-                let dim = theme.scaled_control_px(44.0);
-                TypedStyle::new()
-                    .min_width_px(dim)
-                    .min_height_px(dim)
-                    .flex_shrink(0.0)
-                    .color(theme.text.primary)
-            } else {
-                TypedStyle::new()
-                    .width_pct(100.0)
-                    .min_width_px(0.0)
-                    .min_height_px(theme.scaled_control_px(12.0))
-                    .color(theme.text.primary)
+        .class(move || {
+            let props = GaugeRecipeProps {
+                circular: style_copy.get().is_circular(),
             };
-            base.merge_opt(nv_style.get().as_ref())
+            let resolved = match recipe_theme {
+                Some(sig) => sig.with(|rt| (rt.gauge)(&props)),
+                None => GaugeRecipe.resolve_slots(&props),
+            };
+            merge_slot_and_class(resolved.root, slot_root.clone(), class_copy.get())
         })
+        .style(move || TypedStyle::new().merge_opt(nv_style.get().as_ref()))
         .with(with)
 }
 
@@ -99,6 +102,8 @@ pub fn Progress(
     #[prop(default)] tint: OptProp<ColorRgba>,
     #[prop(default)] accessibility_label: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] class: Prop<StyleSpec>,
+    #[prop(default)] slots: ProgressSlots,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
 ) -> impl View {
@@ -109,7 +114,10 @@ pub fn Progress(
     let start_copy = timer_start_s.into_copy();
     let end_copy = timer_end_s.into_copy();
     let tint_copy = tint.into_copy();
+    let class_copy = class.into_copy();
     let nv_style = nv_style.into_copy();
+    let recipe_theme = try_use_recipe_theme();
+    let ProgressSlots { root: slot_root } = slots;
 
     let row_prop = Prop::Derived(Box::new(move || ProgressValue {
         value: value_copy.get(),
@@ -123,20 +131,24 @@ pub fn Progress(
 
     LeafNode::new()
         .test_id(test_id)
+        .data_slot("progress")
         .aria(
             AriaProps::new()
                 .role(AriaRole::ProgressBar)
                 .label(accessibility_label),
         )
         .with(table_value::<ProgressValue, _>(row_prop))
-        .style(move || {
-            let theme = use_theme();
-            TypedStyle::new()
-                .width_pct(100.0)
-                .min_width_px(0.0)
-                .color(theme.status.accent.solid)
-                .merge_opt(nv_style.get().as_ref())
+        .class(move || {
+            let props = ProgressRecipeProps {
+                indeterminate: indeterminate_copy.get(),
+            };
+            let resolved = match recipe_theme {
+                Some(sig) => sig.with(|rt| (rt.progress)(&props)),
+                None => ProgressRecipe.resolve_slots(&props),
+            };
+            merge_slot_and_class(resolved.root, slot_root.clone(), class_copy.get())
         })
+        .style(move || TypedStyle::new().merge_opt(nv_style.get().as_ref()))
         .with(with)
 }
 

@@ -2,6 +2,7 @@
 //! for core controls, and swappable [`RecipeTheme`] subtree context.
 
 mod controls;
+mod forms;
 #[cfg(feature = "overlays")]
 mod overlays;
 
@@ -21,6 +22,13 @@ pub use controls::{
     InputRecipeProps, InputRecipeResolved, InputRecipeSlots, InputSlots, SwitchRecipe,
     SwitchRecipeProps, SwitchRecipeResolved, SwitchRecipeSlots, SwitchSlots, TabsRecipe,
     TabsRecipeProps, TabsRecipeResolved, TabsRecipeSlots, TabsSlots,
+};
+pub use forms::{
+    GaugeRecipe, GaugeRecipeProps, GaugeRecipeResolved, GaugeRecipeSlots, GaugeSlots,
+    ProgressRecipe, ProgressRecipeProps, ProgressRecipeResolved, ProgressRecipeSlots,
+    ProgressSlots, RadioGroupRecipe, RadioGroupRecipeProps, RadioGroupRecipeResolved,
+    RadioGroupRecipeSlots, RadioGroupSlots, SliderRecipe, SliderRecipeProps, SliderRecipeResolved,
+    SliderRecipeSlots, SliderSlots,
 };
 #[cfg(feature = "overlays")]
 pub use overlays::{
@@ -102,6 +110,14 @@ pub struct RecipeTheme {
     pub switch: RecipeResolver<SwitchRecipeProps, SwitchRecipeSlots>,
     /// Resolver for [`crate::Checkbox`] slots.
     pub checkbox: RecipeResolver<CheckboxRecipeProps, CheckboxRecipeSlots>,
+    /// Resolver for [`crate::Slider`] and [`crate::RangeSlider`] slots.
+    pub slider: RecipeResolver<SliderRecipeProps, SliderRecipeSlots>,
+    /// Resolver for [`crate::RadioGroup`] slots.
+    pub radio_group: RecipeResolver<RadioGroupRecipeProps, RadioGroupRecipeSlots>,
+    /// Resolver for [`crate::Progress`] slots.
+    pub progress: RecipeResolver<ProgressRecipeProps, ProgressRecipeSlots>,
+    /// Resolver for [`crate::Gauge`] slots.
+    pub gauge: RecipeResolver<GaugeRecipeProps, GaugeRecipeSlots>,
     /// Resolver for [`crate::Select`] slots.
     #[cfg(feature = "overlays")]
     pub select: RecipeResolver<SelectRecipeProps, SelectRecipeSlots>,
@@ -149,6 +165,10 @@ static DEFAULT_RECIPE_THEME: LazyLock<RecipeTheme> = LazyLock::new(|| RecipeThem
     tabs: Arc::new(|props| TabsRecipe.resolve_slots(props)),
     switch: Arc::new(|props| SwitchRecipe.resolve_slots(props)),
     checkbox: Arc::new(|props| CheckboxRecipe.resolve_slots(props)),
+    slider: Arc::new(|props| SliderRecipe.resolve_slots(props)),
+    radio_group: Arc::new(|props| RadioGroupRecipe.resolve_slots(props)),
+    progress: Arc::new(|props| ProgressRecipe.resolve_slots(props)),
+    gauge: Arc::new(|props| GaugeRecipe.resolve_slots(props)),
     #[cfg(feature = "overlays")]
     select: Arc::new(|props| SelectRecipe.resolve_slots(props)),
     #[cfg(feature = "overlays")]
@@ -243,6 +263,10 @@ impl_recipe_theme_builders! {
     tabs => (with_tabs_recipe, extend_tabs, TabsRecipeProps, TabsRecipeSlots, "[`crate::TabsRoot`]"),
     switch => (with_switch_recipe, extend_switch, SwitchRecipeProps, SwitchRecipeSlots, "[`crate::Switch`]"),
     checkbox => (with_checkbox_recipe, extend_checkbox, CheckboxRecipeProps, CheckboxRecipeSlots, "[`crate::Checkbox`]"),
+    slider => (with_slider_recipe, extend_slider, SliderRecipeProps, SliderRecipeSlots, "[`crate::Slider`]"),
+    radio_group => (with_radio_group_recipe, extend_radio_group, RadioGroupRecipeProps, RadioGroupRecipeSlots, "[`crate::RadioGroup`]"),
+    progress => (with_progress_recipe, extend_progress, ProgressRecipeProps, ProgressRecipeSlots, "[`crate::Progress`]"),
+    gauge => (with_gauge_recipe, extend_gauge, GaugeRecipeProps, GaugeRecipeSlots, "[`crate::Gauge`]"),
     #[cfg(feature = "overlays")]
     select => (with_select_recipe, extend_select, SelectRecipeProps, SelectRecipeSlots, "[`crate::Select`]"),
     #[cfg(feature = "overlays")]

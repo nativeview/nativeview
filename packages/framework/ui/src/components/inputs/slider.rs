@@ -6,10 +6,9 @@
 
 use std::borrow::Cow;
 
-use nativeview_abi::{FlexAlign, InteractionEvent};
+use nativeview_abi::InteractionEvent;
 use nativeview_reactive::{untrack, Callback, CopyProp};
-use nativeview_style::TypedStyle;
-use nativeview_tables::StylePatchExt;
+use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaLive, AriaOrientation, AriaRole};
 use nativeview_tables::LayoutDirection;
 use nativeview_view::{
@@ -18,9 +17,8 @@ use nativeview_view::{
 };
 
 use crate::components::control_chrome::{
-    control_desc_style, control_label_style, control_value_style, join_describedby,
-    slider_fill_style, slider_rail_style, slider_thumb_style, slider_track_style, use_is_rtl,
-    SliderMetrics,
+    join_describedby, slider_fill_style, slider_rail_style, slider_thumb_style, slider_track_style,
+    use_is_rtl, SliderMetrics,
 };
 use crate::components::form_view::{use_form_value, HiddenInput};
 use crate::components::interactive::{custom_event_f64, use_instance_id, InteractionProps};
@@ -31,6 +29,9 @@ use crate::components::tooltip::{
     merge_aria_describedby, use_tooltip_trigger, TooltipTriggerContext,
 };
 use crate::focus::Orientation;
+use crate::recipes::{
+    merge_slot_and_class, try_use_recipe_theme, SliderRecipe, SliderRecipeProps, SliderSlots,
+};
 use crate::theme::use_theme;
 
 /// Accessible single-value slider (`role="slider"` on the capturing track,
@@ -57,6 +58,8 @@ pub fn Slider(
     #[prop(default)] aria_describedby: OptTextProp,
     #[prop(default)] accessibility_label: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] class: Prop<StyleSpec>,
+    #[prop(default)] slots: SliderSlots,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
 ) -> impl View {
@@ -78,7 +81,31 @@ pub fn Slider(
     let aria_desc_copy = aria_describedby.into_copy();
     let a11y_copy = accessibility_label.into_copy();
     let tid_copy = test_id.into_copy();
+    let class_copy = class.into_copy();
     let nv_style_copy = nv_style.into_copy();
+    let recipe_theme = try_use_recipe_theme();
+    let SliderSlots {
+        root: slot_root,
+        label: slot_label,
+        value: slot_value,
+        track: slot_track,
+        rail: slot_rail,
+        fill: slot_fill,
+        thumb: slot_thumb,
+        helper: slot_helper,
+        error: slot_error,
+    } = slots;
+
+    let resolve_slider = move || {
+        let props = SliderRecipeProps {
+            vertical: orientation_copy.get() == Orientation::Vertical,
+            disabled: disabled_copy.get(),
+        };
+        match recipe_theme {
+            Some(sig) => sig.with(|rt| (rt.slider)(&props)),
+            None => SliderRecipe.resolve_slots(&props),
+        }
+    };
 
     let id_init = untrack(|| id_copy.get()).map(Cow::into_owned);
     let tid_init = untrack(|| tid_copy.get()).map(Cow::into_owned);
@@ -141,6 +168,8 @@ pub fn Slider(
         move || {
             let lid = label_id_header.clone();
             let vtid = value_tid.clone();
+            let sl = slot_label.clone();
+            let sv = slot_value.clone();
             ScaledRow::builder()
                 .nv_style(TypedStyle::new().flex_shrink(0.0))
                 .children((
@@ -148,27 +177,25 @@ pub fn Slider(
                         move || label_copy.get().is_some(),
                         move || {
                             let lid = lid.clone();
+                            let sl = sl.clone();
                             Text(move || label_copy.get().unwrap_or(Cow::Borrowed("")))
                                 .debug_id(lid.clone())
                                 .test_id(lid)
-                                .style(move || {
-                                    let theme = use_theme();
-                                    control_label_style(&theme, disabled_copy.get())
-                                })
+                                .data_slot("slider-label")
+                                .class(move || resolve_slider().label.merge(sl.clone()))
                         },
                     ),
                     Show::new(show_value_copy, move || {
                         let vtid = vtid.clone();
+                        let sv = sv.clone();
                         Text(move || {
                             value_text_copy
                                 .get()
                                 .unwrap_or_else(|| Cow::Owned(range.get().format(current.get())))
                         })
                         .test_id(vtid)
-                        .style(move || {
-                            let theme = use_theme();
-                            control_value_style(&theme, disabled_copy.get())
-                        })
+                        .data_slot("slider-value")
+                        .class(move || resolve_slider().value.merge(sv.clone()))
                     }),
                 ))
                 .build()
@@ -202,62 +229,50 @@ pub fn Slider(
         move || error_copy.get().is_some(),
         move || {
             let eid = error_id_str.clone();
+            let se = slot_error.clone();
             Text(move || error_copy.get().unwrap_or(Cow::Borrowed("")))
                 .debug_id(eid.clone())
                 .test_id(eid)
+                .data_slot("slider-error")
                 .aria(
                     AriaProps::new()
                         .role(AriaRole::Alert)
                         .live(AriaLive::Assertive),
                 )
-                .style(move || {
-                    let theme = use_theme();
-                    control_desc_style(&theme, true).flex_shrink(0.0)
-                })
+                .class(move || resolve_slider().error.merge(se.clone()))
         },
     )
     .fallback(move || {
         let hid = helper_id_str.clone();
+        let sh = slot_helper.clone();
         Show::new(
             move || helper_copy.get().is_some(),
             move || {
                 let hid = hid.clone();
+                let sh = sh.clone();
                 Text(move || helper_copy.get().unwrap_or(Cow::Borrowed("")))
                     .debug_id(hid.clone())
                     .test_id(hid)
-                    .style(move || {
-                        let theme = use_theme();
-                        control_desc_style(&theme, false).flex_shrink(0.0)
-                    })
+                    .data_slot("slider-helper")
+                    .class(move || resolve_slider().helper.merge(sh.clone()))
             },
         )
     });
 
     Node::new()
         .test_id(base_id)
+        .data_slot("slider")
         .with(with)
-        .style(move || {
-            let theme = use_theme();
-            let base = if orientation_copy.get() == Orientation::Vertical {
-                TypedStyle::new()
-                    .flex_col()
-                    .gap(theme.spacing.xs)
-                    .align_items(FlexAlign::Center)
-                    .min_width_px(0.0)
-            } else {
-                TypedStyle::new()
-                    .flex_col()
-                    .gap(theme.spacing.xs)
-                    .width_pct(100.0)
-                    .min_width_px(0.0)
-            };
-            base.merge_opt(nv_style_copy.get().as_ref())
+        .class(move || {
+            merge_slot_and_class(resolve_slider().root, slot_root.clone(), class_copy.get())
         })
+        .style(move || TypedStyle::new().merge_opt(nv_style_copy.get().as_ref()))
         .child(header_view)
         .child(
             Node::new()
                 .debug_id(track_id)
                 .test_id(track_tid)
+                .data_slot("slider-track")
                 .aria(
                     AriaProps::new()
                         .role(AriaRole::Slider)
@@ -295,13 +310,13 @@ pub fn Slider(
                         .focusable(true)
                         .tab_index(move || Some(if disabled_copy.get() { -1i16 } else { 0i16 })),
                 )
+                .class(move || resolve_slider().track.merge(slot_track.clone()))
                 .style(move || {
                     let theme = use_theme();
                     let m = SliderMetrics::new(&theme);
                     let is_vertical = orientation_copy.get() == Orientation::Vertical;
                     let constrained_h =
                         nv_style_copy.get().is_some_and(|s| s.explicit_points_size().1.is_some());
-                    let focus_border = theme.border.focus;
                     slider_track_style(
                         &theme,
                         m,
@@ -310,7 +325,6 @@ pub fn Slider(
                         disabled_copy.get(),
                         tip_ctx,
                     )
-                        .on_focus_visible_with(|p| p.outline(2.0, focus_border).outline_offset(2.0))
                 })
                 .on_focus(move |_| {
                     TooltipTriggerContext::notify_focus(tip_ctx, untrack(|| disabled_copy.get()));
@@ -360,36 +374,50 @@ pub fn Slider(
                 })
                 .child(
                     Node::new()
+                        .data_slot("slider-rail")
+                        .class(move || resolve_slider().rail.merge(slot_rail.clone()))
                         .style(move || {
                             let theme = use_theme();
                             let m = SliderMetrics::new(&theme);
                             let is_vertical = orientation_copy.get() == Orientation::Vertical;
                             slider_rail_style(&theme, m, is_vertical)
                         })
-                        .child(Node::new().style(move || {
+                        .child(
+                            Node::new()
+                                .data_slot("slider-fill")
+                                .class(move || resolve_slider().fill.merge(slot_fill.clone()))
+                                .style(move || {
+                                    let theme = use_theme();
+                                    let is_vertical =
+                                        orientation_copy.get() == Orientation::Vertical;
+                                    let is_rtl = use_is_rtl(direction_copy.get());
+                                    let pct = range.get().percent(current.get());
+                                    slider_fill_style(&theme, 0.0, pct, is_vertical, is_rtl)
+                                }),
+                        ),
+                )
+                .child(
+                    Node::new()
+                        .test_id(thumb_tid)
+                        .data_slot("slider-thumb")
+                        .class(move || resolve_slider().thumb.merge(slot_thumb.clone()))
+                        .style(move || {
                             let theme = use_theme();
+                            let m = SliderMetrics::new(&theme);
                             let is_vertical = orientation_copy.get() == Orientation::Vertical;
                             let is_rtl = use_is_rtl(direction_copy.get());
                             let pct = range.get().percent(current.get());
-                            slider_fill_style(&theme, 0.0, pct, is_vertical, is_rtl)
-                        })),
-                )
-                .child(Node::new().test_id(thumb_tid).style(move || {
-                    let theme = use_theme();
-                    let m = SliderMetrics::new(&theme);
-                    let is_vertical = orientation_copy.get() == Orientation::Vertical;
-                    let is_rtl = use_is_rtl(direction_copy.get());
-                    let pct = range.get().percent(current.get());
-                    slider_thumb_style(
-                        &theme,
-                        m,
-                        pct,
-                        is_vertical,
-                        is_rtl,
-                        disabled_copy.get(),
-                        tip_ctx,
-                    )
-                })),
+                            slider_thumb_style(
+                                &theme,
+                                m,
+                                pct,
+                                is_vertical,
+                                is_rtl,
+                                disabled_copy.get(),
+                                tip_ctx,
+                            )
+                        }),
+                ),
         )
         .child(hidden_field)
         .child(desc_view)

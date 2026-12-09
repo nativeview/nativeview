@@ -7,7 +7,7 @@ use std::borrow::Cow;
 
 use nativeview_abi::InteractionEvent;
 use nativeview_reactive::{untrack, Callback, CopyProp, StoredValue};
-use nativeview_style::TypedStyle;
+use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaOrientation, AriaRole};
 use nativeview_tables::LayoutDirection;
 use nativeview_view::{
@@ -16,8 +16,8 @@ use nativeview_view::{
 };
 
 use crate::components::control_chrome::{
-    control_label_style, control_value_style, slider_fill_style, slider_rail_style,
-    slider_thumb_style, slider_track_style, use_is_rtl, SliderMetrics,
+    slider_fill_style, slider_rail_style, slider_thumb_style, slider_track_style, use_is_rtl,
+    SliderMetrics,
 };
 use crate::components::form_view::{use_form_value_pair, HiddenInput};
 use crate::components::interactive::{custom_event_f64, use_instance_id, InteractionProps};
@@ -28,6 +28,9 @@ use crate::components::slider_state::{
 };
 use crate::components::tooltip::{
     merge_aria_describedby, use_tooltip_trigger, TooltipTriggerContext,
+};
+use crate::recipes::{
+    merge_slot_and_class, try_use_recipe_theme, SliderRecipe, SliderRecipeProps, SliderSlots,
 };
 use crate::theme::use_theme;
 
@@ -112,6 +115,8 @@ pub fn RangeSlider(
     #[prop(default = false)] disabled: Prop<bool>,
     #[prop(default)] id: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] class: Prop<StyleSpec>,
+    #[prop(default)] slots: SliderSlots,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
 ) -> impl View {
@@ -129,7 +134,30 @@ pub fn RangeSlider(
     let show_value_copy = show_value.into_copy();
     let direction_copy = direction.into_copy();
     let disabled_copy = disabled.into_copy();
+    let class_copy = class.into_copy();
     let nv_style_copy = nv_style.into_copy();
+    let recipe_theme = try_use_recipe_theme();
+    let SliderSlots {
+        root: slot_root,
+        label: slot_label,
+        value: slot_value,
+        track: slot_track,
+        rail: slot_rail,
+        fill: slot_fill,
+        thumb: slot_thumb,
+        ..
+    } = slots;
+
+    let resolve_slider = move || {
+        let props = SliderRecipeProps {
+            vertical: false,
+            disabled: disabled_copy.get(),
+        };
+        match recipe_theme {
+            Some(sig) => sig.with(|rt| (rt.slider)(&props)),
+            None => SliderRecipe.resolve_slots(&props),
+        }
+    };
 
     let id_init = untrack(|| id.get()).map(Cow::into_owned);
     let tid_init = untrack(|| test_id.get()).map(Cow::into_owned);
@@ -208,33 +236,33 @@ pub fn RangeSlider(
         move || {
             let lid = label_id_header.clone();
             let vtid = value_tid.clone();
+            let sl = slot_label.clone();
+            let sv = slot_value.clone();
             ScaledRow::builder()
                 .children((
                     Show::new(
                         move || label_copy.get().is_some(),
                         move || {
                             let lid = lid.clone();
+                            let sl = sl.clone();
                             Text(move || label_copy.get().unwrap_or(Cow::Borrowed("")))
                                 .debug_id(lid.clone())
                                 .test_id(lid)
-                                .style(move || {
-                                    let theme = use_theme();
-                                    control_label_style(&theme, disabled_copy.get())
-                                })
+                                .data_slot("range-slider-label")
+                                .class(move || resolve_slider().label.merge(sl.clone()))
                         },
                     ),
                     Show::new(show_value_copy, move || {
                         let vtid = vtid.clone();
+                        let sv = sv.clone();
                         Text(move || {
                             let r = range.get();
                             let (lo, hi) = normalized.get();
                             format!("{} – {}", r.format(lo), r.format(hi))
                         })
                         .test_id(vtid)
-                        .style(move || {
-                            let theme = use_theme();
-                            control_value_style(&theme, disabled_copy.get())
-                        })
+                        .data_slot("range-slider-value")
+                        .class(move || resolve_slider().value.merge(sv.clone()))
                     }),
                 ))
                 .build()
@@ -258,22 +286,21 @@ pub fn RangeSlider(
             .build()
     });
 
+    let slot_thumb_high = slot_thumb.clone();
     Node::new()
         .test_id(base_id)
+        .data_slot("range-slider")
         .with(with)
-        .style(move || {
-            let theme = use_theme();
-            TypedStyle::new()
-                .flex_col()
-                .gap(theme.spacing.xs)
-                .width_pct(100.0)
-                .min_width_px(0.0)
-                .merge_opt(nv_style_copy.get().as_ref())
+        .class(move || {
+            merge_slot_and_class(resolve_slider().root, slot_root.clone(), class_copy.get())
         })
+        .style(move || TypedStyle::new().merge_opt(nv_style_copy.get().as_ref()))
         .child(header_view)
         .child(
             Node::new()
                 .test_id(track_tid)
+                .data_slot("range-slider-track")
+                .class(move || resolve_slider().track.merge(slot_track.clone()))
                 .style(move || {
                     let theme = use_theme();
                     let m = SliderMetrics::new(&theme);
@@ -327,30 +354,39 @@ pub fn RangeSlider(
                 })
                 .child(
                     Node::new()
+                        .data_slot("range-slider-rail")
+                        .class(move || resolve_slider().rail.merge(slot_rail.clone()))
                         .style(move || {
                             let theme = use_theme();
                             let m = SliderMetrics::new(&theme);
                             slider_rail_style(&theme, m, false)
                         })
-                        .child(Node::new().style(move || {
-                            let theme = use_theme();
-                            let is_rtl = use_is_rtl(direction_copy.get());
-                            let r = range.get();
-                            let (lo, hi) = normalized.get();
-                            let low_pct = r.percent(lo);
-                            let high_pct = r.percent(hi);
-                            slider_fill_style(
-                                &theme,
-                                low_pct,
-                                (high_pct - low_pct).max(0.0),
-                                false,
-                                is_rtl,
-                            )
-                        })),
+                        .child(
+                            Node::new()
+                                .data_slot("range-slider-fill")
+                                .class(move || resolve_slider().fill.merge(slot_fill.clone()))
+                                .style(move || {
+                                    let theme = use_theme();
+                                    let is_rtl = use_is_rtl(direction_copy.get());
+                                    let r = range.get();
+                                    let (lo, hi) = normalized.get();
+                                    let low_pct = r.percent(lo);
+                                    let high_pct = r.percent(hi);
+                                    slider_fill_style(
+                                        &theme,
+                                        low_pct,
+                                        (high_pct - low_pct).max(0.0),
+                                        false,
+                                        is_rtl,
+                                    )
+                                }),
+                        ),
                 )
                 .child(
                     Node::new()
                         .test_id(low_tid)
+                        .data_slot("range-slider-thumb-low")
+                        .class(move || resolve_slider().thumb.merge(slot_thumb.clone()))
                         .aria(
                             AriaProps::new()
                                 .role(AriaRole::Slider)
@@ -418,6 +454,8 @@ pub fn RangeSlider(
                 .child(
                     Node::new()
                         .test_id(high_tid)
+                        .data_slot("range-slider-thumb-high")
+                        .class(move || resolve_slider().thumb.merge(slot_thumb_high.clone()))
                         .aria(
                             AriaProps::new()
                                 .role(AriaRole::Slider)

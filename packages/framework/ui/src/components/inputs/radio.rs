@@ -6,12 +6,10 @@
 use std::borrow::Cow;
 use std::rc::Rc;
 
-use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify, InteractionEvent};
+use nativeview_abi::InteractionEvent;
 use nativeview_reactive::{untrack, Callback, Memo, ReadSignal};
-use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{
-    AriaLive, AriaOrientation, AriaRole, AriaTriState, FlexWrap, Interaction, TextAlign,
-};
+use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
+use nativeview_tables::tables::{AriaLive, AriaOrientation, AriaRole, AriaTriState, Interaction};
 use nativeview_tables::LayoutDirection;
 use nativeview_view::{
     component, AriaProps, For, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
@@ -19,16 +17,17 @@ use nativeview_view::{
 };
 
 use crate::components::actions::{PressActivationKeys, Pressable};
-use crate::components::control_chrome::{control_desc_style, control_label_style, use_is_rtl};
+use crate::components::control_chrome::use_is_rtl;
 use crate::components::form_view::{use_choice_form_value, HiddenInput};
-use crate::components::interactive::{use_instance_id, with_pressable_states, InteractionProps};
+use crate::components::interactive::{use_instance_id, InteractionProps};
 use crate::components::listbox::{
     first_enabled_index, last_enabled_index, step_enabled_index, ListOption,
 };
-use crate::components::roles::radio_colors;
 use crate::focus::Orientation;
-use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
-use crate::theme::use_theme;
+use crate::recipes::{
+    merge_slot_and_class, try_use_recipe_theme, RadioGroupRecipe, RadioGroupRecipeProps,
+    RadioGroupSlots,
+};
 
 /// Next selected index for a radio-group navigation `key` from `current` (wrapping, skipping
 /// disabled; `ArrowLeft` / `ArrowRight` mirrored under RTL). `None` for non-navigation keys.
@@ -78,6 +77,8 @@ pub fn RadioGroup(
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] accessibility_label: OptTextProp,
     #[prop(default)] aria_describedby: OptTextProp,
+    #[prop(default)] class: Prop<StyleSpec>,
+    #[prop(default)] slots: RadioGroupSlots,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
 ) -> impl View {
@@ -93,7 +94,25 @@ pub fn RadioGroup(
     let tid_copy = test_id.into_copy();
     let a11y_copy = accessibility_label.into_copy();
     let aria_desc_copy = aria_describedby.into_copy();
+    let class_copy = class.into_copy();
     let nv_style_copy = nv_style.into_copy();
+    let recipe_theme = try_use_recipe_theme();
+    let RadioGroupSlots {
+        root: slot_root,
+        label: slot_label,
+        list: slot_list,
+        option: slot_option,
+        ring: slot_ring,
+        dot: slot_dot,
+        option_label: slot_option_label,
+        helper: slot_helper,
+        error: slot_error,
+    } = slots;
+
+    let resolve_rg = move |props: &RadioGroupRecipeProps| match recipe_theme {
+        Some(sig) => sig.with(|rt| (rt.radio_group)(props)),
+        None => RadioGroupRecipe.resolve_slots(props),
+    };
 
     use_choice_form_value(name.clone(), value_copy, options_copy, on_change);
 
@@ -144,12 +163,17 @@ pub fn RadioGroup(
         move || label_copy.get().is_some(),
         move || {
             let lid = label_id_for_view.clone();
+            let sl = slot_label.clone();
             Text(move || label_copy.get().unwrap_or(Cow::Borrowed("")))
                 .debug_id(lid.clone())
                 .test_id(lid)
-                .style(move || {
-                    let theme = use_theme();
-                    control_label_style(&theme, disabled_copy.get())
+                .data_slot("radio-group-label")
+                .class(move || {
+                    let props = RadioGroupRecipeProps {
+                        disabled: disabled_copy.get(),
+                        ..RadioGroupRecipeProps::default()
+                    };
+                    resolve_rg(&props).label.merge(sl.clone())
                 })
         },
     );
@@ -194,6 +218,10 @@ pub fn RadioGroup(
                 })
                 .disabled(move || disabled_copy.get() || row.with(|(_, o)| o.disabled))
                 .aria_describedby(OptTextProp::Derived(Box::new(move || aria_desc_copy.get())))
+                .slot_option(slot_option.clone())
+                .slot_ring(slot_ring.clone())
+                .slot_dot(slot_dot.clone())
+                .slot_option_label(slot_option_label.clone())
                 .on_select(on_select)
                 .on_nav(on_nav)
                 .build()
@@ -210,53 +238,62 @@ pub fn RadioGroup(
         move || error_copy.get().is_some(),
         move || {
             let eid = error_id_str.clone();
+            let se = slot_error.clone();
             Text(move || error_copy.get().unwrap_or(Cow::Borrowed("")))
                 .debug_id(eid.clone())
                 .test_id(eid)
+                .data_slot("radio-group-error")
                 .aria(
                     AriaProps::new()
                         .role(AriaRole::Alert)
                         .live(AriaLive::Assertive),
                 )
-                .style(move || {
-                    let theme = use_theme();
-                    control_desc_style(&theme, true)
+                .class(move || {
+                    resolve_rg(&RadioGroupRecipeProps::default())
+                        .error
+                        .merge(se.clone())
                 })
         },
     )
     .fallback(move || {
         let hid = helper_id_str.clone();
+        let sh = slot_helper.clone();
         Show::new(
             move || helper_copy.get().is_some(),
             move || {
                 let hid = hid.clone();
+                let sh = sh.clone();
                 Text(move || helper_copy.get().unwrap_or(Cow::Borrowed("")))
                     .debug_id(hid.clone())
                     .test_id(hid)
-                    .style(move || {
-                        let theme = use_theme();
-                        control_desc_style(&theme, false)
+                    .data_slot("radio-group-helper")
+                    .class(move || {
+                        resolve_rg(&RadioGroupRecipeProps::default())
+                            .helper
+                            .merge(sh.clone())
                     })
             },
         )
     });
 
     Node::new()
+        .data_slot("radio-group")
         .with(with)
-        .style(move || {
-            let theme = use_theme();
-            TypedStyle::new()
-                .flex_col()
-                .gap(theme.spacing.xs)
-                .min_width_px(0.0)
-                .merge_opt(nv_style_copy.get().as_ref())
+        .class(move || {
+            merge_slot_and_class(
+                resolve_rg(&RadioGroupRecipeProps::default()).root,
+                slot_root.clone(),
+                class_copy.get(),
+            )
         })
+        .style(move || TypedStyle::new().merge_opt(nv_style_copy.get().as_ref()))
         .child(label_view)
         .child(hidden_field)
         .child(
             Node::new()
                 .debug_id(group_id)
                 .test_id(group_tid)
+                .data_slot("radio-group-list")
                 .aria(
                     AriaProps::new()
                         .role(AriaRole::RadioGroup)
@@ -297,17 +334,12 @@ pub fn RadioGroup(
                         .disabled(disabled_copy)
                         .roving_focus_group(true),
                 )
-                .style(move || {
-                    let theme = use_theme();
-                    match orientation_copy.get() {
-                        Orientation::Horizontal => TypedStyle::new()
-                            .flex_row()
-                            .flex_wrap(FlexWrap::Wrap)
-                            .align_items(FlexAlign::Center)
-                            .gap(theme.spacing.md),
-                        Orientation::Vertical => TypedStyle::new().flex_col().gap(theme.spacing.xs),
-                    }
-                    .min_width_px(0.0)
+                .class(move || {
+                    let props = RadioGroupRecipeProps {
+                        horizontal: orientation_copy.get() == Orientation::Horizontal,
+                        ..RadioGroupRecipeProps::default()
+                    };
+                    resolve_rg(&props).list.merge(slot_list.clone())
                 })
                 .child(items_list),
         )
@@ -325,6 +357,10 @@ fn RadioOption(
     tab_stop: Prop<bool>,
     disabled: Prop<bool>,
     #[prop(default)] aria_describedby: OptTextProp,
+    #[prop(default)] slot_option: StyleSpec,
+    #[prop(default)] slot_ring: StyleSpec,
+    #[prop(default)] slot_dot: StyleSpec,
+    #[prop(default)] slot_option_label: StyleSpec,
     on_select: Callback<String>,
     on_nav: Callback<(usize, &'static str)>,
 ) -> impl View {
@@ -333,77 +369,31 @@ fn RadioOption(
     let checked = checked.into_copy();
     let tab_stop = tab_stop.into_copy();
     let disabled = disabled.into_copy();
+    let recipe_theme = try_use_recipe_theme();
+    let resolve_opt = move || {
+        let props = RadioGroupRecipeProps {
+            checked: checked.get(),
+            disabled: disabled.get(),
+            ..RadioGroupRecipeProps::default()
+        };
+        match recipe_theme {
+            Some(sig) => sig.with(|rt| (rt.radio_group)(&props)),
+            None => RadioGroupRecipe.resolve_slots(&props),
+        }
+    };
 
     let press_val = value.clone();
     let key_val = value;
 
     let ring = Node::new()
-        .style(move || {
-            let theme = use_theme();
-            let (ring_c, _) = radio_colors(&theme, checked.get());
-            let ring_dim = theme.scaled_control_px(20.0);
-            TypedStyle::new()
-                .min_width_px(ring_dim)
-                .min_height_px(ring_dim)
-                .flex_shrink(0.0)
-                .justify_content(FlexJustify::Center)
-                .align_items(FlexAlign::Center)
-                .surface(TypedSurfaceStyle {
-                    background: ring_c.bg,
-                    border_width: ring_c.border_width,
-                    border_color: ring_c.border,
-                    border_radius: theme.radius.full,
-                    opacity: 1.0,
-                    box_shadow: None,
-                })
-        })
+        .data_slot("radio-group-ring")
+        .class(move || resolve_opt().ring.merge(slot_ring.clone()))
         .child(Show::new(checked, move || {
-            Node::new().style(move || {
-                let theme = use_theme();
-                let (_, dot) = radio_colors(&theme, checked.get());
-                let ring_dim = theme.scaled_control_px(20.0);
-                let dot_dim = (ring_dim * 0.45).round().max(8.0);
-                TypedStyle::new()
-                    .min_width_px(dot_dim)
-                    .min_height_px(dot_dim)
-                    .flex_shrink(0.0)
-                    .justify_content(FlexJustify::Center)
-                    .align_items(FlexAlign::Center)
-                    .surface(TypedSurfaceStyle {
-                        background: dot,
-                        border_width: 0.0,
-                        border_color: ColorRgba::TRANSPARENT,
-                        border_radius: theme.radius.full,
-                        opacity: 1.0,
-                        box_shadow: None,
-                    })
-            })
+            let sd = slot_dot.clone();
+            Node::new()
+                .data_slot("radio-group-dot")
+                .class(move || resolve_opt().dot.merge(sd.clone()))
         }));
-
-    let option_style = move || {
-        let theme = use_theme();
-        let dis = disabled.get();
-        with_pressable_states(
-            TypedStyle::new()
-                .flex_row()
-                .align_items(FlexAlign::Center)
-                .min_width_px(0.0)
-                .min_height_px(theme.scaled_control_px(28.0))
-                .gap(theme.spacing.sm)
-                .padding_xy(theme.spacing.xs, 2.0)
-                .surface(TypedSurfaceStyle {
-                    background: ColorRgba::TRANSPARENT,
-                    border_width: 0.0,
-                    border_color: ColorRgba::TRANSPARENT,
-                    border_radius: theme.radius.sm,
-                    opacity: if dis { 0.5 } else { 1.0 },
-                    box_shadow: None,
-                }),
-            &theme,
-            ColorRgba::TRANSPARENT,
-            dis,
-        )
-    };
 
     let mut key_mods = ModifierList::new();
     key_mods.push(WhenModifier::new(
@@ -445,24 +435,14 @@ fn RadioOption(
         },
     ));
 
-    let label_text = Text(move || label.get()).style(move || {
-        let theme = use_theme();
-        TypedStyle::new()
-            .flex_shrink(1.0)
-            .min_width_px(0.0)
-            .line_height_ratio(theme.typography.body.line_height)
-            .text_style(TypedTextStyle {
-                color: theme.text.primary,
-                font_size: theme.typography.body.size,
-                font_weight: 400,
-                text_align: TextAlign::Left,
-                opacity: 1.0,
-            })
-    });
+    let label_text = Text(move || label.get())
+        .data_slot("radio-group-option-label")
+        .class(move || resolve_opt().option_label.merge(slot_option_label.clone()));
 
     Pressable::builder()
         .id(item_id.clone())
         .test_id(item_id)
+        .data_slot("radio-group-option")
         .aria_role(AriaRole::Radio)
         .accessibility_label(OptTextProp::Derived(Box::new(move || Some(label.get()))))
         .aria_checked(OptProp::Derived(Box::new(move || {
@@ -482,7 +462,9 @@ fn RadioOption(
             })
         })))
         .activation_keys(PressActivationKeys::None)
-        .nv_style(OptProp::Derived(Box::new(move || Some(option_style()))))
+        .class(Prop::Derived(Box::new(move || {
+            resolve_opt().option.merge(slot_option.clone())
+        })))
         .on_press(move |()| {
             if !untrack(|| disabled.get()) {
                 let _ = on_select.try_call(press_val.clone());

@@ -11,7 +11,7 @@ use nativeview_abi::InteractionEvent;
 use nativeview_interop::traits::{use_trait, Locale};
 use nativeview_reactive::CopyProp;
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind, TextAlign};
+use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind};
 use nativeview_tables::LayoutDirection;
 use nativeview_view::{
     AnyView, AriaProps, IntoOptTextProp, IntoProp, IntoTextProp, Node, Prop, Text,
@@ -20,9 +20,9 @@ use nativeview_view::{
 #[cfg(not(target_arch = "wasm32"))]
 use super::actions::is_activation_key;
 use crate::components::interactive::{with_pressable_states, InteractionProps};
-use crate::components::roles::{error_text, slider_colors};
+use crate::components::roles::slider_colors;
 use crate::components::tooltip::{apply_tooltip_disabled_pointer_events, TooltipTriggerContext};
-use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
+use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle};
 use crate::theme::{use_theme, Theme};
 
 /// Effective RTL: an explicit `direction` prop wins over the ambient [`Locale`].
@@ -33,50 +33,6 @@ pub(crate) fn use_is_rtl(direction: Option<LayoutDirection>) -> bool {
         Some(LayoutDirection::Ltr) => false,
         None => ambient,
     }
-}
-
-fn control_text_style(
-    theme: &Theme,
-    color: ColorRgba,
-    weight: u16,
-    align: TextAlign,
-    dim: bool,
-) -> TypedStyle {
-    TypedStyle::new()
-        .min_width_px(0.0)
-        .line_height_ratio(theme.typography.ui.line_height)
-        .text_style(TypedTextStyle {
-            color,
-            font_size: theme.typography.ui.size,
-            font_weight: weight,
-            text_align: align,
-            opacity: if dim { 0.6 } else { 1.0 },
-        })
-}
-
-pub(crate) fn control_label_style(theme: &Theme, disabled: bool) -> TypedStyle {
-    control_text_style(theme, theme.text.primary, 600, TextAlign::Left, disabled)
-}
-
-pub(crate) fn control_value_style(theme: &Theme, disabled: bool) -> TypedStyle {
-    control_text_style(theme, theme.text.secondary, 500, TextAlign::Right, disabled)
-}
-
-pub(crate) fn control_desc_style(theme: &Theme, has_error: bool) -> TypedStyle {
-    TypedStyle::new()
-        .min_width_px(0.0)
-        .line_height_ratio(theme.typography.caption.line_height)
-        .text_style(TypedTextStyle {
-            color: if has_error {
-                error_text(theme)
-            } else {
-                theme.text.tertiary
-            },
-            font_size: theme.typography.caption.size,
-            font_weight: if has_error { 500 } else { 400 },
-            text_align: TextAlign::Left,
-            opacity: 1.0,
-        })
 }
 
 /// `{a} {b}` IDREF list of a control's own `aria-describedby` and its helper / error text id.
