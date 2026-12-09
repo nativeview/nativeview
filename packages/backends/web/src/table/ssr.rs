@@ -180,6 +180,9 @@ pub(crate) fn write_core_ssr_attrs(
             write_attr("data-slot", slot_s, out);
         }
     }
+    if let Some(theme_attr) = store.tokens().node_theme_attr(id) {
+        write_attr("data-nv-theme", theme_attr, out);
+    }
     if let Some(inter) = store.try_row::<Interaction>(id) {
         if inter.disabled() {
             out.push_str(" disabled aria-disabled=\"true\"");

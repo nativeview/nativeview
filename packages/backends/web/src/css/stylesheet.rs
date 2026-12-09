@@ -37,6 +37,7 @@ pub const INCREMENTAL_RULE_BATCH_THRESHOLD: usize = 32;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CssWatermark {
     keyframes: usize,
+    tokens: usize,
     base: usize,
     structural: usize,
     media: usize,
@@ -52,6 +53,14 @@ pub struct StyleSheetCache {
     pub(crate) naming_explicit: bool,
     /// Named `@keyframes` rules emitted at top level (`(name, body)`).
     pub(crate) keyframes: Vec<(Rc<str>, String)>,
+    /// Store-native semantic token palette rules (`:root` / `[data-nv-theme]`) emitted into
+    /// `@layer nv-base` before structural rules (`(hash_key, css_rule)`).
+    pub(crate) token_rules: Vec<(Rc<str>, String)>,
+    /// Currently active `(selector, full_rule)` per palette selector so toggling `Light -> Dark ->
+    /// Light` always re-emits the updated rule in cascade order while steady-state frames skip.
+    pub(crate) active_token_rules: Vec<(String, String)>,
+    /// Last synced `NodeStore::tokens().epoch()`.
+    pub(crate) token_epoch: u64,
     /// Base-layer `(class, decls)` rules emitted into `@layer nv-base` before `@layer nv-s`.
     pub(crate) base: Vec<(Rc<str>, String)>,
     /// Structural `(class, decls)` rules with non-empty decls in registration order, so
@@ -104,6 +113,9 @@ impl StyleSheetCache {
     /// Clears all cached structural, media/container, and state rules.
     pub fn clear(&mut self) {
         self.keyframes.clear();
+        self.token_rules.clear();
+        self.active_token_rules.clear();
+        self.token_epoch = 0;
         self.base.clear();
         self.structural.clear();
         self.structural_known.clear();
@@ -269,10 +281,48 @@ impl StyleSheetCache {
         target.push((cls, decls));
     }
 
+    /// Syncs store-native semantic color palettes (`:root` and `[data-nv-theme="..."]`) into this
+    /// stylesheet cache when `store.tokens().epoch()` advances.
+    pub fn sync_token_palettes(&mut self, store: &NodeStore) {
+        let tokens = store.tokens();
+        if !tokens.has_any_palette() || self.token_epoch == tokens.epoch() {
+            return;
+        }
+        self.token_epoch = tokens.epoch();
+        for (selector, decls) in crate::css::tokens::format_token_palette_rules(store) {
+            let mut rule = String::with_capacity(selector.len() + decls.len() + 2);
+            rule.push_str(&selector);
+            rule.push('{');
+            rule.push_str(&decls);
+            rule.push('}');
+            if let Some((_, cur)) = self.active_token_rules.iter_mut().find(|(s, _)| *s == selector)
+            {
+                if *cur == rule {
+                    continue;
+                }
+                cur.clone_from(&rule);
+            } else {
+                self.active_token_rules.push((selector, rule.clone()));
+            }
+            let key = format_content_class_with(
+                CssClassNaming::Readable,
+                "nv-tok-",
+                "_t",
+                &[rule.as_bytes()],
+            );
+            let key_rc: Rc<str> = Rc::from(key);
+            #[cfg(target_arch = "wasm32")]
+            self.pending_structural
+                .push(format!("@layer nv-base{{{rule}}}"));
+            self.token_rules.push((key_rc, rule));
+        }
+    }
+
     /// Position after every rule registered so far (see [`Self::serialize_css_since`]).
     pub fn watermark(&self) -> CssWatermark {
         CssWatermark {
             keyframes: self.keyframes.len(),
+            tokens: self.token_rules.len(),
             base: self.base.len(),
             structural: self.structural.len(),
             media: self.media.len(),
@@ -294,6 +344,15 @@ impl StyleSheetCache {
         for (key, rule_css) in self.keyframes.get(mark.keyframes..).unwrap_or_default() {
             css.push_str(rule_css);
             hashes.push(String::from(&**key));
+        }
+        let tok_rules = self.token_rules.get(mark.tokens..).unwrap_or_default();
+        if !tok_rules.is_empty() {
+            css.push_str("@layer nv-base{");
+            for (key, rule_css) in tok_rules {
+                css.push_str(rule_css);
+                hashes.push(String::from(&**key));
+            }
+            css.push('}');
         }
         for (layer, rules) in [
             ("nv-base", self.base.get(mark.base..).unwrap_or_default()),

@@ -13,6 +13,7 @@ use nativeview_tables::tables::{
 };
 use nativeview_store::{NodeId, NodeStore, Rgba};
 
+use crate::css::tokens::write_semantic_color_var;
 use super::write_compact_num;
 
 pub(super) fn write_scroll_fading_edge_css(axes: ScrollAxes, len_dp: f32, out: &mut String) {
@@ -173,12 +174,21 @@ pub(super) fn write_visual_and_typography_css(
     include_compositor: bool,
     out: &mut String,
 ) {
+    let sem = store
+        .tokens()
+        .has_any_palette()
+        .then(|| store.semantic_color_bindings(id))
+        .flatten();
     if let Some(v) = store.try_row::<Visual>(id) {
         if !v.background_fill().is_none()
             && let Some(fill) = store.resource::<BackgroundFillRes>(v.background_fill())
         {
             out.push_str("background:");
             fill.write_css(out);
+            out.push(';');
+        } else if let Some(bg_slot) = sem.map(|b| b.background).filter(|s| s.is_some()) {
+            out.push_str("background:");
+            write_semantic_color_var(bg_slot, out);
             out.push(';');
         } else if v.background() != Rgba::TRANSPARENT {
             out.push_str("background:");
@@ -189,7 +199,11 @@ pub(super) fn write_visual_and_typography_css(
             out.push_str("border:");
             crate::css::write_px(v.border_width(), out);
             out.push_str(" solid ");
-            ColorRgba::from(v.border_color()).write_css(out);
+            if let Some(bc_slot) = sem.map(|b| b.border_color).filter(|s| s.is_some()) {
+                write_semantic_color_var(bc_slot, out);
+            } else {
+                ColorRgba::from(v.border_color()).write_css(out);
+            }
             out.push(';');
         }
         if v.border_radius() > 0.0 {
@@ -206,13 +220,18 @@ pub(super) fn write_visual_and_typography_css(
             ColorSchemeHint::Dark => out.push_str("color-scheme:dark;"),
         }
         let has_ow = v.outline_width().is_finite() && v.outline_width() > 0.0;
-        let has_oc = v.outline_color().a() > 0;
+        let oc_slot = sem.map(|b| b.outline_color).filter(|s| s.is_some());
+        let has_oc = oc_slot.is_some() || v.outline_color().a() > 0;
         match (has_ow, has_oc) {
             (true, true) => {
                 out.push_str("outline:");
                 crate::css::write_px(v.outline_width(), out);
                 out.push_str(" solid ");
-                ColorRgba::from(v.outline_color()).write_css(out);
+                if let Some(slot) = oc_slot {
+                    write_semantic_color_var(slot, out);
+                } else {
+                    ColorRgba::from(v.outline_color()).write_css(out);
+                }
                 out.push(';');
             }
             (true, false) => {
@@ -226,7 +245,11 @@ pub(super) fn write_visual_and_typography_css(
                 // Invisible while `outline-style` is `none`, establishing `outline-color` so a
                 // state rule patching only `outline-width` never falls back to `currentColor`.
                 out.push_str("outline-color:");
-                ColorRgba::from(v.outline_color()).write_css(out);
+                if let Some(slot) = oc_slot {
+                    write_semantic_color_var(slot, out);
+                } else {
+                    ColorRgba::from(v.outline_color()).write_css(out);
+                }
                 out.push(';');
             }
             (false, false) => {}
@@ -318,7 +341,11 @@ pub(super) fn write_visual_and_typography_css(
     }
 
     if let Some(t) = store.try_row::<Typography>(id) {
-        if t.is_color_explicit() {
+        if let Some(tc_slot) = sem.map(|b| b.text_color).filter(|s| s.is_some()) {
+            out.push_str("color:");
+            write_semantic_color_var(tc_slot, out);
+            out.push(';');
+        } else if t.is_color_explicit() {
             out.push_str("color:");
             ColorRgba::from(t.color()).write_css(out);
             out.push(';');

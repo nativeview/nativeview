@@ -251,6 +251,7 @@ impl WebBackend {
         let mut style_tracker = SsrStyleTracker::new();
         style_tracker.sheet.set_id_scope(self.id_scope.clone());
         style_tracker.sheet.set_class_naming(self.css_class_naming());
+        style_tracker.sheet.sync_token_palettes(store);
         let mut html = String::with_capacity(1024);
         let mut state = StreamShellState::default();
         self.emit_ssr_node(
@@ -319,6 +320,7 @@ impl WebBackend {
         if !style_tracker.sheet.naming_explicit {
             style_tracker.sheet.class_naming = self.css_class_naming();
         }
+        style_tracker.sheet.sync_token_palettes(store);
         let mut html = String::with_capacity(256);
         for &cid in store.children(parent_node_id) {
             // Infallible without a `StreamShellState` (no slot validation).
@@ -348,6 +350,7 @@ impl WebBackend {
         if !style_tracker.sheet.naming_explicit {
             style_tracker.sheet.class_naming = self.css_class_naming();
         }
+        style_tracker.sheet.sync_token_palettes(store);
         let mut html = String::with_capacity(256);
         // Infallible without a `StreamShellState` (no slot validation / no nested `<slot>`).
         let _ = self.emit_ssr_node(store, node_id, 0, &mut style_tracker.sheet, &mut html, None);

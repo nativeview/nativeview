@@ -51,13 +51,14 @@ pub(crate) enum CoreAttr {
     Dir,
     AnchorName,
     AnchorScope,
+    Theme,
 }
 
 impl CoreAttr {
-    pub(crate) const ALL: [CoreAttr; 15] = [
+    pub(crate) const ALL: [CoreAttr; 16] = [
         Self::Style, Self::Overlay, Self::Id, Self::TestId, Self::Slot, Self::Disabled,
         Self::AriaDisabled, Self::TabIndex, Self::Capture, Self::KeepFocus, Self::Autofocus,
-        Self::Draggable, Self::Dir, Self::AnchorName, Self::AnchorScope,
+        Self::Draggable, Self::Dir, Self::AnchorName, Self::AnchorScope, Self::Theme,
     ];
 
     pub(crate) const fn name(self) -> &'static str {
@@ -77,6 +78,7 @@ impl CoreAttr {
             Self::Dir => "dir",
             Self::AnchorName => "data-nv-anchor-name",
             Self::AnchorScope => "data-nv-anchor-scope",
+            Self::Theme => "data-nv-theme",
         }
     }
 

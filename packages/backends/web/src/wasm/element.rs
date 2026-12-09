@@ -270,6 +270,7 @@ impl WebBackend {
         }
         attrs.set(CoreAttr::TestId, non_empty(dbg.map_or("", |d| d.test_id())));
         attrs.set(CoreAttr::Slot, non_empty(dbg.map_or("", |d| d.slot())));
+        attrs.set(CoreAttr::Theme, store.tokens().node_theme_attr(id));
         attrs.set(CoreAttr::Draggable, draggable.then_some("true"));
         attrs.set(CoreAttr::Dir, dir_attr);
         attrs.set(

@@ -331,6 +331,9 @@ impl WebBackend {
         // 6. Flush compiled CSS rules BEFORE Step-6 measurements (`getBoundingClientRect`),
         //    `showModal()`/`showPopover()`, and `scrollLeft`/`scrollTop` writes so newly mounted
         //    classes (dimensions, overflow, anchor-name) are active before any layout read.
+        if changes.tokens_changed || !changes.created.is_empty() {
+            self.stylesheet.sync_token_palettes(store);
+        }
         self.stylesheet.flush_to_dom(&doc);
 
         // 7. Reconcile overlay anchor-name ownership (O(M + D), stripping stale `anchor-name`
