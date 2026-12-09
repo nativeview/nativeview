@@ -379,12 +379,42 @@ fn c_abi_lifecycle_wm_getobject_and_action_dispatch() {
             1.0,
             title.as_ptr().cast::<c_char>(),
         );
+        // On Windows, pre-`WM_GETOBJECT` sync mirrors into the replica store without firing UIA
+        // updates until `handle_wm_getobject` activates `accesskit_windows::Adapter` (returns 0).
+        // On non-Windows test builds without an OS UIA adapter, `sync_scene` emits immediately (1).
+        #[cfg(windows)]
+        assert_eq!(synced, 0);
+        #[cfg(not(windows))]
         assert_eq!(synced, 1);
         assert_eq!(nv_a11y_win_handle_wm_getobject(handle, 0, -25, &mut lres), 1);
         assert_eq!(nv_a11y_win_handle_wm_getobject(handle, 0, -1, &mut lres), 0);
         nv_a11y_win_set_window_focus(handle, 0);
         nv_a11y_win_set_window_focus(handle, 1);
     }
+
+    // After `WM_GETOBJECT` activates the adapter, a subsequent scene mutation emits an incremental
+    // update (returns 1 on every platform, including live Windows UIA).
+    let mut changes2 = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<TextInput>(input).value("updated");
+        tx.commit_into(&mut changes2);
+    }
+    let pub2 = PublishedScene::build(&store, &changes2, 2, 1, vec![]);
+    let view2 = pub2.view(&store);
+    // SAFETY: `handle` and `view2` are live.
+    let synced2 = unsafe {
+        nv_a11y_win_sync_scene(
+            handle,
+            &view2,
+            None,
+            core::ptr::null_mut(),
+            input.raw(),
+            1.0,
+            title.as_ptr().cast::<c_char>(),
+        )
+    };
+    assert_eq!(synced2, 1);
 
     // Dispatch a SetValue action through the handle's ActionBridge.
     // SAFETY: `handle` is live.

@@ -13,6 +13,7 @@ pub(super) type UChar = u16;
 pub(super) type UDate = f64;
 pub(super) type UNumberFormat = c_void;
 pub(super) type UDateFormat = c_void;
+pub(super) type UDateTimePatternGenerator = c_void;
 pub(super) type UCalendar = c_void;
 pub(super) type UPluralRules = c_void;
 pub(super) type URelativeDateTimeFormatter = c_void;
@@ -60,6 +61,7 @@ pub(super) const UDAT_LONG: i32 = 1;
 pub(super) const UDAT_MEDIUM: i32 = 2;
 pub(super) const UDAT_SHORT: i32 = 3;
 pub(super) const UDAT_NONE: i32 = -1;
+pub(super) const UDAT_PATTERN: i32 = -2;
 
 // `UCalendarType` / `UCalendarAttribute` (`<unicode/ucal.h>`)
 pub(super) const UCAL_GREGORIAN: i32 = 1;
@@ -158,6 +160,19 @@ pub(super) struct IcuApi {
         *mut UErrorCode,
     ) -> i32,
     pub udat_get_calendar: unsafe extern "C" fn(*const UDateFormat) -> *const UCalendar,
+    pub udatpg_open:
+        Option<unsafe extern "C" fn(*const c_char, *mut UErrorCode) -> *mut UDateTimePatternGenerator>,
+    pub udatpg_close: Option<unsafe extern "C" fn(*mut UDateTimePatternGenerator)>,
+    pub udatpg_get_best_pattern: Option<
+        unsafe extern "C" fn(
+            *mut UDateTimePatternGenerator,
+            *const UChar,
+            i32,
+            *mut UChar,
+            i32,
+            *mut UErrorCode,
+        ) -> i32,
+    >,
     pub ucal_open: unsafe extern "C" fn(
         zone_id: *const UChar,
         zone_id_len: i32,
@@ -284,6 +299,9 @@ fn load_icu_api() -> Option<IcuApi> {
             udat_close: load_sym(handle, c"udat_close")?,
             udat_format: load_sym(handle, c"udat_format")?,
             udat_get_calendar: load_sym(handle, c"udat_getCalendar")?,
+            udatpg_open: load_sym(handle, c"udatpg_open"),
+            udatpg_close: load_sym(handle, c"udatpg_close"),
+            udatpg_get_best_pattern: load_sym(handle, c"udatpg_getBestPattern"),
             ucal_open: load_sym(handle, c"ucal_open")?,
             ucal_close: load_sym(handle, c"ucal_close")?,
             ucal_get_attribute: load_sym(handle, c"ucal_getAttribute")?,

@@ -512,8 +512,17 @@ fn cardinal_category(locale: &LocaleId, op: PluralOperands) -> PluralCategory {
             }
         }
 
+        // Turkish: CLDR `one: n = 1`
+        "tr" => {
+            if op.is_integer_value() && op.i == 1 {
+                PluralCategory::One
+            } else {
+                PluralCategory::Other
+            }
+        }
+
         // `Other`-only language group
-        "ja" | "zh" | "ko" | "tr" | "vi" | "id" | "th" | "ms" | "my" | "km" | "lo" => {
+        "ja" | "zh" | "ko" | "vi" | "id" | "th" | "ms" | "my" | "km" | "lo" => {
             PluralCategory::Other
         }
 
