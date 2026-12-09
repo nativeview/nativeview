@@ -1,0 +1,227 @@
+//! Cross-platform document text extraction (PDF, DOCX, HTML, RTF, plain text) and OS-native OCR
+//! capability module.
+//!
+//! Composes directly with `nativeview-filesystem` file pickers: pick files via `FilesystemService`,
+//! then pass paths or bytes to [`extract_file`], [`extract_bytes`], or [`extract_bytes_with_ocr`].
+
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![warn(missing_docs)]
+
+mod docx;
+mod error;
+mod kind;
+#[cfg(feature = "native")]
+pub mod native;
+mod ocr;
+mod pdf;
+mod text;
+mod zip;
+
+use std::fs;
+use std::path::Path;
+
+pub use error::ExtractError;
+pub use kind::{detect_kind, detect_mime, DocumentKind};
+#[cfg(feature = "native")]
+pub use native::NativeDocumentOcr;
+pub use ocr::{DocumentOcrBackend, MemoryOcrBackend, NoopOcrBackend, OcrResult};
+
+/// Default maximum input file size accepted by [`ExtractOptions`] (32 MiB).
+pub const DEFAULT_MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
+
+/// Default maximum extracted text length in Unicode scalar values (500 000 chars).
+pub const DEFAULT_MAX_OUTPUT_CHARS: usize = 500_000;
+
+/// Extraction and OCR configuration passed to [`extract_file`], [`extract_bytes`], and
+/// [`extract_bytes_with_ocr`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtractOptions {
+    /// Maximum accepted input size in bytes. Files or buffers larger than this fail with
+    /// [`ExtractError::FileTooLarge`]. Set to `0` to disable the byte cap.
+    pub max_file_bytes: u64,
+    /// Maximum extracted output text length in Unicode scalar values (`char`s). Longer text is
+    /// truncated safely at a UTF-8 character boundary and sets [`ExtractedDocument::truncated`]
+    /// to `true`. Set to `0` to disable truncation.
+    pub max_output_chars: usize,
+    /// Preferred BCP-47 OCR language tags in priority order (for example `["de-DE", "en-US"]`).
+    pub ocr_languages: Vec<String>,
+    /// Whether raster OCR is enabled for scanned PDFs and image files.
+    pub enable_ocr: bool,
+}
+
+impl Default for ExtractOptions {
+    fn default() -> Self {
+        Self {
+            max_file_bytes: DEFAULT_MAX_FILE_BYTES,
+            max_output_chars: DEFAULT_MAX_OUTPUT_CHARS,
+            ocr_languages: vec!["de-DE".into(), "en-US".into()],
+            enable_ocr: true,
+        }
+    }
+}
+
+/// Extracted document text and metadata returned by [`extract_file`] and [`extract_bytes`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtractedDocument {
+    /// Display filename (basename when read via [`extract_file`]).
+    pub name: String,
+    /// Detected document format.
+    pub kind: DocumentKind,
+    /// Inferred MIME type string.
+    pub mime: String,
+    /// Extracted UTF-8 text content.
+    pub text: String,
+    /// Page count when available (for example, PDF documents).
+    pub page_count: Option<u32>,
+    /// `true` when raster OCR was invoked on the document or any of its pages.
+    pub used_ocr: bool,
+    /// `true` when `text` was truncated to [`ExtractOptions::max_output_chars`].
+    pub truncated: bool,
+    /// Non-fatal diagnostics (for example encoding fallback or skipped malformed DOCX parts).
+    pub warnings: Vec<String>,
+}
+
+/// Reads `path` from disk (checking [`ExtractOptions::max_file_bytes`] before allocating) and
+/// extracts its text using the default platform OCR backend ([`NativeDocumentOcr`] when feature
+/// `native` is enabled, otherwise [`NoopOcrBackend`]).
+pub fn extract_file(
+    path: impl AsRef<Path>,
+    opts: &ExtractOptions,
+) -> Result<ExtractedDocument, ExtractError> {
+    let path = path.as_ref();
+    let meta = fs::metadata(path)?;
+    let file_len = meta.len();
+    if opts.max_file_bytes > 0 && file_len > opts.max_file_bytes {
+        return Err(ExtractError::FileTooLarge {
+            size_bytes: file_len,
+            limit_bytes: opts.max_file_bytes,
+        });
+    }
+    let bytes = fs::read(path)?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("document");
+    extract_bytes(name, &bytes, opts)
+}
+
+/// Extracts text from an in-memory document buffer using the default platform OCR backend
+/// ([`NativeDocumentOcr`] when feature `native` is enabled, otherwise [`NoopOcrBackend`]).
+pub fn extract_bytes(
+    name: &str,
+    bytes: &[u8],
+    opts: &ExtractOptions,
+) -> Result<ExtractedDocument, ExtractError> {
+    #[cfg(feature = "native")]
+    {
+        let native = NativeDocumentOcr::new();
+        extract_bytes_with_ocr(name, bytes, opts, &native)
+    }
+    #[cfg(not(feature = "native"))]
+    {
+        let noop = NoopOcrBackend::new();
+        extract_bytes_with_ocr(name, bytes, opts, &noop)
+    }
+}
+
+/// Extracts text from an in-memory document buffer with an explicit [`DocumentOcrBackend`].
+pub fn extract_bytes_with_ocr(
+    name: &str,
+    bytes: &[u8],
+    opts: &ExtractOptions,
+    ocr: &dyn DocumentOcrBackend,
+) -> Result<ExtractedDocument, ExtractError> {
+    let size_bytes = bytes.len() as u64;
+    if opts.max_file_bytes > 0 && size_bytes > opts.max_file_bytes {
+        return Err(ExtractError::FileTooLarge {
+            size_bytes,
+            limit_bytes: opts.max_file_bytes,
+        });
+    }
+
+    let kind = detect_kind(name, bytes);
+    let mime = detect_mime(kind, name, bytes).to_owned();
+    let mut warnings = Vec::new();
+    let mut page_count = None;
+    let mut used_ocr = false;
+
+    let raw_text = match kind {
+        DocumentKind::PlainText | DocumentKind::Markdown => {
+            text::normalize_whitespace(&text::decode_text_bytes(bytes, &mut warnings))
+        }
+        DocumentKind::Html => {
+            let decoded = text::decode_text_bytes(bytes, &mut warnings);
+            text::extract_html_text(&decoded)
+        }
+        DocumentKind::Rtf => {
+            let decoded = text::decode_text_bytes(bytes, &mut warnings);
+            text::extract_rtf_text(&decoded)
+        }
+        DocumentKind::Docx => docx::extract_docx(bytes, &mut warnings)?,
+        DocumentKind::Pdf => {
+            extract_pdf_with_fallback(bytes, opts, ocr, &mut page_count, &mut used_ocr, &mut warnings)?
+        }
+        DocumentKind::Image => {
+            if !opts.enable_ocr {
+                return Err(ExtractError::UnsupportedFormat(
+                    "image text extraction requires ExtractOptions::enable_ocr = true".into(),
+                ));
+            }
+            let res = ocr.ocr_image(bytes, opts)?;
+            page_count = res.page_count;
+            used_ocr = res.used_ocr;
+            warnings.extend(res.warnings);
+            text::normalize_whitespace(&res.text)
+        }
+        DocumentKind::Unknown => {
+            return Err(ExtractError::UnsupportedFormat(format!(
+                "unrecognized binary or unsupported format for `{name}`"
+            )));
+        }
+    };
+
+    let (final_text, truncated) = text::truncate_chars(raw_text, opts.max_output_chars);
+    Ok(ExtractedDocument {
+        name: name.to_owned(),
+        kind,
+        mime,
+        text: final_text,
+        page_count,
+        used_ocr,
+        truncated,
+        warnings,
+    })
+}
+
+fn extract_pdf_with_fallback(
+    bytes: &[u8],
+    opts: &ExtractOptions,
+    ocr: &dyn DocumentOcrBackend,
+    page_count: &mut Option<u32>,
+    used_ocr: &mut bool,
+    warnings: &mut Vec<String>,
+) -> Result<String, ExtractError> {
+    if ocr.is_available() {
+        match ocr.extract_pdf(bytes, opts) {
+            Ok(res) => {
+                *page_count = res.page_count;
+                *used_ocr = res.used_ocr;
+                warnings.extend(res.warnings);
+                return Ok(text::normalize_whitespace(&res.text));
+            }
+            Err(ExtractError::UnsupportedFormat(_)) => {
+                // Fall back to pure-Rust embedded PDF text extraction below.
+            }
+            Err(err) => return Err(err),
+        }
+    }
+
+    let pure = pdf::extract_pdf_pure_rust(bytes, warnings)?;
+    *page_count = pure.page_count;
+    if pure.text.is_empty() && opts.enable_ocr && !ocr.is_available() {
+        warnings.push(
+            "PDF has no extractable embedded text and no native OCR backend is available".into(),
+        );
+    }
+    Ok(pure.text)
+}

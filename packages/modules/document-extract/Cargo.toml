@@ -1,0 +1,33 @@
+[package]
+name = "nativeview-document-extract"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Cross-platform document text extraction (PDF, DOCX, HTML, RTF, plain text) and OS-native OCR capability module"
+publish = false
+
+[features]
+default = []
+# Opt-in native OS document/OCR cores (Apple PDFKit + Vision on macOS/iOS) and `NativeDocumentOcr`.
+# Leave disabled on pure-Rust, wasm32, and dynamically loaded app dylibs so only hosts that need
+# OS-native OCR link the platform frameworks.
+native = []
+
+[dependencies]
+flate2 = { workspace = true }
+roxmltree = { workspace = true }
+
+[build-dependencies]
+nativeview-module-build = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+tempfile = { workspace = true }
+
+[[bench]]
+name = "bench"
+harness = false
+
+[lints]
+workspace = true

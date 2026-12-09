@@ -112,6 +112,7 @@ members = [
     "packages/modules/date-text/web",
     "packages/modules/desktop-menu",
     "packages/modules/desktop-menu/web",
+    "packages/modules/document-extract",
     "packages/modules/filesystem",
     "packages/modules/gauge",
     "packages/modules/gauge/skia",
@@ -340,6 +341,7 @@ nativeview-date-text-skia = { path = "packages/modules/date-text/skia" }
 nativeview-date-text-web = { path = "packages/modules/date-text/web" }
 nativeview-desktop-menu = { path = "packages/modules/desktop-menu" }
 nativeview-desktop-menu-web = { path = "packages/modules/desktop-menu/web" }
+nativeview-document-extract = { path = "packages/modules/document-extract" }
 nativeview-filesystem = { path = "packages/modules/filesystem" }
 nativeview-gauge = { version = "0.1.0-rc.1", path = "packages/modules/gauge" }
 nativeview-gauge-skia = { path = "packages/modules/gauge/skia" }

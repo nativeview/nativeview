@@ -4157,6 +4157,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-document-extract"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "flate2",
+ "nativeview-module-build",
+ "nativeview-workspace-hack",
+ "roxmltree",
+ "tempfile",
+]
+
+[[package]]
 name = "nativeview-embed-card"
 version = "0.1.0-rc.1"
 dependencies = [
