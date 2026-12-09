@@ -1,0 +1,472 @@
+use super::*;
+
+#[test]
+fn negotiate_format_empty_and_budget_android_legacy_never_panics() {
+    let empty = negotiate_format(&[], &[c_video(3840, 2160), c_fps(60.0)]);
+    assert_eq!(empty.format_index, None);
+    assert_eq!(empty.format_id, None);
+    assert_eq!(empty.warnings.len(), 2);
+
+    // Budget Android LEGACY: only 720p@30 NV12, no HDR, no stabilization.
+    let legacy = vec![fmt(
+        1,
+        (1280, 720),
+        (1280, 720),
+        (15.0, 30.0),
+        CameraPixelFormatKind::Yuv420_888,
+    )];
+    let res = negotiate_format(
+        &legacy,
+        &[
+            c_video(3840, 2160),
+            c_fps(120.0),
+            c_bool(CameraConstraintKind::VideoHdr, true),
+            c_stab(CameraStabilizationMode::Cinematic),
+        ],
+    );
+    assert_eq!(res.format_index.map(|v| v.0), Some(0));
+    assert_eq!(res.format_id.map(|v| v.0), Some(1));
+    assert_eq!(res.effective_fps, 30.0);
+    assert!(!res.video_hdr);
+    assert_eq!(res.effective_stabilization, CameraStabilizationMode::Off);
+    assert_eq!(res.warnings.len(), 4);
+}
+
+#[test]
+fn negotiate_format_iphone_pro_48mp_10bit_hlg_and_uvc_aspect_matrix() {
+    let iphone_pro = vec![
+        CameraFormatInfo {
+            supports_photo_hdr: true,
+            supports_low_light_boost: true,
+            supported_stabilization: vec![
+                CameraStabilizationMode::Off,
+                CameraStabilizationMode::Standard,
+                CameraStabilizationMode::Cinematic,
+            ],
+            ..fmt(10, (4032, 3024), (1920, 1080), (24.0, 240.0), CameraPixelFormatKind::Nv12)
+        },
+        CameraFormatInfo {
+            supports_video_hdr: true,
+            supports_photo_hdr: true,
+            supports_low_light_boost: true,
+            supported_stabilization: vec![
+                CameraStabilizationMode::Off,
+                CameraStabilizationMode::Standard,
+                CameraStabilizationMode::Cinematic,
+            ],
+            ..fmt(20, (8064, 6048), (3840, 2160), (24.0, 60.0), CameraPixelFormatKind::P010)
+        },
+        CameraFormatInfo {
+            supports_video_hdr: true,
+            supports_photo_hdr: true,
+            supported_stabilization: vec![
+                CameraStabilizationMode::Off,
+                CameraStabilizationMode::Standard,
+            ],
+            ..fmt(30, (4032, 3024), (3840, 2160), (24.0, 120.0), CameraPixelFormatKind::P010)
+        },
+    ];
+
+    // 48MP + 10-bit HLG VideoHdr + Cinematic -> picks format 20 with 0 warnings.
+    let res_48mp = negotiate_format(
+        &iphone_pro,
+        &[
+            c_photo(8064, 6048),
+            c_bool(CameraConstraintKind::VideoHdr, true),
+            c_stab(CameraStabilizationMode::Cinematic),
+            c_fps(60.0),
+        ],
+    );
+    assert_eq!(res_48mp.format_id.map(|v| v.0), Some(20));
+    assert!(res_48mp.video_hdr);
+    assert_eq!(
+        res_48mp.effective_stabilization,
+        CameraStabilizationMode::Cinematic
+    );
+    assert!(res_48mp.warnings.is_empty());
+
+    // Priority order matters: 240fps first -> picks format 10 even if 4K is second!
+    let res_slomo = negotiate_format(&iphone_pro, &[c_fps(240.0), c_video(3840, 2160)]);
+    assert_eq!(res_slomo.format_id.map(|v| v.0), Some(10));
+    assert_eq!(res_slomo.effective_fps, 240.0);
+    assert_eq!(res_slomo.warnings.len(), 1);
+    assert_eq!(
+        res_slomo.warnings[0].kind,
+        CameraConstraintKind::VideoResolution
+    );
+
+    // UVC 4:3 (1600x1200) vs 16:9 (1920x1080) webcam.
+    let uvc = vec![
+        fmt(1, (1600, 1200), (1600, 1200), (5.0, 30.0), CameraPixelFormatKind::Bgra8),
+        fmt(2, (1920, 1080), (1920, 1080), (5.0, 30.0), CameraPixelFormatKind::Bgra8),
+    ];
+    assert_eq!(
+        negotiate_format(&uvc, &[c_video(1600, 1200)]).format_id.map(|v| v.0),
+        Some(1)
+    );
+    assert_eq!(
+        negotiate_format(&uvc, &[c_video(1920, 1080)]).format_id.map(|v| v.0),
+        Some(2)
+    );
+}
+
+#[test]
+fn select_device_and_control_clamping_edge_cases() {
+    let devices = vec![
+        CameraDeviceInfo {
+            id: "back-ultra".into(),
+            name: "Ultra Wide".into(),
+            position: CameraPosition::Back,
+            lens_kind: CameraLensKind::UltraWide,
+            has_flash: false,
+            has_torch: false,
+            is_multi_cam: false,
+            min_zoom: 0.5,
+            max_zoom: 3.0,
+            neutral_zoom: 1.0,
+            min_exposure_bias: -2.0,
+            max_exposure_bias: 2.0,
+            sensor_orientation_deg: 90,
+            min_iso: 50.0,
+            max_iso: 3200.0,
+            min_exposure_duration_ns: 100_000,
+            max_exposure_duration_ns: 500_000_000,
+            supports_manual_3a: true,
+            supports_wb_gains: true,
+            supports_raw: true,
+            virtual_switch_over_zoom_factors: Vec::new(),
+        },
+        CameraDeviceInfo {
+            id: "back-wide".into(),
+            name: "Wide".into(),
+            position: CameraPosition::Back,
+            lens_kind: CameraLensKind::Wide,
+            has_flash: true,
+            has_torch: true,
+            is_multi_cam: false,
+            min_zoom: 1.0,
+            max_zoom: 10.0,
+            neutral_zoom: 1.0,
+            min_exposure_bias: -4.0,
+            max_exposure_bias: 4.0,
+            sensor_orientation_deg: 90,
+            min_iso: 50.0,
+            max_iso: 6400.0,
+            min_exposure_duration_ns: 100_000,
+            max_exposure_duration_ns: 1_000_000_000,
+            supports_manual_3a: true,
+            supports_wb_gains: true,
+            supports_raw: true,
+            virtual_switch_over_zoom_factors: vec![2.0, 6.0],
+        },
+        CameraDeviceInfo {
+            id: "front".into(),
+            name: "Front".into(),
+            position: CameraPosition::Front,
+            lens_kind: CameraLensKind::TrueDepth,
+            has_flash: false,
+            has_torch: false,
+            is_multi_cam: false,
+            min_zoom: 1.0,
+            max_zoom: 2.0,
+            neutral_zoom: 1.0,
+            min_exposure_bias: -1.5,
+            max_exposure_bias: 1.5,
+            sensor_orientation_deg: 270,
+            min_iso: 100.0,
+            max_iso: 1600.0,
+            min_exposure_duration_ns: 500_000,
+            max_exposure_duration_ns: 250_000_000,
+            supports_manual_3a: false,
+            supports_wb_gains: false,
+            supports_raw: false,
+            virtual_switch_over_zoom_factors: Vec::new(),
+        },
+    ];
+
+    assert_eq!(
+        select_device(&[], "", CameraPosition::Back, CameraLensKind::Wide),
+        None
+    );
+    assert_eq!(
+        select_device(
+            &devices,
+            "front",
+            CameraPosition::Back,
+            CameraLensKind::Wide
+        ),
+        Some(2)
+    );
+    assert_eq!(
+        select_device(
+            &devices,
+            "",
+            CameraPosition::Back,
+            CameraLensKind::UltraWide
+        ),
+        Some(0)
+    );
+    assert_eq!(
+        select_device(
+            &devices,
+            "",
+            CameraPosition::Back,
+            CameraLensKind::Telephoto
+        ),
+        Some(1) // prefers Wide on Back when Telephoto missing
+    );
+
+    assert_eq!(clamp_zoom(f32::NAN, &devices[1]), 1.0);
+    assert_eq!(clamp_zoom(99.0, &devices[1]), 10.0);
+    assert_eq!(clamp_zoom(-5.0, &devices[1]), 1.0);
+    assert_eq!(clamp_exposure_bias(f32::INFINITY, &devices[2]), 0.0);
+    assert_eq!(clamp_exposure_bias(-9.0, &devices[2]), -1.5);
+    assert_eq!(clamp_exposure_bias(9.0, &devices[2]), 1.5);
+
+    let f = fmt(1, (1920, 1080), (1920, 1080), (15.0, 60.0), CameraPixelFormatKind::Nv12);
+    assert_eq!(clamp_fps(f32::NAN, &f), 30.0);
+    assert_eq!(clamp_fps(240.0, &f), 60.0);
+    assert_eq!(clamp_fps(5.0, &f), 15.0);
+
+    let mut neg = negotiate_format(&[f], &[]);
+    clamp_controls_for_device(&mut neg, &devices[1], 50.0, -10.0);
+    assert_eq!(neg.effective_zoom, 10.0);
+    assert_eq!(neg.effective_exposure_bias, -4.0);
+}
+
+#[test]
+fn orientation_transform_and_coordinate_roundtrip_exhaustive_matrix() {
+    let angles = [0u16, 90, 180, 270];
+    let mirrors = [
+        CameraMirrorMode::Auto,
+        CameraMirrorMode::Never,
+        CameraMirrorMode::Always,
+    ];
+    let fits = [
+        CameraResizeMode::Cover,
+        CameraResizeMode::Contain,
+        CameraResizeMode::Fill,
+    ];
+    let views = [(390.0f32, 844.0f32), (844.0, 390.0), (400.0, 400.0)];
+    let buffers = [(1920u32, 1080u32), (1080, 1920), (1600, 1200)];
+    let sample_pts = [(0.5f32, 0.5f32), (0.35, 0.6), (0.65, 0.42)];
+
+    for &sensor in &angles {
+        for &display in &angles {
+            for &is_front in &[false, true] {
+                for &mirror_mode in &mirrors {
+                    let xform =
+                        resolve_preview_transform(sensor, display, is_front, mirror_mode);
+                    assert!(matches!(xform.rotation_deg, 0 | 90 | 180 | 270));
+                    for &fit in &fits {
+                        for &view_sz in &views {
+                            for &buf_sz in &buffers {
+                                for &sp in &sample_pts {
+                                    let vp = map_sensor_point_to_view(
+                                        sp, view_sz, buf_sz, fit, xform,
+                                    )
+                                    .unwrap();
+                                    let back = map_view_point_to_sensor(
+                                        vp, view_sz, buf_sz, fit, xform,
+                                    )
+                                    .unwrap();
+                                    assert!(
+                                        (back.0 - sp.0).abs() < 1e-4
+                                            && (back.1 - sp.1).abs() < 1e-4,
+                                        "round-trip mismatch for rot={} mirror={} fit={:?}: {:?} -> {:?} -> {:?}",
+                                        xform.rotation_deg,
+                                        xform.mirror_x,
+                                        fit,
+                                        sp,
+                                        vp,
+                                        back
+                                    );
+                                }
+                                let rect = NormalizedRect::new(0.25, 0.30, 0.20, 0.15);
+                                let mapped =
+                                    map_sensor_rect_to_view(rect, view_sz, buf_sz, fit, xform)
+                                        .unwrap();
+                                assert!(mapped.width > 0.0 && mapped.height > 0.0);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Letterbox tap outside image in Contain returns None.
+    let xform = resolve_preview_transform(0, 0, false, CameraMirrorMode::Never);
+    assert_eq!(
+        map_view_point_to_sensor(
+            (0.5, 0.02),
+            (400.0, 800.0),
+            (1920, 1080),
+            CameraResizeMode::Contain,
+            xform
+        ),
+        None
+    );
+    // Degenerate view/buffer returns None.
+    assert_eq!(
+        map_view_point_to_sensor(
+            (0.5, 0.5),
+            (0.0, 400.0),
+            (1920, 1080),
+            CameraResizeMode::Cover,
+            xform
+        ),
+        None
+    );
+}
+
+
+#[test]
+fn negotiate_nan_inf_duplicate_priority_and_normalized_aspect_tests() {
+    // NaN / Inf / inverted fps formats must never beat finite 60fps.
+    let weird = vec![
+        fmt(1, (1920, 1080), (1920, 1080), (15.0, f32::NAN), CameraPixelFormatKind::Nv12),
+        fmt(2, (1920, 1080), (1920, 1080), (15.0, f32::INFINITY), CameraPixelFormatKind::Nv12),
+        fmt(3, (1920, 1080), (1920, 1080), (60.0, 30.0), CameraPixelFormatKind::Nv12),
+        fmt(4, (1920, 1080), (1920, 1080), (15.0, 60.0), CameraPixelFormatKind::Nv12),
+    ];
+    assert_eq!(negotiate_format(&weird, &[]).format_id.map(|v| v.0), Some(4));
+    assert_eq!(negotiate_format(&weird, &[c_fps(60.0)]).format_id.map(|v| v.0), Some(4));
+
+    // Duplicate constraints: highest-priority (first) valid constraint wins for every kind.
+    let full = vec![CameraFormatInfo {
+        supports_video_hdr: true,
+        supports_photo_hdr: true,
+        supports_low_light_boost: true,
+        supported_stabilization: vec![
+            CameraStabilizationMode::Off,
+            CameraStabilizationMode::Cinematic,
+        ],
+        ..fmt(10, (1920, 1080), (1920, 1080), (15.0, 60.0), CameraPixelFormatKind::Nv12)
+    }];
+    let res = negotiate_format(
+        &full,
+        &[
+            c_fps(f32::NAN),
+            c_fps(-10.0),
+            c_fps(50.0),
+            c_fps(24.0),
+            c_bool(CameraConstraintKind::VideoHdr, true),
+            c_bool(CameraConstraintKind::VideoHdr, false),
+            c_bool(CameraConstraintKind::PhotoHdr, true),
+            c_bool(CameraConstraintKind::PhotoHdr, false),
+            c_bool(CameraConstraintKind::LowLightBoost, true),
+            c_bool(CameraConstraintKind::LowLightBoost, false),
+            c_stab(CameraStabilizationMode::Cinematic),
+            c_stab(CameraStabilizationMode::Off),
+        ],
+    );
+    assert_eq!(res.effective_fps, 50.0);
+    assert!(res.video_hdr);
+    assert!(res.photo_hdr);
+    assert!(res.low_light_boost);
+    assert_eq!(
+        res.effective_stabilization,
+        CameraStabilizationMode::Cinematic
+    );
+
+    // Normalized aspect ratio: target (100, 100). Both (60, 100) and (140, 100) have identical
+    // area_diff (4000) and dim_diff (40), but (140, 100) has distortion 1.4 vs 1.667.
+    let aspect_candidates = vec![
+        fmt(1, (60, 100), (60, 100), (15.0, 30.0), CameraPixelFormatKind::Nv12),
+        fmt(2, (140, 100), (140, 100), (15.0, 30.0), CameraPixelFormatKind::Nv12),
+    ];
+    assert_eq!(
+        negotiate_format(&aspect_candidates, &[c_video(100, 100)]).format_id.map(|v| v.0),
+        Some(2)
+    );
+}
+
+#[test]
+fn orientation_ground_truth_directions_and_extreme_aspect_overflow() {
+    let approx = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 1e-5 && (a.1 - b.1).abs() < 1e-5;
+    let sq_view = (100.0f32, 100.0f32);
+    let sq_buf = (100u32, 100u32);
+
+    // 90° CW: (0,0) -> (1,0), (1,0) -> (1,1)
+    let r90 = ResolvedPreviewTransform { rotation_deg: 90, mirror_x: false };
+    assert!(approx(
+        map_sensor_point_to_view((0.0, 0.0), sq_view, sq_buf, CameraResizeMode::Fill, r90).unwrap(),
+        (1.0, 0.0)
+    ));
+    assert!(approx(
+        map_sensor_point_to_view((1.0, 0.0), sq_view, sq_buf, CameraResizeMode::Fill, r90).unwrap(),
+        (1.0, 1.0)
+    ));
+
+    // 180° CW: (0,0) -> (1,1), (1,0) -> (0,1)
+    let r180 = ResolvedPreviewTransform { rotation_deg: 180, mirror_x: false };
+    assert!(approx(
+        map_sensor_point_to_view((0.0, 0.0), sq_view, sq_buf, CameraResizeMode::Fill, r180).unwrap(),
+        (1.0, 1.0)
+    ));
+    assert!(approx(
+        map_sensor_point_to_view((1.0, 0.0), sq_view, sq_buf, CameraResizeMode::Fill, r180).unwrap(),
+        (0.0, 1.0)
+    ));
+
+    // 270° CW: (0,0) -> (0,1), (1,0) -> (0,0)
+    let r270 = ResolvedPreviewTransform { rotation_deg: 270, mirror_x: false };
+    assert!(approx(
+        map_sensor_point_to_view((0.0, 0.0), sq_view, sq_buf, CameraResizeMode::Fill, r270).unwrap(),
+        (0.0, 1.0)
+    ));
+    assert!(approx(
+        map_sensor_point_to_view((1.0, 0.0), sq_view, sq_buf, CameraResizeMode::Fill, r270).unwrap(),
+        (0.0, 0.0)
+    ));
+
+    // mirror_x = true at 90° CW: (0,0) -> (0,0), (1,0) -> (0,1)
+    let r90_mir = ResolvedPreviewTransform { rotation_deg: 90, mirror_x: true };
+    assert!(approx(
+        map_sensor_point_to_view((0.0, 0.0), sq_view, sq_buf, CameraResizeMode::Fill, r90_mir)
+            .unwrap(),
+        (0.0, 0.0)
+    ));
+    assert!(approx(
+        map_sensor_point_to_view((1.0, 0.0), sq_view, sq_buf, CameraResizeMode::Fill, r90_mir)
+            .unwrap(),
+        (0.0, 1.0)
+    ));
+
+    // Cover cropping: 2:1 buffer in 1:1 view crops 25% off left and right edges.
+    let id = ResolvedPreviewTransform { rotation_deg: 0, mirror_x: false };
+    assert!(approx(
+        map_sensor_point_to_view((0.0, 0.0), (100.0, 100.0), (200, 100), CameraResizeMode::Cover, id)
+            .unwrap(),
+        (-0.5, 0.0)
+    ));
+    assert!(approx(
+        map_sensor_point_to_view((1.0, 0.0), (100.0, 100.0), (200, 100), CameraResizeMode::Cover, id)
+            .unwrap(),
+        (1.5, 0.0)
+    ));
+    assert!(approx(
+        map_view_point_to_sensor((0.0, 0.0), (100.0, 100.0), (200, 100), CameraResizeMode::Cover, id)
+            .unwrap(),
+        (0.25, 0.0)
+    ));
+    assert!(approx(
+        map_view_point_to_sensor((1.0, 0.0), (100.0, 100.0), (200, 100), CameraResizeMode::Cover, id)
+            .unwrap(),
+        (0.75, 0.0)
+    ));
+
+    // Extreme finite aspect ratios must return None instead of producing NaN or Inf.
+    for &fit in &[CameraResizeMode::Cover, CameraResizeMode::Contain] {
+        assert_eq!(
+            map_sensor_point_to_view((0.5, 0.5), (f32::MAX, 1e-30), (1920, 1080), fit, id),
+            None
+        );
+        assert_eq!(
+            map_view_point_to_sensor((0.5, 0.5), (1e-30, f32::MAX), (1920, 1080), fit, id),
+            None
+        );
+    }
+}
+
