@@ -1,6 +1,6 @@
 # General Styling System Architecture
 
-Status: **Proposed** (agreed core architectural direction; ready for Slice S0 execution)
+Status: **Implemented (Slices S0–S6 landed; Slice S7 Store/CSS-var lowering profile-gated)** — see [docs/STYLE-SUPPORT.md](../STYLE-SUPPORT.md) for the mechanically verified utility, variant, token, and CSS `@theme` support reference.
 
 ## 1. Thesis & Goals
 
@@ -117,7 +117,7 @@ Built-in semantic tokens live in `nativeview_style::tokens` (moving token identi
 
 #### 1.2 Open Extensibility (`define_tokens!` + `create_theme!`)
 
-Inspired by StyleX's `defineVars` / `createTheme` and Tailwind v4's `@theme`, apps and modules define domain tokens with the exact same zero-overhead mechanism:
+Inspired by StyleX's `defineVars` / `createTheme` and Tailwind v4's `@theme`, apps and modules define domain tokens with the exact same compile-time mechanism:
 
 ```rust
 define_tokens! {
@@ -457,7 +457,7 @@ Each slice is independently shippable, tested across affected suites, and verifi
 - **S4 — Typed Slot Recipes (`recipe!` in `core/style` + `core/style-macros`)**:
   - `slots`, `base`, `variants`, `default_variants`, `compound_variants`, `compound_slots`, `extend`, `RecipeTheme`, per-slot overrides, Web `data-slot` emission.
 - **S5 — `nativeview-ui` Migration & Dogfooding**:
-  - Bridge `nativeview_ui::Theme` onto `TokenContract` (keeping all WCAG/APCA contrast invariants green), migrate flagship components (`Button`, `Badge`, `Card`, `Input`, `Dialog`, `Tabs`, `Select`, `Switch`, `Checkbox`) to headless primitives + `recipe!` skins, ship `Precision` + `Shadcn` + `Editorial` presets, dogfood in `examples/studio-workspace` & `examples/kitchen-sink`, and visually verify live on Web Chrome CDP, Skia desktop, macOS, iOS Simulator, Android Emulator, and Flutter.
+  - Bridge `nativeview_ui::Theme` onto `TokenContract` (keeping all WCAG/APCA contrast invariants green), migrate core components (`Button`, `Badge`, `Card`, `Input`, `Dialog`, `Tabs`, `Select`, `Switch`, `Checkbox`) to headless primitives + `recipe!` skins, ship `Precision` + `Shadcn` + `Editorial` + `Soft` + `HighContrast` presets, and visually verify live on Web Chrome CDP and Skia desktop.
 - **S6 — CLI Ownership & Motion Integration (`packages/tools/cli` + `packages/modules/motion`)**:
   - `nv add <component>` and `nv theme import <file.css>` commands.
   - Opt-in `MotionStyleExt` for `transition-*`, `duration-*`, `ease-*`, `starting:*`.

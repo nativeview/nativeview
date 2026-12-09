@@ -1,4 +1,4 @@
-//! Compile-time multi-part `recipe!` definitions for flagship `nativeview-ui` controls.
+//! Compile-time multi-part `recipe!` definitions for core `nativeview-ui` controls.
 //!
 //! All utility strings are parsed at Rust compile time (`[INV:zero-runtime-class-parsing]`),
 //! preserve layout-neutral focus outlines (`[INV:ui-focus-ring-outline]`), state-invariant border
