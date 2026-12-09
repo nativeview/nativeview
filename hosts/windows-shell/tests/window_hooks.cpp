@@ -9,6 +9,10 @@
 #include <nv/windows/window_manager.hpp>
 
 #include <nv/host/demo_counter_app.hpp>
+#if NV_MOD_NATIVE_COMPONENT
+#include <nv/host/bin_codec.hpp>
+#include <nv/native_component/windows/core.hpp>
+#endif
 
 #include <cmath>
 #include <memory>
@@ -383,6 +387,137 @@ void test_desktop_menu_hooks_and_translator() {
   menu_b.shutdown();
 }
 
+#if NV_MOD_NATIVE_COMPONENT
+/// Exercises `packages/modules/native-component/windows` live on Win32: registered factory child
+/// HWND creation/update/emit, `WinNativeChildHook` frame placement, `STATIC` placeholder for an
+/// unregistered component name, and `::DestroyWindow` on unmount.
+void test_native_component_hwnd_lifecycle() {
+  struct TestFactory final : nv::native_component_windows::Factory {
+    HWND created = nullptr;
+    int updates = 0;
+    int releases = 0;
+    std::string last_title;
+    nv::native_component::Emit emit;
+
+    static std::string decode_title(std::span<const uint8_t> props) {
+      h::BinReader r(props);
+      const auto mark = r.begin_map();
+      if (!r.ok()) return {};
+      std::string result;
+      for (uint32_t i = 0u; i < mark.count && r.ok(); ++i) {
+        const std::string_view k = r.read_map_key();
+        if (k == "title") {
+          result = std::string(r.read_str());
+        } else {
+          r.skip_value();
+        }
+      }
+      r.end(mark);
+      return result;
+    }
+
+    WinNativeViewHandle create(void* parent, std::span<const uint8_t> props, nv::native_component::Emit emit_fn) override {
+      last_title = decode_title(props);
+      emit = std::move(emit_fn);
+      created = ::CreateWindowExW(0, L"STATIC", L"card", WS_CHILD | WS_VISIBLE, 0, 0, 10, 10,
+                                  static_cast<HWND>(parent), nullptr, ::GetModuleHandleW(nullptr), nullptr);
+      return {created};
+    }
+    void update(WinNativeViewHandle, std::span<const uint8_t> props) override {
+      ++updates;
+      last_title = decode_title(props);
+    }
+    void release(WinNativeViewHandle) noexcept override { ++releases; }
+  };
+
+  auto factory = std::make_shared<TestFactory>();
+  nv::native_component_windows::registry().add("WinTestCard", factory);
+
+  constexpr uint32_t kKnown = 2u, kUnknown = 3u, kProps1 = 10u, kProps2 = 11u;
+  auto make_props = [](std::string_view title) {
+    h::BinWriter bw;
+    const auto mark = bw.begin_map(1u);
+    bw.write_map_key("title");
+    bw.write_str(title);
+    bw.end(mark);
+    return nv::native_component::encode_props_words(bw.bytes());
+  };
+
+  ScriptedApp app;
+  app.w.create(1u);
+  app.w.set(1u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_FLEX_DIRECTION, NV_FLEX_DIRECTION_COLUMN);
+  app.w.create(kKnown);
+  sized(app.w, kKnown, 120.0f, 40.0f);
+  (void)app.w.set_str(kKnown, NV_TABLE_NATIVE_COMPONENT_DESC, NV_TABLE_NATIVE_COMPONENT_COMPONENT, "WinTestCard");
+  app.w.define_resource(kProps1, nv::native_component::kPropsKind, make_props("hello"));
+  app.w.set(kKnown, NV_TABLE_NATIVE_COMPONENT_DESC, NV_TABLE_NATIVE_COMPONENT_PROPS, kProps1);
+
+  app.w.create(kUnknown);
+  sized(app.w, kUnknown, 140.0f, 30.0f);
+  (void)app.w.set_str(kUnknown, NV_TABLE_NATIVE_COMPONENT_DESC, NV_TABLE_NATIVE_COMPONENT_COMPONENT, "WinUnknownWidget");
+
+  const uint32_t kids[] = {kKnown, kUnknown};
+  app.w.set_children(1u, kids);
+
+  NvWinHostWindow window(WinHostWindowOptions{.title = "native-comp", .width = 320, .height = 200, .quit_on_destroy = false});
+  std::string error;
+  NV_CHECK(window.create(::GetModuleHandleW(nullptr), &error));
+  nv::host_modules::register_component_plugins(window.host());
+  NV_CHECK(window.host().attach_interface(&ScriptedApp::get_interface));
+  pump_messages();
+
+  NV_CHECK(factory->created != nullptr && ::IsWindow(factory->created));
+  NV_CHECK(::GetParent(factory->created) == window.hwnd());
+  NV_CHECK(factory->last_title == "hello");
+
+  // `WinNativeChildHook` placed the child HWND at the node's laid-out DIP rect × scale.
+  const float scale = window.host().config().scale_factor;
+  RECT wr{};
+  NV_CHECK(::GetWindowRect(factory->created, &wr));
+  ::MapWindowPoints(nullptr, window.hwnd(), reinterpret_cast<LPPOINT>(&wr), 2);
+  NV_CHECK(std::abs((wr.right - wr.left) - static_cast<int>(std::lround(120.0f * scale))) <= 2);
+  NV_CHECK(std::abs((wr.bottom - wr.top) - static_cast<int>(std::lround(40.0f * scale))) <= 2);
+
+  // Unregistered component mounted a `STATIC` placeholder child window with the canonical label.
+  HWND placeholder = nullptr;
+  for (HWND child = ::GetWindow(window.hwnd(), GW_CHILD); child != nullptr; child = ::GetWindow(child, GW_HWNDNEXT)) {
+    if (child == factory->created) continue;
+    wchar_t buf[128]{};
+    ::GetWindowTextW(child, buf, 128);
+    if (std::wstring_view(buf) == L"Unregistered native component: WinUnknownWidget") {
+      placeholder = child;
+      break;
+    }
+  }
+  NV_CHECK(placeholder != nullptr && ::IsWindow(placeholder));
+
+  // Props update flows to `Factory::update`, and `Emit` dispatches a custom event into the app.
+  app.w.define_resource(kProps2, nv::native_component::kPropsKind, make_props("updated"));
+  app.w.set(kKnown, NV_TABLE_NATIVE_COMPONENT_DESC, NV_TABLE_NATIVE_COMPONENT_PROPS, kProps2);
+  flush(window.host());
+  pump_messages();
+  NV_CHECK(factory->updates >= 1 && factory->last_title == "updated");
+
+  const uint8_t payload[] = {1u, 2u, 3u};
+  NV_CHECK(static_cast<bool>(factory->emit));
+  (void)factory->emit("onPress", payload);
+  NV_CHECK(!app.events.empty() && app.events.back().ev.node == kKnown && app.events.back().custom_name() == "onPress");
+
+  // Unmounting destroys both the registered child HWND and the `STATIC` placeholder HWND.
+  const HWND known_hwnd = factory->created;
+  app.w.set_children(1u, std::span<const uint32_t>());
+  app.w.remove(kKnown);
+  app.w.remove(kUnknown);
+  flush(window.host());
+  pump_messages();
+  NV_CHECK(factory->releases == 1);
+  NV_CHECK(!::IsWindow(known_hwnd) && !::IsWindow(placeholder));
+
+  window.close();
+  pump_messages();
+}
+#endif
+
 }  // namespace
 
 void nv_test_win_window_hooks() {
@@ -392,4 +527,7 @@ void nv_test_win_window_hooks() {
   test_wm_dpichanged_syncs_once_at_the_new_scale();
   test_window_manager_windows();
   test_desktop_menu_hooks_and_translator();
+#if NV_MOD_NATIVE_COMPONENT
+  test_native_component_hwnd_lifecycle();
+#endif
 }

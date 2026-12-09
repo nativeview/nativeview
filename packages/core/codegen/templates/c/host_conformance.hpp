@@ -146,7 +146,7 @@ struct Report {
 };
 
 namespace detail {
-inline bool near(float a, float b) { return (a > b ? a - b : b - a) <= kFrameTolerance; }
+inline bool is_near(float a, float b) { return (a > b ? a - b : b - a) <= kFrameTolerance; }
 inline bool pixel_near(uint32_t got, uint32_t want) {
   for (int i = 0; i < 4; ++i) {
     const int a = int((got >> (i * 8)) & 0xFFu), b = int((want >> (i * 8)) & 0xFFu);
@@ -177,7 +177,7 @@ inline std::string run_check(Probe& p, const Case& c, const Check& k) {
     case Kind::ExpectFrame: {
       const auto r = p.frame(k.node);
       if (!r) return fmt("node 0x%x: no native object", k.node);
-      const bool ok = near(r->x, k.rect.x) && near(r->y, k.rect.y) && near(r->width, k.rect.width) && near(r->height, k.rect.height);
+      const bool ok = is_near(r->x, k.rect.x) && is_near(r->y, k.rect.y) && is_near(r->width, k.rect.width) && is_near(r->height, k.rect.height);
       return ok ? std::string() : fmt("node 0x%x: [%g %g %g %g] != [%g %g %g %g]", k.node, r->x, r->y, r->width, r->height,
                                      k.rect.x, k.rect.y, k.rect.width, k.rect.height);
     }
@@ -254,7 +254,7 @@ inline std::string run_check(Probe& p, const Case& c, const Check& k) {
     case Kind::ExpectScrollOffset: {
       const auto off = p.scroll_offset(k.node);
       if (!off) return fmt("scroll_offset(0x%x) unreadable", k.node);
-      return near(off->first, k.x) && near(off->second, k.y)
+      return is_near(off->first, k.x) && is_near(off->second, k.y)
                  ? std::string()
                  : fmt("scroll_offset(0x%x) = (%g, %g), want (%g, %g)", k.node, off->first, off->second, k.x, k.y);
     }
