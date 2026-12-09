@@ -19,8 +19,9 @@ cd "$root"
 # shellcheck source=scripts/lib/repo-tool.sh
 source "$root/scripts/lib/repo-tool.sh"
 usage() { echo "usage: scripts/test-affected.sh --files <path>... | --all" >&2; exit 2; }
+files=()
 case "${1:-}" in
-  --files) [ "$#" -gt 1 ] || usage; shift; since="the given paths"; affected="$(repo_tool affected "$@")" ;;
+  --files) [ "$#" -gt 1 ] || usage; shift; files=("$@"); since="the given paths"; affected="$(repo_tool affected "$@")" ;;
   --all) [ "$#" -eq 1 ] || usage; affected=ALL ;;
   *) usage ;;
 esac
@@ -40,6 +41,11 @@ finish() {
 }
 # The cdylibs the native-host tests load: their leaves have `test = false`, only a build links them.
 stage "host cdylibs" nv_cargo build --locked -p nativeview-example-kitchen-sink -p nativeview-studio-workspace
+# Standalone `packages/modules/<cap>/example/Cargo.toml` crates are excluded from the root
+# workspace; check any touched module's example with one shared target dir so examples never rot.
+if [ "${#files[@]}" -gt 0 ]; then
+  stage "affected module examples" bash "$root/scripts/check-module-examples.sh" --files "${files[@]}"
+fi
 if [ "$affected" = ALL ] && [ "${LAND_RUNNER:-}" = test_changed ]; then
   # An agent never runs the whole workspace (a lockfile or toolchain change selects ALL): build every
   # test binary; the land verifier runs them all on main after the landing.

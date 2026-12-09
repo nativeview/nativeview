@@ -302,6 +302,12 @@ elif command -v cargo >/dev/null 2>&1; then
 else
   skip_suite "Rust workspace" "cargo not found"
 fi
+if unselected module-examples; then :
+elif command -v cargo >/dev/null 2>&1; then
+  run_suite "Module examples" suite_module_examples "check all packages/modules/*/example/Cargo.toml (shared target)"
+else
+  skip_suite "Module examples" "cargo not found"
+fi
 if unselected bench; then :
 elif command -v cargo >/dev/null 2>&1; then
   run_suite "Rust benchmarks" suite_rust_benches "cargo bench --workspace (Criterion)"

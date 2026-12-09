@@ -258,6 +258,11 @@ suite_rust_workspace() {
   cargo test --locked -p nativeview-ui --features spatial-focus --test spatial_focus
 }
 
+suite_module_examples() {
+  cd "$REPO_ROOT"
+  bash "$REPO_ROOT/scripts/check-module-examples.sh" --all
+}
+
 # Criterion runs (bench profile).
 suite_rust_benches() {
   cd "$REPO_ROOT"
