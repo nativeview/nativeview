@@ -180,7 +180,7 @@ uint8_t nv_dm_apple_perform_tray_click(
       pthread_mutex_unlock(&st->mu);
       if (btn == nil || tgt == nil || blockedByMenu) return;
       if (btn.target != tgt || btn.action != @selector(onTrayButton:)) return;
-      NvDmAppleTrayAnchorRect anchor = nv_dm_compute_tray_anchor_on_main(btn);
+      NvDmCTrayAnchorRect anchor = nv_dm_compute_tray_anchor_on_main(btn);
       [st emitTrayActivatedSurfaceId:tgt.surfaceId
                            reloadGen:tgt.reloadGen
                               trayId:tray_id

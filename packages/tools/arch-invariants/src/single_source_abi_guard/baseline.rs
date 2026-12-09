@@ -7,10 +7,6 @@
 /// Shrink-only Rule A allowlist: pre-existing non-generated production C/C++/ObjC files carrying
 /// static `offsetof` / `__builtin_offsetof` assertions pending migration to `packages/core/abi`.
 pub const RULE_A_LEGACY_FILES: &[&str] = &[
-    // Pre-existing ObjC layout parity locks comparing `NvDmAppleItem` to `NvDmCItemView`.
-    "packages/modules/desktop-menu/apple/Sources/NativeViewDesktopMenuAppleCore/core.m",
-    // Pre-existing C layout parity locks comparing `NvDmWinItem` to `NvDmCItemView`.
-    "packages/modules/desktop-menu/windows/core.c",
     // Pre-existing internal Yoga C++ shim FFI paired with `packages/modules/layout-yoga/src/ffi.rs`.
     "packages/modules/layout-yoga/c_api/shim.cpp",
 ];

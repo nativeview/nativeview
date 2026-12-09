@@ -199,15 +199,15 @@ void dm_emit_tray_activated(
     uint32_t rgen,
     uint32_t tray_id,
     uint8_t trigger,
-    const NvDmWinTrayAnchorRect* anchor);
+    const NvDmCTrayAnchorRect* anchor);
 void dm_emit_tray_availability(NvDmWinHost* h, uint8_t available);
 void dm_free_host_storage(NvDmWinHost* h);
 
 uint8_t* dm_dup_bytes(const uint8_t* src, size_t len);
 void dm_free_item_list(OwnedItemList* list);
 void dm_free_tray_strings(TrayEntry* t);
-uint8_t dm_clone_raw_items(const NvDmWinItem* src, size_t count, OwnedItemList* out);
-NvDmWinItem dm_item_view(const OwnedItem* it);
+uint8_t dm_clone_raw_items(const NvDmCItemView* src, size_t count, OwnedItemList* out);
+NvDmCItemView dm_item_view(const OwnedItem* it);
 void dm_build_accels(const OwnedItemList* list, NvDmWinAccel** out_arr, size_t* out_count);
 WindowEntry* dm_find_window_locked(const NvDmWinHost* h, uint32_t sid);
 WindowEntry* dm_get_or_add_window_locked(NvDmWinHost* h, uint32_t sid);
@@ -280,7 +280,7 @@ uint8_t dm_track_ephemeral_popup(
 HWND dm_find_ui_hwnd_locked(const NvDmWinHost* h, uint32_t preferred_sid);
 int32_t dm_run_on_ui_thread(HWND ui_hwnd, void (*fn)(void*), void* arg);
 HICON dm_pick_and_create_tray_icon(
-    const NvDmWinTrayFrame* frames,
+    const NvDmCTrayFrameView* frames,
     size_t frame_count,
     HWND hwnd);
 uint8_t dm_compute_tray_anchor(
@@ -288,7 +288,7 @@ uint8_t dm_compute_tray_anchor(
     uint16_t os_uid,
     uint8_t visible,
     const POINT* click_fallback_pt,
-    NvDmWinTrayAnchorRect* out);
+    NvDmCTrayAnchorRect* out);
 uint8_t dm_set_notify_version_v4(HWND hwnd, uint16_t os_uid);
 void dm_reregister_all_trays(NvDmWinHost* h, HWND fallback_hwnd);
 uint8_t dm_handle_tray_callback(NvDmWinHost* h, HWND hwnd, WPARAM wp, LPARAM lp);

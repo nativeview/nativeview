@@ -6,6 +6,9 @@ use std::sync::Mutex;
 use nativeview_abi::{NvDirectEventSink, NvModStatus, SurfaceToken};
 use nativeview_host_services::ServiceError;
 
+use crate::c_abi::{
+    NvDmCItemView, NvDmCTrayAnchorRect, NvDmCTrayFrameView, NvDmCTrayPatchView,
+};
 use crate::{
     emit_desktop_menu_menu_action, emit_desktop_menu_tray_activated,
     emit_desktop_menu_tray_availability_changed, BarEdge, MenuEventSource, MenuItemPatch,
@@ -14,20 +17,10 @@ use crate::{
 
 pub type SinkBox = Mutex<Option<NvDirectEventSink>>;
 
-#[repr(C)]
-pub(super) struct RawItem {
-    pub id: u32,
-    pub parent_id: u32,
-    pub kind: u8,
-    pub role: u8,
-    pub enabled: u8,
-    pub checked: u8,
-    pub radio_group: u16,
-    pub label: *const u8,
-    pub label_len: usize,
-    pub accelerator: *const u8,
-    pub accelerator_len: usize,
-}
+pub(super) type RawItem = NvDmCItemView;
+pub(super) type RawTrayFrame = NvDmCTrayFrameView;
+pub(super) type RawTrayPatch = NvDmCTrayPatchView;
+pub(super) type RawTrayAnchorRect = NvDmCTrayAnchorRect;
 
 #[repr(C)]
 pub(super) struct RawPatch {
@@ -41,58 +34,19 @@ pub(super) struct RawPatch {
     pub label_len: usize,
 }
 
-#[repr(C)]
-pub(super) struct RawTrayFrame {
-    pub width: u32,
-    pub height: u32,
-    pub scale_x100: u16,
-    pub rgba: *const u8,
-    pub rgba_len: usize,
-}
-
-#[repr(C)]
-pub(super) struct RawTrayPatch {
-    pub tray_id: u32,
-    pub has_title: u8,
-    pub has_tooltip: u8,
-    pub has_visible: u8,
-    pub visible: u8,
-    pub title: *const u8,
-    pub title_len: usize,
-    pub tooltip: *const u8,
-    pub tooltip_len: usize,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub(super) struct RawTrayAnchorRect {
-    pub x: f32,
-    pub y: f32,
-    pub width: f32,
-    pub height: f32,
-    pub scale_factor: f32,
-    pub display_id: u32,
-    pub bar_edge: u8,
-    pub is_exact: u8,
-    pub reserved0: u8,
-    pub reserved1: u8,
-}
-
-impl RawTrayAnchorRect {
-    #[inline]
-    pub fn into_public(self) -> TrayAnchorRect {
-        TrayAnchorRect {
-            x: self.x,
-            y: self.y,
-            width: self.width,
-            height: self.height,
-            scale_factor: self.scale_factor,
-            display_id: self.display_id,
-            bar_edge: BarEdge::try_from_u8(self.bar_edge).unwrap_or(BarEdge::Unknown),
-            is_exact: self.is_exact != 0,
-            reserved0: 0,
-            reserved1: 0,
-        }
+#[inline]
+pub(super) fn anchor_into_public(raw: NvDmCTrayAnchorRect) -> TrayAnchorRect {
+    TrayAnchorRect {
+        x: raw.x,
+        y: raw.y,
+        width: raw.width,
+        height: raw.height,
+        scale_factor: raw.scale_factor,
+        display_id: raw.display_id,
+        bar_edge: BarEdge::try_from_u8(raw.bar_edge).unwrap_or(BarEdge::Unknown),
+        is_exact: raw.is_exact != 0,
+        reserved0: 0,
+        reserved1: 0,
     }
 }
 
@@ -230,8 +184,8 @@ pub(super) fn emit_tray(
     let rect = if anchor.is_null() {
         TrayAnchorRect::default()
     } else {
-        // SAFETY: C core passes a valid stack-allocated `RawTrayAnchorRect` for the callback.
-        unsafe { (*anchor).into_public() }
+        // SAFETY: C core passes a valid stack-allocated `NvDmCTrayAnchorRect` for the callback.
+        unsafe { anchor_into_public(*anchor) }
     };
     if let Some(sink) = snapshot_sink(ctx) {
         let _ = emit_desktop_menu_tray_activated(sink, target, tray_id, trigger, rect);

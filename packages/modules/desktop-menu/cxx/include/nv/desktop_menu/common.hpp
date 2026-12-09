@@ -182,19 +182,6 @@ inline void on_core_tray_activated(void* ctx, uint32_t surface_id, uint32_t relo
                                    NvSurfaceToken{surface_id, reload_gen});
 }
 
-template <typename RawAnchor>
-inline void on_core_tray_activated_raw(void* ctx, uint32_t surface_id, uint32_t reload_gen,
-                                       uint32_t tray_id, uint8_t trigger,
-                                       const RawAnchor* anchor) noexcept {
-  static_assert(sizeof(RawAnchor) == sizeof(NvDmCTrayAnchorRect));
-  NvDmCTrayAnchorRect c_anchor{};
-  if (anchor != nullptr) {
-    std::memcpy(&c_anchor, anchor, sizeof(c_anchor));
-  }
-  on_core_tray_activated(ctx, surface_id, reload_gen, tray_id, trigger,
-                         anchor != nullptr ? &c_anchor : nullptr);
-}
-
 inline void on_core_tray_availability_changed(void* ctx, uint8_t available) noexcept {
   auto* guard = static_cast<SinkGuard*>(ctx);
   if (guard == nullptr) return;

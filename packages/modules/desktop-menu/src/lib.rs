@@ -11,6 +11,7 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
+pub mod c_abi;
 pub mod spec;
 
 pub mod accelerator;

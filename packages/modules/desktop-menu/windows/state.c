@@ -43,7 +43,7 @@ void dm_free_tray_strings(TrayEntry* t) {
   t->accessible_label_len = 0u;
 }
 
-uint8_t dm_clone_raw_items(const NvDmWinItem* src, size_t count, OwnedItemList* out) {
+uint8_t dm_clone_raw_items(const NvDmCItemView* src, size_t count, OwnedItemList* out) {
   out->items = NULL;
   out->count = 0u;
   if (count == 0u) return 1u;
@@ -125,8 +125,8 @@ uint8_t dm_clone_owned_items(const OwnedItemList* src, OwnedItemList* out) {
 }
 #endif
 
-NvDmWinItem dm_item_view(const OwnedItem* it) {
-  NvDmWinItem v;
+NvDmCItemView dm_item_view(const OwnedItem* it) {
+  NvDmCItemView v;
   v.id = it->id;
   v.parent_id = it->parent_id;
   v.kind = it->kind;

@@ -108,7 +108,7 @@
                          reloadGen:(uint32_t)gen
                             trayId:(uint32_t)tid
                            trigger:(uint8_t)trigger
-                            anchor:(NvDmAppleTrayAnchorRect)anchor;
+                            anchor:(NvDmCTrayAnchorRect)anchor;
 - (void)emitTrayAvailability:(uint8_t)available;
 - (void)popTrayMenuOnMain:(NSMenu*)menu fromButton:(NSStatusBarButton*)btn;
 - (void)shutdown;
@@ -122,9 +122,9 @@ NSString* nv_dm_nsstring(const uint8_t* ptr, size_t len);
 void nv_dm_emit_nsstring(NSString* s, nv_dm_apple_str_cb cb, void* ctx);
 void nv_dm_run_on_main_sync(void (^block)(void));
 CGFloat nv_dm_primary_screen_height(void);
-NvDmAppleTrayAnchorRect nv_dm_compute_tray_anchor_on_main(NSStatusBarButton* btn);
+NvDmCTrayAnchorRect nv_dm_compute_tray_anchor_on_main(NSStatusBarButton* btn);
 NvDmAppleOwnedMenu* nv_dm_build_menu_on_main(
-    const NvDmAppleItem* items,
+    const NvDmCItemView* items,
     size_t count,
     uint8_t source,
     uint32_t target_surface_id,

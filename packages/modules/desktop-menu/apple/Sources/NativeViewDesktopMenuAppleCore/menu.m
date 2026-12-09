@@ -107,7 +107,7 @@ static void nv_dm_resolve_macos_accel(
 }
 
 NvDmAppleOwnedMenu* nv_dm_build_menu_on_main(
-    const NvDmAppleItem* items,
+    const NvDmCItemView* items,
     size_t count,
     uint8_t source,
     uint32_t target_surface_id,
@@ -121,7 +121,7 @@ NvDmAppleOwnedMenu* nv_dm_build_menu_on_main(
   menusByParent[@(0u)] = out.root;
 
   for (size_t i = 0u; i < count; ++i) {
-    const NvDmAppleItem* spec = &items[i];
+    const NvDmCItemView* spec = &items[i];
     NSMenu* parentMenu = menusByParent[@(spec->parent_id)];
     if (parentMenu == nil) {
       [out clearWithTarget:tgt];
@@ -199,7 +199,7 @@ NSMenuItem* nv_dm_find_first_item_locked(NvDmAppleHostState* st, uint32_t item_i
 
 /* Deep-copied flat item storage for async `show_context_menu` main-queue dispatch. */
 typedef struct NvDmOwnedItemSlice {
-  NvDmAppleItem* items;
+  NvDmCItemView* items;
   size_t count;
   uint8_t* str_buf;
 } NvDmOwnedItemSlice;
@@ -211,8 +211,8 @@ static void nv_dm_free_owned_slice(NvDmOwnedItemSlice* s) {
   free(s);
 }
 
-static NvDmOwnedItemSlice* nv_dm_clone_items(const NvDmAppleItem* items, size_t count) {
-  if (count > SIZE_MAX / sizeof(NvDmAppleItem)) return NULL;
+static NvDmOwnedItemSlice* nv_dm_clone_items(const NvDmCItemView* items, size_t count) {
+  if (count > SIZE_MAX / sizeof(NvDmCItemView)) return NULL;
   size_t total_bytes = 0u;
   for (size_t i = 0u; i < count; ++i) {
     if (items[i].label_len > SIZE_MAX - total_bytes) return NULL;
@@ -223,7 +223,7 @@ static NvDmOwnedItemSlice* nv_dm_clone_items(const NvDmAppleItem* items, size_t 
   NvDmOwnedItemSlice* out = (NvDmOwnedItemSlice*)calloc(1u, sizeof(NvDmOwnedItemSlice));
   if (out == NULL) return NULL;
   if (count == 0u) return out;
-  out->items = (NvDmAppleItem*)malloc(count * sizeof(NvDmAppleItem));
+  out->items = (NvDmCItemView*)malloc(count * sizeof(NvDmCItemView));
   if (out->items == NULL) {
     free(out);
     return NULL;
@@ -262,9 +262,9 @@ static NvDmOwnedItemSlice* nv_dm_clone_items(const NvDmAppleItem* items, size_t 
 
 int32_t nv_dm_apple_set_app_menu(
     NvDmAppleHost* host,
-    const NvDmAppleItem* items,
+    const NvDmCItemView* items,
     size_t item_count) {
-  int32_t v = nv_dm_c_validate_items((const NvDmCItemView*)items, item_count);
+  int32_t v = nv_dm_c_validate_items(items, item_count);
   if (v != NV_DM_OK) return v;
   NvDmAppleHostState* st = nv_dm_state(host);
   if (st == nil) return NV_DM_APPLE_INVALID_ARG;
@@ -301,11 +301,11 @@ int32_t nv_dm_apple_set_app_menu(
 int32_t nv_dm_apple_set_window_menu(
     NvDmAppleHost* host,
     uint32_t surface_id,
-    const NvDmAppleItem* items,
+    const NvDmCItemView* items,
     size_t item_count) {
   (void)host;
   (void)surface_id;
-  int32_t v = nv_dm_c_validate_items((const NvDmCItemView*)items, item_count);
+  int32_t v = nv_dm_c_validate_items(items, item_count);
   if (v != NV_DM_OK) return v;
   return NV_DM_APPLE_UNSUPPORTED;
 }
@@ -366,7 +366,7 @@ int32_t nv_dm_apple_show_context_menu(
     const NvDmAppleContextMenuReq* req) {
   if (req == NULL) return NV_DM_APPLE_INVALID_ARG;
   int32_t v = nv_dm_c_validate_context_menu(
-      req->request_id, req->x, req->y, (const NvDmCItemView*)req->items, req->item_count);
+      req->request_id, req->x, req->y, req->items, req->item_count);
   if (v != NV_DM_OK) return v;
   NvDmAppleHostState* st = nv_dm_state(host);
   if (st == nil) return NV_DM_APPLE_INVALID_ARG;
@@ -461,21 +461,21 @@ int32_t nv_dm_apple_show_context_menu(
 
 int32_t nv_dm_apple_set_app_menu(
     NvDmAppleHost* host,
-    const NvDmAppleItem* items,
+    const NvDmCItemView* items,
     size_t item_count) {
   (void)host;
-  int32_t v = nv_dm_c_validate_items((const NvDmCItemView*)items, item_count);
+  int32_t v = nv_dm_c_validate_items(items, item_count);
   return v != NV_DM_OK ? v : NV_DM_APPLE_UNSUPPORTED;
 }
 
 int32_t nv_dm_apple_set_window_menu(
     NvDmAppleHost* host,
     uint32_t surface_id,
-    const NvDmAppleItem* items,
+    const NvDmCItemView* items,
     size_t item_count) {
   (void)host;
   (void)surface_id;
-  int32_t v = nv_dm_c_validate_items((const NvDmCItemView*)items, item_count);
+  int32_t v = nv_dm_c_validate_items(items, item_count);
   return v != NV_DM_OK ? v : NV_DM_APPLE_UNSUPPORTED;
 }
 
@@ -493,7 +493,7 @@ int32_t nv_dm_apple_show_context_menu(
   (void)host;
   if (req == NULL) return NV_DM_APPLE_INVALID_ARG;
   int32_t v = nv_dm_c_validate_context_menu(
-      req->request_id, req->x, req->y, (const NvDmCItemView*)req->items, req->item_count);
+      req->request_id, req->x, req->y, req->items, req->item_count);
   return v != NV_DM_OK ? v : NV_DM_APPLE_UNSUPPORTED;
 }
 

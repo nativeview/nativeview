@@ -50,7 +50,7 @@ static HICON dm_create_hicon_rgba(uint32_t w, uint32_t h, const uint8_t* rgba, s
 }
 
 HICON dm_pick_and_create_tray_icon(
-    const NvDmWinTrayFrame* frames,
+    const NvDmCTrayFrameView* frames,
     size_t frame_count,
     HWND hwnd) {
   if (frames == NULL || frame_count == 0u) return NULL;
@@ -63,7 +63,7 @@ HICON dm_pick_and_create_tray_icon(
     dpi = dm_get_monitor_dpi(primary);
   }
   int target = dm_get_sm_cxsmicon_for_dpi(dpi);
-  const NvDmWinTrayFrame* best = &frames[0];
+  const NvDmCTrayFrameView* best = &frames[0];
   int best_diff = 0x7FFFFFFF;
   uint8_t best_ge = 0u;
   for (size_t i = 0u; i < frame_count; ++i) {
@@ -135,7 +135,7 @@ uint8_t dm_compute_tray_anchor(
     uint16_t os_uid,
     uint8_t visible,
     const POINT* click_fallback_pt,
-    NvDmWinTrayAnchorRect* out) {
+    NvDmCTrayAnchorRect* out) {
   if (!visible || hwnd == NULL || os_uid == 0u || out == NULL) return 0u;
   memset(out, 0, sizeof(*out));
   NOTIFYICONIDENTIFIER nii;
@@ -339,7 +339,7 @@ uint8_t dm_handle_tray_callback(NvDmWinHost* h, HWND hwnd, WPARAM wp, LPARAM lp)
     GetCursorPos(&click_pt);
   }
 
-  NvDmWinTrayAnchorRect anchor;
+  NvDmCTrayAnchorRect anchor;
   memset(&anchor, 0, sizeof(anchor));
   (void)dm_compute_tray_anchor(tray_hwnd, os_uid, 1u, &click_pt, &anchor);
 

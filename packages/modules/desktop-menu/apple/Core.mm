@@ -20,11 +20,11 @@ using nv::hybrid::TrayIconPatch;
 using nv::hybrid::TrayIconSpec;
 using nv::hybrid::TrayTrigger;
 
-std::vector<NvDmAppleItem> pack_items(const std::vector<MenuItemSpec>& items) {
-  std::vector<NvDmAppleItem> out;
+std::vector<NvDmCItemView> pack_items(const std::vector<MenuItemSpec>& items) {
+  std::vector<NvDmCItemView> out;
   out.reserve(items.size());
   for (const auto& s : items) {
-    out.push_back(NvDmAppleItem{
+    out.push_back(NvDmCItemView{
         .id = s.id,
         .parent_id = s.parentId,
         .kind = static_cast<uint8_t>(s.kind),
@@ -41,11 +41,11 @@ std::vector<NvDmAppleItem> pack_items(const std::vector<MenuItemSpec>& items) {
   return out;
 }
 
-std::vector<NvDmAppleTrayFrame> pack_frames(const std::vector<TrayIconFrame>& frames) {
-  std::vector<NvDmAppleTrayFrame> out;
+std::vector<NvDmCTrayFrameView> pack_frames(const std::vector<TrayIconFrame>& frames) {
+  std::vector<NvDmCTrayFrameView> out;
   out.reserve(frames.size());
   for (const auto& f : frames) {
-    out.push_back(NvDmAppleTrayFrame{
+    out.push_back(NvDmCTrayFrameView{
         .width = f.width,
         .height = f.height,
         .scale_x100 = f.scaleX100,
@@ -67,7 +67,7 @@ NvDmAppleCallbacks make_apple_callbacks(SinkGuard* guard) noexcept {
       .ctx = guard,
       .on_menu_action = &on_core_menu_action,
       .on_context_menu_closed = &on_core_context_menu_closed,
-      .on_tray_activated = &on_core_tray_activated_raw<NvDmAppleTrayAnchorRect>,
+      .on_tray_activated = &on_core_tray_activated,
       .on_tray_availability_changed = &on_core_tray_availability_changed,
   };
 }
@@ -149,11 +149,9 @@ void AppleDesktopMenuHost::unbind_window(uint32_t surface_id) noexcept {
 }
 
 DesktopMenuCapabilities AppleDesktopMenuHost::capabilities(NvSurfaceToken) {
-  NvDmAppleCapabilities raw{};
+  NvDmCCapabilities raw{};
   nv_dm_apple_capabilities(&raw);
-  NvDmCCapabilities c_caps{};
-  std::memcpy(&c_caps, &raw, sizeof(c_caps));
-  return caps_from_c(c_caps);
+  return caps_from_c(raw);
 }
 
 void AppleDesktopMenuHost::setAppMenu(NvSurfaceToken, const std::vector<MenuItemSpec>& items) {
@@ -222,7 +220,7 @@ void AppleDesktopMenuHost::setTrayIcon(NvSurfaceToken, const TrayIconSpec& spec)
 }
 
 void AppleDesktopMenuHost::updateTrayIcon(NvSurfaceToken, const TrayIconPatch& patch) {
-  const NvDmAppleTrayPatch raw{
+  const NvDmCTrayPatchView raw{
       .tray_id = patch.trayId,
       .has_title = static_cast<uint8_t>(patch.title.has_value() ? 1u : 0u),
       .has_tooltip = static_cast<uint8_t>(patch.tooltip.has_value() ? 1u : 0u),
@@ -245,13 +243,11 @@ void AppleDesktopMenuHost::removeTrayIcon(NvSurfaceToken, uint32_t trayId) {
 
 std::optional<TrayAnchorRect> AppleDesktopMenuHost::getTrayAnchorRect(NvSurfaceToken,
                                                                       uint32_t trayId) {
-  NvDmAppleTrayAnchorRect raw{};
+  NvDmCTrayAnchorRect raw{};
   const int32_t rc = nv_dm_apple_get_tray_anchor_rect(impl_->core, trayId, &raw);
   if (rc == NV_DM_APPLE_OK_NONE) return std::nullopt;
   throw_if_err(rc, "getTrayAnchorRect failed");
-  NvDmCTrayAnchorRect c_anchor{};
-  std::memcpy(&c_anchor, &raw, sizeof(c_anchor));
-  return tray_anchor_from_c(c_anchor);
+  return tray_anchor_from_c(raw);
 }
 
 void* AppleDesktopMenuHost::app_menu_handle() const noexcept {
