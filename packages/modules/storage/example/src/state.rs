@@ -92,8 +92,10 @@ pub const fn encode_counter_bytes(count: u32) -> [u8; 4] {
 /// Decodes a 4-byte little-endian `u32` binary counter value.
 #[must_use]
 pub fn decode_counter_bytes(raw: &[u8]) -> Option<u32> {
-    let arr: [u8; 4] = raw.try_into().ok()?;
-    Some(u32::from_le_bytes(arr))
+    if raw.len() != 4 {
+        return None;
+    }
+    nativeview_codec::ByteReader::new(raw).read_u32().ok()
 }
 
 /// Formats binary bytes as uppercase space-separated hex (e.g. `01 00 00 00`).

@@ -34,3 +34,16 @@ wasm-bindgen = { version = "0.2.130", optional = true }
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3"
 web-sys = { version = "0.3", features = ["Document", "Element", "HtmlButtonElement", "HtmlDialogElement", "HtmlDetailsElement", "HtmlElement", "HtmlFormElement", "Window"] }
+
+[profile.dev]
+opt-level = 0
+debug = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = 0
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "unwind"

@@ -11,7 +11,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, SurfaceToken, TimestampUs};
+use nativeview_abi::{EventBatchBuf, FrameId, NvModStatus, SurfaceId, SurfaceToken, TimestampUs};
 use nativeview_camera::{
     CameraAsyncBackend, CameraBackend, CameraCapabilities, CameraDeviceInfo, CameraErrorCode, CameraFormatInfo,
     CameraInterruptionReason, CameraMirrorMode, CameraOrientationLock, CameraPermissionState,
@@ -23,7 +23,6 @@ use nativeview_camera::{
     emit_camera_thermal_state_changed,
 };
 use nativeview_engine::{NvApp, WakeBridge};
-use nativeview_host_services::ServiceError;
 use nativeview_store::NodeId;
 use nativeview_tables::TestIdExt;
 use nativeview_tables::tables::TextContent;

@@ -28,6 +28,7 @@ web = [
 [dependencies]
 nativeview-abi = { path = "../../../core/abi" }
 nativeview-app = { path = "../../../core/app" }
+nativeview-codec = { path = "../../../core/codec" }
 nativeview-reactive = { path = "../../../core/reactive" }
 nativeview-storage = { path = ".." }
 nativeview-style = { path = "../../../core/style" }

@@ -27,3 +27,16 @@ nativeview-ui = { path = "../../../framework/ui", default-features = false }
 nativeview-view = { path = "../../../core/view", default-features = false, features = ["macros"] }
 nativeview-widgets = { path = ".." }
 nativeview-widgets-view = { path = "../view" }
+
+[profile.dev]
+opt-level = 0
+debug = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = 0
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "unwind"
