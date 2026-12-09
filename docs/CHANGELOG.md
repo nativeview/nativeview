@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Repo-Wide Test Suite Reorganization & `[INV:no-flat-dir-clutter]` `tests/**` Guard (`packages/{core,backends,framework,modules,tools}`, `hosts/skia-shell`)
+
+- **Grouped all 9 oversized test directories (`> 16` `.rs` files) into domain subdirectories (`<= 16` `.rs` files/dir, zero stutter)**:
+  - `packages/core/{codegen,runtime,layout}/tests/suite`, `packages/core/{store,abi}/tests/ui` (updated `trybuild` globs to `tests/ui/**/*.rs` and `.stderr` paths), `packages/backends/{web,skia}/tests/suite`, `packages/framework/ui/tests/suite`, and `packages/tools/arch-invariants/tests/suite`.
+- **Split all 28 oversized test files (`>= 1,000` lines) into `<= 650`-line submodules** (extracting large embedded multi-language source fixtures in `packages/core/codegen` into `tests/fixtures/`):
+  - Core (`store`, `wire`, `style`, `codegen`, `runtime`, `layout`, `engine`), backends & host (`skia`, `web`, `hosts/skia-shell`), framework & modules (`rpc-wire`, `sync`, `sync-server`, `query`, `docs`, `camera`, `accessibility`), and `packages/tools/arch-invariants` (`rpc_server_purity`).
+- **Extended `[INV:no-flat-dir-clutter]` mechanically to `tests/**`**: `packages/tools/arch-invariants/src/hygiene/dir_clutter.rs` now enforces `MAX_RS_FILES_PER_DIR = 16` across both `src/**` and `tests/**` under `packages/`, `hosts/`, and `examples/` (keeping hybrid/prefix-group rules scoped to `src/**`), backed by synthetic unit tests.
+
+---
+
 ## Dead `nitro-bridge` Removal, Dynamic SDK Exclusions, `docs/progress.json` Sync & Mechanical Freshness Invariants (`packages/modules/nitro-bridge`, `packages/tools/{repo-tools,progress-schema,arch-invariants,xtask}`)
 
 - **Deleted dead `packages/modules/nitro-bridge`**: removed the unused custom C++20/JNI shim (`hosts/nitro-ui-kit` already uses `margelo/nitro-core` v1 + `nitro-ui`) and cleaned up remaining references across tests, Gradle/release docs, `docs/architecture.md`, and `README.md`.

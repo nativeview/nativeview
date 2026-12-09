@@ -1,13 +1,13 @@
-//! `[INV:no-flat-dir-clutter]`: zero-exemption directory hygiene for Rust `src/**` trees under
-//! `packages/`, `hosts/`, and `examples/`.
+//! `[INV:no-flat-dir-clutter]`: zero-exemption directory hygiene for Rust `src/**` and `tests/**`
+//! trees under `packages/`, `hosts/`, and `examples/`.
 //!
 //! Enforces four structural rules (ignoring `target/`, `.git/`, `node_modules/`, `dist/`, and
 //! `*.generated.rs`):
-//! 1. No hybrid `<name>.rs` alongside a sibling `<name>/` directory (use `<name>/mod.rs`).
-//! 2. No `<prefix>_*.rs` sibling alongside an existing `<prefix>/` directory (group into `<prefix>/`).
-//! 3. No `>= 3` flat siblings sharing `<prefix>` (counting `<prefix>.rs` + `<prefix>_*.rs` under
+//! 1. No hybrid `<name>.rs` alongside a sibling `<name>/` directory in `src/**` (use `<name>/mod.rs`).
+//! 2. No `<prefix>_*.rs` sibling alongside an existing `<prefix>/` directory in `src/**` (group into `<prefix>/`).
+//! 3. No `>= 3` flat siblings sharing `<prefix>` in `src/**` (counting `<prefix>.rs` + `<prefix>_*.rs` under
 //!    `<prefix>`, ignoring `mod.rs`/`lib.rs`/`main.rs`).
-//! 4. At most `16` non-generated `.rs` files in any single `src/**` directory.
+//! 4. At most `16` non-generated `.rs` files in any single `src/**` or `tests/**` directory.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -39,7 +39,7 @@ pub fn scan_dir_clutter(tree: &dyn SourceTree) -> Vec<Violation> {
             let Some((dir, file)) = rel.rsplit_once('/') else {
                 continue;
             };
-            if !dir.split('/').any(|seg| seg == "src") {
+            if !dir.split('/').any(|seg| seg == "src" || seg == "tests") {
                 continue;
             }
             rs_by_dir
@@ -51,14 +51,16 @@ pub fn scan_dir_clutter(tree: &dyn SourceTree) -> Vec<Violation> {
 
     let mut violations = Vec::new();
     for (dir, rs_files) in &rs_by_dir {
-        let subdirs: BTreeSet<String> = tree
-            .dirs_in(dir)
-            .into_iter()
-            .filter(|name| !IGNORED_PATH_SEGMENTS.contains(&name.as_str()))
-            .collect();
+        if dir.split('/').any(|seg| seg == "src") {
+            let subdirs: BTreeSet<String> = tree
+                .dirs_in(dir)
+                .into_iter()
+                .filter(|name| !IGNORED_PATH_SEGMENTS.contains(&name.as_str()))
+                .collect();
 
-        check_hybrid_and_prefix_subdirs(dir, rs_files, &subdirs, &mut violations);
-        check_prefix_groups(dir, rs_files, &mut violations);
+            check_hybrid_and_prefix_subdirs(dir, rs_files, &subdirs, &mut violations);
+            check_prefix_groups(dir, rs_files, &mut violations);
+        }
         check_dir_file_limit(dir, rs_files, &mut violations);
     }
 
@@ -241,13 +243,20 @@ mod tests {
         tmp.touch("packages/demo/src/nested/mod.rs");
         tmp.touch("packages/demo/src/nested/part.rs");
 
-        // Ignored directories and non-src directories must not trigger.
+        // Clean tests/ui/ with 16 shared-prefix compile-fail fixtures + generated files passes
+        // (prefix-group rules stay scoped to src/** while the <= 16 file limit covers tests/**).
+        for i in 0..16 {
+            tmp.touch(&format!("packages/demo/tests/ui/bad_case_{i}.rs"));
+        }
+        tmp.touch("packages/demo/tests/ui/extra.generated.rs");
+
+        // Ignored directories and non-src/non-tests directories must not trigger.
         for ignored_dir in [
             "packages/demo/target/src",
             "packages/demo/node_modules/src",
             "packages/demo/dist/src",
             "packages/demo/.git/src",
-            "packages/demo/tests",
+            "packages/demo/benches",
         ] {
             for i in 0..20 {
                 tmp.touch(&format!("{ignored_dir}/dup_{i}.rs"));
@@ -329,5 +338,40 @@ mod tests {
         assert_eq!(violations.len(), 1, "expected 1 violation: {violations:#?}");
         assert_eq!(violations[0].path, "packages/core/src");
         assert!(violations[0].reason.contains("17 non-generated `.rs` files"));
+    }
+
+    #[test]
+    fn flags_more_than_16_non_generated_rs_files_in_tests_dirs() {
+        let tmp = TempTree::new("tests-file-limit");
+        for dir in [
+            "packages/core/tests",
+            "packages/core/tests/suite",
+            "hosts/shell/tests/ui",
+        ] {
+            for i in 0..17 {
+                tmp.touch(&format!("{dir}/case_{i}.rs"));
+            }
+        }
+        // Exactly 16 non-generated + 2 generated files in a tests dir must pass.
+        for i in 0..16 {
+            tmp.touch(&format!("examples/app/tests/suite/ok_{i}.rs"));
+        }
+        tmp.touch("examples/app/tests/suite/gen_a.generated.rs");
+        tmp.touch("examples/app/tests/suite/gen_b.generated.rs");
+
+        let violations = scan_dir_clutter(&DiskTree(tmp.root.clone()));
+        assert_eq!(violations.len(), 3, "expected 3 violations: {violations:#?}");
+        for expected_dir in [
+            "packages/core/tests",
+            "packages/core/tests/suite",
+            "hosts/shell/tests/ui",
+        ] {
+            assert!(
+                violations.iter().any(|v| {
+                    v.path == expected_dir && v.reason.contains("17 non-generated `.rs` files")
+                }),
+                "missing violation for {expected_dir}: {violations:#?}"
+            );
+        }
     }
 }
