@@ -101,6 +101,13 @@ pub fn compile_c_and_cpp_cases(tag: &str, headers: &[(&str, &str)], programs: &[
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../host-cxx/include/nv/host"),
         &dir.join("nv/host"),
     );
+    // `nv/host/table_word.h` includes `../generated/nv_abi.generated.h` for Length sub-tag masks.
+    std::fs::create_dir_all(dir.join("nv/generated")).expect("mkdir nv/generated");
+    std::fs::write(
+        dir.join("nv/generated/nv_abi.generated.h"),
+        nativeview_codegen::generate_c_abi_header().expect("core abi header"),
+    )
+    .expect("write core abi header");
     for &(rel, body) in headers {
         let p = dir.join(rel);
         std::fs::create_dir_all(p.parent().expect("header parent")).expect("mkdir");

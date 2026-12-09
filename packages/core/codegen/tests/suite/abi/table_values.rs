@@ -13,7 +13,7 @@ use nativeview_abi::table::{FieldDesc, FieldKind, NO_VAL_WORD, OptEncoding, Stor
 use nativeview_abi::InteractionEvent;
 use nativeview_codegen::abi::spell::screaming;
 use nativeview_codegen::{CodegenError, generate_c_abi_header, generate_module_table_header, generate_table_files};
-use nativeview_tables::tables::{AriaRole, CORE_TABLE_DESCS, CursorKind, TextDecoration};
+use nativeview_tables::tables::{AriaRole, CORE_TABLE_DESCS, CursorKind, Overflow, TextDecoration};
 
 fn core_header() -> String {
     let files = generate_table_files(CORE_TABLE_DESCS).expect("core tables");
@@ -207,6 +207,11 @@ fn desc_aggregates_match_rust_in_c11_and_cxx20() {
         &dir.join("nv/host"),
     );
     std::fs::create_dir_all(dir.join("nv/generated")).unwrap();
+    std::fs::write(
+        dir.join("nv/generated/nv_abi.generated.h"),
+        generate_c_abi_header().expect("core abi"),
+    )
+    .unwrap();
     std::fs::write(dir.join("nv/generated/nv_tables.generated.h"), core_header()).unwrap();
     let visual = CORE_TABLE_DESCS.iter().find(|d| d.name == "nv.visual").unwrap();
     std::fs::create_dir_all(dir.join("demo")).unwrap();
@@ -223,15 +228,11 @@ fn desc_aggregates_match_rust_in_c11_and_cxx20() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-static SHARED_OVERFLOW: ValueSetDesc = ValueSetDesc {
-    name: "Overflow",
-    flags: false,
-    values: &[("Visible", 0), ("Hidden", 1), ("Scroll", 2), ("Auto", 3)],
-};
+static SHARED_OVERFLOW: ValueSetDesc = Overflow::VALUE_SET;
 static CONFLICTING_OVERFLOW: ValueSetDesc = ValueSetDesc {
     name: "Overflow",
     flags: false,
-    values: &[("Visible", 0), ("Hidden", 1), ("Scroll", 2), ("Clip", 3)],
+    values: &[("Visible", 0), ("Hidden", 1), ("Scroll", 2), ("Auto", 3), ("Clamp", 4)],
 };
 static MOD_ONLY: ValueSetDesc = ValueSetDesc {
     name: "ModOnlyMode",
@@ -241,17 +242,17 @@ static MOD_ONLY: ValueSetDesc = ValueSetDesc {
 static MOD_USING_CORE_SET: TableDesc = table(
     "nv.demo.media",
     &[
-        field("overflow", 0, 2, &SHARED_OVERFLOW),
-        field("mode", 2, 2, &MOD_ONLY),
+        field("overflow", 0, 3, &SHARED_OVERFLOW),
+        field("mode", 3, 2, &MOD_ONLY),
     ],
 );
 static MOD_USING_CORE_SET_B: TableDesc = table(
     "nv.demo.media_b",
-    &[field("overflow", 0, 2, &SHARED_OVERFLOW)],
+    &[field("overflow", 0, 3, &SHARED_OVERFLOW)],
 );
 static MOD_CONFLICTING_CORE_SET: TableDesc = table(
     "nv.demo.bad_media",
-    &[field("overflow", 0, 2, &CONFLICTING_OVERFLOW)],
+    &[field("overflow", 0, 3, &CONFLICTING_OVERFLOW)],
 );
 
 #[test]
