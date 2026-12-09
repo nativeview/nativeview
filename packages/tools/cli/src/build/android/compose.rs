@@ -74,6 +74,8 @@ pub(crate) fn render_compose_settings_gradle(
         ("packages/backends/android", "nativeview-backend-android"),
         ("packages/backends/compose", "nativeview-backend-compose"),
         ("packages/modules/app-scene/android", "nativeview-app-scene-android"),
+        ("packages/modules/blur/android", "nativeview-blur-android"),
+        ("packages/modules/blur/compose", "nativeview-blur-compose"),
         ("packages/modules/button/android", "nativeview-button-android"),
         ("packages/modules/button/compose", "nativeview-button-compose"),
         ("packages/modules/canvas/android", "nativeview-canvas-android"),

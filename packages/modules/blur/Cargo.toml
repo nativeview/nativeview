@@ -23,6 +23,7 @@ workspace = true
 [package.metadata.nativeview]
 host_module = "blur"
 swift_target = "NativeViewBlurApple"
+java_package = "io.github.nativeview.modules.blur"
 tables = ["BlurSurface"]
 
 [package.metadata.nativeview.component]

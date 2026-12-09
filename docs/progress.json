@@ -538,7 +538,9 @@
         "level": "L2",
         "direct_spec": false,
         "leaves": {
+          "android": "verified",
           "apple": "verified",
+          "compose": "verified",
           "cxx": "verified",
           "dart": "verified",
           "flutter": "verified",
@@ -554,10 +556,9 @@
           "web"
         ],
         "disposition": "keep-and-wire",
-        "summary": "Standalone nv.blur_surface NvTable spec with Skia direct-paint SaveLayerRec::backdrop Gaussian blur leaf (nativeview-blur-skia, circular + CornerCurve::Continuous squircle clipping, 0-alloc warm direct frames), CSS backdrop-filter web leaf (nativeview-blur-web), canonical Apple NSVisualEffectView/UIBlurEffect core (apple/) verified live on AppKit, UIKit iOS Simulator, and SwiftUI (NativeViewBlurSwiftUI wired in standard-swift), verified Dart (VM + dart2js) / Flutter BackdropFilterLayer leaf (dart/, flutter/) wired in standard-flutter, shared C++20 spec decoder and state leaf (cxx/, ASan/UBSan verified), GTK4 GSK gtk_snapshot_push_blur NativeViewComponent leaf (gtk/, circular + continuous squircle clipping + unblurred child container, CTest verified), Qt 6 Widgets ClippedBlurEffect/QGraphicsBlurEffect + Qt Quick QQuickPaintedItem leaf (qt/, CTest verified), and Windows Direct2D CLSID_D2D1GaussianBlur PaintComponent leaf (windows/, portable CTest + MinGW-w64 -Werror cross-verified), wired opt-in via NV_MODULES across desktop shells plus interactive showcase apps.",
+        "summary": "Standalone nv.blur_surface NvTable spec with Skia direct-paint SaveLayerRec::backdrop Gaussian blur leaf (nativeview-blur-skia, circular + CornerCurve::Continuous squircle clipping, 0-alloc warm direct frames), CSS backdrop-filter web leaf (nativeview-blur-web), canonical Apple NSVisualEffectView/UIBlurEffect core (apple/) verified live on AppKit, UIKit iOS Simulator, and SwiftUI (NativeViewBlurSwiftUI wired in standard-swift), verified Dart (VM + dart2js) / Flutter BackdropFilterLayer leaf (dart/, flutter/) wired in standard-flutter, shared C++20 spec decoder and state leaf (cxx/, ASan/UBSan verified), GTK4 GSK gtk_snapshot_push_blur NativeViewComponent leaf (gtk/, circular + continuous squircle clipping + unblurred child container, CTest verified), Qt 6 Widgets ClippedBlurEffect/QGraphicsBlurEffect + Qt Quick QQuickPaintedItem leaf (qt/, CTest verified), Windows Direct2D CLSID_D2D1GaussianBlur PaintComponent leaf (windows/, portable CTest + MinGW-w64 -Werror cross-verified), and Android Views (android/, API 31+ RenderEffect.createBlurEffect with API < 31 translucent tint fallback and clean detach) + Jetpack Compose (compose/, Modifier.blur with rounded/continuous clip behind crisp children) leaves wired in standard-android and verified via Robolectric.",
         "gaps": [
-          "Windows Direct2D blur leaf is cross-verified via MinGW-w64 and awaits live Win32 execution on Windows.",
-          "Android Views and Jetpack Compose blur leaves remain open."
+          "Windows Direct2D blur leaf is cross-verified via MinGW-w64 and awaits live Win32 execution on Windows."
         ]
       },
       {
