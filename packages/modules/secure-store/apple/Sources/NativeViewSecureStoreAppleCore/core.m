@@ -9,6 +9,41 @@
 #import <TargetConditionals.h>
 
 #include <string.h>
+#if !TARGET_OS_IPHONE
+#include <pthread.h>
+
+static pthread_mutex_t g_macos_keychain_ui_mu = PTHREAD_MUTEX_INITIALIZER;
+
+typedef struct {
+  Boolean prev_allowed;
+} NvMacosKeychainGuard;
+
+/*
+ * Legacy file-based macOS login.keychain-db ignores both kSecUseAuthenticationUIFail and
+ * LAContext.interactionNotAllowed when an unsigned/rebuilt binary hits an ACL mismatch,
+ * spawning a blocking SecurityAgent modal dialog that hangs synchronous callers indefinitely.
+ * Guard SecItem* calls with a serialized SecKeychainSetUserInteractionAllowed(false) scope so
+ * owned items succeed without prompts and ACL mismatches fail immediately with errSecAuthFailed.
+ */
+static NvMacosKeychainGuard nv_macos_keychain_enter_noninteractive(void) {
+  pthread_mutex_lock(&g_macos_keychain_ui_mu);
+  NvMacosKeychainGuard guard = {.prev_allowed = true};
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+  (void)SecKeychainGetUserInteractionAllowed(&guard.prev_allowed);
+  (void)SecKeychainSetUserInteractionAllowed(false);
+#pragma clang diagnostic pop
+  return guard;
+}
+
+static void nv_macos_keychain_leave_noninteractive(NvMacosKeychainGuard guard) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+  (void)SecKeychainSetUserInteractionAllowed(guard.prev_allowed);
+#pragma clang diagnostic pop
+  pthread_mutex_unlock(&g_macos_keychain_ui_mu);
+}
+#endif
 
 static NSString * _Nullable sec_key_to_nsstring(
     const uint8_t * _Nullable bytes,
@@ -76,7 +111,13 @@ int32_t nv_secure_store_apple_get(
     };
 
     CFTypeRef result = NULL;
+#if !TARGET_OS_IPHONE
+    const NvMacosKeychainGuard kc_guard = nv_macos_keychain_enter_noninteractive();
+#endif
     const OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &result);
+#if !TARGET_OS_IPHONE
+    nv_macos_keychain_leave_noninteractive(kc_guard);
+#endif
     if (status == errSecItemNotFound) {
       return NV_SECURE_STORE_APPLE_OK_NONE;
     }
@@ -131,8 +172,14 @@ int32_t nv_secure_store_apple_set(
         (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
 #endif
 
+#if !TARGET_OS_IPHONE
+    const NvMacosKeychainGuard kc_guard = nv_macos_keychain_enter_noninteractive();
+#endif
     OSStatus status = SecItemAdd((__bridge CFDictionaryRef)add_attrs, NULL);
     if (status == errSecSuccess) {
+#if !TARGET_OS_IPHONE
+      nv_macos_keychain_leave_noninteractive(kc_guard);
+#endif
       return NV_SECURE_STORE_APPLE_OK;
     }
     if (status == errSecDuplicateItem) {
@@ -147,18 +194,30 @@ int32_t nv_secure_store_apple_set(
       const OSStatus upd =
           SecItemUpdate((__bridge CFDictionaryRef)query, (__bridge CFDictionaryRef)update);
       if (upd == errSecSuccess) {
+#if !TARGET_OS_IPHONE
+        nv_macos_keychain_leave_noninteractive(kc_guard);
+#endif
         return NV_SECURE_STORE_APPLE_OK;
       }
       /* Retry SecItemAdd once if a concurrent deleter removed the item between Add and Update. */
       if (upd == errSecItemNotFound) {
         status = SecItemAdd((__bridge CFDictionaryRef)add_attrs, NULL);
+#if !TARGET_OS_IPHONE
+        nv_macos_keychain_leave_noninteractive(kc_guard);
+#endif
         if (status == errSecSuccess) {
           return NV_SECURE_STORE_APPLE_OK;
         }
         return map_sec_status(status, out_os_status);
       }
+#if !TARGET_OS_IPHONE
+      nv_macos_keychain_leave_noninteractive(kc_guard);
+#endif
       return map_sec_status(upd, out_os_status);
     }
+#if !TARGET_OS_IPHONE
+    nv_macos_keychain_leave_noninteractive(kc_guard);
+#endif
     return map_sec_status(status, out_os_status);
   }
 }
@@ -186,7 +245,13 @@ int32_t nv_secure_store_apple_delete(
       (__bridge id)kSecAttrService : ns_service,
       (__bridge id)kSecAttrAccount : ns_account,
     };
+#if !TARGET_OS_IPHONE
+    const NvMacosKeychainGuard kc_guard = nv_macos_keychain_enter_noninteractive();
+#endif
     const OSStatus status = SecItemDelete((__bridge CFDictionaryRef)query);
+#if !TARGET_OS_IPHONE
+    nv_macos_keychain_leave_noninteractive(kc_guard);
+#endif
     if (status == errSecSuccess) {
       *out_deleted = 1u;
       return NV_SECURE_STORE_APPLE_OK;

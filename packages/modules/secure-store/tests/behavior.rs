@@ -147,3 +147,29 @@ fn native_secure_store_validates_keys_and_adapters_normalize_not_found() {
     assert_eq!(nf_wire.get("app.nv", "missing").unwrap(), None);
     assert!(!nf_wire.delete("app.nv", "missing").unwrap());
 }
+
+#[cfg(all(feature = "native", target_os = "macos"))]
+#[test]
+fn native_macos_keychain_is_nonblocking_and_roundtrips_owned_item() {
+    let store = NativeSecureStore::new();
+    let svc = format!("dev.nativeview.secure-store.test.{}", std::process::id());
+    let acct = "nonblocking-roundtrip";
+
+    // Ensure clean slate, then verify set -> get -> overwrite -> get -> delete -> None
+    // completes without blocking on SecurityAgent.
+    let _ = store.delete(&svc, acct);
+    assert_eq!(store.get(&svc, acct), Ok(None));
+
+    match store.set(&svc, acct, b"secret-v1") {
+        Ok(()) => {
+            assert_eq!(store.get(&svc, acct), Ok(Some(b"secret-v1".to_vec())));
+            store.set(&svc, acct, b"secret-v2").expect("overwrite");
+            assert_eq!(store.get(&svc, acct), Ok(Some(b"secret-v2".to_vec())));
+            assert_eq!(store.delete(&svc, acct), Ok(true));
+            assert_eq!(store.get(&svc, acct), Ok(None));
+        }
+        // In a locked/headless CI keychain, non-blocking PermissionDenied is also valid (never hangs).
+        Err(NvModStatus::PermissionDenied) => {}
+        Err(other) => panic!("unexpected macOS keychain error: {other:?}"),
+    }
+}
