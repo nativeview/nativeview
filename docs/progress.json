@@ -574,10 +574,7 @@
           "windows": "verified"
         },
         "disposition": "keep-and-harden",
-        "summary": "Native button (`nv.button`) and unstyled pressable (`nv.pressable`) schemas, `BUTTON_POLICY`, `ButtonMeasureHook`, Web (`ButtonWebSystem`, `PressableWebSystem`), Skia (`ButtonSkiaSystem`), Apple AppKit/UIKit (`nv::button_apple` real `NSButton`/`UIButton` + `PressableViewComponent`) & SwiftUI (`NativeViewButtonApple`/`NativeViewButtonSwiftUI` `NvButtonOverlayComponent` in `standard-swift`), Android Views (`NvButtonAndroidComponent`), Jetpack Compose (`NvButtonComposeComponent`), pure-Dart (`nativeview_button_dart`), Flutter (`NvButtonFlutterOverlay`, `NvButtonTablePainter`), shared C++20 core (`nv::button_cxx`), GTK4 (`GtkButton`), Qt 6 (`QPushButton` + Qt Quick), Windows (`BUTTON` HWND + Direct2D fallback, live MSVC /W4 /WX verified), and `nativeview-ui` `Pressable` / `NativeButton`.",
-        "gaps": [
-          "Desktop native `nv.pressable` component adapters for GTK4/Qt/Windows remain open (currently handled via core `Interaction` press/focus/a11y)."
-        ]
+        "summary": "Native button (`nv.button`) and unstyled pressable (`nv.pressable`) schemas, `BUTTON_POLICY`, `ButtonMeasureHook`, Web (`ButtonWebSystem`, `PressableWebSystem`), Skia (`ButtonSkiaSystem`), Apple AppKit/UIKit (`nv::button_apple` real `NSButton`/`UIButton` + `PressableViewComponent`) & SwiftUI (`NativeViewButtonApple`/`NativeViewButtonSwiftUI` `NvButtonOverlayComponent` in `standard-swift`), Android Views (`NvButtonAndroidComponent`, `NvPressableAndroidComponent`), Jetpack Compose (`NvButtonComposeComponent`, `NvPressableComposeComponent`), pure-Dart (`nativeview_button_dart`), Flutter (`NvButtonFlutterOverlay`, `NvPressableFlutterOverlay`, `NvButtonTablePainter`), shared C++20 core (`nv::button_cxx`), GTK4 (`GtkButton` + `GtkPressableComponent`), Qt 6 (`QPushButton` + `NvPressableWidget` + Qt Quick button/pressable), Windows (`BUTTON` HWND + Direct2D fallback + `WinPressableComponent`, portable + MinGW-w64 `-Wall -Wextra -Werror` verified), and `nativeview-ui` `Pressable` / `NativeButton`."
       },
       {
         "id": "camera",

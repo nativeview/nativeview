@@ -100,6 +100,11 @@ class QtHost {
     if (bundle.quick) ok = register_quick_native_component(std::move(bundle.quick)) || ok;
     return ok;
   }
+  bool register_component(std::vector<QtNativeComponentBundle> bundles) {
+    bool ok = false;
+    for (auto& b : bundles) ok = register_component(std::move(b)) || ok;
+    return ok;
+  }
   [[nodiscard]] const QtPaintRegistry& paint_components() const noexcept { return paint_components_; }
   [[nodiscard]] QtPaintRegistry& paint_components() noexcept { return paint_components_; }
   void prune_paint_resources() noexcept { paint_components_.prune_resources(); }

@@ -18,9 +18,13 @@
 namespace nv::button_windows {
 
 using nv::button::ButtonResolvedState;
+using nv::button::PressableState;
 using nv::win::NvWinVisualTree;
 using nv::win::TextPaint;
+using nv::win::WinA11yActionKind;
 using nv::win::WinNativeA11yAction;
+using nv::win::WinNativeChildHook;
+using nv::win::WinNativeSemantics;
 using nv::win::WinNativeSyncContext;
 using nv::win::WinNativeViewComponent;
 using nv::win::WinNativeViewHandle;
@@ -213,12 +217,92 @@ const WinButtonComponent* find_component(const NvWinVisualTree& tree) noexcept {
   return dynamic_cast<const WinButtonComponent*>(tree.components().find_native_by_key(NV_TABLE_BUTTON_KEY));
 }
 
+/// Portable `nv.pressable` Windows `WinNativeViewComponent`: preserves full Direct2D box painting
+/// and arbitrary children (no opaque Win32 `BUTTON` HWND overlay) while enforcing `PressableState`
+/// disabled/loading semantics, default button role, focusability, disabled pointer suppression,
+/// and UIA `Click` activation.
+class WinPressableComponent final : public WinNativeViewComponent, public WinNativeChildHook {
+ public:
+  struct Entry {
+    PressableState state;
+  };
+
+  ~WinPressableComponent() override { clear(); }
+
+  [[nodiscard]] uint64_t table_key() const noexcept override { return NV_TABLE_PRESSABLE_KEY; }
+  [[nodiscard]] bool watches_interaction() const noexcept override { return true; }
+
+  [[nodiscard]] bool owns_native_pointer(uint32_t node_id, const WinNativeViewHandle&) const noexcept override {
+    const auto it = entries_.find(node_id);
+    return it != entries_.end() && it->second.state.effective_disabled();
+  }
+
+  void mount_batch(WinNativeSyncContext& ctx, const host::SceneReader&, const host::SceneTables&,
+                   std::span<host::MountItem<WinNativeViewHandle>> items, host::ResourceLookup) override {
+    host_ = ctx.host;
+    nv::win_child::mount_entries(entries_, items);
+  }
+
+  void sync_batch(WinNativeSyncContext& ctx, const host::SceneReader& scene, const host::SceneTables& tables,
+                  const host::TableReader& table, std::span<const host::SyncItem<WinNativeViewHandle>> items,
+                  std::span<const uint32_t> detached_owners) override {
+    host_ = ctx.host;
+    for (const uint32_t id : detached_owners) entries_.erase(id);
+    for (const auto& it : items) {
+      Entry& e = entries_[it.id];
+      if (!nv::button::resolve_pressable_state(scene, tables, table, it.index, e.state)) continue;
+      if (ctx.host != nullptr) {
+        const bool enabled = !e.state.effective_disabled();
+        ctx.host->visual_tree().set_native_semantics(
+            it.id, WinNativeSemantics{!enabled, e.state.loading, static_cast<uint8_t>(NV_ARIA_ROLE_BUTTON), enabled});
+      }
+    }
+  }
+
+  void unmount_batch(WinNativeSyncContext&, std::span<host::UnmountItem<WinNativeViewHandle>> items) override {
+    for (const auto& it : items) entries_.erase(it.id);
+  }
+
+  void clear() noexcept override { entries_.clear(); }
+
+  void sync_native_children(WinNativeSyncContext& ctx, NvWinVisualTree&) override { host_ = ctx.host; }
+  void detach_native_children() noexcept override {}
+
+  bool handle_a11y_action(WinNativeSyncContext& ctx, uint32_t node_id, const WinNativeA11yAction& action) override {
+    host_ = ctx.host;
+    if (host_ == nullptr || action.kind != WinA11yActionKind::Click) return false;
+    const auto it = entries_.find(node_id);
+    if (it == entries_.end()) return false;
+    if (!it->second.state.effective_disabled()) {
+      (void)host_->simulate_press(node_id);
+    }
+    return true;
+  }
+
+  [[nodiscard]] size_t count() const noexcept { return entries_.size(); }
+  [[nodiscard]] const PressableState* state_for(uint32_t node_id) const noexcept {
+    return nv::win_child::state_for_node(entries_, node_id);
+  }
+
+ private:
+  nv::win::NvWinHost* host_ = nullptr;
+  std::unordered_map<uint32_t, Entry> entries_;
+};
+
+const WinPressableComponent* find_pressable_component(const NvWinVisualTree& tree) noexcept {
+  return dynamic_cast<const WinPressableComponent*>(tree.components().find_native_by_key(NV_TABLE_PRESSABLE_KEY));
+}
+
 }  // namespace
 
 std::unique_ptr<WinPaintComponent> make_button_paint_component() { return std::make_unique<WinButtonPaintComponent>(); }
 
 std::unique_ptr<WinNativeViewComponent> make_button_native_component() {
   return std::make_unique<WinButtonComponent>();
+}
+
+std::unique_ptr<WinNativeViewComponent> make_pressable_native_component() {
+  return std::make_unique<WinPressableComponent>();
 }
 
 size_t button_count(const NvWinVisualTree& tree) noexcept {
@@ -228,6 +312,16 @@ size_t button_count(const NvWinVisualTree& tree) noexcept {
 
 const ButtonResolvedState* button_state(const NvWinVisualTree& tree, uint32_t node_id) noexcept {
   const auto* comp = find_component(tree);
+  return comp != nullptr ? comp->state_for(node_id) : nullptr;
+}
+
+size_t pressable_count(const NvWinVisualTree& tree) noexcept {
+  const auto* comp = find_pressable_component(tree);
+  return comp != nullptr ? comp->count() : 0u;
+}
+
+const PressableState* pressable_state(const NvWinVisualTree& tree, uint32_t node_id) noexcept {
+  const auto* comp = find_pressable_component(tree);
   return comp != nullptr ? comp->state_for(node_id) : nullptr;
 }
 

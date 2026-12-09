@@ -18,7 +18,7 @@ bool NvWinHost::dispatch_key(uint32_t node_id, NvInteractionEvent kind, std::str
 
 bool NvWinHost::is_node_disabled(uint32_t node_id) const noexcept {
   for (const WinNodeVisual* v = tree_.find(node_id); v != nullptr; v = tree_.parent_in_layer(v)) {
-    if (v->interaction.disabled) return true;
+    if (v->interaction.disabled || v->native_semantics.disabled) return true;
   }
   return false;
 }

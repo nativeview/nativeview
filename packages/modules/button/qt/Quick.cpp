@@ -27,6 +27,7 @@ namespace nv::button_qt {
 namespace {
 
 using nv::button::ButtonResolvedState;
+using nv::button::PressableState;
 using nv::qt::NodeSemantics;
 using nv::qt::QtHost;
 using nv::qt::QtQuickNativeViewComponent;
@@ -184,10 +185,97 @@ class QtQuickButtonComponent final : public QtQuickNativeViewComponent {
   std::unordered_map<uint32_t, QPointer<NvQtQuickButtonItem>> items_;
 };
 
+class NvQtQuickPressableItem final : public QQuickItem {
+ public:
+  explicit NvQtQuickPressableItem(uint32_t id, QQuickItem* parent = nullptr) : QQuickItem(parent) {
+    // Unstyled pressable: parent `NvQtQuickItem` renders full `Visual`/`StateRules` box and children,
+    // plus owns unified pointer picking and keyboard Enter/Space activation.
+    setFlag(QQuickItem::ItemHasContents, false);
+    setAcceptedMouseButtons(Qt::NoButton);
+    setProperty("nvNodeId", QVariant::fromValue<qulonglong>(id));
+  }
+
+  void sync_state(const PressableState& next) {
+    if (synced_ && state_ == next) return;
+    state_ = next;
+    synced_ = true;
+    setProperty("nvPressableRole", static_cast<int>(state_.role));
+    setProperty("nvPressableDisabled", state_.effective_disabled());
+    setProperty("nvPressableLoading", state_.loading);
+  }
+
+  [[nodiscard]] const PressableState& state() const noexcept { return state_; }
+
+ private:
+  bool synced_ = false;
+  PressableState state_;
+};
+
+class QtQuickPressableComponent final : public QtQuickNativeViewComponent {
+ public:
+  ~QtQuickPressableComponent() override { clear(); }
+
+  [[nodiscard]] uint64_t table_key() const noexcept override { return NV_TABLE_PRESSABLE_KEY; }
+  [[nodiscard]] bool watches_interaction() const noexcept override { return true; }
+
+  [[nodiscard]] bool owns_native_pointer(uint32_t id, QQuickItem* const&) const noexcept override {
+    const auto it = items_.find(id);
+    return it != items_.end() && !it->second.isNull() && it->second->state().effective_disabled();
+  }
+
+  void mount_batch(QtQuickSyncContext& ctx, const host::SceneReader&, const host::SceneTables&,
+                   std::span<host::MountItem<QQuickItem*>> items, host::ResourceLookup) override {
+    for (auto& it : items) {
+      auto* item = new NvQtQuickPressableItem(it.id, ctx.root_item);
+      items_[it.id] = item;
+      *it.handle = item;
+    }
+  }
+
+  void sync_batch(QtQuickSyncContext& ctx, const host::SceneReader& scene, const host::SceneTables& tables,
+                  const host::TableReader& table, std::span<const host::SyncItem<QQuickItem*>> items,
+                  std::span<const uint32_t> detached_owners) override {
+    for (const uint32_t id : detached_owners) items_.erase(id);
+
+    PressableState next;
+    for (const auto& it : items) {
+      const auto iit = items_.find(it.id);
+      if (iit == items_.end() || iit->second.isNull()) continue;
+      if (!nv::button::resolve_pressable_state(scene, tables, table, it.index, next)) continue;
+      iit->second->sync_state(next);
+
+      if (ctx.host != nullptr) {
+        const auto a11y = nv::qt_util::read_explicit_a11y(scene, tables, it.index);
+        const bool enabled = !next.effective_disabled();
+        ctx.host->update_native_semantics(it.id, [&](NodeSemantics& s) {
+          if (!a11y.has_role) s.role = QAccessible::Button;
+          s.focusable = enabled;
+          s.activatable = enabled;
+          s.disabled = !enabled;
+          s.busy = next.loading;
+        });
+      }
+    }
+  }
+
+  void unmount_batch(QtQuickSyncContext&, std::span<host::UnmountItem<QQuickItem*>> items) override {
+    for (const auto& it : items) items_.erase(it.id);
+  }
+
+  void clear() noexcept override { items_.clear(); }
+
+ private:
+  std::unordered_map<uint32_t, QPointer<NvQtQuickPressableItem>> items_;
+};
+
 }  // namespace
 
 std::unique_ptr<QtQuickNativeViewComponent> make_quick_button_component() {
   return std::make_unique<QtQuickButtonComponent>();
+}
+
+std::unique_ptr<QtQuickNativeViewComponent> make_quick_pressable_component() {
+  return std::make_unique<QtQuickPressableComponent>();
 }
 
 }  // namespace nv::button_qt

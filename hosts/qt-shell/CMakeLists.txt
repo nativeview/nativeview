@@ -161,6 +161,7 @@ if(TARGET nv::backend_qt_quick)
     tests/quick_media_canvas.cpp
     tests/quick_svg.cpp
     tests/quick_components.cpp
+    tests/quick_button.cpp
     tests/quick_leaf_measure_pointer_parity.cpp
   )
   nv_set_desktop_warnings(nv_qt_quick_test QT_MSVC)

@@ -16,9 +16,9 @@ namespace {
 using host::positive_or;
 
 bool is_click_focusable(const NvWinVisualTree& tree, const WinNodeVisual& v) noexcept {
-  if (v.interaction.disabled) return false;
-  return tree.is_scene_focusable(v.id) || tree.captures_text_keys(v) || v.interaction.focusable ||
-         v.interaction.tab_index.has_value() || v.wants(NV_INTERACTION_EVENT_PRESS) ||
+  if (v.interaction.disabled || v.native_semantics.disabled) return false;
+  return v.native_semantics.focusable.value_or(false) || tree.is_scene_focusable(v.id) || tree.captures_text_keys(v) ||
+         v.interaction.focusable || v.interaction.tab_index.has_value() || v.wants(NV_INTERACTION_EVENT_PRESS) ||
          v.wants(NV_INTERACTION_EVENT_FOCUS) || v.wants(NV_INTERACTION_EVENT_KEY_DOWN) ||
          v.wants(NV_INTERACTION_EVENT_KEY_UP);
 }
@@ -286,7 +286,7 @@ bool NvWinHost::simulate_press(uint32_t node_id, float x, float y) {
 uint32_t NvWinHost::focus_target(float x, float y) const {
   uint32_t target = 0u;
   for (const WinNodeVisual* v = tree_.hit_test(x, y); v != nullptr; v = tree_.parent_in_layer(v)) {
-    if (v->interaction.disabled) return 0u;
+    if (v->interaction.disabled || v->native_semantics.disabled) return 0u;
     if (target == 0u && is_click_focusable(tree_, *v)) target = v->id;
   }
   return target;

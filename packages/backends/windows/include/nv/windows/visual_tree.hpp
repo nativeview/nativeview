@@ -101,6 +101,15 @@ struct WinTextRun {
   friend bool operator==(const WinTextRun&, const WinTextRun&) = default;
 };
 
+/// Optional semantics layered by a `WinNativeViewComponent` plugin (reset each chrome sync).
+struct WinNativeSemantics {
+  bool disabled = false;
+  bool busy = false;
+  std::optional<uint8_t> default_role;
+  std::optional<bool> focusable;
+  friend bool operator==(const WinNativeSemantics&, const WinNativeSemantics&) noexcept = default;
+};
+
 /// One retained node: everything painting, hit testing, and native overlays need, owned.
 struct WinNodeVisual {
   uint32_t id = 0u;      // packed `NodeId`
@@ -109,6 +118,7 @@ struct WinNodeVisual {
   uint8_t primary_slot = NV_PRIMARY_SLOT_NONE;
   host::SlotMask128 active_paint{};
   WinNativeViewHandle native_view{};
+  WinNativeSemantics native_semantics{};
   Rect local;    // relative to the parent's (unscrolled) origin
   Rect content;  // content box (inside border and padding), relative to `local`'s origin: text
                  // and paint components draw here
@@ -146,7 +156,7 @@ struct WinNodeVisual {
   bool synced = false;
 
   [[nodiscard]] bool wants(NvInteractionEvent ev) const noexcept {
-    return !interaction.disabled && (interaction.events & host::event_set_bit(ev)) != 0u;
+    return !interaction.disabled && !native_semantics.disabled && (interaction.events & host::event_set_bit(ev)) != 0u;
   }
   [[nodiscard]] bool wants(NvScrollEvent ev) const noexcept {
     return !interaction.disabled && (scroll.events & host::event_set_bit(ev)) != 0u;
@@ -212,6 +222,11 @@ class NvWinVisualTree {
     const bool p = bundle.paint && register_paint_component(std::move(bundle.paint));
     return (bundle.native && register_native_view_component(std::move(bundle.native))) || p;
   }
+  bool register_component(std::vector<WinComponentBundle> bundles) {
+    bool ok = false;
+    for (auto& b : bundles) ok = register_component(std::move(b)) || ok;
+    return ok;
+  }
   [[nodiscard]] const WinComponentRegistry& components() const noexcept { return components_; }
   [[nodiscard]] WinComponentRegistry& components() noexcept { return components_; }
   /// Releases GPU/device-bound paint-component resources (e.g. D2D render-target reset).
@@ -251,6 +266,9 @@ class NvWinVisualTree {
   [[nodiscard]] const WinNativeSyncContext& native_context() const noexcept { return native_ctx_; }
   void set_native_view_handle(uint32_t node_id, WinNativeViewHandle handle) noexcept {
     if (WinNodeVisual* v = find_mut(node_id)) v->native_view = handle;
+  }
+  void set_native_semantics(uint32_t node_id, WinNativeSemantics sem) noexcept {
+    if (WinNodeVisual* v = find_mut(node_id)) v->native_semantics = sem;
   }
   void sync_native_children(float scale);
   void detach_native_children() noexcept;

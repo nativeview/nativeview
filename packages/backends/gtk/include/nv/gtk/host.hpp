@@ -124,6 +124,13 @@ class NvGtkHost {
   bool register_component(std::unique_ptr<GtkNativeViewComponent> component) {
     return register_native_view_component(std::move(component));
   }
+  bool register_component(std::vector<std::unique_ptr<GtkNativeViewComponent>> components) {
+    bool ok = false;
+    for (auto& c : components) {
+      if (c) ok = register_native_view_component(std::move(c)) || ok;
+    }
+    return ok;
+  }
   [[nodiscard]] const GtkComponentRegistry& components() const noexcept { return components_; }
 
   // --- App state & dev loop -----------------------------------------------------------------
