@@ -6,13 +6,10 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nativeview_abi::{ColorRgba, EdgeInsets, FlexAlign, FlexJustify, InteractionEvent};
+use nativeview_abi::InteractionEvent;
 use nativeview_reactive::{create_effect, untrack, Callback, LocalSignal, Signal, StoredValue};
-use nativeview_style::TypedStyle;
-use nativeview_tables::StylePatchExt;
-use nativeview_tables::tables::{
-    AriaOrientation, AriaRole, CursorKind, Display, Overflow, OverflowWrap, ScrollAxes, TextAlign,
-};
+use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
+use nativeview_tables::tables::{AriaOrientation, AriaRole, Display, ScrollAxes};
 use nativeview_view::{
     component, AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop,
     ScrollProps, Show, Text, TraitValueScope, View,
@@ -23,14 +20,15 @@ pub use crate::components::bottom_sheet_state::{
     BottomSheetState, DragHandoff, SheetDetent, SheetSnapOutcome,
 };
 use crate::components::html_tables::OverlaySpec;
-use crate::components::interactive::{
-    active_bg, custom_event_f64, hover_bg, use_instance_id, InteractionProps,
-};
+use crate::components::interactive::{custom_event_f64, use_instance_id, InteractionProps};
 use crate::components::layout::safe_area::{use_safe_area_insets, SafeAreaEdges, SafeAreaInsets};
 use crate::components::overlays::close::use_modal_close_latch_with;
 use crate::components::pan::{PanNodeExt, PanPhase};
 use crate::focus::{current_focused_id, notify_focus_scope, use_focus_scope};
-use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
+use crate::recipes::{
+    merge_slot_and_class, try_use_recipe_theme, BottomSheetRecipe, BottomSheetRecipeProps,
+    BottomSheetSlots,
+};
 use crate::theme::{use_theme, Layer};
 
 /// Accessible multi-detent bottom sheet component rendered in the top layer (`<dialog>` +
@@ -51,6 +49,8 @@ pub fn BottomSheet(
     #[prop(optional, strip_option, into)] on_dismiss: Option<Callback<()>>,
     #[prop(optional, strip_option, into)] on_detent_change: Option<Callback<SheetDetent>>,
     #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] class: Prop<StyleSpec>,
+    #[prop(default)] slots: BottomSheetSlots,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
     children: ChildrenFn,
@@ -63,7 +63,16 @@ pub fn BottomSheet(
     let safe_area_copy = safe_area.into_copy();
     let title_copy = title.into_copy();
     let prev_focus_copy = previous_focus.into_copy();
+    let class_copy = class.into_copy();
     let nv_style_copy = nv_style.into_copy();
+    let recipe_theme = try_use_recipe_theme();
+    let BottomSheetSlots {
+        root: slot_root,
+        handle: slot_handle,
+        handle_bar: slot_handle_bar,
+        title: slot_title,
+        content: slot_content,
+    } = slots;
 
     let focus_scope = use_focus_scope();
     let cleanup = Rc::new(RefCell::new(TrapCleanupState::default()));
@@ -159,6 +168,16 @@ pub fn BottomSheet(
         }
     });
 
+    let resolve_bs = move || {
+        let props = BottomSheetRecipeProps {
+            dragging: state.with(|s| s.dragging),
+        };
+        match recipe_theme {
+            Some(sig) => sig.with(|rt| (rt.bottom_sheet)(&props)),
+            None => BottomSheetRecipe.resolve_slots(&props),
+        }
+    };
+
     let sheet_show = Show::new(open_copy, move || {
         let b_id = base_id.clone();
         let h_id = handle_id.clone();
@@ -166,6 +185,11 @@ pub fn BottomSheet(
         let tid_str = title_id_str.clone();
         let tid_for_aria = title_id_str.clone();
         let children = children.clone();
+        let sr = slot_root.clone();
+        let sh = slot_handle.clone();
+        let shb = slot_handle_bar.clone();
+        let st = slot_title.clone();
+        let scontent = slot_content.clone();
 
         let sheet_mod = crate::components::html_tables::html_dialog_mod(move || {
             let theme = use_theme();
@@ -188,28 +212,18 @@ pub fn BottomSheet(
             move || title_copy.get().is_some(),
             move || {
                 let tid = tid_str.clone();
+                let st = st.clone();
                 Text(move || title_copy.get().unwrap_or(Cow::Borrowed("")))
                     .debug_id(tid.clone())
                     .test_id(tid)
-                    .style(move || {
-                        let theme = use_theme();
-                        TypedStyle::new()
-                            .min_width_px(0.0)
-                            .overflow_wrap(OverflowWrap::BreakWord)
-                            .line_height_ratio(theme.typography.title.line_height)
-                            .text_style(TypedTextStyle {
-                                color: theme.text.primary,
-                                font_size: theme.typography.title.size,
-                                font_weight: 700,
-                                text_align: TextAlign::Left,
-                                opacity: 1.0,
-                            })
-                    })
+                    .data_slot("bottom-sheet-title")
+                    .class(move || resolve_bs().title.merge(st.clone()))
             },
         );
 
         let handle_node = Node::new()
             .test_id(h_id)
+            .data_slot("bottom-sheet-handle")
             .aria(
                 AriaProps::new()
                     .role(AriaRole::Slider)
@@ -221,23 +235,8 @@ pub fn BottomSheet(
                     .value_max(move || Some((state.with(|s| s.max_fraction()) * 100.0).round())),
             )
             .with(InteractionProps::new().focusable(true).tab_index(0i16))
-            .style(move || {
-                let theme = use_theme();
-                let handle_hover = hover_bg(&theme, ColorRgba::TRANSPARENT);
-                let handle_active = active_bg(&theme, ColorRgba::TRANSPARENT);
-                let focus_border = theme.border.focus;
-                TypedStyle::new()
-                    .width_pct(100.0)
-                    .padding_xy(0.0, theme.spacing.xs)
-                    .justify_content(FlexJustify::Center)
-                    .align_items(FlexAlign::Center)
-                    .radius(theme.radius.sm)
-                    .capture_on_primary_down()
-                    .cursor(CursorKind::Grab)
-                    .on_hover_with(|p| p.bg(handle_hover))
-                    .on_active_with(|p| p.bg(handle_active).cursor(CursorKind::Grabbing))
-                    .on_focus_visible_with(|p| p.outline(2.0, focus_border).outline_offset(2.0))
-            })
+            .class(move || resolve_bs().handle.merge(sh.clone()))
+            .style(TypedStyle::new().capture_on_primary_down())
             .on_pan(move |pan| match pan.phase {
                 PanPhase::Start => {
                     start_fraction.set(state.with_untracked(|s| s.height_fraction()));
@@ -277,47 +276,18 @@ pub fn BottomSheet(
                     let _ = apply_outcome.try_call(outcome);
                 }
             })
-            .child({
-                let handle_bar_style = move || {
-                    let theme = use_theme();
-                    TypedStyle::new()
-                        .width_px(44.0)
-                        .height_px(4.0)
-                        .surface(TypedSurfaceStyle {
-                            background: theme.border.strong,
-                            border_width: 0.0,
-                            border_color: ColorRgba::TRANSPARENT,
-                            border_radius: theme.radius.full,
-                            opacity: 1.0,
-                            box_shadow: None,
-                        })
-                };
-                Node::new().style(handle_bar_style)
-            });
+            .child(
+                Node::new()
+                    .data_slot("bottom-sheet-handle-bar")
+                    .class(move || resolve_bs().handle_bar.merge(shb.clone())),
+            );
 
         let sheet_style = move || {
-            let theme = use_theme();
             let sheet_h = state.with(|s| s.sheet_height_px());
             let safe = use_safe_area_insets().masked(safe_area_copy.get());
             TypedStyle::new()
-                .position_fixed()
-                .inset_bottom_px(0.0)
-                .inset_left_px(0.0)
-                .inset_right_px(0.0)
-                .width_pct(100.0)
                 .height_px(sheet_h)
-                .flex_col()
-                .padding_insets(EdgeInsets::all(theme.spacing.lg))
-                .gap(theme.spacing.md)
                 .z_index(Layer::Modal.z() + 1)
-                .surface(TypedSurfaceStyle {
-                    background: theme.surface.overlay,
-                    border_width: if theme.is_high_contrast() { 2.0 } else { 1.0 },
-                    border_color: theme.border.default,
-                    border_radius: theme.radius.lg,
-                    opacity: 1.0,
-                    box_shadow: theme.elevation.overlay,
-                })
                 .merge_opt(nv_style_copy.get().as_ref())
                 .add_padding_insets(safe.to_edge_insets())
         };
@@ -325,6 +295,7 @@ pub fn BottomSheet(
         Node::new()
             .debug_id(b_id.clone())
             .test_id(b_id)
+            .data_slot("bottom-sheet")
             .with(sheet_mod)
             .aria(
                 AriaProps::new()
@@ -335,6 +306,7 @@ pub fn BottomSheet(
                     }))),
             )
             .with(InteractionProps::new().focusable(true).tab_index(-1i16))
+            .class(move || merge_slot_and_class(resolve_bs().root, sr.clone(), class_copy.get()))
             .style(sheet_style)
             .on_press(move |cx| cx.stop_propagation())
             .on_custom("close", move |_| {
@@ -347,15 +319,9 @@ pub fn BottomSheet(
             .child(
                 Node::new()
                     .test_id(sc_id)
+                    .data_slot("bottom-sheet-content")
                     .with(ScrollProps::new().axes(ScrollAxes::Vertical))
-                    .style(
-                        TypedStyle::new()
-                            .flex_grow(1.0)
-                            .flex_shrink(1.0)
-                            .min_height_px(0.0)
-                            .width_pct(100.0)
-                            .overflow_mode(Overflow::Scroll),
-                    )
+                    .class(move || resolve_bs().content.merge(scontent.clone()))
                     .on_scroll(move |cx| {
                         let _ = inner_scroll_top.try_set(cx.event().y().max(0.0));
                     })

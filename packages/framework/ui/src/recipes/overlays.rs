@@ -1,0 +1,404 @@
+//! Compile-time multi-part `recipe!` definitions for overlay, selection, and feedback controls
+//! (`Select`, `Combobox`, `Sheet`, `BottomSheet`, `Popover`, `DropdownMenu`, `ContextMenu`,
+//! `HoverCard`, `Tooltip`, and `Toast`).
+
+use nativeview_style::recipe;
+
+recipe! {
+    /// Multi-part slot recipe for [`crate::Select`].
+    pub struct SelectRecipe {
+        slots: {
+            root,
+            label,
+            trigger,
+            value,
+            chevron,
+            popover,
+            option,
+            option_label,
+            indicator,
+            helper,
+            error
+        },
+        base: {
+            root: "flex flex-col gap-1 w-full min-w-0",
+            label: "min-w-0 text-sm font-semibold text-left text-foreground",
+            trigger: "w-full min-w-0 min-h-9 px-3 py-2 flex flex-row items-center justify-between gap-2 rounded-md border hc:border-2 border-input bg-surface cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+            value: "shrink min-w-0 break-words text-base font-normal text-left text-foreground",
+            chevron: "shrink-0 leading-none text-sm font-semibold text-center text-muted-foreground",
+            popover: "flex flex-col min-w-[180px] max-w-full max-h-[280px] overflow-y-auto p-1 gap-0.5 rounded-md bg-popover text-popover-foreground border hc:border-2 border-border shadow-md",
+            option: "shrink-0 min-w-0 min-h-9 px-3 py-2 flex flex-row items-center justify-between gap-2 rounded-sm border border-transparent bg-transparent cursor-pointer hover:bg-accent",
+            option_label: "shrink min-w-0 break-words text-sm font-normal text-left text-foreground",
+            indicator: "shrink-0 leading-none text-sm font-semibold text-center text-muted-foreground",
+            helper: "min-w-0 text-xs font-normal text-left text-muted-foreground",
+            error: "min-w-0 text-xs font-medium text-left text-destructive-text",
+        },
+        variants: {
+            open: bool {
+                true => {
+                    trigger: "border-ring",
+                },
+            },
+            invalid: bool {
+                true => {
+                    trigger: "border-destructive-text hover:border-destructive-text focus-visible:ring-destructive-text",
+                },
+            },
+            disabled: bool {
+                true => {
+                    label: "opacity-60",
+                    trigger: "bg-subtle opacity-55 cursor-not-allowed",
+                },
+            },
+            placeholder: bool {
+                true => {
+                    value: "text-muted-foreground",
+                },
+            },
+            highlighted: bool {
+                true => {
+                    option: "bg-accent border-ring",
+                    option_label: "text-accent-foreground",
+                },
+            },
+            selected: bool {
+                true => {
+                    option_label: "font-semibold",
+                },
+            },
+            option_disabled: bool {
+                true => {
+                    option: "opacity-45 cursor-not-allowed",
+                },
+            },
+        },
+        default_variants: {
+            open: false,
+            invalid: false,
+            disabled: false,
+            placeholder: false,
+            highlighted: false,
+            selected: false,
+            option_disabled: false,
+        },
+    }
+}
+
+recipe! {
+    /// Multi-part slot recipe for [`crate::Combobox`].
+    pub struct ComboboxRecipe {
+        slots: { root, label, tags, tag, tag_label, input, popover, option, option_label, empty },
+        base: {
+            root: "flex flex-col gap-1 w-full min-w-0",
+            label: "min-w-0 text-sm font-semibold text-left text-foreground",
+            tags: "flex flex-row flex-wrap gap-1 w-full min-w-0",
+            tag: "flex flex-row items-center gap-1 px-2 py-0.5 rounded-sm bg-subtle border border-border cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+            tag_label: "text-xs font-medium text-left text-foreground",
+            input: "w-full min-w-0 min-h-9 px-3 py-2 rounded-md border hc:border-2 border-input bg-surface text-foreground text-base font-normal text-left cursor-text hover:border-ring focus:ring-2 focus:ring-ring focus:ring-offset-2 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+            popover: "flex flex-col min-w-[180px] max-w-full max-h-[280px] overflow-y-auto p-1 gap-0.5 rounded-md bg-popover text-popover-foreground border hc:border-2 border-border shadow-md",
+            option: "shrink-0 min-w-0 min-h-9 px-3 py-2 flex flex-row items-center justify-between gap-2 rounded-sm border border-transparent bg-transparent cursor-pointer hover:bg-accent",
+            option_label: "shrink min-w-0 break-words text-sm font-normal text-left text-foreground",
+            empty: "min-w-0 px-3 py-2 text-sm font-normal text-left text-muted-foreground",
+        },
+        variants: {
+            disabled: bool {
+                true => {
+                    label: "opacity-60",
+                    tag: "opacity-50 cursor-not-allowed",
+                    input: "bg-subtle opacity-55 cursor-not-allowed",
+                },
+            },
+            highlighted: bool {
+                true => {
+                    option: "bg-accent border-ring",
+                    option_label: "text-accent-foreground",
+                },
+            },
+            selected: bool {
+                true => {
+                    option_label: "font-semibold",
+                },
+            },
+            option_disabled: bool {
+                true => {
+                    option: "opacity-45 cursor-not-allowed",
+                },
+            },
+        },
+        default_variants: {
+            disabled: false,
+            highlighted: false,
+            selected: false,
+            option_disabled: false,
+        },
+    }
+}
+
+recipe! {
+    /// Multi-part slot recipe for [`crate::Sheet`].
+    pub struct SheetRecipe {
+        slots: { root, header, title, close, close_label, content },
+        base: {
+            root: "fixed top-0 bottom-0 max-w-[88%] h-full flex flex-col bg-popover text-popover-foreground border hc:border-2 border-border shadow-lg",
+            header: "w-full shrink-0 flex flex-row flex-wrap items-center justify-between gap-1 px-4 py-3",
+            title: "shrink min-w-0 break-words text-sm font-bold text-left text-foreground",
+            close: "shrink-0 min-h-[30px] px-2 py-1 flex flex-row items-center justify-center rounded-md bg-subtle border border-border cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+            close_label: "text-xs font-semibold text-center text-muted-foreground",
+            content: "flex-1 shrink min-h-0 w-full flex flex-col",
+        },
+        variants: {
+            side: crate::SheetSide {
+                Left => {
+                    root: "left-0",
+                },
+                Right => {
+                    root: "right-0",
+                },
+            },
+        },
+        default_variants: {
+            side: Left,
+        },
+    }
+}
+
+recipe! {
+    /// Multi-part slot recipe for [`crate::BottomSheet`].
+    pub struct BottomSheetRecipe {
+        slots: { root, handle, handle_bar, title, content },
+        base: {
+            root: "fixed bottom-0 left-0 right-0 w-full flex flex-col p-4 gap-3 rounded-lg bg-popover text-popover-foreground border hc:border-2 border-border shadow-md",
+            handle: "w-full py-1 flex flex-row items-center justify-center rounded-sm cursor-grab hover:bg-accent active:cursor-grabbing focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+            handle_bar: "w-[44px] h-1 rounded-full bg-border-strong",
+            title: "min-w-0 break-words text-lg font-bold text-left text-foreground",
+            content: "flex-1 shrink min-h-0 w-full overflow-y-scroll",
+        },
+        variants: {
+            dragging: bool {
+                true => {
+                    handle: "cursor-grabbing",
+                },
+            },
+        },
+        default_variants: {
+            dragging: false,
+        },
+    }
+}
+
+recipe! {
+    /// Multi-part slot recipe for [`crate::Popover`].
+    pub struct PopoverRecipe {
+        slots: { root, trigger, trigger_label, content },
+        base: {
+            root: "flex flex-col gap-1",
+            trigger: "min-w-0 min-h-9 px-3 py-2 flex flex-row items-center justify-center rounded-md bg-surface border border-border cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+            trigger_label: "shrink min-w-0 text-base font-medium text-center text-foreground",
+            content: "flex flex-col min-w-[180px] max-w-full max-h-[85%] overflow-y-auto break-words p-3 gap-2 rounded-md bg-popover text-popover-foreground border hc:border-2 border-border shadow-md",
+        },
+        variants: {
+            open: bool {
+                true => {
+                    trigger: "border-ring",
+                },
+            },
+        },
+        default_variants: {
+            open: false,
+        },
+    }
+}
+
+recipe! {
+    /// Multi-part slot recipe for [`crate::DropdownMenu`].
+    pub struct DropdownMenuRecipe {
+        slots: { root, trigger, trigger_label, content, item, item_label },
+        base: {
+            root: "flex flex-col gap-1",
+            trigger: "min-w-0 min-h-9 px-3 py-2 flex flex-row items-center justify-center rounded-md bg-surface border border-border cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+            trigger_label: "shrink min-w-0 text-base font-medium text-center text-foreground",
+            content: "flex flex-col min-w-[180px] max-w-full max-h-[85%] overflow-y-auto break-words p-1 gap-0.5 rounded-md bg-popover text-popover-foreground border hc:border-2 border-border shadow-md",
+            item: "shrink-0 min-w-0 min-h-9 px-3 py-2 flex flex-row items-center justify-start rounded-sm border border-transparent bg-transparent cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+            item_label: "shrink min-w-0 break-words text-sm font-normal text-left text-foreground",
+        },
+        variants: {
+            open: bool {
+                true => {
+                    trigger: "border-ring",
+                },
+            },
+            active: bool {
+                true => {
+                    item: "bg-accent border-ring",
+                    item_label: "font-semibold",
+                },
+            },
+            destructive: bool {
+                true => {
+                    item_label: "text-destructive-text",
+                },
+            },
+            disabled: bool {
+                true => {
+                    item: "opacity-45 cursor-not-allowed",
+                },
+            },
+        },
+        default_variants: {
+            open: false,
+            active: false,
+            destructive: false,
+            disabled: false,
+        },
+    }
+}
+
+recipe! {
+    /// Multi-part slot recipe for [`crate::ContextMenu`].
+    pub struct ContextMenuRecipe {
+        slots: { root, trigger, content, item, item_label },
+        base: {
+            root: "min-w-0",
+            trigger: "min-w-0",
+            content: "flex flex-col min-w-[180px] max-w-full max-h-[85%] overflow-y-auto break-words p-1 gap-0.5 rounded-md bg-popover text-popover-foreground border hc:border-2 border-border shadow-md",
+            item: "shrink-0 min-w-0 min-h-9 px-3 py-2 flex flex-row items-center justify-start rounded-sm border border-transparent bg-transparent cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+            item_label: "shrink min-w-0 break-words text-sm font-normal text-left text-foreground",
+        },
+        variants: {
+            active: bool {
+                true => {
+                    item: "bg-accent border-ring",
+                    item_label: "font-semibold",
+                },
+            },
+            destructive: bool {
+                true => {
+                    item_label: "text-destructive-text",
+                },
+            },
+            disabled: bool {
+                true => {
+                    item: "opacity-45 cursor-not-allowed",
+                },
+            },
+        },
+        default_variants: {
+            active: false,
+            destructive: false,
+            disabled: false,
+        },
+    }
+}
+
+recipe! {
+    /// Multi-part slot recipe for [`crate::HoverCard`].
+    pub struct HoverCardRecipe {
+        slots: { root, trigger, content },
+        base: {
+            root: "flex flex-col gap-1",
+            trigger: "min-w-0",
+            content: "flex flex-col min-w-[200px] max-w-[360px] max-h-[85%] overflow-y-auto break-words p-3 gap-2 rounded-md bg-popover text-popover-foreground border hc:border-2 border-border shadow-md",
+        },
+        variants: {
+            inline: bool {
+                true => {
+                    root: "gap-0",
+                },
+            },
+        },
+        default_variants: {
+            inline: false,
+        },
+    }
+}
+
+recipe! {
+    /// Multi-part slot recipe for [`crate::Tooltip`].
+    pub struct TooltipRecipe {
+        slots: { root, trigger, bubble, label },
+        base: {
+            root: "flex flex-col gap-1",
+            trigger: "rounded-md",
+            bubble: "max-w-[320px] break-words px-2 py-1 rounded-sm bg-foreground border border-transparent hc:border-border shadow-md",
+            label: "min-w-0 break-words text-xs font-medium text-left text-surface",
+        },
+        variants: {
+            wrapper_trigger: bool {
+                true => {
+                    trigger: "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+                },
+            },
+        },
+        default_variants: {
+            wrapper_trigger: false,
+        },
+    }
+}
+
+recipe! {
+    /// Multi-part slot recipe for [`crate::ToastViewport`] and toast notification items.
+    pub struct ToastRecipe {
+        slots: { viewport, item, body, title, description, dismiss, dismiss_label },
+        base: {
+            viewport: "fixed bottom-4 right-4 flex flex-col gap-2 break-words",
+            item: "min-w-0 p-3 gap-2 flex flex-row flex-wrap items-center justify-between rounded-md bg-popover border-2 border-ring shadow-md",
+            body: "flex flex-col flex-1 shrink min-w-0 gap-0.5",
+            title: "min-w-0 break-words text-sm font-semibold text-left text-foreground",
+            description: "min-w-0 break-words text-xs font-normal text-left text-muted-foreground",
+            dismiss: "shrink-0 min-h-7 px-2 py-1 flex flex-row items-center justify-center rounded-sm bg-subtle border border-border cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+            dismiss_label: "text-xs font-semibold text-center text-foreground",
+        },
+        variants: {
+            variant: crate::ToastVariant {
+                Info => {
+                    item: "border-ring",
+                },
+                Success => {
+                    item: "border-success-text",
+                },
+                Warning => {
+                    item: "border-warning-text",
+                },
+                Danger => {
+                    item: "border-destructive-text",
+                },
+            },
+            stacked: bool {
+                true => {
+                    item: "flex-col items-stretch",
+                },
+            },
+            compact: bool {
+                true => {
+                    viewport: "left-4",
+                },
+            },
+        },
+        default_variants: {
+            variant: Info,
+            stacked: false,
+            compact: false,
+        },
+    }
+}
+
+/// Concise alias for [`SelectRecipeSlots`] used on [`crate::Select`] `slots:`.
+pub type SelectSlots = SelectRecipeSlots;
+/// Concise alias for [`ComboboxRecipeSlots`] used on [`crate::Combobox`] `slots:`.
+pub type ComboboxSlots = ComboboxRecipeSlots;
+/// Concise alias for [`SheetRecipeSlots`] used on [`crate::Sheet`] `slots:`.
+pub type SheetSlots = SheetRecipeSlots;
+/// Concise alias for [`BottomSheetRecipeSlots`] used on [`crate::BottomSheet`] `slots:`.
+pub type BottomSheetSlots = BottomSheetRecipeSlots;
+/// Concise alias for [`PopoverRecipeSlots`] used on [`crate::Popover`] `slots:`.
+pub type PopoverSlots = PopoverRecipeSlots;
+/// Concise alias for [`DropdownMenuRecipeSlots`] used on [`crate::DropdownMenu`] `slots:`.
+pub type DropdownMenuSlots = DropdownMenuRecipeSlots;
+/// Concise alias for [`ContextMenuRecipeSlots`] used on [`crate::ContextMenu`] `slots:`.
+pub type ContextMenuSlots = ContextMenuRecipeSlots;
+/// Concise alias for [`HoverCardRecipeSlots`] used on [`crate::HoverCard`] `slots:`.
+pub type HoverCardSlots = HoverCardRecipeSlots;
+/// Concise alias for [`TooltipRecipeSlots`] used on [`crate::Tooltip`] `slots:`.
+pub type TooltipSlots = TooltipRecipeSlots;
+/// Concise alias for [`ToastRecipeSlots`] used on [`crate::ToastViewport`] `slots:`.
+pub type ToastSlots = ToastRecipeSlots;

@@ -6,13 +6,9 @@
 use std::borrow::Cow;
 use std::rc::Rc;
 
-use nativeview_abi::FlexAlign;
 use nativeview_reactive::{create_effect, untrack, Callback, LocalSignal, ReadSignal, StoredValue};
-use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{
-    AriaAutoComplete, AriaHasPopup, AriaLive, AriaRole, AriaTriState, FlexWrap, OverflowWrap,
-    TextAlign,
-};
+use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
+use nativeview_tables::tables::{AriaAutoComplete, AriaHasPopup, AriaLive, AriaRole, AriaTriState};
 use nativeview_view::{
     component, AriaProps, For, ForKeyed, ModifierList, Node, OptProp, OptTextProp, Prop, Show,
     Text, TextProp, View,
@@ -22,14 +18,11 @@ pub use crate::components::combobox_state::{
     default_combobox_filter, ComboboxAction, ComboboxOption, ComboboxState,
 };
 use crate::components::inputs::text::TextInput;
-use crate::components::interactive::{
-    use_instance_id, with_input_states, with_pressable_states, InteractionProps,
+use crate::components::interactive::{use_instance_id, InteractionProps};
+use crate::components::listbox::listbox_popover_mod;
+use crate::recipes::{
+    merge_slot_and_class, try_use_recipe_theme, ComboboxRecipe, ComboboxRecipeProps, ComboboxSlots,
 };
-use crate::components::listbox::{
-    listbox_option_style, listbox_option_text_style, listbox_popover_mod, listbox_popover_style,
-};
-use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
-use crate::theme::use_theme;
 
 /// Accessible searchable single-select & multi-select combobox component with `role="combobox"`,
 /// `aria-expanded`, `aria-activedescendant`, `role="listbox"`, and `role="option"`.
@@ -49,6 +42,8 @@ pub fn Combobox(
     #[prop(optional, strip_option, into)] on_change: Option<Callback<Vec<String>>>,
     #[prop(optional, strip_option, into)] on_query_change: Option<Callback<String>>,
     #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] class: Prop<StyleSpec>,
+    #[prop(default)] slots: ComboboxSlots,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
 ) -> impl View {
@@ -60,7 +55,26 @@ pub fn Combobox(
     let label_copy = label.into_copy();
     let empty_msg_copy = empty_message.into_copy();
     let loading_msg_copy = loading_message.into_copy();
+    let class_copy = class.into_copy();
     let nv_style_copy = nv_style.into_copy();
+    let recipe_theme = try_use_recipe_theme();
+    let ComboboxSlots {
+        root: slot_root,
+        label: slot_label,
+        tags: slot_tags,
+        tag: slot_tag,
+        tag_label: slot_tag_label,
+        input: slot_input,
+        popover: slot_popover,
+        option: slot_option,
+        option_label: slot_option_label,
+        empty: slot_empty,
+    } = slots;
+
+    let resolve_cb = move |props: &ComboboxRecipeProps| match recipe_theme {
+        Some(sig) => sig.with(|rt| (rt.combobox)(props)),
+        None => ComboboxRecipe.resolve_slots(props),
+    };
 
     let last_selected_prop = StoredValue::new(untrack(|| selected_copy.get()));
     let pointer_down_on_input = StoredValue::new(false);
@@ -103,21 +117,17 @@ pub fn Combobox(
         move || label_copy.get().is_some(),
         move || {
             let lid = label_id_view.clone();
+            let sl = slot_label.clone();
             Text(move || label_copy.get().unwrap_or(Cow::Borrowed("")))
                 .debug_id(lid.clone())
                 .test_id(lid)
-                .style(move || {
-                    let theme = use_theme();
-                    TypedStyle::new()
-                        .min_width_px(0.0)
-                        .line_height_ratio(theme.typography.ui.line_height)
-                        .text_style(TypedTextStyle {
-                            color: theme.text.primary,
-                            font_size: theme.typography.ui.size,
-                            font_weight: 600,
-                            text_align: TextAlign::Left,
-                            opacity: 1.0,
-                        })
+                .data_slot("combobox-label")
+                .class(move || {
+                    let props = ComboboxRecipeProps {
+                        disabled: disabled_copy.get(),
+                        ..ComboboxRecipeProps::default()
+                    };
+                    resolve_cb(&props).label.merge(sl.clone())
                 })
         },
     );
@@ -128,6 +138,9 @@ pub fn Combobox(
         move || {
             let b_id = base_id_tags.clone();
             let t_tid = tags_tid.clone();
+            let stags = slot_tags.clone();
+            let stag = slot_tag.clone();
+            let stag_lbl = slot_tag_label.clone();
             let tags_list = ForKeyed::new(
                 move || state.with(|s| s.selected().to_vec()),
                 move |val: String| {
@@ -135,9 +148,12 @@ pub fn Combobox(
                     let val_label = val.clone();
                     let val_a11y = val.clone();
                     let remove_val = val;
+                    let stag_row = stag.clone();
+                    let stag_lbl_row = stag_lbl.clone();
 
                     Node::new()
                         .test_id(tag_tid)
+                        .data_slot("combobox-tag")
                         .aria(
                             AriaProps::new()
                                 .role(AriaRole::Button)
@@ -156,27 +172,12 @@ pub fn Combobox(
                                 .disabled(disabled_copy)
                                 .focusable(true),
                         )
-                        .style(move || {
-                            let theme = use_theme();
-                            with_pressable_states(
-                                TypedStyle::new()
-                                    .flex_row()
-                                    .max_width_pct(100.0)
-                                    .min_width_px(0.0)
-                                    .align_items(FlexAlign::Center)
-                                    .padding_xy(theme.spacing.sm, theme.spacing.xs)
-                                    .surface(TypedSurfaceStyle {
-                                        background: theme.surface.subtle,
-                                        border_width: 1.0,
-                                        border_color: theme.border.default,
-                                        border_radius: theme.radius.full,
-                                        opacity: 1.0,
-                                        box_shadow: None,
-                                    }),
-                                &theme,
-                                theme.surface.subtle,
-                                disabled_copy.get(),
-                            )
+                        .class(move || {
+                            let props = ComboboxRecipeProps {
+                                disabled: disabled_copy.get(),
+                                ..ComboboxRecipeProps::default()
+                            };
+                            resolve_cb(&props).tag.merge(stag_row.clone())
                         })
                         .on_press(move |_| {
                             if !untrack(|| disabled_copy.get()) {
@@ -199,20 +200,11 @@ pub fn Combobox(
                                 });
                                 format!("{lbl} ×")
                             })
-                            .style(move || {
-                                let theme = use_theme();
-                                TypedStyle::new()
-                                    .flex_shrink(1.0)
-                                    .min_width_px(0.0)
-                                    .overflow_wrap(OverflowWrap::BreakWord)
-                                    .line_height_ratio(theme.typography.caption.line_height)
-                                    .text_style(TypedTextStyle {
-                                        color: theme.text.primary,
-                                        font_size: theme.typography.caption.size,
-                                        font_weight: 500,
-                                        text_align: TextAlign::Left,
-                                        opacity: 1.0,
-                                    })
+                            .data_slot("combobox-tag-label")
+                            .class(move || {
+                                resolve_cb(&ComboboxRecipeProps::default())
+                                    .tag_label
+                                    .merge(stag_lbl_row.clone())
                             }),
                         )
                 },
@@ -220,15 +212,11 @@ pub fn Combobox(
 
             Node::new()
                 .test_id(t_tid)
-                .style(move || {
-                    let theme = use_theme();
-                    TypedStyle::new()
-                        .width_pct(100.0)
-                        .min_width_px(0.0)
-                        .flex_row()
-                        .flex_wrap(FlexWrap::Wrap)
-                        .gap(theme.spacing.xs)
-                        .align_items(FlexAlign::Center)
+                .data_slot("combobox-tags")
+                .class(move || {
+                    resolve_cb(&ComboboxRecipeProps::default())
+                        .tags
+                        .merge(stags.clone())
                 })
                 .child(tags_list)
         },
@@ -240,6 +228,14 @@ pub fn Combobox(
     let input_node = TextInput::builder()
         .id(input_id.clone())
         .test_id(input_id.clone())
+        .data_slot("combobox-input")
+        .class(Prop::Derived(Box::new(move || {
+            let props = ComboboxRecipeProps {
+                disabled: disabled_copy.get(),
+                ..ComboboxRecipeProps::default()
+            };
+            resolve_cb(&props).input.merge(slot_input.clone())
+        })))
         .value(TextProp::Derived(Box::new(move || {
             Cow::Owned(state.with(|s| {
                 if !multi && !s.is_open() {
@@ -276,42 +272,6 @@ pub fn Combobox(
         .aria_labelledby(OptTextProp::Derived(Box::new(move || {
             label_copy.get().map(|_| Cow::Owned(label_id_aria.clone()))
         })))
-        .nv_style(move || {
-            let theme = use_theme();
-            let dis = disabled_copy.get();
-            let input_bg = if dis {
-                theme.surface.subtle
-            } else {
-                theme.surface.base
-            };
-            with_input_states(
-                TypedStyle::new()
-                    .width_pct(100.0)
-                    .min_width_px(0.0)
-                    .min_height_px(theme.scaled_control_px(38.0))
-                    .padding_xy(theme.spacing.md, theme.spacing.sm)
-                    .line_height_ratio(theme.typography.body.line_height)
-                    .surface(TypedSurfaceStyle {
-                        background: input_bg,
-                        border_width: if theme.is_high_contrast() { 2.0 } else { 1.0 },
-                        border_color: theme.border.strong,
-                        border_radius: theme.radius.md,
-                        opacity: if dis { 0.55 } else { 1.0 },
-                        box_shadow: None,
-                    })
-                    .text_style(TypedTextStyle {
-                        color: theme.text.primary,
-                        font_size: theme.typography.body.size,
-                        font_weight: 400,
-                        text_align: TextAlign::Left,
-                        opacity: if dis { 0.55 } else { 1.0 },
-                    }),
-                &theme,
-                input_bg,
-                false,
-                dis,
-            )
-        })
         .on_pointer_down(Rc::new(move |_| {
             if !untrack(|| disabled_copy.get()) {
                 pointer_down_on_input.set(true);
@@ -379,21 +339,6 @@ pub fn Combobox(
     let input_id_pop = input_id;
     let listbox_id_pop = listbox_id;
 
-    let muted_style = || {
-        let theme = use_theme();
-        TypedStyle::new()
-            .min_width_px(0.0)
-            .line_height_ratio(theme.typography.ui.line_height)
-            .padding_xy(theme.spacing.md, theme.spacing.sm)
-            .text_style(TypedTextStyle {
-                color: theme.text.tertiary,
-                font_size: theme.typography.ui.size,
-                font_weight: 400,
-                text_align: TextAlign::Left,
-                opacity: 1.0,
-            })
-    };
-
     let popup_view = Show::new(
         move || state.with(|s| s.is_open()),
         move || {
@@ -402,27 +347,49 @@ pub fn Combobox(
             let b_id_empty = base_id_pop.clone();
             let iid = input_id_pop.clone();
             let lbid = listbox_id_pop.clone();
+            let sp = slot_popover.clone();
+            let so = slot_option.clone();
+            let sol = slot_option_label.clone();
+            let se_load = slot_empty.clone();
+            let se_empty = slot_empty.clone();
 
             let body = Show::new(loading_copy, move || {
+                let se = se_load.clone();
                 Text(move || loading_msg_copy.get())
                     .test_id(format!("{b_id_load}-loading"))
+                    .data_slot("combobox-empty")
                     .aria(AriaProps::new().live(AriaLive::Polite))
-                    .style(muted_style)
+                    .class(move || {
+                        resolve_cb(&ComboboxRecipeProps::default())
+                            .empty
+                            .merge(se.clone())
+                    })
             })
             .fallback(move || {
                 let b_id_e = b_id_empty.clone();
                 let b_id_list = b_id.clone();
+                let se_e = se_empty.clone();
+                let so_list = so.clone();
+                let sol_list = sol.clone();
                 Show::new(
                     move || state.with(|s| s.is_empty()),
                     move || {
+                        let se = se_e.clone();
                         Text(move || empty_msg_copy.get())
                             .test_id(format!("{b_id_e}-empty"))
+                            .data_slot("combobox-empty")
                             .aria(AriaProps::new().live(AriaLive::Polite))
-                            .style(muted_style)
+                            .class(move || {
+                                resolve_cb(&ComboboxRecipeProps::default())
+                                    .empty
+                                    .merge(se.clone())
+                            })
                     },
                 )
                 .fallback(move || {
                     let b_id_opt = b_id_list.clone();
+                    let so_f = so_list.clone();
+                    let sol_f = sol_list.clone();
                     For::new(
                         move || {
                             state.with(|s| {
@@ -437,10 +404,13 @@ pub fn Combobox(
                             let opt_val_sel = opt_val.clone();
                             let opt_val_hl = opt_val.clone();
                             let opt_val_txt = opt_val.clone();
+                            let so_row = so_f.clone();
+                            let sol_row = sol_f.clone();
 
                             Node::new()
                                 .debug_id(opt_tid.clone())
                                 .test_id(opt_tid)
+                                .data_slot("combobox-option")
                                 .aria(AriaProps::new().role(AriaRole::Option).selected(move || {
                                     let is_sel =
                                         state.with(|s| s.selected().iter().any(|v| v == &opt_val_sel));
@@ -455,15 +425,19 @@ pub fn Combobox(
                                         .disabled(is_disabled)
                                         .keep_focus_on_press(true),
                                 )
-                                .style(move || {
-                                    let theme = use_theme();
+                                .class(move || {
                                     let opt_disabled = is_disabled();
                                     let is_hl = !opt_disabled
                                         && state.with(|s| {
                                             s.highlighted_option()
                                                 .is_some_and(|o| o.value == opt_val_hl)
                                         });
-                                    listbox_option_style(&theme, is_hl, opt_disabled)
+                                    let props = ComboboxRecipeProps {
+                                        highlighted: is_hl,
+                                        option_disabled: opt_disabled,
+                                        ..ComboboxRecipeProps::default()
+                                    };
+                                    resolve_cb(&props).option.merge(so_row.clone())
                                 })
                                 .on_press(move |_| {
                                     if !untrack(|| disabled_copy.get() || is_disabled()) {
@@ -483,20 +457,26 @@ pub fn Combobox(
                                         }
                                     }
                                 })
-                                .child(Text(move || opt_sig.with(|o| o.label.clone())).style(
-                                    move || {
-                                        let theme = use_theme();
-                                        let opt_disabled = is_disabled();
-                                        let (is_sel, is_hl) = state.with(|s| {
-                                            let sel = s.selected().iter().any(|v| v == &opt_val_txt);
-                                            let hl = !opt_disabled
-                                                && s.highlighted_option()
-                                                    .is_some_and(|o| o.value == opt_val_txt);
-                                            (sel, hl)
-                                        });
-                                        listbox_option_text_style(&theme, is_sel, is_hl)
-                                    },
-                                ))
+                                .child(
+                                    Text(move || opt_sig.with(|o| o.label.clone()))
+                                        .data_slot("combobox-option-label")
+                                        .class(move || {
+                                            let opt_disabled = is_disabled();
+                                            let (is_sel, is_hl) = state.with(|s| {
+                                                let sel = s.selected().iter().any(|v| v == &opt_val_txt);
+                                                let hl = !opt_disabled
+                                                    && s.highlighted_option()
+                                                        .is_some_and(|o| o.value == opt_val_txt);
+                                                (sel, hl)
+                                            });
+                                            let props = ComboboxRecipeProps {
+                                                selected: is_sel,
+                                                highlighted: is_hl,
+                                                ..ComboboxRecipeProps::default()
+                                            };
+                                            resolve_cb(&props).option_label.merge(sol_row.clone())
+                                        }),
+                                )
                         },
                     )
                 })
@@ -505,6 +485,7 @@ pub fn Combobox(
             Node::new()
                 .debug_id(lbid.clone())
                 .test_id(lbid)
+                .data_slot("combobox-popover")
                 .with(listbox_popover_mod(iid, || true))
                 .aria(
                     AriaProps::new()
@@ -512,7 +493,11 @@ pub fn Combobox(
                         .multiselectable(multi),
                 )
                 .with(InteractionProps::new().keep_focus_on_press(true))
-                .style(move || listbox_popover_style(&use_theme()))
+                .class(move || {
+                    resolve_cb(&ComboboxRecipeProps::default())
+                        .popover
+                        .merge(sp.clone())
+                })
                 .on_custom("close", move |_| {
                     state.with_mut(|s| s.close());
                 })
@@ -522,16 +507,16 @@ pub fn Combobox(
 
     Node::new()
         .test_id(base_id)
+        .data_slot("combobox")
         .with(with)
-        .style(move || {
-            let theme = use_theme();
-            TypedStyle::new()
-                .flex_col()
-                .gap(theme.spacing.xs)
-                .width_pct(100.0)
-                .min_width_px(0.0)
-                .merge_opt(nv_style_copy.get().as_ref())
+        .class(move || {
+            merge_slot_and_class(
+                resolve_cb(&ComboboxRecipeProps::default()).root,
+                slot_root.clone(),
+                class_copy.get(),
+            )
         })
+        .style(move || TypedStyle::new().merge_opt(nv_style_copy.get().as_ref()))
         .child(label_view)
         .child(tags_view)
         .child(input_node)

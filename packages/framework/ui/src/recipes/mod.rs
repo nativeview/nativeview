@@ -2,6 +2,8 @@
 //! for core controls, and swappable [`RecipeTheme`] subtree context.
 
 mod controls;
+#[cfg(feature = "overlays")]
+mod overlays;
 
 use std::fmt;
 use std::sync::{Arc, LazyLock};
@@ -20,10 +22,62 @@ pub use controls::{
     SwitchRecipeProps, SwitchRecipeResolved, SwitchRecipeSlots, SwitchSlots, TabsRecipe,
     TabsRecipeProps, TabsRecipeResolved, TabsRecipeSlots, TabsSlots,
 };
+#[cfg(feature = "overlays")]
+pub use overlays::{
+    BottomSheetRecipe, BottomSheetRecipeProps, BottomSheetRecipeResolved, BottomSheetRecipeSlots,
+    BottomSheetSlots, ComboboxRecipe, ComboboxRecipeProps, ComboboxRecipeResolved,
+    ComboboxRecipeSlots, ComboboxSlots, ContextMenuRecipe, ContextMenuRecipeProps,
+    ContextMenuRecipeResolved, ContextMenuRecipeSlots, ContextMenuSlots, DropdownMenuRecipe,
+    DropdownMenuRecipeProps, DropdownMenuRecipeResolved, DropdownMenuRecipeSlots,
+    DropdownMenuSlots, HoverCardRecipe, HoverCardRecipeProps, HoverCardRecipeResolved,
+    HoverCardRecipeSlots, HoverCardSlots, PopoverRecipe, PopoverRecipeProps, PopoverRecipeResolved,
+    PopoverRecipeSlots, PopoverSlots, SelectRecipe, SelectRecipeProps, SelectRecipeResolved,
+    SelectRecipeSlots, SelectSlots, SheetRecipe, SheetRecipeProps, SheetRecipeResolved,
+    SheetRecipeSlots, SheetSlots, ToastRecipe, ToastRecipeProps, ToastRecipeResolved,
+    ToastRecipeSlots, ToastSlots, TooltipRecipe, TooltipRecipeProps, TooltipRecipeResolved,
+    TooltipRecipeSlots, TooltipSlots,
+};
 pub use crate::theme::style_presets::StylePreset;
 
 /// Shared resolver function type for one component's multi-part slot recipe.
 pub type RecipeResolver<P, S> = Arc<dyn Fn(&P) -> S + Send + Sync>;
+
+/// Generates `.with_<name>_recipe(...)` and `.extend_<name>(...)` builders on [`RecipeTheme`].
+macro_rules! impl_recipe_theme_builders {
+    ($(
+        $(#[$meta:meta])*
+        $field:ident => ($with_fn:ident, $extend_fn:ident, $props:ty, $slots:ty, $doc_target:literal)
+    ),* $(,)?) => {
+        impl RecipeTheme {
+            $(
+                $(#[$meta])*
+                #[doc = concat!("Replaces the ", $doc_target, " recipe with any [`SlotRecipe`] matching [`", stringify!($props), "`].")]
+                pub fn $with_fn<R>(mut self, recipe: R) -> Self
+                where
+                    R: SlotRecipe<Variants = $props, Slots = $slots> + Send + Sync + 'static,
+                {
+                    self.$field = Arc::new(move |props| recipe.resolve_slots(props));
+                    self
+                }
+
+                $(#[$meta])*
+                #[doc = concat!("Layers a customization closure on top of the current ", $doc_target, " recipe.")]
+                pub fn $extend_fn(
+                    mut self,
+                    f: impl Fn(&$props, &mut $slots) + Send + Sync + 'static,
+                ) -> Self {
+                    let prev = self.$field;
+                    self.$field = Arc::new(move |props| {
+                        let mut slots = prev(props);
+                        f(props, &mut slots);
+                        slots
+                    });
+                    self
+                }
+            )*
+        }
+    };
+}
 
 /// Swappable registry of core component slot recipes provided via [`RecipeThemeProvider`].
 ///
@@ -48,6 +102,36 @@ pub struct RecipeTheme {
     pub switch: RecipeResolver<SwitchRecipeProps, SwitchRecipeSlots>,
     /// Resolver for [`crate::Checkbox`] slots.
     pub checkbox: RecipeResolver<CheckboxRecipeProps, CheckboxRecipeSlots>,
+    /// Resolver for [`crate::Select`] slots.
+    #[cfg(feature = "overlays")]
+    pub select: RecipeResolver<SelectRecipeProps, SelectRecipeSlots>,
+    /// Resolver for [`crate::Combobox`] slots.
+    #[cfg(feature = "overlays")]
+    pub combobox: RecipeResolver<ComboboxRecipeProps, ComboboxRecipeSlots>,
+    /// Resolver for [`crate::Sheet`] slots.
+    #[cfg(feature = "overlays")]
+    pub sheet: RecipeResolver<SheetRecipeProps, SheetRecipeSlots>,
+    /// Resolver for [`crate::BottomSheet`] slots.
+    #[cfg(feature = "overlays")]
+    pub bottom_sheet: RecipeResolver<BottomSheetRecipeProps, BottomSheetRecipeSlots>,
+    /// Resolver for [`crate::Popover`] slots.
+    #[cfg(feature = "overlays")]
+    pub popover: RecipeResolver<PopoverRecipeProps, PopoverRecipeSlots>,
+    /// Resolver for [`crate::DropdownMenu`] slots.
+    #[cfg(feature = "overlays")]
+    pub dropdown_menu: RecipeResolver<DropdownMenuRecipeProps, DropdownMenuRecipeSlots>,
+    /// Resolver for [`crate::ContextMenu`] slots.
+    #[cfg(feature = "overlays")]
+    pub context_menu: RecipeResolver<ContextMenuRecipeProps, ContextMenuRecipeSlots>,
+    /// Resolver for [`crate::HoverCard`] slots.
+    #[cfg(feature = "overlays")]
+    pub hover_card: RecipeResolver<HoverCardRecipeProps, HoverCardRecipeSlots>,
+    /// Resolver for [`crate::Tooltip`] slots.
+    #[cfg(feature = "overlays")]
+    pub tooltip: RecipeResolver<TooltipRecipeProps, TooltipRecipeSlots>,
+    /// Resolver for [`crate::ToastViewport`] / toast item slots.
+    #[cfg(feature = "overlays")]
+    pub toast: RecipeResolver<ToastRecipeProps, ToastRecipeSlots>,
 }
 
 impl fmt::Debug for RecipeTheme {
@@ -65,6 +149,26 @@ static DEFAULT_RECIPE_THEME: LazyLock<RecipeTheme> = LazyLock::new(|| RecipeThem
     tabs: Arc::new(|props| TabsRecipe.resolve_slots(props)),
     switch: Arc::new(|props| SwitchRecipe.resolve_slots(props)),
     checkbox: Arc::new(|props| CheckboxRecipe.resolve_slots(props)),
+    #[cfg(feature = "overlays")]
+    select: Arc::new(|props| SelectRecipe.resolve_slots(props)),
+    #[cfg(feature = "overlays")]
+    combobox: Arc::new(|props| ComboboxRecipe.resolve_slots(props)),
+    #[cfg(feature = "overlays")]
+    sheet: Arc::new(|props| SheetRecipe.resolve_slots(props)),
+    #[cfg(feature = "overlays")]
+    bottom_sheet: Arc::new(|props| BottomSheetRecipe.resolve_slots(props)),
+    #[cfg(feature = "overlays")]
+    popover: Arc::new(|props| PopoverRecipe.resolve_slots(props)),
+    #[cfg(feature = "overlays")]
+    dropdown_menu: Arc::new(|props| DropdownMenuRecipe.resolve_slots(props)),
+    #[cfg(feature = "overlays")]
+    context_menu: Arc::new(|props| ContextMenuRecipe.resolve_slots(props)),
+    #[cfg(feature = "overlays")]
+    hover_card: Arc::new(|props| HoverCardRecipe.resolve_slots(props)),
+    #[cfg(feature = "overlays")]
+    tooltip: Arc::new(|props| TooltipRecipe.resolve_slots(props)),
+    #[cfg(feature = "overlays")]
+    toast: Arc::new(|props| ToastRecipe.resolve_slots(props)),
 });
 
 impl Default for RecipeTheme {
@@ -104,220 +208,61 @@ impl RecipeTheme {
                 .extend_badge(|_, slots| {
                     slots.root = core::mem::take(&mut slots.root).merge(tw!("rounded-xs"));
                 }),
-            StylePreset::Soft => Self::default()
-                .extend_button(|_, slots| {
-                    slots.root = core::mem::take(&mut slots.root).merge(tw!("rounded-full"));
-                })
-                .extend_card(|_, slots| {
-                    slots.root = core::mem::take(&mut slots.root).merge(tw!("rounded-2xl p-5"));
-                })
-                .extend_input(|_, slots| {
-                    slots.field = core::mem::take(&mut slots.field).merge(tw!("rounded-xl"));
-                }),
+            StylePreset::Soft => {
+                let theme = Self::default()
+                    .extend_button(|_, slots| {
+                        slots.root = core::mem::take(&mut slots.root).merge(tw!("rounded-full"));
+                    })
+                    .extend_card(|_, slots| {
+                        slots.root = core::mem::take(&mut slots.root).merge(tw!("rounded-2xl p-5"));
+                    })
+                    .extend_input(|_, slots| {
+                        slots.field = core::mem::take(&mut slots.field).merge(tw!("rounded-xl"));
+                    });
+                #[cfg(feature = "overlays")]
+                let theme = theme
+                    .extend_select(|_, slots| {
+                        slots.trigger = core::mem::take(&mut slots.trigger).merge(tw!("rounded-xl"));
+                        slots.popover = core::mem::take(&mut slots.popover).merge(tw!("rounded-xl"));
+                    })
+                    .extend_popover(|_, slots| {
+                        slots.content = core::mem::take(&mut slots.content).merge(tw!("rounded-xl"));
+                    });
+                theme
+            }
         }
     }
+}
 
-    /// Replaces the [`crate::Button`] recipe with any [`SlotRecipe`] matching [`ButtonRecipeProps`].
-    pub fn with_button_recipe<R>(mut self, recipe: R) -> Self
-    where
-        R: SlotRecipe<Variants = ButtonRecipeProps, Slots = ButtonRecipeSlots>
-            + Send
-            + Sync
-            + 'static,
-    {
-        self.button = Arc::new(move |props| recipe.resolve_slots(props));
-        self
-    }
-
-    /// Layers a customization closure on top of the current [`crate::Button`] recipe.
-    pub fn extend_button(
-        mut self,
-        f: impl Fn(&ButtonRecipeProps, &mut ButtonRecipeSlots) + Send + Sync + 'static,
-    ) -> Self {
-        let prev = self.button;
-        self.button = Arc::new(move |props| {
-            let mut slots = prev(props);
-            f(props, &mut slots);
-            slots
-        });
-        self
-    }
-
-    /// Replaces the [`crate::Badge`] recipe.
-    pub fn with_badge_recipe<R>(mut self, recipe: R) -> Self
-    where
-        R: SlotRecipe<Variants = BadgeRecipeProps, Slots = BadgeRecipeSlots>
-            + Send
-            + Sync
-            + 'static,
-    {
-        self.badge = Arc::new(move |props| recipe.resolve_slots(props));
-        self
-    }
-
-    /// Layers a customization closure on top of the current [`crate::Badge`] recipe.
-    pub fn extend_badge(
-        mut self,
-        f: impl Fn(&BadgeRecipeProps, &mut BadgeRecipeSlots) + Send + Sync + 'static,
-    ) -> Self {
-        let prev = self.badge;
-        self.badge = Arc::new(move |props| {
-            let mut slots = prev(props);
-            f(props, &mut slots);
-            slots
-        });
-        self
-    }
-
-    /// Replaces the [`crate::Card`] recipe.
-    pub fn with_card_recipe<R>(mut self, recipe: R) -> Self
-    where
-        R: SlotRecipe<Variants = CardRecipeProps, Slots = CardRecipeSlots> + Send + Sync + 'static,
-    {
-        self.card = Arc::new(move |props| recipe.resolve_slots(props));
-        self
-    }
-
-    /// Layers a customization closure on top of the current [`crate::Card`] recipe.
-    pub fn extend_card(
-        mut self,
-        f: impl Fn(&CardRecipeProps, &mut CardRecipeSlots) + Send + Sync + 'static,
-    ) -> Self {
-        let prev = self.card;
-        self.card = Arc::new(move |props| {
-            let mut slots = prev(props);
-            f(props, &mut slots);
-            slots
-        });
-        self
-    }
-
-    /// Replaces the [`crate::Input`] recipe.
-    pub fn with_input_recipe<R>(mut self, recipe: R) -> Self
-    where
-        R: SlotRecipe<Variants = InputRecipeProps, Slots = InputRecipeSlots>
-            + Send
-            + Sync
-            + 'static,
-    {
-        self.input = Arc::new(move |props| recipe.resolve_slots(props));
-        self
-    }
-
-    /// Layers a customization closure on top of the current [`crate::Input`] recipe.
-    pub fn extend_input(
-        mut self,
-        f: impl Fn(&InputRecipeProps, &mut InputRecipeSlots) + Send + Sync + 'static,
-    ) -> Self {
-        let prev = self.input;
-        self.input = Arc::new(move |props| {
-            let mut slots = prev(props);
-            f(props, &mut slots);
-            slots
-        });
-        self
-    }
-
-    /// Replaces the [`crate::Dialog`] recipe.
-    pub fn with_dialog_recipe<R>(mut self, recipe: R) -> Self
-    where
-        R: SlotRecipe<Variants = DialogRecipeProps, Slots = DialogRecipeSlots>
-            + Send
-            + Sync
-            + 'static,
-    {
-        self.dialog = Arc::new(move |props| recipe.resolve_slots(props));
-        self
-    }
-
-    /// Layers a customization closure on top of the current [`crate::Dialog`] recipe.
-    pub fn extend_dialog(
-        mut self,
-        f: impl Fn(&DialogRecipeProps, &mut DialogRecipeSlots) + Send + Sync + 'static,
-    ) -> Self {
-        let prev = self.dialog;
-        self.dialog = Arc::new(move |props| {
-            let mut slots = prev(props);
-            f(props, &mut slots);
-            slots
-        });
-        self
-    }
-
-    /// Replaces the [`crate::TabsRoot`] recipe.
-    pub fn with_tabs_recipe<R>(mut self, recipe: R) -> Self
-    where
-        R: SlotRecipe<Variants = TabsRecipeProps, Slots = TabsRecipeSlots> + Send + Sync + 'static,
-    {
-        self.tabs = Arc::new(move |props| recipe.resolve_slots(props));
-        self
-    }
-
-    /// Layers a customization closure on top of the current [`crate::TabsRoot`] recipe.
-    pub fn extend_tabs(
-        mut self,
-        f: impl Fn(&TabsRecipeProps, &mut TabsRecipeSlots) + Send + Sync + 'static,
-    ) -> Self {
-        let prev = self.tabs;
-        self.tabs = Arc::new(move |props| {
-            let mut slots = prev(props);
-            f(props, &mut slots);
-            slots
-        });
-        self
-    }
-
-    /// Replaces the [`crate::Switch`] recipe.
-    pub fn with_switch_recipe<R>(mut self, recipe: R) -> Self
-    where
-        R: SlotRecipe<Variants = SwitchRecipeProps, Slots = SwitchRecipeSlots>
-            + Send
-            + Sync
-            + 'static,
-    {
-        self.switch = Arc::new(move |props| recipe.resolve_slots(props));
-        self
-    }
-
-    /// Layers a customization closure on top of the current [`crate::Switch`] recipe.
-    pub fn extend_switch(
-        mut self,
-        f: impl Fn(&SwitchRecipeProps, &mut SwitchRecipeSlots) + Send + Sync + 'static,
-    ) -> Self {
-        let prev = self.switch;
-        self.switch = Arc::new(move |props| {
-            let mut slots = prev(props);
-            f(props, &mut slots);
-            slots
-        });
-        self
-    }
-
-    /// Replaces the [`crate::Checkbox`] recipe.
-    pub fn with_checkbox_recipe<R>(mut self, recipe: R) -> Self
-    where
-        R: SlotRecipe<Variants = CheckboxRecipeProps, Slots = CheckboxRecipeSlots>
-            + Send
-            + Sync
-            + 'static,
-    {
-        self.checkbox = Arc::new(move |props| recipe.resolve_slots(props));
-        self
-    }
-
-    /// Layers a customization closure on top of the current [`crate::Checkbox`] recipe.
-    pub fn extend_checkbox(
-        mut self,
-        f: impl Fn(&CheckboxRecipeProps, &mut CheckboxRecipeSlots) + Send + Sync + 'static,
-    ) -> Self {
-        let prev = self.checkbox;
-        self.checkbox = Arc::new(move |props| {
-            let mut slots = prev(props);
-            f(props, &mut slots);
-            slots
-        });
-        self
-    }
+impl_recipe_theme_builders! {
+    button => (with_button_recipe, extend_button, ButtonRecipeProps, ButtonRecipeSlots, "[`crate::Button`]"),
+    badge => (with_badge_recipe, extend_badge, BadgeRecipeProps, BadgeRecipeSlots, "[`crate::Badge`]"),
+    card => (with_card_recipe, extend_card, CardRecipeProps, CardRecipeSlots, "[`crate::Card`]"),
+    input => (with_input_recipe, extend_input, InputRecipeProps, InputRecipeSlots, "[`crate::Input`]"),
+    dialog => (with_dialog_recipe, extend_dialog, DialogRecipeProps, DialogRecipeSlots, "[`crate::Dialog`]"),
+    tabs => (with_tabs_recipe, extend_tabs, TabsRecipeProps, TabsRecipeSlots, "[`crate::TabsRoot`]"),
+    switch => (with_switch_recipe, extend_switch, SwitchRecipeProps, SwitchRecipeSlots, "[`crate::Switch`]"),
+    checkbox => (with_checkbox_recipe, extend_checkbox, CheckboxRecipeProps, CheckboxRecipeSlots, "[`crate::Checkbox`]"),
+    #[cfg(feature = "overlays")]
+    select => (with_select_recipe, extend_select, SelectRecipeProps, SelectRecipeSlots, "[`crate::Select`]"),
+    #[cfg(feature = "overlays")]
+    combobox => (with_combobox_recipe, extend_combobox, ComboboxRecipeProps, ComboboxRecipeSlots, "[`crate::Combobox`]"),
+    #[cfg(feature = "overlays")]
+    sheet => (with_sheet_recipe, extend_sheet, SheetRecipeProps, SheetRecipeSlots, "[`crate::Sheet`]"),
+    #[cfg(feature = "overlays")]
+    bottom_sheet => (with_bottom_sheet_recipe, extend_bottom_sheet, BottomSheetRecipeProps, BottomSheetRecipeSlots, "[`crate::BottomSheet`]"),
+    #[cfg(feature = "overlays")]
+    popover => (with_popover_recipe, extend_popover, PopoverRecipeProps, PopoverRecipeSlots, "[`crate::Popover`]"),
+    #[cfg(feature = "overlays")]
+    dropdown_menu => (with_dropdown_menu_recipe, extend_dropdown_menu, DropdownMenuRecipeProps, DropdownMenuRecipeSlots, "[`crate::DropdownMenu`]"),
+    #[cfg(feature = "overlays")]
+    context_menu => (with_context_menu_recipe, extend_context_menu, ContextMenuRecipeProps, ContextMenuRecipeSlots, "[`crate::ContextMenu`]"),
+    #[cfg(feature = "overlays")]
+    hover_card => (with_hover_card_recipe, extend_hover_card, HoverCardRecipeProps, HoverCardRecipeSlots, "[`crate::HoverCard`]"),
+    #[cfg(feature = "overlays")]
+    tooltip => (with_tooltip_recipe, extend_tooltip, TooltipRecipeProps, TooltipRecipeSlots, "[`crate::Tooltip`]"),
+    #[cfg(feature = "overlays")]
+    toast => (with_toast_recipe, extend_toast, ToastRecipeProps, ToastRecipeSlots, "[`crate::ToastViewport`]"),
 }
 
 /// Provides a swappable [`RecipeTheme`] to its descendant subtree without touching component call

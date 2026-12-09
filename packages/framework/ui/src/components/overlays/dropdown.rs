@@ -5,14 +5,11 @@
 use std::borrow::Cow;
 use std::rc::Rc;
 
-use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify, InteractionEvent};
+use nativeview_abi::InteractionEvent;
 use nativeview_reactive::{create_effect, untrack, Callback, CopyProp, LocalSignal, ReadSignal};
 use nativeview_store::ValidatedEvent;
-use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{
-    AriaHasPopup, AriaRole, AriaTriState, Interaction, Overflow, OverflowWrap, OverlayLayer,
-    TextAlign,
-};
+use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
+use nativeview_tables::tables::{AriaHasPopup, AriaRole, AriaTriState, Interaction, OverlayLayer};
 use nativeview_view::{
     component, AriaProps, EventCx, For, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
     TextProp, TypedEventModifier, View, WhenModifier,
@@ -20,15 +17,17 @@ use nativeview_view::{
 
 use crate::components::actions::{PressActivationKeys, Pressable};
 use crate::components::html_tables::OverlaySpec;
-use crate::components::interactive::{use_instance_id, with_pressable_states, InteractionProps};
+use crate::components::interactive::{use_instance_id, InteractionProps};
 use crate::components::overlays::close::{use_close_latch_with, CloseLatch};
 use crate::components::overlays::{
     anchored_position_data, apply_anchored_viewport_bounds, resolve_anchored_position,
 };
-use crate::components::roles::error_text;
 use crate::focus::{FocusableEntry, Orientation, RovingFocus};
 use crate::positioning::{Placement, PositionOptions, Rect, Size, Viewport};
-use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
+use crate::recipes::{
+    merge_slot_and_class, try_use_recipe_theme, ContextMenuRecipe, ContextMenuRecipeProps,
+    DropdownMenuRecipe, DropdownMenuRecipeProps, DropdownMenuSlots,
+};
 use crate::theme::{use_theme, Layer};
 
 /// Item entry rendered inside [`DropdownMenu`].
@@ -120,6 +119,11 @@ pub(crate) struct MenuPanelConfig {
     pub base_id: String,
     pub anchor_id: String,
     pub menu_id: String,
+    pub slot_prefix: &'static str,
+    pub use_context_menu_recipe: bool,
+    pub content_slot: StyleSpec,
+    pub item_slot: StyleSpec,
+    pub item_label_slot: StyleSpec,
 }
 
 pub(crate) fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
@@ -138,7 +142,39 @@ pub(crate) fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
         base_id: base_id_menu,
         anchor_id: trigger_id_menu,
         menu_id: menu_id_panel,
+        slot_prefix,
+        use_context_menu_recipe,
+        content_slot,
+        item_slot,
+        item_label_slot,
     } = cfg;
+    let recipe_theme = try_use_recipe_theme();
+    let resolve_panel_slots = move |active: bool, destructive: bool, disabled: bool| {
+        if use_context_menu_recipe {
+            let props = ContextMenuRecipeProps {
+                active,
+                destructive,
+                disabled,
+            };
+            let s = match recipe_theme {
+                Some(sig) => sig.with(|rt| (rt.context_menu)(&props)),
+                None => ContextMenuRecipe.resolve_slots(&props),
+            };
+            (s.content, s.item, s.item_label)
+        } else {
+            let props = DropdownMenuRecipeProps {
+                open: open_copy.get(),
+                active,
+                destructive,
+                disabled,
+            };
+            let s = match recipe_theme {
+                Some(sig) => sig.with(|rt| (rt.dropdown_menu)(&props)),
+                None => DropdownMenuRecipe.resolve_slots(&props),
+            };
+            (s.content, s.item, s.item_label)
+        }
+    };
 
     Show::new(
         Prop::Derived(Box::new(move || keep_mounted || open_copy.get())),
@@ -146,6 +182,9 @@ pub(crate) fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
             let b_id = base_id_menu.clone();
             let tid_inner = trigger_id_menu.clone();
             let mid_inner = menu_id_panel.clone();
+            let sc_panel = content_slot.clone();
+            let si_panel = item_slot.clone();
+            let sil_panel = item_label_slot.clone();
 
             let compute_pos = move || {
                 let theme = use_theme();
@@ -189,42 +228,15 @@ pub(crate) fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
                     let is_destructive = move || row.with(|(_, it)| it.destructive);
                     let item_test_id = format!("{b_id}-item-{item_id}");
 
-                    let item_style = move || {
-                        let theme = use_theme();
+                    let si_row = si_panel.clone();
+                    let sil_row = sil_panel.clone();
+                    let item_class = move || {
                         let item_disabled = is_disabled();
-                        let is_active = !item_disabled
-                            && roving.with(|r| r.active_index() == Some(idx_get()));
-                        let bg = if is_active {
-                            theme.surface.subtle
-                        } else {
-                            ColorRgba::TRANSPARENT
-                        };
-                        let bc = if is_active {
-                            theme.border.focus
-                        } else {
-                            ColorRgba::TRANSPARENT
-                        };
-                        with_pressable_states(
-                            TypedStyle::new()
-                                .flex_shrink(0.0)
-                                .min_width_px(0.0)
-                                .min_height_px(theme.scaled_control_px(36.0))
-                                .padding_xy(theme.spacing.md, theme.spacing.sm)
-                                .justify_content(FlexJustify::FlexStart)
-                                .align_items(FlexAlign::Center)
-                                .flex_row()
-                                .surface(TypedSurfaceStyle {
-                                    background: bg,
-                                    border_width: 1.0,
-                                    border_color: bc,
-                                    border_radius: theme.radius.sm,
-                                    opacity: if item_disabled { 0.45 } else { 1.0 },
-                                    box_shadow: None,
-                                }),
-                            &theme,
-                            bg,
-                            item_disabled,
-                        )
+                        let is_active =
+                            !item_disabled && roving.with(|r| r.active_index() == Some(idx_get()));
+                        let (_, item_spec, _) =
+                            resolve_panel_slots(is_active, is_destructive(), item_disabled);
+                        item_spec.merge(si_row.clone())
                     };
 
                     let mut key_mods = ModifierList::new();
@@ -238,41 +250,39 @@ pub(crate) fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
                         },
                     ));
 
-                    let label_text =
-                        Text(move || row.with(|(_, it)| it.label.clone())).style(move || {
-                            let theme = use_theme();
+                    let item_slot_name = if slot_prefix == "context-menu" {
+                        "context-menu-item"
+                    } else {
+                        "dropdown-menu-item"
+                    };
+                    let item_label_slot_name = if slot_prefix == "context-menu" {
+                        "context-menu-item-label"
+                    } else {
+                        "dropdown-menu-item-label"
+                    };
+
+                    let label_text = Text(move || row.with(|(_, it)| it.label.clone()))
+                        .data_slot(item_label_slot_name)
+                        .class(move || {
                             let item_disabled = is_disabled();
                             let is_active = !item_disabled
                                 && roving.with(|r| r.active_index() == Some(idx_get()));
-                            let fg = if is_destructive() {
-                                error_text(&theme)
-                            } else {
-                                theme.text.primary
-                            };
-                            TypedStyle::new()
-                                .flex_shrink(1.0)
-                                .min_width_px(0.0)
-                                .overflow_wrap(OverflowWrap::BreakWord)
-                                .line_height_ratio(theme.typography.ui.line_height)
-                                .text_style(TypedTextStyle {
-                                    color: fg,
-                                    font_size: theme.typography.ui.size,
-                                    font_weight: if is_active { 600 } else { 400 },
-                                    text_align: TextAlign::Left,
-                                    opacity: 1.0,
-                                })
+                            let (_, _, label_spec) =
+                                resolve_panel_slots(is_active, is_destructive(), item_disabled);
+                            label_spec.merge(sil_row.clone())
                         });
 
                     Pressable::builder()
                         .id(item_test_id.clone())
                         .test_id(item_test_id)
+                        .data_slot(item_slot_name)
                         .aria_role(AriaRole::MenuItem)
                         .disabled(Prop::Derived(Box::new(is_disabled)))
                         .tab_index(OptProp::Derived(Box::new(move || {
                             Some(roving.with(|r| r.tab_index_for(idx_get())) as i16)
                         })))
                         .activation_keys(PressActivationKeys::None)
-                        .nv_style(OptProp::Derived(Box::new(move || Some(item_style()))))
+                        .class(Prop::Derived(Box::new(item_class)))
                         .on_press(move |()| {
                             let (cur_idx, item_disabled) =
                                 untrack(|| row.with(|(i, it)| (*i, it.disabled)));
@@ -292,9 +302,16 @@ pub(crate) fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
                 },
             );
 
+            let content_slot_name = if slot_prefix == "context-menu" {
+                "context-menu-content"
+            } else {
+                "dropdown-menu-content"
+            };
+
             Node::new()
                 .debug_id(mid_inner.clone())
                 .test_id(mid_inner)
+                .data_slot(content_slot_name)
                 .with(menu_mod)
                 .aria(AriaProps::new().role(AriaRole::Menu))
                 .with(
@@ -303,28 +320,16 @@ pub(crate) fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
                         .tab_index(-1i16)
                         .roving_focus_group(true),
                 )
+                .class(move || {
+                    let (content_spec, _, _) = resolve_panel_slots(false, false, false);
+                    content_spec.merge(sc_panel.clone())
+                })
                 .style(move || {
-                    let theme = use_theme();
                     let (_, computed) = compute_pos();
-                    let menu_style = TypedStyle::new()
-                        .flex_col()
-                        .min_width_px(180.0)
-                        .max_width_pct(100.0)
-                        .max_height_pct(85.0)
-                        .overflow_y(Overflow::Auto)
-                        .overflow_wrap(OverflowWrap::BreakWord)
-                        .padding(theme.spacing.xs)
-                        .gap(2.0)
-                        .z_index(Layer::Popover.z())
-                        .surface(TypedSurfaceStyle {
-                            background: theme.surface.overlay,
-                            border_width: if theme.is_high_contrast() { 2.0 } else { 1.0 },
-                            border_color: theme.border.default,
-                            border_radius: theme.radius.md,
-                            opacity: 1.0,
-                            box_shadow: theme.elevation.overlay,
-                        });
-                    apply_anchored_viewport_bounds(menu_style, computed)
+                    apply_anchored_viewport_bounds(
+                        TypedStyle::new().z_index(Layer::Popover.z()),
+                        computed,
+                    )
                 })
                 .on_custom("close", move |_| {
                     let _ = latch.close(on_open_change);
@@ -354,6 +359,8 @@ pub fn DropdownMenu(
     #[prop(default)] viewport: OptProp<Viewport>,
     #[prop(default)] position_options: OptProp<PositionOptions>,
     #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] class: Prop<StyleSpec>,
+    #[prop(default)] slots: DropdownMenuSlots,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
 ) -> impl View {
@@ -363,7 +370,28 @@ pub fn DropdownMenu(
     let overlay_size = overlay_size.into_copy();
     let viewport = viewport.into_copy();
     let position_options = position_options.into_copy();
+    let class_copy = class.into_copy();
     let nv_style = nv_style.into_copy();
+    let recipe_theme = try_use_recipe_theme();
+    let DropdownMenuSlots {
+        root: slot_root,
+        trigger: slot_trigger,
+        trigger_label: slot_trigger_label,
+        content: slot_content,
+        item: slot_item,
+        item_label: slot_item_label,
+    } = slots;
+
+    let resolve_dd = move || {
+        let props = DropdownMenuRecipeProps {
+            open: open_copy.get(),
+            ..DropdownMenuRecipeProps::default()
+        };
+        match recipe_theme {
+            Some(sig) => sig.with(|rt| (rt.dropdown_menu)(&props)),
+            None => DropdownMenuRecipe.resolve_slots(&props),
+        }
+    };
 
     let roving = LocalSignal::new(untrack(|| {
         items_copy.with(|list| {
@@ -420,30 +448,12 @@ pub fn DropdownMenu(
         base_id: base_id.clone(),
         anchor_id: trigger_id.clone(),
         menu_id: menu_id.clone(),
+        slot_prefix: "dropdown-menu",
+        use_context_menu_recipe: false,
+        content_slot: slot_content,
+        item_slot: slot_item,
+        item_label_slot: slot_item_label,
     });
-
-    let trigger_style = move || {
-        let theme = use_theme();
-        with_pressable_states(
-            TypedStyle::new()
-                .min_width_px(0.0)
-                .min_height_px(theme.scaled_control_px(36.0))
-                .padding_xy(theme.spacing.md, theme.spacing.sm)
-                .justify_content(FlexJustify::Center)
-                .align_items(FlexAlign::Center)
-                .surface(TypedSurfaceStyle {
-                    background: theme.surface.base,
-                    border_width: 1.0,
-                    border_color: theme.border.default,
-                    border_radius: theme.radius.md,
-                    opacity: 1.0,
-                    box_shadow: None,
-                }),
-            &theme,
-            theme.surface.base,
-            false,
-        )
-    };
 
     let mut trigger_key_mods = ModifierList::new();
     trigger_key_mods.push(TypedEventModifier::<Interaction> {
@@ -468,24 +478,18 @@ pub fn DropdownMenu(
         }),
     });
 
-    let trigger_label_view = Text(trigger_label).style(move || {
-        let theme = use_theme();
-        TypedStyle::new()
-            .flex_shrink(1.0)
-            .min_width_px(0.0)
-            .line_height_ratio(theme.typography.body.line_height)
-            .text_style(TypedTextStyle {
-                color: theme.text.primary,
-                font_size: theme.typography.body.size,
-                font_weight: 500,
-                text_align: TextAlign::Center,
-                opacity: 1.0,
-            })
-    });
+    let trigger_label_view = Text(trigger_label)
+        .data_slot("dropdown-menu-trigger-label")
+        .class(move || {
+            resolve_dd()
+                .trigger_label
+                .merge(slot_trigger_label.clone())
+        });
 
     let trigger_view = Pressable::builder()
         .id(trigger_id.clone())
         .test_id(trigger_id)
+        .data_slot("dropdown-menu-trigger")
         .aria_role(AriaRole::Button)
         .aria_has_popup(AriaHasPopup::Menu)
         .aria_expanded(OptProp::Derived(Box::new(move || {
@@ -509,7 +513,9 @@ pub fn DropdownMenu(
             (!controlled).then_some(Cow::Borrowed("toggle")),
         ))
         .activation_keys(PressActivationKeys::None)
-        .nv_style(OptProp::Derived(Box::new(move || Some(trigger_style()))))
+        .class(Prop::Derived(Box::new(move || {
+            resolve_dd().trigger.merge(slot_trigger.clone())
+        })))
         .on_press(move |()| latch.toggle(on_open_change))
         .with(trigger_key_mods)
         .children(trigger_label_view)
@@ -517,14 +523,12 @@ pub fn DropdownMenu(
 
     Node::new()
         .test_id(base_id)
+        .data_slot("dropdown-menu")
         .with(with)
-        .style(move || {
-            let theme = use_theme();
-            TypedStyle::new()
-                .flex_col()
-                .gap(theme.spacing.xs)
-                .merge_opt(nv_style.get().as_ref())
+        .class(move || {
+            merge_slot_and_class(resolve_dd().root, slot_root.clone(), class_copy.get())
         })
+        .style(move || TypedStyle::new().merge_opt(nv_style.get().as_ref()))
         .child(trigger_view)
         .child(menu_view)
 }

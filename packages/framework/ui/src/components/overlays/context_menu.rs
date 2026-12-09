@@ -18,7 +18,7 @@ use nativeview_reactive::{
     create_effect, current_scope_id, current_surface_waker, has_current_runtime, provide_context,
     register_drain_hook, try_use_context, untrack, Callback, CopyProp, LocalSignal,
 };
-use nativeview_style::TypedStyle;
+use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_view::{component, AnyView, ModifierList, Node, OptProp, OptTextProp, Prop, View};
 
 use crate::components::interactive::use_instance_id;
@@ -26,6 +26,10 @@ use crate::components::overlays::close::use_close_latch_with;
 use crate::components::overlays::dropdown::{build_menu_panel, MenuItem, MenuPanelConfig};
 use crate::focus::{FocusableEntry, Orientation, RovingFocus};
 use crate::positioning::{Placement, PositionOptions, Rect, Size, Viewport};
+use crate::recipes::{
+    merge_slot_and_class, try_use_recipe_theme, ContextMenuRecipe, ContextMenuRecipeProps,
+    ContextMenuSlots,
+};
 
 static NEXT_CONTEXT_MENU_REQ_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -214,6 +218,8 @@ pub fn ContextMenu(
     #[prop(default)] viewport: OptProp<Viewport>,
     #[prop(default)] position_options: OptProp<PositionOptions>,
     #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] class: Prop<StyleSpec>,
+    #[prop(default)] slots: ContextMenuSlots,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
     children: AnyView,
@@ -223,7 +229,23 @@ pub fn ContextMenu(
     let overlay_size = overlay_size.into_copy();
     let viewport = viewport.into_copy();
     let position_options = position_options.into_copy();
+    let class_copy = class.into_copy();
     let nv_style = nv_style.into_copy();
+    let recipe_theme = try_use_recipe_theme();
+    let ContextMenuSlots {
+        root: slot_root,
+        trigger: slot_trigger,
+        content: slot_content,
+        item: slot_item,
+        item_label: slot_item_label,
+    } = slots;
+    let resolve_cm = move || {
+        let props = ContextMenuRecipeProps::default();
+        match recipe_theme {
+            Some(sig) => sig.with(|rt| (rt.context_menu)(&props)),
+            None => ContextMenuRecipe.resolve_slots(&props),
+        }
+    };
     let native_provider = try_use_context::<Rc<dyn NativeContextMenuProvider>>();
     let waker = current_surface_waker();
 
@@ -322,16 +344,27 @@ pub fn ContextMenu(
         base_id: base_id.clone(),
         anchor_id: trigger_id.clone(),
         menu_id,
+        slot_prefix: "context-menu",
+        use_context_menu_recipe: true,
+        content_slot: slot_content,
+        item_slot: slot_item,
+        item_label_slot: slot_item_label,
     });
 
     Node::new()
         .test_id(base_id)
+        .data_slot("context-menu")
         .with(with)
+        .class(move || {
+            merge_slot_and_class(resolve_cm().root, slot_root.clone(), class_copy.get())
+        })
         .style(move || TypedStyle::new().merge_opt(nv_style.get().as_ref()))
         .child(
             Node::new()
                 .debug_id(trigger_id.clone())
                 .test_id(trigger_id)
+                .data_slot("context-menu-trigger")
+                .class(move || resolve_cm().trigger.merge(slot_trigger.clone()))
                 .on_context_menu(move |cx| {
                     if untrack(|| disabled_copy.get()) {
                         return;

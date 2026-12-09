@@ -5,49 +5,27 @@
 
 use std::borrow::Cow;
 
-use nativeview_abi::{FlexAlign, FlexJustify, InteractionEvent};
+use nativeview_abi::InteractionEvent;
 use nativeview_reactive::{untrack, Callback, LocalSignal, ReadSignal};
-use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{
-    AriaHasPopup, AriaLive, AriaRole, AriaTriState, OverflowWrap, TextAlign,
-};
+use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
+use nativeview_tables::tables::{AriaHasPopup, AriaLive, AriaRole, AriaTriState};
 use nativeview_view::{
     component, AriaProps, For, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
     TextProp, View,
 };
 
-use crate::components::control_chrome::{
-    control_desc_style, control_label_style, join_describedby,
-};
+use crate::components::control_chrome::join_describedby;
 use crate::components::form_view::{use_choice_form_value, HiddenInput};
-use crate::components::interactive::{
-    monotonic_now_ms, use_instance_id, with_pressable_states, InteractionProps,
-};
-use crate::components::listbox::{
-    listbox_option_style, listbox_option_text_style, listbox_popover_mod, listbox_popover_style,
-    ListOption,
-};
-use crate::components::roles::select_colors;
+use crate::components::interactive::{monotonic_now_ms, use_instance_id, InteractionProps};
+use crate::components::listbox::{listbox_popover_mod, ListOption};
 use crate::components::select_state::{enabled_index_of, SelectAction, SelectState};
 use crate::components::tooltip::{
     apply_tooltip_disabled_pointer_events, merge_aria_describedby, use_tooltip_trigger,
     TooltipTriggerContext,
 };
-use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
-use crate::theme::{use_theme, Theme};
-
-fn chevron_style(theme: &Theme) -> TypedStyle {
-    TypedStyle::new()
-        .flex_shrink(0.0)
-        .line_height_ratio(1.0)
-        .text_style(TypedTextStyle {
-            color: theme.text.secondary,
-            font_size: theme.typography.ui.size,
-            font_weight: 600,
-            text_align: TextAlign::Center,
-            opacity: 1.0,
-        })
-}
+use crate::recipes::{
+    merge_slot_and_class, try_use_recipe_theme, SelectRecipe, SelectRecipeProps, SelectSlots,
+};
 
 /// Accessible single-select dropdown.
 #[component]
@@ -66,6 +44,8 @@ pub fn Select(
     #[prop(default)] aria_describedby: OptTextProp,
     #[prop(default)] accessibility_label: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] class: Prop<StyleSpec>,
+    #[prop(default)] slots: SelectSlots,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
 ) -> impl View {
@@ -79,7 +59,27 @@ pub fn Select(
     let disabled_copy = disabled.into_copy();
     let aria_desc_copy = aria_describedby.into_copy();
     let a11y_copy = accessibility_label.into_copy();
+    let class_copy = class.into_copy();
     let nv_style_copy = nv_style.into_copy();
+    let recipe_theme = try_use_recipe_theme();
+    let SelectSlots {
+        root: slot_root,
+        label: slot_label,
+        trigger: slot_trigger,
+        value: slot_value,
+        chevron: slot_chevron,
+        popover: slot_popover,
+        option: slot_option,
+        option_label: slot_option_label,
+        indicator: slot_indicator,
+        helper: slot_helper,
+        error: slot_error,
+    } = slots;
+
+    let resolve_select = move |props: &SelectRecipeProps| match recipe_theme {
+        Some(sig) => sig.with(|rt| (rt.select)(props)),
+        None => SelectRecipe.resolve_slots(props),
+    };
 
     let state = LocalSignal::new(SelectState::new());
     use_choice_form_value(name.clone(), value_copy, options_copy, on_change);
@@ -123,12 +123,17 @@ pub fn Select(
         move || label_copy.get().is_some(),
         move || {
             let lid = label_id_view.clone();
+            let sl = slot_label.clone();
             Text(move || label_copy.get().unwrap_or(Cow::Borrowed("")))
                 .debug_id(lid.clone())
                 .test_id(lid)
-                .style(move || {
-                    let theme = use_theme();
-                    control_label_style(&theme, disabled_copy.get())
+                .data_slot("select-label")
+                .class(move || {
+                    let props = SelectRecipeProps {
+                        disabled: disabled_copy.get(),
+                        ..SelectRecipeProps::default()
+                    };
+                    resolve_select(&props).label.merge(sl.clone())
                 })
         },
     );
@@ -154,6 +159,7 @@ pub fn Select(
     let trigger_node = Node::new()
         .debug_id(trigger_id.clone())
         .test_id(trigger_id.clone())
+        .data_slot("select-trigger")
         .aria(
             AriaProps::new()
                 .role(AriaRole::ComboBox)
@@ -198,39 +204,17 @@ pub fn Select(
                 .focusable(true)
                 .tab_index(move || Some(if disabled_copy.get() { -1i16 } else { 0i16 })),
         )
+        .class(move || {
+            let props = SelectRecipeProps {
+                open: state.with(|s| s.is_open()),
+                invalid: error_copy.get().is_some(),
+                disabled: disabled_copy.get(),
+                ..SelectRecipeProps::default()
+            };
+            resolve_select(&props).trigger.merge(slot_trigger.clone())
+        })
         .style(move || {
-            let theme = use_theme();
-            let is_open = state.with(|s| s.is_open());
-            let has_error = error_copy.get().is_some();
-            let dis = disabled_copy.get();
-            let sc = select_colors(&theme, is_open, has_error);
-            let trigger_bg = if dis { theme.surface.subtle } else { sc.bg };
-            apply_tooltip_disabled_pointer_events(
-                with_pressable_states(
-                    TypedStyle::new()
-                        .flex_row()
-                        .width_pct(100.0)
-                        .min_width_px(0.0)
-                        .min_height_px(theme.scaled_control_px(38.0))
-                        .justify_content(FlexJustify::SpaceBetween)
-                        .align_items(FlexAlign::Center)
-                        .gap(theme.spacing.sm)
-                        .padding_xy(theme.spacing.md, theme.spacing.sm)
-                        .surface(TypedSurfaceStyle {
-                            background: trigger_bg,
-                            border_width: sc.border_width,
-                            border_color: sc.border,
-                            border_radius: theme.radius.md,
-                            opacity: if dis { 0.55 } else { 1.0 },
-                            box_shadow: None,
-                        }),
-                    &theme,
-                    trigger_bg,
-                    dis,
-                ),
-                dis,
-                tip_ctx,
-            )
+            apply_tooltip_disabled_pointer_events(TypedStyle::new(), disabled_copy.get(), tip_ctx)
         })
         .on_focus(move |_| {
             TooltipTriggerContext::notify_focus(tip_ctx, untrack(|| disabled_copy.get()));
@@ -290,30 +274,19 @@ pub fn Select(
                     .unwrap_or_else(|| placeholder_copy.get())
             })
             .test_id(value_tid)
-            .style(move || {
-                let theme = use_theme();
-                let is_open = state.with(|s| s.is_open());
-                let has_error = error_copy.get().is_some();
-                let sc = select_colors(&theme, is_open, has_error);
+            .data_slot("select-value")
+            .class(move || {
                 let has_selected = value_copy.get().as_deref().is_some_and(|v| {
                     options_copy.with(|opts| opts.iter().any(|o| o.value == v))
                 });
-                TypedStyle::new()
-                    .flex_shrink(1.0)
-                    .min_width_px(0.0)
-                    .overflow_wrap(OverflowWrap::BreakWord)
-                    .line_height_ratio(theme.typography.body.line_height)
-                    .text_style(TypedTextStyle {
-                        color: if has_selected {
-                            sc.fg
-                        } else {
-                            theme.text.tertiary
-                        },
-                        font_size: theme.typography.body.size,
-                        font_weight: 400,
-                        text_align: TextAlign::Left,
-                        opacity: 1.0,
-                    })
+                let props = SelectRecipeProps {
+                    open: state.with(|s| s.is_open()),
+                    invalid: error_copy.get().is_some(),
+                    disabled: disabled_copy.get(),
+                    placeholder: !has_selected,
+                    ..SelectRecipeProps::default()
+                };
+                resolve_select(&props).value.merge(slot_value.clone())
             }),
         )
         .child(
@@ -324,7 +297,11 @@ pub fn Select(
                     "\u{25BE}"
                 }
             })
-            .style(move || chevron_style(&use_theme())),
+            .data_slot("select-chevron")
+            .class(move || {
+                let props = SelectRecipeProps::default();
+                resolve_select(&props).chevron.merge(slot_chevron.clone())
+            }),
         );
 
     let base_id_pop = base_id.clone();
@@ -339,6 +316,11 @@ pub fn Select(
             let tid = trigger_id_pop.clone();
             let lbid = listbox_id_pop.clone();
             let lid = label_id_pop.clone();
+
+            let sp = slot_popover.clone();
+            let so = slot_option.clone();
+            let sol = slot_option_label.clone();
+            let si = slot_indicator.clone();
 
             let options_list = For::new(
                 Prop::Derived(Box::new(move || {
@@ -355,12 +337,16 @@ pub fn Select(
                     let opt_val_sel2 = opt_val.clone();
                     let opt_val_sel3 = opt_val.clone();
                     let opt_tid = format!("{b_id}-option-{opt_val}");
+                    let so_row = so.clone();
+                    let sol_row = sol.clone();
+                    let si_row = si.clone();
 
                     Node::new()
                         .debug_id(OptTextProp::Derived(Box::new(move || {
                             Some(Cow::Owned(format!("{b_id_opt}-opt{}", idx_get())))
                         })))
                         .test_id(opt_tid)
+                        .data_slot("select-option")
                         .aria(AriaProps::new().role(AriaRole::Option).selected(move || {
                             Some(
                                 if value_copy.get().as_deref() == Some(opt_val_sel.as_str()) {
@@ -375,11 +361,15 @@ pub fn Select(
                                 .disabled(is_disabled)
                                 .keep_focus_on_press(true),
                         )
-                        .style(move || {
-                            let theme = use_theme();
+                        .class(move || {
                             let hl =
                                 options_copy.with(|opts| state.with(|s| s.highlighted(opts)));
-                            listbox_option_style(&theme, hl == Some(idx_get()), is_disabled())
+                            let props = SelectRecipeProps {
+                                highlighted: hl == Some(idx_get()),
+                                option_disabled: is_disabled(),
+                                ..SelectRecipeProps::default()
+                            };
+                            resolve_select(&props).option.merge(so_row.clone())
                         })
                         .on_pointer(InteractionEvent::PointerEnter, move |_| {
                             if !untrack(|| disabled_copy.get() || is_disabled()) {
@@ -405,17 +395,34 @@ pub fn Select(
                                 let _ = commit_idx.try_call(committed);
                             }
                         })
-                        .child(Text(move || row.with(|(_, o)| o.label.clone())).style(move || {
-                            let theme = use_theme();
-                            let is_sel =
-                                value_copy.get().as_deref() == Some(opt_val_sel2.as_str());
-                            let hl =
-                                options_copy.with(|opts| state.with(|s| s.highlighted(opts)));
-                            listbox_option_text_style(&theme, is_sel, hl == Some(idx_get()))
-                        }))
+                        .child(
+                            Text(move || row.with(|(_, o)| o.label.clone()))
+                                .data_slot("select-option-label")
+                                .class(move || {
+                                    let is_sel =
+                                        value_copy.get().as_deref() == Some(opt_val_sel2.as_str());
+                                    let hl = options_copy
+                                        .with(|opts| state.with(|s| s.highlighted(opts)));
+                                    let props = SelectRecipeProps {
+                                        selected: is_sel,
+                                        highlighted: hl == Some(idx_get()),
+                                        ..SelectRecipeProps::default()
+                                    };
+                                    resolve_select(&props).option_label.merge(sol_row.clone())
+                                }),
+                        )
                         .child(Show::new(
                             move || value_copy.get().as_deref() == Some(opt_val_sel3.as_str()),
-                            || Text("\u{2713}").style(move || chevron_style(&use_theme())),
+                            move || {
+                                let si_ind = si_row.clone();
+                                Text("\u{2713}")
+                                    .data_slot("select-indicator")
+                                    .class(move || {
+                                        resolve_select(&SelectRecipeProps::default())
+                                            .indicator
+                                            .merge(si_ind.clone())
+                                    })
+                            },
                         ))
                 },
             );
@@ -423,6 +430,7 @@ pub fn Select(
             Node::new()
                 .debug_id(lbid.clone())
                 .test_id(lbid)
+                .data_slot("select-popover")
                 .with(listbox_popover_mod(tid, || true))
                 .aria(
                     AriaProps::new()
@@ -431,7 +439,11 @@ pub fn Select(
                             label_copy.get().map(|_| Cow::Owned(lid.clone()))
                         }))),
                 )
-                .style(move || listbox_popover_style(&use_theme()))
+                .class(move || {
+                    resolve_select(&SelectRecipeProps::default())
+                        .popover
+                        .merge(sp.clone())
+                })
                 .on_custom("close", move |_| {
                     state.with_mut(|s| {
                         let _ = s.close();
@@ -459,43 +471,56 @@ pub fn Select(
         move || error_copy.get().is_some(),
         move || {
             let eid = error_id_str.clone();
+            let se = slot_error.clone();
             Text(move || error_copy.get().unwrap_or(Cow::Borrowed("")))
                 .debug_id(eid.clone())
                 .test_id(eid)
+                .data_slot("select-error")
                 .aria(
                     AriaProps::new()
                         .role(AriaRole::Alert)
                         .live(AriaLive::Assertive),
                 )
-                .style(move || control_desc_style(&use_theme(), true))
+                .class(move || {
+                    resolve_select(&SelectRecipeProps::default())
+                        .error
+                        .merge(se.clone())
+                })
         },
     )
     .fallback(move || {
         let hid = helper_id_str.clone();
+        let sh = slot_helper.clone();
         Show::new(
             move || helper_copy.get().is_some(),
             move || {
                 let hid = hid.clone();
+                let sh = sh.clone();
                 Text(move || helper_copy.get().unwrap_or(Cow::Borrowed("")))
                     .debug_id(hid.clone())
                     .test_id(hid)
-                    .style(move || control_desc_style(&use_theme(), false))
+                    .data_slot("select-helper")
+                    .class(move || {
+                        resolve_select(&SelectRecipeProps::default())
+                            .helper
+                            .merge(sh.clone())
+                    })
             },
         )
     });
 
     Node::new()
         .test_id(base_id)
+        .data_slot("select")
         .with(with)
-        .style(move || {
-            let theme = use_theme();
-            TypedStyle::new()
-                .flex_col()
-                .gap(theme.spacing.xs)
-                .width_pct(100.0)
-                .min_width_px(0.0)
-                .merge_opt(nv_style_copy.get().as_ref())
+        .class(move || {
+            merge_slot_and_class(
+                resolve_select(&SelectRecipeProps::default()).root,
+                slot_root.clone(),
+                class_copy.get(),
+            )
         })
+        .style(move || TypedStyle::new().merge_opt(nv_style_copy.get().as_ref()))
         .child(label_view)
         .child(trigger_node)
         .child(popup_view)

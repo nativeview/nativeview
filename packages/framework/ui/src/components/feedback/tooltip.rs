@@ -5,15 +5,15 @@
 //! and top-layer `popover="hint"` + `OverlayLayer::Tooltip` anchoring.
 
 #[cfg(feature = "overlays")]
-use nativeview_abi::{ColorRgba, InteractionEvent};
+use nativeview_abi::InteractionEvent;
 #[cfg(feature = "overlays")]
 use nativeview_reactive::{create_effect, on_cleanup, provide_context, untrack, StoredValue, Task};
 use nativeview_reactive::{try_use_context, Callback, LocalSignal, Signal};
 #[cfg(feature = "overlays")]
-use nativeview_tables::StylePatchExt;
+use nativeview_style::{SlotRecipe, StyleSpec};
 use nativeview_style::TypedStyle;
 #[cfg(feature = "overlays")]
-use nativeview_tables::tables::{AriaRole, OverflowWrap, OverlayLayer, TextAlign};
+use nativeview_tables::tables::{AriaRole, OverlayLayer};
 use nativeview_tables::tables::PointerEvents;
 #[cfg(feature = "overlays")]
 use nativeview_view::{
@@ -35,7 +35,9 @@ use crate::components::tooltip_state::{
 #[cfg(feature = "overlays")]
 use crate::positioning::{Placement, PositionOptions, Rect, Size, Viewport};
 #[cfg(feature = "overlays")]
-use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
+use crate::recipes::{
+    merge_slot_and_class, try_use_recipe_theme, TooltipRecipe, TooltipRecipeProps, TooltipSlots,
+};
 #[cfg(feature = "overlays")]
 use crate::theme::{use_theme, Layer};
 
@@ -158,6 +160,8 @@ pub fn Tooltip(
     #[prop(default)] viewport: OptProp<Viewport>,
     #[prop(default)] position_options: OptProp<PositionOptions>,
     #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] class: Prop<StyleSpec>,
+    #[prop(default)] slots: TooltipSlots,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
     children: AnyView,
@@ -175,8 +179,16 @@ pub fn Tooltip(
     let overlay_size = overlay_size.into_copy();
     let viewport = viewport.into_copy();
     let position_options = position_options.into_copy();
+    let class_copy = class.into_copy();
     let nv_style = nv_style.into_copy();
     let content_copy = content.into_copy();
+    let recipe_theme = try_use_recipe_theme();
+    let TooltipSlots {
+        root: slot_root,
+        trigger: slot_trigger,
+        bubble: slot_bubble,
+        label: slot_label,
+    } = slots;
 
     let delay_state = StoredValue::new(TooltipDelayState::new(
         untrack(|| open_delay_copy.get()),
@@ -250,12 +262,24 @@ pub fn Tooltip(
         on_blur: on_child_blur,
     });
 
+    let resolve_tip = move || {
+        let props = TooltipRecipeProps {
+            wrapper_trigger: ctx_wrapper_trigger.get(),
+        };
+        match recipe_theme {
+            Some(sig) => sig.with(|rt| (rt.tooltip)(&props)),
+            None => TooltipRecipe.resolve_slots(&props),
+        }
+    };
+
     let bubble_id_show = bubble_id.clone();
     let trigger_id_show = trigger_id.clone();
 
     let bubble_view = Show::new(is_open, move || {
         let bubble_id_inner = bubble_id_show.clone();
         let trigger_id_inner = trigger_id_show.clone();
+        let sb = slot_bubble.clone();
+        let sl = slot_label.clone();
 
         let compute_pos = move || {
             let theme = use_theme();
@@ -312,29 +336,16 @@ pub fn Tooltip(
         Node::new()
             .debug_id(bubble_id_inner.clone())
             .test_id(bubble_id_inner)
+            .data_slot("tooltip-bubble")
             .aria(AriaProps::new().role(AriaRole::Tooltip))
             .with(tip_mod)
+            .class(move || resolve_tip().bubble.merge(sb.clone()))
             .style(move || {
-                let theme = use_theme();
                 let (_, computed) = compute_pos();
-                let tip_style = TypedStyle::new()
-                    .max_width_px(320.0)
-                    .overflow_wrap(OverflowWrap::BreakWord)
-                    .padding_xy(theme.spacing.sm, theme.spacing.xs)
-                    .z_index(Layer::Tooltip.z())
-                    .surface(TypedSurfaceStyle {
-                        background: theme.text.primary,
-                        border_width: 1.0,
-                        border_color: if theme.is_high_contrast() {
-                            theme.border.default
-                        } else {
-                            ColorRgba::TRANSPARENT
-                        },
-                        border_radius: theme.radius.sm,
-                        opacity: 1.0,
-                        box_shadow: theme.elevation.overlay,
-                    });
-                crate::components::overlays::apply_anchored_viewport_bounds(tip_style, computed)
+                crate::components::overlays::apply_anchored_viewport_bounds(
+                    TypedStyle::new().z_index(Layer::Tooltip.z()),
+                    computed,
+                )
             })
             .on_pointer(InteractionEvent::PointerEnter, move |_| {
                 let act = delay_state.with_mut(|st| st.on_bubble_enter());
@@ -348,20 +359,11 @@ pub fn Tooltip(
                 let act = delay_state.with_mut(|st| st.on_escape());
                 let _ = apply_action.try_call(act);
             })
-            .child(Text(move || content_copy.get()).style(move || {
-                let theme = use_theme();
-                TypedStyle::new()
-                    .min_width_px(0.0)
-                    .overflow_wrap(OverflowWrap::BreakWord)
-                    .line_height_ratio(theme.typography.caption.line_height)
-                    .text_style(TypedTextStyle {
-                        color: theme.surface.base,
-                        font_size: theme.typography.caption.size,
-                        font_weight: 500,
-                        text_align: TextAlign::Left,
-                        opacity: 1.0,
-                    })
-            }))
+            .child(
+                Text(move || content_copy.get())
+                    .data_slot("tooltip-label")
+                    .class(move || resolve_tip().label.merge(sl.clone())),
+            )
     });
 
     let wrapper_desc = OptTextProp::Derived(Box::new(move || {
@@ -374,33 +376,22 @@ pub fn Tooltip(
 
     Node::new()
         .test_id(base_id)
+        .data_slot("tooltip")
         .with(with)
-        .style(move || {
-            let theme = use_theme();
-            TypedStyle::new()
-                .flex_col()
-                .gap(theme.spacing.xs)
-                .merge_opt(nv_style.get().as_ref())
+        .class(move || {
+            merge_slot_and_class(resolve_tip().root, slot_root.clone(), class_copy.get())
         })
+        .style(move || TypedStyle::new().merge_opt(nv_style.get().as_ref()))
         .child(
             Node::new()
                 .debug_id(trigger_id.clone())
                 .test_id(trigger_id)
+                .data_slot("tooltip-trigger")
                 .aria(AriaProps::new().described_by(wrapper_desc))
                 .with(InteractionProps::new().tab_index(move || {
                     ctx_wrapper_trigger.get().then_some(0i16)
                 }))
-                .style(move || {
-                    let theme = use_theme();
-                    let focus_border = theme.border.focus;
-                    if ctx_wrapper_trigger.get() {
-                        TypedStyle::new()
-                            .radius(theme.radius.md)
-                            .on_focus_visible_with(|p| p.outline(2.0, focus_border).outline_offset(2.0))
-                    } else {
-                        TypedStyle::new().radius(theme.radius.md)
-                    }
-                })
+                .class(move || resolve_tip().trigger.merge(slot_trigger.clone()))
                 .on_pointer(InteractionEvent::PointerEnter, move |_| {
                     let act = delay_state.with_mut(|st| {
                         st.on_trigger_enter(monotonic_now_ms(), last_tooltip_close_ms())

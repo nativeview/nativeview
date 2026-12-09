@@ -5,17 +5,17 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nativeview_abi::{FlexAlign, FlexJustify, InteractionEvent};
+use nativeview_abi::InteractionEvent;
 use nativeview_reactive::{create_effect, untrack, Callback, LocalSignal};
-use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, Display, FlexWrap, OverflowWrap, ScrollAxes, TextAlign};
+use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
+use nativeview_tables::tables::{AriaRole, Display, ScrollAxes};
 use nativeview_view::{
     component, AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop,
     ScrollProps, Show, Text, TraitValueScope, View,
 };
 
 use crate::components::html_tables::OverlaySpec;
-use crate::components::interactive::{use_instance_id, with_pressable_states, InteractionProps};
+use crate::components::interactive::{use_instance_id, InteractionProps};
 use crate::components::layout::safe_area::{use_safe_area_insets, SafeAreaEdges, SafeAreaInsets};
 use crate::components::layout::Separator;
 use crate::components::overlays::close::use_modal_close_latch_with;
@@ -24,7 +24,9 @@ use crate::focus::{
     current_focused_id, notify_focus_scope, use_focus_scope, FocusTrap, FocusTrapAction,
     FocusableEntry,
 };
-use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
+use crate::recipes::{
+    merge_slot_and_class, try_use_recipe_theme, SheetRecipe, SheetRecipeProps, SheetSlots,
+};
 use crate::theme::{use_theme, Layer};
 
 /// Viewport edge a [`Sheet`] anchors against.
@@ -71,6 +73,8 @@ pub fn Sheet(
     #[prop(optional, strip_option, into)] on_open_change: Option<Callback<bool>>,
     #[prop(optional, strip_option, into)] on_close: Option<Callback<()>>,
     #[prop(optional, strip_option, into)] on_focus_change: Option<Callback<Option<String>>>,
+    #[prop(default)] class: Prop<StyleSpec>,
+    #[prop(default)] slots: SheetSlots,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
     children: ChildrenFn,
@@ -87,7 +91,27 @@ pub fn Sheet(
     let close_esc_copy = close_on_escape.into_copy();
     let close_bd_copy = close_on_backdrop.into_copy();
     let safe_area_copy = safe_area.into_copy();
+    let class_copy = class.into_copy();
     let nv_style_copy = nv_style.into_copy();
+    let recipe_theme = try_use_recipe_theme();
+    let SheetSlots {
+        root: slot_root,
+        header: slot_header,
+        title: slot_title,
+        close: slot_close,
+        close_label: slot_close_label,
+        content: slot_content,
+    } = slots;
+
+    let resolve_sheet = move || {
+        let props = SheetRecipeProps {
+            side: side_copy.get(),
+        };
+        match recipe_theme {
+            Some(sig) => sig.with(|rt| (rt.sheet)(&props)),
+            None => SheetRecipe.resolve_slots(&props),
+        }
+    };
 
     let id_init = untrack(|| id.get()).map(Cow::into_owned);
     let tid_init = untrack(|| test_id.get()).map(Cow::into_owned);
@@ -206,33 +230,29 @@ pub fn Sheet(
             )
         });
 
+        let sh_hdr = slot_header.clone();
+        let st_hdr = slot_title.clone();
+        let sc_hdr = slot_close.clone();
+        let scl_hdr = slot_close_label.clone();
         let header_view = Show::new(
             move || title_copy.get().is_some() || close_copy.get().is_some(),
             move || {
                 let tid = tid_str.clone();
                 let c_tid = c_tid.clone();
+                let sh_inner = sh_hdr.clone();
+                let st_inner = st_hdr.clone();
+                let sc_inner = sc_hdr.clone();
+                let scl_inner = scl_hdr.clone();
                 let title_slot = Show::new(
                     move || title_copy.get().is_some(),
                     move || {
                         let tid = tid.clone();
+                        let st = st_inner.clone();
                         Text(move || title_copy.get().unwrap_or(Cow::Borrowed("")))
                             .debug_id(tid.clone())
                             .test_id(tid)
-                            .style(move || {
-                                let theme = use_theme();
-                                TypedStyle::new()
-                                    .flex_shrink(1.0)
-                                    .min_width_px(0.0)
-                                    .overflow_wrap(OverflowWrap::BreakWord)
-                                    .line_height_ratio(theme.typography.ui.line_height)
-                                    .text_style(TypedTextStyle {
-                                        color: theme.text.primary,
-                                        font_size: theme.typography.ui.size,
-                                        font_weight: 700,
-                                        text_align: TextAlign::Left,
-                                        opacity: 1.0,
-                                    })
-                            })
+                            .data_slot("sheet-title")
+                            .class(move || resolve_sheet().title.merge(st.clone()))
                     },
                 )
                 .fallback(Node::new);
@@ -241,49 +261,24 @@ pub fn Sheet(
                     move || close_copy.get().is_some(),
                     move || {
                         let c_tid = c_tid.clone();
+                        let sc = sc_inner.clone();
+                        let scl = scl_inner.clone();
                         crate::components::actions::Pressable::builder()
                             .test_id(c_tid)
+                            .data_slot("sheet-close")
                             .accessibility_label(OptTextProp::Derived(Box::new(move || {
                                 close_a11y_copy.get().or_else(|| close_copy.get())
                             })))
-                            .nv_style(OptProp::Derived(Box::new(move || {
-                                let theme = use_theme();
-                                Some(with_pressable_states(
-                                    TypedStyle::new()
-                                        .flex_shrink(0.0)
-                                        .min_height_px(theme.scaled_control_px(30.0))
-                                        .padding_xy(theme.spacing.sm, theme.spacing.xs)
-                                        .justify_content(FlexJustify::Center)
-                                        .align_items(FlexAlign::Center)
-                                        .surface(TypedSurfaceStyle {
-                                            background: theme.surface.subtle,
-                                            border_width: 1.0,
-                                            border_color: theme.border.default,
-                                            border_radius: theme.radius.md,
-                                            opacity: 1.0,
-                                            box_shadow: None,
-                                        }),
-                                    &theme,
-                                    theme.surface.subtle,
-                                    false,
-                                ))
+                            .class(Prop::Derived(Box::new(move || {
+                                resolve_sheet().close.merge(sc.clone())
                             })))
                             .on_press(dismiss)
                             .children(
-                                Text(move || close_copy.get().unwrap_or(Cow::Borrowed(""))).style(
-                                    move || {
-                                        let theme = use_theme();
-                                        TypedStyle::new()
-                                            .line_height_ratio(theme.typography.label.line_height)
-                                            .text_style(TypedTextStyle {
-                                                color: theme.text.secondary,
-                                                font_size: theme.typography.label.size,
-                                                font_weight: 600,
-                                                text_align: TextAlign::Center,
-                                                opacity: 1.0,
-                                            })
-                                    },
-                                ),
+                                Text(move || close_copy.get().unwrap_or(Cow::Borrowed("")))
+                                    .data_slot("sheet-close-label")
+                                    .class(move || {
+                                        resolve_sheet().close_label.merge(scl.clone())
+                                    }),
                             )
                             .build()
                     },
@@ -291,18 +286,8 @@ pub fn Sheet(
 
                 (
                     Node::new()
-                        .style(move || {
-                            let theme = use_theme();
-                            TypedStyle::new()
-                                .width_pct(100.0)
-                                .flex_shrink(0.0)
-                                .flex_row()
-                                .flex_wrap(FlexWrap::Wrap)
-                                .justify_content(FlexJustify::SpaceBetween)
-                                .align_items(FlexAlign::Center)
-                                .gap(theme.spacing.xs)
-                                .padding_xy(theme.spacing.lg, theme.spacing.md)
-                        })
+                        .data_slot("sheet-header")
+                        .class(move || resolve_sheet().header.merge(sh_inner.clone()))
                         .child(title_slot)
                         .child(close_slot),
                     Separator::builder().build(),
@@ -310,9 +295,12 @@ pub fn Sheet(
             },
         );
 
+        let sr = slot_root.clone();
+        let scontent = slot_content.clone();
         Node::new()
             .debug_id(dlg_id)
             .test_id(b_id)
+            .data_slot("sheet")
             .with(sheet_mod)
             .aria(
                 AriaProps::new()
@@ -327,8 +315,10 @@ pub fn Sheet(
                     }))),
             )
             .with(InteractionProps::new().focusable(true).tab_index(-1i16))
+            .class(move || {
+                merge_slot_and_class(resolve_sheet().root, sr.clone(), class_copy.get())
+            })
             .style(move || {
-                let theme = use_theme();
                 let w = width_copy.get();
                 let clamped_width = if w.is_finite() && w > 0.0 { w } else { 300.0 };
                 let side = side_copy.get();
@@ -337,29 +327,11 @@ pub fn Sheet(
                     SheetSide::Right => safe_area_copy.get().without(SafeAreaEdges::LEFT),
                 };
                 let safe = use_safe_area_insets().masked(active_edges);
-                let base = TypedStyle::new()
-                    .position_fixed()
-                    .inset_top_px(0.0)
-                    .inset_bottom_px(0.0)
+                TypedStyle::new()
                     .width_px(clamped_width)
-                    .max_width_pct(88.0)
-                    .height_pct(100.0)
-                    .flex_col()
                     .z_index(Layer::Modal.z())
-                    .surface(TypedSurfaceStyle {
-                        background: theme.surface.overlay,
-                        border_width: if theme.is_high_contrast() { 2.0 } else { 1.0 },
-                        border_color: theme.border.default,
-                        border_radius: 0.0,
-                        opacity: 1.0,
-                        box_shadow: theme.elevation.modal,
-                    });
-                (match side {
-                    SheetSide::Left => base.inset_left_px(0.0),
-                    SheetSide::Right => base.inset_right_px(0.0),
-                })
-                .merge_opt(nv_style_copy.get().as_ref())
-                .add_padding_insets(safe.to_edge_insets())
+                    .merge_opt(nv_style_copy.get().as_ref())
+                    .add_padding_insets(safe.to_edge_insets())
             })
             .on_press(move |cx| cx.stop_propagation())
             .on_custom("close", move |_| {
@@ -387,15 +359,9 @@ pub fn Sheet(
             .child(
                 Node::new()
                     .test_id(sc_id)
+                    .data_slot("sheet-content")
                     .with(ScrollProps::new().axes(ScrollAxes::Vertical))
-                    .style(
-                        TypedStyle::new()
-                            .flex_grow(1.0)
-                            .flex_shrink(1.0)
-                            .min_height_px(0.0)
-                            .width_pct(100.0)
-                            .flex_col(),
-                    )
+                    .class(move || resolve_sheet().content.merge(scontent.clone()))
                     .child(TraitValueScope::<SafeAreaInsets, _>::new(
                         move || {
                             let active = match side_copy.get() {

@@ -297,6 +297,21 @@ pub use components::roles::{
     slider_colors, switch_colors, tab_colors, ControlColors,
 };
 pub use nativeview_interop::traits::UiDensity;
+#[cfg(feature = "overlays")]
+pub use recipes::{
+    BottomSheetRecipe, BottomSheetRecipeProps, BottomSheetRecipeResolved, BottomSheetRecipeSlots,
+    BottomSheetSlots, ComboboxRecipe, ComboboxRecipeProps, ComboboxRecipeResolved,
+    ComboboxRecipeSlots, ComboboxSlots, ContextMenuRecipe, ContextMenuRecipeProps,
+    ContextMenuRecipeResolved, ContextMenuRecipeSlots, ContextMenuSlots, DropdownMenuRecipe,
+    DropdownMenuRecipeProps, DropdownMenuRecipeResolved, DropdownMenuRecipeSlots,
+    DropdownMenuSlots, HoverCardRecipe, HoverCardRecipeProps, HoverCardRecipeResolved,
+    HoverCardRecipeSlots, HoverCardSlots, PopoverRecipe, PopoverRecipeProps, PopoverRecipeResolved,
+    PopoverRecipeSlots, PopoverSlots, SelectRecipe, SelectRecipeProps, SelectRecipeResolved,
+    SelectRecipeSlots, SelectSlots, SheetRecipe, SheetRecipeProps, SheetRecipeResolved,
+    SheetRecipeSlots, SheetSlots, ToastRecipe, ToastRecipeProps, ToastRecipeResolved,
+    ToastRecipeSlots, ToastSlots, TooltipRecipe, TooltipRecipeProps, TooltipRecipeResolved,
+    TooltipRecipeSlots, TooltipSlots,
+};
 pub use recipes::{
     try_use_recipe_theme, use_recipe_theme, BadgeRecipe, BadgeRecipeProps, BadgeRecipeResolved,
     BadgeRecipeSlots, BadgeSlots, ButtonRecipe, ButtonRecipeProps, ButtonRecipeResolved,
@@ -450,6 +465,16 @@ pub mod prelude {
         AdaptiveColor, AdaptiveNodeExt, AdaptivePaint, AdaptivePaintSpec, AdaptiveStyleExt,
         SemanticTone, SurfaceStyleExt, SystemColor, TypedStyleAdaptiveExt, TypedSurfaceStyle,
         TypedTextStyle,
+    };
+    #[cfg(feature = "overlays")]
+    pub use crate::recipes::{
+        BottomSheetRecipe, BottomSheetRecipeProps, BottomSheetSlots, ComboboxRecipe,
+        ComboboxRecipeProps, ComboboxSlots, ContextMenuRecipe, ContextMenuRecipeProps,
+        ContextMenuSlots, DropdownMenuRecipe, DropdownMenuRecipeProps, DropdownMenuSlots,
+        HoverCardRecipe, HoverCardRecipeProps, HoverCardSlots, PopoverRecipe, PopoverRecipeProps,
+        PopoverSlots, SelectRecipe, SelectRecipeProps, SelectSlots, SheetRecipe, SheetRecipeProps,
+        SheetSlots, ToastRecipe, ToastRecipeProps, ToastSlots, TooltipRecipe, TooltipRecipeProps,
+        TooltipSlots,
     };
     pub use crate::recipes::{
         try_use_recipe_theme, use_recipe_theme, BadgeRecipe, BadgeRecipeProps, BadgeSlots,

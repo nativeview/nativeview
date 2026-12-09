@@ -1,19 +1,22 @@
 //! Accessible toast notification queue (`ToastProvider`, `use_toast`, `ToastController`,
 //! `ToastViewport`) with `accessibilityRole="status"` and `ariaLive="polite" | "assertive"`.
 
-use nativeview_abi::{Dimension, FlexAlign, FlexJustify};
+use nativeview_abi::Dimension;
 use nativeview_interop::traits::{use_trait, SizeClass};
 use nativeview_reactive::{provide_context, try_use_context, untrack, LocalSignal, ReadSignal};
-use nativeview_style::TypedStyle;
+use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::media::MediaQuery;
-use nativeview_tables::tables::{AriaLive, AriaRole, FlexWrap, OverflowWrap, TextAlign};
+use nativeview_tables::tables::{AriaLive, AriaRole};
 use nativeview_tables::{RowPatch, StylePatchExt};
-use nativeview_view::{component, AnyView, AriaProps, For, Node, OptTextProp, Show, Text, View};
+use nativeview_view::{
+    component, AnyView, AriaProps, For, Node, OptProp, OptTextProp, Prop, Show, Text, View,
+};
 
 use crate::components::html_tables::{html_popover_mod, OverlaySpec};
-use crate::components::interactive::{with_pressable_states, InteractionProps};
-use crate::components::roles::toast_tone;
-use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
+use crate::components::interactive::InteractionProps;
+use crate::recipes::{
+    merge_slot_and_class, try_use_recipe_theme, ToastRecipe, ToastRecipeProps, ToastSlots,
+};
 use crate::theme::{use_theme, Layer};
 
 /// Visual severity for a toast item.
@@ -311,8 +314,29 @@ pub fn use_toast() -> ToastController {
 
 /// Renders active toasts from the nearest [`ToastProvider`] with live-region semantics.
 #[component]
-pub fn ToastViewport(#[prop(default)] test_id: OptTextProp) -> impl View {
+pub fn ToastViewport(
+    #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] class: Prop<StyleSpec>,
+    #[prop(default)] slots: ToastSlots,
+    #[prop(default)] nv_style: OptProp<TypedStyle>,
+) -> impl View {
     let ctrl = use_toast();
+    let class_copy = class.into_copy();
+    let nv_style_copy = nv_style.into_copy();
+    let recipe_theme = try_use_recipe_theme();
+    let ToastSlots {
+        viewport: slot_viewport,
+        item: slot_item,
+        body: slot_body,
+        title: slot_title,
+        description: slot_description,
+        dismiss: slot_dismiss,
+        dismiss_label: slot_dismiss_label,
+    } = slots;
+    let resolve_toast = move |props: &ToastRecipeProps| match recipe_theme {
+        Some(sig) => sig.with(|rt| (rt.toast)(props)),
+        None => ToastRecipe.resolve_slots(props),
+    };
     let base_id = untrack(|| test_id.get())
         .map(std::borrow::Cow::into_owned)
         .unwrap_or_else(|| "nv-toast-viewport".to_owned());
@@ -322,6 +346,13 @@ pub fn ToastViewport(#[prop(default)] test_id: OptTextProp) -> impl View {
         move || {
             let base_id_stack = base_id.clone();
             let base_id_items = base_id.clone();
+            let sv = slot_viewport.clone();
+            let si = slot_item.clone();
+            let sb = slot_body.clone();
+            let st = slot_title.clone();
+            let sdesc = slot_description.clone();
+            let sdism = slot_dismiss.clone();
+            let sdism_lbl = slot_dismiss_label.clone();
 
             let toast_list = For::new(
                 move || ctrl.items(),
@@ -336,124 +367,70 @@ pub fn ToastViewport(#[prop(default)] test_id: OptTextProp) -> impl View {
                     };
                     let toast_tid = format!("{base_id_items}-item-{id}");
                     let dismiss_tid = format!("{base_id_items}-dismiss-{id}");
+                    let si_row = si.clone();
+                    let sb_row = sb.clone();
+                    let st_row = st.clone();
+                    let sdesc_row = sdesc.clone();
+                    let sdism_row = sdism.clone();
+                    let sdism_lbl_row = sdism_lbl.clone();
+
+                    let item_props = move || ToastRecipeProps {
+                        variant,
+                        stacked: use_theme().text_scale >= 1.5,
+                        compact: matches!(use_trait::<SizeClass>(), SizeClass::Compact),
+                    };
 
                     let body_col = Node::new()
-                        .style(
-                            TypedStyle::new()
-                                .flex_col()
-                                .flex_grow(1.0)
-                                .flex_shrink(1.0)
-                                .min_width_px(0.0)
-                                .gap(2.0),
+                        .data_slot("toast-body")
+                        .class(move || resolve_toast(&item_props()).body.merge(sb_row.clone()))
+                        .child(
+                            Text(item.title)
+                                .data_slot("toast-title")
+                                .class(move || {
+                                    resolve_toast(&item_props()).title.merge(st_row.clone())
+                                }),
                         )
-                        .child(Text(item.title).style(move || {
-                            let theme = use_theme();
-                            TypedStyle::new()
-                                .min_width_px(0.0)
-                                .overflow_wrap(OverflowWrap::BreakWord)
-                                .line_height_ratio(theme.typography.ui.line_height)
-                                .text_style(TypedTextStyle {
-                                    color: theme.text.primary,
-                                    font_size: theme.typography.ui.size,
-                                    font_weight: 600,
-                                    text_align: TextAlign::Left,
-                                    opacity: 1.0,
-                                })
-                        }))
                         .child(item.description.map(|d| {
-                            Text(d).style(move || {
-                                let theme = use_theme();
-                                TypedStyle::new()
-                                    .min_width_px(0.0)
-                                    .overflow_wrap(OverflowWrap::BreakWord)
-                                    .line_height_ratio(theme.typography.caption.line_height)
-                                    .text_style(TypedTextStyle {
-                                        color: theme.text.secondary,
-                                        font_size: theme.typography.caption.size,
-                                        font_weight: 400,
-                                        text_align: TextAlign::Left,
-                                        opacity: 1.0,
-                                    })
-                            })
+                            let sdesc_d = sdesc_row.clone();
+                            Text(d)
+                                .data_slot("toast-description")
+                                .class(move || {
+                                    resolve_toast(&item_props())
+                                        .description
+                                        .merge(sdesc_d.clone())
+                                })
                         }));
 
                     let dismiss_btn = Node::new()
                         .test_id(dismiss_tid)
+                        .data_slot("toast-dismiss")
                         .aria(
                             AriaProps::new()
                                 .role(AriaRole::Button)
                                 .label("Dismiss notification"),
                         )
                         .with(InteractionProps::new().focusable(true).tab_index(0i16))
-                        .style(move || {
-                            let theme = use_theme();
-                            with_pressable_states(
-                                TypedStyle::new()
-                                    .flex_shrink(0.0)
-                                    .min_height_px(theme.scaled_control_px(28.0))
-                                    .justify_content(FlexJustify::Center)
-                                    .align_items(FlexAlign::Center)
-                                    .padding_xy(theme.spacing.sm, theme.spacing.xs)
-                                    .surface(TypedSurfaceStyle {
-                                        background: theme.surface.subtle,
-                                        border_width: 1.0,
-                                        border_color: theme.border.default,
-                                        border_radius: theme.radius.sm,
-                                        opacity: 1.0,
-                                        box_shadow: None,
-                                    }),
-                                &theme,
-                                theme.surface.subtle,
-                                false,
-                            )
+                        .class(move || {
+                            resolve_toast(&item_props()).dismiss.merge(sdism_row.clone())
                         })
                         .on_press(move |_| {
                             let _ = ctrl.dismiss(id);
                         })
-                        .child(Text("Dismiss").style(move || {
-                            let theme = use_theme();
-                            TypedStyle::new()
-                                .line_height_ratio(theme.typography.caption.line_height)
-                                .text_style(TypedTextStyle {
-                                    color: theme.text.primary,
-                                    font_size: theme.typography.caption.size,
-                                    font_weight: 600,
-                                    text_align: TextAlign::Center,
-                                    opacity: 1.0,
-                                })
-                        }));
+                        .child(
+                            Text("Dismiss")
+                                .data_slot("toast-dismiss-label")
+                                .class(move || {
+                                    resolve_toast(&item_props())
+                                        .dismiss_label
+                                        .merge(sdism_lbl_row.clone())
+                                }),
+                        );
 
                     Node::new()
                         .test_id(toast_tid)
+                        .data_slot("toast-item")
                         .aria(AriaProps::new().role(AriaRole::Status).live(live))
-                        .style(move || {
-                            let theme = use_theme();
-                            let accent = toast_tone(&theme, variant).text;
-                            let stack_toast = theme.text_scale >= 1.5;
-                            let card_base = if stack_toast {
-                                TypedStyle::new()
-                                    .flex_col()
-                                    .align_items(FlexAlign::Stretch)
-                            } else {
-                                TypedStyle::new()
-                                    .flex_row()
-                                    .flex_wrap(FlexWrap::Wrap)
-                                    .justify_content(FlexJustify::SpaceBetween)
-                                    .align_items(FlexAlign::Center)
-                            };
-                            card_base
-                                .min_width_px(0.0)
-                                .padding(theme.spacing.md)
-                                .gap(theme.spacing.sm)
-                                .surface(TypedSurfaceStyle {
-                                    background: theme.surface.overlay,
-                                    border_width: 2.0,
-                                    border_color: accent,
-                                    border_radius: theme.radius.md,
-                                    opacity: 1.0,
-                                    box_shadow: theme.elevation.overlay,
-                                })
-                        })
+                        .class(move || resolve_toast(&item_props()).item.merge(si_row.clone()))
                         .child(body_col)
                         .child(dismiss_btn)
                 },
@@ -464,20 +441,20 @@ pub fn ToastViewport(#[prop(default)] test_id: OptTextProp) -> impl View {
 
             Node::new()
                 .test_id(base_id_stack)
+                .data_slot("toast-viewport")
                 .with(toast_overlay)
+                .class(move || {
+                    let props = ToastRecipeProps {
+                        compact: matches!(use_trait::<SizeClass>(), SizeClass::Compact),
+                        ..ToastRecipeProps::default()
+                    };
+                    merge_slot_and_class(resolve_toast(&props).viewport, sv.clone(), class_copy.get())
+                })
                 .style(move || {
-                    let theme = use_theme();
                     let is_compact = matches!(use_trait::<SizeClass>(), SizeClass::Compact);
-                    let base_stack = TypedStyle::new()
-                        .position_fixed()
-                        .inset_bottom_px(16.0)
-                        .inset_right_px(16.0)
-                        .flex_col()
-                        .gap(theme.spacing.sm)
-                        .overflow_wrap(OverflowWrap::BreakWord)
-                        .z_index(Layer::Toast.z());
-                    if is_compact {
-                        base_stack.inset_left_px(16.0)
+                    let base_stack = TypedStyle::new().z_index(Layer::Toast.z());
+                    let positioned = if is_compact {
+                        base_stack
                     } else {
                         base_stack.max_width_px(358.0).at(
                             MediaQuery::max_width(390),
@@ -485,7 +462,8 @@ pub fn ToastViewport(#[prop(default)] test_id: OptTextProp) -> impl View {
                                 .inset_left(Dimension::Points(16.0))
                                 .max_width(Dimension::Auto),
                         )
-                    }
+                    };
+                    positioned.merge_opt(nv_style_copy.get().as_ref())
                 })
                 .child(toast_list)
         },

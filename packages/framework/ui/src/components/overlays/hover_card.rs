@@ -4,8 +4,8 @@
 
 use nativeview_abi::InteractionEvent;
 use nativeview_reactive::{create_effect, on_cleanup, untrack, Callback, Signal, StoredValue, Task};
-use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, AriaTriState, Overflow, OverflowWrap, OverlayLayer};
+use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
+use nativeview_tables::tables::{AriaRole, AriaTriState, OverlayLayer};
 use nativeview_view::{
     component, AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop,
     Show, View,
@@ -22,7 +22,10 @@ use crate::components::tooltip_state::{
     TooltipDelayState,
 };
 use crate::positioning::{Placement, PositionOptions, Rect, Size, Viewport};
-use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle};
+use crate::recipes::{
+    merge_slot_and_class, try_use_recipe_theme, HoverCardRecipe, HoverCardRecipeProps,
+    HoverCardSlots,
+};
 use crate::theme::{use_theme, Layer};
 
 /// Default hover open delay for [`HoverCard`] in milliseconds.
@@ -61,6 +64,8 @@ pub fn HoverCard(
     #[prop(default)] viewport: OptProp<Viewport>,
     #[prop(default)] position_options: OptProp<PositionOptions>,
     #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] class: Prop<StyleSpec>,
+    #[prop(default)] slots: HoverCardSlots,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
     children: ChildrenFn,
@@ -81,7 +86,22 @@ pub fn HoverCard(
     let overlay_size = overlay_size.into_copy();
     let viewport = viewport.into_copy();
     let position_options = position_options.into_copy();
+    let class_copy = class.into_copy();
     let nv_style = nv_style.into_copy();
+    let recipe_theme = try_use_recipe_theme();
+    let HoverCardSlots {
+        root: slot_root,
+        trigger: slot_trigger,
+        content: slot_content,
+    } = slots;
+
+    let resolve_hc = move || {
+        let props = HoverCardRecipeProps { inline };
+        match recipe_theme {
+            Some(sig) => sig.with(|rt| (rt.hover_card)(&props)),
+            None => HoverCardRecipe.resolve_slots(&props),
+        }
+    };
 
     let delay_state = StoredValue::new(TooltipDelayState::new(
         untrack(|| open_delay_copy.get()),
@@ -175,34 +195,21 @@ pub fn HoverCard(
                 )
             });
 
+            let sc = slot_content.clone();
             Node::new()
                 .debug_id(cid_inner.clone())
                 .test_id(cid_inner)
+                .data_slot("hover-card-content")
                 .with(card_mod)
                 .aria(AriaProps::new().role(AriaRole::Dialog))
                 .with(InteractionProps::new().focusable(true).tab_index(-1i16))
+                .class(move || resolve_hc().content.merge(sc.clone()))
                 .style(move || {
-                    let theme = use_theme();
                     let (_, computed) = compute_pos();
-                    let card_style = TypedStyle::new()
-                        .flex_col()
-                        .min_width_px(200.0)
-                        .max_width_px(360.0)
-                        .max_height_pct(85.0)
-                        .overflow_y(Overflow::Auto)
-                        .overflow_wrap(OverflowWrap::BreakWord)
-                        .padding(theme.spacing.md)
-                        .gap(theme.spacing.sm)
-                        .z_index(Layer::Popover.z())
-                        .surface(TypedSurfaceStyle {
-                            background: theme.surface.overlay,
-                            border_width: if theme.is_high_contrast() { 2.0 } else { 1.0 },
-                            border_color: theme.border.default,
-                            border_radius: theme.radius.md,
-                            opacity: 1.0,
-                            box_shadow: theme.elevation.overlay,
-                        });
-                    apply_anchored_viewport_bounds(card_style, computed)
+                    apply_anchored_viewport_bounds(
+                        TypedStyle::new().z_index(Layer::Popover.z()),
+                        computed,
+                    )
                 })
                 .on_pointer(InteractionEvent::PointerEnter, move |_| {
                     let act = delay_state.with_mut(|st| st.on_bubble_enter());
@@ -222,13 +229,16 @@ pub fn HoverCard(
 
     Node::new()
         .test_id(base_id)
+        .data_slot("hover-card")
         .with(with)
+        .class(move || {
+            merge_slot_and_class(resolve_hc().root, slot_root.clone(), class_copy.get())
+        })
         .style(move || {
-            let theme = use_theme();
             let base = if inline {
                 TypedStyle::new().display(nativeview_tables::tables::Display::Inline)
             } else {
-                TypedStyle::new().flex_col().gap(theme.spacing.xs)
+                TypedStyle::new()
             };
             base.merge_opt(nv_style.get().as_ref())
         })
@@ -236,6 +246,8 @@ pub fn HoverCard(
             Node::new()
                 .debug_id(trigger_id.clone())
                 .test_id(trigger_id)
+                .data_slot("hover-card-trigger")
+                .class(move || resolve_hc().trigger.merge(slot_trigger.clone()))
                 .style(move || {
                     if inline {
                         TypedStyle::new().display(nativeview_tables::tables::Display::Inline)

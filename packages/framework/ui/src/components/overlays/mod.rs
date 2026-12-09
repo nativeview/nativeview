@@ -14,12 +14,10 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nativeview_abi::{FlexAlign, FlexJustify, InteractionEvent};
+use nativeview_abi::InteractionEvent;
 use nativeview_reactive::{on_cleanup, untrack, Callback, LocalSignal};
-use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{
-    AriaRole, AriaTriState, Overflow, OverflowWrap, OverlayLayer, TextAlign,
-};
+use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
+use nativeview_tables::tables::{AriaRole, AriaTriState, OverlayLayer};
 use nativeview_view::{
     component, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
     TextProp, View,
@@ -34,14 +32,16 @@ pub use self::dialog::{Dialog, Modal};
 pub use self::hover_card::{HoverCard, HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS};
 pub use crate::components::dropdown::{DropdownMenu, MenuItem};
 use crate::components::html_tables::OverlaySpec;
-use crate::components::interactive::{use_instance_id, with_pressable_states, InteractionProps};
+use crate::components::interactive::{use_instance_id, InteractionProps};
 use crate::components::overlays::close::use_close_latch;
 pub use crate::components::tooltip::Tooltip;
 use crate::focus::FocusScope;
 use crate::positioning::{
     compute_overlay_position, ComputedPosition, Placement, PositionOptions, Rect, Size, Viewport,
 };
-use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
+use crate::recipes::{
+    merge_slot_and_class, try_use_recipe_theme, PopoverRecipe, PopoverRecipeProps, PopoverSlots,
+};
 use crate::theme::{use_theme, Layer};
 
 #[derive(Default)]
@@ -163,6 +163,8 @@ pub fn Popover(
     #[prop(default)] viewport: OptProp<Viewport>,
     #[prop(default)] position_options: OptProp<PositionOptions>,
     #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] class: Prop<StyleSpec>,
+    #[prop(default)] slots: PopoverSlots,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
     children: ChildrenFn,
@@ -175,7 +177,25 @@ pub fn Popover(
     let overlay_size = overlay_size.into_copy();
     let viewport = viewport.into_copy();
     let position_options = position_options.into_copy();
+    let class_copy = class.into_copy();
     let nv_style = nv_style.into_copy();
+    let recipe_theme = try_use_recipe_theme();
+    let PopoverSlots {
+        root: slot_root,
+        trigger: slot_trigger,
+        trigger_label: slot_trigger_label,
+        content: slot_content,
+    } = slots;
+
+    let resolve_popover = move || {
+        let props = PopoverRecipeProps {
+            open: open_copy.get(),
+        };
+        match recipe_theme {
+            Some(sig) => sig.with(|rt| (rt.popover)(&props)),
+            None => PopoverRecipe.resolve_slots(&props),
+        }
+    };
 
     let latch = use_close_latch(open_copy);
     let tid_init = untrack(|| test_id.get()).map(Cow::into_owned);
@@ -244,34 +264,21 @@ pub fn Popover(
                 )
             });
 
+            let sc = slot_content.clone();
             Node::new()
                 .debug_id(cid_inner.clone())
                 .test_id(cid_inner)
+                .data_slot("popover-content")
                 .with(popover_mod)
                 .aria(AriaProps::new().role(AriaRole::Dialog))
                 .with(InteractionProps::new().focusable(true).tab_index(-1i16))
+                .class(move || resolve_popover().content.merge(sc.clone()))
                 .style(move || {
-                    let theme = use_theme();
                     let (_, computed) = compute_pos();
-                    let panel_style = TypedStyle::new()
-                        .flex_col()
-                        .min_width_px(180.0)
-                        .max_width_pct(100.0)
-                        .max_height_pct(85.0)
-                        .overflow_y(Overflow::Auto)
-                        .overflow_wrap(OverflowWrap::BreakWord)
-                        .padding(theme.spacing.md)
-                        .gap(theme.spacing.sm)
-                        .z_index(Layer::Popover.z())
-                        .surface(TypedSurfaceStyle {
-                            background: theme.surface.overlay,
-                            border_width: if theme.is_high_contrast() { 2.0 } else { 1.0 },
-                            border_color: theme.border.default,
-                            border_radius: theme.radius.md,
-                            opacity: 1.0,
-                            box_shadow: theme.elevation.overlay,
-                        });
-                    apply_anchored_viewport_bounds(panel_style, computed)
+                    apply_anchored_viewport_bounds(
+                        TypedStyle::new().z_index(Layer::Popover.z()),
+                        computed,
+                    )
                 })
                 .on_custom("close", move |_| {
                     let _ = latch.close(on_open_change);
@@ -282,18 +289,17 @@ pub fn Popover(
 
     Node::new()
         .test_id(base_id)
+        .data_slot("popover")
         .with(with)
-        .style(move || {
-            let theme = use_theme();
-            TypedStyle::new()
-                .flex_col()
-                .gap(theme.spacing.xs)
-                .merge_opt(nv_style.get().as_ref())
+        .class(move || {
+            merge_slot_and_class(resolve_popover().root, slot_root.clone(), class_copy.get())
         })
+        .style(move || TypedStyle::new().merge_opt(nv_style.get().as_ref()))
         .child(
             Node::new()
                 .debug_id(trigger_id.clone())
                 .test_id(trigger_id)
+                .data_slot("popover-trigger")
                 .with(trigger_invoker)
                 .aria(
                     AriaProps::new()
@@ -308,28 +314,7 @@ pub fn Popover(
                         .controls(content_id),
                 )
                 .with(InteractionProps::new().focusable(true).tab_index(0i16))
-                .style(move || {
-                    let theme = use_theme();
-                    with_pressable_states(
-                        TypedStyle::new()
-                            .min_width_px(0.0)
-                            .min_height_px(theme.scaled_control_px(36.0))
-                            .padding_xy(theme.spacing.md, theme.spacing.sm)
-                            .justify_content(FlexJustify::Center)
-                            .align_items(FlexAlign::Center)
-                            .surface(TypedSurfaceStyle {
-                                background: theme.surface.base,
-                                border_width: 1.0,
-                                border_color: theme.border.default,
-                                border_radius: theme.radius.md,
-                                opacity: 1.0,
-                                box_shadow: None,
-                            }),
-                        &theme,
-                        theme.surface.base,
-                        false,
-                    )
-                })
+                .class(move || resolve_popover().trigger.merge(slot_trigger.clone()))
                 .on_press(move |_| latch.toggle(on_open_change))
                 .on_key(InteractionEvent::KeyDown, move |cx| {
                     if crate::components::actions::is_activation_key(cx.event()) {
@@ -337,20 +322,15 @@ pub fn Popover(
                         latch.toggle(on_open_change);
                     }
                 })
-                .child(Text(trigger_label).style(move || {
-                    let theme = use_theme();
-                    TypedStyle::new()
-                        .flex_shrink(1.0)
-                        .min_width_px(0.0)
-                        .line_height_ratio(theme.typography.body.line_height)
-                        .text_style(TypedTextStyle {
-                            color: theme.text.primary,
-                            font_size: theme.typography.body.size,
-                            font_weight: 500,
-                            text_align: TextAlign::Center,
-                            opacity: 1.0,
-                        })
-                })),
+                .child(
+                    Text(trigger_label)
+                        .data_slot("popover-trigger-label")
+                        .class(move || {
+                            resolve_popover()
+                                .trigger_label
+                                .merge(slot_trigger_label.clone())
+                        }),
+                ),
         )
         .child(content_view)
 }
