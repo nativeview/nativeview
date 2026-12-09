@@ -8,8 +8,8 @@
 //! 1. **No `packages/**` -> `hosts/**`** dependency/path references in any language
 //!    ([`baseline::PACKAGES_TO_HOSTS_BASELINE`] permanently locked empty).
 //! 2. **No `packages/backends/**` -> `packages/modules/**`** dependency/path references in any
-//!    language, allowing only the remaining M4-4 transitional `PRIVATE` `nv::svg_cxx` /
-//!    `nv::canvas_cxx` CMake links in [`baseline::TRANSITIONAL_BACKEND_MODULE_DEPS`].
+//!    language ([`baseline::TRANSITIONAL_BACKEND_MODULE_DEPS`] and
+//!    [`baseline::TRANSITIONAL_ALLOWED_TARGETS`] permanently locked empty).
 //! 3. **No SDK/library targets in `hosts/**`** outside approved thin shells
 //!    ([`baseline::HOST_SDK_TARGETS_BASELINE`] permanently locked empty).
 //!
@@ -166,8 +166,7 @@ fn check_stale_and_why(
                 0,
                 row.target,
                 format!(
-                    "stale {table_name} entry (retired by {}): violation is gone, delete this baseline row ([INV:module-and-host-boundaries])",
-                    row.retired_by.label()
+                    "stale {table_name} entry: violation is gone, delete this baseline row ([INV:module-and-host-boundaries])"
                 ),
             ));
         }
@@ -197,7 +196,7 @@ pub fn check_manifest_boundaries(
                 0,
                 row.target,
                 format!(
-                    "TRANSITIONAL_BACKEND_MODULE_DEPS may only list PRIVATE {:?} during M3b, not `{}` ([INV:module-and-host-boundaries])",
+                    "TRANSITIONAL_BACKEND_MODULE_DEPS is locked empty (allowed targets: {:?}), cannot list `{}` ([INV:module-and-host-boundaries])",
                     TRANSITIONAL_ALLOWED_TARGETS, row.target
                 ),
             ));
@@ -262,19 +261,12 @@ pub fn check_manifest_boundaries(
                 if allowed_transitional {
                     seen_transitional.insert((rel.clone(), r.target.clone()));
                 } else {
-                    let extra = if !r.is_private
-                        && TRANSITIONAL_ALLOWED_TARGETS.contains(&r.target.as_str())
-                    {
-                        " (transitional `svg_cxx`/`canvas_cxx` links must be `PRIVATE` and listed in TRANSITIONAL_BACKEND_MODULE_DEPS)"
-                    } else {
-                        ""
-                    };
                     out.push(Violation::new(
                         rel,
                         r.line,
                         r.snippet,
                         format!(
-                            "`packages/backends/**` must not depend on module `{}`{extra} ([INV:module-and-host-boundaries])",
+                            "`packages/backends/**` must not depend on module `{}` ([INV:module-and-host-boundaries])",
                             r.target
                         ),
                     ));

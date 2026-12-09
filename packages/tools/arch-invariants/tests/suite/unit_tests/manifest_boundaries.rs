@@ -2,27 +2,29 @@
 //! (`manifest_boundaries`).
 
 use nativeview_arch_invariants::manifest_boundaries::baseline::{
-    BoundaryBaselineRow, BoundarySlice, HOST_SDK_TARGETS_BASELINE, PACKAGES_TO_HOSTS_BASELINE,
+    BoundaryBaselineRow, HOST_SDK_TARGETS_BASELINE, PACKAGES_TO_HOSTS_BASELINE,
     TRANSITIONAL_ALLOWED_TARGETS, TRANSITIONAL_BACKEND_MODULE_DEPS,
 };
 use nativeview_arch_invariants::manifest_boundaries::check_manifest_boundaries;
 use nativeview_arch_invariants::Violation;
 
 #[test]
-fn strict_mode_m3b_baselines_are_locked_empty() {
+fn strict_mode_baselines_are_locked_empty() {
     assert!(
         PACKAGES_TO_HOSTS_BASELINE.is_empty(),
-        "PACKAGES_TO_HOSTS_BASELINE must stay empty after M3b-5: {PACKAGES_TO_HOSTS_BASELINE:?}"
+        "PACKAGES_TO_HOSTS_BASELINE must stay empty: {PACKAGES_TO_HOSTS_BASELINE:?}"
     );
     assert!(
         HOST_SDK_TARGETS_BASELINE.is_empty(),
-        "HOST_SDK_TARGETS_BASELINE must stay empty after M3b-5: {HOST_SDK_TARGETS_BASELINE:?}"
+        "HOST_SDK_TARGETS_BASELINE must stay empty: {HOST_SDK_TARGETS_BASELINE:?}"
     );
     assert!(
-        TRANSITIONAL_BACKEND_MODULE_DEPS
-            .iter()
-            .all(|r| r.retired_by == BoundarySlice::M4_4 && TRANSITIONAL_ALLOWED_TARGETS.contains(&r.target)),
-        "only M4-4 transitional PRIVATE svg_cxx/canvas_cxx CMake links may remain: {TRANSITIONAL_BACKEND_MODULE_DEPS:?}"
+        TRANSITIONAL_BACKEND_MODULE_DEPS.is_empty(),
+        "TRANSITIONAL_BACKEND_MODULE_DEPS must stay empty: {TRANSITIONAL_BACKEND_MODULE_DEPS:?}"
+    );
+    assert!(
+        TRANSITIONAL_ALLOWED_TARGETS.is_empty(),
+        "TRANSITIONAL_ALLOWED_TARGETS must stay empty: {TRANSITIONAL_ALLOWED_TARGETS:?}"
     );
 }
 
@@ -42,11 +44,10 @@ fn run(
     )
 }
 
-fn b_row(manifest: &'static str, target: &'static str, retired_by: BoundarySlice) -> BoundaryBaselineRow {
+fn b_row(manifest: &'static str, target: &'static str) -> BoundaryBaselineRow {
     BoundaryBaselineRow {
         manifest,
         target,
-        retired_by,
         why: "synthetic baseline row for boundary mutation test",
     }
 }
@@ -115,7 +116,6 @@ fn bans_packages_to_hosts_across_all_languages_and_catches_stale_baseline() {
     let baseline = [b_row(
         "packages/modules/foo/flutter/pubspec.yaml",
         "hosts/flutter-plugin",
-        BoundarySlice::M4_4,
     )];
     let ok = run(
         &[(
@@ -138,13 +138,13 @@ fn bans_packages_to_hosts_across_all_languages_and_catches_stale_baseline() {
         &[],
     );
     assert!(
-        stale.iter().any(|v| v.reason.contains("stale PACKAGES_TO_HOSTS_BASELINE") && v.reason.contains("M4-4")),
+        stale.iter().any(|v| v.reason.contains("stale PACKAGES_TO_HOSTS_BASELINE")),
         "retired baseline row must fail as stale: {stale:?}"
     );
 }
 
 #[test]
-fn bans_backends_to_modules_with_private_svg_canvas_transitional_support() {
+fn bans_backends_to_modules_in_strict_mode() {
     // Multi-language violations in packages/backends/** -> packages/modules/**.
     let bad = run(
         &[
@@ -175,53 +175,30 @@ fn bans_backends_to_modules_with_private_svg_canvas_transitional_support() {
     );
     assert_eq!(bad.len(), 6, "all 5 languages + os-module macro must fail: {bad:?}");
 
-    // Transitional PRIVATE svg_cxx/canvas_cxx: fails unless listed, passes when listed PRIVATE,
-    // ALWAYS fails if PUBLIC/INTERFACE, and fails as stale once removed.
+    // Strict mode: PRIVATE svg_cxx/canvas_cxx fail unconditionally (test fixture still passes),
+    // and any entry in TRANSITIONAL_BACKEND_MODULE_DEPS is rejected because
+    // TRANSITIONAL_ALLOWED_TARGETS is locked empty.
     let private_cmake = (
         "packages/backends/apple/CMakeLists.txt",
         "target_link_libraries(nv_backend_apple\n  PUBLIC nv::host_cxx nv::runtime\n  PRIVATE nv::svg_cxx nv::canvas_cxx)\ntarget_link_libraries(nv_backend_apple_test PRIVATE nv::svg_cxx_fixture)\n",
     );
     let unbaselined = run(&[private_cmake], &[], &[], &[]);
-    assert_eq!(unbaselined.len(), 2, "unlisted PRIVATE svg/canvas must fail: {unbaselined:?}");
+    assert_eq!(unbaselined.len(), 2, "PRIVATE svg/canvas must fail while test fixture passes: {unbaselined:?}");
 
     let trans = [
-        b_row("packages/backends/apple/CMakeLists.txt", "nv::svg_cxx", BoundarySlice::M4_4),
-        b_row("packages/backends/apple/CMakeLists.txt", "nv::canvas_cxx", BoundarySlice::M4_4),
+        b_row("packages/backends/apple/CMakeLists.txt", "nv::svg_cxx"),
+        b_row("packages/backends/apple/CMakeLists.txt", "nv::canvas_cxx"),
     ];
-    let allowed = run(&[private_cmake], &[], &[], &trans);
-    assert!(allowed.is_empty(), "listed PRIVATE svg/canvas + test fixture must pass: {allowed:?}");
-
-    let public_cmake = (
-        "packages/backends/apple/CMakeLists.txt",
-        "target_link_libraries(nv_backend_apple PUBLIC nv::svg_cxx PRIVATE nv::canvas_cxx)\n",
-    );
-    let public_v = run(&[public_cmake], &[], &[], &trans);
-    assert!(
-        public_v.iter().any(|v| v.reason.contains("must be `PRIVATE`")),
-        "PUBLIC transitional svg_cxx must fail even if allowlisted: {public_v:?}"
-    );
-
-    let stale = run(
-        &[(
-            "packages/backends/apple/CMakeLists.txt",
-            "target_link_libraries(nv_backend_apple PUBLIC nv::host_cxx nv::runtime)\n",
-        )],
-        &[],
-        &[],
-        &trans,
+    let rejected = run(&[private_cmake], &[], &[], &trans);
+    assert_eq!(
+        rejected.iter().filter(|v| v.reason.contains("TRANSITIONAL_BACKEND_MODULE_DEPS is locked empty")).count(),
+        2,
+        "locked-empty transitional allowlist must reject svg/canvas entries: {rejected:?}"
     );
     assert_eq!(
-        stale.iter().filter(|v| v.reason.contains("stale TRANSITIONAL_BACKEND_MODULE_DEPS")).count(),
+        rejected.iter().filter(|v| v.reason.contains("stale TRANSITIONAL_BACKEND_MODULE_DEPS")).count(),
         2,
-        "stale transitional entries must fail: {stale:?}"
-    );
-
-    // Disallowed non-svg/canvas target in transitional table is rejected.
-    let bad_trans = [b_row("packages/backends/apple/CMakeLists.txt", "nv::camera_apple", BoundarySlice::M4_4)];
-    let bad_trans_v = run(&[private_cmake], &[], &[], &bad_trans);
-    assert!(
-        bad_trans_v.iter().any(|v| v.reason.contains("TRANSITIONAL_BACKEND_MODULE_DEPS may only list PRIVATE")),
-        "{bad_trans_v:?}"
+        "rejected transitional entries must also fail as stale: {rejected:?}"
     );
 }
 
@@ -263,7 +240,7 @@ fn bans_host_sdk_library_targets_outside_approved_thin_shells() {
     assert_eq!(bad.len(), 5, "all 5 host SDK library target kinds must fail: {bad:?}");
 
     // Baselining a host SDK target passes; deleting it makes the baseline row stale.
-    let baseline = [b_row("hosts/new-swift/Package.swift", "NewSwift", BoundarySlice::M4_4)];
+    let baseline = [b_row("hosts/new-swift/Package.swift", "NewSwift")];
     let ok = run(
         &[("hosts/new-swift/Package.swift", "let p = Package(products: [.library(name: \"NewSwift\", targets: [\"NewSwift\"])])\n")],
         &[],
@@ -274,7 +251,7 @@ fn bans_host_sdk_library_targets_outside_approved_thin_shells() {
 
     let stale = run(&[], &[], &baseline, &[]);
     assert!(
-        stale.iter().any(|v| v.reason.contains("stale HOST_SDK_TARGETS_BASELINE") && v.reason.contains("M4-4")),
+        stale.iter().any(|v| v.reason.contains("stale HOST_SDK_TARGETS_BASELINE")),
         "deleted host SDK must fail as stale: {stale:?}"
     );
 }
@@ -387,16 +364,11 @@ fn catches_cmake_unaliased_genex_bracket_comments_interface_helpers_and_dot_cmak
             "add_library(nv_sneaky_host_lib STATIC sneaky.cpp)\n",
         ),
     ];
-    let trans = [b_row(
-        "packages/backends/apple/CMakeLists.txt",
-        "nv::svg_cxx",
-        BoundarySlice::M4_4,
-    )];
-    let v = run(&entries, &[], &[], &trans);
+    let v = run(&entries, &[], &[], &[]);
     // Expected:
-    // - PRIVATE $<LINK_ONLY:nv::svg_cxx> is allowed by `trans` (NOT a violation)
+    // - PRIVATE $<LINK_ONLY:nv::svg_cxx> -> 1
     // - PUBLIC nv::canvas_cxx -> 1
-    // - INTERFACE nv::svg_cxx -> 1 (non-PRIVATE even though allowlisted!)
+    // - INTERFACE nv::svg_cxx -> 1
     // - PRIVATE $<$<BOOL:ON>:nv::camera_apple> -> 1
     // - PRIVATE nv_svg_cxx (un-aliased) -> 1
     // - PRIVATE nv_share_core (un-aliased) -> 1
@@ -405,8 +377,8 @@ fn catches_cmake_unaliased_genex_bracket_comments_interface_helpers_and_dot_cmak
     // - 4 NvOsModules helpers in AppleHelpers.cmake -> 4
     // - 2 hosts refs in semicolon-separated CMake list -> 2
     // - hosts/qt-shell/ExtraLib.cmake add_library -> 1
-    // Total = 14
-    assert_eq!(v.len(), 14, "exact CMake violations expected: {v:#?}");
+    // Total = 15
+    assert_eq!(v.len(), 15, "exact CMake violations expected: {v:#?}");
     assert!(v.iter().any(|x| x.reason.contains("`nv_svg_cxx`")), "{v:?}");
     assert!(v.iter().any(|x| x.reason.contains("`nv_share_core`")), "{v:?}");
     assert!(v.iter().any(|x| x.reason.contains("`nv::camera_apple`")), "{v:?}");
@@ -507,13 +479,11 @@ fn rejects_duplicate_baseline_rows_and_short_why() {
         BoundaryBaselineRow {
             manifest: "packages/modules/foo/Cargo.toml",
             target: "hosts/web-shell",
-            retired_by: BoundarySlice::M4_4,
             why: "too short",
         },
         BoundaryBaselineRow {
             manifest: "packages/modules/foo/Cargo.toml",
             target: "hosts/web-shell",
-            retired_by: BoundarySlice::M4_4,
             why: "duplicate baseline entry with a sufficiently long explanation",
         },
     ];

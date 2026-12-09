@@ -1,31 +1,16 @@
 //! Shrink-only ratchet baselines for multi-language `[INV:module-and-host-boundaries]` (strict mode).
 //!
-//! M3b-1..5 and M4-1..4 retired all `PACKAGES_TO_HOSTS_BASELINE`, `HOST_SDK_TARGETS_BASELINE`,
-//! and `TRANSITIONAL_BACKEND_MODULE_DEPS` debt; all three tables are permanently locked empty.
-//! Adding a row requires a `Placement-Growth:` commit trailer (`crate::placement::growth`); any
-//! row whose violation is gone fails immediately as stale so retired debt cannot return.
-
-/// Plan slice tag for synthetic unit tests of multi-language boundary ratchets.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum BoundarySlice {
-    /// Qt, GTK, Windows `svg`/`canvas` eviction (`packages/modules/{svg,canvas}/{qt,gtk,windows}`).
-    M4_4,
-}
-
-impl BoundarySlice {
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::M4_4 => "M4-4",
-        }
-    }
-}
+//! All `PACKAGES_TO_HOSTS_BASELINE`, `HOST_SDK_TARGETS_BASELINE`,
+//! `TRANSITIONAL_BACKEND_MODULE_DEPS`, and `TRANSITIONAL_ALLOWED_TARGETS` debt is retired; all
+//! four tables are permanently locked empty. Adding a row requires a `Placement-Growth:` commit
+//! trailer (`crate::placement::growth`); any row whose violation is gone fails immediately as
+//! stale so retired debt cannot return.
 
 /// One ratcheted boundary violation keyed on `(manifest, target)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BoundaryBaselineRow {
     pub manifest: &'static str,
     pub target: &'static str,
-    pub retired_by: BoundarySlice,
     pub why: &'static str,
 }
 
@@ -62,12 +47,9 @@ pub const CORE_CMAKE_NV_TARGETS: &[&str] = &[
     "nv::host_test_support",
 ];
 
-/// Only these module targets may ever appear in [`TRANSITIONAL_BACKEND_MODULE_DEPS`] (and only
-/// with `PRIVATE` visibility in CMake) until M4-4 evicts `svg` and `canvas`.
-pub const TRANSITIONAL_ALLOWED_TARGETS: &[&str] = &[
-    "nv::svg_cxx",
-    "nv::canvas_cxx",
-];
+/// Strict-mode lock: zero transitional CMake module targets are permitted in
+/// [`TRANSITIONAL_BACKEND_MODULE_DEPS`]. Must remain permanently empty.
+pub const TRANSITIONAL_ALLOWED_TARGETS: &[&str] = &[];
 
 #[cfg(test)]
 mod tests {
@@ -77,15 +59,19 @@ mod tests {
     fn strict_mode_baselines_are_permanently_empty() {
         assert!(
             PACKAGES_TO_HOSTS_BASELINE.is_empty(),
-            "M3b-1..5 retired all packages/** -> hosts/** debt; PACKAGES_TO_HOSTS_BASELINE must stay empty: {PACKAGES_TO_HOSTS_BASELINE:?}"
+            "PACKAGES_TO_HOSTS_BASELINE must stay empty: {PACKAGES_TO_HOSTS_BASELINE:?}"
         );
         assert!(
             HOST_SDK_TARGETS_BASELINE.is_empty(),
-            "M3b-1..5 retired all host SDK library targets; HOST_SDK_TARGETS_BASELINE must stay empty: {HOST_SDK_TARGETS_BASELINE:?}"
+            "HOST_SDK_TARGETS_BASELINE must stay empty: {HOST_SDK_TARGETS_BASELINE:?}"
         );
         assert!(
             TRANSITIONAL_BACKEND_MODULE_DEPS.is_empty(),
-            "M4-1..4 retired all transitional CMake backend->module deps; TRANSITIONAL_BACKEND_MODULE_DEPS must stay empty: {TRANSITIONAL_BACKEND_MODULE_DEPS:?}"
+            "TRANSITIONAL_BACKEND_MODULE_DEPS must stay empty: {TRANSITIONAL_BACKEND_MODULE_DEPS:?}"
+        );
+        assert!(
+            TRANSITIONAL_ALLOWED_TARGETS.is_empty(),
+            "TRANSITIONAL_ALLOWED_TARGETS must stay empty: {TRANSITIONAL_ALLOWED_TARGETS:?}"
         );
     }
 }

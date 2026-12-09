@@ -275,7 +275,7 @@ fn host_policy_reads_reject_unread_symbols() {
     let synthetic_gap = nativeview_arch_invariants::placement::policy_reads::PolicyReadGap {
         consumer: "packages/modules/linking/cxx/include/",
         name: "MAX_PENDING_URLS",
-        retired_by: nativeview_arch_invariants::placement::Slice::S8,
+        retired_by: nativeview_arch_invariants::placement::Slice::S7,
         why: "synthetic gap row testing stale detection when the symbol is read",
     };
     let v = check_policy_reads(POLICIES, &[synthetic_gap], &live);
@@ -309,7 +309,7 @@ fn host_policy_rejects_copies() {
         family: "deep-link-queue",
         path: "hosts/gtk-shell/NvGtkQueue.hpp",
         count: 1,
-        slice: nativeview_arch_invariants::placement::Slice::S8,
+        slice: nativeview_arch_invariants::placement::Slice::S7,
     };
     let stale = check_policy_families(POLICY_FAMILIES, &[synthetic_row], &[], &[]);
     assert_eq!(stale.len(), 1, "a baseline row whose copy is gone fails");

@@ -28,15 +28,12 @@ pub mod policy_reads;
 
 use crate::Violation;
 
-/// A slice of the backend-slimming plan (§5) that retires a snapshot entry.
+/// A slice of the backend-slimming plan (§5) that retires a snapshot entry (used by synthetic
+/// placement mutation tests now that all live migration baselines are locked empty).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Slice {
     S1,
-    S2,
-    S3,
-    S4,
     S7,
-    S8,
 }
 
 /// Parent of every backend crate; each directory in it is a backend (none is implicit).
