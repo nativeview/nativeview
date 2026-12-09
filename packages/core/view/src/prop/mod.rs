@@ -3,6 +3,7 @@
 
 pub(crate) mod interp;
 mod into;
+mod style_spec;
 mod text;
 
 use std::borrow::Cow;
@@ -10,6 +11,7 @@ use std::borrow::Cow;
 use nativeview_reactive::{CopyProp, FlatStr, Memo, ReadSignal, Signal};
 
 pub use into::{markers, IntoOptProp, IntoProp};
+pub use style_spec::{style_markers, IntoStyleSpecProp};
 pub use text::{IntoOptTextProp, IntoTextProp};
 
 /// Required value prop: static value, reactive handle (`ReadSignal`/`Memo`), or derived closure.

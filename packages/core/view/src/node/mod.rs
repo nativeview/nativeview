@@ -1,13 +1,14 @@
 //! Core node primitives: container [`Node`], child-free [`LeafNode`], and single-node [`Text`].
 
 mod anchor;
+mod class;
 mod fast_lanes;
 
 use nativeview_reactive::{
     create_effect_with_payload_in_scope, current_scope_id, on_node_cleanup_in_scope,
 };
 use nativeview_store::NodeId;
-use nativeview_style::{StyleOverrideMask, TypedStyle};
+use nativeview_style::{StyleOverrideMask, StyleSpec, TypedStyle};
 use nativeview_tables::tables::TextContent;
 use smallvec::SmallVec;
 
@@ -26,7 +27,7 @@ pub(crate) enum ElementStyle {
     Optional(OptProp<TypedStyle>),
 }
 
-fn apply_reactive_style_opt(
+pub(crate) fn apply_reactive_style_opt(
     payload: &mut dyn core::any::Any,
     node: NodeId,
     next: Option<&TypedStyle>,
@@ -73,6 +74,7 @@ fn apply_reactive_style_opt(
 /// Shared configuration backing both [`Node`] and [`LeafNode`] with zero duplicated logic.
 #[derive(Default)]
 pub(crate) struct ElementCore {
+    pub(crate) class: Option<Prop<StyleSpec>>,
     pub(crate) style: ElementStyle,
     pub(crate) override_mask: StyleOverrideMask,
     pub(crate) modifiers: ModifierList,
@@ -114,44 +116,7 @@ impl ElementCore {
             return node;
         }
 
-        match self.style {
-            ElementStyle::None | ElementStyle::Optional(OptProp::Static(None)) => {}
-            ElementStyle::Required(Prop::Static(style))
-            | ElementStyle::Optional(OptProp::Static(Some(style))) => {
-                let overrides = cx.style_overrides(node).copied();
-                style.apply_to_tx_with_prev(None, &mut cx.tx, node, overrides.as_ref());
-            }
-            ElementStyle::Required(reactive_style) => {
-                let mut prev: Option<TypedStyle> = None;
-                let mut prev_overrides: Option<StyleOverrideMask> = None;
-                create_effect_with_payload_in_scope(scope, move |payload| {
-                    reactive_style.with(|next| {
-                        apply_reactive_style_opt(
-                            payload,
-                            node,
-                            Some(next),
-                            &mut prev,
-                            &mut prev_overrides,
-                        );
-                    });
-                });
-            }
-            ElementStyle::Optional(reactive_style) => {
-                let mut prev: Option<TypedStyle> = None;
-                let mut prev_overrides: Option<StyleOverrideMask> = None;
-                create_effect_with_payload_in_scope(scope, move |payload| {
-                    reactive_style.with(|next| {
-                        apply_reactive_style_opt(
-                            payload,
-                            node,
-                            next,
-                            &mut prev,
-                            &mut prev_overrides,
-                        );
-                    });
-                });
-            }
-        }
+        Self::mount_class_and_style(self.class, self.style, cx, node, scope);
 
         node
     }

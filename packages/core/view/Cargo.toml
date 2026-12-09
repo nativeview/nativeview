@@ -36,6 +36,7 @@ nativeview-hot-reload = { workspace = true, optional = true }
 
 [dev-dependencies]
 nativeview-test-support = { workspace = true }
+nativeview-backend-headless = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

@@ -11,4 +11,5 @@ mod review_fixes_api;
 mod review_fixes_reactive;
 mod review_fixes_surface;
 mod safe_area;
+mod styling;
 mod zero_alloc;

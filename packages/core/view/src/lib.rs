@@ -90,6 +90,7 @@ pub mod prop;
 pub mod region;
 pub mod safe_area;
 pub mod surface;
+pub mod theme;
 pub mod traits;
 pub mod view;
 
@@ -114,14 +115,18 @@ pub use modifier::{
 };
 pub use node::{LeafNode, Node, Text, TextView};
 pub use prop::{
-    markers, IntoOptProp, IntoOptTextProp, IntoProp, IntoTextProp, OptProp, OptTextProp, Prop,
-    TextProp,
+    markers, style_markers, IntoOptProp, IntoOptTextProp, IntoProp, IntoStyleSpecProp,
+    IntoTextProp, OptProp, OptTextProp, Prop, TextProp,
 };
 pub use region::{ChildGroupTree, Region, RegionChild, RegionId};
 pub use safe_area::{
     use_safe_area_insets, use_window_safe_area_insets, SafeArea, SafeAreaEdges, SafeAreaInsets,
 };
 pub use surface::ReactiveSurface;
+pub use theme::{
+    use_length_token, use_style_env, use_theme_scope, use_theme_style_cache, use_theme_values,
+    use_token, ScopedTheme, ThemeScope,
+};
 pub use traits::{PlatformOnly, TraitProvider, TraitScope, TraitSwitch, TraitValueScope};
 pub use view::{
     AnchoredView, AnyView, ChildrenFn, IntoAnyView, IntoChildrenFn, LazyChildren, View,
@@ -160,12 +165,17 @@ pub mod prelude {
     };
     pub use crate::node::{LeafNode, Node, Text, TextView};
     pub use crate::prop::{
-        IntoOptProp, IntoOptTextProp, IntoProp, IntoTextProp, OptProp, OptTextProp, Prop, TextProp,
+        IntoOptProp, IntoOptTextProp, IntoProp, IntoStyleSpecProp, IntoTextProp, OptProp,
+        OptTextProp, Prop, TextProp,
     };
     pub use crate::safe_area::{
         use_safe_area_insets, use_window_safe_area_insets, SafeArea, SafeAreaEdges, SafeAreaInsets,
     };
     pub use crate::surface::ReactiveSurface;
+    pub use crate::theme::{
+        use_length_token, use_style_env, use_theme_scope, use_theme_style_cache, use_theme_values,
+        use_token, ScopedTheme, ThemeScope,
+    };
     pub use crate::traits::{
         PlatformOnly, TraitProvider, TraitScope, TraitSwitch, TraitValueScope,
     };
