@@ -150,6 +150,9 @@ jobs:
       - name: Host runtimes (host-cxx CTest ASan + UBSan, Java, Dart VM/FFI/JS, TypeScript)
         run: ./scripts/host-runtimes.sh cxx java dart ts
 
+      - name: Host kits (web-kit, rn-kit, nitro-ui-kit typecheck, build, and manifest checks)
+        run: ./scripts/check-all.sh --only host-kits
+
       - name: Native modules C++ (camera, ASan + UBSan)
         run: |
           for mod in camera/cxx; do
@@ -479,6 +482,11 @@ jobs:
 
       - name: Host runtime Swift (host-swift debug + release, arm64_32)
         run: ./scripts/host-runtimes.sh swift
+
+      - name: Host kits Apple manifests (nitro-ui-kit Package.swift + rn-kit podspec syntax)
+        run: |
+          swiftc -parse hosts/nitro-ui-kit/Package.swift
+          ruby -c hosts/rn-kit/NativeViewReactNative.podspec
 
       - name: Native modules (camera AppKit adapter, ASan + UBSan)
         run: |

@@ -18,3 +18,5 @@ source "$REPO_ROOT/scripts/suites/apple.sh"
 source "$REPO_ROOT/scripts/suites/desktop.sh"
 # shellcheck source=scripts/suites/mobile.sh
 source "$REPO_ROOT/scripts/suites/mobile.sh"
+# shellcheck source=scripts/suites/host-kits.sh
+source "$REPO_ROOT/scripts/suites/host-kits.sh"

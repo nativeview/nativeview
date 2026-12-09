@@ -287,6 +287,15 @@ for host_rt in ts cxx swift java dart; do
   fi
 done
 
+# 0b3. Publishable host kits (`hosts/{web-kit,rn-kit,nitro-ui-kit}`): tsc typecheck + build +
+# manifest/ESM smoke checks in the background lane.
+if unselected host-kits; then :
+elif command -v node >/dev/null 2>&1; then
+  run_suite_bg "Host kits" suite_host_kits "hosts/{web-kit,rn-kit,nitro-ui-kit} tsc + build + manifests"
+else
+  skip_suite "Host kits" "node not found"
+fi
+
 # 0d. Rust Clippy workspace lints (native; the wasm32 lints run in "Rust WASM check")
 if unselected clippy; then :
 elif command -v cargo >/dev/null 2>&1; then
