@@ -411,11 +411,14 @@ pub mod modules {
     #[cfg(feature = "docs")]
     pub use nativeview_system_env as system_env;
     /// Native single/multi-line text input, IME, selection, and autofill hints module.
-    #[cfg(feature = "ui")]
+    #[cfg(any(feature = "ui", feature = "desktop", feature = "web"))]
     pub use nativeview_text_input as text_input;
     /// Skia direct-paint renderer and editing host for `nativeview-text-input` (`nv.text_input`).
     #[cfg(feature = "desktop")]
     pub use nativeview_text_input_skia as text_input_skia;
+    /// Web DOM & SSR leaf adapter for `nv.text_input` (`TextInputWebSystem`).
+    #[cfg(feature = "web")]
+    pub use nativeview_text_input_web as text_input_web;
     /// Native time picker (`nv.time_picker`) schema, wall-clock helpers, `TimePickerEvent` ABI, policy, and layout hook module.
     #[cfg(any(feature = "ui", feature = "desktop", feature = "web"))]
     pub use nativeview_time_picker as time_picker;

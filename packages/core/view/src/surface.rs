@@ -109,6 +109,7 @@ impl ReactiveSurface {
         surface_id: SurfaceId,
         root: impl FnOnce() -> V + 'static,
     ) -> Self {
+        nativeview_tables::tables::register_core_tables();
         let runtime = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
         let shared_bridge = SharedAtomBridge::new(surface_id);
         let active_cx_ptr: ActiveCxCell = Rc::new(Cell::new(None));

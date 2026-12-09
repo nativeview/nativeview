@@ -30,6 +30,10 @@ required-features = ["sync"]
 name = "04_typed_rpc"
 required-features = ["rpc"]
 
+[[example]]
+name = "05_styling_showcase"
+required-features = ["headless"]
+
 [features]
 default = ["core", "ui", "router"]
 
@@ -174,6 +178,8 @@ web = [
     "dep:nativeview-slider-web",
     "dep:nativeview-stepper",
     "dep:nativeview-stepper-web",
+    "dep:nativeview-text-input",
+    "dep:nativeview-text-input-web",
     "dep:nativeview-time-picker",
     "dep:nativeview-time-picker-web",
     "dep:nativeview-toggle",
@@ -391,6 +397,7 @@ nativeview-stepper-web = { workspace = true, optional = true }
 nativeview-system-env = { workspace = true, optional = true }
 nativeview-text-input = { workspace = true, optional = true }
 nativeview-text-input-skia = { workspace = true, optional = true }
+nativeview-text-input-web = { workspace = true, optional = true }
 nativeview-time-picker = { workspace = true, optional = true }
 nativeview-time-picker-skia = { workspace = true, optional = true }
 nativeview-time-picker-web = { workspace = true, optional = true }

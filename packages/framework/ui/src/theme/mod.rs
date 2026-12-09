@@ -142,7 +142,7 @@ pub fn ThemeProvider(
             } else {
                 (base, 1.0, 1.0)
             };
-        effective.to_theme_values_normalized(env_text_scale, env_density_scale)
+        effective.build_theme_values_normalized(env_text_scale, env_density_scale)
     })
     .children(children)
 }

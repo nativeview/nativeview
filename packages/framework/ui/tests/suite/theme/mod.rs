@@ -6,6 +6,8 @@ mod contrast;
 #[cfg(all(feature = "overlays", feature = "motion"))]
 mod dynamic_type_reflow;
 mod safe_area;
+#[cfg(feature = "overlays")]
+mod styling_bridge;
 mod stylus_foldables;
 mod titlebar_chrome;
 #[cfg(feature = "overlays")]

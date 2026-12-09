@@ -110,11 +110,12 @@ impl PageSpec {
 
     /// Swaps `width_pt` and `height_pt` for landscape orientation.
     #[inline]
-    pub const fn landscape(mut self) -> Self {
-        let w = self.width_pt;
-        self.width_pt = self.height_pt;
-        self.height_pt = w;
-        self
+    pub const fn landscape(self) -> Self {
+        Self {
+            width_pt: self.height_pt,
+            height_pt: self.width_pt,
+            ..self
+        }
     }
 
     /// Sets explicit page margins.

@@ -4,6 +4,22 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Styling System Slice S5: `nativeview-ui` Theme Bridge, Curated Presets, Flagship Slot Recipes & Showcase (`packages/core/{store,style,style-syntax,style-macros,view}`, `packages/framework/ui`, `packages/nativeview`)
+
+- **1:1 `Theme` ↔ `ThemeValues` Bridge & Reactive `ThemeProvider` Sync (`packages/framework/ui/src/theme/{bridge.rs,mod.rs}`)**:
+  - Added `DestructiveSubtle`, `DestructiveBorder`, and `DestructiveText` (44 semantic roles total) plus all 15 status utility color variants (`{destructive,success,warning,info}-{foreground,subtle,border,text}`) in `nativeview-style`, `nativeview-style-syntax`, `nativeview-style-macros`, and `docs/STYLE-SUPPORT.md`.
+  - Added `Theme::to_theme_values(&self)` mapping surface, text, border, status, radius, spacing, typography, elevation, polarity, and high-contrast tokens 1:1 into `nativeview_style::ThemeValues`, and updated `ThemeProvider` to mount a synchronized `ScopedTheme` reactive to `Theme`, `TextScale`, and `UiDensity` without double-scaling text sizes or spacing.
+- **Curated `StylePreset` Presets & Swappable `RecipeTheme` (`packages/framework/ui/src/recipes/{mod.rs,presets.rs,controls.rs}`)**:
+  - Shipped `StylePreset` (`Precision`, `Shadcn`, `Editorial`, `Soft`, `HighContrast`) with WCAG 2.1 + APCA contrast-verified `.theme(dark)`, `.theme_values(dark)`, and `.override_for(dark)`.
+  - Added compile-time `recipe!` definitions for 8 flagship controls (`ButtonRecipe`, `BadgeRecipe`, `CardRecipe`, `InputRecipe`, `DialogRecipe`, `TabsRecipe`, `SwitchRecipe`, `CheckboxRecipe`) with named slot override structs (`ButtonSlots`..`CheckboxSlots`) and context-driven `RecipeTheme` / `RecipeThemeProvider` / `use_recipe_theme()`.
+- **Flagship Controls `class:`, `slots:`, `data_slot` & Umbrella Re-exports (`packages/framework/ui/src/components/`, `packages/nativeview/src/lib.rs`)**:
+  - Added optional `class: StyleSpec`, typed `slots:`, and `.data_slot(...)` emission onto `Button`, `Badge`, `Card`, `Input`, `Dialog`, `TabsRoot`/`TabList`/`TabTrigger`/`TabPanel`, `Switch`, and `Checkbox` while preserving existing `variant`/`size`/`nv_style`/`with` props, and re-exported the full styling API from `nativeview::prelude` and `nativeview::style` (plus `nativeview::modules::text_input_web`).
+- **Root-Cause `RowPatch::set` Lazy Table Registration Fix & Live Showcase (`packages/core/store/src/row/patch/mod.rs`, `packages/core/view/src/surface.rs`, `packages/core/style-macros/src/recipe/mod.rs`, `packages/nativeview/examples/05_styling_showcase.rs`)**:
+  - Fixed `RowPatch::set` and `RowPatch::set_res_id` to register `T::slot()` (and `ReactiveSurface::new` to call `register_core_tables()`) so top-level pure-patch `PackedStyle` commits never silently drop unregistered tables on Frame 1, and fixed `recipe! extends` hygiene to qualify `<Base as SlotRecipe>::resolve_slots`.
+  - Added `05_styling_showcase.rs` and `packages/framework/ui/tests/suite/theme/styling_bridge.rs`, verified live via headless Chrome Web SSR and full Skia `CpuSkiaSurface` screenshots in Light and Dark modes plus Skia offscreen pixel tests for `ScopedTheme`, `css_theme!`, `group-hover:`, and `focus-within:`.
+
+---
+
 ## Repo-Wide Test Suite Reorganization & `[INV:no-flat-dir-clutter]` `tests/**` Guard (`packages/{core,backends,framework,modules,tools}`, `hosts/skia-shell`)
 
 - **Grouped all 9 oversized test directories (`> 16` `.rs` files) into domain subdirectories (`<= 16` `.rs` files/dir, zero stutter)**:

@@ -415,3 +415,33 @@ fn three_node_indirect_cycle_live_child_swap_and_ephemeral_cycle_fallback() {
     assert_eq!(store.resources().children_of(fresh), &[eph]);
 }
 
+#[test]
+fn row_patch_set_registers_unseen_table_before_apply() {
+    #[allow(dead_code)]
+    #[derive(crate::NvTable)]
+    #[nv_table(name = "test.patch.lazy_unseen", storage = "sparse", flags = "publish")]
+    struct LazyUnseen {
+        #[effect(paint)]
+        tint: Rgba,
+    }
+
+    // Never call `LazyUnseen::slot()` or `tx.edit::<LazyUnseen>()` first!
+    let mut patch = RowPatch::new();
+    let expected = Rgba::rgb(12, 34, 56);
+    patch.set(LazyUnseen::TINT, expected);
+    let mut words = Vec::new();
+    assert!(patch.write_words(&mut words));
+    let view = RowPatchView::from_validated_words(&words);
+
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let n = tx.spawn().id();
+    tx.apply_row_patch(n, view);
+    commit_tx(tx);
+
+    let row = store
+        .try_row::<LazyUnseen>(n)
+        .expect("RowPatch::set must register its table slot so tx.apply_row_patch commits it");
+    assert_eq!(row.tint(), expected);
+}
+

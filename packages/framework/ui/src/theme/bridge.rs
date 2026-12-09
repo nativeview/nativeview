@@ -129,14 +129,14 @@ impl Theme {
     /// font stack, elevation shadow, polarity, and high-contrast flag so `class: "..."`,
     /// `tw!(...)`, `recipe!`, and `use_token(...)` stay in lockstep with `use_theme()`.
     pub fn to_theme_values(&self) -> ThemeValues {
-        self.to_theme_values_normalized(1.0, 1.0)
+        self.build_theme_values_normalized(1.0, 1.0)
     }
 
     /// Converts this [`Theme`] into [`ThemeValues`], normalizing `text_sizes` and `spacing_unit`
     /// by ambient `StyleEnv` scale multipliers so `LengthExpr::TextSize` and
     /// `LengthExpr::SpaceStep` never double-scale when `ThemeProvider` syncs with live
     /// `TextScale` / `UiDensity` traits.
-    pub(crate) fn to_theme_values_normalized(
+    pub(crate) fn build_theme_values_normalized(
         &self,
         env_text_scale: f32,
         env_density_scale: f32,

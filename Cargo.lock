@@ -2983,6 +2983,7 @@ dependencies = [
  "nativeview-tables",
  "nativeview-text-input",
  "nativeview-text-input-skia",
+ "nativeview-text-input-web",
  "nativeview-time-picker",
  "nativeview-time-picker-skia",
  "nativeview-time-picker-web",
