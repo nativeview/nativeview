@@ -3,7 +3,7 @@
 //! `use_window_safe_area_insets`).
 
 use nativeview_abi::EdgeInsets;
-use nativeview_style::TypedStyle;
+use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 pub use nativeview_view::{
     use_safe_area_insets, use_window_safe_area_insets, SafeArea, SafeAreaEdges, SafeAreaInsets,
 };
@@ -11,7 +11,9 @@ use nativeview_view::{
     component, AnyView, ModifierList, Node, OptProp, OptTextProp, Prop, TraitValueScope, View,
 };
 
-use crate::theme::use_theme;
+use crate::recipes::{
+    merge_slot_and_class, try_use_recipe_theme, AppShellRecipe, AppShellRecipeProps, AppShellSlots,
+};
 
 /// Safe-by-default root application shell (`100% × 100%`, edge-to-edge canvas background) with
 /// optional `top` (e.g. [`Navbar`](crate::Navbar)) and `bottom` (e.g. tab/action bar) chrome slots.
@@ -35,6 +37,8 @@ pub fn AppShell(
     #[prop(optional, strip_option)] bottom: Option<AnyView>,
     #[prop(default = SafeAreaEdges::ALL)] safe_area: Prop<SafeAreaEdges>,
     #[prop(default)] content_padding: OptProp<EdgeInsets>,
+    #[prop(default)] class: Prop<StyleSpec>,
+    #[prop(default)] slots: AppShellSlots,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] content_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
@@ -43,25 +47,35 @@ pub fn AppShell(
 ) -> impl View {
     let safe_area = safe_area.into_copy();
     let content_padding = content_padding.into_copy();
+    let class_copy = class.into_copy();
     let nv_style = nv_style.into_copy();
     let content_style = content_style.into_copy();
+    let recipe_theme = try_use_recipe_theme();
+    let AppShellSlots {
+        root: slot_root,
+        top: slot_top,
+        body: slot_body,
+        bottom: slot_bottom,
+    } = slots;
+    let resolve_shell = move || {
+        let props = AppShellRecipeProps::default();
+        match recipe_theme {
+            Some(sig) => sig.with(|rt| (rt.app_shell)(&props)),
+            None => AppShellRecipe.resolve_slots(&props),
+        }
+    };
 
     let has_top = top.is_some();
     let has_bottom = bottom.is_some();
 
     let mut root = Node::new()
         .test_id(test_id)
+        .data_slot("app-shell")
         .with(with)
-        .style(move || {
-            let theme = use_theme();
-            TypedStyle::new()
-                .flex_col()
-                .width_pct(100.0)
-                .height_pct(100.0)
-                .bg(theme.surface.canvas)
-                .color(theme.text.primary)
-                .merge_opt(nv_style.get().as_ref())
-        });
+        .class(move || {
+            merge_slot_and_class(resolve_shell().root, slot_root.clone(), class_copy.get())
+        })
+        .style(move || TypedStyle::new().merge_opt(nv_style.get().as_ref()));
 
     if let Some(top_view) = top {
         let top_scoped = TraitValueScope::<SafeAreaInsets, _>::new(
@@ -75,7 +89,8 @@ pub fn AppShell(
         );
         root = root.child(
             Node::new()
-                .style(TypedStyle::new().width_pct(100.0).flex_shrink(0.0).flex_col())
+                .data_slot("app-shell-top")
+                .class(move || resolve_shell().top.merge(slot_top.clone()))
                 .child(top_scoped),
         );
     }
@@ -86,6 +101,8 @@ pub fn AppShell(
     );
     root = root.child(
         Node::new()
+            .data_slot("app-shell-body")
+            .class(move || resolve_shell().body.merge(slot_body.clone()))
             .style(move || {
                 let mut body_edges = safe_area.get();
                 if has_top {
@@ -97,11 +114,6 @@ pub fn AppShell(
                 let safe = use_safe_area_insets().masked(body_edges);
                 let base = content_padding.get().unwrap_or(EdgeInsets::all(0.0));
                 TypedStyle::new()
-                    .flex_col()
-                    .flex_grow(1.0)
-                    .flex_shrink(1.0)
-                    .width_pct(100.0)
-                    .min_height_px(0.0)
                     .padding_insets(base)
                     .merge_opt(content_style.get().as_ref())
                     .add_padding_insets(safe.to_edge_insets())
@@ -121,7 +133,8 @@ pub fn AppShell(
         );
         root = root.child(
             Node::new()
-                .style(TypedStyle::new().width_pct(100.0).flex_shrink(0.0).flex_col())
+                .data_slot("app-shell-bottom")
+                .class(move || resolve_shell().bottom.merge(slot_bottom.clone()))
                 .child(bottom_scoped),
         );
     }

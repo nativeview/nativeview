@@ -2,9 +2,9 @@
 //! views, controlled or uncontrolled state, lazy or mounted panel content, and keyboard
 //! (`Enter` / `Space`) toggling.
 
-use nativeview_abi::{FlexAlign, FlexJustify, InteractionEvent};
+use nativeview_abi::InteractionEvent;
 use nativeview_reactive::{untrack, Callback};
-use nativeview_style::TypedStyle;
+use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaRole, AriaTriState, Display, Overflow};
 use nativeview_view::{
     component, use_controlled_signal, AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp,
@@ -12,9 +12,11 @@ use nativeview_view::{
 };
 
 use crate::components::actions::is_activation_key;
-use crate::components::interactive::{use_instance_id, with_pressable_states, InteractionProps};
-use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
-use crate::theme::use_theme;
+use crate::components::interactive::{use_instance_id, InteractionProps};
+use crate::recipes::{
+    merge_slot_and_class, try_use_recipe_theme, CollapsibleRecipe, CollapsibleRecipeProps,
+    CollapsibleSlots,
+};
 
 /// Accessible collapsible section with an arbitrary `trigger` view and expandable `children`
 /// content (`aria-expanded`, `aria-controls`, `role="region"`).
@@ -34,6 +36,8 @@ pub fn Collapsible(
     #[prop(optional, strip_option, into)] on_open_change: Option<Callback<bool>>,
     #[prop(default)] accessibility_label: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] class: Prop<StyleSpec>,
+    #[prop(default)] slots: CollapsibleSlots,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
     children: ChildrenFn,
@@ -41,7 +45,25 @@ pub fn Collapsible(
     let open_ctrl = use_controlled_signal(open, default_open, on_open_change);
     let disabled_copy = disabled.into_copy();
     let show_chevron_copy = show_chevron.into_copy();
+    let class_copy = class.into_copy();
     let nv_style = nv_style.into_copy();
+    let recipe_theme = try_use_recipe_theme();
+    let CollapsibleSlots {
+        root: slot_root,
+        trigger: slot_trigger,
+        trigger_inner: slot_trigger_inner,
+        chevron: slot_chevron,
+        content: slot_content,
+    } = slots;
+    let resolve_col = move || {
+        let props = CollapsibleRecipeProps {
+            disabled: disabled_copy.get(),
+        };
+        match recipe_theme {
+            Some(sig) => sig.with(|rt| (rt.collapsible)(&props)),
+            None => CollapsibleRecipe.resolve_slots(&props),
+        }
+    };
 
     let tid_str = untrack(|| test_id.get()).map(std::borrow::Cow::into_owned);
     let base_id = use_instance_id("nv-collapsible", tid_str.as_deref());
@@ -64,18 +86,16 @@ pub fn Collapsible(
             let children = children.clone();
             let cid = content_id_panel.clone();
             let tid = trigger_id_panel.clone();
+            let sc = slot_content.clone();
             Node::new()
                 .debug_id(cid.clone())
                 .test_id(cid)
+                .data_slot("collapsible-content")
                 .aria(AriaProps::new().role(AriaRole::Region).labelled_by(tid))
+                .class(move || resolve_col().content.merge(sc.clone()))
                 .style(move || {
-                    let theme = use_theme();
-                    let is_open = open_ctrl.get();
-                    if is_open {
+                    if open_ctrl.get() {
                         TypedStyle::new()
-                            .flex_col()
-                            .padding(theme.spacing.sm)
-                            .gap(theme.spacing.xs)
                     } else {
                         TypedStyle::new()
                             .display(Display::None)
@@ -96,6 +116,7 @@ pub fn Collapsible(
     let mut header = Node::new()
         .debug_id(trigger_id.clone())
         .test_id(trigger_id)
+        .data_slot("collapsible-trigger")
         .aria(
             AriaProps::new()
                 .role(AriaRole::Button)
@@ -115,31 +136,7 @@ pub fn Collapsible(
                 .focusable(move || !disabled_copy.get())
                 .tab_index(move || Some(if disabled_copy.get() { -1i16 } else { 0i16 })),
         )
-        .style(move || {
-            let theme = use_theme();
-            let is_disabled = disabled_copy.get();
-            with_pressable_states(
-                TypedStyle::new()
-                    .flex_row()
-                    .width_pct(100.0)
-                    .min_height_px(theme.scaled_control_px(36.0))
-                    .padding_xy(theme.spacing.sm, theme.spacing.xs)
-                    .gap(theme.spacing.sm)
-                    .align_items(FlexAlign::Center)
-                    .justify_content(FlexJustify::SpaceBetween)
-                    .surface(TypedSurfaceStyle {
-                        background: theme.surface.base,
-                        border_width: 0.0,
-                        border_color: theme.border.subtle,
-                        border_radius: theme.radius.sm,
-                        opacity: if is_disabled { 0.5 } else { 1.0 },
-                        box_shadow: None,
-                    }),
-                &theme,
-                theme.surface.base,
-                is_disabled,
-            )
-        })
+        .class(move || resolve_col().trigger.merge(slot_trigger.clone()))
         .on_press(move |_| {
             let _ = toggle.try_call(());
         })
@@ -151,50 +148,32 @@ pub fn Collapsible(
         })
         .child(
             Node::new()
-                .style(|| {
-                    TypedStyle::new()
-                        .flex_row()
-                        .flex_grow(1.0)
-                        .flex_shrink(1.0)
-                        .min_width_px(0.0)
-                        .align_items(FlexAlign::Center)
+                .data_slot("collapsible-trigger-inner")
+                .class(move || {
+                    resolve_col()
+                        .trigger_inner
+                        .merge(slot_trigger_inner.clone())
                 })
                 .child(trigger),
         );
 
     let chevron_view = Show::new(show_chevron_copy, move || {
-        Text(move || if open_ctrl.get() { "▾" } else { "▸" }).style(move || {
-            let theme = use_theme();
-            TypedStyle::new().text_style(TypedTextStyle {
-                color: theme.text.secondary,
-                font_size: theme.typography.caption.size,
-                font_weight: 600,
-                text_align: nativeview_tables::tables::TextAlign::Center,
-                opacity: 1.0,
-            })
-        })
+        let sch = slot_chevron.clone();
+        Text(move || if open_ctrl.get() { "▾" } else { "▸" })
+            .data_slot("collapsible-chevron")
+            .class(move || resolve_col().chevron.merge(sch.clone()))
     });
     header = header.child(chevron_view);
 
     Node::new()
         .test_id(base_id)
+        .data_slot("collapsible")
         .with(data_mod)
         .with(with)
-        .style(move || {
-            let theme = use_theme();
-            TypedStyle::new()
-                .flex_col()
-                .width_pct(100.0)
-                .surface(TypedSurfaceStyle {
-                    background: theme.surface.base,
-                    border_width: 1.0,
-                    border_color: theme.border.subtle,
-                    border_radius: theme.radius.md,
-                    opacity: 1.0,
-                    box_shadow: None,
-                })
-                .merge_opt(nv_style.get().as_ref())
+        .class(move || {
+            merge_slot_and_class(resolve_col().root, slot_root.clone(), class_copy.get())
         })
+        .style(move || TypedStyle::new().merge_opt(nv_style.get().as_ref()))
         .child(header)
         .child(content_view)
 }

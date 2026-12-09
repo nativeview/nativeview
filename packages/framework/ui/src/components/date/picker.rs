@@ -9,14 +9,14 @@ use std::rc::Rc;
 use nativeview_abi::InteractionEvent;
 use nativeview_i18n::{CalendarDate, DateStyle, LocaleId, NameWidth};
 use nativeview_reactive::{create_effect, untrack, Callback, LocalSignal, Memo, StoredValue};
-use nativeview_style::TypedStyle;
+use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaRole, AriaTriState};
 use nativeview_view::{
     component, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, View,
 };
 
 use crate::components::date_picker_calendar::{
-    build_trigger_styles, render_calendar_dialog, CalendarCallbacks, DEFAULT_FALLBACK_DATE,
+    render_calendar_dialog, CalendarCallbacks, DEFAULT_FALLBACK_DATE,
 };
 pub use crate::components::date_picker_state::{
     add_days, add_months_clamped, add_years_clamped, civil_from_days, days_from_civil,
@@ -28,7 +28,39 @@ pub use crate::components::date_picker_state::{
 use crate::components::interactive::{use_instance_id, InteractionProps};
 use crate::components::overlays::resolve_anchored_position;
 use crate::positioning::{Placement, PositionOptions, Rect, Size, Viewport};
+use crate::recipes::{
+    merge_slot_and_class, try_use_recipe_theme, DatePickerRecipe, DatePickerRecipeProps,
+    DatePickerSlots,
+};
 use crate::theme::use_theme;
+
+fn resolve_dp(open: bool, disabled: bool) -> DatePickerSlots {
+    let props = DatePickerRecipeProps { open, disabled };
+    match try_use_recipe_theme() {
+        Some(sig) => sig.with(|rt| (rt.date_picker)(&props)),
+        None => DatePickerRecipe.resolve_slots(&props),
+    }
+}
+
+fn dp_label_view(
+    label_id: String,
+    label_copy: nativeview_reactive::CopyProp<Option<Cow<'static, str>>>,
+    disabled_copy: nativeview_reactive::CopyProp<bool>,
+    slot_label: StyleSpec,
+) -> impl View {
+    Show::new(
+        move || label_copy.get().is_some(),
+        move || {
+            let lid = label_id.clone();
+            let sl = slot_label.clone();
+            Text(move || label_copy.get().unwrap_or(Cow::Borrowed("")))
+                .debug_id(lid.clone())
+                .test_id(lid)
+                .data_slot("date-picker-label")
+                .class(move || resolve_dp(false, disabled_copy.get()).label.merge(sl.clone()))
+        },
+    )
+}
 
 /// Accessible locale-aware single-date picker with segmented keyboard typing, localized
 /// 6×7 calendar grid (`role="dialog"`, `role="grid"`, `role="gridcell"`, `aria-selected`,
@@ -55,6 +87,8 @@ pub fn DatePicker(
     #[prop(optional, strip_option, into)] on_change: Option<Callback<Option<CalendarDate>>>,
     #[prop(optional, strip_option, into)] on_open_change: Option<Callback<bool>>,
     #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] class: Prop<StyleSpec>,
+    #[prop(default)] slots: DatePickerSlots,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
 ) -> impl View {
@@ -72,7 +106,15 @@ pub fn DatePicker(
     let overlay_size = overlay_size.into_copy();
     let viewport = viewport.into_copy();
     let position_options = position_options.into_copy();
+    let class_copy = class.into_copy();
     let nv_style_copy = nv_style.into_copy();
+    let DatePickerSlots {
+        root: slot_root,
+        label: slot_label,
+        trigger: slot_trigger,
+        value: slot_value,
+        ..
+    } = slots;
 
     let tid_init = untrack(|| test_id.get()).map(Cow::into_owned);
     let base_id = use_instance_id("nv-date-picker", tid_init.as_deref());
@@ -181,21 +223,7 @@ pub fn DatePicker(
         }),
     };
 
-    let label_id_view = label_id_str.clone();
-    let label_view = Show::new(
-        move || label_copy.get().is_some(),
-        move || {
-            let lid = label_id_view.clone();
-            Text(move || label_copy.get().unwrap_or(Cow::Borrowed("")))
-                .debug_id(lid.clone())
-                .test_id(lid)
-                .style(move || {
-                    let theme = use_theme();
-                    let (_, label_style, _, _) = build_trigger_styles(&theme, disabled_copy.get(), false);
-                    label_style
-                })
-        },
-    );
+    let label_view = dp_label_view(label_id_str.clone(), label_copy, disabled_copy, slot_label);
 
     let grid_memo = Memo::new(move || state.with(|s| s.grid()));
     let base_id_dialog = base_id.clone();
@@ -233,17 +261,22 @@ pub fn DatePicker(
 
     Node::new()
         .test_id(base_id)
+        .data_slot("date-picker")
         .with(with)
-        .style(move || {
-            let theme = use_theme();
-            let (wrap_style, _, _, _) = build_trigger_styles(&theme, disabled_copy.get(), false);
-            wrap_style.merge_opt(nv_style_copy.get().as_ref())
+        .class(move || {
+            merge_slot_and_class(
+                resolve_dp(state.with(|s| s.is_open()), disabled_copy.get()).root,
+                slot_root.clone(),
+                class_copy.get(),
+            )
         })
+        .style(move || TypedStyle::new().merge_opt(nv_style_copy.get().as_ref()))
         .child(label_view)
         .child(
             Node::new()
                 .debug_id(trigger_id.clone())
                 .test_id(trigger_id)
+                .data_slot("date-picker-trigger")
                 .aria(
                     AriaProps::new()
                         .role(AriaRole::Button)
@@ -268,12 +301,10 @@ pub fn DatePicker(
                         .tab_index(move || Some(if disabled_copy.get() { -1i16 } else { 0i16 })),
                 )
                 .with(seg_data_mod)
-                .style(move || {
-                    let theme = use_theme();
-                    let has_val = state.with(|s| s.selected().is_some());
-                    let (_, _, trigger_style, _) =
-                        build_trigger_styles(&theme, disabled_copy.get(), has_val);
-                    trigger_style
+                .class(move || {
+                    resolve_dp(state.with(|s| s.is_open()), disabled_copy.get())
+                        .trigger
+                        .merge(slot_trigger.clone())
                 })
                 .on_press(move |_| {
                     if !untrack(|| disabled_copy.get()) {
@@ -317,12 +348,11 @@ pub fn DatePicker(
                         })
                     })
                     .test_id(value_tid)
-                    .style(move || {
-                        let theme = use_theme();
-                        let has_val = state.with(|s| s.selected().is_some());
-                        let (_, _, _, trigger_text_style) =
-                            build_trigger_styles(&theme, disabled_copy.get(), has_val);
-                        trigger_text_style
+                    .data_slot("date-picker-value")
+                    .class(move || {
+                        resolve_dp(state.with(|s| s.is_open()), disabled_copy.get())
+                            .value
+                            .merge(slot_value.clone())
                     }),
                 ),
         )
@@ -354,6 +384,8 @@ pub fn DateRangePicker(
     #[prop(optional, strip_option, into)] on_change: Option<Callback<Option<DateRange>>>,
     #[prop(optional, strip_option, into)] on_open_change: Option<Callback<bool>>,
     #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] class: Prop<StyleSpec>,
+    #[prop(default)] slots: DatePickerSlots,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
 ) -> impl View {
@@ -371,7 +403,15 @@ pub fn DateRangePicker(
     let overlay_size = overlay_size.into_copy();
     let viewport = viewport.into_copy();
     let position_options = position_options.into_copy();
+    let class_copy = class.into_copy();
     let nv_style_copy = nv_style.into_copy();
+    let DatePickerSlots {
+        root: slot_root,
+        label: slot_label,
+        trigger: slot_trigger,
+        value: slot_value,
+        ..
+    } = slots;
 
     let tid_init = untrack(|| test_id.get()).map(Cow::into_owned);
     let base_id = use_instance_id("nv-date-range-picker", tid_init.as_deref());
@@ -492,21 +532,7 @@ pub fn DateRangePicker(
         }),
     };
 
-    let label_id_view = label_id_str.clone();
-    let label_view = Show::new(
-        move || label_copy.get().is_some(),
-        move || {
-            let lid = label_id_view.clone();
-            Text(move || label_copy.get().unwrap_or(Cow::Borrowed("")))
-                .debug_id(lid.clone())
-                .test_id(lid)
-                .style(move || {
-                    let theme = use_theme();
-                    let (_, label_style, _, _) = build_trigger_styles(&theme, disabled_copy.get(), false);
-                    label_style
-                })
-        },
-    );
+    let label_view = dp_label_view(label_id_str.clone(), label_copy, disabled_copy, slot_label);
 
     let grid_memo = Memo::new(move || state.with(|s| s.grid()));
     let base_id_dialog = base_id.clone();
@@ -544,17 +570,22 @@ pub fn DateRangePicker(
 
     Node::new()
         .test_id(base_id)
+        .data_slot("date-range-picker")
         .with(with)
-        .style(move || {
-            let theme = use_theme();
-            let (wrap_style, _, _, _) = build_trigger_styles(&theme, disabled_copy.get(), false);
-            wrap_style.merge_opt(nv_style_copy.get().as_ref())
+        .class(move || {
+            merge_slot_and_class(
+                resolve_dp(state.with(|s| s.is_open()), disabled_copy.get()).root,
+                slot_root.clone(),
+                class_copy.get(),
+            )
         })
+        .style(move || TypedStyle::new().merge_opt(nv_style_copy.get().as_ref()))
         .child(label_view)
         .child(
             Node::new()
                 .debug_id(trigger_id.clone())
                 .test_id(trigger_id)
+                .data_slot("date-range-picker-trigger")
                 .aria(
                     AriaProps::new()
                         .role(AriaRole::Button)
@@ -578,12 +609,10 @@ pub fn DateRangePicker(
                         .focusable(true)
                         .tab_index(move || Some(if disabled_copy.get() { -1i16 } else { 0i16 })),
                 )
-                .style(move || {
-                    let theme = use_theme();
-                    let has_val = state.with(|s| s.selected().is_some());
-                    let (_, _, trigger_style, _) =
-                        build_trigger_styles(&theme, disabled_copy.get(), has_val);
-                    trigger_style
+                .class(move || {
+                    resolve_dp(state.with(|s| s.is_open()), disabled_copy.get())
+                        .trigger
+                        .merge(slot_trigger.clone())
                 })
                 .on_press(move |_| {
                     if !untrack(|| disabled_copy.get()) {
@@ -616,12 +645,11 @@ pub fn DateRangePicker(
                         })
                     })
                     .test_id(value_tid)
-                    .style(move || {
-                        let theme = use_theme();
-                        let has_val = state.with(|s| s.selected().is_some());
-                        let (_, _, _, trigger_text_style) =
-                            build_trigger_styles(&theme, disabled_copy.get(), has_val);
-                        trigger_text_style
+                    .data_slot("date-range-picker-value")
+                    .class(move || {
+                        resolve_dp(state.with(|s| s.is_open()), disabled_copy.get())
+                            .value
+                            .merge(slot_value.clone())
                     }),
                 ),
         )

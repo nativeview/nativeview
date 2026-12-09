@@ -22,7 +22,7 @@ use crate::components::overlays::{anchored_position_data, apply_anchored_viewpor
 use crate::components::roles::{calendar_day_colors, ControlColors};
 use crate::positioning::{ComputedPosition, PositionOptions};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
-use crate::theme::{use_theme, Layer, Theme};
+use crate::theme::{use_theme, Layer};
 
 pub(crate) const DEFAULT_FALLBACK_DATE: CalendarDate = CalendarDate {
     year: 2026,
@@ -532,67 +532,4 @@ pub(crate) fn render_calendar_dialog(
                 ),
         )
         .child(grid_node)
-}
-
-pub(crate) fn build_trigger_styles(
-    theme: &Theme,
-    disabled: bool,
-    has_value: bool,
-) -> (TypedStyle, TypedStyle, TypedStyle, TypedStyle) {
-    let wrap_style = TypedStyle::new()
-        .flex_col()
-        .width_pct(100.0)
-        .min_width_px(0.0)
-        .gap(theme.spacing.xs);
-    let label_style = TypedStyle::new()
-        .min_width_px(0.0)
-        .line_height_ratio(theme.typography.ui.line_height)
-        .text_style(TypedTextStyle {
-            color: theme.text.primary,
-            font_size: theme.typography.ui.size,
-            font_weight: 600,
-            text_align: TextAlign::Left,
-            opacity: 1.0,
-        });
-    let trig_bg = if disabled {
-        theme.surface.subtle
-    } else {
-        theme.surface.base
-    };
-    let trigger_style = with_pressable_states(
-        TypedStyle::new()
-            .flex_row()
-            .min_width_px(0.0)
-            .justify_content(FlexJustify::SpaceBetween)
-            .align_items(FlexAlign::Center)
-            .min_height_px(theme.scaled_control_px(38.0))
-            .padding_xy(theme.spacing.md, theme.spacing.sm)
-            .surface(TypedSurfaceStyle {
-                background: trig_bg,
-                border_width: if theme.is_high_contrast() { 2.0 } else { 1.0 },
-                border_color: theme.border.strong,
-                border_radius: theme.radius.md,
-                opacity: if disabled { 0.55 } else { 1.0 },
-                box_shadow: None,
-            }),
-        theme,
-        trig_bg,
-        disabled,
-    );
-    let trigger_text_style = TypedStyle::new()
-        .flex_shrink(1.0)
-        .min_width_px(0.0)
-        .line_height_ratio(theme.typography.body.line_height)
-        .text_style(TypedTextStyle {
-            color: if has_value {
-                theme.text.primary
-            } else {
-                theme.text.tertiary
-            },
-            font_size: theme.typography.body.size,
-            font_weight: 400,
-            text_align: TextAlign::Left,
-            opacity: if disabled { 0.55 } else { 1.0 },
-        });
-    (wrap_style, label_style, trigger_style, trigger_text_style)
 }

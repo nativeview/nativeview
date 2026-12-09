@@ -14,10 +14,10 @@ pub mod split_pane_state;
 pub mod tabs;
 pub mod titlebar;
 
-use nativeview_abi::{ColorRgba, FlexAlign, FlexDirection, FlexJustify};
+use nativeview_abi::{FlexAlign, FlexDirection, FlexJustify};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::{ContainerQuery, RowPatch, StylePatchExt};
-use nativeview_tables::tables::{AlignSelf, AriaRole, FlexWrap};
+use nativeview_tables::tables::{AriaRole, FlexWrap};
 use nativeview_view::{
     component, AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, View,
 };
@@ -26,7 +26,6 @@ use crate::focus::Orientation;
 use crate::recipes::{
     merge_slot_and_class, try_use_recipe_theme, CardRecipe, CardRecipeProps, CardSlots,
 };
-use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle};
 use crate::theme::use_theme;
 
 /// Visual elevation and border style for [`Card`].
@@ -322,38 +321,40 @@ pub fn Spacer(
 pub fn Separator(
     #[prop(default)] orientation: Prop<Orientation>,
     #[prop(default)] margin: OptProp<f32>,
+    #[prop(default)] class: Prop<StyleSpec>,
+    #[prop(default)] slots: crate::recipes::SeparatorSlots,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
     #[prop(default)] test_id: OptTextProp,
 ) -> impl View {
     let orientation = orientation.into_copy();
     let margin = margin.into_copy();
+    let class_copy = class.into_copy();
     let nv_style = nv_style.into_copy();
+    let recipe_theme = try_use_recipe_theme();
+    let crate::recipes::SeparatorSlots { root: slot_root } = slots;
 
     Node::new()
         .test_id(test_id)
+        .data_slot("separator")
         .with(with)
         .aria(AriaProps::new().role(AriaRole::Separator))
-        .style(move || {
-            let theme = use_theme();
-            let mut sb = match orientation.get() {
-                Orientation::Horizontal => TypedStyle::new().width_pct(100.0).height_px(1.0),
-                Orientation::Vertical => {
-                    TypedStyle::new().width_px(1.0).align_self(AlignSelf::Stretch)
-                }
+        .class(move || {
+            let props = crate::recipes::SeparatorRecipeProps {
+                vertical: orientation.get() == Orientation::Vertical,
             };
+            let resolved = match recipe_theme {
+                Some(sig) => sig.with(|rt| (rt.separator)(&props)),
+                None => crate::recipes::SeparatorRecipe.resolve_slots(&props),
+            };
+            merge_slot_and_class(resolved.root, slot_root.clone(), class_copy.get())
+        })
+        .style(move || {
+            let mut sb = TypedStyle::new();
             if let Some(m) = margin.get() {
                 sb = sb.margin(m);
             }
-            sb.surface(TypedSurfaceStyle {
-                background: theme.border.default,
-                border_width: 0.0,
-                border_color: ColorRgba::TRANSPARENT,
-                border_radius: 0.0,
-                opacity: 1.0,
-                box_shadow: None,
-            })
-            .merge_opt(nv_style.get().as_ref())
+            sb.merge_opt(nv_style.get().as_ref())
         })
 }
 

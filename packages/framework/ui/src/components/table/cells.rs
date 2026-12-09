@@ -2,13 +2,14 @@
 
 use nativeview_accessibility::TableSortDirection;
 use nativeview_reactive::Callback;
-use nativeview_style::TypedStyle;
+use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::tables::AriaRole;
 use nativeview_view::{
     component, AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Text,
 };
 
 use crate::components::actions::Pressable;
+use crate::recipes::{merge_slot_and_class, TableRecipeProps};
 use crate::theme::use_theme;
 
 #[cfg(feature = "web-html")]
@@ -17,7 +18,7 @@ use super::styles::{
     base_cell_style, push_numeric_data_mod, push_table_semantics_mod, push_tag_mod,
     sort_button_style, sort_glyph, TableAlign, TableHeaderScope, TableSemanticsSpec, TableTag,
 };
-use super::use_table_context;
+use super::{resolve_table_recipe, use_table_context, use_table_slots};
 
 /// Semantic table header cell (`<th scope="...">` on Web, AccessKit `ColumnHeader` / `RowHeader`).
 #[component]
@@ -33,6 +34,7 @@ pub fn TableHeaderCell(
     #[prop(default)] row_span: OptProp<u16>,
     #[prop(default)] headers: OptTextProp,
     #[prop(default)] abbr: OptTextProp,
+    #[prop(default)] class: Prop<StyleSpec>,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
     #[prop(default)] test_id: OptTextProp,
@@ -45,7 +47,9 @@ pub fn TableHeaderCell(
     let col_index = col_index.into_copy();
     let col_span = col_span.into_copy();
     let row_span = row_span.into_copy();
+    let class_copy = class.into_copy();
     let nv_style = nv_style.into_copy();
+    let slot_header_cell = use_table_slots().header_cell;
 
     let mut mods = ModifierList::new();
     push_tag_mod(&mut mods, TableTag::Th);
@@ -142,6 +146,7 @@ pub fn TableHeaderCell(
 
     Node::new()
         .test_id(test_id)
+        .data_slot("table-header-cell")
         .with(AriaProps::new().role(move || {
             Some(match scope.get() {
                 TableHeaderScope::Col | TableHeaderScope::ColGroup => AriaRole::ColumnHeader,
@@ -149,6 +154,17 @@ pub fn TableHeaderCell(
             })
         }))
         .with(mods)
+        .class(move || {
+            let props = TableRecipeProps {
+                dense: use_table_context().dense,
+                ..TableRecipeProps::default()
+            };
+            merge_slot_and_class(
+                resolve_table_recipe(&props).header_cell,
+                slot_header_cell.clone(),
+                class_copy.get(),
+            )
+        })
         .style(cell_style)
         .child(inner)
 }
@@ -164,6 +180,7 @@ pub fn TableCell(
     #[prop(default)] row_span: OptProp<u16>,
     #[prop(default)] headers: OptTextProp,
     #[prop(default)] numeric: Prop<bool>,
+    #[prop(default)] class: Prop<StyleSpec>,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
     #[prop(default)] test_id: OptTextProp,
@@ -175,7 +192,9 @@ pub fn TableCell(
     let col_span = col_span.into_copy();
     let row_span = row_span.into_copy();
     let numeric = numeric.into_copy();
+    let class_copy = class.into_copy();
     let nv_style = nv_style.into_copy();
+    let slot_cell = use_table_slots().cell;
 
     let mut mods = ModifierList::new();
     push_tag_mod(&mut mods, TableTag::Td);
@@ -213,8 +232,20 @@ pub fn TableCell(
 
     Node::new()
         .test_id(test_id)
+        .data_slot("table-cell")
         .with(AriaProps::new().role(AriaRole::Cell))
         .with(mods)
+        .class(move || {
+            let props = TableRecipeProps {
+                dense: use_table_context().dense,
+                ..TableRecipeProps::default()
+            };
+            merge_slot_and_class(
+                resolve_table_recipe(&props).cell,
+                slot_cell.clone(),
+                class_copy.get(),
+            )
+        })
         .style(move || {
             let theme = use_theme();
             let ctx = use_table_context();

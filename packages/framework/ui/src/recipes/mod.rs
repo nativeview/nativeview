@@ -2,7 +2,9 @@
 //! for core controls, and swappable [`RecipeTheme`] subtree context.
 
 mod controls;
+mod data;
 mod forms;
+mod navigation;
 #[cfg(feature = "overlays")]
 mod overlays;
 
@@ -23,12 +25,26 @@ pub use controls::{
     SwitchRecipeProps, SwitchRecipeResolved, SwitchRecipeSlots, SwitchSlots, TabsRecipe,
     TabsRecipeProps, TabsRecipeResolved, TabsRecipeSlots, TabsSlots,
 };
+pub use data::{
+    AccordionRecipe, AccordionRecipeProps, AccordionRecipeResolved, AccordionRecipeSlots,
+    AccordionSlots, CollapsibleRecipe, CollapsibleRecipeProps, CollapsibleRecipeResolved,
+    CollapsibleRecipeSlots, CollapsibleSlots, DatePickerRecipe, DatePickerRecipeProps,
+    DatePickerRecipeResolved, DatePickerRecipeSlots, DatePickerSlots, SeparatorRecipe,
+    SeparatorRecipeProps, SeparatorRecipeResolved, SeparatorRecipeSlots, SeparatorSlots,
+    TableRecipe, TableRecipeProps, TableRecipeResolved, TableRecipeSlots, TableSlots,
+};
 pub use forms::{
     GaugeRecipe, GaugeRecipeProps, GaugeRecipeResolved, GaugeRecipeSlots, GaugeSlots,
     ProgressRecipe, ProgressRecipeProps, ProgressRecipeResolved, ProgressRecipeSlots,
     ProgressSlots, RadioGroupRecipe, RadioGroupRecipeProps, RadioGroupRecipeResolved,
     RadioGroupRecipeSlots, RadioGroupSlots, SliderRecipe, SliderRecipeProps, SliderRecipeResolved,
     SliderRecipeSlots, SliderSlots,
+};
+pub use navigation::{
+    AppShellRecipe, AppShellRecipeProps, AppShellRecipeResolved, AppShellRecipeSlots,
+    AppShellSlots, NavbarRecipe, NavbarRecipeProps, NavbarRecipeResolved, NavbarRecipeSlots,
+    NavbarSlots, ToolbarRecipe, ToolbarRecipeProps, ToolbarRecipeResolved, ToolbarRecipeSlots,
+    ToolbarSlots,
 };
 #[cfg(feature = "overlays")]
 pub use overlays::{
@@ -118,6 +134,22 @@ pub struct RecipeTheme {
     pub progress: RecipeResolver<ProgressRecipeProps, ProgressRecipeSlots>,
     /// Resolver for [`crate::Gauge`] slots.
     pub gauge: RecipeResolver<GaugeRecipeProps, GaugeRecipeSlots>,
+    /// Resolver for [`crate::Accordion`] and [`crate::Disclosure`] slots.
+    pub accordion: RecipeResolver<AccordionRecipeProps, AccordionRecipeSlots>,
+    /// Resolver for [`crate::Collapsible`] slots.
+    pub collapsible: RecipeResolver<CollapsibleRecipeProps, CollapsibleRecipeSlots>,
+    /// Resolver for [`crate::Table`] compound slots.
+    pub table: RecipeResolver<TableRecipeProps, TableRecipeSlots>,
+    /// Resolver for [`crate::DatePicker`] and [`crate::DateRangePicker`] slots.
+    pub date_picker: RecipeResolver<DatePickerRecipeProps, DatePickerRecipeSlots>,
+    /// Resolver for [`crate::Separator`] slots.
+    pub separator: RecipeResolver<SeparatorRecipeProps, SeparatorRecipeSlots>,
+    /// Resolver for [`crate::Navbar`] slots.
+    pub navbar: RecipeResolver<NavbarRecipeProps, NavbarRecipeSlots>,
+    /// Resolver for [`crate::Toolbar`] and [`crate::ToolbarGroup`] slots.
+    pub toolbar: RecipeResolver<ToolbarRecipeProps, ToolbarRecipeSlots>,
+    /// Resolver for [`crate::AppShell`] slots.
+    pub app_shell: RecipeResolver<AppShellRecipeProps, AppShellRecipeSlots>,
     /// Resolver for [`crate::Select`] slots.
     #[cfg(feature = "overlays")]
     pub select: RecipeResolver<SelectRecipeProps, SelectRecipeSlots>,
@@ -169,6 +201,14 @@ static DEFAULT_RECIPE_THEME: LazyLock<RecipeTheme> = LazyLock::new(|| RecipeThem
     radio_group: Arc::new(|props| RadioGroupRecipe.resolve_slots(props)),
     progress: Arc::new(|props| ProgressRecipe.resolve_slots(props)),
     gauge: Arc::new(|props| GaugeRecipe.resolve_slots(props)),
+    accordion: Arc::new(|props| AccordionRecipe.resolve_slots(props)),
+    collapsible: Arc::new(|props| CollapsibleRecipe.resolve_slots(props)),
+    table: Arc::new(|props| TableRecipe.resolve_slots(props)),
+    date_picker: Arc::new(|props| DatePickerRecipe.resolve_slots(props)),
+    separator: Arc::new(|props| SeparatorRecipe.resolve_slots(props)),
+    navbar: Arc::new(|props| NavbarRecipe.resolve_slots(props)),
+    toolbar: Arc::new(|props| ToolbarRecipe.resolve_slots(props)),
+    app_shell: Arc::new(|props| AppShellRecipe.resolve_slots(props)),
     #[cfg(feature = "overlays")]
     select: Arc::new(|props| SelectRecipe.resolve_slots(props)),
     #[cfg(feature = "overlays")]
@@ -267,6 +307,14 @@ impl_recipe_theme_builders! {
     radio_group => (with_radio_group_recipe, extend_radio_group, RadioGroupRecipeProps, RadioGroupRecipeSlots, "[`crate::RadioGroup`]"),
     progress => (with_progress_recipe, extend_progress, ProgressRecipeProps, ProgressRecipeSlots, "[`crate::Progress`]"),
     gauge => (with_gauge_recipe, extend_gauge, GaugeRecipeProps, GaugeRecipeSlots, "[`crate::Gauge`]"),
+    accordion => (with_accordion_recipe, extend_accordion, AccordionRecipeProps, AccordionRecipeSlots, "[`crate::Accordion`]"),
+    collapsible => (with_collapsible_recipe, extend_collapsible, CollapsibleRecipeProps, CollapsibleRecipeSlots, "[`crate::Collapsible`]"),
+    table => (with_table_recipe, extend_table, TableRecipeProps, TableRecipeSlots, "[`crate::Table`]"),
+    date_picker => (with_date_picker_recipe, extend_date_picker, DatePickerRecipeProps, DatePickerRecipeSlots, "[`crate::DatePicker`]"),
+    separator => (with_separator_recipe, extend_separator, SeparatorRecipeProps, SeparatorRecipeSlots, "[`crate::Separator`]"),
+    navbar => (with_navbar_recipe, extend_navbar, NavbarRecipeProps, NavbarRecipeSlots, "[`crate::Navbar`]"),
+    toolbar => (with_toolbar_recipe, extend_toolbar, ToolbarRecipeProps, ToolbarRecipeSlots, "[`crate::Toolbar`]"),
+    app_shell => (with_app_shell_recipe, extend_app_shell, AppShellRecipeProps, AppShellRecipeSlots, "[`crate::AppShell`]"),
     #[cfg(feature = "overlays")]
     select => (with_select_recipe, extend_select, SelectRecipeProps, SelectRecipeSlots, "[`crate::Select`]"),
     #[cfg(feature = "overlays")]

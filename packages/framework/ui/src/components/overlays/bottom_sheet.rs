@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nativeview_abi::InteractionEvent;
+use nativeview_abi::{EdgeInsets, InteractionEvent};
 use nativeview_reactive::{create_effect, untrack, Callback, LocalSignal, Signal, StoredValue};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaOrientation, AriaRole, Display, ScrollAxes};
@@ -283,13 +283,20 @@ pub fn BottomSheet(
             );
 
         let sheet_style = move || {
+            let theme = use_theme();
             let sheet_h = state.with(|s| s.sheet_height_px());
             let safe = use_safe_area_insets().masked(safe_area_copy.get());
-            TypedStyle::new()
+            let mut sb = TypedStyle::new()
                 .height_px(sheet_h)
-                .z_index(Layer::Modal.z() + 1)
-                .merge_opt(nv_style_copy.get().as_ref())
-                .add_padding_insets(safe.to_edge_insets())
+                .z_index(Layer::Modal.z() + 1);
+            if safe != SafeAreaInsets::ZERO {
+                sb = sb.padding_insets(EdgeInsets::all(theme.spacing.lg));
+            }
+            sb = sb.merge_opt(nv_style_copy.get().as_ref());
+            if safe != SafeAreaInsets::ZERO {
+                sb = sb.add_padding_insets(safe.to_edge_insets());
+            }
+            sb
         };
 
         Node::new()

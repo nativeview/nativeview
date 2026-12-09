@@ -2,19 +2,21 @@
 //! `<details>` / `<summary>` (working with 0 bytes of JavaScript on Web & static GitHub Pages)
 //! paired with a [`SpringSpec`]-driven [`DisclosureSpring`] controller for smooth native motion.
 
-use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify, InteractionEvent};
+use nativeview_abi::InteractionEvent;
 use nativeview_motion::{MotionPreference, SpringSpec, SpringState};
 use nativeview_reactive::{create_effect, untrack, Callback, LocalSignal, ReadSignal};
-use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, AriaTriState, TextAlign};
+use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
+use nativeview_tables::tables::{AriaRole, AriaTriState};
 use nativeview_view::{
     component, use_controlled_signal, AnyView, AriaProps, For, ModifierList, Node, OptProp,
     OptTextProp, Prop, Text, TextProp, View,
 };
 
-use crate::components::interactive::{use_instance_id, with_pressable_states, InteractionProps};
-use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
-use crate::theme::use_theme;
+use crate::components::interactive::{use_instance_id, InteractionProps};
+use crate::recipes::{
+    merge_slot_and_class, try_use_recipe_theme, AccordionRecipe, AccordionRecipeProps,
+    AccordionSlots,
+};
 
 /// Physics-backed disclosure animation state using [`SpringSpec`] for native hosts while Web
 /// delegates zero-JS expand/collapse directly to `<details>` / `<summary>`.
@@ -98,6 +100,8 @@ pub fn Disclosure(
     #[prop(optional, strip_option, into)] on_open_change: Option<Callback<bool>>,
     #[prop(default)] id: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] class: Prop<StyleSpec>,
+    #[prop(default)] slots: AccordionSlots,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
     children: AnyView,
@@ -131,7 +135,25 @@ pub fn Disclosure(
     let content_id = format!("{base_id}-content");
 
     let disabled = disabled.into_copy();
+    let class_copy = class.into_copy();
     let nv_style = nv_style.into_copy();
+    let recipe_theme = try_use_recipe_theme();
+    let AccordionSlots {
+        item: slot_item,
+        trigger: slot_trigger,
+        trigger_label: slot_trigger_label,
+        content: slot_content,
+        ..
+    } = slots;
+    let resolve_acc = move || {
+        let props = AccordionRecipeProps {
+            disabled: disabled.get(),
+        };
+        match recipe_theme {
+            Some(sig) => sig.with(|rt| (rt.accordion)(&props)),
+            None => AccordionRecipe.resolve_slots(&props),
+        }
+    };
     let details_mod = crate::components::html_tables::html_details_mod(
         Prop::Derived(Box::new(move || open_ctrl.get())),
         group_name,
@@ -152,27 +174,17 @@ pub fn Disclosure(
     Node::new()
         .debug_id(details_id)
         .test_id(base_id)
+        .data_slot("disclosure")
         .with(details_mod)
         .with(with)
-        .style(move || {
-            let theme = use_theme();
-            TypedStyle::new()
-                .flex_col()
-                .width_pct(100.0)
-                .min_width_px(0.0)
-                .surface(TypedSurfaceStyle {
-                    background: theme.surface.base,
-                    border_width: if theme.is_high_contrast() { 2.0 } else { 1.0 },
-                    border_color: theme.border.default,
-                    border_radius: theme.radius.md,
-                    opacity: if disabled.get() { 0.55 } else { 1.0 },
-                    box_shadow: None,
-                })
-                .merge_opt(nv_style.get().as_ref())
+        .class(move || {
+            merge_slot_and_class(resolve_acc().item, slot_item.clone(), class_copy.get())
         })
+        .style(move || TypedStyle::new().merge_opt(nv_style.get().as_ref()))
         .child(
             Node::new()
                 .test_id(summary_id)
+                .data_slot("disclosure-trigger")
                 .with(summary_mod)
                 .aria(
                     AriaProps::new()
@@ -192,29 +204,7 @@ pub fn Disclosure(
                         .focusable(true)
                         .tab_index(move || Some(if disabled.get() { -1i16 } else { 0i16 })),
                 )
-                .style(move || {
-                    let theme = use_theme();
-                    with_pressable_states(
-                        TypedStyle::new()
-                            .flex_row()
-                            .min_width_px(0.0)
-                            .min_height_px(theme.scaled_control_px(38.0))
-                            .justify_content(FlexJustify::SpaceBetween)
-                            .align_items(FlexAlign::Center)
-                            .padding_xy(theme.spacing.md, theme.spacing.sm)
-                            .surface(TypedSurfaceStyle {
-                                background: ColorRgba::TRANSPARENT,
-                                border_width: 1.0,
-                                border_color: ColorRgba::TRANSPARENT,
-                                border_radius: theme.radius.md,
-                                opacity: 1.0,
-                                box_shadow: None,
-                            }),
-                        &theme,
-                        ColorRgba::TRANSPARENT,
-                        disabled.get(),
-                    )
-                })
+                .class(move || resolve_acc().trigger.merge(slot_trigger.clone()))
                 .on_press(move |_| toggle())
                 .on_key(InteractionEvent::KeyDown, move |cx| {
                     if !untrack(|| disabled.get())
@@ -224,33 +214,23 @@ pub fn Disclosure(
                         toggle();
                     }
                 })
-                .child(Text(summary).style(move || {
-                    let theme = use_theme();
-                    TypedStyle::new()
-                        .flex_shrink(1.0)
-                        .min_width_px(0.0)
-                        .line_height_ratio(theme.typography.body.line_height)
-                        .text_style(TypedTextStyle {
-                            color: theme.text.primary,
-                            font_size: theme.typography.body.size,
-                            font_weight: 600,
-                            text_align: TextAlign::Left,
-                            opacity: 1.0,
-                        })
-                })),
+                .child(
+                    Text(summary)
+                        .data_slot("disclosure-trigger-label")
+                        .class(move || {
+                            resolve_acc()
+                                .trigger_label
+                                .merge(slot_trigger_label.clone())
+                        }),
+                ),
         )
         .child(
             Node::new()
                 .debug_id(content_id.clone())
                 .test_id(content_id)
+                .data_slot("disclosure-content")
                 .with(content_data_mod)
-                .style(move || {
-                    let theme = use_theme();
-                    TypedStyle::new()
-                        .flex_col()
-                        .padding_xy(theme.spacing.md, theme.spacing.sm)
-                        .gap(theme.spacing.xs)
-                })
+                .class(move || resolve_acc().content.merge(slot_content.clone()))
                 .child(children),
         )
 }
@@ -292,6 +272,7 @@ impl AccordionItem {
 
 /// Accessible multi-item [`Accordion`] backed by native HTML5 `<details>` / `<summary>`.
 #[component]
+#[allow(clippy::too_many_arguments)]
 pub fn Accordion(
     items: Prop<Vec<AccordionItem>>,
     #[prop(default = true)] exclusive: bool,
@@ -299,6 +280,8 @@ pub fn Accordion(
     #[prop(optional, strip_option, into)] group_name: Option<String>,
     #[prop(optional, strip_option, into)] on_toggle: Option<Callback<(String, bool)>>,
     #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] class: Prop<StyleSpec>,
+    #[prop(default)] slots: AccordionSlots,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
 ) -> impl View {
@@ -314,7 +297,19 @@ pub fn Accordion(
         None
     };
 
+    let class_copy = class.into_copy();
     let nv_style = nv_style.into_copy();
+    let recipe_theme = try_use_recipe_theme();
+    let slot_root = slots.root.clone();
+    let slot_body_text = slots.body_text.clone();
+    let item_slots = slots;
+    let resolve_acc = move || {
+        let props = AccordionRecipeProps::default();
+        match recipe_theme {
+            Some(sig) => sig.with(|rt| (rt.accordion)(&props)),
+            None => AccordionRecipe.resolve_slots(&props),
+        }
+    };
     let base_id_items = base_id.clone();
 
     let list = For::new(
@@ -326,6 +321,7 @@ pub fn Accordion(
             let group = resolved_group.clone();
             let item_id_open = item_id.clone();
             let item_id_cb = item_id;
+            let sbt = slot_body_text.clone();
 
             let mut d = Disclosure::builder()
                 .summary(move || item_sig.with(|it| it.summary.clone()))
@@ -333,6 +329,7 @@ pub fn Accordion(
                 .test_id(item_test_id)
                 .open(move || open_ids.with(|ids| ids.iter().any(|x| x == &item_id_open)))
                 .disabled(move || item_sig.with(|it| it.disabled))
+                .slots(item_slots.clone())
                 .on_open_change(move |next: bool| {
                     open_ids.with_mut(|ids| {
                         if next {
@@ -350,19 +347,11 @@ pub fn Accordion(
                         let _ = handler.try_call((item_id_cb.clone(), next));
                     }
                 })
-                .children(Text(move || item_sig.with(|it| it.content.clone())).style(move || {
-                    let theme = use_theme();
-                    TypedStyle::new()
-                        .min_width_px(0.0)
-                        .line_height_ratio(theme.typography.ui.line_height)
-                        .text_style(TypedTextStyle {
-                            color: theme.text.secondary,
-                            font_size: theme.typography.ui.size,
-                            font_weight: 400,
-                            text_align: TextAlign::Left,
-                            opacity: 1.0,
-                        })
-                }));
+                .children(
+                    Text(move || item_sig.with(|it| it.content.clone()))
+                        .data_slot("accordion-body-text")
+                        .class(move || resolve_acc().body_text.merge(sbt.clone())),
+                );
             if let Some(g) = group {
                 d = d.group_name(g);
             }
@@ -372,15 +361,12 @@ pub fn Accordion(
 
     Node::new()
         .test_id(base_id)
+        .data_slot("accordion")
         .with(with)
         .aria(AriaProps::new().role(AriaRole::Region))
-        .style(move || {
-            let theme = use_theme();
-            TypedStyle::new()
-                .flex_col()
-                .gap(theme.spacing.xs)
-                .width_pct(100.0)
-                .merge_opt(nv_style.get().as_ref())
+        .class(move || {
+            merge_slot_and_class(resolve_acc().root, slot_root.clone(), class_copy.get())
         })
+        .style(move || TypedStyle::new().merge_opt(nv_style.get().as_ref()))
         .child(list)
 }
