@@ -270,7 +270,7 @@ fn tab_traversal_honors_tab_index_skips_disabled_and_sets_keyboard_focus_visible
     );
     assert_eq!(
         session.backend().interaction_state(n12),
-        InteractionState::FOCUS | InteractionState::FOCUS_VISIBLE
+        InteractionState::FOCUS | InteractionState::FOCUS_VISIBLE | InteractionState::FOCUS_WITHIN
     );
 
     // Tab 2 -> n10 (natural order; skips disabled n13 and tab_index=-1 n14!).

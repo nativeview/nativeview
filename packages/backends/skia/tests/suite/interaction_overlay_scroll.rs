@@ -170,7 +170,10 @@ fn skia_focus_modality_drives_focus_visible_paint_and_top_layer_escapes_clip_wit
 
     // 1. Focus modality: Pointer -> no yellow :focus-visible; Keyboard -> yellow :focus-visible!
     skia.set_focused_node_with_modality(&store, Some(focus_btn), FocusModality::Pointer);
-    assert_eq!(skia.interaction_state(focus_btn), InteractionState::FOCUS);
+    assert_eq!(
+        skia.interaction_state(focus_btn),
+        InteractionState::FOCUS | InteractionState::FOCUS_WITHIN
+    );
     let mut px = PixelBuffer::new(300, 200);
     skia.rasterize(&mut px, ColorRgba::WHITE);
     assert_eq!(px.get_rgb(30, 25), Some((37, 99, 235)));
@@ -178,7 +181,7 @@ fn skia_focus_modality_drives_focus_visible_paint_and_top_layer_escapes_clip_wit
     skia.set_focused_node_with_modality(&store, Some(focus_btn), FocusModality::Keyboard);
     assert_eq!(
         skia.interaction_state(focus_btn),
-        InteractionState::FOCUS | InteractionState::FOCUS_VISIBLE
+        InteractionState::FOCUS | InteractionState::FOCUS_VISIBLE | InteractionState::FOCUS_WITHIN
     );
     skia.rasterize(&mut px, ColorRgba::WHITE);
     assert_eq!(px.get_rgb(30, 25), Some((250, 204, 21)));

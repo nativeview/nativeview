@@ -60,16 +60,19 @@ fn skia_backend_recovers_focus_across_unmount_disable_display_none_modals_and_ro
     backend.set_focused_node_with_modality(&store, Some(input), FocusModality::Pointer);
     assert_eq!(
         backend.interaction_state(input),
-        InteractionState::FOCUS | InteractionState::FOCUS_VISIBLE
+        InteractionState::FOCUS | InteractionState::FOCUS_VISIBLE | InteractionState::FOCUS_WITHIN
     );
     backend.set_focused_node_with_modality(&store, Some(btns[1]), FocusModality::Pointer);
-    assert_eq!(backend.interaction_state(btns[1]), InteractionState::FOCUS);
+    assert_eq!(
+        backend.interaction_state(btns[1]),
+        InteractionState::FOCUS | InteractionState::FOCUS_WITHIN
+    );
 
     // 2. Keyboard focus on row 1 -> unmount row 1 -> recovers to row 2 with FOCUS_VISIBLE!
     backend.set_focused_node_with_modality(&store, Some(btns[1]), FocusModality::Keyboard);
     assert_eq!(
         backend.interaction_state(btns[1]),
-        InteractionState::FOCUS | InteractionState::FOCUS_VISIBLE
+        InteractionState::FOCUS | InteractionState::FOCUS_VISIBLE | InteractionState::FOCUS_WITHIN
     );
     {
         let mut tx = store.tx();
@@ -81,7 +84,7 @@ fn skia_backend_recovers_focus_across_unmount_disable_display_none_modals_and_ro
     assert_eq!(backend.focused_node(), Some(btns[2]));
     assert_eq!(
         backend.interaction_state(btns[2]),
-        InteractionState::FOCUS | InteractionState::FOCUS_VISIBLE
+        InteractionState::FOCUS | InteractionState::FOCUS_VISIBLE | InteractionState::FOCUS_WITHIN
     );
     assert_eq!(
         backend.take_focus_transition(),
