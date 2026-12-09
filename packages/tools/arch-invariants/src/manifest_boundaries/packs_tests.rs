@@ -96,6 +96,98 @@ public enum NvStandardComponents {
 }
 
 #[test]
+fn swift_pack_validates_visual_products_map_tail_per_target() {
+    let pkg = r#"
+let osModules: [String] = ["clipboard"]
+let visualModules: [String] = ["svg", "charts"]
+let visualProducts: [(String, String)] = [("Svg", "svg"), ("Charts", "charts")]
+let sharedTargetDeps: [Target.Dependency] = [
+    .product(name: "NativeViewSwiftUI", package: "swiftui"),
+    .product(name: "NativeViewClipboardApple", package: "clipboard"),
+] + visualProducts.map { .product(name: "NativeView\($0.0)SwiftUI", package: $0.1) }
+let testOnlyVisualAppleDeps: [Target.Dependency] = [
+    "NativeViewStandardSwift",
+] + visualProducts.map { .product(name: "NativeView\($0.0)Apple", package: $0.1) }
+let deps = [
+    .package(path: "../../backends/swiftui"),
+] + (osModules + visualModules).map { .package(path: "../../modules/\($0)") }
+"#;
+    let reg_ok = r#"
+import NativeViewSwiftUI
+import NativeViewSvgSwiftUI
+import NativeViewChartsSwiftUI
+public enum NvStandardComponents {
+    public static func register(on registry: NvSwiftUIComponentRegistry) {
+        registry.register([NvSvgPaintComponent(), NvChartPaintComponent()])
+    }
+}
+"#;
+    let tracked: BTreeSet<&str> = [
+        "packages/modules/clipboard/Package.swift",
+        "packages/modules/svg/Package.swift",
+        "packages/modules/charts/Package.swift",
+    ]
+    .into_iter()
+    .collect();
+
+    let mut clean = Vec::new();
+    validate_swift_pack(pkg, reg_ok, &tracked, &mut clean);
+    assert!(clean.is_empty(), "expected clean visualProducts.map pack, got: {clean:#?}");
+
+    // Deleting sharedTargetDeps `+ visualProducts.map { ... }` while testOnlyVisualAppleDeps keeps it -> must fail.
+    let drop_shared_tail = pkg.replace(
+        r#" + visualProducts.map { .product(name: "NativeView\($0.0)SwiftUI", package: $0.1) }"#,
+        "",
+    );
+    let mut v_shared = Vec::new();
+    validate_swift_pack(&drop_shared_tail, reg_ok, &tracked, &mut v_shared);
+    assert!(
+        v_shared.iter().any(|x| x.reason.contains("swiftui_products") || x.reason.contains("sharedTargetDeps")),
+        "deleting sharedTargetDeps visualProducts.map tail must fail: {v_shared:#?}"
+    );
+
+    // Deleting testOnlyVisualAppleDeps `+ visualProducts.map { ... }` while sharedTargetDeps keeps it -> must fail.
+    let drop_test_tail = pkg.replace(
+        r#" + visualProducts.map { .product(name: "NativeView\($0.0)Apple", package: $0.1) }"#,
+        "",
+    );
+    let mut v_test = Vec::new();
+    validate_swift_pack(&drop_test_tail, reg_ok, &tracked, &mut v_test);
+    assert!(
+        v_test.iter().any(|x| x.reason.contains("testOnlyVisualAppleDeps")),
+        "deleting testOnlyVisualAppleDeps visualProducts.map tail must fail: {v_test:#?}"
+    );
+
+    // Wrong template suffix on sharedTargetDeps (`Apple` instead of `SwiftUI`) -> must fail.
+    let wrong_shared_suffix = pkg.replace(
+        r#"NativeView\($0.0)SwiftUI"#,
+        r#"NativeView\($0.0)Apple"#,
+    );
+    let mut v_wrong_shared = Vec::new();
+    validate_swift_pack(&wrong_shared_suffix, reg_ok, &tracked, &mut v_wrong_shared);
+    assert!(
+        v_wrong_shared
+            .iter()
+            .any(|x| x.reason.contains("sharedTargetDeps") && x.reason.contains("SwiftUI")),
+        "wrong template suffix on sharedTargetDeps must fail: {v_wrong_shared:#?}"
+    );
+
+    // Wrong template suffix on testOnlyVisualAppleDeps (`SwiftUI` instead of `Apple`) -> must fail.
+    let wrong_test_suffix = pkg.replace(
+        r#"NativeView\($0.0)Apple"#,
+        r#"NativeView\($0.0)SwiftUI"#,
+    );
+    let mut v_wrong_test = Vec::new();
+    validate_swift_pack(&wrong_test_suffix, reg_ok, &tracked, &mut v_wrong_test);
+    assert!(
+        v_wrong_test
+            .iter()
+            .any(|x| x.reason.contains("testOnlyVisualAppleDeps") && x.reason.contains("Apple")),
+        "wrong template suffix on testOnlyVisualAppleDeps must fail: {v_wrong_test:#?}"
+    );
+}
+
+#[test]
 fn android_pack_catches_unregistered_component_settings_drift_and_mismatched_reg_android() {
     let settings = r#"
 includeBuild("../../modules/svg/android") { name = "nativeview-svg-android" }

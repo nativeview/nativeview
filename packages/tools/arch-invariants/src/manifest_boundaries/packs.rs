@@ -117,11 +117,9 @@ fn quoted_strings(src: &str) -> Vec<String> {
     re.captures_iter(src).map(|c| c[1].to_string()).collect()
 }
 
-fn extract_bracket_block<'a>(src: &'a str, marker: &str) -> Option<&'a str> {
-    let start = src.find(marker)?;
-    let rest = &src[start..];
-    let eq = rest.find('=')?;
-    let rest = &rest[eq + 1..];
+fn extract_bracket_block_with_tail<'a>(src: &'a str, marker: &str) -> Option<(&'a str, &'a str)> {
+    let rest = &src[src.find(marker)?..];
+    let rest = &rest[rest.find('=')? + 1..];
     let open = rest.find('[')?;
     let mut depth = 0usize;
     for (idx, ch) in rest[open..].char_indices() {
@@ -130,13 +128,35 @@ fn extract_bracket_block<'a>(src: &'a str, marker: &str) -> Option<&'a str> {
             ']' => {
                 depth -= 1;
                 if depth == 0 {
-                    return Some(&rest[open + 1..open + idx]);
+                    return Some((&rest[open + 1..open + idx], &rest[open + idx + 1..]));
                 }
             }
             _ => {}
         }
     }
     None
+}
+
+fn extract_bracket_block<'a>(src: &'a str, marker: &str) -> Option<&'a str> {
+    extract_bracket_block_with_tail(src, marker).map(|(block, _)| block)
+}
+
+fn visual_products_map_tail(tail: &str, expected_suffix: &str, target: &str, out: &mut Vec<Violation>) -> bool {
+    static TAIL_RE: OnceLock<Regex> = OnceLock::new();
+    static PROD_RE: OnceLock<Regex> = OnceLock::new();
+    let tail_re = TAIL_RE.get_or_init(|| Regex::new(r#"^\s*\+\s*visualProducts\.map\s*\{([^}]*)\}"#).expect("tail re"));
+    let prod_re = PROD_RE.get_or_init(|| {
+        Regex::new(r#"^\s*\.product\(\s*name:\s*"NativeView\\\(\$0\.0\)([A-Za-z0-9_]+)"\s*,\s*package:\s*\$0\.1\s*\)\s*$"#)
+            .expect("map prod re")
+    });
+    let Some(cap) = tail_re.captures(tail) else { return false };
+    match prod_re.captures(&cap[1]) {
+        Some(p) if &p[1] == expected_suffix => true,
+        _ => {
+            push_sync(out, SWIFT_PKG, target, format!("{target} `+ visualProducts.map` must map `NativeView\\($0.0){expected_suffix}`"));
+            false
+        }
+    }
 }
 
 /// Validates `packages/packs/standard-swift` (`Package.swift` <-> `Components.swift`).
@@ -204,7 +224,7 @@ pub fn validate_swift_pack(
     }
     let mut swiftui_products: BTreeMap<String, String> = BTreeMap::new();
     let mut shared_dep_pkgs = BTreeSet::new();
-    if let Some(block) = extract_bracket_block(&pkg_code, "let sharedTargetDeps") {
+    if let Some((block, tail)) = extract_bracket_block_with_tail(&pkg_code, "let sharedTargetDeps") {
         for cap in prod_re.captures_iter(block) {
             let (prod, pkg) = (cap[1].to_string(), cap[2].to_string());
             if !declared_modules.contains(&pkg) && !non_module_pkgs.contains(&pkg) {
@@ -215,7 +235,7 @@ pub fn validate_swift_pack(
                 swiftui_products.insert(prod, pkg);
             }
         }
-        if pkg_code.contains("visualProducts.map") {
+        if visual_products_map_tail(tail, "SwiftUI", "sharedTargetDeps", out) {
             for (name, pkg) in &visual_product_pairs {
                 let prod = format!("NativeView{name}SwiftUI");
                 if !declared_modules.contains(pkg) && !non_module_pkgs.contains(pkg) {
@@ -229,7 +249,7 @@ pub fn validate_swift_pack(
     require_non_empty(swiftui_products.is_empty(), SWIFT_PKG, "swiftui_products", out);
 
     let mut test_visual_pkgs = BTreeSet::new();
-    if let Some(block) = extract_bracket_block(&pkg_code, "let testOnlyVisualAppleDeps") {
+    if let Some((block, tail)) = extract_bracket_block_with_tail(&pkg_code, "let testOnlyVisualAppleDeps") {
         for cap in prod_re.captures_iter(block) {
             let (prod, pkg) = (cap[1].to_string(), cap[2].to_string());
             if !declared_modules.contains(&pkg) && !non_module_pkgs.contains(&pkg) {
@@ -237,8 +257,12 @@ pub fn validate_swift_pack(
             }
             test_visual_pkgs.insert(pkg);
         }
-        if pkg_code.contains("visualProducts.map") {
-            for (_, pkg) in &visual_product_pairs {
+        if visual_products_map_tail(tail, "Apple", "testOnlyVisualAppleDeps", out) {
+            for (name, pkg) in &visual_product_pairs {
+                if !declared_modules.contains(pkg) && !non_module_pkgs.contains(pkg) {
+                    let prod = format!("NativeView{name}Apple");
+                    push_sync(out, SWIFT_PKG, &prod, format!("visualProducts entry `{prod}` references undeclared package `{pkg}`"));
+                }
                 test_visual_pkgs.insert(pkg.clone());
             }
         }

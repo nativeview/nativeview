@@ -275,16 +275,16 @@ public final class NvPressableOverlayComponent: NvSwiftUIOverlayComponent, Senda
 
         let a11y = tables.accessibility(nodeIndex)
         let ariaRole = a11y?.role
+        let coreDisabled = tables.isSubtreeDisabled(nodeIndex)
+        let effectiveDisabled = model.isEffectivelyDisabled || coreDisabled
         // Defer non-button ARIA trigger roles (tab, checkbox, switch, radio, menuitem, link, ...)
-        // to the canvas accessibility + pointer pipeline unless disabled/loading needs overlay
-        // hit absorption or busy state announcement.
-        if let ariaRole, ariaRole != .button, !model.isEffectivelyDisabled {
+        // to the canvas accessibility + pointer pipeline unless disabled/loading (including
+        // inherited Interaction.disabled) needs overlay hit absorption or busy state announcement.
+        if let ariaRole, ariaRole != .button, !effectiveDisabled {
             return nil
         }
 
-        let coreDisabled = tables.isSubtreeDisabled(nodeIndex)
         let pointerEventsNone = resolvePressablePointerEventsNone(tables: tables, nodeIndex: nodeIndex)
-        let effectiveDisabled = model.isEffectivelyDisabled || coreDisabled
         let isFocusable = !effectiveDisabled
             && !pointerEventsNone
             && tables.scene.facts.focusableAt(UInt32(nodeIndex)) != 0
@@ -328,10 +328,11 @@ public final class NvPressableOverlayComponent: NvSwiftUIOverlayComponent, Senda
         guard let model = NvPressableModel.decode(table: table, row: rowIndex) else { return nil }
         let a11y = tables.accessibility(nodeIndex)
         let hint = a11y?.hint?.isEmpty == true ? nil : a11y?.hint
+        let explicitValue = a11y?.value?.isEmpty == false ? a11y?.value : nil
         return NvOverlayAccessibilityInfo(
             role: .button,
             label: resolvePressableAccessibilityLabel(tables: tables, nodeIndex: nodeIndex),
-            value: model.loading ? "busy" : nil,
+            value: explicitValue ?? (model.loading ? "busy" : nil),
             hint: hint
         )
     }

@@ -193,24 +193,27 @@ public enum NvSceneRenderer {
                         cornerRadius: radius, store: store, phase: .beforeBorders, displayScale: displayScale, asyncAllowed: asyncAllowed
                     ), into: &ctx)
                 }
-            } else if let overlay {
-                if !skipOverlayIds.contains(id) {
+            } else {
+                if let overlay, !skipOverlayIds.contains(id) {
                     overlay.component.paintFallback(NvSwiftUIPaintContext(
                         tables: t, table: overlay.table, rowIndex: overlay.row, nodeIndex: i, nodeId: id, rect: rect,
                         cornerRadius: radius, store: store, phase: .beforeBorders, displayScale: displayScale, asyncAllowed: asyncAllowed
                     ), into: &ctx)
                 }
-            } else if let span = t.scene.paragraphSpan(forNode: i) {
-                if !skipTextIds.contains(id) {
-                    let style = t.textStyle(i)
-                    let variations = resolveFontVariations(style, scene: t.scene, store: store)
-                    drawParagraph(t.scene, span: span, style: style, variations: variations, store: store, in: rect, into: &ctx)
-                }
-            } else if let text = t.text(i), !text.isEmpty {
-                if !skipTextIds.contains(id) {
-                    let style = t.textStyle(i)
-                    let variations = resolveFontVariations(style, scene: t.scene, store: store)
-                    drawText(text, style: style, variations: variations, in: rect, into: &ctx)
+                if !overlayOwnsChrome && !overlayOwnsChildren {
+                    if let span = t.scene.paragraphSpan(forNode: i) {
+                        if !skipTextIds.contains(id) {
+                            let style = t.textStyle(i)
+                            let variations = resolveFontVariations(style, scene: t.scene, store: store)
+                            drawParagraph(t.scene, span: span, style: style, variations: variations, store: store, in: rect, into: &ctx)
+                        }
+                    } else if let text = t.text(i), !text.isEmpty {
+                        if !skipTextIds.contains(id) {
+                            let style = t.textStyle(i)
+                            let variations = resolveFontVariations(style, scene: t.scene, store: store)
+                            drawText(text, style: style, variations: variations, in: rect, into: &ctx)
+                        }
+                    }
                 }
             }
             if !overlayOwnsChildren && !overlayOwnsChrome { strokeBorder(t, i, rect: rect, radius: radius, style: cornerStyle, into: &ctx) }

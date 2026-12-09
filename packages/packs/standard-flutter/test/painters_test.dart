@@ -9,6 +9,16 @@ import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
 
 final _imageShape = TableShape(ImageTable.key, ImageTable.words, !ImageTable.dense, ImageTable.defaults);
 final _svgShape = TableShape(SvgTable.key, SvgTable.words, !SvgTable.dense, SvgTable.defaults);
+final _canvasShape = TableShape(CanvasTable.key, CanvasTable.words, !CanvasTable.dense, CanvasTable.defaults);
+final _shaderShape = TableShape(ShaderTable.key, ShaderTable.words, !ShaderTable.dense, ShaderTable.defaults);
+final _blurShape =
+    TableShape(BlurSurfaceTable.key, BlurSurfaceTable.words, !BlurSurfaceTable.dense, BlurSurfaceTable.defaults);
+final _nativeComponentShape = TableShape(
+  NativeComponentTable.key,
+  NativeComponentTable.words,
+  !NativeComponentTable.dense,
+  NativeComponentTable.defaults,
+);
 final _toggleShape = TableShape(ToggleTable.key, ToggleTable.words, !ToggleTable.dense, ToggleTable.defaults);
 final _gaugeShape = TableShape(GaugeTable.key, GaugeTable.words, !GaugeTable.dense, GaugeTable.defaults);
 final _progressShape =
@@ -22,6 +32,20 @@ final _textInputShape = TableShape(
   !TextInputTable.dense,
   TextInputTable.defaults,
 );
+
+Uint8List _canvasFillRectBytes(double w, double h, int rgba) {
+  final out = Uint8List(7 * 4);
+  final view = ByteData.sublistView(out);
+  view
+    ..setUint32(0, 1, Endian.little)
+    ..setUint32(4, NvDrawOpcode.fillRect, Endian.little)
+    ..setFloat32(8, 0.0, Endian.little)
+    ..setFloat32(12, 0.0, Endian.little)
+    ..setFloat32(16, w, Endian.little)
+    ..setFloat32(20, h, Endian.little)
+    ..setUint32(24, rgba, Endian.little);
+  return out;
+}
 
 Uint8List _barChartSpecBytes() => const NvChartSpecData(
       kind: NvChartKind.bar,
@@ -40,7 +64,7 @@ Uint8List _barChartSpecBytes() => const NvChartSpecData(
 
 NvSceneTree _allComponentsScene() {
   final b = SceneBuilder();
-  final root = b.node(const Rect.fromLTWH(0, 0, 400, 200));
+  final root = b.node(const Rect.fromLTWH(0, 0, 400, 300));
 
   // Row 1 (y=0..100): svg (60..160), toggle (170..250), gauge (260..360), image (365..395)
   final svgNode = b.node(const Rect.fromLTWH(60, 0, 100, 100), parent: root);
@@ -53,6 +77,13 @@ NvSceneTree _allComponentsScene() {
   final dateNode = b.node(const Rect.fromLTWH(110, 130, 100, 32), parent: root);
   final chartNode = b.node(const Rect.fromLTWH(220, 110, 100, 80), parent: root);
 
+  // Row 3 (y=200..300): canvas (10..90), shader (110..190), blur over red/blue split (210..350)
+  final canvasNode = b.node(const Rect.fromLTWH(10, 210, 80, 80), parent: root);
+  final shaderNode = b.node(const Rect.fromLTWH(110, 210, 80, 80), parent: root);
+  final blurLeftBg = b.node(const Rect.fromLTWH(210, 210, 70, 80), parent: root);
+  final blurRightBg = b.node(const Rect.fromLTWH(280, 210, 70, 80), parent: root);
+  final blurNode = b.node(const Rect.fromLTWH(230, 220, 100, 60), parent: root);
+
   b
     ..pinSlot(_svgShape, 22)
     ..pinSlot(_toggleShape, 23)
@@ -61,6 +92,9 @@ NvSceneTree _allComponentsScene() {
     ..pinSlot(_dateTextShape, 26)
     ..pinSlot(_chartShape, 27)
     ..pinSlot(_imageShape, 29)
+    ..pinSlot(_canvasShape, 30)
+    ..pinSlot(_shaderShape, 31)
+    ..pinSlot(_blurShape, 32)
     ..bits(_svgShape, svgNode, SvgTable.picture, 2)
     ..primarySlot(svgNode, 22)
     ..bits(_toggleShape, toggleNode, ToggleTable.checked, 1)
@@ -85,7 +119,19 @@ NvSceneTree _allComponentsScene() {
     ..explicit(typographyShape, dateNode, <FieldSpec>[TypographyTable.color, TypographyTable.fontSize])
     ..primarySlot(dateNode, 26)
     ..bits(_chartShape, chartNode, ChartTable.spec, 3)
-    ..primarySlot(chartNode, 27);
+    ..primarySlot(chartNode, 27)
+    ..bits(_canvasShape, canvasNode, CanvasTable.drawList, 5)
+    ..primarySlot(canvasNode, 30)
+    ..bits(_shaderShape, shaderNode, ShaderTable.preset, NvShaderPreset.meshGradient)
+    ..bits(_shaderShape, shaderNode, ShaderTable.uniforms, 6)
+    ..bits(_shaderShape, shaderNode, ShaderTable.shaderFlags, NvShaderFlags.defaultFlags)
+    ..primarySlot(shaderNode, 31)
+    ..bits(visualShape, blurLeftBg, VisualTable.background, packRgba(255, 0, 0))
+    ..bits(visualShape, blurRightBg, VisualTable.background, packRgba(0, 0, 255))
+    ..bits(_blurShape, blurNode, BlurSurfaceTable.material, NvBlurMaterial.regular)
+    ..f32(_blurShape, blurNode, BlurSurfaceTable.intensity, 1.0)
+    ..optBits(_blurShape, blurNode, BlurSurfaceTable.tint, packRgba(0, 255, 0, 128))
+    ..primarySlot(blurNode, 32);
   return b.tree();
 }
 
@@ -142,31 +188,41 @@ void main() {
 
     final svgBytes = File('../../modules/svg/tests/fixtures/native_paint.svgpic').readAsBytesSync();
     final pngBytes = makeSolidPngBytes(14, 165, 233, width: 4, height: 4);
+    final shaderUniforms = encodeShaderUniforms(<String, NvShaderUniformValue>{
+      'uColorA': NvShaderColor.rgba(234, 88, 12),
+      'uColorB': NvShaderColor.rgba(234, 88, 12),
+      'uColorC': NvShaderColor.rgba(234, 88, 12),
+      'uColorD': NvShaderColor.rgba(234, 88, 12),
+    })!;
     final resources = InMemorySceneResources(<int, (Key64, Uint8List)>{
       2: (SvgTable.pictureResourceKind, svgBytes),
       3: (ChartTable.specResourceKind, _barChartSpecBytes()),
       4: (ImageTable.srcResourceKind, encodeImageBytes(pngBytes)),
+      5: (CanvasTable.drawListResourceKind, _canvasFillRectBytes(80, 80, packRgba(168, 85, 247))),
+      6: (ShaderTable.uniformsResourceKind, shaderUniforms),
     });
 
     final standard = createStandardFlutterScenePainter(nowEpochSeconds: () => 1000);
     final imagePainter = standard.tablePainters.whereType<NvImageTablePainter>().single;
+    final shaderPainter = standard.tablePainters.whereType<NvShaderTablePainter>().single;
     var imageDecoded = 0;
     imagePainter.repaint.addListener(() => imageDecoded++);
 
-    // First pass triggers async PNG decode; wait for repaint notification, then paint final frame.
+    // First pass triggers async PNG decode and shader ui.Image rasterization; wait for both, then paint final frame.
     await rasterizeWithContext(
       400,
-      200,
+      300,
       (pc) => standard.paintWithContext(pc, _allComponentsScene(), Offset.zero, resources: resources),
     );
     for (var i = 0; i < 50 && imageDecoded == 0; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
     expect(imageDecoded, 1, reason: 'inline PNG decoded and notified repaint');
+    await shaderPainter.imageCache.drainPending();
 
     final px = await rasterizeWithContext(
       400,
-      200,
+      300,
       (pc) => standard.paintWithContext(pc, _allComponentsScene(), Offset.zero, resources: resources),
     );
 
@@ -203,12 +259,23 @@ void main() {
       }
     }
     expect(chartSeriesPixels, greaterThan(40), reason: 'chart painted non-bg series0 bars');
+    // 8. Canvas (solid purple draw-list rect at 10..90, 210..290)
+    expect(pixelAt(px, 400, 50, 250), (168, 85, 247, 255), reason: 'canvas painted draw-list fillRect');
+    // 9. Shader (mesh gradient with solid orange uniform override at 110..190, 210..290)
+    expect(pixelAt(px, 400, 150, 250), (234, 88, 12, 255), reason: 'shader painted cached mesh gradient');
+    // 10. Blur (blends red/blue backdrop seam at x=280 and applies green tint strictly inside 230..330, 220..280)
+    expect(pixelAt(px, 400, 215, 215), (255, 0, 0, 255), reason: 'outside blur stays sharp red');
+    expect(pixelAt(px, 400, 345, 215), (0, 0, 255, 255), reason: 'outside blur stays sharp blue');
+    final blurSeam = pixelAt(px, 400, 280, 250);
+    expect(blurSeam.$1, greaterThan(30), reason: 'red bled into blurred seam: $blurSeam');
+    expect(blurSeam.$2, greaterThan(80), reason: 'green tint applied over blurred seam: $blurSeam');
+    expect(blurSeam.$3, greaterThan(30), reason: 'blue bled into blurred seam: $blurSeam');
 
     // Bare backend NvScenePainter renders none of the module capabilities.
     final bare = NvScenePainter();
     final emptyPx = await rasterizeWithContext(
       400,
-      200,
+      300,
       (pc) => bare.paintWithContext(pc, _allComponentsScene(), Offset.zero, resources: resources),
     );
     expect(pixelAt(emptyPx, 400, 190, 40).$4, 0);
@@ -216,6 +283,10 @@ void main() {
     expect(pixelAt(emptyPx, 400, 380, 25).$4, 0, reason: 'bare painter does not paint image');
     expect(pixelAt(emptyPx, 400, 30, 150).$4, 0);
     expect(pixelAt(emptyPx, 400, 270, 150).$4, 0);
+    expect(pixelAt(emptyPx, 400, 50, 250).$4, 0, reason: 'bare painter does not paint canvas');
+    expect(pixelAt(emptyPx, 400, 150, 250).$4, 0, reason: 'bare painter does not paint shader');
+    expect(pixelAt(emptyPx, 400, 278, 250), (255, 0, 0, 255), reason: 'bare painter does not blur or tint left seam');
+    expect(pixelAt(emptyPx, 400, 282, 250), (0, 0, 255, 255), reason: 'bare painter does not blur or tint right seam');
     standard.dispose();
     bare.dispose();
   });
@@ -297,6 +368,39 @@ void main() {
       controller.dispatched.where((e) => e.table == TextInputTable.key && e.event == TextInputTable.eventSubmit).last.text,
       'abcde',
     );
+  });
+
+  testWidgets('standard Flutter pack mounts registered native-component overlay end-to-end', (tester) async {
+    const compName = 'PackProbeComponent';
+    nvNativeComponents.register(compName, (context, props, emit) => const Text('NativeProbeMounted'));
+    addTearDown(() => nvNativeComponents.unregister(compName));
+
+    final b = SceneBuilder();
+    final root = b.node(const Rect.fromLTWH(0, 0, 240, 80));
+    final nc = b.node(const Rect.fromLTWH(10, 10, 200, 50), parent: root);
+    b
+      ..str(_nativeComponentShape, nc, NativeComponentTable.component, compName)
+      ..bits(_nativeComponentShape, nc, NativeComponentTable.props, 0);
+    final controller = _PackFakeController(b.build());
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: SizedBox(
+          width: 240,
+          height: 80,
+          child: NvCanvasView(
+            controller: controller,
+            tablePainters: standardFlutterTablePainters(),
+            layerPainters: standardFlutterLayerPainters(),
+            overlays: standardFlutterOverlays(),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('NativeProbeMounted'), findsOneWidget);
   });
 }
 
