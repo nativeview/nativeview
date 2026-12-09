@@ -28,6 +28,70 @@ pub struct KeychainVault<S: SecureStoreBackend> {
 }
 
 impl<S: SecureStoreBackend> KeychainVault<S> {
+    /// Load an existing 256-bit master key from `store` at `(service, account)` without creating
+    /// a new key if none is present.
+    ///
+    /// Returns `Ok(Ok(vault))` if a key exists, or `Ok(Err(store))` (returning `store` untouched)
+    /// when no entry is stored yet.
+    pub fn open_existing(
+        store: S,
+        service: impl Into<String>,
+        account: impl Into<String>,
+    ) -> VaultResult<Result<Self, S>> {
+        let service = service.into();
+        let account = account.into();
+        if service.is_empty() || account.is_empty() {
+            return Err(VaultError::InvalidKey(
+                "keychain service and account must not be empty".to_owned(),
+            ));
+        }
+
+        match store
+            .get(&service, &account)
+            .map_err(|e| VaultError::SecureStore(e.to_string()))?
+        {
+            Some(existing) => {
+                let existing = Zeroizing::new(existing);
+                let master_key = MasterKey::from_slice(&existing)?;
+                Ok(Ok(Self {
+                    store,
+                    service,
+                    account,
+                    master_key,
+                }))
+            }
+            None => Ok(Err(store)),
+        }
+    }
+
+    /// Persist `master_key` into `store` at `(service, account)` and return an unlocked vault.
+    ///
+    /// On error, returns `(store, err)` so callers retain ownership of `store` for retries.
+    pub fn create_with_key(
+        store: S,
+        service: impl Into<String>,
+        account: impl Into<String>,
+        master_key: MasterKey,
+    ) -> Result<Self, (S, VaultError)> {
+        let service = service.into();
+        let account = account.into();
+        if service.is_empty() || account.is_empty() {
+            return Err((
+                store,
+                VaultError::InvalidKey("keychain service and account must not be empty".to_owned()),
+            ));
+        }
+        if let Err(e) = store.set(&service, &account, master_key.as_bytes()) {
+            return Err((store, VaultError::SecureStore(e.to_string())));
+        }
+        Ok(Self {
+            store,
+            service,
+            account,
+            master_key,
+        })
+    }
+
     /// Load an existing 256-bit master key from `store` at `(service, account)`, or generate and
     /// persist a new one on first launch.
     pub fn open_or_create(
@@ -37,35 +101,13 @@ impl<S: SecureStoreBackend> KeychainVault<S> {
     ) -> VaultResult<Self> {
         let service = service.into();
         let account = account.into();
-        if service.is_empty() || account.is_empty() {
-            return Err(VaultError::InvalidKey(
-                "keychain service and account must not be empty".to_owned(),
-            ));
-        }
-
-        let master_key = match store
-            .get(&service, &account)
-            .map_err(|e| VaultError::SecureStore(e.to_string()))?
-        {
-            Some(existing) => {
-                let existing = Zeroizing::new(existing);
-                MasterKey::from_slice(&existing)?
-            }
-            None => {
+        match Self::open_existing(store, service.clone(), account.clone())? {
+            Ok(vault) => Ok(vault),
+            Err(store) => {
                 let fresh = MasterKey::generate()?;
-                store
-                    .set(&service, &account, fresh.as_bytes())
-                    .map_err(|e| VaultError::SecureStore(e.to_string()))?;
-                fresh
+                Self::create_with_key(store, service, account, fresh).map_err(|(_, e)| e)
             }
-        };
-
-        Ok(Self {
-            store,
-            service,
-            account,
-            master_key,
-        })
+        }
     }
 
     /// Consume the vault and return the underlying [`SecureStoreBackend`] (zeroizing the in-memory
@@ -398,5 +440,31 @@ mod tests {
         );
         let recovered = open_with_key(&old_key, "d", b"a", &raw_disk).expect("old key decrypt");
         assert_eq!(recovered.as_slice(), b"geheime-mandatsdaten");
+    }
+
+    #[test]
+    fn open_existing_leaves_empty_keychain_untouched_until_create_with_key() {
+        let store = MemorySecureStore::new();
+        let store = match KeychainVault::open_existing(store, "svc", "acc").expect("open_existing")
+        {
+            Ok(_) => panic!("expected no existing key"),
+            Err(store) => store,
+        };
+        assert_eq!(store.get("svc", "acc").expect("get"), None);
+
+        let key = MasterKey::generate().expect("gen");
+        let expected = key.clone();
+        let vault = KeychainVault::create_with_key(store, "svc", "acc", key)
+            .map_err(|(_, e)| e)
+            .expect("create_with_key");
+        assert_eq!(vault.master_key(), &expected);
+
+        let reopened = match KeychainVault::open_existing(vault.into_store(), "svc", "acc")
+            .expect("reopen")
+        {
+            Ok(v) => v,
+            Err(_) => panic!("expected stored key"),
+        };
+        assert_eq!(reopened.master_key(), &expected);
     }
 }
